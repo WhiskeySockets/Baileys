@@ -56,6 +56,7 @@ import {
 } from '../Utils'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
+import { makeMemberLists } from '../Utils/member-lists'
 import { makePreKeyDigestCheck, reserveRepairPreKeyIds } from '../Utils/prekey-digest'
 import {
 	assertNodeErrorFree,
@@ -252,6 +253,7 @@ export const makeSocket = (config: SocketConfig) => {
 	const pendingWaiterAborts = new Set<(err?: Error) => void>()
 
 	const abortPendingWaiters = (error?: Error) => {
+		memberLists.close()
 		for (const abort of [...pendingWaiterAborts]) {
 			abort(error)
 		}
@@ -555,8 +557,7 @@ export const makeSocket = (config: SocketConfig) => {
 		return parsed
 	}
 
-	/** saves the pairs a reply or notification carried, moving each new contact's session to its LID first */
-	const learnLIDMappings = async (pairs: LIDMapping[]) => {
+	const savePairs = async (pairs: LIDMapping[]) => {
 		if (!pairs.length) return
 		const { lidMapping } = signalRepository
 		const known = await lidMapping.getLIDsForPNs(
@@ -583,6 +584,25 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		await lidMapping.storeLIDPNMappings(pairs)
+	}
+
+	const memberLists = makeMemberLists(savePairs)
+
+	/**
+	 * Saves the pairs a reply or notification carried, moving each new contact's session to its LID first.
+	 *
+	 * With `memberLists`, the pairs are the members of groups, and the sockets of the process take turns with whole
+	 * groups. `'urgent'` is for lists a send may wait for. `sizes` tells how many pairs each group has.
+	 */
+	const learnLIDMappings = async (
+		pairs: LIDMapping[],
+		{ memberLists: kind, sizes = [pairs.length] }: { memberLists?: 'urgent' | 'normal'; sizes?: number[] } = {}
+	) => {
+		if (!pairs.length) return
+		// a transaction holds locks that the lists before this one may need
+		if (kind && !keys.isInTransaction()) return memberLists.save(pairs, sizes, kind === 'urgent')
+		memberLists.learned(pairs)
+		return savePairs(pairs)
 	}
 
 	const onWhatsApp = async (...phoneNumber: string[]) => {
@@ -754,6 +774,7 @@ export const makeSocket = (config: SocketConfig) => {
 	const savedLidMappings = new WeakSet<LIDMapping>()
 	const onLidMappingUpdate = (mapping: LIDMapping) => {
 		savedLidMappings.add(mapping)
+		memberLists.saved(mapping)
 		ev.emit('lid-mapping.update', mapping)
 	}
 
@@ -762,6 +783,7 @@ export const makeSocket = (config: SocketConfig) => {
 	ev.on('lid-mapping.update', async mapping => {
 		if (savedLidMappings.delete(mapping)) return
 		const { lid, pn } = mapping
+		memberLists.learned([mapping])
 		try {
 			await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }], { emit: false })
 		} catch (err) {
@@ -1223,6 +1245,7 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		closed = false
+		memberLists.open()
 		status = 'connecting'
 		lastDateRecv = undefined
 		const generation = ++connectionGeneration
