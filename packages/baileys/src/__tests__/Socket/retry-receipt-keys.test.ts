@@ -414,4 +414,39 @@ describe.each([
 			await teardown()
 		}
 	})
+
+	it('stops at the limit when the counts can never be stored', async () => {
+		const { deliver, answers, teardown } = await setup(() => {}, {
+			enableRecentMessageCache,
+			maxMsgRetryCount: 3,
+			msgRetryCounterCache: countCache(undefined, () => Promise.reject(new Error('cache is down')))
+		})
+		try {
+			for (let i = 0; i < 5; i++) await deliver(undecryptable)
+			expect(await answers()).toEqual(['retry 1', 'retry 2', 'retry 3', 'ack', 'ack'])
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('is not sent on the next connection for a message that waited in the offline queue', async () => {
+		const { ws, deliver, answers, teardown } = await setup(() => {}, {
+			enableRecentMessageCache,
+			msgRetryCounterCache: countCache(once(() => reconnect(ws)))
+		})
+		const offline = (id: string) => ({ ...undecryptable, attrs: { ...undecryptable.attrs, id, offline: '1' } })
+		try {
+			// the connection ends during the first message, while the second one waits
+			await Promise.all([deliver(offline('ANOTHER-ID')), deliver(offline(ID))])
+			await sleep(200)
+			expect(ws.open).toBe(true)
+			expect(await answers()).toEqual([])
+			// the server sends it again, as it got no answer
+			await deliver(offline(ID))
+			await sleep(200)
+			expect(await answers()).toEqual(['retry 1'])
+		} finally {
+			await teardown()
+		}
+	})
 })

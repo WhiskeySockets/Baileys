@@ -595,6 +595,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			stdTTL: DEFAULT_CACHE_TTLS.MSG_RETRY, // 1 hour
 			useClones: false
 		})
+	/** counts of sent retry receipts that `msgRetryCache` failed to store */
+	const unstoredRetryCounts = makeBoundedLRU<string, number>(4096)
 	const callOfferCache =
 		config.callOfferCache ||
 		new NodeCache<WACallEvent>({
@@ -1494,6 +1496,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	registerConnectionEndHandler(() => {
 		endedConnections += 1
 	})
+	/** the connection that delivered a message which waits in the offline queue */
+	const offlineConnections = new WeakMap<BinaryNode, number>()
 
 	/**
 	 * Resolves to false when the retry limit was reached and no receipt was sent.
@@ -1564,7 +1568,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const readRetryCount = async () => {
 			// the durable count outlives the in-memory one, e.g. across a reconnect
 			const stored = (await msgRetryCache.get<number>(key)) ?? 0
-			const inMemory = messageRetryManager?.getRetryCount(msgId) ?? 0
+			const inMemory = Math.max(messageRetryManager?.getRetryCount(msgId) ?? 0, unstoredRetryCounts.get(key) ?? 0)
 			return {
 				sent: Math.max(stored, inMemory, incomingEncRetryCount),
 				// a count from the message says nothing about whether this socket asked the phone for it
@@ -1727,7 +1731,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				messageRetryManager?.tryIncrement(msgId)
 				try {
 					await msgRetryCache.set(key, count)
+					unstoredRetryCounts.delete(key)
 				} catch (err) {
+					unstoredRetryCounts.set(key, count)
 					logger.error({ err, msgId, count }, 'failed to store the count of a retry receipt')
 				}
 
@@ -3091,7 +3097,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		// a retry receipt and its ack belong to the connection that delivered the message
-		const connection = endedConnections
+		const connection = offlineConnections.get(node) ?? endedConnections
 		let acked = false
 
 		try {
@@ -3685,6 +3691,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const isOffline = !!node.attrs.offline
 
 		if (isOffline) {
+			offlineConnections.set(node, endedConnections)
 			offlineNodeProcessor.enqueue(type, node)
 		} else {
 			await processNodeWithBuffer(node, identifier, exec)
