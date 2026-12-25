@@ -830,7 +830,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					const update = communityOwnerUpdate(data)
 					if (update && !shouldIgnoreJid(update.id)) {
 						const { timestamp, ...metadata } = update
-						ev.emit('groups.update', [metadata])
+						// the notice has only the new owner's JID, so clear what described the former one
+						ev.emit('groups.update', [
+							{ ...metadata, ownerPn: undefined, ownerUsername: undefined, owner_country_code: undefined }
+						])
 						ev.emit('community.owner.update', {
 							id: update.id,
 							oldOwner: update.author,

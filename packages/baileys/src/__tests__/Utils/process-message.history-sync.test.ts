@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@jest/globals'
+import { describe, expect, it, jest } from '@jest/globals'
 import { EventEmitter } from 'node:events'
 import { deflateSync } from 'node:zlib'
 import P from 'pino'
@@ -150,6 +150,8 @@ describe('processMessage history sync isLatest (#2005)', () => {
 		const ev = makeEventBuffer(logger)
 		const history: BaileysEventMap['messaging-history.set'][] = []
 		const live: WAMessage[] = []
+		const remembered: WAMessage[] = []
+		const rememberMessages = (messages: Iterable<WAMessage>) => remembered.push(...messages)
 		ev.on('messaging-history.set', data => history.push(data))
 		ev.on('messages.upsert', data => live.push(...data.messages))
 		const syncType = proto.HistorySync.HistorySyncType.INITIAL_STATUS_V3
@@ -160,7 +162,7 @@ describe('processMessage history sync isLatest (#2005)', () => {
 					syncType,
 					deflateSync(proto.HistorySync.encode({ syncType, statusV3Messages }).finish())
 				),
-				{ ...ctx, ev }
+				{ ...ctx, ev, messageSecretStore: { rememberMessages } as any }
 			)
 		const now = Math.floor(Date.now() / 1000)
 		const received = {
@@ -215,6 +217,18 @@ describe('processMessage history sync isLatest (#2005)', () => {
 			{ key: { id: 'mine' }, userReceipt: [{ userJid: '7@lid' }] }
 		])
 		expect(live).toEqual([])
+		// their secrets decrypt reactions that arrive later
+		expect(remembered.map(({ key }) => key.id)).toEqual(expect.arrayContaining(['mine', 'post']))
+
+		ev.buffer()
+		await chunk('three', [
+			{ ...own, key: { id: 'new', fromMe: true } },
+			{ ...received, key: { id: 'expiring' }, messageTimestamp: now - 86_000 }
+		])
+		jest.useFakeTimers({ now: (now + 1000) * 1000 })
+		ev.flush()
+		jest.useRealTimers()
+		expect(history[1]?.statuses?.map(({ key }) => key.id)).toEqual(['new'])
 	})
 
 	it('keeps isLatest true for INITIAL_BOOTSTRAP even when NON_BLOCKING_DATA and INITIAL_STATUS_V3 arrive first', async () => {

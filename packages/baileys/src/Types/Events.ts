@@ -235,7 +235,7 @@ export type BaileysEventMap = BusinessEventMap & {
 	'community.owner.update': {
 		/** The community JID. */
 		id: string
-		/** The former owner's JID, when supplied. */
+		/** Who transferred the community, when supplied. WhatsApp Web shows them as the former owner. */
 		oldOwner?: string
 		/** The new owner's JID. */
 		newOwner: string

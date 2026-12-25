@@ -678,7 +678,8 @@ describe('subgroup suggestions', () => {
 						id: targets[0]!.id,
 						...(action === 'cancel' ? {} : { owner: '15550000009@s.whatsapp.net' }),
 						status: '200'
-					}
+					},
+					...targets.slice(1).map(({ id }) => ({ id, ...(action === 'cancel' ? {} : { owner }), status: 'unknown' }))
 				])
 				reply = request => iqResult(request, [wrapper([])])
 				await expect(sock.communityReviewSuggestions(parent, targets, action)).rejects.toMatchObject({
