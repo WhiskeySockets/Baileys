@@ -1,6 +1,6 @@
-import { LRUCache } from 'lru-cache'
 import type { LIDMapping, SignalKeyStoreWithTransaction } from '../Types'
 import type { ILogger } from '../Utils/logger'
+import { TtlCache } from '../Utils/ttl-cache'
 import {
 	isHostedLidUser,
 	isHostedPnUser,
@@ -15,9 +15,8 @@ const isLid = (jid: string) => isLidUser(jid) || isHostedLidUser(jid)
 const isPn = (jid: string) => isPnUser(jid) || isHostedPnUser(jid)
 
 export class LIDMappingStore {
-	private readonly mappingCache = new LRUCache<string, string>({
-		ttl: 3 * 24 * 60 * 60 * 1000, // 7 days
-		ttlAutopurge: true,
+	private readonly mappingCache = new TtlCache<string>({
+		stdTTL: 3 * 24 * 60 * 60, // 3 days
 		updateAgeOnGet: true
 	})
 	private readonly keys: SignalKeyStoreWithTransaction
@@ -172,7 +171,7 @@ export class LIDMappingStore {
 
 		// Update cache after successful DB write
 		for (const key of cacheEvictions) {
-			this.mappingCache.delete(key)
+			this.mappingCache.del(key)
 		}
 
 		for (const [pnUser, lidUser] of Object.entries(pairMap)) {
@@ -417,6 +416,6 @@ export class LIDMappingStore {
 	 * Close the cache and release resources
 	 */
 	close(): void {
-		this.mappingCache.clear()
+		this.mappingCache.close()
 	}
 }

@@ -25,9 +25,36 @@ describe('LIDMappingStore', () => {
 	const mockPnToLIDFunc = jest.fn<(jids: string[]) => Promise<LIDMapping[] | undefined>>()
 	let lidMappingStore: LIDMappingStore
 
+	/** all stores share one timer, so each test closes its own */
+	const stores: LIDMappingStore[] = []
+	const makeStore = (...args: ConstructorParameters<typeof LIDMappingStore>) => {
+		const store = new LIDMappingStore(...args)
+		stores.push(store)
+		return store
+	}
+
 	beforeEach(() => {
 		jest.clearAllMocks()
-		lidMappingStore = new LIDMappingStore(mockKeys, logger, mockPnToLIDFunc)
+		lidMappingStore = makeStore(mockKeys, logger, mockPnToLIDFunc)
+	})
+
+	afterEach(() => {
+		for (const store of stores.splice(0)) store.close()
+		jest.useRealTimers()
+	})
+
+	it('uses one timer, however many contacts it remembers and how often they are read', async () => {
+		// saving many pairs may give the event loop a turn in between
+		jest.useFakeTimers({ doNotFake: ['setImmediate'] })
+		// @ts-ignore
+		mockKeys.get.mockResolvedValue({})
+		const pairs = Array.from({ length: 256 }, (_, i) => ({ lid: `9${i}@lid`, pn: `1${i}@s.whatsapp.net` }))
+		await lidMappingStore.storeLIDPNMappings(pairs)
+		await lidMappingStore.storeLIDPNMappings(pairs)
+		expect(jest.getTimerCount()).toBe(1)
+
+		lidMappingStore.close()
+		expect(jest.getTimerCount()).toBe(0)
 	})
 
 	describe('getPNForLID', () => {
@@ -147,7 +174,7 @@ describe('LIDMappingStore', () => {
 				}
 			}
 			return {
-				store: new LIDMappingStore(keys as unknown as SignalKeyStoreWithTransaction, logger),
+				store: makeStore(keys as unknown as SignalKeyStoreWithTransaction, logger),
 				keys,
 				data
 			}
@@ -232,7 +259,7 @@ describe('LIDMappingStore', () => {
 					await work()
 				}
 			}
-			const store = new LIDMappingStore(keys as unknown as SignalKeyStoreWithTransaction, logger, undefined, mapping =>
+			const store = makeStore(keys as unknown as SignalKeyStoreWithTransaction, logger, undefined, mapping =>
 				received.push(mapping)
 			)
 
