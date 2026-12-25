@@ -55,6 +55,7 @@ import {
 } from '../Utils'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
+import { makePreKeyDigestCheck } from '../Utils/prekey-digest'
 import {
 	assertNodeErrorFree,
 	type BinaryNode,
@@ -471,20 +472,6 @@ export const makeSocket = (config: SocketConfig) => {
 	}
 
 	const getMediaHost = () => mediaHost
-
-	// Validate current key-bundle on server; on failure, trigger pre-key upload and rethrow
-	const digestKeyBundle = async (): Promise<void> => {
-		const res = await query({
-			tag: 'iq',
-			attrs: { to: S_WHATSAPP_NET, type: 'get', xmlns: 'encrypt' },
-			content: [{ tag: 'digest', attrs: {} }]
-		})
-		const digestNode = getBinaryNodeChild(res, 'digest')
-		if (!digestNode) {
-			await uploadPreKeys(INITIAL_PREKEY_COUNT)
-			throw new Error('encrypt/get digest returned no digest node')
-		}
-	}
 
 	// Rotate our signed pre-key on server; on failure, run digest as fallback and rethrow
 	const rotateSignedPreKey = async (): Promise<void> => {
@@ -1015,6 +1002,16 @@ export const makeSocket = (config: SocketConfig) => {
 			uploadPreKeysPromise = null
 		}
 	}
+
+	// Compares the keys the server holds for this device with ours, and uploads new ones when they differ
+	const digestKeyBundle = makePreKeyDigestCheck({
+		creds,
+		keys,
+		ev,
+		logger,
+		query,
+		uploadPreKeys
+	})
 
 	const verifyCurrentPreKeyExists = async () => {
 		const currentPreKeyId = creds.nextPreKeyId - 1
