@@ -987,8 +987,7 @@ export const makeSocket = (config: SocketConfig) => {
 					pendingCommit?.firstUnuploadedPreKeyId ?? 0
 				)
 				// a repair is done only if the server confirmed the keys that are current now
-				const isRepaired =
-					isStillNeeded && connection === connectionGeneration && creds.signedPreKey === signedPreKey
+				const isRepaired = isStillNeeded && connection === connectionGeneration && creds.signedPreKey === signedPreKey
 				ev.emit('creds.update', {
 					firstUnuploadedPreKeyId,
 					...(isRepaired && { lastPreKeyRepairTimestamp: unixTimestampSeconds() })
