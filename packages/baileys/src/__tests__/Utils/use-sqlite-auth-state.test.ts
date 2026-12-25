@@ -305,6 +305,23 @@ describeNodeSqlite('useSqliteAuthState across drivers', () => {
 		close()
 	})
 
+	it('reads what a transaction of the caller has written so far, also for a long list', async () => {
+		const DatabaseSync = await sqliteDriverLoaders['node:sqlite']()
+		const database: NodeSqliteDatabase = new DatabaseSync(':memory:')
+		const { state, close } = await useSqliteAuthStateBase({ dbPath: ':memory:', database })
+		const ids = Array.from({ length: 100 }, (_, i) => `user${i}`)
+		const saved = Object.fromEntries(ids.map(id => [id, 'old']))
+		await state.keys.set({ 'lid-mapping': saved })
+
+		database.exec('BEGIN')
+		await state.keys.set({ 'lid-mapping': { user1: 'new', user99: null } })
+		const { user99: _deleted, ...others } = saved
+		expect(await state.keys.get('lid-mapping', ids)).toEqual({ ...others, user1: 'new' })
+		database.exec('ROLLBACK')
+		expect(await state.keys.get('lid-mapping', ids)).toEqual(saved)
+		close()
+	})
+
 	it('makes no index on the type, and leaves the one of an existing file', async () => {
 		const DatabaseSync = await sqliteDriverLoaders['node:sqlite']()
 		const database: NodeSqliteDatabase = new DatabaseSync(':memory:')
