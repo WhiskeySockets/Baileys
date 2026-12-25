@@ -92,7 +92,7 @@ packages/proto/scripts/gate.sh                             # from the repo root
 
 Modules in `modules.json` that the bundle does not have are skipped and listed (`missing=` in the output). The live client does not put every protobuf module in its bootstrap script, so a module can be missing only because it is lazy-loaded. Either way its top-level types are kept from the previous schema (`kept=` in the output) until the next major.
 
-Known for the next update: from revision 1044822804 on, WA Web no longer has `LIDMigrationMapping` or `LIDMigrationMappingSyncPayload` (Baileys decodes the latter), and newer revisions rename or remove several other fields. Extracting 1057172481 gives 27 `buf breaking` findings against `1.1029496320.1`. `modules.json` lists `WAWebProtobufsAICommonDeprecated.pb` and `WAWebProtobufsAea.pb`, which newer revisions need; older revisions skip them.
+A field can use a type from a module that is not in `modules.json`, which happens when WhatsApp adds or splits a module. The extraction then fails and names the field and the module. Add the module to `modules.json` and run the update again. When two modules define the same message, list the newer one second: the later definition is used. `WAWebProtobufsCert.pb` follows `WACert.pb` for that reason.
 
 ## Automatic updates
 
