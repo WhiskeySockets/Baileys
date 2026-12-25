@@ -17,6 +17,7 @@ import type {
 	LTHashState,
 	MessageUpsertType,
 	PresenceData,
+	PrivacyExceptions,
 	SocketConfig,
 	WABusinessHoursConfig,
 	WABusinessProfile,
@@ -26,6 +27,7 @@ import type {
 	WAPatchName,
 	WAPresence,
 	WAPrivacyCallValue,
+	WAPrivacyExceptionCategory,
 	WAPrivacyGroupAddValue,
 	WAPrivacyMessagesValue,
 	WAPrivacyOnlineValue,
@@ -51,8 +53,10 @@ import {
 	newLTHashState,
 	normalizeUsername,
 	processSyncAction,
+	unixTimestampSeconds,
 	validateUsername
 } from '../Utils'
+import { parseAccountDisclosures, parseDisappearingMode, withDisappearingMode } from '../Utils/account-notifications'
 import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import { applyAppStatePage, requestAppStateKeys } from '../Utils/app-state'
 import { makeBoundedLRU } from '../Utils/bounded-lru'
@@ -71,6 +75,15 @@ import { decodeSyncActionData, encodeSyncActionData } from '../Utils/group-histo
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
 import { claimInboundMessage } from '../Utils/message-claim'
 import { MessageSecretStore } from '../Utils/message-secret-store'
+import {
+	applyPrivacyExceptionChanges,
+	buildPrivacyExceptionsQuery,
+	buildPrivacyExceptionsUpdate,
+	parsePrivacyExceptions,
+	type PrivacyExceptionChange,
+	readPrivacyExceptionChanges,
+	refusalCode
+} from '../Utils/privacy-exceptions'
 import processMessage from '../Utils/process-message'
 import { buildTcTokenFromJid, readTcToken } from '../Utils/tc-token-utils'
 import { normalizeUserJid } from '../Utils/user-jid'
@@ -137,13 +150,20 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		sendUnifiedSession,
 		registerSocketEndHandler,
 		registerConnectionEndHandler,
-		getMediaHost
+		getMediaHost,
+		learnLIDMappings
 	} = sock
 	const isBlockedNonAdminMessage = makeNonAdminMessageCheck(config, signalRepository.lidMapping, logger)
 
 	const getLIDForPN = signalRepository.lidMapping.getLIDForPN.bind(signalRepository.lidMapping)
 
 	let privacySettings: { [_: string]: string } | undefined
+	/** goes up when the settings change, so the answer to an older question isn't kept */
+	let privacyGeneration = 0
+	const forgetPrivacySettings = () => {
+		privacySettings = undefined
+		privacyGeneration++
+	}
 
 	/** Server-assigned AB props for protocol behavior. */
 	const serverProps = {
@@ -244,6 +264,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	const fetchPrivacySettings = async (force = false) => {
 		if (!privacySettings || force) {
+			const generation = privacyGeneration
 			const reply = await query({
 				tag: 'iq',
 				attrs: {
@@ -255,7 +276,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			})
 			const privacy = getBinaryNodeChild(reply, 'privacy')
 			if (!privacy) throw new Boom('missing privacy settings in query response', { statusCode: 502 })
-			privacySettings = reduceBinaryNodeToDictionary(privacy, 'category')
+			const settings = reduceBinaryNodeToDictionary(privacy, 'category')
+			if (generation !== privacyGeneration) return settings
+			privacySettings = settings
 		}
 
 		return privacySettings
@@ -317,6 +340,96 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		await privacyQuery('groupadd', value)
 	}
 
+	const fetchPrivacyExceptions = async (category: WAPrivacyExceptionCategory): Promise<PrivacyExceptions> => {
+		const fetchList = (addressingMode: PrivacyExceptions['addressingMode']) =>
+			query({
+				tag: 'iq',
+				attrs: { xmlns: 'privacy', to: S_WHATSAPP_NET, type: 'get' },
+				content: [buildPrivacyExceptionsQuery(category, addressingMode)]
+			})
+
+		// WA Web asks by phone number when the LID form is refused (WAWebQueryPrivacyDisallowedListUtil)
+		const reply = await fetchList('lid').catch(err => {
+			const code = refusalCode(err)
+			if (code === undefined || code === 429) throw err
+			logger.debug({ err, category }, 'privacy exceptions refused by LID, asking by phone number')
+			return fetchList('pn')
+		})
+		const { exceptions, pairs } = parsePrivacyExceptions(reply, category)
+		learnUsernames(exceptions.users.map(({ lid, username }) => ({ id: lid, username })))
+		await learnLIDMappings(pairs).catch(err =>
+			logger.warn({ err, pairs: pairs.length }, 'failed to store the LID mappings of the privacy exceptions')
+		)
+		return exceptions
+	}
+
+	const updatePrivacyExceptions = async (
+		current: PrivacyExceptions,
+		{ add = [], remove = [] }: { add?: string[]; remove?: string[] }
+	): Promise<PrivacyExceptions> => {
+		const { added, removed, lids, pns } = readPrivacyExceptionChanges(add, remove)
+		const { lidMapping } = signalRepository
+		// the list can be older than a number change, so what is stored now comes first
+		const lidOf = new Map<string, string>()
+		const numberOf = new Map<string, string>()
+		for (const { lid, phoneNumber } of current.users) {
+			if (!lid || !phoneNumber) continue
+			lidOf.set(phoneNumber, lid)
+			numberOf.set(lid, phoneNumber)
+		}
+
+		for (const pair of (pns.length && (await lidMapping.getLIDsForPNs(pns))) || []) {
+			lidOf.set(jidNormalizedUser(pair.pn), jidNormalizedUser(pair.lid))
+		}
+
+		const allLids = [...new Set([...lids, ...pns.flatMap(pn => lidOf.get(pn) ?? [])])]
+		for (const pair of (allLids.length && (await lidMapping.getPNsForLIDs(allLids))) || []) {
+			numberOf.set(jidNormalizedUser(pair.lid), jidNormalizedUser(pair.pn))
+		}
+
+		const describe = (jid: string, action: 'add' | 'remove'): [string, PrivacyExceptionChange] => {
+			const lid = lids.includes(jid) ? jid : lidOf.get(jid)
+			const phoneNumber = lid === jid ? numberOf.get(jid) : ((lid && numberOf.get(lid)) ?? jid)
+			const id = lid ?? jid
+			return [id, { action, id, ...(lid && { lid }), ...(phoneNumber && { phoneNumber }) }]
+		}
+
+		const additions = new Map([...added].map(jid => describe(jid, 'add')))
+		const removals = new Map([...removed].map(jid => describe(jid, 'remove')))
+		if ([...additions.keys()].some(id => removals.has(id))) {
+			throw new Boom('The same person is both added and removed', { statusCode: 400 })
+		}
+
+		const changes = [...additions.values(), ...removals.values()]
+		const conflict = () =>
+			new Boom('The privacy exceptions changed on another device, read them again', { statusCode: 409, data: 409 })
+		const reply = await query({
+			tag: 'iq',
+			attrs: { xmlns: 'privacy', to: S_WHATSAPP_NET, type: 'set' },
+			content: [buildPrivacyExceptionsUpdate(current, changes)]
+		}).catch(err => {
+			throw refusalCode(err) === 409 ? conflict() : err
+		})
+
+		// a refused category comes in a successful reply (WAWebSetPrivacyJob)
+		const category = getBinaryNodeChild(getBinaryNodeChild(reply, 'privacy'), 'category')
+		const error = getBinaryNodeChild(category, 'error')
+		if (error || category?.attrs.value === 'error') {
+			const code = Number(error?.attrs.code) || 500
+			throw code === 409
+				? conflict()
+				: new Boom(error?.attrs.text || 'WhatsApp refused the privacy exceptions', { statusCode: code, data: code })
+		}
+
+		const dhash = category?.attrs.dhash
+		privacyGeneration++
+		if (privacySettings) privacySettings = { ...privacySettings, [current.category]: 'contact_blacklist' }
+		if (!dhash)
+			throw new Boom('missing the new version of the privacy exceptions, read them again', { statusCode: 502 })
+
+		return { ...current, users: applyPrivacyExceptionChanges(current.users, changes), dhash }
+	}
+
 	const updateDefaultDisappearingMode = async (duration: number) => {
 		await query({
 			tag: 'iq',
@@ -334,6 +447,28 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				}
 			]
 		})
+	}
+
+	const fetchDefaultDisappearingMode = async () => {
+		const reply = await query({
+			tag: 'iq',
+			attrs: { xmlns: 'disappearing_mode', to: S_WHATSAPP_NET, type: 'get' }
+		})
+		const mode = parseDisappearingMode(getBinaryNodeChild(reply, 'disappearing_mode'))
+		if (!mode) throw new Boom('missing the disappearing mode in query response', { statusCode: 502 })
+
+		const accountSettings = withDisappearingMode(authState.creds.accountSettings, mode)
+		if (accountSettings) ev.emit('creds.update', { accountSettings })
+		return mode
+	}
+
+	const fetchAccountDisclosures = async () => {
+		const reply = await query({
+			tag: 'iq',
+			attrs: { xmlns: 'tos', to: S_WHATSAPP_NET, type: 'get' },
+			content: [{ tag: 'get_user_disclosures', attrs: { t: unixTimestampSeconds().toString() } }]
+		})
+		return parseAccountDisclosures(reply)
 	}
 
 	const getBotListV2 = async () => {
@@ -843,19 +978,22 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	const updateBlockStatus = async (jid: string, action: 'block' | 'unblock') => {
 		const normalizedJid = jidNormalizedUser(jid)
-		let lid: string
-		let pn_jid: string | undefined
+		const itemAttrs: BinaryNode['attrs'] = { action }
 
 		if (isLidUser(normalizedJid) || isHostedLidUser(normalizedJid)) {
-			lid = normalizedJid
+			itemAttrs.jid = normalizedJid
 
 			if (action === 'block') {
+				// a block names the person a second way, and WA Web says so when it has none (WAWebBlockUserJob)
 				const pn = await signalRepository.lidMapping.getPNForLID(normalizedJid)
-				if (!pn) {
-					throw new Boom(`Unable to resolve PN JID for LID: ${jid}`, { statusCode: 400 })
+				const username = pn ? undefined : getKnownUsername(normalizedJid)
+				if (pn) {
+					itemAttrs.pn_jid = jidNormalizedUser(pn)
+				} else if (username) {
+					itemAttrs.username = username
+				} else {
+					itemAttrs.unknown_identifier = 'true'
 				}
-
-				pn_jid = jidNormalizedUser(pn)
 			}
 		} else if (isPnUser(normalizedJid) || isHostedPnUser(normalizedJid)) {
 			const mapped = await signalRepository.lidMapping.getLIDForPN(normalizedJid)
@@ -863,30 +1001,13 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				throw new Boom(`Unable to resolve LID for PN JID: ${jid}`, { statusCode: 400 })
 			}
 
-			lid = mapped
+			itemAttrs.jid = jidNormalizedUser(mapped)
 
 			if (action === 'block') {
-				pn_jid = jidNormalizedUser(normalizedJid)
+				itemAttrs.pn_jid = normalizedJid
 			}
 		} else {
 			throw new Boom(`Invalid jid: ${jid}`, { statusCode: 400 })
-		}
-
-		const itemAttrs: {
-			action: 'block' | 'unblock'
-			jid: string
-			pn_jid?: string
-		} = {
-			action,
-			jid: lid
-		}
-
-		if (action === 'block') {
-			if (!pn_jid) {
-				throw new Boom(`pn_jid required for block: ${jid}`, { statusCode: 400 })
-			}
-
-			itemAttrs.pn_jid = pn_jid
 		}
 
 		await query({
@@ -1114,7 +1235,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		name: WAPatchName,
 		isInitialSync: boolean,
 		connection: number,
-		ensureAssignments = false
+		ensureAssignments = false,
+		onMutations?: (mutations: ChatMutation[]) => void
 	) => {
 		const saved = await readAppState(name)
 		const initialVersion = saved.version
@@ -1264,12 +1386,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			}
 		} finally {
 			if (!rebuild || committed) {
+				const synced = Object.values(mutations)
+				onMutations?.(synced)
 				// a directory rebuild answers a getter, so its events go out right away
-				await (ensureAssignments ? emitAppStateMutations : emitAppStateBatch)(
-					Object.values(mutations),
-					isInitialSync,
-					!initialVersion
-				)
+				await (ensureAssignments ? emitAppStateMutations : emitAppStateBatch)(synced, isInitialSync, !initialVersion)
 				// Compare with the final directory, as pages after the snapshot can restore what it lacks.
 				const { updates = [], replaced: fromSnapshot, directory } = reported ?? {}
 				const missing = fromSnapshot
@@ -1486,8 +1606,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 	}
 
-	const appPatch = ev.createBufferedFunction(async (patchCreate: WAPatchCreate) => {
-		const { type: name, index, syncAction, apiVersion } = patchCreate
+	/** sends one patch; the guards below look at the first change, so only archive and pin changes go together */
+	const sendAppPatch = ev.createBufferedFunction(async (first: WAPatchCreate, second?: WAPatchCreate) => {
+		const changes = second ? [first, second] : [first]
+		const { type: name } = first
 		const knownStatusAudienceChanges = remoteStatusAudienceChanges
 		const activeKeyId = () => {
 			const { myAppStateKeyId } = authState.creds
@@ -1504,13 +1626,24 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 
 		await appStatePatchMutex.mutex(name, async () => {
-			const assignment = name === 'regular' && (index[0] === 'agentChatAssignment' || index[0] === 'deviceAgent')
+			const assignment =
+				name === 'regular' && (first.index[0] === 'agentChatAssignment' || first.index[0] === 'deviceAgent')
+			/** the chat records an archive or pin change writes; empty for other changes */
+			const chatIndexes = changes
+				.filter(({ index }) => index[0] === 'archive' || index[0] === 'pin_v1')
+				.map(({ index }) => JSON.stringify(index))
+			let conflicted = false
+			let isContested = false
 			const upload = async () => {
-				const initial = await syncAppStateCollection(name, false, connection, assignment)
+				const initial = await syncAppStateCollection(name, false, connection, assignment, mutations => {
+					// After a conflict, the decision of another device about this chat can be newer than ours. What the first
+					// sync brings was there before our change, which then wins, as in WAWebSyncdAction.resolveConflicts.
+					isContested ||= conflicted && mutations.some(({ index }) => chatIndexes.includes(JSON.stringify(index)))
+				})
 				assertConnection()
 				if (!initial) throw new Boom('app-state collection is not synchronized', { statusCode: 409 })
 				// the patch replaces the whole setting, so an older copy could put back people another device just removed
-				if (syncAction.statusPrivacy && remoteStatusAudienceChanges !== knownStatusAudienceChanges) {
+				if (first.syncAction.statusPrivacy && remoteStatusAudienceChanges !== knownStatusAudienceChanges) {
 					throw new Boom(
 						'The status audience changed on another device, start again from the new settings.update value',
 						{
@@ -1519,8 +1652,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 					)
 				}
 
+				if (isContested) {
+					throw new Boom('Another device archived or pinned the chat at the same time', { data: 409, statusCode: 409 })
+				}
+
 				// a newer key can arrive while we wait for the lock and the sync
-				const { patch, state } = await encodeSyncdPatch(patchCreate, activeKeyId(), initial, getAppStateSyncKey)
+				const { patch, state } = await encodeSyncdPatch(changes, activeKeyId(), initial, getAppStateSyncKey)
 				assertConnection()
 				try {
 					await appStateQuery({
@@ -1530,8 +1667,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 					})
 				} catch (err) {
 					// another device changed the collection after our sync
-					if (err instanceof Boom && err.data === 409) return undefined
-					throw err
+					if (!(err instanceof Boom) || err.data !== 409) throw err
+					conflicted = true
+					return undefined
 				}
 
 				assertConnection()
@@ -1542,22 +1680,24 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			if (!uploaded) throw new Boom('conflict', { data: 409, statusCode: 409 })
 
 			const { initial, state } = uploaded
-			const mutation: ChatMutation = {
-				index,
-				operation: patchCreate.operation,
-				// round trip through the wire format: SyncActionData.fromObject drops the hand-coded field 97
-				syncAction: decodeSyncActionData(
-					encodeSyncActionData({
-						index: Buffer.from(JSON.stringify(index)),
-						value: syncAction,
-						version: apiVersion
-					})
-				)
-			}
+			const mutations = changes.map(
+				({ index, operation, syncAction, apiVersion }): ChatMutation => ({
+					index,
+					operation,
+					// round trip through the wire format: SyncActionData.fromObject drops the hand-coded field 97
+					syncAction: decodeSyncActionData(
+						encodeSyncActionData({
+							index: Buffer.from(JSON.stringify(index)),
+							value: syncAction,
+							version: apiVersion
+						})
+					)
+				})
+			)
 			if (assignment) {
 				const { agents, chats, updates } = await applyAssignments(
 					initial.chatAssignments,
-					[mutation],
+					mutations,
 					signalRepository.lidMapping,
 					authState.creds.me
 				)
@@ -1574,12 +1714,16 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			await saveAppState(name, state)
 			if (config.emitOwnEvents) {
 				const { onMutation } = newAppStateChunkHandler(false)
-				onMutation(mutation, syncAction.userStatusMuteAction ? await statusMuteAliases([mutation]) : undefined)
+				const isStatusMute = mutations.some(({ index }) => index[0] === 'userStatusMute')
+				const aliases = isStatusMute ? await statusMuteAliases(mutations) : undefined
+				mutations.forEach(mutation => onMutation(mutation, aliases))
 			} else {
-				void messageSecretStore.applySyncAction(mutation)
+				for (const mutation of mutations) void messageSecretStore.applySyncAction(mutation)
 			}
 		})
 	})
+
+	const appPatch = (patchCreate: WAPatchCreate) => sendAppPatch(patchCreate)
 
 	/** fetch AB props */
 	const fetchProps = async () => {
@@ -1664,7 +1808,18 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 
 		const patch = chatModificationToAppPatch(mod, jid)
-		return appPatch(patch)
+		// A chat is never both archived and pinned, so WA Web sends both changes in one patch
+		// (WAWebArchiveChatSync.getMutationsForArchive, WAWebPinChatSync.getMutationsForPin)
+		let opposite: WAPatchCreate | undefined
+		if ('archive' in mod && mod.archive) {
+			opposite = chatModificationToAppPatch({ pin: false }, jid)
+		} else if ('pin' in mod && mod.pin) {
+			// without messages too: devices apply an unarchive whatever its message range is
+			opposite = chatModificationToAppPatch({ archive: false, lastMessages: mod.lastMessages ?? {} }, jid)
+		}
+
+		if (opposite) opposite.syncAction.timestamp = patch.syncAction.timestamp
+		return sendAppPatch(patch, opposite)
 	}
 
 	/**
@@ -2072,6 +2227,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	ws.on('CB:presence', handlePresenceUpdate)
 	ws.on('CB:chatstate', handlePresenceUpdate)
 
+	// another device changed a privacy setting: the next read asks again (WAWebPrivacyAccountSyncNotification)
+	ws.on('CB:notification,type:account_sync,privacy', forgetPrivacySettings)
+
 	ws.on('CB:ib,,dirty', async (node: BinaryNode) => {
 		const { attrs } = getBinaryNodeChild(node, 'dirty')!
 		const type = attrs.type
@@ -2202,7 +2360,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 
 		syncState = SyncState.Connecting
-		privacySettings = undefined
+		forgetPrivacySettings()
 	})
 
 	registerSocketEndHandler(() => {
@@ -2263,12 +2421,16 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		updateCallPrivacy,
 		updateMessagesPrivacy,
 		updateLastSeenPrivacy,
+		fetchPrivacyExceptions,
+		updatePrivacyExceptions,
 		updateOnlinePrivacy,
 		updateProfilePicturePrivacy,
 		updateStatusPrivacy,
 		updateReadReceiptsPrivacy,
 		updateGroupsAddPrivacy,
 		updateDefaultDisappearingMode,
+		fetchDefaultDisappearingMode,
+		fetchAccountDisclosures,
 		getBusinessProfile,
 		resyncAppState,
 		chatModify,

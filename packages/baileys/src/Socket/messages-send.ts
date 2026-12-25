@@ -23,6 +23,8 @@ import type {
 	MessageRelayOptions,
 	MiscMessageGenerationOptions,
 	PollAddOptionOptions,
+	ReportChatOptions,
+	ReportChatResult,
 	SendGroupHistoryOptions,
 	SendGroupHistoryResult,
 	SocketConfig,
@@ -84,6 +86,7 @@ import {
 	prepareMessageForBot
 } from '../Utils/bot-message'
 import { makeBoundedLRU } from '../Utils/bounded-lru'
+import { buildChatReport, readReportedJid } from '../Utils/chat-report'
 import {
 	buildGroupHistoryReportingNode,
 	buildPollAddOptionLists,
@@ -2914,6 +2917,30 @@ export const makeMessagesSocket = (
 		return 'text'
 	}
 
+	const reportChat = async (jid: string, { messages, subject }: ReportChatOptions): Promise<ReportChatResult> => {
+		const reported = readReportedJid(jid)
+		// checks the messages, so it comes before the question for the name of the group
+		const report = buildChatReport({
+			jid: reported,
+			messages,
+			subject,
+			getMessageType,
+			getMediaType: getEncMediaType
+		})
+		if (isJidGroup(reported)) {
+			report.attrs.subject ??=
+				(await cachedGroupMetadata?.(reported))?.subject ?? (await groupMetadata(reported)).subject
+		}
+
+		const reply = await query({
+			tag: 'iq',
+			attrs: { to: S_WHATSAPP_NET, type: 'set', xmlns: 'spam' },
+			content: [report]
+		})
+		const reportId = getBinaryNodeChild(reply, 'report')?.attrs.id
+		return reportId ? { reportId } : {}
+	}
+
 	const issuePrivacyTokens = async (jids: string[], timestamp?: number) => {
 		const t = (timestamp ?? unixTimestampSeconds()).toString()
 		const result = await query({
@@ -3458,6 +3485,7 @@ export const makeMessagesSocket = (
 		scheduledMessageCache,
 		unscheduleMessage,
 		issuePrivacyTokens,
+		reportChat,
 		assertSessions,
 		relayMessage,
 		sendGroupHistory,

@@ -238,9 +238,9 @@ export const isAppStateSyncIrrecoverable = (error: any, attempts: number): boole
 }
 
 /**
- * Encrypts a change to a collection so it can be sent.
+ * Encrypts one or more changes to a collection so they can be sent.
  *
- * @param patchCreate - the change
+ * @param patchCreate - the change, or several changes to the same collection that must apply together
  * @param myAppStateKeyId - the ID of the key to use, `myAppStateKeyId` of the credentials
  * @param state - the collection's state
  * @param getAppStateSyncKey - finds a key by its ID
@@ -248,11 +248,17 @@ export const isAppStateSyncIrrecoverable = (error: any, attempts: number): boole
  * @throws `Boom` if the key is missing. See {@link isMissingKeyError}
  */
 export const encodeSyncdPatch = async (
-	{ type, index, syncAction, apiVersion, operation }: WAPatchCreate,
+	patchCreate: WAPatchCreate | WAPatchCreate[],
 	myAppStateKeyId: string,
 	state: LTHashState,
 	getAppStateSyncKey: FetchAppStateSyncKey
 ) => {
+	const changes = Array.isArray(patchCreate) ? patchCreate : [patchCreate]
+	const type = changes[0]?.type
+	if (!type || changes.some(change => change.type !== type)) {
+		throw new Boom('A patch needs one or more changes to the same collection', { statusCode: 400 })
+	}
+
 	const key = !!myAppStateKeyId ? await getAppStateSyncKey(myAppStateKeyId) : undefined
 	if (!key) {
 		throw new Boom(`myAppStateKey ("${myAppStateKeyId}") not present`, { data: { isMissingKey: true } })
@@ -262,28 +268,46 @@ export const encodeSyncdPatch = async (
 
 	state = { ...state, indexValueMap: { ...state.indexValueMap } }
 
-	const indexBuffer = Buffer.from(JSON.stringify(index))
-	const encoded = encodeSyncActionData({
-		index: indexBuffer,
-		value: syncAction,
-		padding: new Uint8Array(0),
-		version: apiVersion
-	})
-
 	const keyValue = mutationKeys(key.keyData!)
-
-	const encValue = aesEncrypt(encoded, keyValue.valueEncryptionKey)
-	const valueMac = generateContentMac(
-		operation === proto.SyncdMutation.SyncdOperation.SET ? 1 : 2,
-		encValue,
-		encKeyId,
-		keyValue.valueMacKey
-	)
-	const indexMac = generateIndexMac(indexBuffer, keyValue.indexKey)
-
-	// update LT hash
 	const generator = makeLtHashGenerator(state)
-	generator.mix({ indexMac, valueMac, operation })
+	const valueMacs: Uint8Array[] = []
+	const mutations: proto.ISyncdMutation[] = []
+
+	for (const { index, syncAction, apiVersion, operation } of changes) {
+		const indexBuffer = Buffer.from(JSON.stringify(index))
+		const encoded = encodeSyncActionData({
+			index: indexBuffer,
+			value: syncAction,
+			padding: new Uint8Array(0),
+			version: apiVersion
+		})
+
+		const encValue = aesEncrypt(encoded, keyValue.valueEncryptionKey)
+		const valueMac = generateContentMac(
+			operation === proto.SyncdMutation.SyncdOperation.SET ? 1 : 2,
+			encValue,
+			encKeyId,
+			keyValue.valueMacKey
+		)
+		const indexMac = generateIndexMac(indexBuffer, keyValue.indexKey)
+
+		// update LT hash
+		generator.mix({ indexMac, valueMac, operation })
+		valueMacs.push(valueMac)
+		mutations.push({
+			operation: operation,
+			record: {
+				index: {
+					blob: indexMac
+				},
+				value: {
+					blob: Buffer.concat([encValue, valueMac])
+				},
+				keyId: { id: encKeyId }
+			}
+		})
+	}
+
 	Object.assign(state, generator.finish())
 
 	state.version += 1
@@ -292,23 +316,10 @@ export const encodeSyncdPatch = async (
 	const snapshotMac = generateCoreSnapshotMac(state.hash, version, type, keyValue.snapshotMacKey)
 
 	const patch: proto.ISyncdPatch = {
-		patchMac: generateCorePatchMac(snapshotMac, [valueMac], version, type, keyValue.patchMacKey),
+		patchMac: generateCorePatchMac(snapshotMac, valueMacs, version, type, keyValue.patchMacKey),
 		snapshotMac: snapshotMac,
 		keyId: { id: encKeyId },
-		mutations: [
-			{
-				operation: operation,
-				record: {
-					index: {
-						blob: indexMac
-					},
-					value: {
-						blob: Buffer.concat([encValue, valueMac])
-					},
-					keyId: { id: encKeyId }
-				}
-			}
-		]
+		mutations
 	}
 
 	return { patch, state }
@@ -761,9 +772,11 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 	const getMessageRange = (lastMessages: LastMessageList) => {
 		let messageRange: proto.SyncActionValue.ISyncActionMessageRange
 		if (Array.isArray(lastMessages)) {
-			const lastMsg = lastMessages[lastMessages.length - 1]
 			messageRange = {
-				lastMessageTimestamp: lastMsg?.messageTimestamp,
+				// callers pass them in either order
+				lastMessageTimestamp: lastMessages.length
+					? lastMessages.reduce((last, m) => Math.max(last, toNumber(m.messageTimestamp)), 0)
+					: undefined,
 				messages: lastMessages?.length
 					? lastMessages.map(m => {
 							if (!m.key?.id || !m.key?.remoteJid) {
@@ -778,11 +791,8 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 								throw new Boom('Missing timestamp in last message list', { statusCode: 400, data: m })
 							}
 
-							if (m.key.participant) {
-								m.key.participant = jidNormalizedUser(m.key.participant)
-							}
-
-							return m
+							const participant = m.key.participant ? jidNormalizedUser(m.key.participant) : m.key.participant
+							return { key: { ...m.key, participant }, timestamp: m.messageTimestamp }
 						})
 					: undefined
 			}
@@ -1198,6 +1208,8 @@ export const processSyncAction = (
 			{
 				id,
 				pinned: action.pinAction?.pinned ? toNumber(action.timestamp) : null,
+				// a pinned chat is never archived (WAWebPinChatSync.applyUpdates)
+				...(action.pinAction?.pinned ? { archived: false } : {}),
 				conditional: getChatUpdateConditional(id!, undefined)
 			}
 		])
