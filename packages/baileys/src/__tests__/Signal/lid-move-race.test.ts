@@ -468,6 +468,69 @@ describe('a session that moves to its LID while it is used', () => {
 		await expectOneWorkingSession(alice, bob)
 	})
 
+	describe('the session of a contact whose LID or number is part of a failed move', () => {
+		const [otherPn, otherLid] = ['6666666666@s.whatsapp.net', '4444444444@lid']
+		const failMove = async (alice: Party) => {
+			const save = alice.holdSave(lidRow)
+			const move = alice.repo.migrateSession(pn, lid)
+			await save.started
+			save.release(new Error('store is down'))
+			await expect(move).rejects.toThrow('store is down')
+		}
+
+		it.each([
+			['its number', 'the LID before', { pn, lid: otherLid }, pn, lid, 'session/4444444444_1.0'],
+			['its LID', 'the number before', { pn: otherPn, lid }, otherPn, pn, lidRow],
+			['only its number', 'the LID, which has another number', { pn: otherPn, lid }, pn, lid, pnRow]
+		])('stays when %s is still in use and %s is deleted', async (_, __, pair, owner, deleted, row) => {
+			const { alice, bob } = await makePair()
+			await failMove(alice)
+			// a transaction of the app saves only the pair
+			await alice.keys.transaction(() => alice.repo.lidMapping.storeLIDPNMappings([pair]), 'app')
+			await inject(alice, bob, owner)
+			expect(alice.rows.has(row)).toBe(true)
+			// the pair is only in the store by now
+			;(alice.repo.lidMapping as any).mappingCache.flushAll()
+			await alice.repo.deleteSession([deleted])
+			expect(alice.rows.has(row)).toBe(true)
+			expect(await decrypt(bob, aliceJid, await encrypt(alice, owner, 'still here'))).toBe('still here')
+		})
+	})
+
+	it('is deleted while the moves of other contacts keep failing', async () => {
+		const { alice, bob } = await makePair()
+		const [otherPn, otherLid] = ['6666666666@s.whatsapp.net', '7777777777@lid']
+		await inject(alice, bob, otherPn)
+		// the note about a failed move makes the deletion look for copies
+		const save = alice.holdSave(lidRow)
+		const move = alice.repo.migrateSession(pn, lid)
+		await save.started
+		save.release(new Error('store is down'))
+		await expect(move).rejects.toThrow('store is down')
+
+		const { transactWith } = alice.keys
+		let deletes = 0
+		alice.keys.transactWith = async (scope, work) => {
+			const isDeletion = scope.records.some(({ type, id }) => type === 'session' && id === '2222222222.0')
+			if (isDeletion && !alice.keys.isInTransaction()) {
+				// more than it ever needs, so that the test ends
+				if (++deletes > 10) throw new Error('goes on for ever')
+				const other = alice.holdSave('session/7777777777_1.0')
+				const failing = alice.repo.migrateSession(otherPn, otherLid)
+				await other.started
+				other.release(new Error('store is down'))
+				await expect(failing).rejects.toThrow('store is down')
+			}
+
+			return transactWith(scope, work)
+		}
+
+		await alice.repo.deleteSession([pn])
+		expect(deletes).toBe(1)
+		expect(alice.rows.has(pnRow)).toBe(false)
+		expect(alice.rows.has(lidRow)).toBe(false)
+	})
+
 	it.each([pn, lid])('leaves no copy of a failed move behind when it is deleted by %s', async jid => {
 		const { alice, bob } = await makePair()
 		const copy = structuredClone(alice.rows.get(pnRow))

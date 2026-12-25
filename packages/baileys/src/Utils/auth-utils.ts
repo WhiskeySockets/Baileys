@@ -430,6 +430,8 @@ export const addTransactionCapability = (
 
 		isInTransaction,
 
+		currentTransaction: () => txStorage.getStore(),
+
 		onTransactionEnd: listener => {
 			const ctx = txStorage.getStore()
 			// what is written after the end is ignored; the caller finishes first, so it can be undone
