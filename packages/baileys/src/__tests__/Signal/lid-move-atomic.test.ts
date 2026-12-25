@@ -147,6 +147,30 @@ describe.each(['file', 'sqlite'])('saving many LID pairs of contacts with sessio
 		expect(await next.repo.validateSession(pnOf(7))).toEqual({ exists: true })
 	})
 
+	it('never leaves a session at the LID without its identity key', async () => {
+		await addSessions(await load())
+		const state = await load()
+		const row = '5500000007_1.0'
+		const keys = state.keys
+		const inParts: SignalKeyStore = {
+			...keys,
+			get: (type, ids) => keys.get(type, ids),
+			set: async data => {
+				for (const [type, records] of Object.entries(data)) {
+					for (const [id, value] of Object.entries(records)) {
+						if (type === 'identity-key' && id === row) throw new Error('disk is full')
+						await keys.set({ [type]: { [id]: value } })
+					}
+				}
+			}
+		}
+		const { repo } = await open({ creds: state.creds, keys: inParts })
+		await expect(repo.lidMapping.storeLIDPNMappings([pairs[7]!])).rejects.toThrow('disk is full')
+		expect(await (await load()).keys.get('session', [row, '4400000007.0'])).toEqual({
+			'4400000007.0': expect.anything()
+		})
+	})
+
 	it.each(['4400000001.5_status', '4400000001_128.99', '4400000001_128.99_status'])(
 		'moves %s when no list says which devices there are',
 		async row => {
