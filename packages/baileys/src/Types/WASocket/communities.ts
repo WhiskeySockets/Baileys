@@ -3,6 +3,36 @@ import type { GroupMetadata, ParticipantAction } from '../GroupMetadata'
 import type { WAMessageKey } from '../Message'
 import type { GroupSetting, JoinRequest, JoinRequestResult, ParticipantUpdateResult } from './groups'
 
+/** A group visible in the community directory. */
+export type CommunitySubgroup = {
+	/** The group's JID. */
+	id: string
+	/** The community's JID. */
+	parentGroupId: string
+	/** The group's name. */
+	subject: string
+	/** When the name was set, in Unix seconds. */
+	subjectTime: number
+	/** Whether this is the announcements group. */
+	defaultSubgroup: boolean
+	/** Whether this is the general chat. */
+	generalSubgroup: boolean
+	/** Whether the group is hidden. */
+	hiddenSubgroup: boolean
+	/** Whether admins must approve requests to join. */
+	membershipApprovalMode: boolean
+	/** Whether a request to join is pending. */
+	membershipApprovalRequest: boolean
+}
+
+/** The current size of one subgroup. */
+export type CommunitySubgroupCount = {
+	/** The subgroup's JID. */
+	id: string
+	/** How many people are in it. */
+	participantCount: number
+}
+
 /** A group in a community. */
 export type LinkedGroup = {
 	/** The group's JID. */
@@ -35,6 +65,24 @@ export type CommunityLinkedGroups = {
  * @see https://baileys.wiki/features/communities
  */
 export type WASocketCommunities = {
+	/**
+	 * Lists visible subgroups, starting with the announcements group.
+	 *
+	 * @param parent - the community JID
+	 * @param hint - a subgroup you already belong to
+	 * @returns the directory, including groups you can ask to join
+	 */
+	communitySubgroups: (parent: string, hint?: string) => Promise<CommunitySubgroup[]>
+
+	/**
+	 * Counts members without fetching their identities.
+	 *
+	 * @param parent - the community JID
+	 * @param hint - a subgroup you already belong to
+	 * @returns the counts supplied by WhatsApp
+	 */
+	communitySubgroupCounts: (parent: string, hint?: string) => Promise<CommunitySubgroupCount[]>
+
 	/**
 	 * Fetches a community's info and members.
 	 *

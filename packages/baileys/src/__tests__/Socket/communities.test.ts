@@ -1,7 +1,7 @@
 import { jest } from '@jest/globals'
 import { AbstractSocketClient } from '../../Socket/Client/types'
 import type { BinaryNode } from '../../WABinary'
-import { decodeBinaryNode } from '../../WABinary'
+import { decodeBinaryNode, getBinaryNodeChild } from '../../WABinary'
 
 /** every node the socket sent, decoded */
 const sent: BinaryNode[] = []
@@ -359,5 +359,77 @@ describe('community queries', () => {
 				admin: 'admin'
 			}
 		])
+	})
+})
+
+const parent = '100@g.us'
+const group = '101@g.us'
+const hint = '102@g.us'
+
+const mexReply = (data: unknown) => (request: BinaryNode) =>
+	iqResult(request, [{ tag: 'result', attrs: {}, content: Buffer.from(JSON.stringify({ data })) }])
+
+const expectMex = (queryId: string, variables: unknown) => {
+	const request = sent.at(-1)
+	expect(request?.attrs).toMatchObject({ type: 'get', xmlns: 'w:mex', to: '@s.whatsapp.net' })
+	const q = getBinaryNodeChild(request, 'query')
+	expect(q?.attrs.query_id).toBe(queryId)
+	expect(JSON.parse(Buffer.from(q?.content as Uint8Array).toString())).toEqual({ variables })
+}
+
+describe('community directory', () => {
+	it('lists the announcements group first and reads subgroup counts separately', async () => {
+		const { sock, teardown } = await setup()
+		try {
+			const node = {
+				id: group,
+				subject: { value: 'General', creation_time: '123' },
+				properties: { general_chat: true, hidden_group: true, membership_approval_mode_enabled: true },
+				membership_approval_requests: { total_count: 1 }
+			}
+			reply = mexReply({
+				xwa2_group_query_by_id: {
+					default_sub_group: { id: hint, subject: { value: 'News', creation_time: '100' } },
+					sub_groups: { edges: [{ node }] }
+				}
+			})
+			expect(await sock.communitySubgroups(parent, hint)).toMatchObject([
+				{ id: hint, defaultSubgroup: true, subject: 'News' },
+				{
+					id: group,
+					defaultSubgroup: false,
+					parentGroupId: parent,
+					subject: 'General',
+					subjectTime: 123,
+					generalSubgroup: true,
+					hiddenSubgroup: true,
+					membershipApprovalMode: true,
+					membershipApprovalRequest: true
+				}
+			])
+			expectMex('9935467776504344', { group_id: parent, query_context: 'INTERACTIVE', sub_group_hint_id: hint })
+			reply = mexReply({
+				xwa2_group_query_by_id: { sub_groups: { edges: [{ node: { id: group, total_participants_count: 12 } }] } }
+			})
+			expect(await sock.communitySubgroupCounts(parent, hint)).toEqual([{ id: group, participantCount: 12 }])
+			expectMex('24079399904996141', {
+				input: { group_jid: parent, query_context: 'INTERACTIVE', sub_group_jid_hint: hint }
+			})
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('rejects missing announcements, incomplete edges and invalid hints', async () => {
+		const { sock, teardown } = await setup()
+		try {
+			await expect(sock.communitySubgroups(parent, '7@lid')).rejects.toMatchObject({ output: { statusCode: 400 } })
+			expect(sent).toHaveLength(0)
+			reply = mexReply({ xwa2_group_query_by_id: { sub_groups: { edges: [{ node: null }] } } })
+			await expect(sock.communitySubgroups(parent)).rejects.toMatchObject({ output: { statusCode: 502 } })
+			await expect(sock.communitySubgroupCounts(parent)).rejects.toMatchObject({ output: { statusCode: 502 } })
+		} finally {
+			await teardown()
+		}
 	})
 })

@@ -34,6 +34,8 @@ export enum XWAPaths {
 	xwa2_message_capping_info = 'xwa2_message_capping_info',
 	/** Change a setting of a group. */
 	xwa2_group_update_property = 'xwa2_group_update_property',
+	/** Read a community and its groups. */
+	xwa2_group_query_by_id = 'xwa2_group_query_by_id',
 	/** Read a catalog. */
 	xwa_product_catalog_get_product_catalog = 'xwa_product_catalog_get_product_catalog',
 	/** Read a catalog's collections. */
@@ -42,6 +44,10 @@ export enum XWAPaths {
 
 /** The IDs of WhatsApp's GraphQL queries. WhatsApp can change them in new versions of WhatsApp Web. */
 export enum QueryIds {
+	/** List a community's groups. */
+	COMMUNITY_SUBGROUPS = '9935467776504344',
+	/** Count members in each subgroup. */
+	COMMUNITY_SUBGROUP_COUNTS = '24079399904996141',
 	/** Create a channel. */
 	CREATE = '8823471724422422',
 	/** Change a channel's name, description or picture. */

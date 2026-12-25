@@ -1,12 +1,17 @@
+import { Boom } from '@hapi/boom'
 import { proto } from 'protococktail'
 import {
+	type CommunitySubgroup,
+	type CommunitySubgroupCount,
 	type GroupMetadata,
 	type GroupParticipant,
 	type ParticipantAction,
+	QueryIds,
 	type SocketConfig,
 	WAMessageAddressingMode,
 	type WAMessageKey,
-	WAMessageStubType
+	WAMessageStubType,
+	XWAPaths
 } from '../Types'
 import { generateMessageID, generateMessageIDV2, unixTimestampSeconds } from '../Utils'
 import {
@@ -14,6 +19,7 @@ import {
 	getBinaryNodeChild,
 	getBinaryNodeChildren,
 	getBinaryNodeChildString,
+	isJidGroup,
 	isLidUser,
 	isPnUser,
 	jidEncode,
@@ -21,6 +27,53 @@ import {
 } from '../WABinary'
 import { makeBusinessSocket } from './business'
 import { extractGroupMetadata } from './groups'
+import { executeWMexQuery } from './mex'
+
+type SubgroupNode = {
+	id: string
+	subject: { value: string; creation_time: string | number }
+	properties?: { general_chat?: boolean; hidden_group?: boolean; membership_approval_mode_enabled?: boolean }
+	membership_approval_requests?: { total_count?: number }
+}
+
+type Edges<T> = { edges: { node: T }[] }
+
+const malformedCommunityReply = () => new Boom('Invalid community response', { statusCode: 502 })
+
+const groupJid = (id: string) => typeof id === 'string' && isJidGroup(id) && /^\d+(?:-\d+)?@g\.us$/.test(id)
+
+const checkGroups = (...ids: string[]) => {
+	if (!ids.every(groupJid)) throw new Boom('Expected a group JID', { statusCode: 400 })
+}
+
+const edgeNodes = <T extends { id: string }>(connection?: Edges<T>) => {
+	if (!Array.isArray(connection?.edges)) throw malformedCommunityReply()
+	return connection.edges.map(edge => {
+		if (!groupJid(edge?.node?.id)) throw malformedCommunityReply()
+		return edge.node
+	})
+}
+
+const subgroupInfo = (parentGroupId: string, node: SubgroupNode, defaultSubgroup = false): CommunitySubgroup => {
+	if (
+		!groupJid(node?.id) ||
+		typeof node.subject?.value !== 'string' ||
+		node.subject.creation_time == null ||
+		!Number.isFinite(Number(node.subject.creation_time))
+	)
+		throw malformedCommunityReply()
+	return {
+		id: node.id,
+		parentGroupId,
+		subject: node.subject.value,
+		subjectTime: Number(node.subject.creation_time),
+		defaultSubgroup,
+		generalSubgroup: node.properties?.general_chat === true,
+		hiddenSubgroup: node.properties?.hidden_group === true,
+		membershipApprovalMode: node.properties?.membership_approval_mode_enabled === true,
+		membershipApprovalRequest: (node.membership_approval_requests?.total_count ?? 0) > 0
+	}
+}
 
 export const makeCommunitiesSocket = (config: SocketConfig) => {
 	const sock = makeBusinessSocket(config)
@@ -37,6 +90,16 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 			},
 			content
 		})
+
+	const communityDirectory = <T>(parent: string, hint: string | undefined, queryId: QueryIds) => {
+		checkGroups(parent)
+		if (hint !== undefined) checkGroups(hint)
+		const variables =
+			queryId === QueryIds.COMMUNITY_SUBGROUP_COUNTS
+				? { input: { group_jid: parent, query_context: 'INTERACTIVE', sub_group_jid_hint: hint } }
+				: { group_id: parent, query_context: 'INTERACTIVE', sub_group_hint_id: hint }
+		return executeWMexQuery<T>(variables, queryId, XWAPaths.xwa2_group_query_by_id, query, sock.generateMessageTag)
+	}
 
 	const communityMetadata = async (jid: string) => {
 		const result = await communityQuery(jid, 'get', [{ tag: 'query', attrs: { request: 'interactive' } }])
@@ -226,6 +289,29 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 					content: [{ tag: 'group', attrs: { jid: groupJid } }]
 				}
 			])
+		},
+		communitySubgroups: async (parent: string, hint?: string): Promise<CommunitySubgroup[]> => {
+			const data = await communityDirectory<{ default_sub_group: SubgroupNode; sub_groups: Edges<SubgroupNode> }>(
+				parent,
+				hint,
+				QueryIds.COMMUNITY_SUBGROUPS
+			)
+			if (!data?.default_sub_group) throw malformedCommunityReply()
+			return [
+				subgroupInfo(parent, data.default_sub_group, true),
+				...edgeNodes(data.sub_groups).map(node => subgroupInfo(parent, node))
+			]
+		},
+		communitySubgroupCounts: async (parent: string, hint?: string): Promise<CommunitySubgroupCount[]> => {
+			const data = await communityDirectory<{ sub_groups: Edges<{ id: string; total_participants_count: number }> }>(
+				parent,
+				hint,
+				QueryIds.COMMUNITY_SUBGROUP_COUNTS
+			)
+			return edgeNodes(data?.sub_groups).map(({ id, total_participants_count: participantCount }) => {
+				if (!Number.isSafeInteger(participantCount) || participantCount < 0) throw malformedCommunityReply()
+				return { id, participantCount }
+			})
 		},
 		communityFetchLinkedGroups: async (jid: string) => {
 			let communityJid = jid
