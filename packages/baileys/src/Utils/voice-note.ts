@@ -240,13 +240,14 @@ const streamSource = (chunks: AsyncGenerator<Buffer>) => {
 
 /**
  * Looks at the start of the audio. A stream or download can be read only once, so it comes back as a new stream.
- * Without `issues`, the audio starts too far into a stream to look at it.
+ * Without `issues`, the audio starts too far into a stream to look at it. A stream that is not read afterwards has
+ * to be closed with `close`.
  */
 const inspect = async (
 	media: WAMediaUpload,
 	find: (source: ByteSource) => Promise<VoiceNoteIssue[]>,
 	opts?: ReadOptions
-): Promise<{ media: WAMediaUpload; issues?: VoiceNoteIssue[] }> => {
+): Promise<{ media: WAMediaUpload; issues?: VoiceNoteIssue[]; close?: () => Promise<unknown> }> => {
 	if (Buffer.isBuffer(media)) {
 		return { media, issues: await find(bufferSource(media)) }
 	}
@@ -261,7 +262,8 @@ const inspect = async (
 	const issues = await find(source)
 	return {
 		media: { stream: Readable.from(replay(state.read, chunks), { objectMode: false }) },
-		issues: state.isOverLimit ? undefined : issues
+		issues: state.isOverLimit ? undefined : issues,
+		close: () => chunks.return(undefined)
 	}
 }
 
@@ -355,7 +357,9 @@ const createPacketReader = () => {
 	let serial: number | undefined
 	let index = 0
 	/** the packet that goes on in the next page */
-	let open: { parts: Buffer[]; size: number; page: number } | undefined
+	let open: { parts: Buffer[]; size: number } | undefined
+	/** the number of the last page of this stream */
+	let lastPage: number | undefined
 
 	/** Checks that the page goes on where the last one ended. A page of any other stream is not the audio */
 	const isNextPage = (page: OggPage, firstPacket: Buffer | undefined, isContinued: boolean, number: number) => {
@@ -367,15 +371,18 @@ const createPacketReader = () => {
 
 			serial = page.serial
 			index = 0
+			lastPage = undefined
 		}
 
 		if (page.serial !== serial) {
 			return false
 		}
 
-		if (open && (!isContinued || number !== open.page + 1)) {
+		if ((open && !isContinued) || (lastPage !== undefined && number !== lastPage + 1)) {
 			throw damaged('a page is missing')
 		}
+
+		lastPage = number
 
 		return true
 	}
@@ -403,16 +410,12 @@ const createPacketReader = () => {
 				continue
 			}
 
-			open ??= { parts: [], size: 0, page: 0 }
+			open ??= { parts: [], size: 0 }
 			open.size = size
 			if (!isTags) {
 				// a copy, so that a few bytes don't keep a whole chunk in memory
 				open.parts.push(Buffer.from(part.data))
 			}
-		}
-
-		if (open) {
-			open.page = number
 		}
 
 		const last = packets.at(-1)
@@ -678,8 +681,9 @@ export const prepareVoiceNote = async (
 		return unchanged
 	}
 
-	const { media: source, issues } = await inspect(media, findIssues, opts)
+	const { media: source, issues, close } = await inspect(media, findIssues, opts)
 	if (issues?.includes('damaged')) {
+		await close?.()
 		throw damaged('it holds no intact audio')
 	}
 

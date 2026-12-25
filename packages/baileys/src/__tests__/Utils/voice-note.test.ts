@@ -438,6 +438,14 @@ describe('a voice note with convertAudio', () => {
 			])
 		],
 		[
+			'misses a page between two packets',
+			Buffer.concat([
+				...headers(),
+				first,
+				oggPage({ payload: singleFrames(frames(1))[0]!, granule: 2880, sequence: 4 })
+			])
+		],
+		[
 			'has a packet that says it holds no frames',
 			Buffer.concat([...headers(), first, oggPage({ payload: Buffer.from([TOC | 3, 0]), granule: 960, sequence: 3 })])
 		],
@@ -452,6 +460,15 @@ describe('a voice note with convertAudio', () => {
 
 		expect(upload).not.toHaveBeenCalled()
 		expect(execFile).not.toHaveBeenCalled()
+	})
+
+	it('closes a stream whose start is damaged', async () => {
+		const stream = new Readable({ read() {} })
+		stream.push(changeByte(voiceNote(1), -1))
+		stream.push(Buffer.alloc(200_000))
+
+		await expect(send({ audio: { stream }, ...complete, convertAudio: true })).rejects.toThrow('damaged')
+		expect(stream.destroyed).toBe(true)
 	})
 
 	it('stops reading a packet that is too large before it ends', async () => {
@@ -710,6 +727,25 @@ describe('the waveform of a voice note', () => {
 		const { audioMessage } = await send({ audio: native, ptt: true, seconds: 1, waveform: new Uint8Array(length) })
 
 		expect(audioMessage.waveform).toHaveLength(length)
+	})
+
+	it.each<[string, object]>([
+		['an invalid one', { waveform: new Uint8Array(10) }],
+		['none', {}]
+	])('stays the cached one when the next message has %s', async (_, next) => {
+		const store = new Map<string, unknown>()
+		const mediaCache = {
+			get: (key: string) => store.get(key),
+			set: (key: string, value: unknown) => void store.set(key, value)
+		}
+		const audio = { url: 'data:audio/ogg;base64,' + native.toString('base64') }
+		await send({ audio, ...complete }, { mediaCache })
+		const { audioMessage } = await send({ audio, ptt: true, seconds: 1, ...next }, { mediaCache })
+		expect([...audioMessage.waveform!]).toEqual([...waveform])
+
+		const other = new Uint8Array(64).fill(9)
+		const replaced = await send({ audio, ptt: true, seconds: 1, waveform: other }, { mediaCache })
+		expect([...replaced.audioMessage.waveform!]).toEqual([...other])
 	})
 
 	it('is made from the audio when WhatsApp would ignore the one it got', async () => {

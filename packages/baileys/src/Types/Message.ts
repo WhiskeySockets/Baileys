@@ -436,8 +436,8 @@ export type AnyMediaMessageContent = (
 			ptt?: boolean
 			/**
 			 * With `ptt`, turns the audio into the format of WhatsApp's own voice notes: mono Ogg Opus at 16 kHz, with
-			 * several frames in a packet. Audio that already has it is sent as it is. Needs `ffmpeg`, unless the file is
-			 * Ogg Opus and only has to be packed differently.
+			 * several frames in a packet. Audio that already has it is sent as it is, and only its start is checked for
+			 * damage. Needs `ffmpeg`, unless the file is Ogg Opus and only has to be packed differently.
 			 */
 			convertAudio?: boolean
 			/** Duration in seconds. Read from the file when not set. */

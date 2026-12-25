@@ -301,6 +301,11 @@ export const prepareWAMessageMedia = async (
 				delete uploadData.mimetype
 			}
 
+			if (!isValidWaveform(uploadData.waveform) && isValidWaveform(cached.waveform as Uint8Array | undefined)) {
+				// the cached one was made from the audio, or is one that WhatsApp accepts
+				delete uploadData.waveform
+			}
+
 			// these belong to the message that uploaded the file, not to the file
 			for (const field of CACHED_MESSAGE_FIELDS) {
 				delete cached[field]
