@@ -314,9 +314,16 @@ export const getNextPreKeys = async (
 	const stored = await getPreKeys(keys, preKeysRange[0], preKeysRange[0] + preKeysRange[1])
 
 	const taken = Object.keys(newPreKeys).filter(id => stored[id])
-	if (taken.length) {
-		// these credentials are older than the store, so continue after the keys it has
-		const nextPreKeyId = Math.max(...taken.map(Number)) + 1
+	let isKeyMissing = false
+	for (let id = creds.firstUnuploadedPreKeyId; id < Math.min(creds.nextPreKeyId, preKeysRange[0] + count); id++) {
+		if (!stored[id]) isKeyMissing = true
+	}
+
+	if (taken.length || isKeyMissing) {
+		// If some are taken, these credentials are older than the store, so continue after the keys it has.
+		// If one is missing, its save failed, or it was sent and used and the confirmation of the upload got lost. That
+		// looks the same here, and an ID that was sent must not get another key. So all of these IDs are left behind.
+		const nextPreKeyId = Math.max(creds.nextPreKeyId, ...taken.map(id => Number(id) + 1))
 		return getNextPreKeys({ creds: { ...creds, nextPreKeyId, firstUnuploadedPreKeyId: nextPreKeyId }, keys }, count)
 	}
 
