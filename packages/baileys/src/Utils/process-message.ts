@@ -87,7 +87,7 @@ type ProcessMessageContext = {
 	 * parent up here before `getMessage`.
 	 */
 	messageSecretStore?: MessageSecretStore
-	/** Called with the contacts of a history sync before they are emitted, which a buffer can delay. */
+	/** Called with the contacts of a history sync right after they are emitted, even if a buffer holds them back. */
 	rememberContactUsernames?: (contacts: Contact[]) => void
 }
 
@@ -848,7 +848,6 @@ const processMessage = async (
 
 						await storeTcTokensFromHistorySync(data.chats, signalRepository, keyStore, logger)
 						messageSecretStore?.rememberMessages(data.messages)
-						rememberContactUsernames?.(data.contacts)
 
 						// decided together with the update below, so a chunk that failed or one processed
 						// at the same time can't take or repeat the flag
@@ -870,6 +869,7 @@ const processMessage = async (
 							chunkOrder: histNotification.chunkOrder,
 							peerDataRequestSessionId: histNotification.peerDataRequestSessionId
 						})
+						rememberContactUsernames?.(data.contacts)
 					}
 
 					break

@@ -728,16 +728,29 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		return id
 	}
 
-	/** remember the usernames of synced contacts, which reach the app without going through `learnUsernames` */
+	/**
+	 * remember the usernames of synced contacts, which reach the app without going through `learnUsernames`.
+	 * Call it right after their event: synced contacts can be old, and what WhatsApp told us since then wins
+	 */
 	const rememberContactUsernames = (contacts: Pick<Contact, 'id' | 'lid' | 'username'>[]) => {
-		for (const { id, lid, username } of contacts) {
-			if (!username) continue
+		const outdated: { id: string; username: string | undefined }[] = []
+		for (const contact of contacts) {
+			if (!contact.username) continue
 
-			const owner = usernameOwner(lid || id)
-			// synced contacts can be old, so this never replaces what WhatsApp told us since
-			if (isLidUser(owner) && !knownUsernames.has(owner)) {
-				knownUsernames.set(owner, normalizeUsername(username))
+			const id = usernameOwner(contact.lid || contact.id)
+			if (!isLidUser(id)) continue
+
+			const username = normalizeUsername(contact.username)
+			const known = knownUsernames.get(id)
+			if (known === undefined) {
+				knownUsernames.set(id, username)
+			} else if (known !== username && !shouldIgnoreJid(id)) {
+				outdated.push({ id, username: known || undefined })
 			}
+		}
+
+		if (outdated.length) {
+			ev.emit('contacts.update', outdated)
 		}
 	}
 
@@ -1012,12 +1025,6 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				const { deleteChatAction, clearChatAction, contactAction, lidContactAction } = mutation.syncAction.value ?? {}
 				if (isFirstSync && (deleteChatAction || clearChatAction)) return
 
-				const contact = contactAction ?? lidContactAction
-				if (contact?.username) {
-					const id = mutation.index[1]!
-					rememberContactUsernames([{ id, lid: contactAction?.lidJid || undefined, username: contact.username }])
-				}
-
 				processSyncAction(
 					mutation,
 					ev,
@@ -1025,6 +1032,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 					isInitialSync ? { accountSettings: authState.creds.accountSettings } : undefined,
 					logger
 				)
+
+				const contact = contactAction ?? lidContactAction
+				if (contact?.username) {
+					const id = mutation.index[1]!
+					rememberContactUsernames([{ id, lid: contactAction?.lidJid || undefined, username: contact.username }])
+				}
 			}
 		}
 	}

@@ -304,6 +304,17 @@ describe('learning usernames from WhatsApp', () => {
 		expect(client.sock.getKnownUsername(CONTACT_LID)).toBe('new.name')
 	})
 
+	it('corrects an outdated username that a history sync brought', async () => {
+		const names: unknown[] = []
+		client.sock.ev.on('messaging-history.set', ({ contacts }) => names.push(...contacts.map(c => c.username)))
+		client.sock.ev.on('contacts.update', u => names.push(...usernames(u).map(c => c.username)))
+		client.sock.ev.flush()
+		client.sock.learnUsernames([{ id: CONTACT_LID, username: 'new.name' }])
+		await client.syncHistory('old.name')
+		client.sock.ev.flush()
+		expect(names.at(-1)).toBe('new.name')
+	})
+
 	it('keys the username of a hosted device by the plain LID', async () => {
 		const attrs = { from: '200000000000001:99@hosted.lid', sender_pn: CONTACT_PN }
 		await client.receive(message({ ...attrs, username: 'shop' }))
