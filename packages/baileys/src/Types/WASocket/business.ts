@@ -228,6 +228,8 @@ export type WASocketBusiness = {
 
 	/**
 	 * Replaces the display order of business labels. The device-local Meta AI list is skipped.
+	 * Build the order from the latest `labels.reorder` event. This call overwrites
+	 * changes already synced before it began without reporting a conflict.
 	 *
 	 * @param orderedIds - The complete list of distinct numeric label IDs in display order.
 	 * @throws Boom 409 if another device changed the order during sync.
