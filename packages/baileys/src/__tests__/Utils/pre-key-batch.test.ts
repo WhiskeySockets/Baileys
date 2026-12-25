@@ -2,6 +2,8 @@ import { jest } from '@jest/globals'
 import type { AuthenticationCreds, KeyPair, SignalDataSet, SignalKeyStore } from '../../Types'
 
 const crypto = await import('crypto')
+// taken out before the mock: Bun also puts the mock into a module that is imported already
+const originalGenerateKeyPair = crypto.generateKeyPair as (...args: unknown[]) => void
 let jobsRunning = 0
 let mostJobsRunning = 0
 let failJobs = false
@@ -14,7 +16,7 @@ jest.unstable_mockModule('crypto', () => ({
 		}
 
 		mostJobsRunning = Math.max(mostJobsRunning, ++jobsRunning)
-		;(crypto.generateKeyPair as (...args: unknown[]) => void)(type, options, (...result: unknown[]) => {
+		originalGenerateKeyPair(type, options, (...result: unknown[]) => {
 			jobsRunning--
 			done(...result)
 		})
