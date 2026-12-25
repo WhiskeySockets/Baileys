@@ -1,0 +1,106 @@
+import { proto } from '../../WAProto/index.js'
+import type { Contact, WAMessage, WAMessageKey } from '../Types'
+import { isJidGroup, jidNormalizedUser } from '../WABinary'
+import { toNumber } from './generics'
+import { normalizeMessageContent } from './messages'
+
+type ParentUpdate = {
+	/** The original message, from your account's perspective. */
+	key: WAMessageKey
+	/** The user who changed the message, without a device suffix. */
+	actor: string
+	/** The ID of the change, used to order changes with the same timestamp. */
+	id: string
+	/** When the actor made the change, in Unix milliseconds. */
+	senderTimestampMs: number
+}
+
+/** A change to whether a disappearing message stays in the chat. */
+export type KeepUpdate = ParentUpdate & {
+	/** Whether the actor kept the message or undid a keep. */
+	action: 'keep' | 'undo'
+	/** The original author undid a keep. Only the author can keep the message again. */
+	authorVeto: boolean
+}
+
+function parentUpdate(
+	message: WAMessage,
+	me: Pick<Contact, 'id' | 'lid'>,
+	parent: proto.IMessageKey | null | undefined,
+	senderTimestampMs: number,
+	previous?: ParentUpdate
+) {
+	const { key } = message
+	const remoteJid = jidNormalizedUser(key.remoteJid ?? undefined)
+	if (!key.id || !remoteJid || !parent?.id || !Number.isSafeInteger(senderTimestampMs) || senderTimestampMs <= 0) return
+
+	const group = isJidGroup(remoteJid)
+	const mine = (jid: string) => !!jid && [jidNormalizedUser(me.id), jidNormalizedUser(me.lid)].includes(jid)
+	const actor = jidNormalizedUser(
+		key.fromMe ? (group ? (me.lid ?? me.id) : me.id) : group ? (key.participant ?? undefined) : remoteJid
+	)
+	if (!actor) return
+
+	// A peer's direct-chat key names us as the remote user. Group keys always name the group.
+	const chat = jidNormalizedUser(parent.remoteJid ?? undefined)
+	if (parent.remoteJid && !chat) return
+	if (chat && ![remoteJid, jidNormalizedUser(key.remoteJidAlt)].includes(chat) && (group || key.fromMe || !mine(chat)))
+		return
+
+	const author = jidNormalizedUser(parent.participant ?? undefined)
+	if (parent.participant && !author) return
+	const fromMe = key.fromMe ? !!parent.fromMe : !parent.fromMe && (!author || mine(author))
+	const participant = parent.fromMe ? actor : author || (fromMe ? jidNormalizedUser(me.lid ?? me.id) : '')
+	if (group && !participant) return
+	const target: WAMessageKey = { remoteJid, id: parent.id, fromMe, ...(group ? { participant } : {}) }
+	if (previous) {
+		if (
+			previous.key.id !== target.id ||
+			![remoteJid, jidNormalizedUser(key.remoteJidAlt)].includes(previous.key.remoteJid ?? '')
+		)
+			return
+		if (
+			senderTimestampMs < previous.senderTimestampMs ||
+			(senderTimestampMs === previous.senderTimestampMs && key.id <= previous.id)
+		)
+			return
+	}
+
+	return { key: target, actor, id: key.id, senderTimestampMs }
+}
+
+/**
+ * Reads a keep or undo without changing the original message.
+ *
+ * @param message - the message carrying the change
+ * @param me - your account, including its LID when available
+ * @param previous - the last change for this message, to ignore older changes and respect an author's veto
+ * @returns the change to apply, or `undefined` for unrelated, invalid or superseded messages
+ */
+export function getKeepUpdate(
+	message: WAMessage,
+	me: Pick<Contact, 'id' | 'lid'>,
+	previous?: KeepUpdate
+): KeepUpdate | undefined {
+	const keep = normalizeMessageContent(message.message)?.keepInChatMessage
+	if (keep?.keepType !== proto.KeepType.KEEP_FOR_ALL && keep?.keepType !== proto.KeepType.UNDO_KEEP_FOR_ALL) return
+	const update = parentUpdate(message, me, keep.key, toNumber(keep.timestampMs), previous)
+	if (!update) return
+
+	const byAuthor =
+		!!keep.key?.fromMe ||
+		(!!update.key.participant &&
+			[update.actor, jidNormalizedUser(message.key.participantAlt)].includes(update.key.participant))
+	if (
+		previous?.authorVeto &&
+		(!byAuthor ||
+			![
+				update.actor,
+				jidNormalizedUser(message.key.participantAlt),
+				jidNormalizedUser(message.key.remoteJidAlt)
+			].includes(previous.actor))
+	)
+		return
+	const action = keep.keepType === proto.KeepType.KEEP_FOR_ALL ? 'keep' : 'undo'
+	return { ...update, action, authorVeto: action === 'undo' && byAuthor }
+}
