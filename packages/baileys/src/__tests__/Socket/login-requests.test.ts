@@ -73,6 +73,12 @@ const uploadedIds = (upload: BinaryNode) =>
 
 const idsFrom = (first: number, count: number) => Array.from({ length: count }, (_, i) => first + i)
 
+const undecryptable: BinaryNode = {
+	tag: 'message',
+	attrs: { from: '200000000000001@lid', id: 'RETRY1', type: 'text', t: '1700000000' },
+	content: [{ tag: 'enc', attrs: { type: 'pkmsg', v: '2' }, content: Buffer.alloc(8) }]
+}
+
 const pause = (ms = 30) => new Promise(resolve => setTimeout(resolve, ms))
 
 const waitFor = async (condition: () => boolean) => {
@@ -94,7 +100,9 @@ describe('the requests after a login', () => {
 		keySaved = true,
 		answers = {},
 		get,
-		account
+		account,
+		defaultQueryTimeoutMs = 300,
+		onActive
 	}: {
 		uploaded?: boolean
 		keySaved?: boolean
@@ -102,6 +110,9 @@ describe('the requests after a login', () => {
 		get?: SignalKeyStore['get']
 		/** What an earlier socket left behind */
 		account?: { creds: AuthenticationCreds; saved: Map<string, KeyPair> }
+		defaultQueryTimeoutMs?: number | null
+		/** Runs when the socket sends `active`, which is when the server starts to deliver messages */
+		onActive?: (sock: ReturnType<typeof makeWASocket>) => Promise<unknown>
 	} = {}) => {
 		const creds = account?.creds ?? initAuthCreds()
 		creds.me = { id: '1234567890:1@s.whatsapp.net', name: 'Test User' }
@@ -127,7 +138,7 @@ describe('the requests after a login', () => {
 			...DEFAULT_CONNECTION_CONFIG,
 			auth: { creds, keys },
 			markOnlineOnConnect: false,
-			defaultQueryTimeoutMs: 300
+			defaultQueryTimeoutMs: defaultQueryTimeoutMs ?? undefined
 		})
 		teardown = () => sock.end(undefined)
 
@@ -146,6 +157,7 @@ describe('the requests after a login', () => {
 				if (node.tag !== 'iq' || !request) return
 				log.push(request)
 				if (request === 'upload') uploads.push(uploadedIds(node))
+				if (request === 'active') await onActive?.(sock)
 				const answer = answers[request] ?? ANSWERS[request]
 				if (answer === 'none') return
 				const reply = () => {
@@ -377,5 +389,44 @@ describe('the requests after a login', () => {
 		await second.opened()
 
 		expect(second.requests()).toEqual(['count', 'active', 'media_conn'])
+	})
+
+	it('do not wait for the media servers after `active` failed', async () => {
+		const { login, opened } = setup({
+			answers: { active: 'error', media_conn: 'none' },
+			// a caller can turn the time limit of requests off
+			defaultQueryTimeoutMs: null
+		})
+
+		login()
+
+		await opened()
+	})
+
+	it('replace a missing key before a retry receipt can hide that it is missing', async () => {
+		const retried = jest.fn()
+		const { login, log, hold, account, uploads, opened } = setup({
+			keySaved: false,
+			onActive: async sock => {
+				await sock.sendRetryRequest(undecryptable, true)
+				retried()
+			}
+		})
+		account.creds.account = {
+			details: Buffer.alloc(1),
+			accountSignatureKey: Buffer.alloc(32, 1),
+			accountSignature: Buffer.alloc(64, 2),
+			deviceSignature: Buffer.alloc(64, 3)
+		}
+		const release = hold('count')
+
+		login()
+		await pause(100)
+		release()
+		await opened()
+
+		expect(retried).toHaveBeenCalledTimes(1)
+		expect(uploads.map(ids => ids.length)).toEqual([812])
+		expect(log.indexOf('upload answered')).toBeLessThan(log.indexOf('active'))
 	})
 })
