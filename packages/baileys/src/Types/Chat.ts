@@ -5,7 +5,7 @@ import type { BufferedEventData } from './Events'
 import type { LabelActionBody } from './Label'
 import type { ChatLabelAssociationActionBody } from './LabelAssociation'
 import type { MessageLabelAssociationActionBody } from './LabelAssociation'
-import type { MinimalMessage, WAMessageKey } from './Message'
+import type { MinimalMessage, WAMessage, WAMessageKey } from './Message'
 
 /** Who can see something: everyone, your contacts, your contacts except some, or nobody. */
 export type WAPrivacyValue = 'all' | 'contacts' | 'contact_blacklist' | 'none'
@@ -293,4 +293,21 @@ export type InitialReceivedChatsState = {
 export type InitialAppStateSyncOptions = {
 	/** The account's settings. */
 	accountSettings: AccountSettings
+}
+
+/** What a report of a chat contains. */
+export type ReportChatOptions = {
+	/**
+	 * The messages to show WhatsApp, up to 210. They must be from the chat, and not your own. WhatsApp can read them
+	 * then, so ask the person who uses your app first. Pass an empty list to report the chat without any message.
+	 */
+	messages: WAMessage[]
+	/** The name of the group. Baileys looks it up if you leave it out. */
+	subject?: string
+}
+
+/** WhatsApp's answer to a report. */
+export type ReportChatResult = {
+	/** WhatsApp's ID of the report. Missing if WhatsApp gave none. */
+	reportId?: string
 }

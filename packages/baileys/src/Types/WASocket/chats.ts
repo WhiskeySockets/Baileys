@@ -1,6 +1,6 @@
 import type { proto } from 'protococktail'
 import type { USyncQueryResultList } from '../../WAUSync'
-import type { BotListInfo, ChatModification, WAPresence } from '../Chat'
+import type { BotListInfo, ChatModification, ReportChatOptions, ReportChatResult, WAPresence } from '../Chat'
 import type { ResolvedUsername } from '../Username'
 
 /** An account found on WhatsApp. */
@@ -161,6 +161,23 @@ export type WASocketChats = {
 	 * `onWhatsApp()` first
 	 */
 	updateBlockStatus: (jid: string, action: 'block' | 'unblock') => Promise<void>
+
+	/**
+	 * Reports a person or a group to WhatsApp. Only the messages you pass go with the report, without their keys. It
+	 * doesn't block the person, leave the group or delete the chat.
+	 *
+	 * @param jid - the person or group
+	 * @param options - the messages to show WhatsApp
+	 * @returns the ID of the report, if WhatsApp gave one
+	 * @throws `Boom` 400 if a message is your own, is from another chat or has no content, or if the chat isn't a
+	 * person or a group. Nothing is sent then
+	 *
+	 * @example
+	 * ```ts
+	 * const { reportId } = await sock.reportChat(message.key.remoteJid!, { messages: [message] })
+	 * ```
+	 */
+	reportChat: (jid: string, options: ReportChatOptions) => Promise<ReportChatResult>
 
 	/**
 	 * Lists the AI bots WhatsApp offers.
