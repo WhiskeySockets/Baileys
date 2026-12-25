@@ -6,6 +6,7 @@ use wacore_libsignal::core::{KeyPair as CoreKeyPair, PrivateKey as CorePrivateKe
 use wasm_bindgen::prelude::*;
 
 pub use crate::curve::KeyPair;
+use crate::js_input;
 
 const PRIVATE_KEY_LENGTH: usize = 32;
 
@@ -57,9 +58,10 @@ pub fn generate_registration_id() -> u32 {
 
 #[wasm_bindgen(js_name = generateSignedPreKey)]
 pub fn generate_signed_pre_key(
-    identity_key_pair: KeyPair,
+    #[wasm_bindgen(unchecked_param_type = "KeyPair")] identity_key_pair: JsValue,
     signed_key_id: u32,
 ) -> Result<SignedPreKey, JsValue> {
+    let identity_key_pair: KeyPair = js_input::read("identityKeyPair", identity_key_pair)?;
     if identity_key_pair.priv_key.len() != PRIVATE_KEY_LENGTH {
         return Err(TypeError::new("identityKeyPair.privKey must be 32 bytes").into());
     }
@@ -91,7 +93,10 @@ pub fn generate_pre_key(key_id: u32) -> PreKey {
 }
 
 #[wasm_bindgen(js_name = _serializeIdentityKeyPair)]
-pub fn _serialize_identity_key_pair(key_pair: KeyPair) -> Uint8Array {
+pub fn _serialize_identity_key_pair(
+    #[wasm_bindgen(unchecked_param_type = "KeyPair")] key_pair: JsValue,
+) -> Result<Uint8Array, JsValue> {
+    let key_pair: KeyPair = js_input::read("keyPair", key_pair)?;
     let pub_key_tag = (1 << 3) | 2;
     let priv_key_tag = (2 << 3) | 2;
 
@@ -106,5 +111,5 @@ pub fn _serialize_identity_key_pair(key_pair: KeyPair) -> Uint8Array {
     buffer.push(key_pair.priv_key.len() as u8);
     buffer.extend_from_slice(&key_pair.priv_key);
 
-    Uint8Array::from(buffer.as_slice())
+    Ok(Uint8Array::from(buffer.as_slice()))
 }
