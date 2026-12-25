@@ -313,7 +313,7 @@ describe('addTransactionCapability — nested-transaction lock suppression (H0)'
 	})
 
 	it.each([true, false])(
-		'gives work that starts later its own transaction, or a 409 (outer saved: %s)',
+		'gives work that starts later its own transaction, or drops its writes as before (outer saved: %s)',
 		async saved => {
 			const t = setup()
 			const late: Promise<number>[] = []
@@ -321,7 +321,7 @@ describe('addTransactionCapability — nested-transaction lock suppression (H0)'
 			const allStarted = new Promise<void>(resolve => (started = resolve))
 			const outer = t.keys.transaction(async () => {
 				setTimeout(() => {
-					for (let i = 0; i < 3; i++) late.push(t.inRecords().catch(error => error.output.statusCode))
+					for (let i = 0; i < 3; i++) late.push(t.inRecords())
 					started()
 				}, 20)
 				if (!saved) throw new Error('the outer one failed')
@@ -330,7 +330,7 @@ describe('addTransactionCapability — nested-transaction lock suppression (H0)'
 			await allStarted
 			// started outside of it, so it is not affected
 			late.push(t.inRecords())
-			expect(await Promise.all(late)).toEqual(saved ? [0, 1, 2, 3] : [409, 409, 409, 0])
+			expect(await Promise.all(late)).toEqual(saved ? [0, 1, 2, 3] : [0, 0, 0, 0])
 		}
 	)
 
@@ -378,7 +378,7 @@ describe('addTransactionCapability — nested-transaction lock suppression (H0)'
 	})
 
 	it.each(['started during the save', 'waiting since before it'])(
-		'gives work that nobody waited for a 409 when the save of the outer transaction fails (%s)',
+		'drops the writes of work that nobody waited for when the save of the outer transaction fails (%s)',
 		async when => {
 			const store = makeInMemoryStore()
 			let failNext = false
@@ -404,7 +404,7 @@ describe('addTransactionCapability — nested-transaction lock suppression (H0)'
 			let late!: Promise<unknown>
 			const outer = keys.transaction(async () => {
 				const start = () => {
-					late = save().catch(error => error.output?.statusCode)
+					late = save()
 				}
 
 				if (when === 'started during the save') setTimeout(start, 5)
@@ -414,13 +414,13 @@ describe('addTransactionCapability — nested-transaction lock suppression (H0)'
 
 			await expect(outer).rejects.toThrow('store is down')
 			await blocker
-			expect(await late).toBe(409)
+			await late
 			expect(await keys.get('session', ['peer', 'other'])).toEqual({})
 		}
 	)
 
 	it.each(['a transaction', 'the lock already'])(
-		'fails work with %s that writes after the outer transaction has ended',
+		'drops what work with %s writes after the outer transaction has ended',
 		async how => {
 			const t = setup()
 			let late!: Promise<number>
@@ -431,12 +431,12 @@ describe('addTransactionCapability — nested-transaction lock suppression (H0)'
 				}
 
 				late = t.keys.transactWith({ records: [{ type: 'session', id: 'peer' }] }, slow)
-				late.catch(() => {})
 			}
 
 			if (how === 'a transaction') await t.keys.transaction(async () => outer(), 'me')
 			else await t.keys.transactWith({ records: [{ type: 'session', id: 'peer' }] }, async () => outer())
-			await expect(late).rejects.toMatchObject({ output: { statusCode: 409 } })
+			// an error here would be new, and nobody may be there to catch it
+			expect(await late).toBe(0)
 			expect(await t.inRecords()).toBe(0)
 		}
 	)

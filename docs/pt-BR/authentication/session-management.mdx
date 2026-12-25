@@ -357,7 +357,7 @@ await sock.authState.keys.transactWith?.({ records: [{ type: 'session', id: addr
 })
 ```
 
-Use `await` em tudo que você inicia dentro dela. Um `set()` que chega depois do fim da transação é rejeitado com um `Boom` 409.
+Use `await` em tudo que você inicia dentro dela. Um `set()` que chega depois do fim da transação não é salvo e só deixa um aviso no log.
 
 Uma transação dentro de outra é salva junto com a de fora, mas libera os locks logo depois que o trabalho dela termina. Até a de fora salvar, os outros ainda leem os registros antigos. Por isso, não coloque trabalho demorado depois dela e não chame `encryptMessage()` ou `decryptMessage()` em uma transação que não informa a sessão: duas mensagens poderiam usar a mesma chave.
 

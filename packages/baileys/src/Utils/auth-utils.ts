@@ -33,8 +33,6 @@ type TransactionState = {
 	onEnd: Array<(saved: boolean) => void>
 	/** Set once the listeners in `onEnd` were told. */
 	ended: boolean
-	/** How many writes were ignored because they came after the end. */
-	ignored: number
 	/** Counts the inner transactions, and which one locked a record last. A read that began before that is outdated. */
 	turn: number
 	lockedInTurn: Map<string, number>
@@ -313,7 +311,6 @@ export const addTransactionCapability = (
 					failed: false,
 					onEnd: [],
 					ended: false,
-					ignored: 0,
 					turn: 0,
 					lockedInTurn: new Map()
 				}
@@ -362,13 +359,13 @@ export const addTransactionCapability = (
 			const run = async () => {
 				try {
 					// nobody waited for it, and the outer transaction ended before its turn
-					if (state.sealed) {
+					if (state.sealed && !isBroken(outer)) {
 						runAfter(outer, allKeys(locked), work).then(resolve, reject)
 						return
 					}
 
 					forgetReads(state, keys)
-					resolve(await withoutLostWrites(state, () => txStorage.run({ state, held: locked, owner }, work)))
+					resolve(await txStorage.run({ state, held: locked, owner }, work))
 				} catch (err) {
 					reject(err)
 				}
@@ -401,35 +398,29 @@ export const addTransactionCapability = (
 		}
 	}
 
-	const endedError = () =>
-		new Boom('The outer transaction ended before this one. Await transactions inside others', { statusCode: 409 })
-
 	/**
 	 * Whether code left running by a transaction that has ended can't have one of its own: it must not save what
 	 * belongs to a failed one, and work inside it may hold locks that the new one would wait for.
 	 */
 	const isBroken = ({ state, owner }: TransactionContext) => state.failed || !!owner.parent
 
-	/** Runs work left over from a transaction that has ended in one of its own, unless the save of the old one fails. */
-	const runAfter = <T>(outer: TransactionContext, keys: readonly string[], work: () => Promise<T>): Promise<T> => {
-		if (isBroken(outer)) return Promise.reject(endedError())
-		return runOutermost(keys, async () => {
-			await outer.state.saving?.catch(() => {
-				throw endedError()
-			})
-			return work()
-		})
-	}
-
 	/**
-	 * Fails work that nobody waited for when the outer transaction ended before it wrote. An encrypt would otherwise
-	 * give a message whose counter was not saved, and the next message would use that counter again.
+	 * Runs work left over from a transaction that has ended in one of its own. If the old one failed, it runs in what is
+	 * left of that: its writes are dropped, like all writes of code that outlives its transaction.
 	 */
-	const withoutLostWrites = async <T>(state: TransactionState, work: () => Promise<T>): Promise<T> => {
-		const { ignored } = state
-		const result = await work()
-		if (state.ignored !== ignored) throw endedError()
-		return result
+	const runAfter = <T>(outer: TransactionContext, keys: readonly string[], work: () => Promise<T>): Promise<T> => {
+		if (isBroken(outer)) {
+			const missing = keys.filter(key => !isHeld(outer.held, key))
+			return locks.withLockKeys(missing, () => txStorage.run(outer, work), {})
+		}
+
+		return runOutermost(keys, async () => {
+			const isSaved = await Promise.resolve(outer.state.saving).then(
+				() => true,
+				() => false
+			)
+			return isSaved ? work() : txStorage.run(outer, work)
+		})
 	}
 
 	const runTransaction = <T>(keys: readonly string[], work: () => Promise<T>): Promise<T> => {
@@ -440,7 +431,7 @@ export const addTransactionCapability = (
 		if (outer.state.sealed) return runAfter(outer, keys, work)
 
 		const missing = keys.filter(key => !isHeld(outer.held, key))
-		return missing.length ? runNested(outer, missing, work) : withoutLostWrites(outer.state, work)
+		return missing.length ? runNested(outer, missing, work) : work()
 	}
 
 	return {
@@ -544,12 +535,11 @@ export const addTransactionCapability = (
 			// Detached async (setImmediate, process.nextTick,
 			// unawaited promises) inherits the AsyncLocalStorage context. After
 			// the outer work() resolves the context is sealed. A write from such an
-			// orphaned callback is refused, not saved late: it may be based on a
+			// orphaned callback is dropped, not saved late: it may be based on a
 			// record that others have changed since.
 			if (ctx.sealed) {
-				ctx.ignored++
-				logger.warn({ types: Object.keys(data) }, 'refusing a write of code that outlived its transaction')
-				throw endedError()
+				logger.warn({ types: Object.keys(data) }, 'dropping a write of code that outlived its transaction')
+				return
 			}
 
 			// In transaction - update cache and mutations

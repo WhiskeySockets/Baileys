@@ -357,7 +357,7 @@ await sock.authState.keys.transactWith?.({ records: [{ type: 'session', id: addr
 })
 ```
 
-Await everything you start inside. A `set()` that comes after its transaction has ended is rejected with a `Boom` 409.
+Await everything you start inside. A `set()` that comes after its transaction has ended is not saved, and only leaves a warning in the log.
 
 A transaction inside another one is saved with the outer one, but gives up its locks soon after its work returns. Until the outer one has saved, others still read the old records. So don't put slow work after it, and don't call `encryptMessage()` or `decryptMessage()` in a transaction that doesn't name the session: two messages could use the same key.
 
