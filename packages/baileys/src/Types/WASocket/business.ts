@@ -227,6 +227,14 @@ export type WASocketBusiness = {
 	addLabel: (jid: string, labels: LabelActionBody) => Promise<void>
 
 	/**
+	 * Replaces the display order of business labels. The device-local Meta AI list is skipped.
+	 *
+	 * @param orderedIds - The complete list of distinct numeric label IDs in display order.
+	 * @throws Boom 409 if another device changed the order during sync.
+	 */
+	reorderLabels: (orderedIds: readonly number[]) => Promise<void>
+
+	/**
 	 * Puts a label on a chat.
 	 *
 	 * @param jid - the chat

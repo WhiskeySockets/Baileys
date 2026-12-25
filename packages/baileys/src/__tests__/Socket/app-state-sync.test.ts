@@ -624,3 +624,42 @@ it('imports a recovered bootstrap chunk once, even if the notification is redeli
 	expect(statuses).toEqual([{ syncType, status: 'complete', explicit: true }])
 	expect(errors).toEqual([])
 })
+
+describe('reorderLabels', () => {
+	it('sets the full order without the device-local list', async () => {
+		const { sock, requests, ev } = await setup()
+		const received: unknown[] = []
+		ev.on('labels.reorder', update => received.push(update))
+		await sock.reorderLabels([3, -1004, 1])
+		expect(await uploadedMutation(requests, 'regular')).toMatchObject({
+			index: ['label_reordering'],
+			operation: proto.SyncdMutation.SyncdOperation.SET,
+			syncAction: { version: 3, value: { labelReorderingAction: { sortedLabelIds: [3, 1] } } }
+		})
+		expect(received).toEqual([{ sortedLabelIds: [3, 1] }])
+	})
+
+	it('rejects empty, duplicate or out-of-range IDs and concurrent changes', async () => {
+		const { sock, requests, responses } = await setup()
+		for (const ids of [[], [-1004], [3, 3], [2 ** 31], [1.5]]) {
+			await expect(sock.reorderLabels(ids)).rejects.toMatchObject({ output: { statusCode: 400 } })
+		}
+
+		expect(requests).toHaveLength(0)
+		const { patch, state } = await encodeSyncdPatch(
+			{
+				type: 'regular',
+				apiVersion: 3,
+				index: ['label_reordering'],
+				operation: proto.SyncdMutation.SyncdOperation.SET,
+				syncAction: { labelReorderingAction: { sortedLabelIds: [1, 2] } }
+			},
+			keyId,
+			newLTHashState(),
+			async () => key
+		)
+		responses.push(() => patchReply('regular', [{ ...patch, version: { version: state.version } }]))
+		await expect(sock.reorderLabels([2, 1])).rejects.toMatchObject({ output: { statusCode: 409 } })
+		expect(requests.some(request => getBinaryNodeChild(request, 'patch'))).toBe(false)
+	})
+})

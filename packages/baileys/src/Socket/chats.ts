@@ -1054,12 +1054,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	/** how many times another device changed who sees the account's statuses */
 	let remoteStatusAudienceChanges = 0
+	let remoteLabelOrderChanges = 0
 	let remoteFavoritesChanges = 0
 
 	const emitAppStateMutations = async (mutations: ChatMutation[], isInitialSync: boolean, isFirstSync: boolean) => {
 		const { onMutation } = newAppStateChunkHandler(isInitialSync, isFirstSync)
 		for (const mutation of mutations) {
 			if (mutation.syncAction.value?.statusPrivacy) remoteStatusAudienceChanges++
+			if (mutation.syncAction.value?.labelReorderingAction) remoteLabelOrderChanges++
 			if (mutation.syncAction.value?.favoritesAction) remoteFavoritesChanges++
 			onMutation(mutation)
 		}
@@ -1507,6 +1509,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const appPatch = ev.createBufferedFunction(async (patchCreate: WAPatchCreate) => {
 		const { type: name, index, syncAction, apiVersion } = patchCreate
 		const knownStatusAudienceChanges = remoteStatusAudienceChanges
+		const knownLabelOrderChanges = remoteLabelOrderChanges
 		const knownFavoritesChanges = remoteFavoritesChanges
 		const activeKeyId = () => {
 			const { myAppStateKeyId } = authState.creds
@@ -1536,6 +1539,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 							statusCode: 409
 						}
 					)
+				}
+
+				if (syncAction.labelReorderingAction && remoteLabelOrderChanges !== knownLabelOrderChanges) {
+					throw new Boom('Label order changed on another device. Retry from labels.reorder.', { statusCode: 409 })
 				}
 
 				if (syncAction.favoritesAction && remoteFavoritesChanges !== knownFavoritesChanges) {
@@ -1843,6 +1850,26 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			},
 			jid
 		)
+	}
+
+	const reorderLabels = async (orderedIds: readonly number[]) => {
+		// WAWebListsActions keeps the Meta AI list's position on the device.
+		const sortedLabelIds = orderedIds.filter(id => id !== -1004)
+		if (
+			!sortedLabelIds.length ||
+			sortedLabelIds.some(id => !Number.isInteger(id) || id < -2147483648 || id > 2147483647) ||
+			new Set(sortedLabelIds).size !== sortedLabelIds.length
+		) {
+			throw new Boom('Expected distinct label IDs in display order', { statusCode: 400 })
+		}
+
+		return appPatch({
+			type: 'regular',
+			apiVersion: 3,
+			index: ['label_reordering'],
+			operation: proto.SyncdMutation.SyncdOperation.SET,
+			syncAction: { timestamp: Date.now(), labelReorderingAction: { sortedLabelIds } }
+		})
 	}
 
 	/**
@@ -2383,6 +2410,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		getAssignedChats,
 		assignChat,
 		unassignChat,
+		reorderLabels,
 		addLabel,
 		addChatLabel,
 		removeChatLabel,
