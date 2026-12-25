@@ -952,7 +952,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 
 			const { oldJid, newJid, oldLid, newLid, timestamp } = change
-			if (shouldIgnoreJid(oldJid) || shouldIgnoreJid(newJid)) return
+			if ([oldJid, newJid, oldLid, newLid].some(jid => jid && shouldIgnoreJid(jid))) return
 			// before the mapping, which moves sessions too
 			const markHandled = acceptNumberChange(oldJid, newJid, timestamp, [oldLid, newLid])
 			if (!markHandled) {

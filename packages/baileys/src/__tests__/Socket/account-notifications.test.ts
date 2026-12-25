@@ -280,6 +280,16 @@ describe('contacts notification', () => {
 		])
 	})
 
+	it.each([OLD_LID, NEW_LID])('ignores a number change of the ignored LID %s', async ignored => {
+		await client.teardown()
+		client = await setup({ shouldIgnoreJid: jid => jid === ignored })
+
+		await client.receive(numberChange)
+
+		expect(client.events).toEqual([])
+		await expect(storedPn(NEW_LID)).resolves.toBe('')
+	})
+
 	it('respects shouldIgnoreJid', async () => {
 		await client.teardown()
 		client = await setup({ shouldIgnoreJid: jid => jid === NEW_PN || jid === OLD_LID })
