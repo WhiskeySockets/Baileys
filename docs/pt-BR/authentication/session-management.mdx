@@ -63,19 +63,22 @@ const sock = makeWASocket({ auth: state })
 sock.ev.on('creds.update', saveCreds)
 ```
 
-`store.account()` retorna o mesmo que `useSqliteAuthState()`, mas o `close()` dele fecha só o estado desta conta. `store.close()` fecha o arquivo. Para reconectar, chame `store.account('alice')` de novo. Não importa se o estado antigo é fechado antes ou depois disso.
+`store.account()` retorna o mesmo que `useSqliteAuthState()`, mas o `close()` dele fecha só o estado desta conta. `store.close()` fecha o arquivo. Para reconectar, pare o socket antigo e chame `store.account('alice')` de novo. Os dois estados compartilham o mesmo `creds`, então um socket antigo que continua rodando o mudaria para o novo. Não importa se o estado antigo é fechado antes ou depois disso.
+
+`dbPath` precisa ser o caminho de um arquivo, não uma URI `file:`. `':memory:'` também funciona, mas não guarda nada depois do `close()`.
 
 | Método | O que faz |
 | --- | --- |
 | `account(id)` | Abre uma conta, ou começa uma nova que precisa ser pareada. |
 | `listAccounts()` | Retorna os IDs das contas com credenciais salvas. |
-| `deleteAccount(id)` | Exclui uma conta e todas as chaves dela. Estados ainda abertos recusam qualquer chamada a partir daí. |
+| `deleteAccount(id)` | Exclui uma conta e todas as chaves dela. Estados que este store tem abertos recusam qualquer chamada a partir daí. Outro store ou processo com a mesma conta não percebe. |
 | `importAccount({ dbPath, accountId })` | Copia uma conta do arquivo próprio dela. Veja [Mover uma conta para um store](#mover-uma-conta-para-um-store). |
 | `close()` | Fecha o arquivo para todas as contas. |
 
 As contas também compartilham os problemas: um arquivo danificado afeta todas. Faça backups, e continue com um arquivo por conta se você tem poucas.
 
 - **Abra o arquivo uma vez e compartilhe o store.** Use cada conta em um só lugar por vez.
+- **Dê a cada conta um cache próprio.** Se você envolve `state.keys` com `makeCacheableSignalKeyStore()`, faça isso de novo a cada chamada de `store.account()`. Nunca passe o mesmo cache para duas contas, nem o mantenha depois de `deleteAccount()`.
 - **Use o mesmo driver em todo lugar.** Se a sua aplicação ou uma worker thread também abre o arquivo, passe o mesmo `driver` lá e carregue uma só cópia do `better-sqlite3`. Dois drivers em um processo não veem os bloqueios um do outro, então alterações já salvas podem se perder.
 - **Não mova, substitua nem apague o arquivo enquanto ele estiver aberto.** Para restaurar um backup, feche o store, apague os arquivos `-wal` e `-shm` ao lado do arquivo antigo e coloque o backup no lugar.
 - **Não abra o arquivo por um hard link**, como os que algumas ferramentas de backup criam: as últimas alterações podem faltar ali.
@@ -99,12 +102,14 @@ await store.importAccount({ dbPath: './alice.db', accountId: 'alice' })
 const alice = await store.account('alice')
 ```
 
-A conta é copiada por inteiro ou não é copiada, e o arquivo antigo não muda. Apague-o quando a conta estiver funcionando e nunca mais conecte a partir dele: as sessões de criptografia dele estão desatualizadas. A cópia bloqueia todo o resto do seu processo, então execute-a antes de abrir sockets.
+A conta é copiada por inteiro ou não é copiada, e a conta no arquivo antigo fica como estava. Só o SQLite pode gravar no arquivo as alterações do `-wal` que está ao lado dele. Apague o arquivo antigo quando a conta estiver funcionando e nunca mais conecte a partir dele: as sessões de criptografia dele estão desatualizadas. Se você importou a conta do próprio arquivo do store, mantenha esse arquivo. A cópia bloqueia todo o resto do seu processo, então execute-a antes de abrir sockets.
+
+Um arquivo com um registro danificado é recusado.
 
 Importar de novo não faz nada depois que a conta foi copiada. Se o arquivo antigo mudou depois da cópia, a importação lança um erro, porque só você sabe qual dos dois foi usado por último. Se foi o arquivo antigo, chame `store.deleteAccount()` e importe de novo. Caso contrário, continue usando a conta do store.
 
 <Warning>
-O `useSqliteAuthState()` não vê as contas de um store. Se você passar a ele o arquivo do store, ele começa um novo login. Antes de voltar para ele, ou para uma versão do Baileys sem `openSqliteAuthStore()`, pare o socket de cada conta e mova a conta para um novo arquivo próprio:
+O `useSqliteAuthState()` não vê as contas de um store. Se você passar a ele o arquivo do store, ele abre a conta que foi salva ali sem um store, ou começa um novo login. Antes de voltar para ele, ou para uma versão do Baileys sem `openSqliteAuthStore()`, pare o socket de cada conta e mova a conta para um novo arquivo próprio:
 
 ```typescript
 import { migrateAuthState, openSqliteAuthStore, useSqliteAuthState } from 'baileys'

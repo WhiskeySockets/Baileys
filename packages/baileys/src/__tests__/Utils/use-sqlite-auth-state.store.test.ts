@@ -66,7 +66,7 @@ const comparable = (value: unknown) => JSON.parse(JSON.stringify(value, BufferJS
 
 type Account = Awaited<ReturnType<typeof useSqliteAuthState>>
 
-const saveSession = (account: Account, id: string, fill: number) =>
+const saveSession = async (account: Account, id: string, fill: number) =>
 	account.state.keys.set({ session: { [id]: bytes(fill) } })
 const firstByteOf = async (account: Account, id: string) => (await account.state.keys.get('session', [id]))[id]?.[0]
 
@@ -289,6 +289,69 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 		})
 	})
 
+	describe('a change made while another one is being encoded', () => {
+		const refusal = /changed while this change was being encoded/
+
+		it('is not overwritten by the older keys', async () => {
+			const store = await openStore()
+			const [a, b] = [await store.account('a'), await store.account('b')]
+			const during = async (work: () => Promise<unknown> | undefined) => {
+				let nested: Promise<unknown> | undefined
+				const session = {
+					get p() {
+						nested = work()
+						return bytes(1)
+					}
+				}
+				try {
+					await a.state.keys.set({ session })
+				} finally {
+					await nested
+				}
+			}
+
+			await expect(during(() => saveSession(a, 'p', 2))).rejects.toThrow(refusal)
+			expect(await firstByteOf(a, 'p')).toBe(2)
+			await expect(during(async () => a.state.keys.clear!())).rejects.toThrow(refusal)
+			expect(await firstByteOf(a, 'p')).toBeUndefined()
+
+			// another account, or a change that failed, is no reason to refuse
+			await during(() => saveSession(b, 'p', 3))
+			expect(await firstByteOf(a, 'p')).toBe(1)
+			await during(() => saveSession(a, 'a\0b', 4).catch(() => {}))
+			expect(await firstByteOf(a, 'p')).toBe(1)
+			store.close()
+		})
+
+		it('is not overwritten by the older credentials', async () => {
+			const store = await openStore()
+			const account = await store.account('a')
+			const creds = account.state.creds as unknown as Record<string, unknown>
+			let nested: Promise<void> | undefined
+			creds.nextPreKeyId = 1
+			creds.extra = {
+				toJSON: () => {
+					delete creds.extra
+					creds.nextPreKeyId = 2
+					nested = account.saveCreds()
+				}
+			}
+			await expect(account.saveCreds()).rejects.toThrow(refusal)
+			await nested
+			account.close()
+			expect((await store.account('a')).state.creds.nextPreKeyId).toBe(2)
+			store.close()
+		})
+	})
+
+	it('gives a record whose ID is __proto__', async () => {
+		const store = await openStore()
+		const { keys } = (await store.account('a')).state
+		await keys.set({ 'lid-mapping': Object.fromEntries([['__proto__', '456']]) })
+		expect(Object.entries(await keys.get('lid-mapping', ['__proto__', 'x']))).toEqual([['__proto__', '456']])
+		store.close()
+	})
+
 	describe('one file', () => {
 		it('can be open in two stores', async () => {
 			const [one, two] = await Promise.all([openStore(), openStore()])
@@ -382,7 +445,42 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 			useDatabase(Faulty)
 			await expect(openStore()).rejects.toThrow('disk I/O error')
 			expect(closed).toBe(1)
-			await expect(openStore('')).rejects.toThrow(/`dbPath` must/)
+		})
+
+		it.each([
+			'',
+			'   ',
+			'x.db ',
+			' x.db',
+			'file:',
+			'file:x.db',
+			'FILE:?cache=private',
+			':MEMORY:',
+			'x\0.db',
+			'x\ud800.db'
+		])('refuse %j as the path of the file', async dbPath => {
+			let opened = 0
+			useDatabase(
+				class {
+					constructor() {
+						opened++
+					}
+				} as unknown as DatabaseClass
+			)
+			await expect(openStore(dbPath)).rejects.toThrow(/`dbPath` must/)
+			expect(opened).toBe(0)
+		})
+
+		it('do not come from a store in memory, which keeps nothing', async () => {
+			const store = await openStore(':memory:')
+			const account = await store.account('a')
+			await account.saveCreds()
+			await saveSession(account, 'p', 1)
+			expect(await firstByteOf(account, 'p')).toBe(1)
+			store.close()
+			const again = await openStore(':memory:')
+			expect(await again.listAccounts()).toEqual([])
+			again.close()
 		})
 
 		it('with damaged credentials of one account do not affect the others', async () => {
@@ -553,7 +651,7 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 			await expect(importFrom(file('typo.db'))).rejects.toThrow(/no file at .*typo\.db/)
 			await expect(importFrom(shared())).rejects.toThrow(/no credentials/)
 			await fs.link(file('own.db'), file('hardlink.db'))
-			await expect(importFrom(file('own.db'))).rejects.toThrow(/hard links/)
+			await expect(importFrom(file('own.db'))).rejects.toThrow(/hard links.*original path.*Don't copy/)
 			await expect(importFrom(file('hardlink.db'))).rejects.toThrow(/hard links/)
 			await fs.rm(file('hardlink.db'))
 			const own = await openOwn(file('own.db'))
@@ -565,6 +663,23 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 			// the SQLite of macOS, which Bun uses there, keeps empty `-wal` files after close()
 			const databases = readdirSync(dir).filter(name => !/-(wal|shm)$/.test(name))
 			expect(databases.sort()).toEqual(['own.db', 'shared.db'])
+		})
+
+		it.each([
+			['the credentials', "UPDATE creds SET value = '{broken'"],
+			['the credentials, which are no object', "UPDATE creds SET value = 'null'"],
+			['a key', "UPDATE signal_keys SET value = 'private{' WHERE type = 'session'"]
+		])('refuses a source where %s cannot be read', async (_, damage) => {
+			await seed('own.db', 'login')
+			const raw = await openRaw(driver, file('own.db'))
+			raw.db.exec(damage)
+			raw.close()
+			const store = await openStore()
+			const error = await store.importAccount({ dbPath: file('own.db'), accountId: 'a' }).catch(err => err)
+			expect(error.message).toMatch(/damaged record/)
+			expect(error.message).not.toMatch(/private/)
+			expect(await store.listAccounts()).toEqual([])
+			store.close()
 		})
 
 		it('has a way back to a file of its own', async () => {

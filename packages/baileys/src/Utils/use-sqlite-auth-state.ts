@@ -679,20 +679,49 @@ const prepareStoreStatements = (db: SqliteConnection) => ({
 
 type AccountRows = { creds: string; keys: { type: string; id: string; value: string }[] }
 
-const assertImportable = (dbPath: string): void => {
-	// better-sqlite3 removes spaces at the ends, and would open another file than the one checked here
-	if (typeof dbPath !== 'string' || !dbPath || /^(:memory:$|file:)/i.test(dbPath) || dbPath !== dbPath.trim()) {
-		throw new Error("`dbPath` must be the path of the account's file, without spaces at its start or end")
+/** The drivers disagree about any other path: one opens a file, another a temporary database that is lost on close. */
+const assertFilePath = (dbPath: string): void => {
+	if (
+		typeof dbPath !== 'string' ||
+		dbPath === '' ||
+		dbPath !== dbPath.trim() ||
+		/^(:memory:$|file:)/i.test(dbPath) ||
+		!isStorable(dbPath)
+	) {
+		throw new Error(
+			'`dbPath` must be the path of a file: not empty, without spaces at its start or end, no `file:` URI, and ' +
+				'valid Unicode without NUL characters'
+		)
 	}
+}
 
+const assertImportable = (dbPath: string): void => {
+	assertFilePath(dbPath)
 	// opening a missing file would create it
 	const stats = statSync(dbPath, { throwIfNoEntry: false })
 	if (!stats) throw new Error(`There is no file at ${dbPath}`)
 	// SQLite names its `-wal` file after the path, so by another name the latest changes could be missing
 	if (stats.nlink > 1) {
 		throw new Error(
-			`${dbPath} has more than one name (hard links). Close the account, copy the file and import the copy.`
+			`${dbPath} has more than one name (hard links), and only the original one leads to the latest changes. Open it once ` +
+				'by its original path with `useSqliteAuthState()`, call `close()`, delete the other names and import it. ' +
+				"Don't copy the file instead: a copy can miss changes."
 		)
+	}
+}
+
+const decodeCreds = (text: string): AuthenticationCreds => {
+	const creds = JSON.parse(text, BufferJSON.reviver)
+	if (typeof creds !== 'object' || creds === null) throw new Error('The credentials are damaged')
+	return creds
+}
+
+const assertReadable = (dbPath: string, type: string, decode: () => unknown): void => {
+	try {
+		decode()
+	} catch {
+		// without the cause, as the message of `JSON.parse()` can quote the record
+		throw new Error(`${dbPath} has a damaged record (${type}), so it can't be imported`)
 	}
 }
 
@@ -716,8 +745,15 @@ const readOneAccount = async (dbPath: string, driver: SqliteAuthStateDriver): Pr
 			throw new Error(`${dbPath} has a key with a NUL character in its ID, so it can't be imported`)
 		}
 
-		const keys = [...db.prepare('SELECT type, id, value FROM signal_keys ORDER BY type, id').iterate()]
-		return { creds: creds.value, keys: keys as AccountRows['keys'] }
+		const keys = [
+			...db.prepare('SELECT type, id, value FROM signal_keys ORDER BY type, id').iterate()
+		] as AccountRows['keys']
+		assertReadable(dbPath, 'credentials', () => decodeCreds(creds.value))
+		for (const { type, value } of keys) {
+			assertReadable(dbPath, type, () => decodeValue(type as keyof SignalDataTypeMap, value))
+		}
+
+		return { creds: creds.value, keys }
 	} finally {
 		// this also ends the transaction
 		db.close()
@@ -737,7 +773,8 @@ export interface SqliteAuthStore {
 	 * Opens an account, or starts a new one that has to be paired.
 	 *
 	 * Opening it again while it is open, for example to reconnect, gives a state with the same `creds` object. Each
-	 * state has its own `close()`, so a late `close()` for the old socket doesn't affect the new one.
+	 * state has its own `close()`, so a late `close()` for the old socket doesn't affect the new one. Stop the old
+	 * socket first, as it would go on changing the same credentials.
 	 *
 	 * @param accountId - your name for the account
 	 * @returns the same as {@link useSqliteAuthState}. `close()` closes only this state, not the file. After it, the
@@ -751,8 +788,8 @@ export interface SqliteAuthStore {
 	 */
 	listAccounts(): Promise<string[]>
 	/**
-	 * Deletes the credentials and all keys of an account. States of it that are still open refuse every call from then
-	 * on. The account has to be paired again.
+	 * Deletes the credentials and all keys of an account. States of it that this store has open refuse every call from
+	 * then on. Another store or process that has the account open doesn't notice. The account has to be paired again.
 	 *
 	 * @param accountId - the account to delete
 	 * @returns whether there was anything to delete
@@ -761,7 +798,8 @@ export interface SqliteAuthStore {
 	/**
 	 * Copies an account from its own `useSqliteAuthState()` file into this store, all of it or nothing. Disconnect and
 	 * close the account first: a change made during or after the copy is only in the old file. Keep the old file until
-	 * the account works from the store, then delete it, and never connect from both.
+	 * the account works from the store, then delete it, and never connect from both. If the account is in the store's own
+	 * file, keep that file.
 	 *
 	 * Nothing else in the process runs during the copy, so import before you open sockets.
 	 *
@@ -771,7 +809,7 @@ export interface SqliteAuthStore {
 	 *
 	 * @param opts - the account's own file, and its ID in the store
 	 * @returns whether the account was copied by this call, and how many keys
-	 * @throws `Error` if the file has no credentials, or if the ID is in use already
+	 * @throws `Error` if the file has no credentials or a damaged record, or if the ID is in use already
 	 */
 	importAccount(opts: {
 		/** Path of the account's own file. */
@@ -784,7 +822,13 @@ export interface SqliteAuthStore {
 }
 
 /** An account that is open, with the `creds` all its states share. */
-type OpenAccount = { creds: AuthenticationCreds; states: number; isDeleted: boolean }
+type OpenAccount = {
+	creds: AuthenticationCreds
+	states: number
+	/** Counts the saved changes. */
+	changes: number
+	isDeleted: boolean
+}
 
 /**
  * Keeps many accounts in one SQLite file, with one connection. Open the file once, and get every account from the
@@ -804,15 +848,13 @@ type OpenAccount = { creds: AuthenticationCreds; states: number; isDeleted: bool
  * ```
  */
 export async function openSqliteAuthStore(opts: {
-	/** Path of the file, created when missing. */
+	/** Path of the file, created when missing. `':memory:'` keeps nothing after `close()`, which is handy in tests. */
 	dbPath: string
 	/** Which SQLite driver to use, chosen as in {@link useSqliteAuthState} by default. */
 	driver?: SqliteAuthStateDriver
 }): Promise<SqliteAuthStore> {
 	const { dbPath, driver } = opts
-	// SQLite would open a temporary file, and lose it on close
-	if (!dbPath) throw new Error('`dbPath` must be the path of a file')
-
+	if (dbPath !== ':memory:') assertFilePath(dbPath)
 	const db = await openSqlite(dbPath, driver)
 	try {
 		await enableWal(db)
@@ -878,11 +920,16 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 
 	const loadCreds = (accountId: string): AuthenticationCreds => {
 		const row = statements.loadAccount.get(accountId) as { value: string } | undefined
-		return row ? (JSON.parse(row.value, BufferJSON.reviver) as AuthenticationCreds) : initAuthCreds()
+		return row ? decodeCreds(row.value) : initAuthCreds()
 	}
 
 	const openState = (accountId: string): Awaited<ReturnType<typeof useSqliteAuthState>> => {
-		const account = openAccounts.get(accountId) ?? { creds: loadCreds(accountId), states: 0, isDeleted: false }
+		const account = openAccounts.get(accountId) ?? {
+			creds: loadCreds(accountId),
+			states: 0,
+			changes: 0,
+			isDeleted: false
+		}
 		openAccounts.set(accountId, account)
 		account.states++
 		const { creds } = account
@@ -894,6 +941,27 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 			assertStoreOpen()
 			if (isClosed) throw new Error('This SQLite auth state is closed')
 			if (account.isDeleted) throw new Error('This account was deleted from the SQLite auth store')
+		}
+
+		/**
+		 * Encoding can run code of the app, such as a getter or `toJSON()`. If that closed this state, or saved a change
+		 * of the account, what was encoded before is outdated and must not be saved over it.
+		 */
+		const encode = <R>(run: () => R): R => {
+			assertOpen()
+			const { changes } = account
+			const encoded = run()
+			assertOpen()
+			if (account.changes !== changes) {
+				throw new Error('Not saved, because the account was changed while this change was being encoded')
+			}
+
+			return encoded
+		}
+
+		const changeAccount = (run: () => void) => {
+			change(run)
+			account.changes++
 		}
 
 		/** Reads page by page, because better-sqlite3 refuses changes by any account while a query is still open. */
@@ -919,33 +987,35 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 				keys: {
 					get: async (type, ids) => {
 						assertOpen()
-						const out: Record<string, SignalDataTypeMap[typeof type]> = {}
+						const found: [string, SignalDataTypeMap[typeof type]][] = []
 						for (const id of ids) {
 							if (!isStorable(id)) continue
 							const row = statements.get.get(accountId, type, id) as { value: string } | undefined
-							if (row) out[id] = decodeValue(type, row.value)
+							if (row) found.push([id, decodeValue(type, row.value)])
 						}
 
-						return out
+						// unlike an assignment, this also works for the ID `__proto__`
+						return Object.fromEntries(found)
 					},
 					set: async data => {
-						assertOpen()
-						// Encoded before the transaction, so that a value that can't be encoded never starts one.
-						const writes: [string, string, string | null][] = []
-						for (const [type, records] of Object.entries(data)) {
-							for (const [id, value] of Object.entries(records ?? {})) {
-								if (!isStorable(id)) throw new Error(`The ID of a ${type} record has a NUL character or broken Unicode`)
-								writes.push([type, id, value === null ? null : JSON.stringify(value, BufferJSON.replacer)])
+						// before the transaction, so that a value that can't be encoded never starts one
+						const writes = encode(() => {
+							const all: [string, string, string | null][] = []
+							for (const [type, records] of Object.entries(data)) {
+								for (const [id, value] of Object.entries(records ?? {})) {
+									if (!isStorable(id))
+										throw new Error(`The ID of a ${type} record has a NUL character or broken Unicode`)
+									all.push([type, id, value === null ? null : JSON.stringify(value, BufferJSON.replacer)])
+								}
 							}
-						}
 
-						// encoding can run code of the app, such as a getter or `toJSON()`, which may have closed this state
-						assertOpen()
-						if (writes.length > 0) change(() => applySet([accountId, writes]))
+							return all
+						})
+						if (writes.length > 0) changeAccount(() => applySet([accountId, writes]))
 					},
 					clear: async () => {
 						assertOpen()
-						change(() => statements.clear.run(accountId))
+						changeAccount(() => statements.clear.run(accountId))
 					},
 					list: async function* <T extends keyof SignalDataTypeMap>(
 						type: T
@@ -960,10 +1030,8 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 				}
 			},
 			saveCreds: async () => {
-				assertOpen()
-				const value = JSON.stringify(creds, BufferJSON.replacer)
-				assertOpen()
-				change(() => statements.saveCreds.run(accountId, value))
+				const value = encode(() => JSON.stringify(creds, BufferJSON.replacer))
+				changeAccount(() => statements.saveCreds.run(accountId, value))
 			},
 			close: () => {
 				if (isClosed) return
