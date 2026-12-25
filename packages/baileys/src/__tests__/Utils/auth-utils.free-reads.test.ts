@@ -16,6 +16,84 @@ const asyncCache = (): CacheStore => {
 	}
 }
 
+const nextPass = () => new Promise<void>(resolve => setImmediate(resolve))
+
+const clearableStore = () => {
+	let saved: Sessions = {}
+	/** runs after the records are in the store, before the save is done */
+	const hooks: Record<'afterSave' | 'afterClear', () => Promise<unknown>> = {
+		afterSave: nextPass,
+		afterClear: async () => undefined
+	}
+	const store = {
+		get: async (_type: string, ids: string[]) =>
+			Object.fromEntries(ids.filter(id => saved[id]).map(id => [id, saved[id]])),
+		set: async ({ session }: SignalDataSet) => {
+			Object.assign(saved, session)
+			await hooks.afterSave()
+		},
+		clear: async () => {
+			saved = {}
+			await hooks.afterClear()
+		}
+	} as unknown as SignalKeyStore
+	return { store, hooks }
+}
+
+describe('clearing the keys during a save', () => {
+	const session = { a: Uint8Array.of(1), b: Uint8Array.of(2) }
+	const kept = async (keys: SignalKeyStore, store: SignalKeyStore) => {
+		expect(await keys.get('session', ['a', 'b'])).toEqual(await store.get('session', ['a', 'b']))
+	}
+
+	it.each([
+		['built-in', undefined],
+		['asynchronous', asyncCache]
+	])('never leaves a record in the cache that the store does not have (%s cache)', async (_, makeCache) => {
+		// both at once
+		let { store, hooks } = clearableStore()
+		let keys = makeCacheableSignalKeyStore(store, undefined, makeCache?.())
+		await Promise.all([keys.set({ session }), keys.clear!()])
+		await kept(keys, store)
+
+		// the whole clear during the save
+		;({ store, hooks } = clearableStore())
+		keys = makeCacheableSignalKeyStore(store, undefined, makeCache?.())
+		hooks.afterSave = async () => keys.clear!()
+		await keys.set({ session })
+		await kept(keys, store)
+
+		// the save starts during the clear and ends after it
+		;({ store, hooks } = clearableStore())
+		keys = makeCacheableSignalKeyStore(store, undefined, makeCache?.())
+		let saving: Promise<void> | undefined
+		hooks.afterClear = async () => {
+			saving = Promise.resolve(keys.set({ session }))
+		}
+
+		await keys.clear!()
+		await saving
+		await kept(keys, store)
+	})
+
+	it('drops what a slow cache still takes in when the clear starts', async () => {
+		const { store } = clearableStore()
+		const cache = asyncCache()
+		const { set } = cache
+		let clearing: Promise<void> | undefined
+		const keys = makeCacheableSignalKeyStore(store, undefined, {
+			...cache,
+			set: async (key, value) => {
+				clearing ??= Promise.resolve(keys.clear!())
+				await clearing
+				await set(key, value)
+			}
+		})
+		await keys.set({ session })
+		await kept(keys, store)
+	})
+})
+
 describe('reading records that nobody has locked', () => {
 	// a value is known by its first byte
 	const valueOf = (session: Uint8Array | null | undefined) => session?.[0]

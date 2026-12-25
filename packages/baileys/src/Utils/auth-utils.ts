@@ -16,7 +16,7 @@ import type {
 } from '../Types'
 import { Curve, signedKeyPair } from './crypto'
 import { delay, generateRegistrationId } from './generics'
-import { makeLockManager } from './lock-manager'
+import { type LockRef, makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
 import { PreKeyManager } from './pre-key-manager'
 
@@ -83,6 +83,8 @@ export function makeCacheableSignalKeyStore(
 	const cacheLocks = makeLockManager()
 	/** goes up when records leave the cache, so a read that began before doesn't put an old value back */
 	let removals = 0
+	/** goes up when `clear` starts and when it is done, as nobody knows if a save in between came before or after it */
+	let clears = 0
 
 	function getUniqueId(type: string, id: string) {
 		return `${type}.${id}`
@@ -187,15 +189,26 @@ export function makeCacheableSignalKeyStore(
 			}
 
 			await cacheLocks.withLocks(refs, async () => {
+				const clearsBefore = clears
+				const forget = () => {
+					removals++
+					return Promise.allSettled(refs.map(async ({ namespace, id }) => cache.del(getUniqueId(namespace, id))))
+				}
+
 				// Durable store FIRST. If it throws, nobody knows what was
 				// saved: a connection can be lost after the save. So the
 				// records leave the cache, and the next `get` asks the store.
 				try {
 					await store.set(data)
 				} catch (error) {
-					removals++
-					await Promise.allSettled(refs.map(async ({ namespace, id }) => cache.del(getUniqueId(namespace, id))))
+					await forget()
 					throw error
+				}
+
+				// The store may not have the new values any more, so the next `get` asks it.
+				if (clears !== clearsBefore) {
+					await forget()
+					return
 				}
 
 				let updated = 0
@@ -218,10 +231,14 @@ export function makeCacheableSignalKeyStore(
 					}
 				}
 
+				// a cache that was passed in can take its time
+				if (clears !== clearsBefore) await forget()
+
 				logger?.trace({ keys: updated }, 'updated cache after durable write')
 			})
 		},
 		async clear() {
+			clears++
 			// when this fails, nothing is deleted
 			await cache.flushAll()
 			try {
@@ -229,6 +246,7 @@ export function makeCacheableSignalKeyStore(
 			} finally {
 				// again, so a read during the call doesn't leave an old value here
 				removals++
+				clears++
 				await cache.flushAll()
 			}
 		},
@@ -503,7 +521,11 @@ export const addTransactionCapability = (
 			const newLockKeys = needsAcquire.map(lockKeyForRecord)
 			const lockRefs = needsAcquire.map(r => ({ namespace: r.type, id: r.id }))
 
-			return locks.withLocks(lockRefs, async () => {
+			// An outer transaction notes these locks once this one has them. If that happened at once, another one that
+			// starts next to it in the same outer transaction would take them for its own.
+			const withLocks = <R>(refs: LockRef[], run: () => Promise<R>) => locks.withLocks(refs, run, { later: !!existing })
+
+			return withLocks(lockRefs, async () => {
 				if (existing) {
 					// Nested transaction — share outer's ctx, mark the newly held
 					// locks so deeper nesting sees them as held.

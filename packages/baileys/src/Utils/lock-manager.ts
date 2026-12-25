@@ -23,8 +23,10 @@ export type LockManager = {
 	 * in a deterministic order (sorted by `namespace\0id`) so two callers asking
 	 * for an overlapping set never deadlock against each other. Duplicate refs
 	 * are coalesced — passing the same ref twice acquires the lock once.
+	 *
+	 * If all are free, `work` starts before this returns. With `later`, it never does.
 	 */
-	withLocks<T>(refs: readonly LockRef[], work: () => Promise<T> | T): Promise<T>
+	withLocks<T>(refs: readonly LockRef[], work: () => Promise<T> | T, options?: { later?: boolean }): Promise<T>
 	/**
 	 * For diagnostics / tests: true if any work is currently holding a lock on
 	 * the given ref. Not for production decision-making — it races with the lock
@@ -69,7 +71,7 @@ export const makeLockManager = (): LockManager => {
 
 	return {
 		withLock: (ref, work) => withSingleLock(refKey(ref), work),
-		withLocks<T>(refs: readonly LockRef[], work: () => Promise<T> | T): Promise<T> {
+		withLocks<T>(refs: readonly LockRef[], work: () => Promise<T> | T, { later = false } = {}): Promise<T> {
 			if (refs.length === 0) return Promise.resolve().then(work)
 
 			// De-duplicate and sort to enforce a global acquisition order across
@@ -79,7 +81,7 @@ export const makeLockManager = (): LockManager => {
 
 			// One lock inside the other takes several promises for each. When nobody holds or waits for any of them,
 			// taking all at once has the same result.
-			if (keys.length > 1 && keys.every(km.isFree)) {
+			if (!later && keys.length > 1 && keys.every(km.isFree)) {
 				return km.withFreeKeys(keys, async () => {
 					keys.forEach(noteHeld)
 					try {
