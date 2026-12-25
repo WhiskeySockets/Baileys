@@ -339,13 +339,18 @@ describe('encrypt notification from the server', () => {
 			})
 		})
 
-		it('repairs with the signed key that is current once the keys are made', async () => {
+		it.each(['made', 'saved'])('repairs with a signed key that changed while the keys are %s', async moment => {
 			const { sock, ws, state } = await setup()
 			const signedPreKey = signedKeyPair(state.creds.signedIdentityKey, 77)
 			const get = state.keys.get.bind(state.keys)
+			const set = state.keys.set.bind(state.keys)
 			jest.spyOn(state.keys, 'get').mockImplementation((type, ids) => {
-				if (type === 'pre-key') sock.ev.emit('creds.update', { signedPreKey })
+				if (type === 'pre-key' && moment === 'made') sock.ev.emit('creds.update', { signedPreKey })
 				return get(type, ids)
+			})
+			jest.spyOn(state.keys, 'set').mockImplementation(async data => {
+				await set(data)
+				if (data['pre-key'] && moment === 'saved') sock.ev.emit('creds.update', { signedPreKey })
 			})
 
 			const repairing = sock.digestKeyBundle()

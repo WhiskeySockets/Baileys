@@ -971,7 +971,11 @@ export const makeSocket = (config: SocketConfig) => {
 			}
 
 			try {
-				await query(pendingNode)
+				// the signed key can have changed since the node was made, while the keys were saved or before a retry
+				const content = (pendingNode.content as BinaryNode[]).map(child =>
+					child.tag === 'skey' ? xmppSignedPreKey(creds.signedPreKey) : child
+				)
+				await query({ ...pendingNode, content })
 				logger.info({ count }, 'uploaded pre-keys successfully')
 				// Commit half: advance firstUnuploadedPreKeyId NOW that the
 				// server has the keys.
