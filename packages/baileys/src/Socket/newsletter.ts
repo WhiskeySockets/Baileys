@@ -265,6 +265,22 @@ export const makeNewsletterSocket = (config: SocketConfig) => {
 			return response.admin_count
 		},
 
+		newsletterAdminCapabilities: async (): Promise<Record<string, string[]>> => {
+			// null when the account manages no channel (WAWebMexFetchNewslettersAdminCapabilitiesJob)
+			const channels = await executeWMexQuery<
+				({ id?: string | null; capabilities?: (string | null)[] | null } | null)[] | null
+			>({}, QueryIds.NEWSLETTERS_ADMIN_CAPABILITIES, XWAPaths.xwa2_newsletters_admin_capabilities)
+
+			const capabilities: Record<string, string[]> = {}
+			for (const channel of channels ?? []) {
+				if (channel?.id) {
+					capabilities[channel.id] = (channel.capabilities ?? []).filter(name => name !== null)
+				}
+			}
+
+			return capabilities
+		},
+
 		newsletterChangeOwner: async (jid: string, newOwnerJid: string) => {
 			await executeWMexQuery(
 				{ newsletter_id: jid, user_id: newOwnerJid },

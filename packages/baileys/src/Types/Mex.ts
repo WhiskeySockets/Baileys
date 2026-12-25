@@ -10,6 +10,8 @@ export enum XWAPaths {
 	xwa2_newsletter_metadata = 'xwa2_newsletter',
 	/** Count a channel's admins. */
 	xwa2_newsletter_admin_count = 'xwa2_newsletter_admin',
+	/** Read what you may do as an admin, for all your channels. */
+	xwa2_newsletters_admin_capabilities = 'xwa2_newsletters_admin_capabilities',
 	/** Mute a channel. */
 	xwa2_newsletter_mute_v2 = 'xwa2_newsletter_mute_v2',
 	/** Unmute a channel. */
@@ -60,6 +62,8 @@ export enum QueryIds {
 	UNMUTE = '9864994326891137',
 	/** Count a channel's admins. */
 	ADMIN_COUNT = '7130823597031706',
+	/** Read what you may do as an admin, for all your channels. */
+	NEWSLETTERS_ADMIN_CAPABILITIES = '29854140540934001',
 	/** Give a channel to another owner. */
 	CHANGE_OWNER = '7341777602580933',
 	/** Remove an admin from a channel. */
