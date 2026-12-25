@@ -3259,6 +3259,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		new Promise<void>(resolve => {
 			const timer = setTimeout(() => {
 				logger.warn({ messages: openMessages.size }, 'messages took too long to finish before the connection closed')
+				// they go on, but the next connection must not wait for them again
+				openMessages.clear()
 				finish()
 			}, MAX_OPEN_MESSAGE_WAIT_MS)
 			const finish = () => {

@@ -202,6 +202,50 @@ describe('a message that is being processed when the connection ends', () => {
 		}
 	})
 
+	it('that hangs holds back only the close of its own connection', async () => {
+		const { sock, ws, seen, warnings, startMessage, finishDecryption, teardown } = await setup({ autoConnect: false })
+		try {
+			await startMessage(textMessage('HANGS'))
+			await sock.disconnect()
+			sock.connect().catch(() => {})
+			await until(() => ws.frames >= 2)
+
+			await startMessage(textMessage('NEXT', { from: '9990003@lid' }))
+			const start = Date.now()
+			const closed = sock.disconnect()
+			await sleep(20)
+			expect(seen).toEqual(['close'])
+			finishDecryption()
+			await closed
+			expect(Date.now() - start).toBeLessThan(1_000)
+			expect(seen).toEqual(expect.arrayContaining(['HANGS', 'NEXT']))
+			expect(seen.at(-1)).toBe('close')
+
+			await sock.disconnect()
+			expect(warnings).toHaveLength(1)
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('that still hangs on the next connection does not hold back its close', async () => {
+		const { sock, ws, seen, warnings, startMessage, teardown } = await setup({ autoConnect: false })
+		try {
+			await startMessage(textMessage('HANGS'))
+			await sock.disconnect()
+			sock.connect().catch(() => {})
+			await until(() => ws.frames >= 2)
+
+			const start = Date.now()
+			await sock.disconnect()
+			expect(Date.now() - start).toBeLessThan(1_000)
+			expect(seen).toEqual(['close', 'close'])
+			expect(warnings).toHaveLength(1)
+		} finally {
+			await teardown()
+		}
+	})
+
 	it('does not hold the close back when it could not be decrypted', async () => {
 		const { sock, seen, ws, teardown } = await setup({ retryRequestDelayMs: 5_000 })
 		try {
