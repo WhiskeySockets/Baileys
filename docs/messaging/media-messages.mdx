@@ -231,6 +231,8 @@ await sock.sendMessage(jid, {
 })
 ```
 
+With a caption, the document you receive is inside `documentWithCaptionMessage`. Read it with [`normalizeMessageContent`](#read-wrapped-messages).
+
 To show a preview of the first page, pass a picture of it in `previewImage`. It needs `sharp` or `jimp`. Baileys doesn't render documents, so create the picture yourself. `pageCount` adds the number of pages.
 
 ```typescript

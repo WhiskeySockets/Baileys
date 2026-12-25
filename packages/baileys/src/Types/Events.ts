@@ -409,7 +409,7 @@ export type BaileysEventMap = BusinessEventMap & {
 		update: any
 	}
 
-	/** The limit of messages to new chats changed. */
+	/** The limit of messages to new chats changed. `getNewChatQuota` tells how much is left. */
 	'message-capping.update': NewChatMessageCapInfo
 	/** News about an event: an invitation, a change, an answer, a reminder, or that it was deleted. */
 	'event.notification': SharableEventNotification

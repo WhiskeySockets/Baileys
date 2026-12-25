@@ -5,6 +5,7 @@ import { sha256 } from '../../Utils/crypto'
 import { makeEventBuffer } from '../../Utils/event-buffer'
 import { toNumber } from '../../Utils/generics'
 import type { ILogger } from '../../Utils/logger'
+import { applyMessageEdit } from '../../Utils/message-edit'
 import { getAggregateVotesInPollMessage, updateMessageWithPollAddOption } from '../../Utils/messages'
 
 const makeTestLogger = (): ILogger =>
@@ -898,6 +899,74 @@ describe('event-buffer', () => {
 
 			expect(upserts).toHaveLength(1)
 			expect(upserts[0]!.messages[0]!.eventResponses).toEqual([aliceNew, bobRsvp])
+		})
+	})
+
+	describe('buffered edits', () => {
+		const GROUP = '120363000000000001@g.us'
+		const keyBy = (participant: string) => ({ remoteJid: GROUP, fromMe: false, id: 'PHOTO', participant })
+		const photo: WAMessage = {
+			key: keyBy('111@lid'),
+			message: { imageMessage: { directPath: '/photo', caption: 'old' } },
+			messageTimestamp: 1_000
+		}
+		const edit = (caption: string, editTimestampMs: number, participant = '111@lid') => ({
+			key: keyBy(participant),
+			update: {
+				message: { editedMessage: { message: { imageMessage: { caption } } } },
+				messageTimestamp: Math.floor(editTimestampMs / 1000),
+				editTimestampMs
+			}
+		})
+		const start = () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const upserts: WAMessage[] = []
+			const updates: BaileysEventMap['messages.update'] = []
+			ev.on('messages.upsert', ({ messages }) => upserts.push(...messages))
+			ev.on('messages.update', batch => updates.push(...batch))
+			ev.buffer()
+			return { ev, upserts, updates }
+		}
+
+		it.each(['before', 'after'])('stay separate from a message that is buffered %s them', order => {
+			const { ev, upserts, updates } = start()
+			const first = edit('first', 2_000_100)
+			const second = edit('second', 2_000_200)
+			const upsert = () => ev.emit('messages.upsert', { messages: [photo], type: 'notify' })
+			if (order === 'before') upsert()
+			ev.emit('messages.update', [first])
+			ev.emit('messages.update', [second])
+			if (order === 'after') upsert()
+			ev.flush()
+
+			expect(upserts).toHaveLength(1)
+			expect(upserts[0]!.message?.imageMessage).toEqual({ directPath: '/photo', caption: 'old' })
+			expect(updates).toEqual([first, second])
+			expect(updates.reduce(applyMessageEdit, upserts[0]!).message?.imageMessage).toMatchObject({
+				directPath: '/photo',
+				caption: 'second'
+			})
+		})
+
+		it('keep the key of whoever sent them', () => {
+			const { ev, updates } = start()
+			const byAuthor = edit('mine', 2_000_200)
+			const byOther = edit('theirs', 2_000_100, '222@lid')
+			ev.emit('messages.update', [byAuthor, { key: photo.key, update: { starred: true } }])
+			ev.emit('messages.update', [byOther])
+			ev.flush()
+
+			expect(updates).toEqual([byAuthor, byOther, { key: photo.key, update: { starred: true } }])
+			expect(updates.reduce(applyMessageEdit, photo).message?.imageMessage?.caption).toBe('mine')
+		})
+
+		it('are dropped with a deleted message', () => {
+			const { ev, updates } = start()
+			ev.emit('messages.update', [edit('first', 2_000_100)])
+			ev.emit('messages.delete', { keys: [photo.key] })
+			ev.emit('messages.update', [edit('second', 2_000_200)])
+			ev.flush()
+			expect(updates).toEqual([])
 		})
 	})
 
