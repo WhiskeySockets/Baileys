@@ -163,11 +163,23 @@ export enum NewChatMessageCappingOTEStatusType {
 	EXHAUSTED = 'EXHAUSTED'
 }
 
-/** How many messages the account may send to new chats, and how many it has sent. */
+/** The subscription that belongs to the limit of new chats. */
+export type NewChatSubscription = {
+	/** Whether the account has the subscription. */
+	status?: 'NOT_ELIGIBLE' | 'NOT_ACTIVE' | 'ACTIVE' | 'ACTIVE_UPGRADE_AVAILABLE' | (string & {})
+	/** Which subscription it is. */
+	name?: 'UNKNOWN' | 'MP4B' | (string & {})
+}
+
+/**
+ * How many new chats the account may start, and how many it has started.
+ * The numbers come from WhatsApp unchanged and can be negative.
+ * Use `getNewChatQuota` to read them.
+ */
 export type NewChatMessageCapInfo = {
-	/** How many messages the account may send to new chats in this cycle. */
+	/** How many new chats the account may start in this cycle. `-1` with the status `NONE` means there is no limit. */
 	total_quota?: number
-	/** How many of them it has sent. */
+	/** How many of them it has started. `-1` when there is no limit. */
 	used_quota?: number
 	/** When the cycle started, in Unix seconds. */
 	cycle_start_timestamp?: string
@@ -181,4 +193,26 @@ export type NewChatMessageCapInfo = {
 	mv_status?: NewChatMessageCappingMVStatusType
 	/** How close the account is to the limit. */
 	capping_status?: NewChatMessageCappingStatusType
+	/** The subscription that belongs to the limit. WhatsApp leaves it out for accounts without one. */
+	subscription_status?: NewChatSubscription | null
+}
+
+/** The limit of new chats, ready to use. `getNewChatQuota` returns it. */
+export type NewChatQuota = {
+	/**
+	 * What the numbers mean:
+	 * - `unlimited`: the account has no limit now.
+	 * - `limited`: the account has a limit. The other fields say how much is left.
+	 * - `expired`: the cycle is over. Fetch the limit again.
+	 * - `unknown`: WhatsApp did not send enough to tell.
+	 */
+	state: 'unlimited' | 'limited' | 'expired' | 'unknown'
+	/** How many new chats the account may start in this cycle. Only set when `state` is `limited`. */
+	total?: number
+	/** How many it has started. Only set when `state` is `limited`. */
+	used?: number
+	/** How many are left. Never below 0. Only set when `state` is `limited`. */
+	remaining?: number
+	/** When the cycle ends. */
+	cycleEndsAt?: Date
 }

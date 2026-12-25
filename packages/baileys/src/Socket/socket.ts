@@ -2130,14 +2130,11 @@ export const makeSocket = (config: SocketConfig) => {
 		return result
 	}
 
-	/**
-	 * Fetches your account's new chat limits.
-	 * @returns Returns the quota and the usage.
-	 */
+	// the number of new chats, as WhatsApp Web asks for it (WAWebMexFetchNewChatMessageCappingInfoJob)
 	const fetchNewChatMessageCap = async () => {
 		return executeWMexQuery<NewChatMessageCapInfo>(
-			{ input: { type: 'INDIVIDUAL_NEW_CHAT_MSG' } },
-			QueryIds.MESSAGE_CAPPING_INFO,
+			{ input: { type: 'INDIVIDUAL_NEW_CHAT_THREAD' } },
+			QueryIds.NEW_CHAT_CAPPING_INFO,
 			XWAPaths.xwa2_message_capping_info,
 			query,
 			generateMessageTag
