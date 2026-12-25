@@ -15,6 +15,22 @@ console.log('created group with id: ' + group.id)
 await sock.sendMessage(group.id, { text: 'hello there' })
 ```
 
+Passe as configurações no terceiro argumento, para que o grupo já comece com elas:
+
+```typescript
+await sock.groupCreate('Announcements', participants, {
+    description: 'News from the team',
+    announce: true, // only admins can send messages
+    restrict: true, // only admins can change the settings
+    joinApprovalMode: true,
+    memberAddMode: 'admin_add', // or 'all_member_add'
+    memberLinkMode: 'admin_link', // or 'all_member_link'
+    ephemeralDuration: 7 * 24 * 60 * 60
+})
+```
+
+Se não foi possível adicionar alguém, a entrada dessa pessoa em `participants` tem um código em `error`.
+
 ## Adicionar, remover, promover ou rebaixar
 
 ```typescript
@@ -25,7 +41,7 @@ await sock.groupParticipantsUpdate(
 )
 ```
 
-O método retorna um resultado por participante com `status` (`'200'` ou o código de erro do servidor), `jid` e o nó `content` bruto. Em grupos LID, `jid` é o LID do participante, e `phoneNumber` traz o JID do número de telefone quando o servidor o envia. Se `action` for `'add'` e as configurações de privacidade de um participante impedirem a adição direta, a entrada dele volta com `status: '403'` e um filho `add_request` que você pode usar para enviar um convite na conversa. Veja [Enviar uma mensagem de convite de grupo](#enviar-uma-mensagem-de-convite-de-grupo).
+O método retorna um resultado por participante com `status` (`'200'` ou o código de erro do servidor), `jid` e o nó `content` bruto. Em grupos LID, `jid` é o LID do participante, e `phoneNumber` traz o JID do número de telefone quando o servidor o envia. Se `action` for `'add'` e as configurações de privacidade de um participante impedirem a adição direta, a entrada dele volta com `status: '403'` e um filho `add_request` que você pode usar para enviar um convite na conversa. Veja [Enviar uma mensagem de convite de grupo](#enviar-uma-mensagem-de-convite-de-grupo). Ao adicionar, `addOutcome` diz isso diretamente: `invite_required` quando você precisa enviar um convite, ou `pending` quando um administrador precisa aprovar a pessoa.
 
 ## Atualizar nome e descrição
 
@@ -100,7 +116,12 @@ const response = await sock.groupAcceptInvite(code)
 console.log('joined to: ' + response)
 ```
 
-Se o grupo exige aprovação de entrada, o retorno também é o JID do grupo, mas você só vira membro depois que um administrador aprovar.
+Se o grupo exige aprovação de entrada, o retorno também é o JID do grupo, mas você só vira membro depois que um administrador aprovar. Use `groupJoinByCode` para distinguir os dois casos:
+
+```typescript
+const { jid, outcome } = await sock.groupJoinByCode(code)
+if (outcome === 'pending') console.log('an admin of', jid, 'has to approve you first')
+```
 
 <Note>
   O `code` não inclui o prefixo `https://chat.whatsapp.com/`.
@@ -111,6 +132,13 @@ Se o grupo exige aprovação de entrada, o retorno também é o JID do grupo, ma
 ```typescript
 const response = await sock.groupGetInviteInfo(code)
 console.log(response.subject, response.size)
+```
+
+`groupInvitePicture` retorna a URL da foto do grupo:
+
+```typescript
+const info = await sock.groupGetInviteInfo(code)
+const url = await sock.groupInvitePicture({ jid: info.id, code }) // or 'image' as the second argument
 ```
 
 ### Enviar uma mensagem de convite de grupo
@@ -177,6 +205,28 @@ console.log('joined to: ' + response)
 
 O primeiro argumento é o JID de quem enviou, ou a key completa da mensagem de convite. Com a key completa, o Baileys também emite um `messages.update` que marca o convite como usado. Para cancelar um convite que você enviou, chame `groupRevokeInviteV4(groupJid, invitedJid)`.
 
+Para ver o grupo antes e saber se você entrou, use `groupGetInviteInfoV4`, `groupInvitePicture` e `groupJoinByInvite`:
+
+```typescript
+sock.ev.on('messages.upsert', async ({ messages }) => {
+    for (const msg of messages) {
+        const invite = msg.message?.groupInviteMessage
+        const inviter = msg.key.remoteJid
+        if (!invite || !inviter || msg.key.fromMe) continue
+
+        const info = await sock.groupGetInviteInfoV4(invite, inviter)
+        const picture = await sock.groupInvitePicture({ invite, inviter })
+        console.log(info.subject, info.size, picture)
+
+        // decide here whether you want to join
+        const { outcome } = await sock.groupJoinByInvite(invite, msg.key)
+        console.log(outcome) // 'joined' or 'pending'
+    }
+})
+```
+
+Com um convite expirado ou cancelado, essas chamadas lançam um `Boom` com o código de status do WhatsApp, como `410`. `groupAcceptInviteV4` adiciona à conversa a mensagem de que você foi adicionado mesmo enquanto você espera a aprovação. `groupJoinByInvite` só a adiciona quando você já entrou. `group.invite-revoked` dispara quando um administrador cancela um convite.
+
 ## Consultar metadados do grupo
 
 ```typescript
@@ -207,6 +257,26 @@ sock.ev.on('groups.update', updates => {
     for (const { id, suspended } of updates) {
         if (suspended !== undefined) console.log(id, suspended ? 'suspended' : 'no longer suspended')
     }
+})
+```
+
+Mudanças em qualquer um desses campos chegam em `groups.update`. `groups.delete` dispara quando o WhatsApp exclui um grupo.
+
+### Consultar vários grupos de uma vez
+
+`groupMetadataBatch` lê até 10.000 grupos em um só pedido. `errors` traz os grupos que o WhatsApp recusou, `missing` os que ele deixou de fora, e `truncated` os muito grandes que vieram sem os membros. Para esses, use `groupMetadata`.
+
+```typescript
+const { groups, errors, truncated, missing } = await sock.groupMetadataBatch([jidA, jidB])
+console.log(groups[jidA]?.subject)
+```
+
+`groups.dirty` lista grupos que mudaram sem que o WhatsApp pudesse dizer como. Consulte-os de novo se você mantém um cache:
+
+```typescript
+sock.ev.on('groups.dirty', async jids => {
+    const { groups } = await sock.groupMetadataBatch(jids)
+    for (const group of Object.values(groups)) groupCache.set(group.id, group)
 })
 ```
 
@@ -242,6 +312,24 @@ sock.ev.on('group.join-request', ({ id, participant, action, method }) => {
 ```typescript
 const response = await sock.groupRequestParticipantsList(jid)
 console.log(response)
+```
+
+`groupMembershipRequests` retorna os mesmos pedidos como objetos com campos fixos. `addedBy` é quem enviou o pedido, que pode ser outro membro.
+
+```typescript
+const requests = await sock.groupMembershipRequests(jid)
+for (const { jid: member, addedBy, method, requestTime } of requests) {
+    console.log(member, method, addedBy, new Date(requestTime * 1000))
+}
+```
+
+### Retirar um pedido
+
+`groupCancelMembershipRequests` retira pedidos que você enviou, para você ou para alguém que você indicou. `group.membership-request` dispara quando a sua conta pede para entrar em um grupo.
+
+```typescript
+const results = await sock.groupCancelMembershipRequests(jid, [sock.user!.lid!])
+console.log(results[0]?.status) // '200' when it worked
 ```
 
 ### Aprovar ou rejeitar
@@ -291,6 +379,17 @@ await sock.groupMemberAddMode(
 | `all_member_add` | Qualquer membro pode adicionar |
 | `admin_add` | Apenas admins podem adicionar |
 
+## Mudar quem pode compartilhar o link de convite
+
+`groupMemberLinkMode` define se todos os membros ou só os administradores podem compartilhar o link de convite. `groupRestrictForwarded` impede que os membros enviem mensagens encaminhadas muitas vezes.
+
+```typescript
+await sock.groupMemberLinkMode(jid, 'admin_link') // or 'all_member_link'
+await sock.groupRestrictForwarded(jid, true) // or false
+```
+
+Os metadados do grupo trazem os valores atuais em `memberLinkMode` e `noFrequentlyForwarded`.
+
 ## Permitir denúncias aos admins do grupo
 
 Controle se os membros podem denunciar mensagens aos admins do grupo. Os metadados do grupo expõem a configuração atual como `allowAdminReports`, e alterações emitem `groups.update` com o novo valor.
@@ -308,7 +407,7 @@ const reports = await sock.groupFetchAdminReports(jid)
 // [{ messageId, reporters: [{ jid, timestamp }] }]
 ```
 
-Os JIDs de quem denunciou podem ser LIDs ou JIDs de número de telefone.
+`group.admin-report` dispara quando um membro denuncia uma mensagem. Os JIDs de quem denunciou podem ser LIDs ou JIDs de número de telefone.
 
 ## Tags de membro
 
@@ -328,7 +427,7 @@ Cada chamada define a tag e o selo, então passe os dois sempre: deixar `showAdm
 
 Quando um membro define ou remove a própria tag, o Baileys emite `group.member-tag.update`. `label` é uma string vazia quando o membro removeu a tag.
 
-Uma tag recuperada do celular principal pode chegar depois de outra mais nova. Compare `messageTimestamp` (segundos Unix) se você armazena tags.
+As tags também chegam do histórico de conversas quando você vincula um dispositivo. O Baileys descarta uma tag mais antiga que outra que já viu, mas esquece isso quando o processo reinicia. Se você armazena tags, guarde `labelTimestamp` (segundos Unix) e ignore as mais antigas. Quando alguém sai do grupo, a tag deixa de existir, e nenhum evento avisa.
 
 ```typescript
 sock.ev.on('group.member-tag.update', ({ groupId, participant, label }) => {
