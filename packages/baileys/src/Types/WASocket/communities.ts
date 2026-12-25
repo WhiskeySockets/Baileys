@@ -138,6 +138,14 @@ export type CommunityLinkedGroups = {
  */
 export type WASocketCommunities = {
 	/**
+	 * Sets whether members can add groups directly or need admin approval.
+	 *
+	 * @param parent - the community JID
+	 * @param allowed - true for direct creation or false to require proposals
+	 */
+	communityAllowMemberGroupCreation: (parent: string, allowed: boolean) => Promise<void>
+
+	/**
 	 * Lists pending suggestions, including who made each one.
 	 *
 	 * @param parent - the community JID

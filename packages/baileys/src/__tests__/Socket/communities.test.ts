@@ -680,3 +680,18 @@ describe('subgroup suggestions', () => {
 		}
 	)
 })
+
+it('sets direct group creation permission and rejects changes to inactive communities', async () => {
+	const { sock, teardown } = await setup()
+	try {
+		reply = mexReply({ xwa2_group_update_property: { id: parent, state: 'ACTIVE' } })
+		await sock.communityAllowMemberGroupCreation(parent, false)
+		expectMex('9418211574894172', { group_id: parent, update: { allow_non_admin_sub_group_creation: false } })
+		reply = mexReply({ xwa2_group_update_property: { id: parent, state: 'INACTIVE' } })
+		await expect(sock.communityAllowMemberGroupCreation(parent, true)).rejects.toMatchObject({
+			output: { statusCode: 405 }
+		})
+	} finally {
+		await teardown()
+	}
+})

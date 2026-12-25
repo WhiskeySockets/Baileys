@@ -1,12 +1,8 @@
-import { isJidGroup, jidNormalizedUser } from '../WABinary'
+import { isJidGroup } from '../WABinary'
+import { normalizeUserJid } from './user-jid'
 
 export const isCommunityGroupJid = (id: unknown): id is string =>
 	typeof id === 'string' && !!isJidGroup(id) && /^\d+(?:-\d+)?@g\.us$/.test(id)
-
-export const communityUser = (jid: unknown) =>
-	typeof jid === 'string' && /^[1-9]\d*(?::\d+)?@(?:s\.whatsapp\.net|c\.us|lid)$/.test(jid)
-		? jidNormalizedUser(jid)
-		: undefined
 
 // WAWebMexCommunityOwnerUpdateNotificationHandler accepts either user.jid or the older user_jid.
 export const communityOwnerUpdate = (data: Record<string, unknown>) => {
@@ -23,10 +19,10 @@ export const communityOwnerUpdate = (data: Record<string, unknown>) => {
 	if (!Number.isSafeInteger(time) || time <= 0) return
 	const role = Array.isArray(payload.role_updates) ? payload.role_updates[0] : undefined
 	if (role?.new_role !== 'SUPERADMIN_MEMBER') return
-	const owner = communityUser(role.user?.jid || role.user_jid)
+	const owner = normalizeUserJid(role.user?.jid || role.user_jid)
 	if (!owner) return
-	const author = communityUser(payload.updated_by?.id)
-	const authorPn = communityUser(payload.updated_by?.pn)
+	const author = normalizeUserJid(payload.updated_by?.id)
+	const authorPn = normalizeUserJid(payload.updated_by?.pn)
 	return {
 		timestamp: Math.floor(time / 1000),
 		id: payload.id,

@@ -3,12 +3,12 @@ import { proto } from 'protococktail'
 import {
 	type CommunityGroupInfo,
 	type CommunityGroupProposal,
-	type CommunitySubgroupSuggestion,
-	type CommunitySuggestionTarget,
-	type CommunitySuggestionResult,
 	type CommunityJoinResult,
 	type CommunitySubgroup,
 	type CommunitySubgroupCount,
+	type CommunitySubgroupSuggestion,
+	type CommunitySuggestionResult,
+	type CommunitySuggestionTarget,
 	type GroupMetadata,
 	type GroupParticipant,
 	type ParticipantAction,
@@ -20,7 +20,8 @@ import {
 	XWAPaths
 } from '../Types'
 import { generateMessageID, generateMessageIDV2, unixTimestampSeconds } from '../Utils'
-import { communityUser, isCommunityGroupJid } from '../Utils/community'
+import { isCommunityGroupJid } from '../Utils/community'
+import { normalizeUserJid } from '../Utils/user-jid'
 import {
 	type BinaryNode,
 	getBinaryNodeChild,
@@ -73,7 +74,7 @@ const subgroupInfo = (parentGroupId: string, node: SubgroupNode, defaultSubgroup
 	if (
 		!isCommunityGroupJid(node?.id) ||
 		typeof node.subject?.value !== 'string' ||
-		node.subject.creation_time == null ||
+		node.subject.creation_time === null ||
 		!Number.isFinite(Number(node.subject.creation_time))
 	)
 		throw malformedCommunityReply()
@@ -336,7 +337,7 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 			])
 			const linked = getBinaryNodeChild(result, 'linked_group')
 			const group = getBinaryNodeChild(linked, 'group')
-			if (!linked || linked.attrs.jid !== child || !group?.attrs.id) throw malformedCommunityReply()
+			if (linked?.attrs.jid !== child || !group?.attrs.id) throw malformedCommunityReply()
 			const metadata = extractGroupMetadata(linked)
 			if (metadata.id !== child) throw malformedCommunityReply()
 			const request = getBinaryNodeChild(group, 'membership_approval_request')
@@ -601,6 +602,19 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 				{ tag: 'membership_approval_mode', attrs: {}, content: [{ tag: 'group_join', attrs: { state: mode } }] }
 			])
 		},
+		communityAllowMemberGroupCreation: async (parent: string, allowed: boolean) => {
+			checkGroups(parent)
+			if (typeof allowed !== 'boolean') throw new Boom('Expected a group creation permission', { statusCode: 400 })
+			const result = await executeWMexQuery<{ id?: string; state?: string } | null>(
+				{ group_id: parent, update: { allow_non_admin_sub_group_creation: allowed } },
+				QueryIds.GROUP_UPDATE_PROPERTY,
+				XWAPaths.xwa2_group_update_property,
+				query,
+				sock.generateMessageTag
+			)
+			if (result?.id !== parent || !result.state) throw malformedCommunityReply()
+			if (result.state !== 'ACTIVE') throw new Boom('Community is not active', { statusCode: 405 })
+		},
 		communitySuggestions: async (parent: string, hint: string): Promise<CommunitySubgroupSuggestion[]> => {
 			checkGroups(hint)
 			const result = await communityDirectory<{ sub_group_suggestions: Edges<SuggestionNode> }>(
@@ -609,11 +623,11 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 				QueryIds.COMMUNITY_SUBGROUP_SUGGESTIONS
 			)
 			return edgeNodes(result?.sub_group_suggestions).map(node => {
-				const owner = communityUser(node.creator?.id)
+				const owner = normalizeUserJid(node.creator?.id)
 				if (
 					!owner ||
 					typeof node.is_existing_group !== 'boolean' ||
-					node.creation_time == null ||
+					node.creation_time === null ||
 					!Number.isFinite(Number(node.creation_time))
 				)
 					throw malformedCommunityReply()
@@ -667,7 +681,7 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 			)
 			const result = await communityQuery(parent, 'set', [{ tag: 'sub_group_suggestion', attrs: {}, content }])
 			const suggestion = getBinaryNodeChild(result, 'sub_group_suggestion')
-			const owner = communityUser(suggestion?.attrs.creator)
+			const owner = normalizeUserJid(suggestion?.attrs.creator)
 			const creation = Number(suggestion?.attrs.creation)
 			if (!isCommunityGroupJid(suggestion?.attrs.jid) || !owner || !Number.isSafeInteger(creation) || creation < 0)
 				throw malformedCommunityReply()
@@ -693,7 +707,7 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 			const requested = new Set<string>()
 			const content = suggestions.map(({ id, owner }): BinaryNode => {
 				checkGroups(id)
-				const creator = communityUser(owner)
+				const creator = normalizeUserJid(owner)
 				if (action !== 'cancel' && !creator) throw new Boom('A suggestion owner is required', { statusCode: 400 })
 				const attrs: Record<string, string> = { jid: id }
 				if (action !== 'cancel' && creator) attrs.creator = creator
@@ -710,14 +724,14 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 			if (nodes.length !== requested.size) throw malformedCommunityReply()
 			return nodes.map(({ attrs }) => {
 				const id = attrs.jid
-				const owner = action === 'cancel' ? undefined : communityUser(attrs.creator)
+				const owner = action === 'cancel' ? undefined : normalizeUserJid(attrs.creator)
 				if (!id || !requested.delete(JSON.stringify([id, owner]))) throw malformedCommunityReply()
 				return { id, ...(owner ? { owner } : {}), status: attrs.error || '200' }
 			})
 		},
 		communityTransferOwnership: async (parent: string, newOwner: string) => {
 			checkGroups(parent)
-			const user = communityUser(newOwner)
+			const user = normalizeUserJid(newOwner)
 			if (!user) throw new Boom('Expected a new owner JID', { statusCode: 400 })
 			const result = await executeWMexQuery<{ group_id?: string } | null>(
 				{ input: { group_id: parent, role_updates: [{ new_role: 'SUPERADMIN_MEMBER', user_jid: user }] } },
