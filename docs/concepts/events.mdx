@@ -491,7 +491,7 @@ Every other event in `BaileysEventMap`, with its payload. The [API reference](/a
 | `stickers.favorite` | `{ fileSha256, isFavorite, sticker }` | A sticker was added to your favorites or removed from them. |
 | `stickers.remove-recent` | `{ fileSha256, lastStickerSentTs? }` | A sticker was removed from the recent ones. Keep it if you sent it again after `lastStickerSentTs`. |
 | `call-log.sync` | `{ record }` | An entry of the call log, also for old calls during the first sync. Calls happening now arrive in `call`. |
-| `messaging-history.error` | `{ syncType?, chunkOrder?, retriable, attempts }` | A part of the history could not be downloaded or read. See [When a part is missing](/advanced/history-sync#when-a-part-is-missing). |
+| `messaging-history.error` | `{ syncType?, chunkOrder?, peerDataRequestSessionId?, retriable, attempts }` | A part of the history could not be downloaded or read. See [When a part is missing](/advanced/history-sync#when-a-part-is-missing). |
 | `chat-assignment.update` | `{ jid, agentId, ... }` | A chat was assigned to an agent. See [Chat assignment](/features/chat-assignment). |
 | `agent.update` | agent fields and `removed` | An agent was added, changed or removed. See [Chat assignment](/features/chat-assignment). |
 

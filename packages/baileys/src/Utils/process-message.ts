@@ -684,7 +684,7 @@ const readHistoryChunk = async (
 	logger?: ILogger,
 	host?: string
 ) => {
-	const { syncType, chunkOrder } = msg
+	const { syncType, chunkOrder, peerDataRequestSessionId } = msg
 	const bootstrap =
 		syncType === proto.Message.HistorySyncType.INITIAL_BOOTSTRAP && !msg.initialHistBootstrapInlinePayload
 	for (let attempts = 1; ; attempts++) {
@@ -702,7 +702,13 @@ const readHistoryChunk = async (
 				}
 			}
 
-			;(ev as BaileysEventEmitter).emit('messaging-history.error', { syncType, chunkOrder, retriable, attempts })
+			;(ev as BaileysEventEmitter).emit('messaging-history.error', {
+				syncType,
+				chunkOrder,
+				...(peerDataRequestSessionId && { peerDataRequestSessionId }),
+				retriable,
+				attempts
+			})
 			throw err
 		}
 	}

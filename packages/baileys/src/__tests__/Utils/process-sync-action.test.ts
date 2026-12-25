@@ -375,6 +375,20 @@ describe('processSyncAction', () => {
 		})
 	})
 
+	it('ignores a label_sublist index with a number instead of a string', () => {
+		const index = ['label_sublist', 5, 'chat@s.whatsapp.net'] as unknown as string[]
+		expect(() =>
+			processSyncAction(
+				createSyncAction({ labelSublistAction: { subListId: 2 } }, index),
+				ev,
+				mockMe,
+				undefined,
+				logger
+			)
+		).not.toThrow()
+		expect(ev.emit).not.toHaveBeenCalled()
+	})
+
 	it('emits labels.sublist remove on label_sublist REMOVE', () => {
 		processSyncAction(
 			{

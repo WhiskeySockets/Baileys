@@ -137,17 +137,21 @@ Se outro dispositivo arquivar ou fixar a mesma conversa nesse momento, a chamada
 `setFavorites` substitui a lista de conversas favoritas, em ordem. Ela aceita até 100 pessoas e grupos. Monte a nova lista a partir do último evento `favorites.update`, porque o que você deixar de fora é removido.
 
 ```typescript
-let favorites: string[] = []
+// your own storage, next to the session
+let favorites = await loadFavorites()
 
-sock.ev.on('favorites.update', ({ ids }) => {
+sock.ev.on('favorites.update', async ({ ids }) => {
   favorites = ids
+  await saveFavorites(ids)
 })
 
-await sock.setFavorites([...favorites, jid])
+if (favorites) await sock.setFavorites([...favorites, jid])
 await sock.setFavorites([]) // remove all of them
 ```
 
-Se outro dispositivo mudar a lista no mesmo momento, a chamada lança um `Boom` com status 409. Espere o próximo `favorites.update` e tente de novo. Os favoritos precisam de um celular cuja versão do WhatsApp tenha suporte a eles.
+Se outro dispositivo mudar a lista no mesmo momento, a chamada lança um `Boom` com status 409. Nesse momento o seu listener já tem a nova lista, então monte a sua outra vez e tente de novo.
+
+O Baileys não envia `favorites.update` de novo depois de um reinício, então salve-o. Se você nunca recebeu um, mude os favoritos no celular uma vez: cada mudança envia a lista completa. Os favoritos precisam de um celular cuja versão do WhatsApp tenha suporte a eles.
 
 ## Favoritar / desfavoritar mensagem
 

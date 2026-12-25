@@ -27,20 +27,24 @@ When you edit a label you got from `labels.edit`, pass its `type` and `isActive`
 
 ## Change the order
 
-`reorderLabels` replaces the order in which WhatsApp Business shows your labels. Pass every label ID as a number, starting from the last `labels.reorder` event.
+`reorderLabels` replaces the order in which WhatsApp Business shows your labels. Pass every label ID as a number, starting from the last `labels.reorder` event, because the order you pass replaces the whole one.
 
 ```typescript
-let order: number[] = []
+// your own storage, next to the session
+let order = await loadLabelOrder()
 
-sock.ev.on('labels.reorder', ({ sortedLabelIds }) => {
+sock.ev.on('labels.reorder', async ({ sortedLabelIds }) => {
   order = sortedLabelIds
+  await saveLabelOrder(sortedLabelIds)
 })
 
 // put label 3 first
-await sock.reorderLabels([3, ...order.filter(id => id !== 3)])
+if (order) await sock.reorderLabels([3, ...order.filter(id => id !== 3)])
 ```
 
-If another device changes the order at the same moment, the call throws a `Boom` with status 409. Wait for the next `labels.reorder` and try again.
+If another device changes the order at the same moment, the call throws a `Boom` with status 409. Your listener has the new order by then, so build the list again and retry.
+
+Baileys doesn't send `labels.reorder` again after a restart, so save it. If you never received one, change the order in the app once: every change sends the full order.
 
 ## Label chats and messages
 

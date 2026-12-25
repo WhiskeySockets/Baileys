@@ -27,20 +27,24 @@ Ao editar uma etiqueta que veio de `labels.edit`, passe também o `type` e o `is
 
 ## Mudar a ordem
 
-`reorderLabels` substitui a ordem em que o WhatsApp Business mostra as suas etiquetas. Passe o ID de todas as etiquetas como número, a partir do último evento `labels.reorder`.
+`reorderLabels` substitui a ordem em que o WhatsApp Business mostra as suas etiquetas. Passe o ID de todas as etiquetas como número, a partir do último evento `labels.reorder`, porque a ordem que você passa substitui a ordem inteira.
 
 ```typescript
-let order: number[] = []
+// your own storage, next to the session
+let order = await loadLabelOrder()
 
-sock.ev.on('labels.reorder', ({ sortedLabelIds }) => {
+sock.ev.on('labels.reorder', async ({ sortedLabelIds }) => {
   order = sortedLabelIds
+  await saveLabelOrder(sortedLabelIds)
 })
 
 // put label 3 first
-await sock.reorderLabels([3, ...order.filter(id => id !== 3)])
+if (order) await sock.reorderLabels([3, ...order.filter(id => id !== 3)])
 ```
 
-Se outro dispositivo mudar a ordem no mesmo momento, a chamada lança um `Boom` com status 409. Espere o próximo `labels.reorder` e tente de novo.
+Se outro dispositivo mudar a ordem no mesmo momento, a chamada lança um `Boom` com status 409. Nesse momento o seu listener já tem a nova ordem, então monte a lista outra vez e tente de novo.
+
+O Baileys não envia `labels.reorder` de novo depois de um reinício, então salve-o. Se você nunca recebeu um, mude a ordem no aplicativo uma vez: cada mudança envia a ordem completa.
 
 ## Etiquetar conversas e mensagens
 

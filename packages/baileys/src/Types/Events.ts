@@ -159,6 +159,8 @@ export type BaileysEventMap = BusinessEventMap & {
 		syncType?: proto.Message.HistorySyncType | null
 		/** Chunk number from the notification. */
 		chunkOrder?: number | null
+		/** For history you asked for, the ID that `fetchMessageHistory` returned, if the phone included it. */
+		peerDataRequestSessionId?: string
 		/** Whether the failure looks like a temporary network error. */
 		retriable: boolean
 		/** Number of attempts, including the original download. */

@@ -41,10 +41,12 @@ export type WASocketChats = {
 
 	/**
 	 * Replaces the ordered list of favorite chats. An empty list clears it.
-	 * Build the list from the latest `favorites.update` event. This call overwrites
+	 * Save the last `favorites.update` event next to your session and build the list from it. The event is not
+	 * sent again after a restart, and whatever you leave out is removed. If you never received one, change the
+	 * favorites in the app once: every change sends the full list. This call overwrites
 	 * changes already synced before it began without reporting a conflict.
 	 * @param orderedJids - Up to 100 distinct users or groups. The first occurrence wins.
-	 * @throws Boom 409 if another device changed the list during sync. Retry from favorites.update.
+	 * @throws Boom 409 if another device changed the list during sync. Retry with the last `favorites.update` list.
 	 */
 	setFavorites: (orderedJids: readonly string[]) => Promise<void>
 

@@ -136,7 +136,7 @@ Os dois precisam do celular online, e versões antigas do WhatsApp podem não re
 
 ## Quando falta uma parte
 
-O histórico chega em partes. Se a rede falhar enquanto o Baileys baixa uma das primeiras partes, ele tenta mais duas vezes. Quando mesmo assim uma parte não pode ser baixada ou lida, `messaging-history.error` diz qual foi, e nada dela é importado.
+O histórico chega em partes. Se a conexão cair enquanto o Baileys baixa uma das primeiras partes (`INITIAL_BOOTSTRAP`), ele tenta mais duas vezes. Ele não tenta de novo depois de um timeout, nem para as outras partes. Quando uma parte não pode ser baixada ou lida, `messaging-history.error` diz qual foi, e nada dela é importado.
 
 ```typescript
 sock.ev.on('messaging-history.error', ({ syncType, chunkOrder, attempts }) => {
@@ -144,4 +144,4 @@ sock.ev.on('messaging-history.error', ({ syncType, chunkOrder, attempts }) => {
 })
 ```
 
-`retriable` é `true` quando parece ser um problema temporário de rede. O Baileys não pede a parte de novo ao celular. Para obter mensagens mais antigas de uma conversa, use `fetchMessageHistory`.
+No histórico que você pediu, `peerDataRequestSessionId` é o ID do pedido quando o celular o inclui. `retriable` é `true` quando parece ser um problema temporário de rede. O Baileys não pede a parte de novo ao celular. Para obter mensagens mais antigas de uma conversa, use `fetchMessageHistory`.

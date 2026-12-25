@@ -1116,7 +1116,9 @@ export const processSyncAction = (
 	if (type === 'label_sublist') {
 		const predefinedId = Number(id)
 		const chatId = syncAction.index[2]
-		if (!id?.trim() || !Number.isSafeInteger(predefinedId) || !chatId || !chatJid(chatId)) return
+		// the index is parsed JSON, so its parts can have any type
+		if (typeof id !== 'string' || !id.trim() || !Number.isSafeInteger(predefinedId) || !chatId || !chatJid(chatId))
+			return
 		const subListId = action?.labelSublistAction?.subListId
 		if (syncAction.operation === proto.SyncdMutation.SyncdOperation.REMOVE) {
 			;(ev as BaileysEventEmitter).emit('labels.sublist', { type: 'remove', predefinedId, chatId })

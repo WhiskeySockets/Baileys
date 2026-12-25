@@ -730,6 +730,24 @@ it('downloads history when request options are explicitly undefined', async () =
 	expect(imports).toMatchObject([{ chats: [{ id: 'customer@lid' }] }])
 })
 
+it("stops a history download with the caller's signal, also on Node versions without AbortSignal.any", async () => {
+	const any = jest.spyOn(AbortSignal, 'any').mockImplementation(() => {
+		throw new TypeError('AbortSignal.any is not a function')
+	})
+	cleanup.push(() => any.mockRestore())
+	const caller = new AbortController()
+	const { sock } = await setup({ options: { signal: caller.signal } })
+	const { msg, fetchMock } = await bootstrapDownload()
+	fetchMock.mockImplementationOnce(async (_, options) => {
+		expect(options?.signal?.aborted).toBe(false)
+		caller.abort(new Error('stopped by the caller'))
+		options?.signal?.throwIfAborted()
+		throw new Error('still running')
+	})
+	await expect(sock.upsertInboundMessage(msg, 'notify')).rejects.toThrow('stopped by the caller')
+	expect(fetchMock).toHaveBeenCalledTimes(1)
+})
+
 it('imports a recovered bootstrap chunk once, even if the notification is redelivered', async () => {
 	const { sock, ev } = await setup()
 	const { msg, fetchMock, syncType, response } = await bootstrapDownload()

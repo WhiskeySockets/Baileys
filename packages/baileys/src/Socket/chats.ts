@@ -225,11 +225,16 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	}
 	let historyDownloads: AbortController | undefined
 	const historyDownloadOptions = () => {
-		const { signal } = (historyDownloads ??= new AbortController())
-		return {
-			...downloadOptions,
-			signal: downloadOptions.signal ? AbortSignal.any([signal, downloadOptions.signal]) : signal
+		if (!historyDownloads) {
+			const controller = (historyDownloads = new AbortController())
+			const { signal } = downloadOptions
+			// AbortSignal.any needs Node 20.3, and Baileys supports 20.0
+			const abort = () => controller.abort(signal?.reason)
+			if (signal?.aborted) abort()
+			else signal?.addEventListener('abort', abort, { once: true, signal: controller.signal })
 		}
+
+		return { ...downloadOptions, signal: historyDownloads.signal }
 	}
 
 	let historySyncPausedTimeout: NodeJS.Timeout | undefined

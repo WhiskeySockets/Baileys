@@ -343,6 +343,7 @@ describe('processMessage history sync isLatest (#2005)', () => {
 			const errors: unknown[] = []
 			ctx.ev.on('messaging-history.error', data => errors.push(data))
 			const msg = remoteHistory(syncType)
+			Object.assign(msg.message!.protocolMessage!.historySyncNotification!, { peerDataRequestSessionId: 'request-1' })
 			const error = Object.assign(new TypeError('fetch failed'), {
 				cause: Object.assign(new Error('connection reset'), { code: 'ECONNRESET' })
 			})
@@ -350,7 +351,9 @@ describe('processMessage history sync isLatest (#2005)', () => {
 			try {
 				await expect(processMessage(msg, ctx)).rejects.toThrow('fetch failed')
 				expect(fetchMock).toHaveBeenCalledTimes(attempts)
-				expect(errors).toEqual([{ syncType, chunkOrder: 2, retriable: true, attempts }])
+				expect(errors).toEqual([
+					{ syncType, chunkOrder: 2, peerDataRequestSessionId: 'request-1', retriable: true, attempts }
+				])
 				expect(historyEvents).toEqual([])
 				expect(creds.processedHistoryMessages).toEqual([])
 			} finally {
