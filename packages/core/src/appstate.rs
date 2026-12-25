@@ -373,6 +373,17 @@ impl AppStateBatch {
             .collect()
     }
 
+    /// One entry per entry of `actions()`, in the same order: 0 for SET and 1
+    /// for REMOVE, the values of `SyncdMutation.SyncdOperation`. Every action
+    /// of a snapshot is a SET.
+    #[wasm_bindgen(js_name = operations)]
+    pub fn operations(&self) -> Vec<u8> {
+        self.mutations
+            .iter()
+            .map(|mutation| mutation.operation as u8)
+            .collect()
+    }
+
     #[wasm_bindgen(js_name = addedMacs)]
     pub fn added_macs(&self) -> Map {
         let macs = Map::new();

@@ -219,20 +219,14 @@ export const applyAppStatePage = async (
 	const assignments: ChatMutation[] = []
 	let state = { ...initial, indexValueMap: { ...initial.indexValueMap } }
 	let historicalAssignments = 0
-	const readActions = (batch: AppStateBatch, fresh: boolean, records?: proto.ISyncdMutation[]) => {
+	const readActions = (batch: AppStateBatch, fresh: boolean) => {
 		if (!fresh && name !== 'regular') return
-		const actions = batch.actions()
-		// WASM returns the ordered actions without their operation, so the
-		// patch records are the only source. If the counts ever diverge the
-		// position mapping is ambiguous and a SET could be read as a REMOVE.
-		if (records && records.length !== actions.length) throw new Boom('Ambiguous app-state mutation order')
-		for (const [position, bytes] of actions.entries()) {
+		const operations = batch.operations()
+		for (const [position, bytes] of batch.actions().entries()) {
 			const syncAction = decodeSyncActionData(bytes)
 			const index = Buffer.from(syncAction.index ?? []).toString()
 			const parts: string[] = JSON.parse(index)
-			// Snapshot records carry no operation: a snapshot lists only what
-			// exists, so every snapshot action is a SET.
-			const operation = records?.[position]?.operation ?? proto.SyncdMutation.SyncdOperation.SET
+			const operation: proto.SyncdMutation.SyncdOperation = operations[position]!
 			if (name === 'regular' && (parts[0] === 'deviceAgent' || parts[0] === 'agentChatAssignment')) {
 				// Do not collapse repeated SETs or let an ignored REMOVE mask a SET.
 				assignments.push({ syncAction, index: parts, operation })
@@ -243,12 +237,16 @@ export const applyAppStatePage = async (
 		}
 	}
 
-	const readBatch = (version: number, process: () => AppStateBatch, records?: proto.ISyncdMutation[]) => {
+	const readBatch = (
+		version: number,
+		process: () => AppStateBatch,
+		previousValueMacs: LTHashState['indexValueMap']
+	) => {
 		try {
 			const batch = process()
 			try {
-				const next = reconcileBatch(batch, records ? state.indexValueMap : {})
-				readActions(batch, next.version > minimumVersion, records)
+				const next = reconcileBatch(batch, previousValueMacs)
+				readActions(batch, next.version > minimumVersion)
 
 				state = next
 			} finally {
@@ -273,8 +271,10 @@ export const applyAppStatePage = async (
 		const keys = keysFor(
 			(snapshot.records ?? []).map(record => ({ record, operation: proto.SyncdMutation.SyncdOperation.SET }))
 		)
-		readBatch(toNumber(snapshot.version?.version), () =>
-			processAppStateSnapshot(name, proto.SyncdSnapshot.encode(snapshot).finish(), keys, verification.snapshot)
+		readBatch(
+			toNumber(snapshot.version?.version),
+			() => processAppStateSnapshot(name, proto.SyncdSnapshot.encode(snapshot).finish(), keys, verification.snapshot),
+			{}
 		)
 	}
 
@@ -302,8 +302,7 @@ export const applyAppStatePage = async (
 					previousMacs,
 					verification.patch
 				),
-			// the processor skips mutations without a record, so it returns no action for them
-			patch.mutations?.filter(({ record }) => record) ?? []
+			state.indexValueMap
 		)
 	}
 
