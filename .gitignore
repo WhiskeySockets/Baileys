@@ -1,0 +1,5 @@
+sides/
+out/
+messages.bin
+SHA256SUMS
+__pycache__/
