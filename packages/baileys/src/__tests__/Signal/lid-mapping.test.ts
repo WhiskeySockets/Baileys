@@ -1,6 +1,6 @@
 import { jest } from '@jest/globals'
 import P from 'pino'
-import { LIDMappingStore } from '../../Signal/lid-mapping'
+import { LIDMappingStore, OpenMoveError } from '../../Signal/lid-mapping'
 import type {
 	LIDMapping,
 	SignalDataTypeMap,
@@ -341,6 +341,20 @@ describe('LIDMappingStore', () => {
 			expect(rows.has('1250')).toBe(false)
 			expect(rows.get('1251')).toBe('70')
 			expect(rows.get('11199')).toBe('91199')
+			expectConsistent(rows)
+		})
+
+		it('goes on after many contacts that an open transaction of the app holds back', async () => {
+			const { rows, keys } = makeStore({})
+			const HELD = 500
+			const store = new LIDMappingStore(keys, logger, undefined, undefined, async (targets, savePairs) => {
+				const users = targets.map(({ pnUser }) => pnUser)
+				const isHeld = (user: string) => Number(user.slice(1)) < HELD
+				await savePairs(users.filter(user => !isHeld(user)))
+				return new Map(users.filter(isHeld).map(user => [user, new OpenMoveError()]))
+			})
+			await expect(store.storeLIDPNMappings(newPairs(COUNT))).rejects.toThrow(OpenMoveError)
+			expect(rows.size).toBe((COUNT - HELD) * 2)
 			expectConsistent(rows)
 		})
 

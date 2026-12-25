@@ -307,6 +307,12 @@ export type SignalKeyStoreWithTransaction = SignalKeyStore & {
 	 * @param listener - gets whether the changes were saved
 	 */
 	onTransactionEnd?(listener: (saved: boolean) => void): void
+	/**
+	 * The outermost transaction that is running, only to compare it with another.
+	 *
+	 * @internal
+	 */
+	currentTransaction?(): object | undefined
 }
 
 /**

@@ -50,7 +50,10 @@ type SessionMove = {
 	previous?: SessionMove
 }
 
-/** An open transaction of the application moves the sessions of a contact, so nobody else can until it ends. */
+/**
+ * An open transaction of the application moves the sessions of a contact, so nobody else can until it ends. Not
+ * exported by the package: apps recognise it by its `name`.
+ */
 export class OpenMoveError extends Error {
 	constructor() {
 		super('a transaction that is still open moves the sessions of this contact')
@@ -113,8 +116,8 @@ export class LIDMappingStore {
 	private readonly moves = new Map<string, SessionMove>()
 	/** The same moves, and the ones before them that still count, per LID. */
 	private readonly movesTo = new Map<string, Set<SessionMove>>()
-	/** How many moves of each phone number are part of a transaction of the application that is still open. */
-	private readonly openMoves = new Map<string, number>()
+	/** The transaction of the application that is still open and moves a phone number, and how often it does. */
+	private readonly openMoves = new Map<string, { by?: object; count: number }>()
 	/**
 	 * How often a LID that others may have been told was taken back: the move or the pair could not be saved, or the
 	 * LID went to another phone number.
@@ -168,7 +171,11 @@ export class LIDMappingStore {
 			previous: this.moves.get(pnUser)
 		}
 		this.remember(move)
-		if (isNested) this.openMoves.set(pnUser, (this.openMoves.get(pnUser) ?? 0) + 1)
+		if (isNested) {
+			const count = (this.openMoves.get(pnUser)?.count ?? 0) + 1
+			this.openMoves.set(pnUser, { by: this.keys.currentTransaction?.(), count })
+		}
+
 		const ready = () => {
 			move.saving = undefined
 			settle()
@@ -178,9 +185,8 @@ export class LIDMappingStore {
 			ready,
 			end: saved => {
 				move.saved = saved
-				const open = isNested && this.openMoves.get(pnUser)! - 1
-				if (open) this.openMoves.set(pnUser, open)
-				else if (isNested) this.openMoves.delete(pnUser)
+				const open = isNested && this.openMoves.get(pnUser)
+				if (open && !--open.count) this.openMoves.delete(pnUser)
 				if (saved) {
 					for (let { previous } = move; previous; { previous } = previous) this.dropFromLID(previous)
 					move.previous = undefined
@@ -201,13 +207,14 @@ export class LIDMappingStore {
 	}
 
 	/**
-	 * Whether the application has moved the sessions in a transaction that is still open. Its save will put its own
+	 * Whether the application has moved the sessions in another transaction that is still open. Its save will put its own
 	 * copies of them in the store, over whatever others do with them until then.
 	 *
 	 * @internal
 	 */
 	hasOpenMove(pnUser: string): boolean {
-		return this.openMoves.has(pnUser)
+		const open = this.openMoves.get(pnUser)
+		return !!open && (!open.by || open.by !== this.keys.currentTransaction?.())
 	}
 
 	private remember(move: SessionMove) {
