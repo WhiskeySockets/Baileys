@@ -1,0 +1,48 @@
+---
+title: "v7.3.1"
+description: "Uma release de segurança: cinco correções em reenvios de mensagens, logs, miniaturas de vídeo, sincronização de histórico e histórico de grupo compartilhado."
+---
+
+A 7.3.1 contém apenas correções de segurança. Recomendamos que todos na 7.x atualizem. Não é preciso mudar código nem fazer login de novo, e nada saiu da API pública.
+
+<CodeGroup>
+```sh npm
+# Projeto novo
+npm install baileys@7.3.1
+# Atualizar um projeto existente
+npm install baileys@^7.3.1
+```
+```sh yarn
+# Projeto novo
+yarn add baileys@7.3.1
+# Atualizar um projeto existente
+yarn add baileys@^7.3.1
+```
+```sh pnpm
+# Projeto novo
+pnpm add baileys@7.3.1
+# Atualizar um projeto existente
+pnpm add baileys@^7.3.1
+```
+</CodeGroup>
+
+## Correções de segurança
+
+- **Reenvio de mensagens**: quando um dispositivo não consegue descriptografar uma mensagem, ele a pede de novo. Em mensagens de grupo, status e reações a status, o Baileys agora verifica se quem pediu deveria receber a mensagem. Se a pessoa não estiver na lista de membros que seu app guarda, o Baileys pede a lista atual ao WhatsApp antes de recusar. ([GHSA-x2pr-g2wh-m7pq](https://github.com/WhiskeySockets/Baileys/security/advisories/GHSA-x2pr-g2wh-m7pq))
+- **Logs**: o log não contém mais a chave de mídia e o caminho de download da sincronização de histórico, nem os segredos das configurações da conta, como o código secreto das conversas trancadas. ([GHSA-pp2h-42hr-fw78](https://github.com/WhiskeySockets/Baileys/security/advisories/GHSA-pp2h-42hr-fw78))
+- **Miniaturas de vídeo**: o `ffmpeg` agora só pode ler formatos de vídeo quando o Baileys gera uma miniatura, então uma playlist disfarçada de vídeo não consegue fazê-lo abrir outros arquivos. Ele também é encerrado após 60 segundos. ([GHSA-7jgx-6q7c-cxq7](https://github.com/WhiskeySockets/Baileys/security/advisories/GHSA-7jgx-6q7c-cxq7))
+- **Sincronização de histórico**: o Baileys para de descompactar uma parte do histórico quando ela passa de 256 MB, então um arquivo pequeno não consegue ocupar toda a memória. ([GHSA-9xf3-r85r-v86j](https://github.com/WhiskeySockets/Baileys/security/advisories/GHSA-9xf3-r85r-v86j), [GHSA-mxpf-29q3-gxf6](https://github.com/WhiskeySockets/Baileys/security/advisories/GHSA-mxpf-29q3-gxf6))
+- **Histórico de grupo compartilhado**: um número de telefone e um LID com os mesmos dígitos não contam mais como a mesma pessoa quando o Baileys verifica para quem é um histórico compartilhado. ([GHSA-jh5r-fcvq-7393](https://github.com/WhiskeySockets/Baileys/security/advisories/GHSA-jh5r-fcvq-7393))
+
+## Depois de atualizar
+
+- **Logs antigos**: se você guardou logs no nível `info` ou inferior de uma versão anterior, trate-os como privados. Remova as linhas com `got history notification`, `processing sync action` e `unprocessable update` antes de compartilhá-los.
+- **`getMessage`**: o Baileys só lembra quem recebeu uma mensagem enquanto está rodando. Se você envia status para pessoas selecionadas, veja `key.participant` no [`getMessage`](/pt-BR/concepts/socket-config#getmessage). É o dispositivo que está pedindo a mensagem.
+
+## Agradecimentos
+
+[@mohansundarm2006-lgtm](https://github.com/mohansundarm2006-lgtm) relatou em privado os problemas na sincronização de histórico e no histórico de grupo compartilhado. Se você encontrar um problema de segurança, [relate em privado](https://github.com/WhiskeySockets/Baileys/security/advisories/new) também.
+
+### Apoie o Baileys
+
+Você pode apoiar os mantenedores diretamente: [@purpshell](https://purpshell.dev/sponsor) e [@jlucaso1](https://github.com/sponsors/jlucaso1).

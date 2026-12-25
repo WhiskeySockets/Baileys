@@ -82,6 +82,69 @@ describe('processMessage history sync isLatest (#2005)', () => {
 		return { ctx, creds, historyEvents }
 	}
 
+	it('orders snapshots, edits, clears and removals by the label edit time across addresses', async () => {
+		const { ctx } = makeCtx()
+		const group = '42@g.us'
+		const participant = '5@lid'
+		const participantAlt = '6@s.whatsapp.net'
+		const seen: BaileysEventMap['group.member-tag.update'][] = []
+		ctx.ev.on('group.member-tag.update', event => seen.push(event))
+		const syncType = proto.HistorySync.HistorySyncType.RECENT
+		const history = (id: string, time: number) =>
+			processMessage(
+				makeHistoryNotificationMsg(
+					id,
+					syncType,
+					deflateSync(
+						proto.HistorySync.encode({
+							syncType,
+							conversations: [
+								{
+									id: group,
+									participant: [{ userJid: participantAlt, memberLabel: { label: 'Old', labelTimestamp: time } }]
+								}
+							]
+						}).finish()
+					)
+				),
+				ctx
+			)
+		const change = (id: string, label: string, time: number) =>
+			processMessage(
+				{
+					key: { remoteJid: group, participant, participantAlt, id },
+					messageTimestamp: 1000,
+					message: {
+						protocolMessage: {
+							type: proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE,
+							memberLabel: { label, labelTimestamp: time }
+						}
+					}
+				},
+				ctx
+			)
+		await history('h1', 10)
+		await change('clear', '', 30)
+		await history('h2', 20)
+		await change('stale', 'Stale', 25)
+		await change('new', 'New', 40)
+		await processMessage(
+			{
+				key: { remoteJid: group, id: 'remove' },
+				messageTimestamp: 50,
+				messageStubType: proto.WebMessageInfo.StubType.GROUP_PARTICIPANT_REMOVE,
+				messageStubParameters: [JSON.stringify({ id: participant, phoneNumber: participantAlt })]
+			},
+			ctx
+		)
+		await history('h3', 45)
+		expect(seen.map(u => [u.label, u.labelTimestamp, u.messageTimestamp])).toEqual([
+			['Old', 10, undefined],
+			['', 30, 1000],
+			['New', 40, 1000]
+		])
+	})
+
 	it('restores unexpired personal statuses in time order across buffered chunks without live upserts', async () => {
 		const { ctx } = makeCtx()
 		const ev = makeEventBuffer(logger)
@@ -189,6 +252,9 @@ describe('processMessage history sync isLatest (#2005)', () => {
 	it('does not pollute processedHistoryMessages when downloading/inflating a history chunk fails', async () => {
 		const { ctx, creds, historyEvents } = makeCtx()
 
+		const errors: unknown[] = []
+		ctx.ev.on('messaging-history.error', data => errors.push(data))
+
 		// Corrupt zlib payload causes downloadAndProcessHistorySyncNotification to throw
 		const corrupt = makeHistoryNotificationMsg(
 			'h-bad',
@@ -198,6 +264,15 @@ describe('processMessage history sync isLatest (#2005)', () => {
 		await expect(processMessage(corrupt, ctx)).rejects.toThrow()
 		expect(creds.processedHistoryMessages).toHaveLength(0)
 
+		expect(errors).toEqual([
+			{
+				syncType: proto.Message.HistorySyncType.INITIAL_BOOTSTRAP,
+				chunkOrder: undefined,
+				retriable: false,
+				attempts: 1
+			}
+		])
+
 		// Retrying with a valid INITIAL_BOOTSTRAP must still report isLatest: true
 		await processMessage(makeHistoryNotificationMsg('h-good', proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP), ctx)
 		expect(historyEvents).toHaveLength(1)
@@ -205,6 +280,87 @@ describe('processMessage history sync isLatest (#2005)', () => {
 		expect(creds.processedHistoryMessages).toHaveLength(1)
 	})
 
+	const remoteHistory = (syncType = proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP) => {
+		const msg = makeHistoryNotificationMsg('remote', syncType)
+		const notification = msg.message?.protocolMessage?.historySyncNotification
+		if (!notification) throw new Error('Missing fixture')
+		Object.assign(notification, {
+			initialHistBootstrapInlinePayload: undefined,
+			chunkOrder: 2,
+			directPath: '/history',
+			mediaKey: Buffer.alloc(32, 7)
+		})
+		return msg
+	}
+
+	it('reports the original failure when socket teardown cancels the retry delay', async () => {
+		const { ctx } = makeCtx()
+		const controller = new AbortController()
+		const errors: unknown[] = []
+		ctx.ev.on('messaging-history.error', data => errors.push(data))
+		const error = Object.assign(new Error('connection reset'), { code: 'ECONNRESET' })
+		const fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+			setImmediate(() => controller.abort())
+			throw error
+		})
+		try {
+			await expect(processMessage(remoteHistory(), { ...ctx, options: { signal: controller.signal } })).rejects.toBe(
+				error
+			)
+			expect(fetchMock).toHaveBeenCalledTimes(1)
+			expect(errors).toEqual([
+				{ syncType: proto.Message.HistorySyncType.INITIAL_BOOTSTRAP, chunkOrder: 2, retriable: false, attempts: 1 }
+			])
+		} finally {
+			fetchMock.mockRestore()
+		}
+	})
+
+	it.each(['ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT'])(
+		'does not wait for another download after %s',
+		async code => {
+			const { ctx } = makeCtx()
+			const error = Object.assign(new TypeError('fetch failed'), {
+				cause: Object.assign(new Error('timeout'), { code })
+			})
+			const fetchMock = jest.spyOn(globalThis, 'fetch').mockRejectedValue(error)
+			try {
+				await expect(processMessage(remoteHistory(), ctx)).rejects.toBe(error)
+				expect(fetchMock).toHaveBeenCalledTimes(1)
+			} finally {
+				fetchMock.mockRestore()
+			}
+		}
+	)
+
+	it.each([
+		[proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP, 3],
+		[proto.HistorySync.HistorySyncType.ON_DEMAND, 1]
+	] as const)(
+		'bounds network retries for history kind %i and reports only the final failure',
+		async (syncType, attempts) => {
+			const { ctx, historyEvents, creds } = makeCtx()
+			const errors: unknown[] = []
+			ctx.ev.on('messaging-history.error', data => errors.push(data))
+			const msg = remoteHistory(syncType)
+			Object.assign(msg.message!.protocolMessage!.historySyncNotification!, { peerDataRequestSessionId: 'request-1' })
+			const error = Object.assign(new TypeError('fetch failed'), {
+				cause: Object.assign(new Error('connection reset'), { code: 'ECONNRESET' })
+			})
+			const fetchMock = jest.spyOn(globalThis, 'fetch').mockRejectedValue(error)
+			try {
+				await expect(processMessage(msg, ctx)).rejects.toThrow('fetch failed')
+				expect(fetchMock).toHaveBeenCalledTimes(attempts)
+				expect(errors).toEqual([
+					{ syncType, chunkOrder: 2, peerDataRequestSessionId: 'request-1', retriable: true, attempts }
+				])
+				expect(historyEvents).toEqual([])
+				expect(creds.processedHistoryMessages).toEqual([])
+			} finally {
+				fetchMock.mockRestore()
+			}
+		}
+	)
 	it('gives the flag to one chunk when two are processed at the same time', async () => {
 		const { ctx, historyEvents } = makeCtx()
 

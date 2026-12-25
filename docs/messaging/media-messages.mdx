@@ -48,7 +48,7 @@ await sock.sendMessage(
 )
 ```
 
-Baileys reads `seconds`, `width` and `height` from the MP4 or MOV file when you leave them out, so the recipient sees the duration and the right bubble shape before the video downloads. It doesn't need `ffmpeg` for this. Values you pass are kept. If the file can't be parsed, the video is sent without them.
+Baileys reads `seconds`, `width` and `height` from the MP4 or MOV file when you leave them out, so the recipient sees the duration and the right bubble shape before the video downloads. It doesn't need `ffmpeg` for this. Values you pass are kept. If the file can't be parsed, the video is sent without them. This works for video notes too, and they keep their thumbnail.
 
 Video and audio messages carry a `streamingSidecar`, computed during encryption, so receivers can verify and play partial downloads instead of waiting for the whole file. Channel media is sent unencrypted and carries none.
 
@@ -231,17 +231,26 @@ await sock.sendMessage(jid, {
 })
 ```
 
-To show a preview of the first page, pass a small JPEG in `jpegThumbnail`: a `Buffer`, a `Uint8Array` or a base64 string. Baileys doesn't render documents, so create the image yourself. About 240 pixels wide is enough to be readable. `pageCount` adds the number of pages.
+With a caption, the document you receive is inside `documentWithCaptionMessage`. Read it with [`normalizeMessageContent`](#read-wrapped-messages).
+
+To show a preview of the first page, pass a picture of it in `previewImage`. It needs `sharp` or `jimp`. Baileys doesn't render documents, so create the picture yourself. `pageCount` adds the number of pages.
 
 ```typescript
 await sock.sendMessage(jid, {
     document: { url: './report.pdf' },
     mimetype: 'application/pdf',
     fileName: 'report.pdf',
-    jpegThumbnail: fs.readFileSync('./report-page-1.jpg'),
+    previewImage: { url: './report-page-1.png' },
     pageCount: 12
 })
 ```
+
+Baileys makes two previews from the picture, as WhatsApp Web does for a PDF:
+
+- A small one inside the message, of at most 1300 bytes, which shows right away.
+- A sharp one of up to 480 pixels, which is uploaded next to the document. Channels don't get this one.
+
+The picture can have up to 16 MB. If the previews can't be made within 30 seconds, the document is sent without them. To set the small one yourself, pass a JPEG in `jpegThumbnail`: a `Buffer`, a `Uint8Array` or a base64 string.
 
 `title` is the document's title. If you leave it out, Baileys uses `fileName`, like WhatsApp Web.
 
@@ -274,21 +283,40 @@ The required ffmpeg flags are:
 
 If you leave out `seconds`, Baileys reads the duration from the file's headers without decoding the audio. This works for Ogg (Opus, Vorbis, FLAC, Speex), MP4/M4A, MP3, AAC (ADTS), WAV, AMR and FLAC. For other formats, the audio is sent without a duration.
 
-If you leave out `mimetype`, Baileys reads the type from the file too: MP3, MP4/M4A, AAC, AMR (narrowband), WAV and Ogg Opus are sent with their own type. Voice notes (`ptt: true`) and other formats, such as AMR-WB, are sent as `audio/ogg; codecs=opus`. Baileys doesn't convert audio, so a voice note has to be Ogg Opus already.
+If you leave out `mimetype`, Baileys reads the type from the file too: MP3, MP4/M4A, AAC, AMR (narrowband), WAV and Ogg Opus are sent with their own type. Voice notes (`ptt: true`) and other formats, such as AMR-WB, are sent as `audio/ogg; codecs=opus`. Baileys only converts audio for voice notes, and only when you ask for it.
 
 ### Voice note
 
-Set `ptt: true` to send the audio as a voice note. The file has to be Ogg Opus, so convert it with the command above first.
+Set `ptt: true` to send the audio as a voice note. Add `convertAudio: true` to have Baileys turn it into the format of WhatsApp's own voice notes.
 
 ```typescript
 await sock.sendMessage(jid, {
-    audio: { url: './voice-note.ogg' },
-    mimetype: 'audio/ogg; codecs=opus',
-    ptt: true
+    audio: { url: './hello.mp3' },
+    ptt: true,
+    convertAudio: true
 })
 ```
 
-If the optional `audio-decode` package is installed, Baileys computes the waveform shown in the chat.
+WhatsApp records voice notes as mono Ogg Opus at 16 kHz. Its phone apps put several audio frames in each packet, usually three of 20 ms. WhatsApp Web and `ffmpeg` put one frame in each packet. iPhones were reported to refuse `ffmpeg` files with one frame in each packet, and files at 48 kHz.
+
+With `convertAudio: true`, Baileys looks at the start of the file and does only what is needed:
+
+- A file that already has this format is sent as it is.
+- An Ogg Opus file that only has one frame in each packet is packed again, with 60 ms in each. This doesn't change the sound and doesn't need `ffmpeg`.
+- Anything else is converted with `ffmpeg`, which has to be installed.
+
+If the conversion fails or finds that the file is damaged, `sendMessage` throws and nothing is sent. A file that needs no conversion is only checked up to its first audio, so damage after that is not noticed. `ffmpeg` is stopped after 10 minutes.
+
+Without `convertAudio`, the file is sent as it is. Baileys logs a warning if it isn't mono Ogg Opus, but not for the sample rate or the packets. To check those too, use `getVoiceNoteIssues`. It takes a path or a `Buffer`, reads the file up to the first audio, and returns an empty list when there is nothing to convert.
+
+```typescript
+import { getVoiceNoteIssues } from 'baileys'
+
+const issues = await getVoiceNoteIssues('./hello.mp3')
+console.log(issues) // ['not-ogg-opus']
+```
+
+If the optional `audio-decode` package is installed, Baileys computes the waveform shown in the chat. You can also pass your own in `waveform`: a `Uint8Array` with 64 values from 0 to 100.
 
 ### View-once message
 
@@ -329,6 +357,7 @@ Baileys generates thumbnails automatically when optional peer dependencies are p
 |------------------|-----------------|----------------------|
 | Images           | `jimp` or `sharp` | `yarn add jimp` or `yarn add sharp` |
 | Sticker pack previews | `sharp` | `yarn add sharp` |
+| Document previews | `sharp` or `jimp` | `yarn add sharp` or `yarn add jimp` |
 | Videos           | `ffmpeg` (system) | Install via your package manager |
 
 Without these dependencies, thumbnails are omitted and messages still send successfully. Sticker packs are the exception: converting a sticker that is not WebP needs `sharp`.
@@ -397,6 +426,33 @@ if (image) {
 ```
 
 Pass `{ startByte, endByte }` as the third argument to download part of a file. Baileys checks that a file is intact at the end of a full download, so the stream throws if it isn't. It can't check a partial download.
+
+### Read a sticker pack
+
+A sticker pack arrives as one archive. Download it and pass it to `readStickerPack` to get the stickers:
+
+```typescript
+import { normalizeMessageContent, readStickerPack } from 'baileys'
+
+sock.ev.on('messages.upsert', async ({ messages }) => {
+    for (const msg of messages) {
+        const received = normalizeMessageContent(msg.message)?.stickerPackMessage
+        if (!received) continue
+
+        const archive = await sock.downloadMediaMessage(msg, 'buffer', {})
+        const pack = await readStickerPack(archive, received)
+        for (const sticker of pack.stickers) {
+            console.log(pack.name, sticker.mimetype, sticker.emojis, sticker.data.length)
+        }
+    }
+})
+```
+
+The pack has the `name`, `publisher`, `packId`, `description` and `cover` of the original. Each sticker has its image in `data`, its `emojis`, its `accessibilityLabel`, and tells whether it `isAnimated` or `isLottie`.
+
+Baileys unpacks the archive in memory, with the same limits as WhatsApp Web, and gives you at most 60 stickers. An archive that can't be unpacked, holds no stickers or is over a limit throws a `Boom` error with status 400. The limits apply to the downloaded archive: the download itself has no size limit, and `'buffer'` keeps all of it in memory.
+
+To send the result again as `stickerPack`, it needs a `name`, a `publisher`, a `cover` and no Lottie stickers. Its `packId` has to be valid, or left out. The other limits for [sending a pack](#sticker-pack) apply too, so not every pack you can read can be sent.
 
 ### Read wrapped messages
 

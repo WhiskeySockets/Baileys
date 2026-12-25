@@ -169,6 +169,33 @@ describe('stanza type', () => {
 		['a live location', { locationMessage: { isLive: true } }, 'media', 'livelocation'],
 		['music', { musicMessage: { embeddedMusic: { musicContentMediaId: 'm1' } } }, 'media', 'music'],
 		['an event invite', { eventInviteMessage: { eventTitle: 'Meetup' } }, 'media', 'url'],
+		[
+			'a text with a link preview',
+			{ extendedTextMessage: { text: 'see https://example.com', matchedText: 'https://example.com' } },
+			'media',
+			'url'
+		],
+		[
+			'a disappearing text with a link preview',
+			{ ephemeralMessage: { message: { extendedTextMessage: { matchedText: 'https://example.com' } } } },
+			'media',
+			'url'
+		],
+		['a text with a blank matched link', { extendedTextMessage: { text: 'hi', matchedText: '  ' } }, 'text', undefined],
+		['a text with only a title', { extendedTextMessage: { text: 'hi', title: 'Example' } }, 'text', undefined],
+		['a link without a preview', { extendedTextMessage: { text: 'https://example.com' } }, 'text', undefined],
+		[
+			'an edit to a text with a link preview',
+			{
+				protocolMessage: {
+					type: 14,
+					key: { id: 'MSG_0', fromMe: true, remoteJid: CONTACT },
+					editedMessage: { extendedTextMessage: { matchedText: 'https://example.com' } }
+				}
+			},
+			'text',
+			undefined
+		],
 		['an instant image', { instantImageMessage: { mimetype: 'image/jpeg' } }, 'media', 'instant_image'],
 		['an instant video', { instantVideoMessage: { mimetype: 'video/mp4' } }, 'media', 'instant_video'],
 		['an event edit', { secretEncryptedMessage: { secretEncType: 1 } }, 'event', undefined],
