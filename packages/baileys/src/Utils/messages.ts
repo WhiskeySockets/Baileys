@@ -66,6 +66,7 @@ import { shouldIncludeReportingToken } from './reporting-utils'
 import { getStatusAudienceMetadata } from './status-audience'
 import { prepareStickerPackMessage } from './sticker-pack'
 import { canCarryStickerSound, readStickerSound, wrapSoundSticker } from './sticker-sound'
+import { prepareVoiceNote } from './voice-note'
 
 type ExtractByKey<T, K extends PropertyKey> = T extends Record<K, any> ? T : never
 type RequireKey<T, K extends keyof T> = T & {
@@ -171,6 +172,12 @@ const assertColor = (color: string | number) => {
 const hasBackgroundColor = ({ backgroundColor }: { backgroundColor?: string | number }) =>
 	typeof backgroundColor === 'number' || !!backgroundColor
 
+/** WA Web ignores a waveform of any other size (WAWebAudioMessageProtoUtils.validateWaveform) */
+const isValidWaveform = (waveform: MediaUploadData['waveform']) => {
+	const length = typeof waveform === 'string' ? Buffer.byteLength(waveform, 'base64') : (waveform?.length ?? 0)
+	return length >= 64 && length <= 192
+}
+
 /**
  * Encrypts and uploads an image, video, audio, sticker or file.
  *
@@ -195,8 +202,9 @@ export const prepareWAMessageMedia = async (
 		throw new Boom('Invalid media type', { statusCode: 400 })
 	}
 
+	const { convertAudio, ...fields } = message as AnyMediaMessageContent & { convertAudio?: boolean }
 	const uploadData: MediaUploadData = {
-		...message,
+		...fields,
 		media: (message as any)[mediaType]
 	}
 	delete (uploadData as any)[mediaType]
@@ -212,6 +220,12 @@ export const prepareWAMessageMedia = async (
 	delete uploadRecord.firstScanSidecar
 	delete uploadRecord.firstScanLength
 	const isNewsletter = !!options.jid && isJidNewsletter(options.jid)
+	const isVoiceNote = mediaType === 'audio' && uploadData.ptt === true
+	const convertsVoiceNote = isVoiceNote && convertAudio === true
+	if (convertsVoiceNote) {
+		uploadData.mimetype = MIMETYPE_MAP.audio
+	}
+
 	// a voice note always goes out as Ogg Opus; other audio gets the type of the file
 	const requiresAudioMimetype = mediaType === 'audio' && !uploadData.mimetype && !uploadData.ptt
 	// The protobuf cache holds encrypted chat media and cannot carry a newsletter upload handle.
@@ -221,8 +235,10 @@ export const prepareWAMessageMedia = async (
 		'url' in uploadData.media &&
 		!!uploadData.media.url &&
 		!!options.mediaCache &&
-		// kept apart, as an entry of the other kind can hold a mimetype set by the caller
-		(requiresAudioMimetype ? 'audio-detected' : mediaType) + ':' + uploadData.media.url.toString()
+		// kept apart, as an entry of the other kind can hold a mimetype set by the caller, or other bytes
+		(requiresAudioMimetype ? 'audio-detected' : convertsVoiceNote ? 'audio-converted' : mediaType) +
+			':' +
+			uploadData.media.url.toString()
 
 	if (mediaType === 'document') {
 		if (!uploadData.fileName) {
@@ -246,7 +262,7 @@ export const prepareWAMessageMedia = async (
 	}
 
 	// set before the cache is read: the color belongs to this message, not to the uploaded file
-	if (mediaType === 'audio' && uploadData.ptt === true && hasBackgroundColor(options)) {
+	if (isVoiceNote && hasBackgroundColor(options)) {
 		uploadData.backgroundArgb = assertColor(options.backgroundColor!)
 	}
 
@@ -279,11 +295,18 @@ export const prepareWAMessageMedia = async (
 		}
 	}
 
+	if (isVoiceNote) {
+		uploadData.media = await prepareVoiceNote(uploadData.media, {
+			convert: convertsVoiceNote,
+			logger,
+			opts: options.options
+		})
+	}
+
 	const requiresDurationComputation = mediaType === 'audio' && typeof uploadData.seconds === 'undefined'
 	const requiresThumbnailComputation =
 		(mediaType === 'image' || mediaType === 'video') && typeof uploadData['jpegThumbnail'] === 'undefined'
-	const requiresWaveformProcessing =
-		mediaType === 'audio' && uploadData.ptt === true && typeof uploadData.waveform === 'undefined'
+	const requiresWaveformProcessing = isVoiceNote && !isValidWaveform(uploadData.waveform)
 	// without these the recipient sees no duration & a guessed bubble shape until the video downloads
 	const requiresVideoMetadata =
 		mediaType === 'video' &&
@@ -357,7 +380,7 @@ export const prepareWAMessageMedia = async (
 			}
 
 			if (requiresWaveformProcessing) {
-				uploadData.waveform = await getAudioWaveform(source, logger)
+				uploadData.waveform = (await getAudioWaveform(source, logger)) ?? uploadData.waveform
 				logger?.debug('processed waveform')
 			}
 

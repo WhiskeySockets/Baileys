@@ -432,10 +432,17 @@ export type AnyMediaMessageContent = (
 	| {
 			/** The audio. */
 			audio: WAMediaUpload
-			/** Send as a voice note. */
+			/** Send as a voice note. The audio should be mono Ogg Opus; see `convertAudio`. */
 			ptt?: boolean
+			/**
+			 * With `ptt`, turns the audio into a voice note that plays on every phone. Audio that is already fine is
+			 * sent as it is. Needs `ffmpeg`, unless the file is Ogg Opus and only has to be packed differently.
+			 */
+			convertAudio?: boolean
 			/** Duration in seconds. Read from the file when not set. */
 			seconds?: number
+			/** The bars of a voice note: 64 values from 0 to 100. Made from the audio when missing, if `audio-decode` is installed. */
+			waveform?: Uint8Array
 	  }
 	| ({
 			/** The sticker, as WebP. */
