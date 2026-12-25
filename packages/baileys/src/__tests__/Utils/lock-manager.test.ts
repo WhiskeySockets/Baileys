@@ -225,5 +225,40 @@ describe('makeLockManager', () => {
 
 			expect(maxConcurrency).toBeGreaterThanOrEqual(2)
 		})
+
+		it('locks and releases 10,000 distinct keys with zero retained entries', async () => {
+			const locks = makeLockManager()
+
+			for (let i = 0; i < 10_000; i++) {
+				await locks.withLocks(
+					[
+						{ namespace: 'session', id: `peer-${i}` },
+						{ namespace: 'identity-key', id: `peer-${i}` }
+					],
+					() => i
+				)
+			}
+
+			expect(locks.activeLockCount()).toBe(0)
+			expect(locks.isLocked({ namespace: 'session', id: 'peer-0' })).toBe(false)
+			expect(locks.isLocked({ namespace: 'session', id: 'peer-9999' })).toBe(false)
+		})
+
+		it('runs every waiter of a busy record in order, and frees the record after the last', async () => {
+			const locks = makeLockManager()
+			const ref = { namespace: 'session', id: 'busy' }
+			const other = { namespace: 'session', id: 'other' }
+			let open!: () => void
+			const first = locks.withLock(ref, () => new Promise<void>(resolve => (open = resolve)))
+			const done: number[] = []
+			const waiters = Array.from({ length: 5_000 }, (_, i) =>
+				i % 2 ? locks.withLock(ref, () => void done.push(i)) : locks.withLocks([other, ref], () => void done.push(i))
+			)
+			open()
+			await Promise.all([first, ...waiters])
+			expect(done).toHaveLength(5_000)
+			expect(done.filter(i => i % 2)).toEqual(done.filter(i => i % 2).sort((a, b) => a - b))
+			expect(locks.activeLockCount()).toBe(0)
+		})
 	})
 })

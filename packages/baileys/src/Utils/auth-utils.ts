@@ -69,9 +69,30 @@ export function makeCacheableSignalKeyStore(
 	logger?: ILogger,
 	_cache?: CacheStore
 ): SignalKeyStore {
-	const cache: CacheStore = _cache ?? new SignalKeyCache(DEFAULT_CACHE_TTLS.SIGNAL_STORE)
+	const builtInCache = _cache ? undefined : new SignalKeyCache(DEFAULT_CACHE_TTLS.SIGNAL_STORE)
+	const cache: CacheStore = _cache ?? builtInCache!
 
 	const cacheLocks = makeLockManager()
+	/**
+	 * Runs `work` on each record, one that is locked after its lock is free. The built-in cache answers at once, so
+	 * nothing can get in between and a free record needs no lock. A cache passed in by the user can be asynchronous.
+	 */
+	const forEachRecord = async (
+		type: string,
+		ids: string[],
+		now: (id: string, builtIn: SignalKeyCache) => void,
+		later: (id: string) => Promise<void>
+	) => {
+		let waiting: Promise<void>[] | undefined
+		const anyLocked = cacheLocks.activeLockCount() > 0
+		for (const id of ids) {
+			if (builtInCache && (!anyLocked || !cacheLocks.isLocked({ namespace: type, id }))) now(id, builtInCache)
+			else (waiting ??= []).push(cacheLocks.withLock({ namespace: type, id }, () => later(id)))
+		}
+
+		if (waiting) await Promise.all(waiting)
+	}
+
 	/** goes up when records leave the cache, so a read that began before doesn't put an old value back */
 	let removals = 0
 
@@ -86,23 +107,25 @@ export function makeCacheableSignalKeyStore(
 
 			// Per-record locking for the read path. The lock scope is just the
 			// cache `get` — point reads on distinct records proceed in parallel.
-			await Promise.all(
-				ids.map(id =>
-					cacheLocks.withLock({ namespace: type, id }, async () => {
-						const item = (await cache.get<SignalDataTypeMap[typeof type]>(getUniqueId(type, id))) as any
-						// `null` is the SignalDataSet delete sentinel. A cached
-						// `null` (from a previous `set({ type: { id: null } })`)
-						// must be treated as a miss for the read API, which
-						// returns "absent" by omitting the id — not "present
-						// with value null". Without this filter `get` would
-						// surface tombstones to libsignal.
-						if (typeof item !== 'undefined' && item !== null) {
-							data[id] = item
-						} else {
-							idsToFetch.push(id)
-						}
-					})
-				)
+			const take = (id: string, item: any) => {
+				// `null` is the SignalDataSet delete sentinel. A cached
+				// `null` (from a previous `set({ type: { id: null } })`)
+				// must be treated as a miss for the read API, which
+				// returns "absent" by omitting the id — not "present
+				// with value null". Without this filter `get` would
+				// surface tombstones to libsignal.
+				if (typeof item !== 'undefined' && item !== null) {
+					data[id] = item
+				} else {
+					idsToFetch.push(id)
+				}
+			}
+
+			await forEachRecord(
+				type,
+				ids,
+				(id, builtIn) => take(id, builtIn.get(getUniqueId(type, id))),
+				async id => take(id, await cache.get(getUniqueId(type, id)))
 			)
 
 			if (idsToFetch.length) {
@@ -111,31 +134,39 @@ export function makeCacheableSignalKeyStore(
 				const fetched = await store.get(type, idsToFetch)
 				// Populate cache + result under per-record locks so a concurrent
 				// `set` cannot race with this fetched value being written back.
-				await Promise.all(
-					idsToFetch.map(id =>
-						cacheLocks.withLock({ namespace: type, id }, async () => {
-							// Re-check the cache after reacquiring the lock. A
-							// concurrent `set()` may have committed a newer
-							// value while we were outside the lock running
-							// `store.get()`. Without this we'd overwrite the
-							// fresh write with the older fetched value and
-							// return stale data.
-							const current = (await cache.get<SignalDataTypeMap[typeof type]>(getUniqueId(type, id))) as any
-							if (typeof current !== 'undefined') {
-								if (current !== null) data[id] = current
-								return
-							}
+				/** Gives what has to be cached. */
+				const settle = (id: string, current: any) => {
+					// Re-check the cache after reacquiring the lock. A
+					// concurrent `set()` may have committed a newer
+					// value while we were outside the lock running
+					// `store.get()`. Without this we'd overwrite the
+					// fresh write with the older fetched value and
+					// return stale data.
+					if (typeof current !== 'undefined') {
+						if (current !== null) data[id] = current
+						return
+					}
 
-							const item = fetched[id]
-							if (item !== null && item !== undefined) {
-								data[id] = item
-								// what left the cache in the meantime can be newer than this, or deleted
-								if (removals !== removalsBefore) return
-								// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-								await cache.set(getUniqueId(type, id), item as SignalDataTypeMap[keyof SignalDataTypeMap])
-							}
-						})
-					)
+					const item = fetched[id]
+					if (item === null || item === undefined) return
+					data[id] = item
+					// what left the cache in the meantime can be newer than this, or deleted
+					return removals === removalsBefore ? item : undefined
+				}
+
+				await forEachRecord(
+					type,
+					idsToFetch,
+					(id, builtIn) => {
+						const key = getUniqueId(type, id)
+						const item = settle(id, builtIn.get(key))
+						if (item !== undefined) builtIn.set(key, item)
+					},
+					async id => {
+						const key = getUniqueId(type, id)
+						const item = settle(id, await cache.get(key))
+						if (item !== undefined) await cache.set(key, item as SignalDataTypeMap[keyof SignalDataTypeMap])
+					}
 				)
 			}
 
@@ -176,7 +207,10 @@ export function makeCacheableSignalKeyStore(
 						// any later writes from sibling adapters until TTL.
 						if (value === null || value === undefined) {
 							removals++
-							await cache.del(getUniqueId(type, id))
+							if (builtInCache) builtInCache.del(getUniqueId(type, id))
+							else await cache.del(getUniqueId(type, id))
+						} else if (builtInCache) {
+							builtInCache.set(getUniqueId(type, id), value)
 						} else {
 							await cache.set(getUniqueId(type, id), value)
 						}
