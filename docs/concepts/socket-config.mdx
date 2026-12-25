@@ -336,6 +336,8 @@ const sock = makeWASocket({
 
 Return one message or, in direct chats, one per device with `recipientJid` set. Returning an array for a group throws an error.
 
+Comments, poll votes and event answers are already encrypted at this point, so this function can't see what they say. Check that before you call `sendMessage`.
+
 ### `scheduledMessageCache`
 
 A `CacheStore` for [scheduled messages](/concepts/events#scheduled-messages) still waiting for their key, for keys that arrived before their message, and for messages you [scheduled](/messaging/sending-messages#scheduled-message) from this socket, so they can be emitted when posted or unscheduled later. The default cache keeps entries for 30 days, like WhatsApp Web. A store you pass in has to expire its own entries. The default is in memory, so a message waiting during a restart stays encrypted. Pass a persistent store if you want those revealed too.
@@ -488,7 +490,7 @@ These options have defaults that suit most apps. The [`SocketConfig` reference](
 | `autoImportGroupHistory` | `false` | Download group history bundles sent to you when you join a group. See [Groups](/features/groups#receive-history). |
 | `qrTimeout` | 60 s, then 20 s | How long each QR code lives before the next one, in milliseconds. |
 | `customUploadHosts` | `[]` | Extra media upload hosts, tried before the ones WhatsApp assigns. |
-| `mediaCache` | none | A `CacheStore` for uploaded media, so sending the same file again skips the upload. It works for media you send as `{ url }`, not for buffers, streams or channels. The values are binary. |
+| `mediaCache` | none | A `CacheStore` for uploaded media, so sending the same file again skips the upload. It works for media you send as `{ url }`, not for buffers, streams or channels. Files are told apart by their link or path, so use a new one when the content changes. The values are binary. |
 | `userDevicesCache` | in memory, 5 minutes | A `CacheStore` for each user's device list, keyed by account JID (for example `5511999999999@s.whatsapp.net`). Add `mget`, `mset` and `mdel` to read and write many users in one call, for example with Redis. |
 | `callOfferCache` | in memory, 5 minutes | A `CacheStore` for incoming call offers. |
 | `placeholderResendCache` | in memory, 1 hour | A `CacheStore` for messages Baileys asked your phone to resend. |

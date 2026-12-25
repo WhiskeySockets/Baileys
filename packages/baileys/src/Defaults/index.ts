@@ -142,7 +142,8 @@ export const MEDIA_PATH_MAP: { [T in MediaType]?: string } = {
 	'sticker-pack': '/mms/sticker-pack',
 	'thumbnail-sticker-pack': '/mms/thumbnail-sticker-pack',
 	// from WhatsApp for Android, as WA Web has no such upload
-	'chat-wallpaper-image': '/mms/chat-wallpaper-image'
+	'chat-wallpaper-image': '/mms/chat-wallpaper-image',
+	'thumbnail-document': '/mms/thumbnail-document'
 }
 
 /** The name of each kind of file, used to make its keys. */
