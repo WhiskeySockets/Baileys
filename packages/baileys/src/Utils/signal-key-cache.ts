@@ -9,8 +9,8 @@ const PAIR_BYTES = 64
 
 const SESSION = 'session.'
 
-/** How many sessions stay as objects. The ones used before those are kept as text. */
-export const RECENT_SESSIONS = 16
+/** Turning a session into text takes about as long as looking at this many entries of a cache */
+const CONVERSION_COST = 20
 
 /**
  * 6.x rows the core wrote or has imported once, so each is converted at most once. A row the store replaced is a
@@ -61,20 +61,79 @@ const isRawPair = (value: unknown): value is KeyPair => {
 }
 
 /**
+ * Turns the sessions nobody uses into text. The core works faster with a row object it knows, so a session only becomes
+ * text when it wasn't used for a whole round of the shared timer, and is an object again from its next use.
+ */
+class IdleSessions {
+	/** Used since the last sweep */
+	private used = new Set<string>()
+	/** Used in the round before that */
+	private previous = new Set<string>()
+
+	constructor(private readonly records: TtlCache<SignalRecord | SessionText>) {}
+
+	noteUse(key: string, session: unknown) {
+		// native sessions are bytes, which are small already
+		if (session instanceof Uint8Array) return
+		this.used.add(key)
+		startExpiring(this)
+	}
+
+	clear() {
+		this.used.clear()
+		this.previous.clear()
+		stopExpiring(this)
+	}
+
+	expire(_now: number, budget: SweepBudget = { remaining: 2_000 }): Generator<void> | void {
+		const keys = this.previous
+		this.previous = this.used
+		this.used = new Set()
+		if (keys.size * CONVERSION_COST > budget.remaining) return this.compactChunked(keys, budget)
+		for (const key of keys) this.compact(key)
+		budget.remaining -= keys.size * CONVERSION_COST
+		this.stopIfDone()
+	}
+
+	private *compactChunked(keys: Set<string>, budget: SweepBudget): Generator<void> {
+		for (const key of keys) {
+			this.compact(key)
+			budget.remaining -= CONVERSION_COST
+			if (budget.remaining <= 0) yield
+		}
+
+		this.stopIfDone()
+	}
+
+	private compact(key: string) {
+		if (this.used.has(key) || this.previous.has(key)) return
+		// only now, so the text has what someone changed in the object they were given
+		this.records.replace(key, value => {
+			if (typeof value !== 'object' || value instanceof SessionText || !isPlainJson(value)) return value
+			return new SessionText(JSON.stringify(value), readableSessions.has(value))
+		})
+	}
+
+	private stopIfDone() {
+		if (!this.used.size && !this.previous.size) stopExpiring(this)
+	}
+}
+
+/**
  * The cache in front of a key store. A login has hundreds of pre-keys, which as single entries take about ten times
  * the memory of their bytes, so it keeps those together in pages. Only this cache does that: the store
  * still has one record per key.
  */
 export class SignalKeyCache {
 	private readonly records: TtlCache<SignalRecord | SessionText>
+	private readonly sessions: IdleSessions
 	private readonly ttlMs: number
 	private pages: Map<number, Page> | undefined
-	/** The keys of the sessions that are objects, the one used last at the end */
-	private readonly recentSessions = new Set<string>()
 
 	/** @param ttl - how long records stay, in seconds */
 	constructor(ttl: number) {
 		this.records = new TtlCache({ stdTTL: ttl })
+		this.sessions = new IdleSessions(this.records)
 		this.ttlMs = ttl * 1000
 	}
 
@@ -93,14 +152,14 @@ export class SignalKeyCache {
 		const record = this.records.get<T | SessionText>(key)
 		if (record === undefined || !key.startsWith(SESSION)) return record as T | undefined
 		if (!(record instanceof SessionText)) {
-			this.useSession(key, record)
+			this.sessions.noteUse(key, record)
 			return record
 		}
 
 		const session = JSON.parse(record.json)
 		if (record.readable) readableSessions.add(session)
 		this.records.replace(key, () => session)
-		this.useSession(key, session)
+		this.sessions.noteUse(key, session)
 		return session
 	}
 
@@ -109,7 +168,7 @@ export class SignalKeyCache {
 		if (id === undefined || !isRawPair(value)) {
 			this.del(key)
 			this.records.set(key, value)
-			if (key.startsWith(SESSION)) this.useSession(key, value)
+			if (key.startsWith(SESSION)) this.sessions.noteUse(key, value)
 			return
 		}
 
@@ -132,14 +191,13 @@ export class SignalKeyCache {
 
 	del(key: string) {
 		this.records.del(key)
-		this.recentSessions.delete(key)
 		const id = toPreKeyId(key)
 		if (id !== undefined) this.dropPreKey(Math.floor(id / PAGE_SIZE), id % PAGE_SIZE)
 	}
 
 	flushAll() {
 		this.records.flushAll()
-		this.recentSessions.clear()
+		this.sessions.clear()
 		this.pages = undefined
 		stopExpiring(this)
 	}
@@ -178,24 +236,6 @@ export class SignalKeyCache {
 				if (this.pages !== pages) return
 			}
 		}
-	}
-
-	/** Notes that a session was used, and turns the one that wasn't for the longest time into text */
-	private useSession(key: string, session: unknown) {
-		// native sessions are bytes, which are small already
-		if (session instanceof Uint8Array) return
-		const recent = this.recentSessions
-		recent.delete(key)
-		recent.add(key)
-		if (recent.size <= RECENT_SESSIONS) return
-
-		const [oldest] = recent
-		recent.delete(oldest!)
-		// only now, so the text has what someone changed in the object they were given
-		this.records.replace(oldest!, value => {
-			if (typeof value !== 'object' || value instanceof SessionText || !isPlainJson(value)) return value
-			return new SessionText(JSON.stringify(value), readableSessions.has(value))
-		})
 	}
 
 	private dropPreKey(index: number, slot: number) {
