@@ -1073,4 +1073,18 @@ it('does not give a buffered timer without a setting time the time and mode of a
 	}
 
 	expect(received).toEqual([known, { id, ephemeralExpiration: 604800 }])
+
+	// an older setting still loses, a newer one wins
+	for (const ephemeralSettingTimestamp of [100, 300]) {
+		ev.buffer()
+		ev.emit('chats.update', [{ ...known }])
+		ev.emit('chats.update', [{ id, ephemeralExpiration: 604800 }])
+		ev.emit('chats.update', [{ ...known, ephemeralSettingTimestamp }])
+		ev.flush()
+	}
+
+	expect(received.slice(2)).toEqual([
+		{ id, ephemeralExpiration: 604800 },
+		{ ...known, ephemeralSettingTimestamp: 300 }
+	])
 })

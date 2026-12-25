@@ -1063,14 +1063,15 @@ function consolidateEvents(data: BufferedEventData, pollAddOptionUpdates: Bailey
 	return map
 }
 
+/** Setting times taken off a buffered chat, kept only to turn away older settings. */
+const timerWatermarks = new WeakMap<Partial<Chat>, number>()
+
 function concatChats<C extends Partial<Chat>>(a: C, b: Partial<Chat>) {
 	// Backlog messages may carry older timer settings alongside independent chat updates.
 	if (
 		b.ephemeralSettingTimestamp !== undefined &&
 		b.ephemeralSettingTimestamp !== null &&
-		a.ephemeralSettingTimestamp !== undefined &&
-		a.ephemeralSettingTimestamp !== null &&
-		toNumber(b.ephemeralSettingTimestamp) < toNumber(a.ephemeralSettingTimestamp)
+		toNumber(b.ephemeralSettingTimestamp) < (toNumber(a.ephemeralSettingTimestamp) || timerWatermarks.get(a) || 0)
 	) {
 		b = { ...b }
 		delete b.ephemeralSettingTimestamp
@@ -1084,6 +1085,7 @@ function concatChats<C extends Partial<Chat>>(a: C, b: Partial<Chat>) {
 		(b.ephemeralSettingTimestamp === undefined || b.ephemeralSettingTimestamp === null) &&
 		(b.ephemeralExpiration ?? 0) !== (a.ephemeralExpiration ?? 0)
 	) {
+		if (a.ephemeralSettingTimestamp) timerWatermarks.set(a, toNumber(a.ephemeralSettingTimestamp))
 		delete a.ephemeralSettingTimestamp
 		delete a.disappearingMode
 	}
