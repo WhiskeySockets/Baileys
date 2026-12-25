@@ -17,6 +17,7 @@ import {
 import {
 	type AuthenticationCreds,
 	type DisconnectInitiator,
+	type KeyPair,
 	type LIDMapping,
 	type MediaConnInfo,
 	type NewChatMessageCapInfo,
@@ -931,8 +932,9 @@ export const makeSocket = (config: SocketConfig) => {
 	 * Starts an upload, or a repair, which leaves the IDs behind that the server may know with other keys.
 	 * A repair is tried again only while its connection and the signed key it sent are current.
 	 */
-	const startPreKeyUpload = async (count: number, isRepair = false) => {
+	const startPreKeyUpload = async (count: number, isRepairNeeded?: () => boolean) => {
 		const connection = connectionGeneration
+		const isRepair = !!isRepairNeeded
 		// Generate ONCE (outside the retry loop): pre-keys are persisted to
 		// the store, and `nextPreKeyId` advances so a parallel call doesn't
 		// reuse the id range. `firstUnuploadedPreKeyId` is HELD BACK in
@@ -943,22 +945,20 @@ export const makeSocket = (config: SocketConfig) => {
 		let pendingNode: BinaryNode | undefined
 		let pendingCommit: Partial<AuthenticationCreds> | undefined
 
-		const uploadLogic = async (retryCount: number): Promise<void> => {
+		// The next connection may use the same store and give out the same IDs. A connection that
+		// ended while its keys were made must not save them after that.
+		const assertActive = () => {
+			if (connection !== connectionGeneration) {
+				throw new Boom('connection ended before its pre-keys were made, deferring to reconnect', {
+					statusCode: DisconnectReason.connectionClosed
+				})
+			}
+		}
+
+		const uploadLogic = async (pairs: KeyPair[], retryCount: number): Promise<void> => {
 			logger.info({ count, retryCount }, 'uploading pre-keys')
 
 			if (!pendingNode) {
-				// The next connection may use the same store and give out the same IDs. A connection that
-				// ended while its keys were made must not save them after that.
-				const assertActive = () => {
-					if (connection !== connectionGeneration) {
-						throw new Boom('connection ended before its pre-keys were made, deferring to reconnect', {
-							statusCode: DisconnectReason.connectionClosed
-						})
-					}
-				}
-
-				// outside the transaction, so that a retry receipt can take its one key in the meantime
-				const pairs = await prepareKeyPairs(isRepair ? count : countMissingPreKeys(creds, count), assertActive)
 				const generated = await keys.transaction(async () => {
 					if (pairs.length) assertActive()
 					logger.debug({ requestedCount: count }, 'generating pre-keys with requested count')
@@ -1024,7 +1024,7 @@ export const makeSocket = (config: SocketConfig) => {
 					logger.info(`Retrying pre-key upload in ${backoffDelay}ms`)
 					await new Promise(resolve => setTimeout(resolve, backoffDelay))
 					// a repair of an earlier connection or signed key would send an old bundle
-					if (!isRepair || isSentKeyCurrent()) return uploadLogic(retryCount + 1)
+					if (!isRepair || isSentKeyCurrent()) return uploadLogic(pairs, retryCount + 1)
 				}
 
 				// Permanent failure: leave `firstUnuploadedPreKeyId` UNCHANGED so
@@ -1036,12 +1036,24 @@ export const makeSocket = (config: SocketConfig) => {
 
 		// Add timeout protection
 		let uploadTimer: ReturnType<typeof setTimeout> | undefined
-		uploadPreKeysPromise = Promise.race([
-			uploadLogic(0),
-			new Promise<void>((_, reject) => {
-				uploadTimer = setTimeout(() => reject(new Boom('Pre-key upload timeout', { statusCode: 408 })), UPLOAD_TIMEOUT)
-			})
-		])
+		const upload = async () => {
+			// outside the transaction, so that a retry receipt can take its one key in the meantime
+			const pairs = await prepareKeyPairs(isRepair ? count : countMissingPreKeys(creds, count), assertActive)
+			// the signed key can have changed since the check that found the mismatch
+			if (isRepairNeeded && !isRepairNeeded()) return
+			// the time starts here, as the wait can be long when many accounts make keys
+			await Promise.race([
+				uploadLogic(pairs, 0),
+				new Promise<void>((_, reject) => {
+					uploadTimer = setTimeout(
+						() => reject(new Boom('Pre-key upload timeout', { statusCode: 408 })),
+						UPLOAD_TIMEOUT
+					)
+				})
+			])
+		}
+
+		uploadPreKeysPromise = upload()
 
 		try {
 			await uploadPreKeysPromise
@@ -1055,7 +1067,7 @@ export const makeSocket = (config: SocketConfig) => {
 	/** uploads a batch of its own: one that is already on its way was made before the mismatch was known */
 	const repairPreKeys = async (isStillNeeded: () => boolean) => {
 		while (uploadPreKeysPromise) await uploadPreKeysPromise.catch(() => {})
-		if (isStillNeeded()) await startPreKeyUpload(INITIAL_PREKEY_COUNT, true)
+		if (isStillNeeded()) await startPreKeyUpload(INITIAL_PREKEY_COUNT, isStillNeeded)
 	}
 
 	// Compares the keys the server holds for this device with ours, and uploads new ones when they differ

@@ -1,0 +1,131 @@
+import { jest } from '@jest/globals'
+import { AbstractSocketClient } from '../../Socket/Client/types'
+import type { SignalDataSet } from '../../Types'
+import type { BinaryNode } from '../../WABinary'
+
+/** In-memory socket client: never connects, passes on every frame the socket sends */
+class FakeSocketClient extends AbstractSocketClient {
+	open = true
+	onSend: (data: Uint8Array) => void = () => {}
+	get isOpen() {
+		return this.open
+	}
+	get isClosed() {
+		return !this.open
+	}
+	get isClosing() {
+		return false
+	}
+	get isConnecting() {
+		return false
+	}
+	connect() {}
+	close() {
+		this.open = false
+	}
+	send(data: Uint8Array | string, cb?: (err?: Error) => void) {
+		this.onSend(typeof data === 'string' ? Buffer.from(data) : data)
+		cb?.()
+		return true
+	}
+}
+
+jest.unstable_mockModule('../../Socket/Client/index', () => ({
+	AbstractSocketClient,
+	WebSocketClient: FakeSocketClient
+}))
+
+const UPLOAD_TIMEOUT = 200
+const defaults = { ...(await import('../../Defaults')) }
+jest.unstable_mockModule('../../Defaults', () => ({ ...defaults, UPLOAD_TIMEOUT }))
+
+const batch = { ...(await import('../../Utils/pre-key-batch')) }
+let otherAccounts = Promise.resolve()
+jest.unstable_mockModule('../../Utils/pre-key-batch', () => ({
+	...batch,
+	prepareKeyPairs: async (...args: Parameters<typeof batch.prepareKeyPairs>) => {
+		await otherAccounts
+		return batch.prepareKeyPairs(...args)
+	}
+}))
+
+const { default: makeWASocket } = await import('../../Socket')
+const { initAuthCreds } = await import('../../Utils/auth-utils')
+const { signedKeyPair } = await import('../../Utils/crypto')
+const { decodeBinaryNode, getAllBinaryNodeChildren, S_WHATSAPP_NET } = await import('../../WABinary')
+
+/** The Noise handshake never runs, so outgoing frames are unencrypted: [intro][3-byte length][node] */
+const decodeSentFrame = async (frame: Uint8Array): Promise<BinaryNode> => {
+	const introSize = frame.length - 3 === ((frame[0]! << 16) | (frame[1]! << 8) | frame[2]!) ? 0 : 4
+	return decodeBinaryNode(Buffer.from(frame.subarray(introSize + 3)))
+}
+
+const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
+describe('an upload that waits until other accounts have made their pre-keys', () => {
+	let teardown: (() => Promise<void>) | undefined
+
+	afterEach(async () => {
+		await teardown?.()
+		teardown = undefined
+	})
+
+	const setup = () => {
+		const creds = initAuthCreds()
+		creds.me = { id: '1234567890:1@s.whatsapp.net', name: 'Test User' }
+		const set = jest.fn(async (_data: SignalDataSet) => {})
+		const sock = makeWASocket({
+			...defaults.DEFAULT_CONNECTION_CONFIG,
+			auth: { creds, keys: { get: async () => ({}), set } },
+			markOnlineOnConnect: false
+		})
+		teardown = () => sock.end(undefined)
+		const requests: string[] = []
+		;(sock.ws as unknown as FakeSocketClient).onSend = data => {
+			void (async () => {
+				const { attrs, content } = await decodeSentFrame(data)
+				const request = getAllBinaryNodeChildren({ tag: 'iq', attrs, content })[0]!.tag
+				requests.push(request)
+				const error: BinaryNode = { tag: 'error', attrs: { code: '404', text: 'item-not-found' } }
+				sock.ws.emit(`TAG:${attrs.id}`, {
+					tag: 'iq',
+					attrs: { id: attrs.id!, type: 'result', from: S_WHATSAPP_NET },
+					content: request === 'digest' ? [error] : []
+				})
+			})()
+		}
+
+		let finishOthers = () => {}
+
+		otherAccounts = new Promise<void>(resolve => (finishOthers = resolve))
+		return { sock, set, requests, finishOthers, creds: sock.authState.creds }
+	}
+
+	it('does not run out of time during the wait', async () => {
+		const { sock, requests, finishOthers, creds } = setup()
+
+		const upload = sock.uploadPreKeys()
+		await pause(2 * UPLOAD_TIMEOUT)
+		expect(requests).toEqual([])
+		finishOthers()
+		await upload
+
+		expect(requests).toEqual(['registration'])
+		expect(creds.firstUnuploadedPreKeyId).toBe(defaults.INITIAL_PREKEY_COUNT + 1)
+	})
+
+	it('is dropped if it is a repair and the signed key changed during the wait', async () => {
+		const { sock, set, requests, finishOthers, creds } = setup()
+
+		const repair = sock.digestKeyBundle()
+		while (!requests.length) await pause(5)
+		await pause(20)
+		sock.ev.emit('creds.update', { signedPreKey: signedKeyPair(creds.signedIdentityKey, 77) })
+		finishOthers()
+		await repair
+
+		expect(requests).toEqual(['digest'])
+		expect(set).not.toHaveBeenCalled()
+		expect(creds).toMatchObject({ nextPreKeyId: 1, firstUnuploadedPreKeyId: 1 })
+	})
+})
