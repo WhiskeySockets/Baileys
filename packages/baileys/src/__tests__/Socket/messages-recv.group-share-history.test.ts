@@ -156,6 +156,10 @@ it('emits only valid community ownership transfers, including older user_jid upd
 			[{ id: '100@g.us', oldOwner: '1@lid', newOwner: '8@lid', timestamp: 123 }],
 			[{ id: '101@g.us', oldOwner: '1@lid', newOwner: '7@lid', timestamp: 124 }]
 		])
+		// clears the former owner's number, username and country in stored metadata
+		expect(listener.mock.calls[0]).toStrictEqual([
+			[expect.objectContaining({ ownerPn: undefined, ownerUsername: undefined, owner_country_code: undefined })]
+		])
 		expect(listener.mock.calls).toEqual([
 			[[{ id: '100@g.us', owner: '8@lid', author: '1@lid', authorPn: '2@s.whatsapp.net' }]],
 			[[{ id: '101@g.us', owner: '7@lid', author: '1@lid', authorPn: '2@s.whatsapp.net' }]]

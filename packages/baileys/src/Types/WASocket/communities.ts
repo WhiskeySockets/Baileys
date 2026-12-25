@@ -101,7 +101,7 @@ export type CommunitySuggestionTarget = {
 
 /** The outcome for one suggestion. */
 export type CommunitySuggestionResult = CommunitySuggestionTarget & {
-	/** `200` on success or WhatsApp's error code. */
+	/** `200` on success, WhatsApp's error code, or `unknown` when its reply left this suggestion out. */
 	status: string
 }
 

@@ -723,11 +723,21 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 			const nodes = getBinaryNodeChildren(getBinaryNodeChild(wrapper, action), 'sub_group_suggestion')
 			if (!nodes.length) throw malformedCommunityReply()
 			// WhatsApp has already applied the action, and may name the owner by phone number instead of LID
-			return nodes.flatMap(({ attrs }) => {
+			const results = nodes.flatMap(({ attrs }): CommunitySuggestionResult[] => {
 				if (!attrs.jid) return []
 				const owner = action === 'cancel' ? undefined : normalizeUserJid(attrs.creator)
 				return [{ id: attrs.jid, ...(owner ? { owner } : {}), status: attrs.error || '200' }]
 			})
+			const answered = new Set(results.map(({ id, owner }) => JSON.stringify([id, owner])))
+			const unanswered = content.flatMap(({ attrs }): CommunitySuggestionResult[] => {
+				const { jid: id, creator: owner } = attrs as { jid: string; creator?: string }
+				if (answered.has(JSON.stringify([id, owner]))) return []
+				// the reply may name this owner in the other address form, so go by how many rows the group got
+				const sameGroup = (item: { id: string }) => item.id === id
+				if (results.filter(sameGroup).length >= suggestions.filter(sameGroup).length) return []
+				return [{ id, ...(owner ? { owner } : {}), status: 'unknown' }]
+			})
+			return [...results, ...unanswered]
 		},
 		communityTransferOwnership: async (parent: string, newOwner: string) => {
 			checkGroups(parent)

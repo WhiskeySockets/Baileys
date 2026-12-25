@@ -93,16 +93,18 @@ const suggestion = await sock.communitySuggestGroup(communityJid, {
 
 // as an admin
 const pending = await sock.communitySuggestions(communityJid, groupJid)
-const results = await sock.communityReviewSuggestions(communityJid, pending, 'approve') // or 'reject'
-for (const { id, status } of results) {
-  if (status !== '200') console.log('could not approve', id, status)
+if (pending.length) {
+  const results = await sock.communityReviewSuggestions(communityJid, pending, 'approve') // or 'reject'
+  for (const { id, status } of results) {
+    if (status !== '200') console.log('could not approve', id, status)
+  }
 }
 
 // take back your own suggestion
 await sock.communityReviewSuggestions(communityJid, [suggestion], 'cancel')
 ```
 
-`communitySuggestions` precisa do JID de um grupo da comunidade de que você participa. Um grupo sugerido exige aprovação para entrar, a menos que você passe `joinApprovalMode: false`. Você pode avaliar até 1.000 sugestões de uma vez, e cada uma tem o seu próprio `status`.
+`communitySuggestions` precisa do JID de um grupo da comunidade de que você participa. Um grupo sugerido exige aprovação para entrar, a menos que você passe `joinApprovalMode: false`. Você pode avaliar até 1.000 sugestões de uma vez, e cada uma tem o seu próprio `status`. Se a resposta do WhatsApp deixar uma de fora, o status dela é `unknown`: chame `communitySuggestions` de novo para ver se ela ainda está pendente.
 
 Para escolher se os membros criam grupos diretamente ou precisam sugeri-los, use `communityAllowMemberGroupCreation`:
 

@@ -1,5 +1,6 @@
 import EventEmitter from 'events'
 import { proto } from 'protococktail'
+import { STATUS_EXPIRY_SECONDS } from '../Defaults'
 import type {
 	BaileysEvent,
 	BaileysEventEmitter,
@@ -12,7 +13,7 @@ import type {
 	WAMessageKey
 } from '../Types'
 import { WAMessageStatus } from '../Types'
-import { getKeyAuthor, toNumber, trimUndefined } from './generics'
+import { getKeyAuthor, toNumber, trimUndefined, unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
 import {
 	updateMessageWithEventResponse,
@@ -998,9 +999,10 @@ function consolidateEvents(data: BufferedEventData, pollAddOptionUpdates: Bailey
 			contacts: Object.values(data.historySets.contacts),
 			...(data.historySets.statuses
 				? {
-						statuses: data.historySets.statuses.sort(
-							(a, b) => toNumber(a.messageTimestamp) - toNumber(b.messageTimestamp)
-						)
+						// some may have expired while the buffer was held
+						statuses: data.historySets.statuses
+							.filter(post => toNumber(post.messageTimestamp) > unixTimestampSeconds() - STATUS_EXPIRY_SECONDS)
+							.sort((a, b) => toNumber(a.messageTimestamp) - toNumber(b.messageTimestamp))
 					}
 				: {}),
 			...(data.historySets.lidPnMappings ? { lidPnMappings: [...data.historySets.lidPnMappings.values()] } : {}),
