@@ -148,14 +148,22 @@ describe('group sender keys', () => {
 		expect(keyIdOf(second.senderKeyDistributionMessage)).toBe(keyIdOf(first.senderKeyDistributionMessage))
 	})
 
-	it('tells that our key is a new one when the stored one is an empty text', async () => {
+	it('takes an empty text for a key that is not there, as some stores give it back', async () => {
 		const alice = makeParty()
-		const send = () =>
-			alice.repository.encryptGroupMessage({ group: groupJid, meId: aliceJid, data: Buffer.from('hello group') })
-		expect((await send()).senderKeyReplaced).toBeUndefined()
+		const distribute = () => alice.repository.getSenderKeyDistributionMessage({ group: groupJid, meId: aliceJid })
+		const first = await distribute()
 		const rows = alice.data['sender-key']!
-		rows[Object.keys(rows)[0]!] = ''
-		expect((await send()).senderKeyReplaced).toBe(true)
+		const [id] = Object.keys(rows)
+		rows[id!] = ''
+		expect(await distribute()).not.toEqual(first)
+
+		rows[id!] = ''
+		const sent = await alice.repository.encryptGroupMessage({
+			group: groupJid,
+			meId: aliceJid,
+			data: Buffer.from('hello group')
+		})
+		expect(sent.senderKeyReplaced).toBeUndefined()
 	})
 
 	it('stores rotated states oldest first, the order the JS backend reads', async () => {

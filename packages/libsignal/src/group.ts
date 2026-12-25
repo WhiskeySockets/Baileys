@@ -76,6 +76,15 @@ const runGroup = <T>(
 					pending.set(key, new Uint8Array(record))
 				}
 			}
+			/** Before the new key is saved, so a logger that throws would keep the damaged one in place. */
+			const warnOfReplacement = (context: object) => {
+				try {
+					options.logger?.warn({ senderKey: id, ...context }, 'stored sender key is unreadable, replacing it')
+				} catch {
+					// the key matters more than the log line
+				}
+			}
+
 			const runOrReplace = async <R>(work: () => Promise<R>): Promise<R> => {
 				try {
 					return await work()
@@ -91,7 +100,7 @@ const runGroup = <T>(
 						throw error
 					}
 
-					options.logger?.warn({ senderKey: id, err: error }, 'stored sender key is unreadable, replacing it')
+					warnOfReplacement({ err: error })
 					return result
 				}
 			}
@@ -100,7 +109,7 @@ const runGroup = <T>(
 				const result = await runOrReplace(work)
 				// Also when the core counts a stored row as missing, as it does with one that is not bytes.
 				if (stored !== undefined && stored !== null && isNewKey) {
-					if (!ignoreStored) options.logger?.warn({ senderKey: id }, 'stored sender key is unreadable, replacing it')
+					if (!ignoreStored) warnOfReplacement({})
 					await options.onSenderKeyReplaced?.()
 				}
 

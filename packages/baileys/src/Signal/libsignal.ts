@@ -598,8 +598,7 @@ function signalStore(
 		},
 		loadSenderKey: async id => {
 			const { [id]: key } = await keys.get('sender-key', [id])
-			// an empty text is a damaged row, not a missing one
-			return key === undefined || key === null ? null : normalizeStoredSenderKey(key)
+			return key ? normalizeStoredSenderKey(key) : null
 		},
 		transaction: (records, work) =>
 			keys.transactWith({ records: records.map(({ type, id }) => ({ type: STORE_TYPES[type], id })) }, work),

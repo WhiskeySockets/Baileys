@@ -295,6 +295,26 @@ describe('damaged rows and messages', () => {
 		expect(read(await groupDecrypt(b.store(), group, alice, next.ciphertext))).toBe('three')
 	})
 
+	it.each([
+		['bytes that cannot be read', () => text('{"trunc')],
+		['a row that counts as missing', () => ({ 0: 1 }) as never]
+	])('replaces %s also when the logger throws', async (_label, damaged) => {
+		const [a, b] = [new Party('alice'), new Party('bob')]
+		a.senderKeys.set(senderKeyId(group, alice), damaged())
+		let warnings = 0
+		const warn = () => {
+			warnings++
+			throw new Error('log is closed')
+		}
+
+		const options: SignalOptions = { logger: { warn } }
+		const sent = await groupEncrypt(a.store(), group, alice, text('one'), options)
+		expect(warnings).toBe(1)
+		await processSenderKeyDistribution(b.store(), group, alice, sent.senderKeyDistributionMessage)
+		const next = await groupEncrypt(a.store(), group, alice, text('two'), options)
+		expect(read(await groupDecrypt(b.store(), group, alice, next.ciphertext))).toBe('two')
+	})
+
 	it('keeps the damaged sender key when the caller cannot note that it is replaced', async () => {
 		const a = new Party('alice')
 		const id = senderKeyId(group, alice)
