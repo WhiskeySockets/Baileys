@@ -9,7 +9,7 @@ const PAIRS_PER_SAVE = 128
 const turns = makeTurns(10)
 
 /** `users` holds a phone number, its LID, the next phone number and so on. Thousands of accounts can wait with thousands of pairs. */
-type Part = { users: Float64Array; saves: Promise<void>[]; end: (saved: Promise<unknown>) => void }
+type Part = { users: Float64Array; since: number; saves: Promise<void>[]; end: (saved: Promise<unknown>) => void }
 
 /** Stands for a user whose pair was saved before the rest of its part. */
 const SAVED = -1
@@ -73,9 +73,10 @@ export class PairBacklog {
 
 		// `pairs` can be freed from here on
 		const saved: Promise<unknown>[] = []
+		const since = performance.now()
 		for (let at = 0; at < users.length; at += 2 * PAIRS_PER_SAVE) {
 			const part = users.subarray(at, at + 2 * PAIRS_PER_SAVE)
-			saved.push(new Promise(end => this.parts.push({ users: part, saves: [], end })))
+			saved.push(new Promise(end => this.parts.push({ users: part, since, saves: [], end })))
 		}
 
 		if (this.isClosed) this.close()
@@ -140,7 +141,7 @@ export class PairBacklog {
 	private async takeTurns() {
 		this.isTakingTurns = true
 		while (this.parts.length) {
-			await quietTurn()
+			await quietTurn(this.parts[0]!.since)
 			// small lists share a save
 			let count = 0
 			const end = this.parts.findIndex(({ users }) => (count += users.length) > 2 * PAIRS_PER_SAVE)

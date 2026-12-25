@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals'
 import { makeTurns, nextPass, quietTurn } from '../../Utils/turns'
+import { receiveUntil } from '../TestUtils/busy-process'
 
 describe('makeTurns', () => {
 	let now: number
@@ -107,39 +108,57 @@ describe('makeTurns', () => {
 })
 
 describe('quietTurn', () => {
-	it('gives each its own pass, in the order they asked', async () => {
+	// goes on from test to test, as a real clock does
+	const clock = { now: performance.now() }
+
+	beforeEach(() => {
+		clock.now += 10_000
+		jest.spyOn(performance, 'now').mockImplementation(() => clock.now)
+	})
+
+	afterEach(() => {
+		jest.restoreAllMocks()
+	})
+
+	it('gives each its own pass in a quiet process, in the order they asked', async () => {
 		const started: string[] = []
-		for (const name of ['a', 'b', 'c']) void quietTurn().then(() => started.push(name))
+		for (const name of ['a', 'b', 'c']) void quietTurn(clock.now).then(() => started.push(name))
 		await nextPass()
+		expect(started).toEqual(['a'])
 		await nextPass()
-		expect(started.length).toBeLessThanOrEqual(2)
-		await quietTurn()
+		expect(started).toEqual(['a', 'b'])
+		await nextPass()
 		expect(started).toEqual(['a', 'b', 'c'])
 	})
 
-	it('lets other work go first, but not for longer than 50 ms', async () => {
-		await quietTurn()
-		let now = 0
-		jest.spyOn(performance, 'now').mockImplementation(() => now)
-		const turns = makeTurns(1)
+	it('lets received data go first, but not for longer than about 50 ms', async () => {
 		let isDone = false
-		let passes = 0
-		void quietTurn().then(() => (isDone = true))
-		// something arrives in every pass, and takes 5 ms
-		while (!isDone && passes < 100) {
-			void turns()
-			now += 5
-			passes++
-			await nextPass()
-		}
-
-		jest.restoreAllMocks()
-		expect(passes).toBeGreaterThanOrEqual(9)
-		expect(passes).toBeLessThanOrEqual(12)
-
-		isDone = false
-		void quietTurn().then(() => (isDone = true))
-		for (let i = 0; i < 3; i++) await nextPass()
-		expect(isDone).toBe(true)
+		void quietTurn(clock.now).then(() => (isDone = true))
+		const { tookMs } = await receiveUntil(clock, 0, () => isDone)
+		expect(tookMs).toBeGreaterThanOrEqual(45)
+		expect(tookMs).toBeLessThanOrEqual(100)
 	})
+
+	it.each([
+		[0, 11_000],
+		[50, 13_000],
+		[100, 15_000]
+	])(
+		'finishes 4.5 s of work while data never stops coming in and something else takes %i ms of each pass, within %i ms',
+		async (otherMs, mostMs) => {
+			let left = 1_500
+			for (let i = left; i > 0; i--) {
+				void quietTurn(clock.now).then(() => {
+					clock.now += 3
+					left--
+				})
+			}
+
+			const { tookMs, frames, longestPass } = await receiveUntil(clock, otherMs, () => !left)
+			expect(tookMs).toBeLessThan(mostMs)
+			// received data still gets more time, and no pass gets longer than 100 ms for each of the two
+			expect(frames).toBeGreaterThan(4_500)
+			expect(longestPass).toBeLessThan(otherMs + 210)
+		}
+	)
 })

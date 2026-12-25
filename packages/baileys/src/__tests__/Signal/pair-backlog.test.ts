@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals'
 import P from 'pino'
 import { LIDMappingStore } from '../../Signal/lid-mapping'
 import type { LIDMapping, SignalDataSet, SignalKeyStore } from '../../Types'
 import { addTransactionCapability } from '../../Utils/auth-utils'
 import { nextPass } from '../../Utils/turns'
+import { receiveUntil } from '../TestUtils/busy-process'
 
 const logger = P({ level: 'silent' })
 const pair = (pn: number | string, lid: number | string): LIDMapping => ({
@@ -145,6 +146,22 @@ describe('pairs that are saved in turn', () => {
 		expect(saves.map(({ length }) => length)).toEqual([128, 128, 44])
 		await inTurn
 		expect(saves).toHaveLength(4)
+	})
+
+	it('get more time the longer their list has waited, so a list is done in seconds while data never stops coming in', async () => {
+		const clock = { now: performance.now() }
+		const spy = jest.spyOn(performance, 'now').mockImplementation(() => clock.now)
+		try {
+			// 500 parts of 3 ms
+			let isSaved = false
+			const list = store.savePairs(pairs(100, 64_000), async () => void (clock.now += 3), true)
+			const saved = list.then(() => (isSaved = true))
+			const { tookMs } = await receiveUntil(clock, 0, () => isSaved)
+			await saved
+			expect(tookMs).toBeLessThan(6_000)
+		} finally {
+			spy.mockRestore()
+		}
 	})
 
 	it('never replace a newer pair of the same phone number or LID', async () => {
