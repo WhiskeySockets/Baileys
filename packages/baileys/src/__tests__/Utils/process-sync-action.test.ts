@@ -395,10 +395,9 @@ describe('processSyncAction', () => {
 		}
 
 		it('never logs or emits sharedDeviceSecretAction secret bytes', () => {
-			const syncAction = createSyncAction(
-				{ sharedDeviceSecretAction: { secret: secretBytes, ttlMs: 60_000 } },
-				['shared_device_secret']
-			)
+			const syncAction = createSyncAction({ sharedDeviceSecretAction: { secret: secretBytes, ttlMs: 60_000 } }, [
+				'shared_device_secret'
+			])
 			processSyncAction(syncAction, ev, mockMe, undefined, logger)
 			expect(ev.emit).not.toHaveBeenCalled()
 			expect(collectLoggedStrings()).not.toContain(secretNeedle)
@@ -407,7 +406,7 @@ describe('processSyncAction', () => {
 
 		it('never logs or emits hatchCvmSecretAction, wasaRootSecretAction, or nctSaltSyncAction secrets', () => {
 			const cases: Array<[string, proto.ISyncActionValue, string[]]> = [
-				['hatchCvmSecretAction', { hatchCvmSecretAction: { secret: secretBytes, generationTs: 1700000000 } }, ['hatch']],
+				['hatchCvmSecretAction', { hatchCvmSecretAction: { secret: secretBytes, generation: 1700000000 } }, ['hatch']],
 				[
 					'wasaRootSecretAction',
 					{ wasaRootSecretAction: { secrets: [{ epoch: 1, rootSecret: secretBytes }] } },
