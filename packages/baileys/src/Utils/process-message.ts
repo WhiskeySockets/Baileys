@@ -844,6 +844,7 @@ const processMessage = async (
 
 						await storeTcTokensFromHistorySync(data.chats, signalRepository, keyStore, logger)
 						messageSecretStore?.rememberMessages(data.messages)
+						if (data.statuses) messageSecretStore?.rememberMessages(data.statuses)
 
 						// decided together with the update below, so a chunk that failed or one processed
 						// at the same time can't take or repeat the flag
@@ -925,7 +926,8 @@ const processMessage = async (
 				case proto.Message.ProtocolMessage.Type.EPHEMERAL_SETTING:
 					Object.assign(chat, {
 						ephemeralSettingTimestamp: toNumber(message.messageTimestamp),
-						ephemeralExpiration: protocolMsg.ephemeralExpiration || null
+						ephemeralExpiration: protocolMsg.ephemeralExpiration || null,
+						...(protocolMsg.disappearingMode ? { disappearingMode: protocolMsg.disappearingMode } : {})
 					})
 					break
 				case proto.Message.ProtocolMessage.Type.EPHEMERAL_SYNC_RESPONSE:

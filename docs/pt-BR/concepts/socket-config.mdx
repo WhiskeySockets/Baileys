@@ -353,6 +353,25 @@ sock.ev.on('groups.update', async (updates) => {
 sock.ev.on('group-participants.update', ({ id }) => refreshGroup(id))
 ```
 
+### `detectGroupDistributionMismatch`
+
+**Padrão:** `false`
+
+Quando você envia para um grupo, o WhatsApp pode avisar que os dispositivos para os quais você cifrou não são os que ele tem para aquele grupo. Isso acontece quando uma lista de membros em cache está desatualizada. Com esta opção ativada, o Baileys compara as duas listas e emite `messages.distribution-mismatch` com a key da mensagem.
+
+A próxima mensagem para esse grupo busca de novo os membros e os dispositivos deles em vez de usar os seus caches, no máximo uma vez por minuto por grupo. O Baileys não reenvia a primeira mensagem, então ela pode faltar para alguns membros.
+
+```typescript
+const sock = makeWASocket({
+  auth: state,
+  detectGroupDistributionMismatch: true,
+})
+
+sock.ev.on('messages.distribution-mismatch', ({ key }) => {
+  console.log('the member list was out of date for', key.remoteJid, key.id)
+})
+```
+
 ---
 
 ## Filtragem de eventos

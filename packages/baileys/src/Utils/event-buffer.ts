@@ -1,5 +1,6 @@
 import EventEmitter from 'events'
 import { proto } from 'protococktail'
+import { STATUS_EXPIRY_SECONDS } from '../Defaults'
 import type {
 	BaileysEvent,
 	BaileysEventEmitter,
@@ -12,7 +13,7 @@ import type {
 	WAMessageKey
 } from '../Types'
 import { WAMessageStatus } from '../Types'
-import { getKeyAuthor, toNumber, trimUndefined } from './generics'
+import { getKeyAuthor, toNumber, trimUndefined, unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
 import {
 	updateMessageWithEventResponse,
@@ -541,6 +542,15 @@ function append<E extends BufferableEvent>(
 				}
 			}
 
+			if (eventData.statuses) {
+				for (const post of eventData.statuses as WAMessage[]) {
+					const key = `status:${post.key.fromMe ? 'me' : post.key.participant}:${post.key.id}`
+					if (historyCache.has(key)) continue
+					historyCache.add(key)
+					;(data.historySets.statuses ??= []).push(post)
+				}
+			}
+
 			data.historySets.empty = false
 			// a set without a syncType (an imported group history bundle) must not reset the sync state
 			const isSyncChunk = eventData.syncType !== undefined && eventData.syncType !== null
@@ -928,6 +938,7 @@ function append<E extends BufferableEvent>(
 				const rest = { ...update }
 				delete rest.messages
 				delete rest.conversationTimestamp
+				keepTimerWatermark(update, rest)
 				concatChats(existing, rest)
 			} else {
 				concatChats(existing, update)
@@ -987,6 +998,14 @@ function consolidateEvents(data: BufferedEventData, pollAddOptionUpdates: Bailey
 			chats: Object.values(data.historySets.chats),
 			messages: Object.values(data.historySets.messages),
 			contacts: Object.values(data.historySets.contacts),
+			...(data.historySets.statuses
+				? {
+						// some may have expired while the buffer was held
+						statuses: data.historySets.statuses
+							.filter(post => toNumber(post.messageTimestamp) > unixTimestampSeconds() - STATUS_EXPIRY_SECONDS)
+							.sort((a, b) => toNumber(a.messageTimestamp) - toNumber(b.messageTimestamp))
+					}
+				: {}),
 			...(data.historySets.lidPnMappings ? { lidPnMappings: [...data.historySets.lidPnMappings.values()] } : {}),
 			pastParticipants: data.historySets.pastParticipants,
 			syncType: data.historySets.syncType,
@@ -1063,7 +1082,39 @@ function consolidateEvents(data: BufferedEventData, pollAddOptionUpdates: Bailey
 	return map
 }
 
+/** Setting times taken off a buffered chat, kept only to turn away older settings. */
+const timerWatermarks = new WeakMap<Partial<Chat>, number>()
+
+function keepTimerWatermark(from: Partial<Chat>, to: Partial<Chat>) {
+	const watermark = timerWatermarks.get(from)
+	if (watermark) timerWatermarks.set(to, Math.max(watermark, timerWatermarks.get(to) ?? 0))
+}
+
 function concatChats<C extends Partial<Chat>>(a: C, b: Partial<Chat>) {
+	const source = b
+	// Backlog messages may carry older timer settings alongside independent chat updates.
+	if (
+		b.ephemeralSettingTimestamp !== undefined &&
+		b.ephemeralSettingTimestamp !== null &&
+		toNumber(b.ephemeralSettingTimestamp) < (toNumber(a.ephemeralSettingTimestamp) || timerWatermarks.get(a) || 0)
+	) {
+		b = { ...b }
+		delete b.ephemeralSettingTimestamp
+		delete b.ephemeralExpiration
+		delete b.disappearingMode
+	}
+
+	// a duration without a setting time belongs to another setting, so it must not inherit this one's time and mode
+	if (
+		b.ephemeralExpiration !== undefined &&
+		(b.ephemeralSettingTimestamp === undefined || b.ephemeralSettingTimestamp === null) &&
+		(b.ephemeralExpiration ?? 0) !== (a.ephemeralExpiration ?? 0)
+	) {
+		if (a.ephemeralSettingTimestamp) timerWatermarks.set(a, toNumber(a.ephemeralSettingTimestamp))
+		delete a.ephemeralSettingTimestamp
+		delete a.disappearingMode
+	}
+
 	if (
 		b.unreadCount === null && // neutralize unread counter
 		a.unreadCount! < 0
@@ -1079,6 +1130,7 @@ function concatChats<C extends Partial<Chat>>(a: C, b: Partial<Chat>) {
 		}
 	}
 
+	keepTimerWatermark(source, a)
 	return Object.assign(a, b)
 }
 
