@@ -30,7 +30,16 @@ const zip = buildStoredZip([
 const listed = pack([{ fileName: 'a.webp', emojis: ['😺'], accessibilityLabel: 'A cat' }, { fileName: 'b.webp' }])
 
 /** A ZIP with one compressed file, as other apps make them, with a data descriptor if asked */
-const deflatedZip = (data: Buffer, { hasDescriptor = false, size = data.length } = {}) => {
+const deflatedZip = (
+	data: Buffer,
+	{
+		hasDescriptor = false,
+		size = data.length,
+		signature = true,
+		descriptorSize = size,
+		crc = 0
+	}: { hasDescriptor?: boolean; size?: number; signature?: boolean; descriptorSize?: number; crc?: number } = {}
+) => {
 	const packed = deflateRawSync(data)
 	const name = Buffer.from('a.webp')
 	const flags = hasDescriptor ? 8 : 0
@@ -41,11 +50,13 @@ const deflatedZip = (data: Buffer, { hasDescriptor = false, size = data.length }
 	local.writeUInt32LE(hasDescriptor ? 0 : packed.length, 18)
 	local.writeUInt32LE(hasDescriptor ? 0 : size, 22)
 	local.writeUInt16LE(name.length, 26)
-	const descriptor = Buffer.alloc(hasDescriptor ? 16 : 0)
+	let descriptor = Buffer.alloc(hasDescriptor ? 16 : 0)
 	if (hasDescriptor) {
 		descriptor.writeUInt32LE(0x08074b50, 0)
+		descriptor.writeUInt32LE(crc, 4)
 		descriptor.writeUInt32LE(packed.length, 8)
-		descriptor.writeUInt32LE(size, 12)
+		descriptor.writeUInt32LE(descriptorSize, 12)
+		descriptor = descriptor.subarray(signature ? 0 : 4)
 	}
 
 	const central = Buffer.alloc(46)
@@ -100,16 +111,16 @@ describe('readStickerPack', () => {
 		})
 	})
 
-	it.each([false, true])('unpacks compressed files (data descriptor: %s)', async hasDescriptor => {
-		const data = Buffer.concat([sticker(1), Buffer.alloc(5000, 3)])
-		const { stickers, cover } = await readStickerPack(
-			deflatedZip(data, { hasDescriptor }),
-			pack([{ fileName: 'a.webp' }])
-		)
+	it.each([{ hasDescriptor: false }, { hasDescriptor: true }, { hasDescriptor: true, signature: false }])(
+		'unpacks compressed files (%j)',
+		async options => {
+			const data = Buffer.concat([sticker(1), Buffer.alloc(5000, 3)])
+			const { stickers, cover } = await readStickerPack(deflatedZip(data, options), pack([{ fileName: 'a.webp' }]))
 
-		expect(stickers[0]!.data.equals(data)).toBe(true)
-		expect(cover).toBeUndefined()
-	})
+			expect(stickers[0]!.data.equals(data)).toBe(true)
+			expect(cover).toBeUndefined()
+		}
+	)
 
 	it('adds images the message does not list, but no sounds or folders', async () => {
 		const archive = buildStoredZip(
@@ -121,6 +132,15 @@ describe('readStickerPack', () => {
 		)
 
 		expect(stickers.map(({ data }) => data)).toEqual([sticker(2), sticker(1)])
+	})
+
+	it('gives at most 60 stickers, the listed ones first', async () => {
+		const names = Array.from({ length: 70 }, (_, i) => `${i}.webp`)
+		const archive = buildStoredZip(names.map((name, i) => ({ name, data: sticker(i) })))
+		const { stickers } = await readStickerPack(archive, pack([{ fileName: '69.webp' }]))
+
+		expect(stickers).toHaveLength(60)
+		expect(stickers[0]!.data).toEqual(sticker(69))
 	})
 
 	it('does not keep the archive in memory through a sticker', async () => {
@@ -148,6 +168,11 @@ describe('readStickerPack', () => {
 				copy.writeUInt32LE(0, next + 42)
 			})
 		],
+		['says there is a data descriptor that is missing', patch(zip, LOCAL, (copy, at) => copy.writeUInt16LE(8, at + 6))],
+		['has another size in the data descriptor', deflatedZip(sticker(1), { hasDescriptor: true, descriptorSize: 1 })],
+		['has another checksum in the data descriptor', deflatedZip(sticker(1), { hasDescriptor: true, crc: 5 })],
+		['has other flags in the file header', patch(zip, LOCAL, (copy, at) => copy.writeUInt16LE(0x800, at + 6))],
+		['has a file on another disk', patch(zip, CENTRAL, (copy, at) => copy.writeUInt16LE(1, at + 34))],
 		['counts its files wrong', patch(zip, END, (copy, at) => copy.writeUInt32LE(0x00020002, at + 8))],
 		['is ZIP64', patch(zip, END, (copy, at) => copy.writeUInt32LE(0xffffffff, at + 16))],
 		['unpacks to more than it says', deflatedZip(Buffer.alloc(5000), { size: 100 })],

@@ -64,6 +64,18 @@ const findDirectoryEnd = (zip: Buffer) => {
 	throw invalid('it is not a ZIP file')
 }
 
+/** Where a file ends that has its sizes after its content. They must repeat those of the directory entry */
+const readDataDescriptor = (zip: Buffer, start: number, entry: number, directoryStart: number) => {
+	const fields = start + 4 <= directoryStart && zip.readUInt32LE(start) === 0x08074b50 ? start + 4 : start
+	// the checksum and the two sizes
+	const end = fields + 12
+	if (end > directoryStart || !zip.subarray(fields, end).equals(zip.subarray(entry + 16, entry + 28))) {
+		throw invalid('the headers of a file in it do not match')
+	}
+
+	return end
+}
+
 /**
  * Lists the files of a ZIP and checks them like WA Web does (WAWebMediaBoundedUnzip), before anything is
  * unpacked: no ZIP64, encryption, repeated names, files that overlap, or headers that contradict each other.
@@ -101,6 +113,8 @@ const listZipEntries = (zip: Buffer) => {
 		if (
 			zip.readUInt32LE(offset) !== 0x02014b50 ||
 			(flags & ~0x80e) !== 0 ||
+			// a file that starts on another disk
+			zip.readUInt16LE(offset + 34) !== 0 ||
 			(method !== 0 && method !== 8) ||
 			(method === 0 && packedSize !== size)
 		) {
@@ -118,13 +132,18 @@ const listZipEntries = (zip: Buffer) => {
 			throw invalid('its files are too large')
 		}
 
-		const hasDescriptor = !!(zip.readUInt16LE(local + 6) & 0x08)
+		const localFlags = zip.readUInt16LE(local + 6)
+		const hasDescriptor = !!(localFlags & 0x08)
 		const start = local + 30 + nameLength + zip.readUInt16LE(local + 28)
 		const end = start + packedSize
 		if (
 			zip.readUInt32LE(local) !== 0x04034b50 ||
+			(localFlags & ~0x08) !== (flags & ~0x08) ||
 			zip.readUInt16LE(local + 8) !== method ||
 			zip.readUInt16LE(local + 26) !== nameLength ||
+			// ZIP64
+			zip.readUInt32LE(local + 18) === 0xffffffff ||
+			zip.readUInt32LE(local + 22) === 0xffffffff ||
 			!zip.subarray(local + 30, local + 30 + nameLength).equals(nameBytes) ||
 			(!hasDescriptor && (zip.readUInt32LE(local + 18) !== packedSize || zip.readUInt32LE(local + 22) !== size)) ||
 			end > directoryStart
@@ -132,7 +151,7 @@ const listZipEntries = (zip: Buffer) => {
 			throw invalid('the headers of a file in it do not match')
 		}
 
-		ranges.push({ start: local, end })
+		ranges.push({ start: local, end: hasDescriptor ? readDataDescriptor(zip, end, offset, directoryStart) : end })
 		entries.push({ name, isDeflated: method === 8, start, end, size })
 		offset += 46 + nameLength + zip.readUInt16LE(offset + 30) + zip.readUInt16LE(offset + 32)
 	}
@@ -216,28 +235,34 @@ export const readStickerPack = async (
 		others.delete(name ?? '')
 	}
 
-	const stickers = [
+	const candidates = [
 		...listed,
 		// WA Web shows the images the message doesn't list too
 		...[...others].filter(name => !name.endsWith('/') && !SOUND_FILE.test(name)).map(fileName => ({ fileName }))
-	].flatMap((sticker: proto.Message.StickerPackMessage.ISticker): ReceivedStickerPackSticker[] => {
-		const data = files.get(sticker.fileName ?? '')
-		return data
-			? [
-					{
-						data,
-						mimetype: sticker.mimetype || 'image/webp',
-						emojis: sticker.emojis ?? [],
-						...(sticker.accessibilityLabel ? { accessibilityLabel: sticker.accessibilityLabel } : {}),
-						isAnimated: sticker.isAnimated || isAnimatedWebp(data),
-						isLottie: !!sticker.isLottie
-					}
-				]
-			: []
-	})
+	]
+	const stickers = candidates.flatMap(
+		(sticker: proto.Message.StickerPackMessage.ISticker): ReceivedStickerPackSticker[] => {
+			const data = files.get(sticker.fileName ?? '')
+			return data
+				? [
+						{
+							data,
+							mimetype: sticker.mimetype || 'image/webp',
+							emojis: sticker.emojis ?? [],
+							...(sticker.accessibilityLabel ? { accessibilityLabel: sticker.accessibilityLabel } : {}),
+							isAnimated: sticker.isAnimated || isAnimatedWebp(data),
+							isLottie: !!sticker.isLottie
+						}
+					]
+				: []
+		}
+	)
 	if (!stickers.length) {
 		throw invalid('it has no stickers')
 	}
+
+	// the listed ones come first, so only images the message doesn't list are left out
+	stickers.splice(MAX_STICKERS_PER_PACK)
 
 	return {
 		...(message.stickerPackId ? { packId: message.stickerPackId } : {}),
