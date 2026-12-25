@@ -78,8 +78,8 @@ describe.each(DRIVERS)('useSqliteAuthState safety (%s)', driver => {
 		await fs.rm(dir, { recursive: true, force: true })
 	})
 
-	// better-sqlite3 sees a URI as a file name
-	const itWithUris = driver === 'better-sqlite3' ? it.skip : it
+	// better-sqlite3 sees a URI as a file name, and so does the SQLite of Bun on Linux
+	const itWithUris = driver === 'node:sqlite' ? it : it.skip
 
 	it('writes per-account rows that every older version can read, so a rollback keeps all keys', async () => {
 		const data = everyType()
