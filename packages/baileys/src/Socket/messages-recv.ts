@@ -67,7 +67,7 @@ import {
 	xmppPreKey,
 	xmppSignedPreKey
 } from '../Utils'
-import { parseNumberChange } from '../Utils/account-notifications'
+import { parseDisappearingMode, parseNumberChange, withDisappearingMode } from '../Utils/account-notifications'
 import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import { isBotJid } from '../Utils/bot-message'
 import { makeBoundedLRU } from '../Utils/bounded-lru'
@@ -246,6 +246,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		learnUsernames,
 		learnLIDMappings,
 		getUsername,
+		fetchDefaultDisappearingMode,
 		applySyncedOwnUsername,
 		resyncAppState,
 		onUnexpectedError,
@@ -950,6 +951,36 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		if (sync) {
 			const after = Number(sync.attrs.after)
 			ev.emit('contacts.sync-request', after > 0 ? { after } : {})
+		}
+	}
+
+	const handleAccountSyncNotification = (child: BinaryNode | undefined) => {
+		switch (child?.tag) {
+			case 'disappearing_mode': {
+				const mode = parseDisappearingMode(child)
+				if (!mode) {
+					// only says that the timer changed; the ack must not wait for the answer
+					runDetached(() => fetchDefaultDisappearingMode(), logger, { op: 'account_sync.disappearing_mode' })
+					break
+				}
+
+				const accountSettings = withDisappearingMode(authState.creds.accountSettings, mode)
+				if (accountSettings) {
+					logger.info({ newDuration: mode.duration }, 'updated account disappearing mode')
+					ev.emit('creds.update', { accountSettings })
+				}
+
+				break
+			}
+
+			case 'blocklist':
+				for (const { attrs } of getBinaryNodeChildren(child, 'item')) {
+					const blocklist = [attrs.jid!]
+					const type = attrs.action === 'block' ? 'add' : 'remove'
+					ev.emit('blocklist.update', { blocklist, type })
+				}
+
+				break
 		}
 	}
 
@@ -2320,31 +2351,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 				break
 			case 'account_sync':
-				if (child!.tag === 'disappearing_mode') {
-					const newDuration = +child!.attrs.duration!
-					const timestamp = +child!.attrs.t!
-
-					logger.info({ newDuration }, 'updated account disappearing mode')
-
-					ev.emit('creds.update', {
-						accountSettings: {
-							...authState.creds.accountSettings,
-							defaultDisappearingMode: {
-								ephemeralExpiration: newDuration,
-								ephemeralSettingTimestamp: timestamp
-							}
-						}
-					})
-				} else if (child!.tag === 'blocklist') {
-					const blocklists = getBinaryNodeChildren(child, 'item')
-
-					for (const { attrs } of blocklists) {
-						const blocklist = [attrs.jid!]
-						const type = attrs.action === 'block' ? 'add' : 'remove'
-						ev.emit('blocklist.update', { blocklist, type })
-					}
-				}
-
+				handleAccountSyncNotification(child)
 				break
 			case 'contacts':
 				await handleContactsNotification(node)

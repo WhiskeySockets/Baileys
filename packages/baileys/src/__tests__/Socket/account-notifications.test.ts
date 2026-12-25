@@ -99,6 +99,13 @@ const setup = async (config: Partial<SocketConfig> = {}) => {
 		sock,
 		events,
 		receive,
+		timer: () => sock.authState.creds.accountSettings.defaultDisappearingMode,
+		/** answers the last timer request the way the server does */
+		answerTimer: async (attrs: BinaryNode['attrs'], type = 'result') => {
+			const { id } = timerRequests().at(-1)!.attrs
+			const tag = type === 'error' ? 'error' : 'disappearing_mode'
+			await receive({ tag: 'iq', attrs: { id: id!, type, from: S_WHATSAPP_NET }, content: [{ tag, attrs }] })
+		},
 		teardown: async () => {
 			sent.length = 0
 			await sock.end(undefined)
@@ -107,12 +114,16 @@ const setup = async (config: Partial<SocketConfig> = {}) => {
 	}
 }
 
+const timerRequests = () => sent.filter(({ tag, attrs }) => tag === 'iq' && attrs.xmlns === 'disappearing_mode')
+
 let notifications = 0
 const notification = (type: string, ...content: BinaryNode[]): BinaryNode => ({
 	tag: 'notification',
 	attrs: { id: `n-${++notifications}`, from: S_WHATSAPP_NET, type, t: '1700000000' },
 	content
 })
+const accountSync = (tag: string, attrs: BinaryNode['attrs'], content?: BinaryNode[]) =>
+	notification('account_sync', { tag, attrs, content })
 const mex = (opName: string, data: unknown) =>
 	notification('mex', {
 		tag: 'update',
@@ -237,5 +248,65 @@ describe('LID change notification', () => {
 		)
 
 		expect(client.events).toEqual([])
+	})
+})
+
+describe('default disappearing mode', () => {
+	const mode = (attrs: BinaryNode['attrs']) => accountSync('disappearing_mode', attrs)
+
+	it('saves a timer that comes with the notification, also when it is off', async () => {
+		await client.receive(mode({ duration: '604800', t: '1700000000' }))
+		expect(client.timer()).toEqual({ ephemeralExpiration: 604800, ephemeralSettingTimestamp: 1700000000 })
+
+		await client.receive(mode({ duration: '0', t: '1700000001' }))
+		expect(client.timer()).toEqual({ ephemeralExpiration: 0, ephemeralSettingTimestamp: 1700000001 })
+		expect(timerRequests()).toEqual([])
+	})
+
+	it('keeps a newer timer', async () => {
+		await client.receive(mode({ duration: '604800', t: '1700000005' }), mode({ duration: '0', t: '1700000001' }))
+
+		expect(client.timer()).toEqual({ ephemeralExpiration: 604800, ephemeralSettingTimestamp: 1700000005 })
+	})
+
+	it('asks for the timer when the notification only says that it changed', async () => {
+		await client.receive(mode({ action: 'modify' }))
+
+		expect(timerRequests()).toEqual([
+			{
+				tag: 'iq',
+				attrs: { id: expect.any(String), xmlns: 'disappearing_mode', to: S_WHATSAPP_NET, type: 'get' }
+			}
+		])
+		// the ack does not wait for the answer
+		expect(sent.filter(({ tag }) => tag === 'ack')).toHaveLength(1)
+		expect(client.timer()).toBeUndefined()
+
+		await client.answerTimer({ duration: '86400', t: '1700000002' })
+		expect(client.timer()).toEqual({ ephemeralExpiration: 86400, ephemeralSettingTimestamp: 1700000002 })
+	})
+
+	it.each([
+		['an error', { code: '500', text: 'internal' }, 'error'],
+		['an answer without a timer', {}, 'result']
+	])('keeps the last timer after %s', async (_, attrs, type) => {
+		await client.receive(mode({ duration: '604800', t: '1700000000' }))
+		await client.receive(mode({ action: 'modify' }))
+		await client.answerTimer(attrs, type)
+
+		expect(client.timer()).toEqual({ ephemeralExpiration: 604800, ephemeralSettingTimestamp: 1700000000 })
+	})
+
+	it('can be read, and reports a malformed answer', async () => {
+		const read = client.sock.fetchDefaultDisappearingMode()
+		await settle(20)
+		await client.answerTimer({ duration: '0', t: '0' })
+		await expect(read).resolves.toEqual({ duration: 0, timestamp: 0 })
+
+		const malformed = client.sock.fetchDefaultDisappearingMode()
+		const failure = expect(malformed).rejects.toMatchObject({ output: { statusCode: 502 } })
+		await settle(20)
+		await client.answerTimer({ duration: 'soon', t: '1' })
+		await failure
 	})
 })

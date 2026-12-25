@@ -227,4 +227,12 @@ export type WASocketAccount = {
 	 * @param duration - in seconds, for example `604800` for 7 days; `0` turns it off
 	 */
 	updateDefaultDisappearingMode: (duration: number) => Promise<void>
+
+	/**
+	 * Asks WhatsApp how long messages last in new chats. Also saves the answer in the credentials, as
+	 * `accountSettings.defaultDisappearingMode`. Baileys does this on its own when another device changes it.
+	 *
+	 * @returns the timer in seconds, `0` for off, and when it was set, in Unix seconds
+	 */
+	fetchDefaultDisappearingMode: () => Promise<{ duration: number; timestamp: number }>
 }

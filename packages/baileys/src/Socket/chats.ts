@@ -55,6 +55,7 @@ import {
 	processSyncAction,
 	validateUsername
 } from '../Utils'
+import { parseDisappearingMode, withDisappearingMode } from '../Utils/account-notifications'
 import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import { applyAppStatePage, requestAppStateKeys } from '../Utils/app-state'
 import { makeBoundedLRU } from '../Utils/bounded-lru'
@@ -432,6 +433,19 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				}
 			]
 		})
+	}
+
+	const fetchDefaultDisappearingMode = async () => {
+		const reply = await query({
+			tag: 'iq',
+			attrs: { xmlns: 'disappearing_mode', to: S_WHATSAPP_NET, type: 'get' }
+		})
+		const mode = parseDisappearingMode(getBinaryNodeChild(reply, 'disappearing_mode'))
+		if (!mode) throw new Boom('missing the disappearing mode in query response', { statusCode: 502 })
+
+		const accountSettings = withDisappearingMode(authState.creds.accountSettings, mode)
+		if (accountSettings) ev.emit('creds.update', { accountSettings })
+		return mode
 	}
 
 	const getBotListV2 = async () => {
@@ -2341,6 +2355,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		updateReadReceiptsPrivacy,
 		updateGroupsAddPrivacy,
 		updateDefaultDisappearingMode,
+		fetchDefaultDisappearingMode,
 		getBusinessProfile,
 		resyncAppState,
 		chatModify,
