@@ -50,8 +50,16 @@ const FIRST_SCRATCH_BYTES = 4 * 1024
 /** A larger node gets memory of its own, so that one big stanza does not keep its size in memory. */
 const MAX_KEPT_SCRATCH_BYTES = 64 * 1024
 
-/** Shared by all sockets of the process. Undefined while a node is written, and after a node that failed. */
+/**
+ * Shared by all sockets that use this copy of the module, in one thread. Undefined while a node is written, and after
+ * a node that failed.
+ */
 let scratch: Buffer | undefined
+
+const typedArrayLength = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), 'length')!.get!
+
+/** How many bytes there really are. The `length` property can be replaced, and would then show bytes of another node. */
+const countBytes = (bytes: Uint8Array): number => typedArrayLength.call(bytes)
 
 const packNibble = (char: string) => {
 	switch (char) {
@@ -109,7 +117,10 @@ const isPackable = (str: string, maxLength: number, test: (code: number) => bool
 	return true
 }
 
-/** Writes nodes into memory that grows as needed. */
+/**
+ * Writes nodes into memory that grows as needed. The memory still has bytes of earlier nodes in it, so `length` must
+ * never move further than what was written. Only `pushByte` and `writeBytes` move it.
+ */
 class NodeWriter {
 	private length = 0
 
@@ -153,12 +164,6 @@ class NodeWriter {
 		}
 	}
 
-	private pushBytes(bytes: Uint8Array) {
-		this.reserve(bytes.length)
-		this.memory.set(bytes, this.length)
-		this.length += bytes.length
-	}
-
 	private writeByteLength(length: number) {
 		const { TAGS } = this.tables
 		if (length >= 4294967296) {
@@ -177,10 +182,16 @@ class NodeWriter {
 		}
 	}
 
+	private writeBytes(bytes: Uint8Array) {
+		const count = countBytes(bytes)
+		this.writeByteLength(count)
+		this.reserve(count)
+		this.memory.set(bytes, this.length)
+		this.length += count
+	}
+
 	private writeStringRaw(str: string) {
-		const bytes = Buffer.from(str, 'utf-8')
-		this.writeByteLength(bytes.length)
-		this.pushBytes(bytes)
+		this.writeBytes(Buffer.from(str, 'utf-8'))
 	}
 
 	private writeJid({ domainType, device, user, server }: FullJid) {
@@ -229,6 +240,9 @@ class NodeWriter {
 			}
 
 			this.pushByte(tokenIndex.index)
+		} else if (typeof str !== 'string') {
+			// without this, a number or an object counts as an empty string that can be packed
+			throw new TypeError('Invalid node: tag must be a string')
 		} else if (isPackable(str, TAGS.PACKED_MAX, isNibbleCode)) {
 			this.writePackedBytes(str, TAGS.NIBBLE_8, packNibble)
 		} else if (isPackable(str, TAGS.PACKED_MAX, isHexCode)) {
@@ -276,8 +290,7 @@ class NodeWriter {
 		if (typeof content === 'string') {
 			this.writeString(content)
 		} else if (Buffer.isBuffer(content) || content instanceof Uint8Array) {
-			this.writeByteLength(content.length)
-			this.pushBytes(content)
+			this.writeBytes(content)
 		} else if (Array.isArray(content)) {
 			const validContent = content.filter(
 				item => item && (item.tag || Buffer.isBuffer(item) || item instanceof Uint8Array || typeof item === 'string')
@@ -330,7 +343,7 @@ export const encodeBinaryNode = (
 	opts: Pick<BinaryNodeCodingOptions, 'TAGS' | 'TOKEN_MAP'> = constants,
 	buffer?: number[]
 ): Buffer => {
-	if (buffer) {
+	if (buffer !== undefined) {
 		return encodeInto(node, opts, buffer)
 	}
 

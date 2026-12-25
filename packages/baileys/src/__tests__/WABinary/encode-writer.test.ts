@@ -136,6 +136,34 @@ describe('encodeBinaryNode', () => {
 		expect(encodedInside).toEqual(expected)
 	})
 
+	it.each([
+		['longer', 6],
+		['shorter', 1]
+	])('writes the real bytes if their length property says %s', (_, length) => {
+		const bytes = () => Object.defineProperty(new Uint8Array([1, 2]), 'length', { value: length })
+		const node = (content: Uint8Array): BinaryNode => ({ tag: 'enc', attrs: {}, content })
+		const expected = encodeBinaryNode(node(new Uint8Array([1, 2])))
+		// what must not show up in the next node
+		encodeBinaryNode(bytesNode(200))
+
+		expect(encodeBinaryNode(node(bytes()))).toEqual(expected)
+		expect(encodeBinaryNode(node(bytes()), undefined, [0])).toEqual(expected)
+	})
+
+	it.each([123456789, {}, () => {}])('rejects a tag that is not a string: %p', tag => {
+		const node = { tag, attrs: {} } as unknown as BinaryNode
+
+		expect(() => encodeBinaryNode(node)).toThrow(TypeError)
+		expect(() => encodeWithArray(node)).toThrow(TypeError)
+	})
+
+	it.each([null, false, 0, ''])('rejects %p as the array of the caller', value => {
+		const buffer = value as unknown as number[]
+
+		expect(() => encodeBinaryNode(bytesNode(5), undefined, buffer)).toThrow(TypeError)
+		expect(() => encodeWithArray(bytesNode(5), undefined, buffer)).toThrow(TypeError)
+	})
+
 	it('works after a node that could not be written', () => {
 		const good = bytesNode(100)
 		const expected = encodeBinaryNode(good)
