@@ -166,6 +166,23 @@ describe('processMessage history sync isLatest (#2005)', () => {
 		}
 	})
 
+	it.each(['ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT'])(
+		'does not wait for another download after %s',
+		async code => {
+			const { ctx } = makeCtx()
+			const error = Object.assign(new TypeError('fetch failed'), {
+				cause: Object.assign(new Error('timeout'), { code })
+			})
+			const fetchMock = jest.spyOn(globalThis, 'fetch').mockRejectedValue(error)
+			try {
+				await expect(processMessage(remoteHistory(), ctx)).rejects.toBe(error)
+				expect(fetchMock).toHaveBeenCalledTimes(1)
+			} finally {
+				fetchMock.mockRestore()
+			}
+		}
+	)
+
 	it.each([
 		[proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP, 3],
 		[proto.HistorySync.HistorySyncType.ON_DEMAND, 1]
