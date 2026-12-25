@@ -16,7 +16,10 @@ export enum AccountNoticeStage {
 export type AccountNotice = {
 	/** WhatsApp's ID of the notice. */
 	id: string
-	/** Whether the account accepted it. Missing if WhatsApp didn't say. */
+	/**
+	 * Whether the account accepted it. Terms of service count as accepted unless WhatsApp says otherwise.
+	 * For other notices it comes from `stage`, and is missing without one.
+	 */
 	accepted?: boolean
 	/** How far it got. See {@link AccountNoticeStage}. */
 	stage?: number

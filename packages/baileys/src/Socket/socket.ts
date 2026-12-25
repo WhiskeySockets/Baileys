@@ -972,8 +972,10 @@ export const makeSocket = (config: SocketConfig) => {
 
 			try {
 				// the signed key can have changed since the node was made, while the keys were saved or before a retry
+				const { signedPreKey } = creds
+				const connection = connectionGeneration
 				const content = (pendingNode.content as BinaryNode[]).map(child =>
-					child.tag === 'skey' ? xmppSignedPreKey(creds.signedPreKey) : child
+					child.tag === 'skey' ? xmppSignedPreKey(signedPreKey) : child
 				)
 				await query({ ...pendingNode, content })
 				logger.info({ count }, 'uploaded pre-keys successfully')
@@ -984,9 +986,12 @@ export const makeSocket = (config: SocketConfig) => {
 					creds.firstUnuploadedPreKeyId,
 					pendingCommit?.firstUnuploadedPreKeyId ?? 0
 				)
+				// a repair is done only if the server confirmed the keys that are current now
+				const isRepaired =
+					isStillNeeded && connection === connectionGeneration && creds.signedPreKey === signedPreKey
 				ev.emit('creds.update', {
 					firstUnuploadedPreKeyId,
-					...(isStillNeeded?.() && { lastPreKeyRepairTimestamp: unixTimestampSeconds() })
+					...(isRepaired && { lastPreKeyRepairTimestamp: unixTimestampSeconds() })
 				})
 			} catch (uploadError) {
 				logger.error({ uploadError: (uploadError as Error).toString(), count }, 'Failed to upload pre-keys to server')

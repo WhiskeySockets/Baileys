@@ -359,6 +359,7 @@ describe('encrypt notification from the server', () => {
 			await repairing
 			const id = getBinaryNodeChild(getBinaryNodeChild(upload, 'skey'), 'id')!.content as Uint8Array
 			expect(Buffer.from(id).readUIntBE(0, 3)).toBe(77)
+			expect(state.creds.lastPreKeyRepairTimestamp).toEqual(expect.any(Number))
 		})
 
 		it.each([
