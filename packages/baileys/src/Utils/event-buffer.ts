@@ -92,6 +92,9 @@ type AbsorbedMessageChanges = Map<
 	{ update: Partial<WAMessage>; reactions: proto.IReaction[]; receipts: proto.IUserReceipt[] }
 >
 
+/** how long an ended socket may still hand over messages that it had started to decrypt */
+const MAX_DESTROY_DELAY_MS = 5_000
+
 /** events a buffer holds back without merging them */
 const SINGLE_EVENTS = new Set<BaileysEvent>(['agent.update', 'chat-assignment.update', 'chats.clear'])
 
@@ -115,6 +118,13 @@ type BaileysBufferableEventEmitter = BaileysEventEmitter & {
 	isBuffering(): boolean
 	/** Drops the events that are waiting and frees the memory. */
 	destroy(): void
+	/**
+	 * Delays `destroy()` until the returned function is called, for work whose events must still reach the listeners.
+	 * The delay ends after `MAX_DESTROY_DELAY_MS`, so work that hangs can't keep the listeners alive.
+	 *
+	 * @internal
+	 */
+	hold(): () => void
 }
 
 /**
@@ -143,6 +153,9 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	// prepend them to consolidated `messages.update` (after parent upserts/history, before votes).
 	let pollAddOptionUpdates: BaileysEventMap['messages.update'] = []
 	let isBuffering = false
+	let holds = 0
+	let destroyWhenReleased = false
+	let destroyTimeout: NodeJS.Timeout | undefined
 	let bufferTimeout: NodeJS.Timeout | null = null
 	let flushPendingTimeout: NodeJS.Timeout | null = null // Add a specific timer for the debounced flush to prevent leak
 	let bufferCount = 0
@@ -413,7 +426,41 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		on: (...args) => ev.on(...args),
 		off: (...args) => ev.off(...args),
 		removeAllListeners: (...args) => ev.removeAllListeners(...args),
+		hold() {
+			holds++
+			let isHeld = true
+			return () => {
+				if (!isHeld) return
+				isHeld = false
+				// 0 when the delay ran out
+				if (!holds || --holds || !destroyWhenReleased) return
+				try {
+					flush()
+				} catch (err) {
+					logger.error({ err }, 'error in releasing buffered events')
+				} finally {
+					this.destroy()
+				}
+			}
+		},
 		destroy() {
+			if (holds) {
+				if (!destroyWhenReleased) {
+					destroyWhenReleased = true
+					destroyTimeout = setTimeout(() => {
+						logger.warn({ holds }, 'messages took too long after the socket ended, dropping their events')
+						holds = 0
+						this.destroy()
+					}, MAX_DESTROY_DELAY_MS)
+					destroyTimeout.unref?.()
+				}
+
+				return
+			}
+
+			destroyWhenReleased = false
+			clearTimeout(destroyTimeout)
+
 			// Clear buffer timeout
 			if (bufferTimeout) {
 				clearTimeout(bufferTimeout)
