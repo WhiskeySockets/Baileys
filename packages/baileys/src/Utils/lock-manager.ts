@@ -1,3 +1,4 @@
+import { LiveMap } from './live-map'
 import { makeMultiKeyMutex } from './make-mutex'
 
 /**
@@ -24,7 +25,8 @@ export type LockManager = {
 	 * for an overlapping set never deadlock against each other. Duplicate refs
 	 * are coalesced — passing the same ref twice acquires the lock once.
 	 *
-	 * If all are free, `work` starts before this returns. With `later`, it never does.
+	 * With two records or more that are all free, `work` starts before this returns. With one record, one that is taken,
+	 * or `later`, it starts afterwards.
 	 */
 	withLocks<T>(refs: readonly LockRef[], work: () => Promise<T> | T, options?: { later?: boolean }): Promise<T>
 	/**
@@ -50,7 +52,7 @@ export const makeLockManager = (): LockManager => {
 	const km = makeMultiKeyMutex()
 
 	// Track in-flight keys for `isLocked` (a thin counter, not load-bearing).
-	const heldCounts = new Map<string, number>()
+	const heldCounts = new LiveMap<string, number>()
 	const noteHeld = (key: string) => heldCounts.set(key, (heldCounts.get(key) ?? 0) + 1)
 	const noteReleased = (key: string) => {
 		const next = (heldCounts.get(key) ?? 1) - 1

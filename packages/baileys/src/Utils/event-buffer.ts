@@ -9,6 +9,7 @@ import type {
 	Chat,
 	ChatUpdate,
 	Contact,
+	MessageUpsertType,
 	WAMessage,
 	WAMessageKey
 } from '../Types'
@@ -93,6 +94,12 @@ type AbsorbedMessageChanges = Map<
 	{ update: Partial<WAMessage>; reactions: proto.IReaction[]; receipts: proto.IUserReceipt[] }
 >
 
+/** past participants held for one group, and the keys of those people once the group came a second time */
+type HeldPastParticipants = { entry: proto.IPastParticipants; seen?: Set<string> }
+
+/** The groups in the past participants of held history, so adding a chunk doesn't go through all of them. */
+const pastParticipantGroups = new WeakMap<BufferedEventData['historySets'], Map<string, HeldPastParticipants>>()
+
 /** events a buffer holds back without merging them */
 const SINGLE_EVENTS = new Set<BaileysEvent>(['agent.update', 'chat-assignment.update', 'chats.clear'])
 
@@ -144,6 +151,12 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	// and absorbing it would replace the original content. Keep each one, in order, and
 	// prepend them to consolidated `messages.update` (after parent upserts/history, before votes).
 	let separateUpdates: BaileysEventMap['messages.update'] = []
+	// The type of the last `messages.upsert`. Buffered messages have it too, because another type sends them out first
+	// and nothing in the library changes the type of a buffered message. Comparing with it saves looking through
+	// everything that is held for every new message.
+	let lastUpsertType: MessageUpsertType | undefined
+	// whether `singleEvents` has a cleared chat
+	let isClearHeld = false
 	let isBuffering = false
 	let bufferTimeout: NodeJS.Timeout | null = null
 	let flushPendingTimeout: NodeJS.Timeout | null = null // Add a specific timer for the debounced flush to prevent leak
@@ -214,6 +227,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 
 		const pendingSingleEvents = singleEvents
 		singleEvents = []
+		isClearHeld = false
 		const pendingSeparateUpdates = separateUpdates
 		separateUpdates = []
 
@@ -291,10 +305,10 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			// If so, flush the buffered messages first to avoid type overshadowing
 			if (event === 'messages.upsert') {
 				const { type } = evData as BaileysEventMap['messages.upsert']
-				const existingUpserts = Object.values(data.messageUpserts)
-				if (existingUpserts.length > 0) {
-					const bufferedType = existingUpserts[0]!.type
-					if (bufferedType !== type) {
+				if (type !== lastUpsertType) {
+					const existingUpserts = Object.values(data.messageUpserts)
+					if (existingUpserts.length > 0) {
+						const bufferedType = existingUpserts[0]!.type
 						logger.debug({ bufferedType, newType: type }, 'messages.upsert type mismatch, emitting buffered messages')
 						// Emit the buffered messages with their correct type
 						ev.emit('event', {
@@ -306,16 +320,19 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 						// Clear the message upserts from the buffer
 						data.messageUpserts = {}
 					}
+
+					lastUpsertType = type
 				}
 			}
 
 			// A clear can keep starred messages, so a star changed after it must not be delivered before it.
 			const isStarAfterClear =
 				event === 'messages.update' &&
-				singleEvents.some(held => held['chats.clear']) &&
+				isClearHeld &&
 				(evData as BaileysEventMap['messages.update']).some(({ update }) => typeof update.starred === 'boolean')
 			if (isBuffering && (SINGLE_EVENTS.has(event) || isStarAfterClear)) {
 				singleEvents.push({ [event]: evData })
+				isClearHeld ||= event === 'chats.clear'
 				return true
 			}
 
@@ -435,6 +452,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			historyCache.clear()
 			pendingChatUpdates.clear()
 			singleEvents = []
+			isClearHeld = false
 			// Reset buffer data
 			data = makeBufferData()
 			separateUpdates = []
@@ -447,6 +465,46 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			logger.debug('Event buffer destroyed')
 		}
 	}
+}
+
+const pastParticipantKey = (p: proto.IPastParticipant) => `${p.userJid || ''}:${p.leaveTs || ''}:${p.leaveReason || ''}`
+
+/** Adds the past participants of a history chunk to the held ones. */
+function mergePastParticipants(history: BufferedEventData['historySets'], added: proto.IPastParticipants[]) {
+	const held = history.pastParticipants ?? []
+	const knownGroups = pastParticipantGroups.get(history)
+	const groups = knownGroups ?? new Map<string, HeldPastParticipants>()
+	const list = knownGroups ? held : []
+	let allHaveGroup = true
+	const ingest = (entry: proto.IPastParticipants) => {
+		const key = entry.groupJid ?? JSON.stringify(entry)
+		const existing = groups.get(key)
+		if (!existing) {
+			const copy = { ...entry, pastParticipants: [...(entry.pastParticipants || [])] }
+			groups.set(key, { entry: copy })
+			list.push(copy)
+			allHaveGroup &&= typeof copy.groupJid === 'string'
+			return
+		}
+
+		const participants = existing.entry.pastParticipants!
+		existing.seen ??= new Set(participants.map(pastParticipantKey))
+		for (const p of entry.pastParticipants || []) {
+			const participantKey = pastParticipantKey(p)
+			if (!existing.seen.has(participantKey)) {
+				participants.push(p)
+				existing.seen.add(participantKey)
+			}
+		}
+	}
+
+	if (!knownGroups) held.forEach(ingest)
+	added.forEach(ingest)
+	history.pastParticipants = list
+
+	// An entry without a group is known by its content, which can change here. The next chunk then has to start over.
+	if (allHaveGroup) pastParticipantGroups.set(history, groups)
+	else pastParticipantGroups.delete(history)
 }
 
 const makeBufferData = (): BufferedEventData => {
@@ -564,30 +622,7 @@ function append<E extends BufferableEvent>(
 			}
 
 			if (eventData.pastParticipants?.length) {
-				const merged = new Map<string, proto.IPastParticipants>()
-				const sigOf = (p: proto.IPastParticipant) => `${p.userJid || ''}:${p.leaveTs || ''}:${p.leaveReason || ''}`
-				const ingest = (entry: proto.IPastParticipants) => {
-					const key = entry.groupJid ?? JSON.stringify(entry)
-					const existing = merged.get(key)
-					if (!existing) {
-						merged.set(key, { ...entry, pastParticipants: [...(entry.pastParticipants || [])] })
-						return
-					}
-
-					const seen = new Set((existing.pastParticipants || []).map(sigOf))
-					for (const p of entry.pastParticipants || []) {
-						const sig = sigOf(p)
-						if (!seen.has(sig)) {
-							existing.pastParticipants!.push(p)
-							seen.add(sig)
-						}
-					}
-				}
-
-				for (const entry of data.historySets.pastParticipants || []) ingest(entry)
-				for (const entry of eventData.pastParticipants) ingest(entry)
-
-				data.historySets.pastParticipants = [...merged.values()]
+				mergePastParticipants(data.historySets, eventData.pastParticipants)
 			}
 
 			if (eventData.lidPnMappings?.length) {
