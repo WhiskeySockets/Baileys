@@ -13,7 +13,7 @@ import { proto } from 'protococktail'
 import { makeLibSignalRepository } from '../../Signal/libsignal'
 import type { SignalAuthState, SignalDataSet, SignalDataTypeMap, SignalKeyStore } from '../../Types'
 import { addTransactionCapability } from '../../Utils/auth-utils'
-import { generateSignalPubKey } from '../../Utils/crypto'
+import { Curve, generateSignalPubKey } from '../../Utils/crypto'
 import type { ILogger } from '../../Utils/logger'
 import fixture from '../fixtures/legacy-session-rc9.json'
 
@@ -132,11 +132,6 @@ describe('rolling back to Baileys 7.0.0-rc14', () => {
 
 		try {
 			await bob.repository.lidMapping.storeLIDPNMappings([{ pn: aliceJid, lid }])
-			await expect(bob.repository.migrateSession(aliceJid, lid)).resolves.toEqual({
-				migrated: 1,
-				skipped: 0,
-				total: 1
-			})
 			expect(bob.data.session?.[sessionAddr]).toBeUndefined()
 			expect(bob.data.session?.[lidAddr]).toEqual(original)
 			await expect(bob.repository.validateSession(aliceJid)).resolves.toEqual({ exists: true })
@@ -268,6 +263,60 @@ describe('rolling back to Baileys 7.0.0-rc14', () => {
 			}
 		}
 	)
+
+	it('lets rc14 go on with both sessions of a contact that moved to a LID that had one', async () => {
+		const alice = makeParty('alice')
+		const bob = makeParty()
+		const { bobJid } = fixture.jids
+		const lid = '223456789@lid'
+		const open = async (at: Pick<typeof bob.repository, 'decryptMessage'>, jid: string, message: Encrypted) =>
+			Buffer.from(
+				await at.decryptMessage({ jid, type: message.type, ciphertext: Buffer.from(message.ciphertext) })
+			).toString()
+		type Encrypted = Awaited<ReturnType<typeof bob.repository.encryptMessage>>
+		try {
+			for (const message of fixture.pending) {
+				await bob.repository.decryptMessage({
+					jid: aliceJid,
+					type: message.type as 'msg' | 'pkmsg',
+					ciphertext: Buffer.from(message.ct, 'base64')
+				})
+			}
+
+			const late = await alice.repository.encryptMessage({ jid: bobJid, data: Buffer.from('on the old session') })
+			const preKey = Curve.generateKeyPair()
+			await alice.auth.keys.set({ 'pre-key': { 900: preKey } })
+			const { registrationId, signedIdentityKey, signedPreKey } = alice.creds
+			await bob.repository.injectE2ESession({
+				jid: lid,
+				session: {
+					registrationId,
+					identityKey: generateSignalPubKey(signedIdentityKey.public),
+					preKey: { keyId: 900, publicKey: generateSignalPubKey(preKey.public) },
+					signedPreKey: {
+						keyId: signedPreKey.keyId,
+						publicKey: generateSignalPubKey(signedPreKey.keyPair.public),
+						signature: signedPreKey.signature
+					}
+				}
+			})
+			const first = await bob.repository.encryptMessage({ jid: lid, data: Buffer.from('on the new session') })
+			expect(await open(alice.repository, bobJid, first)).toBe('on the new session')
+			const answer = await alice.repository.encryptMessage({ jid: bobJid, data: Buffer.from('answer') })
+
+			await bob.repository.lidMapping.storeLIDPNMappings([{ pn: aliceJid, lid }])
+			expect(bob.data.session?.[sessionAddr]).toBeUndefined()
+
+			const oldBob = await makeOldRepository(bob.auth)
+			expect(await open(oldBob, lid, answer)).toBe('answer')
+			const next = await oldBob.encryptMessage({ jid: lid, data: Buffer.from('from rc14') })
+			expect(await open(alice.repository, bobJid, next)).toBe('from rc14')
+			expect(await open(oldBob, lid, late)).toBe('on the old session')
+		} finally {
+			alice.repository.close?.()
+			bob.repository.close?.()
+		}
+	})
 
 	it('leaves a session it advanced in the shape the old build reads', async () => {
 		const bob = makeParty()

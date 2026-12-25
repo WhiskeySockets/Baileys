@@ -266,6 +266,12 @@ export type SignalKeyStore = {
 export type TransactionScope = {
 	/** The records the transaction reads or writes. */
 	records: readonly RecordRef[]
+	/**
+	 * Gives up with a `LockWaitError` when one of the locks is stuck, see `WaitLimit` of the lock manager.
+	 *
+	 * @internal
+	 */
+	limit?: { hasWaited: boolean }
 }
 
 /** A key store that can group writes into a transaction. `addTransactionCapability()` makes one from any store. */
@@ -294,6 +300,19 @@ export type SignalKeyStoreWithTransaction = SignalKeyStore & {
 	 * @returns what the work returns
 	 */
 	transactWith?<T>(scope: TransactionScope, work: () => Promise<T>): Promise<T>
+	/**
+	 * Calls back once the outermost transaction that is running has been saved, or has failed.
+	 *
+	 * @internal
+	 * @param listener - gets whether the changes were saved
+	 */
+	onTransactionEnd?(listener: (saved: boolean) => void): void
+	/**
+	 * The outermost transaction that is running, only to compare it with another.
+	 *
+	 * @internal
+	 */
+	currentTransaction?(): object | undefined
 }
 
 /**
