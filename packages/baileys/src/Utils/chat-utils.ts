@@ -947,6 +947,7 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 					count: mod.quickReply.count ?? 0,
 					deleted: mod.quickReply.deleted || false,
 					keywords: mod.quickReply.keywords ?? [],
+					associatedLabelIds: mod.quickReply.associatedLabelIds ?? [],
 					message: mod.quickReply.message || '',
 					shortcut: mod.quickReply.shortcut || ''
 				}
@@ -1077,7 +1078,7 @@ export const processSyncAction = (
 	const isInitialSync = !!initialSyncOpts
 	const accountSettings = initialSyncOpts?.accountSettings
 
-	logger?.trace({ syncAction, initialSync: !!initialSyncOpts }, 'processing sync action')
+	logger?.trace({ operation: syncAction.operation, initialSync: isInitialSync }, 'processing sync action')
 
 	const {
 		syncAction: { value: action },
@@ -1293,6 +1294,11 @@ export const processSyncAction = (
 		} else {
 			logger?.debug('ignoring malformed chat lock settings')
 		}
+	} else if (type === 'quick_reply') {
+		const reply = action?.quickReplyAction
+		if (id && reply && (reply.deleted || (reply.shortcut && reply.message))) {
+			;(ev as BaileysEventEmitter).emit('quick-replies.update', { id, deleted: !!reply.deleted, action: reply })
+		}
 	} else if (action?.favoritesAction) {
 		// WAWebFavoritesSync: every change carries the whole list
 		const ids = (action.favoritesAction.favorites ?? []).flatMap(favorite => favorite.id || [])
@@ -1327,7 +1333,7 @@ export const processSyncAction = (
 			value: action.privacySettingChannelsPersonalisedRecommendationAction
 		})
 	} else {
-		logger?.debug({ syncAction, id }, 'unprocessable update')
+		logger?.debug({ operation: syncAction.operation }, 'unprocessable update')
 	}
 
 	function getChatUpdateConditional(

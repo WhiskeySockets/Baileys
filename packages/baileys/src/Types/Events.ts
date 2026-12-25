@@ -21,6 +21,15 @@ import type { ConnectionState, NewChatMessageCapInfo } from './State'
 
 /** Events of WhatsApp Business accounts. */
 export type BusinessEventMap = {
+	/** A quick reply was saved or deleted. Upsert by ID even during initial sync. */
+	'quick-replies.update': {
+		/** Pass this as the timestamp when editing or removing the reply. */
+		id: string
+		/** True when the reply was removed. */
+		deleted: boolean
+		/** The synced fields, including any associated label IDs. */
+		action: proto.SyncActionValue.IQuickReplyAction
+	}
 	/** An agent was added, changed or removed. */
 	'agent.update': BusinessAgentUpdate
 	/** A chat was assigned to an agent, or lost its agent. */

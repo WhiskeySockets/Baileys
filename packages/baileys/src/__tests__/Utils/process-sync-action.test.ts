@@ -264,6 +264,41 @@ describe('processSyncAction', () => {
 		})
 	})
 
+	describe('quick-replies.update', () => {
+		it('keeps one ID through initial sync, replay, rename and deletion', () => {
+			const reply = { shortcut: 'schedule', message: 'Weekdays', associatedLabelIds: ['7'] }
+			const actions = [reply, reply, { ...reply, shortcut: 'hours' }, { deleted: true }]
+			for (const quickReplyAction of actions) {
+				processSyncAction(
+					createSyncAction({ quickReplyAction }, ['quick_reply', 'q']),
+					ev,
+					mockMe,
+					{ accountSettings: { unarchiveChats: false } },
+					logger
+				)
+			}
+			expect(ev.emittedEvents).toEqual(
+				actions.map(action => ({
+					event: 'quick-replies.update',
+					data: { id: 'q', action, deleted: 'deleted' in action }
+				}))
+			)
+			expect(JSON.stringify(jest.mocked(logger.trace).mock.calls)).not.toContain(reply.message)
+		})
+
+		it('ignores incomplete replies and retracted actions', () => {
+			const action = { quickReplyAction: { deleted: true } }
+			processSyncAction(createSyncAction(action, ['quick_reply']), ev, mockMe)
+			processSyncAction(createSyncAction({ quickReplyAction: { shortcut: 'hours' } }, ['quick_reply', 'q']), ev, mockMe)
+			processSyncAction(
+				{ ...createSyncAction(action, ['quick_reply', 'q']), operation: proto.SyncdMutation.SyncdOperation.REMOVE },
+				ev,
+				mockMe
+			)
+			expect(ev.emit).not.toHaveBeenCalled()
+		})
+	})
+
 	describe('favoritesAction', () => {
 		it('emits the whole list in order, also when it is empty', () => {
 			for (const favorites of [[{ id: 'a@s.whatsapp.net' }, {}, { id: 'b@lid' }], []]) {
@@ -438,7 +473,7 @@ describe('processSyncAction', () => {
 				'id123'
 			])
 			processSyncAction(syncAction, ev, mockMe, undefined, logger)
-			expect(logger.debug).toHaveBeenCalledWith({ syncAction, id: 'id123' }, 'unprocessable update')
+			expect(logger.debug).toHaveBeenCalledWith({ operation: undefined }, 'unprocessable update')
 			expect(ev.emit).not.toHaveBeenCalled()
 		})
 	})

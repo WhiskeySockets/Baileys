@@ -10,6 +10,7 @@ describe('quickReply app state mutation', () => {
 					shortcut: 'hours',
 					message: 'Open 8-18',
 					keywords: ['open', 'schedule'],
+					associatedLabelIds: ['7'],
 					count: 4
 				}
 			},
@@ -22,6 +23,7 @@ describe('quickReply app state mutation', () => {
 					count: 4,
 					deleted: false,
 					keywords: ['open', 'schedule'],
+					associatedLabelIds: ['7'],
 					message: 'Open 8-18',
 					shortcut: 'hours'
 				}
