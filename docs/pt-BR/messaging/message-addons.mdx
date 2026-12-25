@@ -92,6 +92,33 @@ O Baileys descarta uma edição cifrada quando:
 
 Para editar a sua própria mensagem, veja [Editar mensagem](/pt-BR/messaging/message-actions#editar-mensagem).
 
+### Aplicar uma edição
+
+`applyMessageEdit` aplica uma edição à mensagem que você guardou, pelas regras do WhatsApp Web. Ele retorna uma mensagem nova e não altera a que está guardada.
+
+```typescript
+import { applyMessageEdit, type WAMessage } from 'baileys'
+
+// your stored messages, by message id
+const messages = new Map<string, WAMessage>()
+
+sock.ev.on('messages.update', updates => {
+  for (const change of updates) {
+    const stored = messages.get(change.key.id!)
+    if (stored && change.update.message?.editedMessage) {
+      messages.set(change.key.id!, applyMessageEdit(stored, change))
+    }
+  }
+})
+```
+
+- Uma edição mais antiga que a última é ignorada, então as edições podem chegar em qualquer ordem. `editTimestampMs` guarda o horário da última edição.
+- Uma legenda editada mantém a foto, o vídeo ou o arquivo. Um texto editado mantém a citação.
+- Um evento cancelado continua cancelado.
+- Edições feitas por outra pessoa e edições de mensagens encaminhadas são ignoradas.
+
+O resultado mantém o `messageContextInfo`, então votos, edições e reações posteriores ainda podem ser decifrados com ele.
+
 ## Votos em enquetes
 
 Cada voto chega como `messages.update` na key da enquete. `update.pollUpdates` traz um `PollUpdate` com o voto decifrado. `vote.selectedOptions` traz hashes SHA-256 dos nomes das opções, não os nomes.
@@ -242,6 +269,18 @@ sock.ev.on('messages.upsert', ({ messages }) => {
   }
 })
 ```
+
+### Enviar um comentário
+
+Comente uma publicação no grupo de avisos de uma comunidade. Passe a key da publicação e o seu texto:
+
+```typescript
+await sock.sendMessage(announcementGroupJid, {
+  comment: { key: post.key, text: 'Thanks for the update!' }
+})
+```
+
+O Baileys cifra o comentário com o secret da publicação. Se ele não viu a publicação, `getMessage` pode retorná-la, ou você pode passar o secret em `messageSecret`. Comentários funcionam só em grupos e não podem ser programados.
 
 ## Depurar addons que não são decifrados
 

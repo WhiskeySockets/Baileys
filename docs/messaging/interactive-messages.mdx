@@ -126,6 +126,30 @@ const sameButton = { name: 'review_and_pay', params }
 
 The typed `single_select` and `send_location` buttons still work, but iPhone and WhatsApp Web don't show them. Prefer [Lists](#lists) for a menu and `requestLocation` to ask for a location.
 
+### Orders and payments
+
+Baileys sends every set of buttons under the flow name `mixed`. WhatsApp Web names the flow when a business sends an order or a payment. Set `nativeFlow.bizMode` to do the same:
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Your order',
+		nativeFlow: {
+			bizMode: 'merchant',
+			buttons: [{ name: 'review_and_pay', params }]
+		}
+	}
+})
+```
+
+| `bizMode` | The name in the stanza | WhatsApp Web uses it for |
+|---|---|---|
+| `'compat'` (default) | `mixed` | Every other set of buttons |
+| `'merchant'` | An attribute, such as `<biz native_flow_name="order_details">` | Orders, order status, payment status and payment methods |
+| `'interactive'` | A nested `<native_flow>` node with the name of the flow | Pix codes, Pix keys and payment requests |
+
+The name comes from the first button, so put the payment button first. `sendMessage` throws a `Boom` error with status 400 if the first button has no known flow, or if the buttons can't be in one message. With a named flow every device gets the buttons as you gave them, without the changes for [copy-code buttons](#copy-code-buttons). WhatsApp can refuse a named flow that the account may not use, so keep the default unless you send orders or payments from a business.
+
 ## Carousels
 
 A carousel is a horizontal row of cards. Each card needs an image or video header and its own buttons (including `quick_reply`, `cta_url` or `cta_copy`).
@@ -319,7 +343,7 @@ WhatsApp Desktop for Windows runs WhatsApp Web and shares its behavior. WhatsApp
 - native flow, carousel and `replyButtons`: `<biz><interactive type="native_flow" v="1"><native_flow v="9" name="mixed"/></interactive></biz>`
 - list: `<biz><list type="product_list" v="2"/></biz>`, for single-select lists too. The server does not deliver a list sent with `type="single_select"` (and returns error 405 from Business accounts).
 
-The `<native_flow>` name on an `interactiveMessage` is always `mixed`. WhatsApp Web accepts `mixed` for any set of buttons and still checks each flow from the buttons themselves, and the server accepts `mixed` from both normal and Business accounts. The `<native_flow>` node also carries `v="9"`, without which recipients accept the message and show no buttons.
+The `<native_flow>` name on an `interactiveMessage` is `mixed` unless you set [`bizMode`](#orders-and-payments). WhatsApp Web accepts `mixed` for any set of buttons and still checks each flow from the buttons themselves, and the server accepts `mixed` from both normal and Business accounts. The `<native_flow>` node also carries `v="9"`, without which recipients accept the message and show no buttons.
 
 In default `'auto'` mode, 1:1 sends and 1:1 retry resends run `patchInteractiveMessageForDevice` per device under the same `<native_flow v="9" name="mixed"/>` stanza: primary phones (`device === 0`) receive a text-only `cta_copy` as an offer button (`limited_time_offer`, or wrapped in `documentWithCaptionMessage` when header media is attached), while linked devices (`device > 0`, e.g. WhatsApp Web, which does not render offer buttons natively in chat bubbles) receive an unwrapped `interactiveMessage` with a native `cta_copy` or `cta_url` button. Whenever the linked-device copy carries a `cta_copy` button, Baileys strips `limited_time_offer` from `messageParamsJson` (preserving any other keys) so linked devices receive a plain `interactiveMessage` without mixing an offer card and `cta_copy`; link-only offers and offers paired with `quick_reply` keep the offer card and fall back to `cta_url` or body text so no code or URL is lost. When both `copyCode` and `url` are set on `limitedTimeOffer`, `url` is ignored (phones and linked devices both prioritize `copyCode`). Custom `patchMessageBeforeSending` hooks that return a per-recipient array override this automatic patching.
 

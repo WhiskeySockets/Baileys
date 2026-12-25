@@ -60,6 +60,8 @@ await sock.sendMessage(jid, { text: 'hello world' }, { quoted: message })
 
 `quoted` precisa do `key` e do conteúdo em `message`. Sem conteúdo, o Baileys envia sua mensagem sem a citação e registra um aviso no log. Isso costuma acontecer com objetos auxiliares como o `m.quoted` de frameworks de bot, que guardam o conteúdo com outro nome.
 
+A citação leva o que o WhatsApp Web coloca em uma. Por exemplo, uma enquete citada leva só a pergunta, e uma mensagem citada não leva a citação que ela tinha.
+
 Para citar a mensagem que alguém respondeu, monte-a a partir do `contextInfo` da resposta:
 
 ```typescript
@@ -106,6 +108,19 @@ await sock.sendMessage(
 )
 ```
 
+### Mencionar um grupo
+
+Liste o grupo em `groupMentions` e escreva `@` e o JID dele no texto. As pessoas veem o nome que você informa em `groupSubject` e podem abrir o grupo. Use isso para outros grupos da mesma comunidade.
+
+```typescript
+await sock.sendMessage(jid, {
+    text: 'Questions go to @120363000000000001@g.us',
+    groupMentions: [{ groupJid: '120363000000000001@g.us', groupSubject: 'Support' }]
+})
+```
+
+`groupMentions` também funciona com legendas e edições.
+
 ### Enviar mensagem para a Meta AI
 
 Envie um prompt direto para a Meta AI passando `META_AI_BOT_JID` (`'867051314767696@bot'`) como destinatário, ou invoque o bot inline dentro de uma conversa 1:1 ou de um grupo listando `META_AI_BOT_JID` em `mentions`.
@@ -141,6 +156,21 @@ Encaminhar uma mensagem sua não adiciona a etiqueta, mas uma mensagem que já a
 ```typescript
 await sock.sendMessage(jid, { forward: msg, force: true })
 ```
+
+Os apps do WhatsApp não deixam encaminhar qualquer mensagem, por exemplo mídia de visualização única, localizações em tempo real e enquetes. O Baileys envia o que você passar. `getForwardInfo` diz o que os apps fariam:
+
+```typescript
+import { getForwardInfo } from 'baileys'
+
+const info = getForwardInfo(msg)
+if (info.canForward) {
+    await sock.sendMessage(jid, { forward: msg })
+} else {
+    console.log('WhatsApp does not forward this message:', info.reason)
+}
+```
+
+`isFrequentlyForwarded` é `true` para uma mensagem que foi encaminhada muitas vezes. `nextScore` é a pontuação de encaminhamento que a sua cópia recebe.
 
 ### Localização
 
@@ -273,6 +303,20 @@ Para criar uma enquete com imagens, defina `contentType: 'IMAGE'`, informe os ha
   Votos são cifrados com o message secret da enquete. O Baileys decifra os votos e os emite em `messages.update`. Veja [Votos em enquetes](/pt-BR/messaging/message-addons#votos-em-enquetes) para contá-los.
 </Tip>
 
+Os apps do WhatsApp podem não mostrar uma enquete fora dos limites deles: de 2 a 12 opções diferentes de até 100 caracteres, e um nome de até 255. O Baileys registra um aviso no log e envia a enquete mesmo assim. Chame `validatePoll` para conferir a enquete antes:
+
+```typescript
+import { validatePoll } from 'baileys'
+
+const poll = { name: 'My Poll', values: ['Option 1', 'Option 2'], selectableCount: 1 }
+const problems = validatePoll(poll)
+if (problems.length) {
+    console.log(problems) // [{ field: 'values', problem: 'needs 2 to 12 options' }]
+} else {
+    await sock.sendMessage(jid, { poll })
+}
+```
+
 ### Quiz
 
 Um quiz é uma enquete com uma única resposta certa. Defina `correctAnswer` com a opção certa, escrita exatamente como em `values`. O WhatsApp oferece quizzes em canais, então envie para o JID de um canal.
@@ -338,6 +382,8 @@ const eventMsg = await sock.sendMessage(
 ```
 
 `reminderOffsetSec` pede que o celular dos convidados os lembre essa quantidade de segundos antes do início do evento.
+
+`validateEvent` confere um evento como `validatePoll` confere uma enquete. Os apps aceitam um nome de até 100 caracteres, e até 2048 para a descrição e para o nome e o endereço do local. Se o WhatsApp não retornar um link de chamada, o Baileys registra um aviso no log e envia o evento sem o link.
 
 As respostas são cifradas como os votos em enquetes. Veja [Respostas a eventos](/pt-BR/messaging/message-addons#respostas-a-eventos).
 

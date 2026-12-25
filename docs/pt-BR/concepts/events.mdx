@@ -236,6 +236,8 @@ sock.ev.on('messages.update', (updates) => {
 
 Veja [Edições, votos e outros addons](/pt-BR/messaging/message-addons) para saber como edições, votos e respostas a eventos são decifrados, e [Recibos e status de leitura](/pt-BR/messaging/receipts) para `status`.
 
+Uma edição também traz `update.editTimestampMs`, o horário da edição em milissegundos. [`applyMessageEdit`](/pt-BR/messaging/message-addons#aplicar-uma-edição) usa esse valor para manter as edições em ordem.
+
 ---
 
 ### `messaging-history.set`

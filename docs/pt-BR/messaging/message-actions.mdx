@@ -33,6 +33,20 @@ await sock.sendMessage(jid, {
 
 O Baileys envia a edição como uma `protocolMessage` do tipo `MESSAGE_EDIT`. Para receber edições de outras pessoas, veja [Edições](/pt-BR/messaging/message-addons#edições).
 
+### Editar só a legenda
+
+`editCaption` muda a legenda de uma foto, um vídeo ou um documento que você enviou. O arquivo não é enviado de novo. Defina `mediaType` como `'image'`, `'video'` ou `'document'`.
+
+```typescript
+const photo = await sock.sendMessage(jid, { image: { url: './photo.jpg' }, caption: 'Our new shop' })
+
+await sock.sendMessage(jid, {
+  editCaption: { key: photo!.key, mediaType: 'image', caption: 'Our new shop, open from Monday' }
+})
+```
+
+Você pode adicionar `mentions` e `groupMentions` ao lado de `editCaption`. A legenda não pode ficar vazia, porque o WhatsApp ignora uma edição sem legenda. Em um canal, use `edit` com a mídia.
+
 ## Marcar como lida
 
 No Baileys você marca como lidas as keys de cada mensagem; não dá para marcar uma conversa inteira em uma chamada. Por isso você precisa guardar as keys das mensagens não lidas (por exemplo, no seu data store, conforme elas chegam).

@@ -231,6 +231,8 @@ await sock.sendMessage(jid, {
 })
 ```
 
+With a caption, WhatsApp puts the document inside `documentWithCaptionMessage`, and so does the message `sendMessage` returns. Read it with [`normalizeMessageContent`](#read-wrapped-messages).
+
 To show a preview of the first page, pass a small JPEG in `jpegThumbnail`: a `Buffer`, a `Uint8Array` or a base64 string. Baileys doesn't render documents, so create the image yourself. About 240 pixels wide is enough to be readable. `pageCount` adds the number of pages.
 
 ```typescript

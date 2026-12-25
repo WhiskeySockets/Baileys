@@ -229,6 +229,8 @@ await sock.sendMessage(jid, {
 })
 ```
 
+Com legenda, o WhatsApp coloca o documento dentro de `documentWithCaptionMessage`, e a mensagem que `sendMessage` retorna também vem assim. Leia-a com [`normalizeMessageContent`](#ler-mensagens-envelopadas).
+
 Para mostrar uma prévia da primeira página, passe um JPEG pequeno em `jpegThumbnail`: um `Buffer`, um `Uint8Array` ou uma string base64. O Baileys não renderiza documentos, então crie a imagem você mesmo. Cerca de 240 pixels de largura já deixam a prévia legível. `pageCount` adiciona o número de páginas.
 
 ```typescript

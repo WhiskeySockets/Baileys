@@ -92,6 +92,33 @@ Baileys drops an encrypted edit when:
 
 To edit your own message, see [Edit a message](/messaging/message-actions#edit-a-message).
 
+### Apply an edit
+
+`applyMessageEdit` puts an edit into the message you stored, by the rules of WhatsApp Web. It returns a new message and does not change the stored one.
+
+```typescript
+import { applyMessageEdit, type WAMessage } from 'baileys'
+
+// your stored messages, by message id
+const messages = new Map<string, WAMessage>()
+
+sock.ev.on('messages.update', updates => {
+  for (const change of updates) {
+    const stored = messages.get(change.key.id!)
+    if (stored && change.update.message?.editedMessage) {
+      messages.set(change.key.id!, applyMessageEdit(stored, change))
+    }
+  }
+})
+```
+
+- An edit that is older than the last one is ignored, so edits can arrive in any order. `editTimestampMs` holds the time of the last edit.
+- An edited caption keeps the photo, video or file. An edited text keeps its quote.
+- A cancelled event stays cancelled.
+- Edits by someone else and edits of forwarded messages are ignored.
+
+The result keeps `messageContextInfo`, so later votes, edits and reactions can still be decrypted with it.
+
 ## Poll votes
 
 Each vote arrives as `messages.update` on the poll's key. `update.pollUpdates` holds one `PollUpdate` with the decrypted vote. `vote.selectedOptions` holds SHA-256 hashes of the option names, not the names.
@@ -242,6 +269,18 @@ sock.ev.on('messages.upsert', ({ messages }) => {
   }
 })
 ```
+
+### Send a comment
+
+Comment on a post in the announcement group of a community. Pass the key of the post and your text:
+
+```typescript
+await sock.sendMessage(announcementGroupJid, {
+  comment: { key: post.key, text: 'Thanks for the update!' }
+})
+```
+
+Baileys encrypts the comment with the secret of the post. If it has not seen the post, `getMessage` can return it, or you can pass the secret as `messageSecret`. Comments work only in groups and can't be scheduled.
 
 ## Debugging addons that don't decrypt
 

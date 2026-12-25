@@ -197,3 +197,23 @@ if (lock.isActive) {
   console.log('time lock active until', lock.timeEnforcementEnds)
 }
 ```
+
+`getNewChatQuota` transforma os números da segunda consulta em um estado pronto para usar:
+
+```typescript
+import { getNewChatQuota } from 'baileys'
+
+const quota = getNewChatQuota(await sock.fetchNewChatMessageCap())
+if (quota.state === 'limited') {
+  console.log(`${quota.remaining} of ${quota.total} new chats left until`, quota.cycleEndsAt)
+}
+```
+
+| `state` | Significado |
+|---|---|
+| `unlimited` | A conta não tem limite no momento. O WhatsApp envia `-1` como cota e `NONE` como `capping_status`. |
+| `limited` | A conta tem um limite. `total`, `used` e `remaining` dizem quanto resta. |
+| `expired` | O ciclo terminou. Consulte o limite de novo. |
+| `unknown` | O WhatsApp não enviou o suficiente para saber. |
+
+`total_quota` e `used_quota` trazem os números como o WhatsApp os enviou, então podem ser negativos. `subscription_status` informa a assinatura ligada ao limite, se a conta tiver uma. A mesma função lê um evento `message-capping.update`.

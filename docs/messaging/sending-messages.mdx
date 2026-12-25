@@ -64,6 +64,8 @@ await sock.sendMessage(jid, { text: 'hello world' }, { quoted: message })
 
 `quoted` needs both the `key` and the content in `message`. Without content, Baileys sends your message without the quote and logs a warning. This often happens with helper objects such as `m.quoted` from bot frameworks, which keep the content under another name.
 
+The quote carries what WhatsApp Web puts in one. For example, a quoted poll holds only its question, and a quoted message does not carry its own quote.
+
 To quote the message that someone replied to, build it from the reply's `contextInfo`:
 
 ```typescript
@@ -112,6 +114,19 @@ await sock.sendMessage(
 )
 ```
 
+### Mention a group
+
+List the group in `groupMentions` and write `@` and its JID in the text. People see the name you give in `groupSubject`, and can open the group. Use it for other groups of the same community.
+
+```typescript
+await sock.sendMessage(jid, {
+    text: 'Questions go to @120363000000000001@g.us',
+    groupMentions: [{ groupJid: '120363000000000001@g.us', groupSubject: 'Support' }]
+})
+```
+
+`groupMentions` also works with captions and edits.
+
 ### Message Meta AI
 
 Send a direct prompt to Meta AI by passing `META_AI_BOT_JID` (`'867051314767696@bot'`) as the recipient, or invoke it inline inside a normal 1:1 chat or group by listing `META_AI_BOT_JID` in `mentions`.
@@ -147,6 +162,21 @@ Forwarding your own message does not add the label, but a message that already h
 ```typescript
 await sock.sendMessage(jid, { forward: msg, force: true })
 ```
+
+The WhatsApp apps don't let people forward every message, for example view once media, live locations and polls. Baileys sends whatever you pass. `getForwardInfo` tells what the apps would do:
+
+```typescript
+import { getForwardInfo } from 'baileys'
+
+const info = getForwardInfo(msg)
+if (info.canForward) {
+    await sock.sendMessage(jid, { forward: msg })
+} else {
+    console.log('WhatsApp does not forward this message:', info.reason)
+}
+```
+
+`isFrequentlyForwarded` is `true` for a message that was forwarded many times. `nextScore` is the forwarding score your copy gets.
 
 ### Location message
 
@@ -285,6 +315,20 @@ For an image poll, set `contentType: 'IMAGE'`, supply the digests in `optionImag
 Poll votes are encrypted with the poll's message secret. Baileys decrypts them and emits them on `messages.update`. See [Poll votes](/messaging/message-addons#poll-votes) to count them.
 </Tip>
 
+The WhatsApp apps may not show a poll that breaks their limits: 2 to 12 different options of up to 100 characters, and a name of up to 255. Baileys logs a warning and still sends it. Call `validatePoll` to check a poll first:
+
+```typescript
+import { validatePoll } from 'baileys'
+
+const poll = { name: 'My Poll', values: ['Option 1', 'Option 2'], selectableCount: 1 }
+const problems = validatePoll(poll)
+if (problems.length) {
+    console.log(problems) // [{ field: 'values', problem: 'needs 2 to 12 options' }]
+} else {
+    await sock.sendMessage(jid, { poll })
+}
+```
+
 ### Quiz
 
 A quiz is a poll with one right answer. Set `correctAnswer` to the right option, written exactly as in `values`. WhatsApp offers quizzes in channels, so send it to a channel JID.
@@ -350,6 +394,8 @@ const eventMsg = await sock.sendMessage(
 ```
 
 `reminderOffsetSec` asks guests' phones to remind them that many seconds before the event starts.
+
+`validateEvent` checks an event like `validatePoll` checks a poll. The apps accept a name of up to 100 characters, and up to 2048 for the description and for the name and address of the location. If WhatsApp returns no call link, Baileys logs a warning and sends the event without one.
 
 Responses are encrypted like poll votes. See [Event responses](/messaging/message-addons#event-responses).
 
