@@ -191,6 +191,37 @@ describe('the preview of a document', () => {
 		}
 	})
 
+	it('leaves no unhandled error when its upload throws right away and the document fails', async () => {
+		const options = makeOptions()
+		let previewPath = ''
+		options.upload.mockImplementation((path, { mediaType }) => {
+			if (mediaType === 'thumbnail-document') {
+				previewPath = path
+				throw new Error('no preview')
+			}
+
+			return new Promise((_, reject) => {
+				const wait = setInterval(() => {
+					if (previewPath) {
+						clearInterval(wait)
+						// after the preview has failed
+						setTimeout(() => reject(new Error('upload failed')), 50)
+					}
+				}, 5)
+			})
+		})
+		const unhandled = jest.fn()
+		process.on('unhandledRejection', unhandled)
+		try {
+			await expect(send({ previewImage: await page(200, 200) }, options)).rejects.toThrow('upload failed')
+			await new Promise(resolve => setTimeout(resolve, 1200))
+			expect(existsSync(previewPath)).toBe(false)
+			expect(unhandled).not.toHaveBeenCalled()
+		} finally {
+			process.off('unhandledRejection', unhandled)
+		}
+	})
+
 	it('is made from the image as it was when it was sent', async () => {
 		const previewImage = await page(100, 200)
 		const options = makeOptions()

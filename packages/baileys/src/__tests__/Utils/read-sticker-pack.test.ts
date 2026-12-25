@@ -126,6 +126,7 @@ describe('readStickerPack', () => {
 		const archive = buildStoredZip([
 			...['extra.webp', 'a.webp', 'a.ogg', 'named', 'tray.png'].map((name, i) => ({ name, data: sticker(i) })),
 			{ name: 'folder/', data: Buffer.alloc(0) },
+			{ name: 'full/', data: sticker(9) },
 			{ name: 'contents.json', data: Buffer.from('{"stickers":[]}') }
 		])
 		const { stickers } = await readStickerPack(

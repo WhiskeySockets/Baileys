@@ -238,7 +238,9 @@ export const readStickerPack = async (
 	const candidates = [
 		...listed,
 		// WA Web takes any file the message doesn't list for a WebP sticker (WAWebStickerPackUtils), so check that it is one
-		...[...others].filter(name => !SOUND_FILE.test(name) && isWebp(files.get(name)!)).map(fileName => ({ fileName }))
+		...[...others]
+			.filter(name => !name.endsWith('/') && !SOUND_FILE.test(name) && isWebp(files.get(name)!))
+			.map(fileName => ({ fileName }))
 	]
 	const stickers = candidates.flatMap(
 		(sticker: proto.Message.StickerPackMessage.ISticker): ReceivedStickerPackSticker[] => {

@@ -105,11 +105,14 @@ const prepareDocumentPreview = async (
 		})
 		const { directPath } = await Promise.race([
 			abandoned,
-			upload(encFilePath, {
-				fileEncSha256B64: fileEncSha256.toString('base64'),
-				mediaType: 'thumbnail-document',
-				timeoutMs: mediaUploadTimeoutMs ?? PREVIEW_TIMEOUT_MS
-			})
+			// called later, so `abandoned` is always handled, also when `upload` throws right away
+			Promise.resolve().then(() =>
+				upload(encFilePath, {
+					fileEncSha256B64: fileEncSha256.toString('base64'),
+					mediaType: 'thumbnail-document',
+					timeoutMs: mediaUploadTimeoutMs ?? PREVIEW_TIMEOUT_MS
+				})
+			)
 		])
 		if (!directPath) {
 			throw new Boom('the upload of the document preview returned no directPath', { statusCode: 500 })
