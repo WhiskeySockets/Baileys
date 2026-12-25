@@ -1067,13 +1067,6 @@ export const makeSocket = (config: SocketConfig) => {
 		return { exists, currentPreKeyId }
 	}
 
-	/**
-	 * Whether no upload is unconfirmed, as far as the credentials can tell. Stands in for
-	 * WAWebSignalStoreApi.getServerHasPreKeys, which an upload that was cut off leaves false.
-	 */
-	const hasUploadedPreKeys = () =>
-		creds.firstUnuploadedPreKeyId > 1 && creds.firstUnuploadedPreKeyId === creds.nextPreKeyId
-
 	const uploadPreKeysToServerIfRequired = async () => {
 		try {
 			const preKeyCount = await getAvailablePreKeysOnServer()
@@ -1901,26 +1894,18 @@ export const makeSocket = (config: SocketConfig) => {
 			// hardcoded `mmg.whatsapp.net` fallback. The result is cached
 			// and refreshed after its TTL inside `refreshMediaConn` itself.
 			// Failure is not fatal: uploads fetch it again on demand, and
-			// downloads fall back to `DEF_MEDIA_HOST`.
-			const fetchMediaHost = () =>
-				refreshMediaConn().catch((err: unknown) =>
-					logger.warn({ err }, 'failed to pre-fetch media_conn on socket open')
-				)
+			// downloads fall back to `DEF_MEDIA_HOST`. It needs nothing from
+			// the steps below, so it runs next to them, as in WAWebHandleSuccess.
+			const mediaHostFetched = refreshMediaConn().catch((err: unknown) =>
+				logger.warn({ err }, 'failed to pre-fetch media_conn after login')
+			)
 
-			const sendActive = () =>
-				sendPassiveIq('active').catch((err: unknown) => logger.warn({ err }, 'failed to send initial passive iq'))
-
-			if (hasUploadedPreKeys()) {
-				// WA Web makes `active` wait for an upload only if none was confirmed (WAWebRegisterPassiveTasks), and asks
-				// for the media hosts next to it (WAWebHandleSuccess). A low count still uploads before `open`.
-				await Promise.all([uploadPreKeysToServerIfRequired(), sendActive(), fetchMediaHost()])
-			} else {
-				await uploadPreKeysToServerIfRequired()
-				await sendActive()
-				await fetchMediaHost()
-			}
+			// `active` starts the delivery of messages, which can use up and add pre-keys. The check comes first.
+			await uploadPreKeysToServerIfRequired()
+			await sendPassiveIq('active')
+			await mediaHostFetched
 		} catch (err) {
-			logger.warn({ err }, 'failed to finish the requests after the login')
+			logger.warn({ err }, 'failed to send initial passive iq')
 		}
 
 		logger.info('opened connection to WA')
