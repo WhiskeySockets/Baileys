@@ -39,7 +39,7 @@ process.once('SIGTERM', async () => {
 })
 ```
 
-Ele usa o `better-sqlite3` quando está instalado, senão o `node:sqlite` embutido no Node, e o `bun:sqlite` no Bun. Veja [Sessões em SQLite](/pt-BR/installation#sessões-em-sqlite) para as versões.
+Ele usa o `better-sqlite3` quando está instalado, senão o `node:sqlite` embutido no Node, e o `bun:sqlite` no Bun. Veja [Sessões em SQLite](/pt-BR/installation#sessões-em-sqlite) para as versões. O `node:sqlite` corta o texto em um caractere NUL, então não use um no ID de um registro que você mesmo salva.
 
 | Opção | Significado |
 |---|---|

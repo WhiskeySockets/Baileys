@@ -39,7 +39,7 @@ process.once('SIGTERM', async () => {
 })
 ```
 
-It uses `better-sqlite3` when that is installed, Node's built-in `node:sqlite` otherwise, and `bun:sqlite` on Bun. See [SQLite sessions](/installation#sqlite-sessions) for the versions.
+It uses `better-sqlite3` when that is installed, Node's built-in `node:sqlite` otherwise, and `bun:sqlite` on Bun. See [SQLite sessions](/installation#sqlite-sessions) for the versions. `node:sqlite` cuts text off at a NUL character, so don't use one in the ID of a record you save yourself.
 
 | Option | Meaning |
 |---|---|
