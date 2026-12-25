@@ -436,6 +436,13 @@ Every other event in `BaileysEventMap`, with its payload. The [API reference](/a
 | `messages.media-update` | `{ key, media?, error? }[]` | The answer to a media re-upload request. `sock.updateMediaMessage` uses it. |
 | `lid-mapping.update` | `{ lid, pn }` | Baileys learned a new or changed pair of LID and phone number. The pair may still be on its way to your auth store when the event fires, and the same pair can come more than once. Pairs from history sync are in `messaging-history.set` instead. |
 | `group.join-request` | `{ id, author, authorPn?, authorUsername?, participant, participantPn?, action, method }` | A join request was created, revoked or rejected. |
+| `groups.delete` | `{ id, reason?, author?, timestamp }` | WhatsApp deleted a group or community. |
+| `groups.dirty` | `string[]` | These groups changed, but WhatsApp did not say how. See [Query several groups at once](/features/groups#query-several-groups-at-once). |
+| `group.membership-request` | `{ id, method?, parentGroupJid?, timestamp }` | Your account asked to join a group and waits for approval. |
+| `group.invite-revoked` | `{ id, participant, expiration, author? }` | An admin canceled a private invite. |
+| `group.admin-report` | `{ id, timestamp }` | A member reported a message to the admins. |
+| `community.groups.update` | `{ id, action, direction, groups, reason?, author?, timestamp }` | Groups were linked to or unlinked from a community. `direction` says what `groups` are to `id`: `sub_group`, `parent_group` or `sibling_group`. |
+| `community-participants.update` | `{ id, linkedGroupJid?, author?, action, participants }` | Someone was promoted or demoted in a linked group. |
 | `group.member-tag.update` | `{ groupId, participant, label, showAdminBadge? }` | A member set or removed their tag. See [Member tags](/features/groups#member-tags). |
 | `chat-theme.update` | `{ id, theme, timestamp, author?, authorAlt? }` | Someone set or removed the shared theme of a chat. See [Chat themes](/messaging/chat-themes#when-someone-changes-it). |
 | `blocklist.update` | `{ blocklist, type }` | You blocked (`add`) or unblocked (`remove`) someone. `fetchBlocklist` emits the full list as `blocklist.set`, including the call Baileys makes when the connection opens. |

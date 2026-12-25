@@ -39,6 +39,7 @@ import { getChatThemeChange } from './chat-theme'
 import { toNumber } from './generics'
 import { downloadAndProcessHistorySyncNotification } from './history'
 import type { ILogger } from './logger'
+import { publishHistoryMemberLabels, publishMemberLabel, rememberMemberLabel } from './member-label'
 import { decryptMessageAddon, getMessageAddonKind, makeAddonParentLookup, SECRET_ENC_TYPE } from './message-addon'
 import { claimInboundMessage } from './message-claim'
 import { messageSecretCrypto } from './message-secret-crypto'
@@ -637,7 +638,8 @@ const emitMemberTag = ({ key, message, messageTimestamp }: WAMessage, ev: CoreEv
 		return
 	}
 
-	ev.emit('group.member-tag.update', {
+	publishMemberLabel(ev, {
+		labelTimestamp: Number(protocolMsg.memberLabel.labelTimestamp) || undefined,
 		groupId: jidNormalizedUser(key.remoteJid!),
 		label: protocolMsg.memberLabel.label ?? '',
 		showAdminBadge: !!protocolMsg.memberLabel.showAdminBadge,
@@ -860,6 +862,7 @@ const processMessage = async (
 							})
 						}
 
+						publishHistoryMemberLabels(ev, data.chats)
 						ev.emit('messaging-history.set', {
 							...data,
 							isLatest,
@@ -1112,7 +1115,8 @@ const processMessage = async (
 				])
 			}
 
-			const emitGroupRequestJoin = (participant: LIDMapping, action: RequestJoinAction, method: RequestJoinMethod) => {
+			type Applicant = LIDMapping & { username?: string; parentGroupJid?: string; suppressSystemMessage?: boolean }
+			const emitGroupRequestJoin = (participant: Applicant, action: RequestJoinAction, method: RequestJoinMethod) => {
 				ev.emit('group.join-request', {
 					id: jid,
 					author: message.key.participant!,
@@ -1120,12 +1124,24 @@ const processMessage = async (
 					authorUsername: message.key.participantUsername!,
 					participant: participant.lid,
 					participantPn: participant.pn,
+					participantUsername: participant.username,
+					parentGroupJid: participant.parentGroupJid,
+					suppressSystemMessage: participant.suppressSystemMessage,
 					action,
 					method: method!
 				})
 			}
 
-			const participantsIncludesMe = () => participants.find(jid => areJidsSameUser(meId, jid.phoneNumber)) // ADD SUPPORT FOR LID
+			const meLid = creds.me?.lid
+			const participantsIncludesMe = () =>
+				participants.some(
+					member =>
+						!member.joinRequestPending &&
+						(areJidsSameUser(meId, member.phoneNumber) ||
+							(isPnUser(member.id) && areJidsSameUser(meId, member.id)) ||
+							(!!meLid &&
+								(areJidsSameUser(meLid, member.lid) || (isLidUser(member.id) && areJidsSameUser(meLid, member.id)))))
+				)
 
 			switch (message.messageStubType) {
 				case WAMessageStubType.GROUP_PARTICIPANT_CHANGE_NUMBER:
@@ -1136,6 +1152,18 @@ const processMessage = async (
 				case WAMessageStubType.GROUP_PARTICIPANT_REMOVE:
 					participants = message.messageStubParameters.map((a: any) => JSON.parse(a as string)) || []
 					emitParticipantsUpdate('remove')
+					for (const member of participants) {
+						if (!member.id) continue
+						// leaving clears the label, so older history must not bring it back
+						rememberMemberLabel(ev, {
+							groupId: jid,
+							participant: member.id,
+							participantAlt: member.phoneNumber || member.lid,
+							label: '',
+							messageTimestamp: Number(message.messageTimestamp) || undefined
+						})
+					}
+
 					// mark the chat read only if you left the group
 					if (participantsIncludesMe()) {
 						chat.readOnly = true
@@ -1191,7 +1219,7 @@ const processMessage = async (
 					emitGroupUpdate({ joinApprovalMode: approvalMode === 'on' })
 					break
 				case WAMessageStubType.GROUP_MEMBERSHIP_JOIN_APPROVAL_REQUEST_NON_ADMIN_ADD: // TODO: Add other events
-					const participant = JSON.parse(message.messageStubParameters?.[0]) as LIDMapping
+					const participant = JSON.parse(message.messageStubParameters?.[0]) as Applicant
 					const action = message.messageStubParameters?.[1] as RequestJoinAction
 					const method = message.messageStubParameters?.[2] as RequestJoinMethod
 					emitGroupRequestJoin(participant, action, method)
