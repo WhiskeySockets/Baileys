@@ -167,6 +167,8 @@ console.log({ counts, verified, warnings })
 
 It never changes the source. `verified` is `true` when both stores hold records with the same IDs, and `warnings` lists what differs. It does not compare the values, so migrate into an empty store. Records the new store already has are kept when its `listIds` method works, unless you pass `skipExisting: false`. If a custom store has no `listIds`, they are overwritten. The source needs a `list` method, which both bundled stores have.
 
+Stop using the old session before you copy it. `useSqliteAuthState` lists records page by page, so a list made while the account is in use can mix old and new values.
+
 ## How the auth state is structured
 
 The `state` object returned by `useMultiFileAuthState` conforms to the `AuthenticationState` type:

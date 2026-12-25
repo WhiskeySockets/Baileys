@@ -1045,6 +1045,9 @@ type SqliteAuthStateOptions = {
  * file, see {@link migrateSqliteAuthStateToShared}. To move an existing `useMultiFileAuthState()` folder here, or an
  * account back to its own file, see {@link migrateAuthState}.
  *
+ * `keys.list()` and `keys.listIds()` read page by page. Records that change meanwhile can appear with their old or
+ * their new value, so stop using an account before you copy it.
+ *
  * @param opts - where the file is, and which SQLite driver to use
  * @returns the state to pass as `auth`, `saveCreds()` to call on `creds.update`, and `close()` to close the file
  */

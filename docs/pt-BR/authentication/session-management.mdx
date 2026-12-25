@@ -167,6 +167,8 @@ console.log({ counts, verified, warnings })
 
 Ele nunca altera a origem. `verified` é `true` quando os dois stores têm registros com os mesmos IDs, e `warnings` lista o que difere. Ele não compara os valores, então migre para um store vazio. Registros que o novo store já tem são mantidos quando o método `listIds` dele funciona, a não ser que você passe `skipExisting: false`. Se um store próprio não tem `listIds`, eles são sobrescritos. A origem precisa do método `list`, que os dois stores incluídos têm.
 
+Pare de usar a sessão antiga antes de copiá-la. O `useSqliteAuthState` lista os registros página por página, então uma lista feita enquanto a conta está em uso pode misturar valores antigos e novos.
+
 ## Como o estado de autenticação é estruturado
 
 O objeto `state` está em conformidade com o tipo `AuthenticationState`:
