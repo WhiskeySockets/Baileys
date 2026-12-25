@@ -2152,13 +2152,16 @@ export const makeSocket = (config: SocketConfig) => {
 	}
 
 	const fetchNewChatThreadCap = async () => {
-		return executeWMexQuery<NewChatThreadCapInfo>(
+		const cap = await executeWMexQuery<NewChatThreadCapInfo | null>(
 			{ input: { type: 'INDIVIDUAL_NEW_CHAT_THREAD' } },
 			QueryIds.THREAD_CAPPING_INFO,
 			XWAPaths.xwa2_message_capping_info,
 			query,
 			generateMessageTag
 		)
+		// an empty answer doesn't mean that there is no limit (WAWebMexFetchNewChatMessageCappingInfoJob)
+		if (!cap) throw new Boom('WhatsApp gave no limit of new chats', { statusCode: 502 })
+		return cap
 	}
 
 	return {

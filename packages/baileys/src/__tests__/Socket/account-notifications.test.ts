@@ -450,4 +450,18 @@ describe('new chat limit', () => {
 		})
 		await expect(read).resolves.toEqual(cap)
 	})
+
+	it('reports an empty answer as an error', async () => {
+		const read = client.sock.fetchNewChatThreadCap()
+		const failure = expect(read).rejects.toMatchObject({ output: { statusCode: 502 } })
+		await settle(20)
+		const { id } = sent.find(({ attrs }) => attrs.xmlns === 'w:mex')!.attrs
+		const content = Buffer.from(JSON.stringify({ data: { xwa2_message_capping_info: null } }))
+		await client.receive({
+			tag: 'iq',
+			attrs: { id: id!, type: 'result', from: S_WHATSAPP_NET },
+			content: [{ tag: 'result', attrs: {}, content }]
+		})
+		await failure
+	})
 })

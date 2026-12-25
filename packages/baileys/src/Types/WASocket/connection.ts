@@ -200,6 +200,7 @@ export type WASocketConnection = {
 	 * do. Use it to show the limit. WhatsApp doesn't apply this limit to every account, and can refuse the question.
 	 *
 	 * @returns the quota, how much of it is used, when the cycle ends, and the state of a subscription that raises it
+	 * @throws `Boom` 502 if the answer is empty
 	 */
 	fetchNewChatThreadCap: () => Promise<NewChatThreadCapInfo>
 
