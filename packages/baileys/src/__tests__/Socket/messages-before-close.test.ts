@@ -202,6 +202,47 @@ describe('a message that is being processed when the connection ends', () => {
 		}
 	})
 
+	it('reaches the app before the close, and so does one of another chat that finishes later', async () => {
+		const { sock, ws, seen, closed, teardown } = await setup()
+		const finish = new Map<string, () => void>()
+		sock.signalRepository.decryptMessage = async ({ ciphertext }) => {
+			await new Promise<void>(resolve => finish.set(Buffer.from(ciphertext).toString(), resolve))
+			return encodeWAMessage({ conversation: 'secret text' }) as Uint8Array
+		}
+
+		try {
+			ws.emit('CB:message', textMessage('FIRST'))
+			ws.emit('CB:message', textMessage('SECOND', { from: '9990003@lid' }))
+			await until(() => finish.size === 2)
+			void sock.end(undefined)
+			await sleep(20)
+			finish.get('FIRST')!()
+			await sleep(50)
+			expect(seen).not.toContain('close')
+			finish.get('SECOND')!()
+			await closed()
+			expect(seen).toEqual(['FIRST', 'SECOND', 'close'])
+		} finally {
+			for (const release of finish.values()) release()
+			await teardown()
+		}
+	})
+
+	it('is not reported as too slow when it finished in time', async () => {
+		const { sock, warnings, startMessage, finishDecryption, closed, teardown } = await setup()
+		try {
+			await startMessage(textMessage('IN-TIME'))
+			void sock.end(undefined)
+			await sleep(20)
+			finishDecryption()
+			await closed()
+			await sleep(2_100)
+			expect(warnings).toEqual([])
+		} finally {
+			await teardown()
+		}
+	})
+
 	it('holds the close back for 2 seconds at most, and is reported once without its content', async () => {
 		const { sock, seen, warnings, startMessage, teardown } = await setup()
 		try {

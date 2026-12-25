@@ -92,6 +92,8 @@ After `logout`, the credentials no longer work. Delete the auth state before you
 
 If a message is still being processed when the connection ends, it reaches your listeners before `connection: 'close'`. The close waits up to 2 seconds for it, but not for chat history or for messages that could not be decrypted. With `autoConnect: false`, these messages, and a message that needs more than the 2 seconds, can arrive after the close. A message that is still waiting for its turn, or a bot reply that could not be acknowledged, is sent again by the server on the next connection. After a logout the server sends nothing again, so with `autoConnect: false` such a message can still arrive after the close.
 
+Before you create the next socket for the same account, wait for `connection: 'close'`. If you end the socket yourself, `await sock.end(undefined)` is enough.
+
 ## Reconnect policy
 
 With `autoConnect: false`, the `reconnect` option decides what happens after a disconnect you did not ask for:
