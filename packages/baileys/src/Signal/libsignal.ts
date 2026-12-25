@@ -828,6 +828,39 @@ export function makeLibSignalRepository(
 		}
 	}
 
+	/**
+	 * Moves the sessions of a contact whose LID has none, if there still are some at the phone number. Up to 7.3.0 most
+	 * pairs were saved without moving them, and another repository on the same store can still leave one behind.
+	 * Nothing else looks there any more. Costs one read of the sessions, and one of the pair if it isn't in memory.
+	 *
+	 * @returns whether there was something to move, so that it makes sense to try again
+	 */
+	const moveLeftSession = async (jid: string): Promise<boolean> => {
+		try {
+			const { user, device = 0 } = jidDecode(jid)!
+			const isLid = isLidUser(jid) || isHostedLidUser(jid)
+			const pn = isLid ? await lidMapping.getPNForLID(jid) : jid
+			const pnUser = jidDecode(pn ?? undefined)?.user
+			const lidUser = isLid ? user : lidMapping.peekLIDUser(user)
+			// without a LID, the session was already looked for at the phone number
+			if (!pnUser || !lidUser) return false
+
+			const ids = migrationRoutes(pnUser, lidUser, [String(device)]).flatMap(({ plain, hosted }) =>
+				[plain, hosted ?? []].flat()
+			)
+			const left = await parsedKeys.get('session', ids)
+			if (!ids.some(id => left[id])) return false
+
+			const { failed } = await moveSessions([{ pnUser, lidUser, devices: [device] }])
+			for (const error of failed.values()) throw error
+			logger.info({ jid }, 'moved sessions that were left at the phone number')
+			return true
+		} catch (err) {
+			logger.warn({ jid, err }, 'could not move the sessions left at the phone number')
+			return false
+		}
+	}
+
 	const repository: SignalRepositoryWithLIDStore = {
 		supportsStatusSessions: true,
 		async decryptGroupMessage({ group, authorJid, msg }) {
@@ -860,13 +893,23 @@ export function makeLibSignalRepository(
 				throw new Error('Unsupported session scope')
 			}
 
-			try {
-				return await withWireAddress(jid, address =>
+			const attempt = () =>
+				withWireAddress(jid, address =>
 					sessionScope === 'status' && type === 'pkmsg'
 						? decryptStatusHandshake(address, ciphertext)
 						: decrypt(sessionScope === 'status' ? statusStore : store, address, { type, ciphertext }, options)
 				)
+			try {
+				return await attempt()
 			} catch (error) {
+				if (type === 'msg' && isSignalError(error, 'NO_SESSION') && (await moveLeftSession(jid))) {
+					try {
+						return await attempt()
+					} catch {
+						// the caller gets the error it would have got without the move
+					}
+				}
+
 				throw normalizeDecryptError(error)
 			}
 		},
