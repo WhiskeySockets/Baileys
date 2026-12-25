@@ -213,9 +213,7 @@ export const makeSocket = (config: SocketConfig) => {
 						new Boom('Timed Out', {
 							statusCode: DisconnectReason.timedOut,
 							data: {
-								get stack() {
-									return origin.stack
-								}
+								stack: origin.stack
 							}
 						})
 					)

@@ -249,9 +249,7 @@ export const delayCancellable = (ms: number) => {
 			new Boom('Cancelled', {
 				statusCode: 500,
 				data: {
-					get stack() {
-						return origin.stack
-					}
+					stack: origin.stack
 				}
 			})
 		)
@@ -306,9 +304,7 @@ export function promiseTimeout<T>(
 				new Boom('Timed Out', {
 					statusCode: DisconnectReason.timedOut,
 					data: {
-						get stack() {
-							return origin.stack
-						}
+						stack: origin.stack
 					}
 				})
 			)

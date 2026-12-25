@@ -389,6 +389,7 @@ describe('socket waiters and close lifecycle', () => {
 				expect(typeof boom.stack).toBe('string')
 				// the file, as Bun leaves out the names of some functions
 				expect(boom.data?.stack).toContain('socket-waiters-and-close.test')
+				expect(Object.getOwnPropertyDescriptor(boom.data, 'stack')).toMatchObject({ writable: true })
 			} finally {
 				await sock.destroy()
 				await clear()

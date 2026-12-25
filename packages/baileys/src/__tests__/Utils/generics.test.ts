@@ -385,7 +385,11 @@ describe('delayCancellable and promiseTimeout', () => {
 		const boom = caught as Boom<{ stack?: string }>
 		expect(boom.message).toBe('Timed Out')
 		expect(boom.output.statusCode).toBe(DisconnectReason.timedOut)
-		expect(typeof boom.data?.stack).toBe('string')
+		// a plain property, which `console.log` shows and the app may change
+		expect(Object.getOwnPropertyDescriptor(boom.data, 'stack')).toMatchObject({
+			value: expect.any(String),
+			writable: true
+		})
 		expect(boom.data?.stack).toContain('generics.test')
 		expect(typeof boom.stack).toBe('string')
 	})
@@ -446,7 +450,11 @@ describe('delayCancellable and promiseTimeout', () => {
 		const boom = caught as Boom<{ stack?: string }>
 		expect(boom.message).toBe('Cancelled')
 		expect(boom.output.statusCode).toBe(500)
-		expect(typeof boom.data?.stack).toBe('string')
+		// a plain property, which `console.log` shows and the app may change
+		expect(Object.getOwnPropertyDescriptor(boom.data, 'stack')).toMatchObject({
+			value: expect.any(String),
+			writable: true
+		})
 		// the file, as Bun leaves out the names of some functions
 		expect(boom.data?.stack).toContain('generics.test')
 		expect(typeof boom.stack).toBe('string')
