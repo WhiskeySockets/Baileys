@@ -143,7 +143,7 @@ describe('keep-alive after the process stood still', () => {
 			await block(5_600)
 			const resumedAt = performance.now()
 			// it keeps stopping while the connections are checked
-			for (let i = 0; i < 25 && !talking.closedAt; i++) {
+			for (let i = 0; i < 25 && !(talking.closedAt && silent.closedAt); i++) {
 				await sleep(20)
 				await block(1_100)
 			}

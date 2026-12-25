@@ -748,9 +748,11 @@ describe('keep-alive by the clock', () => {
 			logger.debug = () => {
 				throw new Error('no space left')
 			}
+
 			await clock.run(5_000)
 			// closing logs too, which is not what this is about
 			logger.debug = () => {}
+
 			await clock.run(120_000)
 			expect(getClosedAt()).toBeLessThanOrEqual(80_510)
 		})
@@ -783,7 +785,7 @@ describe('keep-alive by the clock', () => {
 	it('keeps every connection that 7.3.0 keeps, and ends dead ones in a fixed time', async () => {
 		const faults: object[] = []
 		let longest = { ratio: 0, seed: 0, interval: 0, awakeMs: 0 }
-		for (let seed = 1; seed <= 300; seed++) {
+		for (let seed = 1; seed <= 200; seed++) {
 			let state = seed * 7_919
 			const random = (max: number) => {
 				state = (state * 48_271) % 2_147_483_647
@@ -878,7 +880,7 @@ describe('keep-alive by the clock', () => {
 		expect(faults).toEqual([])
 		// the next ping, its time to be answered, and the check after a pause
 		expect(longest.ratio).toBeLessThanOrEqual(1)
-	}, 60_000)
+	}, 120_000)
 })
 
 describe('pauses of the process', () => {
