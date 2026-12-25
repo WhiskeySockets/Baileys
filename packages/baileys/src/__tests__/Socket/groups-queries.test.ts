@@ -282,6 +282,12 @@ describe('group queries', () => {
 		await expect(sock.groupGetInviteInfoV4(invite, admin)).rejects.toMatchObject({ output: { statusCode: 410 } })
 		query.mockRejectedValueOnce(new Boom('gone', { data: 410 }))
 		await expect(sock.groupJoinByInvite(invite, admin)).rejects.toMatchObject({ output: { statusCode: 410 } })
+		const limited = new Boom('rate-overlimit', { data: 429 })
+		limited.output.payload.rateLimit = { type: 'group', backoff: 60 }
+		query.mockRejectedValueOnce(limited)
+		await expect(sock.groupJoinByInvite(invite, admin)).rejects.toMatchObject({
+			output: { statusCode: 429, payload: { rateLimit: { type: 'group', backoff: 60 } } }
+		})
 		expect(upsertMessage).not.toHaveBeenCalled()
 	})
 

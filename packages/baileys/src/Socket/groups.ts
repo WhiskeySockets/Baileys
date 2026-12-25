@@ -226,7 +226,11 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 	// The socket stores IQ errors in Boom.data. Preview callers need to distinguish unavailable and expired links.
 	const inviteError = (err: unknown): never => {
 		if (err instanceof Boom && typeof err.data === 'number' && err.data >= 400 && err.data <= 599) {
-			throw new Boom('Group invitation unavailable', { statusCode: err.data, data: err.data })
+			const unavailable = new Boom('Group invitation unavailable', { statusCode: err.data, data: err.data })
+			// how long WhatsApp asks to wait
+			const { rateLimit } = err.output.payload
+			if (rateLimit) unavailable.output.payload.rateLimit = rateLimit
+			throw unavailable
 		}
 
 		throw err

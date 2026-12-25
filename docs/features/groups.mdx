@@ -305,8 +305,12 @@ console.log(groups[jidA]?.subject)
 ```typescript
 sock.ev.on('groups.dirty', async jids => {
     for (const jid of jids) groupCache.del(jid) // so a group that can't be read is not left outdated
-    const { groups } = await sock.groupMetadataBatch(jids)
-    for (const group of Object.values(groups)) groupCache.set(group.id, group)
+    try {
+        const { groups } = await sock.groupMetadataBatch(jids)
+        for (const group of Object.values(groups)) groupCache.set(group.id, group)
+    } catch (err) {
+        console.error('could not read the groups', err) // the next message to a group reads it again
+    }
 })
 ```
 
