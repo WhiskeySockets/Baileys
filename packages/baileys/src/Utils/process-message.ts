@@ -692,13 +692,19 @@ const readHistoryChunk = async (
 		try {
 			return await downloadAndProcessHistorySyncNotification(msg, options, logger, host)
 		} catch (err) {
-			const retriable = !options.signal?.aborted && isHistoryNetworkError(err)
-			if (!bootstrap || !retriable || attempts >= 3) {
-				;(ev as BaileysEventEmitter).emit('messaging-history.error', { syncType, chunkOrder, retriable, attempts })
-				throw err
+			let retriable = !options.signal?.aborted && isHistoryNetworkError(err)
+			if (bootstrap && retriable && attempts < 3) {
+				try {
+					await wait(500 * attempts, undefined, { signal: options.signal ?? undefined })
+					continue
+				} catch {
+					// Cancelling the delay must still report the download failure.
+					retriable = false
+				}
 			}
 
-			await wait(500 * attempts, undefined, { signal: options.signal ?? undefined })
+			;(ev as BaileysEventEmitter).emit('messaging-history.error', { syncType, chunkOrder, retriable, attempts })
+			throw err
 		}
 	}
 }
