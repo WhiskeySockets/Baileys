@@ -260,4 +260,43 @@ describe('status and group status read receipts', () => {
 			}))
 		)
 	})
+
+	it.each(['all', 'none'] as const)('selects trusted chat read types with privacy %s', async readreceipts => {
+		fetchPrivacySettings.mockResolvedValue({ readreceipts })
+		const keys = [GROUP_JID, '12@newsletter', '0@s.whatsapp.net', POSTER_PN].map(remoteJid => ({ remoteJid, id: 'm' }))
+		await sock.readMessages(keys, { perChat: true })
+		expect(fetchPrivacySettings).toHaveBeenCalledTimes(1)
+		expect(sendNode.mock.calls.map(([node]) => node.attrs.type)).toEqual([
+			'read',
+			'read-self',
+			'read-self',
+			readreceipts === 'all' ? 'read' : 'read-self'
+		])
+		await sock.readMessages([{ remoteJid: GROUP_JID, id: 'legacy' }])
+		expect(sendNode.mock.calls.at(-1)?.[0].attrs.type).toBe(readreceipts === 'all' ? 'read' : 'read-self')
+	})
+
+	it.each(['all', 'none'] as const)('uses millisecond playback receipts with privacy %s', async readreceipts => {
+		fetchPrivacySettings.mockResolvedValue({ readreceipts })
+		jest.spyOn(Date, 'now').mockReturnValue(1700000000123)
+		for (const remoteJid of [GROUP_JID, '12@newsletter', POSTER_PN]) {
+			await sock.markPlayed({ remoteJid, participant: POSTER_LID, id: 'm' })
+		}
+
+		await sock.markPlayed({ remoteJid: POSTER_PN, id: 'own', fromMe: true })
+		await sock.markPlayed({ remoteJid: POSTER_PN })
+		expect(fetchPrivacySettings).toHaveBeenCalledTimes(1)
+		const attrs = { id: 'm', t: '1700000000123' }
+		expect(sendNode.mock.calls).toEqual([
+			[{ tag: 'receipt', attrs: { ...attrs, to: GROUP_JID, participant: POSTER_LID, type: 'played' } }],
+			[{ tag: 'receipt', attrs: { ...attrs, to: '12@newsletter', participant: POSTER_LID, type: 'played-self' } }],
+			[{ tag: 'receipt', attrs: { ...attrs, to: POSTER_PN, type: readreceipts === 'all' ? 'played' : 'played-self' } }]
+		])
+	})
+
+	it('sends nothing when the playback privacy check fails', async () => {
+		fetchPrivacySettings.mockRejectedValueOnce(new Error('offline'))
+		await expect(sock.markPlayed({ remoteJid: POSTER_PN, id: 'm' })).rejects.toThrow('offline')
+		expect(sendNode).not.toHaveBeenCalled()
+	})
 })

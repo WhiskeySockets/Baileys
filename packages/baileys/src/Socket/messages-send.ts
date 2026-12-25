@@ -588,7 +588,7 @@ export const makeMessagesSocket = (
 	) => sendReceiptInternal(jid, participant, messageIds, type, receiptClass)
 
 	/** Correctly bulk send receipts to multiple chats, participants */
-	const sendReceipts = async (keys: WAMessageKey[], type: MessageReceiptType) => {
+	const sendGroupedReceipts = async (keys: WAMessageKey[], type: MessageReceiptType, perChat = false) => {
 		const groups = new Map<
 			string,
 			{
@@ -608,7 +608,15 @@ export const makeMessagesSocket = (
 			const isStatus = isJidStatusBroadcast(remoteJid)
 			const isPsaStatus = isStatus && !!participant && jidDecode(participant)?.user === '0'
 			// WAWebSendReadReceiptJob.getReadReceiptType: PSA statuses always get read-self
-			const effectiveType = type === 'read' && isPsaStatus ? 'read-self' : type
+			let effectiveType = type === 'read' && isPsaStatus ? 'read-self' : type
+			if (perChat) {
+				if (isJidNewsletter(remoteJid) || jidDecode(remoteJid)?.user === '0') {
+					effectiveType = 'read-self'
+				} else if (isJidGroup(remoteJid)) {
+					effectiveType = 'read'
+				}
+			}
+
 			const receiptClass: 'status' | undefined =
 				isStatus || (isJidGroup(remoteJid) && isKnownGroupStatusId(ev, remoteJid, id)) ? 'status' : undefined
 			const peerParticipantPn =
@@ -651,11 +659,30 @@ export const makeMessagesSocket = (
 	}
 
 	/** Bulk read messages. Keys can be from different chats & participants */
-	const readMessages = async (keys: WAMessageKey[]) => {
+	const readMessages = async (keys: WAMessageKey[], options?: { perChat?: boolean }) => {
 		const privacySettings = await fetchPrivacySettings()
 		// based on privacy settings, we have to change the read type
 		const readType = privacySettings.readreceipts === 'all' ? 'read' : 'read-self'
-		await sendReceipts(keys, readType)
+		await sendGroupedReceipts(keys, readType, options?.perChat)
+	}
+
+	const markPlayed = async ({ remoteJid, id, participant, fromMe }: WAMessageKey) => {
+		if (fromMe || !remoteJid || !id) return
+
+		const share =
+			isJidGroup(remoteJid) || (!isJidNewsletter(remoteJid) && (await fetchPrivacySettings()).readreceipts === 'all')
+		// WAWebSendPlayedReceiptJob uses milliseconds, unlike read receipts.
+		const attrs: BinaryNodeAttributes = {
+			to: remoteJid,
+			id,
+			type: share ? 'played' : 'played-self',
+			t: String(Date.now())
+		}
+		if (participant && (isJidGroup(remoteJid) || isJidBroadcast(remoteJid) || isJidNewsletter(remoteJid))) {
+			attrs.participant = participant
+		}
+
+		await sendNode({ tag: 'receipt', attrs })
 	}
 
 	/** Device info with wire JID */
@@ -3286,8 +3313,9 @@ export const makeMessagesSocket = (
 		forgetGroupSenderKey,
 		groupSenderKeys,
 		sendReceipt,
-		sendReceipts,
+		sendReceipts: (keys: WAMessageKey[], type: MessageReceiptType) => sendGroupedReceipts(keys, type),
 		readMessages,
+		markPlayed,
 		refreshMediaConn,
 		// `getMediaHost` is already re-exported from the base socket via
 		// the `...sock` spread above. Keeping the explicit re-export here

@@ -193,6 +193,7 @@ export type MessageReceiptType =
 	| 'sender'
 	| 'inactive'
 	| 'played'
+	| 'played-self'
 	| undefined
 
 /** Where to upload files, and permission to do so. */
