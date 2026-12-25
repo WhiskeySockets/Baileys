@@ -155,6 +155,20 @@ export type NativeFlowOptions = {
 	 * - `'interactive'`: sends the unwrapped `interactiveMessage` untouched to every device.
 	 */
 	copyButtonFormat?: 'auto' | 'offer' | 'wrapped' | 'interactive'
+	/**
+	 * How the stanza names the flow of the buttons. The name always comes from the first button,
+	 * so put the button that decides the kind of message first.
+	 *
+	 * - `'compat'` (default): the name is always `mixed`. It works with every kind of button.
+	 * - `'merchant'`: the name is an attribute, `<biz native_flow_name="order_details">` for `review_and_pay`.
+	 *   WhatsApp Web sends orders, order status, payment status and payment methods of a business this way.
+	 * - `'interactive'`: the name is in a nested node. WhatsApp Web sends Pix codes, Pix keys and
+	 *   payment requests this way.
+	 *
+	 * With `'merchant'` and `'interactive'`, every device gets the buttons as you gave them. `sendMessage` throws if the first button has no known flow,
+	 * or if the buttons can't be in one message. The server can refuse a named flow that the account may not use.
+	 */
+	bizMode?: 'compat' | 'merchant' | 'interactive'
 }
 
 /** A card of a carousel. The header must carry an image or a video. */

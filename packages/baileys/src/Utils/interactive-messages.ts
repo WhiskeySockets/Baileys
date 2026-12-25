@@ -191,6 +191,39 @@ const nativeFlowButtonsBreakGrouping = (
 	})
 }
 
+/** The flow a caller wants named in the `<biz>` node, and in which shape */
+type NamedBizFlow = { mode: 'merchant' | 'interactive'; name: string }
+
+/** Kept beside the message, so the choice also applies when a retry sends the same message again */
+const namedBizFlows = new WeakMap<proto.Message.IInteractiveMessage, NamedBizFlow>()
+
+/** Interactive messages whose caller opted out of automatic per-device `cta_copy` patching */
+const noHybridInteractivePatch = new WeakSet<proto.Message.IInteractiveMessage>()
+
+/**
+ * The name of an explicitly named flow. It comes from the first button only, as in
+ * WAWebE2EProtoUtils.getBizNativeFlowName. A name that can't be derived is an error, never a placeholder.
+ */
+const resolveNamedBizFlow = (
+	mode: NamedBizFlow['mode'],
+	buttons: proto.Message.InteractiveMessage.NativeFlowMessage.INativeFlowButton[]
+): NamedBizFlow => {
+	const name = knownNativeFlow(buttons[0]?.name)
+	if (!name) {
+		throw new Boom(`bizMode "${mode}" needs a first button with a known flow, for example review_and_pay`, {
+			statusCode: 400
+		})
+	}
+
+	if (nativeFlowButtonsBreakGrouping(buttons)) {
+		throw new Boom(`bizMode "${mode}" needs buttons that WhatsApp shows together; "${buttons[0]!.name}" comes first`, {
+			statusCode: 400
+		})
+	}
+
+	return { mode, name }
+}
+
 const checkNativeFlowButtonGrouping = (
 	buttons: proto.Message.InteractiveMessage.NativeFlowMessage.INativeFlowButton[],
 	logger?: ILogger
@@ -304,7 +337,15 @@ export const buildInteractiveMessage = async (
 
 	if (options.nativeFlow) {
 		const buttons = options.nativeFlow.buttons.map(buildNativeFlowButton)
-		checkNativeFlowButtonGrouping(buttons, logger)
+		const bizMode = options.nativeFlow.bizMode ?? 'compat'
+		if (bizMode === 'compat') {
+			checkNativeFlowButtonGrouping(buttons, logger)
+		} else {
+			namedBizFlows.set(message, resolveNamedBizFlow(bizMode, buttons))
+			// the name belongs to the first button, and the patch for phones moves or drops a copy button
+			noHybridInteractivePatch.add(message)
+		}
+
 		message.nativeFlowMessage = {
 			buttons,
 			messageParamsJson: mergeLimitedTimeOfferParams(
@@ -387,9 +428,6 @@ const buildHeaderMedia = async (
 
 	return undefined
 }
-
-/** Interactive messages whose caller opted out of automatic per-device `cta_copy` patching */
-const noHybridInteractivePatch = new WeakSet<proto.Message.IInteractiveMessage>()
 
 /** Whether an interactive native flow message carries a `cta_copy` button (carousels are excluded) */
 const hasCopyButton = (message: proto.Message.IInteractiveMessage | null | undefined): boolean =>
@@ -760,6 +798,11 @@ export const buildInteractiveContent = async (
 			const asOffer = toCopyOfferMessage(interactiveMessage)
 			if (asOffer) {
 				noHybridInteractivePatch.add(asOffer)
+				const namedFlow = namedBizFlows.get(interactiveMessage)
+				if (namedFlow) {
+					namedBizFlows.set(asOffer, namedFlow)
+				}
+
 				return { interactiveMessage: asOffer }
 			}
 
@@ -1009,7 +1052,8 @@ const unwrap = (content: WAMessageContent | null | undefined) => {
  *
  * - interactive message: `<biz><interactive type="native_flow" v="1"><native_flow v="9" name="mixed"/></interactive></biz>`,
  *   named by {@link getNativeFlowName}. WA Web omits `v` on `<native_flow>`, but receivers show no buttons
- *   without `v="9"`.
+ *   without `v="9"`. With `nativeFlow.bizMode`, the node names the flow of the first button instead, in one of
+ *   the two shapes of WAWebSendMsgCreateFanoutStanza.
  * - list: `<biz><list type="product_list" v="2"/></biz>`, for every list type. Receivers drop a list without the
  *   node, and the server does not deliver one sent with `type="single_select"` (it can answer with error 405).
  *
@@ -1027,6 +1071,25 @@ export const getBizNodeForMessage = (message: WAMessageContent | null | undefine
 
 	if (content.listMessage) {
 		return { tag: 'biz', attrs: {}, content: [{ tag: 'list', attrs: { type: 'product_list', v: '2' } }] }
+	}
+
+	const namedFlow = content.interactiveMessage && namedBizFlows.get(content.interactiveMessage)
+	if (namedFlow?.mode === 'merchant') {
+		return { tag: 'biz', attrs: { native_flow_name: namedFlow.name } }
+	}
+
+	if (namedFlow) {
+		return {
+			tag: 'biz',
+			attrs: {},
+			content: [
+				{
+					tag: 'interactive',
+					attrs: { type: 'native_flow', v: '1' },
+					content: [{ tag: 'native_flow', attrs: { name: namedFlow.name } }]
+				}
+			]
+		}
 	}
 
 	const nativeFlowName = getNativeFlowName(content)

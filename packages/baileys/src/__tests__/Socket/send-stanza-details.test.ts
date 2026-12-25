@@ -1,8 +1,10 @@
 import { jest } from '@jest/globals'
 import { EventEmitter } from 'node:events'
 import P from 'pino'
-import type { AnyMessageContent, MiscMessageGenerationOptions } from '../../Types'
-import { type BinaryNode, getBinaryNodeChild } from '../../WABinary'
+import type { AnyMessageContent, MiscMessageGenerationOptions, NativeFlowButton, NativeFlowOptions } from '../../Types'
+import { makeEventBuffer } from '../../Utils/event-buffer'
+import { makeKeyedMutex } from '../../Utils/make-mutex'
+import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren } from '../../WABinary'
 
 const me = '11111:1@s.whatsapp.net'
 const meLid = '99999:1@lid'
@@ -10,6 +12,7 @@ const peerChat = '22222@s.whatsapp.net'
 const group = '33333@g.us'
 const sendNode = jest.fn<(node: BinaryNode) => Promise<void>>()
 const registerSocketEndHandler = jest.fn<(handler: () => void) => void>()
+const registerConnectionEndHandler = jest.fn<(handler: () => void) => void>()
 
 jest.unstable_mockModule('../../Socket/newsletter', () => ({
 	makeNewsletterSocket: () => ({
@@ -28,15 +31,24 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 		signalRepository: {
 			lidMapping: { getLIDForPN: async () => null, getPNForLID: async () => null },
 			validateSession: async () => ({ exists: true }),
+			getSessionInfo: async () => undefined,
+			jidToSignalProtocolAddress: (jid: string) => jid,
 			encryptMessage: async ({ data }: { data: Uint8Array }) => ({ type: 'msg', ciphertext: data }),
 			encryptGroupMessage: async ({ data }: { data: Uint8Array }) => ({ ciphertext: data })
 		},
 		serverProps: {},
-		ev: new EventEmitter(),
+		ev: makeEventBuffer(P({ level: 'silent' })),
 		ws: new EventEmitter(),
 		refreshMediaConn: async () => ({ auth: 'a', ttl: 60, hosts: [], fetchDate: new Date() }),
+		messageMutex: makeKeyedMutex(),
+		receiptMutex: makeKeyedMutex(),
+		notificationMutex: makeKeyedMutex(),
+		learnUsernames: () => {},
+		onUnexpectedError: (err: Error) => {
+			throw err
+		},
 		registerSocketEndHandler,
-		registerConnectionEndHandler: jest.fn(),
+		registerConnectionEndHandler,
 		sendNode,
 		messageSecretStore: { remember: jest.fn(), forget: jest.fn(), get: async () => undefined }
 	})
@@ -53,7 +65,7 @@ describe('details of the sent stanza', () => {
 		sock = makeMessagesRecvSocket({
 			...DEFAULT_CONNECTION_CONFIG,
 			emitOwnEvents: false,
-			logger: P({ level: 'silent' })
+			logger: P({ level: process.env.L ?? 'silent' })
 		})
 		await sock.userDevicesCache.set('11111@s.whatsapp.net', [])
 		await sock.userDevicesCache.set('99999@lid', [])
@@ -62,6 +74,7 @@ describe('details of the sent stanza', () => {
 	})
 
 	afterEach(() => {
+		for (const [cleanup] of registerConnectionEndHandler.mock.calls) cleanup()
 		for (const [cleanup] of registerSocketEndHandler.mock.calls) cleanup()
 		jest.resetAllMocks()
 	})
@@ -69,7 +82,9 @@ describe('details of the sent stanza', () => {
 	const send = async (jid: string, content: AnyMessageContent, options?: MiscMessageGenerationOptions) => {
 		const before = sendNode.mock.calls.length
 		const sending = sock.sendMessage(jid, content, options)
-		for (let i = 0; i < 100 && sendNode.mock.calls.length === before; i++) {
+		let failed = false
+		sending.catch(() => (failed = true))
+		for (let i = 0; i < 100 && !failed && sendNode.mock.calls.length === before; i++) {
 			await new Promise(resolve => setImmediate(resolve))
 		}
 
@@ -80,6 +95,25 @@ describe('details of the sent stanza', () => {
 
 		const message = await sending
 		return { node: node!, message: message! }
+	}
+
+	/** A device asks for a message again; resolves with the stanza of the resend */
+	const requestAgain = async (jid: string, id: string, participant?: string) => {
+		const before = sendNode.mock.calls.length
+		sock.ws.emit('CB:receipt', {
+			tag: 'receipt',
+			attrs: { id, from: jid, type: 'retry', t: '1700000000', ...(participant ? { participant } : {}) },
+			content: [
+				{ tag: 'retry', attrs: { count: '1', id, t: '1700000000', v: '1' } },
+				{ tag: 'registration', attrs: {}, content: Buffer.from([0, 0, 0, 1]) }
+			]
+		})
+		const resend = () => sendNode.mock.calls.slice(before).find(([node]) => node.tag === 'message')?.[0]
+		for (let i = 0; i < 500 && !resend(); i++) {
+			await new Promise(resolve => setImmediate(resolve))
+		}
+
+		return resend()
 	}
 
 	describe('reporting token', () => {
@@ -109,6 +143,70 @@ describe('details of the sent stanza', () => {
 		it('goes to a LID that shares its digits with your phone number', async () => {
 			const { node } = await send('11111@lid', { text: 'hello' })
 			expect(getBinaryNodeChild(node, 'reporting')).toBeDefined()
+		})
+	})
+	describe('nativeFlow.bizMode', () => {
+		const order = { name: 'review_and_pay', params: { reference_id: 'A1' } }
+		const pay = (jid: string, bizMode: NativeFlowOptions['bizMode'], buttons: NativeFlowButton[] = [order]) =>
+			send(jid, { interactive: { body: 'Order', nativeFlow: { buttons, bizMode } } })
+		const bizOf = (node: BinaryNode | undefined) => getBinaryNodeChildren(node, 'biz')
+
+		const merchant = [{ tag: 'biz', attrs: { native_flow_name: 'order_details' } }]
+		const nested = (name: string, attrs: Record<string, string> = {}) => [
+			{
+				tag: 'biz',
+				attrs: {},
+				content: [
+					{
+						tag: 'interactive',
+						attrs: { type: 'native_flow', v: '1' },
+						content: [{ tag: 'native_flow', attrs: { ...attrs, name } }]
+					}
+				]
+			}
+		]
+
+		it.each([peerChat, group])('merchant names the flow in an attribute, also when sent again (%s)', async jid => {
+			const { node } = await pay(jid, 'merchant')
+			expect(bizOf(node)).toEqual(merchant)
+
+			const again = await requestAgain(jid, node.attrs.id!, jid === group ? peerChat : undefined)
+			expect(again?.attrs.id).toBe(node.attrs.id)
+			expect(bizOf(again)).toEqual(merchant)
+		})
+
+		it.each([
+			['order_details', order],
+			['payment_info', { name: 'payment_info', params: {} }]
+		])('interactive names %s in a nested node', async (name, button) => {
+			const { node } = await pay(peerChat, 'interactive', [button])
+			expect(bizOf(node)).toEqual(nested(name))
+		})
+
+		it.each([undefined, 'compat' as const])('keeps the mixed name with %s', async bizMode => {
+			const { node } = await pay(peerChat, bizMode)
+			expect(bizOf(node)).toEqual(nested('mixed', { v: '9' }))
+		})
+
+		it('takes the name from the first button and keeps the order', async () => {
+			const link: NativeFlowButton = { type: 'cta_url', text: 'Open', url: 'https://example.com' }
+			const { node, message } = await pay(peerChat, 'merchant', [order, link])
+			expect(bizOf(node)).toEqual(merchant)
+			expect(message.message?.interactiveMessage?.nativeFlowMessage?.buttons?.map(b => b.name)).toEqual([
+				'review_and_pay',
+				'cta_url'
+			])
+			// WhatsApp Web shows no order button after another one
+			await expect(pay(peerChat, 'merchant', [link, order])).rejects.toMatchObject({ output: { statusCode: 400 } })
+		})
+
+		it.each([
+			['an unknown flow', [{ name: 'made_up' }]],
+			['a name every object has', [{ name: 'constructor' }]],
+			['no button', []]
+		])('refuses %s instead of naming it', async (_, buttons) => {
+			await expect(pay(peerChat, 'interactive', buttons)).rejects.toMatchObject({ output: { statusCode: 400 } })
+			expect(sendNode).not.toHaveBeenCalled()
 		})
 	})
 })
