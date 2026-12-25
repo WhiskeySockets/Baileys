@@ -16,6 +16,36 @@ export type WAPrivacyOnlineValue = 'all' | 'match_last_seen'
 /** Who can add you to groups. `'contact_blacklist'` means your contacts except the ones you excluded. */
 export type WAPrivacyGroupAddValue = 'all' | 'contacts' | 'contact_blacklist'
 
+/**
+ * A setting that can leave people out: last seen (`'last'`), profile picture (`'profile'`), About (`'status'`) or
+ * who can add you to groups (`'groupadd'`).
+ */
+export type WAPrivacyExceptionCategory = 'last' | 'profile' | 'status' | 'groupadd'
+
+/** Someone a privacy setting leaves out. */
+export type PrivacyExceptionUser = {
+	/** The person's LID, or their phone number JID if WhatsApp gave no LID. */
+	id: string
+	/** The person's LID, if known. */
+	lid?: string
+	/** The person's phone number JID, if known. */
+	phoneNumber?: string
+	/** The person's username, if WhatsApp gave it. */
+	username?: string
+}
+
+/** The people "My contacts except…" leaves out for one privacy setting. */
+export type PrivacyExceptions = {
+	/** The setting the list belongs to. */
+	category: WAPrivacyExceptionCategory
+	/** The people it leaves out. */
+	users: PrivacyExceptionUser[]
+	/** Whether WhatsApp gave the list by LID or by phone number. */
+	addressingMode: 'lid' | 'pn'
+	/** WhatsApp's name for this version of the list. Missing if the list was never set. */
+	dhash?: string
+}
+
 /** Whether read receipts (blue ticks) are on. */
 export type WAReadReceiptsValue = 'all' | 'none'
 

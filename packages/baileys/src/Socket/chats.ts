@@ -17,6 +17,7 @@ import type {
 	LTHashState,
 	MessageUpsertType,
 	PresenceData,
+	PrivacyExceptions,
 	SocketConfig,
 	WABusinessHoursConfig,
 	WABusinessProfile,
@@ -26,6 +27,7 @@ import type {
 	WAPatchName,
 	WAPresence,
 	WAPrivacyCallValue,
+	WAPrivacyExceptionCategory,
 	WAPrivacyGroupAddValue,
 	WAPrivacyMessagesValue,
 	WAPrivacyOnlineValue,
@@ -71,6 +73,15 @@ import { decodeSyncActionData, encodeSyncActionData } from '../Utils/group-histo
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
 import { claimInboundMessage } from '../Utils/message-claim'
 import { MessageSecretStore } from '../Utils/message-secret-store'
+import {
+	applyPrivacyExceptionChanges,
+	buildPrivacyExceptionsQuery,
+	buildPrivacyExceptionsUpdate,
+	parsePrivacyExceptions,
+	type PrivacyExceptionChange,
+	readPrivacyExceptionChanges,
+	refusalCode
+} from '../Utils/privacy-exceptions'
 import processMessage from '../Utils/process-message'
 import { buildTcTokenFromJid, readTcToken } from '../Utils/tc-token-utils'
 import {
@@ -136,7 +147,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		sendUnifiedSession,
 		registerSocketEndHandler,
 		registerConnectionEndHandler,
-		getMediaHost
+		getMediaHost,
+		learnLIDMappings
 	} = sock
 	const isBlockedNonAdminMessage = makeNonAdminMessageCheck(config, signalRepository.lidMapping, logger)
 
@@ -314,6 +326,93 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	const updateGroupsAddPrivacy = async (value: WAPrivacyGroupAddValue) => {
 		await privacyQuery('groupadd', value)
+	}
+
+	const fetchPrivacyExceptions = async (category: WAPrivacyExceptionCategory): Promise<PrivacyExceptions> => {
+		const fetchList = (addressingMode: PrivacyExceptions['addressingMode']) =>
+			query({
+				tag: 'iq',
+				attrs: { xmlns: 'privacy', to: S_WHATSAPP_NET, type: 'get' },
+				content: [buildPrivacyExceptionsQuery(category, addressingMode)]
+			})
+
+		// WA Web asks by phone number when the LID form is refused (WAWebQueryPrivacyDisallowedListUtil)
+		const reply = await fetchList('lid').catch(err => {
+			const code = refusalCode(err)
+			if (code === undefined || code === 429) throw err
+			logger.debug({ err, category }, 'privacy exceptions refused by LID, asking by phone number')
+			return fetchList('pn')
+		})
+		const { exceptions, pairs } = parsePrivacyExceptions(reply, category)
+		learnUsernames(exceptions.users.map(({ lid, username }) => ({ id: lid, username })))
+		await learnLIDMappings(pairs).catch(err =>
+			logger.warn({ err, pairs: pairs.length }, 'failed to store the LID mappings of the privacy exceptions')
+		)
+		return exceptions
+	}
+
+	const updatePrivacyExceptions = async (
+		current: PrivacyExceptions,
+		{ add = [], remove = [] }: { add?: string[]; remove?: string[] }
+	): Promise<PrivacyExceptions> => {
+		const { added, removed, lids, pns } = readPrivacyExceptionChanges(add, remove)
+		const { lidMapping } = signalRepository
+		const known = new Map<string, { lid: string; pn: string }>()
+		for (const { lid, phoneNumber } of current.users) {
+			if (!lid || !phoneNumber) continue
+			known.set(lid, { lid, pn: phoneNumber }).set(phoneNumber, { lid, pn: phoneNumber })
+		}
+
+		const unknownPns = pns.filter(pn => !known.has(pn))
+		const unknownLids = lids.filter(lid => !known.has(lid))
+		const pairs = [
+			...((unknownPns.length && (await lidMapping.getLIDsForPNs(unknownPns))) || []),
+			...((unknownLids.length && (await lidMapping.getPNsForLIDs(unknownLids))) || [])
+		]
+		for (const pair of pairs) {
+			const lid = jidNormalizedUser(pair.lid)
+			const pn = jidNormalizedUser(pair.pn)
+			known.set(lid, { lid, pn }).set(pn, { lid, pn })
+		}
+
+		const describe = (jid: string, action: 'add' | 'remove'): [string, PrivacyExceptionChange] => {
+			const pair = known.get(jid)
+			return [pair?.lid ?? jid, { action, id: pair?.lid ?? jid, ...(pair && { lid: pair.lid, phoneNumber: pair.pn }) }]
+		}
+
+		const additions = new Map([...added].map(jid => describe(jid, 'add')))
+		const removals = new Map([...removed].map(jid => describe(jid, 'remove')))
+		if ([...additions.keys()].some(id => removals.has(id))) {
+			throw new Boom('The same person is both added and removed', { statusCode: 400 })
+		}
+
+		const changes = [...additions.values(), ...removals.values()]
+		const conflict = () =>
+			new Boom('The privacy exceptions changed on another device, read them again', { statusCode: 409, data: 409 })
+		const reply = await query({
+			tag: 'iq',
+			attrs: { xmlns: 'privacy', to: S_WHATSAPP_NET, type: 'set' },
+			content: [buildPrivacyExceptionsUpdate(current, changes)]
+		}).catch(err => {
+			throw refusalCode(err) === 409 ? conflict() : err
+		})
+
+		// a refused category comes in a successful reply (WAWebSetPrivacyJob)
+		const category = getBinaryNodeChild(getBinaryNodeChild(reply, 'privacy'), 'category')
+		const error = getBinaryNodeChild(category, 'error')
+		if (error || category?.attrs.value === 'error') {
+			const code = Number(error?.attrs.code) || 500
+			throw code === 409
+				? conflict()
+				: new Boom(error?.attrs.text || 'WhatsApp refused the privacy exceptions', { statusCode: code, data: code })
+		}
+
+		const dhash = category?.attrs.dhash
+		if (privacySettings) privacySettings = { ...privacySettings, [current.category]: 'contact_blacklist' }
+		if (!dhash)
+			throw new Boom('missing the new version of the privacy exceptions, read them again', { statusCode: 502 })
+
+		return { ...current, users: applyPrivacyExceptionChanges(current.users, changes), dhash }
 	}
 
 	const updateDefaultDisappearingMode = async (duration: number) => {
@@ -2039,6 +2138,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	ws.on('CB:presence', handlePresenceUpdate)
 	ws.on('CB:chatstate', handlePresenceUpdate)
 
+	// another device changed a privacy setting: the next read asks again (WAWebPrivacyAccountSyncNotification)
+	ws.on('CB:notification,type:account_sync,privacy', () => {
+		privacySettings = undefined
+	})
+
 	ws.on('CB:ib,,dirty', async (node: BinaryNode) => {
 		const { attrs } = getBinaryNodeChild(node, 'dirty')!
 		const type = attrs.type
@@ -2229,6 +2333,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		updateCallPrivacy,
 		updateMessagesPrivacy,
 		updateLastSeenPrivacy,
+		fetchPrivacyExceptions,
+		updatePrivacyExceptions,
 		updateOnlinePrivacy,
 		updateProfilePicturePrivacy,
 		updateStatusPrivacy,

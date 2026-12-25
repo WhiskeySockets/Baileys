@@ -1,6 +1,8 @@
 import type { proto } from 'protococktail'
 import type {
+	PrivacyExceptions,
 	WAPrivacyCallValue,
+	WAPrivacyExceptionCategory,
 	WAPrivacyGroupAddValue,
 	WAPrivacyMessagesValue,
 	WAPrivacyOnlineValue,
@@ -104,6 +106,43 @@ export type WASocketAccount = {
 	 * `calladd`, `messages` and others
 	 */
 	fetchPrivacySettings: (force?: boolean) => Promise<{ [setting: string]: string }>
+
+	/**
+	 * Lists the people a privacy setting leaves out with "My contacts except…". The list exists even while the
+	 * setting has another value.
+	 *
+	 * @param category - the setting: `'last'` for last seen, `'profile'` for your picture, `'status'` for your About,
+	 * `'groupadd'` for who can add you to groups
+	 * @returns the list. Pass it to `updatePrivacyExceptions()` to change it
+	 *
+	 * @example
+	 * ```ts
+	 * const { users } = await sock.fetchPrivacyExceptions('last')
+	 * console.log(users.map(user => user.id))
+	 * ```
+	 */
+	fetchPrivacyExceptions: (category: WAPrivacyExceptionCategory) => Promise<PrivacyExceptions>
+
+	/**
+	 * Adds or removes people a privacy setting leaves out, and sets it to "My contacts except…". Nobody else on the
+	 * list changes. WhatsApp refuses the change if another device changed the list after you read it.
+	 *
+	 * @param current - the list from `fetchPrivacyExceptions()`, or from the last change
+	 * @param changes - the people to add and to remove, by LID or phone number JID
+	 * @returns the new list. Pass it to the next change
+	 * @throws `Boom` 409 if the list changed on another device. Nothing was saved: read it again and retry
+	 * @throws `Boom` 400 if a JID isn't a person's, or if someone is both added and removed
+	 *
+	 * @example
+	 * ```ts
+	 * const current = await sock.fetchPrivacyExceptions('profile')
+	 * await sock.updatePrivacyExceptions(current, { add: ['12345678901@s.whatsapp.net'] })
+	 * ```
+	 */
+	updatePrivacyExceptions: (
+		current: PrivacyExceptions,
+		changes: { add?: string[]; remove?: string[] }
+	) => Promise<PrivacyExceptions>
 
 	/**
 	 * Sets who sees when you were last online.
