@@ -11,6 +11,7 @@ import {
 	jidNormalizedUser,
 	WAJIDDomains
 } from '../WABinary'
+import { PairBacklog } from './pair-backlog'
 
 const isLid = (jid: string) => isLidUser(jid) || isHostedLidUser(jid)
 const isPn = (jid: string) => isPnUser(jid) || isHostedPnUser(jid)
@@ -23,6 +24,7 @@ export class LIDMappingStore {
 	private readonly keys: SignalKeyStoreWithTransaction
 	private readonly logger: ILogger
 
+	private backlog: PairBacklog | undefined
 	private pnToLIDFunc?: (jids: string[]) => Promise<LIDMapping[] | undefined>
 	private onMappingUpdate?: (mapping: LIDMapping) => void
 
@@ -41,7 +43,24 @@ export class LIDMappingStore {
 		this.logger = logger
 	}
 
-	async storeLIDPNMappings(pairs: LIDMapping[], options?: { emit?: boolean }): Promise<void> {
+	/**
+	 * Saves pairs with `save` when it is this account's turn, and returns when they are saved. Until then, every method
+	 * that is asked for one of them waits for it.
+	 */
+	saveInTurn(pairs: LIDMapping[], save: (pairs: LIDMapping[]) => Promise<void>): Promise<void> {
+		this.backlog ??= new PairBacklog(save)
+		return this.backlog.add(pairs)
+	}
+
+	/** Waits until none of these users has a pair that still has to be saved. */
+	async settle(jids: string[]): Promise<void> {
+		// saving needs locks that a transaction can hold
+		if (this.backlog && !this.keys.isInTransaction()) await this.backlog.settle(jids)
+	}
+
+	/** With `settle: false`, both this and `getLIDsForPNs` ignore pairs that still have to be saved. */
+	async storeLIDPNMappings(pairs: LIDMapping[], options?: { emit?: boolean; settle?: boolean }): Promise<void> {
+		if (this.backlog && options?.settle !== false) await this.settle(pairs.flatMap(({ lid, pn }) => [lid, pn]))
 		if (pairs.length === 0) return
 
 		const validatedPairs: Array<{ pnUser: string; lidUser: string; pnServer: string; lidServer: string }> = []
@@ -206,8 +225,9 @@ export class LIDMappingStore {
 		return (await this.getLIDsForPNs([pn], options))?.[0]?.lid || null
 	}
 
-	async getLIDsForPNs(pns: string[], options?: { useUSync?: boolean }): Promise<LIDMapping[] | null> {
+	async getLIDsForPNs(pns: string[], options?: { useUSync?: boolean; settle?: boolean }): Promise<LIDMapping[] | null> {
 		if (pns.length === 0) return null
+		if (this.backlog && options?.settle !== false) await this.settle(pns)
 
 		const sortedPns = [...new Set(pns)].sort()
 		const cacheKey = `${options?.useUSync === false ? 'local:' : 'lookup:'}${sortedPns.join(',')}`
@@ -343,6 +363,7 @@ export class LIDMappingStore {
 
 	async getPNsForLIDs(lids: string[]): Promise<LIDMapping[] | null> {
 		if (lids.length === 0) return null
+		if (this.backlog) await this.settle(lids)
 
 		const sortedLids = [...new Set(lids)].sort()
 		const cacheKey = sortedLids.join(',')
@@ -427,6 +448,7 @@ export class LIDMappingStore {
 	 * Close the cache and release resources
 	 */
 	close(): void {
+		this.backlog?.close()
 		this.mappingCache.close()
 	}
 }

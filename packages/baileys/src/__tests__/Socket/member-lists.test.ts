@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals'
-import { deflateSync } from 'node:zlib'
 import P from 'pino'
 import { AbstractSocketClient } from '../../Socket/Client/types'
 import type { LIDMapping, SignalDataSet, SignalDataTypeMap, SignalKeyStore } from '../../Types'
@@ -9,19 +8,21 @@ import { type BinaryNode, decodeBinaryNode, encodeBinaryNode } from '../../WABin
 class FakeSocketClient extends AbstractSocketClient {
 	sent: BinaryNode[] = []
 	get isOpen() {
-		return true
+		return !this.isClosed
 	}
-	get isClosed() {
-		return false
-	}
+	isClosed = false
 	get isClosing() {
 		return false
 	}
 	get isConnecting() {
 		return false
 	}
-	connect() {}
-	async close() {}
+	connect() {
+		this.isClosed = false
+	}
+	async close() {
+		this.isClosed = true
+	}
 	send(data: Uint8Array | string, cb?: (err?: Error) => void) {
 		cb?.()
 		if (typeof data !== 'string') {
@@ -34,6 +35,9 @@ class FakeSocketClient extends AbstractSocketClient {
 	}
 }
 
+/** what received frames wait for, like for a turn in a busy process */
+let beforeFrames: Promise<unknown> | undefined
+
 jest.unstable_mockModule('../../Utils/noise-handler', () => ({
 	verifyNoiseCertificateChain: () => {},
 	makeNoiseHandler: () => ({
@@ -41,8 +45,11 @@ jest.unstable_mockModule('../../Utils/noise-handler', () => ({
 		encrypt: (data: Uint8Array) => data,
 		processHandshake: async () => new Uint8Array(),
 		finishInit: async () => {},
-		decodeFrame: async (data: Uint8Array, onFrame: (frame: BinaryNode) => void) =>
-			onFrame(await decodeBinaryNode(Buffer.from(data)))
+		decodeFrame: async (data: Uint8Array, onFrame: (frame: BinaryNode) => void) => {
+			const frame = await decodeBinaryNode(Buffer.from(data))
+			await beforeFrames
+			onFrame(frame)
+		}
 	})
 }))
 
@@ -79,6 +86,11 @@ const added = (pairs: LIDMapping[], attrs = {}): BinaryNode => ({
 	content: [{ tag: 'add', attrs: {}, content: participants(pairs) }]
 })
 
+/** keeps the process busy, like a slow disk does */
+const block = (ms: number) => {
+	for (const end = performance.now() + ms; performance.now() < end; );
+}
+
 const gate = () => {
 	let open!: () => void
 	const opened = new Promise<void>(resolve => (open = resolve))
@@ -90,6 +102,7 @@ describe('member lists of many accounts at once', () => {
 
 	afterEach(async () => {
 		jest.restoreAllMocks()
+		beforeFrames = undefined
 		await Promise.all(clients.splice(0).map(sock => sock.destroy()))
 	})
 
@@ -154,15 +167,24 @@ describe('member lists of many accounts at once', () => {
 		}
 	}
 
-	/** takes the next turns, so that the lists of others are held */
+	/** takes the next turns, so that the pairs of others have to wait */
 	const keepBusy = async () => {
 		const others = Array.from({ length: 10 }, (_, i) => makeClient(80 + i))
 		await nextPass()
-		for (const [i, { receive }] of others.entries()) await receive(added(members(80 + i, 256)))
+		for (const [i, { receive, store }] of others.entries()) {
+			store.beforeSave = () => block(5)
+			await receive(added(members(80 + i, 256)))
+		}
 	}
 
-	it('are saved one after the other, before their acks', async () => {
-		const accounts = Array.from({ length: 100 }, (_, i) => makeClient(i))
+	it('are handled at once, then saved one after the other, and acked after that', async () => {
+		const accounts = Array.from({ length: 40 }, (_, i) => makeClient(i))
+		let handled = 0
+		for (const { sock, store } of accounts) {
+			sock.ev.on('group-participants.update', () => void handled++)
+			store.beforeSave = () => block(5)
+		}
+
 		await nextPass()
 		await Promise.all(accounts.map((account, i) => account.receive(added(members(i, 150)))))
 		const total = () => accounts.reduce((sum, { saves }) => sum + saves.length, 0)
@@ -171,6 +193,8 @@ describe('member lists of many accounts at once', () => {
 		for (let pass = 0; pass < 5_000 && waiting.size; pass++) {
 			const before = total()
 			await nextPass()
+			for (const { sock } of accounts) sock.ev.flush()
+			if (pass === 2) expect(handled).toBe(40)
 			most = Math.max(most, total() - before)
 			for (const account of waiting) {
 				if (!account.acked()) continue
@@ -181,6 +205,14 @@ describe('member lists of many accounts at once', () => {
 
 		expect(waiting.size).toBe(0)
 		expect(most).toBe(1)
+	})
+
+	it('with thousands of members are saved in parts', async () => {
+		const { receive, saves, acked } = makeClient()
+		await nextPass()
+		await receive(added(members(1, 1_000)))
+		await until(acked)
+		expect(saves).toEqual([256, 256, 256, 232])
 	})
 
 	it('do not wait for a store that hangs or fails', async () => {
@@ -199,149 +231,49 @@ describe('member lists of many accounts at once', () => {
 		expect(hanging!.acked()).toBe(false)
 	})
 
-	it.each(['disconnect', 'end'] as const)('leave no trace if the connection ends first with %s()', async how => {
+	it('are not acked if the socket ends before their pairs are saved', async () => {
 		const { sock, data, receive, acked, saves } = makeClient()
-		const events: unknown[] = []
-		sock.ev.on('group-participants.update', event => events.push(event))
 		await nextPass()
 		await keepBusy()
 		await receive(added(members(1, 256)))
 		await nextPass()
-		await (how === 'end' ? sock.end(undefined) : sock.disconnect())
+		await sock.end(undefined)
 		for (let i = 0; i < 50; i++) await nextPass()
-		expect([events, saves, acked()]).toEqual([[], [], false])
+		expect([saves, acked()]).toEqual([[], false])
 
 		// the server sends it again
 		const again = makeClient(0, data)
-		again.sock.ev.on('group-participants.update', event => events.push(event))
 		await nextPass()
 		await again.receive(added(members(1, 256)))
 		await until(again.acked)
-		again.sock.ev.flush()
-		expect(events).toHaveLength(1)
 		expect(again.saved()).toBe(256)
 	})
 
-	it('are handled on the next connection of the same socket', async () => {
-		const { sock, receive, acked, saved } = makeClient()
+	it('are still saved after disconnect(), which keeps the socket', async () => {
+		const { sock, receive, saved } = makeClient()
 		await nextPass()
 		await keepBusy()
 		await receive(added(members(1, 256)))
 		await nextPass()
 		await sock.disconnect()
-		void sock.connect().catch(() => {})
-		await nextPass()
-		await receive(added(members(1, 256)))
-		await until(acked)
-		expect(saved()).toBe(256)
-	})
-
-	it('do not hide why the server closed the connection, and nothing behind them is lost', async () => {
-		const { sock, receive, saves, acked } = makeClient()
-		const decrypt = jest.spyOn(sock.signalRepository, 'decryptMessage')
-		const closed = new Promise<unknown>(resolve =>
-			sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
-				if (connection === 'close') resolve(lastDisconnect?.error)
-			})
-		)
-		await nextPass()
-		await keepBusy()
-		await receive(added(members(1, 256)))
-		await receive({
-			tag: 'message',
-			attrs: { id: 'm1', from: members(1, 1)[0]!.pn, type: 'text', t: '1700000001' },
-			content: [{ tag: 'enc', attrs: { type: 'msg', v: '2' }, content: Buffer.from([1]) }]
-		})
-		await receive({
-			tag: 'stream:error',
-			attrs: { code: '401' },
-			content: [{ tag: 'conflict', attrs: { type: 'device_removed' } }]
-		})
-		expect(await closed).toMatchObject({ output: { statusCode: 401 } })
-		for (let i = 0; i < 100; i++) await nextPass()
-		// decrypting the message would use up its key, and the app would never get it
-		expect(decrypt).not.toHaveBeenCalled()
-		expect([saves, acked()]).toEqual([[], false])
-	})
-
-	it('of a closed connection do not reach the next one while they are still decoded', async () => {
-		const { sock, receive, sent, saves } = makeClient()
-		await nextPass()
-		await keepBusy()
-		await receive(added(members(1, 256)))
-		await nextPass()
-		const tail = await encodeBinaryNode(added(members(2, 1), { id: 'tail' }))
-		sock.ws.emit('message', Buffer.concat([Buffer.from([2]), deflateSync(tail.subarray(1))]))
-		void sock.disconnect()
-		await nextPass()
-		void sock.connect().catch(() => {})
-		await receive(added(members(3, 1), { id: 'new' }))
-		await until(() => sent.some(({ attrs }) => attrs.id === 'new'))
-		await new Promise(resolve => setTimeout(resolve, 50))
-		expect(sent.filter(({ tag }) => tag === 'ack').map(({ attrs }) => attrs.id)).toEqual(['new'])
-		expect(saves).toEqual([1])
-	})
-
-	it('do not hold the reply to any of our pings', async () => {
-		const { sock, receive, sent } = makeClient(0, {}, { keepAliveIntervalMs: 10 })
-		await nextPass()
-		sock.ws.emit('open')
-		sock.ws.emit('frame', new Uint8Array())
-		const pings = () => sent.filter(({ attrs }) => attrs.xmlns === 'w:p').map(({ attrs }) => attrs.id!)
-		await until(() => pings().length > 1, 60)
-		const [first, second] = pings()
-		await keepBusy()
-		const frames: unknown[] = []
-		sock.ws.on('frame', ({ attrs }: BinaryNode) => frames.push(attrs.id))
-		await receive(added(members(1, 256)))
-		for (const id of [first!, second!, first!, 'other']) {
-			await receive({ tag: 'iq', attrs: { id, from: 's.whatsapp.net', type: 'result' } })
-		}
-
-		await nextPass()
-		// the second reply to the first ping is no answer to a ping any more
-		expect(frames).toEqual([first, second])
-	})
-
-	it('hold replies to queries, but not pings', async () => {
-		const { sock, receive, sent } = makeClient()
-		await nextPass()
-		await keepBusy()
-		const frames: unknown[] = []
-		sock.ws.on('frame', ({ attrs }: BinaryNode) => frames.push(attrs.id))
-		await receive(added(members(1, 256)))
-		const reply = sock.query({ tag: 'iq', attrs: { id: 'q1', to: 's.whatsapp.net', type: 'get' } })
-		await receive({ tag: 'iq', attrs: { id: 'q1', from: 's.whatsapp.net', type: 'result' } })
-		await receive({ tag: 'iq', attrs: { id: 'p1', from: 's.whatsapp.net', type: 'get', xmlns: 'urn:xmpp:ping' } })
-		await nextPass()
-		expect(frames).toEqual(['p1'])
-		await until(() => sent.some(({ attrs }) => attrs.id === 'p1' && attrs.type === 'result'))
-		await reply
-		expect(frames).toEqual(['p1', 'gp2-1', 'q1'])
-	})
-
-	it('go on after a listener of the app throws', async () => {
-		const { sock, receive, acked } = makeClient()
-		await nextPass()
-		await keepBusy()
-		sock.ws.on('CB:notification', () => {
-			throw new Error('bug in the app')
-		})
-		const ids: unknown[] = []
-		sock.ws.on('CB:presence', ({ attrs }: BinaryNode) => ids.push(attrs.id))
-		await receive(added(members(1, 256)))
-		await receive({ tag: 'presence', attrs: { id: 'after', from: members(1, 1)[0]!.lid } })
-		await until(() => acked() && ids.length > 0)
-		expect(ids).toEqual(['after'])
+		await until(() => saved() === 256)
 	})
 
 	describe('what comes behind a list', () => {
-		it('finds the pairs of the list', async () => {
-			const { sock, receive, lidOf } = makeClient()
+		it('finds the pairs of the list and the session that moved with them', async () => {
 			const [member] = members(1, 1)
-			const found: unknown[] = []
-			jest.spyOn(sock.signalRepository, 'decryptMessage').mockImplementation(async () => {
-				found.push(lidOf(member!.pn))
+			const [pn, lid] = [member!.pn.split('@')[0], member!.lid.split('@')[0]]
+			const session = Buffer.from('not a real session')
+			const { sock, data, receive } = makeClient(0, { session: { [`${pn}.0`]: session } })
+			const read: unknown[] = []
+			const { decryptMessage } = sock.signalRepository
+			jest.spyOn(sock.signalRepository, 'migrateSession').mockImplementation(async () => {
+				data.session = { [`${lid}_1.0`]: session }
+				return { migrated: 1, skipped: 0, total: 1 }
+			})
+			jest.spyOn(sock.signalRepository, 'decryptMessage').mockImplementation(async options => {
+				await decryptMessage(options).catch(() => {})
+				read.push(data['lid-mapping']?.[pn!], Object.keys(data.session!))
 				throw new Error('not a real message')
 			})
 			await nextPass()
@@ -359,8 +291,19 @@ describe('member lists of many accounts at once', () => {
 				},
 				content: [{ tag: 'enc', attrs: { type: 'msg', v: '2' }, content: Buffer.from([1]) }]
 			})
-			await until(() => found.length > 0)
-			expect(found[0]).toBe(member!.lid.split('@')[0])
+			await until(() => read.length > 0)
+			expect(read).toEqual([lid, [`${lid}_1.0`]])
+		})
+
+		it('does not wait if it is about someone else', async () => {
+			const { sock, receive, acked } = makeClient()
+			await nextPass()
+			await keepBusy()
+			await receive(added(members(1, 256)))
+			await nextPass()
+			const [other] = members(2, 1)
+			expect(await sock.signalRepository.lidMapping.getPNForLID(other!.lid)).toBeNull()
+			expect(acked()).toBe(false)
 		})
 
 		it('replaces the sender key before the app hears of a removal', async () => {
@@ -441,5 +384,54 @@ describe('member lists of many accounts at once', () => {
 		await expect(sock.learnLIDMappings([pair(111, 902)])).rejects.toThrow('store is down')
 		await until(() => sent.some(({ attrs }) => attrs.xmlns === 'urn:xmpp:whatsapp:dirty'))
 		expect(lidOf(pair(111, 0).pn)).toBe('901')
+	})
+})
+
+describe('frames that wait when the connection ends', () => {
+	const connect = async () => {
+		const sock = makeWASocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			auth: { creds: initAuthCreds(), keys: { get: async () => ({}), set: async () => {} } },
+			logger: P({ level: 'silent' }),
+			fireInitQueries: false
+		})
+		const closed = new Promise<unknown>(resolve =>
+			sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
+				if (connection === 'close') resolve(lastDisconnect?.error)
+			})
+		)
+		await nextPass()
+		const waiting = gate()
+		beforeFrames = waiting.opened
+		const receive = async (node: BinaryNode) => void sock.ws.emit('message', await encodeBinaryNode(node))
+		return { sock, closed, receive, waiting }
+	}
+
+	const loggedOut: BinaryNode = {
+		tag: 'stream:error',
+		attrs: { code: '401' },
+		content: [{ tag: 'conflict', attrs: { type: 'device_removed' } }]
+	}
+
+	afterEach(() => (beforeFrames = undefined))
+
+	it.each(['close', 'error'])('still tell why, before the %s of the transport is reported', async event => {
+		const { sock, closed, receive, waiting } = await connect()
+		await receive(loggedOut)
+		sock.ws.emit(event, new Error('reset'))
+		for (let i = 0; i < 10; i++) await nextPass()
+		waiting.open()
+		expect(await closed).toMatchObject({ output: { statusCode: 401 } })
+	})
+
+	it('are dropped if we ended it', async () => {
+		const { sock, receive, waiting } = await connect()
+		const frames: unknown[] = []
+		sock.ws.on('frame', frame => frames.push(frame))
+		await receive({ tag: 'presence', attrs: { from: '1@lid' } })
+		await sock.end(undefined)
+		waiting.open()
+		for (let i = 0; i < 10; i++) await nextPass()
+		expect(frames).toEqual([])
 	})
 })

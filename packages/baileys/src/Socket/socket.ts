@@ -55,11 +55,11 @@ import {
 	unixTimestampSeconds,
 	xmppSignedPreKey
 } from '../Utils'
+import { LIDMappingStore } from '../Signal/lid-mapping'
 import { LiveMap } from '../Utils/live-map'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
 import { makePreKeyDigestCheck, reserveRepairPreKeyIds } from '../Utils/prekey-digest'
-import { makeStanzaIntake } from '../Utils/stanza-intake'
 import {
 	assertNodeErrorFree,
 	type BinaryNode,
@@ -259,7 +259,6 @@ export const makeSocket = (config: SocketConfig) => {
 	const pendingWaiterAborts = new LiveMap<(err?: Error) => void, true>()
 
 	const abortPendingWaiters = (error?: Error) => {
-		intake.close()
 		for (const abort of [...pendingWaiterAborts.keys()]) {
 			abort(error)
 		}
@@ -563,13 +562,12 @@ export const makeSocket = (config: SocketConfig) => {
 		return parsed
 	}
 
-	/** saves the pairs a reply or notification carried, moving each new contact's session to its LID first */
-	const learnLIDMappings = async (pairs: LIDMapping[]) => {
-		if (!pairs.length) return
+	/** saves pairs, moving each new contact's session to its LID first */
+	const savePairs = async (pairs: LIDMapping[]) => {
 		const { lidMapping } = signalRepository
 		const known = await lidMapping.getLIDsForPNs(
 			pairs.map(({ pn }) => pn),
-			{ useUSync: false }
+			{ useUSync: false, settle: false }
 		)
 		const lidUsers = new Map(known?.map(({ pn, lid }) => [jidDecode(pn)?.user, jidDecode(lid)?.user]))
 		// received messages only migrate the session of a pair that isn't saved yet
@@ -583,14 +581,28 @@ export const makeSocket = (config: SocketConfig) => {
 			// Saved right after the move, as the moved session is only found through its pair. An outer
 			// transaction would let a concurrent decrypt overwrite the session (see relayMessage).
 			if (migrated) {
-				await lidMapping.storeLIDPNMappings([{ lid, pn }]).catch(err => {
+				await lidMapping.storeLIDPNMappings([{ lid, pn }], { settle: false }).catch(err => {
 					// the store after the loop tries this pair again
 					logger.warn({ err, lid, pn }, 'failed to store the LID mapping of a migrated session')
 				})
 			}
 		}
 
-		await lidMapping.storeLIDPNMappings(pairs)
+		await lidMapping.storeLIDPNMappings(pairs, { settle: false })
+	}
+
+	/**
+	 * Saves the pairs a reply or notification carried. Those of a member list are saved `inTurn`, as many accounts can
+	 * get the same list at once. Nobody has to wait for that.
+	 */
+	const learnLIDMappings = async (pairs: LIDMapping[], { inTurn = false } = {}) => {
+		if (!pairs.length) return
+		const { lidMapping } = signalRepository
+		// an app can have its own `lidMapping`
+		if (!(lidMapping instanceof LIDMappingStore)) return savePairs(pairs)
+		if (inTurn) return lidMapping.saveInTurn(pairs, savePairs)
+		await lidMapping.settle(pairs.flatMap(({ lid, pn }) => [lid, pn]))
+		await savePairs(pairs)
 	}
 
 	const onWhatsApp = async (...phoneNumber: string[]) => {
@@ -781,11 +793,11 @@ export const makeSocket = (config: SocketConfig) => {
 	let epoch = 1
 	let keepAliveReq: NodeJS.Timeout
 	let keepAliveGeneration = 0
-	/** the ids of our pings that have no answer yet */
-	const unansweredPings = new Set<string>()
 	let stopWatchingPauses: (() => void) | undefined
 	/** how often data has arrived, whether or not it is decoded yet */
 	let arrivals = 0
+	/** Settles when all received frames are handled, which happens in the order they arrived. */
+	let receiving: Promise<void> | undefined
 	let connectionGeneration = 0
 	let qrTimer: NodeJS.Timeout
 	/** re-renders the pairing QR on screen, set while a QR flow is live on this connection */
@@ -1137,6 +1149,9 @@ export const makeSocket = (config: SocketConfig) => {
 	}
 
 	const handleFrame = (frame: Uint8Array | BinaryNode) => {
+		// reset ping timeout
+		lastDateRecv = new Date()
+
 		if (!(frame instanceof Uint8Array)) {
 			noteOfflineStanza(frame)
 		}
@@ -1174,39 +1189,22 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 	}
 
-	const tryHandleFrame = (frame: Uint8Array | BinaryNode) => {
-		// A listener that throws on one malformed stanza must not take down the process
-		// (nothing else handles it) or drop the other frames in this chunk.
-		try {
-			handleFrame(frame)
-		} catch (err) {
-			logger.error(
-				{ err, tag: frame instanceof Uint8Array ? undefined : frame.tag },
-				'error in handling received frame'
-			)
-		}
-	}
-
-	const intake = makeStanzaIntake(tryHandleFrame)
-
-	/** The reply to our own ping, or a ping of the server. The connection is fine, however long other stanzas are held. */
-	const isPing = ({ tag, attrs }: BinaryNode) =>
-		tag === 'iq' &&
-		((attrs.xmlns === 'urn:xmpp:ping' && attrs.type === 'get') || (!!attrs.id && unansweredPings.has(attrs.id)))
-
 	const onMessageReceived = async (data: Buffer) => {
 		arrivals++
 		const generation = connectionGeneration
 		try {
 			await noise.decodeFrame(data, frame => {
-				// decoded after its connection ended, maybe with the ones before it dropped
+				// its connection ended while it waited
 				if (generation !== connectionGeneration) return
-				// reset ping timeout
-				lastDateRecv = new Date()
-				if (frame instanceof Uint8Array || isPing(frame)) {
-					tryHandleFrame(frame)
-				} else {
-					intake.receive(frame)
+				// A listener that throws on one malformed stanza must not take down the process
+				// (this promise has no other handler) or drop the other frames in this chunk.
+				try {
+					handleFrame(frame)
+				} catch (err) {
+					logger.error(
+						{ err, tag: frame instanceof Uint8Array ? undefined : frame.tag },
+						'error in handling received frame'
+					)
 				}
 			})
 		} catch (err: any) {
@@ -1263,7 +1261,6 @@ export const makeSocket = (config: SocketConfig) => {
 		closed = false
 		status = 'connecting'
 		lastDateRecv = undefined
-		intake.open()
 		const generation = ++connectionGeneration
 		ws.connect()
 
@@ -1591,8 +1588,7 @@ export const makeSocket = (config: SocketConfig) => {
 	/** Any reply shows the connection works, even an error one, so this doesn't use query() */
 	const sendPing = (timeoutMs: number, signal?: AbortSignal) => {
 		const id = generateMessageTag()
-		unansweredPings.add(id)
-		const answer = waitForMessageInternal(id, timeoutMs, signal).finally(() => unansweredPings.delete(id))
+		const answer = waitForMessageInternal(id, timeoutMs, signal)
 		const send = async () =>
 			sendNode({
 				tag: 'iq',
@@ -1830,7 +1826,12 @@ export const makeSocket = (config: SocketConfig) => {
 		})
 	}
 
-	ws.on('message', onMessageReceived)
+	ws.on('message', (data: Buffer) => {
+		const received = onMessageReceived(data).then(() => {
+			if (receiving === received) receiving = undefined
+		})
+		receiving = received
+	})
 
 	ws.on('open', async () => {
 		const generation = connectionGeneration
@@ -1845,17 +1846,16 @@ export const makeSocket = (config: SocketConfig) => {
 			}
 		}
 	})
-	ws.on(
-		'error',
-		mapWebSocketError(err => void onConnectionEnd(err, 'transport'))
-	)
-	ws.on(
-		'close',
-		() =>
-			void onConnectionEnd(
-				new Boom('Connection Terminated', { statusCode: DisconnectReason.connectionClosed }),
-				'transport'
-			)
+	/** What arrived before the connection ended can hold the reason for it. */
+	const onTransportEnd = async (error: Error) => {
+		const generation = connectionGeneration
+		if (receiving) await receiving
+		if (generation === connectionGeneration) void onConnectionEnd(error, 'transport')
+	}
+
+	ws.on('error', mapWebSocketError(onTransportEnd))
+	ws.on('close', () =>
+		onTransportEnd(new Boom('Connection Terminated', { statusCode: DisconnectReason.connectionClosed }))
 	)
 	// the server terminated the connection
 	ws.on(

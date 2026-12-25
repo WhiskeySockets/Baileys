@@ -63,7 +63,11 @@ async function resolveSignalAddressId(id: string, lidMapping: LIDMappingStore): 
 	const [user, domainType_] = deviceId!.split('_')
 	const domainType = parseInt(domainType_ || '0')
 
-	if (domainType === WAJIDDomains.LID || domainType === WAJIDDomains.HOSTED_LID) return id
+	if (domainType === WAJIDDomains.LID || domainType === WAJIDDomains.HOSTED_LID) {
+		// saving a pair moves the session here
+		await lidMapping.settle([`${user}@lid`])
+		return id
+	}
 
 	const pnJid = `${user!}${device !== '0' ? `:${device}` : ''}@${domainType === WAJIDDomains.HOSTED ? 'hosted' : 's.whatsapp.net'}`
 	const lidForPN = await lidMapping.getLIDForPN(pnJid)
