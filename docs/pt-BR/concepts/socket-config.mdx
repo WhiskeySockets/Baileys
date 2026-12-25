@@ -457,7 +457,7 @@ Estas opções têm padrões que servem para a maioria das aplicações. A [refe
 | `autoImportGroupHistory` | `false` | Baixa os pacotes de histórico de grupo enviados a você quando você entra em um grupo. Veja [Grupos](/pt-BR/features/groups#receber-o-histórico). |
 | `qrTimeout` | 60 s, depois 20 s | Quanto tempo cada QR code dura antes do próximo, em milissegundos. |
 | `customUploadHosts` | `[]` | Hosts extras de upload de mídia, tentados antes dos que o WhatsApp atribui. |
-| `mediaCache` | nenhum | Um `CacheStore` para mídias enviadas, para que reenviar o mesmo arquivo pule o upload. Funciona com mídia enviada como `{ url }`, não com buffers, streams ou canais. Os valores são binários. |
+| `mediaCache` | nenhum | Um `CacheStore` para mídias enviadas, para que reenviar o mesmo arquivo pule o upload. Funciona com mídia enviada como `{ url }`, não com buffers, streams ou canais. Os arquivos são diferenciados pelo link ou caminho, então use outro quando o conteúdo mudar. Os valores são binários. |
 | `userDevicesCache` | em memória, 5 minutos | Um `CacheStore` para a lista de dispositivos de cada usuário, com o JID da conta como chave (por exemplo, `5511999999999@s.whatsapp.net`). Adicione `mget`, `mset` e `mdel` para ler e gravar vários usuários em uma chamada, por exemplo com Redis. |
 | `callOfferCache` | em memória, 5 minutos | Um `CacheStore` para ofertas de chamada recebidas. |
 | `placeholderResendCache` | em memória, 1 hora | Um `CacheStore` para mensagens que o Baileys pediu ao seu celular para reenviar. |
