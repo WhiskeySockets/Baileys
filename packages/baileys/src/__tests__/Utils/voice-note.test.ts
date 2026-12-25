@@ -8,20 +8,26 @@ import { join } from 'path'
 import { Readable } from 'stream'
 import { pathToFileURL } from 'url'
 import type { AnyMediaMessageContent, WAMediaUploadFunction } from '../../Types'
-import { oggPage, opusHead, riffChunk, wavFile, wavFmt } from '../TestUtils/audio'
+import { FFMPEG_SILENCE, FFMPEG_VOICE_NOTE, oggPage, opusHead, riffChunk, wavFile, wavFmt } from '../TestUtils/audio'
 
 type FfmpegCallback = (error: (Error & { code?: string | number }) | null, stdout: Buffer, stderr: Buffer) => void
 let runFfmpeg: (input: string, callback: FfmpegCallback) => void
-const execFile = jest.fn((_file: string, args: string[], _options: object, callback: FfmpegCallback) =>
-	runFfmpeg(args[args.indexOf('-i') + 1]!.replace(/^file:/, ''), callback)
-)
+const kill = jest.fn<(signal: string) => void>()
+const execFile = jest.fn((_file: string, args: string[], _options: object, callback: FfmpegCallback) => {
+	// like the real one, it calls back later
+	setImmediate(() => runFfmpeg(args[args.indexOf('-i') + 1]!.replace(/^file:/, ''), callback))
+	return { kill }
+})
 
 const childProcess = await import('child_process')
 jest.unstable_mockModule('child_process', () => ({ ...childProcess, execFile }))
 
 const { prepareWAMessageMedia } = await import('../../Utils/messages')
+const { oggCrc } = await import('../../Utils/audio-duration')
 const { getAudioDuration, getMediaKeys } = await import('../../Utils/messages-media')
 const { getVoiceNoteIssues } = await import('../../Utils')
+const { prepareVoiceNote } = await import('../../Utils/voice-note')
+const { default: decode } = await import('audio-decode')
 
 /** 20 ms of speech at 16 kHz, one frame, mono: config 9, code 0 */
 const TOC = 9 << 3
@@ -38,6 +44,42 @@ const oggOpus = (packets: Buffer[], { channels = 1, serial = 7, tags = 'OpusTags
 		oggPage({ payload: Buffer.from(tags), granule: 0, serial, sequence: 1 }),
 		...packets.map((payload, i) => oggPage({ payload, granule: 960 * (i + 1), serial, sequence: i + 2 }))
 	])
+}
+
+/** A page of full segments, so that its packet goes on in the next page */
+const splitPacketPage = (payload: Buffer, sequence = 1, headerType = 0, serial = 0x1234) => {
+	const page = Buffer.concat([Buffer.alloc(27), Buffer.alloc(payload.length / 255, 255), payload])
+	page.write('OggS', 0, 'latin1')
+	page[5] = headerType
+	page.writeBigInt64LE(-1n, 6)
+	page.writeUInt32LE(serial, 14)
+	page.writeUInt32LE(sequence, 18)
+	page[26] = payload.length / 255
+	page.writeUInt32LE(oggCrc(page), 22)
+	return page
+}
+
+const CONTINUED = 0x01
+const FULL_PAGE = 255 * 255
+
+/** A voice note with this much in its tags, as a picture makes them large */
+const withTags = (size: number) => {
+	const pages = Math.floor(size / FULL_PAGE)
+	return Buffer.concat([
+		oggPage({ payload: opusHead(PRE_SKIP), granule: 0, headerType: 0x02 }),
+		...Array.from({ length: pages }, (_, i) => splitPacketPage(Buffer.alloc(FULL_PAGE, 1), i + 1, i ? CONTINUED : 0)),
+		oggPage({ payload: Buffer.alloc(size % 60_000, 1), granule: 0, sequence: pages + 1, headerType: CONTINUED }),
+		...singleFrames(frames(3)).map((payload, i) =>
+			oggPage({ payload, granule: 960 * (i + 1), sequence: pages + 2 + i })
+		)
+	])
+}
+
+/** Changes one byte, counted from the end */
+const changeByte = (file: Buffer, at: number) => {
+	const copy = Buffer.from(file)
+	copy[copy.length + at]! ^= 1
+	return copy
 }
 
 const singleFrames = (data: Buffer[], toc = TOC) => data.map(frame => Buffer.concat([Buffer.from([toc]), frame]))
@@ -123,6 +165,7 @@ const complete = { ptt: true, seconds: 1, waveform }
 
 beforeEach(() => {
 	execFile.mockClear()
+	kill.mockReset()
 	runFfmpeg = (_input, callback) => callback(null, voiceNote(), Buffer.alloc(0))
 })
 
@@ -135,7 +178,17 @@ describe('getVoiceNoteIssues', () => {
 		['one frame in a packet', voiceNote(), ['single-frame-packets']],
 		['stereo', voiceNote(3, { channels: 2 }), ['not-mono', 'single-frame-packets']],
 		['music at 48 kHz', oggOpus(singleFrames(frames(3), 31 << 3)), ['not-16khz', 'single-frame-packets']],
-		['a file that ends after its headers', oggOpus([]), []]
+		[
+			'speech or music at 16 kHz in the other mode',
+			oggOpus(singleFrames(frames(3), 23 << 3)),
+			['single-frame-packets']
+		],
+		['speech at 24 kHz', oggOpus(singleFrames(frames(3), 13 << 3)), ['not-16khz', 'single-frame-packets']],
+		['a file that ends after its headers', oggOpus([]), ['damaged']],
+		['a file whose first audio is cut short', voiceNote(1).subarray(0, -1), ['damaged']],
+		['a file whose first audio is damaged', changeByte(voiceNote(1), -1), ['damaged']],
+		['audio after 136 KB of tags', withTags(136 * 1024), ['single-frame-packets']],
+		['audio after 3 MB of tags', withTags(3 * 1024 * 1024), ['single-frame-packets']]
 	])('finds the issues of %s', async (_, audio, issues) => {
 		expect(await getVoiceNoteIssues(audio)).toEqual(issues)
 	})
@@ -158,14 +211,6 @@ describe('getVoiceNoteIssues', () => {
 		}
 	})
 })
-
-/** A page whose packet doesn't end on it. Checksums are not read here */
-const splitPacketPage = (payload: Buffer) => {
-	const page = oggPage({ payload, granule: -1, sequence: 1 })
-	// the helper ends the packet with an empty segment
-	const segments = page[26]! - 1
-	return Buffer.concat([page.subarray(0, 26), Buffer.from([segments]), page.subarray(27, 27 + segments), payload])
-}
 
 describe('a voice note without convertAudio', () => {
 	it.each<[string, Buffer]>([
@@ -196,6 +241,40 @@ describe('a voice note without convertAudio', () => {
 
 		expect(warnings).toEqual([])
 		expect(execFile).not.toHaveBeenCalled()
+	})
+
+	it.each(['silent', 'error'])('is not even opened when the logger drops warnings (%s)', async level => {
+		const media = { stream: Readable.from([mp3]) }
+		const logger = { level, warn: jest.fn() }
+
+		expect(await prepareVoiceNote(media, { logger: logger as never })).toBe(media)
+		expect(await prepareVoiceNote(media, {})).toBe(media)
+		expect(logger.warn).not.toHaveBeenCalled()
+	})
+
+	it('reads no more of a stream than its first chunk', async () => {
+		let chunksRead = 0
+		async function* chunks() {
+			for (let i = 0; i < 50; i++) {
+				chunksRead++
+				yield Buffer.alloc(1000, i)
+			}
+		}
+
+		const stream = Readable.from(chunks(), { highWaterMark: 1 })
+		await prepareVoiceNote({ stream }, { logger: { level: 'info', warn: jest.fn() } as never })
+
+		expect(chunksRead).toBeLessThan(4)
+	})
+
+	it.each<[string, () => unknown[]]>([
+		['a Uint16Array', () => [new Uint16Array([0x0102, 0x0304, 0x0506])]],
+		['a DataView', () => [new DataView(Uint8Array.from([9, 2, 1, 4, 3, 6, 5, 9]).buffer, 1, 6)]],
+		['strings', () => ['\x02\x01\x04', '\x03\x06\x05']]
+	])('sends every byte of a stream of %s', async (_, chunksOf) => {
+		const { audio } = await send({ audio: { stream: Readable.from(chunksOf()) }, ...complete })
+
+		expect([...audio]).toEqual([2, 1, 4, 3, 6, 5])
 	})
 
 	it('sends all of a stream after its start was read', async () => {
@@ -319,6 +398,151 @@ describe('a voice note with convertAudio', () => {
 		})
 	})
 
+	const headers = (tags = Buffer.from('OpusTags')) => [
+		oggPage({ payload: opusHead(PRE_SKIP), granule: 0, headerType: 0x02 }),
+		oggPage({ payload: tags, granule: 0, sequence: 1 })
+	]
+	const first = oggPage({ payload: singleFrames(frames(1))[0]!, granule: 960, sequence: 2 })
+	/** a packet with two frames, too long for one page */
+	const start = Buffer.concat([Buffer.from([TOC | 1]), Buffer.alloc(509, 1)])
+
+	it.each<[string, Buffer]>([
+		['is cut short', voiceNote(7).subarray(0, -1)],
+		['misses a byte', Buffer.concat([voiceNote(7).subarray(0, 300), voiceNote(7).subarray(301)])],
+		['has a wrong checksum', changeByte(voiceNote(7), -1)],
+		['has a packet with no end', Buffer.concat([...headers(), first, splitPacketPage(start, 3)])],
+		[
+			'misses the page with the end of a packet',
+			Buffer.concat([
+				...headers(),
+				first,
+				splitPacketPage(start, 3),
+				oggPage({ payload: first, granule: 1920, sequence: 4 })
+			])
+		],
+		[
+			'misses a page inside a packet',
+			Buffer.concat([
+				...headers(),
+				first,
+				splitPacketPage(start, 3),
+				oggPage({ payload: Buffer.alloc(9), granule: 1920, sequence: 5, headerType: CONTINUED })
+			])
+		],
+		[
+			'has a packet that goes on and on',
+			Buffer.concat([
+				...headers(),
+				first,
+				...Array.from({ length: 10 }, (_, i) => splitPacketPage(Buffer.alloc(FULL_PAGE, 1), i + 3, i ? CONTINUED : 0))
+			])
+		],
+		[
+			'has a packet that says it holds no frames',
+			Buffer.concat([...headers(), first, oggPage({ payload: Buffer.from([TOC | 3, 0]), granule: 960, sequence: 3 })])
+		],
+		['holds no audio', oggOpus([])]
+	])('is rejected when it %s', async (_, file) => {
+		const upload = jest.fn<WAMediaUploadFunction>()
+		for (const audio of [file, { stream: Readable.from([file.subarray(0, 200), file.subarray(200)]) }]) {
+			await expect(send({ audio, ...complete, convertAudio: true }, { upload })).rejects.toMatchObject({
+				output: { statusCode: 400 }
+			})
+		}
+
+		expect(upload).not.toHaveBeenCalled()
+		expect(execFile).not.toHaveBeenCalled()
+	})
+
+	it('stops reading a packet that is too large before it ends', async () => {
+		let pagesRead = 0
+		async function* chunks() {
+			yield Buffer.concat([...headers(), first])
+			for (let i = 0; i < 100; i++) {
+				pagesRead++
+				yield splitPacketPage(Buffer.alloc(FULL_PAGE, 1), i + 3, i ? CONTINUED : 0)
+			}
+		}
+
+		const audio = { stream: Readable.from(chunks(), { highWaterMark: 1 }) }
+		await expect(send({ audio, ...complete, convertAudio: true })).rejects.toThrow('too large')
+		expect(pagesRead).toBeLessThan(5)
+	})
+
+	it('joins a packet that goes over two pages', async () => {
+		const file = Buffer.concat([
+			...headers(),
+			first,
+			splitPacketPage(start, 3),
+			oggPage({ payload: Buffer.from([7, 7]), granule: 2880, sequence: 4, headerType: CONTINUED })
+		])
+		const { audio } = await send({ audio: file, ...complete, convertAudio: true })
+
+		expect(readPages(audio)[3]!.packet.equals(Buffer.concat([start, Buffer.from([7, 7])]))).toBe(true)
+	})
+
+	it('drops large tags, and has ffmpeg read a stream whose audio starts too late', async () => {
+		const file = withTags(136 * 1024)
+		const { audio } = await send({ audio: { stream: Readable.from([file]) }, ...complete, convertAudio: true })
+		expect(audio.length).toBeLessThan(500)
+		expect(execFile).not.toHaveBeenCalled()
+
+		const chunks = (size: number) => {
+			const large = withTags(size)
+			return Array.from({ length: Math.ceil(large.length / 60_000) }, (_, i) =>
+				large.subarray(i * 60_000, (i + 1) * 60_000)
+			)
+		}
+
+		runFfmpeg = (input, callback) => {
+			expect(readFileSync(input).equals(withTags(3 * 1024 * 1024))).toBe(true)
+			callback(null, voiceNote(), Buffer.alloc(0))
+		}
+
+		await send({ audio: { stream: Readable.from(chunks(3 * 1024 * 1024)) }, ...complete, convertAudio: true })
+		expect(execFile).toHaveBeenCalledTimes(1)
+	})
+
+	it.each<[string, Buffer, number]>([
+		['0.3 s in one page', FFMPEG_VOICE_NOTE, 14_400],
+		['1.31 s in two pages', FFMPEG_SILENCE, 62_880]
+	])('plays as long as before for a file of %s', async (_, file, samples) => {
+		expect(await getAudioDuration(file)).toBe(samples / 48_000)
+		const { audio } = await send({ audio: file, ...complete, convertAudio: true })
+
+		const decoded = await decode(new Uint8Array(audio).buffer)
+		expect(decoded.getChannelData(0)).toHaveLength(samples)
+		// the first position is the pre-skip, as in the voice notes of WhatsApp Web
+		expect(readPages(audio).at(-1)!.granule).toBe(PRE_SKIP + PRE_SKIP + samples)
+	})
+
+	it('keeps the position of a file that does not start at zero', async () => {
+		const pages = [3840 + 960, 3840 + 1920 - 100].map((granule, i) =>
+			oggPage({
+				payload: singleFrames(frames(1))[0]!,
+				granule,
+				sequence: i + 2,
+				headerType: i ? LAST_PAGE : 0
+			})
+		)
+		const { audio } = await send({ audio: Buffer.concat([...headers(), ...pages]), ...complete, convertAudio: true })
+
+		expect(readPages(audio).at(-1)!.granule).toBe(PRE_SKIP + 1920 - 100)
+	})
+
+	it.each<[string, () => unknown[]]>([
+		['a Uint8Array', () => [new Uint8Array(voiceNote(3))]],
+		['a DataView', () => [new DataView(new Uint8Array(voiceNote(3)).buffer)]]
+	])('reads every byte of a stream of %s', async (_, chunksOf) => {
+		const { audio } = await send({
+			audio: { stream: Readable.from(chunksOf()) },
+			...complete,
+			convertAudio: true
+		})
+
+		expect(readFrames(readPages(audio)[2]!.packet)).toEqual(frames(3))
+	})
+
 	it('has ffmpeg read a file where it is', async () => {
 		const path = join(tmpdir(), 'voice note; test.mp3')
 		await fs.writeFile(path, mp3)
@@ -390,6 +614,66 @@ describe('a voice note with convertAudio', () => {
 		})
 		expect(upload).not.toHaveBeenCalled()
 		expect(existsSync(copy)).toBe(false)
+	})
+
+	it('sends nothing when ffmpeg finds no audio', async () => {
+		runFfmpeg = (_input, callback) => callback(null, oggOpus([]), Buffer.alloc(0))
+
+		await expect(send({ audio: mp3, ...complete, convertAudio: true })).rejects.toThrow('holds no audio')
+	})
+
+	it('stops ffmpeg when it takes too long', async () => {
+		runFfmpeg = (_input, callback) =>
+			callback(
+				Object.assign(new Error('killed'), { killed: true, signal: 'SIGKILL' }),
+				Buffer.alloc(0),
+				Buffer.alloc(0)
+			)
+
+		await expect(send({ audio: mp3, ...complete, convertAudio: true })).rejects.toMatchObject({
+			output: { statusCode: 408 }
+		})
+		expect(execFile.mock.calls[0]![2]).toMatchObject({ timeout: 600_000, killSignal: 'SIGKILL' })
+	})
+
+	it('waits for ffmpeg to be gone before its file is deleted when it is aborted', async () => {
+		const controller = new AbortController()
+		let copy = ''
+		let existedAtExit = false
+		runFfmpeg = (input, callback) => {
+			copy = input
+			kill.mockImplementation(() => {
+				setTimeout(() => {
+					existedAtExit = existsSync(copy)
+					callback(Object.assign(new Error('killed'), { killed: true }), Buffer.alloc(0), Buffer.alloc(0))
+				}, 50)
+			})
+			controller.abort(new Error('stop'))
+		}
+
+		await expect(
+			send({ audio: mp3, ...complete, convertAudio: true }, { options: { signal: controller.signal } })
+		).rejects.toThrow('stop')
+		expect(kill).toHaveBeenCalledWith('SIGKILL')
+		expect(existedAtExit).toBe(true)
+		expect(existsSync(copy)).toBe(false)
+	})
+
+	it.each([
+		['at the start', []],
+		['after a part', [mp3, Buffer.alloc(200_000)]]
+	])('can be aborted while a stream gives nothing %s', async (_, chunks) => {
+		const controller = new AbortController()
+		const stream = new Readable({ read() {} })
+		chunks.forEach(chunk => stream.push(chunk))
+		setTimeout(() => controller.abort(), 100)
+
+		await expect(
+			send({ audio: { stream }, ...complete, convertAudio: true }, { options: { signal: controller.signal } })
+		).rejects.toMatchObject({ name: 'AbortError' })
+		expect(stream.destroyed).toBe(true)
+		expect(execFile).not.toHaveBeenCalled()
+		expect((await fs.readdir(tmpdir())).filter(name => name.startsWith('voice-note3EB'))).toEqual([])
 	})
 
 	it('is converted for channels too', async () => {
