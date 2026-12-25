@@ -443,6 +443,14 @@ Todos os outros eventos do `BaileysEventMap`, com o payload. A [referência da A
 | `community.owner.update` | `{ id, oldOwner?, newOwner, timestamp }` | Uma comunidade tem um novo dono. Veja [Transferir a propriedade](/pt-BR/features/communities#transferir-a-propriedade). |
 | `favorites.update` | `{ ids }` | A lista de conversas favoritas mudou. `ids` é a lista completa, em ordem. |
 | `settings.update` | `{ setting, value }` | Uma configuração da conta mudou em outro dispositivo: `locale`, `disableLinkPreviews`, `timeFormat`, `privacySettingRelayAllCalls`, `statusPrivacy`, `notificationActivitySetting` ou `channelsPersonalisedRecommendation`. Uma mudança em `unarchiveChats` chega como `creds.update` com `{ accountSettings: { unarchiveChats } }`. |
+| `labels.reorder` | `{ sortedLabelIds }` | A ordem das etiquetas mudou. Veja [Mudar a ordem](/pt-BR/features/labels#mudar-a-ordem). |
+| `labels.sublist` | `{ type, predefinedId, chatId, subListId? }` | Uma conversa entrou (`set`) ou saiu (`remove`) de uma sublista de uma etiqueta padrão. |
+| `quick-replies.update` | `{ id, deleted, action }` | Uma resposta rápida foi salva ou apagada. Veja [Respostas rápidas](/pt-BR/features/business#respostas-rápidas). |
+| `chat-notes.update` | `{ id, deleted, chatJid?, type?, content?, createdAt?, modifiedAt? }` | Uma nota sobre um cliente foi salva ou removida. Veja [Notas sobre um cliente](/pt-BR/features/business#notas-sobre-um-cliente). |
+| `stickers.favorite` | `{ fileSha256, isFavorite, sticker }` | Uma figurinha entrou nas suas favoritas ou saiu delas. |
+| `stickers.remove-recent` | `{ fileSha256, lastStickerSentTs? }` | Uma figurinha foi removida das recentes. Mantenha-a se você a enviou de novo depois de `lastStickerSentTs`. |
+| `call-log.sync` | `{ record }` | Um item do registro de chamadas, também de chamadas antigas durante a primeira sincronização. As chamadas em andamento chegam em `call`. |
+| `messaging-history.error` | `{ syncType?, chunkOrder?, peerDataRequestSessionId?, retriable, attempts }` | Uma parte do histórico não pôde ser baixada ou lida. Veja [Quando falta uma parte](/pt-BR/advanced/history-sync#quando-falta-uma-parte). |
 | `chat-assignment.update` | `{ jid, agentId, ... }` | Uma conversa foi atribuída a um agente. Veja [Atribuição de conversas](/pt-BR/features/chat-assignment). |
 | `agent.update` | campos do agente e `removed` | Um agente foi adicionado, alterado ou removido. Veja [Atribuição de conversas](/pt-BR/features/chat-assignment). |
 
