@@ -272,7 +272,8 @@ describe('damaged rows and messages', () => {
 
 	it.each([
 		['whose private key is damaged', withoutPrivateKey],
-		['that a store gives back after plain JSON', (row: Uint8Array) => JSON.parse(JSON.stringify(row))]
+		['that a store gives back after plain JSON', (row: Uint8Array) => JSON.parse(JSON.stringify(row))],
+		['that a store gives back as an empty text', () => '' as never]
 	])('replaces our own sender key %s, and tells', async (_label, damage) => {
 		const [a, b] = [new Party('alice'), new Party('bob')]
 		const id = senderKeyId(group, alice)
