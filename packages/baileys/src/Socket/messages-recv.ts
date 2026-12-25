@@ -16,7 +16,6 @@ import type {
 	LIDMapping,
 	MessageReceiptType,
 	MessageRelayOptions,
-	MessageUserReceipt,
 	NewChatMessageCapInfo,
 	SocketConfig,
 	WACallEvent,
@@ -129,6 +128,7 @@ import {
 import { deviceCacheKey, matchesDeviceRoster } from './device-cache'
 import { addLIDMapping, collectGroupMetadataLidMappings, extractGroupMetadata, isLidJid, isPnJid } from './groups'
 import { makeMessagesSocket, messageAckKey, type PendingNewsletterAck, rememberGroupStatusId } from './messages-send'
+import { aggregateReceipts, receiptTimestampField } from './receipt'
 
 type MexGqlData = Record<string, unknown>
 
@@ -2515,7 +2515,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	 * (WAWebHandleRetryRequest). A device counts requests we never saw too, so a low `maxMsgRetryCount` does not lower it.
 	 */
 	const acceptRetryIds = async (ids: string[], participant: string, retryNode: BinaryNode, receiptId?: string) => {
-		const isExhausted = Number(retryNode.attrs.count) > Math.max(maxMsgRetryCount, MAX_WIRE_RETRY_COUNT)
+		const isExhausted = Number(retryNode.attrs.count) >= MAX_WIRE_RETRY_COUNT
 		// the count is about this id only
 		const retryId = retryNode.attrs.id || receiptId
 		const accepted: string[] = []
@@ -2774,8 +2774,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		const ids = [attrs.id!]
 		if (Array.isArray(content)) {
-			const items = getBinaryNodeChildren(content[0], 'item')
-			ids.push(...items.map(i => i.attrs.id!))
+			const list = getBinaryNodeChild(node, 'list')
+			if (list) {
+				for (const item of getBinaryNodeChildren(list, 'item')) {
+					if (item.attrs.id) ids.push(item.attrs.id)
+				}
+			}
 		}
 
 		try {
@@ -2787,6 +2791,17 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				// receipt without a chat id (rare; defensive) doesn't try to
 				// acquire an empty-string key bucket.
 				receiptMutex.mutex(remoteJid ?? '__no-chat__', async () => {
+					const participants = Array.isArray(content) && getBinaryNodeChild(node, 'participants')
+					if (participants) {
+						if (remoteJid && (isJidGroup(remoteJid) || isJidStatusBroadcast(remoteJid))) {
+							const { updates, usernames } = aggregateReceipts(remoteJid, participants, attrs.type)
+							if (usernames.length) learnUsernames(usernames)
+							if (updates.length) ev.emit('message-receipt.update', updates)
+						}
+
+						return
+					}
+
 					const status = getStatusFromReceiptType(attrs.type)
 					if (
 						typeof status !== 'undefined' &&
@@ -2794,24 +2809,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						// or another device of ours has read some messages
 						(status >= proto.WebMessageInfo.Status.SERVER_ACK || !isNodeFromMe)
 					) {
-						if (isJidGroup(remoteJid) || isJidStatusBroadcast(remoteJid!)) {
-							if (attrs.participant) {
-								const updateKey: keyof MessageUserReceipt =
-									status === proto.WebMessageInfo.Status.DELIVERY_ACK ? 'receiptTimestamp' : 'readTimestamp'
-								ev.emit(
-									'message-receipt.update',
-									ids.map(id => ({
-										key: { ...key, id },
-										receipt: {
-											userJid: jidNormalizedUser(attrs.participant),
-											[updateKey]: +attrs.t!
-										}
-									}))
-								)
-							}
-						} else {
-							// the receipt time is not the message's send time, so it goes in a receipt
-							// update rather than over messageTimestamp
+						const grouped = isJidGroup(remoteJid) || isJidStatusBroadcast(remoteJid!)
+						if (!grouped) {
 							ev.emit(
 								'messages.update',
 								ids.map(id => ({
@@ -2819,24 +2818,20 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 									update: { status }
 								}))
 							)
-							const receiptTimestamp = Number(attrs.t)
-							const updateKey: keyof MessageUserReceipt | undefined =
-								status === proto.WebMessageInfo.Status.DELIVERY_ACK
-									? 'receiptTimestamp'
-									: status === proto.WebMessageInfo.Status.READ
-										? 'readTimestamp'
-										: status === proto.WebMessageInfo.Status.PLAYED
-											? 'playedTimestamp'
-											: undefined
-							if (updateKey && Number.isSafeInteger(receiptTimestamp) && receiptTimestamp > 0) {
-								ev.emit(
-									'message-receipt.update',
-									ids.map(id => ({
-										key: { ...key, id },
-										receipt: { userJid: jidNormalizedUser(attrs.from), [updateKey]: receiptTimestamp }
-									}))
-								)
-							}
+						}
+
+						const user = grouped ? attrs.participant : attrs.from
+						const timestamp = Number(attrs.t)
+						const field = receiptTimestampField(status)
+						if (user && field && Number.isSafeInteger(timestamp) && timestamp > 0) {
+							const userJid = jidNormalizedUser(user)
+							ev.emit(
+								'message-receipt.update',
+								ids.map(id => ({
+									key: { ...key, id },
+									receipt: { userJid, [field]: timestamp }
+								}))
+							)
 						}
 					}
 
@@ -3502,20 +3497,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		const key: WAMessageKey = { remoteJid: from, fromMe: true, id }
-
-		// WARNING: REFRAIN FROM ENABLING THIS FOR NOW. IT WILL CAUSE A LOOP
-		// // current hypothesis is that if pash is sent in the ack
-		// // it means -- the message hasn't reached all devices yet
-		// // we'll retry sending the message here
-		// if(attrs.phash) {
-		// 	logger.info({ attrs }, 'received phash in ack, resending message...')
-		// 	const msg = await getMessage(key)
-		// 	if(msg) {
-		// 		await relayMessage(key.remoteJid!, msg, { messageId: key.id!, useUserDevicesCache: false })
-		// 	} else {
-		// 		logger.warn({ attrs }, 'could not send message again, as it was not found')
-		// 	}
-		// }
 
 		// error in acknowledgement,
 		// device could not display the message

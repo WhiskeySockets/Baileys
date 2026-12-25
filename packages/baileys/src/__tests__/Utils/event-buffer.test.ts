@@ -1114,3 +1114,80 @@ describe('event-buffer', () => {
 		})
 	})
 })
+
+it('keeps the newest buffered timer while merging unrelated chat changes', () => {
+	const ev = makeEventBuffer(makeTestLogger())
+	const received: ChatUpdate[] = []
+	ev.on('chats.update', updates => received.push(...updates))
+	ev.buffer()
+	const id = '11@lid'
+	ev.emit('chats.update', [
+		{ id, ephemeralExpiration: null, ephemeralSettingTimestamp: 200, disappearingMode: { initiatedByMe: false } }
+	])
+	ev.emit('chats.update', [
+		{
+			id,
+			ephemeralExpiration: 86400,
+			ephemeralSettingTimestamp: 100,
+			disappearingMode: { initiatedByMe: true },
+			unreadCount: 1
+		}
+	])
+	ev.flush()
+	expect(received).toEqual([
+		{
+			id,
+			ephemeralExpiration: null,
+			ephemeralSettingTimestamp: 200,
+			disappearingMode: { initiatedByMe: false },
+			unreadCount: 1
+		}
+	])
+})
+
+it('does not give a buffered timer without a setting time the time and mode of another setting', () => {
+	const ev = makeEventBuffer(makeTestLogger())
+	const received: ChatUpdate[] = []
+	ev.on('chats.update', updates => received.push(...updates))
+	const id = '11@lid'
+	const known = { id, ephemeralExpiration: 86400, ephemeralSettingTimestamp: 200, disappearingMode: {} }
+	for (const ephemeralExpiration of [86400, 604800]) {
+		ev.buffer()
+		ev.emit('chats.update', [{ ...known }])
+		ev.emit('chats.update', [{ id, ephemeralExpiration }])
+		ev.flush()
+	}
+
+	expect(received).toEqual([known, { id, ephemeralExpiration: 604800 }])
+
+	// an older setting still loses, a newer one wins
+	for (const ephemeralSettingTimestamp of [100, 300]) {
+		ev.buffer()
+		ev.emit('chats.update', [{ ...known }])
+		ev.emit('chats.update', [{ id, ephemeralExpiration: 604800 }])
+		ev.emit('chats.update', [{ ...known, ephemeralSettingTimestamp }])
+		ev.flush()
+	}
+
+	expect(received.slice(2)).toEqual([
+		{ id, ephemeralExpiration: 604800 },
+		{ ...known, ephemeralSettingTimestamp: 300 }
+	])
+
+	// also after the chat itself arrives, with or without a newer message than the update
+	const upserted: BaileysEventMap['chats.upsert'] = []
+	ev.on('chats.upsert', chats => upserted.push(...chats))
+	for (const conversationTimestamp of [1, 3]) {
+		ev.buffer()
+		ev.emit('chats.update', [{ ...known, conversationTimestamp: 2 }])
+		ev.emit('chats.update', [{ id, ephemeralExpiration: 604800 }])
+		ev.emit('chats.upsert', [{ id, conversationTimestamp }])
+		ev.emit('chats.update', [{ ...known, ephemeralSettingTimestamp: 100 }])
+		ev.flush()
+	}
+
+	expect(upserted).toEqual([
+		{ id, conversationTimestamp: 2, ephemeralExpiration: 604800 },
+		{ id, conversationTimestamp: 3, ephemeralExpiration: 604800 }
+	])
+})
