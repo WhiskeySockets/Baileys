@@ -573,7 +573,7 @@ mod js_value_tests {
     }
 
     #[test]
-    fn a_buffer_json_envelope_with_unreadable_data_is_absent() {
+    fn a_buffer_json_envelope_with_unreadable_data_is_an_error() {
         let envelope = js_sys::Object::new();
         js_sys::Reflect::set(&envelope, &JsValue::from_str("type"), &"Buffer".into()).unwrap();
         js_sys::Reflect::set(
@@ -584,7 +584,7 @@ mod js_value_tests {
         .unwrap();
         let holder = object_with("seed", envelope.into());
 
-        assert_eq!(get_bytes_from_buffer_json(&holder, "seed").unwrap(), None);
+        assert!(get_bytes_from_buffer_json(&holder, "seed").is_err());
     }
 }
 
