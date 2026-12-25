@@ -58,6 +58,14 @@ const contents: Record<string, proto.IMessage> = {
 	'a class instance': proto.Message.fromObject({ conversation: 'hello', messageContextInfo: context() })
 }
 
+const errorOf = (work: () => unknown) => {
+	try {
+		work()
+	} catch (error) {
+		return error
+	}
+}
+
 describe('encodeMessageOnce', () => {
 	it.each(Object.entries(contents))('gives the bytes of the plain encoder for %s', (_, message) => {
 		expect(once(message)).toEqual(plain(message))
@@ -111,6 +119,49 @@ describe('encodeMessageOnce', () => {
 
 		const withText = { ...wrap(message), conversation: 'extra' }
 		expect(once(withText)).toEqual(plain(withText))
+
+		const withHiddenHash = wrap(message)
+		Object.defineProperty(withHiddenHash.deviceSentMessage, 'phash', { value: '2:abcdef' })
+		expect(once(withHiddenHash)).toEqual(plain(withHiddenHash))
+	})
+
+	it('leaves out inherited fields, as the plain encoder does', () => {
+		const inherit = (from: object, own: object = {}) => Object.assign(Object.create(from), own)
+		const copy = wrap({ conversation: 'hello', messageContextInfo: context() })
+		const { deviceSentMessage, messageContextInfo } = copy
+		const { destinationJid, message } = deviceSentMessage!
+		for (const inherited of [
+			inherit(copy),
+			inherit({ messageContextInfo }, { deviceSentMessage }),
+			{ deviceSentMessage: inherit({ destinationJid }, { message }) },
+			{ deviceSentMessage: inherit({ message }, { destinationJid }) }
+		]) {
+			expect(once(inherited)).toEqual(plain(inherited))
+		}
+	})
+
+	it('refuses the same nested messages as the plain encoder', () => {
+		const nested = (levels: number) => {
+			let message: proto.IMessage = { conversation: 'hello' }
+			for (let level = 0; level < levels; level++) message = { ephemeralMessage: { message } }
+			return message
+		}
+
+		// a level adds two to the depth, and so does the copy for our own devices; the limit is 100
+		for (const levels of [48, 49, 50, 51]) {
+			const message = nested(levels)
+			for (const items of [
+				[wrap(message), message],
+				[message, wrap(message)]
+			]) {
+				const encoded: EncodedMessages = new Map()
+				for (const item of items) {
+					const error = errorOf(() => plain(item))
+					expect(!!error).toBe(levels + (item === message ? 0 : 1) > 50)
+					expect(errorOf(() => once(item, encoded))).toEqual(error)
+				}
+			}
+		}
 	})
 
 	it('handles a copy without content or without a chat', () => {
@@ -124,13 +175,6 @@ describe('encodeMessageOnce', () => {
 
 	it('throws what the plain encoder throws for content it cannot encode', () => {
 		const broken = { extendedTextMessage: { text: 5 } } as unknown as proto.IMessage
-		const errorOf = (work: () => unknown) => {
-			try {
-				work()
-			} catch (error) {
-				return error
-			}
-		}
 
 		expect(errorOf(() => once(wrap(broken)))).toEqual(errorOf(() => plain(wrap(broken))))
 	})

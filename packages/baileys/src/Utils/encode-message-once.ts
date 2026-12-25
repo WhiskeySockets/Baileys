@@ -9,23 +9,30 @@ const DEVICE_SENT_MESSAGE_TAG = (31 << 3) | 2
 const DEVICE_SENT_MESSAGE_CONTENT_TAG = (2 << 3) | 2
 const MESSAGE_CONTEXT_INFO_TAG = (35 << 3) | 2
 
-const hasOnlyKeys = (value: object, first: string, second: string) => {
-	for (const key of Object.keys(value)) {
-		if (key !== first && key !== second) return false
-	}
+/** The generated encoders take the depth of a message as well, to refuse content that is nested too deeply. */
+type EncodeAtDepth<T> = (
+	message: T,
+	writer: ReturnType<typeof proto.Message.encode> | undefined,
+	depth: number
+) => typeof writer
 
-	return true
-}
+/** The generated encoders skip inherited fields. */
+const isOwn = (value: object, key: string) => Object.prototype.hasOwnProperty.call(value, key)
+
+const hasOnlyKeys = (value: object, first: string, second: string) =>
+	Object.getOwnPropertyNames(value).every(key => key === first || key === second)
 
 /**
- * Encodes the copy of a sent message for our own devices around the bytes of the message itself.
- * Returns undefined for a copy with any other field, which a patch hook may have added.
+ * Encodes the copy of a sent message for our own devices around the bytes of the message itself, and keeps those.
+ * Returns undefined for a copy that has to be encoded by itself, such as one with any other field.
  */
 const encodeDeviceSentMessage = (message: proto.IMessage, encoded: EncodedMessages): Uint8Array | undefined => {
 	const { deviceSentMessage, messageContextInfo } = message
 	const content = deviceSentMessage?.message
 	if (
 		!content ||
+		!isOwn(message, 'deviceSentMessage') ||
+		!isOwn(deviceSentMessage, 'message') ||
 		!hasOnlyKeys(message, 'deviceSentMessage', 'messageContextInfo') ||
 		!hasOnlyKeys(deviceSentMessage, 'destinationJid', 'message')
 	) {
@@ -34,15 +41,24 @@ const encodeDeviceSentMessage = (message: proto.IMessage, encoded: EncodedMessag
 
 	// at the depth limit of the wrappers, content can need one more wrapper than inside this copy
 	if (toWireContent(content) !== content) return undefined
+	// these bytes were not checked against the nesting limit at the depth they would have here
+	if (encoded.has(content)) return undefined
 
-	const contentBytes = encodeMessageOnce(content, encoded)
+	const contentBytes = (proto.Message.encode as EncodeAtDepth<proto.IMessage>)(content, undefined, 2)!.finish()
+	encoded.set(content, contentBytes)
+
 	// the generated encoder has no way to take encoded content, so the fields are written here in its order
 	const writer = proto.Message.DeviceSentMessage.encode({})
 	writer.uint32(DEVICE_SENT_MESSAGE_TAG).fork()
-	proto.Message.DeviceSentMessage.encode({ destinationJid: deviceSentMessage.destinationJid }, writer)
+	if (isOwn(deviceSentMessage, 'destinationJid')) {
+		proto.Message.DeviceSentMessage.encode({ destinationJid: deviceSentMessage.destinationJid }, writer)
+	}
+
 	writer.uint32(DEVICE_SENT_MESSAGE_CONTENT_TAG).bytes(contentBytes).ldelim()
-	if (messageContextInfo) {
-		proto.MessageContextInfo.encode(messageContextInfo, writer.uint32(MESSAGE_CONTEXT_INFO_TAG).fork()).ldelim()
+	if (messageContextInfo && isOwn(message, 'messageContextInfo')) {
+		const context = writer.uint32(MESSAGE_CONTEXT_INFO_TAG).fork()
+		;(proto.MessageContextInfo.encode as EncodeAtDepth<proto.IMessageContextInfo>)(messageContextInfo, context, 1)
+		context.ldelim()
 	}
 
 	return writer.finish()
