@@ -55,7 +55,7 @@ Versions are `<major>.<revision>.<patch>`:
 
 - `<revision>` is the WhatsApp Web client revision the schema was extracted from (the third number of the WA Web version `2.3000.<revision>`).
 - `<patch>` counts changes to protococktail itself on the same revision, such as a field number corrected by hand or a packaging change. A patch never changes what Baileys or its users see.
-- `<major>` goes up only when Baileys fails against a new schema (type check, build or tests). A major release may drop types and change things drastically.
+- `<major>` goes up only when WhatsApp removes, renames or rewrites something and Baileys no longer type-checks against the new schema. Additions never raise it: Baileys must not keep its own copy of a WhatsApp enum that has to list every value. A major release may drop types and change things drastically.
 
 Within a major, nothing is dropped: a top-level message or enum that is missing from a new revision keeps its last known definition, marked `/// Not in WhatsApp Web since revision <n>.`. The live client leaves lazy-loaded modules out, and WhatsApp deletes types that published Baileys releases still decode, so dropping them would break existing users on a caret update. A major bump removes those kept types.
 
@@ -76,7 +76,7 @@ pnpm --filter protococktail run update -- --cellar 1057172481    # a stored cell
 `update` runs, in order:
 
 1. `scripts/extract.mjs` reads the `internalSpec` definitions from the modules in `scripts/modules.json`. `scripts/extract-data.mjs` extracts the five data sets from the same revision and prints which sets changed. Fields WhatsApp marks required are written without a label (proto3 implicit presence), as in every earlier release.
-2. Writes `metadata.json`, regenerates the bindings, and runs `buf breaking` against the previous `WAProto.proto`. A new revision gets `<major>.<revision>.0` and a same-revision schema or data change increments the patch. `buf breaking` findings are printed but do not change the major. The major goes up only when Baileys fails against the new schema (`scripts/gate.sh`), and then `scripts/bump-major.mjs` sets `<major + 1>.<revision>.0`. Baileys keeps depending on `^<major>` until a Baileys patch adapts to the change and moves to the new major; in the monorepo that adaptation goes in the same update PR, because Baileys builds against the workspace copy.
+2. Writes `metadata.json`, regenerates the bindings, and runs `buf breaking` against the previous `WAProto.proto`. A new revision gets `<major>.<revision>.0` and a same-revision schema or data change increments the patch. `buf breaking` findings are printed but do not change the major. The major goes up only when the Baileys type check in `scripts/gate.sh` fails, and then `scripts/bump-major.mjs` sets `<major + 1>.<revision>.0`. Baileys keeps depending on `^<major>` until a Baileys patch adapts to the change and moves to the new major; in the monorepo that adaptation goes in the same update PR, because Baileys builds against the workspace copy.
 3. `scripts/generate.mjs`: runs `pbjs`/`pbts` from protobufjs-cli, then `scripts/fix-imports.mjs` (ESM imports, `long` wiring, faster Long conversions), then appends `revision` and `waVersion`.
 
 The data extractor also runs on its own with `pnpm --filter protococktail extract-data -- --cellar <rev> --only wam,mex`.
@@ -100,9 +100,9 @@ A field can use a type from a module that is not in `modules.json`, which happen
 
 1. `pnpm --filter protococktail run update` against the live client. (`run` matters: without it pnpm runs its own dependency `update`.) If the schema and data come from two revisions during a rollout, it tries again.
 2. `scripts/gate.sh` runs the protococktail tests, the Baileys type check, build and test suite against the new schema.
-3. If the gate passes, the version stays on the current major. If it fails, `scripts/bump-major.mjs` moves to a new major, and the PR lists the failing steps; Baileys has to be adapted in that PR.
+3. If the Baileys type check fails, `scripts/bump-major.mjs` moves to a new major. Otherwise the version stays on the current major, even when a test fails. The PR lists the failing steps, and Baileys has to be adapted in that PR.
 4. Either way the workflow only opens the update PR, with `PERSONAL_TOKEN` so the full CI runs on it. Nothing is published from the PR branch.
-5. Nothing merges on its own: anyone who can push to the update branch could slip a change into an automatically merged PR. A maintainer reviews the diff and merges it once CI passes (the usual required reviews apply). If CI fails, bump the major (`node packages/proto/scripts/bump-major.mjs`) and fix Baileys in the same PR first.
+5. Nothing merges on its own: anyone who can push to the update branch could slip a change into an automatically merged PR. A maintainer reviews the diff and merges it once CI passes (the usual required reviews apply). If CI fails, fix Baileys in the same PR first.
 6. The merge changes `packages/proto/package.json` on `master`, and `.github/workflows/tag-proto.yml` tags `protococktail@<version>` on that commit, which publishes.
 
 Run it by hand from the Actions tab with `dry-run` to see the result without a PR or a release.

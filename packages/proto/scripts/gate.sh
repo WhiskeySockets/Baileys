@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs Baileys against the workspace protococktail. A failing step is the only thing that makes a
-# protococktail update a new major: `buf breaking` findings alone are reported, not enforced.
+# Runs Baileys against the workspace protococktail. A failing type check is the only thing that makes
+# a protococktail update a new major: other failures and `buf breaking` findings are reported.
 # The Baileys API gate is not part of this: Baileys re-exports `proto`, so every new revision changes
 # that surface, and a new revision is not a major on its own.
 #
