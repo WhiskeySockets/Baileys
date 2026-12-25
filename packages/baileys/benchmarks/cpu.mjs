@@ -1,8 +1,13 @@
 // CPU time of the cases in cases.mjs. CodSpeed runs this in CI; `pnpm --filter baileys bench` runs it on your machine.
+import { setFlagsFromString } from 'node:v8'
 import { withCodSpeed } from '@codspeed/tinybench-plugin'
 import { Bench } from 'tinybench'
 import { cpuCases } from './cases.mjs'
 import { loadLibrary } from './library.mjs'
+
+// By default V8 swaps in faster WASM code while the bridge runs, at a moment that differs between runs.
+// One run could then cost twice as much as the next. With this flag the final code runs from the start.
+setFlagsFromString('--no-liftoff')
 
 const { baileys } = await loadLibrary()
 const bench = withCodSpeed(new Bench({ time: 300, warmupTime: 100, throws: true }))
