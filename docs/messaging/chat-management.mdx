@@ -122,6 +122,23 @@ await sock.chatModify({
 )
 ```
 
+## Favorite chats
+
+`setFavorites` replaces the list of favorite chats, in order. It takes up to 100 people and groups. Build the new list from the last `favorites.update` event, because whatever you leave out is removed.
+
+```typescript
+let favorites: string[] = []
+
+sock.ev.on('favorites.update', ({ ids }) => {
+  favorites = ids
+})
+
+await sock.setFavorites([...favorites, jid])
+await sock.setFavorites([]) // remove all of them
+```
+
+If another device changes the list at the same moment, the call throws a `Boom` with status 409. Wait for the next `favorites.update` and try again. Favorites need a phone whose WhatsApp version supports them.
+
 ## Star / unstar a message
 
 Set `star: true` to star messages and `star: false` to unstar them. You can batch multiple messages in the same call. For someone else's message in a group, also pass its `participant` from the message key.

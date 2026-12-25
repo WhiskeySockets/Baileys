@@ -450,6 +450,14 @@ Every other event in `BaileysEventMap`, with its payload. The [API reference](/a
 | `chats.clear` | `{ id, keepStarred, messageRange }` | A chat was cleared on another device, or with `chatModify({ clear: true, lastMessages }, jid)` on this socket when `emitOwnEvents` is `true` (the default). Remove its messages up to `messageRange.lastMessageTimestamp`, or `messageRange.lastSystemMessageTimestamp` when that is not set. Keep the starred ones if `keepStarred` is `true`. |
 | `favorites.update` | `{ ids }` | The list of favorite chats changed. `ids` is the whole list, in order. |
 | `settings.update` | `{ setting, value }` | An account setting changed on another device: `locale`, `disableLinkPreviews`, `timeFormat`, `privacySettingRelayAllCalls`, `statusPrivacy`, `notificationActivitySetting` or `channelsPersonalisedRecommendation`. A change to `unarchiveChats` arrives as `creds.update` with `{ accountSettings: { unarchiveChats } }` instead. |
+| `labels.reorder` | `{ sortedLabelIds }` | The order of the labels changed. See [Change the order](/features/labels#change-the-order). |
+| `labels.sublist` | `{ type, predefinedId, chatId, subListId? }` | A chat joined (`set`) or left (`remove`) a sublist of a default label. |
+| `quick-replies.update` | `{ id, deleted, action }` | A quick reply was saved or deleted. See [Quick replies](/features/business#quick-replies). |
+| `chat-notes.update` | `{ id, deleted, chatJid?, type?, content?, createdAt?, modifiedAt? }` | A note about a customer was saved or removed. See [Notes about a customer](/features/business#notes-about-a-customer). |
+| `stickers.favorite` | `{ fileSha256, isFavorite, sticker }` | A sticker was added to your favorites or removed from them. |
+| `stickers.remove-recent` | `{ fileSha256, lastStickerSentTs? }` | A sticker was removed from the recent ones. Keep it if you sent it again after `lastStickerSentTs`. |
+| `call-log.sync` | `{ record }` | An entry of the call log, also for old calls during the first sync. Calls happening now arrive in `call`. |
+| `messaging-history.error` | `{ syncType?, chunkOrder?, retriable, attempts }` | A part of the history could not be downloaded or read. See [When a part is missing](/advanced/history-sync#when-a-part-is-missing). |
 | `chat-assignment.update` | `{ jid, agentId, ... }` | A chat was assigned to an agent. See [Chat assignment](/features/chat-assignment). |
 | `agent.update` | agent fields and `removed` | An agent was added, changed or removed. See [Chat assignment](/features/chat-assignment). |
 

@@ -7,10 +7,10 @@ Estes métodos funcionam quando a conta vinculada é uma conta do WhatsApp Busin
 
 ## Atualizar o perfil business
 
-`updateBussinesProfile` (com `s` duplo, como no código) altera só os campos que você passar.
+`updateBusinessProfile` altera só os campos que você passar. A grafia antiga, `updateBussinesProfile`, continua funcionando e faz o mesmo.
 
 ```typescript
-await sock.updateBussinesProfile({
+await sock.updateBusinessProfile({
   description: 'Fresh bread every morning',
   address: '1 Main Street',
   email: 'hello@example.com',
@@ -27,6 +27,21 @@ await sock.updateBussinesProfile({
 ```
 
 Os horários são minutos depois da meia-noite, como strings: `'480'` é 08:00. `day` é `sun`, `mon`, `tue`, `wed`, `thu`, `fri` ou `sat`. `mode` é `specific_hours`, `open_24h` ou `appointment_only`.
+
+Adicione uma `note` em `hours` para mostrar um texto ao lado deles, como o horário nos feriados.
+
+Você também pode definir as categorias, a posição no mapa e as áreas que atende. `radius` é em metros, e as categorias são os IDs de categoria do WhatsApp, que você pode ler em `categories` no perfil de uma empresa.
+
+```typescript
+await sock.updateBusinessProfile({
+  categories: ['123456789012345'],
+  latitude: 38.7223,
+  longitude: -9.1393,
+  serviceAreas: [{ areaDescription: 'Lisbon', radius: 5000, latitude: 38.7223, longitude: -9.1393 }]
+})
+```
+
+Uma lista vazia limpa `categories`, `serviceAreas` ou `websites`. Algumas contas também têm um `priceTier`; passe `null` para limpá-lo.
 
 ## Foto de capa
 
@@ -57,6 +72,15 @@ Cada `Product` tem `id`, `name`, `description`, `price`, `currency`, `retailerId
 const { collections } = await sock.getCollections(businessJid)
 ```
 
+Para ler um único produto ou uma única coleção, use `getCatalogProduct` e `getCollection`. Os dois leem o seu próprio catálogo quando você omite `jid`. Passe `nextPageCursor` de volta como `cursor` para obter os próximos produtos da coleção.
+
+```typescript
+const loaf = await sock.getCatalogProduct(productId, businessJid) // undefined when it doesn't exist
+
+const { collection, nextPageCursor: next } = await sock.getCollection(collectionId, { jid: businessJid, limit: 10 })
+console.log(collection.name, collection.products.length, next)
+```
+
 ## Gerenciar os seus produtos
 
 ```typescript
@@ -85,6 +109,30 @@ const { deleted } = await sock.productDelete([product.id])
 `price` é o preço vezes 1000, tanto aqui quanto nos produtos e pedidos que você lê: `6500` é 6,50. O Baileys envia as imagens por você. `productUpdate` aceita os mesmos campos que `productCreate`, exceto `originCountryCode`. Defina `isHidden: true` para esconder um produto dos clientes.
 
 `productCreate` sempre precisa de `originCountryCode`. Passe `undefined` para um produto sem país de origem.
+
+Para mudar só se os clientes veem um produto, ou se podem usar o carrinho, não é preciso editar mais nada:
+
+```typescript
+await sock.setProductVisibility(product.id, false) // hide it
+await sock.setCartEnabled(false) // customers can't use the cart
+```
+
+`setCartEnabled` retorna a configuração como o WhatsApp a salvou.
+
+## Gerenciar as suas coleções
+
+```typescript
+const { id, reviewStatus } = await sock.createCollection('Breads', [product.id])
+
+await sock.updateCollection(id, { name: 'Fresh breads', add: [otherProductId], remove: [product.id] })
+
+// move it from the third place to the first
+await sock.reorderCollections([{ id, fromIndex: 2, toIndex: 0 }])
+
+await sock.deleteCollections([id])
+```
+
+O WhatsApp analisa as coleções antes que os clientes as vejam; `reviewStatus` diz em que ponto isso está. Apagar uma coleção mantém os produtos dela no catálogo.
 
 ## Enviar um produto
 
@@ -124,6 +172,21 @@ sock.ev.on('messages.upsert', async ({ messages }) => {
 })
 ```
 
+Os produtos também podem ter um `subtotal`, as `properties` escolhidas (como um tamanho) e um `thumbnailId`. Com `sellerJid`, o pedido pode ter `createdAt`.
+
+### Conferir o carrinho antes de um pedido
+
+`refreshCart` lê os preços e o estoque atuais de produtos do catálogo de um vendedor. Ele não faz um pedido.
+
+```typescript
+const { products: current, price } = await sock.refreshCart(sellerJid, [productId])
+for (const item of current) {
+  console.log(item.name, item.price, item.currency, item.status, item.maxAvailable)
+}
+```
+
+O WhatsApp envia esses valores como texto, e o Baileys os retorna sem alterar para não perder nenhum dígito. `price` tem os totais quando o WhatsApp os calcula.
+
 ## Respostas rápidas
 
 Respostas rápidas são respostas salvas com um atalho. O Baileys as grava no app state, que os seus outros dispositivos sincronizam.
@@ -142,6 +205,40 @@ await sock.removeQuickReply(timestamp)
 ```
 
 O `timestamp` identifica a resposta rápida. Guarde-o para editá-la ou removê-la depois. Quando você o omite, o Baileys usa o horário atual. Você também pode passar `keywords` e `count`; vínculos com etiquetas não são enviados.
+
+`quick-replies.update` traz as respostas salvas durante a primeira sincronização e cada mudança depois dela. Use o `id` dele como `timestamp` para editar ou remover uma resposta.
+
+```typescript
+import type { proto } from 'baileys'
+
+const replies = new Map<string, proto.SyncActionValue.IQuickReplyAction>()
+
+sock.ev.on('quick-replies.update', ({ id, deleted, action }) => {
+  if (deleted) {
+    replies.delete(id)
+  } else {
+    replies.set(id, action)
+  }
+})
+```
+
+## Notas sobre um cliente
+
+`upsertChatNote` salva uma nota privada em uma conversa. O cliente não a vê, e ela chega aos seus outros dispositivos. Uma nota tem até 5.000 caracteres de texto.
+
+```typescript
+const noteId = await sock.upsertChatNote(customerLid, { content: 'Prefers morning deliveries' })
+
+sock.ev.on('chat-notes.update', note => {
+  if (note.deleted) {
+    console.log('note removed:', note.id)
+  } else {
+    console.log(note.chatJid, note.content, note.createdAt)
+  }
+})
+```
+
+Use o LID do cliente, ou um número de telefone cujo LID o Baileys já conhece. Para editar uma nota, use o LID e passe o `id` e o `createdAt` que vieram no evento. O WhatsApp Web não tem como apagar uma nota, então o Baileys também não, mas ele avisa quando uma nota é removida em outro lugar.
 
 ## Etiquetas
 

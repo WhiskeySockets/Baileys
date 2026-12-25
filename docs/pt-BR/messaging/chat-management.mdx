@@ -122,6 +122,23 @@ await sock.chatModify({
 )
 ```
 
+## Conversas favoritas
+
+`setFavorites` substitui a lista de conversas favoritas, em ordem. Ela aceita até 100 pessoas e grupos. Monte a nova lista a partir do último evento `favorites.update`, porque o que você deixar de fora é removido.
+
+```typescript
+let favorites: string[] = []
+
+sock.ev.on('favorites.update', ({ ids }) => {
+  favorites = ids
+})
+
+await sock.setFavorites([...favorites, jid])
+await sock.setFavorites([]) // remove all of them
+```
+
+Se outro dispositivo mudar a lista no mesmo momento, a chamada lança um `Boom` com status 409. Espere o próximo `favorites.update` e tente de novo. Os favoritos precisam de um celular cuja versão do WhatsApp tenha suporte a eles.
+
 ## Favoritar / desfavoritar mensagem
 
 Use `star: true` para favoritar e `star: false` para desfavoritar. Você pode incluir várias mensagens na mesma chamada. Para a mensagem de outra pessoa em um grupo, passe também o `participant` da chave da mensagem.

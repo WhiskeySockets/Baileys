@@ -133,3 +133,15 @@ await sock.fetchRecentConversations(10, 10)
 The answer arrives in `messaging-history.set` with `syncType` set to `proto.HistorySync.HistorySyncType.RECENT_CONVERSATIONS_ON_DEMAND`.
 
 Both need the phone to be online, and older WhatsApp versions may not answer `fetchRecentConversations`.
+
+## When a part is missing
+
+The history arrives in parts. If the network fails while Baileys downloads one of the first parts, it tries twice more. When a part still can't be downloaded or read, `messaging-history.error` tells you which one, and nothing from it is imported.
+
+```typescript
+sock.ev.on('messaging-history.error', ({ syncType, chunkOrder, attempts }) => {
+  console.log('missing history chunk', syncType, chunkOrder, 'after', attempts, 'attempts')
+})
+```
+
+`retriable` is `true` when it looks like a temporary network problem. Baileys doesn't ask the phone for the part again. To get older messages of one chat, use `fetchMessageHistory`.

@@ -7,10 +7,10 @@ These methods work when the linked account is a WhatsApp Business account. To re
 
 ## Update the business profile
 
-`updateBussinesProfile` (spelled with a double `s`, as in the code) changes only the fields you pass.
+`updateBusinessProfile` changes only the fields you pass. The older spelling, `updateBussinesProfile`, still works and does the same.
 
 ```typescript
-await sock.updateBussinesProfile({
+await sock.updateBusinessProfile({
   description: 'Fresh bread every morning',
   address: '1 Main Street',
   email: 'hello@example.com',
@@ -27,6 +27,21 @@ await sock.updateBussinesProfile({
 ```
 
 Times are minutes after midnight, as strings: `'480'` is 08:00. `day` is one of `sun`, `mon`, `tue`, `wed`, `thu`, `fri` and `sat`. `mode` is `specific_hours`, `open_24h` or `appointment_only`.
+
+Add a `note` to `hours` to show a text next to them, such as holiday hours.
+
+You can also set the categories, the position on the map and the areas you serve. `radius` is in meters, and categories are WhatsApp's category IDs, which you can read from `categories` in a business profile.
+
+```typescript
+await sock.updateBusinessProfile({
+  categories: ['123456789012345'],
+  latitude: 38.7223,
+  longitude: -9.1393,
+  serviceAreas: [{ areaDescription: 'Lisbon', radius: 5000, latitude: 38.7223, longitude: -9.1393 }]
+})
+```
+
+An empty list clears `categories`, `serviceAreas` or `websites`. Some accounts also have a `priceTier`; pass `null` to clear it.
 
 ## Cover photo
 
@@ -57,6 +72,15 @@ Each `Product` has `id`, `name`, `description`, `price`, `currency`, `retailerId
 const { collections } = await sock.getCollections(businessJid)
 ```
 
+To read a single product or a single collection, use `getCatalogProduct` and `getCollection`. Both read your own catalog when you leave out `jid`. Pass `nextPageCursor` back as `cursor` to get the next products of the collection.
+
+```typescript
+const loaf = await sock.getCatalogProduct(productId, businessJid) // undefined when it doesn't exist
+
+const { collection, nextPageCursor: next } = await sock.getCollection(collectionId, { jid: businessJid, limit: 10 })
+console.log(collection.name, collection.products.length, next)
+```
+
 ## Manage your products
 
 ```typescript
@@ -85,6 +109,30 @@ const { deleted } = await sock.productDelete([product.id])
 `price` is the price times 1000, both here and in the products and orders you read: `6500` is 6.50. Baileys uploads the images for you. `productUpdate` takes the same fields as `productCreate` except `originCountryCode`. Set `isHidden: true` to hide a product from customers.
 
 `productCreate` always needs `originCountryCode`. Pass `undefined` for a product without a country of origin.
+
+To change only whether customers see a product, or whether they can use the cart, you don't need to edit anything else:
+
+```typescript
+await sock.setProductVisibility(product.id, false) // hide it
+await sock.setCartEnabled(false) // customers can't use the cart
+```
+
+`setCartEnabled` returns the setting as WhatsApp saved it.
+
+## Manage your collections
+
+```typescript
+const { id, reviewStatus } = await sock.createCollection('Breads', [product.id])
+
+await sock.updateCollection(id, { name: 'Fresh breads', add: [otherProductId], remove: [product.id] })
+
+// move it from the third place to the first
+await sock.reorderCollections([{ id, fromIndex: 2, toIndex: 0 }])
+
+await sock.deleteCollections([id])
+```
+
+WhatsApp reviews collections before customers see them; `reviewStatus` says where that stands. Deleting a collection keeps its products in the catalog.
 
 ## Send a product
 
@@ -124,6 +172,21 @@ sock.ev.on('messages.upsert', async ({ messages }) => {
 })
 ```
 
+Products can also have a `subtotal`, the chosen `properties` (such as a size) and a `thumbnailId`. With `sellerJid`, the order can have `createdAt`.
+
+### Check the cart before an order
+
+`refreshCart` reads the current prices and stock of products in a seller's catalog. It doesn't place an order.
+
+```typescript
+const { products: current, price } = await sock.refreshCart(sellerJid, [productId])
+for (const item of current) {
+  console.log(item.name, item.price, item.currency, item.status, item.maxAvailable)
+}
+```
+
+WhatsApp sends these amounts as text, and Baileys returns them unchanged so no digits get lost. `price` has the totals when WhatsApp calculates them.
+
 ## Quick replies
 
 Quick replies are saved answers with a shortcut. Baileys writes them to app state, which your other devices sync.
@@ -142,6 +205,40 @@ await sock.removeQuickReply(timestamp)
 ```
 
 The `timestamp` identifies the quick reply. Keep it to edit or remove it later. When you leave it out, Baileys uses the current time. You can also pass `keywords` and `count`; label links are not sent.
+
+`quick-replies.update` gives you the saved replies during the first sync, and every change after that. Use its `id` as the `timestamp` to edit or remove a reply.
+
+```typescript
+import type { proto } from 'baileys'
+
+const replies = new Map<string, proto.SyncActionValue.IQuickReplyAction>()
+
+sock.ev.on('quick-replies.update', ({ id, deleted, action }) => {
+  if (deleted) {
+    replies.delete(id)
+  } else {
+    replies.set(id, action)
+  }
+})
+```
+
+## Notes about a customer
+
+`upsertChatNote` saves a private note on a chat. The customer doesn't see it, and it reaches your other devices. A note is up to 5,000 characters of text.
+
+```typescript
+const noteId = await sock.upsertChatNote(customerLid, { content: 'Prefers morning deliveries' })
+
+sock.ev.on('chat-notes.update', note => {
+  if (note.deleted) {
+    console.log('note removed:', note.id)
+  } else {
+    console.log(note.chatJid, note.content, note.createdAt)
+  }
+})
+```
+
+Use the customer's LID, or a phone number whose LID Baileys already knows. To edit a note, use the LID and pass the `id` and `createdAt` you got from the event. WhatsApp Web has no way to delete a note, so Baileys doesn't either, but it reports notes removed elsewhere.
 
 ## Labels
 
