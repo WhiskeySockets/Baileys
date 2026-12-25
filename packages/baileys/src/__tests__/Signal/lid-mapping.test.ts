@@ -3,10 +3,13 @@ import P from 'pino'
 import { LIDMappingStore } from '../../Signal/lid-mapping'
 import type {
 	LIDMapping,
+	SignalDataSet,
 	SignalDataTypeMap,
+	SignalKeyStore,
 	SignalKeyStoreWithRecordTransaction,
 	SignalKeyStoreWithTransaction
 } from '../../Types'
+import { addTransactionCapability, makeCacheableSignalKeyStore } from '../../Utils/auth-utils'
 
 const HOSTED_DEVICE_ID = 99
 
@@ -271,6 +274,38 @@ describe('LIDMappingStore', () => {
 			await store.storeLIDPNMappings([{ lid: '902@lid', pn: '112@s.whatsapp.net' }], { emit: false })
 
 			expect(received).toEqual([{ lid: '900@hosted.lid', pn: '111@hosted' }])
+		})
+
+		it('keeps a new LID that was saved while the old one was being read', async () => {
+			const rows: Record<string, string | null> = { '111': '900', '900_reverse': '111' }
+			let release: (() => void) | undefined
+			let hold = true
+			const store = {
+				get: async (_type: string, ids: string[]) => {
+					const found = Object.fromEntries(ids.filter(id => rows[id]).map(id => [id, rows[id]]))
+					if (hold) {
+						hold = false
+						await new Promise<void>(resolve => (release = resolve))
+					}
+
+					return found
+				},
+				set: async (data: SignalDataSet) => void Object.assign(rows, data['lid-mapping'])
+			} as unknown as SignalKeyStore
+			const keys = addTransactionCapability(makeCacheableSignalKeyStore(store), logger, {
+				maxCommitRetries: 1,
+				delayBetweenTriesMs: 1
+			})
+			const mappings = makeStore(keys, logger)
+
+			const pn = '111@s.whatsapp.net'
+			const early = mappings.getLIDForPN(pn)
+			while (!release) await new Promise(resolve => setImmediate(resolve))
+			await mappings.storeLIDPNMappings([{ lid: '901@lid', pn }])
+			release()
+			expect(await early).toBe('901@lid')
+			expect(await mappings.getLIDForPN(pn)).toBe('901@lid')
+			expect(await mappings.getPNForLID('901@lid')).toBe('111:0@s.whatsapp.net')
 		})
 	})
 })

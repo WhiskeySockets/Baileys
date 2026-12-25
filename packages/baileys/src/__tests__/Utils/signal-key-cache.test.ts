@@ -4,7 +4,7 @@ import { randomBytes } from 'crypto'
 import { LRUCache } from 'lru-cache'
 import { setFlagsFromString } from 'v8'
 import { runInNewContext } from 'vm'
-import type { KeyPair } from '../../Types'
+import type { KeyPair, SignalDataSet, SignalKeyStore } from '../../Types'
 import { makeCacheableSignalKeyStore } from '../../Utils/auth-utils'
 import { SignalKeyCache } from '../../Utils/signal-key-cache'
 
@@ -73,12 +73,12 @@ describe('SignalKeyCache', () => {
 
 		const rows: Record<string, string> = {}
 		const get = jest.fn(async (_type: string, ids: string[]) =>
-			Object.fromEntries(ids.filter(id => rows[id]).map(id => [id, rows[id]]))
+			Object.fromEntries(ids.filter(id => rows[id]).map(id => [id, rows[id]!]))
 		)
 		const store = {
 			get,
 			set: async (data: SignalDataSet) => {
-				for (const [id, value] of Object.entries(data['lid-mapping'] ?? {})) {
+				for (const [id, value] of Object.entries(data['lid-mapping'] ?? {}) as [string, string | null][]) {
 					if (value === null) delete rows[id]
 					else rows[id] = value
 				}

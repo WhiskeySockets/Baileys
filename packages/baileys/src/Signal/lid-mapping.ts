@@ -264,6 +264,9 @@ export class LIDMappingStore {
 			const pnUsers = [...new Set(pending.map(item => item.pnUser))]
 			const stored = await this.keys.get('lid-mapping', pnUsers)
 			for (const pnUser of pnUsers) {
+				// saved during the read, so it's newer than what the read found
+				if (this.mappingCache.get(`pn:${pnUser}`)) continue
+
 				const lidUser = stored[pnUser]
 				if (lidUser && typeof lidUser === 'string') {
 					this.mappingCache.set(`pn:${pnUser}`, lidUser)
