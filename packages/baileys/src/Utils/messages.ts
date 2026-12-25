@@ -838,9 +838,6 @@ export const generateWAMessageContent = async (
 				}
 				break
 		}
-	} else if (hasOptionalProperty(message, 'ptv') && message.ptv && !(options.jid && isJidNewsletter(options.jid))) {
-		const { videoMessage } = await prepareWAMessageMedia({ video: message.video }, options)
-		m.ptvMessage = videoMessage
 	} else if (hasNonNullishProperty(message, 'product')) {
 		const { imageMessage } = await prepareWAMessageMedia({ image: message.product.productImage }, options)
 		m.productMessage = WAProto.Message.ProductMessage.create({
