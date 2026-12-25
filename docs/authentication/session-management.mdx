@@ -110,7 +110,7 @@ A change is saved when `keys.set()` or `saveCreds()` resolves, and a crash of yo
 | `'normal'` (default) | The latest changes, since SQLite last copied its write-ahead log into the database. The file stays intact, but contacts may fail to decrypt some messages until their sessions are renewed. |
 | `'full'` | Nothing that was saved. Each change waits for the disk, so writes are slower. |
 
-In both modes SQLite runs on the JavaScript thread. If another process holds a lock on the file, a write waits up to 5 seconds and blocks everything else in your process.
+In both modes SQLite runs on the JavaScript thread. If another process holds a lock on the file, Baileys tries again in the background for up to 5 seconds, and the rest of your process keeps running. Three things still block it, for up to 5 seconds each: `close()` and the end of the process, which save what is still open, and the first save after pairing, because WhatsApp is told right after it that the device is linked. If you pass your own `database`, its own timeout applies.
 
 ## useMultiFileAuthState
 

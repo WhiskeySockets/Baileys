@@ -5,6 +5,7 @@ import { createHash } from 'crypto'
 import { existsSync, statSync } from 'fs'
 import { proto } from 'protococktail'
 import type { AuthenticationCreds, AuthenticationState, SignalDataTypeMap } from '../Types'
+import { runOutsideContext } from './async-context'
 import { initAuthCreds } from './auth-utils'
 import { BufferJSON, delay } from './generics'
 import { makeMutex } from './make-mutex'
@@ -85,6 +86,8 @@ interface SqliteConnection {
 	prepare(sql: string): SqliteStatement
 	/** Runs `fn` inside `BEGIN IMMEDIATE … COMMIT`; any throw rolls the whole call back. */
 	immediateTransaction<A>(fn: (arg: A) => void): (arg: A) => void
+	/** Whether the application has a transaction open on its handle. */
+	inTransaction(): boolean
 	close(): void
 }
 
@@ -110,6 +113,7 @@ const wrapBetterSqlite = (db: BetterSqliteDatabase): SqliteConnection => ({
 		const tx = db.transaction(fn)
 		return arg => tx.immediate(arg)
 	},
+	inTransaction: () => db.inTransaction,
 	close: () => {
 		db.close()
 	}
@@ -198,6 +202,7 @@ const wrapBuiltinSqlite = (
 			throw err
 		}
 	},
+	inTransaction: () => (db as BunSqliteDatabase).inTransaction || (db as NodeSqliteDatabase).isTransaction || false,
 	close: () => {
 		// Bun's plain close leaves retained prepared statements (and their
 		// native connection) alive. `close(true)` — Bun's `throwOnError`
@@ -265,6 +270,80 @@ const errorMessage = (err: unknown) => (err instanceof Error ? err.message : Str
 const withCause = (message: string, cause: unknown): Error => Object.assign(new Error(message), { cause })
 
 /**
+ * Short synchronous SQLite busy timeout so a locked file never stalls the event
+ * loop for seconds; retries happen asynchronously up to {@link BUSY_MAX_WAIT_MS}.
+ */
+const SYNC_BUSY_TIMEOUT_MS = 5
+/** Total wall time we keep retrying asynchronously on SQLITE_BUSY (matches SQLite's previous 5s wait). */
+const BUSY_MAX_WAIT_MS = 5_000
+const BUSY_INITIAL_DELAY_MS = 5
+const BUSY_MAX_DELAY_MS = 25
+
+const SQLITE_BUSY_CODE = 5
+const SQLITE_LOCKED_CODE = 6
+// SQLITE_BUSY_SNAPSHOT (517) inside an external transaction cannot succeed on retry without rolling back.
+const SQLITE_BUSY_SNAPSHOT_CODE = 517
+
+const isSqliteBusyError = (err: unknown): boolean => {
+	if (!err || typeof err !== 'object') return false
+	const rec = err as { code?: unknown; errcode?: unknown; errno?: unknown; message?: unknown }
+	if (typeof rec.code === 'string') {
+		if (rec.code === 'SQLITE_BUSY_SNAPSHOT') return false
+		if (rec.code === 'SQLITE_BUSY' || rec.code.startsWith('SQLITE_BUSY_') || rec.code === 'SQLITE_LOCKED') {
+			return true
+		}
+	}
+
+	const num = typeof rec.errcode === 'number' ? rec.errcode : typeof rec.errno === 'number' ? rec.errno : undefined
+	if (num !== undefined) {
+		if (num === SQLITE_BUSY_SNAPSHOT_CODE) return false
+		const primary = num & 0xff
+		if (primary === SQLITE_BUSY_CODE || primary === SQLITE_LOCKED_CODE) return true
+	}
+
+	return typeof rec.message === 'string' && /database(?: table)? is locked|SQLITE_BUSY/i.test(rec.message)
+}
+
+const setBusyTimeout = (db: SqliteConnection, ms: number) => db.exec(`PRAGMA busy_timeout = ${ms}`)
+
+const retryBusyAsync = async <T>(
+	fn: () => T,
+	firstErr: unknown,
+	maxWaitMs: number,
+	assertStillOpen?: () => void
+): Promise<T> => {
+	const deadline = performance.now() + maxWaitMs
+	let lastErr = firstErr
+	let waitMs = BUSY_INITIAL_DELAY_MS
+	while (true) {
+		const remaining = deadline - performance.now()
+		if (remaining <= 0) throw lastErr
+		await delay(Math.min(waitMs, remaining))
+		assertStillOpen?.()
+		try {
+			return fn()
+		} catch (err) {
+			if (!isSqliteBusyError(err)) throw err
+			lastErr = err
+			waitMs = Math.min(waitMs + 5, BUSY_MAX_DELAY_MS)
+		}
+	}
+}
+
+/**
+ * Runs `fn` synchronously on the uncontended fast path; if SQLite reports
+ * `SQLITE_BUSY` and `maxWaitMs > 0`, yields to the event loop and retries up to `maxWaitMs`.
+ */
+const runWithBusyRetry = <T>(fn: () => T, maxWaitMs: number, assertStillOpen?: () => void): T | Promise<T> => {
+	try {
+		return fn()
+	} catch (err) {
+		if (maxWaitMs <= 0 || !isSqliteBusyError(err)) throw err
+		return retryBusyAsync(fn, err, maxWaitMs, assertStillOpen)
+	}
+}
+
+/**
  * Open `dbPath` with the requested driver, or pick one: the built-in on Bun,
  * where better-sqlite3 cannot run; elsewhere better-sqlite3 if it imports,
  * else `node:sqlite`; else throw an error naming the options.
@@ -275,10 +354,10 @@ async function openSqlite(dbPath: string, driver: SqliteAuthStateDriver | undefi
 		builtinDriver: 'node:sqlite' | 'bun:sqlite'
 	) => {
 		const db = wrapBuiltinSqlite(new Database(dbPath), builtinDriver)
-		// better-sqlite3 waits up to 5s on a locked database by default;
-		// the built-in drivers do not wait at all unless told to.
+		// Keep SQLite's synchronous busy wait tiny so a locked database yields
+		// to the event loop instead of freezing it; async retries cover the rest.
 		try {
-			db.exec('PRAGMA busy_timeout = 5000')
+			setBusyTimeout(db, SYNC_BUSY_TIMEOUT_MS)
 		} catch (err) {
 			db.close()
 			throw err
@@ -298,7 +377,7 @@ async function openSqlite(dbPath: string, driver: SqliteAuthStateDriver | undefi
 			)
 		}
 
-		return wrapBetterSqlite(new Database(dbPath))
+		return wrapBetterSqlite(new Database(dbPath, { timeout: SYNC_BUSY_TIMEOUT_MS }))
 	}
 
 	if (driver === 'node:sqlite') {
@@ -363,7 +442,7 @@ async function openSqlite(dbPath: string, driver: SqliteAuthStateDriver | undefi
 	let betterSqliteError: unknown
 	try {
 		const Database = await sqliteDriverLoaders['better-sqlite3']()
-		return wrapBetterSqlite(new Database(dbPath))
+		return wrapBetterSqlite(new Database(dbPath, { timeout: SYNC_BUSY_TIMEOUT_MS }))
 	} catch (err) {
 		betterSqliteError = err
 	}
@@ -764,33 +843,24 @@ const decodeKeyValue = <T extends keyof SignalDataTypeMap>(type: T, raw: unknown
 
 type Synchronous = 'normal' | 'full'
 
-const WAL_RETRY_MS = 20
-const WAL_MAX_WAIT_MS = 5000
-
 /**
  * Switches a file to WAL. While another process does the same to a new file,
  * SQLite reports it as locked at once, without waiting for `busy_timeout`.
  */
-const enableWal = async (db: SqliteConnection): Promise<void> => {
-	const deadline = performance.now() + WAL_MAX_WAIT_MS
-	while (true) {
-		try {
-			db.exec('PRAGMA journal_mode = WAL')
-			return
-		} catch (err) {
-			if (performance.now() >= deadline || !/locked|busy/i.test(errorMessage(err))) throw err
-			await delay(WAL_RETRY_MS)
-		}
-	}
+const enableWal = async (db: SqliteConnection, busyWaitMs = BUSY_MAX_WAIT_MS): Promise<void> => {
+	await runWithBusyRetry(() => db.exec('PRAGMA journal_mode = WAL'), busyWaitMs)
 }
 
-const applyDurability = (db: SqliteConnection, synchronous: Synchronous): void => {
+const applyDurability = async (db: SqliteConnection, synchronous: Synchronous, busyWaitMs: number): Promise<void> => {
 	// WAL mode allows concurrent reads alongside a single writer; matches
 	// what SQLite recommends for read-heavy workloads with sporadic writes.
-	db.exec('PRAGMA journal_mode = WAL')
-	db.exec(`PRAGMA synchronous = ${synchronous === 'full' ? 'FULL' : 'NORMAL'}`)
+	await runWithBusyRetry(() => db.exec('PRAGMA journal_mode = WAL'), busyWaitMs)
+	await runWithBusyRetry(
+		() => db.exec(`PRAGMA synchronous = ${synchronous === 'full' ? 'FULL' : 'NORMAL'}`),
+		busyWaitMs
+	)
 	// fsync on macOS leaves the data in the drive's cache; other systems ignore this
-	if (synchronous === 'full') db.exec('PRAGMA fullfsync = 1')
+	if (synchronous === 'full') await runWithBusyRetry(() => db.exec('PRAGMA fullfsync = 1'), busyWaitMs)
 }
 
 /**
@@ -855,15 +925,191 @@ const prepareStatements = (db: SqliteConnection, shared: boolean) => {
 	}
 }
 
+/** The keys a write sets, or all keys of the account when it deletes them. */
+type KeyChange = { account: string | undefined; writes: KeyWrite[] | 'clear' }
+
 interface ConnectionRuntime {
+	/** Which file it is, the same for every connection to it. A database in memory is only equal to itself. */
+	readonly file: string | object
 	readonly db: SqliteConnection
 	readonly stmts: ReturnType<typeof prepareStatements>
+	/** Async retry budget for SQLITE_BUSY: 5s for handles we open, 0 for caller-configured handles. */
+	readonly busyWaitMs: number
 }
 
-const setUpConnection = (db: SqliteConnection, shared: boolean, synchronous: Synchronous): ConnectionRuntime => {
-	applyDurability(db, synchronous)
-	db.exec(shared ? CREATE_SHARED_SCHEMA_SQL : CREATE_SINGLE_SCHEMA_SQL)
-	return { db, stmts: prepareStatements(db, shared) }
+/** A write that found the file locked, or came after one that did. */
+interface WaitingWrite {
+	/** The account state it belongs to, which has to save it before it closes. */
+	owner: object
+	runtime: ConnectionRuntime
+	run: () => void
+	/** What it does to the keys, as those who read them wait for it; undefined if it leaves them alone. */
+	change: KeyChange | undefined
+	/** When it fails if the file is still locked. */
+	deadline: number
+	resolve: () => void
+	reject: (error: unknown) => void
+	/** What the caller got. */
+	saved: Promise<void>
+}
+
+/** How long writes that waited for the lock may run before the event loop gets a turn. */
+const WRITE_SLICE_MS = 5
+
+/**
+ * The writes that wait for each file, in the order they were made. All connections of this process to a file share
+ * one list, or an old value could be saved over a newer one. A file has a list for as long as `saveWaiting` runs.
+ */
+const WAITING_WRITES = new Map<ConnectionRuntime['file'], WaitingWrite[]>()
+
+const settleFirst = (waiting: WaitingWrite[], error?: { cause: unknown }) => {
+	const write = waiting.shift()!
+	if (error) write.reject(error.cause)
+	else write.resolve()
+}
+
+/**
+ * Saves the first `count` waiting writes before it returns, and blocks until `deadline` for the lock. If the file
+ * stays locked, those of `owner` fail, or all of them without one, and the others go on waiting.
+ */
+const saveWaitingNow = (waiting: WaitingWrite[], count: number, deadline: number, owner?: object) => {
+	for (let i = 0; i < count; i++) {
+		const { run, runtime } = waiting[0]!
+		// a handle of the application keeps its own timeout
+		const setTimeoutTo = (ms: number) => runtime.busyWaitMs && setBusyTimeout(runtime.db, ms)
+		try {
+			setTimeoutTo(Math.max(0, Math.ceil(deadline - performance.now())))
+			run()
+			settleFirst(waiting)
+		} catch (cause) {
+			if (!isSqliteBusyError(cause)) {
+				settleFirst(waiting, { cause })
+				continue
+			}
+
+			const left = waiting.splice(0, count - i)
+			const fails = (write: WaitingWrite) => !owner || write.owner === owner
+			waiting.unshift(...left.filter(write => !fails(write)))
+			left.filter(fails).forEach(write => write.reject(cause))
+			return
+		} finally {
+			setTimeoutTo(SYNC_BUSY_TIMEOUT_MS)
+		}
+	}
+}
+
+/** When the process exits, waiting writes are saved first: `set()` was called before the exit. */
+const saveAllBeforeExit = () => {
+	const deadline = performance.now() + BUSY_MAX_WAIT_MS
+	for (const waiting of WAITING_WRITES.values()) {
+		try {
+			saveWaitingNow(waiting, waiting.length, deadline)
+		} catch {
+			// the other databases still have to be saved
+		}
+	}
+}
+
+const saveWaiting = async (file: ConnectionRuntime['file'], waiting: WaitingWrite[]) => {
+	let waitMs = BUSY_INITIAL_DELAY_MS
+	if (!WAITING_WRITES.size) process.on('exit', saveAllBeforeExit)
+	WAITING_WRITES.set(file, waiting)
+	await delay(waitMs)
+	let sliceStart = performance.now()
+	while (waiting.length) {
+		try {
+			waiting[0]!.run()
+			settleFirst(waiting)
+		} catch (cause) {
+			if (isSqliteBusyError(cause)) {
+				// The file is locked for all of them, so those whose time is up needn't try.
+				const now = performance.now()
+				const inTime = waiting.findIndex(({ deadline }) => deadline > now)
+				for (const write of waiting.splice(0, inTime < 0 ? waiting.length : inTime)) write.reject(cause)
+				if (!waiting.length) break
+				await delay(Math.min(waitMs, waiting[0]!.deadline - now))
+				waitMs = Math.min(waitMs + 5, BUSY_MAX_DELAY_MS)
+				sliceStart = performance.now()
+				continue
+			}
+
+			settleFirst(waiting, { cause })
+		}
+
+		waitMs = BUSY_INITIAL_DELAY_MS
+		if (performance.now() - sliceStart < WRITE_SLICE_MS) continue
+		await new Promise(resolve => setImmediate(resolve))
+		sliceStart = performance.now()
+	}
+
+	WAITING_WRITES.delete(file)
+	if (!WAITING_WRITES.size) process.off('exit', saveAllBeforeExit)
+}
+
+/**
+ * Runs a write before it returns. If the file is locked, or earlier writes still wait for it, the write waits its
+ * turn without blocking the event loop, for up to `busyWaitMs`.
+ */
+const runWrite = (
+	runtime: ConnectionRuntime,
+	owner: object,
+	run: () => void,
+	change?: KeyChange
+): void | Promise<void> => {
+	const { file, db, busyWaitMs } = runtime
+	const waiting = WAITING_WRITES.get(file) ?? []
+	// the others wait for a transaction that the application has open, so its own writes can't wait for them
+	if (!waiting.length || db.inTransaction()) {
+		try {
+			run()
+			return
+		} catch (err) {
+			if (busyWaitMs <= 0 || !isSqliteBusyError(err)) throw err
+		}
+	}
+
+	let resolve!: () => void
+	let reject!: (error: unknown) => void
+	const saved = new Promise<void>((res, rej) => {
+		resolve = res
+		reject = rej
+	})
+	waiting.push({ owner, runtime, run, change, deadline: performance.now() + busyWaitMs, resolve, reject, saved })
+	// a loop that has just saved the last one, but has not ended yet, sees this one
+	if (!WAITING_WRITES.has(file)) void runOutsideContext(saveWaiting, file, waiting)
+	return saved
+}
+
+/**
+ * Settles once the writes that wait for a file now are saved or failed, or only those that `concerns` picks. Whoever
+ * made a write hears about its failure. Undefined if there are none, so that nobody waits without a reason.
+ */
+const waitForWrites = (
+	file: ConnectionRuntime['file'],
+	concerns: (write: WaitingWrite) => boolean = () => true
+): Promise<unknown> | undefined => {
+	const writes = WAITING_WRITES.get(file)?.filter(concerns)
+	return writes?.length ? Promise.allSettled(writes.map(({ saved }) => saved)) : undefined
+}
+
+/** Saves what `owner` has waiting, and what came before it, before it returns. */
+const saveWaitingOf = ({ file }: ConnectionRuntime, owner: object) => {
+	const waiting = WAITING_WRITES.get(file) ?? []
+	const count = waiting.map(write => write.owner).lastIndexOf(owner) + 1
+	saveWaitingNow(waiting, count, performance.now() + BUSY_MAX_WAIT_MS, owner)
+}
+
+const setUpConnection = async (
+	db: SqliteConnection,
+	shared: boolean,
+	synchronous: Synchronous,
+	busyWaitMs: number
+): Promise<ConnectionRuntime> => {
+	await applyDurability(db, synchronous, busyWaitMs)
+	await runWithBusyRetry(() => db.exec(shared ? CREATE_SHARED_SCHEMA_SQL : CREATE_SINGLE_SCHEMA_SQL), busyWaitMs)
+	// preparing reads the schema, which fails while another process recovers or closes the file
+	const stmts = await runWithBusyRetry(() => prepareStatements(db, shared), busyWaitMs)
+	return { file: fileIdOf(db) ?? {}, db, stmts, busyWaitMs }
 }
 
 // ---------------------------------------------------------------------------
@@ -878,7 +1124,7 @@ interface SharedConnection {
 /** Open shared databases of this process, so all accounts in a file use one connection. */
 const SHARED_CONNECTIONS = new Map<string, SharedConnection>()
 /** Statements already prepared on handles that applications opened for several accounts. */
-const HANDLE_RUNTIMES = new WeakMap<SqliteDatabaseHandle, ConnectionRuntime>()
+const HANDLE_RUNTIMES = new WeakMap<SqliteDatabaseHandle, Promise<ConnectionRuntime>>()
 
 /** Handles of the application that a state asked to use with `synchronous: 'full'`. */
 const FULL_HANDLES = new WeakSet<SqliteDatabaseHandle>()
@@ -930,9 +1176,12 @@ const setUpOpened = async (
 	synchronous: Synchronous
 ): Promise<ConnectionRuntime> => {
 	try {
-		await enableWal(db)
-		if (shared) db.exec(`PRAGMA wal_autocheckpoint = ${SHARED_CHECKPOINT_PAGES}`)
-		return setUpConnection(db, shared, synchronous)
+		await enableWal(db, BUSY_MAX_WAIT_MS)
+		if (shared) {
+			await runWithBusyRetry(() => db.exec(`PRAGMA wal_autocheckpoint = ${SHARED_CHECKPOINT_PAGES}`), BUSY_MAX_WAIT_MS)
+		}
+
+		return await setUpConnection(db, shared, synchronous, BUSY_MAX_WAIT_MS)
 	} catch (err) {
 		try {
 			db.close()
@@ -1072,12 +1321,18 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 	const durability = database && FULL_HANDLES.has(database) ? 'full' : synchronous
 	if (database && shared) {
 		const existing = HANDLE_RUNTIMES.get(database)
-		runtime = existing ?? setUpConnection(wrapUserHandle(database), true, durability)
-		HANDLE_RUNTIMES.set(database, runtime)
-		if (existing && synchronous === 'full') applyDurability(existing.db, synchronous)
+		const opening = existing ?? setUpConnection(wrapUserHandle(database), true, durability, 0)
+		if (!existing) {
+			HANDLE_RUNTIMES.set(database, opening)
+			// the next account tries again
+			opening.catch(() => HANDLE_RUNTIMES.delete(database))
+		}
+
+		runtime = await opening
+		if (existing && synchronous === 'full') await applyDurability(runtime.db, synchronous, 0)
 		release = () => {}
 	} else if (database) {
-		runtime = setUpConnection(wrapUserHandle(database), false, durability)
+		runtime = await setUpConnection(wrapUserHandle(database), false, durability, 0)
 		release = () => runtime.db.close()
 	} else if (shared) {
 		;({ runtime, release } = await acquireSharedConnection(dbPath, driver, synchronous))
@@ -1086,14 +1341,19 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		release = () => runtime.db.close()
 	}
 
-	const { stmts } = runtime
+	const { stmts, busyWaitMs } = runtime
 	/** The leading parameter of every statement of a shared database. */
 	const owner = shared ? [accountId] : []
 	const credsKey = accountId ?? CREDS_ROW_KEY
 
 	let creds: AuthenticationCreds
 	try {
-		const row = stmts.loadCreds.get(credsKey) as { value: string } | undefined
+		// An app that reconnects often opens its file again without `close()`, right after a `saveCreds()` it did not
+		// wait for. Read too early, the old credentials would come back, and later be saved over the new ones.
+		await waitForWrites(runtime.file)
+		const row = (await runWithBusyRetry(() => stmts.loadCreds.get(credsKey), busyWaitMs)) as
+			| { value: string }
+			| undefined
 		creds = row ? (JSON.parse(row.value, fastBufferReviver) as AuthenticationCreds) : initAuthCreds()
 	} catch (err) {
 		// a handle the caller opened stays theirs until they get a close()
@@ -1101,6 +1361,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		throw err
 	}
 
+	let isLoginSaved = !!creds.account
 	let closed = false
 	// The shared connection outlives this account's close(). Without this check a
 	// socket that is still finishing work could write into an account that was
@@ -1121,17 +1382,53 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		? encodeKeyValue
 		: (_: keyof SignalDataTypeMap, value: unknown) => JSON.stringify(value, BufferJSON.replacer)
 
+	/** The writes to these records, or to all of a type, that came before a read and still wait for the file. */
+	const earlierWrites = (type: string, ids?: string[]) => {
+		// they wait for a transaction that the application has open on its handle
+		if (runtime.db.inTransaction()) return undefined
+		return waitForWrites(runtime.file, ({ change }) => {
+			if (!change || change.account !== accountId) return false
+			const { writes } = change
+			return writes === 'clear' || writes.some(write => write.type === type && (ids?.includes(write.id) ?? true))
+		})
+	}
+
+	/** Reads the records in one go, so that no write of this process comes in between. */
+	const readRecords = <T extends keyof SignalDataTypeMap>(type: T, ids: string[]) => {
+		const out: Record<string, SignalDataTypeMap[T]> = {}
+		let done = 0
+		while (ids.length - done >= MIN_READ_BATCH) {
+			const batch = ids.slice(done, done + READ_BATCH_SIZE)
+			done += batch.length
+			// repeat an ID to fill the statement's fixed number of parameters
+			while (batch.length < READ_BATCH_SIZE) batch.push(batch[0]!)
+			const rows = stmts.getBatch.all(...owner, type, ...batch)
+			for (const row of rows as { id: string; value: unknown }[]) out[row.id] = decodeKeyValue(type, row.value)
+		}
+
+		for (const id of ids.slice(done)) {
+			const row = stmts.get.get(...owner, type, id) as { value: unknown } | undefined
+			if (row) out[id] = decodeKeyValue(type, row.value)
+		}
+
+		return out
+	}
+
 	/**
 	 * Reads the records of a type page by page. An open cursor would make
 	 * better-sqlite3 refuse every other statement on the connection.
 	 */
-	function* pages<Row extends { id: string }>(first: SqliteStatement, next: SqliteStatement, type: string) {
+	async function* pages<Row extends { id: string }>(first: SqliteStatement, next: SqliteStatement, type: string) {
 		let last: Uint8Array | undefined
+		assertOpen()
+		await earlierWrites(type)
 		while (true) {
 			assertOpen()
-			const rows = (last ? next.all(...owner, type, last) : first.all(...owner, type)) as (Row & {
-				position: Uint8Array
-			})[]
+			const rows = (await runWithBusyRetry(
+				() => (last ? next.all(...owner, type, last) : first.all(...owner, type)),
+				busyWaitMs,
+				assertOpen
+			)) as (Row & { position: Uint8Array })[]
 			for (const row of rows) {
 				// these were read before, so the driver has no error for them
 				assertNotClosed()
@@ -1143,30 +1440,22 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		}
 	}
 
+	const write = (run: () => void, writes?: KeyChange['writes']) =>
+		runWrite(runtime, assertOpen, run, writes && { account: accountId, writes })
+
 	return {
 		state: {
 			creds,
 			keys: {
 				get: async (type, ids) => {
 					assertOpen()
-					const out: Record<string, SignalDataTypeMap[typeof type]> = {}
-					let done = 0
-					while (ids.length - done >= MIN_READ_BATCH) {
-						const batch = ids.slice(done, done + READ_BATCH_SIZE)
-						done += batch.length
-						// repeat an ID to fill the statement's fixed number of parameters
-						while (batch.length < READ_BATCH_SIZE) batch.push(batch[0]!)
-						for (const row of stmts.getBatch.all(...owner, type, ...batch) as { id: string; value: unknown }[]) {
-							out[row.id] = decodeKeyValue(type, row.value)
-						}
+					const earlier = earlierWrites(type, ids)
+					if (earlier) {
+						await earlier
+						assertOpen()
 					}
 
-					for (const id of ids.slice(done)) {
-						const row = stmts.get.get(...owner, type, id) as { value: unknown } | undefined
-						if (row) out[id] = decodeKeyValue(type, row.value)
-					}
-
-					return out
+					return runWithBusyRetry(() => readRecords(type, ids), busyWaitMs, assertOpen)
 				},
 				set: async data => {
 					assertOpen()
@@ -1183,32 +1472,45 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 						}
 					}
 
-					if (writes.length > 0) stmts.write({ owner, writes })
+					if (writes.length > 0) await write(() => stmts.write({ owner, writes }), writes)
 				},
 				clear: async () => {
 					assertOpen()
-					stmts.clear.run(...owner)
+					await write(() => void stmts.clear.run(...owner), 'clear')
 				},
 				list: async function* <T extends keyof SignalDataTypeMap>(
 					type: T
 				): AsyncIterable<readonly [string, SignalDataTypeMap[T]]> {
-					for (const row of pages<{ id: string; value: unknown }>(stmts.list, stmts.listAfter, type)) {
+					for await (const row of pages<{ id: string; value: unknown }>(stmts.list, stmts.listAfter, type)) {
 						yield [row.id, decodeKeyValue(type, row.value)] as const
 					}
 				},
 				listIds: async function* <T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string> {
-					for (const { id } of pages(stmts.listIds, stmts.listIdsAfter, type)) yield id
+					for await (const { id } of pages(stmts.listIds, stmts.listIdsAfter, type)) yield id
 				}
 			}
 		},
 		saveCreds: async () => {
 			assertOpen()
-			stmts.saveCreds.run(credsKey, JSON.stringify(creds, BufferJSON.replacer))
+			const serialized = JSON.stringify(creds, BufferJSON.replacer)
+			// `creds` can change before this is saved
+			const hasLogin = !!creds.account
+			const saved = write(() => void stmts.saveCreds.run(credsKey, serialized))
+			// Nobody waits for this before the phone is told that it linked the device. A login that is lost then has to
+			// be paired again, so a new one is in the file when this returns, even if that blocks for a while.
+			if (saved && hasLogin && !isLoginSaved) saveWaitingOf(runtime, assertOpen)
+			await saved
+			isLoginSaved = hasLogin
 		},
 		close: () => {
 			if (closed) return
 			closed = true
-			release()
+			// `set()` was called before `close()`, so its keys have to be in the file when this returns
+			try {
+				saveWaitingOf(runtime, assertOpen)
+			} finally {
+				release()
+			}
 		}
 	}
 }
@@ -1223,6 +1525,7 @@ const withDatabase = async <R>(
 ): Promise<R> => {
 	const db = await openSqlite(dbPath, driver)
 	try {
+		await waitForWrites(fileIdOf(db) ?? db)
 		return await run(db)
 	} finally {
 		db.close()
@@ -1243,9 +1546,12 @@ export async function listSqliteAuthStateAccounts(opts: {
 	driver?: SqliteAuthStateDriver
 }): Promise<string[]> {
 	if (!existsSync(opts.dbPath)) return []
-	return withDatabase(opts.dbPath, opts.driver, db => {
-		if (!hasTable(db, 'account_creds')) return []
-		const rows = db.prepare('SELECT account_id FROM account_creds ORDER BY account_id').all()
+	return withDatabase(opts.dbPath, opts.driver, async db => {
+		if (!(await runWithBusyRetry(() => hasTable(db, 'account_creds'), BUSY_MAX_WAIT_MS))) return []
+		const rows = await runWithBusyRetry(
+			() => db.prepare('SELECT account_id FROM account_creds ORDER BY account_id').all(),
+			BUSY_MAX_WAIT_MS
+		)
 		return (rows as { account_id: string }[]).map(row => row.account_id)
 	})
 }
@@ -1267,19 +1573,25 @@ export async function deleteSqliteAuthStateAccount(opts: {
 }): Promise<boolean> {
 	assertAccountId(opts.accountId)
 	if (!existsSync(opts.dbPath)) return false
-	return withDatabase(opts.dbPath, opts.driver, db => {
-		if (!hasTable(db, 'account_creds')) return false
+	return withDatabase(opts.dbPath, opts.driver, async db => {
+		if (!(await runWithBusyRetry(() => hasTable(db, 'account_creds'), BUSY_MAX_WAIT_MS))) return false
 		let found = false
-		const statements = ['account_creds', 'account_signal_keys'].map(table => ({
-			find: db.prepare(`SELECT 1 FROM ${table} WHERE account_id = ? LIMIT 1`),
-			remove: db.prepare(`DELETE FROM ${table} WHERE account_id = ?`)
-		}))
-		db.immediateTransaction((accountId: string) => {
+		const statements = await runWithBusyRetry(
+			() =>
+				['account_creds', 'account_signal_keys'].map(table => ({
+					find: db.prepare(`SELECT 1 FROM ${table} WHERE account_id = ? LIMIT 1`),
+					remove: db.prepare(`DELETE FROM ${table} WHERE account_id = ?`)
+				})),
+			BUSY_MAX_WAIT_MS
+		)
+		const deleteAccount = db.immediateTransaction((accountId: string) => {
+			found = false
 			for (const { find, remove } of statements) {
 				if (find.get(accountId)) found = true
 				remove.run(accountId)
 			}
-		})(opts.accountId)
+		})
+		await runWithBusyRetry(() => deleteAccount(opts.accountId), BUSY_MAX_WAIT_MS)
 		return found
 	})
 }
@@ -1345,25 +1657,33 @@ export async function migrateSqliteAuthStateToShared(opts: {
 	// opening a missing file would create an empty database there
 	if (!existsSync(fromDbPath)) throw new Error(`There is no database at ${fromDbPath}`)
 
-	const source = await withDatabase(fromDbPath, driver, db => {
-		// one transaction, so credentials and keys are from the same moment
-		db.exec('BEGIN')
-		try {
-			const creds = hasTable(db, 'creds')
-				? (db.prepare('SELECT value FROM creds WHERE key = ?').get(CREDS_ROW_KEY) as { value: string } | undefined)
-				: undefined
-			if (!creds) throw new Error(`The database at ${fromDbPath} has no credentials to migrate`)
-			const hasNul = (column: string) => `instr(${column}, char(0)) > 0`
-			if (db.prepare(`SELECT 1 FROM signal_keys WHERE ${hasNul('type')} OR ${hasNul('id')} LIMIT 1`).get()) {
-				throw new Error(`The database at ${fromDbPath} has a key with a NUL character in its ID, so it can't be copied`)
-			}
+	const source = await withDatabase(fromDbPath, driver, async db =>
+		runWithBusyRetry(() => {
+			// one transaction, so credentials and keys are from the same moment
+			db.exec('BEGIN')
+			try {
+				const creds = hasTable(db, 'creds')
+					? (db.prepare('SELECT value FROM creds WHERE key = ?').get(CREDS_ROW_KEY) as { value: string } | undefined)
+					: undefined
+				if (!creds) throw new Error(`The database at ${fromDbPath} has no credentials to migrate`)
+				const hasNul = (column: string) => `instr(${column}, char(0)) > 0`
+				if (db.prepare(`SELECT 1 FROM signal_keys WHERE ${hasNul('type')} OR ${hasNul('id')} LIMIT 1`).get()) {
+					throw new Error(
+						`The database at ${fromDbPath} has a key with a NUL character in its ID, so it can't be copied`
+					)
+				}
 
-			const keys = db.prepare('SELECT type, id, value FROM signal_keys ORDER BY type, id').all()
-			return { creds: creds.value, keys: keys as AccountRows['keys'] }
-		} finally {
-			db.exec('COMMIT')
-		}
-	})
+				const keys = db.prepare('SELECT type, id, value FROM signal_keys ORDER BY type, id').all()
+				return { creds: creds.value, keys: keys as AccountRows['keys'] }
+			} finally {
+				try {
+					db.exec('COMMIT')
+				} catch {
+					// if BEGIN itself failed with SQLITE_BUSY, no transaction is open
+				}
+			}
+		}, BUSY_MAX_WAIT_MS)
+	)
 
 	return withDatabase(toDbPath, driver, async db => {
 		// a URI can name a database in memory too, so ask SQLite instead of looking at the path
@@ -1371,20 +1691,26 @@ export async function migrateSqliteAuthStateToShared(opts: {
 			throw new Error('`toDbPath` must be a file: the copy would be gone after this call')
 		}
 
-		await enableWal(db)
+		await enableWal(db, BUSY_MAX_WAIT_MS)
 		// The caller may delete the source next, so the copy has to be on the disk.
-		applyDurability(db, 'full')
-		db.exec(CREATE_SHARED_SCHEMA_SQL)
+		await applyDurability(db, 'full', BUSY_MAX_WAIT_MS)
+		await runWithBusyRetry(() => db.exec(CREATE_SHARED_SCHEMA_SQL), BUSY_MAX_WAIT_MS)
 
-		const findCreds = db.prepare('SELECT value, source FROM account_creds WHERE account_id = ?')
-		const findKey = db.prepare('SELECT 1 FROM account_signal_keys WHERE account_id = ? LIMIT 1')
-		const addCreds = db.prepare('INSERT INTO account_creds (account_id, value, source) VALUES (?, ?, ?)')
-		// Rows are copied as they are: the reader knows both formats, and nothing can get lost in a conversion.
-		const addKey = db.prepare('INSERT INTO account_signal_keys (account_id, type, id, value) VALUES (?, ?, ?, ?)')
+		const { findCreds, findKey, addCreds, addKey } = await runWithBusyRetry(
+			() => ({
+				findCreds: db.prepare('SELECT value, source FROM account_creds WHERE account_id = ?'),
+				findKey: db.prepare('SELECT 1 FROM account_signal_keys WHERE account_id = ? LIMIT 1'),
+				addCreds: db.prepare('INSERT INTO account_creds (account_id, value, source) VALUES (?, ?, ?)'),
+				// Rows are copied as they are: the reader knows both formats, and nothing can get lost in a conversion.
+				addKey: db.prepare('INSERT INTO account_signal_keys (account_id, type, id, value) VALUES (?, ?, ?, ?)')
+			}),
+			BUSY_MAX_WAIT_MS
+		)
 
 		const fingerprint = fingerprintOf(source)
 		let migrated = false
-		db.immediateTransaction((account: AccountRows) => {
+		const copyAccount = db.immediateTransaction((account: AccountRows) => {
+			migrated = false
 			const existing = findCreds.get(accountId) as { value: string; source: string | null } | undefined
 			if (existing && isSameLogin(existing.value, account.creds)) {
 				if (existing.source === fingerprint) return
@@ -1402,7 +1728,8 @@ export async function migrateSqliteAuthStateToShared(opts: {
 			addCreds.run(accountId, account.creds, fingerprint)
 			for (const { type, id, value } of account.keys) addKey.run(accountId, type, id, value)
 			migrated = true
-		})(source)
+		})
+		await runWithBusyRetry(() => copyAccount(source), BUSY_MAX_WAIT_MS)
 		return { migrated, keys: migrated ? source.keys.length : 0 }
 	})
 }

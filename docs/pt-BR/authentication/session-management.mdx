@@ -110,7 +110,7 @@ Uma alteração está salva quando `keys.set()` ou `saveCreds()` resolve, e uma 
 | `'normal'` (padrão) | As últimas alterações, desde que o SQLite copiou o log de escrita para o banco pela última vez. O arquivo continua íntegro, mas alguns contatos podem não conseguir descriptografar mensagens até as sessões serem renovadas. |
 | `'full'` | Nada do que foi salvo. Cada alteração espera pelo disco, então as gravações são mais lentas. |
 
-Nos dois modos o SQLite roda na thread do JavaScript. Se outro processo mantiver um bloqueio no arquivo, uma gravação espera até 5 segundos e bloqueia todo o resto do seu processo.
+Nos dois modos o SQLite roda na thread do JavaScript. Se outro processo mantiver um bloqueio no arquivo, o Baileys tenta de novo em segundo plano por até 5 segundos, e o resto do seu processo continua rodando. Três coisas ainda o bloqueiam, por até 5 segundos cada: o `close()` e o fim do processo, que salvam o que ainda falta, e o primeiro salvamento depois do pareamento, porque logo depois o WhatsApp é avisado de que o dispositivo foi vinculado. Se você passar o seu próprio `database`, vale o tempo limite dele.
 
 ## `useMultiFileAuthState`
 

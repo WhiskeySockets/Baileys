@@ -2,6 +2,7 @@
  * Safety tests of `useSqliteAuthState`: what a user could lose when they
  * upgrade, roll back, share a database or move an account into one.
  */
+import { spawn } from 'child_process'
 import { existsSync, promises as fs } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -494,6 +495,95 @@ describe.each(DRIVERS)('useSqliteAuthState safety (%s)', driver => {
 			expect(await listSqliteAuthStateAccounts({ dbPath: file('new.db'), driver })).toEqual(['a'])
 		} finally {
 			sqliteDriverLoaders[driver] = load as never
+		}
+	})
+
+	it('keeps the safest mode when accounts open one handle at the same time', async () => {
+		const { db: database, row, close } = await openRaw(driver, file('one-handle.db'))
+		await Promise.all([
+			useSqliteAuthState({ dbPath: '', database, accountId: 'a', synchronous: 'full' }),
+			useSqliteAuthState({ dbPath: '', database, accountId: 'b' })
+		])
+		expect(row('PRAGMA synchronous')).toEqual({ synchronous: 2 })
+		close()
+	})
+
+	it('retries asynchronously without blocking the event loop or reordering writes when another process holds the lock', async () => {
+		const dbPath = file('contended.db')
+		const store = await useSqliteAuthState({ dbPath, driver })
+		await store.saveCreds()
+
+		// A separate process holds BEGIN IMMEDIATE until it is told to stop, so the
+		// OS/SQLite lock is genuine across processes (not in-process shared cache).
+		const holderScript = isBun
+			? `
+				const { Database } = require('bun:sqlite');
+				const db = new Database(process.argv[1]);
+				db.exec('BEGIN IMMEDIATE');
+				db.exec("INSERT OR REPLACE INTO creds (key, value) VALUES ('__holder__', '1')");
+				process.stdout.write('LOCKED\\n');
+				process.stdin.once('data', () => { db.exec('COMMIT'); db.close(true); process.exit(); });
+			`
+			: `
+				const Database = require('better-sqlite3');
+				const db = new Database(process.argv[1]);
+				db.exec('BEGIN IMMEDIATE');
+				db.exec("INSERT OR REPLACE INTO creds (key, value) VALUES ('__holder__', '1')");
+				process.stdout.write('LOCKED\\n');
+				process.stdin.once('data', () => { db.exec('COMMIT'); db.close(); process.exit(); });
+			`
+		const child = spawn(process.execPath, ['-e', holderScript, dbPath], { stdio: ['pipe', 'pipe', 'pipe'] })
+		let timer: ReturnType<typeof setInterval> | undefined
+		try {
+			await new Promise<void>((resolve, reject) => {
+				let out = ''
+				let err = ''
+				child.stdout.on('data', chunk => {
+					out += chunk.toString()
+					if (out.includes('LOCKED')) resolve()
+				})
+				child.stderr.on('data', chunk => {
+					err += chunk.toString()
+				})
+				child.on('exit', code => {
+					if (!out.includes('LOCKED')) reject(new Error(`holder exited (${code}): ${err}`))
+				})
+				child.on('error', reject)
+			})
+
+			// If the writes blocked the event loop, this process could not tell the other one to stop.
+			let ticks = 0
+			timer = setInterval(() => {
+				if (++ticks === 5) child.stdin.write('stop')
+			}, 10)
+
+			// Queue multiple overlapping writes against the same key while the lock is held.
+			// Every write must succeed once the holder commits, and final state must reflect
+			// exact FIFO call order (v3 after v2 after v1).
+			store.state.creds.advSecretKey = 'after-lock'
+			const writes = Promise.all([
+				store.state.keys.set({ session: { 'peer.0': bytes(1) } }),
+				store.state.keys.set({ session: { 'peer.0': bytes(2) } }),
+				store.saveCreds(),
+				store.state.keys.set({ session: { 'peer.0': bytes(3) } })
+			])
+
+			await writes
+			expect(ticks).toBeGreaterThanOrEqual(5)
+
+			const got = await store.state.keys.get('session', ['peer.0'])
+			expect(Buffer.from(got['peer.0'] as Uint8Array)).toEqual(bytes(3))
+			store.close()
+
+			const reopened = await useSqliteAuthState({ dbPath, driver })
+			expect(reopened.state.creds.advSecretKey).toBe('after-lock')
+			const gotReopened = await reopened.state.keys.get('session', ['peer.0'])
+			expect(Buffer.from(gotReopened['peer.0'] as Uint8Array)).toEqual(bytes(3))
+			reopened.close()
+		} finally {
+			clearInterval(timer)
+			child.kill()
+			store.close()
 		}
 	})
 })
