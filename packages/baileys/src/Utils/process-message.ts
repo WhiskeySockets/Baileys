@@ -4,6 +4,7 @@ import type {
 	AuthenticationCreds,
 	CacheStore,
 	Chat,
+	Contact,
 	CoreEventSink,
 	GroupMetadata,
 	GroupParticipant,
@@ -86,6 +87,8 @@ type ProcessMessageContext = {
 	 * parent up here before `getMessage`.
 	 */
 	messageSecretStore?: MessageSecretStore
+	/** Called with the contacts of a history sync right after they are emitted, even if a buffer holds them back. */
+	rememberContactUsernames?: (contacts: Contact[]) => void
 }
 
 /**
@@ -673,6 +676,7 @@ const processMessage = async (
 		getMediaHost,
 		upsertType,
 		messageSecretStore,
+		rememberContactUsernames,
 		isBlockedNonAdminMessage
 	}: ProcessMessageContext
 ) => {
@@ -865,6 +869,7 @@ const processMessage = async (
 							chunkOrder: histNotification.chunkOrder,
 							peerDataRequestSessionId: histNotification.peerDataRequestSessionId
 						})
+						rememberContactUsernames?.(data.contacts)
 					}
 
 					break

@@ -90,7 +90,9 @@ Baileys emits usernames it learns from WhatsApp as `contacts.update` with `{ id,
 Usernames come from:
 
 - incoming messages, which also fill `key.remoteJidUsername` and `key.participantUsername`
-- group receipts, group notifications and group metadata
+- group and status receipts
+- group and community metadata, notifications, join requests and participant changes
+- calls
 - your blocklist
 - WhatsApp notifications when a contact sets or removes a username
 - `fetchUsernames`
@@ -109,7 +111,19 @@ const usernames = await sock.fetchUsernames(lid)
 // [{ id: lid, username: 'jane.doe' }] or [{ id: lid, username: null }]
 ```
 
-When you change your username on another device, Baileys updates `creds.me.username` and emits `creds.update`.
+### When someone removes their username
+
+Baileys finds out in one of these ways:
+
+- WhatsApp sends a notification.
+- A 1:1 or status message arrives with the sender's LID and phone number but no username. Group and broadcast messages don't count, because they can leave the username out. Neither do messages delivered from the offline queue, because they can be older than the username the socket knows.
+- `fetchUsernames` returns an entry with `username: null`.
+
+Most people have no username, so a message without one only emits an update when this socket knew the sender's username. The socket remembers the last 5,000 it saw, including those from contact and history sync, and forgets them when the process restarts. After a restart, a message without a username emits nothing until the socket sees that person's username again. If you store usernames, call `fetchUsernames` for the people whose username you need to be current.
+
+### When you change yours on another device
+
+Baileys updates `creds.me.username` and emits `creds.update`.
 
 ## Errors
 

@@ -14,6 +14,7 @@ import type {
 	CacheStore,
 	ChatModification,
 	ChatMutation,
+	Contact,
 	LTHashState,
 	MessageUpsertType,
 	PresenceData,
@@ -84,6 +85,7 @@ import {
 	isLidUser,
 	isPnUser,
 	jidDecode,
+	jidEncode,
 	jidNormalizedUser,
 	reduceBinaryNodeToDictionary,
 	S_WHATSAPP_NET
@@ -715,8 +717,42 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		await sendSetUsernameKey({})
 	}
 
-	// last username emitted per user, so a username repeated on every message is emitted once
+	// last username seen per user (empty once removed), so a username repeated on every message is emitted once
 	const knownUsernames = makeBoundedLRU<string, string>(5_000)
+
+	/** hosted devices belong to the plain user, as message keys and WA Web have it (WAWebWidFactory.asUserWidOrThrow) */
+	const usernameOwner = (jid: string) => {
+		const id = jidNormalizedUser(jid)
+		if (isHostedLidUser(id)) return jidEncode(jidDecode(id)!.user, 'lid')
+		if (isHostedPnUser(id)) return jidEncode(jidDecode(id)!.user, 's.whatsapp.net')
+		return id
+	}
+
+	/**
+	 * remember the usernames of synced contacts, which reach the app without going through `learnUsernames`.
+	 * Call it right after their event: synced contacts can be old, and what WhatsApp told us since then wins
+	 */
+	const rememberContactUsernames = (contacts: Pick<Contact, 'id' | 'lid' | 'username'>[]) => {
+		const outdated: { id: string; username: string | undefined }[] = []
+		for (const contact of contacts) {
+			if (!contact.username) continue
+
+			const id = usernameOwner(contact.lid || contact.id)
+			if (!isLidUser(id)) continue
+
+			const username = normalizeUsername(contact.username)
+			const known = knownUsernames.get(id)
+			if (known === undefined) {
+				knownUsernames.set(id, username)
+			} else if (known !== username && !shouldIgnoreJid(id)) {
+				outdated.push({ id, username: known || undefined })
+			}
+		}
+
+		if (outdated.length) {
+			ev.emit('contacts.update', outdated)
+		}
+	}
 
 	/** emit `contacts.update` for usernames learned from WhatsApp, the way WA Web updates its contact records */
 	const learnUsernames = (updates: UsernameUpdate[]) => {
@@ -724,7 +760,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		for (const update of updates) {
 			if (!update.id || update.username === undefined || update.username === '') continue
 
-			const id = jidNormalizedUser(update.id)
+			const id = usernameOwner(update.id)
 			const username = update.username === null ? null : normalizeUsername(update.username)
 			if (!id || shouldIgnoreJid(id) || knownUsernames.get(id) === (username ?? '')) continue
 
@@ -740,7 +776,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	/** the username of a user (without `@`), if it is known */
 	const getKnownUsername = (jid: string): string | undefined => {
-		const id = jidNormalizedUser(jid)
+		const id = usernameOwner(jid)
 		const { me } = authState.creds
 		// setUsername and removeUsername only change the credentials
 		if (me?.lid && id === jidNormalizedUser(me.lid)) {
@@ -986,7 +1022,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				// WhatsApp Web drops the secrets of messages these actions delete
 				void messageSecretStore.applySyncAction(mutation)
 				// a collection synced for the first time holds past deletions, the chat may have new messages since
-				const { deleteChatAction, clearChatAction } = mutation.syncAction.value ?? {}
+				const { deleteChatAction, clearChatAction, contactAction, lidContactAction } = mutation.syncAction.value ?? {}
 				if (isFirstSync && (deleteChatAction || clearChatAction)) return
 
 				processSyncAction(
@@ -996,6 +1032,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 					isInitialSync ? { accountSettings: authState.creds.accountSettings } : undefined,
 					logger
 				)
+
+				const contact = contactAction ?? lidContactAction
+				if (contact?.username) {
+					const id = mutation.index[1]!
+					rememberContactUsernames([{ id, lid: contactAction?.lidJid || undefined, username: contact.username }])
+				}
 			}
 		}
 	}
@@ -1995,7 +2037,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				// history-sync downloads inside processMessage.
 				getMediaHost,
 				upsertType: type,
-				isBlockedNonAdminMessage
+				isBlockedNonAdminMessage,
+				rememberContactUsernames
 			})
 		])
 

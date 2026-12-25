@@ -9,6 +9,7 @@ import type {
 	LIDMapping,
 	ParticipantAction,
 	SocketConfig,
+	UsernameUpdate,
 	WAMessageKey
 } from '../Types'
 import { QueryIds, WAMessageAddressingMode, WAMessageStubType, XWAPaths } from '../Types'
@@ -40,6 +41,19 @@ export const addLIDMapping = (pairs: LIDMapping[], a?: string, b?: string) => {
 		pairs.push({ lid: b, pn: a })
 	}
 }
+
+/** usernames on `<participant>` and `<requested_user>` nodes, keyed by the LID when the node gives one, like message keys */
+export const getParticipantUsernames = (nodes: BinaryNode[]): UsernameUpdate[] =>
+	nodes.map(({ attrs }) => ({
+		id: isLidJid(attrs.lid) ? attrs.lid : attrs.jid,
+		username: attrs.participant_username || attrs.username
+	}))
+
+/** usernames of the people asking to join a group and of whoever asked for them (WAWebGroupGetMembershipApprovalRequestsJob) */
+export const getJoinRequestUsernames = (nodes: BinaryNode[]): UsernameUpdate[] => [
+	...getParticipantUsernames(nodes),
+	...nodes.map(({ attrs }) => ({ id: attrs.requestor, username: attrs.requestor_username }))
+]
 
 /** Extract LID-PN mappings carried on group metadata (mirrors WAWebLidMappingUsernameLearnUtils). */
 export const collectGroupMetadataLidMappings = (metadata: GroupMetadata): LIDMapping[] => {
@@ -244,6 +258,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 			])
 			const node = getBinaryNodeChild(result, 'membership_approval_requests')
 			const participants = getBinaryNodeChildren(node, 'membership_approval_request')
+			learnUsernames(getJoinRequestUsernames(participants))
 			return participants.map(v => v.attrs)
 		},
 		groupRequestParticipantsUpdate: async (jid: string, participants: string[], action: 'approve' | 'reject') => {
@@ -266,6 +281,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 			const node = getBinaryNodeChild(result, 'membership_requests_action')
 			const nodeAction = getBinaryNodeChild(node, action)
 			const participantsAffected = getBinaryNodeChildren(nodeAction, 'participant')
+			learnUsernames(getParticipantUsernames(participantsAffected))
 			return participantsAffected.map(p => {
 				return { status: p.attrs.error || '200', jid: p.attrs.jid }
 			})
@@ -283,6 +299,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 			])
 			const node = getBinaryNodeChild(result, action)
 			const participantsAffected = getBinaryNodeChildren(node, 'participant')
+			learnUsernames(getParticipantUsernames(participantsAffected))
 			// in LID groups `jid` is the participant's LID; WASmaxInGroupsPhoneNumberMixin reads the
 			// PN from `phone_number` on every add/remove/promote/demote result
 			const lidMappings: LIDMapping[] = []
@@ -344,7 +361,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 			const revokeNode = getBinaryNodeChild(result, 'revoke')
 			const participants = getBinaryNodeChildren(revokeNode, 'participant')
 			if (participants.length) {
-				learnUsernames(participants.map(({ attrs }) => ({ id: attrs.jid, username: attrs.username })))
+				learnUsernames(getParticipantUsernames(participants))
 				return participants.every(p => !p.attrs.error)
 			}
 
