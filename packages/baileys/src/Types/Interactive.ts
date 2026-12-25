@@ -1,5 +1,6 @@
 import type { proto } from 'protococktail'
 import type { WALocationMessage, WAMediaUpload } from './Message'
+import type { PaymentButton } from './Payment'
 
 /**
  * Header of an interactive message or carousel card.
@@ -52,12 +53,13 @@ export type NativeFlowListSection = {
  * A native flow button.
  *
  * The typed variants build `buttonParamsJson` for you. Use `{ name, buttonParamsJson }` (or
- * `{ name, params }`) for any other flow, for example `review_and_pay` or `galaxy_message`.
+ * `{ name, params }`) for any other flow, for example `galaxy_message`.
  *
  * WhatsApp Web shows either quick replies only (up to 10) or call-to-action buttons only (up to 3).
  * Mixing the two in one message makes WhatsApp Web refuse it.
  */
 export type NativeFlowButton =
+	| PaymentButton
 	| {
 			type: 'quick_reply'
 			/** The ID you get back when someone taps the button. */
@@ -159,7 +161,10 @@ export type NativeFlowOptions = {
 	 * How the stanza names the flow of the buttons. The name always comes from the first button,
 	 * so put the button that decides the kind of message first.
 	 *
-	 * - `'compat'` (default): the name is always `mixed`. It works with every kind of button.
+	 * By default, a message that starts with `pix_key`, `review_and_pay` or `payment_reminder` goes out as
+	 * `'interactive'`, because Android drops these under the name `mixed`. Every other message goes out as `'compat'`.
+	 *
+	 * - `'compat'`: the name is always `mixed`.
 	 * - `'merchant'`: the name is an attribute, `<biz native_flow_name="order_details">` for `review_and_pay`.
 	 *   WhatsApp Web sends orders, order status, payment status and payment methods of a business this way.
 	 * - `'interactive'`: the name is in a nested node. WhatsApp Web sends Pix codes, Pix keys and
@@ -169,7 +174,7 @@ export type NativeFlowOptions = {
 	 * `'auto'` does. The formats `'offer'` and `'wrapped'` still apply. `sendMessage` throws if the first button has no
 	 * known flow, if it is a copy button that `'offer'` turns into a card, or if the buttons can't be in one message.
 	 * The server can refuse a named flow that the account may not use. A retry that takes the message from `getMessage`
-	 * uses `mixed`, because the message does not hold this choice.
+	 * uses the default, because the message does not hold this choice.
 	 */
 	bizMode?: 'compat' | 'merchant' | 'interactive'
 }
