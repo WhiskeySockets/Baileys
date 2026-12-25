@@ -122,7 +122,8 @@ export type SocketConfig = {
 	defaultQueryTimeoutMs: number | undefined
 	/**
 	 * How often to ping WhatsApp, in milliseconds. The connection closes when nothing arrives within this time plus 5
-	 * seconds.
+	 * seconds. If the process was blocked or asleep in between for more than about 2 seconds, it sends another ping first
+	 * and waits about 10 seconds more.
 	 * @default 30000
 	 */
 	keepAliveIntervalMs: number
