@@ -161,6 +161,8 @@ const makeHarness = (config: Partial<SocketConfig> = {}) => {
 	const keyQueries: { jid: string; reason?: string }[][] = []
 	const messages = new Map<string, BinaryNode>()
 	const refused = new Set<string>()
+	/** devices that the answer leaves out */
+	const missing = new Set<string>()
 	/** devices whose signed pre-key has a wrong signature */
 	const broken = new Set<string>()
 	let members = [NEW_LID, KNOWN_LID, ME_LID]
@@ -230,16 +232,18 @@ const makeHarness = (config: Partial<SocketConfig> = {}) => {
 		const code = refuseQuery(users.map(({ attrs }) => attrs.jid!))
 		if (code === undefined) return
 		if (code) return [{ tag: 'error', attrs: { code, text: 'refused' } }]
-		const list = users.map(
-			({ attrs }): BinaryNode =>
-				refused.has(attrs.jid!)
-					? {
-							tag: 'user',
-							attrs: { jid: attrs.jid! },
-							content: [{ tag: 'error', attrs: { code: '406', text: 'not-acceptable' } }]
-						}
-					: recipient(attrs.jid!).keyBundle(attrs.jid!, broken.has(attrs.jid!))
-		)
+		const list = users
+			.filter(({ attrs }) => !missing.has(attrs.jid!))
+			.map(
+				({ attrs }): BinaryNode =>
+					refused.has(attrs.jid!)
+						? {
+								tag: 'user',
+								attrs: { jid: attrs.jid! },
+								content: [{ tag: 'error', attrs: { code: '406', text: 'not-acceptable' } }]
+							}
+						: recipient(attrs.jid!).keyBundle(attrs.jid!, broken.has(attrs.jid!))
+			)
 		return [{ tag: 'list', attrs: {}, content: list }]
 	}
 
@@ -290,6 +294,7 @@ const makeHarness = (config: Partial<SocketConfig> = {}) => {
 		recipient,
 		keyQueries,
 		refused,
+		missing,
 		broken,
 		hooks,
 		send,
@@ -339,26 +344,88 @@ describe('key query of the first message to a contact', () => {
 	})
 
 	it.each([
-		['companion', device(NEW_LID, 2), NEW_PN],
-		['main device', NEW_LID, device(NEW_PN, 2)]
-	])('still reaches the other devices when the keys of the %s are refused', async (_, refusedJid, reachedJid) => {
-		const { sock, keyQueries, refused, send } = makeHarness()
-		try {
-			refused.add(refusedJid)
-			expect(await send(NEW_PN)).toEqual([reachedJid, ...devicesOf(ME_PN)].sort())
-			expect(keyQueries).toHaveLength(1)
-		} finally {
-			await sock.end(undefined)
+		['companion', device(NEW_LID, 2), NEW_PN, []],
+		['main device', NEW_LID, device(NEW_PN, 2), [[NEW_LID]]]
+	])(
+		'still reaches the other devices when the keys of the %s are refused',
+		async (_, refusedJid, reachedJid, again) => {
+			const { sock, keyQueries, refused, send } = makeHarness()
+			try {
+				refused.add(refusedJid)
+				expect(await send(NEW_PN)).toEqual([reachedJid, ...devicesOf(ME_PN)].sort())
+				expect(keyQueries.slice(1)).toEqual(again.map(withoutReason))
+
+				// a device that never gets keys costs one query per send, not two
+				keyQueries.length = 0
+				refused.add(NEW_LID).add(device(NEW_LID, 2))
+				await send(NEW_PN)
+				expect(keyQueries).toHaveLength(1)
+			} finally {
+				await sock.end(undefined)
+			}
 		}
-	})
+	)
 
 	it('still reaches the other devices when the keys of the first device in the answer cannot be used', async () => {
 		const { sock, keyQueries, broken, send } = makeHarness()
 		try {
 			broken.add(ME_LID)
 			expect(await send(NEW_PN)).toEqual([...devicesOf(NEW_PN), device(ME_PN, 2)].sort())
-			expect(keyQueries).toHaveLength(1)
+			expect(keyQueries).toHaveLength(2)
 			expect(keyQueries[0]![0]!.jid).toBe(ME_LID)
+			expect(keyQueries[1]).toEqual(withoutReason([ME_LID]))
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it.each(['missing', 'refused', 'broken'] as const)(
+		'asks once more for a main device whose keys are %s in the answer',
+		async problem => {
+			const harness = makeHarness()
+			const { sock, keyQueries, hooks, send } = harness
+			try {
+				harness[problem].add(NEW_LID)
+				hooks.beforeKeys = async () => harness[problem].clear()
+				expect(await send(NEW_PN)).toEqual([...devicesOf(NEW_PN), ...devicesOf(ME_PN)].sort())
+				expect(keyQueries).toHaveLength(2)
+				expect(keyQueries[1]).toEqual(withoutReason([NEW_LID]))
+			} finally {
+				await sock.end(undefined)
+			}
+		}
+	)
+
+	it('asks once more for the main devices when the answer has no devices', async () => {
+		const { sock, keyQueries, missing, hooks, send } = makeHarness()
+		try {
+			for (const jid of [...devicesOf(NEW_LID), ...devicesOf(ME_LID)]) missing.add(jid)
+			hooks.beforeKeys = async () => missing.clear()
+			expect(await send(NEW_PN)).toEqual([NEW_PN, ME_PN].sort())
+			expect(keyQueries).toHaveLength(2)
+			expect(sorted(keyQueries[1])).toEqual(withoutReason([NEW_LID, ME_LID].sort()))
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it('still sends when a custom Signal repository fails to check a session during the device lookup', async () => {
+		let failures = 0
+		const { sock, send } = makeHarness({
+			makeSignalRepository: (...args) => {
+				const repository = makeLibSignalRepository(...args)
+				const { validateSession } = repository
+				repository.validateSession = async (...params) => {
+					if (!failures++) throw new Error('store unavailable')
+					return validateSession(...params)
+				}
+
+				return repository
+			}
+		})
+		try {
+			expect(await send(NEW_PN)).toEqual([...devicesOf(NEW_PN), ...devicesOf(ME_PN)].sort())
+			expect(failures).toBeGreaterThan(1)
 		} finally {
 			await sock.end(undefined)
 		}
@@ -367,7 +434,7 @@ describe('key query of the first message to a contact', () => {
 	describe('refused as a whole', () => {
 		const hasCompanion = (jids: string[]) => jids.some(jid => jid.includes(':'))
 
-		it.each(['406', '500'])('asks once more for the main devices only (%s)', async code => {
+		it.each(['406', '500', '429'])('asks once more for the main devices only (%s)', async code => {
 			const { sock, keyQueries, refuseQueries, send } = makeHarness()
 			try {
 				refuseQueries(jids => hasCompanion(jids) && code)
@@ -391,6 +458,33 @@ describe('key query of the first message to a contact', () => {
 				refuseQueries(() => '406')
 				await expect(send(NEW_PN)).rejects.toThrow('refused')
 				expect(keyQueries).toHaveLength(2)
+			} finally {
+				await sock.end(undefined)
+			}
+		})
+
+		it('asks once more when the contact has no other devices in the query', async () => {
+			const { sock, keyQueries, refuseQueries, send } = makeHarness()
+			try {
+				await sock.assertSessions([device(NEW_LID, 2), ...devicesOf(ME_LID)])
+				keyQueries.length = 0
+				refuseQueries(() => keyQueries.length === 1 && '500')
+				expect(await send(NEW_LID)).toEqual([...devicesOf(NEW_LID), ...devicesOf(ME_LID)].sort())
+				expect(keyQueries).toEqual([withoutReason([NEW_LID]), withoutReason([NEW_LID])])
+			} finally {
+				await sock.end(undefined)
+			}
+		})
+
+		it('does not ask again after a 429 when the device lists were cached', async () => {
+			const { sock, keyQueries, refuseQueries, send } = makeHarness()
+			try {
+				await send(NEW_PN)
+				await sock.signalRepository.deleteSession(devicesOf(NEW_LID))
+				keyQueries.length = 0
+				refuseQueries(() => '429')
+				await expect(send(NEW_PN)).rejects.toThrow('refused')
+				expect(keyQueries).toHaveLength(1)
 			} finally {
 				await sock.end(undefined)
 			}
