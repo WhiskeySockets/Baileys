@@ -963,7 +963,12 @@ export const makeSocket = (config: SocketConfig) => {
 				logger.info({ count }, 'uploaded pre-keys successfully')
 				// Commit half: advance firstUnuploadedPreKeyId NOW that the
 				// server has the keys.
-				if (pendingCommit) ev.emit('creds.update', pendingCommit)
+				// A retry receipt can have moved it further in the meantime.
+				const firstUnuploadedPreKeyId = Math.max(
+					creds.firstUnuploadedPreKeyId,
+					pendingCommit?.firstUnuploadedPreKeyId ?? 0
+				)
+				ev.emit('creds.update', { firstUnuploadedPreKeyId })
 			} catch (uploadError) {
 				logger.error({ uploadError: (uploadError as Error).toString(), count }, 'Failed to upload pre-keys to server')
 

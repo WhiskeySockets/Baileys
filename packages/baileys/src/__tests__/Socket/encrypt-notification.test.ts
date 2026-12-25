@@ -216,6 +216,45 @@ describe('encrypt notification from the server', () => {
 			expect(state.creds.firstUnuploadedPreKeyId).toBe(1 + INITIAL_PREKEY_COUNT)
 		})
 
+		it('never gives a retry receipt a key of the upload in flight', async () => {
+			const { sock, ws, state } = await setup()
+			state.creds.account = {
+				details: Buffer.alloc(1),
+				accountSignatureKey: Buffer.alloc(32, 1),
+				accountSignature: Buffer.alloc(64, 2),
+				deviceSignature: Buffer.alloc(64, 3)
+			}
+
+			const uploading = sock.uploadPreKeys()
+			const waitFor = async (match: (node: BinaryNode) => boolean) => {
+				for (const deadline = Date.now() + 10_000; Date.now() < deadline; ) {
+					const node = (await sentNodes(ws)).find(match)
+					if (node) return node
+					await new Promise(resolve => setTimeout(resolve, 5))
+				}
+
+				throw new Error('expected node was not sent')
+			}
+
+			const upload = await waitFor(isPreKeyUpload)
+			const message: BinaryNode = {
+				tag: 'message',
+				attrs: { from: '200000000000001@lid', id: 'RETRY1', type: 'text', t: '1700000000' },
+				content: [{ tag: 'enc', attrs: { type: 'pkmsg', v: '2' }, content: Buffer.alloc(8) }]
+			}
+			await sock.sendRetryRequest(message, true)
+			const receipt = await waitFor(node => node.tag === 'receipt' && node.attrs.type === 'retry')
+			const key = getBinaryNodeChild(getBinaryNodeChild(receipt, 'keys'), 'key')
+			const id = Buffer.from(getBinaryNodeChild(key, 'id')!.content as Uint8Array).readUIntBE(0, 3)
+
+			expect(uploadedKeys(upload).map(uploaded => uploaded.id)).not.toContain(id)
+			await answerNext(sock, ws, isPreKeyUpload)
+			await uploading
+			// the confirmed upload does not make the key of the receipt free again
+			expect(state.creds.nextPreKeyId).toBe(id + 1)
+			expect(state.creds.firstUnuploadedPreKeyId).toBe(id + 1)
+		})
+
 		it('acks the notification without waiting for the upload', async () => {
 			const { sock, ws, state, handle } = await setup()
 

@@ -1777,7 +1777,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 
 			if (retryCount > 1 || forceIncludeKeys || shouldRecreateSession) {
-				const { update, preKeys } = await getNextPreKeys(authState, 1)
+				// always a new key: the unconfirmed ones may be in an upload, and a one-time key must have one reader
+				const { creds, keys } = authState
+				const { update, preKeys } = await getNextPreKeys(
+					{ creds: { ...creds, firstUnuploadedPreKeyId: creds.nextPreKeyId }, keys },
+					1
+				)
 
 				const [keyId] = Object.keys(preKeys)
 				const key = preKeys[+keyId!]
