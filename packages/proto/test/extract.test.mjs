@@ -21,6 +21,11 @@ const FIXTURES = {
 		profile: [2, e.TYPES.ENUM, o("Cert.pb").Cert$Profile]
 	};
 	l.HelloSpec = s;
+}), 98);`,
+	'NewHello.pb': `__d("NewHello.pb", ["WAProtoConst"], (function(t, n, r, o, a, i, l) {
+	var e, s = {};
+	s.name = "Hello", s.internalSpec = { key: [1, (e = o("WAProtoConst")).TYPES.BYTES] };
+	l.HelloSpec = s;
 }), 98);`
 }
 
@@ -53,5 +58,12 @@ describe('extract.mjs', () => {
 			() => extract(['Hello.pb']),
 			error => /Cert\$Profile \(Cert\.pb\) from member 'profile' of message Hello/.test(error.stderr)
 		)
+	})
+
+	it('ignores such a reference in a definition that a later module replaces', () => {
+		const schema = extract(['Hello.pb', 'NewHello.pb'])
+		assert.match(schema, /optional bytes key = 1;/)
+		assert.doesNotMatch(schema, /profile/)
+		assert.throws(() => extract(['NewHello.pb', 'Hello.pb']))
 	})
 })

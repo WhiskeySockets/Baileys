@@ -273,6 +273,9 @@ for (const mod of modules) {
 				return
 			}
 
+			const addUnresolved = reference =>
+				unresolved.push({ module: moduleName(mod), type: targetIdent.name.split('$')[0], reference })
+
 			// partition spec properties by normal members and constraints (like "__oneofs__")
 			const constraints = []
 			let members = []
@@ -314,7 +317,7 @@ for (const mod of modules) {
 					if (elements[2].type === 'Identifier') {
 						type = Object.values(modInfo.identifiers).find(v => v.alias === elements[2].name)?.name
 						if (!type) {
-							unresolved.push(`alias '${elements[2].name}'${currLoc}`)
+							addUnresolved(`alias '${elements[2].name}'${currLoc}`)
 						}
 					} else if (elements[2].type === 'MemberExpression') {
 						// `o("Module.pb").Name` and `(x = o("Module.pb")).Name` name the module in place;
@@ -336,7 +339,7 @@ for (const mod of modules) {
 						) {
 							type = rename(elements[2].property.name)
 						} else {
-							unresolved.push(`${elements[2].property.name} (${crossRef?.module ?? 'unknown module'})${currLoc}`)
+							addUnresolved(`${elements[2].property.name} (${crossRef?.module ?? 'unknown module'})${currLoc}`)
 						}
 					}
 				}
@@ -366,10 +369,15 @@ for (const mod of modules) {
 	})
 }
 
-if (unresolved.length) {
-	throw new Error(
-		`cannot resolve these references, a module may be missing from modules.json:\n  ${unresolved.join('\n  ')}`
-	)
+// A later module replaces an earlier module's type of the same name, so only the definition that is
+// printed has to resolve.
+const printedFrom = new Map(
+	modules.flatMap(mod => Object.keys(modulesInfo[moduleName(mod)].identifiers).map(name => [name, moduleName(mod)]))
+)
+const failures = unresolved.filter(({ module, type }) => printedFrom.get(type) === module)
+if (failures.length) {
+	const list = failures.map(failure => failure.reference).join('\n  ')
+	throw new Error(`cannot resolve these references, a module may be missing from modules.json:\n  ${list}`)
 }
 
 const decodedProtoMap = {}
@@ -456,6 +464,7 @@ for (const mod of modules) {
 	}
 
 	for (const value of identifiers) {
+		if (printedFrom.get(value.name) !== moduleName(mod)) continue
 		if (!moduleIndentationMap[value.name]?.indentation?.length) {
 			decodedProtoMap[value.name] = getEntity(value).join('\n')
 		}
