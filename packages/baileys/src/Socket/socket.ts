@@ -75,6 +75,18 @@ import { USyncQuery, USyncUser } from '../WAUSync/'
 import { WebSocketClient } from './Client'
 import { executeWMexQuery } from './mex.js'
 
+/** How long the server has to answer a keep-alive ping, on top of the interval */
+const KEEP_ALIVE_ANSWER_MS = 5_000
+
+/** A keep-alive timer that is later than this shows that the process stood still or was asleep */
+const KEEP_ALIVE_LATE_MS = 1_000
+
+/** After a pause, how long each turn of the event loop is in which the answer is waited for */
+const KEEP_ALIVE_TURN_MS = 1_000
+
+/** Over how long the sockets of a process spread their checks after a pause */
+const KEEP_ALIVE_SPREAD_MS = 1_000
+
 /**
  * Connects to WA servers and performs:
  * - simple queries (no retry mechanism, wait for connection establishment)
@@ -1503,43 +1515,119 @@ export const makeSocket = (config: SocketConfig) => {
 	const startKeepAliveRequest = () => {
 		clearInterval(keepAliveReq)
 		const generation = ++keepAliveGeneration
+		const isCurrent = () => generation === keepAliveGeneration && !closed
+		let lastTick = Date.now()
+		let pausedAt = -Infinity
+		let isChecking = false
+		let answeredPings = 0
+
+		/** Whether the process stood still or was asleep until now or just before. A late timer shows it */
+		const wasPaused = (dueAt: number) => {
+			const now = Date.now()
+			if (now - dueAt > KEEP_ALIVE_LATE_MS) pausedAt = now
+			return now - pausedAt < KEEP_ALIVE_ANSWER_MS
+		}
+
+		const endLostConnection = () => {
+			void onConnectionEnd(
+				new Boom('Connection was lost', { statusCode: DisconnectReason.connectionLost }),
+				'transport'
+			)
+		}
+
+		const sendPing = () => {
+			const id = generateMessageTag()
+			const ping: BinaryNode = {
+				tag: 'iq',
+				attrs: { id, to: S_WHATSAPP_NET, type: 'get', xmlns: 'w:p' },
+				content: [{ tag: 'ping', attrs: {} }]
+			}
+			// Any reply shows the connection works, even an error one, so this doesn't use query()
+			const controller = new AbortController()
+			const wait = waitForMessageInternal(id, 0, controller.signal)
+			const timeoutMs = keepAliveIntervalMs + KEEP_ALIVE_ANSWER_MS
+			const dueAt = Date.now() + timeoutMs
+			let isAfterPause = false
+			let isUnanswered = false
+			let timer = setTimeout(() => {
+				isAfterPause = wasPaused(dueAt)
+				// one more turn of the event loop, as the answer may have arrived without being read yet
+				timer = setTimeout(() => {
+					isUnanswered = true
+					controller.abort()
+				}, 1)
+			}, timeoutMs)
+			wait.then(
+				() => {
+					clearTimeout(timer)
+					answeredPings++
+				},
+				() => clearTimeout(timer)
+			)
+			Promise.all([wait, sendNode(ping)]).catch(err => {
+				controller.abort()
+				if (isUnanswered) {
+					// a check that is running has a ping of its own
+					if (isChecking || !isCurrent()) return
+					if (isAfterPause) return checkConnection(true)
+				}
+
+				logger.error({ trace: err.stack, isUnanswered }, 'error in sending keep alive')
+				if (isCurrent()) endLostConnection()
+			})
+		}
+
+		/**
+		 * Ends the connection if the server really doesn't answer. When the process stood still, timers run before what has
+		 * arrived is read, and the server may have had no ping to answer. So this reads first and then sends one. A silent
+		 * server gets the usual 5 seconds after a pause, one that sends other things as long as for any ping. The time is
+		 * counted in turns of the event loop that each read, so a process that keeps stopping neither misses the answer nor
+		 * keeps a dead connection. All sockets of a process wake at once, so each starts the check at a random time.
+		 */
+		const checkConnection = (isAfterPause: boolean) => {
+			isChecking = true
+			clearInterval(keepAliveReq)
+			const lastSeen = lastDateRecv
+			const answeredBefore = answeredPings
+			let turn = 0
+			let isPingSent = false
+			const next = () => {
+				if (!isCurrent()) return
+				if (answeredPings !== answeredBefore) return startKeepAliveRequest()
+
+				const silentMs = isAfterPause ? KEEP_ALIVE_ANSWER_MS : -KEEP_ALIVE_TURN_MS
+				const waitMs = lastDateRecv === lastSeen ? silentMs : keepAliveIntervalMs + KEEP_ALIVE_ANSWER_MS
+				const turns = Math.ceil(waitMs / KEEP_ALIVE_TURN_MS)
+				if (turn > turns) return endLostConnection()
+				if (!isPingSent && ws.isOpen) {
+					isPingSent = true
+					sendPing()
+				}
+
+				turn++
+				// the last turn is short: it only reads what came while the process stood still in the one before
+				keepAliveReq = setTimeout(next, turn > turns ? 1 : KEEP_ALIVE_TURN_MS)
+			}
+
+			keepAliveReq = setTimeout(next, isAfterPause ? Math.random() * KEEP_ALIVE_SPREAD_MS : 1)
+		}
+
 		keepAliveReq = setInterval(() => {
 			if (!lastDateRecv) {
 				lastDateRecv = new Date()
 			}
 
-			const diff = Date.now() - lastDateRecv.getTime()
+			const isAfterPause = wasPaused(lastTick + keepAliveIntervalMs)
+			lastTick = Date.now()
 			/*
 				check if it's been a suspicious amount of time since the server responded with our last seen
 				it could be that the network is down
 			*/
-			if (diff > keepAliveIntervalMs + 5000) {
-				void onConnectionEnd(
-					new Boom('Connection was lost', { statusCode: DisconnectReason.connectionLost }),
-					'transport'
-				)
+			if (lastTick - lastDateRecv.getTime() > keepAliveIntervalMs + KEEP_ALIVE_ANSWER_MS) {
+				checkConnection(isAfterPause)
 			} else if (ws.isOpen) {
 				// if its all good, send a keep alive request
-				const id = generateMessageTag()
-				const ping: BinaryNode = {
-					tag: 'iq',
-					attrs: { id, to: S_WHATSAPP_NET, type: 'get', xmlns: 'w:p' },
-					content: [{ tag: 'ping', attrs: {} }]
-				}
-				// Any reply shows the connection works, even an error one, so this doesn't use query()
-				const controller = new AbortController()
-				const wait = waitForMessageInternal(id, keepAliveIntervalMs + 5000, controller.signal)
-				wait.catch(() => {})
-				Promise.all([wait, sendNode(ping)]).catch(err => {
-					controller.abort()
-					logger.error({ trace: err.stack }, 'error in sending keep alive')
-					if (generation === keepAliveGeneration && !closed) {
-						void onConnectionEnd(
-							new Boom('Connection was lost', { statusCode: DisconnectReason.connectionLost }),
-							'transport'
-						)
-					}
-				})
+				sendPing()
 			} else {
 				logger.warn('keep alive called when WS not open')
 			}
