@@ -222,6 +222,8 @@ describe.each(['node', 'wasm'])('Noise transport frames, encrypted by %s', backe
 		input.fill(0)
 		await handler.decodeFrame(frameBytes(second).subarray(20), onFrame)
 		expect(received.map(frame => Buffer.from(frame))).toEqual([first, second])
+		// plain arrays, as from the core: a Buffer has another `slice` and `toString`
+		expect(received.map(frame => frame.constructor)).toEqual([Uint8Array, Uint8Array])
 	})
 })
 

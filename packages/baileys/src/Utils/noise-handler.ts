@@ -163,7 +163,7 @@ export const makeNoiseHandler = ({
 	const drainFrames = async (onFrame: OnNoiseFrame) => {
 		let rawFrame = frameCodec.nextFrame()
 		while (rawFrame) {
-			const frame = isFinished ? await decodeBinaryNode(asBuffer(decrypt(rawFrame))) : rawFrame
+			const frame = isFinished ? await decodeBinaryNode(asBuffer(decrypt(rawFrame))) : new Uint8Array(rawFrame)
 			if (logger.level === 'trace') {
 				logger.trace({ msg: frame instanceof Uint8Array ? undefined : frame.attrs.id }, 'recv frame')
 			}
@@ -227,7 +227,7 @@ export const makeNoiseHandler = ({
 		 */
 		decodeFrame: (data: Buffer | Uint8Array, onFrame: OnNoiseFrame) =>
 			decodeFrameMutex.runExclusive(async () => {
-				// frames of the handshake go to the caller, and those behind it wait, so they get their own memory
+				// during the handshake a frame can wait for the next call, when the caller may have used its buffer again
 				frameCodec.feed(isFinished ? data : Buffer.from(data))
 				if (waitingForClientFinish) {
 					pendingOnFrame = onFrame
