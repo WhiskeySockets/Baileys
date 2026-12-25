@@ -376,6 +376,10 @@ describe('key query of the first message to a contact', () => {
 					withoutReason([...devicesOf(NEW_LID), ...devicesOf(ME_LID)].sort()),
 					withoutReason([NEW_LID, ME_LID].sort())
 				])
+				// 406 means the companions are gone, so the next send looks up the devices again
+				for (const jid of [NEW_PN, ME_PN]) {
+					expect((await sock.userDevicesCache.get(jid)) === undefined).toBe(code === '406')
+				}
 			} finally {
 				await sock.end(undefined)
 			}

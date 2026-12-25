@@ -17,6 +17,7 @@ import type {
 	CacheStore,
 	GroupMetadata,
 	GroupParticipant,
+	LIDMapping,
 	MemberLabelOptions,
 	MessageGenerationOptions,
 	MessageReceiptType,
@@ -1008,6 +1009,38 @@ export const makeMessagesSocket = (
 			]
 		})
 
+	/** Lets the next send refresh the rosters of refused companions in its normal batched USync query. */
+	const forgetRefusedRosters = async (wireJids: string[], mapped: LIDMapping[], response?: BinaryNode) => {
+		const keys = refusedCompanionRosters(wireJids, mapped, response)
+		if (!keys.length) return
+		await devicesMutex
+			.mutex(async () => {
+				for (const key of keys) await userDevicesCache.del(key)
+			})
+			.catch(() => logger.warn({ count: keys.length }, 'failed to invalidate refused device lists'))
+	}
+
+	/** Asks again for the main devices only, after WhatsApp refused a query for main and companion devices as a whole. */
+	const fetchMainDeviceSessions = async (wireJids: string[], mapped: LIDMapping[], refusal: Boom) => {
+		const mainJids = wireJids.filter(jid => !jidDecode(jid)?.device)
+		if (!mainJids.length || mainJids.length === wireJids.length) return
+		logger.warn({ err: refusal, count: wireJids.length }, 'key query refused, asking for the main devices only')
+		try {
+			const result = await fetchSessions(mainJids)
+			// the main devices were answered, so the refusal was about the companions
+			if (refusal.data === 406) {
+				await forgetRefusedRosters(
+					wireJids.filter(jid => !!jidDecode(jid)?.device),
+					mapped
+				)
+			}
+
+			await parseAndInjectE2ESessions(result, signalRepository, true)
+		} catch (err) {
+			logger.warn({ err, count: mainJids.length }, 'could not fetch every main device session')
+		}
+	}
+
 	const assertSessions = (jids: string[], force?: boolean) => ensureSessions(jids, force)
 
 	/**
@@ -1055,28 +1088,12 @@ export const makeMessagesSocket = (
 				await parseAndInjectE2ESessions(result, signalRepository, !force)
 			} catch (err) {
 				if (!force && (result || (err instanceof Boom && err.data === 406))) {
-					const keys = refusedCompanionRosters(wireJids, mapped, result)
-					if (keys.length) {
-						// Let the next send refresh the rosters in its normal batched USync query.
-						await devicesMutex
-							.mutex(async () => {
-								for (const key of keys) await userDevicesCache.del(key)
-							})
-							.catch(() => logger.warn({ count: keys.length }, 'failed to invalidate refused device lists'))
-					}
+					await forgetRefusedRosters(wireJids, mapped, result)
 				}
 
 				// only an <error> the server answered with has its code as data, a timeout or a lost connection doesn't
 				if (retryMainDevices && !result && err instanceof Boom && typeof err.data === 'number') {
-					const mainJids = wireJids.filter(jid => !jidDecode(jid)?.device)
-					if (mainJids.length && mainJids.length < wireJids.length) {
-						logger.warn({ err, count: wireJids.length }, 'key query refused, asking for the main devices only')
-						try {
-							await parseAndInjectE2ESessions(await fetchSessions(mainJids, force), signalRepository, !force)
-						} catch (mainErr) {
-							logger.warn({ err: mainErr, count: mainJids.length }, 'could not fetch every main device session')
-						}
-					}
+					await fetchMainDeviceSessions(wireJids, mapped, err)
 				}
 
 				throw err
