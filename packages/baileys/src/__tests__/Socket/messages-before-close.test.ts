@@ -1,4 +1,5 @@
 import { jest } from '@jest/globals'
+import { readFileSync } from 'fs'
 import P from 'pino'
 import { proto } from '../../../WAProto/index.js'
 import { AbstractSocketClient } from '../../Socket/Client/types'
@@ -434,6 +435,7 @@ describe('a message that is not being processed yet when the connection ends', (
 		try {
 			finishDecryption()
 			await sock.logout()
+			ws.frames = 0
 			sock.connect().catch(() => {})
 			await until(() => ws.frames >= 2)
 			await sleep(5)
@@ -510,6 +512,47 @@ describe('a message that is not being processed yet when the connection ends', (
 			await sleep(30)
 			expect(decrypted).toEqual([])
 		} finally {
+			await teardown()
+		}
+	})
+})
+
+describe('a bot reply whose original message is still looked up after a logout', () => {
+	it('reaches the app, even if the same socket has connected and disconnected again since', async () => {
+		const fixture = new URL('../../../../core/test/fixtures/message-secret-kat.json', import.meta.url)
+		const vector = JSON.parse(readFileSync(fixture, 'utf8')).bot.find(
+			({ name }: { name: string }) => name === 'bot-reply-pn'
+		)
+		let findOriginal!: () => void
+		const found = new Promise<void>(resolve => (findOriginal = resolve))
+		const getMessage = jest.fn(async () => {
+			await found
+			return { messageContextInfo: { messageSecret: Buffer.from(vector.secret, 'hex') } }
+		})
+		const { sock, ws, seen, teardown } = await setup({ autoConnect: false, getMessage })
+		try {
+			ws.emit('CB:message', {
+				tag: 'message',
+				attrs: { id: vector.msgId, from: '867051314767696@bot', type: 'text', t: '1700000000' },
+				content: [
+					{ tag: 'meta', attrs: { target_id: 'ASKED', target_sender_jid: vector.targetSender } },
+					{ tag: 'enc', attrs: { type: 'msmsg', v: '2' }, content: Buffer.from(vector.envelope, 'hex') }
+				]
+			})
+			await until(() => getMessage.mock.calls.length > 0)
+			await sock.logout()
+
+			ws.frames = 0
+			sock.connect().catch(() => {})
+			await until(() => ws.frames >= 2)
+			await sleep(5)
+			await sock.disconnect()
+			findOriginal()
+			await sleep(50)
+			sock.ev.flush()
+			expect(seen).toEqual(['close', 'close', vector.msgId])
+		} finally {
+			findOriginal()
 			await teardown()
 		}
 	})
