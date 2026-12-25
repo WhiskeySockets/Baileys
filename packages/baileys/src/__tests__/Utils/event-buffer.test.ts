@@ -1,6 +1,13 @@
 import Long from 'long'
 import { proto } from 'protococktail'
-import { type BaileysEventMap, type ChatUpdate, type WAMessage, WAMessageStatus } from '../../Types'
+import {
+	type BaileysEventMap,
+	type BufferedEventData,
+	type ChatUpdate,
+	type MessageUpsertType,
+	type WAMessage,
+	WAMessageStatus
+} from '../../Types'
 import { sha256 } from '../../Utils/crypto'
 import { makeEventBuffer } from '../../Utils/event-buffer'
 import { toNumber } from '../../Utils/generics'
@@ -56,6 +63,85 @@ describe('event-buffer', () => {
 				peerDataRequestSessionId: 'pdo'
 			})
 			expect(receivedEvents[0]!.messages.map(m => m.key.id).sort()).toEqual(['BUNDLED', 'SYNC'])
+		})
+	})
+
+	describe('messages held back while more arrive', () => {
+		const upsertOf = (id: string, type: MessageUpsertType): BaileysEventMap['messages.upsert'] => ({
+			messages: [{ key: { remoteJid: '1@s.whatsapp.net', id, fromMe: false }, message: { conversation: id } }],
+			type
+		})
+
+		/** How often adding one message looks at the messages that are held. */
+		const countVisits = (held: number, type: MessageUpsertType) => {
+			const ev = makeEventBuffer(makeTestLogger())
+			ev.buffer()
+			for (let i = 0; i < held; i++) ev.emit('messages.upsert', upsertOf(`HELD${i}`, type))
+
+			let visits = 0
+			const count = <T>(value: T, by = 1) => {
+				visits += by
+				return value
+			}
+
+			// the condition of a chat update gets the data of the buffer itself
+			const watchHeldMessages = (data: BufferedEventData) => {
+				expect(Object.keys(data.messageUpserts)).toHaveLength(held)
+				data.messageUpserts = new Proxy(data.messageUpserts, {
+					get: (target, key) => count(Reflect.get(target, key)),
+					has: (target, key) => count(Reflect.has(target, key)),
+					set: (target, key, value) => count(Reflect.set(target, key, value)),
+					getOwnPropertyDescriptor: (target, key) => count(Reflect.getOwnPropertyDescriptor(target, key)),
+					ownKeys: target => {
+						const keys = Reflect.ownKeys(target)
+						return count(keys, keys.length)
+					}
+				})
+				return true
+			}
+
+			ev.emit('chats.update', [{ id: '1@s.whatsapp.net', conditional: watchHeldMessages }])
+			ev.emit('messages.upsert', upsertOf('NEW', type))
+			const counted = visits
+			const received: BaileysEventMap['messages.upsert'][] = []
+			ev.on('messages.upsert', data => received.push(data))
+			ev.flush()
+			expect(received).toHaveLength(1)
+			expect(received[0]!.messages).toHaveLength(held + 1)
+			ev.destroy()
+			return counted
+		}
+
+		it.each(['notify', 'append'] as const)('does not look at all of them for each new %s message', type => {
+			const visits = countVisits(1, type)
+			expect(visits).toBeGreaterThan(0)
+			expect(countVisits(1000, type)).toBe(visits)
+		})
+
+		it('sends each message once, with its own type and in order, when the type changes', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: string[] = []
+			ev.on('messages.upsert', ({ messages, type }) => received.push(`${type}:${messages.map(m => m.key.id)}`))
+
+			ev.buffer()
+			ev.emit('messages.upsert', upsertOf('A', 'append'))
+			// nothing of the old type is left to send first
+			ev.emit('messages.delete', { keys: upsertOf('A', 'append').messages.map(m => m.key) })
+			ev.emit('messages.upsert', upsertOf('B', 'notify'))
+			ev.emit('messages.upsert', upsertOf('C', 'notify'))
+			expect(received).toEqual([])
+			ev.emit('messages.upsert', upsertOf('D', 'append'))
+			expect(received).toEqual(['notify:B,C'])
+			ev.flush()
+			expect(received).toEqual(['notify:B,C', 'append:D'])
+
+			ev.buffer()
+			ev.emit('messages.upsert', upsertOf('E', 'notify'))
+			ev.emit('messages.upsert', upsertOf('F', 'append'))
+			ev.emit('messages.upsert', upsertOf('G', 'notify'))
+			ev.flush()
+			expect(received.slice(2)).toEqual(['notify:E', 'append:F', 'notify:G'])
+			ev.destroy()
 		})
 	})
 
