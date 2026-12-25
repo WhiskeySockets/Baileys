@@ -683,6 +683,70 @@ describe('processSyncAction', () => {
 		})
 	})
 
+	describe('secret-bearing actions', () => {
+		const secretBytes = new Uint8Array([0xde, 0xad, 0xbe, 0xef, 0x11, 0x22, 0x33, 0x44])
+		const secretNeedle = '222,173,190,239'
+
+		const collectLoggedStrings = () => {
+			const calls = [
+				...(logger.trace as jest.Mock).mock.calls,
+				...(logger.debug as jest.Mock).mock.calls,
+				...(logger.info as jest.Mock).mock.calls,
+				...(logger.warn as jest.Mock).mock.calls,
+				...(logger.error as jest.Mock).mock.calls
+			]
+			return JSON.stringify(calls, (_k, v) => (v instanceof Uint8Array ? Array.from(v).join(',') : v))
+		}
+
+		it('never logs or emits sharedDeviceSecretAction secret bytes', () => {
+			const syncAction = createSyncAction({ sharedDeviceSecretAction: { secret: secretBytes, ttlMs: 60_000 } }, [
+				'shared_device_secret'
+			])
+			processSyncAction(syncAction, ev, mockMe, undefined, logger)
+			expect(ev.emit).not.toHaveBeenCalled()
+			expect(collectLoggedStrings()).not.toContain(secretNeedle)
+			expect(logger.debug).not.toHaveBeenCalled()
+		})
+
+		it('never logs or emits hatchCvmSecretAction, wasaRootSecretAction, or nctSaltSyncAction secrets', () => {
+			const cases: Array<[string, proto.ISyncActionValue, string[]]> = [
+				['hatchCvmSecretAction', { hatchCvmSecretAction: { secret: secretBytes, generation: 1700000000 } }, ['hatch']],
+				[
+					'wasaRootSecretAction',
+					{ wasaRootSecretAction: { secrets: [{ epoch: 1, rootSecret: secretBytes }] } },
+					['wasa_root_secret']
+				],
+				['nctSaltSyncAction', { nctSaltSyncAction: { salt: secretBytes } }, ['nct_salt_sync']]
+			]
+			for (const [, value, index] of cases) {
+				jest.clearAllMocks()
+				processSyncAction(createSyncAction(value, index), ev, mockMe, undefined, logger)
+				expect(ev.emit).not.toHaveBeenCalled()
+				expect(collectLoggedStrings()).not.toContain(secretNeedle)
+				expect(logger.debug).not.toHaveBeenCalled()
+			}
+		})
+
+		it('redacts chatLockSettings secretCode from logs', () => {
+			const syncAction = createSyncAction(
+				{
+					chatLockSettings: {
+						hideLockedChats: true,
+						secretCode: {
+							encoding: proto.UserPassword.Encoding.UTF8,
+							transformer: proto.UserPassword.Transformer.PBKDF2_HMAC_SHA512,
+							transformedData: secretBytes,
+							transformerArg: [{ key: 'salt', value: { asBlob: secretBytes } }]
+						}
+					}
+				},
+				['setting_chatLock']
+			)
+			processSyncAction(syncAction, ev, mockMe, undefined, logger)
+			expect(collectLoggedStrings()).not.toContain(secretNeedle)
+		})
+	})
+
 	describe('REMOVE operation', () => {
 		const remove = (action: proto.ISyncActionValue, index: string[]): ChatMutation => ({
 			...createSyncAction(action, index),

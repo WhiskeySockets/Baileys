@@ -1424,6 +1424,13 @@ export const processSyncAction = (
 			setting: 'channelsPersonalisedRecommendation',
 			value: action.privacySettingChannelsPersonalisedRecommendationAction
 		})
+	} else if (
+		action?.sharedDeviceSecretAction ||
+		action?.hatchCvmSecretAction ||
+		action?.wasaRootSecretAction ||
+		action?.nctSaltSyncAction
+	) {
+		// Internal device/account secrets must never be emitted in plain form or dumped as unprocessable.
 	} else {
 		logger?.debug({ operation: syncAction.operation }, 'unprocessable update')
 	}
