@@ -842,19 +842,22 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	const updateBlockStatus = async (jid: string, action: 'block' | 'unblock') => {
 		const normalizedJid = jidNormalizedUser(jid)
-		let lid: string
-		let pn_jid: string | undefined
+		const itemAttrs: BinaryNode['attrs'] = { action }
 
 		if (isLidUser(normalizedJid) || isHostedLidUser(normalizedJid)) {
-			lid = normalizedJid
+			itemAttrs.jid = normalizedJid
 
 			if (action === 'block') {
+				// a block names the person a second way, and WA Web says so when it has none (WAWebBlockUserJob)
 				const pn = await signalRepository.lidMapping.getPNForLID(normalizedJid)
-				if (!pn) {
-					throw new Boom(`Unable to resolve PN JID for LID: ${jid}`, { statusCode: 400 })
+				const username = pn ? undefined : getKnownUsername(normalizedJid)
+				if (pn) {
+					itemAttrs.pn_jid = jidNormalizedUser(pn)
+				} else if (username) {
+					itemAttrs.username = username
+				} else {
+					itemAttrs.unknown_identifier = 'true'
 				}
-
-				pn_jid = jidNormalizedUser(pn)
 			}
 		} else if (isPnUser(normalizedJid) || isHostedPnUser(normalizedJid)) {
 			const mapped = await signalRepository.lidMapping.getLIDForPN(normalizedJid)
@@ -862,30 +865,13 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				throw new Boom(`Unable to resolve LID for PN JID: ${jid}`, { statusCode: 400 })
 			}
 
-			lid = mapped
+			itemAttrs.jid = jidNormalizedUser(mapped)
 
 			if (action === 'block') {
-				pn_jid = jidNormalizedUser(normalizedJid)
+				itemAttrs.pn_jid = normalizedJid
 			}
 		} else {
 			throw new Boom(`Invalid jid: ${jid}`, { statusCode: 400 })
-		}
-
-		const itemAttrs: {
-			action: 'block' | 'unblock'
-			jid: string
-			pn_jid?: string
-		} = {
-			action,
-			jid: lid
-		}
-
-		if (action === 'block') {
-			if (!pn_jid) {
-				throw new Boom(`pn_jid required for block: ${jid}`, { statusCode: 400 })
-			}
-
-			itemAttrs.pn_jid = pn_jid
 		}
 
 		await query({

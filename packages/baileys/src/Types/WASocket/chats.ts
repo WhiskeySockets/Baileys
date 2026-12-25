@@ -153,12 +153,12 @@ export type WASocketChats = {
 	fetchBlocklist: () => Promise<(string | undefined)[]>
 
 	/**
-	 * Blocks or unblocks someone.
+	 * Blocks or unblocks someone. A LID is enough, also for people whose phone number you don't know.
 	 *
 	 * @param jid - the person's phone number JID or LID
 	 * @param action - `'block'` or `'unblock'`
-	 * @throws `Boom` 400 if Baileys doesn't know the LID of the phone number, or, when blocking, the
-	 * phone number of the LID. Look the number up with `onWhatsApp()` first
+	 * @throws `Boom` 400 if Baileys doesn't know the LID of the phone number. Look the number up with
+	 * `onWhatsApp()` first
 	 */
 	updateBlockStatus: (jid: string, action: 'block' | 'unblock') => Promise<void>
 
