@@ -129,6 +129,8 @@ The bundled stores do this for you. In your own store, `keys.set` must not resol
 
 In production, every message triggers Signal key lookups that hit disk. Wrapping your key store with `makeCacheableSignalKeyStore` adds an in-memory cache layer that significantly reduces I/O.
 
+The default cache doesn't keep `lid-mapping` records, because the socket already keeps those pairs in memory. If your code reads them from the key store, those reads normally go to your store. A cache you pass in as the third argument keeps them too.
+
 ```typescript
 import makeWASocket, {
   useMultiFileAuthState,
