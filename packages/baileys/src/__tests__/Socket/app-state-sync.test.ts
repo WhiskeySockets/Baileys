@@ -663,3 +663,18 @@ describe('reorderLabels', () => {
 		expect(requests.some(request => getBinaryNodeChild(request, 'patch'))).toBe(false)
 	})
 })
+
+it.each([true, false])('carries optional label fields only on edits (deleted=%s)', async deleted => {
+	const { sock, requests } = await setup()
+	const type = proto.SyncActionValue.LabelEditAction.ListType.CUSTOM
+	await sock.addLabel('', { id: '3', name: 'Bakery', deleted, type, isActive: false })
+	const mutation = await uploadedMutation(requests, 'regular')
+	expect(mutation).toMatchObject({
+		index: ['label_edit', '3'],
+		operation: proto.SyncdMutation.SyncdOperation.SET,
+		syncAction: { version: 3, value: { labelEditAction: { name: 'Bakery', deleted } } }
+	})
+	const action = mutation?.syncAction.value?.labelEditAction
+	expect(action?.type).toBe(deleted ? null : type)
+	expect(action?.isActive).toBe(deleted ? null : false)
+})

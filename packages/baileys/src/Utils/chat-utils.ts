@@ -973,6 +973,10 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 					name: mod.addLabel.name,
 					color: mod.addLabel.color,
 					predefinedId: mod.addLabel.predefinedId,
+					...(!mod.addLabel.deleted && {
+						type: mod.addLabel.type,
+						isActive: mod.addLabel.isActive
+					}),
 					deleted: mod.addLabel.deleted
 				}
 			},
