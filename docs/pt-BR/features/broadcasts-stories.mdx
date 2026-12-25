@@ -328,7 +328,7 @@ sock.ev.on('messaging-history.set', ({ statuses = [] }) => {
 
 ## Silenciar os status de alguém
 
-`updateStatusMute` silencia os status de uma pessoa ou de um grupo em todos os seus dispositivos. A conversa não é silenciada. `status-mute.update` dispara quando isso muda, também pelo celular.
+`updateStatusMute` silencia os status de uma pessoa ou de um grupo em todos os seus dispositivos. A conversa não é silenciada. `status-mute.update` dispara quando isso muda, também pelo celular. Guarde o que ele informa: o Baileys não mantém uma lista. Se você vinculou a conta antes de esse evento existir, recebe só as mudanças feitas desde então, não o que já estava silenciado.
 
 ```typescript
 await sock.updateStatusMute('1234@s.whatsapp.net', true) // false to unmute

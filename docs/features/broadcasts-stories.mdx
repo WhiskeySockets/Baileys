@@ -328,7 +328,7 @@ sock.ev.on('messaging-history.set', ({ statuses = [] }) => {
 
 ## Mute someone's Status updates
 
-`updateStatusMute` mutes the Status updates of a person or a group on all your devices. It doesn't mute the chat. `status-mute.update` fires when this changes, also from your phone.
+`updateStatusMute` mutes the Status updates of a person or a group on all your devices. It doesn't mute the chat. `status-mute.update` fires when this changes, also from your phone. Save what it says: Baileys keeps no list. If you linked the account before this event existed, you only get the changes made since, not what was already muted.
 
 ```typescript
 await sock.updateStatusMute('1234@s.whatsapp.net', true) // false to unmute
