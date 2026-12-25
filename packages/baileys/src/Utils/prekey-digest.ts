@@ -1,7 +1,6 @@
 import { Boom } from '@hapi/boom'
 import { createHash, randomInt } from 'crypto'
-import { INITIAL_PREKEY_COUNT } from '../Defaults'
-import type { AuthenticationCreds, BaileysEventEmitter, SignalKeyStore } from '../Types'
+import type { AuthenticationCreds, SignalKeyStore } from '../Types'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren, S_WHATSAPP_NET } from '../WABinary'
 import { unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
@@ -36,7 +35,8 @@ const parsePreKeyDigest = (reply: BinaryNode) => {
 	const signedPreKey = getBinaryNodeChild(digest, 'skey')
 	const list = getBinaryNodeChild(digest, 'list')
 	if (!digest) throw new Boom('encrypt/get digest returned no digest node', { statusCode: 502 })
-	if (!list) throw malformed('list')
+	// an empty list has no content
+	if (!list || (list.content !== undefined && !Array.isArray(list.content))) throw malformed('list')
 	readBytes(signedPreKey, 'value', 32)
 	readBytes(signedPreKey, 'signature', 64)
 	return {
@@ -55,12 +55,26 @@ const parsePreKeyDigest = (reply: BinaryNode) => {
 type PreKeyDigestDeps = {
 	creds: AuthenticationCreds
 	keys: Pick<SignalKeyStore, 'get'>
-	ev: Pick<BaileysEventEmitter, 'emit'>
 	logger: ILogger
 	query: (node: BinaryNode) => Promise<BinaryNode>
-	uploadPreKeys: (count: number) => Promise<void>
+	/** uploads new keys, unless they aren't needed any more when its turn comes */
+	repairPreKeys: (isStillNeeded: () => boolean) => Promise<void>
 	/** a number that differs for each connection, or `undefined` while there is none */
 	getConnection: () => number | undefined
+}
+
+/**
+ * The IDs a repair starts at. Another process with the same keys may repair at this moment, and the store cannot
+ * reserve IDs for one of them. So it continues at a random higher ID, where the two don't write over each other's keys.
+ * A whole batch that never arrived is sent again instead, so repairs that fail don't fill the store.
+ */
+export const reserveRepairPreKeyIds = (
+	{ nextPreKeyId, firstUnuploadedPreKeyId }: AuthenticationCreds,
+	count: number
+): Partial<AuthenticationCreds> => {
+	if (nextPreKeyId - firstUnuploadedPreKeyId >= count) return {}
+	const firstId = nextPreKeyId < MAX_REPAIR_PREKEY_ID ? randomInt(nextPreKeyId, MAX_REPAIR_PREKEY_ID) : nextPreKeyId
+	return { nextPreKeyId: firstId, firstUnuploadedPreKeyId: firstId }
 }
 
 /**
@@ -70,10 +84,9 @@ type PreKeyDigestDeps = {
 export const makePreKeyDigestCheck = ({
 	creds,
 	keys,
-	ev,
 	logger,
 	query,
-	uploadPreKeys,
+	repairPreKeys,
 	getConnection
 }: PreKeyDigestDeps) => {
 	/** `not-found` when the server has no record of this device; other errors say nothing about the keys */
@@ -120,6 +133,7 @@ export const makePreKeyDigestCheck = ({
 
 	const check = async (connection: number | undefined): Promise<void> => {
 		const { signedPreKey } = creds
+		const isCurrent = () => connection === getConnection() && creds.signedPreKey === signedPreKey
 		/** whether there is something to repair, now that `compare` has returned */
 		const needsRepair = (result: Awaited<ReturnType<typeof compare>>) => {
 			if (result === 'ok' || result === 'unsupported') {
@@ -127,7 +141,7 @@ export const makePreKeyDigestCheck = ({
 				return false
 			}
 
-			if (connection !== getConnection() || creds.signedPreKey !== signedPreKey) {
+			if (!isCurrent()) {
 				logger.debug({ result }, 'the connection or the signed key changed during the check of the keys')
 				return false
 			}
@@ -152,17 +166,7 @@ export const makePreKeyDigestCheck = ({
 		}
 
 		logger.warn({ result }, 'keys on the server do not match, uploading new ones')
-		// Another process with the same keys may repair at this moment, and the store cannot reserve IDs for one of
-		// them. So continue at a random higher ID, where the two don't write over each other's keys.
-		const { nextPreKeyId } = creds
-		const firstId = nextPreKeyId < MAX_REPAIR_PREKEY_ID ? randomInt(nextPreKeyId, MAX_REPAIR_PREKEY_ID) : nextPreKeyId
-		// saved first: an upload that fails or never ends counts too
-		ev.emit('creds.update', {
-			lastPreKeyRepairTimestamp: unixTimestampSeconds(),
-			nextPreKeyId: firstId,
-			firstUnuploadedPreKeyId: firstId
-		})
-		await uploadPreKeys(INITIAL_PREKEY_COUNT)
+		await repairPreKeys(isCurrent)
 	}
 
 	/** the check that runs now; a connection never waits for the check of an earlier one */

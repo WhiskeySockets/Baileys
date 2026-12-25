@@ -2,10 +2,9 @@ import { Boom } from '@hapi/boom'
 import { jest } from '@jest/globals'
 import { createHash } from 'crypto'
 import P from 'pino'
-import { INITIAL_PREKEY_COUNT } from '../../Defaults'
-import type { AuthenticationCreds, BaileysEventEmitter, KeyPair, SignalKeyStore } from '../../Types'
+import type { AuthenticationCreds, KeyPair, SignalKeyStore } from '../../Types'
 import { Curve, encodeBigEndian, initAuthCreds, xmppSignedPreKey } from '../../Utils'
-import { makePreKeyDigestCheck } from '../../Utils/prekey-digest'
+import { makePreKeyDigestCheck, reserveRepairPreKeyIds } from '../../Utils/prekey-digest'
 import { type BinaryNode, S_WHATSAPP_NET } from '../../WABinary'
 
 const HOUR = 60 * 60
@@ -18,20 +17,18 @@ const setup = () => {
 		Object.fromEntries(ids.flatMap(id => (preKeys[id] ? [[id, preKeys[id]]] : [])))
 	)
 	const query = jest.fn<(node: BinaryNode) => Promise<BinaryNode>>()
-	const uploadPreKeys = jest.fn<(count: number) => Promise<void>>().mockResolvedValue()
-	const emit = jest.fn((_event: string, update: Partial<AuthenticationCreds>) => {
-		Object.assign(creds, update)
-		return true
+	/** uploads right away, as the socket does while no other upload runs */
+	const repairPreKeys = jest.fn(async (isStillNeeded: () => boolean) => {
+		if (isStillNeeded()) creds.lastPreKeyRepairTimestamp = Math.floor(Date.now() / 1000)
 	})
 	const connection: { id: number | undefined } = { id: 1 }
 	const make = () =>
 		makePreKeyDigestCheck({
 			creds,
 			keys: { get: get as unknown as SignalKeyStore['get'] },
-			ev: { emit: emit as unknown as BaileysEventEmitter['emit'] },
 			logger: P({ level: 'silent' }),
 			query,
-			uploadPreKeys,
+			repairPreKeys,
 			getConnection: () => connection.id
 		})
 
@@ -67,7 +64,7 @@ const setup = () => {
 		for (let i = 0; i < 2; i++) answer(replace(digest(), 'hash', Buffer.alloc(20)))
 	}
 
-	return { creds, preKeys, connection, get, query, uploadPreKeys, make, digest, replace, answer, answerMismatch }
+	return { creds, preKeys, connection, get, query, repairPreKeys, make, digest, replace, answer, answerMismatch }
 }
 
 describe('pre-key digest check', () => {
@@ -76,7 +73,7 @@ describe('pre-key digest check', () => {
 	})
 
 	it('asks for the digest and uploads nothing when the keys match', async () => {
-		const { make, answer, digest, query, uploadPreKeys, creds } = setup()
+		const { make, answer, digest, query, repairPreKeys, creds } = setup()
 		answer(digest())
 
 		await make()()
@@ -90,7 +87,7 @@ describe('pre-key digest check', () => {
 				}
 			]
 		])
-		expect(uploadPreKeys).not.toHaveBeenCalled()
+		expect(repairPreKeys).not.toHaveBeenCalled()
 		expect(creds.lastPreKeyRepairTimestamp).toBeUndefined()
 	})
 
@@ -98,33 +95,33 @@ describe('pre-key digest check', () => {
 		['the order of the list', [3, 1, 2], [3, 1, 2]],
 		['the order of the IDs', [3, 1, 2], [1, 2, 3]]
 	])('accepts a hash over %s', async (_, ids, hashIds) => {
-		const { make, answer, digest, uploadPreKeys } = setup()
+		const { make, answer, digest, repairPreKeys } = setup()
 		answer(digest(ids, hashIds))
 
 		await make()()
 
-		expect(uploadPreKeys).not.toHaveBeenCalled()
+		expect(repairPreKeys).not.toHaveBeenCalled()
 	})
 
 	it('finds a key that was lost after an earlier match', async () => {
-		const { make, answer, digest, preKeys, uploadPreKeys } = setup()
+		const { make, answer, digest, preKeys, repairPreKeys } = setup()
 		const check = make()
 		const node = digest()
 		answer(node)
 		await check()
-		expect(uploadPreKeys).not.toHaveBeenCalled()
+		expect(repairPreKeys).not.toHaveBeenCalled()
 
 		delete preKeys[2]
 		answer(node)
 		answer(node)
 		await check()
-		expect(uploadPreKeys).toHaveBeenCalledTimes(1)
+		expect(repairPreKeys).toHaveBeenCalledTimes(1)
 	})
 
 	it.each(['registration', 'identity', 'skey', 'pre-key', 'hash'])(
 		'uploads new keys when the %s differs',
 		async part => {
-			const { make, answer, digest, replace, uploadPreKeys, preKeys, creds } = setup()
+			const { make, answer, digest, replace, repairPreKeys, preKeys, creds } = setup()
 			let node = digest()
 			if (part === 'registration') node = replace(node, part, encodeBigEndian(creds.registrationId + 1))
 			if (part === 'identity') node = replace(node, part, Curve.generateKeyPair().public)
@@ -139,16 +136,17 @@ describe('pre-key digest check', () => {
 
 			await make()()
 
-			expect(uploadPreKeys.mock.calls).toEqual([[INITIAL_PREKEY_COUNT]])
+			expect(repairPreKeys).toHaveBeenCalledTimes(1)
 		}
 	)
 
-	it('uploads once in 6 hours, also after a restart or a failed upload', async () => {
+	it('uploads once in 6 hours, also after a restart, but tries again after a failed upload', async () => {
 		jest.useFakeTimers({ now: 1_700_000_000_000 })
-		const { make, answerMismatch, query, uploadPreKeys } = setup()
-		uploadPreKeys.mockRejectedValueOnce(new Error('upload failed'))
+		const { make, answerMismatch, query, repairPreKeys } = setup()
+		repairPreKeys.mockRejectedValueOnce(new Error('upload failed'))
 		answerMismatch()
 		await expect(make()()).rejects.toThrow('upload failed')
+		repairPreKeys.mockClear()
 
 		for (let login = 0; login < 20; login++) {
 			query.mockReset()
@@ -156,88 +154,105 @@ describe('pre-key digest check', () => {
 			await make()()
 		}
 
-		expect(uploadPreKeys).toHaveBeenCalledTimes(1)
+		expect(repairPreKeys).toHaveBeenCalledTimes(1)
 
 		jest.advanceTimersByTime(6 * HOUR * 1000)
 		query.mockReset()
 		answerMismatch()
 		await make()()
-		expect(uploadPreKeys).toHaveBeenCalledTimes(2)
+		expect(repairPreKeys).toHaveBeenCalledTimes(2)
 	})
 
 	it('does not wait for a saved time that lies in the future', async () => {
-		const { make, answerMismatch, uploadPreKeys, creds } = setup()
+		const { make, answerMismatch, repairPreKeys, creds } = setup()
 		creds.lastPreKeyRepairTimestamp = Math.floor(Date.now() / 1000) + 48 * HOUR
 		answerMismatch()
 
 		await make()()
 
-		expect(uploadPreKeys).toHaveBeenCalledTimes(1)
+		expect(repairPreKeys).toHaveBeenCalledTimes(1)
 	})
 
 	it('uploads keys at once, and once, for a server without this device', async () => {
-		const { make, query, uploadPreKeys } = setup()
+		const { make, query, repairPreKeys } = setup()
 		query.mockRejectedValue(new Boom('item-not-found', { data: 404 }))
 		await make()()
 		await make()()
 
 		expect(query).toHaveBeenCalledTimes(2)
-		expect(uploadPreKeys).toHaveBeenCalledTimes(1)
+		expect(repairPreKeys).toHaveBeenCalledTimes(1)
 	})
 
 	it.each([
 		['error 503', new Boom('service unavailable', { data: 503 })],
 		['a closed connection', new Boom('Connection Closed', { statusCode: 428 })]
 	])('uploads nothing after %s', async (_, err) => {
-		const { make, query, uploadPreKeys } = setup()
+		const { make, query, repairPreKeys } = setup()
 		query.mockRejectedValueOnce(err)
 
 		await expect(make()()).rejects.toBe(err)
-		expect(uploadPreKeys).not.toHaveBeenCalled()
+		expect(repairPreKeys).not.toHaveBeenCalled()
 	})
 
 	it('uploads nothing for a hash that covers post-quantum keys', async () => {
-		const { make, answer, digest, replace, uploadPreKeys, creds } = setup()
+		const { make, answer, digest, replace, repairPreKeys, creds } = setup()
 		const other = replace(digest(), 'registration', encodeBigEndian(creds.registrationId + 1))
 		answer(replace(other, 'hash', Buffer.alloc(32)))
 		await make()()
 
-		expect(uploadPreKeys).not.toHaveBeenCalled()
+		expect(repairPreKeys).not.toHaveBeenCalled()
 	})
 
 	it.each(['digest', 'registration', 'identity', 'skey', 'list', 'hash'])(
 		'uploads nothing for a reply without <%s>',
 		async tag => {
-			const { make, query, digest, uploadPreKeys } = setup()
+			const { make, query, digest, repairPreKeys } = setup()
 			const node = digest()
 			const content = (node.content as BinaryNode[]).filter(child => child.tag !== tag)
 			query.mockResolvedValue({ tag: 'iq', attrs: {}, content: tag === 'digest' ? [] : [{ ...node, content }] })
 
 			await expect(make()()).rejects.toMatchObject({ output: { statusCode: 502 } })
-			expect(uploadPreKeys).not.toHaveBeenCalled()
+			expect(repairPreKeys).not.toHaveBeenCalled()
 		}
 	)
 
+	it('uploads nothing for a list that is not a list', async () => {
+		const { make, answer, digest, replace, repairPreKeys } = setup()
+		answer(replace(digest([]), 'list', Buffer.from([0, 0, 1])))
+
+		await expect(make()()).rejects.toMatchObject({ output: { statusCode: 502 } })
+		expect(repairPreKeys).not.toHaveBeenCalled()
+	})
+
+	it.each([[[]], [undefined]])('accepts an empty list (%j)', async content => {
+		const { make, answer, digest, replace, query, repairPreKeys } = setup()
+		answer(replace(digest([]), 'list', content))
+
+		await make()()
+		expect(query).toHaveBeenCalledTimes(1)
+		expect(repairPreKeys).not.toHaveBeenCalled()
+	})
+
 	it.each(['id', 'value', 'signature'])('uploads nothing for a signed key without <%s>', async tag => {
-		const { make, query, digest, replace, uploadPreKeys, creds } = setup()
+		const { make, query, digest, replace, repairPreKeys, creds } = setup()
 		const skey = (xmppSignedPreKey(creds.signedPreKey).content as BinaryNode[]).filter(child => child.tag !== tag)
 		query.mockResolvedValue({ tag: 'iq', attrs: {}, content: [replace(digest(), 'skey', skey)] })
 
 		await expect(make()()).rejects.toMatchObject({ output: { statusCode: 502 } })
-		expect(uploadPreKeys).not.toHaveBeenCalled()
+		expect(repairPreKeys).not.toHaveBeenCalled()
 	})
 
 	it('uploads nothing when the second answer matches', async () => {
-		const { make, answer, digest, replace, uploadPreKeys } = setup()
+		const { make, answer, digest, replace, repairPreKeys } = setup()
 		answer(replace(digest(), 'hash', Buffer.alloc(20)))
 		answer(digest())
 		await make()()
 
-		expect(uploadPreKeys).not.toHaveBeenCalled()
+		expect(repairPreKeys).not.toHaveBeenCalled()
 	})
 
 	it('drops the result after a disconnect, a reconnect or a new signed key', async () => {
-		const { make, answerMismatch, connection, creds, get, uploadPreKeys } = setup()
+		const { make, answerMismatch, connection, creds, get, repairPreKeys } = setup()
 		const changes = [
 			() => (connection.id = undefined),
 			() => (connection.id = 2),
@@ -253,7 +268,7 @@ describe('pre-key digest check', () => {
 			await make()()
 		}
 
-		expect(uploadPreKeys).not.toHaveBeenCalled()
+		expect(repairPreKeys).not.toHaveBeenCalled()
 	})
 
 	it('runs once per connection, and a check that hangs does not stop the next connection', async () => {
@@ -269,23 +284,35 @@ describe('pre-key digest check', () => {
 		expect(query).toHaveBeenCalledTimes(2)
 	})
 
-	it('makes two processes that repair at the same moment use different IDs', async () => {
-		const ids = await Promise.all(
-			[1, 2].map(async () => {
-				const { make, answerMismatch, creds } = setup()
-				creds.nextPreKeyId = 813
-				answerMismatch()
-				await make()()
-				expect(creds.firstUnuploadedPreKeyId).toBe(creds.nextPreKeyId)
-				return creds.nextPreKeyId
-			})
-		)
+	it('asks again whether the repair is needed when its turn comes', async () => {
+		const { make, answerMismatch, connection, repairPreKeys } = setup()
+		answerMismatch()
+		await make()()
 
-		for (const id of ids) {
-			expect(id).toBeGreaterThanOrEqual(813)
-			expect(id).toBeLessThan(2 ** 23)
-		}
+		const [isStillNeeded] = repairPreKeys.mock.calls[0]!
+		expect(isStillNeeded()).toBe(true)
+		connection.id = 2
+		expect(isStillNeeded()).toBe(false)
+	})
+})
+
+describe('the IDs of a repair', () => {
+	const reserve = (nextPreKeyId: number, firstUnuploadedPreKeyId: number) =>
+		reserveRepairPreKeyIds({ ...initAuthCreds(), nextPreKeyId, firstUnuploadedPreKeyId }, 812)
+
+	it('differ for two processes that repair at the same moment', () => {
+		const ids = [reserve(813, 813), reserve(813, 813)].map(({ nextPreKeyId, firstUnuploadedPreKeyId }) => {
+			expect(firstUnuploadedPreKeyId).toBe(nextPreKeyId)
+			expect(nextPreKeyId).toBeGreaterThanOrEqual(813)
+			expect(nextPreKeyId).toBeLessThan(2 ** 23)
+			return nextPreKeyId
+		})
 
 		expect(ids[0]).not.toBe(ids[1])
+	})
+
+	it('stay the same for a whole batch that never arrived', () => {
+		expect(reserve(5812, 5000)).toEqual({})
+		expect(reserve(5811, 5000).nextPreKeyId).toBeGreaterThanOrEqual(5811)
 	})
 })

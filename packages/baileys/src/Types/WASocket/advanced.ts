@@ -184,8 +184,8 @@ export type WASocketAdvanced = {
 	uploadPreKeysToServerIfRequired: () => Promise<void>
 
 	/**
-	 * Compares the keys the server has for this device with the local ones, and uploads new ones if they differ. That
-	 * happens at most once in 6 hours, also after a restart. Baileys calls it after each login, once the connection is
+	 * Compares the keys the server has for this device with the local ones, and uploads new ones if they differ. It
+	 * waits 6 hours after such an upload before the next one, also after a restart. Baileys calls it after each login, once the connection is
 	 * open. A call during a check waits for that check.
 	 *
 	 * @throws `Boom` with status 502 if the reply is incomplete. Nothing is uploaded then.

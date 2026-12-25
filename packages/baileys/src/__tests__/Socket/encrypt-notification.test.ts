@@ -5,8 +5,9 @@ import type { BinaryNode } from '../../WABinary'
 /** In-memory socket client: never connects, records every frame the socket sends */
 class FakeSocketClient extends AbstractSocketClient {
 	sent: Uint8Array[] = []
+	open = true
 	get isOpen() {
-		return true
+		return this.open
 	}
 	get isClosed() {
 		return false
@@ -308,6 +309,55 @@ describe('encrypt notification from the server', () => {
 			await digest
 
 			expect(uploadedKeys(upload)).toHaveLength(INITIAL_PREKEY_COUNT)
+		})
+
+		const isDigestQuery = (node: BinaryNode) => !!getBinaryNodeChild(node, 'digest')
+		const notFound = [{ tag: 'error', attrs: { code: '404', text: 'item-not-found' } }]
+
+		it('repairs with a batch of its own after an upload that is already on its way', async () => {
+			const { sock, ws, state } = await setup()
+
+			const uploading = sock.uploadPreKeys()
+			const repairing = sock.digestKeyBundle()
+			await answerNext(sock, ws, isDigestQuery, notFound)
+			const first = await answerNext(sock, ws, isPreKeyUpload)
+			await uploading
+			expect(uploadedKeys(first).map(({ id }) => id)).toEqual(
+				Array.from({ length: INITIAL_PREKEY_COUNT }, (_, i) => i + 1)
+			)
+			expect(state.creds.lastPreKeyRepairTimestamp).toBeUndefined()
+
+			const second = await answerNext(sock, ws, node => isPreKeyUpload(node) && node.attrs.id !== first.attrs.id)
+			await repairing
+			const [{ id: firstId } = { id: 0 }, ...others] = uploadedKeys(second)
+			expect(firstId).toBeGreaterThan(INITIAL_PREKEY_COUNT)
+			expect(others).toHaveLength(INITIAL_PREKEY_COUNT - 1)
+			expect(state.creds).toMatchObject({
+				nextPreKeyId: firstId + INITIAL_PREKEY_COUNT,
+				firstUnuploadedPreKeyId: firstId + INITIAL_PREKEY_COUNT,
+				lastPreKeyRepairTimestamp: expect.any(Number)
+			})
+		})
+
+		it('sends the keys of a repair that failed again, and waits only after one that worked', async () => {
+			const { sock, ws, state } = await setup()
+
+			const failing = sock.digestKeyBundle()
+			const failure = expect(failing).rejects.toThrow('socket closed mid-upload')
+			const { attrs } = await answerNext(sock, ws, isDigestQuery, notFound)
+			ws.open = false
+			await failure
+			const { firstUnuploadedPreKeyId, nextPreKeyId, lastPreKeyRepairTimestamp } = state.creds
+			expect(nextPreKeyId - firstUnuploadedPreKeyId).toBe(INITIAL_PREKEY_COUNT)
+			expect(lastPreKeyRepairTimestamp).toBeUndefined()
+
+			ws.open = true
+			const repairing = sock.digestKeyBundle()
+			await answerNext(sock, ws, node => isDigestQuery(node) && node.attrs.id !== attrs.id, notFound)
+			const upload = await answerNext(sock, ws, isPreKeyUpload)
+			await repairing
+			expect(uploadedKeys(upload)[0]!.id).toBe(firstUnuploadedPreKeyId)
+			expect(state.creds).toMatchObject({ nextPreKeyId, lastPreKeyRepairTimestamp: expect.any(Number) })
 		})
 	})
 })
