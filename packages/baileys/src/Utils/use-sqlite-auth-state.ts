@@ -508,11 +508,12 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		// successful-init branch is local.
 		const handle = db
 		const given = opts.database as { inTransaction?: boolean; isTransaction?: boolean } | undefined
+		let hasFailed = false
 		let failure: unknown
 		const assertUsable = () => {
-			if (failure) {
+			if (hasFailed) {
 				throw withCause(
-					'An earlier change could not be saved, and SQLite could not undo it. Close this auth state and open the file again.',
+					'A change could not be saved, and SQLite could not undo it. Close this auth state and open the file again.',
 					failure
 				)
 			}
@@ -523,11 +524,17 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		const change = (run: () => void) => {
 			assertUsable()
 			// a transaction that the caller opened is the caller's to end
-			const isCallers = Boolean(given && (given.inTransaction ?? given.isTransaction ?? isInTransaction(handle)))
+			const isCallers = given && (given.inTransaction ?? given.isTransaction ?? isInTransaction(handle))
+			if (isCallers === 'ours') {
+				hasFailed = true
+				assertUsable()
+			}
+
 			try {
 				run()
 			} catch (err) {
 				if (!isCallers && isInTransaction(handle)) {
+					hasFailed = true
 					failure = err
 					try {
 						if (ownsDb) handle.close()
@@ -592,7 +599,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 			},
 			close: () => {
 				// our own connection is closed by then
-				if (!failure || !ownsDb) handle.close()
+				if (!hasFailed || !ownsDb) handle.close()
 			}
 		}
 	} catch (err) {
@@ -680,8 +687,11 @@ const enableWal = async (db: SqliteConnection): Promise<void> => {
 	}
 }
 
-/** Whether a transaction is open. After a failed change, later ones would then look saved without being so. */
-const isInTransaction = (db: SqliteConnection): boolean => {
+/**
+ * Whether a transaction is open. After a failed change, later ones would then look saved without being so. Gives `ours`
+ * if it is the one opened here to find out, because SQLite could not undo it.
+ */
+const isInTransaction = (db: SqliteConnection): boolean | 'ours' => {
 	try {
 		db.exec('BEGIN')
 	} catch (err) {
@@ -693,7 +703,7 @@ const isInTransaction = (db: SqliteConnection): boolean => {
 		db.exec('ROLLBACK')
 		return false
 	} catch {
-		return true
+		return 'ours'
 	}
 }
 

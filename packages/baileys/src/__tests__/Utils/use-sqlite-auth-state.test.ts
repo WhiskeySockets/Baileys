@@ -248,6 +248,53 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			}
 		})
 
+		itBuiltIn('refuses later changes after one that threw undefined and could not be undone', async () => {
+			let failsNow = false
+			const Database = await failOn(sql => (failsNow && sql === 'ROLLBACK' ? 'ROLLBACK failed' : undefined))
+			const { state, close } = await useSqliteAuthState({ dbPath: ':memory:', database: new Database(':memory:') })
+			const thrown: unknown = undefined
+			const peer: any = {
+				toJSON() {
+					throw thrown
+				}
+			}
+			failsNow = true
+			await expect(state.keys.set({ session: { peer } })).rejects.toBeUndefined()
+			failsNow = false
+			await expect(state.keys.set({ session: { peer: sampleSession(1) } })).rejects.toThrow(/could not undo it/)
+			close()
+		})
+
+		// only its older versions don't tell whether a transaction is open, so that we have to try
+		const itOlderNode = driver === 'node:sqlite' ? it : it.skip
+		itOlderNode('does not take its own transaction for one of the caller', async () => {
+			const path = tempDbPath('probe')
+			let failsNow = false
+			const Database = await failOn(sql => (failsNow && sql === 'ROLLBACK' ? 'ROLLBACK failed' : undefined))
+			const handle = new Database(path)
+			const database: NodeSqliteDatabase = {
+				exec: sql => handle.exec(sql),
+				prepare: sql => handle.prepare(sql),
+				close: () => handle.close()
+			}
+			try {
+				const { state, close } = await useSqliteAuthState({ dbPath: path, database })
+				await state.keys.set({ session: { peer: sampleSession(1) } })
+				failsNow = true
+				const refusal = /could not undo it/
+				await expect(state.keys.set({ session: { peer: sampleSession(2) } })).rejects.toThrow(refusal)
+				failsNow = false
+				await expect(state.keys.get('session', ['peer'])).rejects.toThrow(refusal)
+				close()
+
+				const again = await useSqliteAuthState({ dbPath: path, driver })
+				expect((await again.state.keys.get('session', ['peer'])).peer?.[0]).toBe(1)
+				again.close()
+			} finally {
+				await removeDb(path)
+			}
+		})
+
 		it('goes on after a change that the driver refused during a list', async () => {
 			const { state, close } = await useSqliteAuthState({ dbPath: ':memory:', driver })
 			await state.keys.set({ session: { a: sampleSession(1), b: sampleSession(2) } })
