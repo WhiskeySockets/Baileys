@@ -987,7 +987,34 @@ export const makeMessagesSocket = (
 		return result
 	}
 
-	const assertSessions = async (jids: string[], force?: boolean) => {
+	const fetchSessions = async (wireJids: string[], force?: boolean) =>
+		query({
+			tag: 'iq',
+			attrs: {
+				xmlns: 'encrypt',
+				type: 'get',
+				to: S_WHATSAPP_NET
+			},
+			content: [
+				{
+					tag: 'key',
+					attrs: {},
+					content: wireJids.map(jid => {
+						const attrs: { [key: string]: string } = { jid }
+						if (force) attrs.reason = 'identity'
+						return { tag: 'user', attrs }
+					})
+				}
+			]
+		})
+
+	const assertSessions = (jids: string[], force?: boolean) => ensureSessions(jids, force)
+
+	/**
+	 * @param retryMainDevices - when WhatsApp refuses a query for main and companion devices as a whole, ask once more
+	 * for the main devices, so a refused companion does not keep the message from them. The refusal is still thrown.
+	 */
+	const ensureSessions = async (jids: string[], force?: boolean, retryMainDevices = false) => {
 		let didFetchNewSession = false
 		const uniqueJids = [...new Set(jids)]
 		const jidsRequiringFetch: string[] = []
@@ -1023,25 +1050,7 @@ export const makeMessagesSocket = (
 			logger.debug({ jidsRequiringFetch, wireJids }, 'fetching sessions')
 			let result: BinaryNode | undefined
 			try {
-				result = await query({
-					tag: 'iq',
-					attrs: {
-						xmlns: 'encrypt',
-						type: 'get',
-						to: S_WHATSAPP_NET
-					},
-					content: [
-						{
-							tag: 'key',
-							attrs: {},
-							content: wireJids.map(jid => {
-								const attrs: { [key: string]: string } = { jid }
-								if (force) attrs.reason = 'identity'
-								return { tag: 'user', attrs }
-							})
-						}
-					]
-				})
+				result = await fetchSessions(wireJids, force)
 				await parseAndInjectE2ESessions(result, signalRepository)
 			} catch (err) {
 				if (!force && (result || (err instanceof Boom && err.data === 406))) {
@@ -1053,6 +1062,19 @@ export const makeMessagesSocket = (
 								for (const key of keys) await userDevicesCache.del(key)
 							})
 							.catch(() => logger.warn({ count: keys.length }, 'failed to invalidate refused device lists'))
+					}
+				}
+
+				// only an <error> the server answered with has its code as data, a timeout or a lost connection doesn't
+				if (retryMainDevices && !result && err instanceof Boom && typeof err.data === 'number') {
+					const mainJids = wireJids.filter(jid => !jidDecode(jid)?.device)
+					if (mainJids.length && mainJids.length < wireJids.length) {
+						logger.warn({ err, count: wireJids.length }, 'key query refused, asking for the main devices only')
+						try {
+							await parseAndInjectE2ESessions(await fetchSessions(mainJids, force), signalRepository)
+						} catch (mainErr) {
+							logger.warn({ err: mainErr, count: mainJids.length }, 'could not fetch every main device session')
+						}
 					}
 				}
 
@@ -1074,7 +1096,7 @@ export const makeMessagesSocket = (
 	 */
 	const assertSessionsForSend = async (jids: string[]) => {
 		try {
-			await assertSessions(jids)
+			await ensureSessions(jids, false, true)
 			return undefined
 		} catch (err) {
 			logger.warn({ err, count: jids.length }, 'could not fetch every session, sending to the devices that have one')

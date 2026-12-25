@@ -1,6 +1,7 @@
 import { jest } from '@jest/globals'
 import P from 'pino'
 import { AbstractSocketClient } from '../../Socket/Client/types'
+import type { SocketConfig } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 /** In-memory socket client: never connects, hands every outgoing frame to `onSend` */
@@ -100,7 +101,7 @@ const keyBundle = (jid: string): BinaryNode => {
 }
 
 /** A socket with the real Signal repository, and a server that answers device lookups and key queries */
-const makeHarness = () => {
+const makeHarness = (config: Partial<SocketConfig> = {}) => {
 	const store = new Map<string, unknown>()
 	for (const lid of [...Object.values(LIDS), OTHER_LID]) {
 		// a token issued this bucket, so a send does not start a privacy token query
@@ -113,11 +114,16 @@ const makeHarness = () => {
 	const keyQueries: { jid: string; reason?: string }[][] = []
 	const messages = new Map<string, BinaryNode>()
 	const refused = new Set<string>()
+	let members = [NEW_LID, KNOWN_LID, ME_LID]
+	/** gives the error code for a whole key query, `false` to answer it as usual or `undefined` for no answer */
+	let refuseQuery: (jids: string[]) => string | false | undefined = () => false
 	const hooks: { afterLookup?: () => Promise<unknown> } = {}
 	const sock = makeWASocket({
 		...DEFAULT_CONNECTION_CONFIG,
 		logger: P({ level: 'silent' }),
 		markOnlineOnConnect: false,
+		enableRecentMessageCache: true,
+		...config,
 		auth: {
 			creds,
 			keys: {
@@ -152,13 +158,13 @@ const makeHarness = () => {
 						subject: 'group',
 						owner: undefined,
 						addressingMode: WAMessageAddressingMode.LID,
-						participants: [{ id: NEW_LID }, { id: KNOWN_LID }, { id: ME_LID }]
+						participants: members.map(id => ({ id }))
 					}
 				: undefined
 	})
 	const ws = sock.ws as unknown as FakeSocketClient
 
-	const answer = (node: BinaryNode): BinaryNode[] => {
+	const answer = (node: BinaryNode): BinaryNode[] | undefined => {
 		const usync = getBinaryNodeChild(node, 'usync')
 		if (usync) {
 			const users = getBinaryNodeChildren(getBinaryNodeChild(usync, 'list'), 'user')
@@ -180,6 +186,9 @@ const makeHarness = () => {
 		const users = getBinaryNodeChildren(getBinaryNodeChild(node, 'key'), 'user')
 		if (node.attrs.xmlns !== 'encrypt' || !users.length) return []
 		keyQueries.push(users.map(({ attrs }) => ({ jid: attrs.jid!, reason: attrs.reason })))
+		const code = refuseQuery(users.map(({ attrs }) => attrs.jid!))
+		if (code === undefined) return
+		if (code) return [{ tag: 'error', attrs: { code, text: 'refused' } }]
 		const list = users.map(
 			({ attrs }): BinaryNode =>
 				refused.has(attrs.jid!)
@@ -198,7 +207,10 @@ const makeHarness = () => {
 			const { id } = node.attrs
 			if (node.tag === 'message') messages.set(id!, node)
 			if (node.tag !== 'iq' || !id) return
-			const reply = { tag: 'iq', attrs: { id, type: 'result', from: S_WHATSAPP_NET }, content: answer(node) }
+			const content = answer(node)
+			if (!content) return
+			const type = content[0]?.tag === 'error' ? 'error' : 'result'
+			const reply = { tag: 'iq', attrs: { id, type, from: S_WHATSAPP_NET }, content }
 			setImmediate(() => sock.ws.emit(`TAG:${id}`, reply))
 		})
 	}
@@ -216,7 +228,30 @@ const makeHarness = () => {
 			.sort()
 	}
 
-	return { sock, keyQueries, refused, hooks, send }
+	/** a device of the group asks for the last message again; returns the resend */
+	const retry = async (participant: string) => {
+		const id = `MSG_${sends}`
+		messages.delete(id)
+		const t = String(Math.floor(Date.now() / 1000))
+		sock.ws.emit('CB:receipt', {
+			tag: 'receipt',
+			attrs: { id, from: GROUP, participant, type: 'retry', t },
+			content: [{ tag: 'retry', attrs: { count: '1', id, t, v: '1' } }]
+		})
+		while (!messages.has(id)) await new Promise(resolve => setImmediate(resolve))
+		return messages.get(id)!
+	}
+
+	return {
+		sock,
+		keyQueries,
+		refused,
+		hooks,
+		send,
+		retry,
+		setMembers: (jids: string[]) => void (members = jids),
+		refuseQueries: (refuse: typeof refuseQuery) => void (refuseQuery = refuse)
+	}
 }
 
 const withoutReason = (jids: string[]) => jids.map(jid => ({ jid, reason: undefined }))
@@ -270,6 +305,120 @@ describe('key query of the first message to a contact', () => {
 		} finally {
 			await sock.end(undefined)
 		}
+	})
+
+	describe('refused as a whole', () => {
+		const hasCompanion = (jids: string[]) => jids.some(jid => jid.includes(':'))
+
+		it.each(['406', '500'])('asks once more for the main devices only (%s)', async code => {
+			const { sock, keyQueries, refuseQueries, send } = makeHarness()
+			try {
+				refuseQueries(jids => hasCompanion(jids) && code)
+				expect(await send(NEW_PN)).toEqual([NEW_PN, ME_PN].sort())
+				expect(keyQueries.map(sorted)).toEqual([
+					withoutReason([...devicesOf(NEW_LID), ...devicesOf(ME_LID)].sort()),
+					withoutReason([NEW_LID, ME_LID].sort())
+				])
+			} finally {
+				await sock.end(undefined)
+			}
+		})
+
+		it('fails the send when the main devices are refused too, without a third query', async () => {
+			const { sock, keyQueries, refuseQueries, send } = makeHarness()
+			try {
+				refuseQueries(() => '406')
+				await expect(send(NEW_PN)).rejects.toThrow('refused')
+				expect(keyQueries).toHaveLength(2)
+			} finally {
+				await sock.end(undefined)
+			}
+		})
+
+		it('does not ask again after a timeout', async () => {
+			const { sock, keyQueries, refuseQueries, send } = makeHarness({ defaultQueryTimeoutMs: 500 })
+			try {
+				refuseQueries(() => undefined)
+				await expect(send(NEW_PN)).rejects.toThrow('Timed out')
+				expect(keyQueries).toHaveLength(1)
+			} finally {
+				await sock.end(undefined)
+			}
+		})
+
+		it('does not ask again after the connection closed', async () => {
+			const { sock, keyQueries, refuseQueries, send } = makeHarness()
+			try {
+				refuseQueries(() => {
+					setImmediate(() => sock.ws.emit('close'))
+					return undefined
+				})
+				await expect(send(NEW_PN)).rejects.toThrow('Connection Terminated')
+				expect(keyQueries).toHaveLength(1)
+			} finally {
+				await sock.end(undefined)
+			}
+		})
+	})
+
+	describe('for a group member that has the sender key but lost its session', () => {
+		const setup = async () => {
+			const harness = makeHarness()
+			harness.setMembers([KNOWN_LID, ME_LID])
+			await harness.send(GROUP)
+			await harness.sock.signalRepository.deleteSession([KNOWN_LID])
+			// the next send looks up the devices again
+			await harness.sock.userDevicesCache.flushAll()
+			harness.keyQueries.length = 0
+			return harness
+		}
+
+		it('is made when the member asks for the message again', async () => {
+			const { sock, keyQueries, send, retry } = await setup()
+			try {
+				expect(await send(GROUP)).toEqual([])
+				expect(keyQueries).toEqual([])
+
+				const resend = await retry(KNOWN_LID)
+				expect(resend.attrs.participant).toBe(KNOWN_LID)
+				expect(getBinaryNodeChild(resend, 'enc')?.attrs.type).toBe('pkmsg')
+				expect(keyQueries).toEqual([withoutReason([KNOWN_LID])])
+
+				// the receipt handler forgets that the device has the sender key once the resend is out
+				await new Promise(resolve => setTimeout(resolve, 100))
+				expect(await send(GROUP)).toEqual([KNOWN_LID])
+				expect(keyQueries).toHaveLength(1)
+			} finally {
+				await sock.end(undefined)
+			}
+		})
+
+		it('asks only for the devices of a member that was added', async () => {
+			const { sock, keyQueries, send, setMembers } = await setup()
+			try {
+				setMembers([KNOWN_LID, NEW_LID, ME_LID])
+				expect(await send(GROUP)).toEqual(devicesOf(NEW_LID).sort())
+				expect(keyQueries.map(sorted)).toEqual([withoutReason(devicesOf(NEW_LID).sort())])
+			} finally {
+				await sock.end(undefined)
+			}
+		})
+
+		it('is made by the next message after an identity change', async () => {
+			const { sock, keyQueries, send } = await setup()
+			try {
+				const [notify] = sock.ws.listeners('CB:notification')
+				await notify!({
+					tag: 'notification',
+					attrs: { id: 'IDENTITY', from: KNOWN_LID, type: 'encrypt', t: '1' },
+					content: [{ tag: 'identity', attrs: {} }]
+				})
+				expect(await send(GROUP)).toEqual([...devicesOf(KNOWN_LID), ...devicesOf(ME_LID)].sort())
+				expect(keyQueries).toEqual([withoutReason([KNOWN_LID])])
+			} finally {
+				await sock.end(undefined)
+			}
+		})
 	})
 
 	it('asks for the new LID when the mapping changes after the device lookup', async () => {
