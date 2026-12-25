@@ -264,6 +264,12 @@ export type SignalKeyStore = {
 export type TransactionScope = {
 	/** The records the transaction reads or writes. */
 	records: readonly RecordRef[]
+	/**
+	 * Gives up with a `LockWaitError` when one of the locks is stuck, see `WaitLimit` of the lock manager.
+	 *
+	 * @internal
+	 */
+	limit?: { hasWaited: boolean }
 }
 
 /** A key store that can group writes into a transaction. `addTransactionCapability()` makes one from any store. */

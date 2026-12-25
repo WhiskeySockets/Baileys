@@ -2,7 +2,7 @@
  * A contact's session moves from the phone number to the LID while another operation on it is running or waiting.
  * Each test holds one store call back, so the order is always the same. `random-schedules` covers the other orders.
  */
-import { describe, expect, it } from '@jest/globals'
+import { afterEach, describe, expect, it, jest } from '@jest/globals'
 import { AsyncLocalStorage } from 'async_hooks'
 import P from 'pino'
 import { makeLibSignalRepository } from '../../Signal/libsignal'
@@ -18,7 +18,9 @@ const pnRow = 'session/2222222222.0'
 const lidRow = 'session/3333333333_1.0'
 const aliceJid = '1111111111@lid'
 
-const makeParty = ({ listsIds = false } = {}) => {
+type Usync = Parameters<typeof makeLibSignalRepository>[2]
+
+const makeParty = ({ listsIds = false, usync }: { listsIds?: boolean; usync?: Usync } = {}) => {
 	const rows = new Map<string, any>()
 	/** The next save that contains the row waits for `release`, and fails when that gets an error. */
 	let held: { row: string; reached: () => void; released: Promise<Error | undefined> } | undefined
@@ -62,7 +64,7 @@ const makeParty = ({ listsIds = false } = {}) => {
 
 	const creds = initAuthCreds()
 	const keys = addTransactionCapability(store, logger, { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
-	return { creds, keys, rows, hooks, holdSave, repo: makeLibSignalRepository({ creds, keys }, logger) }
+	return { creds, keys, rows, hooks, holdSave, repo: makeLibSignalRepository({ creds, keys }, logger, usync) }
 }
 
 type Party = ReturnType<typeof makeParty>
@@ -625,6 +627,86 @@ describe('a session that moves to its LID while it is used', () => {
 		expect(await decrypt(bob, aliceJid, await first)).toBe('one')
 		expect(await decrypt(bob, aliceJid, await next)).toBe('two')
 		expect(lookups).toBe(1)
+	})
+
+	describe('when an app keeps the session locked and waits for the move', () => {
+		afterEach(() => {
+			jest.useRealTimers()
+		})
+
+		/** Runs `work` as an app would that has the session locked, while others go on `outside` of that. */
+		const lockAndRun = async (alice: Party, work: () => Promise<unknown>, meanwhile: () => Promise<unknown>) => {
+			// only the timers that a deadlock would wait for
+			jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] })
+			const outside = AsyncLocalStorage.snapshot()
+			const turns = async () => {
+				for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve))
+			}
+
+			let other: Promise<unknown> | undefined
+			const app = alice.keys.transactWith({ records: [{ type: 'session', id: pnRow.slice(8) }] }, async () => {
+				other = outside(meanwhile)
+				await turns()
+				jest.advanceTimersByTime(1_000)
+				return work()
+			})
+			const results = Promise.allSettled([app, app.catch(() => {}).then(() => other)])
+			await turns()
+			// each time something else can get its turn
+			for (let i = 0; i < 40; i++) {
+				jest.advanceTimersByTime(1_000)
+				await turns()
+			}
+
+			jest.useRealTimers()
+			return results
+		}
+
+		it('gives the move up, so the app can save the pair itself', async () => {
+			const { alice, bob } = await makePair()
+			const save = () => saveMapping(alice)
+			const [app, move] = await lockAndRun(alice, save, save)
+			expect(app).toEqual({ status: 'fulfilled', value: undefined })
+			expect(move).toMatchObject({ status: 'rejected', reason: { name: 'LockWaitError' } })
+			await expectOneWorkingSession(alice, bob)
+		})
+
+		it('moves the other contacts of the batch', async () => {
+			const { alice, bob } = await makePair()
+			const other = { pn: '7777777777@s.whatsapp.net', lid: '8888888888@lid' }
+			await lockAndRun(
+				alice,
+				() => saveMapping(alice),
+				() => alice.repo.lidMapping.storeLIDPNMappings([other, { pn, lid }])
+			)
+			expect(alice.rows.get('lid-mapping/7777777777')).toBe('8888888888')
+			await expectOneWorkingSession(alice, bob)
+		})
+
+		it.each(['looks up its LID', 'sends to it'])('ends a lookup that the app waits for when it %s', async what => {
+			let isOnline = false
+			let answer!: () => void
+			const answered = new Promise<void>(resolve => (answer = resolve))
+			const { alice, bob } = await makePair({
+				usync: async () => {
+					if (!isOnline) return []
+					await answered
+					return [{ pn, lid }]
+				}
+			})
+			isOnline = true
+			const { lidMapping } = alice.repo
+			const lookup = lidMapping.getLIDForPN(pn).catch((error: Error) => error.name)
+			await lockAndRun(
+				alice,
+				() => (what === 'sends to it' ? encrypt(alice, pn, 'in it') : lidMapping.getLIDForPN(pn)),
+				async () => answer()
+			)
+			expect(await lookup).toBe('LockWaitError')
+			// nobody is left waiting for the lookup that failed
+			expect(await lidMapping.getLIDForPN(pn)).toBe(lid)
+			await expectOneWorkingSession(alice, bob)
+		})
 	})
 
 	it('lets other work go on while a history sync brings thousands of pairs', async () => {

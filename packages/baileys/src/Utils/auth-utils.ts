@@ -526,8 +526,8 @@ export const addTransactionCapability = (
 			}
 
 			return legacy.length && records.length
-				? locks.withSharedLocks(records, legacy, locked)
-				: locks.withLocks(lockRefs, locked)
+				? locks.withSharedLocks(records, legacy, locked, scope.limit)
+				: locks.withLocks(lockRefs, locked, scope.limit)
 		},
 
 		// Enumeration pass-throughs. Transactions over `list`

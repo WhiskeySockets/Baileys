@@ -9,7 +9,8 @@
  *   - duplicate refs in a withLocks call are coalesced (acquired once);
  *   - throws inside work do not leak lock state.
  */
-import { makeLockManager } from '../../Utils/lock-manager'
+import { jest } from '@jest/globals'
+import { type LockRef, LockWaitError, makeLockManager } from '../../Utils/lock-manager'
 
 const delay = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 
@@ -287,6 +288,113 @@ describe('makeLockManager', () => {
 			await expect(failing).rejects.toThrow('boom')
 			await locks.withLocks([record, shared], () => {})
 			for (const ref of [record, shared]) expect(locks.isLocked(ref)).toBe(false)
+		})
+	})
+
+	describe('withSharedLocks', () => {
+		const shared = [{ namespace: 'pairs', id: 'all' }]
+		const turn = () => new Promise<void>(resolve => setImmediate(resolve))
+
+		it.each([250, 1_000])('takes a few tries for each of %i calls at once', async count => {
+			const locks = makeLockManager()
+			let tries = 0
+			let done = 0
+			const calls = Array.from({ length: count }, (_, i) => {
+				const ref: LockRef = {
+					namespace: 'session',
+					// is read once for each try
+					get id() {
+						tries++
+						return `peer-${i}`
+					}
+				}
+				return locks.withSharedLocks([ref], shared, async () => {
+					await turn()
+					done++
+				})
+			})
+			await Promise.all(calls)
+			expect(done).toBe(count)
+			expect(tries).toBeLessThanOrEqual(3 * count)
+		})
+
+		it('gives a large call its turn while small ones keep coming', async () => {
+			const locks = makeLockManager()
+			let small = 0
+			let isDone = false
+			const callers = Array.from({ length: 3 }, async (_, caller) => {
+				while (!isDone && small < 1_000) {
+					await locks.withSharedLocks([{ namespace: 'session', id: `${caller}-${small}` }], shared, turn)
+					small++
+				}
+			})
+			await turn()
+			const before = small
+			const refs = Array.from({ length: 250 }, (_, i) => ({ namespace: 'session', id: `large-${i}` }))
+			await locks.withSharedLocks(refs, shared, turn)
+			const waited = small - before
+			isDone = true
+			await Promise.all(callers)
+			expect(waited).toBeLessThan(10)
+		})
+
+		it('lets go of the shared locks when another call has its other lock and wants them', async () => {
+			const locks = makeLockManager()
+			const row = { namespace: 'session', id: 'a' }
+			const order: string[] = []
+			await locks.withLocks(shared, async () => {
+				// waits for its turn with the shared lock
+				const mover = locks.withSharedLocks([row], shared, () => void order.push('mover'))
+				await turn()
+				const other = locks.withLock(row, async () => {
+					await turn()
+					await locks.withLocks(shared, () => void order.push('other'))
+				})
+				void Promise.all([mover, other]).then(() => order.push('both'))
+				await turn()
+			})
+			for (let i = 0; i < 100 && order.length < 3; i++) await delay(10)
+			expect(order).toEqual(['other', 'mover', 'both'])
+		})
+	})
+
+	describe('a limit', () => {
+		const limit = { hasWaited: false }
+		const ref = (id: string) => ({ namespace: 'session', id })
+		beforeEach(() => {
+			jest.useFakeTimers()
+		})
+		afterEach(() => {
+			jest.useRealTimers()
+		})
+
+		it('ends the wait for a lock that stays with one holder, and lets go of the others', async () => {
+			const locks = makeLockManager()
+			void locks.withLock(ref('b'), () => new Promise(() => {}))
+			const work = jest.fn()
+			const error = locks.withLocks([ref('a'), ref('b')], work, limit).catch((err: unknown) => err)
+			await jest.advanceTimersByTimeAsync(29_000)
+			expect(locks.isLocked(ref('a'))).toBe(true)
+			await jest.advanceTimersByTimeAsync(1_000)
+			expect(await error).toBeInstanceOf(LockWaitError)
+			expect((await error) as LockWaitError).toMatchObject({ ref: ref('b') })
+			expect(locks.isLocked(ref('a'))).toBe(false)
+			expect(work).not.toHaveBeenCalled()
+			await locks.withLock(ref('a'), () => {})
+		})
+
+		it('is not reached in a long queue for a slow store', async () => {
+			const locks = makeLockManager()
+			const shared = [{ namespace: 'pairs', id: 'all' }]
+			const save = () => delay(5_000)
+			const calls = Array.from({ length: 30 }, (_, i) => locks.withSharedLocks([ref(`${i}`)], shared, save, limit))
+			// this one keeps `x` while it waits in another queue, so whoever wants `x` waits for that queue as well
+			for (let i = 0; i < 20; i++) calls.push(locks.withLock(ref('y'), save))
+			calls.push(locks.withLocks([ref('x'), ref('y')], save, limit))
+			calls.push(locks.withLocks([ref('w'), ref('x')], save, limit))
+			const results = Promise.allSettled(calls)
+			await jest.advanceTimersByTimeAsync(200_000)
+			expect((await results).filter(({ status }) => status === 'rejected')).toEqual([])
 		})
 	})
 })

@@ -54,6 +54,7 @@ import type {
 import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
 import { generateSignalPubKey } from '../Utils/crypto'
 import { MISSING_KEYS_ERROR_TEXT } from '../Utils/decode-wa-message'
+import { LockWaitError } from '../Utils/lock-manager'
 import type { ILogger } from '../Utils/logger'
 import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser, jidDecode, jidEncode, WAJIDDomains } from '../WABinary'
 import { LID_MAPPING_LOCK, LIDMappingStore, type SessionMoveTarget } from './lid-mapping'
@@ -627,8 +628,8 @@ export function makeLibSignalRepository(
 	const moveSessions = async (
 		targets: SessionMoveTarget[],
 		savePairs?: (pnUsers: string[]) => Promise<void>,
-		/** Shared by all parts of one call. */
-		reads = { failedInARow: 0 }
+		/** Shared by all parts of one call: how many reads failed in a row, and whether it waited for a stuck lock. */
+		reads = { failedInARow: 0, hasWaited: false }
 	): Promise<{ count: MigrationCount; failed: Map<string, unknown> }> => {
 		let unreadable: 'device-list' | 'session' | undefined
 		const read = async <T extends 'device-list' | 'session'>(type: T, ids: string[]) => {
@@ -646,13 +647,18 @@ export function makeLibSignalRepository(
 
 		const failed = new Map<string, unknown>()
 		const devicesOf = new Map<string, { lidUser: string; devices: Set<string> }>()
+		const routesOf = new Map<string, MigrationRoute[]>()
 		const moves: Array<{ pnUser: string } & ReturnType<LIDMappingStore['noteSessionMove']>> = []
 		const end = (saved: boolean) => {
 			// only once, also when a transaction of the caller ends later
 			for (const move of moves.splice(0)) {
 				move.end(saved)
-				if (saved) unfinishedMoves.delete(move.pnUser)
-				else unfinishedMoves.set(move.pnUser, devicesOf.get(move.pnUser)!)
+				if (saved) {
+					unfinishedMoves.delete(move.pnUser)
+					const left = pnDevices.get(move.pnUser)
+					for (const device of devicesOf.get(move.pnUser)!.devices) left?.delete(device)
+					if (!left?.size) pnDevices.delete(move.pnUser)
+				} else unfinishedMoves.set(move.pnUser, devicesOf.get(move.pnUser)!)
 			}
 		}
 
@@ -665,7 +671,6 @@ export function makeLibSignalRepository(
 				logger.warn({ pnUser, err: error }, 'device list of a contact cannot be read, using its sessions')
 				return {} as Record<string, string[]>
 			})
-			const routesOf = new Map<string, MigrationRoute[]>()
 			for (const { pnUser, lidUser, devices: named } of targets) {
 				const listed = deviceLists[pnUser]
 				// No `device-list` (a 6.x store): take the devices from the stored
@@ -697,7 +702,7 @@ export function makeLibSignalRepository(
 			// All contacts share this one, so the move never holds it while it waits for one of the others
 			if (savePairs) records.push(LID_MAPPING_LOCK)
 
-			const count = await parsedKeys.transactWith({ records }, async () => {
+			const count = await parsedKeys.transactWith({ records, limit: reads }, async () => {
 				// a move that failed while this one waited may have left something at a device that isn't locked here
 				const isComplete = ([pnUser, { devices }]: [string, { devices: Set<string> }]) =>
 					[...(unfinishedMoves.get(pnUser)?.devices ?? [])].every(device => devices.has(device))
@@ -752,6 +757,20 @@ export function makeLibSignalRepository(
 			return { count, failed }
 		} catch (error) {
 			end(false)
+			if (error instanceof LockWaitError) {
+				// an app can keep the session of one contact locked while it waits for this very move
+				const { id } = error.ref
+				const isOf = (route: MigrationRoute) => [route.plain, route.hosted, route.target, route.address].includes(id)
+				const stuck = targets.find(({ pnUser }) => pnUser === id || routesOf.get(pnUser)?.some(isOf))
+				const others = targets.filter(target => target !== stuck)
+				if (stuck && others.length) {
+					reads.hasWaited = true
+					const moved = await moveSessions(others, savePairs, reads)
+					moved.failed.set(stuck.pnUser, error)
+					return moved
+				}
+			}
+
 			if (unreadable === 'session' && savePairs && targets.length === 1) {
 				const { pnUser } = targets[0]!
 				// with the phone number nothing could be sent or received any more

@@ -15,6 +15,37 @@ export type LockRef = {
 
 const refKey = (r: LockRef): string => `${r.namespace}\0${r.id}`
 
+/** A lock counts as stuck when it stays with the same holder for this long, and somebody waits for it with a limit. */
+const STUCK_AFTER_MS = 30_000
+
+/** How long a call that has the shared locks waits for its others before it lets the next one go first. */
+const TURN_MS = 50
+
+/** Makes a call give up when a lock is stuck. Time in a queue that moves on doesn't count, however long it takes. */
+export type WaitLimit = {
+	/** The caller has waited for the full time once, so a lock that has been held for that long counts as stuck now. */
+	hasWaited: boolean
+}
+
+/** A lock was stuck, so the call let go of all its locks. Its work has not started. */
+export class LockWaitError extends Error {
+	/** The record whose lock was stuck. */
+	readonly ref: LockRef
+
+	constructor(key: string) {
+		super('a record stayed locked for too long')
+		this.name = 'LockWaitError'
+		const [namespace, id] = key.split('\0')
+		this.ref = { namespace: namespace!, id: id! }
+	}
+}
+
+/** The key that one call is waiting for right now. */
+type Call = { waitsFor?: string }
+
+/** Until when to wait for a key. */
+type Deadline = (key: string, waitsSince: number) => number
+
 export type LockManager = {
 	/** Run `work` while holding the lock on a single ref. */
 	withLock<T>(ref: LockRef, work: () => Promise<T> | T): Promise<T>
@@ -23,13 +54,23 @@ export type LockManager = {
 	 * in a deterministic order (sorted by `namespace\0id`) so two callers asking
 	 * for an overlapping set never deadlock against each other. Duplicate refs
 	 * are coalesced — passing the same ref twice acquires the lock once.
+	 *
+	 * @throws LockWaitError when there is a limit and one of the locks is stuck
 	 */
-	withLocks<T>(refs: readonly LockRef[], work: () => Promise<T> | T): Promise<T>
+	withLocks<T>(refs: readonly LockRef[], work: () => Promise<T> | T, limit?: WaitLimit): Promise<T>
 	/**
-	 * Run `work` while holding the locks on `refs` and `shared`, for locks that others take in either order. It never
-	 * waits for one group while it holds the other: when `shared` is busy it lets go of `refs` and starts again later.
+	 * Run `work` while holding the locks on `refs` and `shared`, for locks that others take in either order. It doesn't
+	 * wait for `shared` while it holds `refs`, and only briefly the other way round. Then it lets go of all of them and
+	 * starts again.
+	 *
+	 * @throws LockWaitError when there is a limit and one of the locks is stuck
 	 */
-	withSharedLocks<T>(refs: readonly LockRef[], shared: readonly LockRef[], work: () => Promise<T> | T): Promise<T>
+	withSharedLocks<T>(
+		refs: readonly LockRef[],
+		shared: readonly LockRef[],
+		work: () => Promise<T> | T,
+		limit?: WaitLimit
+	): Promise<T>
 	/**
 	 * For diagnostics / tests: true if any work is currently holding a lock on
 	 * the given ref. Not for production decision-making — it races with the lock
@@ -47,34 +88,88 @@ export type LockManager = {
 export const makeLockManager = (): LockManager => {
 	const km = makeKeyedMutex()
 
-	// Track in-flight keys for `isLocked` (a thin counter, not load-bearing).
-	const heldCounts = new Map<string, number>()
-	const noteHeld = (key: string) => heldCounts.set(key, (heldCounts.get(key) ?? 0) + 1)
-	const noteReleased = (key: string) => {
-		const next = (heldCounts.get(key) ?? 1) - 1
-		if (next <= 0) heldCounts.delete(key)
-		else heldCounts.set(key, next)
-	}
+	/** Who holds a key, and since when. */
+	const holders = new Map<string, { call: Call; since: number }>()
 
 	// How many hold a key or wait to work with it, from the moment they ask. A key that isn't here is free.
 	const wanted = new Map<string, number>()
 
-	const withSingleLock = <T>(key: string, work: () => Promise<T> | T): Promise<T> => {
+	/**
+	 * When a key last changed hands, or a key that its holder is waiting for in turn. With a slow store and a long queue
+	 * this goes on, and in a deadlock it stops.
+	 */
+	const lastChange = (key: string): number => {
+		let latest = -Infinity
+		const seen = new Set<string>()
+		for (let next: string | undefined = key; next !== undefined && !seen.has(next); ) {
+			seen.add(next)
+			const holder = holders.get(next)
+			// between two holders
+			if (!holder) return performance.now()
+			latest = Math.max(latest, holder.since)
+			next = holder.call.waitsFor
+		}
+
+		return latest
+	}
+
+	const whenStuck =
+		({ hasWaited }: WaitLimit): Deadline =>
+		(key, waitsSince) =>
+			Math.max(hasWaited ? -Infinity : waitsSince, lastChange(key)) + STUCK_AFTER_MS
+
+	const withSingleLock = <T>(
+		key: string,
+		work: () => Promise<T> | T,
+		call: Call = {},
+		deadline?: Deadline
+	): Promise<T> => {
+		const isFree = !wanted.has(key)
 		wanted.set(key, (wanted.get(key) ?? 0) + 1)
-		return km.mutex(key, async () => {
-			noteHeld(key)
+		call.waitsFor = key
+		let gaveUp = false
+		let timer: ReturnType<typeof setTimeout> | undefined
+		const turn = km.mutex(key, async () => {
+			clearTimeout(timer)
 			try {
+				if (gaveUp) return undefined as T
+				call.waitsFor = undefined
+				holders.set(key, { call, since: performance.now() })
 				return await work()
 			} finally {
-				noteReleased(key)
+				if (!gaveUp) holders.delete(key)
 				const left = wanted.get(key)! - 1
 				if (left) wanted.set(key, left)
 				else wanted.delete(key)
 			}
 		})
+		if (!deadline || isFree) return turn
+
+		return new Promise<T>((resolve, reject) => {
+			turn.then(resolve, reject)
+			const waitsSince = performance.now()
+			const check = () => {
+				const ms = deadline(key, waitsSince) - performance.now()
+				if (ms > 0) {
+					timer = setTimeout(check, ms)
+					return
+				}
+
+				gaveUp = true
+				call.waitsFor = undefined
+				reject(new LockWaitError(key))
+			}
+
+			check()
+		})
 	}
 
-	const withLocks = <T>(refs: readonly LockRef[], work: () => Promise<T> | T): Promise<T> => {
+	const withLocks = <T>(
+		refs: readonly LockRef[],
+		work: () => Promise<T> | T,
+		call: Call = {},
+		deadline?: Deadline
+	): Promise<T> => {
 		if (refs.length === 0) return Promise.resolve().then(work)
 
 		// De-duplicate and sort to enforce a global acquisition order across
@@ -86,8 +181,8 @@ export const makeLockManager = (): LockManager => {
 		// duration of the inner acquisitions and the final `work()` call. This
 		// is the natural shape over `runExclusive`-style mutexes.
 		const acquire = (i: number): Promise<T> => {
-			const key = keys[i]!
-			return withSingleLock(key, i === keys.length - 1 ? work : () => acquire(i + 1))
+			const next = i === keys.length - 1 ? work : () => acquire(i + 1)
+			return withSingleLock(keys[i]!, next, call, deadline)
 		}
 
 		return acquire(0)
@@ -117,25 +212,54 @@ export const makeLockManager = (): LockManager => {
 
 	return {
 		withLock: (ref, work) => withSingleLock(refKey(ref), work),
-		withLocks,
+		withLocks: (refs, work, limit) => withLocks(refs, work, {}, limit && whenStuck(limit)),
 		async withSharedLocks<T>(
 			refs: readonly LockRef[],
 			shared: readonly LockRef[],
-			work: () => Promise<T> | T
+			work: () => Promise<T> | T,
+			limit?: WaitLimit
 		): Promise<T> {
+			const deadline = limit && whenStuck(limit)
 			for (;;) {
-				const outcome = await withLocks(refs, async () => {
-					const running = tryWithLocks(shared, work)
-					return running && { result: await running }
-				})
+				const call: Call = {}
+				const outcome = await withLocks(
+					refs,
+					async () => {
+						const running = tryWithLocks(shared, work)
+						return running && { result: await running }
+					},
+					call,
+					deadline
+				)
 				if (outcome) return outcome.result
-				// Not counted in `wanted`: two callers that only wait must not look busy to each other, or both could start
-				// again for ever. This way someone else gets work done each time.
-				for (const ref of shared) await km.mutex(refKey(ref), () => {})
+
+				// Now it queues for `shared` like everyone else, or those who come later would always be faster. Whoever holds
+				// one of `refs` may be waiting for `shared`, so once it has that, it doesn't wait long for them.
+				let hasShared = false
+				let isRunning = false
+				try {
+					return await withLocks(
+						shared,
+						() => {
+							hasShared = true
+							const until = performance.now() + TURN_MS
+							const run = () => {
+								isRunning = true
+								return work()
+							}
+
+							return withLocks(refs, run, call, () => until)
+						},
+						call,
+						deadline
+					)
+				} catch (error) {
+					if (!hasShared || isRunning || !(error instanceof LockWaitError)) throw error
+				}
 			}
 		},
 		isLocked(ref: LockRef): boolean {
-			return heldCounts.has(refKey(ref))
+			return holders.has(refKey(ref))
 		}
 	}
 }
