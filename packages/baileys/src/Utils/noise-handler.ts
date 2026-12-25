@@ -8,6 +8,7 @@ import type { BinaryNode } from '../WABinary'
 import { decodeBinaryNode } from '../WABinary'
 import { Curve } from './crypto'
 import type { ILogger } from './logger'
+import { FrameCodec, NodeNoiseTransport, shouldUseNodeNoiseTransport } from './noise-transport'
 
 const IV_LENGTH = 12
 
@@ -110,6 +111,8 @@ export const verifyNoiseCertificateChain = (
 	}
 }
 
+const asBuffer = (data: Uint8Array) => Buffer.from(data.buffer, data.byteOffset, data.byteLength)
+
 type OnNoiseFrame = (frame: Uint8Array | BinaryNode) => void
 
 const runNoise = <T>(operation: () => T): T => {
@@ -142,26 +145,44 @@ export const makeNoiseHandler = ({
 }) => {
 	logger = logger.child({ class: 'ns' })
 	const session = runNoise(() => new NoiseSession(publicKey, NOISE_HEADER, routingInfo))
+	const frameCodec = new FrameCodec()
+	/** encrypts and decrypts after the handshake; `undefined` until then, and when the core does it */
+	let transport: NodeNoiseTransport | undefined
+	let isFinished = false
 	const decodeFrameMutex = new Mutex()
 	let waitingForClientFinish = false
 	let pendingOnFrame: OnNoiseFrame | undefined
 
 	const authenticate = (data: Uint8Array) => session.authenticate(data)
-	const encrypt = (data: Uint8Array) => runNoise(() => session.encrypt(data))
-	const decrypt = (data: Uint8Array) => runNoise(() => session.decrypt(data))
+	const encrypt = (data: Uint8Array): Uint8Array =>
+		transport ? transport.encrypt(data) : runNoise(() => session.encrypt(data))
+	const decrypt = (data: Uint8Array): Uint8Array =>
+		transport ? transport.decrypt(data) : runNoise(() => session.decrypt(data))
 	const mixIntoKey = (data: Uint8Array) => runNoise(() => session.mixIntoKey(data))
 
 	const drainFrames = async (onFrame: OnNoiseFrame) => {
-		let rawFrame = runNoise(() => session.nextFrameRaw())
+		let rawFrame = frameCodec.nextFrame()
 		while (rawFrame) {
-			const frame = session.isFinished ? await decodeBinaryNode(Buffer.from(rawFrame)) : rawFrame
+			const frame = isFinished ? await decodeBinaryNode(asBuffer(decrypt(rawFrame))) : rawFrame
 			if (logger.level === 'trace') {
 				logger.trace({ msg: frame instanceof Uint8Array ? undefined : frame.attrs.id }, 'recv frame')
 			}
 
 			onFrame(frame)
-			rawFrame = runNoise(() => session.nextFrameRaw())
+			rawFrame = frameCodec.nextFrame()
 		}
+	}
+
+	const startTransport = () => {
+		if (shouldUseNodeNoiseTransport()) {
+			const state = runNoise(() => session.finishInitWithKeys())
+			transport = new NodeNoiseTransport(state.subarray(0, 32), state.subarray(32, 64), state.subarray(64))
+			state.fill(0)
+		} else {
+			runNoise(() => session.finishInit())
+		}
+
+		isFinished = true
 	}
 
 	return {
@@ -171,7 +192,7 @@ export const makeNoiseHandler = ({
 		mixIntoKey,
 		finishInit: () =>
 			decodeFrameMutex.runExclusive(async () => {
-				runNoise(() => session.finishInit())
+				startTransport()
 				waitingForClientFinish = false
 				logger.trace('Noise handler transitioned to Transport state')
 				const onFrame = pendingOnFrame
@@ -198,14 +219,16 @@ export const makeNoiseHandler = ({
 			waitingForClientFinish = true
 			return encryptedKey
 		},
-		encodeFrame: (data: Buffer | Uint8Array) => runNoise(() => Buffer.from(session.encodeFrameRaw(data))),
+		encodeFrame: (data: Buffer | Uint8Array) =>
+			transport ? transport.encodeFrame(data) : runNoise(() => Buffer.from(session.encodeFrameRaw(data))),
 		/**
 		 * @param onFrame - Callback with the signature `(frame: Uint8Array | BinaryNode) => void`.
 		 * It receives raw bytes during the handshake and a decoded {@link BinaryNode} in transport mode.
 		 */
 		decodeFrame: (data: Buffer | Uint8Array, onFrame: OnNoiseFrame) =>
 			decodeFrameMutex.runExclusive(async () => {
-				runNoise(() => session.feedFrames(data))
+				// frames of the handshake go to the caller, and those behind it wait, so they get their own memory
+				frameCodec.feed(isFinished ? data : Buffer.from(data))
 				if (waitingForClientFinish) {
 					pendingOnFrame = onFrame
 					return

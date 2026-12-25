@@ -1,0 +1,293 @@
+import { jest } from '@jest/globals'
+import { NoiseSession } from 'baileys-core'
+import { randomBytes, randomInt } from 'crypto'
+import { deflateSync } from 'zlib'
+import { NOISE_WA_HEADER } from '../../Defaults'
+import { aesDecryptGCM, aesEncryptGCM, Curve, hkdf } from '../../Utils/crypto'
+import { __testOnly_ivForCounter, makeNoiseHandler } from '../../Utils/noise-handler'
+import { FrameCodec, NodeNoiseTransport } from '../../Utils/noise-transport'
+import type { BinaryNode } from '../../WABinary'
+import { decodeBinaryNode, encodeBinaryNode } from '../../WABinary'
+
+const NOISE_MODE = Buffer.from('Noise_XX_25519_AESGCM_SHA256\0\0\0\0')
+const NO_DATA = Buffer.alloc(0)
+const ROUTING_INFO = Buffer.from([8, 2, 8, 18, 8, 13])
+
+const logger: any = { level: 'silent', trace: jest.fn(), child: () => logger }
+
+const frameBytes = (payload: Uint8Array) => {
+	const length = Buffer.alloc(3)
+	length.writeUIntBE(payload.length, 0, 3)
+	return Buffer.concat([length, payload])
+}
+
+const ack = (id: string | number): BinaryNode => ({ tag: 'ack', attrs: { id: `${id}` } })
+const message = (id: string | number, size: number): BinaryNode => ({
+	tag: 'message',
+	attrs: { id: `${id}` },
+	content: randomBytes(size)
+})
+
+const compressed = (node: BinaryNode) =>
+	Buffer.concat([Buffer.from([2]), deflateSync(encodeBinaryNode(node).subarray(1))])
+
+/** The server's side, after a handshake in which no secret was mixed in: all keys come from the name of the protocol. */
+const makeServer = () => {
+	const keys = hkdf(NO_DATA, 64, { salt: NOISE_MODE, info: '' })
+	let written = 0
+	let read = 0
+	return {
+		send: (payload: Uint8Array) =>
+			frameBytes(aesEncryptGCM(payload, keys.subarray(32), __testOnly_ivForCounter(written++), NO_DATA)),
+		/** `start` is where the frame begins, behind the header of the connection */
+		read: (wire: Buffer, start = 0) => {
+			expect(wire.readUIntBE(start, 3)).toBe(wire.length - start - 3)
+			return aesDecryptGCM(wire.subarray(start + 3), keys.subarray(0, 32), __testOnly_ivForCounter(read++), NO_DATA)
+		}
+	}
+}
+
+/** Cuts `stream` into chunks of random sizes, from single bytes up to `max`. */
+const randomChunks = (stream: Buffer, max: number) => {
+	const chunks: Buffer[] = []
+	for (let at = 0; at < stream.length; ) {
+		const end = at + randomInt(1, [4, 200, max][randomInt(3)]!)
+		chunks.push(stream.subarray(at, end))
+		at = end
+	}
+
+	return chunks
+}
+
+const previousBackend = process.env.BAILEYS_CORE_NOISE_BACKEND
+afterEach(() => {
+	if (previousBackend === undefined) {
+		delete process.env.BAILEYS_CORE_NOISE_BACKEND
+	} else {
+		process.env.BAILEYS_CORE_NOISE_BACKEND = previousBackend
+	}
+})
+
+describe.each(['node', 'wasm'])('Noise transport frames, encrypted by %s', backend => {
+	const makeHandler = (routingInfo?: Buffer) => {
+		process.env.BAILEYS_CORE_NOISE_BACKEND = backend
+		const keyPair = Curve.generateKeyPair()
+		const handler = makeNoiseHandler({ keyPair, NOISE_HEADER: NOISE_WA_HEADER, logger, routingInfo })
+		// what the handler did before Node encrypted the frames
+		const core = new NoiseSession(keyPair.public, NOISE_WA_HEADER, routingInfo)
+		return { handler, core, server: makeServer() }
+	}
+
+	const makeConnected = async (routingInfo?: Buffer) => {
+		const connection = makeHandler(routingInfo)
+		await connection.handler.finishInit()
+		connection.core.finishInit()
+		return connection
+	}
+
+	it('uses the backend that was asked for', async () => {
+		const encodeFrame = jest.spyOn(NodeNoiseTransport.prototype, 'encodeFrame')
+		const { handler } = await makeConnected()
+		handler.encodeFrame(Buffer.from('a'))
+		expect(encodeFrame).toHaveBeenCalledTimes(backend === 'node' ? 1 : 0)
+		encodeFrame.mockRestore()
+	})
+
+	it.each([undefined, ROUTING_INFO])('sends the same bytes as the core (routing info: %p)', async routingInfo => {
+		const { handler, core, server } = await makeConnected(routingInfo)
+		const sizes = [0, 1, 15, 16, 17, 255, 65_519, 65_520, 200_000, ...Array.from({ length: 50 }, () => randomInt(5000))]
+		sizes.forEach((size, i) => {
+			const payload = randomBytes(size)
+			const wire = handler.encodeFrame(payload)
+			expect(wire.equals(core.encodeFrameRaw(payload))).toBe(true)
+			const start = i ? 0 : NOISE_WA_HEADER.length + (routingInfo ? 7 + routingInfo.length : 0)
+			expect(server.read(wire, start).equals(payload)).toBe(true)
+		})
+	})
+
+	it('puts the header only in front of the first frame when that was sent in the handshake', async () => {
+		const { handler, core } = makeHandler()
+		for (const text of ['hello', 'finish']) {
+			const data = Buffer.from(text)
+			expect(handler.encodeFrame(data).equals(core.encodeFrameRaw(data))).toBe(true)
+		}
+
+		await handler.finishInit()
+		core.finishInit()
+		const data = Buffer.from('transport')
+		expect(handler.encodeFrame(data).equals(core.encodeFrameRaw(data))).toBe(true)
+	})
+
+	it('counts `encrypt` and `encodeFrame` together, as the core does', async () => {
+		const { handler, core } = await makeConnected()
+		const data = Buffer.from('data')
+		expect(Buffer.from(handler.encrypt(data)).equals(core.encrypt(data))).toBe(true)
+		expect(handler.encodeFrame(data).equals(core.encodeFrameRaw(data))).toBe(true)
+		expect(Buffer.from(handler.encrypt(data)).equals(core.encrypt(data))).toBe(true)
+	})
+
+	it('reads random, damaged and split frames exactly as the core does', async () => {
+		let damaged = 0
+		for (let round = 0; round < 30; round++) {
+			const { handler, core, server } = await makeConnected()
+			const frames = Array.from({ length: randomInt(1, 40) }, (_, i) => {
+				const node = message(i, [0, 20, 700, 5000, 70_000][randomInt(i % 10 ? 4 : 5)]!)
+				const frame = server.send(randomInt(3) ? encodeBinaryNode(node) : compressed(node))
+				switch (randomInt(12)) {
+					case 0: // one bit changed, in the data or in the tag
+						damaged++
+						frame[randomInt(3, frame.length)]! ^= 1 << randomInt(8)
+						return frame
+					case 1: // an empty frame, or one that is too short for its tag
+						damaged++
+						return frameBytes(randomBytes(randomInt(16)))
+					default:
+						return frame
+				}
+			})
+
+			for (const chunk of randomChunks(Buffer.concat(frames), 100_000)) {
+				const got: unknown[] = []
+				await handler.decodeFrame(chunk, node => got.push(node)).catch(error => got.push(error.message))
+
+				const expected: unknown[] = []
+				core.feedFrames(chunk)
+				try {
+					for (let frame = core.nextFrameRaw(); frame; frame = core.nextFrameRaw()) {
+						expected.push(await decodeBinaryNode(Buffer.from(frame)))
+					}
+				} catch (error) {
+					expected.push(error instanceof Error ? error.message : error)
+				}
+
+				expect(got).toEqual(expected)
+			}
+		}
+
+		expect(damaged).toBeGreaterThan(0)
+	})
+
+	it('delivers the frames before a damaged one, rejects that one, and still reads the next', async () => {
+		const { handler, server } = await makeConnected()
+		const [first, bad, next] = [ack(1), ack(2), ack(3)].map(node => server.send(encodeBinaryNode(node)))
+		bad![bad!.length - 1]! ^= 0xff
+
+		const received: unknown[] = []
+		const onFrame = (node: unknown) => received.push(node)
+		await expect(handler.decodeFrame(Buffer.concat([first!, bad!]), onFrame)).rejects.toThrow('Decryption failed')
+		expect(received).toEqual([ack(1)])
+		await handler.decodeFrame(next!, onFrame)
+		expect(received).toEqual([ack(1), ack(3)])
+	})
+
+	it('reads a frame that is split at any byte', async () => {
+		const { handler, server } = await makeConnected()
+		const node = message('split', 60)
+		const { length } = frameBytes(Buffer.concat([encodeBinaryNode(node), Buffer.alloc(16)]))
+		for (let at = 1; at < length; at++) {
+			const wire = server.send(encodeBinaryNode(node))
+			const received: unknown[] = []
+			await handler.decodeFrame(wire.subarray(0, at), frame => received.push(frame))
+			expect(received).toEqual([])
+			await handler.decodeFrame(wire.subarray(at), frame => received.push(frame))
+			expect(received).toEqual([node])
+		}
+	})
+
+	it('keeps the order when chunks arrive while a compressed frame is unpacked', async () => {
+		const { handler, server } = await makeConnected()
+		const nodes = Array.from({ length: 60 }, (_, i) => (i % 5 ? ack(i) : message(i, 20_000)))
+		const stream = Buffer.concat(nodes.map((node, i) => server.send(i % 5 ? encodeBinaryNode(node) : compressed(node))))
+		const received: unknown[] = []
+		await Promise.all(
+			randomChunks(stream, 50_000).map(chunk => handler.decodeFrame(chunk, node => received.push(node)))
+		)
+		expect(received).toEqual(nodes)
+	})
+
+	it('hands out handshake frames that do not change when the caller uses its buffer again', async () => {
+		const { handler } = makeHandler()
+		const [first, second] = [randomBytes(40), randomBytes(40)]
+		const input = Buffer.concat([frameBytes(first), frameBytes(second).subarray(0, 20)])
+		const received: Uint8Array[] = []
+		const onFrame = (frame: Uint8Array | BinaryNode) => received.push(frame as Uint8Array)
+		await handler.decodeFrame(input, onFrame)
+		input.fill(0)
+		await handler.decodeFrame(frameBytes(second).subarray(20), onFrame)
+		expect(received.map(frame => Buffer.from(frame))).toEqual([first, second])
+	})
+})
+
+describe('NodeNoiseTransport', () => {
+	it('refuses a frame that is too large and can still send the next one', () => {
+		const key = randomBytes(32)
+		const transport = new NodeNoiseTransport(key, key, Buffer.from('WA'))
+		expect(() => transport.encodeFrame(Buffer.alloc((1 << 24) - 16))).toThrow('Frame encoding failed')
+
+		const largest = transport.encodeFrame(Buffer.alloc((1 << 24) - 17, 5))
+		expect(largest.subarray(0, 5)).toEqual(Buffer.from([0x57, 0x41, 0xff, 0xff, 0xff]))
+		expect(transport.decrypt(largest.subarray(5)).equals(Buffer.alloc((1 << 24) - 17, 5))).toBe(true)
+		expect(transport.decrypt(transport.encodeFrame(Buffer.from('next')).subarray(3)).toString()).toBe('next')
+	})
+
+	it('never uses a number twice', () => {
+		const key = randomBytes(32)
+		const transport = new NodeNoiseTransport(key, key)
+		Object.assign(transport, { writeCounter: 0xfffffffe, readCounter: 0xfffffffe })
+		const last = transport.encrypt(Buffer.from('last'))
+		expect(transport.decrypt(last).toString()).toBe('last')
+		expect(() => transport.encrypt(Buffer.from('more'))).toThrow('Noise write counter exhausted')
+		expect(() => transport.encodeFrame(Buffer.from('more'))).toThrow('Noise write counter exhausted')
+		expect(() => transport.decrypt(last)).toThrow('Noise read counter exhausted')
+	})
+})
+
+describe('FrameCodec', () => {
+	it('reads random frames from random chunks, also when more arrive before they are read', () => {
+		for (let round = 0; round < 200; round++) {
+			const payloads = Array.from({ length: randomInt(1, 40) }, () => randomBytes(randomInt(2) * randomInt(600)))
+			const codec = new FrameCodec()
+			const frames: Uint8Array[] = []
+			const read = (limit: number) => {
+				for (let frame; limit > 0 && (frame = codec.nextFrame()); limit--) {
+					frames.push(frame)
+				}
+			}
+
+			for (const chunk of randomChunks(Buffer.concat(payloads.map(frameBytes)), 900)) {
+				codec.feed(chunk)
+				read(randomInt(2) ? Infinity : randomInt(3))
+			}
+
+			read(Infinity)
+			// compared at the end: a frame may not change after it was handed out
+			expect(frames.map(frame => Buffer.from(frame))).toEqual(payloads)
+		}
+	})
+
+	it('reads the largest frame and keeps nothing of it', () => {
+		const payload = randomBytes(0xffffff)
+		const stream = frameBytes(payload)
+		const codec = new FrameCodec()
+		let frame: Uint8Array | undefined
+		for (let at = 0; at < stream.length; at += 65_536) {
+			expect(frame).toBeUndefined()
+			codec.feed(stream.subarray(at, at + 65_536))
+			frame = codec.nextFrame()
+		}
+
+		expect(payload.equals(frame!)).toBe(true)
+		for (const value of Object.values(codec)) {
+			expect(value instanceof Uint8Array ? value.length : 0).toBe(0)
+		}
+	})
+
+	it('reserves at most 64 KB for a length whose bytes have not arrived', () => {
+		const alloc = jest.spyOn(Buffer, 'allocUnsafeSlow')
+		const codec = new FrameCodec()
+		codec.feed(Buffer.from([0xff, 0xff, 0xff, 1, 2]))
+		expect(codec.nextFrame()).toBeUndefined()
+		expect(alloc.mock.calls).toEqual([[64 * 1024]])
+		alloc.mockRestore()
+	})
+})
