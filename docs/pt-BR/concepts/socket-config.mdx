@@ -420,7 +420,7 @@ A configuração do grupo e a lista de admins vêm do [`cachedGroupMetadata`](#c
 | --- | --- | --- |
 | `connectTimeoutMs` | `20_000` | Falha a conexão se o WebSocket não abrir dentro deste período. |
 | `defaultQueryTimeoutMs` | `60_000` | Tempo máximo para esperar uma resposta de query IQ. |
-| `keepAliveIntervalMs` | `30_000` | Intervalo entre os pings de keep-alive. Se um ping não puder ser enviado, ou se o WhatsApp não responder dentro desse intervalo mais 5 segundos, a conexão fecha com `DisconnectReason.connectionLost` (408), para você reconectar. Se o seu processo ficou bloqueado ou suspenso por mais de cerca de 2 segundos nesse meio-tempo, o Baileys primeiro envia outro ping e só fecha a conexão se nada chegar por mais uns 10 segundos, ou se esse ping também ficar sem resposta. |
+| `keepAliveIntervalMs` | `30_000` | Intervalo entre os pings de keep-alive. Se um ping não puder ser enviado, ou se o WhatsApp não responder dentro desse intervalo mais 5 segundos, a conexão fecha com `DisconnectReason.connectionLost` (408), para você reconectar. Se o seu processo ficou bloqueado ou suspenso por mais de cerca de 2 segundos nesse meio-tempo, o Baileys primeiro envia outro ping e dá aos dados que já estão esperando uma chance de serem lidos. Depois, ele fecha a conexão se não ler nada por mais uns 10 segundos, ou se esse ping também ficar sem resposta. |
 | `retryRequestDelayMs` | `250` | Delay entre requisições sucessivas de reentrega. |
 
 ---
