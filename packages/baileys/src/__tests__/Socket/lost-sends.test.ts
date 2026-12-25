@@ -363,7 +363,7 @@ describe('an answer to a message', () => {
 
 it('tells chats apart that share their digits, and knows both of our own addresses', () => {
 	const me = { id: '5511999999999:4@s.whatsapp.net', lid: '100000000000009:4@lid' }
-	const nothingKnown = { peekOtherUser: () => undefined } as unknown as Parameters<typeof isSameChat>[3]
+	const nothingKnown = {} as Parameters<typeof isSameChat>[3]
 	const same = (a: string, b: string) => isSameChat(a, b, me, nothingKnown)
 	expect(same(ME, ME_LID)).toBe(true)
 	expect(same(ME_LID, ME)).toBe(true)

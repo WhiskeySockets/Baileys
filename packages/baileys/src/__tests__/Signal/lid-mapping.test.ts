@@ -1,6 +1,6 @@
 import { jest } from '@jest/globals'
 import P from 'pino'
-import { LIDMappingStore } from '../../Signal/lid-mapping'
+import { LIDMappingStore, peekOtherUser } from '../../Signal/lid-mapping'
 import type {
 	LIDMapping,
 	SignalDataTypeMap,
@@ -66,15 +66,17 @@ describe('LIDMappingStore', () => {
 
 		const twoDays = 2 * 24 * 60 * 60 * 1000
 		jest.advanceTimersByTime(twoDays)
-		expect(lidMappingStore.peekOtherUser('lid', '91')).toBe('11')
-		expect(lidMappingStore.peekOtherUser('pn', '11')).toBe('91')
-		expect(lidMappingStore.peekOtherUser('pn', '91')).toBeUndefined()
+		expect(peekOtherUser(lidMappingStore, 'lid', '91')).toBe('11')
+		expect(peekOtherUser(lidMappingStore, 'pn', '11')).toBe('91')
+		expect(peekOtherUser(lidMappingStore, 'pn', '91')).toBeUndefined()
 
 		// pairs are kept for three days after their last real use
 		jest.advanceTimersByTime(twoDays)
-		expect(lidMappingStore.peekOtherUser('lid', '91')).toBeUndefined()
-		expect(lidMappingStore.peekOtherUser('pn', '11')).toBeUndefined()
+		expect(peekOtherUser(lidMappingStore, 'lid', '91')).toBeUndefined()
+		expect(peekOtherUser(lidMappingStore, 'pn', '11')).toBeUndefined()
 		expect(mockKeys.get).not.toHaveBeenCalled()
+		// an app's own store
+		expect(peekOtherUser({} as LIDMappingStore, 'pn', '11')).toBeUndefined()
 	})
 
 	describe('getPNForLID', () => {

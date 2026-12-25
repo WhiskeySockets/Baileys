@@ -1,3 +1,4 @@
+import { peekOtherUser } from '../Signal/lid-mapping'
 import type { SignalRepositoryWithLIDStore, WAMessageKey } from '../Types'
 import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser, jidDecode, jidNormalizedUser } from '../WABinary'
 
@@ -124,6 +125,5 @@ export const isSameChat = (
 	if (first.kind === second.kind) return first.user === second.user
 	const [pn, lid] = first.kind === 'pn' ? [first.user, second.user] : [second.user, first.user]
 	if (me?.lid && jidDecode(me.id)?.user === pn && jidDecode(me.lid)?.user === lid) return true
-	// a custom repository may not have it
-	return lidMapping.peekOtherUser?.('pn', pn) === lid || lidMapping.peekOtherUser?.('lid', lid) === pn
+	return peekOtherUser(lidMapping, 'pn', pn) === lid || peekOtherUser(lidMapping, 'lid', lid) === pn
 }
