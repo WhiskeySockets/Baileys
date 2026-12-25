@@ -99,6 +99,8 @@ export type Product = ProductBase & {
 export type OrderPrice = {
 	/** The currency's code, for example `'EUR'`. */
 	currency: string
+	/** The subtotal times 1000 when supplied by the catalog. */
+	subtotal?: number
 	/** The total times 1000: `6500` is 6.50. */
 	total: number
 }
@@ -107,6 +109,10 @@ export type OrderPrice = {
 export type OrderProduct = {
 	/** The product's ID. */
 	id: string
+	/** Selected variant options, if present. */
+	properties?: ProductVariantProperty[]
+	/** ID of the first product image. */
+	thumbnailId?: string
 	/** A link to the product's image. */
 	imageUrl: string
 	/** The product's name. */
@@ -122,6 +128,8 @@ export type OrderProduct = {
 
 /** What a customer ordered, from `getOrderDetails()`. */
 export type OrderDetails = {
+	/** Creation timestamp returned by the seller-aware order query. */
+	createdAt?: number
 	/** What the order costs. */
 	price: OrderPrice
 	/** The products in it. */
@@ -140,4 +148,83 @@ export type GetCatalogOptions = {
 
 	/** The business. Your own catalog by default. */
 	jid?: string
+}
+
+/** Edits to the name or product membership of a collection. */
+export type CollectionUpdate = {
+	/** New name. */
+	name?: string
+	/** Product IDs to include. */
+	add?: readonly string[]
+	/** Product IDs to take out. */
+	remove?: readonly string[]
+}
+
+/** A collection's old and new positions in the list. */
+export type CollectionMove = {
+	/** Collection ID. */
+	id: string
+	/** Current index. */
+	fromIndex: number
+	/** Destination index. */
+	toIndex: number
+}
+
+/** The collection ID and review status after a save. */
+export type CollectionResult = {
+	/** Saved collection ID. */
+	id: string
+	/** WhatsApp's review status. */
+	reviewStatus: string
+}
+
+/** A product option selected by a customer. */
+export type ProductVariantProperty = {
+	/** The option, such as size. */
+	name: string
+	/** The selected value. */
+	value: string
+}
+
+/** Current cart values from WhatsApp. Amounts retain the server's precision. */
+export type RefreshedCart = {
+	/** Totals as returned by WhatsApp, when available. */
+	price: {
+		/** Total amount. */
+		total?: string
+		/** Subtotal before adjustments. */
+		subtotal?: string
+		/** Currency code. */
+		currency?: string
+		/** Whether a price could be calculated. */
+		status?: string
+	}
+	/** Current prices and availability for the requested products. */
+	products: {
+		/** Product ID. */
+		id: string
+		/** Product name. */
+		name?: string
+		/** Unit price. */
+		price?: string
+		/** Currency code. */
+		currency?: string
+		/** Current availability. */
+		status?: string
+		/** Maximum quantity available. */
+		maxAvailable?: number
+		/** Promotional price and dates. */
+		salePrice?: {
+			/** Discounted unit price. */
+			price?: string
+			/** Start date of the promotion. */
+			startDate?: string
+			/** End date of the promotion. */
+			endDate?: string
+		}
+		/** First image, if supplied. */
+		imageUrl?: string
+		/** Selected variant options. */
+		properties: ProductVariantProperty[]
+	}[]
 }

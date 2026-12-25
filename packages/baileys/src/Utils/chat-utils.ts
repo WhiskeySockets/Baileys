@@ -56,7 +56,7 @@ import {
 	isPnUser,
 	jidNormalizedUser
 } from '../WABinary'
-import { emitAssignmentUpdate, parseAssignment } from './chat-assignment'
+import { chatJid, emitAssignmentUpdate, parseAssignment } from './chat-assignment'
 import { aesDecrypt, aesEncrypt, hmacSign } from './crypto'
 import { toNumber } from './generics'
 import {
@@ -967,6 +967,7 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 					count: mod.quickReply.count ?? 0,
 					deleted: mod.quickReply.deleted || false,
 					keywords: mod.quickReply.keywords ?? [],
+					associatedLabelIds: mod.quickReply.associatedLabelIds ?? [],
 					message: mod.quickReply.message || '',
 					shortcut: mod.quickReply.shortcut || ''
 				}
@@ -992,6 +993,10 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 					name: mod.addLabel.name,
 					color: mod.addLabel.color,
 					predefinedId: mod.addLabel.predefinedId,
+					...(!mod.addLabel.deleted && {
+						type: mod.addLabel.type,
+						isActive: mod.addLabel.isActive
+					}),
 					deleted: mod.addLabel.deleted
 				}
 			},
@@ -1117,12 +1122,29 @@ export const processSyncAction = (
 	const isInitialSync = !!initialSyncOpts
 	const accountSettings = initialSyncOpts?.accountSettings
 
-	logger?.trace({ syncAction, initialSync: !!initialSyncOpts }, 'processing sync action')
+	logger?.trace({ operation: syncAction.operation, initialSync: isInitialSync }, 'processing sync action')
 
 	const {
 		syncAction: { value: action },
 		index: [type, id, msgId, fromMe]
 	} = syncAction
+
+	// WAWebLabelSublistSync removes membership by index, without a value.
+	if (type === 'label_sublist') {
+		const predefinedId = Number(id)
+		const chatId = syncAction.index[2]
+		// the index is parsed JSON, so its parts can have any type
+		if (typeof id !== 'string' || !id.trim() || !Number.isSafeInteger(predefinedId) || !chatId || !chatJid(chatId))
+			return
+		const subListId = action?.labelSublistAction?.subListId
+		if (syncAction.operation === proto.SyncdMutation.SyncdOperation.REMOVE) {
+			;(ev as BaileysEventEmitter).emit('labels.sublist', { type: 'remove', predefinedId, chatId })
+		} else if (typeof subListId === 'number') {
+			;(ev as BaileysEventEmitter).emit('labels.sublist', { type: 'set', predefinedId, chatId, subListId })
+		}
+
+		return
+	}
 
 	// A REMOVE retracts the mutation at this index, so the retracted action must
 	// not be applied again here. WA Web acts on contact removals and reports the
@@ -1342,6 +1364,50 @@ export const processSyncAction = (
 		} else {
 			logger?.debug('ignoring malformed chat lock settings')
 		}
+	} else if (type === 'note_edit' && id && action?.noteEditAction) {
+		const note = action.noteEditAction
+		if (note.deleted) {
+			;(ev as BaileysEventEmitter).emit('chat-notes.update', { id, deleted: true })
+		} else if (
+			typeof note.type === 'number' &&
+			note.chatJid &&
+			chatJid(note.chatJid) &&
+			(isLidUser(note.chatJid) || isPnUser(note.chatJid))
+		) {
+			;(ev as BaileysEventEmitter).emit('chat-notes.update', {
+				id,
+				deleted: false,
+				type: note.type === proto.SyncActionValue.NoteEditAction.NoteType.UNSTRUCTURED ? 'unstructured' : 'structured',
+				chatJid: note.chatJid,
+				content: note.unstructuredContent ?? '',
+				createdAt: note.createdAt !== undefined && note.createdAt !== null ? toNumber(note.createdAt) : undefined,
+				modifiedAt: action.timestamp !== undefined && action.timestamp !== null ? toNumber(action.timestamp) : undefined
+			})
+		}
+	} else if (type === 'label_reordering') {
+		const sortedLabelIds = action?.labelReorderingAction?.sortedLabelIds
+		if (sortedLabelIds?.length) {
+			;(ev as BaileysEventEmitter).emit('labels.reorder', { sortedLabelIds: [...sortedLabelIds] })
+		}
+	} else if (type === 'call_log' && action?.callLogAction?.callLogRecord) {
+		;(ev as BaileysEventEmitter).emit('call-log.sync', { record: action.callLogAction.callLogRecord })
+	} else if (type === 'favoriteSticker' && id && typeof action?.stickerAction?.isFavorite === 'boolean') {
+		;(ev as BaileysEventEmitter).emit('stickers.favorite', {
+			fileSha256: id,
+			isFavorite: action.stickerAction.isFavorite,
+			sticker: action.stickerAction
+		})
+	} else if (type === 'removeRecentSticker' && id) {
+		const ts = action?.removeRecentStickerAction?.lastStickerSentTs
+		;(ev as BaileysEventEmitter).emit('stickers.remove-recent', {
+			fileSha256: id,
+			lastStickerSentTs: ts !== undefined && ts !== null ? toNumber(ts) : undefined
+		})
+	} else if (type === 'quick_reply') {
+		const reply = action?.quickReplyAction
+		if (id && reply && (reply.deleted || (reply.shortcut && reply.message))) {
+			;(ev as BaileysEventEmitter).emit('quick-replies.update', { id, deleted: !!reply.deleted, action: reply })
+		}
 	} else if (action?.favoritesAction) {
 		// WAWebFavoritesSync: every change carries the whole list
 		const ids = (action.favoritesAction.favorites ?? []).flatMap(favorite => favorite.id || [])
@@ -1375,7 +1441,14 @@ export const processSyncAction = (
 			setting: 'channelsPersonalisedRecommendation',
 			value: action.privacySettingChannelsPersonalisedRecommendationAction
 		})
+	} else if (
+		action?.sharedDeviceSecretAction ||
+		action?.hatchCvmSecretAction ||
+		action?.wasaRootSecretAction ||
+		action?.nctSaltSyncAction
+	) {
+		// Internal device/account secrets must never be emitted in plain form or dumped as unprocessable.
 	} else {
-		logger?.debug({ syncAction, id }, 'unprocessable update')
+		logger?.debug({ operation: syncAction.operation }, 'unprocessable update')
 	}
 }

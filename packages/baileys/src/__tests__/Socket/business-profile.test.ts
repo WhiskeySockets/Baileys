@@ -125,6 +125,85 @@ describe('updateBussinesProfile', () => {
 		})
 	})
 
+	it('encodes category IDs, location, hours note, price tier and service areas', async () => {
+		query.mockResolvedValue({ tag: 'iq', attrs: { type: 'result' } })
+		await sock.updateBusinessProfile({
+			categories: ['a', 'b'],
+			latitude: 0,
+			longitude: -5,
+			hours: { note: 'Summer', timezone: 'UTC', days: [] },
+			priceTier: { id: '2', symbol: '$$', description: 'Moderate' },
+			serviceAreas: [{ areaDescription: 'Local', radius: 300, latitude: 1, longitude: 2 }]
+		})
+		expect(query).toHaveBeenCalledWith({
+			tag: 'iq',
+			attrs: { to: '@s.whatsapp.net', type: 'set', xmlns: 'w:biz' },
+			content: [
+				{
+					tag: 'business_profile',
+					attrs: { v: '3', mutation_type: 'delta' },
+					content: [
+						{ tag: 'latitude', attrs: {}, content: '0' },
+						{ tag: 'longitude', attrs: {}, content: '-5' },
+						{
+							tag: 'categories',
+							attrs: {},
+							content: [
+								{ tag: 'category', attrs: { id: 'a' } },
+								{ tag: 'category', attrs: { id: 'b' } }
+							]
+						},
+						{
+							tag: 'business_hours',
+							attrs: { timezone: 'UTC' },
+							content: [{ tag: 'business_hours_note', attrs: {}, content: 'Summer' }]
+						},
+						{ tag: 'price_tier', attrs: { id: '2', symbol: '$$' }, content: 'Moderate' },
+						{
+							tag: 'service_areas',
+							attrs: {},
+							content: [
+								{
+									tag: 'service_area',
+									attrs: {},
+									content: [
+										{ tag: 'area_description', attrs: {}, content: 'Local' },
+										{ tag: 'area_radius_meters', attrs: {}, content: '300' },
+										{
+											tag: 'area_center',
+											attrs: {},
+											content: [
+												{ tag: 'latitude', attrs: {}, content: '1' },
+												{ tag: 'longitude', attrs: {}, content: '2' }
+											]
+										}
+									]
+								}
+							]
+						}
+					]
+				}
+			]
+		})
+	})
+
+	it('distinguishes omitted fields from explicit clears and rejects invalid coordinates', async () => {
+		await expect(sock.updateBusinessProfile({ latitude: 91 })).rejects.toMatchObject({ output: { statusCode: 400 } })
+		expect(query).not.toHaveBeenCalled()
+		await sock.updateBussinesProfile({ categories: [], serviceAreas: [], priceTier: null })
+		expect(query.mock.calls[0]?.[0].content).toEqual([
+			{
+				tag: 'business_profile',
+				attrs: { v: '3', mutation_type: 'delta' },
+				content: [
+					{ tag: 'categories', attrs: {}, content: [] },
+					{ tag: 'price_tier', attrs: { id: '0', symbol: '' }, content: '' },
+					{ tag: 'service_areas', attrs: {}, content: [] }
+				]
+			}
+		])
+	})
+
 	it('encodes profile fields, multiple websites and business hours', async () => {
 		query.mockResolvedValue({ tag: 'iq', attrs: { type: 'result' } })
 

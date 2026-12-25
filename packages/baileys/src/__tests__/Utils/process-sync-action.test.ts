@@ -277,6 +277,233 @@ describe('processSyncAction', () => {
 		})
 	})
 
+	describe('quick-replies.update', () => {
+		it('keeps one ID through initial sync, replay, rename and deletion', () => {
+			const reply = { shortcut: 'schedule', message: 'Weekdays', associatedLabelIds: ['7'] }
+			const actions = [reply, reply, { ...reply, shortcut: 'hours' }, { deleted: true }]
+			for (const quickReplyAction of actions) {
+				processSyncAction(
+					createSyncAction({ quickReplyAction }, ['quick_reply', 'q']),
+					ev,
+					mockMe,
+					{ accountSettings: { unarchiveChats: false } },
+					logger
+				)
+			}
+
+			expect(ev.emittedEvents).toEqual(
+				actions.map(action => ({
+					event: 'quick-replies.update',
+					data: { id: 'q', action, deleted: 'deleted' in action }
+				}))
+			)
+			expect(JSON.stringify(jest.mocked(logger.trace).mock.calls)).not.toContain(reply.message)
+		})
+
+		it('ignores incomplete replies and retracted actions', () => {
+			const action = { quickReplyAction: { deleted: true } }
+			processSyncAction(createSyncAction(action, ['quick_reply']), ev, mockMe)
+			processSyncAction(createSyncAction({ quickReplyAction: { shortcut: 'hours' } }, ['quick_reply', 'q']), ev, mockMe)
+			processSyncAction(
+				{ ...createSyncAction(action, ['quick_reply', 'q']), operation: proto.SyncdMutation.SyncdOperation.REMOVE },
+				ev,
+				mockMe
+			)
+			expect(ev.emit).not.toHaveBeenCalled()
+		})
+	})
+
+	it('accepts ID-only note deletions and ignores malformed upserts', () => {
+		for (const noteEditAction of [{ deleted: true }, { chatJid: 'peer@lid' }, { type: 1, chatJid: 'invalid' }]) {
+			processSyncAction(createSyncAction({ noteEditAction }, ['note_edit', 'n']), ev, mockMe)
+		}
+
+		processSyncAction(createSyncAction({ noteEditAction: { deleted: true } }, ['note_edit']), ev, mockMe)
+		expect(ev.emittedEvents).toEqual([{ event: 'chat-notes.update', data: { id: 'n', deleted: true } }])
+	})
+
+	describe('labelReorderingAction and labelSublistAction', () => {
+		it('emits labels.reorder for non-empty sortedLabelIds and ignores empty lists', () => {
+			processSyncAction(
+				createSyncAction({ labelReorderingAction: { sortedLabelIds: [3, 1, 2] } }, ['label_reordering']),
+				ev,
+				mockMe,
+				undefined,
+				logger
+			)
+			expect(ev.emit).toHaveBeenCalledWith('labels.reorder', { sortedLabelIds: [3, 1, 2] })
+
+			jest.clearAllMocks()
+			processSyncAction(
+				createSyncAction({ labelReorderingAction: { sortedLabelIds: [] } }, ['label_reordering']),
+				ev,
+				mockMe,
+				undefined,
+				logger
+			)
+			expect(ev.emit).not.toHaveBeenCalled()
+		})
+
+		it('emits labels.sublist on SET and ignores malformed entries', () => {
+			processSyncAction(
+				createSyncAction({ labelSublistAction: { subListId: 2 } }, ['label_sublist', '5', 'chat@s.whatsapp.net']),
+				ev,
+				mockMe,
+				undefined,
+				logger
+			)
+			expect(ev.emit).toHaveBeenCalledWith('labels.sublist', {
+				type: 'set',
+				predefinedId: 5,
+				chatId: 'chat@s.whatsapp.net',
+				subListId: 2
+			})
+
+			jest.clearAllMocks()
+			processSyncAction(
+				createSyncAction({ labelSublistAction: { subListId: 2 } }, [
+					'label_sublist',
+					'not-a-num',
+					'chat@s.whatsapp.net'
+				]),
+				ev,
+				mockMe,
+				undefined,
+				logger
+			)
+			expect(ev.emit).not.toHaveBeenCalled()
+		})
+	})
+
+	it('ignores a label_sublist index with a number instead of a string', () => {
+		const index = ['label_sublist', 5, 'chat@s.whatsapp.net'] as unknown as string[]
+		expect(() =>
+			processSyncAction(
+				createSyncAction({ labelSublistAction: { subListId: 2 } }, index),
+				ev,
+				mockMe,
+				undefined,
+				logger
+			)
+		).not.toThrow()
+		expect(ev.emit).not.toHaveBeenCalled()
+	})
+
+	it('emits labels.sublist remove on label_sublist REMOVE', () => {
+		processSyncAction(
+			{
+				...createSyncAction({}, ['label_sublist', '5', 'chat@s.whatsapp.net']),
+				operation: proto.SyncdMutation.SyncdOperation.REMOVE
+			},
+			ev,
+			mockMe,
+			undefined,
+			logger
+		)
+		expect(ev.emittedEvents).toEqual([
+			{ event: 'labels.sublist', data: { type: 'remove', predefinedId: 5, chatId: 'chat@s.whatsapp.net' } }
+		])
+	})
+
+	describe('callLogAction', () => {
+		it('emits call-log.sync when callLogRecord is present and ignores missing record', () => {
+			const record: proto.ICallLogRecord = {
+				callId: 'CALL-1',
+				callCreatorJid: 'peer@s.whatsapp.net',
+				isIncoming: true,
+				isVideo: false,
+				startTime: 1700000000,
+				callResult: proto.CallLogRecord.CallResult.MISSED
+			}
+			processSyncAction(
+				createSyncAction({ callLogAction: { callLogRecord: record } }, [
+					'call_log',
+					'peer@s.whatsapp.net',
+					'CALL-1',
+					'1'
+				]),
+				ev,
+				mockMe,
+				undefined,
+				logger
+			)
+			expect(ev.emit).toHaveBeenCalledWith('call-log.sync', { record })
+
+			jest.clearAllMocks()
+			processSyncAction(
+				createSyncAction({ callLogAction: {} }, ['call_log', 'peer@s.whatsapp.net', 'CALL-1', '1']),
+				ev,
+				mockMe,
+				undefined,
+				logger
+			)
+			expect(ev.emit).not.toHaveBeenCalled()
+		})
+	})
+
+	describe('stickerAction and removeRecentStickerAction', () => {
+		it('emits stickers.favorite for valid favorite/unfavorite actions and ignores malformed ones', () => {
+			const sticker: proto.SyncActionValue.IStickerAction = {
+				isFavorite: true,
+				directPath: '/mms/sticker/abc',
+				mimetype: 'image/webp',
+				width: 512,
+				height: 512
+			}
+			processSyncAction(
+				createSyncAction({ stickerAction: sticker }, ['favoriteSticker', 'hash123']),
+				ev,
+				mockMe,
+				undefined,
+				logger
+			)
+			expect(ev.emit).toHaveBeenCalledWith('stickers.favorite', {
+				fileSha256: 'hash123',
+				isFavorite: true,
+				sticker
+			})
+
+			jest.clearAllMocks()
+			processSyncAction(
+				createSyncAction({ stickerAction: { mimetype: 'image/webp' } }, ['favoriteSticker', 'hash123']),
+				ev,
+				mockMe,
+				undefined,
+				logger
+			)
+			expect(ev.emit).not.toHaveBeenCalled()
+		})
+
+		it('emits stickers.remove-recent with optional timestamp', () => {
+			processSyncAction(
+				createSyncAction({ removeRecentStickerAction: { lastStickerSentTs: 1700000000 } }, [
+					'removeRecentSticker',
+					'hash456'
+				]),
+				ev,
+				mockMe,
+				undefined,
+				logger
+			)
+			expect(ev.emit).toHaveBeenCalledWith('stickers.remove-recent', {
+				fileSha256: 'hash456',
+				lastStickerSentTs: 1700000000
+			})
+		})
+	})
+
+	it('reports unstars and untimed removals but ignores retracted sticker changes', () => {
+		const sticker = { isFavorite: false }
+		const change = createSyncAction({ stickerAction: sticker }, ['favoriteSticker', 'hash'])
+		processSyncAction(change, ev, mockMe)
+		processSyncAction({ ...change, operation: proto.SyncdMutation.SyncdOperation.REMOVE }, ev, mockMe)
+		processSyncAction(createSyncAction({}, ['removeRecentSticker', 'hash']), ev, mockMe)
+		expect(ev.emittedEvents).toEqual([
+			{ event: 'stickers.favorite', data: { fileSha256: 'hash', isFavorite: false, sticker } },
+			{ event: 'stickers.remove-recent', data: { fileSha256: 'hash' } }
+		])
+	})
+
 	describe('favoritesAction', () => {
 		it('emits the whole list in order, also when it is empty', () => {
 			for (const favorites of [[{ id: 'a@s.whatsapp.net' }, {}, { id: 'b@lid' }], []]) {
@@ -451,8 +678,72 @@ describe('processSyncAction', () => {
 				'id123'
 			])
 			processSyncAction(syncAction, ev, mockMe, undefined, logger)
-			expect(logger.debug).toHaveBeenCalledWith({ syncAction, id: 'id123' }, 'unprocessable update')
+			expect(logger.debug).toHaveBeenCalledWith({ operation: undefined }, 'unprocessable update')
 			expect(ev.emit).not.toHaveBeenCalled()
+		})
+	})
+
+	describe('secret-bearing actions', () => {
+		const secretBytes = new Uint8Array([0xde, 0xad, 0xbe, 0xef, 0x11, 0x22, 0x33, 0x44])
+		const secretNeedle = '222,173,190,239'
+
+		const collectLoggedStrings = () => {
+			const calls = [
+				...(logger.trace as jest.Mock).mock.calls,
+				...(logger.debug as jest.Mock).mock.calls,
+				...(logger.info as jest.Mock).mock.calls,
+				...(logger.warn as jest.Mock).mock.calls,
+				...(logger.error as jest.Mock).mock.calls
+			]
+			return JSON.stringify(calls, (_k, v) => (v instanceof Uint8Array ? Array.from(v).join(',') : v))
+		}
+
+		it('never logs or emits sharedDeviceSecretAction secret bytes', () => {
+			const syncAction = createSyncAction({ sharedDeviceSecretAction: { secret: secretBytes, ttlMs: 60_000 } }, [
+				'shared_device_secret'
+			])
+			processSyncAction(syncAction, ev, mockMe, undefined, logger)
+			expect(ev.emit).not.toHaveBeenCalled()
+			expect(collectLoggedStrings()).not.toContain(secretNeedle)
+			expect(logger.debug).not.toHaveBeenCalled()
+		})
+
+		it('never logs or emits hatchCvmSecretAction, wasaRootSecretAction, or nctSaltSyncAction secrets', () => {
+			const cases: Array<[string, proto.ISyncActionValue, string[]]> = [
+				['hatchCvmSecretAction', { hatchCvmSecretAction: { secret: secretBytes, generation: 1700000000 } }, ['hatch']],
+				[
+					'wasaRootSecretAction',
+					{ wasaRootSecretAction: { secrets: [{ epoch: 1, rootSecret: secretBytes }] } },
+					['wasa_root_secret']
+				],
+				['nctSaltSyncAction', { nctSaltSyncAction: { salt: secretBytes } }, ['nct_salt_sync']]
+			]
+			for (const [, value, index] of cases) {
+				jest.clearAllMocks()
+				processSyncAction(createSyncAction(value, index), ev, mockMe, undefined, logger)
+				expect(ev.emit).not.toHaveBeenCalled()
+				expect(collectLoggedStrings()).not.toContain(secretNeedle)
+				expect(logger.debug).not.toHaveBeenCalled()
+			}
+		})
+
+		it('redacts chatLockSettings secretCode from logs', () => {
+			const syncAction = createSyncAction(
+				{
+					chatLockSettings: {
+						hideLockedChats: true,
+						secretCode: {
+							encoding: proto.UserPassword.Encoding.UTF8,
+							transformer: proto.UserPassword.Transformer.PBKDF2_HMAC_SHA512,
+							transformedData: secretBytes,
+							transformerArg: [{ key: 'salt', value: { asBlob: secretBytes } }]
+						}
+					}
+				},
+				['setting_chatLock']
+			)
+			processSyncAction(syncAction, ev, mockMe, undefined, logger)
+			expect(collectLoggedStrings()).not.toContain(secretNeedle)
 		})
 	})
 
