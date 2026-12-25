@@ -175,12 +175,13 @@ export class LIDMappingStore {
 				)
 			)
 
-			// a write that failed can have saved one direction only
+			// A write that failed can have saved one direction only. After a restart just the rows tell.
 			const failed = this.mappingCache.get(`failed:${pnUser}`) === lidUser
-			if (!failed && stored[pnUser] === lidUser && staleLidUsers.size === 0 && stalePnUsers.size === 0) {
+			const complete = stored[pnUser] === lidUser && stored[`${lidUser}_reverse`] === pnUser
+			if (!failed && complete && staleLidUsers.size === 0 && stalePnUsers.size === 0) {
 				this.logger.debug({ pnUser, lidUser }, 'LID mapping already exists, skipping')
 				this.mappingCache.set(`pn:${pnUser}`, lidUser)
-				if (stored[`${lidUser}_reverse`] === pnUser) this.mappingCache.set(`lid:${lidUser}`, pnUser)
+				this.mappingCache.set(`lid:${lidUser}`, pnUser)
 				continue
 			}
 

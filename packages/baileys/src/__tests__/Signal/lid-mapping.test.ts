@@ -293,6 +293,21 @@ describe('LIDMappingStore', () => {
 		})
 	})
 
+	it('adds the row by LID when a failed write left only the one by number', async () => {
+		const data: Record<string, string> = { '111': '900' }
+		// @ts-ignore
+		mockKeys.get.mockImplementation(async (_type, ids: string[]) =>
+			Object.fromEntries(ids.filter(id => data[id]).map(id => [id, data[id]]))
+		)
+		mockKeys.set.mockImplementation(async set => void Object.assign(data, set['lid-mapping']))
+
+		await lidMappingStore.storeLIDPNMappings([{ lid: '900@lid', pn: '111@s.whatsapp.net' }])
+		expect(data).toEqual({ '111': '900', '900_reverse': '111' })
+
+		await makeStore(mockKeys, logger).storeLIDPNMappings([{ lid: '900@lid', pn: '111@s.whatsapp.net' }])
+		expect(mockKeys.set).toHaveBeenCalledTimes(1)
+	})
+
 	describe('rows of one list', () => {
 		const makeKeys = (data: Record<string, string>) => {
 			const reads: string[][] = []
