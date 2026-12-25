@@ -122,16 +122,18 @@ describe('readStickerPack', () => {
 		}
 	)
 
-	it('adds images the message does not list, but no sounds or folders', async () => {
-		const archive = buildStoredZip(
-			['folder/', 'extra.webp', 'a.webp', 'a.ogg', 'named', 'tray.png'].map((name, i) => ({ name, data: sticker(i) }))
-		)
+	it('adds images the message does not list, but no sounds, folders or other files', async () => {
+		const archive = buildStoredZip([
+			...['extra.webp', 'a.webp', 'a.ogg', 'named', 'tray.png'].map((name, i) => ({ name, data: sticker(i) })),
+			{ name: 'folder/', data: Buffer.alloc(0) },
+			{ name: 'contents.json', data: Buffer.from('{"stickers":[]}') }
+		])
 		const { stickers } = await readStickerPack(
 			archive,
 			pack([{ fileName: 'a.webp', audio: { fileName: 'named' } }, { fileName: 'missing.webp' }])
 		)
 
-		expect(stickers.map(({ data }) => data)).toEqual([sticker(2), sticker(1)])
+		expect(stickers.map(({ data }) => data)).toEqual([sticker(1), sticker(0)])
 	})
 
 	it('gives at most 60 stickers, the listed ones first', async () => {
@@ -186,7 +188,8 @@ describe('readStickerPack', () => {
 			'has too many files',
 			buildStoredZip(Array.from({ length: 129 }, (_, i) => ({ name: `${i}.webp`, data: sticker(i) })))
 		],
-		['has no stickers', buildStoredZip([{ name: 'tray.png', data: Buffer.from('tray') }])]
+		['has no stickers', buildStoredZip([{ name: 'tray.png', data: Buffer.from('tray') }])],
+		['has only a JSON file', buildStoredZip([{ name: 'contents.json', data: Buffer.from('{}') }])]
 	])('rejects an archive that %s', async (_, archive) => {
 		await expect(readStickerPack(archive, listed)).rejects.toMatchObject({ output: { statusCode: 400 } })
 	})

@@ -3,7 +3,7 @@ import type { proto } from 'protococktail'
 import { promisify } from 'util'
 import { inflateRaw } from 'zlib'
 import { isAnimatedWebp } from './messages-media'
-import { MAX_STICKER_PACK_EMOJIS, MAX_STICKER_PACK_ENTRY_BYTES, MAX_STICKERS_PER_PACK } from './sticker-pack'
+import { isWebp, MAX_STICKER_PACK_EMOJIS, MAX_STICKER_PACK_ENTRY_BYTES, MAX_STICKERS_PER_PACK } from './sticker-pack'
 
 const inflate = promisify(inflateRaw)
 
@@ -198,8 +198,8 @@ const unzip = async (zip: Buffer) => {
  *
  * @param archive - the file of the message, from `downloadMediaMessage()`
  * @param message - the `stickerPackMessage`
- * @returns the pack. You can change it and send it as `stickerPack`
- * @throws `Boom` 400 if the pack is damaged or over a limit
+ * @returns the pack. To send it as `stickerPack`, it has to meet the rules for a pack of your own
+ * @throws `Boom` 400 if the archive can't be unpacked, holds no stickers or is over a limit
  * @example
  * ```ts
  * const content = normalizeMessageContent(msg.message)
@@ -237,8 +237,8 @@ export const readStickerPack = async (
 
 	const candidates = [
 		...listed,
-		// WA Web shows the images the message doesn't list too
-		...[...others].filter(name => !name.endsWith('/') && !SOUND_FILE.test(name)).map(fileName => ({ fileName }))
+		// WA Web takes any file the message doesn't list for a WebP sticker (WAWebStickerPackUtils), so check that it is one
+		...[...others].filter(name => !SOUND_FILE.test(name) && isWebp(files.get(name)!)).map(fileName => ({ fileName }))
 	]
 	const stickers = candidates.flatMap(
 		(sticker: proto.Message.StickerPackMessage.ISticker): ReceivedStickerPackSticker[] => {
