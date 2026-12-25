@@ -657,9 +657,6 @@ const LIST_PAGE_SIZE = 256
 const WAL_RETRY_MS = 20
 const WAL_MAX_WAIT_MS = 5000
 
-/** SQLite cuts text off at a NUL, or replaces broken Unicode, so two IDs could become the same. */
-const isStorable = (id: string) => !id.includes('\0') && !/\p{Surrogate}/u.test(id)
-
 const assertAccountId = (accountId: string): void => {
 	if (typeof accountId !== 'string' || accountId === '' || !isStorable(accountId)) {
 		throw new Error('The account ID must be a non-empty string of valid Unicode without NUL characters')
@@ -712,6 +709,9 @@ const prepareStoreStatements = (db: SqliteConnection) => ({
 	deleteCreds: db.prepare('DELETE FROM baileys_accounts WHERE account_id = ?'),
 	listAccounts: db.prepare('SELECT account_id FROM baileys_accounts ORDER BY account_id'),
 	get: db.prepare('SELECT value FROM baileys_account_keys WHERE account_id = ? AND type = ? AND id = ?'),
+	getMany: db.prepare(
+		`SELECT id, value FROM baileys_account_keys WHERE account_id = ? AND type = ? AND id IN (${ID_PLACEHOLDERS})`
+	),
 	set: db.prepare(
 		'INSERT INTO baileys_account_keys (account_id, type, id, value) VALUES (?, ?, ?, ?) ON CONFLICT(account_id, type, id) DO UPDATE SET value = excluded.value'
 	),
@@ -1036,15 +1036,14 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 				keys: {
 					get: async (type, ids) => {
 						assertOpen()
-						const found: [string, SignalDataTypeMap[typeof type]][] = []
-						for (const id of ids) {
-							if (!isStorable(id)) continue
-							const row = statements.get.get(accountId, type, id) as { value: string } | undefined
-							if (row) found.push([id, decodeValue(type, row.value)])
-						}
-
+						const found = readValues(
+							// nothing is ever saved under the others
+							ids.filter(isStorable),
+							id => statements.get.get(accountId, type, id),
+							some => statements.getMany.iterate(accountId, type, ...some)
+						)
 						// unlike an assignment, this also works for the ID `__proto__`
-						return Object.fromEntries(found)
+						return Object.fromEntries(found.map(([id, value]) => [id, decodeValue(type, value)]))
 					},
 					set: async data => {
 						// before the transaction, so that a value that can't be encoded never starts one
