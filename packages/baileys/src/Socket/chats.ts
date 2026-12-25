@@ -369,27 +369,29 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	): Promise<PrivacyExceptions> => {
 		const { added, removed, lids, pns } = readPrivacyExceptionChanges(add, remove)
 		const { lidMapping } = signalRepository
-		const known = new Map<string, { lid: string; pn: string }>()
+		// the list can be older than a number change, so what is stored now comes first
+		const lidOf = new Map<string, string>()
+		const numberOf = new Map<string, string>()
 		for (const { lid, phoneNumber } of current.users) {
 			if (!lid || !phoneNumber) continue
-			known.set(lid, { lid, pn: phoneNumber }).set(phoneNumber, { lid, pn: phoneNumber })
+			lidOf.set(phoneNumber, lid)
+			numberOf.set(lid, phoneNumber)
 		}
 
-		const unknownPns = pns.filter(pn => !known.has(pn))
-		const pairs = [
-			...((unknownPns.length && (await lidMapping.getLIDsForPNs(unknownPns))) || []),
-			// also for the people on the list, as their number can have changed since it was read
-			...((lids.length && (await lidMapping.getPNsForLIDs(lids))) || [])
-		]
-		for (const pair of pairs) {
-			const lid = jidNormalizedUser(pair.lid)
-			const pn = jidNormalizedUser(pair.pn)
-			known.set(lid, { lid, pn }).set(pn, { lid, pn })
+		for (const pair of (pns.length && (await lidMapping.getLIDsForPNs(pns))) || []) {
+			lidOf.set(jidNormalizedUser(pair.pn), jidNormalizedUser(pair.lid))
+		}
+
+		const allLids = [...new Set([...lids, ...pns.flatMap(pn => lidOf.get(pn) ?? [])])]
+		for (const pair of (allLids.length && (await lidMapping.getPNsForLIDs(allLids))) || []) {
+			numberOf.set(jidNormalizedUser(pair.lid), jidNormalizedUser(pair.pn))
 		}
 
 		const describe = (jid: string, action: 'add' | 'remove'): [string, PrivacyExceptionChange] => {
-			const pair = known.get(jid)
-			return [pair?.lid ?? jid, { action, id: pair?.lid ?? jid, ...(pair && { lid: pair.lid, phoneNumber: pair.pn }) }]
+			const lid = lids.includes(jid) ? jid : lidOf.get(jid)
+			const phoneNumber = lid === jid ? numberOf.get(jid) : ((lid && numberOf.get(lid)) ?? jid)
+			const id = lid ?? jid
+			return [id, { action, id, ...(lid && { lid }), ...(phoneNumber && { phoneNumber }) }]
 		}
 
 		const additions = new Map([...added].map(jid => describe(jid, 'add')))

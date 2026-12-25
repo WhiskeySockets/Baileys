@@ -932,6 +932,7 @@ export const makeSocket = (config: SocketConfig) => {
 	 * A repair is tried again only while its connection and the signed key it sent are current.
 	 */
 	const startPreKeyUpload = async (count: number, isRepair = false) => {
+		const connection = connectionGeneration
 		// Generate ONCE (outside the retry loop): pre-keys are persisted to
 		// the store, and `nextPreKeyId` advances so a parallel call doesn't
 		// reuse the id range. `firstUnuploadedPreKeyId` is HELD BACK in
@@ -970,9 +971,15 @@ export const makeSocket = (config: SocketConfig) => {
 				})
 			}
 
+			// the mismatch was found on an earlier connection, and the new one makes its own check
+			if (isRepair && connection !== connectionGeneration) {
+				throw new Boom('connection changed before the repair was sent', {
+					statusCode: DisconnectReason.connectionClosed
+				})
+			}
+
 			// the signed key can have changed since the node was made, while the keys were saved or before a retry
 			const { signedPreKey } = creds
-			const connection = connectionGeneration
 			const isSentKeyCurrent = () => connection === connectionGeneration && creds.signedPreKey === signedPreKey
 			try {
 				const content = (pendingNode.content as BinaryNode[]).map(child =>

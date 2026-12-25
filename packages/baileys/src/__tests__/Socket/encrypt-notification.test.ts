@@ -399,6 +399,23 @@ describe('encrypt notification from the server', () => {
 			expect(state.creds.lastPreKeyRepairTimestamp).toBeUndefined()
 		})
 
+		it('leaves the repair to the new connection when the old one ended while the keys were saved', async () => {
+			const { sock, ws, state } = await setup()
+			const set = state.keys.set.bind(state.keys)
+			jest.spyOn(state.keys, 'set').mockImplementation(async data => {
+				await set(data)
+				if (!data['pre-key']) return
+				await sock.disconnect()
+				void sock.connect().catch(() => {})
+			})
+
+			const failure = expect(sock.digestKeyBundle()).rejects.toThrow('connection changed')
+			await answerNext(sock, ws, isDigestQuery, notFound)
+			await failure
+			expect((await sentNodes(ws)).filter(isPreKeyUpload)).toEqual([])
+			expect(state.creds.lastPreKeyRepairTimestamp).toBeUndefined()
+		})
+
 		it('sends the keys of a repair that failed again, and waits only after one that worked', async () => {
 			const { sock, ws, state } = await setup()
 

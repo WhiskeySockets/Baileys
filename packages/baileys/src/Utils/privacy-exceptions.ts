@@ -113,8 +113,11 @@ export const applyPrivacyExceptionChanges = (
 	current: PrivacyExceptionUser[],
 	changes: PrivacyExceptionChange[]
 ): PrivacyExceptionUser[] => {
+	// a number can move to someone else, so the LID decides when both have one
 	const isSamePerson = (user: PrivacyExceptionUser, { id, lid, phoneNumber }: PrivacyExceptionUser) =>
-		[user.id, user.lid, user.phoneNumber].some(jid => jid && [id, lid, phoneNumber].includes(jid))
+		user.lid && lid
+			? user.lid === lid
+			: [user.id, user.lid, user.phoneNumber].some(jid => jid && [id, lid, phoneNumber].includes(jid))
 	const kept = current.filter(user => !changes.some(change => isSamePerson(user, change)))
 	const added = changes.flatMap(({ action, ...user }): PrivacyExceptionUser[] =>
 		// someone who was already on the list keeps what the change doesn't name, such as the username
