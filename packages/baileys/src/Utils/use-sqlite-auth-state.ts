@@ -395,6 +395,52 @@ CREATE TABLE IF NOT EXISTS signal_keys (
 CREATE INDEX IF NOT EXISTS signal_keys_type_idx ON signal_keys(type);
 `
 
+/** One size, so that one prepared statement serves lists of any length. */
+const IDS_PER_SELECT = 64
+
+/** Below this, reading the rows one by one is as fast. */
+const MIN_IDS_FOR_SELECT_MANY = 16
+
+const ID_PLACEHOLDERS = Array(IDS_PER_SELECT).fill('?').join(', ')
+
+/** SQLite cuts text off at a NUL, or replaces broken Unicode, so two IDs could become the same. */
+const isStorable = (id: string) => !id.includes('\0') && !/\p{Surrogate}/u.test(id)
+
+/**
+ * Reads the stored values, in the order of `ids`. Many are read with one statement, which finds out whose value a row
+ * has from the ID SQLite returns. So if that can't be trusted for one of them, all are read one by one.
+ */
+const readValues = (
+	ids: string[],
+	selectOne: (id: string) => unknown,
+	selectMany: (ids: string[]) => Iterable<unknown>
+): [id: string, value: string][] => {
+	const values: [string, string][] = []
+	if (ids.length < MIN_IDS_FOR_SELECT_MANY || !ids.every(isStorable)) {
+		for (const id of ids) {
+			const row = selectOne(id) as { value: string } | undefined
+			if (row) values.push([id, row.value])
+		}
+
+		return values
+	}
+
+	const found = new Map<string, string>()
+	for (let i = 0; i < ids.length; i += IDS_PER_SELECT) {
+		const some = ids.slice(i, i + IDS_PER_SELECT)
+		// The statement always takes the same number of IDs. One that is there twice gives its row once.
+		while (some.length < IDS_PER_SELECT) some.push(some[0]!)
+		for (const { id, value } of selectMany(some) as Iterable<{ id: string; value: string }>) found.set(id, value)
+	}
+
+	for (const id of ids) {
+		const value = found.get(id)
+		if (value !== undefined) values.push([id, value])
+	}
+
+	return values
+}
+
 type SqliteAuthStateOptions = {
 	/**
 	 * Filesystem path to the SQLite database file. The file will be created if
@@ -608,9 +654,6 @@ const LIST_PAGE_SIZE = 256
 const WAL_RETRY_MS = 20
 const WAL_MAX_WAIT_MS = 5000
 
-/** SQLite cuts text off at a NUL, or replaces broken Unicode, so two IDs could become the same. */
-const isStorable = (id: string) => !id.includes('\0') && !/\p{Surrogate}/u.test(id)
-
 const assertAccountId = (accountId: string): void => {
 	if (typeof accountId !== 'string' || accountId === '' || !isStorable(accountId)) {
 		throw new Error('The account ID must be a non-empty string of valid Unicode without NUL characters')
@@ -663,6 +706,9 @@ const prepareStoreStatements = (db: SqliteConnection) => ({
 	deleteCreds: db.prepare('DELETE FROM baileys_accounts WHERE account_id = ?'),
 	listAccounts: db.prepare('SELECT account_id FROM baileys_accounts ORDER BY account_id'),
 	get: db.prepare('SELECT value FROM baileys_account_keys WHERE account_id = ? AND type = ? AND id = ?'),
+	getMany: db.prepare(
+		`SELECT id, value FROM baileys_account_keys WHERE account_id = ? AND type = ? AND id IN (${ID_PLACEHOLDERS})`
+	),
 	set: db.prepare(
 		'INSERT INTO baileys_account_keys (account_id, type, id, value) VALUES (?, ?, ?, ?) ON CONFLICT(account_id, type, id) DO UPDATE SET value = excluded.value'
 	),
@@ -987,15 +1033,14 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 				keys: {
 					get: async (type, ids) => {
 						assertOpen()
-						const found: [string, SignalDataTypeMap[typeof type]][] = []
-						for (const id of ids) {
-							if (!isStorable(id)) continue
-							const row = statements.get.get(accountId, type, id) as { value: string } | undefined
-							if (row) found.push([id, decodeValue(type, row.value)])
-						}
-
+						const found = readValues(
+							// nothing is ever saved under the others
+							ids.filter(isStorable),
+							id => statements.get.get(accountId, type, id),
+							some => statements.getMany.iterate(accountId, type, ...some)
+						)
 						// unlike an assignment, this also works for the ID `__proto__`
-						return Object.fromEntries(found)
+						return Object.fromEntries(found.map(([id, value]) => [id, decodeValue(type, value)]))
 					},
 					set: async data => {
 						// before the transaction, so that a value that can't be encoded never starts one

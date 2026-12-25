@@ -352,6 +352,57 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 		store.close()
 	})
 
+	describe('get() of many IDs', () => {
+		const numbered = (count: number) => Array.from({ length: count }, (_, i) => `user${i}`)
+
+		it.each([15, 16, 64, 65, 200])('gives the records of its own account and type (%i IDs)', async count => {
+			const store = await openStore()
+			const [a, b] = [await store.account('a'), await store.account('b')]
+			const ids = numbered(count)
+			const saved = ids.filter((_, i) => i % 3 !== 1)
+			await a.state.keys.set({
+				'lid-mapping': Object.fromEntries([...saved.map(id => [id, `a ${id}`]), ['__proto__', 'a']]),
+				'device-list': { [ids[1]!]: ['0'] }
+			})
+			await b.state.keys.set({ 'lid-mapping': Object.fromEntries(ids.map(id => [id, `b ${id}`])) })
+
+			// in the order asked for, also with one ID twice and some that can't be saved
+			const asked = [...ids].reverse().concat(ids[0]!, `${ids[1]!}\0`, `${ids[2]!}\ud800`, '__proto__')
+			expect(Object.entries(await a.state.keys.get('lid-mapping', asked))).toEqual([
+				...[...saved].reverse().map(id => [id, `a ${id}`]),
+				['__proto__', 'a']
+			])
+			store.close()
+		})
+
+		it('takes few statements', async () => {
+			let runs = 0
+			class Counted extends (await loadDriver(driver)) {
+				override prepare(sql: string) {
+					const statement = super.prepare(sql)
+					for (const method of ['get', 'iterate'] as const) {
+						const run = statement[method].bind(statement) as (...params: unknown[]) => never
+						statement[method] = (...params: unknown[]) => {
+							runs++
+							return run(...params)
+						}
+					}
+
+					return statement
+				}
+			}
+			useDatabase(Counted)
+			const store = await openStore()
+			const { keys } = (await store.account('a')).state
+			const ids = numbered(256)
+			await keys.set({ 'lid-mapping': Object.fromEntries(ids.map(id => [id, '911'])) })
+			runs = 0
+			expect(Object.keys(await keys.get('lid-mapping', ids))).toEqual(ids)
+			expect(runs).toBe(4)
+			store.close()
+		})
+	})
+
 	describe('one file', () => {
 		it('can be open in two stores', async () => {
 			const [one, two] = await Promise.all([openStore(), openStore()])
