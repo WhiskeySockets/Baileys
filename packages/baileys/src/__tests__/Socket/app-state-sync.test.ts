@@ -526,3 +526,52 @@ describe('setFavorites', () => {
 		expect(requests.some(request => getBinaryNodeChild(request, 'patch'))).toBe(false)
 	})
 })
+
+describe('upsertChatNote', () => {
+	it('keys the note by the resolved chat and keeps creation time and ID on edit', async () => {
+		const { sock, requests, ev } = await setup()
+		const updates: unknown[] = []
+		ev.on('chat-notes.update', note => updates.push(note))
+		const createdAt = 1700000000000
+		const id = await sock.upsertChatNote('shop@s.whatsapp.net', { createdAt, content: 'Opening hours' })
+		expect(id).toBe('CZNKfUxT33w/XK1g6HVHhJBMERfW2Q82TVpmA1L1lNQ=')
+		const mutation = await uploadedMutation(requests, 'regular_low')
+		expect(mutation).toMatchObject({
+			index: ['note_edit', id],
+			operation: proto.SyncdMutation.SyncdOperation.SET,
+			syncAction: {
+				version: 7,
+				value: {
+					noteEditAction: { chatJid: 'alias@lid', type: 1, unstructuredContent: 'Opening hours' }
+				}
+			}
+		})
+		await sock.upsertChatNote('alias@lid', { id: 'original', createdAt, content: 'Weekdays' })
+		expect(updates).toEqual(
+			['Opening hours', 'Weekdays'].map((content, i) => ({
+				id: i ? 'original' : id,
+				content,
+				createdAt,
+				modifiedAt: expect.any(Number),
+				chatJid: 'alias@lid',
+				deleted: false,
+				type: 'unstructured'
+			}))
+		)
+	})
+
+	it('rejects invalid notes and chats with no resolved user before uploading', async () => {
+		const { sock, requests } = await setup()
+		for (const [jid, content] of [
+			['support@bot', 'text'],
+			['0@c.us', 'text'],
+			['team@g.us', 'text'],
+			['unknown@s.whatsapp.net', 'text'],
+			['id@lid', ' '],
+			['id@lid', 'x'.repeat(5001)]
+		] as const) {
+			await expect(sock.upsertChatNote(jid, { content })).rejects.toMatchObject({ output: { statusCode: 400 } })
+		}
+		expect(requests).toHaveLength(0)
+	})
+})

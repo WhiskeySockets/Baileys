@@ -14,6 +14,7 @@ import type {
 	CacheStore,
 	ChatModification,
 	ChatMutation,
+	ChatNoteInput,
 	LTHashState,
 	MessageUpsertType,
 	PresenceData,
@@ -51,10 +52,12 @@ import {
 	newLTHashState,
 	normalizeUsername,
 	processSyncAction,
+	sha256,
 	validateUsername
 } from '../Utils'
 import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import { applyAppStatePage, requestAppStateKeys } from '../Utils/app-state'
+import { isBotJid } from '../Utils/bot-message'
 import { makeBoundedLRU } from '../Utils/bounded-lru'
 import {
 	agentIdOf,
@@ -74,6 +77,7 @@ import { MessageSecretStore } from '../Utils/message-secret-store'
 import processMessage from '../Utils/process-message'
 import { buildTcTokenFromJid, readTcToken } from '../Utils/tc-token-utils'
 import {
+	areJidsSameUser,
 	assertNodeErrorFree,
 	type BinaryNode,
 	getBinaryNodeChild,
@@ -86,6 +90,8 @@ import {
 	isPnUser,
 	jidDecode,
 	jidNormalizedUser,
+	OFFICIAL_BIZ_JID,
+	PSA_WID,
 	reduceBinaryNodeToDictionary,
 	S_WHATSAPP_NET
 } from '../WABinary'
@@ -1852,6 +1858,51 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		)
 	}
 
+	const upsertChatNote = async (jid: string, note: ChatNoteInput) => {
+		const chat = chatJid(jid)
+		if (
+			!chat ||
+			!(isLidUser(chat) || isPnUser(chat)) ||
+			isBotJid(chat) ||
+			(isPnUser(chat) && (areJidsSameUser(chat, PSA_WID) || areJidsSameUser(chat, OFFICIAL_BIZ_JID)))
+		) {
+			throw new Boom('Expected an individual customer chat', { statusCode: 400 })
+		}
+
+		const { content, id, createdAt = Date.now() } = note
+		if (
+			!content?.trim() ||
+			content.length > 5000 ||
+			(id != null && !id.trim()) ||
+			!Number.isSafeInteger(createdAt) ||
+			createdAt < 0
+		) {
+			throw new Boom('Invalid note text, ID or creation time', { statusCode: 400 })
+		}
+
+		const mapped = isPnUser(chat) ? await getLIDForPN(chat, { useUSync: false }) : chat
+		if (!mapped) throw new Boom('No local LID for this chat', { statusCode: 400 })
+		const address = jidNormalizedUser(mapped)
+		// WAWebNoteSync regenerates the ID when a phone address becomes a LID.
+		const noteId = (isLidUser(chat) && id) || sha256(Buffer.from(address)).toString('base64')
+		await appPatch({
+			type: 'regular_low',
+			apiVersion: 7,
+			operation: proto.SyncdMutation.SyncdOperation.SET,
+			index: ['note_edit', noteId],
+			syncAction: {
+				timestamp: Date.now(),
+				noteEditAction: {
+					type: proto.SyncActionValue.NoteEditAction.NoteType.UNSTRUCTURED,
+					chatJid: address,
+					unstructuredContent: content,
+					createdAt
+				}
+			}
+		})
+		return noteId
+	}
+
 	/**
 	 * Add or Edit Quick Reply
 	 */
@@ -2288,6 +2339,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		addMessageLabel,
 		removeMessageLabel,
 		star,
+		upsertChatNote,
 		addOrEditQuickReply,
 		removeQuickReply
 	}

@@ -1,6 +1,6 @@
 import type { BinaryNode } from '../../WABinary/types'
 import type { BusinessAgent } from '../BusinessAgent'
-import type { QuickReplyAction, UpdateBussinesProfileProps } from '../Bussines'
+import type { ChatNoteInput, QuickReplyAction, UpdateBussinesProfileProps } from '../Bussines'
 import type { WABusinessProfile } from '../index'
 import type { LabelActionBody } from '../Label'
 import type { WAMediaUpload } from '../Message'
@@ -20,6 +20,14 @@ import type {
  * @see https://baileys.wiki/features/business
  */
 export type WASocketBusiness = {
+	/**
+	 * Saves a private text note for an individual business chat.
+	 * @param jid - The chat LID or a phone address with a known local LID.
+	 * @param note - Pass the existing ID and creation time when editing.
+	 * @returns The ID of the saved note.
+	 */
+	upsertChatNote: (jid: string, note: ChatNoteInput) => Promise<string>
+
 	/**
 	 * Fetches the profile of a business.
 	 *

@@ -21,6 +21,24 @@ import type { ConnectionState, NewChatMessageCapInfo } from './State'
 
 /** Events of WhatsApp Business accounts. */
 export type BusinessEventMap = {
+	/** A private business note changed. A deletion only identifies the note. */
+	'chat-notes.update':
+		| { id: string; deleted: true }
+		| {
+				/** Stable note ID for edits. */
+				id: string
+				deleted: false
+				/** Chat address as supplied by the linked device. */
+				chatJid: string
+				/** Whether the note is plain text or structured. */
+				type: 'unstructured' | 'structured'
+				/** Plain text when supplied. */
+				content: string
+				/** Creation time in milliseconds. */
+				createdAt?: number
+				/** Last edit time in milliseconds. */
+				modifiedAt?: number
+		  }
 	/** A quick reply was saved or deleted. Upsert by ID even during initial sync. */
 	'quick-replies.update': {
 		/** Pass this as the timestamp when editing or removing the reply. */

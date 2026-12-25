@@ -57,7 +57,7 @@ import {
 	isPnUser,
 	jidNormalizedUser
 } from '../WABinary'
-import { emitAssignmentUpdate, parseAssignment } from './chat-assignment'
+import { chatJid, emitAssignmentUpdate, parseAssignment } from './chat-assignment'
 import { aesDecrypt, aesEncrypt, hmacSign } from './crypto'
 import { toNumber } from './generics'
 import {
@@ -1293,6 +1293,26 @@ export const processSyncAction = (
 			;(ev as BaileysEventEmitter).emit('chats.lock-settings', { hideLockedChats, hasSecretCode: !!secretCode })
 		} else {
 			logger?.debug('ignoring malformed chat lock settings')
+		}
+	} else if (type === 'note_edit' && id && action?.noteEditAction) {
+		const note = action.noteEditAction
+		if (note.deleted) {
+			;(ev as BaileysEventEmitter).emit('chat-notes.update', { id, deleted: true })
+		} else if (
+			note.type != null &&
+			note.chatJid &&
+			chatJid(note.chatJid) &&
+			(isLidUser(note.chatJid) || isPnUser(note.chatJid))
+		) {
+			;(ev as BaileysEventEmitter).emit('chat-notes.update', {
+				id,
+				deleted: false,
+				type: note.type === proto.SyncActionValue.NoteEditAction.NoteType.UNSTRUCTURED ? 'unstructured' : 'structured',
+				chatJid: note.chatJid,
+				content: note.unstructuredContent ?? '',
+				createdAt: note.createdAt != null ? toNumber(note.createdAt) : undefined,
+				modifiedAt: action.timestamp != null ? toNumber(action.timestamp) : undefined
+			})
 		}
 	} else if (type === 'quick_reply') {
 		const reply = action?.quickReplyAction

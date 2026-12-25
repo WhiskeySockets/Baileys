@@ -299,6 +299,14 @@ describe('processSyncAction', () => {
 		})
 	})
 
+	it('accepts ID-only note deletions and ignores malformed upserts', () => {
+		for (const noteEditAction of [{ deleted: true }, { chatJid: 'peer@lid' }, { type: 1, chatJid: 'invalid' }]) {
+			processSyncAction(createSyncAction({ noteEditAction }, ['note_edit', 'n']), ev, mockMe)
+		}
+		processSyncAction(createSyncAction({ noteEditAction: { deleted: true } }, ['note_edit']), ev, mockMe)
+		expect(ev.emittedEvents).toEqual([{ event: 'chat-notes.update', data: { id: 'n', deleted: true } }])
+	})
+
 	describe('favoritesAction', () => {
 		it('emits the whole list in order, also when it is empty', () => {
 			for (const favorites of [[{ id: 'a@s.whatsapp.net' }, {}, { id: 'b@lid' }], []]) {

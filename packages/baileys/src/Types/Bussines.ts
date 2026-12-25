@@ -18,3 +18,13 @@ export type UpdateBussinesProfileProps = {
 }
 
 export type QuickReplyAction = proto.SyncActionValue.IQuickReplyAction & { timestamp?: string }
+
+/** A private text note for one business chat. */
+export type ChatNoteInput = {
+	/** The note text, up to 5,000 characters. */
+	content: string
+	/** The synced ID for an edit. New notes use an ID derived from the chat. */
+	id?: string
+	/** Original creation time in milliseconds. Defaults to now. */
+	createdAt?: number
+}

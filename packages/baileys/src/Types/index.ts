@@ -1,3 +1,4 @@
+export type { ChatNoteInput } from './Bussines'
 export type * from './Auth'
 export type * from './BusinessAgent'
 export type * from './GroupMetadata'
