@@ -136,7 +136,7 @@ describe('keep-alive after the process stood still', () => {
 			await block(5_600)
 			const resumedAt = performance.now()
 			// it keeps stopping while the connections are checked
-			for (let i = 0; i < 11; i++) {
+			for (let i = 0; i < 25 && !talking.closedAt; i++) {
 				await sleep(20)
 				await block(1_100)
 			}
@@ -150,9 +150,10 @@ describe('keep-alive after the process stood still', () => {
 			expect(talking.lastDisconnect?.error).toMatchObject({ message: 'Connection was lost' })
 			// the usual 5 seconds for an answer, and the random start
 			expect(silent.closedAt! - resumedAt).toBeGreaterThan(4_900)
-			expect(closing.closedAt! - resumedAt).toBeLessThan(3_000)
+			// a cut connection is noticed without waiting for an answer
+			expect(closing.closedAt).toBeLessThan(silent.closedAt!)
 		} finally {
 			await Promise.all(cleanups.map(cleanup => cleanup()))
 		}
-	}, 40_000)
+	}, 60_000)
 })

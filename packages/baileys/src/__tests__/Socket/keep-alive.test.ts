@@ -303,6 +303,215 @@ describe('keep-alive ping handling', () => {
 	})
 })
 
+/** Replaces the timers and the date. `pause` moves the time without running timers, as when the process stands still */
+const useClock = () => {
+	const real = { Date, setTimeout, setInterval, clearTimeout, clearInterval }
+	const timers = new Map<object, { at: number; every?: number; run: () => void }>()
+	let now = Date.now()
+	const start = now
+	class ClockDate extends Date {
+		constructor(value?: number | string | Date) {
+			super(value ?? now)
+		}
+
+		static override now() {
+			return now
+		}
+	}
+
+	const add = (run: () => void, ms: number, isRepeating: boolean) => {
+		const every = Math.max(1, ms || 0)
+		const timer = { unref: () => timer, ref: () => timer, hasRef: () => true }
+		timers.set(timer, { at: now + every, every: isRepeating ? every : undefined, run })
+		return timer
+	}
+
+	// a timer from before the clock is a real one
+	const clear = (timer: NodeJS.Timeout | undefined) => {
+		if (timer && !timers.delete(timer)) real.clearTimeout(timer)
+	}
+
+	Object.assign(globalThis, {
+		Date: ClockDate,
+		setTimeout: (run: (...args: unknown[]) => void, ms: number, ...args: unknown[]) =>
+			add(() => run(...args), ms, false),
+		setInterval: (run: (...args: unknown[]) => void, ms: number, ...args: unknown[]) =>
+			add(() => run(...args), ms, true),
+		clearTimeout: clear,
+		clearInterval: clear
+	})
+
+	const settle = async () => {
+		for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve))
+	}
+
+	return {
+		/** Milliseconds since the clock was made */
+		elapsed: () => now - start,
+		hasInterval: (ms: number) => [...timers.values()].some(({ every }) => every === ms),
+		pause: (ms: number) => void (now += ms),
+		run: async (ms: number) => {
+			const end = now + ms
+			await settle()
+			for (;;) {
+				const [next] = [...timers].filter(([, { at }]) => at <= end).sort(([, a], [, b]) => a.at - b.at)
+				if (!next) break
+				const [timer, { at, every, run }] = next
+				now = Math.max(now, at)
+				if (every) timers.set(timer, { at: now + every, every, run })
+				else timers.delete(timer)
+				run()
+				await settle()
+			}
+
+			now = end
+		},
+		restore: () => void Object.assign(globalThis, real)
+	}
+}
+
+describe('keep-alive by the clock', () => {
+	/** Opens a connection at 0 ms. The pings that `answers` says no to are only collected, as is the write callback */
+	const start = async (config: Parameters<typeof setup>[0], answers: (ping: number) => boolean) => {
+		const { ws, updates, deliver, teardown, sock } = await setup(config)
+		const clock = useClock()
+		const pings: { id: string; sentAt: number }[] = []
+		let closedAt: number | undefined
+		sock.ev.on('connection.update', ({ connection }) => {
+			if (connection === 'close') closedAt = clock.elapsed()
+		})
+		const answer = (ping: number) =>
+			deliver({ tag: 'iq', attrs: { from: 's.whatsapp.net', type: 'result', id: pings[ping - 1]!.id } })
+		const talk = () => deliver({ tag: 'presence', attrs: { from: '15550000002@s.whatsapp.net' } })
+		let onPing: ((written: () => void) => void) | undefined
+		ws.onSentNode = (node, cb) => {
+			if (!isPingIq(node)) return false
+			pings.push({ id: node.attrs.id!, sentAt: clock.elapsed() })
+			if (onPing) onPing(() => cb?.())
+			else cb?.()
+			if (answers(pings.length)) answer(pings.length)
+			return true
+		}
+
+		ws.emit('open')
+		// the login has steps that take no time by the clock
+		for (let i = 0; i < 100 && !clock.hasInterval(config!.keepAliveIntervalMs!); i++) await clock.run(0)
+		talk()
+		await clock.run(0)
+		return {
+			clock,
+			pings,
+			answer,
+			talk,
+			getClosedAt: () => closedAt,
+			getError: () => updates.find(u => u.connection === 'close')?.lastDisconnect?.error,
+			holdWrites: (listener: (written: () => void) => void) => (onPing = listener),
+			end: async () => {
+				clock.restore()
+				await teardown()
+			}
+		}
+	}
+
+	const interval = 30_000
+
+	it('ends a silent connection at the second ping when nothing stood still', async () => {
+		const { clock, getClosedAt, getError, end } = await start({ keepAliveIntervalMs: interval }, () => false)
+		try {
+			await clock.run(120_000)
+			expect(getClosedAt()).toBe(60_001)
+			expect(getError()).toMatchObject({
+				message: 'Connection was lost',
+				output: { statusCode: DisconnectReason.connectionLost }
+			})
+		} finally {
+			await end()
+		}
+	})
+
+	it('keeps the time of a ping when another frame arrives at the last moment', async () => {
+		const { clock, talk, getClosedAt, end } = await start({ keepAliveIntervalMs: interval }, () => false)
+		try {
+			await clock.run(60_000)
+			expect(getClosedAt()).toBeUndefined()
+			talk()
+			await clock.run(60_000)
+			expect(getClosedAt()).toBe(65_001)
+		} finally {
+			await end()
+		}
+	})
+
+	it('takes the answer to the ping of the check after a second pause', async () => {
+		const { clock, pings, answer, getClosedAt, end } = await start({ keepAliveIntervalMs: 100 }, ping => ping !== 1)
+		try {
+			clock.pause(5_400)
+			await clock.run(1_000)
+			expect(pings).toHaveLength(1)
+			clock.pause(5_400)
+			await clock.run(20)
+			answer(1)
+			await clock.run(30_000)
+			expect(getClosedAt()).toBeUndefined()
+			expect(pings.length).toBeGreaterThan(100)
+		} finally {
+			await end()
+		}
+	})
+
+	it.each([
+		// the check starts within a second and gives a silent server 5
+		['before', 10, 62_000 + 6_001],
+		// the server still talks while the ping is unanswered, so it gets the 35 seconds of any ping
+		['after', 1_500, 62_000 + 36_001]
+	])('does not take an old answer that is read %s the ping of the check', async (_, readAfter, latest) => {
+		const { clock, answer, getClosedAt, end } = await start({ keepAliveIntervalMs: interval }, () => false)
+		try {
+			await clock.run(30_010)
+			clock.pause(31_990)
+			await clock.run(readAfter)
+			answer(1)
+			await clock.run(120_000)
+			expect(getClosedAt()).toBeGreaterThan(62_000 + 5_000)
+			expect(getClosedAt()).toBeLessThanOrEqual(latest)
+		} finally {
+			await end()
+		}
+	})
+
+	it('does not take a write for stuck whose callback had to wait for the process', async () => {
+		const { clock, holdWrites, getClosedAt, end } = await start({ keepAliveIntervalMs: interval }, () => true)
+		try {
+			let written: (() => void) | undefined
+			holdWrites(callback => (written = callback))
+			await clock.run(30_000)
+			expect(written).toBeDefined()
+			holdWrites(callback => callback())
+			clock.pause(25_000)
+			await clock.run(10)
+			written!()
+			await clock.run(120_000)
+			expect(getClosedAt()).toBeUndefined()
+		} finally {
+			await end()
+		}
+	})
+
+	it('ends the connection when a ping can not be written', async () => {
+		const { clock, holdWrites, getClosedAt, end } = await start(
+			{ keepAliveIntervalMs: interval, connectTimeoutMs: 20_000 },
+			() => false
+		)
+		try {
+			holdWrites(() => {})
+			await clock.run(120_000)
+			expect(getClosedAt()).toBe(50_000)
+		} finally {
+			await end()
+		}
+	})
+})
+
 describe('server-initiated urn:xmpp:ping', () => {
 	it('replies with an iq result matching the server ping id and sender', async () => {
 		const sent: BinaryNode[] = []
