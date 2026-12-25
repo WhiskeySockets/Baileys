@@ -9,6 +9,7 @@ import type {
 	Chat,
 	ChatUpdate,
 	Contact,
+	MessageUpsertType,
 	WAMessage,
 	WAMessageKey
 } from '../Types'
@@ -144,6 +145,12 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	// and absorbing it would replace the original content. Keep each one, in order, and
 	// prepend them to consolidated `messages.update` (after parent upserts/history, before votes).
 	let separateUpdates: BaileysEventMap['messages.update'] = []
+	// The type of the last `messages.upsert`. Buffered messages have it too, because another type sends them out first
+	// and nothing in the library changes the type of a buffered message. Comparing with it saves looking through
+	// everything that is held for every new message.
+	let lastUpsertType: MessageUpsertType | undefined
+	// whether `singleEvents` has a cleared chat
+	let isClearHeld = false
 	let isBuffering = false
 	let bufferTimeout: NodeJS.Timeout | null = null
 	let flushPendingTimeout: NodeJS.Timeout | null = null // Add a specific timer for the debounced flush to prevent leak
@@ -214,6 +221,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 
 		const pendingSingleEvents = singleEvents
 		singleEvents = []
+		isClearHeld = false
 		const pendingSeparateUpdates = separateUpdates
 		separateUpdates = []
 
@@ -291,10 +299,10 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			// If so, flush the buffered messages first to avoid type overshadowing
 			if (event === 'messages.upsert') {
 				const { type } = evData as BaileysEventMap['messages.upsert']
-				const existingUpserts = Object.values(data.messageUpserts)
-				if (existingUpserts.length > 0) {
-					const bufferedType = existingUpserts[0]!.type
-					if (bufferedType !== type) {
+				if (type !== lastUpsertType) {
+					const existingUpserts = Object.values(data.messageUpserts)
+					if (existingUpserts.length > 0) {
+						const bufferedType = existingUpserts[0]!.type
 						logger.debug({ bufferedType, newType: type }, 'messages.upsert type mismatch, emitting buffered messages')
 						// Emit the buffered messages with their correct type
 						ev.emit('event', {
@@ -306,16 +314,19 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 						// Clear the message upserts from the buffer
 						data.messageUpserts = {}
 					}
+
+					lastUpsertType = type
 				}
 			}
 
 			// A clear can keep starred messages, so a star changed after it must not be delivered before it.
 			const isStarAfterClear =
 				event === 'messages.update' &&
-				singleEvents.some(held => held['chats.clear']) &&
+				isClearHeld &&
 				(evData as BaileysEventMap['messages.update']).some(({ update }) => typeof update.starred === 'boolean')
 			if (isBuffering && (SINGLE_EVENTS.has(event) || isStarAfterClear)) {
 				singleEvents.push({ [event]: evData })
+				isClearHeld ||= event === 'chats.clear'
 				return true
 			}
 
@@ -435,6 +446,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			historyCache.clear()
 			pendingChatUpdates.clear()
 			singleEvents = []
+			isClearHeld = false
 			// Reset buffer data
 			data = makeBufferData()
 			separateUpdates = []
