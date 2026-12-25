@@ -17,7 +17,6 @@ import type {
 	LIDMapping,
 	MessageReceiptType,
 	MessageRelayOptions,
-	MessageUserReceipt,
 	NewChatMessageCapInfo,
 	SocketConfig,
 	WACallEvent,
@@ -128,6 +127,7 @@ import {
 import { deviceCacheKey, matchesDeviceRoster } from './device-cache'
 import { addLIDMapping, collectGroupMetadataLidMappings, extractGroupMetadata, isLidJid, isPnJid } from './groups'
 import { makeMessagesSocket, messageAckKey, type PendingNewsletterAck, rememberGroupStatusId } from './messages-send'
+import { aggregateReceipts, receiptTimestampField } from './receipt'
 
 type MexGqlData = Record<string, unknown>
 
@@ -2731,8 +2731,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		const ids = [attrs.id!]
 		if (Array.isArray(content)) {
-			const items = getBinaryNodeChildren(content[0], 'item')
-			ids.push(...items.map(i => i.attrs.id!))
+			const list = getBinaryNodeChild(node, 'list')
+			if (list) {
+				for (const item of getBinaryNodeChildren(list, 'item')) {
+					if (item.attrs.id) ids.push(item.attrs.id)
+				}
+			}
 		}
 
 		try {
@@ -2744,6 +2748,17 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				// receipt without a chat id (rare; defensive) doesn't try to
 				// acquire an empty-string key bucket.
 				receiptMutex.mutex(remoteJid ?? '__no-chat__', async () => {
+					const participants = Array.isArray(content) && getBinaryNodeChild(node, 'participants')
+					if (participants) {
+						if (remoteJid && (isJidGroup(remoteJid) || isJidStatusBroadcast(remoteJid))) {
+							const { updates, usernames } = aggregateReceipts(remoteJid, participants, attrs.type)
+							if (usernames.length) learnUsernames(usernames)
+							if (updates.length) ev.emit('message-receipt.update', updates)
+						}
+
+						return
+					}
+
 					const status = getStatusFromReceiptType(attrs.type)
 					if (
 						typeof status !== 'undefined' &&
@@ -2751,24 +2766,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						// or another device of ours has read some messages
 						(status >= proto.WebMessageInfo.Status.SERVER_ACK || !isNodeFromMe)
 					) {
-						if (isJidGroup(remoteJid) || isJidStatusBroadcast(remoteJid!)) {
-							if (attrs.participant) {
-								const updateKey: keyof MessageUserReceipt =
-									status === proto.WebMessageInfo.Status.DELIVERY_ACK ? 'receiptTimestamp' : 'readTimestamp'
-								ev.emit(
-									'message-receipt.update',
-									ids.map(id => ({
-										key: { ...key, id },
-										receipt: {
-											userJid: jidNormalizedUser(attrs.participant),
-											[updateKey]: +attrs.t!
-										}
-									}))
-								)
-							}
-						} else {
-							// the receipt time is not the message's send time, so it goes in a receipt
-							// update rather than over messageTimestamp
+						const grouped = isJidGroup(remoteJid) || isJidStatusBroadcast(remoteJid!)
+						if (!grouped) {
 							ev.emit(
 								'messages.update',
 								ids.map(id => ({
@@ -2776,24 +2775,20 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 									update: { status }
 								}))
 							)
-							const receiptTimestamp = Number(attrs.t)
-							const updateKey: keyof MessageUserReceipt | undefined =
-								status === proto.WebMessageInfo.Status.DELIVERY_ACK
-									? 'receiptTimestamp'
-									: status === proto.WebMessageInfo.Status.READ
-										? 'readTimestamp'
-										: status === proto.WebMessageInfo.Status.PLAYED
-											? 'playedTimestamp'
-											: undefined
-							if (updateKey && Number.isSafeInteger(receiptTimestamp) && receiptTimestamp > 0) {
-								ev.emit(
-									'message-receipt.update',
-									ids.map(id => ({
-										key: { ...key, id },
-										receipt: { userJid: jidNormalizedUser(attrs.from), [updateKey]: receiptTimestamp }
-									}))
-								)
-							}
+						}
+
+						const user = grouped ? attrs.participant : attrs.from
+						const timestamp = Number(attrs.t)
+						const field = receiptTimestampField(status)
+						if (user && field && Number.isSafeInteger(timestamp) && timestamp > 0) {
+							const userJid = jidNormalizedUser(user)
+							ev.emit(
+								'message-receipt.update',
+								ids.map(id => ({
+									key: { ...key, id },
+									receipt: { userJid, [field]: timestamp }
+								}))
+							)
 						}
 					}
 

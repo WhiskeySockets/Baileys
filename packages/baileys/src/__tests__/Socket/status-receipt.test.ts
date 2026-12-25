@@ -42,6 +42,7 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 		ev: makeEventBuffer(P({ level: 'silent' })),
 		ws: new EventEmitter(),
 		messageMutex: { mutex: async <T>(_: string, fn: () => Promise<T>) => fn() },
+		receiptMutex: { mutex: async <T>(_: string, fn: () => Promise<T>) => fn() },
 		upsertMessage: jest.fn(),
 		learnUsernames: jest.fn(),
 		onUnexpectedError: jest.fn(),
@@ -195,5 +196,68 @@ describe('status and group status read receipts', () => {
 			participant: POSTER_LID
 		})
 		expect(normalReceipt?.attrs.class).toBeUndefined()
+	})
+
+	it('applies mixed receipts to message_id, skipping malformed users, and acknowledges the envelope once', async () => {
+		const receipts: unknown[] = []
+		sock.ev.on('message-receipt.update', updates => receipts.push(...updates))
+		const receive = sock.ws.listeners('CB:receipt')[0] as (node: BinaryNode) => Promise<void>
+		await receive({
+			tag: 'receipt',
+			attrs: { id: 'batch', from: GROUP_JID, type: 'read' },
+			content: [
+				{
+					tag: 'participants',
+					attrs: { key: 'wrong', message_id: 'parent' },
+					content: [
+						{ tag: 'user', attrs: { jid: '42:2@lid', t: '10' } },
+						{ tag: 'user', attrs: { jid: GROUP_JID, t: '11' } },
+						{ tag: 'user', attrs: { jid: POSTER_LID, t: 'bad' } },
+						{ tag: 'user', attrs: { jid: '42@lid', t: '12', type: 'played-self' } },
+						{ tag: 'user', attrs: { jid: POSTER_PN, t: '13', type: 'read' } }
+					]
+				}
+			]
+		})
+		const key = { remoteJid: GROUP_JID, id: 'parent', fromMe: true }
+		expect(receipts).toEqual([
+			{ key, receipt: { userJid: '42@lid', receiptTimestamp: 10, playedTimestamp: 12 } },
+			{ key, receipt: { userJid: POSTER_PN, readTimestamp: 13 } }
+		])
+		expect(sendNode.mock.calls).toEqual([
+			[{ tag: 'ack', attrs: { id: 'batch', class: 'receipt', to: GROUP_JID, type: 'read' } }]
+		])
+	})
+
+	it('inherits the outer type for participants.key and finds list items after unrelated children', async () => {
+		const receipts: unknown[] = []
+		sock.ev.on('message-receipt.update', updates => receipts.push(...updates))
+		const receive = sock.ws.listeners('CB:receipt')[0] as (node: BinaryNode) => Promise<void>
+		await receive({
+			tag: 'receipt',
+			attrs: { from: GROUP_JID, id: 'batch', type: 'played' },
+			content: [
+				{
+					tag: 'participants',
+					attrs: { key: 'parent' },
+					content: [{ tag: 'user', attrs: { jid: POSTER_LID, t: '14', type: 'read' } }]
+				}
+			]
+		})
+		await receive({
+			tag: 'receipt',
+			attrs: { from: GROUP_JID, participant: POSTER_LID, id: 'first', type: 'played', t: '15' },
+			content: [
+				{ tag: 'biz', attrs: {} },
+				{ tag: 'list', attrs: {}, content: [{ tag: 'item', attrs: { id: 'second' } }] }
+			]
+		})
+		await receive({ tag: 'receipt', attrs: { from: '123@newsletter', id: 'ignored', type: 'view', t: '16' } })
+		expect(receipts).toMatchObject(
+			['parent', 'first', 'second'].map((id, i) => ({
+				key: { id },
+				receipt: { userJid: POSTER_LID, playedTimestamp: i ? 15 : 14 }
+			}))
+		)
 	})
 })
