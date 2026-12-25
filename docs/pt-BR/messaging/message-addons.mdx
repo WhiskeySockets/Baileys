@@ -117,7 +117,7 @@ sock.ev.on('messages.update', updates => {
 
 - A edição precisa ter o ID, a conversa e o autor da mensagem guardada. Se não for possível associá-los, ela é ignorada. Em um grupo, isso inclui um autor conhecido só pelo LID de um lado e só pelo número de telefone do outro.
 - Uma edição mais antiga que a última é ignorada. Guarde a mensagem retornada, porque o `editTimestampMs` dela traz o horário da última edição. Se quem editou não incluiu os milissegundos, edições do mesmo segundo são aplicadas na ordem em que você as passa.
-- Uma legenda editada mantém a foto, o vídeo ou o arquivo. Um texto editado mantém a citação. A edição decide se a mensagem é um spoiler.
+- Uma legenda editada chega sem a foto, o vídeo ou o arquivo, como o WhatsApp Web a envia. Ela é juntada à mensagem guardada, que mantém o arquivo. Um texto editado mantém a citação. A edição decide se a mensagem é um spoiler.
 - Um evento cancelado continua cancelado.
 - Uma edição não pode transformar a mensagem em outro tipo, como um texto em uma foto. Edições de mensagens encaminhadas são ignoradas.
 

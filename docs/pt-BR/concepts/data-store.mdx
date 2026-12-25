@@ -51,6 +51,14 @@ function messageKey(key: WAMessageKey): string {
   return `${key.remoteJid}:${key.id}:${key.fromMe ? 'me' : 'them'}`
 }
 
+// Guarda uma mensagem, a não ser que a cópia guardada tenha uma edição mais nova
+function storeMessage(msg: WAMessage) {
+  if (!msg.key.id) return
+  const id = messageKey(msg.key)
+  if ((messages.get(id)?.editTimestampMs ?? 0) > (msg.editTimestampMs ?? 0)) return
+  messages.set(id, msg)
+}
+
 // Merge an update into the stored message
 function applyUpdate(msg: WAMessage, update: Partial<WAMessage>) {
   const { key, message, messageTimestamp, pollUpdates, pollAddOption, eventResponses, ...rest } = update
@@ -85,13 +93,20 @@ sock.ev.process(async (events) => {
     await saveCreds()
   }
 
+  // Sincronização do histórico, em lote. Vem primeiro, porque edições e votos do mesmo lote podem ser dela
+  if (events['messaging-history.set']) {
+    for (const msg of events['messaging-history.set'].messages) storeMessage(msg)
+    for (const chat of events['messaging-history.set'].chats) {
+      if (chat.id) chats.set(chat.id, chat)
+    }
+    for (const contact of events['messaging-history.set'].contacts) {
+      contacts.set(contact.id, contact)
+    }
+  }
+
   // Preenche o store de mensagens
   if (events['messages.upsert']) {
-    for (const msg of events['messages.upsert'].messages) {
-      if (msg.key.id) {
-        messages.set(messageKey(msg.key), msg)
-      }
-    }
+    for (const msg of events['messages.upsert'].messages) storeMessage(msg)
   }
 
   // Aplica mudanças (status, edições, exclusões, votos, respostas a eventos)
@@ -114,21 +129,6 @@ sock.ev.process(async (events) => {
     for (const { key, reaction } of events['messages.reaction']) {
       const existing = messages.get(messageKey(key))
       if (existing) updateMessageWithReaction(existing, reaction)
-    }
-  }
-
-  // Sincronização do histórico, em lote
-  if (events['messaging-history.set']) {
-    for (const msg of events['messaging-history.set'].messages) {
-      if (msg.key.id) {
-        messages.set(messageKey(msg.key), msg)
-      }
-    }
-    for (const chat of events['messaging-history.set'].chats) {
-      if (chat.id) chats.set(chat.id, chat)
-    }
-    for (const contact of events['messaging-history.set'].contacts) {
-      contacts.set(contact.id, contact)
     }
   }
 
@@ -168,6 +168,8 @@ sock.ev.process(async (events) => {
   }
 })
 ```
+
+Não substitua uma mensagem guardada pelo conteúdo de uma edição. Uma legenda editada traz só a legenda, então você perderia a foto, o vídeo ou o arquivo. `applyMessageEdit` a junta à mensagem guardada. Veja [Aplicar uma edição](/pt-BR/messaging/message-addons#aplicar-uma-edição).
 
 ### Aplicar a limpeza de uma conversa
 

@@ -166,9 +166,11 @@ export const applyMessageEdit = (original: WAMessage, change: WAMessageUpdate): 
 		return original
 	}
 
-	// without milliseconds, take the end of the second so an edit from the same second is not lost
-	const editedAt = update.editTimestampMs ?? toNumber(update.messageTimestamp) * 1000 + 999
-	const isStale = editedAt < (original.editTimestampMs ?? 0)
+	// without milliseconds, only an edit from an earlier second is known to be older. The start of the second is
+	// stored, so a precise edit from the same second still counts: the one that arrives later wins
+	const editedAt = update.editTimestampMs ?? toNumber(update.messageTimestamp) * 1000
+	const lastEdit = original.editTimestampMs ?? 0
+	const isStale = update.editTimestampMs ? editedAt < lastEdit : editedAt < Math.floor(lastEdit / 1000) * 1000
 	// cancelling an event counts at any time, and nothing brings the event back
 	const wasCancelled = !!content.eventMessage?.isCanceled
 	const changesCancel = !!edited.eventMessage && wasCancelled !== !!edited.eventMessage.isCanceled
@@ -183,5 +185,5 @@ export const applyMessageEdit = (original: WAMessage, change: WAMessageUpdate): 
 		changed = !!merged
 		return merged ?? inner
 	})
-	return changed ? { ...original, message, editTimestampMs: editedAt } : original
+	return changed ? { ...original, message, editTimestampMs: Math.max(editedAt, lastEdit) } : original
 }

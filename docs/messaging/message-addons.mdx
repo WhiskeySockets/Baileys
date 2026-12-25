@@ -117,7 +117,7 @@ sock.ev.on('messages.update', updates => {
 
 - The edit must have the ID, the chat and the author of the stored message. If they can't be matched, it is ignored. In a group, that includes an author known only by LID on one side and only by phone number on the other.
 - An edit that is older than the last one is ignored. Store the returned message, because its `editTimestampMs` holds the time of the last edit. If the sender included no milliseconds, edits from the same second are applied in the order you pass them.
-- An edited caption keeps the photo, video or file. An edited text keeps its quote. The edit decides whether the message is a spoiler.
+- An edited caption arrives without the photo, video or file, as WhatsApp Web sends it. It is merged into the stored message, which keeps the file. An edited text keeps its quote. The edit decides whether the message is a spoiler.
 - A cancelled event stays cancelled.
 - An edit can't turn a message into another kind, such as a text into a photo. Edits of forwarded messages are ignored.
 

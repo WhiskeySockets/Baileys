@@ -51,6 +51,14 @@ function messageKey(key: WAMessageKey): string {
   return `${key.remoteJid}:${key.id}:${key.fromMe ? 'me' : 'them'}`
 }
 
+// Store a message, unless the stored copy has a newer edit
+function storeMessage(msg: WAMessage) {
+  if (!msg.key.id) return
+  const id = messageKey(msg.key)
+  if ((messages.get(id)?.editTimestampMs ?? 0) > (msg.editTimestampMs ?? 0)) return
+  messages.set(id, msg)
+}
+
 // Merge an update into the stored message
 function applyUpdate(msg: WAMessage, update: Partial<WAMessage>) {
   const { key, message, messageTimestamp, pollUpdates, pollAddOption, eventResponses, ...rest } = update
@@ -85,13 +93,20 @@ sock.ev.process(async (events) => {
     await saveCreds()
   }
 
+  // History sync — bulk insert. It comes first, because edits and votes in the same batch can belong to it
+  if (events['messaging-history.set']) {
+    for (const msg of events['messaging-history.set'].messages) storeMessage(msg)
+    for (const chat of events['messaging-history.set'].chats) {
+      if (chat.id) chats.set(chat.id, chat)
+    }
+    for (const contact of events['messaging-history.set'].contacts) {
+      contacts.set(contact.id, contact)
+    }
+  }
+
   // Populate message store
   if (events['messages.upsert']) {
-    for (const msg of events['messages.upsert'].messages) {
-      if (msg.key.id) {
-        messages.set(messageKey(msg.key), msg)
-      }
-    }
+    for (const msg of events['messages.upsert'].messages) storeMessage(msg)
   }
 
   // Apply message updates (status, edits, deletes, poll votes, event answers)
@@ -114,21 +129,6 @@ sock.ev.process(async (events) => {
     for (const { key, reaction } of events['messages.reaction']) {
       const existing = messages.get(messageKey(key))
       if (existing) updateMessageWithReaction(existing, reaction)
-    }
-  }
-
-  // History sync — bulk insert
-  if (events['messaging-history.set']) {
-    for (const msg of events['messaging-history.set'].messages) {
-      if (msg.key.id) {
-        messages.set(messageKey(msg.key), msg)
-      }
-    }
-    for (const chat of events['messaging-history.set'].chats) {
-      if (chat.id) chats.set(chat.id, chat)
-    }
-    for (const contact of events['messaging-history.set'].contacts) {
-      contacts.set(contact.id, contact)
     }
   }
 
@@ -168,6 +168,8 @@ sock.ev.process(async (events) => {
   }
 })
 ```
+
+Don't replace a stored message with the content of an edit. An edited caption holds only the caption, so you would lose the photo, video or file. `applyMessageEdit` merges it into the stored message. See [Apply an edit](/messaging/message-addons#apply-an-edit).
 
 ### Apply a cleared chat
 

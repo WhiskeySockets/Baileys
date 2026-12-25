@@ -109,6 +109,26 @@ describe('applyMessageEdit', () => {
 		expect(applyMessageEdit(original, late).message?.conversation).toBe('second')
 	})
 
+	it('takes the later arrival when seconds do not tell which edit is newer', () => {
+		const original = stored({ conversation: 'old' })
+		const precise = (text: string, ms: number) => edit({ conversation: text }, 1_700_000_010_000 + ms)
+		const inSeconds = (text: string, ms: number) => {
+			const change = precise(text, ms)
+			delete change.update.editTimestampMs
+			return change
+		}
+
+		const textAfter = (...edits: WAMessageUpdate[]) => edits.reduce(applyMessageEdit, original).message?.conversation
+
+		expect(textAfter(inSeconds('first', 0), precise('second', 100))).toBe('second')
+		expect(textAfter(precise('first', 100), inSeconds('second', 0))).toBe('second')
+		expect(textAfter(inSeconds('first', 0), inSeconds('second', 0))).toBe('second')
+		expect(textAfter(inSeconds('new', 1000), precise('old', 999))).toBe('new')
+		expect(textAfter(precise('new', 1000), inSeconds('old', 0))).toBe('new')
+		expect(textAfter(precise('new', 200), precise('old', 199))).toBe('new')
+		expect(textAfter(precise('first', 200), inSeconds('second', 0), precise('old', 199))).toBe('second')
+	})
+
 	it('changes the name of a poll, also when the edit uses another version', () => {
 		const original = stored({ pollCreationMessageV3: { name: 'old', options: [{ optionName: 'A' }] } })
 		const edited = applyMessageEdit(original, edit({ pollCreationMessage: { name: 'new' } }))
