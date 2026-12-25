@@ -1678,7 +1678,7 @@ export const makeMessagesSocket = (
 
 			if (isGroupOrStatus && !isRetryResend) {
 				if (isGroup && !groupDirectReceivers && groupRefresh?.get(jid) === 'pending') {
-					groupRefresh.set(jid, 'cooldown')
+					groupRefresh.set(jid, 'cooldown', { ttl: 60_000 })
 					useCachedGroupMetadata = false
 					useUserDevicesCache = false
 				}
@@ -2795,7 +2795,8 @@ export const makeMessagesSocket = (
 					/^2:[A-Za-z0-9+/]{8}$/.test(ack.attrs.phash) &&
 					ack.attrs.phash !== entry.distributionHash
 				) {
-					groupRefresh ??= makeBoundedLRU<string, 'pending' | 'cooldown'>(1024, { ttl: 60_000 })
+					groupRefresh ??= makeBoundedLRU<string, 'pending' | 'cooldown'>(1024)
+					// waits for the next send, however late; only the cooldown expires
 					if (!groupRefresh.has(jid)) groupRefresh.set(jid, 'pending')
 					ev.emit('messages.distribution-mismatch', { key: { remoteJid: jid, id, fromMe: true } })
 				}

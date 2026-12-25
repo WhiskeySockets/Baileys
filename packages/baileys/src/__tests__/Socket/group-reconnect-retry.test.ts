@@ -296,6 +296,9 @@ describe('group distribution acknowledgements', () => {
 			expect(updates).toEqual([{ key: { remoteJid: GROUP_JID, id, fromMe: true } }])
 			expect(transport.sent).toHaveLength(first.length)
 
+			// a quiet group still gets its refresh when the next message is sent much later
+			const now = performance.now.bind(performance)
+			const clock = jest.spyOn(performance, 'now').mockImplementation(() => now() + 120_000)
 			const next = sock.relayMessage(GROUP_JID, { conversation: 'next' }, { messageId: 'next' })
 			await new Promise(resolve => setImmediate(resolve))
 			const iq = (await sentNodes(transport)).find(node => node.tag === 'iq' && node.attrs.xmlns === 'w:g2')
@@ -306,6 +309,7 @@ describe('group distribution acknowledgements', () => {
 				content: [{ tag: 'error', attrs: { code: '503', text: 'offline' } }]
 			})
 			await expect(next).rejects.toThrow('offline')
+			clock.mockRestore()
 			await sock.relayMessage(GROUP_JID, { conversation: 'third' }, { messageId: 'third' })
 			expect((await sentNodes(transport)).filter(node => node.tag === 'message').map(node => node.attrs.id)).toEqual([
 				id,
