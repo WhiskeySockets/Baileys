@@ -57,7 +57,7 @@ import {
 	isPnUser,
 	jidNormalizedUser
 } from '../WABinary'
-import { emitAssignmentUpdate, parseAssignment } from './chat-assignment'
+import { chatJid, emitAssignmentUpdate, parseAssignment } from './chat-assignment'
 import { aesDecrypt, aesEncrypt, hmacSign } from './crypto'
 import { toNumber } from './generics'
 import {
@@ -238,9 +238,9 @@ export const isAppStateSyncIrrecoverable = (error: any, attempts: number): boole
 }
 
 /**
- * Encrypts a change to a collection so it can be sent.
+ * Encrypts one or more changes to a collection so they can be sent.
  *
- * @param patchCreate - the change
+ * @param patchCreate - the change, or several changes to the same collection that must apply together
  * @param myAppStateKeyId - the ID of the key to use, `myAppStateKeyId` of the credentials
  * @param state - the collection's state
  * @param getAppStateSyncKey - finds a key by its ID
@@ -248,11 +248,17 @@ export const isAppStateSyncIrrecoverable = (error: any, attempts: number): boole
  * @throws `Boom` if the key is missing. See {@link isMissingKeyError}
  */
 export const encodeSyncdPatch = async (
-	{ type, index, syncAction, apiVersion, operation }: WAPatchCreate,
+	patchCreate: WAPatchCreate | WAPatchCreate[],
 	myAppStateKeyId: string,
 	state: LTHashState,
 	getAppStateSyncKey: FetchAppStateSyncKey
 ) => {
+	const changes = Array.isArray(patchCreate) ? patchCreate : [patchCreate]
+	const type = changes[0]?.type
+	if (!type || changes.some(change => change.type !== type)) {
+		throw new Boom('A patch needs one or more changes to the same collection', { statusCode: 400 })
+	}
+
 	const key = !!myAppStateKeyId ? await getAppStateSyncKey(myAppStateKeyId) : undefined
 	if (!key) {
 		throw new Boom(`myAppStateKey ("${myAppStateKeyId}") not present`, { data: { isMissingKey: true } })
@@ -262,28 +268,46 @@ export const encodeSyncdPatch = async (
 
 	state = { ...state, indexValueMap: { ...state.indexValueMap } }
 
-	const indexBuffer = Buffer.from(JSON.stringify(index))
-	const encoded = encodeSyncActionData({
-		index: indexBuffer,
-		value: syncAction,
-		padding: new Uint8Array(0),
-		version: apiVersion
-	})
-
 	const keyValue = mutationKeys(key.keyData!)
-
-	const encValue = aesEncrypt(encoded, keyValue.valueEncryptionKey)
-	const valueMac = generateContentMac(
-		operation === proto.SyncdMutation.SyncdOperation.SET ? 1 : 2,
-		encValue,
-		encKeyId,
-		keyValue.valueMacKey
-	)
-	const indexMac = generateIndexMac(indexBuffer, keyValue.indexKey)
-
-	// update LT hash
 	const generator = makeLtHashGenerator(state)
-	generator.mix({ indexMac, valueMac, operation })
+	const valueMacs: Uint8Array[] = []
+	const mutations: proto.ISyncdMutation[] = []
+
+	for (const { index, syncAction, apiVersion, operation } of changes) {
+		const indexBuffer = Buffer.from(JSON.stringify(index))
+		const encoded = encodeSyncActionData({
+			index: indexBuffer,
+			value: syncAction,
+			padding: new Uint8Array(0),
+			version: apiVersion
+		})
+
+		const encValue = aesEncrypt(encoded, keyValue.valueEncryptionKey)
+		const valueMac = generateContentMac(
+			operation === proto.SyncdMutation.SyncdOperation.SET ? 1 : 2,
+			encValue,
+			encKeyId,
+			keyValue.valueMacKey
+		)
+		const indexMac = generateIndexMac(indexBuffer, keyValue.indexKey)
+
+		// update LT hash
+		generator.mix({ indexMac, valueMac, operation })
+		valueMacs.push(valueMac)
+		mutations.push({
+			operation: operation,
+			record: {
+				index: {
+					blob: indexMac
+				},
+				value: {
+					blob: Buffer.concat([encValue, valueMac])
+				},
+				keyId: { id: encKeyId }
+			}
+		})
+	}
+
 	Object.assign(state, generator.finish())
 
 	state.version += 1
@@ -292,23 +316,10 @@ export const encodeSyncdPatch = async (
 	const snapshotMac = generateCoreSnapshotMac(state.hash, version, type, keyValue.snapshotMacKey)
 
 	const patch: proto.ISyncdPatch = {
-		patchMac: generateCorePatchMac(snapshotMac, [valueMac], version, type, keyValue.patchMacKey),
+		patchMac: generateCorePatchMac(snapshotMac, valueMacs, version, type, keyValue.patchMacKey),
 		snapshotMac: snapshotMac,
 		keyId: { id: encKeyId },
-		mutations: [
-			{
-				operation: operation,
-				record: {
-					index: {
-						blob: indexMac
-					},
-					value: {
-						blob: Buffer.concat([encValue, valueMac])
-					},
-					keyId: { id: encKeyId }
-				}
-			}
-		]
+		mutations
 	}
 
 	return { patch, state }
@@ -761,9 +772,11 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 	const getMessageRange = (lastMessages: LastMessageList) => {
 		let messageRange: proto.SyncActionValue.ISyncActionMessageRange
 		if (Array.isArray(lastMessages)) {
-			const lastMsg = lastMessages[lastMessages.length - 1]
 			messageRange = {
-				lastMessageTimestamp: lastMsg?.messageTimestamp,
+				// callers pass them in either order
+				lastMessageTimestamp: lastMessages.length
+					? lastMessages.reduce((last, m) => Math.max(last, toNumber(m.messageTimestamp)), 0)
+					: undefined,
 				messages: lastMessages?.length
 					? lastMessages.map(m => {
 							if (!m.key?.id || !m.key?.remoteJid) {
@@ -778,11 +791,8 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 								throw new Boom('Missing timestamp in last message list', { statusCode: 400, data: m })
 							}
 
-							if (m.key.participant) {
-								m.key.participant = jidNormalizedUser(m.key.participant)
-							}
-
-							return m
+							const participant = m.key.participant ? jidNormalizedUser(m.key.participant) : m.key.participant
+							return { key: { ...m.key, participant }, timestamp: m.messageTimestamp }
 						})
 					: undefined
 			}
@@ -958,6 +968,7 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 					count: mod.quickReply.count ?? 0,
 					deleted: mod.quickReply.deleted || false,
 					keywords: mod.quickReply.keywords ?? [],
+					associatedLabelIds: mod.quickReply.associatedLabelIds ?? [],
 					message: mod.quickReply.message || '',
 					shortcut: mod.quickReply.shortcut || ''
 				}
@@ -983,6 +994,10 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 					name: mod.addLabel.name,
 					color: mod.addLabel.color,
 					predefinedId: mod.addLabel.predefinedId,
+					...(!mod.addLabel.deleted && {
+						type: mod.addLabel.type,
+						isActive: mod.addLabel.isActive
+					}),
 					deleted: mod.addLabel.deleted
 				}
 			},
@@ -1090,12 +1105,29 @@ export const processSyncAction = (
 	const isInitialSync = !!initialSyncOpts
 	const accountSettings = initialSyncOpts?.accountSettings
 
-	logger?.trace({ syncAction, initialSync: !!initialSyncOpts }, 'processing sync action')
+	logger?.trace({ operation: syncAction.operation, initialSync: isInitialSync }, 'processing sync action')
 
 	const {
 		syncAction: { value: action },
 		index: [type, id, msgId, fromMe]
 	} = syncAction
+
+	// WAWebLabelSublistSync removes membership by index, without a value.
+	if (type === 'label_sublist') {
+		const predefinedId = Number(id)
+		const chatId = syncAction.index[2]
+		// the index is parsed JSON, so its parts can have any type
+		if (typeof id !== 'string' || !id.trim() || !Number.isSafeInteger(predefinedId) || !chatId || !chatJid(chatId))
+			return
+		const subListId = action?.labelSublistAction?.subListId
+		if (syncAction.operation === proto.SyncdMutation.SyncdOperation.REMOVE) {
+			;(ev as BaileysEventEmitter).emit('labels.sublist', { type: 'remove', predefinedId, chatId })
+		} else if (typeof subListId === 'number') {
+			;(ev as BaileysEventEmitter).emit('labels.sublist', { type: 'set', predefinedId, chatId, subListId })
+		}
+
+		return
+	}
 
 	// A REMOVE retracts the mutation at this index, so the retracted action must
 	// not be applied again here. WA Web acts on contact removals and reports the
@@ -1198,6 +1230,8 @@ export const processSyncAction = (
 			{
 				id,
 				pinned: action.pinAction?.pinned ? toNumber(action.timestamp) : null,
+				// a pinned chat is never archived (WAWebPinChatSync.applyUpdates)
+				...(action.pinAction?.pinned ? { archived: false } : {}),
 				conditional: getChatUpdateConditional(id!, undefined)
 			}
 		])
@@ -1313,6 +1347,50 @@ export const processSyncAction = (
 		} else {
 			logger?.debug('ignoring malformed chat lock settings')
 		}
+	} else if (type === 'note_edit' && id && action?.noteEditAction) {
+		const note = action.noteEditAction
+		if (note.deleted) {
+			;(ev as BaileysEventEmitter).emit('chat-notes.update', { id, deleted: true })
+		} else if (
+			typeof note.type === 'number' &&
+			note.chatJid &&
+			chatJid(note.chatJid) &&
+			(isLidUser(note.chatJid) || isPnUser(note.chatJid))
+		) {
+			;(ev as BaileysEventEmitter).emit('chat-notes.update', {
+				id,
+				deleted: false,
+				type: note.type === proto.SyncActionValue.NoteEditAction.NoteType.UNSTRUCTURED ? 'unstructured' : 'structured',
+				chatJid: note.chatJid,
+				content: note.unstructuredContent ?? '',
+				createdAt: note.createdAt !== undefined && note.createdAt !== null ? toNumber(note.createdAt) : undefined,
+				modifiedAt: action.timestamp !== undefined && action.timestamp !== null ? toNumber(action.timestamp) : undefined
+			})
+		}
+	} else if (type === 'label_reordering') {
+		const sortedLabelIds = action?.labelReorderingAction?.sortedLabelIds
+		if (sortedLabelIds?.length) {
+			;(ev as BaileysEventEmitter).emit('labels.reorder', { sortedLabelIds: [...sortedLabelIds] })
+		}
+	} else if (type === 'call_log' && action?.callLogAction?.callLogRecord) {
+		;(ev as BaileysEventEmitter).emit('call-log.sync', { record: action.callLogAction.callLogRecord })
+	} else if (type === 'favoriteSticker' && id && typeof action?.stickerAction?.isFavorite === 'boolean') {
+		;(ev as BaileysEventEmitter).emit('stickers.favorite', {
+			fileSha256: id,
+			isFavorite: action.stickerAction.isFavorite,
+			sticker: action.stickerAction
+		})
+	} else if (type === 'removeRecentSticker' && id) {
+		const ts = action?.removeRecentStickerAction?.lastStickerSentTs
+		;(ev as BaileysEventEmitter).emit('stickers.remove-recent', {
+			fileSha256: id,
+			lastStickerSentTs: ts !== undefined && ts !== null ? toNumber(ts) : undefined
+		})
+	} else if (type === 'quick_reply') {
+		const reply = action?.quickReplyAction
+		if (id && reply && (reply.deleted || (reply.shortcut && reply.message))) {
+			;(ev as BaileysEventEmitter).emit('quick-replies.update', { id, deleted: !!reply.deleted, action: reply })
+		}
 	} else if (action?.favoritesAction) {
 		// WAWebFavoritesSync: every change carries the whole list
 		const ids = (action.favoritesAction.favorites ?? []).flatMap(favorite => favorite.id || [])
@@ -1346,8 +1424,15 @@ export const processSyncAction = (
 			setting: 'channelsPersonalisedRecommendation',
 			value: action.privacySettingChannelsPersonalisedRecommendationAction
 		})
+	} else if (
+		action?.sharedDeviceSecretAction ||
+		action?.hatchCvmSecretAction ||
+		action?.wasaRootSecretAction ||
+		action?.nctSaltSyncAction
+	) {
+		// Internal device/account secrets must never be emitted in plain form or dumped as unprocessable.
 	} else {
-		logger?.debug({ syncAction, id }, 'unprocessable update')
+		logger?.debug({ operation: syncAction.operation }, 'unprocessable update')
 	}
 
 	function getChatUpdateConditional(

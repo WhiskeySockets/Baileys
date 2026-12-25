@@ -270,6 +270,49 @@ describe('autoConnect: false', () => {
 		}
 	})
 
+	it('says why the login was refused before it says that the connection closed', async () => {
+		const { sock, ws, updates, teardown } = await setup({ autoConnect: false })
+		try {
+			const opened = sock.connect()
+			const attrs = { reason: '402', code: '101', expire: '3600', location: 'xyz' }
+			ws.emit('CB:failure', { tag: 'failure', attrs })
+			await tick(50)
+
+			const refused = updates.findIndex(({ loginFailure }) => !!loginFailure)
+			const closed = updates.findIndex(({ connection }) => connection === 'close')
+			expect(updates[refused]).toEqual({
+				loginFailure: { kind: 'temporarily-banned', reason: 402, code: '101', expiresAt: expect.any(Date) }
+			})
+			expect(closed).toBeGreaterThan(refused)
+			// the error of the closed connection is as before
+			expect(updates[closed]!.lastDisconnect!.error).toMatchObject({ output: { statusCode: 402 }, data: attrs })
+			opened.catch(() => {})
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('closes after a refused login, also when a listener throws', async () => {
+		const { sock, ws, updates, teardown } = await setup({ autoConnect: false })
+		try {
+			sock.ev.on('connection.update', ({ loginFailure }) => {
+				if (loginFailure) throw new Error('listener failed')
+			})
+			sock.connect().catch(() => {})
+			try {
+				ws.emit('CB:failure', { tag: 'failure', attrs: { reason: '401' } })
+			} catch {
+				// the error of the listener
+			}
+
+			await tick(50)
+			expect(sock.status).toBe('closed')
+			expect(updates.filter(({ connection }) => connection === 'close')).toHaveLength(1)
+		} finally {
+			await teardown()
+		}
+	})
+
 	it('stays closed after a fatal disconnect and rejects connect()', async () => {
 		const { sock, ws, teardown } = await setup({ autoConnect: false })
 		try {

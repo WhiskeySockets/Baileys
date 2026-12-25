@@ -23,6 +23,8 @@ import type {
 	MessageRelayOptions,
 	MiscMessageGenerationOptions,
 	PollAddOptionOptions,
+	ReportChatOptions,
+	ReportChatResult,
 	SendGroupHistoryOptions,
 	SendGroupHistoryResult,
 	SocketConfig,
@@ -84,6 +86,7 @@ import {
 	prepareMessageForBot
 } from '../Utils/bot-message'
 import { makeBoundedLRU } from '../Utils/bounded-lru'
+import { buildChatReport, readReportedJid } from '../Utils/chat-report'
 import {
 	buildGroupHistoryReportingNode,
 	buildPollAddOptionLists,
@@ -422,7 +425,8 @@ export const isKnownGroupStatusId = (owner: object, groupJid: string, id: string
 export const makeMessagesSocket = (
 	config: SocketConfig,
 	pendingMessageAcks = new Map<string, PendingNewsletterAck>(),
-	newsletterServerIds?: LRUCache<string, string>
+	newsletterServerIds?: LRUCache<string, string>,
+	sentMessageRecipients?: LRUCache<string, Set<string>>
 ) => {
 	const {
 		logger,
@@ -435,6 +439,8 @@ export const makeMessagesSocket = (
 		recentMessageCache,
 		maxMsgRetryCount
 	} = config
+	/** the last recipients of each chat, so messages to the same people share one set */
+	const lastRecipients = makeBoundedLRU<string, Set<string>>(256)
 	const sock = makeNewsletterSocket(config)
 	const {
 		ev,
@@ -1498,6 +1504,14 @@ export const makeMessagesSocket = (
 
 		const extraAttrs: BinaryNodeAttributes = {}
 		let senderKeyMemoryUpdate: { [jid: string]: boolean } | undefined
+		let recipientUsersForRetry: Set<string> | undefined
+		const addRetryRecipient = (recipientJid: string | undefined | null) => {
+			if (!recipientJid) return
+			const normalized = jidNormalizedUser(recipientJid)
+			if (!normalized) return
+			recipientUsersForRetry ??= new Set()
+			recipientUsersForRetry.add(normalized)
+		}
 
 		// a retry is encrypted once, in the retry block below (WAWebSendMsgCreateDeviceStanza builds one <enc>);
 		// adding the requester to the fan-out too encrypts it twice and the server rejects the stanza with 479
@@ -1790,6 +1804,23 @@ export const makeMessagesSocket = (
 						throw new Boom('no receivers given for a group direct send', { statusCode: 400 })
 					}
 
+					recipientUsersForRetry = new Set()
+					for (const receiver of recipients) addRetryRecipient(receiver)
+					for (const p of groupParticipants) {
+						if (
+							recipients.some(
+								r =>
+									areJidsSameUser(r, p.id) ||
+									(!!p.lid && areJidsSameUser(r, p.lid)) ||
+									(!!p.phoneNumber && areJidsSameUser(r, p.phoneNumber))
+							)
+						) {
+							addRetryRecipient(p.id)
+							addRetryRecipient(p.lid)
+							addRetryRecipient(p.phoneNumber)
+						}
+					}
+
 					const groupDevices = await getUSyncDevices([...recipients, meForGroup], !!useUserDevicesCache, false)
 					const { user: mePnUser } = jidDecode(meId)!
 					const meLidUser = meLid ? jidDecode(meLid)!.user : undefined
@@ -1876,6 +1907,9 @@ export const makeMessagesSocket = (
 						})
 					)
 					const targetUsers = [...new Set([...resolvedTargets, meForStatus])]
+					recipientUsersForRetry = new Set()
+					for (const target of rawTargets) addRetryRecipient(target)
+					for (const target of targetUsers) addRetryRecipient(target)
 					const statusDevices = await getUSyncDevices(targetUsers, !!useUserDevicesCache, false)
 					const meRecipients: string[] = []
 					const otherRecipients: string[] = []
@@ -1918,7 +1952,15 @@ export const makeMessagesSocket = (
 					// WAWebSendMsgCreateFanoutStanza / WAWebStatusPublishRequestArgs: empty skmsg <enc>
 					binaryNodeContent.push({ tag: 'enc', attrs: { v: '2', type: 'skmsg' } })
 				} else {
-					if (isStatus) {
+					if (isGroup && groupData?.participants?.length) {
+						recipientUsersForRetry = new Set()
+						for (const p of groupData.participants) {
+							addRetryRecipient(p.id)
+							addRetryRecipient(p.lid)
+							addRetryRecipient(p.phoneNumber)
+						}
+					} else if (isStatus) {
+						recipientUsersForRetry = new Set()
 						// a device JID only reaches that device, so send to users, by LID when it is known
 						// (WAWebEncryptAndSendStatusMsg)
 						const rawAudience = (statusJidList || []).map(target => jidNormalizedUser(target)).filter(Boolean)
@@ -1941,6 +1983,7 @@ export const makeMessagesSocket = (
 							})
 						)
 						participantsList.push(...new Set(resolvedAudience))
+						for (const target of [...rawAudience, ...resolvedAudience]) addRetryRecipient(target)
 					}
 
 					const additionalDevices = await getUSyncDevices(participantsList, !!useUserDevicesCache, false)
@@ -1954,6 +1997,7 @@ export const makeMessagesSocket = (
 							((device.device ?? 0) !== senderDevice || !isOwnDevice(device.jid))
 						) {
 							devices.push(device)
+							if (recipientUsersForRetry) addRetryRecipient(device.jid)
 						}
 					}
 
@@ -2589,12 +2633,22 @@ export const makeMessagesSocket = (
 				messageRetryManager.addRecentMessage(destinationJid, msgId, message, { groupStatus: isGroupStatusSend })
 			}
 
+			if (sentMessageRecipients && !participant && recipientUsersForRetry) {
+				const users = recipientUsersForRetry
+				const last = lastRecipients.get(destinationJid)
+				const isSame = last?.size === users.size && [...users].every(user => last.has(user))
+				const shared = isSame ? last : users
+				lastRecipients.set(destinationJid, shared)
+				sentMessageRecipients.set(`${destinationJid}\u0000${msgId}`, shared)
+			}
+
 			if (revokedKey?.id) {
 				// WhatsApp Web drops the secret of a message it revokes. Done only after the send,
 				// so a revoke that fails to go out leaves the message usable
 				void messageSecretStore.forget([{ ...revokedKey, remoteJid: destinationJid }])
 				// a retry receipt for the revoked message must not resend its content
 				messageRetryManager?.deleteRecentMessage(destinationJid, revokedKey.id)
+				sentMessageRecipients?.delete(`${destinationJid}\u0000${revokedKey.id}`)
 			}
 		})()
 
@@ -2912,6 +2966,30 @@ export const makeMessagesSocket = (
 		}
 
 		return 'text'
+	}
+
+	const reportChat = async (jid: string, { messages, subject }: ReportChatOptions): Promise<ReportChatResult> => {
+		const reported = readReportedJid(jid)
+		// checks the messages, so it comes before the question for the name of the group
+		const report = buildChatReport({
+			jid: reported,
+			messages,
+			subject,
+			getMessageType,
+			getMediaType: getEncMediaType
+		})
+		if (isJidGroup(reported)) {
+			report.attrs.subject ??=
+				(await cachedGroupMetadata?.(reported))?.subject ?? (await groupMetadata(reported)).subject
+		}
+
+		const reply = await query({
+			tag: 'iq',
+			attrs: { to: S_WHATSAPP_NET, type: 'set', xmlns: 'spam' },
+			content: [report]
+		})
+		const reportId = getBinaryNodeChild(reply, 'report')?.attrs.id
+		return reportId ? { reportId } : {}
 	}
 
 	const issuePrivacyTokens = async (jids: string[], timestamp?: number) => {
@@ -3458,6 +3536,7 @@ export const makeMessagesSocket = (
 		scheduledMessageCache,
 		unscheduleMessage,
 		issuePrivacyTokens,
+		reportChat,
 		assertSessions,
 		relayMessage,
 		sendGroupHistory,

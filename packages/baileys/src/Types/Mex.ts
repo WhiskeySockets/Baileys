@@ -12,6 +12,8 @@ export enum XWAPaths {
 	xwa2_newsletter_metadata = 'xwa2_newsletter',
 	/** Count a channel's admins. */
 	xwa2_newsletter_admin_count = 'xwa2_newsletter_admin',
+	/** Read what you may do as an admin, for all your channels. */
+	xwa2_newsletters_admin_capabilities = 'xwa2_newsletters_admin_capabilities',
 	/** Mute a channel. */
 	xwa2_newsletter_mute_v2 = 'xwa2_newsletter_mute_v2',
 	/** Unmute a channel. */
@@ -72,6 +74,8 @@ export enum QueryIds {
 	UNMUTE = '9864994326891137',
 	/** Count a channel's admins. */
 	ADMIN_COUNT = '7130823597031706',
+	/** Read what you may do as an admin, for all your channels. */
+	NEWSLETTERS_ADMIN_CAPABILITIES = '29854140540934001',
 	/** Give a channel to another owner. */
 	CHANGE_OWNER = '7341777602580933',
 	/** Remove an admin from a channel. */
@@ -82,6 +86,8 @@ export enum QueryIds {
 	REACHOUT_TIMELOCK = '23983697327930364',
 	/** Read the limit of messages to new chats. */
 	MESSAGE_CAPPING_INFO = '24503548349331633',
+	/** Read the limit of new chats. */
+	THREAD_CAPPING_INFO = '27910975521856601',
 	/** WAWebMexUpdateGroupPropertyJobMutation. */
 	GROUP_UPDATE_PROPERTY = '9418211574894172',
 	/** WAWebMexGetUsernameJobQuery. */
@@ -106,6 +112,28 @@ export enum QueryIds {
 	CATALOG_EDIT_PRODUCT = '9889773371084956',
 	/** WAWebBizCatalogManagementDeleteProductMutation, sent to Facebook's GraphQL API. */
 	CATALOG_DELETE_PRODUCT = '9376108569185474',
+	/** WAWebQueryCatalogProductQuery. */
+	CATALOG_PRODUCT = '28846496438335971',
+	/** WAWebBizCatalogManagementFetchProductQuery. */
+	CATALOG_PRODUCT_FETCH_OWN = '24529100180014015',
+	/** WAWebQueryProductSingleCollectionQuery. */
+	CATALOG_COLLECTION = '40688642257401415',
+	/** WAWebBizCatalogManagementFetchSingleCollectionQuery. */
+	CATALOG_COLLECTION_FETCH_OWN = '9547298772047931',
+	/** WAWebBizCatalogManagementCreateCollectionMutation. */
+	CATALOG_CREATE_COLLECTION = '29361942130088470',
+	/** WAWebBizCatalogManagementUpdateCollectionMutation. */
+	CATALOG_UPDATE_COLLECTION = '24486970300891371',
+	/** WAWebBizCatalogManagementDeleteCollectionsMutation. */
+	CATALOG_DELETE_COLLECTIONS = '29970196299234260',
+	/** WAWebBizCatalogManagementUpdateCollectionListMutation. */
+	CATALOG_REORDER_COLLECTIONS = '9930298893688430',
+	/** WAWebBizCatalogManagementUpdateProductVisibilityMutation. */
+	CATALOG_PRODUCT_VISIBILITY = '9665162096898581',
+	/** WAWebBizCatalogManagementUpdateCommerceSettingsMutation. */
+	CATALOG_CART_ENABLED = '9797519763673469',
+	/** WAWebBizGraphQLRefreshCartJobQuery. */
+	CART_REFRESH = '26249779981350522',
 	/** WAWebBizQueryOrderJobQuery, sent to WhatsApp's catalog GraphQL API. */
 	ORDER_GET = '40795156080097952'
 }

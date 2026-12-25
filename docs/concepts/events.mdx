@@ -136,6 +136,7 @@ type ConnectionState = {
   isOnline?: boolean
   reachoutTimeLock?: ReachoutTimelockState
   passkeyRequired?: boolean
+  loginFailure?: LoginFailure
 }
 ```
 
@@ -326,6 +327,24 @@ sock.ev.on('contacts.update', async (updates) => {
 
 ---
 
+### `contacts.number-change` / `contacts.lid-change`
+
+Fires when a contact changes their phone number, or gets a new LID. Update the JIDs you store:
+
+```typescript
+sock.ev.on('contacts.number-change', ({ oldJid, newJid }) => {
+  console.log(oldJid, 'is now', newJid)
+})
+
+sock.ev.on('contacts.lid-change', ({ oldLid, newLid }) => {
+  console.log(oldLid, 'is now', newLid)
+})
+```
+
+`contacts.number-change` also has `oldLid`, `newLid` and `timestamp` when WhatsApp sends them. A new LID doesn't prove that the phone number stayed the same, so Baileys copies no data from the old LID to the new one.
+
+---
+
 ### `groups.upsert` / `groups.update` / `group-participants.update`
 
 Group lifecycle events.
@@ -437,6 +456,8 @@ Every other event in `BaileysEventMap`, with its payload. The [API reference](/a
 | `messages.distribution-mismatch` | `{ key }` | A group message was sent with an out-of-date member list. Needs [`detectGroupDistributionMismatch`](/concepts/socket-config#detectgroupdistributionmismatch). |
 | `messages.media-update` | `{ key, media?, error? }[]` | The answer to a media re-upload request. `sock.updateMediaMessage` uses it. |
 | `lid-mapping.update` | `{ lid, pn }` | Baileys learned a new or changed pair of LID and phone number. The pair may still be on its way to your auth store when the event fires, and the same pair can come more than once. Pairs from history sync are in `messaging-history.set` instead. |
+| `contacts.sync-request` | `{ after? }` | WhatsApp asks you to look your contacts up again because some changed. `after` is when to do it, in Unix seconds. |
+| `account.notice` | `AccountNotice[]` | The state of a notice from WhatsApp, such as new terms, changed on another device. See [Read notices from WhatsApp](/features/privacy#read-notices-from-whatsapp). |
 | `group.join-request` | `{ id, author, authorPn?, authorUsername?, participant, participantPn?, action, method }` | A join request was created, revoked or rejected. |
 | `groups.delete` | `{ id, reason?, author?, timestamp }` | WhatsApp deleted a group or community. |
 | `groups.dirty` | `string[]` | These groups changed, but WhatsApp did not say how. See [Query several groups at once](/features/groups#query-several-groups-at-once). |
@@ -463,6 +484,14 @@ Every other event in `BaileysEventMap`, with its payload. The [API reference](/a
 | `community.owner.update` | `{ id, oldOwner?, newOwner, timestamp }` | A community has a new owner. See [Transfer ownership](/features/communities#transfer-ownership). |
 | `favorites.update` | `{ ids }` | The list of favorite chats changed. `ids` is the whole list, in order. |
 | `settings.update` | `{ setting, value }` | An account setting changed on another device: `locale`, `disableLinkPreviews`, `timeFormat`, `privacySettingRelayAllCalls`, `statusPrivacy`, `notificationActivitySetting` or `channelsPersonalisedRecommendation`. A change to `unarchiveChats` arrives as `creds.update` with `{ accountSettings: { unarchiveChats } }` instead. |
+| `labels.reorder` | `{ sortedLabelIds }` | The order of the labels changed. See [Change the order](/features/labels#change-the-order). |
+| `labels.sublist` | `{ type, predefinedId, chatId, subListId? }` | A chat joined (`set`) or left (`remove`) a sublist of a default label. |
+| `quick-replies.update` | `{ id, deleted, action }` | A quick reply was saved or deleted. See [Quick replies](/features/business#quick-replies). |
+| `chat-notes.update` | `{ id, deleted, chatJid?, type?, content?, createdAt?, modifiedAt? }` | A note about a customer was saved or removed. See [Notes about a customer](/features/business#notes-about-a-customer). |
+| `stickers.favorite` | `{ fileSha256, isFavorite, sticker }` | A sticker was added to your favorites or removed from them. |
+| `stickers.remove-recent` | `{ fileSha256, lastStickerSentTs? }` | A sticker was removed from the recent ones. Keep it if you sent it again after `lastStickerSentTs`. |
+| `call-log.sync` | `{ record }` | An entry of the call log, also for old calls during the first sync. Calls happening now arrive in `call`. |
+| `messaging-history.error` | `{ syncType?, chunkOrder?, peerDataRequestSessionId?, retriable, attempts }` | A part of the history could not be downloaded or read. See [When a part is missing](/advanced/history-sync#when-a-part-is-missing). |
 | `chat-assignment.update` | `{ jid, agentId, ... }` | A chat was assigned to an agent. See [Chat assignment](/features/chat-assignment). |
 | `agent.update` | agent fields and `removed` | An agent was added, changed or removed. See [Chat assignment](/features/chat-assignment). |
 
