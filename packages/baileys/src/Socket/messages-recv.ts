@@ -3333,6 +3333,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const handleBotMessage = async (node: BinaryNode, encNode: BinaryNode) => {
 		const metaNode = getBinaryNodeChild(node, 'meta')
 		const botNode = getBinaryNodeChild(node, 'bot')
+		// of the connection the reply came from: the socket may have connected again by the time it is needed
+		const isReplySentAgain = isSentAgain
 		let acked = false
 		const nack = async (reason: string, extra?: object) => {
 			logger.debug({ msgId: node.attrs.id, from: node.attrs.from, reason, ...extra }, 'could not decrypt msmsg')
@@ -3426,7 +3428,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					)
 				})
 				// the app would get it twice
-				if (!isAnswered && !ws.isOpen && (await isSentAgain)) return
+				if (!isAnswered && !ws.isOpen && (await isReplySentAgain)) return
 				cleanMessage(msg, authState.creds.me!.id, authState.creds.me!.lid!)
 				await upsertInboundMessage(msg, node.attrs.offline ? 'append' : 'notify')
 			})
