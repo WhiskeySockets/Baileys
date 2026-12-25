@@ -185,6 +185,17 @@ describe('applyAppStatePage mutation operation', () => {
 			expect(Object.keys(applied.state.indexValueMap)).toHaveLength(jids.length)
 		})
 
+		it('leaves the page as it is by default', async () => {
+			const { page, records } = await makePage()
+			const { snapshot } = page
+			const before = structuredClone(page)
+			// without the last parameter, like callers that don't know it
+			await applyAppStatePage('critical_unblock_low', page, newLTHashState(), fetchKeys, {}, undefined, authentication)
+			expect(page.snapshot).toBe(snapshot)
+			expect(page.snapshot!.records).toBe(records)
+			expect(structuredClone(page)).toEqual(before)
+		})
+
 		it('takes a frozen page', async () => {
 			const { page } = await makePage()
 			Object.freeze(page.snapshot)

@@ -35,6 +35,7 @@ describe('chat updates of the first sync', () => {
 		for (const list of ['history', 'upserts'] as const) {
 			expect(conditional!(dataWith(list, 101))).toBe(false)
 			expect(conditional!(dataWith(list, 100))).toBe(true)
+			expect(conditional!(dataWith(list, 99))).toBe(true)
 			expect(conditional!(dataWith(list))).toBe(true)
 		}
 	})
@@ -47,6 +48,15 @@ describe('chat updates of the first sync', () => {
 		const { conditional } = updateFor(type, value)
 		expect(conditional!(none)).toBeUndefined()
 		expect(conditional!(dataWith('history', 101))).toBe(true)
+	})
+
+	it('takes a change with an empty range only for a chat without a time', () => {
+		const { conditional } = updateFor('archive', { archiveChatAction: { archived: true, messageRange: {} } })
+		expect(conditional!(none)).toBeUndefined()
+		for (const list of ['history', 'upserts'] as const) {
+			expect(conditional!(dataWith(list, 1))).toBe(false)
+			expect(conditional!(dataWith(list))).toBe(true)
+		}
 	})
 
 	it('has no condition later', () => {
