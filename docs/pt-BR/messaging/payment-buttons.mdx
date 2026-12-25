@@ -17,7 +17,7 @@ O WhatsApp não movimenta o dinheiro nesses botões, e o Baileys não fica saben
 | Avisar o cliente que um pedido foi pago ou enviado | [`order_status`](#atualizar-um-pedido) |
 | Lembrar alguém de um pagamento | [`payment_reminder`](#lembrar-alguém-de-um-pagamento) |
 
-Comece com `payment_request` se você só precisa receber. No Android ele funciona a partir de qualquer conta, em conversas e em grupos. `review_and_pay` mostra mais coisas, mas o WhatsApp decide pelo país e pela conta qual forma de pagamento oferecer.
+Comece com `payment_request` se você só precisa receber. É o que tem menos exigências: o Android o mostra em conversas e grupos, e não pede uma conta comercial. `review_and_pay` mostra mais coisas, mas o WhatsApp decide pelo país e pela conta qual forma de pagamento oferecer.
 
 Escreva os valores em centésimos, como número inteiro: `4990` é R$ 49,90. `sendMessage` lança um erro `Boom` com status 400 para `49.9`, para ninguém receber uma cobrança com o valor errado.
 
@@ -77,7 +77,7 @@ Para mandar o PDF também, envie-o como [documento](/pt-BR/messaging/media-messa
 
 ### Link de pagamento
 
-O botão abre a página. Funciona com qualquer provedor e em qualquer país.
+O botão abre a página. Você pode usar qualquer provedor que gere um link.
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -187,7 +187,7 @@ Guarde o `referenceId` para atualizar o pedido depois. Use letras, números, `_`
 O WhatsApp escolhe qual botão mostrar:
 
 - O botão que copia o código Pix precisa de contas brasileiras dos dois lados. Em outros países aparece um botão que abre o pedido.
-- Boletos, links de pagamento e cartões salvos em um pedido também dependem do tipo da conta que envia. Use `payment_request` se todos precisam conseguir pagar com eles.
+- Boletos, links de pagamento e cartões salvos em um pedido também dependem do tipo da conta que envia. `payment_request` tem menos exigências, exceto para cartões salvos, que precisam de uma conta brasileira.
 
 ## UPI na Índia
 
@@ -225,7 +225,7 @@ await sock.sendMessage(jid, {
 })
 ```
 
-O pagamento fica `pending` (pendente), `captured` (pago) ou `failed` (falhou). Escreva a novidade em `body` também, porque alguns celulares mostram só o texto.
+O pagamento fica `pending` (pendente), `captured` (pago) ou `failed` (falhou). Escreva a novidade em `body` também. O Android só mostra a atualização como um pedido se ela vier de uma conta comercial e o pedido estiver na mesma conversa. Nos outros casos, mostra o texto.
 
 ## Lembrar alguém de um pagamento
 

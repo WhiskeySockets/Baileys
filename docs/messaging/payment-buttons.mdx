@@ -17,7 +17,7 @@ WhatsApp doesn't move the money for these buttons, and Baileys doesn't learn whe
 | Tell the customer that an order was paid or shipped | [`order_status`](#update-an-order) |
 | Remind someone of a payment | [`payment_reminder`](#remind-someone-of-a-payment) |
 
-Start with `payment_request` if you only need people to pay. On Android it works from any account, in chats and in groups. `review_and_pay` shows more, but WhatsApp decides by country and account which way to pay it offers.
+Start with `payment_request` if you only need people to pay. It has the fewest requirements: Android shows it in chats and groups, and doesn't ask for a business account. `review_and_pay` shows more, but WhatsApp decides by country and account which way to pay it offers.
 
 Write amounts in hundredths, as a whole number: `4990` is R$ 49.90. `sendMessage` throws a `Boom` error with status 400 for `49.9`, so that nobody gets a request for the wrong amount.
 
@@ -77,7 +77,7 @@ To send the PDF too, send it as a [document](/messaging/media-messages) before t
 
 ### Payment link
 
-The button opens the page. This works for any provider and any country.
+The button opens the page. You can use any provider that gives you a link.
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -187,7 +187,7 @@ Keep the `referenceId` to update the order later. Use letters, digits, `_`, `-` 
 WhatsApp chooses the button it shows:
 
 - The button that copies the Pix code needs Brazilian accounts on both sides. People elsewhere get a button that opens the order.
-- Boletos, payment links and saved cards in an order also depend on the type of the sending account. Use `payment_request` if everyone must be able to pay with them.
+- Boletos, payment links and saved cards in an order also depend on the type of the sending account. `payment_request` has fewer requirements, except for saved cards, which need a Brazilian account.
 
 ## UPI in India
 
@@ -225,7 +225,7 @@ await sock.sendMessage(jid, {
 })
 ```
 
-The payment is `pending`, `captured` (paid) or `failed`. Write the news in `body` too, because some phones show only the text.
+The payment is `pending`, `captured` (paid) or `failed`. Write the news in `body` too. Android shows the update as an order only if it comes from a business account and the order is in the same chat, and shows the text otherwise.
 
 ## Remind someone of a payment
 
