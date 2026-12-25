@@ -104,3 +104,50 @@ export function getKeepUpdate(
 	const action = keep.keepType === proto.KeepType.KEEP_FOR_ALL ? 'keep' : 'undo'
 	return { ...update, action, authorVeto: action === 'undo' && byAuthor }
 }
+
+/** Seven days in seconds. Pass this as `time` to pin for WhatsApp Web's default duration. */
+export const WEB_PIN_DURATION = 604800
+
+/** A change to the pin on a message. Keep the latest change even after a pin expires. */
+export type PinUpdate = ParentUpdate & {
+	/** Whether this pins or unpins the original message. */
+	action: 'pin' | 'unpin'
+	/** The duration sent with the pin, in seconds. Zero for an unpin. */
+	duration: number
+	/** When the pin expires, in Unix seconds. Absent for unpins. */
+	expiresAt?: number
+}
+
+/**
+ * Reads a pin or unpin. A timed pin expires after `expiresAt`, even when no unpin arrives.
+ *
+ * @param message - the message carrying the change
+ * @param me - your account, including its LID when available
+ * @param previous - the last change for the same message, to ignore older changes
+ * @returns the change to apply, or `undefined` for unrelated, invalid or superseded messages
+ */
+export function getPinUpdate(
+	message: WAMessage,
+	me: Pick<Contact, 'id' | 'lid'>,
+	previous?: PinUpdate
+): PinUpdate | undefined {
+	const content = normalizeMessageContent(message.message)
+	const pin = content?.pinInChatMessage
+	const { PIN_FOR_ALL, UNPIN_FOR_ALL } = proto.Message.PinInChatMessage.Type
+	if (pin?.type !== PIN_FOR_ALL && pin?.type !== UNPIN_FOR_ALL) return
+	const update = parentUpdate(message, me, pin.key, toNumber(pin.senderTimestampMs), previous)
+	if (!update) return
+
+	const duration =
+		content?.messageContextInfo?.messageAddOnDurationInSecs ??
+		message.message?.messageContextInfo?.messageAddOnDurationInSecs ??
+		0
+	if (!Number.isSafeInteger(duration) || duration < 0) return
+	if (pin.type === UNPIN_FOR_ALL) return { ...update, action: 'unpin', duration: 0 }
+	if (!duration) return
+
+	// The server timestamp anchors expiration. The sender clock orders changes.
+	const start = toNumber(message.messageTimestamp) || Math.floor(update.senderTimestampMs / 1000)
+	if (start < 0 || !Number.isSafeInteger(start + duration)) return
+	return { ...update, action: 'pin', duration, expiresAt: start + duration }
+}
