@@ -5,7 +5,16 @@ import { deflateSync, inflateSync } from 'zlib'
 import type { PollAddOptionMessage, WAMessage, WAMessageKey } from '../Types'
 import { messageAssociationTypes } from '../Types/MessageAssociation'
 import type { BinaryNode } from '../WABinary'
-import { areJidsSameUser, isJidGroup, jidNormalizedUser } from '../WABinary'
+import {
+	areJidsSameUser,
+	isHostedLidUser,
+	isHostedPnUser,
+	isJidGroup,
+	isLidUser,
+	isPnUser,
+	jidDecode,
+	jidNormalizedUser
+} from '../WABinary'
 import { toNumber } from './generics'
 import { isGroupStatusMessage } from './group-status'
 import { SECRET_ENC_TYPE } from './message-addon'
@@ -692,11 +701,19 @@ export const validateMessageHistoryMetadata = (metadata: proto.Message.IMessageH
 	}
 }
 
+/** a phone number, a LID and a group can have the same digits, which `areJidsSameUser` does not tell apart */
+const addressKind = (jid: string) => {
+	if (isPnUser(jid) || isHostedPnUser(jid) || jid.endsWith('@c.us')) return 'pn'
+	return isLidUser(jid) || isHostedLidUser(jid) ? 'lid' : jidDecode(jid)?.server
+}
+
+const isSameAccount = (a: string, b: string) => areJidsSameUser(a, b) && addressKind(a) === addressKind(b)
+
 /** whether one of my ids is in the bundle's historyReceivers */
 export const isGroupHistoryReceiver = (
 	metadata: proto.Message.IMessageHistoryMetadata | null | undefined,
 	meIds: (string | undefined | null)[]
-) => !!metadata?.historyReceivers?.some(jid => meIds.some(me => !!me && areJidsSameUser(jid, me)))
+) => !!metadata?.historyReceivers?.some(jid => meIds.some(me => !!me && isSameAccount(jid, me)))
 
 /** downloads, decrypts, inflates and decodes a bundle */
 export const downloadGroupHistoryBundle = async (
