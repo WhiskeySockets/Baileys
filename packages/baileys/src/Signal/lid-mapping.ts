@@ -112,9 +112,7 @@ export class LIDMappingStore {
 			// Cache and store can disagree after a partial failure, so treat
 			// both as candidates for the entry being replaced.
 			const staleLidUsers = new Set(
-				[this.lidOfPn.get(pnUser), stored[pnUser]].filter(
-					(user): user is string => !!user && user !== lidUser
-				)
+				[this.lidOfPn.get(pnUser), stored[pnUser]].filter((user): user is string => !!user && user !== lidUser)
 			)
 			const stalePnUsers = new Set(
 				[this.pnOfLid.get(lidUser), stored[`${lidUser}_reverse`]].filter(
