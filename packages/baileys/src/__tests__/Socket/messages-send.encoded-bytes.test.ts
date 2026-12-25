@@ -191,11 +191,8 @@ describe('bytes that are encrypted for each device', () => {
 		})
 
 		it('are those of the message in a group and a status', async () => {
-			for (const [jid, options] of [
-				[GROUP, {}],
-				['status@broadcast', { statusJidList: [CHAT] }]
-			] as const) {
-				const { group } = await send(jid, message, options)
+			for (const jid of [GROUP, 'status@broadcast']) {
+				const { group } = await send(jid, message, { statusJidList: jid === GROUP ? undefined : [CHAT] })
 				expect(group.map(bytes => bytes.toString('hex'))).toEqual([bytesOf(original).toString('hex')])
 			}
 		})
