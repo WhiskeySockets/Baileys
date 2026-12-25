@@ -81,6 +81,7 @@ describe('makeOfflineNodeProcessor', () => {
 
 			expect(processor.hasEarlier('message', inChat(group, 'a@lid'))).toBe(true)
 			expect(processor.hasEarlier('receipt', inChat(group, 'a@lid'))).toBe(false)
+			expect(processor.hasEarlier('status', inChat(group, 'a@lid'))).toBe(false)
 			// another person's key, and a direct chat, which has none
 			expect(processor.hasEarlier('message', inChat(group, 'c@lid'))).toBe(false)
 			expect(processor.hasEarlier('message', inChat('b@lid'))).toBe(false)

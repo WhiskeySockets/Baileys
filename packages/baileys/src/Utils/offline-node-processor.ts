@@ -1,4 +1,4 @@
-import { type BinaryNode, isJidGroup, isJidStatusBroadcast } from '../WABinary'
+import { type BinaryNode, isJidGroup } from '../WABinary'
 
 export type MessageType = 'message' | 'status' | 'call' | 'receipt' | 'notification'
 
@@ -25,17 +25,15 @@ export function makeOfflineNodeProcessor(
 	batchSize = 10
 ) {
 	const nodes: OfflineNode[] = []
-	/** how many messages of each group or status sender are not done yet */
+	/** how many messages and statuses of each group member are not done yet */
 	const messagesLeft = new Map<string, number>()
 	let isProcessing = false
 
 	const isMessage = (type: MessageType) => type === 'message' || type === 'status'
 
-	/** Names the sender key a message may need. Only messages in groups and statuses use one. */
+	/** Names the sender key a message or status in a group may need. */
 	const getSenderKey = (type: MessageType, { attrs: { from, participant } }: BinaryNode) =>
-		isMessage(type) && participant && from && (isJidGroup(from) || isJidStatusBroadcast(from))
-			? `${from} ${participant}`
-			: undefined
+		isMessage(type) && participant && isJidGroup(from) ? `${from} ${participant}` : undefined
 
 	const countMessage = (type: MessageType, node: BinaryNode, change: 1 | -1) => {
 		const key = getSenderKey(type, node)
@@ -45,9 +43,12 @@ export function makeOfflineNodeProcessor(
 		else messagesLeft.delete(key)
 	}
 
-	/** Whether an earlier message that may bring the sender key of this one is still in the queue or being handled. */
+	/**
+	 * Whether a live group message has to wait, because an earlier one that may bring its sender key is still in the
+	 * queue or being handled. A status never waits: until it is acked, the server holds back all other chats.
+	 */
 	const hasEarlier = (type: MessageType, node: BinaryNode) => {
-		const key = messagesLeft.size ? getSenderKey(type, node) : undefined
+		const key = type === 'message' && messagesLeft.size ? getSenderKey(type, node) : undefined
 		return !!key && messagesLeft.has(key)
 	}
 

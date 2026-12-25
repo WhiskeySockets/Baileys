@@ -3564,14 +3564,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await handleMessage(node)
 	}
 
-	/** A live stanza that waited behind the backlog still sends its events right away. */
-	const liveOrOffline = (identifier: string, exec: (node: BinaryNode) => Promise<void>) => (node: BinaryNode) =>
-		node.attrs.offline ? exec(node) : processNodeWithBuffer(node, identifier, exec)
+	/** A live message that waited behind the backlog still sends its events right away. */
+	const handleQueuedMessage = (node: BinaryNode) =>
+		node.attrs.offline ? handleMessage(node) : processNodeWithBuffer(node, 'processing message', handleMessage)
 
 	const offlineNodeProcessor = makeOfflineNodeProcessor(
 		new Map<MessageType, (node: BinaryNode) => Promise<void>>([
-			['message', liveOrOffline('processing message', handleMessage)],
-			['status', liveOrOffline('processing status', handleStatus)],
+			['message', handleQueuedMessage],
+			['status', handleStatus],
 			['call', handleCall],
 			['receipt', handleReceipt],
 			['notification', handleNotification]

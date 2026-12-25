@@ -212,4 +212,48 @@ describe('live messages behind the offline backlog', () => {
 			await teardown()
 		}
 	})
+
+	it('answers a live status at once, also when the backlog has one of the same sender', async () => {
+		const { sock, deliver, teardown } = await setup()
+		try {
+			const status = (id: string, offline: boolean): BinaryNode => ({
+				tag: 'status',
+				attrs: {
+					id,
+					from: 'status@broadcast',
+					participant: '9990002@lid',
+					type: 'text',
+					t: '1700000000',
+					...(offline ? { offline: '1' } : {})
+				},
+				content: [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: Buffer.from(id) }]
+			})
+			let finishOldest!: () => void
+			const oldestDone = new Promise<void>(resolve => (finishOldest = resolve))
+			sock.signalRepository.decryptMessage = async ({ ciphertext }) => {
+				const id = Buffer.from(ciphertext).toString()
+				if (id === 'OLDEST') await oldestDone
+				return encodeWAMessage({ conversation: id }) as Uint8Array
+			}
+
+			const received: string[] = []
+			sock.ev.on('messages.upsert', ({ messages }) => received.push(...messages.map(({ key }) => key.id!)))
+			const answered = () =>
+				(sock.ws as unknown as FakeSocketClient).sent
+					.map(({ attrs }) => attrs.id)
+					.filter(id => ['OLDEST', 'OLD-STATUS', 'LIVE-STATUS'].includes(id!))
+			await sleep(20)
+			const oldest = textMessage('OLDEST')
+			oldest.attrs.offline = '1'
+			deliver(oldest, status('OLD-STATUS', true), status('LIVE-STATUS', false))
+			await sleep(100)
+			expect(answered()).toEqual(['LIVE-STATUS'])
+
+			finishOldest()
+			for (let i = 0; i < 100 && received.length < 3; i++) await sleep(10)
+			expect([...received].sort()).toEqual(['LIVE-STATUS', 'OLD-STATUS', 'OLDEST'])
+		} finally {
+			await teardown()
+		}
+	})
 })
