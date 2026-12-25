@@ -360,3 +360,30 @@ describe('account notices', () => {
 		])
 	})
 })
+
+describe('new chat limit', () => {
+	it('asks for the limit of new chats, apart from the limit of messages', async () => {
+		const read = client.sock.fetchNewChatThreadCap()
+		await settle(20)
+		const request = sent.find(({ attrs }) => attrs.xmlns === 'w:mex')!
+		const [queryNode] = request.content as BinaryNode[]
+		expect(queryNode!.attrs).toEqual({ query_id: '27910975521856601' })
+		expect(JSON.parse(Buffer.from(queryNode!.content as Uint8Array).toString())).toEqual({
+			variables: { input: { type: 'INDIVIDUAL_NEW_CHAT_THREAD' } }
+		})
+
+		const cap = { total_quota: 10, used_quota: 3, subscription_status: { status: 'ACTIVE', name: 'EXAMPLE' } }
+		await client.receive({
+			tag: 'iq',
+			attrs: { id: request.attrs.id!, type: 'result', from: S_WHATSAPP_NET },
+			content: [
+				{
+					tag: 'result',
+					attrs: {},
+					content: Buffer.from(JSON.stringify({ data: { xwa2_message_capping_info: cap } }))
+				}
+			]
+		})
+		await expect(read).resolves.toEqual(cap)
+	})
+})

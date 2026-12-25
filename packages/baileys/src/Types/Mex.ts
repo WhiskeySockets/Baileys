@@ -74,6 +74,8 @@ export enum QueryIds {
 	REACHOUT_TIMELOCK = '23983697327930364',
 	/** Read the limit of messages to new chats. */
 	MESSAGE_CAPPING_INFO = '24503548349331633',
+	/** Read the limit of new chats. */
+	THREAD_CAPPING_INFO = '27910975521856601',
 	/** WAWebMexUpdateGroupPropertyJobMutation. */
 	GROUP_UPDATE_PROPERTY = '9418211574894172',
 	/** WAWebMexGetUsernameJobQuery. */

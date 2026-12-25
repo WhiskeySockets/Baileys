@@ -3,7 +3,13 @@ import type { WebSocketClient } from '../../Socket/Client/websocket'
 import type { makeEventBuffer } from '../../Utils/event-buffer'
 import type { AuthenticationCreds, SignalKeyStoreWithRecordTransaction } from '../Auth'
 import type { Contact } from '../Contact'
-import type { ConnectionState, NewChatMessageCapInfo, ReachoutTimelockState, SocketStatus } from '../State'
+import type {
+	ConnectionState,
+	NewChatMessageCapInfo,
+	NewChatThreadCapInfo,
+	ReachoutTimelockState,
+	SocketStatus
+} from '../State'
 
 /**
  * The event emitter on `sock.ev`: the usual `on`, `off` and `emit`, plus batching with `process()`,
@@ -188,6 +194,14 @@ export type WASocketConnection = {
 	 * @returns the quota, how much of it is used, and when the cycle ends
 	 */
 	fetchNewChatMessageCap: () => Promise<NewChatMessageCapInfo>
+
+	/**
+	 * Asks WhatsApp how many new chats the account may start in this cycle, the way current versions of WhatsApp Web
+	 * do. Use it to show the limit. WhatsApp doesn't apply this limit to every account, and can refuse the question.
+	 *
+	 * @returns the quota, how much of it is used, when the cycle ends, and the state of a subscription that raises it
+	 */
+	fetchNewChatThreadCap: () => Promise<NewChatThreadCapInfo>
 
 	/**
 	 * Logs an error with the place it came from. Baileys calls it for errors nobody is waiting for.

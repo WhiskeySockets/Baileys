@@ -20,6 +20,7 @@ import {
 	type LIDMapping,
 	type MediaConnInfo,
 	type NewChatMessageCapInfo,
+	type NewChatThreadCapInfo,
 	QueryIds,
 	ReachoutTimelockEnforcementType,
 	type ReachoutTimelockState,
@@ -2144,6 +2145,16 @@ export const makeSocket = (config: SocketConfig) => {
 		)
 	}
 
+	const fetchNewChatThreadCap = async () => {
+		return executeWMexQuery<NewChatThreadCapInfo>(
+			{ input: { type: 'INDIVIDUAL_NEW_CHAT_THREAD' } },
+			QueryIds.THREAD_CAPPING_INFO,
+			XWAPaths.xwa2_message_capping_info,
+			query,
+			generateMessageTag
+		)
+	}
+
 	return {
 		type: 'md' as 'md',
 		ws,
@@ -2189,7 +2200,8 @@ export const makeSocket = (config: SocketConfig) => {
 		onWhatsApp,
 		learnLIDMappings,
 		fetchAccountReachoutTimelock,
-		fetchNewChatMessageCap
+		fetchNewChatMessageCap,
+		fetchNewChatThreadCap
 	}
 }
 

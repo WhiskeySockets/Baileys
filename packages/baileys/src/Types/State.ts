@@ -182,3 +182,14 @@ export type NewChatMessageCapInfo = {
 	/** How close the account is to the limit. */
 	capping_status?: NewChatMessageCappingStatusType
 }
+
+/** How many new chats the account may start, and how many it has started. */
+export type NewChatThreadCapInfo = NewChatMessageCapInfo & {
+	/** The subscription that raises the limit, if there is one. */
+	subscription_status?: {
+		/** Its state, in WhatsApp's words. */
+		status?: string | null
+		/** Its name, in WhatsApp's words. */
+		name?: string | null
+	} | null
+}
