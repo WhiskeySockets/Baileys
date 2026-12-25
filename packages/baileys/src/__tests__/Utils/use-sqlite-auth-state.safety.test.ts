@@ -269,11 +269,13 @@ describe.each(DRIVERS)('useSqliteAuthState safety (%s)', driver => {
 			return advSecretKey
 		}
 
-		const expectSameInBoth = async () => {
+		const expectSameInBoth = async (saved?: unknown) => {
 			const data = everyType()
+			const creds: unknown[] = saved ? [saved] : []
 			for (const opts of [{ dbPath: file('source.db') }, { dbPath: shared(), accountId: 'a' }]) {
 				const store = await useSqliteAuthState({ ...opts, driver })
 				expect(store.state.creds.advSecretKey).toBe('login')
+				creds.push(comparable(store.state.creds))
 				for (const type of Object.keys(data) as (keyof SignalDataTypeMap)[]) {
 					const ids = Object.keys(data[type]!)
 					expect(comparable(await store.state.keys.get(type, ids))).toEqual(comparable(data[type]))
@@ -281,6 +283,8 @@ describe.each(DRIVERS)('useSqliteAuthState safety (%s)', driver => {
 
 				store.close()
 			}
+
+			for (const other of creds) expect(other).toEqual(creds[0])
 		}
 
 		it('moves every record type and leaves the source as it was', async () => {
@@ -319,9 +323,10 @@ describe.each(DRIVERS)('useSqliteAuthState safety (%s)', driver => {
 			store.state.creds.advSecretKey = 'login'
 			await store.saveCreds()
 			await store.state.keys.set(everyType())
+			const saved = comparable(store.state.creds)
 			store.close()
 			expect(await migrate('source.db')).toEqual({ migrated: true, keys: 11 })
-			await expectSameInBoth()
+			await expectSameInBoth(saved)
 		})
 
 		// only node:sqlite reads URIs everywhere; better-sqlite3, and Bun on Linux, make a file with this name
