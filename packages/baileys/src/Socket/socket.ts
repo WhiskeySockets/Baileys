@@ -55,7 +55,6 @@ import {
 	unixTimestampSeconds,
 	xmppSignedPreKey
 } from '../Utils'
-import { LIDMappingStore } from '../Signal/lid-mapping'
 import { LiveMap } from '../Utils/live-map'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
@@ -592,17 +591,14 @@ export const makeSocket = (config: SocketConfig) => {
 	}
 
 	/**
-	 * Saves the pairs a reply or notification carried. Those of a member list are saved `inTurn`, as many accounts can
-	 * get the same list at once. Nobody has to wait for that.
+	 * Saves the pairs a reply or notification carried. Those of a member list that nobody waits for are saved `inTurn`,
+	 * as many accounts can get the same list at once.
 	 */
 	const learnLIDMappings = async (pairs: LIDMapping[], { inTurn = false } = {}) => {
 		if (!pairs.length) return
 		const { lidMapping } = signalRepository
 		// an app can have its own `lidMapping`
-		if (!(lidMapping instanceof LIDMappingStore)) return savePairs(pairs)
-		if (inTurn) return lidMapping.saveInTurn(pairs, savePairs)
-		await lidMapping.settle(pairs.flatMap(({ lid, pn }) => [lid, pn]))
-		await savePairs(pairs)
+		return lidMapping.savePairs ? lidMapping.savePairs(pairs, savePairs, inTurn) : savePairs(pairs)
 	}
 
 	const onWhatsApp = async (...phoneNumber: string[]) => {

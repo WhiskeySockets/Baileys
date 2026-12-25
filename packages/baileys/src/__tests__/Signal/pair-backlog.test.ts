@@ -28,14 +28,15 @@ describe('pairs that are saved in turn', () => {
 		saves.push(some)
 	}
 
-	const add = (some: LIDMapping[]) => store.saveInTurn(some, save)
-	/** takes the turn of this pass */
-	const keepBusy = () => {
-		const other = new LIDMappingStore(keys(), logger)
-		void other.saveInTurn([pair(1, 2)], async () => {
-			for (const end = performance.now() + 5; performance.now() < end; );
-		})
+	const add = (some: LIDMapping[]) => store.savePairs(some, save, true)
+	const saveNow = (some: LIDMapping[]) => store.savePairs(some, save, false)
+	/** keeps the process busy, like a slow disk does */
+	const block = async (ms: number) => {
+		for (const end = performance.now() + ms; performance.now() < end; );
 	}
+
+	/** takes the turn of this pass */
+	const keepBusy = () => void new LIDMappingStore(keys(), logger).savePairs([pair(1, 2)], () => block(5), true)
 
 	const keys = (data: Record<string, string> = {}) =>
 		addTransactionCapability(
@@ -65,20 +66,42 @@ describe('pairs that are saved in turn', () => {
 
 	afterEach(() => store.close())
 
-	it('are found by whoever asks before their turn, and are saved then', async () => {
+	it('are found by whoever asks before their turn, and only the wanted ones are saved then', async () => {
 		keepBusy()
-		void add(pairs(100, 3)).catch(() => {})
+		let isAdded = false
+		const added = add(pairs(100, 3)).then(() => (isAdded = true))
 		expect(rows).toEqual({})
 		expect(await store.getPNForLID('900101:7@lid')).toBe('101:7@s.whatsapp.net')
-		expect(rows).toMatchObject({ 101: '900101', '900101_reverse': '101' })
-		expect(saves).toHaveLength(1)
+		expect(await store.getLIDForPN('102@s.whatsapp.net', { useUSync: false })).toBe('900102@lid')
+		expect(saves).toEqual([[pair(101, 900_101)], [pair(102, 900_102)]])
+		expect(isAdded).toBe(false)
+		// their turn saves the rest
+		await added
+		expect(saves).toEqual([[pair(101, 900_101)], [pair(102, 900_102)], [pair(100, 900_100)]])
+	})
 
+	it('of small lists are saved together, and each list is told', async () => {
 		keepBusy()
-		void add(pairs(200, 3))
-		expect(await store.getLIDForPN('202@s.whatsapp.net', { useUSync: false })).toBe('900202@lid')
-		// their own turns have nothing left to save
-		for (let i = 0; i < 5; i++) await nextPass()
-		expect(saves).toHaveLength(2)
+		const lists = [pairs(100, 60), pairs(200, 60), pairs(300, 60)]
+		await Promise.all(lists.map(add))
+		expect(saves).toEqual([[...lists[0]!, ...lists[1]!], lists[2]])
+	})
+
+	it('are not told as saved while one that was asked for is still being saved, or could not be', async () => {
+		keepBusy()
+		beforeSave = async () => {
+			beforeSave = undefined
+			for (let i = 0; i < 5; i++) await nextPass()
+			throw new Error('store is down')
+		}
+
+		const added = add(pairs(100, 3)).catch((err: Error) => err.message)
+		expect(await store.getPNForLID('900101@lid')).toBeNull()
+		expect(await added).toBe('store is down')
+		// the others still get their turn
+		for (let i = 0; i < 5_000 && !rows[102]; i++) await nextPass()
+		expect(rows).toMatchObject({ 100: '900100', 102: '900102' })
+		expect(rows).not.toHaveProperty('101')
 	})
 
 	it('do not hold up who asks for someone else', async () => {
@@ -90,8 +113,9 @@ describe('pairs that are saved in turn', () => {
 		expect(rows).toEqual({ 5: '6', '6_reverse': '5' })
 	})
 
-	it('are saved in parts, with a pass of the event loop between them, also for who asks for the last one', async () => {
+	it('are saved in parts, with a pass of the event loop between them, also for who asks for all of them', async () => {
 		keepBusy()
+		beforeSave = () => block(11)
 		void add(pairs(1_000, 600))
 		let passes = 0
 		let isDone = false
@@ -103,12 +127,24 @@ describe('pairs that are saved in turn', () => {
 		}
 
 		void count()
-		const found = await store.getPNForLID('901599@lid')
+		const found = await store.getPNsForLIDs(pairs(1_000, 600).map(({ lid }) => lid))
 		isDone = true
-		expect(found).toBe('1599:0@s.whatsapp.net')
-		expect(saves.map(({ length }) => length)).toEqual([256, 256, 88])
+		expect(found).toHaveLength(600)
+		expect(saves.map(({ length }) => length)).toEqual([128, 128, 128, 128, 88])
 		expect(saves.flat()).toEqual(pairs(1_000, 600))
-		expect(passes).toBeGreaterThanOrEqual(2)
+		expect(passes).toBeGreaterThanOrEqual(4)
+	})
+
+	it('are saved in parts at once for who waits for a long list, before the ones in turn', async () => {
+		keepBusy()
+		const inTurn = add(pairs(1_000, 10))
+		const now = saveNow(pairs(2_000, 300))
+		// all of them are found from the start
+		expect(await store.getPNForLID('902299@lid')).toBe('2299:0@s.whatsapp.net')
+		await now
+		expect(saves.map(({ length }) => length)).toEqual([128, 128, 44])
+		await inTurn
+		expect(saves).toHaveLength(4)
 	})
 
 	it('never replace a newer pair of the same phone number or LID', async () => {

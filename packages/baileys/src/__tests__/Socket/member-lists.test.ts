@@ -1,7 +1,14 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals'
 import P from 'pino'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { LIDMapping, SignalDataSet, SignalDataTypeMap, SignalKeyStore } from '../../Types'
+import type {
+	AuthenticationCreds,
+	LIDMapping,
+	SignalDataSet,
+	SignalDataTypeMap,
+	SignalKeyStore,
+	WAMessage
+} from '../../Types'
 import { initAuthCreds } from '../../Utils/auth-utils'
 import { type BinaryNode, decodeBinaryNode, encodeBinaryNode } from '../../WABinary'
 
@@ -60,6 +67,10 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
+const { makeLibSignalRepository } = await import('../../Signal/libsignal')
+const { addTransactionCapability } = await import('../../Utils/auth-utils')
+const { generateSignalPubKey } = await import('../../Utils/crypto')
+const { encodeWAMessage } = await import('../../Utils/generics')
 
 const GROUP = '120363000000000001@g.us'
 
@@ -85,6 +96,64 @@ const added = (pairs: LIDMapping[], attrs = {}): BinaryNode => ({
 	attrs: { id: 'gp2-1', from: GROUP, type: 'w:gp2', t: '1700000000', ...attrs },
 	content: [{ tag: 'add', attrs: {}, content: participants(pairs) }]
 })
+
+const memoryKeys = (data: Record<string, Record<string, unknown>>): SignalKeyStore => ({
+	get: async (type, ids) => {
+		const found: { [id: string]: SignalDataTypeMap[typeof type] } = {}
+		for (const id of ids) {
+			const value = data[type]?.[id]
+			if (value !== undefined) found[id] = value as SignalDataTypeMap[typeof type]
+		}
+
+		return found
+	},
+	set: async (update: SignalDataSet) => {
+		for (const [type, records] of Object.entries(update)) {
+			data[type] ??= {}
+			for (const [id, value] of Object.entries(records)) {
+				if (value === null) delete data[type][id]
+				else data[type][id] = value
+			}
+		}
+	}
+})
+
+const bundle = ({ registrationId, signedIdentityKey, signedPreKey }: AuthenticationCreds) => ({
+	registrationId,
+	identityKey: generateSignalPubKey(signedIdentityKey.public),
+	signedPreKey: {
+		keyId: signedPreKey.keyId,
+		publicKey: generateSignalPubKey(signedPreKey.keyPair.public),
+		signature: signedPreKey.signature
+	}
+})
+
+/** Someone who has a session with an account, set up by a message in each direction. The account doesn't know the pair. */
+const makePeer = async (jid: string, { authState, signalRepository }: ReturnType<typeof makeWASocket>) => {
+	const logger = P({ level: 'silent' })
+	const keys = addTransactionCapability(memoryKeys({}), logger, { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
+	const peer = makeLibSignalRepository({ creds: initAuthCreds(), keys }, logger)
+	const me = authState.creds.me!.id
+	await peer.injectE2ESession({ jid: me, session: bundle(authState.creds) })
+	const data = Buffer.from('hi')
+	const lookup = jest.spyOn(signalRepository.lidMapping, 'getLIDForPN').mockResolvedValue(null)
+	await signalRepository.decryptMessage({ jid, ...(await peer.encryptMessage({ jid: me, data })) })
+	await peer.decryptMessage({ jid: me, ...(await signalRepository.encryptMessage({ jid, data })) })
+	lookup.mockRestore()
+	return {
+		/** what they write to the group, encrypted with that session */
+		write: async (conversation: string, attrs: BinaryNode['attrs']): Promise<BinaryNode> => {
+			const { type, ciphertext } = await peer.encryptMessage({ jid: me, data: encodeWAMessage({ conversation }) })
+			// can only be read with the session, a `pkmsg` would start another one
+			expect(type).toBe('msg')
+			return {
+				tag: 'message',
+				attrs: { id: 'm1', from: GROUP, type: 'text', t: '1700000001', ...attrs },
+				content: [{ tag: 'enc', attrs: { type, v: '2' }, content: ciphertext }]
+			}
+		}
+	}
+}
 
 /** keeps the process busy, like a slow disk does */
 const block = (ms: number) => {
@@ -114,31 +183,21 @@ describe('member lists of many accounts at once', () => {
 		/** how many pairs each save had */
 		const saves: number[] = []
 		const store = {
-			beforeSave: undefined as ((pairs: Record<string, unknown>) => Promise<unknown> | void) | undefined
+			beforeSave: undefined as ((pairs: Record<string, unknown>) => Promise<unknown> | void) | undefined,
+			/** whether a save has begun */
+			saving: false
 		}
+		const memory = memoryKeys(data)
 		const keys: SignalKeyStore = {
-			get: async (type, ids) => {
-				const found: { [id: string]: SignalDataTypeMap[typeof type] } = {}
-				for (const id of ids) {
-					const value = data[type]?.[id]
-					if (value !== undefined) found[id] = value as SignalDataTypeMap[typeof type]
-				}
-
-				return found
-			},
+			...memory,
 			set: async (update: SignalDataSet) => {
 				if (update['lid-mapping']) {
+					store.saving = true
 					await store.beforeSave?.(update['lid-mapping'])
 					saves.push(Object.keys(update['lid-mapping']).length / 2)
 				}
 
-				for (const [type, records] of Object.entries(update)) {
-					data[type] ??= {}
-					for (const [id, value] of Object.entries(records)) {
-						if (value === null) delete data[type][id]
-						else data[type][id] = value
-					}
-				}
+				await memory.set(update)
 			}
 		}
 		const creds = initAuthCreds()
@@ -154,6 +213,8 @@ describe('member lists of many accounts at once', () => {
 		})
 		clients.push(sock)
 		const ws = sock.ws as unknown as FakeSocketClient
+		const got: WAMessage[] = []
+		sock.ev.on('messages.upsert', ({ messages }) => got.push(...messages))
 		return {
 			sock,
 			data,
@@ -162,7 +223,12 @@ describe('member lists of many accounts at once', () => {
 			saved: () => Object.keys(data['lid-mapping'] ?? {}).filter(id => !id.endsWith('_reverse')).length,
 			lidOf: (pn: string) => data['lid-mapping']?.[pn.split('@')[0]!],
 			receive: async (node: BinaryNode) => void ws.emit('message', await encodeBinaryNode(node)),
-			acked: () => ws.sent.some(({ tag, attrs }) => tag === 'ack' && attrs.id === 'gp2-1'),
+			acked: (id = 'gp2-1') => ws.sent.some(({ tag, attrs }) => tag === 'ack' && attrs.id === id),
+			/** the messages the app has got */
+			messages: () => {
+				sock.ev.flush()
+				return got
+			},
 			sent: ws.sent
 		}
 	}
@@ -198,7 +264,7 @@ describe('member lists of many accounts at once', () => {
 			most = Math.max(most, total() - before)
 			for (const account of waiting) {
 				if (!account.acked()) continue
-				expect(account.saves).toEqual([150])
+				expect(account.saves).toEqual([128, 22])
 				waiting.delete(account)
 			}
 		}
@@ -212,7 +278,7 @@ describe('member lists of many accounts at once', () => {
 		await nextPass()
 		await receive(added(members(1, 1_000)))
 		await until(acked)
-		expect(saves).toEqual([256, 256, 256, 232])
+		expect(saves).toEqual([128, 128, 128, 128, 128, 128, 128, 104])
 	})
 
 	it('do not wait for a store that hangs or fails', async () => {
@@ -230,6 +296,31 @@ describe('member lists of many accounts at once', () => {
 		expect(other!.saved()).toBe(256)
 		expect(hanging!.acked()).toBe(false)
 	})
+
+	// what came while we were offline is handled one after the other
+	it.each<BinaryNode['attrs']>([{}, { offline: '1' }])(
+		'that are slow to save hold up neither the next notification nor a message, %j',
+		async attrs => {
+			const { sock, store, receive, acked, messages } = makeClient()
+			const [other] = members(2, 1)
+			const peer = await makePeer(other!.lid, sock)
+			const saving = gate()
+			await nextPass()
+			store.beforeSave = () => saving.opened
+			await receive(added(members(1, 100), attrs))
+			await until(() => store.saving)
+			await receive({
+				...added([]),
+				attrs: { id: 'gp2-2', from: GROUP, type: 'w:gp2', t: '1700000001', ...attrs },
+				content: [{ tag: 'announcement', attrs: {} }]
+			})
+			await receive(await peer.write('hello', { participant: other!.lid, addressing_mode: 'lid', ...attrs }))
+			await until(() => acked('gp2-2') && messages().some(({ message }) => message?.conversation === 'hello'))
+			expect(acked()).toBe(false)
+			saving.open()
+			await until(acked)
+		}
+	)
 
 	it('are not acked if the socket ends before their pairs are saved', async () => {
 		const { sock, data, receive, acked, saves } = makeClient()
@@ -249,6 +340,96 @@ describe('member lists of many accounts at once', () => {
 		expect(again.saved()).toBe(256)
 	})
 
+	const listReply = (id: string, pairs: LIDMapping[]): BinaryNode => ({
+		tag: 'iq',
+		attrs: { type: 'result', id, from: '@g.us' },
+		content: [
+			{
+				tag: 'group',
+				attrs: { id: '120363000000000001', creation: '1700000000', subject: 'Group' },
+				content: participants(pairs)
+			}
+		]
+	})
+
+	const askedFor = async (sent: BinaryNode[], xmlns: string) => {
+		const find = () => sent.find(({ attrs }) => attrs.xmlns === xmlns)
+		await until(() => !!find())
+		return find()!.attrs.id!
+	}
+
+	it('that a call asked for are saved when it returns, also if the socket ends meanwhile', async () => {
+		const { sock, store, receive, sent, saves, saved } = makeClient()
+		store.beforeSave = () => block(11)
+		await nextPass()
+		await keepBusy()
+		const metadata = sock.groupMetadata(GROUP)
+		await receive(listReply(await askedFor(sent, 'w:g2'), members(1, 300)))
+		await until(() => saves.length > 0)
+		expect(saved()).toBe(128)
+		await sock.end(undefined)
+		expect((await metadata).participants).toHaveLength(300)
+		expect(saved()).toBe(300)
+	})
+
+	it('that a call asked for are returned even if they can not be saved', async () => {
+		const { sock, store, receive, sent, saved } = makeClient()
+		store.beforeSave = async () => {
+			throw new Error('store is down')
+		}
+
+		await nextPass()
+		const metadata = sock.groupMetadata(GROUP)
+		await receive(listReply(await askedFor(sent, 'w:g2'), members(1, 300)))
+		expect((await metadata).participants).toHaveLength(300)
+		expect(saved()).toBe(0)
+	})
+
+	it('of a login come again if the socket ends before they are saved', async () => {
+		const login = async (client: ReturnType<typeof makeClient>) => {
+			await client.receive({
+				tag: 'ib',
+				attrs: { from: 's.whatsapp.net' },
+				content: [{ tag: 'dirty', attrs: { type: 'groups' } }]
+			})
+			const reply = listReply(await askedFor(client.sent, 'w:g2'), members(1, 300))
+			await keepBusy()
+			await client.receive({ ...reply, content: [{ tag: 'groups', attrs: {}, content: reply.content }] })
+			// handled by now, while the pairs still wait
+			for (let i = 0; i < 5; i++) await nextPass()
+		}
+
+		const isCleaned = ({ sent }: ReturnType<typeof makeClient>) =>
+			sent.some(({ attrs }) => attrs.xmlns === 'urn:xmpp:whatsapp:dirty')
+		const first = makeClient()
+		await nextPass()
+		await login(first)
+		await first.sock.end(undefined)
+		for (let i = 0; i < 50; i++) await nextPass()
+		// the server keeps the mark, and says so at the next login
+		expect([isCleaned(first), first.saved()]).toEqual([false, 0])
+
+		const again = makeClient(0, first.data)
+		await nextPass()
+		await login(again)
+		await until(() => isCleaned(again))
+		expect(again.saved()).toBe(300)
+	})
+
+	it('of all groups that an app asked for are not returned if the socket ends before they are saved', async () => {
+		const { sock, receive, sent, saved } = makeClient()
+		await nextPass()
+		await keepBusy()
+		const failed = sock.groupFetchAllParticipating().catch((err: Error) => err.message)
+		const reply = listReply(await askedFor(sent, 'w:g2'), members(1, 300))
+		await receive({ ...reply, content: [{ tag: 'groups', attrs: {}, content: reply.content }] })
+		// handled by now, while the pairs still wait
+		for (let i = 0; i < 5; i++) await nextPass()
+		await sock.end(undefined)
+		expect(await failed).toBe('Socket ended before the pairs were saved')
+		expect(saved()).toBe(0)
+	})
+
 	it('are still saved after disconnect(), which keeps the socket', async () => {
 		const { sock, receive, saved } = makeClient()
 		await nextPass()
@@ -260,39 +441,26 @@ describe('member lists of many accounts at once', () => {
 	})
 
 	describe('what comes behind a list', () => {
-		it('finds the pairs of the list and the session that moved with them', async () => {
-			const [member] = members(1, 1)
-			const [pn, lid] = [member!.pn.split('@')[0], member!.lid.split('@')[0]]
-			const session = Buffer.from('not a real session')
-			const { sock, data, receive } = makeClient(0, { session: { [`${pn}.0`]: session } })
-			const read: unknown[] = []
-			const { decryptMessage } = sock.signalRepository
-			jest.spyOn(sock.signalRepository, 'migrateSession').mockImplementation(async () => {
-				data.session = { [`${lid}_1.0`]: session }
-				return { migrated: 1, skipped: 0, total: 1 }
-			})
-			jest.spyOn(sock.signalRepository, 'decryptMessage').mockImplementation(async options => {
-				await decryptMessage(options).catch(() => {})
-				read.push(data['lid-mapping']?.[pn!], Object.keys(data.session!))
-				throw new Error('not a real message')
-			})
+		it('is decrypted with the session that moves with the pairs, also if it comes from the last member', async () => {
+			const list = members(1, 256)
+			const member = list.at(-1)!
+			const { sock, data, receive, messages, lidOf, saved } = makeClient()
+			const peer = await makePeer(member.pn, sock)
+			const [pn, lid] = [member.pn.split('@')[0], member.lid.split('@')[0]]
+			expect(Object.keys(data.session!)).toEqual([`${pn}.0`])
 			await nextPass()
 			await keepBusy()
-			await receive(added(members(1, 256)))
-			await receive({
-				tag: 'message',
-				attrs: {
-					id: 'm1',
-					from: GROUP,
-					participant: member!.lid,
-					addressing_mode: 'lid',
-					type: 'text',
-					t: '1700000001'
-				},
-				content: [{ tag: 'enc', attrs: { type: 'msg', v: '2' }, content: Buffer.from([1]) }]
-			})
-			await until(() => read.length > 0)
-			expect(read).toEqual([lid, [`${lid}_1.0`]])
+			await receive(added(list))
+			// says nothing about the phone number
+			await receive(await peer.write('hello', { participant: member.lid, addressing_mode: 'lid' }))
+			await until(() => messages().some(({ key }) => key.id === 'm1'))
+			const [message] = messages().filter(({ key }) => key.id === 'm1')
+			expect(message!.message?.conversation).toBe('hello')
+			expect(message!.messageStubType).toBeFalsy()
+			expect(Object.keys(data.session!)).toEqual([`${lid}_1.0`])
+			expect(lidOf(member.pn)).toBe(lid)
+			// the others still wait for their turn
+			expect(saved()).toBeLessThan(256)
 		})
 
 		it('does not wait if it is about someone else', async () => {

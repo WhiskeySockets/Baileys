@@ -43,24 +43,9 @@ export class LIDMappingStore {
 		this.logger = logger
 	}
 
-	/**
-	 * Saves pairs with `save` when it is this account's turn, and returns when they are saved. Until then, every method
-	 * that is asked for one of them waits for it.
-	 */
-	saveInTurn(pairs: LIDMapping[], save: (pairs: LIDMapping[]) => Promise<void>): Promise<void> {
-		this.backlog ??= new PairBacklog(save)
-		return this.backlog.add(pairs)
-	}
-
-	/** Waits until none of these users has a pair that still has to be saved. */
-	async settle(jids: string[]): Promise<void> {
-		// saving needs locks that a transaction can hold
-		if (this.backlog && !this.keys.isInTransaction()) await this.backlog.settle(jids)
-	}
-
 	/** With `settle: false`, both this and `getLIDsForPNs` ignore pairs that still have to be saved. */
 	async storeLIDPNMappings(pairs: LIDMapping[], options?: { emit?: boolean; settle?: boolean }): Promise<void> {
-		if (this.backlog && options?.settle !== false) await this.settle(pairs.flatMap(({ lid, pn }) => [lid, pn]))
+		if (this.isSaving && options?.settle !== false) await this.settle(pairs.flatMap(({ lid, pn }) => [lid, pn]))
 		if (pairs.length === 0) return
 
 		const validatedPairs: Array<{ pnUser: string; lidUser: string; pnServer: string; lidServer: string }> = []
@@ -227,7 +212,7 @@ export class LIDMappingStore {
 
 	async getLIDsForPNs(pns: string[], options?: { useUSync?: boolean; settle?: boolean }): Promise<LIDMapping[] | null> {
 		if (pns.length === 0) return null
-		if (this.backlog && options?.settle !== false) await this.settle(pns)
+		if (this.isSaving && options?.settle !== false) await this.settle(pns)
 
 		const sortedPns = [...new Set(pns)].sort()
 		const cacheKey = `${options?.useUSync === false ? 'local:' : 'lookup:'}${sortedPns.join(',')}`
@@ -363,7 +348,7 @@ export class LIDMappingStore {
 
 	async getPNsForLIDs(lids: string[]): Promise<LIDMapping[] | null> {
 		if (lids.length === 0) return null
-		if (this.backlog) await this.settle(lids)
+		if (this.isSaving) await this.settle(lids)
 
 		const sortedLids = [...new Set(lids)].sort()
 		const cacheKey = sortedLids.join(',')
@@ -442,6 +427,26 @@ export class LIDMappingStore {
 		}
 
 		return Object.values(successfulPairs).length ? Object.values(successfulPairs) : null
+	}
+
+	/**
+	 * Saves pairs with `save`, in parts if they are many: now, or `inTurn` after more urgent work of all sockets. Returns
+	 * when they are saved. Until then, every method that is asked for one of them waits for it.
+	 */
+	savePairs(pairs: LIDMapping[], save: (pairs: LIDMapping[]) => Promise<void>, inTurn: boolean): Promise<void> {
+		// saving needs locks that a transaction can hold
+		if (this.keys.isInTransaction()) return save(pairs)
+		this.backlog ??= new PairBacklog(save)
+		return inTurn ? this.backlog.add(pairs) : this.backlog.saveNow(pairs)
+	}
+
+	private get isSaving() {
+		return !!this.backlog && !this.backlog.isEmpty
+	}
+
+	/** Waits until none of these users has a pair that still has to be saved. */
+	async settle(jids: string[]): Promise<void> {
+		if (!this.keys.isInTransaction()) await this.backlog?.settle(jids)
 	}
 
 	/**

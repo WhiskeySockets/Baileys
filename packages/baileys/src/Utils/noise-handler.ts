@@ -14,7 +14,7 @@ import { makeTurns } from './turns'
 const IV_LENGTH = 12
 
 /** For the received frames of all sockets. A few in one pass of the event loop never wait. */
-const turns = makeTurns(16, 10)
+const turns = makeTurns(20)
 
 /**
  * Kept for people who used it in tests.
