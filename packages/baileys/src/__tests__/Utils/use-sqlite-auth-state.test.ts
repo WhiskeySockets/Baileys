@@ -264,6 +264,48 @@ describeNodeSqlite('useSqliteAuthState across drivers', () => {
 		close()
 	})
 
+	describe('the index earlier versions made', () => {
+		const openWithIndex = async () => {
+			const DatabaseSync = await sqliteDriverLoaders['node:sqlite']()
+			const database: NodeSqliteDatabase = new DatabaseSync(':memory:')
+			await useSqliteAuthStateBase({ dbPath: ':memory:', database })
+			database.exec('CREATE INDEX signal_keys_type_idx ON signal_keys(type)')
+			database.exec("INSERT INTO signal_keys VALUES ('lid-mapping', 'b', '\"1\"'), ('lid-mapping', 'a', '\"2\"')")
+			database.exec('PRAGMA busy_timeout = 1234')
+			const pragma = () => database.prepare('PRAGMA busy_timeout').get()
+			const indexes = () =>
+				database.prepare("SELECT name FROM sqlite_master WHERE name = 'signal_keys_type_idx'").get() !== undefined
+			return { database, indexes, pragma }
+		}
+
+		it('is removed from an existing file', async () => {
+			const { database, indexes, pragma } = await openWithIndex()
+			expect(indexes()).toBe(true)
+
+			const { state, close } = await useSqliteAuthStateBase({ dbPath: ':memory:', database })
+			expect(indexes()).toBe(false)
+			expect(pragma()).toEqual({ timeout: 1234 })
+			expect(await state.keys.get('lid-mapping', ['a', 'b'])).toEqual({ a: '2', b: '1' })
+			const ids: string[] = []
+			for await (const id of state.keys.listIds!('lid-mapping')) ids.push(id)
+			expect(ids.sort()).toEqual(['a', 'b'])
+			close()
+		})
+
+		it('does not keep the file from opening while the table is in use', async () => {
+			const { database, indexes, pragma } = await openWithIndex()
+			const cursor = database.prepare('SELECT id FROM signal_keys').iterate()
+			cursor.next()
+
+			const { state, close } = await useSqliteAuthStateBase({ dbPath: ':memory:', database })
+			expect(indexes()).toBe(true)
+			expect(pragma()).toEqual({ timeout: 1234 })
+			expect(await state.keys.get('lid-mapping', ['a'])).toEqual({ a: '2' })
+			cursor.return?.()
+			close()
+		})
+	})
+
 	it('nests keys.set inside a transaction the caller opened on a node:sqlite handle', async () => {
 		const DatabaseSync = await sqliteDriverLoaders['node:sqlite']()
 		const database: NodeSqliteDatabase = new DatabaseSync(':memory:')

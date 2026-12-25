@@ -396,8 +396,25 @@ CREATE TABLE IF NOT EXISTS signal_keys (
   value TEXT NOT NULL,
   PRIMARY KEY (type, id)
 );
-CREATE INDEX IF NOT EXISTS signal_keys_type_idx ON signal_keys(type);
 `
+
+/**
+ * Earlier versions made an index on the type. The primary key starts with the type, so it does the same work, and the
+ * index only made every new key cost more. An older version opens the file without it and makes it again.
+ */
+const dropTypeIndex = (db: SqliteConnection) => {
+	let timeout: number | undefined
+	try {
+		timeout = (db.prepare('PRAGMA busy_timeout').get() as { timeout: number }).timeout
+		// Not worth waiting for: another process or an open cursor may hold the table. The next start tries again.
+		db.exec('PRAGMA busy_timeout = 0')
+		db.exec('DROP INDEX IF EXISTS signal_keys_type_idx')
+	} catch {
+		// the file works with the index too
+	} finally {
+		if (timeout !== undefined) db.exec(`PRAGMA busy_timeout = ${timeout}`)
+	}
+}
 
 type SqliteAuthStateOptions = {
 	/**
@@ -460,6 +477,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		db.exec('PRAGMA synchronous = NORMAL')
 
 		db.exec(CREATE_SCHEMA_SQL)
+		dropTypeIndex(db)
 
 		const stmts = {
 			credsSelect: db.prepare('SELECT value FROM creds WHERE key = ?'),
