@@ -170,6 +170,14 @@ export type WASocketAccount = {
 	updateDisableLinkPreviewsPrivacy: (isPreviewsDisabled: boolean) => Promise<void>
 
 	/**
+	 * Mutes or unmutes a person's statuses across devices without changing chat notifications.
+	 *
+	 * @param jid - the poster's phone number JID or LID
+	 * @param muted - true to mute or false to unmute
+	 */
+	updateStatusMute: (jid: string, muted: boolean) => Promise<void>
+
+	/**
 	 * Replaces the account's status audience: who sees the statuses you post from your phone, and your custom lists.
 	 * Lists you leave out are deleted, so change the last value `settings.update` gave you with
 	 * `setting: 'statusPrivacy'` and pass all of it back.

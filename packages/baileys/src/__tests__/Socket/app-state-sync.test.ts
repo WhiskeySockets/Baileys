@@ -11,7 +11,8 @@ jest.unstable_mockModule('../../Socket/socket', () => ({ makeSocket: () => socke
 const { makeChatsSocket } = await import('../../Socket/chats')
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { makeEventBuffer } = await import('../../Utils/event-buffer')
-const { encodeSyncdPatch, newLTHashState } = await import('../../Utils/chat-utils')
+const { encodeSyncdPatch, newLTHashState, chatModificationToAppPatch, processSyncAction } =
+	await import('../../Utils/chat-utils')
 const { registerAppStateKeyRequester } = await import('../../Utils/app-state')
 const { hmacSign } = await import('../../Utils/crypto')
 const { getMediaKeys } = await import('../../Utils/messages-media')
@@ -41,6 +42,9 @@ async function setup() {
 	const requests: BinaryNode[] = []
 	const responses: Array<(collection: BinaryNode) => BinaryNode> = []
 
+	const pair = { pn: '123@s.whatsapp.net', lid: '7@lid' }
+	const getLIDsForPNs = jest.fn(async () => [pair])
+	const getPNsForLIDs = jest.fn(async () => [pair])
 	socket = {
 		ev,
 		authState: state,
@@ -50,6 +54,8 @@ async function setup() {
 		getMediaHost: () => undefined,
 		signalRepository: {
 			lidMapping: {
+				getLIDsForPNs,
+				getPNsForLIDs,
 				getLIDForPN: async () => null,
 				getPNForLID: async () => null
 			}
@@ -76,7 +82,7 @@ async function setup() {
 		emitOwnEvents: true
 	})
 
-	return { sock, state, ev, requests, responses }
+	return { sock, state, ev, requests, responses, getLIDsForPNs, getPNsForLIDs }
 }
 
 const patchReply = (name: WAPatchName, patches: proto.ISyncdPatch[], more = false): BinaryNode => ({
@@ -409,6 +415,54 @@ describe('app-state snapshot recovery and 409 conflict retry', () => {
 		const uploads = requests.filter(r => !!getBinaryNodeChild(r, 'patch'))
 		expect(uploads.map(r => r.attrs.version)).toEqual(['0', '1'])
 		expect((await state.keys.get('app-state-sync-version', ['regular'])).regular?.version).toBe(2)
+	})
+})
+
+describe('updateStatusMute', () => {
+	it('syncs mute from the phone and unmute from this device with local aliases only', async () => {
+		const { sock, ev, responses, requests, getLIDsForPNs, getPNsForLIDs } = await setup()
+		const changes: unknown[] = []
+		ev.on('status-mute.update', change => changes.push(change))
+		ev.on('chats.update', change => changes.push(change))
+		const patch: WAPatchCreate = {
+			type: 'regular_high',
+			apiVersion: 7,
+			operation: proto.SyncdMutation.SyncdOperation.SET,
+			index: ['userStatusMute', '123@s.whatsapp.net'],
+			syncAction: { userStatusMuteAction: { muted: true } }
+		}
+		expect(chatModificationToAppPatch({ statusMute: true }, '123:4@s.whatsapp.net')).toEqual({
+			...patch,
+			syncAction: { ...patch.syncAction, timestamp: expect.any(Number) }
+		})
+		const remote = await encodeSyncdPatch(patch, keyId, newLTHashState(), async () => key)
+		responses.push(() => patchReply('regular_high', [{ ...remote.patch, version: { version: remote.state.version } }]))
+		await sock.updateStatusMute('7:1@lid', false)
+		expect(changes).toEqual([
+			{ id: '123@s.whatsapp.net', idAlt: '7@lid', muted: true },
+			{ id: '7@lid', idAlt: '123@s.whatsapp.net', muted: false }
+		])
+		expect(getLIDsForPNs).toHaveBeenCalledWith(['123@s.whatsapp.net'], { useUSync: false })
+		expect(getPNsForLIDs).toHaveBeenCalledWith(['7@lid'])
+		expect(requests.filter(r => getBinaryNodeChild(r, 'patch'))).toMatchObject([
+			{ attrs: { name: 'regular_high', version: '1' } }
+		])
+	})
+
+	it('ignores malformed and retracted preferences and rejects invalid posters before sync', async () => {
+		const { sock, ev, requests } = await setup()
+		const changed = jest.fn()
+		ev.on('status-mute.update', changed)
+		const mutation = {
+			index: ['userStatusMute', '7@lid'],
+			syncAction: { value: { userStatusMuteAction: { muted: false } } }
+		}
+		processSyncAction({ ...mutation, operation: proto.SyncdMutation.SyncdOperation.REMOVE }, ev, me)
+		processSyncAction({ ...mutation, syncAction: { value: { userStatusMuteAction: {} } } }, ev, me)
+		processSyncAction({ ...mutation, index: ['userStatusMute', 'bad'] }, ev, me)
+		expect(changed).not.toHaveBeenCalled()
+		await expect(sock.updateStatusMute('status@broadcast', true)).rejects.toMatchObject({ output: { statusCode: 400 } })
+		expect(requests).toEqual([])
 	})
 })
 

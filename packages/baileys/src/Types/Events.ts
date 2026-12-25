@@ -342,6 +342,15 @@ export type BaileysEventMap = BusinessEventMap & {
 		/** The JIDs of the chats. */
 		ids: string[]
 	}
+	/** A person’s statuses were muted or unmuted on this account. */
+	'status-mute.update': {
+		/** The poster’s JID. */
+		id: string
+		/** The corresponding LID or phone number JID, when known locally. */
+		idAlt?: string
+		/** Whether the poster’s statuses are muted. */
+		muted: boolean
+	}
 	/** A setting of the account changed. `setting` says which. */
 	'settings.update':
 		| {
@@ -493,7 +502,12 @@ export interface BaileysEventEmitter<EventMap = BaileysEventMap> {
  */
 export type CoreEventMap = Omit<
 	BaileysEventMap,
-	keyof BusinessEventMap | 'event.notification' | 'chats.lock-settings' | 'chats.clear' | 'favorites.update'
+	| keyof BusinessEventMap
+	| 'event.notification'
+	| 'chats.lock-settings'
+	| 'chats.clear'
+	| 'favorites.update'
+	| 'status-mute.update'
 >
 
 /** The part of an emitter that helpers which only send events need. */
