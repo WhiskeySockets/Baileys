@@ -191,8 +191,23 @@ describe('updatePrivacyExceptions', () => {
 			dhash: 'v2',
 			users: [current.users[1], { id: lid(4), lid: lid(4), phoneNumber: pn(4) }]
 		})
-		// the pair of someone on the list is already known
-		expect(getPNsForLIDs).not.toHaveBeenCalled()
+	})
+
+	it('uses the new number of someone on the list whose number changed', async () => {
+		getPNsForLIDs.mockImplementation(async lids => (lids.includes(lid(1)) ? [{ pn: pn(9), lid: lid(1) }] : null))
+		query.mockResolvedValueOnce(setReply({ name: 'last', value: 'contact_blacklist', dhash: 'v2' }))
+
+		// the second person has no known number, so everyone is named by phone number where there is one
+		await sock.updatePrivacyExceptions(current, { remove: [lid(1), lid(2)] })
+
+		expect(query.mock.calls).toEqual([
+			[
+				setIq({}, 'v1', [
+					{ action: 'remove', jid: pn(9) },
+					{ action: 'remove', jid: lid(2) }
+				])
+			]
+		])
 	})
 
 	it('sends "none" for a list that was never set, and adds a person given twice once', async () => {

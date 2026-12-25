@@ -376,10 +376,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 
 		const unknownPns = pns.filter(pn => !known.has(pn))
-		const unknownLids = lids.filter(lid => !known.has(lid))
 		const pairs = [
 			...((unknownPns.length && (await lidMapping.getLIDsForPNs(unknownPns))) || []),
-			...((unknownLids.length && (await lidMapping.getPNsForLIDs(unknownLids))) || [])
+			// also for the people on the list, as their number can have changed since it was read
+			...((lids.length && (await lidMapping.getPNsForLIDs(lids))) || [])
 		]
 		for (const pair of pairs) {
 			const lid = jidNormalizedUser(pair.lid)

@@ -355,10 +355,24 @@ describe('encrypt notification from the server', () => {
 
 			const repairing = sock.digestKeyBundle()
 			await answerNext(sock, ws, isDigestQuery, notFound)
-			const upload = await answerNext(sock, ws, isPreKeyUpload)
+			// the changed key is still current when the first try fails, so the repair goes on
+			const failed = await answerNext(sock, ws, isPreKeyUpload, [
+				{ tag: 'error', attrs: { code: '500', text: 'internal' } }
+			])
+			// another try has the same ID, so it is found by its place
+			const uploads = async () => (await sentNodes(ws)).filter(isPreKeyUpload)
+			for (const deadline = Date.now() + 10_000; Date.now() < deadline && (await uploads()).length < 2; ) {
+				await new Promise(resolve => setTimeout(resolve, 5))
+			}
+
+			const [, upload] = await uploads()
+			await answerNext(sock, ws, isPreKeyUpload)
 			await repairing
-			const id = getBinaryNodeChild(getBinaryNodeChild(upload, 'skey'), 'id')!.content as Uint8Array
-			expect(Buffer.from(id).readUIntBE(0, 3)).toBe(77)
+			for (const node of [failed, upload!]) {
+				const id = getBinaryNodeChild(getBinaryNodeChild(node, 'skey'), 'id')!.content as Uint8Array
+				expect(Buffer.from(id).readUIntBE(0, 3)).toBe(77)
+			}
+
 			expect(state.creds.lastPreKeyRepairTimestamp).toEqual(expect.any(Number))
 		})
 

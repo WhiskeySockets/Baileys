@@ -929,9 +929,9 @@ export const makeSocket = (config: SocketConfig) => {
 
 	/**
 	 * Starts an upload, or a repair, which leaves the IDs behind that the server may know with other keys.
-	 * Only a repair passes `isStillNeeded`: it stops trying once this returns false.
+	 * A repair is tried again only while its connection and the signed key it sent are current.
 	 */
-	const startPreKeyUpload = async (count: number, isStillNeeded?: () => boolean) => {
+	const startPreKeyUpload = async (count: number, isRepair = false) => {
 		// Generate ONCE (outside the retry loop): pre-keys are persisted to
 		// the store, and `nextPreKeyId` advances so a parallel call doesn't
 		// reuse the id range. `firstUnuploadedPreKeyId` is HELD BACK in
@@ -950,7 +950,7 @@ export const makeSocket = (config: SocketConfig) => {
 					logger.debug({ requestedCount: count }, 'generating pre-keys with requested count')
 					// In this transaction, so no other allocation can put `nextPreKeyId` back. The node is made from the live
 					// `creds`, as the signed key can change while the keys are made.
-					if (isStillNeeded) ev.emit('creds.update', reserveRepairPreKeyIds(creds, count))
+					if (isRepair) ev.emit('creds.update', reserveRepairPreKeyIds(creds, count))
 					const { allocUpdate, commitUpdate, node } = await getNextPreKeysNode({ creds, keys }, count)
 					// Allocation half: commit immediately so parallel generation
 					// never collides on the same id range.
@@ -970,10 +970,11 @@ export const makeSocket = (config: SocketConfig) => {
 				})
 			}
 
+			// the signed key can have changed since the node was made, while the keys were saved or before a retry
+			const { signedPreKey } = creds
+			const connection = connectionGeneration
+			const isSentKeyCurrent = () => connection === connectionGeneration && creds.signedPreKey === signedPreKey
 			try {
-				// the signed key can have changed since the node was made, while the keys were saved or before a retry
-				const { signedPreKey } = creds
-				const connection = connectionGeneration
 				const content = (pendingNode.content as BinaryNode[]).map(child =>
 					child.tag === 'skey' ? xmppSignedPreKey(signedPreKey) : child
 				)
@@ -987,10 +988,9 @@ export const makeSocket = (config: SocketConfig) => {
 					pendingCommit?.firstUnuploadedPreKeyId ?? 0
 				)
 				// a repair is done only if the server confirmed the keys that are current now
-				const isRepaired = isStillNeeded && connection === connectionGeneration && creds.signedPreKey === signedPreKey
 				ev.emit('creds.update', {
 					firstUnuploadedPreKeyId,
-					...(isRepaired && { lastPreKeyRepairTimestamp: unixTimestampSeconds() })
+					...(isRepair && isSentKeyCurrent() && { lastPreKeyRepairTimestamp: unixTimestampSeconds() })
 				})
 			} catch (uploadError) {
 				logger.error({ uploadError: (uploadError as Error).toString(), count }, 'Failed to upload pre-keys to server')
@@ -1004,7 +1004,7 @@ export const makeSocket = (config: SocketConfig) => {
 					logger.info(`Retrying pre-key upload in ${backoffDelay}ms`)
 					await new Promise(resolve => setTimeout(resolve, backoffDelay))
 					// a repair of an earlier connection or signed key would send an old bundle
-					if (!isStillNeeded || isStillNeeded()) return uploadLogic(retryCount + 1)
+					if (!isRepair || isSentKeyCurrent()) return uploadLogic(retryCount + 1)
 				}
 
 				// Permanent failure: leave `firstUnuploadedPreKeyId` UNCHANGED so
@@ -1035,7 +1035,7 @@ export const makeSocket = (config: SocketConfig) => {
 	/** uploads a batch of its own: one that is already on its way was made before the mismatch was known */
 	const repairPreKeys = async (isStillNeeded: () => boolean) => {
 		while (uploadPreKeysPromise) await uploadPreKeysPromise.catch(() => {})
-		if (isStillNeeded()) await startPreKeyUpload(INITIAL_PREKEY_COUNT, isStillNeeded)
+		if (isStillNeeded()) await startPreKeyUpload(INITIAL_PREKEY_COUNT, true)
 	}
 
 	// Compares the keys the server holds for this device with ours, and uploads new ones when they differ
