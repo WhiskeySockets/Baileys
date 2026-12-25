@@ -150,6 +150,8 @@ await sock.sendMessage(jid, {
 
 O nome vem do primeiro botão, então coloque o botão de pagamento primeiro. `sendMessage` lança um erro `Boom` com status 400 se o primeiro botão não tiver um flow conhecido, ou se os botões não puderem ficar na mesma mensagem. Com um flow nomeado, todos os dispositivos recebem os botões como você os passou, sem os ajustes dos [botões de copiar código](#botões-de-copiar-código). O WhatsApp pode recusar um flow nomeado que a conta não pode usar, então mantenha o padrão, a menos que você envie pedidos ou pagamentos de uma empresa.
 
+A própria mensagem não diz qual `bizMode` você escolheu. O Baileys se lembra dele enquanto a mensagem enviada está no cache de reenvios. Um reenvio que pega a mensagem do seu `getMessage` usa `mixed`.
+
 ## Carrosséis
 
 Um carrossel é uma fileira horizontal de cartões. Cada cartão precisa de um cabeçalho com imagem ou vídeo e de botões próprios (incluindo `quick_reply`, `cta_url` ou `cta_copy`).
@@ -341,9 +343,11 @@ O WhatsApp Desktop para Windows roda o WhatsApp Web e tem o mesmo comportamento.
 `sendMessage` adiciona o nó `<biz>` que o WhatsApp espera junto dessas mensagens e decide qual é num lugar só, `getBizNodeForMessage`. Sem ele, o WhatsApp Web descarta listas e ignora botões de native flow:
 
 - native flow, carrossel e `replyButtons`: `<biz><interactive type="native_flow" v="1"><native_flow v="9" name="mixed"/></interactive></biz>`
+- native flow com `bizMode: 'interactive'`: os mesmos nós aninhados, com o nome do flow e sem `v` em `<native_flow>`
+- native flow com `bizMode: 'merchant'`: só `<biz native_flow_name="…"/>`
 - lista: `<biz><list type="product_list" v="2"/></biz>`, também para listas de seleção única. O servidor não entrega uma lista enviada com `type="single_select"` (e devolve erro 405 em contas Business).
 
-O nome em `<native_flow>` numa `interactiveMessage` é `mixed`, a não ser que você defina [`bizMode`](#pedidos-e-pagamentos). O WhatsApp Web aceita `mixed` para qualquer conjunto de botões e continua conferindo cada flow a partir dos próprios botões, e o servidor aceita `mixed` tanto para contas normais quanto para contas Business. O nó `<native_flow>` também leva `v="9"`, sem o qual os destinatários aceitam a mensagem e não mostram os botões.
+O nome em `<native_flow>` numa `interactiveMessage` é `mixed`, a não ser que você defina [`bizMode`](#pedidos-e-pagamentos). O WhatsApp Web aceita `mixed` para qualquer conjunto de botões e continua conferindo cada flow a partir dos próprios botões, e o servidor aceita `mixed` tanto para contas normais quanto para contas Business. Com o nome `mixed`, o nó `<native_flow>` também leva `v="9"`, sem o qual os destinatários aceitam a mensagem e não mostram os botões.
 
 No modo padrão `'auto'`, envios 1:1 e reenvios de retry 1:1 executam `patchInteractiveMessageForDevice` por dispositivo sob a mesma stanza `<native_flow v="9" name="mixed"/>`: celulares principais (`device === 0`) recebem um `cta_copy` só de texto como botão de oferta (`limited_time_offer`, ou envolvido em `documentWithCaptionMessage` quando há mídia no cabeçalho), enquanto dispositivos conectados (`device > 0`, como o WhatsApp Web, que não renderiza botões de oferta nativamente nas conversas) recebem a `interactiveMessage` sem envelope com um botão `cta_copy` ou `cta_url` nativo. Sempre que a cópia de dispositivo conectado leva um botão `cta_copy`, o Baileys remove `limited_time_offer` de `messageParamsJson` (preservando quaisquer outras chaves) para não misturar cartão de oferta com `cta_copy`; ofertas só com link e ofertas combinadas com `quick_reply` mantêm o cartão de oferta e usam `cta_url` ou fallback no texto do corpo para não perder o código nem a URL. Quando `copyCode` e `url` são definidos juntos em `limitedTimeOffer`, `url` é ignorado (celulares e dispositivos conectados priorizam `copyCode`). Hooks `patchMessageBeforeSending` personalizados que retornam um array por destinatário substituem esse ajuste automático.
 

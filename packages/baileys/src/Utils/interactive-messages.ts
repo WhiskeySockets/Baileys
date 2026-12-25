@@ -18,6 +18,7 @@ import type {
 	WAMessageContent
 } from '../Types'
 import { type BinaryNode, jidDecode } from '../WABinary'
+import { getFutureProofMessage } from './future-proof-message'
 import type { ILogger } from './logger'
 
 /**
@@ -191,25 +192,24 @@ const nativeFlowButtonsBreakGrouping = (
 	})
 }
 
-/** The flow a caller wants named in the `<biz>` node, and in which shape */
-type NamedBizFlow = { mode: 'merchant' | 'interactive'; name: string }
+/** The shape a caller chose for the name of the flow in the `<biz>` node */
+type NamedBizMode = 'merchant' | 'interactive'
 
 /** Kept beside the message, so the choice also applies when a retry sends the same message again */
-const namedBizFlows = new WeakMap<proto.Message.IInteractiveMessage, NamedBizFlow>()
+const namedBizModes = new WeakMap<proto.Message.IInteractiveMessage, NamedBizMode>()
 
 /** Interactive messages whose caller opted out of automatic per-device `cta_copy` patching */
 const noHybridInteractivePatch = new WeakSet<proto.Message.IInteractiveMessage>()
 
 /**
- * The name of an explicitly named flow. It comes from the first button only, as in
+ * An explicitly named flow takes its name from the first button only, as in
  * WAWebE2EProtoUtils.getBizNativeFlowName. A name that can't be derived is an error, never a placeholder.
  */
-const resolveNamedBizFlow = (
-	mode: NamedBizFlow['mode'],
+const assertNamedBizFlow = (
+	mode: NamedBizMode,
 	buttons: proto.Message.InteractiveMessage.NativeFlowMessage.INativeFlowButton[]
-): NamedBizFlow => {
-	const name = knownNativeFlow(buttons[0]?.name)
-	if (!name) {
+) => {
+	if (!knownNativeFlow(buttons[0]?.name)) {
 		throw new Boom(`bizMode "${mode}" needs a first button with a known flow, for example review_and_pay`, {
 			statusCode: 400
 		})
@@ -220,8 +220,6 @@ const resolveNamedBizFlow = (
 			statusCode: 400
 		})
 	}
-
-	return { mode, name }
 }
 
 const checkNativeFlowButtonGrouping = (
@@ -341,7 +339,8 @@ export const buildInteractiveMessage = async (
 		if (bizMode === 'compat') {
 			checkNativeFlowButtonGrouping(buttons, logger)
 		} else {
-			namedBizFlows.set(message, resolveNamedBizFlow(bizMode, buttons))
+			assertNamedBizFlow(bizMode, buttons)
+			namedBizModes.set(message, bizMode)
 			// the name belongs to the first button, and the patch for phones moves or drops a copy button
 			noHybridInteractivePatch.add(message)
 		}
@@ -798,9 +797,9 @@ export const buildInteractiveContent = async (
 			const asOffer = toCopyOfferMessage(interactiveMessage)
 			if (asOffer) {
 				noHybridInteractivePatch.add(asOffer)
-				const namedFlow = namedBizFlows.get(interactiveMessage)
-				if (namedFlow) {
-					namedBizFlows.set(asOffer, namedFlow)
+				const bizMode = namedBizModes.get(interactiveMessage)
+				if (bizMode) {
+					namedBizModes.set(asOffer, bizMode)
 				}
 
 				return { interactiveMessage: asOffer }
@@ -1028,13 +1027,7 @@ export const getNativeFlowName = (content: WAMessageContent | null | undefined):
 
 const unwrap = (content: WAMessageContent | null | undefined) => {
 	for (let i = 0; i < 5 && content; i++) {
-		const inner =
-			content.ephemeralMessage ||
-			content.viewOnceMessage ||
-			content.viewOnceMessageV2 ||
-			content.viewOnceMessageV2Extension ||
-			content.documentWithCaptionMessage ||
-			content.deviceSentMessage
+		const inner = getFutureProofMessage(content) || content.deviceSentMessage
 		if (!inner?.message) {
 			break
 		}
@@ -1073,9 +1066,11 @@ export const getBizNodeForMessage = (message: WAMessageContent | null | undefine
 		return { tag: 'biz', attrs: {}, content: [{ tag: 'list', attrs: { type: 'product_list', v: '2' } }] }
 	}
 
-	const namedFlow = content.interactiveMessage && namedBizFlows.get(content.interactiveMessage)
-	if (namedFlow?.mode === 'merchant') {
-		return { tag: 'biz', attrs: { native_flow_name: namedFlow.name } }
+	const { interactiveMessage } = content
+	const bizMode = interactiveMessage && namedBizModes.get(interactiveMessage)
+	const namedFlow = bizMode && knownNativeFlow(interactiveMessage.nativeFlowMessage?.buttons?.[0]?.name)
+	if (namedFlow && bizMode === 'merchant') {
+		return { tag: 'biz', attrs: { native_flow_name: namedFlow } }
 	}
 
 	if (namedFlow) {
@@ -1086,7 +1081,7 @@ export const getBizNodeForMessage = (message: WAMessageContent | null | undefine
 				{
 					tag: 'interactive',
 					attrs: { type: 'native_flow', v: '1' },
-					content: [{ tag: 'native_flow', attrs: { name: namedFlow.name } }]
+					content: [{ tag: 'native_flow', attrs: { name: namedFlow } }]
 				}
 			]
 		}
