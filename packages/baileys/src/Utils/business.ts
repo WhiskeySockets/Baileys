@@ -52,17 +52,16 @@ export type GraphQLCatalogResponse = {
 	} | null
 } | null
 
-/** Response of WAWebQueryProductCollectionsQuery (`xwa_product_catalog_get_collections`) */
-export type GraphQLCollectionsResponse = {
-	collections?:
-		| {
-				id: string
-				name?: string | null
-				status_info?: { status?: string | null; can_appeal?: boolean | string | null } | null
-				products?: GraphQLCatalogProduct[] | null
-		  }[]
-		| null
-} | null
+/** A collection returned by either catalog endpoint. */
+export type GraphQLCollection = {
+	id: string
+	name?: string | null
+	status_info?: { status?: string | null; can_appeal?: boolean | string | null } | null
+	products?: GraphQLCatalogProduct[] | null
+}
+
+/** Collections returned by the catalog list query. */
+export type GraphQLCollectionsResponse = { collections?: GraphQLCollection[] | null } | null
 
 const isTrue = (value: boolean | string | null | undefined) =>
 	value === true || value === 'true' || value === 'TRUE' || value === 'ISHIDDEN_TRUE'
@@ -162,16 +161,19 @@ export const parseCatalogGraphQL = (response: GraphQLCatalogResponse) => {
 	}
 }
 
+/** Converts the collection shared by list and detail queries. */
+export const parseCollectionGraphQL = (collection: GraphQLCollection): CatalogCollection => ({
+	id: collection.id,
+	name: collection.name ?? '',
+	products: (collection.products ?? []).map(parseProductGraphQL),
+	status: {
+		status: collection.status_info?.status ?? '',
+		canAppeal: isTrue(collection.status_info?.can_appeal)
+	}
+})
+
 export const parseCollectionsGraphQL = (response: GraphQLCollectionsResponse) => ({
-	collections: (response?.collections ?? []).map<CatalogCollection>(collection => ({
-		id: collection.id,
-		name: collection.name ?? '',
-		products: (collection.products ?? []).map(parseProductGraphQL),
-		status: {
-			status: collection.status_info?.status ?? '',
-			canAppeal: isTrue(collection.status_info?.can_appeal)
-		}
-	}))
+	collections: (response?.collections ?? []).map(parseCollectionGraphQL)
 })
 
 export const parseCollectionsNode = (node: BinaryNode) => {

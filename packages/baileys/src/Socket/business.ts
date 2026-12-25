@@ -13,11 +13,13 @@ import { getRawMediaUploadData } from '../Utils'
 import {
 	type GraphQLCatalogProduct,
 	type GraphQLCatalogResponse,
+	type GraphQLCollection,
 	type GraphQLCollectionsResponse,
 	type GraphQLOrderDetailsResponse,
 	type GraphQLProductDeleteResponse,
 	type GraphQLProductMutationResponse,
 	parseCatalogGraphQL,
+	parseCollectionGraphQL,
 	parseCollectionsGraphQL,
 	parseOrderDetailsGraphQL,
 	parseOrderDetailsNode,
@@ -25,12 +27,12 @@ import {
 	toProductGraphQLInput,
 	uploadingNecessaryImagesOfProduct
 } from '../Utils/business'
-import { type BinaryNode, jidNormalizedUser, S_WHATSAPP_NET } from '../WABinary'
+import { type BinaryNode, isLidUser, isPnUser, jidDecode, jidNormalizedUser, S_WHATSAPP_NET } from '../WABinary'
 import { makeBusinessGraphQLClient } from './business-graphql'
 import { makeMessagesRecvSocket } from './messages-recv'
 
 /** WAWebQueryProductCollections treats code 2498052 as a catalog with no collections */
-const NO_COLLECTIONS_ERROR_CODE = 2498052
+const CATALOG_NOT_FOUND_CODE = 2498052
 
 export const makeBusinessSocket = (config: SocketConfig) => {
 	const sock = makeMessagesRecvSocket(config)
@@ -208,9 +210,9 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 
 	const ownCatalogJid = (jid?: string) => jidNormalizedUser(authState.creds.me?.lid || jid || authState.creds.me?.id)
 
-	const isNoCollectionsError = (error: unknown) => {
+	const isCatalogNotFound = (error: unknown) => {
 		const errors = error instanceof Boom && (error.data as { errors?: { code?: number }[] } | undefined)?.errors
-		return !!errors && errors.length > 0 && errors.every(err => err.code === NO_COLLECTIONS_ERROR_CODE)
+		return !!errors && errors.length > 0 && errors.every(err => err.code === CATALOG_NOT_FOUND_CODE)
 	}
 
 	const businessGraphQL = makeBusinessGraphQLClient({
@@ -291,12 +293,91 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 			})
 			return parseCollectionsGraphQL(response.xwa_product_catalog_get_collections ?? null)
 		} catch (error) {
-			if (isNoCollectionsError(error)) {
+			if (isCatalogNotFound(error)) {
 				return { collections: [] }
 			}
 
 			throw error
 		}
+	}
+
+	const checkedCatalogJid = (jid?: string) => {
+		if (jid === undefined && !authState.creds.me?.id) throw new Boom('Not authenticated', { statusCode: 401 })
+		const address = jid === undefined ? ownCatalogJid() : jidNormalizedUser(jid)
+		if (!jidDecode(address)?.user || !(isLidUser(address) || isPnUser(address))) {
+			throw new Boom('Invalid catalog owner', { statusCode: 400 })
+		}
+		return isOwnCatalogJid(jid) ? ownCatalogJid(jid) : address
+	}
+
+	const getCatalogProduct = async (productId: string, jid?: string) => {
+		if (!productId.trim()) throw new Boom('Missing product ID', { statusCode: 400 })
+		const request = {
+			product: {
+				jid: checkedCatalogJid(jid),
+				product_id: productId,
+				width: '100',
+				height: '100',
+				fetch_compliance_info: 'false',
+				variant_thumbnail_height: null,
+				variant_thumbnail_width: null
+			}
+		}
+		type Result = { product_catalog?: { product?: GraphQLCatalogProduct } }
+		try {
+			const result = isOwnCatalogJid(jid)
+				? (
+						await businessGraphQL.executeCatalogOwnerQuery<{ xfb_whatsapp_catalog_product?: Result }>(
+							QueryIds.CATALOG_PRODUCT_FETCH_OWN,
+							request
+						)
+					).xfb_whatsapp_catalog_product
+				: (
+						await businessGraphQL.executeCatalogQuery<{ xwa_product_catalog_get_product?: Result }>(
+							QueryIds.CATALOG_PRODUCT,
+							request
+						)
+					).xwa_product_catalog_get_product
+			const product = result?.product_catalog?.product
+			if (!product?.id) throw new Boom('Missing catalog product', { statusCode: 502 })
+			return parseProductGraphQL(product)
+		} catch (error) {
+			if (isCatalogNotFound(error)) return undefined
+			throw error
+		}
+	}
+
+	const getCollection = async (id: string, { jid, limit = 10, cursor }: GetCatalogOptions = {}) => {
+		if (!id.trim() || !Number.isSafeInteger(limit) || limit < 1)
+			throw new Boom('Invalid collection ID or limit', { statusCode: 400 })
+		const request = {
+			collection: {
+				biz_jid: checkedCatalogJid(jid),
+				id,
+				limit: String(limit),
+				after: cursor,
+				width: '100',
+				height: '100',
+				variant_thumbnail_height: null,
+				variant_thumbnail_width: null
+			}
+		}
+		type Result = { collection?: GraphQLCollection; paging?: { after?: string } }
+		const result = isOwnCatalogJid(jid)
+			? (
+					await businessGraphQL.executeCatalogOwnerQuery<{ xfb_whatsapp_catalog_collection?: Result }>(
+						QueryIds.CATALOG_COLLECTION_FETCH_OWN,
+						request
+					)
+				).xfb_whatsapp_catalog_collection
+			: (
+					await businessGraphQL.executeCatalogQuery<{ xwa_product_catalog_get_single_collection?: Result }>(
+						QueryIds.CATALOG_COLLECTION,
+						request
+					)
+				).xwa_product_catalog_get_single_collection
+		if (!result?.collection?.id) throw new Boom('Missing catalog collection', { statusCode: 502 })
+		return { collection: parseCollectionGraphQL(result.collection), nextPageCursor: result.paging?.after || undefined }
 	}
 
 	const getOrderDetails = async (orderId: string, tokenBase64: string, sellerJid?: string) => {
@@ -430,6 +511,8 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 	return {
 		...sock,
 		logger: config.logger,
+		getCatalogProduct,
+		getCollection,
 		getOrderDetails,
 		getCatalog,
 		getCollections,

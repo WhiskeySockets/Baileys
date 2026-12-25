@@ -94,6 +94,14 @@ export enum QueryIds {
 	CATALOG_EDIT_PRODUCT = '9889773371084956',
 	/** WAWebBizCatalogManagementDeleteProductMutation, sent to Facebook's GraphQL API. */
 	CATALOG_DELETE_PRODUCT = '9376108569185474',
+	/** WAWebQueryCatalogProductQuery. */
+	CATALOG_PRODUCT = '28846496438335971',
+	/** WAWebBizCatalogManagementFetchProductQuery. */
+	CATALOG_PRODUCT_FETCH_OWN = '24529100180014015',
+	/** WAWebQueryProductSingleCollectionQuery. */
+	CATALOG_COLLECTION = '40688642257401415',
+	/** WAWebBizCatalogManagementFetchSingleCollectionQuery. */
+	CATALOG_COLLECTION_FETCH_OWN = '9547298772047931',
 	/** WAWebBizQueryOrderJobQuery, sent to WhatsApp's catalog GraphQL API. */
 	ORDER_GET = '40795156080097952'
 }

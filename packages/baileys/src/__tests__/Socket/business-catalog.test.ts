@@ -97,6 +97,61 @@ describe('business catalog over GraphQL HTTP', () => {
 		fetchMock.mockReset()
 	})
 
+	it.each([true, false])('reads product and collection details with the right owner endpoint (own=%s)', async own => {
+		if (own) serveTokens(['token', 'actor'])
+		const jid = own ? ME_PN : OTHER
+		const address = own ? ME_LID : OTHER
+		const url = own ? FACEBOOK_GRAPHQL_ENDPOINT : WHATSAPP_CATALOG_GRAPHQL_ENDPOINT
+		fetchMock
+			.mockResolvedValueOnce(
+				graphResponse({
+					data: {
+						[own ? 'xfb_whatsapp_catalog_product' : 'xwa_product_catalog_get_product']: { product_catalog: { product } }
+					}
+				})
+			)
+			.mockResolvedValueOnce(
+				graphResponse({
+					data: {
+						[own ? 'xfb_whatsapp_catalog_collection' : 'xwa_product_catalog_get_single_collection']: {
+							collection: { id: 'c', products: [product] },
+							paging: { after: 'next' }
+						}
+					}
+				})
+			)
+		expect(await sock.getCatalogProduct('p', jid)).toEqual(parseProductGraphQL(product))
+		expect(await sock.getCollection('c', { jid, cursor: 'page' })).toEqual({
+			collection: expect.objectContaining({ id: 'c', products: [parseProductGraphQL(product)] }),
+			nextPageCursor: 'next'
+		})
+		const dimensions = { width: '100', height: '100', variant_thumbnail_width: null, variant_thumbnail_height: null }
+		expect(sentGraph(0).url).toBe(url)
+		expect(sentGraph(0).body.doc_id).toBe(own ? '24529100180014015' : '28846496438335971')
+		expect(sentGraph(0).body.variables).toEqual({
+			request: { product: { jid: address, product_id: 'p', fetch_compliance_info: 'false', ...dimensions } }
+		})
+		expect(sentGraph(1).url).toBe(url)
+		expect(sentGraph(1).body.doc_id).toBe(own ? '9547298772047931' : '40688642257401415')
+		expect(sentGraph(1).body.variables).toEqual({
+			request: { collection: { biz_jid: address, id: 'c', limit: '10', after: 'page', ...dimensions } }
+		})
+		if (!own) expect(query).not.toHaveBeenCalled()
+	})
+
+	it('distinguishes missing products from malformed replies and invalid requests', async () => {
+		await expect(sock.getCollection('c', { limit: 0 })).rejects.toMatchObject({ output: { statusCode: 400 } })
+		await expect(sock.getCatalogProduct('p', 'chat@g.us')).rejects.toMatchObject({ output: { statusCode: 400 } })
+		expect(fetchMock).not.toHaveBeenCalled()
+		fetchMock
+			.mockResolvedValueOnce(graphResponse({ errors: [{ code: 2498052 }] }))
+			.mockResolvedValueOnce(graphResponse({ data: {} }))
+			.mockResolvedValueOnce(graphResponse({ data: {} }))
+		await expect(sock.getCatalogProduct('p', OTHER)).resolves.toBeUndefined()
+		await expect(sock.getCatalogProduct('p', OTHER)).rejects.toMatchObject({ output: { statusCode: 502 } })
+		await expect(sock.getCollection('c', { jid: OTHER })).rejects.toMatchObject({ output: { statusCode: 502 } })
+	})
+
 	afterAll(() => fetchMock.mockRestore())
 
 	it('uses the query ids WA Web ships', () => {

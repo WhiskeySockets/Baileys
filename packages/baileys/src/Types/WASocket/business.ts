@@ -62,6 +62,15 @@ export type WASocketBusiness = {
 	 */
 	removeCoverPhoto: (id: string) => Promise<BinaryNode>
 
+	/** Reads a product from your catalog or another business. Returns undefined for a missing product. */
+	getCatalogProduct: (productId: string, jid?: string) => Promise<Product | undefined>
+
+	/** Reads one collection and a page of its products. Defaults to your catalog and 10 products. */
+	getCollection: (
+		id: string,
+		options?: GetCatalogOptions
+	) => Promise<{ collection: CatalogCollection; nextPageCursor: string | undefined }>
+
 	/**
 	 * Fetches the products in a catalog, one page at a time.
 	 *
