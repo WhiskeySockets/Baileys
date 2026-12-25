@@ -217,7 +217,8 @@ console.log('report', reportId)
 
 - Passe até 210 mensagens dessa conversa. Você não pode denunciar as suas próprias mensagens.
 - Passe uma lista `messages` vazia para denunciar a conversa sem mostrar nenhuma mensagem.
-- O Baileys nunca adiciona mensagens sozinho e remove as chaves de criptografia das que você passa.
+- O Baileys nunca adiciona mensagens sozinho. Ele deixa de fora as mensagens citadas e os segredos de criptografia das que você passa.
+- Fotos, vídeos e outras mídias vão com a própria chave, como no WhatsApp Web, para que o WhatsApp consiga abri-las.
 - A denúncia não bloqueia a pessoa, não sai do grupo e não apaga a conversa. Use `updateBlockStatus` para bloquear.
 
 `reportId` não vem quando o WhatsApp não informa um ID.

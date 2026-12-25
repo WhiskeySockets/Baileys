@@ -153,8 +153,7 @@ describe('reportChat', () => {
 			]
 		})
 		expect(proto.Message.toObject(reportedContent(reportedMessages(request)[0]))).toEqual({
-			conversation: 'win a prize',
-			messageContextInfo: { deviceListMetadataVersion: 2 }
+			conversation: 'win a prize'
 		})
 		// the report is all it sends
 		expect(sent).toHaveLength(1)
@@ -192,6 +191,52 @@ describe('reportChat', () => {
 			local_message_type: '23'
 		})
 		expect(reportedContent(node).senderKeyDistributionMessage).toBeFalsy()
+	})
+
+	it('takes out secrets and quoted messages at any depth, and keeps what shows the reported media', async () => {
+		const secret = Buffer.alloc(32, 7)
+		const contextInfo: proto.IContextInfo = {
+			isForwarded: true,
+			forwardingScore: 3,
+			stanzaId: 'QUOTED',
+			participant: '200000000000003@lid',
+			quotedMessage: { conversation: 'something private' }
+		}
+		const image = { mimetype: 'image/jpeg', mediaKey: Buffer.alloc(32, 1), fileLength: 5, contextInfo }
+		const { request } = await report(PERSON, {
+			messages: [
+				message({
+					ephemeralMessage: {
+						message: {
+							viewOnceMessageV2: { message: { imageMessage: image, messageContextInfo: { messageSecret: secret } } },
+							messageContextInfo: { messageSecret: secret }
+						}
+					}
+				}),
+				message({ pollCreationMessageV3: { name: 'Q', encKey: secret, options: [{ optionName: 'A' }], contextInfo } }),
+				message({ interactiveMessage: { header: { imageMessage: image }, body: { text: 'Buy' }, contextInfo } })
+			]
+		})
+
+		const reported = reportedMessages(request)
+		for (const node of reported) {
+			const bytes = Buffer.from(getBinaryNodeChildren(node, 'raw')[0]!.content as Uint8Array)
+			expect(bytes.includes(secret)).toBe(false)
+			expect(bytes.includes('something private')).toBe(false)
+			expect(bytes.includes('QUOTED')).toBe(false)
+		}
+
+		const [photo, poll, interactive] = reported.map(node => proto.Message.toObject(reportedContent(node)))
+		const context = expect.objectContaining({ isForwarded: true, forwardingScore: 3 })
+		expect(photo).toEqual({
+			imageMessage: expect.objectContaining({ mediaKey: image.mediaKey, mimetype: 'image/jpeg', contextInfo: context })
+		})
+		expect(poll).toEqual({
+			pollCreationMessageV3: expect.objectContaining({ name: 'Q', contextInfo: context })
+		})
+		expect(interactive!.interactiveMessage).toMatchObject({ body: { text: 'Buy' }, contextInfo: context })
+		// what the caller passed stays as it was
+		expect(contextInfo.quotedMessage).toEqual({ conversation: 'something private' })
 	})
 
 	it('marks polls and edited messages', async () => {
@@ -254,6 +299,16 @@ describe('reportChat', () => {
 	it.each<[string, string, WAMessage[]]>([
 		['your own message', PERSON, [message({ conversation: 'hi' }, { fromMe: true })]],
 		['a message from another chat', PERSON, [message({ conversation: 'hi' }, { remoteJid: '200000000000009@lid' })]],
+		[
+			'a message of a group with the same number',
+			PERSON,
+			[message({ conversation: 'hi' }, { remoteJid: '200000000000001@g.us' })]
+		],
+		[
+			'a message of a phone number equal to the LID',
+			PERSON,
+			[message({ conversation: 'hi' }, { remoteJid: '200000000000001@s.whatsapp.net' })]
+		],
 		['a message without content', PERSON, [message(undefined)]],
 		['a reaction', PERSON, [message({ reactionMessage: { text: 'x' } })]],
 		['too many messages', PERSON, Array.from({ length: 211 }, () => message({ conversation: 'hi' }))],

@@ -1,32 +1,51 @@
 import { Boom } from '@hapi/boom'
 import { proto } from 'protococktail'
 import type { WAMessage } from '../Types'
-import { areJidsSameUser, type BinaryNode, isJidGroup, isLidUser, isPnUser, jidNormalizedUser } from '../WABinary'
+import { type BinaryNode, isJidGroup, isLidUser, isPnUser, jidNormalizedUser } from '../WABinary'
 import { toNumber } from './generics'
 import { extractMessageContent, normalizeMessageContent } from './messages'
 
 /** the most messages WhatsApp takes in one report (WASmaxSpamIndividualReportRPC) */
 export const MAX_REPORTED_MESSAGES = 210
 
-/** WA Web's number for the kind of a message (WAWebSpamUtils.msgTypeToReportLocalMessageType) */
+/**
+ * The content a report can carry, with WA Web's number for its kind (WAWebSpamUtils.msgTypeToReportLocalMessageType).
+ * Buttons have the number of the text or media they show.
+ */
+const REPORTED_CONTENT = {
+	conversation: 8,
+	extendedTextMessage: 8,
+	audioMessage: 1,
+	buttonsMessage: 8,
+	buttonsResponseMessage: 6,
+	documentMessage: 13,
+	eventMessage: 15,
+	imageMessage: 23,
+	interactiveMessage: 24,
+	listMessage: 27,
+	listResponseMessage: 28,
+	locationMessage: 29,
+	liveLocationMessage: 29,
+	pollCreationMessage: 42,
+	pollCreationMessageV2: 42,
+	pollCreationMessageV3: 42,
+	pollCreationMessageV5: 42,
+	pollCreationMessageV6: 42,
+	ptvMessage: 48,
+	stickerMessage: 56,
+	stickerPackMessage: 57,
+	contactMessage: 60,
+	videoMessage: 61
+} satisfies { [field in keyof proto.IMessage]: number }
+
+const getReportedField = (content: proto.IMessage | undefined) =>
+	(Object.keys(REPORTED_CONTENT) as (keyof typeof REPORTED_CONTENT)[]).find(field => content?.[field])
+
 const getLocalMessageType = (content: proto.IMessage): number | undefined => {
-	if (content.conversation || content.extendedTextMessage) return 8
-	if (content.audioMessage) return content.audioMessage.ptt ? 47 : 1
-	if (content.buttonsResponseMessage) return 6
-	if (content.documentMessage) return 13
-	if (content.eventMessage) return 15
-	if (content.imageMessage) return 23
-	if (content.interactiveMessage) return content.interactiveMessage.nativeFlowMessage ? 31 : 24
-	if (content.listMessage) return 27
-	if (content.listResponseMessage) return 28
-	if (content.locationMessage || content.liveLocationMessage) return 29
-	if (getPollCreation(content)) return 42
-	if (content.ptvMessage) return 48
-	if (content.stickerMessage) return 56
-	if (content.stickerPackMessage) return 57
-	if (content.contactMessage) return 60
-	if (content.videoMessage) return 61
-	return undefined
+	const field = getReportedField(content)
+	if (content.audioMessage?.ptt) return 47
+	if (content.interactiveMessage?.nativeFlowMessage) return 31
+	return field && REPORTED_CONTENT[field]
 }
 
 const getPollCreation = (content: proto.IMessage) =>
@@ -79,24 +98,45 @@ const flattenTemplate = (content: proto.IMessage): proto.IMessage => {
 	return { conversation }
 }
 
-/** the content that goes into the report, without keys and secrets */
-const sanitizeContent = (message: proto.IMessage): proto.IMessage => {
-	const inner = message.editedMessage?.message ?? message
-	const flat = normalizeMessageContent(inner)?.templateMessage ? flattenTemplate(inner) : inner
-	const content = { ...flat }
-	delete content.senderKeyDistributionMessage
-	delete content.fastRatchetKeySenderKeyDistributionMessage
-	if (content.buttonsMessage?.buttons) {
-		content.buttonsMessage = {
-			...content.buttonsMessage,
-			buttons: content.buttonsMessage.buttons.map(withoutPaymentDetails)
-		}
-	}
+/** what a report says about where a message came from; everything else, such as a quoted message, stays out */
+const REPORTED_CONTEXT = new Set([
+	'isForwarded',
+	'forwardingScore',
+	'mentionedJid',
+	'groupMentions',
+	'externalAdReply',
+	'forwardedNewsletterMessageInfo'
+])
+/** secrets of the chat. The key of reported media stays, as in WA Web, or WhatsApp could not see the media. */
+const SECRETS = new Set(['messageContextInfo', 'messageSecret', 'encKey', 'quotedMessage'])
 
-	if (content.messageContextInfo) {
-		content.messageContextInfo = { ...content.messageContextInfo }
-		delete content.messageContextInfo.messageSecret
-		delete content.messageContextInfo.deviceListMetadata
+/** copies content without its secrets, at any depth */
+const withoutSecrets = (value: unknown): unknown => {
+	if (Array.isArray(value)) return value.map(withoutSecrets)
+	// bytes and 64-bit numbers have no fields of their own
+	if (!value || typeof value !== 'object' || value instanceof Uint8Array || 'low' in value) return value
+	const fields = Object.entries(value).filter(([field]) => !SECRETS.has(field))
+	return Object.fromEntries(
+		fields.map(([field, inner]) => {
+			if (field !== 'contextInfo' || !inner) return [field, withoutSecrets(inner)]
+			return [field, Object.fromEntries(Object.entries(inner).filter(([name]) => REPORTED_CONTEXT.has(name)))]
+		})
+	)
+}
+
+/**
+ * The content that goes into the report. It is built from the one field that people see, taken out of its wrappers,
+ * so keys and secrets next to it stay out (WAWebReportUtils builds it from the shown message too).
+ */
+const getReportedContent = (message: proto.IMessage | null | undefined): proto.IMessage | undefined => {
+	const inner = normalizeMessageContent(message)
+	const flat = inner?.templateMessage ? flattenTemplate(inner) : inner
+	const field = getReportedField(flat)
+	if (!flat || !field) return undefined
+
+	const content = withoutSecrets({ [field]: flat[field] }) as proto.IMessage
+	if (content.buttonsMessage?.buttons) {
+		content.buttonsMessage.buttons = content.buttonsMessage.buttons.map(withoutPaymentDetails)
 	}
 
 	return content
@@ -119,9 +159,8 @@ const buildReportedMessage = (
 ): BinaryNode => {
 	const isGroup = !!isJidGroup(jid)
 	const { id, fromMe, remoteJid, remoteJidAlt } = key
-	const inChat = isGroup
-		? remoteJid === jid
-		: areJidsSameUser(remoteJid ?? undefined, jid) || (!!remoteJidAlt && areJidsSameUser(remoteJidAlt, jid))
+	// with the domain: a LID, a phone number and a group can have the same digits
+	const inChat = [remoteJid, remoteJidAlt].some(chat => jidNormalizedUser(chat ?? undefined) === jid)
 	if (!id || !inChat) throw badRequest('A reported message must be from the reported chat')
 	if (fromMe) throw badRequest('Your own messages cannot be reported')
 
@@ -130,7 +169,7 @@ const buildReportedMessage = (
 	if (!timestamp) throw badRequest(`Message ${id} has no timestamp`)
 	if (isGroup && !participant) throw badRequest(`Message ${id} has no participant`)
 
-	const content = message ? sanitizeContent(message) : undefined
+	const content = getReportedContent(message)
 	const visible = extractMessageContent(content)
 	const localType = visible && getLocalMessageType(visible)
 	if (!content || !visible || localType === undefined) {

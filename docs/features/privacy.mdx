@@ -217,7 +217,8 @@ console.log('report', reportId)
 
 - Pass up to 210 messages from that chat. You can't report your own messages.
 - Pass an empty `messages` list to report the chat without showing any message.
-- Baileys never adds messages by itself, and it removes encryption keys from the ones you pass.
+- Baileys never adds messages by itself. It leaves out quoted messages and the encryption secrets of the ones you pass.
+- Photos, videos and other media go with their own key, as in WhatsApp Web, so WhatsApp can open them.
 - Reporting doesn't block the person, leave the group or delete the chat. Use `updateBlockStatus` to block.
 
 `reportId` is missing when WhatsApp gives no ID.

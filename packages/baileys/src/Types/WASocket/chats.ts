@@ -164,8 +164,9 @@ export type WASocketChats = {
 	updateBlockStatus: (jid: string, action: 'block' | 'unblock') => Promise<void>
 
 	/**
-	 * Reports a person or a group to WhatsApp. Only the messages you pass go with the report, without their keys. It
-	 * doesn't block the person, leave the group or delete the chat.
+	 * Reports a person or a group to WhatsApp. Only the messages you pass go with the report, without the messages
+	 * they quote and without the secrets of the chat. Media goes with its own key, as in WhatsApp Web, so WhatsApp can
+	 * open it. It doesn't block the person, leave the group or delete the chat.
 	 *
 	 * @param jid - the person or group
 	 * @param options - the messages to show WhatsApp

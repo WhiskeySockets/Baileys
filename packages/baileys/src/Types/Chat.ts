@@ -296,7 +296,8 @@ export type InitialAppStateSyncOptions = {
 export type ReportChatOptions = {
 	/**
 	 * The messages to show WhatsApp, up to 210. They must be from the chat, and not your own. WhatsApp can read them
-	 * then, so ask the person who uses your app first. Pass an empty list to report the chat without any message.
+	 * then and open their media, so ask the person who uses your app first. Pass an empty list to report the chat
+	 * without any message.
 	 */
 	messages: WAMessage[]
 	/** The name of the group. Baileys looks it up if you leave it out. */
