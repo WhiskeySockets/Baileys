@@ -125,7 +125,8 @@ describe("stored sender key rows in other forms", () => {
     async (_label, row) => {
       const { rows, store } = await setUp();
       rows.set("alice", row);
-      await expect(new GroupSessionBuilder(store("alice")).create(name())).rejects.toThrow("not made of bytes");
+      const call = new GroupSessionBuilder(store("alice")).create(name());
+      expect(await call.then(() => undefined, String)).toContain("not made of bytes");
       expect(rows.get("alice")).toBe(row);
     }
   );
