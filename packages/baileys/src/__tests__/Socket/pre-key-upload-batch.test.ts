@@ -36,7 +36,7 @@ const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
 const { initAuthCreds } = await import('../../Utils/auth-utils')
 
-const turn = () => new Promise(resolve => setImmediate(resolve))
+const turn = () => new Promise<void>(resolve => setImmediate(resolve))
 
 // 5 keys are made at once on the event loop, 812 on the thread pool
 describe.each([5, 812])('the upload of %i pre-keys', count => {
