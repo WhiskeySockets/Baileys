@@ -1311,6 +1311,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		throw err
 	}
 
+	let isLoginSaved = !!creds.account
 	let closed = false
 	// The shared connection outlives this account's close(). Without this check a
 	// socket that is still finishing work could write into an account that was
@@ -1443,7 +1444,12 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		saveCreds: async () => {
 			assertOpen()
 			const serialized = JSON.stringify(creds, BufferJSON.replacer)
-			await write(() => void stmts.saveCreds.run(credsKey, serialized))
+			const saved = write(() => void stmts.saveCreds.run(credsKey, serialized))
+			// Nobody waits for this before the phone is told that it linked the device. A login that is lost then has to
+			// be paired again, so a new one is in the file when this returns, even if that blocks for a while.
+			if (saved && creds.account && !isLoginSaved) saveWaitingOf(runtime, assertOpen)
+			await saved
+			isLoginSaved = !!creds.account
 		},
 		close: () => {
 			if (closed) return

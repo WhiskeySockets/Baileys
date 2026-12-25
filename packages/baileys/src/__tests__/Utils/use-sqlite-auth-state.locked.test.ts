@@ -303,6 +303,26 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 		b.close()
 	}, 20_000)
 
+	it('has a new login in the file when saveCreds() returns, as the phone is told right after', async () => {
+		const store = await useSqliteAuthState({ dbPath, driver })
+		await store.saveCreds()
+		const Database = (await sqliteDriverLoaders[driver]()) as new (path: string) => NodeSqliteDatabase
+		const raw = new Database(dbPath)
+		const isSaved = () => {
+			const { value } = raw.prepare('SELECT value FROM creds').get() as { value: string }
+			return !!JSON.parse(value).account
+		}
+
+		await lockElsewhere(300)
+		store.state.creds.account = { details: bytes(1), accountSignature: bytes(2) }
+		const saved = store.saveCreds()
+		expect(isSaved()).toBe(true)
+		await saved
+		if (isBun) (raw as unknown as BunSqliteDatabase).close(true)
+		else raw.close()
+		store.close()
+	})
+
 	it('lets other work go on while many waiting writes fail', async () => {
 		const store = await useSqliteAuthState({ dbPath, driver })
 		const Database = (await sqliteDriverLoaders[driver]()) as new (path: string) => NodeSqliteDatabase
