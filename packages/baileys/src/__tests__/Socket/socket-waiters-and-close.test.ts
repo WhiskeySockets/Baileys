@@ -6,6 +6,8 @@ import { type BinaryNode, decodeBinaryNode } from '../../WABinary'
 class FakeSocketClient extends AbstractSocketClient {
 	state: 'none' | 'connecting' | 'open' | 'closed' = 'none'
 	failNextSend?: Error
+	throwNextSend?: Error
+	hangNextSend = false
 	onSentNode?: (node: BinaryNode, cb?: (err?: Error) => void) => boolean
 
 	get isOpen() {
@@ -29,6 +31,17 @@ class FakeSocketClient extends AbstractSocketClient {
 		this.emit('close')
 	}
 	send(data: Uint8Array | string, cb?: (err?: Error) => void) {
+		if (this.throwNextSend) {
+			const err = this.throwNextSend
+			this.throwNextSend = undefined
+			throw err
+		}
+
+		if (this.hangNextSend) {
+			this.hangNextSend = false
+			return true
+		}
+
 		if (this.failNextSend) {
 			const err = this.failNextSend
 			this.failNextSend = undefined
@@ -276,5 +289,111 @@ describe('socket waiters and close lifecycle', () => {
 			await sock.destroy()
 			await clear()
 		}
+	})
+
+	describe('sendRawMessage direct timer', () => {
+		it('resolves without formatting a stack trace and clears the timeout timer', async () => {
+			const { state, clear } = await makeSession()
+			const sock = makeSocket({
+				...DEFAULT_CONNECTION_CONFIG,
+				auth: state,
+				autoConnect: false,
+				connectTimeoutMs: 500
+			})
+			const ws = sock.ws as unknown as FakeSocketClient
+			ws.state = 'open'
+			const clearTimeoutSpy = jest.spyOn(globalThis, 'clearTimeout')
+			const prevPrepare = Error.prepareStackTrace
+			let formats = 0
+			Error.prepareStackTrace = (err, sites) => {
+				formats++
+				return prevPrepare
+					? prevPrepare(err, sites)
+					: `${err.name}: ${err.message}\n${sites.map(s => `    at ${s}`).join('\n')}`
+			}
+
+			try {
+				// Force an async callback so the timer is armed and must be cleared on completion
+				ws.send = (_data, cb) => {
+					setImmediate(() => cb?.())
+					return true
+				}
+
+				await sock.sendRawMessage(Buffer.from([0, 1, 2]))
+				expect(formats).toBe(0)
+				expect(clearTimeoutSpy).toHaveBeenCalled()
+			} finally {
+				Error.prepareStackTrace = prevPrepare
+				clearTimeoutSpy.mockRestore()
+				await sock.destroy()
+				await clear()
+			}
+		})
+
+		it('rejects with Boom 428 when the socket is not open', async () => {
+			const { state, clear } = await makeSession()
+			const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false })
+			try {
+				await expect(sock.sendRawMessage(Buffer.from([0, 1]))).rejects.toMatchObject({
+					message: 'Connection Closed',
+					output: { statusCode: DisconnectReason.connectionClosed }
+				})
+			} finally {
+				await sock.destroy()
+				await clear()
+			}
+		})
+
+		it('rejects with the error passed to ws.send callback or thrown synchronously', async () => {
+			const { state, clear } = await makeSession()
+			const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false })
+			const ws = sock.ws as unknown as FakeSocketClient
+			ws.state = 'open'
+			try {
+				const cbErr = new Error('write EPIPE')
+				ws.failNextSend = cbErr
+				await expect(sock.sendRawMessage(Buffer.from([0, 1]))).rejects.toBe(cbErr)
+
+				const syncErr = new Error('sync send failure')
+				ws.throwNextSend = syncErr
+				await expect(sock.sendRawMessage(Buffer.from([0, 1]))).rejects.toBe(syncErr)
+			} finally {
+				await sock.destroy()
+				await clear()
+			}
+		})
+
+		it('rejects with Boom 408 and the stack of the caller when ws.send stalls past connectTimeoutMs', async () => {
+			const { state, clear } = await makeSession()
+			const sock = makeSocket({
+				...DEFAULT_CONNECTION_CONFIG,
+				auth: state,
+				autoConnect: false,
+				connectTimeoutMs: 25
+			})
+			const ws = sock.ws as unknown as FakeSocketClient
+			ws.state = 'open'
+			ws.hangNextSend = true
+			try {
+				let caught: unknown
+				try {
+					await sock.sendRawMessage(Buffer.from([0, 1]))
+				} catch (err) {
+					caught = err
+				}
+
+				expect(caught).toBeInstanceOf(Boom)
+				const boom = caught as Boom<{ stack?: string }>
+				expect(boom.message).toBe('Timed Out')
+				expect(boom.output.statusCode).toBe(DisconnectReason.timedOut)
+				expect(typeof boom.stack).toBe('string')
+				// the file, as Bun leaves out the names of some functions
+				expect(boom.data?.stack).toContain('socket-waiters-and-close.test')
+				expect(Object.getOwnPropertyDescriptor(boom.data, 'stack')).toMatchObject({ writable: true })
+			} finally {
+				await sock.destroy()
+				await clear()
+			}
+		})
 	})
 })
