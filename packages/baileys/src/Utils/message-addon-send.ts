@@ -205,30 +205,39 @@ export const buildEventEditMessage = (
 	}
 }
 
+/** Reactions to a comment use its own secret, which only travels inside the encrypted part */
+const createCommentContent = (text: string): proto.IMessage => ({
+	conversation: text,
+	messageContextInfo: { messageSecret: randomBytes(32) }
+})
+
 /**
  * Builds an encrypted comment on a post of an announcement group. `sendMessage()` with `comment` does this for you,
  * and finds the secret and the JIDs.
  *
  * @param comment - the post and the text of the comment
  * @param messageSecret - the post's `messageContextInfo.messageSecret`
- * @param jids - who wrote the post, and who comments
+ * @param jids - the LIDs of who wrote the post, and of who comments
+ * @param content - what gets encrypted. By default the text, with a new secret for reactions to the comment
  * @returns the message content
- * @throws `Boom` 400 if the comment has no text
+ * @throws `Boom` 400 if the comment has no text, or the author of the post has no LID
  */
 export const buildCommentMessage = (
 	{ key, text }: CommentOptions,
 	messageSecret: Uint8Array,
-	jids: AddonJidPair
+	jids: AddonJidPair,
+	content: proto.IMessage = createCommentContent(text)
 ): proto.IMessage => {
-	if (typeof text !== 'string' || !text.trim()) {
+	if (typeof content.conversation !== 'string' || !content.conversation.trim()) {
 		throw new Boom('comment requires a text', { statusCode: 400 })
 	}
 
-	// reactions to the comment use its own secret, which only travels inside the encrypted part
-	const plaintext = proto.Message.encode({
-		conversation: text,
-		messageContextInfo: { messageSecret: randomBytes(32) }
-	}).finish()
+	// WAWebE2EProtoUtils.extractCommentTargetIdAndSenderLid: a comment names both people by LID
+	if (!isLidUser(jids.originalSender) || !isLidUser(jids.addonSender)) {
+		throw new Boom('comment needs the LID of the author of the post; pass it as key.participant', { statusCode: 400 })
+	}
+
+	const plaintext = proto.Message.encode(content).finish()
 	return {
 		encCommentMessage: {
 			// the author is always named, so the stanza of a resend can name them too
@@ -261,10 +270,9 @@ export const getAddonMetaAttrs = (message: proto.IMessage | null | undefined): B
 	}
 
 	const commentTarget = content?.encCommentMessage?.targetMessageKey
-	if (commentTarget?.id) {
-		// WAWebE2EProtoUtils.extractCommentTargetIdAndSenderLid: the author is only named by LID
-		const author = commentTarget.participant ?? undefined
-		return { thread_msg_id: commentTarget.id, ...(isLidUser(author) ? { thread_msg_sender_jid: author! } : {}) }
+	if (commentTarget?.id && isLidUser(commentTarget.participant ?? undefined)) {
+		// the thread is only named together with the LID of its author
+		return { thread_msg_id: commentTarget.id, thread_msg_sender_jid: commentTarget.participant! }
 	}
 
 	if (Number(content?.secretEncryptedMessage?.secretEncType) === SECRET_ENC_TYPE.EVENT_EDIT) {

@@ -740,7 +740,7 @@ export type ForwardBlockReason = 'no-content' | 'view-once' | 'round-video' | 'l
 
 /** A comment on a post in the announcement group of a community. */
 export type CommentOptions = {
-	/** The post to comment on. */
+	/** The post to comment on. It must be in the group you send to, and the LID of its author must be known. */
 	key: WAMessageKey
 	/** The text of the comment. */
 	text: string

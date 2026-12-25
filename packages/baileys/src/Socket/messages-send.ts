@@ -15,6 +15,7 @@ import type {
 	AnyMessageContent,
 	AuthenticationCreds,
 	CacheStore,
+	GroupMetadata,
 	GroupParticipant,
 	MemberLabelOptions,
 	MessageGenerationOptions,
@@ -125,8 +126,8 @@ import {
 	resolveTcTokenJid,
 	shouldSendNewTcToken
 } from '../Utils/tc-token-utils'
+import { getContextInfo, toWireContent } from '../Utils/wire-content'
 import {
-import { toWireContent } from '../Utils/wire-content'
 	areJidsSameUser,
 	assertNodeErrorFree,
 	type BinaryNode,
@@ -1280,7 +1281,9 @@ export const makeMessagesSocket = (
 			newsletterReactionTargetId,
 			groupDirectReceivers,
 			awaitServerAck,
-			encMediaType
+			encMediaType,
+			onGroupMetadata,
+			commentContent
 		}: MessageRelayOptions & {
 			newsletterMutation?: 'edit' | 'revoke'
 			newsletterMessage?: WAMessage
@@ -1299,6 +1302,10 @@ export const makeMessagesSocket = (
 			 * sent with the type of the message inside it (WAWebSendMsgCreateFanoutStanza, originalMediaType)
 			 */
 			encMediaType?: string
+			/** gets the metadata this send uses, before the message is encoded */
+			onGroupMetadata?: (metadata: GroupMetadata) => void
+			/** the comment inside an encrypted comment: its secret is stored, and it is what a report is about */
+			commentContent?: proto.IMessage
 		}
 	) => {
 		const meId = assertMeId(authState.creds)
@@ -1352,7 +1359,7 @@ export const makeMessagesSocket = (
 		if (!isRetryResend) {
 			messageSecretStore.remember(
 				{ remoteJid: destinationJid, fromMe: true, id: msgId },
-				message,
+				commentContent ?? message,
 				unixTimestampSeconds()
 			)
 		}
@@ -1662,6 +1669,12 @@ export const makeMessagesSocket = (
 				const groupData = groupResult.value
 				const senderKeyMap = memoryResult.value
 
+				if (commentContent && !(groupData?.isCommunityAnnounce ?? (await groupMetadata(jid)).isCommunityAnnounce)) {
+					throw new Boom('comment is only supported in the announcement group of a community', { statusCode: 400 })
+				}
+
+				if (groupData) onGroupMetadata?.(groupData)
+
 				if (groupData && isGroup) groupSenderKeys.setCommunityAnnounce(jid, !!groupData.isCommunityAnnounce)
 
 				const participantsList = groupData ? groupData.participants.map(p => p.id) : []
@@ -1903,7 +1916,7 @@ export const makeMessagesSocket = (
 					const encodedProto = proto.Message.encode(toWireContent(patched)).finish()
 					encodedProtoCache.set(patched, encodedProto)
 					const bytes = writeRandomPadMax16(encodedProto)
-					reportingMessage = patched
+					reportingMessage = commentContent ?? patched
 
 					const { ciphertext, senderKeyDistributionMessage } = await signalRepository.encryptGroupMessage({
 						group: destinationJid,
@@ -2213,8 +2226,9 @@ export const makeMessagesSocket = (
 				}
 			}
 
-			const isEventEdit =
-				Number(normalizeMessageContent(message)?.secretEncryptedMessage?.secretEncType) === SECRET_ENC_TYPE.EVENT_EDIT
+			const isEdit =
+				Number(normalizedMsg?.secretEncryptedMessage?.secretEncType) === SECRET_ENC_TYPE.EVENT_EDIT ||
+				protocolMsg?.type === proto.Message.ProtocolMessage.Type.MESSAGE_EDIT
 
 			// WA Web never attaches peer_recipient_* or tctoken to peer (AppStateSync) messages
 			const isPeerMessage = additionalAttributes?.['category'] === 'peer'
@@ -2267,8 +2281,8 @@ export const makeMessagesSocket = (
 					id: msgId,
 					to: destinationJid,
 					type: getMessageType(message),
-					// WAWebSendMsgCommonApi.getEditAttrValue: EVENT_EDIT_ENCRYPTED carries edit="1" (including retries)
-					...(isEventEdit ? { edit: '1' } : {}),
+					// WAWebSendMsgCommonApi.getEditAttrValue: edits carry edit="1", on retries too (WAWebSendMsgCreateDeviceStanza)
+					...(isEdit ? { edit: '1' } : {}),
 					...peerRecipientAttrs,
 					...(additionalAttributes || {})
 				},
@@ -2314,13 +2328,12 @@ export const makeMessagesSocket = (
 				shouldIncludeReportingToken(reportingMessage)
 			) {
 				try {
-					const encoded = encodedProtoCache.get(reportingMessage) ?? proto.Message.encode(reportingMessage).finish()
-					const reportingKey: WAMessageKey = {
-						id: msgId,
-						fromMe: true,
-						remoteJid: destinationJid,
-						participant: participant?.jid
-					}
+					const encoded =
+						encodedProtoCache.get(reportingMessage) ?? proto.Message.encode(toWireContent(reportingMessage)).finish()
+					// a comment is reported by its own text, sent from our LID (WAWebReportingTokenUtils)
+					const reportingKey: WAMessageKey = commentContent
+						? { id: msgId, fromMe: false, remoteJid: destinationJid, participant: jidNormalizedUser(meLid) }
+						: { id: msgId, fromMe: true, remoteJid: destinationJid, participant: participant?.jid }
 					const reportingNode = await getMessageReportingToken(encoded, reportingMessage, reportingKey)
 					if (reportingNode) {
 						;(stanza.content as BinaryNode[]).push(reportingNode)
@@ -3232,7 +3245,7 @@ export const makeMessagesSocket = (
 	}
 
 	/** Content only the socket can build, because it needs the secret of an earlier message */
-	const buildAddonContent = async (jid: string, content: AnyMessageContent) => {
+	const buildAddonContent = async (jid: string, content: AnyMessageContent, commentContent?: proto.IMessage) => {
 		if ('addPollOption' in content && content.addPollOption) {
 			return buildPollAddOptionContent(jid, content.addPollOption)
 		}
@@ -3257,9 +3270,16 @@ export const makeMessagesSocket = (
 				throw new Boom('comment is only supported in the announcement group of a community', { statusCode: 400 })
 			}
 
-			await assertAddonChat('comment', jid, comment.key)
+			if (!comment.key?.id || !comment.key.remoteJid) {
+				throw new Boom('comment requires the key of the message', { statusCode: 400 })
+			}
+
+			if (comment.key.remoteJid !== jid) {
+				throw new Boom('comment must be sent to the group the post is in', { statusCode: 400 })
+			}
+
 			const { secret, jids } = await resolveAddonParent('comment', comment.key, comment.messageSecret)
-			return buildCommentMessage(comment, secret, jids)
+			return buildCommentMessage(comment, secret, jids, commentContent)
 		}
 
 		if ('eventEdit' in content && content.eventEdit) {
@@ -3396,6 +3416,7 @@ export const makeMessagesSocket = (
 			options: MiscMessageGenerationOptions = {}
 		): Promise<WAMessage | undefined> => {
 			const userJid = authState.creds.me!.id
+			const meLid = authState.creds.me?.lid
 			if (options.statusAudience && !isJidStatusBroadcast(jid)) {
 				throw new Boom('statusAudience can only be used with a status@broadcast status', { statusCode: 400 })
 			}
@@ -3581,11 +3602,20 @@ export const makeMessagesSocket = (
 
 				let quoted = options.quoted
 				const isOwnGroupQuote = !!quoted?.key?.fromMe && isJidGroup(quoted.key.remoteJid ?? undefined)
-				if (quoted && isOwnGroupQuote && !quoted.key.addressingMode && !quoted.key.participant && cachedGroupMetadata) {
-					// a message this socket sent doesn't say whether its group names people by LID; look without asking the server
-					const { addressingMode } = (await cachedGroupMetadata(quoted.key.remoteJid!)) ?? {}
+				// a message this socket sent doesn't say whether its group names people by LID
+				const needsQuoteAddressing =
+					quoted && isOwnGroupQuote && !quoted.key.addressingMode && !quoted.key.participant && !!meLid
+				// the send reads the metadata of its own group anyway, but a scheduled message is encrypted before that
+				const readsQuotedGroup = needsQuoteAddressing && quoted!.key.remoteJid === jid && !scheduledTimestamp
+				if (
+					needsQuoteAddressing &&
+					!readsQuotedGroup &&
+					cachedGroupMetadata &&
+					options.useCachedGroupMetadata !== false
+				) {
+					const { addressingMode } = (await cachedGroupMetadata(quoted!.key.remoteJid!)) ?? {}
 					if (addressingMode) {
-						quoted = { ...quoted, key: { ...quoted.key, addressingMode } }
+						quoted = { ...quoted!, key: { ...quoted!.key, addressingMode } }
 					}
 				}
 
@@ -3633,7 +3663,15 @@ export const makeMessagesSocket = (
 					await assertAddonChat(unkeepKey === keepKey ? 'unkeep' : 'keep', jid, keepKey)
 				}
 
-				const addonContent = await buildAddonContent(jid, content)
+				if (isCaptionEdit) {
+					await assertAddonChat('editCaption', jid, content.editCaption.key)
+				}
+
+				const commentContent: proto.IMessage | undefined =
+					'comment' in content && content.comment
+						? { conversation: content.comment.text, messageContextInfo: { messageSecret: randomBytes(32) } }
+						: undefined
+				const addonContent = await buildAddonContent(jid, content, commentContent)
 				const fullMsg = addonContent
 					? generateWAMessageFromContent(jid, addonContent, generationOptions)
 					: await generateWAMessage(jid, content, generationOptions)
@@ -3761,6 +3799,15 @@ export const makeMessagesSocket = (
 						newsletterMessage: fullMsg,
 						newsletterReactionServerId,
 						newsletterReactionTargetId,
+						onGroupMetadata: readsQuotedGroup
+							? ({ addressingMode }) => {
+									const contextInfo = getContextInfo(normalizeMessageContent(fullMsg.message))
+									if (addressingMode === 'lid' && contextInfo?.quotedMessage) {
+										contextInfo.participant = jidNormalizedUser(meLid)
+									}
+								}
+							: undefined,
+						commentContent,
 						// a scheduled message is accepted only once the server acks it
 						...(scheduled ? { awaitServerAck: true, encMediaType } : {})
 					})

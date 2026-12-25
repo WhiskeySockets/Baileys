@@ -1,10 +1,12 @@
 import { jest } from '@jest/globals'
+import { createHmac } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import P from 'pino'
 import { proto } from 'protococktail'
 import type {
 	AnyMessageContent,
 	CommentOptions,
+	GroupMetadata,
 	MiscMessageGenerationOptions,
 	NativeFlowButton,
 	NativeFlowOptions,
@@ -16,6 +18,7 @@ import { makeEventBuffer } from '../../Utils/event-buffer'
 import { unpadRandomMax16 } from '../../Utils/generics'
 import { makeKeyedMutex } from '../../Utils/make-mutex'
 import { decryptMessageAddon } from '../../Utils/message-addon'
+import { getReportingTokenContent, getReportingTokenKey } from '../../Utils/reporting-utils'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren } from '../../WABinary'
 
 const me = '11111:1@s.whatsapp.net'
@@ -25,6 +28,9 @@ const group = '33333@g.us'
 const sendNode = jest.fn<(node: BinaryNode) => Promise<void>>()
 /** Secrets of earlier messages, by message ID */
 const stored = new Map<string, { messageSecret: Uint8Array }>()
+const remember = jest.fn<(key: WAMessageKey, message: proto.IMessage) => void>()
+/** What the server says about any group */
+let serverGroup: Partial<GroupMetadata>
 const registerSocketEndHandler = jest.fn<(handler: () => void) => void>()
 const registerConnectionEndHandler = jest.fn<(handler: () => void) => void>()
 
@@ -41,7 +47,7 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 				transaction: async (work: () => Promise<unknown>) => work()
 			}
 		},
-		groupMetadata: async () => ({ addressingMode: 'pn', participants: [] }),
+		groupMetadata: async () => serverGroup,
 		signalRepository: {
 			lidMapping: { getLIDForPN: async () => null, getPNForLID: async () => null },
 			validateSession: async () => ({ exists: true }),
@@ -65,7 +71,7 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 		registerConnectionEndHandler,
 		sendNode,
 		messageSecretStore: {
-			remember: jest.fn(),
+			remember,
 			forget: jest.fn(),
 			get: async (key: WAMessageKey) => stored.get(key.id!)
 		}
@@ -92,7 +98,10 @@ describe('details of the sent stanza', () => {
 		await sock.userDevicesCache.set('11111@lid', [{ user: '11111', server: 'lid', device: 0 }])
 	}
 
-	beforeEach(() => makeSock())
+	beforeEach(() => {
+		serverGroup = { addressingMode: WAMessageAddressingMode.PN, participants: [] }
+		return makeSock()
+	})
 
 	afterEach(() => {
 		for (const [cleanup] of registerConnectionEndHandler.mock.calls) cleanup()
@@ -117,6 +126,13 @@ describe('details of the sent stanza', () => {
 
 		const message = await sending
 		return { node: node!, message: message! }
+	}
+
+	/** What the first recipient of a stanza decrypts */
+	const contentOf = (node: BinaryNode | undefined) => {
+		const to = getBinaryNodeChild(getBinaryNodeChild(node, 'participants'), 'to')
+		const enc = getBinaryNodeChild(node, 'enc') ?? getBinaryNodeChild(to, 'enc')
+		return proto.Message.decode(unpadRandomMax16(enc!.content as Uint8Array))
 	}
 
 	/** A device asks for a message again; resolves with the stanza of the resend */
@@ -148,6 +164,11 @@ describe('details of the sent stanza', () => {
 			const { node } = await send(jid, { delete: { remoteJid: jid, fromMe: true, id: 'SENT' } })
 			expect(node.attrs.edit).toBe('7')
 			expect(getBinaryNodeChild(node, 'reporting')).toBeUndefined()
+		})
+
+		it('leaves the secret on the returned revoke', async () => {
+			const { message } = await send(peerChat, { delete: { remoteJid: peerChat, fromMe: true, id: 'SENT' } })
+			expect(message.message?.messageContextInfo?.messageSecret).toHaveLength(32)
 		})
 
 		it('goes with an edit', async () => {
@@ -195,6 +216,20 @@ describe('details of the sent stanza', () => {
 			const again = await requestAgain(jid, node.attrs.id!, jid === group ? peerChat : undefined)
 			expect(again?.attrs.id).toBe(node.attrs.id)
 			expect(bizOf(again)).toEqual(merchant)
+		})
+
+		it.each<[NativeFlowOptions['bizMode'], unknown]>([
+			['merchant', merchant],
+			['interactive', nested('order_details')],
+			[undefined, nested('mixed', { v: '9' })]
+		])('goes with a message that mentions a group (%s)', async (bizMode, biz) => {
+			const { node } = await send(group, {
+				interactive: { body: 'Order @120363000000000000@g.us', nativeFlow: { buttons: [order], bizMode } },
+				groupMentions: [{ groupJid: '120363000000000000@g.us', groupSubject: 'Team' }]
+			} as AnyMessageContent)
+			expect(contentOf(node).groupMentionedMessage?.message?.interactiveMessage).toBeTruthy()
+			expect(bizOf(node)).toEqual(biz)
+			expect(bizOf(await requestAgain(group, node.attrs.id!, peerChat))).toEqual(biz)
 		})
 
 		it.each([
@@ -256,6 +291,54 @@ describe('details of the sent stanza', () => {
 			expect(getBinaryNodeChild(node, 'meta')?.attrs).toEqual({ view_once: 'true' })
 		})
 	})
+	describe('wrappers on the wire', () => {
+		const url = 'https://mmg.whatsapp.net/x'
+		const documentMessage = { url, mimetype: 'application/pdf', caption: 'report' }
+		const audioMessage = { url, mimetype: 'audio/ogg; codecs=opus', ptt: true }
+		const forward = (message: proto.IMessage) => ({
+			forward: { key: { remoteJid: peerChat, fromMe: true, id: 'OLD' }, message }
+		})
+
+		it.each([peerChat, group])('go around a document with a caption, also when sent again (%s)', async jid => {
+			const { node, message } = await send(jid, forward({ documentMessage }))
+			expect(message.message?.documentMessage?.caption).toBe('report')
+			expect(message.message?.documentWithCaptionMessage).toBeFalsy()
+
+			for (const sent of [node, await requestAgain(jid, node.attrs.id!, jid === group ? peerChat : undefined)]) {
+				const content = contentOf(sent)
+				expect(content.documentWithCaptionMessage?.message?.documentMessage?.caption).toBe('report')
+				expect(content.documentMessage).toBeFalsy()
+			}
+		})
+
+		it.each([peerChat, group])('mark a voice note that plays once, also when sent again (%s)', async jid => {
+			const message = { viewOnceMessage: { message: { audioMessage: { ...audioMessage, viewOnce: true } } } }
+			await sock.relayMessage(jid, message, { messageId: 'VOICE' })
+			const node = sendNode.mock.calls.at(-1)![0]
+			for (const sent of [node, await requestAgain(jid, 'VOICE', jid === group ? peerChat : undefined)]) {
+				expect(contentOf(sent).viewOnceMessageV2Extension?.message?.audioMessage?.ptt).toBe(true)
+				expect(contentOf(sent).viewOnceMessage).toBeFalsy()
+			}
+		})
+
+		it('go around the new caption of a document', async () => {
+			const key = { remoteJid: peerChat, fromMe: true, id: 'SENT' }
+			const { node, message } = await send(peerChat, { editCaption: { key, mediaType: 'document', caption: 'new' } })
+			expect(message.message?.protocolMessage?.editedMessage?.documentMessage?.caption).toBe('new')
+			const { editedMessage } = contentOf(node).protocolMessage!
+			expect(editedMessage?.documentWithCaptionMessage?.message?.documentMessage?.caption).toBe('new')
+			expect(editedMessage?.documentMessage).toBeFalsy()
+		})
+
+		it('go around a quoted document with a caption', async () => {
+			const quoted = { key: { remoteJid: peerChat, fromMe: false, id: 'DOC' }, message: { documentMessage } }
+			const { node, message } = await send(peerChat, { text: 'reply' }, { quoted })
+			const quote = (content?: proto.IMessage | null) => content?.extendedTextMessage?.contextInfo?.quotedMessage
+			expect(quote(message.message)?.documentMessage?.caption).toBe('report')
+			expect(quote(contentOf(node))?.documentWithCaptionMessage?.message?.documentMessage?.caption).toBe('report')
+			expect(quote(contentOf(node))?.documentMessage).toBeFalsy()
+		})
+	})
 	describe('quotes and group mentions', () => {
 		const ownGroupMessage = {
 			key: { remoteJid: group, fromMe: true, id: 'SENT' },
@@ -279,6 +362,30 @@ describe('details of the sent stanza', () => {
 			expect(ownGroupMessage.key).toEqual({ remoteJid: group, fromMe: true, id: 'SENT' })
 		})
 
+		it.each<[string, MiscMessageGenerationOptions, number]>([
+			['once', {}, 1],
+			['never, if the option says so', { useCachedGroupMetadata: false }, 0]
+		])('reads the cache %s', async (_, options, reads) => {
+			serverGroup.addressingMode = WAMessageAddressingMode.LID
+			const cachedGroupMetadata = jest.fn(async () => serverGroup as GroupMetadata)
+			await makeSock({ cachedGroupMetadata })
+			const { node, message } = await send(group, { text: 'reply' }, { quoted: ownGroupMessage, ...options })
+			expect(cachedGroupMetadata).toHaveBeenCalledTimes(reads)
+			for (const content of [message.message, contentOf(node)]) {
+				expect(content?.extendedTextMessage?.contextInfo?.participant).toBe('99999@lid')
+			}
+		})
+
+		it('looks up the group of a message quoted in another chat', async () => {
+			serverGroup.addressingMode = WAMessageAddressingMode.LID
+			const cachedGroupMetadata = jest.fn(async () => serverGroup as GroupMetadata)
+			await makeSock({ cachedGroupMetadata })
+			const { message } = await send(peerChat, { text: 'reply' }, { quoted: ownGroupMessage })
+			expect(message.message?.extendedTextMessage?.contextInfo?.participant).toBe('99999@lid')
+			await send(peerChat, { text: 'reply' }, { quoted: ownGroupMessage, useCachedGroupMetadata: false })
+			expect(cachedGroupMetadata).toHaveBeenCalledTimes(1)
+		})
+
 		it('names you by phone number when nothing is known about the group', async () => {
 			expect(await quotedParticipant()).toBe('11111@s.whatsapp.net')
 		})
@@ -300,6 +407,18 @@ describe('details of the sent stanza', () => {
 			expect(node.attrs.edit).toBe('1')
 			expect(node.attrs.id).not.toBe('SENT')
 			expect(message.message?.protocolMessage?.editedMessage?.imageMessage?.caption).toBe('new')
+
+			const again = await requestAgain(jid, node.attrs.id!, jid === group ? peerChat : undefined)
+			expect(again?.attrs).toMatchObject({ id: node.attrs.id, edit: '1' })
+		})
+
+		it.each<[string, Partial<WAMessageKey>]>([
+			['of someone else', { fromMe: false }],
+			['of another chat', { remoteJid: '44444@s.whatsapp.net' }]
+		])('are refused for a message %s', async (_, wrong) => {
+			const sending = send(peerChat, { editCaption: { ...editCaption, key: { ...key, ...wrong } } })
+			await expect(sending).rejects.toMatchObject({ output: { statusCode: 400 } })
+			expect(sendNode).not.toHaveBeenCalled()
 		})
 
 		it('are refused in channels', async () => {
@@ -311,8 +430,7 @@ describe('details of the sent stanza', () => {
 		const author = '77777@lid'
 		const post: WAMessageKey = { remoteJid: group, fromMe: false, id: 'POST', participant: author }
 		const messageSecret = new Uint8Array(32).fill(5)
-		const contentOf = (node: BinaryNode) =>
-			proto.Message.decode(unpadRandomMax16(getBinaryNodeChild(node, 'enc')!.content as Uint8Array))
+		beforeEach(() => (serverGroup.isCommunityAnnounce = true))
 
 		it('are encrypted with the secret of the post and name its thread', async () => {
 			stored.set('POST', { messageSecret })
@@ -366,11 +484,53 @@ describe('details of the sent stanza', () => {
 			})
 		})
 
-		it('leave out an author whose LID is not known', async () => {
-			const { node } = await send(group, {
-				comment: { key: { ...post, participant: peerChat }, text: 'nice', messageSecret }
+		it('keep their own secret, and are reported by their own text', async () => {
+			const { node } = await send(group, { comment: { key: post, text: 'nice', messageSecret } })
+			const [key, content] = remember.mock.calls.at(-1)!
+			expect(key).toEqual({ remoteJid: group, fromMe: true, id: node.attrs.id })
+			const ownSecret = content.messageContextInfo!.messageSecret!
+			expect(ownSecret).toHaveLength(32)
+			expect(ownSecret).not.toEqual(messageSecret)
+
+			// the same secret travels inside the encrypted part, and makes the token (WAWebReportingTokenUtils)
+			const opened = await decryptMessageAddon(
+				{
+					key: { remoteJid: group, fromMe: false, id: node.attrs.id, participant: '99999@lid' },
+					message: contentOf(node)
+				},
+				{ me: { id: '88888@s.whatsapp.net', lid: '88888@lid' }, getParent: async () => ({ messageSecret }) }
+			)
+			const inner = opened.ok && opened.kind === 'encComment' ? opened.message : undefined
+			expect(inner?.messageContextInfo?.messageSecret).toEqual(ownSecret)
+			const tokenKey = getReportingTokenKey(ownSecret, node.attrs.id!, '99999@lid', group)
+			const token = createHmac('sha256', tokenKey)
+				.update(getReportingTokenContent(proto.Message.encode({ conversation: 'nice' }).finish())!)
+				.digest()
+				.subarray(0, 16)
+			const reporting = getBinaryNodeChild(node, 'reporting')
+			expect(getBinaryNodeChild(reporting, 'reporting_token')?.content).toEqual(token)
+		})
+
+		it.each([
+			['the cache says it is a normal group', false, true],
+			['the server says so, as the cache does not know', undefined, false]
+		])('are refused when %s', async (_, cached, server) => {
+			serverGroup.isCommunityAnnounce = server
+			await makeSock({
+				cachedGroupMetadata: async () => ({ ...serverGroup, isCommunityAnnounce: cached }) as GroupMetadata
 			})
-			expect(getBinaryNodeChild(node, 'meta')?.attrs).toEqual({ thread_msg_id: 'POST' })
+			await expect(send(group, { comment: { key: post, text: 'nice', messageSecret } })).rejects.toMatchObject({
+				output: { statusCode: 400 }
+			})
+			expect(sendNode).not.toHaveBeenCalled()
+		})
+
+		it('go out when only the server knows it is an announcement group', async () => {
+			await makeSock({
+				cachedGroupMetadata: async () => ({ ...serverGroup, isCommunityAnnounce: undefined }) as GroupMetadata
+			})
+			const { node } = await send(group, { comment: { key: post, text: 'nice', messageSecret } })
+			expect(getBinaryNodeChild(node, 'meta')?.attrs.thread_msg_id).toBe('POST')
 		})
 
 		it.each<[string, string, Partial<CommentOptions>]>([
@@ -378,6 +538,12 @@ describe('details of the sent stanza', () => {
 			['without a text', group, { text: ' ' }],
 			['on a post without an author', group, { key: { ...post, participant: undefined } }],
 			['on a post of another group', group, { key: { ...post, remoteJid: '44444@g.us' } }],
+			[
+				'on a post whose other address is this group',
+				group,
+				{ key: { ...post, remoteJid: '44444@g.us', remoteJidAlt: group } }
+			],
+			['on a post by an author without a known LID', group, { key: { ...post, participant: peerChat } }],
 			['outside of groups', peerChat, {}]
 		])('are refused %s', async (_, jid, wrong) => {
 			await expect(send(jid, { comment: { key: post, text: 'nice', messageSecret, ...wrong } })).rejects.toMatchObject({
