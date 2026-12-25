@@ -76,6 +76,13 @@ export class FrameCodec {
 		}
 	}
 
+	/** Copies what is not read yet, so that the caller can use the memory of its chunks again. */
+	detach(): void {
+		this.chunk = Buffer.concat([this.chunk.subarray(this.offset), ...this.later])
+		this.offset = 0
+		this.later.length = 0
+	}
+
 	/** Goes on to the next chunk when this one is read. Returns `false` when there is none. */
 	private hasBytes(): boolean {
 		if (this.offset < this.chunk.length) {

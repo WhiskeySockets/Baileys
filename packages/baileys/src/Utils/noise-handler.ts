@@ -174,7 +174,8 @@ export const makeNoiseHandler = ({
 	}
 
 	const startTransport = () => {
-		if (shouldUseNodeNoiseTransport()) {
+		// baileys-core up to 0.6.1 can't hand over the keys, so it encrypts the frames itself
+		if ('finishInitWithKeys' in session && shouldUseNodeNoiseTransport()) {
 			const state = runNoise(() => session.finishInitWithKeys())
 			transport = new NodeNoiseTransport(state.subarray(0, 32), state.subarray(32, 64), state.subarray(64))
 			state.fill(0)
@@ -234,7 +235,12 @@ export const makeNoiseHandler = ({
 					return
 				}
 
-				await drainFrames(onFrame)
+				try {
+					await drainFrames(onFrame)
+				} catch (error) {
+					frameCodec.detach()
+					throw error
+				}
 			})
 	}
 }

@@ -1,27 +1,18 @@
 import { jest } from '@jest/globals'
 import { NoiseSession } from 'baileys-core'
 import { randomBytes, randomInt } from 'crypto'
+import { isDeepStrictEqual } from 'util'
 import { deflateSync } from 'zlib'
 import { NOISE_WA_HEADER } from '../../Defaults'
-import { aesDecryptGCM, aesEncryptGCM, Curve, hkdf } from '../../Utils/crypto'
-import { __testOnly_ivForCounter, makeNoiseHandler } from '../../Utils/noise-handler'
+import { Curve } from '../../Utils/crypto'
+import { makeNoiseHandler } from '../../Utils/noise-handler'
 import { FrameCodec, NodeNoiseTransport } from '../../Utils/noise-transport'
 import type { BinaryNode } from '../../WABinary'
 import { decodeBinaryNode, encodeBinaryNode } from '../../WABinary'
+import { ack, exchangeFramesAfterHandshake, frameBytes, logger, makeServer } from '../fixtures/noise-server'
 
-const NOISE_MODE = Buffer.from('Noise_XX_25519_AESGCM_SHA256\0\0\0\0')
-const NO_DATA = Buffer.alloc(0)
 const ROUTING_INFO = Buffer.from([8, 2, 8, 18, 8, 13])
 
-const logger: any = { level: 'silent', trace: jest.fn(), child: () => logger }
-
-const frameBytes = (payload: Uint8Array) => {
-	const length = Buffer.alloc(3)
-	length.writeUIntBE(payload.length, 0, 3)
-	return Buffer.concat([length, payload])
-}
-
-const ack = (id: string | number): BinaryNode => ({ tag: 'ack', attrs: { id: `${id}` } })
 const message = (id: string | number, size: number): BinaryNode => ({
 	tag: 'message',
 	attrs: { id: `${id}` },
@@ -31,19 +22,11 @@ const message = (id: string | number, size: number): BinaryNode => ({
 const compressed = (node: BinaryNode) =>
 	Buffer.concat([Buffer.from([2]), deflateSync(encodeBinaryNode(node).subarray(1))])
 
-/** The server's side, after a handshake in which no secret was mixed in: all keys come from the name of the protocol. */
-const makeServer = () => {
-	const keys = hkdf(NO_DATA, 64, { salt: NOISE_MODE, info: '' })
-	let written = 0
-	let read = 0
-	return {
-		send: (payload: Uint8Array) =>
-			frameBytes(aesEncryptGCM(payload, keys.subarray(32), __testOnly_ivForCounter(written++), NO_DATA)),
-		/** `start` is where the frame begins, behind the header of the connection */
-		read: (wire: Buffer, start = 0) => {
-			expect(wire.readUIntBE(start, 3)).toBe(wire.length - start - 3)
-			return aesDecryptGCM(wire.subarray(start + 3), keys.subarray(0, 32), __testOnly_ivForCounter(read++), NO_DATA)
-		}
+/** `toEqual` takes seconds for this many bytes, so it only has to show a difference. */
+const expectSame = (got: unknown, expected: unknown) => {
+	if (!isDeepStrictEqual(got, expected)) {
+		expect(got).toEqual(expected)
+		throw new Error('not of the same type')
 	}
 }
 
@@ -160,7 +143,7 @@ describe.each(['node', 'wasm'])('Noise transport frames, encrypted by %s', backe
 					expected.push(error instanceof Error ? error.message : error)
 				}
 
-				expect(got).toEqual(expected)
+				expectSame(got, expected)
 			}
 		}
 
@@ -185,6 +168,19 @@ describe.each(['node', 'wasm'])('Noise transport frames, encrypted by %s', backe
 		expect(received).toEqual([ack(1)])
 		await handler.decodeFrame(next!, onFrame)
 		expect(received).toEqual([ack(1), ack(3)])
+	})
+
+	it('still reads the frames behind a damaged one when the caller has used its buffer again', async () => {
+		const { handler, server } = await makeConnected()
+		const [bad, second, third] = [ack(1), ack(2), ack(3)].map(node => server.send(encodeBinaryNode(node)))
+		bad![10]! ^= 1
+		const input = Buffer.concat([bad!, second!, third!.subarray(0, 9)])
+		const received: unknown[] = []
+		const onFrame = (node: unknown) => received.push(node)
+		await expect(handler.decodeFrame(input, onFrame)).rejects.toThrow('Decryption failed')
+		input.fill(0)
+		await handler.decodeFrame(third!.subarray(9), onFrame)
+		expect(received).toEqual([ack(2), ack(3)])
 	})
 
 	it('reads a frame that is split at any byte', async () => {
@@ -225,6 +221,11 @@ describe.each(['node', 'wasm'])('Noise transport frames, encrypted by %s', backe
 		// plain arrays, as from the core: a Buffer has another `slice` and `toString`
 		expect(received.map(frame => frame.constructor)).toEqual([Uint8Array, Uint8Array])
 	})
+})
+
+it.each(['node', 'wasm'])('ends a whole handshake with working keys in both directions (%s)', async backend => {
+	process.env.BAILEYS_CORE_NOISE_BACKEND = backend
+	await exchangeFramesAfterHandshake()
 })
 
 describe('NodeNoiseTransport', () => {
@@ -270,7 +271,10 @@ describe('FrameCodec', () => {
 
 			read(Infinity)
 			// compared at the end: a frame may not change after it was handed out
-			expect(frames.map(frame => Buffer.from(frame))).toEqual(payloads)
+			expectSame(
+				frames.map(frame => Buffer.from(frame)),
+				payloads
+			)
 		}
 	})
 
