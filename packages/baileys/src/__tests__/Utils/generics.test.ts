@@ -1,11 +1,13 @@
 import { jest } from '@jest/globals'
+import Long from 'long'
 import { DEFAULT_CONNECTION_CONFIG } from '../../Defaults'
 import {
 	BufferJSON,
 	fetchLatestBaileysVersion,
 	fetchLatestWaWebVersion,
 	generateRegistrationId,
-	runDetached
+	runDetached,
+	toNumber
 } from '../../Utils/generics'
 
 const baileysVersion = DEFAULT_CONNECTION_CONFIG.version
@@ -320,5 +322,54 @@ describe('generateRegistrationId', () => {
 		expect(ids.filter(id => id > 255).length).toBeGreaterThan(SAMPLES * 0.9)
 		// Upper bits (8..13) should be exercised
 		expect(ids.some(id => (id & 0x2000) !== 0)).toBe(true)
+	})
+})
+
+describe('toNumber', () => {
+	it('returns plain numbers and defaults nullish values to 0', () => {
+		expect(toNumber(undefined)).toBe(0)
+		expect(toNumber(null)).toBe(0)
+		expect(toNumber(0)).toBe(0)
+		expect(toNumber(42)).toBe(42)
+		expect(toNumber(-42)).toBe(-42)
+		expect(toNumber(1700000000000)).toBe(1700000000000)
+	})
+
+	it('converts Long instances via toNumber()', () => {
+		expect(toNumber(Long.fromNumber(0, true))).toBe(0)
+		expect(toNumber(Long.fromNumber(1700000000000, true))).toBe(1700000000000)
+		expect(toNumber(Long.fromNumber(3000000000, true))).toBe(3000000000)
+		expect(toNumber(Long.fromNumber(-1700000000000, false))).toBe(-1700000000000)
+	})
+
+	it('preserves full 64-bit values for JSON-deserialized Long objects', () => {
+		const cases: Array<[number, boolean]> = [
+			[0, true],
+			[0, false],
+			[1700000000, true],
+			[1700000000000, true],
+			[1700000000000, false],
+			[3000000000, true],
+			[3000000000, false],
+			[0xffffffff, true],
+			[0x100000000, true],
+			[-1, false],
+			[-2147483648, false],
+			[-1700000000000, false],
+			[Number.MAX_SAFE_INTEGER, true],
+			[Number.MAX_SAFE_INTEGER, false],
+			[Number.MIN_SAFE_INTEGER, false]
+		]
+
+		for (const [value, unsigned] of cases) {
+			const plainLong = JSON.parse(JSON.stringify(Long.fromNumber(value, unsigned))) as Long
+			expect(toNumber(plainLong)).toBe(value)
+		}
+	})
+
+	it('handles partial Long-like objects with only low set', () => {
+		expect(toNumber({ low: 123 } as Long)).toBe(123)
+		expect(toNumber({ low: -5 } as Long)).toBe(-5)
+		expect(toNumber({ low: -1, unsigned: true } as Long)).toBe(0xffffffff)
 	})
 })
