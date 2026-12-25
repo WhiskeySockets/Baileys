@@ -3954,9 +3954,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await handleMessage(node)
 	}
 
+	/** A live message that waited behind the backlog still sends its events right away. */
+	const handleQueuedMessage = (node: BinaryNode) =>
+		node.attrs.offline ? handleMessage(node) : processNodeWithBuffer(node, 'processing message', handleMessage)
+
 	const offlineNodeProcessor = makeOfflineNodeProcessor(
 		new Map<MessageType, (node: BinaryNode) => Promise<void>>([
-			['message', handleMessage],
+			['message', handleQueuedMessage],
 			['status', handleStatus],
 			['call', handleCall],
 			['receipt', handleReceipt],
@@ -4011,9 +4015,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			callHandlerAcks.set(node, runCallStanzaHandler(node))
 		}
 
-		const isOffline = !!node.attrs.offline
-
-		if (isOffline) {
+		// A live message may need the sender key that one in the backlog brings. If it went first, the sender would
+		// give out the key again from a later position, and the backlog could no longer be read.
+		if (node.attrs.offline || offlineNodeProcessor.hasEarlier(type, node)) {
 			offlineNodeProcessor.enqueue(type, node)
 		} else {
 			await processNodeWithBuffer(node, identifier, exec)
@@ -4166,6 +4170,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		sendActiveReceipts = false
 		passkeyRequiredNotified = false
 		lastReachoutTimelockRefreshTs = undefined
+		offlineNodeProcessor.clearMessages()
 	})
 
 	async function pruneExpiredTcTokens() {

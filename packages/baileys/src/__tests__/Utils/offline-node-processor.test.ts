@@ -62,6 +62,79 @@ describe('makeOfflineNodeProcessor', () => {
 			expect(processed).toEqual(['msg-1', 'msg-2', 'msg-3'])
 		})
 
+		it('should know which sender keys an earlier message may still bring', async () => {
+			const finish: Array<() => void> = []
+			const handler = jest
+				.fn<(node: BinaryNode) => Promise<void>>()
+				.mockImplementation(() => new Promise(resolve => finish.push(resolve)))
+			const inChat = (from: string, participant?: string): BinaryNode => ({
+				tag: 'message',
+				attrs: { id: 'msg', from, ...(participant ? { participant } : {}) }
+			})
+			const group = '120363000000000001@g.us'
+
+			const processor = createProcessor(new Map([['message', handler]]))
+			expect(processor.hasEarlier('message', inChat(group, 'a@lid'))).toBe(false)
+			processor.enqueue('message', inChat(group, 'a@lid'))
+			processor.enqueue('message', inChat(group, 'a@lid'))
+			processor.enqueue('message', inChat('b@lid'))
+
+			expect(processor.hasEarlier('message', inChat(group, 'a@lid'))).toBe(true)
+			expect(processor.hasEarlier('receipt', inChat(group, 'a@lid'))).toBe(false)
+			expect(processor.hasEarlier('status', inChat(group, 'a@lid'))).toBe(false)
+			// another person's key, and a direct chat, which has none
+			expect(processor.hasEarlier('message', inChat(group, 'c@lid'))).toBe(false)
+			expect(processor.hasEarlier('message', inChat('b@lid'))).toBe(false)
+
+			finish.shift()!()
+			await new Promise(r => setTimeout(r, 10))
+			// the last one is being handled, no longer queued
+			expect(processor.hasEarlier('message', inChat(group, 'a@lid'))).toBe(true)
+			finish.shift()!()
+			await new Promise(r => setTimeout(r, 10))
+			expect(processor.hasEarlier('message', inChat(group, 'a@lid'))).toBe(false)
+			finish.shift()!()
+		})
+
+		it.each([
+			['was closed', false],
+			['is still open', true]
+		])('should leave messages to the next connection, but keep calls, when the socket %s', async (_name, isOpen) => {
+			const processed: string[] = []
+			let finish!: () => void
+			const handler = async (node: BinaryNode) => {
+				processed.push(node.attrs.id!)
+				if (node.attrs.id === 'msg-1') await new Promise<void>(resolve => (finish = resolve))
+			}
+
+			const processor = createProcessor(
+				new Map([
+					['message', handler],
+					['call', handler]
+				])
+			)
+			const inGroup = (id: string) => {
+				const node = makeNode(id)
+				return { ...node, attrs: { ...node.attrs, from: '120363000000000001@g.us', participant: 'a@lid' } }
+			}
+
+			processor.enqueue('message', inGroup('msg-1'))
+			processor.enqueue('message', inGroup('msg-2'))
+			processor.enqueue('call', makeNode('call-1', 'call'))
+			isWsOpen = isOpen
+			processor.clearMessages()
+			expect(processor.hasEarlier('message', inGroup('msg-3'))).toBe(true)
+			finish()
+			await new Promise(r => setTimeout(r, 10))
+			expect(processed).toEqual(isOpen ? ['msg-1', 'call-1'] : ['msg-1'])
+			expect(processor.hasEarlier('message', inGroup('msg-3'))).toBe(false)
+			// delivered again on the next connection
+			isWsOpen = true
+			processor.enqueue('message', inGroup('msg-2'))
+			await new Promise(r => setTimeout(r, 10))
+			expect(processed).toEqual(['msg-1', 'call-1', 'msg-2'])
+		})
+
 		it('should dispatch nodes to correct handler by type', async () => {
 			const messageIds: string[] = []
 			const callIds: string[] = []
