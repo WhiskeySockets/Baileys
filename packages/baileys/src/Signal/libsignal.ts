@@ -285,10 +285,9 @@ export function makeLibSignalRepository(
 	 */
 	const moveSessions: SessionGroupMover = async pairs => {
 		const locks = locksOf.get(auth.keys)
+		if (!locks || !sqliteStores.has(auth.keys) || parsedKeys.isInTransaction()) return pairs
 		// an app that replaced how a pair is saved still gets each one
-		const { storeLIDPNMappings } = LIDMappingStore.prototype
-		if (!locks || !sqliteStores.has(auth.keys)) return pairs
-		if (parsedKeys.isInTransaction() || lidMapping.storeLIDPNMappings !== storeLIDPNMappings) return pairs
+		if (lidMapping.storeLIDPNMappings !== pairSaves.original) return pairs
 
 		const alone = new Set<LIDMapping>()
 		const together: LIDMapping[] = []

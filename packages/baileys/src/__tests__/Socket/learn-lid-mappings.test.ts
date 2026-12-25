@@ -36,6 +36,7 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { makeSocket } = await import('../../Socket/socket')
+const { LIDMappingStore } = await import('../../Signal/lid-mapping')
 
 const logger = P({ level: 'silent' })
 const openSession = () =>
@@ -381,5 +382,29 @@ describe('saving the pairs of a member list', () => {
 		if (name === 'migrateSession') expect(moved).toEqual([pn(0), pn(1), pn(2)])
 		else expect(saved).toEqual([pair(0), pair(1), pair(2)])
 		for (let i = 0; i < 3; i++) expectMoved(data, i)
+	})
+
+	it('calls an own storeLIDPNMappings on the class for each contact', async () => {
+		const saved: LIDMapping[] = []
+		const { storeLIDPNMappings } = LIDMappingStore.prototype
+		const replaced = jest.spyOn(LIDMappingStore.prototype, 'storeLIDPNMappings').mockImplementation(async function (
+			this: InstanceType<typeof LIDMappingStore>,
+			pairs
+		) {
+			if (pairs.length === 1) saved.push(...pairs)
+			return storeLIDPNMappings.call(this, pairs, { emit: false })
+		})
+		try {
+			const { sock, data } = await connect(3)
+			const received: LIDMapping[] = []
+			sock.ev.on('lid-mapping.update', mapping => received.push(mapping))
+			await sock.learnLIDMappings([pair(0), pair(1), pair(2)])
+
+			expect(saved).toEqual([pair(0), pair(1), pair(2)])
+			expect(received).toEqual([])
+			for (let i = 0; i < 3; i++) expectMoved(data, i)
+		} finally {
+			replaced.mockRestore()
+		}
 	})
 })

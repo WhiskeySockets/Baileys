@@ -467,6 +467,8 @@ export class LIDMappingStore {
 
 /** For what saves pairs together with something else. See `planPairs`. */
 export const pairSaves = {
+	/** `storeLIDPNMappings` as it is here, to find out if an app put its own in its place, also on the class */
+	original: LIDMappingStore.prototype.storeLIDPNMappings,
 	plan: (store: LIDMappingStore, pairs: LIDMapping[]) => store['planPairs'](store['unsavedPairs'](pairs)),
 	end: (store: LIDMappingStore, plan: PlannedPairs, saved: boolean) => store['endSave'](plan, { saved })
 }
