@@ -81,6 +81,14 @@ describe('Reporting Utils', () => {
 			return undefined
 		}
 
+		it('computes the token from the encoded message without its padding', async () => {
+			const msg = withSecret({ conversation: 'Sync check' })
+			const bytes = proto.Message.encode(msg).finish()
+			const result = await getMessageReportingToken(bytes, msg, createKey())
+			expect(result?.tag).toBe('reporting')
+			expect(getToken(result)).toHaveLength(16)
+		})
+
 		it('should return null when message secret is missing', async () => {
 			const msg: proto.IMessage = { conversation: 'Hello' }
 			expect(await getMessageReportingToken(encode(msg), msg, createKey())).toBeNull()
