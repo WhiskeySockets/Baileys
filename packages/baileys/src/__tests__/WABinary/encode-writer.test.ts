@@ -172,6 +172,25 @@ describe('encodeBinaryNode', () => {
 		expect(encode(encodeBinaryNode)).toEqual(encode(encodeWithArray))
 	})
 
+	it('adds nothing to the array of the caller for a byte that cannot be stored', () => {
+		const notANumber = {
+			valueOf: () => {
+				throw new TypeError('not a number')
+			}
+		}
+		const tables = { TOKEN_MAP, TAGS: { ...TAGS, BINARY_8: notANumber } } as unknown as Parameters<
+			typeof encodeBinaryNode
+		>[1]
+		const buffer: number[] = []
+		const before: number[] = []
+		encodeBinaryNode({ tag: 'enc', attrs: {}, content: new Uint8Array(200).fill(255) })
+
+		expect(() => encodeBinaryNode(bytesNode(5), tables, buffer)).toThrow('not a number')
+		expect(() => encodeWithArray(bytesNode(5), tables, before)).toThrow('not a number')
+
+		expect(buffer).toEqual(before)
+	})
+
 	it.each([123456789, {}, () => {}])('rejects a tag that is not a string: %p', tag => {
 		const node = { tag, attrs: {} } as unknown as BinaryNode
 

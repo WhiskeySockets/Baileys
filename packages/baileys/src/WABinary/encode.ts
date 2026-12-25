@@ -119,7 +119,7 @@ const isPackable = (str: string, maxLength: number, test: (code: number) => bool
 
 /**
  * Writes nodes into memory that grows as needed. The memory still has bytes of earlier nodes in it, so `length` must
- * never move further than what was written. Only `pushByte` and `writeBytes` move it.
+ * never move further than what was written. Only `pushByte` and `writeBytes` move it, after the bytes are stored.
  */
 class NodeWriter {
 	private length = 0
@@ -155,7 +155,8 @@ class NodeWriter {
 			this.reserve(1)
 		}
 
-		this.memory[this.length++] = value
+		this.memory[this.length] = value
+		this.length++
 	}
 
 	private pushInt(value: number, bytes: number) {
