@@ -26,35 +26,39 @@ const finishSidecarHmac = (hmac: Crypto.Hmac) => hmac.digest().subarray(0, SIDEC
  */
 export const createStreamingSidecar = (macKey: Uint8Array, iv: Uint8Array) => {
 	const hashes: Uint8Array[] = []
-	let pending: Buffer = Buffer.from(iv)
-	let offset = 0
+	const windowSize = STREAMING_CHUNK_SIZE + AES_BLOCK_SIZE
+	const overlap = Buffer.allocUnsafe(AES_BLOCK_SIZE)
+	let hmac = Crypto.createHmac('sha256', macKey).update(iv)
+	let chunkBytes = iv.length
 
 	const update = (buff: Uint8Array) => {
-		// Advance an offset over the buffered bytes instead of copying per slice so a
-		// single large Buffer input stays linear rather than quadratic.
-		const remainder = pending.subarray(offset)
-		if (remainder.length) {
-			pending = Buffer.concat([remainder, buff])
-		} else {
-			pending = Buffer.isBuffer(buff) ? buff : Buffer.from(buff)
-		}
+		const buf = Buffer.isBuffer(buff) ? buff : Buffer.from(buff.buffer, buff.byteOffset, buff.byteLength)
+		let pos = 0
+		while (pos < buf.length) {
+			const take = Math.min(windowSize - chunkBytes, buf.length - pos)
+			const slice = buf.subarray(pos, pos + take)
+			hmac.update(slice)
 
-		offset = 0
-		while (pending.length - offset >= STREAMING_CHUNK_SIZE + AES_BLOCK_SIZE) {
-			hashes.push(
-				Crypto.createHmac('sha256', macKey)
-					.update(pending.subarray(offset, offset + STREAMING_CHUNK_SIZE + AES_BLOCK_SIZE))
-					.digest()
-					.subarray(0, SIDECAR_ENTRY_LENGTH)
-			)
-			offset += STREAMING_CHUNK_SIZE
+			const winEnd = chunkBytes + take
+			if (winEnd > STREAMING_CHUNK_SIZE) {
+				const overlapStart = Math.max(chunkBytes, STREAMING_CHUNK_SIZE)
+				slice.copy(overlap, overlapStart - STREAMING_CHUNK_SIZE, overlapStart - chunkBytes, take)
+			}
+
+			chunkBytes = winEnd
+			pos += take
+
+			if (chunkBytes === windowSize) {
+				hashes.push(hmac.digest().subarray(0, SIDECAR_ENTRY_LENGTH))
+				hmac = Crypto.createHmac('sha256', macKey).update(overlap)
+				chunkBytes = AES_BLOCK_SIZE
+			}
 		}
 	}
 
 	const finalize = () => {
-		const remainder = pending.subarray(offset)
-		if (remainder.length > AES_BLOCK_SIZE) {
-			hashes.push(Crypto.createHmac('sha256', macKey).update(remainder).digest().subarray(0, SIDECAR_ENTRY_LENGTH))
+		if (chunkBytes > AES_BLOCK_SIZE) {
+			hashes.push(hmac.digest().subarray(0, SIDECAR_ENTRY_LENGTH))
 		}
 
 		return hashes.length ? Buffer.concat(hashes) : undefined
