@@ -559,6 +559,9 @@ export const makeSocket = (config: SocketConfig) => {
 	const learnLIDMappings = async (pairs: LIDMapping[]) => {
 		if (!pairs.length) return
 		const { lidMapping } = signalRepository
+		if (lidMapping.movesSessions) return lidMapping.storeLIDPNMappings(pairs)
+
+		// a custom repository with a mapping store of its own
 		const known = await lidMapping.getLIDsForPNs(
 			pairs.map(({ pn }) => pn),
 			{ useUSync: false }
@@ -1941,8 +1944,8 @@ export const makeSocket = (config: SocketConfig) => {
 					// Store our own LID-PN mapping
 					await signalRepository.lidMapping.storeLIDPNMappings([{ lid: myLID, pn: myPN }])
 
-					// Migrate our own sessions; migrateSession uses any stored device-list,
-					// or falls back to stored session ids / primary device 0 plus our own device.
+					// Migrate our own sessions, also when the mapping was there already; migrateSession uses any
+					// stored device-list, or falls back to stored session ids / primary device 0 plus our own device.
 					await signalRepository.migrateSession(myPN, myLID)
 
 					logger.info({ myPN, myLID }, 'Own LID session created successfully')

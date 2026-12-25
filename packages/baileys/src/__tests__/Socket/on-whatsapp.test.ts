@@ -314,8 +314,13 @@ describe('onWhatsApp with LIDs and PN-LID resolution (#1522)', () => {
 			}
 		])
 
+	/** like the mapping store of a custom repository */
+	const leaveMovesToCaller = (sock: ReturnType<typeof makeTestSocket>['sock']) =>
+		Object.defineProperty(sock.signalRepository.lidMapping, 'movesSessions', { value: false })
+
 	it('moves the session to the LID before saving a new pair, and only once', async () => {
 		const { sock } = makeTestSocket(phoneReply)
+		leaveMovesToCaller(sock)
 		const { lidMapping } = sock.signalRepository
 		jest.spyOn(sock.signalRepository, 'pnsWithSession').mockImplementation(async pns => pns)
 		const savedAtMigration: (string | null)[] = []
@@ -349,6 +354,7 @@ describe('onWhatsApp with LIDs and PN-LID resolution (#1522)', () => {
 				)
 			)
 		)
+		leaveMovesToCaller(sock)
 		const { lidMapping } = sock.signalRepository
 		if (fails) jest.spyOn(lidMapping, 'storeLIDPNMappings').mockRejectedValueOnce(new Error('store is down'))
 		jest.spyOn(sock.signalRepository, 'pnsWithSession').mockImplementation(async pns => pns)
@@ -366,6 +372,7 @@ describe('onWhatsApp with LIDs and PN-LID resolution (#1522)', () => {
 	it('only tries to move sessions of contacts that may have one', async () => {
 		const { sock, data } = makeTestSocket(phoneReply)
 		const stranger = { lid: '20641234567801@lid', pn: '595981123465@s.whatsapp.net' }
+		leaveMovesToCaller(sock)
 		data['device-list'] = { '595981123463': ['0'] }
 		const migrate = jest.spyOn(sock.signalRepository, 'migrateSession')
 
@@ -378,6 +385,7 @@ describe('onWhatsApp with LIDs and PN-LID resolution (#1522)', () => {
 
 	it('tries every new pair when a custom repository cannot tell who has a session', async () => {
 		const { sock } = makeTestSocket(phoneReply)
+		leaveMovesToCaller(sock)
 		sock.signalRepository.pnsWithSession = undefined
 		const migrate = jest.spyOn(sock.signalRepository, 'migrateSession')
 

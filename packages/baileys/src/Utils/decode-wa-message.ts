@@ -16,6 +16,7 @@ import {
 	isJidStatusBroadcast,
 	isLidUser,
 	isPnUser,
+	jidDecode,
 	jidNormalizedUser
 	//	transferDevice
 } from '../WABinary'
@@ -37,8 +38,12 @@ export const getDecryptionJid = async (sender: string, repository: SignalReposit
 		return sender
 	}
 
-	const mapped = await repository.lidMapping.getLIDForPN(sender)
-	return mapped || sender
+	try {
+		return (await repository.lidMapping.getLIDForPN(sender)) || sender
+	} catch {
+		// The message can still be opened at the phone number, or asked for again. An error to the server would lose it.
+		return sender
+	}
 }
 
 const storeMappingFromEnvelope = async (
@@ -54,7 +59,12 @@ const storeMappingFromEnvelope = async (
 	if (senderAlt && isLidUser(senderAlt) && isPnUser(sender) && decryptionJid === sender) {
 		try {
 			await repository.lidMapping.storeLIDPNMappings([{ lid: senderAlt, pn: sender }])
-			await repository.migrateSession(sender, senderAlt)
+			// When someone else saved the pair since it was looked up, only the devices known to them have moved, and the
+			// phone always is. A custom repository can have a mapping store that moves nothing.
+			if (!repository.lidMapping.movesSessions || jidDecode(sender)?.device) {
+				await repository.migrateSession(sender, senderAlt)
+			}
+
 			logger.debug({ sender, senderAlt }, 'Stored LID mapping from envelope')
 		} catch (error) {
 			logger.warn({ sender, senderAlt, error }, 'Failed to store LID mapping')

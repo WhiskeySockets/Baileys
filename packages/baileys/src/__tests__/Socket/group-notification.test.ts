@@ -3,6 +3,7 @@ import { AbstractSocketClient } from '../../Socket/Client/types'
 import type { Contact, GroupMetadata, SocketConfig, WAMessage } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 import { decodeBinaryNode } from '../../WABinary'
+import fixture from '../fixtures/legacy-session-rc9.json'
 
 /** every node the socket sent, decoded */
 const sent: BinaryNode[] = []
@@ -581,17 +582,24 @@ describe('w:gp2 and devices notification LID-PN mapping storage', () => {
 		)
 	})
 
-	it('moves the session of the device a devices notification names', async () => {
-		const migrate = jest.spyOn(client.sock.signalRepository, 'migrateSession')
-		jest.spyOn(client.sock.signalRepository, 'pnsWithSession').mockImplementation(async pns => pns)
-		const device = REQUESTER_PN.replace('@', ':3@')
+	it('moves the sessions of the devices a devices notification names', async () => {
+		const { keys } = client.sock.authState
+		const [session] = Object.values(fixture.bob.store.session) as any[]
+		await keys.set({ session: { '15550000002.3': session, '15550000002.5': session } })
 		await client.receive({
 			tag: 'notification',
 			attrs: { id: 'dev-2', type: 'devices', from: REQUESTER_PN, lid: REQUESTER_LID, t: '1700000000' },
-			content: [{ tag: 'remove', attrs: {}, content: [{ tag: 'device', attrs: { jid: device } }] }]
+			content: [
+				{
+					tag: 'add',
+					attrs: {},
+					content: [3, 5].map(id => ({ tag: 'device', attrs: { jid: REQUESTER_PN.replace('@', `:${id}@`) } }))
+				}
+			]
 		})
 
-		expect(migrate).toHaveBeenCalledWith(device, REQUESTER_LID)
+		const moved = ['200000000000001_1.3', '200000000000001_1.5']
+		expect(Object.keys(await keys.get('session', ['15550000002.3', '15550000002.5', ...moved])).sort()).toEqual(moved)
 	})
 
 	it.each([

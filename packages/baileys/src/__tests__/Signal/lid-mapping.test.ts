@@ -7,6 +7,7 @@ import type {
 	SignalKeyStoreWithRecordTransaction,
 	SignalKeyStoreWithTransaction
 } from '../../Types'
+import { addTransactionCapability } from '../../Utils/auth-utils'
 
 const HOSTED_DEVICE_ID = 99
 
@@ -214,6 +215,28 @@ describe('LIDMappingStore', () => {
 			await store.storeLIDPNMappings([{ lid: '901@lid', pn: '111@s.whatsapp.net' }])
 			expect(await store.getPNForLID('900@lid')).toBe('112:0@s.whatsapp.net')
 			expect(data['900_reverse']).toBe('112')
+		})
+
+		it('clears what another call saved after this one read the store', async () => {
+			for (const last of ['PN', 'LID'] as const) {
+				const { keys, data } = makeStatefulStore()
+				const store = new LIDMappingStore(
+					addTransactionCapability(keys as never, logger, { maxCommitRetries: 1, delayBetweenTriesMs: 1 }),
+					logger
+				)
+				// both read before either of them saves
+				await Promise.all([
+					store.storeLIDPNMappings([{ lid: '900@lid', pn: '111@s.whatsapp.net' }]),
+					store.storeLIDPNMappings([
+						last === 'PN' ? { lid: '901@lid', pn: '111@s.whatsapp.net' } : { lid: '900@lid', pn: '112@s.whatsapp.net' }
+					])
+				])
+				expect(data).toEqual(
+					last === 'PN' ? { '111': '901', '901_reverse': '111' } : { '112': '900', '900_reverse': '112' }
+				)
+				expect(await store.getPNForLID('900@lid')).toBe(last === 'PN' ? null : '112:0@s.whatsapp.net')
+				expect(await store.getLIDForPN('111@s.whatsapp.net')).toBe(last === 'PN' ? '901@lid' : null)
+			}
 		})
 
 		it('does not read the key store again for a pair the cache already holds', async () => {
