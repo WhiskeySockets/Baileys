@@ -3808,7 +3808,8 @@ export const makeMessagesSocket = (
 					upload: waUploadToServer,
 					mediaCache: config.mediaCache,
 					options: config.options,
-					messageId: generateMessageIDV2(sock.user?.id),
+					// the ID in the options, if there is one, replaces this
+					messageId: options.messageId ? undefined : generateMessageIDV2(sock.user?.id),
 					...options,
 					quoted,
 					statusAudience
