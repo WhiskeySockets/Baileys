@@ -1,8 +1,7 @@
 /**
  * An app saves a LID-PN pair in a transaction of its own and keeps that open, while others use the contact's session.
  * Only the pair is part of that transaction, so its end puts no session back. When the app also moves the sessions in it,
- * its save puts its copy at the LID, and nobody else moves them until then, also no other transaction of the app. Each
- * message uses its own key.
+ * its save puts its copy at the LID, and nobody else moves them until then, also no other transaction of the app.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from '@jest/globals'
 import { mkdtemp, rm } from 'fs/promises'
@@ -93,8 +92,8 @@ const encrypt = (from: Party, jid: string, text: string) => from.repo.encryptMes
 const decrypt = async (at: Party, jid: string, message: Message) =>
 	Buffer.from(await at.repo.decryptMessage({ jid, ...message })).toString()
 
-/** The chain and the place in it that a message took its key from. */
-const keyOf = ({ type, ciphertext }: Message) => {
+/** The chain of a message and its place in it. */
+const placeOf = ({ type, ciphertext }: Message) => {
 	const inner = type === 'pkmsg' ? proto.PreKeySignalMessage.decode(ciphertext.subarray(1)).message! : ciphertext
 	const { ratchetKey, counter } = proto.SignalMessage.decode(inner.subarray(1, -8))
 	return `${Buffer.from(ratchetKey!).toString('hex')}/${counter ?? 0}`
@@ -135,9 +134,9 @@ const isNoSession = (error: any) => /no.*session|session.*not found/i.test(`${er
 /** The message belongs to a session that a new one has replaced. */
 const isOtherSession = (error: any) => error?.code === 'INVALID_MESSAGE'
 
-/** Sends from Alice to Bob, and checks that Bob can open it and that no other message had its key. */
+/** Sends from Alice to Bob, and checks the message. */
 const makeSender = (alice: Party, bob: Party) => {
-	const used = new Map<string, string>()
+	const places = new Map<string, string>()
 	/** As a socket does: without a session it makes a new one first. */
 	const encryptOnce = async (jid: string, text: string) => {
 		const message = await encrypt(alice, jid, text).catch(async error => {
@@ -145,9 +144,9 @@ const makeSender = (alice: Party, bob: Party) => {
 			await inject(alice, bob, jid)
 			return encrypt(alice, jid, text)
 		})
-		const key = keyOf(message)
-		expect({ text, sharesKeyWith: used.get(key) }).toEqual({ text, sharesKeyWith: undefined })
-		used.set(key, text)
+		const place = placeOf(message)
+		expect({ text, sameAs: places.get(place) }).toEqual({ text, sameAs: undefined })
+		places.set(place, text)
 		return message
 	}
 
@@ -184,7 +183,7 @@ const cases = (['number', 'both'] as const).flatMap(start =>
 
 describe.each(Object.entries(stores))('a pair saved in a transaction of the app, %s', (_, store) => {
 	it.each(cases)(
-		'each message uses its own key (sessions at: %s, others use %s to: %s, the app also moves them: %s)',
+		'both sides can talk during and after it (sessions at: %s, others use %s to: %s, the app also moves them: %s)',
 		async (start, jid, action, migrates) => {
 			const { alice, bob } = await makePair(store, start)
 			const { send } = makeSender(alice, bob)
@@ -224,7 +223,7 @@ describe.each(Object.entries(stores))('a pair saved in a transaction of the app,
 		}
 	)
 
-	it('each message uses its own key and can be opened, in any order', async () => {
+	it('each message can be opened, in any order', async () => {
 		const rounds = store === stores['in memory'] ? 60 : 15
 		for (let seed = 1; seed <= rounds; seed++) {
 			// mulberry32
@@ -310,7 +309,7 @@ const openMoves = Object.entries(works).flatMap(([does, work]) =>
 )
 
 describe('sessions that an open transaction of the app moves', () => {
-	it.each(openMoves)('are used by nobody twice (the app %s, then comes %s, %s)', async (_, __, end, work, steps) => {
+	it.each(openMoves)('keep working (the app %s, then comes %s, %s)', async (_, __, end, work, steps) => {
 		const store = memoryStore()
 		const { alice, bob } = await makePair(async () => store)
 		const { send } = makeSender(alice, bob)
@@ -412,7 +411,7 @@ describe('sessions that an open transaction of the app moves', () => {
 		await makeSender(alice, bob).send(lid, 'after it')
 	})
 
-	it('are used by nobody twice when a new device is found during the move', async () => {
+	it('keep working when a new device is found during the move', async () => {
 		const { alice, bob } = await makePair()
 		const { send } = makeSender(alice, bob)
 		await alice.store.set({ 'device-list': { '2222222222': ['0'] } })
@@ -454,7 +453,7 @@ describe('sessions that an open transaction of the app moves', () => {
 		for (const jid of [pn, lid]) await send(jid, `after it, to ${jid}`)
 	})
 
-	it('are used by nobody twice when a message opens a closed one at the LID meanwhile', async () => {
+	it('keep working when a message opens a closed one at the LID meanwhile', async () => {
 		const { alice, bob } = await makePair()
 		const { send } = makeSender(alice, bob)
 		const bobsId = '1111111111_1.0'
