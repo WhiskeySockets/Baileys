@@ -13,6 +13,7 @@ import {
 import type {
 	AuthenticationCreds,
 	CallStanzaHandler,
+	GroupMetadata,
 	GroupParticipant,
 	LIDMapping,
 	MessageReceiptType,
@@ -1837,6 +1838,18 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const actingParticipantLid = fullNode.attrs.participant
 		const actingParticipantPn = fullNode.attrs.participant_pn
 		const actingParticipantUsername = fullNode.attrs.participant_username
+		const id = jidNormalizedUser(fullNode.attrs.from)
+		const timestamp = Number(fullNode.attrs.t)
+		const update = (change: Partial<GroupMetadata>) =>
+			ev.emit('groups.update', [
+				{
+					id,
+					author: actingParticipantLid,
+					authorPn: actingParticipantPn,
+					authorUsername: actingParticipantUsername,
+					...change
+				}
+			])
 		const isActor = (jid?: string) =>
 			!!jid &&
 			(sameAddress(jid, actingParticipantLid) ||
@@ -1844,6 +1857,78 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				sameAddress(jid, fullNode.attrs.participant_lid))
 
 		switch (child?.tag) {
+			case 'delete':
+				ev.emit('groups.delete', { id, timestamp, author: actingParticipantLid, reason: child.attrs.reason })
+				break
+			case 'reports':
+				ev.emit('group.admin-report', { id, timestamp })
+				break
+			case 'revoke':
+				for (const { attrs } of getBinaryNodeChildren(child, 'participant')) {
+					if (attrs.jid && attrs.expiration)
+						ev.emit('group.invite-revoked', {
+							id,
+							participant: attrs.jid,
+							expiration: Number(attrs.expiration),
+							author: actingParticipantLid
+						})
+				}
+				break
+			case 'link':
+			case 'unlink': {
+				const direction = child.tag === 'link' ? child.attrs.link_type : child.attrs.unlink_type
+				if (direction !== 'parent_group' && direction !== 'sub_group' && direction !== 'sibling_group') break
+				const groups = getBinaryNodeChildren(child, 'group').flatMap(group => {
+					const { jid, subject, s_t } = group.attrs
+					if (!jid || !isJidGroup(jid)) return []
+					return [
+						{
+							id: jid,
+							subject,
+							subjectTime: s_t ? Number(s_t) : undefined,
+							hiddenGroup:
+								direction !== 'parent_group' && child.tag === 'link'
+									? !!getBinaryNodeChild(group, 'hidden_group')
+									: undefined
+						}
+					]
+				})
+				if (direction === 'parent_group' && (groups.length || child.tag === 'unlink')) {
+					const parent = child.tag === 'link' ? groups[0] : undefined
+					update({ linkedParent: parent?.id, linkedParentSubject: parent?.subject })
+				}
+				ev.emit('community.groups.update', {
+					id,
+					action: child.tag,
+					direction,
+					groups,
+					reason: child.attrs.unlink_reason,
+					author: actingParticipantLid,
+					timestamp
+				})
+				break
+			}
+			case 'no_frequently_forwarded':
+			case 'frequently_forwarded_ok':
+				update({ noFrequentlyForwarded: child.tag === 'no_frequently_forwarded' })
+				break
+			case 'allow_non_admin_sub_group_creation':
+			case 'not_allow_non_admin_sub_group_creation':
+				update({ allowNonAdminSubGroupCreation: child.tag === 'allow_non_admin_sub_group_creation' })
+				break
+			case 'growth_locked':
+				if (child.attrs.type && child.attrs.expiration)
+					update({ growthLock: { type: child.attrs.type, expiration: Number(child.attrs.expiration) } })
+				break
+			case 'growth_unlocked':
+				update({ growthLock: null })
+				break
+			case 'auto_add_disabled':
+				update({ autoAddDisabled: true })
+				break
+			case 'group_safety_check':
+				update({ groupSafetyCheck: true })
+				break
 			case 'groups_dirty': {
 				const jids = getBinaryNodeChildren(child, 'group')
 					.map(group => group.attrs.jid)
@@ -1878,6 +1963,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				break
 			case 'ephemeral':
 			case 'not_ephemeral':
+				update({
+					ephemeralDuration: Number(child.attrs.expiration || 0),
+					ephemeralTrigger: child.attrs.trigger ? Number(child.attrs.trigger) : undefined
+				})
 				msg.message = {
 					protocolMessage: {
 						type: proto.Message.ProtocolMessage.Type.EPHEMERAL_SETTING,
@@ -1886,37 +1975,47 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 				break
 			case 'modify':
-				msg.messageStubParameters = getBinaryNodeChildren(child, 'participant').map(({ attrs }) => {
-					return JSON.stringify({
-						id: attrs.jid,
-						phoneNumber: isLidJid(attrs.jid) && isPnJid(attrs.phone_number) ? attrs.phone_number : undefined,
-						lid: isPnJid(attrs.jid) && isLidJid(attrs.lid) ? attrs.lid : undefined,
-						username: attrs.participant_username || attrs.username || undefined
-					})
-				})
-				msg.messageStubType = WAMessageStubType.GROUP_PARTICIPANT_CHANGE_NUMBER
-				break
+			case 'linked_group_promote':
+			case 'linked_group_demote':
 			case 'promote':
 			case 'demote':
 			case 'remove':
 			case 'add':
 			case 'leave':
-				const stubType = `GROUP_PARTICIPANT_${child.tag.toUpperCase()}`
-				msg.messageStubType = WAMessageStubType[stubType as keyof typeof WAMessageStubType]
-
-				const participants = getBinaryNodeChildren(child, 'participant').map(({ attrs }) => {
-					return {
-						id: attrs.jid!,
-						phoneNumber: isLidJid(attrs.jid) && isPnJid(attrs.phone_number) ? attrs.phone_number : undefined,
-						lid: isPnJid(attrs.jid) && isLidJid(attrs.lid) ? attrs.lid : undefined,
-						username: attrs.participant_username || attrs.username || undefined,
-						admin: (attrs.type || null) as GroupParticipant['admin']
-					}
-				})
+				const participants: GroupParticipant[] = getBinaryNodeChildren(child, 'participant')
+					.filter(participant => participant.attrs.jid)
+					.map(({ attrs }) => {
+						return {
+							id: attrs.jid!,
+							phoneNumber: isLidJid(attrs.jid) && isPnJid(attrs.phone_number) ? attrs.phone_number : undefined,
+							lid: isPnJid(attrs.jid) && isLidJid(attrs.lid) ? attrs.lid : undefined,
+							username: attrs.participant_username || attrs.username || undefined,
+							...(child.tag !== 'modify' ? { admin: (attrs.type || null) as GroupParticipant['admin'] } : {}),
+							joinTime: attrs.join_time ? Number(attrs.join_time) : undefined,
+							historySentState: attrs.group_history_sent_state,
+							reason: child.attrs.reason
+						}
+					})
 
 				// keyed by the LID when the stanza gives one, like message keys
 				learnUsernames(participants.map(({ id, lid, username }) => ({ id: lid || id, username })))
 
+				if (child.tag === 'linked_group_promote' || child.tag === 'linked_group_demote') {
+					if (participants.length)
+						ev.emit('community-participants.update', {
+							id,
+							linkedGroupJid: child.attrs.jid,
+							author: actingParticipantLid,
+							participants,
+							action: child.tag === 'linked_group_promote' ? 'promote' : 'demote'
+						})
+					break
+				}
+				const stubType = 'GROUP_PARTICIPANT_' + child.tag.toUpperCase()
+				msg.messageStubType =
+					child.tag === 'modify'
+						? WAMessageStubType.GROUP_PARTICIPANT_CHANGE_NUMBER
+						: WAMessageStubType[stubType as keyof typeof WAMessageStubType]
 				if (
 					participants.length === 1 &&
 					// if recv. "remove" message and sender removed themselves
@@ -1930,11 +2029,26 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				msg.messageStubParameters = participants.map(a => JSON.stringify(a))
 				break
 			case 'subject':
+				if (child.attrs.s_o || child.attrs.s_t)
+					update({
+						subjectOwner: child.attrs.s_o,
+						subjectOwnerPn: child.attrs.s_o_pn,
+						subjectOwnerUsername: child.attrs.s_o_username,
+						subjectTime: child.attrs.s_t ? Number(child.attrs.s_t) : undefined
+					})
 				msg.messageStubType = WAMessageStubType.GROUP_CHANGE_SUBJECT
 				msg.messageStubParameters = [child.attrs.subject!]
 				break
 			case 'description':
-				const description = getBinaryNodeChild(child, 'body')?.content?.toString()
+				const description = getBinaryNodeChild(child, 'delete') ? undefined : getBinaryNodeChildString(child, 'body')
+				if (child.attrs.id)
+					update({
+						descId: child.attrs.id,
+						descTime: timestamp,
+						descOwner: actingParticipantLid,
+						descOwnerPn: actingParticipantPn,
+						descOwnerUsername: actingParticipantUsername
+					})
 				msg.messageStubType = WAMessageStubType.GROUP_CHANGE_DESCRIPTION
 				msg.messageStubParameters = description ? [description] : undefined
 				break
@@ -1945,35 +2059,17 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				break
 			case 'locked':
 			case 'unlocked':
+				update({ restrictThreshold: child.attrs.threshold })
 				msg.messageStubType = WAMessageStubType.GROUP_CHANGE_RESTRICT
 				msg.messageStubParameters = [child.tag === 'locked' ? 'on' : 'off']
 				break
 			case 'allow_admin_reports':
 			case 'not_allow_admin_reports':
-				// no stub type exists for this setting, so it only updates the metadata
-				ev.emit('groups.update', [
-					{
-						id: jidNormalizedUser(fullNode.attrs.from),
-						allowAdminReports: child.tag === 'allow_admin_reports',
-						...(actingParticipantLid ? { author: actingParticipantLid } : {}),
-						...(actingParticipantPn ? { authorPn: actingParticipantPn } : {}),
-						...(actingParticipantUsername ? { authorUsername: actingParticipantUsername } : {})
-					}
-				])
+				update({ allowAdminReports: child.tag === 'allow_admin_reports' })
 				break
 			case 'suspended':
 			case 'unsuspended':
-				// WA Web (WAWebHandleGroupNotification) maps both tags to a SUSPEND action that only
-				// updates the stored metadata; it adds no system message to the chat
-				ev.emit('groups.update', [
-					{
-						id: jidNormalizedUser(fullNode.attrs.from),
-						suspended: child.tag === 'suspended',
-						author: actingParticipantLid,
-						authorPn: actingParticipantPn,
-						authorUsername: actingParticipantUsername
-					}
-				])
+				update({ suspended: child.tag === 'suspended' })
 				break
 			case 'invite':
 				msg.messageStubType = WAMessageStubType.GROUP_CHANGE_INVITE_LINK
@@ -1990,6 +2086,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			case 'membership_approval_mode':
 				const approvalMode = getBinaryNodeChild(child, 'group_join')
 				if (approvalMode) {
+					if (child.attrs.triggered) update({ joinApprovalTrigger: child.attrs.triggered })
 					msg.messageStubType = WAMessageStubType.GROUP_MEMBERSHIP_JOIN_APPROVAL_MODE
 					msg.messageStubParameters = [approvalMode.attrs.state!]
 				}

@@ -241,6 +241,135 @@ describe('w:gp2 notification push name', () => {
 		expect(sent.map(node => node.tag)).toEqual(['ack'])
 	})
 
+	it('keeps community links and linked roles separate from ordinary group changes', async () => {
+		const links = jest.fn()
+		const roles = jest.fn()
+		client.sock.ev.on('community.groups.update', links)
+		client.sock.ev.on('community-participants.update', roles)
+		const group = {
+			tag: 'group',
+			attrs: { jid: '2@g.us', subject: 'Other', s_t: '7' },
+			content: [{ tag: 'hidden_group', attrs: {} }]
+		}
+		const node = groupNotification({ participant: ADMIN_LID }, { tag: 'unknown', attrs: {} })
+		node.content = [
+			{ tag: 'link', attrs: { link_type: 'parent_group' }, content: [group] },
+			{ tag: 'link', attrs: { link_type: 'sibling_group' }, content: [group] },
+			{ tag: 'link', attrs: { link_type: 'sub_group' }, content: [group] },
+			{ tag: 'link', attrs: { link_type: 'unknown' } },
+			...['linked_group_promote', 'linked_group_demote'].map(tag => ({
+				tag,
+				attrs: { jid: '2@g.us' },
+				content: [
+					{
+						tag: 'participant',
+						attrs: { jid: REQUESTER_LID, join_time: '22', group_history_sent_state: 'NOTICE_SENT' }
+					}
+				]
+			})),
+			{ tag: 'unlink', attrs: { unlink_type: 'parent_group', unlink_reason: 'delete_parent' }, content: [group] }
+		]
+		await client.receive(node)
+		expect(links).toHaveBeenCalledTimes(4)
+		expect(links.mock.calls[1]?.[0]).toMatchObject({
+			direction: 'sibling_group',
+			groups: [{ id: '2@g.us', subjectTime: 7, hiddenGroup: true }]
+		})
+		expect(links.mock.calls[3]?.[0]).toMatchObject({
+			action: 'unlink',
+			direction: 'parent_group',
+			reason: 'delete_parent'
+		})
+		expect(client.groupUpdates.at(-1)).toHaveProperty('linkedParent', undefined)
+		expect(roles.mock.calls.map(([role]) => role)).toMatchObject([
+			{
+				action: 'promote',
+				linkedGroupJid: '2@g.us',
+				participants: [{ id: REQUESTER_LID, joinTime: 22, historySentState: 'NOTICE_SENT' }]
+			},
+			{ action: 'demote' }
+		])
+		expect(client.participantsChanged).not.toHaveBeenCalled()
+		expect(client.upserts).toHaveLength(0)
+	})
+
+	it('reports deletion, report arrival and revoked invites without synthetic messages', async () => {
+		const deleted = jest.fn(),
+			reported = jest.fn(),
+			revoked = jest.fn()
+		client.sock.ev.on('groups.delete', deleted)
+		client.sock.ev.on('group.admin-report', reported)
+		client.sock.ev.on('group.invite-revoked', revoked)
+		const node = groupNotification({ participant: ADMIN_LID }, { tag: 'unknown', attrs: {} })
+		node.content = [
+			{ tag: 'reports', attrs: {} },
+			{ tag: 'revoke', attrs: {}, content: [{ tag: 'participant', attrs: { jid: REQUESTER_LID, expiration: '100' } }] },
+			{ tag: 'delete', attrs: { reason: 'integrity_delete_parent' } }
+		]
+		await client.receive(node)
+		expect(deleted).toHaveBeenCalledWith({
+			id: GROUP,
+			reason: 'integrity_delete_parent',
+			timestamp: 1700000000,
+			author: ADMIN_LID
+		})
+		expect(reported).toHaveBeenCalledWith({ id: GROUP, timestamp: 1700000000 })
+		expect(revoked).toHaveBeenCalledWith({ id: GROUP, participant: REQUESTER_LID, expiration: 100, author: ADMIN_LID })
+		expect(client.upserts).toHaveLength(0)
+	})
+
+	it('keeps setting details and clears restrictions and descriptions', async () => {
+		const node = groupNotification({ participant: ADMIN_LID }, { tag: 'unknown', attrs: {} })
+		node.content = [
+			{ tag: 'subject', attrs: { subject: 'New', s_o: ADMIN_LID, s_t: '15' } },
+			{ tag: 'description', attrs: { id: 'v2' }, content: [{ tag: 'delete', attrs: {} }] },
+			{ tag: 'locked', attrs: { threshold: '8' } },
+			{ tag: 'growth_locked', attrs: { type: 'invite', expiration: '400' } },
+			{
+				tag: 'membership_approval_mode',
+				attrs: { triggered: 'policy' },
+				content: [{ tag: 'group_join', attrs: { state: 'on' } }]
+			},
+			...[
+				'no_frequently_forwarded',
+				'allow_non_admin_sub_group_creation',
+				'auto_add_disabled',
+				'group_safety_check'
+			].map(tag => ({ tag, attrs: {} }))
+		]
+		await client.receive(node)
+		expect(Object.assign({}, ...client.groupUpdates)).toMatchObject({
+			subject: 'New',
+			subjectOwner: ADMIN_LID,
+			subjectTime: 15,
+			descId: 'v2',
+			desc: undefined,
+			restrict: true,
+			restrictThreshold: '8',
+			growthLock: { type: 'invite', expiration: 400 },
+			joinApprovalMode: true,
+			joinApprovalTrigger: 'policy',
+			noFrequentlyForwarded: true,
+			allowNonAdminSubGroupCreation: true,
+			autoAddDisabled: true,
+			groupSafetyCheck: true
+		})
+		node.attrs.id = 'change-2'
+		node.content = [
+			'unlocked',
+			'growth_unlocked',
+			'frequently_forwarded_ok',
+			'not_allow_non_admin_sub_group_creation'
+		].map(tag => ({ tag, attrs: {} }))
+		await client.receive(node)
+		expect(Object.assign({}, ...client.groupUpdates)).toMatchObject({
+			restrict: false,
+			restrictThreshold: undefined,
+			growthLock: null,
+			noFrequentlyForwarded: false,
+			allowNonAdminSubGroupCreation: false
+		})
+	})
 	it('keeps the requester push name on a join request stub', async () => {
 		await client.receive(
 			groupNotification(

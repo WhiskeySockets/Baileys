@@ -158,6 +158,42 @@ export type BaileysEventMap = BusinessEventMap & {
 	'groups.upsert': GroupMetadata[]
 	/** Groups changed. Only what changed is included. */
 	'groups.update': Partial<GroupMetadata>[]
+	/** WhatsApp deleted a group or community. */
+	'groups.delete': { id: string; reason?: string; author?: string; timestamp: number }
+	/** A subgroup, sibling or parent link changed. The id identifies the group receiving the change. */
+	'community.groups.update': {
+		/** Group that received the change. */
+		id: string
+		/** The kind of change. */
+		action: 'link' | 'unlink'
+		/** Relationship of the affected groups to this group. */
+		direction: 'sub_group' | 'parent_group' | 'sibling_group'
+		/** Linked or unlinked groups in notification order. */
+		groups: { id: string; subject?: string; subjectTime?: number; hiddenGroup?: boolean }[]
+		/** Why WhatsApp removed the link. */
+		reason?: string
+		/** Who changed the link. */
+		author?: string
+		/** Server time in Unix seconds. */
+		timestamp: number
+	}
+	/** Someone gained or lost a role in a linked group. */
+	'community-participants.update': {
+		/** Group that received the change. */
+		id: string
+		/** Linked group named in the change. */
+		linkedGroupJid?: string
+		/** Who made the change. */
+		author?: string
+		/** Which role change occurred. */
+		action: 'promote' | 'demote'
+		/** Affected members. */
+		participants: GroupParticipant[]
+	}
+	/** A private invitation was revoked for a participant. */
+	'group.invite-revoked': { id: string; participant: string; expiration: number; author?: string }
+	/** A member reported a message. Fetch the reports with groupFetchAdminReports. */
+	'group.admin-report': { id: string; timestamp: number }
 	/** These groups need fresh metadata. Pass their JIDs to groupMetadataBatch when ready. */
 	'groups.dirty': string[]
 	/** Members joined, left, or became admins, or stopped being ones. */
