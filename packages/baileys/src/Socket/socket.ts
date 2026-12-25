@@ -47,6 +47,7 @@ import {
 	getErrorCodeFromStreamError,
 	getNextPreKeysNode,
 	getPairingCodePlatform,
+	getPreKeys,
 	makeEventBuffer,
 	makeNoiseHandler,
 	promiseTimeout,
@@ -958,7 +959,14 @@ export const makeSocket = (config: SocketConfig) => {
 					logger.debug({ requestedCount: count }, 'generating pre-keys with requested count')
 					// In this transaction, so no other allocation can put `nextPreKeyId` back. The node is made from the live
 					// `creds`, as the signed key can change while the keys are made.
-					if (isRepair) ev.emit('creds.update', reserveRepairPreKeyIds(creds, count))
+					if (isRepair) {
+						const { nextPreKeyId, firstUnuploadedPreKeyId: first } = creds
+						const waiting = nextPreKeyId - first >= count ? await getPreKeys(keys, first, first + count) : {}
+						// a batch with a missing key can't be sent again, so the repair starts at a random ID like the others
+						const firstUnuploadedPreKeyId = Object.keys(waiting).length === count ? first : nextPreKeyId
+						ev.emit('creds.update', reserveRepairPreKeyIds({ ...creds, firstUnuploadedPreKeyId }, count))
+					}
+
 					const { allocUpdate, commitUpdate, node } = await getNextPreKeysNode({ creds, keys }, count)
 					// Allocation half: commit immediately so parallel generation
 					// never collides on the same id range.
