@@ -682,12 +682,12 @@ describe('a session that moves to its LID while it is used', () => {
 			return results
 		}
 
-		it('gives the move up, so the app can save the pair itself', async () => {
+		it('lets the app save the pair itself', async () => {
 			const { alice, bob } = await makePair()
 			const save = () => saveMapping(alice)
 			const [app, move] = await lockAndRun(alice, save, save)
 			expect(app).toEqual({ status: 'fulfilled', value: undefined })
-			expect(move).toMatchObject({ status: 'rejected', reason: { name: 'LockWaitError' } })
+			expect(move.status).toBe('fulfilled')
 			await expectOneWorkingSession(alice, bob)
 		})
 

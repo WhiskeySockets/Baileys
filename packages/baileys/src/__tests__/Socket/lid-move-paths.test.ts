@@ -420,7 +420,6 @@ describe('a session moves to its LID together with its pair', () => {
 })
 
 describe('while an app keeps the session locked for a long time', () => {
-	const realTimeout = setTimeout
 	const unhandled = jest.fn()
 	let pair: Pair
 	let unlock: () => Promise<void>
@@ -457,7 +456,8 @@ describe('while an app keeps the session locked for a long time', () => {
 	const pass = async (seconds: number, isThere: () => unknown = () => false) => {
 		for (let i = 0; i < seconds && !isThere(); i++) {
 			jest.advanceTimersByTime(1_000)
-			await new Promise(resolve => realTimeout(resolve, 2))
+			// setImmediate stays real in all runtimes; the socket needs a few turns for one step
+			for (let turn = 0; turn < 30; turn++) await new Promise(resolve => setImmediate(resolve))
 		}
 	}
 

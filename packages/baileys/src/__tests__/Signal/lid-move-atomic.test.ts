@@ -235,6 +235,7 @@ describe.each(['file', 'sqlite'])('saving many LID pairs of contacts with sessio
 		const { repo, keys } = await open(state, { set: data => !saved.push(Object.keys(data)) })
 		await keys.transaction(async () => {
 			await repo.lidMapping.storeLIDPNMappings([{ pn: '4499999999@s.whatsapp.net', lid: '5599999999@lid' }])
+			await repo.migrateSession(pnOf(7), lidOf(7))
 			await repo.lidMapping.storeLIDPNMappings([pairs[7]!])
 		}, 'app')
 		expect(saved).toEqual([['identity-key', 'session', 'lid-mapping']])

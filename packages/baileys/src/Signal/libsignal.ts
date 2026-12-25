@@ -207,13 +207,19 @@ function migrationRoutes(pnUser: string, lidUser: string, devices: Iterable<stri
 
 type SessionRow = SignalDataTypeMap['session']
 
-/** What to write to move the sessions. */
+/**
+ * What to write to move the sessions. With `keepsLive`, a session whose LID has a live one stays where it is. Others
+ * can use the live one until the caller's transaction is saved, and that save would put an older copy back.
+ */
 function planMigration(
 	routes: MigrationRoute[],
 	sessions: { [id: string]: SessionRow },
 	creds: SignalAuthState['creds'],
-	logger: ILogger
+	logger: ILogger,
+	keepsLive: boolean
 ): {
+	/** whether a session stays at the phone number for that reason */
+	isPartial: boolean
 	updates: NonNullable<SignalDataSet['session']>
 	identities: NonNullable<SignalDataSet['identity-key']>
 	count: MigrationCount
@@ -223,6 +229,7 @@ function planMigration(
 	// Counted per device, so a chat and a status row of one device count once.
 	const seenDevices = new Set<string>()
 	const migratedDevices = new Set<string>()
+	let isPartial = false
 
 	for (const { plain, hosted, target, address, device } of routes) {
 		const plainSession = sessions[plain]
@@ -238,6 +245,11 @@ function planMigration(
 		const current = sessions[target]
 		// A live LID takes precedence, and keeps the other session to open what is still on its way.
 		if (hasOpenSession(current)) {
+			if (keepsLive && isReadable(current!, creds)) {
+				isPartial = true
+				continue
+			}
+
 			const merged = mergeSessions(current!, session, creds, logger)
 			if (merged) {
 				updates[target] = merged
@@ -274,7 +286,7 @@ function planMigration(
 
 	const total = seenDevices.size
 	const migrated = migratedDevices.size
-	return { updates, identities, count: { migrated, skipped: total - migrated, total } }
+	return { isPartial, updates, identities, count: { migrated, skipped: total - migrated, total } }
 }
 
 /** Whether the core reads the row. It treats a 6.x row that it can't read as absent. */
@@ -648,10 +660,12 @@ export function makeLibSignalRepository(
 			}
 		}
 
+		const isNested = parsedKeys.isInTransaction()
 		const failed = new Map<string, unknown>()
 		const devicesOf = new Map<string, { lidUser: string; devices: Set<string> }>()
 		const routesOf = new Map<string, MigrationRoute[]>()
-		const moves: Array<{ pnUser: string } & ReturnType<LIDMappingStore['noteSessionMove']>> = []
+		type Move = { pnUser: string; devices: ReadonlySet<string> } & ReturnType<LIDMappingStore['noteSessionMove']>
+		const moves: Move[] = []
 		const end = (saved: boolean) => {
 			// only once, also when a transaction of the caller ends later
 			for (const move of moves.splice(0)) {
@@ -659,7 +673,7 @@ export function makeLibSignalRepository(
 				if (saved) {
 					unfinishedMoves.delete(move.pnUser)
 					const left = pnDevices.get(move.pnUser)
-					for (const device of devicesOf.get(move.pnUser)!.devices) left?.delete(device)
+					for (const device of move.devices) left?.delete(device)
 					if (!left?.size) pnDevices.delete(move.pnUser)
 				} else unfinishedMoves.set(move.pnUser, devicesOf.get(move.pnUser)!)
 			}
@@ -717,9 +731,11 @@ export function makeLibSignalRepository(
 				const total: MigrationCount = { migrated: 0, skipped: 0, total: 0 }
 				let planned = 0
 				const movable: string[] = []
+				const partial = new Set<string>()
 				for (const pnUser of devicesOf.keys()) {
 					try {
-						const plan = planMigration(routesOf.get(pnUser)!, sessions, auth.creds, logger)
+						const plan = planMigration(routesOf.get(pnUser)!, sessions, auth.creds, logger, isNested)
+						if (plan.isPartial) partial.add(pnUser)
 						Object.assign(session, plan.updates)
 						Object.assign(identities, plan.identities)
 						for (const key of ['migrated', 'skipped', 'total'] as const) total[key] += plan.count[key]
@@ -738,8 +754,10 @@ export function makeLibSignalRepository(
 				// notes nothing is awaited, and whoever comes after them uses the LID.
 				if (movable.some(pnUser => missesDevice(pnUser, devicesOf.get(pnUser)!.devices))) return
 				for (const pnUser of movable) {
-					const { lidUser, devices } = devicesOf.get(pnUser)!
-					moves.push({ pnUser, ...lidMapping.noteSessionMove(pnUser, lidUser, devices) })
+					const { lidUser, devices: all } = devicesOf.get(pnUser)!
+					// what stays at the phone number still has to move with the pair
+					const devices = partial.has(pnUser) ? new Set<string>() : all
+					moves.push({ pnUser, devices, ...lidMapping.noteSessionMove(pnUser, lidUser, devices) })
 				}
 
 				// inside a transaction of the caller, this one can end well and still not be saved

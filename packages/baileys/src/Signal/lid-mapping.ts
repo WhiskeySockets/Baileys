@@ -190,7 +190,7 @@ export class LIDMappingStore {
 
 	/** The pair is known, so its move needn't be remembered. One that isn't saved yet still has to be undone if it fails. */
 	private forgetSavedMove(pnUser: string) {
-		const move = this.currentMove(pnUser)
+		const move = this.moves.get(pnUser)
 		if (move?.saved) this.forget(move)
 	}
 
@@ -202,7 +202,9 @@ export class LIDMappingStore {
 
 	/**
 	 * Saves which phone numbers and LIDs belong together. The sessions of a new pair move to the LID in the
-	 * same save, as they are only looked for there afterwards.
+	 * same save, as they are only looked for there afterwards. Inside a transaction of the caller only the pair is
+	 * saved: others can use the sessions until that ends, and its save would put older copies back. An app that does
+	 * this moves the sessions itself, with `migrateSession`.
 	 *
 	 * @param pairs - the pairs, in either order
 	 * @param options - `emit: false` to not report the new pairs with `lid-mapping.update`
@@ -412,9 +414,9 @@ export class LIDMappingStore {
 
 		const toMove = new Map<string, Pair>()
 		const others: Pair[] = []
+		const movesNow = this.moveSessions && !this.keys.isInTransaction()
 		for (const pair of finalPairs) {
-			if (this.moveSessions && stored[pair.pnUser] !== pair.lidUser && this.needsMove(pair))
-				toMove.set(pair.pnUser, pair)
+			if (movesNow && stored[pair.pnUser] !== pair.lidUser && this.needsMove(pair)) toMove.set(pair.pnUser, pair)
 			else others.push(pair)
 		}
 
