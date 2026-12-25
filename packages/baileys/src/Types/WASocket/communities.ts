@@ -51,6 +51,60 @@ export type CommunityJoinResult = {
 	outcome: 'joined' | 'pending'
 }
 
+/** A proposal for a new group in a community. */
+export type CommunityGroupProposal = {
+	/** The proposed name. */
+	subject: string
+	/** The proposed description. */
+	description?: string
+	/** Allow only admins to edit group info. */
+	restrict?: boolean
+	/** Allow only admins to send messages. */
+	announce?: boolean
+	/** Require approval to join. Defaults to true. */
+	joinApprovalMode?: boolean
+	/** Who can add members. Defaults to everyone. */
+	memberAddMode?: 'admin_add' | 'all_member_add'
+	/** Who can share recent history. Defaults to admins. */
+	memberShareGroupHistoryMode?: 'admin_share' | 'all_member_share'
+}
+
+/** A pending suggestion and the member who proposed it. */
+export type CommunitySubgroupSuggestion = {
+	/** The suggested group's JID. */
+	id: string
+	/** The community's JID. */
+	parentGroupId: string
+	/** The proposed name. */
+	subject: string
+	/** The description, if accepted by WhatsApp. */
+	desc?: string
+	/** The proposer's JID. */
+	owner: string
+	/** When the suggestion was made, in Unix seconds. */
+	creation: number
+	/** Whether the group already exists. */
+	isExistingGroup: boolean
+	/** Current membership, if supplied. */
+	participantCount?: number
+	/** Whether the group is hidden, if supplied. */
+	hiddenSubgroup?: boolean
+}
+
+/** Identifies a proposal for review. Pass the suggestion itself or just these fields. */
+export type CommunitySuggestionTarget = {
+	/** The suggested group's JID. */
+	id: string
+	/** The proposer's JID. Required to approve or reject. */
+	owner?: string
+}
+
+/** The outcome for one suggestion. */
+export type CommunitySuggestionResult = CommunitySuggestionTarget & {
+	/** `200` on success or WhatsApp's error code. */
+	status: string
+}
+
 /** A group in a community. */
 export type LinkedGroup = {
 	/** The group's JID. */
@@ -83,6 +137,38 @@ export type CommunityLinkedGroups = {
  * @see https://baileys.wiki/features/communities
  */
 export type WASocketCommunities = {
+	/**
+	 * Lists pending suggestions, including who made each one.
+	 *
+	 * @param parent - the community JID
+	 * @param hint - a subgroup you already belong to
+	 * @returns the suggestions visible to you
+	 */
+	communitySuggestions: (parent: string, hint: string) => Promise<CommunitySubgroupSuggestion[]>
+
+	/**
+	 * Proposes a new subgroup for admin approval.
+	 *
+	 * @param parent - the community JID
+	 * @param proposal - the name and settings to propose
+	 * @returns the pending suggestion
+	 */
+	communitySuggestGroup: (parent: string, proposal: CommunityGroupProposal) => Promise<CommunitySubgroupSuggestion>
+
+	/**
+	 * Approves or rejects suggestions as an admin, or cancels your own.
+	 *
+	 * @param parent - the community JID
+	 * @param suggestions - the group and proposer for each suggestion
+	 * @param action - what to do with the suggestions
+	 * @returns each result, including individual errors
+	 */
+	communityReviewSuggestions: (
+		parent: string,
+		suggestions: CommunitySuggestionTarget[],
+		action: 'approve' | 'reject' | 'cancel'
+	) => Promise<CommunitySuggestionResult[]>
+
 	/**
 	 * Gives ownership to another admin. Ask the current owner for confirmation first.
 	 *

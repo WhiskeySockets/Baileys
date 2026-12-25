@@ -532,3 +532,151 @@ it('transfers ownership to one admin and checks the community in the response', 
 		await teardown()
 	}
 })
+
+describe('subgroup suggestions', () => {
+	const owner = '7@lid'
+	const proposal = { subject: 'Gardening', description: 'Plants' }
+	it('lists proposals with their owners and rejects incomplete responses', async () => {
+		const { sock, teardown } = await setup()
+		try {
+			const node = {
+				id: group,
+				creator: { id: owner },
+				creation_time: '123',
+				subject: { value: proposal.subject },
+				description: { value: proposal.description },
+				is_existing_group: false,
+				hidden_group: false,
+				total_participants_count: 0
+			}
+			reply = mexReply({ xwa2_group_query_by_id: { sub_group_suggestions: { edges: [{ node }] } } })
+			expect(await sock.communitySuggestions(parent, hint)).toEqual([
+				{
+					id: group,
+					parentGroupId: parent,
+					owner,
+					creation: 123,
+					subject: proposal.subject,
+					desc: proposal.description,
+					isExistingGroup: false,
+					hiddenSubgroup: false,
+					participantCount: 0
+				}
+			])
+			expectMex('23972005349071865', { group_id: parent, sub_group_hint_id: hint, query_context: 'INTERACTIVE' })
+			reply = mexReply({
+				xwa2_group_query_by_id: { sub_group_suggestions: { edges: [{ node: { ...node, creator: null } }] } }
+			})
+			await expect(sock.communitySuggestions(parent, hint)).rejects.toMatchObject({ output: { statusCode: 502 } })
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('sends the proposed settings and omits a description WhatsApp refused', async () => {
+		const { sock, teardown } = await setup()
+		try {
+			reply = request =>
+				iqResult(request, [
+					{
+						tag: 'sub_group_suggestion',
+						attrs: { jid: group, creator: owner, creation: '123' },
+						content: [{ tag: 'description', attrs: { error: '400' } }]
+					}
+				])
+			const suggestion = await sock.communitySuggestGroup(parent, {
+				...proposal,
+				restrict: true,
+				announce: true,
+				memberAddMode: 'admin_add',
+				joinApprovalMode: false,
+				memberShareGroupHistoryMode: 'all_member_share'
+			})
+			expect(suggestion).toEqual({
+				id: group,
+				parentGroupId: parent,
+				owner,
+				creation: 123,
+				subject: proposal.subject,
+				isExistingGroup: false
+			})
+			expect(sent.at(-1)).toMatchObject({
+				attrs: { to: parent, xmlns: 'w:g2', type: 'set' },
+				content: [
+					{
+						tag: 'sub_group_suggestion',
+						attrs: {},
+						content: [
+							{ tag: 'subject', content: Buffer.from(proposal.subject) },
+							{ tag: 'description', content: [{ tag: 'body', content: Buffer.from(proposal.description) }] },
+							{ tag: 'locked' },
+							{ tag: 'announcement' },
+							{ tag: 'membership_approval_mode', content: [{ tag: 'group_join', attrs: { state: 'off' } }] },
+							{ tag: 'member_add_mode', content: Buffer.from('admin_add') },
+							{ tag: 'member_share_group_history_mode', content: Buffer.from('all_member_share') }
+						]
+					}
+				]
+			})
+			reply = request => iqResult(request, [])
+			await expect(sock.communitySuggestGroup(parent, proposal)).rejects.toMatchObject({ output: { statusCode: 502 } })
+			expect(getBinaryNodeChild(sent.at(-1), 'sub_group_suggestion')?.content).toMatchObject([
+				{ tag: 'subject' },
+				{ tag: 'description' },
+				{ tag: 'membership_approval_mode', content: [{ tag: 'group_join', attrs: { state: 'on' } }] },
+				{ tag: 'member_add_mode', content: Buffer.from('all_member_add') },
+				{ tag: 'member_share_group_history_mode', content: Buffer.from('admin_share') }
+			])
+			await expect(sock.communitySuggestGroup(parent, { subject: ' ' })).rejects.toMatchObject({
+				output: { statusCode: 400 }
+			})
+		} finally {
+			await teardown()
+		}
+	})
+
+	it.each(['approve', 'reject', 'cancel'] as const)(
+		'reports mixed results for %s without assuming a missing result succeeded',
+		async action => {
+			const { sock, teardown } = await setup()
+			try {
+				const targets = [
+					{ id: group, owner },
+					{ id: hint, owner }
+				]
+				const entries = targets.map(
+					({ id }): BinaryNode => ({
+						tag: 'sub_group_suggestion',
+						attrs: action === 'cancel' ? { jid: id } : { jid: id, creator: owner }
+					})
+				)
+				const wrapper = (content: BinaryNode[]) => ({
+					tag: 'sub_group_suggestions_action',
+					attrs: {},
+					content: [{ tag: action, attrs: {}, content }]
+				})
+				reply = request =>
+					iqResult(request, [
+						wrapper(entries.map((item, i) => (i ? { ...item, attrs: { ...item.attrs, error: '404' } } : item)))
+					])
+				expect(await sock.communityReviewSuggestions(parent, targets, action)).toEqual(
+					targets.map(({ id }, i) => ({ id, ...(action === 'cancel' ? {} : { owner }), status: i ? '404' : '200' }))
+				)
+				expect(sent.at(-1)).toMatchObject({
+					attrs: { to: parent, xmlns: 'w:g2', type: 'set' },
+					content: [wrapper(entries)]
+				})
+				reply = request => iqResult(request, [wrapper([])])
+				await expect(sock.communityReviewSuggestions(parent, targets, action)).rejects.toMatchObject({
+					output: { statusCode: 502 }
+				})
+				if (action !== 'cancel')
+					await expect(sock.communityReviewSuggestions(parent, [{ id: group }], action)).rejects.toMatchObject({
+						output: { statusCode: 400 }
+					})
+			} finally {
+				await teardown()
+			}
+		}
+	)
+})

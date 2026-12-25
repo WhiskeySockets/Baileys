@@ -2,6 +2,10 @@ import { Boom } from '@hapi/boom'
 import { proto } from 'protococktail'
 import {
 	type CommunityGroupInfo,
+	type CommunityGroupProposal,
+	type CommunitySubgroupSuggestion,
+	type CommunitySuggestionTarget,
+	type CommunitySuggestionResult,
 	type CommunityJoinResult,
 	type CommunitySubgroup,
 	type CommunitySubgroupCount,
@@ -36,6 +40,17 @@ type SubgroupNode = {
 	subject: { value: string; creation_time: string | number }
 	properties?: { general_chat?: boolean; hidden_group?: boolean; membership_approval_mode_enabled?: boolean }
 	membership_approval_requests?: { total_count?: number }
+}
+
+type SuggestionNode = {
+	id: string
+	subject?: { value?: string }
+	description?: { value?: string }
+	creator: { id: string }
+	creation_time: string | number
+	is_existing_group: boolean
+	total_participants_count?: number
+	hidden_group?: boolean
 }
 
 type Edges<T> = { edges: { node: T }[] }
@@ -585,6 +600,120 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 			await communityQuery(jid, 'set', [
 				{ tag: 'membership_approval_mode', attrs: {}, content: [{ tag: 'group_join', attrs: { state: mode } }] }
 			])
+		},
+		communitySuggestions: async (parent: string, hint: string): Promise<CommunitySubgroupSuggestion[]> => {
+			checkGroups(hint)
+			const result = await communityDirectory<{ sub_group_suggestions: Edges<SuggestionNode> }>(
+				parent,
+				hint,
+				QueryIds.COMMUNITY_SUBGROUP_SUGGESTIONS
+			)
+			return edgeNodes(result?.sub_group_suggestions).map(node => {
+				const owner = communityUser(node.creator?.id)
+				if (
+					!owner ||
+					typeof node.is_existing_group !== 'boolean' ||
+					node.creation_time == null ||
+					!Number.isFinite(Number(node.creation_time))
+				)
+					throw malformedCommunityReply()
+				return {
+					id: node.id,
+					parentGroupId: parent,
+					subject: node.subject?.value ?? '',
+					owner,
+					creation: Number(node.creation_time),
+					isExistingGroup: node.is_existing_group,
+					...(typeof node.description?.value === 'string' ? { desc: node.description.value } : {}),
+					...(typeof node.total_participants_count === 'number'
+						? { participantCount: node.total_participants_count }
+						: {}),
+					...(typeof node.hidden_group === 'boolean' ? { hiddenSubgroup: node.hidden_group } : {})
+				}
+			})
+		},
+		communitySuggestGroup: async (
+			parent: string,
+			proposal: CommunityGroupProposal
+		): Promise<CommunitySubgroupSuggestion> => {
+			checkGroups(parent)
+			if (!proposal?.subject?.trim()) throw new Boom('A subgroup name is required', { statusCode: 400 })
+			const {
+				subject,
+				description,
+				restrict,
+				announce,
+				joinApprovalMode = true,
+				memberAddMode = 'all_member_add',
+				memberShareGroupHistoryMode = 'admin_share'
+			} = proposal
+			const content: BinaryNode[] = [{ tag: 'subject', attrs: {}, content: Buffer.from(subject) }]
+			if (description !== undefined)
+				content.push({
+					tag: 'description',
+					attrs: {},
+					content: [{ tag: 'body', attrs: {}, content: Buffer.from(description) }]
+				})
+			if (restrict) content.push({ tag: 'locked', attrs: {} })
+			if (announce) content.push({ tag: 'announcement', attrs: {} })
+			content.push(
+				{
+					tag: 'membership_approval_mode',
+					attrs: {},
+					content: [{ tag: 'group_join', attrs: { state: joinApprovalMode ? 'on' : 'off' } }]
+				},
+				{ tag: 'member_add_mode', attrs: {}, content: memberAddMode },
+				{ tag: 'member_share_group_history_mode', attrs: {}, content: memberShareGroupHistoryMode }
+			)
+			const result = await communityQuery(parent, 'set', [{ tag: 'sub_group_suggestion', attrs: {}, content }])
+			const suggestion = getBinaryNodeChild(result, 'sub_group_suggestion')
+			const owner = communityUser(suggestion?.attrs.creator)
+			const creation = Number(suggestion?.attrs.creation)
+			if (!isCommunityGroupJid(suggestion?.attrs.jid) || !owner || !Number.isSafeInteger(creation) || creation < 0)
+				throw malformedCommunityReply()
+			const descError = getBinaryNodeChild(suggestion, 'description')?.attrs.error
+			return {
+				id: suggestion.attrs.jid,
+				parentGroupId: parent,
+				subject,
+				owner,
+				creation,
+				isExistingGroup: false,
+				...(!descError && description !== undefined ? { desc: description } : {})
+			}
+		},
+		communityReviewSuggestions: async (
+			parent: string,
+			suggestions: CommunitySuggestionTarget[],
+			action: 'approve' | 'reject' | 'cancel'
+		): Promise<CommunitySuggestionResult[]> => {
+			checkGroups(parent)
+			if (!['approve', 'reject', 'cancel'].includes(action) || !suggestions.length || suggestions.length > 1000)
+				throw new Boom('Invalid suggestion action or count', { statusCode: 400 })
+			const requested = new Set<string>()
+			const content = suggestions.map(({ id, owner }): BinaryNode => {
+				checkGroups(id)
+				const creator = communityUser(owner)
+				if (action !== 'cancel' && !creator) throw new Boom('A suggestion owner is required', { statusCode: 400 })
+				const attrs: Record<string, string> = { jid: id }
+				if (action !== 'cancel' && creator) attrs.creator = creator
+				const key = JSON.stringify([id, attrs.creator])
+				if (requested.has(key)) throw new Boom('Duplicate suggestion', { statusCode: 400 })
+				requested.add(key)
+				return { tag: 'sub_group_suggestion', attrs }
+			})
+			const result = await communityQuery(parent, 'set', [
+				{ tag: 'sub_group_suggestions_action', attrs: {}, content: [{ tag: action, attrs: {}, content }] }
+			])
+			const wrapper = getBinaryNodeChild(result, 'sub_group_suggestions_action')
+			const nodes = getBinaryNodeChildren(getBinaryNodeChild(wrapper, action), 'sub_group_suggestion')
+			if (nodes.length !== requested.size) throw malformedCommunityReply()
+			return nodes.map(({ attrs }) => {
+				const id = attrs.jid
+				const owner = action === 'cancel' ? undefined : communityUser(attrs.creator)
+				if (!id || !requested.delete(JSON.stringify([id, owner]))) throw malformedCommunityReply()
+				return { id, ...(owner ? { owner } : {}), status: attrs.error || '200' }
+			})
 		},
 		communityTransferOwnership: async (parent: string, newOwner: string) => {
 			checkGroups(parent)

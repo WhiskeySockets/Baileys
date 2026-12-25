@@ -46,6 +46,8 @@ export enum XWAPaths {
 
 /** The IDs of WhatsApp's GraphQL queries. WhatsApp can change them in new versions of WhatsApp Web. */
 export enum QueryIds {
+	/** List pending subgroup suggestions. */
+	COMMUNITY_SUBGROUP_SUGGESTIONS = '23972005349071865',
 	/** Transfer ownership to a community admin. */
 	COMMUNITY_TRANSFER_OWNERSHIP = '29643783178598899',
 	/** List a community's groups. */
