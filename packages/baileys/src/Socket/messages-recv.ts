@@ -1494,7 +1494,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	registerConnectionEndHandler(() => {
 		endedConnections += 1
 	})
-	/** the connection that delivered a message which waits in the offline queue */
+	/** the connection that delivered a message which waits in the offline queue, for its retry receipt */
 	const offlineConnections = new WeakMap<BinaryNode, number>()
 
 	/**
@@ -1691,7 +1691,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			try {
 				// saved before the receipt is sent: without the key, the resent message can't be decrypted
 				await authState.keys.transaction(async () => {
+					// a socket that replaced this one may use the same key ID by now
+					assertConnected()
 					const { update, preKeys } = await getNextPreKeys(authState, 1)
+					assertConnected()
 
 					const [keyId] = Object.keys(preKeys)
 					const key = preKeys[+keyId!]
@@ -3061,7 +3064,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return handleBotMessage(node, encNode)
 		}
 
-		// a retry receipt and its ack belong to the connection that delivered the message
+		// a retry receipt, or the ack in its place, belongs to the connection that delivered the message
 		const connection = offlineConnections.get(node) ?? endedConnections
 		let acked = false
 

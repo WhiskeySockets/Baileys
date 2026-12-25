@@ -1,7 +1,7 @@
 import { jest } from '@jest/globals'
 import P from 'pino'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { CacheStore, SignalDataSet, SignalKeyStore, UserFacingSocketConfig } from '../../Types'
+import type { CacheStore, KeyPair, SignalDataSet, SignalKeyStore, UserFacingSocketConfig } from '../../Types'
 import { type BinaryNode, decodeBinaryNode, getBinaryNodeChild } from '../../WABinary'
 
 /** In-memory socket client that records every frame the socket sends */
@@ -51,6 +51,8 @@ const signal = () => {
 
 /** what `send` gets for a retry receipt; the ID is part of the frame as text */
 const ID = 'RETRY-RECEIPT-ID'
+/** a message that is delivered last, to know when the ones before it are done */
+const LAST_ID = 'LAST-MESSAGE-ID'
 const undecryptable: BinaryNode = {
 	tag: 'message',
 	attrs: { from: '222222222222222:3@lid', id: ID, type: 'text', t: '1700000000' },
@@ -122,12 +124,12 @@ const setup = async (
 	ws.onConnect = connected.resolve
 	sock.connect().catch(() => {})
 	const frames: Buffer[] = []
-	const firstFrame = signal()
+	const lastAnswered = signal()
 	ws.onSend = frame => {
+		if (frame.includes(LAST_ID)) lastAnswered.resolve()
 		if (!frame.includes(ID)) return
 		frames.push(frame)
 		steps.push('sent')
-		firstFrame.resolve()
 	}
 
 	await connected.done
@@ -135,8 +137,8 @@ const setup = async (
 		sock,
 		ws,
 		steps,
-		/** resolves when the first answer is sent */
-		sent: firstFrame.done,
+		/** resolves when the message with `LAST_ID` is answered */
+		lastAnswered: lastAnswered.done,
 		/** delivers the message, and resolves when the socket is done with it */
 		deliver: async (node: BinaryNode) => {
 			const [handle] = ws.listeners('CB:message')
@@ -151,7 +153,7 @@ const setup = async (
 					return count ? `retry ${count}` : node.tag
 				})
 			),
-		hasKey: () => frames.map(frame => !!publicKey && frame.includes(Buffer.from(publicKey))),
+		hasKey: (key = publicKey) => frames.map(frame => !!key && frame.includes(Buffer.from(key))),
 		teardown: () => sock.end(undefined)
 	}
 }
@@ -242,6 +244,95 @@ describe('the pre-key of a retry receipt', () => {
 			await teardown()
 		}
 	})
+
+	it('is not used up when the connection ends while it is prepared', async () => {
+		const creds = initAuthCreds()
+		creds.me = { id: '5511999999999:4@s.whatsapp.net', lid: '123456789012345:4@lid', name: 'Me' }
+		// one key is allocated but not uploaded, so it is read from the store
+		creds.nextPreKeyId = creds.firstUnuploadedPreKeyId + 1
+		const { sock, ws, answers, teardown } = await setup(() => {}, {
+			auth: {
+				creds,
+				keys: {
+					get: async type => {
+						if (type === 'pre-key') await reconnect(ws)
+						return { [creds.firstUnuploadedPreKeyId]: creds.signedPreKey.keyPair } as never
+					},
+					set: async () => {}
+				}
+			}
+		})
+		const updates = jest.fn()
+		sock.ev.on('creds.update', updates)
+		try {
+			expect(await sock.sendRetryRequest(undecryptable, true).catch(error => error)).toMatchObject(NOT_CONNECTED)
+			expect(await answers()).toEqual([])
+			expect(updates).not.toHaveBeenCalled()
+		} finally {
+			await teardown()
+		}
+	})
+
+	it.each([
+		['sendRetryRequest', false],
+		['a received message', true]
+	])('is not replaced by a socket that has ended, with %s', async (_, isReceived) => {
+		const message = resent(1)
+		const fromAnotherChat = { ...message, attrs: { ...message.attrs, from: '333333333333333:3@lid', id: `${ID}-2` } }
+		const request = ({ sock, deliver }: Awaited<ReturnType<typeof setup>>, node: BinaryNode) =>
+			isReceived ? deliver(node) : sock.sendRetryRequest(node).catch(() => {})
+		const saving = signal()
+		const save = signal()
+		const stored: { [id: string]: KeyPair } = {}
+		const saves: string[] = []
+		const storeOf = (socket: string): SignalKeyStore => ({
+			get: async () => ({}),
+			set: async data => {
+				for (const [id, pair] of Object.entries(data['pre-key'] ?? {})) {
+					if (socket === 'old' && id === '1') {
+						saving.resolve()
+						await save.done
+					}
+
+					saves.push(`${socket} ${id}`)
+					stored[id] = pair!
+				}
+			}
+		})
+		const creds = initAuthCreds()
+		creds.me = { id: '5511999999999:4@s.whatsapp.net', lid: '123456789012345:4@lid', name: 'Me' }
+		const old = await setup(() => {}, { auth: { creds, keys: storeOf('old') } })
+		const first = request(old, message)
+		await saving.done
+		// the second retry waits until the first one has saved its key
+		const queued = signal()
+		const { transaction } = old.sock.authState.keys
+		old.sock.authState.keys.transaction = (work, key) => {
+			const result = transaction(work, key)
+			queued.resolve()
+			return result
+		}
+
+		const second = request(old, fromAnotherChat)
+		await queued.done
+		await old.teardown()
+
+		const replacement = await setup(() => {}, { auth: { creds: { ...creds }, keys: storeOf('new') } })
+		try {
+			await request(replacement, fromAnotherChat)
+			expect(replacement.hasKey(stored[2]!.public)).toEqual([true])
+			save.resolve()
+			await Promise.all([first, second])
+			expect(replacement.hasKey(stored[2]!.public)).toEqual([true])
+			expect(saves).toEqual(['new 2', 'old 1'])
+			// the ID of a key that was not saved stays free
+			expect(creds.nextPreKeyId).toBe(2)
+			expect(await old.answers()).toEqual([])
+		} finally {
+			save.resolve()
+			await replacement.teardown()
+		}
+	})
 })
 
 describe.each([
@@ -313,7 +404,7 @@ describe.each([
 
 	it('is not sent on the next connection for a message that waited in the offline queue', async () => {
 		const reconnected = signal()
-		const { ws, deliver, answers, sent, teardown } = await setup(() => {}, {
+		const { ws, deliver, answers, lastAnswered, teardown } = await setup(() => {}, {
 			enableRecentMessageCache,
 			msgRetryCounterCache: countCache(async () => {
 				await reconnect(ws)
@@ -326,9 +417,10 @@ describe.each([
 			await deliver(offline('ANOTHER-ID'))
 			await deliver(offline(ID))
 			await reconnected.done
-			// the server sends it again; the queue keeps the order, so this one is answered last
+			// the server sends it again
 			await deliver(offline(ID))
-			await sent
+			await deliver(offline(LAST_ID))
+			await lastAnswered
 			expect(await answers()).toEqual(['retry 1'])
 		} finally {
 			await teardown()
