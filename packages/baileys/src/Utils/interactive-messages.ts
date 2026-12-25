@@ -899,7 +899,9 @@ const replyButtonToNativeFlow = (button: ReplyButton): Exclude<NativeFlowButton,
  */
 export const replyButtonsToInteractive = (
 	options: ReplyButtonsOptions
-): InteractiveMessageOptions & { nativeFlow: { buttons: Exclude<NativeFlowButton, PaymentButton>[] } } => {
+): Omit<InteractiveMessageOptions, 'nativeFlow' | 'carousel'> & {
+	nativeFlow: { buttons: Exclude<NativeFlowButton, PaymentButton>[] }
+} => {
 	if (!options.buttons.length) {
 		throw new Boom('buttons must not be empty', { statusCode: 400 })
 	}
