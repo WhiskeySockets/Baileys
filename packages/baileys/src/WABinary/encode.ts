@@ -183,8 +183,9 @@ class NodeWriter {
 	}
 
 	private writeBytes(bytes: Uint8Array) {
+		this.writeByteLength(countBytes(bytes))
+		// a getter in the caller's tables can have changed the content since
 		const count = countBytes(bytes)
-		this.writeByteLength(count)
 		this.reserve(count)
 		this.memory.set(bytes, this.length)
 		this.length += count

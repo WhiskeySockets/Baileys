@@ -1,5 +1,5 @@
 import { type BinaryNode, decodeBinaryNode, encodeBinaryNode } from '../../WABinary'
-import { TOKEN_MAP } from '../../WABinary/constants'
+import { TAGS, TOKEN_MAP } from '../../WABinary/constants'
 import { encodeWithArray } from '../TestUtils/array-encoder'
 
 const TOKENS = Object.keys(TOKEN_MAP)
@@ -148,6 +148,28 @@ describe('encodeBinaryNode', () => {
 
 		expect(encodeBinaryNode(node(bytes()))).toEqual(expected)
 		expect(encodeBinaryNode(node(bytes()), undefined, [0])).toEqual(expected)
+	})
+
+	it('writes only what is left if the content shrinks while its length is written', () => {
+		const encode = (encoder: typeof encodeBinaryNode) => {
+			const options = { maxByteLength: 100 }
+			const memory = new (ArrayBuffer as new (length: number, options: object) => ArrayBuffer)(100, options)
+			const tables = {
+				TOKEN_MAP,
+				TAGS: {
+					...TAGS,
+					get BINARY_8() {
+						;(memory as ArrayBuffer & { resize(length: number): void }).resize(10)
+						return TAGS.BINARY_8
+					}
+				}
+			} as unknown as Parameters<typeof encodeBinaryNode>[1]
+			return encoder({ tag: 'enc', attrs: {}, content: new Uint8Array(memory) }, tables)
+		}
+
+		encodeBinaryNode(bytesNode(200))
+
+		expect(encode(encodeBinaryNode)).toEqual(encode(encodeWithArray))
 	})
 
 	it.each([123456789, {}, () => {}])('rejects a tag that is not a string: %p', tag => {
