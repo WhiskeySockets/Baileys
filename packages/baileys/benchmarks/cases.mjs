@@ -290,10 +290,10 @@ export const cpuCases = async baileys => [
 	eventBufferCase(baileys, 200),
 	lidMappingCase(baileys, 500),
 	{
-		name: 'app-state: encrypt 20 changes',
-		run: async () => assert.equal((await encodeChanges(baileys, 20)).length, 20)
+		name: 'app-state: encrypt 100 changes',
+		run: async () => assert.equal((await encodeChanges(baileys, 100)).length, 100)
 	},
 	await appStateCase(baileys, 200),
 	await sqliteWriteCase(baileys, 100),
-	await sqliteReadCase(baileys, 100)
+	await sqliteReadCase(baileys, 500)
 ]
