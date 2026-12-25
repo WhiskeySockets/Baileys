@@ -16,6 +16,7 @@ import {
 import type {
 	AnyMediaMessageContent,
 	AnyMessageContent,
+	CaptionEditOptions,
 	DownloadableMessage,
 	ForwardBlockReason,
 	ForwardInfo,
@@ -757,6 +758,28 @@ function hasOptionalProperty<T, K extends PropertyKey>(obj: T, key: K): obj is W
 	return typeof obj === 'object' && obj !== null && key in obj && (obj as any)[key] !== null
 }
 
+/** Only the caption of the media, as WhatsApp Web edits it (WAWebBuildEditedMessageProto) */
+const buildCaptionEdit = ({ key, mediaType, caption }: CaptionEditOptions): WAMessageContent => {
+	if (!key?.id) {
+		throw new Boom('editCaption needs the `key` of the message to edit', { statusCode: 400 })
+	}
+
+	if (!caption?.trim()) {
+		throw new Boom('editCaption needs a caption; WhatsApp ignores an edit without one', { statusCode: 400 })
+	}
+
+	switch (mediaType) {
+		case 'image':
+			return { imageMessage: { caption } }
+		case 'video':
+			return { videoMessage: { caption } }
+		case 'document':
+			return { documentMessage: { caption } }
+		default:
+			throw new Boom(`editCaption can't edit the caption of "${mediaType as string}"`, { statusCode: 400 })
+	}
+}
+
 /** Puts content in a wrapper. The message context info stays outside, where WhatsApp reads it */
 const wrapContent = (
 	wrapper: 'documentWithCaptionMessage' | 'groupMentionedMessage',
@@ -1143,6 +1166,8 @@ export const generateWAMessageContent = async (
 		])
 		prepared.stickerMessage!.audioMessage = audioMessage
 		m = prepared
+	} else if (hasNonNullishProperty(message, 'editCaption')) {
+		m = buildCaptionEdit(message.editCaption)
 	} else if (hasNonNullishProperty(message, 'addPollOption')) {
 		// needs the poll secret and sender JIDs, which only the socket resolves
 		throw new Boom('addPollOption can only be sent through sendMessage', { statusCode: 400 })
@@ -1197,14 +1222,16 @@ export const generateWAMessageContent = async (
 
 	m = wrapSoundSticker(m)
 
-	if (groupMentions?.length) {
+	const isCaptionEdit = hasNonNullishProperty(message, 'editCaption')
+	// WhatsApp Web sends an edited caption without this wrapper (WAWebBuildEditedMessageProto)
+	if (groupMentions?.length && !isCaptionEdit) {
 		m = wrapContent('groupMentionedMessage', m)
 	}
 
-	if (hasOptionalProperty(message, 'edit')) {
+	if (isCaptionEdit || hasOptionalProperty(message, 'edit')) {
 		m = {
 			protocolMessage: {
-				key: message.edit,
+				key: isCaptionEdit ? message.editCaption.key : message.edit,
 				editedMessage: m,
 				timestampMs: Date.now(),
 				type: WAProto.Message.ProtocolMessage.Type.MESSAGE_EDIT

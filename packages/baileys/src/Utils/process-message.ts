@@ -536,7 +536,8 @@ async function processMessageAddon(
 						message: { editedMessage: { message: edit.editedMessage } },
 						messageTimestamp: edit.timestampMs
 							? Math.floor(toNumber(edit.timestampMs) / 1000)
-							: message.messageTimestamp
+							: message.messageTimestamp,
+						...(edit.timestampMs ? { editTimestampMs: toNumber(edit.timestampMs) } : {})
 					}
 				}
 			])
@@ -1034,7 +1035,8 @@ const processMessage = async (
 								},
 								messageTimestamp: protocolMsg.timestampMs
 									? Math.floor(toNumber(protocolMsg.timestampMs) / 1000)
-									: message.messageTimestamp
+									: message.messageTimestamp,
+								...(protocolMsg.timestampMs ? { editTimestampMs: toNumber(protocolMsg.timestampMs) } : {})
 							}
 						}
 					])

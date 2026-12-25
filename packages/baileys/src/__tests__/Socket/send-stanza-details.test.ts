@@ -280,4 +280,20 @@ describe('details of the sent stanza', () => {
 			expect(node.attrs.type).toBe('text')
 		})
 	})
+	describe('caption edits', () => {
+		const key = { remoteJid: peerChat, fromMe: true, id: 'SENT' }
+		const editCaption = { key, mediaType: 'image' as const, caption: 'new' }
+
+		it.each([peerChat, group])('go out as an edit without a file (%s)', async jid => {
+			const { node, message } = await send(jid, { editCaption: { ...editCaption, key: { ...key, remoteJid: jid } } })
+			expect(node.attrs.edit).toBe('1')
+			expect(node.attrs.id).not.toBe('SENT')
+			expect(message.message?.protocolMessage?.editedMessage?.imageMessage?.caption).toBe('new')
+		})
+
+		it('are refused in channels', async () => {
+			await expect(send('123@newsletter', { editCaption })).rejects.toMatchObject({ output: { statusCode: 400 } })
+			expect(sendNode).not.toHaveBeenCalled()
+		})
+	})
 })

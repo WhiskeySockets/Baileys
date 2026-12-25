@@ -3405,7 +3405,12 @@ export const makeMessagesSocket = (
 				await groupToggleEphemeral(jid, value)
 			} else {
 				const isDeleteMsg = 'delete' in content && !!content.delete
-				const isEditMsg = 'edit' in content && !!content.edit
+				const isCaptionEdit = 'editCaption' in content && !!content.editCaption
+				const isEditMsg = isCaptionEdit || ('edit' in content && !!content.edit)
+				if (isCaptionEdit && isJidNewsletter(jid)) {
+					throw new Boom('Edit a channel post with `edit` and the whole new content', { statusCode: 400 })
+				}
+
 				if (options.groupStatus && !isJidGroup(jid)) {
 					throw new Boom('Group statuses can only be sent to a group', { statusCode: 400 })
 				}
@@ -3480,7 +3485,7 @@ export const makeMessagesSocket = (
 				const newsletterTarget = isJidNewsletter(jid)
 					? isDeleteMsg
 						? content.delete
-						: isEditMsg
+						: 'edit' in content
 							? content.edit
 							: undefined
 					: undefined

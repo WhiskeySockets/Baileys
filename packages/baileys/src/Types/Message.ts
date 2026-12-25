@@ -64,6 +64,11 @@ export type WAMessage = proto.IWebMessageInfo & {
 	 * `isGroupStatusMessage` also checks the `groupStatusMessageV2` wrapper.
 	 */
 	isGroupStatus?: boolean
+	/**
+	 * When the message was edited, in milliseconds. Set on the `messages.update` of an edit, next to
+	 * `messageTimestamp`, which has the same time in seconds. `applyMessageEdit` uses it to put edits in order.
+	 */
+	editTimestampMs?: number
 	/** An option added to a poll (emitted on `messages.update`, or imported from a group history bundle). */
 	pollAddOption?: PollAddOptionMessage
 }
@@ -725,6 +730,16 @@ export type AnyRegularMessageContent = (
  */
 export type ForwardBlockReason = 'no-content' | 'view-once' | 'round-video' | 'live-location' | 'buttons' | 'kind'
 
+/** A new caption for a photo, video or file you sent. The file itself is not sent again. */
+export type CaptionEditOptions = {
+	/** The message to change. You can edit your own messages for about 15 minutes. */
+	key: WAMessageKey
+	/** What the message is. */
+	mediaType: 'image' | 'video' | 'document'
+	/** The new caption. It can't be empty, because WhatsApp ignores an edit without one. */
+	caption: string
+}
+
 /** What WhatsApp allows and shows when a message is forwarded. `getForwardInfo` returns it. */
 export type ForwardInfo = {
 	/** Whether the WhatsApp apps let people forward the message. */
@@ -768,6 +783,14 @@ export type AnyMessageContent =
 			/** Answer an event invitation. */
 			eventResponse: EventResponseOptions
 	  }
+	| ({
+			/**
+			 * Change only the caption of a photo, video or file you sent. Use `edit` instead in channels, where the
+			 * file has to be sent again.
+			 */
+			editCaption: CaptionEditOptions
+	  } & Mentionable &
+			Contextable)
 	| {
 			/** Edit or cancel an event you created (pass `isCancelled: true` to cancel). */
 			eventEdit: EventEditOptions
