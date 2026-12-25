@@ -863,6 +863,27 @@ describe('a session that moves to its LID while it is used', () => {
 		expect(await decrypt(alice, other, await encrypt(bob, aliceJid, 'still here'))).toBe('still here')
 	})
 
+	it('is deleted with the LID when two transactions of an app each lock the session of the other contact', async () => {
+		const { alice } = await makePair()
+		savePairOnly(alice)
+		const [otherRow, otherLid] = ['session/5555555555.0', '6666666666@lid']
+		alice.rows.set('lid-mapping/5555555555', '6666666666')
+		alice.rows.set('lid-mapping/6666666666_reverse', '5555555555')
+		alice.rows.set(otherRow, alice.rows.get(pnRow))
+
+		let locked = 0
+		let goOn!: () => void
+		const bothLocked = new Promise<void>(resolve => (goOn = resolve))
+		const lockAndDelete = (id: string, jid: string) =>
+			alice.keys.transactWith({ records: [{ type: 'session', id }] }, async () => {
+				if (++locked === 2) goOn()
+				await bothLocked
+				await alice.repo.deleteSession([jid])
+			})
+		await Promise.all([lockAndDelete('2222222222.0', otherLid), lockAndDelete('5555555555.0', lid)])
+		expect([alice.rows.has(pnRow), alice.rows.has(otherRow)]).toEqual([false, false])
+	})
+
 	it('does not take the place of a status session with another identity key', async () => {
 		const { alice, bob } = await makePair()
 		savePairOnly(alice)

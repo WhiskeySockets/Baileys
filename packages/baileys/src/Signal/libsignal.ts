@@ -941,7 +941,7 @@ export function makeLibSignalRepository(
 		const userOf = (jid: string) => jidDecode(jid)!.user
 		const ids = Object.keys(deletions([...named, ...pairs.map(({ pn }) => pn)]))
 		// the phone number can get another LID while this waits, so the pairs are only checked after that
-		await parsedKeys.transactWith({ records: ids.map(id => ({ type: 'session', id })) }, async () => {
+		const work = async () => {
 			const stored = await parsedKeys.get('lid-mapping', [
 				...new Set(pairs.flatMap(({ pn, lid }) => [userOf(pn), `${userOf(lid)}_reverse`]))
 			])
@@ -956,7 +956,11 @@ export function makeLibSignalRepository(
 
 			const session = deletions([...named, ...pairs.filter(isCurrent).map(({ pn }) => pn)])
 			if (Object.keys(session).length) await parsedKeys.set({ session })
-		})
+		}
+
+		// a transaction of the caller lets go of these locks before it saves, so they would only add an order to wait in
+		if (parsedKeys.isInTransaction()) return work()
+		await parsedKeys.transactWith({ records: ids.map(id => ({ type: 'session', id })) }, work)
 	}
 
 	const repository: SignalRepositoryWithLIDStore = {
