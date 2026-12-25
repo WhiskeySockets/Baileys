@@ -29,6 +29,16 @@ const DRIVERS: SqliteAuthStateDriver[] = isBun
 
 const bytes = (fill: number) => Buffer.alloc(32, fill)
 
+/**
+ * The message a write fails with. `rejects.toThrow()` doesn't know an error of better-sqlite3 when another test file has
+ * loaded the driver first.
+ */
+const failureOf = (write: void | Promise<void>) =>
+	Promise.resolve(write).then(
+		() => 'nothing, it was saved',
+		(error: Error) => error.message
+	)
+
 describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver => {
 	let dir: string
 	let dbPath: string
@@ -410,8 +420,8 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 		database.exec('PRAGMA busy_timeout = 0')
 		const unlock = await lock()
 		const first = store.state.keys.set({ session: { a: bytes(1) } })
-		await expect(own.state.keys.set({ session: { a: bytes(2) } })).rejects.toThrow('locked')
-		await expect(own.saveCreds()).rejects.toThrow('locked')
+		expect(await failureOf(own.state.keys.set({ session: { a: bytes(2) } }))).toContain('locked')
+		expect(await failureOf(own.saveCreds())).toContain('locked')
 		database.exec('BEGIN')
 		unlock()
 		store.state.creds.account = { details: bytes(1), accountSignature: bytes(2) }
@@ -469,7 +479,7 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 			"CREATE TRIGGER t BEFORE INSERT ON signal_keys WHEN NEW.id = 'bad' BEGIN SELECT RAISE(ABORT, 'the door: database is locked'); END"
 		)
 		const started = performance.now()
-		await expect(store.state.keys.set({ session: { bad: bytes(1) } })).rejects.toThrow('the door')
+		expect(await failureOf(store.state.keys.set({ session: { bad: bytes(1) } }))).toContain('the door')
 		expect(performance.now() - started).toBeLessThan(2_000)
 		store.close()
 	}, 20_000)
