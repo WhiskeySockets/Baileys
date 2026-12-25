@@ -85,11 +85,11 @@ describe("stored sender key rows in other forms", () => {
     return { rows, sent, change, cipher, store };
   };
 
-  it("keeps the message keys of an object with indices and a length", async () => {
+  it.each([2, "2"])("keeps the message keys of an object with indices and the length %j", async (length) => {
     const { sent, change, cipher } = await setUp();
     change("bob", (state) => {
       expect(state.senderMessageKeys).toHaveLength(2);
-      state.senderMessageKeys = { ...state.senderMessageKeys, length: 2 };
+      state.senderMessageKeys = { ...state.senderMessageKeys, length };
     });
     expect(await cipher("bob").decrypt(sent[1]!)).toEqual(bytes);
     expect(await cipher("bob").decrypt(sent[0]!)).toEqual(bytes);
@@ -105,6 +105,22 @@ describe("stored sender key rows in other forms", () => {
     expect(await cipher("bob").decrypt(await cipher("alice").encrypt(bytes))).toEqual(bytes);
     expect(new Set(warnings)).toEqual(new Set(["the skipped message keys of a stored sender key can't be read"]));
     // the key of a skipped message is gone, and that ends in an error, not in a wrong text
+    expect(await cipher("bob").decrypt(sent[0]!).then(() => undefined, String)).toBeDefined();
+  });
+
+  it.each([
+    ["seed is missing", (key: Json) => delete key.seed],
+    ["seed is too short", (key: Json) => (key.seed = { type: "Buffer", data: "AAAA" })],
+    ["seed has values that are no bytes", (key: Json) => (key.seed = { type: "Buffer", data: ["a", {}] })],
+    ["iteration is missing", (key: Json) => delete key.iteration],
+    ["iteration is text", (key: Json) => (key.iteration = "0")],
+    ["iteration is negative", (key: Json) => (key.iteration = -1)],
+  ])("loses only the message of a skipped key whose %s", async (_label, edit) => {
+    const { sent, change, cipher } = await setUp();
+    change("bob", (state) => edit(state.senderMessageKeys.find((key: Json) => key.iteration === 0)));
+    expect(await cipher("bob").decrypt(sent[1]!)).toEqual(bytes);
+    expect(warnings).toEqual(["some skipped message keys of a stored sender key can't be read"]);
+    expect(await cipher("bob").decrypt(await cipher("alice").encrypt(bytes))).toEqual(bytes);
     expect(await cipher("bob").decrypt(sent[0]!).then(() => undefined, String)).toBeDefined();
   });
 

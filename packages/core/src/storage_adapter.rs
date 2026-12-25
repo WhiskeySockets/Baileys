@@ -125,18 +125,31 @@ impl JsStorageAdapter {
                 .map(|v| js_list(&v))
                 .unwrap_or_default();
             let mut sender_message_keys = Vec::new();
+            let mut is_damaged = false;
 
             for j in 0..sender_message_keys_arr.length() {
                 let msg_key_obj = sender_message_keys_arr.get(j);
-                let msg_iteration = get_number(&msg_key_obj, "iteration").unwrap_or(0.0) as u32;
-                let msg_seed =
-                    required_key_bytes(&msg_key_obj, "seed", "senderMessageKeys[].seed")?;
+                let msg_iteration = get_number(&msg_key_obj, "iteration")
+                    .filter(|n| n.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(n));
+                let msg_seed = get_bytes_from_buffer_json(&msg_key_obj, "seed")
+                    .ok()
+                    .flatten()
+                    .filter(|seed| seed.len() == 32);
+                // It only opens one late message, so the rest of the record is worth more.
+                let (Some(msg_iteration), Some(msg_seed)) = (msg_iteration, msg_seed) else {
+                    is_damaged = true;
+                    continue;
+                };
 
                 sender_message_keys.push(
                     SenderMessageKey::default()
-                        .with_iteration(msg_iteration)
+                        .with_iteration(msg_iteration as u32)
                         .with_seed(msg_seed),
                 );
+            }
+
+            if is_damaged {
+                log::warn!("some skipped message keys of a stored sender key can't be read");
             }
 
             let mut signing_key = SenderSigningKey::default().with_public(public_key);
@@ -191,8 +204,7 @@ fn js_list(value: &JsValue) -> js_sys::Array {
     // a length without the items would allocate whatever it says
     let is_list = js_sys::Array::is_array(value)
         || value.is_object()
-            && get_number(value, "length")
-                .is_some_and(|length| length <= f64::from(own_keys(value)));
+            && get_length(value).is_some_and(|length| length <= f64::from(own_keys(value)));
     if is_list {
         return js_sys::Array::from(value);
     }
@@ -252,6 +264,12 @@ fn get_object(obj: &JsValue, key: &str) -> Option<JsValue> {
     }
 
     Some(value)
+}
+
+/// `Array.from` also takes a length that is text.
+fn get_length(list: &JsValue) -> Option<f64> {
+    get_number(list, "length")
+        .or_else(|| get_object(list, "length")?.as_string()?.trim().parse().ok())
 }
 
 fn get_number(obj: &JsValue, key: &str) -> Option<f64> {
