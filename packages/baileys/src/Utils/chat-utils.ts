@@ -771,9 +771,11 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 	const getMessageRange = (lastMessages: LastMessageList) => {
 		let messageRange: proto.SyncActionValue.ISyncActionMessageRange
 		if (Array.isArray(lastMessages)) {
-			const lastMsg = lastMessages[lastMessages.length - 1]
 			messageRange = {
-				lastMessageTimestamp: lastMsg?.messageTimestamp,
+				// callers pass them in either order
+				lastMessageTimestamp: lastMessages.length
+					? Math.max(...lastMessages.map(m => toNumber(m.messageTimestamp)))
+					: undefined,
 				messages: lastMessages?.length
 					? lastMessages.map(m => {
 							if (!m.key?.id || !m.key?.remoteJid) {
@@ -788,11 +790,8 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 								throw new Boom('Missing timestamp in last message list', { statusCode: 400, data: m })
 							}
 
-							if (m.key.participant) {
-								m.key.participant = jidNormalizedUser(m.key.participant)
-							}
-
-							return m
+							const participant = m.key.participant ? jidNormalizedUser(m.key.participant) : m.key.participant
+							return { key: { ...m.key, participant }, timestamp: m.messageTimestamp }
 						})
 					: undefined
 			}
