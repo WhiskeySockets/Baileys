@@ -5,7 +5,7 @@ import type { BufferedEventData } from './Events'
 import type { LabelActionBody } from './Label'
 import type { ChatLabelAssociationActionBody } from './LabelAssociation'
 import type { MessageLabelAssociationActionBody } from './LabelAssociation'
-import type { MinimalMessage, WAMessageKey } from './Message'
+import type { MinimalMessage, WAMessage, WAMessageKey } from './Message'
 
 /** Who can see something: everyone, your contacts, your contacts except some, or nobody. */
 export type WAPrivacyValue = 'all' | 'contacts' | 'contact_blacklist' | 'none'
@@ -15,6 +15,36 @@ export type WAPrivacyOnlineValue = 'all' | 'match_last_seen'
 
 /** Who can add you to groups. `'contact_blacklist'` means your contacts except the ones you excluded. */
 export type WAPrivacyGroupAddValue = 'all' | 'contacts' | 'contact_blacklist'
+
+/**
+ * A setting that can leave people out: last seen (`'last'`), profile picture (`'profile'`), About (`'status'`) or
+ * who can add you to groups (`'groupadd'`).
+ */
+export type WAPrivacyExceptionCategory = 'last' | 'profile' | 'status' | 'groupadd'
+
+/** Someone a privacy setting leaves out. */
+export type PrivacyExceptionUser = {
+	/** The person's LID, or their phone number JID if WhatsApp gave no LID. */
+	id: string
+	/** The person's LID, if known. */
+	lid?: string
+	/** The person's phone number JID, if known. */
+	phoneNumber?: string
+	/** The person's username, if WhatsApp gave it. */
+	username?: string
+}
+
+/** The people "My contacts except…" leaves out for one privacy setting. */
+export type PrivacyExceptions = {
+	/** The setting the list belongs to. */
+	category: WAPrivacyExceptionCategory
+	/** The people it leaves out. */
+	users: PrivacyExceptionUser[]
+	/** Whether WhatsApp gave the list by LID or by phone number. */
+	addressingMode: 'lid' | 'pn'
+	/** WhatsApp's name for this version of the list. Missing if the list was never set. */
+	dhash?: string
+}
 
 /** Whether read receipts (blue ticks) are on. */
 export type WAReadReceiptsValue = 'all' | 'none'
@@ -125,7 +155,7 @@ export type LastMessageList = MinimalMessage[] | proto.SyncActionValue.ISyncActi
  */
 export type ChatModification =
 	| {
-			/** `true` archives the chat, `false` unarchives it. */
+			/** `true` archives the chat and unpins it, `false` unarchives it. */
 			archive: boolean
 			/** The chat's last messages, newest first. */
 			lastMessages: LastMessageList
@@ -135,8 +165,10 @@ export type ChatModification =
 			pushNameSetting: string
 	  }
 	| {
-			/** `true` pins the chat, `false` unpins it. */
+			/** `true` pins the chat and unarchives it, `false` unpins it. */
 			pin: boolean
+			/** The chat's last messages, newest first. They tell your other devices up to where the unarchive applies. */
+			lastMessages?: LastMessageList
 	  }
 	| {
 			/** When the mute ends, in Unix milliseconds. `-1` mutes with no end, `null` unmutes. */
@@ -262,4 +294,22 @@ export type InitialReceivedChatsState = {
 export type InitialAppStateSyncOptions = {
 	/** The account's settings. */
 	accountSettings: AccountSettings
+}
+
+/** What a report of a chat contains. */
+export type ReportChatOptions = {
+	/**
+	 * The messages to show WhatsApp, up to 210. They must be from the chat, and not your own. WhatsApp can read them
+	 * then and open their media, so ask the person who uses your app first. Pass an empty list to report the chat
+	 * without any message.
+	 */
+	messages: WAMessage[]
+	/** The name of the group. Baileys looks it up if you leave it out. */
+	subject?: string
+}
+
+/** WhatsApp's answer to a report. */
+export type ReportChatResult = {
+	/** WhatsApp's ID of the report. Missing if WhatsApp gave none. */
+	reportId?: string
 }

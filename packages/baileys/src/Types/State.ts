@@ -1,5 +1,6 @@
 import { Boom } from '@hapi/boom'
 import type { Contact } from './Contact'
+import type { LoginFailure } from './LoginFailure'
 
 /** How far the socket is with catching up after it connects. */
 export enum SyncState {
@@ -48,6 +49,11 @@ export type ConnectionState = {
 		/** Who ended the connection. Set by sockets created with `autoConnect: false` and by `disconnect()`. */
 		initiatedBy?: DisconnectInitiator
 	}
+	/**
+	 * Set when WhatsApp refuses the login, in an update of its own right before the one that says the connection closed.
+	 * It explains the numeric code of `lastDisconnect.error`.
+	 */
+	loginFailure?: LoginFailure
 	/** `true` right after the device was paired. WhatsApp then closes the connection, and you connect again. */
 	isNewLogin?: boolean
 	/** A new QR code to scan. Each one replaces the last. */
@@ -184,6 +190,17 @@ export type NewChatMessageCapInfo = {
 	mv_status?: NewChatMessageCappingMVStatusType
 	/** How close the account is to the limit. */
 	capping_status?: NewChatMessageCappingStatusType
+}
+
+/** How many new chats the account may start, and how many it has started. */
+export type NewChatThreadCapInfo = NewChatMessageCapInfo & {
+	/** The subscription that raises the limit, if there is one. */
+	subscription_status?: {
+		/** Its state, in WhatsApp's words. */
+		status?: string | null
+		/** Its name, in WhatsApp's words. */
+		name?: string | null
+	} | null
 }
 
 /** A limit for new chats, ready to use. `getNewChatQuota` returns it, and counts in the unit of the limit you pass. */

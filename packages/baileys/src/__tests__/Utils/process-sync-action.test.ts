@@ -1,6 +1,6 @@
 import { jest } from '@jest/globals'
 import { proto } from 'protococktail'
-import type { BaileysEventEmitter, ChatMutation, Contact } from '../../Types'
+import type { BaileysEventEmitter, Chat, ChatMutation, Contact } from '../../Types'
 import { LabelAssociationType } from '../../Types/LabelAssociation'
 import { processSyncAction } from '../../Utils/chat-utils'
 import type { ILogger } from '../../Utils/logger'
@@ -198,6 +198,19 @@ describe('processSyncAction', () => {
 				'chats.update',
 				expect.arrayContaining([expect.objectContaining({ pinned: 1700000000 })])
 			)
+		})
+
+		it('unarchives a chat that was pinned, and leaves the archive alone when it was unpinned', () => {
+			const pin = (pinned: boolean): ChatMutation => ({
+				syncAction: { value: { pinAction: { pinned }, timestamp: 1700000000 } },
+				index: ['pin_v1', 'chat@s.whatsapp.net']
+			})
+			processSyncAction(pin(true), ev, mockMe, undefined, logger)
+			processSyncAction(pin(false), ev, mockMe, undefined, logger)
+
+			const updates = jest.mocked(ev.emit).mock.calls.map(([, data]) => (data as Partial<Chat>[])[0])
+			expect(updates[0]).toEqual({ id: 'chat@s.whatsapp.net', pinned: 1700000000, archived: false })
+			expect(updates[1]).toEqual({ id: 'chat@s.whatsapp.net', pinned: null })
 		})
 	})
 

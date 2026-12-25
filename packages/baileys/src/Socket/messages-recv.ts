@@ -67,6 +67,13 @@ import {
 	xmppPreKey,
 	xmppSignedPreKey
 } from '../Utils'
+import {
+	makeAddressChangeFilter,
+	parseAccountNotices,
+	parseDisappearingMode,
+	parseNumberChange,
+	withDisappearingMode
+} from '../Utils/account-notifications'
 import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import { isBotJid } from '../Utils/bot-message'
 import { makeBoundedLRU } from '../Utils/bounded-lru'
@@ -247,6 +254,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		learnUsernames,
 		learnLIDMappings,
 		getUsername,
+		fetchDefaultDisappearingMode,
 		applySyncedOwnUsername,
 		resyncAppState,
 		onUnexpectedError,
@@ -785,6 +793,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		return requestId
 	}
 
+	const acceptNumberChange = makeAddressChangeFilter()
+	const acceptLidChange = makeAddressChangeFilter()
+
 	const handleMexNotification = async (node: BinaryNode) => {
 		const updateNode = getBinaryNodeChild(node, 'update')
 
@@ -879,6 +890,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					handleSharableEventNotification(opName, data)
 					break
 
+				case 'LidChangeNotification':
+					handleLidChangeNotification(data, node.attrs.t)
+					break
+
 				// newsletter ops still use the legacy <mex> child structure
 				case 'NotificationNewsletterUpdate':
 				case 'NotificationLinkedProfilesUpdates':
@@ -908,6 +923,116 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		await handleLegacyMexNewsletterNotification(node)
+	}
+
+	/** says that a contact has a new LID; no session or phone number moves over (WAWebMexLidChangeNotificationHandler) */
+	const handleLidChangeNotification = (data: MexGqlData, t: string | undefined) => {
+		const payload = data.xwa2_notify_lid_change as { old?: string | null; new?: string | null } | undefined
+		const oldLid = jidNormalizedUser(payload?.old ?? undefined)
+		const newLid = jidNormalizedUser(payload?.new ?? undefined)
+		if (!isLidUser(oldLid) || !isLidUser(newLid) || oldLid === newLid) {
+			logger.warn('ignoring a LID change without two different LIDs')
+			return
+		}
+
+		if (shouldIgnoreJid(oldLid) || shouldIgnoreJid(newLid)) return
+		const markHandled = acceptLidChange(oldLid, newLid, Number(t) || undefined)
+		if (!markHandled) {
+			logger.debug({ oldLid, newLid, t }, 'ignoring a LID change that is a duplicate or older than the last one')
+			return
+		}
+
+		markHandled()
+		ev.emit('contacts.lid-change', { oldLid, newLid })
+	}
+
+	/** handles a contacts notification of the server (WAWebHandleContactNotification) */
+	const handleContactsNotification = async (node: BinaryNode) => {
+		const modify = getBinaryNodeChild(node, 'modify')
+		if (modify) {
+			const change = parseNumberChange(modify, node.attrs.t)
+			if (!change) {
+				logger.warn('ignoring a number change without two phone numbers')
+				return
+			}
+
+			const { oldJid, newJid, oldLid, newLid, timestamp } = change
+			if ([oldJid, newJid, oldLid, newLid].some(jid => jid && shouldIgnoreJid(jid))) return
+			// before the mapping, which moves sessions too
+			const markHandled = acceptNumberChange(oldJid, newJid, timestamp, [oldLid, newLid])
+			if (!markHandled) {
+				logger.debug(
+					{ oldJid, newJid, timestamp },
+					'ignoring a number change that is a duplicate or older than the last one'
+				)
+				return
+			}
+
+			if (oldLid && newLid) {
+				// a LID has one phone number, so a LID that stayed the same only goes with the new one
+				const pairs = [{ lid: newLid, pn: newJid }]
+				if (oldLid !== newLid) pairs.unshift({ lid: oldLid, pn: oldJid })
+				const learn = () => learnLIDMappings(pairs)
+				// The session can have moved before a write fails, so try again. If that fails too, the change isn't marked
+				// as handled, and the next copy of it stores the pairs.
+				await learn()
+					.catch(learn)
+					.then(markHandled, err => logger.warn({ err }, 'failed to store the LID mappings of a number change'))
+			} else {
+				markHandled()
+			}
+
+			ev.emit('contacts.number-change', change)
+			return
+		}
+
+		const updated = jidNormalizedUser(getBinaryNodeChild(node, 'update')?.attrs.jid)
+		if (updated) {
+			// WA Web fetches the picture and About again. An update by hash names nobody, so it is not looked up.
+			if (!shouldIgnoreJid(updated)) ev.emit('contacts.update', [{ id: updated, imgUrl: 'changed' }])
+			return
+		}
+
+		const sync = getBinaryNodeChild(node, 'sync')
+		if (sync) {
+			const after = Number(sync.attrs.after)
+			ev.emit('contacts.sync-request', after > 0 ? { after } : {})
+		}
+	}
+
+	const handleAccountSyncNotification = (child: BinaryNode | undefined) => {
+		switch (child?.tag) {
+			case 'disappearing_mode': {
+				const mode = parseDisappearingMode(child)
+				const accountSettings = mode && withDisappearingMode(authState.creds.accountSettings, mode)
+				if (accountSettings) {
+					logger.info({ newDuration: mode.duration }, 'updated account disappearing mode')
+					ev.emit('creds.update', { accountSettings })
+				}
+
+				// only this action asks to read the timer again; the ack must not wait for the answer
+				if (child.attrs.action === 'modify') {
+					runDetached(() => fetchDefaultDisappearingMode(), logger, { op: 'account_sync.disappearing_mode' })
+				}
+
+				break
+			}
+
+			case 'blocklist':
+				for (const { attrs } of getBinaryNodeChildren(child, 'item')) {
+					const blocklist = [attrs.jid!]
+					const type = attrs.action === 'block' ? 'add' : 'remove'
+					ev.emit('blocklist.update', { blocklist, type })
+				}
+
+				break
+			case 'notice':
+			case 'tos': {
+				const notices = parseAccountNotices(child)
+				if (notices.length) ev.emit('account.notice', notices)
+				break
+			}
+		}
 	}
 
 	const handleUsernameNotification = async (opName: string, data: MexGqlData) => {
@@ -1706,7 +1831,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 
 			if (retryCount > 1 || forceIncludeKeys || shouldRecreateSession) {
-				const { update, preKeys } = await getNextPreKeys(authState, 1)
+				// always a new key: the unconfirmed ones may be in an upload, and a one-time key must have one reader
+				const { creds, keys } = authState
+				const { update, preKeys } = await getNextPreKeys(
+					{ creds: { ...creds, firstUnuploadedPreKeyId: creds.nextPreKeyId }, keys },
+					1
+				)
 
 				const [keyId] = Object.keys(preKeys)
 				const key = preKeys[+keyId!]
@@ -2412,31 +2542,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 				break
 			case 'account_sync':
-				if (child!.tag === 'disappearing_mode') {
-					const newDuration = +child!.attrs.duration!
-					const timestamp = +child!.attrs.t!
-
-					logger.info({ newDuration }, 'updated account disappearing mode')
-
-					ev.emit('creds.update', {
-						accountSettings: {
-							...authState.creds.accountSettings,
-							defaultDisappearingMode: {
-								ephemeralExpiration: newDuration,
-								ephemeralSettingTimestamp: timestamp
-							}
-						}
-					})
-				} else if (child!.tag === 'blocklist') {
-					const blocklists = getBinaryNodeChildren(child, 'item')
-
-					for (const { attrs } of blocklists) {
-						const blocklist = [attrs.jid!]
-						const type = attrs.action === 'block' ? 'add' : 'remove'
-						ev.emit('blocklist.update', { blocklist, type })
-					}
-				}
-
+				handleAccountSyncNotification(child)
+				break
+			case 'contacts':
+				await handleContactsNotification(node)
 				break
 			case 'link_code_companion_reg':
 				const linkCodeCompanionReg = getBinaryNodeChild(node, 'link_code_companion_reg')
