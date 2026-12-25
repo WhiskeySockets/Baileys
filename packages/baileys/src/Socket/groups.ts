@@ -87,10 +87,15 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 	const sock = makeChatsSocket(config)
 	const { authState, ev, query, upsertMessage, learnUsernames, learnLIDMappings } = sock
 
-	const storeLidMappings = async (pairs: LIDMapping[]) => {
-		await learnLIDMappings(pairs).catch(err =>
+	/** `'urgent'` is for lists a send may wait for. Resolves to `false` if not all could be saved. */
+	const storeLidMappings = async (groups: LIDMapping[][], memberLists: 'urgent' | 'normal' = 'urgent') => {
+		try {
+			await learnLIDMappings(groups.flat(), { memberLists, sizes: groups.map(({ length }) => length) })
+			return true
+		} catch (err) {
 			config.logger.warn({ err }, 'failed to store LID-PN mappings from group metadata')
-		)
+			return false
+		}
 	}
 
 	const groupQuery = async (jid: string, type: 'get' | 'set', content: BinaryNode[]) =>
@@ -108,14 +113,14 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		const result = await groupQuery(jid, 'get', [{ tag: 'query', attrs: { request: 'interactive' } }])
 		const metadata = extractGroupMetadata(result)
 		learnUsernames(getGroupMetadataUsernames(metadata))
-		await storeLidMappings(collectGroupMetadataLidMappings(metadata))
+		await storeLidMappings([collectGroupMetadataLidMappings(metadata)])
 		return metadata
 	}
 
 	const readGroups = (
 		node: BinaryNode,
 		data: Record<string, GroupMetadata>,
-		lidMappings: LIDMapping[],
+		lidMappings: LIDMapping[][],
 		truncatedGroups: GroupBatchMetadataResult['truncated'],
 		errors?: GroupBatchMetadataResult['errors'],
 		missing?: Set<string>
@@ -139,7 +144,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 			const meta = extractGroupMetadata({ tag: 'result', attrs: {}, content: [groupNode] })
 			data[meta.id] = meta
 			learnUsernames(getGroupMetadataUsernames(meta))
-			lidMappings.push(...collectGroupMetadataLidMappings(meta))
+			lidMappings.push(collectGroupMetadataLidMappings(meta))
 		}
 	}
 
@@ -160,15 +165,15 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		const truncated: GroupBatchMetadataResult['truncated'] = []
 		if (missing.size > 10_000) throw new Boom('Too many groups in a batch', { statusCode: 400 })
 		if (missing.size) {
-			const pairs: LIDMapping[] = []
+			const pairs: LIDMapping[][] = []
 			readGroups(await queryGroups([...missing]), groups, pairs, truncated, errors, missing)
-			if (pairs.length) await storeLidMappings(pairs)
+			if (pairs.length) await storeLidMappings(pairs, 'normal')
 		}
 
 		return { groups, errors, truncated, missing: [...missing] }
 	}
 
-	const groupFetchAllParticipating = async () => {
+	const fetchAllGroups = async () => {
 		const result = await query({
 			tag: 'iq',
 			attrs: {
@@ -188,7 +193,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 			]
 		})
 		const data: { [_: string]: GroupMetadata } = {}
-		const lidMappings: LIDMapping[] = []
+		const lidMappings: LIDMapping[][] = []
 		const truncatedGroups: { jid: string; size: number }[] = []
 
 		readGroups(result, data, lidMappings, truncatedGroups)
@@ -207,11 +212,13 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 			config.logger.warn({ groups: truncatedGroups }, 'large participating groups came back truncated again')
 		}
 
-		await storeLidMappings(lidMappings)
+		const saved = await storeLidMappings(lidMappings, 'normal')
 		sock.ev.emit('groups.update', Object.values(data))
 
-		return data
+		return { data, saved }
 	}
+
+	const groupFetchAllParticipating = async () => (await fetchAllGroups()).data
 
 	sock.ws.on('CB:ib,,dirty', async (node: BinaryNode) => {
 		const { attrs } = getBinaryNodeChild(node, 'dirty')!
@@ -219,8 +226,9 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 			return
 		}
 
-		await groupFetchAllParticipating()
-		await sock.cleanDirtyBits('groups')
+		const { saved } = await fetchAllGroups()
+		// otherwise the next login fetches the groups again
+		if (saved) await sock.cleanDirtyBits('groups')
 	})
 
 	// The socket stores IQ errors in Boom.data. Preview callers need to distinguish unavailable and expired links.
@@ -386,7 +394,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 			])
 			const metadata = extractGroupMetadata(result)
 			learnUsernames(getGroupMetadataUsernames(metadata))
-			await storeLidMappings(collectGroupMetadataLidMappings(metadata))
+			await storeLidMappings([collectGroupMetadataLidMappings(metadata)])
 			return metadata
 		},
 		groupLeave: async (id: string) => {
@@ -521,7 +529,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 					content: p
 				}
 			})
-			await storeLidMappings(lidMappings)
+			await storeLidMappings([lidMappings])
 			return updates
 		},
 		groupUpdateDescription: async (jid: string, description?: string) => {
@@ -628,14 +636,14 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 			]).catch(inviteError)
 			const metadata = extractGroupMetadata(result)
 			learnUsernames(getGroupMetadataUsernames(metadata))
-			await storeLidMappings(collectGroupMetadataLidMappings(metadata))
+			await storeLidMappings([collectGroupMetadataLidMappings(metadata)])
 			return metadata
 		},
 		groupGetInviteInfo: async (code: string) => {
 			const results = await groupQuery('@g.us', 'get', [{ tag: 'invite', attrs: { code } }])
 			const metadata = extractGroupMetadata(results)
 			learnUsernames(getGroupMetadataUsernames(metadata))
-			await storeLidMappings(collectGroupMetadataLidMappings(metadata))
+			await storeLidMappings([collectGroupMetadataLidMappings(metadata)])
 			return metadata
 		},
 		groupToggleEphemeral: async (jid: string, ephemeralExpiration: number) => {

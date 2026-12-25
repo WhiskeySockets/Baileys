@@ -86,6 +86,7 @@ import {
 import { getBizNodeForMessage } from '../Utils/interactive-messages'
 import { makeLockManager } from '../Utils/lock-manager'
 import { makeKeyedMutex } from '../Utils/make-mutex'
+import { isConnectionClosedError } from '../Utils/member-lists'
 import type { RetryReason } from '../Utils/message-retry-manager'
 import { makeOfflineNodeProcessor, type MessageType } from '../Utils/offline-node-processor'
 import {
@@ -2137,7 +2138,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			case 'create':
 				const metadata = extractGroupMetadata(child)
 				learnUsernames(getGroupMetadataUsernames(metadata))
-				await storeGroupMappings(collectGroupMetadataLidMappings(metadata))
+				await storeGroupMappings(fullNode, collectGroupMetadataLidMappings(metadata))
 
 				msg.messageStubType = WAMessageStubType.GROUP_CREATE
 				msg.messageStubParameters = [metadata.subject]
@@ -2341,10 +2342,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		if (msg.messageStubType || msg.message) await append(msg)
 	}
 
-	const storeGroupMappings = (pairs: LIDMapping[]) =>
-		learnLIDMappings(pairs).catch(err =>
+	/** notifications whose pairs were not saved when the connection closed */
+	const unsavedNotifications = new WeakSet<BinaryNode>()
+
+	const storeGroupMappings = (node: BinaryNode, pairs: LIDMapping[]) =>
+		// messages that arrived while offline wait for the notifications before them
+		learnLIDMappings(pairs, { memberLists: node.attrs.offline ? 'urgent' : 'normal' }).catch(err => {
 			logger.warn({ err }, 'failed to store LID-PN mappings from group notification')
-		)
+			if (isConnectionClosedError(err)) unsavedNotifications.add(node)
+		})
 
 	const handleDevicesNotification = async (node: BinaryNode) => {
 		const [child] = getAllBinaryNodeChildren(node)
@@ -3192,7 +3198,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 		}
 
-		if (pairs.length) await storeGroupMappings(pairs)
+		if (pairs.length) await storeGroupMappings(node, pairs)
 
 		let index = 0
 		const append = (msg: Partial<WAMessage>) => {
@@ -3229,7 +3235,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				if (msg) await appendNotification(node, msg)
 			})
 		} finally {
-			await sendMessageAck(node, ackErrorCode).catch(ackErr => logger.error({ ackErr }, 'failed to ack notification'))
+			// without an ack, the server sends it again on the next connection
+			if (!unsavedNotifications.has(node)) {
+				await sendMessageAck(node, ackErrorCode).catch(ackErr => logger.error({ ackErr }, 'failed to ack notification'))
+			}
 		}
 	}
 

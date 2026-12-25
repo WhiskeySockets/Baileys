@@ -4,7 +4,7 @@ import type { LIDMapping } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 const query = jest.fn<(node: BinaryNode) => Promise<BinaryNode>>()
-const learnLIDMappings = jest.fn<(pairs: LIDMapping[]) => Promise<void>>()
+const learnLIDMappings = jest.fn<(pairs: LIDMapping[], options?: object) => Promise<void>>()
 const emit = jest.fn()
 
 jest.unstable_mockModule('../../Socket/chats', () => ({
@@ -110,6 +110,9 @@ describe('groups LID-PN mapping storage', () => {
 
 		await sock.groupParticipantsUpdate('120363000000000001@g.us', ['100006@lid'], 'add')
 
-		expect(learnLIDMappings).toHaveBeenCalledWith([{ lid: '100006@lid', pn: '5511100006@s.whatsapp.net' }])
+		expect(learnLIDMappings).toHaveBeenCalledWith([{ lid: '100006@lid', pn: '5511100006@s.whatsapp.net' }], {
+			memberLists: 'urgent',
+			sizes: [1]
+		})
 	})
 })
