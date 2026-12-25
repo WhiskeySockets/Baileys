@@ -262,7 +262,10 @@ describe('details of the sent stanza', () => {
 		it.each<[string, NativeFlowButton]>([
 			['order_details', order],
 			['payment_info', { type: 'pix_key', name: 'Loja', key: 'pix@example.com', keyType: 'EMAIL' }],
-			['payment_reminder', { type: 'payment_reminder', url: 'https://example.com/pay' }]
+			['payment_reminder', { type: 'payment_reminder', url: 'https://example.com/pay' }],
+			['payment_info', { name: 'payment_info', params: { reference_id: 'A1' } }],
+			['payment_status', { name: 'payment_status', params: { reference_id: 'A1' } }],
+			['payment_method', { name: 'payment_method', params: { reference_id: 'A1' } }]
 		])('names %s without a bizMode, also when sent again', async (name, button) => {
 			const { node } = await pay(peerChat, undefined, [button])
 			expect(bizOf(node)).toEqual(nested(name))
