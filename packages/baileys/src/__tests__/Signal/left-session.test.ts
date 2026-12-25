@@ -166,6 +166,28 @@ describe('a session that an older version left at the phone number', () => {
 		expect(rows.has(pnRow)).toBe(true)
 	})
 
+	it('stays deleted when the new LID that an app is saving for its number is deleted', async () => {
+		const { rows, repo, keys } = open(all => {
+			all.set('lid-mapping/4400000001', '6600000001')
+			all.delete('lid-mapping/5500000001_reverse')
+		})
+		let end!: () => void
+		const ending = new Promise<void>(resolve => (end = resolve))
+		let saved!: () => void
+		const isSaved = new Promise<void>(resolve => (saved = resolve))
+		const app = keys.transaction(async () => {
+			await repo.lidMapping.storeLIDPNMappings([{ pn, lid }])
+			saved()
+			await ending
+		}, 'app')
+		await isSaved
+		expect(rows.get('lid-mapping/4400000001')).toBe('6600000001')
+		await repo.deleteSession([lid])
+		end()
+		await app
+		expect(rows.has(pnRow)).toBe(false)
+	})
+
 	it('is not used by the phone number any more when the LID goes to another one after the move', async () => {
 		const { repo, keys, decrypt, text } = open()
 		const taker = [{ pn: '7700000001@s.whatsapp.net', lid: '5500000001@lid' }]

@@ -778,6 +778,12 @@ export function makeLibSignalRepository(
 						if (lidMapping.hasOpenMove(pnUser)) throw new OpenMoveError()
 						if (paired && lidMapping.peekLIDUser(pnUser) !== lidUser) throw new Error('the phone number has a new LID')
 						const plan = planMigration(routesOf.get(pnUser)!, sessions, auth.creds, logger, isNested)
+						// Nothing shows yet that the message belongs to the session at the phone number, so looking for one must not
+						// cost another that may be in use.
+						if (paired && routesOf.get(pnUser)!.some(({ target }) => plan.updates[target] === null)) {
+							throw new Error('the chat and status sessions have different identity keys')
+						}
+
 						if (plan.isPartial) partial.add(pnUser)
 						Object.assign(session, plan.updates)
 						Object.assign(identities, plan.identities)
@@ -913,25 +919,44 @@ export function makeLibSignalRepository(
 	const deleteAtPhoneNumbers = async (jids: string[], sessionScope?: 'default' | 'status') => {
 		const lids = jids.filter(jid => isLidUser(jid) || isHostedLidUser(jid))
 		const pairs = (lids.length && (await lidMapping.getPNsForLIDs(lids))) || []
-		// a store that stopped halfway can still name a phone number that has another LID by now
-		const userOf = (jid: string) => jidDecode(jid)!.user
-		const stored = pairs.length
-			? await parsedKeys.get('lid-mapping', [...new Set(pairs.map(({ pn }) => userOf(pn)))])
-			: {}
-		// a pair that an app's open transaction saves is only in memory yet
-		const lidOf = (pnUser: string) => stored[pnUser] ?? lidMapping.peekLIDUser(pnUser)
-		const current = pairs.filter(({ pn, lid }) => lidOf(userOf(pn)) === userOf(lid))
-		const pns = [...jids.filter(jid => isPnUser(jid) || isHostedPnUser(jid)), ...current.map(({ pn }) => pn)]
-		const session: NonNullable<SignalDataSet['session']> = {}
-		for (const pn of pns) {
-			const { user, device = 0 } = jidDecode(pn)!
-			for (const id of pnSessionIds(user, device)) {
-				if (sessionScope !== 'status') session[id] = null
-				if (sessionScope !== 'default') session[statusSessionId(id)] = null
+		const named = jids.filter(jid => isPnUser(jid) || isHostedPnUser(jid))
+		const deletions = (pns: string[]) => {
+			const session: NonNullable<SignalDataSet['session']> = {}
+			for (const pn of pns) {
+				const { user, device = 0 } = jidDecode(pn)!
+				for (const id of pnSessionIds(user, device)) {
+					if (sessionScope !== 'status') session[id] = null
+					if (sessionScope !== 'default') session[statusSessionId(id)] = null
+				}
 			}
+
+			return session
 		}
 
-		if (Object.keys(session).length) await parsedKeys.set({ session })
+		if (!pairs.length) {
+			if (named.length) await parsedKeys.set({ session: deletions(named) })
+			return
+		}
+
+		const userOf = (jid: string) => jidDecode(jid)!.user
+		const ids = Object.keys(deletions([...named, ...pairs.map(({ pn }) => pn)]))
+		// the phone number can get another LID while this waits, so the pairs are only checked after that
+		await parsedKeys.transactWith({ records: ids.map(id => ({ type: 'session', id })) }, async () => {
+			const stored = await parsedKeys.get('lid-mapping', [
+				...new Set(pairs.flatMap(({ pn, lid }) => [userOf(pn), `${userOf(lid)}_reverse`]))
+			])
+			const isCurrent = ({ pn, lid }: LIDMapping) => {
+				const [pnUser, lidUser] = [userOf(pn), userOf(lid)]
+				const known = lidMapping.peekLIDUser(pnUser)
+				// A pair that an app's open transaction saves is only in memory yet. If the store has this direction of it,
+				// a save may have stopped halfway, and the phone number can have another LID by now.
+				if (known === lidUser && stored[`${lidUser}_reverse`] !== pnUser) return true
+				return (stored[pnUser] ?? known) === lidUser
+			}
+
+			const session = deletions([...named, ...pairs.filter(isCurrent).map(({ pn }) => pn)])
+			if (Object.keys(session).length) await parsedKeys.set({ session })
+		})
 	}
 
 	const repository: SignalRepositoryWithLIDStore = {

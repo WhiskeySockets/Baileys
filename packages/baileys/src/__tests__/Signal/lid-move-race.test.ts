@@ -3,7 +3,7 @@
  * Each test holds one store call back, so the order is always the same. `random-schedules` covers the other orders.
  */
 import { afterEach, describe, expect, it, jest } from '@jest/globals'
-import { AsyncLocalStorage } from 'async_hooks'
+import { AsyncLocalStorage, AsyncResource } from 'async_hooks'
 import P from 'pino'
 import { makeLibSignalRepository } from '../../Signal/libsignal'
 import type { SignalDataSet, SignalKeyStore } from '../../Types'
@@ -66,6 +66,10 @@ const makeParty = ({ listsIds = false, usync }: { listsIds?: boolean; usync?: Us
 	const keys = addTransactionCapability(store, logger, { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
 	return { creds, keys, rows, hooks, holdSave, repo: makeLibSignalRepository({ creds, keys }, logger, usync) }
 }
+
+/** made before any transaction, so what runs in it belongs to none */
+const outside = new AsyncResource('outside')
+const runOutside = <T>(work: () => T) => outside.runInAsyncScope(work)
 
 type Party = ReturnType<typeof makeParty>
 let preKeyId = 0
@@ -836,6 +840,43 @@ describe('a session that moves to its LID while it is used', () => {
 			expect(await lidMapping.getLIDForPN(pn)).toBe(lid)
 			await expectOneWorkingSession(alice, bob)
 		})
+	})
+
+	/** as up to 7.3.0: the pair is saved, and the session is still at the phone number */
+	const savePairOnly = (alice: Party) => {
+		alice.rows.set('lid-mapping/2222222222', '3333333333')
+		alice.rows.set('lid-mapping/3333333333_reverse', '2222222222')
+	}
+
+	it('stays at a phone number that gets another LID while its old LID is deleted', async () => {
+		const { alice, bob } = await makePair()
+		savePairOnly(alice)
+		const other = '4444444444@lid'
+		let deletion: Promise<unknown> | undefined
+		await alice.keys.transactWith({ records: [{ type: 'session', id: '2222222222.0' }] }, async () => {
+			// started outside this transaction, as by a message that comes in
+			deletion = runOutside(() => alice.repo.deleteSession([lid]))
+			for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve))
+			await alice.repo.lidMapping.storeLIDPNMappings([{ pn, lid: other }])
+		})
+		await deletion
+		expect(await decrypt(alice, other, await encrypt(bob, aliceJid, 'still here'))).toBe('still here')
+	})
+
+	it('does not take the place of a status session with another identity key', async () => {
+		const { alice, bob } = await makePair()
+		savePairOnly(alice)
+		const newBob = makeParty()
+		await inject(alice, newBob, '3333333333@lid')
+		// the contact has a new key, and only the status session was made with it
+		alice.rows.set(`${lidRow}_status`, alice.rows.get(lidRow))
+		alice.rows.delete(lidRow)
+		const identity = Buffer.from(alice.rows.get('identity-key/3333333333_1.0'))
+
+		await expect(decrypt(alice, lid, await encrypt(bob, aliceJid, 'late'))).rejects.toThrow()
+		expect(alice.rows.has(`${lidRow}_status`)).toBe(true)
+		expect(alice.rows.has(pnRow)).toBe(true)
+		expect(Buffer.from(alice.rows.get('identity-key/3333333333_1.0'))).toEqual(identity)
 	})
 
 	it('lets other work go on while a history sync brings thousands of pairs', async () => {
