@@ -43,11 +43,13 @@ jest.unstable_mockModule('../../Defaults', () => ({ ...defaults, UPLOAD_TIMEOUT 
 const batch = { ...(await import('../../Utils/pre-key-batch')) }
 let otherAccounts = Promise.resolve()
 let onKeysMade: (() => Promise<void>) | undefined
+let keysMade = 0
 jest.unstable_mockModule('../../Utils/pre-key-batch', () => ({
 	...batch,
 	prepareKeyPairs: async (...args: Parameters<typeof batch.prepareKeyPairs>) => {
 		await otherAccounts
 		const pairs = await batch.prepareKeyPairs(...args)
+		keysMade += pairs.length
 		await onKeysMade?.()
 		return pairs
 	}
@@ -73,15 +75,20 @@ describe('an upload that waits until other accounts have made their pre-keys', (
 		await teardown?.()
 		teardown = undefined
 		onKeysMade = undefined
+		keysMade = 0
 	})
 
-	const setup = () => {
-		const creds = initAuthCreds()
+	const setup = (saved = 0) => {
+		const creds = Object.assign(initAuthCreds(), { nextPreKeyId: saved + 1 })
+		const pair = creds.noiseKey
 		creds.me = { id: '1234567890:1@s.whatsapp.net', name: 'Test User' }
 		const set = jest.fn(async () => {})
 		const sock = makeWASocket({
 			...defaults.DEFAULT_CONNECTION_CONFIG,
-			auth: { creds, keys: { get: async () => ({}), set } },
+			auth: {
+				creds,
+				keys: { get: async (_type, ids) => Object.fromEntries(saved ? ids.map(id => [id, pair as never]) : []), set }
+			},
 			markOnlineOnConnect: false
 		})
 		teardown = () => sock.end(undefined)
@@ -132,6 +139,18 @@ describe('an upload that waits until other accounts have made their pre-keys', (
 		expect(requests).toEqual(['digest'])
 		expect(set).not.toHaveBeenCalled()
 		expect(creds).toMatchObject({ nextPreKeyId: 1, firstUnuploadedPreKeyId: 1 })
+	})
+
+	it('makes no keys for a repair if a whole batch is saved and never arrived', async () => {
+		const count = defaults.INITIAL_PREKEY_COUNT
+		const { sock, requests, finishOthers, creds } = setup(count)
+		finishOthers()
+
+		await sock.digestKeyBundle()
+
+		expect(requests).toEqual(['digest', 'registration'])
+		expect(keysMade).toBe(0)
+		expect(creds).toMatchObject({ nextPreKeyId: count + 1, firstUnuploadedPreKeyId: count + 1 })
 	})
 
 	it('still happens if it joined a repair that is dropped', async () => {

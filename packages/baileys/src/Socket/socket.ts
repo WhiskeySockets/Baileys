@@ -1051,8 +1051,10 @@ export const makeSocket = (config: SocketConfig) => {
 		// Add timeout protection
 		let uploadTimer: ReturnType<typeof setTimeout> | undefined
 		const upload = async () => {
-			// outside the transaction, so that a retry receipt can take its one key in the meantime
-			const pairs = await prepareKeyPairs(isRepair ? count : countMissingPreKeys(creds, count), assertActive)
+			const missing = countMissingPreKeys(creds, count)
+			// outside the transaction, so that a retry receipt can take its one key in the meantime.
+			// A repair makes a whole batch, but sends one again that is saved and never arrived
+			const pairs = await prepareKeyPairs(isRepair && missing > 0 ? count : missing, assertActive)
 			// the signed key can have changed since the check that found the mismatch
 			if (isRepairNeeded && !isRepairNeeded()) return false
 			// the time starts here, as the wait can be long when many accounts make keys
