@@ -2406,9 +2406,14 @@ export const makeMessagesSocket = (
 				// The entry read before the send only tells that nothing is due, and only while it is still stored
 				// under the same JID: a LID learned in the meantime has an entry of its own. Otherwise all of it is
 				// looked up again.
-				const isUpToDate = async () =>
-					!shouldSendNewTcToken(existingTokenEntry?.senderTimestamp) &&
-					(await resolveTcTokenJid(destinationJid, getLIDForPN).catch(() => undefined)) === tcTokenJid
+				const isDue = () => shouldSendNewTcToken(existingTokenEntry?.senderTimestamp)
+				const isUpToDate = async () => {
+					if (isDue()) return false
+					const storageJid = await resolveTcTokenJid(destinationJid, getLIDForPN).catch(() => undefined)
+					// the lookup can take a while
+					return storageJid === tcTokenJid && !isDue()
+				}
+
 				void isUpToDate().then(upToDate => {
 					if (!upToDate) return issueTcTokenIfNeeded(tcTokenSocket, destinationJid, logger)
 				})

@@ -523,6 +523,32 @@ describe('tctoken issuance after a 1:1 send', () => {
 		}
 	})
 
+	it('looks again when a token becomes due during the lookup', async () => {
+		const { ws, relayAndCapture, teardown, tcTokenReads, getLIDForPNSpy } = await setupSocket({
+			lidToPn: { [PEER_LID]: PEER_PN }
+		})
+		const now = Date.now.bind(Date)
+		let later = 0
+		const clock = jest.spyOn(Date, 'now').mockImplementation(() => now() + later)
+		try {
+			let sent = false
+			getLIDForPNSpy().mockImplementation(async () => {
+				if (sent) later = 8 * 24 * 60 * 60 * 1000
+				return PEER_LID
+			})
+			ws.onSend = () => {
+				sent = true
+			}
+
+			await relayAndCapture(PEER_PN)
+			await new Promise(resolve => setTimeout(resolve, 20))
+			expect(tcTokenReads).toEqual([PEER_LID, PEER_LID])
+		} finally {
+			clock.mockRestore()
+			await teardown()
+		}
+	})
+
 	it.each([
 		['no token was sent before', null],
 		['the entry of the phone number is recent', undefined]
