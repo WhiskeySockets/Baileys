@@ -11,7 +11,7 @@ export type SignalErrorCode =
 	| 'INVALID_MESSAGE'
 	/** The message key was already used: the message was decrypted before. */
 	| 'DUPLICATE_MESSAGE'
-	/** A prekey message names a one-time or signed pre-key the store does not have. */
+	/** A prekey message names a one-time, signed or Kyber pre-key the store does not have. This package stores no Kyber keys. */
 	| 'MISSING_PRE_KEY'
 	/** A key or signature has the wrong length or format. */
 	| 'INVALID_KEY'
@@ -74,7 +74,7 @@ const PATTERNS: [RegExp, SignalErrorCode][] = [
 	[/DuplicatedMessage|duplicate message/, 'DUPLICATE_MESSAGE'],
 	[/UntrustedIdentity|untrusted identity/, 'UNTRUSTED_IDENTITY'],
 	[/SessionNotFound|no session for|no sender key record|sender key state missing/, 'NO_SESSION'],
-	[/InvalidPreKeyId|InvalidSignedPreKeyId|unknown prekey|unknown signed prekey/, 'MISSING_PRE_KEY'],
+	[/InvalidPreKeyId|InvalidSignedPreKeyId|unknown (signed |kyber )?prekey/, 'MISSING_PRE_KEY'],
 	[/^session cannot be persisted in the legacy format/, 'LEGACY_FORMAT_UNREPRESENTABLE'],
 	[/^snapshot\.(legacyS|s)ession|invalid persisted session|invalid sender key session/, 'INVALID_SESSION'],
 	[/^(processBundle failed|bundle)/, 'INVALID_BUNDLE'],

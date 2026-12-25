@@ -62,14 +62,30 @@ function licenseFiles(manifestPath) {
 // Identical texts (most crates ship the same Apache-2.0 and MIT files) are printed once.
 const texts = new Map()
 const missing = []
+const apacheOnly = []
 for (const crate of crates) {
 	const files = licenseFiles(crate.manifest_path)
-	if (!files.length) missing.push(`${crate.name} ${crate.version}`)
+	if (!files.length) (crate.license === 'Apache-2.0' ? apacheOnly : missing).push(`${crate.name} ${crate.version}`)
 	for (const file of files) {
 		const text = readFileSync(file, 'utf8').trim()
 		if (!texts.has(text)) texts.set(text, [])
 		texts.get(text).push(`${crate.name} ${crate.version}`)
 	}
+}
+
+// The libcrux crates declare Apache-2.0 but ship no license file. The text is the same for every
+// project, so take it from another crate. A copy that ends with the terms, or with the unfilled
+// notice template, names no other owner. Other licenses carry the owner's own copyright line and
+// cannot be borrowed.
+if (apacheOnly.length) {
+	const standard = [...texts].find(
+		([text]) =>
+			/^Apache License\s+Version 2\.0, January 2004/.test(text) &&
+			/(END OF TERMS AND CONDITIONS|limitations under the License\.)$/.test(text) &&
+			!/^\s*Copyright (\(c\) )?\d/im.test(text)
+	)
+	if (standard) standard[1].push(...apacheOnly)
+	else missing.push(...apacheOnly)
 }
 
 for (const [text, owners] of texts) {

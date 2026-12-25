@@ -255,6 +255,9 @@ importers:
       jest:
         specifier: ^30.5.2
         version: 30.5.2(@types/node@24.12.3)
+      libsignal-7.0.1:
+        specifier: npm:libsignal@7.0.1
+        version: libsignal@7.0.1
       libsignal-node-6:
         specifier: npm:libsignal@6.0.1
         version: libsignal@6.0.1
@@ -2124,6 +2127,10 @@ packages:
     peerDependencies:
       '@babel/core': ^7.29.6
 
+  baileys-core@0.6.1:
+    resolution: {integrity: sha512-drQflkpZlOfcmvOfJLNknQFncbo5grCFRPPIk4uSD4tmZ1JSCoSeWHbbVmBNgj2ScT59YPRvC9N0xsatrqLutg==}
+    engines: {node: '>=20.0.0'}
+
   baileys@7.0.0-rc14:
     resolution: {integrity: sha512-pewtrljhWx5JTUBvvkXZz1fL3JPiwzjBsnhx/DWf2LWBx1cZNH7J/sF22xDehba5mySWUQU4a1Pwt7lWARUxaA==}
     engines: {node: '>=20.0.0'}
@@ -3233,6 +3240,10 @@ packages:
 
   libsignal@6.0.1:
     resolution: {integrity: sha512-xnxA3ao6z8KPZXtlvWigCWMxq5HCU+TcR8yJqmpDfn3IjU0kgd/6PNhOf465DbyNaeNvxcoeytFlFpSjiwYW7w==}
+
+  libsignal@7.0.1:
+    resolution: {integrity: sha512-2IIW9BfGmvPvFU3nOisec2x4WU4HKkJzgceXQMGQ6OH3qBiv1vITOCTii0AAK6gEeFDrtTXPFLiNjSzdmaHB6w==}
+    engines: {node: '>=20.0.0'}
 
   lines-and-columns@1.2.4:
     resolution: {integrity: sha512-7ylylesZQ/PV29jhEDl3Ufjo6ZX7gCqJr5F7PKrqc93v7fzSymt1BpwEU8nAUXs8qzzvqhbjhK5QZg6Mt/HkBg==}
@@ -6171,6 +6182,8 @@ snapshots:
       babel-plugin-jest-hoist: 30.5.0
       babel-preset-current-node-syntax: 1.2.0(@babel/core@7.29.17)
 
+  baileys-core@0.6.1: {}
+
   baileys@7.0.0-rc14(audio-decode@2.2.3)(jimp@1.6.1)(link-preview-js@4.0.4)(sharp@0.35.6(@types/node@24.12.3)):
     dependencies:
       '@cacheable/node-cache': 1.7.6
@@ -7663,6 +7676,10 @@ snapshots:
     dependencies:
       curve25519-js: 0.0.4
       protobufjs: 7.6.6
+
+  libsignal@7.0.1:
+    dependencies:
+      baileys-core: 0.6.1
 
   lines-and-columns@1.2.4: {}
 

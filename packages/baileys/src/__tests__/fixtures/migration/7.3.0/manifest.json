@@ -1,0 +1,217 @@
+{
+	"format": 1,
+	"version": "7.3.0",
+	"generatedWith": {
+		"node": "v24.15.0",
+		"libsignal": {
+			"version": "7.0.1",
+			"resolved": "https://registry.npmjs.org/libsignal/-/libsignal-7.0.1.tgz"
+		}
+	},
+	"stores": [
+		"multi-file",
+		"sqlite"
+	],
+	"keyTypes": [
+		"pre-key",
+		"session",
+		"sender-key",
+		"sender-key-memory",
+		"app-state-sync-key",
+		"app-state-sync-version",
+		"lid-mapping",
+		"device-list",
+		"tctoken",
+		"identity-key",
+		"message-secret"
+	],
+	"addressing": "lid",
+	"parties": {
+		"alice": {
+			"dir": "alice",
+			"jid": "100000000000101:7@lid",
+			"pnJid": "15555550101:7@s.whatsapp.net",
+			"lidJid": "100000000000101:7@lid",
+			"preKeyIds": [
+				1,
+				2,
+				3
+			]
+		},
+		"bob": {
+			"dir": "bob",
+			"jid": "100000000000102:9@lid",
+			"pnJid": "15555550102:9@s.whatsapp.net",
+			"lidJid": "100000000000102:9@lid",
+			"preKeyIds": [
+				1,
+				2,
+				3
+			]
+		}
+	},
+	"group": "120363000000000101@g.us",
+	"limitations": [],
+	"credsProbeField": "migrationProbe",
+	"keyIds": {
+		"alice": {
+			"pre-key": [
+				"1",
+				"2",
+				"3"
+			],
+			"lid-mapping": [
+				"100000000000101_reverse",
+				"100000000000102_reverse",
+				"15555550101",
+				"15555550102"
+			],
+			"session": [
+				"100000000000102_1.9"
+			],
+			"identity-key": [
+				"100000000000102_1.9"
+			],
+			"sender-key": [
+				"120363000000000101@g.us::100000000000101_1::7",
+				"120363000000000101@g.us::100000000000102_1::9"
+			],
+			"sender-key-memory": [
+				"120363000000000101@g.us"
+			],
+			"device-list": [
+				"100000000000102"
+			],
+			"tctoken": [
+				"100000000000102@lid",
+				"__index"
+			],
+			"app-state-sync-key": [
+				"++//AAAB"
+			],
+			"app-state-sync-version": [
+				"regular_high"
+			]
+		},
+		"bob": {
+			"pre-key": [
+				"2",
+				"3"
+			],
+			"lid-mapping": [
+				"100000000000101_reverse",
+				"100000000000102_reverse",
+				"15555550101",
+				"15555550102"
+			],
+			"session": [
+				"100000000000101_1.7"
+			],
+			"identity-key": [
+				"100000000000101_1.7"
+			],
+			"sender-key": [
+				"120363000000000101@g.us::100000000000101_1::7",
+				"120363000000000101@g.us::100000000000102_1::9"
+			],
+			"sender-key-memory": [
+				"120363000000000101@g.us"
+			],
+			"device-list": [
+				"100000000000101"
+			],
+			"tctoken": [
+				"100000000000101@lid",
+				"__index"
+			],
+			"app-state-sync-key": [
+				"++//AAAC"
+			],
+			"app-state-sync-version": [
+				"regular_high"
+			]
+		}
+	},
+	"pending": [
+		{
+			"id": "dm-alice-bob-skipped",
+			"kind": "dm",
+			"sender": "alice",
+			"receiver": "bob",
+			"jid": "100000000000101:7@lid",
+			"type": "msg",
+			"ciphertext": "MwohBV1/bBjoPk6qDAhOuP1j0+AYNj0+Vq6JVgKOsDO46/IrEAEYACIgtgzPK19UJLMjA24igq501L4R0LRta4odqkQCGJRd/r2m679G6BlE7g==",
+			"plaintext": "alice->bob #3 (skipped)"
+		},
+		{
+			"id": "dm-alice-bob-pending",
+			"kind": "dm",
+			"sender": "alice",
+			"receiver": "bob",
+			"jid": "100000000000101:7@lid",
+			"type": "msg",
+			"ciphertext": "MwohBVA8Y2kGzXXqZlx5kXWZ90FIYLlujFS6ikFTxUSxbSZKEAAYAiIg1qZoUKUlB+4lhki2cIkfZeZAcMP5hPEOsXtqHV/UnQJ4YBF/wbl5+Q==",
+			"plaintext": "alice->bob #5 (pending)"
+		},
+		{
+			"id": "dm-bob-alice-pending",
+			"kind": "dm",
+			"sender": "bob",
+			"receiver": "alice",
+			"jid": "100000000000102:9@lid",
+			"type": "msg",
+			"ciphertext": "MwohBcFxy9/1BavwvZZX2+/ZMEfaLzZGu+cQhwTFMvx84PQJEAEYASIgnxLyUYGDqKeXyXDBw9fvrq1o1gwvNhl4LGpDcbMAhBeXXnGaanwY7A==",
+			"plaintext": "bob->alice #4 (pending)"
+		},
+		{
+			"id": "group-alice-skipped",
+			"kind": "group",
+			"sender": "alice",
+			"receiver": "bob",
+			"group": "120363000000000101@g.us",
+			"authorJid": "100000000000101:7@lid",
+			"ciphertext": "Mwiow+XSBBACGiBG3frb+kgQN1nLP0J9gtmG5P+ynE44qtB+T/9oArEG+wGCk7s2fyW43mFlEji+xo2tlAJ9nsjof1icd2ZcetgMiGVU03AEhJA7vLQAapwA42LxITnJc9evDXiRFKmuzAo=",
+			"plaintext": "group alice #3 (skipped)"
+		},
+		{
+			"id": "group-alice-pending",
+			"kind": "group",
+			"sender": "alice",
+			"receiver": "bob",
+			"group": "120363000000000101@g.us",
+			"authorJid": "100000000000101:7@lid",
+			"ciphertext": "Mwiow+XSBBAEGiDwdjCSt6N0CcWuy/QLuQTVh2x6EotEI/fYa46Ib8jqEemfddz4Ft3o8fHiblBzejLEZmFNQN82hV1EdRWAPg+K//jl/5DfWt9LghXGUfWoJPG1QU3ND4vDwi4PA4IougU=",
+			"plaintext": "group alice #5 (pending)"
+		},
+		{
+			"id": "group-bob-pending",
+			"kind": "group",
+			"sender": "bob",
+			"receiver": "alice",
+			"group": "120363000000000101@g.us",
+			"authorJid": "100000000000102:9@lid",
+			"ciphertext": "MwjEp7zNAhABGiAu+3F9wrm53mrp60QFrJf50CkN1NZAyqRsQV1plAYOeHI+vQ9USFadKaT51JZy6BbNwsz4/pqjetxOHEyeTQdmfl7EPZ+5B6rqVg0rtgSj0XZ1qA0iOmZkU253bvYE4Q4=",
+			"plaintext": "group bob #2 (pending)"
+		}
+	],
+	"appState": {
+		"alice": {
+			"name": "regular_high",
+			"keyId": "++//AAAB",
+			"storedVersion": 1,
+			"pendingPatch": "CgIIAhKnAQgAEqIBCiIKILXd0IQoQOFaS/CQCcq4vgyW1fWSxuVELRmAfpI2wtUOEnIKcFcJ/AjDCyXD9NnHJvp7BV7ogRVGm2Sg5ABimHh9eCSPpp3wK7fsR4MtGSnFPwB1CeuwNOo/WYQvjbH97U2yUlzKzvuvCN7pPHCKqw28uuNTSgSH6Ch0fXeGk/onO+5u5MbIUtNNeY+9858VGPzUVhAaCAoG++//AAABIiAw5NLYyUJufajt9B08OCBtfTCYepPCYUiJnDSavidSqiogxp81IMyUfpeHVI89FYtIWdQ/UqQjYWOhvhfZXJ9/VRwyCAoG++//AAAB",
+			"expectedVersion": 2,
+			"expectedHash": "V45uSjZ2Ftg4SqgJpfTAv38lImwr9/oX/AfuRoQW3ltanGe0MySYdXHJRAN5XxYswNJOzN681EpwbVG7Sp9DsD7M1EwrW74dNOr7m6r7SHqxXiaBZo4UhB05PYl8mFE3DMTILV7nklkJ1XA74J7uZmQIzrXy4+BLEgmj670hhx8=",
+			"expectedIndex": "[\"pin_v1\",\"100000000000102@lid\"]"
+		},
+		"bob": {
+			"name": "regular_high",
+			"keyId": "++//AAAC",
+			"storedVersion": 1,
+			"pendingPatch": "CgIIAhKnAQgAEqIBCiIKIKpsozzObgEea+665e0KGqudWQiQwI8n1pvNHR1g/MC6EnIKcJ2CGX0OZ/6ysMsxzEDhCiT7sFQrq4funwjGrpTAW5q6BVoDTE9kg2FOiVRk5Bwl7ILLlRbO0+wV/WgmhhAY6xtSN1Fxn0Le15KMOhUeJtQW+CoMtRnnA5ny5XvmRQNZOkbMxjCILXPIc2W31eMessUaCAoG++//AAACIiAwTBrYICDhUBd7p1BGg74/nsl9IbYFhVHWpHh9D6gtLiogNoxAa7VFkoZmtQSImwPsiH6Ws/awde3XQIRCjpyxAAwyCAoG++//AAAC",
+			"expectedVersion": 2,
+			"expectedHash": "SDB06+stMRZ5EYIcDrWMsu3Y3mtmuTa+3Kztf+2rMMQQD8MMFG+vpW7w8SjZ6oLgnVue+SYp3buZcW9BynhdHofx2Q+ijjbiHdNBYRwrtNAdfUyGrcpyBY1rvykGd1QghF25/jkeswVCDhgcByqHdaVJxA7BmpOOyNoIF68BpP8=",
+			"expectedIndex": "[\"pin_v1\",\"100000000000101@lid\"]"
+		}
+	}
+}

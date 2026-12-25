@@ -22,7 +22,8 @@ export const ALL_VERSIONS = [
 	'7.0.0-rc14',
 	'7.0.0',
 	'7.0.1',
-	'7.0.2'
+	'7.0.2',
+	'7.3.0'
 ]
 
 /** Releases whose state must also survive a rollback (current build writes, old build reads). */

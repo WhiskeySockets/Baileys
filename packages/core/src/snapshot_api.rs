@@ -366,6 +366,16 @@ async fn decrypt_prekey(
         UsePQRatchet::No,
     )
     .await
+    .map_err(|error| match error {
+        // Nothing here stores Kyber pre-keys and none are published, so a
+        // message naming one cannot open. The core stops even earlier, at the
+        // recovery its post-quantum identity change needs from a store, and
+        // that text would hide which key is missing.
+        SignalProtocolError::InvalidState(..) if message.kyber_pre_key_id().is_some() => {
+            SignalProtocolError::InvalidKyberPreKeyId
+        }
+        error => error,
+    })
     .map_err(|e| signal_error("decryptPreKey failed", e))?;
 
     // The core reports the consumed pre-key instead of deleting it, so the
