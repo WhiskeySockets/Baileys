@@ -2,16 +2,6 @@ import { proto } from 'protococktail'
 
 const { AssociationType } = proto.MessageAssociation
 
-// The published protococktail schema predates the last six values. Its
-// protobufjs codec can still write and read them as integer enum values.
-type NewerAssociationTypeName =
-	| 'POLL_ADD_OPTION'
-	| 'AV1_VIDEO_DUAL_UPLOAD'
-	| 'STREAMED_HD_VIDEO_DUAL_UPLOAD'
-	| 'ORIGINAL_VIDEO_DUAL_UPLOAD'
-	| 'ORIGINAL_IMAGE_DUAL_UPLOAD'
-	| 'STREAMED_HEVC_VIDEO_DUAL_UPLOAD'
-
 export const messageAssociationTypes = {
 	/** A child with an unspecified relationship. WhatsApp Web receives this type only. */
 	UNKNOWN: AssociationType.UNKNOWN,
@@ -54,18 +44,20 @@ export const messageAssociationTypes = {
 	/** An HEVC-encoded copy of a video. WhatsApp Web receives this type only. */
 	HEVC_VIDEO_DUAL_UPLOAD: AssociationType.HEVC_VIDEO_DUAL_UPLOAD,
 	/** A new option for an existing poll. WhatsApp Web receives this type only; Baileys sends it with addPollOption. */
-	POLL_ADD_OPTION: 20,
+	POLL_ADD_OPTION: AssociationType.POLL_ADD_OPTION,
 	/** An AV1-encoded copy of a video. WhatsApp Web receives this type only. */
-	AV1_VIDEO_DUAL_UPLOAD: 21,
+	AV1_VIDEO_DUAL_UPLOAD: AssociationType.AV1_VIDEO_DUAL_UPLOAD,
 	/** An HD copy of a video prepared for streaming. WhatsApp Web recognizes the name on receive. */
-	STREAMED_HD_VIDEO_DUAL_UPLOAD: 22,
+	STREAMED_HD_VIDEO_DUAL_UPLOAD: AssociationType.STREAMED_HD_VIDEO_DUAL_UPLOAD,
 	/** The original-quality copy of a video. WhatsApp Web receives this type only. */
-	ORIGINAL_VIDEO_DUAL_UPLOAD: 23,
+	ORIGINAL_VIDEO_DUAL_UPLOAD: AssociationType.ORIGINAL_VIDEO_DUAL_UPLOAD,
 	/** The original-quality copy of an image. WhatsApp Web receives this type only. */
-	ORIGINAL_IMAGE_DUAL_UPLOAD: 24,
+	ORIGINAL_IMAGE_DUAL_UPLOAD: AssociationType.ORIGINAL_IMAGE_DUAL_UPLOAD,
 	/** An HEVC copy of a video prepared for streaming. WhatsApp Web recognizes the name on receive. */
-	STREAMED_HEVC_VIDEO_DUAL_UPLOAD: 25
-} satisfies Record<keyof typeof AssociationType | NewerAssociationTypeName, number>
+	STREAMED_HEVC_VIDEO_DUAL_UPLOAD: AssociationType.STREAMED_HEVC_VIDEO_DUAL_UPLOAD,
+	/** An AVIF-encoded copy of an image. WhatsApp Web recognizes the name on receive. */
+	AVIF_IMAGE_DUAL_UPLOAD: AssociationType.AVIF_IMAGE_DUAL_UPLOAD
+} satisfies Record<keyof typeof AssociationType, number>
 
 /**
  * WhatsApp association names. `HD` is a shortcut for an HD image or video copy.
