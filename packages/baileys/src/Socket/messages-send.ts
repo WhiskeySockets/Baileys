@@ -47,7 +47,6 @@ import {
 	extractDeviceJids,
 	extractMessageContent,
 	generateMessageIDV2,
-	generateParticipantHashV2,
 	generateStatusMentionMessage,
 	generateWAMessage,
 	generateWAMessageFromContent,
@@ -2061,10 +2060,6 @@ export const makeMessagesSocket = (
 				participants.push(...otherNodes)
 
 				const inlineBotEncAttrs = invokedBotJid ? { ...extraAttrs } : undefined
-
-				if (meRecipients.length > 0 || otherRecipients.length > 0) {
-					extraAttrs['phash'] = generateParticipantHashV2([...meRecipients, ...otherRecipients])
-				}
 
 				shouldIncludeDeviceIdentity = shouldIncludeDeviceIdentity || s1 || s2
 
