@@ -1,5 +1,5 @@
-import type { WAMessage, WAMessageKey } from '../../Types'
-import { claimInboundMessage } from '../../Utils/message-claim'
+import type { CacheStore, WAMessage, WAMessageKey } from '../../Types'
+import { claimInboundMessage, makeHandledMessageCache } from '../../Utils/message-claim'
 import { TtlCache } from '../../Utils/ttl-cache'
 
 const ME = '15555550100@s.whatsapp.net'
@@ -9,7 +9,7 @@ const GROUP = '120363000000000001@g.us'
 
 describe('claimInboundMessage', () => {
 	it('claims each message once, and tells apart the ID, the chat and the sender', async () => {
-		const cache = new TtlCache<boolean>({ stdTTL: 600 })
+		const cache = makeHandledMessageCache(600)
 		const claim = (key: WAMessageKey) => claimInboundMessage({ key } as WAMessage, cache, ME)
 		const keys: WAMessageKey[] = [
 			{ id: 'A', remoteJid: CHAT },
@@ -20,7 +20,10 @@ describe('claimInboundMessage', () => {
 			{ id: 'A', remoteJid: GROUP, participant: OTHER },
 			// a sender picks the ID, and must not be able to hide another message with it
 			{ id: `A:${GROUP}`, remoteJid: CHAT },
-			{ id: `A:${CHAT}`, remoteJid: CHAT }
+			{ id: `A:${CHAT}`, remoteJid: CHAT },
+			// the device of a chat isn't part of the ID before it
+			{ id: 'A:15555550101', remoteJid: '0@s.whatsapp.net' },
+			{ id: 'A', remoteJid: '15555550101:0@s.whatsapp.net' }
 		]
 
 		const first = await Promise.all(keys.map(claim))
@@ -29,16 +32,27 @@ describe('claimInboundMessage', () => {
 
 		const again = await Promise.all(keys.map(claim))
 		expect(again.map(({ duplicate }) => duplicate)).toEqual(keys.map(() => true))
-		cache.close()
+		cache.close?.()
 	})
 
 	it('releases one message without the others claimed in the same moment', async () => {
-		const cache = new TtlCache<boolean>({ stdTTL: 600 })
+		const cache = makeHandledMessageCache(600)
 		const claim = (id: string) => claimInboundMessage({ key: { id, remoteJid: CHAT } } as WAMessage, cache, ME)
 		const [failed] = await Promise.all([claim('failed'), claim('handled')])
 		cache.del(failed.key!)
 		expect((await claim('failed')).duplicate).toBe(false)
 		expect((await claim('handled')).duplicate).toBe(true)
-		cache.close()
+		cache.close?.()
+	})
+
+	it('keeps the whole key in a cache of the caller', async () => {
+		for (const cache of [new TtlCache<boolean>({ stdTTL: 600 }), new Map<string, boolean>()]) {
+			const store = cache as unknown as CacheStore
+			await store.set(`filled:${CHAT}:${CHAT}`, true)
+			const claim = (id: string) => claimInboundMessage({ key: { id, remoteJid: CHAT } } as WAMessage, store, ME)
+			expect(await claim('filled')).toEqual({ duplicate: true })
+			expect(await claim('new')).toEqual({ duplicate: false, key: `new:${CHAT}:${CHAT}` })
+			expect(cache.size).toBe(2)
+		}
 	})
 })

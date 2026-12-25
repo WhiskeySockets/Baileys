@@ -107,8 +107,11 @@ export class TtlCache<V = unknown> implements PossiblyExtendedCacheStore, Expiri
 	/** The entry of the flag that was set last. Others set in the same moment share it, so it is never changed. */
 	private lastFlag: Entry<V> | undefined
 
-	/** @param options - `stdTTL` in seconds (0 keeps entries until deleted); `updateAgeOnGet` starts the time of an entry again on reads */
-	constructor(private readonly options: { stdTTL: number; updateAgeOnGet?: boolean }) {}
+	/**
+	 * @param options - `stdTTL` in seconds (0 keeps entries until deleted); `updateAgeOnGet` starts the time of an entry
+	 * again on reads; `shareFlags` takes less memory for `true` and `false`, which then stay up to a thousandth longer
+	 */
+	constructor(private readonly options: { stdTTL: number; updateAgeOnGet?: boolean; shareFlags?: boolean }) {}
 
 	get size() {
 		return this.entries?.size ?? 0
@@ -142,13 +145,17 @@ export class TtlCache<V = unknown> implements PossiblyExtendedCacheStore, Expiri
 		return true
 	}
 
-	/** A cache of flags can have one for every message, and an entry for each would take as much memory as its key. */
+	/** With `shareFlags`, flags set one after the other share an entry. One for each would take as much as its key. */
 	private toEntry(value: V, expiresAt: number, ttl: number): Entry<V> {
 		// `updateAgeOnGet` changes entries, so they can't be shared
-		if (typeof value !== 'boolean' || this.options.updateAgeOnGet) return { value, expiresAt, ttl }
+		if (!this.options.shareFlags || typeof value !== 'boolean' || this.options.updateAgeOnGet) {
+			return { value, expiresAt, ttl }
+		}
 
-		// Rounded up to a thousandth of the time it stays, so a flag can stay that much longer but never less.
-		const sharedExpiry = ttl > 0 ? Math.ceil(expiresAt / ttl) * ttl : expiresAt
+		// Rounded up to a thousandth of the time it stays, so a flag can stay that much longer but never less. With a very
+		// long, very short or fractional time the result can be no number, endless or slightly too low.
+		const rounded = Math.ceil(expiresAt / ttl) * ttl
+		const sharedExpiry = Number.isFinite(rounded) ? Math.max(rounded, expiresAt) : expiresAt
 		const last = this.lastFlag
 		if (last?.value === value && last.expiresAt === sharedExpiry && last.ttl === ttl) return last
 		return (this.lastFlag = { value, expiresAt: sharedExpiry, ttl })

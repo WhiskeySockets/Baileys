@@ -2,6 +2,7 @@ import NodeCache from '@cacheable/node-cache'
 import { jest } from '@jest/globals'
 import P from 'pino'
 import { handleIdentityChange, type IdentityChangeContext } from '../../Utils/identity-change-handler'
+import { TtlCache } from '../../Utils/ttl-cache'
 import { type BinaryNode } from '../../WABinary'
 
 const logger = P({ level: 'silent' })
@@ -53,6 +54,35 @@ describe('Identity Change Handling', () => {
 		identityAssertDebounce = new NodeCache<boolean>({ stdTTL: 5, useClones: false })
 		mockMeId = 'myuser@s.whatsapp.net'
 		mockMeLid = 'mylid@lid'
+	})
+
+	it('handles a second change once the five seconds are over', async () => {
+		jest.useFakeTimers()
+		const debounceCache = new TtlCache<boolean>({ stdTTL: 5 })
+		try {
+			mockValidateSession.mockResolvedValue({ exists: true })
+			mockAssertSessions.mockResolvedValue(true)
+			const onIdentityChange = jest.fn()
+			const change = () =>
+				handleIdentityChange(createIdentityChangeNode('user@s.whatsapp.net'), {
+					...createContext(),
+					debounceCache,
+					onIdentityChange
+				})
+			// at every point of the time between two full steps of the clock
+			for (let i = 0; i < 5; i++) {
+				expect((await change()).action).toBe('session_refreshed')
+				jest.advanceTimersByTime(4_999)
+				expect((await change()).action).toBe('debounced')
+				jest.advanceTimersByTime(2)
+			}
+
+			expect(onIdentityChange).toHaveBeenCalledTimes(5)
+			expect(mockAssertSessions).toHaveBeenCalledTimes(5)
+		} finally {
+			debounceCache.close()
+			jest.useRealTimers()
+		}
 	})
 
 	describe('Core Checks', () => {
