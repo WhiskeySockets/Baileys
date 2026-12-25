@@ -10,8 +10,21 @@ use serde::de::DeserializeOwned;
 use tsify::{Tsify, serde_wasm_bindgen::from_value};
 use wasm_bindgen::prelude::*;
 
+/// Names the field and the type that was expected.
+fn describe(context: &str, error: &impl std::fmt::Display) -> JsValue {
+    let text = error.to_string();
+    let text = text.strip_prefix("Error: ").unwrap_or(&text);
+    // serde ends with `, expected <a fixed text>`, and names a missing field in backticks
+    let detail = match text.rsplit_once(", expected ") {
+        Some((_, expected)) => format!("expected {expected}"),
+        None if text.starts_with("missing field `") => text.to_owned(),
+        None => "cannot be converted".to_owned(),
+    };
+    js_sys::Error::new(&format!("{context}: {detail}")).into()
+}
+
 pub(crate) fn read<T: DeserializeOwned>(context: &str, value: JsValue) -> Result<T, JsValue> {
-    from_value(value).map_err(|error| js_sys::Error::new(&format!("{context}: {error}")).into())
+    from_value(value).map_err(|error| describe(context, &error))
 }
 
 /// The same for results, which the derived conversion answers with a panic.
@@ -22,5 +35,5 @@ pub(crate) fn write<T: Tsify + serde::Serialize>(
     value
         .into_js()
         .map(Into::into)
-        .map_err(|error| js_sys::Error::new(&format!("{context}: {error}")).into())
+        .map_err(|error| describe(context, &error))
 }
