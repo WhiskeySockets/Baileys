@@ -188,10 +188,12 @@ export function makeCacheableSignalKeyStore(
 			})
 		},
 		async clear() {
+			// when this fails, nothing is deleted
+			await cache.flushAll()
 			try {
 				await store.clear?.()
 			} finally {
-				// last, so a read during the call doesn't leave an old value here
+				// again, so a read during the call doesn't leave an old value here
 				removals++
 				await cache.flushAll()
 			}
