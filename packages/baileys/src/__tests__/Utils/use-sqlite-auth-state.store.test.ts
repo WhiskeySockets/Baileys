@@ -562,7 +562,9 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 			await expect(importFrom(file('own.db'))).rejects.toThrow(/NUL character/)
 			expect(await store.listAccounts()).toEqual([])
 			store.close()
-			expect(readdirSync(dir).sort()).toEqual(['own.db', 'shared.db'])
+			// the SQLite of macOS, which Bun uses there, keeps empty `-wal` files after close()
+			const databases = readdirSync(dir).filter(name => !/-(wal|shm)$/.test(name))
+			expect(databases.sort()).toEqual(['own.db', 'shared.db'])
 		})
 
 		it('has a way back to a file of its own', async () => {
