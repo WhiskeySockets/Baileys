@@ -5,6 +5,8 @@ import { Worker } from 'worker_threads'
 import type { ConnectionState } from '../../Types'
 import { type BinaryNode, decodeBinaryNode } from '../../WABinary'
 
+let logins = 0
+
 /** What the server sends back is what the client sent, so the client's side makes the answers out of its own pings */
 jest.unstable_mockModule('../../Utils/noise-handler', () => ({
 	verifyNoiseCertificateChain: () => {},
@@ -14,7 +16,7 @@ jest.unstable_mockModule('../../Utils/noise-handler', () => ({
 			encodeFrame: (data: Uint8Array) => data,
 			encrypt: (data: Uint8Array) => data,
 			processHandshake: () => new Uint8Array(),
-			finishInit: async () => {},
+			finishInit: async () => void logins++,
 			decodeFrame: async (data: Uint8Array, onFrame: (frame: BinaryNode | Uint8Array) => void) => {
 				if (!isGreeted) {
 					isGreeted = true
@@ -67,6 +69,7 @@ server.on('connection', (socket, request) => {
 })
 parentPort.on('message', () => {
 	isBlocked = true
+	parentPort.postMessage('blocked')
 	setInterval(() => {
 		for (const [socket, path] of paths) if (path === '/talking') socket.send(Buffer.from('x'))
 	}, 50)
@@ -116,23 +119,27 @@ describe('keep-alive after the process stood still', () => {
 				return send(...args)
 			}
 
+			const loginsBefore = logins
 			await opened
+			while (logins === loginsBefore) await sleep(5)
 			return result
 		}
 
 		try {
-			const slow = await connect('/late', 5_500)
-			const settled = sleep(5_000)
-			const healthy = await Promise.all([1, 100, 100].map(interval => connect('/answering', interval)))
+			const healthy: Awaited<ReturnType<typeof connect>>[] = []
+			for (const interval of [1, 100, 100]) healthy.push(await connect('/answering', interval))
 			const silent = await connect('/silent', 100)
 			const talking = await connect('/talking', 100)
 			const closing = await connect('/closing', 100)
-			await settled
+			// the last one, so that all others have pinged for a while when it sends its first ping
+			const slow = await connect('/late', 5_500)
+			await new Promise<void>(resolve => (slow.onSend = resolve))
 			expect([slow, ...healthy, silent, talking, closing].filter(result => result.closedAt)).toEqual([])
 
+			// the block starts right after that ping, once the server knows, and ends a little after the second one is due
+			const isServerReady = new Promise(resolve => server.once('message', resolve))
 			server.postMessage('blocked')
-			// the first ping goes out just before the block, which ends a little after the second one is due
-			await new Promise<void>(resolve => (slow.onSend = resolve))
+			await isServerReady
 			await block(5_600)
 			const resumedAt = performance.now()
 			// it keeps stopping while the connections are checked
@@ -148,8 +155,8 @@ describe('keep-alive after the process stood still', () => {
 				output: { statusCode: DisconnectReason.connectionLost }
 			})
 			expect(talking.lastDisconnect?.error).toMatchObject({ message: 'Connection was lost' })
-			// the server still gets most of its 5 seconds: the block counts as one of them at most
-			expect(silent.closedAt! - resumedAt).toBeGreaterThan(3_000)
+			// the server gets ten runs of a timer of a second, and a block counts as one of them however long it is
+			expect(silent.closedAt! - resumedAt).toBeGreaterThan(9_000)
 			// a cut connection is noticed without waiting for an answer
 			expect(closing.closedAt).toBeLessThan(silent.closedAt!)
 		} finally {

@@ -905,7 +905,6 @@ export const makeSocket = (config: SocketConfig) => {
 			}).finish()
 		)
 		await noise.finishInit()
-		startKeepAliveRequest()
 	}
 
 	const getAvailablePreKeysOnServer = async () => {
@@ -1520,7 +1519,6 @@ export const makeSocket = (config: SocketConfig) => {
 	const sendPing = (timeoutMs: number, signal?: AbortSignal) => {
 		const id = generateMessageTag()
 		const answer = waitForMessageInternal(id, timeoutMs, signal)
-		answer.catch(() => {})
 		const send = async () =>
 			sendNode({
 				tag: 'iq',
@@ -1539,26 +1537,36 @@ export const makeSocket = (config: SocketConfig) => {
 	const checkAfterPause = () => {
 		clearInterval(keepAliveReq)
 		const generation = ++keepAliveGeneration
-		logger.debug('checking the connection after a pause')
+		const isCurrent = () => generation === keepAliveGeneration && !closed
 		// all sockets of a process can get here at once
 		keepAliveReq = setTimeout(() => {
 			const arrivalsBefore = arrivals
 			let seconds = 0
+			const isLost = () => {
+				const isSilent = arrivals === arrivalsBefore
+				return seconds >= SILENT_SECONDS_AFTER_PAUSE + (isSilent ? 0 : keepAliveIntervalMs / 1_000)
+			}
+
 			// counts runs, not time: a further pause is one run however long it is
 			keepAliveReq = setInterval(() => {
 				seconds++
-				const isSilent = arrivals === arrivalsBefore
-				if (seconds >= SILENT_SECONDS_AFTER_PAUSE + (isSilent ? 0 : keepAliveIntervalMs / 1_000)) endLostConnection()
+				if (!isLost()) return
+				// what arrived since the last run is read before this decides
+				setImmediate(() =>
+					setTimeout(() => {
+						if (isCurrent() && isLost()) endLostConnection()
+					}, 1)
+				)
 			}, 1_000)
 			const { answer, written } = sendPing(0)
 			answer.then(
 				() => {
-					if (generation === keepAliveGeneration && !closed) startKeepAliveRequest()
+					if (isCurrent()) startKeepAliveRequest()
 				},
 				() => {}
 			)
 			written.catch(err => {
-				if (!isTimeout(err) && generation === keepAliveGeneration && !closed) endLostConnection()
+				if (!isTimeout(err) && isCurrent()) endLostConnection()
 			})
 		}, Math.random() * 1_000)
 	}
@@ -1754,6 +1762,8 @@ export const makeSocket = (config: SocketConfig) => {
 		const generation = connectionGeneration
 		try {
 			await validateConnection()
+			// the connection can end while the login still finishes, and a new one can take its place
+			if (generation === connectionGeneration && !closed) startKeepAliveRequest()
 		} catch (err: any) {
 			logger.error({ err }, 'error in validating connection')
 			if (generation === connectionGeneration && !closed) {

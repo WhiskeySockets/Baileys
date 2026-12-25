@@ -1,4 +1,5 @@
 import { jest } from '@jest/globals'
+import { AsyncLocalStorage } from 'async_hooks'
 import { proto } from 'protococktail'
 import { AbstractSocketClient } from '../../Socket/Client/types'
 import type { ConnectionState } from '../../Types'
@@ -61,6 +62,8 @@ class FakeSocketClient extends AbstractSocketClient {
 let nextFrames: BinaryNode[] = []
 /** How many handshakes have finished. The keep-alive starts right after */
 let logins = 0
+/** Runs when a handshake finishes, before the keep-alive starts */
+let onLogin: (() => void | Promise<void>) | undefined
 /** Holds back the decoding of the next data */
 let decoding: Promise<void> | undefined
 
@@ -70,7 +73,10 @@ jest.unstable_mockModule('../../Utils/noise-handler', () => ({
 		encodeFrame: (data: Uint8Array) => data,
 		encrypt: (data: Uint8Array) => data,
 		processHandshake: () => new Uint8Array(),
-		finishInit: async () => void logins++,
+		finishInit: async () => {
+			logins++
+			await onLogin?.()
+		},
 		decodeFrame: async (_data: Uint8Array, onFrame: (frame: BinaryNode) => void) => {
 			const frames = nextFrames
 			nextFrames = []
@@ -668,6 +674,22 @@ describe('keep-alive by the clock', () => {
 			expect(getClosedAt()).toBeUndefined()
 		}))
 
+	it.each([0, 4_900])(
+		'reads an answer that arrives in a second pause at the end of the check, after %s ms',
+		readAfter =>
+			run([{ keepAliveIntervalMs: interval }, ping => ping > 2], async ({ clock, pings, answer, getClosedAt }) => {
+				await clock.run(30_010)
+				clock.pause(39_990)
+				// the ping goes out after 500 ms and the ninth of the ten seconds has just passed
+				await clock.run(9_600)
+				expect(pings).toHaveLength(2)
+				clock.arrive(readAfter, () => answer(2))
+				clock.pause(5_000)
+				await clock.run(120_000)
+				expect(getClosedAt()).toBeUndefined()
+			})
+	)
+
 	it('ends a dead connection although the process keeps stopping', () =>
 		run([{ keepAliveIntervalMs: interval }, () => false], async ({ clock, getClosedAt }) => {
 			for (let i = 0; i < 18; i++) {
@@ -706,6 +728,32 @@ describe('keep-alive by the clock', () => {
 		} finally {
 			process.off('unhandledRejection', unhandled)
 		}
+	})
+
+	it('ends a dead connection after a pause even if the logger of the app throws', () => {
+		const logger = {
+			...DEFAULT_CONNECTION_CONFIG.logger,
+			level: 'silent',
+			child: () => logger,
+			trace: () => {},
+			debug: () => {},
+			info: () => {},
+			warn: () => {},
+			error: () => {}
+		}
+		return run([{ keepAliveIntervalMs: interval, logger }, () => false], async ({ clock, getClosedAt }) => {
+			// the event buffer has its own timer until here, and it logs
+			await clock.run(30_010)
+			clock.pause(39_990)
+			logger.debug = () => {
+				throw new Error('no space left')
+			}
+			await clock.run(5_000)
+			// closing logs too, which is not what this is about
+			logger.debug = () => {}
+			await clock.run(120_000)
+			expect(getClosedAt()).toBeLessThanOrEqual(80_510)
+		})
 	})
 
 	/**
@@ -834,6 +882,40 @@ describe('keep-alive by the clock', () => {
 })
 
 describe('pauses of the process', () => {
+	it('are watched outside of what the first socket was created in, which the timer would keep in memory', () => {
+		const request = new AsyncLocalStorage<object>()
+		const contexts: (object | undefined)[] = []
+		const { setInterval } = globalThis
+		const spy = jest.spyOn(globalThis, 'setInterval').mockImplementation(((...args: Parameters<typeof setInterval>) => {
+			contexts.push(request.getStore())
+			return setInterval(...args)
+		}) as typeof setInterval)
+		try {
+			request.run({}, watchPauses)()
+			expect(contexts).toEqual([undefined])
+		} finally {
+			spy.mockRestore()
+		}
+	})
+
+	it('are not watched for a connection that closed while the login finished', async () => {
+		const { ws, updates, openConnection, teardown } = await setup({ keepAliveIntervalMs: 12_345 })
+		const setTimer = jest.spyOn(globalThis, 'setInterval')
+		onLogin = () => void ws.close()
+		try {
+			await openConnection()
+			expect(await waitForClose(updates, 1_000)).toBeDefined()
+			await sleep(50)
+			const delays = setTimer.mock.calls.map(([, ms]) => ms)
+			expect(delays).not.toContain(12_345)
+			expect(delays).not.toContain(1_000)
+		} finally {
+			onLogin = undefined
+			setTimer.mockRestore()
+			await teardown()
+		}
+	})
+
 	it('are noticed with one timer for all sockets, which ends with the last one', async () => {
 		const clock = useClock()
 		const setTimer = jest.spyOn(globalThis, 'setInterval')
@@ -865,6 +947,38 @@ describe('pauses of the process', () => {
 		} finally {
 			setTimer.mockRestore()
 			clock.restore()
+		}
+	})
+
+	it('leaves the keep-alive of a new connection alone when the login of the one before finishes late', async () => {
+		const { sock, ws, openConnection, teardown } = await setup({
+			autoConnect: false,
+			reconnect: false,
+			keepAliveIntervalMs: 12_345
+		})
+		const setTimer = jest.spyOn(globalThis, 'setInterval')
+		const countStarts = () => setTimer.mock.calls.filter(([, ms]) => ms === 12_345).length
+		let finishFirst!: () => void
+		onLogin = () => new Promise(resolve => (finishFirst = resolve))
+		try {
+			void sock.connect().catch(() => {})
+			await openConnection()
+			expect(finishFirst).toBeDefined()
+			onLogin = undefined
+			await sock.disconnect()
+			void sock.connect().catch(() => {})
+			await sleep(20)
+			expect(ws.isOpen).toBe(true)
+			finishFirst()
+			await sleep(20)
+			expect(countStarts()).toBe(0)
+			// the new connection starts its own after its own login
+			await openConnection()
+			expect(countStarts()).toBe(1)
+		} finally {
+			onLogin = undefined
+			setTimer.mockRestore()
+			await teardown()
 		}
 	})
 
