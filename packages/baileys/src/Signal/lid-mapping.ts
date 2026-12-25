@@ -1,7 +1,6 @@
 import type { LIDMapping, SignalKeyStoreWithTransaction } from '../Types'
 import { LiveMap } from '../Utils/live-map'
 import type { ILogger } from '../Utils/logger'
-import { TtlCache } from '../Utils/ttl-cache'
 import {
 	isHostedLidUser,
 	isHostedPnUser,
@@ -11,15 +10,17 @@ import {
 	jidNormalizedUser,
 	WAJIDDomains
 } from '../WABinary'
+import { UserCache } from './user-cache'
 
 const isLid = (jid: string) => isLidUser(jid) || isHostedLidUser(jid)
 const isPn = (jid: string) => isPnUser(jid) || isHostedPnUser(jid)
 
+const CACHE_TTL_MS = 3 * 24 * 60 * 60 * 1000
+
 export class LIDMappingStore {
-	private readonly mappingCache = new TtlCache<string>({
-		stdTTL: 3 * 24 * 60 * 60, // 3 days
-		updateAgeOnGet: true
-	})
+	private readonly lidOfPn = new UserCache(CACHE_TTL_MS)
+	private readonly pnOfLid = new UserCache(CACHE_TTL_MS)
+	private readonly failedLidOfPn = new UserCache(CACHE_TTL_MS)
 	private readonly keys: SignalKeyStoreWithTransaction
 	private readonly logger: ILogger
 
@@ -85,9 +86,9 @@ export class LIDMappingStore {
 			.map(([pnUser, { lidUser, pnServer, lidServer }]) => ({ pnUser, lidUser, pnServer, lidServer }))
 			.filter(
 				({ pnUser, lidUser }) =>
-					this.mappingCache.get(`pn:${pnUser}`) !== lidUser ||
-					this.mappingCache.get(`lid:${lidUser}`) !== pnUser ||
-					this.mappingCache.get(`failed:${pnUser}`) === lidUser
+					this.lidOfPn.get(pnUser) !== lidUser ||
+					this.pnOfLid.get(lidUser) !== pnUser ||
+					this.failedLidOfPn.get(pnUser) === lidUser
 			)
 		if (finalPairs.length === 0) return
 
@@ -105,28 +106,28 @@ export class LIDMappingStore {
 		const emittedPairs: LIDMapping[] = []
 		// Stale key to the value it must still hold for deletion to be safe.
 		const deletions = new Map<string, string>()
-		const cacheEvictions = new Set<string>()
+		const cacheEvictions: (() => void)[] = []
 
 		for (const { pnUser, lidUser, pnServer, lidServer } of finalPairs) {
 			// Cache and store can disagree after a partial failure, so treat
 			// both as candidates for the entry being replaced.
 			const staleLidUsers = new Set(
-				[this.mappingCache.get(`pn:${pnUser}`), stored[pnUser]].filter(
+				[this.lidOfPn.get(pnUser), stored[pnUser]].filter(
 					(user): user is string => !!user && user !== lidUser
 				)
 			)
 			const stalePnUsers = new Set(
-				[this.mappingCache.get(`lid:${lidUser}`), stored[`${lidUser}_reverse`]].filter(
+				[this.pnOfLid.get(lidUser), stored[`${lidUser}_reverse`]].filter(
 					(user): user is string => !!user && user !== pnUser
 				)
 			)
 
 			// a write that failed can have saved one direction only
-			const failed = this.mappingCache.get(`failed:${pnUser}`) === lidUser
+			const failed = this.failedLidOfPn.get(pnUser) === lidUser
 			if (!failed && stored[pnUser] === lidUser && staleLidUsers.size === 0 && stalePnUsers.size === 0) {
 				this.logger.debug({ pnUser, lidUser }, 'LID mapping already exists, skipping')
-				this.mappingCache.set(`pn:${pnUser}`, lidUser)
-				if (stored[`${lidUser}_reverse`] === pnUser) this.mappingCache.set(`lid:${lidUser}`, pnUser)
+				this.lidOfPn.set(pnUser, lidUser)
+				if (stored[`${lidUser}_reverse`] === pnUser) this.pnOfLid.set(lidUser, pnUser)
 				continue
 			}
 
@@ -134,12 +135,12 @@ export class LIDMappingStore {
 			emittedPairs.push({ lid: `${lidUser}@${lidServer}`, pn: `${pnUser}@${pnServer}` })
 			for (const staleLidUser of staleLidUsers) {
 				deletions.set(`${staleLidUser}_reverse`, pnUser)
-				cacheEvictions.add(`lid:${staleLidUser}`)
+				cacheEvictions.push(() => this.pnOfLid.del(staleLidUser))
 			}
 
 			for (const stalePnUser of stalePnUsers) {
 				deletions.set(stalePnUser, lidUser)
-				cacheEvictions.add(`pn:${stalePnUser}`)
+				cacheEvictions.push(() => this.lidOfPn.del(stalePnUser))
 			}
 		}
 
@@ -175,19 +176,19 @@ export class LIDMappingStore {
 				await this.keys.set({ 'lid-mapping': batchData })
 			}, 'lid-mapping')
 		} catch (err) {
-			for (const [pnUser, lidUser] of Object.entries(pairMap)) this.mappingCache.set(`failed:${pnUser}`, lidUser)
+			for (const [pnUser, lidUser] of Object.entries(pairMap)) this.failedLidOfPn.set(pnUser, lidUser)
 			throw err
 		}
 
 		// Update cache after successful DB write
-		for (const key of cacheEvictions) {
-			this.mappingCache.del(key)
+		for (const evict of cacheEvictions) {
+			evict()
 		}
 
 		for (const [pnUser, lidUser] of Object.entries(pairMap)) {
-			this.mappingCache.set(`pn:${pnUser}`, lidUser)
-			this.mappingCache.set(`lid:${lidUser}`, pnUser)
-			this.mappingCache.del(`failed:${pnUser}`)
+			this.lidOfPn.set(pnUser, lidUser)
+			this.pnOfLid.set(lidUser, pnUser)
+			this.failedLidOfPn.del(pnUser)
 		}
 
 		if (options?.emit !== false && this.onMappingUpdate) {
@@ -258,7 +259,7 @@ export class LIDMappingStore {
 			if (!decoded) continue
 
 			const pnUser = decoded.user
-			const cached = this.mappingCache.get(`pn:${pnUser}`)
+			const cached = this.lidOfPn.get(pnUser)
 			if (cached && typeof cached === 'string') {
 				if (!addResolvedPair(pn, decoded, cached)) {
 					this.logger.warn(`Invalid entry for ${pn} (pair not resolved)`)
@@ -277,13 +278,13 @@ export class LIDMappingStore {
 			for (const pnUser of pnUsers) {
 				const lidUser = stored[pnUser]
 				if (lidUser && typeof lidUser === 'string') {
-					this.mappingCache.set(`pn:${pnUser}`, lidUser)
-					this.mappingCache.set(`lid:${lidUser}`, pnUser)
+					this.lidOfPn.set(pnUser, lidUser)
+					this.pnOfLid.set(lidUser, pnUser)
 				}
 			}
 
 			for (const { pn, pnUser, decoded } of pending) {
-				const cached = this.mappingCache.get(`pn:${pnUser}`)
+				const cached = this.lidOfPn.get(pnUser)
 				if (cached && typeof cached === 'string') {
 					if (!addResolvedPair(pn, decoded, cached)) {
 						this.logger.warn(`Invalid entry for ${pn} (pair not resolved)`)
@@ -389,7 +390,7 @@ export class LIDMappingStore {
 			if (!decoded) continue
 
 			const lidUser = decoded.user
-			const cached = this.mappingCache.get(`lid:${lidUser}`)
+			const cached = this.pnOfLid.get(lidUser)
 			if (cached && typeof cached === 'string') {
 				addResolvedPair(lid, decoded, cached)
 				continue
@@ -403,12 +404,12 @@ export class LIDMappingStore {
 			const stored = await this.keys.get('lid-mapping', reverseKeys)
 
 			for (const { lid, lidUser, decoded } of pending) {
-				let pnUser = this.mappingCache.get(`lid:${lidUser}`)
+				let pnUser = this.pnOfLid.get(lidUser)
 				if (!pnUser || typeof pnUser !== 'string') {
 					pnUser = stored[`${lidUser}_reverse`]
 					if (pnUser && typeof pnUser === 'string') {
-						this.mappingCache.set(`lid:${lidUser}`, pnUser)
-						this.mappingCache.set(`pn:${pnUser}`, lidUser)
+						this.pnOfLid.set(lidUser, pnUser)
+						this.lidOfPn.set(pnUser, lidUser)
 					}
 				}
 
@@ -427,6 +428,8 @@ export class LIDMappingStore {
 	 * Close the cache and release resources
 	 */
 	close(): void {
-		this.mappingCache.close()
+		this.lidOfPn.close()
+		this.pnOfLid.close()
+		this.failedLidOfPn.close()
 	}
 }
