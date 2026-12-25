@@ -3097,7 +3097,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					// a redelivery skip a migration that was interrupted.
 					// Another message may have stored it since the lookup. It is in memory then, so nothing is read again.
 					const isAltLid = isLidUser(alt) || isHostedLidUser(alt)
-					const isStored = peekOtherUser(signalRepository.lidMapping, isAltLid ? 'lid' : 'pn', jidDecode(alt)?.user ?? '')
+					const isStored = peekOtherUser(
+						signalRepository.lidMapping,
+						isAltLid ? 'lid' : 'pn',
+						jidDecode(alt)?.user ?? ''
+					)
 					if (isStored && (await isMappingKnown())) return
 					await signalRepository.migrateSession(isAltLid ? primaryJid : alt, isAltLid ? alt : primaryJid)
 					await signalRepository.lidMapping.storeLIDPNMappings([
