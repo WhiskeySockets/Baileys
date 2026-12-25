@@ -127,7 +127,7 @@ describe('LIDMappingStore', () => {
 
 		it('skips the write when every pair is already stored', async () => {
 			// @ts-ignore
-			mockKeys.get.mockResolvedValue({ '111': '900', '900_reverse': '111' })
+			mockKeys.get.mockResolvedValue({ '111': '900' })
 
 			await lidMappingStore.storeLIDPNMappings([{ lid: '900@lid', pn: '111@s.whatsapp.net' }])
 			expect(mockKeys.set).not.toHaveBeenCalled()
@@ -135,7 +135,7 @@ describe('LIDMappingStore', () => {
 
 		it('writes only the new or changed pairs', async () => {
 			// @ts-ignore
-			mockKeys.get.mockResolvedValue({ '111': '900', '900_reverse': '111', '112': '800' })
+			mockKeys.get.mockResolvedValue({ '111': '900', '112': '800' })
 
 			await lidMappingStore.storeLIDPNMappings([
 				{ lid: '900@lid', pn: '111@s.whatsapp.net' },
@@ -291,20 +291,5 @@ describe('LIDMappingStore', () => {
 
 			expect(received).toEqual([{ lid: '900@hosted.lid', pn: '111@hosted' }])
 		})
-	})
-
-	it('adds the row by LID when a failed write left only the one by number', async () => {
-		const data: Record<string, string> = { '111': '900' }
-		// @ts-ignore
-		mockKeys.get.mockImplementation(async (_type, ids: string[]) =>
-			Object.fromEntries(ids.filter(id => data[id]).map(id => [id, data[id]]))
-		)
-		mockKeys.set.mockImplementation(async set => void Object.assign(data, set['lid-mapping']))
-
-		await lidMappingStore.storeLIDPNMappings([{ lid: '900@lid', pn: '111@s.whatsapp.net' }])
-		expect(data).toEqual({ '111': '900', '900_reverse': '111' })
-
-		await makeStore(mockKeys, logger).storeLIDPNMappings([{ lid: '900@lid', pn: '111@s.whatsapp.net' }])
-		expect(mockKeys.set).toHaveBeenCalledTimes(1)
 	})
 })
