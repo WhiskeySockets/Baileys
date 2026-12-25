@@ -124,7 +124,7 @@ const signalCases = async baileys => {
 			run: messages =>
 				inOrder(messages, async message => {
 					const plaintext = await alice.signal.decryptMessage({ jid: bob.lid, ...message })
-					assert.equal(plaintext.length, data.length)
+					assert(data.equals(plaintext))
 				})
 		},
 		{
@@ -138,9 +138,7 @@ const signalCases = async baileys => {
 					return { jid: stranger.lid, ...message }
 				}),
 			run: messages =>
-				inOrder(messages, async message =>
-					assert.equal((await alice.signal.decryptMessage(message)).length, data.length)
-				)
+				inOrder(messages, async message => assert(data.equals(await alice.signal.decryptMessage(message))))
 		},
 		{
 			name: 'signal: encrypt 20 group messages',
@@ -156,7 +154,7 @@ const signalCases = async baileys => {
 						authorJid: bob.lid,
 						msg: ciphertext
 					})
-					assert.equal(plaintext.length, data.length)
+					assert(data.equals(plaintext))
 				})
 		},
 		{

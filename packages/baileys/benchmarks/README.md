@@ -19,6 +19,8 @@ git worktree add ../baileys-base origin/master
 pnpm --filter baileys bench:compare --base "$PWD/../baileys-base/packages/baileys"
 ```
 
+If you changed the Rust code in `packages/core`, also run `pnpm build:core` in both folders before `pnpm build`. Otherwise both use the published version of the core, and your change is not measured. [AGENTS.md](../../../AGENTS.md) lists the tools this needs.
+
 Close other programs first. Your own machine is noisier than the comparison in CI.
 
 ## Read the result

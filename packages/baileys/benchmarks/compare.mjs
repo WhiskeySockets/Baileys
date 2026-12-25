@@ -18,6 +18,8 @@ const { values: options } = parseArgs({
 	}
 })
 if (!options.base) throw new Error('--base is missing: the packages/baileys folder of a built checkout to compare with')
+const rounds = Number(options.rounds)
+if (!Number.isInteger(rounds) || rounds < 1) throw new Error('--rounds must be a whole number of at least 1')
 
 const sides = { base: resolve(options.base), head: resolve(options.head) }
 
@@ -36,7 +38,7 @@ const add = (name, unit, side, value) => {
 	results.get(name)[side].push(value)
 }
 
-for (let round = 0; round < Number(options.rounds); round++) {
+for (let round = 0; round < rounds; round++) {
 	// whichever side goes first may find the machine in another state, so they take turns
 	for (const side of round % 2 ? ['head', 'base'] : ['base', 'head']) {
 		for (const [scenario, unit] of [
