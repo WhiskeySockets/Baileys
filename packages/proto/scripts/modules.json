@@ -2,6 +2,7 @@
 	"modules": [
 		"WASignalLocalStorageProtocol.pb",
 		"WACert.pb",
+		"WAWebProtobufsCert.pb",
 		"WASignalWhisperTextProtocol.pb",
 		"WAWebProtobufLidMigrationSyncPayload.pb",
 		"WAWebProtobufSyncAction.pb",
