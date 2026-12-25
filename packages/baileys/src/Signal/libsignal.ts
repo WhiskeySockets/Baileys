@@ -349,7 +349,7 @@ function openSessionIdentity(row: SessionRow | null | undefined): Uint8Array | u
 
 /**
  * Whether `one` was used after `other`, when both are copies of one session. A store that is stopped in the middle of a move,
- * or fails after saving a part of it, can leave two. Going on with the older one would use its counters again.
+ * or fails after saving a part of it, can leave two. Only the one used last can go on.
  */
 function isAhead(one: LegacySessionEntry, other: LegacySessionEntry): boolean {
 	const [a, b] = [one, other] as [RatchetEntry, RatchetEntry]
@@ -362,7 +362,7 @@ function isAhead(one: LegacySessionEntry, other: LegacySessionEntry): boolean {
 	const received = (entry: RatchetEntry) => counter(entry, remote(entry))
 	if (received(a) !== received(b)) return received(a) > received(b)
 
-	// a late message took its key since; with the other copy it could be opened again
+	// the one that opened a late message since was used last
 	const keysLeft = (entry: RatchetEntry) =>
 		Object.values(entry._chains ?? {}).reduce((sum, chain) => sum + Object.keys(chain?.messageKeys ?? {}).length, 0)
 	return keysLeft(a) < keysLeft(b)
@@ -764,7 +764,7 @@ export function makeLibSignalRepository(
 					[...(unfinishedMoves.get(pnUser)?.devices ?? [])].every(device => devices.has(device))
 				if (![...devicesOf].every(isComplete)) return
 
-				// what a transaction of the caller reads here, it would use again later, when it is outdated
+				// a transaction of the caller keeps what it reads here, also when it is outdated later
 				if (isNested && targets.some(({ pnUser }) => lidMapping.hasOpenMove(pnUser))) throw new OpenMoveError()
 				const sessions = await read('session', sessionIds)
 				const session: NonNullable<SignalDataSet['session']> = {}
@@ -801,8 +801,7 @@ export function makeLibSignalRepository(
 
 				// A session may have been made meanwhile for a device that isn't locked here. From here to the end of the
 				// notes nothing is awaited, and whoever comes after them uses the LID.
-				// A transaction of the caller can't start over: it would use the sessions it has read again, although they
-				// may have gone on since.
+				// A transaction of the caller can't start over: it keeps the sessions it has read.
 				const incomplete = new Set(movable.filter(pnUser => missesDevice(pnUser, devicesOf.get(pnUser)!.devices)))
 				if (incomplete.size && !isNested) return
 				for (const pnUser of movable) {

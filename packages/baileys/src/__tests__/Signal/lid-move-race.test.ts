@@ -275,7 +275,7 @@ describe('a session that moves to its LID while it is used', () => {
 
 			await alice.repo.migrateSession(pn, lid)
 			await saveMapping(alice)
-			// a counter that is used again can't be opened
+			// both messages can still be opened
 			expect(await decrypt(bob, aliceJid, sent)).toBe('on the new key')
 			expect(await decrypt(alice, lid, late)).toBe('late')
 			await expectOneWorkingSession(alice, bob)
