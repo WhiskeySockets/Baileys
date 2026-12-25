@@ -1,4 +1,5 @@
 import { jest } from '@jest/globals'
+import { SignalError } from 'libsignal'
 import type { SignalRepositoryWithLIDStore } from '../../Types'
 import { parseAndInjectE2ESessions } from '../../Utils/signal'
 import type { BinaryNode } from '../../WABinary/types'
@@ -93,5 +94,28 @@ describe('parseAndInjectE2ESessions', () => {
 			'user1@s.whatsapp.net',
 			'user3@s.whatsapp.net'
 		])
+	})
+
+	it.each([
+		['goes on after keys that cannot be used', new SignalError('INVALID_BUNDLE', 'bad signature'), 3, ['user1']],
+		['stops when a session cannot be saved', new Error('disk full'), 1, []]
+	])('%s', async (_, error, calls, withoutKeys) => {
+		const injectE2ESession = jest
+			.fn<SignalRepositoryWithLIDStore['injectE2ESession']>()
+			.mockResolvedValue(undefined)
+			.mockRejectedValueOnce(error)
+		const users = ['user1', 'user2', 'user3'].map(user => `${user}@s.whatsapp.net`)
+		const node: BinaryNode = {
+			tag: 'iq',
+			attrs: {},
+			content: [{ tag: 'list', attrs: {}, content: users.map(createUserNode) }]
+		}
+		const open = new Set(users)
+
+		await expect(
+			parseAndInjectE2ESessions(node, { injectE2ESession } as unknown as SignalRepositoryWithLIDStore, true, open)
+		).rejects.toBe(error)
+		expect(injectE2ESession).toHaveBeenCalledTimes(calls)
+		expect([...open]).toEqual(withoutKeys.map(user => `${user}@s.whatsapp.net`))
 	})
 })

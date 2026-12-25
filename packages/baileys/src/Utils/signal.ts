@@ -1,3 +1,4 @@
+import { isSignalError } from 'libsignal'
 import { KEY_BUNDLE_TYPE } from '../Defaults'
 import type { SignalRepositoryWithLIDStore } from '../Types'
 import type {
@@ -181,12 +182,15 @@ export const extractE2ESessionFromRetryReceipt = (receipt: BinaryNode) => {
  * @param node - WhatsApp's answer
  * @param repository - the Signal repository, `sock.signalRepository`
  * @param onlyIfMissing - keeps a working session with the same identity key that was set up since the keys were asked for
- * @throws the first error WhatsApp gave for a device, after the other devices are done
+ * @param withoutKeys - only for internal use. Devices to look out for: those that got usable keys are removed, and all
+ * of them when a session can't be saved, as asking for the keys again wouldn't help
+ * @throws the first error of a device, after the other devices are done. If a session can't be saved, the rest is skipped
  */
 export const parseAndInjectE2ESessions = async (
 	node: BinaryNode,
 	repository: SignalRepositoryWithLIDStore,
-	onlyIfMissing?: boolean
+	onlyIfMissing?: boolean,
+	withoutKeys?: Set<string>
 ) => {
 	const extractKey = (key: BinaryNode) =>
 		key
@@ -220,26 +224,34 @@ export const parseAndInjectE2ESessions = async (
 
 	for (const nodesChunk of chunks) {
 		for (const node of nodesChunk) {
+			let bundle: Parameters<typeof repository.injectE2ESession>[0]
 			try {
-				const signedKey = getBinaryNodeChild(node, 'skey')!
-				const key = getBinaryNodeChild(node, 'key')!
-				const identity = getBinaryNodeChildBuffer(node, 'identity')!
-				const jid = node.attrs.jid!
-
-				const registrationId = getBinaryNodeChildUInt(node, 'registration', 4)
-
-				await repository.injectE2ESession({
-					jid,
+				bundle = {
+					jid: node.attrs.jid!,
 					onlyIfMissing,
 					session: {
-						registrationId: registrationId!,
-						identityKey: generateSignalPubKey(identity),
-						signedPreKey: extractKey(signedKey)!,
-						preKey: extractKey(key)!
+						registrationId: getBinaryNodeChildUInt(node, 'registration', 4)!,
+						identityKey: generateSignalPubKey(getBinaryNodeChildBuffer(node, 'identity')!),
+						signedPreKey: extractKey(getBinaryNodeChild(node, 'skey')!)!,
+						preKey: extractKey(getBinaryNodeChild(node, 'key')!)!
 					}
-				})
+				}
 			} catch (err) {
 				firstError ??= err
+				continue
+			}
+
+			try {
+				await repository.injectE2ESession(bundle)
+				withoutKeys?.delete(bundle.jid)
+			} catch (err) {
+				firstError ??= err
+				// Keys that can't be used are a SignalError. Anything else is the store, which already retried for a while
+				// and would do so again for each device
+				if (!isSignalError(err)) {
+					withoutKeys?.clear()
+					throw firstError
+				}
 			}
 		}
 	}

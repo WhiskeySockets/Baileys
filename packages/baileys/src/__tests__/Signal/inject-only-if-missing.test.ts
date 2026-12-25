@@ -1,3 +1,4 @@
+import { isSignalError } from 'libsignal'
 import P from 'pino'
 import { makeLibSignalRepository } from '../../Signal/libsignal'
 import type { SignalKeyStore } from '../../Types'
@@ -11,10 +12,12 @@ type LegacyRow = { _sessions: Record<string, { indexInfo: { closed: number } }> 
 
 const setup = async () => {
 	const rows = new Map<string, unknown>()
+	const disk = { full: false }
 	const keys = {
 		get: async (type: string, ids: string[]) =>
 			Object.fromEntries(ids.filter(id => rows.has(`${type}:${id}`)).map(id => [id, rows.get(`${type}:${id}`)])),
 		set: async (data: Record<string, Record<string, unknown>>) => {
+			if (disk.full) throw new Error('disk full')
 			for (const [type, entries] of Object.entries(data)) {
 				for (const [id, value] of Object.entries(entries)) rows.set(`${type}:${id}`, value)
 			}
@@ -40,7 +43,7 @@ const setup = async () => {
 	}
 	const baseKey = async () => Buffer.from((await repository.getSessionInfo(JID))!.baseKey).toString('hex')
 	await repository.injectE2ESession({ jid: JID, session, onlyIfMissing: true })
-	return { repository, rows, session, baseKey, first: await baseKey() }
+	return { repository, disk, rows, session, baseKey, first: await baseKey() }
 }
 
 describe('injectE2ESession with onlyIfMissing', () => {
@@ -82,5 +85,24 @@ describe('injectE2ESession with onlyIfMissing', () => {
 		await repository.injectE2ESession({ jid: JID, session, onlyIfMissing: true })
 		expect((await repository.validateSession(JID)).exists).toBe(true)
 		expect(await baseKey()).not.toBe(first)
+	})
+
+	// parseAndInjectE2ESessions goes on after the first and stops after the second
+	it('rejects with a SignalError for keys that cannot be used, and with the error of the store otherwise', async () => {
+		const { repository, disk, session } = await setup()
+		const signedPreKey = { ...session.signedPreKey, signature: Buffer.alloc(64) }
+		const failure = (promise: Promise<void>) =>
+			promise.then(
+				() => undefined,
+				(err: unknown) => err
+			)
+		expect(
+			isSignalError(await failure(repository.injectE2ESession({ jid: JID, session: { ...session, signedPreKey } })))
+		).toBe(true)
+
+		disk.full = true
+		const err = await failure(repository.injectE2ESession({ jid: JID, session }))
+		expect(err).toEqual(new Error('disk full'))
+		expect(isSignalError(err)).toBe(false)
 	})
 })

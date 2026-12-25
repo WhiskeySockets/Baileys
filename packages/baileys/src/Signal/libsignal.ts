@@ -385,14 +385,16 @@ export function makeLibSignalRepository(
 					{ type: 'identity', id }
 				],
 				async () => {
-					const identity = await store.loadIdentity(id)
-					// an answer from before an identity change can have set up a session with the old identity
-					const sameIdentity = !identity || sameBytes(withoutKeyType(identity), withoutKeyType(session.identityKey))
-					if (sameIdentity && hasUsableSession(await store.loadSession(id))) {
-						logger.debug({ jid }, 'session was set up in the meantime, keeping it')
-					} else {
-						await setUp()
+					if (hasUsableSession(await store.loadSession(id))) {
+						const identity = await store.loadIdentity(id)
+						// an answer from before an identity change can have set up a session with the old identity
+						if (!identity || sameBytes(withoutKeyType(identity), withoutKeyType(session.identityKey))) {
+							logger.debug({ jid }, 'session was set up in the meantime, keeping it')
+							return
+						}
 					}
+
+					await setUp()
 				}
 			)
 		},
