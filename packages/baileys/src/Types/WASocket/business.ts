@@ -49,6 +49,9 @@ export type WASocketBusiness = {
 	 */
 	updateBussinesProfile: (args: UpdateBussinesProfileProps) => Promise<BinaryNode>
 
+	/** Changes only the supplied business profile fields. Alias of updateBussinesProfile. */
+	updateBusinessProfile: (args: UpdateBussinesProfileProps) => Promise<BinaryNode>
+
 	/**
 	 * Changes your business cover photo.
 	 *

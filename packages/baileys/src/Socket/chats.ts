@@ -946,18 +946,53 @@ export const makeChatsSocket = (config: SocketConfig) => {
 					return typeof content === 'string' ? content : ''
 				})
 				.filter(Boolean)
+			const categories = getBinaryNodeChild(profiles, 'categories')
+			const areas = getBinaryNodeChild(profiles, 'service_areas')
+			const cart = getBinaryNodeChildString(getBinaryNodeChild(profiles, 'profile_options'), 'cart_enabled')
+			const readNumber = (node: BinaryNode | undefined, tag: string) => {
+				const text = getBinaryNodeChildString(node, tag)
+				return text?.trim() && Number.isFinite(Number(text)) ? Number(text) : undefined
+			}
 			const businessHours = getBinaryNodeChild(profiles, 'business_hours')
 			const businessHoursConfig = businessHours
 				? getBinaryNodeChildren(businessHours, 'business_hours_config')
 				: undefined
 			return {
+				latitude: readNumber(profiles, 'latitude'),
+				longitude: readNumber(profiles, 'longitude'),
+				priceTier: getBinaryNodeChild(profiles, 'price_tier')?.attrs.id,
+				cartEnabled: cart == null ? undefined : cart === 'true',
+				categories:
+					categories &&
+					getBinaryNodeChildren(categories, 'category').flatMap(({ attrs, content }) => {
+						const name =
+							typeof content === 'string'
+								? content
+								: content instanceof Uint8Array
+									? Buffer.from(content).toString('utf8')
+									: ''
+						return attrs.id ? [{ id: attrs.id, name }] : []
+					}),
+				serviceAreas:
+					areas &&
+					getBinaryNodeChildren(areas, 'service_area').flatMap(area => {
+						const center = getBinaryNodeChild(area, 'area_center')
+						const latitude = readNumber(center, 'latitude')
+						const longitude = readNumber(center, 'longitude')
+						const radius = readNumber(area, 'area_radius_meters')
+						if (latitude == null || longitude == null || radius == null) return []
+						return [
+							{ latitude, longitude, radius, areaDescription: getBinaryNodeChildString(area, 'area_description') ?? '' }
+						]
+					}),
 				wid: profiles.attrs?.jid,
 				address: getBinaryNodeChildString(profiles, 'address'),
 				description: getBinaryNodeChildString(profiles, 'description') || '',
 				website: websites,
 				email: getBinaryNodeChildString(profiles, 'email'),
-				category: getBinaryNodeChildString(getBinaryNodeChild(profiles, 'categories'), 'category'),
+				category: getBinaryNodeChildString(categories, 'category'),
 				business_hours: {
+					note: getBinaryNodeChildString(businessHours, 'business_hours_note'),
 					timezone: businessHours?.attrs?.timezone,
 					business_config: businessHoursConfig?.map(({ attrs }) => attrs as unknown as WABusinessHoursConfig)
 				}

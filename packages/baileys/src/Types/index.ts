@@ -1,4 +1,9 @@
-export type { ChatNoteInput } from './Bussines'
+import type { BusinessServiceArea } from './Bussines'
+export type {
+	BusinessServiceArea,
+	ChatNoteInput,
+	UpdateBussinesProfileProps as UpdateBusinessProfileProps
+} from './Bussines'
 export type * from './Auth'
 export type * from './BusinessAgent'
 export type * from './GroupMetadata'
@@ -116,12 +121,26 @@ export type WABusinessHoursConfig = {
 
 /** A business's profile, from `getBusinessProfile()`. */
 export type WABusinessProfile = {
+	/** All returned category IDs and display names. */
+	categories?: { id: string; name: string }[]
+	/** Business latitude in degrees. */
+	latitude?: number
+	/** Business longitude in degrees. */
+	longitude?: number
+	/** Areas served by the business. */
+	serviceAreas?: BusinessServiceArea[]
+	/** Price tier ID, if provided. */
+	priceTier?: string
+	/** Whether the business accepts shopping carts. */
+	cartEnabled?: boolean
 	/** What the business does. */
 	description: string
 	/** The business's email address. */
 	email: string | undefined
 	/** The opening hours by day, and their time zone. Baileys fills `business_config`. */
 	business_hours: {
+		/** Extra information about opening hours, if supplied. */
+		note?: string
 		/** The time zone, for example `'America/Sao_Paulo'`. */
 		timezone?: string
 

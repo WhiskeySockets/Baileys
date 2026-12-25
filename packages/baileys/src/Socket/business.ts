@@ -73,31 +73,77 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 			}
 		}
 
+		const coordinate = (tag: 'latitude' | 'longitude', value: number): BinaryNode => {
+			if (!Number.isFinite(value) || Math.abs(value) > (tag === 'latitude' ? 90 : 180))
+				throw new Boom('Invalid business coordinates', { statusCode: 400 })
+			return { tag, attrs: {}, content: String(value) }
+		}
+		if (args.latitude !== undefined) node.push(coordinate('latitude', args.latitude))
+		if (args.longitude !== undefined) node.push(coordinate('longitude', args.longitude))
+		if (args.categories !== undefined) {
+			node.push({
+				tag: 'categories',
+				attrs: {},
+				content: args.categories.map(id => ({ tag: 'category', attrs: { id } }))
+			})
+		}
+
 		if (args.hours !== undefined) {
 			node.push({
 				tag: 'business_hours',
-				attrs: { timezone: args.hours.timezone },
-				content: args.hours.days.map(dayConfig => {
-					const base = {
-						tag: 'business_hours_config',
-						attrs: {
-							day_of_week: dayConfig.day,
-							mode: dayConfig.mode
-						}
-					} as const
-
-					if (dayConfig.mode === 'specific_hours') {
-						return {
-							...base,
+				attrs: args.hours.timezone ? { timezone: args.hours.timezone } : {},
+				content: [
+					...(args.hours.note ? [{ tag: 'business_hours_note', attrs: {}, content: args.hours.note }] : []),
+					...args.hours.days.map(dayConfig => {
+						const base = {
+							tag: 'business_hours_config',
 							attrs: {
-								...base.attrs,
-								open_time: dayConfig.openTimeInMinutes,
-								close_time: dayConfig.closeTimeInMinutes
+								day_of_week: dayConfig.day,
+								mode: dayConfig.mode
+							}
+						} as const
+
+						if (dayConfig.mode === 'specific_hours') {
+							return {
+								...base,
+								attrs: {
+									...base.attrs,
+									open_time: dayConfig.openTimeInMinutes,
+									close_time: dayConfig.closeTimeInMinutes
+								}
 							}
 						}
-					}
 
-					return base
+						return base
+					})
+				]
+			})
+		}
+
+		if (args.priceTier !== undefined) {
+			const { id, symbol, description } = args.priceTier ?? { id: '0', symbol: '', description: '' }
+			node.push({ tag: 'price_tier', attrs: { id, symbol }, content: description })
+		}
+		if (args.serviceAreas !== undefined) {
+			node.push({
+				tag: 'service_areas',
+				attrs: {},
+				content: args.serviceAreas.map(area => {
+					if (!Number.isFinite(area.radius) || area.radius < 0)
+						throw new Boom('Invalid service radius', { statusCode: 400 })
+					return {
+						tag: 'service_area',
+						attrs: {},
+						content: [
+							{ tag: 'area_description', attrs: {}, content: area.areaDescription },
+							{ tag: 'area_radius_meters', attrs: {}, content: String(area.radius) },
+							{
+								tag: 'area_center',
+								attrs: {},
+								content: [coordinate('latitude', area.latitude), coordinate('longitude', area.longitude)]
+							}
+						]
+					}
 				})
 			})
 		}
@@ -649,6 +695,7 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 		productCreate,
 		productDelete,
 		productUpdate,
+		updateBusinessProfile: updateBussinesProfile,
 		updateBussinesProfile,
 		updateCoverPhoto,
 		removeCoverPhoto
