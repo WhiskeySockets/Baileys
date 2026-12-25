@@ -96,7 +96,10 @@ describe('makeOfflineNodeProcessor', () => {
 			finish.shift()!()
 		})
 
-		it('should leave messages to the next connection, but keep calls', async () => {
+		it.each([
+			['was closed', false],
+			['is still open', true]
+		])('should leave messages to the next connection, but keep calls, when the socket %s', async (_name, isOpen) => {
 			const processed: string[] = []
 			let finish!: () => void
 			const handler = async (node: BinaryNode) => {
@@ -118,13 +121,15 @@ describe('makeOfflineNodeProcessor', () => {
 			processor.enqueue('message', inGroup('msg-1'))
 			processor.enqueue('message', inGroup('msg-2'))
 			processor.enqueue('call', makeNode('call-1', 'call'))
+			isWsOpen = isOpen
 			processor.clearMessages()
 			expect(processor.hasEarlier('message', inGroup('msg-3'))).toBe(true)
 			finish()
 			await new Promise(r => setTimeout(r, 10))
-			expect(processed).toEqual(['msg-1', 'call-1'])
+			expect(processed).toEqual(isOpen ? ['msg-1', 'call-1'] : ['msg-1'])
 			expect(processor.hasEarlier('message', inGroup('msg-3'))).toBe(false)
-			// delivered again
+			// delivered again on the next connection
+			isWsOpen = true
 			processor.enqueue('message', inGroup('msg-2'))
 			await new Promise(r => setTimeout(r, 10))
 			expect(processed).toEqual(['msg-1', 'call-1', 'msg-2'])
