@@ -129,7 +129,22 @@ export function makeLibSignalRepository(
 		pnToLIDFunc,
 		onMappingUpdate
 	)
-	const loadSession = sessionLoader(auth, lidMapping)
+	const loadRow = sessionRowLoader(auth, lidMapping)
+	const loadSession = async (id: string): Promise<Uint8Array | null> => {
+		try {
+			const row = await loadRow(id)
+			return isLegacySessionRecord(row) ? importOpenLegacyRow(row, auth.creds) : (row ?? null)
+		} catch {
+			return null
+		}
+	}
+
+	/**
+	 * 6.x rows the core wrote or has imported once, so each is converted at most once. A row that looks open but cannot
+	 * be imported has no usable session. It is tried again each time, as someone may repair it. A row the store replaced
+	 * is a different object and is checked again.
+	 */
+	const readableRows = new WeakSet<object>()
 	// Bound delegate so repository methods can pre-resolve before acquiring locks.
 	const resolveLIDSignalAddress = (id: string) => resolveSignalAddressId(id, lidMapping)
 
@@ -164,7 +179,19 @@ export function makeLibSignalRepository(
 		return legacyPnDevices.then(index => index.get(user))
 	}
 
-	const sharedStore = signalStore(auth, parsedKeys)
+	const isReadableOpenRow = (row: LegacySessionRecord): boolean => {
+		try {
+			if (readableRows.has(row)) return hasOpenLegacySession(row)
+			if (!importOpenLegacyRow(row, auth.creds)) return false
+		} catch {
+			return false
+		}
+
+		readableRows.add(row)
+		return true
+	}
+
+	const sharedStore = signalStore(auth, parsedKeys, readableRows)
 	const store = scopedSignalStore(sharedStore, 'default')
 	const statusStore = scopedSignalStore(sharedStore, 'status')
 	const options: SignalOptions = { logger }
@@ -325,13 +352,21 @@ export function makeLibSignalRepository(
 
 		async validateSession(jid: string, sessionScope?: 'status') {
 			try {
-				const serialized = await loadSession(addressId(jid), sessionScope === 'status')
+				const row = await loadRow(addressId(jid), sessionScope === 'status').catch(() => undefined)
 
-				if (!serialized) {
+				if (!row) {
 					return { exists: false, reason: 'no session' }
 				}
 
-				const record = SessionRecord.deserialize(serialized)
+				if (isLegacySessionRecord(row)) {
+					if (!isReadableOpenRow(row)) {
+						return { exists: false, reason: 'no session' }
+					}
+
+					return { exists: true }
+				}
+
+				const record = SessionRecord.deserialize(row)
 				try {
 					return record.haveOpenSession() ? { exists: true } : { exists: false, reason: 'no open session' }
 				} finally {
@@ -515,7 +550,12 @@ const STORE_TYPES: { [type in RecordType]: SignalDataType } = {
  * their wire address, and every write of one operation lands in a single
  * `set` inside the operation's transaction.
  */
-function signalStore({ creds }: SignalAuthState, keys: SignalKeyStoreWithRecordTransaction): SignalStore {
+function signalStore(
+	{ creds }: SignalAuthState,
+	keys: SignalKeyStoreWithRecordTransaction,
+	/** Collects the 6.x rows written here: the core made them, so it can read them. */
+	readableRows: WeakSet<object>
+): SignalStore {
 	return {
 		getLocalIdentity: () => ({
 			identityKeyPair: { public: creds.signedIdentityKey.public, private: creds.signedIdentityKey.private },
@@ -545,7 +585,13 @@ function signalStore({ creds }: SignalAuthState, keys: SignalKeyStoreWithRecordT
 			keys.transactWith({ records: records.map(({ type, id }) => ({ type: STORE_TYPES[type], id })) }, work),
 		commit: (writes: SignalWrites) => {
 			const update: SignalDataSet = {}
-			if (writes.sessions) update.session = writes.sessions as SignalDataSet['session']
+			if (writes.sessions) {
+				update.session = writes.sessions as SignalDataSet['session']
+				for (const row of Object.values(writes.sessions)) {
+					if (isLegacySessionRecord(row)) readableRows.add(row)
+				}
+			}
+
 			if (writes.identities) update['identity-key'] = writes.identities
 			if (writes.preKeys) update['pre-key'] = writes.preKeys
 			if (writes.senderKeys) update['sender-key'] = writes.senderKeys
@@ -694,35 +740,23 @@ function scopedSignalStore(base: SignalStore, scope: 'default' | 'status'): Sign
 	}
 }
 
-/**
- * A session row as the core's native bytes, for the read-only helpers that
- * inspect it. A 6.x row with no open session reads as absent.
- */
-function sessionLoader({ creds, keys }: SignalAuthState, lidMapping: LIDMappingStore) {
-	return async (id: string, statusSession = false): Promise<Uint8Array | null> => {
-		try {
-			const resolved = await resolveSignalAddressId(id, lidMapping)
-			const wireJid = statusSession ? statusSessionId(resolved) : resolved
-			const { [wireJid]: sess } = await keys.get('session', [wireJid])
-			if (!sess) {
-				return null
-			}
-
-			if (isLegacySessionRecord(sess)) {
-				if (!hasOpenLegacySession(sess)) {
-					return null
-				}
-
-				return importLegacySessionRecordV1(
-					toTypedRecord(sess),
-					{ identityKey: generateSignalPubKey(creds.signedIdentityKey.public), registrationId: creds.registrationId },
-					legacySkippedKeyLimit(sess)
-				)
-			}
-
-			return sess
-		} catch (e) {
-			return null
-		}
+/** The stored session row for an address, looked up under its LID once one is known. */
+function sessionRowLoader({ keys }: SignalAuthState, lidMapping: LIDMappingStore) {
+	return async (id: string, statusSession = false): Promise<StoredSession | undefined> => {
+		const resolved = await resolveSignalAddressId(id, lidMapping)
+		const wireJid = statusSession ? statusSessionId(resolved) : resolved
+		const { [wireJid]: row } = await keys.get('session', [wireJid])
+		return row
 	}
+}
+
+/** A 6.x row as the core's native bytes, or `null` when it has no open session. Throws when the core can't read it. */
+function importOpenLegacyRow(row: LegacySessionRecord, creds: SignalAuthState['creds']): Uint8Array | null {
+	if (!hasOpenLegacySession(row)) return null
+
+	return importLegacySessionRecordV1(
+		toTypedRecord(row),
+		{ identityKey: generateSignalPubKey(creds.signedIdentityKey.public), registrationId: creds.registrationId },
+		legacySkippedKeyLimit(row)
+	)
 }

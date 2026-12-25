@@ -2,7 +2,6 @@ import NodeCache from '@cacheable/node-cache'
 import { Boom } from '@hapi/boom'
 import { randomBytes } from 'crypto'
 import type Long from 'long'
-import { LRUCache } from 'lru-cache'
 import { proto } from 'protococktail'
 import {
 	DEFAULT_CACHE_TTLS,
@@ -70,6 +69,7 @@ import {
 } from '../Utils'
 import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import { isBotJid } from '../Utils/bot-message'
+import { makeBoundedLRU } from '../Utils/bounded-lru'
 import {
 	downloadGroupHistoryBundle,
 	GROUP_HISTORY_BUNDLE_TIME_LIMIT_SECONDS,
@@ -228,7 +228,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const { logger, retryRequestDelayMs, maxMsgRetryCount, getMessage, shouldIgnoreJid, enableAutoSessionRecreation } =
 		config
 	const pendingMessageAcks = new Map<string, PendingNewsletterAck>()
-	const newsletterServerIds = new LRUCache<string, string>({ max: 1024 })
+	const newsletterServerIds = makeBoundedLRU<string, string>(1024)
 	const sock = makeMessagesSocket(config, pendingMessageAcks, newsletterServerIds)
 	const {
 		userDevicesCache,
@@ -269,11 +269,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const isBlockedNonAdminMessage = makeNonAdminMessageCheck(config, signalRepository.lidMapping, logger)
 
 	/** bundles being imported or imported by this socket, so a redelivered bundle is not imported twice automatically */
-	const importedGroupHistoryBundles = new LRUCache<string, symbol>({ max: 256 })
+	const importedGroupHistoryBundles = makeBoundedLRU<string, symbol>(256)
 
 	/** fallback base-key cache for repeated retries when messageRetryManager is disabled */
-	const fallbackBaseKeys = new LRUCache<string, Uint8Array>({
-		max: 1024,
+	const fallbackBaseKeys = makeBoundedLRU<string, Uint8Array>(1024, {
 		ttl: 15 * 60 * 1000,
 		ttlAutopurge: true
 	})
@@ -489,7 +488,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	 * ids this socket already asked the phone for, so they are only requested automatically once
 	 * (WAWebNonMessageDataRequestPlaceholderMessageResendUtils)
 	 */
-	const requestedPlaceholderResends = new LRUCache<string, true>({ max: 4096 })
+	const requestedPlaceholderResends = makeBoundedLRU<string, true>(4096)
 	const autoPlaceholderResendEnabled = config.enableAutoPlaceholderResend !== false
 
 	const EXCLUDED_PLACEHOLDER_UNAVAILABLE_TYPES = new Set([

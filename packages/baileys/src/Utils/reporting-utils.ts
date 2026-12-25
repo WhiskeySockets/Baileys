@@ -326,9 +326,12 @@ const encodeVarint = (value: number): Buffer => {
 	return Buffer.from(parts)
 }
 
+const asBuffer = (bytes: Uint8Array): Buffer =>
+	Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+
 /** reporting token content of an encoded `Message`, or null when it has none (version 2 fields) */
 export const getReportingTokenContent = (messageBytes: Uint8Array) => {
-	const content = extractReportingTokenContent(Buffer.from(messageBytes), compiledReportingFields)
+	const content = extractReportingTokenContent(asBuffer(messageBytes), compiledReportingFields)
 	return content?.length ? content : null
 }
 
@@ -341,7 +344,7 @@ export const getReportingTokenKey = (
 ) => generateMsgSecretKey(ENC_SECRET_REPORT_TOKEN, stanzaId, senderJid, remoteJid, messageSecret)
 
 export const getMessageReportingToken = async (
-	msgProtobuf: Buffer,
+	msgProtobuf: Uint8Array,
 	message: WAMessageContent,
 	key: WAMessageKey
 ): Promise<BinaryNode | null> => {
@@ -355,7 +358,7 @@ export const getMessageReportingToken = async (
 
 	const reportingSecret = generateMsgSecretKey(ENC_SECRET_REPORT_TOKEN, key.id, from, to, msgSecret)
 
-	const content = extractReportingTokenContent(msgProtobuf, compiledReportingFields)
+	const content = extractReportingTokenContent(asBuffer(msgProtobuf), compiledReportingFields)
 	if (!content || content.length === 0) {
 		return null
 	}
