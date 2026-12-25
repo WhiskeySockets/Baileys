@@ -608,6 +608,24 @@ describe('keep-alive by the clock', () => {
 			expect(getClosedAt()).toBeUndefined()
 		}))
 
+	it('reads an answer that had to wait for a busy process before it takes the server for silent', () =>
+		run([{ keepAliveIntervalMs: interval }, ping => ping > 2], async ({ clock, pings, answer, getClosedAt }) => {
+			await clock.run(30_010)
+			clock.pause(39_990)
+			await clock.run(500)
+			expect(pings).toHaveLength(2)
+			// it arrives in time, but the process works on other things for 1.5 seconds at a time, which all counts
+			clock.arrive(9_100, () => answer(1))
+			clock.arrive(9_100, () => answer(2))
+			for (let i = 0; i < 8; i++) {
+				clock.pause(1_500)
+				await clock.run(1)
+			}
+
+			await clock.run(120_000)
+			expect(getClosedAt()).toBeUndefined()
+		}))
+
 	it('ends a dead connection after a pause that is longer than a write may take', () =>
 		run([{ keepAliveIntervalMs: 60_000 }, () => false], async ({ clock, holdWrites, getClosedAt }) => {
 			holdWrites(() => {})
