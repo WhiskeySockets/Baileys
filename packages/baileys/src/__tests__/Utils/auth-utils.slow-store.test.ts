@@ -1,4 +1,5 @@
 import { jest } from '@jest/globals'
+import { AsyncLocalStorage } from 'async_hooks'
 import type { SignalKeyStore } from '../../Types'
 import { addTransactionCapability } from '../../Utils/auth-utils'
 import type { ILogger } from '../../Utils/logger'
@@ -126,6 +127,24 @@ describe('addTransactionCapability: key store calls that do not finish', () => {
 		await jest.advanceTimersByTimeAsync(5 * 60_000)
 		expect(warn).not.toHaveBeenCalled()
 		expect(jest.getTimerCount()).toBe(0)
+	})
+
+	it('does not keep the transaction in memory in which its timer was started', async () => {
+		const context = new AsyncLocalStorage<object>()
+		let kept: object | undefined
+		const { setInterval } = globalThis
+		const spy = jest.spyOn(globalThis, 'setInterval').mockImplementation(((...args: Parameters<typeof setInterval>) => {
+			kept = context.getStore()
+			return setInterval(...args)
+		}) as typeof setInterval)
+		try {
+			const keys = addTransactionCapability({ get: () => never, set: async () => {} }, makeLogger().logger, options)
+			void context.run({}, () => keys.get('session', ['a']))
+			expect(spy).toHaveBeenCalledTimes(1)
+			expect(kept).toBeUndefined()
+		} finally {
+			spy.mockRestore()
+		}
 	})
 
 	it('still gives the answer of a slow store', async () => {

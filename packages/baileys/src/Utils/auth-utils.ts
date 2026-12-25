@@ -14,6 +14,7 @@ import type {
 	TransactionCapabilityOptions,
 	TransactionScope
 } from '../Types'
+import { runOutsideContext } from './async-context'
 import { Curve, signedKeyPair } from './crypto'
 import { delay, generateRegistrationId } from './generics'
 import { makeLockManager } from './lock-manager'
@@ -238,7 +239,7 @@ const createStoreWatchdog = (logger: ILogger) => {
 		const call: StoreCall = { op, types, startedAt: performance.now() }
 		running.add(call)
 		if (!timer) {
-			timer = setInterval(sweep, STORE_CALL_WARN_MS / 6)
+			timer = runOutsideContext(() => setInterval(sweep, STORE_CALL_WARN_MS / 6))
 			timer.unref?.()
 		}
 
