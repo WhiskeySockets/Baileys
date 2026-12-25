@@ -89,9 +89,13 @@ const setup = async (config: Partial<SocketConfig> = {}) => {
 	for (const event of WATCHED) sock.ev.on(event, data => events.push([event, data]))
 
 	const receive = async (...nodes: BinaryNode[]) => {
+		const acks = () => sent.filter(({ tag }) => tag === 'ack').length
+		const expectedAcks = acks() + nodes.filter(({ tag }) => tag === 'notification').length
 		nextFrames = nodes
 		sock.ws.emit('message', Buffer.alloc(0))
-		await settle()
+		// a notification is acked once it is handled, which takes longer than a fixed time on a busy machine
+		for (const deadline = Date.now() + 4000; acks() < expectedAcks && Date.now() < deadline; ) await settle(5)
+		await settle(20)
 		sock.ev.flush()
 		await settle(10)
 	}
@@ -122,6 +126,11 @@ const notification = (type: string, ...content: BinaryNode[]): BinaryNode => ({
 	tag: 'notification',
 	attrs: { id: `n-${++notifications}`, from: S_WHATSAPP_NET, type, t: '1700000000' },
 	content
+})
+/** the same notification, sent some seconds later */
+const later = (seconds: number, node: BinaryNode): BinaryNode => ({
+	...node,
+	attrs: { ...node.attrs, t: `${1700000000 + seconds}` }
 })
 const accountSync = (tag: string, attrs: BinaryNode['attrs'], content?: BinaryNode[]) =>
 	notification('account_sync', { tag, attrs, content })
@@ -180,10 +189,37 @@ describe('contacts notification', () => {
 
 	it('reports a change back to the old number', async () => {
 		await client.receive(modify({ old: OLD_PN, new: NEW_PN }))
-		await client.receive(modify({ old: NEW_PN, new: OLD_PN }))
-		await client.receive(modify({ old: OLD_PN, new: NEW_PN }))
+		await client.receive(later(1, modify({ old: NEW_PN, new: OLD_PN })))
+		await client.receive(later(2, modify({ old: OLD_PN, new: NEW_PN })))
 
 		expect(client.events).toHaveLength(3)
+	})
+
+	it('ignores an old change that arrives again after a newer one', async () => {
+		const thirdPn = '12345678903@s.whatsapp.net'
+		const first = modify({ old: OLD_PN, new: NEW_PN, old_lid: OLD_LID, new_lid: OLD_LID })
+		const second = later(1, modify({ old: NEW_PN, new: thirdPn, old_lid: OLD_LID, new_lid: OLD_LID }))
+		await client.receive(first)
+		await client.receive(second)
+		await client.receive(first)
+
+		await expect(storedPn(OLD_LID)).resolves.toBe(thirdPn)
+		expect(client.events.map(([, change]) => change)).toMatchObject([{ newJid: NEW_PN }, { newJid: thirdPn }])
+	})
+
+	it('ignores both of two opposite changes in the same second when they arrive again', async () => {
+		const there = modify({ old: OLD_PN, new: NEW_PN })
+		const back = modify({ old: NEW_PN, new: OLD_PN })
+		await client.receive(there, back, there, back)
+
+		expect(client.events).toHaveLength(2)
+	})
+
+	it('keeps the order of each person apart', async () => {
+		await client.receive(later(9, modify({ old: OLD_PN, new: NEW_PN })))
+		await client.receive(modify({ old: '12345678908@s.whatsapp.net', new: '12345678909@s.whatsapp.net' }))
+
+		expect(client.events).toHaveLength(2)
 	})
 
 	it('reports nothing for a malformed change, but acks it', async () => {
@@ -238,6 +274,18 @@ describe('LID change notification', () => {
 		expect(client.events).toEqual([['contacts.lid-change', { oldLid: OLD_LID, newLid: NEW_LID }]])
 		await expect(storedPn(NEW_LID)).resolves.toBe('')
 		await expect(storedPn(OLD_LID)).resolves.toBe(OLD_PN)
+	})
+
+	it('ignores an old change that arrives again after a newer one', async () => {
+		const first = lidChange(OLD_LID, NEW_LID)
+		await client.receive(first)
+		await client.receive(later(1, lidChange(NEW_LID, OLD_LID)))
+		await client.receive(first)
+
+		expect(client.events.map(([, change]) => change)).toEqual([
+			{ oldLid: OLD_LID, newLid: NEW_LID },
+			{ oldLid: NEW_LID, newLid: OLD_LID }
+		])
 	})
 
 	it('ignores anything but two different LIDs', async () => {

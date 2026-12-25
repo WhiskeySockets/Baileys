@@ -68,6 +68,7 @@ import {
 	xmppSignedPreKey
 } from '../Utils'
 import {
+	makeAddressChangeFilter,
 	parseAccountNotices,
 	parseDisappearingMode,
 	parseNumberChange,
@@ -790,15 +791,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		return requestId
 	}
 
-	/** the address a contact last changed to, by the one before; a notification can arrive twice */
-	const addressChanges = makeBoundedLRU<string, string>(256)
-	const isNewAddressChange = (from: string, to: string) => {
-		if (addressChanges.get(from) === to) return false
-		addressChanges.set(from, to)
-		// a later change back is new again
-		addressChanges.delete(to)
-		return true
-	}
+	const isNewNumberChange = makeAddressChangeFilter()
+	const isNewLidChange = makeAddressChangeFilter()
 
 	const handleMexNotification = async (node: BinaryNode) => {
 		const updateNode = getBinaryNodeChild(node, 'update')
@@ -872,7 +866,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					break
 
 				case 'LidChangeNotification':
-					handleLidChangeNotification(data)
+					handleLidChangeNotification(data, node.attrs.t)
 					break
 
 				// newsletter ops still use the legacy <mex> child structure
@@ -907,7 +901,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	}
 
 	/** says that a contact has a new LID; no session or phone number moves over (WAWebMexLidChangeNotificationHandler) */
-	const handleLidChangeNotification = (data: MexGqlData) => {
+	const handleLidChangeNotification = (data: MexGqlData, t: string | undefined) => {
 		const payload = data.xwa2_notify_lid_change as { old?: string | null; new?: string | null } | undefined
 		const oldLid = jidNormalizedUser(payload?.old ?? undefined)
 		const newLid = jidNormalizedUser(payload?.new ?? undefined)
@@ -916,7 +910,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return
 		}
 
-		if (shouldIgnoreJid(oldLid) || shouldIgnoreJid(newLid) || !isNewAddressChange(oldLid, newLid)) return
+		if (shouldIgnoreJid(oldLid) || shouldIgnoreJid(newLid)) return
+		if (!isNewLidChange(oldLid, newLid, Number(t) || undefined)) {
+			logger.debug({ oldLid, newLid, t }, 'ignoring a LID change that is a duplicate or older than the last one')
+			return
+		}
+
 		ev.emit('contacts.lid-change', { oldLid, newLid })
 	}
 
@@ -930,8 +929,17 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				return
 			}
 
-			const { oldJid, newJid, oldLid, newLid } = change
+			const { oldJid, newJid, oldLid, newLid, timestamp } = change
 			if (shouldIgnoreJid(oldJid) || shouldIgnoreJid(newJid)) return
+			// before the mapping, which moves sessions too
+			if (!isNewNumberChange(oldJid, newJid, timestamp, [oldLid, newLid])) {
+				logger.debug(
+					{ oldJid, newJid, timestamp },
+					'ignoring a number change that is a duplicate or older than the last one'
+				)
+				return
+			}
+
 			if (oldLid && newLid) {
 				// a LID has one phone number, so a LID that stayed the same only goes with the new one
 				const pairs = [{ lid: newLid, pn: newJid }]
@@ -941,7 +949,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				)
 			}
 
-			if (isNewAddressChange(oldJid, newJid)) ev.emit('contacts.number-change', change)
+			ev.emit('contacts.number-change', change)
 			return
 		}
 

@@ -8,6 +8,7 @@ import {
 	isPnUser,
 	jidNormalizedUser
 } from '../WABinary'
+import { makeBoundedLRU } from './bounded-lru'
 import { toNumber } from './generics'
 
 /** a whole number from an attribute, or `undefined` when it is missing or malformed; zero is a value */
@@ -98,5 +99,23 @@ export const parseNumberChange = (modify: BinaryNode, t: string | undefined): Co
 		...(isLidUser(oldLid) && { oldLid }),
 		...(isLidUser(newLid) && { newLid }),
 		...(timestamp !== undefined && { timestamp })
+	}
+}
+
+/**
+ * Makes the check that lets a change of an address through once, and never after a newer change of an address in it.
+ * The server can send a notification again, and an old one must not undo what came later. It remembers the last
+ * changes of this socket only.
+ */
+export const makeAddressChangeFilter = () => {
+	/** the time of the last change of each address, and of each change by itself */
+	const times = makeBoundedLRU<string, number>(2048)
+	return (from: string, to: string, timestamp = 0, otherAddresses: (string | undefined)[] = []): boolean => {
+		const change = `${from}>${to}@${timestamp}`
+		const addresses = [from, to, ...otherAddresses].filter(address => address !== undefined)
+		if (times.has(change) || addresses.some(address => timestamp < (times.get(address) ?? 0))) return false
+
+		for (const key of [change, ...addresses]) times.set(key, timestamp)
+		return true
 	}
 }
