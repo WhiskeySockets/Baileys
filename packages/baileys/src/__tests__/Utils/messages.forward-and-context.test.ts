@@ -146,6 +146,24 @@ describe('generateWAMessageFromContent quoting and disappearing messages', () =>
 		expect(msg.message?.extendedTextMessage?.contextInfo).toBeFalsy()
 	})
 
+	it.each([0, 86400])('carries the timer provenance for %i seconds on the wire', ephemeralExpiration => {
+		const disappearingMode = {
+			initiator: proto.DisappearingMode.Initiator.CHANGED_IN_CHAT,
+			trigger: proto.DisappearingMode.Trigger.CHAT_SETTING,
+			initiatedByMe: false
+		}
+		const options = { userJid: me, ephemeralExpiration, ephemeralSettingTimestamp: 1700000000, disappearingMode }
+		const msg = generateWAMessageFromContent(contact, { conversation: 'hello' }, options)
+		const decoded = proto.Message.decode(proto.Message.encode(msg.message!).finish())
+		const context = decoded.extendedTextMessage?.contextInfo
+		expect(Number(context?.ephemeralSettingTimestamp)).toBe(1700000000)
+		expect(context?.disappearingMode).toMatchObject(disappearingMode)
+		expect(Object.prototype.hasOwnProperty.call(context, 'expiration')).toBe(ephemeralExpiration > 0)
+		expect(context?.expiration).toBe(ephemeralExpiration || null)
+		const channel = generateWAMessageFromContent('123@newsletter', { conversation: 'hello' }, options)
+		expect(channel.message?.conversation).toBe('hello')
+	})
+
 	it('sets disappearingMode metadata in prepareDisappearingMessageSettingContent', () => {
 		const msg = prepareDisappearingMessageSettingContent(86400)
 		const protocol = msg.ephemeralMessage?.message?.protocolMessage

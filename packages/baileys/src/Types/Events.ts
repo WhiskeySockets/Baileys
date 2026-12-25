@@ -119,6 +119,11 @@ export type BaileysEventMap = BusinessEventMap & {
 		  }
 	/** Messages changed: their status, an edit, a poll vote, or deletion for everyone. */
 	'messages.update': WAMessageUpdate[]
+	/** The server acknowledged a different device list for a group message. Requires `detectGroupDistributionMismatch`. */
+	'messages.distribution-mismatch': {
+		/** The message whose recipients may have changed. */
+		key: WAMessageKey
+	}
 	/** The phone uploaded files again after `updateMediaMessage()` asked for them. */
 	'messages.media-update': {
 		/** The message the file belongs to. */

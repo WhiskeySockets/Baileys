@@ -193,6 +193,7 @@ export type MessageReceiptType =
 	| 'sender'
 	| 'inactive'
 	| 'played'
+	| 'played-self'
 	| undefined
 
 /** Where to upload files, and permission to do so. */
@@ -432,10 +433,18 @@ export type AnyMediaMessageContent = (
 	| {
 			/** The audio. */
 			audio: WAMediaUpload
-			/** Send as a voice note. */
+			/** Send as a voice note. The audio should be mono Ogg Opus; see `convertAudio`. */
 			ptt?: boolean
+			/**
+			 * With `ptt`, turns the audio into the format of WhatsApp's own voice notes: mono Ogg Opus at 16 kHz, with
+			 * several frames in a packet. Audio that already has it is sent as it is, and only its start is checked for
+			 * damage. Needs `ffmpeg`, unless the file is Ogg Opus and only has to be packed differently.
+			 */
+			convertAudio?: boolean
 			/** Duration in seconds. Read from the file when not set. */
 			seconds?: number
+			/** The bars of a voice note: 64 values from 0 to 100. Made from the audio when missing, if `audio-decode` is installed. */
+			waveform?: Uint8Array
 	  }
 	| ({
 			/** The sticker, as WebP. */
@@ -458,6 +467,12 @@ export type AnyMediaMessageContent = (
 			title?: string
 			/** JPEG thumbnail bytes or base64 string. */
 			jpegThumbnail?: string | Uint8Array
+			/**
+			 * A picture of the first page. Baileys makes `jpegThumbnail` from it, and uploads a sharp version of up to
+			 * 480 pixels, as WhatsApp Web does for a PDF. Needs `sharp` or `jimp`. Channels only get `jpegThumbnail`.
+			 * The image can have up to 16 MB. If the preview fails or takes over 30 seconds, the document is sent without it.
+			 */
+			previewImage?: WAMediaUpload
 			/** Number of pages (e.g. for PDF documents). */
 			pageCount?: number
 	  } & Mentionable &
@@ -873,6 +888,10 @@ export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 	quoted?: WAMessage
 	/** Disappearing messages settings. */
 	ephemeralExpiration?: number | string
+	/** When the chat timer was set, in Unix seconds. Pair with a zero expiration to carry an explicit switch off. */
+	ephemeralSettingTimestamp?: number
+	/** Who set the disappearing timer and how it changed, as carried in the message context. */
+	disappearingMode?: proto.IDisappearingMode
 	/**
 	 * How long to wait for a media upload, in milliseconds.
 	 * On Node.js it is how long an upload may go without network activity before the next host is tried
