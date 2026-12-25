@@ -277,6 +277,7 @@ describe('processSyncAction', () => {
 					logger
 				)
 			}
+
 			expect(ev.emittedEvents).toEqual(
 				actions.map(action => ({
 					event: 'quick-replies.update',
@@ -303,6 +304,7 @@ describe('processSyncAction', () => {
 		for (const noteEditAction of [{ deleted: true }, { chatJid: 'peer@lid' }, { type: 1, chatJid: 'invalid' }]) {
 			processSyncAction(createSyncAction({ noteEditAction }, ['note_edit', 'n']), ev, mockMe)
 		}
+
 		processSyncAction(createSyncAction({ noteEditAction: { deleted: true } }, ['note_edit']), ev, mockMe)
 		expect(ev.emittedEvents).toEqual([{ event: 'chat-notes.update', data: { id: 'n', deleted: true } }])
 	})

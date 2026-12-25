@@ -5,16 +5,16 @@ import type { WABusinessProfile } from '../index'
 import type { LabelActionBody } from '../Label'
 import type { WAMediaUpload } from '../Message'
 import type {
-	CollectionMove,
-	CollectionUpdate,
-	CollectionResult,
 	CatalogCollection,
+	CollectionMove,
+	CollectionResult,
+	CollectionUpdate,
 	GetCatalogOptions,
-	RefreshedCart,
 	OrderDetails,
 	Product,
 	ProductCreate,
-	ProductUpdate
+	ProductUpdate,
+	RefreshedCart
 } from '../Product'
 
 /**

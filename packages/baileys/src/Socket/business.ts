@@ -2,13 +2,13 @@ import { Boom } from '@hapi/boom'
 import { promises as fs } from 'node:fs'
 import {
 	type CollectionMove,
-	type CollectionUpdate,
 	type CollectionResult,
+	type CollectionUpdate,
 	type GetCatalogOptions,
-	type RefreshedCart,
 	type ProductCreate,
 	type ProductUpdate,
 	QueryIds,
+	type RefreshedCart,
 	type SocketConfig,
 	type WAMediaUpload
 } from '../Types'
@@ -16,7 +16,6 @@ import type { UpdateBussinesProfileProps } from '../Types/Bussines'
 import { getRawMediaUploadData } from '../Utils'
 import {
 	type GraphQLCart,
-	parseCartGraphQL,
 	type GraphQLCatalogProduct,
 	type GraphQLCatalogResponse,
 	type GraphQLCollection,
@@ -24,6 +23,7 @@ import {
 	type GraphQLOrderDetailsResponse,
 	type GraphQLProductDeleteResponse,
 	type GraphQLProductMutationResponse,
+	parseCartGraphQL,
 	parseCatalogGraphQL,
 	parseCollectionGraphQL,
 	parseCollectionsGraphQL,
@@ -78,6 +78,7 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 				throw new Boom('Invalid business coordinates', { statusCode: 400 })
 			return { tag, attrs: {}, content: String(value) }
 		}
+
 		if (args.latitude !== undefined) node.push(coordinate('latitude', args.latitude))
 		if (args.longitude !== undefined) node.push(coordinate('longitude', args.longitude))
 		if (args.categories !== undefined) {
@@ -124,6 +125,7 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 			const { id, symbol, description } = args.priceTier ?? { id: '0', symbol: '', description: '' }
 			node.push({ tag: 'price_tier', attrs: { id, symbol }, content: description })
 		}
+
 		if (args.serviceAreas !== undefined) {
 			node.push({
 				tag: 'service_areas',
@@ -359,6 +361,7 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 		if (!jidDecode(address)?.user || !(isLidUser(address) || isPnUser(address))) {
 			throw new Boom('Invalid catalog owner', { statusCode: 400 })
 		}
+
 		return isOwnCatalogJid(jid) ? ownCatalogJid(jid) : address
 	}
 
@@ -444,18 +447,13 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 		catalogSessionId?: string
 	): Promise<CollectionResult> => {
 		const root = create ? 'xfb_whatsapp_catalog_create_collection' : 'xfb_whatsapp_catalog_update_collection'
-		const response = await businessGraphQL.executeCatalogMutation<
-			Partial<
-				Record<
-					typeof root,
-					{
-						collection?: { id?: string; status_info?: { status?: string } }
-					}
-				>
-			>
-		>(create ? QueryIds.CATALOG_CREATE_COLLECTION : QueryIds.CATALOG_UPDATE_COLLECTION, {
-			collection: { ...fields, biz_jid: checkedCatalogJid(), catalog_session_id: catalogSessionId }
-		})
+		type Result = { collection?: { id?: string; status_info?: { status?: string } } }
+		const response = await businessGraphQL.executeCatalogMutation<Partial<Record<typeof root, Result>>>(
+			create ? QueryIds.CATALOG_CREATE_COLLECTION : QueryIds.CATALOG_UPDATE_COLLECTION,
+			{
+				collection: { ...fields, biz_jid: checkedCatalogJid(), catalog_session_id: catalogSessionId }
+			}
+		)
 		const collection = response[root]?.collection
 		if (!collection?.id || !collection.status_info?.status)
 			throw new Boom('Missing collection or review status', { statusCode: 502 })
@@ -476,6 +474,7 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 		if (!id.trim() || (name !== undefined && !name.trim()) || (!name && !add.length && !remove.length)) {
 			throw new Boom('Invalid collection update', { statusCode: 400 })
 		}
+
 		if (add.length || remove.length) checkIds([...add, ...remove])
 		return saveCollection(
 			false,

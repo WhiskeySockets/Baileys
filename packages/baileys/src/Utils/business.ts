@@ -220,7 +220,9 @@ export type GraphQLCart = {
 type GraphQLVariants = { variant_properties?: { name?: string; value?: string }[] }
 
 const variantProperties = (info?: GraphQLVariants) =>
-	info?.variant_properties?.flatMap(({ name, value }) => (name != null && value != null ? [{ name, value }] : [])) ?? []
+	info?.variant_properties?.flatMap(({ name, value }) =>
+		typeof name === 'string' && typeof value === 'string' ? [{ name, value }] : []
+	) ?? []
 
 /** Converts the product availability and price summary from a cart refresh. */
 export const parseCartGraphQL = (cart?: GraphQLCart) => {
@@ -283,9 +285,11 @@ export const parseOrderDetailsGraphQL = (response: GraphQLOrderDetailsResponse):
 	}
 
 	return {
-		...(order.creation_time_stamp != null && { createdAt: Number(order.creation_time_stamp) }),
+		...(order.creation_time_stamp !== undefined &&
+			order.creation_time_stamp !== null && { createdAt: Number(order.creation_time_stamp) }),
 		price: {
-			...(order.price_details?.subtotal_amount != null && { subtotal: Number(order.price_details.subtotal_amount) }),
+			...(order.price_details?.subtotal_amount !== undefined &&
+				order.price_details?.subtotal_amount !== null && { subtotal: Number(order.price_details.subtotal_amount) }),
 			total: Number(order.price_details?.total_amount ?? 0),
 			currency: order.price_details?.currency ?? ''
 		},

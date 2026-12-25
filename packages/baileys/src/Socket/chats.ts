@@ -210,6 +210,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			signal: downloadOptions.signal ? AbortSignal.any([signal, downloadOptions.signal]) : signal
 		}
 	}
+
 	let historySyncPausedTimeout: NodeJS.Timeout | undefined
 
 	// Collections blocked on missing app state sync keys (mirrors WA Web's "Blocked" state).
@@ -961,6 +962,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				const text = getBinaryNodeChildString(node, tag)
 				return text?.trim() && Number.isFinite(Number(text)) ? Number(text) : undefined
 			}
+
 			const businessHours = getBinaryNodeChild(profiles, 'business_hours')
 			const businessHoursConfig = businessHours
 				? getBinaryNodeChildren(businessHours, 'business_hours_config')
@@ -969,7 +971,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				latitude: readNumber(profiles, 'latitude'),
 				longitude: readNumber(profiles, 'longitude'),
 				priceTier: getBinaryNodeChild(profiles, 'price_tier')?.attrs.id,
-				cartEnabled: cart == null ? undefined : cart === 'true',
+				cartEnabled: cart === undefined ? undefined : cart === 'true',
 				categories:
 					categories &&
 					getBinaryNodeChildren(categories, 'category').flatMap(({ attrs, content }) => {
@@ -988,7 +990,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 						const latitude = readNumber(center, 'latitude')
 						const longitude = readNumber(center, 'longitude')
 						const radius = readNumber(area, 'area_radius_meters')
-						if (latitude == null || longitude == null || radius == null) return []
+						if (latitude === undefined || longitude === undefined || radius === undefined) return []
 						return [
 							{ latitude, longitude, radius, areaDescription: getBinaryNodeChildString(area, 'area_description') ?? '' }
 						]
@@ -1916,7 +1918,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		if (
 			!content?.trim() ||
 			content.length > 5000 ||
-			(id != null && !id.trim()) ||
+			(id !== undefined && !id.trim()) ||
 			!Number.isSafeInteger(createdAt) ||
 			createdAt < 0
 		) {

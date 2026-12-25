@@ -697,6 +697,7 @@ const readHistoryChunk = async (
 				;(ev as BaileysEventEmitter).emit('messaging-history.error', { syncType, chunkOrder, retriable, attempts })
 				throw err
 			}
+
 			await wait(500 * attempts, undefined, { signal: options.signal ?? undefined })
 		}
 	}

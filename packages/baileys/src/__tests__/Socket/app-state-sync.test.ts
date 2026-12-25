@@ -505,6 +505,7 @@ describe('setFavorites', () => {
 		for (const ids of [['status@broadcast'], ['bad'], Array.from({ length: 101 }, (_, i) => i + '@lid')]) {
 			await expect(sock.setFavorites(ids)).rejects.toMatchObject({ output: { statusCode: 400 } })
 		}
+
 		expect(requests).toHaveLength(0)
 	})
 
@@ -573,6 +574,7 @@ describe('upsertChatNote', () => {
 		] as const) {
 			await expect(sock.upsertChatNote(jid, { content })).rejects.toMatchObject({ output: { statusCode: 400 } })
 		}
+
 		expect(requests).toHaveLength(0)
 	})
 })

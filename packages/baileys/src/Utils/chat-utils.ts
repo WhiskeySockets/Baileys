@@ -1093,7 +1093,7 @@ export const processSyncAction = (
 		const subListId = action?.labelSublistAction?.subListId
 		if (syncAction.operation === proto.SyncdMutation.SyncdOperation.REMOVE) {
 			;(ev as BaileysEventEmitter).emit('labels.sublist', { type: 'remove', predefinedId, chatId })
-		} else if (subListId != null) {
+		} else if (typeof subListId === 'number') {
 			;(ev as BaileysEventEmitter).emit('labels.sublist', { type: 'set', predefinedId, chatId, subListId })
 		}
 
@@ -1314,7 +1314,7 @@ export const processSyncAction = (
 		if (note.deleted) {
 			;(ev as BaileysEventEmitter).emit('chat-notes.update', { id, deleted: true })
 		} else if (
-			note.type != null &&
+			typeof note.type === 'number' &&
 			note.chatJid &&
 			chatJid(note.chatJid) &&
 			(isLidUser(note.chatJid) || isPnUser(note.chatJid))
@@ -1325,8 +1325,8 @@ export const processSyncAction = (
 				type: note.type === proto.SyncActionValue.NoteEditAction.NoteType.UNSTRUCTURED ? 'unstructured' : 'structured',
 				chatJid: note.chatJid,
 				content: note.unstructuredContent ?? '',
-				createdAt: note.createdAt != null ? toNumber(note.createdAt) : undefined,
-				modifiedAt: action.timestamp != null ? toNumber(action.timestamp) : undefined
+				createdAt: note.createdAt !== undefined && note.createdAt !== null ? toNumber(note.createdAt) : undefined,
+				modifiedAt: action.timestamp !== undefined && action.timestamp !== null ? toNumber(action.timestamp) : undefined
 			})
 		}
 	} else if (type === 'label_reordering') {
@@ -1336,7 +1336,7 @@ export const processSyncAction = (
 		}
 	} else if (type === 'call_log' && action?.callLogAction?.callLogRecord) {
 		;(ev as BaileysEventEmitter).emit('call-log.sync', { record: action.callLogAction.callLogRecord })
-	} else if (type === 'favoriteSticker' && id && action?.stickerAction?.isFavorite != null) {
+	} else if (type === 'favoriteSticker' && id && typeof action?.stickerAction?.isFavorite === 'boolean') {
 		;(ev as BaileysEventEmitter).emit('stickers.favorite', {
 			fileSha256: id,
 			isFavorite: action.stickerAction.isFavorite,
@@ -1346,7 +1346,7 @@ export const processSyncAction = (
 		const ts = action?.removeRecentStickerAction?.lastStickerSentTs
 		;(ev as BaileysEventEmitter).emit('stickers.remove-recent', {
 			fileSha256: id,
-			lastStickerSentTs: ts != null ? toNumber(ts) : undefined
+			lastStickerSentTs: ts !== undefined && ts !== null ? toNumber(ts) : undefined
 		})
 	} else if (type === 'quick_reply') {
 		const reply = action?.quickReplyAction
