@@ -1,6 +1,6 @@
 import { jest } from '@jest/globals'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { WACallEvent, WAMessage } from '../../Types'
+import type { CallStanzaHandler, WACallEvent, WAMessage } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 class FakeSocketClient extends AbstractSocketClient {
@@ -33,6 +33,7 @@ const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
 const { WAMessageStubType } = await import('../../Types')
 const { toNumber, unixTimestampSeconds } = await import('../../Utils')
+const { encodeWAMessage } = await import('../../Utils/generics')
 const { makeSession } = await import('../TestUtils/session')
 
 const CALLER_LID = '100000000000000@lid'
@@ -334,7 +335,7 @@ describe('call stanza handler', () => {
 		const aDecided = new Promise<void>(resolve => (releaseA = resolve))
 		client.sock.setCallStanzaHandler(async node => {
 			seen.push(node.attrs.id!)
-			// holding 'a' open keeps the offline queue busy, so 'b' cannot drain before 'c' arrives
+			// 'a' is still undecided when 'b' and 'c' arrive
 			if (node.attrs.id === 'a') await aDecided
 			return { ack: node.attrs.id === 'b' ? 'handled' : 'baileys' }
 		})
@@ -349,5 +350,34 @@ describe('call stanza handler', () => {
 		await waitForCalls(3)
 		expect(client.acked().sort()).toEqual(['a', 'c'])
 		expect(client.calls).toHaveLength(3)
+	})
+
+	it.each<[string, CallStanzaHandler | undefined, number]>([
+		['is emitted on arrival with a handler', () => ({ ack: 'handled' }), 1],
+		['waits for its turn without a handler', undefined, 0]
+	])('an offline call behind a slow offline message %s', async (_, handler, callsOnArrival) => {
+		let finishMessage!: () => void
+		const decrypting = new Promise<void>(resolve => (finishMessage = resolve))
+		const decryptMessage = jest.fn(async () => {
+			await decrypting
+			return encodeWAMessage({ conversation: 'hi' })
+		})
+		client.sock.signalRepository.decryptMessage = decryptMessage
+		client.sock.setCallStanzaHandler(handler)
+		client.sock.ws.emit('CB:message', {
+			tag: 'message',
+			attrs: { id: 'slow', from: CALLER_LID, type: 'text', t: '1700000000', offline: '1' },
+			content: [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: Buffer.from('x') }]
+		})
+		await client.receive(callStanza({ tag: 'offer', attrs: {} }, { offline: '1' }))
+		await new Promise(resolve => setTimeout(resolve, 50))
+		expect(decryptMessage).toHaveBeenCalledTimes(1)
+		expect(client.calls).toHaveLength(callsOnArrival)
+
+		finishMessage()
+		await waitForCalls(1)
+		// long enough for a second event, if the queue handled the call again
+		await new Promise(resolve => setTimeout(resolve, 20))
+		expect(client.calls).toHaveLength(1)
 	})
 })

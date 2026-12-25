@@ -3623,7 +3623,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		const isOffline = !!node.attrs.offline
 
-		if (isOffline) {
+		if (isOffline && type === 'call' && callHandlerAcks.get(node)) {
+			// The handler may ack the call itself, and the server doesn't send an acked call again. If the
+			// connection ended while the call was still queued, its event would be lost.
+			void handleCall(node).catch(err => onUnexpectedError(err, identifier))
+		} else if (isOffline) {
 			offlineNodeProcessor.enqueue(type, node)
 		} else {
 			await processNodeWithBuffer(node, identifier, exec)
