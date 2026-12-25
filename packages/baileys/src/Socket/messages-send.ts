@@ -1051,7 +1051,8 @@ export const makeMessagesSocket = (
 			let result: BinaryNode | undefined
 			try {
 				result = await fetchSessions(wireJids, force)
-				await parseAndInjectE2ESessions(result, signalRepository)
+				// another send can have asked for the same device and set up its session first
+				await parseAndInjectE2ESessions(result, signalRepository, !force)
 			} catch (err) {
 				if (!force && (result || (err instanceof Boom && err.data === 406))) {
 					const keys = refusedCompanionRosters(wireJids, mapped, result)
@@ -1071,7 +1072,7 @@ export const makeMessagesSocket = (
 					if (mainJids.length && mainJids.length < wireJids.length) {
 						logger.warn({ err, count: wireJids.length }, 'key query refused, asking for the main devices only')
 						try {
-							await parseAndInjectE2ESessions(await fetchSessions(mainJids, force), signalRepository)
+							await parseAndInjectE2ESessions(await fetchSessions(mainJids, force), signalRepository, !force)
 						} catch (mainErr) {
 							logger.warn({ err: mainErr, count: mainJids.length }, 'could not fetch every main device session')
 						}

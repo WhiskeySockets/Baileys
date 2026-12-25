@@ -1,7 +1,7 @@
 import { jest } from '@jest/globals'
 import P from 'pino'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { SocketConfig } from '../../Types'
+import type { SignalKeyStore, SocketConfig } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 /** In-memory socket client: never connects, hands every outgoing frame to `onSend` */
@@ -35,9 +35,11 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
-const { initAuthCreds } = await import('../../Utils/auth-utils')
-const { Curve, signedKeyPair } = await import('../../Utils/crypto')
-const { encodeBigEndian } = await import('../../Utils/generics')
+const { makeLibSignalRepository } = await import('../../Signal/libsignal')
+const { proto } = await import('protococktail')
+const { addTransactionCapability, initAuthCreds } = await import('../../Utils/auth-utils')
+const { Curve } = await import('../../Utils/crypto')
+const { encodeBigEndian, unpadRandomMax16 } = await import('../../Utils/generics')
 const { decodeBinaryNode, getBinaryNodeChild, getBinaryNodeChildren, S_WHATSAPP_NET } = await import('../../WABinary')
 const { WAMessageAddressingMode } = await import('../../Types')
 
@@ -68,41 +70,86 @@ const decodeSentFrame = async (frame: Uint8Array): Promise<BinaryNode> => {
 	throw new Error('unrecognised frame')
 }
 
-const keyBundle = (jid: string, broken: boolean): BinaryNode => {
-	const identity = Curve.generateKeyPair()
-	const signed = signedKeyPair(identity, 1)
-	const preKey = Curve.generateKeyPair()
+const memoryKeys = () => {
+	const store = new Map<string, unknown>()
+	const keys = {
+		get: async (type: string, ids: string[]) =>
+			Object.fromEntries(ids.filter(id => store.has(`${type}:${id}`)).map(id => [id, store.get(`${type}:${id}`)])),
+		set: async (data: Record<string, Record<string, unknown>>) => {
+			for (const [type, entries] of Object.entries(data)) {
+				for (const [id, value] of Object.entries(entries)) {
+					if (value === null) store.delete(`${type}:${id}`)
+					else store.set(`${type}:${id}`, value)
+				}
+			}
+		}
+	} as unknown as SignalKeyStore
+	return { store, keys }
+}
+
+/** A device that others send to: it hands out its keys, with a new one-time pre-key each time, and decrypts */
+const makeRecipient = () => {
+	const logger = P({ level: 'silent' })
+	const creds = initAuthCreds()
+	const { store, keys } = memoryKeys()
+	const repository = makeLibSignalRepository(
+		{ creds, keys: addTransactionCapability(keys, logger, { maxCommitRetries: 1, delayBetweenTriesMs: 0 }) },
+		logger
+	)
+	let issued = 0
 	return {
-		tag: 'user',
-		attrs: { jid },
-		content: [
-			{ tag: 'registration', attrs: {}, content: encodeBigEndian(1234) },
-			{ tag: 'type', attrs: {}, content: Buffer.from([5]) },
-			{ tag: 'identity', attrs: {}, content: identity.public },
-			{
-				tag: 'skey',
-				attrs: {},
+		keyBundle: (jid: string, broken: boolean): BinaryNode => {
+			const { signedIdentityKey, signedPreKey, registrationId } = creds
+			const preKey = Curve.generateKeyPair()
+			store.set(`pre-key:${++issued}`, preKey)
+			return {
+				tag: 'user',
+				attrs: { jid },
 				content: [
-					{ tag: 'id', attrs: {}, content: encodeBigEndian(1, 3) },
-					{ tag: 'value', attrs: {}, content: signed.keyPair.public },
-					{ tag: 'signature', attrs: {}, content: broken ? Buffer.alloc(64) : signed.signature }
-				]
-			},
-			{
-				tag: 'key',
-				attrs: {},
-				content: [
-					{ tag: 'id', attrs: {}, content: encodeBigEndian(1, 3) },
-					{ tag: 'value', attrs: {}, content: preKey.public }
+					{ tag: 'registration', attrs: {}, content: encodeBigEndian(registrationId) },
+					{ tag: 'type', attrs: {}, content: Buffer.from([5]) },
+					{ tag: 'identity', attrs: {}, content: signedIdentityKey.public },
+					{
+						tag: 'skey',
+						attrs: {},
+						content: [
+							{ tag: 'id', attrs: {}, content: encodeBigEndian(signedPreKey.keyId, 3) },
+							{ tag: 'value', attrs: {}, content: signedPreKey.keyPair.public },
+							{ tag: 'signature', attrs: {}, content: broken ? Buffer.alloc(64) : signedPreKey.signature }
+						]
+					},
+					{
+						tag: 'key',
+						attrs: {},
+						content: [
+							{ tag: 'id', attrs: {}, content: encodeBigEndian(issued, 3) },
+							{ tag: 'value', attrs: {}, content: preKey.public }
+						]
+					}
 				]
 			}
-		]
+		},
+		/** one-time pre-keys that were handed out, and those that a session was started with */
+		preKeys: () => ({ issued, used: issued - [...store.keys()].filter(key => key.startsWith('pre-key:')).length }),
+		decrypt: async (stanza: BinaryNode, jid: string) => {
+			const nodes = getBinaryNodeChildren(getBinaryNodeChild(stanza, 'participants'), 'to')
+			const enc = getBinaryNodeChild(
+				nodes.find(({ attrs }) => attrs.jid === jid),
+				'enc'
+			)!
+			const plaintext = await repository.decryptMessage({
+				jid: device(ME_LID, 4),
+				type: enc.attrs.type as 'pkmsg' | 'msg',
+				ciphertext: enc.content as Uint8Array
+			})
+			return proto.Message.decode(unpadRandomMax16(plaintext))
+		}
 	}
 }
 
 /** A socket with the real Signal repository, and a server that answers device lookups and key queries */
 const makeHarness = (config: Partial<SocketConfig> = {}) => {
-	const store = new Map<string, unknown>()
+	const { store, keys } = memoryKeys()
 	for (const lid of [...Object.values(LIDS), OTHER_LID]) {
 		// a token issued this bucket, so a send does not start a privacy token query
 		store.set(`tctoken:${lid}`, { token: Buffer.alloc(0), senderTimestamp: Math.floor(Date.now() / 1000) })
@@ -119,28 +166,20 @@ const makeHarness = (config: Partial<SocketConfig> = {}) => {
 	let members = [NEW_LID, KNOWN_LID, ME_LID]
 	/** gives the error code for a whole key query, `false` to answer it as usual or `undefined` for no answer */
 	let refuseQuery: (jids: string[]) => string | false | undefined = () => false
-	const hooks: { afterLookup?: () => Promise<unknown> } = {}
+	const hooks: { afterLookup?: () => Promise<unknown>; beforeKeys?: (query: number) => Promise<unknown> } = {}
+	const recipients = new Map<string, ReturnType<typeof makeRecipient>>()
+	const recipient = (lid: string) => {
+		if (!recipients.has(lid)) recipients.set(lid, makeRecipient())
+		return recipients.get(lid)!
+	}
+
 	const sock = makeWASocket({
 		...DEFAULT_CONNECTION_CONFIG,
 		logger: P({ level: 'silent' }),
 		markOnlineOnConnect: false,
 		enableRecentMessageCache: true,
 		...config,
-		auth: {
-			creds,
-			keys: {
-				get: async (type: string, ids: string[]) =>
-					Object.fromEntries(ids.filter(id => store.has(`${type}:${id}`)).map(id => [id, store.get(`${type}:${id}`)])),
-				set: async (data: Record<string, Record<string, unknown>>) => {
-					for (const [type, entries] of Object.entries(data)) {
-						for (const [id, value] of Object.entries(entries)) {
-							if (value === null) store.delete(`${type}:${id}`)
-							else store.set(`${type}:${id}`, value)
-						}
-					}
-				}
-			} as never
-		},
+		auth: { creds, keys },
 		// the lookup caches the device lists last, after it has saved the mappings
 		userDevicesCache: {
 			get: <T>(key: string) => rosters.get(key) as T | undefined,
@@ -199,18 +238,19 @@ const makeHarness = (config: Partial<SocketConfig> = {}) => {
 							attrs: { jid: attrs.jid! },
 							content: [{ tag: 'error', attrs: { code: '406', text: 'not-acceptable' } }]
 						}
-					: keyBundle(attrs.jid!, broken.has(attrs.jid!))
+					: recipient(attrs.jid!).keyBundle(attrs.jid!, broken.has(attrs.jid!))
 		)
 		return [{ tag: 'list', attrs: {}, content: list }]
 	}
 
 	ws.onSend = frame => {
-		void decodeSentFrame(frame).then(node => {
+		void decodeSentFrame(frame).then(async node => {
 			const { id } = node.attrs
 			if (node.tag === 'message') messages.set(id!, node)
 			if (node.tag !== 'iq' || !id) return
 			const content = answer(node)
 			if (!content) return
+			if (node.attrs.xmlns === 'encrypt') await hooks.beforeKeys?.(keyQueries.length)
 			const type = content[0]?.tag === 'error' ? 'error' : 'result'
 			const reply = { tag: 'iq', attrs: { id, type, from: S_WHATSAPP_NET }, content }
 			setImmediate(() => sock.ws.emit(`TAG:${id}`, reply))
@@ -246,6 +286,8 @@ const makeHarness = (config: Partial<SocketConfig> = {}) => {
 
 	return {
 		sock,
+		messages,
+		recipient,
 		keyQueries,
 		refused,
 		broken,
@@ -434,6 +476,32 @@ describe('key query of the first message to a contact', () => {
 				await sock.end(undefined)
 			}
 		})
+	})
+
+	it('sets up one session per device when two sends ask for the same contact at once', async () => {
+		const { sock, messages, recipient, keyQueries, hooks, setMembers, send } = makeHarness()
+		const until = async (done: () => boolean) => {
+			while (!done()) await new Promise(resolve => setImmediate(resolve))
+		}
+
+		try {
+			setMembers([NEW_LID, ME_LID])
+			// both have asked before the first answer, and one message is out before the second answer
+			hooks.beforeKeys = query => until(() => (query === 1 ? keyQueries.length === 2 : messages.size > 0))
+			const devices = [...devicesOf(NEW_LID), ...devicesOf(ME_LID)].sort()
+			expect(await Promise.all([send(NEW_LID), send(GROUP)])).toEqual([devices, devices])
+			expect(keyQueries.map(sorted)).toEqual([withoutReason(devices), withoutReason(devices)])
+
+			for (const jid of devices) {
+				const direct = await recipient(jid).decrypt(messages.get('MSG_1')!, jid)
+				expect((direct.deviceSentMessage?.message ?? direct).conversation).toBe('hello')
+				const group = await recipient(jid).decrypt(messages.get('MSG_2')!, jid)
+				expect(group.senderKeyDistributionMessage?.groupId).toBe(GROUP)
+				expect(recipient(jid).preKeys()).toEqual({ issued: 2, used: 1 })
+			}
+		} finally {
+			await sock.end(undefined)
+		}
 	})
 
 	it('asks for the new LID when the mapping changes after the device lookup', async () => {
