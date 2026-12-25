@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals'
+import { deflateSync } from 'node:zlib'
 import P from 'pino'
 import { AbstractSocketClient } from '../../Socket/Client/types'
 import type { LIDMapping, SignalDataSet, SignalDataTypeMap, SignalKeyStore } from '../../Types'
@@ -56,8 +57,8 @@ const { default: makeWASocket } = await import('../../Socket')
 const GROUP = '120363000000000001@g.us'
 
 const nextPass = () => new Promise<void>(resolve => setImmediate(resolve))
-const until = async (condition: () => boolean) => {
-	for (let i = 0; i < 5_000 && !condition(); i++) await nextPass()
+const until = async (condition: () => boolean, ms = 0) => {
+	for (let i = 0; i < 5_000 && !condition(); i++) await (ms ? new Promise(r => setTimeout(r, ms / 10)) : nextPass())
 	expect(condition()).toBe(true)
 }
 
@@ -92,7 +93,11 @@ describe('member lists of many accounts at once', () => {
 		await Promise.all(clients.splice(0).map(sock => sock.destroy()))
 	})
 
-	const makeClient = (account = 0, data: Record<string, Record<string, unknown>> = {}) => {
+	const makeClient = (
+		account = 0,
+		data: Record<string, Record<string, unknown>> = {},
+		config: Partial<Parameters<typeof makeWASocket>[0]> = {}
+	) => {
 		/** how many pairs each save had */
 		const saves: number[] = []
 		const store = {
@@ -131,7 +136,8 @@ describe('member lists of many accounts at once', () => {
 			logger: P({ level: 'silent' }),
 			fireInitQueries: false,
 			markOnlineOnConnect: false,
-			transactionOpts: { maxCommitRetries: 1, delayBetweenTriesMs: 1 }
+			transactionOpts: { maxCommitRetries: 1, delayBetweenTriesMs: 1 },
+			...config
 		})
 		clients.push(sock)
 		const ws = sock.ws as unknown as FakeSocketClient
@@ -230,8 +236,9 @@ describe('member lists of many accounts at once', () => {
 		expect(saved()).toBe(256)
 	})
 
-	it('do not hide why the server closed the connection', async () => {
-		const { sock, receive, saved } = makeClient()
+	it('do not hide why the server closed the connection, and nothing behind them is lost', async () => {
+		const { sock, receive, saves, acked } = makeClient()
+		const decrypt = jest.spyOn(sock.signalRepository, 'decryptMessage')
 		const closed = new Promise<unknown>(resolve =>
 			sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
 				if (connection === 'close') resolve(lastDisconnect?.error)
@@ -241,12 +248,59 @@ describe('member lists of many accounts at once', () => {
 		await keepBusy()
 		await receive(added(members(1, 256)))
 		await receive({
+			tag: 'message',
+			attrs: { id: 'm1', from: members(1, 1)[0]!.pn, type: 'text', t: '1700000001' },
+			content: [{ tag: 'enc', attrs: { type: 'msg', v: '2' }, content: Buffer.from([1]) }]
+		})
+		await receive({
 			tag: 'stream:error',
 			attrs: { code: '401' },
 			content: [{ tag: 'conflict', attrs: { type: 'device_removed' } }]
 		})
 		expect(await closed).toMatchObject({ output: { statusCode: 401 } })
-		await until(() => saved() === 256)
+		for (let i = 0; i < 100; i++) await nextPass()
+		// decrypting the message would use up its key, and the app would never get it
+		expect(decrypt).not.toHaveBeenCalled()
+		expect([saves, acked()]).toEqual([[], false])
+	})
+
+	it('of a closed connection do not reach the next one while they are still decoded', async () => {
+		const { sock, receive, sent, saves } = makeClient()
+		await nextPass()
+		await keepBusy()
+		await receive(added(members(1, 256)))
+		await nextPass()
+		const tail = await encodeBinaryNode(added(members(2, 1), { id: 'tail' }))
+		sock.ws.emit('message', Buffer.concat([Buffer.from([2]), deflateSync(tail.subarray(1))]))
+		void sock.disconnect()
+		await nextPass()
+		void sock.connect().catch(() => {})
+		await receive(added(members(3, 1), { id: 'new' }))
+		await until(() => sent.some(({ attrs }) => attrs.id === 'new'))
+		await new Promise(resolve => setTimeout(resolve, 50))
+		expect(sent.filter(({ tag }) => tag === 'ack').map(({ attrs }) => attrs.id)).toEqual(['new'])
+		expect(saves).toEqual([1])
+	})
+
+	it('do not hold the reply to any of our pings', async () => {
+		const { sock, receive, sent } = makeClient(0, {}, { keepAliveIntervalMs: 10 })
+		await nextPass()
+		sock.ws.emit('open')
+		sock.ws.emit('frame', new Uint8Array())
+		const pings = () => sent.filter(({ attrs }) => attrs.xmlns === 'w:p').map(({ attrs }) => attrs.id!)
+		await until(() => pings().length > 1, 60)
+		const [first, second] = pings()
+		await keepBusy()
+		const frames: unknown[] = []
+		sock.ws.on('frame', ({ attrs }: BinaryNode) => frames.push(attrs.id))
+		await receive(added(members(1, 256)))
+		for (const id of [first!, second!, first!, 'other']) {
+			await receive({ tag: 'iq', attrs: { id, from: 's.whatsapp.net', type: 'result' } })
+		}
+
+		await nextPass()
+		// the second reply to the first ping is no answer to a ping any more
+		expect(frames).toEqual([first, second])
 	})
 
 	it('hold replies to queries, but not pings', async () => {

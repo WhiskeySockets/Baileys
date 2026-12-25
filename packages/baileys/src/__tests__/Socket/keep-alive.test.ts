@@ -95,6 +95,16 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 	WebSocketClient: FakeSocketClient
 }))
 
+const realIntake = await import('../../Utils/stanza-intake')
+/** Large member lists wait for a turn that never comes */
+let holdsLists = false
+
+jest.unstable_mockModule('../../Utils/stanza-intake', () => ({
+	...realIntake,
+	makeStanzaIntake: (handle: (stanza: BinaryNode) => void) =>
+		realIntake.makeStanzaIntake(handle, holdsLists ? () => () => {} : undefined)
+}))
+
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { makeSocket } = await import('../../Socket/socket')
 const { DisconnectReason } = await import('../../Types')
@@ -448,6 +458,8 @@ describe('keep-alive by the clock', () => {
 			pings,
 			answer,
 			talk,
+			receive: deliver,
+			onNode: (event: string, listener: (node: BinaryNode) => void) => void ws.on(event, listener),
 			getClosedAt: () => closedAt,
 			getError: () => updates.find(u => u.connection === 'close')?.lastDisconnect?.error,
 			holdWrites: (listener: (written: () => void) => void) => (onPing = listener),
@@ -507,6 +519,34 @@ describe('keep-alive by the clock', () => {
 			expect(pings).toHaveLength(100)
 			expect(getClosedAt()).toBeUndefined()
 		}))
+
+	it.each([0, 70_000])('takes the answers to pings while a member list is held, after a pause of %s ms', async pauseMs => {
+		holdsLists = true
+		try {
+			await run([{ keepAliveIntervalMs: interval }, () => true], async ({ clock, pings, receive, onNode, getClosedAt }) => {
+				const handled: string[] = []
+				onNode('CB:notification', ({ attrs }) => handled.push(attrs.id!))
+				receive({
+					tag: 'notification',
+					attrs: { id: 'list', from: '120363000000000001@g.us', type: 'w:gp2', t: '1700000000' },
+					content: [
+						{
+							tag: 'add',
+							attrs: {},
+							content: Array.from({ length: 300 }, (_, i) => ({ tag: 'participant', attrs: { jid: `${1_000 + i}@lid` } }))
+						}
+					]
+				})
+				if (pauseMs) clock.pause(pauseMs)
+				await clock.run(200_000)
+				expect(handled).toEqual([])
+				expect(getClosedAt()).toBeUndefined()
+				expect(pings.length).toBeGreaterThanOrEqual(6)
+			})
+		} finally {
+			holdsLists = false
+		}
+	})
 
 	it('takes the answer to the ping after a pause when a second pause follows', () =>
 		run([{ keepAliveIntervalMs: 100 }, ping => ping !== 1], async ({ clock, pings, answer, getClosedAt }) => {
