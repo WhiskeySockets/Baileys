@@ -83,6 +83,7 @@
     "@typescript-eslint/eslint-plugin": "^8.74.0",
     "@typescript-eslint/parser": "^8.74.0",
     "@whiskeysockets/eslint-config": "^1.0.0",
+    "baileys-core-0.6.1": "npm:baileys-core@0.6.1",
     "better-sqlite3": "^12.11.1",
     "conventional-changelog": "^7.1.1",
     "conventional-changelog-angular": "^8.0.0",
