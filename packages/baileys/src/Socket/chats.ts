@@ -1436,8 +1436,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 	}
 
-	const appPatch = ev.createBufferedFunction(async (patchCreate: WAPatchCreate) => {
-		const { type: name, index, syncAction, apiVersion } = patchCreate
+	const appPatch = ev.createBufferedFunction(async (patchCreate: WAPatchCreate | WAPatchCreate[]) => {
+		const changes = Array.isArray(patchCreate) ? patchCreate : [patchCreate]
+		const [first] = changes
+		if (!first) throw new Boom('No change to send', { statusCode: 400 })
+		const { type: name } = first
 		const knownStatusAudienceChanges = remoteStatusAudienceChanges
 		const activeKeyId = () => {
 			const { myAppStateKeyId } = authState.creds
@@ -1454,13 +1457,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 
 		await appStatePatchMutex.mutex(name, async () => {
-			const assignment = name === 'regular' && (index[0] === 'agentChatAssignment' || index[0] === 'deviceAgent')
+			const assignment =
+				name === 'regular' && (first.index[0] === 'agentChatAssignment' || first.index[0] === 'deviceAgent')
 			const upload = async () => {
 				const initial = await syncAppStateCollection(name, false, connection, assignment)
 				assertConnection()
 				if (!initial) throw new Boom('app-state collection is not synchronized', { statusCode: 409 })
 				// the patch replaces the whole setting, so an older copy could put back people another device just removed
-				if (syncAction.statusPrivacy && remoteStatusAudienceChanges !== knownStatusAudienceChanges) {
+				if (first.syncAction.statusPrivacy && remoteStatusAudienceChanges !== knownStatusAudienceChanges) {
 					throw new Boom(
 						'The status audience changed on another device, start again from the new settings.update value',
 						{
@@ -1470,7 +1474,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				}
 
 				// a newer key can arrive while we wait for the lock and the sync
-				const { patch, state } = await encodeSyncdPatch(patchCreate, activeKeyId(), initial, getAppStateSyncKey)
+				const { patch, state } = await encodeSyncdPatch(changes, activeKeyId(), initial, getAppStateSyncKey)
 				assertConnection()
 				try {
 					await appStateQuery({
@@ -1492,22 +1496,24 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			if (!uploaded) throw new Boom('conflict', { data: 409, statusCode: 409 })
 
 			const { initial, state } = uploaded
-			const mutation: ChatMutation = {
-				index,
-				operation: patchCreate.operation,
-				// round trip through the wire format: SyncActionData.fromObject drops the hand-coded field 97
-				syncAction: decodeSyncActionData(
-					encodeSyncActionData({
-						index: Buffer.from(JSON.stringify(index)),
-						value: syncAction,
-						version: apiVersion
-					})
-				)
-			}
+			const mutations = changes.map(
+				({ index, operation, syncAction, apiVersion }): ChatMutation => ({
+					index,
+					operation,
+					// round trip through the wire format: SyncActionData.fromObject drops the hand-coded field 97
+					syncAction: decodeSyncActionData(
+						encodeSyncActionData({
+							index: Buffer.from(JSON.stringify(index)),
+							value: syncAction,
+							version: apiVersion
+						})
+					)
+				})
+			)
 			if (assignment) {
 				const { agents, chats, updates } = await applyAssignments(
 					initial.chatAssignments,
-					[mutation],
+					mutations,
 					signalRepository.lidMapping,
 					authState.creds.me
 				)
@@ -1524,9 +1530,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			await saveAppState(name, state)
 			if (config.emitOwnEvents) {
 				const { onMutation } = newAppStateChunkHandler(false)
-				onMutation(mutation)
+				mutations.forEach(mutation => onMutation(mutation))
 			} else {
-				void messageSecretStore.applySyncAction(mutation)
+				for (const mutation of mutations) void messageSecretStore.applySyncAction(mutation)
 			}
 		})
 	})
@@ -1614,7 +1620,18 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 
 		const patch = chatModificationToAppPatch(mod, jid)
-		return appPatch(patch)
+		// A chat is never both archived and pinned, so WA Web sends both changes in one patch
+		// (WAWebArchiveChatSync.getMutationsForArchive, WAWebPinChatSync.getMutationsForPin)
+		let opposite: WAPatchCreate | undefined
+		if ('archive' in mod && mod.archive) {
+			opposite = chatModificationToAppPatch({ pin: false }, jid)
+		} else if ('pin' in mod && mod.pin && mod.lastMessages) {
+			opposite = chatModificationToAppPatch({ archive: false, lastMessages: mod.lastMessages }, jid)
+		}
+
+		if (!opposite) return appPatch(patch)
+		opposite.syncAction.timestamp = patch.syncAction.timestamp
+		return appPatch([patch, opposite])
 	}
 
 	/**

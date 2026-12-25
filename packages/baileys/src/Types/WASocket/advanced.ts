@@ -289,11 +289,11 @@ export type WASocketAdvanced = {
 	/**
 	 * Sends a change to the account's synced settings. Prefer `chatModify()`, which builds the change for you.
 	 *
-	 * @param patchCreate - the change
+	 * @param patchCreate - the change, or several changes to the same collection that must apply together
 	 * @throws `Boom` 400 if the phone hasn't shared its app state key yet
 	 * @see https://baileys.wiki/concepts/app-state
 	 */
-	appPatch: (patchCreate: WAPatchCreate) => Promise<void>
+	appPatch: (patchCreate: WAPatchCreate | WAPatchCreate[]) => Promise<void>
 
 	/**
 	 * Fetches changes to the account's synced settings. Baileys does this on its own.

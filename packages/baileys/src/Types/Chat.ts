@@ -125,7 +125,7 @@ export type LastMessageList = MinimalMessage[] | proto.SyncActionValue.ISyncActi
  */
 export type ChatModification =
 	| {
-			/** `true` archives the chat, `false` unarchives it. */
+			/** `true` archives the chat and unpins it, `false` unarchives it. */
 			archive: boolean
 			/** The chat's last messages, newest first. */
 			lastMessages: LastMessageList
@@ -135,8 +135,13 @@ export type ChatModification =
 			pushNameSetting: string
 	  }
 	| {
-			/** `true` pins the chat, `false` unpins it. */
+			/** `true` pins the chat and unarchives it, `false` unpins it. */
 			pin: boolean
+			/**
+			 * The chat's last messages, newest first. Pass them when you pin an archived chat, so the chat is also
+			 * unarchived on devices you link later.
+			 */
+			lastMessages?: LastMessageList
 	  }
 	| {
 			/** When the mute ends, in Unix milliseconds. `-1` mutes with no end, `null` unmutes. */
