@@ -438,6 +438,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	 */
 	const callHandlerAcks = new WeakMap<BinaryNode, Promise<boolean> | undefined>()
 
+	/** Offline calls that wait in the queue; later ones wait behind them, so the events of a call keep their order. */
+	const queuedCalls = new Set<BinaryNode>()
+
 	/** Runs the registered handler, if any; resolves with true when the handler owns the ack. */
 	const runCallStanzaHandler = (node: BinaryNode): Promise<boolean> | undefined => {
 		const handler = callStanzaHandler
@@ -3355,6 +3358,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		// processNode runs the handler on arrival, before a stanza can wait in the offline queue
 		const handlerAck = callHandlerAcks.has(node) ? callHandlerAcks.get(node) : runCallStanzaHandler(node)
 		callHandlerAcks.delete(node)
+		queuedCalls.delete(node)
 		try {
 			const { attrs } = node
 			const [infoChild] = getAllBinaryNodeChildren(node)
@@ -3623,11 +3627,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		const isOffline = !!node.attrs.offline
 
-		if (isOffline && type === 'call' && callHandlerAcks.get(node)) {
+		if (isOffline && type === 'call' && callHandlerAcks.get(node) && !queuedCalls.size) {
 			// The handler may ack the call itself, and the server doesn't send an acked call again. If the
 			// connection ended while the call was still queued, its event would be lost.
 			void handleCall(node).catch(err => onUnexpectedError(err, identifier))
 		} else if (isOffline) {
+			if (type === 'call') queuedCalls.add(node)
 			offlineNodeProcessor.enqueue(type, node)
 		} else {
 			await processNodeWithBuffer(node, identifier, exec)

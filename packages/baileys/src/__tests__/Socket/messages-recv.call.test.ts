@@ -352,10 +352,8 @@ describe('call stanza handler', () => {
 		expect(client.calls).toHaveLength(3)
 	})
 
-	it.each<[string, CallStanzaHandler | undefined, number]>([
-		['is emitted on arrival with a handler', () => ({ ack: 'handled' }), 1],
-		['waits for its turn without a handler', undefined, 0]
-	])('an offline call behind a slow offline message %s', async (_, handler, callsOnArrival) => {
+	/** keeps the offline queue busy until `finishMessage()` */
+	const receiveSlowOfflineMessage = () => {
 		let finishMessage!: () => void
 		const decrypting = new Promise<void>(resolve => (finishMessage = resolve))
 		const decryptMessage = jest.fn(async () => {
@@ -363,12 +361,20 @@ describe('call stanza handler', () => {
 			return encodeWAMessage({ conversation: 'hi' })
 		})
 		client.sock.signalRepository.decryptMessage = decryptMessage
-		client.sock.setCallStanzaHandler(handler)
 		client.sock.ws.emit('CB:message', {
 			tag: 'message',
 			attrs: { id: 'slow', from: CALLER_LID, type: 'text', t: '1700000000', offline: '1' },
 			content: [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: Buffer.from('x') }]
 		})
+		return { decryptMessage, finishMessage }
+	}
+
+	it.each<[string, CallStanzaHandler | undefined, number]>([
+		['is emitted on arrival with a handler', () => ({ ack: 'handled' }), 1],
+		['waits for its turn without a handler', undefined, 0]
+	])('an offline call behind a slow offline message %s', async (_, handler, callsOnArrival) => {
+		const { decryptMessage, finishMessage } = receiveSlowOfflineMessage()
+		client.sock.setCallStanzaHandler(handler)
 		await client.receive(callStanza({ tag: 'offer', attrs: {} }, { offline: '1' }))
 		await new Promise(resolve => setTimeout(resolve, 50))
 		expect(decryptMessage).toHaveBeenCalledTimes(1)
@@ -379,5 +385,24 @@ describe('call stanza handler', () => {
 		// long enough for a second event, if the queue handled the call again
 		await new Promise(resolve => setTimeout(resolve, 20))
 		expect(client.calls).toHaveLength(1)
+	})
+	it('keeps the order of a call when the handler is set while its offer is still queued', async () => {
+		const { finishMessage } = receiveSlowOfflineMessage()
+		const offline = { offline: '1' }
+		await client.receive(callStanza({ tag: 'offer', attrs: {}, content: [{ tag: 'video', attrs: {} }] }, offline))
+		client.sock.setCallStanzaHandler(() => ({ ack: 'handled' }))
+		await client.receive(callStanza({ tag: 'terminate', attrs: { reason: 'timeout' } }, offline))
+		await new Promise(resolve => setTimeout(resolve, 20))
+		finishMessage()
+		await waitForCalls(2)
+		expect(client.calls.map(call => call.status)).toEqual(['offer', 'timeout'])
+		expect(client.calls[1]).toMatchObject({ isVideo: true })
+
+		// the queue has no call left, so the next one is emitted on arrival again
+		const { finishMessage: finishNext } = receiveSlowOfflineMessage()
+		await client.receive(callStanza({ tag: 'offer', attrs: { 'call-id': 'next' } }, offline))
+		await new Promise(resolve => setTimeout(resolve, 20))
+		expect(client.calls).toHaveLength(3)
+		finishNext()
 	})
 })
