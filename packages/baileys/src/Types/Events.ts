@@ -67,6 +67,8 @@ export type BusinessEventMap = {
  * @see https://baileys.wiki/concepts/events
  */
 export type BaileysEventMap = BusinessEventMap & {
+	/** A call log record arrived in app state, including during initial sync. */
+	'call-log.sync': { record: proto.ICallLogRecord }
 	/** The connection changed: it opened or closed, or there is a new QR code. Only what changed is included. */
 	'connection.update': Partial<ConnectionState>
 	/** The credentials changed. Save them, or the device may be logged out. */
@@ -520,7 +522,12 @@ export interface BaileysEventEmitter<EventMap = BaileysEventMap> {
  */
 export type CoreEventMap = Omit<
 	BaileysEventMap,
-	keyof BusinessEventMap | 'event.notification' | 'chats.lock-settings' | 'chats.clear' | 'favorites.update'
+	| keyof BusinessEventMap
+	| 'call-log.sync'
+	| 'event.notification'
+	| 'chats.lock-settings'
+	| 'chats.clear'
+	| 'favorites.update'
 >
 
 /** The part of an emitter that helpers which only send events need. */

@@ -376,6 +376,42 @@ describe('processSyncAction', () => {
 		])
 	})
 
+	describe('callLogAction', () => {
+		it('emits call-log.sync when callLogRecord is present and ignores missing record', () => {
+			const record: proto.ICallLogRecord = {
+				callId: 'CALL-1',
+				callCreatorJid: 'peer@s.whatsapp.net',
+				isIncoming: true,
+				isVideo: false,
+				startTime: 1700000000,
+				callResult: proto.CallLogRecord.CallResult.MISSED
+			}
+			processSyncAction(
+				createSyncAction({ callLogAction: { callLogRecord: record } }, [
+					'call_log',
+					'peer@s.whatsapp.net',
+					'CALL-1',
+					'1'
+				]),
+				ev,
+				mockMe,
+				undefined,
+				logger
+			)
+			expect(ev.emit).toHaveBeenCalledWith('call-log.sync', { record })
+
+			jest.clearAllMocks()
+			processSyncAction(
+				createSyncAction({ callLogAction: {} }, ['call_log', 'peer@s.whatsapp.net', 'CALL-1', '1']),
+				ev,
+				mockMe,
+				undefined,
+				logger
+			)
+			expect(ev.emit).not.toHaveBeenCalled()
+		})
+	})
+
 	describe('favoritesAction', () => {
 		it('emits the whole list in order, also when it is empty', () => {
 			for (const favorites of [[{ id: 'a@s.whatsapp.net' }, {}, { id: 'b@lid' }], []]) {

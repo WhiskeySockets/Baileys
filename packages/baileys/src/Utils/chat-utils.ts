@@ -1334,6 +1334,8 @@ export const processSyncAction = (
 		if (sortedLabelIds?.length) {
 			;(ev as BaileysEventEmitter).emit('labels.reorder', { sortedLabelIds: [...sortedLabelIds] })
 		}
+	} else if (type === 'call_log' && action?.callLogAction?.callLogRecord) {
+		;(ev as BaileysEventEmitter).emit('call-log.sync', { record: action.callLogAction.callLogRecord })
 	} else if (type === 'quick_reply') {
 		const reply = action?.quickReplyAction
 		if (id && reply && (reply.deleted || (reply.shortcut && reply.message))) {
