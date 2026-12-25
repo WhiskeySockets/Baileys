@@ -50,6 +50,68 @@ for (const group of linkedGroups) {
 
 `isCommunity` is `true` when you passed the community JID. Each linked group has `id`, `subject`, `creation`, `owner` and `size`.
 
+## See every group in a community
+
+`communitySubgroups` lists the groups you can see, including the ones you haven't joined. The announcement group comes first and has `defaultSubgroup: true`. `communitySubgroupCounts` returns how many people are in each group, without naming them.
+
+```typescript
+const groups = await sock.communitySubgroups(communityJid)
+const counts = await sock.communitySubgroupCounts(communityJid)
+
+for (const group of groups) {
+  const size = counts.find(count => count.id === group.id)?.participantCount
+  console.log(group.subject, size, group.membershipApprovalMode ? 'needs approval' : 'open')
+}
+```
+
+If you belong to a group of the community but not to the community itself, pass that group's JID as the last argument, `hint`.
+
+## Preview and join a group
+
+`communityGroupInfo` reads a group before you join it. `communityJoinGroup` joins it, or asks its admins when the group needs approval.
+
+```typescript
+const info = await sock.communityGroupInfo(communityJid, groupJid)
+console.log(info.subject, info.desc, info.joinApprovalMode)
+
+const { outcome } = await sock.communityJoinGroup(communityJid, groupJid)
+if (outcome === 'pending') console.log('an admin has to approve you first')
+```
+
+`outcome` is `joined` or `pending`. To join the announcement group, pass `'default_sub_group'` as the third argument.
+
+## Suggest groups
+
+When members can't create groups themselves, they can suggest one, and an admin decides.
+
+```typescript
+// as a member
+const suggestion = await sock.communitySuggestGroup(communityJid, {
+  subject: 'Book club',
+  description: 'We meet on Thursdays'
+})
+
+// as an admin
+const pending = await sock.communitySuggestions(communityJid, groupJid)
+if (pending.length) {
+  const results = await sock.communityReviewSuggestions(communityJid, pending, 'approve') // or 'reject'
+  for (const { id, status } of results) {
+    if (status !== '200') console.log('could not approve', id, status)
+  }
+}
+
+// take back your own suggestion
+await sock.communityReviewSuggestions(communityJid, [suggestion], 'cancel')
+```
+
+`communitySuggestions` needs the JID of a group in the community that you belong to. A suggested group asks for approval to join, unless you pass `joinApprovalMode: false`. You can review up to 1,000 suggestions at once, and each one gets its own `status`. If WhatsApp's reply leaves one out, its status is `unknown`: call `communitySuggestions` again to see whether it is still pending.
+
+To choose whether members create groups directly or have to suggest them, use `communityAllowMemberGroupCreation`:
+
+```typescript
+await sock.communityAllowMemberGroupCreation(communityJid, false)
+```
+
 ## Query community metadata
 
 ```typescript
@@ -125,6 +187,22 @@ await sock.communityJoinApprovalMode(communityJid, 'on') // or 'off'
 await sock.communityToggleEphemeral(communityJid, 7 * 24 * 60 * 60)
 ```
 
+## Transfer ownership
+
+`communityTransferOwnership` gives the community to another admin. `community.owner.update` tells you when the owner changes, whoever did it, and `groups.update` carries the new `owner`.
+
+```typescript
+await sock.communityTransferOwnership(communityJid, '1234@s.whatsapp.net')
+
+sock.ev.on('community.owner.update', ({ id, oldOwner, newOwner, timestamp }) => {
+  console.log(id, 'now belongs to', newOwner)
+})
+```
+
+<Warning>
+  You can't take ownership back yourself. Ask for confirmation before you call this.
+</Warning>
+
 ## Leave a community
 
 ```typescript
@@ -135,4 +213,4 @@ await sock.communityLeave(communityJid)
 
 Send messages with `sendMessage` and the JID of the community's announcement group or of a linked group. When you send a poll to an announcement group, set `toAnnouncementGroup: true`. See [Poll message](/messaging/sending-messages#poll-message).
 
-Events for communities are the group events: `groups.upsert`, `groups.update`, `group-participants.update` and `group.join-request`. See [Events](/concepts/events).
+Events for communities are the group events: `groups.upsert`, `groups.update`, `group-participants.update` and `group.join-request`. A change of owner also comes in `community.owner.update`. See [Events](/concepts/events).
