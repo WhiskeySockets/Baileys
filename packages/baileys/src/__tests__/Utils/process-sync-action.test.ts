@@ -412,6 +412,69 @@ describe('processSyncAction', () => {
 		})
 	})
 
+	describe('stickerAction and removeRecentStickerAction', () => {
+		it('emits stickers.favorite for valid favorite/unfavorite actions and ignores malformed ones', () => {
+			const sticker: proto.SyncActionValue.IStickerAction = {
+				isFavorite: true,
+				directPath: '/mms/sticker/abc',
+				mimetype: 'image/webp',
+				width: 512,
+				height: 512
+			}
+			processSyncAction(
+				createSyncAction({ stickerAction: sticker }, ['favoriteSticker', 'hash123']),
+				ev,
+				mockMe,
+				undefined,
+				logger
+			)
+			expect(ev.emit).toHaveBeenCalledWith('stickers.favorite', {
+				fileSha256: 'hash123',
+				isFavorite: true,
+				sticker
+			})
+
+			jest.clearAllMocks()
+			processSyncAction(
+				createSyncAction({ stickerAction: { mimetype: 'image/webp' } }, ['favoriteSticker', 'hash123']),
+				ev,
+				mockMe,
+				undefined,
+				logger
+			)
+			expect(ev.emit).not.toHaveBeenCalled()
+		})
+
+		it('emits stickers.remove-recent with optional timestamp', () => {
+			processSyncAction(
+				createSyncAction({ removeRecentStickerAction: { lastStickerSentTs: 1700000000 } }, [
+					'removeRecentSticker',
+					'hash456'
+				]),
+				ev,
+				mockMe,
+				undefined,
+				logger
+			)
+			expect(ev.emit).toHaveBeenCalledWith('stickers.remove-recent', {
+				fileSha256: 'hash456',
+				lastStickerSentTs: 1700000000
+			})
+		})
+	})
+
+	it('reports unstars and untimed removals but ignores retracted sticker changes', () => {
+		const sticker = { isFavorite: false }
+		const change = createSyncAction({ stickerAction: sticker }, ['favoriteSticker', 'hash'])
+		processSyncAction(change, ev, mockMe)
+		processSyncAction({ ...change, operation: proto.SyncdMutation.SyncdOperation.REMOVE }, ev, mockMe)
+		processSyncAction(createSyncAction({}, ['removeRecentSticker', 'hash']), ev, mockMe)
+		expect(ev.emittedEvents).toEqual([
+			{ event: 'stickers.favorite', data: { fileSha256: 'hash', isFavorite: false, sticker } },
+			{ event: 'stickers.remove-recent', data: { fileSha256: 'hash' } }
+		])
+	})
+
 	describe('favoritesAction', () => {
 		it('emits the whole list in order, also when it is empty', () => {
 			for (const favorites of [[{ id: 'a@s.whatsapp.net' }, {}, { id: 'b@lid' }], []]) {

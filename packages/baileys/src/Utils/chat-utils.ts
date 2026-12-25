@@ -1336,6 +1336,18 @@ export const processSyncAction = (
 		}
 	} else if (type === 'call_log' && action?.callLogAction?.callLogRecord) {
 		;(ev as BaileysEventEmitter).emit('call-log.sync', { record: action.callLogAction.callLogRecord })
+	} else if (type === 'favoriteSticker' && id && action?.stickerAction?.isFavorite != null) {
+		;(ev as BaileysEventEmitter).emit('stickers.favorite', {
+			fileSha256: id,
+			isFavorite: action.stickerAction.isFavorite,
+			sticker: action.stickerAction
+		})
+	} else if (type === 'removeRecentSticker' && id) {
+		const ts = action?.removeRecentStickerAction?.lastStickerSentTs
+		;(ev as BaileysEventEmitter).emit('stickers.remove-recent', {
+			fileSha256: id,
+			lastStickerSentTs: ts != null ? toNumber(ts) : undefined
+		})
 	} else if (type === 'quick_reply') {
 		const reply = action?.quickReplyAction
 		if (id && reply && (reply.deleted || (reply.shortcut && reply.message))) {

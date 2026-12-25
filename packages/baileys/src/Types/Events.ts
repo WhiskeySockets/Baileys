@@ -67,6 +67,22 @@ export type BusinessEventMap = {
  * @see https://baileys.wiki/concepts/events
  */
 export type BaileysEventMap = BusinessEventMap & {
+	/** A sticker entered or left the favorites list. */
+	'stickers.favorite': {
+		/** File hash from the sync index. */
+		fileSha256: string
+		/** Whether the sticker is now a favorite. */
+		isFavorite: boolean
+		/** Synced sticker details. */
+		sticker: proto.SyncActionValue.IStickerAction
+	}
+	/** Remove the sticker from recents unless it was sent again after the supplied timestamp. */
+	'stickers.remove-recent': {
+		/** File hash from the sync index. */
+		fileSha256: string
+		/** The most recent send known to the removing device, if supplied. */
+		lastStickerSentTs?: number
+	}
 	/** A call log record arrived in app state, including during initial sync. */
 	'call-log.sync': { record: proto.ICallLogRecord }
 	/** The connection changed: it opened or closed, or there is a new QR code. Only what changed is included. */
@@ -523,6 +539,8 @@ export interface BaileysEventEmitter<EventMap = BaileysEventMap> {
 export type CoreEventMap = Omit<
 	BaileysEventMap,
 	| keyof BusinessEventMap
+	| 'stickers.favorite'
+	| 'stickers.remove-recent'
 	| 'call-log.sync'
 	| 'event.notification'
 	| 'chats.lock-settings'
