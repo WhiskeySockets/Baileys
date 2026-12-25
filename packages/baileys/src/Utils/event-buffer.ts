@@ -147,6 +147,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	// and nothing in the library changes the type of a buffered message. Comparing with it saves looking through
 	// everything that is held for every new message.
 	let lastUpsertType: MessageUpsertType | undefined
+	// the buffered messages that are being sent because a message of another type came
+	let sendingUpserts: BufferedEventData['messageUpserts'] | undefined
 	// whether `singleEvents` has a cleared chat
 	let isClearHeld = false
 	let isBuffering = false
@@ -211,6 +213,9 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			historyCache.clear()
 		}
 
+		// a listener that is getting them right now flushed, so don't send them again
+		removeSentUpserts()
+
 		const newData = makeBufferData()
 		let conditionalChatUpdatesLeft = 0
 		for (const updates of pendingChatUpdates.values()) {
@@ -244,6 +249,13 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		logger.trace({ conditionalChatUpdatesLeft }, 'released buffered events')
 
 		return true
+	}
+
+	/** Takes the messages that are being sent out of the buffer, unless something replaced them. */
+	function removeSentUpserts() {
+		for (const key in sendingUpserts) {
+			if (data.messageUpserts[key] === sendingUpserts[key]) delete data.messageUpserts[key]
+		}
 	}
 
 	return {
@@ -296,21 +308,46 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			// Check if this is a messages.upsert with a different type than what's buffered
 			// If so, flush the buffered messages first to avoid type overshadowing
 			if (event === 'messages.upsert') {
-				const { type } = evData as BaileysEventMap['messages.upsert']
+				const { type, messages } = evData as BaileysEventMap['messages.upsert']
+				if (sendingUpserts) {
+					// A listener added these while buffered messages are sent. They go out at once, as the buffer holds one
+					// type only. Those that replace a message in the buffered history still do.
+					const isInHistory = ({ key }: WAMessage) => !!data.historySets.messages[stringifyMessageKey(key)]
+					const inHistory = messages.filter(isInHistory)
+					if (!inHistory.length) return ev.emit('event', { [event]: evData })
+
+					const others = messages.filter(message => !isInHistory(message))
+					append(
+						data,
+						historyCache,
+						pendingChatUpdates,
+						absorbedMessageChanges,
+						recoveredMessages,
+						event,
+						{ type, messages: inHistory },
+						logger
+					)
+					return others.length ? ev.emit('event', { [event]: { type, messages: others } }) : true
+				}
+
 				if (type !== lastUpsertType) {
 					const existingUpserts = Object.values(data.messageUpserts)
 					if (existingUpserts.length > 0) {
 						const bufferedType = existingUpserts[0]!.type
 						logger.debug({ bufferedType, newType: type }, 'messages.upsert type mismatch, emitting buffered messages')
-						// Emit the buffered messages with their correct type
-						ev.emit('event', {
-							'messages.upsert': {
-								messages: existingUpserts.map(m => m.message),
-								type: bufferedType
-							}
-						})
-						// Clear the message upserts from the buffer
-						data.messageUpserts = {}
+						sendingUpserts = { ...data.messageUpserts }
+						try {
+							// Emit the buffered messages with their correct type
+							ev.emit('event', {
+								'messages.upsert': {
+									messages: existingUpserts.map(m => m.message),
+									type: bufferedType
+								}
+							})
+							removeSentUpserts()
+						} finally {
+							sendingUpserts = undefined
+						}
 					}
 
 					lastUpsertType = type

@@ -73,9 +73,22 @@ describe('event-buffer', () => {
 		})
 
 		/** How often adding one message looks at the messages that are held. */
-		const countVisits = (held: number, type: MessageUpsertType) => {
+		const countVisits = (held: number, type: MessageUpsertType, afterAdding = false) => {
 			const ev = makeEventBuffer(makeTestLogger())
 			ev.buffer()
+			if (afterAdding) {
+				// a listener adds a message while another one is sent because the type changed
+				const other = type === 'notify' ? 'append' : 'notify'
+				const add = () => {
+					ev.off('messages.upsert', add)
+					ev.emit('messages.upsert', upsertOf('ADDED', other))
+				}
+
+				ev.on('messages.upsert', add)
+				ev.emit('messages.upsert', upsertOf('FIRST', other))
+				ev.emit('messages.upsert', upsertOf('SECOND', type))
+			}
+
 			for (let i = 0; i < held; i++) ev.emit('messages.upsert', upsertOf(`HELD${i}`, type))
 
 			let visits = 0
@@ -86,7 +99,7 @@ describe('event-buffer', () => {
 
 			// the condition of a chat update gets the data of the buffer itself
 			const watchHeldMessages = (data: BufferedEventData) => {
-				expect(Object.keys(data.messageUpserts)).toHaveLength(held)
+				expect(Object.keys(data.messageUpserts)).toHaveLength(held + (afterAdding ? 1 : 0))
 				data.messageUpserts = new Proxy(data.messageUpserts, {
 					get: (target, key) => count(Reflect.get(target, key)),
 					has: (target, key) => count(Reflect.has(target, key)),
@@ -107,7 +120,7 @@ describe('event-buffer', () => {
 			ev.on('messages.upsert', data => received.push(data))
 			ev.flush()
 			expect(received).toHaveLength(1)
-			expect(received[0]!.messages).toHaveLength(held + 1)
+			expect(received[0]!.messages).toHaveLength(held + (afterAdding ? 2 : 1))
 			ev.destroy()
 			return counted
 		}
@@ -116,6 +129,10 @@ describe('event-buffer', () => {
 			const visits = countVisits(1, type)
 			expect(visits).toBeGreaterThan(0)
 			expect(countVisits(1000, type)).toBe(visits)
+		})
+
+		it.each(['notify', 'append'] as const)('does not look at all %s messages after a listener added one', type => {
+			expect(countVisits(1000, type, true)).toBe(countVisits(1, type))
 		})
 
 		it('sends each message once, with its own type and in order, when the type changes', () => {
