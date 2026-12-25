@@ -778,6 +778,7 @@ export const patchInteractiveMessageForDevice = (message: proto.IMessage, recipi
  * @param prepareMedia - uploads a file
  * @param logger - gets warnings
  * @returns the message content
+ * @throws `Boom` 400 if the options are invalid, or a named `bizMode` meets a copy button that becomes an offer card
  */
 export const buildInteractiveContent = async (
 	options: InteractiveMessageOptions,
@@ -796,12 +797,22 @@ export const buildInteractiveContent = async (
 		if (format === 'offer') {
 			const asOffer = toCopyOfferMessage(interactiveMessage)
 			if (asOffer) {
-				noHybridInteractivePatch.add(asOffer)
 				const bizMode = namedBizModes.get(interactiveMessage)
+				// the offer card takes the copy button out, so it can't be the button that names the flow
+				if (bizMode && interactiveMessage.nativeFlowMessage?.buttons?.[0]?.name === COPY_NATIVE_FLOW) {
+					throw new Boom(
+						`bizMode "${bizMode}" can't name a copy button that copyButtonFormat "offer" turns into a card`,
+						{
+							statusCode: 400
+						}
+					)
+				}
+
 				if (bizMode) {
 					namedBizModes.set(asOffer, bizMode)
 				}
 
+				noHybridInteractivePatch.add(asOffer)
 				return { interactiveMessage: asOffer }
 			}
 

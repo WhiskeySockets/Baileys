@@ -148,7 +148,7 @@ await sock.sendMessage(jid, {
 | `'merchant'` | Um atributo, como `<biz native_flow_name="order_details">` | Pedidos, status de pedido, status de pagamento e formas de pagamento |
 | `'interactive'` | Um nó `<native_flow>` aninhado com o nome do flow | Códigos Pix, chaves Pix e pedidos de pagamento |
 
-O nome vem do primeiro botão, então coloque o botão de pagamento primeiro. `sendMessage` lança um erro `Boom` com status 400 se o primeiro botão não tiver um flow conhecido, ou se os botões não puderem ficar na mesma mensagem. Com um flow nomeado, todos os dispositivos recebem os botões como você os passou, sem os ajustes dos [botões de copiar código](#botões-de-copiar-código). O WhatsApp pode recusar um flow nomeado que a conta não pode usar, então mantenha o padrão, a menos que você envie pedidos ou pagamentos de uma empresa.
+O nome vem do primeiro botão, então coloque o botão de pagamento primeiro. `sendMessage` lança um erro `Boom` com status 400 se o primeiro botão não tiver um flow conhecido, ou se os botões não puderem ficar na mesma mensagem. Com um flow nomeado, o Baileys desliga os ajustes automáticos por dispositivo dos [botões de copiar código](#botões-de-copiar-código). Um `copyButtonFormat` explícito continua valendo. `'offer'` transforma o botão de copiar em um cartão, então `sendMessage` também lança o erro se esse botão vier primeiro, porque ele daria nome ao flow. O WhatsApp pode recusar um flow nomeado que a conta não pode usar, então mantenha o padrão, a menos que você envie pedidos ou pagamentos de uma empresa.
 
 A própria mensagem não diz qual `bizMode` você escolheu. O Baileys se lembra dele enquanto a mensagem enviada está no cache de reenvios. Um reenvio que pega a mensagem do seu `getMessage` usa `mixed`.
 

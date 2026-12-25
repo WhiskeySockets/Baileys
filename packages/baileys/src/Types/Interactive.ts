@@ -165,10 +165,11 @@ export type NativeFlowOptions = {
 	 * - `'interactive'`: the name is in a nested node. WhatsApp Web sends Pix codes, Pix keys and
 	 *   payment requests this way.
 	 *
-	 * With `'merchant'` and `'interactive'`, every device gets the buttons as you gave them. `sendMessage` throws if the
-	 * first button has no known flow, or if the buttons can't be in one message. The server can refuse a named flow that
-	 * the account may not use. A retry that takes the message from `getMessage` uses `mixed`, because the message does
-	 * not hold this choice.
+	 * With `'merchant'` and `'interactive'`, Baileys does not adapt copy buttons to each device, as `copyButtonFormat`
+	 * `'auto'` does. The formats `'offer'` and `'wrapped'` still apply. `sendMessage` throws if the first button has no
+	 * known flow, if it is a copy button that `'offer'` turns into a card, or if the buttons can't be in one message.
+	 * The server can refuse a named flow that the account may not use. A retry that takes the message from `getMessage`
+	 * uses `mixed`, because the message does not hold this choice.
 	 */
 	bizMode?: 'compat' | 'merchant' | 'interactive'
 }

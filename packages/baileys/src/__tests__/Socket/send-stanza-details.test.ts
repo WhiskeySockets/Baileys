@@ -257,6 +257,23 @@ describe('details of the sent stanza', () => {
 			await expect(pay(peerChat, 'merchant', [link, order])).rejects.toMatchObject({ output: { statusCode: 400 } })
 		})
 
+		it.each(['merchant', 'interactive'] as const)('refuses %s for a copy button that becomes a card', async bizMode => {
+			const copy: NativeFlowButton = { type: 'cta_copy', text: 'Copy', code: 'A1' }
+			const sendOffer = (mode: NativeFlowOptions['bizMode'], buttons: NativeFlowButton[]) =>
+				send(peerChat, {
+					interactive: { body: 'Code', nativeFlow: { buttons, bizMode: mode, copyButtonFormat: 'offer' } }
+				})
+			await expect(sendOffer(bizMode, [copy])).rejects.toMatchObject({ output: { statusCode: 400 } })
+			expect(sendNode).not.toHaveBeenCalled()
+
+			// the order button still names the flow, and the default mode still makes a card
+			const named = await sendOffer(bizMode, [order, copy])
+			expect(bizOf(named.node)).toEqual(bizMode === 'merchant' ? merchant : nested('order_details'))
+			const { node, message } = await sendOffer('compat', [copy])
+			expect(bizOf(node)).toEqual(nested('mixed', { v: '9' }))
+			expect(message.message?.interactiveMessage?.nativeFlowMessage?.messageParamsJson).toContain('limited_time_offer')
+		})
+
 		it.each([
 			['an unknown flow', [{ name: 'made_up' }]],
 			['a name every object has', [{ name: 'constructor' }]],
