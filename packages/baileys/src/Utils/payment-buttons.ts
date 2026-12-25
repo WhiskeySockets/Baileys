@@ -5,6 +5,9 @@ import type { PaymentAmount, PaymentButton, PaymentMethod, PaymentOrder, PixCode
 /** WhatsApp divides an amount by its offset. Meta accepts only 100 for orders. */
 const AMOUNT_OFFSET = 100
 
+/** The longest amount a Pix code takes, with its dot (EMV field 54) */
+const PIX_AMOUNT_LENGTH = 13
+
 type NativeFlowParams = { name: string; params: Record<string, unknown> }
 
 const invalid = (message: string) => new Boom(message, { statusCode: 400 })
@@ -78,11 +81,26 @@ export const makePixCode = ({ name, key, total, referenceId }: PixCodeOptions): 
 		throw invalid('The referenceId of a Pix code takes up to 25 letters and digits')
 	}
 
-	const amount = total === undefined ? '' : pixField('54', (toAmount(total, 'total').value / AMOUNT_OFFSET).toFixed(2))
+	const price = total === undefined ? '' : (toAmount(total, 'total').value / AMOUNT_OFFSET).toFixed(2)
+	if (price.length > PIX_AMOUNT_LENGTH) {
+		throw invalid('The total is too large for a Pix code')
+	}
+
+	const amount = price && pixField('54', price)
 	const account = pixField('26', pixField('00', 'br.gov.bcb.pix') + pixField('01', key))
 	const reference = pixField('62', pixField('05', referenceId ?? '***'))
 	const code = `000201${account}520400005303986${amount}5802BR${pixField('59', owner)}6001*${reference}6304`
 	return code + crc16(code)
+}
+
+/** Pix and boletos are always in reais, whatever the message says */
+const assertCurrency = (methods: PaymentMethod[], currency: string) => {
+	if (
+		currency !== 'BRL' &&
+		methods.some(({ type }) => type === 'pix_key' || type === 'pix_code' || type === 'boleto')
+	) {
+		throw invalid('Pix and boleto take only the currency BRL')
+	}
 }
 
 const toPaymentSetting = (method: PaymentMethod): { type: string; [setting: string]: unknown } => {
@@ -124,8 +142,13 @@ const buildOrder = (order: PaymentOrder) => {
 		throw invalid('An order needs at least one item; leave out order to ask for an amount only')
 	}
 
+	if (order.items.some(({ quantity }) => !Number.isSafeInteger(quantity) || quantity < 1)) {
+		throw invalid('The quantity of an item must be a whole number from 1')
+	}
+
 	const subtotal = order.subtotal ?? order.items.reduce((sum, item) => sum + item.amount * item.quantity, 0)
-	const total = subtotal + (order.tax ?? 0) + (order.shipping ?? 0) - (order.discount ?? 0)
+	const beforeDiscount = subtotal + (order.tax ?? 0) + (order.shipping ?? 0)
+	const total = toAmount(beforeDiscount, 'The sum of the order').value - (order.discount ?? 0)
 	return {
 		total,
 		params: {
@@ -184,6 +207,7 @@ export const buildPaymentButton = (button: PaymentButton): NativeFlowParams => {
 				throw invalid('review_and_pay needs at least one payment method')
 			}
 
+			assertCurrency(button.methods, button.currency)
 			const accounts = button.methods.some(method => method.type === 'account')
 			if (accounts && button.methods.some(method => method.type !== 'account' && method.type !== 'payment_link')) {
 				throw invalid('WhatsApp shows an account only next to other accounts and payment links')
@@ -223,7 +247,8 @@ export const buildPaymentButton = (button: PaymentButton): NativeFlowParams => {
 				}
 			}
 		case 'payment_request': {
-			const { method, total } = button
+			const { method, total, currency = 'BRL' } = button
+			assertCurrency([method], currency)
 			if (method.type === 'saved_card' && !total) {
 				throw invalid('A payment_request with a saved card needs a total')
 			}
@@ -238,7 +263,7 @@ export const buildPaymentButton = (button: PaymentButton): NativeFlowParams => {
 							? { ...method, type: 'pix_code', code: makePixCode({ ...method, total }) }
 							: method
 					),
-					...(total === undefined ? {} : { total_amount: toAmount(total, 'total'), currency: button.currency ?? 'BRL' })
+					...(total === undefined ? {} : { total_amount: toAmount(total, 'total'), currency })
 				}
 			}
 		}

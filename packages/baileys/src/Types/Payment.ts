@@ -119,7 +119,7 @@ export type PaymentOrderItem = {
 	name: string
 	/** The price of one. */
 	amount: PaymentAmount
-	/** How many. */
+	/** How many, as a whole number from 1. */
 	quantity: number
 	/** Your ID for the item. Baileys makes one if you leave it out. */
 	id?: string
@@ -155,7 +155,7 @@ export type ReviewAndPayButton = {
 	type: 'review_and_pay'
 	/** The ways to pay. WhatsApp picks which to show first. */
 	methods: PaymentMethod[]
-	/** The currency, for example `BRL`. */
+	/** The currency, for example `BRL`. Pix and boleto take only `BRL`. */
 	currency: string
 	/** The amount to pay. Needed without `order`; with it, Baileys works it out if you leave it out. */
 	total?: PaymentAmount
@@ -196,7 +196,7 @@ export type PaymentRequestButton = {
 	method: PaymentMethod
 	/** The amount to pay. Needed for `saved_card`. Without it, a Pix code lets people type the amount. */
 	total?: PaymentAmount
-	/** The currency of `total`. Defaults to `BRL`. */
+	/** The currency of `total`. Defaults to `BRL`, the only one for Pix and boleto. */
 	currency?: string
 }
 

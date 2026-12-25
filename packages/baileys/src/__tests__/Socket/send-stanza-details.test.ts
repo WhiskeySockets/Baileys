@@ -194,6 +194,16 @@ describe('details of the sent stanza', () => {
 		const order = { name: 'review_and_pay', params: { reference_id: 'A1' } }
 		const pay = (jid: string, bizMode: NativeFlowOptions['bizMode'], buttons: NativeFlowButton[] = [order]) =>
 			send(jid, { interactive: { body: 'Order', nativeFlow: { buttons, bizMode } } })
+		const addLinkedDevice = () =>
+			sock.userDevicesCache.set(peerChat, [
+				{ user: '22222', server: 's.whatsapp.net', device: 0 },
+				{ user: '22222', server: 's.whatsapp.net', device: 5 }
+			])
+		/** What each recipient of a stanza decrypts, phone first */
+		const contentsOf = (node: BinaryNode) =>
+			getBinaryNodeChildren(getBinaryNodeChild(node, 'participants'), 'to').map(to => contentOf(to))
+		const buttonNames = (content: proto.IMessage) =>
+			content.interactiveMessage?.nativeFlowMessage?.buttons?.map(b => b.name)
 		const bizOf = (node: BinaryNode | undefined) => getBinaryNodeChildren(node, 'biz')
 
 		const merchant = [{ tag: 'biz', attrs: { native_flow_name: 'order_details' } }]
@@ -272,11 +282,24 @@ describe('details of the sent stanza', () => {
 		})
 
 		it('keeps an order button first for every device when a copy button follows', async () => {
-			const { message } = await pay(peerChat, undefined, [order, { type: 'cta_copy', text: 'Copy', code: 'A1' }])
-			expect(message.message?.interactiveMessage?.nativeFlowMessage?.buttons?.map(b => b.name)).toEqual([
-				'review_and_pay',
-				'cta_copy'
+			await addLinkedDevice()
+			const { node } = await pay(peerChat, undefined, [order, { type: 'cta_copy', text: 'Copy', code: 'A1' }])
+			expect(contentsOf(node).map(buttonNames)).toEqual([
+				['review_and_pay', 'cta_copy'],
+				['review_and_pay', 'cta_copy']
 			])
+		})
+
+		it('still gives linked devices a link for an offer card next to an order', async () => {
+			await addLinkedDevice()
+			const { node } = await send(peerChat, {
+				interactive: {
+					body: 'Order',
+					nativeFlow: { buttons: [order], limitedTimeOffer: { text: 'Sale', url: 'https://example.com' } }
+				}
+			})
+			expect(bizOf(node)).toEqual(nested('order_details'))
+			expect(contentsOf(node).map(buttonNames)).toEqual([['review_and_pay'], ['review_and_pay', 'cta_url']])
 		})
 
 		it('takes the name from the first button and keeps the order', async () => {

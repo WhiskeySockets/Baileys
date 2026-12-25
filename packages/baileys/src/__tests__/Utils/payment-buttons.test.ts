@@ -87,6 +87,8 @@ describe('payment buttons', () => {
 		)
 		expect(() => makePixCode({ name: 'Loja', key: 'pix@example.com', referenceId: 'A-1' })).toThrow(badRequest)
 		expect(() => makePixCode({ name: '', key: 'pix@example.com' })).toThrow(badRequest)
+		expect(makePixCode({ name: 'Loja', key: 'pix@example.com', total: 999_999_999_999 })).toContain('54139999999999.99')
+		expect(() => makePixCode({ name: 'Loja', key: 'pix@example.com', total: 1_000_000_000_000 })).toThrow(badRequest)
 		expect(() => makePixCode({ name: 'Loja', key: 'k'.repeat(90) })).toThrow(badRequest)
 	})
 
@@ -163,9 +165,29 @@ describe('payment buttons', () => {
 		['a decimal amount', { total: 49.9 }],
 		['a negative amount', { total: -1 }],
 		['no amount', {}],
-		['an empty order', { order: { items: [] } }]
+		['an empty order', { order: { items: [] } }],
+		['a missing quantity', { order: { items: [{ name: 'Mug', amount: 100, quantity: NaN }], subtotal: 100 } }],
+		['half an item', { order: { items: [{ name: 'Mug', amount: 100, quantity: 0.5 }] } }],
+		[
+			'a sum too large to be exact',
+			{
+				order: {
+					items: [{ name: 'Mug', amount: Number.MAX_SAFE_INTEGER, quantity: 1 }],
+					tax: 2,
+					discount: Number.MAX_SAFE_INTEGER
+				}
+			}
+		],
+		['Pix in another currency', { total: 4990, currency: 'USD' }]
 	])('refuses %s', (_, rest) => {
 		expect(() => pay([{ type: 'pix_key', ...pix }], rest)).toThrow(badRequest)
+	})
+
+	it('refuses a Pix payment request in another currency', () => {
+		const method: PaymentMethod = { type: 'pix_key', ...pix }
+		expect(() => build({ type: 'payment_request', text: 'Copy', method, total: 4990, currency: 'USD' })).toThrow(
+			badRequest
+		)
 	})
 
 	it('refuses a request without a way to pay', () => {

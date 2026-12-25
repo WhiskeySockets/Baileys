@@ -8,6 +8,7 @@ import type {
 	ListOptions,
 	ListSection,
 	NativeFlowButton,
+	NativeFlowOptions,
 	NativeFlowResponseOptions,
 	PaymentButton,
 	ReplyButton,
@@ -774,17 +775,19 @@ export const patchInteractiveMessageForDevice = (message: proto.IMessage, recipi
 		return message
 	}
 
-	// the name belongs to the first button, and the patch for phones moves or drops a copy button
-	if (getBizMode(interactive) !== 'compat') {
+	const named = getBizMode(interactive) !== 'compat'
+	if (named && bizModes.has(interactive)) {
 		return message
 	}
 
+	// only adds a button at the end or text, so the first button still names the flow
 	if ((jidDecode(recipientJid)?.device ?? 0) > 0) {
 		const forLinked = toLinkedDeviceOfferMessage(interactive)
 		return forLinked ? { ...message, interactiveMessage: forLinked } : message
 	}
 
-	if (!hasCopyButton(interactive)) {
+	// the patch for phones moves or drops a copy button, which could change the first button
+	if (named || !hasCopyButton(interactive)) {
 		return message
 	}
 
@@ -900,7 +903,7 @@ const replyButtonToNativeFlow = (button: ReplyButton): Exclude<NativeFlowButton,
 export const replyButtonsToInteractive = (
 	options: ReplyButtonsOptions
 ): Omit<InteractiveMessageOptions, 'nativeFlow' | 'carousel'> & {
-	nativeFlow: { buttons: Exclude<NativeFlowButton, PaymentButton>[] }
+	nativeFlow: Omit<NativeFlowOptions, 'buttons'> & { buttons: Exclude<NativeFlowButton, PaymentButton>[] }
 } => {
 	if (!options.buttons.length) {
 		throw new Boom('buttons must not be empty', { statusCode: 400 })
