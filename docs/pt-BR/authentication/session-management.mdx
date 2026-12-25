@@ -80,7 +80,7 @@ await migrateSqliteAuthStateToShared({
 const alice = await useSqliteAuthState({ dbPath: './sessions.db', accountId: 'alice' })
 ```
 
-A conta é copiada por inteiro ou não é copiada, e o arquivo antigo não muda. Apague-o quando a conta estiver funcionando e nunca mais conecte a partir dele: as sessões de criptografia dele estão desatualizadas. Se `toDbPath` for o mesmo arquivo que `fromDbPath`, mantenha o arquivo, porque a conta compartilhada também está nele.
+A conta é copiada por inteiro ou não é copiada, e o arquivo antigo não muda. Apague-o quando a conta estiver funcionando e nunca mais conecte a partir dele: as sessões de criptografia dele estão desatualizadas. Se `toDbPath` for o mesmo arquivo que `fromDbPath`, mantenha o arquivo, porque a conta compartilhada também está nele. O mesmo vale para um arquivo antigo em que `listSqliteAuthStateAccounts()` encontra contas.
 
 A cópia bloqueia todo o resto do seu processo, então execute-a antes de abrir sockets.
 

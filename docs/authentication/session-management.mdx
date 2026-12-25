@@ -80,7 +80,7 @@ await migrateSqliteAuthStateToShared({
 const alice = await useSqliteAuthState({ dbPath: './sessions.db', accountId: 'alice' })
 ```
 
-The account is copied completely or not at all, and the old file is not changed. Delete it once the account works, and never connect from the old file again: its encryption sessions are out of date. If `toDbPath` is the same file as `fromDbPath`, keep the file, because the shared account is in it too.
+The account is copied completely or not at all, and the old file is not changed. Delete it once the account works, and never connect from the old file again: its encryption sessions are out of date. If `toDbPath` is the same file as `fromDbPath`, keep the file, because the shared account is in it too. The same goes for an old file in which `listSqliteAuthStateAccounts()` finds accounts.
 
 The copy blocks everything else in your process, so run it before you open sockets.
 
