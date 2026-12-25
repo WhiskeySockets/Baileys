@@ -243,10 +243,10 @@ await sock.sendMessage(jid, {
 
 O Baileys cria duas prévias a partir da imagem, como o WhatsApp Web faz com um PDF:
 
-- Uma pequena dentro da mensagem, que aparece na hora.
+- Uma pequena dentro da mensagem, de no máximo 1300 bytes, que aparece na hora.
 - Uma nítida, de até 480 pixels, que é enviada junto com o documento. Canais não recebem esta.
 
-Se não for possível criar as prévias, o documento é enviado sem elas. Para definir a pequena você mesmo, passe um JPEG em `jpegThumbnail`: um `Buffer`, um `Uint8Array` ou uma string base64.
+A imagem pode ter até 16 MB. Se não for possível criar as prévias em 30 segundos, o documento é enviado sem elas. Para definir a pequena você mesmo, passe um JPEG em `jpegThumbnail`: um `Buffer`, um `Uint8Array` ou uma string base64.
 
 `title` é o título do documento. Se você não informar, o Baileys usa `fileName`, como o WhatsApp Web.
 
@@ -280,7 +280,7 @@ Se você não informar `mimetype`, o Baileys também lê o tipo do arquivo: MP3,
 
 ### Mensagem de voz
 
-Use `ptt: true` para enviar o áudio como mensagem de voz. Adicione `convertAudio: true` para garantir que ela toque em todos os celulares.
+Use `ptt: true` para enviar o áudio como mensagem de voz. Adicione `convertAudio: true` para o Baileys convertê-lo para o formato das mensagens de voz do próprio WhatsApp.
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -290,15 +290,17 @@ await sock.sendMessage(jid, {
 })
 ```
 
-Uma mensagem de voz precisa ser Ogg Opus, mono, a 16 kHz, com vários quadros de áudio em cada pacote. Arquivos feitos com `ffmpeg` têm um quadro em cada pacote, e iPhones podem se recusar a tocá-los.
+O WhatsApp grava mensagens de voz em Ogg Opus mono, a 16 kHz. Os apps de celular colocam vários quadros de áudio em cada pacote, normalmente três de 20 ms. O WhatsApp Web e o `ffmpeg` colocam um quadro em cada pacote. Há relatos de iPhones que recusam arquivos do `ffmpeg` com um quadro em cada pacote, e arquivos a 48 kHz.
 
 Com `convertAudio: true`, o Baileys olha o início do arquivo e faz só o necessário:
 
-- Um arquivo que já está certo é enviado como está.
-- Um arquivo Ogg Opus que só tem os pacotes errados é empacotado de novo. Isso não muda o som e não precisa do `ffmpeg`.
-- Qualquer outro é convertido com o `ffmpeg`, que precisa estar instalado. Se isso falhar, `sendMessage` lança um erro e nada é enviado.
+- Um arquivo que já tem esse formato é enviado como está.
+- Um arquivo Ogg Opus que só tem um quadro em cada pacote é empacotado de novo, com 60 ms em cada um. Isso não muda o som e não precisa do `ffmpeg`.
+- Qualquer outro é convertido com o `ffmpeg`, que precisa estar instalado.
 
-Sem `convertAudio`, o arquivo é enviado como está, e o Baileys registra um aviso no log quando alguns celulares podem não tocá-lo. Você mesmo pode verificar um arquivo com `getVoiceNoteIssues`. A função recebe um caminho ou um `Buffer` e retorna uma lista vazia quando não há nada a corrigir.
+Se o arquivo estiver danificado ou a conversão falhar, `sendMessage` lança um erro e nada é enviado. O `ffmpeg` é interrompido depois de 10 minutos.
+
+Sem `convertAudio`, o arquivo é enviado como está. O Baileys registra um aviso no log se ele não for Ogg Opus mono, mas não pela taxa de amostragem nem pelos pacotes. Para verificar isso também, use `getVoiceNoteIssues`. A função recebe um caminho ou um `Buffer`, lê o arquivo até o primeiro áudio e retorna uma lista vazia quando não há nada a converter.
 
 ```typescript
 import { getVoiceNoteIssues } from 'baileys'
@@ -432,7 +434,7 @@ sock.ev.on('messages.upsert', async ({ messages }) => {
 
 O pacote traz `name`, `publisher`, `packId`, `description` e `cover` do original. Cada figurinha traz a imagem em `data`, os `emojis`, o `accessibilityLabel`, e informa se é animada (`isAnimated`) ou Lottie (`isLottie`).
 
-O Baileys descompacta o arquivo na memória, com os mesmos limites do WhatsApp Web. Um pacote danificado ou acima de um limite lança um erro `Boom` com status 400.
+O Baileys descompacta o arquivo na memória, com os mesmos limites do WhatsApp Web, e retorna no máximo 60 figurinhas. Um pacote danificado ou acima de um limite lança um erro `Boom` com status 400.
 
 Você pode enviar o resultado de novo como `stickerPack`, se ele tiver uma `cover` e nenhuma figurinha Lottie.
 

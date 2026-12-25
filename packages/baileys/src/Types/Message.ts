@@ -435,8 +435,9 @@ export type AnyMediaMessageContent = (
 			/** Send as a voice note. The audio should be mono Ogg Opus; see `convertAudio`. */
 			ptt?: boolean
 			/**
-			 * With `ptt`, turns the audio into a voice note that plays on every phone. Audio that is already fine is
-			 * sent as it is. Needs `ffmpeg`, unless the file is Ogg Opus and only has to be packed differently.
+			 * With `ptt`, turns the audio into the format of WhatsApp's own voice notes: mono Ogg Opus at 16 kHz, with
+			 * several frames in a packet. Audio that already has it is sent as it is. Needs `ffmpeg`, unless the file is
+			 * Ogg Opus and only has to be packed differently.
 			 */
 			convertAudio?: boolean
 			/** Duration in seconds. Read from the file when not set. */
@@ -468,6 +469,7 @@ export type AnyMediaMessageContent = (
 			/**
 			 * A picture of the first page. Baileys makes `jpegThumbnail` from it, and uploads a sharp version of up to
 			 * 480 pixels, as WhatsApp Web does for a PDF. Needs `sharp` or `jimp`. Channels only get `jpegThumbnail`.
+			 * The image can have up to 16 MB. If the preview fails or takes over 30 seconds, the document is sent without it.
 			 */
 			previewImage?: WAMediaUpload
 			/** Number of pages (e.g. for PDF documents). */

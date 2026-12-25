@@ -90,7 +90,7 @@ Most Baileys problems fall into a small set of categories: connection handling, 
   </Accordion>
 
   <Accordion title="Audio messages not playing on some devices">
-    For voice notes (`ptt: true`), add [`convertAudio: true`](/messaging/media-messages#voice-note) and Baileys makes the file playable on every phone. Other audio can be MP3, M4A, AAC, AMR or WAV too, but if a file doesn't play on some clients, Ogg Opus is the safest choice.
+    For voice notes (`ptt: true`), add [`convertAudio: true`](/messaging/media-messages#voice-note) and Baileys turns the file into the format of WhatsApp's own voice notes. Other audio can be MP3, M4A, AAC, AMR or WAV too, but if a file doesn't play on some clients, Ogg Opus is the safest choice.
 
     To convert other audio, use `ffmpeg` before sending:
 

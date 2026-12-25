@@ -245,10 +245,10 @@ await sock.sendMessage(jid, {
 
 Baileys makes two previews from the picture, as WhatsApp Web does for a PDF:
 
-- A small one inside the message, which shows right away.
+- A small one inside the message, of at most 1300 bytes, which shows right away.
 - A sharp one of up to 480 pixels, which is uploaded next to the document. Channels don't get this one.
 
-If the previews can't be made, the document is sent without them. To set the small one yourself, pass a JPEG in `jpegThumbnail`: a `Buffer`, a `Uint8Array` or a base64 string.
+The picture can have up to 16 MB. If the previews can't be made within 30 seconds, the document is sent without them. To set the small one yourself, pass a JPEG in `jpegThumbnail`: a `Buffer`, a `Uint8Array` or a base64 string.
 
 `title` is the document's title. If you leave it out, Baileys uses `fileName`, like WhatsApp Web.
 
@@ -285,7 +285,7 @@ If you leave out `mimetype`, Baileys reads the type from the file too: MP3, MP4/
 
 ### Voice note
 
-Set `ptt: true` to send the audio as a voice note. Add `convertAudio: true` to make sure it plays on every phone.
+Set `ptt: true` to send the audio as a voice note. Add `convertAudio: true` to have Baileys turn it into the format of WhatsApp's own voice notes.
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -295,15 +295,17 @@ await sock.sendMessage(jid, {
 })
 ```
 
-A voice note has to be Ogg Opus, mono, at 16 kHz, with several audio frames in each packet. Files made with `ffmpeg` have one frame in each packet, and iPhones can refuse to play them.
+WhatsApp records voice notes as mono Ogg Opus at 16 kHz. Its phone apps put several audio frames in each packet, usually three of 20 ms. WhatsApp Web and `ffmpeg` put one frame in each packet. iPhones were reported to refuse `ffmpeg` files with one frame in each packet, and files at 48 kHz.
 
 With `convertAudio: true`, Baileys looks at the start of the file and does only what is needed:
 
-- A file that is already fine is sent as it is.
-- An Ogg Opus file that only has the wrong packets is packed again. This doesn't change the sound and doesn't need `ffmpeg`.
-- Anything else is converted with `ffmpeg`, which has to be installed. If that fails, `sendMessage` throws and nothing is sent.
+- A file that already has this format is sent as it is.
+- An Ogg Opus file that only has one frame in each packet is packed again, with 60 ms in each. This doesn't change the sound and doesn't need `ffmpeg`.
+- Anything else is converted with `ffmpeg`, which has to be installed.
 
-Without `convertAudio`, the file is sent as it is, and Baileys logs a warning when some phones may not play it. You can check a file yourself with `getVoiceNoteIssues`. It takes a path or a `Buffer`, and returns an empty list when there is nothing to fix.
+If the file is damaged or the conversion fails, `sendMessage` throws and nothing is sent. `ffmpeg` is stopped after 10 minutes.
+
+Without `convertAudio`, the file is sent as it is. Baileys logs a warning if it isn't mono Ogg Opus, but not for the sample rate or the packets. To check those too, use `getVoiceNoteIssues`. It takes a path or a `Buffer`, reads the file up to the first audio, and returns an empty list when there is nothing to convert.
 
 ```typescript
 import { getVoiceNoteIssues } from 'baileys'
@@ -446,7 +448,7 @@ sock.ev.on('messages.upsert', async ({ messages }) => {
 
 The pack has the `name`, `publisher`, `packId`, `description` and `cover` of the original. Each sticker has its image in `data`, its `emojis`, its `accessibilityLabel`, and tells whether it `isAnimated` or `isLottie`.
 
-Baileys unpacks the archive in memory, with the same limits as WhatsApp Web. A pack that is damaged or over a limit throws a `Boom` error with status 400.
+Baileys unpacks the archive in memory, with the same limits as WhatsApp Web, and gives you at most 60 stickers. A pack that is damaged or over a limit throws a `Boom` error with status 400.
 
 You can send the result again as `stickerPack`, if it has a `cover` and no Lottie stickers.
 
