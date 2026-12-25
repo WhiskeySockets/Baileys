@@ -40,7 +40,7 @@ sock.setCallStanzaHandler(handler)
 O contrato:
 
 - A Baileys chama o handler de forma síncrona, na ordem de chegada, para stanzas ao vivo e offline, antes do próprio processamento.
-- A Baileys não espera o handler para fazer o parse. Ela continua emitindo o evento `call` para cada stanza.
+- A Baileys não espera o handler para fazer o parse. Ela continua emitindo o evento `call` para cada stanza. Uma stanza que o servidor envia de novo no mesmo socket, por exemplo depois de uma reconexão, não gera um segundo evento. O handler ainda a recebe, e o ack ainda é enviado.
 - Antes de enviar o ack, a Baileys espera a promise do handler. `{ ack: 'handled' }` significa que o handler envia o ack e a Baileys não envia nenhum. `{ ack: 'baileys' }`, `undefined`, um throw ou uma rejeição significam que a Baileys envia o ack genérico, como faz sem handler.
 - A promise precisa terminar. O servidor segura os stanzas seguintes até receber o ack.
 - Stanzas de JIDs descartados por `shouldIgnoreJid` recebem ack sem chegar ao handler.

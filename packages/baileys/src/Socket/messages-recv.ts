@@ -438,6 +438,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	 */
 	const callHandlerAcks = new WeakMap<BinaryNode, Promise<boolean> | undefined>()
 
+	/** Call stanzas whose event went out. The server sends a stanza again when it got no ack before the connection ended. */
+	const emittedCallStanzas = makeBoundedLRU<string, true>(1024)
+
 	/** Runs the registered handler, if any; resolves with true when the handler owns the ack. */
 	const runCallStanzaHandler = (node: BinaryNode): Promise<boolean> | undefined => {
 		const handler = callStanzaHandler
@@ -3388,7 +3391,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 			}
 
+			// a changed state of the call comes in a stanza of its own
+			const stanzaKey = attrs.id && JSON.stringify([attrs.from, attrs.id, infoChild.tag, status, callId])
+
 			await callLocks.withLock({ namespace: 'call', id: callId }, async () => {
+				if (stanzaKey && emittedCallStanzas.has(stanzaKey)) {
+					logger.debug({ callId, stanzaId: attrs.id }, 'call stanza was sent again, skipping its event')
+					return
+				}
+
 				if (status === 'offer') {
 					call.isVideo = !!getBinaryNodeChild(infoChild, 'video')
 					call.isGroup = infoChild.attrs.type === 'group' || !!infoChild.attrs['group-jid']
@@ -3421,6 +3432,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					await callOfferCache.del(call.id)
 				}
 
+				if (stanzaKey) emittedCallStanzas.set(stanzaKey, true)
 				ev.emit('call', [call])
 			})
 		} catch (error) {

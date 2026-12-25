@@ -168,7 +168,7 @@ describe('call stanzas', () => {
 		expect(cached).toMatchObject({ status: 'terminate', callerPn: CALLER_PN, chatId: CALLER_LID, from: CALLER_LID })
 
 		// once the cache is dropped, the offer's caller_pn cannot be resolved either
-		const afterCache = await client.receive(callStanza({ tag: 'terminate', attrs: {} }))
+		const afterCache = await client.receive(callStanza({ tag: 'terminate', attrs: {} }, { id: 'later' }))
 		expect(afterCache).toMatchObject({ status: 'terminate', chatId: CALLER_LID, from: CALLER_LID })
 		expect(afterCache?.callerPn).toBeUndefined()
 
@@ -189,7 +189,7 @@ describe('call stanzas', () => {
 		const end = await client.receive(callStanza({ tag, attrs: {} }))
 		expect(end).toMatchObject({ status: tag, groupJid: GROUP_JID })
 
-		const next = await client.receive(callStanza({ tag: 'terminate', attrs: {} }))
+		const next = await client.receive(callStanza({ tag: 'terminate', attrs: {} }, { id: 'later' }))
 		expect(next).toMatchObject({ status: 'terminate' })
 		expect(next?.groupJid).toBeUndefined()
 	})
