@@ -263,9 +263,23 @@ export const addTransactionCapability = (
 	}
 
 	/**
-	 * Commit transaction with retries
+	 * Commit transaction with retries. Many stores save one record after the other, in the order of the types, and can
+	 * stop in between. A LID pair has to come last: once it is saved, nobody looks for the sessions at the phone number
+	 * any more. The identity keys come first, as a session at the LID without its key would not be repaired by the next
+	 * move.
 	 */
-	async function commitWithRetry(mutations: SignalDataSet): Promise<void> {
+	async function commitWithRetry({
+		'identity-key': identities,
+		session,
+		'lid-mapping': pairs,
+		...others
+	}: SignalDataSet): Promise<void> {
+		const mutations: SignalDataSet = {
+			...(identities && { 'identity-key': identities }),
+			...(session && { session }),
+			...others,
+			...(pairs && { 'lid-mapping': pairs })
+		}
 		if (Object.keys(mutations).length === 0) {
 			logger.trace('no mutations in transaction')
 			return

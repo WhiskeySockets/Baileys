@@ -629,10 +629,7 @@ describe('while an app keeps the session locked for a long time', () => {
 })
 
 describe('a message that comes while the store cannot save', () => {
-	it.each([
-		['is asked for again when the server does not give the LID', false],
-		['is refused, as before, when the lookup of the LID fails', true]
-	])('%s', async (_, lidKnown) => {
+	it.each([true, false])('is asked for again (the server gives the LID: %s)', async lidKnown => {
 		const pair = await makePair()
 		const until = async (isThere: () => unknown) => {
 			for (let i = 0; i < 500 && !isThere(); i++) await new Promise(resolve => setTimeout(resolve, 5))
@@ -645,9 +642,7 @@ describe('a message that comes while the store cannot save', () => {
 			const message = await pair.messageFrom(PN, 'not saved')
 			pair.ws.emit('CB:message', message)
 			await until(() => answersTo(pair, 'not saved').length)
-			expect(answersTo(pair, 'not saved')).toMatchObject([
-				lidKnown ? { tag: 'ack', attrs: { error: '500' } } : { tag: 'receipt', attrs: { type: 'retry' } }
-			])
+			expect(answersTo(pair, 'not saved')).toMatchObject([{ tag: 'receipt', attrs: { type: 'retry' } }])
 			expect(texts).toEqual([])
 
 			pair.failSaves(() => false)

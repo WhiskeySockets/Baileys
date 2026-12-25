@@ -143,6 +143,26 @@ describe('a session that moves to its LID while it is used', () => {
 		await expectOneWorkingSession(alice, bob)
 	})
 
+	it("is not used by a phone number that never had the pair saved, once the LID is someone else's", async () => {
+		const { alice, bob } = await makePair()
+		await alice.repo.migrateSession(pn, lid)
+		const taken = [{ pn: '6666666666@s.whatsapp.net', lid }]
+		const undone = alice.keys.transaction(async () => {
+			await alice.repo.lidMapping.storeLIDPNMappings(taken)
+			expect(alice.repo.lidMapping.peekLIDUser('2222222222')).toBeUndefined()
+			throw new Error('undone')
+		}, 'app')
+		await expect(undone).rejects.toThrow('undone')
+		expect(await decrypt(bob, aliceJid, await encrypt(alice, pn, 'still there'))).toBe('still there')
+
+		await alice.repo.lidMapping.storeLIDPNMappings(taken)
+		await expect(encrypt(alice, pn, 'for the one who lost it')).rejects.toThrow()
+
+		// and gets it back with its pair
+		await saveMapping(alice)
+		await expectOneWorkingSession(alice, bob)
+	})
+
 	it('moves with what an operation that came first did to it', async () => {
 		const { alice, bob } = await makePair()
 		const save = alice.holdSave(pnRow)

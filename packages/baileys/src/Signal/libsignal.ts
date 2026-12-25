@@ -639,7 +639,7 @@ export function makeLibSignalRepository(
 			try {
 				const records = await parsedKeys.get(type, ids)
 				if (type === 'session') reads.failedInARow = 0
-				else for (const id of ids) failedReads.delete(`device-list/${id}`)
+				for (const { pnUser } of targets) failedReads.delete(`${type}/${pnUser}`)
 				return records
 			} catch (error) {
 				unreadable = type
@@ -744,10 +744,6 @@ export function makeLibSignalRepository(
 
 				// inside a transaction of the caller, this one can end well and still not be saved
 				parsedKeys.onTransactionEnd?.(end)
-				// Many stores save one record after the other, in this order, and can stop in between. The pair has to come
-				// last: once it is saved, nobody looks for the sessions at the phone number any more. The identity keys come
-				// first, as a session at the LID without its key would not be repaired by the next move.
-				if (Object.keys(session).length) await parsedKeys.set({ 'identity-key': {}, session: {} })
 				// this can fail, and then the sessions must not be part of a transaction of the caller
 				if (moves.length) await savePairs?.(moves.map(({ pnUser }) => pnUser))
 				if (Object.keys(session).length) await parsedKeys.set({ session, 'identity-key': identities })
@@ -756,7 +752,6 @@ export function makeLibSignalRepository(
 			if (!count) return moveSessions(targets, savePairs, reads)
 			if (parsedKeys.onTransactionEnd) for (const move of moves) move.ready()
 			else end(true)
-			for (const pnUser of pnUsers) failedReads.delete(`session/${pnUser}`)
 			return { count, failed }
 		} catch (error) {
 			end(false)

@@ -38,8 +38,12 @@ export const getDecryptionJid = async (sender: string, repository: SignalReposit
 		return sender
 	}
 
-	const mapped = await repository.lidMapping.getLIDForPN(sender)
-	return mapped || sender
+	try {
+		return (await repository.lidMapping.getLIDForPN(sender)) || sender
+	} catch {
+		// The message can still be opened at the phone number, or asked for again. An error to the server would lose it.
+		return sender
+	}
 }
 
 const storeMappingFromEnvelope = async (

@@ -205,6 +205,41 @@ describe.each(['file', 'sqlite'])('saving many LID pairs of contacts with sessio
 		expect(message.type).toBe('pkmsg')
 	})
 
+	it('does not count failed reads of a session that could be read in between', async () => {
+		await addSessions(await load())
+		const failing = { get: true, set: false }
+		const { repo } = await open(await load(), {
+			get: type => type === 'session' && failing.get,
+			set: () => failing.set
+		})
+		let now = 0
+		jest.spyOn(performance, 'now').mockImplementation(() => now)
+		const fails = async (error: string) => {
+			await expect(repo.lidMapping.storeLIDPNMappings([pairs[7]!])).rejects.toThrow(error)
+			now += 30_000
+		}
+
+		await fails('cannot read')
+		await fails('cannot read')
+		Object.assign(failing, { get: false, set: true })
+		await fails('cannot save')
+		Object.assign(failing, { get: true, set: false })
+		await fails('cannot read')
+		await fails('cannot read')
+	})
+
+	it('saves the pairs last, also in a transaction of the app that saved another one first', async () => {
+		const state = await load()
+		await addSessions(state)
+		const saved: string[][] = []
+		const { repo, keys } = await open(state, { set: data => !saved.push(Object.keys(data)) })
+		await keys.transaction(async () => {
+			await repo.lidMapping.storeLIDPNMappings([{ pn: '4499999999@s.whatsapp.net', lid: '5599999999@lid' }])
+			await repo.lidMapping.storeLIDPNMappings([pairs[7]!])
+		}, 'app')
+		expect(saved).toEqual([['identity-key', 'session', 'lid-mapping']])
+	})
+
 	/** Contact 7 with sessions of two devices, and a device list that names both. */
 	const addTwoDevices = async () => {
 		const state = await load()

@@ -31,6 +31,7 @@ export type MoveSessions = (
 export const LID_MAPPING_LOCK = { type: '__legacy__', id: 'lid-mapping' } as unknown as RecordRef
 
 type SessionMove = {
+	pnUser: string
 	lidUser: string
 	/** the devices whose sessions were looked for */
 	devices: ReadonlySet<string>
@@ -38,6 +39,8 @@ type SessionMove = {
 	saving?: Promise<void>
 	/** The move is saved. One inside a transaction of the caller can still be undone when it can be used already. */
 	saved?: boolean
+	/** The saves that give the LID to another phone number. This one no longer counts then, unless they are undone. */
+	lostTo: Set<object>
 	/** the one before, which still holds if this one fails; unset once this one is saved */
 	previous?: SessionMove
 }
@@ -56,6 +59,8 @@ export class LIDMappingStore {
 
 	/** Sessions that were moved to a LID, per phone number, until the mapping that says so is saved. */
 	private readonly moves = new Map<string, SessionMove>()
+	/** The same moves, and the ones before them that still count, per LID. */
+	private readonly movesTo = new Map<string, Set<SessionMove>>()
 	/**
 	 * How often a LID that others may have been told was taken back: the move or the pair could not be saved, or the
 	 * LID went to another phone number.
@@ -96,12 +101,14 @@ export class LIDMappingStore {
 	): { ready: () => void; end: (saved: boolean) => void } {
 		let settle!: () => void
 		const move: SessionMove = {
+			pnUser,
 			lidUser,
+			lostTo: new Set(),
 			devices,
 			saving: new Promise(resolve => (settle = resolve)),
 			previous: this.moves.get(pnUser)
 		}
-		this.moves.set(pnUser, move)
+		this.remember(move)
 		const ready = () => {
 			move.saving = undefined
 			settle()
@@ -112,13 +119,15 @@ export class LIDMappingStore {
 			end: saved => {
 				move.saved = saved
 				if (saved) {
+					for (let { previous } = move; previous; { previous } = previous) this.dropFromLID(previous)
 					move.previous = undefined
 				} else {
 					this.undone++
+					this.dropFromLID(move)
 					if (this.moves.get(pnUser) === move) {
 						let { previous } = move
 						while (previous?.saved === false) previous = previous.previous
-						if (previous) this.moves.set(pnUser, previous)
+						if (previous) this.remember(previous)
 						else this.moves.delete(pnUser)
 					}
 				}
@@ -128,13 +137,36 @@ export class LIDMappingStore {
 		}
 	}
 
+	private remember(move: SessionMove) {
+		this.moves.set(move.pnUser, move)
+		const toLID = this.movesTo.get(move.lidUser) ?? new Set()
+		this.movesTo.set(move.lidUser, toLID.add(move))
+	}
+
+	private forget(move: SessionMove) {
+		if (this.moves.get(move.pnUser) !== move) return
+		this.moves.delete(move.pnUser)
+		for (let old: SessionMove | undefined = move; old; old = old.previous) this.dropFromLID(old)
+	}
+
+	private dropFromLID(move: SessionMove) {
+		const toLID = this.movesTo.get(move.lidUser)
+		if (toLID?.delete(move) && !toLID.size) this.movesTo.delete(move.lidUser)
+	}
+
+	/** Where the sessions of a phone number were moved, unless the LID went to someone else since. */
+	private currentMove(pnUser: string) {
+		const move = this.moves.get(pnUser)
+		return move?.lostTo.size ? undefined : move
+	}
+
 	/**
 	 * The LID a phone number's sessions are under, as far as it is known without asking the key store.
 	 *
 	 * @internal
 	 */
 	peekLIDUser(pnUser: string): string | undefined {
-		return this.moves.get(pnUser)?.lidUser ?? this.mappingCache.get(`pn:${pnUser}`)
+		return this.currentMove(pnUser)?.lidUser ?? this.mappingCache.get(`pn:${pnUser}`)
 	}
 
 	/**
@@ -158,12 +190,13 @@ export class LIDMappingStore {
 
 	/** The pair is known, so its move needn't be remembered. One that isn't saved yet still has to be undone if it fails. */
 	private forgetSavedMove(pnUser: string) {
-		if (this.moves.get(pnUser)?.saved) this.moves.delete(pnUser)
+		const move = this.currentMove(pnUser)
+		if (move?.saved) this.forget(move)
 	}
 
 	/** Whether the sessions of a contact still have to move to the LID. */
 	private needsMove({ pnUser, lidUser, devices }: SessionMoveTarget) {
-		const move = this.moves.get(pnUser)
+		const move = this.currentMove(pnUser)
 		return move?.lidUser !== lidUser || !move.saved || !devices.every(device => move.devices.has(String(device)))
 	}
 
@@ -331,12 +364,21 @@ export class LIDMappingStore {
 				batchData[`${lidUser}_reverse`] = pnUser
 			}
 
-			const moves = Object.keys(pairMap).map(pnUser => [pnUser, this.moves.get(pnUser)] as const)
+			const moves = Object.keys(pairMap).map(pnUser => this.moves.get(pnUser))
+			/** Moves of other phone numbers to a LID of these pairs. */
+			const lost = new Set<SessionMove>()
 			planned.updateCache = () => {
 				for (const key of cacheEvictions) this.mappingCache.del(key)
 				// whoever waits for a session with the LID of one of these has to ask again
 				if ([...cacheEvictions].some(key => key.startsWith('pn:'))) this.undone++
 				for (const [pnUser, lidUser] of Object.entries(pairMap)) {
+					for (const move of this.movesTo.get(lidUser) ?? []) {
+						if (move.pnUser === pnUser || move.lostTo.has(planned)) continue
+						move.lostTo.add(planned)
+						lost.add(move)
+						this.undone++
+					}
+
 					this.mappingCache.set(`pn:${pnUser}`, lidUser)
 					this.mappingCache.set(`lid:${lidUser}`, pnUser)
 				}
@@ -345,7 +387,8 @@ export class LIDMappingStore {
 			planned.forgetMoves = () => {
 				// the cache comes first: there must be no moment in which neither knows the LID
 				planned.updateCache()
-				for (const [pnUser, move] of moves) if (this.moves.get(pnUser) === move) this.moves.delete(pnUser)
+				for (const move of moves) if (move) this.forget(move)
+				for (const move of lost) if (move.saved) this.forget(move)
 			}
 
 			await this.keys.set({ 'lid-mapping': batchData })
@@ -358,10 +401,11 @@ export class LIDMappingStore {
 					if (this.mappingCache.get(`lid:${lidUser}`) === pnUser) this.mappingCache.del(`lid:${lidUser}`)
 				}
 
-				for (const [pnUser, move] of moves) {
+				for (const move of lost) move.lostTo.delete(planned)
+				for (const move of moves) {
 					// freed by someone who saw the pair in the cache; a pair that is there now is a newer one
-					const isNewest = !this.moves.has(pnUser) && !this.mappingCache.get(`pn:${pnUser}`)
-					if (move?.saved && isNewest) this.moves.set(pnUser, move)
+					const isNewest = move && !this.moves.has(move.pnUser) && !this.mappingCache.get(`pn:${move.pnUser}`)
+					if (isNewest && move.saved) this.remember(move)
 				}
 			})
 		}
@@ -650,5 +694,6 @@ export class LIDMappingStore {
 	close(): void {
 		this.mappingCache.close()
 		this.moves.clear()
+		this.movesTo.clear()
 	}
 }
