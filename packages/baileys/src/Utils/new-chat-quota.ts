@@ -24,12 +24,12 @@ export const getNewChatQuota = (info: NewChatMessageCapInfo, now: Date = new Dat
 	const cycle = cycleEnd ? { cycleEndsAt: new Date(cycleEnd * 1000) } : {}
 
 	if (total !== undefined && total < 0) {
-		// a limit that is reached but has no size contradicts itself
-		const isUnlimited = info.capping_status === NewChatMessageCappingStatusType.NONE
+		// a limit that is reached but has no size contradicts itself, and other negative numbers have no meaning
+		const isUnlimited = total === -1 && info.capping_status === NewChatMessageCappingStatusType.NONE
 		return { state: isUnlimited ? 'unlimited' : 'unknown', ...cycle }
 	}
 
-	if (cycle.cycleEndsAt && now > cycle.cycleEndsAt) {
+	if (cycle.cycleEndsAt && now >= cycle.cycleEndsAt) {
 		return { state: 'expired', ...cycle }
 	}
 

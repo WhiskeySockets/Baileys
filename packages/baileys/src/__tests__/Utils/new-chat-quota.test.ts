@@ -60,10 +60,21 @@ describe('getNewChatQuota', () => {
 		expect(getNewChatQuota(info, now)).toEqual({ state: 'expired', cycleEndsAt: new Date(1_699_999_999_000) })
 	})
 
-	it.each([{}, limited({ used_quota: undefined }), limited({ total_quota: undefined })])(
-		'does not guess when numbers are missing',
-		info => {
-			expect(getNewChatQuota(info, now).state).toBe('unknown')
-		}
-	)
+	it('ends a cycle at its last moment', () => {
+		const at = (ms: number) => getNewChatQuota(limited(), new Date(cycleEnd * 1000 + ms)).state
+		expect([at(-1), at(0)]).toEqual(['limited', 'expired'])
+	})
+
+	it('only reads -1 as no limit, not other negative numbers', () => {
+		expect(getNewChatQuota(limited({ total_quota: -2 }), now).state).toBe('unknown')
+	})
+
+	it.each([
+		{},
+		limited({ used_quota: undefined }),
+		limited({ total_quota: undefined }),
+		limited({ total_quota: -1, capping_status: undefined })
+	])('does not guess when numbers are missing', info => {
+		expect(getNewChatQuota(info, now).state).toBe('unknown')
+	})
 })
