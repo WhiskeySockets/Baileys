@@ -54,6 +54,7 @@ import {
 	unixTimestampSeconds,
 	xmppSignedPreKey
 } from '../Utils'
+import { LiveMap } from '../Utils/live-map'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
 import { makePreKeyDigestCheck, reserveRepairPreKeyIds } from '../Utils/prekey-digest'
@@ -245,14 +246,14 @@ export const makeSocket = (config: SocketConfig) => {
 	/**
 	 * Tracks the message tags currently awaiting a server response. Used to
 	 * detect — and warn about — duplicate stanzas the server stutter-sends for
-	 * the same tag. The Set is cleared in `waitForMessage`'s finally block.
+	 * the same tag. A tag is freed in `waitForMessage`'s finally block.
 	 */
-	const inFlightQueryTags = new Set<string>()
+	const inFlightQueryTags = new LiveMap<string, true>()
 	/** callbacks to abort in-flight waiters (`waitForMessage`, `waitForSocketOpen`, `awaitNextMessage`) when a connection ends */
-	const pendingWaiterAborts = new Set<(err?: Error) => void>()
+	const pendingWaiterAborts = new LiveMap<(err?: Error) => void, true>()
 
 	const abortPendingWaiters = (error?: Error) => {
-		for (const abort of [...pendingWaiterAborts]) {
+		for (const abort of [...pendingWaiterAborts.keys()]) {
 			abort(error)
 		}
 	}
@@ -291,7 +292,7 @@ export const makeSocket = (config: SocketConfig) => {
 			})
 		}
 
-		inFlightQueryTags.add(msgId)
+		inFlightQueryTags.set(msgId, true)
 
 		let onRecv: ((data: T) => void) | undefined
 		let onErr: ((err?: Error) => void) | undefined
@@ -327,7 +328,7 @@ export const makeSocket = (config: SocketConfig) => {
 					reject(new Boom('Query Cancelled', { statusCode: DisconnectReason.connectionClosed }))
 				}
 
-				pendingWaiterAborts.add(onErr)
+				pendingWaiterAborts.set(onErr, true)
 				signal?.addEventListener('abort', onAbort, { once: true })
 				ws.on(`TAG:${msgId}`, onRecv)
 				ws.on('close', onErr)
@@ -832,7 +833,7 @@ export const makeSocket = (config: SocketConfig) => {
 							statusCode: DisconnectReason.connectionClosed
 						})
 				)
-			pendingWaiterAborts.add(onAbort)
+			pendingWaiterAborts.set(onAbort, true)
 			ws.on('frame', onOpen)
 			ws.on('close', onClose)
 			ws.on('error', onClose)
@@ -1529,7 +1530,7 @@ export const makeSocket = (config: SocketConfig) => {
 							statusCode: DisconnectReason.connectionClosed
 						})
 				)
-			pendingWaiterAborts.add(onAbort)
+			pendingWaiterAborts.set(onAbort, true)
 			ws.on('open', onOpen)
 			ws.on('close', onClose)
 			ws.on('error', onClose)
