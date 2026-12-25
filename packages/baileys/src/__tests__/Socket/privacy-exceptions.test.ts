@@ -223,6 +223,14 @@ describe('updatePrivacyExceptions', () => {
 		])
 	})
 
+	it('keeps what it knows about someone who is added again', async () => {
+		query.mockResolvedValueOnce(setReply({ name: 'last', value: 'contact_blacklist', dhash: 'v2' }))
+
+		const { users } = await sock.updatePrivacyExceptions(current, { add: [lid(2)] })
+
+		expect(users).toEqual(current.users)
+	})
+
 	it.each([
 		['the category', () => query.mockResolvedValueOnce(errorCategory(409))],
 		['the whole request', () => query.mockRejectedValueOnce(refused(409))]
