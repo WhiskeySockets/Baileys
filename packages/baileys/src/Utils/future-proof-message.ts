@@ -31,7 +31,8 @@ export const getFutureProofMessage = (
 		// sound stickers and sound sticker packs: wrapped so older clients skip them
 		message?.audioStickerMessage ||
 		message?.botGroupParticipantMessage ||
-		message?.audioStickerPackMessage
+		message?.audioStickerPackMessage ||
+		message?.forwardedInteractiveA2UiMessage
 	)
 }
 
