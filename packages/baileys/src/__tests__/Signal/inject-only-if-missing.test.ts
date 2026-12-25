@@ -52,6 +52,26 @@ describe('injectE2ESession with onlyIfMissing', () => {
 		expect(await baseKey()).not.toBe(first)
 	})
 
+	it('replaces a session with another identity key, as after an identity change', async () => {
+		const { repository, session, baseKey, first } = await setup()
+		const { signedIdentityKey, signedPreKey, registrationId } = initAuthCreds()
+		const renewed = {
+			registrationId,
+			identityKey: generateSignalPubKey(signedIdentityKey.public),
+			signedPreKey: {
+				keyId: signedPreKey.keyId,
+				publicKey: generateSignalPubKey(signedPreKey.keyPair.public),
+				signature: signedPreKey.signature
+			}
+		}
+		expect(renewed.identityKey).not.toEqual(session.identityKey)
+		await repository.injectE2ESession({ jid: JID, session: renewed, onlyIfMissing: true })
+		const second = await baseKey()
+		expect(second).not.toBe(first)
+		await repository.injectE2ESession({ jid: JID, session: renewed, onlyIfMissing: true })
+		expect(await baseKey()).toBe(second)
+	})
+
 	it('replaces a stored session that is closed', async () => {
 		const { repository, rows, session, baseKey, first } = await setup()
 		const row = structuredClone(rows.get(`session:${ID}`)) as LegacyRow

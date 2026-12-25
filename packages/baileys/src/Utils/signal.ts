@@ -180,7 +180,7 @@ export const extractE2ESessionFromRetryReceipt = (receipt: BinaryNode) => {
  *
  * @param node - WhatsApp's answer
  * @param repository - the Signal repository, `sock.signalRepository`
- * @param onlyIfMissing - keeps a working session that was set up since the keys were asked for
+ * @param onlyIfMissing - keeps a working session with the same identity key that was set up since the keys were asked for
  * @throws the first error WhatsApp gave for a device, after the other devices are done
  */
 export const parseAndInjectE2ESessions = async (
