@@ -1308,7 +1308,7 @@ type SqliteAuthStateOptions = {
 	 * Stores this account beside others in one database file. All accounts of a
 	 * file share one connection, and each sees only its own records. Without
 	 * it, the file belongs to one account. Any text without NUL characters and
-	 * broken Unicode works.
+	 * broken Unicode works. Don't open the same account twice in one process.
 	 */
 	accountId?: string
 	/**

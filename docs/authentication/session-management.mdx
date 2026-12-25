@@ -53,7 +53,7 @@ Use one file per account, or pass `accountId`.
 
 ### Many accounts in one file
 
-With one file per account, every account keeps three files open. If you run hundreds of accounts, pass `accountId` and give them all the same `dbPath`. They share one connection, and each account sees only its own records:
+With one file per account, every account keeps three files open. If you run hundreds of accounts, pass `accountId` and give them all the same `dbPath`. They share one connection, and each account sees only its own records. Don't open the same account twice in one process:
 
 ```typescript
 import { useSqliteAuthState } from 'baileys'

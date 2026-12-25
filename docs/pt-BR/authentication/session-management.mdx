@@ -53,7 +53,7 @@ Use um arquivo por conta, ou passe `accountId`.
 
 ### Várias contas em um arquivo
 
-Com um arquivo por conta, cada conta mantém três arquivos abertos. Se você roda centenas de contas, passe `accountId` e use o mesmo `dbPath` em todas. Elas compartilham uma conexão, e cada conta vê apenas os próprios registros:
+Com um arquivo por conta, cada conta mantém três arquivos abertos. Se você roda centenas de contas, passe `accountId` e use o mesmo `dbPath` em todas. Elas compartilham uma conexão, e cada conta vê apenas os próprios registros. Não abra a mesma conta duas vezes em um processo:
 
 ```typescript
 import { useSqliteAuthState } from 'baileys'

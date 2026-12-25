@@ -480,6 +480,29 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 		store.close()
 	})
 
+	it('says so when a new login has to wait for a transaction of the app, and saves it with the next saveCreds()', async () => {
+		const database = await openHandle()
+		const own = await useSqliteAuthState({ dbPath, database, accountId: 'a' })
+		const store = await useSqliteAuthState({ dbPath, driver, accountId: 'b' })
+		const unlock = await lock()
+		const first = store.state.keys.set({ session: { a: bytes(1) } })
+		const waits = own.state.keys.set({ session: { a: bytes(1) } })
+		database.exec('BEGIN')
+		unlock()
+		// from here only the transaction of the app is in the way
+		await first
+		store.state.creds.account = { details: bytes(1), accountSignature: bytes(2) }
+		await expect(store.saveCreds()).rejects.toThrow('the application has a transaction open')
+		database.exec('COMMIT')
+		await store.saveCreds()
+		await waits
+		own.close()
+		store.close()
+		const again = await useSqliteAuthState({ dbPath, driver, accountId: 'b' })
+		expect(again.state.creds.account).toBeTruthy()
+		again.close()
+	}, 20_000)
+
 	it('lets other work go on while many waiting writes fail', async () => {
 		const store = await useSqliteAuthState({ dbPath, driver })
 		const Database = (await sqliteDriverLoaders[driver]()) as new (path: string) => NodeSqliteDatabase
