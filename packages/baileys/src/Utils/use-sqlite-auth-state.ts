@@ -379,6 +379,12 @@ async function openSqlite(dbPath: string, driver: SqliteAuthStateDriver | undefi
 
 const CREDS_ROW_KEY = '__creds__'
 
+/** One size, so that one prepared statement serves lists of any length. */
+const IDS_PER_SELECT = 64
+
+/** Below this, reading the rows one by one is as fast. */
+const MIN_IDS_FOR_SELECT_MANY = 16
+
 const CREATE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS creds (
   key TEXT PRIMARY KEY,
@@ -461,6 +467,9 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 				'INSERT INTO creds (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
 			),
 			keySelect: db.prepare('SELECT value FROM signal_keys WHERE type = ? AND id = ?'),
+			keySelectMany: db.prepare(
+				`SELECT id, value FROM signal_keys WHERE type = ? AND id IN (${Array(IDS_PER_SELECT).fill('?').join(', ')})`
+			),
 			keyUpsert: db.prepare(
 				'INSERT INTO signal_keys (type, id, value) VALUES (?, ?, ?) ON CONFLICT(type, id) DO UPDATE SET value = excluded.value'
 			),
@@ -502,6 +511,36 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 			}
 		})
 
+		/** the stored values in the order of `ids` */
+		const readRows = (type: string, ids: string[]): [id: string, json: string][] => {
+			const rows: [string, string][] = []
+			if (ids.length < MIN_IDS_FOR_SELECT_MANY) {
+				for (const id of ids) {
+					const row = stmts.keySelect.get(type, id) as { value: string } | undefined
+					if (row) rows.push([id, row.value])
+				}
+
+				return rows
+			}
+
+			const found = new Map<string, string>()
+			for (let i = 0; i < ids.length; i += IDS_PER_SELECT) {
+				const some = ids.slice(i, i + IDS_PER_SELECT)
+				// The statement always takes the same number of ids. One that is there twice gives its row once.
+				while (some.length < IDS_PER_SELECT) some.push(some[0]!)
+				for (const row of stmts.keySelectMany.iterate(type, ...some) as Iterable<{ id: string; value: string }>) {
+					found.set(row.id, row.value)
+				}
+			}
+
+			for (const id of new Set(ids)) {
+				const json = found.get(id)
+				if (json !== undefined) rows.push([id, json])
+			}
+
+			return rows
+		}
+
 		// `db` is captured by `close` below; the non-null narrowing inside this
 		// successful-init branch is local.
 		const handle = db
@@ -511,10 +550,8 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 				keys: {
 					get: async (type, ids) => {
 						const out: Record<string, SignalDataTypeMap[typeof type]> = {}
-						for (const id of ids) {
-							const row = stmts.keySelect.get(type, id) as { value: string } | undefined
-							if (!row) continue
-							let value: any = JSON.parse(row.value, BufferJSON.reviver)
+						for (const [id, json] of readRows(type, ids)) {
+							let value: any = JSON.parse(json, BufferJSON.reviver)
 							if (type === 'app-state-sync-key' && value) {
 								value = proto.Message.AppStateSyncKeyData.fromObject(value)
 							}

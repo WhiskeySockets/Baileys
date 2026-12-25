@@ -117,6 +117,24 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 		close()
 	})
 
+	it.each([3, 16, 64, 65, 200])('get of %i ids gives the stored ones, whatever is asked for', async count => {
+		const { state, close } = await useSqliteAuthState({ dbPath: ':memory:' })
+		const id = (i: number) => `user${i}`
+		const stored = Array.from({ length: count }, (_, i) => i).filter(i => i % 3 !== 1)
+		await state.keys.set({
+			'lid-mapping': Object.fromEntries(stored.map(i => [id(i), `lid${i}`])),
+			// the same ids under another type must not turn up
+			session: { [id(1)]: sampleSession(1) }
+		})
+
+		// from the last to the first, and one of them twice
+		const ids = Array.from({ length: count - 1 }, (_, i) => id(count - 1 - i)).concat(id(count - 1))
+		const got = await state.keys.get('lid-mapping', ids)
+		const expected = stored.filter(i => i > 0).reverse()
+		expect(Object.entries(got)).toEqual(expected.map(i => [id(i), `lid${i}`]))
+		close()
+	})
+
 	it('multi-type set commits atomically (BEGIN IMMEDIATE)', async () => {
 		const { state, close } = await useSqliteAuthState({ dbPath: ':memory:' })
 		const jid = 'peer@s.whatsapp.net'
