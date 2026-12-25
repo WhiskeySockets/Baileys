@@ -83,6 +83,23 @@ describe('group history share mode', () => {
 		})
 	})
 
+	it.each([true, false])('updates link and suggestion permissions independently for %s', async enabled => {
+		query.mockResolvedValue(mexResult({ xwa2_group_update_property: { state: 'ACTIVE' } }))
+		await sock.groupMemberLinkMode(GROUP, enabled ? 'all_member_link' : 'admin_link')
+		await sock.communityAllowGroupSuggestions(GROUP, enabled)
+		expect(
+			query.mock.calls.map(([iq]) => {
+				const node = getBinaryNodeChild(iq, 'query')!
+				expect(node.attrs.query_id).toBe(QueryIds.GROUP_UPDATE_PROPERTY)
+				return JSON.parse(node.content!.toString()).variables
+			})
+		).toEqual([
+			{ group_id: GROUP, update: { member_link_mode: enabled ? 'ALL_MEMBER_LINK' : 'ADMIN_LINK' } },
+			{ group_id: GROUP, update: { allow_non_admin_sub_group_creation: enabled } }
+		])
+		query.mockResolvedValue(mexResult({ xwa2_group_update_property: { state: 'SUSPENDED' } }))
+		await expect(sock.groupMemberLinkMode(GROUP, 'admin_link')).rejects.toMatchObject({ output: { statusCode: 405 } })
+	})
 	it('rejects when the group is not ACTIVE', async () => {
 		query.mockResolvedValue(mexResult({ xwa2_group_update_property: { id: GROUP, state: 'SUSPENDED' } }))
 		await expect(sock.groupMemberShareHistoryMode(GROUP, 'admin_share')).rejects.toThrow(/SUSPENDED/)

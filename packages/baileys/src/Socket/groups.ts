@@ -5,12 +5,14 @@ import type {
 	GroupBatchMetadataResult,
 	GroupCreateOptions,
 	GroupJoinResult,
+	GroupMemberLinkMode,
 	GroupMembershipRequest,
 	GroupMemberShareHistoryMode,
 	GroupMetadata,
 	GroupParticipant,
 	LIDMapping,
 	ParticipantAction,
+	ParticipantUpdateResult,
 	SocketConfig,
 	WAMessageKey
 } from '../Types'
@@ -281,6 +283,26 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		return getBinaryNodeChildren(node, 'membership_approval_request').map(v => v.attrs)
 	}
 
+	const updateGroupProperty = async (jid: string, update: Record<string, unknown>) => {
+		const result = await executeWMexQuery<{ id?: string; state?: string } | null>(
+			{
+				group_id: jid,
+				update
+			},
+			QueryIds.GROUP_UPDATE_PROPERTY,
+			XWAPaths.xwa2_group_update_property,
+			sock.query,
+			sock.generateMessageTag
+		)
+		// WAWebMexUpdateGroupPropertyJob: any state other than ACTIVE is a failure
+		if (result?.state && result.state !== 'ACTIVE') {
+			throw new Boom(`group property update failed, group is in ${result.state} state`, {
+				statusCode: 405,
+				data: result
+			})
+		}
+	}
+
 	const acceptCode = (code: string) => groupQuery('@g.us', 'set', [{ tag: 'invite', attrs: { code } }])
 
 	return {
@@ -293,6 +315,28 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 				tag: 'participant',
 				attrs: { jid }
 			}))
+			if (options.description)
+				content.push({
+					tag: 'description',
+					attrs: { id: generateMessageIDV2() },
+					content: [{ tag: 'body', attrs: {}, content: Buffer.from(options.description) }]
+				})
+			if (options.restrict) content.push({ tag: 'locked', attrs: {} })
+			if (options.announce) content.push({ tag: 'announcement', attrs: {} })
+			if (options.ephemeralDuration !== undefined) {
+				if (!Number.isSafeInteger(options.ephemeralDuration) || options.ephemeralDuration < 0)
+					throw new Boom('Invalid disappearing message duration', { statusCode: 400 })
+				if (options.ephemeralDuration)
+					content.push({ tag: 'ephemeral', attrs: { expiration: String(options.ephemeralDuration) } })
+			}
+			if (options.joinApprovalMode !== undefined)
+				content.push({
+					tag: 'membership_approval_mode',
+					attrs: {},
+					content: [{ tag: 'group_join', attrs: { state: options.joinApprovalMode ? 'on' : 'off' } }]
+				})
+			if (options.memberAddMode) content.push({ tag: 'member_add_mode', attrs: {}, content: options.memberAddMode })
+			if (options.memberLinkMode) content.push({ tag: 'member_link_mode', attrs: {}, content: options.memberLinkMode })
 			if (options.memberShareGroupHistoryMode) {
 				content.push({
 					tag: 'member_share_group_history_mode',
@@ -347,8 +391,8 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 
 				return {
 					jid: attrs.jid,
-					...(attrs.phone_number ? {phoneNumber: attrs.phone_number}:{}),
-					...(attrs.username ? {username: attrs.username}:{}),
+					...(attrs.phone_number ? { phoneNumber: attrs.phone_number } : {}),
+					...(attrs.username ? { username: attrs.username } : {}),
 					addedBy: attrs.requestor || attrs.jid,
 					addedByPn: attrs.requestor_pn,
 					addedByUsername: attrs.requestor_username,
@@ -378,8 +422,8 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 				return {
 					jid: attrs.jid,
 					status: attrs.error || '200',
-					phoneNumber: attrs.phone_number,
-					username: attrs.username
+					...(attrs.phone_number ? { phoneNumber: attrs.phone_number } : {}),
+					...(attrs.username ? { username: attrs.username } : {})
 				}
 			})
 			learnUsernames(updates.map(({ jid, username }) => ({ id: jid, username })))
@@ -409,7 +453,11 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 				return { status: p.attrs.error || '200', jid: p.attrs.jid }
 			})
 		},
-		groupParticipantsUpdate: async (jid: string, participants: string[], action: ParticipantAction) => {
+		groupParticipantsUpdate: async (
+			jid: string,
+			participants: string[],
+			action: ParticipantAction
+		): Promise<ParticipantUpdateResult[]> => {
 			const result = await groupQuery(jid, 'set', [
 				{
 					tag: action,
@@ -428,10 +476,19 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 			const updates = participantsAffected.map(p => {
 				addLIDMapping(lidMappings, p.attrs.jid, p.attrs.phone_number)
 				addLIDMapping(lidMappings, p.attrs.jid, p.attrs.lid)
+				const request =
+					action === 'add' && p.attrs.error === '421' ? getBinaryNodeChild(p, 'membership_approval_request') : undefined
+				const invite = action === 'add' && p.attrs.error === '403' && getBinaryNodeChild(p, 'add_request')
 				return {
 					status: p.attrs.error || '200',
 					jid: p.attrs.jid,
 					...(p.attrs.phone_number ? { phoneNumber: p.attrs.phone_number } : {}),
+					...(invite ? { addOutcome: 'invite_required' as const } : {}),
+					...(request?.attrs.error
+						? { requestError: request.attrs.error }
+						: request
+							? { addOutcome: 'pending' as const }
+							: {}),
 					content: p
 				}
 			})
@@ -541,6 +598,18 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		groupSettingUpdate: async (jid: string, setting: 'announcement' | 'not_announcement' | 'locked' | 'unlocked') => {
 			await groupQuery(jid, 'set', [{ tag: setting, attrs: {} }])
 		},
+		/** Set the invite link permission. */
+		groupMemberLinkMode: (jid: string, mode: GroupMemberLinkMode) =>
+			updateGroupProperty(jid, { member_link_mode: mode === 'all_member_link' ? 'ALL_MEMBER_LINK' : 'ADMIN_LINK' }),
+		/** Set the subgroup suggestion permission. */
+		communityAllowGroupSuggestions: (jid: string, enabled: boolean) =>
+			updateGroupProperty(jid, { allow_non_admin_sub_group_creation: enabled }),
+		/** Set the restriction on frequently forwarded messages. */
+		groupRestrictForwarded: async (jid: string, enabled: boolean) => {
+			await groupQuery(jid, 'set', [
+				{ tag: enabled ? 'no_frequently_forwarded' : 'frequently_forwarded_ok', attrs: {} }
+			])
+		},
 		groupMemberAddMode: async (jid: string, mode: 'admin_add' | 'all_member_add') => {
 			await groupQuery(jid, 'set', [{ tag: 'member_add_mode', attrs: {}, content: mode }])
 		},
@@ -567,23 +636,9 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		 * WA Web changes this with the MEX mutation WAWebMexUpdateGroupPropertyJobMutation.
 		 */
 		groupMemberShareHistoryMode: async (jid: string, mode: 'admin_share' | 'all_member_share') => {
-			const result = await executeWMexQuery<{ id?: string; state?: string } | null>(
-				{
-					group_id: jid,
-					update: { member_share_group_history_mode: mode === 'all_member_share' ? 'ALL_MEMBER_SHARE' : 'ADMIN_SHARE' }
-				},
-				QueryIds.GROUP_UPDATE_PROPERTY,
-				XWAPaths.xwa2_group_update_property,
-				sock.query,
-				sock.generateMessageTag
-			)
-			// WAWebMexUpdateGroupPropertyJob: any state other than ACTIVE is a failure
-			if (result?.state && result.state !== 'ACTIVE') {
-				throw new Boom(`group property update failed, group is in ${result.state} state`, {
-					statusCode: 405,
-					data: result
-				})
-			}
+			await updateGroupProperty(jid, {
+				member_share_group_history_mode: mode === 'all_member_share' ? 'ALL_MEMBER_SHARE' : 'ADMIN_SHARE'
+			})
 		},
 		groupJoinApprovalMode: async (jid: string, mode: 'on' | 'off') => {
 			await groupQuery(jid, 'set', [
@@ -630,6 +685,9 @@ export const extractGroupMetadata = (result: BinaryNode) => {
 
 	const groupId = group.attrs.id.includes('@') ? group.attrs.id : jidEncode(group.attrs.id, 'g.us')
 	const eph = getBinaryNodeChild(group, 'ephemeral')?.attrs.expiration
+	const memberLinkMode = getBinaryNodeChildString(group, 'member_link_mode')
+	const growth = getBinaryNodeChild(group, 'growth_locked')?.attrs
+	const trigger = getBinaryNodeChild(group, 'ephemeral')?.attrs.trigger
 	const memberAddMode = getBinaryNodeChildString(group, 'member_add_mode') === 'all_member_add'
 	const memberShareGroupHistoryMode = getBinaryNodeChildString(group, 'member_share_group_history_mode') as
 		| GroupMemberShareHistoryMode
@@ -666,10 +724,27 @@ export const extractGroupMetadata = (result: BinaryNode) => {
 		suspended: !!getBinaryNodeChild(group, 'suspended'),
 		joinApprovalMode: !!getBinaryNodeChild(group, 'membership_approval_mode'),
 		memberAddMode,
+		memberLinkMode:
+			memberLinkMode === 'admin_link' || memberLinkMode === 'all_member_link' ? memberLinkMode : undefined,
+		noFrequentlyForwarded: !!getBinaryNodeChild(group, 'no_frequently_forwarded'),
+		allowNonAdminSubGroupCreation: !!getBinaryNodeChild(group, 'allow_non_admin_sub_group_creation'),
+		hiddenGroup: !!getBinaryNodeChild(group, 'hidden_group'),
+		isGeneralChat: !!getBinaryNodeChild(group, 'general_chat'),
+		autoAddDisabled: !!getBinaryNodeChild(group, 'auto_add_disabled'),
+		groupSafetyCheck: !!getBinaryNodeChild(group, 'group_safety_check'),
+		growthLock: growth?.type && growth.expiration ? { type: growth.type, expiration: Number(growth.expiration) } : null,
+		ephemeralTrigger: trigger ? Number(trigger) : undefined,
 		...(memberShareGroupHistoryMode ? { memberShareGroupHistoryMode } : {}),
 		participants: getBinaryNodeChildren(group, 'participant').map(({ attrs }) => {
 			return {
 				id: attrs.jid!,
+				...(attrs.error ? { error: attrs.error } : {}),
+				...(attrs.join_time ? { joinTime: Number(attrs.join_time) } : {}),
+				...(attrs.group_history_sent === 'true'
+					? { historySentState: 'HISTORY_SENT' }
+					: attrs.group_history_sent === 'false'
+						? { historySentState: 'HISTORY_NOT_SENT' }
+						: {}),
 				phoneNumber: isLidJid(attrs.jid) && isPnJid(attrs.phone_number) ? attrs.phone_number : undefined,
 				lid: isPnJid(attrs.jid) && isLidJid(attrs.lid) ? attrs.lid : undefined,
 				username: attrs.participant_username || attrs.username || undefined,

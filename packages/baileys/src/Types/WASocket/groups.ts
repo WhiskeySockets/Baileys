@@ -5,6 +5,7 @@ import type {
 	GroupBatchMetadataResult,
 	GroupCreateOptions,
 	GroupJoinResult,
+	GroupMemberLinkMode,
 	GroupMembershipRequest,
 	GroupMetadata,
 	MemberLabelOptions,
@@ -24,6 +25,10 @@ export type JoinRequestResult = {
 export type ParticipantUpdateResult = JoinRequestResult & {
 	/** The person's phone number JID, when `jid` is a LID. */
 	phoneNumber?: string
+	/** Whether adding the member requires a private invite or admin approval. */
+	addOutcome?: 'invite_required' | 'pending'
+	/** Error returned on the membership request itself. */
+	requestError?: string
 	/** The raw answer. For a `403` add, it can carry an invite to send instead. */
 	content: BinaryNode
 }
@@ -49,6 +54,13 @@ export type GroupSetting = 'announcement' | 'not_announcement' | 'locked' | 'unl
  * @see https://baileys.wiki/features/groups
  */
 export type WASocketGroups = {
+	/** Choose who can share the invite link, independently of adding members. */
+	groupMemberLinkMode: (jid: string, mode: GroupMemberLinkMode) => Promise<void>
+	/** Block or allow frequently forwarded messages. */
+	groupRestrictForwarded: (jid: string, enabled: boolean) => Promise<void>
+	/** Allow or prevent members from proposing new subgroups. */
+	communityAllowGroupSuggestions: (jid: string, enabled: boolean) => Promise<void>
+
 	/** Join by link and distinguish admission from a pending request. */
 	groupJoinByCode: (code: string) => Promise<GroupJoinResult>
 	/** Accept a private invitation. Only confirmed admission produces a local add message. */
@@ -92,7 +104,7 @@ export type WASocketGroups = {
 	 *
 	 * @param subject - the group's name
 	 * @param participants - the people to add
-	 * @param options - who can send the message history to new members
+	 * @param options - initial description, permissions and disappearing message duration
 	 * @returns the new group
 	 *
 	 * @example

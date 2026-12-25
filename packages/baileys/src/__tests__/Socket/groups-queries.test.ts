@@ -341,6 +341,111 @@ describe('group queries', () => {
 		})
 	})
 
+	it('sends initial settings only when requested and parses permissions and member results', async () => {
+		const response = fullGroupNode('42', 'One')
+		response.content = [
+			{ tag: 'participant', attrs: { jid: '1@lid', join_time: '55', group_history_sent: 'false' } },
+			{ tag: 'participant', attrs: { jid: '2@lid', error: '403' } },
+			{ tag: 'member_link_mode', attrs: {}, content: Buffer.from('admin_link') },
+			{ tag: 'growth_locked', attrs: { type: 'invite', expiration: '500' } },
+			...[
+				'no_frequently_forwarded',
+				'allow_non_admin_sub_group_creation',
+				'hidden_group',
+				'group_safety_check',
+				'general_chat',
+				'auto_add_disabled'
+			].map(tag => ({ tag, attrs: {} }))
+		]
+		query.mockResolvedValue({ tag: 'iq', attrs: {}, content: [response] })
+		await expect(sock.groupCreate('One', [], { ephemeralDuration: -1 })).rejects.toMatchObject({
+			output: { statusCode: 400 }
+		})
+		expect(query).not.toHaveBeenCalled()
+		const result = await sock.groupCreate('One', ['1@lid'], {
+			description: 'First',
+			restrict: true,
+			announce: true,
+			joinApprovalMode: false,
+			ephemeralDuration: 86400,
+			memberAddMode: 'admin_add',
+			memberLinkMode: 'admin_link'
+		})
+		expect(result).toMatchObject({
+			memberLinkMode: 'admin_link',
+			noFrequentlyForwarded: true,
+			allowNonAdminSubGroupCreation: true,
+			hiddenGroup: true,
+			isGeneralChat: true,
+			autoAddDisabled: true,
+			groupSafetyCheck: true,
+			growthLock: { type: 'invite', expiration: 500 },
+			participants: [
+				{ id: '1@lid', joinTime: 55, historySentState: 'HISTORY_NOT_SENT' },
+				{ id: '2@lid', error: '403' }
+			]
+		})
+		expect(getBinaryNodeChild(query.mock.calls[0]![0], 'create')?.content).toEqual([
+			{ tag: 'participant', attrs: { jid: '1@lid' } },
+			{
+				tag: 'description',
+				attrs: { id: expect.any(String) },
+				content: [{ tag: 'body', attrs: {}, content: Buffer.from('First') }]
+			},
+			{ tag: 'locked', attrs: {} },
+			{ tag: 'announcement', attrs: {} },
+			{ tag: 'ephemeral', attrs: { expiration: '86400' } },
+			{ tag: 'membership_approval_mode', attrs: {}, content: [{ tag: 'group_join', attrs: { state: 'off' } }] },
+			{ tag: 'member_add_mode', attrs: {}, content: 'admin_add' },
+			{ tag: 'member_link_mode', attrs: {}, content: 'admin_link' }
+		])
+		await sock.groupCreate('One', [])
+		expect(getBinaryNodeChild(query.mock.calls[1]![0], 'create')?.content).toEqual([])
+	})
+
+	it('preserves per-person invitation, pending and failed approval outcomes', async () => {
+		query.mockResolvedValueOnce({
+			tag: 'iq',
+			attrs: {},
+			content: [
+				{
+					tag: 'add',
+					attrs: {},
+					content: [
+						{ tag: 'participant', attrs: { jid: '1@lid', error: '403' }, content: [{ tag: 'add_request', attrs: {} }] },
+						{
+							tag: 'participant',
+							attrs: { jid: '2@lid', error: '421' },
+							content: [{ tag: 'membership_approval_request', attrs: {} }]
+						},
+						{
+							tag: 'participant',
+							attrs: { jid: '3@lid', error: '421' },
+							content: [{ tag: 'membership_approval_request', attrs: { error: '419' } }]
+						}
+					]
+				}
+			]
+		})
+		const results = await sock.groupParticipantsUpdate(jid, ['1@lid', '2@lid', '3@lid'], 'add')
+		expect(results).toMatchObject([
+			{ status: '403', addOutcome: 'invite_required' },
+			{ status: '421', addOutcome: 'pending' },
+			{ status: '421', requestError: '419' }
+		])
+		expect(results[2]?.addOutcome).toBeUndefined()
+	})
+
+	it.each([true, false])('sets the forwarding restriction to %s', async enabled => {
+		query.mockResolvedValueOnce({ tag: 'iq', attrs: {} })
+		await sock.groupRestrictForwarded(jid, enabled)
+		expect(query).toHaveBeenCalledWith({
+			tag: 'iq',
+			attrs: { to: jid, type: 'set', xmlns: 'w:g2' },
+			content: [{ tag: enabled ? 'no_frequently_forwarded' : 'frequently_forwarded_ok', attrs: {} }]
+		})
+	})
+
 	it('groupRevokeInviteV4 returns false when the server reports a per-participant error', async () => {
 		query.mockResolvedValueOnce({
 			tag: 'iq',

@@ -3,6 +3,14 @@ import type { WAMessageAddressingMode } from './Message'
 
 /** A member of a group. */
 export type GroupParticipant = Contact & {
+	/** Error code for a failed addition when creating the group. */
+	error?: string
+	/** When this member joined, in Unix seconds. */
+	joinTime?: number
+	/** WhatsApp's history sharing state for this member. */
+	historySentState?: string
+	/** Reason for the addition or removal, when supplied. */
+	reason?: string
 	/** Whether the member is an admin. Not always filled: use `admin`. */
 	isAdmin?: boolean
 	/** Whether the member created the group. Not always filled: use `admin`. */
@@ -84,6 +92,28 @@ export interface GroupMetadata {
 	allowAdminReports?: boolean
 	/** Members can add people too, not only admins. */
 	memberAddMode?: boolean
+	/** Who may share the group invite link. */
+	memberLinkMode?: GroupMemberLinkMode
+	/** Whether frequently forwarded messages are blocked. */
+	noFrequentlyForwarded?: boolean
+	/** Whether members may propose subgroups. */
+	allowNonAdminSubGroupCreation?: boolean
+	/** Whether this subgroup is hidden. */
+	hiddenGroup?: boolean
+	/** Whether the group safety check is enabled. */
+	groupSafetyCheck?: boolean
+	/** Whether this is the general chat of a community. */
+	isGeneralChat?: boolean
+	/** Whether automatic additions to general chat are disabled. */
+	autoAddDisabled?: boolean
+	/** Temporary invitation restriction. Null when the restriction is lifted. */
+	growthLock?: { type: string; expiration: number } | null
+	/** The threshold WhatsApp supplied when restricting group edits. */
+	restrictThreshold?: string
+	/** The trigger for the disappearing message setting. */
+	ephemeralTrigger?: number
+	/** How the approval policy change was triggered. */
+	joinApprovalTrigger?: string
 	/** An admin has to approve people who want to join. */
 	joinApprovalMode?: boolean
 	/** Who may send the recent message history to new members (`<member_share_group_history_mode>`). */
@@ -135,6 +165,20 @@ export type MemberLabelOptions = {
 
 /** Settings for a new group. */
 export type GroupCreateOptions = {
+	/** Initial description. */
+	description?: string
+	/** Limit editing the group settings to admins. */
+	restrict?: boolean
+	/** Limit sending messages to admins. */
+	announce?: boolean
+	/** Require approval before admitting new members. */
+	joinApprovalMode?: boolean
+	/** Lifetime of disappearing messages in seconds. */
+	ephemeralDuration?: number
+	/** Who can add members. */
+	memberAddMode?: 'admin_add' | 'all_member_add'
+	/** Who can share invite links. */
+	memberLinkMode?: GroupMemberLinkMode
 	/**
 	 * Sent as `<member_share_group_history_mode>` inside `<create>`.
 	 * WA Web always sends it and defaults to `all_member_share`; Baileys only sends it when set.
@@ -204,3 +248,6 @@ export interface GroupBatchMetadataResult {
 	/** Requested JIDs missing from the response. */
 	missing: string[]
 }
+
+/** Who can share a group's invite link. */
+export type GroupMemberLinkMode = 'all_member_link' | 'admin_link'
