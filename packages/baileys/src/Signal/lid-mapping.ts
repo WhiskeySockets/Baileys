@@ -273,6 +273,11 @@ export class LIDMappingStore {
 		if (move?.saved && move.lidUser === lidUser) this.forget(move)
 	}
 
+	/** Whether the last write of a pair failed. It can have saved a part of it only, so the pair has to be written again. */
+	private hasFailed(pnUser: string, lidUser: string) {
+		return this.mappingCache.get(`failed:${pnUser}`) === lidUser
+	}
+
 	/** Whether the sessions of a contact still have to move to the LID. */
 	private needsMove({ pnUser, lidUser, devices }: SessionMoveTarget) {
 		const move = this.currentMove(pnUser)
@@ -390,7 +395,9 @@ export class LIDMappingStore {
 			checked++
 			const { pnUser, lidUser } = pair
 			const known =
-				this.mappingCache.get(`pn:${pnUser}`) === lidUser && this.mappingCache.get(`lid:${lidUser}`) === pnUser
+				this.mappingCache.get(`pn:${pnUser}`) === lidUser &&
+				this.mappingCache.get(`lid:${lidUser}`) === pnUser &&
+				!this.hasFailed(pnUser, lidUser)
 			if (known) {
 				this.forgetSavedMove(pnUser)
 				unsaved.delete(pnUser)
@@ -436,7 +443,8 @@ export class LIDMappingStore {
 						)
 					)
 
-					if (stored[pnUser] === lidUser && staleLidUsers.size === 0 && stalePnUsers.size === 0) {
+					const isStored = stored[pnUser] === lidUser && !this.hasFailed(pnUser, lidUser)
+					if (isStored && staleLidUsers.size === 0 && stalePnUsers.size === 0) {
 						this.logger.debug({ pnUser, lidUser }, 'LID mapping already exists, skipping')
 						this.mappingCache.set(`pn:${pnUser}`, lidUser)
 						this.forgetSavedMove(pnUser)
@@ -461,6 +469,9 @@ export class LIDMappingStore {
 			}
 
 			const written: Array<ReturnType<typeof plan>> = []
+			const noteFailure = ({ pairMap }: ReturnType<typeof plan>) => {
+				for (const [pnUser, lidUser] of Object.entries(pairMap)) this.mappingCache.set(`failed:${pnUser}`, lidUser)
+			}
 
 			/** Writes planned pairs. Runs in a transaction that has the lock for them. */
 			const write = async (planned: ReturnType<typeof plan>) => {
@@ -543,7 +554,11 @@ export class LIDMappingStore {
 				planned.forgetMoves = () => {
 					// the cache comes first: there must be no moment in which neither knows the LID
 					planned.updateCache()
-					for (const pnUser of pnUsers) this.forgetSavedMove(pnUser)
+					for (const pnUser of pnUsers) {
+						this.mappingCache.del(`failed:${pnUser}`)
+						this.forgetSavedMove(pnUser)
+					}
+
 					for (const move of lost) if (move.saved) this.forget(move)
 				}
 
@@ -552,6 +567,7 @@ export class LIDMappingStore {
 				this.keys.onTransactionEnd?.(saved => {
 					if (saved) return planned.forgetMoves()
 					this.undone++
+					noteFailure(planned)
 					for (const takeBack of takeBacks) takeBack()
 					for (const [pnUser, lidUser] of Object.entries(pairMap)) {
 						if (this.mappingCache.get(`pn:${pnUser}`) === lidUser) this.mappingCache.del(`pn:${pnUser}`)
@@ -572,13 +588,21 @@ export class LIDMappingStore {
 			const others: Pair[] = []
 			const movesNow = this.moveSessions && !this.keys.isInTransaction()
 			for (const pair of chunkPairs) {
-				if (movesNow && stored[pair.pnUser] !== pair.lidUser && this.needsMove(pair)) toMove.set(pair.pnUser, pair)
+				const { pnUser, lidUser } = pair
+				const isNew = stored[pnUser] !== lidUser || this.hasFailed(pnUser, lidUser)
+				if (movesNow && isNew && this.needsMove(pair)) toMove.set(pnUser, pair)
 				else others.push(pair)
 			}
 
 			const planned = plan(others)
 			if (planned.emittedPairs.length) {
-				await this.keys.transaction(() => write(planned), 'lid-mapping')
+				try {
+					await this.keys.transaction(() => write(planned), 'lid-mapping')
+				} catch (err) {
+					noteFailure(planned)
+					throw err
+				}
+
 				written.push(planned)
 			}
 
@@ -591,7 +615,10 @@ export class LIDMappingStore {
 					return write(planned)
 				})
 				// those of a save that failed are all in `failed`
-				written.push(...plans.filter(({ pairMap }) => !Object.keys(pairMap).some(pnUser => failed.has(pnUser))))
+				for (const planned of plans) {
+					if (Object.keys(planned.pairMap).some(pnUser => failed.has(pnUser))) noteFailure(planned)
+					else written.push(planned)
+				}
 			}
 
 			for (const { forgetMoves, updateCache } of written) {

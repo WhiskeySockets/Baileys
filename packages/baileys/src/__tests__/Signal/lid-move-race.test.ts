@@ -501,6 +501,23 @@ describe('a session that moves to its LID while it is used', () => {
 		await expectOneWorkingSession(alice, bob)
 	})
 
+	it('moves the session the next time when a failed save has stored the pair only', async () => {
+		const { alice, bob } = await makePair()
+		const save = alice.holdSave(lidRow)
+		const saved = saveMapping(alice)
+		await save.started
+		// like files: one direction of the pair is written, the session is not
+		alice.rows.set('lid-mapping/2222222222', '3333333333')
+		save.release(new Error('store is down'))
+		await expect(saved).rejects.toThrow('store is down')
+		expect(await alice.repo.lidMapping.getLIDForPN(pn, { useUSync: false })).toBe(lid)
+		expect(alice.rows.has(pnRow)).toBe(true)
+
+		await saveMapping(alice)
+		expect(alice.rows.get('lid-mapping/3333333333_reverse')).toBe('2222222222')
+		await expectOneWorkingSession(alice, bob)
+	})
+
 	it('moves a device that an earlier move of the same contact did not know', async () => {
 		const { alice } = await makePair()
 		// this store has no device list and can't list its sessions, so only the devices named by the caller are known

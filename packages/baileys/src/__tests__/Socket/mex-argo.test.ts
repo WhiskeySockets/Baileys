@@ -216,6 +216,69 @@ describe('MEX Argo decoding (Android identity)', () => {
 			})
 		})
 
+		it('decodes the limit of new chats (QueryIds.THREAD_CAPPING_INFO)', async () => {
+			const strings = '170000000017026784001700000100EXAMPLE'
+			const payload = buildArgoMessage(0x04, [
+				[...encodeLabel(10), ...encodeLabel(3)],
+				Buffer.from(strings),
+				Buffer.from('ELIGIBLE'),
+				Buffer.from('NOT_ELIGIBLE'),
+				Buffer.from('FIRST_WARNING'),
+				Buffer.from('ACTIVE'),
+				[
+					...[0, 0, 0, 0], // data, the limit, total_quota and used_quota are present
+					...[10, 10, 10], // the times
+					...[8, 12, 13], // ote_status, mv_status and capping_status
+					...[0, 6, 7], // subscription_status
+					...[-2, -2] // errors and extensions absent
+				].flatMap(encodeLabel)
+			])
+			const cap = await executeWMexQuery(
+				{},
+				'27910975521856601',
+				'xwa2_message_capping_info',
+				async () => argoReply(payload),
+				() => 'tag'
+			)
+
+			expect(cap).toEqual({
+				total_quota: 10,
+				used_quota: 3,
+				cycle_start_timestamp: '1700000000',
+				cycle_end_timestamp: '1702678400',
+				server_sent_timestamp: '1700000100',
+				ote_status: 'ELIGIBLE',
+				mv_status: 'NOT_ELIGIBLE',
+				capping_status: 'FIRST_WARNING',
+				subscription_status: { status: 'ACTIVE', name: 'EXAMPLE' }
+			})
+		})
+
+		it('decodes the capabilities of all channels (QueryIds.NEWSLETTERS_ADMIN_CAPABILITIES)', async () => {
+			const payload = buildArgoMessage(0x04, [
+				Buffer.from('1@newsletter2@newsletter'),
+				Buffer.from('INSIGHTSPOLLS'),
+				[
+					...[0, 2], // data is present, with two channels
+					...[12, 2, 8, 5], // the first has two capabilities
+					...[12, 1, -4], // the second has the first of them
+					...[-2, -2] // errors and extensions absent
+				].flatMap(encodeLabel)
+			])
+			const channels = await executeWMexQuery(
+				{},
+				'29854140540934001',
+				'xwa2_newsletters_admin_capabilities',
+				async () => argoReply(payload),
+				() => 'tag'
+			)
+
+			expect(channels).toEqual([
+				{ id: '1@newsletter', capabilities: ['INSIGHTS', 'POLLS'] },
+				{ id: '2@newsletter', capabilities: ['INSIGHTS'] }
+			])
+		})
+
 		it('uses xwa2_newsletter_subscribers root for QueryIds.SUBSCRIBERS and resolves error paths', () => {
 			const schema = MEX_WIRE_SCHEMAS['9783111038412085']
 			expect(schema?.type).toBe('RECORD')

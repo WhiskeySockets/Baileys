@@ -511,6 +511,25 @@ describe('LIDMappingStore', () => {
 			expect(get).not.toHaveBeenCalled()
 		})
 
+		it('writes both directions again after a write that saved only one', async () => {
+			const { store, keys, data } = makeStatefulStore()
+			jest.spyOn(keys, 'set').mockImplementationOnce(async () => {
+				data['111'] = '900'
+				throw new Error('disk full')
+			})
+			const pair = { lid: '900@lid', pn: '111@s.whatsapp.net' }
+			await expect(store.storeLIDPNMappings([pair])).rejects.toThrow('disk full')
+			// reads the saved half, as the caller does before it tries again
+			expect(await store.getLIDForPN(pair.pn, { useUSync: false })).toBe('900@lid')
+
+			await store.storeLIDPNMappings([pair])
+			expect(data).toEqual({ '111': '900', '900_reverse': '111' })
+
+			const get = jest.spyOn(keys, 'get')
+			await store.storeLIDPNMappings([pair])
+			expect(get).not.toHaveBeenCalled()
+		})
+
 		it('resolves conflicting pairs in one batch with the last pair winning', async () => {
 			const { store, data } = makeStatefulStore()
 			await store.storeLIDPNMappings([
