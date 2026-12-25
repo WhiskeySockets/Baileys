@@ -148,8 +148,8 @@ describe('keep-alive after the process stood still', () => {
 				output: { statusCode: DisconnectReason.connectionLost }
 			})
 			expect(talking.lastDisconnect?.error).toMatchObject({ message: 'Connection was lost' })
-			// the usual 5 seconds for an answer, and the random start
-			expect(silent.closedAt! - resumedAt).toBeGreaterThan(4_900)
+			// the server still gets most of its 5 seconds: the block counts as one of them at most
+			expect(silent.closedAt! - resumedAt).toBeGreaterThan(3_000)
 			// a cut connection is noticed without waiting for an answer
 			expect(closing.closedAt).toBeLessThan(silent.closedAt!)
 		} finally {

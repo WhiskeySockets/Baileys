@@ -72,19 +72,14 @@ import {
 } from '../WABinary'
 import { BinaryInfo } from '../WAM/BinaryInfo.js'
 import { USyncQuery, USyncUser } from '../WAUSync/'
+import { awakeClock } from './awake-clock'
 import { WebSocketClient } from './Client'
 import { executeWMexQuery } from './mex.js'
 
 /** How long the server has to answer a keep-alive ping, on top of the interval */
 const KEEP_ALIVE_ANSWER_MS = 5_000
 
-/** A keep-alive timer that is later than this shows that the process stood still or was asleep */
-const KEEP_ALIVE_LATE_MS = 1_000
-
-/** After a pause, how long each turn of the event loop is in which the answer is waited for */
-const KEEP_ALIVE_TURN_MS = 1_000
-
-/** Over how long the sockets of a process spread their checks after a pause */
+/** Over how long the sockets of a process spread their pings after a pause */
 const KEEP_ALIVE_SPREAD_MS = 1_000
 
 /**
@@ -791,10 +786,14 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 	})
 
-	let lastDateRecv: Date | undefined
+	/** when the last data arrived, by the awake clock */
+	let lastSeenAt = 0
+	let lastSeenTick = 0
 	let epoch = 1
-	let keepAliveReq: NodeJS.Timeout
-	let keepAliveGeneration = 0
+	/** settles when all data that has arrived is decoded, which happens in order */
+	let lastReceived = Promise.resolve()
+	let stopKeepAlive = () => {}
+
 	let connectionGeneration = 0
 	let qrTimer: NodeJS.Timeout
 	/** re-renders the pairing QR on screen, set while a QR flow is live on this connection */
@@ -1090,7 +1089,8 @@ export const makeSocket = (config: SocketConfig) => {
 
 	const handleFrame = (frame: Uint8Array | BinaryNode) => {
 		// reset ping timeout
-		lastDateRecv = new Date()
+		lastSeenAt = awakeClock.now()
+		lastSeenTick = awakeClock.ticks()
 
 		if (!(frame instanceof Uint8Array)) {
 			noteOfflineStanza(frame)
@@ -1195,7 +1195,6 @@ export const makeSocket = (config: SocketConfig) => {
 
 		closed = false
 		status = 'connecting'
-		lastDateRecv = undefined
 		const generation = ++connectionGeneration
 		ws.connect()
 
@@ -1231,8 +1230,7 @@ export const makeSocket = (config: SocketConfig) => {
 		closingPromise = new Promise<void>(resolve => (finishClosing = resolve))
 		try {
 			connectionGeneration += 1
-			keepAliveGeneration += 1
-			clearInterval(keepAliveReq)
+			stopKeepAlive()
 			clearTimeout(qrTimer)
 			// the QR on screen belonged to this connection; the next one gets its own from pair-device
 			refreshPairingQR = undefined
@@ -1435,8 +1433,7 @@ export const makeSocket = (config: SocketConfig) => {
 		logger.info({ trace: error?.stack }, error ? 'connection errored' : 'connection closed')
 
 		connectionGeneration += 1
-		keepAliveGeneration += 1
-		clearInterval(keepAliveReq)
+		stopKeepAlive()
 		clearTimeout(qrTimer)
 		refreshPairingQR = undefined
 		stopOfflineCatchUp()
@@ -1513,22 +1510,22 @@ export const makeSocket = (config: SocketConfig) => {
 	}
 
 	const startKeepAliveRequest = () => {
-		clearInterval(keepAliveReq)
-		const generation = ++keepAliveGeneration
-		const isCurrent = () => generation === keepAliveGeneration && !closed
-		let lastTick = Date.now()
-		let pausedAt = -Infinity
-		let isChecking = false
+		stopKeepAlive()
+		if (closed) return
 
-		/** Whether the process stood still or was asleep until now or just before. A late timer shows it */
-		const wasPaused = (dueAt: number) => {
-			const now = Date.now()
-			if (now - dueAt > KEEP_ALIVE_LATE_MS) pausedAt = now
-			return now - pausedAt < KEEP_ALIVE_ANSWER_MS
-		}
+		type Ping = { sentAt: number; tick: number; isCheck: boolean; writeBy: number }
+		const pings = new Map<string, Ping>()
+		const limitMs = keepAliveIntervalMs + KEEP_ALIVE_ANSWER_MS
+		let isStopped = false
+		let isConfirming = false
+		/** Whether the next ping is the one after a pause */
+		let isCheck = false
+		let needsCheck = false
+		let nextPingAt = awakeClock.now() + keepAliveIntervalMs
+		lastSeenAt = awakeClock.now()
 
 		const endLostConnection = (reason: unknown) => {
-			if (!isCurrent()) return
+			if (isStopped) return
 			logger.error({ trace: reason instanceof Error ? reason.stack : reason }, 'keep alive failed')
 			void onConnectionEnd(
 				new Boom('Connection was lost', { statusCode: DisconnectReason.connectionLost }),
@@ -1536,97 +1533,88 @@ export const makeSocket = (config: SocketConfig) => {
 			)
 		}
 
-		/** Resolves with any reply, even an error one, as that shows the connection works. So this doesn't use query() */
-		const sendPing = async (signal?: AbortSignal) => {
+		/** After a pause a silent server gets 5 seconds. What is read right after the ping may be from before the pause */
+		const getLimit = ({ sentAt, tick, isCheck, writeBy }: Ping) =>
+			Math.min(writeBy, sentAt + (isCheck && lastSeenTick <= tick ? KEEP_ALIVE_ANSWER_MS : limitMs))
+
+		const isLost = (now: number) => {
+			const [oldest] = pings.values()
+			const isSilent = now >= nextPingAt && now - lastSeenAt > limitMs
+			if (isSilent && !(oldest && now - oldest.sentAt < KEEP_ALIVE_ANSWER_MS)) return true
+			return [...pings.values()].some(ping => now >= getLimit(ping))
+		}
+
+		const sendPing = (now: number) => {
 			const id = generateMessageTag()
-			const answer = waitForMessageInternal(id, 0, signal)
-			const writeDueAt = Date.now() + (connectTimeoutMs || Infinity)
-			let isAnswered = false
-			sendNode({
-				tag: 'iq',
-				attrs: { id, to: S_WHATSAPP_NET, type: 'get', xmlns: 'w:p' },
-				content: [{ tag: 'ping', attrs: {} }]
-			}).catch(err => {
-				// after a pause the write can look too slow only because its callback has not run yet
-				const isTimeout = err instanceof Boom && err.output.statusCode === DisconnectReason.timedOut
-				if (!isTimeout || !(isAnswered || wasPaused(writeDueAt))) endLostConnection(err)
-			})
-			await answer
-			isAnswered = true
-		}
-
-		const pingWithTimeout = () => {
-			const timeoutMs = keepAliveIntervalMs + KEEP_ALIVE_ANSWER_MS
-			const dueAt = Date.now() + timeoutMs
-			const controller = new AbortController()
-			let timer = setTimeout(() => {
-				const isAfterPause = wasPaused(dueAt)
-				// one more turn of the event loop, as the answer may have arrived without being read yet
-				timer = setTimeout(() => {
-					controller.abort()
-					if (isChecking || !isCurrent()) return
-					if (isAfterPause) checkAfterPause()
-					else endLostConnection('no answer to a ping')
-				}, 1)
-			}, timeoutMs)
-			sendPing(controller.signal)
-				.catch(err => {
-					if (!controller.signal.aborted) endLostConnection(err)
+			const ping = { sentAt: now, tick: awakeClock.ticks(), isCheck, writeBy: now + (connectTimeoutMs || Infinity) }
+			pings.set(id, ping)
+			// Any reply shows the connection works, even an error one, so this doesn't use query()
+			waitForMessageInternal(id, 0).then(
+				() => pings.delete(id),
+				() => {}
+			)
+			const send = async () =>
+				sendNode({
+					tag: 'iq',
+					attrs: { id, to: S_WHATSAPP_NET, type: 'get', xmlns: 'w:p' },
+					content: [{ tag: 'ping', attrs: {} }]
 				})
-				.finally(() => clearTimeout(timer))
-		}
-
-		/**
-		 * When the process stood still, timers run before what has arrived is read, and the server may have had no ping to
-		 * answer. So this reads first and then sends a ping of its own, whose answer is the only one that counts. A silent
-		 * server gets the usual 5 seconds, one that sends other things as long as for any ping. The time is counted in
-		 * turns of the event loop that each read, so a process that keeps stopping neither misses the answer nor keeps a
-		 * dead connection. All sockets of a process wake at once, so each starts at a random time.
-		 */
-		const checkAfterPause = () => {
-			isChecking = true
-			clearInterval(keepAliveReq)
-			let turn = 0
-			let lastSeen: Date | undefined
-			const next = () => {
-				if (!isCurrent()) return
-				if (turn === 0) {
-					lastSeen = lastDateRecv
-					sendPing().then(() => isCurrent() && startKeepAliveRequest(), endLostConnection)
+			send().then(
+				() => (ping.writeBy = Infinity),
+				err => {
+					// `writeBy` is the same limit in awake time
+					if (!(err instanceof Boom && err.output.statusCode === DisconnectReason.timedOut)) endLostConnection(err)
 				}
-
-				const waitMs = (lastDateRecv === lastSeen ? 0 : keepAliveIntervalMs) + KEEP_ALIVE_ANSWER_MS
-				const turns = Math.ceil(waitMs / KEEP_ALIVE_TURN_MS)
-				if (turn > turns) return endLostConnection('no answer to a ping after a pause')
-
-				turn++
-				// the last turn is short: it only reads what came while the process stood still in the one before
-				keepAliveReq = setTimeout(next, turn > turns ? 1 : KEEP_ALIVE_TURN_MS)
-			}
-
-			keepAliveReq = setTimeout(next, Math.random() * KEEP_ALIVE_SPREAD_MS)
+			)
 		}
 
-		keepAliveReq = setInterval(() => {
-			const lastSeen = (lastDateRecv ??= new Date())
-			const isAfterPause = wasPaused(lastTick + keepAliveIntervalMs)
-			lastTick = Date.now()
-			/*
-				check if it's been a suspicious amount of time since the server responded with our last seen
-				it could be that the network is down
-			*/
-			if (lastTick - lastSeen.getTime() > keepAliveIntervalMs + KEEP_ALIVE_ANSWER_MS) {
-				if (isAfterPause) return checkAfterPause()
-				// even a short pause can leave something unread. Pings that are already sent keep their time
-				setTimeout(() => {
-					if (!isChecking && lastDateRecv === lastSeen) endLostConnection('nothing received')
+		/** Timers can run before what has arrived is read, so this reads and decodes that before it decides */
+		const confirmLost = () => {
+			if (isConfirming) return
+			isConfirming = true
+			setImmediate(() =>
+				setTimeout(async () => {
+					await lastReceived
+					isConfirming = false
+					if (isLost(awakeClock.now())) endLostConnection('no answer from the server')
 				}, 1)
-			} else if (ws.isOpen) {
-				pingWithTimeout()
-			} else {
-				logger.warn('keep alive called when WS not open')
+			)
+		}
+
+		const stopTask = awakeClock.schedule(keepAliveIntervalMs, (now, isAfterPause) => {
+			if (isAfterPause) {
+				// the callbacks of these writes may not have run yet. The next ping has a limit of its own
+				for (const ping of pings.values()) ping.writeBy = Infinity
+				needsCheck = true
 			}
-		}, keepAliveIntervalMs)
+
+			// one at a time, so that a process that keeps stopping gets no extra work from it
+			const isChecking = [...pings.values()].some(ping => ping.isCheck)
+			if (needsCheck && !isChecking) {
+				needsCheck = false
+				// all sockets of a process notice the pause at once
+				if (!isCheck) nextPingAt = now + Math.random() * KEEP_ALIVE_SPREAD_MS
+				isCheck = true
+			}
+
+			if (isLost(now)) {
+				confirmLost()
+				return now + 2
+			}
+
+			if (now >= nextPingAt) {
+				if (ws.isOpen) sendPing(now)
+				else logger.warn('keep alive called when WS not open')
+				isCheck = false
+				nextPingAt = now + keepAliveIntervalMs
+			}
+
+			return Math.min(nextPingAt, needsCheck ? now + 1_000 : Infinity, ...[...pings.values()].map(getLimit))
+		})
+		stopKeepAlive = () => {
+			isStopped = true
+			stopTask()
+		}
 	}
 
 	/** i have no idea why this exists. pls enlighten me */
@@ -1779,7 +1767,7 @@ export const makeSocket = (config: SocketConfig) => {
 		})
 	}
 
-	ws.on('message', onMessageReceived)
+	ws.on('message', data => (lastReceived = onMessageReceived(data)))
 
 	ws.on('open', async () => {
 		const generation = connectionGeneration
