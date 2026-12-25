@@ -112,6 +112,28 @@ export enum QueryIds {
 	CATALOG_EDIT_PRODUCT = '9889773371084956',
 	/** WAWebBizCatalogManagementDeleteProductMutation, sent to Facebook's GraphQL API. */
 	CATALOG_DELETE_PRODUCT = '9376108569185474',
+	/** WAWebQueryCatalogProductQuery. */
+	CATALOG_PRODUCT = '28846496438335971',
+	/** WAWebBizCatalogManagementFetchProductQuery. */
+	CATALOG_PRODUCT_FETCH_OWN = '24529100180014015',
+	/** WAWebQueryProductSingleCollectionQuery. */
+	CATALOG_COLLECTION = '40688642257401415',
+	/** WAWebBizCatalogManagementFetchSingleCollectionQuery. */
+	CATALOG_COLLECTION_FETCH_OWN = '9547298772047931',
+	/** WAWebBizCatalogManagementCreateCollectionMutation. */
+	CATALOG_CREATE_COLLECTION = '29361942130088470',
+	/** WAWebBizCatalogManagementUpdateCollectionMutation. */
+	CATALOG_UPDATE_COLLECTION = '24486970300891371',
+	/** WAWebBizCatalogManagementDeleteCollectionsMutation. */
+	CATALOG_DELETE_COLLECTIONS = '29970196299234260',
+	/** WAWebBizCatalogManagementUpdateCollectionListMutation. */
+	CATALOG_REORDER_COLLECTIONS = '9930298893688430',
+	/** WAWebBizCatalogManagementUpdateProductVisibilityMutation. */
+	CATALOG_PRODUCT_VISIBILITY = '9665162096898581',
+	/** WAWebBizCatalogManagementUpdateCommerceSettingsMutation. */
+	CATALOG_CART_ENABLED = '9797519763673469',
+	/** WAWebBizGraphQLRefreshCartJobQuery. */
+	CART_REFRESH = '26249779981350522',
 	/** WAWebBizQueryOrderJobQuery, sent to WhatsApp's catalog GraphQL API. */
 	ORDER_GET = '40795156080097952'
 }

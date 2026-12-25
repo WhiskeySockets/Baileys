@@ -14,6 +14,7 @@ import type {
 	CacheStore,
 	ChatModification,
 	ChatMutation,
+	ChatNoteInput,
 	LTHashState,
 	MessageUpsertType,
 	PresenceData,
@@ -53,12 +54,14 @@ import {
 	newLTHashState,
 	normalizeUsername,
 	processSyncAction,
+	sha256,
 	unixTimestampSeconds,
 	validateUsername
 } from '../Utils'
 import { parseAccountDisclosures, parseDisappearingMode, withDisappearingMode } from '../Utils/account-notifications'
 import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import { applyAppStatePage, requestAppStateKeys } from '../Utils/app-state'
+import { isBotJid } from '../Utils/bot-message'
 import { makeBoundedLRU } from '../Utils/bounded-lru'
 import {
 	agentIdOf,
@@ -88,6 +91,7 @@ import processMessage from '../Utils/process-message'
 import { buildTcTokenFromJid, readTcToken } from '../Utils/tc-token-utils'
 import { normalizeUserJid } from '../Utils/user-jid'
 import {
+	areJidsSameUser,
 	assertNodeErrorFree,
 	type BinaryNode,
 	getBinaryNodeChild,
@@ -95,10 +99,13 @@ import {
 	getBinaryNodeChildString,
 	isHostedLidUser,
 	isHostedPnUser,
+	isJidGroup,
 	isLidUser,
 	isPnUser,
 	jidDecode,
 	jidNormalizedUser,
+	OFFICIAL_BIZ_JID,
+	PSA_WID,
 	reduceBinaryNodeToDictionary,
 	S_WHATSAPP_NET
 } from '../WABinary'
@@ -135,7 +142,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		shouldSyncHistoryMessage,
 		getMessage
 	} = config
-	const downloadOptions = config.fetchAgent ? { ...config.options, agent: config.fetchAgent } : config.options
+	const downloadOptions = config.fetchAgent ? { ...config.options, agent: config.fetchAgent } : (config.options ?? {})
 
 	const sock = makeSocket(config)
 	const {
@@ -216,6 +223,20 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		initialBootstrapComplete: false,
 		recentSyncComplete: false
 	}
+	let historyDownloads: AbortController | undefined
+	const historyDownloadOptions = () => {
+		if (!historyDownloads) {
+			const controller = (historyDownloads = new AbortController())
+			const { signal } = downloadOptions
+			// AbortSignal.any needs Node 20.3, and Baileys supports 20.0
+			const abort = () => controller.abort(signal?.reason)
+			if (signal?.aborted) abort()
+			else signal?.addEventListener('abort', abort, { once: true, signal: controller.signal })
+		}
+
+		return { ...downloadOptions, signal: historyDownloads.signal }
+	}
+
 	let historySyncPausedTimeout: NodeJS.Timeout | undefined
 
 	// Collections blocked on missing app state sync keys (mirrors WA Web's "Blocked" state).
@@ -1061,18 +1082,54 @@ export const makeChatsSocket = (config: SocketConfig) => {
 					return typeof content === 'string' ? content : ''
 				})
 				.filter(Boolean)
+			const categories = getBinaryNodeChild(profiles, 'categories')
+			const areas = getBinaryNodeChild(profiles, 'service_areas')
+			const cart = getBinaryNodeChildString(getBinaryNodeChild(profiles, 'profile_options'), 'cart_enabled')
+			const readNumber = (node: BinaryNode | undefined, tag: string) => {
+				const text = getBinaryNodeChildString(node, tag)
+				return text?.trim() && Number.isFinite(Number(text)) ? Number(text) : undefined
+			}
+
 			const businessHours = getBinaryNodeChild(profiles, 'business_hours')
 			const businessHoursConfig = businessHours
 				? getBinaryNodeChildren(businessHours, 'business_hours_config')
 				: undefined
 			return {
+				latitude: readNumber(profiles, 'latitude'),
+				longitude: readNumber(profiles, 'longitude'),
+				priceTier: getBinaryNodeChild(profiles, 'price_tier')?.attrs.id,
+				cartEnabled: cart === undefined ? undefined : cart === 'true',
+				categories:
+					categories &&
+					getBinaryNodeChildren(categories, 'category').flatMap(({ attrs, content }) => {
+						const name =
+							typeof content === 'string'
+								? content
+								: content instanceof Uint8Array
+									? Buffer.from(content).toString('utf8')
+									: ''
+						return attrs.id ? [{ id: attrs.id, name }] : []
+					}),
+				serviceAreas:
+					areas &&
+					getBinaryNodeChildren(areas, 'service_area').flatMap(area => {
+						const center = getBinaryNodeChild(area, 'area_center')
+						const latitude = readNumber(center, 'latitude')
+						const longitude = readNumber(center, 'longitude')
+						const radius = readNumber(area, 'area_radius_meters')
+						if (latitude === undefined || longitude === undefined || radius === undefined) return []
+						return [
+							{ latitude, longitude, radius, areaDescription: getBinaryNodeChildString(area, 'area_description') ?? '' }
+						]
+					}),
 				wid: profiles.attrs?.jid,
 				address: getBinaryNodeChildString(profiles, 'address'),
 				description: getBinaryNodeChildString(profiles, 'description') || '',
 				website: websites,
 				email: getBinaryNodeChildString(profiles, 'email'),
-				category: getBinaryNodeChildString(getBinaryNodeChild(profiles, 'categories'), 'category'),
+				category: getBinaryNodeChildString(categories, 'category'),
 				business_hours: {
+					note: getBinaryNodeChildString(businessHours, 'business_hours_note'),
 					timezone: businessHours?.attrs?.timezone,
 					business_config: businessHoursConfig?.map(({ attrs }) => attrs as unknown as WABusinessHoursConfig)
 				}
@@ -1157,6 +1214,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	/** how many times another device changed who sees the account's statuses */
 	let remoteStatusAudienceChanges = 0
+	let remoteLabelOrderChanges = 0
+	let remoteFavoritesChanges = 0
 
 	const emitAppStateMutations = async (mutations: ChatMutation[], isInitialSync: boolean, isFirstSync: boolean) => {
 		const { onMutation } = newAppStateChunkHandler(isInitialSync, isFirstSync)
@@ -1164,6 +1223,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		for (const mutation of mutations) {
 			if (!aliases && mutation.index[0] === 'userStatusMute') aliases = await statusMuteAliases(mutations)
 			if (mutation.syncAction.value?.statusPrivacy) remoteStatusAudienceChanges++
+			if (mutation.syncAction.value?.labelReorderingAction) remoteLabelOrderChanges++
+			if (mutation.syncAction.value?.favoritesAction) remoteFavoritesChanges++
 			onMutation(mutation, aliases)
 		}
 	}
@@ -1611,6 +1672,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		const changes = second ? [first, second] : [first]
 		const { type: name } = first
 		const knownStatusAudienceChanges = remoteStatusAudienceChanges
+		const knownLabelOrderChanges = remoteLabelOrderChanges
+		const knownFavoritesChanges = remoteFavoritesChanges
 		const activeKeyId = () => {
 			const { myAppStateKeyId } = authState.creds
 			if (!myAppStateKeyId) throw new Boom('App state key not present!', { statusCode: 400 })
@@ -1650,6 +1713,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 							statusCode: 409
 						}
 					)
+				}
+
+				if (first.syncAction.labelReorderingAction && remoteLabelOrderChanges !== knownLabelOrderChanges) {
+					throw new Boom('Label order changed on another device. Retry from labels.reorder.', { statusCode: 409 })
+				}
+
+				if (first.syncAction.favoritesAction && remoteFavoritesChanges !== knownFavoritesChanges) {
+					throw favoritesConflict()
 				}
 
 				if (isContested) {
@@ -1839,6 +1910,35 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		return chatModify({ statusAudience: setting }, '')
 	}
 
+	const favoritesConflict = () =>
+		new Boom('Favorites changed on another device. Retry with the latest favorites.update list.', { statusCode: 409 })
+
+	const setFavorites = async (orderedJids: readonly string[]) => {
+		const version = remoteFavoritesChanges
+		const chats = orderedJids.map(raw => {
+			const jid = chatJid(raw)
+			if (!jid || !(isPnUser(jid) || isLidUser(jid) || isJidGroup(jid))) {
+				throw new Boom('Invalid favorite chat', { statusCode: 400 })
+			}
+
+			return jid
+		})
+		const phones = chats.filter(jid => isPnUser(jid))
+		const mappings = phones.length ? await signalRepository.lidMapping.getLIDsForPNs(phones, { useUSync: false }) : null
+		const aliases = new Map(mappings?.map(({ pn, lid }) => [jidNormalizedUser(pn), jidNormalizedUser(lid)]))
+		const ids = new Set(chats.map(jid => aliases.get(jid) ?? jid))
+		if (ids.size > 100) throw new Boom('At most 100 favorite chats are allowed', { statusCode: 400 })
+		if (version !== remoteFavoritesChanges) throw favoritesConflict()
+
+		return appPatch({
+			type: 'regular_high',
+			index: ['favorites'],
+			apiVersion: 1,
+			operation: proto.SyncdMutation.SyncdOperation.SET,
+			syncAction: { timestamp: Date.now(), favoritesAction: { favorites: Array.from(ids, id => ({ id })) } }
+		})
+	}
+
 	/**
 	 * Star or Unstar a message
 	 */
@@ -1948,6 +2048,26 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		)
 	}
 
+	const reorderLabels = async (orderedIds: readonly number[]) => {
+		// WAWebListsActions keeps the Meta AI list's position on the device.
+		const sortedLabelIds = orderedIds.filter(id => id !== -1004)
+		if (
+			!sortedLabelIds.length ||
+			sortedLabelIds.some(id => !Number.isInteger(id) || id < -2147483648 || id > 2147483647) ||
+			new Set(sortedLabelIds).size !== sortedLabelIds.length
+		) {
+			throw new Boom('Expected distinct label IDs in display order', { statusCode: 400 })
+		}
+
+		return appPatch({
+			type: 'regular',
+			apiVersion: 3,
+			index: ['label_reordering'],
+			operation: proto.SyncdMutation.SyncdOperation.SET,
+			syncAction: { timestamp: Date.now(), labelReorderingAction: { sortedLabelIds } }
+		})
+	}
+
 	/**
 	 * Adds label for the chats
 	 */
@@ -2004,6 +2124,50 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			},
 			jid
 		)
+	}
+
+	const upsertChatNote = async (jid: string, note: ChatNoteInput) => {
+		const chat = chatJid(jid)
+		if (
+			!chat ||
+			!(isLidUser(chat) || isPnUser(chat)) ||
+			isBotJid(chat) ||
+			(isPnUser(chat) && (areJidsSameUser(chat, PSA_WID) || areJidsSameUser(chat, OFFICIAL_BIZ_JID)))
+		) {
+			throw new Boom('Expected an individual customer chat', { statusCode: 400 })
+		}
+
+		const { content, id, createdAt = Date.now() } = note
+		if (
+			!content?.trim() ||
+			content.length > 5000 ||
+			(id !== undefined && !id.trim()) ||
+			!Number.isSafeInteger(createdAt) ||
+			createdAt < 0
+		) {
+			throw new Boom('Invalid note text, ID or creation time', { statusCode: 400 })
+		}
+
+		const mapped = isPnUser(chat) ? await getLIDForPN(chat, { useUSync: false }) : chat
+		if (!mapped) throw new Boom('No local LID for this chat', { statusCode: 400 })
+		const address = jidNormalizedUser(mapped)
+		const noteId = id ?? sha256(Buffer.from(address)).toString('base64')
+		await appPatch({
+			type: 'regular_low',
+			apiVersion: 7,
+			operation: proto.SyncdMutation.SyncdOperation.SET,
+			index: ['note_edit', noteId],
+			syncAction: {
+				timestamp: Date.now(),
+				noteEditAction: {
+					type: proto.SyncActionValue.NoteEditAction.NoteType.UNSTRUCTURED,
+					chatJid: address,
+					unstructuredContent: content,
+					createdAt
+				}
+			}
+		})
+		return noteId
 	}
 
 	/**
@@ -2180,7 +2344,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				creds: authState.creds,
 				keyStore: authState.keys,
 				logger,
-				options: downloadOptions,
+				options:
+					shouldProcessHistoryMsg && !historyMsg?.initialHistBootstrapInlinePayload
+						? historyDownloadOptions()
+						: downloadOptions,
 				getMessage,
 				// Thread the per-socket media-CDN host into
 				// history-sync downloads inside processMessage.
@@ -2364,6 +2531,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	})
 
 	registerSocketEndHandler(() => {
+		// A reconnect keeps the same socket and the phone has already received our history receipt.
+		historyDownloads?.abort()
+
 		if (!config.placeholderResendCache && placeholderResendCache.close) {
 			placeholderResendCache.close()
 		}
@@ -2434,6 +2604,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		getBusinessProfile,
 		resyncAppState,
 		chatModify,
+		setFavorites,
 		cleanDirtyBits,
 		addOrEditContact,
 		removeContact,
@@ -2443,12 +2614,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		getAssignedChats,
 		assignChat,
 		unassignChat,
+		reorderLabels,
 		addLabel,
 		addChatLabel,
 		removeChatLabel,
 		addMessageLabel,
 		removeMessageLabel,
 		star,
+		upsertChatNote,
 		addOrEditQuickReply,
 		removeQuickReply
 	}
