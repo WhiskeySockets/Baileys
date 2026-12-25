@@ -249,8 +249,8 @@ export type WASocketAdvanced = {
 	 * @param statusSessionMode - the status privacy mode to report; from `getStatusSessionMode` in the config by
 	 * default
 	 * @param decodedStatusKind - what kind of status it is, if it is one
-	 * @throws `Boom` 428 if the connection isn't open, or ends before the request is sent. Once
-	 * the retry limit is reached, nothing is sent and the call resolves
+	 * @throws `Boom` 428 if the connection isn't open, or ends before the request is sent. At the
+	 * retry limit there is no request to send, so a missing connection is not an error then
 	 */
 	sendRetryRequest: (
 		node: BinaryNode,
