@@ -202,7 +202,19 @@ const wrapBuiltinSqlite = (
 			throw err
 		}
 	},
-	inTransaction: () => (db as BunSqliteDatabase).inTransaction || (db as NodeSqliteDatabase).isTransaction || false,
+	inTransaction: () => {
+		const isOpen = (db as BunSqliteDatabase).inTransaction ?? (db as NodeSqliteDatabase).isTransaction
+		if (isOpen !== undefined) return isOpen
+		// Node before 22.16 doesn't tell. This takes no lock.
+		try {
+			db.exec('BEGIN')
+		} catch (err) {
+			return /within a transaction/i.test(errorMessage(err))
+		}
+
+		db.exec('ROLLBACK')
+		return false
+	},
 	close: () => {
 		// Bun's plain close leaves retained prepared statements (and their
 		// native connection) alive. `close(true)` — Bun's `throwOnError`
@@ -962,6 +974,19 @@ const WRITE_SLICE_MS = 5
  */
 const WAITING_WRITES = new Map<ConnectionRuntime['file'], WaitingWrite[]>()
 
+/**
+ * Runs a waiting write. If the application has opened a transaction on its handle since, the write counts as blocked:
+ * it was made before that one, and must not be undone with it.
+ */
+const runWaiting = ({ run, runtime: { db, busyWaitMs } }: WaitingWrite) => {
+	if (!busyWaitMs && db.inTransaction()) {
+		const message = 'database is locked: the application has a transaction open on its handle'
+		throw Object.assign(new Error(message), { code: 'SQLITE_BUSY' })
+	}
+
+	run()
+}
+
 const settleFirst = (waiting: WaitingWrite[], error?: { cause: unknown }) => {
 	const write = waiting.shift()!
 	if (error) write.reject(error.cause)
@@ -974,23 +999,30 @@ const settleFirst = (waiting: WaitingWrite[], error?: { cause: unknown }) => {
  */
 const saveWaitingNow = (waiting: WaitingWrite[], count: number, deadline: number, owner?: object) => {
 	for (let i = 0; i < count; i++) {
-		const { run, runtime } = waiting[0]!
+		const { runtime } = waiting[0]!
 		// a handle of the application keeps its own timeout
 		const setTimeoutTo = (ms: number) => runtime.busyWaitMs && setBusyTimeout(runtime.db, ms)
 		try {
 			setTimeoutTo(Math.max(0, Math.ceil(deadline - performance.now())))
-			run()
+			runWaiting(waiting[0]!)
 			settleFirst(waiting)
 		} catch (cause) {
-			if (!isSqliteBusyError(cause)) {
+			// at the end of the process, one handle in a transaction must not keep the others from saving
+			const isOnlyThisOne = !owner && !runtime.busyWaitMs && runtime.db.inTransaction()
+			if (isOnlyThisOne || !isSqliteBusyError(cause)) {
 				settleFirst(waiting, { cause })
 				continue
 			}
 
-			const left = waiting.splice(0, count - i)
-			const fails = (write: WaitingWrite) => !owner || write.owner === owner
-			waiting.unshift(...left.filter(write => !fails(write)))
-			left.filter(fails).forEach(write => write.reject(cause))
+			const failed: WaitingWrite[] = []
+			let kept = 0
+			for (const [j, write] of waiting.entries()) {
+				if (j < count - i && (!owner || write.owner === owner)) failed.push(write)
+				else waiting[kept++] = write
+			}
+
+			waiting.length = kept
+			for (const write of failed) write.reject(cause)
 			return
 		} finally {
 			setTimeoutTo(SYNC_BUSY_TIMEOUT_MS)
@@ -1018,7 +1050,7 @@ const saveWaiting = async (file: ConnectionRuntime['file'], waiting: WaitingWrit
 	let sliceStart = performance.now()
 	while (waiting.length) {
 		try {
-			waiting[0]!.run()
+			runWaiting(waiting[0]!)
 			settleFirst(waiting)
 		} catch (cause) {
 			if (isSqliteBusyError(cause)) {
@@ -1048,7 +1080,7 @@ const saveWaiting = async (file: ConnectionRuntime['file'], waiting: WaitingWrit
 
 /**
  * Runs a write before it returns. If the file is locked, or earlier writes still wait for it, the write waits its
- * turn without blocking the event loop, for up to `busyWaitMs`.
+ * turn without blocking the event loop, for up to {@link BUSY_MAX_WAIT_MS}.
  */
 const runWrite = (
 	runtime: ConnectionRuntime,
@@ -1074,7 +1106,7 @@ const runWrite = (
 		resolve = res
 		reject = rej
 	})
-	waiting.push({ owner, runtime, run, change, deadline: performance.now() + busyWaitMs, resolve, reject, saved })
+	waiting.push({ owner, runtime, run, change, deadline: performance.now() + BUSY_MAX_WAIT_MS, resolve, reject, saved })
 	// a loop that has just saved the last one, but has not ended yet, sees this one
 	if (!WAITING_WRITES.has(file)) void runOutsideContext(saveWaiting, file, waiting)
 	return saved
@@ -1350,7 +1382,8 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 	try {
 		// An app that reconnects often opens its file again without `close()`, right after a `saveCreds()` it did not
 		// wait for. Read too early, the old credentials would come back, and later be saved over the new ones.
-		await waitForWrites(runtime.file)
+		// They may wait for a transaction that the application has open on this handle.
+		if (!WAITING_WRITES.has(runtime.file) || !runtime.db.inTransaction()) await waitForWrites(runtime.file)
 		const row = (await runWithBusyRetry(() => stmts.loadCreds.get(credsKey), busyWaitMs)) as
 			| { value: string }
 			| undefined
@@ -1385,7 +1418,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 	/** The writes to these records, or to all of a type, that came before a read and still wait for the file. */
 	const earlierWrites = (type: string, ids?: string[]) => {
 		// they wait for a transaction that the application has open on its handle
-		if (runtime.db.inTransaction()) return undefined
+		if (!WAITING_WRITES.has(runtime.file) || runtime.db.inTransaction()) return undefined
 		return waitForWrites(runtime.file, ({ change }) => {
 			if (!change || change.account !== accountId) return false
 			const { writes } = change

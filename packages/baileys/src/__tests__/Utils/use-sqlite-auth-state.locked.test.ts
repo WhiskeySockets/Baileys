@@ -335,26 +335,76 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 		second.close()
 	})
 
-	it('does not make a transaction of the application wait for writes that wait for it', async () => {
+	/** A handle of the application. Node before 22.16 doesn't tell whether a transaction is open. */
+	const openHandle = async (tellsTransaction = true) => {
 		const Database = (await sqliteDriverLoaders[driver]()) as new (path: string) => NodeSqliteDatabase
-		const database = new Database(dbPath)
-		const [store, inside] = [
+		const db = new Database(dbPath)
+		cleanups.push(() => {
+			if (isBun) (db as unknown as BunSqliteDatabase).close(true)
+			else db.close()
+		})
+		if (tellsTransaction) return db
+		return { exec: sql => db.exec(sql), prepare: sql => db.prepare(sql), close: () => {} } as NodeSqliteDatabase
+	}
+
+	it.each([
+		['', true],
+		[' when the handle does not tell that it is in one', false]
+	])(
+		'does not make a transaction of the application wait for writes that wait for it%s',
+		async (_, tells) => {
+			const database = await openHandle(tells)
+			const [store, inside] = [
+				await useSqliteAuthState({ dbPath, driver, accountId: 'a' }),
+				await useSqliteAuthState({ dbPath, database, accountId: 'a' })
+			]
+			database.exec('BEGIN IMMEDIATE')
+			const outside = store.state.keys.set({ session: { a: bytes(1) } })
+			const started = performance.now()
+			await inside.state.keys.set({ session: { a: bytes(2) } })
+			expect(await inside.state.keys.get('session', ['a'])).toEqual({ a: bytes(2) })
+			const again = await useSqliteAuthState({ dbPath, database, accountId: 'a' })
+			expect(performance.now() - started).toBeLessThan(2_000)
+			database.exec('COMMIT')
+			await outside
+			again.close()
+			inside.close()
+			store.close()
+		},
+		20_000
+	)
+
+	it('does not save a write inside a transaction that the application opened after it', async () => {
+		const database = await openHandle()
+		const [store, own] = [
 			await useSqliteAuthState({ dbPath, driver, accountId: 'a' }),
-			await useSqliteAuthState({ dbPath, database, accountId: 'a' })
+			await useSqliteAuthState({ dbPath, database, accountId: 'b' })
 		]
-		database.exec('BEGIN IMMEDIATE')
-		const outside = store.state.keys.set({ session: { a: bytes(1) } })
-		const started = performance.now()
-		await inside.state.keys.set({ session: { a: bytes(2) } })
-		expect(await inside.state.keys.get('session', ['a'])).toEqual({ a: bytes(2) })
-		expect(performance.now() - started).toBeLessThan(2_000)
-		database.exec('COMMIT')
-		await outside
-		inside.close()
+		const unlock = await lock()
+		const first = store.state.keys.set({ session: { a: bytes(1) } })
+		const second = own.state.keys.set({ session: { a: bytes(2) } })
+		database.exec('BEGIN')
+		unlock()
+		await first
+		await new Promise(resolve => setTimeout(resolve, 100))
+		database.exec('ROLLBACK')
+		await second
+		expect(await own.state.keys.get('session', ['a'])).toEqual({ a: bytes(2) })
+		own.close()
 		store.close()
-		if (isBun) (database as unknown as BunSqliteDatabase).close(true)
-		else database.close()
 	}, 20_000)
+
+	it('settles every write when very many wait and an account is closed', async () => {
+		const open = (accountId: string) => useSqliteAuthState({ dbPath, driver, accountId })
+		const [a, b] = [await open('a'), await open('b')]
+		await lock()
+		// more than a function can take as arguments
+		const others = Array.from({ length: 150_000 }, () => b.state.keys.set({ session: { a: bytes(1) } }))
+		const saved = Promise.allSettled([...others, a.state.keys.set({ session: { a: bytes(2) } })])
+		a.close()
+		b.close()
+		expect((await saved).filter(({ status }) => status === 'rejected')).toHaveLength(150_001)
+	}, 60_000)
 
 	it('waits 5 seconds in all when the process exits, not for every file', async () => {
 		const stores = [
