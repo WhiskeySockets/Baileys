@@ -53,6 +53,7 @@ import {
 	getAddonMetaAttrs,
 	getContentType,
 	getMessageSecret,
+	getPollCreationMessage,
 	getStatusCodeForMediaRetry,
 	getStatusMentionMetaAttrs,
 	getUrlFromDirectPath,
@@ -2298,6 +2299,25 @@ export const makeMessagesSocket = (
 				content: binaryNodeContent
 			}
 
+			// A retry can come from getMessage after a restart, without the original send options.
+			if (isRetryResend && !stanza.attrs.edit) {
+				const keep = normalizedMsg?.keepInChatMessage
+				const secretType = normalizedMsg?.secretEncryptedMessage?.secretEncType
+				if (protocolMsg?.type === proto.Message.ProtocolMessage.Type.REVOKE && protocolMsg.key) {
+					stanza.attrs.edit = isGroup && !protocolMsg.key.fromMe ? '8' : '7'
+				} else if (
+					protocolMsg?.type === proto.Message.ProtocolMessage.Type.MESSAGE_EDIT ||
+					secretType === SECRET_ENC_TYPE.MESSAGE_EDIT ||
+					secretType === SECRET_ENC_TYPE.POLL_EDIT
+				) {
+					stanza.attrs.edit = '1'
+				} else if (normalizedMsg?.pinInChatMessage) {
+					stanza.attrs.edit = '2'
+				} else if (keep?.key?.fromMe && keep.keepType === proto.KeepType.UNDO_KEEP_FOR_ALL) {
+					stanza.attrs.edit = '7'
+				}
+			}
+
 			// if the participant to send to is explicitly specified (generally retry recp)
 			// ensure the message is only sent to that person
 			// if a retry receipt is sent to everyone -- it'll fail decryption for everyone else who received the msg
@@ -2392,7 +2412,10 @@ export const makeMessagesSocket = (
 			}
 
 			// derived from the message, so a retry resending the stored vote, event answer or poll option keeps its markers
-			const addonMetaAttrs = getPollAddOptionMetaNode(message)?.attrs ?? getAddonMetaAttrs(message)
+			const addonMetaAttrs =
+				isRetryResend && getPollCreationMessage(message)
+					? { polltype: 'creation' }
+					: (getPollAddOptionMetaNode(message)?.attrs ?? getAddonMetaAttrs(message))
 			if (addonMetaAttrs) {
 				const content = stanza.content as BinaryNode[]
 				const meta = content.find(node => node.tag === 'meta')
