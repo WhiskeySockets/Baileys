@@ -1,5 +1,4 @@
 import { AsyncLocalStorage } from 'async_hooks'
-import { LRUCache } from 'lru-cache'
 import { proto } from 'protococktail'
 import type { LIDMappingStore } from '../Signal/lid-mapping'
 import type { ChatMutation, MessageSecretRecord, SignalKeyStore, WAMessage, WAMessageKey } from '../Types'
@@ -15,6 +14,7 @@ import {
 	jidEncode,
 	jidNormalizedUser
 } from '../WABinary'
+import { makeBoundedLRU } from './bounded-lru'
 import { toNumber, unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
 import { getMessageSecret, type MessageAddonParent, toMessageSecretBytes } from './message-addon'
@@ -130,7 +130,7 @@ export const getMessageSecretKeyId = (key: WAMessageKey, meId: string | undefine
  * secrets until the device is removed.
  */
 export class MessageSecretStore {
-	private readonly recent = new LRUCache<string, MessageSecretRecord>({ max: RECENT_SECRETS_SIZE })
+	private readonly recent = makeBoundedLRU<string, MessageSecretRecord>(RECENT_SECRETS_SIZE)
 	private pending = new Map<string, MessageSecretRecord>()
 	/** records taken from `pending` by the running flush, readable until their write is done */
 	private inFlight = new Map<string, MessageSecretRecord>()

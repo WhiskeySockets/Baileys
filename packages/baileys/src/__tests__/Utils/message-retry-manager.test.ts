@@ -180,6 +180,20 @@ describe('MessageRetryManager groupReconnectScope edge cases', () => {
 		expect(second.getRecentMessage('1@g.us', 'expiring')).toBeUndefined()
 	})
 
+	it('keeps using the same cache for a scope while its limits stay the same', () => {
+		const scope = {}
+		const groupMessages = (maxMessages: number) =>
+			(
+				new MessageRetryManager(silent, 5, { groupReconnectScope: scope, maxMessages }) as unknown as {
+					groupCache: { messages: object }
+				}
+			).groupCache.messages
+
+		const messages = groupMessages(4)
+		expect(groupMessages(4)).toBe(messages)
+		expect(groupMessages(2)).not.toBe(messages)
+	})
+
 	it('applies updated maxMessages and ttlMs when reconnecting on the same scope', async () => {
 		const scope = {}
 		const first = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, maxMessages: 4 })
