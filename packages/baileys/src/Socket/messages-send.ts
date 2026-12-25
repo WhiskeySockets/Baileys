@@ -459,8 +459,8 @@ export const makeMessagesSocket = (
 		})
 	/** Serializes writes to userDevicesCache across USync refresh and device-notification handling. */
 	const devicesMutex = makeMutex()
-	// Created only after a mismatch. A second mismatch during the cooldown still emits the event.
-	let groupRefresh: LRUCache<string, 'pending' | 'cooldown'> | undefined
+	// Created only after a mismatch. A group stays stale until a refresh succeeds, with one attempt a minute.
+	let groupRefresh: LRUCache<string, { stale: boolean; notBefore: number }> | undefined
 
 	/** scheduled messages waiting to be revealed or posted, and reveal keys that came before their message */
 	const scheduledMessageCache: CacheStore =
@@ -1500,6 +1500,7 @@ export const makeMessagesSocket = (
 		await (async () => {
 			const associationType = message.messageContextInfo?.messageAssociation?.associationType
 			let distributionHash: string | undefined
+			let refreshing: { stale: boolean } | undefined
 			const trackParentAck = !isRetryResend && !additionalAttributes?.edit && !newsletterMutation
 			if (isNewsletter) {
 				const originalPayload = getNewsletterMediaPayload(normalizeMessageContent(message) ?? message)
@@ -1677,8 +1678,11 @@ export const makeMessagesSocket = (
 			}
 
 			if (isGroupOrStatus && !isRetryResend) {
-				if (isGroup && !groupDirectReceivers && groupRefresh?.get(jid) === 'pending') {
-					groupRefresh.set(jid, 'cooldown', { ttl: 60_000 })
+				const refresh = isGroup && !groupDirectReceivers ? groupRefresh?.get(jid) : undefined
+				if (refresh?.stale && Date.now() >= refresh.notBefore) {
+					// between attempts the caches still serve, so an outage doesn't stop every send
+					refresh.notBefore = Date.now() + 60_000
+					refreshing = refresh
 					useCachedGroupMetadata = false
 					useUserDevicesCache = false
 				}
@@ -1910,6 +1914,7 @@ export const makeMessagesSocket = (
 					}
 
 					const additionalDevices = await getUSyncDevices(participantsList, !!useUserDevicesCache, false)
+					if (refreshing) refreshing.stale = false
 					// Cached device lists can include this socket even when a fresh lookup excludes it.
 					const senderDevice = jidDecode(meId)!.device ?? 0
 					for (const device of additionalDevices) {
@@ -2795,9 +2800,8 @@ export const makeMessagesSocket = (
 					/^2:[A-Za-z0-9+/]{8}$/.test(ack.attrs.phash) &&
 					ack.attrs.phash !== entry.distributionHash
 				) {
-					groupRefresh ??= makeBoundedLRU<string, 'pending' | 'cooldown'>(1024)
-					// waits for the next send, however late; only the cooldown expires
-					if (!groupRefresh.has(jid)) groupRefresh.set(jid, 'pending')
+					groupRefresh ??= makeBoundedLRU(1024)
+					groupRefresh.set(jid, { stale: true, notBefore: groupRefresh.get(jid)?.notBefore ?? 0 })
 					ev.emit('messages.distribution-mismatch', { key: { remoteJid: jid, id, fromMe: true } })
 				}
 			}

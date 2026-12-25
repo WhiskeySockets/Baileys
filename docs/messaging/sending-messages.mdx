@@ -289,6 +289,7 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 })
 ```
 
+- The person who sends a change also says who wrote the message. Before you save a result, find the message in your store and check that its author is `keep.key.participant` (or `keep.key.fromMe` for yours). Otherwise a group member could block a keep in someone else's name.
 - A pin ends at `expiresAt`. WhatsApp sends no message when that happens, so check the time yourself.
 - When the author of a message undoes a keep, `authorVeto` is `true`. After that, only the author can keep the message again.
 - `WEB_PIN_DURATION` is the 7 days WhatsApp Web uses by default. Pass it as `time` when you pin.

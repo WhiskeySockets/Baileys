@@ -1078,6 +1078,16 @@ function concatChats<C extends Partial<Chat>>(a: C, b: Partial<Chat>) {
 		delete b.disappearingMode
 	}
 
+	// a duration without a setting time belongs to another setting, so it must not inherit this one's time and mode
+	if (
+		b.ephemeralExpiration !== undefined &&
+		(b.ephemeralSettingTimestamp === undefined || b.ephemeralSettingTimestamp === null) &&
+		(b.ephemeralExpiration ?? 0) !== (a.ephemeralExpiration ?? 0)
+	) {
+		delete a.ephemeralSettingTimestamp
+		delete a.disappearingMode
+	}
+
 	if (
 		b.unreadCount === null && // neutralize unread counter
 		a.unreadCount! < 0

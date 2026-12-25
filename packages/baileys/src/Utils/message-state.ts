@@ -71,6 +71,8 @@ function parentUpdate(
 
 /**
  * Reads a keep or undo without changing the original message.
+ * The sender of the change says who wrote that message. Compare `key` with the message you stored before you save the
+ * result, or another member could make it look like the author undid a keep.
  *
  * @param message - the message carrying the change
  * @param me - your account, including its LID when available
@@ -119,7 +121,7 @@ export type PinUpdate = ParentUpdate & {
 }
 
 /**
- * Reads a pin or unpin. A timed pin expires after `expiresAt`, even when no unpin arrives.
+ * Reads a pin or unpin. As with keeps, compare `key` with the message you stored. A timed pin expires after `expiresAt`, even when no unpin arrives.
  *
  * @param message - the message carrying the change
  * @param me - your account, including its LID when available

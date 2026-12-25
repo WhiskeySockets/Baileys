@@ -1058,3 +1058,19 @@ it('keeps the newest buffered timer while merging unrelated chat changes', () =>
 		}
 	])
 })
+
+it('does not give a buffered timer without a setting time the time and mode of another setting', () => {
+	const ev = makeEventBuffer(makeTestLogger())
+	const received: ChatUpdate[] = []
+	ev.on('chats.update', updates => received.push(...updates))
+	const id = '11@lid'
+	const known = { id, ephemeralExpiration: 86400, ephemeralSettingTimestamp: 200, disappearingMode: {} }
+	for (const ephemeralExpiration of [86400, 604800]) {
+		ev.buffer()
+		ev.emit('chats.update', [{ ...known }])
+		ev.emit('chats.update', [{ id, ephemeralExpiration }])
+		ev.flush()
+	}
+
+	expect(received).toEqual([known, { id, ephemeralExpiration: 604800 }])
+})
