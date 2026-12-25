@@ -15,7 +15,7 @@ The **Benchmarks** workflow builds each pull request and its base, measures both
 | Memory per idle connection | What one more open connection keeps in memory                                                      | more than 3% above the base                          |
 | npm package                | The size of the download                                                                           | more than 1% above the base                          |
 
-All of these except the longest block are counted, so a mark means that something changed. V8 doesn't optimize the JavaScript while it counts. A change that only helps V8 optimize better does not show there.
+All of these except the longest block are nearly the same in every run (within 1%), so a mark means that something changed. V8 doesn't optimize the JavaScript while it counts. A change that only helps V8 optimize better does not show there.
 
 The longest block is a time. Other work on the machine can change it a lot, and a small increase without a mark says nothing. Look at it if you change where long work gives way to other work, because the other results don't show that.
 
