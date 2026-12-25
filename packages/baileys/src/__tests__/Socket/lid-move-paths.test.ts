@@ -44,7 +44,7 @@ const { default: makeWASocket } = await import('../../Socket')
 const { makeLibSignalRepository } = await import('../../Signal/libsignal')
 const { addTransactionCapability, initAuthCreds } = await import('../../Utils/auth-utils')
 const { Curve, generateSignalPubKey } = await import('../../Utils/crypto')
-const { writeRandomPadMax16 } = await import('../../Utils/generics')
+const { unpadRandomMax16, writeRandomPadMax16 } = await import('../../Utils/generics')
 const { default: processMessage } = await import('../../Utils/process-message')
 const { decodeBinaryNode, getBinaryNodeChild, getBinaryNodeChildren } = await import('../../WABinary')
 
@@ -144,7 +144,9 @@ const makePair = async () => {
 									attrs: {},
 									content: [{ tag: 'device-list', attrs: {}, content: [{ tag: 'device', attrs: { id: '0' } }] }]
 								},
-								...(server.lidKnown ? [{ tag: 'lid', attrs: { val: LIDS.get(attrs.jid!) ?? attrs.jid! } }] : [])
+								...(server.lidKnown && LIDS.has(attrs.jid!)
+									? [{ tag: 'lid', attrs: { val: LIDS.get(attrs.jid!)! } }]
+									: [])
 							]
 						})
 					)
@@ -237,7 +239,46 @@ const makePair = async () => {
 		}
 	}
 
-	return { sock, ws, creds, rows, reads, sent, failSaves, expectMoved, messageFrom }
+	/** The contact lost its session with us, and starts one with new keys of ours. */
+	const startNewSession = async () => {
+		const ourPreKey = Curve.generateKeyPair()
+		await sock.authState.keys.set({ 'pre-key': { 9001: ourPreKey } })
+		await contact.deleteSession([ME_LID])
+		await contact.injectE2ESession({
+			jid: ME_LID,
+			session: {
+				registrationId: creds.registrationId,
+				identityKey: generateSignalPubKey(creds.signedIdentityKey.public),
+				preKey: { keyId: 9001, publicKey: generateSignalPubKey(ourPreKey.public) },
+				signedPreKey: {
+					keyId: creds.signedPreKey.keyId,
+					publicKey: generateSignalPubKey(creds.signedPreKey.keyPair.public),
+					signature: creds.signedPreKey.signature
+				}
+			}
+		})
+	}
+
+	const readByContact = async (enc: BinaryNode) => {
+		const ciphertext = enc.content as Uint8Array
+		const data = await contact.decryptMessage({ jid: ME_LID, type: enc.attrs.type as 'msg' | 'pkmsg', ciphertext })
+		return proto.Message.decode(unpadRandomMax16(data)).conversation
+	}
+
+	return {
+		sock,
+		ws,
+		creds,
+		rows,
+		reads,
+		sent,
+		server,
+		failSaves,
+		expectMoved,
+		messageFrom,
+		startNewSession,
+		readByContact
+	}
 }
 
 type Pair = Awaited<ReturnType<typeof makePair>>
@@ -296,6 +337,18 @@ const linkedProfile: BinaryNode = {
 			)
 		}
 	]
+}
+
+/** The receipts and acks for a stanza. */
+const answersTo = ({ sent }: Pair, id: string) =>
+	sent.filter(({ tag, attrs }) => (tag === 'ack' || tag === 'receipt') && attrs.id === id)
+
+const collectTexts = ({ sock }: Pair) => {
+	const texts: string[] = []
+	sock.ev.on('messages.upsert', ({ messages }) => {
+		for (const { message } of messages) if (message?.conversation) texts.push(message.conversation)
+	})
+	return texts
 }
 
 jest.setTimeout(60_000)
@@ -399,42 +452,86 @@ describe('while an app keeps the session locked for a long time', () => {
 		}
 	}
 
-	const answersTo = (id: string) =>
-		pair.sent.filter(({ tag, attrs }) => (tag === 'ack' || tag === 'receipt') && attrs.id === id)
-	const collectTexts = () => {
-		const texts: string[] = []
-		pair.sock.ev.on('messages.upsert', ({ messages }) => {
-			for (const { message } of messages) if (message?.conversation) texts.push(message.conversation)
-		})
-		return texts
-	}
-
 	it('asks again for a message that came with the LID', async () => {
-		const texts = collectTexts()
+		const texts = collectTexts(pair)
 		const message = await pair.messageFrom(LID, 'with the LID')
 		pair.ws.emit('CB:message', message)
-		await pass(200, () => answersTo('with the LID').length)
-		expect(answersTo('with the LID')).toMatchObject([{ tag: 'receipt', attrs: { type: 'retry' } }])
+		await pass(200, () => answersTo(pair, 'with the LID').length)
+		expect(answersTo(pair, 'with the LID')).toMatchObject([{ tag: 'receipt', attrs: { type: 'retry' } }])
 
 		await unlock()
 		pair.ws.emit('CB:message', message)
 		await pass(20, () => texts.length)
+		pair.ws.emit('CB:message', message)
+		await pass(20)
 		expect(texts).toEqual(['with the LID'])
 	})
 
-	it('opens a message that came with the phone number once the session is free', async () => {
-		const texts = collectTexts()
-		pair.ws.emit('CB:message', await pair.messageFrom(PN, 'with the number'))
-		await pass(200)
-		// it isn't answered, so the server still has it
-		expect(answersTo('with the number')).toEqual([])
+	it('keeps the new session of a contact that was asked again, and joins the old one to it', async () => {
+		const texts = collectTexts(pair)
+		await pair.startNewSession()
+		pair.ws.emit('CB:message', await pair.messageFrom(LID, 'on a new session'))
+		await pass(200, () => texts.length && answersTo(pair, 'on a new session').length)
+		expect(texts).toEqual(['on a new session'])
+		expect(pair.rows.has(`session/${PN_ROW}`)).toBe(true)
+		expect(pair.rows.has(`session/${LID_ROW}`)).toBe(true)
 
 		await unlock()
-		await pass(20, () => texts.length && answersTo('with the number').length)
+		pair.ws.emit('CB:message', await pair.messageFrom(LID, 'after the lock'))
+		await pass(20, () => texts.length > 1)
+		expect(texts).toEqual(['on a new session', 'after the lock'])
+		// opens a message of the old session, and the contact, who only has the new one, can read what we send
+		await pair.expectMoved()
+	})
+
+	it('opens a message that came with the phone number once the session is free', async () => {
+		const texts = collectTexts(pair)
+		const message = await pair.messageFrom(PN, 'with the number')
+		pair.ws.emit('CB:message', message)
+		await pass(200)
+		// it isn't answered, so the server still has it
+		expect(answersTo(pair, 'with the number')).toEqual([])
+
+		await unlock()
+		await pass(20, () => texts.length && answersTo(pair, 'with the number').length)
 		expect(texts).toEqual(['with the number'])
-		const answers = answersTo('with the number')
+		const answers = answersTo(pair, 'with the number')
 		expect(answers.map(({ tag }) => tag)).toEqual(['receipt'])
 		expect(answers[0]!.attrs.type).not.toBe('retry')
+
+		pair.ws.emit('CB:message', message)
+		await pass(20)
+		expect(texts).toEqual(['with the number'])
+	})
+
+	it.each(['message', 'resend'])('sends a direct %s once, with the session at the phone number', async what => {
+		let isDone = false
+		const sending = pair.sock.relayMessage(
+			PN,
+			{ conversation: 'direct' },
+			{ messageId: 'direct', ...(what === 'resend' && { participant: { jid: PN, count: 1 } }) }
+		)
+		void sending.then(
+			() => (isDone = true),
+			() => (isDone = true)
+		)
+		await pass(200, () => isDone)
+		expect(isDone).toBe(false)
+
+		await unlock()
+		await pass(20, () => isDone)
+		await sending
+		await pass(20, () => pair.sent.some(({ tag }) => tag === 'message'))
+		const messages = pair.sent.filter(({ tag }) => tag === 'message')
+		expect(messages).toHaveLength(1)
+		const copies =
+			what === 'resend'
+				? messages
+				: getBinaryNodeChildren(getBinaryNodeChild(messages[0], 'participants'), 'to').filter(
+						({ attrs }) => !attrs.jid!.startsWith('5511999999999')
+					)
+		expect(copies.map(({ attrs }) => attrs.jid ?? attrs.to)).toEqual([PN])
+		expect(await pair.readByContact(getBinaryNodeChild(copies[0], 'enc')!)).toBe('direct')
 	})
 
 	it('sends to a group with 50 new contacts once the session is free, and leaves nobody out', async () => {
@@ -455,7 +552,8 @@ describe('while an app keeps the session locked for a long time', () => {
 		const recipients = getBinaryNodeChildren(getBinaryNodeChild(message, 'participants'), 'to').map(
 			({ attrs }) => attrs.jid
 		)
-		expect(recipients).toEqual(expect.arrayContaining([PN, ...OTHERS.map(({ pn }) => pn)]))
+		const contacts = recipients.filter(jid => !jid!.startsWith('5511999999999'))
+		expect(contacts.sort()).toEqual([PN, ...OTHERS.map(({ pn }) => pn)].sort())
 	})
 
 	it('still gives the app a history sync, and saves the other pairs of it', async () => {
@@ -469,6 +567,26 @@ describe('while an app keeps the session locked for a long time', () => {
 		expect(pair.rows.has('lid-mapping/5511888888888')).toBe(false)
 	})
 
+	it('answers a lookup as for an unknown number, and asks again the next time', async () => {
+		const { lidMapping } = pair.sock.signalRepository
+		const [known, unknown] = [OTHERS[0]!, '5511600000000@s.whatsapp.net']
+		const calls = Promise.all([
+			lidMapping.getLIDsForPNs([PN]),
+			lidMapping.getLIDsForPNs([PN]),
+			lidMapping.getLIDsForPNs([PN, known.pn]),
+			lidMapping.getLIDsForPNs([unknown]),
+			lidMapping.getLIDsForPNs([unknown, known.pn])
+		])
+		let results: Awaited<typeof calls> | undefined
+		void calls.then(value => (results = value))
+		await pass(200, () => results)
+		expect(results).toEqual([null, null, [known], null, [known]])
+
+		await unlock()
+		expect(await lidMapping.getLIDForPN(PN)).toBe(LID)
+		await pair.expectMoved()
+	})
+
 	it('goes on wherever else the pair comes from, and moves the session the next time', async () => {
 		pair.sock.ev.emit('lid-mapping.update', { pn: PN, lid: LID })
 		pair.ws.emit('CB:notification', linkedProfile)
@@ -479,12 +597,44 @@ describe('while an app keeps the session locked for a long time', () => {
 		])
 		let results: Awaited<typeof calls> | undefined
 		void calls.then(value => (results = value))
-		await pass(300, () => results && answersTo('linked').length)
+		await pass(300, () => results && answersTo(pair, 'linked').length)
 		expect(results).toMatchObject([[{ user: '5511888888888' }], null, { exists: true }])
-		expect(answersTo('linked')).toMatchObject([{ tag: 'ack' }])
+		expect(answersTo(pair, 'linked')).toMatchObject([{ tag: 'ack' }])
 
 		await unlock()
 		await pair.sock.signalRepository.lidMapping.storeLIDPNMappings([{ pn: PN, lid: LID }])
 		await pair.expectMoved()
+	})
+})
+
+describe('a message that comes while the store cannot save', () => {
+	it.each([
+		['is asked for again when the server does not give the LID', false],
+		['is refused, as before, when the lookup of the LID fails', true]
+	])('%s', async (_, lidKnown) => {
+		const pair = await makePair()
+		const until = async (isThere: () => unknown) => {
+			for (let i = 0; i < 500 && !isThere(); i++) await new Promise(resolve => setTimeout(resolve, 5))
+		}
+
+		try {
+			const texts = collectTexts(pair)
+			pair.server.lidKnown = lidKnown
+			pair.failSaves(() => true)
+			const message = await pair.messageFrom(PN, 'not saved')
+			pair.ws.emit('CB:message', message)
+			await until(() => answersTo(pair, 'not saved').length)
+			expect(answersTo(pair, 'not saved')).toMatchObject([
+				lidKnown ? { tag: 'ack', attrs: { error: '500' } } : { tag: 'receipt', attrs: { type: 'retry' } }
+			])
+			expect(texts).toEqual([])
+
+			pair.failSaves(() => false)
+			pair.ws.emit('CB:message', message)
+			await until(() => texts.length)
+			expect(texts).toEqual(['not saved'])
+		} finally {
+			await pair.sock.end(undefined)
+		}
 	})
 })
