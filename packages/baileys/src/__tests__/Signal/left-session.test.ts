@@ -136,6 +136,23 @@ describe('a session that an older version left at the phone number', () => {
 		expect(rows.has(lidRow)).toBe(false)
 	})
 
+	it('stays deleted when an app has moved the session itself, before the pair is saved', async () => {
+		const { rows, repo, keys, decrypt } = open(all => {
+			all.delete('lid-mapping/4400000001')
+			all.delete('lid-mapping/5500000001_reverse')
+			all.set(lidRow, all.get(pnRow))
+			all.set('identity-key/5500000001_1.5', all.get('identity-key/4400000001.5'))
+		})
+		await keys.transaction(() => repo.migrateSession(pn, lid), 'app')
+		// the LID keeps its own session, and the other one stays where it is
+		expect(rows.has(pnRow)).toBe(true)
+		await repo.deleteSession([pn])
+		await repo.lidMapping.storeLIDPNMappings([{ pn, lid }])
+		await expect(decrypt(lid)).rejects.toThrow()
+		expect(rows.has(pnRow)).toBe(false)
+		expect(rows.has(lidRow)).toBe(false)
+	})
+
 	it('keeps the chat session when only the one for statuses is deleted', async () => {
 		const { rows, repo } = open(all => all.set(`${pnRow}_status`, all.get(pnRow)))
 		await repo.deleteSession([lid], 'status')
