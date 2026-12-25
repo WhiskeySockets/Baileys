@@ -63,6 +63,7 @@ let nextFrames: BinaryNode[] = []
 jest.unstable_mockModule('../../Utils/noise-handler', () => ({
 	verifyNoiseCertificateChain: () => {},
 	makeNoiseHandler: () => ({
+		isFinished: true,
 		encodeFrame: (data: Uint8Array) => data,
 		encrypt: (data: Uint8Array) => data,
 		processHandshake: () => new Uint8Array(),

@@ -171,6 +171,9 @@ export const makeSocket = (config: SocketConfig) => {
 
 	const ws = new WebSocketClient(url, config)
 
+	/** set once the first WebSocket is open */
+	let handshakeStarted = false
+
 	/** send a raw buffer */
 	const sendRawMessage = (data: Uint8Array | Buffer): Promise<void> => {
 		if (!ws.isOpen) {
@@ -235,6 +238,11 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		const buff = encodeBinaryNode(frame)
+		// Checked right before the write: what was prepared while the connection was replaced would be lost before the new one is ready
+		if (handshakeStarted && !noise.isFinished) {
+			return Promise.reject(new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed }))
+		}
+
 		return sendRawMessage(buff)
 	}
 
@@ -1699,6 +1707,7 @@ export const makeSocket = (config: SocketConfig) => {
 	ws.on('message', onMessageReceived)
 
 	ws.on('open', async () => {
+		handshakeStarted = true
 		const generation = connectionGeneration
 		try {
 			await validateConnection()

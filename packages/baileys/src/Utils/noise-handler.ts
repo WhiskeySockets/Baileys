@@ -169,6 +169,10 @@ export const makeNoiseHandler = ({
 		decrypt,
 		authenticate,
 		mixIntoKey,
+		/** Whether the handshake is finished. */
+		get isFinished() {
+			return session.isFinished
+		},
 		finishInit: () =>
 			decodeFrameMutex.runExclusive(async () => {
 				runNoise(() => session.finishInit())

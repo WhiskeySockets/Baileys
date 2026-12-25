@@ -56,6 +56,7 @@ const encrypt = jest.fn((data: Uint8Array) => data)
 jest.unstable_mockModule('../../Utils/noise-handler', () => ({
 	verifyNoiseCertificateChain: () => {},
 	makeNoiseHandler: () => ({
+		isFinished: true,
 		encodeFrame: (data: Uint8Array) => data,
 		encrypt,
 		processHandshake: () => new Uint8Array(),
