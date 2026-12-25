@@ -51,6 +51,10 @@ It uses `better-sqlite3` when that is installed, Node's built-in `node:sqlite` o
 
 Use one file per account, or pass `accountId`.
 
+<Warning>
+  Open a file with one driver only in each process. Every driver brings its own copy of SQLite, and two copies don't see each other's locks, so saved changes can be lost. Baileys uses the driver that already has the file open here, also if you name another one, and prints a warning when you pass handles of two drivers. It can't see connections that you open yourself and don't pass as `database`.
+</Warning>
+
 ### Many accounts in one file
 
 With one file per account, every account keeps three files open. If you run hundreds of accounts, pass `accountId` and give them all the same `dbPath`. They share one connection, and each account sees only its own records:

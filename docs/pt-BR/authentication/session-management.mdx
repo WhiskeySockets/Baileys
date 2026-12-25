@@ -51,6 +51,10 @@ Ele usa o `better-sqlite3` quando está instalado, senão o `node:sqlite` embuti
 
 Use um arquivo por conta, ou passe `accountId`.
 
+<Warning>
+  Abra um arquivo com um só driver em cada processo. Cada driver traz a sua própria cópia do SQLite, e duas cópias não veem os bloqueios uma da outra, então alterações já salvas podem se perder. O Baileys usa o driver que já está com o arquivo aberto aqui, mesmo que você indique outro, e mostra um aviso quando você passa bancos de dois drivers. Ele não vê as conexões que você abre por conta própria e não passa em `database`.
+</Warning>
+
 ### Várias contas em um arquivo
 
 Com um arquivo por conta, cada conta mantém três arquivos abertos. Se você roda centenas de contas, passe `accountId` e use o mesmo `dbPath` em todas. Elas compartilham uma conexão, e cada conta vê apenas os próprios registros:
