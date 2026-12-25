@@ -2,6 +2,8 @@
  * What happens to reads and writes of `useSqliteAuthState` while someone else has the database locked. A write that
  * was called must not be lost, whatever comes after it.
  */
+import { jest } from '@jest/globals'
+import { AsyncLocalStorage } from 'async_hooks'
 import { spawn } from 'child_process'
 import { promises as fs } from 'fs'
 import { tmpdir } from 'os'
@@ -98,6 +100,31 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 		store.close()
 		expect((await Promise.allSettled(writes)).map(({ status }) => status)).toEqual(Array(3).fill('fulfilled'))
 		expect(await readBack()).toEqual({ a: bytes(2), advSecretKey: 'before close' })
+	})
+
+	it('does not keep the transaction in memory in which a waiting write was made', async () => {
+		const store = await useSqliteAuthState({ dbPath, driver })
+		await store.saveCreds()
+		const unlock = await lock()
+		const context = new AsyncLocalStorage<object>()
+		const kept: unknown[] = []
+		const { setTimeout } = globalThis
+		const spy = jest.spyOn(globalThis, 'setTimeout').mockImplementation(((...args: Parameters<typeof setTimeout>) => {
+			kept.push(context.getStore())
+			return setTimeout(...args)
+		}) as typeof setTimeout)
+		try {
+			const write = context.run({}, () => store.state.keys.set({ session: { a: bytes(1) } }))
+			await new Promise(resolve => setImmediate(resolve))
+			unlock()
+			await write
+		} finally {
+			spy.mockRestore()
+			store.close()
+		}
+
+		expect(kept.length).toBeGreaterThan(0)
+		expect(kept.filter(Boolean)).toEqual([])
 	})
 
 	it('saves what an account of a shared file wrote before its close(), so nothing comes back after a delete', async () => {

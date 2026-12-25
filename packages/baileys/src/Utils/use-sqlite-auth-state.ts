@@ -6,6 +6,7 @@ import { existsSync } from 'fs'
 import { resolve as resolvePath } from 'path'
 import { proto } from 'protococktail'
 import type { AuthenticationCreds, AuthenticationState, SignalDataTypeMap } from '../Types'
+import { runOutsideContext } from './async-context'
 import { initAuthCreds } from './auth-utils'
 import { BufferJSON, delay } from './generics'
 
@@ -1067,7 +1068,7 @@ const runWrite = (
 	})
 	waiting.push({ owner, run, change, deadline: performance.now() + busyWaitMs, resolve, reject, saved })
 	// a loop that has just saved the last one, but has not ended yet, sees this one
-	if (!WAITING_RUNTIMES.has(runtime)) void saveWaiting(runtime)
+	if (!WAITING_RUNTIMES.has(runtime)) void runOutsideContext(saveWaiting, runtime)
 	return saved
 }
 
