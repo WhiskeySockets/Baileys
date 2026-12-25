@@ -43,6 +43,7 @@ The contract:
 - Baileys does not wait for the handler before parsing. It still emits its `call` event for every stanza.
 - Before acking, Baileys waits for the handler's promise. `{ ack: 'handled' }` means the handler sends the ack and Baileys sends none. `{ ack: 'baileys' }`, `undefined`, a throw or a rejection mean Baileys sends its generic ack, as it does without a handler.
 - The promise must settle. The server holds back later stanzas until the ack.
+- When the connection ends, `call` events of stanzas that are still being handled, or that the handler answered with `handled`, come before the `close` update. If the call cache (`callOfferCache`), the key store or the handler is slow, `close` waits for them for up to 1 second. After that, the event goes out without what the cache would add, such as `isVideo` for a later event of the call. If the handler itself hasn't answered by then, there is no event before `close`.
 - Stanzas from jids that `shouldIgnoreJid` drops are acked without reaching the handler.
 - There is one handler per socket. Setting a new one replaces the old one.
 

@@ -223,7 +223,7 @@ const getPlaceholderResendLocks = (cache: object | undefined) => {
 
 /** WAWebPostMessageHighRetryCountMetric.MAX_RETRY */
 const MAX_WIRE_RETRY_COUNT = 5
-/** how long the end of a connection waits for the events of calls that were still queued */
+/** how long the end of a connection waits for the details of calls that are still being handled */
 const MAX_CALL_DELAY_MS = 1_000
 
 export const makeMessagesRecvSocket = (config: SocketConfig) => {
@@ -439,8 +439,21 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	 * still queued.
 	 */
 	const callHandlerAcks = new WeakMap<BinaryNode, Promise<boolean> | undefined>()
-	/** stanzas whose handler sent the ack itself, so the server won't deliver them again */
-	const callsAckedByHandler = new WeakSet<BinaryNode>()
+
+	type OpenCall = {
+		/** the event, as soon as the stanza is read; its details from the cache may still be missing */
+		event?: WACallEvent
+		isEmitted: boolean
+		/** resolves when the event is emitted, or when nothing will be */
+		done?: Promise<void>
+	}
+	/**
+	 * Calls that must not get lost when the connection ends: those being handled, and queued ones whose handler may
+	 * have sent the ack itself, so the server won't deliver them again.
+	 */
+	const openCalls = new Map<BinaryNode, OpenCall>()
+	/** stanzas that were emitted when the connection ended and may still be in the queue */
+	const callsEmittedAtEnd = new WeakSet<BinaryNode>()
 
 	/** Runs the registered handler, if any; resolves with true when the handler owns the ack. */
 	const runCallStanzaHandler = (node: BinaryNode): Promise<boolean> | undefined => {
@@ -3355,84 +3368,160 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
-	const handleCall = async (node: BinaryNode) => {
-		// processNode runs the handler on arrival, before a stanza can wait in the offline queue
-		const handlerAck = callHandlerAcks.has(node) ? callHandlerAcks.get(node) : runCallStanzaHandler(node)
-		callHandlerAcks.delete(node)
+	const readCallEvent = (node: BinaryNode) => {
+		const { attrs } = node
+		const [infoChild] = getAllBinaryNodeChildren(node)
+
+		if (!infoChild) {
+			throw new Boom('Missing call info in call node')
+		}
+
+		const status = getCallStatusFromNode(infoChild)
+
+		const callId = infoChild.attrs['call-id']!
+		const from = infoChild.attrs.from! || infoChild.attrs['call-creator']!
+		const creator = infoChild.attrs['call-creator'] || from
+
+		const call: WACallEvent = {
+			chatId: attrs.from!,
+			from,
+			callerPn: infoChild.attrs['caller_pn'],
+			id: callId,
+			date: attrs.t === undefined ? new Date() : new Date(+attrs.t * 1000),
+			offline: !!attrs.offline,
+			status
+		}
+
+		if (status === 'relaylatency') {
+			const latencyValue = infoChild.attrs.latency || infoChild.attrs['latency_ms'] || infoChild.attrs['latency-ms']
+			const latencyMs = latencyValue ? Number(latencyValue) : undefined
+			if (Number.isFinite(latencyMs)) {
+				call.latencyMs = latencyMs
+			}
+		}
+
+		if (status === 'offer') {
+			call.isVideo = !!getBinaryNodeChild(infoChild, 'video')
+			call.isGroup = infoChild.attrs.type === 'group' || !!infoChild.attrs['group-jid']
+			call.groupJid = infoChild.attrs['group-jid']
+		}
+
+		return { call, creator }
+	}
+
+	/** Remembers an offer, or adds what the offer said to a later event of the same call. */
+	const completeCallEvent = async (call: WACallEvent, creator: string, isOver: () => boolean) => {
+		if (call.status === 'offer') {
+			await callOfferCache.set(call.id, call)
+			return
+		}
+
+		const existingCall = await callOfferCache.get<WACallEvent>(call.id)
+		if (isOver()) return
+		if (existingCall) {
+			call.isVideo = existingCall.isVideo
+			call.isGroup = existingCall.isGroup
+			call.callerPn = call.callerPn || existingCall.callerPn
+			if (existingCall.groupJid) {
+				call.groupJid = existingCall.groupJid
+			}
+		}
+
+		// WhatsApp can send a terminate after a timeout without repeating the offer metadata.
+		if (call.status === 'reject' || call.status === 'accept' || call.status === 'terminate') {
+			await callOfferCache.del(call.id)
+		}
+	}
+
+	const emitCall = (open: OpenCall) => {
+		if (open.isEmitted || !open.event) return
+		open.isEmitted = true
+		ev.emit('call', [open.event])
+	}
+
+	/** Emits the event of a call stanza, unless the end of the connection already did. */
+	const processCall = async (node: BinaryNode, open: OpenCall) => {
+		const isOver = () => open.isEmitted
 		try {
-			const { attrs } = node
-			const [infoChild] = getAllBinaryNodeChildren(node)
+			const { call, creator } = readCallEvent(node)
+			open.event = call
+			await callLocks.withLock({ namespace: 'call', id: call.id }, async () => {
+				if (isOver()) return
+				// the cache only adds details, so the event doesn't depend on it
+				await completeCallEvent(call, creator, isOver).catch(err =>
+					logger.error({ err, callId: call.id }, 'call cache failed')
+				)
+				if (isOver()) return
 
-			if (!infoChild) {
-				throw new Boom('Missing call info in call node')
-			}
-
-			const status = getCallStatusFromNode(infoChild)
-
-			const callId = infoChild.attrs['call-id']!
-			const from = infoChild.attrs.from! || infoChild.attrs['call-creator']!
-			const creator = infoChild.attrs['call-creator'] || from
-			const creatorLidUser = isLidUser(creator) || isHostedLidUser(creator) ? jidDecode(creator)?.user : undefined
-
-			const call: WACallEvent = {
-				chatId: attrs.from!,
-				from,
-				callerPn: infoChild.attrs['caller_pn'],
-				id: callId,
-				date: attrs.t === undefined ? new Date() : new Date(+attrs.t * 1000),
-				offline: !!attrs.offline,
-				status
-			}
-
-			if (status === 'relaylatency') {
-				const latencyValue = infoChild.attrs.latency || infoChild.attrs['latency_ms'] || infoChild.attrs['latency-ms']
-				const latencyMs = latencyValue ? Number(latencyValue) : undefined
-				if (Number.isFinite(latencyMs)) {
-					call.latencyMs = latencyMs
-				}
-			}
-
-			await callLocks.withLock({ namespace: 'call', id: callId }, async () => {
-				if (status === 'offer') {
-					call.isVideo = !!getBinaryNodeChild(infoChild, 'video')
-					call.isGroup = infoChild.attrs.type === 'group' || !!infoChild.attrs['group-jid']
-					call.groupJid = infoChild.attrs['group-jid']
-					await callOfferCache.set(call.id, call)
-				} else {
-					const existingCall = await callOfferCache.get<WACallEvent>(call.id)
-					if (existingCall) {
-						call.isVideo = existingCall.isVideo
-						call.isGroup = existingCall.isGroup
-						call.callerPn = call.callerPn || existingCall.callerPn
-						if (existingCall.groupJid) {
-							call.groupJid = existingCall.groupJid
-						}
-					}
-
-					if (!call.callerPn && creatorLidUser) {
-						const pn = await signalRepository.lidMapping.getPNForLID(`${creatorLidUser}@lid`).catch(err => {
-							logger.debug({ err }, 'failed to resolve call caller PN from LID')
-							return null
-						})
-						if (pn) {
-							call.callerPn = jidNormalizedUser(pn)
-						}
+				const creatorLidUser = isLidUser(creator) || isHostedLidUser(creator) ? jidDecode(creator)?.user : undefined
+				if (call.status !== 'offer' && !call.callerPn && creatorLidUser) {
+					const pn = await signalRepository.lidMapping.getPNForLID(`${creatorLidUser}@lid`).catch(err => {
+						logger.debug({ err }, 'failed to resolve call caller PN from LID')
+						return null
+					})
+					if (isOver()) return
+					if (pn) {
+						call.callerPn = jidNormalizedUser(pn)
 					}
 				}
 
-				// WhatsApp can send a terminate after a timeout without repeating the offer metadata.
-				if (status === 'reject' || status === 'accept' || status === 'terminate') {
-					await callOfferCache.del(call.id)
-				}
-
-				ev.emit('call', [call])
+				emitCall(open)
 			})
 		} catch (error) {
 			logger.error({ error, node: binaryNodeToString(node) }, 'error in handling call')
+		}
+	}
+
+	const handleCall = async (node: BinaryNode) => {
+		if (callsEmittedAtEnd.has(node)) return
+		// processNode runs the handler on arrival, before a stanza can wait in the offline queue
+		const handlerAck = callHandlerAcks.has(node) ? callHandlerAcks.get(node) : runCallStanzaHandler(node)
+		callHandlerAcks.delete(node)
+		const open: OpenCall = openCalls.get(node) ?? { isEmitted: false }
+		openCalls.set(node, open)
+		try {
+			open.done = processCall(node, open)
+			await open.done
 		} finally {
+			openCalls.delete(node)
 			if (!handlerAck || !(await handlerAck)) {
 				await sendMessageAck(node).catch(ackErr => logger.error({ ackErr }, 'failed to ack call'))
 			}
+		}
+	}
+
+	/**
+	 * Emits the calls that are still open, so that their events come before the `close` update. A cache or key store
+	 * that is slow delays this by `MAX_CALL_DELAY_MS` at most; then the events go out without the missing details.
+	 */
+	const finishOpenCalls = async () => {
+		if (!openCalls.size) return
+		const calls = [...openCalls]
+		let isOver = false
+		const finish = async ([node, open]: [BinaryNode, OpenCall]) => {
+			if (!open.done) {
+				// still queued: the server delivers it again unless the handler has acked it
+				if (!(await callHandlerAcks.get(node)) || isOver || open.done) return
+				callsEmittedAtEnd.add(node)
+				open.done = processCall(node, open)
+			}
+
+			await open.done
+		}
+
+		let timer: NodeJS.Timeout | undefined
+		await Promise.race([
+			Promise.all(calls.map(finish)),
+			new Promise<void>(resolve => {
+				timer = setTimeout(resolve, MAX_CALL_DELAY_MS)
+			})
+		])
+		clearTimeout(timer)
+		isOver = true
+		for (const [node, open] of calls) {
+			if (!open.done) continue
+			emitCall(open)
+			openCalls.delete(node)
 		}
 	}
 
@@ -3624,9 +3713,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		if (type === 'call') {
 			const handlerAck = runCallStanzaHandler(node)
 			callHandlerAcks.set(node, handlerAck)
-			void handlerAck?.then(isHandled => {
-				if (isHandled) callsAckedByHandler.add(node)
-			})
+			if (handlerAck && node.attrs.offline) {
+				const open: OpenCall = { isEmitted: false }
+				openCalls.set(node, open)
+				void handlerAck.then(isHandled => {
+					if (!isHandled && !open.done) openCalls.delete(node)
+				})
+			}
 		}
 
 		const isOffline = !!node.attrs.offline
@@ -3778,24 +3871,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		identityAssertDebounce.close()
 	})
 
-	// The server delivers other waiting stanzas again, but not a call that the app's handler has acked.
-	registerConnectionEndHandler(async () => {
-		const calls = offlineNodeProcessor.take((type, node) => type === 'call' && callsAckedByHandler.has(node))
-		if (!calls.length) return
-		const emitAll = async () => {
-			for (const node of calls) await handleCall(node)
-		}
-
-		// a cache or key store that hangs must not keep the connection from ending
-		let timer: NodeJS.Timeout | undefined
-		await Promise.race([
-			emitAll(),
-			new Promise<void>(resolve => {
-				timer = setTimeout(resolve, MAX_CALL_DELAY_MS)
-			})
-		])
-		clearTimeout(timer)
-	})
+	registerConnectionEndHandler(finishOpenCalls)
 
 	registerConnectionEndHandler(() => {
 		requestedPlaceholderResends.clear()
