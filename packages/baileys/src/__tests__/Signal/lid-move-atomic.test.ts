@@ -3,6 +3,7 @@
  * leave sessions that nobody finds any more.
  */
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals'
+import { AsyncLocalStorage } from 'async_hooks'
 import { promises as fs } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -288,6 +289,58 @@ describe.each(['file', 'sqlite'])('saving many LID pairs of contacts with sessio
 		expect(Object.keys(await keys.get('session', [...pnRows, ...lidRows])).sort()).toEqual(pnRows)
 	})
 
+	it('moves no session for a pair that a newer one replaced meanwhile', async () => {
+		await addSessions(await load())
+		const more = Array.from({ length: 300 }, (_, i) => ({ pn: pnOf(1_000 + i), lid: lidOf(1_000 + i) }))
+		let newer: Promise<void> | undefined
+		// as another message would, not as a part of the transaction
+		const outside = AsyncLocalStorage.snapshot()
+		const { repo } = await open(await load(), {
+			get: type => {
+				// during the transaction of the first part, before its sessions are known
+				if (type === 'session') {
+					newer ??= outside(() => repo.lidMapping.storeLIDPNMappings([{ pn: pnOf(7), lid: '777@lid' }]))
+				}
+
+				return false
+			}
+		})
+		await repo.lidMapping.storeLIDPNMappings([...pairs, ...more])
+		await newer
+		const state = await load()
+		expect(await state.keys.get('lid-mapping', ['4400000007'])).toEqual({ '4400000007': '777' })
+		expect(Object.keys(await state.keys.get('session', ['777_1.0', '5500000007_1.0']))).toEqual(['777_1.0'])
+		expect(await found(state)).toBe(COUNT)
+	}, 30_000)
+
+	it('rejects when a save failed without giving a reason', async () => {
+		await addSessions(await load())
+		const state = await load()
+		const set = state.keys.set.bind(state.keys)
+		// eslint-disable-next-line prefer-promise-reject-errors
+		state.keys.set = data => ('lid-mapping' in data ? Promise.reject() : set(data))
+		const { repo } = await open(state)
+		const saved = repo.lidMapping.storeLIDPNMappings(pairs).then(() => true)
+		expect(await saved.catch(() => false)).toBe(false)
+	})
+
+	it('saves the pair of a large batch when a transaction with a newer one is rolled back', async () => {
+		await addSessions(await load())
+		const more = Array.from({ length: 700 }, (_, i) => ({ pn: pnOf(1_000 + i), lid: lidOf(1_000 + i) }))
+		const { keys, repo } = await open(await load())
+		// the pair is in the last part
+		const saving = repo.lidMapping.storeLIDPNMappings([...more, ...pairs])
+		const app = keys.transaction(async () => {
+			await repo.lidMapping.storeLIDPNMappings([{ pn: pnOf(7), lid: '777@lid' }])
+			throw new Error('rolled back')
+		}, 'app')
+		await expect(app).rejects.toThrow('rolled back')
+		await saving
+		const state = await load()
+		expect(await state.keys.get('lid-mapping', ['4400000007'])).toEqual({ '4400000007': '5500000007' })
+		expect(await found(state)).toBe(COUNT)
+	}, 30_000)
+
 	it.each([5, {}, '', null])('saves all pairs when a 6.x row has %j as the identity key', async remoteIdentityKey => {
 		await addSessions(await load())
 		const state = await load()
@@ -331,10 +384,12 @@ describe.each(['file', 'sqlite'])('saving many LID pairs of contacts with sessio
 		expect(Object.keys(mapped)).toHaveLength(COUNT - damaged.length)
 	})
 
-	it('reads the store three times, however many pairs there are', async () => {
+	it('reads the store three times for each part of 250 pairs', async () => {
 		const { repo, reads } = await open(await load())
 		const many = Array.from({ length: 5_000 }, (_, i) => ({ pn: pnOf(i), lid: lidOf(i) }))
-		await repo.lidMapping.storeLIDPNMappings(kind === 'file' ? many.slice(0, 200) : many)
-		expect(reads).toEqual(['lid-mapping', 'device-list', 'session'])
+		const count = kind === 'file' ? 200 : 5_000
+		await repo.lidMapping.storeLIDPNMappings(many.slice(0, count))
+		const parts = Array.from({ length: Math.ceil(count / 250) }, () => ['lid-mapping', 'device-list', 'session'])
+		expect(reads).toEqual(parts.flat())
 	})
 })

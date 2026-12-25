@@ -642,7 +642,7 @@ export function makeLibSignalRepository(
 	 */
 	const moveSessions = async (
 		targets: SessionMoveTarget[],
-		savePairs?: (pnUsers: string[]) => Promise<void>,
+		savePairs?: (pnUsers: string[]) => Promise<string[]>,
 		/** Shared by all parts of one call: how many reads failed in a row, and whether it waited for a stuck lock. */
 		reads = { failedInARow: 0, hasWaited: false }
 	): Promise<{ count: MigrationCount; failed: Map<string, unknown> }> => {
@@ -726,25 +726,16 @@ export function makeLibSignalRepository(
 				if (![...devicesOf].every(isComplete)) return
 
 				const sessions = await read('session', sessionIds)
-				const session: NonNullable<SignalDataSet['session']> = {}
-				const identities: NonNullable<SignalDataSet['identity-key']> = {}
-				const total: MigrationCount = { migrated: 0, skipped: 0, total: 0 }
+				const plans = new Map<string, ReturnType<typeof planMigration>>()
 				let planned = 0
-				const movable: string[] = []
-				const partial = new Set<string>()
 				for (const pnUser of devicesOf.keys()) {
 					try {
 						const plan = planMigration(routesOf.get(pnUser)!, sessions, auth.creds, logger, isNested)
-						if (plan.isPartial) partial.add(pnUser)
-						Object.assign(session, plan.updates)
-						Object.assign(identities, plan.identities)
-						for (const key of ['migrated', 'skipped', 'total'] as const) total[key] += plan.count[key]
+						plans.set(pnUser, plan)
 						// a history sync can bring thousands
 						if (plan.count.total && ++planned % MOVES_PER_TURN === 0) {
 							await new Promise<void>(resolve => setImmediate(resolve))
 						}
-
-						movable.push(pnUser)
 					} catch (error) {
 						failed.set(pnUser, error)
 					}
@@ -752,18 +743,34 @@ export function makeLibSignalRepository(
 
 				// A session may have been made meanwhile for a device that isn't locked here. From here to the end of the
 				// notes nothing is awaited, and whoever comes after them uses the LID.
-				if (movable.some(pnUser => missesDevice(pnUser, devicesOf.get(pnUser)!.devices))) return
-				for (const pnUser of movable) {
+				if ([...plans.keys()].some(pnUser => missesDevice(pnUser, devicesOf.get(pnUser)!.devices))) return
+				for (const [pnUser, { isPartial }] of plans) {
 					const { lidUser, devices: all } = devicesOf.get(pnUser)!
 					// what stays at the phone number still has to move with the pair
-					const devices = partial.has(pnUser) ? new Set<string>() : all
+					const devices = isPartial ? new Set<string>() : all
 					moves.push({ pnUser, devices, ...lidMapping.noteSessionMove(pnUser, lidUser, devices) })
 				}
 
 				// inside a transaction of the caller, this one can end well and still not be saved
 				parsedKeys.onTransactionEnd?.(end)
 				// this can fail, and then the sessions must not be part of a transaction of the caller
-				if (moves.length) await savePairs?.(moves.map(({ pnUser }) => pnUser))
+				const pnUsers = new Set(plans.size && savePairs ? await savePairs([...plans.keys()]) : plans.keys())
+				// a newer pair took the place of the others meanwhile
+				for (const move of moves.splice(0)) {
+					if (pnUsers.has(move.pnUser)) moves.push(move)
+					else move.end(false)
+				}
+
+				const session: NonNullable<SignalDataSet['session']> = {}
+				const identities: NonNullable<SignalDataSet['identity-key']> = {}
+				const total: MigrationCount = { migrated: 0, skipped: 0, total: 0 }
+				for (const pnUser of pnUsers) {
+					const { updates, identities: own, count } = plans.get(pnUser)!
+					Object.assign(session, updates)
+					Object.assign(identities, own)
+					for (const key of ['migrated', 'skipped', 'total'] as const) total[key] += count[key]
+				}
+
 				if (Object.keys(session).length) await parsedKeys.set({ session, 'identity-key': identities })
 				return total
 			})
