@@ -117,6 +117,38 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 		close()
 	})
 
+	it.each([3, 15, 16, 64, 65, 200])('get of %i ids gives the stored ones, whatever is asked for', async count => {
+		const { state, close } = await useSqliteAuthState({ dbPath: ':memory:' })
+		const id = (i: number) => `user${i}`
+		const stored = Array.from({ length: count }, (_, i) => i).filter(i => i % 3 !== 1)
+		await state.keys.set({
+			'lid-mapping': Object.fromEntries(stored.map(i => [id(i), `lid${i}`])),
+			// the same ids under another type must not turn up
+			session: { [id(1)]: sampleSession(1) }
+		})
+
+		// from the last to the first, and one of them twice
+		const ids = Array.from({ length: count - 1 }, (_, i) => id(count - 1 - i)).concat(id(count - 1))
+		const got = await state.keys.get('lid-mapping', ids)
+		const expected = stored.filter(i => i > 0).reverse()
+		expect(Object.entries(got)).toEqual(expected.map(i => [id(i), `lid${i}`]))
+		close()
+	})
+
+	it.each([
+		['a NUL', 'p\0x'],
+		['a broken surrogate', 'p\ud800']
+	])('get gives the same for an id with %s, alone or with many others', async (_, odd) => {
+		const { state, close } = await useSqliteAuthState({ dbPath: ':memory:' })
+		await state.keys.set({ 'lid-mapping': { [odd]: '911', known: '912' } })
+
+		const alone = { ...(await state.keys.get('lid-mapping', ['p'])), ...(await state.keys.get('lid-mapping', [odd])) }
+		const others = Array.from({ length: 20 }, (_, i) => `missing${i}`)
+		const got = await state.keys.get('lid-mapping', ['p', odd, 'known', ...others])
+		expect(got).toEqual({ ...alone, known: '912' })
+		close()
+	})
+
 	it('multi-type set commits atomically (BEGIN IMMEDIATE)', async () => {
 		const { state, close } = await useSqliteAuthState({ dbPath: ':memory:' })
 		const jid = 'peer@s.whatsapp.net'
@@ -243,6 +275,65 @@ describeNodeSqlite('useSqliteAuthState across drivers', () => {
 		await state.keys.set({ session: { [jid]: sampleSession(0x07) } })
 		const got = await state.keys.get('session', [jid])
 		expect(Buffer.from(got[jid] as Uint8Array)).toEqual(Buffer.from([0x07]))
+		close()
+	})
+
+	it('reads the ids of a long list with few statements', async () => {
+		const DatabaseSync = await sqliteDriverLoaders['node:sqlite']()
+		const database: NodeSqliteDatabase = new DatabaseSync(':memory:')
+		let runs = 0
+		const prepare = database.prepare.bind(database)
+		database.prepare = sql => {
+			const statement = prepare(sql)
+			for (const method of ['get', 'iterate'] as const) {
+				const run = statement[method].bind(statement) as (...params: unknown[]) => never
+				statement[method] = (...params: unknown[]) => {
+					runs++
+					return run(...params)
+				}
+			}
+
+			return statement
+		}
+
+		const { state, close } = await useSqliteAuthStateBase({ dbPath: ':memory:', database })
+		const ids = Array.from({ length: 256 }, (_, i) => `user${i}`)
+		await state.keys.set({ 'lid-mapping': Object.fromEntries(ids.map(id => [id, '911'])) })
+		runs = 0
+		expect(Object.keys(await state.keys.get('lid-mapping', ids))).toEqual(ids)
+		expect(runs).toBe(4)
+		close()
+	})
+
+	it('reads what a transaction of the caller has written so far, also for a long list', async () => {
+		const DatabaseSync = await sqliteDriverLoaders['node:sqlite']()
+		const database: NodeSqliteDatabase = new DatabaseSync(':memory:')
+		const { state, close } = await useSqliteAuthStateBase({ dbPath: ':memory:', database })
+		const ids = Array.from({ length: 100 }, (_, i) => `user${i}`)
+		const saved = Object.fromEntries(ids.map(id => [id, 'old']))
+		await state.keys.set({ 'lid-mapping': saved })
+
+		database.exec('BEGIN')
+		await state.keys.set({ 'lid-mapping': { user1: 'new', user99: null } })
+		const left = Object.fromEntries(ids.slice(0, 99).map(id => [id, 'old']))
+		expect(await state.keys.get('lid-mapping', ids)).toEqual({ ...left, user1: 'new' })
+		database.exec('ROLLBACK')
+		expect(await state.keys.get('lid-mapping', ids)).toEqual(saved)
+		close()
+	})
+
+	it('makes no index on the type, and leaves the one of an existing file', async () => {
+		const DatabaseSync = await sqliteDriverLoaders['node:sqlite']()
+		const database: NodeSqliteDatabase = new DatabaseSync(':memory:')
+		const indexes = () =>
+			database.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'signal_keys_type_idx'").get()
+
+		await useSqliteAuthStateBase({ dbPath: ':memory:', database })
+		expect(indexes()).toEqual({ n: 0 })
+
+		database.exec('CREATE INDEX signal_keys_type_idx ON signal_keys(type)')
+		const { close } = await useSqliteAuthStateBase({ dbPath: ':memory:', database })
+		expect(indexes()).toEqual({ n: 1 })
 		close()
 	})
 
