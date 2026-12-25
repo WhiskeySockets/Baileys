@@ -216,15 +216,22 @@ const makePair = async () => {
 	expect(rows.has(`session/${LID_ROW}`)).toBe(false)
 	server.lidKnown = true
 
-	const expectMoved = async () => {
-		expect(rows.get('lid-mapping/5511888888888')).toBe('222222222222222')
-		expect(rows.has(`session/${PN_ROW}`)).toBe(false)
-		expect(Buffer.from(await ours.decryptMessage({ jid: LID, ...late })).toString()).toBe('on its way')
+	/** Opens the message that the contact sent on the first session. */
+	const openLate = async () => Buffer.from(await ours.decryptMessage({ jid: LID, ...late })).toString()
+
+	const expectContactReadsUs = async () => {
 		for (const jid of [PN, LID]) {
 			const sent = await ours.encryptMessage({ jid, data: Buffer.from(jid) })
 			expect(sent.type).toBe('msg')
 			expect(Buffer.from(await contact.decryptMessage({ jid: ME_LID, ...sent })).toString()).toBe(jid)
 		}
+	}
+
+	const expectMoved = async () => {
+		expect(rows.get('lid-mapping/5511888888888')).toBe('222222222222222')
+		expect(rows.has(`session/${PN_ROW}`)).toBe(false)
+		expect(await openLate()).toBe('on its way')
+		await expectContactReadsUs()
 	}
 
 	/** A message of the contact, as the server delivers it. */
@@ -274,6 +281,8 @@ const makePair = async () => {
 		sent,
 		server,
 		failSaves,
+		openLate,
+		expectContactReadsUs,
 		expectMoved,
 		messageFrom,
 		startNewSession,
@@ -480,8 +489,16 @@ describe('while an app keeps the session locked for a long time', () => {
 		pair.ws.emit('CB:message', await pair.messageFrom(LID, 'after the lock'))
 		await pass(20, () => texts.length > 1)
 		expect(texts).toEqual(['on a new session', 'after the lock'])
-		// opens a message of the old session, and the contact, who only has the new one, can read what we send
-		await pair.expectMoved()
+		expect(pair.rows.has(`session/${PN_ROW}`)).toBe(false)
+		// the new session is the one we send with, as the contact has no other
+		await pair.expectContactReadsUs()
+		// the old one still opens what was on its way
+		expect(await pair.openLate()).toBe('on its way')
+		// that makes it the current one, as in any session row, until the contact writes again
+		pair.ws.emit('CB:message', await pair.messageFrom(LID, 'once more'))
+		await pass(20, () => texts.length > 2)
+		expect(texts).toEqual(['on a new session', 'after the lock', 'once more'])
+		await pair.expectContactReadsUs()
 	})
 
 	it('opens a message that came with the phone number once the session is free', async () => {
