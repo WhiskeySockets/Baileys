@@ -1145,8 +1145,6 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	/** how many times another device changed who sees the account's statuses */
 	let remoteStatusAudienceChanges = 0
-	/** set while an archive or pin change is sent again after a conflict: notes when another device changed the same chat */
-	let contested: { indexes: string[]; changed: boolean } | undefined
 
 	const emitAppStateMutations = async (mutations: ChatMutation[], isInitialSync: boolean, isFirstSync: boolean) => {
 		const { onMutation } = newAppStateChunkHandler(isInitialSync, isFirstSync)
@@ -1154,7 +1152,6 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		for (const mutation of mutations) {
 			if (!aliases && mutation.index[0] === 'userStatusMute') aliases = await statusMuteAliases(mutations)
 			if (mutation.syncAction.value?.statusPrivacy) remoteStatusAudienceChanges++
-			if (contested?.indexes.includes(JSON.stringify(mutation.index))) contested.changed = true
 			onMutation(mutation, aliases)
 		}
 	}
@@ -1226,7 +1223,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		name: WAPatchName,
 		isInitialSync: boolean,
 		connection: number,
-		ensureAssignments = false
+		ensureAssignments = false,
+		onMutations?: (mutations: ChatMutation[]) => void
 	) => {
 		const saved = await readAppState(name)
 		const initialVersion = saved.version
@@ -1376,12 +1374,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			}
 		} finally {
 			if (!rebuild || committed) {
+				const synced = Object.values(mutations)
+				onMutations?.(synced)
 				// a directory rebuild answers a getter, so its events go out right away
-				await (ensureAssignments ? emitAppStateMutations : emitAppStateBatch)(
-					Object.values(mutations),
-					isInitialSync,
-					!initialVersion
-				)
+				await (ensureAssignments ? emitAppStateMutations : emitAppStateBatch)(synced, isInitialSync, !initialVersion)
 				// Compare with the final directory, as pages after the snapshot can restore what it lacks.
 				const { updates = [], replaced: fromSnapshot, directory } = reported ?? {}
 				const missing = fromSnapshot
@@ -1620,8 +1616,17 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		await appStatePatchMutex.mutex(name, async () => {
 			const assignment =
 				name === 'regular' && (first.index[0] === 'agentChatAssignment' || first.index[0] === 'deviceAgent')
+			/** the chat records an archive or pin change writes; empty for other changes */
+			const chatIndexes = changes
+				.filter(({ index }) => index[0] === 'archive' || index[0] === 'pin_v1')
+				.map(({ index }) => JSON.stringify(index))
+			let conflicted = false
+			let isContested = false
 			const upload = async () => {
-				const initial = await syncAppStateCollection(name, false, connection, assignment)
+				const initial = await syncAppStateCollection(name, false, connection, assignment, mutations => {
+					// after a conflict, the decision of another device about this chat can be newer than ours
+					isContested ||= conflicted && mutations.some(({ index }) => chatIndexes.includes(JSON.stringify(index)))
+				})
 				assertConnection()
 				if (!initial) throw new Boom('app-state collection is not synchronized', { statusCode: 409 })
 				// the patch replaces the whole setting, so an older copy could put back people another device just removed
@@ -1634,7 +1639,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 					)
 				}
 
-				if (contested?.changed) {
+				if (isContested) {
 					throw new Boom('Another device archived or pinned the chat at the same time', { data: 409, statusCode: 409 })
 				}
 
@@ -1650,11 +1655,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				} catch (err) {
 					// another device changed the collection after our sync
 					if (!(err instanceof Boom) || err.data !== 409) throw err
-					// its decision about this chat can be newer than ours, so the next sync looks for one
-					if (first.index[0] === 'archive' || first.index[0] === 'pin_v1') {
-						contested ??= { indexes: changes.map(({ index }) => JSON.stringify(index)), changed: false }
-					}
-
+					conflicted = true
 					return undefined
 				}
 
@@ -1662,13 +1663,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				return { initial, state }
 			}
 
-			let uploaded: Awaited<ReturnType<typeof upload>>
-			try {
-				uploaded = (await upload()) ?? (await upload()) ?? (await upload())
-			} finally {
-				contested = undefined
-			}
-
+			const uploaded = (await upload()) ?? (await upload()) ?? (await upload())
 			if (!uploaded) throw new Boom('conflict', { data: 409, statusCode: 409 })
 
 			const { initial, state } = uploaded

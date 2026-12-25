@@ -40,6 +40,7 @@ const setup = async () => {
 	/** a patch another device sends first: our upload conflicts, and the next sync brings it */
 	let competing: proto.ISyncdPatch | undefined
 	let pending: proto.ISyncdPatch | undefined
+	let beforeCompeting: (() => Promise<void>) | undefined
 	socket = {
 		ev,
 		authState: state,
@@ -52,7 +53,8 @@ const setup = async () => {
 			const collection = getBinaryNodeChild(getBinaryNodeChild(iq, 'sync'), 'collection')!
 			const patch = getBinaryNodeChild(collection, 'patch')
 			const content: BinaryNode[] = []
-			if (!patch && pending) {
+			if (!patch && pending && collection.attrs.name === 'regular_low') {
+				await beforeCompeting?.()
 				content.push({ tag: 'patch', attrs: {}, content: proto.SyncdPatch.encode(pending).finish() })
 				pending = undefined
 			}
@@ -101,6 +103,10 @@ const setup = async () => {
 			const change = chatModificationToAppPatch(mod, chat)
 			const { patch } = await encodeSyncdPatch(change, keyId, newLTHashState(), async () => key)
 			competing = { ...patch, version: { version: 1 } }
+		},
+		/** runs while the change of the other device is on its way to us */
+		whileSyncing: (run: () => Promise<void>) => {
+			beforeCompeting = run
 		},
 		appPatch: sock.appPatch,
 		modify: async (mod: ChatModification) => {
@@ -223,6 +229,16 @@ describe('archiving and pinning', () => {
 		// the next call starts from the new state
 		await modify(own)
 		expect(uploads.map(({ version }) => version)).toEqual([1])
+	})
+
+	it('keeps the conflict of a chat while a change to another collection finishes', async () => {
+		const { modify, appPatch, uploads, competeWith, whileSyncing } = await setup()
+		await competeWith({ archive: false, lastMessages })
+		whileSyncing(() => appPatch(chatModificationToAppPatch({ mute: null }, jid)))
+
+		await expect(modify({ archive: true, lastMessages })).rejects.toMatchObject({ output: { statusCode: 409 } })
+		// the mute only
+		expect(uploads.map(({ patch }) => patch.mutations.length)).toEqual([1])
 	})
 
 	it('sends the change again when another device changed a different chat', async () => {
