@@ -257,6 +257,7 @@ describe('the requests after a login', () => {
 
 	it('are not sent if the connection ended while the store was read', async () => {
 		let answerRead: (value: object) => void = () => {}
+
 		const { sock, login, log } = setup({ get: (() => new Promise(resolve => (answerRead = resolve))) as never })
 		login()
 		await pause()
