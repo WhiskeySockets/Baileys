@@ -35,7 +35,7 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 const { DEFAULT_CONNECTION_CONFIG, INITIAL_PREKEY_COUNT } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
 const { decodeBinaryNode, getBinaryNodeChild, getBinaryNodeChildren, S_WHATSAPP_NET } = await import('../../WABinary')
-const { Curve } = await import('../../Utils/crypto')
+const { Curve, signedKeyPair } = await import('../../Utils/crypto')
 const { makeSession } = await import('../TestUtils/session')
 
 /** The Noise handshake never runs, so outgoing frames are unencrypted: [intro][3-byte length][node] */
@@ -337,6 +337,46 @@ describe('encrypt notification from the server', () => {
 				firstUnuploadedPreKeyId: firstId + INITIAL_PREKEY_COUNT,
 				lastPreKeyRepairTimestamp: expect.any(Number)
 			})
+		})
+
+		it('repairs with the signed key that is current once the keys are made', async () => {
+			const { sock, ws, state } = await setup()
+			const signedPreKey = signedKeyPair(state.creds.signedIdentityKey, 77)
+			const get = state.keys.get.bind(state.keys)
+			jest.spyOn(state.keys, 'get').mockImplementation((type, ids) => {
+				if (type === 'pre-key') sock.ev.emit('creds.update', { signedPreKey })
+				return get(type, ids)
+			})
+
+			const repairing = sock.digestKeyBundle()
+			await answerNext(sock, ws, isDigestQuery, notFound)
+			const upload = await answerNext(sock, ws, isPreKeyUpload)
+			await repairing
+			const id = getBinaryNodeChild(getBinaryNodeChild(upload, 'skey'), 'id')!.content as Uint8Array
+			expect(Buffer.from(id).readUIntBE(0, 3)).toBe(77)
+		})
+
+		it.each([
+			['stops the retries of a repair', [{ tag: 'error', attrs: { code: '500', text: 'internal' } }]],
+			['does not start the wait after a repair', undefined]
+		])('%s when the signed key changed during the upload', async (_, answer) => {
+			const { sock, ws, state } = await setup()
+
+			const repairing = sock.digestKeyBundle().catch((err: unknown) => err)
+			await answerNext(sock, ws, isDigestQuery, notFound)
+			for (const deadline = Date.now() + 10_000; Date.now() < deadline; ) {
+				if ((await sentNodes(ws)).some(isPreKeyUpload)) break
+				await new Promise(resolve => setTimeout(resolve, 5))
+			}
+
+			sock.ev.emit('creds.update', { signedPreKey: signedKeyPair(state.creds.signedIdentityKey, 77) })
+			await answerNext(sock, ws, isPreKeyUpload, answer)
+			// a retry would come after a second
+			const result = await Promise.race([repairing, new Promise(resolve => setTimeout(resolve, 3000, 'still trying'))])
+			expect((await sentNodes(ws)).filter(isPreKeyUpload)).toHaveLength(1)
+			if (answer) expect(result).toMatchObject({ message: 'internal' })
+			else expect(result).toBeUndefined()
+			expect(state.creds.lastPreKeyRepairTimestamp).toBeUndefined()
 		})
 
 		it('sends the keys of a repair that failed again, and waits only after one that worked', async () => {

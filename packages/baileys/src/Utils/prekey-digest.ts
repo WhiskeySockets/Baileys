@@ -57,7 +57,7 @@ type PreKeyDigestDeps = {
 	keys: Pick<SignalKeyStore, 'get'>
 	logger: ILogger
 	query: (node: BinaryNode) => Promise<BinaryNode>
-	/** uploads new keys, unless they aren't needed any more when its turn comes */
+	/** uploads new keys, and stops when they aren't needed any more: when its turn comes, or before another try */
 	repairPreKeys: (isStillNeeded: () => boolean) => Promise<void>
 	/** a number that differs for each connection, or `undefined` while there is none */
 	getConnection: () => number | undefined
@@ -70,10 +70,11 @@ type PreKeyDigestDeps = {
  */
 export const reserveRepairPreKeyIds = (
 	{ nextPreKeyId, firstUnuploadedPreKeyId }: AuthenticationCreds,
-	count: number
+	count: number,
+	random: (min: number, max: number) => number = randomInt
 ): Partial<AuthenticationCreds> => {
 	if (nextPreKeyId - firstUnuploadedPreKeyId >= count) return {}
-	const firstId = nextPreKeyId < MAX_REPAIR_PREKEY_ID ? randomInt(nextPreKeyId, MAX_REPAIR_PREKEY_ID) : nextPreKeyId
+	const firstId = nextPreKeyId < MAX_REPAIR_PREKEY_ID ? random(nextPreKeyId, MAX_REPAIR_PREKEY_ID) : nextPreKeyId
 	return { nextPreKeyId: firstId, firstUnuploadedPreKeyId: firstId }
 }
 
@@ -131,6 +132,12 @@ export const makePreKeyDigestCheck = ({
 		return matches ? 'ok' : 'hash'
 	}
 
+	/** the seconds since the last repair, while it is too early for the next one; the time is saved for a restart */
+	const cooldown = () => {
+		const elapsed = unixTimestampSeconds() - (creds.lastPreKeyRepairTimestamp ?? 0)
+		return elapsed >= 0 && elapsed < REPAIR_COOLDOWN_SECONDS ? elapsed : undefined
+	}
+
 	const check = async (connection: number | undefined): Promise<void> => {
 		const { signedPreKey } = creds
 		const isCurrent = () => connection === getConnection() && creds.signedPreKey === signedPreKey
@@ -146,9 +153,8 @@ export const makePreKeyDigestCheck = ({
 				return false
 			}
 
-			// the time is saved, so a restart changes nothing
-			const elapsed = unixTimestampSeconds() - (creds.lastPreKeyRepairTimestamp ?? 0)
-			if (elapsed >= 0 && elapsed < REPAIR_COOLDOWN_SECONDS) {
+			const elapsed = cooldown()
+			if (elapsed !== undefined) {
 				logger.warn({ result, elapsed }, 'keys on the server do not match again, waiting before the next upload')
 				return false
 			}
@@ -166,7 +172,7 @@ export const makePreKeyDigestCheck = ({
 		}
 
 		logger.warn({ result }, 'keys on the server do not match, uploading new ones')
-		await repairPreKeys(isCurrent)
+		await repairPreKeys(() => isCurrent() && cooldown() === undefined)
 	}
 
 	/** the check that runs now; a connection never waits for the check of an earlier one */

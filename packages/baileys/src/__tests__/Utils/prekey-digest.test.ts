@@ -284,35 +284,35 @@ describe('pre-key digest check', () => {
 		expect(query).toHaveBeenCalledTimes(2)
 	})
 
-	it('asks again whether the repair is needed when its turn comes', async () => {
-		const { make, answerMismatch, connection, repairPreKeys } = setup()
+	it('needs no repair any more after a reconnect, or when another one worked in the meantime', async () => {
+		const { make, answerMismatch, connection, creds, repairPreKeys } = setup()
+		repairPreKeys.mockResolvedValueOnce()
 		answerMismatch()
 		await make()()
 
 		const [isStillNeeded] = repairPreKeys.mock.calls[0]!
+		// also after a try that did not work
 		expect(isStillNeeded()).toBe(true)
 		connection.id = 2
+		expect(isStillNeeded()).toBe(false)
+		connection.id = 1
+		creds.lastPreKeyRepairTimestamp = Math.floor(Date.now() / 1000)
 		expect(isStillNeeded()).toBe(false)
 	})
 })
 
 describe('the IDs of a repair', () => {
+	const random = jest.fn<(min: number, max: number) => number>().mockReturnValue(70_000)
 	const reserve = (nextPreKeyId: number, firstUnuploadedPreKeyId: number) =>
-		reserveRepairPreKeyIds({ ...initAuthCreds(), nextPreKeyId, firstUnuploadedPreKeyId }, 812)
+		reserveRepairPreKeyIds({ ...initAuthCreds(), nextPreKeyId, firstUnuploadedPreKeyId }, 812, random)
 
-	it('differ for two processes that repair at the same moment', () => {
-		const ids = [reserve(813, 813), reserve(813, 813)].map(({ nextPreKeyId, firstUnuploadedPreKeyId }) => {
-			expect(firstUnuploadedPreKeyId).toBe(nextPreKeyId)
-			expect(nextPreKeyId).toBeGreaterThanOrEqual(813)
-			expect(nextPreKeyId).toBeLessThan(2 ** 23)
-			return nextPreKeyId
-		})
-
-		expect(ids[0]).not.toBe(ids[1])
+	it('start at a random higher ID, so two processes that repair at the same moment differ', () => {
+		expect(reserve(813, 813)).toEqual({ nextPreKeyId: 70_000, firstUnuploadedPreKeyId: 70_000 })
+		expect(random).toHaveBeenCalledWith(813, 2 ** 23)
 	})
 
 	it('stay the same for a whole batch that never arrived', () => {
 		expect(reserve(5812, 5000)).toEqual({})
-		expect(reserve(5811, 5000).nextPreKeyId).toBeGreaterThanOrEqual(5811)
+		expect(reserve(5811, 5000).nextPreKeyId).toBe(70_000)
 	})
 })
