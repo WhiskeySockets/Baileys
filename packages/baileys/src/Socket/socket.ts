@@ -1947,8 +1947,12 @@ export const makeSocket = (config: SocketConfig) => {
 	// stream fail, possible logout
 	ws.on('CB:failure', (node: BinaryNode) => {
 		const reason = +(node.attrs.reason || 500)
-		ev.emit('connection.update', { loginFailure: parseLoginFailure(node) })
-		void onConnectionEnd(new Boom('Connection Failure', { statusCode: reason, data: node.attrs }), 'server')
+		try {
+			ev.emit('connection.update', { loginFailure: parseLoginFailure(node) })
+		} finally {
+			// also when a listener throws
+			void onConnectionEnd(new Boom('Connection Failure', { statusCode: reason, data: node.attrs }), 'server')
+		}
 	})
 
 	ws.on('CB:ib,,downgrade_webclient', () => {

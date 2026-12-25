@@ -292,6 +292,27 @@ describe('autoConnect: false', () => {
 		}
 	})
 
+	it('closes after a refused login, also when a listener throws', async () => {
+		const { sock, ws, updates, teardown } = await setup({ autoConnect: false })
+		try {
+			sock.ev.on('connection.update', ({ loginFailure }) => {
+				if (loginFailure) throw new Error('listener failed')
+			})
+			sock.connect().catch(() => {})
+			try {
+				ws.emit('CB:failure', { tag: 'failure', attrs: { reason: '401' } })
+			} catch {
+				// the error of the listener
+			}
+
+			await tick(50)
+			expect(sock.status).toBe('closed')
+			expect(updates.filter(({ connection }) => connection === 'close')).toHaveLength(1)
+		} finally {
+			await teardown()
+		}
+	})
+
 	it('stays closed after a fatal disconnect and rejects connect()', async () => {
 		const { sock, ws, teardown } = await setup({ autoConnect: false })
 		try {
