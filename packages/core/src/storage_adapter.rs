@@ -57,6 +57,25 @@ impl JsStorageAdapter {
         Self { js_storage }
     }
 
+    fn read_record(&self, data: &[u8]) -> SignalResult<CoreSenderKeyRecord> {
+        // Try direct deserialization first (standard protobuf format)
+        let record = match CoreSenderKeyRecord::deserialize(data) {
+            Ok(record) => record,
+            Err(_) => {
+                // Fall back to legacy JSON format migration
+                let migrated_bytes = self.migrate_legacy_sender_key(data)?.ok_or_else(|| {
+                    SignalProtocolError::InvalidState(
+                        "load_sender_key",
+                        "Failed to deserialize sender key record".into(),
+                    )
+                })?;
+                CoreSenderKeyRecord::deserialize(&migrated_bytes)?
+            }
+        };
+
+        crate::counter_lease::waive_sender_key(record)
+    }
+
     fn migrate_legacy_sender_key(&self, data: &[u8]) -> SignalResult<Option<Vec<u8>>> {
         let json_str = match std::str::from_utf8(data) {
             Ok(s) => s,
@@ -104,7 +123,6 @@ impl JsStorageAdapter {
 
             let sender_message_keys_arr = get_object(&state_obj, "senderMessageKeys")
                 .map(|v| js_list(&v))
-                .transpose()?
                 .unwrap_or_default();
             let mut sender_message_keys = Vec::new();
 
@@ -167,57 +185,64 @@ fn own_keys(value: &JsValue) -> u32 {
 }
 
 /// An array, or an object with indices and a `length`, as some stores write one.
-/// Anything else that has content is an error: taken as empty, the record would
-/// be stored again without it.
-fn js_list(value: &JsValue) -> SignalResult<js_sys::Array> {
-    if js_sys::Array::is_array(value) {
-        return Ok(js_sys::Array::from(value));
+/// Anything else is taken as empty: without the keys of skipped messages the
+/// record still opens every later one.
+fn js_list(value: &JsValue) -> js_sys::Array {
+    // a length without the items would allocate whatever it says
+    let is_list = js_sys::Array::is_array(value)
+        || value.is_object()
+            && get_number(value, "length")
+                .is_some_and(|length| length <= f64::from(own_keys(value)));
+    if is_list {
+        return js_sys::Array::from(value);
     }
 
-    let keys = own_keys(value);
-    // a length without the items would allocate whatever it says
-    match get_number(value, "length") {
-        Some(length) if value.is_object() && length <= f64::from(keys) => {
-            Ok(js_sys::Array::from(value))
-        }
-        None if keys == 0 => Ok(js_sys::Array::new()),
-        _ => Err(invalid_js_data(
-            "migrate_sender_key",
-            "senderMessageKeys is not a list",
-        )),
+    if own_keys(value) > 0 || !value.is_object() {
+        log::warn!("the skipped message keys of a stored sender key can't be read");
     }
+    js_sys::Array::new()
 }
 
-/// The bytes of a stored row. A row in a form that is not known is an error, as
-/// one that counts as missing would be replaced by a new record.
+/// The bytes of a stored row. A row in a form that is not known counts as
+/// missing, so that a new sender key can take its place: as an error it would
+/// stop the group for good.
 #[inline]
-fn js_value_to_bytes(value: &JsValue) -> SignalResult<Vec<u8>> {
+fn js_value_to_bytes(value: &JsValue) -> SignalResult<Option<Vec<u8>>> {
     if let Some(arr) = value.dyn_ref::<Uint8Array>() {
-        return Ok(arr.to_vec());
+        return Ok(Some(arr.to_vec()));
     }
 
     if js_sys::Array::is_array(value) {
-        return js_array_to_bytes(&js_sys::Array::from(value));
+        return js_array_to_bytes(&js_sys::Array::from(value)).map(Some);
     }
 
     let data = js_sys::Reflect::get(value, &JsValue::from_str("data")).unwrap_or_default();
     if js_sys::Array::is_array(&data) {
-        return js_array_to_bytes(&js_sys::Array::from(&data));
+        return js_array_to_bytes(&js_sys::Array::from(&data)).map(Some);
     }
 
-    let kind = js_sys::Reflect::get(value, &JsValue::from_str("type")).unwrap_or_default();
-    if kind.as_string().as_deref() == Some("Buffer")
+    if has_base64_data(value)
         && let Some(bytes) = data
             .as_string()
             .and_then(|s| BASE64_STANDARD.decode(s).ok())
     {
-        return Ok(bytes);
+        return Ok(Some(bytes));
     }
 
-    Err(invalid_js_data(
-        "load_sender_key",
-        "the stored record is not made of bytes",
-    ))
+    log::warn!("{UNREADABLE_ROW}");
+    Ok(None)
+}
+
+const UNREADABLE_ROW: &str = "a stored sender key can't be read and counts as missing";
+
+/// A Buffer as Baileys' `BufferJSON.replacer` writes it.
+fn has_base64_data(value: &JsValue) -> bool {
+    let field = |name: &str| {
+        js_sys::Reflect::get(value, &JsValue::from_str(name))
+            .ok()
+            .and_then(|field| field.as_string())
+    };
+    field("type").as_deref() == Some("Buffer") && field("data").is_some()
 }
 
 fn get_object(obj: &JsValue, key: &str) -> Option<JsValue> {
@@ -262,10 +287,7 @@ fn get_bytes_from_buffer_json(obj: &JsValue, key: &str) -> SignalResult<Option<V
             return js_array_to_bytes(&js_sys::Array::from(&d)).map(Some);
         }
 
-        return match d.as_string().map(|s| BASE64_STANDARD.decode(s)) {
-            Some(Ok(bytes)) => Ok(Some(bytes)),
-            _ => Err(unreadable_key()),
-        };
+        return Ok(d.as_string().and_then(|s| BASE64_STANDARD.decode(&s).ok()));
     }
 
     // Try Uint8Array
@@ -279,25 +301,9 @@ fn get_bytes_from_buffer_json(obj: &JsValue, key: &str) -> SignalResult<Option<V
     }
 
     // Try base64 string
-    if let Some(text) = val.as_string() {
-        return BASE64_STANDARD
-            .decode(text)
-            .map(Some)
-            .map_err(|_| unreadable_key());
-    }
-
-    // an empty typed array becomes `{}` in plain JSON
-    if own_keys(&val) == 0 {
-        return Ok(None);
-    }
-
-    Err(unreadable_key())
-}
-
-/// Without this error a private key would be dropped, and the record stored
-/// again without it.
-fn unreadable_key() -> SignalProtocolError {
-    invalid_js_data("migrate_sender_key", "a key is not made of bytes")
+    Ok(val
+        .as_string()
+        .and_then(|s| BASE64_STANDARD.decode(&s).ok()))
 }
 
 #[async_trait(?Send)]
@@ -315,24 +321,18 @@ impl SenderKeyStore for JsStorageAdapter {
             return Ok(None);
         }
 
-        let data = js_value_to_bytes(&value)?;
-
-        // Try direct deserialization first (standard protobuf format)
-        let record = match CoreSenderKeyRecord::deserialize(&data) {
-            Ok(record) => record,
-            Err(_) => {
-                // Fall back to legacy JSON format migration
-                let migrated_bytes = self.migrate_legacy_sender_key(&data)?.ok_or_else(|| {
-                    SignalProtocolError::InvalidState(
-                        "load_sender_key",
-                        "Failed to deserialize sender key record".into(),
-                    )
-                })?;
-                CoreSenderKeyRecord::deserialize(&migrated_bytes)?
-            }
+        let Some(data) = js_value_to_bytes(&value)? else {
+            return Ok(None);
         };
 
-        crate::counter_lease::waive_sender_key(record).map(Some)
+        match self.read_record(&data) {
+            // this form was never read before, so a new key took the place of any such row
+            Err(_) if has_base64_data(&value) => {
+                log::warn!("{UNREADABLE_ROW}");
+                Ok(None)
+            }
+            record => record.map(Some),
+        }
     }
 
     async fn store_sender_key(
@@ -573,7 +573,7 @@ mod js_value_tests {
     }
 
     #[test]
-    fn a_buffer_json_envelope_with_unreadable_data_is_an_error() {
+    fn a_buffer_json_envelope_with_unreadable_data_is_absent() {
         let envelope = js_sys::Object::new();
         js_sys::Reflect::set(&envelope, &JsValue::from_str("type"), &"Buffer".into()).unwrap();
         js_sys::Reflect::set(
@@ -584,7 +584,7 @@ mod js_value_tests {
         .unwrap();
         let holder = object_with("seed", envelope.into());
 
-        assert!(get_bytes_from_buffer_json(&holder, "seed").is_err());
+        assert_eq!(get_bytes_from_buffer_json(&holder, "seed").unwrap(), None);
     }
 }
 
