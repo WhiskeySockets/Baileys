@@ -1,7 +1,6 @@
 import { Boom } from '@hapi/boom'
 import { AsyncLocalStorage } from 'async_hooks'
 import { randomBytes } from 'crypto'
-import { LRUCache } from 'lru-cache'
 import { DEFAULT_CACHE_TTLS } from '../Defaults'
 import type {
 	AuthenticationCreds,
@@ -14,11 +13,13 @@ import type {
 	TransactionCapabilityOptions,
 	TransactionScope
 } from '../Types'
+import { runOutsideContext } from './async-context'
 import { Curve, signedKeyPair } from './crypto'
 import { delay, generateRegistrationId } from './generics'
 import { LEGACY_NAMESPACE, type LockRef, locksOf, makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
 import { PreKeyManager } from './pre-key-manager'
+import { SignalKeyCache } from './signal-key-cache'
 import { sqliteStores } from './sqlite-stores'
 
 /**
@@ -67,17 +68,8 @@ export function makeCacheableSignalKeyStore(
 	logger?: ILogger,
 	_cache?: CacheStore
 ): SignalKeyStore {
-	const lruCache = new LRUCache<string, SignalDataTypeMap[keyof SignalDataTypeMap]>({
-		ttl: DEFAULT_CACHE_TTLS.SIGNAL_STORE * 1000,
-		ttlAutopurge: true
-	})
-
-	const cache: CacheStore = _cache ?? {
-		get: <T>(key: string) => lruCache.get(key) as T | undefined,
-		set: (key, value) => void lruCache.set(key, value as SignalDataTypeMap[keyof SignalDataTypeMap]),
-		del: key => void lruCache.delete(key),
-		flushAll: () => lruCache.clear()
-	}
+	const builtIn = new SignalKeyCache(DEFAULT_CACHE_TTLS.SIGNAL_STORE)
+	const cache: CacheStore = _cache ?? builtIn
 
 	const cacheLocks = makeLockManager()
 	/** goes up when records leave the cache, so a read that began before doesn't put an old value back */
@@ -133,7 +125,7 @@ export function makeCacheableSignalKeyStore(
 			await forEachRecord(
 				type,
 				ids,
-				(id, key) => take(id, lruCache.get(key)),
+				(id, key) => take(id, builtIn.get(key)),
 				async (id, key) => take(id, await cache.get(key))
 			)
 
@@ -163,8 +155,8 @@ export function makeCacheableSignalKeyStore(
 					type,
 					idsToFetch,
 					(id, key) => {
-						const item = settle(id, lruCache.get(key))
-						if (item !== undefined) lruCache.set(key, item)
+						const item = settle(id, builtIn.get(key))
+						if (item !== undefined) builtIn.set(key, item)
 					},
 					async (id, key) => {
 						const item = settle(id, await cache.get(key))
@@ -268,6 +260,51 @@ export function makeCacheableSignalKeyStore(
 	return cached
 }
 
+/** How long a key store call may take before it is logged */
+const STORE_CALL_WARN_MS = 30_000
+
+/**
+ * Logs a warning once about each store call that hasn't finished after `STORE_CALL_WARN_MS`. It only reports: the
+ * call, and whoever waits for its records, keep waiting. All calls share one timer, which stops when none is running
+ * or all running ones were reported.
+ */
+const createStoreWatchdog = (logger: ILogger) => {
+	type StoreCall = { op: 'get' | 'set'; types: string[]; startedAt: number }
+	const running = new Set<StoreCall>()
+	let timer: ReturnType<typeof setInterval> | undefined
+
+	const sweep = () => {
+		const now = performance.now()
+		for (const call of running) {
+			const elapsedMs = Math.round(now - call.startedAt)
+			if (elapsedMs < STORE_CALL_WARN_MS) continue
+
+			running.delete(call)
+			logger.warn({ op: call.op, types: call.types, elapsedMs }, 'key store call has not finished')
+		}
+
+		if (!running.size) {
+			clearInterval(timer)
+			timer = undefined
+		}
+	}
+
+	return async <T>(op: StoreCall['op'], types: string[], result: T | Promise<T>): Promise<T> => {
+		const call: StoreCall = { op, types, startedAt: performance.now() }
+		running.add(call)
+		if (!timer) {
+			timer = runOutsideContext(() => setInterval(sweep, STORE_CALL_WARN_MS / 6))
+			timer.unref?.()
+		}
+
+		try {
+			return await result
+		} finally {
+			running.delete(call)
+		}
+	}
+}
+
 /**
  * A single AsyncLocalStorage shared by all stores, holding each store's transaction
  * context keyed by store. On Node versions where AsyncLocalStorage is built on
@@ -303,7 +340,9 @@ export const addTransactionCapability = (
 		}
 	}
 	const locks = makeLockManager()
-	const preKeyManager = new PreKeyManager(state, logger)
+	const watch = createStoreWatchdog(logger)
+	const readStore: SignalKeyStore['get'] = async (type, ids) => watch('get', [type], state.get(type, ids))
+	const preKeyManager = new PreKeyManager({ get: readStore, set: data => state.set(data) }, logger)
 
 	/**
 	 * Check if currently in a transaction
@@ -325,7 +364,7 @@ export const addTransactionCapability = (
 
 		for (let attempt = 0; attempt < maxCommitRetries; attempt++) {
 			try {
-				await state.set(mutations)
+				await watch('set', Object.keys(mutations), state.set(mutations))
 				logger.trace({ mutationCount: Object.keys(mutations).length }, 'committed transaction')
 				return
 			} catch (error) {
@@ -347,7 +386,7 @@ export const addTransactionCapability = (
 
 			if (!ctx) {
 				// No transaction - direct read without exclusive lock for concurrency
-				return state.get(type, ids)
+				return readStore(type, ids)
 			}
 
 			// In transaction - check cache first
@@ -360,7 +399,7 @@ export const addTransactionCapability = (
 
 				// Per-type read serialization, same semantic as before but routed
 				// through the canonical LockManager instead of a private PQueue.
-				const fetched = await locks.withLock({ namespace: '__type__', id: type }, () => state.get(type, missing))
+				const fetched = await locks.withLock({ namespace: '__type__', id: type }, () => readStore(type, missing))
 
 				// Update cache
 				ctx.cache[type] = ctx.cache[type] || ({} as any)
@@ -427,7 +466,7 @@ export const addTransactionCapability = (
 					}
 
 					if (hasAny) {
-						await state.set(data)
+						await watch('set', Object.keys(data), state.set(data))
 					}
 				})
 				return

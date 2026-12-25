@@ -1,4 +1,5 @@
 import type { LIDMapping, SignalKeyStoreWithTransaction } from '../Types'
+import { LiveMap } from '../Utils/live-map'
 import type { ILogger } from '../Utils/logger'
 import { TtlCache } from '../Utils/ttl-cache'
 import {
@@ -35,8 +36,8 @@ export class LIDMappingStore {
 	private pnToLIDFunc?: (jids: string[]) => Promise<LIDMapping[] | undefined>
 	private onMappingUpdate?: (mapping: LIDMapping) => void
 
-	private readonly inflightLIDLookups = new Map<string, Promise<LIDMapping[] | null>>()
-	private readonly inflightPNLookups = new Map<string, Promise<LIDMapping[] | null>>()
+	private readonly inflightLIDLookups = new LiveMap<string, Promise<LIDMapping[] | null>>()
+	private readonly inflightPNLookups = new LiveMap<string, Promise<LIDMapping[] | null>>()
 
 	constructor(
 		keys: SignalKeyStoreWithTransaction,
