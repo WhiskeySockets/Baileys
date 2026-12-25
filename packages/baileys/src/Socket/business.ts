@@ -533,7 +533,13 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 
 	const refreshCart = async (sellerJid: string, productIds: readonly string[]): Promise<RefreshedCart> => {
 		checkIds(productIds)
-		const jid = checkedCatalogJid(sellerJid)
+		const seller = checkedCatalogJid(sellerJid)
+		const pn = isOwnCatalogJid(seller)
+			? authState.creds.me?.id
+			: isLidUser(seller)
+				? await sock.signalRepository.lidMapping.getPNForLID(seller)
+				: undefined
+		const jid = pn ? jidNormalizedUser(pn) : seller
 		const response = await businessGraphQL.executeCatalogQuery<{ xwa_checkout_refresh_cart?: { cart?: GraphQLCart } }>(
 			QueryIds.CART_REFRESH,
 			{
