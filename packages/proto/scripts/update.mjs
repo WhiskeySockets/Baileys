@@ -7,8 +7,8 @@
 //        new revision           -> <major>.<revision>.0
 //        same revision, changed -> <major>.<revision>.<patch + 1>
 //
-// `buf breaking` findings never change the major here. The major goes up only when Baileys fails
-// against the new schema (scripts/gate.sh), and then scripts/bump-major.mjs sets it.
+// `buf breaking` findings never change the major here. The major goes up only when the Baileys
+// type check in scripts/gate.sh fails, and then scripts/bump-major.mjs sets it.
 //
 //   pnpm --filter protococktail run update [-- --cellar 1057172481]
 

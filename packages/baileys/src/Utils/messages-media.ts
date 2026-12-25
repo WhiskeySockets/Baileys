@@ -57,6 +57,7 @@ import {
 import type { ILogger } from './logger'
 import { getImageProcessingLibrary } from './media-image'
 import { createFirstFrameSidecar, createScansSidecar, createStreamingSidecar } from './media-sidecar'
+import { chunkToBuffer } from './media-stream'
 
 const getTmpFilesDirectory = () => tmpdir()
 
@@ -351,10 +352,14 @@ const readAudioDurationSafely = async (source: ByteSource) => {
 /**
  * Tells what kind of audio a file is, from its first bytes.
  *
- * @param filePath - the file
+ * @param filePath - the file, or its content
  * @returns the MIME type, or `undefined` if WhatsApp doesn't take it as audio
  */
-export const getAudioMimetype = async (filePath: string) => {
+export const getAudioMimetype = async (filePath: string | Buffer) => {
+	if (typeof filePath !== 'string') {
+		return readAudioMimetype(bufferSource(filePath))
+	}
+
 	const file = await fs.open(filePath, 'r')
 	try {
 		return await readAudioMimetype(await fileSource(file))
@@ -573,13 +578,13 @@ export async function generateThumbnail(
  * without loading the file into memory or needing ffmpeg.
  * Returns undefined if the file is not an MP4/MOV or carries neither value.
  *
- * @param filePath - the video
+ * @param filePath - the video, or its content
  * @returns the seconds, width and height, or `undefined`
  */
-export async function getVideoMetadata(filePath: string) {
-	const file = await fs.open(filePath, 'r')
+export async function getVideoMetadata(filePath: string | Buffer) {
+	const file = typeof filePath === 'string' ? await fs.open(filePath, 'r') : undefined
 	try {
-		const source = await fileSource(file)
+		const source = file ? await fileSource(file) : bufferSource(filePath as Buffer)
 		const budget = newMp4BoxBudget()
 		const moov = (await readMp4Boxes(source, 0, source.size, budget)).find(box => box.type === 'moov')
 		if (!moov) {
@@ -645,7 +650,7 @@ export async function getVideoMetadata(filePath: string) {
 
 		return metadata.seconds || metadata.width ? metadata : undefined
 	} finally {
-		await file.close()
+		await file?.close()
 	}
 }
 
@@ -788,6 +793,8 @@ type EncryptedStreamOptions = {
 	opts?: RequestInit
 	/** encrypt with this key instead of a new random one, e.g. for a thumbnail that shares its message's key */
 	mediaKey?: Buffer<ArrayBuffer>
+	/** nobody else can change the Buffer in `media`, so no copy of it is needed */
+	isPrivateCopy?: boolean
 }
 
 /**
@@ -801,7 +808,7 @@ type EncryptedStreamOptions = {
 export const encryptedStream = async (
 	media: WAMediaUpload,
 	mediaType: MediaType,
-	{ logger, saveOriginalFileIfRequired, opts, mediaKey: givenMediaKey }: EncryptedStreamOptions = {}
+	{ logger, saveOriginalFileIfRequired, opts, mediaKey: givenMediaKey, isPrivateCopy }: EncryptedStreamOptions = {}
 ) => {
 	const { stream, type } = await getStream(media, opts)
 
@@ -856,15 +863,29 @@ export const encryptedStream = async (
 		await writeTo(encFileWriteStream, buff)
 	}
 
+	// A Buffer comes as one chunk. In slices, a large one doesn't block everything else for as long as its
+	// encryption takes. Other code runs in between and may use the Buffer again, so the slices are of a copy.
+	// That takes no more memory than encrypting it at once, which needs a second Buffer of its size for the result.
+	const ENCRYPT_SLICE_SIZE = 1024 * 1024
+	const ENCRYPT_YIELD_MS = 4
+
+	const encryptSlice = async (slice: Buffer) => {
+		if (originalFileStream) {
+			await writeTo(originalFileStream, slice)
+		}
+
+		sha256Plain.update(slice)
+		firstFrameSidecarBuilder?.feedPlaintext(slice)
+		scansSidecarBuilder?.feedPlaintext(slice)
+		await onChunk(aes.update(slice))
+	}
+
 	const encryptChunks = async () => {
+		let sliceStart = performance.now()
 		for await (const chunk of stream) {
 			// a caller-supplied Readable can yield strings or other byte views;
 			// counting, hashing, encryption and the parsers all work on bytes
-			const data = Buffer.isBuffer(chunk)
-				? chunk
-				: ArrayBuffer.isView(chunk)
-					? Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
-					: Buffer.from(chunk)
+			const data = chunkToBuffer(chunk)
 			fileLength += data.length
 
 			if (type === 'remote' && (opts as any)?.maxContentLength && fileLength > (opts as any).maxContentLength) {
@@ -873,14 +894,19 @@ export const encryptedStream = async (
 				})
 			}
 
-			if (originalFileStream) {
-				await writeTo(originalFileStream, data)
+			if (data.length <= ENCRYPT_SLICE_SIZE) {
+				await encryptSlice(data)
+			} else {
+				const content = isPrivateCopy ? data : Buffer.from(data)
+				for (let off = 0; off < data.length; off += ENCRYPT_SLICE_SIZE) {
+					const end = Math.min(off + ENCRYPT_SLICE_SIZE, data.length)
+					await encryptSlice(content.subarray(off, end))
+					if (end < data.length && performance.now() - sliceStart >= ENCRYPT_YIELD_MS) {
+						await new Promise<void>(resolve => setImmediate(resolve))
+						sliceStart = performance.now()
+					}
+				}
 			}
-
-			sha256Plain.update(data)
-			firstFrameSidecarBuilder?.feedPlaintext(data)
-			scansSidecarBuilder?.feedPlaintext(data)
-			await onChunk(aes.update(data))
 		}
 	}
 
