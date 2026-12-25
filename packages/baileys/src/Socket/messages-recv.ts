@@ -1747,7 +1747,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				continue
 			}
 
-			if ('exhaustedAt' in result) return giveUp(result.exhaustedAt, false)
+			if (result.exhaustedAt !== undefined) return giveUp(result.exhaustedAt, false)
 
 			await result.sending
 			logger.info({ msgAttrs: node.attrs, retryCount: result.count }, 'sent retry receipt')
