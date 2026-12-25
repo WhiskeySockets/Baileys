@@ -1,0 +1,229 @@
+/// <reference lib="es2021.weakref" />
+import { jest } from '@jest/globals'
+import { AsyncLocalStorage } from 'async_hooks'
+import { setFlagsFromString } from 'v8'
+import { runInNewContext } from 'vm'
+import { TtlCache } from '../../Utils/ttl-cache'
+
+describe('TtlCache', () => {
+	const caches: TtlCache<unknown>[] = []
+	const makeCache = <V>(stdTTL: number) => {
+		const cache = new TtlCache<V>({ stdTTL })
+		caches.push(cache)
+		return cache
+	}
+
+	beforeEach(() => {
+		jest.useFakeTimers()
+	})
+
+	afterEach(() => {
+		for (const cache of caches.splice(0)) cache.close()
+		expect(jest.getTimerCount()).toBe(0)
+		jest.useRealTimers()
+	})
+
+	it('has no timer while empty, and one for all caches together', () => {
+		const all = Array.from({ length: 20 }, () => makeCache<number>(60))
+		expect(jest.getTimerCount()).toBe(0)
+
+		all.forEach((cache, i) => cache.set('key', i))
+		expect(jest.getTimerCount()).toBe(1)
+		expect(all.map(cache => cache.get('key'))).toEqual(all.map((_, i) => i))
+
+		for (const cache of all) cache.del('key')
+		expect(jest.getTimerCount()).toBe(0)
+	})
+
+	it('expires entries when they are read, and drops the ones nobody reads', () => {
+		const cache = makeCache<string>(5)
+		cache.set('a', 'one')
+		cache.set('b', 'two')
+		jest.advanceTimersByTime(4_999)
+		expect(cache.get('a')).toBe('one')
+
+		jest.advanceTimersByTime(2)
+		expect(cache.get('a')).toBeUndefined()
+		expect(cache.size).toBe(1)
+
+		jest.advanceTimersByTime(30_000)
+		expect(cache.size).toBe(0)
+		expect(jest.getTimerCount()).toBe(0)
+	})
+
+	it('counts the time from the last write, and keeps entries without a TTL', () => {
+		const cache = makeCache<number>(5)
+		const forever = makeCache<number>(0)
+		cache.set('a', 1)
+		forever.set('a', 1)
+		expect(jest.getTimerCount()).toBe(1)
+
+		jest.advanceTimersByTime(4_000)
+		cache.set('a', 2)
+		jest.advanceTimersByTime(4_000)
+		expect(cache.get('a')).toBe(2)
+
+		jest.advanceTimersByTime(10 * 24 * 60 * 60 * 1000)
+		expect(cache.get('a')).toBeUndefined()
+		expect(forever.get('a')).toBe(1)
+	})
+
+	it('takes the TTL of one entry in seconds, like NodeCache', () => {
+		const cache = makeCache<number>(5)
+		cache.set('a', 1, 60)
+		jest.advanceTimersByTime(59_000)
+		expect(cache.get('a')).toBe(1)
+		jest.advanceTimersByTime(1_000)
+		expect(cache.get('a')).toBeUndefined()
+	})
+
+	it('does not follow changes of the system time', () => {
+		const cache = makeCache<number>(60)
+		cache.set('a', 1)
+		jest.setSystemTime(Date.now() + 24 * 60 * 60 * 1000)
+		expect(cache.get('a')).toBe(1)
+
+		jest.setSystemTime(Date.now() - 48 * 60 * 60 * 1000)
+		jest.advanceTimersByTime(60_000)
+		expect(cache.get('a')).toBeUndefined()
+	})
+
+	it('drops many entries in steps, so other work can run in between', async () => {
+		// Bun doesn't fake it either
+		jest.useFakeTimers({ doNotFake: ['setImmediate'] })
+		const cache = makeCache<number>(5)
+		for (let i = 0; i < 10_000; i++) cache.set(String(i), i)
+
+		jest.advanceTimersToNextTimer()
+		const afterOneStep = cache.size
+		expect(afterOneStep).toBeGreaterThan(5_000)
+		expect(afterOneStep).toBeLessThan(10_000)
+
+		// written between two steps, so it stays
+		cache.set('9999', -1)
+		for (let turn = 0; turn < 10; turn++) await new Promise(resolve => setImmediate(resolve))
+		expect(cache.size).toBe(1)
+		expect(cache.get('9999')).toBe(-1)
+	})
+
+	it('does not keep the transaction in memory in which the first entry was written', () => {
+		const transaction = new AsyncLocalStorage<object>()
+		let context: object | undefined
+		const { setInterval } = globalThis
+		const spy = jest.spyOn(globalThis, 'setInterval').mockImplementation(((...args: Parameters<typeof setInterval>) => {
+			context = transaction.getStore()
+			return setInterval(...args)
+		}) as typeof setInterval)
+		try {
+			transaction.run({}, () => makeCache<number>(5).set('a', 1))
+			expect(spy).toHaveBeenCalledTimes(1)
+			expect(context).toBeUndefined()
+		} finally {
+			spy.mockRestore()
+		}
+	})
+
+	it('stops its timer when only entries that stay are left', () => {
+		const cache = makeCache<number>(60)
+		cache.set('stays', 1, 0)
+		expect(jest.getTimerCount()).toBe(0)
+
+		cache.set('short', 2, 1)
+		expect(jest.getTimerCount()).toBe(1)
+		jest.advanceTimersByTime(60_000)
+		expect(jest.getTimerCount()).toBe(0)
+		expect(cache.get('stays')).toBe(1)
+
+		cache.set('stays', 3, 1)
+		jest.advanceTimersByTime(60_000)
+		expect(cache.size).toBe(0)
+	})
+
+	it('refreshes expiry on read when updateAgeOnGet is enabled', () => {
+		const cache = new TtlCache<number>({ stdTTL: 5, updateAgeOnGet: true })
+		caches.push(cache)
+		cache.set('a', 1)
+
+		jest.advanceTimersByTime(4_000)
+		expect(cache.get('a')).toBe(1)
+
+		jest.advanceTimersByTime(4_000)
+		expect(cache.get('a')).toBe(1)
+
+		jest.advanceTimersByTime(5_001)
+		expect(cache.get('a')).toBeUndefined()
+	})
+
+	it('keeps the TTL of one entry when a read starts its time again', () => {
+		const cache = new TtlCache<number>({ stdTTL: 5, updateAgeOnGet: true })
+		caches.push(cache)
+		cache.set('long', 1, 60)
+		cache.set('stays', 2, 0)
+		expect(cache.get('long')).toBe(1)
+		expect(cache.get('stays')).toBe(2)
+
+		jest.advanceTimersByTime(59_000)
+		expect(cache.get('long')).toBe(1)
+		jest.advanceTimersByTime(59_000)
+		expect(cache.get('long')).toBe(1)
+		jest.advanceTimersByTime(61_000)
+		expect(cache.get('long')).toBeUndefined()
+		expect(cache.get('stays')).toBe(2)
+	})
+
+	it('reads several entries whatever their keys are', async () => {
+		const cache = makeCache<number>(60)
+		cache.set('__proto__', 7)
+		cache.set('a', 1)
+		expect(Object.entries(await cache.mget(['__proto__', 'a', 'missing']))).toEqual([
+			['__proto__', 7],
+			['a', 1]
+		])
+	})
+
+	it('gives back the value that was set, not a copy', () => {
+		const cache = makeCache<object>(5)
+		const value = {}
+		cache.set('a', value)
+		expect(cache.get('a')).toBe(value)
+	})
+
+	it('reads, writes and deletes several entries', async () => {
+		const cache = makeCache<number>(5)
+		cache.mset([
+			{ key: 'x', value: 1 },
+			{ key: 'y', value: 2 },
+			{ key: 'z', value: 3 }
+		])
+		expect(await cache.mget(['x', 'y', 'missing'])).toEqual({ x: 1, y: 2 })
+		expect(cache.mdel(['x', 'missing'])).toBe(1)
+		expect(cache.del('y')).toBe(1)
+		expect(cache.del('y')).toBe(0)
+		expect(cache.size).toBe(1)
+		cache.flushAll()
+		expect(cache.size).toBe(0)
+	})
+
+	// needs V8's garbage collector. With a module of its own, as it leaves a timer running on the real clock
+	const itOnNode = process.versions.bun === undefined ? it : it.skip
+
+	itOnNode('does not keep a cache alive that its owner has dropped', async () => {
+		jest.useRealTimers()
+		jest.resetModules()
+		const { TtlCache } = await import('../../Utils/ttl-cache')
+		setFlagsFromString('--expose-gc')
+		const gc = runInNewContext('gc') as () => void
+		const values = Array.from({ length: 5 }, () => {
+			const value = {}
+			new TtlCache<object>({ stdTTL: 300 }).set('key', value)
+			return new WeakRef(value)
+		})
+
+		for (let i = 0; i < 20 && values.some(value => value.deref()); i++) {
+			await new Promise(resolve => setTimeout(resolve, 10))
+			gc()
+		}
+
+		expect(values.filter(value => value.deref())).toHaveLength(0)
+	})
+})
