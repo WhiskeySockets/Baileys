@@ -938,6 +938,7 @@ function append<E extends BufferableEvent>(
 				const rest = { ...update }
 				delete rest.messages
 				delete rest.conversationTimestamp
+				keepTimerWatermark(update, rest)
 				concatChats(existing, rest)
 			} else {
 				concatChats(existing, update)
@@ -1084,7 +1085,13 @@ function consolidateEvents(data: BufferedEventData, pollAddOptionUpdates: Bailey
 /** Setting times taken off a buffered chat, kept only to turn away older settings. */
 const timerWatermarks = new WeakMap<Partial<Chat>, number>()
 
+function keepTimerWatermark(from: Partial<Chat>, to: Partial<Chat>) {
+	const watermark = timerWatermarks.get(from)
+	if (watermark) timerWatermarks.set(to, Math.max(watermark, timerWatermarks.get(to) ?? 0))
+}
+
 function concatChats<C extends Partial<Chat>>(a: C, b: Partial<Chat>) {
+	const source = b
 	// Backlog messages may carry older timer settings alongside independent chat updates.
 	if (
 		b.ephemeralSettingTimestamp !== undefined &&
@@ -1123,6 +1130,7 @@ function concatChats<C extends Partial<Chat>>(a: C, b: Partial<Chat>) {
 		}
 	}
 
+	keepTimerWatermark(source, a)
 	return Object.assign(a, b)
 }
 

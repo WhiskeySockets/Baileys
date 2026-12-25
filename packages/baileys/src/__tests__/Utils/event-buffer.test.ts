@@ -1087,4 +1087,21 @@ it('does not give a buffered timer without a setting time the time and mode of a
 		{ id, ephemeralExpiration: 604800 },
 		{ ...known, ephemeralSettingTimestamp: 300 }
 	])
+
+	// also after the chat itself arrives, with or without a newer message than the update
+	const upserted: BaileysEventMap['chats.upsert'] = []
+	ev.on('chats.upsert', chats => upserted.push(...chats))
+	for (const conversationTimestamp of [1, 3]) {
+		ev.buffer()
+		ev.emit('chats.update', [{ ...known, conversationTimestamp: 2 }])
+		ev.emit('chats.update', [{ id, ephemeralExpiration: 604800 }])
+		ev.emit('chats.upsert', [{ id, conversationTimestamp }])
+		ev.emit('chats.update', [{ ...known, ephemeralSettingTimestamp: 100 }])
+		ev.flush()
+	}
+
+	expect(upserted).toEqual([
+		{ id, conversationTimestamp: 2, ephemeralExpiration: 604800 },
+		{ id, conversationTimestamp: 3, ephemeralExpiration: 604800 }
+	])
 })

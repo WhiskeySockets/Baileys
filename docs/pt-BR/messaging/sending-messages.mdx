@@ -277,7 +277,7 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 })
 ```
 
-- Quem envia a mudança também diz quem escreveu a mensagem. Antes de guardar um resultado, procure a mensagem no seu armazenamento e confira se ela tem o mesmo autor que `keep.key` ou `pin.key`: o mesmo `participant` em um grupo, o mesmo `fromMe` em uma conversa direta. Caso contrário, um membro do grupo poderia impedir que a mensagem fosse mantida em nome de outra pessoa.
+- Quem envia a mudança também diz quem escreveu a mensagem. Antes de guardar um resultado, procure a mensagem no seu armazenamento e confira se ela tem o mesmo autor que `keep.key` ou `pin.key`: o mesmo `fromMe` e, nas mensagens de outras pessoas em um grupo, o mesmo `participant`. Caso contrário, um membro do grupo poderia impedir que a mensagem fosse mantida em nome de outra pessoa.
 - Uma mensagem deixa de estar fixada em `expiresAt`. O WhatsApp não envia nenhuma mensagem nesse momento, então confira o horário você mesmo.
 - Quando o autor de uma mensagem desfaz a ação de mantê-la, `authorVeto` é `true`. Depois disso, só o autor pode manter a mensagem de novo.
 - `WEB_PIN_DURATION` são os 7 dias que o WhatsApp Web usa por padrão. Passe-o em `time` ao fixar.
