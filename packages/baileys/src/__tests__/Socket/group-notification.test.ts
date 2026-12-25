@@ -135,6 +135,94 @@ describe('w:gp2 notification push name', () => {
 		await client.teardown()
 	})
 
+	it('processes all siblings and each applicant in order and acknowledges once', async () => {
+		const requests = jest.fn()
+		const pending = jest.fn()
+		client.sock.ev.on('group.join-request', requests)
+		client.sock.ev.on('group.membership-request', pending)
+		const attrs = { request_method: 'non_admin_add', parent_group_jid: '9@g.us', suppress_sys_msg: 'true' }
+		const actorPn = '3@s.whatsapp.net'
+		const node = groupNotification(
+			{ participant: ADMIN_LID, participant_pn: actorPn, notify: 'Admin' },
+			{ tag: 'unknown', attrs: {} }
+		)
+		node.content = [
+			{ tag: 'subject', attrs: { subject: 'First' } },
+			{ tag: 'unknown', attrs: {} },
+			{ tag: 'create', attrs: {} },
+			{
+				tag: 'created_membership_requests',
+				attrs,
+				content: [
+					{ tag: 'requested_user', attrs: { jid: REQUESTER_LID, phone_number: REQUESTER_PN, username: 'first' } },
+					{ tag: 'requested_user', attrs: { jid: '7@lid' } }
+				]
+			},
+			{ tag: 'membership_approval_request', attrs },
+			{
+				tag: 'revoked_membership_requests',
+				attrs: {},
+				content: [
+					{ tag: 'participant', attrs: { jid: ADMIN_LID } },
+					{ tag: 'participant', attrs: { jid: REQUESTER_LID } }
+				]
+			},
+			{ tag: 'suspended', attrs: {} },
+			{ tag: 'unsuspended', attrs: {} },
+			{ tag: 'announcement', attrs: {} }
+		]
+		await client.receive(node)
+		expect(sent.filter(reply => reply.tag === 'ack' && reply.attrs.id === node.attrs.id)).toHaveLength(1)
+		expect(client.upserts.map(message => message.key.id)).toEqual([
+			'gp2-1',
+			'gp2-1-1',
+			'gp2-1-2',
+			'gp2-1-3',
+			'gp2-1-4',
+			'gp2-1-5'
+		])
+		expect(client.upserts.every(message => message.pushName === 'Admin')).toBe(true)
+		expect(requests.mock.calls.map(([request]) => request)).toEqual([
+			expect.objectContaining({
+				participant: REQUESTER_LID,
+				participantPn: REQUESTER_PN,
+				participantUsername: 'first',
+				authorPn: actorPn,
+				action: 'created',
+				method: 'non_admin_add',
+				parentGroupJid: '9@g.us',
+				suppressSystemMessage: true
+			}),
+			expect.objectContaining({ participant: '7@lid', participantPn: undefined, action: 'created' }),
+			expect.objectContaining({ participant: ADMIN_LID, action: 'revoked' }),
+			expect.objectContaining({ participant: REQUESTER_LID, action: 'rejected' })
+		])
+		expect(pending).toHaveBeenCalledWith({
+			id: GROUP,
+			method: 'non_admin_add',
+			parentGroupJid: '9@g.us',
+			timestamp: 1700000000
+		})
+		expect(Object.assign({}, ...client.groupUpdates)).toMatchObject({
+			subject: 'First',
+			suspended: false,
+			announce: true
+		})
+	})
+	it('only falls back to the actor for a childless creation', async () => {
+		const node = groupNotification(
+			{ participant: REQUESTER_LID, participant_pn: REQUESTER_PN },
+			{ tag: 'unknown', attrs: {} }
+		)
+		node.content = [
+			{ tag: 'revoked_membership_requests', attrs: {} },
+			{ tag: 'created_membership_requests', attrs: {}, content: [{ tag: 'unknown', attrs: {} }] },
+			{ tag: 'created_membership_requests', attrs: { request_method: 'invite_link' } }
+		]
+		await client.receive(node)
+		expect(client.upserts).toHaveLength(1)
+		expect(JSON.parse(client.upserts[0]!.messageStubParameters[0]!)).toEqual({ lid: REQUESTER_LID, pn: REQUESTER_PN })
+	})
 	it('keeps the requester push name on a join request stub', async () => {
 		await client.receive(
 			groupNotification(

@@ -178,6 +178,17 @@ export type BaileysEventMap = BusinessEventMap & {
 		/** What happened to them. */
 		action: ParticipantAction
 	}
+	/** This account requested admission and is awaiting approval. */
+	'group.membership-request': {
+		/** The group this account requested to join. */
+		id: string
+		/** How the request was made. */
+		method?: string
+		/** Parent community of the requested group. */
+		parentGroupJid?: string
+		/** Server time in Unix seconds. */
+		timestamp: number
+	}
 	/** Someone asked to join a group, or a request was withdrawn or refused. */
 	'group.join-request': {
 		/** The group. */
@@ -197,6 +208,12 @@ export type BaileysEventMap = BusinessEventMap & {
 
 		/** Their phone number JID. */
 		participantPn?: string
+		/** The applicant's username. */
+		participantUsername?: string
+		/** Parent community of the requested group. */
+		parentGroupJid?: string
+		/** Whether WhatsApp asks clients to hide the system message. */
+		suppressSystemMessage?: boolean
 
 		/** What happened to the request. */
 		action: RequestJoinAction

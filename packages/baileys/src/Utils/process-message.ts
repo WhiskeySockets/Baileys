@@ -1110,7 +1110,8 @@ const processMessage = async (
 				])
 			}
 
-			const emitGroupRequestJoin = (participant: LIDMapping, action: RequestJoinAction, method: RequestJoinMethod) => {
+			type Applicant = LIDMapping & { username?: string; parentGroupJid?: string; suppressSystemMessage?: boolean }
+			const emitGroupRequestJoin = (participant: Applicant, action: RequestJoinAction, method: RequestJoinMethod) => {
 				ev.emit('group.join-request', {
 					id: jid,
 					author: message.key.participant!,
@@ -1118,12 +1119,23 @@ const processMessage = async (
 					authorUsername: message.key.participantUsername!,
 					participant: participant.lid,
 					participantPn: participant.pn,
+					participantUsername: participant.username,
+					parentGroupJid: participant.parentGroupJid,
+					suppressSystemMessage: participant.suppressSystemMessage,
 					action,
 					method: method!
 				})
 			}
 
-			const participantsIncludesMe = () => participants.find(jid => areJidsSameUser(meId, jid.phoneNumber)) // ADD SUPPORT FOR LID
+			const meLid = creds.me?.lid
+			const participantsIncludesMe = () =>
+				participants.some(
+					member =>
+						areJidsSameUser(meId, member.phoneNumber) ||
+						(isPnUser(member.id) && areJidsSameUser(meId, member.id)) ||
+						(!!meLid &&
+							(areJidsSameUser(meLid, member.lid) || (isLidUser(member.id) && areJidsSameUser(meLid, member.id))))
+				)
 
 			switch (message.messageStubType) {
 				case WAMessageStubType.GROUP_PARTICIPANT_CHANGE_NUMBER:
@@ -1189,7 +1201,7 @@ const processMessage = async (
 					emitGroupUpdate({ joinApprovalMode: approvalMode === 'on' })
 					break
 				case WAMessageStubType.GROUP_MEMBERSHIP_JOIN_APPROVAL_REQUEST_NON_ADMIN_ADD: // TODO: Add other events
-					const participant = JSON.parse(message.messageStubParameters?.[0]) as LIDMapping
+					const participant = JSON.parse(message.messageStubParameters?.[0]) as Applicant
 					const action = message.messageStubParameters?.[1] as RequestJoinAction
 					const method = message.messageStubParameters?.[2] as RequestJoinMethod
 					emitGroupRequestJoin(participant, action, method)

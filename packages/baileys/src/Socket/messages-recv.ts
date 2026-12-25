@@ -473,7 +473,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	})
 	/**
 	 * Single-flight guard for `requestPlaceholderResend`. The cache-
-	 * based dedupe (\`get → set\`) had a race window: two concurrent calls for
+	 * based dedupe (`get → set`) had a race window: two concurrent calls for
 	 * the same message id could both observe the cache as empty and both
 	 * issue the placeholder resend. The lock collapses the get + set into
 	 * one critical section per id.
@@ -1826,26 +1826,28 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
-	const handleGroupNotification = async (fullNode: BinaryNode, child: BinaryNode, msg: Partial<WAMessage>) => {
-		const lidMappings: LIDMapping[] = []
+	const sameAddress = (a?: string, b?: string) => !!a && !!b && isLidJid(a) === isLidJid(b) && areJidsSameUser(a, b)
 
+	const handleGroupNotification = async (
+		fullNode: BinaryNode,
+		child: BinaryNode,
+		append: (msg: Partial<WAMessage>) => Promise<void>
+	) => {
+		const msg: Partial<WAMessage> = {}
 		const actingParticipantLid = fullNode.attrs.participant
 		const actingParticipantPn = fullNode.attrs.participant_pn
 		const actingParticipantUsername = fullNode.attrs.participant_username
-		addLIDMapping(lidMappings, actingParticipantLid, actingParticipantPn)
-		addLIDMapping(lidMappings, actingParticipantLid, fullNode.attrs.participant_lid)
-
-		const affectedParticipantNode = getBinaryNodeChild(child, 'participant')
-		const affectedParticipantLid = affectedParticipantNode?.attrs?.jid || actingParticipantLid!
-		const affectedParticipantPn = affectedParticipantNode?.attrs?.phone_number || actingParticipantPn!
-		addLIDMapping(lidMappings, affectedParticipantNode?.attrs?.jid, affectedParticipantNode?.attrs?.phone_number)
-		addLIDMapping(lidMappings, affectedParticipantNode?.attrs?.jid, affectedParticipantNode?.attrs?.lid)
+		const isActor = (jid?: string) =>
+			!!jid &&
+			(sameAddress(jid, actingParticipantLid) ||
+				sameAddress(jid, actingParticipantPn) ||
+				sameAddress(jid, fullNode.attrs.participant_lid))
 
 		switch (child?.tag) {
 			case 'create':
 				const metadata = extractGroupMetadata(child)
 				learnUsernames(getGroupMetadataUsernames(metadata))
-				lidMappings.push(...collectGroupMetadataLidMappings(metadata))
+				await storeGroupMappings(collectGroupMetadataLidMappings(metadata))
 
 				msg.messageStubType = WAMessageStubType.GROUP_CREATE
 				msg.messageStubParameters = [metadata.subject]
@@ -1878,8 +1880,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				break
 			case 'modify':
 				msg.messageStubParameters = getBinaryNodeChildren(child, 'participant').map(({ attrs }) => {
-					addLIDMapping(lidMappings, attrs.jid, attrs.phone_number)
-					addLIDMapping(lidMappings, attrs.jid, attrs.lid)
 					return JSON.stringify({
 						id: attrs.jid,
 						phoneNumber: isLidJid(attrs.jid) && isPnJid(attrs.phone_number) ? attrs.phone_number : undefined,
@@ -1898,8 +1898,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				msg.messageStubType = WAMessageStubType[stubType as keyof typeof WAMessageStubType]
 
 				const participants = getBinaryNodeChildren(child, 'participant').map(({ attrs }) => {
-					addLIDMapping(lidMappings, attrs.jid, attrs.phone_number)
-					addLIDMapping(lidMappings, attrs.jid, attrs.lid)
 					return {
 						id: attrs.jid!,
 						phoneNumber: isLidJid(attrs.jid) && isPnJid(attrs.phone_number) ? attrs.phone_number : undefined,
@@ -1916,8 +1914,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					participants.length === 1 &&
 					// if recv. "remove" message and sender removed themselves
 					// mark as left
-					(areJidsSameUser(participants[0]!.id, actingParticipantLid) ||
-						areJidsSameUser(participants[0]!.id, actingParticipantPn)) &&
+					(isActor(participants[0]?.id) || isActor(participants[0]?.phoneNumber) || isActor(participants[0]?.lid)) &&
 					child.tag === 'remove'
 				) {
 					msg.messageStubType = WAMessageStubType.GROUP_PARTICIPANT_LEAVE
@@ -1991,41 +1988,57 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 
 				break
+			case 'membership_approval_request':
+				ev.emit('group.membership-request', {
+					id: jidNormalizedUser(fullNode.attrs.from),
+					method: child.attrs.request_method,
+					parentGroupJid: child.attrs.parent_group_jid,
+					timestamp: Number(fullNode.attrs.t)
+				})
+				break
 			case 'created_membership_requests':
-				msg.messageStubType = WAMessageStubType.GROUP_MEMBERSHIP_JOIN_APPROVAL_REQUEST_NON_ADMIN_ADD
-				msg.messageStubParameters = [
-					JSON.stringify({ lid: affectedParticipantLid, pn: affectedParticipantPn }),
-					'created',
-					child.attrs.request_method!
-				]
+			case 'revoked_membership_requests': {
+				const created = child.tag === 'created_membership_requests'
+				const requested = created ? getBinaryNodeChildren(child, 'requested_user') : []
+				// Older notifications used participant. Only childless creations mean the actor applied.
+				const entries = requested.length ? requested : getBinaryNodeChildren(child, 'participant')
+				if (created && !getAllBinaryNodeChildren(child).length && actingParticipantLid) {
+					entries.push({
+						tag: 'requested_user',
+						attrs: { jid: actingParticipantLid, ...(actingParticipantPn ? { phone_number: actingParticipantPn } : {}) }
+					})
+				}
+				for (const { attrs } of entries) {
+					if (!attrs.jid) continue
+					if (attrs.username) learnUsernames([{ id: attrs.jid, username: attrs.username }])
+					const actor = isActor(attrs.jid) || isActor(attrs.phone_number) || isActor(attrs.lid)
+					const parameters = [
+						JSON.stringify({
+							lid: attrs.jid,
+							pn: attrs.phone_number,
+							username: attrs.username,
+							parentGroupJid: child.attrs.parent_group_jid,
+							suppressSystemMessage:
+								child.attrs.suppress_sys_msg === undefined ? undefined : child.attrs.suppress_sys_msg === 'true'
+						}),
+						created ? 'created' : actor ? 'revoked' : 'rejected'
+					]
+					if (created && child.attrs.request_method) parameters.push(child.attrs.request_method)
+					await append({
+						messageStubType: WAMessageStubType.GROUP_MEMBERSHIP_JOIN_APPROVAL_REQUEST_NON_ADMIN_ADD,
+						messageStubParameters: parameters
+					})
+				}
 				break
-			case 'revoked_membership_requests':
-				// compared with the participant's own number, as affectedParticipantPn falls back to the acting one
-				const requester = affectedParticipantNode?.attrs
-				const requesterPn = requester?.phone_number || (isPnJid(requester?.jid) ? requester?.jid : undefined)
-				const isDenied =
-					areJidsSameUser(affectedParticipantLid, actingParticipantLid) ||
-					(!!requesterPn && areJidsSameUser(requesterPn, actingParticipantPn))
-				msg.messageStubType = WAMessageStubType.GROUP_MEMBERSHIP_JOIN_APPROVAL_REQUEST_NON_ADMIN_ADD
-				msg.messageStubParameters = [
-					JSON.stringify({ lid: affectedParticipantLid, pn: affectedParticipantPn }),
-					isDenied ? 'revoked' : 'rejected'
-				]
-				break
+			}
 		}
+		if (msg.messageStubType || msg.message) await append(msg)
+	}
 
-		await learnLIDMappings(lidMappings).catch(err =>
+	const storeGroupMappings = (pairs: LIDMapping[]) =>
+		learnLIDMappings(pairs).catch(err =>
 			logger.warn({ err }, 'failed to store LID-PN mappings from group notification')
 		)
-
-		// WA Web (WAWebHandleGroupNotification) reads `notify` on every w:gp2 notification as the
-		// author's push name; for a join request that is the only name the requester comes with.
-		// Only set it on notifications that become a message, so it never creates one on its own.
-		const notify = fullNode.attrs.notify
-		if (notify && (msg.messageStubType || msg.message)) {
-			msg.pushName = notify
-		}
-	}
 
 	const handleDevicesNotification = async (node: BinaryNode) => {
 		const [child] = getAllBinaryNodeChildren(node)
@@ -2175,12 +2188,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				break
 			case 'mex':
 				await handleMexNotification(node)
-				break
-			case 'w:gp2':
-				await handleGroupNotification(node, child!, result)
-				await rotateGroupKeyAfterChange(node, child).catch(err =>
-					logger.warn({ err, groupJid: from }, 'failed to replace our group sender key')
-				)
 				break
 			case 'mediaretry':
 				const event = decodeMediaRetryNode(node)
@@ -2860,8 +2867,71 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		return undefined
 	}
 
+	const appendNotification = async (node: BinaryNode, msg: Partial<WAMessage>, index = 0) => {
+		const { from: remoteJid, participant, participant_username: participantUsername, id } = node.attrs
+		const { senderAlt: participantAlt, addressingMode } = extractAddressingContext(node)
+		const me = authState.creds.me
+		const actor = participant || remoteJid
+		const fromMe =
+			node.attrs.type === 'w:gp2'
+				? sameAddress(actor, me?.id) ||
+					sameAddress(actor, me?.lid) ||
+					sameAddress(participantAlt, me?.id) ||
+					sameAddress(participantAlt, me?.lid)
+				: areJidsSameUser(actor, me?.id)
+		// The event buffer keys messages by ID. Keep the first wire ID and distinguish later stubs.
+		msg.key = {
+			remoteJid,
+			fromMe,
+			participant,
+			participantAlt,
+			participantUsername,
+			addressingMode,
+			id: index ? `${id}-${index}` : id,
+			...msg.key
+		}
+		msg.participant ??= participant
+		msg.messageTimestamp = Number(node.attrs.t)
+		learnUsernames(getMessageKeyUsernames(msg.key))
+		const fullMsg = proto.WebMessageInfo.fromObject(msg) as WAMessage
+		// The protobuf key does not carry Baileys' alternate addresses.
+		if (node.attrs.type === 'w:gp2') fullMsg.key = msg.key
+		await upsertInboundMessage(fullMsg, 'append')
+	}
+
+	const processGroupNotification = async (node: BinaryNode) => {
+		const children = getAllBinaryNodeChildren(node)
+		const pairs: LIDMapping[] = []
+		addLIDMapping(pairs, node.attrs.participant, node.attrs.participant_pn)
+		addLIDMapping(pairs, node.attrs.participant, node.attrs.participant_lid)
+		for (const child of children) {
+			for (const { tag, attrs } of getAllBinaryNodeChildren(child)) {
+				if (tag !== 'participant' && tag !== 'requested_user') continue
+				addLIDMapping(pairs, attrs.jid, attrs.phone_number)
+				addLIDMapping(pairs, attrs.jid, attrs.lid)
+			}
+		}
+		if (pairs.length) await storeGroupMappings(pairs)
+
+		let index = 0
+		const append = (msg: Partial<WAMessage>) => {
+			if (node.attrs.notify) msg.pushName = node.attrs.notify
+			return appendNotification(node, msg, index++)
+		}
+		for (const child of children) {
+			await rotateGroupKeyAfterChange(node, child).catch(err =>
+				logger.warn({ err }, 'failed to replace our group sender key')
+			)
+			try {
+				await handleGroupNotification(node, child, append)
+			} catch {
+				// A malformed action must not discard its siblings.
+				logger.warn({ tag: child.tag }, 'failed to process group action')
+			}
+		}
+	}
+
 	const handleNotification = async (node: BinaryNode) => {
-		const remoteJid = node.attrs.from
 		let ackErrorCode: number | undefined
 
 		try {
@@ -2871,31 +2941,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				return
 			}
 
-			await Promise.all([
-				notificationMutex.mutex(async () => {
-					const msg = await processNotification(node)
-					if (msg) {
-						const fromMe = areJidsSameUser(node.attrs.participant || remoteJid, authState.creds.me!.id)
-						const { senderAlt: participantAlt, addressingMode } = extractAddressingContext(node)
-						msg.key = {
-							remoteJid,
-							fromMe,
-							participant: node.attrs.participant,
-							participantAlt,
-							participantUsername: node.attrs.participant_username,
-							addressingMode,
-							id: node.attrs.id,
-							...(msg.key || {})
-						}
-						msg.participant ??= node.attrs.participant
-						msg.messageTimestamp = +node.attrs.t!
-						learnUsernames(getMessageKeyUsernames(msg.key))
-
-						const fullMsg = proto.WebMessageInfo.fromObject(msg) as WAMessage
-						await upsertInboundMessage(fullMsg, 'append')
-					}
-				})
-			])
+			await notificationMutex.mutex(async () => {
+				if (node.attrs.type === 'w:gp2') return processGroupNotification(node)
+				const msg = await processNotification(node)
+				if (msg) await appendNotification(node, msg)
+			})
 		} finally {
 			await sendMessageAck(node, ackErrorCode).catch(ackErr => logger.error({ ackErr }, 'failed to ack notification'))
 		}
