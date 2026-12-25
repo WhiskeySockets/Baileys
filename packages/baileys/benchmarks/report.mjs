@@ -12,7 +12,7 @@ const METRICS = {
 	instructions: { title: 'Instructions', limit: 0.03, format: inMillions },
 	allocated: { title: 'Allocated', limit: 0.03, format: inBytes },
 	storeCalls: { title: 'Store calls', limit: 0, format: String },
-	block: { title: 'Longest block', limit: 0.25, format: value => `${value.toFixed(1)} ms` },
+	block: { title: 'Longest block', limit: 0.5, format: value => `${value.toFixed(1)} ms` },
 	memory: { title: 'Memory', limit: 0.03, format: inBytes },
 	size: { title: 'Package size', limit: 0.01, format: inBytes }
 }

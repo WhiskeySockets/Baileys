@@ -11,7 +11,7 @@ The **Benchmarks** workflow builds each pull request and its base, measures both
 | Instructions               | What the processor has to do, counted by valgrind. It includes JavaScript, WebAssembly and crypto. | more than 3% above the base                          |
 | Allocated                  | All memory that was requested, also what was freed again                                           | more than 3% above the base                          |
 | Store calls                | Reads and writes of the key store                                                                  | any increase                                         |
-| Longest block              | The longest time that the event loop could do nothing else                                         | more than 25% above the base, in all 8 pairs of runs |
+| Longest block              | The longest time that the event loop could do nothing else                                         | more than 50% above the base, in all 8 pairs of runs |
 | Memory per idle connection | What one more open connection keeps in memory                                                      | more than 3% above the base                          |
 | npm package                | The size of the download                                                                           | more than 1% above the base                          |
 

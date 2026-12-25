@@ -27,9 +27,9 @@ test('one more store call is worse, also when there was none', () => {
 
 test('a time is worse only if it is in every pair, even if the ranges of both sides overlap', () => {
 	const base = [10, 20, 10, 20]
-	assert.equal(compareResult('block', base, [15, 31, 15, 30]).verdict, 'worse')
-	assert.equal(compareResult('block', base, [15, 19, 15, 30]).verdict, undefined)
-	assert.equal(compareResult('block', base, [11, 21, 11, 21]).verdict, undefined)
+	assert.equal(compareResult('block', base, [16, 31, 16, 31]).verdict, 'worse')
+	assert.equal(compareResult('block', base, [16, 19, 16, 31]).verdict, undefined)
+	assert.equal(compareResult('block', base, [14, 28, 14, 28]).verdict, undefined)
 })
 
 test('a package that was renamed is shown as new and as removed', () => {
