@@ -149,7 +149,7 @@ import {
 	S_WHATSAPP_NET
 } from '../WABinary'
 import { USyncQuery, USyncUser } from '../WAUSync'
-import { deviceCacheKey, matchesDeviceRoster } from './device-cache'
+import { deviceCacheKey, matchesDeviceRoster, refusedCompanionRosters } from './device-cache'
 import { makeGroupSenderKeys } from './group-sender-keys'
 import { makeNewsletterSocket } from './newsletter'
 
@@ -980,26 +980,44 @@ export const makeMessagesSocket = (
 			]
 
 			logger.debug({ jidsRequiringFetch, wireJids }, 'fetching sessions')
-			const result = await query({
-				tag: 'iq',
-				attrs: {
-					xmlns: 'encrypt',
-					type: 'get',
-					to: S_WHATSAPP_NET
-				},
-				content: [
-					{
-						tag: 'key',
-						attrs: {},
-						content: wireJids.map(jid => {
-							const attrs: { [key: string]: string } = { jid }
-							if (force) attrs.reason = 'identity'
-							return { tag: 'user', attrs }
-						})
+			let result: BinaryNode | undefined
+			try {
+				result = await query({
+					tag: 'iq',
+					attrs: {
+						xmlns: 'encrypt',
+						type: 'get',
+						to: S_WHATSAPP_NET
+					},
+					content: [
+						{
+							tag: 'key',
+							attrs: {},
+							content: wireJids.map(jid => {
+								const attrs: { [key: string]: string } = { jid }
+								if (force) attrs.reason = 'identity'
+								return { tag: 'user', attrs }
+							})
+						}
+					]
+				})
+				await parseAndInjectE2ESessions(result, signalRepository)
+			} catch (err) {
+				if (!force && (result || (err instanceof Boom && err.data === 406))) {
+					const keys = refusedCompanionRosters(wireJids, mapped, result)
+					if (keys.length) {
+						// Let the next send refresh the rosters in its normal batched USync query.
+						await devicesMutex
+							.mutex(async () => {
+								for (const key of keys) await userDevicesCache.del(key)
+							})
+							.catch(() => logger.warn({ count: keys.length }, 'failed to invalidate refused device lists'))
 					}
-				]
-			})
-			await parseAndInjectE2ESessions(result, signalRepository)
+				}
+
+				throw err
+			}
+
 			didFetchNewSession = true
 		}
 
