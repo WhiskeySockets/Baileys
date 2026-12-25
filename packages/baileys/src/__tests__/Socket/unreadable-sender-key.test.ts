@@ -215,17 +215,6 @@ const setup = async () => {
 
 			return text
 		},
-		/** Alice asks for a message again. Returns once ours is sent once more */
-		aliceAsksAgainFor: async (id: string) => {
-			const copies = async () => (await sentNodes()).filter(n => n.tag === 'message' && n.attrs.id === id).length
-			const before = await copies()
-			ws.emit('CB:receipt', {
-				tag: 'receipt',
-				attrs: { id, from: GROUP, participant: ALICE, type: 'retry', t: Math.floor(Date.now() / 1000).toString() },
-				content: [{ tag: 'retry', attrs: { count: '1', id, v: '1' } }]
-			})
-			await waitFor(`resend of ${id}`, async () => ((await copies()) > before ? true : undefined))
-		},
 		/** the store gives the sender key of this user in another form, as after a restart */
 		changeSenderKey: (user: string, change: (row: Uint8Array) => unknown) => {
 			const ids = [...rows.keys()].filter(id => id.startsWith(`sender-key/${GROUP}::${user}`))
@@ -279,10 +268,8 @@ describe('a stored sender key that cannot be read', () => {
 			expect(await client.aliceReads('B1')).toBe('first')
 			client.changeSenderKey('100000000000000', change)
 
-			// we take Alice for someone who has our key, so she has to ask for the new one
+			// everyone gets the new key with the message, so Alice does not have to ask for it
 			await send('B2', 'second')
-			await expect(client.aliceReads('B2')).rejects.toThrow()
-			await client.aliceAsksAgainFor('B2')
 			expect(await client.aliceReads('B2')).toBe('second')
 			await send('B3', 'third')
 			expect(await client.aliceReads('B3')).toBe('third')

@@ -264,6 +264,36 @@ describe('damaged rows and messages', () => {
 		expect(replaced).toEqual([true, true])
 	})
 
+	const withoutPrivateKey = (row: Uint8Array) => {
+		const states = JSON.parse(read(row))
+		states[0].senderSigningKey.private = { 0: 1 }
+		return text(JSON.stringify(states))
+	}
+
+	it.each([
+		['whose private key is damaged', withoutPrivateKey],
+		['that a store gives back after plain JSON', (row: Uint8Array) => JSON.parse(JSON.stringify(row))]
+	])('replaces our own sender key %s, and tells', async (_label, damage) => {
+		const [a, b] = [new Party('alice'), new Party('bob')]
+		const id = senderKeyId(group, alice)
+		let replaced = 0
+		const options: SignalOptions = {
+			onSenderKeyReplaced: () => void replaced++
+		}
+		await groupEncrypt(a.store(), group, alice, text('one'), options)
+		expect(replaced).toBe(0)
+
+		a.senderKeys.set(id, damage(a.senderKeys.get(id)!))
+		const sent = await groupEncrypt(a.store(), group, alice, text('two'), options)
+		expect(replaced).toBe(1)
+		await processSenderKeyDistribution(b.store(), group, alice, sent.senderKeyDistributionMessage)
+		expect(read(await groupDecrypt(b.store(), group, alice, sent.ciphertext))).toBe('two')
+
+		const next = await groupEncrypt(a.store(), group, alice, text('three'), options)
+		expect(replaced).toBe(1)
+		expect(read(await groupDecrypt(b.store(), group, alice, next.ciphertext))).toBe('three')
+	})
+
 	it('keeps the damaged sender key when the caller cannot note that it is replaced', async () => {
 		const a = new Party('alice')
 		const id = senderKeyId(group, alice)
