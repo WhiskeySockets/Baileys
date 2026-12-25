@@ -137,7 +137,7 @@ const pairs = await lidMapping.getPNsForLIDs(['123456789012345@lid', '5432109876
 await lidMapping.storeLIDPNMappings([{ lid: '123456789012345@lid', pn: '19999999999@s.whatsapp.net' }])
 ```
 
-`storeLIDPNMappings` saves a new pair and moves its encryption sessions from the phone number to the LID in one step. If the sessions of a contact can't be read or moved, it leaves that pair out, saves the others and rejects. You can pass the pair again later. If the sessions of a contact can't be read three times in a row when you pass its pair alone, they count as damaged: the pair is saved without them and a new session starts at the LID. If the LID already has a usable session with another identity key, that one stays and the pair is still saved.
+`storeLIDPNMappings` saves a new pair and moves its encryption sessions from the phone number to the LID in one step. If the sessions of a contact can't be read or moved, it leaves that pair out, saves the others and rejects. You can pass the pair again later. If the sessions of a contact can't be read three times in a row when you pass its pair alone, with at least 30 seconds between the tries, they count as damaged: the pair is saved without them and a new session starts at the LID. If the LID already has a usable session with another identity key, that one stays and the pair is still saved.
 
 A `lid-mapping.update` event fires when Baileys saves a new or changed PN ↔ LID pair, for example from a received message, `onWhatsApp` or a contact change. The same pair can arrive more than once. Pairs from history sync don't fire it. Read them from `lidPnMappings` in the `messaging-history.set` event. For more advanced directory queries (device lists, bulk metadata), see [USync protocol](/advanced/usync).
 

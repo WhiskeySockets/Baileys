@@ -158,6 +158,12 @@ const MOVES_PER_TURN = 10
 /** After this many tries the sessions of a contact count as damaged, and its LID is used without them. */
 const MAX_FAILED_READS = 3
 
+/** Tries closer together count as one, as the store may only have been down for a moment. */
+const FAILED_READ_INTERVAL_MS = 30_000
+
+/** After this many failed reads in a row the store counts as down, and a move doesn't look at the other contacts. */
+const MAX_FAILED_READS_IN_A_ROW = 40
+
 type MigrationCount = { migrated: number; skipped: number; total: number }
 
 /** Where one ratchet of one device is, and where it goes. */
@@ -425,31 +431,40 @@ export function makeLibSignalRepository(
 	// call sites don't have to null-check the (publicly optional) method.
 	const parsedKeys = auth.keys as SignalKeyStoreWithRecordTransaction
 
-	// 6.x never wrote `device-list`, so for its contacts the session ids are
-	// the only record of which devices we talk to. Built once, on the first
-	// migration that needs it, from stores that can list ids.
-	let legacyPnDevices: Promise<Map<string, string[]>> | undefined
-	const devicesFromSessionIds = (user: string): Promise<string[] | undefined> => {
-		const listIds = auth.keys.listIds?.bind(auth.keys)
-		if (!listIds) return Promise.resolve(undefined)
-		legacyPnDevices ??= (async () => {
-			const index = new Map<string, string[]>()
-			for await (const id of listIds('session')) {
-				// also the rows of hosted devices and of the status ratchet, which can be all there is of a device
-				const match = /^(\d+)(?:_128)?\.(\d+)(?:_status)?$/.exec(id)
-				if (!match) continue
-				const [, pnUser, device] = match
-				const devices = index.get(pnUser!)
-				if (devices) devices.push(device!)
-				else index.set(pnUser!, [device!])
-			}
+	/** The devices of phone numbers with a session: those written here, and all once the store has listed them. */
+	const pnDevices = new Map<string, Set<string>>()
+	const notePnDevice = (sessionId: string) => {
+		// also the rows of hosted devices and of the status ratchet, which can be all there is of a device
+		const match = /^(\d+)(?:_128)?\.(\d+)(?:_status)?$/.exec(sessionId)
+		if (!match) return
+		const [, pnUser, device] = match
+		const devices = pnDevices.get(pnUser!)
+		if (devices) devices.add(device!)
+		else pnDevices.set(pnUser!, new Set([device!]))
+	}
 
-			return index
-		})().catch(error => {
-			legacyPnDevices = undefined
-			throw error
-		})
-		return legacyPnDevices.then(index => index.get(user))
+	// 6.x never wrote `device-list`, so for its contacts the session ids are
+	// the only record of which devices we talk to. Listed once, on the first
+	// migration that needs it, from stores that can list ids.
+	let isListed = false
+	// Only kept while it runs: a promise can hold on to the transaction it was made in.
+	let listing: Promise<void> | undefined
+	const devicesFromSessionIds = async (user: string): Promise<ReadonlySet<string> | undefined> => {
+		const listIds = auth.keys.listIds?.bind(auth.keys)
+		if (!listIds) return
+		if (!isListed) {
+			listing ??= (async () => {
+				try {
+					for await (const id of listIds('session')) notePnDevice(id)
+					isListed = true
+				} finally {
+					listing = undefined
+				}
+			})()
+			await listing
+		}
+
+		return pnDevices.get(user)
 	}
 
 	const isReadableOpenRow = (row: LegacySessionRecord): boolean => {
@@ -464,7 +479,7 @@ export function makeLibSignalRepository(
 		return true
 	}
 
-	const sharedStore = signalStore(auth, parsedKeys, readableRows)
+	const sharedStore = signalStore(auth, parsedKeys, readableRows, notePnDevice)
 	const store = scopedSignalStore(sharedStore, 'default')
 	const statusStore = scopedSignalStore(sharedStore, 'status')
 	const options: SignalOptions = { logger }
@@ -563,11 +578,11 @@ export function makeLibSignalRepository(
 	/** Whether a move that only covers `devices` could leave a session behind. */
 	const missesDevice = (pnUser: string, devices: ReadonlySet<string>) => {
 		for (const { user, device } of devicesInUse) if (user === pnUser && !devices.has(device)) return true
-		return false
+		return [...(pnDevices.get(pnUser) ?? [])].some(device => !devices.has(device))
 	}
 
-	/** How often in a row the sessions of a contact could not be read for a move. */
-	const failedReads = new Map<string, number>()
+	/** How often in a row the sessions of a contact could not be read for a move, and when that last counted. */
+	const failedReads = new Map<string, { count: number; at: number }>()
 
 	/** The addresses, and the ones where a move that failed may have left a copy of their session. */
 	const withCopies = (jids: string[]) => {
@@ -592,14 +607,19 @@ export function makeLibSignalRepository(
 	 */
 	const moveSessions = async (
 		targets: SessionMoveTarget[],
-		savePairs?: (pnUsers: string[]) => Promise<void>
+		savePairs?: (pnUsers: string[]) => Promise<void>,
+		/** Shared by all parts of one call. */
+		reads = { failedInARow: 0 }
 	): Promise<{ count: MigrationCount; failed: Map<string, unknown> }> => {
 		let unreadable = false
 		const read = async <T extends 'device-list' | 'session'>(type: T, ids: string[]) => {
 			try {
-				return await parsedKeys.get(type, ids)
+				const records = await parsedKeys.get(type, ids)
+				if (type === 'session') reads.failedInARow = 0
+				return records
 			} catch (error) {
 				unreadable = true
+				reads.failedInARow++
 				throw error
 			}
 		}
@@ -629,7 +649,15 @@ export function makeLibSignalRepository(
 				const devices = new Set(
 					listed?.includes('0') ? listed : [...(listed ?? []), ...((await devicesFromSessionIds(pnUser)) ?? ['0'])]
 				)
-				for (const device of [...named, ...(unfinishedMoves.get(pnUser)?.devices ?? [])]) devices.add(String(device))
+				for (const device of [
+					...named,
+					...(unfinishedMoves.get(pnUser)?.devices ?? []),
+					// a session that was made here may be of a device that the list doesn't have
+					...(pnDevices.get(pnUser) ?? [])
+				]) {
+					devices.add(String(device))
+				}
+
 				for (const { user, device } of devicesInUse) if (user === pnUser) devices.add(device)
 				devicesOf.set(pnUser, { lidUser, devices })
 				routesOf.set(pnUser, migrationRoutes(pnUser, lidUser, devices))
@@ -640,7 +668,7 @@ export function makeLibSignalRepository(
 			const records: RecordRef[] = sessionIds.map(id => ({ type: 'session', id }))
 			for (const { address } of routes) records.push({ type: 'identity-key', id: address })
 			for (const id of pnUsers) records.push({ type: 'device-list', id })
-			// taken together with the others, so that nobody who has it waits for one of these
+			// All contacts share this one, so the move never holds it while it waits for one of the others
 			if (savePairs) records.push(LID_MAPPING_LOCK)
 
 			const count = await parsedKeys.transactWith({ records }, async () => {
@@ -691,7 +719,7 @@ export function makeLibSignalRepository(
 				if (Object.keys(session).length) await parsedKeys.set({ session, 'identity-key': identities })
 				return total
 			})
-			if (!count) return moveSessions(targets, savePairs)
+			if (!count) return moveSessions(targets, savePairs, reads)
 			if (parsedKeys.onTransactionEnd) for (const move of moves) move.ready()
 			else end(true)
 			for (const pnUser of pnUsers) failedReads.delete(pnUser)
@@ -700,8 +728,10 @@ export function makeLibSignalRepository(
 			end(false)
 			if (unreadable && savePairs && targets.length === 1) {
 				const { pnUser } = targets[0]!
-				const failures = (failedReads.get(pnUser) ?? 0) + 1
-				failedReads.set(pnUser, failures)
+				const { count: earlier, at } = failedReads.get(pnUser) ?? { count: 0, at: -Infinity }
+				const now = performance.now()
+				const failures = now - at < FAILED_READ_INTERVAL_MS ? earlier : earlier + 1
+				if (failures > earlier) failedReads.set(pnUser, { count: failures, at: now })
 				// the row is damaged, and with the phone number nothing could be sent or received any more
 				if (failures >= MAX_FAILED_READS) {
 					logger.warn({ pnUser, err: error }, 'sessions of a contact cannot be read, starting a new one at its LID')
@@ -725,7 +755,14 @@ export function makeLibSignalRepository(
 			const count: MigrationCount = { migrated: 0, skipped: 0, total: 0 }
 			const half = targets.length >> 1
 			for (const part of [targets.slice(0, half), targets.slice(half)]) {
-				const moved = await moveSessions(part, savePairs)
+				// Not one more read for each contact when the store is down. Two halves that fail are not enough to tell, as
+				// each may only have one damaged contact.
+				if (reads.failedInARow >= MAX_FAILED_READS_IN_A_ROW) {
+					for (const { pnUser } of part) failed.set(pnUser, error)
+					continue
+				}
+
+				const moved = await moveSessions(part, savePairs, reads)
 				for (const key of ['migrated', 'skipped', 'total'] as const) count[key] += moved.count[key]
 				for (const [pnUser, reason] of moved.failed) failed.set(pnUser, reason)
 			}
@@ -895,6 +932,8 @@ export function makeLibSignalRepository(
 			lidMapping.close()
 			unfinishedMoves.clear()
 			failedReads.clear()
+			pnDevices.clear()
+			isListed = false
 		},
 
 		async pnsWithSession(pns) {
@@ -990,7 +1029,9 @@ function signalStore(
 	{ creds }: SignalAuthState,
 	keys: SignalKeyStoreWithRecordTransaction,
 	/** Collects the 6.x rows written here: the core made them, so it can read them. */
-	readableRows: WeakSet<object>
+	readableRows: WeakSet<object>,
+	/** Told the id of each session written here. */
+	onSession: (id: string) => void
 ): SignalStore {
 	return {
 		getLocalIdentity: () => ({
@@ -1023,7 +1064,8 @@ function signalStore(
 			const update: SignalDataSet = {}
 			if (writes.sessions) {
 				update.session = writes.sessions as SignalDataSet['session']
-				for (const row of Object.values(writes.sessions)) {
+				for (const [id, row] of Object.entries(writes.sessions)) {
+					if (row) onSession(id)
 					if (isLegacySessionRecord(row)) readableRows.add(row)
 				}
 			}

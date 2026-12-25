@@ -16,7 +16,7 @@ import type {
 } from '../Types'
 import { Curve, signedKeyPair } from './crypto'
 import { delay, generateRegistrationId } from './generics'
-import { makeLockManager } from './lock-manager'
+import { type LockRef, makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
 import { PreKeyManager } from './pre-key-manager'
 
@@ -481,9 +481,13 @@ export const addTransactionCapability = (
 			// hold some of them, in which case re-acquisition would self-deadlock.
 			const needsAcquire = scope.records.filter(r => !existing?.heldLocks.has(lockKeyForRecord(r)))
 			const newLockKeys = needsAcquire.map(lockKeyForRecord)
-			const lockRefs = needsAcquire.map(r => ({ namespace: r.type, id: r.id }))
+			const lockRefs: LockRef[] = needsAcquire.map(r => ({ namespace: r.type, id: r.id }))
+			// Apps lock records inside `transaction(work, key)`, and also the other way round. So nothing here may wait
+			// for one of them while it holds the other.
+			const records = lockRefs.filter(({ namespace }) => namespace !== LEGACY_NAMESPACE)
+			const legacy = lockRefs.filter(({ namespace }) => namespace === LEGACY_NAMESPACE)
 
-			return locks.withLocks(lockRefs, async () => {
+			const locked = async () => {
 				if (existing) {
 					// Nested transaction — share outer's ctx, mark the newly held
 					// locks so deeper nesting sees them as held.
@@ -519,7 +523,11 @@ export const addTransactionCapability = (
 					logger.error({ err }, 'transactWith failed, rolling back')
 					throw err
 				}
-			})
+			}
+
+			return legacy.length && records.length
+				? locks.withSharedLocks(records, legacy, locked)
+				: locks.withLocks(lockRefs, locked)
 		},
 
 		// Enumeration pass-throughs. Transactions over `list`

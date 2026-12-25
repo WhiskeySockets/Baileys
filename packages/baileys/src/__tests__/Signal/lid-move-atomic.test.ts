@@ -2,7 +2,7 @@
  * The sessions of a contact move to the LID in the same save as the pair. A crash or a failed save in between would
  * leave sessions that nobody finds any more.
  */
-import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals'
 import { promises as fs } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -72,6 +72,7 @@ describe.each(['file', 'sqlite'])('saving many LID pairs of contacts with sessio
 		dir = await fs.mkdtemp(join(tmpdir(), 'baileys-lid-'))
 	})
 	afterEach(async () => {
+		jest.restoreAllMocks()
 		for (const close of closers.splice(0)) close()
 		await fs.rm(dir, { recursive: true, force: true })
 	})
@@ -190,9 +191,13 @@ describe.each(['file', 'sqlite'])('saving many LID pairs of contacts with sessio
 			get: (type, ids) => type === 'session' && ids.includes('4400000007.0')
 		})
 		const learn = () => repo.lidMapping.storeLIDPNMappings([pairs[7]!])
+		let now = 0
+		jest.spyOn(performance, 'now').mockImplementation(() => now)
 		// it may only have been busy, and then the session must not be left behind
-		await expect(learn()).rejects.toThrow('cannot read')
-		await expect(learn()).rejects.toThrow('cannot read')
+		for (let i = 0; i < 5; i++) await expect(learn()).rejects.toThrow('cannot read')
+		now += 30_000
+		for (let i = 0; i < 5; i++) await expect(learn()).rejects.toThrow('cannot read')
+		now += 30_000
 		await learn()
 		expect(await repo.lidMapping.getLIDForPN(pnOf(7))).toBe(lidOf(7))
 		await repo.injectE2ESession({ jid: pnOf(7), session: bundle() })
@@ -219,6 +224,28 @@ describe.each(['file', 'sqlite'])('saving many LID pairs of contacts with sessio
 		await repo.lidMapping.storeLIDPNMappings(pairs)
 		expect(await repo.lidMapping.getLIDForPN(pnOf(7))).toBe(lidOf(7))
 		expect(await found(await load())).toBeGreaterThanOrEqual(COUNT - 1)
+	})
+
+	it('does not read the store for each contact when it is down', async () => {
+		const { repo, reads } = await open(await load(), { get: type => type !== 'lid-mapping' })
+		const many = Array.from({ length: 5_000 }, (_, i) => ({ pn: pnOf(i), lid: lidOf(i) }))
+		await expect(repo.lidMapping.storeLIDPNMappings(many)).rejects.toThrow('cannot read')
+		expect(reads.length).toBeLessThan(100)
+	})
+
+	it('saves the other pairs when the sessions of several contacts cannot be read', async () => {
+		await addSessions(await load())
+		const damaged = [0, 1, 2, 30, 31, 59]
+		const { repo } = await open(await load(), {
+			get: (type, ids) => type === 'session' && damaged.some(i => ids.includes(`${4400000000 + i}.0`))
+		})
+		await expect(repo.lidMapping.storeLIDPNMappings(pairs)).rejects.toThrow('cannot read')
+		const state = await load()
+		const mapped = await state.keys.get(
+			'lid-mapping',
+			pairs.map(({ pn }) => pn.split('@')[0]!)
+		)
+		expect(Object.keys(mapped)).toHaveLength(COUNT - damaged.length)
 	})
 
 	it('reads the store three times, however many pairs there are', async () => {

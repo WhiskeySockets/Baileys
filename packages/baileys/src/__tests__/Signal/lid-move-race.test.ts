@@ -18,7 +18,7 @@ const pnRow = 'session/2222222222.0'
 const lidRow = 'session/3333333333_1.0'
 const aliceJid = '1111111111@lid'
 
-const makeParty = () => {
+const makeParty = ({ listsIds = false } = {}) => {
 	const rows = new Map<string, any>()
 	/** The next save that contains the row waits for `release`, and fails when that gets an error. */
 	let held: { row: string; reached: () => void; released: Promise<Error | undefined> } | undefined
@@ -45,7 +45,12 @@ const makeParty = () => {
 				if (value === null) rows.delete(row)
 				else rows.set(row, value)
 			}
-		}
+		},
+		...(listsIds && {
+			async *listIds(type) {
+				for (const row of [...rows.keys()]) if (row.startsWith(`${type}/`)) yield row.slice(type.length + 1)
+			}
+		})
 	}
 	const holdSave = (row: string) => {
 		let reached!: () => void
@@ -87,8 +92,8 @@ const decrypt = async (at: Party, jid: string, message: Awaited<ReturnType<typeo
 	Buffer.from(await at.repo.decryptMessage({ jid, ...message })).toString()
 
 /** Alice and Bob have talked, and Alice knows Bob by his phone number. */
-const makePair = async () => {
-	const alice = makeParty()
+const makePair = async (options?: Parameters<typeof makeParty>[0]) => {
+	const alice = makeParty(options)
 	const bob = makeParty()
 	await inject(alice, bob, pn)
 	await decrypt(bob, aliceJid, await encrypt(alice, pn, 'hello'))
@@ -446,9 +451,9 @@ describe('a session that moves to its LID while it is used', () => {
 	})
 
 	it('moves a device that an earlier move of the same contact did not know', async () => {
-		const { alice, bob } = await makePair()
+		const { alice } = await makePair()
 		// this store has no device list and can't list its sessions, so only the devices named by the caller are known
-		await inject(alice, bob, '2222222222:7@s.whatsapp.net')
+		alice.rows.set('session/2222222222.7', alice.rows.get(pnRow))
 		await alice.repo.migrateSession(pn, lid)
 		expect(alice.rows.has('session/2222222222.7')).toBe(true)
 
@@ -481,6 +486,57 @@ describe('a session that moves to its LID while it is used', () => {
 		await Promise.all([saved, injected])
 		expect(alice.rows.has('session/2222222222.7')).toBe(false)
 		expect(alice.rows.has('session/3333333333_1.7')).toBe(true)
+		await expectOneWorkingSession(alice, bob)
+	})
+
+	it.each([true, false])('moves a session made here for a device nobody names (listIds=%s)', async listsIds => {
+		const { alice, bob } = await makePair({ listsIds })
+		// the store is asked for its devices once
+		await alice.repo.lidMapping.storeLIDPNMappings([{ pn: '7777777777@s.whatsapp.net', lid: '8888888888@lid' }])
+		const device = '2222222222:7@s.whatsapp.net'
+		await inject(alice, bob, device)
+		await saveMapping(alice)
+		expect(alice.rows.has('session/2222222222.7')).toBe(false)
+		expect(alice.rows.has('session/3333333333_1.7')).toBe(true)
+		await expectOneWorkingSession(alice, bob)
+		expect(await decrypt(bob, aliceJid, await encrypt(alice, device, 'to device 7'))).toBe('to device 7')
+	})
+
+	it('does not keep the pairs of other contacts waiting for a save that never ends', async () => {
+		const { alice, bob } = await makePair()
+		const save = alice.holdSave(pnRow)
+		const sent = encrypt(alice, pn, 'slow')
+		await save.started
+		const saved = saveMapping(alice)
+		await new Promise(resolve => setTimeout(resolve, 10))
+		await alice.repo.lidMapping.storeLIDPNMappings([{ pn: '7777777777@s.whatsapp.net', lid: '8888888888@lid' }])
+		expect(alice.rows.get('lid-mapping/7777777777')).toBe('8888888888')
+		save.release()
+		expect(await decrypt(bob, aliceJid, await sent)).toBe('slow')
+		await saved
+		await expectOneWorkingSession(alice, bob)
+	})
+
+	const lockSession = (alice: Party, work: () => Promise<unknown>) =>
+		alice.keys.transactWith({ records: [{ type: 'session', id: pnRow.slice(8) }] }, work)
+	const lockPairs = (alice: Party, work: () => Promise<unknown>) => alice.keys.transaction(work, 'lid-mapping')
+	const saveOther = (alice: Party) =>
+		alice.repo.lidMapping.storeLIDPNMappings([{ pn: '7777777777@s.whatsapp.net', lid: '8888888888@lid' }])
+
+	it.each([
+		['saves a pair while it has the session', lockSession, saveOther],
+		['uses the session while it has the pairs', lockPairs, (alice: Party) => encrypt(alice, pn, 'in it')]
+	])('moves when an app %s', async (_, lock, work) => {
+		const { alice, bob } = await makePair()
+		const outside = AsyncLocalStorage.snapshot()
+		let saved: Promise<void> | undefined
+		await lock(alice, async () => {
+			saved = outside(() => saveMapping(alice))
+			// far enough to wait for a lock
+			await new Promise(resolve => setTimeout(resolve, 10))
+			await work(alice)
+		})
+		await saved
 		await expectOneWorkingSession(alice, bob)
 	})
 

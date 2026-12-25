@@ -226,4 +226,67 @@ describe('makeLockManager', () => {
 			expect(maxConcurrency).toBeGreaterThanOrEqual(2)
 		})
 	})
+
+	describe('withSharedLocks', () => {
+		const record = { namespace: 'session', id: 'a' }
+		const shared = { namespace: '__legacy__', id: 'all' }
+
+		it.each([
+			[record, shared],
+			[shared, record]
+		])('lets the holder of %j get %j', async (held, other) => {
+			const locks = makeLockManager()
+			const order: string[] = []
+			let both: Promise<unknown> | undefined
+			await locks.withLock(held, async () => {
+				both = locks.withSharedLocks([record], [shared], () => order.push('both'))
+				await delay(5)
+				await locks.withLock(other, () => order.push('holder'))
+			})
+			await both
+			expect(order).toEqual(['holder', 'both'])
+			for (const ref of [record, shared]) expect(locks.isLocked(ref)).toBe(false)
+		})
+
+		it('never overlaps and always ends, whatever the others lock', async () => {
+			const locks = makeLockManager()
+			const ids = ['a', 'b', 'c']
+			const holders = new Map<string, number>()
+			let overlap = false
+			let finished = 0
+			const hold = (keys: string[], ticks: number) => async () => {
+				for (const key of keys) {
+					if (holders.get(key)) overlap = true
+					holders.set(key, (holders.get(key) ?? 0) + 1)
+				}
+
+				for (let i = 0; i < ticks; i++) await undefined
+				if (ticks % 7 === 0) await delay(0)
+				for (const key of keys) holders.set(key, holders.get(key)! - 1)
+				finished++
+			}
+
+			const work = Array.from({ length: 600 }, async (_, i) => {
+				for (let tick = 0; tick < (i * 13) % 50; tick++) await undefined
+				const ref = { namespace: 'session', id: ids[i % 3]! }
+				const next = { namespace: 'session', id: ids[(i + 1) % 3]! }
+				if (i % 4 === 0) return locks.withLock(shared, hold(['all'], i % 11))
+				if (i % 4 === 1) return locks.withLock(ref, hold([ref.id], i % 11))
+				return locks.withSharedLocks([ref, next], [shared], hold([ref.id, next.id, 'all'], i % 11))
+			})
+			await Promise.all(work)
+			expect(finished).toBe(600)
+			expect(overlap).toBe(false)
+		})
+
+		it('gives an error on and releases everything', async () => {
+			const locks = makeLockManager()
+			const failing = locks.withSharedLocks([record], [shared], () => {
+				throw new Error('boom')
+			})
+			await expect(failing).rejects.toThrow('boom')
+			await locks.withLocks([record, shared], () => {})
+			for (const ref of [record, shared]) expect(locks.isLocked(ref)).toBe(false)
+		})
+	})
 })
