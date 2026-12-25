@@ -209,9 +209,8 @@ const wrapBuiltinSqlite = (
 
 /**
  * Module loaders, kept in one object so the fallback order can be tested
- * without uninstalling packages.
- *
- * @internal
+ * without uninstalling packages. Only meant for those tests. Without the
+ * `internal` tag, as builds strip what has it and 7.3.0 already exports this.
  */
 export const sqliteDriverLoaders = {
 	'better-sqlite3': async (): Promise<BetterSqliteConstructor> => {
