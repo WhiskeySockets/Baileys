@@ -4,6 +4,7 @@ import type {
 	GroupAdminReport,
 	GroupCreateOptions,
 	GroupJoinResult,
+	GroupMembershipRequest,
 	GroupMemberShareHistoryMode,
 	GroupMetadata,
 	GroupParticipant,
@@ -244,6 +245,13 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		return { jid, pending, from: results.attrs.from }
 	}
 
+	/** Return the raw attributes of each pending membership request. */
+	const groupRequestParticipantsList = async (jid: string) => {
+		const result = await groupQuery(jid, 'get', [{ tag: 'membership_approval_requests', attrs: {} }])
+		const node = getBinaryNodeChild(result, 'membership_approval_requests')
+		return getBinaryNodeChildren(node, 'membership_approval_request').map(v => v.attrs)
+	}
+
 	const acceptCode = (code: string) => groupQuery('@g.us', 'set', [{ tag: 'invite', attrs: { code } }])
 
 	return {
@@ -296,16 +304,56 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 				}
 			])
 		},
-		groupRequestParticipantsList: async (jid: string) => {
-			const result = await groupQuery(jid, 'get', [
+		groupRequestParticipantsList,
+		/** List applicants, including who requested each addition and when. */
+		groupMembershipRequests: async (jid: string): Promise<GroupMembershipRequest[]> => {
+			const requests = await groupRequestParticipantsList(jid)
+			return requests.map(attrs => {
+				const method = attrs.request_method
+				const requestTime = Number(attrs.request_time)
+				if (!attrs.jid || !Number.isSafeInteger(requestTime) || requestTime < 0) {
+					throw new Boom('Invalid membership request', { statusCode: 502 })
+				}
+
+				return {
+					jid: attrs.jid,
+					...(attrs.phone_number ? {phoneNumber: attrs.phone_number}:{}),
+					...(attrs.username ? {username: attrs.username}:{}),
+					addedBy: attrs.requestor || attrs.jid,
+					addedByPn: attrs.requestor_pn,
+					addedByUsername: attrs.requestor_username,
+					parentGroupJid: attrs.parent_group_jid,
+					requestTime,
+					method:
+						method === 'invite_link' || method === 'linked_group_join' || method === 'non_admin_add'
+							? method
+							: undefined
+				}
+			})
+		},
+		/** Withdraw pending applications and return the status for each applicant. */
+		groupCancelMembershipRequests: async (jid: string, participants: string[]) => {
+			if (!participants.length) throw new Boom('participants must not be empty', { statusCode: 400 })
+			const result = await groupQuery(jid, 'set', [
 				{
-					tag: 'membership_approval_requests',
-					attrs: {}
+					tag: 'cancel_membership_requests',
+					attrs: {},
+					content: participants.map(jid => ({ tag: 'participant', attrs: { jid } }))
 				}
 			])
-			const node = getBinaryNodeChild(result, 'membership_approval_requests')
-			const participants = getBinaryNodeChildren(node, 'membership_approval_request')
-			return participants.map(v => v.attrs)
+			const affected = getBinaryNodeChildren(getBinaryNodeChild(result, 'cancel_membership_requests'), 'participant')
+			if (!affected.length) throw new Boom('Missing cancellation results', { statusCode: 502 })
+			const updates = affected.map(({ attrs }) => {
+				if (!attrs.jid) throw new Boom('Missing applicant', { statusCode: 502 })
+				return {
+					jid: attrs.jid,
+					status: attrs.error || '200',
+					phoneNumber: attrs.phone_number,
+					username: attrs.username
+				}
+			})
+			learnUsernames(updates.map(({ jid, username }) => ({ id: jid, username })))
+			return updates
 		},
 		groupRequestParticipantsUpdate: async (jid: string, participants: string[], action: 'approve' | 'reject') => {
 			const result = await groupQuery(jid, 'set', [

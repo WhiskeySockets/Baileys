@@ -224,6 +224,88 @@ describe('group queries', () => {
 		expect(upsertMessage).not.toHaveBeenCalled()
 	})
 
+	it('separates applicants and requestors and preserves the raw list', async () => {
+		const attrs = {
+			jid: '8@lid',
+			phone_number: '8@s.whatsapp.net',
+			username: 'applicant',
+			requestor: '9@lid',
+			requestor_pn: '9@s.whatsapp.net',
+			requestor_username: 'adder',
+			request_method: 'non_admin_add',
+			request_time: '17',
+			parent_group_jid: '7@g.us'
+		}
+		const own = { jid: '6@lid', request_method: 'invite_link', request_time: '18' }
+		query.mockResolvedValue({
+			tag: 'iq',
+			attrs: {},
+			content: [
+				{
+					tag: 'membership_approval_requests',
+					attrs: {},
+					content: [attrs, own].map(attrs => ({ tag: 'membership_approval_request', attrs }))
+				}
+			]
+		})
+		expect(await sock.groupMembershipRequests(jid)).toMatchObject([
+			{
+				jid: attrs.jid,
+				phoneNumber: attrs.phone_number,
+				username: 'applicant',
+				addedBy: attrs.requestor,
+				addedByPn: attrs.requestor_pn,
+				addedByUsername: 'adder',
+				method: 'non_admin_add',
+				requestTime: 17,
+				parentGroupJid: '7@g.us'
+			},
+			{ jid: own.jid, addedBy: own.jid, method: 'invite_link', requestTime: 18 }
+		])
+		expect(query).toHaveBeenCalledWith({
+			tag: 'iq',
+			attrs: { to: jid, type: 'get', xmlns: 'w:g2' },
+			content: [{ tag: 'membership_approval_requests', attrs: {} }]
+		})
+		expect(await sock.groupRequestParticipantsList(jid)).toEqual([attrs, own])
+		attrs.request_time = 'invalid'
+		await expect(sock.groupMembershipRequests(jid)).rejects.toMatchObject({ output: { statusCode: 502 } })
+	})
+
+	it('withdraws requests with independent outcomes', async () => {
+		const tag = 'cancel_membership_requests'
+		const participants = ['8@lid', '9@lid']
+		await expect(sock.groupCancelMembershipRequests(jid, [])).rejects.toMatchObject({ output: { statusCode: 400 } })
+		expect(query).not.toHaveBeenCalled()
+		query.mockResolvedValueOnce({
+			tag: 'iq',
+			attrs: {},
+			content: [
+				{
+					tag,
+					attrs: {},
+					content: [
+						{ tag: 'participant', attrs: { jid: '8@lid', username: 'first' } },
+						{ tag: 'participant', attrs: { jid: '9@lid', error: '404' } }
+					]
+				}
+			]
+		})
+		expect(await sock.groupCancelMembershipRequests(jid, participants)).toEqual([
+			{ jid: '8@lid', username: 'first', status: '200' },
+			{ jid: '9@lid', status: '404' }
+		])
+		expect(query).toHaveBeenCalledWith({
+			tag: 'iq',
+			attrs: { to: jid, type: 'set', xmlns: 'w:g2' },
+			content: [{ tag, attrs: {}, content: participants.map(jid => ({ tag: 'participant', attrs: { jid } })) }]
+		})
+		query.mockResolvedValueOnce({ tag: 'iq', attrs: {} })
+		await expect(sock.groupCancelMembershipRequests(jid, participants)).rejects.toMatchObject({
+			output: { statusCode: 502 }
+		})
+	})
+
 	it('groupRevokeInviteV4 returns false when the server reports a per-participant error', async () => {
 		query.mockResolvedValueOnce({
 			tag: 'iq',

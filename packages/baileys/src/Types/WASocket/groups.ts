@@ -3,6 +3,8 @@ import type { BinaryNode } from '../../WABinary/types'
 import type {
 	GroupAdminReport,
 	GroupCreateOptions,
+	GroupJoinResult,
+	GroupMembershipRequest,
 	GroupMetadata,
 	MemberLabelOptions,
 	ParticipantAction
@@ -46,6 +48,20 @@ export type GroupSetting = 'announcement' | 'not_announcement' | 'locked' | 'unl
  * @see https://baileys.wiki/features/groups
  */
 export type WASocketGroups = {
+	/** Join by link and distinguish admission from a pending request. */
+	groupJoinByCode: (code: string) => Promise<GroupJoinResult>
+	/** Accept a private invitation. Only confirmed admission produces a local add message. */
+	groupJoinByInvite: (invite: proto.Message.IGroupInviteMessage, key: string | WAMessageKey) => Promise<GroupJoinResult>
+	/** Preview a private invitation without joining. An expired invitation can return status 410. */
+	groupGetInviteInfoV4: (invite: proto.Message.IGroupInviteMessage, inviter: string) => Promise<GroupMetadata>
+	/** List pending applications with the applicant and the person who submitted each one. */
+	groupMembershipRequests: (jid: string) => Promise<GroupMembershipRequest[]>
+	/** Withdraw applications and return the status for each applicant. */
+	groupCancelMembershipRequests: (
+		jid: string,
+		participants: string[]
+	) => Promise<{ jid: string; status: string; phoneNumber?: string; username?: string }[]>
+
 	/**
 	 * Fetches a group's info and members from WhatsApp. Cache the answer: asking before every message
 	 * is slow and can get you rate-limited.

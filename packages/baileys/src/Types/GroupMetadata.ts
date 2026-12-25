@@ -170,3 +170,25 @@ export type GroupJoinResult = {
 	/** Pending requests still need approval. */
 	outcome: 'joined' | 'pending'
 }
+
+/** A pending application and the person who submitted it. */
+export interface GroupMembershipRequest {
+	/** The applicant's JID. */
+	jid: string
+	/** The applicant's phone number JID. */
+	phoneNumber?: string
+	/** The applicant's username. */
+	username?: string
+	/** Who submitted the application. May be the applicant. */
+	addedBy: string
+	/** Phone number JID of the person who submitted it. */
+	addedByPn?: string
+	/** Username of the person who submitted it. */
+	addedByUsername?: string
+	/** Parent community for a linked group. */
+	parentGroupJid?: string
+	/** How the request was made. */
+	method: RequestJoinMethod
+	/** When the request was made, in Unix seconds. */
+	requestTime: number
+}
