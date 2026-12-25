@@ -18,6 +18,7 @@ import { DisconnectReason } from '../Types'
 import { type BinaryNode, getAllBinaryNodeChildren, getBinaryNodeChild, jidDecode } from '../WABinary'
 import { sha256 } from './crypto'
 import { httpFetch } from './http-request'
+import { copyToKeep, textToKeep } from './own-memory'
 import { requestWaWebVersion, VERSION_FETCH_TIMEOUT_MS } from './wa-web-version'
 
 /**
@@ -37,7 +38,7 @@ export const BufferJSON = {
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	reviver: (_: any, value: any) => {
 		if (typeof value === 'object' && value !== null && value.type === 'Buffer' && typeof value.data === 'string') {
-			return Buffer.from(value.data, 'base64')
+			return textToKeep(value.data, 'base64')
 		}
 
 		if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
@@ -53,7 +54,7 @@ export const BufferJSON = {
 					return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 255
 				})
 			) {
-				return Buffer.from(keys.map(k => value[k]))
+				return copyToKeep(Uint8Array.from(keys, k => value[k]))
 			}
 		}
 

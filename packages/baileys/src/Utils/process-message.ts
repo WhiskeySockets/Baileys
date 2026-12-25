@@ -46,6 +46,7 @@ import { decryptMessageAddon, getMessageAddonKind, makeAddonParentLookup, SECRET
 import { claimInboundMessage } from './message-claim'
 import { messageSecretCrypto } from './message-secret-crypto'
 import type { MessageSecretStore } from './message-secret-store'
+import { copyToKeep } from './own-memory'
 import { buildMergedTcTokenIndexWrite, resolveTcTokenJid } from './tc-token-utils'
 
 type ProcessMessageContext = {
@@ -135,7 +136,7 @@ async function storeTcTokensFromHistorySync(
 			const storageJid = await resolveTcTokenJid(jid, getLIDForPN)
 			candidates.push({
 				storageJid,
-				token: Buffer.from(chat.tcToken),
+				token: copyToKeep(chat.tcToken),
 				ts,
 				senderTs: chat.tcTokenSenderTimestamp ? toNumber(chat.tcTokenSenderTimestamp) : undefined
 			})

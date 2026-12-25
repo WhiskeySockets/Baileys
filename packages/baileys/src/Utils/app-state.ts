@@ -11,6 +11,7 @@ import type { ChatMutation, LTHashState, SignalKeyStore, WAPatchName } from '../
 import { type ChatMutationMap, downloadExternalPatch, LTHashMismatchError } from './chat-utils'
 import { toNumber } from './generics'
 import { decodeSyncActionData } from './group-history-toggle'
+import { copyToKeep } from './own-memory'
 
 type FetchKeys = (ids: string[]) => Promise<Record<string, proto.Message.IAppStateSyncKeyData>>
 
@@ -117,7 +118,7 @@ const reconcileBatch = (batch: AppStateBatch, indexValueMap: LTHashState['indexV
 		indexValueMap[index] = { valueMac }
 	}
 
-	return { version: Number(batch.version), hash: Buffer.from(batch.hash), indexValueMap }
+	return { version: Number(batch.version), hash: copyToKeep(batch.hash), indexValueMap }
 }
 
 export const applyAppStatePage = async (

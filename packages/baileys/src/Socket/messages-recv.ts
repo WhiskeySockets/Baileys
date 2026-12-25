@@ -89,6 +89,7 @@ import { makeLockManager } from '../Utils/lock-manager'
 import { makeKeyedMutex } from '../Utils/make-mutex'
 import type { RetryReason } from '../Utils/message-retry-manager'
 import { makeOfflineNodeProcessor, type MessageType } from '../Utils/offline-node-processor'
+import { textToKeep } from '../Utils/own-memory'
 import {
 	cancelledScheduledMessageCacheKey,
 	decodeScheduledMessageRevealKey,
@@ -4124,7 +4125,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				tctoken: {
 					...writes,
 					[TC_TOKEN_INDEX_KEY]: {
-						token: Buffer.from(JSON.stringify([...survivors]))
+						token: textToKeep(JSON.stringify([...survivors]))
 					}
 				}
 			})

@@ -14,6 +14,7 @@ import {
 } from '../WABinary'
 import { unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
+import { copyToKeep, textToKeep } from './own-memory'
 
 // Same phone-number pattern as WABinary's isJidBot, applied against the user
 // part so the check is invariant to @c.us ↔ @s.whatsapp.net normalization.
@@ -74,7 +75,7 @@ export async function buildMergedTcTokenIndexWrite(
 	}
 
 	return {
-		[TC_TOKEN_INDEX_KEY]: { token: Buffer.from(JSON.stringify([...merged])) }
+		[TC_TOKEN_INDEX_KEY]: { token: textToKeep(JSON.stringify([...merged])) }
 	}
 }
 
@@ -111,7 +112,7 @@ export async function commitTcTokenWithIndex(
 		await keys.set({
 			tctoken: {
 				...(extraWrites ?? {}),
-				[TC_TOKEN_INDEX_KEY]: { token: Buffer.from(JSON.stringify([...merged])) }
+				[TC_TOKEN_INDEX_KEY]: { token: textToKeep(JSON.stringify([...merged])) }
 			}
 		})
 	})
@@ -259,7 +260,7 @@ export async function storeTcTokensFromIqResult({
 			tctoken: {
 				[storageJid]: {
 					...existingEntry,
-					token: Buffer.from(tokenNode.content),
+					token: copyToKeep(tokenNode.content),
 					timestamp: tokenNode.attrs.t
 				}
 			}

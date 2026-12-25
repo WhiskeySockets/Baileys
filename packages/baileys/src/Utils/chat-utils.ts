@@ -70,6 +70,7 @@ import {
 import type { ILogger } from './logger'
 import { LT_HASH_ANTI_TAMPERING } from './lt-hash'
 import { downloadContentFromMessage } from './messages-media'
+import { copyToKeep } from './own-memory'
 import { normalizeStatusAudienceSetting } from './status-audience'
 import { emitSyncActionResults, processContactAction } from './sync-action-utils'
 import { normalizeStatusPoster } from './user-jid'
@@ -165,7 +166,7 @@ export const makeLtHashGenerator = ({ indexValueMap, hash }: Pick<LTHashState, '
 			const result = LT_HASH_ANTI_TAMPERING.subtractThenAdd(hash, subBuffs, addBuffs)
 
 			return {
-				hash: Buffer.from(result),
+				hash: copyToKeep(result),
 				indexValueMap
 			}
 		}

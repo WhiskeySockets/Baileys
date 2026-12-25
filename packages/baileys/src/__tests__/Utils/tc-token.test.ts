@@ -95,6 +95,18 @@ describe('storeTcTokensFromIqResult', () => {
 		expect(Buffer.from(setCall.tctoken[CONTACT_JID].token)).toEqual(Buffer.from(TOKEN_BYTES))
 	})
 
+	it('stores the token as a Buffer with memory of its own', async () => {
+		await storeTcTokensFromIqResult({
+			result: makeNotificationNode(MY_DEVICE_JID, TOKEN_BYTES, RECENT_TS),
+			fallbackJid: CONTACT_JID,
+			keys: mockKeys,
+			getLIDForPN: noopGetLID
+		})
+		const { token } = (mockKeys.set.mock.calls[0]![0] as any).tctoken[CONTACT_JID]
+		expect(Buffer.isBuffer(token)).toBe(true)
+		expect(token.buffer.byteLength).toBe(TOKEN_BYTES.length)
+	})
+
 	it('multiple notifications from different contacts do NOT overwrite each other', async () => {
 		const contactA = 'alice@s.whatsapp.net'
 		const contactB = 'bob@s.whatsapp.net'
@@ -1101,6 +1113,8 @@ describe('tctoken index helpers', () => {
 		const write = await buildMergedTcTokenIndexWrite(mockKeys, ['b@lid', 'a@lid'])
 		const merged = JSON.parse(write[TC_TOKEN_INDEX_KEY].token.toString())
 		expect(new Set(merged)).toEqual(new Set(['a@lid', 'b@lid']))
+		const { token } = write[TC_TOKEN_INDEX_KEY]
+		expect(token.buffer.byteLength).toBe(token.length)
 	})
 
 	it('buildMergedTcTokenIndexWrite filters out the sentinel key and empty strings', async () => {

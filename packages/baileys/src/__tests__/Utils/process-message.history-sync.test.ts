@@ -399,6 +399,27 @@ describe('processMessage history sync isLatest (#2005)', () => {
 		expect(historyEvents.map(e => e.isLatest)).toEqual([true])
 	})
 
+	it('stores a contact token from history as a Buffer with memory of its own', async () => {
+		const { ctx } = makeCtx()
+		const saved: any[] = []
+		ctx.keyStore.set = async (data: any) => void saved.push(data)
+		const id = '5511888888888@s.whatsapp.net'
+		const tcToken = Buffer.from([1, 2, 3])
+		const payload = deflateSync(
+			proto.HistorySync.encode({
+				syncType: proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP,
+				conversations: [{ id, tcToken, tcTokenTimestamp: 1_700_000_000 }]
+			}).finish()
+		)
+		await processMessage(
+			makeHistoryNotificationMsg('h-token', proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP, payload),
+			ctx
+		)
+		const token = saved.map(data => data.tctoken?.[id]?.token).find(Boolean)
+		expect(token).toEqual(tcToken)
+		expect(token.buffer.byteLength).toBe(tcToken.length)
+	})
+
 	it('emits isLatest undefined for ON_DEMAND without touching processedHistoryMessages', async () => {
 		const { ctx, creds, historyEvents } = makeCtx()
 

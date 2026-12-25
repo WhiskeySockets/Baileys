@@ -197,6 +197,31 @@ describe('BufferJSON', () => {
 		expect(revived).toEqual(legitimateProtoObject)
 	})
 
+	// `Buffer.from` puts small buffers of the whole process into shared blocks, 8 KB each on Node 24. One loaded value
+	// that stays in memory would keep such a block, and everything else in it, for as long as it lives.
+	it.each([0, 1, 24, 32, 33, 128, 1_500, 40_000])('revives %i bytes into memory of their own', size => {
+		const bytes = Buffer.alloc(size, 7)
+		const { key } = JSON.parse(JSON.stringify({ key: bytes }, BufferJSON.replacer), BufferJSON.reviver)
+		expect(key).toEqual(bytes)
+		expect(key.buffer.byteLength).toBe(size)
+	})
+
+	it('revives a legacy object-like buffer into memory of its own', () => {
+		const { key } = JSON.parse(legacyJsonString, BufferJSON.reviver)
+		expect(key.buffer.byteLength).toBe(5)
+	})
+
+	it('reads base64 as Buffer.from does, also when it is damaged', () => {
+		const alphabet = 'ABCDwxyz0189+/-_== \n\t.*é😀\u0000'
+		let seed = 20261225
+		const next = (below: number) => (seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) % below
+		for (let i = 0; i < 20_000; i++) {
+			const data = Array.from({ length: next(24) }, () => alphabet[next(alphabet.length)]).join('')
+			const revived = BufferJSON.reviver('', { type: 'Buffer', data })
+			if (!Buffer.from(data, 'base64').equals(revived)) throw new Error(`differs for ${JSON.stringify(data)}`)
+		}
+	})
+
 	it('should not convert other objects or null values', () => {
 		const otherObject = {
 			a: 1,

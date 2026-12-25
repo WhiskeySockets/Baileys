@@ -56,6 +56,7 @@ import {
 } from '../Utils'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
+import { copyToKeep } from '../Utils/own-memory'
 import { makePreKeyDigestCheck, reserveRepairPreKeyIds } from '../Utils/prekey-digest'
 import {
 	assertNodeErrorFree,
@@ -2046,7 +2047,7 @@ export const makeSocket = (config: SocketConfig) => {
 		const edgeRoutingNode = getBinaryNodeChild(node, 'edge_routing')
 		const routingInfo = getBinaryNodeChild(edgeRoutingNode, 'routing_info')
 		if (routingInfo?.content) {
-			authState.creds.routingInfo = Buffer.from(routingInfo?.content as Uint8Array)
+			authState.creds.routingInfo = copyToKeep(Buffer.from(routingInfo.content as Uint8Array))
 			ev.emit('creds.update', authState.creds)
 		}
 	})

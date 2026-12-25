@@ -27,6 +27,12 @@ describe('makeLtHashGenerator', () => {
 		expect(Buffer.from(result.indexValueMap[key]!.valueMac)).toEqual(makeValue('v1'))
 	})
 
+	it('gives the hash as a Buffer with memory of its own', () => {
+		const { hash } = makeLtHashGenerator({ hash: Buffer.alloc(128), indexValueMap: {} }).finish()
+		expect(Buffer.isBuffer(hash)).toBe(true)
+		expect(hash.buffer.byteLength).toBe(128)
+	})
+
 	it('should handle REMOVE with existing previous op', () => {
 		const indexKey = makeIndex('idx1').toString('base64')
 		const state = {

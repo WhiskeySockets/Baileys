@@ -1,6 +1,7 @@
 import { jest } from '@jest/globals'
 import { AbstractSocketClient } from '../../Socket/Client/types'
 import type { ConnectionState, ReconnectContext } from '../../Types'
+import type { BinaryNode } from '../../WABinary'
 
 /**
  * A WebSocket stand-in with a real open/close life: `connect()` starts a connection
@@ -104,6 +105,26 @@ describe('edge routing', () => {
 		} finally {
 			await sock.destroy()
 			await clear()
+		}
+	})
+})
+
+describe('edge routing from the server', () => {
+	it('keeps the route as a Buffer with memory of its own', async () => {
+		const { sock, ws, teardown } = await setup()
+		try {
+			const content = Buffer.from([8, 2, 8, 5])
+			const routing: BinaryNode = {
+				tag: 'edge_routing',
+				attrs: {},
+				content: [{ tag: 'routing_info', attrs: {}, content }]
+			}
+			ws.emit('CB:ib,,edge_routing', { tag: 'ib', attrs: {}, content: [routing] })
+			const { routingInfo } = sock.authState.creds
+			expect(routingInfo).toEqual(content)
+			expect(routingInfo!.buffer.byteLength).toBe(content.length)
+		} finally {
+			await teardown()
 		}
 	})
 })

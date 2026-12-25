@@ -19,6 +19,7 @@ import { toNumber, unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
 import { getMessageSecret, type MessageAddonParent, toMessageSecretBytes } from './message-addon'
 import { getContentType, normalizeMessageContent } from './messages'
+import { copyToKeep } from './own-memory'
 
 /** Records written to the key store in one `set` call */
 const WRITE_CHUNK_SIZE = 500
@@ -32,13 +33,6 @@ const RETRY_MAX_MS = 60_000
 
 /** WhatsApp Web deletes status messages, and with them their secrets, 24 hours after they were posted */
 const STATUS_LIFETIME_S = 24 * 60 * 60
-
-const copySecret = (bytes: Uint8Array): Buffer => {
-	// Allocate unpooled so 32-byte long-lived secrets do not pin 8 KB Buffer.poolSize slabs
-	const copy = Buffer.allocUnsafeSlow(bytes.length)
-	copy.set(bytes)
-	return copy
-}
 
 const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => {
 	if (a.length !== b.length) return false
@@ -174,7 +168,7 @@ export class MessageSecretStore {
 
 			const existing = this.recent.get(id) ?? this.pending.get(id) ?? this.inFlight.get(id)
 			const sameSecret = !!existing && sameBytes(existing.secret, secret)
-			const record: MessageSecretRecord = { secret: sameSecret ? existing.secret : copySecret(secret) }
+			const record: MessageSecretRecord = { secret: sameSecret ? existing.secret : copyToKeep(secret) }
 			// a later pass of the same message may add the send time or expiry the first one lacked
 			const ts = timestampS || (sameSecret ? existing.timestampS : undefined)
 			if (ts) record.timestampS = ts
@@ -216,7 +210,7 @@ export class MessageSecretStore {
 				if (!record && deletes === this.deletes && stored) {
 					const secret = toMessageSecretBytes(stored.secret)
 					if (secret?.length !== 32) return undefined
-					record = { ...stored, secret: copySecret(secret) }
+					record = { ...stored, secret: copyToKeep(secret) }
 					this.recent.set(id, record)
 				}
 

@@ -55,7 +55,7 @@ describe('group_history_toggle app state', () => {
 		})
 		const encoded = await encodeSyncdPatch(patchCreate, keyId, newLTHashState(), async () => key)
 		const records = encoded.patch.mutations!.flatMap(m => (m.record ? [m.record] : []))
-		const { mutations } = await applyAppStatePage(
+		const { state, mutations } = await applyAppStatePage(
 			'regular_low',
 			{
 				snapshot: {
@@ -72,6 +72,9 @@ describe('group_history_toggle app state', () => {
 			undefined,
 			{ snapshot: true, patch: true }
 		)
+		// the state stays in memory, so its hash must not keep a shared block of memory
+		expect(state.hash).toEqual(encoded.state.hash)
+		expect(state.hash.buffer.byteLength).toBe(128)
 		const mutation = Object.values(mutations)[0]!
 		expect(mutation.index).toEqual(['group_history_toggle', GROUP])
 
