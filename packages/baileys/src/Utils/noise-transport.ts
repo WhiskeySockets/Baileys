@@ -185,10 +185,10 @@ export class NodeNoiseTransport {
 		}
 
 		this.writeNonce.writeUInt32BE(this.writeCounter++, 8)
-		const cipher = createCipheriv('aes-256-gcm', this.writeKey, this.writeNonce, { authTagLength: GCM_TAG_LEN })
+		const cipher = createCipheriv('aes-256-gcm', this.writeKey, this.writeNonce)
 		const encrypted = cipher.update(data)
 		cipher.final()
-		const out = Buffer.allocUnsafeSlow(prefixLength + encrypted.length + GCM_TAG_LEN)
+		const out = Buffer.allocUnsafe(prefixLength + encrypted.length + GCM_TAG_LEN)
 		encrypted.copy(out, prefixLength)
 		cipher.getAuthTag().copy(out, prefixLength + encrypted.length)
 		return out
