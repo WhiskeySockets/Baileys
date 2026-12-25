@@ -176,14 +176,17 @@ describe('a call stanza that the server sends again', () => {
 		}
 	})
 
-	it('still gives an event for a latency update with another value', async () => {
-		const { ws, seen, teardown } = await setup()
+	it('gives an event for every latency update, also with a value that came before', async () => {
+		const { sock, ws, teardown } = await setup()
+		const latencies: (number | undefined)[] = []
+		sock.ev.on('call', calls => latencies.push(...calls.map(({ latencyMs }) => latencyMs)))
 		try {
-			ws.emit('CB:call', call('STANZA-1', 'relaylatency', {}, { latency: '10' }))
-			ws.emit('CB:call', call('STANZA-1', 'relaylatency', {}, { latency: '20' }))
-			ws.emit('CB:call', call('STANZA-1', 'relaylatency', {}, { latency: '20' }))
+			for (const latency of ['10', '20', '10', '10']) {
+				ws.emit('CB:call', call('STANZA-1', 'relaylatency', {}, { latency }))
+			}
+
 			await sleep(50)
-			expect(seen).toEqual(['relaylatency', 'relaylatency'])
+			expect(latencies).toEqual([10, 20, 10, 10])
 		} finally {
 			await teardown()
 		}

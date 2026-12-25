@@ -3391,9 +3391,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 			}
 
-			// a changed state of the call comes in a stanza of its own
+			// A changed state of the call comes in a stanza of its own. Latency updates always go out, as their values change.
 			const stanzaKey =
-				attrs.id && JSON.stringify([attrs.from, attrs.id, infoChild.tag, status, callId, call.latencyMs])
+				attrs.id && status !== 'relaylatency' && JSON.stringify([attrs.from, attrs.id, infoChild.tag, status, callId])
 
 			await callLocks.withLock({ namespace: 'call', id: callId }, async () => {
 				if (status === 'offer') {
