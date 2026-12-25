@@ -158,6 +158,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const getLIDForPN = signalRepository.lidMapping.getLIDForPN.bind(signalRepository.lidMapping)
 
 	let privacySettings: { [_: string]: string } | undefined
+	/** goes up when the settings change, so the answer to an older question isn't kept */
+	let privacyGeneration = 0
+	const forgetPrivacySettings = () => {
+		privacySettings = undefined
+		privacyGeneration++
+	}
 
 	/** Server-assigned AB props for protocol behavior. */
 	const serverProps = {
@@ -258,6 +264,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	const fetchPrivacySettings = async (force = false) => {
 		if (!privacySettings || force) {
+			const generation = privacyGeneration
 			const reply = await query({
 				tag: 'iq',
 				attrs: {
@@ -269,7 +276,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			})
 			const privacy = getBinaryNodeChild(reply, 'privacy')
 			if (!privacy) throw new Boom('missing privacy settings in query response', { statusCode: 502 })
-			privacySettings = reduceBinaryNodeToDictionary(privacy, 'category')
+			const settings = reduceBinaryNodeToDictionary(privacy, 'category')
+			if (generation !== privacyGeneration) return settings
+			privacySettings = settings
 		}
 
 		return privacySettings
@@ -411,6 +420,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 
 		const dhash = category?.attrs.dhash
+		privacyGeneration++
 		if (privacySettings) privacySettings = { ...privacySettings, [current.category]: 'contact_blacklist' }
 		if (!dhash)
 			throw new Boom('missing the new version of the privacy exceptions, read them again', { statusCode: 502 })
@@ -2215,9 +2225,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	ws.on('CB:chatstate', handlePresenceUpdate)
 
 	// another device changed a privacy setting: the next read asks again (WAWebPrivacyAccountSyncNotification)
-	ws.on('CB:notification,type:account_sync,privacy', () => {
-		privacySettings = undefined
-	})
+	ws.on('CB:notification,type:account_sync,privacy', forgetPrivacySettings)
 
 	ws.on('CB:ib,,dirty', async (node: BinaryNode) => {
 		const { attrs } = getBinaryNodeChild(node, 'dirty')!
@@ -2349,7 +2357,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 
 		syncState = SyncState.Connecting
-		privacySettings = undefined
+		forgetPrivacySettings()
 	})
 
 	registerSocketEndHandler(() => {

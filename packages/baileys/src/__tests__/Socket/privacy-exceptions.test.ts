@@ -285,4 +285,17 @@ describe('cached privacy settings', () => {
 		query.mockResolvedValueOnce(settings('none'))
 		await expect(sock.fetchPrivacySettings()).resolves.toEqual({ last: 'none' })
 	})
+
+	it('does not keep an answer that a change overtook', async () => {
+		let answer: (node: BinaryNode) => void = () => {}
+
+		query.mockReturnValueOnce(new Promise(resolve => (answer = resolve)))
+		const early = sock.fetchPrivacySettings()
+		ws.emit('CB:notification,type:account_sync,privacy', { tag: 'notification', attrs: {} })
+		answer(settings('all'))
+		await early
+
+		query.mockResolvedValueOnce(settings('none'))
+		await expect(sock.fetchPrivacySettings()).resolves.toEqual({ last: 'none' })
+	})
 })
