@@ -112,20 +112,21 @@ const reconcileBatch = (batch: AppStateBatch, indexValueMap: LTHashState['indexV
 		delete indexValueMap[Buffer.from(indexMac).toString('base64')]
 	}
 
-	// one piece of memory for all, as separate arrays take several times their 32 bytes
 	const addedMacs: Map<string, Uint8Array> = batch.addedMacs()
-	let size = 0
-	for (const valueMac of addedMacs.values()) size += valueMac.length
-	const macs = new Uint8Array(size)
-	let start = 0
 	for (const [index, valueMac] of addedMacs) {
-		macs.set(valueMac, start)
-		indexValueMap[index] = { valueMac: macs.subarray(start, (start += valueMac.length)) }
+		indexValueMap[index] = { valueMac }
 	}
 
 	return { version: Number(batch.version), hash: Buffer.from(batch.hash), indexValueMap }
 }
 
+/**
+ * Reads one page of app state.
+ *
+ * @param releaseSnapshot - lets go of the decoded records in `page.snapshot` as soon as they are encoded, since they
+ * take several times as much memory as the bytes. The page can't be read again then, not even after an error, so this
+ * is only for a page that nobody else uses. Otherwise `page` stays as it is.
+ */
 export const applyAppStatePage = async (
 	name: WAPatchName,
 	page: AppStatePage,
@@ -134,7 +135,8 @@ export const applyAppStatePage = async (
 	options: RequestInit,
 	host: string | undefined,
 	verification: { patch: boolean; snapshot: boolean },
-	minimumVersion = initial.version
+	minimumVersion = initial.version,
+	releaseSnapshot = false
 ) => {
 	const keyIds = new Set<string>()
 	const addKey = (keyId: proto.IKeyId | null | undefined) => {
@@ -286,8 +288,7 @@ export const applyAppStatePage = async (
 	if (page.snapshot) {
 		const { version } = page.snapshot
 		const { keys, bytes } = encodeSnapshot(page.snapshot)
-		// the decoded records take several times as much as the bytes, and nobody needs them after this
-		page.snapshot = { version }
+		if (releaseSnapshot) page.snapshot = { version }
 		readBatch(toNumber(version?.version), () => processAppStateSnapshot(name, bytes, keys, verification.snapshot))
 	}
 

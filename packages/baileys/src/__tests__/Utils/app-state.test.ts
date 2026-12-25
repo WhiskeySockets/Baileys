@@ -131,46 +131,87 @@ describe('applyAppStatePage mutation operation', () => {
 		expect(mutation?.operation).toBe(proto.SyncdMutation.SyncdOperation.SET)
 	})
 
-	it('keeps the MACs of a snapshot in one piece of memory, and drops its records', async () => {
+	describe('with a snapshot', () => {
 		const jids = ['15555550101@s.whatsapp.net', '15555550102@s.whatsapp.net', '15555550103@s.whatsapp.net']
-		let state = newLTHashState()
-		let last: Awaited<ReturnType<typeof createPatch>> | undefined
-		const records: proto.ISyncdRecord[] = []
-		for (const jid of jids) {
-			const syncAction = { contactAction: { fullName: jid } }
-			last = await createPatch(
-				state,
+		const makePage = async () => {
+			let state = newLTHashState()
+			let last: Awaited<ReturnType<typeof createPatch>> | undefined
+			const records: proto.ISyncdRecord[] = []
+			for (const jid of jids) {
+				last = await createPatch(
+					state,
+					'critical_unblock_low',
+					['contact', jid],
+					{ contactAction: { fullName: jid } },
+					proto.SyncdMutation.SyncdOperation.SET
+				)
+				state = last.state
+				records.push(last.patch.mutations![0]!.record!)
+			}
+
+			const { version, keyId: id, snapshotMac: mac } = last!.patch
+			const page: Parameters<typeof applyAppStatePage>[1] = {
+				snapshot: { version, keyId: id, mac, records },
+				patches: []
+			}
+			return { page, records, version }
+		}
+
+		const apply = (
+			page: Parameters<typeof applyAppStatePage>[1],
+			{ verify = true, getKeys = fetchKeys as Parameters<typeof applyAppStatePage>[3], release = false } = {}
+		) =>
+			applyAppStatePage(
 				'critical_unblock_low',
-				['contact', jid],
-				syncAction,
-				proto.SyncdMutation.SyncdOperation.SET
+				page,
+				newLTHashState(),
+				getKeys,
+				{},
+				undefined,
+				{ snapshot: verify, patch: verify },
+				undefined,
+				release
 			)
-			state = last.state
-			records.push(last.patch.mutations![0]!.record!)
-		}
 
-		const { version, keyId: id, snapshotMac: mac } = last!.patch
-		const page: Parameters<typeof applyAppStatePage>[1] = {
-			snapshot: { version, keyId: id, mac, records },
-			patches: []
-		}
-		const applied = await applyAppStatePage(
-			'critical_unblock_low',
-			page,
-			newLTHashState(),
-			fetchKeys,
-			{},
-			undefined,
-			authentication
-		)
+		it.each([false, true])('reads the same page again after a missing key (verify=%s)', async verify => {
+			const { page, records } = await makePage()
+			await expect(apply(page, { verify, getKeys: async () => ({}) })).rejects.toMatchObject({
+				data: { isMissingKey: true, missingKeyIds: [keyId] }
+			})
+			expect(page.snapshot!.records).toBe(records)
 
-		expect(page.snapshot).toEqual({ version })
-		expect(Object.values(applied.mutations).map(mutation => mutation.index[1])).toEqual(jids)
-		const macs = Object.values(applied.state.indexValueMap).map(({ valueMac }) => valueMac)
-		expect(macs.map(value => Buffer.from(value))).toEqual(
-			records.map(record => Buffer.from(record.value!.blob!).subarray(-32))
-		)
-		expect(new Set(macs.map(value => value.buffer)).size).toBe(1)
+			const applied = await apply(page, { verify })
+			expect(Object.values(applied.mutations).map(mutation => mutation.index[1])).toEqual(jids)
+			expect(Object.keys(applied.state.indexValueMap)).toHaveLength(jids.length)
+		})
+
+		it('takes a frozen page', async () => {
+			const { page } = await makePage()
+			Object.freeze(page.snapshot)
+			const applied = await apply(Object.freeze(page))
+			expect(Object.keys(applied.mutations)).toHaveLength(jids.length)
+		})
+
+		it('lets go of the records only when asked to', async () => {
+			const { page, version } = await makePage()
+			const kept = await apply(page)
+			expect(page.snapshot!.records).toHaveLength(jids.length)
+
+			const released = await apply(page, { release: true })
+			expect(page.snapshot).toEqual({ version })
+			expect(released).toEqual(kept)
+		})
+
+		it('gives each MAC memory of its own', async () => {
+			const { page, records } = await makePage()
+			const { state } = await apply(page)
+			const macs = Object.values(state.indexValueMap).map(({ valueMac }) => valueMac)
+			const expected = records.map(record => Buffer.from(record.value!.blob!).subarray(-32))
+			// a store can write the buffer of a MAC, and a transfer must not take the others along
+			expect(macs.map(value => Buffer.from(value.buffer))).toEqual(expected)
+			structuredClone(macs[0], { transfer: [macs[0]!.buffer as ArrayBuffer] })
+			expect(macs.slice(1).map(value => Buffer.from(value))).toEqual(expected.slice(1))
+		})
 	})
 
 	it.each([false, true])(
