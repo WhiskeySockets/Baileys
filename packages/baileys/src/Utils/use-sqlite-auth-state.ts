@@ -507,11 +507,45 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		// `db` is captured by `close` below; the non-null narrowing inside this
 		// successful-init branch is local.
 		const handle = db
+		const given = opts.database as { inTransaction?: boolean; isTransaction?: boolean } | undefined
+		let failure: unknown
+		const assertUsable = () => {
+			if (failure) {
+				throw withCause(
+					'An earlier change could not be saved, and SQLite could not undo it. Close this auth state and open the file again.',
+					failure
+				)
+			}
+		}
+
+		// After a change that can't be undone, its transaction is still open. The next one would become a part of it and
+		// look saved, and all of them would be lost when the file is closed.
+		const change = (run: () => void) => {
+			assertUsable()
+			// a transaction that the caller opened is the caller's to end
+			const isCallers = Boolean(given && (given.inTransaction ?? given.isTransaction ?? isInTransaction(handle)))
+			try {
+				run()
+			} catch (err) {
+				if (!isCallers && isInTransaction(handle)) {
+					failure = err
+					try {
+						if (ownsDb) handle.close()
+					} catch {
+						// the first error wins
+					}
+				}
+
+				throw err
+			}
+		}
+
 		return {
 			state: {
 				creds,
 				keys: {
 					get: async (type, ids) => {
+						assertUsable()
 						const out: Record<string, SignalDataTypeMap[typeof type]> = {}
 						for (const id of ids) {
 							const row = stmts.keySelect.get(type, id) as { value: string } | undefined
@@ -527,14 +561,15 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 						return out
 					},
 					set: async data => {
-						applySetTx(data)
+						change(() => applySetTx(data))
 					},
 					clear: async () => {
-						stmts.clearKeys.run()
+						change(() => stmts.clearKeys.run())
 					},
 					list: async function* <T extends keyof SignalDataTypeMap>(
 						type: T
 					): AsyncIterable<readonly [string, SignalDataTypeMap[T]]> {
+						assertUsable()
 						for (const row of stmts.keyList.iterate(type) as Iterable<{ id: string; value: string }>) {
 							let value: any = JSON.parse(row.value, BufferJSON.reviver)
 							if (type === 'app-state-sync-key' && value) {
@@ -545,6 +580,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 						}
 					},
 					listIds: async function* <T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string> {
+						assertUsable()
 						for (const row of stmts.keyListIds.iterate(type) as Iterable<{ id: string }>) {
 							yield row.id
 						}
@@ -552,10 +588,11 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 				}
 			},
 			saveCreds: async () => {
-				persistCreds(creds)
+				change(() => persistCreds(creds))
 			},
 			close: () => {
-				handle.close()
+				// our own connection is closed by then
+				if (!failure || !ownsDb) handle.close()
 			}
 		}
 	} catch (err) {
@@ -643,10 +680,16 @@ const enableWal = async (db: SqliteConnection): Promise<void> => {
 	}
 }
 
-/** Whether a failed change left its transaction open. Later changes would then look saved without being so. */
-const isStuckInTransaction = (db: SqliteConnection): boolean => {
+/** Whether a transaction is open. After a failed change, later ones would then look saved without being so. */
+const isInTransaction = (db: SqliteConnection): boolean => {
 	try {
 		db.exec('BEGIN')
+	} catch (err) {
+		// better-sqlite3 also refuses this while a list is being read
+		return /within a transaction/i.test(errorMessage(err))
+	}
+
+	try {
 		db.exec('ROLLBACK')
 		return false
 	} catch {
@@ -884,7 +927,7 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 		try {
 			run()
 		} catch (err) {
-			if (isStuckInTransaction(db)) {
+			if (isInTransaction(db)) {
 				failure = withCause(
 					`A change to ${dbPath} failed and could not be undone, so this SQLite auth store can't be used any more. ` +
 						'Open a new one with `openSqliteAuthStore()` and get your accounts from it.',
