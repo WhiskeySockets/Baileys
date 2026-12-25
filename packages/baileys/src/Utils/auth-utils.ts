@@ -16,6 +16,7 @@ import type {
 import { runOutsideContext } from './async-context'
 import { Curve, signedKeyPair } from './crypto'
 import { delay, generateRegistrationId } from './generics'
+import { LiveList } from './live-list'
 import { type LockRef, makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
 import { PreKeyManager } from './pre-key-manager'
@@ -268,19 +269,19 @@ const STORE_CALL_WARN_MS = 30_000
  * or all running ones were reported.
  */
 const createStoreWatchdog = (logger: ILogger) => {
-	type StoreCall = { op: 'get' | 'set'; types: string[]; startedAt: number }
-	const running = new Set<StoreCall>()
+	type StoreCall = { op: 'get' | 'set'; types: string[]; startedAt: number; at?: number }
+	const running = new LiveList<StoreCall>()
 	let timer: ReturnType<typeof setInterval> | undefined
 
 	const sweep = () => {
 		const now = performance.now()
-		for (const call of running) {
+		running.forEach(call => {
 			const elapsedMs = Math.round(now - call.startedAt)
-			if (elapsedMs < STORE_CALL_WARN_MS) continue
+			if (elapsedMs < STORE_CALL_WARN_MS) return
 
 			running.delete(call)
 			logger.warn({ op: call.op, types: call.types, elapsedMs }, 'key store call has not finished')
-		}
+		})
 
 		if (!running.size) {
 			clearInterval(timer)
