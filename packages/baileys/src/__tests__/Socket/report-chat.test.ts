@@ -278,6 +278,18 @@ describe('reportChat', () => {
 		expect(payment!.buttonsMessage!.buttons![0]!.nativeFlowInfo!.paramsJson).toBe('{"currency":"BRL"}')
 	})
 
+	it.each(['null', '[]', '1', '{'])('reports a button with the parameters %s', async paramsJson => {
+		const { request, result } = await report(PERSON, {
+			messages: [
+				message({ buttonsMessage: { contentText: 'Pay', buttons: [{ nativeFlowInfo: { name: 'pay', paramsJson } }] } })
+			]
+		})
+
+		await result
+		const { buttonsMessage } = reportedContent(reportedMessages(request)[0])
+		expect(buttonsMessage!.buttons![0]!.nativeFlowInfo!.paramsJson).toBe('{}')
+	})
+
 	it('reports a chat without any message when none is chosen', async () => {
 		const { request } = await report(PERSON_PN, { messages: [] })
 
@@ -329,6 +341,13 @@ describe('reportChat', () => {
 
 		await expect(result).rejects.toMatchObject(BAD_REQUEST)
 		expect(request).toBeUndefined()
+	})
+
+	it('checks the messages of a group before it asks for its name', async () => {
+		const { result } = await report(GROUP, { messages: [message({ conversation: 'hi' }, { remoteJid: GROUP })] })
+
+		await expect(result).rejects.toMatchObject(BAD_REQUEST)
+		expect(sent).toEqual([])
 	})
 
 	it("passes on WhatsApp's refusal and does not try again", async () => {

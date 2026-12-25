@@ -59,12 +59,13 @@ const getPollCreation = (content: proto.IMessage) =>
 const withoutPaymentDetails = (button: proto.Message.ButtonsMessage.IButton) => {
 	const { nativeFlowInfo } = button
 	if (!nativeFlowInfo) return button
-	let params: Record<string, unknown>
+	// stays empty for anything but an object, as nothing can be taken out of that
+	let params: Record<string, unknown> = {}
 	try {
-		params = JSON.parse(nativeFlowInfo.paramsJson || '{}')
+		const parsed: unknown = JSON.parse(nativeFlowInfo.paramsJson || '{}')
+		if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) params = { ...parsed }
 	} catch {
-		// unreadable, so nothing can be taken out of it
-		params = {}
+		// not JSON
 	}
 
 	delete params.reference_id

@@ -2883,23 +2883,23 @@ export const makeMessagesSocket = (
 
 	const reportChat = async (jid: string, { messages, subject }: ReportChatOptions): Promise<ReportChatResult> => {
 		const reported = readReportedJid(jid)
-		let groupSubject = subject
+		// checks the messages, so it comes before the question for the name of the group
+		const report = buildChatReport({
+			jid: reported,
+			messages,
+			subject,
+			getMessageType,
+			getMediaType: getEncMediaType
+		})
 		if (isJidGroup(reported)) {
-			groupSubject ??= (await cachedGroupMetadata?.(reported))?.subject ?? (await groupMetadata(reported)).subject
+			report.attrs.subject ??=
+				(await cachedGroupMetadata?.(reported))?.subject ?? (await groupMetadata(reported)).subject
 		}
 
 		const reply = await query({
 			tag: 'iq',
 			attrs: { to: S_WHATSAPP_NET, type: 'set', xmlns: 'spam' },
-			content: [
-				buildChatReport({
-					jid: reported,
-					messages,
-					subject: groupSubject,
-					getMessageType,
-					getMediaType: getEncMediaType
-				})
-			]
+			content: [report]
 		})
 		const reportId = getBinaryNodeChild(reply, 'report')?.attrs.id
 		return reportId ? { reportId } : {}
