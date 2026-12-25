@@ -72,6 +72,7 @@ import { LT_HASH_ANTI_TAMPERING } from './lt-hash'
 import { downloadContentFromMessage } from './messages-media'
 import { normalizeStatusAudienceSetting } from './status-audience'
 import { emitSyncActionResults, processContactAction } from './sync-action-utils'
+import { normalizeStatusPoster } from './user-jid'
 
 type FetchAppStateSyncKey = (keyId: string) => Promise<proto.Message.IAppStateSyncKeyData | null | undefined>
 
@@ -891,6 +892,16 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 			apiVersion: 8,
 			operation: OP.SET
 		}
+	} else if ('statusMute' in mod) {
+		const id = normalizeStatusPoster(jid)
+		if (!id || typeof mod.statusMute !== 'boolean') throw new Boom('Invalid status mute setting', { statusCode: 400 })
+		patch = {
+			syncAction: { userStatusMuteAction: { muted: mod.statusMute } },
+			index: ['userStatusMute', id],
+			type: 'regular_high',
+			apiVersion: 7,
+			operation: OP.SET
+		}
 	} else if ('statusAudience' in mod) {
 		// WAWebStatusPrivacySettingSync
 		patch = {
@@ -1071,13 +1082,15 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
  * @param me - your own account
  * @param initialSyncOpts - set during the first sync
  * @param logger - gets each change
+ * @param statusAliases - alternate identities known for status posters in this batch
  */
 export const processSyncAction = (
 	syncAction: ChatMutation,
 	ev: CoreEventSink,
 	me: Contact,
 	initialSyncOpts?: InitialAppStateSyncOptions,
-	logger?: ILogger
+	logger?: ILogger,
+	statusAliases?: ReadonlyMap<string, string>
 ) => {
 	const isInitialSync = !!initialSyncOpts
 	const accountSettings = initialSyncOpts?.accountSettings
@@ -1124,6 +1137,13 @@ export const processSyncAction = (
 	if (type === 'deviceAgent' || type === 'agentChatAssignment') {
 		const update = parseAssignment(syncAction, me)
 		if (update) emitAssignmentUpdate(ev as BaileysEventEmitter, update)
+	} else if (type === 'userStatusMute') {
+		const poster = normalizeStatusPoster(id)
+		const muted = action?.userStatusMuteAction?.muted
+		if (poster && typeof muted === 'boolean') {
+			const idAlt = statusAliases?.get(poster)
+			;(ev as BaileysEventEmitter).emit('status-mute.update', { id: poster, ...(idAlt ? { idAlt } : {}), muted })
+		}
 	} else if (action?.muteAction) {
 		ev.emit('chats.update', [
 			{

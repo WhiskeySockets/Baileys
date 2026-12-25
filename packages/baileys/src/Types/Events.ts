@@ -128,6 +128,9 @@ export type BaileysEventMap = BusinessEventMap & {
 		/** The messages, newest first. */
 		messages: WAMessage[]
 
+		/** Unexpired personal statuses from the phone, oldest first. Hide posts with `ignore` set. */
+		statuses?: WAMessage[]
+
 		/** Which LIDs and phone numbers belong together. */
 		lidPnMappings?: LIDMapping[]
 
@@ -248,6 +251,17 @@ export type BaileysEventMap = BusinessEventMap & {
 	'groups.upsert': GroupMetadata[]
 	/** Groups changed. Only what changed is included. */
 	'groups.update': Partial<GroupMetadata>[]
+	/** WhatsApp confirmed a change of community owner. */
+	'community.owner.update': {
+		/** The community JID. */
+		id: string
+		/** Who transferred the community, when supplied. WhatsApp Web shows them as the former owner. */
+		oldOwner?: string
+		/** The new owner's JID. */
+		newOwner: string
+		/** When ownership changed, in Unix seconds. */
+		timestamp: number
+	}
 	/** Members joined, left, or became admins, or stopped being ones. */
 	'group-participants.update': {
 		/** The group. */
@@ -429,6 +443,15 @@ export type BaileysEventMap = BusinessEventMap & {
 		/** The JIDs of the chats. */
 		ids: string[]
 	}
+	/** You muted or unmuted the statuses of a person or group. */
+	'status-mute.update': {
+		/** The JID of the person or group. */
+		id: string
+		/** The corresponding LID or phone number JID, when known locally. */
+		idAlt?: string
+		/** Whether the statuses are muted. */
+		muted: boolean
+	}
 	/** A setting of the account changed. `setting` says which. */
 	'settings.update':
 		| {
@@ -487,6 +510,9 @@ export type BufferedEventData = {
 
 		/** The messages, by key. */
 		messages: { [uqId: string]: WAMessage }
+
+		/** Personal statuses from the phone. */
+		statuses?: WAMessage[]
 
 		/** Which LIDs and phone numbers belong together. */
 		lidPnMappings?: Map<string, LIDMapping>
@@ -586,6 +612,8 @@ export type CoreEventMap = Omit<
 	| 'chats.lock-settings'
 	| 'chats.clear'
 	| 'favorites.update'
+	| 'status-mute.update'
+	| 'community.owner.update'
 >
 
 /** The part of an emitter that helpers which only send events need. */
