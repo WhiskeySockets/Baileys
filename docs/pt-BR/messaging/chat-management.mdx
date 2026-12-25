@@ -32,6 +32,8 @@ const lastMsgInChat = await getLastMessageInChat(jid) // implemente do seu lado
 await sock.chatModify({ archive: true, lastMessages: [lastMsgInChat] }, jid)
 ```
 
+Arquivar uma conversa fixada também a desafixa, como no WhatsApp.
+
 ## Silenciar / dessilenciar
 
 `mute` é o horário em que o silenciamento termina, em milissegundos Unix. Use `-1` para silenciar sem prazo e `null` para dessilenciar.
@@ -121,6 +123,14 @@ await sock.chatModify({
     jid
 )
 ```
+
+Fixar uma conversa arquivada também a desarquiva. Ao fixar, `lastMessages` é opcional. Ele diz aos seus outros dispositivos até qual mensagem o desarquivamento vale:
+
+```typescript
+await sock.chatModify({ pin: true, lastMessages: [lastMsgInChat] }, jid)
+```
+
+Se outro dispositivo arquivar ou fixar a mesma conversa nesse momento, a chamada pode falhar com o status 409 e não mudar nada. Confira a conversa antes de tentar de novo.
 
 ## Favoritar / desfavoritar mensagem
 

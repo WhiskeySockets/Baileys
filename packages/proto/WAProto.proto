@@ -1,7 +1,7 @@
 syntax = "proto3";
 package proto;
 
-/// WhatsApp Version: 2.3000.1058448691
+/// WhatsApp Version: 2.3000.1060740457
 
 message ACP2Setting {
     optional bool enabled = 1;
@@ -413,6 +413,8 @@ message BotAgeCollectionMetadata {
 message BotAgentDeepLinkMetadata {
     optional string token = 1;
     optional bytes clientPublicKey = 2;
+    optional bytes pqPairingCiphertext = 5;
+    optional WasaPairingSuite pairingSuite = 6;
 }
 
 message BotAgentMetadata {
@@ -520,6 +522,11 @@ message BotCapabilityMetadata {
         AI_RICH_RESPONSE_READ_ALOUD_LENGTH_APPROXIMATION_ENABLED = 95;
         AI_RICH_RESPONSE_READ_ALOUD_ACTION_TRAY_ENABLED = 96;
         RICH_RESPONSE_SIDE_BY_SIDE_PARALLEL_STREAMING = 97;
+        AI_MUSE_WALLET_SETUP_UR_ENABLED = 98;
+        AI_MUSE_WALLET_SETUP_ADD_CARD_ENABLED = 99;
+        AI_MUSE_CONNECTOR_RECONNECT_CARD_ENABLED = 100;
+        HATCH_SECURE_CREDENTIAL_PROVIDERS_ENABLED = 101;
+        AI_MUSE_WALLET_CHECKOUT_APPROVAL_ENABLED = 102;
     }
 }
 
@@ -778,7 +785,16 @@ message BotMetadata {
     optional BotHistoryShareMetadata botHistoryShareMetadata = 43;
     optional bool responseStoppedByUser = 44;
     optional BotInterjectionMetadata interjectionMetadata = 45;
+    optional BotResponsePartMetadata responsePartMetadata = 46;
+    optional BotPromptTemplateMetadata promptTemplateMetadata = 47;
+    optional StreamPhase streamPhase = 48;
     optional bytes internalMetadata = 999;
+    enum StreamPhase {
+        UNSPECIFIED = 0;
+        FIRST = 1;
+        INNER = 2;
+        LAST = 3;
+    }
 }
 
 enum BotMetricsEntryPoint {
@@ -971,6 +987,10 @@ message BotPromptSuggestions {
     repeated BotPromptSuggestion suggestions = 1;
 }
 
+message BotPromptTemplateMetadata {
+    optional string promptKey = 1;
+}
+
 message BotPttPromptMetadata {
     optional string transcript = 1;
 }
@@ -1029,6 +1049,10 @@ message BotResolvedToolCallMetadata {
     optional string resolutionDataSerialized = 2;
 }
 
+message BotResponsePartMetadata {
+    optional bool morePartsExpected = 1;
+}
+
 message BotSessionMetadata {
     optional string sessionId = 1;
     optional BotSessionSource sessionSource = 2;
@@ -1061,6 +1085,7 @@ message BotSignatureVerificationUseCaseProof {
         P2P_PILLS = 3;
         WA_WAFFLE = 4;
         WA_FEATURE_PKI = 5;
+        WA_CAPI_CARD = 6;
     }
     message CertificateSKI {
         optional BotSignatureVerificationUseCaseProof.BotSignatureUseCase useCase = 1;
@@ -1171,12 +1196,24 @@ message CertChain {
     message NoiseCertificate {
         optional bytes details = 1;
         optional bytes signature = 2;
+        optional bytes altSignature = 3;
         message Details {
             optional uint32 serial = 1;
             optional uint32 issuerSerial = 2;
             optional bytes key = 3;
             optional uint64 notBefore = 4;
             optional uint64 notAfter = 5;
+            optional bytes altKey = 6;
+            optional CertificateProfile certificateProfile = 8;
+            enum CertificateProfile {
+                CERTIFICATE_PROFILE_UNSPECIFIED = 0;
+                XED25519_X25519 = 1;
+                P_384_X25519_ML_KEM_512 = 2;
+                RSA_3072_X25519_ML_KEM_512 = 3;
+                XED25519_ML_DSA_44_X25519_ML_KEM_512 = 4;
+                XED25519_ML_DSA_65_X25519_ML_KEM_512 = 5;
+                XED25519_X25519_ML_KEM_512 = 6;
+            }
         }
 
     }
@@ -1186,6 +1223,17 @@ message CertChain {
 message ChatLockSettings {
     optional bool hideLockedChats = 1;
     optional UserPassword secretCode = 2;
+}
+
+message ChatModeFutureProofRecord {
+    optional uint32 fpVersion = 1;
+    optional uint32 fpType = 2;
+    optional bytes fpBlob = 3;
+}
+
+message ChatModeFutureProofState {
+    optional string chatId = 1;
+    repeated ChatModeFutureProofRecord records = 2;
 }
 
 message ChatRowOpaqueData {
@@ -1696,6 +1744,7 @@ message ContextInfo {
 
     message BusinessMessageForwardInfo {
         optional string businessOwnerJid = 1;
+        optional string originalMessageId = 2;
     }
 
     enum CrossAppSource {
@@ -1827,6 +1876,7 @@ message ContextInfo {
         ORIGINAL_VIDEO_CHILD = 13;
         ORIGINAL_IMAGE_CHILD = 14;
         STREAMED_HEVC_VIDEO_CHILD = 15;
+        AVIF_IMAGE_CHILD = 16;
     }
     message PartiallySelectedContent {
         optional string text = 1;
@@ -2052,6 +2102,7 @@ message DeviceCapabilities {
         optional bool effectiveMigrated = 1;
         optional int64 countdownEndsAt = 2;
         optional bool rolledBack = 3;
+        optional bool channelsFolder = 4;
     }
 
     message PhoneNumberSharing {
@@ -2421,6 +2472,7 @@ message HandshakeMessage {
         optional bool simulateXxkemFs = 8;
         optional HandshakeMessage.HandshakePqMode pqMode = 9;
         optional bytes extendedEphemeral = 10;
+        optional CertChain.NoiseCertificate.Details.CertificateProfile serverAuthProfile = 12;
     }
 
     enum HandshakePqMode {
@@ -2477,6 +2529,7 @@ message HistorySync {
     optional OmittedConversationMetadata omittedConversationMetadata = 25;
     optional string omittedConversationMetadataSnapshotId = 26;
     optional bytes spieKey = 27;
+    repeated ChatModeFutureProofState chatModeFutureProofStates = 33;
     enum BotAIWaitListState {
         IN_WAITLIST = 0;
         AI_AVAILABLE = 1;
@@ -2841,6 +2894,8 @@ message Message {
     optional VideoMessage instantVideoMessage = 140;
     optional PaymentDetailsMessage paymentDetailsMessage = 141;
     optional FutureProofMessage audioStickerPackMessage = 142;
+    optional UpiQrImageMessage upiQrImageMessage = 143;
+    optional FutureProofMessage forwardedInteractiveA2UiMessage = 144;
     message AlbumMessage {
         optional uint32 expectedImageCount = 2;
         optional uint32 expectedVideoCount = 3;
@@ -2991,10 +3046,18 @@ message Message {
         optional uint32 callEntryPoint = 11;
         optional string callReason = 12;
         optional ReasonForCalling reasonForCalling = 13;
+        optional ServiceCallContext serviceCallContext = 14;
         message ReasonForCalling {
             optional string callId = 1;
             optional uint32 revision = 2;
             optional string reason = 3;
+        }
+
+        message ServiceCallContext {
+            optional uint32 version = 1;
+            optional string businessLid = 2;
+            optional string callerDeviceJid = 3;
+            optional string nativeCallId = 4;
         }
 
     }
@@ -3055,11 +3118,17 @@ message Message {
 
     message ChatModeFutureProof {
         optional ChatMode chatMode = 1;
+        oneof trigger {
+            Message.ChatModeFutureProof.InternalPilotTrigger internalPilot = 20;
+        }
         enum ChatMode {
             NOTIFIED = 0;
             READ_ONLY = 1;
             BLOCKED = 2;
         }
+        message InternalPilotTrigger {
+        }
+
     }
 
     message ChatSolidColorWallpaper {
@@ -3215,6 +3284,13 @@ message Message {
         optional string locationName = 11;
         optional int64 lastUpdatedTsUsec = 12;
         optional EventStatus status = 13;
+        optional CoverImageOrigin coverImageOrigin = 14;
+        enum CoverImageOrigin {
+            COVER_IMAGE_ORIGIN_UNKNOWN = 0;
+            COVER_IMAGE_ORIGIN_USER_IMAGE = 1;
+            COVER_IMAGE_ORIGIN_AI_GENERATED = 2;
+            COVER_IMAGE_ORIGIN_PRESET_LIBRARY = 3;
+        }
         enum EventStatus {
             UNKNOWN = 0;
             ACTIVE = 1;
@@ -4355,6 +4431,7 @@ message Message {
         optional MessageEditDisplayType messageEditDisplayType = 42;
         optional DraftMessageSync draftMessageSync = 43;
         optional Message.CompanionRecoveryKeyDistribution companionRecoveryKeyDistribution = 44;
+        optional WasaPairingConfirm wasaPairingConfirm = 45;
         enum MessageEditDisplayType {
             DEFAULT = 0;
             LINK_PREVIEW_ONLY = 1;
@@ -4400,6 +4477,7 @@ message Message {
             GROUP_ROOT_KEY_SHARE = 44;
             DRAFT_MESSAGE_SYNC = 45;
             COMPANION_RECOVERY_KEY_DISTRIBUTION = 46;
+            WASA_PAIRING_CONFIRM = 47;
         }
     }
 
@@ -4737,6 +4815,11 @@ message Message {
         optional uint32 fbExperimentId = 1;
     }
 
+    message UpiQrImageMessage {
+        optional Message.ImageMessage imageMessage = 1;
+        optional bool isPaymentRequest = 2;
+    }
+
     message VideoEndCard {
         string username = 1;
         string caption = 2;
@@ -4860,6 +4943,7 @@ message MessageAssociation {
         ORIGINAL_VIDEO_DUAL_UPLOAD = 23;
         ORIGINAL_IMAGE_DUAL_UPLOAD = 24;
         STREAMED_HEVC_VIDEO_DUAL_UPLOAD = 25;
+        AVIF_IMAGE_DUAL_UPLOAD = 26;
     }
 }
 
@@ -5165,6 +5249,9 @@ enum MutationProps {
     SHARED_DEVICE_SECRET_ACTION = 100;
     HATCH_CVM_SECRET_ACTION = 101;
     BUSINESS_FOLDER_CHAT_PREFERENCE_ACTION = 102;
+    TEE_CLUSTER_ASSIGNMENT_ACTION = 103;
+    CHANNELS_FOLDER_CHAT_PREFERENCE_ACTION = 104;
+    LABEL_SCHEDULE_ACTION = 105;
     SHARE_OWN_PN = 10001;
     BUSINESS_BROADCAST_ACTION = 10002;
     AI_THREAD_DELETE_ACTION = 10003;
@@ -5949,6 +6036,9 @@ message SyncActionValue {
     optional SharedDeviceSecretAction sharedDeviceSecretAction = 100;
     optional HatchCVMSecretAction hatchCvmSecretAction = 101;
     optional BusinessFolderChatPreferenceAction businessFolderChatPreferenceAction = 102;
+    optional TeeClusterAssignmentAction teeClusterAssignmentAction = 103;
+    optional ChannelsFolderChatPreferenceAction channelsFolderChatPreferenceAction = 104;
+    optional LabelScheduleAction labelScheduleAction = 105;
     message AgentAction {
         optional string name = 1;
         optional int32 deviceId = 2;
@@ -6084,6 +6174,15 @@ message SyncActionValue {
 
     message CallLogAction {
         optional CallLogRecord callLogRecord = 1;
+    }
+
+    message ChannelsFolderChatPreferenceAction {
+        optional ChannelsFolderChatPreference preference = 1;
+        enum ChannelsFolderChatPreference {
+            CHANNELS_FOLDER_CHAT_PREFERENCE_UNKNOWN = 0;
+            CHANNELS_FOLDER_CHAT_PREFERENCE_FOLDER_ONLY = 1;
+            CHANNELS_FOLDER_CHAT_PREFERENCE_ALL_CHATS = 2;
+        }
     }
 
     message ChatAssignmentAction {
@@ -6264,6 +6363,21 @@ message SyncActionValue {
         repeated int32 sortedLabelIds = 1;
     }
 
+    message LabelScheduleAction {
+        optional bool notificationScheduleEnabled = 1;
+        repeated ScheduleWindow windows = 2;
+        optional bool muteOutside = 3;
+        optional bool hideOutside = 4;
+        optional int64 unmutedUntilMs = 5;
+        optional int64 unhiddenUntilMs = 6;
+        message ScheduleWindow {
+            optional int32 days = 1;
+            optional int32 startMinutes = 2;
+            optional int32 endMinutes = 3;
+        }
+
+    }
+
     message LabelSublistAction {
         optional int32 subListId = 1;
     }
@@ -6334,7 +6448,7 @@ message SyncActionValue {
 
     message MusicUserIdAction {
         optional string musicUserId = 1;
-        map<string, string> music_user_id_map = 2;
+        map<string, string> musicUserIdMap = 2;
     }
 
     message MuteAction {
@@ -6651,6 +6765,12 @@ message SyncActionValue {
         repeated SyncActionValue.SyncActionMessage messages = 3;
     }
 
+    message TeeClusterAssignmentAction {
+        optional bytes clusterId = 1;
+        optional bytes membershipPublicKey = 2;
+        optional string tier = 3;
+    }
+
     message ThreadPinAction {
         optional bool pinned = 1;
     }
@@ -6865,6 +6985,37 @@ message WallpaperSettings {
     optional string filename = 1;
     optional uint32 opacity = 2;
     optional bool isGenAi = 3;
+}
+
+message WasaPairingConfirm {
+    optional WasaPairingSuite pairingSuite = 1;
+    optional string pairingRoutingToken = 2;
+    optional bytes offerDigest = 3;
+    optional bytes confirmTag = 4;
+}
+
+message WasaPairingOffer {
+    optional uint32 version = 1;
+    optional string pairingRoutingToken = 2;
+    repeated WasaPairingSuiteOffer suites = 3;
+}
+
+enum WasaPairingSuite {
+    WASA_PAIRING_SUITE_UNSPECIFIED = 0;
+    WASA_PAIRING_SUITE_X25519 = 1;
+    WASA_PAIRING_SUITE_P384 = 2;
+    WASA_PAIRING_SUITE_MLKEM_768 = 3;
+    WASA_PAIRING_SUITE_MLKEM_1024 = 4;
+    WASA_PAIRING_SUITE_XWING_MLKEM768_X25519 = 5;
+    WASA_PAIRING_SUITE_MLKEM1024_P384 = 6;
+    WASA_PAIRING_SUITE_MLKEM768_P384 = 7;
+    WASA_PAIRING_SUITE_MLKEM1024_X25519 = 8;
+}
+message WasaPairingSuiteOffer {
+    optional WasaPairingSuite suite = 1;
+    optional bytes classicalPublicKey = 2;
+    optional bytes pqPublicKey = 3;
+    optional bytes pqKeyHash = 4;
 }
 
 message WebFeatures {

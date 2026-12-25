@@ -171,7 +171,7 @@ export const buildPollAddOptionMessage = (
 		messageContextInfo: {
 			messageSecret: randomBytes(32),
 			messageAssociation: {
-				associationType: messageAssociationTypes.POLL_ADD_OPTION as proto.MessageAssociation.AssociationType,
+				associationType: messageAssociationTypes.POLL_ADD_OPTION,
 				parentMessageKey: key
 			}
 		}

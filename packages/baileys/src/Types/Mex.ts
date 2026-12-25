@@ -1,5 +1,7 @@
 /** Where the answer is in the result of each of WhatsApp's GraphQL queries. */
 export enum XWAPaths {
+	/** Change a community's owner. */
+	xwa2_group_update_users_role = 'xwa2_group_update_users_role',
 	/** Create a channel. */
 	xwa2_newsletter_create = 'xwa2_newsletter_create',
 	/** Read a channel's followers. */
@@ -10,6 +12,8 @@ export enum XWAPaths {
 	xwa2_newsletter_metadata = 'xwa2_newsletter',
 	/** Count a channel's admins. */
 	xwa2_newsletter_admin_count = 'xwa2_newsletter_admin',
+	/** Read what you may do as an admin, for all your channels. */
+	xwa2_newsletters_admin_capabilities = 'xwa2_newsletters_admin_capabilities',
 	/** Mute a channel. */
 	xwa2_newsletter_mute_v2 = 'xwa2_newsletter_mute_v2',
 	/** Unmute a channel. */
@@ -34,6 +38,8 @@ export enum XWAPaths {
 	xwa2_message_capping_info = 'xwa2_message_capping_info',
 	/** Change a setting of a group. */
 	xwa2_group_update_property = 'xwa2_group_update_property',
+	/** Read a community and its groups. */
+	xwa2_group_query_by_id = 'xwa2_group_query_by_id',
 	/** Read a catalog. */
 	xwa_product_catalog_get_product_catalog = 'xwa_product_catalog_get_product_catalog',
 	/** Read a catalog's collections. */
@@ -42,6 +48,14 @@ export enum XWAPaths {
 
 /** The IDs of WhatsApp's GraphQL queries. WhatsApp can change them in new versions of WhatsApp Web. */
 export enum QueryIds {
+	/** List pending subgroup suggestions. */
+	COMMUNITY_SUBGROUP_SUGGESTIONS = '23972005349071865',
+	/** Transfer ownership to a community admin. */
+	COMMUNITY_TRANSFER_OWNERSHIP = '29643783178598899',
+	/** List a community's groups. */
+	COMMUNITY_SUBGROUPS = '9935467776504344',
+	/** Count members in each subgroup. */
+	COMMUNITY_SUBGROUP_COUNTS = '24079399904996141',
 	/** Create a channel. */
 	CREATE = '8823471724422422',
 	/** Change a channel's name, description or picture. */
@@ -60,6 +74,8 @@ export enum QueryIds {
 	UNMUTE = '9864994326891137',
 	/** Count a channel's admins. */
 	ADMIN_COUNT = '7130823597031706',
+	/** Read what you may do as an admin, for all your channels. */
+	NEWSLETTERS_ADMIN_CAPABILITIES = '29854140540934001',
 	/** Give a channel to another owner. */
 	CHANGE_OWNER = '7341777602580933',
 	/** Remove an admin from a channel. */
@@ -70,6 +86,8 @@ export enum QueryIds {
 	REACHOUT_TIMELOCK = '23983697327930364',
 	/** Read the limit of messages to new chats. */
 	MESSAGE_CAPPING_INFO = '24503548349331633',
+	/** Read the limit of new chats. */
+	THREAD_CAPPING_INFO = '27910975521856601',
 	/** WAWebMexUpdateGroupPropertyJobMutation. */
 	GROUP_UPDATE_PROPERTY = '9418211574894172',
 	/** WAWebMexGetUsernameJobQuery. */

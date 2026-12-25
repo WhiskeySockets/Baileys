@@ -130,6 +130,7 @@ type ConnectionState = {
   isOnline?: boolean
   reachoutTimeLock?: ReachoutTimelockState
   passkeyRequired?: boolean
+  loginFailure?: LoginFailure
 }
 ```
 
@@ -236,6 +237,8 @@ sock.ev.on('messages.update', (updates) => {
 
 Veja [Edições, votos e outros addons](/pt-BR/messaging/message-addons) para saber como edições, votos e respostas a eventos são decifrados, e [Recibos e status de leitura](/pt-BR/messaging/receipts) para `status`.
 
+Uma edição também traz `update.editTimestampMs`, o horário da edição em milissegundos, se quem editou o incluiu. Caso contrário, só `update.messageTimestamp` informa o horário, em segundos. [`applyMessageEdit`](/pt-BR/messaging/message-addons#aplicar-uma-edição) lê os dois para encontrar a edição mais recente.
+
 ---
 
 ### `messaging-history.set`
@@ -258,6 +261,7 @@ sock.ev.on('messaging-history.set', ({ chats, contacts, messages, lidPnMappings,
   - `isLatest` é `true` no primeiro bloco de conversas processado (`INITIAL_BOOTSTRAP`, `RECENT` ou `FULL`, normalmente o bootstrap com os chats mais recentes). É `false` nos blocos seguintes e em `NON_BLOCKING_DATA`, `INITIAL_STATUS_V3` e `PUSH_NAME`. Blocos que chegam quase juntos podem vir em um único evento, e `isLatest` é `true` quando algum deles foi o primeiro.
   - `lidPnMappings` lista números de telefone e os seus LIDs. Esses pares não disparam `lid-mapping.update`.
   - `pastParticipants` lista pessoas que saíram dos seus grupos.
+  - `statuses` traz os status pessoais que ainda não expiraram. Veja [Status anteriores à vinculação](/pt-BR/features/broadcasts-stories#status-anteriores-à-vinculação).
   - `peerDataRequestSessionId` indica a qual pedido o histórico sob demanda responde. Veja [Sincronização sob demanda](/pt-BR/advanced/history-sync#sincronização-sob-demanda).
   - `progress` vai de 0 a 100.
   - O histórico que você pediu e o histórico de grupo importado podem vir sem `isLatest` e `progress`.
@@ -300,6 +304,22 @@ sock.ev.on('contacts.update', async (updates) => {
   }
 })
 ```
+
+### `contacts.number-change` / `contacts.lid-change`
+
+Dispara quando um contato muda de número de telefone ou recebe um novo LID. Atualize os JIDs que você guarda:
+
+```typescript
+sock.ev.on('contacts.number-change', ({ oldJid, newJid }) => {
+  console.log(oldJid, 'is now', newJid)
+})
+
+sock.ev.on('contacts.lid-change', ({ oldLid, newLid }) => {
+  console.log(oldLid, 'is now', newLid)
+})
+```
+
+`contacts.number-change` também tem `oldLid`, `newLid` e `timestamp` quando o WhatsApp os envia. Um novo LID não prova que o número de telefone continua o mesmo, então o Baileys não copia dados do LID antigo para o novo.
 
 ### `groups.upsert` / `groups.update` / `group-participants.update`
 
@@ -392,9 +412,19 @@ Todos os outros eventos do `BaileysEventMap`, com o payload. A [referência da A
 | `messages.reaction` | `{ key, reaction }[]` | Alguém reagiu a uma mensagem ou removeu uma reação (`reaction.text` vazio). `key` é a mensagem que recebeu a reação. |
 | `message-receipt.update` | `{ key, receipt }[]` | Um recibo de entrega, leitura ou reprodução com o horário. Em grupos e status, um por membro. |
 | `messages.delete` | `{ keys }` | Mensagens foram apagadas só para você, em outro dispositivo ou com `chatModify({ deleteForMe })` neste socket (a local só quando `emitOwnEvents` é `true`, o padrão). A forma `{ jid, all: true }` está declarada, mas não é emitida. |
+| `messages.distribution-mismatch` | `{ key }` | Uma mensagem de grupo foi enviada com uma lista de membros desatualizada. Exige [`detectGroupDistributionMismatch`](/pt-BR/concepts/socket-config#detectgroupdistributionmismatch). |
 | `messages.media-update` | `{ key, media?, error? }[]` | A resposta a um pedido de reenvio de mídia. `sock.updateMediaMessage` usa este evento. |
 | `lid-mapping.update` | `{ lid, pn }` | O Baileys descobriu um par novo ou alterado de LID e número de telefone. O par pode ainda não estar gravado no seu store de autenticação quando o evento dispara, e o mesmo par pode vir mais de uma vez. Os pares da sincronização de histórico vêm em `messaging-history.set`. |
+| `contacts.sync-request` | `{ after? }` | O WhatsApp pede que você busque os seus contatos de novo porque alguns mudaram. `after` é quando fazer isso, em segundos Unix. |
+| `account.notice` | `AccountNotice[]` | O estado de um aviso do WhatsApp, como novos termos, mudou em outro dispositivo. Veja [Ler avisos do WhatsApp](/pt-BR/features/privacy#ler-avisos-do-whatsapp). |
 | `group.join-request` | `{ id, author, authorPn?, authorUsername?, participant, participantPn?, action, method }` | Um pedido de entrada foi criado, retirado ou rejeitado. |
+| `groups.delete` | `{ id, reason?, author?, timestamp }` | O WhatsApp excluiu um grupo ou uma comunidade. |
+| `groups.dirty` | `string[]` | Estes grupos mudaram, mas o WhatsApp não disse como. Veja [Consultar vários grupos de uma vez](/pt-BR/features/groups#consultar-vários-grupos-de-uma-vez). |
+| `group.membership-request` | `{ id, method?, parentGroupJid?, timestamp }` | A sua conta pediu para entrar em um grupo e espera aprovação. |
+| `group.invite-revoked` | `{ id, participant, expiration, author? }` | Um administrador cancelou um convite privado. |
+| `group.admin-report` | `{ id, timestamp }` | Um membro denunciou uma mensagem aos administradores. |
+| `community.groups.update` | `{ id, action, direction, groups, reason?, author?, timestamp }` | Grupos foram vinculados a uma comunidade ou desvinculados dela. `direction` diz o que `groups` são para `id`: `sub_group`, `parent_group` ou `sibling_group`. |
+| `community-participants.update` | `{ id, linkedGroupJid?, author?, action, participants }` | Alguém foi promovido ou rebaixado em um grupo vinculado. |
 | `group.member-tag.update` | `{ groupId, participant, label, showAdminBadge? }` | Um membro definiu ou removeu a sua tag. Veja [Tags de membro](/pt-BR/features/groups#tags-de-membro). |
 | `chat-theme.update` | `{ id, theme, timestamp, author?, authorAlt? }` | Alguém definiu ou removeu o tema compartilhado de uma conversa. Veja [Temas de conversa](/pt-BR/messaging/chat-themes#quando-alguém-o-altera). |
 | `blocklist.update` | `{ blocklist, type }` | Você bloqueou (`add`) ou desbloqueou (`remove`) alguém. O `fetchBlocklist` emite a lista completa como `blocklist.set`, inclusive na chamada que o Baileys faz quando a conexão abre. |
@@ -409,6 +439,8 @@ Todos os outros eventos do `BaileysEventMap`, com o payload. A [referência da A
 | `chats.lock` | `{ id, locked }` | Uma conversa foi trancada ou destrancada em outro dispositivo. |
 | `chats.lock-settings` | `{ hideLockedChats, hasSecretCode }` | As configurações da pasta de conversas trancadas mudaram em outro dispositivo. O código secreto em si não é incluído. |
 | `chats.clear` | `{ id, keepStarred, messageRange }` | Uma conversa foi limpa em outro dispositivo, ou com `chatModify({ clear: true, lastMessages }, jid)` neste socket quando `emitOwnEvents` é `true` (o padrão). Remova as mensagens até `messageRange.lastMessageTimestamp`, ou até `messageRange.lastSystemMessageTimestamp` quando ele não vier. Mantenha as favoritadas se `keepStarred` for `true`. |
+| `status-mute.update` | `{ id, idAlt?, muted }` | Você silenciou ou reativou os status de uma pessoa ou de um grupo. Veja [Silenciar os status de alguém](/pt-BR/features/broadcasts-stories#silenciar-os-status-de-alguém). |
+| `community.owner.update` | `{ id, oldOwner?, newOwner, timestamp }` | Uma comunidade tem um novo dono. Veja [Transferir a propriedade](/pt-BR/features/communities#transferir-a-propriedade). |
 | `favorites.update` | `{ ids }` | A lista de conversas favoritas mudou. `ids` é a lista completa, em ordem. |
 | `settings.update` | `{ setting, value }` | Uma configuração da conta mudou em outro dispositivo: `locale`, `disableLinkPreviews`, `timeFormat`, `privacySettingRelayAllCalls`, `statusPrivacy`, `notificationActivitySetting` ou `channelsPersonalisedRecommendation`. Uma mudança em `unarchiveChats` chega como `creds.update` com `{ accountSettings: { unarchiveChats } }`. |
 | `chat-assignment.update` | `{ jid, agentId, ... }` | Uma conversa foi atribuída a um agente. Veja [Atribuição de conversas](/pt-BR/features/chat-assignment). |

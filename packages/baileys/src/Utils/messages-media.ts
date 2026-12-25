@@ -57,6 +57,7 @@ import {
 import type { ILogger } from './logger'
 import { getImageProcessingLibrary } from './media-image'
 import { createFirstFrameSidecar, createScansSidecar, createStreamingSidecar } from './media-sidecar'
+import { chunkToBuffer } from './media-stream'
 
 const getTmpFilesDirectory = () => tmpdir()
 
@@ -884,11 +885,7 @@ export const encryptedStream = async (
 		for await (const chunk of stream) {
 			// a caller-supplied Readable can yield strings or other byte views;
 			// counting, hashing, encryption and the parsers all work on bytes
-			const data = Buffer.isBuffer(chunk)
-				? chunk
-				: ArrayBuffer.isView(chunk)
-					? Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
-					: Buffer.from(chunk)
+			const data = chunkToBuffer(chunk)
 			fileLength += data.length
 
 			if (type === 'remote' && (opts as any)?.maxContentLength && fileLength > (opts as any).maxContentLength) {
