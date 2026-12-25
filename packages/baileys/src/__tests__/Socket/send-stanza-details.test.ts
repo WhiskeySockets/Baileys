@@ -138,6 +138,8 @@ describe('details of the sent stanza', () => {
 	/** A device asks for a message again; resolves with the stanza of the resend */
 	const requestAgain = async (jid: string, id: string, participant?: string) => {
 		const before = sendNode.mock.calls.length
+		// only members get a group message again
+		if (participant) serverGroup.participants = [{ id: participant }]
 		sock.ws.emit('CB:receipt', {
 			tag: 'receipt',
 			attrs: { id, from: jid, type: 'retry', t: '1700000000', ...(participant ? { participant } : {}) },
