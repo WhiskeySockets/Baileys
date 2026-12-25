@@ -1067,6 +1067,16 @@ export const makeSocket = (config: SocketConfig) => {
 		return { exists, currentPreKeyId }
 	}
 
+	/** Whether an earlier upload was confirmed and the newest key is still saved. False if the store can't tell. */
+	const hasUploadedPreKeys = async () => {
+		if (creds.firstUnuploadedPreKeyId <= 1) return false
+		try {
+			return (await verifyCurrentPreKeyExists()).exists
+		} catch {
+			return false
+		}
+	}
+
 	const uploadPreKeysToServerIfRequired = async () => {
 		try {
 			const preKeyCount = await getAvailablePreKeysOnServer()
@@ -1888,24 +1898,31 @@ export const makeSocket = (config: SocketConfig) => {
 		const generation = connectionGeneration
 		try {
 			updateServerTimeOffset(node)
-			await uploadPreKeysToServerIfRequired()
-			await sendPassiveIq('active')
+			// Pre-fetch the media_conn host so later downloads (app-state
+			// external blobs, history sync, media messages) hit the CDN
+			// shard WhatsApp assigned this connection instead of the
+			// hardcoded `mmg.whatsapp.net` fallback. The result is cached
+			// and refreshed after its TTL inside `refreshMediaConn` itself.
+			// Failure is not fatal: uploads fetch it again on demand, and
+			// downloads fall back to `DEF_MEDIA_HOST`.
+			const fetchMediaHost = () =>
+				refreshMediaConn().catch((err: unknown) =>
+					logger.warn({ err }, 'failed to pre-fetch media_conn on socket open')
+				)
 
-			// Pre-fetch the media_conn host once the socket is ready so
-			// later downloads (app-state external blobs, history sync,
-			// media messages) hit the CDN shard WhatsApp assigned this
-			// connection instead of the hardcoded `mmg.whatsapp.net`
-			// fallback. The result is cached + TTL-managed inside
-			// `refreshMediaConn` itself, so subsequent calls are no-ops
-			// until the TTL expires. Failure here is non-fatal — uploads
-			// already re-fetch on demand, and downloads fall back to
-			// `DEF_MEDIA_HOST` (so we end up where we were before this
-			// fix), just with a structured warning the operator can
-			// alert on.
-			try {
-				await refreshMediaConn()
-			} catch (err) {
-				logger.warn({ err }, 'failed to pre-fetch media_conn on socket open')
+			if (await hasUploadedPreKeys()) {
+				if (generation !== connectionGeneration) return
+				// `active` only has to wait for the keys if the server never got any (WAWebPassiveTaskManager),
+				// so these go out together. A low count still uploads before `open`.
+				await Promise.all([
+					uploadPreKeysToServerIfRequired(),
+					sendPassiveIq('active').catch((err: unknown) => logger.warn({ err }, 'failed to send initial passive iq')),
+					fetchMediaHost()
+				])
+			} else {
+				await uploadPreKeysToServerIfRequired()
+				await sendPassiveIq('active')
+				await fetchMediaHost()
 			}
 		} catch (err) {
 			logger.warn({ err }, 'failed to send initial passive iq')
