@@ -139,6 +139,8 @@ describe('getForwardInfo', () => {
 		['kind', 'a poll', { pollCreationMessageV3: { name: 'P' } }],
 		['kind', 'a wrapped poll', { pollCreationMessageV4: { message: { pollCreationMessage: { name: 'P' } } } }],
 		['kind', 'an event', { eventMessage: { name: 'E' } }],
+		['kind', 'an instant photo', { instantImageMessage: { message: { imageMessage: {} } } } as proto.IMessage],
+		['kind', 'an instant video', { instantVideoMessage: { message: { videoMessage: {} } } } as proto.IMessage],
 		['kind', 'a group invite', { groupInviteMessage: {} }],
 		['kind', 'an order', { orderMessage: {} }],
 		['kind', 'a revoke', { protocolMessage: { type: proto.Message.ProtocolMessage.Type.REVOKE } }],

@@ -38,7 +38,7 @@ import { isJidGroup, isJidNewsletter, isJidStatusBroadcast, isLidUser, jidNormal
 import { prepareChatThemeMessage } from './chat-theme'
 import { validateEvent, validatePoll } from './content-checks'
 import { sha256 } from './crypto'
-import { getFutureProofMessage, isViewOnceContent } from './future-proof-message'
+import { getFutureProofMessage, isViewOnceContent, wrapContent } from './future-proof-message'
 import { generateMessageIDV2, getKeyAuthor, toNumber, unixTimestampSeconds } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusAddon, wrapGroupStatusMessage } from './group-status'
 import { httpFetch } from './http-request'
@@ -66,7 +66,7 @@ import {
 	type MediaDownloadOptions
 } from './messages-media'
 import { registerNewsletterMediaHandle } from './newsletter-media'
-import { shouldIncludeReportingToken } from './reporting-utils'
+import { needsMessageSecret } from './reporting-utils'
 import { getStatusAudienceMetadata } from './status-audience'
 import { prepareStickerPackMessage } from './sticker-pack'
 import { canCarryStickerSound, readStickerSound, wrapSoundSticker } from './sticker-sound'
@@ -632,6 +632,8 @@ const UNFORWARDABLE_CONTENT: ReadonlySet<keyof proto.IMessage> = new Set<keyof p
 	'encReactionMessage',
 	'encCommentMessage',
 	'secretEncryptedMessage',
+	'instantImageMessage',
+	'instantVideoMessage',
 	'pinInChatMessage',
 	'keepInChatMessage'
 ])
@@ -773,6 +775,10 @@ const buildCaptionEdit = ({ key, mediaType, caption }: CaptionEditOptions): WAMe
 		throw new Boom('editCaption needs the `key` of the message to edit', { statusCode: 400 })
 	}
 
+	if (!key.fromMe) {
+		throw new Boom('You can only edit the caption of your own message', { statusCode: 400 })
+	}
+
 	if (!caption?.trim()) {
 		throw new Boom('editCaption needs a caption; WhatsApp ignores an edit without one', { statusCode: 400 })
 	}
@@ -788,15 +794,6 @@ const buildCaptionEdit = ({ key, mediaType, caption }: CaptionEditOptions): WAMe
 			throw new Boom(`editCaption can't edit the caption of "${mediaType as string}"`, { statusCode: 400 })
 	}
 }
-
-/** Puts content in a wrapper. The message context info stays outside, where WhatsApp reads it */
-const wrapContent = (
-	wrapper: 'documentWithCaptionMessage' | 'groupMentionedMessage',
-	{ messageContextInfo, ...content }: WAMessageContent
-): WAMessageContent => ({
-	[wrapper]: { message: content },
-	...(messageContextInfo ? { messageContextInfo } : {})
-})
 
 /** The part of a message that carries its context info, inside any wrapper */
 const getContextInfoCarrier = (content: WAMessageContent) => {
@@ -1200,13 +1197,7 @@ export const generateWAMessageContent = async (
 	}
 
 	if (hasOptionalProperty(message, 'viewOnce') && !!message.viewOnce) {
-		// WhatsApp puts a voice note that can be played once in a wrapper of its own (WAWebE2EProtoGenerator)
-		m = m.audioMessage?.ptt ? { viewOnceMessageV2Extension: { message: m } } : { viewOnceMessage: { message: m } }
-	}
-
-	if (m.documentMessage?.caption) {
-		// the caption of a document only shows up inside this wrapper (WAWebE2EProtoGenerator)
-		m = wrapContent('documentWithCaptionMessage', m)
+		m = { viewOnceMessage: { message: m } }
 	}
 
 	const mentions = hasOptionalProperty(message, 'mentions') ? message.mentions : undefined
@@ -1267,7 +1258,7 @@ export const generateWAMessageContent = async (
 		}
 	}
 
-	if (shouldIncludeReportingToken(m)) {
+	if (needsMessageSecret(m)) {
 		m.messageContextInfo = m.messageContextInfo || {}
 		if (!m.messageContextInfo.messageSecret) {
 			m.messageContextInfo.messageSecret = randomBytes(32)

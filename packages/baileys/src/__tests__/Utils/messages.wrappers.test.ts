@@ -1,3 +1,4 @@
+import { proto } from 'protococktail'
 import type { AnyMessageContent, WAMessage } from '../../Types'
 import { generateWAMessage, generateWAMessageContent } from '../../Utils/messages'
 
@@ -12,7 +13,7 @@ const image = Buffer.from('not a real image')
 const build = (content: AnyMessageContent) => generateWAMessageContent(content, options as never)
 
 describe('wrappers of outgoing media', () => {
-	it('puts a document with a caption in documentWithCaptionMessage', async () => {
+	it('returns a document with a caption without a wrapper', async () => {
 		const content = await build({
 			document: pdf,
 			mimetype: 'application/pdf',
@@ -21,16 +22,13 @@ describe('wrappers of outgoing media', () => {
 			mentions: [contact]
 		})
 
-		expect(content.documentMessage).toBeFalsy()
-		const inner = content.documentWithCaptionMessage?.message
-		expect(inner?.documentMessage).toMatchObject({
+		expect(content.documentWithCaptionMessage).toBeFalsy()
+		expect(content.documentMessage).toMatchObject({
 			fileName: 'a.pdf',
 			caption: 'the report @100000000002',
 			contextInfo: { mentionedJid: [contact] }
 		})
-		// WhatsApp reads the secret from the outermost level
 		expect(content.messageContextInfo?.messageSecret).toHaveLength(32)
-		expect(inner?.messageContextInfo).toBeFalsy()
 	})
 
 	it.each([undefined, ''])('leaves a document without a caption alone (%p)', async caption => {
@@ -39,13 +37,13 @@ describe('wrappers of outgoing media', () => {
 		expect(content.documentMessage?.mimetype).toBe('application/pdf')
 	})
 
-	it('wraps a forwarded document with a caption again', async () => {
+	it('returns a forwarded document with a caption without a wrapper', async () => {
 		const forward: WAMessage = {
 			key: { remoteJid: contact, fromMe: false, id: 'DOC' },
 			message: { documentWithCaptionMessage: { message: { documentMessage: { caption: 'report' } } } }
 		}
 		const content = await build({ forward })
-		expect(content.documentWithCaptionMessage?.message?.documentMessage).toMatchObject({
+		expect(content.documentMessage).toMatchObject({
 			caption: 'report',
 			contextInfo: { isForwarded: true, forwardingScore: 1 }
 		})
@@ -59,16 +57,16 @@ describe('wrappers of outgoing media', () => {
 			{ ...options, quoted, ephemeralExpiration: 86400 } as never
 		)
 		const content = message.message?.ephemeralMessage?.message ?? message.message
-		expect(content?.documentWithCaptionMessage?.message?.documentMessage?.contextInfo).toMatchObject({
+		expect(content?.documentMessage?.contextInfo).toMatchObject({
 			stanzaId: 'Q',
 			expiration: 86400
 		})
 	})
 
-	it('puts a voice note that plays once in viewOnceMessageV2Extension', async () => {
+	it('returns a voice note that plays once in viewOnceMessage', async () => {
 		const content = await build({ audio, mimetype: 'audio/ogg; codecs=opus', ptt: true, seconds: 1, viewOnce: true })
-		expect(content.viewOnceMessage).toBeFalsy()
-		expect(content.viewOnceMessageV2Extension?.message?.audioMessage).toMatchObject({ ptt: true, viewOnce: true })
+		expect(content.viewOnceMessageV2Extension).toBeFalsy()
+		expect(content.viewOnceMessage?.message?.audioMessage).toMatchObject({ ptt: true, viewOnce: true })
 		expect(content.messageContextInfo?.messageSecret).toHaveLength(32)
 	})
 
@@ -93,12 +91,22 @@ describe('wrappers of outgoing media', () => {
 		expect(content.extendedTextMessage?.text).toBe('hi')
 	})
 
-	it('wraps a captioned document that mentions a group twice', async () => {
+	it('puts a document that mentions a group in one wrapper', async () => {
 		const groupMentions = [{ groupJid: '120363000000000000@g.us', groupSubject: 'Team' }]
 		const content = await build({ document: pdf, mimetype: 'application/pdf', caption: 'c', groupMentions })
-		expect(
-			content.groupMentionedMessage?.message?.documentWithCaptionMessage?.message?.documentMessage?.contextInfo
-		).toEqual({ groupMentions })
+		expect(content.groupMentionedMessage?.message?.documentMessage?.contextInfo).toEqual({ groupMentions })
+	})
+
+	it.each(['REVOKE', 'EPHEMERAL_SETTING'] as const)('keeps a secret on a %s', async type => {
+		const content = await build(
+			type === 'REVOKE'
+				? { delete: { remoteJid: contact, fromMe: true, id: 'SENT' } }
+				: { disappearingMessagesInChat: true }
+		)
+		expect(content.protocolMessage?.type ?? content.ephemeralMessage?.message?.protocolMessage?.type).toBe(
+			proto.Message.ProtocolMessage.Type[type]
+		)
+		expect(content.messageContextInfo?.messageSecret).toHaveLength(32)
 	})
 
 	it('mentions people in a photo that opens once', async () => {

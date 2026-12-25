@@ -104,11 +104,15 @@ const UNREPORTABLE_PROTOCOL_TYPES = new Set<number>([
 	proto.Message.ProtocolMessage.Type.MESSAGE_UNSCHEDULE
 ])
 
-export const shouldIncludeReportingToken = (message: proto.IMessage): boolean =>
+/** Whether a message gets a `messageSecret` of its own when it is built */
+export const needsMessageSecret = (message: proto.IMessage): boolean =>
 	!message.reactionMessage &&
 	!message.encReactionMessage &&
 	!message.encEventResponseMessage &&
-	!message.pollUpdateMessage &&
+	!message.pollUpdateMessage
+
+export const shouldIncludeReportingToken = (message: proto.IMessage): boolean =>
+	needsMessageSecret(message) &&
 	!(message.protocolMessage && UNREPORTABLE_PROTOCOL_TYPES.has(Number(message.protocolMessage.type ?? 0)))
 
 const generateMsgSecretKey = (

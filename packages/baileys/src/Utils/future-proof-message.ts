@@ -43,3 +43,13 @@ export const isViewOnceContent = (message: proto.IMessage | null | undefined): b
 	if (message.imageMessage?.viewOnce || message.videoMessage?.viewOnce || message.audioMessage?.viewOnce) return true
 	return isViewOnceContent(getFutureProofMessage(message)?.message || message.deviceSentMessage?.message)
 }
+
+/** Puts content in a wrapper. The context info and the group key stay outside, where WhatsApp reads them */
+export const wrapContent = (
+	wrapper: 'documentWithCaptionMessage' | 'groupMentionedMessage',
+	{ messageContextInfo, senderKeyDistributionMessage, ...content }: proto.IMessage
+): proto.IMessage => ({
+	[wrapper]: { message: content },
+	...(messageContextInfo ? { messageContextInfo } : {}),
+	...(senderKeyDistributionMessage ? { senderKeyDistributionMessage } : {})
+})

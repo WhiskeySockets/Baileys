@@ -126,6 +126,7 @@ import {
 	shouldSendNewTcToken
 } from '../Utils/tc-token-utils'
 import {
+import { toWireContent } from '../Utils/wire-content'
 	areJidsSameUser,
 	assertNodeErrorFree,
 	type BinaryNode,
@@ -1151,7 +1152,7 @@ export const makeMessagesSocket = (
 
 					let encodedProto = encodedCache.get(msgToEncrypt)
 					if (!encodedProto) {
-						encodedProto = proto.Message.encode(msgToEncrypt).finish()
+						encodedProto = proto.Message.encode(toWireContent(msgToEncrypt)).finish()
 						encodedCache.set(msgToEncrypt, encodedProto)
 					}
 
@@ -1402,7 +1403,7 @@ export const makeMessagesSocket = (
 					? { ...patched, messageContextInfo: { ...patched.messageContextInfo, messageSecret: promptSecret } }
 					: patched
 				await assertSessionsForSend([botJid])
-				const bytes = encodeWAMessage(buildBotInvokeCopy(botMessage, botJid))
+				const bytes = encodeWAMessage(toWireContent(buildBotInvokeCopy(botMessage, botJid)))
 				return await encryptionMutex.mutex(botJid, async () => {
 					const { type, ciphertext } = await signalRepository.encryptMessage({ jid: botJid, data: bytes })
 					const encNode: BinaryNode = {
@@ -1571,7 +1572,7 @@ export const makeMessagesSocket = (
 				binaryNodeContent.push({
 					tag: 'plaintext',
 					attrs: isMedia ? { mediatype: mediaType } : {},
-					...(newsletterMutation === 'revoke' ? {} : { content: encodeNewsletterMessage(patched) })
+					...(newsletterMutation === 'revoke' ? {} : { content: encodeNewsletterMessage(toWireContent(patched)) })
 				})
 
 				const stanza: BinaryNode = {
@@ -1899,7 +1900,7 @@ export const makeMessagesSocket = (
 						throw new Boom('Per-jid patching is not supported in groups')
 					}
 
-					const encodedProto = proto.Message.encode(patched).finish()
+					const encodedProto = proto.Message.encode(toWireContent(patched)).finish()
 					encodedProtoCache.set(patched, encodedProto)
 					const bytes = writeRandomPadMax16(encodedProto)
 					reportingMessage = patched
@@ -2167,9 +2168,11 @@ export const makeMessagesSocket = (
 						: messageToSend
 				// a 1:1 first send adapts copy buttons to each device, unless the hook picked the messages
 				const encodedMessageToSend = encodeWAMessage(
-					isGroupOrStatus || perRecipient
-						? retryMessage
-						: patchInteractiveMessageForDevice(retryMessage, participant!.jid)
+					toWireContent(
+						isGroupOrStatus || perRecipient
+							? retryMessage
+							: patchInteractiveMessageForDevice(retryMessage, participant!.jid)
+					)
 				)
 
 				// WAWebHandleRetryRequest ensures the requester's session before resending
