@@ -73,7 +73,7 @@ const makePeer = async (
 				publicKey: generateSignalPubKey(target.creds.signedPreKey.keyPair.public),
 				signature: target.creds.signedPreKey.signature
 			}
-		} as never
+		}
 	})
 	return repo
 }
@@ -406,6 +406,42 @@ describe('inbound Signal session ordering across chats', () => {
 			expect(await waitFor('GROUP_ALT', 2000)).toBe(true)
 			expect(await waitFor('DM_NO_ALT', 2000)).toBe(true)
 		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it('does not block other senders of a group while the address of one is looked up', async () => {
+		let isHeld = false
+		let releaseLookup!: () => void
+		const lookup = new Promise<void>(resolve => (releaseLookup = resolve))
+		const { sock, creds, preKeys, receive, receiveGroupWithNewKey, receiveGroupPlain, upsertOrder, waitFor } =
+			await setup({
+				onGet: async (type, ids) => {
+					if (isHeld && type === 'lid-mapping' && ids.some(id => id.startsWith('15550000001'))) await lookup
+				}
+			})
+		try {
+			const carol = await makePeer(
+				{ id: '15550000003:0@s.whatsapp.net', lid: CAROL },
+				{ jid: BOB, creds, preKey: { id: 2, public: preKeys[1]!.pair.public } }
+			)
+			isHeld = true
+			await receiveGroupWithNewKey('ALICE', { extraAttrs: { participant_pn: ALICE_PN } })
+			// has no Signal session of its own, but needs the sender key of the first
+			await receiveGroupPlain('ALICE_NEXT')
+			const { type, ciphertext } = await carol.encryptMessage({ jid: BOB, data: encode({ conversation: 'CAROL' }) })
+			receive({ id: 'CAROL', from: GROUP, participant: CAROL }, [
+				{ tag: 'enc', attrs: { v: '2', type }, content: ciphertext }
+			])
+			expect(await waitFor('CAROL', 1000)).toBe(true)
+			expect(upsertOrder).toEqual(['CAROL'])
+
+			releaseLookup()
+			expect(await waitFor('ALICE', 2000)).toBe(true)
+			expect(await waitFor('ALICE_NEXT', 2000)).toBe(true)
+			expect(upsertOrder).toEqual(['CAROL', 'ALICE', 'ALICE_NEXT'])
+		} finally {
+			releaseLookup()
 			await sock.end(undefined)
 		}
 	})

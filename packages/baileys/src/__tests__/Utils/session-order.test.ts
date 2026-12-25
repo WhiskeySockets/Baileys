@@ -1,3 +1,4 @@
+import { jest } from '@jest/globals'
 import { SessionOrder } from '../../Utils/session-order'
 
 const deferred = () => {
@@ -14,7 +15,7 @@ describe('SessionOrder', () => {
 	it('runs nothing before its caller asks for it or a later task needs it', async () => {
 		const order = new SessionOrder()
 		const ran: string[] = []
-		const add = (keys: string[], name: string) => order.add(keys, async () => void ran.push(name))
+		const add = (keys: string[], name: string) => order.add(keys, async () => void ran.push(name)).run
 		const first = add(['a'], 'first')
 		const second = add(['a'], 'second')
 		const third = add(['a'], 'third')
@@ -34,7 +35,7 @@ describe('SessionOrder', () => {
 	it('follows shared keys through tasks that connect them', async () => {
 		const order = new SessionOrder()
 		const ran: string[] = []
-		const add = (keys: string[], name: string) => order.add(keys, async () => void ran.push(name))
+		const add = (keys: string[], name: string) => order.add(keys, async () => void ran.push(name)).run
 		add(['pn'], 'phone number')
 		add(['lid'], 'lid')
 		add(['pn', 'lid'], 'both')
@@ -48,12 +49,14 @@ describe('SessionOrder', () => {
 		const order = new SessionOrder()
 		const gate = deferred()
 		const ran: string[] = []
-		const slow = order.add(['a'], async () => {
-			await gate.promise
-			ran.push('slow')
-		})()
-		const next = order.add(['a'], async () => void ran.push('next'))()
-		await order.add(['b'], async () => void ran.push('other'))()
+		const slow = order
+			.add(['a'], async () => {
+				await gate.promise
+				ran.push('slow')
+			})
+			.run()
+		const next = order.add(['a'], async () => void ran.push('next')).run()
+		await order.add(['b'], async () => void ran.push('other')).run()
 		expect(ran).toEqual(['other'])
 		gate.resolve()
 		await Promise.all([slow, next])
@@ -62,20 +65,41 @@ describe('SessionOrder', () => {
 
 	it('gives a failure to the caller of the failed task only', async () => {
 		const order = new SessionOrder()
-		const failing = order.add(['a'], async () => {
+		const { run: failing } = order.add(['a'], async () => {
 			throw new Error('store down')
 		})
-		await expect(order.add(['a'], async () => {})()).resolves.toBeUndefined()
+		await expect(order.add(['a'], async () => {}).run()).resolves.toBeUndefined()
 		await new Promise(resolve => setImmediate(resolve))
 		await expect(failing()).rejects.toThrow('store down')
 		expect(order.size).toBe(0)
+	})
+
+	it('leaves no rejection unhandled when a task fails while an earlier one still runs', async () => {
+		const unhandled = jest.fn()
+		process.on('unhandledRejection', unhandled)
+		try {
+			const order = new SessionOrder()
+			const gate = deferred()
+			order.add(['a'], () => gate.promise)
+			const { run: failing } = order.add(['b'], async () => {
+				throw new Error('store down')
+			})
+			const both = order.add(['a', 'b'], async () => {}).run()
+			await new Promise(resolve => setTimeout(resolve, 20))
+			gate.resolve()
+			await both
+			await expect(failing()).rejects.toThrow('store down')
+			expect(unhandled).not.toHaveBeenCalled()
+		} finally {
+			process.off('unhandledRejection', unhandled)
+		}
 	})
 
 	it('copes with a very long queue', async () => {
 		const order = new SessionOrder()
 		const ran: number[] = []
 		let last!: () => Promise<void>
-		for (let i = 0; i < 50_000; i++) last = order.add(['a'], async () => void ran.push(i))
+		for (let i = 0; i < 50_000; i++) last = order.add(['a'], async () => void ran.push(i)).run
 		await last()
 		expect(ran).toHaveLength(50_000)
 		expect(ran.every((value, index) => value === index)).toBe(true)

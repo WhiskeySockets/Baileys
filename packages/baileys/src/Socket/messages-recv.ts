@@ -10,6 +10,7 @@ import {
 	PLACEHOLDER_MAX_AGE_SECONDS,
 	STATUS_EXPIRY_SECONDS
 } from '../Defaults'
+import { peekOtherUser } from '../Signal/lid-mapping'
 import type {
 	AuthenticationCreds,
 	CallStanzaHandler,
@@ -607,6 +608,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	/** keeps messages that use the same Signal session in arrival order, whichever chat they are in */
 	const sessionOrder = new SessionOrder()
+	/** per chat and sender: messages wait here for address lookups before they take `messageMutex` */
+	const preparationMutex = makeKeyedMutex()
 
 	// Debounce identity-change session refreshes per JID to avoid bursts
 	const identityAssertDebounce = new NodeCache<boolean>({ stdTTL: 5, useClones: false })
@@ -3066,6 +3069,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 			const alt = msg.key.participantAlt || msg.key.remoteJidAlt
 			// store new mappings we didn't have before
+			const isMappingKnown = async () => {
+				const primaryJid = msg.key.participant || msg.key.remoteJid!
+				if (!alt) return true
+				// a USync lookup would store the mapping itself, and the session would never move
+				return isLidUser(alt) || isHostedLidUser(alt)
+					? (await signalRepository.lidMapping.getPNForLID(alt)) === primaryJid
+					: (await signalRepository.lidMapping.getLIDForPN(alt, { useUSync: false })) === primaryJid
+			}
+
 			const learnLidMapping = async () => {
 				if (!alt) return
 				// Serialize the look-up → store → migrate sequence per
@@ -3083,20 +3095,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					// the incoming side is the correct idempotency guard.
 					// Store after migrating: a mapping stored first would make
 					// a redelivery skip a migration that was interrupted.
-					if (isLidUser(alt) || isHostedLidUser(alt)) {
-						const existingPn = await signalRepository.lidMapping.getPNForLID(alt)
-						if (existingPn !== primaryJid) {
-							await signalRepository.migrateSession(primaryJid, alt)
-							await signalRepository.lidMapping.storeLIDPNMappings([{ lid: alt, pn: primaryJid }])
-						}
-					} else {
-						// a USync lookup would store the mapping itself, and the session would never move
-						const existingLid = await signalRepository.lidMapping.getLIDForPN(alt, { useUSync: false })
-						if (existingLid !== primaryJid) {
-							await signalRepository.migrateSession(alt, primaryJid)
-							await signalRepository.lidMapping.storeLIDPNMappings([{ lid: primaryJid, pn: alt }])
-						}
-					}
+					// Another message may have stored it since the lookup. It is in memory then, so nothing is read again.
+					const isAltLid = isLidUser(alt) || isHostedLidUser(alt)
+					const isStored = peekOtherUser(signalRepository.lidMapping, isAltLid ? 'lid' : 'pn', jidDecode(alt)?.user ?? '')
+					if (isStored && (await isMappingKnown())) return
+					await signalRepository.migrateSession(isAltLid ? primaryJid : alt, isAltLid ? alt : primaryJid)
+					await signalRepository.lidMapping.storeLIDPNMappings([
+						isAltLid ? { lid: alt, pn: primaryJid } : { lid: primaryJid, pn: alt }
+					])
 				})
 			}
 
@@ -3106,22 +3112,33 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				signalRepository.lidMapping,
 				getStatusSessionScope(node, statusSessionMode)
 			)
+			const messageChatKey = msg.key?.remoteJid ?? '__no-chat__'
+			// Looked up on arrival, not while the chat is locked: a slow key store must not hold up other senders.
+			const knownOnArrival = alt ? isMappingKnown() : undefined
 			// no later message waits for one without a session, but may need the address it brings
-			const learnedOnArrival = orderKeys.length ? undefined : learnLidMapping()
-			learnedOnArrival?.catch(() => {})
+			const learnedOnArrival =
+				alt && !orderKeys.length
+					? knownOnArrival!.then(isKnown => (isKnown ? undefined : learnLidMapping()))
+					: undefined
 			// Taken before anything is awaited, so it is the order of arrival.
-			const decryptInOrder = sessionOrder.add(orderKeys, async () => {
-				await (learnedOnArrival ?? learnLidMapping())
-				await decrypt()
-			})
+			const decryption = sessionOrder.add(
+				orderKeys,
+				async () => {
+					if (learnedOnArrival) await learnedOnArrival
+					else if (knownOnArrival && !(await knownOnArrival)) await learnLidMapping()
+					await decrypt()
+				},
+				learnedOnArrival ?? knownOnArrival
+			)
+			// A sender's messages stay in order within the chat, as one may need the sender key that an earlier one brings.
+			await preparationMutex.mutex(`${messageChatKey}:${author}`, async () => decryption.ready)
 
 			// Side effects are serialized per chat (the message's remoteJid), so
 			// the per-chat history append and receipt projection stay consistent
 			// and different chats don't wait for each other. Messages that share a
 			// Signal session are decrypted in arrival order across chats.
-			const messageChatKey = msg.key?.remoteJid ?? '__no-chat__'
 			await messageMutex.mutex(messageChatKey, async () => {
-				await decryptInOrder()
+				await decryption.run()
 
 				if (
 					msg.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT &&

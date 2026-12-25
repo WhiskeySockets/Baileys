@@ -9,6 +9,8 @@ type Step = {
 	/** unfinished earlier steps that share a key */
 	earlier: Step[]
 	task: () => Promise<void>
+	/** resolves when what this and the earlier steps need first is there; never rejects */
+	ready?: Promise<void>
 	result?: Promise<void>
 }
 
@@ -35,9 +37,11 @@ export class SessionOrder {
 	 *
 	 * @param keys - what the task must stay in order with
 	 * @param task - the work, it runs once
-	 * @returns a function that runs the task after every earlier one that shares a key, starting those if needed
+	 * @param prepared - what the task needs first. The task must check itself whether it failed.
+	 * @returns `run` runs the task after every earlier one that shares a key, starting those if needed. Wait for `ready`
+	 * before you take a lock for `run`: it resolves when nothing that `run` starts has to wait for `prepared` any more.
 	 */
-	add(keys: string[], task: () => Promise<void>): () => Promise<void> {
+	add(keys: string[], task: () => Promise<void>, prepared?: Promise<unknown>) {
 		const earlier = new Set<Step>()
 		for (const key of keys) {
 			const step = this.latest.get(key)
@@ -45,11 +49,18 @@ export class SessionOrder {
 		}
 
 		const step: Step = { order: this.count++, keys, earlier: [...earlier], task }
+		const waitFor = [prepared, ...step.earlier.map(({ ready }) => ready)].filter(promise => !!promise)
+		if (waitFor.length) {
+			step.ready = Promise.allSettled(waitFor).then(() => {
+				step.ready = undefined
+			})
+		}
+
 		for (const key of keys) {
 			this.latest.set(key, step)
 		}
 
-		return () => this.run(step)
+		return { ready: step.ready, run: () => this.run(step) }
 	}
 
 	private run(step: Step): Promise<void> {
@@ -65,6 +76,8 @@ export class SessionOrder {
 
 		for (const next of [...steps].sort((a, b) => a.order - b.order)) {
 			next.result = this.runStep(next)
+			// its own caller may ask for the result only later
+			next.result.catch(() => {})
 		}
 
 		return step.result!
