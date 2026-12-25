@@ -2184,7 +2184,8 @@ export const makeSocket = (config: SocketConfig) => {
 		)
 		// an empty answer doesn't mean that there is no limit (WAWebMexFetchNewChatMessageCappingInfoJob)
 		if (!cap) throw new Boom('WhatsApp gave no limit of new chats', { statusCode: 502 })
-		return cap
+		// a field without a value is null in the answer
+		return Object.fromEntries(Object.entries(cap).filter(([, value]) => value !== null)) as NewChatThreadCapInfo
 	}
 
 	return {
