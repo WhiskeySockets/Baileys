@@ -721,11 +721,16 @@ export const makeMessagesSocket = (
 		return [...result]
 	}
 
-	/** Fetch all the devices we've to send a message to */
-	const getUSyncDevices = async (
+	/**
+	 * Fetch all the devices we've to send a message to
+	 * @param fetchSessions - whether to fetch the missing sessions of the main devices. A send leaves it out, as it asks
+	 * for the keys of every device without a session in one query (WAWebManageE2ESessionsJob).
+	 */
+	const lookUpDevices = async (
 		jids: string[],
 		useCache: boolean,
-		ignoreZeroDevices: boolean
+		ignoreZeroDevices: boolean,
+		fetchSessions = false
 	): Promise<DeviceWithJid[]> => {
 		const deviceResults: DeviceWithJid[] = []
 
@@ -861,15 +866,21 @@ export const makeMessagesSocket = (
 				// Force-refresh sessions only for newly mapped LIDs to align identity addressing.
 				// This runs on every device-cache miss: forcing known LIDs replaced the open session
 				// with each contact's primary device on almost every send (#2901).
-				if (newLids.length) {
+				// Without a session there is none to replace: the send asks for its keys together with the companions'.
+				const lidsToRefresh: string[] = []
+				for (const lid of newLids) {
+					if (fetchSessions || (await signalRepository.validateSession(lid)).exists) lidsToRefresh.push(lid)
+				}
+
+				if (lidsToRefresh.length) {
 					try {
-						await assertSessions(newLids, true)
+						await assertSessions(lidsToRefresh, true)
 					} catch (err) {
-						logger.warn({ err, count: newLids.length }, 'failed to assert sessions for newly mapped LIDs')
+						logger.warn({ err, count: lidsToRefresh.length }, 'failed to assert sessions for newly mapped LIDs')
 					}
 				}
 
-				if (knownLids.length) {
+				if (fetchSessions && knownLids.length) {
 					try {
 						await assertSessions(knownLids)
 					} catch (err) {
@@ -925,6 +936,9 @@ export const makeMessagesSocket = (
 
 		return deviceResults
 	}
+
+	const getUSyncDevices = (jids: string[], useCache: boolean, ignoreZeroDevices: boolean) =>
+		lookUpDevices(jids, useCache, ignoreZeroDevices, true)
 
 	/**
 	 * Update Member Label
@@ -1793,7 +1807,7 @@ export const makeMessagesSocket = (
 						throw new Boom('no receivers given for a group direct send', { statusCode: 400 })
 					}
 
-					const groupDevices = await getUSyncDevices([...recipients, meForGroup], !!useUserDevicesCache, false)
+					const groupDevices = await lookUpDevices([...recipients, meForGroup], !!useUserDevicesCache, false)
 					const { user: mePnUser } = jidDecode(meId)!
 					const meLidUser = meLid ? jidDecode(meLid)!.user : undefined
 					const meRecipients: string[] = []
@@ -1879,7 +1893,7 @@ export const makeMessagesSocket = (
 						})
 					)
 					const targetUsers = [...new Set([...resolvedTargets, meForStatus])]
-					const statusDevices = await getUSyncDevices(targetUsers, !!useUserDevicesCache, false)
+					const statusDevices = await lookUpDevices(targetUsers, !!useUserDevicesCache, false)
 					const meRecipients: string[] = []
 					const otherRecipients: string[] = []
 					const seenDevices = new Set<string>()
@@ -1946,7 +1960,7 @@ export const makeMessagesSocket = (
 						participantsList.push(...new Set(resolvedAudience))
 					}
 
-					const additionalDevices = await getUSyncDevices(participantsList, !!useUserDevicesCache, false)
+					const additionalDevices = await lookUpDevices(participantsList, !!useUserDevicesCache, false)
 					if (refreshing) refreshing.stale = false
 					// Cached device lists can include this socket even when a fresh lookup excludes it.
 					const senderDevice = jidDecode(meId)!.device ?? 0
@@ -2142,7 +2156,7 @@ export const makeMessagesSocket = (
 							: jidEncode(jidDecode(meId)?.user!, 's.whatsapp.net', undefined)
 
 						// Enumerate devices for sender and target with consistent addressing
-						const sessionDevices = await getUSyncDevices([senderIdentity, jid], true, false)
+						const sessionDevices = await lookUpDevices([senderIdentity, jid], true, false)
 						devices.push(...sessionDevices)
 
 						logger.debug(
