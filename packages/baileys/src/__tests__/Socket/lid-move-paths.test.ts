@@ -7,7 +7,8 @@ import P from 'pino'
 import { proto } from 'protococktail'
 import { deflateSync } from 'zlib'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { SignalDataSet, SignalKeyStore } from '../../Types'
+import type { GroupMetadata, SignalDataSet, SignalKeyStore } from '../../Types'
+import { WAMessageAddressingMode } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 class FakeSocketClient extends AbstractSocketClient {
@@ -43,6 +44,7 @@ const { default: makeWASocket } = await import('../../Socket')
 const { makeLibSignalRepository } = await import('../../Signal/libsignal')
 const { addTransactionCapability, initAuthCreds } = await import('../../Utils/auth-utils')
 const { Curve, generateSignalPubKey } = await import('../../Utils/crypto')
+const { writeRandomPadMax16 } = await import('../../Utils/generics')
 const { default: processMessage } = await import('../../Utils/process-message')
 const { decodeBinaryNode, getBinaryNodeChild, getBinaryNodeChildren } = await import('../../WABinary')
 
@@ -52,6 +54,18 @@ const PN = '5511888888888@s.whatsapp.net'
 const LID = '222222222222222@lid'
 const PN_ROW = '5511888888888.0'
 const LID_ROW = '222222222222222_1.0'
+const GROUP = '120363000000000001@g.us'
+
+/** Others that the server knows, and we have never talked to. */
+const OTHERS = Array.from({ length: 50 }, (_, i) => ({
+	pn: `55117000000${10 + i}@s.whatsapp.net`,
+	lid: `3333333333333${10 + i}@lid`
+}))
+const LIDS = new Map([
+	[PN, LID],
+	['5511999999999@s.whatsapp.net', '123456789012345@lid'],
+	...OTHERS.map(({ pn, lid }) => [pn, lid] as const)
+])
 
 const logger = P({ level: 'silent' })
 
@@ -91,37 +105,49 @@ const makePair = async () => {
 	const { keys, rows, reads, failSaves } = makeMemoryKeys()
 	const creds = initAuthCreds()
 	creds.me = { id: ME_PN, lid: ME_LID, name: 'Me' }
+	creds.account = {
+		details: Buffer.alloc(1),
+		accountSignature: Buffer.alloc(64),
+		accountSignatureKey: Buffer.alloc(32),
+		deviceSignature: Buffer.alloc(64)
+	}
 	const server = { lidKnown: false }
 	const sock = makeWASocket({
 		...DEFAULT_CONNECTION_CONFIG,
 		logger,
 		markOnlineOnConnect: false,
 		transactionOpts: { maxCommitRetries: 1, delayBetweenTriesMs: 1 },
+		cachedGroupMetadata: async () => group,
 		auth: { creds, keys }
 	})
 	const ws = sock.ws as unknown as FakeSocketClient
+	const sent: BinaryNode[] = []
 	const answer = (node: BinaryNode) => {
+		sent.push(node)
 		const { id } = node.attrs
 		if (node.tag !== 'iq' || !id) return
 		const usync = getBinaryNodeChild(node, 'usync')
 		const users = usync ? getBinaryNodeChildren(getBinaryNodeChild(usync, 'list'), 'user') : []
+		const wantsKeys = getBinaryNodeChildren(getBinaryNodeChild(node, 'key'), 'user')
 		const list: BinaryNode = {
 			tag: 'list',
 			attrs: {},
-			content: users.map(
-				({ attrs }): BinaryNode => ({
-					tag: 'user',
-					attrs: { jid: attrs.jid! },
-					content: [
-						{
-							tag: 'devices',
-							attrs: {},
-							content: [{ tag: 'device-list', attrs: {}, content: [{ tag: 'device', attrs: { id: '0' } }] }]
-						},
-						...(server.lidKnown ? [{ tag: 'lid', attrs: { val: LID } }] : [])
-					]
-				})
-			)
+			content: wantsKeys.length
+				? wantsKeys.map(({ attrs }) => keyBundle(attrs.jid!))
+				: users.map(
+						({ attrs }): BinaryNode => ({
+							tag: 'user',
+							attrs: { jid: attrs.jid! },
+							content: [
+								{
+									tag: 'devices',
+									attrs: {},
+									content: [{ tag: 'device-list', attrs: {}, content: [{ tag: 'device', attrs: { id: '0' } }] }]
+								},
+								...(server.lidKnown ? [{ tag: 'lid', attrs: { val: LIDS.get(attrs.jid!) ?? attrs.jid! } }] : [])
+							]
+						})
+					)
 		}
 		const reply: BinaryNode = {
 			tag: 'iq',
@@ -142,6 +168,31 @@ const makePair = async () => {
 	const preKey = Curve.generateKeyPair()
 	await contactKeys.set({ 'pre-key': { 1: preKey } })
 	const { registrationId, signedIdentityKey, signedPreKey } = contactCreds
+	const key = (tag: string, keyId: number, value: Uint8Array, signature: Uint8Array): BinaryNode => ({
+		tag,
+		attrs: {},
+		content: [
+			{ tag: 'id', attrs: {}, content: Buffer.from([0, 0, keyId]) },
+			{ tag: 'value', attrs: {}, content: value },
+			{ tag: 'signature', attrs: {}, content: signature }
+		]
+	})
+	/** What the server gives for any device: the keys of the contact. */
+	function keyBundle(jid: string): BinaryNode {
+		const registration = Buffer.alloc(4)
+		registration.writeUInt32BE(registrationId)
+		return {
+			tag: 'user',
+			attrs: { jid },
+			content: [
+				{ tag: 'registration', attrs: {}, content: registration },
+				{ tag: 'identity', attrs: {}, content: signedIdentityKey.public },
+				key('skey', signedPreKey.keyId, signedPreKey.keyPair.public, signedPreKey.signature),
+				key('key', 1, preKey.public, signedPreKey.signature)
+			]
+		}
+	}
+
 	const ours = sock.signalRepository
 	await ours.injectE2ESession({
 		jid: PN,
@@ -174,13 +225,83 @@ const makePair = async () => {
 		}
 	}
 
-	return { sock, ws, creds, rows, reads, failSaves, expectMoved }
+	/** A message of the contact, as the server delivers it. */
+	const messageFrom = async (from: string, text: string): Promise<BinaryNode> => {
+		const data = writeRandomPadMax16(proto.Message.encode({ conversation: text }).finish())
+		const { type, ciphertext } = await contact.encryptMessage({ jid: ME_LID, data })
+		const alt = from === PN ? { sender_lid: LID } : { sender_pn: PN }
+		return {
+			tag: 'message',
+			attrs: { id: text, from, type: 'text', t: String(Math.floor(Date.now() / 1000)), ...alt },
+			content: [{ tag: 'enc', attrs: { v: '2', type }, content: ciphertext }]
+		}
+	}
+
+	return { sock, ws, creds, rows, reads, sent, failSaves, expectMoved, messageFrom }
+}
+
+type Pair = Awaited<ReturnType<typeof makePair>>
+
+const group: GroupMetadata = {
+	id: GROUP,
+	owner: undefined,
+	subject: 'group',
+	addressingMode: WAMessageAddressingMode.PN,
+	participants: [ME_PN.replace(':4', ''), PN, ...OTHERS.map(({ pn }) => pn)].map(id => ({ id, admin: null }))
+}
+
+const receiveHistory = async ({ sock, creds }: Pair, pairs: Array<{ pn: string; lid: string }>) => {
+	const history = proto.HistorySync.encode({
+		syncType: proto.HistorySync.HistorySyncType.RECENT,
+		phoneNumberToLidMappings: pairs.map(({ pn, lid }) => ({ pnJid: pn, lidJid: lid }))
+	}).finish()
+	await processMessage(
+		{
+			key: { remoteJid: '5511999999999@s.whatsapp.net', fromMe: true, id: 'history' },
+			message: {
+				protocolMessage: {
+					type: proto.Message.ProtocolMessage.Type.HISTORY_SYNC_NOTIFICATION,
+					historySyncNotification: {
+						syncType: proto.Message.HistorySyncType.RECENT,
+						initialHistBootstrapInlinePayload: deflateSync(history)
+					}
+				}
+			}
+		},
+		{
+			shouldProcessHistoryMsg: true,
+			ev: sock.ev,
+			creds,
+			keyStore: sock.authState.keys as any,
+			signalRepository: sock.signalRepository,
+			logger,
+			options: {},
+			getMessage: async () => undefined
+		}
+	)
+}
+
+const linkedProfile: BinaryNode = {
+	tag: 'notification',
+	attrs: { id: 'linked', from: 's.whatsapp.net', type: 'mex', t: '1' },
+	content: [
+		{
+			tag: 'mex',
+			attrs: {},
+			content: Buffer.from(
+				JSON.stringify({
+					operation: 'NotificationLinkedProfilesUpdates',
+					updates: [{ jid: LID, added_profiles: [{ pn: PN }] }]
+				})
+			)
+		}
+	]
 }
 
 jest.setTimeout(60_000)
 
 describe('a session moves to its LID together with its pair', () => {
-	let pair: Awaited<ReturnType<typeof makePair>>
+	let pair: Pair
 	beforeEach(async () => {
 		pair = await makePair()
 	})
@@ -205,54 +326,12 @@ describe('a session moves to its LID together with its pair', () => {
 	})
 
 	it('when history sync brings the pair', async () => {
-		const history = proto.HistorySync.encode({
-			syncType: proto.HistorySync.HistorySyncType.RECENT,
-			phoneNumberToLidMappings: [{ pnJid: PN, lidJid: LID }]
-		}).finish()
-		await processMessage(
-			{
-				key: { remoteJid: '5511999999999@s.whatsapp.net', fromMe: true, id: 'history' },
-				message: {
-					protocolMessage: {
-						type: proto.Message.ProtocolMessage.Type.HISTORY_SYNC_NOTIFICATION,
-						historySyncNotification: {
-							syncType: proto.Message.HistorySyncType.RECENT,
-							initialHistBootstrapInlinePayload: deflateSync(history)
-						}
-					}
-				}
-			},
-			{
-				shouldProcessHistoryMsg: true,
-				ev: pair.sock.ev,
-				creds: pair.creds,
-				keyStore: pair.sock.authState.keys as any,
-				signalRepository: pair.sock.signalRepository,
-				logger,
-				options: {},
-				getMessage: async () => undefined
-			}
-		)
+		await receiveHistory(pair, [{ pn: PN, lid: LID }])
 		await pair.expectMoved()
 	})
 
 	it('when a linked profile is added', async () => {
-		pair.ws.emit('CB:notification', {
-			tag: 'notification',
-			attrs: { id: 'linked', from: 's.whatsapp.net', type: 'mex', t: '1' },
-			content: [
-				{
-					tag: 'mex',
-					attrs: {},
-					content: Buffer.from(
-						JSON.stringify({
-							operation: 'NotificationLinkedProfilesUpdates',
-							updates: [{ jid: LID, added_profiles: [{ pn: PN }] }]
-						})
-					)
-				}
-			]
-		} satisfies BinaryNode)
+		pair.ws.emit('CB:notification', linkedProfile)
 		for (let i = 0; i < 100 && !pair.rows.has('lid-mapping/5511888888888'); i++) {
 			await new Promise(resolve => setTimeout(resolve, 5))
 		}
@@ -275,5 +354,137 @@ describe('a session moves to its LID together with its pair', () => {
 		pair.reads.length = 0
 		await lidMapping.storeLIDPNMappings([{ pn: PN, lid: LID }])
 		expect(pair.reads).toEqual([])
+	})
+})
+
+describe('while an app keeps the session locked for a long time', () => {
+	const realTimeout = setTimeout
+	const unhandled = jest.fn()
+	let pair: Pair
+	let unlock: () => Promise<void>
+
+	beforeEach(async () => {
+		pair = await makePair()
+		unhandled.mockClear()
+		process.on('unhandledRejection', unhandled)
+		jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] })
+		let release!: () => void
+		const released = new Promise<void>(resolve => (release = resolve))
+		await new Promise<void>(locked => {
+			const app = pair.sock.authState.keys.transactWith!({ records: [{ type: 'session', id: PN_ROW }] }, async () => {
+				locked()
+				await released
+			})
+			unlock = async () => {
+				release()
+				await app
+			}
+		})
+	})
+
+	afterEach(async () => {
+		await unlock()
+		jest.useRealTimers()
+		await new Promise(resolve => setTimeout(resolve, 20))
+		process.off('unhandledRejection', unhandled)
+		await pair.sock.end(undefined)
+		expect(unhandled).not.toHaveBeenCalled()
+	})
+
+	/** Lets the time pass, second by second, until something is there or the seconds are over. */
+	const pass = async (seconds: number, isThere: () => unknown = () => false) => {
+		for (let i = 0; i < seconds && !isThere(); i++) {
+			jest.advanceTimersByTime(1_000)
+			await new Promise(resolve => realTimeout(resolve, 2))
+		}
+	}
+
+	const answersTo = (id: string) =>
+		pair.sent.filter(({ tag, attrs }) => (tag === 'ack' || tag === 'receipt') && attrs.id === id)
+	const collectTexts = () => {
+		const texts: string[] = []
+		pair.sock.ev.on('messages.upsert', ({ messages }) => {
+			for (const { message } of messages) if (message?.conversation) texts.push(message.conversation)
+		})
+		return texts
+	}
+
+	it('asks again for a message that came with the LID', async () => {
+		const texts = collectTexts()
+		const message = await pair.messageFrom(LID, 'with the LID')
+		pair.ws.emit('CB:message', message)
+		await pass(200, () => answersTo('with the LID').length)
+		expect(answersTo('with the LID')).toMatchObject([{ tag: 'receipt', attrs: { type: 'retry' } }])
+
+		await unlock()
+		pair.ws.emit('CB:message', message)
+		await pass(20, () => texts.length)
+		expect(texts).toEqual(['with the LID'])
+	})
+
+	it('opens a message that came with the phone number once the session is free', async () => {
+		const texts = collectTexts()
+		pair.ws.emit('CB:message', await pair.messageFrom(PN, 'with the number'))
+		await pass(200)
+		// it isn't answered, so the server still has it
+		expect(answersTo('with the number')).toEqual([])
+
+		await unlock()
+		await pass(20, () => texts.length && answersTo('with the number').length)
+		expect(texts).toEqual(['with the number'])
+		const answers = answersTo('with the number')
+		expect(answers.map(({ tag }) => tag)).toEqual(['receipt'])
+		expect(answers[0]!.attrs.type).not.toBe('retry')
+	})
+
+	it('sends to a group with 50 new contacts once the session is free, and leaves nobody out', async () => {
+		let isDone = false
+		const sending = pair.sock.relayMessage(GROUP, { conversation: 'to all' }, { messageId: 'to-all' })
+		void sending.then(
+			() => (isDone = true),
+			() => (isDone = true)
+		)
+		await pass(200, () => isDone)
+		expect(isDone).toBe(false)
+
+		await unlock()
+		await pass(20, () => isDone)
+		await sending
+		await pass(20, () => pair.sent.some(({ tag }) => tag === 'message'))
+		const message = pair.sent.find(({ tag, attrs }) => tag === 'message' && attrs.id === 'to-all')
+		const recipients = getBinaryNodeChildren(getBinaryNodeChild(message, 'participants'), 'to').map(
+			({ attrs }) => attrs.jid
+		)
+		expect(recipients).toEqual(expect.arrayContaining([PN, ...OTHERS.map(({ pn }) => pn)]))
+	})
+
+	it('still gives the app a history sync, and saves the other pairs of it', async () => {
+		const received = jest.fn()
+		pair.sock.ev.on('messaging-history.set', received)
+		const receiving = receiveHistory(pair, [{ pn: PN, lid: LID }, OTHERS[0]!])
+		await pass(200, () => received.mock.calls.length)
+		await receiving
+		expect(received).toHaveBeenCalledTimes(1)
+		expect(pair.rows.get('lid-mapping/5511700000010')).toBe('333333333333310')
+		expect(pair.rows.has('lid-mapping/5511888888888')).toBe(false)
+	})
+
+	it('goes on wherever else the pair comes from, and moves the session the next time', async () => {
+		pair.sock.ev.emit('lid-mapping.update', { pn: PN, lid: LID })
+		pair.ws.emit('CB:notification', linkedProfile)
+		const calls = Promise.all([
+			pair.sock.getUSyncDevices([PN], false, false),
+			pair.sock.signalRepository.lidMapping.getLIDForPN(PN),
+			pair.sock.signalRepository.validateSession(PN)
+		])
+		let results: Awaited<typeof calls> | undefined
+		void calls.then(value => (results = value))
+		await pass(300, () => results && answersTo('linked').length)
+		expect(results).toMatchObject([[{ user: '5511888888888' }], null, { exists: true }])
+		expect(answersTo('linked')).toMatchObject([{ tag: 'ack' }])
+
+		await unlock()
+		await pair.sock.signalRepository.lidMapping.storeLIDPNMappings([{ pn: PN, lid: LID }])
+		await pair.expectMoved()
 	})
 })

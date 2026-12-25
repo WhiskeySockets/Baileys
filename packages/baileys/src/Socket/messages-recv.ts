@@ -3067,32 +3067,38 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				// alt-jid. Concurrent inbound messages from the same participant
 				// would otherwise each observe a null mapping and each fire the
 				// migration.
-				await lidMigrationLocks.withLock({ namespace: 'lid-migration', id: alt }, async () => {
-					const primaryJid = msg.key.participant || msg.key.remoteJid!
-					// Skip the store + migrate ONLY when the existing mapping
-					// already matches the incoming `primaryJid`. A bare
-					// existence check would freeze a stale mapping forever:
-					// if a PN previously mapped to one LID and a new message
-					// arrives announcing a different LID, we must reconcile
-					// rather than silently ignore the update. Equality with
-					// the incoming side is the correct idempotency guard.
-					// Store after migrating: a mapping stored first would make
-					// a redelivery skip a migration that was interrupted.
-					if (isLidUser(alt) || isHostedLidUser(alt)) {
-						const existingPn = await signalRepository.lidMapping.getPNForLID(alt)
-						if (existingPn !== primaryJid) {
-							await signalRepository.migrateSession(primaryJid, alt)
-							await signalRepository.lidMapping.storeLIDPNMappings([{ lid: alt, pn: primaryJid }])
+				try {
+					await lidMigrationLocks.withLock({ namespace: 'lid-migration', id: alt }, async () => {
+						const primaryJid = msg.key.participant || msg.key.remoteJid!
+						// Skip the store + migrate ONLY when the existing mapping
+						// already matches the incoming `primaryJid`. A bare
+						// existence check would freeze a stale mapping forever:
+						// if a PN previously mapped to one LID and a new message
+						// arrives announcing a different LID, we must reconcile
+						// rather than silently ignore the update. Equality with
+						// the incoming side is the correct idempotency guard.
+						// Store after migrating: a mapping stored first would make
+						// a redelivery skip a migration that was interrupted.
+						if (isLidUser(alt) || isHostedLidUser(alt)) {
+							const existingPn = await signalRepository.lidMapping.getPNForLID(alt)
+							if (existingPn !== primaryJid) {
+								await signalRepository.migrateSession(primaryJid, alt)
+								await signalRepository.lidMapping.storeLIDPNMappings([{ lid: alt, pn: primaryJid }])
+							}
+						} else {
+							// a USync lookup would store the mapping itself, and the session would never move
+							const existingLid = await signalRepository.lidMapping.getLIDForPN(alt, { useUSync: false })
+							if (existingLid !== primaryJid) {
+								await signalRepository.migrateSession(alt, primaryJid)
+								await signalRepository.lidMapping.storeLIDPNMappings([{ lid: primaryJid, pn: alt }])
+							}
 						}
-					} else {
-						// a USync lookup would store the mapping itself, and the session would never move
-						const existingLid = await signalRepository.lidMapping.getLIDForPN(alt, { useUSync: false })
-						if (existingLid !== primaryJid) {
-							await signalRepository.migrateSession(alt, primaryJid)
-							await signalRepository.lidMapping.storeLIDPNMappings([{ lid: primaryJid, pn: alt }])
-						}
-					}
-				})
+					})
+				} catch (error) {
+					// The session is still where it was, so the message can be opened there or asked for again. An error to the
+					// server would lose it.
+					logger.warn({ error, alt, msgId: msg.key.id }, 'failed to move the session of a sender to its LID')
+				}
 			}
 
 			// Per-chat decrypt + side-effect serialization: keyed

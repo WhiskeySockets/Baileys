@@ -383,6 +383,25 @@ describe('makeLockManager', () => {
 			await locks.withLock(ref('a'), () => {})
 		})
 
+		it('sets no timer without contention, and clears it once the lock is there', async () => {
+			const locks = makeLockManager()
+			const shared = [{ namespace: 'pairs', id: 'all' }]
+			const timers = () => jest.getTimerCount()
+			expect(await locks.withLocks([ref('a'), ref('b')], timers, limit)).toBe(0)
+			expect(await locks.withSharedLocks([ref('a'), ref('b')], shared, timers, limit)).toBe(0)
+
+			for (const held of [ref('b'), shared[0]!]) {
+				let release!: () => void
+				void locks.withLock(held, () => new Promise<void>(resolve => (release = resolve)))
+				const whileWorking = locks.withSharedLocks([ref('a'), ref('b')], shared, timers, limit)
+				await jest.advanceTimersByTimeAsync(0)
+				expect(timers()).toBe(1)
+				release()
+				expect(await whileWorking).toBe(0)
+				expect(timers()).toBe(0)
+			}
+		})
+
 		it('is not reached in a long queue for a slow store', async () => {
 			const locks = makeLockManager()
 			const shared = [{ namespace: 'pairs', id: 'all' }]

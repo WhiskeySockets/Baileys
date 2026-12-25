@@ -1,4 +1,5 @@
 import type { LIDMapping, RecordRef, SignalKeyStoreWithTransaction } from '../Types'
+import { LockWaitError } from '../Utils/lock-manager'
 import type { ILogger } from '../Utils/logger'
 import { TtlCache } from '../Utils/ttl-cache'
 import {
@@ -519,13 +520,23 @@ export class LIDMappingStore {
 		if (useUSync && Object.keys(usyncFetch).length > 0) {
 			const result = await this.pnToLIDFunc?.(Object.keys(usyncFetch)) // this function already adds LIDs to mapping
 			if (result && result.length > 0) {
-				await this.storeLIDPNMappings(result)
+				let isIncomplete = false
+				try {
+					await this.storeLIDPNMappings(result)
+				} catch (error) {
+					if (!(error instanceof LockWaitError)) throw error
+					isIncomplete = true
+					this.logger.warn({ err: error }, 'a session stayed locked, so its contact keeps the phone number for now')
+				}
+
 				for (const pair of result) {
 					const pnDecoded = jidDecode(pair.pn)
 					const pnUser = pnDecoded?.user
 					if (!pnUser) continue
 					const lidUser = jidDecode(pair.lid)?.user
 					if (!lidUser) continue
+					// its session is still at the phone number, and nobody would find it with the LID
+					if (isIncomplete && this.peekLIDUser(pnUser) !== lidUser) continue
 
 					for (const device of usyncFetch[pair.pn]!) {
 						const deviceSpecificLid = `${lidUser}${!!device ? `:${device}` : ``}@${device === 99 ? 'hosted.lid' : 'lid'}`

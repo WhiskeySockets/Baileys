@@ -696,14 +696,14 @@ describe('a session that moves to its LID while it is used', () => {
 			})
 			isOnline = true
 			const { lidMapping } = alice.repo
-			const lookup = lidMapping.getLIDForPN(pn).catch((error: Error) => error.name)
+			const lookup = lidMapping.getLIDForPN(pn)
 			await lockAndRun(
 				alice,
 				() => (what === 'sends to it' ? encrypt(alice, pn, 'in it') : lidMapping.getLIDForPN(pn)),
 				async () => answer()
 			)
-			expect(await lookup).toBe('LockWaitError')
-			// nobody is left waiting for the lookup that failed
+			// the pair isn't saved, so the session is still at the phone number
+			expect(await lookup).toBe(null)
 			expect(await lidMapping.getLIDForPN(pn)).toBe(lid)
 			await expectOneWorkingSession(alice, bob)
 		})
