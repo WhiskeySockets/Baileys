@@ -1,3 +1,4 @@
+import NodeCache from '@cacheable/node-cache'
 import { Boom } from '@hapi/boom'
 import { randomUUID } from 'crypto'
 import { proto } from 'protococktail'
@@ -204,11 +205,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const requestedAppStateKeys = new Set<string>()
 	let appStateConnection = 0
 
-	const placeholderResendCache: CacheStore =
+	const placeholderResendCache =
 		config.placeholderResendCache ||
-		new TtlCache<number>({
-			stdTTL: DEFAULT_CACHE_TTLS.MSG_RETRY // 1 hour
-		})
+		(new NodeCache<number>({
+			stdTTL: DEFAULT_CACHE_TTLS.MSG_RETRY, // 1 hour
+			useClones: false
+		}) as CacheStore)
 
 	/**
 	 * Idempotency cache. The receive path claims the

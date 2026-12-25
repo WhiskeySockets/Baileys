@@ -1,3 +1,4 @@
+import NodeCache from '@cacheable/node-cache'
 import { Boom } from '@hapi/boom'
 import { randomBytes } from 'crypto'
 import { promises as fs } from 'fs'
@@ -21,7 +22,6 @@ import type {
 	MessageRelayOptions,
 	MiscMessageGenerationOptions,
 	PollAddOptionOptions,
-	PossiblyExtendedCacheStore,
 	SendGroupHistoryOptions,
 	SendGroupHistoryResult,
 	SocketConfig,
@@ -124,7 +124,6 @@ import {
 	resolveTcTokenJid,
 	shouldSendNewTcToken
 } from '../Utils/tc-token-utils'
-import { TtlCache } from '../Utils/ttl-cache'
 import {
 	areJidsSameUser,
 	assertNodeErrorFree,
@@ -449,10 +448,11 @@ export const makeMessagesSocket = (
 
 	const getLIDForPN = signalRepository.lidMapping.getLIDForPN.bind(signalRepository.lidMapping)
 
-	const userDevicesCache: PossiblyExtendedCacheStore =
+	const userDevicesCache =
 		config.userDevicesCache ||
-		new TtlCache<FullJid[]>({
-			stdTTL: DEFAULT_CACHE_TTLS.USER_DEVICES // 5 minutes
+		new NodeCache<FullJid[]>({
+			stdTTL: DEFAULT_CACHE_TTLS.USER_DEVICES, // 5 minutes
+			useClones: false
 		})
 	/** Serializes writes to userDevicesCache across USync refresh and device-notification handling. */
 	const devicesMutex = makeMutex()
@@ -460,9 +460,10 @@ export const makeMessagesSocket = (
 	/** scheduled messages waiting to be revealed or posted, and reveal keys that came before their message */
 	const scheduledMessageCache: CacheStore =
 		config.scheduledMessageCache ||
-		new TtlCache<string | PendingScheduledMessage>({
-			stdTTL: SCHEDULED_MESSAGE_RETENTION_SECONDS
-		})
+		(new NodeCache<string | PendingScheduledMessage>({
+			stdTTL: SCHEDULED_MESSAGE_RETENTION_SECONDS,
+			useClones: false
+		}) as CacheStore)
 
 	// Initialize message retry manager if enabled
 	const messageRetryManager = enableRecentMessageCache
