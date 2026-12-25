@@ -143,6 +143,12 @@ export class TtlCache<V = unknown> implements PossiblyExtendedCacheStore, Expiri
 		return true
 	}
 
+	/** Puts another value in an entry, which still expires when it would have */
+	replace(key: string, change: (value: V) => V) {
+		const entry = this.entries?.get(key)
+		if (entry) entry.value = change(entry.value)
+	}
+
 	del(key: string) {
 		const deleted = this.entries?.delete(key) ? 1 : 0
 		this.releaseIfEmpty()
