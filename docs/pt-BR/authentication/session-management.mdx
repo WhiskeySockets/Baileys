@@ -46,75 +46,78 @@ Ele usa o `better-sqlite3` quando está instalado, senão o `node:sqlite` embuti
 | `dbPath` | Caminho do arquivo do banco, criado se não existir. `':memory:'` mantém tudo em memória, o que é prático em testes. |
 | `driver` | `'better-sqlite3'`, `'node:sqlite'` ou `'bun:sqlite'`, para você escolher. Todos leem o mesmo arquivo. |
 | `database` | Um banco que você já abriu, usado no lugar de `dbPath`. O `close()` também o fecha. |
-| `accountId` | Guarda esta conta ao lado de outras em um só arquivo. Veja [Várias contas em um arquivo](#várias-contas-em-um-arquivo). |
-| `synchronous` | `'normal'` (padrão) ou `'full'`, só com `accountId`. Veja [Quedas de energia](#quedas-de-energia). |
 
-Use um arquivo por conta, ou passe `accountId`.
+Use um arquivo por conta. Para centenas de contas, veja [Várias contas em um arquivo](#várias-contas-em-um-arquivo).
 
 ### Várias contas em um arquivo
 
-Com um arquivo por conta, cada conta tem a própria conexão e três arquivos abertos. Se você roda centenas de contas, passe `accountId` e use o mesmo `dbPath` em todas. Elas compartilham uma conexão, e cada conta vê apenas os próprios registros:
+Com um arquivo por conta, cada conta tem a própria conexão e três arquivos abertos. Se você roda centenas de contas, abra um arquivo com `openSqliteAuthStore()` e obtenha todas as contas dele. Elas compartilham uma conexão, e cada conta vê apenas os próprios registros:
 
 ```typescript
-import { useSqliteAuthState } from 'baileys'
+import makeWASocket, { openSqliteAuthStore } from 'baileys'
 
-const alice = await useSqliteAuthState({ dbPath: './sessions.db', accountId: 'alice' })
-const bob = await useSqliteAuthState({ dbPath: './sessions.db', accountId: 'bob' })
+const store = await openSqliteAuthStore({ dbPath: './sessions.db' })
+
+const { state, saveCreds, close } = await store.account('alice')
+const sock = makeWASocket({ auth: state })
+sock.ev.on('creds.update', saveCreds)
 ```
+
+`store.account()` retorna o mesmo que `useSqliteAuthState()`, mas o `close()` dele fecha só o estado desta conta. `store.close()` fecha o arquivo. Para reconectar, chame `store.account('alice')` de novo. Não importa se o estado antigo é fechado antes ou depois disso.
+
+| Método | O que faz |
+| --- | --- |
+| `account(id)` | Abre uma conta, ou começa uma nova que precisa ser pareada. |
+| `listAccounts()` | Retorna os IDs das contas com credenciais salvas. |
+| `deleteAccount(id)` | Exclui uma conta e todas as chaves dela. Estados ainda abertos recusam qualquer chamada a partir daí. |
+| `importAccount({ dbPath, accountId })` | Copia uma conta do arquivo próprio dela. Veja [Mover uma conta para um store](#mover-uma-conta-para-um-store). |
+| `close()` | Fecha o arquivo para todas as contas. |
 
 As contas também compartilham os problemas: um arquivo danificado afeta todas. Faça backups, e continue com um arquivo por conta se você tem poucas.
 
-- **Um arquivo é compartilhado ou pertence a uma só conta.** Abrir um arquivo com várias contas sem `accountId`, ou o arquivo de uma só conta com ele, lança um erro e não muda nada.
-- **`dbPath` precisa ser o caminho de um arquivo.** `':memory:'`, URIs `file:` e `database` não funcionam com `accountId`.
-- **Todas as contas usam o driver que abriu o arquivo.** Indicar outro lança um erro. Se a sua aplicação ou uma worker thread também abre o arquivo, use o mesmo driver lá: dois drivers em um processo não veem os bloqueios um do outro, então alterações já salvas podem se perder.
-- **Não mova, substitua nem apague o arquivo enquanto houver contas usando-o.** Para restaurar um backup, feche todas, apague os arquivos `-wal` e `-shm` ao lado do arquivo antigo e coloque o backup no lugar. Até lá, abrir outra conta lança um erro.
+- **Abra o arquivo uma vez e compartilhe o store.** Use cada conta em um só lugar por vez.
+- **Use o mesmo driver em todo lugar.** Se a sua aplicação ou uma worker thread também abre o arquivo, passe o mesmo `driver` lá e carregue uma só cópia do `better-sqlite3`. Dois drivers em um processo não veem os bloqueios um do outro, então alterações já salvas podem se perder.
+- **Não mova, substitua nem apague o arquivo enquanto ele estiver aberto.** Para restaurar um backup, feche o store, apague os arquivos `-wal` e `-shm` ao lado do arquivo antigo e coloque o backup no lugar.
+- **Não abra o arquivo por um hard link**, como os que algumas ferramentas de backup criam: as últimas alterações podem faltar ali.
 
 <Warning>
   O SQLite roda na thread do JavaScript. Se outro processo mantiver um bloqueio no arquivo, uma alteração espera até 5 segundos por ele. Enquanto isso, nada mais roda no seu processo, para nenhuma conta. Depois disso a alteração falha com "database is locked". Não deixe scripts de backup ou outros programas manterem o arquivo bloqueado.
 </Warning>
 
-`listSqliteAuthStateAccounts({ dbPath })` retorna as contas com credenciais salvas. `deleteSqliteAuthStateAccount({ dbPath, accountId })` remove uma delas, depois que você a fechou.
+Se uma alteração falhar e o SQLite não conseguir desfazê-la, o store recusa todas as chamadas seguintes. Feche-o, abra um novo e reconecte as suas contas.
 
-### Mover uma conta para um arquivo compartilhado
+### Mover uma conta para um store
 
-Desconecte a conta e chame `close()` antes. Não a abra no arquivo compartilhado antes de a migração terminar:
+Desconecte a conta e chame `close()` antes. Não a abra no store antes de a importação terminar:
 
 ```typescript
-import { migrateSqliteAuthStateToShared, useSqliteAuthState } from 'baileys'
+import { openSqliteAuthStore } from 'baileys'
 
-await migrateSqliteAuthStateToShared({
-  fromDbPath: './alice.db',
-  toDbPath: './sessions.db',
-  accountId: 'alice',
-})
+const store = await openSqliteAuthStore({ dbPath: './sessions.db' })
+await store.importAccount({ dbPath: './alice.db', accountId: 'alice' })
 
-const alice = await useSqliteAuthState({ dbPath: './sessions.db', accountId: 'alice' })
+const alice = await store.account('alice')
 ```
 
 A conta é copiada por inteiro ou não é copiada, e o arquivo antigo não muda. Apague-o quando a conta estiver funcionando e nunca mais conecte a partir dele: as sessões de criptografia dele estão desatualizadas. A cópia bloqueia todo o resto do seu processo, então execute-a antes de abrir sockets.
 
-Executar a migração de novo não faz nada depois que a conta foi copiada. Se o arquivo antigo mudou depois da cópia, ela lança um erro, porque só você sabe qual dos dois foi usado por último. Se foi o arquivo antigo, exclua a conta compartilhada com `deleteSqliteAuthStateAccount()` e migre de novo. Caso contrário, continue usando a conta compartilhada.
+Importar de novo não faz nada depois que a conta foi copiada. Se o arquivo antigo mudou depois da cópia, a importação lança um erro, porque só você sabe qual dos dois foi usado por último. Se foi o arquivo antigo, chame `store.deleteAccount()` e importe de novo. Caso contrário, continue usando a conta do store.
 
 <Warning>
-Versões do Baileys sem `accountId` não conseguem ler um arquivo compartilhado. Antes de voltar para uma delas, pare o socket de cada conta e mova a conta para um novo arquivo próprio:
+O `useSqliteAuthState()` não vê as contas de um store. Se você passar a ele o arquivo do store, ele começa um novo login. Antes de voltar para ele, ou para uma versão do Baileys sem `openSqliteAuthStore()`, pare o socket de cada conta e mova a conta para um novo arquivo próprio:
 
 ```typescript
-import { migrateAuthState, useSqliteAuthState } from 'baileys'
+import { migrateAuthState, openSqliteAuthStore, useSqliteAuthState } from 'baileys'
 
-const shared = await useSqliteAuthState({ dbPath: './sessions.db', accountId: 'alice' })
+const store = await openSqliteAuthStore({ dbPath: './sessions.db' })
+const from = await store.account('alice')
 const own = await useSqliteAuthState({ dbPath: './alice-new.db' })
 
-const { verified, warnings } = await migrateAuthState({ from: shared.state, to: own.state })
+const { verified, warnings } = await migrateAuthState({ from: from.state, to: own.state })
 if (!verified) throw new Error(`Nem tudo foi copiado, comece de novo com um arquivo vazio: ${warnings.join(', ')}`)
 await own.saveCreds()
 ```
 </Warning>
-
-### Quedas de energia
-
-Uma alteração está salva quando `keys.set()` ou `saveCreds()` resolve, e uma falha do seu processo não perde nada. Uma queda de energia ou uma falha do sistema operacional pode desfazer as últimas alterações. O arquivo continua íntegro, mas alguns contatos podem não conseguir descriptografar mensagens até as sessões serem renovadas.
-
-Com `accountId` você pode passar `synchronous: 'full'`. Então cada alteração espera pelo disco e as gravações ficam mais lentas, mas nada do que foi salvo se perde. As contas compartilham uma conexão, então isso vale para todas assim que uma delas pede.
 
 ## `useMultiFileAuthState`
 
