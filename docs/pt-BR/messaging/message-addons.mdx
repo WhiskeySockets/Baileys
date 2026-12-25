@@ -128,7 +128,7 @@ O resultado mantém o `messageContextInfo`, então votos, edições e reações 
 
 ## Votos em enquetes
 
-Cada voto chega como `messages.update` na key da enquete. `update.pollUpdates` traz um `PollUpdate` com o voto decifrado. `vote.selectedOptions` traz hashes SHA-256 dos nomes das opções, não os nomes.
+Cada voto chega como `messages.update` na key da enquete. `update.pollUpdates` traz um `PollUpdate` com o voto decifrado. `vote.selectedOptions` traz hashes SHA-256 dos nomes das opções, não os nomes. Em uma enquete com imagens, traz o `optionHash` de cada opção em bytes.
 
 Um novo voto de uma pessoa substitui o anterior. Guarde as atualizações da enquete com `updateMessageWithPollUpdate` e conte com `getAggregateVotesInPollMessage`, que relaciona os hashes às opções da enquete:
 
