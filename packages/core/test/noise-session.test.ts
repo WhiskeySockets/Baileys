@@ -251,6 +251,70 @@ describe("NoiseSession", () => {
     });
   });
 
+  describe("finishInitWithKeys", () => {
+    const routingInfo = Buffer.from([0x08, 0x02, 0x08, 0x12, 0x08, 0x0d]);
+
+    it("should return the keys finishInit uses, and the unsent header", () => {
+      const publicKey = randomBytes(32);
+      const own = new NoiseSession(publicKey, testNoiseHeader, routingInfo);
+      const reference = new NoiseSession(
+        publicKey,
+        testNoiseHeader,
+        routingInfo,
+      );
+      const secret = randomBytes(32);
+      own.mixIntoKey(secret);
+      reference.mixIntoKey(secret);
+
+      const state = Buffer.from(own.finishInitWithKeys());
+      reference.finishInit();
+      expect(own.isFinished).toBe(true);
+
+      const plaintext = Buffer.from("After finish");
+      const none = Buffer.alloc(0);
+      const frame = Buffer.from(reference.encodeFrameRaw(plaintext));
+      const header = state.subarray(64);
+      expect(hex(header)).toBe(hex(frame.subarray(0, header.length)));
+      expect(hex(frame.subarray(header.length + 3))).toBe(
+        hex(
+          aesEncryptGCM(plaintext, state.subarray(0, 32), generateIV(0), none),
+        ),
+      );
+      const received = aesEncryptGCM(
+        plaintext,
+        state.subarray(32, 64),
+        generateIV(0),
+        none,
+      );
+      expect(hex(reference.decrypt(received))).toBe(hex(plaintext));
+    });
+
+    it("should return no header when the handshake already sent it", () => {
+      const session = new NoiseSession(
+        randomBytes(32),
+        testNoiseHeader,
+        routingInfo,
+      );
+      session.encodeFrameRaw(Buffer.from("hello"));
+      expect(session.finishInitWithKeys().length).toBe(64);
+    });
+
+    it("should keep no keys, so that no nonce can be used twice", () => {
+      const session = new NoiseSession(
+        randomBytes(32),
+        testNoiseHeader,
+        undefined,
+      );
+      session.finishInitWithKeys();
+      const data = randomBytes(40);
+      expect(() => session.encrypt(data)).toThrow("not initialized");
+      expect(() => session.encodeFrameRaw(data)).toThrow("not initialized");
+      expect(() => session.decrypt(data)).toThrow("not initialized");
+      expect(() => session.finishInitWithKeys()).toThrow("not initialized");
+      expect(() => session.finishInit()).toThrow("not initialized");
+    });
+  });
+
   describe("encodeFrameRaw", () => {
     it("should encode frame with intro on first call", () => {
       const publicKey = randomBytes(32);
