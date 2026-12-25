@@ -220,6 +220,36 @@ describe.each(DRIVERS)('useSqliteAuthState safety (%s)', driver => {
 		store.close()
 	})
 
+	it('opens the file only a few times when many accounts start together', async () => {
+		const load = sqliteDriverLoaders[driver]
+		const Database = (await load()) as new (path: string) => NodeSqliteDatabase
+		let open = 0
+		let most = 0
+		class Counted extends Database {
+			constructor(path: string) {
+				super(path)
+				most = Math.max(most, ++open)
+			}
+
+			override close(...args: []) {
+				open--
+				super.close(...args)
+			}
+		}
+
+		sqliteDriverLoaders[driver] = (async () => Counted) as never
+		try {
+			const stores = await Promise.all(
+				Array.from({ length: 50 }, (_, i) => useSqliteAuthState({ dbPath: file('many.db'), accountId: `${i}`, driver }))
+			)
+			expect(most).toBeLessThanOrEqual(2)
+			for (const { close } of stores) close()
+			expect(open).toBe(0)
+		} finally {
+			sqliteDriverLoaders[driver] = load as never
+		}
+	})
+
 	describe('migrateSqliteAuthStateToShared', () => {
 		const shared = () => file('shared.db')
 		const migrate = (from: string, accountId = 'a') =>
@@ -277,6 +307,16 @@ describe.each(DRIVERS)('useSqliteAuthState safety (%s)', driver => {
 			store.close()
 			await expect(migrate('source.db')).rejects.toThrow(/NUL character/)
 			expect(existsSync(shared())).toBe(false)
+		})
+
+		it('copies an account from a file that saves text as UTF-16', async () => {
+			const { db } = await openRaw(driver, file('source.db'))
+			db.exec("PRAGMA encoding = 'UTF-16le'")
+			const store = await useSqliteAuthState({ dbPath: '', database: db })
+			await store.saveCreds()
+			await store.state.keys.set(everyType())
+			store.close()
+			expect((await migrate('source.db')).migrated).toBe(true)
 		})
 
 		// only node:sqlite reads URIs everywhere; better-sqlite3, and Bun on Linux, make a file with this name

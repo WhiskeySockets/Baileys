@@ -7,6 +7,7 @@ import { proto } from 'protococktail'
 import type { AuthenticationCreds, AuthenticationState, SignalDataTypeMap } from '../Types'
 import { initAuthCreds } from './auth-utils'
 import { BufferJSON, delay } from './generics'
+import { makeMutex } from './make-mutex'
 
 /** A live `better-sqlite3` database handle (the instance type, not the constructor). */
 type BetterSqliteDatabase = BetterSqlite3Module.Database
@@ -943,6 +944,9 @@ const setUpOpened = async (
 	}
 }
 
+/** Accounts open their file one after the other, so many that start together don't use up the open files. */
+const OPENING = makeMutex()
+
 const acquireSharedConnection = async (
 	dbPath: string,
 	driver: SqliteAuthStateDriver | undefined,
@@ -950,32 +954,30 @@ const acquireSharedConnection = async (
 ): Promise<OpenedConnection> => {
 	// Only SQLite knows which file a path or URI leads to, and a new file has to be made first. So each account opens
 	// the file, and closes it again when there is a connection to it.
-	const db = await openSqlite(dbPath, driver)
-	let fileId: string | undefined
-	try {
-		fileId = fileIdOf(db)
-	} catch (err) {
-		db.close()
-		throw err
-	}
+	const { key, joined } = await OPENING.mutex(async () => {
+		const db = await openSqlite(dbPath, driver)
+		let fileId: string | undefined
+		try {
+			fileId = fileIdOf(db)
+		} catch (err) {
+			db.close()
+			throw err
+		}
 
-	if (fileId === undefined) {
-		const runtime = await setUpOpened(db, true, synchronous)
-		return { runtime, release: () => db.close() }
-	}
+		// `synchronous` belongs to the connection, so accounts that differ in it get one each
+		const key = [db.driver, synchronous, fileId].join('\0')
+		let connection = fileId === undefined ? undefined : SHARED_CONNECTIONS.get(key)
+		if (connection) {
+			db.close()
+		} else {
+			connection = { runtime: setUpOpened(db, true, synchronous), users: 0 }
+			// a database in memory belongs to this account alone
+			if (fileId !== undefined) SHARED_CONNECTIONS.set(key, connection)
+		}
 
-	// `synchronous` belongs to the connection, so accounts that differ in it get one each
-	const key = [db.driver, synchronous, fileId].join('\0')
-	let connection = SHARED_CONNECTIONS.get(key)
-	if (connection) {
-		db.close()
-	} else {
-		connection = { runtime: setUpOpened(db, true, synchronous), users: 0 }
-		SHARED_CONNECTIONS.set(key, connection)
-	}
-
-	const joined = connection
-	joined.users += 1
+		connection.users += 1
+		return { key, joined: connection }
+	})
 	const leave = () => {
 		joined.users -= 1
 		if (joined.users > 0) return false
@@ -1351,7 +1353,7 @@ export async function migrateSqliteAuthStateToShared(opts: {
 				? (db.prepare('SELECT value FROM creds WHERE key = ?').get(CREDS_ROW_KEY) as { value: string } | undefined)
 				: undefined
 			if (!creds) throw new Error(`The database at ${fromDbPath} has no credentials to migrate`)
-			const hasNul = (column: string) => `instr(CAST(${column} AS BLOB), X'00') > 0`
+			const hasNul = (column: string) => `instr(${column}, char(0)) > 0`
 			if (db.prepare(`SELECT 1 FROM signal_keys WHERE ${hasNul('type')} OR ${hasNul('id')} LIMIT 1`).get()) {
 				throw new Error(`The database at ${fromDbPath} has a key with a NUL character in its ID, so it can't be copied`)
 			}

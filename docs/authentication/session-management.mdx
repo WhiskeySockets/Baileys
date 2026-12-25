@@ -93,7 +93,7 @@ Versions of Baileys without `accountId` cannot read a shared file. Before you go
 import { migrateAuthState, useSqliteAuthState } from 'baileys'
 
 const shared = await useSqliteAuthState({ dbPath: './sessions.db', accountId: 'alice' })
-const own = await useSqliteAuthState({ dbPath: './alice-new.db' })
+const own = await useSqliteAuthState({ dbPath: './alice-new.db', synchronous: 'full' })
 
 const { verified, warnings } = await migrateAuthState({ from: shared.state, to: own.state })
 if (!verified) throw new Error(`Not everything was copied, start again with an empty file: ${warnings.join(', ')}`)
