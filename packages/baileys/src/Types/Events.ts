@@ -240,7 +240,9 @@ export type BaileysEventMap = BusinessEventMap & {
 		/** Whether the member turned on the "Admin" badge next to their name. Only counts while they are an admin. */
 		showAdminBadge?: boolean
 
-		/** When they changed it, in Unix seconds. */
+		/** When the label was edited, in Unix seconds. Use this to order updates across history and live messages. */
+		labelTimestamp?: number
+		/** When the message was sent, in Unix seconds. Absent for a history snapshot. */
 		messageTimestamp?: number
 	}
 

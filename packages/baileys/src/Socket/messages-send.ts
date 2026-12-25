@@ -104,6 +104,7 @@ import { getUrlInfo } from '../Utils/link-preview'
 import type { ILogger } from '../Utils/logger'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
 import { mapYielding } from '../Utils/map-yielding'
+import { rememberMemberLabel } from '../Utils/member-label'
 import { encryptedStream } from '../Utils/messages-media'
 import { isSameNewsletterUpload, newsletterMediaHandles } from '../Utils/newsletter-media'
 import { getMessageReportingToken, shouldIncludeReportingToken } from '../Utils/reporting-utils'
@@ -889,15 +890,17 @@ export const makeMessagesSocket = (
 	/**
 	 * Update Member Label
 	 */
-	const updateMemberLabel = (jid: string, memberLabel: string, { showAdminBadge }: MemberLabelOptions = {}) => {
-		return relayMessage(
+	const updateMemberLabel = async (jid: string, memberLabel: string, { showAdminBadge }: MemberLabelOptions = {}) => {
+		const labelTimestamp = unixTimestampSeconds()
+		const label = memberLabel?.slice(0, 30)
+		const result = await relayMessage(
 			jid,
 			{
 				protocolMessage: {
 					type: proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE,
 					memberLabel: {
-						label: memberLabel?.slice(0, 30),
-						labelTimestamp: unixTimestampSeconds(),
+						label,
+						labelTimestamp,
 						// the phone app leaves it out when off, and reads a missing value as off
 						showAdminBadge: showAdminBadge || undefined
 					}
@@ -908,7 +911,7 @@ export const makeMessagesSocket = (
 					{
 						tag: 'meta',
 						attrs: {
-							tag_reason: 'user_update',
+							tag_reason: memberLabel ? 'user_update' : 'user_delete',
 							appdata: 'member_tag'
 						},
 						content: undefined
@@ -916,6 +919,10 @@ export const makeMessagesSocket = (
 				]
 			}
 		)
+		const me = authState.creds.me
+		if (me?.id)
+			rememberMemberLabel(ev, { groupId: jid, participant: me.id, participantAlt: me.lid, label, labelTimestamp })
+		return result
 	}
 
 	const assertSessions = async (jids: string[], force?: boolean) => {

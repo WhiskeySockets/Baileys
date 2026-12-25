@@ -81,6 +81,70 @@ describe('processMessage history sync isLatest (#2005)', () => {
 		return { ctx, creds, historyEvents }
 	}
 
+	it('orders snapshots, edits, clears and removals by the label edit time across addresses', async () => {
+		const { ctx } = makeCtx()
+		const group = '42@g.us'
+		const participant = '5@lid'
+		const participantAlt = '6@s.whatsapp.net'
+		const seen: BaileysEventMap['group.member-tag.update'][] = []
+		ctx.ev.on('group.member-tag.update', event => seen.push(event))
+		const syncType = proto.HistorySync.HistorySyncType.RECENT
+		const history = (id: string, time: number) =>
+			processMessage(
+				makeHistoryNotificationMsg(
+					id,
+					syncType,
+					deflateSync(
+						proto.HistorySync.encode({
+							syncType,
+							conversations: [
+								{
+									id: group,
+									participant: [{ userJid: participantAlt, memberLabel: { label: 'Old', labelTimestamp: time } }]
+								}
+							]
+						}).finish()
+					)
+				),
+				ctx
+			)
+		const change = (id: string, label: string, time: number) =>
+			processMessage(
+				{
+					key: { remoteJid: group, participant, participantAlt, id },
+					messageTimestamp: 1000,
+					message: {
+						protocolMessage: {
+							type: proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE,
+							memberLabel: { label, labelTimestamp: time }
+						}
+					}
+				},
+				ctx
+			)
+		await history('h1', 10)
+		await change('clear', '', 30)
+		await history('h2', 20)
+		await change('stale', 'Stale', 25)
+		await change('new', 'New', 40)
+		await processMessage(
+			{
+				key: { remoteJid: group, id: 'remove' },
+				messageTimestamp: 50,
+				messageStubType: proto.WebMessageInfo.StubType.GROUP_PARTICIPANT_REMOVE,
+				messageStubParameters: [JSON.stringify({ id: participant, phoneNumber: participantAlt })]
+			},
+			ctx
+		)
+		await history('h3', 45)
+		expect(seen.map(u => [u.label, u.labelTimestamp, u.messageTimestamp])).toEqual([
+			['Old', 10, undefined],
+			['', 30, 1000],
+			['New', 40, 1000],
+			['', undefined, 50]
+		])
+	})
+
 	it('keeps isLatest true for INITIAL_BOOTSTRAP even when NON_BLOCKING_DATA and INITIAL_STATUS_V3 arrive first', async () => {
 		const { ctx, historyEvents } = makeCtx()
 

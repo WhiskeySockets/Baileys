@@ -39,6 +39,7 @@ import { getChatThemeChange } from './chat-theme'
 import { toNumber } from './generics'
 import { downloadAndProcessHistorySyncNotification } from './history'
 import type { ILogger } from './logger'
+import { publishHistoryMemberLabels, publishMemberLabel } from './member-label'
 import { decryptMessageAddon, getMessageAddonKind, makeAddonParentLookup, SECRET_ENC_TYPE } from './message-addon'
 import { claimInboundMessage } from './message-claim'
 import { messageSecretCrypto } from './message-secret-crypto'
@@ -637,7 +638,8 @@ const emitMemberTag = ({ key, message, messageTimestamp }: WAMessage, ev: CoreEv
 		return
 	}
 
-	ev.emit('group.member-tag.update', {
+	publishMemberLabel(ev, {
+		labelTimestamp: Number(protocolMsg.memberLabel.labelTimestamp) || undefined,
 		groupId: jidNormalizedUser(key.remoteJid!),
 		label: protocolMsg.memberLabel.label ?? '',
 		showAdminBadge: !!protocolMsg.memberLabel.showAdminBadge,
@@ -859,6 +861,7 @@ const processMessage = async (
 							})
 						}
 
+						publishHistoryMemberLabels(ev, data.chats)
 						ev.emit('messaging-history.set', {
 							...data,
 							isLatest,
@@ -1146,6 +1149,17 @@ const processMessage = async (
 				case WAMessageStubType.GROUP_PARTICIPANT_REMOVE:
 					participants = message.messageStubParameters.map((a: any) => JSON.parse(a as string)) || []
 					emitParticipantsUpdate('remove')
+					for (const member of participants) {
+						if (!member.id) continue
+						publishMemberLabel(ev, {
+							groupId: jid,
+							participant: member.id,
+							participantAlt: member.phoneNumber || member.lid,
+							label: '',
+							messageTimestamp: Number(message.messageTimestamp) || undefined
+						})
+					}
+
 					// mark the chat read only if you left the group
 					if (participantsIncludesMe()) {
 						chat.readOnly = true

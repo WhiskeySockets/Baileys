@@ -27,6 +27,11 @@ class FakeSocketClient extends AbstractSocketClient {
 	}
 }
 
+jest.unstable_mockModule('../../Utils/noise-handler', () => ({
+	verifyNoiseCertificateChain: () => {},
+	makeNoiseHandler: () => ({ encodeFrame: (data: Uint8Array) => data })
+}))
+
 jest.unstable_mockModule('../../Socket/Client/index', () => ({
 	AbstractSocketClient,
 	WebSocketClient: FakeSocketClient
@@ -36,6 +41,7 @@ const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
 const { initAuthCreds } = await import('../../Utils/auth-utils')
 const { unpadRandomMax16 } = await import('../../Utils/generics')
+const { decodeBinaryNode, getBinaryNodeChild } = await import('../../WABinary')
 const { proto } = await import('protococktail')
 
 const ME_PN = '5511999999999:4@s.whatsapp.net'
@@ -77,6 +83,12 @@ const sentLabel = async (label: string, options?: MemberLabelOptions) => {
 	try {
 		await sock.updateMemberLabel(GROUP, label, options)
 		expect(encrypted).toHaveLength(1)
+		const [frame] = (sock.ws as unknown as FakeSocketClient).sent
+		const node = await decodeBinaryNode(Buffer.from(frame!))
+		expect(getBinaryNodeChild(node, 'meta')?.attrs).toEqual({
+			appdata: 'member_tag',
+			tag_reason: label ? 'user_update' : 'user_delete'
+		})
 		const { protocolMessage } = proto.Message.decode(unpadRandomMax16(encrypted[0]!))
 		expect(protocolMessage!.type).toBe(proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE)
 		return proto.MemberLabel.toObject(protocolMessage!.memberLabel! as never)
