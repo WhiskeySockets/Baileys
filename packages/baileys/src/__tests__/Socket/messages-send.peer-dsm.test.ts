@@ -247,11 +247,11 @@ describe('peer category message encryption', () => {
 			}
 			const msgId = await sock.relayMessage(REMOTE_PN, msg, {})
 
-			// 4 total devices (3 remote sharing `msg` + 1 own DSM): top-level encode runs only twice
-			// (1 shared for the 3 remote devices + reporting token, and 1 for the DSM wrapper), not 5 times
+			// 4 total devices (3 remote sharing `msg` + 1 own DSM): top-level encode runs only once, as the DSM wrapper
+			// and the reporting token use the bytes for the 3 remote devices
 			expect(encrypted).toHaveLength(4)
 			const topLevelEncodes = encodeSpy.mock.calls.filter(([, writer]) => writer === undefined)
-			expect(topLevelEncodes).toHaveLength(2)
+			expect(topLevelEncodes).toHaveLength(1)
 
 			const rawFrame = sentFrames[0]!
 			const sentStanza = await decodeBinaryNode(rawFrame.subarray(NOISE_WA_HEADER.length + 3))

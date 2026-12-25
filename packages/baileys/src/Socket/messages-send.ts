@@ -8,6 +8,7 @@ import {
 	CALL_AUDIO_PREFIX,
 	CALL_VIDEO_PREFIX,
 	DEFAULT_CACHE_TTLS,
+	DEFAULT_CONNECTION_CONFIG,
 	STATUS_EXPIRY_SECONDS,
 	WA_DEFAULT_EPHEMERAL
 } from '../Defaults'
@@ -87,6 +88,7 @@ import {
 } from '../Utils/bot-message'
 import { makeBoundedLRU } from '../Utils/bounded-lru'
 import { buildChatReport, readReportedJid } from '../Utils/chat-report'
+import { encodeMessageOnce } from '../Utils/encode-message-once'
 import {
 	buildGroupHistoryReportingNode,
 	buildPollAddOptionLists,
@@ -1221,13 +1223,7 @@ export const makeMessagesSocket = (
 						msgToEncrypt = patchInteractiveMessageForDevice(msgToEncrypt, jid)
 					}
 
-					let encodedProto = encodedCache.get(msgToEncrypt)
-					if (!encodedProto) {
-						encodedProto = proto.Message.encode(toWireContent(msgToEncrypt)).finish()
-						encodedCache.set(msgToEncrypt, encodedProto)
-					}
-
-					const bytes = writeRandomPadMax16(encodedProto)
+					const bytes = writeRandomPadMax16(encodeMessageOnce(msgToEncrypt, encodedCache))
 					const mutexKey = jid
 
 					const node = await encryptionMutex.mutex(mutexKey, async () => {
@@ -2183,13 +2179,17 @@ export const makeMessagesSocket = (
 				] = await Promise.all([
 					// For own devices: peer control messages go directly to the primary phone without DSM wrapping;
 					// ordinary 1:1 chat copies use DSM when available.
-					createParticipantNodes(
+					createParticipantNodesInternal(
 						meRecipients,
 						isPeerCategory ? message : meMsg || message,
 						extraAttrs,
 						undefined,
 						!!otherRecipients.length,
-						!isPeerCategory
+						!isPeerCategory,
+						// a hook can change the message in place between the two copies, so then each one is encoded by itself
+						patchMessageBeforeSending === DEFAULT_CONNECTION_CONFIG.patchMessageBeforeSending
+							? encodedProtoCache
+							: undefined
 					),
 					createParticipantNodesInternal(
 						otherRecipients,
