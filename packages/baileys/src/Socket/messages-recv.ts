@@ -3305,18 +3305,39 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
+	/** Goes up when a connection ends, so work that waited can tell it belongs to an earlier one */
+	let connectionEpoch = 0
+	/**
+	 * Call when work starts. The result tells whether the connection it started on has ended or is closing, so nothing
+	 * can be answered on it any more. Frames can still arrive after the end, when they took long to unpack.
+	 * A socket that never connected also reports `isClosing`; work handed to it goes on.
+	 */
+	const trackConnection = () => {
+		const epoch = connectionEpoch
+		const wasConnected = !ws.isClosed || epoch > 0
+		return () => epoch !== connectionEpoch || (wasConnected && ws.isClosing) || ws.hasFailed
+	}
+
 	/**
 	 * Sends the delivery receipt for a decrypted message. A failure never stops the message from being emitted:
 	 * the server redelivers it after a reconnect, but the same ciphertext can't be decrypted twice.
 	 * WA Web doesn't wait for this receipt either (WAWebSendDeliveryReceiptJob).
+	 *
+	 * @returns false when no answer was written, so the server delivers the message again
 	 */
 	const answerDecrypted = async (node: BinaryNode, sendDeliveryReceipt: () => Promise<void>) => {
 		try {
 			await sendDeliveryReceipt()
+			return true
 		} catch (error) {
 			logger.error({ error, msgId: node.attrs.id }, 'failed to send delivery receipt')
-			if (ws.isOpen) {
-				await sendMessageAck(node).catch(ackErr => logger.error({ ackErr }, 'failed to ack message without receipt'))
+			if (!ws.isOpen) return false
+			try {
+				await sendMessageAck(node)
+				return true
+			} catch (ackErr) {
+				logger.error({ ackErr }, 'failed to ack message without receipt')
+				return false
 			}
 		}
 	}
@@ -3330,7 +3351,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const handleBotMessage = async (node: BinaryNode, encNode: BinaryNode) => {
 		const metaNode = getBinaryNodeChild(node, 'meta')
 		const botNode = getBinaryNodeChild(node, 'bot')
+		const isConnectionOver = trackConnection()
 		let acked = false
+		let releaseEvents: (() => void) | undefined
 		const nack = async (reason: string, extra?: object) => {
 			logger.debug({ msgId: node.attrs.id, from: node.attrs.from, reason, ...extra }, 'could not decrypt msmsg')
 			acked = true
@@ -3351,6 +3374,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 			const { fullMessage: msg, author } = decoded
 			await messageMutex.mutex(msg.key.remoteJid ?? '__no-chat__', async () => {
+				// the server sends it again on the next connection
+				if (isConnectionOver()) return
+				// once it is answered, the app has to get it even if the socket ends meanwhile
+				releaseEvents = ev.hold()
 				const result = await decryptMessageAddon(
 					{
 						key: msg.key,
@@ -3398,7 +3425,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				// WAWebHandleMsgSendReceipt / WAWebSendReceiptJobCommon.sendBotInvokeResponseAcks:
 				// inline and group bot replies are acknowledged with <ack>, not a delivery <receipt>
 				const isInlineOrGroupBotReply = !isBotJid(msg.key.remoteJid ?? undefined) && isBotJid(author)
-				await answerDecrypted(node, () => {
+				const isAnswered = await answerDecrypted(node, () => {
 					if (isInlineOrGroupBotReply) {
 						const isGroupReply = isJidGroup(msg.key.remoteJid ?? undefined)
 						return sendNode({
@@ -3422,6 +3449,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						sendActiveReceipts ? undefined : 'inactive'
 					)
 				})
+				// Unlike a Signal message, the second copy can be read as well, so the app would get both.
+				// A written answer may have arrived even if the connection failed right after it: then this is the only copy.
+				if (!isAnswered && isConnectionOver()) return
 				cleanMessage(msg, authState.creds.me!.id, authState.creds.me!.lid!)
 				await upsertInboundMessage(msg, node.attrs.offline ? 'append' : 'notify')
 			})
@@ -3434,6 +3464,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			if (!acked && ws.isOpen) {
 				await nack('unhandled-error').catch(ackErr => logger.error({ ackErr }, 'failed to ack msmsg after error'))
 			}
+		} finally {
+			releaseEvents?.()
 		}
 	}
 
@@ -3443,7 +3475,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return handleBotMessage(node, encNode)
 		}
 
+		const isConnectionOver = trackConnection()
 		let acked = false
+		let releaseEvents: (() => void) | undefined
 
 		try {
 			const statusSessionMode = config.getStatusSessionMode?.() ?? 1
@@ -3506,6 +3540,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			// and signal-layer state stay consistent.
 			const messageChatKey = msg.key?.remoteJid ?? '__no-chat__'
 			await messageMutex.mutex(messageChatKey, async () => {
+				// The server sends an unacknowledged message again, but it could not be decrypted a second time.
+				// Channel posts are not encrypted, so those can go on.
+				if (isConnectionOver() && !isJidNewsletter(msg.key?.remoteJid ?? undefined)) {
+					logger.debug({ msgId: node.attrs.id }, 'connection ended before the message was decrypted')
+					return
+				}
+
+				// From here on its key is used up, so the app has to get it even if the socket ends meanwhile.
+				releaseEvents = ev.hold()
 				await decrypt()
 
 				if (
@@ -3752,6 +3795,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					logger.error({ ackErr }, 'failed to ack message after error')
 				)
 			}
+		} finally {
+			releaseEvents?.()
 		}
 	}
 
@@ -4162,6 +4207,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	})
 
 	registerConnectionEndHandler(() => {
+		connectionEpoch += 1
 		requestedPlaceholderResends.clear()
 		sendActiveReceipts = false
 		passkeyRequiredNotified = false

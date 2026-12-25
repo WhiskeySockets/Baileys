@@ -1,4 +1,5 @@
 import type { Agent, AgentOptions } from 'https'
+import type { Socket } from 'net'
 import WebSocket from 'ws'
 import { DEFAULT_ORIGIN } from '../../Defaults'
 import { toHeaderRecord } from '../../Utils/headers'
@@ -45,6 +46,10 @@ const CLOSE_GRACE_MS = 2_000
 
 export class WebSocketClient extends AbstractSocketClient {
 	protected socket: WebSocket | null = null
+	/** the socket that this side closed while it still worked */
+	private closedHere: WebSocket | undefined
+	/** the last connection failed, and its socket is already gone */
+	private hadFailed = false
 
 	constructor(...args: ConstructorParameters<typeof AbstractSocketClient>) {
 		super(...args)
@@ -66,6 +71,14 @@ export class WebSocketClient extends AbstractSocketClient {
 	get isConnecting(): boolean {
 		return this.socket?.readyState === WebSocket.CONNECTING
 	}
+	override get hasFailed(): boolean {
+		const socket = this.socket
+		if (!socket) return this.hadFailed
+		if (socket === this.closedHere) return false
+		// On Node a failed write shows on the TCP socket before the WebSocket reports it. Bun has no such property.
+		const { _socket: tcp } = socket as unknown as { _socket?: Socket | null }
+		return socket.readyState !== WebSocket.OPEN || tcp?.writable === false
+	}
 
 	connect() {
 		if (this.socket && this.socket.readyState !== WebSocket.CLOSED) {
@@ -74,6 +87,7 @@ export class WebSocketClient extends AbstractSocketClient {
 
 		// a previous connection that already closed: stop forwarding its events
 		this.socket?.removeAllListeners()
+		this.hadFailed = false
 
 		this.socket = new WebSocket(this.url, {
 			...getAgentConnectOptions(this.config.agent),
@@ -102,12 +116,18 @@ export class WebSocketClient extends AbstractSocketClient {
 			return
 		}
 
+		this.hadFailed = this.hasFailed
+
 		if (socket.readyState === WebSocket.CLOSED) {
 			if (this.socket === socket) {
 				this.socket = null
 			}
 
 			return
+		}
+
+		if (socket.readyState === WebSocket.OPEN) {
+			this.closedHere = socket
 		}
 
 		await new Promise<void>(resolve => {
@@ -143,6 +163,10 @@ export class WebSocketClient extends AbstractSocketClient {
 
 		if (this.socket === socket) {
 			this.socket = null
+		}
+
+		if (this.closedHere === socket) {
+			this.closedHere = undefined
 		}
 	}
 	send(str: string | Uint8Array, cb?: (err?: Error) => void): boolean {

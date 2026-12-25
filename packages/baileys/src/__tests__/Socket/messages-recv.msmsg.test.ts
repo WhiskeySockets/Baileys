@@ -10,14 +10,21 @@ import type { BinaryNode } from '../../WABinary'
 /** In-memory socket client: never connects, records every frame the socket sends */
 class FakeSocketClient extends AbstractSocketClient {
 	sent: Uint8Array[] = []
+	/** set to keep the callbacks of writes instead of calling them */
+	unfinished: Array<() => void> | undefined
+	failed = false
+	connected = true
+	override get hasFailed() {
+		return this.failed
+	}
 	get isOpen() {
-		return true
+		return this.connected
 	}
 	get isClosed() {
-		return false
+		return !this.connected
 	}
 	get isClosing() {
-		return false
+		return !this.connected
 	}
 	get isConnecting() {
 		return false
@@ -26,7 +33,8 @@ class FakeSocketClient extends AbstractSocketClient {
 	close() {}
 	send(data: Uint8Array | string, cb?: (err?: Error) => void) {
 		this.sent.push(typeof data === 'string' ? Buffer.from(data) : data)
-		cb?.()
+		if (this.unfinished) this.unfinished.push(() => cb?.())
+		else cb?.()
 		return true
 	}
 }
@@ -106,6 +114,69 @@ describe('Meta AI msmsg replies', () => {
 			expect(upserts).toHaveLength(1)
 			expect(upserts[0]!.key).toMatchObject({ remoteJid: BOT, id: vector.msgId, fromMe: false })
 			expect(upserts[0]!.message?.conversation).toBe('hello from the bot')
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('reach the app when the socket is closed while the reply is being answered', async () => {
+		const { sock, ws, upserts, teardown } = await setup(async () => ({
+			conversation: 'hi bot',
+			messageContextInfo: { messageSecret: Buffer.from(vector.secret, 'hex') }
+		}))
+		try {
+			await settle(20)
+			const writes: Array<() => void> = (ws.unfinished = [])
+			ws.emit('CB:message', botReply())
+			await settle()
+			expect(writes).toHaveLength(1)
+			expect(upserts).toHaveLength(0)
+
+			await sock.end(undefined)
+			writes[0]!()
+			await settle(50)
+			expect(upserts.map(({ message }) => message?.conversation)).toEqual(['hello from the bot'])
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('reach the app when the connection fails right after the answer was written', async () => {
+		const { ws, upserts, teardown } = await setup(async () => ({
+			conversation: 'hi bot',
+			messageContextInfo: { messageSecret: Buffer.from(vector.secret, 'hex') }
+		}))
+		try {
+			await settle(20)
+			const writes: Array<() => void> = (ws.unfinished = [])
+			ws.emit('CB:message', botReply())
+			await settle()
+			expect(writes).toHaveLength(1)
+
+			// the server may have the answer already, and then won't send the reply again
+			ws.failed = true
+			writes[0]!()
+			await settle(50)
+			expect(upserts.map(({ message }) => message?.conversation)).toEqual(['hello from the bot'])
+		} finally {
+			ws.unfinished = undefined
+			await teardown()
+		}
+	})
+
+	it('reach the app on a socket that never connected', async () => {
+		const { ws, upserts, teardown } = await setup(
+			async () => ({
+				conversation: 'hi bot',
+				messageContextInfo: { messageSecret: Buffer.from(vector.secret, 'hex') }
+			}),
+			50
+		)
+		try {
+			ws.connected = false
+			ws.emit('CB:message', botReply())
+			await settle()
+			expect(upserts.map(({ message }) => message?.conversation)).toEqual(['hello from the bot'])
 		} finally {
 			await teardown()
 		}

@@ -121,6 +121,53 @@ describe('WebSocketClient', () => {
 		}
 	}, 10_000)
 
+	it.each([
+		['the peer', true],
+		['this side', false]
+	])('still tells after close() whether %s ended the connection', async (_name, isPeer) => {
+		const peers: Duplex[] = []
+		server = http.createServer()
+		server.on('upgrade', (req, socket) => {
+			peers.push(socket)
+			socket.on('error', () => {})
+			// a close frame is answered by closing the connection
+			socket.on('data', () => socket.destroy())
+			const accept = createHash('sha1')
+				.update(req.headers['sec-websocket-key'] + WS_GUID)
+				.digest('base64')
+			socket.write(
+				`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`
+			)
+		})
+		await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve))
+		const { port } = server.address() as AddressInfo
+		const client = new WebSocketClient(new URL(`ws://127.0.0.1:${port}/ws/chat`), {
+			connectTimeoutMs: 20_000
+		} as SocketConfig)
+		client.on('error', () => {})
+		const connect = async () => {
+			const opened = new Promise(resolve => client.once('open', resolve))
+			client.connect()
+			await opened
+		}
+
+		expect(client.hasFailed).toBe(false)
+		await connect()
+		expect(client.hasFailed).toBe(false)
+		if (isPeer) {
+			const closed = new Promise(resolve => client.once('close', resolve))
+			peers[0]!.destroy()
+			await closed
+		}
+
+		await client.close()
+		expect(client.hasFailed).toBe(isPeer)
+
+		await connect()
+		expect(client.hasFailed).toBe(false)
+		await client.close()
+	})
+
 	it('invokes send() callback with an error when the socket is not connected', async () => {
 		const client = new WebSocketClient(new URL('ws://127.0.0.1:1/ws/chat'), {
 			connectTimeoutMs: 20_000
