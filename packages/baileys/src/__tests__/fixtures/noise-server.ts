@@ -1,5 +1,7 @@
 import { expect } from '@jest/globals'
+import { randomBytes } from 'crypto'
 import { proto } from 'protococktail'
+import { deflateSync } from 'zlib'
 import { NOISE_WA_HEADER } from '../../Defaults'
 import type { KeyPair } from '../../Types'
 import { aesDecryptGCM, aesEncryptGCM, Curve, hkdf, sha256 } from '../../Utils/crypto'
@@ -19,6 +21,15 @@ export const frameBytes = (payload: Uint8Array) => {
 }
 
 export const ack = (id: string | number): BinaryNode => ({ tag: 'ack', attrs: { id: `${id}` } })
+
+export const message = (id: string | number, size: number): BinaryNode => ({
+	tag: 'message',
+	attrs: { id: `${id}` },
+	content: randomBytes(size)
+})
+
+export const compressed = (node: BinaryNode) =>
+	Buffer.concat([Buffer.from([2]), deflateSync(encodeBinaryNode(node).subarray(1))])
 
 /** The server's side. Without a handshake that mixed in secrets, all keys come from the name of the protocol. */
 export const makeServer = (salt: Uint8Array = NOISE_MODE) => {
@@ -116,4 +127,42 @@ export const exchangeFramesAfterHandshake = async () => {
 	}
 
 	expect(received).toEqual([0, 1, 2, 3, 4].map(ack))
+}
+
+/** Checks that all frames of a chunk arrive when the caller writes to its buffer before `decodeFrame` is done. */
+export const readFramesFromReusedBuffer = async () => {
+	const nodes = [message(0, 20_000), ack(1), message(2, 5000), ack(3), ack(4)]
+	const makeInput = async () => {
+		const handler = makeNoiseHandler({ keyPair: Curve.generateKeyPair(), NOISE_HEADER: NOISE_WA_HEADER, logger })
+		await handler.finishInit()
+		const server = makeServer()
+		const stream = Buffer.concat(nodes.map((node, i) => server.send(i % 2 ? encodeBinaryNode(node) : compressed(node))))
+		// the last frame is only partly there
+		return { handler, input: Buffer.from(stream.subarray(0, -5)), rest: stream.subarray(-5) }
+	}
+
+	const received: unknown[] = []
+	const onFrame = (node: unknown) => received.push(node)
+
+	const unpacking = await makeInput()
+	const done = unpacking.handler.decodeFrame(unpacking.input, onFrame)
+	// enough for the handler to take the bytes; unpacking the first frame needs the event loop
+	for (let i = 0; i < 10; i++) {
+		await Promise.resolve()
+	}
+
+	expect(received).toEqual([])
+	unpacking.input.fill(0)
+	await done
+	await unpacking.handler.decodeFrame(unpacking.rest, onFrame)
+	expect(received).toEqual(nodes)
+
+	received.length = 0
+	const { handler, input, rest } = await makeInput()
+	await handler.decodeFrame(input, node => {
+		input.fill(0)
+		onFrame(node)
+	})
+	await handler.decodeFrame(rest, onFrame)
+	expect(received).toEqual(nodes)
 }

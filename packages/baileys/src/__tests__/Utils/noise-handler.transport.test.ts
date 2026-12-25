@@ -2,25 +2,27 @@ import { jest } from '@jest/globals'
 import { NoiseSession } from 'baileys-core'
 import { randomBytes, randomInt } from 'crypto'
 import { isDeepStrictEqual } from 'util'
-import { deflateSync } from 'zlib'
 import { NOISE_WA_HEADER } from '../../Defaults'
 import { Curve } from '../../Utils/crypto'
 import { makeNoiseHandler } from '../../Utils/noise-handler'
 import { FrameCodec, NodeNoiseTransport } from '../../Utils/noise-transport'
 import type { BinaryNode } from '../../WABinary'
 import { decodeBinaryNode, encodeBinaryNode } from '../../WABinary'
-import { ack, exchangeFramesAfterHandshake, frameBytes, logger, makeServer } from '../fixtures/noise-server'
+import {
+	ack,
+	compressed,
+	exchangeFramesAfterHandshake,
+	frameBytes,
+	logger,
+	makeServer,
+	message,
+	readFramesFromReusedBuffer
+} from '../fixtures/noise-server'
 
 const ROUTING_INFO = Buffer.from([8, 2, 8, 18, 8, 13])
 
-const message = (id: string | number, size: number): BinaryNode => ({
-	tag: 'message',
-	attrs: { id: `${id}` },
-	content: randomBytes(size)
-})
-
-const compressed = (node: BinaryNode) =>
-	Buffer.concat([Buffer.from([2]), deflateSync(encodeBinaryNode(node).subarray(1))])
+/** The published core can't hand over its keys and counts a frame before it refuses it. The tests may run with that one. */
+const isPublishedCore = !('finishInitWithKeys' in NoiseSession.prototype)
 
 /** `toEqual` takes seconds for this many bytes, so it only has to show a difference. */
 const expectSame = (got: unknown, expected: unknown) => {
@@ -72,7 +74,7 @@ describe.each(['node', 'wasm'])('Noise transport frames, encrypted by %s', backe
 		const encodeFrame = jest.spyOn(NodeNoiseTransport.prototype, 'encodeFrame')
 		const { handler } = await makeConnected()
 		handler.encodeFrame(Buffer.from('a'))
-		expect(encodeFrame).toHaveBeenCalledTimes(backend === 'node' ? 1 : 0)
+		expect(encodeFrame).toHaveBeenCalledTimes(backend === 'node' && !isPublishedCore ? 1 : 0)
 		encodeFrame.mockRestore()
 	})
 
@@ -148,14 +150,91 @@ describe.each(['node', 'wasm'])('Noise transport frames, encrypted by %s', backe
 		}
 
 		expect(damaged).toBeGreaterThan(0)
+		// far more than it needs, for a machine under heavy load
+	}, 60_000)
+
+	const itWithNewCore = isPublishedCore ? it.skip : it
+
+	itWithNewCore.each([
+		['during the handshake', undefined, false],
+		['during the handshake, with routing info', ROUTING_INFO, false],
+		['after the handshake', undefined, true],
+		['after the handshake, with routing info', ROUTING_INFO, true]
+	])(
+		'refuses a frame that is too large, and the next one can still be read (%s)',
+		async (_, routingInfo, isFinished) => {
+			const { handler, core, server } = isFinished ? await makeConnected(routingInfo) : makeHandler(routingInfo)
+			expect(() => handler.encodeFrame(Buffer.alloc((1 << 24) - (isFinished ? 16 : 0)))).toThrow(
+				'Frame encoding failed: frame is too large (max: 16777216, got: 16777216)'
+			)
+
+			const data = Buffer.from('next')
+			const wire = handler.encodeFrame(data)
+			expect(wire.equals(core.encodeFrameRaw(data))).toBe(true)
+			const start = NOISE_WA_HEADER.length + (routingInfo ? 7 + routingInfo.length : 0)
+			expect(isFinished ? server.read(wire, start) : wire.subarray(start + 3)).toEqual(data)
+		}
+	)
+
+	it('reads input of other types as the core does, and loses no number when it refuses one', async () => {
+		const transferred = new Uint8Array(4)
+		structuredClone(transferred, { transfer: [transferred.buffer] })
+		const inputs: any[] = [
+			[1, 2, 300],
+			new Uint16Array([1, 258]),
+			new Int8Array([-1, 5]),
+			new DataView(new ArrayBuffer(4)),
+			new ArrayBuffer(4),
+			new Uint8Array(new SharedArrayBuffer(4)).fill(7),
+			'abc',
+			'123',
+			'é€',
+			{},
+			transferred,
+			new BigInt64Array(1),
+			null,
+			undefined
+		]
+		const result = (run: () => Uint8Array) => {
+			try {
+				return Buffer.from(run()).toString('hex')
+			} catch {
+				return 'refused'
+			}
+		}
+
+		const { handler, core } = await makeConnected()
+		const results = inputs.flatMap(input => {
+			const encrypted = result(() => handler.encrypt(input))
+			expect(encrypted).toBe(result(() => core.encrypt(input)))
+			const frame = result(() => handler.encodeFrame(input))
+			expect(frame).toBe(result(() => core.encodeFrameRaw(input)))
+			expect(result(() => handler.decrypt(input))).toBe(result(() => core.decrypt(input)))
+			return [encrypted, frame]
+		})
+		expect(results.filter(text => text === 'refused')).toHaveLength(8)
 	})
 
-	it('refuses a frame that is too large, and the next one can still be read', async () => {
-		const { handler, server } = await makeConnected()
-		expect(() => handler.encodeFrame(Buffer.alloc((1 << 24) - 16))).toThrow(
-			'Frame encoding failed: frame is too large (max: 16777216, got: 16777216)'
-		)
-		expect(server.read(handler.encodeFrame(Buffer.from('next')), NOISE_WA_HEADER.length).toString()).toBe('next')
+	it('reads received bytes of other types as the core does', async () => {
+		const { handler, server } = makeHandler()
+		const received: unknown[] = []
+		const onFrame = (node: unknown) => received.push(node)
+		const hello = randomBytes(40)
+		await handler.decodeFrame(new Uint16Array(frameBytes(hello)) as any, onFrame)
+		expect(received.map(frame => Buffer.from(frame as Uint8Array))).toEqual([hello])
+
+		received.length = 0
+		await handler.finishInit()
+		await handler.decodeFrame([...server.send(encodeBinaryNode(ack(1)))] as any, onFrame)
+		await handler.decodeFrame(new Uint16Array(server.send(encodeBinaryNode(ack(2)))) as any, onFrame)
+		await expect(handler.decodeFrame(null as any, onFrame)).rejects.toThrow(TypeError)
+		await handler.decodeFrame(server.send(encodeBinaryNode(ack(3))), onFrame)
+		expect(received).toEqual([ack(1), ack(2), ack(3)])
+	})
+
+	it('reads all frames when the caller uses its buffer again too early', async () => {
+		process.env.BAILEYS_CORE_NOISE_BACKEND = backend
+		await readFramesFromReusedBuffer()
 	})
 
 	it('delivers the frames before a damaged one, rejects that one, and still reads the next', async () => {

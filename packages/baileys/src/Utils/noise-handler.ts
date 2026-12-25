@@ -8,7 +8,7 @@ import type { BinaryNode } from '../WABinary'
 import { decodeBinaryNode } from '../WABinary'
 import { Curve } from './crypto'
 import type { ILogger } from './logger'
-import { FrameCodec, NodeNoiseTransport, shouldUseNodeNoiseTransport } from './noise-transport'
+import { asBytes, FrameCodec, NodeNoiseTransport, shouldUseNodeNoiseTransport } from './noise-transport'
 
 const IV_LENGTH = 12
 
@@ -144,8 +144,12 @@ export const makeNoiseHandler = ({
 	certificateRoot?: NoiseCertificateRoot
 }) => {
 	logger = logger.child({ class: 'ns' })
-	const session = runNoise(() => new NoiseSession(publicKey, NOISE_HEADER, routingInfo))
-	const frameCodec = new FrameCodec()
+	// baileys-core up to 0.6.1 can't hand over the keys
+	const session: NoiseSession & { finishInitWithKeys?: () => Uint8Array } = runNoise(
+		() => new NoiseSession(publicKey, NOISE_HEADER, routingInfo)
+	)
+	/** splits the received bytes into frames when Node decrypts them; `undefined` when the core does both */
+	const frameCodec = 'finishInitWithKeys' in session && shouldUseNodeNoiseTransport() ? new FrameCodec() : undefined
 	/** encrypts and decrypts after the handshake; `undefined` until then, and when the core does it */
 	let transport: NodeNoiseTransport | undefined
 	let isFinished = false
@@ -160,23 +164,50 @@ export const makeNoiseHandler = ({
 		transport ? transport.decrypt(data) : runNoise(() => session.decrypt(data))
 	const mixIntoKey = (data: Uint8Array) => runNoise(() => session.mixIntoKey(data))
 
+	const feedFrames = (data: Uint8Array) => {
+		if (frameCodec) {
+			// during the handshake a frame can wait for the next call, when the caller may have used its buffer again
+			frameCodec.feed(isFinished ? data : Buffer.from(asBytes(data)))
+		} else {
+			runNoise(() => session.feedFrames(data))
+		}
+	}
+
+	/** Returns the next received frame. After the handshake it is decrypted. */
+	const nextFrame = (): Uint8Array | undefined => {
+		if (!frameCodec) {
+			return runNoise(() => session.nextFrameRaw())
+		}
+
+		const frame = frameCodec.nextFrame()
+		if (!frame || !transport) {
+			return frame && new Uint8Array(frame)
+		}
+
+		try {
+			return transport.decrypt(frame)
+		} finally {
+			// the caller may use its buffer again while this frame is unpacked, or after an error
+			frameCodec.detach()
+		}
+	}
+
 	const drainFrames = async (onFrame: OnNoiseFrame) => {
-		let rawFrame = frameCodec.nextFrame()
+		let rawFrame = nextFrame()
 		while (rawFrame) {
-			const frame = isFinished ? await decodeBinaryNode(asBuffer(decrypt(rawFrame))) : new Uint8Array(rawFrame)
+			const frame = isFinished ? await decodeBinaryNode(asBuffer(rawFrame)) : rawFrame
 			if (logger.level === 'trace') {
 				logger.trace({ msg: frame instanceof Uint8Array ? undefined : frame.attrs.id }, 'recv frame')
 			}
 
 			onFrame(frame)
-			rawFrame = frameCodec.nextFrame()
+			rawFrame = nextFrame()
 		}
 	}
 
 	const startTransport = () => {
-		// baileys-core up to 0.6.1 can't hand over the keys, so it encrypts the frames itself
-		if ('finishInitWithKeys' in session && shouldUseNodeNoiseTransport()) {
-			const state = runNoise(() => session.finishInitWithKeys())
+		if (frameCodec) {
+			const state = runNoise(() => session.finishInitWithKeys!())
 			transport = new NodeNoiseTransport(state.subarray(0, 32), state.subarray(32, 64), state.subarray(64))
 			state.fill(0)
 		} else {
@@ -228,19 +259,13 @@ export const makeNoiseHandler = ({
 		 */
 		decodeFrame: (data: Buffer | Uint8Array, onFrame: OnNoiseFrame) =>
 			decodeFrameMutex.runExclusive(async () => {
-				// during the handshake a frame can wait for the next call, when the caller may have used its buffer again
-				frameCodec.feed(isFinished ? data : Buffer.from(data))
+				feedFrames(data)
 				if (waitingForClientFinish) {
 					pendingOnFrame = onFrame
 					return
 				}
 
-				try {
-					await drainFrames(onFrame)
-				} catch (error) {
-					frameCodec.detach()
-					throw error
-				}
+				await drainFrames(onFrame)
 			})
 	}
 }

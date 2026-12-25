@@ -47,6 +47,20 @@ export const shouldUseNodeNoiseTransport = (): boolean => {
 }
 
 /**
+ * Reads what a caller without types passes, as the core does: each element is one byte. An empty array is copied too,
+ * because `set` throws when its memory was transferred away.
+ */
+export const asBytes = (data: ArrayLike<number>): Uint8Array => {
+	if (data instanceof Uint8Array && data.length) {
+		return data
+	}
+
+	const bytes = new Uint8Array(data.length)
+	bytes.set(data)
+	return bytes
+}
+
+/**
  * Splits the received bytes into frames: 3 bytes with the length, then the frame.
  *
  * A frame that arrives in one chunk is handed out as a view of that chunk. Only a frame that is split over chunks is
@@ -56,6 +70,8 @@ export const shouldUseNodeNoiseTransport = (): boolean => {
 export class FrameCodec {
 	private chunk: Uint8Array = EMPTY_BYTES
 	private offset = 0
+	/** whether the caller can no longer change the bytes in `chunk` and `later` */
+	private isDetached = true
 	/** chunks that arrived before the frames of the ones before them were read */
 	private readonly later: Uint8Array[] = []
 	/** how many bytes of the split frame are there, its 3 length bytes included */
@@ -64,10 +80,12 @@ export class FrameCodec {
 	private split: Uint8Array = EMPTY_BYTES
 
 	feed(data: Uint8Array): void {
+		data = asBytes(data)
 		if (data.length === 0) {
 			return
 		}
 
+		this.isDetached = false
 		if (this.offset === this.chunk.length && !this.later.length) {
 			this.chunk = data
 			this.offset = 0
@@ -78,6 +96,15 @@ export class FrameCodec {
 
 	/** Copies what is not read yet, so that the caller can use the memory of its chunks again. */
 	detach(): void {
+		if (this.isDetached) {
+			return
+		}
+
+		this.isDetached = true
+		if (this.offset === this.chunk.length && !this.later.length) {
+			return
+		}
+
 		this.chunk = Buffer.concat([this.chunk.subarray(this.offset), ...this.later])
 		this.offset = 0
 		this.later.length = 0
@@ -182,7 +209,7 @@ export class NodeNoiseTransport {
 	}
 
 	encrypt(data: Uint8Array): Buffer<ArrayBuffer> {
-		return this.seal(data, 0)
+		return this.seal(asBytes(data), 0)
 	}
 
 	/** Encrypts `data` and leaves `prefixLength` bytes in front of it for the caller to write. */
@@ -202,6 +229,7 @@ export class NodeNoiseTransport {
 	}
 
 	decrypt(data: Uint8Array): Buffer {
+		data = asBytes(data)
 		if (this.readCounter >= MAX_NOISE_COUNTER) {
 			throw new Error('Noise read counter exhausted')
 		}
@@ -227,6 +255,7 @@ export class NodeNoiseTransport {
 	}
 
 	encodeFrame(data: Uint8Array): Buffer<ArrayBuffer> {
+		data = asBytes(data)
 		// before the frame gets its number: the server would miss a number that was never sent
 		const length = data.length + GCM_TAG_LEN
 		if (length >= FRAME_MAX_SIZE) {
