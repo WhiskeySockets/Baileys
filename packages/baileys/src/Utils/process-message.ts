@@ -1,7 +1,9 @@
 import { Boom } from '@hapi/boom'
+import { setTimeout as wait } from 'node:timers/promises'
 import { proto } from 'protococktail'
 import type {
 	AuthenticationCreds,
+	BaileysEventEmitter,
 	CacheStore,
 	Chat,
 	CoreEventSink,
@@ -656,6 +658,50 @@ const emitChatTheme = (message: WAMessage, ev: CoreEventSink, meId: string) => {
 	}
 }
 
+const historyNetworkErrors = new Set([
+	'ECONNRESET',
+	'ECONNREFUSED',
+	'EAI_AGAIN',
+	'ENETUNREACH',
+	'EHOSTUNREACH',
+	'ETIMEDOUT',
+	'UND_ERR_CONNECT_TIMEOUT',
+	'UND_ERR_HEADERS_TIMEOUT',
+	'UND_ERR_BODY_TIMEOUT',
+	'UND_ERR_SOCKET'
+])
+
+const isHistoryNetworkError = (err: unknown) => {
+	if (!(err instanceof Error) || err.name === 'AbortError' || err instanceof Boom) return false
+	const cause = 'cause' in err && err.cause instanceof Error ? err.cause : err
+	return 'code' in cause && typeof cause.code === 'string' && historyNetworkErrors.has(cause.code)
+}
+
+// Like WAWebHandleHistorySyncChunk, retry only the bootstrap download. Keep storage and event delivery outside the loop.
+const readHistoryChunk = async (
+	msg: proto.Message.IHistorySyncNotification,
+	options: RequestInit,
+	ev: CoreEventSink,
+	logger?: ILogger,
+	host?: string
+) => {
+	const { syncType, chunkOrder } = msg
+	const bootstrap =
+		syncType === proto.Message.HistorySyncType.INITIAL_BOOTSTRAP && !msg.initialHistBootstrapInlinePayload
+	for (let attempts = 1; ; attempts++) {
+		try {
+			return await downloadAndProcessHistorySyncNotification(msg, options, logger, host)
+		} catch (err) {
+			const retriable = !options.signal?.aborted && isHistoryNetworkError(err)
+			if (!bootstrap || !retriable || attempts >= 3) {
+				;(ev as BaileysEventEmitter).emit('messaging-history.error', { syncType, chunkOrder, retriable, attempts })
+				throw err
+			}
+			await wait(500 * attempts, undefined, { signal: options.signal ?? undefined })
+		}
+	}
+}
+
 const processMessage = async (
 	message: WAMessage,
 	{
@@ -818,7 +864,8 @@ const processMessage = async (
 
 					logger?.info(
 						{
-							histNotification,
+							syncType: histNotification.syncType,
+							chunkOrder: histNotification.chunkOrder,
 							process,
 							id: message.key.id
 						},
@@ -826,12 +873,7 @@ const processMessage = async (
 					)
 
 					if (process) {
-						const data = await downloadAndProcessHistorySyncNotification(
-							histNotification,
-							options,
-							logger,
-							getMediaHost?.()
-						)
+						const data = await readHistoryChunk(histNotification, options, ev, logger, getMediaHost?.())
 
 						if (data.lidPnMappings?.length) {
 							logger?.debug({ count: data.lidPnMappings.length }, 'processing LID-PN mappings from history sync')

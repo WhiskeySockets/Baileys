@@ -121,6 +121,17 @@ export type BaileysEventMap = BusinessEventMap & {
 		/** The ID `fetchMessageHistory()` returned, when this answers such a request. */
 		peerDataRequestSessionId?: string | null
 	}
+	/** A history chunk could not be downloaded or decoded. No partial data was imported. */
+	'messaging-history.error': {
+		/** Kind of history requested by the phone. */
+		syncType?: proto.Message.HistorySyncType | null
+		/** Chunk number from the notification. */
+		chunkOrder?: number | null
+		/** Whether the failure looks like a temporary network error. */
+		retriable: boolean
+		/** Number of attempts, including the original download. */
+		attempts: number
+	}
 	/** One kind of history sync finished, or stopped sending more. */
 	'messaging-history.status': {
 		/** Which sync phase this status refers to. */
@@ -541,6 +552,7 @@ export type CoreEventMap = Omit<
 	| keyof BusinessEventMap
 	| 'stickers.favorite'
 	| 'stickers.remove-recent'
+	| 'messaging-history.error'
 	| 'call-log.sync'
 	| 'event.notification'
 	| 'chats.lock-settings'

@@ -1,6 +1,7 @@
 import { jest } from '@jest/globals'
 import { createCipheriv } from 'crypto'
 import { EventEmitter } from 'events'
+import { deflateSync } from 'node:zlib'
 import { proto } from 'protococktail'
 import type { ChatMutation, WAPatchCreate, WAPatchName } from '../../Types'
 import { type BinaryNode, getBinaryNodeChild } from '../../WABinary'
@@ -574,4 +575,50 @@ describe('upsertChatNote', () => {
 		}
 		expect(requests).toHaveLength(0)
 	})
+})
+
+it('imports a recovered bootstrap chunk once, even if the notification is redelivered', async () => {
+	const { sock, ev } = await setup()
+	const syncType = proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP
+	const mediaKey = Buffer.alloc(32, 3)
+	const { cipherKey, iv, macKey } = await getMediaKeys(mediaKey, 'md-msg-hist')
+	const plain = deflateSync(proto.HistorySync.encode({ syncType, conversations: [{ id: 'customer@lid' }] }).finish())
+	const cipher = createCipheriv('aes-256-cbc', cipherKey!, iv!)
+	const enc = Buffer.concat([cipher.update(plain), cipher.final()])
+	const body = Buffer.concat([enc, hmacSign(Buffer.concat([iv!, enc]), macKey!).subarray(0, 10)])
+	const fetchMock = jest
+		.spyOn(globalThis, 'fetch')
+		.mockRejectedValueOnce(Object.assign(new Error('connection reset'), { code: 'ECONNRESET' }))
+		.mockResolvedValueOnce(new Response(new Uint8Array(body)))
+	cleanup.push(() => {
+		fetchMock.mockRestore()
+	})
+	const msg = {
+		key: { id: 'history', remoteJid: me.id, fromMe: true },
+		messageTimestamp: 1700000000,
+		message: {
+			protocolMessage: {
+				type: proto.Message.ProtocolMessage.Type.HISTORY_SYNC_NOTIFICATION,
+				historySyncNotification: {
+					syncType: proto.Message.HistorySyncType.INITIAL_BOOTSTRAP,
+					directPath: '/history',
+					mediaKey,
+					chunkOrder: 0
+				}
+			}
+		}
+	}
+	const imports: unknown[] = []
+	const statuses: unknown[] = []
+	const errors: unknown[] = []
+	ev.on('messaging-history.set', data => imports.push(data))
+	ev.on('messaging-history.status', data => statuses.push(data))
+	ev.on('messaging-history.error', data => errors.push(data))
+	await sock.upsertInboundMessage(msg, 'notify')
+	await sock.upsertInboundMessage(msg, 'notify')
+	ev.flush()
+	expect(fetchMock).toHaveBeenCalledTimes(2)
+	expect(imports).toMatchObject([{ chats: [{ id: 'customer@lid' }], isLatest: true }])
+	expect(statuses).toEqual([{ syncType, status: 'complete', explicit: true }])
+	expect(errors).toEqual([])
 })

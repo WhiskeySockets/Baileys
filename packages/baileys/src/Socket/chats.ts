@@ -202,6 +202,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		initialBootstrapComplete: false,
 		recentSyncComplete: false
 	}
+	let historyDownloads: AbortController | undefined
+	const historyDownloadOptions = () => {
+		const { signal } = (historyDownloads ??= new AbortController())
+		return {
+			...downloadOptions,
+			signal: downloadOptions.signal ? AbortSignal.any([signal, downloadOptions.signal]) : signal
+		}
+	}
 	let historySyncPausedTimeout: NodeJS.Timeout | undefined
 
 	// Collections blocked on missing app state sync keys (mirrors WA Web's "Blocked" state).
@@ -2112,7 +2120,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				creds: authState.creds,
 				keyStore: authState.keys,
 				logger,
-				options: downloadOptions,
+				options:
+					shouldProcessHistoryMsg && !historyMsg?.initialHistBootstrapInlinePayload
+						? historyDownloadOptions()
+						: downloadOptions,
 				getMessage,
 				// Thread the per-socket media-CDN host into
 				// history-sync downloads inside processMessage.
@@ -2282,6 +2293,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	})
 
 	registerConnectionEndHandler(() => {
+		historyDownloads?.abort()
+		historyDownloads = undefined
 		appStateConnection += 1
 		if (awaitingSyncTimeout) {
 			clearTimeout(awaitingSyncTimeout)
