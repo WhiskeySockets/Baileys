@@ -473,6 +473,16 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 			throw new Boom('Product visibility update failed', { statusCode: 502 })
 	}
 
+	const setCartEnabled = async (enabled: boolean) => {
+		if (typeof enabled !== 'boolean') throw new Boom('Expected a cart setting', { statusCode: 400 })
+		const response = await businessGraphQL.executeCatalogMutation<{
+			xfb_whatsapp_smb_commerce_settings?: { cart_enabled?: boolean }
+		}>(QueryIds.CATALOG_CART_ENABLED, { biz_jid: checkedCatalogJid(), cart_enabled: enabled })
+		const value = response.xfb_whatsapp_smb_commerce_settings?.cart_enabled
+		if (typeof value !== 'boolean') throw new Boom('Missing cart setting', { statusCode: 502 })
+		return value
+	}
+
 	const getOrderDetails = async (orderId: string, tokenBase64: string, sellerJid?: string) => {
 		if (sellerJid) {
 			const response = await businessGraphQL.executeCatalogQuery<{
@@ -611,6 +621,7 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 		deleteCollections,
 		reorderCollections,
 		setProductVisibility,
+		setCartEnabled,
 		getOrderDetails,
 		getCatalog,
 		getCollections,

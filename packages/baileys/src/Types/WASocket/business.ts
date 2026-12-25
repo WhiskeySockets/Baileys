@@ -93,6 +93,9 @@ export type WASocketBusiness = {
 	/** Shows a product to customers when visible is true. Pass false to hide it. */
 	setProductVisibility: (productId: string, visible: boolean) => Promise<void>
 
+	/** Enables or disables your catalog's shopping cart and returns the setting WhatsApp reports. */
+	setCartEnabled: (enabled: boolean) => Promise<boolean>
+
 	/**
 	 * Fetches the products in a catalog, one page at a time.
 	 *

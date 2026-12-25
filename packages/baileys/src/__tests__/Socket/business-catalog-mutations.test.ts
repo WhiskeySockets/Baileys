@@ -179,6 +179,17 @@ describe('business catalog mutations over Facebook GraphQL', () => {
 		}
 	})
 
+	it('accepts false as a cart setting and rejects an absent value', async () => {
+		serveTokens(['token', 'actor'])
+		fetchMock
+			.mockResolvedValueOnce(graphResponse({ data: { xfb_whatsapp_smb_commerce_settings: { cart_enabled: false } } }))
+			.mockResolvedValueOnce(graphResponse({ data: {} }))
+		await expect(sock.setCartEnabled(false)).resolves.toBe(false)
+		expect(sentGraph(0).body.doc_id).toBe('9797519763673469')
+		expect(sentGraph(0).body.variables).toEqual({ input: { actor_id: 'actor', biz_jid: ME_LID, cart_enabled: false } })
+		await expect(sock.setCartEnabled(true)).rejects.toMatchObject({ output: { statusCode: 502 } })
+	})
+
 	afterAll(() => fetchMock.mockRestore())
 
 	it('uses the doc ids WA Web ships', () => {
