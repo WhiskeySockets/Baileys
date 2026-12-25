@@ -33,6 +33,24 @@ export type CommunitySubgroupCount = {
 	participantCount: number
 }
 
+/** Subgroup details you can inspect before joining. */
+export type CommunityGroupInfo = GroupMetadata & {
+	/** Whether a request to join is pending. */
+	membershipApprovalRequest: boolean
+	/** Whether an admin request is required. */
+	adminRequestRequired: boolean
+	/** Whether the group is hidden. */
+	hiddenSubgroup: boolean
+}
+
+/** The server's response to a subgroup join. */
+export type CommunityJoinResult = {
+	/** The subgroup you asked to join. */
+	jid: string
+	/** A pending request does not grant membership. */
+	outcome: 'joined' | 'pending'
+}
+
 /** A group in a community. */
 export type LinkedGroup = {
 	/** The group's JID. */
@@ -65,6 +83,30 @@ export type CommunityLinkedGroups = {
  * @see https://baileys.wiki/features/communities
  */
 export type WASocketCommunities = {
+	/**
+	 * Previews a subgroup without joining it.
+	 *
+	 * @param parent - the community JID
+	 * @param child - the subgroup JID
+	 * @param hint - a subgroup you already belong to
+	 * @returns subgroup details and the state of your request to join
+	 */
+	communityGroupInfo: (parent: string, child: string, hint?: string) => Promise<CommunityGroupInfo>
+
+	/**
+	 * Joins a subgroup or asks its admins for approval.
+	 *
+	 * @param parent - the community JID
+	 * @param child - the subgroup JID
+	 * @param kind - use `default_sub_group` for announcements and `sub_group` for other groups
+	 * @returns whether you joined or are waiting for approval
+	 */
+	communityJoinGroup: (
+		parent: string,
+		child: string,
+		kind?: 'sub_group' | 'default_sub_group'
+	) => Promise<CommunityJoinResult>
+
 	/**
 	 * Lists visible subgroups, starting with the announcements group.
 	 *

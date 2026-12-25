@@ -1,6 +1,8 @@
 import { Boom } from '@hapi/boom'
 import { proto } from 'protococktail'
 import {
+	type CommunityGroupInfo,
+	type CommunityJoinResult,
 	type CommunitySubgroup,
 	type CommunitySubgroupCount,
 	type GroupMetadata,
@@ -312,6 +314,42 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 				if (!Number.isSafeInteger(participantCount) || participantCount < 0) throw malformedCommunityReply()
 				return { id, participantCount }
 			})
+		},
+		communityGroupInfo: async (parent: string, child: string, hint?: string): Promise<CommunityGroupInfo> => {
+			checkGroups(parent, child)
+			if (hint !== undefined) checkGroups(hint)
+			const result = await communityQuery(parent, 'get', [
+				{ tag: 'query_linked', attrs: { type: 'sub_group', jid: child, ...(hint ? { sub_group_jid: hint } : {}) } }
+			])
+			const linked = getBinaryNodeChild(result, 'linked_group')
+			const group = getBinaryNodeChild(linked, 'group')
+			if (!linked || linked.attrs.jid !== child || !group?.attrs.id) throw malformedCommunityReply()
+			const metadata = extractGroupMetadata(linked)
+			if (metadata.id !== child) throw malformedCommunityReply()
+			const request = getBinaryNodeChild(group, 'membership_approval_request')
+			const mode = getBinaryNodeChild(group, 'membership_approval_mode')
+			return {
+				...metadata,
+				linkedParent: parent,
+				joinApprovalMode: getBinaryNodeChild(mode, 'group_join')?.attrs.state === 'on',
+				membershipApprovalRequest: !!request && request.attrs.error !== '304',
+				adminRequestRequired: !!getBinaryNodeChild(group, 'admin_request_required'),
+				hiddenSubgroup: !!getBinaryNodeChild(group, 'hidden_group')
+			}
+		},
+		communityJoinGroup: async (
+			parent: string,
+			child: string,
+			kind: 'sub_group' | 'default_sub_group' = 'sub_group'
+		): Promise<CommunityJoinResult> => {
+			checkGroups(parent, child)
+			if (kind !== 'sub_group' && kind !== 'default_sub_group')
+				throw new Boom('Invalid subgroup type', { statusCode: 400 })
+			const result = await communityQuery(parent, 'set', [
+				{ tag: 'join_linked_group', attrs: { type: kind, jid: child } }
+			])
+			if (result?.tag !== 'iq' || result.attrs.type !== 'result') throw malformedCommunityReply()
+			return { jid: child, outcome: getBinaryNodeChild(result, 'membership_approval_request') ? 'pending' : 'joined' }
 		},
 		communityFetchLinkedGroups: async (jid: string) => {
 			let communityJid = jid

@@ -433,3 +433,82 @@ describe('community directory', () => {
 		}
 	})
 })
+
+describe('linked subgroup membership', () => {
+	it('previews the requested group and distinguishes a 304 from a pending request', async () => {
+		const { sock, teardown } = await setup()
+		try {
+			const preview = (jid: string, attrs: Record<string, string>) => (request: BinaryNode) =>
+				iqResult(request, [
+					{
+						tag: 'linked_group',
+						attrs: { jid },
+						content: [
+							{
+								tag: 'group',
+								attrs: { id: '101', subject: 'General', size: '12' },
+								content: [
+									{
+										tag: 'membership_approval_mode',
+										attrs: {},
+										content: [{ tag: 'group_join', attrs: { state: 'on' } }]
+									},
+									{ tag: 'membership_approval_request', attrs },
+									{ tag: 'admin_request_required', attrs: {} },
+									{ tag: 'hidden_group', attrs: {} },
+									{ tag: 'suspended', attrs: {} }
+								]
+							}
+						]
+					}
+				])
+			reply = preview(group, { error: '304' })
+			expect(await sock.communityGroupInfo(parent, group, hint)).toMatchObject({
+				id: group,
+				linkedParent: parent,
+				subject: 'General',
+				size: 12,
+				joinApprovalMode: true,
+				membershipApprovalRequest: false,
+				adminRequestRequired: true,
+				hiddenSubgroup: true,
+				suspended: true
+			})
+			expect(sent.at(-1)).toMatchObject({
+				attrs: { to: parent, xmlns: 'w:g2', type: 'get' },
+				content: [{ tag: 'query_linked', attrs: { type: 'sub_group', jid: group, sub_group_jid: hint } }]
+			})
+			reply = preview(group, {})
+			expect((await sock.communityGroupInfo(parent, group)).membershipApprovalRequest).toBe(true)
+			reply = preview(hint, {})
+			await expect(sock.communityGroupInfo(parent, group)).rejects.toMatchObject({ output: { statusCode: 502 } })
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('distinguishes a pending request from joining the announcements group and propagates refusals', async () => {
+		const { sock, teardown } = await setup()
+		try {
+			reply = request => iqResult(request, [{ tag: 'membership_approval_request', attrs: {} }])
+			expect(await sock.communityJoinGroup(parent, group)).toEqual({ jid: group, outcome: 'pending' })
+			expect(sent.at(-1)).toMatchObject({
+				attrs: { to: parent, xmlns: 'w:g2', type: 'set' },
+				content: [{ tag: 'join_linked_group', attrs: { type: 'sub_group', jid: group } }]
+			})
+			reply = request => iqResult(request, [])
+			expect(await sock.communityJoinGroup(parent, hint, 'default_sub_group')).toEqual({ jid: hint, outcome: 'joined' })
+			expect(sent.at(-1)?.content).toMatchObject([
+				{ tag: 'join_linked_group', attrs: { type: 'default_sub_group', jid: hint } }
+			])
+			reply = request => ({
+				tag: 'iq',
+				attrs: { id: request.attrs.id ?? '', type: 'error' },
+				content: [{ tag: 'error', attrs: { code: '403', text: 'forbidden' } }]
+			})
+			await expect(sock.communityJoinGroup(parent, group)).rejects.toThrow('forbidden')
+		} finally {
+			await teardown()
+		}
+	})
+})
