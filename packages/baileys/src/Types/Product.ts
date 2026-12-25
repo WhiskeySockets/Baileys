@@ -169,3 +169,47 @@ export type CollectionResult = {
 	/** WhatsApp's review status. */
 	reviewStatus: string
 }
+
+/** A product option selected by a customer. */
+export type ProductVariantProperty = {
+	/** The option, such as size. */
+	name: string
+	/** The selected value. */
+	value: string
+}
+
+/** Current cart values from WhatsApp. Amounts retain the server's precision. */
+export type RefreshedCart = {
+	/** Totals as returned by WhatsApp, when available. */
+	price: {
+		/** Total amount. */
+		total?: string
+		/** Subtotal before adjustments. */
+		subtotal?: string
+		/** Currency code. */
+		currency?: string
+		/** Whether a price could be calculated. */
+		status?: string
+	}
+	/** Current prices and availability for the requested products. */
+	products: {
+		/** Product ID. */
+		id: string
+		/** Product name. */
+		name?: string
+		/** Unit price. */
+		price?: string
+		/** Currency code. */
+		currency?: string
+		/** Current availability. */
+		status?: string
+		/** Maximum quantity available. */
+		maxAvailable?: number
+		/** Promotional price and dates. */
+		salePrice?: { price?: string; startDate?: string; endDate?: string }
+		/** First image, if supplied. */
+		imageUrl?: string
+		/** Selected variant options. */
+		properties: ProductVariantProperty[]
+	}[]
+}

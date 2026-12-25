@@ -152,6 +152,54 @@ describe('business catalog over GraphQL HTTP', () => {
 		await expect(sock.getCollection('c', { jid: OTHER })).rejects.toMatchObject({ output: { statusCode: 502 } })
 	})
 
+	it('refreshes cart items without placing an order or using seller credentials', async () => {
+		const cart = {
+			price_details: { total_amount: '4500', subtotal_amount: 4500, currency: 'EUR' },
+			products: [
+				{
+					id: 'a',
+					price: '5000',
+					sale_price: { price: 4500 },
+					max_available: 0,
+					product_availability: 'OUT_OF_STOCK',
+					variant_info: { variant_properties: [{ name: 'Size', value: 'S' }, { name: 'Color' }] }
+				}
+			]
+		}
+		fetchMock.mockResolvedValueOnce(graphResponse({ data: { xwa_checkout_refresh_cart: { cart } } }))
+		expect(await sock.refreshCart(OTHER, ['a'])).toMatchObject({
+			price: { total: '4500', subtotal: '4500', currency: 'EUR' },
+			products: [
+				{
+					id: 'a',
+					price: '5000',
+					salePrice: { price: '4500' },
+					maxAvailable: 0,
+					status: 'OUT_OF_STOCK',
+					properties: [{ name: 'Size', value: 'S' }]
+				}
+			]
+		})
+		expect(sentGraph(0).url).toBe(WHATSAPP_CATALOG_GRAPHQL_ENDPOINT)
+		expect(sentGraph(0).body.doc_id).toBe('26249779981350522')
+		expect(sentGraph(0).body.variables).toEqual({
+			request: {
+				cart: {
+					jid: OTHER,
+					products: [{ id: 'a' }],
+					image_dimensions: { width: 100, height: 100 },
+					variant_info_fields: 'variant_properties'
+				}
+			}
+		})
+		expect(query).not.toHaveBeenCalled()
+		fetchMock.mockResolvedValueOnce(
+			graphResponse({ data: { xwa_checkout_refresh_cart: { cart: { products: [{}] } } } })
+		)
+		await expect(sock.refreshCart(OTHER, ['a'])).rejects.toMatchObject({ output: { statusCode: 502 } })
+		await expect(sock.refreshCart(OTHER, [])).rejects.toMatchObject({ output: { statusCode: 400 } })
+	})
+
 	afterAll(() => fetchMock.mockRestore())
 
 	it('uses the query ids WA Web ships', () => {

@@ -5,6 +5,7 @@ import {
 	type CollectionUpdate,
 	type CollectionResult,
 	type GetCatalogOptions,
+	type RefreshedCart,
 	type ProductCreate,
 	type ProductUpdate,
 	QueryIds,
@@ -14,6 +15,8 @@ import {
 import type { UpdateBussinesProfileProps } from '../Types/Bussines'
 import { getRawMediaUploadData } from '../Utils'
 import {
+	type GraphQLCart,
+	parseCartGraphQL,
 	type GraphQLCatalogProduct,
 	type GraphQLCatalogResponse,
 	type GraphQLCollection,
@@ -483,6 +486,23 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 		return value
 	}
 
+	const refreshCart = async (sellerJid: string, productIds: readonly string[]): Promise<RefreshedCart> => {
+		checkIds(productIds)
+		const jid = checkedCatalogJid(sellerJid)
+		const response = await businessGraphQL.executeCatalogQuery<{ xwa_checkout_refresh_cart?: { cart?: GraphQLCart } }>(
+			QueryIds.CART_REFRESH,
+			{
+				cart: {
+					jid,
+					products: productIds.map(id => ({ id })),
+					image_dimensions: productImageDimensions,
+					variant_info_fields: 'variant_properties'
+				}
+			}
+		)
+		return parseCartGraphQL(response.xwa_checkout_refresh_cart?.cart)
+	}
+
 	const getOrderDetails = async (orderId: string, tokenBase64: string, sellerJid?: string) => {
 		if (sellerJid) {
 			const response = await businessGraphQL.executeCatalogQuery<{
@@ -622,6 +642,7 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 		reorderCollections,
 		setProductVisibility,
 		setCartEnabled,
+		refreshCart,
 		getOrderDetails,
 		getCatalog,
 		getCollections,

@@ -114,6 +114,8 @@ export enum QueryIds {
 	CATALOG_PRODUCT_VISIBILITY = '9665162096898581',
 	/** WAWebBizCatalogManagementUpdateCommerceSettingsMutation. */
 	CATALOG_CART_ENABLED = '9797519763673469',
+	/** WAWebBizGraphQLRefreshCartJobQuery. */
+	CART_REFRESH = '26249779981350522',
 	/** WAWebBizQueryOrderJobQuery, sent to WhatsApp's catalog GraphQL API. */
 	ORDER_GET = '40795156080097952'
 }

@@ -10,6 +10,7 @@ import type {
 	CollectionResult,
 	CatalogCollection,
 	GetCatalogOptions,
+	RefreshedCart,
 	OrderDetails,
 	Product,
 	ProductCreate,
@@ -95,6 +96,9 @@ export type WASocketBusiness = {
 
 	/** Enables or disables your catalog's shopping cart and returns the setting WhatsApp reports. */
 	setCartEnabled: (enabled: boolean) => Promise<boolean>
+
+	/** Checks prices and availability for product IDs in a seller's cart without placing an order. */
+	refreshCart: (sellerJid: string, productIds: readonly string[]) => Promise<RefreshedCart>
 
 	/**
 	 * Fetches the products in a catalog, one page at a time.
