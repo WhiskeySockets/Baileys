@@ -1,6 +1,7 @@
 import { jest } from '@jest/globals'
 import { EventEmitter } from 'node:events'
 import P from 'pino'
+import type { proto } from 'protococktail'
 import type { AnyMessageContent, MiscMessageGenerationOptions, NativeFlowButton, NativeFlowOptions } from '../../Types'
 import { makeEventBuffer } from '../../Utils/event-buffer'
 import { makeKeyedMutex } from '../../Utils/make-mutex'
@@ -207,6 +208,31 @@ describe('details of the sent stanza', () => {
 		])('refuses %s instead of naming it', async (_, buttons) => {
 			await expect(pay(peerChat, 'interactive', buttons)).rejects.toMatchObject({ output: { statusCode: 400 } })
 			expect(sendNode).not.toHaveBeenCalled()
+		})
+	})
+	describe('wrapped media', () => {
+		const relay = async (message: proto.IMessage) => {
+			await sock.relayMessage(peerChat, message, { messageId: 'MEDIA' })
+			const node = sendNode.mock.calls.at(-1)![0]
+			const to = getBinaryNodeChild(getBinaryNodeChild(node, 'participants'), 'to')
+			return { node, enc: getBinaryNodeChild(to, 'enc') }
+		}
+
+		it('sends a document with a caption as a document', async () => {
+			const { node, enc } = await relay({
+				documentWithCaptionMessage: { message: { documentMessage: { caption: 'report' } } }
+			})
+			expect(node.attrs.type).toBe('media')
+			expect(enc?.attrs.mediatype).toBe('document')
+		})
+
+		it('marks a voice note that plays once', async () => {
+			const { node, enc } = await relay({
+				viewOnceMessageV2Extension: { message: { audioMessage: { ptt: true, viewOnce: true } } }
+			})
+			expect(node.attrs.type).toBe('media')
+			expect(enc?.attrs.mediatype).toBe('ptt')
+			expect(getBinaryNodeChild(node, 'meta')?.attrs).toEqual({ view_once: 'true' })
 		})
 	})
 })

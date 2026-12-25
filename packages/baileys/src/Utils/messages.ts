@@ -1141,7 +1141,17 @@ export const generateWAMessageContent = async (
 	}
 
 	if (hasOptionalProperty(message, 'viewOnce') && !!message.viewOnce) {
-		m = { viewOnceMessage: { message: m } }
+		// WhatsApp puts a voice note that can be played once in a wrapper of its own (WAWebE2EProtoGenerator)
+		m = m.audioMessage?.ptt ? { viewOnceMessageV2Extension: { message: m } } : { viewOnceMessage: { message: m } }
+	}
+
+	if (m.documentMessage?.caption) {
+		// the caption of a document only shows up inside this wrapper (WAWebE2EProtoGenerator)
+		const { messageContextInfo, ...documentContent } = m
+		m = {
+			documentWithCaptionMessage: { message: documentContent },
+			...(messageContextInfo ? { messageContextInfo } : {})
+		}
 	}
 
 	if (
