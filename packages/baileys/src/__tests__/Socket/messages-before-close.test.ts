@@ -378,6 +378,23 @@ describe('a message that is not being processed yet when the connection ends', (
 		}
 	})
 
+	it('is still read after a logout, as the server does not send it again', async () => {
+		const { sock, ws, seen, startMessage, finishDecryption, closed, teardown } = await setup({ autoConnect: false })
+		try {
+			await startMessage(textMessage('FIRST'))
+			ws.emit('CB:message', textMessage('WAITS'))
+			await sleep(20)
+			void sock.logout()
+			await sleep(20)
+			finishDecryption()
+			await closed()
+			await until(() => seen.length === 3)
+			expect(seen).toEqual(['FIRST', 'close', 'WAITS'])
+		} finally {
+			await teardown()
+		}
+	})
+
 	it('is left alone when its turn only comes on the next connection', async () => {
 		const { sock, ws, seen, decrypted, startMessage, finishDecryption, teardown } = await setup({ autoConnect: false })
 		try {

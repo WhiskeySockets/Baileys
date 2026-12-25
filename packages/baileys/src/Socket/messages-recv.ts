@@ -25,7 +25,7 @@ import type {
 	WAMessageKey,
 	WAPatchName
 } from '../Types'
-import { ReachoutTimelockEnforcementType, WAMessageStatus, WAMessageStubType } from '../Types'
+import { DisconnectReason, ReachoutTimelockEnforcementType, WAMessageStatus, WAMessageStubType } from '../Types'
 import {
 	ACCOUNT_RESTRICTED_TEXT,
 	aesDecryptCTR,
@@ -3220,8 +3220,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	/** messages that are being processed, and must reach the app before the connection counts as closed */
 	const openMessages = new Set<symbol>()
 	let onMessagesDone: (() => void) | undefined
+	/** settles when the connection ends: whether the server sends again what was not answered. Unset before the first one. */
+	let isSentAgain: Promise<boolean> | undefined
+	let setSentAgain: ((isSentAgain: boolean) => void) | undefined
 	ws.on('open', () => {
 		isConnectionOver = false
+		isSentAgain = new Promise(resolve => (setSentAgain = resolve))
 	})
 
 	/**
@@ -3325,7 +3329,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 			const { fullMessage: msg, author } = decoded
 			await processMessageInTurn(node, msg.key.remoteJid, async () => {
-				const wasOpen = ws.isOpen
 				const result = await decryptMessageAddon(
 					{
 						key: msg.key,
@@ -3397,8 +3400,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						sendActiveReceipts ? undefined : 'inactive'
 					)
 				})
-				// the server sends it again, so the app would get it twice
-				if (!isAnswered && wasOpen && !ws.isOpen) return
+				// the app would get it twice
+				if (!isAnswered && !ws.isOpen && (await isSentAgain)) return
 				cleanMessage(msg, authState.creds.me!.id, authState.creds.me!.lid!)
 				await upsertInboundMessage(msg, node.attrs.offline ? 'append' : 'notify')
 			})
@@ -4140,9 +4143,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		identityAssertDebounce.close()
 	})
 
-	registerConnectionEndHandler(() => {
-		connectionEnds += 1
-		isConnectionOver = true
+	registerConnectionEndHandler(error => {
+		// after a logout the server sends nothing again, so messages that wait for their turn go on
+		const isLoggedOut = (error as Boom | undefined)?.output?.statusCode === DisconnectReason.loggedOut
+		if (!isLoggedOut) {
+			connectionEnds += 1
+			isConnectionOver = true
+		}
+
+		setSentAgain?.(!isLoggedOut)
 		requestedPlaceholderResends.clear()
 		sendActiveReceipts = false
 		passkeyRequiredNotified = false

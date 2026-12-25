@@ -1,10 +1,11 @@
+import { Boom } from '@hapi/boom'
 import { jest } from '@jest/globals'
 import { readFileSync } from 'fs'
 import { dirname, join } from 'path'
 import type { proto } from 'protococktail'
 import { fileURLToPath } from 'url'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { WAMessage, WAMessageKey } from '../../Types'
+import { DisconnectReason, type WAMessage, type WAMessageKey } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 /** In-memory socket client: never connects, records every frame the socket sends */
@@ -94,6 +95,15 @@ const botReply = (): BinaryNode => ({
 	]
 })
 
+const PARENT = { conversation: 'hi bot', messageContextInfo: { messageSecret: Buffer.from(vector.secret, 'hex') } }
+
+const watch = (sock: Awaited<ReturnType<typeof setup>>['sock']) => {
+	const seen: unknown[] = []
+	sock.ev.on('messages.upsert', ({ messages }) => seen.push(messages[0]!.message?.conversation))
+	sock.ev.on('connection.update', ({ connection }) => connection === 'close' && seen.push('close'))
+	return seen
+}
+
 describe('Meta AI msmsg replies', () => {
 	it('are decrypted with the secret of the message we sent the bot and upserted', async () => {
 		const getMessage = jest.fn(async (key: WAMessageKey) =>
@@ -116,17 +126,20 @@ describe('Meta AI msmsg replies', () => {
 	})
 
 	it.each([
-		['reach the app before the close when they were answered', undefined, ['hello from the bot', 'close']],
-		['are left to the second copy when the answer failed', new Error('write failed'), ['close']]
-	])('%s while the connection ended', async (_, writeError, expected) => {
-		const { sock, ws, teardown } = await setup(async () => ({
-			conversation: 'hi bot',
-			messageContextInfo: { messageSecret: Buffer.from(vector.secret, 'hex') }
-		}))
-		const seen: unknown[] = []
-		sock.ev.on('messages.upsert', ({ messages }) => seen.push(messages[0]!.message?.conversation))
-		sock.ev.on('connection.update', ({ connection }) => connection === 'close' && seen.push('close'))
+		['reach the app before the close when they were answered', undefined, undefined, ['hello from the bot', 'close']],
+		['are left to the second copy when the answer failed', new Error('write failed'), undefined, ['close']],
+		[
+			'reach the app when the answer failed because of a logout',
+			new Error('write failed'),
+			new Boom('Intentional Logout', { statusCode: DisconnectReason.loggedOut }),
+			['hello from the bot', 'close']
+		]
+	])('%s while the connection ended', async (_, writeError, reason, expected) => {
+		const { sock, ws, teardown } = await setup(async () => PARENT)
+		const seen = watch(sock)
 		try {
+			await settle(20)
+			ws.emit('open')
 			await settle(20)
 			const writes: Array<(err?: Error) => void> = (ws.unfinished = [])
 			ws.emit('CB:message', botReply())
@@ -134,14 +147,30 @@ describe('Meta AI msmsg replies', () => {
 			expect(writes).toHaveLength(1)
 
 			ws.connected = false
-			const ended = sock.end(undefined)
-			await settle()
-			expect(seen).toEqual([])
+			const ended = sock.end(reason)
 			writes[0]!(writeError)
 			await ended
 			expect(seen).toEqual(expected)
 		} finally {
 			ws.unfinished = undefined
+			await teardown()
+		}
+	})
+
+	it('are left to the second copy when their turn comes while the connection is closing', async () => {
+		const { sock, ws, teardown } = await setup(async () => PARENT)
+		const seen = watch(sock)
+		try {
+			await settle(20)
+			ws.emit('open')
+			await settle(20)
+			ws.connected = false
+			ws.emit('CB:message', botReply())
+			await settle()
+			await sock.end(undefined)
+			await settle()
+			expect(seen).toEqual(['close'])
+		} finally {
 			await teardown()
 		}
 	})
