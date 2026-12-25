@@ -39,7 +39,7 @@ describe('claimInboundMessage', () => {
 		const cache = makeHandledMessageCache(600)
 		const claim = (id: string) => claimInboundMessage({ key: { id, remoteJid: CHAT } } as WAMessage, cache, ME)
 		const [failed] = await Promise.all([claim('failed'), claim('handled')])
-		cache.del(failed.key!)
+		await cache.del(failed.key!)
 		expect((await claim('failed')).duplicate).toBe(false)
 		expect((await claim('handled')).duplicate).toBe(true)
 		await cache.close?.()
@@ -53,6 +53,7 @@ describe('claimInboundMessage', () => {
 			expect(await claim('filled')).toEqual({ duplicate: true })
 			expect(await claim('new')).toEqual({ duplicate: false, key: `new:${CHAT}:${CHAT}` })
 			expect(cache.size).toBe(2)
+			if (cache instanceof TtlCache) cache.close()
 		}
 	})
 })
