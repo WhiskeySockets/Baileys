@@ -9,6 +9,15 @@ export abstract class AbstractSocketClient extends EventEmitter {
 	abstract get isConnecting(): boolean
 
 	/**
+	 * Whether the connection was lost or closed by the server, as opposed to closed from this side.
+	 *
+	 * @internal
+	 */
+	get hasFailed(): boolean {
+		return false
+	}
+
+	/**
 	 * Called when an async listener on this client rejects. Stanza listeners are async,
 	 * and without this a rejection is unhandled, which ends the process on default Node.
 	 */

@@ -127,6 +127,7 @@ import {
 } from '../WABinary'
 import { deviceCacheKey, matchesDeviceRoster } from './device-cache'
 import { addLIDMapping, collectGroupMetadataLidMappings, extractGroupMetadata, isLidJid, isPnJid } from './groups'
+import { makeLostSends } from './lost-sends'
 import { makeMessagesSocket, messageAckKey, type PendingNewsletterAck, rememberGroupStatusId } from './messages-send'
 
 type MexGqlData = Record<string, unknown>
@@ -229,7 +230,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		config
 	const pendingMessageAcks = new Map<string, PendingNewsletterAck>()
 	const newsletterServerIds = makeBoundedLRU<string, string>(1024)
-	const sock = makeMessagesSocket(config, pendingMessageAcks, newsletterServerIds)
+	const lostSends = makeLostSends()
+	const sock = makeMessagesSocket(config, pendingMessageAcks, newsletterServerIds, lostSends)
 	const {
 		userDevicesCache,
 		devicesMutex,
@@ -2797,6 +2799,22 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						}
 					}
 
+					// Any receipt for a message proves that the server has it. In groups, and for a retry, no status follows from
+					// it, so a message that was reported as lost would keep its error.
+					const reportedAsLost = ids.flatMap(id => lostSends.confirm(id) ?? [])
+					const hasStatusUpdate =
+						typeof status !== 'undefined' && !isJidGroup(remoteJid) && !isJidStatusBroadcast(remoteJid!)
+					if (reportedAsLost.length && !hasStatusUpdate) {
+						const isDelivered = !isNodeFromMe && attrs.type !== 'retry'
+						ev.emit(
+							'messages.update',
+							reportedAsLost.map(key => ({
+								key,
+								update: { status: isDelivered ? WAMessageStatus.DELIVERY_ACK : WAMessageStatus.SERVER_ACK }
+							}))
+						)
+					}
+
 					if (attrs.type === 'retry') {
 						// correctly set who is asking for the retry
 						key.participant = key.participant || attrs.from
@@ -3449,6 +3467,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		const key: WAMessageKey = { remoteJid: from, fromMe: true, id }
+		const reportedAsLost = id ? lostSends.confirm(id) : undefined
 
 		// WARNING: REFRAIN FROM ENABLING THIS FOR NOW. IT WILL CAUSE A LOOP
 		// // current hypothesis is that if pash is sent in the ack
@@ -3535,6 +3554,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					update: { key: { ...key, server_id: serverId }, status: WAMessageStatus.SERVER_ACK }
 				}
 			])
+		} else if (reportedAsLost) {
+			ev.emit('messages.update', [{ key: reportedAsLost, update: { status: WAMessageStatus.SERVER_ACK } }])
 		}
 	}
 

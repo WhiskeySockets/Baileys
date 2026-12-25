@@ -150,6 +150,7 @@ import {
 import { USyncQuery, USyncUser } from '../WAUSync'
 import { deviceCacheKey, matchesDeviceRoster } from './device-cache'
 import { makeGroupSenderKeys } from './group-sender-keys'
+import { makeLostSends } from './lost-sends'
 import { makeNewsletterSocket } from './newsletter'
 
 const { AssociationType } = proto.MessageAssociation
@@ -414,7 +415,8 @@ export const isKnownGroupStatusId = (owner: object, groupJid: string, id: string
 export const makeMessagesSocket = (
 	config: SocketConfig,
 	pendingMessageAcks = new Map<string, PendingNewsletterAck>(),
-	newsletterServerIds?: LRUCache<string, string>
+	newsletterServerIds?: LRUCache<string, string>,
+	lostSends = makeLostSends()
 ) => {
 	const {
 		logger,
@@ -443,7 +445,8 @@ export const makeMessagesSocket = (
 		registerConnectionEndHandler,
 		refreshMediaConn,
 		getMediaHost,
-		messageSecretStore
+		messageSecretStore,
+		ws
 	} = sock
 
 	const getLIDForPN = signalRepository.lidMapping.getLIDForPN.bind(signalRepository.lidMapping)
@@ -1278,7 +1281,8 @@ export const makeMessagesSocket = (
 			newsletterReactionTargetId,
 			groupDirectReceivers,
 			awaitServerAck,
-			encMediaType
+			encMediaType,
+			onWritten
 		}: MessageRelayOptions & {
 			newsletterMutation?: 'edit' | 'revoke'
 			newsletterMessage?: WAMessage
@@ -1297,6 +1301,8 @@ export const makeMessagesSocket = (
 			 * sent with the type of the message inside it (WAWebSendMsgCreateFanoutStanza, originalMediaType)
 			 */
 			encMediaType?: string
+			/** called as soon as the message was written to the connection */
+			onWritten?: () => void
 		}
 	) => {
 		const meId = assertMeId(authState.creds)
@@ -1587,6 +1593,7 @@ export const makeMessagesSocket = (
 				}
 				logger.debug({ msgId }, `sending newsletter message to ${jid}`)
 				const serverId = await sendWithAckTracking(stanza, !!newsletterMutation, trackParentAck)
+				onWritten?.()
 				if (serverId && newsletterMessage) {
 					newsletterMessage.key.server_id = serverId
 					newsletterMessage.status = WAMessageStatus.SERVER_ACK
@@ -2414,6 +2421,8 @@ export const makeMessagesSocket = (
 				await sendNode(stanza)
 			}
 
+			onWritten?.()
+
 			// Mark devices as holding the sender key only after the distribution was sent.
 			if (senderKeyMemoryUpdate) {
 				try {
@@ -2794,9 +2803,26 @@ export const makeMessagesSocket = (
 		}
 	}
 
-	registerConnectionEndHandler(clearMessageAcks)
+	registerConnectionEndHandler(() => {
+		clearMessageAcks()
+		const keys = lostSends.takeLost()
+		if (keys.length) {
+			logger.warn({ ids: keys.map(({ id }) => id) }, 'connection was lost while sending messages')
+			ev.emit(
+				'messages.update',
+				keys.map(key => ({
+					key,
+					update: {
+						status: WAMessageStatus.ERROR,
+						messageStubParameters: [String(DisconnectReason.connectionClosed)]
+					}
+				}))
+			)
+		}
+	})
 	registerSocketEndHandler(() => {
 		clearMessageAcks()
+		lostSends.clear()
 		if (!config.userDevicesCache && userDevicesCache.close) {
 			userDevicesCache.close()
 		}
@@ -3712,6 +3738,7 @@ export const makeMessagesSocket = (
 							!!messageRetryManager?.isGroupStatusMessage(jid, groupStatusTargetId)
 						: undefined)
 
+				const tracked = lostSends.track(fullMsg.key)
 				try {
 					await relayInOrder(jid, fullMsg.message!, {
 						messageId: fullMsg.key.id!,
@@ -3724,10 +3751,12 @@ export const makeMessagesSocket = (
 						newsletterMessage: fullMsg,
 						newsletterReactionServerId,
 						newsletterReactionTargetId,
+						onWritten: () => tracked.written(ws.hasFailed),
 						// a scheduled message is accepted only once the server acks it
 						...(scheduled ? { awaitServerAck: true, encMediaType } : {})
 					})
 				} catch (error) {
+					tracked.forget()
 					// keep the record when the outcome is unknown (timeout, lost connection), so a later post still matches
 					const statusCode = error instanceof Boom ? error.output.statusCode : undefined
 					if (

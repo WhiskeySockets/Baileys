@@ -112,3 +112,25 @@ sock.ev.on('message-receipt.update', updates => {
 To keep the receipts on a stored message, call `updateMessageWithReceipt(storedMessage, receipt)`. It keeps one entry per `userJid` in `userReceipt`.
 
 Read receipts from your other devices also arrive here. For example, when you read a one-to-one chat on your phone, the messages you received in it get `status: 4` on `messages.update`.
+
+## Messages lost with the connection
+
+When the connection breaks while a message is being sent, `sendMessage` can still resolve, because your system accepted the data. If Baileys sees that the connection was already gone, it emits `messages.update` once that connection ends, before the `close` update. The `status` is `ERROR` and `messageStubParameters` is `['428']`:
+
+```typescript
+sock.ev.on('messages.update', (updates) => {
+  for (const { key, update } of updates) {
+    // ERROR is 0, so compare it instead of testing for a truthy status
+    if (update.status === WAMessageStatus.ERROR && update.messageStubParameters?.[0] === '428') {
+      console.log(`Message ${key.id} very probably did not arrive`)
+    }
+  }
+})
+```
+
+- **The message can carry it itself.** Right after connecting, Baileys holds events back while it catches up. If the connection breaks in that time, there is no separate update: the message arrives in `messages.upsert` with this `status` and these `messageStubParameters`.
+- **It is not certain.** If a receipt for the message arrives later, the message did arrive.
+- **A later answer corrects it.** On the same socket, an answer from the server or a receipt sets `status` again. A new socket doesn't know what the old one reported. There, a receipt still corrects a one-to-one message, but a group message or status can keep `ERROR`. Use `message-receipt.update` to see that it arrived.
+- **Not every lost message is found.** If nothing shows the break at the time of the write, you get no event.
+
+A message the server refuses also gets `ERROR`, with the server's error code in `messageStubParameters`.
