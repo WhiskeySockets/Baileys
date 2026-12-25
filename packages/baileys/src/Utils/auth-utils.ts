@@ -58,6 +58,9 @@ const lockKeyForRecord = (r: RecordRef): string => lockKeyForRef(r.type, r.id)
  * Puts a cache in front of a key store, so keys aren't read from disk or a database every time. Changes are
  * written to the store first, then to the cache.
  *
+ * The default cache doesn't keep `lid-mapping` records, because a socket keeps those pairs in a cache of its own. Reading
+ * them from the key store returned here normally reads the store. A cache that you pass in gets them too.
+ *
  * @param store - the key store
  * @param logger - gets cache hits
  * @param _cache - the cache to use; by default one in memory that forgets keys after a while
@@ -68,14 +71,38 @@ export function makeCacheableSignalKeyStore(
 	logger?: ILogger,
 	_cache?: CacheStore
 ): SignalKeyStore {
+	/** reads of pairs from the store that are running */
+	let pairReads = 0
+	/** the pairs that the built-in cache has because of them */
+	const heldPairs = new Set<string>()
+
 	const lruCache = new LRUCache<string, SignalDataTypeMap[keyof SignalDataTypeMap]>({
 		ttl: DEFAULT_CACHE_TTLS.SIGNAL_STORE * 1000,
-		ttlAutopurge: true
+		ttlAutopurge: true,
+		dispose: (_, key) => void heldPairs.delete(key)
 	})
+
+	/**
+	 * `LIDMappingStore` keeps every pair it reads or saves, so a second copy here would only take memory. But a read that
+	 * is running has to see what is saved in the meantime, so pairs stay here until no read of them is running, or
+	 * until they expire.
+	 */
+	const keep = (key: string, value: SignalDataTypeMap[keyof SignalDataTypeMap]) => {
+		const isPair = key.startsWith('lid-mapping.')
+		if (isPair && !pairReads) return
+		lruCache.set(key, value)
+		if (isPair) heldPairs.add(key)
+	}
+
+	const endPairRead = () => {
+		pairReads--
+		if (pairReads) return
+		for (const key of heldPairs) lruCache.delete(key)
+	}
 
 	const cache: CacheStore = _cache ?? {
 		get: <T>(key: string) => lruCache.get(key) as T | undefined,
-		set: (key, value) => void lruCache.set(key, value as SignalDataTypeMap[keyof SignalDataTypeMap]),
+		set: (key, value) => keep(key, value as SignalDataTypeMap[keyof SignalDataTypeMap]),
 		del: key => void lruCache.delete(key),
 		flushAll: () => lruCache.clear()
 	}
@@ -113,34 +140,42 @@ export function makeCacheableSignalKeyStore(
 			)
 
 			if (idsToFetch.length) {
-				logger?.trace({ items: idsToFetch.length }, 'loading from store')
-				const fetched = await store.get(type, idsToFetch)
-				// Populate cache + result under per-record locks so a concurrent
-				// `set` cannot race with this fetched value being written back.
-				await Promise.all(
-					idsToFetch.map(id =>
-						cacheLocks.withLock({ namespace: type, id }, async () => {
-							// Re-check the cache after reacquiring the lock. A
-							// concurrent `set()` may have committed a newer
-							// value while we were outside the lock running
-							// `store.get()`. Without this we'd overwrite the
-							// fresh write with the older fetched value and
-							// return stale data.
-							const current = (await cache.get<SignalDataTypeMap[typeof type]>(getUniqueId(type, id))) as any
-							if (typeof current !== 'undefined') {
-								if (current !== null) data[id] = current
-								return
-							}
+				const isPairRead = !_cache && type === 'lid-mapping'
+				if (isPairRead) pairReads++
+				try {
+					logger?.trace({ items: idsToFetch.length }, 'loading from store')
+					const fetched = await store.get(type, idsToFetch)
+					// Populate cache + result under per-record locks so a concurrent
+					// `set` cannot race with this fetched value being written back.
+					await Promise.all(
+						idsToFetch.map(id =>
+							cacheLocks.withLock({ namespace: type, id }, async () => {
+								// Re-check the cache after reacquiring the lock. A
+								// concurrent `set()` may have committed a newer
+								// value while we were outside the lock running
+								// `store.get()`. Without this we'd overwrite the
+								// fresh write with the older fetched value and
+								// return stale data.
+								const current = (await cache.get<SignalDataTypeMap[typeof type]>(getUniqueId(type, id))) as any
+								if (typeof current !== 'undefined') {
+									if (current !== null) data[id] = current
+									return
+								}
 
-							const item = fetched[id]
-							if (item !== null && item !== undefined) {
-								data[id] = item
-								// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-								await cache.set(getUniqueId(type, id), item as SignalDataTypeMap[keyof SignalDataTypeMap])
-							}
-						})
+								const item = fetched[id]
+								if (item !== null && item !== undefined) {
+									data[id] = item
+									// only another read could use it
+									if (isPairRead && pairReads === 1) return
+									// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
+									await cache.set(getUniqueId(type, id), item as SignalDataTypeMap[keyof SignalDataTypeMap])
+								}
+							})
+						)
 					)
-				)
+				} finally {
+					if (isPairRead) endPairRead()
+				}
 			}
 
 			return data
