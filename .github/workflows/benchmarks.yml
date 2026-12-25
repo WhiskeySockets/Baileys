@@ -1,0 +1,105 @@
+name: Benchmarks
+
+# Shows whether a pull request makes Baileys slower, heavier or more likely to block the event loop.
+# It only reports: a worse result never fails a job. See packages/baileys/benchmarks/README.md.
+#
+# It runs code from forks, so it must stay on `pull_request` with read-only permissions and without secrets.
+
+on:
+  push:
+    branches:
+      - master
+    paths: &paths
+      - 'packages/baileys/**'
+      - 'packages/core/**'
+      - 'packages/libsignal/**'
+      - 'packages/proto/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - '.github/actions/setup-workspace/**'
+      - '.github/workflows/benchmarks.yml'
+      - '!**/*.md'
+      - '!packages/*/src/__tests__/**'
+      - '!packages/baileys/Example/**'
+      - '!packages/baileys/Media/**'
+  pull_request:
+    paths: *paths
+  # lets a maintainer, or CodSpeed, measure master by hand
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read # setup-workspace looks up which files changed
+
+concurrency:
+  group: benchmarks-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  cpu:
+    name: CPU time
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup workspace
+        uses: ./.github/actions/setup-workspace
+        with:
+          node-version: 24.x
+
+      - name: Build
+        run: pnpm build
+
+      # Fails when a benchmark is broken, which the next step can't tell apart from a problem at CodSpeed.
+      - name: Check that the benchmarks run
+        run: pnpm --filter baileys bench
+
+      # Uploads without a token, which CodSpeed allows for public repositories, so forks work as well.
+      # The step may fail: until CodSpeed is enabled for the repository, it refuses the upload.
+      - name: Measure with CodSpeed
+        continue-on-error: true
+        uses: CodSpeedHQ/action@01e9a8a1ba73bc29137fe35fcee980e6c565fe16 # v5.8.3
+        with:
+          mode: simulation
+          working-directory: packages/baileys
+          run: node benchmarks/cpu.mjs
+
+  compare:
+    name: Memory, event loop and package size
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      # the pull request merged into its base, and that base as the first parent
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Setup workspace
+        id: setup
+        uses: ./.github/actions/setup-workspace
+        with:
+          node-version: 24.x
+
+      - name: Build the pull request
+        run: pnpm build
+
+      - name: Build the base
+        env:
+          BASE: ${{ runner.temp }}/base
+          BUILD_BRIDGE: ${{ steps.setup.outputs.bridge-built }}
+        run: |
+          git worktree add --detach "$BASE" HEAD^1
+          cd "$BASE"
+          pnpm install --frozen-lockfile
+          # both sides compile the bridge, or neither does
+          if [ "$BUILD_BRIDGE" = "true" ]; then pnpm build:core; fi
+          pnpm build
+
+      - name: Compare
+        run: pnpm --filter baileys bench:compare --base "$RUNNER_TEMP/base/packages/baileys"
