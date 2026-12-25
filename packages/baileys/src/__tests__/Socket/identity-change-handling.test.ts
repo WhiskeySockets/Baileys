@@ -62,7 +62,7 @@ describe('Identity Change Handling', () => {
 		try {
 			mockValidateSession.mockResolvedValue({ exists: true })
 			mockAssertSessions.mockResolvedValue(true)
-			const onIdentityChange = jest.fn()
+			const onIdentityChange = jest.fn<() => void>()
 			const change = () =>
 				handleIdentityChange(createIdentityChangeNode('user@s.whatsapp.net'), {
 					...createContext(),

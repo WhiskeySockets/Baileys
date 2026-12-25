@@ -32,7 +32,7 @@ describe('claimInboundMessage', () => {
 
 		const again = await Promise.all(keys.map(claim))
 		expect(again.map(({ duplicate }) => duplicate)).toEqual(keys.map(() => true))
-		cache.close?.()
+		await cache.close?.()
 	})
 
 	it('releases one message without the others claimed in the same moment', async () => {
@@ -42,7 +42,7 @@ describe('claimInboundMessage', () => {
 		cache.del(failed.key!)
 		expect((await claim('failed')).duplicate).toBe(false)
 		expect((await claim('handled')).duplicate).toBe(true)
-		cache.close?.()
+		await cache.close?.()
 	})
 
 	it('keeps the whole key in a cache of the caller', async () => {
