@@ -2843,21 +2843,39 @@ export const makeMessagesSocket = (
 		}
 	}
 
-	const upsertWaitingOwnMessages = () => {
-		// The app was told that these were sent. Their chats may stay busy, so they don't wait any longer.
-		for (const fullMsg of [...waitingOwnMessages]) {
-			runDetached(() => upsertOwnMessage(fullMsg), logger, {
-				op: 'emitOwnEvents.upsertMessage',
-				msgId: fullMsg.key.id
-			})
+	/** Runs right before `close`. The app was told that these were sent, and their chats may stay busy. */
+	const emitWaitingOwnMessages = () => {
+		if (!waitingOwnMessages.size) return
+
+		// a throwing listener must not hold back the other messages or the close
+		const guard = (deliver: () => void) => {
+			try {
+				deliver()
+			} catch (err) {
+				logger.error({ err }, 'error in emitting messages at the end of the socket')
+			}
 		}
+
+		// Older events go first. The messages stay out of the buffer, where they would mix with received ones.
+		guard(() => ev.flush())
+		for (const fullMsg of waitingOwnMessages) {
+			waitingOwnMessages.delete(fullMsg)
+			guard(() => ev.emit('messages.upsert', { messages: [fullMsg], type: 'append' }))
+		}
+
+		// in case a listener has started to buffer
+		guard(() => ev.flush())
 	}
 
-	registerSocketEndHandler(upsertWaitingOwnMessages)
+	// `destroy()` emits `close` before it runs the socket end handlers, `end()` after
+	let destroying = false
+	registerConnectionEndHandler(() => {
+		if (destroying) emitWaitingOwnMessages()
+	})
+	registerSocketEndHandler(emitWaitingOwnMessages)
 
-	/** `destroy()` runs the socket end handlers after `close`, so the waiting messages are handed over before it starts */
 	const destroy: typeof sock.destroy = error => {
-		upsertWaitingOwnMessages()
+		destroying = true
 		return sock.destroy(error)
 	}
 

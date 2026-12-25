@@ -4,6 +4,8 @@ import { AbstractSocketClient } from '../../Socket/Client/types'
 
 class FakeSocketClient extends AbstractSocketClient {
 	open = true
+	/** how long closing takes */
+	closeDelay = 0
 	get isOpen() {
 		return this.open
 	}
@@ -20,6 +22,7 @@ class FakeSocketClient extends AbstractSocketClient {
 		this.open = true
 	}
 	async close() {
+		if (this.closeDelay) await sleep(this.closeDelay)
 		this.open = false
 	}
 	send(_data: Uint8Array | string, cb?: (err?: Error) => void) {
@@ -129,6 +132,69 @@ describe('the event of a message this socket sent', () => {
 		} finally {
 			await teardown()
 		}
+	})
+
+	describe.each([['end'], ['destroy']] as const)('with other events held back when %s() is called', method => {
+		const received = (id: string) => ({ key: { remoteJid: '9990002@lid', id, fromMe: false }, message: {} })
+		const run = async (listener: (ids: string[], sock: Awaited<ReturnType<typeof setup>>['sock']) => void) => {
+			const { sock, seen, keepBusy, teardown } = await setup()
+			try {
+				const order: string[] = []
+				sock.ev.on('creds.update', () => order.push('creds'))
+				sock.ev.on('messages.upsert', ({ messages, type }) => {
+					order.push(...messages.map(({ key }) => `${type} ${key.id}`))
+					listener(
+						messages.map(({ key }) => key.id!),
+						sock
+					)
+				})
+				sock.ev.on('connection.update', ({ connection }) => {
+					if (connection === 'close') order.push('close')
+				})
+				keepBusy()
+				await sock.sendMessage(CHAT, { text: 'one' }, { messageId: 'ONE' })
+				await sock.sendMessage(CHAT, { text: 'two' }, { messageId: 'TWO' })
+				sock.ev.buffer()
+				sock.ev.emit('messages.upsert', { messages: [received('RECEIVED')], type: 'notify' })
+				sock.ev.emit('creds.update', { accountSyncCounter: 1 })
+				// longer than the 100 ms after which the event buffer flushes by itself
+				;(sock.ws as unknown as FakeSocketClient).closeDelay = 150
+				expect(seen).toEqual([])
+				await sock[method](undefined)
+				await sleep(150)
+				return order
+			} finally {
+				await teardown()
+			}
+		}
+
+		const expected = ['creds', 'notify RECEIVED', 'append ONE', 'append TWO', 'close']
+
+		it('comes after them and before the close', async () => {
+			expect(await run(() => {})).toEqual(expected)
+		})
+
+		it('comes once when a listener throws', async () => {
+			const order = await run(() => {
+				throw new Error('listener failed')
+			})
+			expect(order.filter(entry => entry !== 'creds')).toEqual(expected.slice(1))
+		})
+
+		it('comes once when a listener flushes', async () => {
+			expect(await run((_, sock) => void sock.ev.flush())).toEqual(expected)
+		})
+
+		it('does not swallow what a listener emits', async () => {
+			const order = await run((ids, sock) => {
+				if (ids[0] === 'ONE') {
+					sock.ev.buffer()
+					sock.ev.emit('messages.upsert', { messages: [received('NESTED')], type: 'notify' })
+				}
+			})
+			expect([...order].sort()).toEqual([...expected, 'notify NESTED'].sort())
+			expect(order.at(-1)).toBe('close')
+		})
 	})
 
 	it('comes once when the chat is free before the socket ends', async () => {

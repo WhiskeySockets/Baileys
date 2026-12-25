@@ -1396,7 +1396,6 @@ export const makeSocket = (config: SocketConfig) => {
 		settleConnect(reason)
 		signalRepository.close?.()
 		await runHandlers(socketEndHandlers, reason)
-		releaseBufferedEvents()
 		ev.removeAllListeners('connection.update')
 		ev.destroy()
 	}
