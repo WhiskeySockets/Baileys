@@ -1,0 +1,295 @@
+---
+title: "Botões de Pix, boleto e outros pagamentos"
+description: "Cobre com uma chave Pix, um boleto, um link ou uma conta bancária, e atualize o pedido."
+---
+
+Com os botões de pagamento, a pessoa copia um código Pix, um boleto ou um número de conta, ou abre uma página de pagamento, sem sair da conversa. O Baileys monta os parâmetros que o WhatsApp espera e dá à mensagem o nome certo para os celulares a mostrarem.
+
+O WhatsApp não movimenta o dinheiro nesses botões, e o Baileys não fica sabendo se a pessoa pagou. Confira o pagamento no seu banco ou provedor de pagamento.
+
+## Escolha um botão
+
+| Você quer | Botão |
+|---|---|
+| Deixar a pessoa copiar um código Pix, um boleto ou um número de conta, ou abrir uma página de pagamento | [`payment_request`](#cobrar-um-pagamento) |
+| Compartilhar uma chave Pix sem valor | [`pix_key`](#compartilhar-uma-chave-pix) |
+| Mostrar os itens, o frete e o total de um pedido | [`review_and_pay`](#enviar-um-pedido) |
+| Avisar o cliente que um pedido foi pago ou enviado | [`order_status`](#atualizar-um-pedido) |
+| Lembrar alguém de um pagamento | [`payment_reminder`](#lembrar-alguém-de-um-pagamento) |
+
+Comece com `payment_request` se você só precisa receber. No Android ele funciona a partir de qualquer conta, em conversas e em grupos. `review_and_pay` mostra mais coisas, mas o WhatsApp decide pelo país e pela conta qual forma de pagamento oferecer.
+
+Escreva os valores em centésimos, como número inteiro: `4990` é R$ 49,90. `sendMessage` lança um erro `Boom` com status 400 para `49.9`, para ninguém receber uma cobrança com o valor errado.
+
+## Cobrar um pagamento
+
+`payment_request` tem um botão para uma forma de pagamento.
+
+### Pix
+
+Passe a sua chave Pix e o total. O Baileys gera o código Pix (copia e cola) já com o valor, e o botão copia esse código. A pessoa cola no aplicativo do banco.
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Order #1042: 1 blue mug',
+		nativeFlow: {
+			buttons: [
+				{
+					type: 'payment_request',
+					text: 'Copy Pix code',
+					total: 4990,
+					method: { type: 'pix_key', name: 'Loja Azul', key: 'pix@example.com', keyType: 'EMAIL' }
+				}
+			]
+		}
+	}
+})
+```
+
+`keyType` é `PHONE`, `EMAIL`, `CPF`, `CNPJ` ou `EVP` (chave aleatória). Escreva o número de telefone com o código do país. Deixe `total` de fora para a própria pessoa digitar o valor.
+
+Se o seu provedor de pagamento gera um código Pix para cada cobrança, envie esse código. Assim o provedor pode avisar você quando ele for pago. Use `method: { type: 'pix_code', code, name, key, keyType }`.
+
+### Boleto
+
+O botão copia o número do boleto (linha digitável).
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Your boleto is due on January 15',
+		nativeFlow: {
+			buttons: [
+				{
+					type: 'payment_request',
+					text: 'Copy boleto number',
+					total: 15000,
+					method: { type: 'boleto', digitableLine: boletoNumber }
+				}
+			]
+		}
+	}
+})
+```
+
+Para mandar o PDF também, envie-o como [documento](/pt-BR/messaging/media-messages) antes desta mensagem.
+
+### Link de pagamento
+
+O botão abre a página. Funciona com qualquer provedor e em qualquer país.
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Pay your invoice online',
+		nativeFlow: {
+			buttons: [
+				{
+					type: 'payment_request',
+					text: 'Pay now',
+					method: { type: 'payment_link', url: 'https://example.com/pay/1042' }
+				}
+			]
+		}
+	}
+})
+```
+
+### Conta bancária ou carteira
+
+O botão copia o número da conta. Use para CLABE, IBAN, CBU, número de mobile money e parecidos.
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Pay by bank transfer',
+		nativeFlow: {
+			buttons: [
+				{
+					type: 'payment_request',
+					text: 'Copy CLABE',
+					method: {
+						type: 'account',
+						accountType: 'bank_account',
+						identifierType: 'clabe',
+						value: '032180000118359719',
+						institution: 'Banco Azul',
+						beneficiary: 'Tienda Azul'
+					}
+				}
+			]
+		}
+	}
+})
+```
+
+`identifierType` diz que tipo de número é. O tipo lista os que têm um rótulo no WhatsApp, e qualquer outro aparece com o próprio nome.
+
+## Compartilhar uma chave Pix
+
+`pix_key` mostra o nome e a chave, com um botão que copia a chave. É o que o WhatsApp envia quando alguém compartilha a própria chave Pix.
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Pay with Pix',
+		nativeFlow: {
+			buttons: [
+				{
+					type: 'pix_key',
+					name: 'Loja Azul',
+					key: '+5511999999999',
+					keyType: 'PHONE'
+				}
+			]
+		}
+	}
+})
+```
+
+## Enviar um pedido
+
+`review_and_pay` mostra um pedido. O Baileys soma os itens, o imposto e o frete, e tira o desconto. O total aqui é R$ 49,90.
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Your order',
+		nativeFlow: {
+			buttons: [
+				{
+					type: 'review_and_pay',
+					referenceId: 'ORDER-1042',
+					currency: 'BRL',
+					methods: [{ type: 'pix_key', name: 'Loja Azul', key: 'pix@example.com', keyType: 'EMAIL' }],
+					order: {
+						items: [
+							{ name: 'Blue mug', amount: 2000, quantity: 2 },
+							{ name: 'Gift box', amount: 500, quantity: 1 }
+						],
+						shipping: 1000,
+						discount: 510
+					}
+				}
+			]
+		}
+	}
+})
+```
+
+Deixe `order` de fora e defina `total` para cobrar só um valor.
+
+`methods` aceita as mesmas formas de pagamento que `payment_request`, e você pode passar mais de uma. Uma `account` só combina com outras contas e links de pagamento. No Android, use uma conta só.
+
+Guarde o `referenceId` para atualizar o pedido depois. Use letras, números, `_`, `-` e `.`, e um ID novo para cada pedido.
+
+O WhatsApp escolhe qual botão mostrar:
+
+- O botão que copia o código Pix precisa de contas brasileiras dos dois lados. Em outros países aparece um botão que abre o pedido.
+- Boletos, links de pagamento e cartões salvos em um pedido também dependem do tipo da conta que envia. Use `payment_request` se todos precisam conseguir pagar com eles.
+
+## UPI na Índia
+
+O WhatsApp só abre a escolha de aplicativos UPI em pedidos de empresas que conectaram um provedor de pagamento à API oficial do WhatsApp. Um dispositivo conectado não consegue iniciar esse pagamento. Envie um link UPI como QR code, com o ID UPI no texto:
+
+```typescript
+const params = new URLSearchParams({ pa: 'shop@examplebank', pn: 'Blue Shop', am: '499.00', cu: 'INR', tn: 'Order 1042' })
+const upiLink = `upi://pay?${params.toString().replace(/\+/g, '%20')}`
+
+// turn upiLink into a PNG with any QR code package
+await sock.sendMessage(jid, { image: qrCodePng, caption: `Pay ₹499.00 to shop@examplebank\n${upiLink}` })
+```
+
+Com um provedor de pagamento como Razorpay, PayU ou Cashfree, crie uma página de pagamento e envie-a com um [link de pagamento](#link-de-pagamento). A página pode abrir os aplicativos UPI.
+
+## Atualizar um pedido
+
+`order_status` muda um pedido que você enviou com `review_and_pay`. Use o mesmo `referenceId`.
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Payment received. Your order is on its way.',
+		nativeFlow: {
+			buttons: [
+				{
+					type: 'order_status',
+					referenceId: 'ORDER-1042',
+					status: 'shipped',
+					payment: { status: 'captured' }
+				}
+			]
+		}
+	}
+})
+```
+
+O pagamento fica `pending` (pendente), `captured` (pago) ou `failed` (falhou). Escreva a novidade em `body` também, porque alguns celulares mostram só o texto.
+
+## Lembrar alguém de um pagamento
+
+`payment_reminder` mostra um cartão com o valor e a data, e um botão que abre a sua página. O WhatsApp mostra o valor e a data como você escrever.
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Your invoice is due soon',
+		nativeFlow: {
+			buttons: [
+				{
+					type: 'payment_reminder',
+					url: 'https://example.com/pay/1042',
+					text: 'Pay now',
+					title: 'Invoice 1042',
+					amountDue: 'R$ 49,90',
+					dueDate: '15/01/2027'
+				}
+			]
+		}
+	}
+})
+```
+
+## Gerar um código Pix
+
+`makePixCode` devolve o mesmo código como texto, para uma mensagem comum, um QR code ou uma fatura.
+
+```typescript
+import { makePixCode } from 'baileys'
+
+const code = makePixCode({ name: 'Loja Azul', key: 'pix@example.com', total: 4990, referenceId: 'ORDER1042' })
+await sock.sendMessage(jid, { text: `Pix copia e cola:\n\n${code}` })
+```
+
+`referenceId` aceita até 25 letras e números. Um código gerado a partir de uma chave é estático: não vence e pode ser pago mais de uma vez.
+
+## Se a mensagem não chegar
+
+O WhatsApp pode recusar um botão de pagamento de uma conta que não pode usá-lo. O Baileys avisa em `messages.update`:
+
+```typescript
+import { WAMessageStatus } from 'baileys'
+
+sock.ev.on('messages.update', updates => {
+	for (const { key, update } of updates) {
+		if (update.status === WAMessageStatus.ERROR) {
+			console.log('WhatsApp refused', key.id, update.messageStubParameters)
+		}
+	}
+})
+```
+
+O erro 473 em um botão `pix_key` ou `review_and_pay` significa que o WhatsApp recusou o pagamento para essa conta. Envie um `payment_request`, ou o código como texto.
+
+Se a mensagem chegar sem botão, primeiro atualize o WhatsApp no celular. Em um pedido, confira se o botão de pagamento é o primeiro.
+
+## Como o Baileys nomeia a mensagem
+
+Os celulares comparam os botões com um nome que fica fora da mensagem criptografada. O Android descarta uma chave Pix, um pedido ou um lembrete de pagamento enviado com o nome geral `mixed`, e não mostra nada. Por isso o Baileys dá a essas mensagens o nome próprio quando o botão delas vem primeiro. Isso também vale quando você mesmo passa os parâmetros:
+
+```typescript
+const button = { name: 'review_and_pay', params: { reference_id: 'ORDER-1042' } }
+```
+
+Coloque o botão de pagamento primeiro, porque o nome vem do primeiro botão. Você ainda pode escolher o nome com [`nativeFlow.bizMode`](/pt-BR/messaging/interactive-messages#pedidos-e-pagamentos).
