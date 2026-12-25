@@ -2,11 +2,11 @@ import { Boom } from '@hapi/boom'
 import { createHash, randomBytes, randomInt } from 'crypto'
 import type Long from 'long'
 import { proto } from 'protococktail'
-const baileysVersion = [2, 3000, 1060042243]
+const baileysVersion = [2, 3000, 1060740457]
 import type {
+	AssignmentEventMap,
 	BaileysEventEmitter,
 	BaileysEventMap,
-	BusinessEventMap,
 	ConnectionState,
 	CoreEventMap,
 	HttpRequestOptions,
@@ -367,10 +367,10 @@ export function bindWaitForEvent<T extends keyof CoreEventMap>(
 	ev: Pick<BaileysEventEmitter<CoreEventMap>, 'on' | 'off'>,
 	event: T
 ): WaitForUpdate<CoreEventMap[T]>
-export function bindWaitForEvent<T extends keyof (CoreEventMap & BusinessEventMap)>(
-	ev: Pick<BaileysEventEmitter<CoreEventMap & BusinessEventMap>, 'on' | 'off'>,
+export function bindWaitForEvent<T extends keyof (CoreEventMap & AssignmentEventMap)>(
+	ev: Pick<BaileysEventEmitter<CoreEventMap & AssignmentEventMap>, 'on' | 'off'>,
 	event: T
-): WaitForUpdate<(CoreEventMap & BusinessEventMap)[T]>
+): WaitForUpdate<(CoreEventMap & AssignmentEventMap)[T]>
 export function bindWaitForEvent<T extends keyof BaileysEventMap>(
 	ev: BaileysEventEmitter,
 	event: T
@@ -510,7 +510,9 @@ export const generateMdTagPrefix = () => {
 
 const STATUS_MAP: { [_: string]: proto.WebMessageInfo.Status } = {
 	sender: proto.WebMessageInfo.Status.SERVER_ACK,
+	delivery: proto.WebMessageInfo.Status.DELIVERY_ACK,
 	played: proto.WebMessageInfo.Status.PLAYED,
+	'played-self': proto.WebMessageInfo.Status.PLAYED,
 	read: proto.WebMessageInfo.Status.READ,
 	'read-self': proto.WebMessageInfo.Status.READ
 }

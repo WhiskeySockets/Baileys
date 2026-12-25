@@ -286,7 +286,7 @@ describe('retry receipt resend budget', () => {
 		const client = setup(max)
 		try {
 			for (let count = 1; count <= max + 2; count++) {
-				await client.receive(retryReceipt('MSG_A', count))
+				await client.receive(retryReceipt('MSG_A', 1))
 			}
 
 			expect(await client.resent()).toEqual(Array(max).fill('MSG_A'))
@@ -307,10 +307,10 @@ describe('retry receipt resend budget', () => {
 		}
 	})
 
-	it('refuses a retry receipt with too high a count even on a fresh cache', async () => {
-		const client = setup(3, { hasSession: false })
+	it.each([5, 6])('refuses wire count %i even with a fresh cache and a larger local budget', async count => {
+		const client = setup(10, { hasSession: false })
 		try {
-			await client.receive(retryReceipt('MSG_HIGH', 6))
+			await client.receive(retryReceipt('MSG_HIGH', count))
 			expect(await client.resent()).toEqual([])
 			const acks = (await client.sent('ack')).filter(node => node.attrs.id === 'MSG_HIGH')
 			expect(acks).toHaveLength(1)
@@ -337,7 +337,7 @@ describe('retry receipt resend budget', () => {
 		const client = setup(5)
 		try {
 			await client.receive(retryReceipt('MSG_A', 4, ['MSG_B']))
-			await client.receive(retryReceipt('MSG_C', 6, ['MSG_D']))
+			await client.receive(retryReceipt('MSG_C', 5, ['MSG_D']))
 			const counts = (await client.sent('message')).map(({ attrs, content }) => [
 				attrs.id,
 				(content as BinaryNode[]).find(node => node.tag === 'enc')?.attrs.count

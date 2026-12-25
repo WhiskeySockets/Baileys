@@ -138,6 +138,7 @@ With `autoConnect: true`, `reconnect` is ignored and Baileys logs a warning if y
 | `receivedPendingNotifications` | `true` once the offline catch-up is done |
 | `isOnline` | Your presence after `sendPresenceUpdate('available')` or `('unavailable')` |
 | `reachoutTimeLock` | The account's reach-out time lock. While it is active, WhatsApp blocks outgoing messages and calls. |
+| `loginFailure` | Why WhatsApp refused the login. See [Login failures](#login-failures). |
 | `passkeyRequired` | `true` when WhatsApp asks for passkey verification during pairing (`passkey_prologue_request`). Baileys cannot complete the passkey handshake yet. |
 
 When the connection opens, Baileys sends `'available'` presence, or `'unavailable'` with `markOnlineOnConnect: false`. It does this on the first connect after pairing too, before your push name has synced: like WhatsApp Web, it sends the presence without a name. See [`markOnlineOnConnect`](/concepts/socket-config#markonlineonconnect).
@@ -184,12 +185,38 @@ sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
 
 See [Stream error status codes](/authentication/session-management#stream-error-status-codes) for how Baileys maps WhatsApp's stream errors to these codes.
 
+## Login failures
+
+When WhatsApp refuses a login, Baileys emits `connection.update` with `loginFailure` right before the update with `connection: 'close'`:
+
+```typescript
+sock.ev.on('connection.update', ({ loginFailure }) => {
+  if (!loginFailure) return
+  console.log(loginFailure.kind, loginFailure.reason, loginFailure.message)
+  if (loginFailure.expiresAt) console.log('try again after', loginFailure.expiresAt)
+})
+```
+
+| `kind` | Reason | What to do |
+|---|---|---|
+| `'logged-out'` | 401 | The device was unlinked. Pair again. |
+| `'temporarily-banned'` | 402 | Wait until `expiresAt`. |
+| `'locked'` | 403 | Unlock the account in WhatsApp on the phone. |
+| `'client-outdated'` | 405 | Update Baileys or the `version` option. |
+| `'banned'` | 406 | WhatsApp banned the account. Open WhatsApp on the phone for details. |
+| `'bad-client'` | 409 | WhatsApp doesn't accept how the client describes itself. Check the `browser` and `version` options. |
+| `'server-error'` | 400, 500, 501, 503 | A problem at WhatsApp. Try again later. |
+| `'unknown'` | Any other | Read `reason` and `message`. |
+
+`loginFailure` can also have `code`, `url`, `noticeTitle` and `noticeText`, when WhatsApp sends them. It doesn't change the reconnect policy. To stop retrying after a ban, set your own `reconnect` function or call `disconnect()`.
+
 ## Account limits
 
-Two queries report limits WhatsApp puts on the account:
+Three queries report limits WhatsApp puts on the account:
 
 - `fetchAccountReachoutTimelock()` returns `{ isActive, timeEnforcementEnds, enforcementType }`. While `isActive` is `true`, WhatsApp blocks outgoing messages and calls until `timeEnforcementEnds`. Baileys also emits the result as `connection.update` with `reachoutTimeLock`, and refreshes it automatically (once per burst) when a message ack returns error `463`.
 - `fetchNewChatMessageCap()` returns the quota of messages to new chats: `total_quota`, `used_quota`, the cycle start and end, and `capping_status`. Changes pushed by WhatsApp arrive as `message-capping.update` with the same shape.
+- `fetchNewChatThreadCap()` returns the quota of new chats, with the same fields and an optional `subscription_status`. WhatsApp doesn't apply this limit to every account, and can refuse the query.
 
 ```typescript
 const lock = await sock.fetchAccountReachoutTimelock()
@@ -197,3 +224,23 @@ if (lock.isActive) {
   console.log('time lock active until', lock.timeEnforcementEnds)
 }
 ```
+
+`getNewChatQuota` turns the result of either quota query into a state you can use:
+
+```typescript
+import { getNewChatQuota } from 'baileys'
+
+const quota = getNewChatQuota(await sock.fetchNewChatMessageCap())
+if (quota.state === 'limited') {
+  console.log(`${quota.remaining} of ${quota.total} messages to new chats left until`, quota.cycleEndsAt)
+}
+```
+
+| `state` | Meaning |
+|---|---|
+| `unlimited` | The account has no limit now. WhatsApp sends `-1` as the quota and `NONE` as `capping_status`. |
+| `limited` | The account has a limit. `total`, `used` and `remaining` tell how much is left. |
+| `expired` | The cycle is over. Fetch the limit again. |
+| `unknown` | WhatsApp did not send enough to tell. |
+
+`total_quota` and `used_quota` hold the numbers as WhatsApp sent them, so they can be negative. The same function reads a `message-capping.update` event.

@@ -1,11 +1,12 @@
 import type { Boom } from '@hapi/boom'
 import type { proto } from 'protococktail'
+import type { AccountNotice } from './AccountNotice'
 import type { AuthenticationCreds, LIDMapping } from './Auth'
 import type { BusinessAgentUpdate, ChatAssignmentUpdate } from './BusinessAgent'
 import type { WACallEvent } from './Call'
 import type { Chat, ChatUpdate, PresenceData } from './Chat'
 import type { ChatThemeChange } from './ChatTheme'
-import type { Contact } from './Contact'
+import type { Contact, ContactLidChange, ContactNumberChange } from './Contact'
 import type { SharableEventNotification } from './EventNotification'
 import type {
 	GroupMetadata,
@@ -19,12 +20,70 @@ import type { LabelAssociation } from './LabelAssociation'
 import type { MessageUpsertType, MessageUserReceiptUpdate, WAMessage, WAMessageKey, WAMessageUpdate } from './Message'
 import type { ConnectionState, NewChatMessageCapInfo } from './State'
 
-/** Events of WhatsApp Business accounts. */
-export type BusinessEventMap = {
+/** Events needed by helpers that handle chat assignments. */
+export type AssignmentEventMap = {
 	/** An agent was added, changed or removed. */
 	'agent.update': BusinessAgentUpdate
 	/** A chat was assigned to an agent, or lost its agent. */
 	'chat-assignment.update': ChatAssignmentUpdate
+}
+
+/** Events of WhatsApp Business accounts. */
+export type BusinessEventMap = AssignmentEventMap & {
+	/** The label IDs in their new display order. */
+	'labels.reorder': {
+		/** Label IDs from first to last. */
+		sortedLabelIds: number[]
+	}
+	/** A chat joined or left a sublist of a predefined business label. */
+	'labels.sublist':
+		| {
+				type: 'set'
+				/** ID of the predefined label. */
+				predefinedId: number
+				/** Chat whose membership changed. */
+				chatId: string
+				/** New sublist ID. */
+				subListId: number
+		  }
+		| {
+				type: 'remove'
+				/** ID of the predefined label. */
+				predefinedId: number
+				/** Chat whose membership changed. */
+				chatId: string
+		  }
+	/** A private business note changed. A deletion only identifies the note. */
+	'chat-notes.update':
+		| {
+				/** ID of the removed note. */
+				id: string
+				deleted: true
+		  }
+		| {
+				/** Stable note ID for edits. */
+				id: string
+				deleted: false
+				/** Chat address as supplied by the linked device. */
+				chatJid: string
+				/** Whether the note is plain text or structured. */
+				type: 'unstructured' | 'structured'
+				/** Plain text when supplied. */
+				content: string
+				/** Creation time in milliseconds. */
+				createdAt?: number
+				/** Last edit time in milliseconds. */
+				modifiedAt?: number
+		  }
+	/** A quick reply was saved or deleted. Upsert by ID even during initial sync. */
+	'quick-replies.update': {
+		/** Pass this as the timestamp when editing or removing the reply. */
+		id: string
+		/** True when the reply was removed. */
+		deleted: boolean
+		/** The synced fields, including any associated label IDs. */
+		action: proto.SyncActionValue.IQuickReplyAction
+	}
 }
 
 // TODO: refactor this mess
@@ -34,6 +93,27 @@ export type BusinessEventMap = {
  * @see https://baileys.wiki/concepts/events
  */
 export type BaileysEventMap = BusinessEventMap & {
+	/** A sticker entered or left the favorites list. */
+	'stickers.favorite': {
+		/** File hash from the sync index. */
+		fileSha256: string
+		/** Whether the sticker is now a favorite. */
+		isFavorite: boolean
+		/** Synced sticker details. */
+		sticker: proto.SyncActionValue.IStickerAction
+	}
+	/** Remove the sticker from recents unless it was sent again after the supplied timestamp. */
+	'stickers.remove-recent': {
+		/** File hash from the sync index. */
+		fileSha256: string
+		/** The most recent send known to the removing device, if supplied. */
+		lastStickerSentTs?: number
+	}
+	/** A call log record arrived in app state, including during initial sync. */
+	'call-log.sync': {
+		/** Synced details of the call. */
+		record: proto.ICallLogRecord
+	}
 	/** The connection changed: it opened or closed, or there is a new QR code. Only what changed is included. */
 	'connection.update': Partial<ConnectionState>
 	/** The credentials changed. Save them, or the device may be logged out. */
@@ -48,6 +128,9 @@ export type BaileysEventMap = BusinessEventMap & {
 
 		/** The messages, newest first. */
 		messages: WAMessage[]
+
+		/** Unexpired personal statuses from the phone, oldest first. Hide posts with `ignore` set. */
+		statuses?: WAMessage[]
 
 		/** Which LIDs and phone numbers belong together. */
 		lidPnMappings?: LIDMapping[]
@@ -69,6 +152,19 @@ export type BaileysEventMap = BusinessEventMap & {
 
 		/** The ID `fetchMessageHistory()` returned, when this answers such a request. */
 		peerDataRequestSessionId?: string | null
+	}
+	/** A history chunk could not be downloaded or decoded. No partial data was imported. */
+	'messaging-history.error': {
+		/** Kind of history requested by the phone. */
+		syncType?: proto.Message.HistorySyncType | null
+		/** Chunk number from the notification. */
+		chunkOrder?: number | null
+		/** For history you asked for, the ID that `fetchMessageHistory` returned, if the phone included it. */
+		peerDataRequestSessionId?: string
+		/** Whether the failure looks like a temporary network error. */
+		retriable: boolean
+		/** Number of attempts, including the original download. */
+		attempts: number
 	}
 	/** One kind of history sync finished, or stopped sending more. */
 	'messaging-history.status': {
@@ -102,6 +198,21 @@ export type BaileysEventMap = BusinessEventMap & {
 	'contacts.upsert': Contact[]
 	/** Contacts changed. Only what changed is included. */
 	'contacts.update': Partial<Contact>[]
+	/**
+	 * A contact changed their phone number. Baileys keeps sending to the JID you pass, so replace the old one where you
+	 * store it. Members who change their number in a group are in `messages.upsert` as before.
+	 */
+	'contacts.number-change': ContactNumberChange
+	/**
+	 * A contact got a new LID. WhatsApp doesn't say that the phone number stayed the same, so Baileys moves nothing
+	 * over by itself.
+	 */
+	'contacts.lid-change': ContactLidChange
+	/** WhatsApp asks the account to look its contacts up again, because some of them changed. */
+	'contacts.sync-request': {
+		/** When to do it, in Unix seconds. Missing if WhatsApp didn't say. */
+		after?: number
+	}
 
 	/** Messages were deleted on your devices, or all messages of a chat. */
 	'messages.delete':
@@ -116,6 +227,11 @@ export type BaileysEventMap = BusinessEventMap & {
 		  }
 	/** Messages changed: their status, an edit, a poll vote, or deletion for everyone. */
 	'messages.update': WAMessageUpdate[]
+	/** The server acknowledged a different device list for a group message. Requires `detectGroupDistributionMismatch`. */
+	'messages.distribution-mismatch': {
+		/** The message whose recipients may have changed. */
+		key: WAMessageKey
+	}
 	/** The phone uploaded files again after `updateMediaMessage()` asked for them. */
 	'messages.media-update': {
 		/** The message the file belongs to. */
@@ -158,6 +274,87 @@ export type BaileysEventMap = BusinessEventMap & {
 	'groups.upsert': GroupMetadata[]
 	/** Groups changed. Only what changed is included. */
 	'groups.update': Partial<GroupMetadata>[]
+	/** WhatsApp deleted a group or community. */
+	'groups.delete': {
+		/** Deleted group. */
+		id: string
+		/** Why WhatsApp deleted it. */
+		reason?: string
+		/** Who deleted it. */
+		author?: string
+		/** Server time in Unix seconds. */
+		timestamp: number
+	}
+	/** A subgroup, sibling or parent link changed. The id identifies the group receiving the change. */
+	'community.groups.update': {
+		/** Group that received the change. */
+		id: string
+		/** The kind of change. */
+		action: 'link' | 'unlink'
+		/** Relationship of the affected groups to this group. */
+		direction: 'sub_group' | 'parent_group' | 'sibling_group'
+		/** Linked or unlinked groups in notification order. */
+		groups: {
+			/** Group JID. */
+			id: string
+			/** Group name. */
+			subject?: string
+			/** When the name changed, in Unix seconds. */
+			subjectTime?: number
+			/** Whether the linked group is hidden. */
+			hiddenGroup?: boolean
+		}[]
+		/** Why WhatsApp removed the link. */
+		reason?: string
+		/** Who changed the link. */
+		author?: string
+		/** Server time in Unix seconds. */
+		timestamp: number
+	}
+	/** Someone gained or lost a role in a linked group. */
+	'community-participants.update': {
+		/** Group that received the change. */
+		id: string
+		/** Linked group named in the change. */
+		linkedGroupJid?: string
+		/** Who made the change. */
+		author?: string
+		/** Which role change occurred. */
+		action: 'promote' | 'demote'
+		/** Affected members. */
+		participants: GroupParticipant[]
+	}
+	/** A private invitation was revoked for a participant. */
+	'group.invite-revoked': {
+		/** Group JID. */
+		id: string
+		/** Person whose invitation was revoked. */
+		participant: string
+		/** Original expiration in Unix seconds. */
+		expiration: number
+		/** Who revoked the invitation. */
+		author?: string
+	}
+	/** A member reported a message. Fetch the reports with groupFetchAdminReports. */
+	'group.admin-report': {
+		/** Group JID. */
+		id: string
+		/** Report time in Unix seconds. */
+		timestamp: number
+	}
+	/** These groups need fresh metadata. Pass their JIDs to groupMetadataBatch when ready. */
+	'groups.dirty': string[]
+	/** WhatsApp confirmed a change of community owner. */
+	'community.owner.update': {
+		/** The community JID. */
+		id: string
+		/** Who transferred the community, when supplied. WhatsApp Web shows them as the former owner. */
+		oldOwner?: string
+		/** The new owner's JID. */
+		newOwner: string
+		/** When ownership changed, in Unix seconds. */
+		timestamp: number
+	}
 	/** Members joined, left, or became admins, or stopped being ones. */
 	'group-participants.update': {
 		/** The group. */
@@ -178,6 +375,17 @@ export type BaileysEventMap = BusinessEventMap & {
 		/** What happened to them. */
 		action: ParticipantAction
 	}
+	/** This account requested admission and is awaiting approval. */
+	'group.membership-request': {
+		/** The group this account requested to join. */
+		id: string
+		/** How the request was made. */
+		method?: string
+		/** Parent community of the requested group. */
+		parentGroupJid?: string
+		/** Server time in Unix seconds. */
+		timestamp: number
+	}
 	/** Someone asked to join a group, or a request was withdrawn or refused. */
 	'group.join-request': {
 		/** The group. */
@@ -197,6 +405,12 @@ export type BaileysEventMap = BusinessEventMap & {
 
 		/** Their phone number JID. */
 		participantPn?: string
+		/** The applicant's username. */
+		participantUsername?: string
+		/** Parent community of the requested group. */
+		parentGroupJid?: string
+		/** Whether WhatsApp asks clients to hide the system message. */
+		suppressSystemMessage?: boolean
 
 		/** What happened to the request. */
 		action: RequestJoinAction
@@ -221,7 +435,9 @@ export type BaileysEventMap = BusinessEventMap & {
 		/** Whether the member turned on the "Admin" badge next to their name. Only counts while they are an admin. */
 		showAdminBadge?: boolean
 
-		/** When they changed it, in Unix seconds. */
+		/** When the label was edited, in Unix seconds. Use this to order updates across history and live messages. */
+		labelTimestamp?: number
+		/** When the message was sent, in Unix seconds. Absent for a history snapshot. */
 		messageTimestamp?: number
 	}
 
@@ -301,7 +517,13 @@ export type BaileysEventMap = BusinessEventMap & {
 		update: any
 	}
 
-	/** The limit of messages to new chats changed. */
+	/**
+	 * The state of WhatsApp's own notices to the account changed on another device, for example because its owner
+	 * accepted new terms on the phone. Baileys never accepts a notice.
+	 */
+	'account.notice': AccountNotice[]
+
+	/** The limit of messages to new chats changed. `getNewChatQuota` tells how much is left. */
 	'message-capping.update': NewChatMessageCapInfo
 	/** News about an event: an invitation, a change, an answer, a reminder, or that it was deleted. */
 	'event.notification': SharableEventNotification
@@ -338,6 +560,15 @@ export type BaileysEventMap = BusinessEventMap & {
 	'favorites.update': {
 		/** The JIDs of the chats. */
 		ids: string[]
+	}
+	/** You muted or unmuted the statuses of a person or group. */
+	'status-mute.update': {
+		/** The JID of the person or group. */
+		id: string
+		/** The corresponding LID or phone number JID, when known locally. */
+		idAlt?: string
+		/** Whether the statuses are muted. */
+		muted: boolean
 	}
 	/** A setting of the account changed. `setting` says which. */
 	'settings.update':
@@ -397,6 +628,9 @@ export type BufferedEventData = {
 
 		/** The messages, by key. */
 		messages: { [uqId: string]: WAMessage }
+
+		/** Personal statuses from the phone. */
+		statuses?: WAMessage[]
 
 		/** Which LIDs and phone numbers belong together. */
 		lidPnMappings?: Map<string, LIDMapping>
@@ -487,7 +721,17 @@ export interface BaileysEventEmitter<EventMap = BaileysEventMap> {
  */
 export type CoreEventMap = Omit<
 	BaileysEventMap,
-	keyof BusinessEventMap | 'event.notification' | 'chats.lock-settings' | 'chats.clear' | 'favorites.update'
+	| keyof BusinessEventMap
+	| 'stickers.favorite'
+	| 'stickers.remove-recent'
+	| 'messaging-history.error'
+	| 'call-log.sync'
+	| 'event.notification'
+	| 'chats.lock-settings'
+	| 'chats.clear'
+	| 'favorites.update'
+	| 'status-mute.update'
+	| 'community.owner.update'
 >
 
 /** The part of an emitter that helpers which only send events need. */
