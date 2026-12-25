@@ -417,6 +417,61 @@ describe('w:gp2 notification push name', () => {
 		expect(owners).toHaveBeenCalledTimes(1)
 		expect(owners).toHaveBeenCalledWith({ id: GROUP, oldOwner: ADMIN_LID, newOwner: REQUESTER_LID, timestamp: 120 })
 	})
+	it('keeps the legacy pending add observable without making the group writable', async () => {
+		const updates = jest.fn()
+		client.sock.ev.on('chats.update', updates)
+		const add = (pending: boolean) =>
+			client.sock.upsertMessage(
+				{
+					key: { remoteJid: GROUP, id: pending ? 'pending' : 'joined', participant: ADMIN_LID },
+					messageStubType: WAMessageStubType.GROUP_PARTICIPANT_ADD,
+					messageStubParameters: [JSON.stringify({ id: ME, joinRequestPending: pending })],
+					messageTimestamp: 123
+				},
+				'notify'
+			)
+		await add(true)
+		client.sock.ev.flush()
+		expect(client.participantsChanged).toHaveBeenCalledWith(
+			expect.objectContaining({
+				action: 'add',
+				participants: [expect.objectContaining({ joinRequestPending: true })]
+			})
+		)
+		expect(updates).not.toHaveBeenCalledWith([expect.objectContaining({ id: GROUP, readOnly: false })])
+		await add(false)
+		client.sock.ev.flush()
+		expect(updates).toHaveBeenCalledWith([expect.objectContaining({ id: GROUP, readOnly: false })])
+	})
+	it('recognizes this account by LID, including a childless request and a later removal', async () => {
+		const me = client.sock.authState.creds.me!
+		me.lid = '8@lid'
+		const updates = jest.fn()
+		client.sock.ev.on('chats.update', updates)
+		const node = groupNotification(
+			{ participant: me.lid },
+			{ tag: 'created_membership_requests', attrs: { request_method: 'invite_link' } }
+		)
+		await client.receive(node)
+		expect(client.upserts[0]?.key.fromMe).toBe(true)
+		await client.receive(
+			groupNotification(
+				{ id: 'removed', participant: ADMIN_LID },
+				{
+					tag: 'remove',
+					attrs: { reason: 'default_sub_group_demote' },
+					content: [{ tag: 'participant', attrs: { jid: me.lid } }]
+				}
+			)
+		)
+		expect(client.participantsChanged).toHaveBeenCalledWith(
+			expect.objectContaining({
+				action: 'remove',
+				participants: [expect.objectContaining({ id: me.lid, reason: 'default_sub_group_demote' })]
+			})
+		)
+		expect(updates).toHaveBeenCalledWith([expect.objectContaining({ id: GROUP, readOnly: true })])
+	})
 	it('keeps the requester push name on a join request stub', async () => {
 		await client.receive(
 			groupNotification(

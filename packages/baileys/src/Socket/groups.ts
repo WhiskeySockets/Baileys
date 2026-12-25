@@ -278,7 +278,9 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 						participant: key.remoteJid
 					},
 					messageStubType: WAMessageStubType.GROUP_PARTICIPANT_ADD,
-					messageStubParameters: [JSON.stringify(authState.creds.me)],
+					messageStubParameters: [
+						JSON.stringify(pending ? { ...authState.creds.me, joinRequestPending: true } : authState.creds.me)
+					],
 					participant: key.remoteJid,
 					messageTimestamp: unixTimestampSeconds()
 				},

@@ -1134,10 +1134,11 @@ const processMessage = async (
 			const participantsIncludesMe = () =>
 				participants.some(
 					member =>
-						areJidsSameUser(meId, member.phoneNumber) ||
-						(isPnUser(member.id) && areJidsSameUser(meId, member.id)) ||
-						(!!meLid &&
-							(areJidsSameUser(meLid, member.lid) || (isLidUser(member.id) && areJidsSameUser(meLid, member.id))))
+						!member.joinRequestPending &&
+						(areJidsSameUser(meId, member.phoneNumber) ||
+							(isPnUser(member.id) && areJidsSameUser(meId, member.id)) ||
+							(!!meLid &&
+								(areJidsSameUser(meLid, member.lid) || (isLidUser(member.id) && areJidsSameUser(meLid, member.id)))))
 				)
 
 			switch (message.messageStubType) {

@@ -6,7 +6,9 @@ import type { BinaryNode } from '../../WABinary'
 
 const query = jest.fn<(node: BinaryNode) => Promise<BinaryNode>>()
 const learnUsernames = jest.fn()
-const upsertMessage = jest.fn(async () => {})
+const upsertMessage = jest.fn<(message: { messageStubParameters: string[] }, type: string) => Promise<void>>(
+	async () => {}
+)
 const ev = Object.assign(new EventEmitter(), { createBufferedFunction: <T>(fn: T) => fn })
 
 jest.unstable_mockModule('../../Socket/chats', () => ({
@@ -185,6 +187,8 @@ describe('group queries', () => {
 		expect(invite.inviteCode).toBe('test')
 		await expect(sock.groupAcceptInviteV4(admin, invite)).resolves.toBe(jid)
 		expect(upsertMessage).toHaveBeenCalledTimes(pending ? 1 : 2)
+		const parameters = upsertMessage.mock.calls.at(-1)?.[0].messageStubParameters
+		expect(JSON.parse(parameters?.[0] ?? '{}').joinRequestPending).toBe(pending ? true : undefined)
 	})
 
 	it('previews private invites with their original expiration and parent', async () => {

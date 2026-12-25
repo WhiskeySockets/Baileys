@@ -4,6 +4,8 @@ import type { WAMessageAddressingMode } from './Message'
 
 /** A member of a group. */
 export type GroupParticipant = Contact & {
+	/** True on a legacy private-invite add event that still requires approval. */
+	joinRequestPending?: boolean
 	/** Error code for a failed addition when creating the group. */
 	error?: string
 	/** When this member joined, in Unix seconds. */
