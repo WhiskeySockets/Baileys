@@ -378,7 +378,7 @@ describe('sessions that an open transaction of the app moves', () => {
 
 		const second = async () => {
 			await expect(alice.repo.migrateSession(pn, lid)).rejects.toMatchObject({ name: 'OpenMoveError' })
-			// it would use the sessions again later, when they are outdated
+			// it would keep them, also when they are outdated later
 			expect(reads).not.toContain('session')
 			await app.ended
 			await alice.repo.migrateSession(pn, lid)
