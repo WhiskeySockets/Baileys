@@ -1,6 +1,6 @@
 import { jest } from '@jest/globals'
 import P from 'pino'
-import { LIDMappingStore } from '../../Signal/lid-mapping'
+import { LIDMappingStore, withMappingRows } from '../../Signal/lid-mapping'
 import type {
 	LIDMapping,
 	SignalDataTypeMap,
@@ -127,7 +127,7 @@ describe('LIDMappingStore', () => {
 
 		it('skips the write when every pair is already stored', async () => {
 			// @ts-ignore
-			mockKeys.get.mockResolvedValue({ '111': '900' })
+			mockKeys.get.mockResolvedValue({ '111': '900', '900_reverse': '111' })
 
 			await lidMappingStore.storeLIDPNMappings([{ lid: '900@lid', pn: '111@s.whatsapp.net' }])
 			expect(mockKeys.set).not.toHaveBeenCalled()
@@ -135,7 +135,7 @@ describe('LIDMappingStore', () => {
 
 		it('writes only the new or changed pairs', async () => {
 			// @ts-ignore
-			mockKeys.get.mockResolvedValue({ '111': '900', '112': '800' })
+			mockKeys.get.mockResolvedValue({ '111': '900', '900_reverse': '111', '112': '800' })
 
 			await lidMappingStore.storeLIDPNMappings([
 				{ lid: '900@lid', pn: '111@s.whatsapp.net' },
@@ -290,6 +290,64 @@ describe('LIDMappingStore', () => {
 			await store.storeLIDPNMappings([{ lid: '902@lid', pn: '112@s.whatsapp.net' }], { emit: false })
 
 			expect(received).toEqual([{ lid: '900@hosted.lid', pn: '111@hosted' }])
+		})
+	})
+
+	describe('rows of one list', () => {
+		const makeKeys = (data: Record<string, string>) => {
+			const reads: string[][] = []
+			/** what a read waits for after it has looked at the data */
+			const gate: { wait?: Promise<void> } = {}
+			const keys = {
+				get: async (_type: string, ids: string[]) => {
+					reads.push(ids)
+					const out = Object.fromEntries(ids.filter(id => data[id] !== undefined).map(id => [id, data[id]!]))
+					await gate.wait
+					return out
+				},
+				set: async (set: { 'lid-mapping'?: Record<string, string | null> }) => {
+					for (const [id, value] of Object.entries(set['lid-mapping'] || {})) {
+						if (value === null) delete data[id]
+						else data[id] = value
+					}
+				},
+				transaction: async (work: () => Promise<void>) => work()
+			}
+			return { keys: keys as unknown as SignalKeyStoreWithTransaction, reads, gate }
+		}
+
+		it('reads a row once, whether it is there or not', async () => {
+			const { keys, reads } = makeKeys({ '111': '900' })
+			await withMappingRows(makeStore(keys, logger), async rows => {
+				await expect(rows!.get(['111', '112'])).resolves.toEqual({ '111': '900' })
+				await expect(rows!.get(['112', '111', '113'])).resolves.toEqual({ '111': '900' })
+			})
+			expect(reads).toEqual([['111', '112'], ['113']])
+		})
+
+		it('reads a row again after somebody else saved it', async () => {
+			const { keys } = makeKeys({ '111': '900' })
+			const store = makeStore(keys, logger)
+			await withMappingRows(store, async rows => {
+				await rows!.get(['111', '901_reverse'])
+				await store.storeLIDPNMappings([{ lid: '901@lid', pn: '111@s.whatsapp.net' }])
+				await expect(rows!.get(['111', '901_reverse'])).resolves.toEqual({ '111': '901', '901_reverse': '111' })
+			})
+		})
+
+		it('does not keep a row that was read while it was saved', async () => {
+			const { keys, gate } = makeKeys({ '111': '900', '900_reverse': '111' })
+			const store = makeStore(keys, logger)
+			await withMappingRows(store, async rows => {
+				let open!: () => void
+				gate.wait = new Promise<void>(resolve => (open = resolve))
+				const reading = rows!.get(['111'])
+				gate.wait = undefined
+				await store.storeLIDPNMappings([{ lid: '901@lid', pn: '111@s.whatsapp.net' }])
+				open()
+				await expect(reading).resolves.toEqual({ '111': '900' })
+				await expect(rows!.get(['111'])).resolves.toEqual({ '111': '901' })
+			})
 		})
 	})
 })

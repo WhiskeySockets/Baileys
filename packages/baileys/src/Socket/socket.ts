@@ -14,6 +14,7 @@ import {
 	TimeMs,
 	UPLOAD_TIMEOUT
 } from '../Defaults'
+import { type MappingRows, withMappingRows } from '../Signal/lid-mapping'
 import {
 	type AuthenticationCreds,
 	type DisconnectInitiator,
@@ -558,10 +559,14 @@ export const makeSocket = (config: SocketConfig) => {
 	/** saves the pairs a reply or notification carried, moving each new contact's session to its LID first */
 	const learnLIDMappings = async (pairs: LIDMapping[]) => {
 		if (!pairs.length) return
+		return withMappingRows(signalRepository.lidMapping, rows => learnPairs(pairs, rows))
+	}
+
+	const learnPairs = async (pairs: LIDMapping[], rows?: MappingRows) => {
 		const { lidMapping } = signalRepository
 		const known = await lidMapping.getLIDsForPNs(
 			pairs.map(({ pn }) => pn),
-			{ useUSync: false }
+			{ useUSync: false, ...(rows && { rows }) }
 		)
 		const lidUsers = new Map(known?.map(({ pn, lid }) => [jidDecode(pn)?.user, jidDecode(lid)?.user]))
 		// received messages only migrate the session of a pair that isn't saved yet
@@ -582,7 +587,10 @@ export const makeSocket = (config: SocketConfig) => {
 			}
 		}
 
-		await lidMapping.storeLIDPNMappings(pairs)
+		// Moving sessions can take long enough for others to change the pairs, so then the rows are read again.
+		await (rows && !toMigrate.size
+			? lidMapping.storeLIDPNMappings(pairs, { rows })
+			: lidMapping.storeLIDPNMappings(pairs))
 	}
 
 	const onWhatsApp = async (...phoneNumber: string[]) => {

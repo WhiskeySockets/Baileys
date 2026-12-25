@@ -14,6 +14,47 @@ import {
 const isLid = (jid: string) => isLidUser(jid) || isHostedLidUser(jid)
 const isPn = (jid: string) => isPnUser(jid) || isHostedPnUser(jid)
 
+/**
+ * The rows a list of pairs has read. Finding the new pairs, moving sessions and saving all need them, and this way each
+ * is read once. A row that is written in the meantime is read again.
+ */
+export class MappingRows {
+	private readonly rows = new Map<string, string | undefined>()
+	private version = 0
+
+	constructor(
+		private readonly keys: SignalKeyStoreWithTransaction,
+		private readonly isSaving: () => boolean
+	) {}
+
+	async get(ids: string[]): Promise<{ [id: string]: string }> {
+		const found: { [id: string]: string } = {}
+		const missing: string[] = []
+		for (const id of ids) {
+			const value = this.rows.get(id)
+			if (value) found[id] = value
+			else if (!this.rows.has(id)) missing.push(id)
+		}
+
+		if (!missing.length) return found
+
+		// what is read next to a write can be from before it
+		const { version } = this
+		const saving = this.isSaving()
+		const read = await this.keys.get('lid-mapping', missing)
+		if (!saving && version === this.version) {
+			for (const id of missing) this.rows.set(id, read[id])
+		}
+
+		return Object.assign(found, read)
+	}
+
+	forget(ids: Iterable<string>) {
+		this.version++
+		for (const id of ids) this.rows.delete(id)
+	}
+}
+
 export class LIDMappingStore {
 	private readonly mappingCache = new TtlCache<string>({
 		stdTTL: 3 * 24 * 60 * 60, // 3 days
@@ -28,6 +69,9 @@ export class LIDMappingStore {
 	private readonly inflightLIDLookups = new Map<string, Promise<LIDMapping[] | null>>()
 	private readonly inflightPNLookups = new Map<string, Promise<LIDMapping[] | null>>()
 
+	private readonly openRows = new Set<MappingRows>()
+	private saving = 0
+
 	constructor(
 		keys: SignalKeyStoreWithTransaction,
 		logger: ILogger,
@@ -40,7 +84,17 @@ export class LIDMappingStore {
 		this.logger = logger
 	}
 
-	async storeLIDPNMappings(pairs: LIDMapping[], options?: { emit?: boolean }): Promise<void> {
+	private async withRows<T>(work: (rows: MappingRows) => Promise<T>): Promise<T> {
+		const rows = new MappingRows(this.keys, () => this.saving > 0)
+		this.openRows.add(rows)
+		try {
+			return await work(rows)
+		} finally {
+			this.openRows.delete(rows)
+		}
+	}
+
+	async storeLIDPNMappings(pairs: LIDMapping[], options?: { emit?: boolean; rows?: MappingRows }): Promise<void> {
 		if (pairs.length === 0) return
 
 		const validatedPairs: Array<{ pnUser: string; lidUser: string; pnServer: string; lidServer: string }> = []
@@ -98,7 +152,8 @@ export class LIDMappingStore {
 			readKeys.add(`${lidUser}_reverse`)
 		}
 
-		const stored = await this.keys.get('lid-mapping', [...readKeys])
+		const read = [...readKeys]
+		const stored = await (options?.rows ? options.rows.get(read) : this.keys.get('lid-mapping', read))
 
 		const pairMap: { [_: string]: string } = {}
 		const emittedPairs: LIDMapping[] = []
@@ -169,6 +224,12 @@ export class LIDMappingStore {
 			batchData[`${lidUser}_reverse`] = pnUser
 		}
 
+		const forgetWritten = () => {
+			for (const rows of this.openRows) rows.forget(Object.keys(batchData))
+		}
+
+		this.saving++
+		forgetWritten()
 		try {
 			await this.keys.transaction(async () => {
 				await this.keys.set({ 'lid-mapping': batchData })
@@ -176,6 +237,9 @@ export class LIDMappingStore {
 		} catch (err) {
 			for (const [pnUser, lidUser] of Object.entries(pairMap)) this.mappingCache.set(`failed:${pnUser}`, lidUser)
 			throw err
+		} finally {
+			this.saving--
+			forgetWritten()
 		}
 
 		// Update cache after successful DB write
@@ -205,7 +269,10 @@ export class LIDMappingStore {
 		return (await this.getLIDsForPNs([pn], options))?.[0]?.lid || null
 	}
 
-	async getLIDsForPNs(pns: string[], options?: { useUSync?: boolean }): Promise<LIDMapping[] | null> {
+	async getLIDsForPNs(
+		pns: string[],
+		options?: { useUSync?: boolean; rows?: MappingRows }
+	): Promise<LIDMapping[] | null> {
 		if (pns.length === 0) return null
 
 		const sortedPns = [...new Set(pns)].sort()
@@ -217,7 +284,7 @@ export class LIDMappingStore {
 			return inflight
 		}
 
-		const promise = this._getLIDsForPNsImpl(pns, options?.useUSync !== false)
+		const promise = this._getLIDsForPNsImpl(pns, options?.useUSync !== false, options?.rows)
 		this.inflightLIDLookups.set(cacheKey, promise)
 
 		try {
@@ -227,7 +294,7 @@ export class LIDMappingStore {
 		}
 	}
 
-	private async _getLIDsForPNsImpl(pns: string[], useUSync: boolean): Promise<LIDMapping[] | null> {
+	private async _getLIDsForPNsImpl(pns: string[], useUSync: boolean, rows?: MappingRows): Promise<LIDMapping[] | null> {
 		const usyncFetch: { [_: string]: number[] } = {}
 		const successfulPairs: { [_: string]: LIDMapping } = {}
 		const pending: Array<{ pn: string; pnUser: string; decoded: ReturnType<typeof jidDecode> }> = []
@@ -272,7 +339,7 @@ export class LIDMappingStore {
 
 		if (pending.length) {
 			const pnUsers = [...new Set(pending.map(item => item.pnUser))]
-			const stored = await this.keys.get('lid-mapping', pnUsers)
+			const stored = await (rows ? rows.get(pnUsers) : this.keys.get('lid-mapping', pnUsers))
 			for (const pnUser of pnUsers) {
 				const lidUser = stored[pnUser]
 				if (lidUser && typeof lidUser === 'string') {
@@ -429,3 +496,9 @@ export class LIDMappingStore {
 		this.mappingCache.close()
 	}
 }
+
+/**
+ * Runs `work` with rows that are read once however many steps need them. A mapping store of an app may not have them.
+ */
+export const withMappingRows = <T>(store: LIDMappingStore, work: (rows?: MappingRows) => Promise<T>): Promise<T> =>
+	store['withRows'] ? store['withRows'](work) : work()
