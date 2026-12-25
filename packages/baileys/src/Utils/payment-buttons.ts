@@ -149,6 +149,10 @@ const buildOrder = (order: PaymentOrder) => {
 	const subtotal = order.subtotal ?? order.items.reduce((sum, item) => sum + item.amount * item.quantity, 0)
 	const beforeDiscount = subtotal + (order.tax ?? 0) + (order.shipping ?? 0)
 	const total = toAmount(beforeDiscount, 'The sum of the order').value - (order.discount ?? 0)
+	if (total < 0) {
+		throw invalid('order.discount is larger than the sum of the order')
+	}
+
 	return {
 		total,
 		params: {

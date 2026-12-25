@@ -183,6 +183,11 @@ describe('payment buttons', () => {
 		expect(() => pay([{ type: 'pix_key', ...pix }], rest)).toThrow(badRequest)
 	})
 
+	it('names the discount when it is larger than the order', () => {
+		const order = { items: [{ name: 'Mug', amount: 100, quantity: 1 }], discount: 200 }
+		expect(() => pay([{ type: 'pix_key', ...pix }], { order })).toThrow('order.discount')
+	})
+
 	it('refuses a Pix payment request in another currency', () => {
 		const method: PaymentMethod = { type: 'pix_key', ...pix }
 		expect(() => build({ type: 'payment_request', text: 'Copy', method, total: 4990, currency: 'USD' })).toThrow(
