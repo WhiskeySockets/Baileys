@@ -69,6 +69,7 @@ export const makeReport = ({ base, head, caseNames }) => {
 	const worse = []
 	let total = 0
 	const note = (name, metric, result) => {
+		if (result.change === undefined) return
 		total++
 		if (result.verdict !== 'worse') return
 		const { title, format } = METRICS[metric]
@@ -105,9 +106,15 @@ export const makeReport = ({ base, head, caseNames }) => {
 			.filter(([name]) => !head.errors[name])
 			.map(([name, error]) => `- **${name}** can't run on the base, so there is nothing to compare with: ${error}`)
 	]
-	const summary = worse.length
-		? `**${worse.length} of ${total} results are worse than on the base branch** (🔺). This does not block the pull request.`
-		: `None of the ${total} results is clearly worse than on the base branch.`
+	const failed = Object.keys(head.errors).length
+	const summary = [
+		failed ? `**${failed} of ${caseNames.head.length} cases fail with this change** and were not compared.` : '',
+		worse.length
+			? `**${worse.length} of ${total} results are worse than on the base branch** (🔺). This does not block the pull request.`
+			: `None of the ${total} compared results is clearly worse than on the base branch.`
+	]
+		.filter(Boolean)
+		.join(' ')
 	const text = [
 		'### Benchmarks',
 		'',

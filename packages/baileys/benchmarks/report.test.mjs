@@ -53,7 +53,10 @@ test('a case that was renamed is shown as new, with a comparison, and as removed
 test('a case that fails on one side is named with its reason', () => {
 	const measured = side({ allocated: { a: [1024] } })
 	const failed = side({}, { a: 'wrong result' })
-	assert.match(report(measured, failed).text, /\*\*a\*\* fails with this change: wrong result[^]*\| a \| ❌ failed \|/)
+	assert.match(
+		report(measured, failed).text,
+		/1 of 1 cases fail with this change[^]*\*\*a\*\* fails with this change: wrong result[^]*\| a \| ❌ failed \|/
+	)
 	assert.match(report(failed, measured).text, /\*\*a\*\* can't run on the base[^]*wrong result[^]*1\.0 KB \(new\)/)
 })
 
