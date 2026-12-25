@@ -148,6 +148,26 @@ describe('the pre-key of a retry receipt', () => {
 		}
 	})
 
+	it('leaves the message unacked when the socket reconnects while it is saved, so the server sends it again', async () => {
+		const { ws, steps, teardown } = await setup(async client => {
+			client.open = false
+			client.emit('close')
+			await sleep(30)
+		})
+		try {
+			ws.emit('CB:message', {
+				...undecryptable,
+				// the sender has sent it again once, so this retry receipt has keys
+				content: [{ tag: 'enc', attrs: { type: 'msg', v: '2', count: '1' }, content: new Uint8Array([1]) }]
+			} satisfies BinaryNode)
+			await sleep(400)
+			expect(ws.open).toBe(true)
+			expect(steps).toEqual(['saved'])
+		} finally {
+			await teardown()
+		}
+	})
+
 	it('does not hide that the receipt could not be written', async () => {
 		const { sock, ws, steps, teardown } = await setup(() => {})
 		try {

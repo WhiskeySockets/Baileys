@@ -3232,6 +3232,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 						// WAWeb only retry-receipts here; server emits PreKeyLow if prekeys run low.
 						// No lock of its own: the outer `messageMutex` already serializes this.
+						const connection = endedConnections
 						const retrySent = await attemptRetryRequest(node, statusSessionMode, msg.statusKind, getRetryReason())
 
 						acked = true
@@ -3244,7 +3245,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						// surfacing as an unhandled rejection that interrupts
 						// downstream message handling. The server already moved
 						// on; missing an ack on a closed socket is benign.
-						if (!retrySent && ws.isOpen) {
+						// If the connection ended meanwhile, even one that is open again gets no
+						// ack, so the server sends the message again and the retry can go out.
+						if (!retrySent && ws.isOpen && connection === endedConnections) {
 							await sendMessageAck(node)
 						}
 					}
