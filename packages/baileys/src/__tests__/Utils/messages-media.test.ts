@@ -852,6 +852,27 @@ describe('encryptedStream', () => {
 		}
 	})
 
+	it('sends a large Buffer as it was, even if the app uses it again before the end', async () => {
+		const media = Crypto.randomBytes(4 * 1024 * 1024)
+		const sent = Buffer.from(media)
+		let time = 0
+		const now = jest.spyOn(performance, 'now').mockImplementation(() => (time += 5))
+		const { setImmediate } = globalThis
+		const turns = jest.spyOn(globalThis, 'setImmediate').mockImplementation(((next: () => void) => {
+			media.fill(0)
+			return setImmediate(next)
+		}) as typeof setImmediate)
+		try {
+			const { encFilePath, fileSha256 } = await encryptedStream(media, 'document')
+			await fs.promises.unlink(encFilePath)
+			expect(turns).toHaveBeenCalled()
+			expect(fileSha256).toEqual(Crypto.createHash('sha256').update(sent).digest())
+		} finally {
+			now.mockRestore()
+			turns.mockRestore()
+		}
+	})
+
 	it('encrypts a large Buffer in slices', async () => {
 		const media = Crypto.randomBytes(12 * 1024 * 1024 + 5)
 		const cipher = Crypto.createCipheriv('aes-256-cbc', Buffer.alloc(32), Buffer.alloc(16))

@@ -448,6 +448,11 @@ export const prepareWAMessageMedia = async (
 	const mediaIsBuffer = Buffer.isBuffer(uploadData.media)
 	const needsOriginalFileOnDisk =
 		requiresOriginalForSomeProcessing && (!mediaIsBuffer || (requiresThumbnailComputation && mediaType === 'video'))
+	// the details are read during the upload, when the app may already use its Buffer again
+	const mediaCopy =
+		mediaIsBuffer && requiresOriginalForSomeProcessing && !needsOriginalFileOnDisk
+			? Buffer.from(uploadData.media as Buffer)
+			: undefined
 	const encryptionMediaType = options.mediaTypeOverride || mediaType
 	// some overrides, like `ptt`, only change the encryption keys and have no upload path of their own
 	const uploadMediaType = MEDIA_PATH_MAP[encryptionMediaType] ? encryptionMediaType : mediaType
@@ -463,16 +468,16 @@ export const prepareWAMessageMedia = async (
 		firstFrameLength,
 		scansSidecar,
 		scanLengths
-	} = await encryptedStream(uploadData.media, encryptionMediaType, {
+	} = await encryptedStream(mediaCopy ?? uploadData.media, encryptionMediaType, {
 		logger,
+		isPrivateCopy: !!mediaCopy,
 		saveOriginalFileIfRequired: needsOriginalFileOnDisk,
 		opts: options.options
 	})
 
 	const fileEncSha256B64 = fileEncSha256.toString('base64')
-	const metadata = requiresOriginalForSomeProcessing
-		? addMediaMetadata(originalFilePath ?? (uploadData.media as Buffer))
-		: Promise.resolve()
+	const metadataSource = originalFilePath ?? mediaCopy
+	const metadata = metadataSource ? addMediaMetadata(metadataSource) : Promise.resolve()
 	const { mediaUrl, directPath } = await (async () => {
 		const result = await options.upload(encFilePath, {
 			fileEncSha256B64,

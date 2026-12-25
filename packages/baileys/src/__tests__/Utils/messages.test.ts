@@ -87,6 +87,20 @@ describe('prepareWAMessageMedia', () => {
 			expect(sentAudio.message.audioMessage?.seconds).toBeGreaterThan(0)
 		})
 
+		it('is not needed when the app uses the Buffer again during the upload', async () => {
+			const media = uniqueVideo()
+			const { videoMessage } = await prepareWAMessageMedia(
+				{ video: media, jpegThumbnail: '' },
+				{
+					upload: async (file, opts) => {
+						media.fill(0)
+						return upload(file, opts)
+					}
+				}
+			)
+			expect(videoMessage).toMatchObject({ seconds: 35, width: 1920, height: 1080 })
+		})
+
 		it('is made for a video in a Buffer that needs a thumbnail, as ffmpeg reads a file', async () => {
 			const media = uniqueVideo()
 			const { copies } = await copiesDuring({ video: media }, media)

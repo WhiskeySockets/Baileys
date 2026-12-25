@@ -792,6 +792,8 @@ type EncryptedStreamOptions = {
 	opts?: RequestInit
 	/** encrypt with this key instead of a new random one, e.g. for a thumbnail that shares its message's key */
 	mediaKey?: Buffer<ArrayBuffer>
+	/** nobody else can change the Buffer in `media`, so no copy of it is needed */
+	isPrivateCopy?: boolean
 }
 
 /**
@@ -805,7 +807,7 @@ type EncryptedStreamOptions = {
 export const encryptedStream = async (
 	media: WAMediaUpload,
 	mediaType: MediaType,
-	{ logger, saveOriginalFileIfRequired, opts, mediaKey: givenMediaKey }: EncryptedStreamOptions = {}
+	{ logger, saveOriginalFileIfRequired, opts, mediaKey: givenMediaKey, isPrivateCopy }: EncryptedStreamOptions = {}
 ) => {
 	const { stream, type } = await getStream(media, opts)
 
@@ -860,8 +862,9 @@ export const encryptedStream = async (
 		await writeTo(encFileWriteStream, buff)
 	}
 
-	// A Buffer comes as one chunk. In slices, a large one neither blocks everything else for as long
-	// as its encryption takes, nor needs a second Buffer of its size for the result.
+	// A Buffer comes as one chunk. In slices, a large one doesn't block everything else for as long as its
+	// encryption takes. Other code runs in between and may use the Buffer again, so the slices are of a copy.
+	// That takes no more memory than encrypting it at once, which needs a second Buffer of its size for the result.
 	const ENCRYPT_SLICE_SIZE = 1024 * 1024
 	const ENCRYPT_YIELD_MS = 4
 
@@ -897,9 +900,10 @@ export const encryptedStream = async (
 			if (data.length <= ENCRYPT_SLICE_SIZE) {
 				await encryptSlice(data)
 			} else {
+				const content = isPrivateCopy ? data : Buffer.from(data)
 				for (let off = 0; off < data.length; off += ENCRYPT_SLICE_SIZE) {
 					const end = Math.min(off + ENCRYPT_SLICE_SIZE, data.length)
-					await encryptSlice(data.subarray(off, end))
+					await encryptSlice(content.subarray(off, end))
 					if (end < data.length && performance.now() - sliceStart >= ENCRYPT_YIELD_MS) {
 						await new Promise<void>(resolve => setImmediate(resolve))
 						sliceStart = performance.now()
