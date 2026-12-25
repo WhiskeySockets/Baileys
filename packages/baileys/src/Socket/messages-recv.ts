@@ -2472,7 +2472,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	 * (WAWebHandleRetryRequest). A device counts requests we never saw too, so a low `maxMsgRetryCount` does not lower it.
 	 */
 	const acceptRetryIds = async (ids: string[], participant: string, retryNode: BinaryNode, receiptId?: string) => {
-		const isExhausted = Number(retryNode.attrs.count) > Math.max(maxMsgRetryCount, MAX_WIRE_RETRY_COUNT)
+		const isExhausted = Number(retryNode.attrs.count) >= MAX_WIRE_RETRY_COUNT
 		// the count is about this id only
 		const retryId = retryNode.attrs.id || receiptId
 		const accepted: string[] = []
