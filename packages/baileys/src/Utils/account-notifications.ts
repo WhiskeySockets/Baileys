@@ -106,16 +106,22 @@ export const parseNumberChange = (modify: BinaryNode, t: string | undefined): Co
  * Makes the check that lets a change of an address through once, and never after a newer change of an address in it.
  * The server can send a notification again, and an old one must not undo what came later. It remembers the last
  * changes of this socket only.
+ *
+ * The check returns nothing for a change to ignore. For others it returns a function to call once the change is
+ * handled: until then the same change is let through again.
  */
 export const makeAddressChangeFilter = () => {
-	/** the time of the last change of each address, and of each change by itself */
-	const times = makeBoundedLRU<string, number>(2048)
-	return (from: string, to: string, timestamp = 0, otherAddresses: (string | undefined)[] = []): boolean => {
+	/** the time of the last change of each address; apart from `handled`, which would push them out */
+	const lastChanges = makeBoundedLRU<string, number>(8192)
+	const handled = makeBoundedLRU<string, true>(2048)
+	return (from: string, to: string, timestamp = 0, otherAddresses: (string | undefined)[] = []) => {
 		const change = `${from}>${to}@${timestamp}`
 		const addresses = [from, to, ...otherAddresses].filter(address => address !== undefined)
-		if (times.has(change) || addresses.some(address => timestamp < (times.get(address) ?? 0))) return false
+		if (handled.has(change) || addresses.some(address => timestamp < (lastChanges.get(address) ?? 0))) return undefined
 
-		for (const key of [change, ...addresses]) times.set(key, timestamp)
-		return true
+		for (const address of addresses) lastChanges.set(address, timestamp)
+		return () => {
+			handled.set(change, true)
+		}
 	}
 }

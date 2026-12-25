@@ -792,8 +792,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		return requestId
 	}
 
-	const isNewNumberChange = makeAddressChangeFilter()
-	const isNewLidChange = makeAddressChangeFilter()
+	const acceptNumberChange = makeAddressChangeFilter()
+	const acceptLidChange = makeAddressChangeFilter()
 
 	const handleMexNotification = async (node: BinaryNode) => {
 		const updateNode = getBinaryNodeChild(node, 'update')
@@ -931,11 +931,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		if (shouldIgnoreJid(oldLid) || shouldIgnoreJid(newLid)) return
-		if (!isNewLidChange(oldLid, newLid, Number(t) || undefined)) {
+		const markHandled = acceptLidChange(oldLid, newLid, Number(t) || undefined)
+		if (!markHandled) {
 			logger.debug({ oldLid, newLid, t }, 'ignoring a LID change that is a duplicate or older than the last one')
 			return
 		}
 
+		markHandled()
 		ev.emit('contacts.lid-change', { oldLid, newLid })
 	}
 
@@ -952,7 +954,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			const { oldJid, newJid, oldLid, newLid, timestamp } = change
 			if (shouldIgnoreJid(oldJid) || shouldIgnoreJid(newJid)) return
 			// before the mapping, which moves sessions too
-			if (!isNewNumberChange(oldJid, newJid, timestamp, [oldLid, newLid])) {
+			const markHandled = acceptNumberChange(oldJid, newJid, timestamp, [oldLid, newLid])
+			if (!markHandled) {
 				logger.debug(
 					{ oldJid, newJid, timestamp },
 					'ignoring a number change that is a duplicate or older than the last one'
@@ -964,9 +967,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				// a LID has one phone number, so a LID that stayed the same only goes with the new one
 				const pairs = [{ lid: newLid, pn: newJid }]
 				if (oldLid !== newLid) pairs.unshift({ lid: oldLid, pn: oldJid })
-				await learnLIDMappings(pairs).catch(err =>
-					logger.warn({ err }, 'failed to store the LID mappings of a number change')
-				)
+				const learn = () => learnLIDMappings(pairs)
+				// The session can have moved before a write fails, so try again. If that fails too, the change isn't marked
+				// as handled, and the next copy of it stores the pairs.
+				await learn()
+					.catch(learn)
+					.then(markHandled, err => logger.warn({ err }, 'failed to store the LID mappings of a number change'))
+			} else {
+				markHandled()
 			}
 
 			ev.emit('contacts.number-change', change)

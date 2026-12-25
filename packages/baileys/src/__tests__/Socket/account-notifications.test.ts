@@ -57,6 +57,7 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
+const { makeAddressChangeFilter } = await import('../../Utils/account-notifications')
 const { makeSession } = await import('../TestUtils/session')
 
 const settle = (ms = 100) => new Promise(resolve => setTimeout(resolve, ms))
@@ -213,6 +214,34 @@ describe('contacts notification', () => {
 		await client.receive(there, back, there, back)
 
 		expect(client.events).toHaveLength(2)
+	})
+
+	it('still ignores an old change after many changes of other people', () => {
+		const accept = makeAddressChangeFilter()
+		accept(OLD_PN, NEW_PN, 5)?.()
+		for (let i = 0; i < 3000; i++) accept(`${i}@old`, `${i}@new`, 6)?.()
+
+		expect(accept(NEW_PN, OLD_PN, 4)).toBeFalsy()
+	})
+
+	it('stores the pairs of a number change also when the first write fails', async () => {
+		const store = jest.spyOn(client.sock.signalRepository.lidMapping, 'storeLIDPNMappings')
+		store.mockRejectedValueOnce(new Error('disk full'))
+		await client.receive(numberChange)
+
+		expect(client.events).toHaveLength(1)
+		await expect(storedPn(NEW_LID)).resolves.toBe(NEW_PN)
+	})
+
+	it('stores the pairs with the next copy of a number change that could not be stored', async () => {
+		const store = jest.spyOn(client.sock.signalRepository.lidMapping, 'storeLIDPNMappings')
+		store.mockRejectedValue(new Error('disk full'))
+		await client.receive(numberChange)
+		await expect(storedPn(NEW_LID)).resolves.toBe('')
+
+		store.mockRestore()
+		await client.receive(numberChange)
+		await expect(storedPn(NEW_LID)).resolves.toBe(NEW_PN)
 	})
 
 	it('keeps the order of each person apart', async () => {
