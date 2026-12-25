@@ -32,7 +32,7 @@ So skip the raw addon in your `messages.upsert` handler, and read the result fro
 Plain edits (`protocolMessage`), plain reactions and deletes do not use the secret. Baileys turns them into the same events, so one handler covers both forms.
 
 <Note>
-While Baileys buffers events, for example during the offline catch-up after connecting, a parent and its addons can land in the same batch. Baileys then applies the update to the parent before it emits it. You get the parent on `messages.upsert` with `pollUpdates`, `reactions` or, for an edit, `message.editedMessage` already set, and no separate `messages.update` or `messages.reaction` for it. Added poll options are the exception: they always arrive on `messages.update`. See [Events](/concepts/events).
+While Baileys buffers events, for example during the offline catch-up after connecting, a parent and its addons can land in the same batch. Baileys then applies the update to the parent before it emits it. You get the parent on `messages.upsert` with `pollUpdates` or `reactions` already set, and no separate `messages.update` or `messages.reaction` for it. Edits and added poll options are the exception: each one always arrives on `messages.update`. See [Events](/concepts/events).
 </Note>
 
 You can tell an addon apart with `getMessageAddonKind`, which returns `'messageEdit'`, `'pollVote'`, `'encReaction'` and so on, or `undefined` for anything else:
@@ -70,7 +70,7 @@ The secret is missing when Baileys never saw the parent and your `getMessage` ca
 
 ## Edits
 
-An edit arrives as `messages.update`. The key is the parent's key and the new content is in `update.message.editedMessage.message`. `update.messageTimestamp` is the time of the edit.
+An edit arrives as `messages.update`. The key names the parent and whoever sent the edit, and the new content is in `update.message.editedMessage.message`. `update.messageTimestamp` is the time of the edit.
 
 ```typescript
 sock.ev.on('messages.update', updates => {
@@ -90,7 +90,41 @@ Baileys drops an encrypted edit when:
 - a message edit was sent 20 minutes or more after the parent (`reason: 'outside-edit-window'`). Baileys can check this only when it stored the parent's send time.
 - the edit names a different message than the one it is attached to (`reason: 'invalid-payload'`)
 
+An edit that is not encrypted has no such checks. Before you change a stored message, compare the chat and the author, as [`applyMessageEdit`](#apply-an-edit) does.
+
 To edit your own message, see [Edit a message](/messaging/message-actions#edit-a-message).
+
+### Apply an edit
+
+`applyMessageEdit` puts an edit into the message you stored, by the rules of WhatsApp Web. It returns a new message and does not change the stored one.
+
+```typescript
+import { applyMessageEdit, type WAMessage, type WAMessageKey } from 'baileys'
+
+// your stored messages, by chat, id and direction
+const messages = new Map<string, WAMessage>()
+const messageKey = (key: WAMessageKey) => `${key.remoteJid}:${key.id}:${key.fromMe ? 'me' : 'them'}`
+
+sock.ev.on('messages.update', updates => {
+  for (const change of updates) {
+    if (!change.update.message?.editedMessage) continue
+    // the message can be stored under the LID or the phone number of the chat
+    for (const remoteJid of [change.key.remoteJid, change.key.remoteJidAlt]) {
+      const id = messageKey({ ...change.key, remoteJid })
+      const stored = messages.get(id)
+      if (stored) messages.set(id, applyMessageEdit(stored, change))
+    }
+  }
+})
+```
+
+- The edit must have the ID, the chat and the author of the stored message. If they can't be matched, it is ignored. In a group, that includes an author known only by LID on one side and only by phone number on the other.
+- An edit that is older than the last one is ignored. Store the returned message, because its `editTimestampMs` holds the time of the last edit. If the sender included no milliseconds, edits from the same second are applied in the order you pass them.
+- An edited caption arrives without the photo, video or file, as WhatsApp Web sends it. It is merged into the stored message, which keeps the file. An edited text keeps its quote. The edit decides whether the message is a spoiler.
+- A cancelled event stays cancelled.
+- An edit can't turn a message into another kind, such as a text into a photo. Edits of forwarded messages are ignored.
+
+The result keeps `messageContextInfo`, so later votes, edits and reactions can still be decrypted with it.
 
 ## Poll votes
 
@@ -242,6 +276,18 @@ sock.ev.on('messages.upsert', ({ messages }) => {
   }
 })
 ```
+
+### Send a comment
+
+Comment on a post in the announcement group of a community. Pass the key of the post and your text:
+
+```typescript
+await sock.sendMessage(announcementGroupJid, {
+  comment: { key: post.key, text: 'Thanks for the update!' }
+})
+```
+
+Baileys encrypts the comment with the secret of the post. If it has not seen the post, `getMessage` can return it, or you can pass the secret as `messageSecret`. A comment names the author of the post by LID, so `sendMessage` throws a `Boom` error with status 400 if that LID is not known, or if the group is not the announcement group of a community. Comments can't be scheduled.
 
 ## Debugging addons that don't decrypt
 

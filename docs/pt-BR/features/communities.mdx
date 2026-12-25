@@ -50,6 +50,68 @@ for (const group of linkedGroups) {
 
 `isCommunity` é `true` quando você passou o JID da comunidade. Cada grupo vinculado tem `id`, `subject`, `creation`, `owner` e `size`.
 
+## Ver todos os grupos de uma comunidade
+
+`communitySubgroups` lista os grupos que você pode ver, inclusive os de que ainda não participa. O grupo de avisos vem primeiro e tem `defaultSubgroup: true`. `communitySubgroupCounts` retorna quantas pessoas há em cada grupo, sem dizer quem são.
+
+```typescript
+const groups = await sock.communitySubgroups(communityJid)
+const counts = await sock.communitySubgroupCounts(communityJid)
+
+for (const group of groups) {
+  const size = counts.find(count => count.id === group.id)?.participantCount
+  console.log(group.subject, size, group.membershipApprovalMode ? 'needs approval' : 'open')
+}
+```
+
+Se você participa de um grupo da comunidade, mas não da própria comunidade, passe o JID desse grupo no último argumento, `hint`.
+
+## Ver um grupo antes de entrar
+
+`communityGroupInfo` consulta um grupo antes de você entrar nele. `communityJoinGroup` entra no grupo, ou pede aos administradores quando ele exige aprovação.
+
+```typescript
+const info = await sock.communityGroupInfo(communityJid, groupJid)
+console.log(info.subject, info.desc, info.joinApprovalMode)
+
+const { outcome } = await sock.communityJoinGroup(communityJid, groupJid)
+if (outcome === 'pending') console.log('an admin has to approve you first')
+```
+
+`outcome` é `joined` ou `pending`. Para entrar no grupo de avisos, passe `'default_sub_group'` no terceiro argumento.
+
+## Sugerir grupos
+
+Quando os membros não podem criar grupos, eles podem sugerir um, e um administrador decide.
+
+```typescript
+// as a member
+const suggestion = await sock.communitySuggestGroup(communityJid, {
+  subject: 'Book club',
+  description: 'We meet on Thursdays'
+})
+
+// as an admin
+const pending = await sock.communitySuggestions(communityJid, groupJid)
+if (pending.length) {
+  const results = await sock.communityReviewSuggestions(communityJid, pending, 'approve') // or 'reject'
+  for (const { id, status } of results) {
+    if (status !== '200') console.log('could not approve', id, status)
+  }
+}
+
+// take back your own suggestion
+await sock.communityReviewSuggestions(communityJid, [suggestion], 'cancel')
+```
+
+`communitySuggestions` precisa do JID de um grupo da comunidade de que você participa. Um grupo sugerido exige aprovação para entrar, a menos que você passe `joinApprovalMode: false`. Você pode avaliar até 1.000 sugestões de uma vez, e cada uma tem o seu próprio `status`. Se a resposta do WhatsApp deixar uma de fora, o status dela é `unknown`: chame `communitySuggestions` de novo para ver se ela ainda está pendente.
+
+Para escolher se os membros criam grupos diretamente ou precisam sugeri-los, use `communityAllowMemberGroupCreation`:
+
+```typescript
+await sock.communityAllowMemberGroupCreation(communityJid, false)
+```
+
 ## Consultar metadados da comunidade
 
 ```typescript
@@ -125,6 +187,22 @@ await sock.communityJoinApprovalMode(communityJid, 'on') // or 'off'
 await sock.communityToggleEphemeral(communityJid, 7 * 24 * 60 * 60)
 ```
 
+## Transferir a propriedade
+
+`communityTransferOwnership` passa a comunidade para outro administrador. `community.owner.update` avisa quando o dono muda, não importa quem fez a mudança, e `groups.update` traz o novo `owner`.
+
+```typescript
+await sock.communityTransferOwnership(communityJid, '1234@s.whatsapp.net')
+
+sock.ev.on('community.owner.update', ({ id, oldOwner, newOwner, timestamp }) => {
+  console.log(id, 'now belongs to', newOwner)
+})
+```
+
+<Warning>
+  Você não consegue recuperar a propriedade por conta própria. Peça confirmação antes de chamar este método.
+</Warning>
+
 ## Sair de uma comunidade
 
 ```typescript
@@ -135,4 +213,4 @@ await sock.communityLeave(communityJid)
 
 Envie mensagens com `sendMessage` e o JID do grupo de avisos da comunidade ou de um grupo vinculado. Ao enviar uma enquete para um grupo de avisos, defina `toAnnouncementGroup: true`. Veja [Enquete](/pt-BR/messaging/sending-messages#enquete).
 
-Os eventos de comunidades são os eventos de grupo: `groups.upsert`, `groups.update`, `group-participants.update` e `group.join-request`. Veja [Eventos](/pt-BR/concepts/events).
+Os eventos de comunidades são os eventos de grupo: `groups.upsert`, `groups.update`, `group-participants.update` e `group.join-request`. Uma mudança de dono também chega em `community.owner.update`. Veja [Eventos](/pt-BR/concepts/events).

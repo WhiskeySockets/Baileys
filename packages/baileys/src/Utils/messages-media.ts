@@ -57,6 +57,7 @@ import {
 import type { ILogger } from './logger'
 import { getImageProcessingLibrary } from './media-image'
 import { createFirstFrameSidecar, createScansSidecar, createStreamingSidecar } from './media-sidecar'
+import { chunkToBuffer } from './media-stream'
 
 const getTmpFilesDirectory = () => tmpdir()
 
@@ -154,6 +155,13 @@ export async function getMediaKeys(
 	}
 }
 
+/** the formats ffmpeg may read. Others, like playlists, can make it open more files than the one it is given */
+const FFMPEG_VIDEO_FORMATS =
+	'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,asf,flv,mpeg,mpegts,mpegvideo,m4v,h264,hevc,ogg,gif,dv,mxf,rm,wtv'
+
+/** the first frame takes well under a second, so ffmpeg is stuck if it needs this long */
+const FFMPEG_THUMB_TIMEOUT_MS = 60_000
+
 /** Extracts video thumb using FFMPEG */
 const extractVideoThumb = async (
 	path: string,
@@ -162,11 +170,18 @@ const extractVideoThumb = async (
 	size: { width: number; height: number }
 ) =>
 	new Promise<void>((resolve, reject) => {
+		// Baileys always gives a local path, but apps may call `generateThumbnail` with a link
+		const isLink = /^https?:\/\//i.test(path)
 		const args = [
+			'-nostdin',
+			'-protocol_whitelist',
+			isLink ? 'http,https,tcp,tls' : 'file',
+			'-format_whitelist',
+			FFMPEG_VIDEO_FORMATS,
 			'-ss',
 			time,
 			'-i',
-			path,
+			isLink || path.startsWith('file:') ? path : `file:${path}`,
 			'-y',
 			'-vf',
 			`scale=${size.width}:-1`,
@@ -176,7 +191,7 @@ const extractVideoThumb = async (
 			'image2',
 			destPath
 		]
-		execFile('ffmpeg', args, err => {
+		execFile('ffmpeg', args, { timeout: FFMPEG_THUMB_TIMEOUT_MS, killSignal: 'SIGKILL' }, err => {
 			if (err) {
 				reject(err)
 			} else {
@@ -884,11 +899,7 @@ export const encryptedStream = async (
 		for await (const chunk of stream) {
 			// a caller-supplied Readable can yield strings or other byte views;
 			// counting, hashing, encryption and the parsers all work on bytes
-			const data = Buffer.isBuffer(chunk)
-				? chunk
-				: ArrayBuffer.isView(chunk)
-					? Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
-					: Buffer.from(chunk)
+			const data = chunkToBuffer(chunk)
 			fileLength += data.length
 
 			if (type === 'remote' && (opts as any)?.maxContentLength && fileLength > (opts as any).maxContentLength) {
