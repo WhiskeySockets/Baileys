@@ -629,6 +629,22 @@ describe('while an app keeps the session locked for a long time', () => {
 })
 
 describe('a message that comes while the store cannot save', () => {
+	it.each([PN, LID])('is read when only the pair is not saved, from %s', async from => {
+		const pair = await makePair()
+		try {
+			const texts = collectTexts(pair)
+			pair.server.lidKnown = false
+			pair.failSaves(data => !!data['lid-mapping'])
+			pair.ws.emit('CB:message', await pair.messageFrom(from, 'without a pair'))
+			for (let i = 0; i < 500 && !texts.length; i++) await new Promise(resolve => setTimeout(resolve, 5))
+			expect(texts).toEqual(['without a pair'])
+			expect(pair.rows.has('lid-mapping/5511888888888')).toBe(false)
+			expect(pair.rows.has(`session/${LID_ROW}`)).toBe(true)
+		} finally {
+			await pair.sock.end(undefined)
+		}
+	})
+
 	it.each([true, false])('is asked for again (the server gives the LID: %s)', async lidKnown => {
 		const pair = await makePair()
 		const until = async (isThere: () => unknown) => {

@@ -871,8 +871,14 @@ export function makeLibSignalRepository(
 	 */
 	const deleteAtPhoneNumbers = async (jids: string[], sessionScope?: 'default' | 'status') => {
 		const lids = jids.filter(jid => isLidUser(jid) || isHostedLidUser(jid))
-		const pairs = lids.length ? await lidMapping.getPNsForLIDs(lids) : null
-		const pns = [...jids.filter(jid => isPnUser(jid) || isHostedPnUser(jid)), ...(pairs ?? []).map(({ pn }) => pn)]
+		const pairs = (lids.length && (await lidMapping.getPNsForLIDs(lids))) || []
+		// a store that stopped halfway can still name a phone number that has another LID by now
+		const userOf = (jid: string) => jidDecode(jid)!.user
+		const stored = pairs.length
+			? await parsedKeys.get('lid-mapping', [...new Set(pairs.map(({ pn }) => userOf(pn)))])
+			: {}
+		const current = pairs.filter(({ pn, lid }) => stored[userOf(pn)] === userOf(lid))
+		const pns = [...jids.filter(jid => isPnUser(jid) || isHostedPnUser(jid)), ...current.map(({ pn }) => pn)]
 		const session: NonNullable<SignalDataSet['session']> = {}
 		for (const pn of pns) {
 			const { user, device = 0 } = jidDecode(pn)!

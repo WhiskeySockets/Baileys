@@ -120,6 +120,29 @@ describe('a session that an older version left at the phone number', () => {
 		expect(rows.has(pnRow)).toBe(true)
 	})
 
+	it('is kept when the LID that is deleted belongs to an older pair of the phone number', async () => {
+		const { rows, repo } = open(all => all.set('lid-mapping/4400000001', '6600000001'))
+		await repo.deleteSession([lid])
+		expect(rows.has(pnRow)).toBe(true)
+	})
+
+	it('is not used by the phone number any more when the LID goes to another one after the move', async () => {
+		const { repo, keys, decrypt, text } = open()
+		const taker = [{ pn: '7700000001@s.whatsapp.net', lid: '5500000001@lid' }]
+		expect(await decrypt(lid)).toBe(text)
+		const undone = keys.transaction(async () => {
+			await repo.lidMapping.storeLIDPNMappings(taker)
+			expect(repo.lidMapping.peekLIDUser('4400000001')).toBeUndefined()
+			throw new Error('undone')
+		}, 'app')
+		await expect(undone).rejects.toThrow('undone')
+		expect(repo.lidMapping.peekLIDUser('4400000001')).toBe('5500000001')
+
+		await repo.lidMapping.storeLIDPNMappings(taker)
+		expect(repo.lidMapping.peekLIDUser('4400000001')).toBeUndefined()
+		await expect(repo.encryptMessage({ jid: pn, data: Buffer.from('for the one who lost it') })).rejects.toThrow()
+	})
+
 	it('is not moved to a LID that the phone number no longer has', async () => {
 		const { rows, repo, keys, decrypt } = open()
 		const { transactWith } = keys
