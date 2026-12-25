@@ -171,6 +171,14 @@ export class TtlCache<V = unknown> implements PossiblyExtendedCacheStore, Expiri
 		return deleted
 	}
 
+	/** Deletes the entries whose key starts with `prefix` */
+	delPrefix(prefix: string) {
+		this.entries?.forEach((_, key, entries) => {
+			if (key.startsWith(prefix)) entries.delete(key)
+		})
+		this.releaseIfEmpty()
+	}
+
 	flushAll() {
 		this.entries?.clear()
 		this.releaseIfEmpty()

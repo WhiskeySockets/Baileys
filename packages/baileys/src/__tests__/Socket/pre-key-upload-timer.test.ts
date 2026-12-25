@@ -3,7 +3,7 @@ import { jest } from '@jest/globals'
 import { setFlagsFromString } from 'v8'
 import { runInNewContext } from 'vm'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { SignalDataSet, SignalKeyStore } from '../../Types'
+import type { KeyPair, SignalDataSet, SignalKeyStore } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 /** In-memory socket client: never connects, records every frame the socket sends */
@@ -38,7 +38,7 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 
 const { DEFAULT_CONNECTION_CONFIG, UPLOAD_TIMEOUT } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
-const { initAuthCreds } = await import('../../Utils/auth-utils')
+const { initAuthCreds, makeCacheableSignalKeyStore } = await import('../../Utils/auth-utils')
 const { decodeBinaryNode, S_WHATSAPP_NET } = await import('../../WABinary')
 
 /** The Noise handshake never runs, so outgoing frames are unencrypted: [intro][3-byte length][node] */
@@ -161,5 +161,92 @@ describe('the pre-key upload timer', () => {
 		}
 
 		expect(uploaded.filter(key => key.deref())).toHaveLength(0)
+	})
+})
+
+describe('the key cache around a pre-key upload', () => {
+	let teardown: (() => Promise<void>) | undefined
+
+	afterEach(async () => {
+		await teardown?.()
+		teardown = undefined
+	})
+
+	const setup = () => {
+		const records: { [id: string]: KeyPair } = {}
+		const reads: string[][] = []
+		const store: SignalKeyStore = {
+			get: async (type, ids) => {
+				if (type !== 'pre-key') return {}
+				reads.push(ids)
+				return Object.fromEntries(ids.flatMap(id => (records[id] ? [[id, records[id]]] : []))) as never
+			},
+			set: async data => {
+				for (const [id, pair] of Object.entries(data['pre-key'] ?? {})) {
+					if (pair) records[id] = pair
+					else delete records[id]
+				}
+			}
+		}
+		const creds = initAuthCreds()
+		creds.me = { id: '1234567890:1@s.whatsapp.net', name: 'Test User' }
+		const sock = makeWASocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			auth: { creds, keys: makeCacheableSignalKeyStore(store) },
+			markOnlineOnConnect: false
+		})
+		teardown = () => sock.end(undefined)
+		const ws = sock.ws as unknown as FakeSocketClient
+		const sentUpload = async () => {
+			for (const deadline = Date.now() + 10_000; Date.now() < deadline; ) {
+				const [frame] = ws.sent.splice(0, 1)
+				if (frame) return decodeSentFrame(frame)
+				await new Promise(resolve => setTimeout(resolve, 5))
+			}
+
+			throw new Error('the upload was not sent')
+		}
+
+		const confirm = ({ attrs }: BinaryNode) =>
+			sock.ws.emit(`TAG:${attrs.id}`, {
+				tag: 'iq',
+				attrs: { id: attrs.id!, type: 'result', from: S_WHATSAPP_NET }
+			})
+		return { sock, ws, records, reads, sentUpload, confirm }
+	}
+
+	it('keeps the keys until WhatsApp has them, then reads only the one that is used', async () => {
+		const { sock, records, reads, sentUpload, confirm } = setup()
+		const upload = sock.uploadPreKeys(100)
+		const node = await sentUpload()
+		await sock.authState.keys.get('pre-key', ['1', '100'])
+		expect(reads).toEqual([])
+
+		confirm(node)
+		await upload
+		expect((await sock.authState.keys.get('pre-key', ['70']))['70']).toEqual(records['70'])
+		expect(reads).toEqual([['70']])
+
+		// using it up, as a message with a new session does
+		await sock.authState.keys.transaction(async () => {
+			await sock.authState.keys.get('pre-key', ['70'])
+			await sock.authState.keys.set({ 'pre-key': { '70': null } })
+		}, 'use')
+		expect(reads).toEqual([['70']])
+		expect(records['70']).toBeUndefined()
+	})
+
+	it('does not read the keys again after an upload that failed', async () => {
+		const { sock, ws, reads, sentUpload, confirm } = setup()
+		ws.open = false
+		expect(await sock.uploadPreKeys(100).catch((err: unknown) => err)).toMatchObject({
+			message: 'socket closed mid-upload, deferring to reconnect'
+		})
+
+		ws.open = true
+		const upload = sock.uploadPreKeys(100)
+		confirm(await sentUpload())
+		await upload
+		expect(reads).toEqual([])
 	})
 })

@@ -2,7 +2,7 @@ import { jest } from '@jest/globals'
 import { createCipheriv } from 'crypto'
 import { EventEmitter } from 'events'
 import { proto } from 'protococktail'
-import type { WAPatchCreate, WAPatchName } from '../../Types'
+import type { SignalKeyStore, WAPatchCreate, WAPatchName } from '../../Types'
 import { type BinaryNode, getBinaryNodeChild } from '../../WABinary'
 
 let socket: object
@@ -15,6 +15,7 @@ const { encodeSyncdPatch, newLTHashState } = await import('../../Utils/chat-util
 const { registerAppStateKeyRequester } = await import('../../Utils/app-state')
 const { hmacSign } = await import('../../Utils/crypto')
 const { getMediaKeys } = await import('../../Utils/messages-media')
+const { addTransactionCapability, makeCacheableSignalKeyStore } = await import('../../Utils/auth-utils')
 const { makeSession } = await import('../TestUtils/session')
 
 const keyId = Buffer.from('fixture-key').toString('base64')
@@ -26,8 +27,9 @@ afterEach(async () => {
 	for (const close of cleanup.splice(0)) await close()
 })
 
-async function setup() {
+async function setup(wrapKeys = (keys: SignalKeyStore): SignalKeyStore => keys) {
 	const { state, clear } = await makeSession()
+	state.keys = wrapKeys(state.keys)
 	const logger = DEFAULT_CONNECTION_CONFIG.logger.child({ test: 'app-state-sync' })
 	logger.level = 'silent'
 	const ev = makeEventBuffer(logger)
@@ -458,5 +460,68 @@ describe('updateStatusAudience', () => {
 		const { sock, requests } = await setup()
 		await Promise.all([sock.updateStatusAudience(audience('1@lid')), sock.updateStatusAudience(audience('2@lid'))])
 		expect(uploads(requests)).toHaveLength(2)
+	})
+})
+
+describe('the key cache and app-state keys', () => {
+	it('drops the keys after a sync, and a later patch costs one read as before', async () => {
+		const reads: string[][] = []
+		const silentLogger = DEFAULT_CONNECTION_CONFIG.logger.child({})
+		silentLogger.level = 'silent'
+		const { sock, state, responses } = await setup(keys =>
+			addTransactionCapability(
+				makeCacheableSignalKeyStore({
+					...keys,
+					get: async (type, ids) => {
+						if (type === 'app-state-sync-key') reads.push(ids)
+						return keys.get(type, ids)
+					}
+				}),
+				silentLogger,
+				{ maxCommitRetries: 1, delayBetweenTriesMs: 1 }
+			)
+		)
+		const patches: proto.ISyncdPatch[] = []
+		let last = newLTHashState()
+		for (const pinned of [true, false, true]) {
+			const { patch, state: next } = await encodeSyncdPatch(
+				{
+					type: 'regular_low',
+					apiVersion: 5,
+					operation: proto.SyncdMutation.SyncdOperation.SET,
+					index: ['pin_v1', '15555550101@s.whatsapp.net'],
+					syncAction: { pinAction: { pinned } }
+				},
+				keyId,
+				last,
+				async () => key
+			)
+			patches.push({ ...patch, version: { version: next.version } })
+			last = next
+		}
+
+		await state.keys.set({ 'app-state-sync-version': { regular_low: { ...newLTHashState(), version: 0 } } })
+		const readsPerPatch: number[] = []
+		const snapshot = await makeEncryptedSnapshot([patches[0]!])
+		responses.push(() => ({
+			tag: 'collection',
+			attrs: { name: 'regular_low', has_more_patches: 'false' },
+			content: [{ tag: 'snapshot', attrs: {}, content: snapshot }]
+		}))
+		await sock.resyncAppState(['regular_low'], false)
+		readsPerPatch.push(reads.splice(0).length)
+		for (const patch of patches.slice(1)) {
+			responses.push(() => patchReply('regular_low', [patch]))
+			await sock.resyncAppState(['regular_low'], false)
+			readsPerPatch.push(reads.splice(0).length)
+		}
+
+		const { regular_low } = await state.keys.get('app-state-sync-version', ['regular_low'])
+		expect(regular_low?.version).toBe(3)
+		// the same three calls as without dropping them: the other versions of a key are asked for every time
+		expect(readsPerPatch).toEqual([1, 1, 1])
+
+		await state.keys.get('app-state-sync-key', [keyId])
+		expect(reads).toEqual([[keyId]])
 	})
 })

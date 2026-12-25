@@ -53,6 +53,7 @@ import {
 	xmppSignedPreKey
 } from '../Utils'
 import { makeMutex } from '../Utils/make-mutex'
+import { releaseCachedKeys } from '../Utils/signal-key-cache'
 import {
 	assertNodeErrorFree,
 	type BinaryNode,
@@ -975,6 +976,8 @@ export const makeSocket = (config: SocketConfig) => {
 				// Commit half: advance firstUnuploadedPreKeyId NOW that the
 				// server has the keys.
 				if (pendingCommit) ev.emit('creds.update', pendingCommit)
+				// Only now: an upload that failed sends the same keys again. From here each is used at most once.
+				releaseCachedKeys(keys, 'pre-key')
 			} catch (uploadError) {
 				logger.error({ uploadError: (uploadError as Error).toString(), count }, 'Failed to upload pre-keys to server')
 

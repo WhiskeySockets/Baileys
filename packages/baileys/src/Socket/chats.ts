@@ -72,6 +72,7 @@ import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
 import { claimInboundMessage } from '../Utils/message-claim'
 import { MessageSecretStore } from '../Utils/message-secret-store'
 import processMessage from '../Utils/process-message'
+import { releaseCachedKeys } from '../Utils/signal-key-cache'
 import { buildTcTokenFromJid, readTcToken } from '../Utils/tc-token-utils'
 import {
 	assertNodeErrorFree,
@@ -1254,10 +1255,18 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const syncAppStateCollections = async (collections: readonly WAPatchName[], isInitialSync: boolean) => {
 		const connection = appStateConnection
 		let complete = true
-		for (const name of new Set(collections)) {
-			if (!isAppStateConnectionActive(connection)) return false
-			const state = await appStatePatchMutex.mutex(name, () => syncAppStateCollection(name, isInitialSync, connection))
-			complete = !!state && complete
+		try {
+			for (const name of new Set(collections)) {
+				if (!isAppStateConnectionActive(connection)) return false
+				const state = await appStatePatchMutex.mutex(name, () =>
+					syncAppStateCollection(name, isInitialSync, connection)
+				)
+				complete = !!state && complete
+			}
+		} finally {
+			// The phone shares every key it ever made, but a patch needs one or two. Reading those from the store costs
+			// no extra call: a patch also looks for other versions of its key, which are rarely there, so it asks anyway.
+			releaseCachedKeys(authState.keys, 'app-state-sync-key')
 		}
 
 		return complete
