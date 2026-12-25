@@ -4,10 +4,11 @@ import type {
 	GroupAdminReport,
 	GroupBatchMetadataResult,
 	GroupCreateOptions,
+	GroupInvitePictureSource,
 	GroupJoinResult,
 	GroupMemberLinkMode,
-	GroupMembershipRequest,
 	GroupMemberShareHistoryMode,
+	GroupMembershipRequest,
 	GroupMetadata,
 	GroupParticipant,
 	LIDMapping,
@@ -28,7 +29,8 @@ import {
 	isLidUser,
 	isPnUser,
 	jidEncode,
-	jidNormalizedUser
+	jidNormalizedUser,
+	S_WHATSAPP_NET
 } from '../WABinary'
 import { makeChatsSocket } from './chats'
 import { executeWMexQuery } from './mex'
@@ -160,6 +162,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 			readGroups(await queryGroups([...missing]), groups, pairs, truncated, errors, missing)
 			if (pairs.length) await storeLidMappings(pairs)
 		}
+
 		return { groups, errors, truncated, missing: [...missing] }
 	}
 
@@ -218,6 +221,15 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		await sock.cleanDirtyBits('groups')
 	})
 
+	// The socket stores IQ errors in Boom.data. Preview callers need to distinguish unavailable and expired links.
+	const inviteError = (err: unknown): never => {
+		if (err instanceof Boom && typeof err.data === 'number' && err.data >= 400 && err.data <= 599) {
+			throw new Boom('Group invitation unavailable', { statusCode: err.data, data: err.data })
+		}
+
+		throw err
+	}
+
 	const privateInvite = (invite: proto.Message.IGroupInviteMessage, admin?: string | null) => {
 		const { groupJid: jid, inviteCode: code, inviteExpiration } = invite
 		if (!jid || !code || !admin || !Number.isSafeInteger(Number(inviteExpiration)) || !inviteExpiration) {
@@ -273,6 +285,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 				'notify'
 			)
 		}
+
 		return { jid, pending, from: results.attrs.from }
 	}
 
@@ -329,6 +342,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 				if (options.ephemeralDuration)
 					content.push({ tag: 'ephemeral', attrs: { expiration: String(options.ephemeralDuration) } })
 			}
+
 			if (options.joinApprovalMode !== undefined)
 				content.push({
 					tag: 'membership_approval_mode',
@@ -571,12 +585,32 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 				return { jid, outcome: pending ? 'pending' : 'joined' }
 			}
 		),
+		/** Look up the invite picture without joining or fetching its bytes. */
+		groupInvitePicture: async (source: GroupInvitePictureSource, type: 'preview' | 'image' = 'preview') => {
+			const picture = { type, query: 'url' }
+			let result: BinaryNode
+			if ('invite' in source) {
+				const { jid, attrs } = privateInvite(source.invite, source.inviter)
+				result = await query({
+					tag: 'iq',
+					attrs: { to: S_WHATSAPP_NET, target: jid, type: 'get', xmlns: 'w:profile:picture' },
+					content: [{ tag: 'picture', attrs: picture, content: [{ tag: 'add_request', attrs }] }]
+				}).catch(inviteError)
+			} else {
+				if (!source.jid || !source.code) throw new Boom('Incomplete group invitation', { statusCode: 400 })
+				result = await groupQuery(source.jid, 'get', [
+					{ tag: 'picture', attrs: { ...picture, invite: source.code } }
+				]).catch(inviteError)
+			}
+
+			return getBinaryNodeChild(result, 'picture')?.attrs.url
+		},
 		/** Preview a private invitation without accepting it. Expired invitations fail with status 410. */
 		groupGetInviteInfoV4: async (invite: proto.Message.IGroupInviteMessage, inviter: string) => {
 			const { jid, attrs } = privateInvite(invite, inviter)
 			const result = await groupQuery(jid, 'get', [
 				{ tag: 'query', attrs: {}, content: [{ tag: 'add_request', attrs }] }
-			])
+			]).catch(inviteError)
 			const metadata = extractGroupMetadata(result)
 			learnUsernames(getGroupMetadataUsernames(metadata))
 			await storeLidMappings(collectGroupMetadataLidMappings(metadata))

@@ -1,3 +1,4 @@
+import { Boom } from '@hapi/boom'
 import { jest } from '@jest/globals'
 import { EventEmitter } from 'node:events'
 import P from 'pino'
@@ -210,6 +211,31 @@ describe('group queries', () => {
 			tag: 'iq',
 			attrs: { to: jid, type: 'get', xmlns: 'w:g2' },
 			content: [{ tag: 'query', attrs: {}, content: [{ tag: 'add_request', attrs }] }]
+		})
+		expect(upsertMessage).not.toHaveBeenCalled()
+	})
+
+	it('uses invite context for both picture queries and propagates preview failures', async () => {
+		const url = 'https://example.invalid/picture'
+		query.mockResolvedValue({ tag: 'iq', attrs: {}, content: [{ tag: 'picture', attrs: { url } }] })
+		await expect(sock.groupInvitePicture({ invite, inviter: admin })).resolves.toBe(url)
+		expect(query).toHaveBeenLastCalledWith({
+			tag: 'iq',
+			attrs: { to: '@s.whatsapp.net', target: jid, type: 'get', xmlns: 'w:profile:picture' },
+			content: [{ tag: 'picture', attrs: { type: 'preview', query: 'url' }, content: [{ tag: 'add_request', attrs }] }]
+		})
+		await expect(sock.groupInvitePicture({ jid, code: 'test' }, 'image')).resolves.toBe(url)
+		expect(query).toHaveBeenLastCalledWith({
+			tag: 'iq',
+			attrs: { to: jid, type: 'get', xmlns: 'w:g2' },
+			content: [{ tag: 'picture', attrs: { type: 'image', query: 'url', invite: 'test' } }]
+		})
+		query
+			.mockRejectedValueOnce(new Boom('gone', { data: 410 }))
+			.mockRejectedValueOnce(new Boom('forbidden', { data: 403 }))
+		await expect(sock.groupGetInviteInfoV4(invite, admin)).rejects.toMatchObject({ output: { statusCode: 410 } })
+		await expect(sock.groupInvitePicture({ invite, inviter: admin })).rejects.toMatchObject({
+			output: { statusCode: 403 }
 		})
 		expect(upsertMessage).not.toHaveBeenCalled()
 	})

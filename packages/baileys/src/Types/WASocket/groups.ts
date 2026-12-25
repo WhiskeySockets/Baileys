@@ -4,6 +4,7 @@ import type {
 	GroupAdminReport,
 	GroupBatchMetadataResult,
 	GroupCreateOptions,
+	GroupInvitePictureSource,
 	GroupJoinResult,
 	GroupMemberLinkMode,
 	GroupMembershipRequest,
@@ -91,6 +92,15 @@ export type WASocketGroups = {
 	 * @returns the group JID and admission outcome
 	 */
 	groupJoinByInvite: (invite: proto.Message.IGroupInviteMessage, key: string | WAMessageKey) => Promise<GroupJoinResult>
+	/**
+	 * Look up a group picture using a link or a private invitation without joining.
+	 *
+	 * @param source - the invitation and its group or sender
+	 * @param type - preview or full image
+	 * @returns the picture URL when available
+	 */
+	groupInvitePicture: (source: GroupInvitePictureSource, type?: 'preview' | 'image') => Promise<string | undefined>
+
 	/**
 	 * Preview a private invitation without joining. An expired invitation can return status 410.
 	 *

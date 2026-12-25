@@ -1,3 +1,4 @@
+import type { proto } from 'protococktail'
 import type { Contact } from './Contact'
 import type { WAMessageAddressingMode } from './Message'
 
@@ -268,3 +269,18 @@ export interface GroupBatchMetadataResult {
 
 /** Who can share a group's invite link. */
 export type GroupMemberLinkMode = 'all_member_link' | 'admin_link'
+
+/** Credentials for previewing a group's picture before joining. */
+export type GroupInvitePictureSource =
+	| {
+			/** Group JID from the link preview. */
+			jid: string
+			/** Code at the end of the shared link. */
+			code: string
+	  }
+	| {
+			/** The private invitation message. */
+			invite: proto.Message.IGroupInviteMessage
+			/** JID of the person who sent the invitation. */
+			inviter: string
+	  }

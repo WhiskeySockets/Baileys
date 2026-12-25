@@ -1292,9 +1292,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				update.memberShareGroupHistoryMode = mode === 'ALL_MEMBER_SHARE' ? 'all_member_share' : 'admin_share'
 				break
 			}
+
 			default:
 				return
 		}
+
 		const timestamp = Number(payload.update_time)
 		if (Number.isFinite(timestamp) && timestamp > 0) update.propertyUpdateTime = Math.floor(timestamp / 1000)
 		const author = payload.updated_by
@@ -1923,6 +1925,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 							author: actingParticipantLid
 						})
 				}
+
 				break
 			case 'link':
 			case 'unlink': {
@@ -1947,6 +1950,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					const parent = child.tag === 'link' ? groups[0] : undefined
 					update({ linkedParent: parent?.id, linkedParentSubject: parent?.subject })
 				}
+
 				ev.emit('community.groups.update', {
 					id,
 					action: child.tag,
@@ -1958,6 +1962,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				})
 				break
 			}
+
 			case 'no_frequently_forwarded':
 			case 'frequently_forwarded_ok':
 				update({ noFrequentlyForwarded: child.tag === 'no_frequently_forwarded' })
@@ -1986,6 +1991,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				if (jids.length) ev.emit('groups.dirty', [...new Set(jids)])
 				break
 			}
+
 			case 'create':
 				const metadata = extractGroupMetadata(child)
 				learnUsernames(getGroupMetadataUsernames(metadata))
@@ -2061,6 +2067,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						})
 					break
 				}
+
 				const stubType = 'GROUP_PARTICIPANT_' + child.tag.toUpperCase()
 				msg.messageStubType =
 					child.tag === 'modify'
@@ -2162,6 +2169,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						attrs: { jid: actingParticipantLid, ...(actingParticipantPn ? { phone_number: actingParticipantPn } : {}) }
 					})
 				}
+
 				for (const { attrs } of entries) {
 					if (!attrs.jid) continue
 					if (attrs.username) learnUsernames([{ id: attrs.jid, username: attrs.username }])
@@ -2183,9 +2191,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						messageStubParameters: parameters
 					})
 				}
+
 				break
 			}
 		}
+
 		if (msg.messageStubType || msg.message) await append(msg)
 	}
 
@@ -3065,6 +3075,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				addLIDMapping(pairs, attrs.jid, attrs.lid)
 			}
 		}
+
 		if (pairs.length) await storeGroupMappings(pairs)
 
 		let index = 0
@@ -3072,6 +3083,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			if (node.attrs.notify) msg.pushName = node.attrs.notify
 			return appendNotification(node, msg, index++)
 		}
+
 		for (const child of children) {
 			await rotateGroupKeyAfterChange(node, child).catch(err =>
 				logger.warn({ err }, 'failed to replace our group sender key')

@@ -413,6 +413,7 @@ describe('w:gp2 notification push name', () => {
 				}
 			})
 		}
+
 		expect(owners).toHaveBeenCalledTimes(1)
 		expect(owners).toHaveBeenCalledWith({ id: GROUP, oldOwner: ADMIN_LID, newOwner: REQUESTER_LID, timestamp: 120 })
 	})
