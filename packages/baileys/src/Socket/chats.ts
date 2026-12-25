@@ -2322,8 +2322,6 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	})
 
 	registerConnectionEndHandler(() => {
-		historyDownloads?.abort()
-		historyDownloads = undefined
 		appStateConnection += 1
 		if (awaitingSyncTimeout) {
 			clearTimeout(awaitingSyncTimeout)
@@ -2335,6 +2333,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	})
 
 	registerSocketEndHandler(() => {
+		// A reconnect keeps the same socket and the phone has already received our history receipt.
+		historyDownloads?.abort()
+
 		if (!config.placeholderResendCache && placeholderResendCache.close) {
 			placeholderResendCache.close()
 		}
