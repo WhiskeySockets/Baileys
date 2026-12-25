@@ -42,11 +42,14 @@ jest.unstable_mockModule('../../Defaults', () => ({ ...defaults, UPLOAD_TIMEOUT 
 
 const batch = { ...(await import('../../Utils/pre-key-batch')) }
 let otherAccounts = Promise.resolve()
+let onKeysMade: (() => Promise<void>) | undefined
 jest.unstable_mockModule('../../Utils/pre-key-batch', () => ({
 	...batch,
 	prepareKeyPairs: async (...args: Parameters<typeof batch.prepareKeyPairs>) => {
 		await otherAccounts
-		return batch.prepareKeyPairs(...args)
+		const pairs = await batch.prepareKeyPairs(...args)
+		await onKeysMade?.()
+		return pairs
 	}
 }))
 
@@ -69,6 +72,7 @@ describe('an upload that waits until other accounts have made their pre-keys', (
 	afterEach(async () => {
 		await teardown?.()
 		teardown = undefined
+		onKeysMade = undefined
 	})
 
 	const setup = () => {
@@ -143,6 +147,26 @@ describe('an upload that waits until other accounts have made their pre-keys', (
 
 		expect(requests).toEqual(['digest', 'registration'])
 		expect(creds.firstUnuploadedPreKeyId).toBe(defaults.INITIAL_PREKEY_COUNT + 1)
+	})
+
+	it('does not start again after a dropped repair if the connection ended as well', async () => {
+		const { sock, set, requests, finishOthers, creds } = setup()
+
+		const repair = sock.digestKeyBundle().catch(() => {})
+		while (!requests.length) await pause(5)
+		await pause(20)
+		const upload = sock.uploadPreKeys().catch((err: Error) => err.message)
+		onKeysMade = async () => {
+			onKeysMade = undefined
+			await sock.disconnect()
+		}
+
+		finishOthers()
+
+		expect(await upload).toContain('connection ended before its pre-keys were made')
+		await repair
+		expect(set).not.toHaveBeenCalled()
+		expect(creds).toMatchObject({ nextPreKeyId: 1, firstUnuploadedPreKeyId: 1 })
 	})
 
 	it('is started again by the next connection if its own ended during the wait', async () => {

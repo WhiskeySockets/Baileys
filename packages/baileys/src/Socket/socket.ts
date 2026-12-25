@@ -913,6 +913,16 @@ export const makeSocket = (config: SocketConfig) => {
 	/** the connection for which that upload was started */
 	let uploadPreKeysConnection: number | undefined
 
+	// The next connection may use the same store and give out the same IDs. A connection that
+	// ended while its keys were made must not save them after that.
+	const assertPreKeysConnection = (connection: number) => {
+		if (connection !== connectionGeneration) {
+			throw new Boom('connection ended before its pre-keys were made, deferring to reconnect', {
+				statusCode: DisconnectReason.connectionClosed
+			})
+		}
+	}
+
 	/**
 	 * Generates and uploads a batch of one-time pre-keys to the server.
 	 * Keys generated earlier but not yet uploaded are reused, so only the
@@ -924,14 +934,16 @@ export const makeSocket = (config: SocketConfig) => {
 	const uploadPreKeys = async (count = INITIAL_PREKEY_COUNT): Promise<void> => {
 		if (uploadPreKeysPromise) {
 			logger.debug('Pre-key upload already in progress, waiting for completion')
-			const isOfThisConnection = uploadPreKeysConnection === connectionGeneration
+			const connection = connectionGeneration
+			const isOfThisConnection = uploadPreKeysConnection === connection
 			try {
 				if (await uploadPreKeysPromise) return
 			} catch (err) {
 				if (isOfThisConnection) throw err
 			}
 
-			// it was dropped, or its connection ended, and the keys are still needed
+			// it was dropped, or its connection ended, and the keys are still needed if this connection goes on
+			assertPreKeysConnection(connection)
 			return uploadPreKeys(count)
 		}
 
@@ -955,15 +967,7 @@ export const makeSocket = (config: SocketConfig) => {
 		let pendingNode: BinaryNode | undefined
 		let pendingCommit: Partial<AuthenticationCreds> | undefined
 
-		// The next connection may use the same store and give out the same IDs. A connection that
-		// ended while its keys were made must not save them after that.
-		const assertActive = () => {
-			if (connection !== connectionGeneration) {
-				throw new Boom('connection ended before its pre-keys were made, deferring to reconnect', {
-					statusCode: DisconnectReason.connectionClosed
-				})
-			}
-		}
+		const assertActive = () => assertPreKeysConnection(connection)
 
 		const uploadLogic = async (pairs: KeyPair[], retryCount: number): Promise<void> => {
 			logger.info({ count, retryCount }, 'uploading pre-keys')
