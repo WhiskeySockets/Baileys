@@ -65,7 +65,8 @@ const countWork = async side => {
 	eachCase(side, await measure('count', side, STEADY, HAS_VALGRIND ? valgrind : []), (name, rounds) => {
 		add(side, 'allocated', name, median(rounds.map(({ allocated }) => allocated)))
 		add(side, 'storeCalls', name, median(rounds.map(({ storeCalls }) => storeCalls)))
-		if (HAS_VALGRIND) add(side, 'instructions', name, median(rounds.map(({ section }) => instructionsOf(section))))
+		// a timer of Node or of the library can add work to a round, but nothing takes work away
+		if (HAS_VALGRIND) add(side, 'instructions', name, Math.min(...rounds.map(({ section }) => instructionsOf(section))))
 	})
 	rmSync(dumps, { recursive: true })
 }
