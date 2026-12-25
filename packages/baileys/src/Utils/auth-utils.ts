@@ -69,7 +69,8 @@ export function makeCacheableSignalKeyStore(
 	logger?: ILogger,
 	_cache?: CacheStore
 ): SignalKeyStore {
-	const cache: CacheStore = _cache ?? new SignalKeyCache(DEFAULT_CACHE_TTLS.SIGNAL_STORE)
+	const builtIn = new SignalKeyCache(DEFAULT_CACHE_TTLS.SIGNAL_STORE)
+	const cache: CacheStore = _cache ?? builtIn
 
 	const cacheLocks = makeLockManager()
 	/** goes up when records leave the cache, so a read that began before doesn't put an old value back */
@@ -125,7 +126,7 @@ export function makeCacheableSignalKeyStore(
 			await forEachRecord(
 				type,
 				ids,
-				(id, key) => take(id, lruCache.get(key)),
+				(id, key) => take(id, builtIn.get(key)),
 				async (id, key) => take(id, await cache.get(key))
 			)
 
@@ -155,8 +156,8 @@ export function makeCacheableSignalKeyStore(
 					type,
 					idsToFetch,
 					(id, key) => {
-						const item = settle(id, lruCache.get(key))
-						if (item !== undefined) lruCache.set(key, item)
+						const item = settle(id, builtIn.get(key))
+						if (item !== undefined) builtIn.set(key, item)
 					},
 					async (id, key) => {
 						const item = settle(id, await cache.get(key))
