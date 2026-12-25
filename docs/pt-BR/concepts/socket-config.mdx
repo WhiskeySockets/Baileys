@@ -155,6 +155,8 @@ Callback que recebe um `WAMessageKey` e retorna a `proto.IMessage` correspondent
 1. **Reenvio em retry.** Quando um destinatário não consegue descriptografar uma mensagem que você enviou, a Baileys envia a mensagem de novo. Primeiro ela procura no cache em memória das mensagens enviadas recentemente (veja [`recentMessageCache`](#recentmessagecache)) e só chama o `getMessage` quando a mensagem não está lá. Essas chaves sempre vêm com `fromMe: true`.
 2. **Message secrets, como fallback.** Votos de enquete, respostas a eventos, reações e comentários criptografados, edições e respostas de bots são criptografados com o `messageSecret` da mensagem a que se referem. Desde a 7.2.0 a Baileys guarda esses secrets por conta própria (veja [Message secrets](#message-secrets)) e chama o `getMessage` quando não tem o secret guardado da mensagem: mensagens que ela não viu, como as de antes da atualização, e registros apagados ou que não puderam ser lidos. Essas chaves podem vir com `fromMe: false`, por exemplo numa enquete criada por outra pessoa.
 
+Em retries de grupos e status, `key.participant` é o dispositivo que está pedindo. A partir da 7.3.1, a Baileys só reenvia mensagens de grupo para membros, e status para quem os recebeu. Depois de reiniciar, ela não sabe mais quem recebeu um status. Se você envia status para pessoas selecionadas, guarde essa lista e retorne `undefined` para quem não estiver nela.
+
 Retorne a mensagem salva só quando o `fromMe` dela bater com o da chave recebida. Não descarte chaves com `fromMe: false`: votos em enquetes que você não criou, enviadas antes da 7.2.0, deixariam de ser descriptografados. Incluir o `fromMe` na chave do seu store resolve as duas coisas:
 
 ```typescript
