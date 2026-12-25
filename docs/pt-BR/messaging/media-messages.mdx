@@ -229,6 +229,8 @@ await sock.sendMessage(jid, {
 })
 ```
 
+Com legenda, o documento que você recebe vem dentro de `documentWithCaptionMessage`. Leia-o com [`normalizeMessageContent`](#ler-mensagens-envelopadas).
+
 Para mostrar uma prévia da primeira página, passe uma imagem dela em `previewImage`. Isso precisa do `sharp` ou do `jimp`. O Baileys não renderiza documentos, então crie a imagem você mesmo. `pageCount` adiciona o número de páginas.
 
 ```typescript

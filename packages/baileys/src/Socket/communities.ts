@@ -567,7 +567,13 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 							participant: key.remoteJid // TODO: investigate if this makes any sense at all
 						},
 						messageStubType: WAMessageStubType.GROUP_PARTICIPANT_ADD,
-						messageStubParameters: [JSON.stringify(authState.creds.me)],
+						messageStubParameters: [
+							JSON.stringify(
+								getBinaryNodeChild(results, 'membership_approval_request')
+									? { ...authState.creds.me, joinRequestPending: true }
+									: authState.creds.me
+							)
+						],
 						participant: key.remoteJid,
 						messageTimestamp: unixTimestampSeconds()
 					},

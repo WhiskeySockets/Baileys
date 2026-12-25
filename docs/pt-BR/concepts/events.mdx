@@ -237,6 +237,8 @@ sock.ev.on('messages.update', (updates) => {
 
 Veja [Edições, votos e outros addons](/pt-BR/messaging/message-addons) para saber como edições, votos e respostas a eventos são decifrados, e [Recibos e status de leitura](/pt-BR/messaging/receipts) para `status`.
 
+Uma edição também traz `update.editTimestampMs`, o horário da edição em milissegundos, se quem editou o incluiu. Caso contrário, só `update.messageTimestamp` informa o horário, em segundos. [`applyMessageEdit`](/pt-BR/messaging/message-addons#aplicar-uma-edição) lê os dois para encontrar a edição mais recente.
+
 ---
 
 ### `messaging-history.set`
@@ -416,6 +418,13 @@ Todos os outros eventos do `BaileysEventMap`, com o payload. A [referência da A
 | `contacts.sync-request` | `{ after? }` | O WhatsApp pede que você busque os seus contatos de novo porque alguns mudaram. `after` é quando fazer isso, em segundos Unix. |
 | `account.notice` | `AccountNotice[]` | O estado de um aviso do WhatsApp, como novos termos, mudou em outro dispositivo. Veja [Ler avisos do WhatsApp](/pt-BR/features/privacy#ler-avisos-do-whatsapp). |
 | `group.join-request` | `{ id, author, authorPn?, authorUsername?, participant, participantPn?, action, method }` | Um pedido de entrada foi criado, retirado ou rejeitado. |
+| `groups.delete` | `{ id, reason?, author?, timestamp }` | O WhatsApp excluiu um grupo ou uma comunidade. |
+| `groups.dirty` | `string[]` | Estes grupos mudaram, mas o WhatsApp não disse como. Veja [Consultar vários grupos de uma vez](/pt-BR/features/groups#consultar-vários-grupos-de-uma-vez). |
+| `group.membership-request` | `{ id, method?, parentGroupJid?, timestamp }` | A sua conta pediu para entrar em um grupo e espera aprovação. |
+| `group.invite-revoked` | `{ id, participant, expiration, author? }` | Um administrador cancelou um convite privado. |
+| `group.admin-report` | `{ id, timestamp }` | Um membro denunciou uma mensagem aos administradores. |
+| `community.groups.update` | `{ id, action, direction, groups, reason?, author?, timestamp }` | Grupos foram vinculados a uma comunidade ou desvinculados dela. `direction` diz o que `groups` são para `id`: `sub_group`, `parent_group` ou `sibling_group`. |
+| `community-participants.update` | `{ id, linkedGroupJid?, author?, action, participants }` | Alguém foi promovido ou rebaixado em um grupo vinculado. |
 | `group.member-tag.update` | `{ groupId, participant, label, showAdminBadge? }` | Um membro definiu ou removeu a sua tag. Veja [Tags de membro](/pt-BR/features/groups#tags-de-membro). |
 | `chat-theme.update` | `{ id, theme, timestamp, author?, authorAlt? }` | Alguém definiu ou removeu o tema compartilhado de uma conversa. Veja [Temas de conversa](/pt-BR/messaging/chat-themes#quando-alguém-o-altera). |
 | `blocklist.update` | `{ blocklist, type }` | Você bloqueou (`add`) ou desbloqueou (`remove`) alguém. O `fetchBlocklist` emite a lista completa como `blocklist.set`, inclusive na chamada que o Baileys faz quando a conexão abre. |

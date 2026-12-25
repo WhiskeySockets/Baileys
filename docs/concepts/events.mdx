@@ -249,6 +249,8 @@ sock.ev.on('messages.update', (updates) => {
 
 See [Edits, votes and other addons](/messaging/message-addons) for how edits, votes and event responses are decrypted, and [Receipts and read status](/messaging/receipts) for `status`.
 
+An edit also carries `update.editTimestampMs`, the time of the edit in milliseconds, if the sender included it. Otherwise only `update.messageTimestamp` tells the time, in seconds. [`applyMessageEdit`](/messaging/message-addons#apply-an-edit) reads both to find the latest edit.
+
 ---
 
 ### `messaging-history.set`
@@ -457,6 +459,13 @@ Every other event in `BaileysEventMap`, with its payload. The [API reference](/a
 | `contacts.sync-request` | `{ after? }` | WhatsApp asks you to look your contacts up again because some changed. `after` is when to do it, in Unix seconds. |
 | `account.notice` | `AccountNotice[]` | The state of a notice from WhatsApp, such as new terms, changed on another device. See [Read notices from WhatsApp](/features/privacy#read-notices-from-whatsapp). |
 | `group.join-request` | `{ id, author, authorPn?, authorUsername?, participant, participantPn?, action, method }` | A join request was created, revoked or rejected. |
+| `groups.delete` | `{ id, reason?, author?, timestamp }` | WhatsApp deleted a group or community. |
+| `groups.dirty` | `string[]` | These groups changed, but WhatsApp did not say how. See [Query several groups at once](/features/groups#query-several-groups-at-once). |
+| `group.membership-request` | `{ id, method?, parentGroupJid?, timestamp }` | Your account asked to join a group and waits for approval. |
+| `group.invite-revoked` | `{ id, participant, expiration, author? }` | An admin canceled a private invite. |
+| `group.admin-report` | `{ id, timestamp }` | A member reported a message to the admins. |
+| `community.groups.update` | `{ id, action, direction, groups, reason?, author?, timestamp }` | Groups were linked to or unlinked from a community. `direction` says what `groups` are to `id`: `sub_group`, `parent_group` or `sibling_group`. |
+| `community-participants.update` | `{ id, linkedGroupJid?, author?, action, participants }` | Someone was promoted or demoted in a linked group. |
 | `group.member-tag.update` | `{ groupId, participant, label, showAdminBadge? }` | A member set or removed their tag. See [Member tags](/features/groups#member-tags). |
 | `chat-theme.update` | `{ id, theme, timestamp, author?, authorAlt? }` | Someone set or removed the shared theme of a chat. See [Chat themes](/messaging/chat-themes#when-someone-changes-it). |
 | `blocklist.update` | `{ blocklist, type }` | You blocked (`add`) or unblocked (`remove`) someone. `fetchBlocklist` emits the full list as `blocklist.set`, including the call Baileys makes when the connection opens. |

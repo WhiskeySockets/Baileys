@@ -182,6 +182,76 @@ export type BaileysEventMap = BusinessEventMap & {
 	'groups.upsert': GroupMetadata[]
 	/** Groups changed. Only what changed is included. */
 	'groups.update': Partial<GroupMetadata>[]
+	/** WhatsApp deleted a group or community. */
+	'groups.delete': {
+		/** Deleted group. */
+		id: string
+		/** Why WhatsApp deleted it. */
+		reason?: string
+		/** Who deleted it. */
+		author?: string
+		/** Server time in Unix seconds. */
+		timestamp: number
+	}
+	/** A subgroup, sibling or parent link changed. The id identifies the group receiving the change. */
+	'community.groups.update': {
+		/** Group that received the change. */
+		id: string
+		/** The kind of change. */
+		action: 'link' | 'unlink'
+		/** Relationship of the affected groups to this group. */
+		direction: 'sub_group' | 'parent_group' | 'sibling_group'
+		/** Linked or unlinked groups in notification order. */
+		groups: {
+			/** Group JID. */
+			id: string
+			/** Group name. */
+			subject?: string
+			/** When the name changed, in Unix seconds. */
+			subjectTime?: number
+			/** Whether the linked group is hidden. */
+			hiddenGroup?: boolean
+		}[]
+		/** Why WhatsApp removed the link. */
+		reason?: string
+		/** Who changed the link. */
+		author?: string
+		/** Server time in Unix seconds. */
+		timestamp: number
+	}
+	/** Someone gained or lost a role in a linked group. */
+	'community-participants.update': {
+		/** Group that received the change. */
+		id: string
+		/** Linked group named in the change. */
+		linkedGroupJid?: string
+		/** Who made the change. */
+		author?: string
+		/** Which role change occurred. */
+		action: 'promote' | 'demote'
+		/** Affected members. */
+		participants: GroupParticipant[]
+	}
+	/** A private invitation was revoked for a participant. */
+	'group.invite-revoked': {
+		/** Group JID. */
+		id: string
+		/** Person whose invitation was revoked. */
+		participant: string
+		/** Original expiration in Unix seconds. */
+		expiration: number
+		/** Who revoked the invitation. */
+		author?: string
+	}
+	/** A member reported a message. Fetch the reports with groupFetchAdminReports. */
+	'group.admin-report': {
+		/** Group JID. */
+		id: string
+		/** Report time in Unix seconds. */
+		timestamp: number
+	}
+	/** These groups need fresh metadata. Pass their JIDs to groupMetadataBatch when ready. */
+	'groups.dirty': string[]
 	/** WhatsApp confirmed a change of community owner. */
 	'community.owner.update': {
 		/** The community JID. */
@@ -213,6 +283,17 @@ export type BaileysEventMap = BusinessEventMap & {
 		/** What happened to them. */
 		action: ParticipantAction
 	}
+	/** This account requested admission and is awaiting approval. */
+	'group.membership-request': {
+		/** The group this account requested to join. */
+		id: string
+		/** How the request was made. */
+		method?: string
+		/** Parent community of the requested group. */
+		parentGroupJid?: string
+		/** Server time in Unix seconds. */
+		timestamp: number
+	}
 	/** Someone asked to join a group, or a request was withdrawn or refused. */
 	'group.join-request': {
 		/** The group. */
@@ -232,6 +313,12 @@ export type BaileysEventMap = BusinessEventMap & {
 
 		/** Their phone number JID. */
 		participantPn?: string
+		/** The applicant's username. */
+		participantUsername?: string
+		/** Parent community of the requested group. */
+		parentGroupJid?: string
+		/** Whether WhatsApp asks clients to hide the system message. */
+		suppressSystemMessage?: boolean
 
 		/** What happened to the request. */
 		action: RequestJoinAction
@@ -256,7 +343,9 @@ export type BaileysEventMap = BusinessEventMap & {
 		/** Whether the member turned on the "Admin" badge next to their name. Only counts while they are an admin. */
 		showAdminBadge?: boolean
 
-		/** When they changed it, in Unix seconds. */
+		/** When the label was edited, in Unix seconds. Use this to order updates across history and live messages. */
+		labelTimestamp?: number
+		/** When the message was sent, in Unix seconds. Absent for a history snapshot. */
 		messageTimestamp?: number
 	}
 
@@ -342,7 +431,7 @@ export type BaileysEventMap = BusinessEventMap & {
 	 */
 	'account.notice': AccountNotice[]
 
-	/** The limit of messages to new chats changed. */
+	/** The limit of messages to new chats changed. `getNewChatQuota` tells how much is left. */
 	'message-capping.update': NewChatMessageCapInfo
 	/** News about an event: an invitation, a change, an answer, a reminder, or that it was deleted. */
 	'event.notification': SharableEventNotification

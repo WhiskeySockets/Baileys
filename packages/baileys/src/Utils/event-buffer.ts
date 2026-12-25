@@ -140,9 +140,10 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	let singleEvents: BaileysEventData[] = []
 	// A poll add-option is a single-option delta, not replaceable message state:
 	// coalescing two additions for the same poll would drop the first, and absorbing
-	// one into a buffered parent poll would hide it. Keep each one, in order, and
+	// one into a buffered parent poll would hide it. An edit names its own author and time,
+	// and absorbing it would replace the original content. Keep each one, in order, and
 	// prepend them to consolidated `messages.update` (after parent upserts/history, before votes).
-	let pollAddOptionUpdates: BaileysEventMap['messages.update'] = []
+	let separateUpdates: BaileysEventMap['messages.update'] = []
 	let isBuffering = false
 	let bufferTimeout: NodeJS.Timeout | null = null
 	let flushPendingTimeout: NodeJS.Timeout | null = null // Add a specific timer for the debounced flush to prevent leak
@@ -213,10 +214,10 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 
 		const pendingSingleEvents = singleEvents
 		singleEvents = []
-		const pendingPollAddOptions = pollAddOptionUpdates
-		pollAddOptionUpdates = []
+		const pendingSeparateUpdates = separateUpdates
+		separateUpdates = []
 
-		const consolidatedData = consolidateEvents(data, pendingPollAddOptions)
+		const consolidatedData = consolidateEvents(data, pendingSeparateUpdates)
 
 		// Swap `data` to the new (empty) buffer BEFORE invoking the
 		// synchronous `ev.emit`. EventEmitter listeners run synchronously
@@ -321,11 +322,11 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			if (isBuffering && event === 'messages.delete' && 'keys' in (evData as BaileysEventMap['messages.delete'])) {
 				const { keys } = evData as { keys: WAMessageKey[] }
 				const deleted = new Set(keys.map(stringifyMessageKey))
-				pollAddOptionUpdates = pollAddOptionUpdates.filter(({ key }) => !deleted.has(stringifyMessageKey(key)))
+				separateUpdates = separateUpdates.filter(({ key }) => !deleted.has(stringifyMessageKey(key)))
 			}
 
 			if (isBuffering && event === 'messages.update') {
-				// split out poll add-options (see pollAddOptionUpdates); the rest of
+				// split out poll add-options and edits (see separateUpdates); the rest of
 				// the update batch still coalesces as usual
 				const updates = evData as BaileysEventMap['messages.update']
 				const rest: BaileysEventMap['messages.update'] = []
@@ -334,11 +335,15 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 						const { pollAddOption, ...other } = entry.update
 						// the poll may be deleted already in this buffer window
 						if (!data.messageDeletes[stringifyMessageKey(entry.key)]) {
-							pollAddOptionUpdates.push({ key: entry.key, update: { pollAddOption } })
+							separateUpdates.push({ key: entry.key, update: { pollAddOption } })
 						}
 
 						if (Object.keys(other).length) {
 							rest.push({ key: entry.key, update: other })
+						}
+					} else if (entry.update.message?.editedMessage) {
+						if (!data.messageDeletes[stringifyMessageKey(entry.key)]) {
+							separateUpdates.push(entry)
 						}
 					} else {
 						rest.push(entry)
@@ -432,7 +437,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			singleEvents = []
 			// Reset buffer data
 			data = makeBufferData()
-			pollAddOptionUpdates = []
+			separateUpdates = []
 			absorbedMessageChanges = new Map()
 			recoveredMessages = new Map()
 			isBuffering = false
@@ -990,7 +995,7 @@ function append<E extends BufferableEvent>(
 	}
 }
 
-function consolidateEvents(data: BufferedEventData, pollAddOptionUpdates: BaileysEventMap['messages.update'] = []) {
+function consolidateEvents(data: BufferedEventData, separateUpdates: BaileysEventMap['messages.update'] = []) {
 	const map: BaileysEventData = {}
 
 	if (!data.historySets.empty) {
@@ -1040,7 +1045,7 @@ function consolidateEvents(data: BufferedEventData, pollAddOptionUpdates: Bailey
 		}
 	}
 
-	const messageUpdateList = [...pollAddOptionUpdates, ...Object.values(data.messageUpdates)]
+	const messageUpdateList = [...separateUpdates, ...Object.values(data.messageUpdates)]
 	if (messageUpdateList.length) {
 		map['messages.update'] = messageUpdateList
 	}

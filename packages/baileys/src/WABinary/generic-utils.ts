@@ -109,12 +109,26 @@ export const getBinaryNodeChildUInt = (node: BinaryNode, childTag: string, lengt
  * Checks that WhatsApp didn't answer with an error.
  *
  * @param node - the answer
- * @throws `Boom` with WhatsApp's text, and its code in `data`
+ * @throws `Boom` with WhatsApp's text and its code in `data`. Group creation and addition limits
+ * are available in `output.payload.rateLimit` when supplied.
  */
 export const assertNodeErrorFree = (node: BinaryNode) => {
 	const errNode = getBinaryNodeChild(node, 'error')
 	if (errNode) {
-		throw new Boom(errNode.attrs.text || 'Unknown error', { data: +errNode.attrs.code! })
+		const error = new Boom(errNode.attrs.text || 'Unknown error', { data: +errNode.attrs.code! })
+		// Group add/create replies carry either a participant cap or a timed restriction.
+		if (errNode.attrs.code === '429' && errNode.attrs.text === 'rate-overlimit') {
+			const limit = getBinaryNodeChild(errNode, 'rate_limit')?.attrs
+			const count = Number(limit?.participant_limit)
+			const backoff = Number(limit?.backoff)
+			if (Number.isSafeInteger(count) && count > 0) {
+				error.output.payload.rateLimit = { participantLimit: count }
+			} else if (Number.isSafeInteger(backoff) && backoff >= 0 && (limit?.type === 'group' || limit?.type === 'user')) {
+				error.output.payload.rateLimit = { type: limit.type, backoff }
+			}
+		}
+
+		throw error
 	}
 }
 

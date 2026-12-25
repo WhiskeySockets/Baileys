@@ -328,14 +328,14 @@ sock.ev.on('messaging-history.set', ({ statuses = [] }) => {
 
 ## Mute someone's Status updates
 
-`updateStatusMute` mutes the Status updates of a person or a group on all your devices. It doesn't mute the chat. `status-mute.update` fires when this changes, also from your phone.
+`updateStatusMute` mutes the Status updates of a person or a group on all your devices. It doesn't mute the chat. `status-mute.update` fires when this changes, also from your phone. Save what it says: Baileys keeps no list. If you linked the account before this event existed, don't count on hearing what was already muted. With `emitOwnEvents: false`, your own `updateStatusMute` calls don't fire the event.
 
 ```typescript
-await sock.updateStatusMute('1234@s.whatsapp.net', true) // false to unmute
-
 sock.ev.on('status-mute.update', ({ id, idAlt, muted }) => {
     console.log(id, muted ? 'muted' : 'unmuted')
 })
+
+await sock.updateStatusMute('1234@s.whatsapp.net', true) // false to unmute
 ```
 
 Baileys keeps delivering the Status updates of people you muted, so skip them yourself. `idAlt` is the person's other JID, the phone number or the LID, when Baileys knows it.
