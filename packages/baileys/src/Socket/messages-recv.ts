@@ -69,6 +69,7 @@ import {
 import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import { isBotJid } from '../Utils/bot-message'
 import { makeBoundedLRU } from '../Utils/bounded-lru'
+import { communityOwnerUpdate } from '../Utils/community'
 import {
 	downloadGroupHistoryBundle,
 	GROUP_HISTORY_BUNDLE_TIME_LIMIT_SECONDS,
@@ -821,6 +822,25 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				case 'MessageCappingInfoNotification':
 					handleMessageCappingNotification(data)
 					break
+
+				case 'NotificationCommunityOwnerUpdate': {
+					const update = communityOwnerUpdate(data)
+					if (update && !shouldIgnoreJid(update.id)) {
+						const { timestamp, ...metadata } = update
+						// the notice has only the new owner's JID, so clear what described the former one
+						ev.emit('groups.update', [
+							{ ...metadata, ownerPn: undefined, ownerUsername: undefined, owner_country_code: undefined }
+						])
+						ev.emit('community.owner.update', {
+							id: update.id,
+							oldOwner: update.author,
+							newOwner: update.owner,
+							timestamp
+						})
+					}
+
+					break
+				}
 
 				case 'NotificationGroupMemberShareGroupHistoryModePropertyUpdate':
 					handleGroupShareHistoryModeNotification(data)
