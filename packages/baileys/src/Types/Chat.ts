@@ -234,6 +234,10 @@ export type ChatModification =
 			disableLinkPreviews: proto.SyncActionValue.IPrivacySettingDisableLinkPreviewsAction
 	  }
 	| {
+			/** Mutes or unmutes the statuses of this person or group on all devices. */
+			statusMute: boolean
+	  }
+	| {
 			/** Replaces who sees the statuses you post, and your custom lists. */
 			statusAudience: proto.SyncActionValue.IStatusPrivacyAction
 	  }
