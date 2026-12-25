@@ -9,6 +9,7 @@ import type {
 	ListSection,
 	NativeFlowButton,
 	NativeFlowResponseOptions,
+	PaymentButton,
 	ReplyButton,
 	ReplyButtonsOptions,
 	TemplateButton,
@@ -877,7 +878,7 @@ export const buildInteractiveContent = async (
 }
 
 /** Native flow button for a reply button: a quick reply, or the native flow the proto button names */
-const replyButtonToNativeFlow = (button: ReplyButton): NativeFlowButton => {
+const replyButtonToNativeFlow = (button: ReplyButton): Exclude<NativeFlowButton, PaymentButton> => {
 	if ('text' in button && 'id' in button) {
 		return { type: 'quick_reply', id: button.id, text: button.text }
 	}
@@ -896,7 +897,9 @@ const replyButtonToNativeFlow = (button: ReplyButton): NativeFlowButton => {
  * @returns the options for {@link buildInteractiveMessage}
  * @throws `Boom` 400 if there are no buttons
  */
-export const replyButtonsToInteractive = (options: ReplyButtonsOptions): InteractiveMessageOptions => {
+export const replyButtonsToInteractive = (
+	options: ReplyButtonsOptions
+): InteractiveMessageOptions & { nativeFlow: { buttons: Exclude<NativeFlowButton, PaymentButton>[] } } => {
 	if (!options.buttons.length) {
 		throw new Boom('buttons must not be empty', { statusCode: 400 })
 	}
