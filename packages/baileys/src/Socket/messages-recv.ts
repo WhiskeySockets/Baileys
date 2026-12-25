@@ -3392,14 +3392,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 
 			// a changed state of the call comes in a stanza of its own
-			const stanzaKey = attrs.id && JSON.stringify([attrs.from, attrs.id, infoChild.tag, status, callId])
+			const stanzaKey =
+				attrs.id && JSON.stringify([attrs.from, attrs.id, infoChild.tag, status, callId, call.latencyMs])
 
 			await callLocks.withLock({ namespace: 'call', id: callId }, async () => {
-				if (stanzaKey && emittedCallStanzas.has(stanzaKey)) {
-					logger.debug({ callId, stanzaId: attrs.id }, 'call stanza was sent again, skipping its event')
-					return
-				}
-
 				if (status === 'offer') {
 					call.isVideo = !!getBinaryNodeChild(infoChild, 'video')
 					call.isGroup = infoChild.attrs.type === 'group' || !!infoChild.attrs['group-jid']
@@ -3430,6 +3426,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				// WhatsApp can send a terminate after a timeout without repeating the offer metadata.
 				if (status === 'reject' || status === 'accept' || status === 'terminate') {
 					await callOfferCache.del(call.id)
+				}
+
+				// only the event is left out: a repeated offer still renews the cached details of the call
+				if (stanzaKey && emittedCallStanzas.has(stanzaKey)) {
+					logger.debug({ callId, stanzaId: attrs.id }, 'call stanza was sent again, skipping its event')
+					return
 				}
 
 				if (stanzaKey) emittedCallStanzas.set(stanzaKey, true)

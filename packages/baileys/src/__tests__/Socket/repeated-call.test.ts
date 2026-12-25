@@ -1,6 +1,7 @@
 import { jest } from '@jest/globals'
 import P from 'pino'
 import { AbstractSocketClient } from '../../Socket/Client/types'
+import type { CacheStore, UserFacingSocketConfig, WACallEvent } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 class FakeSocketClient extends AbstractSocketClient {
@@ -44,13 +45,18 @@ const { makeSession } = await import('../TestUtils/session')
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
-const call = (stanzaId: string, tag = 'offer', attrs = {}): BinaryNode => ({
+const call = (stanzaId: string, tag = 'offer', attrs = {}, childAttrs = {}): BinaryNode => ({
 	tag: 'call',
 	attrs: { id: stanzaId, from: '9990003@lid', t: '1700000000', ...attrs },
-	content: [{ tag, attrs: { 'call-id': 'CALL', 'call-creator': '9990003@lid', caller_pn: '9990004@s.whatsapp.net' } }]
+	content: [
+		{
+			tag,
+			attrs: { 'call-id': 'CALL', 'call-creator': '9990003@lid', caller_pn: '9990004@s.whatsapp.net', ...childAttrs }
+		}
+	]
 })
 
-const setup = async () => {
+const setup = async (config: Partial<UserFacingSocketConfig> = {}) => {
 	const { state, clear } = await makeSession()
 	state.creds.me = { id: '15550000001:1@s.whatsapp.net', lid: '9990001:1@lid', name: 'Test' }
 	const sock = makeWASocket({
@@ -60,7 +66,8 @@ const setup = async () => {
 		markOnlineOnConnect: false,
 		fireInitQueries: false,
 		autoConnect: false,
-		reconnect: false
+		reconnect: false,
+		...config
 	})
 	sock.connect().catch(() => {})
 	const seen: string[] = []
@@ -127,6 +134,56 @@ describe('a call stanza that the server sends again', () => {
 			sock.ev.flush()
 			expect(seen).toEqual(['offer', 'relaylatency', 'relaylatency', 'terminate'])
 			expect(ws.acks).toBe(5)
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('renews the details of the call for its later events', async () => {
+		const offers = new Map<string, unknown>()
+		const callOfferCache = {
+			get: async (id: string) => offers.get(id),
+			set: async (id: string, value: unknown) => void offers.set(id, value),
+			del: async (id: string) => void offers.delete(id),
+			flushAll: async () => offers.clear()
+		} as CacheStore
+		const { sock, ws, teardown } = await setup({ callOfferCache })
+		const calls: WACallEvent[] = []
+		sock.ev.on('call', events => calls.push(...events))
+		const offer: BinaryNode = {
+			tag: 'call',
+			attrs: { id: 'STANZA-1', from: '9990003@lid', t: '1700000000' },
+			content: [
+				{
+					tag: 'offer',
+					attrs: { 'call-id': 'CALL', 'call-creator': '9990003@lid', 'group-jid': '1203630001@g.us' },
+					content: [{ tag: 'video', attrs: {} }]
+				}
+			]
+		}
+		try {
+			ws.emit('CB:call', offer)
+			await sleep(20)
+			// the details expire before the server sends the offer again
+			offers.clear()
+			ws.emit('CB:call', offer)
+			ws.emit('CB:call', call('STANZA-2', 'terminate', {}, { reason: 'timeout' }))
+			await sleep(50)
+			expect(calls.map(({ status }) => status)).toEqual(['offer', 'timeout'])
+			expect(calls[1]).toMatchObject({ isVideo: true, isGroup: true, groupJid: '1203630001@g.us' })
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('still gives an event for a latency update with another value', async () => {
+		const { ws, seen, teardown } = await setup()
+		try {
+			ws.emit('CB:call', call('STANZA-1', 'relaylatency', {}, { latency: '10' }))
+			ws.emit('CB:call', call('STANZA-1', 'relaylatency', {}, { latency: '20' }))
+			ws.emit('CB:call', call('STANZA-1', 'relaylatency', {}, { latency: '20' }))
+			await sleep(50)
+			expect(seen).toEqual(['relaylatency', 'relaylatency'])
 		} finally {
 			await teardown()
 		}
