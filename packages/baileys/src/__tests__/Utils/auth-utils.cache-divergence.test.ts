@@ -169,6 +169,54 @@ describe('makeCacheableSignalKeyStore — cache divergence on store failure (H6)
 		expect(await cacheable.get('session', ['peer'])).toEqual({})
 	})
 
+	it('does not answer from the cache while the store is being cleared', async () => {
+		let saved: string | undefined = 'old'
+		let release!: () => void
+		const released = new Promise<void>(resolve => (release = resolve))
+		const cacheable = makeCacheableSignalKeyStore(
+			{
+				get: async () => (saved ? { peer: saved } : {}) as any,
+				set: async () => {},
+				clear: async () => {
+					saved = undefined
+					await released
+				}
+			},
+			silentLogger()
+		)
+		expect(await cacheable.get('session', ['peer'])).toEqual({ peer: 'old' })
+		const clearing = cacheable.clear!()
+		await new Promise(resolve => setImmediate(resolve))
+		// deleted, although the call has not ended
+		expect(await cacheable.get('session', ['peer'])).toEqual({})
+		release()
+		await clearing
+	})
+
+	it('deletes nothing when the cache of the app cannot be emptied', async () => {
+		let cleared = false
+		const cacheable = makeCacheableSignalKeyStore(
+			{
+				get: async () => ({}),
+				set: async () => {},
+				clear: async () => {
+					cleared = true
+				}
+			},
+			silentLogger(),
+			{
+				get: () => undefined,
+				set: () => {},
+				del: () => {},
+				flushAll: async () => {
+					throw new Error('cache is down')
+				}
+			}
+		)
+		await expect(cacheable.clear!()).rejects.toThrow('cache is down')
+		expect(cleared).toBe(false)
+	})
+
 	it('a get() interleaved between a failed set() and a successful retry does not return the failed value', async () => {
 		const delay = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 		const persisted: Record<string, Record<string, unknown>> = {}
