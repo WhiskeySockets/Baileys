@@ -1,4 +1,5 @@
 import type { proto } from 'protococktail'
+import type { AccountDisclosure } from '../AccountNotice'
 import type {
 	PrivacyExceptions,
 	WAPrivacyCallValue,
@@ -235,4 +236,12 @@ export type WASocketAccount = {
 	 * @returns the timer in seconds, `0` for off, and when it was set, in Unix seconds
 	 */
 	fetchDefaultDisappearingMode: () => Promise<{ duration: number; timestamp: number }>
+
+	/**
+	 * Lists WhatsApp's own notices that apply to the account, such as new terms, and how far each got. It only reads
+	 * them: it doesn't accept or dismiss anything.
+	 *
+	 * @returns the notices
+	 */
+	fetchAccountDisclosures: () => Promise<AccountDisclosure[]>
 }

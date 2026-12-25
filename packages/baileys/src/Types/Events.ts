@@ -1,5 +1,6 @@
 import type { Boom } from '@hapi/boom'
 import type { proto } from 'protococktail'
+import type { AccountNotice } from './AccountNotice'
 import type { AuthenticationCreds, LIDMapping } from './Auth'
 import type { BusinessAgentUpdate, ChatAssignmentUpdate } from './BusinessAgent'
 import type { WACallEvent } from './Call'
@@ -315,6 +316,12 @@ export type BaileysEventMap = BusinessEventMap & {
 		/** The settings that changed, as WhatsApp sent them. */
 		update: any
 	}
+
+	/**
+	 * The state of WhatsApp's own notices to the account changed on another device, for example because its owner
+	 * accepted new terms on the phone. Baileys never accepts a notice.
+	 */
+	'account.notice': AccountNotice[]
 
 	/** The limit of messages to new chats changed. */
 	'message-capping.update': NewChatMessageCapInfo

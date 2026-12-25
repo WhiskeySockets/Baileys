@@ -1,5 +1,13 @@
-import type { AccountSettings, ContactNumberChange } from '../Types'
-import { type BinaryNode, isHostedPnUser, isLidUser, isPnUser, jidNormalizedUser } from '../WABinary'
+import type { AccountDisclosure, AccountNotice, AccountSettings, ContactNumberChange } from '../Types'
+import { AccountNoticeStage } from '../Types/AccountNotice'
+import {
+	type BinaryNode,
+	getBinaryNodeChildren,
+	isHostedPnUser,
+	isLidUser,
+	isPnUser,
+	jidNormalizedUser
+} from '../WABinary'
 import { toNumber } from './generics'
 
 /** a whole number from an attribute, or `undefined` when it is missing or malformed; zero is a value */
@@ -34,6 +42,45 @@ export const withDisappearingMode = (
 		defaultDisappearingMode: { ephemeralExpiration: duration, ephemeralSettingTimestamp: timestamp }
 	}
 }
+
+/** reads the `<notice>` or `<tos>` of an account_sync notification (WAWebHandleAccountSyncNotification) */
+export const parseAccountNotices = (child: BinaryNode): AccountNotice[] => {
+	if (child.tag === 'tos') {
+		return getBinaryNodeChildren(child, 'notice').flatMap(({ attrs }) =>
+			attrs.id ? [{ id: attrs.id, accepted: attrs.state !== 'false' }] : []
+		)
+	}
+
+	const { id, version, t } = child.attrs
+	if (!id) return []
+	const stage = readInt(child.attrs.stage)
+	const timestamp = readInt(t)
+	return [
+		{
+			id,
+			...(stage !== undefined && { stage, accepted: stage === AccountNoticeStage.ACCEPTED }),
+			...(version && { version }),
+			...(timestamp !== undefined && { timestamp })
+		}
+	]
+}
+
+/** reads the answer to `<get_user_disclosures>` (WASmaxUserNoticeGetDisclosuresRPC) */
+export const parseAccountDisclosures = (reply: BinaryNode): AccountDisclosure[] =>
+	getBinaryNodeChildren(reply, 'notice').flatMap(({ attrs }) => {
+		if (!attrs.id) return []
+		const stage = readInt(attrs.stage)
+		const timestamp = readInt(attrs.t)
+		return [
+			{
+				id: attrs.id,
+				...(attrs.type && { type: attrs.type }),
+				...(stage !== undefined && { stage }),
+				...(attrs.version && { version: attrs.version }),
+				...(timestamp !== undefined && { timestamp })
+			}
+		]
+	})
 
 /** reads the `<modify>` of a contacts notification, or `undefined` when an address is missing or malformed */
 export const parseNumberChange = (modify: BinaryNode, t: string | undefined): ContactNumberChange | undefined => {

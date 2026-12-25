@@ -53,9 +53,10 @@ import {
 	newLTHashState,
 	normalizeUsername,
 	processSyncAction,
+	unixTimestampSeconds,
 	validateUsername
 } from '../Utils'
-import { parseDisappearingMode, withDisappearingMode } from '../Utils/account-notifications'
+import { parseAccountDisclosures, parseDisappearingMode, withDisappearingMode } from '../Utils/account-notifications'
 import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import { applyAppStatePage, requestAppStateKeys } from '../Utils/app-state'
 import { makeBoundedLRU } from '../Utils/bounded-lru'
@@ -446,6 +447,15 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		const accountSettings = withDisappearingMode(authState.creds.accountSettings, mode)
 		if (accountSettings) ev.emit('creds.update', { accountSettings })
 		return mode
+	}
+
+	const fetchAccountDisclosures = async () => {
+		const reply = await query({
+			tag: 'iq',
+			attrs: { xmlns: 'tos', to: S_WHATSAPP_NET, type: 'get' },
+			content: [{ tag: 'get_user_disclosures', attrs: { t: unixTimestampSeconds().toString() } }]
+		})
+		return parseAccountDisclosures(reply)
 	}
 
 	const getBotListV2 = async () => {
@@ -2356,6 +2366,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		updateGroupsAddPrivacy,
 		updateDefaultDisappearingMode,
 		fetchDefaultDisappearingMode,
+		fetchAccountDisclosures,
 		getBusinessProfile,
 		resyncAppState,
 		chatModify,

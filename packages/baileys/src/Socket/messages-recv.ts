@@ -67,7 +67,12 @@ import {
 	xmppPreKey,
 	xmppSignedPreKey
 } from '../Utils'
-import { parseDisappearingMode, parseNumberChange, withDisappearingMode } from '../Utils/account-notifications'
+import {
+	parseAccountNotices,
+	parseDisappearingMode,
+	parseNumberChange,
+	withDisappearingMode
+} from '../Utils/account-notifications'
 import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import { isBotJid } from '../Utils/bot-message'
 import { makeBoundedLRU } from '../Utils/bounded-lru'
@@ -981,6 +986,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 
 				break
+			case 'notice':
+			case 'tos': {
+				const notices = parseAccountNotices(child)
+				if (notices.length) ev.emit('account.notice', notices)
+				break
+			}
 		}
 	}
 

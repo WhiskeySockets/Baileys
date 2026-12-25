@@ -1,6 +1,6 @@
 import { jest } from '@jest/globals'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { BaileysEvent, SocketConfig } from '../../Types'
+import type { AccountNotice, BaileysEvent, SocketConfig } from '../../Types'
 import { type BinaryNode, decodeBinaryNode, jidNormalizedUser, S_WHATSAPP_NET } from '../../WABinary'
 
 /** every node the socket sent, decoded */
@@ -71,6 +71,7 @@ const WATCHED = [
 	'contacts.lid-change',
 	'contacts.sync-request',
 	'contacts.update',
+	'account.notice',
 	'messages.upsert'
 ] satisfies BaileysEvent[]
 
@@ -308,5 +309,54 @@ describe('default disappearing mode', () => {
 		await settle(20)
 		await client.answerTimer({ duration: 'soon', t: '1' })
 		await failure
+	})
+})
+
+describe('account notices', () => {
+	it('reports the state of notices and never answers them', async () => {
+		await client.receive(
+			accountSync('notice', { id: '20230901', stage: '5', version: '2', t: '1700000003' }),
+			accountSync('notice', { id: '20230902', stage: '105', t: '1700000004' }),
+			accountSync('tos', {}, [
+				{ tag: 'notice', attrs: { id: '1' } },
+				{ tag: 'notice', attrs: { id: '2', state: 'false' } }
+			]),
+			accountSync('notice', { stage: '5' })
+		)
+
+		const expected: AccountNotice[][] = [
+			[{ id: '20230901', stage: 5, accepted: true, version: '2', timestamp: 1700000003 }],
+			[{ id: '20230902', stage: 105, accepted: false, timestamp: 1700000004 }],
+			[
+				{ id: '1', accepted: true },
+				{ id: '2', accepted: false }
+			]
+		]
+		expect(client.events).toEqual(expected.map(notices => ['account.notice', notices]))
+		expect(sent.filter(({ tag }) => tag !== 'ack')).toEqual([])
+	})
+
+	it('lists the notices that apply to the account', async () => {
+		const read = client.sock.fetchAccountDisclosures()
+		await settle(20)
+		const request = sent.find(({ attrs }) => attrs.xmlns === 'tos')!
+		expect(request).toEqual({
+			tag: 'iq',
+			attrs: { id: expect.any(String), xmlns: 'tos', to: S_WHATSAPP_NET, type: 'get' },
+			content: [{ tag: 'get_user_disclosures', attrs: { t: expect.stringMatching(/^\d{10}$/) } }]
+		})
+		await client.receive({
+			tag: 'iq',
+			attrs: { id: request.attrs.id!, type: 'result', from: S_WHATSAPP_NET },
+			content: [
+				{ tag: 'notice', attrs: { id: '7', t: '1700000000', version: '1', type: 'blocking', stage: '105' } },
+				{ tag: 'notice', attrs: { id: '8' } }
+			]
+		})
+
+		await expect(read).resolves.toEqual([
+			{ id: '7', timestamp: 1700000000, version: '1', type: 'blocking', stage: 105 },
+			{ id: '8' }
+		])
 	})
 })
