@@ -254,6 +254,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 	const abortPendingWaiters = (error?: Error) => {
 		intake.close()
+		unansweredPings.clear()
 		for (const abort of [...pendingWaiterAborts]) {
 			abort(error)
 		}
@@ -775,8 +776,8 @@ export const makeSocket = (config: SocketConfig) => {
 	let epoch = 1
 	let keepAliveReq: NodeJS.Timeout
 	let keepAliveGeneration = 0
-	/** the id of the last keep-alive request */
-	let keepAliveId: string | undefined
+	/** the ids of our pings on this connection that have no answer yet */
+	const unansweredPings = new Set<string>()
 	let connectionGeneration = 0
 	let qrTimer: NodeJS.Timeout
 	/** re-renders the pairing QR on screen, set while a QR flow is live on this connection */
@@ -1176,11 +1177,15 @@ export const makeSocket = (config: SocketConfig) => {
 
 	/** The reply to our own ping, or a ping of the server. The connection is fine, however long other stanzas are held. */
 	const isPing = ({ tag, attrs }: BinaryNode) =>
-		tag === 'iq' && (attrs.xmlns === 'urn:xmpp:ping' || (!!keepAliveId && attrs.id === keepAliveId))
+		tag === 'iq' &&
+		((attrs.xmlns === 'urn:xmpp:ping' && attrs.type === 'get') || (!!attrs.id && unansweredPings.has(attrs.id)))
 
 	const onMessageReceived = async (data: Buffer) => {
+		const generation = connectionGeneration
 		try {
 			await noise.decodeFrame(data, frame => {
+				// decoded after its connection ended, maybe with the ones before it dropped
+				if (generation !== connectionGeneration) return
 				// reset ping timeout
 				lastDateRecv = new Date()
 				if (frame instanceof Uint8Array || isPing(frame)) {
@@ -1190,6 +1195,7 @@ export const makeSocket = (config: SocketConfig) => {
 				}
 			})
 		} catch (err: any) {
+			if (generation !== connectionGeneration) return
 			// the encrypted stream can't be read past this point
 			logger.error({ err }, 'error in decoding frame')
 			void onConnectionEnd(err, 'transport')
@@ -1579,7 +1585,8 @@ export const makeSocket = (config: SocketConfig) => {
 				)
 			} else if (ws.isOpen) {
 				// if its all good, send a keep alive request
-				const id = (keepAliveId = generateMessageTag())
+				const id = generateMessageTag()
+				unansweredPings.add(id)
 				const ping: BinaryNode = {
 					tag: 'iq',
 					attrs: { id, to: S_WHATSAPP_NET, type: 'get', xmlns: 'w:p' },
@@ -1588,7 +1595,7 @@ export const makeSocket = (config: SocketConfig) => {
 				// Any reply shows the connection works, even an error one, so this doesn't use query()
 				const controller = new AbortController()
 				const wait = waitForMessageInternal(id, keepAliveIntervalMs + 5000, controller.signal)
-				wait.catch(() => {})
+				wait.catch(() => {}).finally(() => unansweredPings.delete(id))
 				Promise.all([wait, sendNode(ping)]).catch(err => {
 					controller.abort()
 					logger.error({ trace: err.stack }, 'error in sending keep alive')
