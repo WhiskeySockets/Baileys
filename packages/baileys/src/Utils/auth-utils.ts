@@ -111,6 +111,8 @@ export function makeCacheableSignalKeyStore(
 	}
 
 	const cacheLocks = makeLockManager()
+	/** goes up when records leave the cache, so a read that began before doesn't put an old value back */
+	let removals = 0
 
 	function getUniqueId(type: string, id: string) {
 		return `${type}.${id}`
@@ -147,6 +149,7 @@ export function makeCacheableSignalKeyStore(
 				if (isPairRead) pairReads++
 				try {
 					logger?.trace({ items: idsToFetch.length }, 'loading from store')
+					const removalsBefore = removals
 					const fetched = await store.get(type, idsToFetch)
 					// Populate cache + result under per-record locks so a concurrent
 					// `set` cannot race with this fetched value being written back.
@@ -170,6 +173,8 @@ export function makeCacheableSignalKeyStore(
 									data[id] = item
 									// only another read could use it
 									if (isPairRead && pairReads === 1) return
+									// what left the cache in the meantime can be newer than this, or deleted
+									if (removals !== removalsBefore) return
 									// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
 									await cache.set(getUniqueId(type, id), item as SignalDataTypeMap[keyof SignalDataTypeMap])
 								}
@@ -196,10 +201,16 @@ export function makeCacheableSignalKeyStore(
 			}
 
 			await cacheLocks.withLocks(refs, async () => {
-				// Durable store FIRST. If it throws the cache is
-				// untouched, so a subsequent `get` does not return an
-				// uncommitted value.
-				await store.set(data)
+				// Durable store FIRST. If it throws, nobody knows what was
+				// saved: a connection can be lost after the save. So the
+				// records leave the cache, and the next `get` asks the store.
+				try {
+					await store.set(data)
+				} catch (error) {
+					removals++
+					await Promise.allSettled(refs.map(async ({ namespace, id }) => cache.del(getUniqueId(namespace, id))))
+					throw error
+				}
 
 				let updated = 0
 				for (const type in data) {
@@ -211,6 +222,7 @@ export function makeCacheableSignalKeyStore(
 						// hit and short-circuit the store lookup, masking
 						// any later writes from sibling adapters until TTL.
 						if (value === null || value === undefined) {
+							removals++
 							await cache.del(getUniqueId(type, id))
 						} else {
 							await cache.set(getUniqueId(type, id), value)
@@ -224,8 +236,15 @@ export function makeCacheableSignalKeyStore(
 			})
 		},
 		async clear() {
+			// when this fails, nothing is deleted
 			await cache.flushAll()
-			await store.clear?.()
+			try {
+				await store.clear?.()
+			} finally {
+				// again, so a read during the call doesn't leave an old value here
+				removals++
+				await cache.flushAll()
+			}
 		},
 		// Enumeration cannot be satisfied from the sparse in-memory cache — pass through.
 		// A long-running enumeration must not block point reads/writes for the
