@@ -320,6 +320,15 @@ const setup = async (options?: {
 	}
 }
 
+/** the sender key in a message for one device, which has random padding */
+const distributedKey = (bytes: Uint8Array) => {
+	const message = proto.Message.decode(unpadRandomMax16(bytes))
+	const distribution = message.senderKeyDistributionMessage!.axolotlSenderKeyDistributionMessage!
+	// the first byte is the version
+	const { id, iteration, chainKey, signingKey } = proto.SenderKeyDistributionMessage.decode(distribution.subarray(1))
+	return { id, iteration, chainKey: Buffer.from(chainKey!), signingKey: Buffer.from(signingKey!) }
+}
+
 describe('group sender key rotation (#2297)', () => {
 	it('rotates group sender key and clears sender-key-memory on primary identity change even without a 1:1 session, leaving other groups untouched', async () => {
 		const client = await setup()
@@ -380,7 +389,9 @@ describe('group sender key rotation (#2297)', () => {
 
 			await client.sock.relayMessage(GROUP_A, { conversation: 'msg 2' }, { messageId: 'A2' })
 			expect(client.skdmsSent.map(({ jid }) => jid).sort()).toEqual([ALICE_LID, BOB_LID])
-			for (const { bytes } of client.skdmsSent) expect(bytes).not.toEqual(oldKey!.bytes)
+			const [forAlice, forBob] = client.skdmsSent.map(({ bytes }) => distributedKey(bytes))
+			expect(forAlice).toEqual(forBob)
+			expect(forAlice!.signingKey).not.toEqual(distributedKey(oldKey!.bytes).signingKey)
 			expect(client.rows.get(`sender-key-memory/${GROUP_A}`)).toEqual({ [ALICE_LID]: true, [BOB_LID]: true })
 
 			client.skdmsSent.length = 0
