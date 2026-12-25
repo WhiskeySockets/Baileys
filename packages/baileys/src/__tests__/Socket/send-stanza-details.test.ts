@@ -2,7 +2,14 @@ import { jest } from '@jest/globals'
 import { EventEmitter } from 'node:events'
 import P from 'pino'
 import type { proto } from 'protococktail'
-import type { AnyMessageContent, MiscMessageGenerationOptions, NativeFlowButton, NativeFlowOptions } from '../../Types'
+import type {
+	AnyMessageContent,
+	MiscMessageGenerationOptions,
+	NativeFlowButton,
+	NativeFlowOptions,
+	SocketConfig
+} from '../../Types'
+import { WAMessageAddressingMode } from '../../Types'
 import { makeEventBuffer } from '../../Utils/event-buffer'
 import { makeKeyedMutex } from '../../Utils/make-mutex'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren } from '../../WABinary'
@@ -61,10 +68,11 @@ const { makeMessagesRecvSocket } = await import('../../Socket/messages-recv')
 describe('details of the sent stanza', () => {
 	let sock: ReturnType<typeof makeMessagesRecvSocket>
 
-	beforeEach(async () => {
+	const makeSock = async (config: Partial<SocketConfig> = {}) => {
 		sendNode.mockResolvedValue(undefined)
 		sock = makeMessagesRecvSocket({
 			...DEFAULT_CONNECTION_CONFIG,
+			...config,
 			emitOwnEvents: false,
 			logger: P({ level: process.env.L ?? 'silent' })
 		})
@@ -72,7 +80,9 @@ describe('details of the sent stanza', () => {
 		await sock.userDevicesCache.set('99999@lid', [])
 		await sock.userDevicesCache.set(peerChat, [{ user: '22222', server: 's.whatsapp.net', device: 0 }])
 		await sock.userDevicesCache.set('11111@lid', [{ user: '11111', server: 'lid', device: 0 }])
-	})
+	}
+
+	beforeEach(() => makeSock())
 
 	afterEach(() => {
 		for (const [cleanup] of registerConnectionEndHandler.mock.calls) cleanup()
@@ -233,6 +243,41 @@ describe('details of the sent stanza', () => {
 			expect(node.attrs.type).toBe('media')
 			expect(enc?.attrs.mediatype).toBe('ptt')
 			expect(getBinaryNodeChild(node, 'meta')?.attrs).toEqual({ view_once: 'true' })
+		})
+	})
+	describe('quotes and group mentions', () => {
+		const ownGroupMessage = {
+			key: { remoteJid: group, fromMe: true, id: 'SENT' },
+			message: { conversation: 'mine' }
+		}
+		const quotedParticipant = async () => {
+			const { message } = await send(group, { text: 'reply' }, { quoted: ownGroupMessage })
+			return message.message?.extendedTextMessage?.contextInfo?.participant
+		}
+
+		it('names you by LID when the cache says the group uses LIDs', async () => {
+			const cachedGroupMetadata = jest.fn(async () => ({
+				id: group,
+				subject: 'G',
+				owner: undefined,
+				participants: [],
+				addressingMode: WAMessageAddressingMode.LID
+			}))
+			await makeSock({ cachedGroupMetadata })
+			expect(await quotedParticipant()).toBe('99999@lid')
+			expect(ownGroupMessage.key).toEqual({ remoteJid: group, fromMe: true, id: 'SENT' })
+		})
+
+		it('names you by phone number when nothing is known about the group', async () => {
+			expect(await quotedParticipant()).toBe('11111@s.whatsapp.net')
+		})
+
+		it('sends a text that mentions a group as a text', async () => {
+			const { node } = await send(peerChat, {
+				text: 'see @120363000000000000@g.us',
+				groupMentions: [{ groupJid: '120363000000000000@g.us', groupSubject: 'Team' }]
+			})
+			expect(node.attrs.type).toBe('text')
 		})
 	})
 })

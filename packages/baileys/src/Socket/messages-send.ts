@@ -3558,9 +3558,20 @@ export const makeMessagesSocket = (
 					}
 				}
 
+				let quoted = options.quoted
+				const isOwnGroupQuote = !!quoted?.key?.fromMe && isJidGroup(quoted.key.remoteJid ?? undefined)
+				if (quoted && isOwnGroupQuote && !quoted.key.addressingMode && !quoted.key.participant && cachedGroupMetadata) {
+					// a message this socket sent doesn't say whether its group names people by LID; look without asking the server
+					const { addressingMode } = (await cachedGroupMetadata(quoted.key.remoteJid!)) ?? {}
+					if (addressingMode) {
+						quoted = { ...quoted, key: { ...quoted.key, addressingMode } }
+					}
+				}
+
 				const generationOptions: MessageGenerationOptions = {
 					logger,
 					userJid,
+					userLid: authState.creds.me?.lid,
 					getUrlInfo: text =>
 						getUrlInfo(text, {
 							thumbnailWidth: linkPreviewImageThumbnailWidth,
@@ -3579,6 +3590,7 @@ export const makeMessagesSocket = (
 					options: config.options,
 					messageId: generateMessageIDV2(sock.user?.id),
 					...options,
+					quoted,
 					statusAudience
 				}
 				// Album children have always been sent without waiting for the album's acknowledgement.

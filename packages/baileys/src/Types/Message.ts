@@ -230,12 +230,25 @@ export interface WAUrlInfo {
 	originalThumbnailUrl?: string
 }
 
+/** A group that is mentioned in a text. */
+export type GroupMention = {
+	/** The JID of the group. */
+	groupJid: string
+	/** The name of the group. */
+	groupSubject: string
+}
+
 // types to generate WA messages
 type Mentionable = {
 	/** The JIDs of the people mentioned in the text. The text needs `@` and the number for each. */
 	mentions?: string[]
 	/** Mentions everyone in the group. */
 	mentionAll?: boolean
+	/**
+	 * The groups mentioned in the text, for example other groups of a community. The text needs `@` and the
+	 * `groupJid` for each. People see the `groupSubject`, and can open the group.
+	 */
+	groupMentions?: GroupMention[]
 }
 type Contextable = {
 	/** Extra fields for the message's {@link WAContextInfo}. They are merged with the ones Baileys sets. */
@@ -938,6 +951,8 @@ export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 export type MessageGenerationOptionsFromContent = MiscMessageGenerationOptions & {
 	/** Your own JID. */
 	userJid: string
+	/** Your own LID. Names you when you reply to your own message in a chat that uses LIDs. */
+	userLid?: string
 	/** Gets a warning when the quote is left out. */
 	logger?: ILogger
 }

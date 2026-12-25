@@ -23,7 +23,6 @@ import type {
 	MessageGenerationOptions,
 	MessageGenerationOptionsFromContent,
 	MessageUserReceipt,
-	MessageWithContextInfo,
 	PollAddOptionMessage,
 	WAMediaUpload,
 	WAMediaUploadFunction,
@@ -33,7 +32,7 @@ import type {
 	WATextMessage
 } from '../Types'
 import { WAMessageStatus, WAProto } from '../Types'
-import { isJidGroup, isJidNewsletter, isJidStatusBroadcast, jidNormalizedUser } from '../WABinary'
+import { isJidGroup, isJidNewsletter, isJidStatusBroadcast, isLidUser, jidNormalizedUser } from '../WABinary'
 import { prepareChatThemeMessage } from './chat-theme'
 import { sha256 } from './crypto'
 import { getFutureProofMessage, isViewOnceContent } from './future-proof-message'
@@ -758,6 +757,23 @@ function hasOptionalProperty<T, K extends PropertyKey>(obj: T, key: K): obj is W
 	return typeof obj === 'object' && obj !== null && key in obj && (obj as any)[key] !== null
 }
 
+/** Puts content in a wrapper. The message context info stays outside, where WhatsApp reads it */
+const wrapContent = (
+	wrapper: 'documentWithCaptionMessage' | 'groupMentionedMessage',
+	{ messageContextInfo, ...content }: WAMessageContent
+): WAMessageContent => ({
+	[wrapper]: { message: content },
+	...(messageContextInfo ? { messageContextInfo } : {})
+})
+
+/** The part of a message that carries its context info, inside any wrapper */
+const getContextInfoCarrier = (content: WAMessageContent) => {
+	const inner = normalizeMessageContent(content)
+	const type = getContentType(inner)
+	const payload = type && inner![type]
+	return payload && typeof payload === 'object' ? (payload as { contextInfo?: proto.IContextInfo | null }) : undefined
+}
+
 /**
  * Turns what you pass to `sendMessage()` into WhatsApp's own format. Uploads media on the way.
  *
@@ -1147,35 +1163,42 @@ export const generateWAMessageContent = async (
 
 	if (m.documentMessage?.caption) {
 		// the caption of a document only shows up inside this wrapper (WAWebE2EProtoGenerator)
-		const { messageContextInfo, ...documentContent } = m
-		m = {
-			documentWithCaptionMessage: { message: documentContent },
-			...(messageContextInfo ? { messageContextInfo } : {})
+		m = wrapContent('documentWithCaptionMessage', m)
+	}
+
+	const mentions = hasOptionalProperty(message, 'mentions') ? message.mentions : undefined
+	const mentionAll = hasOptionalProperty(message, 'mentionAll') && message.mentionAll
+	const groupMentions = hasOptionalProperty(message, 'groupMentions') ? message.groupMentions : undefined
+	if (mentions?.length || mentionAll || groupMentions?.length) {
+		const payload = getContextInfoCarrier(m)
+		if (payload) {
+			payload.contextInfo = {
+				...payload.contextInfo,
+				...(mentions?.length ? { mentionedJid: mentions } : {}),
+				...(mentionAll ? { nonJidMentions: 1 } : {}),
+				...(groupMentions?.length
+					? { groupMentions: groupMentions.map(({ groupJid, groupSubject }) => ({ groupJid, groupSubject })) }
+					: {})
+			}
 		}
 	}
 
-	if (
-		(hasOptionalProperty(message, 'mentions') && message.mentions?.length) ||
-		(hasOptionalProperty(message, 'mentionAll') && message.mentionAll)
-	) {
-		const target = m.documentWithCaptionMessage?.message ?? m
-		const messageType = getContentType(target) as Extract<keyof proto.IMessage, MessageWithContextInfo> | undefined
-		const key = messageType ? target[messageType] : undefined
-		if (key && 'contextInfo' in key) {
-			key.contextInfo = key.contextInfo || {}
-			if (message.mentions?.length) {
-				key.contextInfo.mentionedJid = message.mentions
-			}
-
-			if (message.mentionAll) {
-				key.contextInfo.nonJidMentions = 1
-			}
-		} else if (key) {
-			key.contextInfo = {
-				mentionedJid: message.mentions,
-				nonJidMentions: message.mentionAll ? 1 : 0
-			}
+	if (hasOptionalProperty(message, 'contextInfo') && !!message.contextInfo) {
+		const payload = getContextInfoCarrier(m)
+		if (payload) {
+			payload.contextInfo = { ...payload.contextInfo, ...message.contextInfo }
 		}
+	}
+
+	if (m.stickerMessage?.audioMessage && !canCarryStickerSound(options.jid)) {
+		// only a forward gets here; WA Web forwards the sticker without its sound
+		delete m.stickerMessage.audioMessage
+	}
+
+	m = wrapSoundSticker(m)
+
+	if (groupMentions?.length) {
+		m = wrapContent('groupMentionedMessage', m)
 	}
 
 	if (hasOptionalProperty(message, 'edit')) {
@@ -1188,24 +1211,6 @@ export const generateWAMessageContent = async (
 			}
 		}
 	}
-
-	if (hasOptionalProperty(message, 'contextInfo') && !!message.contextInfo) {
-		const target = m.documentWithCaptionMessage?.message ?? m
-		const messageType = getContentType(target) as Extract<keyof proto.IMessage, MessageWithContextInfo> | undefined
-		const key = messageType ? target[messageType] : undefined
-		if (key && 'contextInfo' in key && !!key.contextInfo) {
-			key.contextInfo = { ...key.contextInfo, ...message.contextInfo }
-		} else if (key) {
-			key.contextInfo = message.contextInfo
-		}
-	}
-
-	if (m.stickerMessage?.audioMessage && !canCarryStickerSound(options.jid)) {
-		// only a forward gets here; WA Web forwards the sticker without its sound
-		delete m.stickerMessage.audioMessage
-	}
-
-	m = wrapSoundSticker(m)
 
 	if (hasOptionalProperty(message, 'albumParentKey') && !!message.albumParentKey) {
 		m.messageContextInfo = {
@@ -1225,6 +1230,45 @@ export const generateWAMessageContent = async (
 	}
 
 	return WAProto.Message.create(m)
+}
+
+/** Your JID in the addressing of the chat the quoted message is from (WAWebMsgModelUtils.getQuotedParticipantForContextInfo) */
+const getOwnQuotedJid = (key: WAMessageKey, userJid: string, userLid: string | undefined) => {
+	const usesLid =
+		key.addressingMode === 'lid' || isLidUser(key.participant ?? undefined) || isLidUser(key.remoteJid ?? undefined)
+	return usesLid && userLid ? userLid : userJid
+}
+
+/**
+ * The part of a quoted message that goes into the reply. Works on a copy, so the caller's message stays as it was.
+ * Of the quoted message's own context, only the names of the people and groups it mentions stay
+ * (WAWebE2EProtoGenerator), so the reply can show them.
+ */
+const getQuotedPayload = (type: keyof proto.IMessage, payload: proto.IMessage[keyof proto.IMessage]) => {
+	if (!payload || typeof payload !== 'object') {
+		return payload
+	}
+
+	const { contextInfo, ...content } = payload as Record<string, unknown> & { contextInfo?: proto.IContextInfo | null }
+	const kept: proto.IContextInfo = {}
+	if (contextInfo?.mentionedJid?.length) kept.mentionedJid = contextInfo.mentionedJid
+	if (contextInfo?.groupMentions?.length) kept.groupMentions = contextInfo.groupMentions
+	const context = Object.keys(kept).length ? { contextInfo: kept } : {}
+
+	if (type.startsWith('pollCreationMessage')) {
+		// a quoted poll has its name and no options (WAWebPollsGeneratePollCreationMessageProto)
+		return { name: content.name, options: [], ...context }
+	}
+
+	if (type === 'stickerMessage') {
+		// WA Web quotes a sound sticker without its sound (WAWebStickersGenerateStickerMessageProto)
+		delete content.audioMessage
+	} else if (type === 'imageMessage') {
+		// WAWebGenerateImageMessageProto
+		delete content.qrUrl
+	}
+
+	return { ...content, ...context }
 }
 
 /**
@@ -1288,24 +1332,10 @@ export const generateWAMessageFromContent = (
 				: isJidNewsletter(quotedChat ?? undefined)
 					? quotedChat
 					: quoted.key.fromMe
-						? userJid // TODO: Add support for LIDs
+						? getOwnQuotedJid(quoted.key, userJid, options.userLid)
 						: quoted.participant || quoted.key.participant || quoted.key.remoteJid
 
-			// strip any redundant properties
-			let quotedMsg = proto.Message.create({ [msgType]: normalizedQuoted[msgType] })
-
-			// copy the quoted payload so stripping its context leaves the caller's message as it was
-			const quotedContent = quotedMsg[msgType]
-			if (typeof quotedContent === 'object' && quotedContent && 'contextInfo' in quotedContent) {
-				const copy = { ...quotedContent }
-				delete copy.contextInfo
-				quotedMsg = proto.Message.create({ [msgType]: copy })
-			}
-
-			// WA Web quotes a sound sticker without its sound (WAWebStickersGenerateStickerMessageProto)
-			if (quotedMsg.stickerMessage?.audioMessage) {
-				quotedMsg.stickerMessage = { ...quotedMsg.stickerMessage, audioMessage: undefined }
-			}
+			const quotedMsg = proto.Message.create({ [msgType]: getQuotedPayload(msgType, normalizedQuoted[msgType]) })
 
 			const targetPayload = key ? innerMessage[key] : undefined
 			if (targetPayload && typeof targetPayload === 'object') {

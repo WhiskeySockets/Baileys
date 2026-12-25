@@ -78,4 +78,42 @@ describe('wrappers of outgoing media', () => {
 		const sound = await build({ audio, mimetype: 'audio/mp4', seconds: 1, viewOnce: true })
 		expect(sound.viewOnceMessage?.message?.audioMessage?.viewOnce).toBe(true)
 	})
+	it('wraps a text that mentions a group', async () => {
+		const groupMentions = [{ groupJid: '120363000000000000@g.us', groupSubject: 'Team' }]
+		const content = await build({ text: 'see @120363000000000000@g.us', groupMentions, mentions: [contact] })
+		const inner = content.groupMentionedMessage?.message
+		expect(inner?.extendedTextMessage?.contextInfo).toEqual({ mentionedJid: [contact], groupMentions })
+		expect(content.messageContextInfo?.messageSecret).toHaveLength(32)
+		expect(inner?.messageContextInfo).toBeFalsy()
+	})
+
+	it('does not wrap for an empty list of groups', async () => {
+		const content = await build({ text: 'hi', groupMentions: [] })
+		expect(content.groupMentionedMessage).toBeFalsy()
+		expect(content.extendedTextMessage?.text).toBe('hi')
+	})
+
+	it('wraps a captioned document that mentions a group twice', async () => {
+		const groupMentions = [{ groupJid: '120363000000000000@g.us', groupSubject: 'Team' }]
+		const content = await build({ document: pdf, mimetype: 'application/pdf', caption: 'c', groupMentions })
+		expect(
+			content.groupMentionedMessage?.message?.documentWithCaptionMessage?.message?.documentMessage?.contextInfo
+		).toEqual({ groupMentions })
+	})
+
+	it('mentions people in a photo that opens once', async () => {
+		const content = await build({ image, jpegThumbnail: 'AAAA', caption: '@1', viewOnce: true, mentions: [contact] })
+		expect(content.viewOnceMessage?.message?.imageMessage?.contextInfo?.mentionedJid).toEqual([contact])
+	})
+
+	it('puts mentions and contextInfo of an edit in the new content', async () => {
+		const edit = { remoteJid: contact, fromMe: true, id: 'SENT' }
+		const content = await build({ text: '@1', edit, mentions: [contact], contextInfo: { isForwarded: false } })
+		expect(content.protocolMessage).toMatchObject({
+			key: edit,
+			editedMessage: {
+				extendedTextMessage: { text: '@1', contextInfo: { mentionedJid: [contact], isForwarded: false } }
+			}
+		})
+	})
 })
