@@ -402,6 +402,17 @@ describe('makeLockManager', () => {
 			}
 		})
 
+		it('does not count for a lock whose holder reaches the limit itself', async () => {
+			const locks = makeLockManager()
+			void locks.withLock(ref('b'), () => new Promise(() => {}))
+			const stuck = locks.withLocks([ref('a'), ref('b')], () => {}, limit).catch((err: unknown) => err)
+			const other = locks.withLock(ref('a'), () => 'done')
+			const limited = locks.withLocks([ref('a')], () => 'done', limit)
+			await jest.advanceTimersByTimeAsync(31_000)
+			expect(await stuck).toBeInstanceOf(LockWaitError)
+			expect(await Promise.all([other, limited])).toEqual(['done', 'done'])
+		})
+
 		it('is not reached in a long queue for a slow store', async () => {
 			const locks = makeLockManager()
 			const shared = [{ namespace: 'pairs', id: 'all' }]

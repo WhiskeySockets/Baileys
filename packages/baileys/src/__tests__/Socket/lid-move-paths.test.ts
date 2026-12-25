@@ -231,7 +231,7 @@ const makePair = async () => {
 	const messageFrom = async (from: string, text: string): Promise<BinaryNode> => {
 		const data = writeRandomPadMax16(proto.Message.encode({ conversation: text }).finish())
 		const { type, ciphertext } = await contact.encryptMessage({ jid: ME_LID, data })
-		const alt = from === PN ? { sender_lid: LID } : { sender_pn: PN }
+		const alt: BinaryNode['attrs'] = from === PN ? { sender_lid: LID } : { sender_pn: PN }
 		return {
 			tag: 'message',
 			attrs: { id: text, from, type: 'text', t: String(Math.floor(Date.now() / 1000)), ...alt },
@@ -560,10 +560,14 @@ describe('while an app keeps the session locked for a long time', () => {
 		const received = jest.fn()
 		pair.sock.ev.on('messaging-history.set', received)
 		const receiving = receiveHistory(pair, [{ pn: PN, lid: LID }, OTHERS[0]!])
-		await pass(200, () => received.mock.calls.length)
+		let isDone = false
+		void receiving.then(() => (isDone = true))
+		await pass(200, () => isDone)
 		await receiving
+		// until the login has finished, events are held back
+		pair.sock.ev.flush()
 		expect(received).toHaveBeenCalledTimes(1)
-		expect(pair.rows.get('lid-mapping/5511700000010')).toBe('333333333333310')
+		expect(pair.rows.get('lid-mapping/5511700000010')).toBe(OTHERS[0]!.lid.split('@')[0])
 		expect(pair.rows.has('lid-mapping/5511888888888')).toBe(false)
 	})
 

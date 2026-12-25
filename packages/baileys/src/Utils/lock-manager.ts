@@ -40,8 +40,15 @@ export class LockWaitError extends Error {
 	}
 }
 
-/** The key that one call is waiting for right now. */
-type Call = { waitsFor?: string }
+/** One call that takes one or more locks. */
+type Call = {
+	/** The key that it is waiting for right now. */
+	waitsFor?: string
+	/** It stops waiting by itself when that takes too long, and lets go of what it holds. */
+	givesUp?: boolean
+	/** When it last got a lock. */
+	since: number
+}
 
 /** Until when to wait for a key. */
 type Deadline = (key: string, waitsSince: number) => number
@@ -88,15 +95,15 @@ export type LockManager = {
 export const makeLockManager = (): LockManager => {
 	const km = makeKeyedMutex()
 
-	/** Who holds a key, and since when. */
-	const holders = new Map<string, { call: Call; since: number }>()
+	/** Who holds a key. */
+	const holders = new Map<string, Call>()
 
 	// How many hold a key or wait to work with it, from the moment they ask. A key that isn't here is free.
 	const wanted = new Map<string, number>()
 
 	/**
-	 * When a key last changed hands, or a key that its holder is waiting for in turn. With a slow store and a long queue
-	 * this goes on, and in a deadlock it stops.
+	 * When whoever holds a key last got a lock, or whoever they are waiting for in turn. With a slow store and a long
+	 * queue this goes on, and in a deadlock it stops.
 	 */
 	const lastChange = (key: string): number => {
 		let latest = -Infinity
@@ -104,10 +111,10 @@ export const makeLockManager = (): LockManager => {
 		for (let next: string | undefined = key; next !== undefined && !seen.has(next); ) {
 			seen.add(next)
 			const holder = holders.get(next)
-			// between two holders
-			if (!holder) return performance.now()
+			// between two holders, or it will let go by itself
+			if (!holder || (holder.givesUp && holder.waitsFor !== undefined)) return performance.now()
 			latest = Math.max(latest, holder.since)
-			next = holder.call.waitsFor
+			next = holder.waitsFor
 		}
 
 		return latest
@@ -121,12 +128,13 @@ export const makeLockManager = (): LockManager => {
 	const withSingleLock = <T>(
 		key: string,
 		work: () => Promise<T> | T,
-		call: Call = {},
+		call: Call = { since: 0 },
 		deadline?: Deadline
 	): Promise<T> => {
 		const isFree = !wanted.has(key)
 		wanted.set(key, (wanted.get(key) ?? 0) + 1)
 		call.waitsFor = key
+		call.givesUp = !!deadline
 		let gaveUp = false
 		let timer: ReturnType<typeof setTimeout> | undefined
 		const turn = km.mutex(key, async () => {
@@ -134,7 +142,8 @@ export const makeLockManager = (): LockManager => {
 			try {
 				if (gaveUp) return undefined as T
 				call.waitsFor = undefined
-				holders.set(key, { call, since: performance.now() })
+				call.since = performance.now()
+				holders.set(key, call)
 				return await work()
 			} finally {
 				if (!gaveUp) holders.delete(key)
@@ -167,7 +176,7 @@ export const makeLockManager = (): LockManager => {
 	const withLocks = <T>(
 		refs: readonly LockRef[],
 		work: () => Promise<T> | T,
-		call: Call = {},
+		call: Call = { since: 0 },
 		deadline?: Deadline
 	): Promise<T> => {
 		if (refs.length === 0) return Promise.resolve().then(work)
@@ -212,7 +221,7 @@ export const makeLockManager = (): LockManager => {
 
 	return {
 		withLock: (ref, work) => withSingleLock(refKey(ref), work),
-		withLocks: (refs, work, limit) => withLocks(refs, work, {}, limit && whenStuck(limit)),
+		withLocks: (refs, work, limit) => withLocks(refs, work, { since: 0 }, limit && whenStuck(limit)),
 		async withSharedLocks<T>(
 			refs: readonly LockRef[],
 			shared: readonly LockRef[],
@@ -221,7 +230,7 @@ export const makeLockManager = (): LockManager => {
 		): Promise<T> {
 			const deadline = limit && whenStuck(limit)
 			for (;;) {
-				const call: Call = {}
+				const call: Call = { since: 0 }
 				const outcome = await withLocks(
 					refs,
 					async () => {

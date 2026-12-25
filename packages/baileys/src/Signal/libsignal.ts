@@ -598,11 +598,14 @@ export function makeLibSignalRepository(
 	}
 
 	/** Whether the store can read device lists at all. A list that nobody has saved is read like any other. */
-	const readsDeviceLists = () =>
-		parsedKeys.get('device-list', ['0']).then(
-			() => true,
-			() => false
-		)
+	const readsDeviceLists = async () => {
+		try {
+			await parsedKeys.get('device-list', ['0'])
+			return true
+		} catch {
+			return false
+		}
+	}
 
 	/** The addresses, and the ones where a move that failed may have left a copy of their session. */
 	const withCopies = (jids: string[]) => {
