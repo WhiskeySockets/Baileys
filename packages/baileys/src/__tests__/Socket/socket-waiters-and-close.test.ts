@@ -291,6 +291,45 @@ describe('socket waiters and close lifecycle', () => {
 		}
 	})
 
+	it('opens the connection without waiting for the check of the keys on the server', async () => {
+		const { state, clear } = await makeSession()
+		state.creds.me = { id: '15550000001:1@s.whatsapp.net', name: 'Test' }
+		const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false, reconnect: false })
+		const ws = sock.ws as unknown as FakeSocketClient
+		const steps: string[] = []
+		sock.ev.on('connection.update', ({ connection }) => {
+			if (connection === 'open') steps.push('open')
+		})
+		try {
+			const connected = sock.connect()
+			ws.state = 'open'
+			ws.onSentNode = (node, cb) => {
+				cb?.()
+				const [request] = Array.isArray(node.content) ? node.content : []
+				if (request?.tag === 'digest') {
+					// never answered
+					steps.push('digest')
+				} else if (node.tag === 'iq') {
+					const content = request?.tag === 'count' ? [{ tag: 'count', attrs: { value: '812' } }] : []
+					ws.emit(`TAG:${node.attrs.id}`, { tag: 'iq', attrs: { id: node.attrs.id!, type: 'result' }, content })
+				}
+
+				return true
+			}
+
+			ws.emit('CB:success', { tag: 'success', attrs: {} })
+			await raceTimeout(connected)
+			for (const deadline = Date.now() + 4000; steps.length < 2 && Date.now() < deadline; ) {
+				await new Promise(resolve => setTimeout(resolve, 5))
+			}
+
+			expect(steps).toEqual(['open', 'digest'])
+		} finally {
+			await sock.destroy()
+			await clear()
+		}
+	})
+
 	describe('sendRawMessage direct timer', () => {
 		it('resolves without formatting a stack trace and clears the timeout timer', async () => {
 			const { state, clear } = await makeSession()

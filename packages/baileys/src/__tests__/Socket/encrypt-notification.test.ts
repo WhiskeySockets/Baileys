@@ -296,14 +296,16 @@ describe('encrypt notification from the server', () => {
 			expect(uploadedKeys(upload)).toHaveLength(INITIAL_PREKEY_COUNT)
 		})
 
-		it('uploads a full batch when the key bundle digest is missing', async () => {
+		it('uploads a full batch when the server has no keys of this device', async () => {
 			const { sock, ws } = await setup()
 
 			const digest = sock.digestKeyBundle()
-			const assertion = expect(digest).rejects.toThrow('no digest node')
-			await answerNext(sock, ws, node => node.tag === 'iq' && node.attrs.type === 'get')
+			const { attrs } = await answerNext(sock, ws, node => node.tag === 'iq' && node.attrs.type === 'get', [
+				{ tag: 'error', attrs: { code: '404', text: 'item-not-found' } }
+			])
+			expect(attrs.xmlns).toBe('encrypt')
 			const upload = await answerNext(sock, ws, isPreKeyUpload)
-			await assertion
+			await digest
 
 			expect(uploadedKeys(upload)).toHaveLength(INITIAL_PREKEY_COUNT)
 		})

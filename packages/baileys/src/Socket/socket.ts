@@ -1015,7 +1015,8 @@ export const makeSocket = (config: SocketConfig) => {
 		ev,
 		logger,
 		query,
-		uploadPreKeys
+		uploadPreKeys,
+		getConnection: () => (closed || destroying ? undefined : connectionGeneration)
 	})
 
 	const verifyCurrentPreKeyExists = async () => {
@@ -1854,13 +1855,6 @@ export const makeSocket = (config: SocketConfig) => {
 			await uploadPreKeysToServerIfRequired()
 			await sendPassiveIq('active')
 
-			// After successful login, validate our key-bundle against server
-			try {
-				await digestKeyBundle()
-			} catch (e) {
-				logger.warn({ e }, 'failed to run digest after login')
-			}
-
 			// Pre-fetch the media_conn host once the socket is ready so
 			// later downloads (app-state external blobs, history sync,
 			// media messages) hit the CDN shard WhatsApp assigned this
@@ -1896,6 +1890,11 @@ export const makeSocket = (config: SocketConfig) => {
 		ev.emit('connection.update', { connection: 'open' })
 		settleConnect()
 		void sendUnifiedSession()
+
+		// Validate our key-bundle against the server. The connection is open already, so nothing waits for it.
+		digestKeyBundle().catch(e => {
+			logger.warn({ e }, 'failed to run digest after login')
+		})
 
 		if (node.attrs.lid && authState.creds.me?.id) {
 			const myLID = node.attrs.lid

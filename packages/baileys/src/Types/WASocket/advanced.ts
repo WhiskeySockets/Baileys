@@ -185,9 +185,10 @@ export type WASocketAdvanced = {
 
 	/**
 	 * Compares the keys the server has for this device with the local ones, and uploads new ones if they differ. That
-	 * happens at most once in 6 hours, also after a restart. Baileys calls it after each login.
+	 * happens at most once in 6 hours, also after a restart. Baileys calls it after each login, once the connection is
+	 * open. A call during a check waits for that check.
 	 *
-	 * @throws `Error` if the server had no keys, even though new ones were uploaded
+	 * @throws `Boom` with status 502 if the reply is incomplete. Nothing is uploaded then.
 	 */
 	digestKeyBundle: () => Promise<void>
 
