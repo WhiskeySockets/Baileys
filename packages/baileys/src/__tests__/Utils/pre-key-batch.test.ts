@@ -1,34 +1,13 @@
 import { jest } from '@jest/globals'
 import type { AuthenticationCreds, KeyPair, SignalDataSet, SignalKeyStore } from '../../Types'
 
-const crypto = await import('crypto')
-// taken out before the mock: Bun also puts the mock into a module that is imported already
-const originalGenerateKeyPair = crypto.generateKeyPair as (...args: unknown[]) => void
-let jobsRunning = 0
-let mostJobsRunning = 0
-let failJobs = false
-jest.unstable_mockModule('crypto', () => ({
-	...crypto,
-	generateKeyPair: (type: 'x25519', options: object, done: (...result: unknown[]) => void) => {
-		if (failJobs) {
-			setImmediate(() => done(new Error('unsupported')))
-			return
-		}
-
-		mostJobsRunning = Math.max(mostJobsRunning, ++jobsRunning)
-		originalGenerateKeyPair(type, options, (...result: unknown[]) => {
-			jobsRunning--
-			done(...result)
-		})
-	}
-}))
-
-const { initAuthCreds } = await import('../../Utils/auth-utils')
+const { addTransactionCapability, initAuthCreds } = await import('../../Utils/auth-utils')
 const { Curve } = await import('../../Utils/crypto')
-const { countMissingPreKeys, getPreKeysNodeWith, PRE_KEY_JOBS, prepareKeyPairs } =
+const { countMissingPreKeys, getPreKeysNodeWith, PRE_KEYS_PER_TURN, prepareKeyPairs } =
 	await import('../../Utils/pre-key-batch')
-const { getNextPreKeys } = await import('../../Utils/signal')
+const { getNextPreKeys, getNextPreKeysNode } = await import('../../Utils/signal')
 const { getBinaryNodeChild, getBinaryNodeChildren } = await import('../../WABinary')
+const { default: logger } = await import('../../Utils/logger')
 
 const BATCH = 812
 
@@ -61,9 +40,8 @@ const uploadedKeys = ({ node }: Awaited<ReturnType<typeof makeNode>>) =>
 	}))
 
 describe('a large batch of pre-keys', () => {
-	beforeEach(() => {
-		failJobs = false
-		mostJobsRunning = 0
+	afterEach(() => {
+		jest.restoreAllMocks()
 	})
 
 	it.each([5, BATCH])('uploads %i different saved keys with IDs in a row', async count => {
@@ -82,23 +60,6 @@ describe('a large batch of pre-keys', () => {
 		expect(creds).toMatchObject({ nextPreKeyId: 41, firstUnuploadedPreKeyId: 41 })
 	})
 
-	it('has public keys that belong to their private keys', async () => {
-		const other = Curve.generateKeyPair()
-
-		const pairs = await prepareKeyPairs(BATCH, active)
-
-		expect(pairs).toHaveLength(BATCH)
-		for (const pair of pairs) {
-			expect(pair.public).toHaveLength(32)
-			expect(pair.private).toHaveLength(32)
-			// the same form as the keys of the core
-			expect(pair.private[0]! & 7).toBe(0)
-			expect(pair.private[31]! & 192).toBe(64)
-			const ours = Curve.sharedKey(pair.private, other.public)
-			expect(Buffer.from(ours).equals(Curve.sharedKey(other.private, pair.public))).toBe(true)
-		}
-	})
-
 	it('makes only the missing keys', async () => {
 		const creds = initAuthCreds()
 		const { keys } = makeStore()
@@ -113,20 +74,22 @@ describe('a large batch of pre-keys', () => {
 		expect(uploaded.map(({ id }) => id)).toEqual(idsFrom(1, BATCH))
 	})
 
-	it('leaves threads for other work, however many accounts connect', async () => {
-		let turns = 0
+	it('makes only a few keys in each pass of the event loop, however many accounts connect', async () => {
+		const made = jest.spyOn(Curve, 'generateKeyPair')
+		const perPass: number[] = []
 		let done = false
-		const all = Promise.all(Array.from({ length: 4 }, () => prepareKeyPairs(BATCH, active)))
-		void all.then(() => (done = true))
+		const all = Promise.all(Array.from({ length: 4 }, () => prepareKeyPairs(BATCH, active))).finally(
+			() => (done = true)
+		)
 		while (!done) {
 			await turn()
-			turns++
+			perPass.push(made.mock.calls.length)
+			made.mockClear()
 		}
 
 		await all
-		expect(mostJobsRunning).toBe(PRE_KEY_JOBS)
-		// and the event loop has gone on after each group of keys
-		expect(turns).toBeGreaterThan((3 * BATCH) / PRE_KEY_JOBS)
+		expect(perPass.reduce((sum, count) => sum + count)).toBe(4 * BATCH)
+		expect(Math.max(...perPass)).toBe(PRE_KEYS_PER_TURN)
 	})
 
 	it('serves the accounts in the order in which they asked', async () => {
@@ -154,13 +117,34 @@ describe('a large batch of pre-keys', () => {
 		expect(await second).toHaveLength(BATCH)
 	})
 
-	it('makes the keys in the core if the thread pool cannot', async () => {
-		failJobs = true
-		const { keys } = makeStore()
+	it.each([
+		['a new account', {}],
+		['an account with unsent keys', { nextPreKeyId: 101 }],
+		['credentials older than the store', { nextPreKeyId: 51 }]
+	])('reads the store no more often than without prepared keys: %s', async (_, changes) => {
+		const creds = Object.assign(initAuthCreds(), changes)
+		const reads = async (prepared: boolean) => {
+			const { keys } = makeStore()
+			// of the keys made earlier, half are used up
+			for (let id = 1; id <= 100; id += 2) {
+				if (creds.nextPreKeyId > 1) await keys.set({ 'pre-key': { [id]: Curve.generateKeyPair() } })
+			}
 
-		const uploaded = uploadedKeys(await makeNode(initAuthCreds(), keys))
+			const get = jest.spyOn(keys, 'get')
+			const store = addTransactionCapability(keys, logger, { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
+			const pairs = prepared ? await prepareKeyPairs(countMissingPreKeys(creds, BATCH), active) : []
+			const { node } = await store.transaction(
+				() =>
+					prepared
+						? getPreKeysNodeWith({ creds, keys: store }, BATCH, pairs)
+						: getNextPreKeysNode({ creds, keys: store }, BATCH),
+				'test'
+			)
+			expect(getBinaryNodeChildren(getBinaryNodeChild(node, 'list'), 'key').length).toBeGreaterThan(BATCH - 100)
+			return get.mock.calls
+		}
 
-		expect(uploaded.map(({ id }) => id)).toEqual(idsFrom(1, BATCH))
+		expect(await reads(true)).toEqual(await reads(false))
 	})
 
 	it('goes on with the next account when the keys cannot be saved', async () => {

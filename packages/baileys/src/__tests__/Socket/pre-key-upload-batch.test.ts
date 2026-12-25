@@ -38,7 +38,7 @@ const { initAuthCreds } = await import('../../Utils/auth-utils')
 
 const turn = () => new Promise<void>(resolve => setImmediate(resolve))
 
-// 5 keys are made at once on the event loop, 812 on the thread pool
+// 5 keys are made in one pass of the event loop, 812 in several
 describe.each([5, 812])('the upload of %i pre-keys', count => {
 	let teardown: (() => Promise<void>) | undefined
 

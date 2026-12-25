@@ -127,7 +127,7 @@ describe('the pre-key upload timer', () => {
 		// Bun's `rejects` blocks until the promise settles, so catch the error instead
 		const failure = sock.uploadPreKeys(5).catch((err: unknown) => err)
 		// the time starts after the keys are made
-		await new Promise(resolve => setImmediate(resolve))
+		while (!started.mock.calls.some(isUploadTimer)) await new Promise(resolve => setImmediate(resolve))
 		const [onTimeout, delay] = started.mock.calls.find(isUploadTimer)!
 		expect(delay).toBe(UPLOAD_TIMEOUT)
 		// end the wait now instead of after 30 seconds
