@@ -405,6 +405,13 @@ export type SocketConfig = {
 	 */
 	cachedGroupMetadata: (jid: string) => Promise<GroupMetadata | undefined>
 
+	/**
+	 * Check the device list on ordinary group sends with a local LID. A mismatch emits
+	 * `messages.distribution-mismatch` and bypasses cached membership and devices on the next group send.
+	 * Baileys never resends the message automatically. Off by default.
+	 */
+	detectGroupDistributionMismatch?: boolean
+
 	/** Makes the part that encrypts and decrypts messages. Replace it only if you write your own Signal code. */
 	makeSignalRepository: (
 		auth: SignalAuthState,

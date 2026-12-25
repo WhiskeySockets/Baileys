@@ -176,6 +176,36 @@ if (audience) {
 
 Se várias partes do seu app mudam as listas, faça uma mudança de cada vez e comece cada uma pelo valor mais novo. Senão, a última substitui as outras. Com `emitOwnEvents: false`, as suas próprias mudanças não chegam em `settings.update`, então atualize você mesmo o valor salvo depois de cada uma.
 
+### Publicar para o público das suas configurações
+
+`resolveStatusAudience` transforma a configuração que você salvou em uma lista para `statusJidList`. Assim, um status publicado pelo Baileys chega às mesmas pessoas que um publicado pelo celular. Funciona para contatos, exceções, "compartilhar somente com", melhores amigos e listas personalizadas.
+
+```typescript
+import { type LIDMapping, resolveStatusAudience } from 'baileys'
+
+const contacts = new Set<string>() // everyone in your address book
+const mappings = new Map<string, LIDMapping>() // fill it from messaging-history.set and lid-mapping.update
+
+if (audience) {
+    const statusJidList = resolveStatusAudience(audience, {
+        isCurrent: true,
+        contacts: [...contacts],
+        contactsComplete: true,
+        mappings: [...mappings.values()]
+    })
+    await sock.sendMessage('status@broadcast', { text: 'Back at 3pm' }, { statusJidList })
+}
+```
+
+A função não consulta o WhatsApp e trabalha só com o que você passa:
+
+- `isCurrent: true` confirma que a configuração, os contatos e os mapeamentos estão atualizados.
+- `contactsComplete: true` confirma que `contacts` tem a sua agenda inteira, sem você. Só o modo "compartilhar somente com" funciona sem isso.
+- `mappings` precisa do LID de cada número de telefone das listas.
+- `recipients` limita o resultado a essas pessoas.
+
+Quando falta algo, a função lança um `Boom` em vez de publicar para as pessoas erradas. Guarde a lista usada na publicação, porque você precisa dela para [apagar o status](#apagar-uma-atualização-de-status).
+
 ## Status de grupo
 
 Um status de grupo é um status publicado dentro de um grupo. Só os membros do grupo o veem, e ele expira após 24 horas como qualquer status. No protocolo, é uma mensagem de grupo comum, criptografada com a sender key do grupo e envolvida em `groupStatusMessageV2`. O stanza leva `<meta is_group_status="true"/>`.
@@ -283,6 +313,32 @@ Quando uma stanza traz `<meta session_scope="status">`, sua mensagem pairwise us
 <Note>
   Um `signalRepository` personalizado deve declarar `supportsStatusSessions: true` e respeitar `sessionScope` em `decryptMessage` e `validateSession`, além do argumento opcional de escopo de `deleteSession`. Sem essa flag, o Baileys rejeita stanzas de Status com escopo em vez de descriptografá-las com a sessão de chat.
 </Note>
+
+### Status anteriores à vinculação
+
+Quando você vincula um dispositivo, o celular também envia os status pessoais que ainda não expiraram. Eles vêm em `statuses` de `messaging-history.set`, do mais antigo ao mais novo, e não em `messages.upsert`. As publicações com `ignore` definido devem ficar ocultas.
+
+```typescript
+sock.ev.on('messaging-history.set', ({ statuses = [] }) => {
+    for (const post of statuses) {
+        if (!post.ignore) console.log(post.key.participant, post.message)
+    }
+})
+```
+
+## Silenciar os status de alguém
+
+`updateStatusMute` silencia os status de uma pessoa ou de um grupo em todos os seus dispositivos. A conversa não é silenciada. `status-mute.update` dispara quando isso muda, também pelo celular. Guarde o que ele informa: o Baileys não mantém uma lista. Se você vinculou a conta antes de esse evento existir, não conte com receber o que já estava silenciado. Com `emitOwnEvents: false`, as suas chamadas de `updateStatusMute` não disparam o evento.
+
+```typescript
+sock.ev.on('status-mute.update', ({ id, idAlt, muted }) => {
+    console.log(id, muted ? 'muted' : 'unmuted')
+})
+
+await sock.updateStatusMute('1234@s.whatsapp.net', true) // false to unmute
+```
+
+O Baileys continua entregando os status de quem você silenciou, então ignore-os você mesmo. `idAlt` é o outro JID da pessoa, o número de telefone ou o LID, quando o Baileys o conhece.
 
 ## Reagir a uma atualização de Status
 

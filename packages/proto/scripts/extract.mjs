@@ -247,6 +247,10 @@ for (const mod of modules) {
 	})
 }
 
+// References to a type that no listed module defines. Printing such a member would give invalid
+// protobuf (`optional enum name = 1`), so the extraction fails with the list instead.
+const unresolved = []
+
 // find the contents for all protobuf messages
 for (const mod of modules) {
 	const modInfo = modulesInfo[moduleName(mod)]
@@ -268,6 +272,9 @@ for (const mod of modules) {
 				console.warn(`found message specification for unknown identifier alias: ${node.left.object.name}`)
 				return
 			}
+
+			const addUnresolved = reference =>
+				unresolved.push({ module: moduleName(mod), type: targetIdent.name.split('$')[0], reference })
 
 			// partition spec properties by normal members and constraints (like "__oneofs__")
 			const constraints = []
@@ -310,15 +317,17 @@ for (const mod of modules) {
 					if (elements[2].type === 'Identifier') {
 						type = Object.values(modInfo.identifiers).find(v => v.alias === elements[2].name)?.name
 						if (!type) {
-							console.warn(`unable to find reference of alias '${elements[2].name}'` + currLoc)
+							addUnresolved(`alias '${elements[2].name}'${currLoc}`)
 						}
 					} else if (elements[2].type === 'MemberExpression') {
-						const crossRef = modInfo.crossRefs.find(
-							r =>
-								r.alias === elements[2]?.object?.name ||
-								elements[2]?.object?.left?.name ||
-								elements[2]?.object?.callee?.name
-						)
+						// `o("Module.pb").Name` and `(x = o("Module.pb")).Name` name the module in place;
+						// `x.Name` goes through an alias assigned earlier in the module.
+						const object = elements[2].object
+						const call = object.type === 'AssignmentExpression' ? object.right : object
+						const inlineModule = call.type === 'CallExpression' ? call.arguments[0]?.value : undefined
+						const crossRef = inlineModule
+							? { module: inlineModule }
+							: modInfo.crossRefs.find(r => r.alias === object.name)
 						if (elements[1]?.property?.name === 'ENUM' && elements[2]?.property?.name?.includes('Type')) {
 							type = rename(elements[2].property.name)
 						} else if (elements[2]?.property?.name.includes('Spec')) {
@@ -330,10 +339,7 @@ for (const mod of modules) {
 						) {
 							type = rename(elements[2].property.name)
 						} else {
-							console.warn(
-								`unable to find reference of alias to other module '${elements[2].object.name}' or to message ${elements[2].property.name} of this module` +
-									currLoc
-							)
+							addUnresolved(`${elements[2].property.name} (${crossRef?.module ?? 'unknown module'})${currLoc}`)
 						}
 					}
 				}
@@ -361,6 +367,17 @@ for (const mod of modules) {
 			targetIdent.members = members
 		}
 	})
+}
+
+// A later module replaces an earlier module's type of the same name, so only the definition that is
+// printed has to resolve.
+const printedFrom = new Map(
+	modules.flatMap(mod => Object.keys(modulesInfo[moduleName(mod)].identifiers).map(name => [name, moduleName(mod)]))
+)
+const failures = unresolved.filter(({ module, type }) => printedFrom.get(type) === module)
+if (failures.length) {
+	const list = failures.map(failure => failure.reference).join('\n  ')
+	throw new Error(`cannot resolve these references, a module may be missing from modules.json:\n  ${list}`)
 }
 
 const decodedProtoMap = {}
@@ -447,6 +464,7 @@ for (const mod of modules) {
 	}
 
 	for (const value of identifiers) {
+		if (printedFrom.get(value.name) !== moduleName(mod)) continue
 		if (!moduleIndentationMap[value.name]?.indentation?.length) {
 			decodedProtoMap[value.name] = getEntity(value).join('\n')
 		}

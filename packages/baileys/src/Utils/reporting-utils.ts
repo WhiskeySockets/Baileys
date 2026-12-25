@@ -97,11 +97,23 @@ const WIRE = {
 	FIXED32: 5
 } as const
 
-export const shouldIncludeReportingToken = (message: proto.IMessage): boolean =>
+/** Protocol messages WhatsApp Web sends without a reporting token (WAWebMessagePluginGenerateReportingTokenContent) */
+const UNREPORTABLE_PROTOCOL_TYPES = new Set<number>([
+	proto.Message.ProtocolMessage.Type.REVOKE,
+	proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE,
+	proto.Message.ProtocolMessage.Type.MESSAGE_UNSCHEDULE
+])
+
+/** Whether a message gets a `messageSecret` of its own when it is built */
+export const needsMessageSecret = (message: proto.IMessage): boolean =>
 	!message.reactionMessage &&
 	!message.encReactionMessage &&
 	!message.encEventResponseMessage &&
 	!message.pollUpdateMessage
+
+export const shouldIncludeReportingToken = (message: proto.IMessage): boolean =>
+	needsMessageSecret(message) &&
+	!(message.protocolMessage && UNREPORTABLE_PROTOCOL_TYPES.has(Number(message.protocolMessage.type ?? 0)))
 
 const generateMsgSecretKey = (
 	modificationType: string,

@@ -364,7 +364,10 @@ describe('interactive message stanzas', () => {
 		const sending = customSock.sendMessage(peerChat, {
 			interactive: { body: 'Custom', nativeFlow: { buttons: [{ type: 'cta_copy', text: 'Copy', code: 'C1' }] } }
 		})
-		await new Promise(resolve => setImmediate(resolve))
+		for (let i = 0; i < 100 && !sendNode.mock.calls.length; i++) {
+			await new Promise(resolve => setImmediate(resolve))
+		}
+
 		const node = sendNode.mock.calls.at(-1)![0]
 		customSock.ws.emit('CB:ack,class:message', {
 			tag: 'ack',

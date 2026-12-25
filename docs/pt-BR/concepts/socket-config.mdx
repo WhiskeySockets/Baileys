@@ -315,6 +315,8 @@ const sock = makeWASocket({
 
 Retorne uma mensagem ou, em conversas diretas, uma por aparelho com `recipientJid` definido. Retornar um array para um grupo lança um erro.
 
+Comentários, votos em enquetes e respostas a eventos já chegam cifrados aqui, então esta função não vê o conteúdo deles. Confira esse conteúdo antes de chamar `sendMessage`.
+
 ### `scheduledMessageCache`
 
 Um `CacheStore` para [mensagens programadas](/pt-BR/concepts/events#mensagens-programadas) que ainda esperam a chave, para chaves que chegaram antes da mensagem, e para mensagens que você [programou](/pt-BR/messaging/sending-messages#mensagem-programada) por este socket, para que possam ser emitidas quando publicadas ou desprogramadas depois. O cache padrão guarda as entradas por 30 dias, como no WhatsApp Web. Um armazenamento que você passar precisa expirar as próprias entradas. O padrão fica em memória, então uma mensagem que estava esperando durante um reinício continua criptografada. Passe um armazenamento persistente se quiser que essas também sejam reveladas.
@@ -351,6 +353,25 @@ sock.ev.on('groups.update', async (updates) => {
 })
 
 sock.ev.on('group-participants.update', ({ id }) => refreshGroup(id))
+```
+
+### `detectGroupDistributionMismatch`
+
+**Padrão:** `false`
+
+Quando você envia para um grupo, o WhatsApp pode avisar que os dispositivos para os quais você cifrou não são os que ele tem para aquele grupo. Isso acontece quando uma lista de membros em cache está desatualizada. Com esta opção ativada, o Baileys compara as duas listas e emite `messages.distribution-mismatch` com a key da mensagem.
+
+A próxima mensagem para esse grupo busca de novo os membros e os dispositivos deles em vez de usar os seus caches, no máximo uma vez por minuto por grupo. O Baileys não reenvia a primeira mensagem, então ela pode faltar para alguns membros.
+
+```typescript
+const sock = makeWASocket({
+  auth: state,
+  detectGroupDistributionMismatch: true,
+})
+
+sock.ev.on('messages.distribution-mismatch', ({ key }) => {
+  console.log('the member list was out of date for', key.remoteJid, key.id)
+})
 ```
 
 ---
@@ -438,7 +459,7 @@ Estas opções têm padrões que servem para a maioria das aplicações. A [refe
 | `autoImportGroupHistory` | `false` | Baixa os pacotes de histórico de grupo enviados a você quando você entra em um grupo. Veja [Grupos](/pt-BR/features/groups#receber-o-histórico). |
 | `qrTimeout` | 60 s, depois 20 s | Quanto tempo cada QR code dura antes do próximo, em milissegundos. |
 | `customUploadHosts` | `[]` | Hosts extras de upload de mídia, tentados antes dos que o WhatsApp atribui. |
-| `mediaCache` | nenhum | Um `CacheStore` para mídias enviadas, para que reenviar o mesmo arquivo pule o upload. Funciona com mídia enviada como `{ url }`, não com buffers, streams ou canais. Os valores são binários. |
+| `mediaCache` | nenhum | Um `CacheStore` para mídias enviadas, para que reenviar o mesmo arquivo pule o upload. Funciona com mídia enviada como `{ url }`, não com buffers, streams ou canais. Os arquivos são diferenciados pelo link ou caminho, então use outro quando o conteúdo mudar. Os valores são binários. |
 | `userDevicesCache` | em memória, 5 minutos | Um `CacheStore` para a lista de dispositivos de cada usuário, com o JID da conta como chave (por exemplo, `5511999999999@s.whatsapp.net`). Adicione `mget`, `mset` e `mdel` para ler e gravar vários usuários em uma chamada, por exemplo com Redis. |
 | `callOfferCache` | em memória, 5 minutos | Um `CacheStore` para ofertas de chamada recebidas. |
 | `placeholderResendCache` | em memória, 1 hora | Um `CacheStore` para mensagens que o Baileys pediu ao seu celular para reenviar. |

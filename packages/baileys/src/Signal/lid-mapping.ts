@@ -50,6 +50,14 @@ type SessionMove = {
 	previous?: SessionMove
 }
 
+/** An open transaction of the application moves the sessions of a contact, so nobody else can until it ends. */
+export class OpenMoveError extends Error {
+	constructor() {
+		super('a transaction that is still open moves the sessions of this contact')
+		this.name = 'OpenMoveError'
+	}
+}
+
 type UserPair = Pick<SessionMoveTarget, 'pnUser' | 'lidUser'>
 
 /** The pairs that came while a large batch was being saved. They are newer than the rest of the batch. */
@@ -105,6 +113,8 @@ export class LIDMappingStore {
 	private readonly moves = new Map<string, SessionMove>()
 	/** The same moves, and the ones before them that still count, per LID. */
 	private readonly movesTo = new Map<string, Set<SessionMove>>()
+	/** How many moves of each phone number are part of a transaction of the application that is still open. */
+	private readonly openMoves = new Map<string, number>()
 	/**
 	 * How often a LID that others may have been told was taken back: the move or the pair could not be saved, or the
 	 * LID went to another phone number.
@@ -138,13 +148,15 @@ export class LIDMappingStore {
 	 * move is saved, so whoever gets one of the locks next knows the new address.
 	 *
 	 * @param devices - the devices the move covers
+	 * @param isNested - whether it is part of a transaction of the application, whose save comes later
 	 * @internal
 	 * @returns `ready` when the sessions can be used, and `end` with whether the move was saved
 	 */
 	noteSessionMove(
 		pnUser: string,
 		lidUser: string,
-		devices: ReadonlySet<string>
+		devices: ReadonlySet<string>,
+		isNested = false
 	): { ready: () => void; end: (saved: boolean) => void } {
 		let settle!: () => void
 		const move: SessionMove = {
@@ -156,6 +168,7 @@ export class LIDMappingStore {
 			previous: this.moves.get(pnUser)
 		}
 		this.remember(move)
+		if (isNested) this.openMoves.set(pnUser, (this.openMoves.get(pnUser) ?? 0) + 1)
 		const ready = () => {
 			move.saving = undefined
 			settle()
@@ -165,6 +178,9 @@ export class LIDMappingStore {
 			ready,
 			end: saved => {
 				move.saved = saved
+				const open = isNested && this.openMoves.get(pnUser)! - 1
+				if (open) this.openMoves.set(pnUser, open)
+				else if (isNested) this.openMoves.delete(pnUser)
 				if (saved) {
 					for (let { previous } = move; previous; { previous } = previous) this.dropFromLID(previous)
 					move.previous = undefined
@@ -182,6 +198,16 @@ export class LIDMappingStore {
 				ready()
 			}
 		}
+	}
+
+	/**
+	 * Whether the application has moved the sessions in a transaction that is still open. Its save will put its own
+	 * copies of them in the store, over whatever others do with them until then.
+	 *
+	 * @internal
+	 */
+	hasOpenMove(pnUser: string): boolean {
+		return this.openMoves.has(pnUser)
 	}
 
 	private remember(move: SessionMove) {
@@ -611,7 +637,9 @@ export class LIDMappingStore {
 				for (const reason of failed.values()) firstFailure ??= { reason }
 				for (const { pnUser } of chunk) if (!failed.has(pnUser) && !replaced.has(pnUser)) unsaved.delete(pnUser)
 				// a chunk can be left with very few pairs, so one that fails doesn't say enough
-				failedInARow = failed.size < chunk.length ? 0 : failedInARow + chunk.length
+				// and what a transaction of the app holds back says nothing about the store
+				const failures = [...failed.values()].filter(reason => !(reason instanceof OpenMoveError)).length
+				failedInARow = failures < chunk.length ? 0 : failedInARow + chunk.length
 				if (failedInARow >= MAX_FAILED_PAIRS_IN_A_ROW) return false
 			}
 
@@ -738,9 +766,9 @@ export class LIDMappingStore {
 				try {
 					await this.storeLIDPNMappings(result)
 				} catch (error) {
-					if (!(error instanceof LockWaitError)) throw error
+					if (!(error instanceof LockWaitError) && !(error instanceof OpenMoveError)) throw error
 					isIncomplete = true
-					this.logger.warn({ err: error }, 'a session stayed locked, so its contact keeps the phone number for now')
+					this.logger.warn({ err: error }, 'a session could not be moved now, so its pair is saved another time')
 				}
 
 				for (const pair of result) {
