@@ -1,5 +1,5 @@
-import { describe, it, expect } from "@jest/globals";
-import { GroupCipher, GroupSessionBuilder, ProtocolAddress, SenderKeyName } from "../dist/index.js";
+import { beforeEach, describe, it, expect } from "@jest/globals";
+import { GroupCipher, GroupSessionBuilder, ProtocolAddress, SenderKeyName, setLogger } from "../dist/index.js";
 import { FakeStorage } from "./helpers/fake_storage";
 
 describe("Legacy SenderKey Migration", () => {
@@ -51,6 +51,17 @@ describe("stored sender key rows in other forms", () => {
   const name = () => new SenderKeyName(groupId, sender);
   const bytes = new Uint8Array([1, 2, 3]);
   type Json = Record<string, any>;
+  const warnings: string[] = [];
+  const ignore = () => {};
+  setLogger({
+    level: "warn",
+    trace: ignore,
+    debug: ignore,
+    info: ignore,
+    warn: (_context: object, text?: string) => void warnings.push(text ?? ""),
+    error: ignore,
+  });
+  beforeEach(() => void (warnings.length = 0));
 
   /** Alice has sent three messages, and Bob has only opened the last one, so two message keys wait in his row. */
   const setUp = async () => {
@@ -85,19 +96,37 @@ describe("stored sender key rows in other forms", () => {
   });
 
   it.each([
-    ["message keys without a length", "bob", (state: Json) => (state.senderMessageKeys = { ...state.senderMessageKeys })],
-    ["message keys with a wrong length", "bob", (state: Json) => (state.senderMessageKeys = { length: 4_000_000_000 })],
-    ["a private key that is not base64", "alice", (state: Json) => (state.senderSigningKey.private.data = "other!")],
-    ["a private key as an object", "alice", (state: Json) => (state.senderSigningKey.private = { 0: 1, 1: 2 })],
-  ])("rejects %s and leaves the row as it is", async (_label, row, edit) => {
-    const { rows, sent, change, cipher } = await setUp();
-    change(row, edit);
-    const before = rows.get(row);
-    const call = row === "alice" ? cipher(row).encrypt(bytes) : cipher(row).decrypt(sent[0]!);
-    const error = await call.then(() => undefined, String);
-    expect(error).toMatch(/migrate_sender_key/);
+    ["message keys without a length", (state: Json) => (state.senderMessageKeys = { ...state.senderMessageKeys })],
+    ["message keys with a wrong length", (state: Json) => (state.senderMessageKeys = { length: 4_000_000_000 })],
+    ["message keys that are text", (state: Json) => (state.senderMessageKeys = "other")],
+  ])("opens later messages with %s", async (_label, edit) => {
+    const { sent, change, cipher } = await setUp();
+    change("bob", edit);
+    expect(await cipher("bob").decrypt(await cipher("alice").encrypt(bytes))).toEqual(bytes);
+    expect(new Set(warnings)).toEqual(new Set(["the skipped message keys of a stored sender key can't be read"]));
+    // the key of a skipped message is gone, and that ends in an error, not in a wrong text
+    expect(await cipher("bob").decrypt(sent[0]!).then(() => undefined, String)).toBeDefined();
+  });
+
+  const badPrivateKeys: [string, unknown][] = [
+    ["not base64", { type: "Buffer", data: "other!" }],
+    ["an object", { 0: 1, 1: 2 }],
+  ];
+
+  it.each(badPrivateKeys)("opens messages of a sender whose private key, which nobody needs, is %s", async (_label, key) => {
+    const { sent, change, cipher } = await setUp();
+    change("bob", (state) => (state.senderSigningKey.private = key));
+    expect(await cipher("bob").decrypt(sent[0]!)).toEqual(bytes);
+  });
+
+  it.each(badPrivateKeys)("sends nothing with our own private key when it is %s, and leaves the row as it is", async (_label, key) => {
+    const { rows, change, cipher } = await setUp();
+    change("alice", (state) => (state.senderSigningKey.private = key));
+    const before = rows.get("alice");
+    const error = await cipher("alice").encrypt(bytes).then(() => undefined, String);
+    expect(error).toBeDefined();
     expect(error).not.toContain("other");
-    expect(rows.get(row)).toBe(before);
+    expect(rows.get("alice")).toBe(before);
   });
 
   it("reads a row that a store gives as Buffer JSON with base64", async () => {
@@ -120,14 +149,20 @@ describe("stored sender key rows in other forms", () => {
     expect(await new GroupCipher(other, groupId, sender).decrypt(next)).toEqual(bytes);
   });
 
-  it.each([["text", "c29tZXRoaW5n"], ["a number", 5], ["an object", { a: 1 }], ["bad base64", { type: "Buffer", data: "?" }]])(
-    "does not replace a row that is %s",
-    async (_label, row) => {
-      const { rows, store } = await setUp();
-      rows.set("alice", row);
-      const call = new GroupSessionBuilder(store("alice")).create(name());
-      expect(await call.then(() => undefined, String)).toContain("load_sender_key");
-      expect(rows.get("alice")).toBe(row);
-    }
-  );
+  it.each([
+    ["text", "c29tZXRoaW5n"],
+    ["a number", 5],
+    ["an object", { a: 1 }],
+    ["bytes after plain JSON", { 0: 91, 1: 93 }],
+    ["bad base64", { type: "Buffer", data: "?" }],
+    ["base64 of something else", { type: "Buffer", data: "c29tZXRoaW5n" }],
+  ])("lets a new key take the place of a row that is %s", async (_label, row) => {
+    const { rows, cipher, store } = await setUp();
+    rows.set("alice", row);
+    rows.set("bob", row);
+    const distribution = await new GroupSessionBuilder(store("alice")).create(name());
+    expect(new Set(warnings)).toEqual(new Set(["a stored sender key can't be read and counts as missing"]));
+    await new GroupSessionBuilder(store("bob")).process(name(), distribution);
+    expect(await cipher("bob").decrypt(await cipher("alice").encrypt(bytes))).toEqual(bytes);
+  });
 });
