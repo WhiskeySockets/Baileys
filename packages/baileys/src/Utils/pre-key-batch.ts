@@ -86,19 +86,19 @@ export const prepareKeyPairs = async (missing: number, assertActive: () => void)
  */
 export const getPreKeysNodeWith = async ({ creds, keys }: AuthenticationState, count: number, pairs: KeyPair[]) => {
 	const { nextPreKeyId } = creds
-	const newPreKeys: { [id: string]: KeyPair } = {}
-	for (const [i, pair] of pairs.slice(0, Math.max(0, countMissingPreKeys(creds, count))).entries()) {
-		newPreKeys[nextPreKeyId + i] = pair
-	}
-
-	const ids = Object.keys(newPreKeys)
-	const stored = ids.length ? await keys.get('pre-key', ids) : {}
-	if (!ids.length || ids.some(id => stored[id])) {
-		// the store is ahead of these credentials, so the IDs have to change. That is rare and makes new keys
+	// more than there are pairs if a retry receipt has left older unsent keys behind in the meantime
+	const missing = Math.max(0, countMissingPreKeys(creds, count))
+	const ids = Array.from({ length: missing }, (_, i) => String(nextPreKeyId + i))
+	const stored = pairs.length && missing ? await keys.get('pre-key', ids) : {}
+	if (!pairs.length || !missing || ids.some(id => stored[id])) {
+		// Nothing to save here, or the store is ahead of these credentials and the IDs have to change.
+		// The second is rare and makes new keys.
 		return getNextPreKeysNode({ creds, keys }, count)
 	}
 
+	const newPreKeys = Object.fromEntries(pairs.slice(0, missing).map((pair, i) => [ids[i]!, pair]))
 	await keys.set({ 'pre-key': newPreKeys })
 	// saved and not uploaded, like the keys left over from an upload that failed
-	return getNextPreKeysNode({ creds: { ...creds, nextPreKeyId: nextPreKeyId + ids.length }, keys }, count)
+	const saved = { ...creds, nextPreKeyId: nextPreKeyId + Math.min(pairs.length, missing) }
+	return getNextPreKeysNode({ creds: saved, keys }, count)
 }

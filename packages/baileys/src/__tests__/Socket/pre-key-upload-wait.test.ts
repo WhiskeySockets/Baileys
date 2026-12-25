@@ -18,7 +18,9 @@ class FakeSocketClient extends AbstractSocketClient {
 	get isConnecting() {
 		return false
 	}
-	connect() {}
+	connect() {
+		this.open = true
+	}
 	close() {
 		this.open = false
 	}
@@ -126,5 +128,20 @@ describe('an upload that waits until other accounts have made their pre-keys', (
 		expect(requests).toEqual(['digest'])
 		expect(set).not.toHaveBeenCalled()
 		expect(creds).toMatchObject({ nextPreKeyId: 1, firstUnuploadedPreKeyId: 1 })
+	})
+
+	it('is started again by the next connection if its own ended during the wait', async () => {
+		const { sock, set, requests, finishOthers } = setup()
+
+		const first = sock.uploadPreKeys().catch((err: Error) => err.message)
+		await sock.disconnect()
+		void sock.connect().catch(() => {})
+		const second = sock.uploadPreKeys()
+		finishOthers()
+
+		expect(await first).toContain('connection ended before its pre-keys were made')
+		await second
+		expect(set).toHaveBeenCalledTimes(1)
+		expect(requests).toEqual(['registration'])
 	})
 })

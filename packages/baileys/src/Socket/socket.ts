@@ -909,6 +909,8 @@ export const makeSocket = (config: SocketConfig) => {
 
 	// WAWeb has no time throttle here; the server drives uploads via PreKeyLow notifications.
 	let uploadPreKeysPromise: Promise<void> | null = null
+	/** the connection for which that upload was started */
+	let uploadPreKeysConnection: number | undefined
 
 	/**
 	 * Generates and uploads a batch of one-time pre-keys to the server.
@@ -918,11 +920,19 @@ export const makeSocket = (config: SocketConfig) => {
 	 * Only one upload runs at a time: a call made while one is in flight
 	 * waits for it instead of starting another.
 	 */
-	const uploadPreKeys = async (count = INITIAL_PREKEY_COUNT) => {
+	const uploadPreKeys = async (count = INITIAL_PREKEY_COUNT): Promise<void> => {
 		if (uploadPreKeysPromise) {
 			logger.debug('Pre-key upload already in progress, waiting for completion')
-			await uploadPreKeysPromise
-			return
+			const isOfThisConnection = uploadPreKeysConnection === connectionGeneration
+			try {
+				await uploadPreKeysPromise
+				return
+			} catch (err) {
+				if (isOfThisConnection) throw err
+			}
+
+			// it stopped because its connection ended, and this one still needs its keys
+			return uploadPreKeys(count)
 		}
 
 		await startPreKeyUpload(count)
@@ -1054,6 +1064,7 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		uploadPreKeysPromise = upload()
+		uploadPreKeysConnection = connection
 
 		try {
 			await uploadPreKeysPromise

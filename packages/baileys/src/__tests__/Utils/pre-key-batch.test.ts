@@ -212,4 +212,22 @@ describe('a large batch of pre-keys', () => {
 		expect(uploadedKeys(result).map(({ id }) => id)).toEqual(idsFrom(allocUpdate.nextPreKeyId!, BATCH))
 		for (const [id, key] of before) expect(preKeys.get(id)).toBe(key)
 	})
+
+	it('saves nothing under IDs it then skips', async () => {
+		const creds = initAuthCreds()
+		const { keys, preKeys } = makeStore()
+		// 100 saved keys the server never confirmed, so only the rest is made
+		Object.assign(creds, (await makeNode(creds, keys, 100)).allocUpdate)
+		const pairs = await prepareKeyPairs(countMissingPreKeys(creds, BATCH), active)
+		// a retry receipt takes ID 101 and leaves those 100 behind, so there are fewer pairs than missing keys now
+		const beforeReceipt = { ...creds, firstUnuploadedPreKeyId: creds.nextPreKeyId }
+		Object.assign(creds, (await getNextPreKeys({ creds: beforeReceipt, keys }, 1)).update)
+		// another process has saved a key that no pair is meant for
+		await keys.set({ 'pre-key': { 900: Curve.generateKeyPair() } })
+
+		const uploaded = uploadedKeys(await getPreKeysNodeWith({ creds, keys }, BATCH, pairs))
+
+		expect(uploaded.map(({ id }) => id)).toEqual(idsFrom(901, BATCH))
+		expect(new Set(preKeys.keys())).toEqual(new Set([...idsFrom(1, 101), '900', ...idsFrom(901, BATCH)]))
+	})
 })
