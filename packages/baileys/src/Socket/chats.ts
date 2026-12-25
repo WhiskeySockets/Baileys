@@ -76,6 +76,7 @@ import { claimInboundMessage } from '../Utils/message-claim'
 import { MessageSecretStore } from '../Utils/message-secret-store'
 import processMessage from '../Utils/process-message'
 import { buildTcTokenFromJid, readTcToken } from '../Utils/tc-token-utils'
+import { normalizeUserJid } from '../Utils/user-jid'
 import {
 	areJidsSameUser,
 	assertNodeErrorFree,
@@ -128,7 +129,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		shouldSyncHistoryMessage,
 		getMessage
 	} = config
-	const downloadOptions = config.fetchAgent ? { ...config.options, agent: config.fetchAgent } : config.options
+	const downloadOptions = config.fetchAgent ? { ...config.options, agent: config.fetchAgent } : (config.options ?? {})
 
 	const sock = makeSocket(config)
 	const {
@@ -1032,9 +1033,41 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		})
 	}
 
+	const statusMuteAliases = async (mutations: ChatMutation[]) => {
+		const pns: string[] = []
+		const lids: string[] = []
+		for (const { index, syncAction } of mutations) {
+			if (index[0] !== 'userStatusMute' || typeof syncAction.value?.userStatusMuteAction?.muted !== 'boolean') continue
+			const jid = normalizeUserJid(index[1])
+			if (!jid) continue
+			if (isPnUser(jid)) pns.push(jid)
+			if (isLidUser(jid)) lids.push(jid)
+		}
+
+		// A missing local alias must not prevent delivery of a synced preference.
+		const aliases = new Map<string, string>()
+		const { lidMapping } = signalRepository
+		try {
+			const pairs = await Promise.all([
+				pns.length ? lidMapping.getLIDsForPNs(pns, { useUSync: false }) : null,
+				lids.length ? lidMapping.getPNsForLIDs(lids) : null
+			])
+			for (const batch of pairs) {
+				for (const { pn, lid } of batch ?? []) {
+					aliases.set(jidNormalizedUser(pn), jidNormalizedUser(lid))
+					aliases.set(jidNormalizedUser(lid), jidNormalizedUser(pn))
+				}
+			}
+		} catch {
+			logger.warn('could not read local status poster aliases')
+		}
+
+		return aliases
+	}
+
 	const newAppStateChunkHandler = (isInitialSync: boolean, isFirstSync = false) => {
 		return {
-			onMutation(mutation: ChatMutation) {
+			onMutation(mutation: ChatMutation, aliases?: ReadonlyMap<string, string>) {
 				// WhatsApp Web drops the secrets of messages these actions delete
 				void messageSecretStore.applySyncAction(mutation)
 				// a collection synced for the first time holds past deletions, the chat may have new messages since
@@ -1046,7 +1079,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 					ev,
 					authState.creds.me!,
 					isInitialSync ? { accountSettings: authState.creds.accountSettings } : undefined,
-					logger
+					logger,
+					aliases
 				)
 			}
 		}
@@ -1059,11 +1093,13 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	const emitAppStateMutations = async (mutations: ChatMutation[], isInitialSync: boolean, isFirstSync: boolean) => {
 		const { onMutation } = newAppStateChunkHandler(isInitialSync, isFirstSync)
+		let aliases: Map<string, string> | undefined
 		for (const mutation of mutations) {
+			if (!aliases && mutation.index[0] === 'userStatusMute') aliases = await statusMuteAliases(mutations)
 			if (mutation.syncAction.value?.statusPrivacy) remoteStatusAudienceChanges++
 			if (mutation.syncAction.value?.labelReorderingAction) remoteLabelOrderChanges++
 			if (mutation.syncAction.value?.favoritesAction) remoteFavoritesChanges++
-			onMutation(mutation)
+			onMutation(mutation, aliases)
 		}
 	}
 
@@ -1604,7 +1640,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			await saveAppState(name, state)
 			if (config.emitOwnEvents) {
 				const { onMutation } = newAppStateChunkHandler(false)
-				onMutation(mutation)
+				onMutation(mutation, syncAction.userStatusMuteAction ? await statusMuteAliases([mutation]) : undefined)
 			} else {
 				void messageSecretStore.applySyncAction(mutation)
 			}
@@ -1955,8 +1991,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		const mapped = isPnUser(chat) ? await getLIDForPN(chat, { useUSync: false }) : chat
 		if (!mapped) throw new Boom('No local LID for this chat', { statusCode: 400 })
 		const address = jidNormalizedUser(mapped)
-		// WAWebNoteSync regenerates the ID when a phone address becomes a LID.
-		const noteId = (isLidUser(chat) && id) || sha256(Buffer.from(address)).toString('base64')
+		const noteId = id ?? sha256(Buffer.from(address)).toString('base64')
 		await appPatch({
 			type: 'regular_low',
 			apiVersion: 7,
@@ -2322,8 +2357,6 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	})
 
 	registerConnectionEndHandler(() => {
-		historyDownloads?.abort()
-		historyDownloads = undefined
 		appStateConnection += 1
 		if (awaitingSyncTimeout) {
 			clearTimeout(awaitingSyncTimeout)
@@ -2335,6 +2368,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	})
 
 	registerSocketEndHandler(() => {
+		// A reconnect keeps the same socket and the phone has already received our history receipt.
+		historyDownloads?.abort()
+
 		if (!config.placeholderResendCache && placeholderResendCache.close) {
 			placeholderResendCache.close()
 		}
@@ -2388,6 +2424,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		updateBlockStatus,
 		updateDisableLinkPreviewsPrivacy,
 		updateStatusAudience,
+		updateStatusMute: (jid: string, muted: boolean) => chatModify({ statusMute: muted }, jid),
 		updateCallPrivacy,
 		updateMessagesPrivacy,
 		updateLastSeenPrivacy,

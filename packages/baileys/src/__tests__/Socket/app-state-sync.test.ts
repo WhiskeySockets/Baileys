@@ -3,7 +3,7 @@ import { createCipheriv } from 'crypto'
 import { EventEmitter } from 'events'
 import { deflateSync } from 'node:zlib'
 import { proto } from 'protococktail'
-import type { ChatMutation, WAPatchCreate, WAPatchName } from '../../Types'
+import type { ChatMutation, SocketConfig, WAPatchCreate, WAPatchName } from '../../Types'
 import { type BinaryNode, getBinaryNodeChild } from '../../WABinary'
 
 let socket: object
@@ -12,7 +12,8 @@ jest.unstable_mockModule('../../Socket/socket', () => ({ makeSocket: () => socke
 const { makeChatsSocket } = await import('../../Socket/chats')
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { makeEventBuffer } = await import('../../Utils/event-buffer')
-const { decodeSyncdMutations, encodeSyncdPatch, newLTHashState } = await import('../../Utils/chat-utils')
+const { decodeSyncdMutations, encodeSyncdPatch, newLTHashState, chatModificationToAppPatch, processSyncAction } =
+	await import('../../Utils/chat-utils')
 const { registerAppStateKeyRequester } = await import('../../Utils/app-state')
 const { hmacSign } = await import('../../Utils/crypto')
 const { getMediaKeys } = await import('../../Utils/messages-media')
@@ -27,7 +28,7 @@ afterEach(async () => {
 	for (const close of cleanup.splice(0)) await close()
 })
 
-async function setup() {
+async function setup(config: Partial<SocketConfig> = {}) {
 	const { state, clear } = await makeSession()
 	const logger = DEFAULT_CONNECTION_CONFIG.logger.child({ test: 'app-state-sync' })
 	logger.level = 'silent'
@@ -42,20 +43,26 @@ async function setup() {
 	const requests: BinaryNode[] = []
 	const responses: Array<(collection: BinaryNode) => BinaryNode> = []
 
+	const connectionEnd: Array<() => void> = []
+	const pair = { pn: '123@s.whatsapp.net', lid: '7@lid' }
+	const getLIDsForPNs = jest.fn(async (pns: string[], options: { useUSync: boolean }) => {
+		expect(options.useUSync).toBe(false)
+		return [pair, { pn: 'shop@s.whatsapp.net', lid: 'alias:0@lid' }].filter(({ pn }) => pns.includes(pn))
+	})
+	const getPNsForLIDs = jest.fn(async () => [pair])
 	socket = {
+		sendNode: async () => {},
 		ev,
 		authState: state,
 		ws: Object.assign(new EventEmitter(), { isOpen: true }),
 		registerSocketEndHandler: (close: () => void) => cleanup.push(close),
-		registerConnectionEndHandler: () => {},
+		registerConnectionEndHandler: (close: () => void) => connectionEnd.push(close),
 		getMediaHost: () => undefined,
 		signalRepository: {
 			lidMapping: {
 				getLIDForPN: async (pn: string) => (pn === 'shop@s.whatsapp.net' ? 'alias:0@lid' : null),
-				getLIDsForPNs: async (pns: string[], options: { useUSync: boolean }) => {
-					expect(options.useUSync).toBe(false)
-					return pns.map(pn => ({ pn, lid: 'alias:0@lid' }))
-				},
+				getLIDsForPNs,
+				getPNsForLIDs,
 				getPNForLID: async () => null
 			}
 		},
@@ -78,10 +85,11 @@ async function setup() {
 		...DEFAULT_CONNECTION_CONFIG,
 		auth: state,
 		logger,
-		emitOwnEvents: true
+		emitOwnEvents: true,
+		...config
 	})
 
-	return { sock, state, ev, requests, responses }
+	return { sock, state, ev, requests, responses, connectionEnd, getLIDsForPNs, getPNsForLIDs }
 }
 
 const patchReply = (name: WAPatchName, patches: proto.ISyncdPatch[], more = false): BinaryNode => ({
@@ -417,6 +425,57 @@ describe('app-state snapshot recovery and 409 conflict retry', () => {
 	})
 })
 
+describe('updateStatusMute', () => {
+	it('syncs mute from the phone and unmute from this device with local aliases only', async () => {
+		const { sock, ev, responses, requests, getLIDsForPNs, getPNsForLIDs } = await setup()
+		const changes: unknown[] = []
+		ev.on('status-mute.update', change => changes.push(change))
+		ev.on('chats.update', change => changes.push(change))
+		const patch: WAPatchCreate = {
+			type: 'regular_high',
+			apiVersion: 7,
+			operation: proto.SyncdMutation.SyncdOperation.SET,
+			index: ['userStatusMute', '123@s.whatsapp.net'],
+			syncAction: { userStatusMuteAction: { muted: true } }
+		}
+		expect(chatModificationToAppPatch({ statusMute: true }, '123:4@s.whatsapp.net')).toEqual({
+			...patch,
+			syncAction: { ...patch.syncAction, timestamp: expect.any(Number) }
+		})
+		const remote = await encodeSyncdPatch(patch, keyId, newLTHashState(), async () => key)
+		responses.push(() => patchReply('regular_high', [{ ...remote.patch, version: { version: remote.state.version } }]))
+		await sock.updateStatusMute('7:1@lid', false)
+		expect(changes).toEqual([
+			{ id: '123@s.whatsapp.net', idAlt: '7@lid', muted: true },
+			{ id: '7@lid', idAlt: '123@s.whatsapp.net', muted: false }
+		])
+		expect(getLIDsForPNs).toHaveBeenCalledWith(['123@s.whatsapp.net'], { useUSync: false })
+		expect(getPNsForLIDs).toHaveBeenCalledWith(['7@lid'])
+		expect(requests.filter(r => getBinaryNodeChild(r, 'patch'))).toMatchObject([
+			{ attrs: { name: 'regular_high', version: '1' } }
+		])
+	})
+
+	it('ignores malformed and retracted preferences and rejects invalid posters before sync', async () => {
+		const { sock, ev, requests } = await setup()
+		const changed = jest.fn()
+		ev.on('status-mute.update', changed)
+		const mutation = {
+			index: ['userStatusMute', '7@lid'],
+			syncAction: { value: { userStatusMuteAction: { muted: false } } }
+		}
+		processSyncAction({ ...mutation, operation: proto.SyncdMutation.SyncdOperation.REMOVE }, ev, me)
+		processSyncAction({ ...mutation, syncAction: { value: { userStatusMuteAction: {} } } }, ev, me)
+		processSyncAction({ ...mutation, index: ['userStatusMute', 'bad'] }, ev, me)
+		expect(changed).not.toHaveBeenCalled()
+		// a group's statuses can be muted too
+		processSyncAction({ ...mutation, index: ['userStatusMute', '120363000000000001@g.us'] }, ev, me)
+		expect(changed).toHaveBeenCalledWith({ id: '120363000000000001@g.us', muted: false })
+		await expect(sock.updateStatusMute('status@broadcast', true)).rejects.toMatchObject({ output: { statusCode: 400 } })
+		expect(requests).toEqual([])
+	})
+})
+
 describe('updateStatusAudience', () => {
 	const { StatusDistributionMode } = proto.SyncActionValue.StatusPrivacyAction
 	const audience = (...userJid: string[]) => ({
@@ -562,6 +621,17 @@ describe('upsertChatNote', () => {
 		)
 	})
 
+	it('preserves an existing note ID when editing through a phone address', async () => {
+		const { sock, requests } = await setup()
+		await expect(sock.upsertChatNote('shop@s.whatsapp.net', { id: 'original', content: 'Updated' })).resolves.toBe(
+			'original'
+		)
+		expect(await uploadedMutation(requests, 'regular_low')).toMatchObject({
+			index: ['note_edit', 'original'],
+			syncAction: { value: { noteEditAction: { chatJid: 'alias@lid', unstructuredContent: 'Updated' } } }
+		})
+	})
+
 	it('rejects invalid notes and chats with no resolved user before uploading', async () => {
 		const { sock, requests } = await setup()
 		for (const [jid, content] of [
@@ -579,8 +649,7 @@ describe('upsertChatNote', () => {
 	})
 })
 
-it('imports a recovered bootstrap chunk once, even if the notification is redelivered', async () => {
-	const { sock, ev } = await setup()
+async function bootstrapDownload() {
 	const syncType = proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP
 	const mediaKey = Buffer.alloc(32, 3)
 	const { cipherKey, iv, macKey } = await getMediaKeys(mediaKey, 'md-msg-hist')
@@ -588,10 +657,7 @@ it('imports a recovered bootstrap chunk once, even if the notification is redeli
 	const cipher = createCipheriv('aes-256-cbc', cipherKey!, iv!)
 	const enc = Buffer.concat([cipher.update(plain), cipher.final()])
 	const body = Buffer.concat([enc, hmacSign(Buffer.concat([iv!, enc]), macKey!).subarray(0, 10)])
-	const fetchMock = jest
-		.spyOn(globalThis, 'fetch')
-		.mockRejectedValueOnce(Object.assign(new Error('connection reset'), { code: 'ECONNRESET' }))
-		.mockResolvedValueOnce(new Response(new Uint8Array(body)))
+	const fetchMock = jest.spyOn(globalThis, 'fetch')
 	cleanup.push(() => {
 		fetchMock.mockRestore()
 	})
@@ -610,6 +676,66 @@ it('imports a recovered bootstrap chunk once, even if the notification is redeli
 			}
 		}
 	}
+	return { msg, fetchMock, syncType, response: new Response(new Uint8Array(body)) }
+}
+
+it('finishes a bootstrap download once across a dropped connection and reconnect', async () => {
+	const { sock, ev, state, connectionEnd } = await setup({
+		autoConnect: false,
+		fireInitQueries: false,
+		markOnlineOnConnect: false
+	})
+	const { msg, fetchMock, response } = await bootstrapDownload()
+	const imports: unknown[] = []
+	ev.on('messaging-history.set', data => imports.push(data))
+	ev.on('creds.update', data => Object.assign(state.creds, data))
+	fetchMock.mockImplementationOnce(async (_, options) => {
+		for (const close of connectionEnd) close()
+		ev.emit('connection.update', { connection: 'close' })
+		ev.emit('connection.update', { connection: 'open' })
+		options?.signal?.throwIfAborted()
+		return response
+	})
+	await sock.upsertInboundMessage(msg, 'notify')
+	await sock.upsertInboundMessage(msg, 'notify')
+	ev.flush()
+	expect(fetchMock).toHaveBeenCalledTimes(1)
+	expect(imports).toMatchObject([{ chats: [{ id: 'customer@lid' }], isLatest: true }])
+	expect(state.creds.processedHistoryMessages).toHaveLength(1)
+
+	const followup = structuredClone(msg)
+	followup.key.id = 'next-chunk'
+	Object.assign(followup.message.protocolMessage.historySyncNotification, {
+		chunkOrder: 1,
+		initialHistBootstrapInlinePayload: deflateSync(
+			proto.HistorySync.encode({
+				syncType: proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP,
+				conversations: [{ id: 'second@lid' }]
+			}).finish()
+		)
+	})
+	await sock.upsertInboundMessage(followup, 'notify')
+	ev.flush()
+	expect(imports).toMatchObject([{ isLatest: true }, { chats: [{ id: 'second@lid' }], isLatest: false }])
+})
+
+it('downloads history when request options are explicitly undefined', async () => {
+	const { sock, ev } = await setup({ options: undefined })
+	const { msg, fetchMock, response } = await bootstrapDownload()
+	fetchMock.mockResolvedValueOnce(response)
+	const imports: unknown[] = []
+	ev.on('messaging-history.set', data => imports.push(data))
+	await sock.upsertInboundMessage(msg, 'notify')
+	ev.flush()
+	expect(imports).toMatchObject([{ chats: [{ id: 'customer@lid' }] }])
+})
+
+it('imports a recovered bootstrap chunk once, even if the notification is redelivered', async () => {
+	const { sock, ev } = await setup()
+	const { msg, fetchMock, syncType, response } = await bootstrapDownload()
+	fetchMock
+		.mockRejectedValueOnce(Object.assign(new Error('connection reset'), { code: 'ECONNRESET' }))
+		.mockResolvedValueOnce(response)
 	const imports: unknown[] = []
 	const statuses: unknown[] = []
 	const errors: unknown[] = []

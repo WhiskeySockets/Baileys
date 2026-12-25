@@ -4,6 +4,7 @@ import { operations } from 'protococktail/mex'
 import type { BinaryNode } from '../../WABinary'
 
 const query = jest.fn<(node: BinaryNode) => Promise<BinaryNode>>()
+const getPNForLID = jest.fn<(lid: string) => Promise<string | null>>()
 const ws = new EventEmitter()
 const ME_PN = '5511888888888@s.whatsapp.net'
 const ME_LID = '147261644390421@lid'
@@ -12,6 +13,7 @@ const OTHER = '5511999999999@s.whatsapp.net'
 jest.unstable_mockModule('../../Socket/messages-recv', () => ({
 	makeMessagesRecvSocket: () => ({
 		authState: { creds: { me: { id: '5511888888888:3@s.whatsapp.net', lid: '147261644390421:3@lid' } } },
+		signalRepository: { lidMapping: { getPNForLID } },
 		ev: new EventEmitter(),
 		ws,
 		query,
@@ -93,6 +95,7 @@ describe('business catalog over GraphQL HTTP', () => {
 	})
 
 	afterEach(() => {
+		getPNForLID.mockReset()
 		query.mockReset()
 		fetchMock.mockReset()
 	})
@@ -198,6 +201,25 @@ describe('business catalog over GraphQL HTTP', () => {
 		)
 		await expect(sock.refreshCart(OTHER, ['a'])).rejects.toMatchObject({ output: { statusCode: 502 } })
 		await expect(sock.refreshCart(OTHER, [])).rejects.toMatchObject({ output: { statusCode: 400 } })
+	})
+
+	it('uses the signed-in phone address for the local seller without reading the mapping store', async () => {
+		fetchMock.mockResolvedValueOnce(graphResponse({ data: { xwa_checkout_refresh_cart: { cart: { products: [] } } } }))
+		await sock.refreshCart(ME_LID, ['a'])
+		expect(sentGraph(0).body.variables.request.cart.jid).toBe(ME_PN)
+		expect(getPNForLID).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		['seller:0@s.whatsapp.net', 'seller@s.whatsapp.net'],
+		[null, 'shop@lid']
+	] as const)('refreshes a cart using the local seller mapping %s without a query', async (pn, expected) => {
+		getPNForLID.mockResolvedValueOnce(pn)
+		fetchMock.mockResolvedValueOnce(graphResponse({ data: { xwa_checkout_refresh_cart: { cart: { products: [] } } } }))
+		await sock.refreshCart('shop:2@lid', ['a'])
+		expect(sentGraph(0).body.variables.request.cart.jid).toBe(expected)
+		expect(getPNForLID).toHaveBeenCalledWith('shop@lid')
+		expect(query).not.toHaveBeenCalled()
 	})
 
 	afterAll(() => fetchMock.mockRestore())

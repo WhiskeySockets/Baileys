@@ -664,10 +664,6 @@ const historyNetworkErrors = new Set([
 	'EAI_AGAIN',
 	'ENETUNREACH',
 	'EHOSTUNREACH',
-	'ETIMEDOUT',
-	'UND_ERR_CONNECT_TIMEOUT',
-	'UND_ERR_HEADERS_TIMEOUT',
-	'UND_ERR_BODY_TIMEOUT',
 	'UND_ERR_SOCKET'
 ])
 
@@ -692,13 +688,19 @@ const readHistoryChunk = async (
 		try {
 			return await downloadAndProcessHistorySyncNotification(msg, options, logger, host)
 		} catch (err) {
-			const retriable = !options.signal?.aborted && isHistoryNetworkError(err)
-			if (!bootstrap || !retriable || attempts >= 3) {
-				;(ev as BaileysEventEmitter).emit('messaging-history.error', { syncType, chunkOrder, retriable, attempts })
-				throw err
+			let retriable = !options.signal?.aborted && isHistoryNetworkError(err)
+			if (bootstrap && retriable && attempts < 3) {
+				try {
+					await wait(500 * attempts, undefined, { signal: options.signal ?? undefined })
+					continue
+				} catch {
+					// Cancelling the delay must still report the download failure.
+					retriable = false
+				}
 			}
 
-			await wait(500 * attempts, undefined, { signal: options.signal ?? undefined })
+			;(ev as BaileysEventEmitter).emit('messaging-history.error', { syncType, chunkOrder, retriable, attempts })
+			throw err
 		}
 	}
 }
@@ -887,6 +889,7 @@ const processMessage = async (
 
 						await storeTcTokensFromHistorySync(data.chats, signalRepository, keyStore, logger)
 						messageSecretStore?.rememberMessages(data.messages)
+						if (data.statuses) messageSecretStore?.rememberMessages(data.statuses)
 
 						// decided together with the update below, so a chunk that failed or one processed
 						// at the same time can't take or repeat the flag
