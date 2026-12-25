@@ -1067,9 +1067,13 @@ export const makeSocket = (config: SocketConfig) => {
 		return { exists, currentPreKeyId }
 	}
 
-	/** Whether an earlier upload was confirmed and the newest key is still saved. False if the store can't tell. */
+	/**
+	 * Whether the last upload was confirmed and the newest key is still saved. False if the store can't tell.
+	 * Stands in for WAWebSignalStoreApi.getServerHasPreKeys, which an upload that was cut off leaves false.
+	 */
 	const hasUploadedPreKeys = async () => {
-		if (creds.firstUnuploadedPreKeyId <= 1) return false
+		const { firstUnuploadedPreKeyId, nextPreKeyId } = creds
+		if (firstUnuploadedPreKeyId <= 1 || firstUnuploadedPreKeyId < nextPreKeyId) return false
 		try {
 			return (await verifyCurrentPreKeyExists()).exists
 		} catch {
@@ -1912,8 +1916,8 @@ export const makeSocket = (config: SocketConfig) => {
 
 			if (await hasUploadedPreKeys()) {
 				if (generation !== connectionGeneration) return
-				// `active` only has to wait for the keys if the server never got any (WAWebPassiveTaskManager),
-				// so these go out together. A low count still uploads before `open`.
+				// WA Web makes `active` wait for an upload only if none was confirmed (WAWebRegisterPassiveTasks), and asks
+				// for the media hosts next to it (WAWebHandleSuccess). A low count still uploads before `open`.
 				await Promise.all([
 					uploadPreKeysToServerIfRequired(),
 					sendPassiveIq('active').catch((err: unknown) => logger.warn({ err }, 'failed to send initial passive iq')),

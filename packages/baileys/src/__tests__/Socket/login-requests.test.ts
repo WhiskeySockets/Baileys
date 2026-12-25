@@ -1,6 +1,6 @@
 import { jest } from '@jest/globals'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { KeyPair, SignalDataSet, SignalKeyStore } from '../../Types'
+import type { AuthenticationCreds, KeyPair, SignalDataSet, SignalKeyStore } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 /** In-memory socket client: never connects, passes on every frame the socket sends */
@@ -20,7 +20,9 @@ class FakeSocketClient extends AbstractSocketClient {
 		return false
 	}
 	connect() {}
-	close() {}
+	close() {
+		this.open = false
+	}
 	send(data: Uint8Array | string, cb?: (err?: Error) => void) {
 		this.onSend(typeof data === 'string' ? Buffer.from(data) : data)
 		cb?.()
@@ -36,7 +38,8 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
 const { Curve, initAuthCreds } = await import('../../Utils')
-const { decodeBinaryNode, getAllBinaryNodeChildren, S_WHATSAPP_NET } = await import('../../WABinary')
+const { decodeBinaryNode, getAllBinaryNodeChildren, getBinaryNodeChild, getBinaryNodeChildren, S_WHATSAPP_NET } =
+	await import('../../WABinary')
 
 type Request = 'count' | 'upload' | 'active' | 'media_conn'
 type Answer = BinaryNode[] | 'error' | 'none'
@@ -63,6 +66,13 @@ const decodeSentFrame = async (frame: Uint8Array): Promise<BinaryNode> => {
 	return decodeBinaryNode(Buffer.from(frame.subarray(introSize + 3)))
 }
 
+const uploadedIds = (upload: BinaryNode) =>
+	getBinaryNodeChildren(getBinaryNodeChild(upload, 'list'), 'key').map(key =>
+		Buffer.from(getBinaryNodeChild(key, 'id')!.content as Uint8Array).readUIntBE(0, 3)
+	)
+
+const idsFrom = (first: number, count: number) => Array.from({ length: count }, (_, i) => first + i)
+
 const pause = (ms = 30) => new Promise(resolve => setTimeout(resolve, ms))
 
 const waitFor = async (condition: () => boolean) => {
@@ -83,17 +93,20 @@ describe('the requests after a login', () => {
 		uploaded = true,
 		keySaved = true,
 		answers = {},
-		get
+		get,
+		account
 	}: {
 		uploaded?: boolean
 		keySaved?: boolean
 		answers?: Partial<Record<Request, Answer>>
 		get?: SignalKeyStore['get']
+		/** What an earlier socket left behind */
+		account?: { creds: AuthenticationCreds; saved: Map<string, KeyPair> }
 	} = {}) => {
-		const creds = initAuthCreds()
+		const creds = account?.creds ?? initAuthCreds()
 		creds.me = { id: '1234567890:1@s.whatsapp.net', name: 'Test User' }
-		const saved = new Map<string, KeyPair>()
-		if (uploaded) {
+		const saved = account?.saved ?? new Map<string, KeyPair>()
+		if (uploaded && !account) {
 			creds.nextPreKeyId = creds.firstUnuploadedPreKeyId = 813
 			if (keySaved) saved.set('812', Curve.generateKeyPair())
 		}
@@ -104,7 +117,10 @@ describe('the requests after a login', () => {
 				(async (type: string, ids: string[]) =>
 					Object.fromEntries(ids.flatMap(id => (type === 'pre-key' && saved.has(id) ? [[id, saved.get(id)]] : [])))),
 			set: async (data: SignalDataSet) => {
-				for (const [id, key] of Object.entries(data['pre-key'] ?? {})) saved.set(id, key!)
+				for (const [id, key] of Object.entries(data['pre-key'] ?? {})) {
+					if (key) saved.set(id, key)
+					else saved.delete(id)
+				}
 			}
 		} as unknown as SignalKeyStore
 		const sock = makeWASocket({
@@ -119,8 +135,9 @@ describe('the requests after a login', () => {
 		sock.ev.on('connection.update', ({ connection }) => {
 			if (connection === 'open') log.push('open')
 		})
-		const held: (() => void)[] = []
-		let holding = false
+		const held: { request: Request; reply: () => void }[] = []
+		const uploads: number[][] = []
+		let holding: Request[] = []
 		const ws = sock.ws as unknown as FakeSocketClient
 		ws.onSend = data => {
 			void (async () => {
@@ -128,6 +145,7 @@ describe('the requests after a login', () => {
 				const request = REQUESTS[getAllBinaryNodeChildren(node)[0]?.tag ?? '']
 				if (node.tag !== 'iq' || !request) return
 				log.push(request)
+				if (request === 'upload') uploads.push(uploadedIds(node))
 				const answer = answers[request] ?? ANSWERS[request]
 				if (answer === 'none') return
 				const reply = () => {
@@ -137,7 +155,7 @@ describe('the requests after a login', () => {
 					sock.ws.emit(`TAG:${node.attrs.id}`, { tag: 'iq', attrs, content })
 				}
 
-				if (holding) held.push(reply)
+				if (holding.includes(request)) held.push({ request, reply })
 				else reply()
 			})()
 		}
@@ -145,13 +163,16 @@ describe('the requests after a login', () => {
 		return {
 			sock,
 			log,
+			/** The key IDs of every upload */
+			uploads,
+			account: { creds, saved },
 			login: () => sock.ws.emit('CB:success', { tag: 'success', attrs: {} }),
 			/** Keeps the answers back from now on. Returns a function that gives them. */
-			hold: () => {
-				holding = true
+			hold: (...requests: Request[]) => {
+				holding = requests.length ? requests : (Object.keys(ANSWERS) as Request[])
 				return () => {
-					holding = false
-					for (const reply of held.splice(0)) reply()
+					holding = []
+					for (const { reply } of held.splice(0)) reply()
 				}
 			},
 			opened: () => waitFor(() => log.includes('open')),
@@ -267,5 +288,68 @@ describe('the requests after a login', () => {
 		await pause()
 
 		expect(log).toEqual([])
+	})
+
+	it('do not touch the keys the server may still hand out while new ones are on their way', async () => {
+		const { login, log, hold, uploads, account, opened } = setup({ answers: { count: countOf(2) } })
+		const release = hold('upload')
+
+		login()
+		await waitFor(() => log.includes('upload') && log.includes('active answered'))
+		await pause()
+
+		// the server delivers messages from here on, and one of them may need the last key it had
+		expect(account.saved.has('812')).toBe(true)
+		expect(uploads).toEqual([idsFrom(813, 812)])
+		expect(log).not.toContain('open')
+		release()
+		await opened()
+		expect(account.creds.firstUnuploadedPreKeyId).toBe(1625)
+	})
+
+	it('open the connection once if a message uses the newest key before the count arrives', async () => {
+		const { login, log, hold, uploads, account, opened } = setup()
+		const release = hold('count')
+		login()
+		await waitFor(() => log.includes('active answered'))
+
+		account.saved.delete('812')
+		release()
+		await opened()
+		await pause()
+
+		expect(uploads).toEqual([idsFrom(813, 812)])
+		expect(log.filter(entry => entry === 'open')).toHaveLength(1)
+	})
+
+	it('repeat an upload that was cut off at the next login, before `active`', async () => {
+		const first = setup({ answers: { count: countOf(2), upload: 'none' } })
+		first.login()
+		await waitFor(() => first.log.includes('upload'))
+		await first.sock.end(undefined)
+		await pause()
+		expect(first.log).not.toContain('open')
+
+		const second = setup({ account: first.account, answers: { count: countOf(2) } })
+		second.login()
+		await second.opened()
+
+		expect(second.requests()).toEqual(['count', 'upload', 'active', 'media_conn'])
+		expect(second.uploads).toEqual(first.uploads)
+	})
+
+	it.each(['active', 'media_conn'] as const)('send %s again at the next login if it failed', async request => {
+		const first = setup({ answers: { [request]: 'error' } })
+		first.login()
+		await first.opened()
+		await pause()
+		expect(first.log.filter(entry => entry === 'open')).toHaveLength(1)
+		await first.sock.end(undefined)
+
+		const second = setup({ account: first.account })
+		second.login()
+		await second.opened()
+
+		expect(second.requests()).toEqual(['count', 'active', 'media_conn'])
 	})
 })
