@@ -1062,7 +1062,11 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 	// deleted, or paired again, since. A file of its own is closed with the
 	// account, and there the driver gives its own error, as it always did.
 	const assertOpen = () => {
-		if (closed && shared) throw new Error('This SQLite auth state is closed')
+		if (shared) assertNotClosed()
+	}
+
+	const assertNotClosed = () => {
+		if (closed) throw new Error('This SQLite auth state is closed')
 	}
 
 	// Released versions parse every row of a per-account file as JSON and throw
@@ -1082,7 +1086,8 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 			assertOpen()
 			const rows = (lastId === undefined ? first.all(...owner, type) : next.all(...owner, type, lastId)) as Row[]
 			for (const row of rows) {
-				assertOpen()
+				// these were read before, so the driver has no error for them
+				assertNotClosed()
 				yield row
 			}
 
