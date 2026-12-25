@@ -565,6 +565,17 @@ describe('upsertChatNote', () => {
 		)
 	})
 
+	it('preserves an existing note ID when editing through a phone address', async () => {
+		const { sock, requests } = await setup()
+		await expect(sock.upsertChatNote('shop@s.whatsapp.net', { id: 'original', content: 'Updated' })).resolves.toBe(
+			'original'
+		)
+		expect(await uploadedMutation(requests, 'regular_low')).toMatchObject({
+			index: ['note_edit', 'original'],
+			syncAction: { value: { noteEditAction: { chatJid: 'alias@lid', unstructuredContent: 'Updated' } } }
+		})
+	})
+
 	it('rejects invalid notes and chats with no resolved user before uploading', async () => {
 		const { sock, requests } = await setup()
 		for (const [jid, content] of [

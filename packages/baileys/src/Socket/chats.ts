@@ -1955,8 +1955,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		const mapped = isPnUser(chat) ? await getLIDForPN(chat, { useUSync: false }) : chat
 		if (!mapped) throw new Boom('No local LID for this chat', { statusCode: 400 })
 		const address = jidNormalizedUser(mapped)
-		// WAWebNoteSync regenerates the ID when a phone address becomes a LID.
-		const noteId = (isLidUser(chat) && id) || sha256(Buffer.from(address)).toString('base64')
+		const noteId = id ?? sha256(Buffer.from(address)).toString('base64')
 		await appPatch({
 			type: 'regular_low',
 			apiVersion: 7,
