@@ -431,11 +431,40 @@ describe('a session that moves to its LID while it is used', () => {
 		await expectOneWorkingSession(alice, bob)
 	})
 
-	it('moves with its pair while another move is not saved yet', async () => {
+	it('moves with its pair only when a transaction of the app that moves it has ended', async () => {
 		const { alice, bob } = await makePair()
 		const undo = await moveAndFail(alice)
-		await saveMapping(alice)
+		// had it ended well, its save would have put an older copy over the session
+		await expect(saveMapping(alice)).rejects.toThrow('a transaction that is still open')
 		await undo()
+		await saveMapping(alice)
+		await expectOneWorkingSession(alice, bob)
+	})
+
+	it('leaves no copy behind when a move fails after the LID was deleted', async () => {
+		const { alice, bob } = await makePair()
+		const { transactWith } = alice.keys
+		let failsNow = true
+		// like files: the session is at the LID already when the save fails, and not yet deleted at the phone number
+		alice.keys.transactWith = (scope, work) => {
+			if (!failsNow || !scope.records.some(({ type }) => type === 'device-list')) return transactWith(scope, work)
+			failsNow = false
+			return transactWith(scope, async () => {
+				const copy = structuredClone(alice.rows.get(pnRow))
+				await work()
+				alice.rows.set(lidRow, copy)
+				throw new Error('store is down')
+			})
+		}
+
+		const deleted = alice.repo.deleteSession([lid])
+		const move = alice.repo.migrateSession(pn, lid)
+		await expect(move).rejects.toThrow('store is down')
+		await deleted
+		expect(alice.rows.has(pnRow)).toBe(false)
+		expect(alice.rows.has(lidRow)).toBe(false)
+		await inject(alice, bob, pn)
+		await saveMapping(alice)
 		await expectOneWorkingSession(alice, bob)
 	})
 

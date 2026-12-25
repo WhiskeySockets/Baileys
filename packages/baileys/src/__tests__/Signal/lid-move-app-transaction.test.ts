@@ -1,6 +1,7 @@
 /**
  * An app saves a LID-PN pair in a transaction of its own and keeps that open, while others use the contact's session.
- * Only the pair is part of that transaction, and no session is put back when it ends, so each message uses its own key.
+ * Only the pair is part of that transaction, so its end puts no session back. When the app also moves the sessions in it,
+ * its save puts its copy at the LID, and nobody else moves them until then. Each message uses its own key.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from '@jest/globals'
 import { mkdtemp, rm } from 'fs/promises'
@@ -130,6 +131,9 @@ const makePair = async (
 
 const isNoSession = (error: any) => /no.*session|session.*not found/i.test(`${error?.code} ${error?.message}`)
 
+/** The message belongs to a session that a new one has replaced. */
+const isOtherSession = (error: any) => error?.code === 'INVALID_MESSAGE'
+
 /** Sends from Alice to Bob, and checks that Bob can open it and that no other message had its key. */
 const makeSender = (alice: Party, bob: Party) => {
 	const used = new Map<string, string>()
@@ -246,7 +250,7 @@ describe.each(Object.entries(stores))('a pair saved in a transaction of the app,
 				// with a session at both, the contact uses the one at the LID
 				const got = await decrypt(alice, start === 'both' ? lid : jid, message).catch(error => {
 					// only the pair was saved, so the LID has no session or a new one, and the contact is asked to send it again
-					if (start === 'both') throw error
+					if (start === 'both' || (!isNoSession(error) && !isOtherSession(error))) throw error
 					return text
 				})
 				expect(got).toBe(text)
@@ -284,6 +288,95 @@ describe.each(Object.entries(stores))('a pair saved in a transaction of the app,
 			for (const [message, text] of sent) expect(await decrypt(bob, aliceJid, message)).toBe(text)
 		}
 	}, 60_000)
+})
+
+const works = {
+	'moves the sessions': ['move'],
+	'saves the pair and moves the sessions': ['pair', 'move'],
+	'moves the sessions and saves the pair': ['move', 'pair']
+} as const
+const outside = {
+	'a message to the LID': ['receive at the LID'],
+	'a message to the number': ['receive at the number'],
+	'the pair': ['pair'],
+	'a move': ['move'],
+	'a move, the pair and a message': ['move', 'pair', 'receive at the LID']
+} as const
+const openMoves = Object.entries(works).flatMap(([does, work]) =>
+	Object.entries(outside).flatMap(([comes, steps]) =>
+		(['COMMIT', 'ROLLBACK', 'slow save'] as const).map(end => [does, comes, end, work, steps] as const)
+	)
+)
+
+describe('sessions that an open transaction of the app moves', () => {
+	it.each(openMoves)('are used by nobody twice (the app %s, then comes %s, %s)', async (_, __, end, work, steps) => {
+		const store = memoryStore()
+		const { alice, bob } = await makePair(async () => store)
+		const { send } = makeSender(alice, bob)
+		const move = () => alice.repo.migrateSession(pn, lid)
+		/** Whoever learns the pair meanwhile gets an error, and saves it another time. */
+		const refused = (error: Error) => expect(error.message).toMatch('a transaction that is still open')
+		/** As the contact does after a retry receipt: the same message once more, then on a new session. */
+		const receive = async (jid: string, text: string) => {
+			const opens = () => encrypt(bob, aliceJid, text).then(message => decrypt(alice, jid, message))
+			const got = await opens().catch(async error => {
+				if (!isNoSession(error) && !isOtherSession(error)) throw error
+				await inject(bob, alice, aliceJid)
+				return opens()
+			})
+			expect(got).toBe(text)
+		}
+
+		const app = await openTransaction(alice, async () => {
+			for (const step of work) await (step === 'pair' ? savePair(alice) : move())
+		})
+		for (const step of steps) {
+			if (step === 'pair') await savePair(alice).catch(refused)
+			else if (step === 'move') await move().catch(refused)
+			else await receive(step === 'receive at the LID' ? lid : pn, 'meanwhile')
+		}
+
+		await send(pn, 'an answer')
+		if (end === 'slow save') {
+			const { set } = store
+			store.set = async data => {
+				await turns(30)
+				await set(data)
+			}
+		}
+
+		app.end(end === 'ROLLBACK' ? new Error('app failed') : undefined)
+		if (end === 'slow save') {
+			await turns(5)
+			await receive(lid, 'while it is saved')
+			await send(lid, 'another answer')
+		}
+
+		await app.ended.catch((error: Error) => expect(error.message).toBe('app failed'))
+		for (const jid of [pn, lid]) await send(jid, `after it, to ${jid}`)
+		// nothing is refused any more
+		await savePair(alice)
+		await move()
+		for (const jid of [pn, lid]) {
+			await send(jid, `at the end, to ${jid}`)
+			await receive(jid, `at the end, from ${jid}`)
+		}
+
+		expect(await session(alice, pnId)).toBeUndefined()
+	})
+
+	it('do not keep a lookup from giving the LID', async () => {
+		const { alice, bob } = await makePair()
+		const repo = makeLibSignalRepository(alice, P({ level: 'silent' }), async () => [{ pn, lid }])
+		const app = await openTransaction(alice, () => repo.migrateSession(pn, lid))
+		expect(await repo.lidMapping.getLIDForPN(pn)).toBe(lid)
+		expect(await alice.store.get('lid-mapping', ['2222222222'])).toEqual({})
+		app.end()
+		await app.ended
+		expect(await repo.lidMapping.getLIDForPN(pn)).toBe(lid)
+		expect(await alice.store.get('lid-mapping', ['2222222222'])).toEqual({ '2222222222': '3333333333' })
+		await makeSender({ ...alice, repo }, bob).send(pn, 'after it')
+	})
 })
 
 describe('the sessions of a pair saved in a transaction of the app', () => {

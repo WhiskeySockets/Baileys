@@ -57,7 +57,7 @@ import { MISSING_KEYS_ERROR_TEXT } from '../Utils/decode-wa-message'
 import { LockWaitError } from '../Utils/lock-manager'
 import type { ILogger } from '../Utils/logger'
 import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser, jidDecode, jidEncode, WAJIDDomains } from '../WABinary'
-import { LID_MAPPING_LOCK, LIDMappingStore, type SessionMoveTarget } from './lid-mapping'
+import { LID_MAPPING_LOCK, LIDMappingStore, OpenMoveError, type SessionMoveTarget } from './lid-mapping'
 
 /** The parts of an address id that is a phone number's, which can have a LID. */
 function parsePnAddressId(id: string) {
@@ -78,8 +78,14 @@ const lidAddressId = (lidUser: string, { device, domainType }: { device: string;
 /**
  * Resolve before locking so PN and LID operations lock the same storage row. The session can move while the lock is
  * awaited, so whoever changes it has to check `isCurrentAddressId` with the lock held.
+ * `onLookupError` gets the error when the LID of a phone number without a saved pair can't be looked up. The phone
+ * number is used then, which is where a contact without a pair has its session.
  */
-async function resolveSignalAddressId(id: string, lidMapping: LIDMappingStore): Promise<string> {
+async function resolveSignalAddressId(
+	id: string,
+	lidMapping: LIDMappingStore,
+	onLookupError?: (error: unknown) => void
+): Promise<string> {
 	const pn = parsePnAddressId(id)
 	if (!pn) return id
 
@@ -88,12 +94,14 @@ async function resolveSignalAddressId(id: string, lidMapping: LIDMappingStore): 
 	if (knownLidUser) return lidAddressId(knownLidUser, pn)
 
 	const pnJid = `${user}${device !== '0' ? `:${device}` : ''}@${domainType === WAJIDDomains.HOSTED ? 'hosted' : 's.whatsapp.net'}`
-	const lidForPN = await lidMapping.getLIDForPN(pnJid)
-	if (lidForPN) {
-		return addressId(lidForPN)
+	try {
+		const lidForPN = await lidMapping.getLIDForPN(pnJid)
+		return lidForPN ? addressId(lidForPN) : id
+	} catch (error) {
+		if (!onLookupError) throw error
+		onLookupError(error)
+		return id
 	}
-
-	return id
 }
 
 /**
@@ -439,7 +447,8 @@ export function makeLibSignalRepository(
 	 */
 	const readableRows = new WeakSet<object>()
 	// Bound delegate so repository methods can pre-resolve before acquiring locks.
-	const resolveLIDSignalAddress = (id: string) => resolveSignalAddressId(id, lidMapping)
+	const resolveLIDSignalAddress = (id: string, onLookupError?: (error: unknown) => void) =>
+		resolveSignalAddressId(id, lidMapping, onLookupError)
 
 	// Baileys' `addTransactionCapability` returns a store with `transactWith`
 	// implemented; narrow to the record-transaction variant so the internal
@@ -506,13 +515,14 @@ export function makeLibSignalRepository(
 	 */
 	const withWireAddresses = async <T>(
 		jids: readonly string[],
-		work: (addresses: SignalAddress[]) => Promise<T>
+		work: (addresses: SignalAddress[]) => Promise<T>,
+		onLookupError?: (error: unknown) => void
 	): Promise<T> => {
 		const ids = jids.map(addressId)
 		const inUse = ids.flatMap(id => parsePnAddressId(id) ?? [])
 		for (const pn of inUse) devicesInUse.add(pn)
 		try {
-			return await runAtWireAddresses(ids, work)
+			return await runAtWireAddresses(ids, work, onLookupError)
 		} finally {
 			for (const pn of inUse) devicesInUse.delete(pn)
 		}
@@ -520,12 +530,13 @@ export function makeLibSignalRepository(
 
 	const runAtWireAddresses = async <T>(
 		ids: readonly string[],
-		work: (addresses: SignalAddress[]) => Promise<T>
+		work: (addresses: SignalAddress[]) => Promise<T>,
+		onLookupError?: (error: unknown) => void
 	): Promise<T> => {
 		for (;;) {
 			const undone = lidMapping.undone
 			const resolved: string[] = []
-			for (const id of ids) resolved.push(await resolveLIDSignalAddress(id))
+			for (const id of ids) resolved.push(await resolveLIDSignalAddress(id, onLookupError))
 
 			const addresses = resolved.map(parseAddress)
 			// a LID address never moves, so the operation's own lock is enough
@@ -545,8 +556,11 @@ export function makeLibSignalRepository(
 		}
 	}
 
-	const withWireAddress = <T>(jid: string, work: (address: SignalAddress) => Promise<T>): Promise<T> =>
-		withWireAddresses([jid], ([address]) => work(address!))
+	const withWireAddress = <T>(
+		jid: string,
+		work: (address: SignalAddress) => Promise<T>,
+		onLookupError?: (error: unknown) => void
+	): Promise<T> => withWireAddresses([jid], ([address]) => work(address!), onLookupError)
 
 	/**
 	 * A sender may mark a status as status-scoped yet build it on the chat session it
@@ -586,6 +600,8 @@ export function makeLibSignalRepository(
 
 	/** The devices of moves that failed. A part of one may be saved, so the next move has to look at all of them. */
 	const unfinishedMoves = new Map<string, { lidUser: string; devices: Set<string> }>()
+	/** How many moves have failed so far. */
+	let failedMoves = 0
 
 	/** The devices of a phone number whose session may be written right now, one entry for each operation. */
 	const devicesInUse = new Set<{ user: string; device: string }>()
@@ -675,7 +691,10 @@ export function makeLibSignalRepository(
 					const left = pnDevices.get(move.pnUser)
 					for (const device of move.devices) left?.delete(device)
 					if (!left?.size) pnDevices.delete(move.pnUser)
-				} else unfinishedMoves.set(move.pnUser, devicesOf.get(move.pnUser)!)
+				} else {
+					failedMoves++
+					unfinishedMoves.set(move.pnUser, devicesOf.get(move.pnUser)!)
+				}
 			}
 		}
 
@@ -734,6 +753,7 @@ export function makeLibSignalRepository(
 				const partial = new Set<string>()
 				for (const pnUser of devicesOf.keys()) {
 					try {
+						if (!isNested && lidMapping.hasOpenMove(pnUser)) throw new OpenMoveError()
 						const plan = planMigration(routesOf.get(pnUser)!, sessions, auth.creds, logger, isNested)
 						if (plan.isPartial) partial.add(pnUser)
 						Object.assign(session, plan.updates)
@@ -757,7 +777,7 @@ export function makeLibSignalRepository(
 					const { lidUser, devices: all } = devicesOf.get(pnUser)!
 					// what stays at the phone number still has to move with the pair
 					const devices = partial.has(pnUser) ? new Set<string>() : all
-					moves.push({ pnUser, devices, ...lidMapping.noteSessionMove(pnUser, lidUser, devices) })
+					moves.push({ pnUser, devices, ...lidMapping.noteSessionMove(pnUser, lidUser, devices, isNested) })
 				}
 
 				// inside a transaction of the caller, this one can end well and still not be saved
@@ -861,10 +881,13 @@ export function makeLibSignalRepository(
 			}
 
 			try {
-				return await withWireAddress(jid, address =>
-					sessionScope === 'status' && type === 'pkmsg'
-						? decryptStatusHandshake(address, ciphertext)
-						: decrypt(sessionScope === 'status' ? statusStore : store, address, { type, ciphertext }, options)
+				return await withWireAddress(
+					jid,
+					address =>
+						sessionScope === 'status' && type === 'pkmsg'
+							? decryptStatusHandshake(address, ciphertext)
+							: decrypt(sessionScope === 'status' ? statusStore : store, address, { type, ciphertext }, options),
+					err => logger.warn({ err }, 'could not look up a LID, opening the message at the phone number')
 				)
 			} catch (error) {
 				throw normalizeDecryptError(error)
@@ -976,12 +999,15 @@ export function makeLibSignalRepository(
 			const deleted = new Set<string>()
 			// again if a move failed while this waited
 			for (let left = withCopies(jids); left.length; left = withCopies(jids).filter(jid => !deleted.has(jid))) {
+				const before = failedMoves
 				await withWireAddresses(left, async addresses => {
 					// Without a scope both ratchets go: callers reset a device, not one channel.
 					if (sessionScope !== 'status') await deleteSignalSessions(store, addresses)
 					if (sessionScope !== 'default') await deleteSignalSessions(statusStore, addresses)
 				})
 				for (const jid of left) deleted.add(jid)
+				// it may have put a copy back where the session was deleted already
+				if (failedMoves !== before) deleted.clear()
 			}
 		},
 
