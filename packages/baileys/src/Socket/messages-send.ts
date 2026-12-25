@@ -2299,9 +2299,13 @@ export const makeMessagesSocket = (
 				logger.debug({ jid }, 'adding device identity')
 			}
 
+			// WAWebReportingTokenUtils: there is nobody to report in the chat with yourself
+			const ownIdHere = isLid ? meLid : meId
+			const isNoteToSelf = !isGroupOrStatus && !!ownIdHere && areJidsSameUser(destinationJid, ownIdHere)
 			if (
 				!isNewsletter &&
 				!isRetryResend &&
+				!isNoteToSelf &&
 				reportingMessage?.messageContextInfo?.messageSecret &&
 				shouldIncludeReportingToken(reportingMessage)
 			) {
