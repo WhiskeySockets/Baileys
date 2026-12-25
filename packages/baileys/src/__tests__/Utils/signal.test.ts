@@ -118,4 +118,23 @@ describe('parseAndInjectE2ESessions', () => {
 		expect(injectE2ESession).toHaveBeenCalledTimes(calls)
 		expect([...open]).toEqual(withoutKeys.map(user => `${user}@s.whatsapp.net`))
 	})
+
+	it('throws the error of the store when a session cannot be saved after a refused user', async () => {
+		const error = new Error('disk full')
+		const injectE2ESession = jest.fn<SignalRepositoryWithLIDStore['injectE2ESession']>().mockRejectedValue(error)
+		const refused: BinaryNode = {
+			tag: 'user',
+			attrs: { jid: 'user1:5@s.whatsapp.net' },
+			content: [{ tag: 'error', attrs: { code: '406', text: 'not-acceptable' } }]
+		}
+		const node: BinaryNode = {
+			tag: 'iq',
+			attrs: {},
+			content: [{ tag: 'list', attrs: {}, content: [refused, createUserNode('user2@s.whatsapp.net')] }]
+		}
+
+		await expect(
+			parseAndInjectE2ESessions(node, { injectE2ESession } as unknown as SignalRepositoryWithLIDStore)
+		).rejects.toBe(error)
+	})
 })
