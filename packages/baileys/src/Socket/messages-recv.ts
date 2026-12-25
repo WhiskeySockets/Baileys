@@ -1511,8 +1511,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						}
 					}
 
-					// already emitted above, which also covers custom repositories that don't report what they save
-					await signalRepository.lidMapping.storeLIDPNMappings(mappings, { emit: false })
+					// already emitted above, which also covers custom repositories that don't report what they save.
+					// A pair that can't be saved must not keep the other updates from being handled
+					try {
+						await signalRepository.lidMapping.storeLIDPNMappings(mappings, { emit: false })
+					} catch (err) {
+						logger.warn({ lid, err }, 'could not save the LID pairs of linked profiles')
+					}
 				}
 
 				break

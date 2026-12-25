@@ -401,6 +401,22 @@ describe('a session moves to its LID together with its pair', () => {
 		await pair.expectMoved()
 	})
 
+	it('when a linked profile is added, after one whose pair cannot be saved', async () => {
+		pair.failSaves(data => Object.keys(data['lid-mapping'] ?? {}).some(id => id.startsWith('5511666666666')))
+		const updates = [
+			{ jid: '1666666666666@lid', added_profiles: [{ pn: '5511666666666@s.whatsapp.net' }] },
+			{ jid: LID, added_profiles: [{ pn: PN }] }
+		]
+		const content = Buffer.from(JSON.stringify({ operation: 'NotificationLinkedProfilesUpdates', updates }))
+		pair.ws.emit('CB:notification', { ...linkedProfile, content: [{ tag: 'mex', attrs: {}, content }] })
+		for (let i = 0; i < 100 && !pair.rows.has('lid-mapping/5511888888888'); i++) {
+			await new Promise(resolve => setTimeout(resolve, 5))
+		}
+
+		expect(pair.rows.has('lid-mapping/5511666666666')).toBe(false)
+		await pair.expectMoved()
+	})
+
 	it('when an app emits the pair', async () => {
 		pair.sock.ev.emit('lid-mapping.update', { pn: PN, lid: LID })
 		for (let i = 0; i < 100 && !pair.rows.has('lid-mapping/5511888888888'); i++) {

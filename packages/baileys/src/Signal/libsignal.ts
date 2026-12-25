@@ -255,6 +255,12 @@ function planMigration(
 		if (!session || (source === plain && !hasOpenSession(session))) continue
 
 		const current = sessions[target]
+		// a message can open a closed one meanwhile, and it goes on from there
+		if (keepsLive && current && !hasOpenSession(current) && isReadable(current, creds)) {
+			isPartial = true
+			continue
+		}
+
 		// A live LID takes precedence, and keeps the other session to open what is still on its way.
 		if (hasOpenSession(current)) {
 			if (keepsLive && isReadable(current!, creds)) {
@@ -604,8 +610,9 @@ export function makeLibSignalRepository(
 
 	/** The devices of moves that failed. A part of one may be saved, so the next move has to look at all of them. */
 	const unfinishedMoves = new Map<string, { lidUser: string; devices: Set<string> }>()
-	/** How many moves have failed so far. */
-	let failedMoves = 0
+	/** The notes about failed moves of these users. Each failure makes a new one. */
+	const failuresOf = (users: ReadonlySet<string | undefined>) =>
+		[...unfinishedMoves].flatMap(([pnUser, note]) => (users.has(pnUser) || users.has(note.lidUser) ? [note] : []))
 
 	/** The devices of a phone number whose session may be written right now, one entry for each operation. */
 	const devicesInUse = new Set<{ user: string; device: string }>()
@@ -640,18 +647,28 @@ export function makeLibSignalRepository(
 	}
 
 	/** The addresses, and the ones where a move that failed may have left a copy of their session. */
-	const withCopies = (jids: string[]) => {
-		const copies = jids.flatMap(jid => {
+	const withCopies = async (jids: string[]) => {
+		const copies: string[] = []
+		for (const jid of jids) {
 			const { user, device } = jidDecode(jid) ?? {}
 			const isPn = isPnUser(jid) || isHostedPnUser(jid)
 			for (const [pnUser, { lidUser }] of unfinishedMoves) {
 				if (user !== (isPn ? pnUser : lidUser)) continue
-				if (isPn) return jidEncode(lidUser, device === 99 ? 'hosted.lid' : 'lid', device)
-				return jidEncode(pnUser, device === 99 ? 'hosted' : 's.whatsapp.net', device)
+				const lid = await lidMapping.getLIDForPN(jidEncode(pnUser, 's.whatsapp.net'), { useUSync: false })
+				const pn = await lidMapping.getPNForLID(jidEncode(lidUser, 'lid'))
+				const [currentLid, currentPn] = [lid, pn].map(current => jidDecode(current ?? undefined)?.user)
+				// The LID belongs to someone else by now
+				if (currentPn && currentPn !== pnUser) continue
+				// and the phone number would lead to the session at its newer LID
+				if (!isPn && currentLid && currentLid !== lidUser) continue
+				copies.push(
+					isPn
+						? jidEncode(lidUser, device === 99 ? 'hosted.lid' : 'lid', device)
+						: jidEncode(pnUser, device === 99 ? 'hosted' : 's.whatsapp.net', device)
+				)
 			}
+		}
 
-			return []
-		})
 		return [...jids, ...copies]
 	}
 
@@ -696,7 +713,6 @@ export function makeLibSignalRepository(
 					for (const device of move.devices) left?.delete(device)
 					if (!left?.size) pnDevices.delete(move.pnUser)
 				} else {
-					failedMoves++
 					unfinishedMoves.set(move.pnUser, devicesOf.get(move.pnUser)!)
 				}
 			}
@@ -748,6 +764,8 @@ export function makeLibSignalRepository(
 					[...(unfinishedMoves.get(pnUser)?.devices ?? [])].every(device => devices.has(device))
 				if (![...devicesOf].every(isComplete)) return
 
+				// what a transaction of the caller reads here, it would use again later, when it is outdated
+				if (isNested && targets.some(({ pnUser }) => lidMapping.hasOpenMove(pnUser))) throw new OpenMoveError()
 				const sessions = await read('session', sessionIds)
 				const session: NonNullable<SignalDataSet['session']> = {}
 				const identities: NonNullable<SignalDataSet['identity-key']> = {}
@@ -757,7 +775,7 @@ export function makeLibSignalRepository(
 				const partial = new Set<string>()
 				for (const { pnUser, lidUser, paired } of targets) {
 					try {
-						if (!isNested && lidMapping.hasOpenMove(pnUser)) throw new OpenMoveError()
+						if (lidMapping.hasOpenMove(pnUser)) throw new OpenMoveError()
 						if (paired && lidMapping.peekLIDUser(pnUser) !== lidUser) throw new Error('the phone number has a new LID')
 						const plan = planMigration(routesOf.get(pnUser)!, sessions, auth.creds, logger, isNested)
 						if (plan.isPartial) partial.add(pnUser)
@@ -777,11 +795,14 @@ export function makeLibSignalRepository(
 
 				// A session may have been made meanwhile for a device that isn't locked here. From here to the end of the
 				// notes nothing is awaited, and whoever comes after them uses the LID.
-				if (movable.some(pnUser => missesDevice(pnUser, devicesOf.get(pnUser)!.devices))) return
+				// A transaction of the caller can't start over: it would use the sessions it has read again, although they
+				// may have gone on since.
+				const incomplete = new Set(movable.filter(pnUser => missesDevice(pnUser, devicesOf.get(pnUser)!.devices)))
+				if (incomplete.size && !isNested) return
 				for (const pnUser of movable) {
 					const { lidUser, devices: all } = devicesOf.get(pnUser)!
 					// what stays at the phone number still has to move with the pair
-					const devices = partial.has(pnUser) ? new Set<string>() : all
+					const devices = partial.has(pnUser) || incomplete.has(pnUser) ? new Set<string>() : all
 					moves.push({ pnUser, devices, ...lidMapping.noteSessionMove(pnUser, lidUser, devices, isNested) })
 				}
 
@@ -877,7 +898,7 @@ export function makeLibSignalRepository(
 
 			const { failed } = await moveSessions([{ pnUser, lidUser, devices: [device], paired: true }])
 			for (const error of failed.values()) throw error
-			logger.info({ jid }, 'moved sessions that were left at the phone number')
+			logger.info({ jid }, 'found sessions left at the phone number, trying the message at the LID again')
 			return true
 		} catch (err) {
 			logger.warn({ jid, err }, 'could not move the sessions left at the phone number')
@@ -1074,8 +1095,12 @@ export function makeLibSignalRepository(
 			await deleteAtPhoneNumbers(jids, sessionScope)
 			const deleted = new Set<string>()
 			// again if a move failed while this waited
-			for (let left = withCopies(jids); left.length; left = withCopies(jids).filter(jid => !deleted.has(jid))) {
-				const before = failedMoves
+			const users = new Set(jids.map(jid => jidDecode(jid)?.user))
+			for (;;) {
+				// before the addresses are looked up, or a failure in between would go unnoticed
+				const before = new Set(failuresOf(users))
+				const left = (await withCopies(jids)).filter(jid => !deleted.has(jid))
+				if (!left.length) break
 				await withWireAddresses(left, async addresses => {
 					// Without a scope both ratchets go: callers reset a device, not one channel.
 					if (sessionScope !== 'status') await deleteSignalSessions(store, addresses)
@@ -1083,7 +1108,7 @@ export function makeLibSignalRepository(
 				})
 				for (const jid of left) deleted.add(jid)
 				// it may have put a copy back where the session was deleted already
-				if (failedMoves !== before) deleted.clear()
+				if (failuresOf(users).some(note => !before.has(note))) deleted.clear()
 			}
 		},
 

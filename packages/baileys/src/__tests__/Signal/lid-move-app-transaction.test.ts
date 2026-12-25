@@ -1,7 +1,8 @@
 /**
  * An app saves a LID-PN pair in a transaction of its own and keeps that open, while others use the contact's session.
  * Only the pair is part of that transaction, so its end puts no session back. When the app also moves the sessions in it,
- * its save puts its copy at the LID, and nobody else moves them until then. Each message uses its own key.
+ * its save puts its copy at the LID, and nobody else moves them until then, also no other transaction of the app. Each
+ * message uses its own key.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from '@jest/globals'
 import { mkdtemp, rm } from 'fs/promises'
@@ -363,6 +364,117 @@ describe('sessions that an open transaction of the app moves', () => {
 		}
 
 		expect(await session(alice, pnId)).toBeUndefined()
+	})
+
+	it.each(['transaction', 'transactWith'] as const)('are not moved by another one (%s)', async kind => {
+		const { alice, bob } = await makePair()
+		const { send } = makeSender(alice, bob)
+		const app = await openTransaction(alice, () => alice.repo.migrateSession(pn, lid))
+		const reads: string[] = []
+		const { get } = alice.store
+		alice.store.get = async (type, ids) => {
+			reads.push(type)
+			return get(type, ids)
+		}
+
+		const second = async () => {
+			await expect(alice.repo.migrateSession(pn, lid)).rejects.toMatchObject({ name: 'OpenMoveError' })
+			// it would use the sessions again later, when they are outdated
+			expect(reads).not.toContain('session')
+			await app.ended
+			await alice.repo.migrateSession(pn, lid)
+			await send(lid, 'in the second one')
+		}
+
+		const running =
+			kind === 'transaction'
+				? alice.keys.transaction(second, 'other app')
+				: alice.keys.transactWith({ records: [] }, second)
+		await turns()
+		await send(pn, 'meanwhile')
+		app.end()
+		await app.ended
+		await running
+		for (const jid of [pn, lid]) await send(jid, `after both, to ${jid}`)
+		expect(await session(alice, pnId)).toBeUndefined()
+	})
+
+	it('can be moved again in the same transaction, and by another one after a rollback', async () => {
+		const { alice, bob } = await makePair()
+		const app = await openTransaction(alice, async () => {
+			await alice.repo.migrateSession(pn, lid)
+			await alice.keys.transaction(() => alice.repo.migrateSession(pn, lid), 'inner')
+		})
+		app.end(new Error('app failed'))
+		await expect(app.ended).rejects.toThrow('app failed')
+		await alice.keys.transaction(() => alice.repo.migrateSession(pn, lid), 'other app')
+		expect(await session(alice, pnId)).toBeUndefined()
+		await makeSender(alice, bob).send(lid, 'after it')
+	})
+
+	it('are used by nobody twice when a new device is found during the move', async () => {
+		const { alice, bob } = await makePair()
+		const { send } = makeSender(alice, bob)
+		await alice.store.set({ 'device-list': { '2222222222': ['0'] } })
+		const { get, set } = alice.store
+		let reached!: () => void
+		let goOn!: () => void
+		const reading = new Promise<void>(resolve => (reached = resolve))
+		const others = new Promise<void>(resolve => (goOn = resolve))
+		let isFirst = true
+		alice.store.get = async (type, ids) => {
+			const found = await get(type, ids)
+			if (isFirst && type === 'session' && ids.includes(pnId) && ids.includes(lidId)) {
+				isFirst = false
+				reached()
+				await others
+			}
+
+			return found
+		}
+
+		alice.store.set = async data => {
+			if (data.session?.['2222222222.3']) await turns(20)
+			await set(data)
+		}
+
+		const opened = openTransaction(alice, async () => {
+			await alice.repo.migrateSession(pn, lid)
+			await savePair(alice)
+		})
+		await reading
+		const device = inject(alice, makeParty(memoryStore()), '2222222222:3@s.whatsapp.net')
+		const sent = send(pn, 'meanwhile')
+		await turns(5)
+		goOn()
+		await Promise.all([device, sent])
+		const app = await opened
+		app.end()
+		await app.ended
+		for (const jid of [pn, lid]) await send(jid, `after it, to ${jid}`)
+	})
+
+	it('are used by nobody twice when a message opens a closed one at the LID meanwhile', async () => {
+		const { alice, bob } = await makePair()
+		const { send } = makeSender(alice, bob)
+		const bobsId = '1111111111_1.0'
+		const [older, bobs] = [structuredClone((await session(alice, pnId)) as any), await session(bob, bobsId)]
+		// a newer session at the number, while the contact still writes on the one before it, which is closed at the LID
+		await inject(alice, bob, pn)
+		await send(pn, 'on the newer one')
+		for (const { indexInfo } of Object.values<any>(older._sessions)) indexInfo.closed = Date.now()
+		const identity = (await alice.store.get('identity-key', [pnId]))[pnId]!
+		await alice.store.set({ session: { [lidId]: older }, 'identity-key': { [lidId]: identity } })
+		await bob.store.set({ session: { [bobsId]: bobs! } })
+		const [one, two] = [await encrypt(bob, aliceJid, 'one'), await encrypt(bob, aliceJid, 'two')]
+
+		const app = await openTransaction(alice, () => alice.repo.migrateSession(pn, lid))
+		expect(await decrypt(alice, lid, one)).toBe('one')
+		await send(lid, 'an answer')
+		app.end()
+		await app.ended
+		expect(await decrypt(alice, lid, two)).toBe('two')
+		await send(lid, 'another answer')
 	})
 
 	it('do not keep a lookup from giving the LID', async () => {
