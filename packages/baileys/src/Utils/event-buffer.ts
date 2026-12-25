@@ -143,7 +143,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	// one into a buffered parent poll would hide it. Keep each one, in order, and
 	// prepend them to consolidated `messages.update` (after parent upserts/history, before votes).
 	let pollAddOptionUpdates: BaileysEventMap['messages.update'] = []
-	// The type of all buffered messages, as another type sends them out first. Comparing with it saves looking through
+	// The type of the last `messages.upsert`. Buffered messages have it too, because another type sends them out first
+	// and nothing in the library changes the type of a buffered message. Comparing with it saves looking through
 	// everything that is held for every new message.
 	let lastUpsertType: MessageUpsertType | undefined
 	// whether `singleEvents` has a cleared chat
