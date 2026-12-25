@@ -238,7 +238,9 @@ export const prepareWAMessageMedia = async (
 
 	// a voice note always goes out as Ogg Opus; other audio gets the type of the file
 	const requiresAudioMimetype = mediaType === 'audio' && !uploadData.mimetype && !uploadData.ptt
-	const documentPreview = mediaType === 'document' ? previewImage : undefined
+	// a copy, as the app may use its Buffer again before the preview is read
+	const documentPreview =
+		mediaType === 'document' ? (Buffer.isBuffer(previewImage) ? Buffer.from(previewImage) : previewImage) : undefined
 	const cacheKind = requiresAudioMimetype
 		? 'audio-detected'
 		: convertsVoiceNote

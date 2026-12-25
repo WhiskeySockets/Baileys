@@ -15,6 +15,8 @@ const INLINE_EDGES = [64, 48, 32, 16, 8]
 const MAX_SOURCE_BYTES = 16 * 1024 * 1024
 /** the document doesn't wait longer than this for its preview */
 const PREVIEW_TIMEOUT_MS = 30_000
+/** how long an upload that was given up on keeps its file, as it may be about to open it */
+const ABANDONED_FILE_MS = 1000
 
 type DocumentPreview = Pick<
 	proto.Message.IDocumentMessage,
@@ -97,11 +99,18 @@ const prepareDocumentPreview = async (
 	})
 	try {
 		signal.throwIfAborted()
-		const { directPath } = await upload(encFilePath, {
-			fileEncSha256B64: fileEncSha256.toString('base64'),
-			mediaType: 'thumbnail-document',
-			timeoutMs: mediaUploadTimeoutMs ?? PREVIEW_TIMEOUT_MS
+		// an upload can't be stopped, and may never end; the file is removed all the same
+		const abandoned = new Promise<never>((_, reject) => {
+			signal.addEventListener('abort', () => setTimeout(() => reject(signal.reason), ABANDONED_FILE_MS), { once: true })
 		})
+		const { directPath } = await Promise.race([
+			abandoned,
+			upload(encFilePath, {
+				fileEncSha256B64: fileEncSha256.toString('base64'),
+				mediaType: 'thumbnail-document',
+				timeoutMs: mediaUploadTimeoutMs ?? PREVIEW_TIMEOUT_MS
+			})
+		])
 		if (!directPath) {
 			throw new Boom('the upload of the document preview returned no directPath', { statusCode: 500 })
 		}

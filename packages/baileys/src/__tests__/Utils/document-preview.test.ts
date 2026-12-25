@@ -127,8 +127,14 @@ describe('the preview of a document', () => {
 				isUploading!()
 			}
 
-			return opts.mediaType === 'thumbnail-document' ? new Promise(() => {}) : upload(path, opts)
+			if (opts.mediaType === 'thumbnail-document') {
+				previewPath = path
+				return new Promise(() => {})
+			}
+
+			return upload(path, opts)
 		})
+		let previewPath: string | undefined
 		const setTimer = jest.spyOn(globalThis, 'setTimeout')
 		try {
 			const sent = send({ previewImage: stalled === 'the image' ? { stream } : await page(200, 200) }, options)
@@ -140,9 +146,58 @@ describe('the preview of a document', () => {
 			expect(document.directPath).toBe('/document')
 			expect(document.thumbnailDirectPath).toBeFalsy()
 			expect(options.logger.warn).toHaveBeenCalledTimes(1)
+			if (previewPath) {
+				// the upload may still open its file, so it stays for a moment
+				expect(existsSync(previewPath)).toBe(true)
+				await new Promise(resolve => setTimeout(resolve, 1500))
+				expect(existsSync(previewPath)).toBe(false)
+			}
 		} finally {
 			setTimer.mockRestore()
 		}
+	})
+
+	it('has its file removed when the document fails, and the error of its own upload is handled', async () => {
+		const options = makeOptions()
+		let previewPath = ''
+		let failPreview: ((error: Error) => void) | undefined
+		options.upload.mockImplementation((path, { mediaType }) => {
+			if (mediaType === 'thumbnail-document') {
+				previewPath = path
+				return new Promise((_, reject) => (failPreview = reject))
+			}
+
+			return new Promise((_, reject) => {
+				const wait = setInterval(() => {
+					if (previewPath) {
+						clearInterval(wait)
+						reject(new Error('upload failed'))
+					}
+				}, 5)
+			})
+		})
+		const unhandled = jest.fn()
+		process.on('unhandledRejection', unhandled)
+		try {
+			await expect(send({ previewImage: await page(200, 200) }, options)).rejects.toThrow('upload failed')
+			await new Promise(resolve => setTimeout(resolve, 1500))
+			expect(existsSync(previewPath)).toBe(false)
+
+			failPreview!(new Error('too late'))
+			await new Promise(resolve => setTimeout(resolve, 20))
+			expect(unhandled).not.toHaveBeenCalled()
+		} finally {
+			process.off('unhandledRejection', unhandled)
+		}
+	})
+
+	it('is made from the image as it was when it was sent', async () => {
+		const previewImage = await page(100, 200)
+		const options = makeOptions()
+		const sent = send({ previewImage }, options)
+		previewImage.fill(0)
+
+		expect((await sent).thumbnailWidth).toBe(100)
 	})
 
 	it('keeps the small thumbnail of the caller', async () => {
