@@ -19,6 +19,7 @@ import { makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
 import { PreKeyManager } from './pre-key-manager'
 import { SignalKeyCache } from './signal-key-cache'
+import { sqliteStores } from './sqlite-stores'
 import { TtlCache } from './ttl-cache'
 
 /**
@@ -72,7 +73,23 @@ export function makeCacheableSignalKeyStore(
 	logger?: ILogger,
 	_cache?: CacheStore
 ): SignalKeyStore {
-	const builtIn = new SignalKeyCache(DEFAULT_CACHE_TTLS.SIGNAL_STORE)
+	const cacheLocks = makeLockManager()
+	/** goes up when records leave the cache, so a read that began before doesn't put an old value back */
+	let removals = 0
+
+	/**
+	 * Most sessions are used once, when they are made, and then not again for a long time. Our SQLite store reads one
+	 * back quickly, so there they don't have to stay. In any other store a read can be a network call. While a save of a
+	 * session runs it stays, as the store may not have it yet.
+	 */
+	const letGo = (key: string) => {
+		if (!key.startsWith('session.')) return false
+		if (cacheLocks.isLocked({ namespace: 'session', id: key.slice('session.'.length) })) return false
+		removals++
+		return true
+	}
+
+	const builtIn = new SignalKeyCache(DEFAULT_CACHE_TTLS.SIGNAL_STORE, sqliteStores.has(store) ? letGo : undefined)
 	/** reads of pairs from the store that are running */
 	let pairReads = 0
 	/** the pairs that are here because of them */
@@ -109,10 +126,6 @@ export function makeCacheableSignalKeyStore(
 			builtIn.flushAll()
 		}
 	}
-
-	const cacheLocks = makeLockManager()
-	/** goes up when records leave the cache, so a read that began before doesn't put an old value back */
-	let removals = 0
 
 	function getUniqueId(type: string, id: string) {
 		return `${type}.${id}`

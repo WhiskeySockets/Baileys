@@ -7,6 +7,8 @@ type Entry<V> = {
 	expiresAt: number
 	/** in seconds; 0 for an entry that stays */
 	ttl: number
+	/** sweeps since the last read or write */
+	idleSweeps: number
 }
 
 /** Shared counter for a sweep pass so caches only yield once per batch instead of per entry. */
@@ -18,6 +20,12 @@ type Expiring = {
 }
 
 const SWEEP_INTERVAL_MS = 30_000
+
+/**
+ * An entry that may leave early does so at the first sweep after this many whole rounds without a read or write, so
+ * after 30 to 60 seconds.
+ */
+const IDLE_ROUNDS = 1
 
 /** Entries a sweep looks at before the event loop gets a turn; well under a millisecond of work */
 const SWEEP_BATCH_SIZE = 2_000
@@ -105,8 +113,10 @@ export class TtlCache<V = unknown> implements PossiblyExtendedCacheStore, Expiri
 	/** Whether something here can expire. A sweep starts with `false` and finds out again. */
 	private canExpire = false
 
-	/** @param options - `stdTTL` in seconds (0 keeps entries until deleted); `updateAgeOnGet` starts the time of an entry again on reads */
-	constructor(private readonly options: { stdTTL: number; updateAgeOnGet?: boolean }) {}
+	/** @param options - `stdTTL` in seconds (0 keeps entries until deleted); `updateAgeOnGet` starts the time of an entry again on reads; `letGo` is asked about an entry that nobody used for a while, and `true` drops it before it expires */
+	constructor(
+		private readonly options: { stdTTL: number; updateAgeOnGet?: boolean; letGo?: (key: string) => boolean }
+	) {}
 
 	get size() {
 		return this.entries?.size ?? 0
@@ -121,6 +131,7 @@ export class TtlCache<V = unknown> implements PossiblyExtendedCacheStore, Expiri
 				entry.expiresAt = now + entry.ttl * 1000
 			}
 
+			entry.idleSweeps = 0
 			return entry.value as unknown as T
 		}
 
@@ -133,7 +144,8 @@ export class TtlCache<V = unknown> implements PossiblyExtendedCacheStore, Expiri
 		this.entries.set(key, {
 			value: value as unknown as V,
 			expiresAt: ttl > 0 ? performance.now() + ttl * 1000 : Infinity,
-			ttl
+			ttl,
+			idleSweeps: 0
 		})
 		if (ttl > 0) {
 			this.canExpire = true
@@ -186,9 +198,9 @@ export class TtlCache<V = unknown> implements PossiblyExtendedCacheStore, Expiri
 		const count = entries.size
 		this.canExpire = false
 		if (count <= budget.remaining) {
-			entries.forEach(({ expiresAt }, key) => {
-				if (expiresAt <= now) entries.delete(key)
-				else if (expiresAt !== Infinity) this.canExpire = true
+			entries.forEach((entry, key) => {
+				if (this.isOver(key, entry, now)) entries.delete(key)
+				else if (entry.expiresAt !== Infinity) this.canExpire = true
 			})
 			budget.remaining -= count
 			this.stopIfDone()
@@ -201,14 +213,19 @@ export class TtlCache<V = unknown> implements PossiblyExtendedCacheStore, Expiri
 	private *expireChunked(now: number, budget: SweepBudget): Generator<void> {
 		const entries = this.entries
 		if (entries) {
-			for (const [key, { expiresAt }] of entries) {
-				if (expiresAt <= now) entries.delete(key)
-				else if (expiresAt !== Infinity) this.canExpire = true
+			for (const [key, entry] of entries) {
+				if (this.isOver(key, entry, now)) entries.delete(key)
+				else if (entry.expiresAt !== Infinity) this.canExpire = true
 				if (--budget.remaining <= 0) yield
 			}
 		}
 
 		this.stopIfDone()
+	}
+
+	private isOver(key: string, entry: Entry<V>, now: number) {
+		if (entry.expiresAt <= now) return true
+		return ++entry.idleSweeps > IDLE_ROUNDS && !!this.options.letGo?.(key)
 	}
 
 	private stopIfDone() {

@@ -38,9 +38,13 @@ export class SignalKeyCache {
 	private readonly ttlMs: number
 	private pages: Map<number, Page> | undefined
 
-	/** @param ttl - how long records stay, in seconds */
-	constructor(ttl: number) {
-		this.records = new TtlCache({ stdTTL: ttl })
+	/**
+	 * @param ttl - how long records stay, in seconds
+	 * @param letGo - is asked about a record that nobody used for a while, and `true` drops it early. Pre-keys that are
+	 * kept in pages always stay.
+	 */
+	constructor(ttl: number, letGo?: (key: string) => boolean) {
+		this.records = new TtlCache({ stdTTL: ttl, letGo })
 		this.ttlMs = ttl * 1000
 	}
 

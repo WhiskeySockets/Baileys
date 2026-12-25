@@ -1,0 +1,5 @@
+/**
+ * The key stores `useSqliteAuthState` makes, also behind our own cache or with transactions. Their `set` saves everything
+ * it is given or nothing. A store that an app wraps isn't found here, as nobody knows what it does.
+ */
+export const sqliteStores = new WeakSet<object>()

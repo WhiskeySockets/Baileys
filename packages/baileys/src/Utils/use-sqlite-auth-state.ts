@@ -2,9 +2,16 @@
 // unconditionally. The runtime `import('better-sqlite3')` below remains lazy.
 import type BetterSqlite3Module from 'better-sqlite3'
 import { proto } from 'protococktail'
-import type { AuthenticationCreds, AuthenticationState, SignalDataSet, SignalDataTypeMap } from '../Types'
+import type {
+	AuthenticationCreds,
+	AuthenticationState,
+	SignalDataSet,
+	SignalDataTypeMap,
+	SignalKeyStore
+} from '../Types'
 import { initAuthCreds } from './auth-utils'
 import { BufferJSON } from './generics'
+import { sqliteStores } from './sqlite-stores'
 
 /** A live `better-sqlite3` database handle (the instance type, not the constructor). */
 type BetterSqliteDatabase = BetterSqlite3Module.Database
@@ -505,50 +512,50 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		// `db` is captured by `close` below; the non-null narrowing inside this
 		// successful-init branch is local.
 		const handle = db
-		return {
-			state: {
-				creds,
-				keys: {
-					get: async (type, ids) => {
-						const out: Record<string, SignalDataTypeMap[typeof type]> = {}
-						for (const id of ids) {
-							const row = stmts.keySelect.get(type, id) as { value: string } | undefined
-							if (!row) continue
-							let value: any = JSON.parse(row.value, BufferJSON.reviver)
-							if (type === 'app-state-sync-key' && value) {
-								value = proto.Message.AppStateSyncKeyData.fromObject(value)
-							}
-
-							out[id] = value as SignalDataTypeMap[typeof type]
-						}
-
-						return out
-					},
-					set: async data => {
-						applySetTx(data)
-					},
-					clear: async () => {
-						stmts.clearKeys.run()
-					},
-					list: async function* <T extends keyof SignalDataTypeMap>(
-						type: T
-					): AsyncIterable<readonly [string, SignalDataTypeMap[T]]> {
-						for (const row of stmts.keyList.iterate(type) as Iterable<{ id: string; value: string }>) {
-							let value: any = JSON.parse(row.value, BufferJSON.reviver)
-							if (type === 'app-state-sync-key' && value) {
-								value = proto.Message.AppStateSyncKeyData.fromObject(value)
-							}
-
-							yield [row.id, value as SignalDataTypeMap[T]] as const
-						}
-					},
-					listIds: async function* <T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string> {
-						for (const row of stmts.keyListIds.iterate(type) as Iterable<{ id: string }>) {
-							yield row.id
-						}
+		const keys: SignalKeyStore = {
+			get: async (type, ids) => {
+				const out: Record<string, SignalDataTypeMap[typeof type]> = {}
+				for (const id of ids) {
+					const row = stmts.keySelect.get(type, id) as { value: string } | undefined
+					if (!row) continue
+					let value: any = JSON.parse(row.value, BufferJSON.reviver)
+					if (type === 'app-state-sync-key' && value) {
+						value = proto.Message.AppStateSyncKeyData.fromObject(value)
 					}
+
+					out[id] = value as SignalDataTypeMap[typeof type]
+				}
+
+				return out
+			},
+			set: async data => {
+				applySetTx(data)
+			},
+			clear: async () => {
+				stmts.clearKeys.run()
+			},
+			list: async function* <T extends keyof SignalDataTypeMap>(
+				type: T
+			): AsyncIterable<readonly [string, SignalDataTypeMap[T]]> {
+				for (const row of stmts.keyList.iterate(type) as Iterable<{ id: string; value: string }>) {
+					let value: any = JSON.parse(row.value, BufferJSON.reviver)
+					if (type === 'app-state-sync-key' && value) {
+						value = proto.Message.AppStateSyncKeyData.fromObject(value)
+					}
+
+					yield [row.id, value as SignalDataTypeMap[T]] as const
 				}
 			},
+			listIds: async function* <T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string> {
+				for (const row of stmts.keyListIds.iterate(type) as Iterable<{ id: string }>) {
+					yield row.id
+				}
+			}
+		}
+		sqliteStores.add(keys)
+
+		return {
+			state: { creds, keys },
 			saveCreds: async () => {
 				persistCreds(creds)
 			},
