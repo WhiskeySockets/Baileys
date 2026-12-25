@@ -128,7 +128,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		shouldSyncHistoryMessage,
 		getMessage
 	} = config
-	const downloadOptions = config.fetchAgent ? { ...config.options, agent: config.fetchAgent } : config.options
+	const downloadOptions = config.fetchAgent ? { ...config.options, agent: config.fetchAgent } : (config.options ?? {})
 
 	const sock = makeSocket(config)
 	const {

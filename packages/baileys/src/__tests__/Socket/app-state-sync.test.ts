@@ -652,6 +652,17 @@ it('finishes a bootstrap download once across a dropped connection and reconnect
 	expect(imports).toMatchObject([{ isLatest: true }, { chats: [{ id: 'second@lid' }], isLatest: false }])
 })
 
+it('downloads history when request options are explicitly undefined', async () => {
+	const { sock, ev } = await setup({ options: undefined })
+	const { msg, fetchMock, response } = await bootstrapDownload()
+	fetchMock.mockResolvedValueOnce(response)
+	const imports: unknown[] = []
+	ev.on('messaging-history.set', data => imports.push(data))
+	await sock.upsertInboundMessage(msg, 'notify')
+	ev.flush()
+	expect(imports).toMatchObject([{ chats: [{ id: 'customer@lid' }] }])
+})
+
 it('imports a recovered bootstrap chunk once, even if the notification is redelivered', async () => {
 	const { sock, ev } = await setup()
 	const { msg, fetchMock, syncType, response } = await bootstrapDownload()
