@@ -920,8 +920,17 @@ export const makeMessagesSocket = (
 			}
 		)
 		const me = authState.creds.me
-		if (me?.id)
-			rememberMemberLabel(ev, { groupId: jid, participant: me.id, participantAlt: me.lid, label, labelTimestamp })
+		if (me?.id) {
+			// one second earlier: no event told about this tag, so a history snapshot of it must still get through
+			rememberMemberLabel(ev, {
+				groupId: jid,
+				participant: me.id,
+				participantAlt: me.lid,
+				label,
+				labelTimestamp: labelTimestamp - 1
+			})
+		}
+
 		return result
 	}
 

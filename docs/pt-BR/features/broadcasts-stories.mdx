@@ -328,14 +328,14 @@ sock.ev.on('messaging-history.set', ({ statuses = [] }) => {
 
 ## Silenciar os status de alguém
 
-`updateStatusMute` silencia os status de uma pessoa ou de um grupo em todos os seus dispositivos. A conversa não é silenciada. `status-mute.update` dispara quando isso muda, também pelo celular. Guarde o que ele informa: o Baileys não mantém uma lista. Se você vinculou a conta antes de esse evento existir, recebe só as mudanças feitas desde então, não o que já estava silenciado.
+`updateStatusMute` silencia os status de uma pessoa ou de um grupo em todos os seus dispositivos. A conversa não é silenciada. `status-mute.update` dispara quando isso muda, também pelo celular. Guarde o que ele informa: o Baileys não mantém uma lista. Se você vinculou a conta antes de esse evento existir, não conte com receber o que já estava silenciado. Com `emitOwnEvents: false`, as suas chamadas de `updateStatusMute` não disparam o evento.
 
 ```typescript
-await sock.updateStatusMute('1234@s.whatsapp.net', true) // false to unmute
-
 sock.ev.on('status-mute.update', ({ id, idAlt, muted }) => {
     console.log(id, muted ? 'muted' : 'unmuted')
 })
+
+await sock.updateStatusMute('1234@s.whatsapp.net', true) // false to unmute
 ```
 
 O Baileys continua entregando os status de quem você silenciou, então ignore-os você mesmo. `idAlt` é o outro JID da pessoa, o número de telefone ou o LID, quando o Baileys o conhece.

@@ -280,6 +280,8 @@ describe('group queries', () => {
 		await expect(sock.groupJoinByCode('test')).rejects.toMatchObject({ output: { statusCode: 502 } })
 		query.mockResolvedValueOnce({ tag: 'iq', attrs: {}, content: [{ tag: 'error', attrs: { code: '410' } }] })
 		await expect(sock.groupGetInviteInfoV4(invite, admin)).rejects.toMatchObject({ output: { statusCode: 410 } })
+		query.mockRejectedValueOnce(new Boom('gone', { data: 410 }))
+		await expect(sock.groupJoinByInvite(invite, admin)).rejects.toMatchObject({ output: { statusCode: 410 } })
 		expect(upsertMessage).not.toHaveBeenCalled()
 	})
 

@@ -430,7 +430,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 				}
 			})
 		},
-		/** Withdraw pending applications and return the status for each applicant. */
+		/** Withdraw pending applications and return the status of each applicant in WhatsApp's answer. */
 		groupCancelMembershipRequests: async (jid: string, participants: string[]) => {
 			if (!participants.length) throw new Boom('participants must not be empty', { statusCode: 400 })
 			const result = await groupQuery(jid, 'set', [
@@ -592,7 +592,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		/** Accept a private invite and check whether an admin still needs to approve you. */
 		groupJoinByInvite: ev.createBufferedFunction(
 			async (invite: proto.Message.IGroupInviteMessage, key: string | WAMessageKey): Promise<GroupJoinResult> => {
-				const { jid, pending } = await acceptPrivateInvite(invite, key, false)
+				const { jid, pending } = await acceptPrivateInvite(invite, key, false).catch(inviteError)
 				return { jid, outcome: pending ? 'pending' : 'joined' }
 			}
 		),

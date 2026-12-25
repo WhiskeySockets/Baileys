@@ -260,7 +260,7 @@ sock.ev.on('groups.update', updates => {
 })
 ```
 
-Mudanças em qualquer um desses campos chegam em `groups.update`. `groups.delete` dispara quando o WhatsApp exclui um grupo.
+Mudanças nesses campos chegam em `groups.update`, exceto `participants`: quem entra, sai ou muda de função chega em `group-participants.update`. `groups.delete` dispara quando o WhatsApp exclui um grupo.
 
 ### Consultar vários grupos de uma vez
 
@@ -275,6 +275,7 @@ console.log(groups[jidA]?.subject)
 
 ```typescript
 sock.ev.on('groups.dirty', async jids => {
+    for (const jid of jids) groupCache.del(jid) // so a group that can't be read is not left outdated
     const { groups } = await sock.groupMetadataBatch(jids)
     for (const group of Object.values(groups)) groupCache.set(group.id, group)
 })
@@ -331,6 +332,8 @@ for (const { jid: member, addedBy, method, requestTime } of requests) {
 const results = await sock.groupCancelMembershipRequests(jid, [sock.user!.lid!])
 console.log(results[0]?.status) // '200' when it worked
 ```
+
+Quem não aparece em `results` ficou sem resposta do WhatsApp. Confira a lista de pedidos pendentes antes de tentar de novo.
 
 ### Aprovar ou rejeitar
 
@@ -427,7 +430,7 @@ Cada chamada define a tag e o selo, então passe os dois sempre: deixar `showAdm
 
 Quando um membro define ou remove a própria tag, o Baileys emite `group.member-tag.update`. `label` é uma string vazia quando o membro removeu a tag.
 
-As tags também chegam do histórico de conversas quando você vincula um dispositivo. O Baileys descarta uma tag mais antiga que outra que já viu, mas esquece isso quando o processo reinicia. Se você armazena tags, guarde `labelTimestamp` (segundos Unix) e ignore as mais antigas. Quando alguém sai do grupo, a tag deixa de existir, e nenhum evento avisa.
+As tags também chegam do histórico de conversas quando você vincula um dispositivo. O Baileys descarta uma tag mais antiga que outra que já viu, mas lembra só das últimas 10.000 e as esquece quando o processo reinicia. Se você armazena tags, guarde `labelTimestamp` (segundos Unix) e ignore as mais antigas. Quando alguém sai do grupo, a tag deixa de existir, e nenhum evento avisa.
 
 ```typescript
 sock.ev.on('group.member-tag.update', ({ groupId, participant, label }) => {

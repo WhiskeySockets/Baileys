@@ -289,7 +289,7 @@ sock.ev.on('groups.update', updates => {
 })
 ```
 
-Changes to any of these fields arrive in `groups.update`. `groups.delete` fires when WhatsApp deletes a group.
+Changes to these fields arrive in `groups.update`, except `participants`: members who join, leave or change role arrive in `group-participants.update`. `groups.delete` fires when WhatsApp deletes a group.
 
 ### Query several groups at once
 
@@ -304,6 +304,7 @@ console.log(groups[jidA]?.subject)
 
 ```typescript
 sock.ev.on('groups.dirty', async jids => {
+    for (const jid of jids) groupCache.del(jid) // so a group that can't be read is not left outdated
     const { groups } = await sock.groupMetadataBatch(jids)
     for (const group of Object.values(groups)) groupCache.set(group.id, group)
 })
@@ -360,6 +361,8 @@ for (const { jid: member, addedBy, method, requestTime } of requests) {
 const results = await sock.groupCancelMembershipRequests(jid, [sock.user!.lid!])
 console.log(results[0]?.status) // '200' when it worked
 ```
+
+Someone missing from `results` got no answer from WhatsApp. Check the pending list before you try again.
 
 ### Approve or reject requests
 
@@ -460,7 +463,7 @@ Every call sets both the tag and the badge, so pass both each time: leaving out 
 
 When a member sets or removes their tag, Baileys emits `group.member-tag.update`. `label` is an empty string when the member removed their tag.
 
-Tags also arrive from the chat history when you link a device. Baileys drops a tag that is older than one it already saw, but it forgets this when the process restarts. If you store tags, keep `labelTimestamp` (Unix seconds) and ignore older ones. When someone leaves a group, their tag is gone, and no event says so.
+Tags also arrive from the chat history when you link a device. Baileys drops a tag that is older than one it already saw, but it remembers only the last 10,000 and forgets them when the process restarts. If you store tags, keep `labelTimestamp` (Unix seconds) and ignore older ones. When someone leaves a group, their tag is gone, and no event says so.
 
 ```typescript
 sock.ev.on('group.member-tag.update', ({ groupId, participant, label }) => {

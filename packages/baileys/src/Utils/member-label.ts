@@ -24,15 +24,17 @@ export const rememberMemberLabel = (ev: CoreEventSink, update: LabelUpdate, hist
 	const primary = times.get(key)
 	const alternate = alt ? times.get(alt) : undefined
 	const previous = Math.max(primary?.time ?? 0, alternate?.time ?? 0)
-	if (previous && (!time || time < previous || (history && time === previous))) return false
-	if (time) {
-		const edit = primary ?? alternate ?? { time }
-		edit.time = time
+	const isStale = !!previous && (!time || time < previous || (history && time === previous))
+	const latest = isStale ? previous : time
+	if (latest) {
+		// a stale edit can still tell that both addresses are the same member
+		const edit = primary ?? alternate ?? { time: latest }
+		edit.time = latest
 		times.set(key, edit)
 		if (alt) times.set(alt, edit)
 	}
 
-	return true
+	return !isStale
 }
 
 /** Publish a live or recovered member label, including clears. */

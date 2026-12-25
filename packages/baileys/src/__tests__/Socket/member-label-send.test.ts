@@ -43,6 +43,7 @@ const { initAuthCreds } = await import('../../Utils/auth-utils')
 const { unpadRandomMax16 } = await import('../../Utils/generics')
 const { decodeBinaryNode, getBinaryNodeChild } = await import('../../WABinary')
 const { proto } = await import('protococktail')
+const { publishHistoryMemberLabels } = await import('../../Utils/member-label')
 
 const ME_PN = '5511999999999:4@s.whatsapp.net'
 const GROUP = '120363000000000000@g.us'
@@ -91,7 +92,19 @@ const sentLabel = async (label: string, options?: MemberLabelOptions) => {
 		})
 		const { protocolMessage } = proto.Message.decode(unpadRandomMax16(encrypted[0]!))
 		expect(protocolMessage!.type).toBe(proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE)
-		return proto.MemberLabel.toObject(protocolMessage!.memberLabel! as never)
+		const { memberLabel } = protocolMessage!
+		// no event told about the new tag, so a history snapshot of it is news, and an older one is not
+		const fromHistory: unknown[] = []
+		sock.ev.on('group.member-tag.update', update => fromHistory.push(update))
+		const snapshot = (memberLabel: object) =>
+			publishHistoryMemberLabels(sock.ev, [
+				{ id: GROUP, participant: [{ userJid: '5511999999999@s.whatsapp.net', memberLabel }] }
+			] as never)
+		snapshot({ label: 'Old', labelTimestamp: Number(memberLabel!.labelTimestamp) - 1 })
+		expect(fromHistory).toEqual([])
+		snapshot(memberLabel!)
+		expect(fromHistory).toHaveLength(1)
+		return proto.MemberLabel.toObject(memberLabel! as never)
 	} finally {
 		await sock.end(undefined)
 	}

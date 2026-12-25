@@ -109,11 +109,11 @@ export type WASocketGroups = {
 	 */
 	groupMembershipRequests: (jid: string) => Promise<GroupMembershipRequest[]>
 	/**
-	 * Withdraw applications and return the status for each applicant.
+	 * Withdraw applications and return the status of each applicant in WhatsApp's answer.
 	 *
 	 * @param jid - the group
 	 * @param participants - the applicants to withdraw
-	 * @returns the server status for each applicant
+	 * @returns the server status of each applicant; one that is missing got no answer, so read the pending list again
 	 */
 	groupCancelMembershipRequests: (
 		jid: string,
