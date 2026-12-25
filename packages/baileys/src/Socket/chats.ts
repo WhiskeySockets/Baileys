@@ -1634,7 +1634,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			let isContested = false
 			const upload = async () => {
 				const initial = await syncAppStateCollection(name, false, connection, assignment, mutations => {
-					// after a conflict, the decision of another device about this chat can be newer than ours
+					// After a conflict, the decision of another device about this chat can be newer than ours. What the first
+					// sync brings was there before our change, which then wins, as in WAWebSyncdAction.resolveConflicts.
 					isContested ||= conflicted && mutations.some(({ index }) => chatIndexes.includes(JSON.stringify(index)))
 				})
 				assertConnection()
