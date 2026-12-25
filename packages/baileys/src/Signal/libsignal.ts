@@ -51,9 +51,12 @@ import type {
 import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
 import { generateSignalPubKey } from '../Utils/crypto'
 import { MISSING_KEYS_ERROR_TEXT } from '../Utils/decode-wa-message'
+import { LEGACY_NAMESPACE, locksOf } from '../Utils/lock-manager'
 import type { ILogger } from '../Utils/logger'
+import { sqliteStores } from '../Utils/sqlite-stores'
 import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser, jidDecode, jidEncode, WAJIDDomains } from '../WABinary'
-import { LIDMappingStore } from './lid-mapping'
+import { LIDMappingStore, pairSaves, type PlannedPairs } from './lid-mapping'
+import { type SessionGroupMover, sessionGroupMovers } from './session-groups'
 
 /** Resolve before locking so PN and LID operations lock the same storage row. */
 async function resolveSignalAddressId(id: string, lidMapping: LIDMappingStore): Promise<string> {
@@ -112,6 +115,15 @@ function projectSessionForMigration(session: Uint8Array, logger: ILogger): Signa
 	// Once PN lookups resolve to LID, the original bytes must be reachable there.
 	return session
 }
+
+/** Enough to make the cost of a write small per contact, and few enough that a group takes little time. */
+const SESSIONS_PER_WRITE = 32
+
+/** the lock `LIDMappingStore` saves pairs with */
+const PAIRS_LOCK = { namespace: LEGACY_NAMESPACE, id: 'lid-mapping' }
+
+const isMovable = (pn: string, lid: string) =>
+	(isPnUser(pn) || isHostedPnUser(pn)) && (isLidUser(lid) || isHostedLidUser(lid))
 
 export function makeLibSignalRepository(
 	auth: SignalAuthState,
@@ -177,6 +189,186 @@ export function makeLibSignalRepository(
 			throw error
 		})
 		return legacyPnDevices.then(index => index.get(user))
+	}
+
+	type SessionMove = {
+		pair: LIDMapping
+		user: string
+		/** the device list this was planned with */
+		listed: string[] | undefined
+		records: RecordRef[]
+		sessionIds: string[]
+		routes: { plain: string; hosted?: string; target: string; device: string }[]
+	}
+
+	/** The rows a contact's sessions may be in, and where each one belongs. */
+	const planMove = async (pair: LIDMapping, userDevices: string[] | undefined): Promise<SessionMove> => {
+		const pn = jidDecode(pair.pn)!
+		const lid = jidDecode(pair.lid)!
+		// No `device-list` (a 6.x store): take the devices from the stored
+		// session ids, or at least the primary device.
+		// Up to 7.3.0 each login replaced our own list with just this device. Every account has
+		// device 0 (the phone), so a list without it is incomplete and is filled in the same way.
+		const devices = new Set(
+			userDevices?.includes('0')
+				? userDevices
+				: [...(userDevices ?? []), ...((await devicesFromSessionIds(pn.user)) ?? ['0'])]
+		)
+		devices.add(String(pn.device ?? 0))
+		const sessionIds: string[] = []
+		const routes: SessionMove['routes'] = []
+		for (const device of devices) {
+			const id = Number(device)
+			if (!Number.isInteger(id) || id < 0 || id > 0xffff_ffff) continue
+
+			const plain = `${pn.user}.${device}`
+			// The entry JID's domain says nothing about the other devices in the batch.
+			const target = addressId(jidEncode(lid.user, id === 99 ? 'hosted.lid' : 'lid', id))
+			// Device 99 historically used both a plain PN row and a hosted PN row.
+			const hosted = id === 99 ? `${pn.user}_${WAJIDDomains.HOSTED}.${device}` : undefined
+			// The status ratchet is a separate row and moves with its chat row.
+			for (const row of [(rowId: string) => rowId, statusSessionId]) {
+				const route = { plain: row(plain), hosted: hosted ? row(hosted) : undefined, target: row(target), device }
+				routes.push(route)
+				sessionIds.push(route.plain, route.target)
+				if (route.hosted) sessionIds.push(route.hosted)
+			}
+		}
+
+		const records: RecordRef[] = sessionIds.map(id => ({ type: 'session', id }))
+		records.push({ type: 'device-list', id: pn.user })
+		return { pair, user: pn.user, listed: userDevices, records, sessionIds, routes }
+	}
+
+	const planMoves = async (pairs: LIDMapping[]) => {
+		const users = pairs.map(({ pn }) => jidDecode(pn)!.user)
+		const deviceLists = await parsedKeys.get('device-list', users)
+		const moves: SessionMove[] = []
+		for (const [i, pair] of pairs.entries()) moves.push(await planMove(pair, deviceLists[users[i]!]))
+
+		return moves
+	}
+
+	/** What moving these sessions writes. */
+	const movedRows = (
+		{ routes }: SessionMove,
+		sessions: { [id: string]: SignalDataTypeMap['session'] }
+	): { updates: NonNullable<SignalDataSet['session']>; migrated: number; total: number } => {
+		const updates: NonNullable<SignalDataSet['session']> = {}
+		// Counted per device, so a chat and a status row of one device count once.
+		const seenDevices = new Set<string>()
+		const migratedDevices = new Set<string>()
+
+		for (const { plain, hosted, target, device } of routes) {
+			const plainSession = sessions[plain]
+			const hostedSession = hosted ? sessions[hosted] : undefined
+			if (!plainSession && !hostedSession) continue
+			seenDevices.add(device)
+
+			// A live LID takes precedence. A live hosted PN takes precedence over its plain alias.
+			if (updates[target] || hasOpenSession(sessions[target])) continue
+			const source = hosted && hasOpenSession(hostedSession) ? hosted : plain
+			const session = sessions[source]
+			if (!session || (source === plain && !hasOpenSession(session))) continue
+
+			updates[target] = isLegacySessionRecord(session) ? session : projectSessionForMigration(session, logger)
+			updates[source] = null
+			migratedDevices.add(device)
+		}
+
+		return { updates, migrated: migratedDevices.size, total: seenDevices.size }
+	}
+
+	/**
+	 * Moves the sessions of many contacts and saves their pairs, a group with each write. A contact somebody is using is
+	 * left for its own turn, so one that is busy for long doesn't hold up the others.
+	 */
+	const moveSessions: SessionGroupMover = async pairs => {
+		const locks = locksOf.get(auth.keys)
+		// an app that replaced how a pair is saved still gets each one
+		const { storeLIDPNMappings } = LIDMappingStore.prototype
+		if (!locks || !sqliteStores.has(auth.keys)) return pairs
+		if (parsedKeys.isInTransaction() || lidMapping.storeLIDPNMappings !== storeLIDPNMappings) return pairs
+
+		const alone = new Set<LIDMapping>()
+		const together: LIDMapping[] = []
+		const seen = new Set<string>()
+		for (const pair of pairs) {
+			const users = [`pn:${jidDecode(pair.pn)?.user}`, `lid:${jidDecode(pair.lid)?.user}`]
+			// The last pair of a contact wins, so another one for the same contact has to come after the first.
+			if (!isMovable(pair.pn, pair.lid) || users.some(user => seen.has(user))) alone.add(pair)
+			else together.push(pair)
+			for (const user of users) seen.add(user)
+		}
+
+		for (let i = 0; i < together.length; i += SESSIONS_PER_WRITE) {
+			const group = together.slice(i, i + SESSIONS_PER_WRITE)
+			let moves: SessionMove[] = []
+			for (let tries = 0; tries < 3; tries++) {
+				// waits for the lock on the pairs without holding any other
+				if (!locks.isFree(PAIRS_LOCK)) await locks.withLock(PAIRS_LOCK, () => {})
+				moves = await planMoves(group)
+				if (locks.isFree(PAIRS_LOCK)) break
+			}
+
+			// No `await` between here and the transaction: all its locks are free, so it takes them at once.
+			const free = locks.isFree(PAIRS_LOCK)
+				? moves.filter(({ records }) => records.every(({ type, id }) => locks.isFree({ namespace: type, id })))
+				: []
+			const done = free.length ? await moveFree(free) : new Set()
+			for (const pair of group) if (!done.has(pair)) alone.add(pair)
+		}
+
+		return pairs.filter(pair => alone.has(pair))
+	}
+
+	/** Returns the pairs that are done: the moved ones, and those without a session to move. */
+	const moveFree = async (moves: SessionMove[]) => {
+		const done = new Set<LIDMapping>()
+		// a lock of `transaction` is taken like that of a record, only its namespace isn't a type of record
+		const pairsLock = { type: PAIRS_LOCK.namespace as SignalDataType, id: PAIRS_LOCK.id }
+		const records = [pairsLock, ...moves.flatMap(move => move.records)]
+		let plan: PlannedPairs | undefined
+		const endSave = (saved: boolean) => {
+			if (plan) pairSaves.end(lidMapping, plan, saved)
+		}
+
+		try {
+			await parsedKeys.transactWith({ records }, async () => {
+				const sessions = await parsedKeys.get(
+					'session',
+					moves.flatMap(({ sessionIds }) => sessionIds)
+				)
+				const deviceLists = await parsedKeys.get(
+					'device-list',
+					moves.map(({ user }) => user)
+				)
+				const updates: SignalDataSet['session'] = {}
+				const moved: LIDMapping[] = []
+				for (const move of moves) {
+					// planned with a list that has changed since: other rows may have to move
+					if (deviceLists[move.user]?.join() !== move.listed?.join()) continue
+					done.add(move.pair)
+					const result = movedRows(move, sessions)
+					if (!result.migrated) continue
+					Object.assign(updates, result.updates)
+					moved.push(move.pair)
+				}
+
+				if (!moved.length) return
+				const planned = await pairSaves.plan(lidMapping, moved)
+				plan = planned
+
+				// a moved session is only found through its pair, so both are saved with one write
+				await parsedKeys.set({ session: updates, ...(planned && { 'lid-mapping': planned.data }) })
+			})
+		} catch (err) {
+			endSave(false)
+			throw err
+		}
+
+		endSave(true)
+		return done
 	}
 
 	const isReadableOpenRow = (row: LegacySessionRecord): boolean => {
@@ -429,73 +621,16 @@ export function makeLibSignalRepository(
 			if (!fromJid || (!isLidUser(toJid) && !isHostedLidUser(toJid))) return { migrated: 0, skipped: 0, total: 0 }
 			if (!isPnUser(fromJid) && !isHostedPnUser(fromJid)) return { migrated: 0, skipped: 0, total: 1 }
 
-			const pn = jidDecode(fromJid)!
-			const lid = jidDecode(toJid)!
-			const { [pn.user]: userDevices } = await parsedKeys.get('device-list', [pn.user])
-			// No `device-list` (a 6.x store): take the devices from the stored
-			// session ids, or at least the primary device.
-			// Up to 7.3.0 each login replaced our own list with just this device. Every account has
-			// device 0 (the phone), so a list without it is incomplete and is filled in the same way.
-			const devices = new Set(
-				userDevices?.includes('0')
-					? userDevices
-					: [...(userDevices ?? []), ...((await devicesFromSessionIds(pn.user)) ?? ['0'])]
-			)
-			devices.add(String(pn.device ?? 0))
-			const sessionIds: string[] = []
-			const routes: { plain: string; hosted?: string; target: string; device: string }[] = []
-			for (const device of devices) {
-				const id = Number(device)
-				if (!Number.isInteger(id) || id < 0 || id > 0xffff_ffff) continue
-
-				const plain = `${pn.user}.${device}`
-				// The entry JID's domain says nothing about the other devices in the batch.
-				const target = addressId(jidEncode(lid.user, id === 99 ? 'hosted.lid' : 'lid', id))
-				// Device 99 historically used both a plain PN row and a hosted PN row.
-				const hosted = id === 99 ? `${pn.user}_${WAJIDDomains.HOSTED}.${device}` : undefined
-				// The status ratchet is a separate row and moves with its chat row.
-				for (const row of [(rowId: string) => rowId, statusSessionId]) {
-					const route = { plain: row(plain), hosted: hosted ? row(hosted) : undefined, target: row(target), device }
-					routes.push(route)
-					sessionIds.push(route.plain, route.target)
-					if (route.hosted) sessionIds.push(route.hosted)
-				}
-			}
-
-			const records: RecordRef[] = sessionIds.map(id => ({ type: 'session', id }))
-			records.push({ type: 'device-list', id: pn.user })
-			return parsedKeys.transactWith({ records }, async () => {
-				const sessions = await parsedKeys.get('session', sessionIds)
-				const updates: SignalDataSet['session'] = {}
-				// Counted per device, so a chat and a status row of one device count once.
-				const seenDevices = new Set<string>()
-				const migratedDevices = new Set<string>()
-
-				for (const { plain, hosted, target, device } of routes) {
-					const plainSession = sessions[plain]
-					const hostedSession = hosted ? sessions[hosted] : undefined
-					if (!plainSession && !hostedSession) continue
-					seenDevices.add(device)
-
-					// A live LID takes precedence. A live hosted PN takes precedence over its plain alias.
-					if (updates[target] || hasOpenSession(sessions[target])) continue
-					const source = hosted && hasOpenSession(hostedSession) ? hosted : plain
-					const session = sessions[source]
-					if (!session || (source === plain && !hasOpenSession(session))) continue
-
-					updates[target] = isLegacySessionRecord(session) ? session : projectSessionForMigration(session, logger)
-					updates[source] = null
-					migratedDevices.add(device)
-				}
-
-				const total = seenDevices.size
-				const migrated = migratedDevices.size
+			const [move] = (await planMoves([{ pn: fromJid, lid: toJid }])) as [SessionMove]
+			return parsedKeys.transactWith({ records: move.records }, async () => {
+				const { updates, migrated, total } = movedRows(move, await parsedKeys.get('session', move.sessionIds))
 				if (migrated) await parsedKeys.set({ session: updates })
 				return { migrated, skipped: total - migrated, total }
 			})
 		}
 	}
 
+	sessionGroupMovers.set(repository.migrateSession, { lidMapping, move: moveSessions })
 	return repository
 }
 

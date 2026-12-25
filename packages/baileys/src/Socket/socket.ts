@@ -14,6 +14,7 @@ import {
 	TimeMs,
 	UPLOAD_TIMEOUT
 } from '../Defaults'
+import { sessionGroupMovers } from '../Signal/session-groups'
 import {
 	type AuthenticationCreds,
 	type DisconnectInitiator,
@@ -569,8 +570,10 @@ export const makeSocket = (config: SocketConfig) => {
 		const newPns = newPairs.map(({ pn }) => pn)
 		// a group can have thousands of members, few of them with a session
 		const toMigrate = new Set(newPns.length ? ((await signalRepository.pnsWithSession?.(newPns)) ?? newPns) : [])
-		for (const { lid, pn } of newPairs) {
-			if (!toMigrate.has(pn)) continue
+		let sessionPairs = newPairs.filter(({ pn }) => toMigrate.has(pn))
+		const group = sessionGroupMovers.get(signalRepository.migrateSession)
+		if (sessionPairs.length > 1 && group?.lidMapping === lidMapping) sessionPairs = await group.move(sessionPairs)
+		for (const { lid, pn } of sessionPairs) {
 			const { migrated } = await signalRepository.migrateSession(pn, lid)
 			// Saved right after the move, as the moved session is only found through its pair. An outer
 			// transaction would let a concurrent decrypt overwrite the session (see relayMessage).
