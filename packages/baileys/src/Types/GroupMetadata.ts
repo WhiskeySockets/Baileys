@@ -192,3 +192,15 @@ export interface GroupMembershipRequest {
 	/** When the request was made, in Unix seconds. */
 	requestTime: number
 }
+
+/** Results of one group metadata query, separated by what WhatsApp returned. */
+export interface GroupBatchMetadataResult {
+	/** Complete metadata by group JID. */
+	groups: Record<string, GroupMetadata>
+	/** Groups that returned an error. */
+	errors: { jid: string; status: string }[]
+	/** Groups returned without the full participant list. */
+	truncated: { jid: string; size: number }[]
+	/** Requested JIDs missing from the response. */
+	missing: string[]
+}

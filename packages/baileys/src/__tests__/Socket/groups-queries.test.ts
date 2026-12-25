@@ -306,6 +306,41 @@ describe('group queries', () => {
 		})
 	})
 
+	it('reports omissions, errors and truncated groups without extra queries', async () => {
+		expect(await sock.groupMetadataBatch([])).toEqual({ groups: {}, missing: [], errors: [], truncated: [] })
+		expect(query).not.toHaveBeenCalled()
+		const jids = ['1@g.us', '2@g.us', '3@g.us', '4@g.us']
+		query.mockResolvedValueOnce({
+			tag: 'iq',
+			attrs: {},
+			content: [
+				{
+					tag: 'groups',
+					attrs: {},
+					content: [
+						fullGroupNode('1', 'One'),
+						{ tag: 'group', attrs: { id: '2', error: '403' } },
+						{ tag: 'group', attrs: { id: '3@g.us', truncated: 'true', size: '80' } },
+						fullGroupNode('5', 'Other')
+					]
+				}
+			]
+		})
+		const result = await sock.groupMetadataBatch([...jids, '1@g.us'])
+		expect(result).toEqual({
+			groups: { '1@g.us': expect.objectContaining({ subject: 'One' }) },
+			errors: [{ jid: '2@g.us', status: '403' }],
+			truncated: [{ jid: '3@g.us', size: 80 }],
+			missing: ['4@g.us']
+		})
+		expect(query).toHaveBeenCalledTimes(1)
+		expect(query).toHaveBeenCalledWith({
+			tag: 'iq',
+			attrs: { type: 'get', xmlns: 'w:g2', to: '@g.us' },
+			content: [{ tag: 'query', attrs: {}, content: jids.map(jid => ({ tag: 'group', attrs: { jid } })) }]
+		})
+	})
+
 	it('groupRevokeInviteV4 returns false when the server reports a per-participant error', async () => {
 		query.mockResolvedValueOnce({
 			tag: 'iq',

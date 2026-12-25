@@ -2,6 +2,7 @@ import { Boom } from '@hapi/boom'
 import { proto } from 'protococktail'
 import type {
 	GroupAdminReport,
+	GroupBatchMetadataResult,
 	GroupCreateOptions,
 	GroupJoinResult,
 	GroupMembershipRequest,
@@ -105,6 +106,61 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		return metadata
 	}
 
+	const readGroups = (
+		node: BinaryNode,
+		data: Record<string, GroupMetadata>,
+		lidMappings: LIDMapping[],
+		truncatedGroups: GroupBatchMetadataResult['truncated'],
+		errors?: GroupBatchMetadataResult['errors'],
+		missing?: Set<string>
+	) => {
+		for (const groupNode of getBinaryNodeChildren(getBinaryNodeChild(node, 'groups'), 'group')) {
+			const { id, truncated, size, error } = groupNode.attrs
+			if (!id) continue
+			const jid = id.includes('@') ? id : jidEncode(id, 'g.us')
+			if (missing && !missing.delete(jid)) continue
+			if (error) {
+				if (errors) errors.push({ jid, status: error })
+				else config.logger.warn({ error }, 'could not read a participating group')
+				continue
+			}
+
+			if (truncated === 'true') {
+				truncatedGroups.push({ jid, size: Number(size) || 0 })
+				continue
+			}
+
+			const meta = extractGroupMetadata({ tag: 'result', attrs: {}, content: [groupNode] })
+			data[meta.id] = meta
+			learnUsernames(getGroupMetadataUsernames(meta))
+			lidMappings.push(...collectGroupMetadataLidMappings(meta))
+		}
+	}
+
+	const queryGroups = (jids: string[], context?: string) =>
+		groupQuery('@g.us', 'get', [
+			{
+				tag: 'query',
+				attrs: context ? { context } : {},
+				content: jids.map(jid => ({ tag: 'group', attrs: { jid } }))
+			}
+		])
+
+	/** Fetch metadata for specific groups without listing all participating groups. */
+	const groupMetadataBatch = async (jids: string[]): Promise<GroupBatchMetadataResult> => {
+		const missing = new Set(jids)
+		const groups: Record<string, GroupMetadata> = {}
+		const errors: GroupBatchMetadataResult['errors'] = []
+		const truncated: GroupBatchMetadataResult['truncated'] = []
+		if (missing.size > 10_000) throw new Boom('Too many groups in a batch', { statusCode: 400 })
+		if (missing.size) {
+			const pairs: LIDMapping[] = []
+			readGroups(await queryGroups([...missing]), groups, pairs, truncated, errors, missing)
+			if (pairs.length) await storeLidMappings(pairs)
+		}
+		return { groups, errors, truncated, missing: [...missing] }
+	}
+
 	const groupFetchAllParticipating = async () => {
 		const result = await query({
 			tag: 'iq',
@@ -127,41 +183,14 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		const data: { [_: string]: GroupMetadata } = {}
 		const lidMappings: LIDMapping[] = []
 		const truncatedGroups: { jid: string; size: number }[] = []
-		const readGroups = (node: BinaryNode) => {
-			for (const groupNode of getBinaryNodeChildren(getBinaryNodeChild(node, 'groups'), 'group')) {
-				const { id, truncated, size, error } = groupNode.attrs
-				if (error || !id) {
-					config.logger.warn({ id, error }, 'could not read a participating group')
-					continue
-				}
 
-				if (truncated === 'true') {
-					truncatedGroups.push({ jid: id.includes('@') ? id : jidEncode(id, 'g.us'), size: Number(size) || 0 })
-					continue
-				}
-
-				const meta = extractGroupMetadata({ tag: 'result', attrs: {}, content: [groupNode] })
-				data[meta.id] = meta
-				learnUsernames(getGroupMetadataUsernames(meta))
-				lidMappings.push(...collectGroupMetadataLidMappings(meta))
-			}
-		}
-
-		readGroups(result)
+		readGroups(result, data, lidMappings, truncatedGroups)
 
 		// Large groups come back without their participants, and are asked for again in batches
 		// of 50k participants (WAWebQueryAndUpdateGroupMetadataJob)
 		for (const jids of batchBySize(truncatedGroups.splice(0), MAX_BATCH_PARTICIPANTS)) {
 			try {
-				readGroups(
-					await groupQuery('@g.us', 'get', [
-						{
-							tag: 'query',
-							attrs: { context: 'get_participating_groups_paginated' },
-							content: jids.map(jid => ({ tag: 'group', attrs: { jid } }))
-						}
-					])
-				)
+				readGroups(await queryGroups(jids, 'get_participating_groups_paginated'), data, lidMappings, truncatedGroups)
 			} catch (err) {
 				config.logger.warn({ err, jids }, 'failed to fetch large participating groups')
 			}
@@ -257,6 +286,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 	return {
 		...sock,
 		groupMetadata,
+		groupMetadataBatch,
 		groupCreate: async (subject: string, participants: string[], options: GroupCreateOptions = {}) => {
 			const key = generateMessageIDV2()
 			const content: BinaryNode[] = participants.map(jid => ({

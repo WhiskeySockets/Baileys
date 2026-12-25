@@ -158,6 +158,8 @@ export type BaileysEventMap = BusinessEventMap & {
 	'groups.upsert': GroupMetadata[]
 	/** Groups changed. Only what changed is included. */
 	'groups.update': Partial<GroupMetadata>[]
+	/** These groups need fresh metadata. Pass their JIDs to groupMetadataBatch when ready. */
+	'groups.dirty': string[]
 	/** Members joined, left, or became admins, or stopped being ones. */
 	'group-participants.update': {
 		/** The group. */

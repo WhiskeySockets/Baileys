@@ -223,6 +223,24 @@ describe('w:gp2 notification push name', () => {
 		expect(client.upserts).toHaveLength(1)
 		expect(JSON.parse(client.upserts[0]!.messageStubParameters[0]!)).toEqual({ lid: REQUESTER_LID, pn: REQUESTER_PN })
 	})
+	it('names dirty groups without fetching all groups or creating stubs', async () => {
+		const dirty = jest.fn()
+		client.sock.ev.on('groups.dirty', dirty)
+		await client.receive(
+			groupNotification(
+				{ from: '@g.us' },
+				{
+					tag: 'groups_dirty',
+					attrs: {},
+					content: [GROUP, GROUP, ADMIN_LID, '2@g.us'].map(jid => ({ tag: 'group', attrs: { jid } }))
+				}
+			)
+		)
+		expect(dirty).toHaveBeenCalledWith([GROUP, '2@g.us'])
+		expect(client.upserts).toHaveLength(0)
+		expect(sent.map(node => node.tag)).toEqual(['ack'])
+	})
+
 	it('keeps the requester push name on a join request stub', async () => {
 		await client.receive(
 			groupNotification(

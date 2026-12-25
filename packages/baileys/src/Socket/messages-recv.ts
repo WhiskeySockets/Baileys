@@ -1844,6 +1844,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				sameAddress(jid, fullNode.attrs.participant_lid))
 
 		switch (child?.tag) {
+			case 'groups_dirty': {
+				const jids = getBinaryNodeChildren(child, 'group')
+					.map(group => group.attrs.jid)
+					.filter((jid): jid is string => !!jid && !!isJidGroup(jid) && !shouldIgnoreJid(jid))
+				if (jids.length) ev.emit('groups.dirty', [...new Set(jids)])
+				break
+			}
 			case 'create':
 				const metadata = extractGroupMetadata(child)
 				learnUsernames(getGroupMetadataUsernames(metadata))

@@ -2,6 +2,7 @@ import type { proto } from 'protococktail'
 import type { BinaryNode } from '../../WABinary/types'
 import type {
 	GroupAdminReport,
+	GroupBatchMetadataResult,
 	GroupCreateOptions,
 	GroupJoinResult,
 	GroupMembershipRequest,
@@ -75,6 +76,9 @@ export type WASocketGroups = {
 	 * ```
 	 */
 	groupMetadata: (jid: string) => Promise<GroupMetadata>
+
+	/** Fetch selected groups together. Reports omitted, failed and truncated groups separately. */
+	groupMetadataBatch: (jids: string[]) => Promise<GroupBatchMetadataResult>
 
 	/**
 	 * Fetches every group you are in. Also emits them in `groups.update`.
