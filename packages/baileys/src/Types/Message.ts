@@ -465,6 +465,11 @@ export type AnyMediaMessageContent = (
 			title?: string
 			/** JPEG thumbnail bytes or base64 string. */
 			jpegThumbnail?: string | Uint8Array
+			/**
+			 * A picture of the first page. Baileys makes `jpegThumbnail` from it, and uploads a sharp version of up to
+			 * 480 pixels, as WhatsApp Web does for a PDF. Needs `sharp` or `jimp`. Channels only get `jpegThumbnail`.
+			 */
+			previewImage?: WAMediaUpload
 			/** Number of pages (e.g. for PDF documents). */
 			pageCount?: number
 	  } & Mentionable &

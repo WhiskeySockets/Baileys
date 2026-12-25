@@ -34,6 +34,7 @@ import { WAMessageStatus, WAProto } from '../Types'
 import { isJidGroup, isJidNewsletter, isJidStatusBroadcast, jidNormalizedUser } from '../WABinary'
 import { prepareChatThemeMessage } from './chat-theme'
 import { sha256 } from './crypto'
+import { prepareDocumentPreview } from './document-preview'
 import { getFutureProofMessage } from './future-proof-message'
 import { generateMessageIDV2, getKeyAuthor, toNumber, unixTimestampSeconds } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusAddon, wrapGroupStatusMessage } from './group-status'
@@ -202,7 +203,10 @@ export const prepareWAMessageMedia = async (
 		throw new Boom('Invalid media type', { statusCode: 400 })
 	}
 
-	const { convertAudio, ...fields } = message as AnyMediaMessageContent & { convertAudio?: boolean }
+	const { convertAudio, previewImage, ...fields } = message as AnyMediaMessageContent & {
+		convertAudio?: boolean
+		previewImage?: WAMediaUpload
+	}
 	const uploadData: MediaUploadData = {
 		...fields,
 		media: (message as any)[mediaType]
@@ -228,6 +232,14 @@ export const prepareWAMessageMedia = async (
 
 	// a voice note always goes out as Ogg Opus; other audio gets the type of the file
 	const requiresAudioMimetype = mediaType === 'audio' && !uploadData.mimetype && !uploadData.ptt
+	const documentPreview = mediaType === 'document' ? previewImage : undefined
+	const cacheKind = requiresAudioMimetype
+		? 'audio-detected'
+		: convertsVoiceNote
+			? 'audio-converted'
+			: documentPreview
+				? 'document-preview'
+				: mediaType
 	// The protobuf cache holds encrypted chat media and cannot carry a newsletter upload handle.
 	const cacheableKey =
 		!isNewsletter &&
@@ -235,10 +247,8 @@ export const prepareWAMessageMedia = async (
 		'url' in uploadData.media &&
 		!!uploadData.media.url &&
 		!!options.mediaCache &&
-		// kept apart, as an entry of the other kind can hold a mimetype set by the caller, or other bytes
-		(requiresAudioMimetype ? 'audio-detected' : convertsVoiceNote ? 'audio-converted' : mediaType) +
-			':' +
-			uploadData.media.url.toString()
+		// kept apart, as an entry of the other kind can hold a mimetype set by the caller, other bytes or no preview
+		cacheKind + ':' + uploadData.media.url.toString()
 
 	if (mediaType === 'document') {
 		if (!uploadData.fileName) {
@@ -393,6 +403,14 @@ export const prepareWAMessageMedia = async (
 		}
 	}
 
+	/** The document is sent without a preview when it fails, like any other media */
+	const makeDocumentPreview = async (mediaKey?: Buffer<ArrayBuffer>) =>
+		documentPreview &&
+		prepareDocumentPreview(documentPreview, mediaKey, options).catch(err => {
+			logger?.warn({ err }, 'failed to prepare the preview of a document')
+			return undefined
+		})
+
 	if (isNewsletter) {
 		logger?.info('Preparing raw media for newsletter')
 		const { filePath, fileSha256, fileLength } = await getRawMediaUploadData(
@@ -425,6 +443,7 @@ export const prepareWAMessageMedia = async (
 		}
 
 		const { mediaUrl, directPath, handle, thumbnailDirectPath, thumbnailSha256 } = upload
+		uploadData.jpegThumbnail ??= (await makeDocumentPreview())?.jpegThumbnail ?? undefined
 		const obj = WAProto.Message.fromObject({
 			// todo: add more support here
 			[`${mediaType}Message`]: MessageTypeProto[mediaType as keyof typeof MessageTypeProto].fromObject({
@@ -502,6 +521,7 @@ export const prepareWAMessageMedia = async (
 	const fileEncSha256B64 = fileEncSha256.toString('base64')
 	const metadataSource = originalFilePath ?? mediaCopy
 	const metadata = metadataSource ? addMediaMetadata(metadataSource) : Promise.resolve()
+	const previewUpload = makeDocumentPreview(mediaKey)
 	const { mediaUrl, directPath } = await (async () => {
 		const result = await options.upload(encFilePath, {
 			fileEncSha256B64,
@@ -511,8 +531,8 @@ export const prepareWAMessageMedia = async (
 		logger?.debug({ mediaType: uploadMediaType, cacheableKey }, 'uploaded media')
 		return result
 	})().finally(async () => {
-		// addMediaMetadata never rejects; let it finish reading the original before it is removed
-		await metadata
+		// neither rejects; let addMediaMetadata finish reading the original before it is removed
+		await Promise.all([metadata, previewUpload])
 		// each on its own, so a failure doesn't leave the other file behind
 		await Promise.all(
 			[encFilePath, originalFilePath].map(
@@ -522,6 +542,8 @@ export const prepareWAMessageMedia = async (
 		logger?.debug('removed tmp files')
 	})
 
+	const preview = await previewUpload
+	uploadData.jpegThumbnail ??= preview?.jpegThumbnail ?? undefined
 	const obj = WAProto.Message.fromObject({
 		[`${mediaType}Message`]: MessageTypeProto[mediaType as keyof typeof MessageTypeProto].fromObject({
 			url: mediaUrl,
@@ -532,6 +554,7 @@ export const prepareWAMessageMedia = async (
 			fileLength,
 			...(streamingSidecar ? { streamingSidecar } : {}),
 			mediaKeyTimestamp: unixTimestampSeconds(),
+			...preview,
 			...uploadData,
 			...(firstFrameSidecar ? { firstFrameSidecar, firstFrameLength } : {}),
 			...(scansSidecar ? { scansSidecar, scanLengths } : {}),
@@ -544,7 +567,8 @@ export const prepareWAMessageMedia = async (
 		delete obj.videoMessage
 	}
 
-	if (cacheableKey) {
+	// without its preview, the next message with this document must try again
+	if (cacheableKey && !documentPreview === !preview) {
 		logger?.debug({ cacheableKey }, 'set cache')
 		await options.mediaCache!.set(cacheableKey, WAProto.Message.encode(obj).finish())
 	}
