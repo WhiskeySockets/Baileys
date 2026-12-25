@@ -2,6 +2,7 @@
  * Safety tests of `useSqliteAuthState`: what a user could lose when they
  * upgrade, roll back, share a database or move an account into one.
  */
+import { jest } from '@jest/globals'
 import { spawn } from 'child_process'
 import { existsSync, promises as fs } from 'fs'
 import { tmpdir } from 'os'
@@ -241,7 +242,7 @@ describe.each(DRIVERS)('useSqliteAuthState safety (%s)', driver => {
 
 	itWithUris('lists and deletes the accounts of a database given as a URI', async () => {
 		const path = file('with space.db')
-		const dbPath = `file:${path.replaceAll(' ', '%20')}?mode=rwc`
+		const dbPath = `file:${path.replace(/ /g, '%20')}?mode=rwc`
 		const store = await useSqliteAuthState({ dbPath, driver, accountId: 'a' })
 		await store.saveCreds()
 		expect(await listSqliteAuthStateAccounts({ dbPath, driver })).toEqual(['a'])
@@ -700,19 +701,17 @@ describeTwoLibraries('two SQLite libraries in one process', () => {
 	] as const
 	let dir: string
 	const warnings: string[] = []
-	const onWarning = (warning: Error & { code?: string }) => {
-		if (warning.code === 'BAILEYS_MIXED_SQLITE_LIBRARIES') warnings.push(warning.message)
-	}
-
-	const nextTurn = () => new Promise(resolve => setImmediate(resolve))
 	const loaders = { ...sqliteDriverLoaders }
 	/** The drivers that were loaded since the start of the test. */
 	let loaded: SqliteAuthStateDriver[]
 
 	beforeEach(async () => {
 		dir = await fs.mkdtemp(join(tmpdir(), 'baileys-sqlite-libraries-'))
-		process.on('warning', onWarning)
 		warnings.length = 0
+		// Jest gives a test its own `process`, which never gets the 'warning' event
+		jest.spyOn(process, 'emitWarning').mockImplementation(((message: string, options?: { code?: string }) => {
+			if (options?.code === 'BAILEYS_MIXED_SQLITE_LIBRARIES') warnings.push(message)
+		}) as typeof process.emitWarning)
 		loaded = []
 		for (const driver of ['node:sqlite', 'better-sqlite3'] as const) {
 			Object.assign(sqliteDriverLoaders, {
@@ -725,7 +724,7 @@ describeTwoLibraries('two SQLite libraries in one process', () => {
 	})
 
 	afterEach(async () => {
-		process.off('warning', onWarning)
+		jest.restoreAllMocks()
 		Object.assign(sqliteDriverLoaders, loaders)
 		await fs.rm(dir, { recursive: true, force: true })
 	})
@@ -753,7 +752,6 @@ describeTwoLibraries('two SQLite libraries in one process', () => {
 			loaded = []
 			expect(await listSqliteAuthStateAccounts({ dbPath: path, driver: second })).toEqual([])
 			expect(loaded).toEqual([second])
-			await nextTurn()
 			expect(warnings).toEqual([])
 		})
 
@@ -773,10 +771,8 @@ describeTwoLibraries('two SQLite libraries in one process', () => {
 			const [one, two] = [await openRaw(first, path), await openRaw(second, path)]
 			const a = await useSqliteAuthState({ dbPath: path, database: one.db, accountId: 'a' })
 			await a.saveCreds()
-			await nextTurn()
 			expect(warnings).toEqual([])
 			const b = await useSqliteAuthState({ dbPath: path, database: two.db, accountId: 'b' })
-			await nextTurn()
 			expect(warnings).toEqual([expect.stringContaining(`${first} and ${second}`)])
 
 			const both = 'Two SQLite libraries have the same database open'
