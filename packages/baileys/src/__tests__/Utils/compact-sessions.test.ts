@@ -3,7 +3,7 @@ import { randomBytes } from 'crypto'
 import P from 'pino'
 import type { CacheStore, SignalDataSet, SignalDataTypeMap, SignalKeyStore } from '../../Types'
 import { makeCacheableSignalKeyStore } from '../../Utils/auth-utils'
-import { RECENT_SESSIONS, SignalKeyCache } from '../../Utils/signal-key-cache'
+import { readableSessions, RECENT_SESSIONS, SignalKeyCache } from '../../Utils/signal-key-cache'
 
 const logger = P({ level: 'silent' })
 type Session = SignalDataTypeMap['session']
@@ -106,6 +106,18 @@ describe('sessions in the key cache', () => {
 		useOthers(cache)
 		first.version = 'changed after it left the recent ones'
 		expect(cache.get('session.a')).toMatchObject({ version: 'v1' })
+	})
+
+	it('remembers which rows the core can read, so it does not import them again', () => {
+		const cache = new SignalKeyCache(300)
+		const checked = makeRow()
+		readableSessions.add(checked)
+		cache.set('session.checked', checked)
+		cache.set('session.unchecked', makeRow())
+		useOthers(cache)
+
+		expect(readableSessions.has(cache.get('session.checked')!)).toBe(true)
+		expect(readableSessions.has(cache.get('session.unchecked')!)).toBe(false)
 	})
 
 	it('forgets a row that was deleted, replaced or flushed', () => {

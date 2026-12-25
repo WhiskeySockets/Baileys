@@ -52,6 +52,7 @@ import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
 import { generateSignalPubKey } from '../Utils/crypto'
 import { MISSING_KEYS_ERROR_TEXT } from '../Utils/decode-wa-message'
 import type { ILogger } from '../Utils/logger'
+import { readableSessions } from '../Utils/signal-key-cache'
 import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser, jidDecode, jidEncode, WAJIDDomains } from '../WABinary'
 import { LIDMappingStore } from './lid-mapping'
 
@@ -139,12 +140,6 @@ export function makeLibSignalRepository(
 		}
 	}
 
-	/**
-	 * 6.x rows the core wrote or has imported once, so each is converted at most once. A row that looks open but cannot
-	 * be imported has no usable session. It is tried again each time, as someone may repair it. A row the store replaced
-	 * is a different object and is checked again.
-	 */
-	const readableRows = new WeakSet<object>()
 	// Bound delegate so repository methods can pre-resolve before acquiring locks.
 	const resolveLIDSignalAddress = (id: string) => resolveSignalAddressId(id, lidMapping)
 
@@ -179,19 +174,23 @@ export function makeLibSignalRepository(
 		return legacyPnDevices.then(index => index.get(user))
 	}
 
+	/**
+	 * A row that looks open but cannot be imported has no usable session. It is tried again each time, as someone may
+	 * repair it.
+	 */
 	const isReadableOpenRow = (row: LegacySessionRecord): boolean => {
 		try {
-			if (readableRows.has(row)) return hasOpenLegacySession(row)
+			if (readableSessions.has(row)) return hasOpenLegacySession(row)
 			if (!importOpenLegacyRow(row, auth.creds)) return false
 		} catch {
 			return false
 		}
 
-		readableRows.add(row)
+		readableSessions.add(row)
 		return true
 	}
 
-	const sharedStore = signalStore(auth, parsedKeys, readableRows)
+	const sharedStore = signalStore(auth, parsedKeys)
 	const store = scopedSignalStore(sharedStore, 'default')
 	const statusStore = scopedSignalStore(sharedStore, 'status')
 	const options: SignalOptions = { logger }
@@ -550,12 +549,7 @@ const STORE_TYPES: { [type in RecordType]: SignalDataType } = {
  * their wire address, and every write of one operation lands in a single
  * `set` inside the operation's transaction.
  */
-function signalStore(
-	{ creds }: SignalAuthState,
-	keys: SignalKeyStoreWithRecordTransaction,
-	/** Collects the 6.x rows written here: the core made them, so it can read them. */
-	readableRows: WeakSet<object>
-): SignalStore {
+function signalStore({ creds }: SignalAuthState, keys: SignalKeyStoreWithRecordTransaction): SignalStore {
 	return {
 		getLocalIdentity: () => ({
 			identityKeyPair: { public: creds.signedIdentityKey.public, private: creds.signedIdentityKey.private },
@@ -588,7 +582,8 @@ function signalStore(
 			if (writes.sessions) {
 				update.session = writes.sessions as SignalDataSet['session']
 				for (const row of Object.values(writes.sessions)) {
-					if (isLegacySessionRecord(row)) readableRows.add(row)
+					// the core made it, so it can read it
+					if (isLegacySessionRecord(row)) readableSessions.add(row)
 				}
 			}
 

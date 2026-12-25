@@ -12,9 +12,19 @@ const SESSION = 'session.'
 /** How many sessions stay as objects. The ones used before those are kept as text. */
 export const RECENT_SESSIONS = 16
 
-/** A session as text. As objects, one takes several times the memory of its text. */
+/**
+ * 6.x rows the core wrote or has imported once, so each is converted at most once. A row the store replaced is a
+ * different object and is checked again. This is here because the cache can hand out a row as a new object.
+ */
+export const readableSessions = new WeakSet<object>()
+
+/** A session as text, which takes much less memory than the objects */
 class SessionText {
-	constructor(readonly json: string) {}
+	constructor(
+		readonly json: string,
+		/** Whether the row was one of {@link readableSessions} */
+		readonly readable: boolean
+	) {}
 }
 
 /** Whether the text of a value has all of it. Levels stop it from following a value that contains itself. */
@@ -88,6 +98,7 @@ export class SignalKeyCache {
 		}
 
 		const session = JSON.parse(record.json)
+		if (record.readable) readableSessions.add(session)
 		this.records.replace(key, () => session)
 		this.useSession(key, session)
 		return session
@@ -181,9 +192,10 @@ export class SignalKeyCache {
 		const [oldest] = recent
 		recent.delete(oldest!)
 		// only now, so the text has what someone changed in the object they were given
-		this.records.replace(oldest!, value =>
-			!(value instanceof SessionText) && isPlainJson(value) ? new SessionText(JSON.stringify(value)) : value
-		)
+		this.records.replace(oldest!, value => {
+			if (typeof value !== 'object' || value instanceof SessionText || !isPlainJson(value)) return value
+			return new SessionText(JSON.stringify(value), readableSessions.has(value))
+		})
 	}
 
 	private dropPreKey(index: number, slot: number) {
