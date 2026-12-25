@@ -1,5 +1,5 @@
 import { Boom } from '@hapi/boom'
-import { createHash, randomBytes, randomInt } from 'crypto'
+import { createHash, randomBytes, randomFillSync, randomInt } from 'crypto'
 import type Long from 'long'
 import { proto } from 'protococktail'
 const baileysVersion = [2, 3000, 1060740457]
@@ -328,7 +328,10 @@ export function promiseTimeout<T>(
  */
 export const generateMessageIDV2 = (userId?: string): string => {
 	const data = Buffer.alloc(8 + 20 + 16)
-	data.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 1000)))
+	// seconds as a 64 bit number, whose upper half stays 0 until the year 2106
+	const seconds = Math.floor(Date.now() / 1000)
+	data.writeUInt32BE(Math.floor(seconds / 0x100000000), 0)
+	data.writeUInt32BE(seconds >>> 0, 4)
 
 	if (userId) {
 		const id = jidDecode(userId)
@@ -338,11 +341,10 @@ export const generateMessageIDV2 = (userId?: string): string => {
 		}
 	}
 
-	const random = randomBytes(16)
-	random.copy(data, 28)
+	randomFillSync(data, 28, 16)
 
-	const hash = createHash('sha256').update(data).digest()
-	return '3EB0' + hash.toString('hex').toUpperCase().substring(0, 18)
+	const hash = createHash('sha256').update(data).digest('hex')
+	return '3EB0' + hash.substring(0, 18).toUpperCase()
 }
 
 // generate a random ID to attach to a message

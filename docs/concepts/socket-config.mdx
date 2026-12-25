@@ -182,6 +182,8 @@ A callback that takes a `WAMessageKey` and returns the matching `proto.IMessage`
 1. **Retry resends.** When a recipient can't decrypt a message you sent, Baileys sends it again. It first looks in its in-memory cache of recent sent messages (see [`recentMessageCache`](#recentmessagecache)) and asks `getMessage` only when the message is not there. These keys always have `fromMe: true`.
 2. **Message secrets, as a fallback.** Poll votes, event responses, encrypted reactions and comments, edits and bot replies are encrypted with the `messageSecret` of the message they point at. Since 7.2.0 Baileys stores those secrets itself (see [Message secrets](#message-secrets)) and asks `getMessage` when it has no stored secret for the message: messages it did not see, such as messages from before you upgraded, and records that were deleted or could not be read. These keys can have `fromMe: false`, for example for a poll someone else created.
 
+For retries in groups and statuses, `key.participant` is the device that asks. From 7.3.1 on, Baileys resends group messages only to members, and statuses only to the people they were sent to. After a restart it no longer knows who got a status, so if you send statuses to selected people, store that list and return `undefined` for anyone who is not on it.
+
 Return a stored message only when its `fromMe` matches the key you were given. Don't drop keys with `fromMe: false`: votes on polls you didn't create, sent before 7.2.0, would stop decrypting. Including `fromMe` in your store key does both:
 
 ```typescript
@@ -449,7 +451,7 @@ The group setting and the list of admins come from [`cachedGroupMetadata`](#cach
 |---|---|---|
 | `connectTimeoutMs` | `20_000` | Fails the connection if the WebSocket does not open within this window. |
 | `defaultQueryTimeoutMs` | `60_000` | Maximum time to wait for a response to any IQ query. Set to `undefined` to disable. |
-| `keepAliveIntervalMs` | `30_000` | Interval between keep-alive pings. If a ping can't be sent, or WhatsApp doesn't answer it within this interval plus 5 seconds, the connection closes with `DisconnectReason.connectionLost` (408), so you can reconnect. |
+| `keepAliveIntervalMs` | `30_000` | Interval between keep-alive pings. If a ping can't be sent, or WhatsApp doesn't answer it within this interval plus 5 seconds, the connection closes with `DisconnectReason.connectionLost` (408), so you can reconnect. If your process was blocked or asleep for more than about 2 seconds in between, Baileys first sends another ping and gives data that is already waiting a chance to be read. It then closes the connection if it reads nothing for about 10 more seconds, or if that ping also stays unanswered. |
 | `retryRequestDelayMs` | `250` | Delay between successive retry requests for failed messages. |
 
 ---

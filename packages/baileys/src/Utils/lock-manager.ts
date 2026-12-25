@@ -1,3 +1,4 @@
+import { LiveMap } from './live-map'
 import { makeKeyedMutex } from './make-mutex'
 
 /**
@@ -43,7 +44,7 @@ export const makeLockManager = (): LockManager => {
 	const km = makeKeyedMutex()
 
 	// Track in-flight keys for `isLocked` (a thin counter, not load-bearing).
-	const heldCounts = new Map<string, number>()
+	const heldCounts = new LiveMap<string, number>()
 	const noteHeld = (key: string) => heldCounts.set(key, (heldCounts.get(key) ?? 0) + 1)
 	const noteReleased = (key: string) => {
 		const next = (heldCounts.get(key) ?? 1) - 1
