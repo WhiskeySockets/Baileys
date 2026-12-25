@@ -1,5 +1,8 @@
 import { jest } from '@jest/globals'
-import * as crypto from 'crypto'
+import * as cryptoModule from 'crypto'
+
+/** The real functions, copied first: in Bun the import itself points to the mock once that is registered. */
+const crypto = { ...cryptoModule }
 
 /** What the next ID takes as its 16 random bytes; undefined for real ones. */
 let nextRandom: Buffer | undefined
