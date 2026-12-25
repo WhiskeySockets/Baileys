@@ -1345,12 +1345,12 @@ export const generateWAMessageFromContent = (
 	const canQuote = !isNewsletter || !quotedChat || jidNormalizedUser(quotedChat) === jidNormalizedUser(jid)
 	const rawEphemeral = options?.ephemeralExpiration !== undefined ? Number(options.ephemeralExpiration) : 0
 	const ephemeralExpiration = Number.isFinite(rawEphemeral) && rawEphemeral > 0 ? rawEphemeral : 0
+	const { ephemeralSettingTimestamp, disappearingMode } = options
+	const hasTimer =
+		!isNewsletter && (ephemeralExpiration > 0 || ephemeralSettingTimestamp !== undefined || !!disappearingMode)
 
 	// plain text has nowhere to carry contextInfo (quote, timer or audience), so send it as extended text
-	if (
-		((quoted && canQuote) || (ephemeralExpiration > 0 && !isNewsletter) || statusAudience) &&
-		typeof innerMessage.conversation === 'string'
-	) {
+	if (((quoted && canQuote) || hasTimer || statusAudience) && typeof innerMessage.conversation === 'string') {
 		innerMessage.extendedTextMessage = { text: innerMessage.conversation }
 		delete innerMessage.conversation
 	}
@@ -1401,24 +1401,17 @@ export const generateWAMessageFromContent = (
 		}
 	}
 
-	if (
-		// if we want to send a disappearing message
-		ephemeralExpiration > 0 &&
-		// and it's not a protocol message -- delete, toggle disappear message
-		key !== 'protocolMessage' &&
-		// already not converted to disappearing message
-		key !== 'ephemeralMessage' &&
-		// newsletters don't support ephemeral messages
-		!isJidNewsletter(jid)
-	) {
+	if (hasTimer && key !== 'protocolMessage' && key !== 'ephemeralMessage') {
 		const targetPayload = key ? innerMessage[key] : undefined
 		if (targetPayload && typeof targetPayload === 'object') {
-			/* @ts-ignore */
-			targetPayload.contextInfo = {
-				...((targetPayload as { contextInfo?: proto.IContextInfo | null }).contextInfo || {}),
-				expiration: ephemeralExpiration
-				//ephemeralSettingTimestamp: options.ephemeralOptions.eph_setting_ts?.toString()
-			}
+			const target = targetPayload as { contextInfo?: proto.IContextInfo | null }
+			const context = { ...target.contextInfo }
+			if (ephemeralExpiration > 0) context.expiration = ephemeralExpiration
+			// Web sends a timestamp without an expiration when the chat timer was switched off.
+			else if (options.ephemeralExpiration !== undefined) delete context.expiration
+			if (ephemeralSettingTimestamp !== undefined) context.ephemeralSettingTimestamp = ephemeralSettingTimestamp
+			if (disappearingMode) context.disappearingMode = disappearingMode
+			target.contextInfo = context
 		}
 	}
 

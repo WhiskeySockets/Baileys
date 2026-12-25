@@ -23,6 +23,7 @@ The third argument holds the options for this message only:
 |---|---|
 | `quoted` | The message to reply to. |
 | `ephemeralExpiration` | Makes the message disappear after this many seconds. See [Disappearing messages](#disappearing-messages). |
+| `ephemeralSettingTimestamp`, `disappearingMode` | When the chat's timer was set, and by whom. See [Copy the chat's timer](#copy-the-chats-timer). |
 | `scheduledTimestamp` | Has WhatsApp post the message later. See [Scheduled message](#scheduled-message). |
 | `messageId` | Uses your own message ID, so you can save it before you send. Create it with `generateMessageIDV2`. |
 | `timestamp` | The `Date` to put on the returned message. The default is now. |
@@ -288,6 +289,40 @@ await sock.sendMessage(jid, { keep: message.key })
 
 await sock.sendMessage(jid, { unkeep: message.key })
 ```
+
+### Track pins and kept messages
+
+Pins and keeps from other people arrive as messages of their own. `getPinUpdate` and `getKeepUpdate` tell you which message each one is about and what changed. Pass the last change you stored for that message, and they return `undefined` for one that is older.
+
+```typescript
+import { getKeepUpdate, getPinUpdate, normalizeMessageContent, type KeepUpdate, type PinUpdate } from 'baileys'
+
+const keeps = new Map<string, KeepUpdate>()
+const pins = new Map<string, PinUpdate>()
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+    const me = sock.user
+    if (!me) return
+
+    for (const msg of messages) {
+        const content = normalizeMessageContent(msg.message)
+        const target = content?.keepInChatMessage?.key?.id ?? content?.pinInChatMessage?.key?.id
+        if (!target) continue
+
+        const id = `${msg.key.remoteJid}:${target}`
+        const keep = getKeepUpdate(msg, me, keeps.get(id))
+        if (keep) keeps.set(id, keep) // keep.action is 'keep' or 'undo'
+
+        const pin = getPinUpdate(msg, me, pins.get(id))
+        if (pin) pins.set(id, pin) // pin.expiresAt is in Unix seconds
+    }
+})
+```
+
+- The person who sends a change also says who wrote the message. Before you save a result, find the message in your store and check that it has the same author as `keep.key` or `pin.key`: the same `fromMe` and, for other people's messages in a group, the same `participant`. Otherwise a group member could block a keep in someone else's name.
+- A pin ends at `expiresAt`. WhatsApp sends no message when that happens, so check the time yourself.
+- When the author of a message undoes a keep, `authorVeto` is `true`. After that, only the author can keep the message again.
+- `WEB_PIN_DURATION` is the 7 days WhatsApp Web uses by default. Pass it as `time` when you pin.
 
 ### Poll message
 
@@ -588,3 +623,19 @@ Send a protocol message to enable or disable disappearing messages in a chat, or
 <Note>
   `sock.fetchDisappearingDuration(jid)` queries a contact's default disappearing-message setting for new chats, not the timer configured on an existing conversation. For an existing 1:1 chat, read `ephemeralExpiration` from the chats in `messaging-history.set` and `chats.upsert`, keep it current with `chats.update`, and pass it as `ephemeralExpiration` when sending. For a group, read `ephemeralDuration` from `sock.groupMetadata(jid)`.
 </Note>
+
+### Copy the chat's timer
+
+WhatsApp's apps also send when the timer was set and who set it. The recipient's app can then tell which setting is newer. If you store your chats, pass all three values:
+
+```typescript
+import { toNumber } from 'baileys'
+
+await sock.sendMessage(jid, { text: 'hello' }, {
+    ephemeralExpiration: chat.ephemeralExpiration ?? 0,
+    ephemeralSettingTimestamp: chat.ephemeralSettingTimestamp ? toNumber(chat.ephemeralSettingTimestamp) : undefined,
+    disappearingMode: chat.disappearingMode ?? undefined
+})
+```
+
+A timer of `0` with a timestamp says that the timer was turned off at that time.

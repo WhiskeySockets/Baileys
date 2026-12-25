@@ -23,6 +23,7 @@ O terceiro argumento traz as opções só desta mensagem:
 |---|---|
 | `quoted` | A mensagem que você está respondendo. |
 | `ephemeralExpiration` | Faz a mensagem desaparecer depois desta quantidade de segundos. Veja [Mensagens que desaparecem](#mensagens-que-desaparecem). |
+| `ephemeralSettingTimestamp`, `disappearingMode` | Quando o temporizador da conversa foi definido e por quem. Veja [Copiar o temporizador da conversa](#copiar-o-temporizador-da-conversa). |
 | `scheduledTimestamp` | Pede que o WhatsApp publique a mensagem mais tarde. Veja [Mensagem programada](#mensagem-programada). |
 | `messageId` | Usa o seu próprio ID de mensagem, para você salvá-lo antes do envio. Crie-o com `generateMessageIDV2`. |
 | `timestamp` | A `Date` da mensagem retornada. O padrão é agora. |
@@ -276,6 +277,40 @@ await sock.sendMessage(jid, { keep: message.key })
 
 await sock.sendMessage(jid, { unkeep: message.key })
 ```
+
+### Acompanhar mensagens fixadas e mantidas
+
+Quando outra pessoa fixa ou mantém uma mensagem, isso chega como uma mensagem própria. `getPinUpdate` e `getKeepUpdate` dizem de qual mensagem se trata e o que mudou. Passe a última mudança que você guardou dessa mensagem, e as funções retornam `undefined` para uma mais antiga.
+
+```typescript
+import { getKeepUpdate, getPinUpdate, normalizeMessageContent, type KeepUpdate, type PinUpdate } from 'baileys'
+
+const keeps = new Map<string, KeepUpdate>()
+const pins = new Map<string, PinUpdate>()
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+    const me = sock.user
+    if (!me) return
+
+    for (const msg of messages) {
+        const content = normalizeMessageContent(msg.message)
+        const target = content?.keepInChatMessage?.key?.id ?? content?.pinInChatMessage?.key?.id
+        if (!target) continue
+
+        const id = `${msg.key.remoteJid}:${target}`
+        const keep = getKeepUpdate(msg, me, keeps.get(id))
+        if (keep) keeps.set(id, keep) // keep.action is 'keep' or 'undo'
+
+        const pin = getPinUpdate(msg, me, pins.get(id))
+        if (pin) pins.set(id, pin) // pin.expiresAt is in Unix seconds
+    }
+})
+```
+
+- Quem envia a mudança também diz quem escreveu a mensagem. Antes de guardar um resultado, procure a mensagem no seu armazenamento e confira se ela tem o mesmo autor que `keep.key` ou `pin.key`: o mesmo `fromMe` e, nas mensagens de outras pessoas em um grupo, o mesmo `participant`. Caso contrário, um membro do grupo poderia impedir que a mensagem fosse mantida em nome de outra pessoa.
+- Uma mensagem deixa de estar fixada em `expiresAt`. O WhatsApp não envia nenhuma mensagem nesse momento, então confira o horário você mesmo.
+- Quando o autor de uma mensagem desfaz a ação de mantê-la, `authorVeto` é `true`. Depois disso, só o autor pode manter a mensagem de novo.
+- `WEB_PIN_DURATION` são os 7 dias que o WhatsApp Web usa por padrão. Passe-o em `time` ao fixar.
 
 ### Enquete
 
@@ -566,3 +601,19 @@ await sock.sendMessage(jid, {
 <Note>
   `sock.fetchDisappearingDuration(jid)` consulta o timer padrão de mensagens temporárias da conta de um contato para novas conversas, e não o timer ativo de uma conversa já existente. Em uma conversa individual existente, leia `ephemeralExpiration` das conversas em `messaging-history.set` e `chats.upsert`, atualize com `chats.update` e passe esse valor em `ephemeralExpiration` ao enviar. Em um grupo, leia `ephemeralDuration` em `sock.groupMetadata(jid)`.
 </Note>
+
+### Copiar o temporizador da conversa
+
+Os aplicativos do WhatsApp também enviam quando o temporizador foi definido e quem o definiu. Assim o aplicativo do destinatário sabe qual configuração é a mais nova. Se você guarda as suas conversas, passe os três valores:
+
+```typescript
+import { toNumber } from 'baileys'
+
+await sock.sendMessage(jid, { text: 'hello' }, {
+    ephemeralExpiration: chat.ephemeralExpiration ?? 0,
+    ephemeralSettingTimestamp: chat.ephemeralSettingTimestamp ? toNumber(chat.ephemeralSettingTimestamp) : undefined,
+    disappearingMode: chat.disappearingMode ?? undefined
+})
+```
+
+Um temporizador `0` com um horário diz que o temporizador foi desativado naquele momento.

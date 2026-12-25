@@ -510,7 +510,9 @@ export const generateMdTagPrefix = () => {
 
 const STATUS_MAP: { [_: string]: proto.WebMessageInfo.Status } = {
 	sender: proto.WebMessageInfo.Status.SERVER_ACK,
+	delivery: proto.WebMessageInfo.Status.DELIVERY_ACK,
 	played: proto.WebMessageInfo.Status.PLAYED,
+	'played-self': proto.WebMessageInfo.Status.PLAYED,
 	read: proto.WebMessageInfo.Status.READ,
 	'read-self': proto.WebMessageInfo.Status.READ
 }

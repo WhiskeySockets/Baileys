@@ -927,7 +927,8 @@ const processMessage = async (
 				case proto.Message.ProtocolMessage.Type.EPHEMERAL_SETTING:
 					Object.assign(chat, {
 						ephemeralSettingTimestamp: toNumber(message.messageTimestamp),
-						ephemeralExpiration: protocolMsg.ephemeralExpiration || null
+						ephemeralExpiration: protocolMsg.ephemeralExpiration || null,
+						...(protocolMsg.disappearingMode ? { disappearingMode: protocolMsg.disappearingMode } : {})
 					})
 					break
 				case proto.Message.ProtocolMessage.Type.EPHEMERAL_SYNC_RESPONSE:
