@@ -30,8 +30,14 @@ const active = () => {}
 
 const turn = () => new Promise(resolve => setImmediate(resolve))
 const idsFrom = (first: number, count: number) => Array.from({ length: count }, (_, i) => String(first + i))
+const getNode = async (creds: AuthenticationCreds, keys: SignalKeyStore, count: number, pairs: KeyPair[]) => {
+	const result = await getPreKeysNodeWith({ creds, keys }, count, pairs)
+	if (!result) throw new Error('too few key pairs')
+	return result
+}
+
 const makeNode = async (creds: AuthenticationCreds, keys: SignalKeyStore, count = BATCH) =>
-	getPreKeysNodeWith({ creds, keys }, count, await prepareKeyPairs(countMissingPreKeys(creds, count), active))
+	getNode(creds, keys, count, await prepareKeyPairs(countMissingPreKeys(creds, count), active))
 
 const uploadedKeys = ({ node }: Awaited<ReturnType<typeof makeNode>>) =>
 	getBinaryNodeChildren(getBinaryNodeChild(node, 'list'), 'key').map(key => ({
@@ -70,7 +76,7 @@ describe('a large batch of pre-keys', () => {
 
 		expect(pairs).toHaveLength(BATCH - 100)
 		// the store of this test refuses to replace a key
-		const uploaded = uploadedKeys(await getPreKeysNodeWith({ creds, keys }, BATCH, pairs))
+		const uploaded = uploadedKeys(await getNode(creds, keys, BATCH, pairs))
 		expect(uploaded.map(({ id }) => id)).toEqual(idsFrom(1, BATCH))
 	})
 
@@ -119,7 +125,7 @@ describe('a large batch of pre-keys', () => {
 
 	it.each([
 		['a new account', {}],
-		['an account with unsent keys', { nextPreKeyId: 101 }],
+		['an account with unsent keys, some of them missing', { nextPreKeyId: 101 }],
 		['credentials older than the store', { nextPreKeyId: 51 }]
 	])('reads the store no more often than without prepared keys: %s', async (_, changes) => {
 		const creds = Object.assign(initAuthCreds(), changes)
@@ -132,15 +138,12 @@ describe('a large batch of pre-keys', () => {
 
 			const get = jest.spyOn(keys, 'get')
 			const store = addTransactionCapability(keys, logger, { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
-			const pairs = prepared ? await prepareKeyPairs(countMissingPreKeys(creds, BATCH), active) : []
+			const pairs = prepared ? await prepareKeyPairs(BATCH, active) : []
 			const { node } = await store.transaction(
-				() =>
-					prepared
-						? getPreKeysNodeWith({ creds, keys: store }, BATCH, pairs)
-						: getNextPreKeysNode({ creds, keys: store }, BATCH),
+				() => (prepared ? getNode(creds, store, BATCH, pairs) : getNextPreKeysNode({ creds, keys: store }, BATCH)),
 				'test'
 			)
-			expect(getBinaryNodeChildren(getBinaryNodeChild(node, 'list'), 'key').length).toBeGreaterThan(BATCH - 100)
+			expect(getBinaryNodeChildren(getBinaryNodeChild(node, 'list'), 'key')).toHaveLength(BATCH)
 			return get.mock.calls
 		}
 
@@ -178,7 +181,7 @@ describe('a large batch of pre-keys', () => {
 			await turn()
 		}
 
-		const uploaded = uploadedKeys(await getPreKeysNodeWith({ creds, keys }, BATCH, await batch))
+		const uploaded = uploadedKeys(await getNode(creds, keys, BATCH, await batch))
 
 		expect(taken).toBeGreaterThan(1)
 		expect(uploaded.map(({ id }) => id)).toEqual(idsFrom(taken + 1, BATCH))
@@ -197,7 +200,7 @@ describe('a large batch of pre-keys', () => {
 		for (const [id, key] of before) expect(preKeys.get(id)).toBe(key)
 	})
 
-	it('saves nothing under IDs it then skips', async () => {
+	it('saves nothing if there are too few pairs for the IDs it can use', async () => {
 		const creds = initAuthCreds()
 		const { keys, preKeys } = makeStore()
 		// 100 saved keys the server never confirmed, so only the rest is made
@@ -209,8 +212,13 @@ describe('a large batch of pre-keys', () => {
 		// another process has saved a key that no pair is meant for
 		await keys.set({ 'pre-key': { 900: Curve.generateKeyPair() } })
 
-		const uploaded = uploadedKeys(await getPreKeysNodeWith({ creds, keys }, BATCH, pairs))
+		const made = jest.spyOn(Curve, 'generateKeyPair')
+		expect(await getPreKeysNodeWith({ creds, keys }, BATCH, pairs)).toBeUndefined()
+		expect(new Set(preKeys.keys())).toEqual(new Set([...idsFrom(1, 101), '900']))
+		expect(made).not.toHaveBeenCalled()
 
+		pairs.push(...(await prepareKeyPairs(BATCH - pairs.length, active)))
+		const uploaded = uploadedKeys(await getNode(creds, keys, BATCH, pairs))
 		expect(uploaded.map(({ id }) => id)).toEqual(idsFrom(901, BATCH))
 		expect(new Set(preKeys.keys())).toEqual(new Set([...idsFrom(1, 101), '900', ...idsFrom(901, BATCH)]))
 	})

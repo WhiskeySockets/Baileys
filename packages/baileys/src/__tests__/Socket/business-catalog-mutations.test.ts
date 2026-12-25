@@ -109,6 +109,87 @@ describe('business catalog mutations over Facebook GraphQL', () => {
 		fetchMock.mockReset()
 	})
 
+	it('writes collection changes as owner with exact field names and review status', async () => {
+		serveTokens(['token', 'actor'])
+		const collection = { id: 'c', status_info: { status: 'PENDING' } }
+		const saved = { id: 'c', reviewStatus: 'PENDING' }
+		for (const data of [
+			{ xfb_whatsapp_catalog_create_collection: { collection } },
+			{ xfb_whatsapp_catalog_update_collection: { collection } },
+			{ xfb_whatsapp_catalog_update_collection_list: { success: true } },
+			{ xfb_whatsapp_catalog_delete_collections: { success: true } }
+		])
+			fetchMock.mockResolvedValueOnce(graphResponse({ data }))
+		expect(await sock.createCollection('Bread', ['a'], 's')).toEqual(saved)
+		expect(await sock.updateCollection('c', { name: 'Loaves', add: ['b'], remove: ['a'] })).toEqual(saved)
+		await sock.reorderCollections([{ id: 'c', fromIndex: 1, toIndex: 0 }])
+		await sock.deleteCollections(['c', 'd'])
+		const requests = [
+			[
+				'29361942130088470',
+				{ collection: { name: 'Bread', product_ids: ['a'], biz_jid: ME_LID, catalog_session_id: 's' } }
+			],
+			[
+				'24486970300891371',
+				{ collection: { id: 'c', name: 'Loaves', biz_jid: ME_LID, add: { ids: ['b'] }, remove: { ids: ['a'] } } }
+			],
+			['9930298893688430', { biz_jid: ME_LID, move: [{ collection_id: 'c', from_index: 1, to_index: 0 }] }],
+			['29970196299234260', { collections: { collection_ids: ['c', 'd'], biz_jid: ME_LID } }]
+		] as const
+		requests.forEach(([doc, input], i) => {
+			expect(sentGraph(i).url).toBe(FACEBOOK_GRAPHQL_ENDPOINT)
+			expect(sentGraph(i).body.doc_id).toBe(doc)
+			expect(sentGraph(i).body.variables).toEqual({ input: { actor_id: 'actor', ...input } })
+		})
+	})
+
+	it('rejects empty or conflicting edits before requesting a token and fails closed on missing confirmations', async () => {
+		const invalid = { output: { statusCode: 400 } }
+		await expect(sock.createCollection('Empty', [])).rejects.toMatchObject(invalid)
+		await expect(sock.updateCollection('c', { add: ['a'], remove: ['a'] })).rejects.toMatchObject(invalid)
+		await expect(sock.deleteCollections([])).rejects.toMatchObject(invalid)
+		await expect(sock.reorderCollections([{ id: 'c', fromIndex: -1, toIndex: 2 }])).rejects.toMatchObject(invalid)
+		expect(query).not.toHaveBeenCalled()
+		serveTokens(['token', 'actor'])
+		const missing = { output: { statusCode: 502 } }
+		fetchMock.mockImplementation(async () =>
+			graphResponse({ data: { xfb_whatsapp_catalog_delete_collections: { success: false } } })
+		)
+		await expect(sock.createCollection('Bread', ['a'])).rejects.toMatchObject(missing)
+		await expect(sock.updateCollection('c', { name: 'Bread' })).rejects.toMatchObject(missing)
+		await expect(sock.deleteCollections(['c'])).rejects.toMatchObject(missing)
+		await expect(sock.reorderCollections([{ id: 'c', fromIndex: 1, toIndex: 2 }])).rejects.toMatchObject(missing)
+	})
+
+	it('inverts visibility for is_hidden and requires confirmation', async () => {
+		serveTokens(['token', 'actor'])
+		for (const visible of [true, false]) {
+			fetchMock.mockResolvedValueOnce(
+				graphResponse({ data: { xfb_whatsapp_catalog_product_visibility_update: { success: visible } } })
+			)
+			const result = sock.setProductVisibility('p', visible)
+			if (visible) await result
+			else await expect(result).rejects.toMatchObject({ output: { statusCode: 502 } })
+			const { url, body } = sentGraph(visible ? 0 : 1)
+			expect(url).toBe(FACEBOOK_GRAPHQL_ENDPOINT)
+			expect(body.doc_id).toBe('9665162096898581')
+			expect(body.variables).toEqual({
+				input: { actor_id: 'actor', jid: ME_LID, products: [{ product_id: 'p', is_hidden: !visible }] }
+			})
+		}
+	})
+
+	it('accepts false as a cart setting and rejects an absent value', async () => {
+		serveTokens(['token', 'actor'])
+		fetchMock
+			.mockResolvedValueOnce(graphResponse({ data: { xfb_whatsapp_smb_commerce_settings: { cart_enabled: false } } }))
+			.mockResolvedValueOnce(graphResponse({ data: {} }))
+		await expect(sock.setCartEnabled(false)).resolves.toBe(false)
+		expect(sentGraph(0).body.doc_id).toBe('9797519763673469')
+		expect(sentGraph(0).body.variables).toEqual({ input: { actor_id: 'actor', biz_jid: ME_LID, cart_enabled: false } })
+		await expect(sock.setCartEnabled(true)).rejects.toMatchObject({ output: { statusCode: 502 } })
+	})
+
 	afterAll(() => fetchMock.mockRestore())
 
 	it('uses the doc ids WA Web ships', () => {

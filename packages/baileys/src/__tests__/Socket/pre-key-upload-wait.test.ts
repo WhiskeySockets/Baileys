@@ -57,7 +57,7 @@ jest.unstable_mockModule('../../Utils/pre-key-batch', () => ({
 
 const { default: makeWASocket } = await import('../../Socket')
 const { initAuthCreds } = await import('../../Utils/auth-utils')
-const { signedKeyPair } = await import('../../Utils/crypto')
+const { Curve, signedKeyPair } = await import('../../Utils/crypto')
 const { decodeBinaryNode, getAllBinaryNodeChildren, S_WHATSAPP_NET } = await import('../../WABinary')
 
 /** The Noise handshake never runs, so outgoing frames are unencrypted: [intro][3-byte length][node] */
@@ -76,9 +76,10 @@ describe('an upload that waits until other accounts have made their pre-keys', (
 		teardown = undefined
 		onKeysMade = undefined
 		keysMade = 0
+		jest.restoreAllMocks()
 	})
 
-	const setup = (saved = 0) => {
+	const setup = (saved = 0, missingId = '') => {
 		const creds = Object.assign(initAuthCreds(), { nextPreKeyId: saved + 1 })
 		const pair = creds.noiseKey
 		creds.me = { id: '1234567890:1@s.whatsapp.net', name: 'Test User' }
@@ -87,7 +88,11 @@ describe('an upload that waits until other accounts have made their pre-keys', (
 			...defaults.DEFAULT_CONNECTION_CONFIG,
 			auth: {
 				creds,
-				keys: { get: async (_type, ids) => Object.fromEntries(saved ? ids.map(id => [id, pair as never]) : []), set }
+				keys: {
+					get: async (_type, ids) =>
+						Object.fromEntries(ids.filter(id => +id <= saved && id !== missingId).map(id => [id, pair as never])),
+					set
+				}
 			},
 			markOnlineOnConnect: false
 		})
@@ -151,6 +156,30 @@ describe('an upload that waits until other accounts have made their pre-keys', (
 		expect(requests).toEqual(['digest', 'registration'])
 		expect(keysMade).toBe(0)
 		expect(creds).toMatchObject({ nextPreKeyId: count + 1, firstUnuploadedPreKeyId: count + 1 })
+	})
+
+	it.each([
+		['upload', defaults.INITIAL_PREKEY_COUNT],
+		['upload', 100],
+		['repair', defaults.INITIAL_PREKEY_COUNT],
+		['repair', 100]
+	])('makes a whole batch, a few at a time, if a key is missing: %s after %i saved keys', async (kind, saved) => {
+		const count = defaults.INITIAL_PREKEY_COUNT
+		const { sock, set, requests, finishOthers, creds } = setup(saved, '5')
+		const made = jest.spyOn(Curve, 'generateKeyPair')
+		finishOthers()
+
+		await (kind === 'repair' ? sock.digestKeyBundle() : sock.uploadPreKeys())
+
+		expect(requests).toEqual(kind === 'repair' ? ['digest', 'registration'] : ['registration'])
+		expect(keysMade).toBe(count)
+		// none are made while the lock is held
+		expect(made).toHaveBeenCalledTimes(count)
+		expect(set).toHaveBeenCalledTimes(1)
+		const firstId = creds.nextPreKeyId - count
+		if (kind === 'repair') expect(firstId).toBeGreaterThan(saved)
+		else expect(firstId).toBe(saved + 1)
+		expect(creds.firstUnuploadedPreKeyId).toBe(creds.nextPreKeyId)
 	})
 
 	it('still happens if it joined a repair that is dropped', async () => {

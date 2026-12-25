@@ -47,6 +47,7 @@ import {
 	getCodeFromWSError,
 	getErrorCodeFromStreamError,
 	getPairingCodePlatform,
+	getPreKeys,
 	makeEventBuffer,
 	makeNoiseHandler,
 	promiseTimeout,
@@ -969,7 +970,8 @@ export const makeSocket = (config: SocketConfig) => {
 
 		const assertActive = () => assertPreKeysConnection(connection)
 
-		const uploadLogic = async (pairs: KeyPair[], retryCount: number): Promise<void> => {
+		/** Resolves with false if it needs more key pairs, up to `count`. Nothing is saved or sent then. */
+		const uploadLogic = async (pairs: KeyPair[], retryCount: number): Promise<boolean> => {
 			logger.info({ count, retryCount }, 'uploading pre-keys')
 
 			if (!pendingNode) {
@@ -978,13 +980,26 @@ export const makeSocket = (config: SocketConfig) => {
 					logger.debug({ requestedCount: count }, 'generating pre-keys with requested count')
 					// In this transaction, so no other allocation can put `nextPreKeyId` back. The node is made from the live
 					// `creds`, as the signed key can change while the keys are made.
-					if (isRepair) ev.emit('creds.update', reserveRepairPreKeyIds(creds, count))
-					const { allocUpdate, commitUpdate, node } = await getPreKeysNodeWith({ creds, keys }, count, pairs)
+					if (isRepair) {
+						const { nextPreKeyId, firstUnuploadedPreKeyId: first } = creds
+						const waiting = nextPreKeyId - first >= count ? await getPreKeys(keys, first, first + count) : {}
+						// a batch with a missing key can't be sent again, so the repair starts at a random ID like the others
+						if (Object.keys(waiting).length < count) {
+							if (pairs.length < count) return undefined
+							const repairCreds = { ...creds, firstUnuploadedPreKeyId: nextPreKeyId }
+							ev.emit('creds.update', reserveRepairPreKeyIds(repairCreds, count))
+						}
+					}
+
+					const prepared = await getPreKeysNodeWith({ creds, keys }, count, pairs)
+					if (!prepared) return undefined
+					const { allocUpdate, commitUpdate, node } = prepared
 					// Allocation half: commit immediately so parallel generation
 					// never collides on the same id range.
 					ev.emit('creds.update', allocUpdate)
 					return { node, commitUpdate }
 				}, creds?.me?.id || 'upload-pre-keys')
+				if (!generated) return false
 				pendingNode = generated.node
 				pendingCommit = generated.commitUpdate
 			}
@@ -1026,6 +1041,7 @@ export const makeSocket = (config: SocketConfig) => {
 					firstUnuploadedPreKeyId,
 					...(isRepair && isSentKeyCurrent() && { lastPreKeyRepairTimestamp: unixTimestampSeconds() })
 				})
+				return true
 			} catch (uploadError) {
 				logger.error({ uploadError: (uploadError as Error).toString(), count }, 'Failed to upload pre-keys to server')
 
@@ -1055,18 +1071,27 @@ export const makeSocket = (config: SocketConfig) => {
 			// outside the transaction, so that a retry receipt can take its one key in the meantime.
 			// A repair makes a whole batch, but sends one again that is saved and never arrived
 			const pairs = await prepareKeyPairs(isRepair && missing > 0 ? count : missing, assertActive)
-			// the signed key can have changed since the check that found the mismatch
-			if (isRepairNeeded && !isRepairNeeded()) return false
-			// the time starts here, as the wait can be long when many accounts make keys
-			await Promise.race([
-				uploadLogic(pairs, 0),
-				new Promise<void>((_, reject) => {
-					uploadTimer = setTimeout(
-						() => reject(new Boom('Pre-key upload timeout', { statusCode: 408 })),
-						UPLOAD_TIMEOUT
-					)
-				})
-			])
+			let isUploaded = false
+			while (!isUploaded) {
+				// the signed key can have changed since the check that found the mismatch
+				if (isRepairNeeded && !isRepairNeeded()) return false
+				// the time starts here, as the wait can be long when many accounts make keys
+				isUploaded = await Promise.race([
+					uploadLogic(pairs, 0),
+					new Promise<never>((_, reject) => {
+						uploadTimer = setTimeout(
+							() => reject(new Boom('Pre-key upload timeout', { statusCode: 408 })),
+							UPLOAD_TIMEOUT
+						)
+					})
+				])
+				if (!isUploaded) {
+					// IDs had to be left behind, so the upload needs a whole batch
+					clearTimeout(uploadTimer)
+					pairs.push(...(await prepareKeyPairs(count - pairs.length, assertActive)))
+				}
+			}
+
 			return true
 		}
 

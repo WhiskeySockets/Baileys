@@ -1,7 +1,8 @@
 import type { AuthenticationCreds, AuthenticationState, KeyPair, SignalKeyStore } from '../Types'
 import { Curve } from './crypto'
 import { makeMutex } from './make-mutex'
-import { getNextPreKeysNode, getPreKeys } from './signal'
+import { findPreKeyIds } from './pre-key-ids'
+import { getNextPreKeysNode } from './signal'
 
 /** How many pre-keys are made before the event loop gets to do other things. They take about 5 ms. */
 export const PRE_KEYS_PER_TURN = 100
@@ -52,32 +53,22 @@ export const prepareKeyPairs = async (missing: number, assertActive: () => void)
  * @param state - your credentials and keys
  * @param count - how many keys to upload
  * @param pairs - from {@link prepareKeyPairs}
- * @returns the stanza, and the two changes for the credentials
+ * @returns the stanza, and the two changes for the credentials. Or nothing, if there are too few pairs. `count` pairs
+ * are always enough
  */
 export const getPreKeysNodeWith = async ({ creds, keys }: AuthenticationState, count: number, pairs: KeyPair[]) => {
-	const { nextPreKeyId, firstUnuploadedPreKeyId } = creds
-	// more than there are pairs if a retry receipt has left older unsent keys behind in the meantime
-	const missing = countMissingPreKeys(creds, count)
-	if (!pairs.length || missing <= 0) return getNextPreKeysNode({ creds, keys }, count)
+	const { first, next, stored } = await findPreKeyIds({ creds, keys }, count)
+	const missing = Math.max(countMissingPreKeys({ nextPreKeyId: next, firstUnuploadedPreKeyId: first }, count), 0)
+	if (pairs.length < missing) return undefined
 
-	const end = firstUnuploadedPreKeyId + count
-	const stored = await getPreKeys(keys, firstUnuploadedPreKeyId, end)
-	// a transaction asks the store again for keys it doesn't have, so these IDs are answered from the read above
-	const readOnce: SignalKeyStore = {
-		...keys,
-		get: (async (type, ids) =>
-			type === 'pre-key' && ids.every(id => Number(id) < end) ? stored : keys.get(type, ids)) as SignalKeyStore['get']
-	}
-
-	for (let id = nextPreKeyId; id < end; id++) {
-		// The store is ahead of these credentials and the IDs have to change. This is rare and makes new keys.
-		if (stored[id]) return getNextPreKeysNode({ creds, keys: readOnce }, count)
-	}
-
-	const newPreKeys = Object.fromEntries(pairs.slice(0, missing).map((pair, i) => [nextPreKeyId + i, pair]))
+	const newPreKeys = Object.fromEntries(pairs.slice(0, missing).map((pair, i) => [next + i, pair]))
 	await keys.set({ 'pre-key': newPreKeys })
-	Object.assign(stored, newPreKeys)
+	const preKeys = { ...stored, ...newPreKeys }
 	// saved and not uploaded, like the keys left over from an upload that failed
-	const saved = { ...creds, nextPreKeyId: nextPreKeyId + Math.min(pairs.length, missing) }
-	return getNextPreKeysNode({ creds: saved, keys: readOnce }, count)
+	const saved = { ...creds, nextPreKeyId: next + missing, firstUnuploadedPreKeyId: first }
+	const savedKeys: SignalKeyStore = { ...keys, get: (async () => preKeys) as SignalKeyStore['get'] }
+	const result = await getNextPreKeysNode({ creds: saved, keys: savedKeys }, count)
+	// when IDs were skipped, an upload that fails must not go back to them
+	if (first > creds.firstUnuploadedPreKeyId) result.allocUpdate.firstUnuploadedPreKeyId = first
+	return result
 }

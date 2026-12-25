@@ -24,6 +24,7 @@ import {
 import type { DeviceListData, ParsedDeviceInfo, USyncQueryResultList } from '../WAUSync'
 import { Curve, generateSignalPubKey } from './crypto'
 import { encodeBigEndian } from './generics'
+import { findPreKeyIds } from './pre-key-ids'
 
 function chunk<T>(array: T[], size: number): T[][] {
 	const chunks: T[][] = []
@@ -310,19 +311,13 @@ export const getNextPreKeys = async (
 	{ creds, keys }: AuthenticationState,
 	count: number
 ): Promise<{ update: Partial<AuthenticationCreds>; preKeys: { [id: string]: KeyPair } }> => {
-	const { newPreKeys, lastPreKeyId, preKeysRange } = generateOrGetPreKeys(creds, count)
-	const stored = await getPreKeys(keys, preKeysRange[0], preKeysRange[0] + preKeysRange[1])
-
-	const taken = Object.keys(newPreKeys).filter(id => stored[id])
-	if (taken.length) {
-		// these credentials are older than the store, so continue after the keys it has
-		const nextPreKeyId = Math.max(...taken.map(Number)) + 1
-		return getNextPreKeys({ creds: { ...creds, nextPreKeyId, firstUnuploadedPreKeyId: nextPreKeyId }, keys }, count)
-	}
+	const { first, next, stored } = await findPreKeyIds({ creds, keys }, count)
+	const ids = { nextPreKeyId: next, firstUnuploadedPreKeyId: first }
+	const { newPreKeys, lastPreKeyId } = generateOrGetPreKeys({ ...creds, ...ids }, count)
 
 	const update: Partial<AuthenticationCreds> = {
-		nextPreKeyId: Math.max(lastPreKeyId + 1, creds.nextPreKeyId),
-		firstUnuploadedPreKeyId: Math.max(creds.firstUnuploadedPreKeyId, lastPreKeyId + 1)
+		nextPreKeyId: Math.max(lastPreKeyId + 1, next),
+		firstUnuploadedPreKeyId: Math.max(first, lastPreKeyId + 1)
 	}
 
 	await keys.set({ 'pre-key': newPreKeys })
