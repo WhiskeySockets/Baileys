@@ -77,6 +77,9 @@ describe.each(DRIVERS)('useSqliteAuthState safety (%s)', driver => {
 		await fs.rm(dir, { recursive: true, force: true })
 	})
 
+	// better-sqlite3 sees a URI as a file name
+	const itWithUris = driver === 'better-sqlite3' ? it.skip : it
+
 	it('writes per-account rows that every older version can read, so a rollback keeps all keys', async () => {
 		const data = everyType()
 		const store = await useSqliteAuthState({ dbPath: file('a.db'), driver })
@@ -218,6 +221,33 @@ describe.each(DRIVERS)('useSqliteAuthState safety (%s)', driver => {
 		}
 
 		store.close()
+	})
+
+	it.each([undefined, 'a'])(
+		'reads many records at once with a NUL character in one ID (account %s)',
+		async accountId => {
+			const store = await useSqliteAuthState({ dbPath: file('nul.db'), driver, accountId })
+			await store.state.keys.set({ session: { n: bytes(1), 'n\0tail': bytes(2) } })
+			for (const count of [5, 6, 70]) {
+				const others = Array.from({ length: count }, (_, i) => `missing-${i}`)
+				const found = await store.state.keys.get('session', ['n', 'n\0tail', ...others])
+				expect(comparable(found)).toEqual(comparable({ n: bytes(1), 'n\0tail': bytes(2) }))
+			}
+
+			store.close()
+		}
+	)
+
+	itWithUris('lists and deletes the accounts of a database given as a URI', async () => {
+		const path = file('with space.db')
+		const dbPath = `file:${path.replaceAll(' ', '%20')}?mode=rwc`
+		const store = await useSqliteAuthState({ dbPath, driver, accountId: 'a' })
+		await store.saveCreds()
+		expect(await listSqliteAuthStateAccounts({ dbPath, driver })).toEqual(['a'])
+		store.close()
+		expect(await listSqliteAuthStateAccounts({ dbPath })).toEqual(['a'])
+		expect(await deleteSqliteAuthStateAccount({ dbPath, driver, accountId: 'a' })).toBe(true)
+		expect(await listSqliteAuthStateAccounts({ dbPath: path, driver })).toEqual([])
 	})
 
 	it('opens the file only a few times when many accounts start together', async () => {
@@ -495,5 +525,178 @@ describe.each(DRIVERS)('useSqliteAuthState safety (%s)', driver => {
 		} finally {
 			sqliteDriverLoaders[driver] = load as never
 		}
+	})
+})
+
+const builtIn = DRIVERS.filter(driver => driver !== 'better-sqlite3')
+const describeBuiltIn = builtIn.length ? describe : describe.skip
+describeBuiltIn.each(builtIn.length ? builtIn : ['no built-in driver' as SqliteAuthStateDriver])(
+	'a failed SQLite write that cannot be rolled back (%s)',
+	driver => {
+		let dir: string
+		let failsNow = false
+		const load = sqliteDriverLoaders[driver]
+		beforeEach(async () => {
+			dir = await fs.mkdtemp(join(tmpdir(), 'baileys-sqlite-rollback-'))
+		})
+
+		afterEach(async () => {
+			Object.assign(sqliteDriverLoaders, { [driver]: load })
+			await fs.rm(dir, { recursive: true, force: true })
+		})
+
+		/** The next write fails at its COMMIT, and so does the ROLLBACK after it. */
+		const makeFaulty = async () => {
+			const Database = (await load()) as new (path: string) => NodeSqliteDatabase
+			return class extends Database {
+				override exec(sql: string) {
+					if (failsNow && sql === 'COMMIT') throw new Error('disk I/O error')
+					if (failsNow && sql === 'ROLLBACK') {
+						failsNow = false
+						throw new Error('no rollback')
+					}
+
+					return super.exec(sql)
+				}
+			}
+		}
+
+		it.each([undefined, 'a'])('never reports a later write as saved (account %s)', async accountId => {
+			const Faulty = await makeFaulty()
+			Object.assign(sqliteDriverLoaders, { [driver]: async () => Faulty })
+			const dbPath = join(dir, 'own.db')
+			const store = await useSqliteAuthState({ dbPath, driver, accountId })
+			await store.state.keys.set({ session: { before: bytes(1) } })
+			failsNow = true
+			await expect(store.state.keys.set({ session: { failed: bytes(2) } })).rejects.toThrow('disk I/O error')
+
+			const closed = 'its SQLite connection was closed'
+			await expect(store.state.keys.set({ session: { after: bytes(3) } })).rejects.toThrow(closed)
+			await expect(store.saveCreds()).rejects.toThrow(closed)
+			await expect(store.state.keys.get('session', ['before'])).rejects.toThrow(closed)
+
+			// the file is free again, also for another account of it
+			const next = await useSqliteAuthState({ dbPath, driver, accountId })
+			await next.state.keys.set({ session: { next: bytes(4) } })
+			store.close()
+			const found = await next.state.keys.get('session', ['before', 'failed', 'after', 'next'])
+			expect(Object.keys(found).sort()).toEqual(['before', 'next'])
+			next.close()
+		})
+
+		it('rejects writes on a handle of the application until the application has rolled back', async () => {
+			const Faulty = await makeFaulty()
+			const database = new Faulty(join(dir, 'app.db'))
+			const store = await useSqliteAuthState({ dbPath: 'unused', database, accountId: 'a' })
+			failsNow = true
+			await expect(store.state.keys.set({ session: { failed: bytes(1) } })).rejects.toThrow('disk I/O error')
+			await expect(store.state.keys.set({ session: { after: bytes(2) } })).rejects.toThrow('Roll it back first')
+			await expect(store.saveCreds()).rejects.toThrow('Roll it back first')
+
+			database.exec('ROLLBACK')
+			await store.state.keys.set({ session: { next: bytes(3) } })
+			expect(Object.keys(await store.state.keys.get('session', ['failed', 'after', 'next']))).toEqual(['next'])
+			store.close()
+			database.close()
+		})
+	}
+)
+
+const describeTwoLibraries = !isBun && DRIVERS.length > 1 ? describe : describe.skip
+describeTwoLibraries('two SQLite libraries in one process', () => {
+	const pairs = [
+		['node:sqlite', 'better-sqlite3'],
+		['better-sqlite3', 'node:sqlite']
+	] as const
+	let dir: string
+	const warnings: string[] = []
+	const onWarning = (warning: Error & { code?: string }) => {
+		if (warning.code === 'BAILEYS_MIXED_SQLITE_LIBRARIES') warnings.push(warning.message)
+	}
+
+	const nextTurn = () => new Promise(resolve => setImmediate(resolve))
+	const loaders = { ...sqliteDriverLoaders }
+	/** The drivers that were loaded since the start of the test. */
+	let loaded: SqliteAuthStateDriver[]
+
+	beforeEach(async () => {
+		dir = await fs.mkdtemp(join(tmpdir(), 'baileys-sqlite-libraries-'))
+		process.on('warning', onWarning)
+		warnings.length = 0
+		loaded = []
+		for (const driver of ['node:sqlite', 'better-sqlite3'] as const) {
+			Object.assign(sqliteDriverLoaders, {
+				[driver]: () => {
+					loaded.push(driver)
+					return loaders[driver]()
+				}
+			})
+		}
+	})
+
+	afterEach(async () => {
+		process.off('warning', onWarning)
+		Object.assign(sqliteDriverLoaders, loaders)
+		await fs.rm(dir, { recursive: true, force: true })
+	})
+
+	describe.each(pairs)('%s, then %s', (first, second) => {
+		it('opens a file with the library of the handle the application passed, whatever path leads to it', async () => {
+			const path = join(dir, 'shared.db')
+			const raw = await openRaw(first, path)
+			const a = await useSqliteAuthState({ dbPath: path, database: raw.db, accountId: 'a' })
+			await fs.symlink(path, join(dir, 'link.db'))
+			loaded = []
+			for (const dbPath of [path, `${dir}/./shared.db`, join(dir, 'link.db')]) {
+				const b = await useSqliteAuthState({ dbPath, driver: second, accountId: 'b' })
+				await b.saveCreds()
+				b.close()
+				expect(await listSqliteAuthStateAccounts({ dbPath, driver: second })).toEqual(['b'])
+				expect(await deleteSqliteAuthStateAccount({ dbPath, driver: second, accountId: 'b' })).toBe(true)
+			}
+
+			expect(new Set(loaded)).toEqual(new Set([first]))
+			a.close()
+			raw.close()
+
+			// nothing has it open any more
+			loaded = []
+			expect(await listSqliteAuthStateAccounts({ dbPath: path, driver: second })).toEqual([])
+			expect(loaded).toEqual([second])
+			await nextTurn()
+			expect(warnings).toEqual([])
+		})
+
+		it.each([undefined, 'b'])('opens a file with the library of another state (account %s)', async accountId => {
+			const path = join(dir, 'own.db')
+			const a = await useSqliteAuthState({ dbPath: path, driver: first, accountId: 'a' })
+			loaded = []
+			const b = await useSqliteAuthState({ dbPath: path, driver: second, accountId })
+			await Promise.all([a.saveCreds(), b.saveCreds()])
+			expect(loaded).toEqual([first])
+			a.close()
+			b.close()
+		})
+
+		it('warns when the application passes handles of both, and deletes no account then', async () => {
+			const path = join(dir, 'handles.db')
+			const [one, two] = [await openRaw(first, path), await openRaw(second, path)]
+			const a = await useSqliteAuthState({ dbPath: path, database: one.db, accountId: 'a' })
+			await a.saveCreds()
+			await nextTurn()
+			expect(warnings).toEqual([])
+			const b = await useSqliteAuthState({ dbPath: path, database: two.db, accountId: 'b' })
+			await nextTurn()
+			expect(warnings).toEqual([expect.stringContaining(`${first} and ${second}`)])
+
+			const both = 'Two SQLite libraries have the same database open'
+			await expect(deleteSqliteAuthStateAccount({ dbPath: path, accountId: 'a' })).rejects.toThrow(both)
+			await expect(listSqliteAuthStateAccounts({ dbPath: path })).rejects.toThrow(both)
+			a.close()
+			b.close()
+			two.close()
+			expect(await deleteSqliteAuthStateAccount({ dbPath: path, accountId: 'a' })).toBe(true)
+			one.close()
+		})
 	})
 })

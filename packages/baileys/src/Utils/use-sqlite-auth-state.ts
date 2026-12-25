@@ -2,7 +2,8 @@
 // unconditionally. The runtime `import('better-sqlite3')` below remains lazy.
 import type BetterSqlite3Module from 'better-sqlite3'
 import { createHash } from 'crypto'
-import { existsSync, statSync } from 'fs'
+import { existsSync, realpathSync, statSync } from 'fs'
+import { resolve } from 'path'
 import { proto } from 'protococktail'
 import type { AuthenticationCreds, AuthenticationState, SignalDataTypeMap } from '../Types'
 import { initAuthCreds } from './auth-utils'
@@ -85,6 +86,10 @@ interface SqliteConnection {
 	prepare(sql: string): SqliteStatement
 	/** Runs `fn` inside `BEGIN IMMEDIATE … COMMIT`; any throw rolls the whole call back. */
 	immediateTransaction<A>(fn: (arg: A) => void): (arg: A) => void
+	/** Whether a transaction is open. */
+	inTransaction(): boolean
+	/** Set when a failed call could not be rolled back, so its transaction is still open. */
+	stuck?: { cause: unknown }
 	close(): void
 }
 
@@ -96,24 +101,36 @@ const isBetterSqliteDatabase = (db: SqliteDatabaseHandle): db is BetterSqliteDat
 const isBunSqliteDatabase = (db: SqliteDatabaseHandle): db is BunSqliteDatabase =>
 	typeof (db as BunSqliteDatabase).inTransaction === 'boolean'
 
-const wrapBetterSqlite = (db: BetterSqliteDatabase): SqliteConnection => ({
-	driver: 'better-sqlite3',
-	exec: sql => {
-		db.exec(sql)
-	},
-	prepare: sql => db.prepare(sql),
-	// better-sqlite3's `transaction()` defaults to DEFERRED: the write lock
-	// is only taken on the first writing statement, which under concurrency
-	// can produce `SQLITE_BUSY` when two callers race to upgrade. The
-	// `.immediate` flavour takes the write lock up front.
-	immediateTransaction: fn => {
-		const tx = db.transaction(fn)
-		return arg => tx.immediate(arg)
-	},
-	close: () => {
-		db.close()
+const wrapBetterSqlite = (db: BetterSqliteDatabase): SqliteConnection => {
+	const connection: SqliteConnection = {
+		driver: 'better-sqlite3',
+		exec: sql => {
+			db.exec(sql)
+		},
+		prepare: sql => db.prepare(sql),
+		// better-sqlite3's `transaction()` defaults to DEFERRED: the write lock
+		// is only taken on the first writing statement, which under concurrency
+		// can produce `SQLITE_BUSY` when two callers race to upgrade. The
+		// `.immediate` flavour takes the write lock up front.
+		immediateTransaction: fn => {
+			const tx = db.transaction(fn)
+			return arg => {
+				const isNested = db.inTransaction
+				try {
+					tx.immediate(arg)
+				} catch (cause) {
+					if (!isNested && db.inTransaction) connection.stuck = { cause }
+					throw cause
+				}
+			}
+		},
+		inTransaction: () => db.inTransaction,
+		close: () => {
+			db.close()
+		}
 	}
-})
+	return connection
+}
 
 /**
  * Starts a `BEGIN IMMEDIATE` transaction. Returns false when a transaction is
@@ -161,56 +178,73 @@ const runInSavepoint = (db: NodeSqliteDatabase | BunSqliteDatabase, fn: () => vo
 const wrapBuiltinSqlite = (
 	db: NodeSqliteDatabase | BunSqliteDatabase,
 	driver: 'node:sqlite' | 'bun:sqlite'
-): SqliteConnection => ({
-	driver,
-	exec: sql => {
-		db.exec(sql)
-	},
-	prepare: sql => {
-		const stmt = db.prepare(sql)
-		return {
-			get: (...params) => stmt.get(...params),
-			run: (...params) => stmt.run(...params),
-			// a handle typed by an application may lack `all`
-			all: (...params) => (stmt.all ? stmt.all(...params) : [...{ [Symbol.iterator]: () => stmt.iterate(...params) }])
-		}
-	},
-	// `DatabaseSync` has no transaction helper, so do what better-sqlite3's
-	// `.immediate` does: take the write lock up front and commit or roll
-	// back the whole call. Inside a transaction the caller opened, nest
-	// through a savepoint like better-sqlite3 does.
-	immediateTransaction: fn => arg => {
-		if (!beginImmediate(db)) {
-			runInSavepoint(db, () => fn(arg))
-			return
-		}
-
-		try {
-			fn(arg)
-			db.exec('COMMIT')
-		} catch (err) {
-			try {
-				db.exec('ROLLBACK')
-			} catch {
-				// SQLite may already have rolled back; the original error wins.
+): SqliteConnection => {
+	const connection: SqliteConnection = {
+		driver,
+		exec: sql => {
+			db.exec(sql)
+		},
+		prepare: sql => {
+			const stmt = db.prepare(sql)
+			return {
+				get: (...params) => stmt.get(...params),
+				run: (...params) => stmt.run(...params),
+				// a handle typed by an application may lack `all`
+				all: (...params) => (stmt.all ? stmt.all(...params) : [...{ [Symbol.iterator]: () => stmt.iterate(...params) }])
+			}
+		},
+		// `DatabaseSync` has no transaction helper, so do what better-sqlite3's
+		// `.immediate` does: take the write lock up front and commit or roll
+		// back the whole call. Inside a transaction the caller opened, nest
+		// through a savepoint like better-sqlite3 does.
+		immediateTransaction: fn => arg => {
+			if (!beginImmediate(db)) {
+				runInSavepoint(db, () => fn(arg))
+				return
 			}
 
-			throw err
-		}
-	},
-	close: () => {
-		// Bun's plain close leaves retained prepared statements (and their
-		// native connection) alive. `close(true)` — Bun's `throwOnError`
-		// flag — finalizes them in current Bun, though Bun's docs only
-		// promise "throw if in use"; see BunSqliteDatabase.close. Node has
-		// no such flag and does not need one.
-		if (driver === 'bun:sqlite') {
-			;(db as BunSqliteDatabase).close(true)
-		} else {
-			db.close()
+			try {
+				fn(arg)
+				db.exec('COMMIT')
+			} catch (err) {
+				try {
+					db.exec('ROLLBACK')
+				} catch (cause) {
+					// SQLite may already have rolled back
+					if (connection.inTransaction()) connection.stuck = { cause }
+				}
+
+				throw err
+			}
+		},
+		inTransaction: () => {
+			const isOpen = (db as BunSqliteDatabase).inTransaction ?? (db as NodeSqliteDatabase).isTransaction
+			if (isOpen !== undefined) return isOpen
+			// Node before 22.16 doesn't tell. This takes no lock.
+			try {
+				db.exec('BEGIN')
+			} catch (err) {
+				return /within a transaction/i.test(errorMessage(err))
+			}
+
+			db.exec('ROLLBACK')
+			return false
+		},
+		close: () => {
+			// Bun's plain close leaves retained prepared statements (and their
+			// native connection) alive. `close(true)` — Bun's `throwOnError`
+			// flag — finalizes them in current Bun, though Bun's docs only
+			// promise "throw if in use"; see BunSqliteDatabase.close. Node has
+			// no such flag and does not need one.
+			if (driver === 'bun:sqlite') {
+				;(db as BunSqliteDatabase).close(true)
+			} else {
+				db.close()
+			}
 		}
 	}
-})
+	return connection
+}
 
 /**
  * Module loaders, kept in one object so the fallback order can be tested
@@ -871,6 +905,7 @@ const setUpConnection = (db: SqliteConnection, shared: boolean, synchronous: Syn
 // ---------------------------------------------------------------------------
 
 interface SharedConnection {
+	db: SqliteConnection
 	runtime: Promise<ConnectionRuntime>
 	users: number
 }
@@ -898,20 +933,200 @@ const assertAccountId = (accountId: string): void => {
 const openedFile = (db: SqliteConnection): string =>
 	(db.prepare('PRAGMA database_list').get() as { file?: string | null }).file ?? ''
 
-/**
- * Identifies the file of a connection, whatever path or URI led to it. Undefined for a database in memory, as that
- * belongs to its connection alone.
- */
+/** Identifies a file, whatever path or link leads to it. Undefined if there is none. */
+const idOfFile = (path: string): string | undefined => {
+	try {
+		const { dev, ino } = statSync(path, { bigint: true })
+		// some network drives have no file numbers
+		return ino ? `${dev}:${ino}` : realpathSync(path)
+	} catch {
+		return undefined
+	}
+}
+
+/** Identifies the file of a connection. Undefined for a database in memory, as that belongs to its connection alone. */
 const fileIdOf = (db: SqliteConnection): string | undefined => {
 	const file = openedFile(db)
-	if (!file) return undefined
+	return file ? (idOfFile(file) ?? file) : undefined
+}
+
+/** The files a path can mean: `node:sqlite` and `bun:sqlite` also take URIs, which `better-sqlite3` sees as a name. */
+const filesOf = (dbPath: string): string[] => {
+	const uri = /^file:(?:\/\/(?:localhost)?(?=\/))?([^?#]*)/.exec(dbPath)
+	if (!uri || /[?&]mode=memory(?:&|#|$)/.test(dbPath)) return [dbPath]
 	try {
-		const { dev, ino } = statSync(file, { bigint: true })
-		// some network drives have no file numbers
-		return ino ? `${dev}:${ino}` : file
+		const path = decodeURIComponent(uri[1]!)
+		return [dbPath, process.platform === 'win32' ? path.replace(/^\/(?=[a-z]:)/i, '') : path]
 	} catch {
-		return file
+		return [dbPath]
 	}
+}
+
+/** The database at a path or URI, as a path that every driver understands. Undefined if there is none. */
+const findDatabase = (dbPath: string): string | undefined => {
+	const file = filesOf(dbPath).find(path => existsSync(path))
+	return file !== undefined && dbPath.startsWith('file:') ? resolve(file) : file
+}
+
+// ---------------------------------------------------------------------------
+// Which SQLite library uses which file
+// ---------------------------------------------------------------------------
+// Each driver brings its own copy of SQLite. Two of them in one process don't see each other's locks on a file
+// (https://www.sqlite.org/howtocorrupt.html#multiple_copies_of_sqlite_linked_into_the_same_application), so a change
+// that one has saved can be gone after the other one writes.
+
+/** The connections to a file that this module knows about. */
+interface FileUser {
+	driver: SqliteAuthStateDriver
+	isOpen: () => boolean
+}
+
+const FILE_USERS = new Map<string, Set<FileUser>>()
+/** Handles of the application that are in the list above. */
+const LISTED_HANDLES = new WeakSet<SqliteDatabaseHandle>()
+
+const addFileUser = (fileId: string, user: FileUser) => {
+	const users = FILE_USERS.get(fileId) ?? new Set()
+	FILE_USERS.set(fileId, users.add(user))
+	return () => {
+		if (users.delete(user) && !users.size && FILE_USERS.get(fileId) === users) FILE_USERS.delete(fileId)
+	}
+}
+
+/** The drivers that have a file open. */
+const driversOf = (fileId: string | undefined): SqliteAuthStateDriver[] => {
+	const users = fileId === undefined ? undefined : FILE_USERS.get(fileId)
+	if (!users) return []
+	// the application closes its own handles without telling anyone
+	for (const user of [...users]) if (!user.isOpen()) users.delete(user)
+	if (!users.size) FILE_USERS.delete(fileId!)
+	return [...new Set([...users].map(({ driver }) => driver))]
+}
+
+const MIXED_LIBRARIES =
+	'Two SQLite libraries have the same database open in this process. They do not see the locks of each other, so ' +
+	'saved changes can be lost. Open the file with one driver only'
+
+const warnAboutMixedLibraries = (fileId: string, file: string) => {
+	const drivers = driversOf(fileId)
+	if (drivers.length < 2) return
+	process.emitWarning(`${MIXED_LIBRARIES} (${drivers.join(' and ')}: ${file}).`, {
+		code: 'BAILEYS_MIXED_SQLITE_LIBRARIES'
+	})
+}
+
+/** Remembers which library a handle of the application uses for its file. */
+const listHandle = (handle: SqliteDatabaseHandle, db: SqliteConnection) => {
+	const fileId = LISTED_HANDLES.has(handle) ? undefined : fileIdOf(db)
+	if (fileId === undefined) return
+	LISTED_HANDLES.add(handle)
+	const ref = new WeakRef(handle)
+	addFileUser(fileId, {
+		driver: db.driver,
+		isOpen: () => {
+			try {
+				return !!ref.deref()?.prepare('SELECT 1')
+			} catch {
+				return false
+			}
+		}
+	})
+	warnAboutMixedLibraries(fileId, openedFile(db))
+}
+
+/**
+ * Opens a database, with the library that already uses it in this process if there is one. A connection of ours whose
+ * transaction can't be rolled back is closed, which rolls it back and lets others write.
+ *
+ * @param isStrict - fail if two libraries would use the file, instead of warning
+ */
+const openFile = async (
+	dbPath: string,
+	driver: SqliteAuthStateDriver | undefined,
+	isStrict: boolean
+): Promise<SqliteConnection> => {
+	let db: SqliteConnection | undefined
+	for (const file of filesOf(dbPath)) {
+		const inUse = driversOf(idOfFile(file))
+		if (!inUse.length) continue
+		if (isStrict && inUse.length > 1) throw new Error(`${MIXED_LIBRARIES} (${inUse.join(' and ')}: ${file}).`)
+		if (driver && inUse.includes(driver)) break
+		const path = file !== dbPath && inUse[0] === 'better-sqlite3' ? resolve(file) : dbPath
+		try {
+			db = await openSqlite(path, inUse[0])
+		} catch (err) {
+			// an application can have a driver that can't be loaded from here
+			if (isStrict) throw err
+		}
+
+		break
+	}
+
+	const connection = db ?? (await openSqlite(dbPath, driver))
+	let fileId: string | undefined
+	try {
+		fileId = fileIdOf(connection)
+	} catch (err) {
+		connection.close()
+		throw err
+	}
+
+	const forget =
+		fileId === undefined ? () => {} : addFileUser(fileId, { driver: connection.driver, isOpen: () => true })
+	if (fileId !== undefined) warnAboutMixedLibraries(fileId, openedFile(connection))
+	const { close: closeRaw, immediateTransaction } = connection
+	let isClosed = false
+	const closeOnce = () => {
+		if (isClosed) return
+		closeRaw()
+		isClosed = true
+		forget()
+	}
+
+	return Object.assign(connection, {
+		close: closeOnce,
+		immediateTransaction: <A>(fn: (arg: A) => void) => {
+			const run = immediateTransaction(fn)
+			return (arg: A) => {
+				try {
+					run(arg)
+				} catch (err) {
+					if (connection.stuck) {
+						try {
+							closeOnce()
+						} catch {
+							// the error of the write wins, and nothing uses this connection any more
+						}
+					}
+
+					throw err
+				}
+			}
+		}
+	})
+}
+
+/** Accounts open their file one after the other, so many that start together don't use up the open files. */
+const OPENING = makeMutex()
+
+/**
+ * Refuses a connection that still has the transaction of a failed call open: whatever is written to it now would be
+ * undone with that transaction, although it seems to be saved.
+ */
+const assertNotStuck = (db: SqliteConnection, isOurs: boolean) => {
+	if (!db.stuck) return
+	if (isOurs) {
+		throw withCause('A failed write could not be undone, so its SQLite connection was closed', db.stuck.cause)
+	}
+
+	if (db.inTransaction()) {
+		throw withCause(
+			'A failed write could not be undone, and its transaction is still open on your handle. Roll it back first',
+			db.stuck.cause
+		)
+	}
+
+	db.stuck = undefined
 }
 
 const wrapUserHandle = (handle: SqliteDatabaseHandle): SqliteConnection =>
@@ -944,9 +1159,6 @@ const setUpOpened = async (
 	}
 }
 
-/** Accounts open their file one after the other, so many that start together don't use up the open files. */
-const OPENING = makeMutex()
-
 const acquireSharedConnection = async (
 	dbPath: string,
 	driver: SqliteAuthStateDriver | undefined,
@@ -955,22 +1167,15 @@ const acquireSharedConnection = async (
 	// Only SQLite knows which file a path or URI leads to, and a new file has to be made first. So each account opens
 	// the file, and closes it again when there is a connection to it.
 	const { key, joined } = await OPENING.mutex(async () => {
-		const db = await openSqlite(dbPath, driver)
-		let fileId: string | undefined
-		try {
-			fileId = fileIdOf(db)
-		} catch (err) {
-			db.close()
-			throw err
-		}
-
+		const db = await openFile(dbPath, driver, false)
+		const fileId = fileIdOf(db)
 		// `synchronous` belongs to the connection, so accounts that differ in it get one each
 		const key = [db.driver, synchronous, fileId].join('\0')
 		let connection = fileId === undefined ? undefined : SHARED_CONNECTIONS.get(key)
-		if (connection) {
+		if (connection && !connection.db.stuck) {
 			db.close()
 		} else {
-			connection = { runtime: setUpOpened(db, true, synchronous), users: 0 }
+			connection = { db, runtime: setUpOpened(db, true, synchronous), users: 0 }
 			// a database in memory belongs to this account alone
 			if (fileId !== undefined) SHARED_CONNECTIONS.set(key, connection)
 		}
@@ -1013,6 +1218,11 @@ type SqliteAuthStateOptions = {
 	 * `bun:sqlite`; elsewhere `better-sqlite3` is used if it can be imported,
 	 * otherwise `node:sqlite`. Every driver reads and writes the same file
 	 * format and schema.
+	 *
+	 * Two drivers must not have the same file open in one process, or saved
+	 * changes can be lost. So if the file is open here already, by this module or
+	 * by a handle passed as `database`, that driver is used instead. If your app
+	 * opens the file elsewhere too, use the same driver there.
 	 */
 	driver?: SqliteAuthStateDriver
 	/**
@@ -1074,15 +1284,17 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		const existing = HANDLE_RUNTIMES.get(database)
 		runtime = existing ?? setUpConnection(wrapUserHandle(database), true, durability)
 		HANDLE_RUNTIMES.set(database, runtime)
+		listHandle(database, runtime.db)
 		if (existing && synchronous === 'full') applyDurability(existing.db, synchronous)
 		release = () => {}
 	} else if (database) {
 		runtime = setUpConnection(wrapUserHandle(database), false, durability)
+		listHandle(database, runtime.db)
 		release = () => runtime.db.close()
 	} else if (shared) {
 		;({ runtime, release } = await acquireSharedConnection(dbPath, driver, synchronous))
 	} else {
-		runtime = await setUpOpened(await openSqlite(dbPath, driver), false, synchronous)
+		runtime = await setUpOpened(await OPENING.mutex(() => openFile(dbPath, driver, false)), false, synchronous)
 		release = () => runtime.db.close()
 	}
 
@@ -1108,6 +1320,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 	// account, and there the driver gives its own error, as it always did.
 	const assertOpen = () => {
 		if (shared) assertNotClosed()
+		assertNotStuck(runtime.db, !database)
 	}
 
 	const assertNotClosed = () => {
@@ -1150,9 +1363,12 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 				get: async (type, ids) => {
 					assertOpen()
 					const out: Record<string, SignalDataTypeMap[typeof type]> = {}
+					// node:sqlite returns such an ID without its end, so it is read alone
+					const isWhole = (id: string) => !id.includes('\0')
+					const whole = ids.every(isWhole) ? ids : ids.filter(isWhole)
 					let done = 0
-					while (ids.length - done >= MIN_READ_BATCH) {
-						const batch = ids.slice(done, done + READ_BATCH_SIZE)
+					while (whole.length - done >= MIN_READ_BATCH) {
+						const batch = whole.slice(done, done + READ_BATCH_SIZE)
 						done += batch.length
 						// repeat an ID to fill the statement's fixed number of parameters
 						while (batch.length < READ_BATCH_SIZE) batch.push(batch[0]!)
@@ -1161,7 +1377,9 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 						}
 					}
 
-					for (const id of ids.slice(done)) {
+					const single = whole.slice(done)
+					if (whole !== ids) single.push(...ids.filter(id => !isWhole(id)))
+					for (const id of single) {
 						const row = stmts.get.get(...owner, type, id) as { value: unknown } | undefined
 						if (row) out[id] = decodeKeyValue(type, row.value)
 					}
@@ -1221,7 +1439,7 @@ const withDatabase = async <R>(
 	driver: SqliteAuthStateDriver | undefined,
 	run: (db: SqliteConnection) => R | Promise<R>
 ): Promise<R> => {
-	const db = await openSqlite(dbPath, driver)
+	const db = await OPENING.mutex(() => openFile(dbPath, driver, true))
 	try {
 		return await run(db)
 	} finally {
@@ -1242,8 +1460,9 @@ export async function listSqliteAuthStateAccounts(opts: {
 	/** Which SQLite driver to use, chosen as in {@link useSqliteAuthState} by default. */
 	driver?: SqliteAuthStateDriver
 }): Promise<string[]> {
-	if (!existsSync(opts.dbPath)) return []
-	return withDatabase(opts.dbPath, opts.driver, db => {
+	const file = findDatabase(opts.dbPath)
+	if (file === undefined) return []
+	return withDatabase(file, opts.driver, db => {
 		if (!hasTable(db, 'account_creds')) return []
 		const rows = db.prepare('SELECT account_id FROM account_creds ORDER BY account_id').all()
 		return (rows as { account_id: string }[]).map(row => row.account_id)
@@ -1266,8 +1485,9 @@ export async function deleteSqliteAuthStateAccount(opts: {
 	driver?: SqliteAuthStateDriver
 }): Promise<boolean> {
 	assertAccountId(opts.accountId)
-	if (!existsSync(opts.dbPath)) return false
-	return withDatabase(opts.dbPath, opts.driver, db => {
+	const file = findDatabase(opts.dbPath)
+	if (file === undefined) return false
+	return withDatabase(file, opts.driver, db => {
 		if (!hasTable(db, 'account_creds')) return false
 		let found = false
 		const statements = ['account_creds', 'account_signal_keys'].map(table => ({
@@ -1343,9 +1563,10 @@ export async function migrateSqliteAuthStateToShared(opts: {
 	const { fromDbPath, toDbPath, accountId, driver } = opts
 	assertAccountId(accountId)
 	// opening a missing file would create an empty database there
-	if (!existsSync(fromDbPath)) throw new Error(`There is no database at ${fromDbPath}`)
+	const file = findDatabase(fromDbPath)
+	if (file === undefined) throw new Error(`There is no database at ${fromDbPath}`)
 
-	const source = await withDatabase(fromDbPath, driver, db => {
+	const source = await withDatabase(file, driver, db => {
 		// one transaction, so credentials and keys are from the same moment
 		db.exec('BEGIN')
 		try {
