@@ -8,6 +8,7 @@ import { type BinaryNode, decodeBinaryNode, getBinaryNodeChild } from '../../WAB
 class FakeSocketClient extends AbstractSocketClient {
 	open = true
 	onSend: ((frame: Buffer) => void) | undefined
+	onConnect: (() => void) | undefined
 	get isOpen() {
 		return this.open
 	}
@@ -22,6 +23,7 @@ class FakeSocketClient extends AbstractSocketClient {
 	}
 	connect() {
 		this.open = true
+		this.onConnect?.()
 	}
 	close() {}
 	send(data: Uint8Array | string, cb?: (err?: Error) => void) {
@@ -40,7 +42,12 @@ const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
 const { initAuthCreds } = await import('../../Utils/auth-utils')
 
-const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+/** a promise with its resolver, to wait for a step or to hold one back */
+const signal = () => {
+	let resolve!: () => void
+	const done = new Promise<void>(res => (resolve = res))
+	return { done, resolve }
+}
 
 /** what `send` gets for a retry receipt; the ID is part of the frame as text */
 const ID = 'RETRY-RECEIPT-ID'
@@ -50,7 +57,7 @@ const undecryptable: BinaryNode = {
 	content: [{ tag: 'enc', attrs: { type: 'msg', v: '2' }, content: new Uint8Array([1]) }]
 }
 
-/** what `send` gets for the message when its sender has sent it again `count` times */
+/** the message when its sender has sent it again `count` times */
 const resent = (count: number): BinaryNode => ({
 	...undecryptable,
 	content: [{ tag: 'enc', attrs: { type: 'msg', v: '2', count: `${count}` }, content: new Uint8Array([1]) }]
@@ -58,9 +65,11 @@ const resent = (count: number): BinaryNode => ({
 
 /** ends the connection and waits until the socket is connected again */
 const reconnect = async (ws: FakeSocketClient) => {
+	const connected = signal()
+	ws.onConnect = connected.resolve
 	ws.open = false
 	ws.emit('close')
-	while (!ws.open) await sleep(1)
+	await connected.done
 }
 
 /** 3 bytes of length come first, after the header of the first frame */
@@ -108,20 +117,26 @@ const setup = async (
 		retryRequestDelayMs: 0,
 		...config
 	})
-	sock.connect().catch(() => {})
 	const ws = sock.ws as unknown as FakeSocketClient
+	const connected = signal()
+	ws.onConnect = connected.resolve
+	sock.connect().catch(() => {})
 	const frames: Buffer[] = []
+	const firstFrame = signal()
 	ws.onSend = frame => {
 		if (!frame.includes(ID)) return
 		frames.push(frame)
 		steps.push('sent')
+		firstFrame.resolve()
 	}
 
-	await sleep(20)
+	await connected.done
 	return {
 		sock,
 		ws,
 		steps,
+		/** resolves when the first answer is sent */
+		sent: firstFrame.done,
 		/** delivers the message, and resolves when the socket is done with it */
 		deliver: async (node: BinaryNode) => {
 			const [handle] = ws.listeners('CB:message')
@@ -136,7 +151,6 @@ const setup = async (
 					return count ? `retry ${count}` : node.tag
 				})
 			),
-		sentKeys: () => Promise.all(frames.map(async frame => !!getBinaryNodeChild(await decode(frame), 'keys'))),
 		hasKey: () => frames.map(frame => !!publicKey && frame.includes(Buffer.from(publicKey))),
 		teardown: () => sock.end(undefined)
 	}
@@ -144,9 +158,18 @@ const setup = async (
 
 describe('the pre-key of a retry receipt', () => {
 	it('is saved before the receipt is sent', async () => {
-		const { sock, steps, hasKey, teardown } = await setup(async () => void (await sleep(30)))
+		const saving = signal()
+		const save = signal()
+		const { sock, steps, hasKey, teardown } = await setup(() => {
+			saving.resolve()
+			return save.done
+		})
 		try {
-			await sock.sendRetryRequest(undecryptable, true)
+			const request = sock.sendRetryRequest(undecryptable, true)
+			await saving.done
+			expect(steps).toEqual([])
+			save.resolve()
+			await request
 			expect(steps).toEqual(['saved', 'sent'])
 			expect(hasKey()).toEqual([true])
 		} finally {
@@ -182,11 +205,7 @@ describe('the pre-key of a retry receipt', () => {
 	})
 
 	it('is not sent on the next connection when the socket reconnects while it is saved', async () => {
-		const { sock, ws, steps, teardown } = await setup(async client => {
-			client.open = false
-			client.emit('close')
-			await sleep(30)
-		})
+		const { sock, ws, steps, teardown } = await setup(reconnect)
 		try {
 			expect(await sock.sendRetryRequest(undecryptable, true).catch(error => error)).toMatchObject(NOT_CONNECTED)
 			expect(ws.open).toBe(true)
@@ -229,224 +248,114 @@ describe.each([
 	['with', true],
 	['without', false]
 ])('a retry receipt whose connection ended, %s the retry manager', (_, enableRecentMessageCache) => {
-	it('leaves the message unacked and does not use up its last retry', async () => {
+	/** a cache with the retry counts; the first read runs `beforeGet` */
+	const countCache = (beforeGet: () => Promise<void>): CacheStore => {
+		const counts = new Map<string, unknown>()
+		const before = once(beforeGet)
+		return {
+			get: async <T>(key: string) => {
+				await before()
+				return counts.get(key) as T
+			},
+			set: (key, value) => void counts.set(key, value),
+			del: key => void counts.delete(key),
+			flushAll: () => counts.clear()
+		}
+	}
+
+	it('leaves the message unacked, so that the next delivery gets the next retry', async () => {
 		const { ws, steps, deliver, answers, teardown } = await setup(once(reconnect), { enableRecentMessageCache })
 		try {
-			await deliver(resent(4))
+			await deliver(resent(3))
 			expect(ws.open).toBe(true)
 			expect(steps).toEqual(['saved'])
-
-			// the server sends the message again, since it got no answer
-			await deliver(resent(4))
+			await deliver(resent(3))
 			expect(await answers()).toEqual(['retry 5'])
-			await deliver(resent(4))
+			await deliver(resent(3))
 			expect(await answers()).toEqual(['retry 5', 'ack'])
 		} finally {
 			await teardown()
 		}
 	})
 
-	/** a cache with the retry counts, which other sockets can use as well */
-	const countCache = (beforeGet: () => Promise<void> = async () => {}, beforeSet = async () => {}): CacheStore => {
-		const counts = new Map<string, unknown>()
-		return {
-			get: async <T>(key: string) => {
-				await beforeGet()
-				return counts.get(key) as T
-			},
-			set: async (key, value) => {
-				await beforeSet()
-				counts.set(key, value)
-			},
-			del: key => void counts.delete(key),
-			flushAll: () => counts.clear()
-		}
-	}
-
-	it('is not sent on the next connection when it has no keys', async () => {
-		const { ws, deliver, answers, teardown } = await setup(() => {}, {
-			enableRecentMessageCache,
-			msgRetryCounterCache: countCache(once(() => reconnect(ws)))
-		})
+	it('counts, so that the message is acked at last when every connection ends', async () => {
+		const { deliver, answers, teardown } = await setup(reconnect, { enableRecentMessageCache })
 		try {
-			await deliver(undecryptable)
-			expect(await answers()).toEqual([])
-			await deliver(undecryptable)
-			expect(await answers()).toEqual(['retry 1'])
-		} finally {
-			await teardown()
-		}
-	})
+			for (let retry = 3; retry <= 5; retry++) {
+				await deliver(resent(2))
+				expect(await answers()).toEqual([])
+			}
 
-	it('is not replaced by an ack on the next connection when no retry is left', async () => {
-		const { ws, deliver, answers, teardown } = await setup(() => {}, {
-			enableRecentMessageCache,
-			msgRetryCounterCache: countCache(once(() => reconnect(ws)))
-		})
-		try {
-			await deliver(resent(5))
-			expect(await answers()).toEqual([])
-			await deliver(resent(5))
+			await deliver(resent(2))
 			expect(await answers()).toEqual(['ack'])
 		} finally {
 			await teardown()
 		}
 	})
 
-	it('leaves the last retry to another socket with the same counts', async () => {
-		const msgRetryCounterCache = countCache()
-		const config = { enableRecentMessageCache, msgRetryCounterCache }
-		let finishSave!: () => void
-		const saving = new Promise<void>(resolve => (finishSave = resolve))
-		let isSaving = false
-		const old = await setup(() => {
-			isSaving = true
-			return saving
-		}, config)
-		const next = await setup(() => {}, config)
+	it.each([
+		['is not sent on the next connection when it has no keys', undecryptable, 'retry 2'],
+		['is not replaced by an ack on the next connection when no retry is left', resent(5), 'ack']
+	])('%s', async (_, message, nextAnswer) => {
+		const { ws, deliver, answers, teardown } = await setup(() => {}, {
+			enableRecentMessageCache,
+			msgRetryCounterCache: countCache(() => reconnect(ws))
+		})
 		try {
-			const received = old.deliver(resent(4))
-			while (!isSaving) await sleep(1)
-			await old.teardown()
-
-			await next.deliver(resent(4))
-			expect(await next.answers()).toEqual(['retry 5'])
-			finishSave()
-			await received
-			await next.deliver(resent(4))
-			expect(await next.answers()).toEqual(['retry 5', 'ack'])
-			expect(await old.answers()).toEqual([])
-		} finally {
-			finishSave()
-			await next.teardown()
-		}
-	})
-
-	it('does not count two overlapping requests that both sent nothing', async () => {
-		let another: Promise<unknown> | undefined
-		const { sock, answers, teardown } = await setup(
-			once(async ws => {
-				another = sock.sendRetryRequest(resent(3)).catch(error => error)
-				await sleep(10)
-				await reconnect(ws)
-			}),
-			{ enableRecentMessageCache }
-		)
-		try {
-			expect(await sock.sendRetryRequest(resent(3)).catch(error => error)).toMatchObject(NOT_CONNECTED)
-			expect(await another).toMatchObject(NOT_CONNECTED)
+			await deliver(message)
 			expect(await answers()).toEqual([])
-			await sock.sendRetryRequest(resent(3))
-			expect(await answers()).toEqual(['retry 4'])
-		} finally {
-			await teardown()
-		}
-	})
-
-	it('gives overlapping requests their own numbers, each with the keys it needs', async () => {
-		const { sock, answers, sentKeys, teardown } = await setup(() => {}, { enableRecentMessageCache })
-		try {
-			await Promise.all([1, 2, 3, 4, 5, 6].map(() => sock.sendRetryRequest(undecryptable)))
-			expect(await answers()).toEqual(['retry 1', 'retry 2', 'retry 3', 'retry 4', 'retry 5'])
-			expect(await sentKeys()).toEqual([false, true, true, true, true])
-		} finally {
-			await teardown()
-		}
-	})
-
-	it('is tried once per connection while the key store fails, and goes out without keys at last', async () => {
-		let attempts = 0
-		let isStable = false
-		const { deliver, answers, teardown } = await setup(
-			async ws => {
-				attempts += 1
-				if (!isStable) await reconnect(ws)
-				throw new Error('disk full')
-			},
-			// one write per attempt, so that `attempts` counts the deliveries
-			{ enableRecentMessageCache, transactionOpts: { maxCommitRetries: 1, delayBetweenTriesMs: 1 } }
-		)
-		try {
-			// more often than there are retries
-			for (let delivery = 1; delivery <= 8; delivery++) {
-				await deliver(resent(4))
-				expect(attempts).toBe(delivery)
-				expect(await answers()).toEqual([])
-			}
-
-			isStable = true
-			await deliver(resent(4))
-			expect(await answers()).toEqual(['retry 5'])
-			await deliver(resent(4))
-			expect(await answers()).toEqual(['retry 5', 'ack'])
-			expect(attempts).toBe(9)
-		} finally {
-			await teardown()
-		}
-	})
-
-	it('counts when it could not be written', async () => {
-		const { sock, ws, answers, teardown } = await setup(() => {}, { enableRecentMessageCache })
-		try {
-			const { onSend } = ws
-			ws.onSend = () => {
-				throw new Error('write failed')
-			}
-
-			await expect(sock.sendRetryRequest(undecryptable)).rejects.toThrow('write failed')
-			ws.onSend = onSend
-			await sock.sendRetryRequest(undecryptable)
-			expect(await answers()).toEqual(['retry 2'])
-		} finally {
-			await teardown()
-		}
-	})
-
-	it('goes out when its count could not be stored', async () => {
-		const { deliver, answers, teardown } = await setup(() => {}, {
-			enableRecentMessageCache,
-			msgRetryCounterCache: countCache(undefined, () => Promise.reject(new Error('cache is down')))
-		})
-		try {
-			await deliver(undecryptable)
-			expect(await answers()).toEqual(['retry 1'])
-		} finally {
-			await teardown()
-		}
-	})
-
-	it('stops at the limit when the counts can never be stored', async () => {
-		const { deliver, answers, teardown } = await setup(() => {}, {
-			enableRecentMessageCache,
-			maxMsgRetryCount: 3,
-			msgRetryCounterCache: countCache(undefined, () => Promise.reject(new Error('cache is down')))
-		})
-		try {
-			for (let i = 0; i < 5; i++) await deliver(undecryptable)
-			expect(await answers()).toEqual(['retry 1', 'retry 2', 'retry 3', 'ack', 'ack'])
+			await deliver(message)
+			expect(await answers()).toEqual([nextAnswer])
 		} finally {
 			await teardown()
 		}
 	})
 
 	it('is not sent on the next connection for a message that waited in the offline queue', async () => {
-		const { ws, deliver, answers, teardown } = await setup(() => {}, {
+		const reconnected = signal()
+		const { ws, deliver, answers, sent, teardown } = await setup(() => {}, {
 			enableRecentMessageCache,
-			msgRetryCounterCache: countCache(once(() => reconnect(ws)))
+			msgRetryCounterCache: countCache(async () => {
+				await reconnect(ws)
+				reconnected.resolve()
+			})
 		})
 		const offline = (id: string) => ({ ...undecryptable, attrs: { ...undecryptable.attrs, id, offline: '1' } })
 		try {
 			// the connection ends during the first message, while the second one waits
-			await Promise.all([deliver(offline('ANOTHER-ID')), deliver(offline(ID))])
-			await sleep(200)
-			expect(ws.open).toBe(true)
-			expect(await answers()).toEqual([])
-			// the server sends it again, as it got no answer
+			await deliver(offline('ANOTHER-ID'))
 			await deliver(offline(ID))
-			await sleep(200)
+			await reconnected.done
+			// the server sends it again; the queue keeps the order, so this one is answered last
+			await deliver(offline(ID))
+			await sent
 			expect(await answers()).toEqual(['retry 1'])
 		} finally {
 			await teardown()
 		}
 	})
+})
+
+it('a retry receipt whose connection ended does not delete the session', async () => {
+	const { sock, ws, deliver, answers, teardown } = await setup(() => {}, {
+		enableRecentMessageCache: true,
+		enableAutoSessionRecreation: true
+	})
+	const deleteSession = jest.fn(async () => {})
+	sock.signalRepository.deleteSession = deleteSession
+	const endConnection = once(() => reconnect(ws))
+	sock.signalRepository.validateSession = async () => {
+		await endConnection()
+		return { exists: true }
+	}
+
+	try {
+		await deliver(resent(1))
+		expect(deleteSession).not.toHaveBeenCalled()
+		await deliver(resent(1))
+		expect(deleteSession).toHaveBeenCalledTimes(1)
+		expect(await answers()).toEqual(['retry 3'])
+	} finally {
+		await teardown()
+	}
 })
