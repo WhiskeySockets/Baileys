@@ -315,8 +315,8 @@ describeNodeSqlite('useSqliteAuthState across drivers', () => {
 
 		database.exec('BEGIN')
 		await state.keys.set({ 'lid-mapping': { user1: 'new', user99: null } })
-		const { user99: _deleted, ...others } = saved
-		expect(await state.keys.get('lid-mapping', ids)).toEqual({ ...others, user1: 'new' })
+		const left = Object.fromEntries(ids.slice(0, 99).map(id => [id, 'old']))
+		expect(await state.keys.get('lid-mapping', ids)).toEqual({ ...left, user1: 'new' })
 		database.exec('ROLLBACK')
 		expect(await state.keys.get('lid-mapping', ids)).toEqual(saved)
 		close()
