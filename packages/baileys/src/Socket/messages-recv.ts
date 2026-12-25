@@ -3231,14 +3231,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	/**
 	 * Processes a message when it's the turn of its chat. If its connection has ended by then, it is left alone, and
 	 * the server sends it again. The end of the connection waits for `work`, unless `work` calls `release` before.
+	 * @param connection `connectionEnds` when the message arrived
 	 */
 	const processMessageInTurn = (
 		node: BinaryNode,
 		chat: string | null | undefined,
+		connection: number,
 		work: (release: () => void) => Promise<void>
-	) => {
-		const connection = connectionEnds
-		return messageMutex.mutex(chat ?? '__no-chat__', async () => {
+	) =>
+		messageMutex.mutex(chat ?? '__no-chat__', async () => {
 			if (isConnectionOver || connection !== connectionEnds) {
 				logger.debug({ msgId: node.attrs.id }, 'connection ended before the message was processed')
 				return
@@ -3256,7 +3257,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				release()
 			}
 		})
-	}
 
 	/** Waits until the messages that are being processed have reached the app */
 	const finishOpenMessages = () =>
@@ -3328,7 +3328,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 
 			const { fullMessage: msg, author } = decoded
-			await processMessageInTurn(node, msg.key.remoteJid, async () => {
+			await processMessageInTurn(node, msg.key.remoteJid, connectionEnds, async () => {
 				const result = await decryptMessageAddon(
 					{
 						key: msg.key,
@@ -3423,6 +3423,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return handleBotMessage(node, encNode)
 		}
 
+		const connection = connectionEnds
 		let acked = false
 
 		try {
@@ -3484,7 +3485,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			// messages decrypt in parallel. Same-chat messages still
 			// serialize so the per-chat history append, receipt projection,
 			// and signal-layer state stay consistent.
-			await processMessageInTurn(node, msg.key?.remoteJid, async release => {
+			await processMessageInTurn(node, msg.key?.remoteJid, connection, async release => {
 				await decrypt()
 
 				if (

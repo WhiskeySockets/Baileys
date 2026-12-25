@@ -415,6 +415,40 @@ describe('a message that is not being processed yet when the connection ends', (
 		}
 	})
 
+	it('is left alone when the numbers of its chat are only saved on the next connection', async () => {
+		const { sock, ws, seen, decrypted, finishDecryption, teardown } = await setup({ autoConnect: false })
+		let finishMigration!: () => void
+		const migrated = new Promise<void>(resolve => (finishMigration = resolve))
+		const migrateSession = jest.fn(async () => {
+			await migrated
+			return { migrated: 0, skipped: 0, total: 0 }
+		})
+		sock.signalRepository.migrateSession = migrateSession
+		finishDecryption()
+		const message = textMessage('MAPS', { sender_pn: '15550000002@s.whatsapp.net' })
+		try {
+			ws.emit('CB:message', message)
+			await until(() => migrateSession.mock.calls.length > 0)
+			await sock.disconnect()
+			sock.connect().catch(() => {})
+			await until(() => ws.frames >= 2)
+			await sleep(5)
+			finishMigration()
+			await sleep(30)
+			sock.ev.flush()
+			expect(decrypted).toEqual([])
+			expect(seen).toEqual(['close'])
+
+			ws.emit('CB:message', message)
+			await until(() => seen.length === 2)
+			expect(seen).toEqual(['close', 'MAPS'])
+			expect(decrypted).toEqual(['MAPS'])
+		} finally {
+			finishMigration()
+			await teardown()
+		}
+	})
+
 	it('is not decrypted when it is only unpacked after the end', async () => {
 		const { sock, ws, decrypted, teardown } = await setup()
 		try {
