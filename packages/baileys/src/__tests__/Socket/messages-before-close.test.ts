@@ -410,6 +410,28 @@ describe('a message that is not being processed yet when the connection ends', (
 		}
 	})
 
+	it('is still read after a logout, even if the same socket has connected and disconnected again since', async () => {
+		const { sock, ws, seen, startMessage, finishDecryption, teardown } = await setup({ autoConnect: false })
+		try {
+			await startMessage(textMessage('HANGS'))
+			ws.emit('CB:message', textMessage('WAITS'))
+			await sleep(20)
+			await sock.logout()
+
+			ws.frames = 0
+			sock.connect().catch(() => {})
+			await until(() => ws.frames >= 2)
+			await sleep(5)
+			await sock.disconnect()
+			finishDecryption()
+			await sleep(50)
+			sock.ev.flush()
+			expect(seen).toEqual(['close', 'close', 'HANGS', 'WAITS'])
+		} finally {
+			await teardown()
+		}
+	})
+
 	it('is neither read nor written after a logout that destroys the socket, as nobody would get it', async () => {
 		const { sock, ws, seen, decrypted, storeCalls, startMessage, finishDecryption, closed, teardown } = await setup()
 		try {
@@ -466,6 +488,33 @@ describe('a message that is not being processed yet when the connection ends', (
 			expect(decrypted).toEqual(['HANGS'])
 			expect(seen).toEqual(['close', 'HANGS'])
 		} finally {
+			await teardown()
+		}
+	})
+
+	it('is still read when it is a channel post, as the server may not send it again', async () => {
+		const { sock, ws, seen, teardown } = await setup({ autoConnect: false })
+		const channel = '120363000000000001@newsletter'
+		let finishEarlier!: () => void
+		const earlier = new Promise<void>(resolve => (finishEarlier = resolve))
+		try {
+			void sock.messageMutex.mutex(channel, () => earlier)
+			ws.emit('CB:message', {
+				tag: 'message',
+				attrs: { id: 'POST', from: channel, type: 'text', t: '1700000000', server_id: '100' },
+				content: [{ tag: 'plaintext', attrs: {}, content: encodeWAMessage({ conversation: 'hi' }) }]
+			})
+			await sleep(20)
+			await sock.disconnect()
+			sock.connect().catch(() => {})
+			await until(() => ws.frames >= 2)
+			await sleep(5)
+			finishEarlier()
+			await sleep(30)
+			sock.ev.flush()
+			expect(seen).toEqual(['close', 'POST'])
+		} finally {
+			finishEarlier()
 			await teardown()
 		}
 	})

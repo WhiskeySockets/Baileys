@@ -1659,7 +1659,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await query(stanza)
 	}
 
-	/** Tells a slow retry receipt that its connection is gone, even if the socket has connected again since */
+	/** Tells slow work that its connection is gone, even if the socket has connected again since */
 	let endedConnections = 0
 	registerConnectionEndHandler(() => {
 		endedConnections += 1
@@ -3333,8 +3333,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
-	/** goes up when a connection ends */
-	let connectionEnds = 0
 	/** from the end of a connection until the next one is open */
 	let isConnectionOver = false
 	/** messages that are being processed, and must reach the app before the connection counts as closed */
@@ -3347,20 +3345,33 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		isConnectionOver = false
 		isSentAgain = new Promise(resolve => (setSentAgain = resolve))
 	})
+	/** the connection a message came from: the socket may have connected again by the time it is needed */
+	const getArrival = () => ({ connection: endedConnections, isSentAgain })
+
+	/** Whether a message whose connection has ended is left alone, for the server to send it again */
+	const isLeftToServer = async (chat: string | null | undefined, arrival: ReturnType<typeof getArrival>) => {
+		// WA Web fetches missing channel posts itself (WAWebNewsletterOfflineGapFill), so don't count on the server
+		if (isJidNewsletter(chat ?? undefined)) return false
+		// after a logout the server sends nothing again, so the message is read, unless the socket is destroyed:
+		// nobody would get it, and the app may be deleting the auth state
+		return config.autoConnect !== false || (await arrival.isSentAgain) !== false
+	}
 
 	/**
 	 * Processes a message when it's the turn of its chat. If its connection has ended by then, it is left alone, and
-	 * the server sends it again. The end of the connection waits for `work`, unless `work` calls `release` before.
-	 * @param arrivedOn `connectionEnds` when the message arrived
+	 * the server sends it again: it was neither decrypted nor answered. WA Web does the same when another tab takes
+	 * over (WAWebHandleMsgV2). The end of the connection waits for `work`, unless `work` calls `release` before.
 	 */
 	const processMessageInTurn = (
 		node: BinaryNode,
 		chat: string | null | undefined,
-		arrivedOn: number,
+		arrival: ReturnType<typeof getArrival>,
 		work: (release: () => void) => Promise<void>
 	) =>
 		messageMutex.mutex(chat ?? '__no-chat__', async () => {
-			if (isConnectionOver || arrivedOn !== connectionEnds) {
+			// nothing is awaited while the connection is open: its end must see this message in `openMessages`
+			const isOver = isConnectionOver || arrival.connection !== endedConnections
+			if (isOver && (await isLeftToServer(chat, arrival))) {
 				logger.debug({ msgId: node.attrs.id }, 'connection ended before the message was processed')
 				return
 			}
@@ -3428,8 +3439,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const handleBotMessage = async (node: BinaryNode, encNode: BinaryNode) => {
 		const metaNode = getBinaryNodeChild(node, 'meta')
 		const botNode = getBinaryNodeChild(node, 'bot')
-		// of the connection the reply came from: the socket may have connected again by the time it is needed
-		const isReplySentAgain = isSentAgain
+		const arrival = getArrival()
 		let acked = false
 		const nack = async (reason: string, extra?: object) => {
 			logger.debug({ msgId: node.attrs.id, from: node.attrs.from, reason, ...extra }, 'could not decrypt msmsg')
@@ -3450,7 +3460,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 
 			const { fullMessage: msg, author } = decoded
-			await processMessageInTurn(node, msg.key.remoteJid, connectionEnds, async () => {
+			await processMessageInTurn(node, msg.key.remoteJid, arrival, async () => {
 				const result = await decryptMessageAddon(
 					{
 						key: msg.key,
@@ -3523,7 +3533,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					)
 				})
 				// the app would get it twice
-				if (!isAnswered && !ws.isOpen && (await isReplySentAgain)) return
+				if (!isAnswered && !ws.isOpen && (await arrival.isSentAgain)) return
 				cleanMessage(msg, authState.creds.me!.id, authState.creds.me!.lid!)
 				await upsertInboundMessage(msg, node.attrs.offline ? 'append' : 'notify')
 			})
@@ -3545,8 +3555,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return handleBotMessage(node, encNode)
 		}
 
-		// not the same count as `connection`: a logout can leave this one as it is
-		const arrivedOn = connectionEnds
+		const arrival = getArrival()
 		// a retry receipt, or the ack in its place, belongs to the connection that delivered the message
 		const connection = offlineConnections.get(node) ?? endedConnections
 		let acked = false
@@ -3610,7 +3619,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			// messages decrypt in parallel. Same-chat messages still
 			// serialize so the per-chat history append, receipt projection,
 			// and signal-layer state stay consistent.
-			await processMessageInTurn(node, msg.key?.remoteJid, arrivedOn, async release => {
+			await processMessageInTurn(node, msg.key?.remoteJid, arrival, async release => {
 				await decrypt()
 
 				if (
@@ -4281,13 +4290,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	registerConnectionEndHandler(error => {
 		const isLoggedOut = (error as Boom | undefined)?.output?.statusCode === DisconnectReason.loggedOut
-		// after a logout the server sends nothing again, so messages that wait for their turn go on, unless the socket
-		// is destroyed: nobody would get them, and the app may be deleting the auth state
-		if (!isLoggedOut || config.autoConnect !== false) {
-			connectionEnds += 1
-			isConnectionOver = true
-		}
-
+		isConnectionOver = true
 		setSentAgain?.(!isLoggedOut)
 		requestedPlaceholderResends.clear()
 		sendActiveReceipts = false
