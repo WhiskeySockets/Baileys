@@ -50,6 +50,9 @@ jobs:
         uses: ./.github/actions/setup-workspace
         with:
           node-version: 24.x
+          # Pushes to master compile the bridge. A pull request that used the published one instead
+          # would show the difference between the two as its own.
+          force-bridge-build: 'true'
 
       - name: Build
         run: pnpm build
