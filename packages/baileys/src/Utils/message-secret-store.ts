@@ -216,13 +216,18 @@ export class MessageSecretStore {
 				let stored: MessageSecretRecord | undefined
 				try {
 					stored = (await this.keys.get('message-secret', [id]))[id]
+				} catch (err) {
+					if (!read.latest) throw err
 				} finally {
 					this.reads.delete(read)
 				}
 
-				// a record saved or deleted meanwhile wins over the store snapshot
-				record = read.latest ?? undefined
-				if (read.latest === undefined && stored) {
+				// a record saved, deleted or cached meanwhile wins over the store snapshot
+				record =
+					read.latest === undefined
+						? (this.recent.get(id) ?? this.pending.get(id) ?? this.inFlight.get(id))
+						: (read.latest ?? undefined)
+				if (read.latest === undefined && !record && stored) {
 					const secret = toMessageSecretBytes(stored.secret)
 					if (secret?.length !== 32) return undefined
 					record = { ...stored, secret: copySecret(secret) }

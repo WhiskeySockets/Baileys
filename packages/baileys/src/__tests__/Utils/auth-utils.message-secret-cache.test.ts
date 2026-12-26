@@ -318,6 +318,75 @@ describe('makeCacheableSignalKeyStore message-secret bypass', () => {
 		}
 	})
 
+	it('keeps a record cached by an overlapping lookup when an older read finishes later', async () => {
+		const meId = '15550000001@s.whatsapp.net'
+		const target = { remoteJid: '200000000000001@lid', id: 'OVERLAP_1', fromMe: false }
+		const targetId = getMessageSecretKeyId(target, meId)!
+		const olderSecret = makeSecret(0x41)
+		const newerSecret = makeSecret(0x42)
+
+		let releaseFirst!: () => void
+		let calls = 0
+		const backing: SignalKeyStore = {
+			async get(type, ids) {
+				if (type === 'message-secret' && ids.includes(targetId)) {
+					calls++
+					if (calls === 1) {
+						await new Promise<void>(resolve => {
+							releaseFirst = resolve
+						})
+						return { [targetId]: olderSecret } as never
+					}
+
+					return { [targetId]: newerSecret } as never
+				}
+
+				return {} as never
+			},
+			async set() {}
+		}
+
+		const secrets = new MessageSecretStore(backing, () => meId, logger)
+		const firstLookup = secrets.get(target)
+		const secondLookup = secrets.get(target)
+
+		expect((await secondLookup)?.messageSecret).toEqual(newerSecret.secret)
+		releaseFirst()
+		expect((await firstLookup)?.messageSecret).toEqual(newerSecret.secret)
+		expect((await secrets.get(target))?.messageSecret).toEqual(newerSecret.secret)
+
+		await secrets.close()
+	})
+
+	it('uses a secret saved during a lookup even if the store read rejects', async () => {
+		const meId = '15550000001@s.whatsapp.net'
+		const target = { remoteJid: '200000000000001@lid', id: 'REJECT_1', fromMe: false }
+		const targetId = getMessageSecretKeyId(target, meId)!
+		const newerSecret = makeSecret(0x43)
+
+		let failRead!: (err: Error) => void
+		const backing: SignalKeyStore = {
+			async get(type, ids) {
+				if (type === 'message-secret' && ids.includes(targetId)) {
+					await new Promise<void>((_, reject) => {
+						failRead = reject
+					})
+				}
+
+				return {} as never
+			},
+			async set() {}
+		}
+
+		const secrets = new MessageSecretStore(backing, () => meId, logger)
+		const lookup = secrets.get(target)
+		secrets.remember(target, { messageContextInfo: { messageSecret: newerSecret.secret } }, 1_700_000_000)
+		failRead(new Error('store read failed'))
+
+		expect((await lookup)?.messageSecret).toEqual(newerSecret.secret)
+		await secrets.close()
+	})
+
 	it('sees pending writes inside a transaction, on reconnect, and across two sockets on one store', async () => {
 		const { store } = makeBackingStore()
 		const cachedKeys = makeCacheableSignalKeyStore(store, logger)
