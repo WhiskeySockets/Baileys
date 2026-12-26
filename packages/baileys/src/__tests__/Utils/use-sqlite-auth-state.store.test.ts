@@ -756,7 +756,7 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 
 		// better-sqlite3 runs its own COMMIT and ROLLBACK, which a test can't make fail
 		const itBuiltIn = driver === 'better-sqlite3' ? it.skip : it
-		itBuiltIn.each(['a record', 'new members'])(
+		itBuiltIn.each(['records', 'new members'])(
 			'end the store when %s could not be undone, and a new store works',
 			async kind => {
 				let failsNow = false
@@ -773,8 +773,8 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 				await saveSession(b, 'p', 1)
 				failsNow = true
 				const saving =
-					kind === 'a record'
-						? saveSession(a, 'p', 2)
+					kind === 'records'
+						? a.state.keys.set({ session: { p: bytes(2), q: bytes(2) } })
 						: memberInsert(a.state.keys)!([{ pnUser: '111', lidUser: '222' }])
 				await expect(saving).rejects.toThrow('disk I/O error')
 				failsNow = false

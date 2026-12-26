@@ -240,7 +240,7 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			)
 			const open = () => useSqliteAuthState({ dbPath: path, ...(kind === 'given' && { database: new Database(path) }) })
 			const save = ({ state }: Awaited<ReturnType<typeof open>>, value: number) =>
-				state.keys.set({ session: { peer: sampleSession(value) } })
+				state.keys.set({ session: { peer: sampleSession(value), other: sampleSession(value) } })
 			try {
 				const store = await open()
 				await save(store, 1)
@@ -292,7 +292,7 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 				}
 			}
 			failsNow = true
-			await expect(state.keys.set({ session: { peer } })).rejects.toBeUndefined()
+			await expect(state.keys.set({ session: { other: sampleSession(1), peer } })).rejects.toBeUndefined()
 			failsNow = false
 			await expect(state.keys.set({ session: { peer: sampleSession(1) } })).rejects.toThrow(/could not undo it/)
 			close()
@@ -308,7 +308,8 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			const rows = state.keys[method]!('session')[Symbol.asyncIterator]()
 			expect((await rows.next()).done).toBe(false)
 			failsNow = true
-			await expect(state.keys.set({ session: { b: sampleSession(2) } })).rejects.toThrow('COMMIT failed')
+			const both = { a: sampleSession(2), b: sampleSession(2) }
+			await expect(state.keys.set({ session: both })).rejects.toThrow('COMMIT failed')
 			await expect(rows.next()).rejects.toThrow(/could not undo it/)
 			close()
 		})
