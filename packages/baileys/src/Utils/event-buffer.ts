@@ -367,6 +367,10 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 
 						// Clear the message upserts from the buffer
 						data.messageUpserts = {}
+						// the app has them now, as after `release()`. Not if a listener flushed: then nothing is held any more
+						for (const { message } of isBuffering ? existingUpserts : []) {
+							releasedMessages.set(stringifyMessageKey(message.key), !!message.message?.conditionalRevealMessage)
+						}
 					}
 
 					lastUpsertType = type

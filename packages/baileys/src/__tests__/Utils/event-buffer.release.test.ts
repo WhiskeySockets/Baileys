@@ -186,6 +186,33 @@ describe('release()', () => {
 		expect(sent[1]!['messages.update']).toEqual([{ key: keyOf('A'), update: { starred: true } }])
 	})
 
+	it('sends a revoke after a history snapshot on its own when a message of another type sent the message out', () => {
+		const { ev, sent } = setup()
+		const update = { message: null, messageStubType: proto.WebMessageInfo.StubType.REVOKE }
+		receive(ev, text('A'))
+		ev.emit('messages.upsert', { messages: [text('B')], type: 'notify' })
+		ev.emit('messaging-history.set', { chats: [], contacts: [], messages: [text('A')], syncType: ON_DEMAND })
+		ev.emit('messages.update', [{ key: keyOf('A'), update }])
+		ev.flush()
+		expect(sent[1]!['messaging-history.set']!.messages).toEqual([])
+		expect(sent[1]!['messages.update']).toEqual([{ key: keyOf('A'), update }])
+	})
+
+	it('still holds messages when a listener throws as a message of another type sends them out', () => {
+		const { ev, sent } = setup()
+		let fails = true
+		ev.on('messages.upsert', () => {
+			if (fails) throw new Error('listener')
+		})
+		receive(ev, text('A'))
+		expect(() => ev.emit('messages.upsert', { messages: [text('B')], type: 'notify' })).toThrow('listener')
+		fails = false
+		sent.length = 0
+		ev.release()
+		expect(sent).toEqual([{ 'messages.upsert': { messages: [text('A')], type: 'append' } }])
+		ev.destroy()
+	})
+
 	it.each([0, 1])(
 		'keeps a change of a scheduled message until it is revealed, handed over after step %i',
 		releaseAfter => {
