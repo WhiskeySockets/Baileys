@@ -350,7 +350,9 @@ A `CacheStore` for [scheduled messages](/concepts/events#scheduled-messages) sti
 
 ### `cachedGroupMetadata`
 
-A callback that returns cached `GroupMetadata` for a given JID, or `undefined` to trigger a live fetch. Every message sent to a group requires the group's participant list to build Signal sender-key sessions. Without a cache, this triggers a network request for every message.
+A callback that returns cached `GroupMetadata` for a given JID, or `undefined` when you don't have it. Baileys needs the participant list of a group for every message it sends there.
+
+Without this callback, Baileys fetches the list with your first message to the group. It keeps the list in memory and fetches it again after any change in the group, after a reconnect and after an hour. Edits, group statuses, groups with a bot and the announcement group of a community still take a request per message. With your own cache you also save those requests and the one after a reconnect, but you have to keep it up to date.
 
 ```typescript
 import NodeCache from '@cacheable/node-cache'

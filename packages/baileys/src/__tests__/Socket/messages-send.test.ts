@@ -33,6 +33,7 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 		groupMetadata: jest.fn(),
 		groupToggleEphemeral: jest.fn(),
 		registerConnectionEndHandler: jest.fn(),
+		ws: new EventEmitter(),
 		registerSocketEndHandler: jest.fn()
 	})
 }))
