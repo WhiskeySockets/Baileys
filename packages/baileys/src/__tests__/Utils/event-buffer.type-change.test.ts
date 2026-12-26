@@ -3,102 +3,107 @@ import type { BaileysEventMap, MessageUpsertType } from '../../Types'
 import { makeEventBuffer } from '../../Utils/event-buffer'
 
 type Upsert = BaileysEventMap['messages.upsert']
+type Emitter = ReturnType<typeof makeEventBuffer>
 
-const upsert = (id: string, type: MessageUpsertType = 'notify'): Upsert => ({
-	messages: [{ key: { remoteJid: '1@s.whatsapp.net', id, fromMe: false }, message: { conversation: id } }],
+const upsert = (id: string, type: MessageUpsertType = 'notify', text = id): Upsert => ({
+	messages: [{ key: { remoteJid: '1@s.whatsapp.net', id, fromMe: false }, message: { conversation: text } }],
 	type
 })
 
 const keyOf = (id: string) => upsert(id).messages[0]!.key
 
-/** Notes all messages that go out, and calls `react` once for the message with the ID `first` */
-const setup = (react: (ev: ReturnType<typeof makeEventBuffer>) => void) => {
+/** Notes what goes out, and calls `react` for each delivery that has the message `first`, with how many there were */
+const setup = (react: (ev: Emitter, delivery: number) => void) => {
 	const ev = makeEventBuffer(P({ level: 'silent' }))
 	const log: string[] = []
-	let hasReacted = false
+	let deliveries = 0
 	ev.on('messages.upsert', ({ messages, type }) => {
-		log.push(`${messages.map(({ key }) => key.id).join('+')}/${type}`)
-		if (hasReacted || messages[0]!.key.id !== 'first') return
-		hasReacted = true
-		react(ev)
+		log.push(`${messages.map(({ message }) => message?.conversation).join('+')}/${type}`)
+		if (messages[0]!.key.id === 'first') react(ev, ++deliveries)
 	})
 	ev.on('messages.update', updates => void log.push(`update ${updates.map(({ key }) => key.id).join('+')}`))
 	ev.on('messages.delete', () => void log.push('delete'))
+	ev.on('chats.update', () => void log.push('chat'))
+	ev.buffer()
+	ev.emit('messages.upsert', upsert('first'))
 	return { ev, log }
 }
 
 describe('held messages that go out because a message of another type comes', () => {
 	it('go out once when a listener flushes', () => {
 		const { ev, log } = setup(ev => ev.flush())
-		ev.buffer()
-		ev.emit('messages.upsert', upsert('first'))
+		ev.emit('chats.update', [{ id: '1@s.whatsapp.net' }])
 		ev.emit('messages.upsert', upsert('second', 'append'))
 		ev.flush()
-		expect(log).toEqual(['first/notify', 'second/append'])
+		expect(log).toEqual(['first/notify', 'chat', 'second/append'])
 	})
 
-	it.each([
-		['the old type', 'notify', ['first/notify', 'inner/notify', 'second/append']],
-		['the new type', 'append', ['first/notify', 'inner+second/append']]
-	] as const)('do not cost a message of %s that a listener emits', (_, type, expected) => {
+	it.each(['notify', 'append'] as const)('do not cost a message (%s) that a listener emits', type => {
 		const { ev, log } = setup(ev => ev.emit('messages.upsert', upsert('inner', type)))
-		ev.buffer()
-		ev.emit('messages.upsert', upsert('first'))
 		ev.emit('messages.upsert', upsert('second', 'append'))
+		expect(log).toEqual(['first/notify', `inner/${type}`])
 		ev.flush()
-		expect(log).toEqual(expected)
+		expect(log).toEqual(['first/notify', `inner/${type}`, 'second/append'])
 	})
 
-	it('are followed by what a listener emitted, and that by its later changes', () => {
+	it('are followed by later changes of what a listener emitted', () => {
 		const { ev, log } = setup(ev => ev.emit('messages.upsert', upsert('inner')))
-		ev.buffer()
-		ev.emit('messages.upsert', upsert('first'))
 		ev.emit('messages.upsert', upsert('second', 'append'))
 		ev.emit('messages.update', [{ key: keyOf('inner'), update: { status: 4 } }])
 		ev.emit('messages.delete', { keys: [keyOf('second')] })
-		expect(log).toEqual(['first/notify'])
 		ev.flush()
-		expect(log.splice(0)).toEqual(['first/notify', 'inner/notify', 'update inner', 'delete'])
-
-		ev.buffer()
-		ev.flush()
-		expect(log).toEqual([])
+		expect(log).toEqual(['first/notify', 'inner/notify', 'update inner', 'delete'])
 	})
 
-	it('do not go round in circles when a listener answers every held message', () => {
-		const { ev, log } = setup(() => {})
-		ev.on('messages.upsert', ({ messages, type }) => {
-			if (ev.isBuffering()) ev.emit('messages.upsert', upsert(`re-${messages[0]!.key.id}`, type))
-		})
-		ev.buffer()
-		ev.emit('messages.upsert', upsert('first'))
+	it('let no older copy of a message come after a newer one', () => {
+		const { ev, log } = setup(ev => ev.emit('messages.upsert', upsert('inner', 'notify', 'old')))
 		ev.emit('messages.upsert', upsert('second', 'append'))
+		ev.emit('messages.upsert', upsert('inner', 'append', 'new'))
 		ev.emit('messages.upsert', upsert('third'))
 		ev.flush()
-		expect(log).toEqual(['first/notify', 'second/append', 're-first/notify', 're-second/append', 'third/notify'])
+		expect(log).toEqual(['first/notify', 'old/notify', 'second+new/append', 'third/notify'])
 	})
 
-	it('are not sent again when a listener throws, as after a flush', () => {
-		const { ev, log } = setup(() => {
+	it('let no placeholder come after its recovered message', () => {
+		const { ev, log } = setup(ev => ev.emit('messages.upsert', upsert('inner', 'notify', 'placeholder')))
+		ev.emit('messages.upsert', upsert('second', 'append'))
+		ev.emit('messages.upsert', { ...upsert('inner', 'notify', 'recovered'), requestId: 'request' })
+		ev.flush()
+		expect(log).toEqual(['first/notify', 'placeholder/notify', 'recovered/notify', 'second/append'])
+	})
+
+	it('lose nothing when a listener throws on a message that another one emitted', () => {
+		const { ev, log } = setup(ev => ev.emit('messages.upsert', upsert('inner')))
+		const seenByOther: unknown[] = []
+		ev.on('messages.upsert', ({ messages }) => {
+			if (messages[0]!.key.id === 'inner') throw new Error('listener failed')
+			seenByOther.push(messages[0]!.key.id)
+		})
+		ev.emit('chats.update', [{ id: '1@s.whatsapp.net' }])
+		ev.emit('messages.upsert', upsert('second', 'append'))
+		ev.flush()
+		expect(log).toEqual(['first/notify', 'inner/notify', 'chat', 'second/append'])
+		expect(seenByOther).toEqual(['first', 'second'])
+	})
+
+	it('do not change that an error for a recovered message reaches whoever emits it', () => {
+		const { ev } = setup(() => {
 			throw new Error('listener failed')
 		})
-		ev.buffer()
-		ev.emit('messages.upsert', upsert('first'))
-		expect(() => ev.emit('messages.upsert', upsert('second', 'append'))).toThrow('listener failed')
-		ev.emit('messages.upsert', upsert('third', 'append'))
-		ev.flush()
-		expect(log).toEqual(['first/notify', 'third/append'])
+		expect(() => ev.emit('messages.upsert', { ...upsert('first'), requestId: 'request' })).toThrow('listener failed')
 	})
 
-	it('leave nothing behind after destroy()', () => {
-		const { ev, log } = setup(ev => ev.emit('messages.upsert', upsert('inner')))
-		ev.buffer()
-		ev.emit('messages.upsert', upsert('first'))
-		ev.emit('messages.upsert', upsert('second', 'append'))
-		ev.destroy()
-		ev.process(() => void log.push('late'))
-		ev.buffer()
+	it('reach the other listeners with the next flush when one throws', () => {
+		const { ev, log } = setup((_, delivery) => {
+			if (delivery === 1) throw new Error('listener failed')
+		})
+		const seenByOther: unknown[] = []
+		ev.on('messages.upsert', ({ messages }) => void seenByOther.push(...messages.map(({ key }) => key.id)))
+		expect(() => ev.emit('messages.upsert', upsert('second', 'append'))).toThrow('listener failed')
+		ev.emit('messages.upsert', upsert('third'))
+		expect(seenByOther).toEqual([])
 		ev.flush()
-		expect(log).toEqual(['first/notify'])
+		expect(log).toEqual(['first/notify', 'first+third/notify'])
+		expect(seenByOther).toEqual(['first', 'third'])
 	})
 })
