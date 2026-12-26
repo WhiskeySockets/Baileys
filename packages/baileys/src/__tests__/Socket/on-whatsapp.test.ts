@@ -513,6 +513,24 @@ describe('onWhatsApp with LIDs and PN-LID resolution (#1522)', () => {
 		expect(await sock.signalRepository.lidMapping.getPNForLID(members[0]!.lid)).toBeNull()
 	})
 
+	it("saves one list after the other in an app's own pair store that knows no turns", async () => {
+		const { sock, data } = makeTestSocket(phoneReply)
+		const { lidMapping } = sock.signalRepository
+		lidMapping.savePairs = undefined
+		let goOn = () => {}
+
+		const waits = new Promise<null>(resolve => (goOn = () => resolve(null)))
+		// the first list is slow
+		const begin = jest.spyOn(lidMapping, 'getLIDsForPNs').mockReturnValueOnce(waits)
+		const newer = [{ pn: members[0]!.pn, lid: '300000000000001@lid' }, ...members.slice(1)]
+		const saved = Promise.all([sock.learnLIDMappings(members), sock.learnLIDMappings(newer)])
+		await new Promise(resolve => setTimeout(resolve, 20))
+		expect(begin).toHaveBeenCalledTimes(1)
+		goOn()
+		await saved
+		expect(data['lid-mapping']?.['15550000000']).toBe('300000000000001')
+	})
+
 	/** the keys that another device gives to start a session with it */
 	const newSession = () => {
 		const { registrationId, signedIdentityKey, signedPreKey } = initAuthCreds()
