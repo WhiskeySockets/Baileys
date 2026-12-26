@@ -104,6 +104,18 @@ describe('release()', () => {
 		expect(sent[1]!['messages.update']).toEqual([{ key: keyOf('A'), update: { starred: true } }])
 	})
 
+	it('does not send messages again when a listener of them calls it', () => {
+		const { ev, sent } = setup()
+		ev.on('messages.upsert', () => void ev.release())
+		receive(ev, text('A'))
+		// another type sends out what is held
+		ev.emit('messages.upsert', { messages: [text('B')], type: 'notify' })
+		ev.release()
+		ev.flush()
+		const ids = sent.flatMap(events => events['messages.upsert']?.messages.map(({ key }) => key.id) || [])
+		expect(ids).toEqual(['A', 'B'])
+	})
+
 	it('sends chats at the end, and their unread count without messages read in between', () => {
 		const { ev, sent } = setup()
 		ev.emit('chats.upsert', [{ id: CHAT, name: 'New' }])
@@ -143,6 +155,23 @@ describe('release()', () => {
 		expect(sent).toEqual([])
 		ev.flush()
 		expect(Object.keys(sent[0]!)).toEqual(['chats.delete', 'messages.upsert'])
+	})
+
+	it('keeps messages of other chats behind one that waits for the delete of its chat', () => {
+		const { ev, sent } = setup()
+		ev.emit('messages.upsert', { messages: [text('B', '2@lid')], type: 'append' })
+		ev.emit('chats.delete', [CHAT])
+		for (const message of [text('C', '2@lid'), text('D'), text('E', '2@lid')]) {
+			ev.emit('messages.upsert', { messages: [message], type: 'append' })
+		}
+
+		ev.release()
+		ev.flush()
+		const ids = sent.map(events => events['messages.upsert']?.messages.map(({ key }) => key.id))
+		expect(ids).toEqual([
+			['B', 'C'],
+			['D', 'E']
+		])
 	})
 
 	it('sends a change after a history snapshot on its own when the message was handed over before', () => {
@@ -213,7 +242,6 @@ describe('release()', () => {
 
 describe('a backlog in several parts', () => {
 	const idOf = ({ remoteJid, id }: WAMessageKey) => `${remoteJid} ${id}`
-	const chatOf = (id: string) => id.split(' ')[0]!
 
 	/** a small app: what is left of the events in the end */
 	const makeApp = (ev: Emitter, keepsKnownMessages: boolean) => {
@@ -357,8 +385,6 @@ describe('a backlog in several parts', () => {
 		// A message that is deleted before it was handed over never reaches the app. A recovered one goes out at once,
 		// so only a message handed over before that has been in the app at its own place
 		const order = app.order.filter(id => app.messages[id] && !recovered.has(id))
-		// Messages of a deleted chat can wait for the delete while other chats go on, so the order counts within a chat
-		order.sort((a, b) => chatOf(a).localeCompare(chatOf(b)))
 		return JSON.parse(JSON.stringify({ ...app, order })) as typeof app
 	}
 

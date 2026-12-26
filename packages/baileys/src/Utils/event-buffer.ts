@@ -166,6 +166,9 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	// and nothing in the library changes the type of a buffered message. Comparing with it saves looking through
 	// everything that is held for every new message.
 	let lastUpsertType: MessageUpsertType | undefined
+	// Whether buffered messages go out right now because one of another type came. They leave the buffer only after that,
+	// so if a listener throws, the others still get them with the next flush.
+	let isSendingHeldMessages = false
 	// whether `singleEvents` has a cleared chat
 	let isClearHeld = false
 	let isBuffering = false
@@ -271,10 +274,14 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			return false
 		}
 
+		// a listener of these messages called this, so they are on their way already
+		if (isSendingHeldMessages) return true
+
 		const released: BufferedEventData['messageUpserts'][string][] = []
 		for (const [key, held] of Object.entries(data.messageUpserts)) {
-			// `flush()` deletes chats before it adds messages, so what came after a held delete isn't deleted with the chat
-			if (data.chatDeletes.has(held.message.key.remoteJid!)) continue
+			// `flush()` deletes chats before it adds messages, so what came after a held delete isn't deleted with the chat.
+			// All that came after it waits too: messages keep their order
+			if (data.chatDeletes.has(held.message.key.remoteJid!)) break
 			released.push(held)
 			releasedMessages.set(key, !!held.message.message?.conditionalRevealMessage)
 			delete data.messageUpserts[key]
@@ -345,13 +352,19 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					if (existingUpserts.length > 0) {
 						const bufferedType = existingUpserts[0]!.type
 						logger.debug({ bufferedType, newType: type }, 'messages.upsert type mismatch, emitting buffered messages')
-						// Emit the buffered messages with their correct type
-						ev.emit('event', {
-							'messages.upsert': {
-								messages: existingUpserts.map(m => m.message),
-								type: bufferedType
-							}
-						})
+						isSendingHeldMessages = true
+						try {
+							// Emit the buffered messages with their correct type
+							ev.emit('event', {
+								'messages.upsert': {
+									messages: existingUpserts.map(m => m.message),
+									type: bufferedType
+								}
+							})
+						} finally {
+							isSendingHeldMessages = false
+						}
+
 						// Clear the message upserts from the buffer
 						data.messageUpserts = {}
 					}
