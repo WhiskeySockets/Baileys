@@ -411,5 +411,24 @@ describe('makeOfflineNodeProcessor', () => {
 			await new Promise(r => setTimeout(r, 10))
 			expect(processed).toEqual(['msg-1', 'msg-2'])
 		})
+
+		it('hands over the events after every 200 nodes, and goes on when that fails', async () => {
+			let processed = 0
+			const releasedAt: number[] = []
+			const processor = makeOfflineNodeProcessor(new Map([['message', async () => void processed++]]), {
+				isWsOpen: () => true,
+				onUnexpectedError: mockOnUnexpectedError,
+				yieldToEventLoop: async () => {},
+				releaseEvents: () => {
+					releasedAt.push(processed)
+					throw new Error('a listener failed')
+				}
+			})
+			for (let i = 0; i < 450; i++) processor.enqueue('message', makeNode(`msg-${i}`))
+			await new Promise(r => setTimeout(r, 10))
+			expect(processed).toBe(450)
+			expect(releasedAt).toEqual([200, 400])
+			expect(mockOnUnexpectedError).toHaveBeenCalledTimes(2)
+		})
 	})
 })

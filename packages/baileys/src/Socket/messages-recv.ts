@@ -4078,6 +4078,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await handleMessage(node)
 	}
 
+	let isOpen = false
+	/** true until the server has sent everything that waited for this connection */
+	let isCatchingUp = false
 	const offlineNodeProcessor = makeOfflineNodeProcessor(
 		new Map<MessageType, (node: BinaryNode) => Promise<void>>([
 			['message', handleMessage],
@@ -4089,7 +4092,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		{
 			isWsOpen: () => ws.isOpen,
 			onUnexpectedError,
-			yieldToEventLoop: () => new Promise(resolve => setImmediate(resolve))
+			yieldToEventLoop: () => new Promise(resolve => setImmediate(resolve)),
+			// The first sync builds chats out of history and settings, so its events stay together
+			releaseEvents: () => {
+				if (isOpen && isCatchingUp && authState.creds.accountSyncCounter) ev.release()
+			}
 		}
 	)
 
@@ -4231,7 +4238,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			})
 	}
 
-	ev.on('connection.update', ({ isOnline, connection }) => {
+	ev.on('connection.update', ({ isOnline, connection, receivedPendingNotifications }) => {
+		if (connection) isOpen = connection === 'open'
+		if (receivedPendingNotifications !== undefined) isCatchingUp = !receivedPendingNotifications
+
 		if (typeof isOnline !== 'undefined') {
 			sendActiveReceipts = isOnline
 			logger.trace(`sendActiveReceipts set to "${sendActiveReceipts}"`)

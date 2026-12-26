@@ -11,7 +11,12 @@ export type OfflineNodeProcessorDeps = {
 	isWsOpen: () => boolean
 	onUnexpectedError: (error: Error, msg: string) => void
 	yieldToEventLoop: () => Promise<void>
+	/** Hands the events of the nodes handled so far to the app. Called after every {@link EVENTS_BATCH_SIZE} nodes. */
+	releaseEvents?: () => void
 }
+
+/** WhatsApp Web also asks for 200 at a time, and saves and shows them without waiting for the rest. */
+const EVENTS_BATCH_SIZE = 200
 
 /**
  * Creates a processor for offline stanza nodes that:
@@ -26,6 +31,7 @@ export function makeOfflineNodeProcessor(
 ) {
 	const nodes: OfflineNode[] = []
 	let isProcessing = false
+	let processedSinceRelease = 0
 
 	const enqueue = (type: MessageType, node: BinaryNode) => {
 		nodes.push({ type, node })
@@ -54,6 +60,15 @@ export function makeOfflineNodeProcessor(
 						await nodeProcessor(node)
 					} catch (err) {
 						deps.onUnexpectedError(err as Error, `processing offline ${type}`)
+					}
+
+					if (++processedSinceRelease >= EVENTS_BATCH_SIZE) {
+						processedSinceRelease = 0
+						try {
+							deps.releaseEvents?.()
+						} catch (err) {
+							deps.onUnexpectedError(err as Error, 'handing over offline events')
+						}
 					}
 
 					processedInBatch++
