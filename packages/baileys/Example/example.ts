@@ -76,8 +76,11 @@ const startSock = async() => {
 				const update = events['connection.update']
 				const { connection, lastDisconnect, qr } = update
 				if(connection === 'close') {
-					// reconnect if not logged out
-					if((lastDisconnect?.error as Boom)?.output?.statusCode !== DisconnectReason.loggedOut) {
+					// reconnect, unless another client took over or this one is logged out
+					const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode
+					if(statusCode === DisconnectReason.connectionReplaced) {
+						logger.fatal('Connection closed. Another client took over.')
+					} else if(statusCode !== DisconnectReason.loggedOut) {
 						startSock()
 					} else {
 						logger.fatal('Connection closed. You are logged out.')
