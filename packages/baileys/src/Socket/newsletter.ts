@@ -142,14 +142,15 @@ export const makeNewsletterSocket = (config: SocketConfig) => {
 
 		newsletterSubscribers: async (jid: string): Promise<{ subscribers: number }> => {
 			const metadata = await newsletterMetadata('jid', jid)
-			if (metadata?.subscribers === undefined) {
+			const subscribers = metadata?.subscribers
+			if (subscribers === undefined || Number.isNaN(subscribers)) {
 				throw new Boom('Failed to read newsletter subscribers, the response has no count', {
 					statusCode: 400,
 					data: metadata
 				})
 			}
 
-			return { subscribers: metadata.subscribers }
+			return { subscribers }
 		},
 
 		newsletterMetadata,
