@@ -150,6 +150,8 @@ Baileys writes the selected type to the message. For pass-through types, the rec
 
 Send the poll, then send each image in a separate call. Use the option name as its caption. WhatsApp Web uses each image's SHA-256 digest to match it to the option at the same position in `values`.
 
+WhatsApp Web only shows image polls in channels. In individual chats and groups, it says that the message couldn't load and asks people to open it on their phone.
+
 ```typescript
 import { createHash } from 'node:crypto'
 

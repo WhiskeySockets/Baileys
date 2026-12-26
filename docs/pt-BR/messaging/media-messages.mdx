@@ -148,6 +148,8 @@ O Baileys grava o tipo escolhido na mensagem. Para os tipos que o Baileys apenas
 
 Envie a enquete e depois envie cada imagem em uma chamada separada. Use o nome da opção como legenda. O WhatsApp Web usa o SHA-256 de cada imagem para vinculá-la à opção na mesma posição em `values`.
 
+O WhatsApp Web só mostra enquetes com imagens em canais. Em conversas individuais e grupos, ele diz que não foi possível carregar a mensagem e pede para abri-la no celular.
+
 ```typescript
 import { createHash } from 'node:crypto'
 
