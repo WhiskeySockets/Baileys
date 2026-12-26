@@ -121,6 +121,33 @@ describe('release()', () => {
 		expect(sent[2]!['chats.update']).toEqual([{ id: CHAT, unreadCount: 2 }])
 	})
 
+	it('sends the unread count of a new chat at the end too', () => {
+		const { ev, sent } = setup()
+		ev.emit('chats.upsert', [{ id: CHAT, name: 'New' }])
+		receive(ev, text('A'))
+		ev.release()
+		expect(sent[0]!['chats.upsert']).toEqual([{ id: CHAT, name: 'New', conversationTimestamp: 1 }])
+
+		ev.emit('messages.update', [{ key: keyOf('A'), update: { status: WAMessageStatus.READ } }])
+		ev.flush()
+		expect(sent[1]).toEqual({
+			'messages.update': [{ key: keyOf('A'), update: { status: WAMessageStatus.READ } }]
+		})
+	})
+
+	it.each([0, 1, 2])('counts a message that is read twice only once, handed over after step %i', releaseAfter => {
+		const { ev, sent } = setup()
+		const read = () => ev.emit('messages.update', [{ key: keyOf('A'), update: { status: WAMessageStatus.READ } }])
+		const steps = [() => receive(ev, text('A')), read, () => receive(ev, text('B')), read]
+		steps.forEach((step, i) => {
+			step()
+			if (i === releaseAfter) ev.release()
+		})
+		ev.flush()
+		const counts = sent.flatMap(events => events['chats.update'] || []).map(({ unreadCount }) => unreadCount || 0)
+		expect(counts.reduce((sum, count) => sum + count, 0)).toBe(1)
+	})
+
 	it('does not bring back an older timer', () => {
 		const { ev, sent } = setup()
 		receive(ev, text('A'), { ephemeralExpiration: 604800, ephemeralSettingTimestamp: 20, unreadCount: undefined })
@@ -142,6 +169,7 @@ describe('a backlog in several parts', () => {
 		// changes of a message that was deleted go nowhere
 		const messageOf = (key: WAMessageKey) => (messages[idOf(key)] ?? {}) as WAMessage
 		ev.process(events => {
+			for (const chat of events['chats.upsert'] || []) chats[chat.id!] = { ...chats[chat.id!], ...chat }
 			for (const id of events['chats.delete'] || []) delete chats[id]
 			for (const update of events['chats.update'] || []) {
 				const chat = (chats[update.id!] ??= {})
@@ -184,14 +212,14 @@ describe('a backlog in several parts', () => {
 
 		const ev = makeEventBuffer(logger)
 		const app = makeApp(ev)
-		const seen: { key: WAMessageKey; isRead?: boolean; isGone?: boolean; isEdited?: boolean }[] = []
+		const seen: { key: WAMessageKey; isGone?: boolean; isEdited?: boolean }[] = []
 		ev.buffer()
 		for (let step = 1; step <= 80; step++) {
 			const old = seen.length ? seen[random(seen.length)] : undefined
-			const kind = old && !old.isGone ? random(16) : 15
+			const kind = old && !old.isGone ? random(18) : 17
 			const person = `${random(3)}@lid`
-			if (kind === 0 && !old!.isRead) {
-				old!.isRead = true
+			if (kind === 0 || kind === 10) {
+				// the same one can be read several times
 				ev.emit('messages.update', [{ key: old!.key, update: { status: WAMessageStatus.READ } }])
 			} else if (kind === 1 && !old!.isEdited) {
 				old!.isGone = true
@@ -218,8 +246,10 @@ describe('a backlog in several parts', () => {
 				ev.emit('chats.update', [{ id: old!.key.remoteJid!, [['archived', 'pinned'][random(2)]!]: random(2) }])
 			} else if (kind === 9) {
 				ev.emit('chats.update', [{ id: old!.key.remoteJid!, unreadCount: random(2) - 1 }])
+			} else if (kind === 11) {
+				ev.emit('chats.upsert', [{ id: `${100 + random(8)}@lid`, name: `Name ${step}` }])
 			} else {
-				const message = text(`M${step}`, `${100 + random(4)}@lid`)
+				const message = text(`M${step}`, `${100 + random(8)}@lid`)
 				seen.push({ key: message.key })
 				const timer = random(4) ? {} : { ephemeralExpiration: step, ephemeralSettingTimestamp: 1 + random(80) }
 				receive(ev, message, { conversationTimestamp: step, ...timer })

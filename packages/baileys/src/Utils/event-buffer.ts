@@ -147,10 +147,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	// Kept per chat in arrival order and across flushes, and applied on top of the chat once it arrives.
 	const pendingChatUpdates: PendingChatUpdates = new Map()
 	let absorbedMessageChanges: AbsorbedMessageChanges = new Map()
-	// recovered messages that replaced a buffered one, by key, until the buffer is flushed
-	let recoveredMessages = new Map<string, WAMessage>()
-	// messages that `release()` sent while the unread count they added to stayed here, by key
-	const releasedUnread = new Set<string>()
+	// messages that added to the unread counts held here, by key. Reading one takes that back, once
+	const unreadMessages = new Set<string>()
 	// These are single updates, delivered in order after the buffered ones: every transfer counts,
 	// and a cleared chat may still have messages in the buffer.
 	let singleEvents: BaileysEventData[] = []
@@ -222,7 +220,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			flushPendingTimeout = null
 		}
 
-		releasedUnread.clear()
+		unreadMessages.clear()
 		sendHeldEvents(makeBufferData())
 		return true
 	}
@@ -233,24 +231,17 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		}
 
 		const newData = makeBufferData()
-		for (const [id, update] of Object.entries(data.chatUpdates)) {
-			const { unreadCount, ...rest } = update
-			const kept: ChatUpdate = unreadCount === undefined ? { id } : { id, unreadCount }
-			// the time of the last timer setting stays too, so an older setting that comes later doesn't win
-			keepTimerWatermark(update, kept)
-			const settingTime = toNumber(update.ephemeralSettingTimestamp)
-			if (settingTime) timerWatermarks.set(kept, Math.max(settingTime, timerWatermarks.get(kept) ?? 0))
-			if (unreadCount !== undefined || timerWatermarks.has(kept)) newData.chatUpdates[id] = kept
-			if (Object.keys(rest).length > 1) data.chatUpdates[id] = rest
-			else delete data.chatUpdates[id]
-		}
-
-		for (const { message } of Object.values(data.messageUpserts)) {
-			if (countsAsUnread(message)) releasedUnread.add(stringifyMessageKey(message.key))
-		}
-
-		for (const [key, message] of recoveredMessages) {
-			if (countsAsUnread(message)) releasedUnread.add(key)
+		for (const chats of [data.chatUpserts, data.chatUpdates] as Record<string, ChatUpdate>[]) {
+			for (const [id, chat] of Object.entries(chats)) {
+				const { unreadCount, ...rest } = chat
+				const kept: ChatUpdate = unreadCount === undefined ? { id } : { id, unreadCount }
+				// the time of the last timer setting stays too, so an older setting that comes later doesn't win
+				keepTimerWatermark(chat, kept)
+				const settingTime = toNumber(chat.ephemeralSettingTimestamp)
+				if (settingTime) timerWatermarks.set(kept, Math.max(settingTime, timerWatermarks.get(kept) ?? 0))
+				if (unreadCount !== undefined || timerWatermarks.has(kept)) newData.chatUpdates[id] = kept
+				chats[id] = rest
+			}
 		}
 
 		sendHeldEvents(newData)
@@ -286,7 +277,6 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		// AFTER the emit, opening a silent lost-event window.
 		data = newData
 		absorbedMessageChanges = new Map()
-		recoveredMessages = new Map()
 
 		if (Object.keys(consolidatedData).length) {
 			ev.emit('event', consolidatedData)
@@ -334,7 +324,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					// the buffered placeholder is superseded, don't deliver it after the recovered message.
 					// Its unread increment stays, now for the recovered message, so a read of it must still undo that.
 					if (data.messageUpserts[key]) {
-						recoveredMessages.set(key, message)
+						if (countsAsUnread(message)) unreadMessages.add(key)
 						delete data.messageUpserts[key]
 					}
 
@@ -419,8 +409,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					historyCache,
 					pendingChatUpdates,
 					absorbedMessageChanges,
-					recoveredMessages,
-					releasedUnread,
+					unreadMessages,
 					'messages.update',
 					rest,
 					logger
@@ -434,8 +423,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					historyCache,
 					pendingChatUpdates,
 					absorbedMessageChanges,
-					recoveredMessages,
-					releasedUnread,
+					unreadMessages,
 					event as BufferableEvent,
 					evData,
 					logger
@@ -503,8 +491,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			data = makeBufferData()
 			separateUpdates = []
 			absorbedMessageChanges = new Map()
-			recoveredMessages = new Map()
-			releasedUnread.clear()
+			unreadMessages.clear()
 			isBuffering = false
 			bufferCount = 0
 			// Remove all listeners
@@ -582,8 +569,7 @@ function append<E extends BufferableEvent>(
 	historyCache: Set<string>,
 	pendingChatUpdates: PendingChatUpdates,
 	absorbedMessageChanges: AbsorbedMessageChanges,
-	recoveredMessages: Map<string, WAMessage>,
-	releasedUnread: Set<string>,
+	unreadMessages: Set<string>,
 	event: E,
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	eventData: any,
@@ -836,6 +822,8 @@ function append<E extends BufferableEvent>(
 					}
 				}
 
+				if (countsAsUnread(message)) unreadMessages.add(key)
+
 				// a revealed scheduled message carries its scheduled time, not the placeholder's
 				const isScheduledReveal =
 					!!existing?.message?.conditionalRevealMessage && !message.message?.conditionalRevealMessage
@@ -874,38 +862,15 @@ function append<E extends BufferableEvent>(
 			const msgUpdates = eventData as BaileysEventMap['messages.update']
 			for (const { key, update } of msgUpdates) {
 				const keyStr = stringifyMessageKey(key)
+				if (update.status === WAMessageStatus.READ && !key.fromMe && unreadMessages.delete(keyStr)) {
+					decrementChatReadCounter(key.remoteJid!)
+				}
+
 				const existing = data.historySets.messages[keyStr] || data.messageUpserts[keyStr]?.message
 				if (existing) {
 					applyMessageUpdate(existing, update)
 					mergePendingMessageUpdate(absorbedChanges(keyStr).update, update)
-					// if the message was received & read by us
-					// the chat counter must have been incremented
-					// so we need to decrement it
-					if (update.status === WAMessageStatus.READ && !key.fromMe) {
-						decrementChatReadCounterIfMsgDidUnread(existing)
-					}
 				} else {
-					const recovered = recoveredMessages.get(keyStr)
-					// its unread increment can be undone once
-					if (
-						recovered &&
-						update.status === WAMessageStatus.READ &&
-						!key.fromMe &&
-						decrementChatReadCounterIfMsgDidUnread(recovered)
-					) {
-						recoveredMessages.delete(keyStr)
-					}
-
-					if (releasedUnread.has(keyStr)) {
-						if (update.status === WAMessageStatus.READ && !key.fromMe) {
-							releasedUnread.delete(keyStr)
-							decrementChatReadCounter(key.remoteJid!)
-						} else if (update.message === null) {
-							// a revoked message stays counted, as in one buffer
-							releasedUnread.delete(keyStr)
-						}
-					}
-
 					const msgUpdate = data.messageUpdates[keyStr] || { key, update: {} }
 					mergePendingMessageUpdate(msgUpdate.update, update)
 					data.messageUpdates[keyStr] = msgUpdate
@@ -932,7 +897,6 @@ function append<E extends BufferableEvent>(
 					}
 
 					absorbedMessageChanges.delete(keyStr)
-					releasedUnread.delete(keyStr)
 				}
 			} else {
 				// TODO: add support
@@ -1065,13 +1029,7 @@ function append<E extends BufferableEvent>(
 		}
 	}
 
-	function decrementChatReadCounterIfMsgDidUnread(message: WAMessage): boolean {
-		// decrement chat unread counter
-		// if the message has already been marked read by us
-		return countsAsUnread(message) && decrementChatReadCounter(message.key.remoteJid!)
-	}
-
-	function decrementChatReadCounter(chatId: string): boolean {
+	function decrementChatReadCounter(chatId: string) {
 		const chat = data.chatUpdates[chatId] || data.chatUpserts[chatId]
 		if (typeof chat?.unreadCount === 'number' && chat.unreadCount > 0) {
 			logger.debug({ chatId: chat.id }, 'decrementing chat counter')
@@ -1079,11 +1037,7 @@ function append<E extends BufferableEvent>(
 			if (chat.unreadCount === 0) {
 				delete chat.unreadCount
 			}
-
-			return true
 		}
-
-		return false
 	}
 }
 
@@ -1118,10 +1072,8 @@ function consolidateEvents(data: BufferedEventData, separateUpdates: BaileysEven
 		map['chats.upsert'] = chatUpsertList
 	}
 
-	// `release()` can leave only the time of a setting behind, which is nothing to tell
-	const chatUpdateList = Object.values(data.chatUpdates).filter(
-		update => Object.keys(update).length > 1 || !timerWatermarks.has(update)
-	)
+	// after `release()` or a read message, an update can be left without anything to tell
+	const chatUpdateList = Object.values(data.chatUpdates).filter(update => Object.keys(update).length > 1)
 	if (chatUpdateList.length) {
 		map['chats.update'] = chatUpdateList
 	}
