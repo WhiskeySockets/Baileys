@@ -94,6 +94,8 @@ type AbsorbedMessageChanges = Map<
 	{ update: Partial<WAMessage>; reactions: proto.IReaction[]; receipts: proto.IUserReceipt[] }
 >
 
+type ReleasedMessages = Map<string, boolean>
+
 /** past participants held for one group, and the keys of those people once the group came a second time */
 type HeldPastParticipants = { entry: proto.IPastParticipants; seen?: Set<string> }
 
@@ -149,6 +151,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	let absorbedMessageChanges: AbsorbedMessageChanges = new Map()
 	// messages that added to the unread counts held here, by key. Reading one takes that back, once
 	const unreadMessages = new Set<string>()
+	// messages that `release()` handed over, by key, and whether each was a scheduled one that is not revealed yet
+	const releasedMessages: ReleasedMessages = new Map()
 	// These are single updates, delivered in order after the buffered ones: every transfer counts,
 	// and a cleared chat may still have messages in the buffer.
 	let singleEvents: BaileysEventData[] = []
@@ -249,6 +253,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		data = newData
 		absorbedMessageChanges = new Map()
 		unreadMessages.clear()
+		releasedMessages.clear()
 
 		if (Object.keys(consolidatedData).length) {
 			ev.emit('event', consolidatedData)
@@ -271,6 +276,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			// `flush()` deletes chats before it adds messages, so what came after a held delete isn't deleted with the chat
 			if (data.chatDeletes.has(held.message.key.remoteJid!)) continue
 			released.push(held)
+			releasedMessages.set(key, !!held.message.message?.conditionalRevealMessage)
 			delete data.messageUpserts[key]
 		}
 
@@ -406,6 +412,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					pendingChatUpdates,
 					absorbedMessageChanges,
 					unreadMessages,
+					releasedMessages,
 					'messages.update',
 					rest,
 					logger
@@ -420,6 +427,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					pendingChatUpdates,
 					absorbedMessageChanges,
 					unreadMessages,
+					releasedMessages,
 					event as BufferableEvent,
 					evData,
 					logger
@@ -488,6 +496,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			separateUpdates = []
 			absorbedMessageChanges = new Map()
 			unreadMessages.clear()
+			releasedMessages.clear()
 			isBuffering = false
 			bufferCount = 0
 			// Remove all listeners
@@ -566,6 +575,7 @@ function append<E extends BufferableEvent>(
 	pendingChatUpdates: PendingChatUpdates,
 	absorbedMessageChanges: AbsorbedMessageChanges,
 	unreadMessages: Set<string>,
+	releasedMessages: ReleasedMessages,
 	event: E,
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	eventData: any,
@@ -629,7 +639,7 @@ function append<E extends BufferableEvent>(
 				const existingMsg = data.historySets.messages[key]
 				// one waiting in messages.upsert goes out there, a second copy would miss its later updates
 				const isSeen =
-					absorbedMessageChanges.has(key) || (isRecentSnapshot ? !!data.messageUpserts[key] : historyCache.has(key))
+					releasedMessages.has(key) || (isRecentSnapshot ? !!data.messageUpserts[key] : historyCache.has(key))
 				if (!existingMsg && !isSeen) {
 					data.historySets.messages[key] = message
 					historyCache.add(key)
@@ -823,7 +833,8 @@ function append<E extends BufferableEvent>(
 
 				// a revealed scheduled message carries its scheduled time, not the placeholder's
 				const isScheduledReveal =
-					!!existing?.message?.conditionalRevealMessage && !message.message?.conditionalRevealMessage
+					(!!existing?.message?.conditionalRevealMessage || !!releasedMessages.get(key)) &&
+					!message.message?.conditionalRevealMessage
 				if (existing && !isScheduledReveal) {
 					message.messageTimestamp = existing.messageTimestamp
 				}

@@ -145,6 +145,38 @@ describe('release()', () => {
 		expect(Object.keys(sent[0]!)).toEqual(['chats.delete', 'messages.upsert'])
 	})
 
+	it('sends a change after a history snapshot on its own when the message was handed over before', () => {
+		const { ev, sent } = setup()
+		receive(ev, text('A'))
+		ev.release()
+		ev.emit('messaging-history.set', { chats: [], contacts: [], messages: [text('A')], syncType: ON_DEMAND })
+		ev.emit('messages.update', [{ key: keyOf('A'), update: { starred: true } }])
+		ev.flush()
+		// an app that knows the message may skip it in the history
+		expect(sent[1]!['messaging-history.set']!.messages).toEqual([])
+		expect(sent[1]!['messages.update']).toEqual([{ key: keyOf('A'), update: { starred: true } }])
+	})
+
+	it.each([0, 1])(
+		'keeps a change of a scheduled message until it is revealed, handed over after step %i',
+		releaseAfter => {
+			const { ev, sent } = setup()
+			const upsert = (message: WAMessage) => ev.emit('messages.upsert', { messages: [message], type: 'notify' })
+			const steps = [
+				() => upsert({ ...text('A'), message: { conditionalRevealMessage: { revealKeyId: 'rk' } } }),
+				() => ev.emit('messages.update', [{ key: keyOf('A'), update: { starred: true } }]),
+				() => upsert({ ...text('A'), messageTimestamp: 5 })
+			]
+			steps.forEach((step, i) => {
+				step()
+				if (i === releaseAfter) ev.release()
+			})
+			ev.flush()
+			const messages = sent.flatMap(events => events['messages.upsert']?.messages || [])
+			expect(messages.at(-1)).toEqual({ ...text('A'), messageTimestamp: 5, starred: true })
+		}
+	)
+
 	const revoke = { message: null, messageStubType: proto.WebMessageInfo.StubType.REVOKE }
 	const edit = { message: { editedMessage: { message: { conversation: 'edited' } } } }
 	it.each([
@@ -184,7 +216,7 @@ describe('a backlog in several parts', () => {
 	const chatOf = (id: string) => id.split(' ')[0]!
 
 	/** a small app: what is left of the events in the end */
-	const makeApp = (ev: Emitter) => {
+	const makeApp = (ev: Emitter, keepsKnownMessages: boolean) => {
 		const chats: Record<string, Partial<Chat>> = {}
 		const messages: Record<string, Partial<WAMessage>> = {}
 		const order: string[] = []
@@ -192,7 +224,10 @@ describe('a backlog in several parts', () => {
 		const messageOf = (key: WAMessageKey) => (messages[idOf(key)] ?? {}) as WAMessage
 		ev.process(events => {
 			for (const chat of events['messaging-history.set']?.chats || []) chats[chat.id!] = chat
-			for (const message of events['messaging-history.set']?.messages || []) messages[idOf(message.key)] = message
+			for (const message of events['messaging-history.set']?.messages || []) {
+				if (!keepsKnownMessages || !messages[idOf(message.key)]) messages[idOf(message.key)] = message
+			}
+
 			for (const chat of events['chats.upsert'] || []) chats[chat.id!] = { ...chats[chat.id!], ...chat }
 			for (const id of events['chats.delete'] || []) delete chats[id]
 			for (const update of events['chats.update'] || []) {
@@ -242,7 +277,7 @@ describe('a backlog in several parts', () => {
 		}
 
 		const ev = makeEventBuffer(logger)
-		const app = makeApp(ev)
+		const app = makeApp(ev, seed % 2 === 0)
 		const seen: { key: WAMessageKey; time: number; isGone?: boolean; isEdited?: boolean; isUnreadable?: boolean }[] = []
 		const recovered = new Set<string>()
 		ev.buffer()
@@ -297,7 +332,7 @@ describe('a backlog in several parts', () => {
 				ev.emit('chats.clear', { id: old!.key.remoteJid!, keepStarred: !random(2), messageRange })
 			} else if (kind === 14) {
 				ev.emit('chats.delete', [old!.key.remoteJid!])
-			} else if (kind === 15 && !old!.isUnreadable && !wasRecovered) {
+			} else if (kind === 15 && !wasRecovered) {
 				const id = old!.key.remoteJid!
 				const chats = [{ id, ephemeralExpiration: step, ephemeralSettingTimestamp: 1 + random(80) }]
 				const messages = [{ ...text(old!.key.id!, id), messageTimestamp: old!.time }]
