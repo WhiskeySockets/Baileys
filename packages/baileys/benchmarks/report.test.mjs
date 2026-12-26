@@ -1,141 +1,183 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addCases, compareResult, escapeCommand, makeReport, median, MEMORY, METRICS } from './report.mjs'
+import { addCases, compareResult, makeReport, median, MEMORY } from './report.mjs'
 
-const samples = (metric, value) => Array.from({ length: METRICS[metric].samples }, () => value)
+const WORK = ['instructions', 'storeCalls', 'sqlReads', 'cpu']
+const SAMPLES = 8
+const repeat = (value, count = SAMPLES) => Array.from({ length: count }, () => value)
 
 /** One side with every number that is needed. */
-const side = (names = ['a'], packages = { 'npm package baileys': [1024] }) => ({
+const side = (names = ['a'], packages = { baileys: [1024] }) => ({
 	results: {
-		...Object.fromEntries(
-			['instructions', 'allocated', 'storeCalls', 'block'].map(metric => [
-				metric,
-				Object.fromEntries(names.map(name => [name, samples(metric, 1024)]))
-			])
-		),
-		memory: { [MEMORY]: samples('memory', 1024) },
-		size: packages
+		...Object.fromEntries(WORK.map(metric => [metric, Object.fromEntries(names.map(name => [name, repeat(1000)]))])),
+		memory: Object.fromEntries(Object.values(MEMORY).map(name => [name, repeat(1024)])),
+		size: structuredClone(packages)
 	},
 	errors: {}
 })
-const report = (base, head, names = ['a'], baseNames = names, skipped = []) =>
-	makeReport({ base, head, caseNames: { head: names, base: baseNames }, skipped })
+const run = ({
+	base = side(),
+	again = side(),
+	head = side(),
+	names = ['a'],
+	baseCases = names,
+	runtime = 'node'
+} = {}) => ({
+	baseCases,
+	runtimes: {
+		[runtime]: {
+			version: 'v1',
+			names,
+			metrics: [...WORK, 'memory', 'size'],
+			samples: { ...Object.fromEntries([...WORK, 'memory'].map(metric => [metric, SAMPLES])), size: 1 },
+			sides: { base, again, head }
+		}
+	}
+})
+const report = (options, rest) => makeReport({ runs: [run(options)], ...rest })
+const names = results => results.map(({ name, metric }) => `${name} ${metric}`)
 
 test('the median of an even number of values is between the two in the middle', () => {
 	assert.equal(median([4, 1, 3, 2]), 2.5)
 	assert.equal(median([3, 1, 2]), 2)
 })
 
-test('5% more work or allocation is worse, and 5% less is better', () => {
-	for (const metric of ['instructions', 'allocated']) {
-		assert.equal(compareResult(metric, [1000], [1050]).verdict, 'worse')
-		assert.equal(compareResult(metric, [1000], [950]).verdict, 'better')
-		assert.equal(compareResult(metric, [1000], [1010]).verdict, undefined)
+test('any other number of exact calls is a change, also a single one', () => {
+	const verdict = (before, after) => compareResult('sqlReads', [before, before], [before, before], after).verdict
+	assert.equal(verdict(200, [201, 201]), 'worse')
+	assert.equal(verdict(200, [199, 199]), 'better')
+	assert.equal(verdict(200, [200, 201]), 'worse')
+	assert.equal(verdict(0, [1, 1]), 'worse')
+	assert.equal(verdict(0, [0, 0]), undefined)
+})
+
+test('calls that differ between runs of the base are not exact', () => {
+	assert.equal(compareResult('pages', [97, 100], [97, 97], [100, 97]).verdict, undefined)
+	assert.equal(compareResult('pages', [97, 100], [97, 97], [120, 121]).verdict, 'worse')
+})
+
+test('a change below 3% is one if the base repeats well enough', () => {
+	const base = [1000, 1001, 1000, 999, 1000, 1001, 1000, 999]
+	const after = percent => base.map(value => value * (1 + percent / 100))
+	for (const metric of ['instructions', 'cpu', 'memory']) {
+		assert.equal(compareResult(metric, base, base, after(1)).verdict, 'worse')
+		assert.equal(compareResult(metric, base, base, after(-1)).verdict, 'better')
+		assert.equal(compareResult(metric, base, base, after(0)).verdict, undefined)
 	}
 })
 
-test('one more store call is worse, also when there was none', () => {
-	assert.equal(compareResult('storeCalls', [200], [201]).verdict, 'worse')
-	assert.equal(compareResult('storeCalls', [0], [1]).verdict, 'worse')
-	assert.equal(compareResult('storeCalls', [0], [0]).verdict, undefined)
+test('a change inside the noise of the base is none', () => {
+	const base = [90, 110, 95, 105, 92, 108, 98, 102]
+	const { verdict, noise } = compareResult(
+		'cpu',
+		base,
+		base.toReversed(),
+		base.map(value => value * 1.03)
+	)
+	assert.equal(verdict, undefined)
+	assert(noise > 0.09 && noise < 0.11)
 })
 
-test('a time is worse only if it is in every pair, even if the ranges of both sides overlap', () => {
-	const base = [10, 20, 10, 20]
-	assert.equal(compareResult('block', base, [16, 31, 16, 31]).verdict, 'worse')
-	assert.equal(compareResult('block', base, [16, 19, 16, 31]).verdict, undefined)
-	assert.equal(compareResult('block', base, [14, 28, 14, 28]).verdict, undefined)
+test('a change is no larger than the noise if both runs of the base differ as much', () => {
+	assert.equal(compareResult('cpu', repeat(100), repeat(110), repeat(130)).verdict, 'worse')
+	assert.equal(compareResult('cpu', repeat(100), repeat(120), repeat(121)).verdict, undefined)
 })
 
 test('complete results are compared', () => {
-	const { text, worse, isBroken } = report(side(), side())
-	assert.match(text, /None of the 6 compared results/)
-	assert.deepEqual([worse, isBroken], [[], false])
+	const { text, worse, better, isBroken } = report()
+	assert.match(text, /\*\*0 worse and 0 better\*\*, of 9 results/)
+	assert.match(text, /#### Not covered/)
+	assert.deepEqual([worse, better, isBroken], [[], [], false])
 })
 
-test('what is worse is counted, marked and listed', () => {
-	const head = side()
-	head.results.allocated.a = [2048]
-	const { text, worse, isBroken } = report(side(), head)
-	assert.match(text, /1 of 6 compared results are worse/)
-	assert.match(text, /2\.0 KB \(\+100\.0% 🔺\)/)
-	assert.deepEqual([worse, isBroken], [['a: allocated 1.0 KB -> 2.0 KB'], false])
+test('what is worse and what is better is listed apart, with its numbers', () => {
+	const head = side(['a', 'b'])
+	head.results.sqlReads.a = repeat(1001)
+	head.results.cpu.b = repeat(500)
+	const sides = { base: side(['a', 'b']), again: side(['a', 'b']), head, names: ['a', 'b'] }
+	const { text, worse, better, isBroken } = report(sides, { commits: 'x against y' })
+	assert.match(text, /x against y\n\n\*\*1 worse and 1 better\*\*/)
+	assert.match(text, /#### Worse\n\n- \*\*a\*\* \(Node\): SQL reads 1000 → 1001 \(\+0\.10%\) 🔺\n/)
+	assert.match(text, /#### Better\n\n- \*\*b\*\* \(Node\): CPU time 1000\.0 ms → 500\.0 ms \(-50\.0%\) 🟢\n/)
+	assert.deepEqual([names(worse), names(better), isBroken], [['a sqlReads'], ['b cpu'], false])
+})
+
+test('a gain in one runtime does not hide a loss in the other', () => {
+	const [faster, slower] = [side(), side()]
+	faster.results.cpu.a = repeat(500)
+	slower.results.cpu.a = repeat(2000)
+	const { text } = makeReport({ runs: [run({ head: faster }), run({ head: slower, runtime: 'bun' })] })
+	assert.match(text, /#### Worse\n\n- \*\*a\*\* \(Bun\)[^]*#### Better\n\n- \*\*a\*\* \(Node\)/)
+})
+
+test('parts of the cases from several machines make one table', () => {
+	const part = name =>
+		run({ base: side([name]), again: side([name]), head: side([name]), names: [name], baseCases: ['a', 'b'] })
+	const { text } = makeReport({ runs: [part('a'), part('b')] })
+	assert.equal(text.match(/#### Node/g).length, 1)
+	assert.doesNotMatch(text, /new case|removes/)
+})
+
+test('a measurement that did not arrive fails the job', () => {
+	const { text, isBroken } = report({}, { expected: 2 })
+	assert.match(text, /not complete[^]*1 of 2 measurements arrived/)
+	assert.equal(isBroken, true)
+	assert.equal(makeReport({ runs: [], expected: 2 }).isBroken, true)
 })
 
 test('a package that was renamed is shown as new and as removed', () => {
-	const { text, worse, isBroken } = report(side(['a'], { old: [1024] }), side(['a'], { new: [2048] }))
-	assert.match(text, /\| new \| - \| 2\.0 KB \| new \|/)
-	assert.match(text, /\| old \| 1\.0 KB \| - \| removed \|/)
-	assert.deepEqual([worse, isBroken], [[], false])
-})
-
-test('a case that was renamed is shown as new, with a comparison, and as removed', () => {
-	const { text, isBroken } = report(side(['new']), side(['new']), ['new'], ['old'])
-	assert.match(text, /\| new \(new case\) \|[^|]*\| 1\.0 KB \(\+0\.0%\) \|/)
-	assert.match(text, /\| old \| case removed \|/)
+	const base = side(['a'], { old: [1024] })
+	const { text, isBroken } = report({ base, again: base, head: side(['a'], { new: [2048] }) })
+	assert.match(text, /- new: 2\.0 KB \(new\)/)
+	assert.match(text, /- old: 1\.0 KB \(removed\)/)
 	assert.equal(isBroken, false)
 })
 
-test('a base without benchmarks does not make every case new', () => {
-	assert.doesNotMatch(makeReport({ base: side(), head: side(), caseNames: { head: ['a'] } }).text, /new/)
+test('the size of a package is always shown', () => {
+	assert.match(report({ head: side(['a'], { baileys: [1025] }) }).text, /- baileys: 1\.0 KB → 1\.0 KB \(\+0\.10?%\)/)
+	assert.match(report().text, /- baileys: 1\.0 KB \(no change\)/)
 })
 
-test('a metric that this machine cannot measure is not missing', () => {
-	const [base, head] = [side(), side()]
-	delete base.results.instructions
-	delete head.results.instructions
-	const { text, isBroken } = report(base, head, ['a'], ['a'], ['instructions'])
-	assert.match(text, /\| a \| not measured \|/)
+test('cases that only one side has are named', () => {
+	const { text, isBroken } = report({ baseCases: ['old'] })
+	assert.match(text, /\| a \(new case\) \|/)
+	assert.match(text, /Cases that this change removes: old\./)
 	assert.equal(isBroken, false)
+	assert.doesNotMatch(report({ baseCases: null }).text, /new case/)
 })
 
 test('a case that fails with the change fails the job', () => {
-	const head = { ...side([]), errors: { a: 'wrong result' } }
-	const { text, isBroken } = report(side(), head)
-	assert.match(
-		text,
-		/\*\*a\*\* can't be compared[^\n]*with this change, it fails: wrong result[^]*\| a \| ❌ failed \|/
-	)
+	const { text, isBroken } = report({ head: { ...side([]), errors: { a: 'wrong result' } } })
+	assert.match(text, /\*\*a\*\* \(Node\): with this change, it fails: wrong result \(Instructions, [^\n]*\)/)
+	assert.match(text, /\| a \| ❌ \|/)
 	assert.equal(isBroken, true)
 })
 
 test('a case that fails on the base is reported without a comparison', () => {
 	const base = { ...side([]), errors: { a: 'not a function' } }
-	const { text, worse, isBroken } = report(base, side())
-	assert.match(text, /\*\*a\*\* can't be compared[^\n]*on the base, it fails: not a function/)
-	assert.match(text, /1\.0 KB \(not compared\)/)
+	const { text, worse, isBroken } = report({ base, again: base })
+	assert.match(text, /\*\*a\*\* \(Node\): on the base, it fails: not a function/)
+	assert.match(text, /1000 \(not compared\)/)
 	assert.deepEqual([worse, isBroken], [[], false])
 })
 
-test('one failed run of the base leaves only the times without a comparison', () => {
-	const [base, head] = [side(), side()]
-	base.results.block.a.pop()
-	base.errors.a = 'timed out'
-	head.results.block.a = samples('block', 2048)
-	const { text, worse, isBroken } = report(base, head)
-	assert.match(text, /can't be compared \(longest block\): on the base, it fails: timed out/)
-	assert.match(text, /\| 1\.0 KB \(\+0\.0%\) \| 1024 \(\+0\.0%\) \| 2048\.0 ms \(not compared\) \|/)
-	assert.deepEqual([worse, isBroken], [[], false])
-})
-
-test('numbers that are missing without a reason fail the job, on either side', () => {
-	for (const broken of ['base', 'head']) {
-		for (const [metric, name] of [
-			['instructions', 'a'],
-			['allocated', 'a'],
-			['storeCalls', 'a'],
-			['block', 'a'],
-			['memory', MEMORY],
-			['size', 'npm package baileys']
-		]) {
-			const [first, ...rest] = samples(metric, 1024)
-			for (const values of [undefined, rest, [NaN, ...rest], [null, ...rest], [first, first, ...rest]]) {
+test('numbers that are missing without a reason fail the job, on every side', () => {
+	for (const broken of ['base', 'again', 'head']) {
+		for (const [metric, name] of [...WORK.map(metric => [metric, 'a']), ['memory', MEMORY.idle], ['size', 'baileys']]) {
+			const count = metric === 'size' ? 1 : SAMPLES
+			for (const values of [
+				undefined,
+				repeat(1, count - 1),
+				repeat(1, count + 1),
+				[...repeat(1, count - 1), NaN],
+				[...repeat(1, count - 1), null]
+			]) {
 				if (metric === 'size' && values === undefined) continue
-				const sides = { base: side(), head: side() }
+				const sides = { base: side(), again: side(), head: side() }
 				sides[broken].results[metric][name] = values
-				const { text, worse, isBroken } = report(sides.base, sides.head)
+				const { text, worse, isBroken } = report(sides)
 				assert.equal(isBroken, true, `${broken} ${metric} ${values}`)
-				assert.match(text, /is not complete[^]*None of the 5 compared results[^]*numbers are missing/)
+				assert.match(text, /is not complete[^]*numbers are missing/)
 				assert.deepEqual(worse, [])
 			}
 		}
@@ -145,7 +187,7 @@ test('numbers that are missing without a reason fail the job, on either side', (
 test('a case is taken only if every round has every number', () => {
 	const complete = [{ block: 9 }, { block: 2 }, { block: 1 }]
 	const take = measured => {
-		const target = { results: { block: {} }, errors: {} }
+		const target = { results: {}, errors: {} }
 		addCases(target, measured, ['a'], { rounds: 3, fields: ['block'] }, rounds => ({
 			block: Math.min(...rounds.map(({ block }) => block))
 		}))
@@ -153,7 +195,7 @@ test('a case is taken only if every round has every number', () => {
 	}
 
 	assert.deepEqual(take({ a: complete }), { results: { block: { a: [1] } }, errors: {} })
-	assert.deepEqual(take({ a: { error: 'broken' } }), { results: { block: {} }, errors: { a: 'broken' } })
+	assert.deepEqual(take({ a: { error: 'broken' } }), { results: {}, errors: { a: 'broken' } })
 	assert.deepEqual(take({ a: { error: '' } }).errors, { a: 'no reason given' })
 	for (const malformed of [
 		undefined,
@@ -169,17 +211,16 @@ test('a case is taken only if every round has every number', () => {
 		{ a: [...complete.slice(0, 2), { block: null }] },
 		{ a: [...complete.slice(0, 2), { block: '1' }] }
 	]) {
-		assert.deepEqual(take(malformed), { results: { block: {} }, errors: {} }, JSON.stringify(malformed))
+		assert.deepEqual(take(malformed), { results: {}, errors: {} }, JSON.stringify(malformed))
 	}
 })
 
-test('names and messages cannot change the layout or add workflow commands', () => {
+test('names and messages cannot change the layout', () => {
 	const name = 'a | b\n| `c` <img>'
 	const head = side([name])
-	head.results.allocated[name] = [2048]
-	const { text, worse } = report(side([name]), head, [name])
-	assert.match(text, /\n\| a \\\| b \\\| \\`c\\` \\<img\\> \| /)
-	assert.equal(escapeCommand(worse[0]), 'a | b%0A| `c` <img>: allocated 1.0 KB -> 2.0 KB')
-	assert.equal(escapeCommand('100%\r\n::error::x'), '100%25%0D%0A::error::x')
-	assert.match(report({ ...side([]), errors: { a: 'x\n| y' } }, side()).text, /it fails: x \\\| y\n/)
+	head.results.cpu[name] = repeat(2000)
+	const { text } = report({ base: side([name]), again: side([name]), head, names: [name] })
+	assert.match(text, /- \*\*a \\\| b \\\| \\`c\\` \\<img\\>\*\* \(Node\): CPU/)
+	const base = { ...side([]), errors: { a: 'x\n| y' } }
+	assert.match(report({ base, again: base }).text, /it fails: x \\\| y \(/)
 })

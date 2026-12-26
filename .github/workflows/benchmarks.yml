@@ -1,19 +1,30 @@
 name: Benchmarks
 
-# Compares every pull request with its base, both built and measured in the same job.
+# Compares every pull request with its base. Both are built and measured in the same job, and the pull request is
+# merged into the newest base first, so that only its own changes count. To measure again after master has moved on,
+# use "Re-run all jobs", or "Run workflow" with the number of the pull request.
 # It only reports: a worse result never fails the job. See packages/baileys/benchmarks/README.md.
 #
 # It runs code from forks, so it must stay on `pull_request` with read-only permissions and without secrets.
+# A manual run shares its caches with the workflows of its branch, so it refuses pull requests from forks.
 
 on:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      pull-request:
+        description: Number of the pull request. It is merged into the branch that you choose above.
+        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: benchmarks-${{ github.event.pull_request.number }}
+  group: benchmarks-${{ github.event.pull_request.number || inputs.pull-request }}
   cancel-in-progress: true
+
+env:
+  PULL_REQUEST: ${{ github.event.pull_request.number || inputs.pull-request }}
 
 jobs:
   changes:
@@ -21,42 +32,106 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      only-docs: ${{ steps.diff.outputs.only-docs }}
+      only-docs: ${{ steps.merge.outputs.only-docs }}
+      base: ${{ steps.merge.outputs.base }}
+      head: ${{ steps.merge.outputs.head }}
+      commits: ${{ steps.merge.outputs.commits }}
     steps:
-      # the pull request merged into its base, and that base as the first parent
+      - name: Refuse forks in a manual run
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$PULL_REQUEST" =~ ^[0-9]+$ ]] || { echo "::error::Not the number of a pull request"; exit 1; }
+          from="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PULL_REQUEST" --jq '.head.repo.full_name')"
+          if [ "$from" != "$GITHUB_REPOSITORY" ]; then
+            echo "::error::This pull request comes from a fork. Use \"Re-run all jobs\" on its own run instead."
+            exit 1
+          fi
+
+      # the newest commit of the base, not the one from when the pull request was pushed
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
+          ref: ${{ github.event.pull_request.base.ref || github.ref }}
+          fetch-depth: 0
           persist-credentials: false
 
       # everything that is not known to be text gets measured
-      - id: diff
+      - id: merge
+        env:
+          HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          if git diff --quiet HEAD^1 HEAD -- . ':!docs' ':!*.md'; then
+          git fetch --quiet origin "${HEAD:-refs/pull/$PULL_REQUEST/head}"
+          base="$(git rev-parse HEAD)"
+          head="$(git rev-parse FETCH_HEAD)"
+          git config user.name benchmarks && git config user.email benchmarks@localhost
+          if ! git merge --quiet --no-edit "$head"; then
+            echo "::error::The pull request conflicts with its base, so there is nothing to measure yet."
+            exit 1
+          fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit"
+          {
+            echo "base=$base"
+            echo "head=$head"
+            echo "commits=#$PULL_REQUEST at [\`${head:0:10}\`]($url/$head), merged into [\`${base:0:10}\`]($url/$base), against that commit alone."
+          } >> "$GITHUB_OUTPUT"
+          if git diff --quiet "$base" HEAD -- . ':!docs' ':!*.md'; then
             echo "only-docs=true" >> "$GITHUB_OUTPUT"
             echo "Only documentation changed, so there is nothing to measure." | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
-  compare:
-    name: Compare with the base
+  measure:
+    name: Measure (${{ matrix.name }})
     needs: changes
     if: needs.changes.outputs.only-docs != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: work on Node, 1 of 2
+            args: --part work --part size --shard 1/2
+          - name: work on Node, 2 of 2
+            args: --part work --shard 2/2
+          - name: calls and time on Node
+            args: --part calls --part time
+          - name: calls and time on Bun
+            args: --part calls --part time --runtime bun
+          - name: memory
+            args: --part memory --runtime node --runtime bun
+    env:
+      BASE: ${{ needs.changes.outputs.base }}
+      HEAD: ${{ needs.changes.outputs.head }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
+          ref: ${{ needs.changes.outputs.base }}
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Merge the pull request
+        run: |
+          git fetch --quiet origin "$HEAD"
+          git config user.name benchmarks && git config user.email benchmarks@localhost
+          git merge --quiet --no-edit "$HEAD"
 
       - name: Setup workspace
         id: setup
         uses: ./.github/actions/setup-workspace
         with:
           node-version: 24.x
+          pull-request: ${{ env.PULL_REQUEST }}
 
       - name: Install valgrind
+        if: contains(matrix.args, 'work')
         run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends valgrind
+
+      - name: Setup Bun
+        if: contains(matrix.args, 'bun')
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
 
       - name: Build the pull request
         run: pnpm build
@@ -65,15 +140,46 @@ jobs:
         env:
           BUILD_BRIDGE: ${{ steps.setup.outputs.bridge-built }}
         run: |
-          git worktree add --detach "$RUNNER_TEMP/base" HEAD^1
+          git worktree add --detach "$RUNNER_TEMP/base" "$BASE"
           cd "$RUNNER_TEMP/base"
           pnpm install --frozen-lockfile
           # both sides compile the bridge, or neither does
           if [ "$BUILD_BRIDGE" = "true" ]; then pnpm build:core; fi
           pnpm build
 
-      - name: Test the report
-        run: pnpm --filter baileys bench:test
+      - name: Measure
+        env:
+          ARGS: ${{ matrix.args }}
+        run: node packages/baileys/benchmarks/compare.mjs --base "$RUNNER_TEMP/base/packages/baileys" --save numbers.json $ARGS
 
-      - name: Compare
-        run: pnpm --filter baileys bench --base "$RUNNER_TEMP/base/packages/baileys"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: numbers-${{ strategy.job-index }}
+          path: numbers.json
+
+  report:
+    name: Compare with the base
+    needs: [changes, measure]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.only-docs != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: numbers
+
+      - name: Test the report
+        run: node --test packages/baileys/benchmarks/report.test.mjs
+
+      - name: Report
+        env:
+          COMMITS: ${{ needs.changes.outputs.commits }}
+        run: node packages/baileys/benchmarks/summary.mjs --commits "$COMMITS" --expect 5 $(find numbers -name '*.json')

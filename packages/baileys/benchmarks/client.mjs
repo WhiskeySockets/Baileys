@@ -4,8 +4,10 @@ import { once } from 'node:events'
 import { fileURLToPath } from 'node:url'
 import { logger } from './library.mjs'
 import { lidOf, memoryStore, pnOf } from './people.mjs'
+import { openAccount } from './sqlite.mjs'
 
-export const OWN_LID = lidOf(0).replace('@', ':1@')
+/** The files of this machine's server have a certificate that nobody else signed. */
+process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'
 
 export const startServer = async () => {
 	const server = fork(fileURLToPath(new URL('server.mjs', import.meta.url)), [], {
@@ -15,35 +17,91 @@ export const startServer = async () => {
 	const [{ url, root }] = await once(server, 'message')
 	let lastId = 0
 	const waiting = new Map()
-	server.on('message', ({ id, result }) => {
-		waiting.get(id)(result)
+	server.on('message', ({ id, result, error }) => {
+		const { resolve, reject } = waiting.get(id)
 		waiting.delete(id)
+		if (error) reject(new Error(error))
+		else resolve(result)
 	})
 	const call = (command, options) =>
-		new Promise(resolve => {
-			waiting.set(++lastId, resolve)
+		new Promise((resolve, reject) => {
+			waiting.set(++lastId, { resolve, reject })
 			server.send({ id: lastId, command, ...options })
 		})
 	return { url, root, call, stop: () => server.disconnect() }
 }
 
-export const connect = async (baileys, server, options) => {
-	const creds = baileys.initAuthCreds()
-	creds.me = { id: `${pnOf(0).split('@')[0]}:1@s.whatsapp.net`, lid: OWN_LID, name: 'Benchmark' }
-	// an account that has finished its first sync doesn't wait for its history
-	creds.accountSyncCounter = 1
-	const sock = baileys.default({
-		auth: { creds, keys: baileys.makeCacheableSignalKeyStore(memoryStore(), logger) },
-		logger,
-		waWebSocketUrl: server.url,
-		noiseCertificateRoot: { publicKey: server.root },
-		...options
-	})
-	await new Promise((resolve, reject) => {
-		sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
-			if (connection === 'open') resolve()
+/** Waits until a connection is open and has everything that waited for the account. */
+const isReady = sock =>
+	new Promise((resolve, reject) => {
+		sock.ev.on('connection.update', ({ connection, receivedPendingNotifications, lastDisconnect }) => {
+			if (receivedPendingNotifications) resolve()
 			if (connection === 'close') reject(lastDisconnect?.error ?? new Error('the connection closed'))
 		})
 	})
-	return sock
+
+let lastAccount = 50_000
+
+/**
+ * A new account with an open connection.
+ *
+ * @param store - `sqlite` for a file on the disk, as an app has it; without it, a store in memory
+ */
+export const signIn = async (baileys, server, { store, ...options } = {}) => {
+	const index = ++lastAccount
+	const file = store === 'sqlite' ? await openAccount(baileys) : undefined
+	const creds = file?.state.creds ?? baileys.initAuthCreds()
+	const lid = lidOf(index).replace('@', ':1@')
+	creds.me = { id: pnOf(index).replace('@', ':1@'), lid, name: 'Benchmark' }
+	// an account that has finished its first sync doesn't wait for its history
+	creds.accountSyncCounter = 1
+	await file?.saveCreds()
+	const keys = file?.state.keys ?? memoryStore()
+	/** Starts a new connection, like an app does after the last one was lost: only the store knows what happened before. */
+	const connect = () => {
+		const sock = baileys.default({
+			auth: { creds, keys: baileys.makeCacheableSignalKeyStore(keys, logger) },
+			logger,
+			waWebSocketUrl: server.url,
+			noiseCertificateRoot: { publicKey: server.root },
+			...options
+		})
+		if (file) sock.ev.on('creds.update', file.saveCreds)
+		client.sock = sock
+		return sock
+	}
+
+	const close = async () => {
+		await client.sock.end()
+		file?.close()
+		file?.remove()
+	}
+
+	const client = { index, lid, creds, keys, file: file?.path, connect, close }
+	await isReady(connect())
+	return client
 }
+
+/** Lets `count` people write to the account, without the pre-key messages that start a session. */
+export const befriend = async ({ sock, lid }, server, count = 20) => {
+	const people = await server.call('people', { count })
+	const greetings = []
+	for (const { lid, bundle } of people) {
+		await sock.signalRepository.injectE2ESession({ jid: lid, session: bundle })
+		greetings.push(await sock.signalRepository.encryptMessage({ jid: lid, data: Buffer.from('hello') }))
+	}
+
+	await server.call('greet', { from: lid, greetings })
+	return people
+}
+
+/** Waits until an app has got `count` messages, and returns their texts. */
+export const receive = (sock, count, texts = []) =>
+	new Promise(resolve => {
+		sock.ev.on('messages.upsert', function listen({ messages }) {
+			for (const { message } of messages) if (message?.conversation) texts.push(message.conversation)
+			if (texts.length < count) return
+			sock.ev.off('messages.upsert', listen)
+			resolve(texts)
+		})
+	})

@@ -1,16 +1,21 @@
 // Measures one built checkout in a process of its own and prints the numbers as JSON:
-//   node <flags> benchmarks/measure.mjs count|time|memory <packages/baileys of the checkout> <rounds>
-// compare.mjs runs this for the base and for the pull request, with the flags that each mode needs.
+//   node|bun <flags> benchmarks/measure.mjs count|calls|time|memory|heap <packages/baileys of the checkout> [rounds]
+// compare.mjs runs this for each side, with the flags that each mode needs.
+import { readFileSync, writeFileSync } from 'node:fs'
 import { getPriority } from 'node:os'
 import v8 from 'node:v8'
 import { cases } from './cases.mjs'
-import { connect, startServer } from './client.mjs'
+import { befriend, receive, signIn, startServer } from './client.mjs'
 import { loadLibrary } from './library.mjs'
-import { store } from './people.mjs'
+import { inOrder, store, times } from './people.mjs'
+import { countStatements, sql, written } from './sqlite.mjs'
 
 const [, , mode, packageDir, rounds] = process.argv
+/** The cases to measure, if not all. */
+const names = process.env.BENCH_CASES ? JSON.parse(process.env.BENCH_CASES) : Object.keys(cases)
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+const collectGarbage = () => (globalThis.Bun ? globalThis.Bun.gc(true) : globalThis.gc())
 
 const readHeap = () => {
 	const { used_heap_size: usedHeapSize, external_memory: externalMemory } = v8.getHeapStatistics()
@@ -22,11 +27,10 @@ const bytesBetween = (before, after) =>
 
 let sections = 0
 
-/** Every byte that `work` allocates, also what was freed again, and its calls to the key store. */
+/** Every byte that `work` allocates, also what was freed again. */
 const count = async work => {
 	const profiler = new v8.GCProfiler()
 	profiler.start()
-	const calls = store.calls
 	let last = readHeap()
 	// compare.mjs lets valgrind write down its count at each of these two calls. They do nothing else.
 	const section = ++sections
@@ -38,7 +42,7 @@ const count = async work => {
 	}
 
 	const end = readHeap()
-	const result = { section, allocated: 0, storeCalls: store.calls - calls }
+	const result = { section, allocated: 0 }
 	for (const { beforeGC, afterGC } of profiler.stop().statistics) {
 		result.allocated += bytesBetween(last, beforeGC.heapStatistics)
 		last = afterGC.heapStatistics
@@ -48,11 +52,31 @@ const count = async work => {
 	return result
 }
 
-/** How long the event loop was kept busy without a break while `work` ran, in milliseconds. */
-const longestBlock = async work => {
+const readCalls = file => ({
+	storeCalls: store.calls,
+	sqlReads: sql.reads,
+	sqlWrites: sql.writes,
+	sqlOther: sql.other,
+	...(file ? written(file) : { commits: 0, pages: 0 })
+})
+
+/** The calls to the key store, and what SQLite had to do. */
+const countCalls = async (work, file) => {
+	const before = readCalls(file)
+	await work()
+	// some changes are saved right after the work
+	await sleep(50)
+	const after = readCalls(file)
+	return Object.fromEntries(Object.entries(after).map(([name, value]) => [name, value - before[name]]))
+}
+
+/** The time of the processor, and how long the event loop was kept busy without a break, in milliseconds. */
+const time = async work => {
 	let running = true
 	let block = 0
-	let last = performance.now()
+	const cpuBefore = process.cpuUsage()
+	const start = performance.now()
+	let last = start
 	const turn = () => {
 		const now = performance.now()
 		block = Math.max(block, now - last)
@@ -62,22 +86,24 @@ const longestBlock = async work => {
 
 	setImmediate(turn)
 	await work()
+	const duration = performance.now() - start
 	// the turn that ended the work counts too
 	await new Promise(resolve => setImmediate(resolve))
 	running = false
-	return { block }
+	const { user, system } = process.cpuUsage(cpuBefore)
+	return { block, duration, cpu: (user + system) / 1000 }
 }
 
 const measureCases = async (baileys, server, measure) => {
 	const results = {}
-	for (const [name, make] of Object.entries(cases)) {
+	for (const name of names) {
 		try {
-			const { prepare, run, check, close } = await make(baileys, server)
+			const { file, prepare, run, check, close } = await cases[name](baileys, server)
 			results[name] = []
 			for (let round = 0; round < Number(rounds); round++) {
 				const input = await prepare?.(round)
-				globalThis.gc()
-				results[name].push(await measure(() => run(input)))
+				collectGarbage()
+				results[name].push(await measure(() => run(input), file))
 				await check?.(input)
 			}
 
@@ -92,37 +118,69 @@ const measureCases = async (baileys, server, measure) => {
 	return results
 }
 
+const CONNECTIONS = 200
+const MESSAGES = 20
+
+/** Signs in many accounts, each with 3 people who write to it, and calls `read` while idle and after the messages. */
+const withConnections = async (baileys, server, read) => {
+	const clients = await inOrder(times(CONNECTIONS), async () => {
+		const client = await signIn(baileys, server)
+		await befriend(client, server, 3)
+		await server.call('prepare', { account: client.index, to: client.lid, count: MESSAGES, first: 0, senders: 3 })
+		return client
+	})
+	const before = await read('idle')
+	const texts = Promise.all(clients.map(({ sock }) => receive(sock, MESSAGES)))
+	for (const { index } of clients) server.call('burst', { account: index })
+	const received = (await texts).flat().length
+	if (received !== CONNECTIONS * MESSAGES) throw new Error(`got ${received} messages`)
+	return { ...before, ...(await read('after')) }
+}
+
+const LINUX = process.platform === 'linux'
+/** Linux can forget the peak so far. Elsewhere it is the peak since the process started. */
+const resetPeak = () => LINUX && writeFileSync('/proc/self/clear_refs', '5')
+const readPeak = () =>
+	LINUX
+		? Number(/VmHWM:\s+(\d+) kB/.exec(readFileSync('/proc/self/status', 'latin1'))[1]) * 1024
+		: process.resourceUsage().maxRSS * 1024
+
+/** What the operating system gives to the process. Nothing here collects garbage: that is up to the runtime. */
+const processMemory = (...library) =>
+	withConnections(...library, async phase => {
+		const peak = readPeak()
+		await sleep(3000)
+		const used = process.memoryUsage.rss()
+		resetPeak()
+		return phase === 'idle' ? { idle: used } : { peak, after: used }
+	})
+
+/** What is still in use after a collection, per connection. */
+const heapMemory = async (baileys, server) => {
+	const empty = await usedBytes()
+	return withConnections(baileys, server, async phase => ({ [phase]: ((await usedBytes()) - empty) / CONNECTIONS }))
+}
+
 const usedBytes = async () => {
 	for (let i = 0; i < 4; i++) {
-		globalThis.gc()
-		await sleep(50)
+		collectGarbage()
+		await sleep(100)
 	}
 
 	const { heapUsed, external } = process.memoryUsage()
 	return heapUsed + external
 }
 
-const memoryPerConnection = async (baileys, server) => {
-	const connections = []
-	const open = async count => {
-		for (let i = 0; i < count; i++) connections.push(await connect(baileys, server))
-		await sleep(500)
-	}
-
-	// the first connections also load code that all of them share
-	await open(5)
-	const before = await usedBytes()
-	await open(40)
-	return ((await usedBytes()) - before) / 40
-}
-
 const modes = {
 	count: (...library) => measureCases(...library, count),
-	time: (...library) => measureCases(...library, longestBlock),
-	memory: memoryPerConnection
+	calls: (...library) => measureCases(...library, countCalls),
+	time: (...library) => measureCases(...library, time),
+	memory: processMemory,
+	heap: heapMemory
 }
 
 const baileys = await loadLibrary(packageDir)
+if (mode === 'calls') countStatements(baileys)
 const server = await startServer()
 const results = await modes[mode](baileys, server)
 server.stop()
