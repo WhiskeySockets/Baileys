@@ -89,17 +89,17 @@ const setup = async () => {
 		logger: DEFAULT_CONNECTION_CONFIG.logger.child({}),
 		auth: state,
 		markOnlineOnConnect: false,
-		defaultQueryTimeoutMs: 200
+		defaultQueryTimeoutMs: 200,
+		transactionOpts: { maxCommitRetries: 1, delayBetweenTriesMs: 1 }
 	})
 	const { keys } = sock.authState
 	const migrate = jest.spyOn(sock.signalRepository, 'migrateSession')
-	const store = jest.spyOn(sock.signalRepository.lidMapping, 'storeLIDPNMappings')
 	let count = 0
 	return {
 		sock,
 		keys,
+		savedKeys: state.keys,
 		migrate,
-		store,
 		deliver: async (attrs: Record<string, string>, more: BinaryNode[] = []) => {
 			const [handle] = sock.ws.listeners('CB:message')
 			if (!handle) throw new Error('Missing message handler')
@@ -122,15 +122,17 @@ const setup = async () => {
 
 describe('messages of a contact whose LID is known', () => {
 	it.each(senders)('do not look for sessions to move again: %s', async (_, device, attrs) => {
-		const { sock, keys, migrate, store, deliver, teardown } = await setup()
+		const { sock, keys, savedKeys, migrate, deliver, teardown } = await setup()
 		try {
 			await sock.signalRepository.lidMapping.storeLIDPNMappings([{ lid: `${LID}@lid`, pn: `${PN}@s.whatsapp.net` }])
 			await keys.set({ session: { [`${LID}_1.${device.slice(1) || '0'}`]: openSession() as never } })
-			store.mockClear()
+			const get = jest.spyOn(savedKeys, 'get')
+			const set = jest.spyOn(savedKeys, 'set')
 			await deliver(attrs)
 			await deliver(attrs)
 			expect(migrate).not.toHaveBeenCalled()
-			expect(store).not.toHaveBeenCalled()
+			expect(get.mock.calls.filter(([type]) => type === 'lid-mapping')).toEqual([])
+			expect(set.mock.calls.filter(([data]) => 'lid-mapping' in data)).toEqual([])
 		} finally {
 			await teardown()
 		}
@@ -159,6 +161,59 @@ describe('messages of a contact whose LID is known', () => {
 			}
 		}
 	)
+
+	it.each(senders.filter(([, device]) => device))(
+		"also move the phone's session, which its own messages by LID leave alone: %s",
+		async (_, device, attrs) => {
+			const { sock, keys, migrate, deliver, teardown } = await setup()
+			try {
+				await sock.signalRepository.lidMapping.storeLIDPNMappings([{ lid: `${LID}@lid`, pn: `${PN}@s.whatsapp.net` }])
+				await keys.set({
+					session: {
+						[`${LID}_1.${device.slice(1)}`]: openSession() as never,
+						[`${PN}.0`]: openSession() as never
+					}
+				})
+				await deliver(attrs)
+				const rows = await keys.get('session', [`${PN}.0`, `${LID}_1.0`])
+				expect(rows[`${PN}.0`]).toBeFalsy()
+				expect(rows[`${LID}_1.0`]).toBeTruthy()
+
+				await deliver(attrs)
+				expect(migrate).toHaveBeenCalledTimes(1)
+			} finally {
+				await teardown()
+			}
+		}
+	)
+
+	it('complete a pair of which only one direction was saved', async () => {
+		const { sock, keys, savedKeys, migrate, deliver, teardown } = await setup()
+		try {
+			await keys.set({ session: { [`${LID}_1.5`]: openSession() as never } })
+			const updates: unknown[] = []
+			sock.ev.on('lid-mapping.update', pair => updates.push(pair))
+			const set = savedKeys.set.bind(savedKeys)
+			const spy = jest.spyOn(savedKeys, 'set').mockImplementation(async data => {
+				if (!('lid-mapping' in data)) return set(data)
+				await set({ 'lid-mapping': { [PN]: LID } })
+				throw new Error('disk full')
+			})
+			const attrs = { from: `${LID}:5@lid`, sender_pn: `${PN}@s.whatsapp.net` }
+			await deliver(attrs)
+			expect(migrate).toHaveBeenCalledTimes(1)
+			expect(updates).toEqual([])
+
+			spy.mockRestore()
+			await deliver(attrs)
+			const reverse = `${LID}_reverse`
+			expect((await savedKeys.get('lid-mapping', [reverse]))[reverse]).toBe(PN)
+			expect(updates).toHaveLength(1)
+			expect(migrate).toHaveBeenCalledTimes(1)
+		} finally {
+			await teardown()
+		}
+	})
 
 	it.each(senders)('update a mapping that changed: %s', async (_, device, attrs) => {
 		const { sock, keys, migrate, deliver, teardown } = await setup()

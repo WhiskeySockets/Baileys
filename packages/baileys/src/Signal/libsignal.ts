@@ -75,11 +75,24 @@ async function resolveSignalAddressId(id: string, lidMapping: LIDMappingStore): 
 	return id
 }
 
-/** Whether a device has an open session at its LID, so that none is left to move there. If in doubt, `false`. */
-export const hasLidSession = async (keys: Pick<SignalKeyStore, 'get'>, lid: string, sessionScope?: 'status') => {
+/**
+ * Whether the session of a message's sender is at the LID already. The phone's own messages by LID don't look for a
+ * session to move, so a message from a linked device also asks for the phone's. If in doubt, `false`.
+ */
+export const isSessionAtLid = async (
+	keys: Pick<SignalKeyStore, 'get'>,
+	pn: string,
+	lid: string,
+	sessionScope?: 'status'
+) => {
+	const row = (jid: string) => (sessionScope === 'status' ? statusSessionId(addressId(jid)) : addressId(jid))
 	try {
-		const id = sessionScope === 'status' ? statusSessionId(addressId(lid)) : addressId(lid)
-		return hasOpenSession((await keys.get('session', [id]))[id])
+		const sender = row(lid)
+		const [phoneAtLid, phoneAtPn] = [`${jidDecode(lid)!.user}@lid`, `${jidDecode(pn)!.user}@s.whatsapp.net`].map(row)
+		const isPhone = sender === phoneAtLid
+		const sessions = await keys.get('session', isPhone ? [sender] : [sender, phoneAtLid!, phoneAtPn!])
+		const isOpen = (id: string) => hasOpenSession(sessions[id])
+		return isOpen(sender) && (isPhone || isOpen(phoneAtLid!) || !isOpen(phoneAtPn!))
 	} catch {
 		return false
 	}

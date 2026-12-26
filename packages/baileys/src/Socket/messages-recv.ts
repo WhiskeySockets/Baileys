@@ -9,7 +9,7 @@ import {
 	PLACEHOLDER_MAX_AGE_SECONDS,
 	STATUS_EXPIRY_SECONDS
 } from '../Defaults'
-import { hasLidSession } from '../Signal/libsignal'
+import { isSessionAtLid } from '../Signal/libsignal'
 import type {
 	AuthenticationCreds,
 	CallStanzaHandler,
@@ -3600,21 +3600,22 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					// The lookup leaves out the sender's device and writes device 0 as `:0`, so a pair we know can look
 					// different. The pair may also have been stored without moving the session, so skip only when
 					// the LID has one. With another user the mapping has changed, and we must reconcile.
-					if (
-						existing &&
+					const isMoved =
+						!!existing &&
 						areJidsSameUser(existing, primaryJid) &&
-						(await hasLidSession(
+						(await isSessionAtLid(
 							authState.keys,
+							pn,
 							transferDevice(primaryJid, lid),
 							getStatusSessionScope(node, statusSessionMode)
 						))
-					) {
-						return
+					if (!isMoved) {
+						await signalRepository.migrateSession(pn, lid)
 					}
 
 					// Store after migrating: a mapping stored first would make
 					// a redelivery skip a migration that was interrupted.
-					await signalRepository.migrateSession(pn, lid)
+					// A pair that is saved costs no read, one that was saved in part is completed.
 					await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }])
 				})
 			}
