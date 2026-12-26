@@ -1,3 +1,4 @@
+import { jest } from '@jest/globals'
 import { beginHandshake, endHandshakeTurns, resumeHandshakeTurns, takeHandshakeTurn } from '../../Utils/handshake-turns'
 
 const pass = () => new Promise<void>(resolve => setImmediate(resolve))
@@ -5,10 +6,11 @@ const idle = async () => {
 	for (let i = 0; i < 3; i++) await pass()
 }
 
-const work = (ms: number) => {
-	const until = performance.now() + ms
-	while (performance.now() < until);
-}
+// only work takes time here, so a slow computer changes nothing
+let clock = 0
+beforeAll(() => void jest.spyOn(performance, 'now').mockImplementation(() => clock))
+afterAll(() => void jest.restoreAllMocks())
+const work = (ms: number) => void (clock += ms)
 
 /** counts how often the event loop went on, until `stop` */
 const countPasses = () => {
@@ -57,8 +59,59 @@ describe('handshake turns', () => {
 		await Promise.all(Array.from({ length: 30 }, one))
 		counter.stop()
 		// the third one ends after 9 ms
-		expect(Math.max(...inPass.values())).toBeLessThanOrEqual(3)
-		expect(inPass.size).toBeGreaterThanOrEqual(10)
+		expect([...inPass.values()]).toEqual(Array(10).fill(3))
+	})
+
+	it.each([
+		['8 ms, when that is less', 2, 8],
+		['the same', 20, 20],
+		['32 ms, when that is more', 200, 32]
+	])('get as much time as the other work in the process: %s', async (_, otherWork, expected) => {
+		const counter = countPasses()
+		const inPass = new Map<number, number>()
+		let next = setImmediate(function others() {
+			work(otherWork)
+			next = setImmediate(others)
+		})
+		await Promise.all(
+			Array.from({ length: 150 }, async () => {
+				await takeHandshakeTurn({})
+				inPass.set(counter.passes, (inPass.get(counter.passes) ?? 0) + 1)
+				work(1)
+			})
+		)
+		clearImmediate(next)
+		counter.stop()
+		const [first, ...rest] = inPass.values()
+		expect(first).toBe(8)
+		// the last one has what is left
+		expect(new Set(rest.slice(0, -1))).toEqual(new Set([expected]))
+	})
+
+	it('get 8 ms again after a break', async () => {
+		const connection = {}
+		// all of them use up their time, and one has to wait
+		const all = handshakes({}, 1, { ms: 9 })
+		const waits = handshakes(connection, 1)
+		await all
+		// the turn ends in the next tick, and the pass after that
+		await new Promise<void>(resolve => process.nextTick(resolve))
+		endHandshakeTurns(connection)
+		await waits
+		await idle()
+		work(1_000)
+
+		const counter = countPasses()
+		let inFirstPass = 0
+		await Promise.all(
+			Array.from({ length: 40 }, async () => {
+				await takeHandshakeTurn({})
+				if (!counter.passes) inFirstPass++
+				work(1)
+			})
+		)
+		counter.stop()
+		expect(inFirstPass).toBe(8)
 	})
 
 	it('wait for the next pass when the time is used up, also when nothing else is waiting', async () => {
@@ -97,11 +150,26 @@ describe('handshake turns', () => {
 		const large = handshakes({}, 200, { ms: 0.1, name: 'large', log })
 		const small = ['a', 'b', 'c'].map(name => handshakes({}, 2, { name, log }))
 		await Promise.all(small)
-		// each round has one of the large group
-		expect(log.filter(name => name === 'large').length).toBeLessThanOrEqual(4)
-		expect(log.filter(name => name !== 'large')).toEqual(['a', 'b', 'c', 'a', 'b', 'c'])
+		// the large group was first, and has one turn in each round
+		expect(log.filter(name => name === 'large')).toHaveLength(8)
+		expect(log.filter(name => name !== 'large')).toEqual(['a', 'a', 'b', 'b', 'c', 'c'])
 		await large
 		expect(log).toHaveLength(206)
+	})
+
+	it('are shared by up to four of a connection, so that they can be saved together', async () => {
+		const connection = {}
+		const counter = countPasses()
+		const inPass = new Map<number, number>()
+		await Promise.all(
+			Array.from({ length: 10 }, async () => {
+				await takeHandshakeTurn(connection)
+				inPass.set(counter.passes, (inPass.get(counter.passes) ?? 0) + 1)
+				work(9)
+			})
+		)
+		counter.stop()
+		expect([...inPass.values()]).toEqual([4, 4, 2])
 	})
 
 	it('keep the order within a connection', async () => {
@@ -138,7 +206,7 @@ describe('handshake turns', () => {
 	it('do not hold up a connection that is over, until it is back', async () => {
 		const connection = {}
 		const log: string[] = []
-		const others = handshakes({}, 5, { ms: 9, name: 'other', log })
+		const others = Promise.all(Array.from({ length: 5 }, () => handshakes({}, 1, { ms: 9, name: 'other', log })))
 		const own = handshakes(connection, 5, { name: 'own', log })
 		endHandshakeTurns(connection)
 		await own
@@ -165,8 +233,8 @@ describe('handshake turns', () => {
 
 		const all = [one('fast', async () => {}), one('slow', pass), one('next', async () => {})]
 		await Promise.all(all)
-		// "slow" had to wait again, behind "next"
-		expect(log).toEqual(['fast reads', 'fast', 'slow reads', 'next reads', 'next', 'slow'])
+		// "slow" had to wait again
+		expect(log).toEqual(['fast reads', 'slow reads', 'next reads', 'fast', 'next', 'slow'])
 	})
 
 	it('do not count any more after I/O, even if no other connection had a turn since', async () => {
@@ -186,19 +254,40 @@ describe('handshake turns', () => {
 		expect(new Set(passes).size).toBe(2)
 	})
 
-	it('are good for one handshake', async () => {
+	it('are good for four handshakes of a connection, also when they come one after the other', async () => {
+		const connection = {}
+		const counter = countPasses()
+		const passes: number[] = []
+		for (let i = 0; i < 6; i++) {
+			await takeHandshakeTurn(connection)
+			await beginHandshake(connection)
+			passes.push(counter.passes)
+			work(9)
+		}
+
+		counter.stop()
+		expect(passes).toEqual([0, 0, 0, 0, 1, 1])
+	})
+
+	it.each([
+		['at once', (begin: () => Promise<void>) => Promise.all(Array.from({ length: 6 }, begin))],
+		[
+			'one after the other',
+			async (begin: () => Promise<void>) => {
+				for (let i = 0; i < 6; i++) await begin()
+			}
+		]
+	])('are good for four handshakes, also when only the first has asked before it reads: %s', async (_, all) => {
 		const connection = {}
 		const counter = countPasses()
 		const passes: number[] = []
 		await takeHandshakeTurn(connection)
-		await Promise.all(
-			Array.from({ length: 3 }, async () => {
-				await beginHandshake(connection)
-				passes.push(counter.passes)
-				work(9)
-			})
-		)
+		await all(async () => {
+			await beginHandshake(connection)
+			passes.push(counter.passes)
+			work(9)
+		})
 		counter.stop()
-		expect(new Set(passes).size).toBe(3)
+		expect(passes).toEqual([0, 0, 0, 0, 1, 1])
 	})
 })
