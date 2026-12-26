@@ -1,5 +1,6 @@
 import { Boom } from '@hapi/boom'
 import { jest } from '@jest/globals'
+import P from 'pino'
 import { AbstractSocketClient } from '../../Socket/Client/types'
 import { type BinaryNode, decodeBinaryNode } from '../../WABinary'
 
@@ -223,6 +224,128 @@ describe('socket waiters and close lifecycle', () => {
 			await sock.destroy()
 			await clear()
 		}
+	})
+
+	describe('waiting for an answer', () => {
+		const makeOpenSocket = async (config: { defaultQueryTimeoutMs?: number; connectTimeoutMs?: number } = {}) => {
+			const { state, clear } = await makeSession()
+			const logger = P({ level: 'silent' })
+			const warn = jest.spyOn(logger, 'warn')
+			const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, ...config, auth: state, autoConnect: false, logger })
+			const ws = sock.ws as unknown as FakeSocketClient
+			ws.state = 'open'
+			return {
+				sock,
+				ws,
+				warn,
+				teardown: async () => {
+					await sock.destroy()
+					await clear()
+				}
+			}
+		}
+
+		const get = (id: string): BinaryNode => ({ tag: 'iq', attrs: { id, to: 's.whatsapp.net', type: 'get' } })
+
+		it('names the function that asked in the stack of a timeout', async () => {
+			const { sock, ws, teardown } = await makeOpenSocket()
+			try {
+				// Bun leaves the names of arrow functions out of a stack
+				async function askFromTheBot() {
+					return await sock.query(get('slow-1'), 20)
+				}
+
+				async function waitInTheBot() {
+					return await sock.waitForMessage('slow-2', 20)
+				}
+
+				for (const ask of [askFromTheBot, waitInTheBot]) {
+					const error = await ask().catch((err: Boom) => err)
+					expect(error).toMatchObject({ output: { statusCode: DisconnectReason.timedOut }, data: { timeoutMs: 20 } })
+					expect((error as Boom).stack).toContain(ask.name)
+				}
+
+				expect(ws.listenerCount('TAG:slow-1') + ws.listenerCount('TAG:slow-2')).toBe(0)
+			} finally {
+				await teardown()
+			}
+		})
+
+		it('ends with the connection, even while the query is still being sent', async () => {
+			const { sock, ws, teardown } = await makeOpenSocket({ defaultQueryTimeoutMs: undefined })
+			try {
+				ws.hangNextSend = true
+				const sending = sock.query(get('hanging'))
+				const waiting = sock.waitForMessage('only-waiting')
+				ws.state = 'closed'
+				ws.emit('close', 1006)
+				const closed = { status: 'rejected', reason: { output: { statusCode: DisconnectReason.connectionClosed } } }
+				const results = await Promise.allSettled([sending, waiting].map(pending => raceTimeout(pending)))
+				expect(results).toMatchObject([closed, closed])
+			} finally {
+				await teardown()
+			}
+		})
+
+		it('times out while the query is still being sent', async () => {
+			const { sock, ws, teardown } = await makeOpenSocket()
+			try {
+				ws.hangNextSend = true
+				await expect(raceTimeout(sock.query(get('hanging'), 20))).rejects.toMatchObject({
+					message: 'Timed out waiting for response to query hanging'
+				})
+			} finally {
+				await teardown()
+			}
+		})
+
+		it('takes an answer that comes before the query is reported as sent, and the first of two', async () => {
+			const { sock, ws, warn, teardown } = await makeOpenSocket()
+			try {
+				const answers = ['first', 'second'].map(type => ({ tag: 'iq', attrs: { id: 'fast', type } }))
+				ws.onSentNode = (_node, cb) => {
+					for (const answer of answers) ws.emit('TAG:fast', answer)
+					setTimeout(() => cb?.(), 5)
+					return true
+				}
+
+				await expect(raceTimeout(sock.query(get('fast')))).resolves.toBe(answers[0])
+				expect(warn).toHaveBeenCalledWith({ msgId: 'fast' }, expect.stringContaining('duplicate response'))
+			} finally {
+				await teardown()
+			}
+		})
+
+		it('takes an answer that a bot emits on the socket by hand', async () => {
+			const { sock, ws, teardown } = await makeOpenSocket()
+			try {
+				const answer = get('by-hand')
+				for (const ask of [() => sock.query(get('by-hand')), () => sock.waitForMessage('by-hand')]) {
+					const pending = ask()
+					expect(ws.emit('TAG:by-hand', answer)).toBe(true)
+					await expect(raceTimeout(pending)).resolves.toBe(answer)
+				}
+			} finally {
+				await teardown()
+			}
+		})
+
+		it('refuses an ID that is in use without disturbing the first', async () => {
+			const { sock, ws, teardown } = await makeOpenSocket()
+			try {
+				const first = sock.query(get('shared'))
+				const refused = { status: 'rejected', reason: { output: { statusCode: 409 } } }
+				const results = await Promise.allSettled([sock.query(get('shared')), sock.waitForMessage('shared')])
+				expect(results).toMatchObject([refused, refused])
+
+				const answer = get('shared')
+				ws.emit('TAG:shared', answer)
+				await expect(raceTimeout(first)).resolves.toBe(answer)
+				expect(ws.listenerCount('TAG:shared')).toBe(0)
+			} finally {
+				await teardown()
+			}
+		})
 	})
 
 	it('lets waitForMessage start before a manual connect()', async () => {

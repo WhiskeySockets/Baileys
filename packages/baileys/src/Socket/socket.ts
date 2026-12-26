@@ -78,9 +78,20 @@ import {
 } from '../WABinary'
 import { BinaryInfo } from '../WAM/BinaryInfo.js'
 import { USyncQuery, USyncUser } from '../WAUSync/'
+import { getWatchedAttributes } from './Client/types'
 import { WebSocketClient } from './Client'
 import { executeWMexQuery } from './mex.js'
 import { hasPausedSince, watchPauses } from './pause-watch'
+
+/** What ends each wait for a server response with an error, by message tag */
+type ResponseWaits = LiveMap<string, (err: unknown) => void>
+
+const failWaits = (waits: ResponseWaits, error?: Error) => {
+	const reason = error || new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
+	for (const cancel of [...waits.values()]) {
+		cancel(reason)
+	}
+}
 
 /** How long the server may send nothing at all after a pause, in seconds in which the process runs */
 const SILENT_SECONDS_AFTER_PAUSE = 10
@@ -183,6 +194,7 @@ export const makeSocket = (config: SocketConfig) => {
 	let { keyPair: ephemeralKeyPair, handler: noise } = makeConnectionNoise()
 
 	const ws = new WebSocketClient(url, config)
+	const { emit: ownEmit } = ws
 
 	/** send a raw buffer */
 	const sendRawMessage = (data: Uint8Array | Buffer): Promise<void> => {
@@ -252,128 +264,97 @@ export const makeSocket = (config: SocketConfig) => {
 	}
 
 	/**
-	 * Tracks the message tags currently awaiting a server response. Used to
-	 * detect — and warn about — duplicate stanzas the server stutter-sends for
-	 * the same tag. A tag is freed in `waitForMessage`'s finally block.
+	 * The message tags that wait for a server response. Also used to detect
+	 * duplicate tags. A tag is freed once its waiter has cleaned up.
 	 */
-	const inFlightQueryTags = new LiveMap<string, true>()
-	/** callbacks to abort in-flight waiters (`waitForMessage`, `waitForSocketOpen`, `awaitNextMessage`) when a connection ends */
+	const responseWaits: ResponseWaits = new LiveMap()
+	/** callbacks to abort the other in-flight waiters (`waitForSocketOpen`, `awaitNextMessage`) when a connection ends */
 	const pendingWaiterAborts = new LiveMap<(err?: Error) => void, true>()
 
 	const abortPendingWaiters = (error?: Error) => {
+		failWaits(responseWaits, error)
 		for (const abort of [...pendingWaiterAborts.keys()]) {
 			abort(error)
 		}
 	}
 
 	/**
-	 * Wait for a message with a certain tag to be received.
+	 * Starts to wait for a message with a certain tag. `cancel` ends the wait with an error.
 	 *
-	 * Throws a typed `QueryTimeoutError` on timeout, so callers can't mistake it for an empty answer.
+	 * On timeout, `wait` rejects with an error of its own, so callers can't mistake it for an empty answer.
 	 */
-	const waitForMessageInternal = async <T>(
-		msgId: string,
-		timeoutMs = defaultQueryTimeoutMs,
-		signal?: AbortSignal
-	): Promise<T> => {
+	const startWaiting = <T>(msgId: string, timeoutMs = defaultQueryTimeoutMs) => {
 		// a socket with `autoConnect: false` can still connect, so a wait may start before that
 		if (destroying) {
 			throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
 		}
 
-		if (signal?.aborted) {
-			throw new Boom('Query Cancelled', { statusCode: DisconnectReason.connectionClosed })
-		}
-
-		if (inFlightQueryTags.has(msgId)) {
+		if (responseWaits.has(msgId)) {
 			// Should not happen under normal use — `query` auto-generates ids
-			// — but a caller that hand-rolls a tag could collide. The
-			// previous behavior just logged a warning and registered the
-			// second listener anyway, meaning the original waiter could see
-			// its response stolen by the second registration's stanza
-			// handler (or vice versa). Throw instead so the second caller
-			// learns immediately and can choose a different tag; callers
-			// can branch on `err.output.statusCode === 409`.
+			// — but a caller that hand-rolls a tag could collide, and one of
+			// the two would get the response of the other. Throw instead so
+			// the second caller learns immediately and can choose a different
+			// tag; callers can branch on `err.output.statusCode === 409`.
 			throw new Boom('duplicate in-flight query tag', {
 				statusCode: 409,
 				data: { msgId }
 			})
 		}
 
-		inFlightQueryTags.set(msgId, true)
-
-		let onRecv: ((data: T) => void) | undefined
-		let onErr: ((err?: Error) => void) | undefined
-		let onAbort: (() => void) | undefined
-		let resolvedOnce = false
-		/** set when the connection ended; a lost connection has the same status code as a timeout */
-		let connectionError: Error | undefined
-		try {
-			const result = await promiseTimeout<T>(timeoutMs, (resolve, reject) => {
-				onRecv = data => {
-					if (resolvedOnce) {
-						// Server emitted a second stanza for the same tag.
-						// Surface it so operators can investigate; the first
-						// response has already been delivered to the caller.
-						logger?.warn?.({ msgId }, 'duplicate response for in-flight query tag (later response dropped)')
-						return
-					}
-
-					resolvedOnce = true
-					resolve(data)
+		let cancel!: (err: unknown) => void
+		let onRecv!: (data: T) => void
+		const response = new Promise<T>((resolve, reject) => {
+			let resolvedOnce = false
+			cancel = reject
+			onRecv = data => {
+				if (resolvedOnce) {
+					// Server emitted a second stanza for the same tag.
+					// Surface it so operators can investigate; the first
+					// response has already been delivered to the caller.
+					logger?.warn?.({ msgId }, 'duplicate response for in-flight query tag (later response dropped)')
+					return
 				}
 
-				onErr = err => {
-					connectionError ??=
-						err ||
-						new Boom('Connection Closed', {
-							statusCode: DisconnectReason.connectionClosed
-						})
-					reject(connectionError)
-				}
+				resolvedOnce = true
+				resolve(data)
+			}
+		})
+		responseWaits.set(msgId, cancel)
+		ws.on(`TAG:${msgId}`, onRecv)
 
-				onAbort = () => {
-					reject(new Boom('Query Cancelled', { statusCode: DisconnectReason.connectionClosed }))
-				}
+		const waitForResponse = async () => {
+			let isTimedOut = false
+			let timer: NodeJS.Timeout | undefined
+			if (timeoutMs) {
+				timer = setTimeout(() => {
+					isTimedOut = true
+					cancel(undefined)
+				}, timeoutMs)
+			}
 
-				pendingWaiterAborts.set(onErr, true)
-				signal?.addEventListener('abort', onAbort, { once: true })
-				ws.on(`TAG:${msgId}`, onRecv)
-				ws.on('close', onErr)
-				ws.on('error', onErr)
-			})
-			return result
-		} catch (error) {
-			if (
-				error !== connectionError &&
-				error instanceof Boom &&
-				error.output?.statusCode === DisconnectReason.timedOut
-			) {
+			try {
+				return await response
+			} catch (error) {
+				if (!isTimedOut) throw error
 				logger?.warn?.({ msgId }, 'timed out waiting for message')
+				// made here and not in the timer, so that its stack has the callers
 				throw new Boom(`Timed out waiting for response to query ${msgId}`, {
 					statusCode: DisconnectReason.timedOut,
 					data: { msgId, timeoutMs }
 				})
-			}
-
-			throw error
-		} finally {
-			inFlightQueryTags.delete(msgId)
-			if (onRecv) ws.off(`TAG:${msgId}`, onRecv)
-			if (onErr) {
-				pendingWaiterAborts.delete(onErr)
-				ws.off('close', onErr)
-				ws.off('error', onErr)
-			}
-
-			if (onAbort) {
-				signal?.removeEventListener('abort', onAbort)
+			} finally {
+				clearTimeout(timer)
+				responseWaits.delete(msgId)
+				ws.off(`TAG:${msgId}`, onRecv)
 			}
 		}
+
+		return { wait: waitForResponse(), cancel }
 	}
 
-	const waitForMessage = <T>(msgId: string, timeoutMs = defaultQueryTimeoutMs): Promise<T> =>
-		waitForMessageInternal<T>(msgId, timeoutMs)
+	/** Wait for a message with a certain tag to be received. */
+	const waitForMessage = async <T>(msgId: string, timeoutMs = defaultQueryTimeoutMs): Promise<T> =>
+		await startWaiting<T>(msgId, timeoutMs).wait
 
 	/** send a query, and wait for its response. auto-generates message ID if not provided */
 	const query = async (node: BinaryNode, timeoutMs?: number) => {
@@ -382,16 +363,13 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		const msgId = node.attrs.id
-		const controller = new AbortController()
-		const wait = waitForMessageInternal<BinaryNode>(msgId, timeoutMs, controller.signal)
-		// Attach a handler so a rejection while sendNode is still pending is never unhandled
-		wait.catch(() => {})
+		const { wait, cancel } = startWaiting<BinaryNode>(msgId, timeoutMs)
 
 		let result: BinaryNode
 		try {
 			;[result] = await Promise.all([wait, sendNode(node)])
 		} catch (err) {
-			controller.abort()
+			cancel(err)
 			// the id is free again only once the waiter has cleaned up
 			await wait.catch(() => {})
 			throw err
@@ -783,7 +761,7 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 	})
 
-	let lastDateRecv: Date | undefined
+	let lastDateRecv: number | undefined
 	let epoch = 1
 	let keepAliveReq: NodeJS.Timeout
 	let keepAliveGeneration = 0
@@ -1138,7 +1116,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 	const handleFrame = (frame: Uint8Array | BinaryNode) => {
 		// reset ping timeout
-		lastDateRecv = new Date()
+		lastDateRecv = Date.now()
 
 		if (!(frame instanceof Uint8Array)) {
 			noteOfflineStanza(frame)
@@ -1162,13 +1140,20 @@ export const makeSocket = (config: SocketConfig) => {
 			const l1 = frame.attrs || {}
 			const l2 = Array.isArray(frame.content) ? frame.content[0]?.tag : ''
 
-			for (const key of Object.keys(l1)) {
+			// Most attributes interest no listener, and making three names for each costs more than all the rest here.
+			// A bot that replaced `ws.emit` may look for any name there, or hold frames back, so it still gets every one.
+			const watched = ws.emit === ownEmit ? getWatchedAttributes(l0) : undefined
+			for (const key of watched?.size === 0 ? [] : Object.keys(l1)) {
+				if (watched && !watched.has(key)) continue
 				anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0},${key}:${l1[key]},${l2}`, frame) || anyTriggered
 				anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0},${key}:${l1[key]}`, frame) || anyTriggered
 				anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0},${key}`, frame) || anyTriggered
 			}
 
-			anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0},,${l2}`, frame) || anyTriggered
+			if (!watched || watched.has('')) {
+				anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0},,${l2}`, frame) || anyTriggered
+			}
+
 			anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0}`, frame) || anyTriggered
 
 			if (!anyTriggered && logger.level === 'debug') {
@@ -1358,6 +1343,8 @@ export const makeSocket = (config: SocketConfig) => {
 	 * With `autoConnect` (the default) this destroys the socket, as in every release so far.
 	 */
 	const onConnectionEnd = async (error: Error | undefined, initiatedBy: DisconnectInitiator) => {
+		// here too, as a wait can start before connect(), when there is no connection to close yet
+		failWaits(responseWaits, error)
 		if (autoConnect) {
 			return end(error)
 		}
@@ -1572,16 +1559,16 @@ export const makeSocket = (config: SocketConfig) => {
 		void onConnectionEnd(new Boom('Connection was lost', { statusCode: DisconnectReason.connectionLost }), 'transport')
 
 	/** Any reply shows the connection works, even an error one, so this doesn't use query() */
-	const sendPing = (timeoutMs: number, signal?: AbortSignal) => {
+	const sendPing = (timeoutMs: number) => {
 		const id = generateMessageTag()
-		const answer = waitForMessageInternal(id, timeoutMs, signal)
+		const { wait: answer, cancel } = startWaiting(id, timeoutMs)
 		const send = async () =>
 			sendNode({
 				tag: 'iq',
 				attrs: { id, to: S_WHATSAPP_NET, type: 'get', xmlns: 'w:p' },
 				content: [{ tag: 'ping', attrs: {} }]
 			})
-		return { answer, written: send() }
+		return { answer, cancel, written: send() }
 	}
 
 	const isTimeout = (err: unknown) => err instanceof Boom && err.output.statusCode === DisconnectReason.timedOut
@@ -1633,24 +1620,23 @@ export const makeSocket = (config: SocketConfig) => {
 		stopWatchingPauses ??= watchPauses()
 		keepAliveReq = setInterval(() => {
 			if (!lastDateRecv) {
-				lastDateRecv = new Date()
+				lastDateRecv = Date.now()
 			}
 
-			const diff = Date.now() - lastDateRecv.getTime()
+			const diff = Date.now() - lastDateRecv
 			/*
 				check if it's been a suspicious amount of time since the server responded with our last seen
 				it could be that the network is down
 			*/
 			if (diff > keepAliveIntervalMs + 5000) {
-				if (hasPausedSince(lastDateRecv.getTime())) checkAfterPause()
+				if (hasPausedSince(lastDateRecv)) checkAfterPause()
 				else endLostConnection()
 			} else if (ws.isOpen) {
 				// if its all good, send a keep alive request
 				const sentAt = Date.now()
-				const controller = new AbortController()
-				const { answer, written } = sendPing(keepAliveIntervalMs + 5000, controller.signal)
+				const { answer, cancel, written } = sendPing(keepAliveIntervalMs + 5000)
 				Promise.all([answer, written]).catch(err => {
-					controller.abort()
+					cancel(err)
 					if (generation !== keepAliveGeneration || closed) return
 					if (isTimeout(err) && hasPausedSince(sentAt)) return checkAfterPause()
 					logger.error({ trace: err.stack }, 'error in sending keep alive')
