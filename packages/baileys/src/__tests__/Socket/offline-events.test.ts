@@ -2,12 +2,13 @@ import { jest } from '@jest/globals'
 import P from 'pino'
 import { proto } from '../../../WAProto/index.js'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { BinaryNode } from '../../WABinary'
+import { type BinaryNode, encodeBinaryNode } from '../../WABinary'
 
 /** a server that accepts the connection and answers nothing after the handshake */
 class FakeSocketClient extends AbstractSocketClient {
 	open = false
 	frames = 0
+	sent: Buffer[] = []
 	get isOpen() {
 		return this.open
 	}
@@ -32,7 +33,8 @@ class FakeSocketClient extends AbstractSocketClient {
 		this.open = false
 		this.emit('close')
 	}
-	send(_: Uint8Array | string, cb?: (err?: Error) => void) {
+	send(data: Uint8Array | string, cb?: (err?: Error) => void) {
+		this.sent.push(Buffer.from(data))
 		cb?.()
 		if (++this.frames === 1) {
 			queueMicrotask(() => this.emit('frame', proto.HandshakeMessage.encode({ serverHello: {} }).finish()))
@@ -41,6 +43,9 @@ class FakeSocketClient extends AbstractSocketClient {
 		return true
 	}
 }
+
+/** what the next `message` event of the client holds */
+let nextFrames: BinaryNode[] = []
 
 jest.unstable_mockModule('../../Socket/Client/index', () => ({
 	AbstractSocketClient,
@@ -53,7 +58,7 @@ jest.unstable_mockModule('../../Utils/noise-handler', () => ({
 		encrypt: (data: Uint8Array) => data,
 		processHandshake: () => new Uint8Array(),
 		finishInit: async () => {},
-		decodeFrame: async () => {}
+		decodeFrame: async (_: Uint8Array, onFrame: (frame: BinaryNode) => void) => nextFrames.splice(0).forEach(onFrame)
 	})
 }))
 
@@ -69,7 +74,7 @@ const until = async (isDone: () => boolean) => {
 	}
 }
 
-const setup = async (accountSyncCounter: number) => {
+const setup = async (accountSyncCounter: number, ignoredChat?: string) => {
 	const { state, clear } = await makeSession()
 	state.creds.me = { id: '15550000001:1@s.whatsapp.net', lid: '9990001:1@lid', name: 'Test' }
 	state.creds.accountSyncCounter = accountSyncCounter
@@ -79,7 +84,8 @@ const setup = async (accountSyncCounter: number) => {
 		markOnlineOnConnect: false,
 		fireInitQueries: false,
 		autoConnect: false,
-		reconnect: false
+		reconnect: false,
+		shouldIgnoreJid: jid => jid === ignoredChat
 	})
 	const ws = sock.ws as unknown as FakeSocketClient
 	const decrypted: string[] = []
@@ -97,6 +103,7 @@ const setup = async (accountSyncCounter: number) => {
 	await connect()
 	return {
 		sock,
+		state,
 		connect,
 		ws,
 		decrypted,
@@ -109,6 +116,11 @@ const setup = async (accountSyncCounter: number) => {
 				const content = [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: Buffer.from(attrs.id) }]
 				ws.emit('CB:message', { tag: 'message', attrs, content } satisfies BinaryNode)
 			}
+		},
+		receiveLive: (i: number) => {
+			const attrs = { id: `ID${i}`, from: `999000${i % 3}2@lid`, type: 'text', t: '1700000000' }
+			const content = [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: Buffer.from(attrs.id) }]
+			ws.emit('CB:message', { tag: 'message', attrs, content } satisfies BinaryNode)
 		},
 		teardown: async () => {
 			await sock.end(undefined)
@@ -248,6 +260,89 @@ describe('messages that waited for a reconnect', () => {
 			const all = Array.from({ length: 450 }, (_, i) => `ID${i}`)
 			expect(decrypted).toEqual(all)
 			expect(seen).toEqual(all)
+		} finally {
+			await teardown()
+		}
+	})
+
+	it.each([1, 3, 10, 30])(
+		'are not overtaken by live ones, which come after %i turns of the event loop',
+		async turns => {
+			const { sock, ws, decrypted, receive, receiveLive, teardown } = await setup(1)
+			const seen: string[] = []
+			sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
+			try {
+				receive(300)
+				for (let i = 0; i < turns; i++) await new Promise(resolve => setImmediate(resolve))
+				ws.emit('CB:ib,,offline', { tag: 'ib', attrs: {}, content: [{ tag: 'offline', attrs: { count: '300' } }] })
+				expect(decrypted.length).toBeLessThan(300)
+				for (let i = 300; i < 360; i++) receiveLive(i)
+				await until(() => seen.length >= 360)
+				for (const chat of [0, 1, 2]) {
+					const ids = seen.map(id => Number(id.slice(2))).filter(i => i % 3 === chat)
+					expect(ids).toEqual(Array.from({ length: 120 }, (_, i) => i * 3 + chat))
+				}
+			} finally {
+				await teardown()
+			}
+		}
+	)
+
+	it.each(['drops', 'is ended'])(
+		'and live ones behind them are left to the server when the connection %s',
+		async how => {
+			const { sock, ws, state, decrypted, receive, receiveLive, teardown } = await setup(1)
+			const seen: string[] = []
+			sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
+			sock.ev.on('connection.update', ({ connection }) => connection === 'close' && seen.push('close'))
+			try {
+				receive(300)
+				for (let i = 300; i < 310; i++) receiveLive(i)
+				await until(() => decrypted.length > 20)
+				if (how === 'drops') ws.drop()
+				else void sock.end(undefined)
+				await until(() => seen.includes('close'))
+				const atClose = [...decrypted]
+				const sent = ws.sent.length
+				const save = jest.spyOn(state.keys, 'set')
+				await new Promise(resolve => setTimeout(resolve, 100))
+				expect(atClose.length).toBeLessThan(300)
+				expect(decrypted).toEqual(atClose)
+				expect(seen).toEqual([...atClose, 'close'])
+				expect(ws.sent).toHaveLength(sent)
+				expect(save).not.toHaveBeenCalled()
+			} finally {
+				await teardown()
+			}
+		}
+	)
+
+	it('that were dropped with the last connection do not put off the next batch', async () => {
+		const ignored = '120363000000000009@g.us'
+		const { ws, decrypted, connect, receive, teardown } = await setup(1, ignored)
+		const request = Buffer.from(
+			encodeBinaryNode({ tag: 'ib', attrs: {}, content: [{ tag: 'offline_batch', attrs: { count: '200' } }] })
+		)
+		const receiveFrames = (...frames: BinaryNode[]) => {
+			nextFrames = frames
+			ws.emit('message', Buffer.alloc(0))
+		}
+
+		try {
+			receive(450)
+			await until(() => decrypted.length > 20)
+			expect(decrypted.length).toBeLessThan(200)
+			ws.drop()
+			await new Promise(resolve => setTimeout(resolve, 20))
+			await connect()
+			ws.sent = []
+			const requests = () => ws.sent.filter(data => data.equals(request)).length
+			receiveFrames({ tag: 'ib', attrs: {}, content: [{ tag: 'offline_preview', attrs: { count: '1' } }] })
+			await until(() => requests() === 1)
+			// a stanza that never gets into the queue, so nothing else tells that the queue is empty
+			receiveFrames({ tag: 'message', attrs: { id: 'IGNORED', from: ignored, offline: '0' } })
+			await new Promise(resolve => setTimeout(resolve, 200))
+			expect(requests()).toBe(2)
 		} finally {
 			await teardown()
 		}

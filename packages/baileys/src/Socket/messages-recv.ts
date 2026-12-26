@@ -4150,8 +4150,17 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		if (isOffline) {
 			offlineConnections.set(node, endedConnections)
 			offlineNodeProcessor.enqueue(type, node)
-		} else {
-			await processNodeWithBuffer(node, identifier, exec)
+			return
+		}
+
+		// The server sends live messages right after the last ones that waited. They must not overtake older ones of their
+		// chat that are still in the queue. `messageMutex` has the same key, and WA Web one queue for both (WAWebMessageQueue).
+		const chatOf = ({ attrs }: BinaryNode) => attrs.recipient || attrs.from
+		const isOlder = (olderType: MessageType, older: BinaryNode) =>
+			olderType === 'message' && chatOf(older) === chatOf(node)
+		const run = () => processNodeWithBuffer(node, identifier, exec)
+		if (type !== 'message' || !offlineNodeProcessor.enqueueBehind(isOlder, type, node, run)) {
+			await run()
 		}
 	}
 

@@ -503,13 +503,121 @@ describe('makeOfflineNodeProcessor', () => {
 
 	it('forgets the nodes of an ended connection, except those to keep', async () => {
 		const processed: string[] = []
-		const processor = createProcessor(new Map([['message', async node => void processed.push(node.attrs.id!)]]))
+		const sizes: number[] = []
+		const processor = makeOfflineNodeProcessor(
+			new Map([['message', async node => void processed.push(node.attrs.id!)]]),
+			{
+				isWsOpen: () => isWsOpen,
+				onUnexpectedError: mockOnUnexpectedError,
+				yieldToEventLoop: async () => {},
+				onBacklogChange: size => sizes.push(size)
+			}
+		)
 		isWsOpen = false
 		for (const id of ['old-1', 'kept', 'old-2']) processor.enqueue('message', makeNode(id))
 		processor.clear(node => node.attrs.id === 'kept')
+		// otherwise the next connection could wait for stanzas that are gone
+		expect(sizes).toEqual([1, 2, 3, 1])
 		isWsOpen = true
 		processor.enqueue('message', makeNode('new'))
 		await new Promise(r => setTimeout(r, 10))
 		expect(processed).toEqual(['kept', 'new'])
+	})
+
+	it('takes breaks also when each node is handled before the next one comes', async () => {
+		let breaks = 0
+		const processor = makeOfflineNodeProcessor(new Map([['message', async () => {}]]), {
+			isWsOpen: () => true,
+			onUnexpectedError: mockOnUnexpectedError,
+			yieldToEventLoop: async () => void breaks++
+		})
+		for (let i = 0; i < 25; i++) {
+			processor.enqueue('message', makeNode(`msg-${i}`))
+			// as Bun does between the stanzas of one socket read
+			for (let k = 0; k < 20; k++) await Promise.resolve()
+		}
+
+		expect(breaks).toBe(2)
+	})
+
+	describe('enqueueBehind', () => {
+		const isIn =
+			(chat: string) =>
+			(_: MessageType, { attrs }: BinaryNode) =>
+				attrs.chat === chat
+		const node = (chat: string): BinaryNode => ({ tag: 'message', attrs: { chat } })
+		const flush = () => new Promise<void>(resolve => setImmediate(resolve))
+		const makeProcessor = (handler: (node: BinaryNode) => Promise<void>) =>
+			makeOfflineNodeProcessor(new Map([['message', handler]]), {
+				isWsOpen: () => true,
+				onUnexpectedError: mockOnUnexpectedError,
+				yieldToEventLoop: flush
+			})
+
+		it('handles live nodes right behind the last older one, one at a time, also when handlers throw', async () => {
+			const done: string[] = []
+			const processor = makeProcessor(async ({ attrs }) => {
+				await flush()
+				done.push(attrs.chat!)
+				throw new Error('failed')
+			})
+			const live = (chat: string, name: string, turns: number) =>
+				processor.enqueueBehind(isIn(chat), 'message', node(chat), async () => {
+					for (let i = 0; i < turns; i++) await flush()
+					done.push(name)
+					throw new Error('failed')
+				})
+			for (const chat of ['A', 'A', 'B']) processor.enqueue('message', node(chat))
+			expect(live('A', 'live 1', 5)).toBe(true)
+			expect(live('A', 'live 2', 0)).toBe(true)
+			expect(live('C', 'live 3', 0)).toBe(false)
+			await new Promise(resolve => setTimeout(resolve, 30))
+			expect(done).toEqual(['A', 'A', 'live 1', 'live 2', 'B'])
+			expect(live('A', 'live 4', 0)).toBe(false)
+		})
+
+		it('waits for the node that is being handled', async () => {
+			const done: string[] = []
+			const processor = makeProcessor(async () => {
+				await flush()
+				done.push('A')
+			})
+			processor.enqueue('message', node('A'))
+			expect(processor.enqueueBehind(isIn('A'), 'message', node('A'), async () => void done.push('live'))).toBe(true)
+			await new Promise(resolve => setTimeout(resolve, 20))
+			expect(done).toEqual(['A', 'live'])
+		})
+
+		it('does not wait for a handler that never ends for more than ten seconds', () => {
+			jest.useFakeTimers()
+			try {
+				const processor = makeProcessor(() => new Promise(() => {}))
+				const work = jest.fn(async () => {})
+				for (const chat of ['A', 'B']) processor.enqueue('message', node(chat))
+				for (const chat of ['A', 'B']) processor.enqueueBehind(isIn(chat), 'message', node(chat), work)
+				jest.advanceTimersByTime(9_999)
+				expect(work).not.toHaveBeenCalled()
+				jest.advanceTimersByTime(1)
+				expect(work).toHaveBeenCalledTimes(2)
+			} finally {
+				jest.useRealTimers()
+			}
+		})
+
+		it('stops waiting when the connection ends, and handles each live node once', () => {
+			jest.useFakeTimers()
+			try {
+				const processor = makeProcessor(() => new Promise(() => {}))
+				const work = jest.fn(async () => {})
+				for (const chat of ['A', 'B']) processor.enqueue('message', node(chat))
+				for (const chat of ['A', 'B']) processor.enqueueBehind(isIn(chat), 'message', node(chat), work)
+				processor.clear(() => true)
+				expect(work).toHaveBeenCalledTimes(2)
+				jest.advanceTimersByTime(20_000)
+				expect(work).toHaveBeenCalledTimes(2)
+			} finally {
+				jest.useRealTimers()
+			}
+		})
 	})
 })
