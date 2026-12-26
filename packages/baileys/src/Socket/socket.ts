@@ -931,7 +931,7 @@ export const makeSocket = (config: SocketConfig) => {
 	// WAWeb has no time throttle here; the server drives uploads via PreKeyLow notifications.
 	/** The upload that runs now. It stops when its connection ends or another upload starts. */
 	let preKeyUpload: { connection: number | undefined; promise: Promise<void>; timedOut: boolean } | undefined
-	/** how many uploads have started, so that what is known of an older one doesn't settle a newer one */
+	/** how many uploads have started, so that a login check notices one that started and ended while it ran */
 	let preKeyUploadsStarted = 0
 
 	/**
@@ -962,7 +962,7 @@ export const makeSocket = (config: SocketConfig) => {
 		const connection = currentConnection()
 		const upload = { connection, promise: Promise.resolve(), timedOut: false }
 		preKeyUpload = upload
-		const uploadNumber = ++preKeyUploadsStarted
+		preKeyUploadsStarted++
 		const isCurrent = () => preKeyUpload === upload && connection !== undefined && connection === currentConnection()
 		// the store can take longer than the connection lasts, and the next login makes its own check
 		const assertCurrent = () => {
@@ -1040,11 +1040,11 @@ export const makeSocket = (config: SocketConfig) => {
 					creds.firstUnuploadedPreKeyId,
 					pendingCommit?.firstUnuploadedPreKeyId ?? 0
 				)
-				const isNewest = uploadNumber === preKeyUploadsStarted
+				// the request of a newer upload stays until that one is confirmed;
 				// a repair is done only if the server confirmed the keys that are current now
 				ev.emit('creds.update', {
 					firstUnuploadedPreKeyId,
-					...(isNewest && creds.preKeyUploadPending && { preKeyUploadPending: false }),
+					...(preKeyUpload === upload && creds.preKeyUploadPending && { preKeyUploadPending: false }),
 					...(isRepair && isSentKeyCurrent() && { lastPreKeyRepairTimestamp: unixTimestampSeconds() })
 				})
 			} catch (uploadError) {
