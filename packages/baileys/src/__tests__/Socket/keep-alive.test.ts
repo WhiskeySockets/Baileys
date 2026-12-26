@@ -464,6 +464,11 @@ describe('keep-alive by the clock', () => {
 			pings,
 			answer,
 			talk,
+			/** the bot waits for an answer with the ID that Baileys takes next */
+			takeNextId: () => {
+				const next = sock.generateMessageTag().replace(/\d+$/, count => String(+count + 1))
+				sock.waitForMessage(next, 0).catch(() => {})
+			},
 			getClosedAt: () => closedAt,
 			getError: () => updates.find(u => u.connection === 'close')?.lastDisconnect?.error,
 			holdWrites: (listener: (written: () => void) => void) => (onPing = listener),
@@ -515,6 +520,23 @@ describe('keep-alive by the clock', () => {
 			holdWrites(() => {})
 			await clock.run(120_000)
 			expect(getClosedAt()).toBe(50_000)
+		}))
+
+	it('ends the connection when the ID of a ping is in use', () =>
+		run([{ keepAliveIntervalMs: interval }, () => true], async ({ clock, takeNextId, getClosedAt }) => {
+			takeNextId()
+			await clock.run(30_000)
+			expect(getClosedAt()).toBe(30_000)
+		}))
+
+	it('ends the connection when the ID of the ping after a pause is in use', () =>
+		run([{ keepAliveIntervalMs: 100 }, () => true], async ({ clock, pings, takeNextId, getClosedAt }) => {
+			takeNextId()
+			clock.pause(5_400)
+			await clock.run(550)
+			expect(pings).toHaveLength(1)
+			await clock.run(30_000)
+			expect(getClosedAt()).toBe(16_901)
 		}))
 
 	it('pings at small intervals', () =>

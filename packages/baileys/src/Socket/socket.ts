@@ -1569,7 +1569,16 @@ export const makeSocket = (config: SocketConfig) => {
 	/** Any reply shows the connection works, even an error one, so this doesn't use query() */
 	const sendPing = (timeoutMs: number) => {
 		const id = generateMessageTag()
-		const { wait: answer, cancel } = startWaiting(id, timeoutMs)
+		let cancel: (err: unknown) => void = () => {}
+
+		// async, so that an ID that is in use fails only the answer; an error must not leave the timer that sends the ping
+		const waitForAnswer = async () => {
+			const { wait, cancel: cancelWait } = startWaiting(id, timeoutMs)
+			cancel = cancelWait
+			return wait
+		}
+
+		const answer = waitForAnswer()
 		const send = async () =>
 			sendNode({
 				tag: 'iq',
