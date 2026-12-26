@@ -44,6 +44,8 @@ calls.on('incoming', async offer => {
 
 `offer.reject()` declines the call on every device. `offer.isVideo` and `offer.isGroup` say what is ringing; a group invitation also carries `offer.groupJid` and the roster so far in `offer.participants`.
 
+For an unanswered 1:1 call, `await offer.timeout()` sends `terminate` with reason `timeout` instead of declining. Your application chooses the deadline. The offer is consumed even if sending fails. Do not retry or fall back to `reject()`.
+
 ## Place a call
 
 ```ts
