@@ -302,6 +302,11 @@ sock.ev.on('messages.upsert', async ({ messages, type }) => {
 		if (typeof slot !== 'string' || typeof name !== 'string') continue
 
 		const time = slots.get(slot)
+		if (!slots.size) {
+			await sock.sendMessage(jid, { text: 'Sorry, we are fully booked.' })
+			continue
+		}
+
 		if (!time) {
 			await sock.sendMessage(jid, { text: 'That time is taken. Please pick another one.' })
 			await sendBookingForm(jid)
