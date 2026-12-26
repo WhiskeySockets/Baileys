@@ -1228,13 +1228,16 @@ export const downloadEncryptedContent = async (
 	const headers = new Headers(options?.headers)
 	headers.set('Origin', DEFAULT_ORIGIN)
 	if (startChunk || endChunk) {
-		headers.set('Range', `bytes=${startChunk}-${endChunk ?? ''}`)
+		// the MAC follows the last block, and one byte more follows any other: this tells whether the file ends here
+		headers.set('Range', `bytes=${startChunk}-${endChunk ? endChunk + MEDIA_MAC_LENGTH : ''}`)
 	}
 
 	// download the message
 	const fetched = await getMediaStream(downloadUrl, headers, opts)
 
 	let remainingBytes = Buffer.from([])
+	// held back until the end of a download with an `endByte`, as it may contain the padding of the file
+	let lastBlock = Buffer.alloc(0)
 
 	let aes: Crypto.Decipher | undefined
 	// the MAC covers the whole file, so it can only be checked on a full download.
@@ -1288,7 +1291,14 @@ export const downloadEncryptedContent = async (
 			}
 
 			try {
-				pushBytes(aes.update(data), b => this.push(b))
+				let decrypted = aes.update(data)
+				if (endByte) {
+					decrypted = Buffer.concat([lastBlock, decrypted])
+					lastBlock = decrypted.subarray(-AES_CHUNK_SIZE)
+					decrypted = decrypted.subarray(0, -AES_CHUNK_SIZE)
+				}
+
+				pushBytes(decrypted, b => this.push(b))
 				callback()
 			} catch (error: any) {
 				callback(error)
@@ -1311,6 +1321,17 @@ export const downloadEncryptedContent = async (
 					throw new Boom('Media file is empty', { statusCode: 400 })
 				}
 
+				if (lastBlock.length && remainingBytes.length === MEDIA_MAC_LENGTH) {
+					const padding = lastBlock[AES_CHUNK_SIZE - 1]!
+					const isValid = padding >= 1 && padding <= AES_CHUNK_SIZE
+					if (!isValid || lastBlock.subarray(-padding).some(byte => byte !== padding)) {
+						throw new Boom('Media file is truncated or malformed', { statusCode: 400 })
+					}
+
+					lastBlock = lastBlock.subarray(0, -padding)
+				}
+
+				pushBytes(lastBlock, b => this.push(b))
 				pushBytes(aes.final(), b => this.push(b))
 				callback()
 			} catch (error: any) {
