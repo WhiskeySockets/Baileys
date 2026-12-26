@@ -117,6 +117,62 @@ describe('decodeMessageNode', () => {
 			expect(result.fullMessage.key.fromMe).toBeFalsy()
 			expect(result.author).toBe(PEER_ID)
 		})
+
+		it('does not treat another phone number as me when it has the same digits as my LID', () => {
+			const sameDigitsAsMyLid = ME_LID.replace('@lid', '@s.whatsapp.net')
+			const group = decodeMessageNode(
+				message({ id: 'COLLIDE_G', from: GROUP_ID, participant: sameDigitsAsMyLid }),
+				ME_ID,
+				ME_LID
+			)
+			expect(group.fullMessage.key.fromMe).toBe(false)
+
+			const direct = decodeMessageNode(message({ id: 'COLLIDE_D', from: sameDigitsAsMyLid }), ME_ID, ME_LID)
+			expect(direct.fullMessage.key.fromMe).toBe(false)
+		})
+
+		it('does not treat another LID as me when it has the same digits as my phone number', () => {
+			const sameDigitsAsMyPhone = ME_ID.replace('@s.whatsapp.net', '@lid')
+			const group = decodeMessageNode(
+				message({ id: 'COLLIDE_GL', from: GROUP_ID, participant: sameDigitsAsMyPhone }),
+				ME_ID,
+				ME_LID
+			)
+			expect(group.fullMessage.key.fromMe).toBe(false)
+
+			const direct = decodeMessageNode(message({ id: 'COLLIDE_DL', from: sameDigitsAsMyPhone }), ME_ID, ME_LID)
+			expect(direct.fullMessage.key.fromMe).toBe(false)
+		})
+
+		it('still marks my own phone number and LID, including hosted addresses, as fromMe', () => {
+			const ownPhone = decodeMessageNode(
+				message({ id: 'OWN_PN', from: GROUP_ID, participant: ME_ID.replace('@', ':2@') }),
+				ME_ID,
+				ME_LID
+			)
+			expect(ownPhone.fullMessage.key.fromMe).toBe(true)
+
+			const ownLid = decodeMessageNode(
+				message({ id: 'OWN_LID', from: GROUP_ID, participant: ME_LID.replace('@', ':3@') }),
+				ME_ID,
+				ME_LID
+			)
+			expect(ownLid.fullMessage.key.fromMe).toBe(true)
+
+			const ownHostedLid = decodeMessageNode(
+				message({ id: 'OWN_HLID', from: GROUP_ID, participant: ME_LID.replace('@lid', '@hosted.lid') }),
+				ME_ID,
+				ME_LID
+			)
+			expect(ownHostedLid.fullMessage.key.fromMe).toBe(true)
+
+			const ownHostedPhone = decodeMessageNode(
+				message({ id: 'OWN_HPN', from: ME_ID.replace('@s.whatsapp.net', '@hosted') }),
+				ME_ID,
+				ME_LID
+			)
+			expect(ownHostedPhone.fullMessage.key.fromMe).toBe(true)
+		})
 	})
 })
 

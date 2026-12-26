@@ -227,8 +227,10 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 
 	const addressingContext = extractAddressingContext(stanza)
 
-	const isMe = (jid: string) => areJidsSameUser(jid, meId)
-	const isMeLid = (jid: string) => areJidsSameUser(jid, meLid)
+	// areJidsSameUser compares only the user part, and a phone number can share its digits with a LID
+	const isLidAddress = (jid: string) => Boolean(isLidUser(jid) || isHostedLidUser(jid))
+	const isMe = (jid: string) => !isLidAddress(jid) && areJidsSameUser(jid, meId)
+	const isMeLid = (jid: string) => isLidAddress(jid) && !!meLid && areJidsSameUser(jid, meLid)
 
 	const metaAttrs = getBinaryNodeChild(stanza, 'meta')?.attrs
 	const targetChatJid = metaAttrs?.target_chat_jid_lid || metaAttrs?.target_chat_jid
