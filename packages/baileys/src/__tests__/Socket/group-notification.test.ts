@@ -1,4 +1,7 @@
 import { jest } from '@jest/globals'
+import { promises as fs } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
 import { AbstractSocketClient } from '../../Socket/Client/types'
 import type { Contact, GroupMetadata, SocketConfig, WAMessage } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
@@ -64,6 +67,7 @@ const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { WAMessageStubType } = await import('../../Types')
 const { default: makeWASocket } = await import('../../Socket')
 const { makeSession } = await import('../TestUtils/session')
+const { makeCacheableSignalKeyStore, useSqliteAuthState } = await import('../../Utils')
 
 const settle = (ms = 100) => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -552,6 +556,62 @@ describe('w:gp2 suspension notification', () => {
 		expect(client.groupUpdates).toEqual([{ id: GROUP, suspended }])
 		expect(client.upserts).toEqual([])
 	})
+})
+
+it('keeps both directions of a new group roster across a restart before the first lookup', async () => {
+	const dir = await fs.mkdtemp(join(tmpdir(), 'baileys-group-'))
+	const dbPath = join(dir, 'auth.db')
+	const withSocket = async (work: (client: Awaited<ReturnType<typeof setup>>) => Promise<void>) => {
+		const { state, saveCreds, close } = await useSqliteAuthState({ dbPath })
+		try {
+			if (!state.creds.me) {
+				state.creds.me = { id: ME, name: 'Test User' }
+				await saveCreds()
+			}
+
+			const client = await setup({ auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys) } })
+			try {
+				await work(client)
+			} finally {
+				await client.teardown()
+			}
+		} finally {
+			close()
+		}
+	}
+
+	try {
+		await withSocket(async first => {
+			const participants = Array.from({ length: 501 }, (_, i) => ({
+				tag: 'participant',
+				attrs: { jid: `20000000000${1000 + i}@lid`, phone_number: `1555000${1000 + i}@s.whatsapp.net` }
+			}))
+			await first.receive(
+				groupNotification(
+					{},
+					{
+						tag: 'create',
+						attrs: {},
+						content: [
+							{ tag: 'group', attrs: { id: GROUP, subject: 'New', addressing_mode: 'lid' }, content: participants }
+						]
+					}
+				)
+			)
+			expect(sent.some(node => node.tag === 'ack' && node.attrs.id === 'gp2-1')).toBe(true)
+		})
+
+		await withSocket(async again => {
+			const { lidMapping } = again.sock.signalRepository
+			// A lookup warms both sides, so check different members.
+			expect(await lidMapping.getLIDForPN('15550001000@s.whatsapp.net', { useUSync: false })).toBe(
+				'200000000001000@lid'
+			)
+			expect(await lidMapping.getPNForLID('200000000001500@lid')).toBe('15550001500:0@s.whatsapp.net')
+		})
+	} finally {
+		await fs.rm(dir, { recursive: true, force: true })
+	}
 })
 
 describe('w:gp2 and devices notification LID-PN mapping storage', () => {

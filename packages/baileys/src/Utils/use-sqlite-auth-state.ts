@@ -441,6 +441,37 @@ const readValues = (
 	return values
 }
 
+/** At most 257 parameters, below even SQLite's old default limit of 999. */
+const PAIRS_PER_INSERT = 128
+
+/** Below this, writing the rows one by one is as fast. */
+const MIN_PAIRS_FOR_INSERT_MANY = 16
+
+const putMappings = (db: SqliteConnection, single: SqliteStatement, rows: string[], accountId?: string) => {
+	const shared = accountId !== undefined
+	if (rows.length < MIN_PAIRS_FOR_INSERT_MANY * 2) {
+		for (let i = 0; i < rows.length; i += 2) {
+			if (shared) single.run(accountId, 'lid-mapping', rows[i], rows[i + 1])
+			else single.run('lid-mapping', rows[i], rows[i + 1])
+		}
+	} else {
+		const account = shared ? 'account_id, ' : ''
+		const size = Math.min(PAIRS_PER_INSERT, rows.length / 2)
+		const upsert = db.prepare(`WITH pairs(id, value) AS (VALUES ${Array(size).fill('(?, ?)').join(',')})
+			INSERT INTO ${shared ? 'baileys_account_keys' : 'signal_keys'} (${account}type, id, value)
+			SELECT ${shared ? '?, ' : ''}'lid-mapping', id, value FROM pairs WHERE id IS NOT NULL
+			ON CONFLICT(${account}type, id) DO UPDATE SET value = excluded.value`)
+		for (let i = 0; i < rows.length; i += size * 2) {
+			const args: (string | null)[] = rows.slice(i, i + size * 2)
+			while (args.length < size * 2) args.push(null)
+			if (shared) args.push(accountId)
+			upsert.run(...args)
+		}
+	}
+
+	rows.length = 0
+}
+
 type SqliteAuthStateOptions = {
 	/**
 	 * Filesystem path to the SQLite database file. The file will be created if
@@ -539,14 +570,21 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 				const type = category as keyof SignalDataTypeMap
 				const bucket = data[type]
 				if (!bucket) continue
+				let rows: string[] | undefined
 				for (const id in bucket) {
 					const value = bucket[id]
 					if (value === null) {
+						if (rows?.length) putMappings(handle, stmts.keyUpsert, rows)
 						stmts.keyDelete.run(type, id)
+					} else if (type === 'lid-mapping' && typeof value === 'string') {
+						rows ??= []
+						rows.push(id, JSON.stringify(value))
 					} else {
 						stmts.keyUpsert.run(type, id, JSON.stringify(value, BufferJSON.replacer))
 					}
 				}
+
+				if (rows?.length) putMappings(handle, stmts.keyUpsert, rows)
 			}
 		})
 
@@ -1005,13 +1043,23 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 
 	const applySet = db.immediateTransaction(
 		([accountId, writes]: [string, [type: string, id: string, value: string | null][]]) => {
+			let rows: string[] | undefined
 			for (const [type, id, value] of writes) {
+				if (type === 'lid-mapping' && value !== null) {
+					rows ??= []
+					rows.push(id, value)
+					continue
+				}
+
+				if (rows?.length) putMappings(db, statements.set, rows, accountId)
 				if (value === null) {
 					statements.delete.run(accountId, type, id)
 				} else {
 					statements.set.run(accountId, type, id, value)
 				}
 			}
+
+			if (rows?.length) putMappings(db, statements.set, rows, accountId)
 		}
 	)
 
@@ -1106,7 +1154,13 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 								for (const [id, value] of Object.entries(records ?? {})) {
 									if (!isStorable(id))
 										throw new Error(`The ID of a ${type} record has a NUL character or broken Unicode`)
-									all.push([type, id, value === null ? null : JSON.stringify(value, BufferJSON.replacer)])
+									const text =
+										type === 'lid-mapping' && typeof value === 'string'
+											? JSON.stringify(value)
+											: value === null
+												? null
+												: JSON.stringify(value, BufferJSON.replacer)
+									all.push([type, id, text])
 								}
 							}
 

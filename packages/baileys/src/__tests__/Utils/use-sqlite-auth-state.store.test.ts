@@ -110,6 +110,70 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 	const useDatabase = (Database: DatabaseClass) =>
 		Object.assign(sqliteDriverLoaders, { [driver]: async () => Database })
 
+	it.each(['own', 'shared'])(
+		'saves many pairs with few statements in the %s file without crossing accounts or types',
+		async kind => {
+			const Database = await loadDriver(driver)
+			let executions = 0
+			const count =
+				<T>(run: (...args: unknown[]) => T) =>
+				(...args: unknown[]) => {
+					executions++
+					return run(...args)
+				}
+
+			useDatabase(
+				class extends Database {
+					override prepare(sql: string) {
+						const statement = super.prepare(sql)
+						return {
+							get: count(statement.get.bind(statement)),
+							run: count(statement.run.bind(statement)),
+							iterate: count(statement.iterate.bind(statement))
+						}
+					}
+				}
+			)
+			const store = await openStore()
+			const account = kind === 'own' ? await openOwn(file('own.db')) : await store.account('a')
+			const { keys } = account.state
+			const ids = Array.from({ length: 1001 }, (_, i) => `peer-${i}`)
+			const mappings = Object.fromEntries(ids.map(id => [id, `value-"${id}"`]))
+			try {
+				await (await store.account('b')).state.keys.set({ 'lid-mapping': { 'peer-0': 'other', missing: 'other' } })
+				executions = 0
+				await keys.set({ 'lid-mapping': mappings, session: { 'peer-0': bytes(1), missing: bytes(2) } })
+				expect(executions).toBeGreaterThan(0)
+				expect(executions).toBeLessThan(20)
+				const requested = [...ids, 'peer-0', 'missing']
+				expect(await keys.get('lid-mapping', requested)).toEqual(mappings)
+				expect(await keys.get('session', requested)).toEqual({ 'peer-0': bytes(1), missing: bytes(2) })
+
+				await keys.set({ 'lid-mapping': { ...mappings, 'peer-0': null, 'peer-1000': 'new', 'peer-23': null } })
+				delete mappings['peer-0']
+				delete mappings['peer-23']
+				mappings['peer-1000'] = 'new'
+				expect(await keys.get('lid-mapping', requested)).toEqual(mappings)
+
+				const raw = await openRaw(driver, kind === 'own' ? file('own.db') : shared())
+				raw.db.exec(
+					`CREATE TRIGGER fail BEFORE INSERT ON ${kind === 'own' ? 'signal_keys' : 'baileys_account_keys'}
+				WHEN NEW.id = 'bad' BEGIN SELECT RAISE(ABORT, 'bad row'); END`
+				)
+				raw.close()
+				await expect(keys.set({ 'lid-mapping': { ...mappings, 'peer-1': 'wrong', bad: 'bad' } })).rejects.toMatchObject(
+					{
+						message: expect.stringContaining('bad row')
+					}
+				)
+				expect(await keys.get('lid-mapping', ['peer-1', 'bad'])).toEqual({ 'peer-1': mappings['peer-1'] })
+			} finally {
+				account.close()
+				store.close()
+			}
+		}
+	)
+
 	it('keeps every record type of each account apart, also after the file was closed', async () => {
 		const store = await openStore()
 		const [a, b] = await Promise.all([store.account('a'), store.account('b')])
@@ -596,6 +660,7 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 			)
 			await saveSession(account, 'a\ufffd', 3)
 			expect(await account.state.keys.get('session', ['a', id])).toEqual({})
+			expect(await account.state.keys.get('session', Array(130).fill(id))).toEqual({})
 			store.close()
 		})
 
