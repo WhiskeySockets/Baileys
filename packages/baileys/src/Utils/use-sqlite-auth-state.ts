@@ -257,8 +257,17 @@ export const sqliteDriverLoaders = {
 const BETTER_SQLITE_HINT = 'install `better-sqlite3` (`npm install better-sqlite3`)'
 const NODE_SQLITE_HINT = "use Node's built-in `node:sqlite` (Node 22.13+ or 23.4+, no flag needed)"
 
-const hasOneRecord = (data: SignalDataSet) =>
-	Object.values(data).reduce((count, records) => count + Object.keys(records ?? {}).length, 0) === 1
+/** Loops like the code that saves the records, so both count inherited ones. */
+const hasOneRecord = (data: SignalDataSet) => {
+	const ids: string[] = []
+	for (const type in data) {
+		for (const id in data[type as keyof SignalDataTypeMap]) {
+			if (ids.push(id) > 1) return false
+		}
+	}
+
+	return ids.length === 1
+}
 
 /** A trigger that the app added can make a statement fail and still keep its row. Only a transaction undoes that. */
 const hasTriggers = (db: SqliteConnection) =>
