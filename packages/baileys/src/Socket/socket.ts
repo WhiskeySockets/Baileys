@@ -1963,6 +1963,8 @@ export const makeSocket = (config: SocketConfig) => {
 	// login complete
 	ws.on('CB:success', async (node: BinaryNode) => {
 		const generation = connectionGeneration
+		const onLoginStepFailed = (err: unknown) => logger.warn({ err }, 'failed to send initial passive iq')
+		let activeSettled: Promise<unknown> = Promise.resolve()
 		try {
 			updateServerTimeOffset(node)
 			// WAWebHandleSuccess refreshes the media hosts alongside the passive tasks. Nothing waits for them here:
@@ -1975,9 +1977,11 @@ export const makeSocket = (config: SocketConfig) => {
 			// `active` starts the delivery of messages, which can use up and add pre-keys. The check comes first.
 			await uploadPreKeysToServerIfRequired()
 			if (generation !== connectionGeneration) return
-			await sendPassiveIq('active')
+			// WAWebPassiveModeManager doesn't wait for the answer either. The request is written before `open` is emitted,
+			// so whatever an app sends then goes out after it.
+			activeSettled = sendPassiveIq('active').catch(onLoginStepFailed)
 		} catch (err) {
-			logger.warn({ err }, 'failed to send initial passive iq')
+			onLoginStepFailed(err)
 		}
 
 		logger.info('opened connection to WA')
@@ -1991,9 +1995,12 @@ export const makeSocket = (config: SocketConfig) => {
 		ev.emit('creds.update', { me: { ...authState.creds.me!, lid: node.attrs.lid } })
 
 		status = 'open'
-		reconnectAttempt = 0
 		ev.emit('connection.update', { connection: 'open' })
 		settleConnect()
+		// Not at `open`: if the server drops every connection right after the login, the reconnect delays must still grow.
+		void activeSettled.then(() => {
+			if (generation === connectionGeneration) reconnectAttempt = 0
+		})
 		void sendUnifiedSession()
 
 		// Validate our key-bundle against the server. The connection is open already, so nothing waits for it.
