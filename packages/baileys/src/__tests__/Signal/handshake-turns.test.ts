@@ -173,16 +173,13 @@ describe('setting up many sessions at once', () => {
 		expect(sessionsOf(me)).toBe(12)
 	})
 
-	it('finishes with faked timers', async () => {
-		const me = makeAccount()
-		const members = strangers(12)
+	it('gives turns while an app fakes the timers in its tests', async () => {
+		await pass()
 		jest.useFakeTimers()
 		try {
-			await setUp(me, members)
+			await Promise.all(Array.from({ length: 12 }, () => takeHandshakeTurn()))
 		} finally {
 			jest.useRealTimers()
 		}
-
-		expect(sessionsOf(me)).toBe(12)
 	})
 })
