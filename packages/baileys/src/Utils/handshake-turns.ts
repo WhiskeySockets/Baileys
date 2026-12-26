@@ -10,6 +10,9 @@ const PASS_MS = 8
 const MAX_PASS_MS = 32
 /** So many handshakes of one connection share a turn. What follows from them can then be done together, which costs less. */
 const PER_TURN = 4
+/** So many messages may wait for their turn with their records read, which is about 14 kB each. */
+const MAX_OPEN = 64
+
 /** what waits, by connection. The first connection is the next one to get a turn. */
 const waiting = new Map<object, (() => void)[]>()
 /** connections that are over. What they still have to do doesn't wait, so it is done before the next one begins. */
@@ -26,6 +29,10 @@ let turnOf: object | undefined
 let given = 0
 /** how many more this turn has room for */
 let left = 0
+/** messages in work that can start a session */
+let open = 0
+/** the same by connection, with those that wait for one of them to finish */
+const rooms = new Map<object, { open: number; waiting: (() => void)[] }>()
 
 const startPass = () => {
 	passStart = performance.now()
@@ -120,12 +127,43 @@ export const beginHandshake = async (connection: object) => {
 	else await takeTurn(connection)
 }
 
+/**
+ * For a message that can start a session. Whether it does is only known once its records are read, so it waits for its
+ * turn with them in memory. While {@link MAX_OPEN} are in work, a connection reads no more than what fits into one turn,
+ * and takes the turn first. It only waits for messages of its own, so a store that hangs holds up no other connection.
+ *
+ * @param decrypt - looks up the address itself, because the LID of a phone number can become known while this waits
+ */
+export const withHandshakeRoom = async <T>(connection: object, decrypt: () => Promise<T>) => {
+	const room = rooms.get(connection) ?? { open: 0, waiting: [] }
+	if (!room.open) rooms.set(connection, room)
+	// one that waits is counted by the one that lets it go on
+	if (open < MAX_OPEN || room.open < PER_TURN || ended.has(connection)) room.open++
+	else await new Promise<void>(start => room.waiting.push(start))
+	if (open >= MAX_OPEN) await takeHandshakeTurn(connection)
+	open++
+	try {
+		return await decrypt()
+	} finally {
+		open--
+		const next = room.waiting.shift()
+		if (next) next()
+		else if (!--room.open) rooms.delete(connection)
+	}
+}
+
 /** The connection is over: what it still has waiting starts now, and nothing of it waits until {@link resumeHandshakeTurns}. */
 export const endHandshakeTurns = (connection: object) => {
 	ended.add(connection)
-	const starts = waiting.get(connection)
+	const starts = waiting.get(connection) ?? []
 	waiting.delete(connection)
-	for (const start of starts ?? []) start()
+	const room = rooms.get(connection)
+	if (room) {
+		room.open += room.waiting.length
+		starts.push(...room.waiting.splice(0))
+	}
+
+	for (const start of starts) start()
 }
 
 /** The socket has a connection again. */

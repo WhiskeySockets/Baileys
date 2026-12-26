@@ -221,6 +221,34 @@ const keepOthersBusy = (count: number) => {
 	return { stop, started: () => started }
 }
 
+describe('many first messages at once', () => {
+	it('do not all keep their records in memory while they wait for their turn', async () => {
+		const test = await setup()
+		const { sock, ws, seen, decryptForReal, teardown } = test
+		decryptForReal()
+		const { decryptMessage } = sock.signalRepository
+		let [open, most] = [0, 0]
+		sock.signalRepository.decryptMessage = async message => {
+			most = Math.max(most, ++open)
+			try {
+				return await decryptMessage(message)
+			} finally {
+				open--
+			}
+		}
+
+		const messages = await firstMessages(test, 150)
+		try {
+			for (const node of messages) ws.emit('CB:message', node)
+			await until(() => seen.length === 150)
+			expect(seen.sort()).toEqual(messages.map(({ attrs }) => attrs.id!).sort())
+			expect(most).toBeLessThanOrEqual(64 + 4)
+		} finally {
+			await teardown()
+		}
+	})
+})
+
 describe('a message that is being processed when the connection ends', () => {
 	it.each<[string, Partial<UserFacingSocketConfig>, (test: Setup) => unknown]>([
 		['a stream error', {}, ({ ws }) => ws.emit('CB:stream:error', { tag: 'stream:error', attrs: { code: '515' } })],

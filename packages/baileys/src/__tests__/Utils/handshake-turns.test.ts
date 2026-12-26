@@ -1,5 +1,11 @@
 import { jest } from '@jest/globals'
-import { beginHandshake, endHandshakeTurns, resumeHandshakeTurns, takeHandshakeTurn } from '../../Utils/handshake-turns'
+import {
+	beginHandshake,
+	endHandshakeTurns,
+	resumeHandshakeTurns,
+	takeHandshakeTurn,
+	withHandshakeRoom
+} from '../../Utils/handshake-turns'
 
 const pass = () => new Promise<void>(resolve => setImmediate(resolve))
 const idle = async () => {
@@ -289,5 +295,105 @@ describe('handshake turns', () => {
 		})
 		counter.stop()
 		expect(passes).toEqual([0, 0, 0, 0, 1, 1])
+	})
+})
+
+describe('messages that can start a session', () => {
+	beforeEach(idle)
+	afterEach(idle)
+
+	const connections = Array.from({ length: 10 }, () => ({}))
+	/** `count` messages at once. They read their records, wait for their turn and do `ms` of work. */
+	const messages = (count: number, seen: { reading: number; most: number }, ms = 0) =>
+		Array.from({ length: count }, (_, i) => {
+			const connection = connections[i % connections.length]!
+			return withHandshakeRoom(connection, async () => {
+				seen.most = Math.max(seen.most, ++seen.reading)
+				await undefined
+				await beginHandshake(connection)
+				seen.reading--
+				work(ms)
+				return i
+			})
+		})
+
+	it('do not all keep their records in memory while they wait', async () => {
+		const seen = { reading: 0, most: 0 }
+		const results = await Promise.all(messages(300, seen, 1))
+		expect(results).toEqual(Array.from({ length: 300 }, (_, i) => i))
+		// and those that share a turn
+		expect(seen.most).toBeLessThanOrEqual(64 + 4)
+	})
+
+	it('of one connection do not all keep them either when its store needs I/O', async () => {
+		const connection = {}
+		const seen = { reading: 0, most: 0 }
+		const results = await Promise.all(
+			Array.from({ length: 300 }, (_, i) =>
+				withHandshakeRoom(connection, async () => {
+					seen.most = Math.max(seen.most, ++seen.reading)
+					await pass()
+					await beginHandshake(connection)
+					seen.reading--
+					work(1)
+					return i
+				})
+			)
+		)
+		expect(results).toEqual(Array.from({ length: 300 }, (_, i) => i))
+		expect(seen.most).toBe(64)
+	})
+
+	it('read their records at once as long as there are few', async () => {
+		const seen = { reading: 0, most: 0 }
+		const all = messages(64, seen)
+		expect(seen.reading).toBe(64)
+		await Promise.all(all)
+	})
+
+	it('make room for others when they fail', async () => {
+		const fail = () => withHandshakeRoom({}, () => Promise.reject(new Error('bad message')))
+		const failed = await Promise.allSettled(Array.from({ length: 200 }, fail))
+		expect(failed.every(({ status }) => status === 'rejected')).toBe(true)
+		const seen = { reading: 0, most: 0 }
+		const all = messages(64, seen)
+		expect(seen.reading).toBe(64)
+		await Promise.all(all)
+	})
+
+	it('go on when their connection ends, even if its store hangs', async () => {
+		const connection = {}
+		let answer!: () => void
+		const store = new Promise<void>(resolve => (answer = resolve))
+		let started = 0
+		const hanging = Array.from({ length: 100 }, () =>
+			withHandshakeRoom(connection, () => {
+				started++
+				return store
+			})
+		)
+		await idle()
+		expect(started).toBe(64)
+		endHandshakeTurns(connection)
+		await idle()
+		expect(started).toBe(100)
+		answer()
+		await Promise.all(hanging)
+
+		// and the next ones find room again
+		resumeHandshakeTurns(connection)
+		const seen = { reading: 0, most: 0 }
+		await Promise.all(messages(100, seen))
+		expect(seen.most).toBeLessThanOrEqual(64 + 4)
+	})
+
+	it('do not wait for other connections whose store hangs', async () => {
+		let answer!: () => void
+		const store = new Promise<void>(resolve => (answer = resolve))
+		const hanging = Array.from({ length: 100 }, () => withHandshakeRoom({}, () => store))
+		const seen = { reading: 0, most: 0 }
+		expect(await Promise.all(messages(100, seen))).toHaveLength(100)
+		answer()
+		await Promise.all(hanging)
 	})
 })

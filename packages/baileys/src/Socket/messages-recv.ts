@@ -83,7 +83,7 @@ import {
 	isGroupHistoryReceiver,
 	processGroupHistoryBundle
 } from '../Utils/group-history'
-import { endHandshakeTurns, resumeHandshakeTurns } from '../Utils/handshake-turns'
+import { endHandshakeTurns, resumeHandshakeTurns, withHandshakeRoom } from '../Utils/handshake-turns'
 import { getBizNodeForMessage } from '../Utils/interactive-messages'
 import { makeLockManager } from '../Utils/lock-manager'
 import { makeKeyedMutex } from '../Utils/make-mutex'
@@ -3552,7 +3552,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	}
 
 	const handleMessage = async (node: BinaryNode) => {
-		const encNode = getBinaryNodeChildren(node, 'enc').find(enc => enc.attrs.type === 'msmsg')
+		const encNodes = getBinaryNodeChildren(node, 'enc')
+		const encNode = encNodes.find(enc => enc.attrs.type === 'msmsg')
 		if (encNode) {
 			return handleBotMessage(node, encNode)
 		}
@@ -3622,7 +3623,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			// serialize so the per-chat history append, receipt projection,
 			// and signal-layer state stay consistent.
 			await processMessageInTurn(node, msg.key?.remoteJid, arrival, async release => {
-				await decrypt()
+				if (encNodes.some(enc => enc.attrs.type === 'pkmsg')) await withHandshakeRoom(authState.keys, decrypt)
+				else await decrypt()
 
 				if (
 					msg.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT &&
