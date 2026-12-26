@@ -401,6 +401,9 @@ const IDS_PER_SELECT = 64
 /** Below this, reading the rows one by one is as fast. */
 const MIN_IDS_FOR_SELECT_MANY = 16
 
+/** With fewer, `useSqliteAuthState` reads row by row. On Node, one statement for 16 IDs takes longer than that. */
+const MIN_IDS_FOR_READ_VALUES = 24
+
 const ID_PLACEHOLDERS = Array(IDS_PER_SELECT).fill('?').join(', ')
 
 /** SQLite cuts text off at a NUL, or replaces broken Unicode, so two IDs could become the same. */
@@ -416,7 +419,7 @@ const readValues = (
 	selectMany: (ids: string[]) => Iterable<unknown>
 ): [id: string, value: string][] => {
 	const values: [string, string][] = []
-	if (ids.length < MIN_IDS_FOR_SELECT_MANY || !ids.every(isStorable)) {
+	if (ids.length < MIN_IDS_FOR_SELECT_MANY || !ids.every(id => typeof id === 'string' && isStorable(id))) {
 		for (const id of ids) {
 			const row = selectOne(id) as { value: string } | undefined
 			if (row) values.push([id, row.value])
@@ -503,6 +506,13 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 
 		db.exec(CREATE_SCHEMA_SQL)
 
+		const connection = db
+		let selectMany: SqliteStatement | undefined
+		/** only when the first long list is read, as many connections never do */
+		const prepareSelectMany = () =>
+			(selectMany ??= connection.prepare(
+				`SELECT id, value FROM signal_keys WHERE type = ? AND id IN (${ID_PLACEHOLDERS})`
+			))
 		const stmts = {
 			credsSelect: db.prepare('SELECT value FROM creds WHERE key = ?'),
 			credsUpsert: db.prepare(
@@ -600,15 +610,24 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 					get: async (type, ids) => {
 						assertUsable()
 						const out: Record<string, SignalDataTypeMap[typeof type]> = {}
-						for (const id of ids) {
-							const row = stmts.keySelect.get(type, id) as { value: string } | undefined
-							if (!row) continue
-							let value: any = JSON.parse(row.value, BufferJSON.reviver)
+						const add = (id: string, stored: string) => {
+							let value: any = JSON.parse(stored, BufferJSON.reviver)
 							if (type === 'app-state-sync-key' && value) {
 								value = proto.Message.AppStateSyncKeyData.fromObject(value)
 							}
 
 							out[id] = value as SignalDataTypeMap[typeof type]
+						}
+
+						const selectOne = (id: string) => stmts.keySelect.get(type, id) as { value: string } | undefined
+						if (ids.length < MIN_IDS_FOR_READ_VALUES) {
+							for (const id of ids) {
+								const row = selectOne(id)
+								if (row) add(id, row.value)
+							}
+						} else {
+							const found = readValues(ids, selectOne, some => prepareSelectMany().iterate(type, ...some))
+							for (const [id, stored] of found) add(id, stored)
 						}
 
 						return out

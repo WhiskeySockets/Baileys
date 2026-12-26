@@ -18,6 +18,7 @@ import { jest } from '@jest/globals'
 import { promises as fs } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { proto } from '../../../WAProto/index.js'
 import type { SignalDataTypeMap } from '../../Types'
 import {
 	type BunSqliteDatabase,
@@ -164,6 +165,91 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 		const idKey = await state.keys.get('identity-key', [jid])
 		expect(Buffer.from(idKey[jid] as Uint8Array)).toEqual(Buffer.from([0xa0]))
 		close()
+	})
+
+	describe('get() of many IDs', () => {
+		const numbered = (count: number) => Array.from({ length: count }, (_, i) => `user${i}`)
+
+		it.each([23, 24, 64, 65, 200, 1000])(
+			'gives the records of the type, in the order asked for (%i IDs)',
+			async count => {
+				const { state, close } = await useSqliteAuthState({ dbPath: ':memory:' })
+				const ids = numbered(count)
+				const saved = ids.filter((_, i) => i % 3 !== 1)
+				await state.keys.set({
+					'lid-mapping': Object.fromEntries([...saved, 'a"b', 'é'].map(id => [id, `of ${id}`])),
+					'device-list': { [ids[1]!]: ['0'] }
+				})
+
+				const asked = [...ids].reverse().concat('a"b', ids[0]!, 'é', `${ids[1]!}x`)
+				expect(Object.entries(await state.keys.get('lid-mapping', asked))).toEqual(
+					[...saved]
+						.reverse()
+						.concat('a"b', 'é')
+						.map(id => [id, `of ${id}`])
+				)
+				close()
+			}
+		)
+
+		it('takes few statements', async () => {
+			const database = new (await sqliteDriverLoaders[driver]())(':memory:') as NodeSqliteDatabase
+			const prepare = database.prepare.bind(database)
+			let runs = 0
+			database.prepare = sql => {
+				const statement = prepare(sql)
+				for (const method of ['get', 'iterate'] as const) {
+					const run = statement[method].bind(statement) as (...params: unknown[]) => never
+					statement[method] = (...params: unknown[]) => {
+						runs++
+						return run(...params)
+					}
+				}
+
+				return statement
+			}
+
+			const { state, close } = await useSqliteAuthState({ dbPath: ':memory:', database })
+			const ids = numbered(256)
+			await state.keys.set({ 'lid-mapping': Object.fromEntries(ids.map(id => [id, '911'])) })
+			runs = 0
+			expect(Object.keys(await state.keys.get('lid-mapping', ids))).toEqual(ids)
+			expect(runs).toBe(4)
+			close()
+		})
+
+		it('gives the same as asking for each when an ID is a number or has a NUL', async () => {
+			const { state, close } = await useSqliteAuthState({ dbPath: ':memory:' })
+			const ids = [...numbered(30), 7, 'a\0b'] as string[]
+			await state.keys.set({ 'lid-mapping': Object.fromEntries(ids.map(id => [id, `of ${id}`])) })
+
+			const each: Record<string, string> = {}
+			for (const id of ids) Object.assign(each, await state.keys.get('lid-mapping', [id]))
+			expect(Object.keys(each).length).toBeGreaterThan(30)
+			expect(await state.keys.get('lid-mapping', ids)).toEqual(each)
+			close()
+		})
+
+		it('gives app state keys as messages, and works while a list is open', async () => {
+			const { state, close } = await useSqliteAuthState({ dbPath: ':memory:' })
+			const ids = numbered(70)
+			await state.keys.set({
+				'app-state-sync-key': Object.fromEntries(ids.map((id, i) => [id, { keyData: Buffer.from([i]) }])),
+				session: { a: sampleSession(1), b: sampleSession(2) }
+			})
+
+			const listed: string[] = []
+			for await (const [id] of state.keys.list!('session')) {
+				const found = await state.keys.get('app-state-sync-key', ids)
+				expect(Object.keys(found)).toEqual(ids)
+				expect(found[ids[69]!]).toBeInstanceOf(proto.Message.AppStateSyncKeyData)
+				expect(Buffer.from(found[ids[69]!]!.keyData as Uint8Array)).toEqual(Buffer.from([69]))
+				listed.push(id)
+			}
+
+			expect(listed.sort()).toEqual(['a', 'b'])
+			close()
+		})
 	})
 
 	it('list and listIds enumerate the stored records', async () => {
