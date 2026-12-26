@@ -188,6 +188,25 @@ describe('repository on a pre-WASM auth state', () => {
 		expect(scans).toBe(1)
 	})
 
+	it('reads the sessions of many known devices in parts, also from a store that gives null for missing ones', async () => {
+		const { store } = makeMemoryKeyStore({ session: { '10599.4': rotatedLegacyRecord() } })
+		const sizes: number[] = []
+		const get = store.get.bind(store)
+		store.get = async (type, ids) => {
+			if (type === 'device-list') return Object.fromEntries(ids.map(id => [id, ['0', '1', '2', '3', '4']])) as any
+			sizes.push(ids.length)
+			return { ...Object.fromEntries(ids.map(id => [id, null])), ...(await get(type, ids)) } as any
+		}
+
+		const keys = addTransactionCapability(store, logger, { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
+		const repository = makeLibSignalRepository({ creds: initAuthCreds(), keys }, logger)
+		const pns = Array.from({ length: 600 }, (_, i) => `${10_000 + i}@s.whatsapp.net`)
+		await expect(repository.pnsWithSession!(pns, { confirmDevices: true })).resolves.toEqual([pns[599]])
+		// a chat and a status row for each device
+		expect(sizes.reduce((sum, size) => sum + size)).toBe(6_000)
+		expect(Math.max(...sizes)).toBeLessThanOrEqual(1_200)
+	})
+
 	it('checks the actual status and hosted rows of older companions before a group migration', async () => {
 		const session = { '5511900000001.4_status': rotatedLegacyRecord(), '5511900000002_128.99': rotatedLegacyRecord() }
 		const { store } = makeMemoryKeyStore({ session })

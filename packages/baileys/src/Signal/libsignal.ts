@@ -74,6 +74,9 @@ async function resolveSignalAddressId(id: string, lidMapping: LIDMappingStore): 
 	return id
 }
 
+/** Fewer rows than this aren't worth another call to the key store. */
+const MIN_SESSIONS_PER_READ = 1_000
+
 /** group (`123-456@g.us`, `120363...@g.us`) and broadcast (`status@broadcast`, `123@broadcast`) JIDs */
 const SENDER_KEY_GROUP_ID = /^(?:\d+(?:-\d+)?@g\.us|(?:status|\d+)@broadcast)$/
 
@@ -480,13 +483,21 @@ export function makeLibSignalRepository(
 				candidate.end = ids.length
 			}
 
-			const sessions = await parsedKeys.get('session', ids)
+			// Members with several known devices have many rows. Ask for no more at once than for the pairs of a list.
+			const rowsPerRead = Math.max(2 * candidates.length, MIN_SESSIONS_PER_READ)
+			const sessions = new Set<string>()
+			for (let i = 0; i < ids.length; i += rowsPerRead) {
+				const rows = await parsedKeys.get('session', ids.slice(i, i + rowsPerRead))
+				// a store may give null for what it doesn't have
+				for (const id in rows) if (rows[id]) sessions.add(id)
+			}
+
 			const found: string[] = []
 			let at = 0
 			for (const { pn, user, end } of candidates) {
 				let hasSession = false
 				for (; at < end; at++) {
-					if (sessions[ids[at]!]) hasSession = true
+					if (sessions.has(ids[at]!)) hasSession = true
 				}
 
 				if (hasSession || (!confirmDevices && deviceLists[user])) {
