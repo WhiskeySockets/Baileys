@@ -145,11 +145,9 @@ class SessionWriter {
 		// throws an error for more than fit
 		bytes.writeUInt16BE(numbers.length, 1)
 		bytes.set(numbers, 3)
-		// Node also reads other spellings of base64, which would come back as the usual one
-		if (bytes.write(keys, start, 'base64') !== bytes.length - start || bytes.toString('base64', start) !== keys) {
-			throw STAYS_JSON
-		}
-
+		bytes.write(keys, start, 'base64')
+		// other spellings of base64 are read too, and would come back as the usual one
+		if (bytes.toString('base64', start) !== keys) throw STAYS_JSON
 		return bytes
 	}
 }
@@ -276,10 +274,10 @@ const encodeSession = (record: LegacySessionRecord): Buffer => {
 	return to.done()
 }
 
-/** A time to write, or 0 for none. */
+/** A time to write, or 0 for none. Writing it throws an error for more than fits. */
 const secondsOf = (value: number | undefined): number => {
 	if (value === undefined) return 0
-	if (!Number.isInteger(value) || value < 1 || value > 0xffff_ffff) throw STAYS_JSON
+	if (!Number.isInteger(value) || value < 1) throw STAYS_JSON
 	return value
 }
 
@@ -392,10 +390,9 @@ export const toStoredBytes = (type: string, value: unknown): Buffer | undefined 
 		return bytes
 	}
 
-	if (typeof value !== 'object' || value === null) return undefined
 	try {
-		if (type === 'session' && '_sessions' in value) return encodeSession(value as LegacySessionRecord)
-		if (type === 'message-secret' && 'secret' in value) return encodeSecret(value as MessageSecretRecord)
+		if (type === 'session') return encodeSession(value as LegacySessionRecord)
+		if (type === 'message-secret') return encodeSecret(value as MessageSecretRecord)
 	} catch {
 		// whatever is wrong with it, the JSON shows it as before
 	}
