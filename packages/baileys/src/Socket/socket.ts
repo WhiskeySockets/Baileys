@@ -1700,8 +1700,11 @@ export const makeSocket = (config: SocketConfig) => {
 		}, keepAliveIntervalMs)
 	}
 
+	/** a caller can turn the time limit of requests off, but a login must go on without an answer */
+	const atMost = (ms: number) => Math.min(defaultQueryTimeoutMs || Infinity, ms)
+
 	/** i have no idea why this exists. pls enlighten me */
-	const sendPassiveIq = (tag: 'passive' | 'active', timeoutMs?: number) =>
+	const sendPassiveIq = (tag: 'passive' | 'active') =>
 		query(
 			{
 				tag: 'iq',
@@ -1712,7 +1715,7 @@ export const makeSocket = (config: SocketConfig) => {
 				},
 				content: [{ tag, attrs: {} }]
 			},
-			timeoutMs
+			atMost(LOGIN_STEP_TIMEOUT_MS)
 		)
 
 	/** logout & invalidate connection */
@@ -2004,8 +2007,6 @@ export const makeSocket = (config: SocketConfig) => {
 	// login complete
 	ws.on('CB:success', async (node: BinaryNode) => {
 		const generation = connectionGeneration
-		/** a caller can turn the time limit of requests off, but a login must go on without an answer */
-		const atMost = (ms: number) => Math.min(defaultQueryTimeoutMs || Infinity, ms)
 		try {
 			updateServerTimeOffset(node)
 			// WAWebHandleSuccess refreshes the media hosts alongside the passive tasks. Nothing waits for them here:
@@ -2020,7 +2021,7 @@ export const makeSocket = (config: SocketConfig) => {
 				uploadPreKeysToServerIfRequired().then(resolve, reject)
 			}).catch((err: unknown) => logger.warn({ err }, 'pre-key check is still running, opening without it'))
 			if (generation !== connectionGeneration) return
-			await sendPassiveIq('active', atMost(LOGIN_STEP_TIMEOUT_MS))
+			await sendPassiveIq('active')
 		} catch (err) {
 			logger.warn({ err }, 'failed to send initial passive iq')
 		}
