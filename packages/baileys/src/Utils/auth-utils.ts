@@ -716,7 +716,12 @@ export const addTransactionCapability = (
 				}
 			: {})
 	}
-	afterTransaction.set(keys, () => (txStorage.getStore()!.afterTransaction ??= []))
+	afterTransaction.set(keys, run => {
+		const ctx = txStorage.getStore()!
+		// what goes on after the end isn't saved any more
+		if (ctx.sealed) run(false)
+		else (ctx.afterTransaction ??= []).push(run)
+	})
 	withSessionWatch(keys, async work => {
 		const users = new Set<string>()
 		for (const refs of inUse) addUsers(users, refs)

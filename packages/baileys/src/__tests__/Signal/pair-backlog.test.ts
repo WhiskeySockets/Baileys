@@ -481,6 +481,44 @@ describe('pairs that are saved in turn', () => {
 			await isLast('901')
 		})
 
+		it('a pair that comes in often meanwhile is saved again only once', async () => {
+			await storeKeys.transaction(async () => {
+				await store.storeLIDPNMappings([pair(100, 902)])
+				goOn()
+				await saved
+				for (let i = 0; i < 20; i++) await runOutsideContext(() => saveNow([pair(100, i % 2 ? 902 : 903)]))
+				saves.length = 0
+			}, 'app')
+			await isLast('902')
+			expect(saves).toEqual([[pair(100, 903)], [pair(100, 902)]])
+		})
+
+		it('a list that names somebody twice meanwhile counts as a whole', async () => {
+			await storeKeys.transaction(async () => {
+				await store.storeLIDPNMappings([pair(100, 902)])
+				goOn()
+				await runOutsideContext(() => saveNow([pair(101, 902), pair(101, 904)]))
+			}, 'app')
+			await saved
+			await store.settle!(['100@s.whatsapp.net', '101@s.whatsapp.net'])
+			expect(rows).toEqual({ 100: '902', '902_reverse': '100', 101: '904', '904_reverse': '101' })
+		})
+
+		it('what goes on after the end of a transaction leaves nothing to save', async () => {
+			let end!: () => void
+			let late!: Promise<void>
+			await storeKeys.transaction(async () => {
+				late = new Promise<void>(resolve => (end = resolve)).then(() => store.storeLIDPNMappings([pair(100, 902)]))
+			}, 'app')
+			end()
+			await late
+			goOn()
+			await isLast('901')
+			saves.length = 0
+			await saveNow([pair(100, 901)])
+			expect(saves).toEqual([])
+		})
+
 		it('the last pair of the same transaction is the newest', async () => {
 			await storeKeys.transaction(async () => {
 				await store.storeLIDPNMappings([pair(100, 902)])

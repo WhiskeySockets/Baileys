@@ -18,6 +18,9 @@ type List = {
 	end: (saved: Promise<unknown>) => void
 }
 
+/** What is saved again after a transaction: pairs, oldest first, with the list each came in, and who they are about. */
+type Noted = { pairs: Map<string, { pair: LIDMapping; list: object }>; users: Set<string> }
+
 const isPlain = (jid: string) => /^\d+@(?:s\.whatsapp\.net|lid)$/.test(jid)
 const toPlain = (jid: string) =>
 	isPlain(jid) ? jid : `${jidDecode(jid)?.user}@${isLidUser(jid) || isHostedLidUser(jid) ? 'lid' : 's.whatsapp.net'}`
@@ -37,6 +40,30 @@ const closedError = () =>
 const pairsAbout = (lists: Set<string>[], pairs: LIDMapping[]) =>
 	pairs.filter(({ pn, lid }) => lists.some(users => users.has(toPlain(pn)) || users.has(toPlain(lid))))
 
+/** Adds what is about the same people. A pair that comes in often is kept once, as the last one. */
+const note = ({ pairs, users }: Noted, newer: LIDMapping[]) => {
+	const list = {}
+	for (const pair of newer) {
+		const pn = toPlain(pair.pn)
+		const lid = toPlain(pair.lid)
+		if (!users.has(pn) && !users.has(lid)) continue
+		const key = `${pair.pn} ${pair.lid}`
+		pairs.delete(key)
+		pairs.set(key, { pair, list })
+		users.add(pn).add(lid)
+	}
+}
+
+const toLists = ({ pairs }: Noted) => {
+	const lists = new Map<object, LIDMapping[]>()
+	for (const { pair, list } of pairs.values()) {
+		if (lists.has(list)) lists.get(list)!.push(pair)
+		else lists.set(list, [pair])
+	}
+
+	return lists.values()
+}
+
 /** What runs for a save, like the move of a session, must not wait for that save. */
 const inSave = new AsyncLocalStorage<{ backlog: PairBacklog; isDone: boolean }>()
 
@@ -50,8 +77,8 @@ export class PairBacklog {
 	/** Who each save is about, and its end. The saves run one after the other, so the last pair of a user wins. */
 	private readonly saving = new Map<Set<string>, Promise<void>>()
 	private lastSave: Promise<void> = Promise.resolve()
-	/** For each transaction that has replaced such pairs and still runs, the lists to save again after it, oldest first. */
-	private readonly toSaveAgain = new Set<LIDMapping[][]>()
+	/** one for each time that a transaction which still runs has replaced such pairs */
+	private readonly toSaveAgain = new Set<Noted>()
 	private isClosed = false
 
 	constructor(private readonly save: (pairs: LIDMapping[]) => Promise<void>) {}
@@ -67,7 +94,7 @@ export class PairBacklog {
 
 	/** who still has a pair to save */
 	private get open() {
-		return [...this.waiting.map(usersIn), ...this.saving.keys(), ...[...this.toSaveAgain].flat().map(usersOf)]
+		return [...this.waiting.map(usersIn), ...this.saving.keys(), ...[...this.toSaveAgain].map(({ users }) => users)]
 	}
 
 	/**
@@ -95,22 +122,20 @@ export class PairBacklog {
 		if (this.isInSave) return
 		const newer = pairsAbout(this.open, pairs)
 		if (!newer.length) return
-		const lists = [newer]
-		this.toSaveAgain.add(lists)
+		const noted: Noted = { pairs: new Map(), users: usersOf(newer) }
+		note(noted, newer)
+		this.toSaveAgain.add(noted)
 		return isCommitted => {
-			this.toSaveAgain.delete(lists)
+			this.toSaveAgain.delete(noted)
 			if (!isCommitted) return
-			for (const list of lists) void runOutsideContext(() => this.saveNow(list)).catch(onError)
+			for (const list of toLists(noted)) void runOutsideContext(() => this.saveNow(list)).catch(onError)
 		}
 	}
 
 	/** Pairs that come in while a transaction runs are newer than its own, although it is written after them. */
 	addNewer(pairs: LIDMapping[]) {
 		if (this.isInSave) return
-		for (const lists of this.toSaveAgain) {
-			const newer = pairsAbout(lists.map(usersOf), pairs)
-			if (newer.length) lists.push(newer)
-		}
+		for (const noted of this.toSaveAgain) note(noted, pairs)
 	}
 
 	/** Saves the pairs in turn. Returns when they are saved, and throws if they can't be or if the socket ends before. */

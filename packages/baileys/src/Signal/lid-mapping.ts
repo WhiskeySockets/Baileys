@@ -157,8 +157,8 @@ export class LIDMappingStore {
 				err => this.logger.warn({ err }, 'failed to save the LID mappings of a transaction after older ones')
 			)
 			// a store that an app has wrapped doesn't tell when a transaction ends
-			const atEnd = afterTransaction.get(this.keys)?.()
-			if (atEnd && saveAgain) atEnd.push(saveAgain)
+			const atEnd = afterTransaction.get(this.keys)
+			if (atEnd && saveAgain) atEnd(saveAgain)
 			else saveAgain?.(true)
 		}
 
@@ -303,9 +303,7 @@ export class LIDMappingStore {
 			if (isInTransaction) {
 				// what is undone was never saved
 				const keys = writes.flatMap(({ pnUser, lidUser }) => [`pn:${pnUser}`, `lid:${lidUser}`])
-				afterTransaction
-					.get(this.keys)?.()
-					.push(isCommitted => isCommitted || this.mappingCache.mdel(keys))
+				afterTransaction.get(this.keys)?.(isCommitted => isCommitted || this.mappingCache.mdel(keys))
 			}
 		} finally {
 			this.saving.delete(saved)
