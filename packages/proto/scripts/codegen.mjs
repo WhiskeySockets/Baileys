@@ -15,8 +15,6 @@ const REPEATED = 1
 const PACKED = 2
 const OPTIONAL = 4
 const ONEOF = 8
-// Map keys are own property names, so these are the key types that can be written from one.
-const MAP_KEYS = new Set(['int32', 'uint32', 'sint32', 'fixed32', 'sfixed32', 'string'])
 
 // The types every sent, received and synced message goes through. They get code of their own, which the
 // engine optimizes better than the shared loops in runtime.js. A type that is missing here, or renamed
@@ -89,7 +87,6 @@ function describe(field) {
 
 	let extra = 0
 	if (field.map) {
-		if (!MAP_KEYS.has(field.keyType)) throw new Error(`${field.fullName}: unsupported map key type ${field.keyType}`)
 		extra = SCALARS.indexOf(field.keyType) | (valueCode(field) << 8)
 	} else if (code === ENUM) extra = Object.values(field.resolvedType.values)[0]
 	const wire = flags & PACKED ? 2 : WIRE_TYPES[code]

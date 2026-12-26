@@ -74,7 +74,6 @@ describe('generator', () => {
 	})
 
 	it('stops at a schema it has no code for', async () => {
-		await assert.rejects(generate('map-key', 'map<bool, int32> a = 1;'), /proto\.Sample\.a: unsupported map key type bool/)
 		await assert.rejects(generate('required', 'required int32 a = 1;', 'Sample', 'proto2'), /proto\.Sample\.a: unsupported kind of field: required/)
 		await assert.rejects(generate('default', 'optional int32 a = 1 [default = 5];', 'Sample', 'proto2'), /proto\.Sample\.a: unsupported kind of field: explicit default/)
 		await assert.rejects(generate('group', 'optional group Group = 1 { optional int32 a = 1; }', 'Sample', 'proto2'), /proto\.Sample\.group: unsupported kind of field: group/)

@@ -28,7 +28,7 @@ schema.resolveAll()
 function everyKindOfField() {
 	const kinds = ['double', 'float', 'int32', 'uint32', 'sint32', 'int64', 'uint64', 'sint64', 'fixed32', 'sfixed32', 'fixed64', 'sfixed64', 'bool', 'Kind', 'string', 'bytes', 'Leaf', 'Empty']
 	const packable = kinds.slice(0, 14)
-	const keys = ['int32', 'uint32', 'sint32', 'fixed32', 'sfixed32', 'string']
+	const keys = ['int32', 'uint32', 'sint32', 'fixed32', 'sfixed32', 'string', 'bool', 'int64', 'uint64', 'sint64', 'fixed64', 'sfixed64']
 	const fields = (prefix, first, declare, of = kinds) => of.map((kind, i) => `${declare(kind)} ${prefix}_${kind.toLowerCase()} = ${first + i}`)
 	const lines = list => list.map(line => `${line};`).join(' ')
 	const plain = lines(fields('plain', 20, kind => kind))
@@ -206,7 +206,7 @@ function randomWire(type, depth = 0) {
 			const id = pick([1000, 536870911, 0]) * 8
 			out.push(...pick([[...varint(id), ...varint(-1)], [...varint(id + 1), ...randomBytes(8)], [...varint(id + 2), 2, 0, 0], [...varint(id + 3), 8, 1, ...varint(id + 4)], [...varint(id + 5), ...randomBytes(4)], varint(id + 6)]))
 		} else if (field.map) {
-			const key = field.keyType === 'string' ? [10, ...delimited([...Buffer.from(pick(['__proto__', 'a', '']))])] : WIRE[field.keyType] ? [13, ...randomBytes(4)] : [8, ...varint(int(400))]
+			const key = field.keyType === 'string' ? [10, ...delimited([...Buffer.from(pick(['__proto__', 'a', '']))])] : WIRE[field.keyType] ? [8 + WIRE[field.keyType], ...randomBytes(WIRE[field.keyType] === 1 ? 8 : 4)] : [8, ...varint(int(400))]
 			const value = [16 + (isMessage(field) ? 2 : (WIRE[field.type] ?? 0)), ...randomPayload(field, depth)]
 			out.push(...varint(field.id * 8 + 2), ...delimited([...(chance(0.9) ? key : []), ...(chance(0.8) ? value : []), ...(chance(0.1) ? [24, 1] : [])]))
 		} else if (field.repeated && !isMessage(field) && WIRE[field.type] !== 2 && chance(0.6)) {

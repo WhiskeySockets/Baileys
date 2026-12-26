@@ -654,7 +654,7 @@ function _entryDefault(tc) {
 function _decMapEntry(map, f, b, p, end, depth) {
 	const e = _rEnd(b, p, end);
 	p = _rPos;
-	let key = f.keyType === 13 ? "" : 0;
+	let key = _entryDefault(f.keyType);
 	let value = _entryDefault(f.valueType);
 	while (p < e) {
 		const tag = _rV32(b, p, e);
@@ -672,7 +672,8 @@ function _decMapEntry(map, f, b, p, end, depth) {
 			p = _rPos;
 		}
 	}
-	_setKey(map, key, value);
+	// As in protobufjs, a 64-bit key becomes the eight characters of its hash.
+	_setKey(map, typeof key === "object" ? $util.longToHash(key) : key, value);
 	return e;
 }
 
