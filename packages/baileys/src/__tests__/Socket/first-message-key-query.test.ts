@@ -150,6 +150,13 @@ const makeRecipient = () => {
 /** A socket with the real Signal repository, and a server that answers device lookups and key queries */
 const makeHarness = (config: Partial<SocketConfig> = {}) => {
 	const { store, keys } = memoryKeys()
+	let sessionReads = 0
+	const get = keys.get.bind(keys)
+	keys.get = async (type, ids) => {
+		if (type === 'session') sessionReads++
+		return get(type, ids)
+	}
+
 	for (const lid of [...Object.values(LIDS), OTHER_LID]) {
 		// a token issued this bucket, so a send does not start a privacy token query
 		store.set(`tctoken:${lid}`, { token: Buffer.alloc(0), senderTimestamp: Math.floor(Date.now() / 1000) })
@@ -289,6 +296,7 @@ const makeHarness = (config: Partial<SocketConfig> = {}) => {
 	}
 
 	return {
+		sessionReads: () => sessionReads,
 		sock,
 		messages,
 		recipient,
@@ -324,6 +332,21 @@ describe('key query of the first message to a contact', () => {
 
 			expect(await send(contact)).toEqual(reached)
 			expect(keyQueries).toHaveLength(1)
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it.each([NEW_PN, NEW_LID])('reads each session once per step when sending to %s', async contact => {
+		const { sock, send, sessionReads } = makeHarness()
+		try {
+			const devices = await send(contact)
+			const first = sessionReads()
+			await send(contact)
+			// Check availability, set up under lock, then encrypt. Repeat sends skip setup.
+			expect(devices).toHaveLength(4)
+			expect(sessionReads() - first).toBe(8)
+			expect(first).toBe(12)
 		} finally {
 			await sock.end(undefined)
 		}

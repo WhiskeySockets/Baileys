@@ -725,6 +725,9 @@ export const makeMessagesSocket = (
 		return [...result]
 	}
 
+	// Only for this send. A main device can be addressed by the LID or its phone number.
+	type JoinedLids = Map<string, 'check' | 'fetch'>
+
 	/**
 	 * Fetch all the devices we've to send a message to
 	 * @param joinedLids - leaves the missing sessions of the main devices to the send, which asks for the keys of every
@@ -734,7 +737,7 @@ export const makeMessagesSocket = (
 		jids: string[],
 		useCache: boolean,
 		ignoreZeroDevices: boolean,
-		joinedLids?: Set<string>
+		joinedLids?: JoinedLids
 	): Promise<DeviceWithJid[]> => {
 		const deviceResults: DeviceWithJid[] = []
 
@@ -823,7 +826,7 @@ export const makeMessagesSocket = (
 				// Device queries addressed by LID echo the same LID back in <lid val="..."> without a PN;
 				// treat those as already-addressed LIDs instead of newly mapped ones.
 				const lidPnPairs: { lid: string; pn: string }[] = []
-				const newLids: string[] = []
+				const newLids: typeof lidPnPairs = []
 				const knownLids: string[] = []
 				for (const item of lidResults) {
 					const lid = typeof item.lid === 'string' ? item.lid : undefined
@@ -856,13 +859,14 @@ export const makeMessagesSocket = (
 
 					await signalRepository.lidMapping.storeLIDPNMappings(lidPnPairs)
 
-					for (const { lid, pn } of lidPnPairs) {
+					for (const pair of lidPnPairs) {
+						const { lid, pn } = pair
 						const pnUser = jidDecode(pn)?.user
 						const lidUser = jidDecode(lid)?.user
 						if (pnUser && lidUser && knownLidUserByPnUser.get(pnUser) === lidUser) {
 							knownLids.push(lid)
 						} else {
-							newLids.push(lid)
+							newLids.push(pair)
 						}
 					}
 				}
@@ -874,8 +878,15 @@ export const makeMessagesSocket = (
 				if (newLids.length) {
 					try {
 						const lidsToRefresh: string[] = []
-						for (const lid of newLids) {
-							if (!joinedLids || (await signalRepository.validateSession(lid)).exists) lidsToRefresh.push(lid)
+						for (const { lid, pn } of newLids) {
+							if (!joinedLids || (await signalRepository.validateSession(lid)).exists) {
+								lidsToRefresh.push(lid)
+							} else {
+								// Skip only the duplicate preflight. The send resolves the current mapping
+								// and setup checks the session again under the device locks.
+								joinedLids.set(lid, 'fetch')
+								joinedLids.set(pn, 'fetch')
+							}
 						}
 
 						if (lidsToRefresh.length) await assertSessions(lidsToRefresh, true)
@@ -885,7 +896,8 @@ export const makeMessagesSocket = (
 				}
 
 				if (joinedLids) {
-					for (const lid of [...newLids, ...knownLids]) joinedLids.add(lid)
+					for (const { lid } of newLids) if (!joinedLids.has(lid)) joinedLids.set(lid, 'check')
+					for (const lid of knownLids) joinedLids.set(lid, 'check')
 				} else if (knownLids.length) {
 					try {
 						await assertSessions(knownLids)
@@ -1060,7 +1072,7 @@ export const makeMessagesSocket = (
 	 * usable keys for them, so a device that never gets keys does not cost a second query on every send. The first error
 	 * is still thrown.
 	 */
-	const ensureSessions = async (jids: string[], force?: boolean, joinedLids?: Set<string>) => {
+	const ensureSessions = async (jids: string[], force?: boolean, joinedLids?: JoinedLids) => {
 		let didFetchNewSession = false
 		const uniqueJids = [...new Set(jids)]
 		const jidsRequiringFetch: string[] = []
@@ -1068,7 +1080,7 @@ export const makeMessagesSocket = (
 		logger.debug({ jids }, 'assertSessions call with jids')
 
 		for (const jid of uniqueJids) {
-			if (!force) {
+			if (!force && joinedLids?.get(jid) !== 'fetch') {
 				const sessionValidation = await signalRepository.validateSession(jid)
 				if (sessionValidation.exists) {
 					continue
@@ -1094,7 +1106,9 @@ export const makeMessagesSocket = (
 			]
 
 			logger.debug({ jidsRequiringFetch, wireJids }, 'fetching sessions')
-			const withoutKeys = new Set(wireJids.filter(jid => joinedLids?.has(jid)))
+			const withoutKeys = new Set(
+				wireJids.filter(jid => joinedLids?.has(jid) && (isLidUser(jid) || isHostedLidUser(jid)))
+			)
 			let result: BinaryNode | undefined
 			let error: unknown
 			try {
@@ -1129,7 +1143,7 @@ export const makeMessagesSocket = (
 	 * session fail to encrypt and are dropped from the fan-out. Returns the fetch error, so a send that then
 	 * reaches no device fails with it.
 	 */
-	const assertSessionsForSend = async (jids: string[], joinedLids = new Set<string>()) => {
+	const assertSessionsForSend = async (jids: string[], joinedLids: JoinedLids = new Map()) => {
 		try {
 			await ensureSessions(jids, false, joinedLids)
 			return undefined
@@ -1493,7 +1507,7 @@ export const makeMessagesSocket = (
 		const destinationJid = !isStatus ? finalJid : statusJid
 		const binaryNodeContent: BinaryNode[] = []
 		const devices: DeviceWithJid[] = []
-		const joinedLids = new Set<string>()
+		const joinedLids: JoinedLids = new Map()
 		let reportingMessage: proto.IMessage | undefined
 		const encodedProtoCache = new Map<proto.IMessage, Uint8Array>()
 

@@ -356,10 +356,10 @@ export function makeLibSignalRepository(
 
 		async injectE2ESession({ jid, session, onlyIfMissing }) {
 			const address = await wireAddress(jid)
-			const setUp = () => {
+			const setUp = (sessionStore: SignalStore = store) => {
 				logger.trace({ jid }, 'injecting E2EE session')
 				return processPreKeyBundle(
-					store,
+					sessionStore,
 					address,
 					{
 						registrationId: session.registrationId,
@@ -385,7 +385,8 @@ export function makeLibSignalRepository(
 					{ type: 'identity', id }
 				],
 				async () => {
-					if (hasUsableSession(await store.loadSession(id))) {
+					const row = await store.loadSession(id)
+					if (hasUsableSession(row)) {
 						const identity = await store.loadIdentity(id)
 						// an answer from before an identity change can have set up a session with the old identity
 						if (!identity || sameBytes(withoutKeyType(identity), withoutKeyType(session.identityKey))) {
@@ -394,7 +395,8 @@ export function makeLibSignalRepository(
 						}
 					}
 
-					await setUp()
+					// The key store does not cache misses. This read belongs to this setup alone, under the same locks.
+					await setUp({ ...store, loadSession: key => (key === id ? row : store.loadSession(key)) })
 				}
 			)
 		},
