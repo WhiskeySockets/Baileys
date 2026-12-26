@@ -1441,7 +1441,8 @@ export const makeMessagesSocket = (
 			awaitServerAck,
 			encMediaType,
 			onGroupMetadata,
-			commentContent
+			commentContent,
+			waitingSince
 		}: MessageRelayOptions & {
 			newsletterMutation?: 'edit' | 'revoke'
 			newsletterMessage?: WAMessage
@@ -1464,6 +1465,8 @@ export const makeMessagesSocket = (
 			onGroupMetadata?: (metadata: GroupMetadata) => void
 			/** the comment inside an encrypted comment: its secret is stored, and it is what a report is about */
 			commentContent?: proto.IMessage
+			/** when this message began to wait for its turn, see `wait` in known-groups.ts */
+			waitingSince?: number
 		}
 	) => {
 		const meId = assertMeId(authState.creds)
@@ -1839,7 +1842,7 @@ export const makeMessagesSocket = (
 						} else if (!isStatus) {
 							// a list from an earlier message is used only when the ack can tell that it is out of date
 							const fresh = !!groupDirectReceivers || !useCachedGroupMetadata || !canCompareDevices
-							const { metadata, shared } = await knownGroups.get(jid, fresh)
+							const { metadata, shared } = await knownGroups.get(jid, fresh, waitingSince)
 							groupData = metadata
 							usedKnownGroup = shared
 						}
@@ -2828,7 +2831,10 @@ export const makeMessagesSocket = (
 	const relayInOrder = (...[jid, message, options]: Parameters<typeof relayMessageInternal>) => {
 		if (isJidGroup(jid) || isJidStatusBroadcast(jid)) {
 			// Keep sender-key chain order and sender-key memory updates in wire order per group.
-			return groupRelayMutex.mutex(jid, () => relayMessageInternal(jid, message, options))
+			const { since, done } = knownGroups.wait(jid)
+			return groupRelayMutex
+				.mutex(jid, () => relayMessageInternal(jid, message, { ...options, waitingSince: since }))
+				.finally(done)
 		}
 
 		return relayMessageInternal(jid, message, options)
