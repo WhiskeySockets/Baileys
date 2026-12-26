@@ -17,6 +17,7 @@ import type {
 	CacheStore,
 	GroupMetadata,
 	GroupParticipant,
+	LIDMapping,
 	MemberLabelOptions,
 	MessageGenerationOptions,
 	MessageReceiptType,
@@ -724,11 +725,19 @@ export const makeMessagesSocket = (
 		return [...result]
 	}
 
-	/** Fetch all the devices we've to send a message to */
-	const getUSyncDevices = async (
+	// Only for this send. A main device can be addressed by the LID or its phone number.
+	type JoinedLids = Map<string, 'check' | 'fetch'>
+
+	/**
+	 * Fetch all the devices we've to send a message to
+	 * @param joinedLids - leaves the missing sessions of the main devices to the send, which asks for the keys of every
+	 * device without a session in one query (WAWebManageE2ESessionsJob). The LIDs that were looked up are added to it.
+	 */
+	const lookUpDevices = async (
 		jids: string[],
 		useCache: boolean,
-		ignoreZeroDevices: boolean
+		ignoreZeroDevices: boolean,
+		joinedLids?: JoinedLids
 	): Promise<DeviceWithJid[]> => {
 		const deviceResults: DeviceWithJid[] = []
 
@@ -817,7 +826,7 @@ export const makeMessagesSocket = (
 				// Device queries addressed by LID echo the same LID back in <lid val="..."> without a PN;
 				// treat those as already-addressed LIDs instead of newly mapped ones.
 				const lidPnPairs: { lid: string; pn: string }[] = []
-				const newLids: string[] = []
+				const newLids: typeof lidPnPairs = []
 				const knownLids: string[] = []
 				for (const item of lidResults) {
 					const lid = typeof item.lid === 'string' ? item.lid : undefined
@@ -850,13 +859,14 @@ export const makeMessagesSocket = (
 
 					await signalRepository.lidMapping.storeLIDPNMappings(lidPnPairs)
 
-					for (const { lid, pn } of lidPnPairs) {
+					for (const pair of lidPnPairs) {
+						const { lid, pn } = pair
 						const pnUser = jidDecode(pn)?.user
 						const lidUser = jidDecode(lid)?.user
 						if (pnUser && lidUser && knownLidUserByPnUser.get(pnUser) === lidUser) {
 							knownLids.push(lid)
 						} else {
-							newLids.push(lid)
+							newLids.push(pair)
 						}
 					}
 				}
@@ -864,15 +874,31 @@ export const makeMessagesSocket = (
 				// Force-refresh sessions only for newly mapped LIDs to align identity addressing.
 				// This runs on every device-cache miss: forcing known LIDs replaced the open session
 				// with each contact's primary device on almost every send (#2901).
+				// Without a session there is none to replace: the send asks for its keys together with the companions'.
 				if (newLids.length) {
 					try {
-						await assertSessions(newLids, true)
+						const lidsToRefresh: string[] = []
+						for (const { lid, pn } of newLids) {
+							if (!joinedLids || (await signalRepository.validateSession(lid)).exists) {
+								lidsToRefresh.push(lid)
+							} else {
+								// Skip only the duplicate preflight. The send resolves the current mapping
+								// and setup checks the session again under the device locks.
+								joinedLids.set(lid, 'fetch')
+								joinedLids.set(pn, 'fetch')
+							}
+						}
+
+						if (lidsToRefresh.length) await assertSessions(lidsToRefresh, true)
 					} catch (err) {
 						logger.warn({ err, count: newLids.length }, 'failed to assert sessions for newly mapped LIDs')
 					}
 				}
 
-				if (knownLids.length) {
+				if (joinedLids) {
+					for (const { lid } of newLids) if (!joinedLids.has(lid)) joinedLids.set(lid, 'check')
+					for (const lid of knownLids) joinedLids.set(lid, 'check')
+				} else if (knownLids.length) {
 					try {
 						await assertSessions(knownLids)
 					} catch (err) {
@@ -929,6 +955,9 @@ export const makeMessagesSocket = (
 		return deviceResults
 	}
 
+	const getUSyncDevices = (jids: string[], useCache: boolean, ignoreZeroDevices: boolean) =>
+		lookUpDevices(jids, useCache, ignoreZeroDevices)
+
 	/**
 	 * Update Member Label
 	 */
@@ -976,7 +1005,74 @@ export const makeMessagesSocket = (
 		return result
 	}
 
-	const assertSessions = async (jids: string[], force?: boolean) => {
+	const fetchSessions = async (wireJids: string[], force?: boolean) =>
+		query({
+			tag: 'iq',
+			attrs: {
+				xmlns: 'encrypt',
+				type: 'get',
+				to: S_WHATSAPP_NET
+			},
+			content: [
+				{
+					tag: 'key',
+					attrs: {},
+					content: wireJids.map(jid => {
+						const attrs: { [key: string]: string } = { jid }
+						if (force) attrs.reason = 'identity'
+						return { tag: 'user', attrs }
+					})
+				}
+			]
+		})
+
+	/** Lets the next send refresh the rosters of refused companions in its normal batched USync query. */
+	const forgetRefusedRosters = async (wireJids: string[], mapped: LIDMapping[], response?: BinaryNode) => {
+		const keys = refusedCompanionRosters(wireJids, mapped, response)
+		if (!keys.length) return
+		await devicesMutex
+			.mutex(async () => {
+				for (const key of keys) await userDevicesCache.del(key)
+			})
+			.catch(() => logger.warn({ count: keys.length }, 'failed to invalidate refused device lists'))
+	}
+
+	/**
+	 * Asks once more for main devices: for all of them when WhatsApp refused a query for main and companion devices as a
+	 * whole, otherwise for those in `withoutKeys`.
+	 */
+	const fetchMainDeviceSessions = async (
+		wireJids: string[],
+		mapped: LIDMapping[],
+		withoutKeys: Set<string>,
+		refusal?: Boom
+	) => {
+		const companions = refusal ? wireJids.filter(jid => !!jidDecode(jid)?.device) : []
+		// 429 asks for fewer queries
+		const all = companions.length && refusal?.data !== 429
+		const mainJids = all ? wireJids.filter(jid => !jidDecode(jid)?.device) : [...withoutKeys]
+		if (!mainJids.length) return
+		logger.warn({ err: refusal, count: mainJids.length }, 'asking once more for the keys of the main devices')
+		try {
+			const result = await fetchSessions(mainJids)
+			// the main devices were answered, so the refusal was about the companions
+			if (refusal?.data === 406) await forgetRefusedRosters(companions, mapped)
+			await parseAndInjectE2ESessions(result, signalRepository, true)
+		} catch (err) {
+			logger.warn({ err, count: mainJids.length }, 'could not fetch every main device session')
+			return err
+		}
+	}
+
+	const assertSessions = (jids: string[], force?: boolean) => ensureSessions(jids, force)
+
+	/**
+	 * @param joinedLids - given by a send, which asks once more for main devices so a bad answer does not keep the message
+	 * from them. Holds the LIDs whose devices were just looked up: only these are asked for again when the answer has no
+	 * usable keys for them, so a device that never gets keys does not cost a second query on every send. The first error
+	 * is still thrown.
+	 */
+	const ensureSessions = async (jids: string[], force?: boolean, joinedLids?: JoinedLids) => {
 		let didFetchNewSession = false
 		const uniqueJids = [...new Set(jids)]
 		const jidsRequiringFetch: string[] = []
@@ -984,7 +1080,7 @@ export const makeMessagesSocket = (
 		logger.debug({ jids }, 'assertSessions call with jids')
 
 		for (const jid of uniqueJids) {
-			if (!force) {
+			if (!force && joinedLids?.get(jid) !== 'fetch') {
 				const sessionValidation = await signalRepository.validateSession(jid)
 				if (sessionValidation.exists) {
 					continue
@@ -1010,44 +1106,30 @@ export const makeMessagesSocket = (
 			]
 
 			logger.debug({ jidsRequiringFetch, wireJids }, 'fetching sessions')
+			const withoutKeys = new Set(
+				wireJids.filter(jid => joinedLids?.has(jid) && (isLidUser(jid) || isHostedLidUser(jid)))
+			)
 			let result: BinaryNode | undefined
+			let error: unknown
 			try {
-				result = await query({
-					tag: 'iq',
-					attrs: {
-						xmlns: 'encrypt',
-						type: 'get',
-						to: S_WHATSAPP_NET
-					},
-					content: [
-						{
-							tag: 'key',
-							attrs: {},
-							content: wireJids.map(jid => {
-								const attrs: { [key: string]: string } = { jid }
-								if (force) attrs.reason = 'identity'
-								return { tag: 'user', attrs }
-							})
-						}
-					]
-				})
-				await parseAndInjectE2ESessions(result, signalRepository)
+				result = await fetchSessions(wireJids, force)
+				// another send can have asked for the same device and set up its session first
+				await parseAndInjectE2ESessions(result, signalRepository, !force, withoutKeys)
 			} catch (err) {
+				error = err
 				if (!force && (result || (err instanceof Boom && err.data === 406))) {
-					const keys = refusedCompanionRosters(wireJids, mapped, result)
-					if (keys.length) {
-						// Let the next send refresh the rosters in its normal batched USync query.
-						await devicesMutex
-							.mutex(async () => {
-								for (const key of keys) await userDevicesCache.del(key)
-							})
-							.catch(() => logger.warn({ count: keys.length }, 'failed to invalidate refused device lists'))
-					}
+					await forgetRefusedRosters(wireJids, mapped, result)
 				}
-
-				throw err
 			}
 
+			// only an <error> the server answered with has its code as data, a timeout or a lost connection doesn't
+			const refusal = !result && error instanceof Boom && typeof error.data === 'number' ? error : undefined
+			if (joinedLids && (result || refusal)) {
+				const again = await fetchMainDeviceSessions(wireJids, mapped, withoutKeys, refusal)
+				error ??= again
+			}
+
+			if (error) throw error
 			didFetchNewSession = true
 		}
 
@@ -1061,9 +1143,9 @@ export const makeMessagesSocket = (
 	 * session fail to encrypt and are dropped from the fan-out. Returns the fetch error, so a send that then
 	 * reaches no device fails with it.
 	 */
-	const assertSessionsForSend = async (jids: string[]) => {
+	const assertSessionsForSend = async (jids: string[], joinedLids: JoinedLids = new Map()) => {
 		try {
-			await assertSessions(jids)
+			await ensureSessions(jids, false, joinedLids)
 			return undefined
 		} catch (err) {
 			logger.warn({ err, count: jids.length }, 'could not fetch every session, sending to the devices that have one')
@@ -1425,6 +1507,7 @@ export const makeMessagesSocket = (
 		const destinationJid = !isStatus ? finalJid : statusJid
 		const binaryNodeContent: BinaryNode[] = []
 		const devices: DeviceWithJid[] = []
+		const joinedLids: JoinedLids = new Map()
 		let reportingMessage: proto.IMessage | undefined
 		const encodedProtoCache = new Map<proto.IMessage, Uint8Array>()
 
@@ -1821,7 +1904,12 @@ export const makeMessagesSocket = (
 						}
 					}
 
-					const groupDevices = await getUSyncDevices([...recipients, meForGroup], !!useUserDevicesCache, false)
+					const groupDevices = await lookUpDevices(
+						[...recipients, meForGroup],
+						!!useUserDevicesCache,
+						false,
+						joinedLids
+					)
 					const { user: mePnUser } = jidDecode(meId)!
 					const meLidUser = meLid ? jidDecode(meLid)!.user : undefined
 					const meRecipients: string[] = []
@@ -1838,7 +1926,7 @@ export const makeMessagesSocket = (
 						}
 					}
 
-					const sessionError = await assertSessionsForSend([...meRecipients, ...otherRecipients])
+					const sessionError = await assertSessionsForSend([...meRecipients, ...otherRecipients], joinedLids)
 					const [meResult, otherResult] = await Promise.all([
 						// our other devices only get a copy, unless they are the destination
 						createParticipantNodes(meRecipients, meMsg, extraAttrs, undefined, !!otherRecipients.length),
@@ -1910,7 +1998,7 @@ export const makeMessagesSocket = (
 					recipientUsersForRetry = new Set()
 					for (const target of rawTargets) addRetryRecipient(target)
 					for (const target of targetUsers) addRetryRecipient(target)
-					const statusDevices = await getUSyncDevices(targetUsers, !!useUserDevicesCache, false)
+					const statusDevices = await lookUpDevices(targetUsers, !!useUserDevicesCache, false, joinedLids)
 					const meRecipients: string[] = []
 					const otherRecipients: string[] = []
 					const seenDevices = new Set<string>()
@@ -1936,7 +2024,7 @@ export const makeMessagesSocket = (
 						}
 					}
 
-					const sessionError = await assertSessionsForSend([...meRecipients, ...otherRecipients])
+					const sessionError = await assertSessionsForSend([...meRecipients, ...otherRecipients], joinedLids)
 					const [meResult, otherResult] = await Promise.all([
 						createParticipantNodes(meRecipients, meMsg, extraAttrs, undefined, !!otherRecipients.length),
 						createParticipantNodes(otherRecipients, message, extraAttrs)
@@ -1986,7 +2074,7 @@ export const makeMessagesSocket = (
 						for (const target of [...rawAudience, ...resolvedAudience]) addRetryRecipient(target)
 					}
 
-					const additionalDevices = await getUSyncDevices(participantsList, !!useUserDevicesCache, false)
+					const additionalDevices = await lookUpDevices(participantsList, !!useUserDevicesCache, false, joinedLids)
 					if (refreshing) refreshing.stale = false
 					// Cached device lists can include this socket even when a fresh lookup excludes it.
 					const senderDevice = jidDecode(meId)!.device ?? 0
@@ -2090,7 +2178,7 @@ export const makeMessagesSocket = (
 							}
 						}
 
-						const sessionError = await assertSessionsForSend(senderKeyRecipients)
+						const sessionError = await assertSessionsForSend(senderKeyRecipients, joinedLids)
 
 						// the sender key copies carry no mediatype or native_flow_name, and for a status no decrypt-fail either
 						// (WAWebSendGroupSkmsgJob, WAWebStatusPublishRequestArgs)
@@ -2183,7 +2271,7 @@ export const makeMessagesSocket = (
 							: jidEncode(jidDecode(meId)?.user!, 's.whatsapp.net', undefined)
 
 						// Enumerate devices for sender and target with consistent addressing
-						const sessionDevices = await getUSyncDevices([senderIdentity, jid], true, false)
+						const sessionDevices = await lookUpDevices([senderIdentity, jid], true, false, joinedLids)
 						devices.push(...sessionDevices)
 
 						logger.debug(
@@ -2215,7 +2303,7 @@ export const makeMessagesSocket = (
 					allRecipients.push(jid)
 				}
 
-				const sessionError = await assertSessionsForSend(allRecipients)
+				const sessionError = await assertSessionsForSend(allRecipients, joinedLids)
 
 				const isPeerCategory = additionalAttributes?.['category'] === 'peer'
 				const [
