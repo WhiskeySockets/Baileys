@@ -55,7 +55,7 @@ import {
 	requestWithDispatcher
 } from './http-request'
 import type { ILogger } from './logger'
-import { getImageProcessingLibrary } from './media-image'
+import { getImageProcessingLibrary, turnUpright } from './media-image'
 import { createFirstFrameSidecar, createScansSidecar, createStreamingSidecar } from './media-sidecar'
 import { chunkToBuffer } from './media-stream'
 
@@ -250,15 +250,14 @@ export const extractImageThumb = async (bufferOrFilePath: Readable | Buffer | st
 	const lib = await getImageProcessingLibrary()
 	if ('sharp' in lib && typeof lib.sharp?.default === 'function') {
 		const img = lib.sharp.default(bufferOrFilePath)
-		const dimensions = await img.metadata()
+		const { width: storedWidth, height: storedHeight, orientation = 1 } = await img.metadata()
 
-		const buffer = await img.resize(width).jpeg({ quality: 50 }).toBuffer()
+		const buffer = await turnUpright(img).resize(width).jpeg({ quality: 50 }).toBuffer()
+		// from 5 on, the image is stored lying on its side
+		const [originalWidth, originalHeight] = orientation >= 5 ? [storedHeight, storedWidth] : [storedWidth, storedHeight]
 		return {
 			buffer,
-			original: {
-				width: dimensions.width,
-				height: dimensions.height
-			}
+			original: { width: originalWidth, height: originalHeight }
 		}
 	} else if ('jimp' in lib && typeof lib.jimp?.Jimp === 'function') {
 		const jimp = await (lib.jimp.Jimp as any).read(bufferOrFilePath)
@@ -314,8 +313,7 @@ export const generateProfilePicture = async (
 	const lib = await getImageProcessingLibrary()
 	let img: Promise<Buffer>
 	if ('sharp' in lib && typeof lib.sharp?.default === 'function') {
-		img = lib.sharp
-			.default(buffer)
+		img = turnUpright(lib.sharp.default(buffer))
 			.resize(w, h)
 			.jpeg({
 				quality: 50
