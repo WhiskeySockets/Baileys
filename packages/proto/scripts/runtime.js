@@ -1,6 +1,22 @@
-// Compact, zero-Op single-pass flat-buffer protobuf runtime embedded into generated index.js.
-// Keeps full API compatibility with protobufjs static-module output (create, encode, decode,
-// fromObject, toObject, toJSON, getTypeUrl, Writer/Reader interop, Long, recursionLimit).
+// Runtime of the generated bindings. codegen.mjs copies this file to the top of index.js and adds
+// one `$M(...)` or `$E(...)` call per message or enum of WAProto.proto below it.
+//
+// It replaces the static code protobufjs-cli writes (one copy of create, encode, decode, fromObject,
+// toObject and toJSON per message) with one shared implementation that reads compact field lists.
+// What callers see stays the same as with that static code, on valid and on broken input alike;
+// test/pbjs-parity.test.mjs compares the two over the whole schema. It still uses protobufjs for
+// Reader, Writer, Long set-up and utilities, so messages mix freely with a caller's own protobufjs.
+//
+// Parts of this file follow protobuf.js (varint, 64-bit, UTF-8 and group handling),
+// Copyright (c) 2016, Daniel Wirtz, BSD-3-Clause; see LICENSE-protobufjs.
+//
+// How it works:
+// - Encoding writes straight into one scratch buffer (`_eb`, filled up to `_ep`) and copies the result
+//   out. A nested message is written after one reserved length byte; `_close` fills it in and moves the
+//   content along when the length needs more bytes.
+// - Decoding passes the position as an argument and returns values directly. A read that moves the
+//   position by an unknown amount leaves the new one in `_rPos`.
+// - Classes and enums are built on first access (`$lazy`), because most programs use few of them.
 
 import $protobuf from "protobufjs/minimal.js";
 import Long from "long";
@@ -10,100 +26,104 @@ if (!$protobuf.util.Long) {
 	$protobuf.configure();
 }
 
-const $Long = $protobuf.util.Long;
-const $util = $protobuf.util;
+const $util = $protobuf.util, $Long = $util.Long, $Reader = $protobuf.Reader, $Writer = $protobuf.Writer;
 const $root = $protobuf.roots["default"] || ($protobuf.roots["default"] = {});
+const $Buffer = $util.Buffer;
 const hasOwn = Object.prototype.hasOwnProperty;
-const emptyArray = $util.emptyArray;
-const emptyObject = $util.emptyObject;
-const emptyBytes = new Uint8Array(0);
-const _f64 = new Float64Array(1);
-const _f32 = new Float32Array(_f64.buffer);
-const _f8 = new Uint8Array(_f64.buffer);
-const _te = new TextEncoder();
-const _td = new TextDecoder();
 
-// Single-pass scratch buffer (8 KB, replacing protobufjs Writer's 8 KB slab pool).
-// Allocated with allocUnsafeSlow so its ArrayBuffer is never shared with Node's Buffer pool.
-// Grows temporarily for large messages and resets to 8 KB after finish so retained memory stays bounded.
-const _BASE_CAP = 8192;
-const _hasBuf = typeof Buffer !== "undefined";
-const _allocScratch = _hasBuf ? (n => Buffer.allocUnsafeSlow(n)) : (n => new Uint8Array(n));
-const _allocBuf = _hasBuf ? (n => Buffer.allocUnsafe(n)) : (n => new Uint8Array(n));
-const _emptyBuf = _hasBuf ? Buffer.alloc(0) : new Uint8Array(0);
-let _eb = _allocScratch(_BASE_CAP);
+// Field type codes, shared with codegen.mjs:
+//   0 double   1 float    2 int32     3 uint32   4 sint32    5 int64     6 uint64  7 sint64   8 fixed32
+//   9 sfixed32 10 fixed64 11 sfixed64 12 bool    13 string   14 bytes    15 enum   16 message 17 map
+const _WIRE = [1, 5, 0, 0, 0, 0, 0, 0, 5, 5, 1, 1, 0, 2, 2, 0, 2, 2];
+// Field flags.
+const REPEATED = 1, PACKED = 2, OPTIONAL = 4, ONEOF = 8;
+
+// --- Encoding: the scratch buffer ---
+
+const _alloc = $Buffer ? n => $Buffer.allocUnsafe(n) : n => new Uint8Array(n);
+const _copy = $Buffer
+	? (from, start, end, to) => from.copy(to, 0, start, end)
+	: (from, start, end, to) => to.set(from.subarray(start, end));
+// allocUnsafeSlow keeps the scratch buffer out of Node's shared Buffer pool.
+const _allocScratch = $Buffer ? n => $Buffer.allocUnsafeSlow(n) : n => new Uint8Array(n);
+const _base = _allocScratch(8192);
+let _eb = _base;
 let _ep = 0;
 
+// Makes room up to `need`. A larger buffer lives until the outermost encode is done.
 function _grow(need) {
-	let cap = _eb.length;
-	while (cap < need) cap <<= 1;
-	const next = _allocScratch(cap);
-	if (_ep > 0) {
-		if (_hasBuf) _eb.copy(next, 0, 0, _ep);
-		else next.set(_eb.subarray(0, _ep));
-	}
+	const next = _allocScratch(Math.max(need, _eb.length * 2));
+	_copy(_eb, 0, _ep, next);
 	_eb = next;
 }
 
-function Encoded(b) {
-	this._b = b;
+// Gives the scratch space of one encode call back, after success and after an exception. `start` is
+// not 0 when a getter of a message that is being encoded calls encode() itself.
+function _release(start) {
+	_ep = start;
+	if (start === 0) _eb = _base;
 }
-Encoded.prototype.finish = function finish() {
-	return this._b;
-};
 
-function _writeRawBytes(val, buf, pos) {
+function _finishEncode(start, w) {
+	const len = _ep - start;
+	const out = _alloc(len);
+	_copy(_eb, start, _ep, out);
+	_release(start);
+	if (!w) return new Encoded(out);
+	return len ? w._push(_writeBytes, len, out) : w;
+}
+
+function _writeBytes(val, buf, pos) {
 	buf.set(val, pos);
 }
 
-// --- Fast Long helpers for toObject / toJSON ---
-function longToString(value, unsigned) {
-	if (typeof value === "string") return value;
-	if (typeof value === "number") return String(value);
-	if (value && typeof value.low === "number" && typeof value.high === "number") {
-		const lo = BigInt(value.low >>> 0);
-		const hi = BigInt(value.high >>> 0);
-		const combined = (hi << 32n) | lo;
-		if (!unsigned && value.high < 0) return (combined - (1n << 64n)).toString();
-		return combined.toString();
+// What encode() returns when it got no writer. The bytes are complete, so `encode(m).finish()` only
+// hands them over. For everything else it is a protobufjs Writer: the first use of its state (ldelim(),
+// `len`, writing more fields) fills that state in.
+function Encoded(bytes) {
+	this._bytes = bytes;
+	this._taken = false;
+}
+Encoded.prototype = Object.create(($Buffer ? $protobuf.BufferWriter : $Writer).prototype);
+Encoded.prototype.finish = function finish() {
+	const bytes = this._bytes;
+	if (bytes === null) return $Writer.prototype.finish.call(this);
+	if (this._taken) {
+		const again = _alloc(bytes.length);
+		again.set(bytes);
+		return again;
 	}
-	return String(value);
+	this._taken = true;
+	return bytes;
+};
+for (const key of ["len", "head", "tail", "states"]) {
+	Object.defineProperty(Encoded.prototype, key, {
+		configurable: true,
+		get() {
+			_toWriter(this);
+			return this[key];
+		},
+		set(value) {
+			_toWriter(this);
+			this[key] = value;
+		}
+	});
 }
 
-function longToNumber(value, unsigned) {
-	if (typeof value === "number") return value;
-	if (typeof value === "string") return Number(value);
-	if (value && typeof value.low === "number" && typeof value.high === "number") {
-		const lo = BigInt(value.low >>> 0);
-		const hi = BigInt(value.high >>> 0);
-		const combined = (hi << 32n) | lo;
-		if (!unsigned && value.high < 0) return Number(combined - (1n << 64n));
-		return Number(combined);
+function _toWriter(encoded) {
+	const bytes = encoded._bytes, w = $Writer.create();
+	if (bytes !== null && bytes.length) w._push(_writeBytes, bytes.length, bytes);
+	encoded._bytes = null;
+	for (const key of ["len", "head", "tail", "states"]) {
+		Object.defineProperty(encoded, key, { value: w[key], enumerable: true, configurable: true, writable: true });
 	}
-	return Number(value);
 }
 
-function longToBigInt(value, unsigned) {
-	if (typeof value === "bigint") return value;
-	if (typeof value === "number") return BigInt(value);
-	if (typeof value === "string") return BigInt(value);
-	if (value && typeof value.low === "number" && typeof value.high === "number") {
-		const lo = BigInt(value.low >>> 0);
-		const hi = BigInt(value.high >>> 0);
-		const combined = (hi << 32n) | lo;
-		return !unsigned && value.high < 0 ? combined - (1n << 64n) : combined;
-	}
-	return BigInt(value);
-}
+// --- Encoding: values ---
+// `_w*` write a bare value, `_e*` a field tag followed by its value.
 
-// --- Single-pass write primitives into _eb at _ep ---
-function _v32Len(v) {
-	v >>>= 0;
-	return v < 128 ? 1 : v < 16384 ? 2 : v < 2097152 ? 3 : v < 268435456 ? 4 : 5;
-}
-
-function _wV32At(v, b, p) {
-	v >>>= 0;
+// Writes an unsigned 32-bit varint at `p`, which must have room, and returns the position after it.
+function _putV32(v, b, p) {
 	while (v > 127) {
 		b[p++] = (v & 127) | 128;
 		v >>>= 7;
@@ -113,38 +133,11 @@ function _wV32At(v, b, p) {
 }
 
 function _wV32(v) {
-	v >>>= 0;
 	if (_ep + 5 > _eb.length) _grow(_ep + 5);
-	const b = _eb;
-	let p = _ep;
-	while (v > 127) {
-		b[p++] = (v & 127) | 128;
-		v >>>= 7;
-	}
-	b[p++] = v;
-	_ep = p;
+	_ep = _putV32(v >>> 0, _eb, _ep);
 }
 
-function _wTag(tag) {
-	if (_ep + 6 > _eb.length) _grow(_ep + 6);
-	if (tag < 128) _eb[_ep++] = tag;
-	else _ep = _wV32At(tag, _eb, _ep);
-}
-
-function _patchLen(lp) {
-	const sl = _ep - lp - 1;
-	if (sl < 128) {
-		_eb[lp] = sl;
-		return;
-	}
-	const vl = _v32Len(sl);
-	if (_ep + vl - 1 > _eb.length) _grow(_ep + vl - 1);
-	_eb.copyWithin(lp + vl, lp + 1, _ep);
-	_wV32At(sl, _eb, lp);
-	_ep += vl - 1;
-}
-
-function _wU64Bits(lo, hi) {
+function _wBits(lo, hi) {
 	if (_ep + 10 > _eb.length) _grow(_ep + 10);
 	const b = _eb;
 	let p = _ep;
@@ -153,1234 +146,873 @@ function _wU64Bits(lo, hi) {
 		lo = ((lo >>> 7) | (hi << 25)) >>> 0;
 		hi >>>= 7;
 	}
-	while (lo > 127) {
-		b[p++] = (lo & 127) | 128;
-		lo >>>= 7;
-	}
-	b[p++] = lo;
-	_ep = p;
+	_ep = _putV32(lo, b, p);
 }
 
 function _wI32(v) {
 	v |= 0;
 	if (v >= 0) _wV32(v);
-	else _wU64Bits(v >>> 0, 0xffffffff);
+	else _wBits(v >>> 0, 0xffffffff);
 }
 
-let _tLo = 0;
-let _tHi = 0;
-
-function _toBits(v) {
-	if (typeof v === "number") {
-		if (v === 0) { _tLo = 0; _tHi = 0; return; }
-		const neg = v < 0;
-		if (neg) v = -v;
-		let lo = v >>> 0;
-		let hi = ((v - lo) / 4294967296) >>> 0;
-		if (neg) {
-			hi = ~hi >>> 0;
-			lo = ~lo >>> 0;
-			if (++lo > 4294967295) {
-				lo = 0;
-				if (++hi > 4294967295) hi = 0;
-			}
-		}
-		_tLo = lo;
-		_tHi = hi;
+// Splits a number, decimal string or Long into two unsigned 32-bit halves.
+let _lo = 0;
+let _hi = 0;
+function _split(v) {
+	if (typeof v === "string") v = $Long.fromString(v);
+	if (typeof v !== "number") {
+		_lo = v.low >>> 0;
+		_hi = v.high >>> 0;
 		return;
 	}
-	if (typeof v === "string") {
-		const l = $Long.fromString(v);
-		_tLo = l.low >>> 0;
-		_tHi = l.high >>> 0;
-		return;
+	const negative = v < 0;
+	if (negative) v = -v;
+	_lo = v >>> 0;
+	_hi = ((v - _lo) / 4294967296) >>> 0;
+	if (negative) {
+		_lo = (~_lo + 1) >>> 0;
+		_hi = (_lo === 0 ? ~_hi + 1 : ~_hi) >>> 0;
 	}
-	if (v) {
-		_tLo = v.low >>> 0;
-		_tHi = v.high >>> 0;
-		return;
-	}
-	_tLo = 0;
-	_tHi = 0;
 }
 
-function _wV64(v, zz) {
-	if (typeof v === "number" && !zz && v >= 0 && v < 4294967296) {
-		_wV32(v);
-		return;
-	}
-	_toBits(v);
-	let lo = _tLo, hi = _tHi;
-	if (zz) {
-		const mask = hi >> 31;
-		hi = (((hi << 1) | (lo >>> 31)) ^ mask) >>> 0;
-		lo = ((lo << 1) ^ mask) >>> 0;
-	}
-	_wU64Bits(lo, hi);
+function _wV64(v) {
+	_split(v);
+	_wBits(_lo, _hi);
+}
+
+function _wS64(v) {
+	_split(v);
+	const sign = _hi >> 31;
+	_wBits(((_lo << 1) ^ sign) >>> 0, (((_hi << 1) | (_lo >>> 31)) ^ sign) >>> 0);
 }
 
 function _wF32(v) {
 	if (_ep + 4 > _eb.length) _grow(_ep + 4);
 	const b = _eb;
-	let p = _ep;
-	b[p] = v & 255;
-	b[p + 1] = (v >>> 8) & 255;
-	b[p + 2] = (v >>> 16) & 255;
-	b[p + 3] = (v >>> 24) & 255;
-	_ep = p + 4;
+	b[_ep++] = v & 255;
+	b[_ep++] = (v >>> 8) & 255;
+	b[_ep++] = (v >>> 16) & 255;
+	b[_ep++] = v >>> 24;
+}
+
+function _wF64(v) {
+	_split(v);
+	const hi = _hi;
+	_wF32(_lo);
+	_wF32(hi);
 }
 
 function _wFloat(v) {
-	_f32[0] = v;
 	if (_ep + 4 > _eb.length) _grow(_ep + 4);
-	const b = _eb;
-	let p = _ep;
-	b[p] = _f8[0]; b[p + 1] = _f8[1]; b[p + 2] = _f8[2]; b[p + 3] = _f8[3];
-	_ep = p + 4;
+	$util.float.writeFloatLE(v, _eb, _ep);
+	_ep += 4;
 }
 
 function _wDouble(v) {
-	_f64[0] = v;
 	if (_ep + 8 > _eb.length) _grow(_ep + 8);
-	const b = _eb;
-	let p = _ep;
-	b[p] = _f8[0]; b[p + 1] = _f8[1]; b[p + 2] = _f8[2]; b[p + 3] = _f8[3];
-	b[p + 4] = _f8[4]; b[p + 5] = _f8[5]; b[p + 6] = _f8[6]; b[p + 7] = _f8[7];
-	_ep = p + 8;
+	$util.float.writeDoubleLE(v, _eb, _ep);
+	_ep += 8;
 }
 
-// Single-pass UTF-8 string write: fast ASCII path writes directly into _eb with 1 scan!
-function _wStrVal(s) {
-	const n = s.length;
-	if (n === 0) {
-		if (_ep + 1 > _eb.length) _grow(_ep + 1);
-		_eb[_ep++] = 0;
-		return;
-	}
-	if (n < 128) {
-		const need = _ep + 1 + n * 3;
-		if (need > _eb.length) _grow(need);
-		const b = _eb;
-		const lenPos = _ep;
-		let p = lenPos + 1;
-		let i = 0;
-		for (; i < n; i++) {
-			const c = s.charCodeAt(i);
-			if (c >= 128) break;
-			b[p++] = c;
-		}
-		if (i === n) {
-			b[lenPos] = n;
-			_ep = p;
-			return;
-		}
-		// Non-ASCII tail: continue UTF-8 encoding from i
-		for (; i < n; i++) {
-			let c = s.charCodeAt(i);
-			if (c < 128) b[p++] = c;
-			else if (c < 2048) {
-				b[p++] = (c >> 6) | 192;
-				b[p++] = (c & 63) | 128;
-			} else if ((c & 0xfc00) === 0xd800 && i + 1 < n && (s.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
-				c = 65536 + ((c & 1023) << 10) + (s.charCodeAt(++i) & 1023);
-				b[p++] = (c >> 18) | 240;
-				b[p++] = ((c >> 12) & 63) | 128;
-				b[p++] = ((c >> 6) & 63) | 128;
-				b[p++] = (c & 63) | 128;
-			} else {
-				b[p++] = (c >> 12) | 224;
-				b[p++] = ((c >> 6) & 63) | 128;
-				b[p++] = (c & 63) | 128;
-			}
-		}
-		const bl = p - lenPos - 1;
-		if (bl < 128) {
-			b[lenPos] = bl;
-			_ep = p;
-		} else {
-			const vl = _v32Len(bl);
-			if (p + vl - 1 > b.length) _grow(p + vl - 1);
-			_eb.copyWithin(lenPos + vl, lenPos + 1, p);
-			_wV32At(bl, _eb, lenPos);
-			_ep = p + vl - 1;
-		}
-		return;
-	}
-	const maxBytes = n * 3;
-	const need = _ep + 5 + maxBytes;
-	if (need > _eb.length) _grow(need);
-	const lenPos = _ep;
-	const res = _te.encodeInto(s, _eb.subarray(lenPos + 5));
-	const bl = res.written;
-	const vl = _v32Len(bl);
-	if (vl < 5) _eb.copyWithin(lenPos + vl, lenPos + 5, lenPos + 5 + bl);
-	_wV32At(bl, _eb, lenPos);
-	_ep = lenPos + vl + bl;
-}
-
-function _wBytVal(v) {
-	if (typeof v === "string") {
-		const n = $util.base64.length(v);
-		const vl = _v32Len(n);
-		if (_ep + vl + n > _eb.length) _grow(_ep + vl + n);
-		_ep = _wV32At(n, _eb, _ep);
-		$util.base64.decode(v, _eb, _ep);
-		_ep += n;
-		return;
-	}
-	const n = v.length >>> 0;
-	const vl = n < 128 ? 1 : _v32Len(n);
-	if (_ep + vl + n > _eb.length) _grow(_ep + vl + n);
-	if (n < 128) _eb[_ep++] = n;
-	else _ep = _wV32At(n, _eb, _ep);
-	if (n) { _eb.set(v, _ep); _ep += n; }
-}
-
-// Single-pass length-delimited submessage write: reserve 1 byte, encode child, patch length!
-function _wMsgVal(v, cls, depth) {
+function _wBool(v) {
 	if (_ep + 1 > _eb.length) _grow(_ep + 1);
-	const lenPos = _ep;
-	_ep = lenPos + 1;
-	cls._enc(v, depth + 1);
-	const sl = _ep - lenPos - 1;
-	if (sl < 128) {
-		_eb[lenPos] = sl;
-	} else {
-		const vl = _v32Len(sl);
-		if (_ep + vl - 1 > _eb.length) _grow(_ep + vl - 1);
-		_eb.copyWithin(lenPos + vl, lenPos + 1, _ep);
-		_wV32At(sl, _eb, lenPos);
-		_ep += vl - 1;
-	}
+	_eb[_ep++] = v ? 1 : 0;
 }
 
-// Fused single-check tag + scalar encoders (1 bounds check, local cursor p, zero nested calls).
-function _eV32(tag, v) {
-	v >>>= 0;
-	if (_ep + 10 > _eb.length) _grow(_ep + 10);
-	const b = _eb;
-	let p = _ep;
-	if (tag < 128) b[p++] = tag; else p = _wV32At(tag, b, p);
-	if (v < 128) b[p++] = v; else p = _wV32At(v, b, p);
-	_ep = p;
-}
-
-function _eI32(tag, v) {
-	v |= 0;
-	if (_ep + 15 > _eb.length) _grow(_ep + 15);
-	const b = _eb;
-	let p = _ep;
-	if (tag < 128) b[p++] = tag; else p = _wV32At(tag, b, p);
-	if (v >= 0) {
-		if (v < 128) b[p++] = v; else p = _wV32At(v, b, p);
-		_ep = p;
-	} else {
-		_ep = p;
-		_wU64Bits(v >>> 0, 0xffffffff);
-	}
-}
-
-function _eBool(tag, v) {
-	if (_ep + 6 > _eb.length) _grow(_ep + 6);
-	const b = _eb;
-	let p = _ep;
-	if (tag < 128) b[p++] = tag; else p = _wV32At(tag, b, p);
-	b[p++] = v ? 1 : 0;
-	_ep = p;
-}
-
-function _eV64(tag, v) {
-	if (typeof v === "number" && v >= 0 && v < 4294967296) {
-		_eV32(tag, v);
-		return;
-	}
-	if (_ep + 15 > _eb.length) _grow(_ep + 15);
-	if (tag < 128) _eb[_ep++] = tag; else _ep = _wV32At(tag, _eb, _ep);
-	_toBits(v);
-	_wU64Bits(_tLo, _tHi);
-}
-
-function _eStr(tag, s) {
-	const n = s.length;
-	if (n === 0) {
-		if (_ep + 6 > _eb.length) _grow(_ep + 6);
-		if (tag < 128) _eb[_ep++] = tag; else _ep = _wV32At(tag, _eb, _ep);
-		_eb[_ep++] = 0;
-		return;
-	}
-	if (n < 128) {
-		const need = _ep + 6 + n * 3;
-		if (need > _eb.length) _grow(need);
-		const b = _eb;
-		let p = _ep;
-		if (tag < 128) b[p++] = tag; else p = _wV32At(tag, b, p);
-		const lenPos = p++;
-		let i = 0;
-		for (; i < n; i++) {
-			const c = s.charCodeAt(i);
-			if (c >= 128) break;
-			b[p++] = c;
-		}
-		if (i === n) {
-			b[lenPos] = n;
-			_ep = p;
-			return;
-		}
-		for (; i < n; i++) {
-			let c = s.charCodeAt(i);
-			if (c < 128) b[p++] = c;
-			else if (c < 2048) {
-				b[p++] = (c >> 6) | 192;
-				b[p++] = (c & 63) | 128;
-			} else if ((c & 0xfc00) === 0xd800 && i + 1 < n && (s.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
-				c = 65536 + ((c & 1023) << 10) + (s.charCodeAt(++i) & 1023);
-				b[p++] = (c >> 18) | 240;
-				b[p++] = ((c >> 12) & 63) | 128;
-				b[p++] = ((c >> 6) & 63) | 128;
-				b[p++] = (c & 63) | 128;
-			} else {
-				b[p++] = (c >> 12) | 224;
-				b[p++] = ((c >> 6) & 63) | 128;
-				b[p++] = (c & 63) | 128;
-			}
-		}
-		const bl = p - lenPos - 1;
-		if (bl < 128) {
-			b[lenPos] = bl;
-			_ep = p;
-		} else {
-			const vl = _v32Len(bl);
-			if (p + vl - 1 > b.length) _grow(p + vl - 1);
-			_eb.copyWithin(lenPos + vl, lenPos + 1, p);
-			_wV32At(bl, _eb, lenPos);
-			_ep = p + vl - 1;
-		}
-		return;
-	}
-	_wTag(tag);
-	_wStrVal(s);
-}
-
-function _eByt(tag, v) {
-	if (typeof v === "string") {
-		_wTag(tag);
-		_wBytVal(v);
-		return;
-	}
-	const n = v.length >>> 0;
-	const need = _ep + 10 + n;
-	if (need > _eb.length) _grow(need);
-	const b = _eb;
-	let p = _ep;
-	if (tag < 128) b[p++] = tag; else p = _wV32At(tag, b, p);
-	if (n < 128) b[p++] = n; else p = _wV32At(n, b, p);
-	if (n) { b.set(v, p); p += n; }
-	_ep = p;
-}
-
-function _eMsg(tag, v, cls, depth) { _wTag(tag); _wMsgVal(v, cls, depth); }
-
-function _finishEncode(savedEp, w) {
-	const len = _ep - savedEp;
-	let out;
-	if (_hasBuf) {
-		out = Buffer.allocUnsafe(len);
-		if (len) _eb.copy(out, 0, savedEp, _ep);
-	} else {
-		out = _eb.slice(savedEp, _ep);
-	}
-	_ep = savedEp;
-	if (savedEp === 0 && _eb.length > _BASE_CAP) _eb = _allocScratch(_BASE_CAP);
-	if (w !== undefined) {
-		if (len) {
-			if (w.raw) w.raw(out);
-			else w._push(_writeRawBytes, len, out);
-		}
-		return w;
-	}
-	return new Encoded(out);
-}
-
-// --- Decode primitives ---
-function _readUtf8Slow(b, p, end, prefix) {
-	let s = prefix;
-	while (p < end) {
-		const c0 = b[p++];
-		if (c0 < 128) s += String.fromCharCode(c0);
-		else if (c0 >= 192 && c0 < 224) {
-			s += String.fromCharCode(((c0 & 31) << 6) | (b[p++] & 63));
-		} else if (c0 >= 224 && c0 < 240) {
-			s += String.fromCharCode(((c0 & 15) << 12) | ((b[p++] & 63) << 6) | (b[p++] & 63));
-		} else {
-			let c = ((c0 & 7) << 18) | ((b[p++] & 63) << 12) | ((b[p++] & 63) << 6) | (b[p++] & 63);
-			c -= 65536;
-			s += String.fromCharCode(55296 + (c >> 10), 56320 + (c & 1023));
-		}
-	}
-	return s;
-}
-
-function _rUtf8(b, start, end) {
-	if (start === end) return "";
-	if (b.utf8Slice) return b.utf8Slice(start, end);
-	const len = end - start;
-	if (len > 32) return _td.decode(b.subarray(start, end));
-	let s = "";
-	let p = start;
-	while (p + 8 <= end) {
-		const c0 = b[p], c1 = b[p + 1], c2 = b[p + 2], c3 = b[p + 3];
-		const c4 = b[p + 4], c5 = b[p + 5], c6 = b[p + 6], c7 = b[p + 7];
-		if ((c0 | c1 | c2 | c3 | c4 | c5 | c6 | c7) & 128) return _readUtf8Slow(b, p, end, s);
-		s += String.fromCharCode(c0, c1, c2, c3, c4, c5, c6, c7);
-		p += 8;
-	}
-	while (p < end) {
-		const c0 = b[p];
-		if (c0 & 128) return _readUtf8Slow(b, p, end, s);
-		s += String.fromCharCode(c0);
-		p++;
-	}
-	return s;
-}
-
-let _rPos = 0;
-
-function _oob(pos, need, end) {
-	return new RangeError("index out of range: " + pos + " + " + need + " > " + end);
-}
-
-function _rV32Slow(b, p, end) {
-	if (p >= end) throw _oob(p, 1, end);
-	let v = b[p] & 127;
-	if (b[p++] < 128) { _rPos = p; return v >>> 0; }
-	if (p >= end) throw _oob(p, 1, end);
-	v |= (b[p] & 127) << 7;
-	if (b[p++] < 128) { _rPos = p; return v >>> 0; }
-	if (p >= end) throw _oob(p, 1, end);
-	v |= (b[p] & 127) << 14;
-	if (b[p++] < 128) { _rPos = p; return v >>> 0; }
-	if (p >= end) throw _oob(p, 1, end);
-	v |= (b[p] & 127) << 21;
-	if (b[p++] < 128) { _rPos = p; return v >>> 0; }
-	if (p >= end) throw _oob(p, 1, end);
-	v |= (b[p] & 15) << 28;
-	if (b[p++] < 128) { _rPos = p; return v >>> 0; }
-	for (let i = 0; i < 5; i++) {
-		if (p >= end) throw _oob(p, 1, end);
-		if (b[p++] < 128) { _rPos = p; return v >>> 0; }
-	}
-	throw new Error("invalid varint encoding");
-}
-
-function _rV64(b, p, end, unsigned, zz) {
-	if (!zz && p + 5 <= end) {
-		let c = b[p];
-		if (c < 128) { _rPos = p + 1; return new $Long(c, 0, unsigned); }
-		let lo = c & 127;
-		c = b[p + 1];
-		lo |= (c & 127) << 7;
-		if (c < 128) { _rPos = p + 2; return new $Long(lo, 0, unsigned); }
-		c = b[p + 2];
-		lo |= (c & 127) << 14;
-		if (c < 128) { _rPos = p + 3; return new $Long(lo, 0, unsigned); }
-		c = b[p + 3];
-		lo |= (c & 127) << 21;
-		if (c < 128) { _rPos = p + 4; return new $Long(lo, 0, unsigned); }
-		c = b[p + 4];
-		lo = (lo | ((c & 127) << 28)) | 0;
-		const hi = (c & 127) >> 4;
-		if (c < 128) { _rPos = p + 5; return new $Long(lo, hi, unsigned); }
-	}
-	let lo = 0, hi = 0, i = 0;
-	for (; i < 4; i++) {
-		if (p >= end) throw _oob(p, 1, end);
-		const byte = b[p++];
-		lo = (lo | ((byte & 127) << (i * 7))) >>> 0;
-		if (byte < 128) {
-			_rPos = p;
-			if (zz) {
-				const m = -(lo & 1);
-				lo = ((lo >>> 1) ^ m) >>> 0;
-				hi = m >>> 0;
-			}
-			return new $Long(lo | 0, hi | 0, unsigned);
-		}
-	}
-	if (p >= end) throw _oob(p, 1, end);
-	const b4 = b[p++];
-	lo = (lo | ((b4 & 127) << 28)) >>> 0;
-	hi = ((b4 & 127) >> 4) >>> 0;
-	if (b4 < 128) {
-		_rPos = p;
-		if (zz) {
-			const m = -(lo & 1);
-			lo = (((lo >>> 1) | (hi << 31)) ^ m) >>> 0;
-			hi = ((hi >>> 1) ^ m) >>> 0;
-		}
-		return new $Long(lo | 0, hi | 0, unsigned);
-	}
-	for (i = 0; i < 5; i++) {
-		if (p >= end) throw _oob(p, 1, end);
-		const byte = b[p++];
-		hi = (hi | ((byte & 127) << (i * 7 + 3))) >>> 0;
-		if (byte < 128) {
-			_rPos = p;
-			if (zz) {
-				const m = -(lo & 1);
-				lo = (((lo >>> 1) | (hi << 31)) ^ m) >>> 0;
-				hi = ((hi >>> 1) ^ m) >>> 0;
-			}
-			return new $Long(lo | 0, hi | 0, unsigned);
-		}
-	}
-	throw new Error("invalid varint encoding");
-}
-
-function _rF32U(b, p, end) {
-	if (p + 4 > end) throw _oob(p, 4, end);
-	_rPos = p + 4;
-	return (b[p] | (b[p + 1] << 8) | (b[p + 2] << 16) | (b[p + 3] << 24)) >>> 0;
-}
-
-function _rF64L(b, p, end, unsigned) {
-	if (p + 8 > end) throw _oob(p, 8, end);
-	const lo = (b[p] | (b[p + 1] << 8) | (b[p + 2] << 16) | (b[p + 3] << 24)) | 0;
-	const hi = (b[p + 4] | (b[p + 5] << 8) | (b[p + 6] << 16) | (b[p + 7] << 24)) | 0;
-	_rPos = p + 8;
-	return new $Long(lo, hi, unsigned);
-}
-
-function _rFloat(b, p, end) {
-	if (p + 4 > end) throw _oob(p, 4, end);
-	_f8[0] = b[p]; _f8[1] = b[p + 1]; _f8[2] = b[p + 2]; _f8[3] = b[p + 3];
-	_rPos = p + 4;
-	return _f32[0];
-}
-
-function _rDouble(b, p, end) {
-	if (p + 8 > end) throw _oob(p, 8, end);
-	_f8[0] = b[p]; _f8[1] = b[p + 1]; _f8[2] = b[p + 2]; _f8[3] = b[p + 3];
-	_f8[4] = b[p + 4]; _f8[5] = b[p + 5]; _f8[6] = b[p + 6]; _f8[7] = b[p + 7];
-	_rPos = p + 8;
-	return _f64[0];
-}
-
-function _skip(b, p, end, wt, depth) {
-	if (depth > 100) throw new Error("maximum nesting depth exceeded");
-	switch (wt) {
-		case 0:
-			for (let i = 0; i < 10; i++) {
-				if (p >= end) throw _oob(p, 1, end);
-				if (b[p++] < 128) return p;
-			}
-			throw new Error("invalid varint encoding");
-		case 1:
-			if (p + 8 > end) throw _oob(p, 8, end);
-			return p + 8;
-		case 2: {
-			let len;
-			if (p < end && b[p] < 128) len = b[p++];
-			else { len = _rV32Slow(b, p, end); p = _rPos; }
-			if (p + len > end) throw _oob(p, len, end);
-			return p + len;
-		}
-		case 3:
-			for (;;) {
-				let t;
-				if (p < end && b[p] < 128) t = b[p++];
-				else { t = _rV32Slow(b, p, end); p = _rPos; }
-				const cwt = t & 7;
-				if (cwt === 4) return p;
-				p = _skip(b, p, end, cwt, depth + 1);
-			}
-		case 5:
-			if (p + 4 > end) throw _oob(p, 4, end);
-			return p + 4;
-		default:
-			throw new Error("invalid wire type " + wt + " at offset " + p);
-	}
-}
-
-const _WT = [1, 5, 0, 0, 0, 0, 0, 0, 5, 5, 1, 1, 0, 2, 2, 0, 2, 2];
-
-function _wScalar(tc, v) {
+// Every numeric type; strings, bytes and messages always follow a tag.
+function _wNum(tc, v) {
 	switch (tc) {
 		case 0: _wDouble(v); return;
 		case 1: _wFloat(v); return;
 		case 2: case 15: _wI32(v); return;
 		case 3: _wV32(v); return;
-		case 4: _wV32(((v << 1) ^ (v >> 31)) >>> 0); return;
-		case 5: case 6: _wV64(v, false); return;
-		case 7: _wV64(v, true); return;
-		case 8: case 9: _wF32(v >>> 0); return;
-		case 10: case 11: _toBits(v); _wF32(_tLo); _wF32(_tHi); return;
-		case 12:
-			if (_ep + 1 > _eb.length) _grow(_ep + 1);
-			_eb[_ep++] = v ? 1 : 0;
-			return;
-		case 13: _wStrVal(v); return;
-		case 14: _wBytVal(v); return;
+		case 4: _wV32((v << 1) ^ (v >> 31)); return;
+		case 5: case 6: _wV64(v); return;
+		case 7: _wS64(v); return;
+		case 8: case 9: _wF32(v); return;
+		case 10: case 11: _wF64(v); return;
+		case 12: _wBool(v); return;
 	}
 }
 
-function _rScalar(tc, b, p, end) {
+function _eV32(tag, v) {
+	v >>>= 0;
+	if (_ep + 10 > _eb.length) _grow(_ep + 10);
+	const b = _eb;
+	let p = _ep;
+	if (tag < 128) b[p++] = tag; else p = _putV32(tag, b, p);
+	if (v < 128) b[p++] = v; else p = _putV32(v, b, p);
+	_ep = p;
+}
+
+function _eI32(tag, v) {
+	v |= 0;
+	if (v >= 0) _eV32(tag, v);
+	else {
+		_wV32(tag);
+		_wBits(v >>> 0, 0xffffffff);
+	}
+}
+
+function _eBool(tag, v) {
+	_eV32(tag, v ? 1 : 0);
+}
+
+function _eV64(tag, v) {
+	if (typeof v === "number" && v >= 0 && v < 4294967296) _eV32(tag, v);
+	else {
+		_wV32(tag);
+		_wV64(v);
+	}
+}
+
+function _eStr(tag, s) {
+	const n = s.length;
+	if (typeof s !== "string" || n > 127) {
+		_eLongStr(tag, s);
+		return;
+	}
+	// Room for the tag, one length byte (two after the patch below) and the longest UTF-8 form.
+	if (_ep + 7 + n * 3 > _eb.length) _grow(_ep + 7 + n * 3);
+	const b = _eb;
+	let p = _ep;
+	if (tag < 128) b[p++] = tag; else p = _putV32(tag, b, p);
+	const lp = p++;
+	let i = 0;
+	for (; i < n; i++) {
+		const c = s.charCodeAt(i);
+		if (c > 127) break;
+		b[p++] = c;
+	}
+	if (i === n) {
+		b[lp] = n;
+		_ep = p;
+		return;
+	}
+	for (; i < n; i++) {
+		let c = s.charCodeAt(i);
+		if (c < 128) b[p++] = c;
+		else if (c < 2048) {
+			b[p++] = (c >> 6) | 192;
+			b[p++] = (c & 63) | 128;
+		} else {
+			if ((c & 0xf800) === 0xd800) {
+				const next = c < 0xdc00 && i + 1 < n ? s.charCodeAt(i + 1) : 0;
+				if ((next & 0xfc00) === 0xdc00) {
+					i++;
+					c = 65536 + ((c & 1023) << 10) + (next & 1023);
+					b[p++] = (c >> 18) | 240;
+					b[p++] = ((c >> 12) & 63) | 128;
+					b[p++] = ((c >> 6) & 63) | 128;
+					b[p++] = (c & 63) | 128;
+					continue;
+				}
+				// Half of a surrogate pair, for example from cutting a text inside an emoji. protobufjs
+				// writes U+FFFD for it from 40 characters on and the bare half below that.
+				if (n >= 40 && $Buffer) c = 0xfffd;
+			}
+			b[p++] = (c >> 12) | 224;
+			b[p++] = ((c >> 6) & 63) | 128;
+			b[p++] = (c & 63) | 128;
+		}
+	}
+	_ep = p;
+	_close(lp);
+}
+
+// Throws a TypeError for anything but a string, as Buffer.byteLength() does in protobufjs.
+function _eLongStr(tag, s) {
+	const len = $Buffer ? $Buffer.byteLength(s) : $util.utf8.length(s);
+	_eV32(tag, len);
+	if (_ep + len > _eb.length) _grow(_ep + len);
+	if ($Buffer) _eb.utf8Write(s, _ep);
+	else $util.utf8.write(s, _eb, _ep);
+	_ep += len;
+}
+
+function _eByt(tag, v) {
+	if (typeof v === "string") v = _fromBase64(v);
+	const n = v.length >>> 0;
+	if (_ep + 10 + n > _eb.length) _grow(_ep + 10 + n);
+	const b = _eb;
+	let p = _ep;
+	if (tag < 128) b[p++] = tag; else p = _putV32(tag, b, p);
+	if (n < 128) b[p++] = n; else p = _putV32(n, b, p);
+	if (n) b.set(v, p);
+	_ep = p + n;
+}
+
+function _fromBase64(s) {
+	if ($Buffer) return $Buffer.from(s, "base64");
+	const out = new Uint8Array($util.base64.length(s));
+	$util.base64.decode(s, out, 0);
+	return out;
+}
+
+// Writes a tag and reserves one byte for the length of what follows. Returns the position of that byte.
+function _open(tag) {
+	if (_ep + 6 > _eb.length) _grow(_ep + 6);
+	_ep = _putV32(tag, _eb, _ep);
+	return _ep++;
+}
+
+function _close(lp) {
+	const len = _ep - lp - 1;
+	if (len < 128) {
+		_eb[lp] = len;
+		return;
+	}
+	const extra = len < 16384 ? 1 : len < 2097152 ? 2 : len < 268435456 ? 3 : 4;
+	if (_ep + extra > _eb.length) _grow(_ep + extra);
+	_eb.copyWithin(lp + 1 + extra, lp + 1, _ep);
+	_putV32(len, _eb, lp);
+	_ep += extra;
+}
+
+// One value that is not repeated. `f` names the class of a message.
+function _encValue(tc, tag, v, f, depth) {
 	switch (tc) {
-		case 0: return _rDouble(b, p, end);
-		case 1: return _rFloat(b, p, end);
-		case 2: case 15: {
-			let v;
-			if (p < end && b[p] < 128) { v = b[p++]; _rPos = p; }
-			else v = _rV32Slow(b, p, end);
-			return v | 0;
+		case 2: case 15: _eI32(tag, v); return;
+		case 3: _eV32(tag, v); return;
+		case 5: case 6: _eV64(tag, v); return;
+		case 12: _eBool(tag, v); return;
+		case 13: _eStr(tag, v); return;
+		case 14: _eByt(tag, v); return;
+		case 16: {
+			const lp = _open(tag);
+			_codec(f).enc(v, depth + 1);
+			_close(lp);
+			return;
 		}
-		case 3: {
-			if (p < end && b[p] < 128) { _rPos = p + 1; return b[p]; }
-			return _rV32Slow(b, p, end);
-		}
-		case 4: {
-			let v;
-			if (p < end && b[p] < 128) { v = b[p++]; _rPos = p; }
-			else v = _rV32Slow(b, p, end);
-			return (v >>> 1) ^ -(v & 1);
-		}
-		case 5: return _rV64(b, p, end, false, false);
-		case 6: return _rV64(b, p, end, true, false);
-		case 7: return _rV64(b, p, end, false, true);
-		case 8: return _rF32U(b, p, end);
-		case 9: return _rF32U(b, p, end) | 0;
-		case 10: return _rF64L(b, p, end, true);
-		case 11: return _rF64L(b, p, end, false);
-		case 12: {
-			if (p < end && b[p] < 128) { _rPos = p + 1; return b[p] !== 0; }
-			return _rV32Slow(b, p, end) !== 0;
-		}
-		case 13: {
-			let len;
-			if (p < end && b[p] < 128) len = b[p++];
-			else { len = _rV32Slow(b, p, end); p = _rPos; }
-			const e = p + len;
-			if (e > end) throw _oob(p, len, end);
-			_rPos = e;
-			return _rUtf8(b, p, e);
-		}
-		case 14: {
-			let len;
-			if (p < end && b[p] < 128) len = b[p++];
-			else { len = _rV32Slow(b, p, end); p = _rPos; }
-			const e = p + len;
-			if (e > end) throw _oob(p, len, end);
-			_rPos = e;
-			return len === 0 ? _emptyBuf : b.subarray(p, e);
-		}
+		default: _wV32(tag); _wNum(tc, v);
 	}
-}
-
-function _decOther(m, byId, tag, b, p, end, depth) {
-	const f = byId[tag >>> 3];
-	if (f === undefined) return _skip(b, p, end, tag & 7, depth);
-	const tc = f.tc;
-	const flags = f.flags;
-	if (flags & 1) {
-		let arr = m[f.name];
-		if (arr === emptyArray) arr = m[f.name] = [];
-		if (tc !== 13 && tc !== 14 && tc !== 16 && (tag & 7) === 2) {
-			let plen;
-			if (p < end && b[p] < 128) plen = b[p++];
-			else { plen = _rV32Slow(b, p, end); p = _rPos; }
-			const pe = p + plen;
-			if (pe > end) throw _oob(p, plen, end);
-			while (p < pe) { arr.push(_rScalar(tc, b, p, pe)); p = _rPos; }
-			if (p !== pe) throw _oob(p, 0, pe);
-			return p;
-		}
-		if (tc === 16) {
-			let slen;
-			if (p < end && b[p] < 128) slen = b[p++];
-			else { slen = _rV32Slow(b, p, end); p = _rPos; }
-			const se = p + slen;
-			if (se > end) throw _oob(p, slen, end);
-			arr.push(_getCls(f)._decode(b, p, se, depth + 1));
-			return se;
-		}
-		arr.push(_rScalar(tc, b, p, end));
-		return _rPos;
-	}
-	if (tc === 16) {
-		let slen;
-		if (p < end && b[p] < 128) slen = b[p++];
-		else { slen = _rV32Slow(b, p, end); p = _rPos; }
-		const se = p + slen;
-		if (se > end) throw _oob(p, slen, end);
-		m[f.name] = _getCls(f)._decode(b, p, se, depth + 1);
-		return se;
-	}
-	m[f.name] = _rScalar(tc, b, p, end);
-	return _rPos;
-}
-
-// --- Enum & Lazy Namespace Builders ---
-function $E(pairs) {
-	const byId = {};
-	const values = Object.create(byId);
-	for (let i = 0; i < pairs.length; i += 2) {
-		const k = pairs[i], v = pairs[i + 1];
-		values[byId[v] = k] = v;
-	}
-	return values;
-}
-
-function $lazy(target, name, factory) {
-	Object.defineProperty(target, name, {
-		enumerable: true,
-		configurable: true,
-		get() {
-			const val = factory();
-			Object.defineProperty(target, name, {
-				value: val,
-				enumerable: true,
-				writable: true,
-				configurable: true
-			});
-			return val;
-		},
-		set(val) {
-			Object.defineProperty(target, name, {
-				value: val,
-				enumerable: true,
-				writable: true,
-				configurable: true
-			});
-		}
-	});
-}
-
-function _optGetter(name) {
-	return function () {
-		return hasOwn.call(this, name) && this[name] !== undefined && this[name] !== null ? name : undefined;
-	};
-}
-
-function _optSetter(name) {
-	return function (v) {
-		if (v !== name) delete this[name];
-	};
-}
-
-function _resolve(path) {
-	let cur = $root;
-	let start = 0;
-	for (;;) {
-		const dot = path.indexOf(".", start);
-		if (dot === -1) return cur[path.slice(start)];
-		cur = cur[path.slice(start, dot)];
-		start = dot + 1;
-	}
-}
-
-function _compileFields(rawFields) {
-	const fields = new Array(rawFields.length);
-	const byName = Object.create(null);
-	const byId = Object.create(null);
-	const repeated = [];
-	const maps = [];
-	for (let i = 0; i < rawFields.length; i++) {
-		const r = rawFields[i];
-		const id = r[0], name = r[1], tc = r[2], flags = r[3];
-		const isRep = (flags & 1) !== 0;
-		const isPacked = (flags & 2) !== 0;
-		const wt = isPacked ? 2 : _WT[tc];
-		const tag = ((id << 3) | wt) >>> 0;
-		const f = { id, name, tc, flags, tag, ref: r[4] || null, _cls: null, kt: r[5] || 0, ord: i };
-		fields[i] = f;
-		byName[name] = f;
-		byId[id] = f;
-		if (isRep) repeated.push(name);
-		else if (tc === 17) maps.push(name);
-	}
-	return { fields, byName, byId, repeated, maps };
-}
-
-function _getCls(f) {
-	return f._cls || (f._cls = _resolve(f.ref));
 }
 
 function _encField(f, v, depth) {
 	const tc = f.tc;
-	const flags = f.flags;
-	if (flags & 1) {
-		const len = v.length;
-		if (!len) return;
-		if (flags & 2) {
-			_wTag(f.tag);
-			if (_ep + 1 > _eb.length) _grow(_ep + 1);
-			const lenPos = _ep;
-			_ep = lenPos + 1;
-			for (let i = 0; i < len; i++) _wScalar(tc, v[i]);
-			const inner = _ep - lenPos - 1;
-			if (inner < 128) _eb[lenPos] = inner;
-			else {
-				const vl = _v32Len(inner);
-				if (_ep + vl - 1 > _eb.length) _grow(_ep + vl - 1);
-				_eb.copyWithin(lenPos + vl, lenPos + 1, _ep);
-				_wV32At(inner, _eb, lenPos);
-				_ep += vl - 1;
-			}
-			return;
+	if (f.flags & PACKED) {
+		if (!v.length) return;
+		const lp = _open(f.tag);
+		for (let i = 0; i < v.length; i++) _wNum(tc, v[i]);
+		_close(lp);
+	} else if (f.flags & REPEATED) {
+		for (let i = 0; i < v.length; i++) _encValue(tc, f.tag, v[i], f, depth);
+	} else if (tc === 17) {
+		const keys = Object.keys(v);
+		for (let i = 0; i < keys.length; i++) {
+			const lp = _open(f.tag);
+			_encValue(f.keyType, 8 | _WIRE[f.keyType], keys[i], null, depth);
+			_encValue(f.valueType, 16 | _WIRE[f.valueType], v[keys[i]], f, depth);
+			_close(lp);
 		}
-		if (tc === 16) {
-			const cls = _getCls(f);
-			for (let i = 0; i < len; i++) { _wTag(f.tag); _wMsgVal(v[i], cls, depth); }
-		} else {
-			for (let i = 0; i < len; i++) { _wTag(f.tag); _wScalar(tc, v[i]); }
-		}
-		return;
-	}
-	if (tc === 16) {
-		_wTag(f.tag);
-		_wMsgVal(v, _getCls(f), depth);
-		return;
-	}
-	if (tc === 17) {
-		const ks = Object.keys(v);
-		const vtc = f.kt >> 8;
-		const ktc = f.kt & 255;
-		const kTag = (1 << 3) | _WT[ktc];
-		const vTag = (2 << 3) | _WT[vtc];
-		const vcls = vtc === 16 ? _getCls(f) : null;
-		for (let i = 0; i < ks.length; i++) {
-			const k = ks[i];
-			const kv = ktc === 13 ? k : Number(k);
-			const mv = v[k];
-			_wTag(f.tag);
-			if (_ep + 1 > _eb.length) _grow(_ep + 1);
-			const lenPos = _ep;
-			_ep = lenPos + 1;
-			_wTag(kTag);
-			_wScalar(ktc, kv);
-			_wTag(vTag);
-			if (vtc === 16) _wMsgVal(mv, vcls, depth);
-			else _wScalar(vtc, mv);
-			const elen = _ep - lenPos - 1;
-			if (elen < 128) _eb[lenPos] = elen;
-			else {
-				const vl = _v32Len(elen);
-				if (_ep + vl - 1 > _eb.length) _grow(_ep + vl - 1);
-				_eb.copyWithin(lenPos + vl, lenPos + 1, _ep);
-				_wV32At(elen, _eb, lenPos);
-				_ep += vl - 1;
-			}
-		}
-		return;
-	}
-	_wTag(f.tag);
-	_wScalar(tc, v);
+	} else _encValue(tc, f.tag, v, f, depth);
 }
 
-// Sparse single-pass encoder using Object.keys(m) (fast even when megamorphic!).
-function _encSparse(m, byName, depth) {
-	const ks = Object.keys(m);
-	const n = ks.length;
-	if (n === 0) return;
-	if (n === 1) {
-		const k = ks[0];
-		const f = byName[k];
-		if (f !== undefined) {
-			const v = m[k];
-			if (v != null) _encField(f, v, depth);
-		}
-		return;
-	}
-	if (n === 2) {
-		const f0 = byName[ks[0]];
-		const f1 = byName[ks[1]];
-		if (f0 !== undefined && f1 !== undefined) {
-			if (f0.ord <= f1.ord) {
-				const v0 = m[f0.name]; if (v0 != null) _encField(f0, v0, depth);
-				const v1 = m[f1.name]; if (v1 != null) _encField(f1, v1, depth);
-			} else {
-				const v1 = m[f1.name]; if (v1 != null) _encField(f1, v1, depth);
-				const v0 = m[f0.name]; if (v0 != null) _encField(f0, v0, depth);
-			}
-		} else if (f0 !== undefined) {
-			const v0 = m[f0.name]; if (v0 != null) _encField(f0, v0, depth);
-		} else if (f1 !== undefined) {
-			const v1 = m[f1.name]; if (v1 != null) _encField(f1, v1, depth);
-		}
-		return;
-	}
-	// Check if keys are already in ascending field-number order (zero sort allocation!)
-	let prev = -1;
-	let sorted = true;
-	for (let i = 0; i < n; i++) {
-		const f = byName[ks[i]];
+// The fields `m` has as own properties, in field-number order. Going by the keys of the message instead of
+// by the fields of its type matters for types like Message, where one of more than a hundred is set.
+function _fieldsOf(m, byName) {
+	const keys = Object.keys(m), found = [];
+	let last = -1, sorted = true;
+	for (let i = 0; i < keys.length; i++) {
+		const f = byName[keys[i]];
 		if (f === undefined) continue;
-		if (f.ord < prev) { sorted = false; break; }
-		prev = f.ord;
+		if (f.order < last) sorted = false;
+		last = f.order;
+		found.push(f);
 	}
-	if (sorted) {
-		for (let i = 0; i < n; i++) {
-			const f = byName[ks[i]];
-			if (f === undefined) continue;
-			const v = m[f.name];
-			if (v != null) _encField(f, v, depth);
+	return sorted ? found : found.sort(_byOrder);
+}
+
+const _byOrder = (a, b) => a.order - b.order;
+const _byIndex = (a, b) => a.index - b.index;
+
+// --- Decoding: values ---
+// All of them read at `p`, never past `end`, and leave the position after the value in `_rPos`.
+
+let _rPos = 0;
+
+function _oob(pos, need, end) {
+	return RangeError("index out of range: " + pos + " + " + need + " > " + end);
+}
+
+// A 32-bit varint. More than 32 bits are cut off: a negative int32 takes ten bytes.
+function _rV32(b, p, end) {
+	// Up to four bytes, so nearly every tag, length and number, without a loop.
+	if (end - p > 3) {
+		let c = b[p], v = c & 127;
+		if (c < 128) {
+			_rPos = p + 1;
+			return v;
 		}
-		return;
+		c = b[p + 1];
+		v |= (c & 127) << 7;
+		if (c < 128) {
+			_rPos = p + 2;
+			return v;
+		}
+		c = b[p + 2];
+		v |= (c & 127) << 14;
+		if (c < 128) {
+			_rPos = p + 3;
+			return v;
+		}
+		c = b[p + 3];
+		v |= (c & 127) << 21;
+		if (c < 128) {
+			_rPos = p + 4;
+			return v;
+		}
 	}
-	const list = [];
-	for (let i = 0; i < n; i++) {
-		const f = byName[ks[i]];
-		if (f !== undefined && m[f.name] != null) list.push(f);
+	return _rV32Loop(b, p, end);
+}
+
+function _rV32Loop(b, p, end) {
+	let v = 0;
+	for (let shift = 0; shift < 70; shift += 7) {
+		if (p >= end) throw _oob(p, 1, end);
+		const c = b[p++];
+		if (shift < 32) v |= (c & 127) << shift;
+		if (c < 128) {
+			_rPos = p;
+			return v >>> 0;
+		}
 	}
-	list.sort((a, b) => a.ord - b.ord);
-	for (let i = 0; i < list.length; i++) {
-		const f = list[i];
-		_encField(f, m[f.name], depth);
+	throw Error("invalid varint encoding");
+}
+
+function _rV64(b, p, end, unsigned) {
+	let lo = 0, hi = 0, c = 0;
+	for (let shift = 0; shift < 28; shift += 7) {
+		if (p >= end) throw _oob(p, 1, end);
+		c = b[p++];
+		lo |= (c & 127) << shift;
+		if (c < 128) {
+			_rPos = p;
+			return new $Long(lo, 0, unsigned);
+		}
+	}
+	if (p >= end) throw _oob(p, 1, end);
+	c = b[p++];
+	lo |= (c & 127) << 28;
+	hi = (c & 127) >> 4;
+	for (let shift = 3; c > 127; shift += 7) {
+		if (shift > 31) throw Error("invalid varint encoding");
+		if (p >= end) throw _oob(p, 1, end);
+		c = b[p++];
+		hi |= (c & 127) << shift;
+	}
+	_rPos = p;
+	return new $Long(lo, hi, unsigned);
+}
+
+function _rS64(b, p, end) {
+	const v = _rV64(b, p, end, false), sign = -(v.low & 1);
+	return new $Long(((v.low >>> 1) | (v.high << 31)) ^ sign, (v.high >>> 1) ^ sign, false);
+}
+
+function _rF32(b, p, end) {
+	if (p + 4 > end) throw _oob(p, 4, end);
+	_rPos = p + 4;
+	return (b[p] | (b[p + 1] << 8) | (b[p + 2] << 16) | (b[p + 3] << 24)) >>> 0;
+}
+
+function _rF64(b, p, end, unsigned) {
+	const lo = _rF32(b, p, end) | 0, hi = _rF32(b, p + 4, end) | 0;
+	return new $Long(lo, hi, unsigned);
+}
+
+function _rFloat(b, p, end) {
+	if (p + 4 > end) throw _oob(p, 4, end);
+	_rPos = p + 4;
+	return $util.float.readFloatLE(b, p);
+}
+
+function _rDouble(b, p, end) {
+	if (p + 8 > end) throw _oob(p, 8, end);
+	_rPos = p + 8;
+	return $util.float.readDoubleLE(b, p);
+}
+
+// Reads a length and returns where the content ends; the content starts at `_rPos`.
+function _rEnd(b, p, end) {
+	const len = _rV32(b, p, end);
+	if (_rPos + len > end) throw _oob(_rPos, len, end);
+	return _rPos + len;
+}
+
+function _rBytes(b, p, end) {
+	const e = _rEnd(b, p, end), start = _rPos;
+	_rPos = e;
+	// Never one shared empty buffer: callers own what they decode, and may transfer it.
+	return start === e ? _alloc(0) : b.subarray(start, e);
+}
+
+function _rStr(b, p, end) {
+	const len = _rV32(b, p, end), start = _rPos;
+	let e = start + len;
+	if (e > end) {
+		// protobufjs cuts a string that runs past the end of a Buffer short and rejects it in a Uint8Array.
+		if (b.utf8Slice === undefined) throw _oob(start, len, end);
+		e = end;
+	}
+	_rPos = e;
+	return _utf8(b, start, e);
+}
+
+function _utf8(b, start, end) {
+	if (b.utf8Slice !== undefined) return b.utf8Slice(start, end);
+	if ($Buffer) {
+		let i = start;
+		while (i < end && b[i] < 128) i++;
+		if (i === end) return $Buffer.prototype.latin1Slice.call(b, start, end);
+	}
+	// Not a Buffer: protobufjs reads invalid UTF-8 differently there, so its own function has to do it.
+	return $util.utf8.read(b.subarray(start, end), 0, end - start);
+}
+
+function _rValue(tc, b, p, end) {
+	switch (tc) {
+		case 0: return _rDouble(b, p, end);
+		case 1: return _rFloat(b, p, end);
+		case 2: case 15: return _rV32(b, p, end) | 0;
+		case 3: return _rV32(b, p, end);
+		case 4: {
+			const v = _rV32(b, p, end);
+			return (v >>> 1) ^ -(v & 1);
+		}
+		case 5: return _rV64(b, p, end, false);
+		case 6: return _rV64(b, p, end, true);
+		case 7: return _rS64(b, p, end);
+		case 8: return _rF32(b, p, end);
+		case 9: return _rF32(b, p, end) | 0;
+		case 10: return _rF64(b, p, end, true);
+		case 11: return _rF64(b, p, end, false);
+		case 12: return _rV32(b, p, end) !== 0;
+		case 13: return _rStr(b, p, end);
+		case 14: return _rBytes(b, p, end);
 	}
 }
 
-function _convertFromObj(f, v, depth, fullName) {
+// Skips a field of an unknown number and returns the position after it.
+function _skip(b, p, end, wire, depth) {
+	if (depth > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+	switch (wire) {
+		case 0:
+			do {
+				if (p >= end) throw _oob(p, 1, end);
+			} while (b[p++] & 128);
+			return p;
+		case 1:
+			if (p + 8 > end) throw _oob(p, 8, end);
+			return p + 8;
+		case 2: return _rEnd(b, p, end);
+		case 3:
+			for (;;) {
+				const inner = _rV32(b, p, end) & 7;
+				p = _rPos;
+				if (inner === 4) return p;
+				p = _skip(b, p, end, inner, depth + 1);
+			}
+		case 5:
+			if (p + 4 > end) throw _oob(p, 4, end);
+			return p + 4;
+		default:
+			throw Error("invalid wire type " + wire + " at offset " + p);
+	}
+}
+
+// Reads one field into `m` and returns the position after it.
+function _decField(m, byId, tag, b, p, end, depth) {
+	const f = byId[tag >>> 3];
+	if (f === undefined) return _skip(b, p, end, tag & 7, depth);
 	const tc = f.tc;
+	if (tc === 16) {
+		const e = _rEnd(b, p, end), v = _codec(f).decode(b, _rPos, e, depth + 1);
+		if (f.flags & REPEATED) m[f.name].push(v);
+		else m[f.name] = v;
+		return e;
+	}
+	if (tc === 17) return _decMapEntry(m[f.name], f, b, p, end, depth);
+	if (!(f.flags & REPEATED)) m[f.name] = _rValue(tc, b, p, end);
+	else if ((tag & 7) === 2 && tc !== 13 && tc !== 14) {
+		// Packed or not, both forms are read, whichever the schema says.
+		const e = _rEnd(b, p, end), values = m[f.name];
+		for (p = _rPos; p < e; p = _rPos) values.push(_rValue(tc, b, p, e));
+		return e;
+	} else m[f.name].push(_rValue(tc, b, p, end));
+	return _rPos;
+}
+
+function _decMapEntry(map, f, b, p, end, depth) {
+	const e = _rEnd(b, p, end);
+	p = _rPos;
+	let key = f.keyType === 13 ? "" : 0;
+	let value = f.valueType === 13 ? "" : f.valueType === 16 ? null : 0;
+	while (p < e) {
+		const tag = _rV32(b, p, e);
+		p = _rPos;
+		if (tag >>> 3 === 1) {
+			key = _rValue(f.keyType, b, p, e);
+			p = _rPos;
+		} else if (tag >>> 3 !== 2) p = _skip(b, p, e, tag & 7, depth);
+		else if (f.valueType === 16) {
+			const ve = _rEnd(b, p, e);
+			value = _codec(f).decode(b, _rPos, ve, depth + 1);
+			p = ve;
+		} else {
+			value = _rValue(f.valueType, b, p, e);
+			p = _rPos;
+		}
+	}
+	_setKey(map, key, value);
+	return e;
+}
+
+// A key named "__proto__" becomes an ordinary own property, never the prototype.
+function _setKey(map, key, value) {
+	if (key === "__proto__") Object.defineProperty(map, key, { enumerable: true, configurable: true, writable: true, value });
+	else map[key] = value;
+}
+
+// decode() for everything but a plain `decode(bytes)`: with a length, from a protobufjs Reader or an array,
+// or from a Buffer of another realm, which is no `Uint8Array` here.
+function _decodeFrom(codec, r, l, depth) {
+	if (!(r instanceof $Reader)) r = $Reader.create(r);
+	const end = _limit(r.pos, l, r.len);
+	const m = codec.decode(Array.isArray(r.buf) ? Uint8Array.from(r.buf) : r.buf, r.pos, end, depth);
+	r.pos = end;
+	return m;
+}
+
+function _limit(pos, l, len) {
+	const end = l === undefined ? len : pos + l;
+	if (!(end >= pos && end <= len)) throw _oob(pos, l, len);
+	return end;
+}
+
+// --- Conversion from and to plain objects ---
+
+function longToString(value, unsigned) {
+	if (typeof value === "string") return value;
+	if (typeof value === "number") return String(value);
+	if (value && typeof value.low === "number" && typeof value.high === "number") return _toBigInt(value, unsigned).toString();
+	return String(value);
+}
+
+function longToNumber(value, unsigned) {
+	if (typeof value === "number") return value;
+	if (typeof value === "string") return Number(value);
+	if (value && typeof value.low === "number" && typeof value.high === "number") return Number(_toBigInt(value, unsigned));
+	return Number(value);
+}
+
+// BigInt is native and much faster than the division loops of Long.
+function _toBigInt(value, unsigned) {
+	const bits = (BigInt(value.high >>> 0) << 32n) | BigInt(value.low >>> 0);
+	return !unsigned && value.high >>> 31 ? bits - (1n << 64n) : bits;
+}
+
+function _expected(owner, f, what) {
+	return TypeError("." + owner + "." + f.name + ": " + what + " expected");
+}
+
+// Returns undefined for a value that leaves the field unset. `owner` names the message in errors.
+function _fromPlain(f, tc, v, depth, owner) {
 	switch (tc) {
 		case 0: case 1: return Number(v);
-		case 2: return v | 0;
+		case 2: case 4: case 9: return v | 0;
 		case 3: case 8: return v >>> 0;
-		case 4: case 9: return v | 0;
-		case 5: case 7: case 11:
-			return typeof v === "string" ? $Long.fromString(v, false) : typeof v === "number" ? $Long.fromNumber(v, false) : $Long.fromValue(v, false);
-		case 6: case 10:
-			return typeof v === "string" ? $Long.fromString(v, true) : typeof v === "number" ? $Long.fromNumber(v, true) : $Long.fromValue(v, true);
+		case 5: case 7: case 11: return $Long.fromValue(v, false);
+		case 6: case 10: return $Long.fromValue(v, true);
 		case 12: return Boolean(v);
 		case 13: return String(v);
-		case 14:
-			if (typeof v === "string") {
-				const out = $util.newBuffer($util.base64.length(v));
-				$util.base64.decode(v, out, 0);
-				return out;
-			}
-			return v.length ? v : emptyBytes;
+		case 14: {
+			if (typeof v !== "string") return v.length >= 0 ? v : undefined;
+			const out = _alloc($util.base64.length(v));
+			$util.base64.decode(v, out, 0);
+			return out;
+		}
 		case 15: {
-			if (typeof v === "string") {
-				const en = _getCls(f);
-				return en[v] !== undefined ? en[v] : 0;
-			}
-			return v | 0;
+			if (typeof v === "number") return v;
+			const values = _enum(f);
+			if (typeof v === "string" && hasOwn.call(values, v)) return values[v];
+			// protobufjs ignores an unknown name in a single field and takes the first value in a repeated one.
+			return f.flags & REPEATED ? f.first : undefined;
 		}
-		case 16: {
-			if (!$util.isObject(v)) throw TypeError("." + fullName + "." + f.name + ": object expected");
-			return _getCls(f).fromObject(v, depth + 1);
-		}
-	}
-	return v;
-}
-
-function _convertToObj(f, v, o, depth) {
-	const tc = f.tc;
-	switch (tc) {
-		case 0: case 1:
-			return o.json && !isFinite(v) ? String(v) : v;
-		case 5: case 7: case 11:
-			return o.longs === String ? longToString(v) : o.longs === Number ? longToNumber(v) : o.longs === BigInt ? longToBigInt(v) : v;
-		case 6: case 10:
-			return o.longs === String ? longToString(v, true) : o.longs === Number ? longToNumber(v, true) : o.longs === BigInt ? longToBigInt(v, true) : v;
-		case 14:
-			return o.bytes === String ? $util.base64.encode(v, 0, v.length) : o.bytes === Array ? Array.prototype.slice.call(v) : v;
-		case 15:
-			return o.enums === String ? (_getCls(f)[v] === undefined ? v : _getCls(f)[v]) : v;
 		case 16:
-			return _getCls(f).toObject(v, o, depth + 1);
+			if (!$util.isObject(v)) throw _expected(owner, f, "object");
+			return _codec(f).fromObject(v, depth + 1);
+	}
+}
+
+function _toPlain(f, tc, v, o, depth) {
+	switch (tc) {
+		case 0: case 1: return o.json && !isFinite(v) ? String(v) : v;
+		case 5: case 6: case 7: case 10: case 11: {
+			const unsigned = tc === 6 || tc === 10;
+			if (o.longs === String) return longToString(v, unsigned);
+			if (o.longs === Number) return longToNumber(v, unsigned);
+			if (o.longs === BigInt) return typeof v === "number" ? BigInt(v) : _toBigInt(v, unsigned);
+			return v;
+		}
+		case 14: return o.bytes === String ? $util.base64.encode(v, 0, v.length) : o.bytes === Array ? Array.prototype.slice.call(v) : v;
+		case 15: return o.enums === String ? _enum(f)[v] ?? v : v;
+		case 16: return _codec(f).toObject(v, o, depth + 1);
 	}
 	return v;
 }
 
-function _defaultFor(f) {
-	if (f.flags & 1) return emptyArray;
-	if (f.tc === 17) return emptyObject;
-	if (f.flags & 4) return null;
+function _fromList(f, v, depth, owner) {
+	if (!Array.isArray(v)) throw _expected(owner, f, "array");
+	const list = [];
+	for (let i = 0; i < v.length; i++) {
+		const item = _fromPlain(f, f.tc, v[i], depth, owner);
+		if (item !== undefined) list[i] = item;
+	}
+	return list;
+}
+
+function _fromMap(f, v, depth, owner) {
+	if (!$util.isObject(v)) throw _expected(owner, f, "object");
+	const map = {};
+	for (const key of Object.keys(v)) _setKey(map, key, _fromPlain(f, f.valueType, v[key], depth, owner));
+	return map;
+}
+
+function _toList(f, v, o, depth) {
+	const list = [];
+	for (let i = 0; i < v.length; i++) list[i] = _toPlain(f, f.tc, v[i], o, depth);
+	return list;
+}
+
+function _toMap(f, v, o, depth) {
+	const map = {};
+	for (const key of Object.keys(v)) _setKey(map, key, _toPlain(f, f.valueType, v[key], o, depth));
+	return map;
+}
+
+// The value a field has on the prototype, so what reading an unset field gives.
+function _default(f) {
+	if (f.flags & REPEATED) return $util.emptyArray;
+	if (f.tc === 17) return $util.emptyObject;
+	if (f.flags & (OPTIONAL | ONEOF)) return null;
 	switch (f.tc) {
-		case 0: case 1: case 2: case 3: case 4: case 8: case 9: return 0;
 		case 5: case 7: case 11: return $Long.ZERO;
 		case 6: case 10: return $Long.UZERO;
 		case 12: return false;
 		case 13: return "";
-		case 14: return emptyBytes;
-		case 15: return 0;
+		case 14: return $util.newBuffer([]);
+		case 15: return f.first;
 		case 16: return null;
+		default: return 0;
 	}
-	return null;
 }
 
-function _decodeSlow(decFn, r, l, depth) {
-	if (r && r.buf instanceof Uint8Array) {
-		const start = r.pos;
-		const end = l === undefined ? r.len : start + l;
-		if (end > r.len) throw _oob(start, end - start, r.len);
-		const res = decFn(r.buf, start, end, depth);
-		r.pos = end;
-		return res;
-	}
-	if (Array.isArray(r)) {
-		const b = Uint8Array.from(r);
-		const end = l === undefined ? b.length : l;
-		if (end > b.length) throw _oob(0, end, b.length);
-		return decFn(b, 0, end, depth);
-	}
-	throw Error("illegal buffer");
+// --- Building classes and enums ---
+
+function $E(pairs) {
+	const byId = {}, values = Object.create(byId);
+	for (let i = 0; i < pairs.length; i += 2) values[(byId[pairs[i + 1]] = pairs[i])] = pairs[i + 1];
+	return values;
 }
 
-// Build a Message class from a compact schema descriptor.
-function $M(fullName, rawFields, oneofs, nestedFn, specialized) {
-	const { fields, byName, byId, repeated, maps } = _compileFields(rawFields);
-	const hasRep = repeated.length > 0;
-	const hasMap = maps.length > 0;
-	const sparse = fields.length > 8;
+// Defines `target[name]`, built by `factory` on first access and an ordinary property from then on.
+function $lazy(target, name, factory) {
+	let value;
+	const define = v => Reflect.defineProperty(target, name, { value: v, enumerable: true, configurable: true, writable: true });
+	Object.defineProperty(target, name, {
+		enumerable: true,
+		configurable: true,
+		get() {
+			// `define` does nothing on a frozen target, so the value is also kept here.
+			if (value === undefined) define((value = factory()));
+			return value;
+		},
+		set: define
+	});
+}
 
-	const lastDot = fullName.lastIndexOf(".");
-	const shortName = lastDot === -1 ? fullName : fullName.slice(lastDot + 1);
+// What a field refers to: the enum, or the codec of the message class (see $M). It is looked up on first
+// use, because that builds it, and in this module's own `proto`: another copy of these bindings may have
+// put its own under `protobufjs.roots.default`.
+function _enum(f) {
+	return f.type || (f.type = _resolve(f.ref));
+}
 
-	function Msg(p) {
-		if (hasRep) for (let i = 0; i < repeated.length; i++) this[repeated[i]] = [];
-		if (hasMap) for (let i = 0; i < maps.length; i++) this[maps[i]] = {};
+function _codec(f) {
+	return f.type || (f.type = _resolve(f.ref)._codec);
+}
+
+function _resolve(path) {
+	return path.split(".").reduce((at, name) => at[name], { proto });
+}
+
+// Builds a message class. `raw` lists its fields in schema order, as codegen.mjs writes them:
+// [number, name, type code, flags, class path?, map key type | value type << 8, or first enum value?]
+// `specialized` replaces parts of the codec of the most used types with generated code.
+function $M(fullName, raw, oneofs, nested, specialized) {
+	const byName = Object.create(null), byId = Object.create(null);
+	const fields = raw.map(([id, name, tc, flags, ref, extra = 0], index) => {
+		const tag = ((id << 3) | (flags & PACKED ? 2 : _WIRE[tc])) >>> 0;
+		return (byName[name] = byId[id] = {
+			id, name, tc, flags, tag, ref, index, order: 0, type: null,
+			first: extra, keyType: extra & 255, valueType: extra >> 8
+		});
+	});
+	const ordered = [...fields].sort((a, b) => a.id - b.id);
+	ordered.forEach((f, i) => (f.order = i));
+	const inOrder = fields.every(f => f.order === f.index);
+	const containers = fields.filter(f => f.flags & REPEATED || f.tc === 17);
+	const lists = fields.filter(f => f.flags & REPEATED).map(f => f.name);
+	const maps = fields.filter(f => f.tc === 17).map(f => f.name);
+
+	function Message(p) {
+		for (let i = 0; i < containers.length; i++) this[containers[i].name] = containers[i].tc === 17 ? {} : [];
 		if (p) {
-			for (let ks = Object.keys(p), i = 0; i < ks.length; ++i) {
-				const k = ks[i];
-				if (p[k] != null && k !== "__proto__") this[k] = p[k];
+			for (let keys = Object.keys(p), i = 0; i < keys.length; ++i) {
+				if (p[keys[i]] != null && keys[i] !== "__proto__") this[keys[i]] = p[keys[i]];
 			}
 		}
 	}
-	Object.defineProperty(Msg, "name", { value: shortName, configurable: true });
+	Object.defineProperty(Message, "name", { value: fullName.slice(fullName.lastIndexOf(".") + 1), configurable: true });
 
-	function RawMsg() {
-		if (hasRep) for (let i = 0; i < repeated.length; i++) this[repeated[i]] = [];
-		if (hasMap) for (let i = 0; i < maps.length; i++) this[maps[i]] = {};
+	const defineOneof = (name, names) => Object.defineProperty(Message.prototype, name, {
+		get: $util.oneOfGetter(names),
+		set: $util.oneOfSetter(names)
+	});
+	for (const f of fields) {
+		Message.prototype[f.name] = _default(f);
+		// protobufjs gives every `optional` field a oneof of its own.
+		if (f.flags & OPTIONAL) defineOneof("_" + f.name, [f.name]);
 	}
-	RawMsg.prototype = Msg.prototype;
+	for (const name in oneofs) defineOneof(name, oneofs[name]);
 
-	for (let i = 0; i < fields.length; i++) {
-		const f = fields[i];
-		Msg.prototype[f.name] = _defaultFor(f);
-		if (f.flags & 4) {
-			Object.defineProperty(Msg.prototype, "_" + f.name, {
-				get: _optGetter(f.name),
-				set: _optSetter(f.name)
-			});
-		}
-	}
-
-	if (oneofs) {
-		for (let i = 0; i < oneofs.length; i += 2) {
-			const oname = oneofs[i];
-			const ofields = oneofs[i + 1];
-			Object.defineProperty(Msg.prototype, oname, {
-				get: $util.oneOfGetter(ofields),
-				set: $util.oneOfSetter(ofields)
-			});
-		}
-	}
-
-	Msg.create = function create(properties) {
-		return new Msg(properties);
-	};
-
-	Object.defineProperty(Msg, "_enc", {
-		value: function _enc(m, depth) {
-			if (depth > 100) throw Error("max depth exceeded");
-			if (sparse) { _encSparse(m, byName, depth); return; }
-			for (let i = 0; i < fields.length; i++) {
-				const f = fields[i];
-				const v = m[f.name];
-				if (v != null && hasOwn.call(m, f.name)) _encField(f, v, depth);
+	// How this module encodes, decodes and converts messages of this class, nested ones included.
+	const codec = {
+		make: () => new Message(),
+		// Writes the fields of `m` into the scratch buffer.
+		enc(m, depth) {
+			if (depth > $util.recursionLimit) throw Error("max depth exceeded");
+			const own = _fieldsOf(m, byName);
+			for (let i = 0; i < own.length; i++) {
+				const v = m[own[i].name];
+				if (v != null) _encField(own[i], v, depth);
 			}
 		},
-		writable: true,
-		configurable: true,
-		enumerable: false
-	});
+		// Reads a message from b[p..end].
+		decode(b, p, end, depth) {
+			if (depth > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+			const m = new Message();
+			while (p < end) {
+				const tag = _rV32(b, p, end);
+				p = _decField(m, byId, tag, b, _rPos, end, depth);
+			}
+			return m;
+		},
+		// Sets the fields of the message `m` from the object `d`, in schema order whatever the order in `d`:
+		// callers rely on Object.keys() of the result.
+		from(m, d, depth) {
+			// An instance of a class can also inherit fields, so there every field is looked up.
+			const given = Object.getPrototypeOf(d) === Object.prototype ? _fieldsOf(d, byName) : fields;
+			if (!inOrder && given !== fields) given.sort(_byIndex);
+			for (let i = 0; i < given.length; i++) {
+				const f = given[i], v = d[f.name];
+				if (v == null) continue;
+				if (f.flags & REPEATED) {
+					if (v) m[f.name] = _fromList(f, v, depth, fullName);
+				} else if (f.tc === 17) {
+					if (v) m[f.name] = _fromMap(f, v, depth, fullName);
+				} else {
+					const value = _fromPlain(f, f.tc, v, depth, fullName);
+					if (value !== undefined) m[f.name] = value;
+				}
+			}
+		},
+		// Sets the keys of the plain object `d` from the message `m`, in field-number order.
+		to(d, m, o, depth) {
+			const proto = Object.getPrototypeOf(m);
+			const given = proto === Message.prototype || proto === Object.prototype ? _fieldsOf(m, byName) : ordered;
+			for (let i = 0; i < given.length; i++) {
+				const f = given[i], v = m[f.name];
+				if (v == null) continue;
+				if (f.flags & REPEATED) {
+					if (v.length) d[f.name] = _toList(f, v, o, depth);
+				} else if (f.tc === 17) {
+					if (Object.keys(v).length) d[f.name] = _toMap(f, v, o, depth);
+				} else if (given !== ordered || hasOwn.call(m, f.name)) {
+					d[f.name] = _toPlain(f, f.tc, v, o, depth);
+					if (o.oneofs) {
+						if (f.flags & OPTIONAL) d["_" + f.name] = f.name;
+						else if (f.flags & ONEOF) for (const name in oneofs) if (oneofs[name].includes(f.name)) d[name] = f.name;
+					}
+				}
+			}
+		},
+		fromObject,
+		toObject
+	};
 
-	Msg.encode = function encode(m, w, q) {
-		const depth = q === undefined ? 0 : q;
-		if (depth > 100) throw Error("max depth exceeded");
-		const savedEp = _ep;
+	function fromObject(d, n) {
+		if (d instanceof Message) return d;
+		if (!$util.isObject(d)) throw TypeError("." + fullName + ": object expected");
+		if (n === undefined) n = 0;
+		if (n > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+		const m = codec.make();
+		codec.from(m, d, n);
+		return m;
+	}
+
+	function toObject(m, o, q) {
+		if (!o) o = {};
+		if (q === undefined) q = 0;
+		if (q > $util.recursionLimit) throw Error("max depth exceeded");
+		const d = {};
+		if (o.arrays || o.defaults) for (const name of lists) d[name] = [];
+		if (o.objects || o.defaults) for (const name of maps) d[name] = {};
+		if (o.defaults) {
+			for (const f of ordered) {
+				if (f.flags & (REPEATED | OPTIONAL | ONEOF) || f.tc === 17) continue;
+				d[f.name] = f.tc === 16 ? null : f.tc === 14 && o.bytes === Array ? [] : _toPlain(f, f.tc, _default(f), o, q);
+			}
+		}
+		codec.to(d, m, o, q);
+		return d;
+	}
+
+	Message.create = function create(properties) {
+		return new Message(properties);
+	};
+
+	Message.encode = function encode(m, w, q) {
+		const start = _ep;
 		try {
-			Msg._enc(m, depth);
-			return _finishEncode(savedEp, w);
+			codec.enc(m, q === undefined ? 0 : q);
+			return _finishEncode(start, w);
 		} catch (err) {
-			_ep = savedEp;
-			if (savedEp === 0 && _eb.length > _BASE_CAP) _eb = _allocScratch(_BASE_CAP);
+			_release(start);
 			throw err;
 		}
 	};
 
-	Object.defineProperty(Msg, "_decode", {
-		value: function _decode(b, p, end, depth) {
-			if (depth > 100) throw Error("maximum nesting depth exceeded");
-			const m = new RawMsg();
-			while (p < end) {
-				let tag;
-				if (b[p] < 128) tag = b[p++];
-				else { tag = _rV32Slow(b, p, end); p = _rPos; }
-				const f = byId[tag >>> 3];
-				if (f === undefined) {
-					p = _skip(b, p, end, tag & 7, depth);
-					continue;
-				}
-				const tc = f.tc;
-				if (tc === 17) {
-					let map = m[f.name];
-					if (map === emptyObject) map = m[f.name] = {};
-					let elen;
-					if (p < end && b[p] < 128) elen = b[p++];
-					else { elen = _rV32Slow(b, p, end); p = _rPos; }
-					const ee = p + elen;
-					if (ee > end) throw _oob(p, elen, end);
-					const vtc = f.kt >> 8;
-					const ktc = f.kt & 255;
-					let mk = ktc === 13 ? "" : 0;
-					let mv = vtc === 13 ? "" : vtc === 16 ? null : 0;
-					while (p < ee) {
-						let et;
-						if (b[p] < 128) et = b[p++];
-						else { et = _rV32Slow(b, p, ee); p = _rPos; }
-						const eid = et >>> 3;
-						if (eid === 1) { mk = _rScalar(ktc, b, p, ee); p = _rPos; }
-						else if (eid === 2) {
-							if (vtc === 16) {
-								let vlen;
-								if (p < ee && b[p] < 128) vlen = b[p++];
-								else { vlen = _rV32Slow(b, p, ee); p = _rPos; }
-								const ve = p + vlen;
-								if (ve > ee) throw _oob(p, vlen, ee);
-								mv = _getCls(f)._decode(b, p, ve, depth + 1);
-								p = ve;
-							} else { mv = _rScalar(vtc, b, p, ee); p = _rPos; }
-						} else p = _skip(b, p, ee, et & 7, depth + 1);
-					}
-					if (mk !== "__proto__") map[mk] = mv;
-					p = ee;
-				} else {
-					p = _decOther(m, byId, tag, b, p, end, depth);
-				}
-			}
-			if (p !== end) throw _oob(p, 0, end);
-			return m;
-		},
-		writable: true,
-		configurable: true,
-		enumerable: false
-	});
-
-	Msg.decode = function decode(r, l, e, n) {
-		const depth = n === undefined ? 0 : n;
-		if (r instanceof Uint8Array) {
-			const end = l === undefined ? r.length : l;
-			if (end > r.length) throw _oob(0, end, r.length);
-			return Msg._decode(r, 0, end, depth);
-		}
-		return _decodeSlow(Msg._decode, r, l, depth);
+	Message.decode = function decode(r, l, e, n) {
+		if (n === undefined) n = 0;
+		return l === undefined && r instanceof Uint8Array ? codec.decode(r, 0, r.length, n) : _decodeFrom(codec, r, l, n);
 	};
 
-	Msg.fromObject = function fromObject(d, n) {
-		if (d instanceof Msg) return d;
-		if (!$util.isObject(d)) throw TypeError("." + fullName + ": object expected");
-		const depth = n === undefined ? 0 : n;
-		if (depth > 100) throw Error("maximum nesting depth exceeded");
-		const m = new Msg();
-		for (const k in d) {
-			if (k === "__proto__") continue;
-			const f = byName[k];
-			if (f === undefined) continue;
-			const v = d[k];
-			if (v == null) continue;
-			if (f.flags & 1) {
-				if (!Array.isArray(v)) throw TypeError("." + fullName + "." + k + ": array expected");
-				const arr = (m[k] = new Array(v.length));
-				for (let i = 0; i < v.length; i++) arr[i] = _convertFromObj(f, v[i], depth, fullName);
-			} else if (f.tc === 17) {
-				if (!$util.isObject(v)) throw TypeError("." + fullName + "." + k + ": object expected");
-				const map = (m[k] = {});
-				const vtc = f.kt >> 8;
-				const vf = { tc: vtc, name: k, ref: f.ref, _cls: f._cls };
-				for (const mk in v) {
-					if (mk !== "__proto__" && hasOwn.call(v, mk)) map[mk] = _convertFromObj(vf, v[mk], depth, fullName);
-				}
-			} else {
-				m[k] = _convertFromObj(f, v, depth, fullName);
-			}
-		}
-		return m;
+	Message.fromObject = fromObject;
+	Message.toObject = toObject;
+
+	Message.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+		return (typeUrlPrefix === undefined ? "type.googleapis.com" : typeUrlPrefix) + "/" + fullName;
 	};
 
-	Msg.toObject = function toObject(m, o, q) {
-		if (!o) o = {};
-		const depth = q === undefined ? 0 : q;
-		if (depth > 100) throw Error("maximum nesting depth exceeded");
-		const d = {};
-		if (o.arrays || o.defaults) {
-			for (let i = 0; i < repeated.length; i++) d[repeated[i]] = [];
-		}
-		if (o.objects || o.defaults) {
-			for (let i = 0; i < maps.length; i++) d[maps[i]] = {};
-		}
-		if (o.defaults) {
-			for (let i = 0; i < fields.length; i++) {
-				const f = fields[i];
-				if ((f.flags & 1) || f.tc === 17 || (f.flags & 4) || (f.flags & 8)) continue;
-				d[f.name] = f.tc === 16 ? null : _convertToObj(f, _defaultFor(f), o, depth);
-			}
-		}
-		if (m) {
-			for (let i = 0; i < fields.length; i++) {
-				const f = fields[i];
-				const k = f.name;
-				if (!hasOwn.call(m, k)) continue;
-				const v = m[k];
-				if (v == null) continue;
-				if (f.flags & 1) {
-					if (v.length) {
-						const arr = new Array(v.length);
-						for (let j = 0; j < v.length; j++) arr[j] = _convertToObj(f, v[j], o, depth);
-						d[k] = arr;
-					}
-				} else if (f.tc === 17) {
-					const ks = Object.keys(v);
-					if (ks.length) {
-						const map = {};
-						const vtc = f.kt >> 8;
-						const vf = { tc: vtc, ref: f.ref, _cls: f._cls };
-						for (let j = 0; j < ks.length; j++) {
-							const mk = ks[j];
-							map[mk] = _convertToObj(vf, v[mk], o, depth);
-						}
-						d[k] = map;
-					}
-				} else {
-					d[k] = _convertToObj(f, v, o, depth);
-					if (o.oneofs && (f.flags & 4)) d["_" + k] = k;
-				}
-			}
-		}
-		if (o.oneofs && oneofs) {
-			for (let i = 0; i < oneofs.length; i += 2) {
-				const oname = oneofs[i];
-				const ofields = oneofs[i + 1];
-				for (let j = ofields.length - 1; j >= 0; j--) {
-					if (d[ofields[j]] !== undefined) { d[oname] = ofields[j]; break; }
-				}
-			}
-		}
-		return d;
+	Message.prototype.toJSON = function toJSON() {
+		return this.constructor.toObject(this, $util.toJSONOptions);
 	};
 
-	Msg.prototype.toJSON = function toJSON() {
-		return Msg.toObject(this, $util.toJSONOptions);
-	};
-
-	Msg.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
-		if (typeUrlPrefix === undefined) typeUrlPrefix = "type.googleapis.com";
-		return typeUrlPrefix + "/" + fullName;
-	};
-
-	if (specialized) specialized(Msg, RawMsg, byId, byName);
-
-	if (nestedFn) nestedFn(Msg);
-	return Msg;
+	// Not part of the API, so not enumerable.
+	Object.defineProperty(Message, "_codec", { value: codec });
+	if (specialized) specialized(codec, Message, fields, byId, byName);
+	if (nested) nested(Message);
+	return Message;
 }

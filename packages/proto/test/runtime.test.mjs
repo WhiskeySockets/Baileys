@@ -1,0 +1,310 @@
+// What scripts/runtime.js has to get right beyond producing the same results as protobufjs-cli's code,
+// which pbjs-parity.test.mjs checks.
+
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { runInNewContext } from 'node:vm'
+import protobuf from 'protobufjs/minimal.js'
+import { proto } from '../index.js'
+import { generateIndexJs } from '../scripts/codegen.mjs'
+
+const { BufferWriter, Reader, Writer, util } = protobuf
+const hex = bytes => Buffer.from(bytes).toString('hex')
+const encode = message => proto.Message.encode(message).finish()
+const messageInfo = {
+	key: { id: 'A1' },
+	message: { extendedTextMessage: { text: 'hi', contextInfo: { quotedMessage: { videoMessage: { url: 'u' } } } } }
+}
+
+const file = path => fileURLToPath(new URL(path, import.meta.url))
+
+describe('generated file', () => {
+	it('is what the generator writes for the schema in this checkout', () => {
+		const directory = mkdtempSync(join(tmpdir(), 'protococktail-'))
+		try {
+			const output = join(directory, 'index.js')
+			generateIndexJs(file('../WAProto.proto'), output)
+			const generated = readFileSync(output, 'utf8')
+			assert.ok(
+				readFileSync(file('../index.js'), 'utf8').startsWith(generated),
+				'index.js is out of date: run `pnpm --filter protococktail generate`'
+			)
+		} finally {
+			rmSync(directory, { recursive: true, force: true })
+		}
+	})
+})
+
+describe('generator', () => {
+	// Next to protobufjs, so that the generated file can import it.
+	const generate = async (name, body) => {
+		const directory = file('../node_modules/.cache')
+		mkdirSync(directory, { recursive: true })
+		const [schema, output] = [join(directory, `${name}.proto`), join(directory, `${name}.mjs`)]
+		writeFileSync(schema, `syntax = "proto3";\npackage proto;\nmessage Sample { ${body} }\n`)
+		generateIndexJs(schema, output)
+		return (await import(output)).proto
+	}
+
+	it('keeps the schema order of lists and maps, which no message of the current schema mixes', async () => {
+		const { Sample } = await generate('order', 'repeated int32 a = 3; map<string, int32> b = 2; repeated string c = 1;')
+		assert.deepEqual(Object.keys(Sample.create()), ['a', 'b', 'c'])
+	})
+
+	it('stops at a schema it has no code for', async () => {
+		await assert.rejects(generate('map-key', 'map<bool, int32> a = 1;'), /unsupported map key type bool/)
+	})
+})
+
+describe('encode() without a writer', () => {
+	it('returns a protobufjs writer', () => {
+		const writer = proto.Message.encode({ conversation: 'hello' })
+		assert.ok(writer instanceof Writer)
+		assert.equal(writer.constructor, BufferWriter)
+		assert.equal(writer.len, 7)
+		assert.equal(hex(writer.finish()), hex(encode({ conversation: 'hello' })))
+	})
+
+	it('can be length-delimited, forked and written to', () => {
+		const start = () => proto.Message.encode({ conversation: 'x' })
+		assert.equal(hex(start().ldelim().finish()), '030a0178')
+		assert.equal(hex(proto.Message.encode({}).ldelim().finish()), '00')
+		assert.equal(hex(start().uint32(8000).string('y').finish()), '0a0178c03e0179')
+		assert.equal(hex(start().fork().uint32(5).ldelim().finish()), '0a01780105')
+		assert.equal(hex(start().reset().uint32(5).finish()), '05')
+		assert.equal(hex(proto.MessageKey.encode({ id: 'z' }, start()).finish()), '0a01781a017a')
+	})
+
+	it('gives a buffer of its own on every finish()', () => {
+		const writer = proto.Message.encode({ conversation: 'x' })
+		const first = writer.finish()
+		const second = writer.finish()
+		first.fill(0)
+		assert.equal(hex(second), '0a0178')
+	})
+})
+
+describe('the shared scratch buffer', () => {
+	it('never shows through in a result', () => {
+		const first = encode({ conversation: 'a'.repeat(100) })
+		const copy = hex(first)
+		const second = encode({ conversation: 'b'.repeat(100) })
+		second.fill(0)
+		assert.equal(hex(first), copy)
+	})
+
+	it('leaves nothing of an earlier message behind base64 without padding', () => {
+		encode({ conversation: 'secret'.repeat(1000) })
+		const message = { imageMessage: { fileSha256: 'AQI', caption: 'c' }, messageContextInfo: { messageSecret: 'AQIDBA' } }
+		assert.equal(hex(encode(message)), '1a071a016322020102' + '9a02061a0401020304')
+	})
+
+	it('grows for large messages at every level', () => {
+		for (const size of [8180, 8192, 20_000, 3_000_000]) {
+			const message = {
+				imageMessage: { jpegThumbnail: Buffer.alloc(size, 7), caption: 'é'.repeat(size / 4), url: 'a'.repeat(size), contextInfo: { quotedMessage: { conversation: 'q' } } },
+				messageContextInfo: { messageSecret: Buffer.alloc(32, 1) }
+			}
+			const decoded = proto.Message.decode(encode(message))
+			assert.deepEqual(decoded.toJSON(), proto.Message.fromObject(message).toJSON())
+		}
+	})
+
+	it('survives an encode() inside a getter of the message being encoded', () => {
+		let inner
+		const imageMessage = {
+			url: 'before',
+			get caption() {
+				inner = encode({ conversation: 'i'.repeat(20_000) })
+				assert.throws(() => encode({ conversation: 5 }), TypeError)
+				return 'outer'
+			}
+		}
+		const expected = hex(encode({ conversation: 'c', imageMessage: { url: 'before', caption: 'outer' } }))
+		assert.equal(hex(encode({ conversation: 'c', imageMessage })), expected)
+		assert.equal(proto.Message.decode(inner).conversation.length, 20_000)
+	})
+
+	it('is clean again after an exception', () => {
+		const expected = hex(encode({ conversation: 'ok' }))
+		const bad = {
+			conversation: 'x'.repeat(10_000),
+			imageMessage: {
+				url: 'u',
+				get caption() {
+					throw new Error('from the getter')
+				}
+			}
+		}
+		assert.throws(() => encode(bad), /from the getter/)
+		assert.equal(hex(encode({ conversation: 'ok' })), expected)
+	})
+
+	it('does not fill up with messages that failed', t => {
+		const allocate = t.mock.method(Buffer, 'allocUnsafeSlow')
+		for (let i = 0; i < 100; i++) {
+			assert.throws(() => encode({ conversation: 'x'.repeat(1000), imageMessage: { url: 5 } }), TypeError)
+		}
+		assert.equal(allocate.mock.callCount(), 0)
+	})
+})
+
+describe('several copies of these bindings in one process', () => {
+	// They share protobufjs, and with it `roots.default`, where the copy loaded last is found.
+	it('each use their own classes', async () => {
+		const copies = [await import('../index.js?copy=1'), await import('../index.js?copy=2')]
+		for (const { proto } of copies) {
+			const bytes = proto.WebMessageInfo.encode(proto.WebMessageInfo.fromObject(messageInfo)).finish()
+			const decoded = proto.WebMessageInfo.decode(bytes)
+			assert.ok(decoded.message instanceof proto.Message)
+			assert.deepEqual(decoded.toJSON(), messageInfo)
+		}
+	})
+
+	it('do not depend on what else is registered as `proto`', async () => {
+		const expected = hex(proto.WebMessageInfo.encode(messageInfo).finish())
+		const copy = await import('../index.js?copy=3')
+		const { default: root } = protobuf.roots
+		const registered = root.proto
+		root.proto = {}
+		try {
+			assert.equal(hex(copy.proto.WebMessageInfo.encode(messageInfo).finish()), expected)
+		} finally {
+			root.proto = registered
+		}
+	})
+})
+
+describe('classes and enums built on first use', () => {
+	it('are ordinary properties afterwards, and can be replaced', () => {
+		const { Pushname } = proto
+		assert.equal(Object.getOwnPropertyDescriptor(proto, 'Pushname').value, Pushname)
+		proto.Pushname = 'replaced'
+		assert.equal(proto.Pushname, 'replaced')
+		proto.Pushname = Pushname
+	})
+
+	it('work on a frozen namespace', async () => {
+		const { proto } = await import('../index.js?copy=4')
+		Object.freeze(proto)
+		assert.equal(proto.Pushname, proto.Pushname)
+		assert.equal(hex(proto.Pushname.encode({ id: 'a' }).finish()), '0a0161')
+	})
+})
+
+describe('messages given as something else than plain objects', () => {
+	it('leaves out what an object only inherits', () => {
+		// Instances of older bindings have defaults like '' on their prototype.
+		const old = Object.assign(Object.create({ conversation: '', url: '' }), { imageMessage: Object.assign(Object.create({ caption: '' }), { url: 'u' }) })
+		assert.equal(hex(encode(old)), '1a030a0175')
+		assert.deepEqual(proto.Message.toObject(old), { imageMessage: { url: 'u' } })
+	})
+
+	it('never takes over a prototype', () => {
+		const message = proto.Message.create(JSON.parse('{"__proto__":{"conversation":"x"}}'))
+		assert.equal(Object.getPrototypeOf(message), proto.Message.prototype)
+	})
+
+	it('reads the getters of a class in fromObject()', () => {
+		class Text {
+			get conversation() {
+				return 'from a getter'
+			}
+		}
+		assert.deepEqual({ ...proto.Message.fromObject(new Text()) }, { conversation: 'from a getter' })
+	})
+
+	it('sets the fields in schema order in fromObject()', () => {
+		// Callers take the type of a message from its first key.
+		const message = proto.Message.fromObject({ messageContextInfo: {}, imageMessage: {}, conversation: 'a' })
+		assert.deepEqual(Object.keys(message), ['conversation', 'imageMessage', 'messageContextInfo'])
+	})
+})
+
+describe('decode()', () => {
+	it('gives every message its own arrays and empty buffers', () => {
+		const decode = () => proto.Message.ImageMessage.decode(Buffer.from('2200', 'hex'))
+		const [a, b] = [decode(), decode()]
+		assert.notEqual(a.fileSha256, b.fileSha256)
+		assert.notEqual(a.interactiveAnnotations, b.interactiveAnnotations)
+	})
+
+	it('keeps a map key named __proto__ an ordinary key', () => {
+		const { MusicUserIdAction } = proto.SyncActionValue
+		const entry = hex(Buffer.from('__proto__'))
+		const { musicUserIdMap } = MusicUserIdAction.decode(Buffer.from(`120e0a09${entry}120178`, 'hex'))
+		assert.deepEqual(Object.entries(musicUserIdMap), [['__proto__', 'x']])
+		assert.equal(Object.getPrototypeOf(musicUserIdMap), Object.prototype)
+	})
+
+	it('reads varints of six to nine bytes for a 32-bit field', () => {
+		const bytes = Buffer.from('08858080808000' + '1002', 'hex')
+		assert.equal(proto.Message.PlaceholderMessage.decode(bytes).type, 5)
+	})
+
+	it('stays inside the message for lengths and strings that point past its end', () => {
+		const around = Buffer.from('0a05' + '61e2' + '626262626262', 'hex')
+		assert.throws(() => proto.Message.decode(new Uint8Array(around).subarray(0, 4)), RangeError)
+		assert.equal(proto.Message.decode(around.subarray(0, 4)).conversation, 'a\ufffd')
+		assert.throws(() => proto.Message.decode(Buffer.from('1affffffff0f', 'hex')), RangeError)
+	})
+
+	it('reads from a protobufjs reader, for a length of its own, and from an array', () => {
+		const { Message } = proto
+		const reader = Reader.create(Buffer.from('030a0178' + '0a0179', 'hex'))
+		assert.equal(Message.decode(reader, reader.uint32()).conversation, 'x')
+		assert.equal(reader.pos, 4)
+		assert.equal(Message.decode(reader).conversation, 'y')
+		assert.equal(reader.pos, 7)
+		assert.equal(Message.decode([10, 1, 120]).conversation, 'x')
+		assert.equal(Message.decode(Buffer.from('0a01780a0179', 'hex'), 3).conversation, 'x')
+	})
+
+	it('rejects a length outside the input', () => {
+		const bytes = Buffer.from('0a0178', 'hex')
+		for (const length of [-1, 100, NaN]) assert.throws(() => proto.Message.decode(bytes, length), RangeError)
+	})
+
+	it('reads a Buffer where `Uint8Array` is that of another realm, as in a test sandbox', () => {
+		const { Uint8Array } = globalThis
+		globalThis.Uint8Array = runInNewContext('Uint8Array')
+		try {
+			assert.equal(proto.Message.decode(Buffer.from('0a0178', 'hex')).conversation, 'x')
+		} finally {
+			globalThis.Uint8Array = Uint8Array
+		}
+	})
+
+	it('follows the recursion limits of protobufjs', () => {
+		const group = Buffer.from('fb7f' + 'fb7f' + 'fc7f' + 'fc7f', 'hex')
+		// One type with generated code of its own and one without.
+		const samples = [
+			[proto.WebMessageInfo, { key: { id: 'a' } }],
+			[proto.DeviceProps, { version: { primary: 1 } }]
+		]
+		for (const [type, object] of samples) {
+			const message = type.fromObject(object)
+			const bytes = type.encode(message).finish()
+			const calls = [
+				() => type.encode(message),
+				() => type.decode(bytes),
+				() => type.decode(group),
+				() => type.fromObject(object),
+				() => type.toObject(message)
+			]
+			for (const call of calls) call()
+			const [limit, readerLimit] = [util.recursionLimit, Reader.recursionLimit]
+			util.recursionLimit = Reader.recursionLimit = 0
+			try {
+				for (const call of calls) assert.throws(call, /depth exceeded/)
+			} finally {
+				util.recursionLimit = limit
+				Reader.recursionLimit = readerLimit
+			}
+		}
+	})
+})

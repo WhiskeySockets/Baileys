@@ -1,39 +1,27 @@
-#!/usr/bin/env node
-// Generates compact, lazy-loaded, single-pass flat-buffer ESM bindings (index.js) from WAProto.proto.
-// Hot send/receive/history-sync message types get compact, monomorphic, JIT-friendly specialized
-// encoders & decoders while all 656 messages remain lazily materialized.
+// Generates index.js from WAProto.proto: runtime.js, followed by one `$M(...)` or `$E(...)` call per
+// message or enum. runtime.js documents the arguments of both.
 
 import { readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import protobuf from 'protobufjs'
 
-const here = dirname(fileURLToPath(import.meta.url))
-const pkgRoot = resolve(here, '..')
+const runtime = fileURLToPath(new URL('runtime.js', import.meta.url))
 
-const TYPE_CODES = {
-	double: 0,
-	float: 1,
-	int32: 2,
-	uint32: 3,
-	sint32: 4,
-	int64: 5,
-	uint64: 6,
-	sint64: 7,
-	fixed32: 8,
-	sfixed32: 9,
-	fixed64: 10,
-	sfixed64: 11,
-	bool: 12,
-	string: 13,
-	bytes: 14
-}
-
+// The type codes and flags of runtime.js.
+const SCALARS = ['double', 'float', 'int32', 'uint32', 'sint32', 'int64', 'uint64', 'sint64', 'fixed32', 'sfixed32', 'fixed64', 'sfixed64', 'bool', 'string', 'bytes']
+const [STRING, BYTES, ENUM, MESSAGE, MAP] = [13, 14, 15, 16, 17]
 const WIRE_TYPES = [1, 5, 0, 0, 0, 0, 0, 0, 5, 5, 1, 1, 0, 2, 2, 0, 2, 2]
+const REPEATED = 1
+const PACKED = 2
+const OPTIONAL = 4
+const ONEOF = 8
+// Map keys are own property names, so these are the key types that can be written from one.
+const MAP_KEYS = new Set(['int32', 'uint32', 'sint32', 'fixed32', 'sfixed32', 'string'])
 
-// Hot message types on send, receive, media and history-sync paths.
-// Large types specify their hot field subset so generated _enc and _decode stay tiny (< 2 KB)
-// and always tier up to FTL (Bun) / TurboFan (Node); rare fields fall through cleanly.
+// The types every sent, received and synced message goes through. They get code of their own, which the
+// engine optimizes better than the shared loops in runtime.js. A type that is missing here, or renamed
+// by WhatsApp, only loses that speed. For large types the set names the fields worth a `case` when
+// decoding (a function too large is never optimized); the others go through the shared code.
 const HOT_TYPES = new Map([
 	['proto.Message', new Set([
 		'conversation', 'senderKeyDistributionMessage', 'imageMessage', 'extendedTextMessage',
@@ -78,276 +66,173 @@ const HOT_TYPES = new Map([
 	['proto.Message.FutureProofMessage', null]
 ])
 
-function getTypeCode(field) {
-	if (field.map) return 17
-	if (field.resolvedType) {
-		return field.resolvedType instanceof protobuf.Enum ? 15 : 16
+const str = value => JSON.stringify(value)
+const pathOf = type => type.fullName.slice(1)
+
+function valueCode(field) {
+	if (field.resolvedType) return field.resolvedType instanceof protobuf.Enum ? ENUM : MESSAGE
+	const code = SCALARS.indexOf(field.type)
+	if (code < 0) throw new Error(`${field.fullName}: unsupported type ${field.type}`)
+	return code
+}
+
+// What the runtime has to know about a field.
+function describe(field) {
+	const code = field.map ? MAP : valueCode(field)
+	let flags = 0
+	if (field.repeated) flags = REPEATED | (field.packed && code !== STRING && code !== BYTES && code !== MESSAGE ? PACKED : 0)
+	else if (field.options?.proto3_optional) flags = OPTIONAL
+	else if (field.partOf) flags = ONEOF
+
+	let extra = 0
+	if (field.map) {
+		if (!MAP_KEYS.has(field.keyType)) throw new Error(`${field.fullName}: unsupported map key type ${field.keyType}`)
+		extra = SCALARS.indexOf(field.keyType) | (valueCode(field) << 8)
+	} else if (code === ENUM) extra = Object.values(field.resolvedType.values)[0]
+	const wire = flags & PACKED ? 2 : WIRE_TYPES[code]
+	const ref = field.resolvedType && pathOf(field.resolvedType)
+	return { id: field.id, name: field.name, code, flags, ref, extra, tag: ((field.id << 3) | wire) >>> 0 }
+}
+
+function emitField({ id, name, code, flags, ref, extra }) {
+	const parts = [id, str(name), code, flags]
+	if (ref || extra) parts.push(ref ? str(ref) : 0)
+	if (extra) parts.push(extra)
+	return `[${parts.join(',')}]`
+}
+
+function emitEnum(type) {
+	return `$E([${Object.entries(type.values).flatMap(([name, value]) => [str(name), value])}])`
+}
+
+// Tagged writers of the runtime, by type code. The other types are too rare here for one.
+const WRITERS = { 2: '_eI32', 3: '_eV32', 5: '_eV64', 6: '_eV64', 12: '_eBool', 13: '_eStr', 14: '_eByt', 15: '_eI32' }
+
+const READERS = {
+	2: '_rV32(b,p,E)|0',
+	3: '_rV32(b,p,E)',
+	5: '_rV64(b,p,E,false)',
+	6: '_rV64(b,p,E,true)',
+	12: '_rV32(b,p,E)!==0',
+	13: '_rStr(b,p,E)',
+	14: '_rBytes(b,p,E)',
+	15: '_rV32(b,p,E)|0'
+}
+
+// Conversions from and to plain objects. `v` needs none where there is no entry. The other types go
+// through _fromPlain and _toPlain.
+const FROM = { 2: 'v|0', 3: 'v>>>0', 5: '$Long.fromValue(v,false)', 6: '$Long.fromValue(v,true)', 8: 'v>>>0', 12: 'Boolean(v)', 13: 'String(v)' }
+const TO = { 2: 'v', 3: 'v', 8: 'v', 12: 'v', 13: 'v' }
+
+// Code for the types in HOT_TYPES. It does what the same functions of `codec` in runtime.js do.
+function emitSpecialized(type, fields, hotFields) {
+	if (fields.some(f => f.code === MAP || f.flags & ONEOF)) throw new Error(`${pathOf(type)}: maps and oneofs are not supported in HOT_TYPES`)
+	const ordered = [...fields].sort((a, b) => a.id - b.id)
+	const hot = hotFields ? ordered.filter(f => hotFields.has(f.name)) : ordered
+
+	// Classes are looked up on first use, because looking one up builds it.
+	const classes = new Map()
+	const cls = ({ ref }) => {
+		if (!classes.has(ref)) classes.set(ref, `c${classes.size}`)
+		return `(${classes.get(ref)}||(${classes.get(ref)}=_resolve(${str(ref)})._codec))`
 	}
-	const tc = TYPE_CODES[field.type]
-	if (tc === undefined) throw new Error(`Unsupported proto type: ${field.type}`)
-	return tc
-}
+	const read = (code, end) => (READERS[code] ?? `_rValue(${code},b,p,E)`).replace('E', end)
 
-function getMapKeyVal(field) {
-	const kt = TYPE_CODES[field.keyType]
-	if (kt === undefined) throw new Error(`Unsupported map key type: ${field.keyType}`)
-	let vt
-	if (field.resolvedType) {
-		vt = field.resolvedType instanceof protobuf.Enum ? 15 : 16
-	} else {
-		vt = TYPE_CODES[field.type]
+	const write = (f, v) => {
+		if (f.code === MESSAGE) return `{const lp=_open(${f.tag});${cls(f)}.enc(${v},depth+1);_close(lp);}`
+		return WRITERS[f.code] ? `${WRITERS[f.code]}(${f.tag},${v});` : `{_wV32(${f.tag});_wNum(${f.code},${v});}`
 	}
-	return kt | (vt << 8)
-}
-
-function fullPath(obj) {
-	return obj.fullName.replace(/^\./, '')
-}
-
-function emitEnum(en) {
-	const pairs = []
-	for (const [k, v] of Object.entries(en.values)) {
-		pairs.push(JSON.stringify(k), String(v))
+	const encode = f => {
+		if (f.flags & PACKED) return `if(v.length){const lp=_open(${f.tag});for(let i=0;i<v.length;i++)_wNum(${f.code},v[i]);_close(lp);}`
+		return f.flags & REPEATED ? `for(let i=0;i<v.length;i++)${write(f, 'v[i]')}` : write(f, 'v')
 	}
-	return `$E([${pairs.join(',')}])`
-}
-
-function emitSpecialized(type, sortedFields, hotFields) {
-	if (sortedFields.some(f => f.map)) return '0'
-
-	const refMap = new Map()
-	const getRefVar = ref => {
-		let v = refMap.get(ref)
-		if (!v) {
-			v = `_t${refMap.size}`
-			refMap.set(ref, v)
+	const decode = f => {
+		if (f.code === MESSAGE) {
+			const value = `${cls(f)}.decode(b,_rPos,e,depth+1)`
+			return `{const e=_rEnd(b,p,end);${f.flags & REPEATED ? `m.${f.name}.push(${value})` : `m.${f.name}=${value}`};p=e;break;}`
 		}
-		return v
+		if (!(f.flags & REPEATED)) return `m.${f.name}=${read(f.code, 'end')};p=_rPos;break;`
+		if (f.code === STRING || f.code === BYTES) return `m.${f.name}.push(${read(f.code, 'end')});p=_rPos;break;`
+		return 'p=_decField(m,byId,tag,b,p,end,depth);break;'
 	}
 
-	const fieldInfos = sortedFields.map((f, ord) => {
-		const tc = getTypeCode(f)
-		const isRep = !!f.repeated
-		const isPacked = isRep && !!f.packed && tc !== 13 && tc !== 14 && tc !== 16
-		const isOpt = !isRep && !!f.options?.proto3_optional
-		const wt = isPacked ? 2 : WIRE_TYPES[tc]
-		const tag = ((f.id << 3) | wt) >>> 0
-		const ref = tc === 16 ? fullPath(f.resolvedType) : null
-		return { f, ord, id: f.id, name: f.name, tc, isRep, isPacked, isOpt, tag, ref }
+	// Where a message has one or two of very many fields, going by its keys (as _fieldsOf does) is cheaper
+	// than asking for every field.
+	const byKeys = ordered.length > 100
+	let enc
+	if (byKeys) {
+		const cases = hot.map(f => `case ${str(f.name)}:if(${f.id}<last)break sorted;last=${f.id};${encode(f)}break;`)
+		enc = `const keys=Object.keys(m),start=_ep;let last=0;sorted:{for(let i=0;i<keys.length;i++){const v=m[keys[i]];if(v!=null)switch(keys[i]){${cases.join('')}default:if(byName[keys[i]]!==undefined)break sorted;}}return;}_ep=start;generic(m,depth);`
+	} else {
+		const own = f => (f.flags & REPEATED ? '' : `&&hasOwn.call(m,${str(f.name)})`)
+		enc = `let v;${ordered.map(f => `if((v=m.${f.name})!=null${own(f)}){${encode(f)}}`).join('')}`
+	}
+	const cases = hot.map(f => `case ${f.id}:${decode(f)}`).join('')
+
+	// `fields[i]` is what the runtime knows about a field, in schema order.
+	const from = fields.map((f, i) => {
+		if (f.flags & REPEATED) return `if(v=d.${f.name})m.${f.name}=_fromList(fields[${i}],v,depth,${str(pathOf(type))});`
+		if (FROM[f.code]) return `if((v=d.${f.name})!=null)m.${f.name}=${FROM[f.code]};`
+		return `if((v=d.${f.name})!=null&&(v=_fromPlain(fields[${i}],${f.code},v,depth,${str(pathOf(type))}))!==undefined)m.${f.name}=v;`
 	})
+	const to = ordered.map(f => {
+		const i = fields.indexOf(f)
+		if (f.flags & REPEATED) return `if((v=m.${f.name})&&v.length)d.${f.name}=_toList(fields[${i}],v,o,depth);`
+		const value = TO[f.code] ?? `_toPlain(fields[${i}],${f.code},v,o,depth)`
+		return `if((v=m.${f.name})!=null&&hasOwn.call(m,${str(f.name)})){d.${f.name}=${value};${f.flags & OPTIONAL ? `if(oneofs)d._${f.name}=${str(f.name)};` : ''}}`
+	})
+	const lists = fields.filter(f => f.flags & REPEATED).map(f => `this.${f.name}=[];`).join('')
 
-	const activeFields = hotFields ? fieldInfos.filter(fi => hotFields.has(fi.name)) : fieldInfos
-	for (const fi of activeFields) {
-		if (fi.ref) fi.refVar = getRefVar(fi.ref)
-	}
-
-	const refExpr = (refVar, ref) => `(${refVar}||(${refVar}=_resolve(${JSON.stringify(ref)})))`
-
-	const scalarEncStmt = (tc, v) => {
-		switch (tc) {
-			case 0: return `_wDouble(${v});`
-			case 1: return `_wFloat(${v});`
-			case 2: case 15: return `_wI32(${v});`
-			case 3: return `_wV32(${v});`
-			case 4: return `_wV32(((${v}<<1)^(${v}>>31))>>>0);`
-			case 5: case 6: return `_wV64(${v},false);`
-			case 7: return `_wV64(${v},true);`
-			case 8: case 9: return `_wF32(${v}>>>0);`
-			case 10: case 11: return `_toBits(${v});_wF32(_tLo);_wF32(_tHi);`
-			case 12: return `if(_ep+1>_eb.length)_grow(_ep+1);_eb[_ep++]=${v}?1:0;`
-			case 13: return `_wStrVal(${v});`
-			case 14: return `_wBytVal(${v});`
-			default: return `_wScalar(${tc},${v});`
-		}
-	}
-
-	const emitFieldEnc = fi => {
-		const { tc, isRep, isPacked, tag, ref, refVar } = fi
-		if (isRep) {
-			if (isPacked) {
-				return `{const L=v.length;if(L){_wTag(${tag});const lp=_ep++;for(let i=0;i<L;i++){${scalarEncStmt(tc, 'v[i]')}}_patchLen(lp);}}`
-			}
-			if (tc === 16) {
-				return `{const L=v.length;if(L){const c=${refExpr(refVar, ref)};for(let i=0;i<L;i++){_wTag(${tag});const lp=_ep++;c._enc(v[i],depth+1);_patchLen(lp);}}}`
-			}
-			if (tc === 13) return `{for(let i=0;i<v.length;i++)_eStr(${tag},v[i]);}`
-			if (tc === 14) return `{for(let i=0;i<v.length;i++)_eByt(${tag},v[i]);}`
-			return `{for(let i=0;i<v.length;i++){_wTag(${tag});${scalarEncStmt(tc, 'v[i]')}}}`
-		}
-		if (tc === 16) return `{_wTag(${tag});const lp=_ep++;${refExpr(refVar, ref)}._enc(v,depth+1);_patchLen(lp);}`
-		if (tc === 13) return `_eStr(${tag},v);`
-		if (tc === 14) return `_eByt(${tag},v);`
-		if (tc === 3) return `_eV32(${tag},v);`
-		if (tc === 2 || tc === 15) return `_eI32(${tag},v);`
-		if (tc === 12) return `_eBool(${tag},v);`
-		if (tc === 5 || tc === 6) return `_eV64(${tag},v);`
-		return `{_wTag(${tag});${scalarEncStmt(tc, 'v')}}`
-	}
-
-	// Single-pass _enc(m, depth):
-	// - proto.Message (122 fields, 1-2 keys set): Object.keys(m) + hot switch with 2-key swap (no fallback!).
-	// - All other hot types: direct ascending-order `if ((v = m.f) != null)` checks (zero Object.keys,
-	//   immune to out-of-order JS property keys, monomorphic submessage calls!).
-	let encBody
-	if (fullPath(type) === 'proto.Message') {
-		const cases = activeFields
-			.map(fi => `case ${JSON.stringify(fi.name)}:if(${fi.ord}<prev){_ep=sp;_encSparse(m,byName,depth);return;}prev=${fi.ord};${emitFieldEnc(fi)}break;`)
-			.join('')
-		encBody = `if(depth>100)throw Error("max depth exceeded");const ks=Object.keys(m);const n=ks.length;if(n===0)return;const sp=_ep;let prev=-1;for(let i=0;i<n;i++){const k=ks[i];const v=m[k];if(v==null)continue;switch(k){${cases}default:if(byName[k]!==undefined){_ep=sp;_encSparse(m,byName,depth);return;}break;}}`
-	} else {
-		// Ensure all fields have refVar if they are messages so direct encode covers 100% of fields cleanly.
-		for (const fi of fieldInfos) {
-			if (fi.ref && !fi.refVar) fi.refVar = getRefVar(fi.ref)
-		}
-		const check = fi => {
-			if (fi.isRep) return `if((v=m.${fi.name})!==emptyArray&&v!=null&&v.length)`
-			if (fi.isOpt || fi.tc === 16) return `if((v=m.${fi.name})!=null)`
-			return `if((v=m.${fi.name})!=null&&hasOwn.call(m,${JSON.stringify(fi.name)}))`
-		}
-		encBody = `if(depth>100)throw Error("max depth exceeded");let v;${fieldInfos.map(fi => `${check(fi)}${emitFieldEnc(fi)}`).join('')}`
-	}
-
-	// Specialized _decode(b, p, end, depth) — ONLY activeFields in switch; rest go to _decOther!
-	const readScalarExpr = (tc, target, endVar) => {
-		switch (tc) {
-			case 0: return `${target}=_rDouble(b,p,${endVar});p=_rPos;`
-			case 1: return `${target}=_rFloat(b,p,${endVar});p=_rPos;`
-			case 2: case 15: return `if(p<${endVar}&&b[p]<128)${target}=b[p++];else{${target}=_rV32Slow(b,p,${endVar})|0;p=_rPos;}`
-			case 3: return `if(p<${endVar}&&b[p]<128)${target}=b[p++];else{${target}=_rV32Slow(b,p,${endVar});p=_rPos;}`
-			case 4: return `{let vv;if(p<${endVar}&&b[p]<128)vv=b[p++];else{vv=_rV32Slow(b,p,${endVar});p=_rPos;}${target}=(vv>>>1)^-(vv&1);}`
-			case 5: return `${target}=_rV64(b,p,${endVar},false,false);p=_rPos;`
-			case 6: return `${target}=_rV64(b,p,${endVar},true,false);p=_rPos;`
-			case 7: return `${target}=_rV64(b,p,${endVar},false,true);p=_rPos;`
-			case 8: return `${target}=_rF32U(b,p,${endVar});p=_rPos;`
-			case 9: return `${target}=_rF32U(b,p,${endVar})|0;p=_rPos;`
-			case 10: return `${target}=_rF64L(b,p,${endVar},true);p=_rPos;`
-			case 11: return `${target}=_rF64L(b,p,${endVar},false);p=_rPos;`
-			case 12: return `if(p<${endVar}&&b[p]<128)${target}=b[p++]!==0;else{${target}=_rV32Slow(b,p,${endVar})!==0;p=_rPos;}`
-			case 13: return `{let ln;if(p<${endVar}&&b[p]<128)ln=b[p++];else{ln=_rV32Slow(b,p,${endVar});p=_rPos;}const e=p+ln;if(e>${endVar})throw _oob(p,ln,${endVar});${target}=_rUtf8(b,p,e);p=e;}`
-			case 14: return `{let ln;if(p<${endVar}&&b[p]<128)ln=b[p++];else{ln=_rV32Slow(b,p,${endVar});p=_rPos;}const e=p+ln;if(e>${endVar})throw _oob(p,ln,${endVar});${target}=ln===0?_emptyBuf:b.subarray(p,e);p=e;}`
-			default: return `${target}=_rScalar(${tc},b,p,${endVar});p=_rPos;`
-		}
-	}
-
-	const decodeCases = activeFields.map(fi => {
-		const { id, name, tc, isRep, ref, refVar } = fi
-		if (isRep) {
-			if (tc === 16) {
-				return `case ${id}:{let a=m.${name};if(a===emptyArray)a=m.${name}=[];let ln;if(p<end&&b[p]<128)ln=b[p++];else{ln=_rV32Slow(b,p,end);p=_rPos;}const e=p+ln;if(e>end)throw _oob(p,ln,end);a.push(${refExpr(refVar, ref)}._decode(b,p,e,depth+1));p=e;break;}`
-			}
-			if (tc === 13 || tc === 14) {
-				return `case ${id}:{let a=m.${name};if(a===emptyArray)a=m.${name}=[];let vv;${readScalarExpr(tc, 'vv', 'end')}a.push(vv);break;}`
-			}
-			return `case ${id}:{let a=m.${name};if(a===emptyArray)a=m.${name}=[];if((tag&7)===2){let ln;if(p<end&&b[p]<128)ln=b[p++];else{ln=_rV32Slow(b,p,end);p=_rPos;}const pe=p+ln;if(pe>end)throw _oob(p,ln,end);while(p<pe){let vv;${readScalarExpr(tc, 'vv', 'pe')}a.push(vv);}if(p!==pe)throw _oob(p,0,pe);}else{let vv;${readScalarExpr(tc, 'vv', 'end')}a.push(vv);}break;}`
-		}
-		if (tc === 16) {
-			return `case ${id}:{let ln;if(p<end&&b[p]<128)ln=b[p++];else{ln=_rV32Slow(b,p,end);p=_rPos;}const e=p+ln;if(e>end)throw _oob(p,ln,end);m.${name}=${refExpr(refVar, ref)}._decode(b,p,e,depth+1);p=e;break;}`
-		}
-		return `case ${id}:${readScalarExpr(tc, `m.${name}`, 'end')}break;`
-	}).join('')
-
-	const defaultClause = hotFields
-		? `default:p=_decOther(m,byId,tag,b,p,end,depth);break;`
-		: `default:p=_skip(b,p,end,tag&7,depth);break;`
-
-	const decodeBody = `if(depth>100)throw Error("maximum nesting depth exceeded");const m=new RawMsg();while(p<end){let tag=b[p++];if(tag>=128){tag=_rV32Slow(b,p-1,end);p=_rPos;}switch(tag>>>3){${decodeCases}${defaultClause}}}if(p!==end)throw _oob(p,0,end);return m;`
-
-	// Monomorphic Msg.encode and Msg.decode calling local _enc / _decode directly (zero megamorphic wrapper!)
-	let encodeFn
-	if (fullPath(type) === 'proto.Message') {
-		// Ultra-fast 1-pass direct path for single-key { conversation: "..." } returning Buffer (consistent with _finishEncode)
-		encodeFn = `Msg.encode=function encode(m,w,q){if(w===undefined){const conv=m.conversation;if(conv!=null){const ks=Object.keys(m);if(ks.length===1){const n=conv.length;if(n<128){const out=_allocBuf(2+n);out[0]=10;out[1]=n;let i=0;for(;i<n;i++){const c=conv.charCodeAt(i);if(c>=128)break;out[2+i]=c;}if(i===n)return new Encoded(out);}}}}const depth=q===undefined?0:q;if(depth>100)throw Error("max depth exceeded");const sp=_ep;try{_enc(m,depth);return _finishEncode(sp,w);}catch(err){_ep=sp;if(sp===0&&_eb.length>_BASE_CAP)_eb=_allocScratch(_BASE_CAP);throw err;}};`
-	} else {
-		encodeFn = `Msg.encode=function encode(m,w,q){const depth=q===undefined?0:q;if(depth>100)throw Error("max depth exceeded");const sp=_ep;try{_enc(m,depth);return _finishEncode(sp,w);}catch(err){_ep=sp;if(sp===0&&_eb.length>_BASE_CAP)_eb=_allocScratch(_BASE_CAP);throw err;}};`
-	}
-
-	const decodeFn = `Msg.decode=function decode(r,l,e,n){const depth=n===undefined?0:n;if(r instanceof Uint8Array){const end=l===undefined?r.length:l;if(end>r.length)throw _oob(0,end,r.length);return _decode(r,0,end,depth);}return _decodeSlow(_decode,r,l,depth);};`
-	const refDecls = [...refMap.entries()].map(([, v]) => v).join(',')
-
-	// Inlined per-type RawMsg constructor (avoids loop over repeated[] in hot decoders while still giving fresh mutable arrays!)
-	const repInits = fieldInfos.filter(fi => fi.isRep).map(fi => `this.${fi.name}=[];`).join('')
-	const rawCtor = `function FastRaw(){${repInits}}FastRaw.prototype=Msg.prototype;`
-	const fastDecodeBody = decodeBody.replace('new RawMsg()', 'new FastRaw()')
-
-	return `(Msg,RawMsg,byId,byName)=>{${refDecls ? `let ${refDecls};` : ''}${rawCtor}function _enc(m,depth){${encBody}}function _decode(b,p,end,depth){${fastDecodeBody}}Msg._enc=_enc;Msg._decode=_decode;${encodeFn}${decodeFn}}`
+	const parts = [
+		`function New(){${lists}}New.prototype=M.prototype;`,
+		'const generic=codec.enc;',
+		'codec.make=()=>new New();',
+		`codec.enc=(m,depth)=>{if(depth>$util.recursionLimit)throw Error("max depth exceeded");${enc}};`,
+		`codec.decode=(b,p,end,depth)=>{if(depth>$Reader.recursionLimit)throw Error("maximum nesting depth exceeded");const m=new New();while(p<end){const tag=_rV32(b,p,end);p=_rPos;switch(tag>>>3){${cases}default:p=_decField(m,byId,tag,b,p,end,depth);}}return m;};`
+	]
+	if (!byKeys) parts.push(`codec.from=(m,d,depth)=>{let v;${from.join('')}};`, `codec.to=(d,m,o,depth)=>{const oneofs=o.oneofs;let v;${to.join('')}};`)
+	if (classes.size) parts.unshift(`let ${[...classes.values()]};`)
+	return `(codec,M,fields,byId,byName)=>{${parts.join('')}}`
 }
 
 function emitMessage(type) {
-	const name = fullPath(type)
-	const sortedFields = [...type.fieldsArray].sort((a, b) => a.id - b.id)
-	const realOneofFields = new Set()
-	const realOneofs = []
-	for (const o of type.oneofsArray) {
-		if (o.oneof.every(fname => type.fields[fname]?.options?.proto3_optional)) continue
-		realOneofs.push(JSON.stringify(o.name), JSON.stringify(o.oneof))
-		for (const fname of o.oneof) realOneofFields.add(fname)
-	}
-	const oneofArg = realOneofs.length ? `[${realOneofs.join(',')}]` : '0'
-
-	const fieldDescs = sortedFields.map(f => {
-		const tc = getTypeCode(f)
-		let flags = 0
-		if (f.repeated) {
-			flags |= 1
-			if (f.packed && tc !== 13 && tc !== 14 && tc !== 16) flags |= 2
-		} else if (f.options?.proto3_optional) {
-			flags |= 4
-		}
-		if (realOneofFields.has(f.name)) flags |= 8
-		const parts = [String(f.id), JSON.stringify(f.name), String(tc), String(flags)]
-		if (tc === 15 || tc === 16) {
-			parts.push(JSON.stringify(fullPath(f.resolvedType)))
-		} else if (tc === 17) {
-			parts.push(f.resolvedType ? JSON.stringify(fullPath(f.resolvedType)) : '0')
-			parts.push(String(getMapKeyVal(f)))
-		}
-		return `[${parts.join(',')}]`
-	})
-
-	const nestedEntries = []
-	for (const n of type.nestedArray) {
-		if (n instanceof protobuf.Enum) {
-			nestedEntries.push(`$lazy(C,${JSON.stringify(n.name)},()=>${emitEnum(n)});`)
-		} else if (n instanceof protobuf.Type) {
-			nestedEntries.push(`$lazy(C,${JSON.stringify(n.name)},()=>${emitMessage(n)});`)
-		}
-	}
-	const nestedArg = nestedEntries.length ? `C=>{${nestedEntries.join('')}}` : '0'
-	const specArg = HOT_TYPES.has(name) ? emitSpecialized(type, sortedFields, HOT_TYPES.get(name)) : '0'
-
-	return `$M(${JSON.stringify(name)},[${fieldDescs.join(',')}],${oneofArg},${nestedArg},${specArg})`
+	const path = pathOf(type)
+	const fields = type.fieldsArray.map(describe)
+	const oneofs = type.oneofsArray
+		.filter(oneof => !oneof.fieldsArray.every(field => field.options?.proto3_optional))
+		.map(oneof => `${str(oneof.name)}:${str(oneof.oneof)}`)
+	const nested = type.nestedArray.map(child => emitLazy('C', child)).join('')
+	const args = [
+		str(path),
+		`[${fields.map(emitField)}]`,
+		oneofs.length ? `{${oneofs}}` : 0,
+		nested ? `C=>{${nested}}` : 0,
+		HOT_TYPES.has(path) ? emitSpecialized(type, fields, HOT_TYPES.get(path)) : 0
+	]
+	while (args.at(-1) === 0) args.pop()
+	return `$M(${args.join(',')})`
 }
 
+function emitLazy(target, type) {
+	if (type instanceof protobuf.Enum) return `$lazy(${target},${str(type.name)},()=>${emitEnum(type)});`
+	if (type instanceof protobuf.Type) return `$lazy(${target},${str(type.name)},()=>${emitMessage(type)});`
+	throw new Error(`${type.fullName}: only messages and enums are supported`)
+}
+
+// generate.mjs calls this and appends the revision exports.
 export function generateIndexJs(protoPath, outputPath) {
 	const root = protobuf.loadSync(protoPath)
 	root.resolveAll()
-
-	const protoNs = root.lookup('proto')
-	if (!protoNs) throw new Error('Expected top-level namespace "proto" in WAProto.proto')
-
-	const runtime = readFileSync(join(here, 'runtime.js'), 'utf8')
+	if (root.nestedArray.length !== 1 || root.nestedArray[0].name !== 'proto') {
+		throw new Error('WAProto.proto must have the package "proto" and nothing outside of it')
+	}
 	const lines = [
 		'/*eslint-disable*/',
-		runtime.trim(),
+		readFileSync(runtime, 'utf8').trim(),
 		'',
-		'export const proto = ($root.proto = {});'
+		'export const proto = ($root.proto = {});',
+		...root.nestedArray[0].nestedArray.map(type => emitLazy('proto', type)),
+		'export { $root as default };'
 	]
-
-	for (const n of protoNs.nestedArray) {
-		if (n instanceof protobuf.Enum) {
-			lines.push(`$lazy(proto,${JSON.stringify(n.name)},()=>${emitEnum(n)});`)
-		} else if (n instanceof protobuf.Type) {
-			lines.push(`$lazy(proto,${JSON.stringify(n.name)},()=>${emitMessage(n)});`)
-		}
-	}
-	lines.push('export { $root as default };')
-
-	writeFileSync(outputPath, lines.join('\n') + '\n', 'utf8')
-}
-
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-	const protoPath = process.argv[2] ? resolve(process.argv[2]) : join(pkgRoot, 'WAProto.proto')
-	const outPath = process.argv[3] ? resolve(process.argv[3]) : join(pkgRoot, 'index.js')
-	generateIndexJs(protoPath, outPath)
-	console.log(`Generated ${outPath}`)
+	writeFileSync(outputPath, `${lines.join('\n')}\n`)
 }
