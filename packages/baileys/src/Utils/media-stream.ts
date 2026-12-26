@@ -15,26 +15,15 @@ type Releasable = ArrayBuffer & { transfer?(byteLength: number): ArrayBuffer }
 
 export const canFreeBytes = 'transfer' in ArrayBuffer.prototype
 
-/** Bun has no reason to: its garbage collector doesn't count this memory. */
-export const canReleaseBytes = !process.versions.bun && canFreeBytes
-
-/** Frees bytes that nothing else can hold any more. */
+/**
+ * Frees bytes that nothing else can hold any more. Otherwise their memory stays until the next garbage collection, and
+ * V8 starts one of the whole heap for every 64 MB of it.
+ */
 export const freeBytes = (bytes: Uint8Array) => {
 	const buffer = bytes.buffer as Releasable
 	// a part of a larger buffer, such as the pool for small ones, belongs to others too
 	if (canFreeBytes && buffer.byteLength === bytes.byteLength) {
 		buffer.transfer!(0)
-	}
-}
-
-/**
- * Frees bytes that nothing else can hold any more. Otherwise their memory stays until the next garbage collection, and
- * V8 starts one of the whole heap for every 64 MB of it, so a few large files could cost more than all the other work
- * of a busy process.
- */
-export const releaseBytes = (bytes: Uint8Array) => {
-	if (canReleaseBytes) {
-		freeBytes(bytes)
 	}
 }
 

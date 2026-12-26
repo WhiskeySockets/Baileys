@@ -5,10 +5,9 @@ import * as http from 'http'
 import * as https from 'https'
 import * as net from 'net'
 import { join } from 'path'
-import { getDefaultHighWaterMark, Readable, setDefaultHighWaterMark } from 'stream'
 import * as tls from 'tls'
 import type { SocketConfig } from '../../Types'
-import { canFreeBytes, canReleaseBytes, releaseBytes } from '../../Utils/media-stream'
+import { canFreeBytes, freeBytes } from '../../Utils/media-stream'
 import { prepareWAMessageMedia } from '../../Utils/messages'
 import { encryptedStream, getWAUploadToServer } from '../../Utils/messages-media'
 import { MAX_FILE_IN_MEMORY, MAX_FILES_IN_MEMORY, takeUploadMemory } from '../../Utils/upload-memory'
@@ -27,10 +26,10 @@ const MB = 1024 * 1024
 const itOnNode = process.versions.bun ? it.skip : it
 const sha256 = (data: Uint8Array) => createHash('sha256').update(data).digest()
 
-/** How many bytes were freed while `work` ran. Older versions of Node can't, and Bun has no reason to. */
-const countReleased = async (work: (soFar: () => number | undefined) => Promise<unknown>) => {
-	if (!canReleaseBytes) {
-		await work(() => undefined)
+/** How many bytes were freed while `work` ran. Older versions of Node can't. */
+const countReleased = async (work: () => Promise<unknown>) => {
+	if (!canFreeBytes) {
+		await work()
 		return
 	}
 
@@ -43,7 +42,7 @@ const countReleased = async (work: (soFar: () => number | undefined) => Promise<
 			return transfer.call(this, length)
 		})
 	try {
-		await work(() => bytes)
+		await work()
 	} finally {
 		spy.mockRestore()
 	}
@@ -58,15 +57,16 @@ const expectReleased = (released: number | undefined, from: number, to: number) 
 }
 
 it('frees only bytes that have their buffer for themselves', () => {
-	const pooled = [Buffer.from('first'), Buffer.from('second')]
-	pooled.forEach(releaseBytes)
+	const pool = Buffer.from(new Uint8Array(Buffer.from('firstsecond')).buffer)
+	const pooled = [pool.subarray(0, 5), pool.subarray(5)]
+	pooled.forEach(freeBytes)
 	expect(pooled.map(String)).toEqual(['first', 'second'])
 
 	const whole = Buffer.allocUnsafeSlow(MB)
-	releaseBytes(whole.subarray(1))
+	freeBytes(whole.subarray(1))
 	expect(whole).toHaveLength(MB)
-	releaseBytes(whole)
-	expect(whole).toHaveLength(canReleaseBytes ? 0 : MB)
+	freeBytes(whole)
+	expect(whole).toHaveLength(canFreeBytes ? 0 : MB)
 })
 
 describe('uploads', () => {
@@ -120,8 +120,8 @@ describe('uploads', () => {
 		await new Promise(resolve => server.close(resolve))
 	})
 
-	const listenWithTls = async () => {
-		await listen(https.createServer({ ...PSK, pskCallback: () => key }, answer))
+	const listenWithTls = async (handler = answer) => {
+		await listen(https.createServer({ ...PSK, pskCallback: () => key }, handler))
 		agent = new https.Agent({
 			...PSK,
 			keepAlive: true,
@@ -129,20 +129,6 @@ describe('uploads', () => {
 			checkServerIdentity: () => undefined
 		})
 	}
-
-	itOnNode('frees the copy, the encrypted parts and the parts of the file, but not the Buffer of the app', async () => {
-		await listenWithTls()
-		const document = randomBytes(3 * MB + 10)
-		const hash = sha256(document)
-		let message: Awaited<ReturnType<typeof send>>
-		const released = await countReleased(async () => {
-			message = await send(document)
-		})
-		expect(sha256(document)).toEqual(hash)
-		expect(message!.fileSha256).toEqual(hash)
-		// the last answer can arrive before the last parts are reported as sent
-		expectReleased(released, 8.5 * MB, 9.1 * MB)
-	})
 
 	type Write = (data: Uint8Array | string, ...rest: never[]) => boolean
 
@@ -171,14 +157,14 @@ describe('uploads', () => {
 		],
 		['every socket', (seen: Uint8Array[]) => record(net.Socket.prototype as { write: Write }, seen)],
 		['every request', (seen: Uint8Array[]) => record(http.ClientRequest.prototype as { write: Write }, seen)]
-	])('leaves the parts of the file alone when something else sees them: a wrapper of %s', async (_, wrap) => {
+	])('leaves the file alone when something else sees it: a wrapper of %s', async (_, wrap) => {
 		await listenWithTls()
 		const seen: Uint8Array[] = []
 		wrap(seen)
 		try {
-			const released = await countReleased(() => send(randomBytes(3 * MB)))
-			expectReleased(released, 6 * MB, 6.1 * MB)
-			await new Promise(resolve => setTimeout(resolve, 20))
+			const released = await countReleased(() => send(randomBytes(300_000)))
+			// only the encrypted part that the file is made of
+			expectReleased(released, 300_000, 301_000)
 			expect(sha256(Buffer.concat(seen))).toEqual(sha256(received[0]!))
 		} finally {
 			// both only inherit it
@@ -186,41 +172,6 @@ describe('uploads', () => {
 			delete (http.ClientRequest.prototype as { write?: Write }).write
 		}
 	})
-
-	itOnNode(
-		'reads the file no faster than the connection takes it, and leaves the connection open for the next',
-		async () => {
-			await listenWithTls()
-			let connections = 0
-			server.on('secureConnection', () => connections++)
-			server.prependListener('request', (req: http.IncomingMessage) => {
-				req.pause()
-				setTimeout(() => req.resume(), 100)
-			})
-			let waiting = 0
-			const { write } = http.OutgoingMessage.prototype
-			const spy = jest.spyOn(http.OutgoingMessage.prototype, 'write').mockImplementation(function (
-				this: http.OutgoingMessage,
-				...args: unknown[]
-			) {
-				const more = write.apply(this, args as never)
-				waiting = Math.max(waiting, this.writableLength)
-				return more
-			})
-			try {
-				await send(randomBytes(24 * MB))
-			} finally {
-				spy.mockRestore()
-			}
-
-			expect(waiting).toBeGreaterThan(0)
-			expect(waiting).toBeLessThan(MB)
-			await new Promise(resolve => setImmediate(resolve))
-			received = []
-			await send(randomBytes(3 * MB))
-			expect(connections).toBe(1)
-		}
-	)
 
 	const listenWithoutTls = async (handler = answer) => {
 		await listen(http.createServer(handler))
@@ -287,6 +238,19 @@ describe('uploads', () => {
 		await send(randomBytes(200_000))
 	})
 
+	itOnNode('frees a file from memory after a redirect too', async () => {
+		await listenWithTls((req, res) => {
+			if (req.url!.startsWith('/moved')) {
+				answer(req, res)
+			} else {
+				req.resume()
+				req.on('end', () => res.writeHead(307, { location: '/moved' }).end())
+			}
+		})
+		const released = await countReleased(() => send(randomBytes(300_000)))
+		expectReleased(released, 600_000, 601_000)
+	})
+
 	it('gives the memory back when all servers fail', async () => {
 		await listenWithoutTls((req, res) => {
 			req.resume()
@@ -299,6 +263,67 @@ describe('uploads', () => {
 		if (canFreeBytes) {
 			takeUploadMemory(MAX_FILE_IN_MEMORY)!()
 		}
+	})
+
+	/** How many more files of the largest size may be sent from memory now. */
+	const countFreePlaces = () => {
+		const taken: (() => void)[] = []
+		for (let giveBack; (giveBack = takeUploadMemory(MAX_FILE_IN_MEMORY)); ) taken.push(giveBack)
+		taken.forEach(giveBack => giveBack())
+		return taken.length
+	}
+
+	const allPlaces = canFreeBytes ? MAX_FILES_IN_MEMORY / MAX_FILE_IN_MEMORY : 0
+
+	it('gives the memory back each time a server breaks off in the middle of its answer', async () => {
+		await listenWithoutTls((req, res) => {
+			req.resume()
+			req.on('end', () => res.writeHead(200, { 'content-length': 100 }).write('{', () => res.destroy()))
+		})
+		// more often than there are places
+		for (let sent = 0; sent < 30; sent++) {
+			await expect(send(randomBytes(MAX_FILE_IN_MEMORY))).rejects.toThrow('Media upload failed on all hosts')
+			expect(countFreePlaces()).toBe(allPlaces)
+		}
+	})
+
+	it('goes to the next server when one breaks off its answer, or answers before it has the file', async () => {
+		let requests = 0
+		await listenWithoutTls((req, res) => {
+			requests++
+			if (requests === 1) {
+				req.resume()
+				req.on('end', () => res.writeHead(200, { 'content-length': 100 }).write('{', () => res.destroy()))
+			} else if (requests === 2) {
+				// never reads the file
+				req.socket.write('HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n')
+			} else {
+				answer(req, res)
+			}
+		})
+		await send(randomBytes(MAX_FILE_IN_MEMORY), makeUpload(3))
+		expect(requests).toBe(3)
+		expect(countFreePlaces()).toBe(allPlaces)
+	})
+
+	it('uses the connection again after a file from memory', async () => {
+		await listenWithoutTls()
+		agent.destroy()
+		agent = new https.Agent({ keepAlive: true })
+		const { port } = server.address() as net.AddressInfo
+		let connections = 0
+		const createConnection = () => {
+			connections++
+			return net.connect(port, '127.0.0.1')
+		}
+
+		Object.assign(agent, { createConnection })
+		for (let sent = 0; sent < 5; sent++) {
+			received = []
+			await send(randomBytes(MAX_FILE_IN_MEMORY))
+		}
+
+		expect(connections).toBe(1)
 	})
 
 	it('uses the disk for a large file, and for a small one while too much is in memory', async () => {
@@ -326,114 +351,11 @@ describe('uploads', () => {
 		expect(size).toBe(1018)
 	})
 
-	it('leaves them alone when the agent opens connections of its own', async () => {
+	itOnNode('leaves the file alone when the agent opens connections of its own', async () => {
 		await listenWithoutTls()
-		const released = await countReleased(() => send(randomBytes(3 * MB)))
-		expectReleased(released, 6 * MB, 6.1 * MB)
+		const released = await countReleased(() => send(randomBytes(300_000)))
+		expectReleased(released, 300_000, 301_000)
 	})
-})
-
-it('writes both files completely before it frees the copy, and does not free a copy of the caller', async () => {
-	const media = randomBytes(2 * MB + 100)
-	const hash = sha256(media)
-	for (const isPrivateCopy of [false, true]) {
-		const { encFilePath, originalFilePath, fileEncSha256 } = await encryptedStream(media, 'document', {
-			saveOriginalFileIfRequired: true,
-			isPrivateCopy
-		})
-		const files = await Promise.all([encFilePath, originalFilePath!].map(path => fs.readFile(path)))
-		await Promise.all([encFilePath, originalFilePath!].map(path => fs.unlink(path)))
-		expect(files.map(sha256)).toEqual([fileEncSha256, hash])
-		expect(sha256(media)).toEqual(hash)
-	}
-})
-
-itOnNode.each([
-	['a Buffer', [2 * MB + 100]],
-	['a stream, with a small end that waits while more small parts come', [MB + 10, 10, 10, 10]]
-])('frees the copy only when a slow disk has taken all of it: %s', async (_, sizes) => {
-	const parts = sizes.map(size => randomBytes(size))
-	const media = Buffer.concat(parts)
-	const { write } = nodeFs
-	let slowWrites = 0
-	const spy = jest.spyOn(nodeFs, 'write').mockImplementation((...args: Parameters<typeof write>) => {
-		slowWrites++
-		setTimeout(() => write(...args), 5)
-	})
-	let result: Awaited<ReturnType<typeof encryptedStream>>
-	try {
-		result = await encryptedStream(sizes.length === 1 ? media : { stream: Readable.from(parts) }, 'document', {
-			saveOriginalFileIfRequired: true
-		})
-	} finally {
-		spy.mockRestore()
-	}
-
-	expect(slowWrites).toBeGreaterThan(1)
-	const paths = [result.encFilePath, result.originalFilePath!]
-	const files = await Promise.all(paths.map(path => fs.readFile(path)))
-	await Promise.all(paths.map(path => fs.unlink(path)))
-	expect(files.map(sha256)).toEqual([result.fileEncSha256, sha256(media)])
-})
-
-it.each([false, true])('does not keep the copies of a whole stream, original file: %s', async saveOriginal => {
-	const chunks = Array.from({ length: 4 }, () => randomBytes(2 * MB))
-	const hash = sha256(Buffer.concat(chunks))
-	let beforeLast: number | undefined
-	await countReleased(async soFar => {
-		function* parts() {
-			yield* chunks.slice(0, 3)
-			beforeLast = soFar()
-			yield chunks[3]!
-		}
-
-		const result = await encryptedStream({ stream: Readable.from(parts(), { highWaterMark: 0 }) }, 'document', {
-			saveOriginalFileIfRequired: saveOriginal
-		})
-		expect(result.fileSha256).toEqual(hash)
-		const paths = [result.encFilePath, ...(saveOriginal ? [result.originalFilePath!] : [])]
-		const files = await Promise.all(paths.map(path => fs.readFile(path)))
-		await Promise.all(paths.map(path => fs.unlink(path)))
-		expect(files.map(sha256)).toEqual([result.fileEncSha256, ...(saveOriginal ? [hash] : [])])
-	})
-	expect(sha256(Buffer.concat(chunks))).toEqual(hash)
-	// all encrypted parts and all copies but the one of the last chunk
-	expectReleased(beforeLast, 9.9 * MB, 10.1 * MB)
-})
-
-it('keeps the start of a sticker until it knows whether it is animated', async () => {
-	const chunk = (type: string, payload: Buffer) => {
-		const size = Buffer.alloc(4)
-		size.writeUInt32LE(payload.length)
-		return Buffer.concat([Buffer.from(type), size, payload])
-	}
-
-	const sticker = chunk(
-		'RIFF',
-		Buffer.concat([
-			Buffer.from('WEBP'),
-			chunk('VP8X', Buffer.from([2, 0, 0, 0, 0, 0, 0, 0, 0, 0])),
-			chunk('ANIM', Buffer.alloc(6)),
-			chunk('ANMF', Buffer.alloc(100, 1))
-		])
-	)
-	const mediaKey = randomBytes(32)
-	const encrypt = async (parts: Buffer[]) => {
-		const result = await encryptedStream({ stream: Readable.from(parts) }, 'sticker', { mediaKey })
-		await fs.unlink(result.encFilePath)
-		return result.firstFrameSidecar
-	}
-
-	const expected = await encrypt([sticker])
-	expect(expected).toHaveLength(10)
-	const size = getDefaultHighWaterMark(false)
-	// each block is in the file, and freed, before the next one comes
-	setDefaultHighWaterMark(false, 16)
-	try {
-		expect(await encrypt([sticker.subarray(0, 17), sticker.subarray(17)])).toEqual(expected)
-	} finally {
-		setDefaultHighWaterMark(false, size)
-	}
 })
 
 describe('a file that is encrypted in memory', () => {

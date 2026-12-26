@@ -59,7 +59,7 @@ import {
 import type { ILogger } from './logger'
 import { getImageProcessingLibrary } from './media-image'
 import { createFirstFrameSidecar, createScansSidecar, createStreamingSidecar } from './media-sidecar'
-import { chunkToBuffer, freeBytes, releaseBytes } from './media-stream'
+import { chunkToBuffer, freeBytes } from './media-stream'
 import { type FileInMemory, setUploadFromMemory } from './upload-memory'
 
 const getTmpFilesDirectory = () => tmpdir()
@@ -864,19 +864,15 @@ export const encryptedStream = async (
 	const fileFailed = new Promise<never>((_, reject) => files.forEach(file => file.on('error', reject)))
 	fileFailed.catch(() => {})
 
-	/** Tells whether the data is in the file already; a small amount can still wait in the stream. */
 	const writeTo = async (file: WriteStream, data: Uint8Array) => {
 		if (file.errored) {
 			throw file.errored
 		}
 
 		// Handle backpressure: if write returns false, wait for drain
-		if (file.write(data)) {
-			return false
+		if (!file.write(data)) {
+			await once(file, 'drain')
 		}
-
-		await once(file, 'drain')
-		return true
 	}
 
 	let fileLength = 0
@@ -897,8 +893,8 @@ export const encryptedStream = async (
 		if (encrypted) {
 			encryptedLength += buff.copy(encrypted, encryptedLength)
 			freeBytes(buff)
-		} else if (await writeTo(encFileWriteStream!, buff)) {
-			releaseBytes(buff)
+		} else {
+			await writeTo(encFileWriteStream!, buff)
 		}
 	}
 
@@ -908,12 +904,9 @@ export const encryptedStream = async (
 	const ENCRYPT_SLICE_SIZE = 1024 * 1024
 	const ENCRYPT_YIELD_MS = 4
 
-	/** Copies that are encrypted, of which the end may still wait in the stream of the original file. */
-	const copies: Buffer[] = []
-
 	const encryptSlice = async (slice: Buffer) => {
-		if (!originalFileStream || (await writeTo(originalFileStream, slice))) {
-			copies.splice(0).forEach(releaseBytes)
+		if (originalFileStream) {
+			await writeTo(originalFileStream, slice)
 		}
 
 		sha256Plain.update(slice)
@@ -948,10 +941,6 @@ export const encryptedStream = async (
 						sliceStart = performance.now()
 					}
 				}
-
-				if (!isPrivateCopy) {
-					copies.push(content)
-				}
 			}
 		}
 	}
@@ -980,7 +969,6 @@ export const encryptedStream = async (
 		// Wait for write streams to fully flush to disk
 		// This helps reduce memory pressure by allowing OS to release buffers
 		await Promise.all(files.map(file => finished(file)))
-		copies.forEach(releaseBytes)
 
 		const scansDetails = await scansSidecarBuilder?.finalize(fileLength, encrypted ?? encFilePath)
 
@@ -1431,23 +1419,6 @@ const isPlainRequest = (req: ClientRequest) =>
 			Object.getPrototypeOf(req.socket) === TLSSocket.prototype &&
 			req.socket.write === Writable.prototype.write))
 
-/** `stream.pipe(req)` that frees each chunk once it is sent, if only our own request can hold it. */
-const sendFile = (stream: ReadStream, req: ClientRequest) => {
-	stream.on('data', chunk => {
-		const sent = (error?: Error | null) => {
-			if (!error && isPlainRequest(req)) {
-				releaseBytes(chunk as Buffer)
-			}
-		}
-
-		if (!req.write(chunk, sent)) {
-			stream.pause()
-			req.once('drain', () => stream.resume())
-		}
-	})
-	stream.on('end', () => req.end())
-}
-
 /**
  * Sends a file from memory. In parts, so that a slow connection still counts as an active one.
  *
@@ -1525,6 +1496,7 @@ export const uploadWithNodeHttp = async (
 				// an answer that breaks off has no end
 				res.on('error', reject)
 				res.on('end', () => {
+					afterAnswer?.()
 					// a host can answer before it has the whole file, and then nobody needs the rest. After the last
 					// byte the connection can be used again, but its answer can come before `req.writableFinished` is set
 					const hasReadAll = !stream || (stream.bytesRead >= fileSize && !stream.readableLength)
@@ -1565,7 +1537,6 @@ export const uploadWithNodeHttp = async (
 				let body = ''
 				res.on('data', chunk => (body += chunk))
 				res.on('end', () => {
-					afterAnswer?.()
 					try {
 						resolve(JSON.parse(body))
 					} catch {
@@ -1595,7 +1566,7 @@ export const uploadWithNodeHttp = async (
 				source.destroy()
 			}
 		})
-		sendFile(source, req)
+		source.pipe(req)
 		source.on('error', err => {
 			req.destroy()
 			reject(err)
