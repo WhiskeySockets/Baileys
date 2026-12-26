@@ -125,6 +125,7 @@ import {
 	SCHEDULED_MESSAGE_RETENTION_SECONDS,
 	sentScheduledMessageCacheKey
 } from '../Utils/scheduled-messages'
+import { getSentUploads, rememberUploads } from '../Utils/sent-uploads'
 import {
 	isRegularUser,
 	issueTcTokenIfNeeded,
@@ -3111,6 +3112,9 @@ export const makeMessagesSocket = (
 	const tcTokenSocket = { authState, signalRepository, serverProps: sock.serverProps, issuePrivacyTokens }
 
 	const waUploadToServer = getWAUploadToServer(config, refreshMediaConn)
+	if (config.reuseUploads !== false) {
+		rememberUploads(waUploadToServer)
+	}
 
 	const waitForMsgMediaUpdate = bindWaitForEvent(ev, 'messages.media-update')
 
@@ -3665,7 +3669,12 @@ export const makeMessagesSocket = (
 			// a sticker pack's ZIP is re-uploaded like any other media; it only has a directPath
 			const stickerPack = extractMessageContent(message.message)?.stickerPackMessage
 			const content = stickerPack ? undefined : assertMediaContent(message.message)
-			const mediaKey = (stickerPack ?? content)!.mediaKey!
+			const { mediaKey, directPath } = (stickerPack ?? content)! as { mediaKey: Uint8Array; directPath?: string | null }
+			if (directPath) {
+				// the server no longer has the file, so the next message with it must upload it again
+				getSentUploads(waUploadToServer)?.forget(directPath)
+			}
+
 			const meId = authState.creds.me!.id
 			const node = encryptMediaRetryRequest(message.key, mediaKey, meId)
 

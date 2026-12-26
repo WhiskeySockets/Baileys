@@ -809,6 +809,8 @@ type EncryptedStreamOptions = {
 	mediaKey?: Buffer<ArrayBuffer>
 	/** nobody else can change the Buffer in `media`, so no copy of it is needed */
 	isPrivateCopy?: boolean
+	/** the SHA-256 of the file, if it is known already */
+	fileSha256?: Buffer<ArrayBuffer>
 }
 
 /**
@@ -822,7 +824,14 @@ type EncryptedStreamOptions = {
 export const encryptedStream = async (
 	media: WAMediaUpload,
 	mediaType: MediaType,
-	{ logger, saveOriginalFileIfRequired, opts, mediaKey: givenMediaKey, isPrivateCopy }: EncryptedStreamOptions = {}
+	{
+		logger,
+		saveOriginalFileIfRequired,
+		opts,
+		mediaKey: givenMediaKey,
+		isPrivateCopy,
+		fileSha256: knownSha256
+	}: EncryptedStreamOptions = {}
 ) => {
 	const { stream, type } = await getStream(media, opts)
 
@@ -862,7 +871,7 @@ export const encryptedStream = async (
 	let fileLength = 0
 	const aes = Crypto.createCipheriv('aes-256-cbc', cipherKey, iv)
 	const hmac = Crypto.createHmac('sha256', macKey!).update(iv)
-	const sha256Plain = Crypto.createHash('sha256')
+	const sha256Plain = knownSha256 ? undefined : Crypto.createHash('sha256')
 	const sha256Enc = Crypto.createHash('sha256')
 	const streamingSidecarBuilder =
 		mediaType === 'video' || mediaType === 'audio' ? createStreamingSidecar(macKey!, iv) : undefined
@@ -888,7 +897,7 @@ export const encryptedStream = async (
 			await writeTo(originalFileStream, slice)
 		}
 
-		sha256Plain.update(slice)
+		sha256Plain?.update(slice)
 		firstFrameSidecarBuilder?.feedPlaintext(slice)
 		scansSidecarBuilder?.feedPlaintext(slice)
 		await onChunk(aes.update(slice))
@@ -934,7 +943,7 @@ export const encryptedStream = async (
 		streamingSidecarBuilder?.update(mac)
 		const streamingSidecar = streamingSidecarBuilder?.finalize()
 
-		const fileSha256 = sha256Plain.digest()
+		const fileSha256 = knownSha256 ?? sha256Plain!.digest()
 		const fileEncSha256 = sha256Enc.digest()
 
 		encFileWriteStream.write(mac)
@@ -968,7 +977,7 @@ export const encryptedStream = async (
 		files.forEach(file => file.destroy())
 		aes.destroy()
 		hmac.destroy()
-		sha256Plain.destroy()
+		sha256Plain?.destroy()
 		sha256Enc.destroy()
 		stream.destroy()
 
