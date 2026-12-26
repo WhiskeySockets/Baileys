@@ -358,7 +358,7 @@ export const prepareWAMessageMedia = async (
 			if (mediaType === 'video') {
 				delete obj.videoMessage
 				delete obj.ptvMessage
-				obj[uploadData.ptv ? 'ptvMessage' : 'videoMessage'] = cached
+				obj[uploadData.ptv ? 'ptvMessage' : 'videoMessage'] = cached as proto.Message.IVideoMessage
 			}
 
 			return obj
@@ -558,8 +558,9 @@ export const prepareWAMessageMedia = async (
 	const needsOriginalFileOnDisk =
 		requiresOriginalForSomeProcessing && (!mediaIsBuffer || (requiresThumbnailComputation && mediaType === 'video'))
 	// Like WA Web, which sends a file it has uploaded to other chats without uploading it again, but not to
-	// bots and hosted businesses (WAWebMediaFastForwardUtils)
-	const needsOwnUpload = [isJidMetaAI, isJidBot, isHostedPnUser, isHostedLidUser].some(is => is(options.jid))
+	// bots and hosted businesses (WAWebMediaFastForwardUtils). Without a jid, as for a link preview, it could be one
+	const needsOwnUpload =
+		!options.jid || [isJidMetaAI, isJidBot, isHostedPnUser, isHostedLidUser].some(is => is(options.jid))
 	const { viewOnce } = message as { viewOnce?: boolean }
 	// a preview is encrypted with the key of its own message
 	const sentUploads = documentPreview || viewOnce || needsOwnUpload ? undefined : getSentUploads(options.upload)
@@ -593,7 +594,8 @@ export const prepareWAMessageMedia = async (
 			requiresWaveformProcessing,
 			requiresAnimationDetection
 		].join()
-		const running = sentUploads!.find<MediaDetails>(id)
+		const running = sentUploads!.find<MediaDetails>(id, options.mediaUploadTimeoutMs)
+		// nothing may run between finding none and announcing this one
 		const sent = running && (await running)
 		if (!sent) {
 			finishUpload = sentUploads!.start(id)
@@ -1953,8 +1955,8 @@ export const updateMessageWithEventResponse = (
 ) => {
 	const authorID = getKeyAuthor(update.eventResponseMessageKey)
 	const existing = (msg.eventResponses || []).find(r => getKeyAuthor(r.eventResponseMessageKey) === authorID)
-	const existingTs = getEventResponseTimestampMs(existing)
-	const incomingTs = getEventResponseTimestampMs(update)
+	const existingTs = getEventResponseTimestampMs(existing as EventResponseEntry | undefined)
+	const incomingTs = getEventResponseTimestampMs(update as EventResponseEntry)
 	// WAWebPrepareEventResponsesToUpsert: ignore an older RSVP arriving after a newer one
 	if (existingTs !== undefined && incomingTs !== undefined && existingTs > incomingTs) {
 		return

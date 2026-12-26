@@ -23,8 +23,14 @@ const makeUploader = (answer: (count: number) => Promise<void> | void = () => {}
 	return { upload: rememberUploads(upload), paths }
 }
 
-const send = (content: AnyMediaMessageContent, upload: WAMediaUploadFunction, options: { jid?: string } = {}) =>
-	prepareWAMessageMedia(content, { upload, ...options })
+const jid = '5511999999999@s.whatsapp.net'
+const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
+
+const send = (
+	content: AnyMediaMessageContent,
+	upload: WAMediaUploadFunction,
+	options: { jid?: string; mediaUploadTimeoutMs?: number } = {}
+) => prepareWAMessageMedia(content, { upload, jid, ...options })
 
 describe('sending the same file again', () => {
 	afterEach(() => {
@@ -103,7 +109,7 @@ describe('sending the same file again', () => {
 	})
 
 	it('shares one upload between messages sent at once', async () => {
-		const { upload, paths } = makeUploader(() => new Promise(resolve => setTimeout(resolve, 20)))
+		const { upload, paths } = makeUploader(() => wait(20))
 		const document = randomBytes(5000)
 		const sent = await Promise.all(Array.from({ length: 20 }, () => send({ document, mimetype }, upload)))
 		expect(paths).toHaveLength(1)
@@ -112,7 +118,7 @@ describe('sending the same file again', () => {
 
 	it('lets waiting messages upload themselves when the shared upload fails', async () => {
 		const { upload, paths } = makeUploader(async count => {
-			await new Promise(resolve => setTimeout(resolve, 10))
+			await wait(10)
 			if (count === 1) throw new Error('all hosts failed')
 		})
 		const document = randomBytes(5000)
@@ -122,6 +128,48 @@ describe('sending the same file again', () => {
 		const uploads = paths.length
 		await send({ document, mimetype }, upload)
 		expect(paths).toHaveLength(uploads)
+	})
+
+	it.each([
+		['a Buffer', (content: Buffer) => content],
+		['a stream', (content: Buffer) => ({ stream: Readable.from([content]) })]
+	])('waits for the upload of another message only as long as its own may take, for %s', async (_, asMedia) => {
+		let finish!: () => void
+		const stalled = new Promise<void>(resolve => (finish = resolve))
+		const { upload, paths } = makeUploader(count => (count === 1 ? stalled : undefined))
+		const content = randomBytes(5000)
+		const options = { mediaUploadTimeoutMs: 50 }
+		const first = send({ document: content, mimetype }, upload, { mediaUploadTimeoutMs: 0 })
+		while (!paths.length) await wait(1)
+		const second = await send({ document: asMedia(content), mimetype }, upload, options)
+		expect(second.documentMessage!.directPath).toBe('/v/2')
+
+		const patient = send({ document: asMedia(content), mimetype }, upload, { mediaUploadTimeoutMs: 0 })
+		await wait(80)
+		finish()
+		for (const { documentMessage } of await Promise.all([first, patient])) {
+			expect(documentMessage!.directPath).toBe('/v/1')
+		}
+
+		expect(paths).toHaveLength(2)
+	})
+
+	it('gives the error of its own upload when that takes too long as well', async () => {
+		const timedOut = new Error('Media upload failed on all hosts')
+		let finish!: () => void
+		const stalled = new Promise<void>(resolve => (finish = resolve))
+		const { upload, paths } = makeUploader(async count => {
+			if (count > 1) throw timedOut
+			await stalled
+		})
+		const document = randomBytes(5000)
+		const first = send({ document, mimetype }, upload)
+		while (!paths.length) await wait(1)
+		await expect(send({ document, mimetype }, upload, { mediaUploadTimeoutMs: 20 })).rejects.toBe(timedOut)
+		finish()
+		expect((await first).documentMessage!.directPath).toBe('/v/1')
+		// the failed one doesn't drop the upload of the first
+		expect((await send({ document, mimetype }, upload)).documentMessage!.directPath).toBe('/v/1')
 	})
 
 	it('sends the bytes the Buffer had, also when the app changes it at once', async () => {
@@ -174,17 +222,18 @@ describe('sending the same file again', () => {
 	})
 
 	it.each([
-		['view-once media', { viewOnce: true }, undefined],
+		['view-once media', { viewOnce: true }, jid],
+		['a chat it is not told', {}, undefined],
 		['a bot', {}, '867051314767696@bot'],
 		['a hosted business', {}, '5511999999999@hosted'],
 		['a hosted business by LID', {}, '100000000000001@hosted.lid'],
 		['a channel', {}, '120363144038483540@newsletter']
-	])('uploads every time for %s', async (_, fields, jid) => {
+	])('uploads every time for %s', async (_, fields, chat) => {
 		const { upload, paths } = makeUploader()
 		const image = { image: Buffer.alloc(500, 1), jpegThumbnail: 'AAAA' }
 		await send(image, upload)
-		await send({ ...image, ...fields }, upload, { jid })
-		await send({ ...image, ...fields }, upload, { jid })
+		await send({ ...image, ...fields }, upload, { jid: chat })
+		await send({ ...image, ...fields }, upload, { jid: chat })
 		expect(paths).toHaveLength(3)
 		await send(image, upload)
 		expect(paths).toHaveLength(3)
