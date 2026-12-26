@@ -60,7 +60,9 @@ jobs:
       - id: merge
         env:
           HEAD: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          gh auth setup-git
           git fetch --quiet origin "${HEAD:-refs/pull/$PULL_REQUEST/head}"
           base="$(git rev-parse HEAD)"
           head="$(git rev-parse FETCH_HEAD)"
@@ -90,10 +92,23 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: work on Node, 1 of 2
-            args: --part work --part size --shard 1/2
-          - name: work on Node, 2 of 2
-            args: --part work --shard 2/2
+          - name: work on Node, 1 of 6
+            args: --part work --part size --shard 1/6
+          - name: work on Node, 2 of 6
+            args: --part work --shard 2/6
+          - name: work on Node, 3 of 6
+            args: --part work --shard 3/6
+          - name: work on Node, 4 of 6
+            args: --part work --shard 4/6
+          - name: work on Node, 5 of 6
+            args: --part work --shard 5/6
+          - name: work on Node, 6 of 6
+            args: --part work --shard 6/6
+          # whole connections would take too long without its compiler
+          - name: work on Bun, 1 of 2
+            args: --part work --runtime bun --cases ^(?!socket|media) --shard 1/2
+          - name: work on Bun, 2 of 2
+            args: --part work --runtime bun --cases ^(?!socket|media) --shard 2/2
           - name: calls and time on Node
             args: --part calls --part time
           - name: calls and time on Bun
@@ -110,8 +125,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # GitHub refuses some downloads without a token. Only this step has it, and it runs nothing of the pull request.
       - name: Merge the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          gh auth setup-git
           git fetch --quiet origin "$HEAD"
           git config user.name benchmarks && git config user.email benchmarks@localhost
           git merge --quiet --no-edit "$HEAD"
@@ -182,4 +201,4 @@ jobs:
       - name: Report
         env:
           COMMITS: ${{ needs.changes.outputs.commits }}
-        run: node packages/baileys/benchmarks/summary.mjs --commits "$COMMITS" --expect 5 $(find numbers -name '*.json')
+        run: node packages/baileys/benchmarks/summary.mjs --commits "$COMMITS" --expect 11 $(find numbers -name '*.json')

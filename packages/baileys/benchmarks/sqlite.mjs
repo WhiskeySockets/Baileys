@@ -63,12 +63,16 @@ export const countStatements = ({ sqliteDriverLoaders }) => {
 	}
 }
 
-/** Opens an account in a new file, the way an app does. */
-export const openAccount = async baileys => {
-	const folder = mkdtempSync(join(tmpdir(), 'baileys-sqlite-'))
+/** Opens an account in a new file, the way an app does. `reopen` closes the file and opens it again. */
+export const openAccount = async (baileys, folder = mkdtempSync(join(tmpdir(), 'baileys-sqlite-'))) => {
 	const path = join(folder, 'session.db')
 	const account = await baileys.useSqliteAuthState({ dbPath: path })
-	return { path, ...account, remove: () => rmSync(folder, { recursive: true }) }
+	const reopen = () => {
+		account.close()
+		return openAccount(baileys, folder)
+	}
+
+	return { path, ...account, reopen, remove: () => rmSync(folder, { recursive: true }) }
 }
 
 /**
@@ -76,9 +80,11 @@ export const openAccount = async baileys => {
  * so this doesn't depend on the driver.
  */
 export const written = path => {
-	const log = readFileSync(`${path}-wal`)
-	const frame = 24 + log.readUInt32BE(8)
 	const total = { commits: 0, pages: 0 }
+	const log = readFileSync(`${path}-wal`)
+	// the file was just opened again, which starts a new log
+	if (!log.length) return total
+	const frame = 24 + log.readUInt32BE(8)
 	for (let at = 32; at + frame <= log.length; at += frame) {
 		total.pages++
 		if (log.readUInt32BE(at + 4)) total.commits++

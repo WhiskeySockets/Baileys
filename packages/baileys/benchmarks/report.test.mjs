@@ -20,9 +20,11 @@ const run = ({
 	again = side(),
 	head = side(),
 	names = ['a'],
-	baseCases = names,
+	cases = names,
+	baseCases = cases,
 	runtime = 'node'
 } = {}) => ({
+	cases,
 	baseCases,
 	runtimes: {
 		[runtime]: {
@@ -83,6 +85,17 @@ test('a change is no larger than the noise if both runs of the base differ as mu
 	assert.equal(compareResult('cpu', repeat(100), repeat(120), repeat(121)).verdict, undefined)
 })
 
+test('a number that hardly repeats is called noisy', () => {
+	const textOf = lowest => {
+		const base = side()
+		base.results.cpu.a = [lowest, ...repeat(1000, SAMPLES - 1)]
+		return report({ base, again: base }).text
+	}
+
+	assert.doesNotMatch(textOf(950), /noisy/)
+	assert.match(textOf(500), /±50\.0% noisy/)
+})
+
 test('complete results are compared', () => {
 	const { text, worse, better, isBroken } = report()
 	assert.match(text, /\*\*0 worse and 0 better\*\*, of 9 results/)
@@ -112,7 +125,7 @@ test('a gain in one runtime does not hide a loss in the other', () => {
 
 test('parts of the cases from several machines make one table', () => {
 	const part = name =>
-		run({ base: side([name]), again: side([name]), head: side([name]), names: [name], baseCases: ['a', 'b'] })
+		run({ base: side([name]), again: side([name]), head: side([name]), names: [name], cases: ['a', 'b'] })
 	const { text } = makeReport({ runs: [part('a'), part('b')] })
 	assert.equal(text.match(/#### Node/g).length, 1)
 	assert.doesNotMatch(text, /new case|removes/)
@@ -188,7 +201,7 @@ test('a case is taken only if every round has every number', () => {
 	const complete = [{ block: 9 }, { block: 2 }, { block: 1 }]
 	const take = measured => {
 		const target = { results: {}, errors: {} }
-		addCases(target, measured, ['a'], { rounds: 3, fields: ['block'] }, rounds => ({
+		addCases(target, measured, ['a'], { rounds: 3, warmUp: 1, fields: ['block'] }, rounds => ({
 			block: Math.min(...rounds.map(({ block }) => block))
 		}))
 		return target

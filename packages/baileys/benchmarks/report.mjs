@@ -13,6 +13,8 @@ const inCalls = value => String(Math.round(value * 10) / 10)
 /** `isExact` is a count that is the same in every run, so any other number is a change. */
 export const METRICS = {
 	instructions: { title: 'Instructions', format: inMillions },
+	firstInstructions: { title: 'Instructions, first run', format: inMillions },
+	systemCalls: { title: 'System calls', format: inCalls },
 	allocated: { title: 'Allocated', format: inBytes },
 	storeCalls: { title: 'Store calls', format: inCalls, isExact: true },
 	sqlReads: { title: 'SQL reads', format: inCalls, isExact: true },
@@ -21,6 +23,7 @@ export const METRICS = {
 	commits: { title: 'Commits', format: inCalls, isExact: true },
 	pages: { title: 'Pages written', format: inCalls, isExact: true },
 	cpu: { title: 'CPU time', format: inMs },
+	warmUp: { title: 'CPU time, warm-up', format: inMs },
 	duration: { title: 'Duration', format: inMs },
 	block: { title: 'Longest block', format: inMs },
 	memory: { title: 'Memory', format: inBytes },
@@ -55,9 +58,10 @@ const mean = values => values.reduce((sum, value) => sum + value, 0) / values.le
  * Adds what one run of measure.mjs printed. A case counts only if every round has every number. One that doesn't is
  * left out, so that `makeReport` finds it missing.
  *
- * @param aggregate - turns the rounds into `{ [metric]: number }`, without the first one, which also loads code
+ * @param aggregate - turns the rounds into `{ [metric]: number }`. It gets the first `warmUp` ones apart, because those
+ * also load and compile code
  */
-export const addCases = (side, measured, names, { rounds, fields }, aggregate) => {
+export const addCases = (side, measured, names, { rounds, warmUp, fields }, aggregate) => {
 	for (const name of names) {
 		const found = measured?.[name]
 		if (typeof found?.error === 'string') {
@@ -70,7 +74,7 @@ export const addCases = (side, measured, names, { rounds, fields }, aggregate) =
 			found.length === rounds &&
 			found.every(round => fields.every(field => Number.isFinite(round?.[field])))
 		if (!isComplete) continue
-		for (const [metric, value] of Object.entries(aggregate(found.slice(1)))) {
+		for (const [metric, value] of Object.entries(aggregate(found.slice(warmUp), found.slice(0, warmUp)))) {
 			const values = (side.results[metric] ??= {})
 			;(values[name] ??= []).push(value)
 		}
@@ -82,8 +86,11 @@ const escapeMarkdown = text => text.replace(/\s+/g, ' ').replace(/[\\|<>`*_[\]]/
 
 const relative = (before, after) => (after === before ? 0 : after / before - 1)
 
-/** How many of all pairs of a run of the pull request and one of the base must agree. */
-const AGREEMENT = 0.95
+/**
+ * How many of all pairs of a run of the pull request and one of the base must agree. With 5 runs on each side the same
+ * code passes this about once in 750 comparisons, with 6 about once in 4500.
+ */
+const AGREEMENT = 0.98
 
 /**
  * Compares the runs of the pull request with all runs of the base.
@@ -117,7 +124,9 @@ const percent = value =>
 		: Number.isFinite(value)
 			? `${value < 0 ? '' : '+'}${(value * 100).toFixed(Math.abs(value) < 0.001 ? 2 : 1)}%`
 			: 'was 0'
-const formatNoise = value => (value ? ` ±${(value * 100).toFixed(1)}%` : '')
+/** From here on a number is called noisy: only a large change can show in it. */
+const NOISY = 0.1
+const formatNoise = value => (value ? ` ±${(value * 100).toFixed(1)}%${value > NOISY ? ' noisy' : ''}` : '')
 
 const table = (header, rows) => [
 	`| ${header.join(' | ')} |`,
@@ -235,10 +244,9 @@ export const makeReport = ({ runs, commits, expected = runs.length }) => {
 	const [worse, better] = [changes('worse'), changes('better')]
 	const total = results.filter(({ change, metric }) => change !== undefined && metric !== 'size').length
 
-	const { baseCases } = runs[0] ?? {}
+	const { cases = [], baseCases } = runs[0] ?? {}
 	const label = name => `${escapeMarkdown(name)}${baseCases && !baseCases.includes(name) ? ' (new case)' : ''}`
-	const names = [...new Set(runs.flatMap(({ runtimes }) => Object.values(runtimes).flatMap(run => run.names)))]
-	const removed = (runs.length ? (baseCases ?? []) : []).filter(name => !names.includes(name))
+	const removed = (baseCases ?? []).filter(name => !cases.includes(name))
 	const sizes = results.filter(({ metric }) => metric === 'size')
 
 	const tables = [...new Set(results.map(({ runtime }) => runtime))].flatMap(runtime => {

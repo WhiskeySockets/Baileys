@@ -172,6 +172,8 @@ const media = createServer({ key: pem, cert: pem }, async (request, response) =>
 		response.writeHead(file ? 200 : 404).end(file)
 	}
 })
+// a slow client, such as one under valgrind, may still count on an idle connection
+media.keepAliveTimeout = 0
 await new Promise(resolve => media.listen(0, '127.0.0.1', resolve))
 const mediaHost = `127.0.0.1:${media.address().port}`
 

@@ -25,8 +25,8 @@ const plain = data =>
 		Object.fromEntries(Object.entries(values).map(([id, value]) => [id, Buffer.from(value).toString('hex')]))
 	)
 
-const save = (open, make, count) => async baileys => {
-	const store = await open(baileys)
+const save = (make, count) => async baileys => {
+	const store = await openAccount(baileys)
 	return {
 		file: store.path,
 		prepare: round => make(count, round),
@@ -36,25 +36,32 @@ const save = (open, make, count) => async baileys => {
 	}
 }
 
-const read = (open, make, count) => async baileys => {
-	const store = await open(baileys)
-	const data = make(count, 0)
-	await store.state.keys.set(data)
-	let found
-	return {
-		file: store.path,
-		run: async () => {
-			found = await load(store, data)
-		},
-		check: () => assert.deepEqual(plain(found), plain(data)),
-		close: store.remove
+/** Loads from a file that was just opened, as after a restart: SQLite has nothing of it in memory. */
+const read =
+	(make, count, repeats = 1) =>
+	async baileys => {
+		let store = await openAccount(baileys)
+		const data = make(count, 0)
+		await store.state.keys.set(data)
+		let found
+		return {
+			file: store.path,
+			prepare: async () => {
+				store = await store.reopen()
+			},
+			run: async () => {
+				for (let i = 0; i < repeats; i++) found = await load(store, data)
+			},
+			check: () => assert.deepEqual(plain(found), plain(data)),
+			close: store.remove
+		}
 	}
-}
 
 export const storeCases = {
-	'sqlite: save 200 sessions': save(openAccount, sessions, 200),
-	'sqlite: load 200 sessions': read(openAccount, sessions, 200),
-	'sqlite: save 500 LID pairs': save(openAccount, pairs, 500),
-	'sqlite: load 500 LID pairs': read(openAccount, pairs, 500),
-	'sqlite: load 5 LID pairs': read(openAccount, pairs, 5)
+	'sqlite: save 200 sessions': save(sessions, 200),
+	'sqlite: load 200 sessions': read(sessions, 200),
+	'sqlite: load 1 session, 100 times': read(sessions, 1, 100),
+	'sqlite: save 500 LID pairs': save(pairs, 500),
+	'sqlite: load 500 LID pairs': read(pairs, 500),
+	'sqlite: load 16 LID pairs, 100 times': read(pairs, 16, 100)
 }
