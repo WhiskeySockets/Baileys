@@ -470,6 +470,17 @@ describe('pairs that are saved in turn', () => {
 			await isLast('903')
 		})
 
+		it('nothing is remembered of one that is undone after the older pair is saved', async () => {
+			const transaction = storeKeys.transaction(async () => {
+				goOn()
+				await saved
+				await store.storeLIDPNMappings([pair(100, 902)])
+				throw new Error('undone')
+			}, 'app')
+			await expect(transaction).rejects.toThrow('undone')
+			await isLast('901')
+		})
+
 		it('the last pair of the same transaction is the newest', async () => {
 			await storeKeys.transaction(async () => {
 				await store.storeLIDPNMappings([pair(100, 902)])

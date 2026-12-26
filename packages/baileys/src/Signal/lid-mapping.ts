@@ -299,6 +299,14 @@ export class LIDMappingStore {
 				this.mappingCache.set(`lid:${lidUser}`, pnUser)
 				this.mappingCache.del(`failed:${pnUser}`)
 			}
+
+			if (isInTransaction) {
+				// what is undone was never saved
+				const keys = writes.flatMap(({ pnUser, lidUser }) => [`pn:${pnUser}`, `lid:${lidUser}`])
+				afterTransaction
+					.get(this.keys)?.()
+					.push(isCommitted => isCommitted || this.mappingCache.mdel(keys))
+			}
 		} finally {
 			this.saving.delete(saved)
 			this.reads.delete(savesSince)
