@@ -7,7 +7,7 @@ import {
 	processAppStateSnapshot
 } from 'baileys-core'
 import { proto } from 'protococktail'
-import type { ChatMutation, LTHashState, SignalKeyStore, WAPatchName } from '../Types'
+import { type ChatMutation, DisconnectReason, type LTHashState, type SignalKeyStore, type WAPatchName } from '../Types'
 import { type ChatMutationMap, downloadExternalPatch, LTHashMismatchError } from './chat-utils'
 import { toNumber } from './generics'
 import { decodeSyncActionData } from './group-history-toggle'
@@ -111,17 +111,29 @@ export const requestAppStateKeys = async (ev: object, keyIds: string[]) => keyRe
 /** From about this many records on, a snapshot takes long enough to hold up timers and other connections */
 const LONG_SNAPSHOT = 1000
 
-/** Copies everything out of a batch and frees it: WASM memory never shrinks, so no two may exist at once */
-const takeBatch = (batch: AppStateBatch, hasActions: (version: number) => boolean) => {
+const reconcileBatch = (batch: AppStateBatch, indexValueMap: LTHashState['indexValueMap']) => {
+	for (const indexMac of batch.removedMacs()) {
+		delete indexValueMap[Buffer.from(indexMac).toString('base64')]
+	}
+
+	const addedMacs: Map<string, Uint8Array> = batch.addedMacs()
+	for (const [index, valueMac] of addedMacs) {
+		indexValueMap[index] = { valueMac }
+	}
+
+	return { version: Number(batch.version), hash: Buffer.from(batch.hash), indexValueMap }
+}
+
+/** Reads everything out of a batch and frees it: WASM memory never shrinks, so no two may exist at once */
+const takeBatch = (
+	batch: AppStateBatch,
+	indexValueMap: LTHashState['indexValueMap'],
+	hasActions: (version: number) => boolean
+) => {
 	try {
-		const version = Number(batch.version)
-		return {
-			version,
-			hash: Buffer.from(batch.hash),
-			removedMacs: batch.removedMacs(),
-			addedMacs: batch.addedMacs() as Map<string, Uint8Array>,
-			actions: hasActions(version) ? (batch.actions() as (Uint8Array | undefined)[]) : undefined
-		}
+		const next = reconcileBatch(batch, indexValueMap)
+		const actions: (Uint8Array | undefined)[] | undefined = hasActions(next.version) ? batch.actions() : undefined
+		return { next, actions }
 	} finally {
 		batch.free()
 	}
@@ -135,30 +147,20 @@ let lastSnapshot = Promise.resolve()
  * Reads a long snapshot in two steps, and lets the event loop go on before each. Accounts that log in together wait
  * for each other here: otherwise their steps would share one turn, and their batches would be in memory together
  */
-const readInSteps = (process: () => TakenBatch, read: (batch: TakenBatch) => void) => {
+const readInSteps = (process: () => TakenBatch, read: (batch: TakenBatch) => void, isActive: () => boolean) => {
+	const turn = async () => {
+		await nextTurn()
+		if (!isActive()) throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
+	}
+
 	const result = lastSnapshot.then(async () => {
-		await nextTurn()
+		await turn()
 		const batch = process()
-		await nextTurn()
+		await turn()
 		read(batch)
 	})
 	lastSnapshot = result.catch(() => {})
 	return result
-}
-
-const reconcileBatch = (
-	{ version, hash, removedMacs, addedMacs }: TakenBatch,
-	indexValueMap: LTHashState['indexValueMap']
-) => {
-	for (const indexMac of removedMacs) {
-		delete indexValueMap[Buffer.from(indexMac).toString('base64')]
-	}
-
-	for (const [index, valueMac] of addedMacs) {
-		indexValueMap[index] = { valueMac }
-	}
-
-	return { version, hash, indexValueMap }
 }
 
 /**
@@ -167,6 +169,8 @@ const reconcileBatch = (
  * @param releaseSnapshot - lets go of the decoded records in `page.snapshot` as soon as they are encoded, since they
  * take several times as much memory as the bytes. The page can't be read again then, not even after an error, so this
  * is only for a page that nobody else uses. Otherwise `page` stays as it is.
+ * @param isActive - whether the result is still wanted. A long snapshot takes several turns, and this throws in the
+ * next one if it isn't.
  */
 export const applyAppStatePage = async (
 	name: WAPatchName,
@@ -177,7 +181,8 @@ export const applyAppStatePage = async (
 	host: string | undefined,
 	verification: { patch: boolean; snapshot: boolean },
 	minimumVersion = initial.version,
-	releaseSnapshot = false
+	releaseSnapshot = false,
+	isActive = () => true
 ) => {
 	const keyIds = new Set<string>()
 	const addKey = (keyId: proto.IKeyId | null | undefined) => {
@@ -293,15 +298,14 @@ export const applyAppStatePage = async (
 		}
 	}
 
-	const readBatch = (batch: TakenBatch, records?: proto.ISyncdMutation[]) => {
-		const next = reconcileBatch(batch, records ? state.indexValueMap : {})
-		if (batch.actions) readActions(batch.actions, isFresh(batch.version), records)
+	const readBatch = ({ next, actions }: TakenBatch, records?: proto.ISyncdMutation[]) => {
+		if (actions) readActions(actions, isFresh(next.version), records)
 		state = next
 	}
 
-	const processBatch = (version: number, process: () => AppStateBatch) => {
+	const processBatch = (version: number, indexValueMap: LTHashState['indexValueMap'], process: () => AppStateBatch) => {
 		try {
-			return takeBatch(process(), version => name === 'regular' || isFresh(version))
+			return takeBatch(process(), indexValueMap, version => name === 'regular' || isFresh(version))
 		} catch (error) {
 			if (error instanceof Error && error.name === 'AppStateKeyNotFound') {
 				const missingKeyIds = ids.filter(id => !candidates.has(id))
@@ -331,12 +335,12 @@ export const applyAppStatePage = async (
 		const process = () => {
 			const { keys, bytes } = encoded!
 			encoded = undefined
-			return processBatch(toNumber(version?.version), () =>
+			return processBatch(toNumber(version?.version), {}, () =>
 				processAppStateSnapshot(name, bytes, keys, verification.snapshot)
 			)
 		}
 
-		if (isLong) await readInSteps(process, readBatch)
+		if (isLong) await readInSteps(process, readBatch, isActive)
 		else readBatch(process())
 	}
 
@@ -352,7 +356,7 @@ export const applyAppStatePage = async (
 		}
 
 		const keys = keysFor(patch.mutations)
-		const batch = processBatch(toNumber(patch.version?.version), () =>
+		const batch = processBatch(toNumber(patch.version?.version), state.indexValueMap, () =>
 			processAppStatePatch(
 				name,
 				proto.SyncdPatch.encode(patch).finish(),

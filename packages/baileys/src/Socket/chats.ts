@@ -1398,7 +1398,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 						rebuild ? { snapshot: true, patch: true } : appStateMacVerification,
 						initialVersion,
 						// a page that fails is requested again
-						true
+						true,
+						() => isAppStateConnectionActive(connection)
 					)
 					if (!isAppStateConnectionActive(connection)) return undefined
 					// a snapshot we asked for can be older than the damaged local state, the patches after it catch up

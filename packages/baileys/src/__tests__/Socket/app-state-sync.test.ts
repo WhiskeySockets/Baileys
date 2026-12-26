@@ -432,6 +432,26 @@ describe('app-state snapshot recovery and 409 conflict retry', () => {
 			for (const { saved, synced } of accounts) expect(await saved()).toEqual(synced)
 		})
 
+		it('does no more work for a connection that closed while it waited', async () => {
+			const process = jest.spyOn(AppStateBatch.prototype, 'addedMacs')
+			const decode = jest.spyOn(proto.SyncActionData, 'decode')
+			cleanup.push(() => (process.mockRestore(), decode.mockRestore()))
+			const work: number[][] = []
+			for (const pause of [1, 2]) {
+				const test = await start(pause, () => test.connection(false))
+				process.mockClear()
+				decode.mockClear()
+				await test.sync()
+				expect(await test.saved()).toBeUndefined()
+				work.push([process.mock.calls.length, decode.mock.calls.length])
+			}
+
+			expect(work).toEqual([
+				[0, 0],
+				[1, 0]
+			])
+		})
+
 		it('goes on with the next account when a snapshot can not be read', async () => {
 			const [failed, next] = [await start(0, () => {}), await start(0, () => {})]
 			await failed.state.keys.set({ 'app-state-sync-key': { [keyId]: null } })
