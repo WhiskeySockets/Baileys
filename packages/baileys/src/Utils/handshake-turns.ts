@@ -190,7 +190,13 @@ export const withHandshakeRoom = async <T>(connection: object, decrypt: () => Pr
 		letOthersIn()
 	}
 
-	const timer = runOutsideContext(() => setTimeout(leave, MAX_HOLD_MS))
+	const giveUp = () => {
+		leave()
+		// or they would wait for one another, MAX_OPEN at a time. In a busy process it is only their turn that is late
+		if (!waiting.has(connection)) while (room.waiting.length) letOneIn(room)
+	}
+
+	const timer = runOutsideContext(() => setTimeout(giveUp, MAX_HOLD_MS))
 	timer.unref?.()
 	try {
 		return await decrypt()

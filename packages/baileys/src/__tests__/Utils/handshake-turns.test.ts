@@ -447,14 +447,108 @@ describe('messages that can start a session', () => {
 		await new Promise(resolve => setTimeout(resolve, 2_000))
 		expect(next.started).toBe(0)
 		await new Promise(resolve => setTimeout(resolve, 1_500))
-		// neither the 64 nor the four count any more
-		expect(next.started).toBe(64)
+		// and not once more for every 64 of them
+		expect(next.started).toBe(100)
 		for (const { answer } of [busy, hanging, next]) answer()
 		await Promise.all([busy.done, hanging.done, next.done])
 		const seen = { reading: 0, most: 0 }
 		const all = messages(64, seen)
 		expect(seen.reading).toBe(64)
 		await Promise.all(all)
+	}, 10_000)
+
+	it('go on one after the other while all others hang', async () => {
+		const busy = hang({}, 64)
+		const connection = {}
+		let done = 0
+		const all = Array.from({ length: 10 }, () => withHandshakeRoom(connection, async () => void done++))
+		await idle()
+		expect(done).toBe(10)
+		busy.answer()
+		await Promise.all([busy.done, ...all])
+	})
+
+	it('go on when another connection ends', async () => {
+		const [ends, stays] = [{}, {}]
+		const all = [hang(ends, 64), hang(stays, 4), hang(stays, 10)] as const
+		await idle()
+		expect(all[2].started).toBe(0)
+		endHandshakeTurns(ends)
+		await idle()
+		expect(all[2].started).toBe(10)
+		for (const { answer } of all) answer()
+		await Promise.all(all.map(({ done }) => done))
+	})
+
+	it('do not wait when their connection is over', async () => {
+		const connection = {}
+		endHandshakeTurns(connection)
+		const all = [hang({}, 64), hang(connection, 20)] as const
+		await idle()
+		expect(all[1].started).toBe(20)
+		for (const { answer } of all) answer()
+		await Promise.all(all.map(({ done }) => done))
+	})
+
+	it('of very many connections do not all keep their records in memory either', async () => {
+		let [reading, most] = [0, 0]
+		const four = () => {
+			const connection = {}
+			return Array.from({ length: 4 }, () =>
+				withHandshakeRoom(connection, async () => {
+					most = Math.max(most, ++reading)
+					await undefined
+					await beginHandshake(connection)
+					reading--
+					work(1)
+				})
+			)
+		}
+
+		await Promise.all(Array.from({ length: 100 }, four).flat())
+		expect(most).toBeLessThanOrEqual(64 + 4)
+	})
+
+	it('make room only once when they finish after three seconds', async () => {
+		const connection = {}
+		const late = hang(connection, 4)
+		await new Promise(resolve => setTimeout(resolve, 1_500))
+		const rest = hang(connection, 60)
+		await new Promise(resolve => setTimeout(resolve, 1_700))
+		late.answer()
+		await late.done
+		// the 60 still count
+		const next = hang({}, 10)
+		await idle()
+		expect(next.started).toBe(4)
+		for (const { answer } of [rest, next]) answer()
+		await Promise.all([rest.done, next.done])
+	}, 10_000)
+
+	it('do not all read their records when it is only their turn that comes late', async () => {
+		const busy = hang({}, 64)
+		const connection = {}
+		let [reading, most] = [0, 0]
+		const all = Array.from({ length: 200 }, () =>
+			withHandshakeRoom(connection, async () => {
+				most = Math.max(most, ++reading)
+				await pass()
+				await beginHandshake(connection)
+				reading--
+				work(9)
+			})
+		)
+		// three others are ahead, and take longer than a store may hang
+		const others = Array.from({ length: 3 }, async () => {
+			await takeHandshakeTurn({})
+			work(9)
+			const until = Date.now() + 1_100
+			while (Date.now() < until);
+		})
+		await Promise.all([...others, ...all])
+		expect(most).toBeLessThanOrEqual(64 + 4)
+		busy.answer()
+		await busy.done
 	}, 10_000)
 
 	it('do not wait for other connections whose store hangs', async () => {
