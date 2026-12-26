@@ -1,6 +1,6 @@
 import { jest } from '@jest/globals'
 import { randomBytes } from 'crypto'
-import { promises as fs } from 'fs'
+import nodeFs, { promises as fs } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { Readable } from 'stream'
@@ -78,24 +78,28 @@ describe('sending the same file again', () => {
 	it('uploads files, streams and large Buffers once, and removes their temporary files', async () => {
 		const { upload, paths } = makeUploader()
 		const content = randomBytes(3 * 1024 * 1024)
-		const directory = await fs.mkdtemp(join(tmpdir(), 'sent-uploads-'))
-		const path = join(directory, 'file.bin')
+		const path = join(tmpdir(), `sent-uploads-${process.pid}.bin`)
 		await fs.writeFile(path, content)
-		const { TMPDIR } = process.env
-		process.env.TMPDIR = directory
+		const written: string[] = []
+		const { open } = nodeFs
+		const spy = jest.spyOn(nodeFs, 'open').mockImplementation((...args: Parameters<typeof open>) => {
+			if ((args[1] as unknown) === 'w') written.push(String(args[0]))
+			return open(...args)
+		})
 		try {
 			for (const document of [{ url: path }, { stream: Readable.from([content]) }, content]) {
 				const { documentMessage } = await send({ document, mimetype }, upload)
 				expect(documentMessage!.directPath).toBe('/v/1')
 			}
-
-			expect(paths).toHaveLength(1)
-			expect(await fs.readdir(directory)).toEqual(['file.bin'])
 		} finally {
-			if (TMPDIR === undefined) delete process.env.TMPDIR
-			else process.env.TMPDIR = TMPDIR
-			await fs.rm(directory, { recursive: true })
+			spy.mockRestore()
+			await fs.unlink(path)
 		}
+
+		expect(paths).toHaveLength(1)
+		// they are only known after they are encrypted
+		expect(written).toHaveLength(3)
+		expect(written.filter(file => nodeFs.existsSync(file))).toEqual([])
 	})
 
 	it('shares one upload between messages sent at once', async () => {
@@ -175,7 +179,7 @@ describe('sending the same file again', () => {
 		const { upload, paths } = makeUploader()
 		const image = { image: Buffer.alloc(500, 1), jpegThumbnail: 'AAAA' }
 		await send(image, upload)
-		await send(content as AnyMediaMessageContent, upload, options)
+		await send(content, upload, options)
 		expect(paths).toHaveLength(2)
 		await send(image, upload)
 		expect(paths).toHaveLength(2)
