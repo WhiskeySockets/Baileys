@@ -798,6 +798,8 @@ export const makeSocket = (config: SocketConfig) => {
 	let offlineCatchUpActive = false
 	/** offline stanzas received since the last offline_batch request */
 	let offlineStanzasSinceRequest = 0
+	/** when the last offline_batch request was made, by the monotonic clock */
+	let offlineBatchRequestedAt = 0
 	let offlineBatchTimer: NodeJS.Timeout | undefined
 	/** true once the current connection has ended (or before the first one starts) */
 	let closed = !autoConnect
@@ -2056,6 +2058,7 @@ export const makeSocket = (config: SocketConfig) => {
 	 */
 	const requestOfflineBatch = async () => {
 		offlineStanzasSinceRequest = 0
+		offlineBatchRequestedAt = performance.now()
 		try {
 			await sendNode({
 				tag: 'ib',
@@ -2085,23 +2088,36 @@ export const makeSocket = (config: SocketConfig) => {
 		offlineBatchTimer = undefined
 	}
 
-	/** counts a stanza of the offline catch-up and asks for the next batch once the current one stops arriving */
+	/**
+	 * Counts a stanza of the offline catch-up and asks for the next batch: as soon as this one is complete, or once it
+	 * stops arriving, as the server may send fewer.
+	 */
 	const noteOfflineStanza = (frame: BinaryNode) => {
 		if (!offlineCatchUpActive || frame.attrs?.offline === undefined) {
 			return
 		}
 
 		offlineStanzasSinceRequest += 1
-		clearTimeout(offlineBatchTimer)
-		offlineBatchTimer = setTimeout(() => {
-			offlineBatchTimer = undefined
-			if (closed || !offlineCatchUpActive || !offlineStanzasSinceRequest) {
-				return
-			}
+		// the timer for the next batch is set already
+		if (offlineStanzasSinceRequest > OFFLINE_BATCH_SIZE && offlineBatchTimer) {
+			return
+		}
 
-			logger.debug({ received: offlineStanzasSinceRequest }, 'requesting next offline batch')
-			void requestOfflineBatch()
-		}, OFFLINE_BATCH_DEBOUNCE_MS)
+		const isComplete = offlineStanzasSinceRequest >= OFFLINE_BATCH_SIZE
+		const sinceRequest = isComplete ? performance.now() - offlineBatchRequestedAt : 0
+		clearTimeout(offlineBatchTimer)
+		offlineBatchTimer = setTimeout(
+			() => {
+				offlineBatchTimer = undefined
+				if (closed || !offlineCatchUpActive || !offlineStanzasSinceRequest) {
+					return
+				}
+
+				logger.debug({ received: offlineStanzasSinceRequest }, 'requesting next offline batch')
+				void requestOfflineBatch()
+			},
+			Math.max(OFFLINE_BATCH_DEBOUNCE_MS - sinceRequest, 0)
+		)
 	}
 
 	ws.on('CB:ib,,offline_preview', async (node: BinaryNode) => {

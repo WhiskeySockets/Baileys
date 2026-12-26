@@ -63,7 +63,7 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 	WebSocketClient: FakeSocketClient
 }))
 
-const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
+const { DEFAULT_CONNECTION_CONFIG, OFFLINE_BATCH_SIZE } = await import('../../Defaults')
 const { makeSocket } = await import('../../Socket/socket')
 const { makeSession } = await import('../TestUtils/session')
 
@@ -81,7 +81,7 @@ const isBatchRequest = async (data: Uint8Array) => {
 
 /** decodeBinaryNode is async, so the fake client compares against the encoded request instead */
 const encodedBatchRequest = Buffer.from(
-	encodeBinaryNode({ tag: 'ib', attrs: {}, content: [{ tag: 'offline_batch', attrs: { count: '100' } }] })
+	encodeBinaryNode({ tag: 'ib', attrs: {}, content: [{ tag: 'offline_batch', attrs: { count: OFFLINE_BATCH_SIZE.toString() } }] })
 )
 const looksLikeBatchRequest = (data: Uint8Array) => encodedBatchRequest.equals(Buffer.from(data))
 
@@ -167,12 +167,57 @@ describe('offline catch-up batches', () => {
 		const { receive, batchRequests, teardown } = await setup()
 		try {
 			await receive([offlinePreview])
-			await receive(offlineBatch(100))
+			await receive(offlineBatch(OFFLINE_BATCH_SIZE))
 			expect(await batchRequests()).toBe(2)
 
-			await receive(offlineBatch(100, 100))
+			await receive(offlineBatch(OFFLINE_BATCH_SIZE, OFFLINE_BATCH_SIZE))
 			expect(await batchRequests()).toBe(3)
 		} finally {
+			await teardown()
+		}
+	})
+
+	it('requests a complete batch right away, but not within 100 ms of the last request', async () => {
+		const { ws, receive, batchRequests, teardown } = await setup()
+		const deliver = async (frames: BinaryNode[]) => {
+			nextFrames = frames
+			ws.emit('message', Buffer.alloc(0))
+			await jest.advanceTimersByTimeAsync(0)
+		}
+
+		try {
+			jest.useFakeTimers()
+			nextFrames = [offlinePreview]
+			ws.emit('message', Buffer.alloc(0))
+			await jest.advanceTimersByTimeAsync(0)
+			expect(await batchRequests()).toBe(1)
+
+			// complete 40 ms after the request: the rest of the 100 ms is waited for
+			await jest.advanceTimersByTimeAsync(40)
+			await deliver(offlineBatch(OFFLINE_BATCH_SIZE))
+			await jest.advanceTimersByTimeAsync(30)
+			// more stanzas do not put the request off
+			await deliver(offlineBatch(10, OFFLINE_BATCH_SIZE))
+			await jest.advanceTimersByTimeAsync(29)
+			expect(await batchRequests()).toBe(1)
+			await jest.advanceTimersByTimeAsync(1)
+			expect(await batchRequests()).toBe(2)
+
+			// complete 150 ms after the request: nothing to wait for
+			await deliver(offlineBatch(OFFLINE_BATCH_SIZE - 2, 500))
+			await jest.advanceTimersByTimeAsync(90)
+			await deliver(offlineBatch(1, 900))
+			await jest.advanceTimersByTimeAsync(60)
+			expect(await batchRequests()).toBe(2)
+			await deliver(offlineBatch(1, 901))
+			await jest.advanceTimersByTimeAsync(1)
+			expect(await batchRequests()).toBe(3)
+
+			// and nothing is asked for twice
+			await jest.advanceTimersByTimeAsync(1000)
+			expect(await batchRequests()).toBe(3)
+		} finally {
+			jest.useRealTimers()
 			await teardown()
 		}
 	})
@@ -238,7 +283,7 @@ describe('offline catch-up batches', () => {
 		try {
 			await receive([offlinePreview])
 			ws.failNext = looksLikeBatchRequest
-			await receive(offlineBatch(100))
+			await receive(offlineBatch(OFFLINE_BATCH_SIZE))
 			expect(ws.failNext).toBeUndefined()
 			expect(await batchRequests()).toBe(2)
 		} finally {
