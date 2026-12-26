@@ -18,7 +18,7 @@ import { Curve, signedKeyPair } from './crypto'
 import { delay, generateRegistrationId } from './generics'
 import { type LockRef, makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
-import { memberInsert, withMemberInsert } from './member-pairs'
+import { memberInsert, withMemberInsert, withSessionWatch } from './member-pairs'
 import { PreKeyManager } from './pre-key-manager'
 import { SignalKeyCache } from './signal-key-cache'
 
@@ -405,6 +405,10 @@ export const addTransactionCapability = (
 	const watch = createStoreWatchdog(logger)
 	const readStore: SignalKeyStore['get'] = async (type, ids) => watch('get', [type], state.get(type, ids))
 	const preKeyManager = new PreKeyManager({ get: readStore, set: data => state.set(data) }, logger)
+	/** the locks of each `transactWith` that waits or runs right now */
+	const inUse = new Set<LockRef[]>()
+	/** for each session watch: the locks in use since it began */
+	const watches = new Set<Set<LockRef[]>>()
 
 	/**
 	 * Check if currently in a transaction
@@ -631,6 +635,8 @@ export const addTransactionCapability = (
 			const withLocks = <R>(refs: LockRef[], run: () => Promise<R>) =>
 				locks().withLocks(refs, run, { later: !!existing })
 
+			inUse.add(lockRefs)
+			for (const seen of watches) seen.add(lockRefs)
 			return withLocks(lockRefs, async () => {
 				if (existing) {
 					// Nested transaction — share outer's ctx, mark the newly held
@@ -639,6 +645,7 @@ export const addTransactionCapability = (
 					try {
 						return await work()
 					} finally {
+						inUse.delete(lockRefs)
 						for (const k of newLockKeys) existing.heldLocks.delete(k)
 					}
 				}
@@ -663,6 +670,8 @@ export const addTransactionCapability = (
 					ctx.sealed = true
 					logger.error({ err }, 'transactWith failed, rolling back')
 					throw err
+				} finally {
+					inUse.delete(lockRefs)
 				}
 			})
 		},
@@ -683,6 +692,24 @@ export const addTransactionCapability = (
 				}
 			: {})
 	}
+	withSessionWatch(keys, async work => {
+		const seen = new Set(inUse)
+		watches.add(seen)
+		try {
+			await work()
+		} finally {
+			watches.delete(seen)
+		}
+
+		const users = new Set<string>()
+		for (const refs of seen) {
+			// a move to a LID leaves nothing under the phone number
+			if (refs.some(({ namespace }) => namespace === 'device-list')) continue
+			for (const { namespace, id } of refs) if (namespace === 'session') users.add(id.split(/[._]/, 1)[0]!)
+		}
+
+		return users
+	})
 	if (!memberInsert(state)) return keys
 	return withMemberInsert(keys, async members => {
 		if (isInTransaction()) return

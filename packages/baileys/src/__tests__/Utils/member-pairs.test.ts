@@ -4,7 +4,7 @@ import P from 'pino'
 import { LIDMappingStore } from '../../Signal/lid-mapping'
 import type { SignalDataSet, SignalKeyStore } from '../../Types'
 import { addTransactionCapability, makeCacheableSignalKeyStore } from '../../Utils/auth-utils'
-import { type Member, memberInsert, withMemberInsert } from '../../Utils/member-pairs'
+import { type Member, memberInsert, watchSessions, withMemberInsert } from '../../Utils/member-pairs'
 import { TtlCache } from '../../Utils/ttl-cache'
 
 const logger = P({ level: 'silent' })
@@ -119,6 +119,25 @@ describe('addTransactionCapability', () => {
 		expect(insert).toHaveBeenCalledTimes(2)
 		insert.mockRejectedValueOnce(new Error('disk full'))
 		await expect(memberInsert(inTransactions(store))!(members)).rejects.toThrow('disk full')
+	})
+
+	it('stops watching sessions after a list, also after one that failed', async () => {
+		const keys = inTransactions(makeStore().store)
+		const records = [
+			{ type: 'session', id: '100.0' },
+			{ type: 'sender-key', id: '101.0' }
+		] as const
+		const change = () => keys.transactWith({ records }, async () => {})
+		expect(await watchSessions(keys, change)).toEqual(new Set(['100']))
+		await expect(watchSessions(keys, () => Promise.reject(new Error('disk full')))).rejects.toThrow('disk full')
+		const add = jest.spyOn(Set.prototype, 'add')
+		await change()
+		const kept = add.mock.calls.filter(
+			([value]) => Array.isArray(value) && value.some(ref => ref.namespace === 'session')
+		)
+		add.mockRestore()
+		// only the list of the transactions that run right now
+		expect(kept).toHaveLength(1)
 	})
 })
 

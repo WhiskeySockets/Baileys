@@ -21,3 +21,13 @@ export const memberInsert = (keys: SignalKeyStore) => {
 	const saved = inserts.get(keys)
 	if (saved?.get === keys.get && saved.set === keys.set) return saved.insert
 }
+
+/** Runs work, and gives the users whose sessions a transaction may have changed in the meantime. */
+type SessionWatch = (work: () => Promise<void>) => Promise<Set<string>>
+
+const sessionWatches = new WeakMap<SignalKeyStore, SessionWatch>()
+
+export const withSessionWatch = (keys: SignalKeyStore, watch: SessionWatch) => void sessionWatches.set(keys, watch)
+
+/** Only for a store that `addTransactionCapability` made. */
+export const watchSessions = (keys: SignalKeyStore, work: () => Promise<void>) => sessionWatches.get(keys)!(work)

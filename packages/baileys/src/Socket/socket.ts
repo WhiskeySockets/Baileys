@@ -60,6 +60,7 @@ import {
 import { LiveMap } from '../Utils/live-map'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
+import { watchSessions } from '../Utils/member-pairs'
 import { makePreKeyDigestCheck, reserveRepairPreKeyIds } from '../Utils/prekey-digest'
 import {
 	assertNodeErrorFree,
@@ -604,7 +605,16 @@ export const makeSocket = (config: SocketConfig) => {
 				makeSignalRepository === makeLibSignalRepository &&
 				signalRepository.pnsWithSession === preflight &&
 				signalRepository.migrateSession === migrate
-			return lidMapping.storeLIDPNMappings(pairs, { moveSessions, fresh })
+			const changed = await watchSessions(keys, () => lidMapping.storeLIDPNMappings(pairs, { moveSessions, fresh }))
+			// A message may have saved a session under a number after the check and before the pair was there. If it is still
+			// being saved, the move waits for it.
+			for (const { pn } of pairs) {
+				if (!changed.has(jidDecode(pn)?.user ?? '')) continue
+				const lid = await lidMapping.getLIDForPN(pn, { useUSync: false })
+				if (lid) await signalRepository.migrateSession(pn, lid)
+			}
+
+			return
 		}
 
 		// A custom repository may implement neither batching nor a session preflight.
