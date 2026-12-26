@@ -470,16 +470,9 @@ describe('encrypt notification from the server', () => {
 			const failed = await answerNext(sock, ws, isPreKeyUpload, [
 				{ tag: 'error', attrs: { code: '500', text: 'internal' } }
 			])
-			// another try has the same ID, so it is found by its place
-			const uploads = async () => (await sentNodes(ws)).filter(isPreKeyUpload)
-			for (const deadline = Date.now() + 10_000; Date.now() < deadline && (await uploads()).length < 2; ) {
-				await new Promise(resolve => setTimeout(resolve, 5))
-			}
-
-			const [, upload] = await uploads()
-			await answerNext(sock, ws, isPreKeyUpload)
+			const upload = await answerNext(sock, ws, node => isPreKeyUpload(node) && node.attrs.id !== failed.attrs.id)
 			await repairing
-			for (const node of [failed, upload!]) {
+			for (const node of [failed, upload]) {
 				const id = getBinaryNodeChild(getBinaryNodeChild(node, 'skey'), 'id')!.content as Uint8Array
 				expect(Buffer.from(id).readUIntBE(0, 3)).toBe(77)
 			}
