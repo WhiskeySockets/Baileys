@@ -63,7 +63,11 @@ async function resolveSignalAddressId(id: string, lidMapping: LIDMappingStore): 
 	const [user, domainType_] = deviceId!.split('_')
 	const domainType = parseInt(domainType_ || '0')
 
-	if (domainType === WAJIDDomains.LID || domainType === WAJIDDomains.HOSTED_LID) return id
+	if (domainType === WAJIDDomains.LID || domainType === WAJIDDomains.HOSTED_LID) {
+		// saving a pair moves the session here; the check is private, as apps can have a pair store of their own type
+		if (lidMapping['isSaving']) await lidMapping.settle?.([`${user}@lid`])
+		return id
+	}
 
 	const pnJid = `${user!}${device !== '0' ? `:${device}` : ''}@${domainType === WAJIDDomains.HOSTED ? 'hosted' : 's.whatsapp.net'}`
 	const lidForPN = await lidMapping.getLIDForPN(pnJid)
@@ -73,6 +77,9 @@ async function resolveSignalAddressId(id: string, lidMapping: LIDMappingStore): 
 
 	return id
 }
+
+/** Fewer rows than this aren't worth another call to the key store. */
+const MIN_SESSIONS_PER_READ = 1_000
 
 /** group (`123-456@g.us`, `120363...@g.us`) and broadcast (`status@broadcast`, `123@broadcast`) JIDs */
 const SENDER_KEY_GROUP_ID = /^(?:\d+(?:-\d+)?@g\.us|(?:status|\d+)@broadcast)$/
@@ -157,18 +164,18 @@ export function makeLibSignalRepository(
 	// the only record of which devices we talk to. Built once, on the first
 	// migration that needs it, from stores that can list ids.
 	let legacyPnDevices: Promise<Map<string, string[]>> | undefined
-	const devicesFromSessionIds = (user: string): Promise<string[] | undefined> => {
+	const devicesFromSessionIds = () => {
 		const listIds = auth.keys.listIds?.bind(auth.keys)
-		if (!listIds) return Promise.resolve(undefined)
+		if (!listIds) return undefined
 		legacyPnDevices ??= (async () => {
 			const index = new Map<string, string[]>()
 			for await (const id of listIds('session')) {
-				const match = /^(\d+)\.(\d+)$/.exec(id)
+				const match = /^(\d+)(?:_128)?\.(\d+)(?:_status)?$/.exec(id)
 				if (!match) continue
 				const [, pnUser, device] = match
 				const devices = index.get(pnUser!)
-				if (devices) devices.push(device!)
-				else index.set(pnUser!, [device!])
+				if (!devices) index.set(pnUser!, [device!])
+				else if (!devices.includes(device!)) devices.push(device!)
 			}
 
 			return index
@@ -176,7 +183,7 @@ export function makeLibSignalRepository(
 			legacyPnDevices = undefined
 			throw error
 		})
-		return legacyPnDevices.then(index => index.get(user))
+		return legacyPnDevices
 	}
 
 	const isReadableOpenRow = (row: LegacySessionRecord): boolean => {
@@ -440,23 +447,68 @@ export function makeLibSignalRepository(
 			lidMapping.close()
 		},
 
-		async pnsWithSession(pns) {
-			const candidates = pns.flatMap(pn => {
+		async pnsWithSession(pns, { confirmDevices = false } = {}) {
+			const candidates: { pn: string; user: string; device: number; end: number }[] = []
+			const users = new Set<string>()
+			for (const pn of pns) {
 				const { user, device = 0 } = jidDecode(pn) ?? {}
-				if (!user) return []
-				// like migrateSession: the primary device and the one the JID names
-				const rows = [`${user}.0`, `${user}.${device}`]
-				if (device === 99) rows.push(`${user}_${WAJIDDomains.HOSTED}.99`)
-				return [{ pn, user, sessionIds: [...rows, ...rows.map(statusSessionId)] }]
-			})
-			const [deviceLists, sessions] = await Promise.all([
-				parsedKeys.get('device-list', [...new Set(candidates.map(({ user }) => user))]),
-				parsedKeys.get('session', [...new Set(candidates.flatMap(({ sessionIds }) => sessionIds))])
-			])
+				if (!user) continue
+				candidates.push({ pn, user, device, end: 0 })
+				users.add(user)
+			}
+
+			// A known device need not have a session. Check every possible row
+			// together, then take migration locks only for contacts with a row.
+			const deviceLists = await parsedKeys.get('device-list', [...users])
+			let legacy: Map<string, string[]> | undefined
+			const ids: string[] = []
+			const add = (id: string) => ids.push(id, statusSessionId(id))
+			for (const candidate of candidates) {
+				const { user, device } = candidate
+				const list = deviceLists[user]
+				add(`${user}.0`)
+				if (device !== 0) add(`${user}.${device}`)
+				if (device === 99) add(`${user}_${WAJIDDomains.HOSTED}.99`)
+				if (confirmDevices) {
+					let devices = list
+					if (!list?.includes('0')) {
+						legacy ??= (await devicesFromSessionIds()) ?? new Map()
+						const older = legacy.get(user)
+						if (older) devices = list ? [...list, ...older] : older
+					}
+
+					for (const other of devices ?? []) {
+						if (other === '0' || other === String(device)) continue
+						add(`${user}.${other}`)
+						if (+other === 99) add(`${user}_${WAJIDDomains.HOSTED}.99`)
+					}
+				}
+
+				candidate.end = ids.length
+			}
+
+			// Members with several known devices have many rows. Ask for no more at once than for the pairs of a list.
+			const rowsPerRead = Math.max(2 * candidates.length, MIN_SESSIONS_PER_READ)
+			const sessions = new Set<string>()
+			for (let i = 0; i < ids.length; i += rowsPerRead) {
+				const rows = await parsedKeys.get('session', ids.slice(i, i + rowsPerRead))
+				// a store may give null for what it doesn't have
+				for (const id in rows) if (rows[id]) sessions.add(id)
+			}
+
 			const found: string[] = []
-			for (const { pn, user, sessionIds } of candidates) {
-				if (deviceLists[user] || sessionIds.some(id => sessions[id]) || (await devicesFromSessionIds(user))) {
+			let at = 0
+			for (const { pn, user, end } of candidates) {
+				let hasSession = false
+				for (; at < end; at++) {
+					if (sessions.has(ids[at]!)) hasSession = true
+				}
+
+				if (hasSession || (!confirmDevices && deviceLists[user])) {
 					found.push(pn)
+				} else if (!confirmDevices) {
+					legacy ??= (await devicesFromSessionIds()) ?? new Map()
+					if (legacy.has(user)) found.push(pn)
 				}
 			}
 
@@ -480,7 +532,7 @@ export function makeLibSignalRepository(
 			const devices = new Set(
 				userDevices?.includes('0')
 					? userDevices
-					: [...(userDevices ?? []), ...((await devicesFromSessionIds(pn.user)) ?? ['0'])]
+					: [...(userDevices ?? []), ...((await devicesFromSessionIds())?.get(pn.user) ?? ['0'])]
 			)
 			devices.add(String(pn.device ?? 0))
 			const sessionIds: string[] = []

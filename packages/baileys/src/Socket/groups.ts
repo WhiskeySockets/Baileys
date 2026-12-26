@@ -87,10 +87,12 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 	const sock = makeChatsSocket(config)
 	const { authState, ev, query, upsertMessage, learnUsernames, learnLIDMappings } = sock
 
-	const storeLidMappings = async (pairs: LIDMapping[]) => {
-		await learnLIDMappings(pairs).catch(err =>
+	const storeLidMappings = async (...args: Parameters<typeof learnLIDMappings>) => {
+		await learnLIDMappings(...args).catch(err => {
+			// what still waited is lost, so whoever asked has to ask again
+			if (args[1]?.inTurn && !sock.ws.isOpen) throw err
 			config.logger.warn({ err }, 'failed to store LID-PN mappings from group metadata')
-		)
+		})
 	}
 
 	const groupQuery = async (jid: string, type: 'get' | 'set', content: BinaryNode[]) =>
@@ -207,7 +209,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 			config.logger.warn({ groups: truncatedGroups }, 'large participating groups came back truncated again')
 		}
 
-		await storeLidMappings(lidMappings)
+		await storeLidMappings(lidMappings, { inTurn: true })
 		sock.ev.emit('groups.update', Object.values(data))
 
 		return data
@@ -789,20 +791,18 @@ export const extractGroupMetadata = (result: BinaryNode) => {
 		ephemeralTrigger: trigger ? Number(trigger) : undefined,
 		...(memberShareGroupHistoryMode ? { memberShareGroupHistoryMode } : {}),
 		participants: getBinaryNodeChildren(group, 'participant').map(({ attrs }) => {
-			return {
+			const member: GroupParticipant = {
 				id: attrs.jid!,
-				...(attrs.error ? { error: attrs.error } : {}),
-				...(attrs.join_time ? { joinTime: Number(attrs.join_time) } : {}),
-				...(attrs.group_history_sent === 'true'
-					? { historySentState: 'HISTORY_SENT' }
-					: attrs.group_history_sent === 'false'
-						? { historySentState: 'HISTORY_NOT_SENT' }
-						: {}),
 				phoneNumber: isLidJid(attrs.jid) && isPnJid(attrs.phone_number) ? attrs.phone_number : undefined,
 				lid: isPnJid(attrs.jid) && isLidJid(attrs.lid) ? attrs.lid : undefined,
 				username: attrs.participant_username || attrs.username || undefined,
 				admin: (attrs.type || null) as GroupParticipant['admin']
 			}
+			if (attrs.error) member.error = attrs.error
+			if (attrs.join_time) member.joinTime = Number(attrs.join_time)
+			if (attrs.group_history_sent === 'true') member.historySentState = 'HISTORY_SENT'
+			else if (attrs.group_history_sent === 'false') member.historySentState = 'HISTORY_NOT_SENT'
+			return member
 		}),
 		ephemeralDuration: eph ? +eph : undefined
 	}

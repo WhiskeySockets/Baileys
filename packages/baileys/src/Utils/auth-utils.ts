@@ -18,6 +18,7 @@ import { Curve, signedKeyPair } from './crypto'
 import { delay, generateRegistrationId } from './generics'
 import { type LockRef, makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
+import { afterTransaction, memberInsert, withMemberInsert, withSessionWatch } from './member-pairs'
 import { PreKeyManager } from './pre-key-manager'
 import { SignalKeyCache } from './signal-key-cache'
 
@@ -38,9 +39,14 @@ interface TransactionContext {
 	heldLocks: Set<string>
 	/** Sealed by `transactWith` after the work() promise resolves; further writes from detached async become no-ops. */
 	sealed: boolean
+	/** what runs once everything is saved or undone */
+	afterTransaction?: ((isCommitted: boolean) => void)[]
 }
 
 const LEGACY_NAMESPACE = '__legacy__'
+// The built-in cache reads and publishes a mapping batch synchronously. A single
+// lock protects both directions, including writes mixed with other key types.
+const MAPPING_LOCK = { namespace: 'lid-mapping', id: '' }
 
 /**
  * Build the canonical heldLocks key. Uses the same `\0` (NUL) separator
@@ -72,11 +78,15 @@ export function makeCacheableSignalKeyStore(
 	const builtIn = new SignalKeyCache(DEFAULT_CACHE_TTLS.SIGNAL_STORE)
 	const cache: CacheStore = _cache ?? builtIn
 
-	const cacheLocks = makeLockManager()
+	// Reads from the built-in cache need no lock manager until the first write.
+	let cacheLocks: ReturnType<typeof makeLockManager> | undefined
+	const locks = () => (cacheLocks ??= makeLockManager())
 	/** goes up when records leave the cache, so a read that began before doesn't put an old value back */
 	let removals = 0
 	/** goes up before and after the store is cleared, as nobody knows if a save in between came before or after it */
 	let clears = 0
+	/** the pairs of each save that is running or waits for its turn, while the built-in cache is used */
+	const pairSaves: NonNullable<SignalDataSet['lid-mapping']>[] = []
 
 	function getUniqueId(type: string, id: string) {
 		return `${type}.${id}`
@@ -93,18 +103,30 @@ export function makeCacheableSignalKeyStore(
 		whileFree: (id: string, key: string) => void,
 		whileLocked: (id: string, key: string) => Promise<void>
 	) => {
+		if (!_cache && type === 'lid-mapping') {
+			const read = () => {
+				for (const id of ids) whileFree(id, getUniqueId(type, id))
+			}
+
+			// The pairs share one lock, and a save has it for as long as the store takes. So only a read of a pair that is
+			// being saved waits for it, not the messages of everybody else.
+			if (ids.some(id => pairSaves.some(pairs => id in pairs))) await locks().withLock(MAPPING_LOCK, read)
+			else read()
+			return
+		}
+
 		const waiting: Promise<void>[] = []
 		for (const id of ids) {
 			const ref = { namespace: type, id }
 			const key = getUniqueId(type, id)
-			if (!_cache && cacheLocks.isFree?.(ref)) whileFree(id, key)
-			else waiting.push(cacheLocks.withLock(ref, () => whileLocked(id, key)))
+			if (!_cache && (!cacheLocks || cacheLocks.isFree?.(ref))) whileFree(id, key)
+			else waiting.push(locks().withLock(ref, () => whileLocked(id, key)))
 		}
 
 		if (waiting.length) await Promise.all(waiting)
 	}
 
-	return {
+	const keys: SignalKeyStore = {
 		async get(type, ids) {
 			const data: { [_: string]: SignalDataTypeMap[typeof type] } = {}
 			const idsToFetch: string[] = []
@@ -175,16 +197,25 @@ export function makeCacheableSignalKeyStore(
 			// deadlock against concurrent overlapping `set` calls.
 			const refs: { namespace: string; id: string }[] = []
 			for (const type in data) {
+				if (!_cache && type === 'lid-mapping') {
+					refs.push(MAPPING_LOCK)
+					continue
+				}
+
 				for (const id in data[type as keyof SignalDataTypeMap]) {
 					refs.push({ namespace: type, id })
 				}
 			}
 
-			await cacheLocks.withLocks(refs, async () => {
+			const save = async () => {
 				const clearsBefore = clears
 				const forget = () => {
 					removals++
-					return Promise.allSettled(refs.map(async ({ namespace, id }) => cache.del(getUniqueId(namespace, id))))
+					if (_cache)
+						return Promise.allSettled(refs.map(async ({ namespace, id }) => cache.del(getUniqueId(namespace, id))))
+					for (const type in data) {
+						for (const id in data[type as keyof SignalDataTypeMap]) builtIn.del(getUniqueId(type, id))
+					}
 				}
 
 				// Durable store FIRST. If it throws, nobody knows what was
@@ -214,9 +245,12 @@ export function makeCacheableSignalKeyStore(
 						// any later writes from sibling adapters until TTL.
 						if (value === null || value === undefined) {
 							removals++
-							await cache.del(getUniqueId(type, id))
-						} else {
+							if (_cache || type !== 'lid-mapping') await cache.del(getUniqueId(type, id))
+							else builtIn.del(getUniqueId(type, id))
+						} else if (_cache || type !== 'lid-mapping') {
 							await cache.set(getUniqueId(type, id), value)
+						} else {
+							builtIn.set(getUniqueId(type, id), value)
 						}
 
 						updated += 1
@@ -227,7 +261,17 @@ export function makeCacheableSignalKeyStore(
 				if (clears !== clearsBefore) await forget()
 
 				logger?.trace({ keys: updated }, 'updated cache after durable write')
-			})
+			}
+
+			const pairs = _cache ? undefined : data['lid-mapping']
+			if (!pairs) return locks().withLocks(refs, save)
+
+			pairSaves.push(pairs)
+			try {
+				await locks().withLocks(refs, save)
+			} finally {
+				pairSaves.splice(pairSaves.indexOf(pairs), 1)
+			}
 		},
 		async clear() {
 			// when this fails, nothing is deleted
@@ -257,6 +301,26 @@ export function makeCacheableSignalKeyStore(
 				}
 			: {})
 	}
+
+	if (_cache || !memberInsert(store)) return keys
+	return withMemberInsert(keys, members =>
+		locks().withLock(MAPPING_LOCK, async () => {
+			const insert = memberInsert(store)
+			if (!insert) return
+			// A confirmed fresh pair goes straight into the caller's mapping cache.
+			// Invalidate older in-flight reads rather than keeping a second copy here.
+			const known = await insert(members)
+			if (known) {
+				removals++
+				for (const { pnUser, lidUser } of members) {
+					builtIn.del(getUniqueId('lid-mapping', pnUser))
+					builtIn.del(getUniqueId('lid-mapping', `${lidUser}_reverse`))
+				}
+			}
+
+			return known
+		})
+	)
 }
 
 /** How long a key store call may take before it is logged */
@@ -338,10 +402,34 @@ export const addTransactionCapability = (
 			return sharedTxStorage.run(contexts, work)
 		}
 	}
-	const locks = makeLockManager()
+	let transactionLocks: ReturnType<typeof makeLockManager> | undefined
+	const locks = () => (transactionLocks ??= makeLockManager())
 	const watch = createStoreWatchdog(logger)
 	const readStore: SignalKeyStore['get'] = async (type, ids) => watch('get', [type], state.get(type, ids))
 	const preKeyManager = new PreKeyManager({ get: readStore, set: data => state.set(data) }, logger)
+	/**
+	 * The locks of each `transactWith` and plain `set` that waits or runs right now. Every message adds and removes some, so
+	 * this is an array and not a Set, and the empty one stays: neither has to make a new table each time.
+	 */
+	const inUse: LockRef[][] = [[]]
+	/** for each session watch: the users whose sessions may have changed since it began */
+	const watches = new Set<Set<string>>()
+	const addUsers = (users: Set<string>, refs: LockRef[]) => {
+		// a move to a LID leaves nothing under the phone number
+		if (refs.some(({ namespace }) => namespace === 'device-list')) return
+		for (const { namespace, id } of refs) if (namespace === 'session') users.add(id.split(/[._]/, 1)[0]!)
+	}
+
+	const noteUse = (refs: LockRef[]) => {
+		inUse.push(refs)
+		if (watches.size) for (const users of watches) addUsers(users, refs)
+	}
+
+	/** Call it once for all that `noteUse` was called with. */
+	const noteEnd = (refs: LockRef[]) => {
+		const last = inUse.pop()!
+		if (last !== refs) inUse[inUse.indexOf(refs)] = last
+	}
 
 	/**
 	 * Check if currently in a transaction
@@ -353,19 +441,24 @@ export const addTransactionCapability = (
 	/**
 	 * Commit transaction with retries
 	 */
-	async function commitWithRetry(mutations: SignalDataSet): Promise<void> {
-		if (Object.keys(mutations).length === 0) {
+	function commitWithRetry(mutations: SignalDataSet): Promise<void> | undefined {
+		const types = Object.keys(mutations)
+		if (types.length === 0) {
 			logger.trace('no mutations in transaction')
 			return
 		}
 
 		logger.trace('committing transaction')
+		// Not awaited here, as this runs for every message and one async function around the save is enough.
+		return retryCommit(types.length, () => watch('set', types, state.set(mutations)))
+	}
 
+	async function retryCommit<T>(mutationCount: number, save: () => Promise<T>): Promise<T | undefined> {
 		for (let attempt = 0; attempt < maxCommitRetries; attempt++) {
 			try {
-				await watch('set', Object.keys(mutations), state.set(mutations))
-				logger.trace({ mutationCount: Object.keys(mutations).length }, 'committed transaction')
-				return
+				const saved = await save()
+				logger.trace({ mutationCount }, 'committed transaction')
+				return saved
 			} catch (error) {
 				const retriesLeft = maxCommitRetries - attempt - 1
 				logger.warn(`failed to commit mutations, retries left=${retriesLeft}`)
@@ -379,7 +472,7 @@ export const addTransactionCapability = (
 		}
 	}
 
-	return {
+	const keys: SignalKeyStoreWithRecordTransaction = {
 		get: async (type, ids) => {
 			const ctx = txStorage.getStore()
 
@@ -398,7 +491,7 @@ export const addTransactionCapability = (
 
 				// Per-type read serialization, same semantic as before but routed
 				// through the canonical LockManager instead of a private PQueue.
-				const fetched = await locks.withLock({ namespace: '__type__', id: type }, () => readStore(type, missing))
+				const fetched = await locks().withLock({ namespace: '__type__', id: type }, () => readStore(type, missing))
 
 				// Update cache
 				ctx.cache[type] = ctx.cache[type] || ({} as any)
@@ -445,7 +538,10 @@ export const addTransactionCapability = (
 					}
 				}
 
-				await locks.withLocks(lockRefs, async () => {
+				// without the device lists, by which a watch knows a move
+				const sessionRefs = lockRefs.filter(({ namespace }) => namespace === 'session')
+				noteUse(sessionRefs)
+				const saving = locks().withLocks(lockRefs, async () => {
 					if ('pre-key' in data) {
 						await preKeyManager.validateDeletions(data, 'pre-key')
 					}
@@ -468,6 +564,12 @@ export const addTransactionCapability = (
 						await watch('set', Object.keys(data), state.set(data))
 					}
 				})
+				try {
+					await saving
+				} finally {
+					noteEnd(sessionRefs)
+				}
+
 				return
 			}
 
@@ -515,7 +617,7 @@ export const addTransactionCapability = (
 				return work()
 			}
 
-			return locks.withLock({ namespace: LEGACY_NAMESPACE, id: key }, async () => {
+			return locks().withLock({ namespace: LEGACY_NAMESPACE, id: key }, async () => {
 				if (existing) {
 					// Nested under an outer transaction we're now properly locked
 					// against. Share the outer's mutation accumulator so all
@@ -542,10 +644,12 @@ export const addTransactionCapability = (
 					const result = await txStorage.run(ctx, work)
 					ctx.sealed = true
 					await commitWithRetry(ctx.mutations)
+					ctx.afterTransaction?.forEach(run => run(true))
 					logger.trace({ dbQueries: ctx.dbQueries }, 'transaction completed')
 					return result
 				} catch (err) {
 					ctx.sealed = true
+					ctx.afterTransaction?.forEach(run => run(false))
 					logger.error({ err }, 'transaction failed, rolling back')
 					throw err
 				}
@@ -563,8 +667,10 @@ export const addTransactionCapability = (
 
 			// An outer transaction notes these locks once this one has them. If that happened at once, another one that
 			// starts next to it in the same outer transaction would take them for its own.
-			const withLocks = <R>(refs: LockRef[], run: () => Promise<R>) => locks.withLocks(refs, run, { later: !!existing })
+			const withLocks = <R>(refs: LockRef[], run: () => Promise<R>) =>
+				locks().withLocks(refs, run, { later: !!existing })
 
+			noteUse(lockRefs)
 			return withLocks(lockRefs, async () => {
 				if (existing) {
 					// Nested transaction — share outer's ctx, mark the newly held
@@ -573,6 +679,7 @@ export const addTransactionCapability = (
 					try {
 						return await work()
 					} finally {
+						noteEnd(lockRefs)
 						for (const k of newLockKeys) existing.heldLocks.delete(k)
 					}
 				}
@@ -591,12 +698,16 @@ export const addTransactionCapability = (
 					const result = await txStorage.run(ctx, work)
 					ctx.sealed = true
 					await commitWithRetry(ctx.mutations)
+					ctx.afterTransaction?.forEach(run => run(true))
 					logger.trace({ dbQueries: ctx.dbQueries }, 'transactWith completed')
 					return result
 				} catch (err) {
 					ctx.sealed = true
+					ctx.afterTransaction?.forEach(run => run(false))
 					logger.error({ err }, 'transactWith failed, rolling back')
 					throw err
+				} finally {
+					noteEnd(lockRefs)
 				}
 			})
 		},
@@ -617,6 +728,32 @@ export const addTransactionCapability = (
 				}
 			: {})
 	}
+	afterTransaction.set(keys, run => {
+		const ctx = txStorage.getStore()!
+		// what goes on after the end isn't saved any more
+		if (ctx.sealed) run(false)
+		else (ctx.afterTransaction ??= []).push(run)
+	})
+	withSessionWatch(keys, async work => {
+		const users = new Set<string>()
+		for (const refs of inUse) addUsers(users, refs)
+		watches.add(users)
+		try {
+			await work()
+		} finally {
+			watches.delete(users)
+		}
+
+		return users
+	})
+	if (!memberInsert(state)) return keys
+	return withMemberInsert(keys, async members => {
+		if (isInTransaction()) return
+		return locks().withLock({ namespace: LEGACY_NAMESPACE, id: 'lid-mapping' }, async () => {
+			const insert = memberInsert(state)
+			if (insert) return retryCommit(1, () => insert(members))
+		})
+	})
 }
 
 /**

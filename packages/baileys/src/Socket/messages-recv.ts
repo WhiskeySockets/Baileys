@@ -2029,7 +2029,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const handleGroupNotification = async (
 		fullNode: BinaryNode,
 		child: BinaryNode,
-		append: (msg: Partial<WAMessage>) => Promise<void>
+		append: (msg: Partial<WAMessage>) => Promise<void>,
+		learnPairs: (pairs: LIDMapping[]) => Promise<void>
 	) => {
 		const msg: Partial<WAMessage> = {}
 		const actingParticipantLid = fullNode.attrs.participant
@@ -2143,7 +2144,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			case 'create':
 				const metadata = extractGroupMetadata(child)
 				learnUsernames(getGroupMetadataUsernames(metadata))
-				await storeGroupMappings(collectGroupMetadataLidMappings(metadata))
+				await learnPairs(collectGroupMetadataLidMappings(metadata))
 
 				msg.messageStubType = WAMessageStubType.GROUP_CREATE
 				msg.messageStubParameters = [metadata.subject]
@@ -2348,7 +2349,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	}
 
 	const storeGroupMappings = (pairs: LIDMapping[]) =>
-		learnLIDMappings(pairs).catch(err =>
+		learnLIDMappings(pairs, { inTurn: true }).catch(err =>
 			logger.warn({ err }, 'failed to store LID-PN mappings from group notification')
 		)
 
@@ -3277,7 +3278,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await upsertInboundMessage(fullMsg, 'append')
 	}
 
-	const processGroupNotification = async (node: BinaryNode) => {
+	const processGroupNotification = async (node: BinaryNode, learnPairs: (pairs: LIDMapping[]) => Promise<void>) => {
 		const children = getAllBinaryNodeChildren(node)
 		const pairs: LIDMapping[] = []
 		addLIDMapping(pairs, node.attrs.participant, node.attrs.participant_pn)
@@ -3290,7 +3291,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 		}
 
-		if (pairs.length) await storeGroupMappings(pairs)
+		await learnPairs(pairs)
 
 		let index = 0
 		const append = (msg: Partial<WAMessage>) => {
@@ -3303,7 +3304,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				logger.warn({ err }, 'failed to replace our group sender key')
 			)
 			try {
-				await handleGroupNotification(node, child, append)
+				await handleGroupNotification(node, child, append, learnPairs)
 			} catch (err) {
 				// A malformed action must not discard its siblings.
 				logger.warn({ err, tag: child.tag }, 'failed to process group action')
@@ -3311,8 +3312,18 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
+	const ackNotification = (node: BinaryNode, errorCode?: number) =>
+		sendMessageAck(node, errorCode).catch(ackErr => logger.error({ ackErr }, 'failed to ack notification'))
+
+	/** The server sends the notification again if we stop before its pairs are saved. Only its attributes are kept until then. */
+	const ackWhenSaved = async ({ tag, attrs }: BinaryNode, saves: Promise<void>[]) => {
+		await Promise.all(saves)
+		if (ws.isOpen) await ackNotification({ tag, attrs })
+	}
+
 	const handleNotification = async (node: BinaryNode) => {
 		let ackErrorCode: number | undefined
+		const saves: Promise<void>[] = []
 
 		try {
 			// not queued behind other notifications, so it can't be reported on a later connection
@@ -3322,12 +3333,22 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 
 			await notificationMutex.mutex(async () => {
-				if (node.attrs.type === 'w:gp2') return processGroupNotification(node)
+				if (node.attrs.type === 'w:gp2') {
+					return processGroupNotification(node, async pairs => {
+						if (!pairs.length) return
+						const saved = storeGroupMappings(pairs)
+						saves.push(saved)
+						// whoever asks an app's own store doesn't wait for these pairs, so they have to be there before the event
+						if (!signalRepository.lidMapping.savePairs) await saved
+					})
+				}
+
 				const msg = await processNotification(node)
 				if (msg) await appendNotification(node, msg)
 			})
 		} finally {
-			await sendMessageAck(node, ackErrorCode).catch(ackErr => logger.error({ ackErr }, 'failed to ack notification'))
+			if (saves.length) void ackWhenSaved(node, saves)
+			else await ackNotification(node, ackErrorCode)
 		}
 	}
 

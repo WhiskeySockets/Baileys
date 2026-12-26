@@ -199,8 +199,9 @@ export type WASocketAdvanced = {
 	 * Saves which phone numbers and LIDs belong together, and moves encryption sessions to the LID.
 	 *
 	 * @param pairs - the pairs
+	 * @param options - with `inTurn`, all sockets of the process take turns to save them after more urgent work, for lists that many get at once
 	 */
-	learnLIDMappings: (pairs: LIDMapping[]) => Promise<void>
+	learnLIDMappings: (pairs: LIDMapping[], options?: { inTurn?: boolean }) => Promise<void>
 
 	/**
 	 * Sends privacy tokens, which let people see your profile and answer you.

@@ -172,7 +172,7 @@ O socket também expõe as peças sobre as quais os métodos de alto nível são
 | Membro | O que faz |
 |---|---|
 | `createParticipantNodes(jids, message, ...)` | Cifra uma mensagem para cada dispositivo e retorna os nós que a levam. `relayMessage` o usa. |
-| `learnLIDMappings(pairs)` | Guarda quais números de telefone e LIDs são da mesma pessoa, e move as sessões de criptografia para o LID. |
+| `learnLIDMappings(pairs, options?)` | Guarda quais números de telefone e LIDs são da mesma pessoa, e move as sessões de criptografia para o LID. Com `{ inTurn: true }`, todos os sockets do processo se revezam para guardá-los, depois do trabalho mais urgente. Use para listas longas que muitos sockets recebem ao mesmo tempo. Se o socket terminar, as listas que ainda esperam a sua vez não são guardadas e a chamada falha. O que já começou a ser guardado continua. |
 | `issuePrivacyTokens(jids, timestamp?)` | Envia os tokens de privacidade que permitem às pessoas ver o seu perfil e responder a você. O Baileys os envia quando é hora. |
 | `sendPeerDataOperationMessage(request)` | Envia um pedido ao seu celular. `fetchMessageHistory` e `requestPlaceholderResend` são feitos com ele. |
 | `groupSenderKeys` | Acompanha quais dispositivos têm as suas chaves de grupo, e troca as chaves quando membros saem. |
