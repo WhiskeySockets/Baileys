@@ -9,17 +9,17 @@ Beyond sending new messages, Baileys gives you methods to manage the lifecycle o
 
 Pass the `key` of the message you want to remove inside a `delete` content object. This removes the message for all participants in the chat.
 
-```typescript
-const msg = await sock.sendMessage(jid, { text: 'hello world' })
-await sock.sendMessage(jid, { delete: msg!.key })
-```
-
 <div className="wa-pictures">
   <Frame caption="Deleted message (Android)">
     <img className="block dark:hidden" src="/images/messages/deleted/android-light.webp" alt="The notice that a message was deleted" width="360" height="68" />
     <img className="hidden dark:block" src="/images/messages/deleted/android-dark.webp" alt="The notice that a message was deleted" width="360" height="68" />
   </Frame>
 </div>
+
+```typescript
+const msg = await sock.sendMessage(jid, { text: 'hello world' })
+await sock.sendMessage(jid, { delete: msg!.key })
+```
 
 <Note>
 To delete a message only for yourself (not for other participants), use `sock.chatModify` with `deleteForMe` instead. See the [chat management](/messaging/chat-management) page for details.
@@ -29,6 +29,13 @@ To delete a message only for yourself (not for other participants), use `sock.ch
 
 Pass the updated content along with the `edit` field set to the key of the original message. You can include any editable content type in the same call.
 
+<div className="wa-pictures">
+  <Frame caption="Edited message (Android)">
+    <img className="block dark:hidden" src="/images/messages/edited/android-light.webp" alt="A message with the Edited label" width="360" height="65" />
+    <img className="hidden dark:block" src="/images/messages/edited/android-dark.webp" alt="A message with the Edited label" width="360" height="65" />
+  </Frame>
+</div>
+
 ```typescript
 const sent = await sock.sendMessage(jid, { text: 'hello world' })
 
@@ -37,13 +44,6 @@ await sock.sendMessage(jid, {
       edit: sent!.key,
     });
 ```
-
-<div className="wa-pictures">
-  <Frame caption="Edited message (Android)">
-    <img className="block dark:hidden" src="/images/messages/edited/android-light.webp" alt="A message with the Edited label" width="360" height="65" />
-    <img className="hidden dark:block" src="/images/messages/edited/android-dark.webp" alt="A message with the Edited label" width="360" height="65" />
-  </Frame>
-</div>
 
 Baileys sends the edit as a `protocolMessage` of type `MESSAGE_EDIT`. To receive edits from others, see [Edits](/messaging/message-addons#edits).
 

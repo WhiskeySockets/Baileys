@@ -13,6 +13,13 @@ O WhatsApp criou mensagens interativas para contas comerciais, e cada cliente ap
 
 `interactive` com `nativeFlow` envia uma `interactiveMessage`. É o formato que o WhatsApp usa nas mensagens comerciais atuais.
 
+<div className="wa-pictures">
+  <Frame caption="Respostas rápidas (Android)">
+    <img className="block dark:hidden" src="/images/messages/quick-replies/android-light.webp" alt="Uma pergunta com dois botões de resposta" width="360" height="195" />
+    <img className="hidden dark:block" src="/images/messages/quick-replies/android-dark.webp" alt="Uma pergunta com dois botões de resposta" width="360" height="195" />
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
 	interactive: {
@@ -29,14 +36,18 @@ await sock.sendMessage(jid, {
 })
 ```
 
+Botões de ação abrem um link, iniciam uma ligação ou copiam um código. Eles não enviam resposta.
+
 <div className="wa-pictures">
-  <Frame caption="Respostas rápidas (Android)">
-    <img className="block dark:hidden" src="/images/messages/quick-replies/android-light.webp" alt="Uma pergunta com dois botões de resposta" width="360" height="195" />
-    <img className="hidden dark:block" src="/images/messages/quick-replies/android-dark.webp" alt="Uma pergunta com dois botões de resposta" width="360" height="195" />
+  <Frame caption="Botão de link (Android)">
+    <img className="block dark:hidden" src="/images/messages/cta-url/android-light.webp" alt="Uma mensagem com um botão que abre um link" width="360" height="109" />
+    <img className="hidden dark:block" src="/images/messages/cta-url/android-dark.webp" alt="Uma mensagem com um botão que abre um link" width="360" height="109" />
+  </Frame>
+  <Frame caption="Botão de ligação (Android)">
+    <img className="block dark:hidden" src="/images/messages/cta-call/android-light.webp" alt="Uma mensagem com um botão que inicia uma ligação" width="360" height="109" />
+    <img className="hidden dark:block" src="/images/messages/cta-call/android-dark.webp" alt="Uma mensagem com um botão que inicia uma ligação" width="360" height="109" />
   </Frame>
 </div>
-
-Botões de ação abrem um link, iniciam uma ligação ou copiam um código. Eles não enviam resposta.
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -52,17 +63,6 @@ await sock.sendMessage(jid, {
 })
 ```
 
-<div className="wa-pictures">
-  <Frame caption="Botão de link (Android)">
-    <img className="block dark:hidden" src="/images/messages/cta-url/android-light.webp" alt="Uma mensagem com um botão que abre um link" width="360" height="109" />
-    <img className="hidden dark:block" src="/images/messages/cta-url/android-dark.webp" alt="Uma mensagem com um botão que abre um link" width="360" height="109" />
-  </Frame>
-  <Frame caption="Botão de ligação (Android)">
-    <img className="block dark:hidden" src="/images/messages/cta-call/android-light.webp" alt="Uma mensagem com um botão que inicia uma ligação" width="360" height="109" />
-    <img className="hidden dark:block" src="/images/messages/cta-call/android-dark.webp" alt="Uma mensagem com um botão que inicia uma ligação" width="360" height="109" />
-  </Frame>
-</div>
-
 Coloque apenas respostas rápidas (até 10) ou apenas botões de ação (até 3) na mesma mensagem. Os apps de celular e o WhatsApp para Mac ainda exibem conjuntos mistos, mas o WhatsApp Web recusa qualquer mensagem que misture respostas rápidas com botões de ação ou passe desses limites. O Baileys registra um aviso no log quando isso acontece.
 
 ### Botões de copiar código
@@ -73,6 +73,13 @@ Por padrão (`copyButtonFormat: 'auto'`), o Baileys resolve isso automaticamente
 
 - **Celulares principais** (do destinatário e o seu próprio celular principal): uma mensagem `cta_copy` só de texto sai como um cartão nativo `limited_time_offer` de cópia (sem precisar de mídia no cabeçalho — aparece e copia nativamente no Android comum, no Android Business e no iPhone); uma mensagem `cta_copy` com mídia no cabeçalho (`image`, `video` ou `document`) sai envolvida em `documentWithCaptionMessage`.
 - **Dispositivos conectados** (como WhatsApp Web e Windows): recebem a `interactiveMessage` sem envelope com `cta_copy`, então a cópia em um clique funciona tanto para contas normais quanto para contas Business.
+
+<div className="wa-pictures">
+  <Frame caption="Botão de copiar código (Android)">
+    <img className="block dark:hidden" src="/images/messages/copy-code-auto/android-light.webp" alt="Um código de desconto com um botão que o copia" width="360" height="146" />
+    <img className="hidden dark:block" src="/images/messages/copy-code-auto/android-dark.webp" alt="Um código de desconto com um botão que o copia" width="360" height="146" />
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -87,16 +94,16 @@ await sock.sendMessage(jid, {
 })
 ```
 
-<div className="wa-pictures">
-  <Frame caption="Botão de copiar código (Android)">
-    <img className="block dark:hidden" src="/images/messages/copy-code-auto/android-light.webp" alt="Um código de desconto com um botão que o copia" width="360" height="146" />
-    <img className="hidden dark:block" src="/images/messages/copy-code-auto/android-dark.webp" alt="Um código de desconto com um botão que o copia" width="360" height="146" />
-  </Frame>
-</div>
-
 Inclua o código também no texto da mensagem (por exemplo, `Your code: SAVE10`) para que o destinatário sempre consiga ler e copiar manualmente em qualquer cliente. Você também pode enviar um cartão `limited_time_offer` diretamente (com contagem regressiva ou URL opcional) via `nativeFlow.limitedTimeOffer`.
 
 Um cartão de oferta tem o título `text` e, ao ser tocado, copia `copyCode` ou abre `url`. Se você definir os dois, vale o `copyCode`. `expirationTime` é opcional e aceita uma `Date` ou milissegundos Unix:
+
+<div className="wa-pictures">
+  <Frame caption="Cartão de oferta (Android)">
+    <img className="block dark:hidden" src="/images/messages/limited-time-offer/android-light.webp" alt="Uma oferta com um botão de link e um botão que copia o código" width="360" height="165" />
+    <img className="hidden dark:block" src="/images/messages/limited-time-offer/android-dark.webp" alt="Uma oferta com um botão de link e um botão que copia o código" width="360" height="165" />
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -114,13 +121,6 @@ await sock.sendMessage(jid, {
 })
 ```
 
-<div className="wa-pictures">
-  <Frame caption="Cartão de oferta (Android)">
-    <img className="block dark:hidden" src="/images/messages/limited-time-offer/android-light.webp" alt="Uma oferta com um botão de link e um botão que copia o código" width="360" height="165" />
-    <img className="hidden dark:block" src="/images/messages/limited-time-offer/android-dark.webp" alt="Uma oferta com um botão de link e um botão que copia o código" width="360" height="165" />
-  </Frame>
-</div>
-
 Você pode trocar a estratégia automática por dispositivo usando `nativeFlow.copyButtonFormat`:
 
 - `'auto'` (padrão): ajuste por dispositivo em conversas 1:1 (`limited_time_offer` em celulares para só texto, `documentWithCaptionMessage` para cabeçalho com mídia, `cta_copy` sem envelope no Web); `interactiveMessage` sem envelope em grupos.
@@ -131,6 +131,13 @@ Você pode trocar a estratégia automática por dispositivo usando `nativeFlow.c
 ### Mídia no cabeçalho
 
 O cabeçalho pode levar uma imagem, um vídeo ou um documento. O Baileys faz o upload como qualquer outra mídia.
+
+<div className="wa-pictures">
+  <Frame caption="Imagem acima dos botões (Android)">
+    <img className="block dark:hidden" src="/images/messages/header-image/android-light.webp" alt="Uma foto acima do texto e de um botão de link" width="360" height="303" />
+    <img className="hidden dark:block" src="/images/messages/header-image/android-dark.webp" alt="Uma foto acima do texto e de um botão de link" width="360" height="303" />
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -143,13 +150,6 @@ await sock.sendMessage(jid, {
 	}
 })
 ```
-
-<div className="wa-pictures">
-  <Frame caption="Imagem acima dos botões (Android)">
-    <img className="block dark:hidden" src="/images/messages/header-image/android-light.webp" alt="Uma foto acima do texto e de um botão de link" width="360" height="303" />
-    <img className="hidden dark:block" src="/images/messages/header-image/android-dark.webp" alt="Uma foto acima do texto e de um botão de link" width="360" height="303" />
-  </Frame>
-</div>
 
 Para um cabeçalho com documento, passe `mimetype` e, se quiser, `fileName` junto com `document`. Cabeçalhos de localização são ignorados pelo WhatsApp Web (os botões ainda aparecem sem o mapa).
 
@@ -197,6 +197,13 @@ A própria mensagem não diz qual `bizMode` você escolheu. O Baileys se lembra 
 
 Um carrossel é uma fileira horizontal de cartões. Cada cartão precisa de um cabeçalho com imagem ou vídeo e de botões próprios (incluindo `quick_reply`, `cta_url` ou `cta_copy`).
 
+<div className="wa-pictures">
+  <Frame caption="Carrossel (Android)">
+    <img className="block dark:hidden" src="/images/messages/carousel/android-light.webp" alt="Uma fileira de cartões, cada um com uma foto e um botão" width="360" height="311" />
+    <img className="hidden dark:block" src="/images/messages/carousel/android-dark.webp" alt="Uma fileira de cartões, cada um com uma foto e um botão" width="360" height="311" />
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
 	interactive: {
@@ -218,13 +225,6 @@ await sock.sendMessage(jid, {
 	}
 })
 ```
-
-<div className="wa-pictures">
-  <Frame caption="Carrossel (Android)">
-    <img className="block dark:hidden" src="/images/messages/carousel/android-light.webp" alt="Uma fileira de cartões, cada um com uma foto e um botão" width="360" height="311" />
-    <img className="hidden dark:block" src="/images/messages/carousel/android-dark.webp" alt="Uma fileira de cartões, cada um com uma foto e um botão" width="360" height="311" />
-  </Frame>
-</div>
 
 Carrosséis aparecem no Android, no iPhone e no WhatsApp Web, inclusive com botões `cta_copy` nos cartões. O WhatsApp para Mac mostra um aviso de indisponibilidade ("Esta mensagem não pode ser exibida aqui") porque sua flag de carrossel está desativada. O Baileys sempre envia carrosséis sem envelope; envolver um carrossel quebra a exibição dos cartões no iPhone.
 
@@ -317,6 +317,17 @@ Um formulário não é um WhatsApp Flow. Os Flows são o botão `galaxy_message`
 No Baileys 7.2.4, o WhatsApp não entregava listas enviadas com `type="single_select"`. O Baileys agora envia toda lista com `type="product_list"` e sem atributos de hospedagem, o que aparece no Android comum, Android Business, iPhone, WhatsApp Web e WhatsApp para Mac. Use `list` para menus em vez de um native flow `single_select`.
 </Warning>
 
+<div className="wa-pictures">
+  <Frame caption="Lista (Android)">
+    <img className="block dark:hidden" src="/images/messages/list/android-light.webp" alt="Uma pergunta com um botão que abre a lista" width="360" height="146" />
+    <img className="hidden dark:block" src="/images/messages/list/android-dark.webp" alt="Uma pergunta com um botão que abre a lista" width="360" height="146" />
+  </Frame>
+  <Frame caption="Lista aberta (Android)">
+    <img className="block dark:hidden" src="/images/messages/list/android-light-open.webp" alt="A lista aberta com três linhas para escolher" width="360" height="405" />
+    <img className="hidden dark:block" src="/images/messages/list/android-dark-open.webp" alt="A lista aberta com três linhas para escolher" width="360" height="405" />
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
 	list: {
@@ -337,20 +348,16 @@ await sock.sendMessage(jid, {
 })
 ```
 
-<div className="wa-pictures">
-  <Frame caption="Lista (Android)">
-    <img className="block dark:hidden" src="/images/messages/list/android-light.webp" alt="Uma pergunta com um botão que abre a lista" width="360" height="146" />
-    <img className="hidden dark:block" src="/images/messages/list/android-dark.webp" alt="Uma pergunta com um botão que abre a lista" width="360" height="146" />
-  </Frame>
-  <Frame caption="Lista aberta (Android)">
-    <img className="block dark:hidden" src="/images/messages/list/android-light-open.webp" alt="A lista aberta com três linhas para escolher" width="360" height="405" />
-    <img className="hidden dark:block" src="/images/messages/list/android-dark-open.webp" alt="A lista aberta com três linhas para escolher" width="360" height="405" />
-  </Frame>
-</div>
-
 ## Botões de resposta
 
 `replyButtons` é um atalho para respostas rápidas de native flow. O Baileys envia como uma `interactiveMessage`, então aparece em todos os clientes.
+
+<div className="wa-pictures">
+  <Frame caption="Botões de resposta (Android)">
+    <img className="block dark:hidden" src="/images/messages/reply-buttons/android-light.webp" alt="Uma pergunta com rodapé e dois botões de resposta" width="360" height="169" />
+    <img className="hidden dark:block" src="/images/messages/reply-buttons/android-dark.webp" alt="Uma pergunta com rodapé e dois botões de resposta" width="360" height="169" />
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -365,13 +372,6 @@ await sock.sendMessage(jid, {
 	}
 })
 ```
-
-<div className="wa-pictures">
-  <Frame caption="Botões de resposta (Android)">
-    <img className="block dark:hidden" src="/images/messages/reply-buttons/android-light.webp" alt="Uma pergunta com rodapé e dois botões de resposta" width="360" height="169" />
-    <img className="hidden dark:block" src="/images/messages/reply-buttons/android-dark.webp" alt="Uma pergunta com rodapé e dois botões de resposta" width="360" height="169" />
-  </Frame>
-</div>
 
 O cabeçalho também pode ser uma imagem, um vídeo, um documento ou uma localização.
 

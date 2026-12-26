@@ -13,6 +13,13 @@ WhatsApp built interactive messages for business accounts, and individual client
 
 `interactive` with `nativeFlow` sends an `interactiveMessage`. This is the format WhatsApp uses for current business messages.
 
+<div className="wa-pictures">
+  <Frame caption="Quick replies (Android)">
+    <img className="block dark:hidden" src="/images/messages/quick-replies/android-light.webp" alt="A question with two reply buttons" width="360" height="195" />
+    <img className="hidden dark:block" src="/images/messages/quick-replies/android-dark.webp" alt="A question with two reply buttons" width="360" height="195" />
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
 	interactive: {
@@ -29,14 +36,18 @@ await sock.sendMessage(jid, {
 })
 ```
 
+Call-to-action buttons open a link, start a call or copy a code. They do not send a reply.
+
 <div className="wa-pictures">
-  <Frame caption="Quick replies (Android)">
-    <img className="block dark:hidden" src="/images/messages/quick-replies/android-light.webp" alt="A question with two reply buttons" width="360" height="195" />
-    <img className="hidden dark:block" src="/images/messages/quick-replies/android-dark.webp" alt="A question with two reply buttons" width="360" height="195" />
+  <Frame caption="Link button (Android)">
+    <img className="block dark:hidden" src="/images/messages/cta-url/android-light.webp" alt="A message with a button that opens a link" width="360" height="109" />
+    <img className="hidden dark:block" src="/images/messages/cta-url/android-dark.webp" alt="A message with a button that opens a link" width="360" height="109" />
+  </Frame>
+  <Frame caption="Call button (Android)">
+    <img className="block dark:hidden" src="/images/messages/cta-call/android-light.webp" alt="A message with a button that starts a call" width="360" height="109" />
+    <img className="hidden dark:block" src="/images/messages/cta-call/android-dark.webp" alt="A message with a button that starts a call" width="360" height="109" />
   </Frame>
 </div>
-
-Call-to-action buttons open a link, start a call or copy a code. They do not send a reply.
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -52,17 +63,6 @@ await sock.sendMessage(jid, {
 })
 ```
 
-<div className="wa-pictures">
-  <Frame caption="Link button (Android)">
-    <img className="block dark:hidden" src="/images/messages/cta-url/android-light.webp" alt="A message with a button that opens a link" width="360" height="109" />
-    <img className="hidden dark:block" src="/images/messages/cta-url/android-dark.webp" alt="A message with a button that opens a link" width="360" height="109" />
-  </Frame>
-  <Frame caption="Call button (Android)">
-    <img className="block dark:hidden" src="/images/messages/cta-call/android-light.webp" alt="A message with a button that starts a call" width="360" height="109" />
-    <img className="hidden dark:block" src="/images/messages/cta-call/android-dark.webp" alt="A message with a button that starts a call" width="360" height="109" />
-  </Frame>
-</div>
-
 Keep either quick replies only (up to 10) or call-to-action buttons only (up to 3) in one message. Phone apps and WhatsApp for Mac still render mixed button sets, but WhatsApp Web refuses any message that mixes quick replies with call-to-action buttons or exceeds those limits. Baileys logs a warning when you do.
 
 ### Copy-code buttons
@@ -73,6 +73,13 @@ By default (`copyButtonFormat: 'auto'`), Baileys resolves this automatically in 
 
 - **Primary phones** (recipient and your own primary phone): a text-only `cta_copy` message goes out as a native `limited_time_offer` copy card (no media header required — renders and copies natively on consumer Android, Business Android and iPhone); a `cta_copy` message with header media (`image`, `video` or `document`) goes out wrapped in `documentWithCaptionMessage`.
 - **Linked devices** (such as WhatsApp Web and Windows): receive the unwrapped `interactiveMessage` with `cta_copy`, so one-click copying works for both normal and Business accounts.
+
+<div className="wa-pictures">
+  <Frame caption="Copy-code button (Android)">
+    <img className="block dark:hidden" src="/images/messages/copy-code-auto/android-light.webp" alt="A discount code with a button that copies it" width="360" height="146" />
+    <img className="hidden dark:block" src="/images/messages/copy-code-auto/android-dark.webp" alt="A discount code with a button that copies it" width="360" height="146" />
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -87,16 +94,16 @@ await sock.sendMessage(jid, {
 })
 ```
 
-<div className="wa-pictures">
-  <Frame caption="Copy-code button (Android)">
-    <img className="block dark:hidden" src="/images/messages/copy-code-auto/android-light.webp" alt="A discount code with a button that copies it" width="360" height="146" />
-    <img className="hidden dark:block" src="/images/messages/copy-code-auto/android-dark.webp" alt="A discount code with a button that copies it" width="360" height="146" />
-  </Frame>
-</div>
-
 Always include the code in the message body as well (for example, `Your code: SAVE10`) so recipients can read and copy it manually on any client. You can also send a `limited_time_offer` card directly (with optional expiration countdowns or URLs) via `nativeFlow.limitedTimeOffer`.
 
 An offer card has a `text` title, and copies `copyCode` or opens `url` when tapped. If you set both, `copyCode` wins. `expirationTime` is optional and takes a `Date` or Unix milliseconds:
+
+<div className="wa-pictures">
+  <Frame caption="Offer card (Android)">
+    <img className="block dark:hidden" src="/images/messages/limited-time-offer/android-light.webp" alt="An offer with a link button and a button that copies the code" width="360" height="165" />
+    <img className="hidden dark:block" src="/images/messages/limited-time-offer/android-dark.webp" alt="An offer with a link button and a button that copies the code" width="360" height="165" />
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -114,13 +121,6 @@ await sock.sendMessage(jid, {
 })
 ```
 
-<div className="wa-pictures">
-  <Frame caption="Offer card (Android)">
-    <img className="block dark:hidden" src="/images/messages/limited-time-offer/android-light.webp" alt="An offer with a link button and a button that copies the code" width="360" height="165" />
-    <img className="hidden dark:block" src="/images/messages/limited-time-offer/android-dark.webp" alt="An offer with a link button and a button that copies the code" width="360" height="165" />
-  </Frame>
-</div>
-
 You can override the automatic per-device strategy with `nativeFlow.copyButtonFormat`:
 
 - `'auto'` (default): per-device patching in 1:1 chats (`limited_time_offer` for text-only phones, `documentWithCaptionMessage` for media-header phones, unwrapped `cta_copy` for Web); unwrapped `interactiveMessage` in groups.
@@ -131,6 +131,13 @@ You can override the automatic per-device strategy with `nativeFlow.copyButtonFo
 ### Header media
 
 The header can carry one image, video or document. Baileys uploads it like any other media.
+
+<div className="wa-pictures">
+  <Frame caption="Picture above the buttons (Android)">
+    <img className="block dark:hidden" src="/images/messages/header-image/android-light.webp" alt="A photo above the text and a link button" width="360" height="303" />
+    <img className="hidden dark:block" src="/images/messages/header-image/android-dark.webp" alt="A photo above the text and a link button" width="360" height="303" />
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -143,13 +150,6 @@ await sock.sendMessage(jid, {
 	}
 })
 ```
-
-<div className="wa-pictures">
-  <Frame caption="Picture above the buttons (Android)">
-    <img className="block dark:hidden" src="/images/messages/header-image/android-light.webp" alt="A photo above the text and a link button" width="360" height="303" />
-    <img className="hidden dark:block" src="/images/messages/header-image/android-dark.webp" alt="A photo above the text and a link button" width="360" height="303" />
-  </Frame>
-</div>
 
 For a document header, pass `mimetype` and optionally `fileName` next to `document`. Location headers are ignored by WhatsApp Web (the buttons still render without a map).
 
@@ -197,6 +197,13 @@ The message itself does not say which `bizMode` you chose. Baileys remembers it 
 
 A carousel is a horizontal row of cards. Each card needs an image or video header and its own buttons (including `quick_reply`, `cta_url` or `cta_copy`).
 
+<div className="wa-pictures">
+  <Frame caption="Carousel (Android)">
+    <img className="block dark:hidden" src="/images/messages/carousel/android-light.webp" alt="A row of cards, each with a photo and a button" width="360" height="311" />
+    <img className="hidden dark:block" src="/images/messages/carousel/android-dark.webp" alt="A row of cards, each with a photo and a button" width="360" height="311" />
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
 	interactive: {
@@ -218,13 +225,6 @@ await sock.sendMessage(jid, {
 	}
 })
 ```
-
-<div className="wa-pictures">
-  <Frame caption="Carousel (Android)">
-    <img className="block dark:hidden" src="/images/messages/carousel/android-light.webp" alt="A row of cards, each with a photo and a button" width="360" height="311" />
-    <img className="hidden dark:block" src="/images/messages/carousel/android-dark.webp" alt="A row of cards, each with a photo and a button" width="360" height="311" />
-  </Frame>
-</div>
 
 Carousels render on Android, iPhone and WhatsApp Web, including `cta_copy` buttons inside cards. WhatsApp for Mac shows a placeholder ("This message can't be displayed here") because its carousel feature flag is off. Baileys always sends carousels unwrapped; wrapping a carousel breaks card rendering on iPhone.
 
@@ -317,6 +317,17 @@ A form is not a WhatsApp Flow. Flows are the `galaxy_message` button. They are s
 In Baileys 7.2.4, WhatsApp did not deliver lists sent with `type="single_select"`. Baileys sends every list with `type="product_list"` and no hosting attributes, which renders on consumer Android, Business Android, iPhone, WhatsApp Web and WhatsApp for Mac. Use `list` for menus instead of a `single_select` native flow.
 </Warning>
 
+<div className="wa-pictures">
+  <Frame caption="List (Android)">
+    <img className="block dark:hidden" src="/images/messages/list/android-light.webp" alt="A question with a button that opens the list" width="360" height="146" />
+    <img className="hidden dark:block" src="/images/messages/list/android-dark.webp" alt="A question with a button that opens the list" width="360" height="146" />
+  </Frame>
+  <Frame caption="Open list (Android)">
+    <img className="block dark:hidden" src="/images/messages/list/android-light-open.webp" alt="The open list with three rows to pick from" width="360" height="405" />
+    <img className="hidden dark:block" src="/images/messages/list/android-dark-open.webp" alt="The open list with three rows to pick from" width="360" height="405" />
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
 	list: {
@@ -337,20 +348,16 @@ await sock.sendMessage(jid, {
 })
 ```
 
-<div className="wa-pictures">
-  <Frame caption="List (Android)">
-    <img className="block dark:hidden" src="/images/messages/list/android-light.webp" alt="A question with a button that opens the list" width="360" height="146" />
-    <img className="hidden dark:block" src="/images/messages/list/android-dark.webp" alt="A question with a button that opens the list" width="360" height="146" />
-  </Frame>
-  <Frame caption="Open list (Android)">
-    <img className="block dark:hidden" src="/images/messages/list/android-light-open.webp" alt="The open list with three rows to pick from" width="360" height="405" />
-    <img className="hidden dark:block" src="/images/messages/list/android-dark-open.webp" alt="The open list with three rows to pick from" width="360" height="405" />
-  </Frame>
-</div>
-
 ## Reply buttons
 
 `replyButtons` is a shorthand for native flow quick replies. Baileys sends it as an `interactiveMessage`, so it renders across every client.
+
+<div className="wa-pictures">
+  <Frame caption="Reply buttons (Android)">
+    <img className="block dark:hidden" src="/images/messages/reply-buttons/android-light.webp" alt="A question with a footer and two reply buttons" width="360" height="169" />
+    <img className="hidden dark:block" src="/images/messages/reply-buttons/android-dark.webp" alt="A question with a footer and two reply buttons" width="360" height="169" />
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -365,13 +372,6 @@ await sock.sendMessage(jid, {
 	}
 })
 ```
-
-<div className="wa-pictures">
-  <Frame caption="Reply buttons (Android)">
-    <img className="block dark:hidden" src="/images/messages/reply-buttons/android-light.webp" alt="A question with a footer and two reply buttons" width="360" height="169" />
-    <img className="hidden dark:block" src="/images/messages/reply-buttons/android-dark.webp" alt="A question with a footer and two reply buttons" width="360" height="169" />
-  </Frame>
-</div>
 
 The header can also be an image, video, document or location.
 
