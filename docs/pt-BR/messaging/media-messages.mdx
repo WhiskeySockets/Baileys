@@ -29,6 +29,13 @@ await sock.sendMessage(
 )
 ```
 
+<div className="wa-pictures">
+  <Frame caption="Imagem (Android)">
+    <img className="block dark:hidden" src="/images/messages/image/android-light.webp" alt="Uma foto de uma caneca com legenda" width="360" height="259" />
+    <img className="hidden dark:block" src="/images/messages/image/android-dark.webp" alt="Uma foto de uma caneca com legenda" width="360" height="259" />
+  </Frame>
+</div>
+
 Quando a imagem é um JPEG progressivo com pelo menos três scans, o Baileys calcula `scansSidecar` e `scanLengths` durante a criptografia, para que quem recebe possa verificar e renderizar cada scan conforme o download avança. Como o WhatsApp Web, ele omite os dois quando dois scans terminam no mesmo bloco de criptografia de 16 bytes, o que acontece com scans muito pequenos. A mídia de canais é enviada sem criptografia e sem sidecar, e outros formatos de imagem são enviados como estão.
 
 ### Vídeo
@@ -45,6 +52,13 @@ await sock.sendMessage(
     }
 )
 ```
+
+<div className="wa-pictures">
+  <Frame caption="Vídeo (Android)">
+    <img className="block dark:hidden" src="/images/messages/video/android-light.webp" alt="Um vídeo com o botão de reproduzir e a duração" width="360" height="165" />
+    <img className="hidden dark:block" src="/images/messages/video/android-dark.webp" alt="Um vídeo com o botão de reproduzir e a duração" width="360" height="165" />
+  </Frame>
+</div>
 
 O Baileys lê `seconds`, `width` e `height` do arquivo MP4 ou MOV quando você não os informa, para que o destinatário veja a duração e o formato certo do balão antes de baixar o vídeo. Isso não precisa de `ffmpeg`. Os valores que você passar são mantidos. Se o arquivo não puder ser lido, o vídeo é enviado sem eles. Isso também vale para recados de vídeo, que mantêm a miniatura.
 
@@ -158,6 +172,13 @@ await sock.sendMessage(
 )
 ```
 
+<div className="wa-pictures">
+  <Frame caption="GIF (Android)">
+    <img className="block dark:hidden" src="/images/messages/gif/android-light.webp" alt="Um GIF com a indicação GIF" width="360" height="275" />
+    <img className="hidden dark:block" src="/images/messages/gif/android-dark.webp" alt="Um GIF com a indicação GIF" width="360" height="275" />
+  </Frame>
+</div>
+
 ### Figurinha
 
 Figurinhas são arquivos `.webp`. O Baileys lê o cabeçalho WebP e define `isAnimated` para figurinhas animadas, seja um `Buffer`, uma `url` ou um `stream`. Passe `isAnimated` você mesmo para substituir a detecção. Para figurinhas animadas, o Baileys também calcula `firstFrameSidecar` e `firstFrameLength` durante a criptografia, para que quem recebe possa verificar e mostrar o primeiro quadro antes de baixar a figurinha inteira. A mídia de canais é enviada sem criptografia e não carrega nenhum.
@@ -229,6 +250,13 @@ await sock.sendMessage(jid, {
 })
 ```
 
+<div className="wa-pictures">
+  <Frame caption="Documento (Android)">
+    <img className="block dark:hidden" src="/images/messages/document-caption/android-light.webp" alt="Um PDF com a prévia da primeira página, o nome, o tamanho e uma legenda" width="360" height="214" />
+    <img className="hidden dark:block" src="/images/messages/document-caption/android-dark.webp" alt="Um PDF com a prévia da primeira página, o nome, o tamanho e uma legenda" width="360" height="214" />
+  </Frame>
+</div>
+
 Com legenda, o documento que você recebe vem dentro de `documentWithCaptionMessage`. Leia-o com [`normalizeMessageContent`](#ler-mensagens-envelopadas).
 
 Para mostrar uma prévia da primeira página, passe uma imagem dela em `previewImage`. Isso precisa do `sharp` ou do `jimp`. O Baileys não renderiza documentos, então crie a imagem você mesmo. `pageCount` adiciona o número de páginas.
@@ -259,6 +287,13 @@ Converta com `ffmpeg` antes de enviar:
 ```bash
 ffmpeg -i input.mp4 -c:a libopus -ac 1 -avoid_negative_ts make_zero output.ogg
 ```
+
+<div className="wa-pictures">
+  <Frame caption="Arquivo de áudio (Android)">
+    <img className="block dark:hidden" src="/images/messages/audio/android-light.webp" alt="Um arquivo de áudio com o botão de reproduzir e a duração" width="360" height="78" />
+    <img className="hidden dark:block" src="/images/messages/audio/android-dark.webp" alt="Um arquivo de áudio com o botão de reproduzir e a duração" width="360" height="78" />
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(
@@ -291,6 +326,13 @@ await sock.sendMessage(jid, {
     convertAudio: true
 })
 ```
+
+<div className="wa-pictures">
+  <Frame caption="Mensagem de voz (Android)">
+    <img className="block dark:hidden" src="/images/messages/voice-note/android-light.webp" alt="Uma mensagem de voz com a foto de quem enviou" width="360" height="78" />
+    <img className="hidden dark:block" src="/images/messages/voice-note/android-dark.webp" alt="Uma mensagem de voz com a foto de quem enviou" width="360" height="78" />
+  </Frame>
+</div>
 
 O WhatsApp grava mensagens de voz em Ogg Opus mono, a 16 kHz. Os apps de celular colocam vários quadros de áudio em cada pacote, normalmente três de 20 ms. O WhatsApp Web e o `ffmpeg` colocam um quadro em cada pacote. Há relatos de iPhones que recusam arquivos do `ffmpeg` com um quadro em cada pacote, e arquivos a 48 kHz.
 
@@ -327,6 +369,17 @@ await sock.sendMessage(
     }
 )
 ```
+
+<div className="wa-pictures">
+  <Frame caption="Foto de visualização única (Android)">
+    <img className="block dark:hidden" src="/images/messages/view-once-image/android-light.webp" alt="Uma foto que abre uma vez, mostrada como uma etiqueta pequena" width="360" height="78" />
+    <img className="hidden dark:block" src="/images/messages/view-once-image/android-dark.webp" alt="Uma foto que abre uma vez, mostrada como uma etiqueta pequena" width="360" height="78" />
+  </Frame>
+  <Frame caption="Mensagem de voz de reprodução única (Android)">
+    <img className="block dark:hidden" src="/images/messages/view-once-voice/android-light.webp" alt="Uma mensagem de voz que toca uma vez, mostrada como uma etiqueta pequena" width="360" height="78" />
+    <img className="hidden dark:block" src="/images/messages/view-once-voice/android-dark.webp" alt="Uma mensagem de voz que toca uma vez, mostrada como uma etiqueta pequena" width="360" height="78" />
+  </Frame>
+</div>
 
 ## Tempo limite de upload
 

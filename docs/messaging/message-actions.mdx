@@ -14,6 +14,13 @@ const msg = await sock.sendMessage(jid, { text: 'hello world' })
 await sock.sendMessage(jid, { delete: msg!.key })
 ```
 
+<div className="wa-pictures">
+  <Frame caption="Deleted message (Android)">
+    <img className="block dark:hidden" src="/images/messages/deleted/android-light.webp" alt="The notice that a message was deleted" width="360" height="68" />
+    <img className="hidden dark:block" src="/images/messages/deleted/android-dark.webp" alt="The notice that a message was deleted" width="360" height="68" />
+  </Frame>
+</div>
+
 <Note>
 To delete a message only for yourself (not for other participants), use `sock.chatModify` with `deleteForMe` instead. See the [chat management](/messaging/chat-management) page for details.
 </Note>
@@ -30,6 +37,13 @@ await sock.sendMessage(jid, {
       edit: sent!.key,
     });
 ```
+
+<div className="wa-pictures">
+  <Frame caption="Edited message (Android)">
+    <img className="block dark:hidden" src="/images/messages/edited/android-light.webp" alt="A message with the Edited label" width="360" height="65" />
+    <img className="hidden dark:block" src="/images/messages/edited/android-dark.webp" alt="A message with the Edited label" width="360" height="65" />
+  </Frame>
+</div>
 
 Baileys sends the edit as a `protocolMessage` of type `MESSAGE_EDIT`. To receive edits from others, see [Edits](/messaging/message-addons#edits).
 

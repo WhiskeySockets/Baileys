@@ -53,6 +53,13 @@ Para definir campos do `contextInfo`, coloque `contextInfo` no conteúdo, ao lad
 await sock.sendMessage(jid, { text: 'hello world' })
 ```
 
+<div className="wa-pictures">
+  <Frame caption="Texto (Android)">
+    <img className="block dark:hidden" src="/images/messages/text/android-light.webp" alt="Uma mensagem de texto com palavras em negrito e itálico" width="360" height="67" />
+    <img className="hidden dark:block" src="/images/messages/text/android-dark.webp" alt="Uma mensagem de texto com palavras em negrito e itálico" width="360" height="67" />
+  </Frame>
+</div>
+
 ### Citação / resposta
 
 ```typescript
@@ -152,6 +159,13 @@ const msg = getMessageFromStore()
 await sock.sendMessage(jid, { forward: msg })
 ```
 
+<div className="wa-pictures">
+  <Frame caption="Mensagem encaminhada (Android)">
+    <img className="block dark:hidden" src="/images/messages/forwarded/android-light.webp" alt="Uma mensagem e, abaixo, a mesma mensagem marcada como encaminhada" width="360" height="137" />
+    <img className="hidden dark:block" src="/images/messages/forwarded/android-dark.webp" alt="Uma mensagem e, abaixo, a mesma mensagem marcada como encaminhada" width="360" height="137" />
+  </Frame>
+</div>
+
 Encaminhar uma mensagem sua não adiciona a etiqueta, mas uma mensagem que já a tem continua com ela. Use `force: true` para adicionar a etiqueta:
 
 ```typescript
@@ -187,6 +201,13 @@ await sock.sendMessage(
 )
 ```
 
+<div className="wa-pictures">
+  <Frame caption="Localização (Android)">
+    <img className="block dark:hidden" src="/images/messages/location-place/android-light.webp" alt="Um mapa com um marcador, o nome do lugar e o endereço" width="360" height="224" />
+    <img className="hidden dark:block" src="/images/messages/location-place/android-dark.webp" alt="Um mapa com um marcador, o nome do lugar e o endereço" width="360" height="224" />
+  </Frame>
+</div>
+
 Para pedir a localização de quem recebe a mensagem, envie `requestLocation`:
 
 ```typescript
@@ -212,6 +233,17 @@ await sock.sendMessage(
     }
 )
 ```
+
+<div className="wa-pictures">
+  <Frame caption="Contato (Android)">
+    <img className="block dark:hidden" src="/images/messages/contact/android-light.webp" alt="Um cartão de contato com um botão para enviar mensagem" width="360" height="124" />
+    <img className="hidden dark:block" src="/images/messages/contact/android-dark.webp" alt="Um cartão de contato com um botão para enviar mensagem" width="360" height="124" />
+  </Frame>
+  <Frame caption="Vários contatos (Android)">
+    <img className="block dark:hidden" src="/images/messages/contacts/android-light.webp" alt="Um cartão com dois contatos e um botão para ver todos" width="360" height="119" />
+    <img className="hidden dark:block" src="/images/messages/contacts/android-dark.webp" alt="Um cartão com dois contatos e um botão para ver todos" width="360" height="119" />
+  </Frame>
+</div>
 
 Para enviar vários contatos em uma mensagem, adicione-os ao array. O `displayName` de fora é o título do conjunto:
 
@@ -332,6 +364,17 @@ await sock.sendMessage(
 )
 ```
 
+<div className="wa-pictures">
+  <Frame caption="Enquete (Android)">
+    <img className="block dark:hidden" src="/images/messages/poll/android-light.webp" alt="Uma enquete com três opções em que se escolhe uma" width="360" height="326" />
+    <img className="hidden dark:block" src="/images/messages/poll/android-dark.webp" alt="Uma enquete com três opções em que se escolhe uma" width="360" height="326" />
+  </Frame>
+  <Frame caption="Enquete com várias respostas (Android)">
+    <img className="block dark:hidden" src="/images/messages/poll-multiple/android-light.webp" alt="Uma enquete com três opções em que se escolhe uma ou mais" width="360" height="326" />
+    <img className="hidden dark:block" src="/images/messages/poll-multiple/android-dark.webp" alt="Uma enquete com três opções em que se escolhe uma ou mais" width="360" height="326" />
+  </Frame>
+</div>
+
 Para criar uma enquete com imagens, defina `contentType: 'IMAGE'`, informe os hashes das imagens em `optionImageHashes` e envie cada imagem com uma associação `MEDIA_POLL`. Veja o [exemplo de enquete com imagens](/pt-BR/messaging/media-messages#enquete-com-imagens).
 
 <Tip>
@@ -416,6 +459,17 @@ const eventMsg = await sock.sendMessage(
     }
 )
 ```
+
+<div className="wa-pictures">
+  <Frame caption="Evento (Android)">
+    <img className="block dark:hidden" src="/images/messages/event/android-light.webp" alt="Um cartão de evento com a data, o lugar e um botão para responder" width="360" height="174" />
+    <img className="hidden dark:block" src="/images/messages/event/android-dark.webp" alt="Um cartão de evento com a data, o lugar e um botão para responder" width="360" height="174" />
+  </Frame>
+  <Frame caption="Detalhes do evento (Android)">
+    <img className="block dark:hidden" src="/images/messages/event/android-light-open.webp" alt="O evento aberto com a descrição, a data, o lugar e os convidados" width="360" height="800" />
+    <img className="hidden dark:block" src="/images/messages/event/android-dark-open.webp" alt="O evento aberto com a descrição, a data, o lugar e os convidados" width="360" height="800" />
+  </Frame>
+</div>
 
 `reminderOffsetSec` pede que o celular dos convidados os lembre essa quantidade de segundos antes do início do evento.
 
@@ -530,6 +584,13 @@ Veja [Enviar uma mensagem de convite de grupo](/pt-BR/features/groups#enviar-uma
 ```bash
 yarn add link-preview-js
 ```
+
+<div className="wa-pictures">
+  <Frame caption="Pré-visualização de link (Android)">
+    <img className="block dark:hidden" src="/images/messages/link-preview/android-light.webp" alt="Um link com uma imagem pequena, um título e uma descrição" width="360" height="170" />
+    <img className="hidden dark:block" src="/images/messages/link-preview/android-dark.webp" alt="Um link com uma imagem pequena, um título e uma descrição" width="360" height="170" />
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(

@@ -14,6 +14,13 @@ const msg = await sock.sendMessage(jid, { text: 'hello world' })
 await sock.sendMessage(jid, { delete: msg!.key })
 ```
 
+<div className="wa-pictures">
+  <Frame caption="Mensagem apagada (Android)">
+    <img className="block dark:hidden" src="/images/messages/deleted/android-light.webp" alt="O aviso de que uma mensagem foi apagada" width="360" height="68" />
+    <img className="hidden dark:block" src="/images/messages/deleted/android-dark.webp" alt="O aviso de que uma mensagem foi apagada" width="360" height="68" />
+  </Frame>
+</div>
+
 <Note>
   Para deletar uma mensagem só para você, e não para os outros participantes, use `sock.chatModify` com `deleteForMe`. Veja [gerenciar conversas](/pt-BR/messaging/chat-management).
 </Note>
@@ -30,6 +37,13 @@ await sock.sendMessage(jid, {
       edit: sent!.key,
     });
 ```
+
+<div className="wa-pictures">
+  <Frame caption="Mensagem editada (Android)">
+    <img className="block dark:hidden" src="/images/messages/edited/android-light.webp" alt="Uma mensagem com a indicação de que foi editada" width="360" height="65" />
+    <img className="hidden dark:block" src="/images/messages/edited/android-dark.webp" alt="Uma mensagem com a indicação de que foi editada" width="360" height="65" />
+  </Frame>
+</div>
 
 O Baileys envia a edição como uma `protocolMessage` do tipo `MESSAGE_EDIT`. Para receber edições de outras pessoas, veja [Edições](/pt-BR/messaging/message-addons#edições).
 

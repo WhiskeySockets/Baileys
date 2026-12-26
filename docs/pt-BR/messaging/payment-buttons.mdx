@@ -172,6 +172,13 @@ await sock.sendMessage(jid, {
 })
 ```
 
+<div className="wa-pictures">
+  <Frame caption="Chave Pix (Android)">
+    <img className="block dark:hidden" src="/images/messages/pix-key/android-light.webp" alt="Uma chave Pix com o nome da loja e um botão que a copia" width="360" height="159" />
+    <img className="hidden dark:block" src="/images/messages/pix-key/android-dark.webp" alt="Uma chave Pix com o nome da loja e um botão que a copia" width="360" height="159" />
+  </Frame>
+</div>
+
 ## Enviar um pedido
 
 `review_and_pay` mostra um pedido. O Baileys soma os itens, o imposto e o frete, e tira o desconto. O total aqui é R$ 49,90.
@@ -201,6 +208,17 @@ await sock.sendMessage(jid, {
 	}
 })
 ```
+
+<div className="wa-pictures">
+  <Frame caption="Pedido (Android)">
+    <img className="block dark:hidden" src="/images/messages/review-and-pay/android-light.webp" alt="Um pedido com os itens, o total e um botão que o abre" width="360" height="319" />
+    <img className="hidden dark:block" src="/images/messages/review-and-pay/android-dark.webp" alt="Um pedido com os itens, o total e um botão que o abre" width="360" height="319" />
+  </Frame>
+  <Frame caption="Só o valor (Android)">
+    <img className="block dark:hidden" src="/images/messages/review-and-pay-total/android-light.webp" alt="Uma cobrança só com o total e um botão que a abre" width="360" height="279" />
+    <img className="hidden dark:block" src="/images/messages/review-and-pay-total/android-dark.webp" alt="Uma cobrança só com o total e um botão que a abre" width="360" height="279" />
+  </Frame>
+</div>
 
 Deixe `order` de fora e defina `total` para cobrar só um valor.
 
@@ -289,6 +307,13 @@ await sock.sendMessage(jid, {
 	}
 })
 ```
+
+<div className="wa-pictures">
+  <Frame caption="Lembrete de pagamento (Android)">
+    <img className="block dark:hidden" src="/images/messages/payment-reminder/android-light.webp" alt="Um lembrete com um botão para pagar" width="360" height="97" />
+    <img className="hidden dark:block" src="/images/messages/payment-reminder/android-dark.webp" alt="Um lembrete com um botão para pagar" width="360" height="97" />
+  </Frame>
+</div>
 
 ## Gerar um código Pix
 

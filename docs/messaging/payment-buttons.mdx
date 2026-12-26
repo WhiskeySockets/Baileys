@@ -172,6 +172,13 @@ await sock.sendMessage(jid, {
 })
 ```
 
+<div className="wa-pictures">
+  <Frame caption="Pix key (Android)">
+    <img className="block dark:hidden" src="/images/messages/pix-key/android-light.webp" alt="A Pix key with the name of the shop and a button that copies it" width="360" height="159" />
+    <img className="hidden dark:block" src="/images/messages/pix-key/android-dark.webp" alt="A Pix key with the name of the shop and a button that copies it" width="360" height="159" />
+  </Frame>
+</div>
+
 ## Send an order
 
 `review_and_pay` shows an order. Baileys adds up the items, the tax and the shipping, and takes off the discount. The total here is R$ 49.90.
@@ -201,6 +208,17 @@ await sock.sendMessage(jid, {
 	}
 })
 ```
+
+<div className="wa-pictures">
+  <Frame caption="Order (Android)">
+    <img className="block dark:hidden" src="/images/messages/review-and-pay/android-light.webp" alt="An order with its items, the total and a button that opens it" width="360" height="319" />
+    <img className="hidden dark:block" src="/images/messages/review-and-pay/android-dark.webp" alt="An order with its items, the total and a button that opens it" width="360" height="319" />
+  </Frame>
+  <Frame caption="Amount only (Android)">
+    <img className="block dark:hidden" src="/images/messages/review-and-pay-total/android-light.webp" alt="A payment request with only a total and a button that opens it" width="360" height="279" />
+    <img className="hidden dark:block" src="/images/messages/review-and-pay-total/android-dark.webp" alt="A payment request with only a total and a button that opens it" width="360" height="279" />
+  </Frame>
+</div>
 
 Leave out `order` and set `total` to ask for an amount only.
 
@@ -289,6 +307,13 @@ await sock.sendMessage(jid, {
 	}
 })
 ```
+
+<div className="wa-pictures">
+  <Frame caption="Payment reminder (Android)">
+    <img className="block dark:hidden" src="/images/messages/payment-reminder/android-light.webp" alt="A reminder with a Pay now button" width="360" height="97" />
+    <img className="hidden dark:block" src="/images/messages/payment-reminder/android-dark.webp" alt="A reminder with a Pay now button" width="360" height="97" />
+  </Frame>
+</div>
 
 ## Make a Pix code
 
