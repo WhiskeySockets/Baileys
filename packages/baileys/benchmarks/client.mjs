@@ -22,6 +22,9 @@ export const startServer = async () => {
 	failure.catch(() => {})
 	let lastId = 0
 	const waiting = new Map()
+	server.on('exit', () => {
+		for (const { reject } of waiting.values()) reject(new Error('the server has stopped'))
+	})
 	server.on('message', ({ id, result, error }) => {
 		const { resolve, reject } = waiting.get(id)
 		waiting.delete(id)
@@ -69,6 +72,9 @@ export const signIn = async (baileys, server, { store, ...options } = {}) => {
 			logger,
 			waWebSocketUrl: server.url,
 			noiseCertificateRoot: { publicKey: server.root },
+			// on a slow machine these timers would add work to some runs, or end a connection that works
+			connectTimeoutMs: 120_000,
+			keepAliveIntervalMs: 3_600_000,
 			...options
 		})
 		if (file) sock.ev.on('creds.update', file.saveCreds)
@@ -100,8 +106,36 @@ export const befriend = async ({ sock, lid }, server, count = 20) => {
 	return people
 }
 
-/** Waits until an app has got `count` messages, and returns their texts. */
-export const receive = (sock, count, texts = []) =>
+/** Under valgrind it takes a few seconds. */
+const LONGEST_WAIT = 200_000
+
+/**
+ * Waits for something from the server. It fails if that never comes, or if the connection closes first.
+ *
+ * @param soFar - tells what has arrived already
+ */
+export const waitFor = async (sock, waiting, soFar) => {
+	let listen
+	let timer
+	const failed = new Promise((_, reject) => {
+		const fail = reason => reject(new Error(`${reason}, with ${soFar()}`))
+		listen = ({ connection, lastDisconnect }) => {
+			if (connection === 'close') fail(lastDisconnect?.error?.message ?? 'the connection closed')
+		}
+
+		timer = setTimeout(() => fail(`nothing more came in ${LONGEST_WAIT / 1000} s`), LONGEST_WAIT)
+	})
+	sock.ev.on('connection.update', listen)
+	try {
+		return await Promise.race([waiting, failed])
+	} finally {
+		clearTimeout(timer)
+		sock.ev.off('connection.update', listen)
+	}
+}
+
+/** Resolves with the texts once an app has got `count` messages. */
+export const collectTexts = (sock, count, texts = []) =>
 	new Promise(resolve => {
 		sock.ev.on('messages.upsert', function listen({ messages }) {
 			for (const { message } of messages) if (message?.conversation) texts.push(message.conversation)
@@ -110,3 +144,6 @@ export const receive = (sock, count, texts = []) =>
 			resolve(texts)
 		})
 	})
+
+export const receive = (sock, count, texts = []) =>
+	waitFor(sock, collectTexts(sock, count, texts), () => `${texts.length} of ${count} messages`)

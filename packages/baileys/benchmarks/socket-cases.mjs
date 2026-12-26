@@ -1,7 +1,7 @@
 // Whole connections of the measured library: real frames from the server on this machine, up to the event that an app gets.
 // Those with `SQLite` keep their keys the way an app does, in a file with the released `useSqliteAuthState`.
 import assert from 'node:assert/strict'
-import { befriend, receive, signIn } from './client.mjs'
+import { befriend, collectTexts, receive, signIn, waitFor } from './client.mjs'
 import { bundleOf, FIRST_PERSON, groupOf, inOrder, lidOf, makePerson, times } from './people.mjs'
 
 const SQLITE = { store: 'sqlite' }
@@ -85,7 +85,7 @@ const reconnect = async (baileys, server, count) => {
 				texts = []
 				const open = () => {
 					const sock = client.connect()
-					void receive(sock, count, texts).then(resolve)
+					void collectTexts(sock, count, texts).then(resolve)
 					sock.ev.on('connection.update', ({ connection }) => {
 						if (connection === 'close' && texts.length < count) open()
 					})
@@ -118,7 +118,7 @@ const download = (baileys, sock, message) =>
 	baileys.downloadMediaMessage(message, 'buffer', { host: sock.getMediaHost() })
 
 export const socketCases = {
-	'socket: receive 200 messages': (...on) => receiveMessages(...on, 200),
+	'socket: receive 100 messages': (...on) => receiveMessages(...on, 100),
 	'socket: receive 100 messages (SQLite)': (...on) => receiveMessages(...on, 100, SQLITE),
 	'socket: receive 100 messages with a secret (SQLite)': (...on) =>
 		receiveMessages(...on, 100, { ...SQLITE, secrets: true }),
@@ -133,8 +133,8 @@ export const socketCases = {
 	'socket: send to a new group of 100 (SQLite)': (...on) => sendMessages(...on, 1, (_, round) => groupOf(100, round)),
 
 	/** A new group each time, so that every member needs the key. */
-	'socket: send to a new group of 200': async (baileys, server) => {
-		const members = times(200, index => makePerson(baileys, 1000 + index))
+	'socket: send to a new group of 100': async (baileys, server) => {
+		const members = times(100, index => makePerson(baileys, 1000 + index))
 		const participants = members.map(({ lid, pn }) => ({ id: lid, phoneNumber: pn, admin: null }))
 		const {
 			sock,
@@ -152,9 +152,9 @@ export const socketCases = {
 		})
 		for (const { lid, bundle } of members) await sock.signalRepository.injectE2ESession({ jid: lid, session: bundle })
 		return {
-			prepare: round => groupOf(200, round),
+			prepare: round => groupOf(100, round),
 			run: group => sock.sendMessage(group, { text: 'hello' }),
-			check: async () => assert.deepEqual(await server.call('recipients', { account, count: 1 }), [200]),
+			check: async () => assert.deepEqual(await server.call('recipients', { account, count: 1 }), [100]),
 			close
 		}
 	},
@@ -201,7 +201,7 @@ export const socketCases = {
 					})
 				})
 				await server.call('burst', { account })
-				found = await synced
+				found = await waitFor(sock, synced, () => 'no history')
 			},
 			check: () => assert.deepEqual([found.chats.length, found.messages.length], [50, 1000]),
 			close

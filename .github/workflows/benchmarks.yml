@@ -35,7 +35,7 @@ jobs:
       only-docs: ${{ steps.merge.outputs.only-docs }}
       base: ${{ steps.merge.outputs.base }}
       head: ${{ steps.merge.outputs.head }}
-      commits: ${{ steps.merge.outputs.commits }}
+      parts: ${{ steps.parts.outputs.parts }}
     steps:
       - name: Refuse forks in a manual run
         if: github.event_name == 'workflow_dispatch'
@@ -72,16 +72,18 @@ jobs:
             echo "::error::The pull request conflicts with its base, so there is nothing to measure yet."
             exit 1
           fi
-          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit"
           {
             echo "base=$base"
             echo "head=$head"
-            echo "commits=#$PULL_REQUEST at [\`${head:0:10}\`]($url/$head), merged into [\`${base:0:10}\`]($url/$base), against that commit alone."
           } >> "$GITHUB_OUTPUT"
           if git diff --quiet "$base" HEAD -- . ':!docs' ':!*.md'; then
             echo "only-docs=true" >> "$GITHUB_OUTPUT"
             echo "Only documentation changed, so there is nothing to measure." | tee -a "$GITHUB_STEP_SUMMARY"
           fi
+
+      - name: List the jobs
+        id: parts
+        run: echo "parts=$(node packages/baileys/benchmarks/parts.mjs)" >> "$GITHUB_OUTPUT"
 
   measure:
     name: Measure (${{ matrix.name }})
@@ -92,38 +94,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: work on Node, 1 of 10
-            args: --part work --part size --shard 1/10
-          - name: work on Node, 2 of 10
-            args: --part work --shard 2/10
-          - name: work on Node, 3 of 10
-            args: --part work --shard 3/10
-          - name: work on Node, 4 of 10
-            args: --part work --shard 4/10
-          - name: work on Node, 5 of 10
-            args: --part work --shard 5/10
-          - name: work on Node, 6 of 10
-            args: --part work --shard 6/10
-          - name: work on Node, 7 of 10
-            args: --part work --shard 7/10
-          - name: work on Node, 8 of 10
-            args: --part work --shard 8/10
-          - name: work on Node, 9 of 10
-            args: --part work --shard 9/10
-          - name: work on Node, 10 of 10
-            args: --part work --shard 10/10
-          # without its compiler, WebAssembly says nothing
-          - name: work on Bun, 1 of 2
-            args: --part work --runtime bun --cases ^(binary|events|lid|sqlite) --shard 1/2
-          - name: work on Bun, 2 of 2
-            args: --part work --runtime bun --cases ^(binary|events|lid|sqlite) --shard 2/2
-          - name: time on Node
-            args: --part time
-          - name: time on Bun
-            args: --part time --runtime bun
-          - name: calls and memory
-            args: --part calls --part memory --runtime node --runtime bun
+        include: ${{ fromJSON(needs.changes.outputs.parts) }}
     env:
       BASE: ${{ needs.changes.outputs.base }}
       HEAD: ${{ needs.changes.outputs.head }}
@@ -180,7 +151,7 @@ jobs:
       - name: Measure
         env:
           ARGS: ${{ matrix.args }}
-        run: node packages/baileys/benchmarks/compare.mjs --base "$RUNNER_TEMP/base/packages/baileys" --save numbers.json $ARGS
+        run: node packages/baileys/benchmarks/compare.mjs --base "$RUNNER_TEMP/base/packages/baileys" --commits "$BASE..$HEAD" --save numbers.json $ARGS
 
       - uses: actions/upload-artifact@v4
         with:
@@ -207,9 +178,10 @@ jobs:
           path: numbers
 
       - name: Test the report
-        run: node --test packages/baileys/benchmarks/report.test.mjs
+        run: node --test packages/baileys/benchmarks/report.test.mjs packages/baileys/benchmarks/comment.test.mjs
 
       - name: Report
         env:
-          COMMITS: ${{ needs.changes.outputs.commits }}
-        run: node packages/baileys/benchmarks/summary.mjs --commits "$COMMITS" --expect 15 $(find numbers -name '*.json')
+          BASE: ${{ needs.changes.outputs.base }}
+          HEAD: ${{ needs.changes.outputs.head }}
+        run: node packages/baileys/benchmarks/summary.mjs --all numbers --commits "$BASE..$HEAD"

@@ -106,19 +106,19 @@ export const compareResult = (metric, base, again, head) => {
 	return { before, after, change, noise, verdict: isChange ? (after > before ? 'worse' : 'better') : undefined }
 }
 
-const MARKS = { worse: ' 🔺', better: ' 🟢' }
+export const MARKS = { worse: ' 🔺', better: ' 🟢' }
 
-const percent = value =>
+export const percent = value =>
 	value === 0
 		? '='
 		: Number.isFinite(value)
 			? `${value < 0 ? '' : '+'}${(value * 100).toFixed(Math.abs(value) < 0.001 ? 2 : 1)}%`
 			: 'was 0'
 /** From here on a number is called noisy: only a large change can show in it. */
-const NOISY = 0.1
+export const NOISY = 0.1
 const formatNoise = value => (value ? ` ±${(value * 100).toFixed(1)}%${value > NOISY ? ' noisy' : ''}` : '')
 
-const table = (header, rows) => [
+export const table = (header, rows) => [
 	`| ${header.join(' | ')} |`,
 	`| --- |${' ---: |'.repeat(header.length - 1)}`,
 	...rows.map(cells => `| ${cells.join(' | ')} |`),
@@ -127,16 +127,16 @@ const table = (header, rows) => [
 
 const folded = (title, lines) => ['<details>', `<summary>${title}</summary>`, '', ...lines, '</details>', '']
 
-const RUNTIMES = { node: 'Node', bun: 'Bun' }
+export const RUNTIMES = { node: 'Node', bun: 'Bun' }
 
 /**
  * Compares everything that one run of compare.mjs measured.
  *
- * @returns `results` with one entry per number, and `notes` on what can't be compared, by case and reason
+ * @returns `results` with one entry per number, and `problems` with what can't be compared, by case and side
  */
 const compareRun = (runtime, { names, metrics, samples, sides }) => {
 	const results = []
-	const notes = new Map()
+	const problems = new Map()
 	let isBroken = !metrics.length
 	const { base, again, head } = sides
 
@@ -145,9 +145,10 @@ const compareRun = (runtime, { names, metrics, samples, sides }) => {
 		return values?.length === samples[metric] && values.every(Number.isFinite)
 	}
 
-	const note = (name, reason, metric) => {
-		const key = `**${escapeMarkdown(name)}** (${RUNTIMES[runtime]}): ${reason}`
-		notes.set(key, [...(notes.get(key) ?? []), METRICS[metric].title])
+	const addProblem = (name, metric, side, error) => {
+		const key = JSON.stringify([name, side, error])
+		if (!problems.has(key)) problems.set(key, { runtime, name, side, error, metrics: [] })
+		problems.get(key).metrics.push(metric)
 	}
 
 	for (const metric of metrics) {
@@ -155,26 +156,22 @@ const compareRun = (runtime, { names, metrics, samples, sides }) => {
 		const rows = { memory: Object.values(MEMORY), size: packages }[metric] ?? names
 		if (!rows.length) {
 			isBroken = true
-			note('everything', 'numbers are missing', metric)
+			addProblem('everything', metric, 'head')
 		}
 
 		for (const name of rows) {
 			// a package can be on one side only
 			const isPart = side => metric !== 'size' || (side === head ? head : base).results.size?.[name] !== undefined
 			const missing = [
-				[head, 'with this change'],
-				[base, 'on the base'],
-				[again, 'on the base']
+				[head, 'head'],
+				[base, 'base'],
+				[again, 'base']
 			].filter(([side]) => isPart(side) && !isComplete(side, metric, name))
-			for (const [side, where] of missing) {
+			for (const [side, sideName] of missing) {
 				const error = side.errors[name]
 				// a change can add what the base doesn't have yet, but nothing explains numbers that are just not there
 				if (error === undefined || side === head) isBroken = true
-				note(
-					name,
-					`${where}, ${error === undefined ? 'numbers are missing' : `it fails: ${escapeMarkdown(error)}`}`,
-					metric
-				)
+				addProblem(name, metric, sideName, error)
 			}
 
 			const result = { runtime, name, metric }
@@ -189,7 +186,7 @@ const compareRun = (runtime, { names, metrics, samples, sides }) => {
 		}
 	}
 
-	return { results, notes, isBroken }
+	return { results, problems: [...problems.values()], isBroken }
 }
 
 const describe = ({ metric, before, after, change, noise, verdict }) => {
@@ -217,30 +214,67 @@ const formatCell = result => {
 }
 
 /**
- * @param runs - what the runs of compare.mjs saved
- * @param commits - what was compared, as a sentence
- * @param expected - how many runs there should be
- * @returns the text for the job summary, everything that changed, and whether a case or a number is missing
+ * Sorts what the jobs of one pull request saved.
+ *
+ * @param byPart - by the index in `parts`. One of an earlier attempt can be from other commits, so it doesn't count
  */
-export const makeReport = ({ runs, commits, expected = runs.length }) => {
-	const compared = runs.flatMap(({ runtimes }) =>
-		Object.entries(runtimes).map(([runtime, run]) => ({ runtime, ...compareRun(runtime, run) }))
-	)
-	const results = compared.flatMap(({ results }) => results)
-	const notes = compared.flatMap(({ notes }) => [...notes].map(([key, metrics]) => `- ${key} (${metrics.join(', ')})`))
-	const isIncomplete = runs.length !== expected
-	const isBroken = isIncomplete || !runs.length || compared.some(({ isBroken }) => isBroken)
-	const changes = verdict => results.filter(result => result.verdict === verdict && result.metric !== 'size')
-	const [worse, better] = [changes('worse'), changes('better')]
-	const total = results.filter(({ change, metric }) => change !== undefined && metric !== 'size').length
+export const selectRuns = (parts, byPart, commits) => {
+	const isUsed = (_, index) => byPart[index] !== undefined && byPart[index].commits === commits
+	return {
+		runs: byPart.filter(isUsed),
+		missing: parts.filter((part, index) => !isUsed(part, index)).map(({ name }) => name)
+	}
+}
 
+/**
+ * @param runs - what the runs of compare.mjs saved
+ * @param missing - the names of the runs that didn't save anything
+ * @returns `isBroken` if a case fails with the change, or if a number is missing
+ */
+export const compareRuns = ({ runs, missing = [] }) => {
+	const compared = runs.flatMap(({ runtimes }) =>
+		Object.entries(runtimes).map(([runtime, run]) => compareRun(runtime, run))
+	)
+	const all = compared.flatMap(({ results }) => results)
+	const [sizes, results] = [true, false].map(isSize => all.filter(({ metric }) => (metric === 'size') === isSize))
 	const { cases = [], baseCases } = runs[0] ?? {}
+	return {
+		results,
+		sizes,
+		worse: results.filter(({ verdict }) => verdict === 'worse'),
+		better: results.filter(({ verdict }) => verdict === 'better'),
+		total: results.filter(({ change }) => change !== undefined).length,
+		problems: compared.flatMap(({ problems }) => problems),
+		removed: (baseCases ?? []).filter(name => !cases.includes(name)),
+		isBroken: missing.length > 0 || !compared.length || compared.some(({ isBroken }) => isBroken)
+	}
+}
+
+const REPOSITORY = 'https://github.com/WhiskeySockets/Baileys'
+export const GUIDE = `[How to read this](${REPOSITORY}/blob/master/packages/baileys/benchmarks/README.md)`
+
+export const describeCommits = commits => {
+	const [base, head] = commits.split('..').map(commit => `[\`${commit.slice(0, 10)}\`](${REPOSITORY}/commit/${commit})`)
+	return `The pull request at ${head}, merged into ${base}, against that commit alone.`
+}
+
+const describeProblem = ({ runtime, name, side, error, metrics }) => {
+	const where = side === 'head' ? 'with this change' : 'on the base'
+	const reason = error === undefined ? 'numbers are missing' : `it fails: ${escapeMarkdown(error)}`
+	const titles = metrics.map(metric => METRICS[metric].title).join(', ')
+	return `- **${escapeMarkdown(name)}** (${RUNTIMES[runtime]}): ${where}, ${reason} (${titles})`
+}
+
+/** @returns the text for the job summary, together with the result of `compareRuns` */
+export const makeReport = ({ runs, missing = [] }) => {
+	const compared = compareRuns({ runs, missing })
+	const { results, sizes, worse, better, total, problems, removed, isBroken } = compared
+	const { commits, baseCases } = runs[0] ?? {}
+	const notes = [...missing.map(name => `- **${name}**: this job failed`), ...problems.map(describeProblem)]
 	const label = name => `${escapeMarkdown(name)}${baseCases && !baseCases.includes(name) ? ' (new case)' : ''}`
-	const removed = (baseCases ?? []).filter(name => !cases.includes(name))
-	const sizes = results.filter(({ metric }) => metric === 'size')
 
 	const tables = [...new Set(results.map(({ runtime }) => runtime))].flatMap(runtime => {
-		const own = results.filter(result => result.runtime === runtime && result.metric !== 'size')
+		const own = results.filter(result => result.runtime === runtime)
 		const inRun = own.filter(({ metric }) => metric !== 'memory')
 		const metrics = Object.keys(METRICS).filter(metric => inRun.some(result => result.metric === metric))
 		const rows = Map.groupBy(inRun, ({ name }) => name)
@@ -268,11 +302,10 @@ export const makeReport = ({ runs, commits, expected = runs.length }) => {
 	const text = [
 		'### Benchmarks',
 		'',
-		...(commits ? [commits, ''] : []),
+		...(commits ? [describeCommits(commits), ''] : []),
 		...(isBroken ? ['**❌ A case fails or numbers are missing, so this comparison is not complete.**', ''] : []),
-		...(isIncomplete ? [`- ${runs.length} of ${expected} measurements arrived. Look at the jobs that failed.`] : []),
 		...notes,
-		...(notes.length || isIncomplete ? [''] : []),
+		...(notes.length ? [''] : []),
 		`**${worse.length} worse and ${better.length} better**, of ${total} results. Every change beyond the noise of the base is listed. None blocks the pull request.`,
 		'',
 		...(worse.length ? ['#### Worse', '', ...list(worse), ''] : []),
@@ -291,13 +324,13 @@ export const makeReport = ({ runs, commits, expected = runs.length }) => {
 		'',
 		...(removed.length ? [`Cases that this change removes: ${removed.map(escapeMarkdown).join(', ')}.`, ''] : []),
 		...folded('All results: this PR, the change, and ± the noise of the base', tables),
-		'[How to read this](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/benchmarks/README.md)',
+		GUIDE,
 		''
 	].join('\n')
-	return { text, worse, better, isBroken }
+	return { ...compared, text }
 }
 
-const formatSize = ({ before, after, change, isMissing }) => {
+export const formatSize = ({ before, after, change, isMissing }) => {
 	if (isMissing) return '❌'
 	if (before === undefined) return `${inBytes(after)} (new)`
 	if (after === undefined) return `${inBytes(before)} (removed)`

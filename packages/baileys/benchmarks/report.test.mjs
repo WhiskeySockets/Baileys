@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addCases, compareResult, makeReport, median, MEMORY } from './report.mjs'
+import { addCases, compareResult, makeReport, median, MEMORY, selectRuns } from './report.mjs'
 
 const WORK = ['instructions', 'storeCalls', 'sqlReads', 'cpu']
 const SAMPLES = 8
@@ -122,8 +122,8 @@ test('what is worse and what is better is listed apart, with its numbers', () =>
 	head.results.sqlReads.a = repeat(1001)
 	head.results.cpu.b = repeat(500)
 	const sides = { base: side(['a', 'b']), again: side(['a', 'b']), head, names: ['a', 'b'] }
-	const { text, worse, better, isBroken } = report(sides, { commits: 'x against y' })
-	assert.match(text, /x against y\n\n\*\*1 worse and 1 better\*\*/)
+	const { text, worse, better, isBroken } = report(sides)
+	assert.match(text, /\*\*1 worse and 1 better\*\*/)
 	assert.match(text, /#### Worse\n\n- \*\*a\*\* \(Node\): SQL reads 1000 → 1001 \(\+0\.10%\) 🔺\n/)
 	assert.match(text, /#### Better\n\n- \*\*b\*\* \(Node\): CPU time 1000\.0 ms → 500\.0 ms \(-50\.0%\) 🟢\n/)
 	assert.deepEqual([names(worse), names(better), isBroken], [['a sqlReads'], ['b cpu'], false])
@@ -146,10 +146,18 @@ test('parts of the cases from several machines make one table', () => {
 })
 
 test('a measurement that did not arrive fails the job', () => {
-	const { text, isBroken } = report({}, { expected: 2 })
-	assert.match(text, /not complete[^]*1 of 2 measurements arrived/)
+	const { text, isBroken } = report({}, { missing: ['time on Bun'] })
+	assert.match(text, /not complete[^]*- \*\*time on Bun\*\*: this job failed/)
 	assert.equal(isBroken, true)
-	assert.equal(makeReport({ runs: [], expected: 2 }).isBroken, true)
+	assert.equal(makeReport({ runs: [] }).isBroken, true)
+})
+
+test('only what was measured for these commits is compared, and they are named', () => {
+	const commitsOf = digit => `${digit.repeat(40)}..${'f'.repeat(40)}`
+	const byPart = ['a', 'b'].map(digit => ({ ...run(), commits: commitsOf(digit) }))
+	const { runs, missing } = selectRuns([{ name: 'one' }, { name: 'two' }, { name: 'three' }], byPart, commitsOf('b'))
+	assert.deepEqual([runs, missing], [[byPart[1]], ['one', 'three']])
+	assert.match(makeReport({ runs }).text, /at \[`ffffffffff`\][^\n]*merged into \[`bbbbbbbbbb`\]/)
 })
 
 test('a package that was renamed is shown as new and as removed', () => {

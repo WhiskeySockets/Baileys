@@ -2,7 +2,19 @@
 
 They show what a change to Baileys costs or saves: work, memory, SQL calls and time. Everything runs on one machine, without the internet, against a small WhatsApp server of its own and with the same input every time.
 
-The **Benchmarks** workflow measures each pull request. To open the report, click _Details_ next to the check **Compare with the base**, then _Summary_. If only documentation changed, nothing is measured.
+The **Benchmarks** workflow measures each pull request and writes the result into one comment there. Every later run updates that comment. If only documentation changed, nothing is measured.
+
+## Read the comment
+
+The first line is the result:
+
+- **3 better, 1 worse, 62 unchanged** counts single results: one number, for one case, on Node or Bun. _Unchanged_ means that no change could be told from the noise.
+- **No measurable change** means that all of them are unchanged.
+- **Incomplete** means that a job or a case failed. The comment names it. What is missing can be better or worse.
+
+The table has only what changed, worse first and the largest change on top. Below it are the two commits that were compared. While a new run is going, the comment still shows the last one, so look at the commit. _Full report_ opens the run with all numbers, the noise and the messages of cases that failed.
+
+A pull request runs its own code in these jobs, so one with bad intentions can fake its own numbers.
 
 ## What is compared
 
@@ -10,13 +22,15 @@ The pull request is merged into the newest commit of its base branch, and compar
 
 If the base has moved on, measure again: use _Re-run all jobs_ on the run of the pull request. Maintainers can also start the workflow by hand with the number of a pull request. That doesn't work for forks, because a manual run shares its caches with the other workflows of the branch.
 
-## Read the report
+## Read the full report
 
 The base is measured twice as often as the pull request. How far its own runs are apart is the **noise**, shown as `±`. Every change beyond it is listed under _Worse_ or _Better_, however small. So one report can have both, and a gain never hides a loss. The sizes of the npm packages have a list of their own.
 
 A change is beyond the noise if every run of the pull request is above all runs of the base, or every one below, and if it is larger than the difference between the two halves of the runs of the base. Calls repeat exactly, so a single one more or less is listed. If only some runs have it, a timer was the reason, and only the full table shows it.
 
 No entry doesn't mean that nothing changed, only that it could not be told from the noise. `±` in the full table is the largest distance of a run of the base from the middle of them all. A change much smaller than that can't be found. Numbers that differ by more than 10% between runs of the same code are marked as _noisy_.
+
+It is the summary of the run: use the link in the comment, or _Details_ next to the check **Compare with the base** and then _Summary_.
 
 A worse result never fails the job. It fails if a case breaks with the change or if numbers are missing. A case that can't run on the base, for example because it needs something new, is named but not compared.
 
@@ -64,6 +78,12 @@ Instructions are only counted on Linux and need `valgrind`. The other results wo
 
 If you changed anything in `packages/core`, also run `pnpm build:core` in both folders before `pnpm build`. Otherwise both use the published version of the core, and your change is not measured. [AGENTS.md](../../../AGENTS.md) lists the tools this needs.
 
+## How the comment is made
+
+`benchmarks.yml` runs code from forks, so it can only read, and it has no secrets. It saves its numbers as artifacts. When it is done, `benchmark-comment.yml` starts on the default branch with a token that can write comments. It runs nothing of the pull request, and treats the artifacts as hostile: `comment.mjs` lets only numbers and narrow names through. GitHub tells it which pull request has the measured commit as its newest one. If there is none, it writes nothing.
+
+`parts.mjs` lists the jobs. The comment uses the list and the metrics of the default branch, so a pull request that changes them can get an incomplete comment until it is merged. Its summary is right.
+
 ## Add a case
 
-Add it to `cases.mjs`, `store-cases.mjs` for the key stores or `socket-cases.mjs` for whole connections. Keep it offline, with fixed input, and let it take a few milliseconds. It must fail when the result is wrong.
+Add it to `cases.mjs`, `store-cases.mjs` for the key stores or `socket-cases.mjs` for whole connections. Keep it offline, with fixed input, and let it take a few milliseconds. It must fail when the result is wrong. Its name looks like `group: what it does`, with only letters, digits, spaces and `,()+-`, because the comment refuses others.

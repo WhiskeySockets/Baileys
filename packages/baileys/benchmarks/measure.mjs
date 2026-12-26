@@ -101,20 +101,43 @@ const time = async (work, _, round) => {
 	return { block: 0, duration, cpu: (user + system) / 1000 }
 }
 
+/** Under valgrind a case takes up to about a minute. This is for a wait that has no limit of its own. */
+const CASE_LIMIT = 300_000
+
+/** Without a limit, a case that waits for something that never comes would stop all the others. */
+const withLimit = async work => {
+	let timer
+	const limit = new Promise((_, reject) => {
+		timer = setTimeout(() => reject(new Error(`still not done after ${CASE_LIMIT / 1000} s`)), CASE_LIMIT)
+	})
+	try {
+		return await Promise.race([work, limit])
+	} finally {
+		clearTimeout(timer)
+	}
+}
+
+const measureCase = async (baileys, server, name, measure) => {
+	const found = []
+	const { file, prepare, run, check, close } = await cases[name](baileys, server)
+	for (let round = 0; round < Number(rounds); round++) {
+		const input = await prepare?.(round)
+		collectGarbage()
+		found.push(await measure(() => run(input), file, round))
+		await check?.(input)
+	}
+
+	await close?.()
+	return found
+}
+
 const measureCases = async (baileys, server, measure) => {
 	const results = {}
 	for (const name of names) {
+		// compare.mjs shows the last line if this process never ends
+		console.error(name)
 		try {
-			const { file, prepare, run, check, close } = await cases[name](baileys, server)
-			results[name] = []
-			for (let round = 0; round < Number(rounds); round++) {
-				const input = await prepare?.(round)
-				collectGarbage()
-				results[name].push(await measure(() => run(input), file, round))
-				await check?.(input)
-			}
-
-			await close?.()
+			results[name] = await withLimit(measureCase(baileys, server, name, measure))
 		} catch (error) {
 			// the other cases still count
 			console.error(name, error)

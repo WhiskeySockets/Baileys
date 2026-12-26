@@ -338,7 +338,7 @@ Tests are colocated by area: `src/__tests__/Socket/`, `src/__tests__/Utils/`, `s
 
 ## Benchmarks
 
-The **Benchmarks** workflow merges every pull request into the newest base and compares it with that base on Node and Bun: instructions, allocated memory, SQL and store calls, time, memory with many connections and package size. Every change beyond the noise is listed, better or worse. A worse result never fails the pull request. [packages/baileys/benchmarks/README.md](packages/baileys/benchmarks/README.md) explains how to read the result and how to run the benchmarks. If yours is worse on purpose, say why in the PR description.
+The **Benchmarks** workflow merges every pull request into the newest base and compares it with that base on Node and Bun: instructions, allocated memory, SQL and store calls, time, memory with many connections and package size. A comment on the pull request lists every change beyond the noise, better or worse. A worse result never fails the pull request. [packages/baileys/benchmarks/README.md](packages/baileys/benchmarks/README.md) explains how to read the result and how to run the benchmarks. If yours is worse on purpose, say why in the PR description.
 
 ## Security-sensitive changes
 

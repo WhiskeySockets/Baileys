@@ -2,16 +2,19 @@
 //   node benchmarks/compare.mjs --base <packages/baileys of the base> [--head <packages/baileys>]
 // `--part`, `--runtime`, `--samples`, `--cases <regular expression>` and `--shard 1/2` measure less, and `--save <file>`
 // keeps the numbers for summary.mjs, so that several machines can share the work. Each one always measures both sides.
+// `--commits <base>..<head>` is saved with them.
 // A worse result is only reported. The exit code is 1 if this side has a case that fails, or if a number is missing.
 import { execFile } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { availableParallelism, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
 import { cases } from './cases.mjs'
+import { CASE_NAME } from './comment.mjs'
 import { OWN_PACKAGE, WARM_UP } from './library.mjs'
-import { addCases, median, MEMORY, METRICS } from './report.mjs'
+import { times } from './people.mjs'
+import { addCases, MEMORY, METRICS } from './report.mjs'
 import { print } from './summary.mjs'
 
 const run = promisify(execFile)
@@ -25,10 +28,14 @@ const { values: options } = parseArgs({
 		samples: { type: 'string' },
 		cases: { type: 'string', default: '' },
 		shard: { type: 'string', default: '1/1' },
+		commits: { type: 'string' },
 		save: { type: 'string' }
 	}
 })
 if (!options.base) throw new Error('--base is missing: the packages/baileys folder of a built checkout to compare with')
+
+const unusual = Object.keys(cases).filter(name => !CASE_NAME.test(name))
+if (unusual.length) throw new Error(`the comment can't show the name of these cases: ${unusual.join(', ')}`)
 
 const [shard, shards] = options.shard.split('/').map(Number)
 const names = Object.keys(cases)
@@ -72,7 +79,10 @@ const measure = async (runtime, mode, side, { rounds = 1, flags = [], variables,
 	// the sides use the same random names for their files, so each has a folder of its own
 	const folder = mkdtempSync(join(tmpdir(), 'baileys-benchmarks-'))
 	const env = { ...process.env, ...variables, TMPDIR: folder, BENCH_CASES: JSON.stringify(names), BENCH_SEED: seed }
-	const { stdout } = await run(command, args, { env, timeout: 900_000, maxBuffer: 64 * 1024 * 1024 })
+	const { stdout } = await run(command, args, { env, timeout: 900_000, maxBuffer: 64 * 1024 * 1024 }).catch(error => {
+		const last = error.stderr?.trim().split('\n').at(-1)
+		throw new Error(`${runtime} ${mode} of ${side.folder} ${error.killed ? 'never ended' : 'failed'}: ${last}`)
+	})
 	rmSync(folder, { recursive: true })
 	return JSON.parse(stdout)
 }
@@ -89,7 +99,7 @@ const countWork = async (runtime, side, seed) => {
 		return { instructions, systemCalls }
 	}
 
-	const rounds = 3
+	const rounds = 2
 	const measured = await measure(runtime, 'count', side, {
 		rounds,
 		...steady(runtime, seed),
@@ -97,18 +107,10 @@ const countWork = async (runtime, side, seed) => {
 		wrapper: HAS_VALGRIND ? ['valgrind', '--tool=callgrind', ...options] : []
 	})
 	const fields = ['section', 'allocated']
-	addCases(side, measured, names, { rounds, warmUp: 1, fields }, (found, [first]) => {
-		const allocated = median(found.map(round => round.allocated))
-		if (!HAS_VALGRIND) return { allocated }
-		// a timer of Node or of the library can add work to a round, but nothing takes work away
-		const least = count => Math.min(...found.map(round => countsOf(round)[count]))
-		return {
-			instructions: least('instructions'),
-			firstInstructions: countsOf(first).instructions,
-			systemCalls: least('systemCalls'),
-			allocated
-		}
-	})
+	addCases(side, measured, names, { rounds, warmUp: 1, fields }, ([second], [first]) => ({
+		allocated: second.allocated,
+		...(HAS_VALGRIND && { ...countsOf(second), firstInstructions: countsOf(first).instructions })
+	}))
 	rmSync(dumps, { recursive: true })
 }
 
@@ -151,20 +153,31 @@ const measurePackages = async (_, side) => {
 	}
 }
 
-/** `isTimed` is work that another process on the machine would disturb. The others share the machine. */
+/** `atOnce` is how many processes share the machine. Another one would disturb those that measure time. */
 const PARTS = {
-	work: { metrics: ['instructions', 'firstInstructions', 'systemCalls', 'allocated'], samples: 5, run: countWork },
-	calls: { metrics: CALLS, samples: 4, run: countCalls },
-	time: { metrics: ['cpu', 'warmUp', 'duration', 'block'], samples: 6, run: measureTime, isTimed: true },
-	memory: { metrics: ['memory'], samples: 6, run: measureMemory },
-	size: { metrics: ['size'], samples: 1, run: measurePackages }
+	work: {
+		metrics: ['instructions', 'firstInstructions', 'systemCalls', 'allocated'],
+		samples: 5,
+		run: countWork,
+		atOnce: 4
+	},
+	calls: { metrics: CALLS, samples: 4, run: countCalls, atOnce: 4 },
+	time: { metrics: ['cpu', 'warmUp', 'duration', 'block'], samples: 6, run: measureTime, atOnce: 1 },
+	memory: { metrics: ['memory'], samples: 6, run: measureMemory, atOnce: 3 },
+	size: { metrics: ['size'], samples: 1, run: measurePackages, atOnce: 1 }
 }
 
-/** Whichever side goes first may find the machine in another state, so they take turns. */
-const takeSample = async ({ run, isTimed }, runtime, sides, sample) => {
-	const order = [...sides.slice(sample % sides.length), ...sides.slice(0, sample % sides.length)]
-	if (!isTimed) return Promise.all(order.map((side, index) => run(runtime, side, sample * sides.length + index + 1)))
-	for (const side of order) await run(runtime, side)
+const takeSamples = async ({ run, atOnce }, runtime, sides, count) => {
+	// whichever side goes first may find the machine in another state, so they take turns
+	const processes = times(count, sample => sides.map((_, index) => sides[(sample + index) % sides.length]))
+		.flat()
+		.entries()
+	// each one takes the next process from the same list
+	const work = async () => {
+		for (const [index, side] of processes) await run(runtime, side, index + 1)
+	}
+
+	await Promise.all(times(Math.min(atOnce, availableParallelism()), work))
 }
 
 /** Bun doesn't tell most of what it allocates. */
@@ -186,7 +199,7 @@ const measureRuntime = async runtime => {
 
 		const count = name === 'size' ? 1 : Number(options.samples ?? part.samples)
 		const start = Date.now()
-		for (let sample = 0; sample < count; sample++) await takeSample(part, runtime, Object.values(sides), sample)
+		await takeSamples(part, runtime, Object.values(sides), count)
 		for (const metric of part.metrics) samples[metric] = count
 		metrics.push(...metricsOfPart)
 		console.error(`${runtime} ${name}: ${Math.round((Date.now() - start) / 1000)} s`)
@@ -196,7 +209,7 @@ const measureRuntime = async runtime => {
 	return { version: version.trim(), names, metrics, samples, sides }
 }
 
-const report = { cases: Object.keys(cases), runtimes: {} }
+const report = { commits: options.commits, cases: Object.keys(cases), runtimes: {} }
 for (const runtime of options.runtime) report.runtimes[runtime] = await measureRuntime(runtime)
 
 const baseCases = join(options.base, 'benchmarks/cases.mjs')
@@ -205,4 +218,4 @@ report.baseCases = existsSync(baseCases)
 	: undefined
 
 if (options.save) writeFileSync(options.save, JSON.stringify(report))
-else print([report])
+else print({ runs: [report] })
