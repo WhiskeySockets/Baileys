@@ -931,6 +931,8 @@ export const makeSocket = (config: SocketConfig) => {
 	// WAWeb has no time throttle here; the server drives uploads via PreKeyLow notifications.
 	/** The upload that runs now. It stops when its connection ends or another upload starts. */
 	let preKeyUpload: { connection: number | undefined; promise: Promise<void>; timedOut: boolean } | undefined
+	/** how many uploads have started, so that what is known of an older one doesn't settle a newer one */
+	let preKeyUploadsStarted = 0
 
 	/**
 	 * Generates and uploads a batch of one-time pre-keys to the server.
@@ -960,6 +962,7 @@ export const makeSocket = (config: SocketConfig) => {
 		const connection = currentConnection()
 		const upload = { connection, promise: Promise.resolve(), timedOut: false }
 		preKeyUpload = upload
+		const uploadNumber = ++preKeyUploadsStarted
 		const isCurrent = () => preKeyUpload === upload && connection !== undefined && connection === currentConnection()
 		// the store can take longer than the connection lasts, and the next login makes its own check
 		const assertCurrent = () => {
@@ -1037,10 +1040,11 @@ export const makeSocket = (config: SocketConfig) => {
 					creds.firstUnuploadedPreKeyId,
 					pendingCommit?.firstUnuploadedPreKeyId ?? 0
 				)
+				const isNewest = uploadNumber === preKeyUploadsStarted
 				// a repair is done only if the server confirmed the keys that are current now
 				ev.emit('creds.update', {
 					firstUnuploadedPreKeyId,
-					...(creds.preKeyUploadPending && { preKeyUploadPending: false }),
+					...(isNewest && creds.preKeyUploadPending && { preKeyUploadPending: false }),
 					...(isRepair && isSentKeyCurrent() && { lastPreKeyRepairTimestamp: unixTimestampSeconds() })
 				})
 			} catch (uploadError) {
@@ -1115,6 +1119,8 @@ export const makeSocket = (config: SocketConfig) => {
 
 	const uploadPreKeysToServerIfRequired = async () => {
 		const generation = connectionGeneration
+		// the count says nothing of an upload that runs now or starts later: that one clears the request itself
+		const uploadsBefore = preKeyUpload?.connection === generation ? undefined : preKeyUploadsStarted
 		try {
 			const preKeyCount = await getAvailablePreKeysOnServer()
 			// A low count already requires a full upload. Only consult the latest local key
@@ -1127,9 +1133,8 @@ export const makeSocket = (config: SocketConfig) => {
 				const { exists, currentPreKeyId } = await verifyCurrentPreKeyExists()
 				if (exists || currentPreKeyId === 0) {
 					logger.info({ preKeyCount, currentPreKeyId }, 'pre-key validation passed')
-					// an upload that started during the read clears it once the server confirms
-					const isUploading = preKeyUpload?.connection === generation
-					if (creds.preKeyUploadPending && !isUploading && generation === connectionGeneration) {
+					const isCountCurrent = uploadsBefore === preKeyUploadsStarted && generation === connectionGeneration
+					if (creds.preKeyUploadPending && isCountCurrent) {
 						// the server has these keys, so the next upload makes new ones
 						ev.emit('creds.update', { preKeyUploadPending: false, firstUnuploadedPreKeyId: creds.nextPreKeyId })
 					}

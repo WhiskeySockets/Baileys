@@ -128,6 +128,8 @@ const account = (options: {
 	const disk = options.disk ?? new Map()
 	const server = options.server ?? makeServer()
 	const log: string[] = []
+	/** answers the requests that got no answer, oldest first */
+	const lateAnswers: ((content?: BinaryNode[]) => void)[] = []
 	const saves: Partial<AuthenticationCreds>[] = []
 	const sock = makeWASocket({
 		...defaults.DEFAULT_CONNECTION_CONFIG,
@@ -148,7 +150,7 @@ const account = (options: {
 			const node = await decodeSentFrame(data)
 			if (node.tag !== 'iq') return
 			const request = getAllBinaryNodeChildren(node)[0]?.tag ?? ''
-			const answer = (content: BinaryNode[]) =>
+			const answer = (content: BinaryNode[] = []) =>
 				sock.ws.emit(`TAG:${node.attrs.id}`, {
 					tag: 'iq',
 					attrs: { id: node.attrs.id!, type: 'result', from: S_WHATSAPP_NET },
@@ -172,12 +174,17 @@ const account = (options: {
 				}
 
 				const reaction = options.onUpload?.() ?? 'confirm'
-				if (reaction === 'no answer') return
+				if (reaction === 'no answer') {
+					lateAnswers.push(answer)
+					return
+				}
+
 				answer(reaction === 'error' ? [{ tag: 'error', attrs: { code: '500', text: 'no' } }] : [])
 				options.onAck?.()
 			} else if (request === 'count') {
 				const count = options.count ? options.count() : 0
-				if (count !== undefined) answer([{ tag: 'count', attrs: { value: String(count) } }])
+				if (count === undefined) lateAnswers.push(answer)
+				else answer([{ tag: 'count', attrs: { value: String(count) } }])
 			} else if (request === 'media_conn') {
 				answer([{ tag: 'media_conn', attrs: { auth: 'a', ttl: '3600' } }])
 			} else if (request === 'digest') {
@@ -198,7 +205,7 @@ const account = (options: {
 	/** what `requests` were sent, in order, and when the connection opened */
 	const steps = (...requests: string[]) => log.filter(entry => requests.includes(entry))
 
-	return { sock, creds, disk, server, log, saves, login, steps }
+	return { sock, creds, disk, server, log, lateAnswers, saves, login, steps }
 }
 
 const idsFrom = (first: number) => Array.from({ length: BATCH }, (_, i) => String(first + i))
@@ -448,6 +455,133 @@ describe('pre-key uploads across connections', () => {
 		await upload
 
 		expect(a.creds.preKeyUploadPending).toBe(true)
+	})
+
+	it('repeats a newer upload that failed after the late confirmation of an older one', async () => {
+		const pass = useFakeClock()
+		const a = account({ autoConnect: false, count: () => 8, onUpload: () => 'no answer' })
+		void a.sock.connect().catch(() => {})
+		const older = a.sock.uploadPreKeys().catch(() => {})
+		await settle()
+		await pass(defaults.UPLOAD_TIMEOUT)
+		await older
+		a.disk.delete('3')
+		const newer = a.sock.uploadPreKeys().catch(() => {})
+		await settle()
+		expect(a.server.uploads).toEqual([idsFrom(1), idsFrom(1 + BATCH)])
+
+		a.lateAnswers[0]!()
+		await settle()
+		// the older keys count as uploaded, the newer ones don't
+		expect(a.creds).toMatchObject({ firstUnuploadedPreKeyId: 1 + BATCH, preKeyUploadPending: true })
+
+		await a.sock.disconnect()
+		await newer
+		a.login()
+		await settle()
+		expect(a.server.uploads.slice(2)).toEqual([idsFrom(1 + BATCH)])
+	})
+
+	it.each(['key count', 'read'])(
+		'keeps a request whose upload failed during a login check with a slow %s',
+		async slow => {
+			const pass = useFakeClock()
+			const read = gate()
+			let reads = 0
+			const range = { nextPreKeyId: 1 + BATCH, firstUnuploadedPreKeyId: 1 + BATCH }
+			const creds = Object.assign(initAuthCreds(), range)
+			const disk: Disk = new Map([[String(BATCH), creds.noiseKey]])
+			const a = account({
+				creds,
+				disk,
+				queryTimeout: 120_000,
+				count: () => (slow === 'read' ? BATCH : undefined),
+				onUpload: () => 'error',
+				store: makeStore(disk, op => (slow === 'read' && op === 'get' && ++reads === 1 ? read.wait : undefined))
+			})
+			a.login()
+			await settle()
+			const upload = a.sock.uploadPreKeys().catch((err: Error) => err)
+			await settle()
+			for (const ms of [1_000, 2_000, 4_000]) await pass(ms)
+			expect(await upload).toBeInstanceOf(Error)
+			expect(a.server.uploads).toHaveLength(4)
+			expect(a.log).not.toContain('open')
+
+			read.release()
+			a.lateAnswers[0]?.([{ tag: 'count', attrs: { value: String(BATCH) } }])
+			await waitFor(() => a.log.includes('open'))
+
+			expect(a.creds).toMatchObject({ firstUnuploadedPreKeyId: 1 + BATCH, preKeyUploadPending: true })
+		}
+	)
+
+	it('keeps a request whose upload was already running when the login check began', async () => {
+		const range = { nextPreKeyId: 1 + BATCH, firstUnuploadedPreKeyId: 1 + BATCH }
+		const creds = Object.assign(initAuthCreds(), range)
+		const disk: Disk = new Map([[String(BATCH), creds.noiseKey]])
+		const a = account({ creds, disk, autoConnect: false, count: () => BATCH, onUpload: () => 'no answer' })
+		void a.sock.connect().catch(() => {})
+		const upload = a.sock.uploadPreKeys().catch(() => {})
+		await waitFor(() => a.log.includes('registration'))
+		a.sock.ws.emit('CB:success', { tag: 'success', attrs: {} })
+		await waitFor(() => a.log.includes('open'))
+
+		expect(a.creds).toMatchObject({ firstUnuploadedPreKeyId: 1 + BATCH, preKeyUploadPending: true })
+		await a.sock.disconnect()
+		await upload
+	})
+
+	it('changes nothing when a login check ends after its connection, as another socket may use the store by now', async () => {
+		const read = gate()
+		let isReading = false
+		const range = { nextPreKeyId: 1 + BATCH, firstUnuploadedPreKeyId: 1, preKeyUploadPending: true }
+		const creds = Object.assign(initAuthCreds(), range)
+		const disk: Disk = new Map([[String(BATCH), creds.noiseKey]])
+		const store = makeStore(disk, () => {
+			isReading = true
+			return read.wait
+		})
+		const a = account({ creds, disk, autoConnect: false, count: () => BATCH, store })
+		a.login()
+		await waitFor(() => isReading)
+		await a.sock.disconnect()
+		read.release()
+		await settle()
+
+		expect(a.saves).toEqual([])
+		expect(a.creds).toMatchObject(range)
+	})
+
+	it('counts a batch as uploaded even while an upload of the last connection waits for the store', async () => {
+		const pass = useFakeClock()
+		const blocked = gate()
+		let isBlocked = false
+		const disk: Disk = new Map()
+		const store = makeStore(disk, () => (isBlocked ? blocked.wait : undefined))
+		const a = account({
+			disk,
+			store,
+			autoConnect: false,
+			queryTimeout: 5_000,
+			count: () => BATCH,
+			onUpload: () => 'no answer'
+		})
+		void a.sock.connect().catch(() => {})
+		const old = a.sock.uploadPreKeys().catch(() => {})
+		await settle()
+		isBlocked = true
+		await pass(5_000)
+		await pass(1_000)
+		await a.sock.disconnect()
+
+		isBlocked = false
+		a.login()
+		await waitFor(() => a.log.includes('open'))
+		expect(a.creds).toMatchObject({ firstUnuploadedPreKeyId: 1 + BATCH, preKeyUploadPending: false })
+		blocked.release()
+		await old
+		expect(a.server.uploads).toHaveLength(1)
 	})
 
 	it('remembers a request interrupted before allocation even in a new socket', async () => {
