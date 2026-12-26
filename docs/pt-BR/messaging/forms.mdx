@@ -1,0 +1,342 @@
+---
+title: "Formulários"
+description: "Faça perguntas na conversa com opções, botões em linha e campos de texto, e leia as respostas."
+---
+
+Um formulário faz até três etapas de perguntas na própria conversa. A pessoa toca num botão, responde uma etapa de cada vez e envia tudo numa mensagem só. O formulário inteiro vai na mensagem, então você não precisa de uma conta comercial na Meta nem de um ID de formulário.
+
+<div className="wa-pictures">
+  <Frame caption="Formulário">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/form/android-light.webp" alt="Uma pergunta com um botão para dar uma opinião" width="360" height="97" />
+        <img className="hidden dark:block" src="/images/messages/form/android-dark.webp" alt="Uma pergunta com um botão para dar uma opinião" width="360" height="97" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/form/web-light.webp" alt="Uma pergunta com um botão para dar uma opinião" width="440" height="112" />
+        <img className="hidden dark:block" src="/images/messages/form/web-dark.webp" alt="Uma pergunta com um botão para dar uma opinião" width="440" height="112" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Formulário aberto">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/form/android-light-open.webp" alt="A primeira de três etapas, uma pergunta com três respostas para escolher" width="360" height="349" />
+        <img className="hidden dark:block" src="/images/messages/form/android-dark-open.webp" alt="A primeira de três etapas, uma pergunta com três respostas para escolher" width="360" height="349" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/form/web-light-open.webp" alt="A primeira de três etapas, uma pergunta com três respostas para escolher" width="454" height="264" />
+        <img className="hidden dark:block" src="/images/messages/form/web-dark-open.webp" alt="A primeira de três etapas, uma pergunta com três respostas para escolher" width="454" height="264" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'How was your order?',
+		form: {
+			button: 'Give feedback',
+			steps: [
+				{
+					type: 'choice',
+					id: 'rating',
+					label: 'How do you rate us?',
+					options: [
+						{ id: 'great', title: 'Great' },
+						{ id: 'okay', title: 'Okay' },
+						{ id: 'bad', title: 'Not so good' }
+					]
+				},
+				{
+					type: 'choice',
+					id: 'topics',
+					label: 'What should we improve?',
+					multiple: true,
+					allowCustomAnswer: true,
+					options: [
+						{ id: 'delivery', title: 'Delivery' },
+						{ id: 'price', title: 'Prices' }
+					]
+				},
+				{
+					type: 'text',
+					label: 'About you',
+					fields: [
+						{ id: 'name', label: 'Your name', required: true },
+						{ id: 'city', label: 'Your city' }
+					]
+				}
+			]
+		}
+	}
+})
+```
+
+## O que dá para fazer
+
+| Você quer | Use |
+|---|---|
+| Pedir uma nota ou um dia de entrega | [Uma resposta](#uma-resposta) |
+| Deixar a pessoa escolher assuntos ou extras | [Várias respostas](#várias-respostas) |
+| Receber um pedido em que cada item tem suas próprias opções | [Opções em linha e perguntas extras](#opções-em-linha-e-perguntas-extras) |
+| Pedir nome, endereço ou uma observação | [Campos de texto](#campos-de-texto) |
+| Marcar horários e confirmar | [Um formulário do início ao fim](#um-formulário-do-início-ao-fim) |
+
+Um formulário pode ter até três dessas etapas, em qualquer ordem.
+
+## Tipos de etapa
+
+### Uma resposta
+
+A pessoa escolhe uma opção. Com `default`, uma já vem marcada.
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'When should we deliver?',
+		form: {
+			button: 'Pick a day',
+			steps: [
+				{
+					type: 'choice',
+					id: 'day',
+					label: 'Delivery day',
+					default: 'today',
+					options: [
+						{ id: 'today', title: 'Today' },
+						{ id: 'tomorrow', title: 'Tomorrow' }
+					]
+				}
+			]
+		}
+	}
+})
+```
+
+### Várias respostas
+
+Com `multiple`, a pessoa pode escolher mais de uma opção. Com `allowCustomAnswer`, ela também pode escrever a própria resposta. Os dois funcionam em qualquer pergunta com opções.
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Tell us what you like, and we only write about that.',
+		form: {
+			button: 'Choose topics',
+			steps: [
+				{
+					type: 'choice',
+					id: 'topics',
+					label: 'What do you want to hear about?',
+					multiple: true,
+					allowCustomAnswer: true,
+					default: ['offers'],
+					options: [
+						{ id: 'offers', title: 'Offers' },
+						{ id: 'news', title: 'New products' },
+						{ id: 'events', title: 'Events' }
+					]
+				}
+			]
+		}
+	}
+})
+```
+
+### Opções em linha e perguntas extras
+
+`pills` mostra as opções em uma linha. Cada opção pode ter até três `followUps`, perguntas que aparecem embaixo quando alguém a escolhe. Aqui, quem escolhe a camiseta vê os tamanhos, e quem escolhe a caneca vê as cores:
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Order your team shirt or mug.',
+		form: {
+			button: 'Order',
+			steps: [
+				{
+					type: 'pills',
+					id: 'item',
+					label: 'What would you like?',
+					options: [
+						{
+							id: 'shirt',
+							title: 'Shirt',
+							followUps: [
+								{
+									id: 'size',
+									label: 'Which size?',
+									options: [
+										{ id: 's', title: 'Small' },
+										{ id: 'm', title: 'Medium' },
+										{ id: 'l', title: 'Large' }
+									]
+								}
+							]
+						},
+						{
+							id: 'mug',
+							title: 'Mug',
+							followUps: [
+								{
+									id: 'color',
+									label: 'Which color?',
+									options: [
+										{ id: 'blue', title: 'Blue' },
+										{ id: 'white', title: 'White' }
+									]
+								}
+							]
+						}
+					]
+				}
+			]
+		}
+	}
+})
+```
+
+Você só recebe respostas das perguntas extras que a pessoa viu: `{ item: 'shirt', size: 'm' }`. Sem `default`, o WhatsApp Web começa com a primeira opção que tem perguntas extras.
+
+Uma opção não pode ter perguntas extras se a etapa usar `multiple`.
+
+### Campos de texto
+
+Uma etapa pode ter até cinco campos de texto. A pessoa só avança quando todos os campos com `required` tiverem texto. `button` muda o texto do botão que sai da etapa.
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Where should we send it?',
+		form: {
+			button: 'Enter address',
+			steps: [
+				{
+					type: 'text',
+					label: 'Delivery address',
+					button: 'Send address',
+					fields: [
+						{ id: 'street', label: 'Street and number', required: true },
+						{ id: 'city', label: 'City', required: true, default: 'Springfield' },
+						{ id: 'note', label: 'Note for the driver' }
+					]
+				}
+			]
+		}
+	}
+})
+```
+
+Todo campo é texto simples de até 128 caracteres. O WhatsApp não confere e-mails, números nem datas, então confira quando a resposta chegar.
+
+## Ler as respostas
+
+`getInteractiveResponse` entrega as respostas em `answers`, com os IDs que você escolheu:
+
+```typescript
+import { getInteractiveResponse } from 'baileys'
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+	for (const msg of messages) {
+		const response = getInteractiveResponse(msg)
+		if (response?.type !== 'native_flow' || !response.answers) continue
+
+		const { rating, topics, name } = response.answers
+		console.log(rating, [topics ?? []].flat(), name)
+		// great [ 'delivery' ] Ana
+	}
+})
+```
+
+- Uma pergunta ou um campo que a pessoa deixou vazio não aparece em `answers`.
+- Uma pergunta com `multiple` traz uma lista. Alguns clientes enviam um texto só quando a pessoa apenas escreveu uma resposta própria, então leia com `[topics ?? []].flat()`.
+- Com `allowCustomAnswer`, você recebe o que a pessoa escreveu em vez do ID de uma opção. Confira as respostas antes de usá-las, como em qualquer outra mensagem.
+- Alguns clientes não citam o formulário na resposta, então `quotedId` pode faltar. Se você envia vários formulários para a mesma pessoa, coloque algo seu nos IDs, por exemplo `rating_1042`.
+
+## Um formulário do início ao fim
+
+Este bot envia um formulário de agendamento, confere a resposta e confirma o horário. Alguém pode responder a um formulário antigo, então ele confere se o horário ainda está livre:
+
+```typescript
+import { getInteractiveResponse } from 'baileys'
+
+const slots = new Map([
+	['mon_10', 'Monday, 10:00'],
+	['mon_14', 'Monday, 14:00'],
+	['tue_09', 'Tuesday, 09:00']
+])
+
+const sendBookingForm = (jid: string) =>
+	sock.sendMessage(jid, {
+		interactive: {
+			body: 'Book your appointment in two steps.',
+			form: {
+				button: 'Book now',
+				steps: [
+					{
+						type: 'choice',
+						id: 'booking_slot',
+						label: 'When does it suit you?',
+						options: [...slots].map(([id, title]) => ({ id, title }))
+					},
+					{
+						type: 'text',
+						label: 'Who is it for?',
+						fields: [{ id: 'booking_name', label: 'Name', required: true }]
+					}
+				]
+			}
+		}
+	})
+
+sock.ev.on('messages.upsert', async ({ messages, type }) => {
+	if (type !== 'notify') return
+	for (const msg of messages) {
+		const jid = msg.key.remoteJid
+		const response = getInteractiveResponse(msg)
+		if (!jid || msg.key.fromMe || response?.type !== 'native_flow' || !response.answers) continue
+
+		const { booking_slot: slot, booking_name: name } = response.answers
+		if (typeof slot !== 'string' || typeof name !== 'string') continue
+
+		const time = slots.get(slot)
+		if (!time) {
+			await sock.sendMessage(jid, { text: 'That time is taken. Please pick another one.' })
+			await sendBookingForm(jid)
+			continue
+		}
+
+		slots.delete(slot)
+		await sock.sendMessage(jid, { text: `See you ${time}, ${name}!` }, { quoted: msg })
+	}
+})
+```
+
+Se precisar de mais de três etapas, envie o próximo formulário depois da primeira resposta. Assim você pode escolher as perguntas conforme o que a pessoa respondeu.
+
+## Limites
+
+| Parte | Limite |
+|---|---|
+| Etapas em um formulário | 1 a 3 |
+| Opções em uma etapa `choice` ou em uma pergunta extra | 1 a 100 |
+| Opções em uma etapa `pills` | 1 a 14 |
+| Perguntas extras de uma opção | até 3 |
+| Campos em uma etapa `text` | 1 a 5 |
+| Texto em um campo | até 128 caracteres |
+
+Cada pergunta e cada campo precisa de um `id` próprio no formulário inteiro, inclusive as perguntas extras de opções diferentes. O ID `response` é reservado, porque os celulares o usam para envolver as respostas.
+
+`sendMessage` lança um erro `Boom` com status 400 se o formulário passar de um limite, porque o WhatsApp não mostraria formulário nenhum.
+
+## Bom saber
+
+- No WhatsApp Web, quem enviou o formulário não vê o botão na própria cópia.
+- Uma mensagem tem um formulário ou botões, nunca os dois. Você ainda pode usar `header` e `footer`.
+- A pessoa pode enviar o mesmo formulário mais de uma vez. Se só uma resposta vale, guarde quem já respondeu.
+
+<Note>
+Um formulário não é um WhatsApp Flow. Os Flows são o botão `galaxy_message`. Eles ficam guardados na Meta, que os procura quando alguém toca no botão. Se você copiar o `flow_id` de outra empresa, o botão aparece, mas a pessoa recebe "Algo deu errado".
+</Note>
