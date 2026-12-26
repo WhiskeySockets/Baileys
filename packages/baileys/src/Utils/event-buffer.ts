@@ -384,6 +384,20 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 				return true
 			}
 
+			if (isBuffering && event === 'messaging-history.set' && !data.historySets.empty) {
+				const incoming = evData as BaileysEventMap['messaging-history.set']
+				const incomingIsSyncChunk = incoming.syncType !== undefined && incoming.syncType !== null
+				const bufferedIsSyncChunk = data.historySets.syncType !== undefined && data.historySets.syncType !== null
+				const incomingRequestId = incoming.peerDataRequestSessionId ?? null
+				const bufferedRequestId = data.historySets.peerDataRequestSessionId ?? null
+				if (incomingIsSyncChunk && bufferedIsSyncChunk && bufferedRequestId !== incomingRequestId) {
+					ev.emit('event', {
+						'messaging-history.set': buildHistorySetEvent(data.historySets)
+					})
+					data.historySets = makeBufferData().historySets
+				}
+			}
+
 			if (isBuffering && BUFFERABLE_EVENT_SET.has(event)) {
 				append(
 					data,
@@ -641,7 +655,11 @@ function append<E extends BufferableEvent>(
 				data.historySets.peerDataRequestSessionId = eventData.peerDataRequestSessionId
 			}
 
-			data.historySets.isLatest = eventData.isLatest || data.historySets.isLatest
+			if (eventData.isLatest !== undefined) {
+				const next = eventData.isLatest || Boolean(explicitHistoryIsLatest.get(data.historySets))
+				explicitHistoryIsLatest.set(data.historySets, next)
+				data.historySets.isLatest = next
+			}
 
 			break
 		case 'chats.upsert':
@@ -1030,30 +1048,36 @@ function append<E extends BufferableEvent>(
 	}
 }
 
+const explicitHistoryIsLatest = new WeakMap<BufferedEventData['historySets'], boolean>()
+
+function buildHistorySetEvent(historySets: BufferedEventData['historySets']): BaileysEventMap['messaging-history.set'] {
+	return {
+		chats: Object.values(historySets.chats),
+		messages: Object.values(historySets.messages),
+		contacts: Object.values(historySets.contacts),
+		...(historySets.statuses
+			? {
+					// some may have expired while the buffer was held
+					statuses: historySets.statuses
+						.filter(post => toNumber(post.messageTimestamp) > unixTimestampSeconds() - STATUS_EXPIRY_SECONDS)
+						.sort((a, b) => toNumber(a.messageTimestamp) - toNumber(b.messageTimestamp))
+				}
+			: {}),
+		...(historySets.lidPnMappings ? { lidPnMappings: [...historySets.lidPnMappings.values()] } : {}),
+		pastParticipants: historySets.pastParticipants,
+		syncType: historySets.syncType,
+		progress: historySets.progress,
+		isLatest: explicitHistoryIsLatest.get(historySets),
+		chunkOrder: historySets.chunkOrder,
+		peerDataRequestSessionId: historySets.peerDataRequestSessionId
+	}
+}
+
 function consolidateEvents(data: BufferedEventData, separateUpdates: BaileysEventMap['messages.update'] = []) {
 	const map: BaileysEventData = {}
 
 	if (!data.historySets.empty) {
-		map['messaging-history.set'] = {
-			chats: Object.values(data.historySets.chats),
-			messages: Object.values(data.historySets.messages),
-			contacts: Object.values(data.historySets.contacts),
-			...(data.historySets.statuses
-				? {
-						// some may have expired while the buffer was held
-						statuses: data.historySets.statuses
-							.filter(post => toNumber(post.messageTimestamp) > unixTimestampSeconds() - STATUS_EXPIRY_SECONDS)
-							.sort((a, b) => toNumber(a.messageTimestamp) - toNumber(b.messageTimestamp))
-					}
-				: {}),
-			...(data.historySets.lidPnMappings ? { lidPnMappings: [...data.historySets.lidPnMappings.values()] } : {}),
-			pastParticipants: data.historySets.pastParticipants,
-			syncType: data.historySets.syncType,
-			progress: data.historySets.progress,
-			isLatest: data.historySets.isLatest,
-			chunkOrder: data.historySets.chunkOrder,
-			peerDataRequestSessionId: data.historySets.peerDataRequestSessionId
-		}
+		map['messaging-history.set'] = buildHistorySetEvent(data.historySets)
 	}
 
 	const chatUpsertList = Object.values(data.chatUpserts)

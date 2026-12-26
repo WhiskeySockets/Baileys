@@ -533,6 +533,90 @@ describe('event-buffer', () => {
 			// the last pair wins, so a repeated one keeps its latest position
 			expect(receivedEvents[0]!.lidPnMappings).toEqual([second, first])
 		})
+
+		it('preserves isLatest as undefined for buffered ON_DEMAND empty history responses', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const receivedEvents: BaileysEventMap['messaging-history.set'][] = []
+			ev.on('messaging-history.set', data => receivedEvents.push(data))
+
+			ev.buffer()
+			ev.emit('messaging-history.set', {
+				chats: [],
+				contacts: [],
+				messages: [],
+				syncType: 6,
+				isLatest: undefined,
+				peerDataRequestSessionId: 'req-empty-on-demand'
+			})
+			ev.flush()
+
+			expect(receivedEvents).toHaveLength(1)
+			expect(receivedEvents[0]!.isLatest).toBeUndefined()
+			expect(receivedEvents[0]!.syncType).toBe(6)
+			expect(receivedEvents[0]!.peerDataRequestSessionId).toBe('req-empty-on-demand')
+			ev.destroy()
+		})
+
+		it('flushes earlier non-ON_DEMAND history before buffering an ON_DEMAND response so isLatest and requestId do not mix', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const receivedEvents: BaileysEventMap['messaging-history.set'][] = []
+			ev.on('messaging-history.set', data => receivedEvents.push(data))
+
+			ev.buffer()
+			ev.emit('messaging-history.set', {
+				chats: [],
+				contacts: [],
+				messages: [],
+				syncType: 3,
+				isLatest: false,
+				peerDataRequestSessionId: null
+			})
+			ev.emit('messaging-history.set', {
+				chats: [],
+				contacts: [],
+				messages: [],
+				syncType: 6,
+				isLatest: undefined,
+				peerDataRequestSessionId: 'req-on-demand-2'
+			})
+			ev.flush()
+
+			expect(receivedEvents).toHaveLength(2)
+			expect(receivedEvents[0]!.isLatest).toBe(false)
+			expect(receivedEvents[0]!.peerDataRequestSessionId).toBeNull()
+			expect(receivedEvents[1]!.isLatest).toBeUndefined()
+			expect(receivedEvents[1]!.peerDataRequestSessionId).toBe('req-on-demand-2')
+			ev.destroy()
+		})
+
+		it('preserves true when a buffered isLatest=false event is followed by isLatest=true', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const receivedEvents: BaileysEventMap['messaging-history.set'][] = []
+			ev.on('messaging-history.set', data => receivedEvents.push(data))
+
+			ev.buffer()
+			ev.emit('messaging-history.set', {
+				chats: [],
+				contacts: [],
+				messages: [],
+				syncType: 3,
+				isLatest: false,
+				peerDataRequestSessionId: null
+			})
+			ev.emit('messaging-history.set', {
+				chats: [],
+				contacts: [],
+				messages: [],
+				syncType: 3,
+				isLatest: true,
+				peerDataRequestSessionId: null
+			})
+			ev.flush()
+
+			expect(receivedEvents).toHaveLength(1)
+			expect(receivedEvents[0]!.isLatest).toBe(true)
+			ev.destroy()
+		})
 	})
 
 	describe('messages.upsert requestId preservation (placeholder resend PDO)', () => {
