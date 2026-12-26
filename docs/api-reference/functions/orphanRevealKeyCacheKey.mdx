@@ -1,11 +1,13 @@
 ---
 title: "orphanRevealKeyCacheKey"
-description: "Function orphanRevealKeyCacheKey in the Baileys API."
+description: "Where scheduledMessageCache keeps a key that came before its message."
 ---
 
 > **orphanRevealKeyCacheKey**(`revealKeyId`): `string`
 
-Defined in: [baileys/src/Utils/scheduled-messages.ts:108](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L108)
+Defined in: [baileys/src/Utils/scheduled-messages.ts:139](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L139)
+
+Where `scheduledMessageCache` keeps a key that came before its message.
 
 ## Parameters
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/Utils/scheduled-messages.ts:108](https://github.com/Whi
 
 `string`
 
+the key's ID
+
 ## Returns
 
 `string`
+
+the cache key

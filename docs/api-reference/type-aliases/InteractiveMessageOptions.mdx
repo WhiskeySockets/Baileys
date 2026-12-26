@@ -5,9 +5,9 @@ description: "An interactiveMessage."
 
 > **InteractiveMessageOptions**: `object`
 
-Defined in: [baileys/src/Types/Interactive.ts:99](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L99)
+Defined in: [baileys/src/Types/Interactive.ts:313](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L313)
 
-An `interactiveMessage`. Set exactly one of `nativeFlow` or `carousel`.
+An `interactiveMessage`. Set exactly one of `nativeFlow`, `form` or `carousel`.
 
 ## Type declaration
 
@@ -15,21 +15,37 @@ An `interactiveMessage`. Set exactly one of `nativeFlow` or `carousel`.
 
 > `optional` **body**: `string`
 
+The main text.
+
 ### carousel?
 
 > `optional` **carousel**: [`InteractiveCarouselOptions`](/api-reference/type-aliases/InteractiveCarouselOptions)
+
+Cards people can swipe through.
 
 ### footer?
 
 > `optional` **footer**: `string`
 
+Small text under the main text.
+
+### form?
+
+> `optional` **form**: [`FormOptions`](/api-reference/type-aliases/FormOptions)
+
+A form people fill in in the chat.
+
 ### header?
 
 > `optional` **header**: [`InteractiveHeader`](/api-reference/type-aliases/InteractiveHeader)
 
+A title, or an image, video, file or location above the text.
+
 ### nativeFlow?
 
 > `optional` **nativeFlow**: [`NativeFlowOptions`](/api-reference/type-aliases/NativeFlowOptions)
+
+Buttons under the message.
 
 ## Example
 

@@ -1,11 +1,13 @@
 ---
 title: "getStatusCodeForMediaRetry"
-description: "Function getStatusCodeForMediaRetry in the Baileys API."
+description: "Turns the phone's result code into an HTTP status code."
 ---
 
 > **getStatusCodeForMediaRetry**(`code`): `200` \| `404` \| `412` \| `418`
 
-Defined in: [baileys/src/Utils/messages-media.ts:1515](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1515)
+Defined in: [baileys/src/Utils/messages-media.ts:1801](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1801)
+
+Turns the phone's result code into an HTTP status code.
 
 ## Parameters
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/Utils/messages-media.ts:1515](https://github.com/Whiske
 
 `number`
 
+the result
+
 ## Returns
 
 `200` \| `404` \| `412` \| `418`
+
+the status code

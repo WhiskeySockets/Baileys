@@ -1,0 +1,42 @@
+---
+title: "StatusAudienceOptions"
+description: "Local inputs for previewing a status audience."
+---
+
+> **StatusAudienceOptions**: `object`
+
+Defined in: [baileys/src/Utils/status-audience.ts:64](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/status-audience.ts#L64)
+
+Local inputs for previewing a status audience. No contacts are fetched.
+
+## Type declaration
+
+### contacts?
+
+> `optional` **contacts**: readonly `string`[]
+
+Address book contacts eligible for statuses, excluding yourself.
+
+### contactsComplete?
+
+> `optional` **contactsComplete**: `boolean`
+
+Required for contacts, exclusions and custom lists.
+
+### isCurrent
+
+> **isCurrent**: `boolean`
+
+Confirm that the setting, address book and identity mappings are current.
+
+### mappings?
+
+> `optional` **mappings**: readonly [`LIDMapping`](/api-reference/type-aliases/LIDMapping)[]
+
+A current phone number to LID pair for every phone number in use.
+
+### recipients?
+
+> `optional` **recipients**: readonly `string`[]
+
+Limit the result to these people. An empty list allows nobody.

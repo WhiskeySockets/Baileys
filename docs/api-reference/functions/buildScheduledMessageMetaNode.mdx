@@ -1,15 +1,13 @@
 ---
 title: "buildScheduledMessageMetaNode"
-description: "(WASmaxOutMessagePublishMetaScheduledMessageMixin), only the key ID for unscheduling"
+description: "Builds the <meta> node that schedules or unschedules a message."
 ---
 
 > **buildScheduledMessageMetaNode**(`revealKeyId`, `schedule`?): [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
 
-Defined in: [baileys/src/Utils/scheduled-messages.ts:191](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L191)
+Defined in: [baileys/src/Utils/scheduled-messages.ts:234](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L234)
 
-`<meta type="scheduled_message">` for a send: `st` and the key for scheduling
-(WASmaxOutMessagePublishMetaScheduledMessageMixin), only the key ID for unscheduling
-(WASmaxOutMessagePublishMetaUnscheduleMessageMixin)
+Builds the `<meta>` node that schedules or unschedules a message.
 
 ## Parameters
 
@@ -17,7 +15,11 @@ Defined in: [baileys/src/Utils/scheduled-messages.ts:191](https://github.com/Whi
 
 `string`
 
+the key's ID
+
 ### schedule?
+
+when to send it, and the key. Leave it out to unschedule
 
 #### revealKey
 
@@ -30,3 +32,5 @@ Defined in: [baileys/src/Utils/scheduled-messages.ts:191](https://github.com/Whi
 ## Returns
 
 [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
+
+the node

@@ -1,20 +1,24 @@
 ---
 title: "getMessageAddonEnvelope"
-description: "Find the addon in a message, if it has one."
+description: "Finds the addon in a message."
 ---
 
 > **getMessageAddonEnvelope**(`message`): `undefined` \| [`MessageAddonEnvelope`](/api-reference/type-aliases/MessageAddonEnvelope)
 
-Defined in: [baileys/src/Utils/message-addon.ts:98](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L98)
+Defined in: [baileys/src/Utils/message-addon.ts:110](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L110)
 
-Find the addon in a message, if it has one. Unknown `secretEncType` values return undefined
+Finds the addon in a message.
 
 ## Parameters
 
 ### message
+
+the content
 
 `undefined` | `null` | `IMessage`
 
 ## Returns
 
 `undefined` \| [`MessageAddonEnvelope`](/api-reference/type-aliases/MessageAddonEnvelope)
+
+the encrypted part, or `undefined` if there is no addon or its type is unknown

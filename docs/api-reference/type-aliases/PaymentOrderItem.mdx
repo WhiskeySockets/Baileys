@@ -1,0 +1,36 @@
+---
+title: "PaymentOrderItem"
+description: "A product or service in an order."
+---
+
+> **PaymentOrderItem**: `object`
+
+Defined in: [baileys/src/Types/Payment.ts:117](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Payment.ts#L117)
+
+A product or service in an order.
+
+## Type declaration
+
+### amount
+
+> **amount**: [`PaymentAmount`](/api-reference/type-aliases/PaymentAmount)
+
+The price of one.
+
+### id?
+
+> `optional` **id**: `string`
+
+Your ID for the item. Baileys makes one if you leave it out.
+
+### name
+
+> **name**: `string`
+
+The name people see.
+
+### quantity
+
+> **quantity**: `number`
+
+How many, as a whole number from 1.

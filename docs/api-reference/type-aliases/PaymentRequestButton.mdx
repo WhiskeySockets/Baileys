@@ -1,0 +1,41 @@
+---
+title: "PaymentRequestButton"
+description: "A button that pays in one way: it copies a code or a number, or opens a link."
+---
+
+> **PaymentRequestButton**: `object`
+
+Defined in: [baileys/src/Types/Payment.ts:194](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Payment.ts#L194)
+
+A button that pays in one way: it copies a code or a number, or opens a link. Android shows only the text
+until WhatsApp turns payment requests on for the recipient. A `cta_copy` or `cta_url` button does not depend on this.
+
+## Type declaration
+
+### currency?
+
+> `optional` **currency**: `string`
+
+The currency of `total`. Defaults to `BRL`, the only one for Pix and boleto.
+
+### method
+
+> **method**: [`PaymentMethod`](/api-reference/type-aliases/PaymentMethod)
+
+The way to pay. For `pix_key`, Baileys makes the Pix code from the key and `total`.
+
+### text
+
+> **text**: `string`
+
+The text on the button.
+
+### total?
+
+> `optional` **total**: [`PaymentAmount`](/api-reference/type-aliases/PaymentAmount)
+
+The amount to pay. Needed for `saved_card`. Without it, a Pix code lets people type the amount.
+
+### type
+
+> **type**: `"payment_request"`

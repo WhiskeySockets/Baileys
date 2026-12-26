@@ -1,13 +1,14 @@
 ---
 title: "isGroupStatusMessage"
-description: "True for a group status post, or for an addon that arrived flagged as a group status"
+description: "Tells whether a message is a group status."
 ---
 
 > **isGroupStatusMessage**(`msg`): `boolean`
 
-Defined in: [baileys/src/Utils/group-status.ts:137](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-status.ts#L137)
+Defined in: [baileys/src/Utils/group-status.ts:159](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-status.ts#L159)
 
-True for a group status post, or for an addon that arrived flagged as a group status
+Tells whether a message is a group status. A reaction or reply to one counts only if WhatsApp marked it as a group
+status when it arrived.
 
 ## Parameters
 
@@ -15,6 +16,10 @@ True for a group status post, or for an addon that arrived flagged as a group st
 
 `Pick`\<[`WAMessage`](/api-reference/type-aliases/WAMessage), `"message"` \| `"isGroupStatus"`\>
 
+the message
+
 ## Returns
 
 `boolean`
+
+whether it is

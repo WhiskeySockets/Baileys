@@ -1,9 +1,11 @@
 ---
 title: "XWAPaths"
-description: "Enumeration XWAPaths in the Baileys API."
+description: "Where the answer is in the result of each of WhatsApp's GraphQL queries."
 ---
 
-Defined in: [baileys/src/Types/Mex.ts:1](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L1)
+Defined in: [baileys/src/Types/Mex.ts:2](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L2)
+
+Where the answer is in the result of each of WhatsApp's GraphQL queries.
 
 ## Enumeration Members
 
@@ -11,7 +13,9 @@ Defined in: [baileys/src/Types/Mex.ts:1](https://github.com/WhiskeySockets/Baile
 
 > **xwa\_product\_catalog\_get\_collections**: `"xwa_product_catalog_get_collections"`
 
-Defined in: [baileys/src/Types/Mex.ts:20](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L20)
+Defined in: [baileys/src/Types/Mex.ts:66](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L66)
+
+Read a catalog's collections.
 
 ***
 
@@ -19,7 +23,9 @@ Defined in: [baileys/src/Types/Mex.ts:20](https://github.com/WhiskeySockets/Bail
 
 > **xwa\_product\_catalog\_get\_product\_catalog**: `"xwa_product_catalog_get_product_catalog"`
 
-Defined in: [baileys/src/Types/Mex.ts:19](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L19)
+Defined in: [baileys/src/Types/Mex.ts:64](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L64)
+
+Read a catalog.
 
 ***
 
@@ -27,7 +33,19 @@ Defined in: [baileys/src/Types/Mex.ts:19](https://github.com/WhiskeySockets/Bail
 
 > **xwa2\_fetch\_account\_reachout\_timelock**: `"xwa2_fetch_account_reachout_timelock"`
 
-Defined in: [baileys/src/Types/Mex.ts:16](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L16)
+Defined in: [baileys/src/Types/Mex.ts:56](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L56)
+
+Read whether the account may message new people.
+
+***
+
+### xwa2\_group\_query\_by\_id
+
+> **xwa2\_group\_query\_by\_id**: `"xwa2_group_query_by_id"`
+
+Defined in: [baileys/src/Types/Mex.ts:62](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L62)
+
+Read a community and its groups.
 
 ***
 
@@ -35,7 +53,19 @@ Defined in: [baileys/src/Types/Mex.ts:16](https://github.com/WhiskeySockets/Bail
 
 > **xwa2\_group\_update\_property**: `"xwa2_group_update_property"`
 
-Defined in: [baileys/src/Types/Mex.ts:18](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L18)
+Defined in: [baileys/src/Types/Mex.ts:60](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L60)
+
+Change a setting of a group.
+
+***
+
+### xwa2\_group\_update\_users\_role
+
+> **xwa2\_group\_update\_users\_role**: `"xwa2_group_update_users_role"`
+
+Defined in: [baileys/src/Types/Mex.ts:4](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L4)
+
+Change a community's owner.
 
 ***
 
@@ -43,7 +73,9 @@ Defined in: [baileys/src/Types/Mex.ts:18](https://github.com/WhiskeySockets/Bail
 
 > **xwa2\_message\_capping\_info**: `"xwa2_message_capping_info"`
 
-Defined in: [baileys/src/Types/Mex.ts:17](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L17)
+Defined in: [baileys/src/Types/Mex.ts:58](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L58)
+
+Read the limit of messages to new chats.
 
 ***
 
@@ -51,7 +83,19 @@ Defined in: [baileys/src/Types/Mex.ts:17](https://github.com/WhiskeySockets/Bail
 
 > **xwa2\_newsletter\_admin\_count**: `"xwa2_newsletter_admin"`
 
-Defined in: [baileys/src/Types/Mex.ts:6](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L6)
+Defined in: [baileys/src/Types/Mex.ts:18](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L18)
+
+Count a channel's admins.
+
+***
+
+### xwa2\_newsletter\_admin\_demote
+
+> **xwa2\_newsletter\_admin\_demote**: `"xwa2_newsletter_admin_demote"`
+
+Defined in: [baileys/src/Types/Mex.ts:46](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L46)
+
+Remove an admin from a channel.
 
 ***
 
@@ -59,7 +103,9 @@ Defined in: [baileys/src/Types/Mex.ts:6](https://github.com/WhiskeySockets/Baile
 
 > **xwa2\_newsletter\_change\_owner**: `"xwa2_newsletter_change_owner"`
 
-Defined in: [baileys/src/Types/Mex.ts:13](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L13)
+Defined in: [baileys/src/Types/Mex.ts:44](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L44)
+
+Give a channel to another owner.
 
 ***
 
@@ -67,7 +113,9 @@ Defined in: [baileys/src/Types/Mex.ts:13](https://github.com/WhiskeySockets/Bail
 
 > **xwa2\_newsletter\_create**: `"xwa2_newsletter_create"`
 
-Defined in: [baileys/src/Types/Mex.ts:2](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L2)
+Defined in: [baileys/src/Types/Mex.ts:6](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L6)
+
+Create a channel.
 
 ***
 
@@ -75,15 +123,23 @@ Defined in: [baileys/src/Types/Mex.ts:2](https://github.com/WhiskeySockets/Baile
 
 > **xwa2\_newsletter\_delete\_v2**: `"xwa2_newsletter_delete_v2"`
 
-Defined in: [baileys/src/Types/Mex.ts:15](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L15)
+Defined in: [baileys/src/Types/Mex.ts:54](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L54)
+
+Delete a channel.
 
 ***
 
-### xwa2\_newsletter\_demote
+### ~~xwa2\_newsletter\_demote~~
 
 > **xwa2\_newsletter\_demote**: `"xwa2_newsletter_demote"`
 
-Defined in: [baileys/src/Types/Mex.ts:14](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L14)
+Defined in: [baileys/src/Types/Mex.ts:52](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L52)
+
+Remove an admin from a channel.
+
+#### Deprecated
+
+Use `xwa2_newsletter_admin_demote`, the request WhatsApp Web sends today.
 
 ***
 
@@ -91,7 +147,9 @@ Defined in: [baileys/src/Types/Mex.ts:14](https://github.com/WhiskeySockets/Bail
 
 > **xwa2\_newsletter\_follow**: `"xwa2_newsletter_follow"`
 
-Defined in: [baileys/src/Types/Mex.ts:9](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L9)
+Defined in: [baileys/src/Types/Mex.ts:36](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L36)
+
+Follow a channel. Older name.
 
 ***
 
@@ -99,7 +157,9 @@ Defined in: [baileys/src/Types/Mex.ts:9](https://github.com/WhiskeySockets/Baile
 
 > **xwa2\_newsletter\_join\_v2**: `"xwa2_newsletter_join_v2"`
 
-Defined in: [baileys/src/Types/Mex.ts:11](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L11)
+Defined in: [baileys/src/Types/Mex.ts:40](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L40)
+
+Follow a channel.
 
 ***
 
@@ -107,7 +167,9 @@ Defined in: [baileys/src/Types/Mex.ts:11](https://github.com/WhiskeySockets/Bail
 
 > **xwa2\_newsletter\_leave\_v2**: `"xwa2_newsletter_leave_v2"`
 
-Defined in: [baileys/src/Types/Mex.ts:12](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L12)
+Defined in: [baileys/src/Types/Mex.ts:42](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L42)
+
+Stop following a channel.
 
 ***
 
@@ -115,23 +177,37 @@ Defined in: [baileys/src/Types/Mex.ts:12](https://github.com/WhiskeySockets/Bail
 
 > **xwa2\_newsletter\_metadata**: `"xwa2_newsletter"`
 
-Defined in: [baileys/src/Types/Mex.ts:5](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L5)
+Defined in: [baileys/src/Types/Mex.ts:16](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L16)
+
+Read a channel.
 
 ***
 
-### xwa2\_newsletter\_mute\_v2
+### ~~xwa2\_newsletter\_mute\_v2~~
 
 > **xwa2\_newsletter\_mute\_v2**: `"xwa2_newsletter_mute_v2"`
 
-Defined in: [baileys/src/Types/Mex.ts:7](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L7)
+Defined in: [baileys/src/Types/Mex.ts:28](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L28)
+
+Mute a channel.
+
+#### Deprecated
+
+Use `xwa2_newsletter_update_user_setting`.
 
 ***
 
-### xwa2\_newsletter\_subscribers
+### ~~xwa2\_newsletter\_subscribers~~
 
 > **xwa2\_newsletter\_subscribers**: `"xwa2_newsletter_subscribers"`
 
-Defined in: [baileys/src/Types/Mex.ts:3](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L3)
+Defined in: [baileys/src/Types/Mex.ts:12](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L12)
+
+Read a channel's followers.
+
+#### Deprecated
+
+WhatsApp doesn't use it. `newsletterSubscribers()` reads the count from the channel's metadata.
 
 ***
 
@@ -139,15 +215,33 @@ Defined in: [baileys/src/Types/Mex.ts:3](https://github.com/WhiskeySockets/Baile
 
 > **xwa2\_newsletter\_unfollow**: `"xwa2_newsletter_unfollow"`
 
-Defined in: [baileys/src/Types/Mex.ts:10](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L10)
+Defined in: [baileys/src/Types/Mex.ts:38](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L38)
+
+Stop following a channel. Older name.
 
 ***
 
-### xwa2\_newsletter\_unmute\_v2
+### ~~xwa2\_newsletter\_unmute\_v2~~
 
 > **xwa2\_newsletter\_unmute\_v2**: `"xwa2_newsletter_unmute_v2"`
 
-Defined in: [baileys/src/Types/Mex.ts:8](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L8)
+Defined in: [baileys/src/Types/Mex.ts:34](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L34)
+
+Unmute a channel.
+
+#### Deprecated
+
+Use `xwa2_newsletter_update_user_setting`.
+
+***
+
+### xwa2\_newsletter\_update\_user\_setting
+
+> **xwa2\_newsletter\_update\_user\_setting**: `"xwa2_newsletter_update_user_setting"`
+
+Defined in: [baileys/src/Types/Mex.ts:22](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L22)
+
+Change a notification setting of a channel.
 
 ***
 
@@ -155,4 +249,16 @@ Defined in: [baileys/src/Types/Mex.ts:8](https://github.com/WhiskeySockets/Baile
 
 > **xwa2\_newsletter\_view**: `"xwa2_newsletter_view"`
 
-Defined in: [baileys/src/Types/Mex.ts:4](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L4)
+Defined in: [baileys/src/Types/Mex.ts:14](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L14)
+
+Read a channel's views.
+
+***
+
+### xwa2\_newsletters\_admin\_capabilities
+
+> **xwa2\_newsletters\_admin\_capabilities**: `"xwa2_newsletters_admin_capabilities"`
+
+Defined in: [baileys/src/Types/Mex.ts:20](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L20)
+
+Read what you may do as an admin, for all your channels.

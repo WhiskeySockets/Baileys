@@ -1,11 +1,13 @@
 ---
 title: "getServerFromDomainType"
-description: "Function getServerFromDomainType in the Baileys API."
+description: "Finds the server that goes with a kind of address."
 ---
 
 > **getServerFromDomainType**(`initialServer`, `domainType`?): [`JidServer`](/api-reference/type-aliases/JidServer)
 
-Defined in: [baileys/src/WABinary/jid-utils.ts:37](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L37)
+Defined in: [baileys/src/WABinary/jid-utils.ts:67](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L67)
+
+Finds the server that goes with a kind of address.
 
 ## Parameters
 
@@ -13,10 +15,16 @@ Defined in: [baileys/src/WABinary/jid-utils.ts:37](https://github.com/WhiskeySoc
 
 `string`
 
+the server to use for a phone number
+
 ### domainType?
 
 [`WAJIDDomains`](/api-reference/enumerations/WAJIDDomains)
 
+the kind of address
+
 ## Returns
 
 [`JidServer`](/api-reference/type-aliases/JidServer)
+
+the server

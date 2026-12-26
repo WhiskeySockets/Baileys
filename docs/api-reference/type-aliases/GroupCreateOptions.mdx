@@ -1,13 +1,51 @@
 ---
 title: "GroupCreateOptions"
-description: "Type Alias GroupCreateOptions in the Baileys API."
+description: "Settings for a new group."
 ---
 
 > **GroupCreateOptions**: `object`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:83](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L83)
+Defined in: [baileys/src/Types/GroupMetadata.ts:185](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L185)
+
+Settings for a new group.
 
 ## Type declaration
+
+### announce?
+
+> `optional` **announce**: `boolean`
+
+Limit sending messages to admins.
+
+### description?
+
+> `optional` **description**: `string`
+
+Initial description.
+
+### ephemeralDuration?
+
+> `optional` **ephemeralDuration**: `number`
+
+Lifetime of disappearing messages in seconds.
+
+### joinApprovalMode?
+
+> `optional` **joinApprovalMode**: `boolean`
+
+Require approval before admitting new members.
+
+### memberAddMode?
+
+> `optional` **memberAddMode**: `"admin_add"` \| `"all_member_add"`
+
+Who can add members.
+
+### memberLinkMode?
+
+> `optional` **memberLinkMode**: [`GroupMemberLinkMode`](/api-reference/type-aliases/GroupMemberLinkMode)
+
+Who can share invite links.
 
 ### memberShareGroupHistoryMode?
 
@@ -15,3 +53,9 @@ Defined in: [baileys/src/Types/GroupMetadata.ts:83](https://github.com/WhiskeySo
 
 Sent as `<member_share_group_history_mode>` inside `<create>`.
 WA Web always sends it and defaults to `all_member_share`; Baileys only sends it when set.
+
+### restrict?
+
+> `optional` **restrict**: `boolean`
+
+Limit editing the group settings to admins.

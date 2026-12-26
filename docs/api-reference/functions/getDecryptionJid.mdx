@@ -1,11 +1,13 @@
 ---
 title: "getDecryptionJid"
-description: "Function getDecryptionJid in the Baileys API."
+description: "Finds the JID that a sender's session is stored under: the LID, if it is known."
 ---
 
 > **getDecryptionJid**(`sender`, `repository`): `Promise`\<`string`\>
 
-Defined in: [baileys/src/Utils/decode-wa-message.ts:26](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L26)
+Defined in: [baileys/src/Utils/decode-wa-message.ts:35](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L35)
+
+Finds the JID that a sender's session is stored under: the LID, if it is known.
 
 ## Parameters
 
@@ -13,10 +15,16 @@ Defined in: [baileys/src/Utils/decode-wa-message.ts:26](https://github.com/Whisk
 
 `string`
 
+the sender's JID
+
 ### repository
 
 [`SignalRepositoryWithLIDStore`](/api-reference/interfaces/SignalRepositoryWithLIDStore)
 
+the Signal repository, `sock.signalRepository`
+
 ## Returns
 
 `Promise`\<`string`\>
+
+the LID, or the JID you passed

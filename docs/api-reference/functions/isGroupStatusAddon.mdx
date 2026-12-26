@@ -5,7 +5,7 @@ description: "True when the message is an addon or protocol message that must no
 
 > **isGroupStatusAddon**(`message`): `boolean`
 
-Defined in: [baileys/src/Utils/group-status.ts:46](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-status.ts#L46)
+Defined in: [baileys/src/Utils/group-status.ts:51](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-status.ts#L51)
 
 True when the message is an addon or protocol message that must not be wrapped as a group status
 post. Looks inside future-proof wrappers, so `ephemeralMessage { protocolMessage }` counts as an addon.
@@ -16,6 +16,10 @@ post. Looks inside future-proof wrappers, so `ephemeralMessage { protocolMessage
 
 `IMessage`
 
+the content
+
 ## Returns
 
 `boolean`
+
+whether it must not be wrapped

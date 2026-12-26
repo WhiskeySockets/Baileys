@@ -1,11 +1,13 @@
 ---
 title: "downloadExternalPatch"
-description: "Function downloadExternalPatch in the Baileys API."
+description: "Downloads the changes of a patch that is too large to be sent in a stanza."
 ---
 
 > **downloadExternalPatch**(`blob`, `options`, `host`?): `Promise`\<`SyncdMutations`\>
 
-Defined in: [baileys/src/Utils/chat-utils.ts:486](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L486)
+Defined in: [baileys/src/Utils/chat-utils.ts:577](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L577)
+
+Downloads the changes of a patch that is too large to be sent in a stanza.
 
 ## Parameters
 
@@ -13,14 +15,22 @@ Defined in: [baileys/src/Utils/chat-utils.ts:486](https://github.com/WhiskeySock
 
 `IExternalBlobReference`
 
+where it is
+
 ### options
 
 `RequestInit`
+
+options for the download
 
 ### host?
 
 `string`
 
+the server to download from
+
 ## Returns
 
 `Promise`\<`SyncdMutations`\>
+
+the changes, still encrypted

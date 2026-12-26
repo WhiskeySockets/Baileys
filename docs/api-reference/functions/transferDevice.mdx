@@ -1,11 +1,13 @@
 ---
 title: "transferDevice"
-description: "Function transferDevice in the Baileys API."
+description: "Puts the device of one JID on another."
 ---
 
 > **transferDevice**(`fromJid`, `toJid`): `string`
 
-Defined in: [baileys/src/WABinary/jid-utils.ts:123](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L123)
+Defined in: [baileys/src/WABinary/jid-utils.ts:239](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L239)
+
+Puts the device of one JID on another.
 
 ## Parameters
 
@@ -13,10 +15,16 @@ Defined in: [baileys/src/WABinary/jid-utils.ts:123](https://github.com/WhiskeySo
 
 `string`
 
+the JID with the device
+
 ### toJid
 
 `string`
 
+the JID to put it on
+
 ## Returns
 
 `string`
+
+the second JID, with the device of the first

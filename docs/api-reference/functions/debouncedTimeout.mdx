@@ -1,11 +1,13 @@
 ---
 title: "debouncedTimeout"
-description: "Function debouncedTimeout in the Baileys API."
+description: "Makes a timer that starts over each time you call start()."
 ---
 
 > **debouncedTimeout**(`intervalMs`, `task`?): `object`
 
-Defined in: [baileys/src/Utils/generics.ts:118](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L118)
+Defined in: [baileys/src/Utils/generics.ts:194](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L194)
+
+Makes a timer that starts over each time you call `start()`.
 
 ## Parameters
 
@@ -13,17 +15,25 @@ Defined in: [baileys/src/Utils/generics.ts:118](https://github.com/WhiskeySocket
 
 `number` = `1000`
 
+how long to wait, in milliseconds
+
 ### task?
 
 () => `void`
+
+what to run
 
 ## Returns
 
 `object`
 
+the timer
+
 ### cancel()
 
 > **cancel**: () => `void`
+
+Stops the timer.
 
 #### Returns
 
@@ -32,6 +42,8 @@ Defined in: [baileys/src/Utils/generics.ts:118](https://github.com/WhiskeySocket
 ### setInterval()
 
 > **setInterval**: (`newInterval`) => `number`
+
+Changes how long to wait the next time it starts.
 
 #### Parameters
 
@@ -46,6 +58,8 @@ Defined in: [baileys/src/Utils/generics.ts:118](https://github.com/WhiskeySocket
 ### setTask()
 
 > **setTask**: (`newTask`) => () => `void`
+
+Changes what to run.
 
 #### Parameters
 
@@ -64,6 +78,8 @@ Defined in: [baileys/src/Utils/generics.ts:118](https://github.com/WhiskeySocket
 ### start()
 
 > **start**: (`newIntervalMs`?, `newTask`?) => `void`
+
+Starts the timer, or starts it over. Can change the wait and the task.
 
 #### Parameters
 

@@ -1,11 +1,13 @@
 ---
 title: "BotMessageCandidate"
-description: "Type Alias BotMessageCandidate in the Baileys API."
+description: "Values to try when decrypting a bot's reply."
 ---
 
 > **BotMessageCandidate**: `object`
 
-Defined in: [baileys/src/Utils/message-secret-crypto.ts:27](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-crypto.ts#L27)
+Defined in: [baileys/src/Utils/message-secret-crypto.ts:34](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-crypto.ts#L34)
+
+Values to try when decrypting a bot's reply.
 
 ## Type declaration
 
@@ -13,10 +15,16 @@ Defined in: [baileys/src/Utils/message-secret-crypto.ts:27](https://github.com/W
 
 > **botJid**: `string`
 
+The bot.
+
 ### msgId
 
 > **msgId**: `string`
 
+The message's ID.
+
 ### targetSender
 
 > **targetSender**: `string`
+
+Who the bot answered.

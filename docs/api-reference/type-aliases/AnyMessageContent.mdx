@@ -1,11 +1,13 @@
 ---
 title: "AnyMessageContent"
-description: "Type Alias AnyMessageContent in the Baileys API."
+description: "Everything sendMessage() can send."
 ---
 
-> **AnyMessageContent**: [`AnyRegularMessageContent`](/api-reference/type-aliases/AnyRegularMessageContent) \| `object` & `AssociableMessage` \| \{ `delete`: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey); \} \| \{ `addPollOption`: [`PollAddOptionOptions`](/api-reference/type-aliases/PollAddOptionOptions); \} \| \{ `disappearingMessagesInChat`: `boolean` \| `number`; \} \| \{ `limitSharing`: `boolean`; \}
+> **AnyMessageContent**: [`AnyRegularMessageContent`](/api-reference/type-aliases/AnyRegularMessageContent) \| `object` & `AssociableMessage` \| \{ `delete`: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey); \} \| \{ `addPollOption`: [`PollAddOptionOptions`](/api-reference/type-aliases/PollAddOptionOptions); \} \| \{ `pollVote`: [`PollVoteOptions`](/api-reference/type-aliases/PollVoteOptions); \} \| \{ `eventResponse`: [`EventResponseOptions`](/api-reference/type-aliases/EventResponseOptions); \} \| `object` & `Mentionable` & `Contextable` \| \{ `comment`: [`CommentOptions`](/api-reference/type-aliases/CommentOptions); \} \| \{ `eventEdit`: [`EventEditOptions`](/api-reference/type-aliases/EventEditOptions); \} \| \{ `keep`: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey); \} \| \{ `unkeep`: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey); \} \| \{ `disappearingMessagesInChat`: `boolean` \| `number`; \} \| \{ `limitSharing`: `boolean`; \} \| \{ `chatTheme`: [`ChatThemeOptions`](/api-reference/type-aliases/ChatThemeOptions) \| `false`; \}
 
-Defined in: [baileys/src/Types/Message.ts:447](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L447)
+Defined in: [baileys/src/Types/Message.ts:820](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L820)
+
+Everything `sendMessage()` can send. Use one form at a time.
 
 ## Type declaration
 
@@ -19,7 +21,7 @@ Defined in: [baileys/src/Types/Message.ts:447](https://github.com/WhiskeySockets
 
 > **delete**: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
 
-Delete your message or anyone's message in a group (admin required)
+Delete your message or anyone's message in a group (admin required).
 
 \{ `addPollOption`: [`PollAddOptionOptions`](/api-reference/type-aliases/PollAddOptionOptions); \}
 
@@ -27,7 +29,57 @@ Delete your message or anyone's message in a group (admin required)
 
 > **addPollOption**: [`PollAddOptionOptions`](/api-reference/type-aliases/PollAddOptionOptions)
 
-Add an option to an existing poll
+Add an option to an existing poll.
+
+\{ `pollVote`: [`PollVoteOptions`](/api-reference/type-aliases/PollVoteOptions); \}
+
+### pollVote
+
+> **pollVote**: [`PollVoteOptions`](/api-reference/type-aliases/PollVoteOptions)
+
+Vote in a poll, change your vote or remove it.
+
+\{ `eventResponse`: [`EventResponseOptions`](/api-reference/type-aliases/EventResponseOptions); \}
+
+### eventResponse
+
+> **eventResponse**: [`EventResponseOptions`](/api-reference/type-aliases/EventResponseOptions)
+
+Answer an event invitation.
+
+`object` & `Mentionable` & `Contextable`
+
+\{ `comment`: [`CommentOptions`](/api-reference/type-aliases/CommentOptions); \}
+
+### comment
+
+> **comment**: [`CommentOptions`](/api-reference/type-aliases/CommentOptions)
+
+Comment on a post in the announcement group of a community.
+
+\{ `eventEdit`: [`EventEditOptions`](/api-reference/type-aliases/EventEditOptions); \}
+
+### eventEdit
+
+> **eventEdit**: [`EventEditOptions`](/api-reference/type-aliases/EventEditOptions)
+
+Edit or cancel an event you created (pass `isCancelled: true` to cancel).
+
+\{ `keep`: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey); \}
+
+### keep
+
+> **keep**: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
+
+Keep a message in a chat with disappearing messages.
+
+\{ `unkeep`: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey); \}
+
+### unkeep
+
+> **unkeep**: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
+
+Undo `keep`, so the message disappears again.
 
 \{ `disappearingMessagesInChat`: `boolean` \| `number`; \}
 
@@ -35,8 +87,31 @@ Add an option to an existing poll
 
 > **disappearingMessagesInChat**: `boolean` \| `number`
 
+Turns disappearing messages on or off in the chat. Give the time in seconds, `true` for 7 days, or `false`
+for off.
+
 \{ `limitSharing`: `boolean`; \}
 
 ### limitSharing
 
 > **limitSharing**: `boolean`
+
+`true` turns on advanced chat privacy, which stops people from exporting the chat, saving its media
+automatically and using it with Meta AI. `false` turns it off.
+
+\{ `chatTheme`: [`ChatThemeOptions`](/api-reference/type-aliases/ChatThemeOptions) \| `false`; \}
+
+### chatTheme
+
+> **chatTheme**: [`ChatThemeOptions`](/api-reference/type-aliases/ChatThemeOptions) \| `false`
+
+Sets the theme everyone in the group or private chat sees, or removes it with `false`. In a group where only
+admins can edit the group info, you must be an admin.
+
+#### See
+
+https://baileys.wiki/messaging/chat-themes
+
+## See
+
+https://baileys.wiki/messaging/sending-messages

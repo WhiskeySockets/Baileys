@@ -1,11 +1,13 @@
 ---
 title: "promiseTimeout"
-description: "Function promiseTimeout in the Baileys API."
+description: "Makes a promise that is rejected if it takes too long."
 ---
 
 > **promiseTimeout**\<`T`\>(`ms`, `promise`): `Promise`\<`T`\>
 
-Defined in: [baileys/src/Utils/generics.ts:161](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L161)
+Defined in: [baileys/src/Utils/generics.ts:269](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L269)
+
+Makes a promise that is rejected if it takes too long.
 
 ## Type Parameters
 
@@ -15,12 +17,22 @@ Defined in: [baileys/src/Utils/generics.ts:161](https://github.com/WhiskeySocket
 
 ### ms
 
+how long it may take, in milliseconds; no limit when missing
+
 `undefined` | `number`
 
 ### promise
 
 (`resolve`, `reject`) => `void`
 
+the work, like the function you pass to `new Promise()`
+
 ## Returns
 
 `Promise`\<`T`\>
+
+the result
+
+## Throws
+
+`Boom` 408 when it takes too long

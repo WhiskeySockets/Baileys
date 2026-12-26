@@ -1,0 +1,25 @@
+---
+title: "getStatusAudienceMetadata"
+description: "Builds the mark that shows viewers which list a status was shared with."
+---
+
+> **getStatusAudienceMetadata**(`audience`): `IStatusAudienceMetadata`
+
+Defined in: [baileys/src/Utils/status-audience.ts:17](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/status-audience.ts#L17)
+
+Builds the mark that shows viewers which list a status was shared with. `sendMessage()` does this for you when
+you set `statusAudience`.
+
+## Parameters
+
+### audience
+
+[`StatusAudience`](/api-reference/type-aliases/StatusAudience)
+
+the list's name and emoji
+
+## Returns
+
+`IStatusAudienceMetadata`
+
+the value for `contextInfo.statusAudienceMetadata`

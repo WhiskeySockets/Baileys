@@ -1,13 +1,13 @@
 ---
 title: "downloadGroupHistoryBundle"
-description: "downloads, decrypts, inflates and decodes a bundle"
+description: "Downloads, decrypts and decodes a bundle."
 ---
 
 > **downloadGroupHistoryBundle**(`bundle`, `opts`): `Promise`\<[`GroupHistory`](/api-reference/type-aliases/GroupHistory)\>
 
-Defined in: [baileys/src/Utils/group-history.ts:702](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L702)
+Defined in: [baileys/src/Utils/group-history.ts:815](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L815)
 
-downloads, decrypts, inflates and decodes a bundle
+Downloads, decrypts and decodes a bundle.
 
 ## Parameters
 
@@ -15,10 +15,20 @@ downloads, decrypts, inflates and decodes a bundle
 
 `IMessageHistoryBundle`
 
+the bundle message
+
 ### opts
 
 [`MediaDownloadOptions`](/api-reference/type-aliases/MediaDownloadOptions) = `{}`
 
+options for the download
+
 ## Returns
 
 `Promise`\<[`GroupHistory`](/api-reference/type-aliases/GroupHistory)\>
+
+the messages
+
+## Throws
+
+`Boom` 400 if the bundle is invalid, or 413 if it is too large

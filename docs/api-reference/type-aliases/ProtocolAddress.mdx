@@ -1,11 +1,13 @@
 ---
 title: "ProtocolAddress"
-description: "Type Alias ProtocolAddress in the Baileys API."
+description: "The address of one device in the Signal protocol."
 ---
 
 > **ProtocolAddress**: `object`
 
-Defined in: [baileys/src/Types/Auth.ts:14](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L14)
+Defined in: [baileys/src/Types/Auth.ts:26](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L26)
+
+The address of one device in the Signal protocol.
 
 ## Type declaration
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/Types/Auth.ts:14](https://github.com/WhiskeySockets/Bai
 
 > **deviceId**: `number`
 
+The number of the device. `0` is the phone.
+
 ### name
 
 > **name**: `string`
+
+The user's JID.

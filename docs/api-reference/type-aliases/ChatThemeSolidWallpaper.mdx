@@ -1,0 +1,36 @@
+---
+title: "ChatThemeSolidWallpaper"
+description: "A wallpaper in one color."
+---
+
+> **ChatThemeSolidWallpaper**: `object`
+
+Defined in: [baileys/src/Types/ChatTheme.ts:55](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/ChatTheme.ts#L55)
+
+A wallpaper in one color.
+
+## Type declaration
+
+### color
+
+> **color**: `string` \| [`ChatThemeColorPair`](/api-reference/type-aliases/ChatThemeColorPair)
+
+The background, always opaque. Give one color for both, or one for the light and one for the dark theme.
+
+### doodle?
+
+> `optional` **doodle**: `boolean`
+
+Whether to draw the small WhatsApp pictures on it. Phones draw them if you leave this out.
+
+### doodleColor?
+
+> `optional` **doodleColor**: `string` \| [`ChatThemeColorPair`](/api-reference/type-aliases/ChatThemeColorPair)
+
+The color of the small pictures. Phones pick one that fits the background if you leave this out.
+
+### type
+
+> **type**: `"solid"`
+
+A wallpaper in one color.

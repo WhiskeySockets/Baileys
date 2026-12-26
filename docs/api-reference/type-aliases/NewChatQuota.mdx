@@ -1,0 +1,46 @@
+---
+title: "NewChatQuota"
+description: "A limit for new chats, ready to use."
+---
+
+> **NewChatQuota**: `object`
+
+Defined in: [baileys/src/Types/State.ts:207](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L207)
+
+A limit for new chats, ready to use. `getNewChatQuota` returns it, and counts in the unit of the limit you pass.
+
+## Type declaration
+
+### cycleEndsAt?
+
+> `optional` **cycleEndsAt**: `Date`
+
+When the cycle ends.
+
+### remaining?
+
+> `optional` **remaining**: `number`
+
+How much is left. Never below 0. Only set when `state` is `limited`.
+
+### state
+
+> **state**: `"unlimited"` \| `"limited"` \| `"expired"` \| `"unknown"`
+
+What the numbers mean:
+- `unlimited`: the account has no limit now.
+- `limited`: the account has a limit. The other fields say how much is left.
+- `expired`: the cycle is over. Fetch the limit again.
+- `unknown`: WhatsApp did not send enough to tell.
+
+### total?
+
+> `optional` **total**: `number`
+
+How much the account may use in this cycle. Only set when `state` is `limited`.
+
+### used?
+
+> `optional` **used**: `number`
+
+How much it has used. Only set when `state` is `limited`.

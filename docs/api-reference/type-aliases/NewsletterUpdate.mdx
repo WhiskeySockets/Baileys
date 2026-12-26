@@ -1,11 +1,13 @@
 ---
 title: "NewsletterUpdate"
-description: "Type Alias NewsletterUpdate in the Baileys API."
+description: "What to change about a channel with newsletterUpdate()."
 ---
 
 > **NewsletterUpdate**: `object`
 
-Defined in: [baileys/src/Types/Mex.ts:59](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L59)
+Defined in: [baileys/src/Types/Mex.ts:199](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L199)
+
+What to change about a channel with `newsletterUpdate()`.
 
 ## Type declaration
 
@@ -13,10 +15,16 @@ Defined in: [baileys/src/Types/Mex.ts:59](https://github.com/WhiskeySockets/Bail
 
 > `optional` **description**: `string`
 
+The new description.
+
 ### name?
 
 > `optional` **name**: `string`
 
+The new name.
+
 ### picture?
 
 > `optional` **picture**: `string`
+
+The new picture as base64 JPEG. An empty string removes it.

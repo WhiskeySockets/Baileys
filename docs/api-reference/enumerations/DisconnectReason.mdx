@@ -3,7 +3,7 @@ title: "DisconnectReason"
 description: "Status codes Baileys puts on the Boom error in lastDisconnect when the connection closes."
 ---
 
-Defined in: [baileys/src/Types/index.ts:41](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L41)
+Defined in: [baileys/src/Types/index.ts:64](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L64)
 
 Status codes Baileys puts on the `Boom` error in `lastDisconnect` when the connection closes.
 
@@ -18,7 +18,7 @@ reported as `loggedOut`. Without a `code`, anything else is `connectionLost`.
 
 > **badSession**: `500`
 
-Defined in: [baileys/src/Types/index.ts:64](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L64)
+Defined in: [baileys/src/Types/index.ts:89](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L89)
 
 The server reported an internal error (a stream error or `<failure>` with code 500).
 Despite the name, the session is not known to be bad: WhatsApp Web reconnects with backoff
@@ -30,7 +30,9 @@ and keeps the credentials. Stream errors without a `code` are no longer reported
 
 > **connectionClosed**: `428`
 
-Defined in: [baileys/src/Types/index.ts:42](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L42)
+Defined in: [baileys/src/Types/index.ts:66](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L66)
+
+The connection was already closed, for example by `disconnect()`, or while a query was waiting.
 
 ***
 
@@ -38,7 +40,7 @@ Defined in: [baileys/src/Types/index.ts:42](https://github.com/WhiskeySockets/Ba
 
 > **connectionLost**: `408`
 
-Defined in: [baileys/src/Types/index.ts:48](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L48)
+Defined in: [baileys/src/Types/index.ts:72](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L72)
 
 The connection dropped and can be reopened; the credentials are still valid.
 Also used for a stream error without a `code` that is not a `<conflict>` (for example `<ack>` or
@@ -50,7 +52,7 @@ Also used for a stream error without a `code` that is not a `<conflict>` (for ex
 
 > **connectionReplaced**: `440`
 
-Defined in: [baileys/src/Types/index.ts:50](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L50)
+Defined in: [baileys/src/Types/index.ts:74](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L74)
 
 Another client opened a session with the same credentials (`<conflict type="replaced">`, with or without a `code`). Do not reconnect.
 
@@ -60,7 +62,9 @@ Another client opened a session with the same credentials (`<conflict type="repl
 
 > **forbidden**: `403`
 
-Defined in: [baileys/src/Types/index.ts:67](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L67)
+Defined in: [baileys/src/Types/index.ts:98](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L98)
+
+WhatsApp refused the account, for example because it is banned. Reconnecting doesn't help.
 
 ***
 
@@ -68,7 +72,7 @@ Defined in: [baileys/src/Types/index.ts:67](https://github.com/WhiskeySockets/Ba
 
 > **loggedOut**: `401`
 
-Defined in: [baileys/src/Types/index.ts:58](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L58)
+Defined in: [baileys/src/Types/index.ts:83](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L83)
 
 The device was logged out: by `logout()`, by a `<failure reason="401">`, by a stream error with code 401
 or 516, or by a `<conflict>` stream error other than `replaced`, with or without a `code`
@@ -81,7 +85,9 @@ Reconnecting with the same credentials will not work; pair again.
 
 > **multideviceMismatch**: `411`
 
-Defined in: [baileys/src/Types/index.ts:66](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L66)
+Defined in: [baileys/src/Types/index.ts:96](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L96)
+
+WhatsApp refused the session because of a multi-device mismatch. Reconnecting doesn't help.
 
 ***
 
@@ -89,7 +95,10 @@ Defined in: [baileys/src/Types/index.ts:66](https://github.com/WhiskeySockets/Ba
 
 > **restartRequired**: `515`
 
-Defined in: [baileys/src/Types/index.ts:65](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L65)
+Defined in: [baileys/src/Types/index.ts:94](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L94)
+
+WhatsApp wants a new connection. It always asks for one right after pairing. Connect again with the same
+credentials.
 
 ***
 
@@ -97,7 +106,9 @@ Defined in: [baileys/src/Types/index.ts:65](https://github.com/WhiskeySockets/Ba
 
 > **timedOut**: `408`
 
-Defined in: [baileys/src/Types/index.ts:51](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L51)
+Defined in: [baileys/src/Types/index.ts:76](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L76)
+
+A query, or the wait for the connection, took too long. The same code as `connectionLost`.
 
 ***
 
@@ -105,4 +116,6 @@ Defined in: [baileys/src/Types/index.ts:51](https://github.com/WhiskeySockets/Ba
 
 > **unavailableService**: `503`
 
-Defined in: [baileys/src/Types/index.ts:68](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L68)
+Defined in: [baileys/src/Types/index.ts:100](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L100)
+
+WhatsApp is temporarily unavailable. Try again later.

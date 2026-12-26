@@ -1,44 +1,62 @@
 ---
 title: "MediaGenerationOptions"
-description: "Type Alias MediaGenerationOptions in the Baileys API."
+description: "Options for preparing a file to send."
 ---
 
 > **MediaGenerationOptions**: `object`
 
-Defined in: [baileys/src/Types/Message.ts:602](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L602)
+Defined in: [baileys/src/Types/Message.ts:1067](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1067)
+
+Options for preparing a file to send.
 
 ## Type declaration
 
 ### backgroundColor?
 
-> `optional` **backgroundColor**: `string`
+> `optional` **backgroundColor**: `string` \| `number`
+
+The background of a voice note status: `#RRGGBB`, `#AARRGGBB` or a number.
 
 ### font?
 
 > `optional` **font**: `number`
 
+The font of a text status.
+
 ### logger?
 
 > `optional` **logger**: `ILogger`
+
+Gets warnings and debug messages.
 
 ### mediaCache?
 
 > `optional` **mediaCache**: [`CacheStore`](/api-reference/type-aliases/CacheStore)
 
-cache media so it does not have to be uploaded again
+Cache media so it does not have to be uploaded again.
 
 ### mediaTypeOverride?
 
 > `optional` **mediaTypeOverride**: [`MediaType`](/api-reference/type-aliases/MediaType)
 
+Encrypts and uploads the file as another kind of media.
+
 ### mediaUploadTimeoutMs?
 
 > `optional` **mediaUploadTimeoutMs**: `number`
 
+How long to wait for a media upload, in milliseconds. On Node.js it is how long an upload may go without network
+activity before the next host is tried (default 60 seconds, 0 turns it off). On other runtimes it is the total
+time allowed (no default).
+
 ### options?
 
-> `optional` **options**: `RequestInit`
+> `optional` **options**: [`HttpRequestOptions`](/api-reference/type-aliases/HttpRequestOptions)
+
+Options for the requests that fetch files by link.
 
 ### upload
 
 > **upload**: [`WAMediaUploadFunction`](/api-reference/type-aliases/WAMediaUploadFunction)
+
+Uploads the file.

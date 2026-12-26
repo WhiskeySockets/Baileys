@@ -1,0 +1,30 @@
+---
+title: "SharableEventCallLink"
+description: "The call that belongs to an event."
+---
+
+> **SharableEventCallLink**: `object`
+
+Defined in: [baileys/src/Types/EventNotification.ts:28](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/EventNotification.ts#L28)
+
+The call that belongs to an event.
+
+## Type declaration
+
+### mediaType?
+
+> `optional` **mediaType**: `"audio"` \| `"video"`
+
+The kind of call.
+
+### token?
+
+> `optional` **token**: `string`
+
+The token of the call link. Put it after `CALL_VIDEO_PREFIX` or `CALL_AUDIO_PREFIX`.
+
+### waitingRoomEnabled?
+
+> `optional` **waitingRoomEnabled**: `boolean`
+
+Whether guests wait until someone lets them in.

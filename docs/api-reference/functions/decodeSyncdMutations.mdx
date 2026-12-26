@@ -1,11 +1,13 @@
 ---
 title: "decodeSyncdMutations"
-description: "Function decodeSyncdMutations in the Baileys API."
+description: "Decrypts a list of changes."
 ---
 
 > **decodeSyncdMutations**(`msgMutations`, `initialState`, `getAppStateSyncKey`, `onMutation`, `validateMacs`): `Promise`\<\{ `hash`: `Buffer`\<`ArrayBuffer`\>; `indexValueMap`: \{\}; \}\>
 
-Defined in: [baileys/src/Utils/chat-utils.ts:267](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L267)
+Defined in: [baileys/src/Utils/chat-utils.ts:337](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L337)
+
+Decrypts a list of changes.
 
 ## Parameters
 
@@ -13,22 +15,34 @@ Defined in: [baileys/src/Utils/chat-utils.ts:267](https://github.com/WhiskeySock
 
 (`ISyncdMutation` \| `ISyncdRecord`)[]
 
+the changes
+
 ### initialState
 
 [`LTHashState`](/api-reference/type-aliases/LTHashState)
+
+the collection's state before them
 
 ### getAppStateSyncKey
 
 `FetchAppStateSyncKey`
 
+finds a key by its ID
+
 ### onMutation
 
 (`mutation`) => `void`
+
+gets each decrypted change
 
 ### validateMacs
 
 `boolean`
 
+check the signature of each change
+
 ## Returns
 
 `Promise`\<\{ `hash`: `Buffer`\<`ArrayBuffer`\>; `indexValueMap`: \{\}; \}\>
+
+the new hash and index

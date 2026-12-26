@@ -1,13 +1,14 @@
 ---
 title: "getGroupMetadataUsernames"
-description: "Usernames in group metadata: creator, subject and description owners, and participants (WAWebLidMappingUsernameLearnUtils)"
+description: "Reads the usernames in a group's metadata: of its members, its creator, and who last changed the name and"
 ---
 
 > **getGroupMetadataUsernames**(`metadata`): [`UsernameUpdate`](/api-reference/type-aliases/UsernameUpdate)[]
 
-Defined in: [baileys/src/Utils/username.ts:84](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/username.ts#L84)
+Defined in: [baileys/src/Utils/username.ts:111](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/username.ts#L111)
 
-Usernames in group metadata: creator, subject and description owners, and participants (WAWebLidMappingUsernameLearnUtils)
+Reads the usernames in a group's metadata: of its members, its creator, and who last changed the name and
+description.
 
 ## Parameters
 
@@ -15,6 +16,10 @@ Usernames in group metadata: creator, subject and description owners, and partic
 
 [`GroupMetadata`](/api-reference/interfaces/GroupMetadata)
 
+the metadata
+
 ## Returns
 
 [`UsernameUpdate`](/api-reference/type-aliases/UsernameUpdate)[]
+
+each username with its JID

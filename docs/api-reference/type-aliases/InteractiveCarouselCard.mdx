@@ -5,7 +5,7 @@ description: "A card of a carousel."
 
 > **InteractiveCarouselCard**: `object`
 
-Defined in: [baileys/src/Types/Interactive.ts:66](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L66)
+Defined in: [baileys/src/Types/Interactive.ts:186](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L186)
 
 A card of a carousel. The header must carry an image or a video.
 
@@ -15,14 +15,22 @@ A card of a carousel. The header must carry an image or a video.
 
 > `optional` **body**: `string`
 
+The card's text.
+
 ### buttons
 
 > **buttons**: [`NativeFlowButton`](/api-reference/type-aliases/NativeFlowButton)[]
+
+The card's buttons.
 
 ### footer?
 
 > `optional` **footer**: `string`
 
+Small text at the bottom of the card.
+
 ### header
 
 > **header**: [`InteractiveHeader`](/api-reference/type-aliases/InteractiveHeader)
+
+The card's image or video, and its title.

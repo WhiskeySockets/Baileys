@@ -1,13 +1,13 @@
 ---
 title: "compressGroupHistory"
-description: "zlib (RFC 1950), as WA Web's fflate.zlibSync (WAWebSerializeGroupHistoryMessages)"
+description: "Compresses an encoded bundle with zlib, like WhatsApp Web."
 ---
 
 > **compressGroupHistory**(`bytes`): `NonSharedBuffer`
 
-Defined in: [baileys/src/Utils/group-history.ts:334](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L334)
+Defined in: [baileys/src/Utils/group-history.ts:395](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L395)
 
-zlib (RFC 1950), as WA Web's `fflate.zlibSync` (WAWebSerializeGroupHistoryMessages)
+Compresses an encoded bundle with zlib, like WhatsApp Web.
 
 ## Parameters
 
@@ -15,6 +15,10 @@ zlib (RFC 1950), as WA Web's `fflate.zlibSync` (WAWebSerializeGroupHistoryMessag
 
 `Uint8Array`
 
+the encoded bundle
+
 ## Returns
 
 `NonSharedBuffer`
+
+the compressed bytes

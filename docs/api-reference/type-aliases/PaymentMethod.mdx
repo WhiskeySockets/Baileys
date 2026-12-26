@@ -1,0 +1,60 @@
+---
+title: "PaymentMethod"
+description: "A way to pay an order."
+---
+
+> **PaymentMethod**: `object` & [`PixKey`](/api-reference/type-aliases/PixKey) \| `object` & [`PixKey`](/api-reference/type-aliases/PixKey) \| \{ `digitableLine`: `string`; `type`: `"boleto"`; \} \| \{ `type`: `"payment_link"`; `url`: `string`; \} \| \{ `credentialId`: `string`; `lastFourDigits`: `string`; `type`: `"saved_card"`; \} \| `object` & [`PaymentAccount`](/api-reference/type-aliases/PaymentAccount)
+
+Defined in: [baileys/src/Types/Payment.ts:64](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Payment.ts#L64)
+
+A way to pay an order.
+
+## Type declaration
+
+`object` & [`PixKey`](/api-reference/type-aliases/PixKey)
+
+`object` & [`PixKey`](/api-reference/type-aliases/PixKey)
+
+\{ `digitableLine`: `string`; `type`: `"boleto"`; \}
+
+### digitableLine
+
+> **digitableLine**: `string`
+
+The number people type or paste to pay (linha digitável).
+
+### type
+
+> **type**: `"boleto"`
+
+\{ `type`: `"payment_link"`; `url`: `string`; \}
+
+### type
+
+> **type**: `"payment_link"`
+
+### url
+
+> **url**: `string`
+
+The link to the page.
+
+\{ `credentialId`: `string`; `lastFourDigits`: `string`; `type`: `"saved_card"`; \}
+
+### credentialId
+
+> **credentialId**: `string`
+
+Your ID for the card.
+
+### lastFourDigits
+
+> **lastFourDigits**: `string`
+
+The last four digits of the card.
+
+### type
+
+> **type**: `"saved_card"`
+
+`object` & [`PaymentAccount`](/api-reference/type-aliases/PaymentAccount)

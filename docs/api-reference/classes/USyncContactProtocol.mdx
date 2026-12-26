@@ -1,9 +1,11 @@
 ---
 title: "USyncContactProtocol"
-description: "Class USyncContactProtocol in the Baileys API."
+description: "Asks whether users are on WhatsApp."
 ---
 
-Defined in: [baileys/src/WAUSync/Protocols/USyncContactProtocol.ts:5](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncContactProtocol.ts#L5)
+Defined in: [baileys/src/WAUSync/Protocols/USyncContactProtocol.ts:9](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncContactProtocol.ts#L9)
+
+Asks whether users are on WhatsApp. Add it with `withContactProtocol()`.
 
 ## Implements
 
@@ -13,7 +15,15 @@ Defined in: [baileys/src/WAUSync/Protocols/USyncContactProtocol.ts:5](https://gi
 
 ### new USyncContactProtocol()
 
-> **new USyncContactProtocol**(): [`USyncContactProtocol`](/api-reference/classes/USyncContactProtocol)
+> **new USyncContactProtocol**(`addressingMode`?): [`USyncContactProtocol`](/api-reference/classes/USyncContactProtocol)
+
+Defined in: [baileys/src/WAUSync/Protocols/USyncContactProtocol.ts:14](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncContactProtocol.ts#L14)
+
+#### Parameters
+
+##### addressingMode?
+
+[`USyncAddressingMode`](/api-reference/type-aliases/USyncAddressingMode)
 
 #### Returns
 
@@ -21,11 +31,21 @@ Defined in: [baileys/src/WAUSync/Protocols/USyncContactProtocol.ts:5](https://gi
 
 ## Properties
 
+### addressingMode?
+
+> `optional` **addressingMode**: [`USyncAddressingMode`](/api-reference/type-aliases/USyncAddressingMode)
+
+Defined in: [baileys/src/WAUSync/Protocols/USyncContactProtocol.ts:12](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncContactProtocol.ts#L12)
+
+Whether to get phone numbers or LIDs.
+
+***
+
 ### name
 
 > **name**: `string` = `'contact'`
 
-Defined in: [baileys/src/WAUSync/Protocols/USyncContactProtocol.ts:6](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncContactProtocol.ts#L6)
+Defined in: [baileys/src/WAUSync/Protocols/USyncContactProtocol.ts:10](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncContactProtocol.ts#L10)
 
 The name of the protocol
 
@@ -39,7 +59,7 @@ The name of the protocol
 
 > **getQueryElement**(): [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
 
-Defined in: [baileys/src/WAUSync/Protocols/USyncContactProtocol.ts:8](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncContactProtocol.ts#L8)
+Defined in: [baileys/src/WAUSync/Protocols/USyncContactProtocol.ts:18](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncContactProtocol.ts#L18)
 
 Defines what goes inside the query part of a USyncQuery
 
@@ -57,7 +77,7 @@ Defines what goes inside the query part of a USyncQuery
 
 > **getUserElement**(`user`): [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
 
-Defined in: [baileys/src/WAUSync/Protocols/USyncContactProtocol.ts:15](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncContactProtocol.ts#L15)
+Defined in: [baileys/src/WAUSync/Protocols/USyncContactProtocol.ts:25](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncContactProtocol.ts#L25)
 
 Defines what goes inside the user part of a USyncQuery
 
@@ -81,7 +101,7 @@ Defines what goes inside the user part of a USyncQuery
 
 > **parser**(`node`): `boolean`
 
-Defined in: [baileys/src/WAUSync/Protocols/USyncContactProtocol.ts:50](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncContactProtocol.ts#L50)
+Defined in: [baileys/src/WAUSync/Protocols/USyncContactProtocol.ts:60](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncContactProtocol.ts#L60)
 
 Parse the result of the query
 

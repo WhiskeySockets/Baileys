@@ -1,11 +1,13 @@
 ---
 title: "extensionForMediaMessage"
-description: "Function extensionForMediaMessage in the Baileys API."
+description: "Gives the file extension for a message's file."
 ---
 
 > **extensionForMediaMessage**(`message`): `string`
 
-Defined in: [baileys/src/Utils/messages-media.ts:1126](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1126)
+Defined in: [baileys/src/Utils/messages-media.ts:1335](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1335)
+
+Gives the file extension for a message's file.
 
 ## Parameters
 
@@ -13,6 +15,11 @@ Defined in: [baileys/src/Utils/messages-media.ts:1126](https://github.com/Whiske
 
 `IMessage`
 
+the content
+
 ## Returns
 
 `string`
+
+the extension: `'.jpeg'` for locations and products, otherwise the end of the MIME type without a dot,
+for example `'mp4'`

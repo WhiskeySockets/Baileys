@@ -1,11 +1,13 @@
 ---
 title: "derivePairingCodeKey"
-description: "Function derivePairingCodeKey in the Baileys API."
+description: "Turns a pairing code into an encryption key."
 ---
 
 > **derivePairingCodeKey**(`pairingCode`, `salt`): `Promise`\<`Buffer`\<`ArrayBufferLike`\>\>
 
-Defined in: [baileys/src/Utils/crypto.ts:127](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L127)
+Defined in: [baileys/src/Utils/crypto.ts:216](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L216)
+
+Turns a pairing code into an encryption key.
 
 ## Parameters
 
@@ -13,10 +15,16 @@ Defined in: [baileys/src/Utils/crypto.ts:127](https://github.com/WhiskeySockets/
 
 `string`
 
+the code
+
 ### salt
 
 `Buffer`
 
+the salt sent with it
+
 ## Returns
 
 `Promise`\<`Buffer`\<`ArrayBufferLike`\>\>
+
+the 32-byte key

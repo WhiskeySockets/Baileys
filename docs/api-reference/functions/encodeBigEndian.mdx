@@ -1,11 +1,13 @@
 ---
 title: "encodeBigEndian"
-description: "Function encodeBigEndian in the Baileys API."
+description: "Writes a number as bytes, highest first."
 ---
 
 > **encodeBigEndian**(`e`, `t`): `Uint8Array`\<`ArrayBuffer`\>
 
-Defined in: [baileys/src/Utils/generics.ts:99](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L99)
+Defined in: [baileys/src/Utils/generics.ts:156](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L156)
+
+Writes a number as bytes, highest first.
 
 ## Parameters
 
@@ -13,10 +15,16 @@ Defined in: [baileys/src/Utils/generics.ts:99](https://github.com/WhiskeySockets
 
 `number`
 
+the number
+
 ### t
 
 `number` = `4`
 
+how many bytes to use
+
 ## Returns
 
 `Uint8Array`\<`ArrayBuffer`\>
+
+the bytes

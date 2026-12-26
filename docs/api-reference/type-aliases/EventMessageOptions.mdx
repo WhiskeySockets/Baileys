@@ -1,11 +1,13 @@
 ---
 title: "EventMessageOptions"
-description: "Type Alias EventMessageOptions in the Baileys API."
+description: "An event people can answer in the chat."
 ---
 
 > **EventMessageOptions**: `object`
 
-Defined in: [baileys/src/Types/Message.ts:194](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L194)
+Defined in: [baileys/src/Types/Message.ts:361](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L361)
+
+An event people can answer in the chat.
 
 ## Type declaration
 
@@ -13,38 +15,64 @@ Defined in: [baileys/src/Types/Message.ts:194](https://github.com/WhiskeySockets
 
 > `optional` **call**: `"audio"` \| `"video"`
 
+Adds a call link of this kind.
+
 ### description?
 
 > `optional` **description**: `string`
+
+The event's description.
 
 ### endDate?
 
 > `optional` **endDate**: `Date`
 
+When it ends.
+
 ### extraGuestsAllowed?
 
 > `optional` **extraGuestsAllowed**: `boolean`
+
+Whether guests may bring people.
 
 ### isCancelled?
 
 > `optional` **isCancelled**: `boolean`
 
+Whether the event is off.
+
 ### isScheduleCall?
 
 > `optional` **isScheduleCall**: `boolean`
+
+Whether the event is a planned call.
 
 ### location?
 
 > `optional` **location**: [`WALocationMessage`](/api-reference/type-aliases/WALocationMessage)
 
+Where it takes place.
+
 ### messageSecret?
 
 > `optional` **messageSecret**: `Uint8Array`\<`ArrayBufferLike`\>
+
+The 32-byte secret that encrypts the answers. Made for you when missing.
 
 ### name
 
 > **name**: `string`
 
+The event's name, up to 100 characters. `validateEvent` checks an event against the limits of WhatsApp.
+
+### reminderOffsetSec?
+
+> `optional` **reminderOffsetSec**: `number`
+
+Remind guests this many seconds before the event starts.
+
 ### startDate
 
 > **startDate**: `Date`
+
+When it starts.

@@ -1,13 +1,13 @@
 ---
 title: "decodeScheduledMessageRevealKey"
-description: "Decodes the rk of a reveal notification, which is URL-safe base64 (WAWebScheduledMsgRevealNotificationHandler)"
+description: "Decodes the key in the notification that a scheduled message was sent."
 ---
 
 > **decodeScheduledMessageRevealKey**(`rk`): `undefined` \| `Uint8Array`\<`ArrayBufferLike`\>
 
-Defined in: [baileys/src/Utils/scheduled-messages.ts:50](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L50)
+Defined in: [baileys/src/Utils/scheduled-messages.ts:60](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L60)
 
-Decodes the `rk` of a reveal notification, which is URL-safe base64 (WAWebScheduledMsgRevealNotificationHandler)
+Decodes the key in the notification that a scheduled message was sent.
 
 ## Parameters
 
@@ -15,6 +15,10 @@ Decodes the `rk` of a reveal notification, which is URL-safe base64 (WAWebSchedu
 
 `string`
 
+the key, as URL-safe base64
+
 ## Returns
 
 `undefined` \| `Uint8Array`\<`ArrayBufferLike`\>
+
+the key, or `undefined` if it is invalid

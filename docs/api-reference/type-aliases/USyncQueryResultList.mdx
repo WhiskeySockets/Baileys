@@ -1,11 +1,13 @@
 ---
 title: "USyncQueryResultList"
-description: "Type Alias USyncQueryResultList in the Baileys API."
+description: "What WhatsApp says about one user."
 ---
 
 > **USyncQueryResultList**: `object`
 
-Defined in: [baileys/src/WAUSync/USyncQuery.ts:14](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L14)
+Defined in: [baileys/src/WAUSync/USyncQuery.ts:16](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L16)
+
+What WhatsApp says about one user. The data of each protocol is under its name.
 
 ## Type declaration
 
@@ -16,3 +18,11 @@ Defined in: [baileys/src/WAUSync/USyncQuery.ts:14](https://github.com/WhiskeySoc
 ### id
 
 > **id**: `string`
+
+The user's JID.
+
+### pn?
+
+> `optional` **pn**: `string`
+
+Their phone number JID, if WhatsApp sent it.

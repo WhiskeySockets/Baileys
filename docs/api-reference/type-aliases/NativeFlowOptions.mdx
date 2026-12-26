@@ -1,21 +1,76 @@
 ---
 title: "NativeFlowOptions"
-description: "Type Alias NativeFlowOptions in the Baileys API."
+description: "The buttons of an interactive message."
 ---
 
 > **NativeFlowOptions**: `object`
 
-Defined in: [baileys/src/Types/Interactive.ts:58](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L58)
+Defined in: [baileys/src/Types/Interactive.ts:135](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L135)
+
+The buttons of an interactive message.
 
 ## Type declaration
+
+### bizMode?
+
+> `optional` **bizMode**: `"compat"` \| `"merchant"` \| `"interactive"`
+
+How the stanza names the flow of the buttons. The name always comes from the first button,
+so put the button that decides the kind of message first.
+
+By default, a message goes out as `'interactive'` if its first button is `payment_info` (which `pix_key`
+becomes), `review_and_pay`, `payment_reminder`, `payment_status` or `payment_method`, because Android drops
+these under the name `mixed`. Every other message goes out as `'compat'`.
+
+- `'compat'`: the name is always `mixed`.
+- `'merchant'`: the name is an attribute, `<biz native_flow_name="order_details">` for `review_and_pay`.
+  WhatsApp Web sends orders, order status, payment status and payment methods of a business this way.
+- `'interactive'`: the name is in a nested node. WhatsApp Web sends Pix codes, Pix keys and
+  payment requests this way.
+
+With `'merchant'` and `'interactive'`, Baileys does not adapt copy buttons to each device, as `copyButtonFormat`
+`'auto'` does. The formats `'offer'` and `'wrapped'` still apply. `sendMessage` throws if the first button has no
+known flow, if it is a copy button that `'offer'` turns into a card, or if the buttons can't be in one message.
+The server can refuse a named flow that the account may not use. A retry that takes the message from `getMessage`
+uses the default, because the message does not hold this choice.
 
 ### buttons
 
 > **buttons**: [`NativeFlowButton`](/api-reference/type-aliases/NativeFlowButton)[]
 
+The buttons: up to 10 quick replies, or up to 3 other buttons.
+
+### copyButtonFormat?
+
+> `optional` **copyButtonFormat**: `"auto"` \| `"offer"` \| `"wrapped"` \| `"interactive"`
+
+How a message carrying a `cta_copy` button goes out.
+
+- `'auto'` (default): in 1:1 chats, primary phones (`device === 0`) receive a `limited_time_offer`
+  copy card for text-only `cta_copy` (renders and copies natively on consumer Android, Business Android
+  and iPhone with no media header) or a `documentWithCaptionMessage`-wrapped `interactiveMessage` when
+  header media is present, while linked devices (`device > 0`, e.g. WhatsApp Web) receive the unwrapped
+  `interactiveMessage` with `cta_copy` so one-click copying works on Web too. Groups send one unwrapped
+  `interactiveMessage`.
+- `'offer'`: sends a text-only `cta_copy` as a `limited_time_offer` copy card to every device (renders
+  and copies on consumer Android, Business Android, iPhone and Mac; WhatsApp Web does not render offer
+  cards).
+- `'wrapped'`: wraps the `interactiveMessage` in `documentWithCaptionMessage` for every device (renders
+  and copies on iPhone, Mac, Business Android, and consumer Android when header media is present; WhatsApp
+  Web cannot load wrapped native flow messages).
+- `'interactive'`: sends the unwrapped `interactiveMessage` untouched to every device.
+
+### limitedTimeOffer?
+
+> `optional` **limitedTimeOffer**: [`LimitedTimeOfferOptions`](/api-reference/type-aliases/LimitedTimeOfferOptions)
+
+Optional limited-time offer card serialized into `messageParamsJson.limited_time_offer`.
+
 ### messageParamsJson?
 
 > `optional` **messageParamsJson**: `string`
+
+Extra parameters of the message as JSON. `limitedTimeOffer` is added to them.
 
 ### messageVersion?
 

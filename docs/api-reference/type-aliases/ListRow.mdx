@@ -5,6 +5,30 @@ description: "A row of a listMessage."
 
 > **ListRow**: \{ `description?`: `string`; `id`: `string`; `title`: `string`; \} \| `proto.Message.ListMessage.IRow`
 
-Defined in: [baileys/src/Types/Interactive.ts:151](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L151)
+Defined in: [baileys/src/Types/Interactive.ts:410](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L410)
 
 A row of a `listMessage`. The proto shape (`rowId`) is accepted too.
+
+## Type declaration
+
+\{ `description?`: `string`; `id`: `string`; `title`: `string`; \}
+
+### description?
+
+> `optional` **description**: `string`
+
+A smaller line under the title.
+
+### id
+
+> **id**: `string`
+
+The ID you get back when someone picks the row.
+
+### title
+
+> **title**: `string`
+
+The text of the row.
+
+`proto.Message.ListMessage.IRow`

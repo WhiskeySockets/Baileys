@@ -3,9 +3,9 @@ title: "processGroupHistoryBundle"
 description: "Turns a decoded bundle into messages of the group, the way WAWebGroupHistoryBundleProcessor does:"
 ---
 
-> **processGroupHistoryBundle**(`bundleMessage`, `history`, `__namedParameters`): [`WAMessage`](/api-reference/type-aliases/WAMessage)[]
+> **processGroupHistoryBundle**(`bundleMessage`, `history`, `options`): [`WAMessage`](/api-reference/type-aliases/WAMessage)[]
 
-Defined in: [baileys/src/Utils/group-history.ts:748](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L748)
+Defined in: [baileys/src/Utils/group-history.ts:868](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L868)
 
 Turns a decoded bundle into messages of the group, the way WAWebGroupHistoryBundleProcessor does:
 - the remote jid is always the bundle's group;
@@ -22,14 +22,26 @@ Messages, out-of-window pins, comments and the theme message are all returned.
 
 `Pick`\<[`WAMessage`](/api-reference/type-aliases/WAMessage), `"participant"` \| `"key"`\>
 
+the message that carried the bundle
+
 ### history
 
 [`GroupHistory`](/api-reference/type-aliases/GroupHistory)
 
-### \_\_namedParameters
+the decoded bundle
+
+### options
 
 [`ProcessGroupHistoryOptions`](/api-reference/type-aliases/ProcessGroupHistoryOptions)
+
+who you are
 
 ## Returns
 
 [`WAMessage`](/api-reference/type-aliases/WAMessage)[]
+
+the messages
+
+## Throws
+
+`Boom` 400 if the bundle isn't from a group or has no sender

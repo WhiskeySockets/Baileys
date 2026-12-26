@@ -1,13 +1,13 @@
 ---
 title: "NativeFlowResponseOptions"
-description: "Payload of an interactiveResponseMessage you send in reply to a native flow"
+description: "Payload of an interactiveResponseMessage you send in reply to a native flow."
 ---
 
 > **NativeFlowResponseOptions**: `object`
 
-Defined in: [baileys/src/Types/Interactive.ts:159](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L159)
+Defined in: [baileys/src/Types/Interactive.ts:430](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L430)
 
-Payload of an `interactiveResponseMessage` you send in reply to a native flow
+Payload of an `interactiveResponseMessage` you send in reply to a native flow.
 
 ## Type declaration
 
@@ -15,26 +15,28 @@ Payload of an `interactiveResponseMessage` you send in reply to a native flow
 
 > `optional` **body**: `string`
 
-Text shown in the reply bubble
+Text shown in the reply bubble.
 
 ### name
 
 > **name**: `string`
 
-Native flow name, for example `galaxy_message`
+Native flow name, for example `galaxy_message`.
 
 ### params?
 
 > `optional` **params**: `Record`\<`string`, `unknown`\>
 
-Serialised with `JSON.stringify` when `paramsJson` is not set
+Serialised with `JSON.stringify` when `paramsJson` is not set.
 
 ### paramsJson?
 
 > `optional` **paramsJson**: `string`
 
+The answer as JSON. Used instead of `params` when both are set.
+
 ### version?
 
 > `optional` **version**: `number`
 
-Defaults to 1
+Defaults to 1.

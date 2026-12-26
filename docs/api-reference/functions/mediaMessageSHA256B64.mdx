@@ -1,13 +1,13 @@
 ---
 title: "mediaMessageSHA256B64"
-description: "gets the SHA256 of the given media message"
+description: "Gives the SHA-256 hash of a message's file."
 ---
 
 > **mediaMessageSHA256B64**(`message`): `undefined` \| `null` \| `string`
 
-Defined in: [baileys/src/Utils/messages-media.ts:265](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L265)
+Defined in: [baileys/src/Utils/messages-media.ts:345](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L345)
 
-gets the SHA256 of the given media message
+Gives the SHA-256 hash of a message's file.
 
 ## Parameters
 
@@ -15,6 +15,10 @@ gets the SHA256 of the given media message
 
 `IMessage`
 
+the content
+
 ## Returns
 
 `undefined` \| `null` \| `string`
+
+the hash as base64, or `undefined` if there is none

@@ -1,0 +1,35 @@
+---
+title: "resolveStatusAudience"
+description: "Resolves the account's latest status preference to a preview for statusJidList."
+---
+
+> **resolveStatusAudience**(`setting`, `options`): `string`[]
+
+Defined in: [baileys/src/Utils/status-audience.ts:86](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/status-audience.ts#L86)
+
+Resolves the account's latest status preference to a preview for `statusJidList`.
+Recompute after changes. Save the original recipients separately for revocation.
+
+## Parameters
+
+### setting
+
+`IStatusPrivacyAction`
+
+the full statusPrivacy value from settings.update
+
+### options
+
+[`StatusAudienceOptions`](/api-reference/type-aliases/StatusAudienceOptions)
+
+current contacts, aliases and any narrower recipient list
+
+## Returns
+
+`string`[]
+
+unique LIDs, possibly none
+
+## Throws
+
+`Boom` if the snapshot is stale, incomplete or ambiguous

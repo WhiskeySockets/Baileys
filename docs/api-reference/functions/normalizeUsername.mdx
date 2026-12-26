@@ -1,13 +1,13 @@
 ---
 title: "normalizeUsername"
-description: "Usernames are shown as @name but sent and received without the @ (WAWebUsernameTypes.asUsername)"
+description: "Removes the @ in front of a username."
 ---
 
 > **normalizeUsername**(`username`): `string`
 
-Defined in: [baileys/src/Utils/username.ts:72](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/username.ts#L72)
+Defined in: [baileys/src/Utils/username.ts:88](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/username.ts#L88)
 
-Usernames are shown as `@name` but sent and received without the `@` (WAWebUsernameTypes.asUsername)
+Removes the `@` in front of a username. WhatsApp shows it but doesn't send it.
 
 ## Parameters
 
@@ -15,6 +15,10 @@ Usernames are shown as `@name` but sent and received without the `@` (WAWebUsern
 
 `string`
 
+the username
+
 ## Returns
 
 `string`
+
+the username without `@`

@@ -1,15 +1,13 @@
 ---
 title: "assertPublicHttpUrl"
-description: "Throws unless url is http(s) and every address its host resolves to is public."
+description: "Checks that a link leads to a public address, so a link preview can't reach your local network."
 ---
 
 > **assertPublicHttpUrl**(`url`): `Promise`\<`string`\>
 
-Defined in: [baileys/src/Utils/link-preview.ts:85](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/link-preview.ts#L85)
+Defined in: [baileys/src/Utils/link-preview.ts:88](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/link-preview.ts#L88)
 
-Throws unless `url` is http(s) and every address its host resolves to is public.
-Link previews fetch URLs taken from message text and from the fetched page,
-so without this a preview can reach services on the local network.
+Checks that a link leads to a public address, so a link preview can't reach your local network.
 
 ## Parameters
 
@@ -17,8 +15,14 @@ so without this a preview can reach services on the local network.
 
 `string`
 
+the link
+
 ## Returns
 
 `Promise`\<`string`\>
 
-the first resolved address
+the first address of its server
+
+## Throws
+
+`Boom` 400 if it isn't an `http` or `https` link, or 403 if an address isn't public

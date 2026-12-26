@@ -1,8 +1,22 @@
 ---
 title: "WASocket"
-description: "Type Alias WASocket in the Baileys API."
+description: "A connection to WhatsApp, made with makeWASocket()."
 ---
 
-> **WASocket**: `ReturnType`\<*typeof* [`makeWASocket`](/api-reference/functions/makeWASocket)\>
+> **WASocket**: [`WASocketConnection`](/api-reference/type-aliases/WASocketConnection) & [`WASocketMessages`](/api-reference/type-aliases/WASocketMessages) & [`WASocketChats`](/api-reference/type-aliases/WASocketChats) & [`WASocketGroups`](/api-reference/type-aliases/WASocketGroups) & [`WASocketCommunities`](/api-reference/type-aliases/WASocketCommunities) & [`WASocketNewsletters`](/api-reference/type-aliases/WASocketNewsletters) & [`WASocketAccount`](/api-reference/type-aliases/WASocketAccount) & [`WASocketBusiness`](/api-reference/type-aliases/WASocketBusiness) & [`WASocketCalls`](/api-reference/type-aliases/WASocketCalls) & [`WASocketAdvanced`](/api-reference/type-aliases/WASocketAdvanced)
 
-Defined in: [baileys/src/index.ts:21](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/index.ts#L21)
+Defined in: [baileys/src/Types/WASocket/index.ts:38](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/index.ts#L38)
+
+A connection to WhatsApp, made with `makeWASocket()`. Its methods are grouped by what they are for:
+
+- [WASocketConnection](/api-reference/type-aliases/WASocketConnection): connecting, logging in, and events
+- [WASocketMessages](/api-reference/type-aliases/WASocketMessages): messages, receipts, media and history
+- [WASocketChats](/api-reference/type-aliases/WASocketChats): chat settings, presence, and looking people up
+- [WASocketGroups](/api-reference/type-aliases/WASocketGroups), [WASocketCommunities](/api-reference/type-aliases/WASocketCommunities) and [WASocketNewsletters](/api-reference/type-aliases/WASocketNewsletters) (channels)
+- [WASocketAccount](/api-reference/type-aliases/WASocketAccount): your profile, username and privacy
+- [WASocketBusiness](/api-reference/type-aliases/WASocketBusiness): catalog, labels, quick replies and chat assignments
+- [WASocketCalls](/api-reference/type-aliases/WASocketCalls): call links and incoming calls
+- [WASocketAdvanced](/api-reference/type-aliases/WASocketAdvanced): the low-level parts
+
+Use the groups to say what your own code needs, for example
+`function greet(sock: Pick<WASocket, 'sendMessage'>, jid: string)`.

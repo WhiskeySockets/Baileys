@@ -1,11 +1,13 @@
 ---
 title: "GetCatalogOptions"
-description: "Type Alias GetCatalogOptions in the Baileys API."
+description: "Which part of a catalog getCatalog() reads."
 ---
 
 > **GetCatalogOptions**: `object`
 
-Defined in: [baileys/src/Types/Product.ts:78](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L78)
+Defined in: [baileys/src/Types/Product.ts:143](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L143)
+
+Which part of a catalog `getCatalog()` reads.
 
 ## Type declaration
 
@@ -13,14 +15,16 @@ Defined in: [baileys/src/Types/Product.ts:78](https://github.com/WhiskeySockets/
 
 > `optional` **cursor**: [`CatalogCursor`](/api-reference/type-aliases/CatalogCursor)
 
-cursor to start from
+Where to start: `nextPageCursor` of the page before.
 
 ### jid?
 
 > `optional` **jid**: `string`
 
+The business. Your own catalog by default.
+
 ### limit?
 
 > `optional` **limit**: `number`
 
-number of products to fetch
+How many products to get.

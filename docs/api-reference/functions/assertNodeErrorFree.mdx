@@ -1,11 +1,13 @@
 ---
 title: "assertNodeErrorFree"
-description: "Function assertNodeErrorFree in the Baileys API."
+description: "Checks that WhatsApp didn't answer with an error."
 ---
 
 > **assertNodeErrorFree**(`node`): `void`
 
-Defined in: [baileys/src/WABinary/generic-utils.ts:66](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/generic-utils.ts#L66)
+Defined in: [baileys/src/WABinary/generic-utils.ts:115](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/generic-utils.ts#L115)
+
+Checks that WhatsApp didn't answer with an error.
 
 ## Parameters
 
@@ -13,6 +15,13 @@ Defined in: [baileys/src/WABinary/generic-utils.ts:66](https://github.com/Whiske
 
 [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
 
+the answer
+
 ## Returns
 
 `void`
+
+## Throws
+
+`Boom` with WhatsApp's text and its code in `data`. Group creation and addition limits
+are available in `output.payload.rateLimit` when supplied.

@@ -1,11 +1,13 @@
 ---
 title: "getPlatformId"
-description: "Function getPlatformId in the Baileys API."
+description: "Gives WhatsApp's number for a browser."
 ---
 
 > **getPlatformId**(`browser`): `string`
 
-Defined in: [baileys/src/Utils/browser-utils.ts:29](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/browser-utils.ts#L29)
+Defined in: [baileys/src/Utils/browser-utils.ts:36](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/browser-utils.ts#L36)
+
+Gives WhatsApp's number for a browser.
 
 ## Parameters
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/Utils/browser-utils.ts:29](https://github.com/WhiskeySo
 
 `string`
 
+its name, such as `'Chrome'`
+
 ## Returns
 
 `string`
+
+the number as text. An unknown name gives Chrome's

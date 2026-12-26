@@ -1,11 +1,13 @@
 ---
 title: "UploadParams"
-description: "Type Alias UploadParams in the Baileys API."
+description: "What uploadWithNodeHttp uploads, and where."
 ---
 
 > **UploadParams**: `object`
 
-Defined in: [baileys/src/Utils/messages-media.ts:1162](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1162)
+Defined in: [baileys/src/Utils/messages-media.ts:1367](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1367)
+
+What [uploadWithNodeHttp](/api-reference/functions/uploadWithNodeHttp) uploads, and where.
 
 ## Type declaration
 
@@ -13,18 +15,28 @@ Defined in: [baileys/src/Utils/messages-media.ts:1162](https://github.com/Whiske
 
 > `optional` **agent**: `Agent`
 
+The proxy to use.
+
 ### filePath
 
 > **filePath**: `string`
+
+The file.
 
 ### headers
 
 > **headers**: `Record`\<`string`, `string`\>
 
+The headers of the request.
+
 ### timeoutMs?
 
 > `optional` **timeoutMs**: `number`
 
+How long nothing may happen before the upload fails, in milliseconds. 60 seconds by default.
+
 ### url
 
 > **url**: `string`
+
+Where to upload to.

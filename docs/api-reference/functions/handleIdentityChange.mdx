@@ -3,20 +3,60 @@ title: "handleIdentityChange"
 description: "Function handleIdentityChange in the Baileys API."
 ---
 
+## Call Signature
+
 > **handleIdentityChange**(`node`, `ctx`): `Promise`\<[`IdentityChangeResult`](/api-reference/type-aliases/IdentityChangeResult)\>
 
-Defined in: [baileys/src/Utils/identity-change-handler.ts:56](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/identity-change-handler.ts#L56)
+Defined in: [baileys/src/Utils/identity-change-handler.ts:89](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/identity-change-handler.ts#L89)
 
-## Parameters
+Handles the notification that a contact's security code changed, usually because they reinstalled WhatsApp.
+Makes a new session if there was one.
 
-### node
+### Parameters
+
+#### node
 
 [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
 
-### ctx
+the notification
+
+#### ctx
+
+`HandlerContext`
+
+your account, and how to make sessions
+
+### Returns
+
+`Promise`\<[`IdentityChangeResult`](/api-reference/type-aliases/IdentityChangeResult)\>
+
+what was done
+
+## Call Signature
+
+> **handleIdentityChange**(`node`, `ctx`): `Promise`\<[`IdentityChangeResult`](/api-reference/type-aliases/IdentityChangeResult)\>
+
+Defined in: [baileys/src/Utils/identity-change-handler.ts:91](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/identity-change-handler.ts#L91)
+
+Handles the notification that a contact's security code changed, usually because they reinstalled WhatsApp.
+Makes a new session if there was one.
+
+### Parameters
+
+#### node
+
+[`BinaryNode`](/api-reference/type-aliases/BinaryNode)
+
+the notification
+
+#### ctx
 
 [`IdentityChangeContext`](/api-reference/type-aliases/IdentityChangeContext)
 
-## Returns
+your account, and how to make sessions
+
+### Returns
 
 `Promise`\<[`IdentityChangeResult`](/api-reference/type-aliases/IdentityChangeResult)\>
+
+what was done

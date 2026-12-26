@@ -1,0 +1,510 @@
+---
+title: "WASocketNewsletters"
+description: "Creating, following and managing channels."
+---
+
+> **WASocketNewsletters**: `object`
+
+Defined in: [baileys/src/Types/WASocket/newsletters.ts:13](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/newsletters.ts#L13)
+
+Creating, following and managing channels. WhatsApp's protocol calls them newsletters, and their JIDs
+end in `@newsletter`. Post to one with `sendMessage()`.
+
+Every method throws a `Boom` when WhatsApp refuses the request.
+
+## Type declaration
+
+### newsletterAdminCapabilities()
+
+> **newsletterAdminCapabilities**: () => `Promise`\<`Record`\<`string`, `string`[]\>\>
+
+Lists what you may do as an admin in each of your channels, with one request for all of them.
+
+WhatsApp adds capabilities over time, so expect names you don't know. A channel you don't manage is left out.
+
+#### Returns
+
+`Promise`\<`Record`\<`string`, `string`[]\>\>
+
+the names of the capabilities by channel JID, or an empty object if you manage no channel
+
+#### Example
+
+```ts
+const capabilities = await sock.newsletterAdminCapabilities()
+for (const [jid, names] of Object.entries(capabilities)) {
+	console.log(jid, names)
+}
+```
+
+### newsletterAdminCount()
+
+> **newsletterAdminCount**: (`jid`) => `Promise`\<`number`\>
+
+Counts a channel's admins.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the channel
+
+#### Returns
+
+`Promise`\<`number`\>
+
+the number of admins
+
+### newsletterChangeOwner()
+
+> **newsletterChangeOwner**: (`jid`, `newOwnerJid`) => `Promise`\<`void`\>
+
+Gives a channel to another admin.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the channel
+
+##### newOwnerJid
+
+`string`
+
+the new owner
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### newsletterCreate()
+
+> **newsletterCreate**: (`name`, `description`?) => `Promise`\<[`NewsletterMetadata`](/api-reference/interfaces/NewsletterMetadata)\>
+
+Creates a channel. You become its owner.
+
+#### Parameters
+
+##### name
+
+`string`
+
+the channel's name
+
+##### description?
+
+`string`
+
+its description
+
+#### Returns
+
+`Promise`\<[`NewsletterMetadata`](/api-reference/interfaces/NewsletterMetadata)\>
+
+the new channel
+
+### newsletterDelete()
+
+> **newsletterDelete**: (`jid`) => `Promise`\<`void`\>
+
+Deletes a channel. This can't be undone.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the channel
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### newsletterDemote()
+
+> **newsletterDemote**: (`jid`, `userJid`) => `Promise`\<`void`\>
+
+Takes away someone's admin role.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the channel
+
+##### userJid
+
+`string`
+
+the admin
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### newsletterFetchMessages()
+
+> **newsletterFetchMessages**: (`jid`, `count`, `since`?, `after`?, `before`?) => `Promise`\<[`BinaryNode`](/api-reference/type-aliases/BinaryNode)\>
+
+Fetches a channel's posts, or the changes to their view and reaction counts.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the channel
+
+##### count
+
+`number`
+
+how many posts
+
+##### since?
+
+`number`
+
+a Unix time in seconds. Fetches the counts that changed since then instead of posts;
+needs `after` or `before`
+
+##### after?
+
+`number`
+
+only posts after this server ID
+
+##### before?
+
+`number`
+
+only posts before this server ID
+
+#### Returns
+
+`Promise`\<[`BinaryNode`](/api-reference/type-aliases/BinaryNode)\>
+
+the raw stanza with the posts
+
+#### Throws
+
+`Boom` 400 for both `after` and `before`, or for `since` with neither
+
+### newsletterFollow()
+
+> **newsletterFollow**: (`jid`) => `Promise`\<`unknown`\>
+
+Follows a channel.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the channel
+
+#### Returns
+
+`Promise`\<`unknown`\>
+
+WhatsApp's raw answer
+
+### newsletterMetadata()
+
+> **newsletterMetadata**: (`type`, `key`) => `Promise`\<[`NewsletterMetadata`](/api-reference/interfaces/NewsletterMetadata) \| `null`\>
+
+Fetches a channel's info. You don't have to follow it.
+
+#### Parameters
+
+##### type
+
+`'jid'` to look it up by JID, `'invite'` by its link
+
+`"invite"` | `"jid"`
+
+##### key
+
+`string`
+
+the JID, the link, or the code at the end of the link
+
+#### Returns
+
+`Promise`\<[`NewsletterMetadata`](/api-reference/interfaces/NewsletterMetadata) \| `null`\>
+
+the channel, or `null` if there is none
+
+#### Example
+
+```ts
+const channel = await sock.newsletterMetadata('invite', 'https://whatsapp.com/channel/<code>')
+```
+
+### newsletterMute()
+
+> **newsletterMute**: (`jid`) => `Promise`\<`unknown`\>
+
+Mutes a channel's notifications.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the channel
+
+#### Returns
+
+`Promise`\<`unknown`\>
+
+WhatsApp's raw answer
+
+### newsletterReactMessage()
+
+> **newsletterReactMessage**: (`jid`, `serverId`, `reaction`?) => `Promise`\<`void`\>
+
+Reacts to a post.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the channel
+
+##### serverId
+
+`string`
+
+the post's server ID (`server_id` in its key), not its message ID
+
+##### reaction?
+
+`string`
+
+an emoji; leave it out to remove your reaction
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### newsletterRemovePicture()
+
+> **newsletterRemovePicture**: (`jid`) => `Promise`\<`unknown`\>
+
+Removes a channel's picture.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the channel
+
+#### Returns
+
+`Promise`\<`unknown`\>
+
+WhatsApp's raw answer
+
+### newsletterSubscribers()
+
+> **newsletterSubscribers**: (`jid`) => `Promise`\<\{ `subscribers`: `number`; \}\>
+
+Counts a channel's followers.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the channel
+
+#### Returns
+
+`Promise`\<\{ `subscribers`: `number`; \}\>
+
+the number of followers, as `subscribers`
+
+### newsletterUnfollow()
+
+> **newsletterUnfollow**: (`jid`) => `Promise`\<`unknown`\>
+
+Stops following a channel.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the channel
+
+#### Returns
+
+`Promise`\<`unknown`\>
+
+WhatsApp's raw answer
+
+### newsletterUnmute()
+
+> **newsletterUnmute**: (`jid`) => `Promise`\<`unknown`\>
+
+Turns a channel's notifications back on.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the channel
+
+#### Returns
+
+`Promise`\<`unknown`\>
+
+WhatsApp's raw answer
+
+### newsletterUpdate()
+
+> **newsletterUpdate**: (`jid`, `updates`) => `Promise`\<`unknown`\>
+
+Changes a channel's name, description and picture together.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the channel
+
+##### updates
+
+[`NewsletterUpdate`](/api-reference/type-aliases/NewsletterUpdate)
+
+what to change; `picture` is a base64 JPEG, or an empty string to remove it
+
+#### Returns
+
+`Promise`\<`unknown`\>
+
+WhatsApp's raw answer
+
+### newsletterUpdateDescription()
+
+> **newsletterUpdateDescription**: (`jid`, `description`) => `Promise`\<`unknown`\>
+
+Changes a channel's description.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the channel
+
+##### description
+
+`string`
+
+the new description
+
+#### Returns
+
+`Promise`\<`unknown`\>
+
+WhatsApp's raw answer
+
+### newsletterUpdateName()
+
+> **newsletterUpdateName**: (`jid`, `name`) => `Promise`\<`unknown`\>
+
+Renames a channel.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the channel
+
+##### name
+
+`string`
+
+the new name
+
+#### Returns
+
+`Promise`\<`unknown`\>
+
+WhatsApp's raw answer
+
+### newsletterUpdatePicture()
+
+> **newsletterUpdatePicture**: (`jid`, `content`) => `Promise`\<`unknown`\>
+
+Changes a channel's picture. Needs `sharp` or `jimp` installed.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the channel
+
+##### content
+
+[`WAMediaUpload`](/api-reference/type-aliases/WAMediaUpload)
+
+the image
+
+#### Returns
+
+`Promise`\<`unknown`\>
+
+WhatsApp's raw answer
+
+### subscribeNewsletterUpdates()
+
+> **subscribeNewsletterUpdates**: (`jid`) => `Promise`\<\{ `duration`: `string`; \} \| `null`\>
+
+Asks for live updates of a channel's reactions and views. They stop after a while, so subscribe
+again when `duration` has passed.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the channel
+
+#### Returns
+
+`Promise`\<\{ `duration`: `string`; \} \| `null`\>
+
+how long the updates last, in seconds, or `null` if WhatsApp didn't say
+
+## See
+
+https://baileys.wiki/features/newsletters

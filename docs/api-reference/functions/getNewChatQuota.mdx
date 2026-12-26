@@ -1,0 +1,31 @@
+---
+title: "getNewChatQuota"
+description: "Tells how much of a limit for new chats is left, in the unit of the limit you pass."
+---
+
+> **getNewChatQuota**(`info`, `now`): [`NewChatQuota`](/api-reference/type-aliases/NewChatQuota)
+
+Defined in: [baileys/src/Utils/new-chat-quota.ts:18](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/new-chat-quota.ts#L18)
+
+Tells how much of a limit for new chats is left, in the unit of the limit you pass.
+WhatsApp sends `-1` with the status `NONE` for an account without a limit.
+
+## Parameters
+
+### info
+
+[`NewChatMessageCapInfo`](/api-reference/type-aliases/NewChatMessageCapInfo)
+
+what `fetchNewChatMessageCap` returned, or the `message-capping.update` event
+
+### now
+
+`Date` = `...`
+
+the time to check the cycle against. Now by default
+
+## Returns
+
+[`NewChatQuota`](/api-reference/type-aliases/NewChatQuota)
+
+the state of the limit, and what is left of it

@@ -1,0 +1,36 @@
+---
+title: "EventResponseOptions"
+description: "Your answer to an event invitation."
+---
+
+> **EventResponseOptions**: `object`
+
+Defined in: [baileys/src/Types/Message.ts:349](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L349)
+
+Your answer to an event invitation.
+
+## Type declaration
+
+### extraGuestCount?
+
+> `optional` **extraGuestCount**: `number`
+
+People you bring along, for events with `extraGuestsAllowed`.
+
+### key
+
+> **key**: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
+
+Key of the event message.
+
+### messageSecret?
+
+> `optional` **messageSecret**: `Uint8Array`
+
+32 byte event message secret; looked up from the stored event when omitted.
+
+### response
+
+> **response**: `"going"` \| `"notGoing"` \| `"maybe"`
+
+Whether you are going.

@@ -1,0 +1,29 @@
+---
+title: "normalizeStatusAudienceSetting"
+description: "Checks a status audience setting before it is saved, and removes device numbers and duplicates from its JIDs."
+---
+
+> **normalizeStatusAudienceSetting**(`setting`): `IStatusPrivacyAction`
+
+Defined in: [baileys/src/Utils/status-audience.ts:35](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/status-audience.ts#L35)
+
+Checks a status audience setting before it is saved, and removes device numbers and duplicates from its JIDs.
+`updateStatusAudience()` does this for you.
+
+## Parameters
+
+### setting
+
+`IStatusPrivacyAction`
+
+the setting, which can come from stored JSON
+
+## Returns
+
+`IStatusPrivacyAction`
+
+a clean copy
+
+## Throws
+
+`Boom` 400 if `mode` is missing or unknown, a list has no `listId`, or no list is selected for a list mode

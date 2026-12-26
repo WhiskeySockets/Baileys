@@ -1,0 +1,71 @@
+---
+title: "PaymentReminderButton"
+description: "Reminds someone of a payment, with a button that opens a page."
+---
+
+> **PaymentReminderButton**: `object`
+
+Defined in: [baileys/src/Types/Payment.ts:218](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Payment.ts#L218)
+
+Reminds someone of a payment, with a button that opens a page. Not every account sees the title, the amount
+and the date, so write them in `body` too.
+
+## Type declaration
+
+### account?
+
+> `optional` **account**: `string`
+
+The account the payment is for.
+
+### amountDue?
+
+> `optional` **amountDue**: `string`
+
+The amount as people should read it, for example `R$ 49,90`.
+
+### amountDueLabel?
+
+> `optional` **amountDueLabel**: `string`
+
+The label of the amount.
+
+### dueDate?
+
+> `optional` **dueDate**: `string`
+
+The date as people should read it.
+
+### dueDateLabel?
+
+> `optional` **dueDateLabel**: `string`
+
+The label of the date.
+
+### overdue?
+
+> `optional` **overdue**: `boolean`
+
+Whether the date has passed.
+
+### text?
+
+> `optional` **text**: `string`
+
+The text on the button.
+
+### title?
+
+> `optional` **title**: `string`
+
+The title of the card.
+
+### type
+
+> **type**: `"payment_reminder"`
+
+### url
+
+> **url**: `string`
+
+The page the button opens.

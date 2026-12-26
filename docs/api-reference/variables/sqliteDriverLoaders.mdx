@@ -5,12 +5,11 @@ description: "Module loaders, kept in one object so the fallback order can be te
 
 > `const` **sqliteDriverLoaders**: `object`
 
-Defined in: [baileys/src/Utils/use-sqlite-auth-state.ts:210](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L210)
-
-**`Internal`**
+Defined in: [baileys/src/Utils/use-sqlite-auth-state.ts:217](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L217)
 
 Module loaders, kept in one object so the fallback order can be tested
-without uninstalling packages.
+without uninstalling packages. Only meant for those tests. Without the
+`internal` tag, as builds strip what has it and 7.3.0 already exports this.
 
 ## Type declaration
 

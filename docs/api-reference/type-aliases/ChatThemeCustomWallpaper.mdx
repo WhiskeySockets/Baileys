@@ -1,0 +1,30 @@
+---
+title: "ChatThemeCustomWallpaper"
+description: "A picture someone uploaded as the wallpaper."
+---
+
+> **ChatThemeCustomWallpaper**: `object`
+
+Defined in: [baileys/src/Types/ChatTheme.ts:97](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/ChatTheme.ts#L97)
+
+A picture someone uploaded as the wallpaper.
+
+## Type declaration
+
+### dim?
+
+> `optional` **dim**: `number`
+
+How much the picture is darkened, from 0 to 1.
+
+### media
+
+> **media**: [`DownloadableMessage`](/api-reference/type-aliases/DownloadableMessage)
+
+Pass this to `downloadContentFromMessage(media, 'chat-wallpaper-image')` to download the picture.
+
+### type
+
+> **type**: `"custom"`
+
+A picture someone uploaded.

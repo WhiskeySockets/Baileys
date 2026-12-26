@@ -1,11 +1,13 @@
 ---
 title: "UsernameInfo"
-description: "Type Alias UsernameInfo in the Baileys API."
+description: "Your own username, from getUsername()."
 ---
 
 > **UsernameInfo**: `object`
 
-Defined in: [baileys/src/Types/Username.ts:4](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Username.ts#L4)
+Defined in: [baileys/src/Types/Username.ts:5](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Username.ts#L5)
+
+Your own username, from `getUsername()`.
 
 ## Type declaration
 
@@ -13,12 +15,16 @@ Defined in: [baileys/src/Types/Username.ts:4](https://github.com/WhiskeySockets/
 
 > **key**: `string` \| `null`
 
-the username key (PIN) people need to start a chat with you by username
+The username key (PIN) people need to start a chat with you by username.
 
 ### state
 
 > **state**: [`UsernameState`](/api-reference/type-aliases/UsernameState) \| `null`
 
+Whether the username is active or only reserved, or `null` if you have none.
+
 ### username
 
 > **username**: `string` \| `null`
+
+The username without `@`, or `null` if you have none.

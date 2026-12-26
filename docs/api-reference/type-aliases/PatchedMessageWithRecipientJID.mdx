@@ -1,14 +1,19 @@
 ---
 title: "PatchedMessageWithRecipientJID"
-description: "Type Alias PatchedMessageWithRecipientJID in the Baileys API."
+description: "A message changed for one device by patchMessageBeforeSending."
 ---
 
 > **PatchedMessageWithRecipientJID**: `proto.IMessage` & `object`
 
-Defined in: [baileys/src/Types/Socket.ts:32](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L32)
+Defined in: [baileys/src/Types/Socket.ts:44](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L44)
+
+A message changed for one device by `patchMessageBeforeSending`.
 
 ## Type declaration
 
 ### recipientJid?
 
 > `optional` **recipientJid**: `string`
+
+The device that gets this version of the message. Needed in each entry of an array; a single message without it goes
+to every device.

@@ -1,11 +1,13 @@
 ---
 title: "encodeWAM"
-description: "Function encodeWAM in the Baileys API."
+description: "Encodes usage statistics."
 ---
 
 > **encodeWAM**(`binaryInfo`): `Buffer`\<`ArrayBuffer`\>
 
-Defined in: [baileys/src/WAM/encode.ts:15](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAM/encode.ts#L15)
+Defined in: [baileys/src/WAM/encode.ts:21](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAM/encode.ts#L21)
+
+Encodes usage statistics. Send the result with `sock.sendWAMBuffer()`.
 
 ## Parameters
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/WAM/encode.ts:15](https://github.com/WhiskeySockets/Bai
 
 [`BinaryInfo`](/api-reference/classes/BinaryInfo)
 
+the statistics
+
 ## Returns
 
 `Buffer`\<`ArrayBuffer`\>
+
+the bytes

@@ -1,0 +1,36 @@
+---
+title: "ParticipantUpdateResult"
+description: "What happened to one person when adding, removing, promoting or demoting."
+---
+
+> **ParticipantUpdateResult**: [`JoinRequestResult`](/api-reference/type-aliases/JoinRequestResult) & `object`
+
+Defined in: [baileys/src/Types/WASocket/groups.ts:26](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L26)
+
+What happened to one person when adding, removing, promoting or demoting.
+
+## Type declaration
+
+### addOutcome?
+
+> `optional` **addOutcome**: `"invite_required"` \| `"pending"`
+
+Whether adding the member requires a private invite or admin approval.
+
+### content
+
+> **content**: [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
+
+The raw answer. For a `403` add, it can carry an invite to send instead.
+
+### phoneNumber?
+
+> `optional` **phoneNumber**: `string`
+
+The person's phone number JID, when `jid` is a LID.
+
+### requestError?
+
+> `optional` **requestError**: `string`
+
+Error returned on the membership request itself.

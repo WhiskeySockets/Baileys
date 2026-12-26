@@ -1,9 +1,11 @@
 ---
 title: "SignalRepositoryWithLIDStore"
-description: "Interface SignalRepositoryWithLIDStore in the Baileys API."
+description: "A SignalRepository that also knows which phone numbers and LIDs belong together."
 ---
 
-Defined in: [baileys/src/Types/Signal.ts:87](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L87)
+Defined in: [baileys/src/Types/Signal.ts:105](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L105)
+
+A [SignalRepository](/api-reference/type-aliases/SignalRepository) that also knows which phone numbers and LIDs belong together.
 
 ## Extends
 
@@ -15,7 +17,9 @@ Defined in: [baileys/src/Types/Signal.ts:87](https://github.com/WhiskeySockets/B
 
 > `optional` **close**: () => `void`
 
-Defined in: [baileys/src/Types/Signal.ts:89](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L89)
+Defined in: [baileys/src/Types/Signal.ts:109](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L109)
+
+Stops the caches it uses.
 
 #### Returns
 
@@ -27,7 +31,9 @@ Defined in: [baileys/src/Types/Signal.ts:89](https://github.com/WhiskeySockets/B
 
 > **lidMapping**: `LIDMappingStore`
 
-Defined in: [baileys/src/Types/Signal.ts:88](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L88)
+Defined in: [baileys/src/Types/Signal.ts:107](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L107)
+
+The phone numbers and LIDs that belong together.
 
 ***
 
@@ -35,7 +41,7 @@ Defined in: [baileys/src/Types/Signal.ts:88](https://github.com/WhiskeySockets/B
 
 > `optional` **supportsStatusSessions**: `boolean`
 
-Defined in: [baileys/src/Types/Signal.ts:62](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L62)
+Defined in: [baileys/src/Types/Signal.ts:65](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L65)
 
 Declare only when scoped decrypt and the full status-session lifecycle are supported.
 
@@ -49,7 +55,9 @@ Declare only when scoped decrypt and the full status-session lifecycle are suppo
 
 > **decryptGroupMessage**(`opts`): `Promise`\<`Uint8Array`\<`ArrayBufferLike`\>\>
 
-Defined in: [baileys/src/Types/Signal.ts:63](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L63)
+Defined in: [baileys/src/Types/Signal.ts:67](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L67)
+
+Decrypts a group message.
 
 #### Parameters
 
@@ -71,7 +79,9 @@ Defined in: [baileys/src/Types/Signal.ts:63](https://github.com/WhiskeySockets/B
 
 > **decryptMessage**(`opts`): `Promise`\<`Uint8Array`\<`ArrayBufferLike`\>\>
 
-Defined in: [baileys/src/Types/Signal.ts:65](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L65)
+Defined in: [baileys/src/Types/Signal.ts:71](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L71)
+
+Decrypts a message sent to this device alone.
 
 #### Parameters
 
@@ -93,7 +103,7 @@ Defined in: [baileys/src/Types/Signal.ts:65](https://github.com/WhiskeySockets/B
 
 > **deleteSession**(`jids`, `sessionScope`?): `Promise`\<`void`\>
 
-Defined in: [baileys/src/Types/Signal.ts:83](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L83)
+Defined in: [baileys/src/Types/Signal.ts:100](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L100)
 
 Omitted scope clears both stores; an explicit scope clears only that store. Implementations must honor it.
 
@@ -121,7 +131,9 @@ Omitted scope clears both stores; an explicit scope clears only that store. Impl
 
 > **encryptGroupMessage**(`opts`): `Promise`\<\{ `ciphertext`: `Uint8Array`; `senderKeyDistributionMessage`: `Uint8Array`; \}\>
 
-Defined in: [baileys/src/Types/Signal.ts:70](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L70)
+Defined in: [baileys/src/Types/Signal.ts:78](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L78)
+
+Encrypts a message for a group, and returns the group key that devices without it need.
 
 #### Parameters
 
@@ -143,7 +155,9 @@ Defined in: [baileys/src/Types/Signal.ts:70](https://github.com/WhiskeySockets/B
 
 > **encryptMessage**(`opts`): `Promise`\<\{ `ciphertext`: `Uint8Array`; `type`: `"msg"` \| `"pkmsg"`; \}\>
 
-Defined in: [baileys/src/Types/Signal.ts:66](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L66)
+Defined in: [baileys/src/Types/Signal.ts:73](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L73)
+
+Encrypts a message for one device. `type` is `'pkmsg'` when the message starts the session.
 
 #### Parameters
 
@@ -165,7 +179,9 @@ Defined in: [baileys/src/Types/Signal.ts:66](https://github.com/WhiskeySockets/B
 
 > **getSenderKeyDistributionMessage**(`opts`): `Promise`\<`Uint8Array`\<`ArrayBufferLike`\>\>
 
-Defined in: [baileys/src/Types/Signal.ts:74](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L74)
+Defined in: [baileys/src/Types/Signal.ts:83](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L83)
+
+Makes the message that carries this device's key for a group.
 
 #### Parameters
 
@@ -187,7 +203,9 @@ Defined in: [baileys/src/Types/Signal.ts:74](https://github.com/WhiskeySockets/B
 
 > **getSessionInfo**(`jid`): `Promise`\<`null` \| \{ `baseKey`: `Uint8Array`; `registrationId`: `number`; \}\>
 
-Defined in: [baileys/src/Types/Signal.ts:76](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L76)
+Defined in: [baileys/src/Types/Signal.ts:87](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L87)
+
+Reads the base key and registration ID of a session, or `null` if there is no session.
 
 #### Parameters
 
@@ -209,7 +227,9 @@ Defined in: [baileys/src/Types/Signal.ts:76](https://github.com/WhiskeySockets/B
 
 > **hasSenderKey**(`opts`): `Promise`\<`boolean`\>
 
-Defined in: [baileys/src/Types/Signal.ts:75](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L75)
+Defined in: [baileys/src/Types/Signal.ts:85](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L85)
+
+Tells whether there is a key for a sender in a group.
 
 #### Parameters
 
@@ -231,7 +251,9 @@ Defined in: [baileys/src/Types/Signal.ts:75](https://github.com/WhiskeySockets/B
 
 > **injectE2ESession**(`opts`): `Promise`\<`void`\>
 
-Defined in: [baileys/src/Types/Signal.ts:77](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L77)
+Defined in: [baileys/src/Types/Signal.ts:89](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L89)
+
+Starts a session from the keys of another device.
 
 #### Parameters
 
@@ -253,7 +275,9 @@ Defined in: [baileys/src/Types/Signal.ts:77](https://github.com/WhiskeySockets/B
 
 > **jidToSignalProtocolAddress**(`jid`): `string`
 
-Defined in: [baileys/src/Types/Signal.ts:79](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L79)
+Defined in: [baileys/src/Types/Signal.ts:93](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L93)
+
+Turns a device's JID into its Signal address.
 
 #### Parameters
 
@@ -275,7 +299,9 @@ Defined in: [baileys/src/Types/Signal.ts:79](https://github.com/WhiskeySockets/B
 
 > **migrateSession**(`fromJid`, `toJid`): `Promise`\<\{ `migrated`: `number`; `skipped`: `number`; `total`: `number`; \}\>
 
-Defined in: [baileys/src/Types/Signal.ts:80](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L80)
+Defined in: [baileys/src/Types/Signal.ts:95](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L95)
+
+Moves sessions from a phone number to the LID of the same person.
 
 #### Parameters
 
@@ -297,11 +323,37 @@ Defined in: [baileys/src/Types/Signal.ts:80](https://github.com/WhiskeySockets/B
 
 ***
 
+### pnsWithSession()?
+
+> `optional` **pnsWithSession**(`pns`): `Promise`\<`string`[]\>
+
+Defined in: [baileys/src/Types/Signal.ts:97](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L97)
+
+Which of these phone numbers may have a session `migrateSession` can move. Without it, every new pair is tried.
+
+#### Parameters
+
+##### pns
+
+`string`[]
+
+#### Returns
+
+`Promise`\<`string`[]\>
+
+#### Inherited from
+
+`SignalRepository.pnsWithSession`
+
+***
+
 ### processSenderKeyDistributionMessage()
 
 > **processSenderKeyDistributionMessage**(`opts`): `Promise`\<`void`\>
 
-Defined in: [baileys/src/Types/Signal.ts:64](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L64)
+Defined in: [baileys/src/Types/Signal.ts:69](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L69)
+
+Saves the group key another device sent.
 
 #### Parameters
 
@@ -325,7 +377,9 @@ Defined in: [baileys/src/Types/Signal.ts:64](https://github.com/WhiskeySockets/B
 
 > **validateSession**(`jid`, `sessionScope`?): `Promise`\<\{ `exists`: `boolean`; `reason?`: `string`; \}\>
 
-Defined in: [baileys/src/Types/Signal.ts:78](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L78)
+Defined in: [baileys/src/Types/Signal.ts:91](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L91)
+
+Tells whether there is a session that works, and why not if there isn't.
 
 ##### Parameters
 
@@ -349,7 +403,7 @@ Defined in: [baileys/src/Types/Signal.ts:78](https://github.com/WhiskeySockets/B
 
 > **validateSession**(`jid`, `sessionScope`?): `Promise`\<\{ `exists`: `boolean`; `reason?`: `string`; \}\>
 
-Defined in: [baileys/src/Types/Signal.ts:81](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L81)
+Defined in: [baileys/src/Types/Signal.ts:98](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L98)
 
 ##### Parameters
 

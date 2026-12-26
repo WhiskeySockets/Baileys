@@ -1,0 +1,60 @@
+---
+title: "FormChoiceStep"
+description: "A question with answers to pick from."
+---
+
+> **FormChoiceStep**: `object`
+
+Defined in: [baileys/src/Types/Interactive.ts:216](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L216)
+
+A question with answers to pick from.
+
+## Type declaration
+
+### allowCustomAnswer?
+
+> `optional` **allowCustomAnswer**: `boolean`
+
+Lets people write an answer of their own. You get their text back instead of an option ID.
+
+### button?
+
+> `optional` **button**: `string`
+
+The text of the button that leaves this step.
+
+### default?
+
+> `optional` **default**: `string` \| `string`[]
+
+The option IDs that are picked at the start.
+
+### id
+
+> **id**: `string`
+
+The name of the question in the answers you get back.
+
+### label
+
+> **label**: `string`
+
+The question.
+
+### multiple?
+
+> `optional` **multiple**: `boolean`
+
+Lets people pick more than one answer.
+
+### options
+
+> **options**: [`FormChoice`](/api-reference/type-aliases/FormChoice)[]
+
+The answers to pick from, 1 to 100.
+
+### type
+
+> **type**: `"choice"`
+
+A question with answers to pick from.

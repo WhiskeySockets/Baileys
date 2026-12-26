@@ -1,0 +1,96 @@
+---
+title: "SharableEventMetadata"
+description: "Shared metadata carried by NotificationEventInvite and NotificationEventUpdate."
+---
+
+> **SharableEventMetadata**: `object`
+
+Defined in: [baileys/src/Types/EventNotification.ts:48](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/EventNotification.ts#L48)
+
+Shared metadata carried by `NotificationEventInvite` and `NotificationEventUpdate`.
+
+## Type declaration
+
+### callLink?
+
+> `optional` **callLink**: [`SharableEventCallLink`](/api-reference/type-aliases/SharableEventCallLink)
+
+The call that belongs to the event.
+
+### coverImage?
+
+> `optional` **coverImage**: [`SharableEventCoverImage`](/api-reference/type-aliases/SharableEventCoverImage)
+
+The event's picture.
+
+### createdTimestamp?
+
+> `optional` **createdTimestamp**: `number`
+
+Creation time in unix seconds.
+
+### creatorLid?
+
+> `optional` **creatorLid**: `string`
+
+The LID of the host.
+
+### description?
+
+> `optional` **description**: `string`
+
+The event's description.
+
+### endTimestamp?
+
+> `optional` **endTimestamp**: `number`
+
+Event end time in unix seconds.
+
+### eventId
+
+> **eventId**: `string`
+
+The event's ID.
+
+### location?
+
+> `optional` **location**: [`SharableEventLocation`](/api-reference/type-aliases/SharableEventLocation)
+
+Where the event takes place.
+
+### maxAdditionalGuests?
+
+> `optional` **maxAdditionalGuests**: `number`
+
+How many people each guest may bring.
+
+### name?
+
+> `optional` **name**: `string`
+
+The event's name.
+
+### reminderTimestamp?
+
+> `optional` **reminderTimestamp**: `number`
+
+Reminder time in unix seconds.
+
+### startTimestamp?
+
+> `optional` **startTimestamp**: `number`
+
+Event start time in unix seconds.
+
+### status?
+
+> `optional` **status**: [`SharableEventStatus`](/api-reference/type-aliases/SharableEventStatus)
+
+Whether the event is still on.
+
+### updatedTimestampUsec?
+
+> `optional` **updatedTimestampUsec**: `number`
+
+Last update time in unix microseconds.

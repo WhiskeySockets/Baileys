@@ -1,11 +1,13 @@
 ---
 title: "generateLoginNode"
-description: "Function generateLoginNode in the Baileys API."
+description: "Builds what is sent to log in with a linked phone."
 ---
 
 > **generateLoginNode**(`userJid`, `config`): `IClientPayload`
 
-Defined in: [baileys/src/Utils/validate-connection.ts:75](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/validate-connection.ts#L75)
+Defined in: [baileys/src/Utils/validate-connection.ts:82](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/validate-connection.ts#L82)
+
+Builds what is sent to log in with a linked phone.
 
 ## Parameters
 
@@ -13,10 +15,16 @@ Defined in: [baileys/src/Utils/validate-connection.ts:75](https://github.com/Whi
 
 `string`
 
+your own JID
+
 ### config
 
 [`SocketConfig`](/api-reference/type-aliases/SocketConfig)
 
+the socket's config
+
 ## Returns
 
 `IClientPayload`
+
+the login data

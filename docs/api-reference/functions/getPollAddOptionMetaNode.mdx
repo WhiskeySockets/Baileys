@@ -5,7 +5,7 @@ description: "The <meta> node an add-option stanza carries next to its <enc> chi
 
 > **getPollAddOptionMetaNode**(`message`): `undefined` \| [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
 
-Defined in: [baileys/src/Utils/group-history.ts:158](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L158)
+Defined in: [baileys/src/Utils/group-history.ts:198](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L198)
 
 The `<meta>` node an add-option stanza carries next to its `<enc>` children.
 Derived from the message itself so a transport retry resending the stored
@@ -15,8 +15,12 @@ message is marked the same way as the first send.
 
 ### message
 
+the message
+
 `undefined` | `null` | `IMessage`
 
 ## Returns
 
 `undefined` \| [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
+
+the node, or `undefined` if the message doesn't add an option

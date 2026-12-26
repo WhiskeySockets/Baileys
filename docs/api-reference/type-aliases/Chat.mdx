@@ -1,11 +1,13 @@
 ---
 title: "Chat"
-description: "Type Alias Chat in the Baileys API."
+description: "A chat, with its unread count, mute, pin and other settings."
 ---
 
 > **Chat**: `proto.IConversation` & `object`
 
-Defined in: [baileys/src/Types/Chat.ts:61](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L61)
+Defined in: [baileys/src/Types/Chat.ts:120](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L120)
+
+A chat, with its unread count, mute, pin and other settings.
 
 ## Type declaration
 
@@ -13,11 +15,11 @@ Defined in: [baileys/src/Types/Chat.ts:61](https://github.com/WhiskeySockets/Bai
 
 > `optional` **groupHistoryToggle**: `boolean`
 
-for groups: whether to share recent messages by default when adding members,
+For groups: whether to share recent messages by default when adding members,
 synced through the `group_history_toggle` app state action
 
 ### lastMessageRecvTimestamp?
 
 > `optional` **lastMessageRecvTimestamp**: `number`
 
-unix timestamp of when the last message was received in the chat
+When the last message of the chat arrived, in Unix seconds.

@@ -1,11 +1,13 @@
 ---
 title: "extractAddressingContext"
-description: "Function extractAddressingContext in the Baileys API."
+description: "Reads from a stanza whether it uses LIDs or phone numbers, and the other JID of the sender and recipient."
 ---
 
 > **extractAddressingContext**(`stanza`): `object`
 
-Defined in: [baileys/src/Utils/decode-wa-message.ts:110](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L110)
+Defined in: [baileys/src/Utils/decode-wa-message.ts:129](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L129)
+
+Reads from a stanza whether it uses LIDs or phone numbers, and the other JID of the sender and recipient.
 
 ## Parameters
 
@@ -13,9 +15,13 @@ Defined in: [baileys/src/Utils/decode-wa-message.ts:110](https://github.com/Whis
 
 [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
 
+the stanza
+
 ## Returns
 
 `object`
+
+`addressingMode`, and the other JIDs if the stanza has them
 
 ### addressingMode
 

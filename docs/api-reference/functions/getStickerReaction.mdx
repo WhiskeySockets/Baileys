@@ -1,0 +1,24 @@
+---
+title: "getStickerReaction"
+description: "Reads a sticker someone reacted with."
+---
+
+> **getStickerReaction**(`message`): `undefined` \| [`StickerReaction`](/api-reference/type-aliases/StickerReaction)
+
+Defined in: [baileys/src/Utils/messages.ts:1397](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1397)
+
+Reads a sticker someone reacted with. It arrives in `messages.upsert`, like any other sticker.
+
+## Parameters
+
+### message
+
+the content of a message
+
+`undefined` | `null` | `IMessage`
+
+## Returns
+
+`undefined` \| [`StickerReaction`](/api-reference/type-aliases/StickerReaction)
+
+the sticker and the key of the message it reacts to, or `undefined` for anything else

@@ -1,11 +1,13 @@
 ---
 title: "MessageAddonEnvelope"
-description: "Type Alias MessageAddonEnvelope in the Baileys API."
+description: "The encrypted part of an addon."
 ---
 
 > **MessageAddonEnvelope**: `object`
 
-Defined in: [baileys/src/Utils/message-addon.ts:90](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L90)
+Defined in: [baileys/src/Utils/message-addon.ts:93](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L93)
+
+The encrypted part of an addon.
 
 ## Type declaration
 
@@ -13,14 +15,22 @@ Defined in: [baileys/src/Utils/message-addon.ts:90](https://github.com/WhiskeySo
 
 > `optional` **encIv**: `Uint8Array` \| `null`
 
+The initialization vector.
+
 ### encPayload?
 
 > `optional` **encPayload**: `Uint8Array` \| `null`
+
+The encrypted data.
 
 ### kind
 
 > **kind**: `Exclude`\<[`MessageAddonKind`](/api-reference/type-aliases/MessageAddonKind), `"botMessage"`\>
 
+What kind of addon it is.
+
 ### targetKey?
 
 > `optional` **targetKey**: `proto.IMessageKey` \| `null`
+
+The message it belongs to.

@@ -1,30 +1,54 @@
 ---
 title: "GroupInviteInfo"
-description: "Type Alias GroupInviteInfo in the Baileys API."
+description: "An invitation to a group, sent as a message."
 ---
 
 > **GroupInviteInfo**: `object`
 
-Defined in: [baileys/src/Types/Message.ts:367](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L367)
+Defined in: [baileys/src/Types/Message.ts:639](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L639)
+
+An invitation to a group, sent as a message.
 
 ## Type declaration
+
+### groupType?
+
+> `optional` **groupType**: `proto.Message.GroupInviteMessage.GroupType`
+
+Defaults to a regular group; pass `PARENT` for a community.
 
 ### inviteCode
 
 > **inviteCode**: `string`
 
+The code from `groupInviteCode()`, or from a failed `groupParticipantsUpdate()`.
+
 ### inviteExpiration
 
 > **inviteExpiration**: `number`
+
+When the invitation stops working, in Unix seconds.
 
 ### jid
 
 > **jid**: `string`
 
+The group.
+
+### jpegThumbnail?
+
+> `optional` **jpegThumbnail**: `Buffer` \| `Uint8Array` \| `string`
+
+JPEG thumbnail bytes or base64 string; when omitted, Baileys fetches the group's preview picture if available.
+
 ### subject
 
 > **subject**: `string`
 
+The group's name.
+
 ### text
 
 > **text**: `string`
+
+The text of the message.

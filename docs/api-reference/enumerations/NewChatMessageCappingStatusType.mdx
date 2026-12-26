@@ -1,9 +1,11 @@
 ---
 title: "NewChatMessageCappingStatusType"
-description: "Enumeration NewChatMessageCappingStatusType in the Baileys API."
+description: "How close the account is to its limit of messages in new chats."
 ---
 
-Defined in: [baileys/src/Types/State.ts:95](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L95)
+Defined in: [baileys/src/Types/State.ts:137](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L137)
+
+How close the account is to its limit of messages in new chats.
 
 ## Enumeration Members
 
@@ -11,7 +13,9 @@ Defined in: [baileys/src/Types/State.ts:95](https://github.com/WhiskeySockets/Ba
 
 > **CAPPED**: `"CAPPED"`
 
-Defined in: [baileys/src/Types/State.ts:99](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L99)
+Defined in: [baileys/src/Types/State.ts:145](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L145)
+
+The limit is reached. New chats have to wait for the next cycle.
 
 ***
 
@@ -19,7 +23,9 @@ Defined in: [baileys/src/Types/State.ts:99](https://github.com/WhiskeySockets/Ba
 
 > **FIRST\_WARNING**: `"FIRST_WARNING"`
 
-Defined in: [baileys/src/Types/State.ts:97](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L97)
+Defined in: [baileys/src/Types/State.ts:141](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L141)
+
+WhatsApp gave the first warning.
 
 ***
 
@@ -27,7 +33,9 @@ Defined in: [baileys/src/Types/State.ts:97](https://github.com/WhiskeySockets/Ba
 
 > **NONE**: `"NONE"`
 
-Defined in: [baileys/src/Types/State.ts:96](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L96)
+Defined in: [baileys/src/Types/State.ts:139](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L139)
+
+No warning.
 
 ***
 
@@ -35,4 +43,6 @@ Defined in: [baileys/src/Types/State.ts:96](https://github.com/WhiskeySockets/Ba
 
 > **SECOND\_WARNING**: `"SECOND_WARNING"`
 
-Defined in: [baileys/src/Types/State.ts:98](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L98)
+Defined in: [baileys/src/Types/State.ts:143](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L143)
+
+WhatsApp gave the second warning.

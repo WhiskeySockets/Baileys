@@ -1,0 +1,42 @@
+---
+title: "ForwardInfo"
+description: "What WhatsApp allows and shows when a message is forwarded."
+---
+
+> **ForwardInfo**: `object`
+
+Defined in: [baileys/src/Types/Message.ts:802](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L802)
+
+What WhatsApp allows and shows when a message is forwarded. `getForwardInfo` returns it.
+
+## Type declaration
+
+### canForward
+
+> **canForward**: `boolean`
+
+Whether the WhatsApp apps let people forward the message.
+
+### isForwarded
+
+> **isForwarded**: `boolean`
+
+Whether the message was forwarded to this chat.
+
+### isFrequentlyForwarded
+
+> **isFrequentlyForwarded**: `boolean`
+
+Whether the message was forwarded many times. The apps show it with two arrows.
+
+### nextScore
+
+> **nextScore**: `number`
+
+The forwarding score of a copy you forward. `0` means the copy is not shown as forwarded.
+
+### reason?
+
+> `optional` **reason**: [`ForwardBlockReason`](/api-reference/type-aliases/ForwardBlockReason)
+
+Why they don't. Only set when `canForward` is `false`.

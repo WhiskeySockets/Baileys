@@ -1,0 +1,36 @@
+---
+title: "PrivacyExceptions"
+description: "The people \"My contacts except…\" leaves out for one privacy setting."
+---
+
+> **PrivacyExceptions**: `object`
+
+Defined in: [baileys/src/Types/Chat.ts:38](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L38)
+
+The people "My contacts except…" leaves out for one privacy setting.
+
+## Type declaration
+
+### addressingMode
+
+> **addressingMode**: `"lid"` \| `"pn"`
+
+Whether WhatsApp gave the list by LID or by phone number.
+
+### category
+
+> **category**: [`WAPrivacyExceptionCategory`](/api-reference/type-aliases/WAPrivacyExceptionCategory)
+
+The setting the list belongs to.
+
+### dhash?
+
+> `optional` **dhash**: `string`
+
+WhatsApp's name for this version of the list. Missing if the list was never set.
+
+### users
+
+> **users**: [`PrivacyExceptionUser`](/api-reference/type-aliases/PrivacyExceptionUser)[]
+
+The people it leaves out.

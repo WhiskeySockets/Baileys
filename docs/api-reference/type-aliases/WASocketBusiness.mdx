@@ -1,0 +1,824 @@
+---
+title: "WASocketBusiness"
+description: "WhatsApp Business: profile, catalog, orders, labels, quick replies and chat assignments."
+---
+
+> **WASocketBusiness**: `object`
+
+Defined in: [baileys/src/Types/WASocket/business.ts:26](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L26)
+
+WhatsApp Business: profile, catalog, orders, labels, quick replies and chat assignments. Changing any of
+them needs a WhatsApp Business account.
+
+## Type declaration
+
+### addChatLabel()
+
+> **addChatLabel**: (`jid`, `labelId`) => `Promise`\<`void`\>
+
+Puts a label on a chat.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the chat
+
+##### labelId
+
+`string`
+
+the label
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### addLabel()
+
+> **addLabel**: (`jid`, `labels`) => `Promise`\<`void`\>
+
+Creates, changes or deletes a label.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+not used by WhatsApp for labels; pass an empty string
+
+##### labels
+
+[`LabelActionBody`](/api-reference/interfaces/LabelActionBody)
+
+the label. Reuse an `id` to change that label, and set `deleted` to delete it
+
+#### Returns
+
+`Promise`\<`void`\>
+
+#### See
+
+https://baileys.wiki/features/labels
+
+### addMessageLabel()
+
+> **addMessageLabel**: (`jid`, `messageId`, `labelId`) => `Promise`\<`void`\>
+
+Puts a label on a message.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the chat the message is in
+
+##### messageId
+
+`string`
+
+the message
+
+##### labelId
+
+`string`
+
+the label
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### addOrEditQuickReply()
+
+> **addOrEditQuickReply**: (`quickReply`) => `Promise`\<`void`\>
+
+Adds a quick reply, or changes one.
+
+#### Parameters
+
+##### quickReply
+
+`QuickReplyAction`
+
+the shortcut and its message. Pass the `timestamp` of a quick reply to change it;
+without one, a new quick reply is made
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### assignChat()
+
+> **assignChat**: (`jid`, `agent`) => `Promise`\<`void`\>
+
+Assigns a chat to a device.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the chat
+
+##### agent
+
+the device, or its ID
+
+`string` | [`BusinessAgent`](/api-reference/interfaces/BusinessAgent)
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### createCollection()
+
+> **createCollection**: (`name`, `productIds`, `catalogSessionId`?) => `Promise`\<[`CollectionResult`](/api-reference/type-aliases/CollectionResult)\>
+
+Creates a named collection of products in your catalog.
+
+#### Parameters
+
+##### name
+
+`string`
+
+Collection name.
+
+##### productIds
+
+readonly `string`[]
+
+Distinct product IDs to include.
+
+##### catalogSessionId?
+
+`string`
+
+Catalog session ID, if available.
+
+#### Returns
+
+`Promise`\<[`CollectionResult`](/api-reference/type-aliases/CollectionResult)\>
+
+The new ID and review status.
+
+### deleteCollections()
+
+> **deleteCollections**: (`ids`, `catalogSessionId`?) => `Promise`\<`void`\>
+
+Removes collections from your catalog. The products remain in the catalog.
+
+#### Parameters
+
+##### ids
+
+readonly `string`[]
+
+Collection IDs to delete.
+
+##### catalogSessionId?
+
+`string`
+
+Catalog session ID, if available.
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### getAgents()
+
+> **getAgents**: () => `Promise`\<[`BusinessAgent`](/api-reference/interfaces/BusinessAgent)[]\>
+
+Lists the devices that chats can be assigned to.
+
+#### Returns
+
+`Promise`\<[`BusinessAgent`](/api-reference/interfaces/BusinessAgent)[]\>
+
+the devices
+
+#### See
+
+https://baileys.wiki/features/chat-assignment
+
+### getAssignedChats()
+
+> **getAssignedChats**: (`agent`) => `Promise`\<`string`[]\>
+
+Lists the chats assigned to a device.
+
+#### Parameters
+
+##### agent
+
+the device, or its ID
+
+`string` | [`BusinessAgent`](/api-reference/interfaces/BusinessAgent)
+
+#### Returns
+
+`Promise`\<`string`[]\>
+
+the chats' JIDs; empty if the device isn't known
+
+### getBusinessProfile()
+
+> **getBusinessProfile**: (`jid`) => `Promise`\<[`WABusinessProfile`](/api-reference/type-aliases/WABusinessProfile) \| `void`\>
+
+Fetches the profile of a business.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the business
+
+#### Returns
+
+`Promise`\<[`WABusinessProfile`](/api-reference/type-aliases/WABusinessProfile) \| `void`\>
+
+its address, description, websites, email, category and hours, or `undefined` if the account isn't
+a business
+
+### getCatalog()
+
+> **getCatalog**: (`options`) => `Promise`\<\{ `nextPageCursor`: `string` \| `undefined`; `products`: [`Product`](/api-reference/type-aliases/Product)[]; \}\>
+
+Fetches the products in a catalog, one page at a time.
+
+#### Parameters
+
+##### options
+
+[`GetCatalogOptions`](/api-reference/type-aliases/GetCatalogOptions)
+
+whose catalog (yours by default), how many products (10 by default) and the page
+
+#### Returns
+
+`Promise`\<\{ `nextPageCursor`: `string` \| `undefined`; `products`: [`Product`](/api-reference/type-aliases/Product)[]; \}\>
+
+the products, and the cursor of the next page if there is one
+
+#### Example
+
+```ts
+const { products, nextPageCursor } = await sock.getCatalog({ jid, limit: 20 })
+const next = await sock.getCatalog({ jid, limit: 20, cursor: nextPageCursor })
+```
+
+### getCatalogProduct()
+
+> **getCatalogProduct**: (`productId`, `jid`?) => `Promise`\<[`Product`](/api-reference/type-aliases/Product) \| `undefined`\>
+
+Reads a product from your catalog or another business.
+
+#### Parameters
+
+##### productId
+
+`string`
+
+Product ID.
+
+##### jid?
+
+`string`
+
+Catalog owner. Defaults to your account.
+
+#### Returns
+
+`Promise`\<[`Product`](/api-reference/type-aliases/Product) \| `undefined`\>
+
+The product, or undefined if WhatsApp reports it missing.
+
+### getChatAssignment()
+
+> **getChatAssignment**: (`jid`) => `Promise`\<[`BusinessAgent`](/api-reference/interfaces/BusinessAgent) \| `undefined`\>
+
+Finds who a chat is assigned to.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the chat
+
+#### Returns
+
+`Promise`\<[`BusinessAgent`](/api-reference/interfaces/BusinessAgent) \| `undefined`\>
+
+the device, or `undefined` if the chat isn't assigned
+
+### getCollection()
+
+> **getCollection**: (`id`, `options`?) => `Promise`\<\{ `collection`: [`CatalogCollection`](/api-reference/type-aliases/CatalogCollection); `nextPageCursor`: `string` \| `undefined`; \}\>
+
+Reads one collection and a page of its products. Defaults to your catalog and 10 products.
+
+#### Parameters
+
+##### id
+
+`string`
+
+Collection ID.
+
+##### options?
+
+[`GetCatalogOptions`](/api-reference/type-aliases/GetCatalogOptions)
+
+Owner, limit and cursor from the previous page.
+
+#### Returns
+
+`Promise`\<\{ `collection`: [`CatalogCollection`](/api-reference/type-aliases/CatalogCollection); `nextPageCursor`: `string` \| `undefined`; \}\>
+
+The collection and the next cursor, if any.
+
+### getCollections()
+
+> **getCollections**: (`jid`?, `limit`?) => `Promise`\<\{ `collections`: [`CatalogCollection`](/api-reference/type-aliases/CatalogCollection)[]; \}\>
+
+Fetches the collections in a catalog.
+
+#### Parameters
+
+##### jid?
+
+`string`
+
+whose catalog; yours by default
+
+##### limit?
+
+`number`
+
+how many collections, and products in each; 51 by default
+
+#### Returns
+
+`Promise`\<\{ `collections`: [`CatalogCollection`](/api-reference/type-aliases/CatalogCollection)[]; \}\>
+
+the collections, empty if there are none
+
+### getOrderDetails()
+
+> **getOrderDetails**: (`orderId`, `tokenBase64`, `sellerJid`?) => `Promise`\<[`OrderDetails`](/api-reference/type-aliases/OrderDetails)\>
+
+Fetches what someone ordered, from the order message they sent.
+
+#### Parameters
+
+##### orderId
+
+`string`
+
+the `orderId` of the order message
+
+##### tokenBase64
+
+`string`
+
+its `token`
+
+##### sellerJid?
+
+`string`
+
+its `sellerJid`; pass it to look the order up the way WhatsApp Web does now
+
+#### Returns
+
+`Promise`\<[`OrderDetails`](/api-reference/type-aliases/OrderDetails)\>
+
+the products and the total
+
+### productCreate()
+
+> **productCreate**: (`create`) => `Promise`\<[`Product`](/api-reference/type-aliases/Product)\>
+
+Adds a product to your catalog.
+
+#### Parameters
+
+##### create
+
+[`ProductCreate`](/api-reference/type-aliases/ProductCreate)
+
+the product; its images are uploaded for you
+
+#### Returns
+
+`Promise`\<[`Product`](/api-reference/type-aliases/Product)\>
+
+the new product
+
+### productDelete()
+
+> **productDelete**: (`productIds`) => `Promise`\<\{ `deleted`: `number`; \}\>
+
+Deletes products from your catalog.
+
+#### Parameters
+
+##### productIds
+
+`string`[]
+
+the products
+
+#### Returns
+
+`Promise`\<\{ `deleted`: `number`; \}\>
+
+how many were deleted
+
+### productUpdate()
+
+> **productUpdate**: (`productId`, `update`) => `Promise`\<[`Product`](/api-reference/type-aliases/Product)\>
+
+Changes a product in your catalog.
+
+#### Parameters
+
+##### productId
+
+`string`
+
+the product
+
+##### update
+
+[`ProductUpdate`](/api-reference/type-aliases/ProductUpdate)
+
+its new details
+
+#### Returns
+
+`Promise`\<[`Product`](/api-reference/type-aliases/Product)\>
+
+the changed product
+
+### refreshCart()
+
+> **refreshCart**: (`sellerJid`, `productIds`) => `Promise`\<[`RefreshedCart`](/api-reference/type-aliases/RefreshedCart)\>
+
+Checks prices and availability for product IDs in a seller's cart without placing an order.
+
+#### Parameters
+
+##### sellerJid
+
+`string`
+
+The seller.
+
+##### productIds
+
+readonly `string`[]
+
+Distinct product IDs in the cart.
+
+#### Returns
+
+`Promise`\<[`RefreshedCart`](/api-reference/type-aliases/RefreshedCart)\>
+
+Prices, availability and any totals returned by WhatsApp.
+
+### removeChatLabel()
+
+> **removeChatLabel**: (`jid`, `labelId`) => `Promise`\<`void`\>
+
+Takes a label off a chat.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the chat
+
+##### labelId
+
+`string`
+
+the label
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### removeCoverPhoto()
+
+> **removeCoverPhoto**: (`id`) => `Promise`\<[`BinaryNode`](/api-reference/type-aliases/BinaryNode)\>
+
+Removes your business cover photo.
+
+#### Parameters
+
+##### id
+
+`string`
+
+the ID [updateCoverPhoto()](/api-reference/type-aliases/WASocketBusiness#updatecoverphoto) returned, as a string
+
+#### Returns
+
+`Promise`\<[`BinaryNode`](/api-reference/type-aliases/BinaryNode)\>
+
+WhatsApp's raw answer
+
+### removeMessageLabel()
+
+> **removeMessageLabel**: (`jid`, `messageId`, `labelId`) => `Promise`\<`void`\>
+
+Takes a label off a message.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the chat the message is in
+
+##### messageId
+
+`string`
+
+the message
+
+##### labelId
+
+`string`
+
+the label
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### removeQuickReply()
+
+> **removeQuickReply**: (`timestamp`) => `Promise`\<`void`\>
+
+Deletes a quick reply.
+
+#### Parameters
+
+##### timestamp
+
+`string`
+
+the quick reply's `timestamp`, which is also its ID
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### reorderCollections()
+
+> **reorderCollections**: (`moves`) => `Promise`\<`void`\>
+
+Moves collections from their current positions to new positions.
+
+#### Parameters
+
+##### moves
+
+readonly [`CollectionMove`](/api-reference/type-aliases/CollectionMove)[]
+
+Collection IDs with their old and new positions.
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### reorderLabels()
+
+> **reorderLabels**: (`orderedIds`) => `Promise`\<`void`\>
+
+Replaces the display order of business labels. The device-local Meta AI list is skipped.
+Save the last `labels.reorder` event next to your session and build the list from it. The event is not
+sent again after a restart, and whatever you leave out is removed. If you never received one, change the
+order in the app once: every change sends the full list. This call overwrites
+changes already synced before it began without reporting a conflict.
+
+#### Parameters
+
+##### orderedIds
+
+readonly `number`[]
+
+The complete list of distinct numeric label IDs in display order.
+
+#### Returns
+
+`Promise`\<`void`\>
+
+#### Throws
+
+Boom 409 if another device changed the order during sync.
+
+### setCartEnabled()
+
+> **setCartEnabled**: (`enabled`) => `Promise`\<`boolean`\>
+
+Enables or disables your shopping cart.
+
+#### Parameters
+
+##### enabled
+
+`boolean`
+
+Whether customers can use the cart.
+
+#### Returns
+
+`Promise`\<`boolean`\>
+
+The setting reported by WhatsApp.
+
+### setProductVisibility()
+
+> **setProductVisibility**: (`productId`, `visible`) => `Promise`\<`void`\>
+
+Shows a product to customers when visible is true. Pass false to hide it.
+
+#### Parameters
+
+##### productId
+
+`string`
+
+Product ID.
+
+##### visible
+
+`boolean`
+
+True to show the product.
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### unassignChat()
+
+> **unassignChat**: (`jid`) => `Promise`\<`void`\>
+
+Removes a chat's assignment.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the chat
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### updateBusinessProfile()
+
+> **updateBusinessProfile**: (`args`) => `Promise`\<[`BinaryNode`](/api-reference/type-aliases/BinaryNode)\>
+
+Changes only the supplied business profile fields. Alias of updateBussinesProfile.
+
+#### Parameters
+
+##### args
+
+[`UpdateBusinessProfileProps`](/api-reference/type-aliases/UpdateBusinessProfileProps)
+
+Fields to change.
+
+#### Returns
+
+`Promise`\<[`BinaryNode`](/api-reference/type-aliases/BinaryNode)\>
+
+The raw reply from WhatsApp.
+
+### updateBussinesProfile()
+
+> **updateBussinesProfile**: (`args`) => `Promise`\<[`BinaryNode`](/api-reference/type-aliases/BinaryNode)\>
+
+Changes your business profile. Fields you leave out stay as they are.
+
+#### Parameters
+
+##### args
+
+[`UpdateBusinessProfileProps`](/api-reference/type-aliases/UpdateBusinessProfileProps)
+
+the fields to change; an empty `websites` list removes the websites
+
+#### Returns
+
+`Promise`\<[`BinaryNode`](/api-reference/type-aliases/BinaryNode)\>
+
+WhatsApp's raw answer
+
+### updateCollection()
+
+> **updateCollection**: (`id`, `changes`, `catalogSessionId`?) => `Promise`\<[`CollectionResult`](/api-reference/type-aliases/CollectionResult)\>
+
+Renames a collection or changes which products it contains.
+
+#### Parameters
+
+##### id
+
+`string`
+
+Collection ID.
+
+##### changes
+
+[`CollectionUpdate`](/api-reference/type-aliases/CollectionUpdate)
+
+New name or products to add and remove.
+
+##### catalogSessionId?
+
+`string`
+
+Catalog session ID, if available.
+
+#### Returns
+
+`Promise`\<[`CollectionResult`](/api-reference/type-aliases/CollectionResult)\>
+
+The saved ID and review status.
+
+### updateCoverPhoto()
+
+> **updateCoverPhoto**: (`photo`) => `Promise`\<`number`\>
+
+Changes your business cover photo.
+
+#### Parameters
+
+##### photo
+
+[`WAMediaUpload`](/api-reference/type-aliases/WAMediaUpload)
+
+the image
+
+#### Returns
+
+`Promise`\<`number`\>
+
+the photo's ID; keep it to remove the photo later
+
+#### Throws
+
+`Boom` 500 if WhatsApp doesn't accept the upload
+
+### upsertChatNote()
+
+> **upsertChatNote**: (`jid`, `note`) => `Promise`\<`string`\>
+
+Saves a private text note for an individual business chat.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+The chat LID or a phone address with a known local LID.
+
+##### note
+
+[`ChatNoteInput`](/api-reference/type-aliases/ChatNoteInput)
+
+Pass the existing ID and creation time when editing.
+
+#### Returns
+
+`Promise`\<`string`\>
+
+The ID of the saved note.
+
+## See
+
+https://baileys.wiki/features/business

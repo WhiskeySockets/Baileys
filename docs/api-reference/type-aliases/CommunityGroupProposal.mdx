@@ -1,0 +1,54 @@
+---
+title: "CommunityGroupProposal"
+description: "A proposal for a new group in a community."
+---
+
+> **CommunityGroupProposal**: `object`
+
+Defined in: [baileys/src/Types/WASocket/communities.ts:55](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L55)
+
+A proposal for a new group in a community.
+
+## Type declaration
+
+### announce?
+
+> `optional` **announce**: `boolean`
+
+Allow only admins to send messages.
+
+### description?
+
+> `optional` **description**: `string`
+
+The proposed description.
+
+### joinApprovalMode?
+
+> `optional` **joinApprovalMode**: `boolean`
+
+Require approval to join. Defaults to true.
+
+### memberAddMode?
+
+> `optional` **memberAddMode**: `"admin_add"` \| `"all_member_add"`
+
+Who can add members. Defaults to everyone.
+
+### memberShareGroupHistoryMode?
+
+> `optional` **memberShareGroupHistoryMode**: `"admin_share"` \| `"all_member_share"`
+
+Who can share recent history. Defaults to admins.
+
+### restrict?
+
+> `optional` **restrict**: `boolean`
+
+Allow only admins to edit group info.
+
+### subject
+
+> **subject**: `string`
+
+The proposed name.

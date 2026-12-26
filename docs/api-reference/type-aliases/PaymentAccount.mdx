@@ -1,0 +1,48 @@
+---
+title: "PaymentAccount"
+description: "An account people can pay into: a bank account, a digital wallet, mobile money or a QR code."
+---
+
+> **PaymentAccount**: `object`
+
+Defined in: [baileys/src/Types/Payment.ts:48](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Payment.ts#L48)
+
+An account people can pay into: a bank account, a digital wallet, mobile money or a QR code.
+
+## Type declaration
+
+### accountType
+
+> **accountType**: `"bank_account"` \| `"digital_wallet"` \| `"mobile_money"` \| `"qr_code"`
+
+The kind of account.
+
+### additionalIdentifiers?
+
+> `optional` **additionalIdentifiers**: [`PaymentAccountIdentifier`](/api-reference/type-aliases/PaymentAccountIdentifier)[]
+
+Other numbers a payment needs.
+
+### beneficiary
+
+> **beneficiary**: `string`
+
+The owner of the account.
+
+### identifierType
+
+> **identifierType**: [`PaymentAccountIdentifierType`](/api-reference/type-aliases/PaymentAccountIdentifierType)
+
+The kind of number in `value`, for example `clabe` or `iban`.
+
+### institution
+
+> **institution**: `string`
+
+The bank or the wallet.
+
+### value
+
+> **value**: `string`
+
+The number people copy.

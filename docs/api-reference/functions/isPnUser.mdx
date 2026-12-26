@@ -1,20 +1,24 @@
 ---
 title: "isPnUser"
-description: "is the jid a PN user"
+description: "Tells whether a JID is a person by phone number."
 ---
 
 > **isPnUser**(`jid`): `undefined` \| `boolean`
 
-Defined in: [baileys/src/WABinary/jid-utils.ts:93](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L93)
+Defined in: [baileys/src/WABinary/jid-utils.ts:155](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L155)
 
-is the jid a PN user
+Tells whether a JID is a person by phone number.
 
 ## Parameters
 
 ### jid
+
+the JID
 
 `undefined` | `string`
 
 ## Returns
 
 `undefined` \| `boolean`
+
+whether it ends in `@s.whatsapp.net`

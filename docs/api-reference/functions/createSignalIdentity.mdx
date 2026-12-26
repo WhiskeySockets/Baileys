@@ -1,11 +1,13 @@
 ---
 title: "createSignalIdentity"
-description: "Function createSignalIdentity in the Baileys API."
+description: "Builds the identity of an account's phone."
 ---
 
 > **createSignalIdentity**(`wid`, `accountSignatureKey`): [`SignalIdentity`](/api-reference/type-aliases/SignalIdentity)
 
-Defined in: [baileys/src/Utils/signal.ts:37](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/signal.ts#L37)
+Defined in: [baileys/src/Utils/signal.ts:45](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/signal.ts#L45)
+
+Builds the identity of an account's phone.
 
 ## Parameters
 
@@ -13,10 +15,16 @@ Defined in: [baileys/src/Utils/signal.ts:37](https://github.com/WhiskeySockets/B
 
 `string`
 
+the account's JID
+
 ### accountSignatureKey
 
 `Uint8Array`
 
+the account's public key
+
 ## Returns
 
 [`SignalIdentity`](/api-reference/type-aliases/SignalIdentity)
+
+the identity

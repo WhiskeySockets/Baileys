@@ -1,11 +1,13 @@
 ---
 title: "~~buildReplyButtons()~~"
-description: "Function ~~buildReplyButtons()~~ in the Baileys API."
+description: "Built the buttons of the old kind of reply buttons."
 ---
 
 > **buildReplyButtons**(`buttons`): `IButton`[]
 
-Defined in: [baileys/src/Utils/interactive-messages.ts:385](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L385)
+Defined in: [baileys/src/Utils/interactive-messages.ts:954](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L954)
+
+Built the buttons of the old kind of reply buttons.
 
 ## Parameters
 
@@ -13,10 +15,18 @@ Defined in: [baileys/src/Utils/interactive-messages.ts:385](https://github.com/W
 
 [`ReplyButton`](/api-reference/type-aliases/ReplyButton)[]
 
+the buttons
+
 ## Returns
 
 `IButton`[]
 
+nothing: it always throws
+
+## Throws
+
+`Boom` 400, always
+
 ## Deprecated
 
-Baileys no longer builds a `buttonsMessage`. Always throws. Send `replyButtons` instead.
+WhatsApp no longer shows them. Send `replyButtons` instead.

@@ -1,15 +1,19 @@
 ---
 title: "binaryNodeToString"
-description: "Function binaryNodeToString in the Baileys API."
+description: "Writes a node as XML, for logs."
 ---
 
 > **binaryNodeToString**(`node`, `i`): `string`
 
-Defined in: [baileys/src/WABinary/generic-utils.ts:114](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/generic-utils.ts#L114)
+Defined in: [baileys/src/WABinary/generic-utils.ts:196](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/generic-utils.ts#L196)
+
+Writes a node as XML, for logs.
 
 ## Parameters
 
 ### node
+
+the node
 
 `undefined` | `string` | [`BinaryNode`](/api-reference/type-aliases/BinaryNode) | `Uint8Array`\<`ArrayBufferLike`\> | [`BinaryNode`](/api-reference/type-aliases/BinaryNode)[]
 
@@ -17,6 +21,10 @@ Defined in: [baileys/src/WABinary/generic-utils.ts:114](https://github.com/Whisk
 
 `number` = `0`
 
+how far to indent it
+
 ## Returns
 
 `string`
+
+the text

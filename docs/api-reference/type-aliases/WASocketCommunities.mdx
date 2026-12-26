@@ -1,0 +1,803 @@
+---
+title: "WASocketCommunities"
+description: "Creating and managing communities."
+---
+
+> **WASocketCommunities**: `object`
+
+Defined in: [baileys/src/Types/WASocket/communities.ts:139](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L139)
+
+Creating and managing communities. Most methods work like their `group…` counterparts.
+
+Every method throws a `Boom` with WhatsApp's error code when it refuses the request.
+
+## Type declaration
+
+### communityAcceptInvite()
+
+> **communityAcceptInvite**: (`code`) => `Promise`\<`string` \| `undefined`\>
+
+Joins a community with an invite link.
+
+#### Parameters
+
+##### code
+
+`string`
+
+the code at the end of the link, not the whole link
+
+#### Returns
+
+`Promise`\<`string` \| `undefined`\>
+
+the community's JID. If it approves new members, you aren't in it until an admin accepts
+
+### communityAcceptInviteV4()
+
+> **communityAcceptInviteV4**: (`key`, `inviteMessage`) => `Promise`\<`string` \| `undefined`\>
+
+Joins a community with an invite message someone sent you. Updates that message so it shows as used.
+
+#### Parameters
+
+##### key
+
+the key of the invite message, or the JID of the person who sent it
+
+`string` | [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
+
+##### inviteMessage
+
+`proto.Message.IGroupInviteMessage`
+
+the `groupInviteMessage` in it
+
+#### Returns
+
+`Promise`\<`string` \| `undefined`\>
+
+the community's JID
+
+### communityAllowMemberGroupCreation()
+
+> **communityAllowMemberGroupCreation**: (`parent`, `allowed`) => `Promise`\<`void`\>
+
+Sets whether members can add groups directly or need admin approval.
+
+#### Parameters
+
+##### parent
+
+`string`
+
+the community JID
+
+##### allowed
+
+`boolean`
+
+true for direct creation or false to require proposals
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### communityCreate()
+
+> **communityCreate**: (`subject`, `body`) => `Promise`\<[`GroupMetadata`](/api-reference/interfaces/GroupMetadata) \| `null`\>
+
+Creates a community, with its announcements group and a general chat.
+
+#### Parameters
+
+##### subject
+
+`string`
+
+the community's name
+
+##### body
+
+`string`
+
+its description
+
+#### Returns
+
+`Promise`\<[`GroupMetadata`](/api-reference/interfaces/GroupMetadata) \| `null`\>
+
+the new community, or `null` if it was created but its info couldn't be fetched
+
+### communityCreateGroup()
+
+> **communityCreateGroup**: (`subject`, `participants`, `parentCommunityJid`) => `Promise`\<[`GroupMetadata`](/api-reference/interfaces/GroupMetadata) \| `null`\>
+
+Creates a group inside a community.
+
+#### Parameters
+
+##### subject
+
+`string`
+
+the group's name
+
+##### participants
+
+`string`[]
+
+the people to add
+
+##### parentCommunityJid
+
+`string`
+
+the community
+
+#### Returns
+
+`Promise`\<[`GroupMetadata`](/api-reference/interfaces/GroupMetadata) \| `null`\>
+
+the new group, or `null` if it was created but its info couldn't be fetched
+
+### communityFetchAllParticipating()
+
+> **communityFetchAllParticipating**: () => `Promise`\<\{\}\>
+
+Fetches every community you are in. Also emits them in `groups.update`.
+
+#### Returns
+
+`Promise`\<\{\}\>
+
+the communities, by JID
+
+### communityFetchLinkedGroups()
+
+> **communityFetchLinkedGroups**: (`jid`) => `Promise`\<[`CommunityLinkedGroups`](/api-reference/type-aliases/CommunityLinkedGroups)\>
+
+Lists the groups in a community.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the community, or any group in it
+
+#### Returns
+
+`Promise`\<[`CommunityLinkedGroups`](/api-reference/type-aliases/CommunityLinkedGroups)\>
+
+the community and its groups
+
+### communityGetInviteInfo()
+
+> **communityGetInviteInfo**: (`code`) => `Promise`\<[`GroupMetadata`](/api-reference/interfaces/GroupMetadata)\>
+
+Looks up a community from its invite link, without joining.
+
+#### Parameters
+
+##### code
+
+`string`
+
+the code at the end of the link
+
+#### Returns
+
+`Promise`\<[`GroupMetadata`](/api-reference/interfaces/GroupMetadata)\>
+
+the community's info
+
+### communityGroupInfo()
+
+> **communityGroupInfo**: (`parent`, `child`, `hint`?) => `Promise`\<[`CommunityGroupInfo`](/api-reference/type-aliases/CommunityGroupInfo)\>
+
+Previews a subgroup without joining it.
+
+#### Parameters
+
+##### parent
+
+`string`
+
+the community JID
+
+##### child
+
+`string`
+
+the subgroup JID
+
+##### hint?
+
+`string`
+
+a subgroup you already belong to
+
+#### Returns
+
+`Promise`\<[`CommunityGroupInfo`](/api-reference/type-aliases/CommunityGroupInfo)\>
+
+subgroup details and the state of your request to join
+
+### communityInviteCode()
+
+> **communityInviteCode**: (`jid`) => `Promise`\<`string` \| `undefined`\>
+
+Gets the code of the community's invite link. The link is `https://chat.whatsapp.com/` plus the code.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the community
+
+#### Returns
+
+`Promise`\<`string` \| `undefined`\>
+
+the code
+
+### communityJoinApprovalMode()
+
+> **communityJoinApprovalMode**: (`jid`, `mode`) => `Promise`\<`void`\>
+
+Sets whether an admin must accept new members.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the community
+
+##### mode
+
+`'on'` to require it
+
+`"on"` | `"off"`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### communityJoinGroup()
+
+> **communityJoinGroup**: (`parent`, `child`, `kind`?) => `Promise`\<[`CommunityJoinResult`](/api-reference/type-aliases/CommunityJoinResult)\>
+
+Joins a subgroup or asks its admins for approval.
+
+#### Parameters
+
+##### parent
+
+`string`
+
+the community JID
+
+##### child
+
+`string`
+
+the subgroup JID
+
+##### kind?
+
+use `default_sub_group` for announcements and `sub_group` for other groups
+
+`"sub_group"` | `"default_sub_group"`
+
+#### Returns
+
+`Promise`\<[`CommunityJoinResult`](/api-reference/type-aliases/CommunityJoinResult)\>
+
+whether you joined or are waiting for approval
+
+### communityLeave()
+
+> **communityLeave**: (`id`) => `Promise`\<`void`\>
+
+Leaves a community and its groups.
+
+#### Parameters
+
+##### id
+
+`string`
+
+the community
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### communityLinkGroup()
+
+> **communityLinkGroup**: (`groupJid`, `parentCommunityJid`) => `Promise`\<`void`\>
+
+Adds an existing group to a community.
+
+#### Parameters
+
+##### groupJid
+
+`string`
+
+the group
+
+##### parentCommunityJid
+
+`string`
+
+the community
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### communityMemberAddMode()
+
+> **communityMemberAddMode**: (`jid`, `mode`) => `Promise`\<`void`\>
+
+Sets who can add members.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the community
+
+##### mode
+
+`'admin_add'` for admins only, `'all_member_add'` for everyone
+
+`"admin_add"` | `"all_member_add"`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### communityMetadata()
+
+> **communityMetadata**: (`jid`) => `Promise`\<[`GroupMetadata`](/api-reference/interfaces/GroupMetadata)\>
+
+Fetches a community's info and members.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the community
+
+#### Returns
+
+`Promise`\<[`GroupMetadata`](/api-reference/interfaces/GroupMetadata)\>
+
+the community's name, settings and members
+
+### communityParticipantsUpdate()
+
+> **communityParticipantsUpdate**: (`jid`, `participants`, `action`) => `Promise`\<[`ParticipantUpdateResult`](/api-reference/type-aliases/ParticipantUpdateResult)[]\>
+
+Adds, removes, promotes or demotes members. Removing someone also takes them out of the
+community's groups.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the community
+
+##### participants
+
+`string`[]
+
+the people to change
+
+##### action
+
+[`ParticipantAction`](/api-reference/type-aliases/ParticipantAction)
+
+what to do with them
+
+#### Returns
+
+`Promise`\<[`ParticipantUpdateResult`](/api-reference/type-aliases/ParticipantUpdateResult)[]\>
+
+one result per person; check each `status`
+
+### communityRequestParticipantsList()
+
+> **communityRequestParticipantsList**: (`jid`) => `Promise`\<[`JoinRequest`](/api-reference/type-aliases/JoinRequest)[]\>
+
+Lists the people waiting for an admin to let them in.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the community
+
+#### Returns
+
+`Promise`\<[`JoinRequest`](/api-reference/type-aliases/JoinRequest)[]\>
+
+the pending requests
+
+### communityRequestParticipantsUpdate()
+
+> **communityRequestParticipantsUpdate**: (`jid`, `participants`, `action`) => `Promise`\<[`JoinRequestResult`](/api-reference/type-aliases/JoinRequestResult)[]\>
+
+Accepts or refuses people waiting to join.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the community
+
+##### participants
+
+`string`[]
+
+the people to answer
+
+##### action
+
+`'approve'` or `'reject'`
+
+`"approve"` | `"reject"`
+
+#### Returns
+
+`Promise`\<[`JoinRequestResult`](/api-reference/type-aliases/JoinRequestResult)[]\>
+
+one result per person
+
+### communityReviewSuggestions()
+
+> **communityReviewSuggestions**: (`parent`, `suggestions`, `action`) => `Promise`\<[`CommunitySuggestionResult`](/api-reference/type-aliases/CommunitySuggestionResult)[]\>
+
+Approves or rejects suggestions as an admin, or cancels your own.
+
+#### Parameters
+
+##### parent
+
+`string`
+
+the community JID
+
+##### suggestions
+
+[`CommunitySuggestionTarget`](/api-reference/type-aliases/CommunitySuggestionTarget)[]
+
+the group and proposer for each suggestion
+
+##### action
+
+what to do with the suggestions
+
+`"approve"` | `"reject"` | `"cancel"`
+
+#### Returns
+
+`Promise`\<[`CommunitySuggestionResult`](/api-reference/type-aliases/CommunitySuggestionResult)[]\>
+
+each result, including individual errors
+
+### communityRevokeInvite()
+
+> **communityRevokeInvite**: (`jid`) => `Promise`\<`string` \| `undefined`\>
+
+Replaces the community's invite link. The old link stops working.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the community
+
+#### Returns
+
+`Promise`\<`string` \| `undefined`\>
+
+the new code
+
+### communityRevokeInviteV4()
+
+> **communityRevokeInviteV4**: (`communityJid`, `invitedJid`) => `Promise`\<`boolean`\>
+
+Cancels an invite message you sent to someone.
+
+#### Parameters
+
+##### communityJid
+
+`string`
+
+the community
+
+##### invitedJid
+
+`string`
+
+the person you invited
+
+#### Returns
+
+`Promise`\<`boolean`\>
+
+whether WhatsApp accepted the request
+
+### communitySettingUpdate()
+
+> **communitySettingUpdate**: (`jid`, `setting`) => `Promise`\<`void`\>
+
+Sets who can send messages or edit the community info.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the community
+
+##### setting
+
+[`GroupSetting`](/api-reference/type-aliases/GroupSetting)
+
+the setting to turn on; see [GroupSetting](/api-reference/type-aliases/GroupSetting)
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### communitySubgroupCounts()
+
+> **communitySubgroupCounts**: (`parent`, `hint`?) => `Promise`\<[`CommunitySubgroupCount`](/api-reference/type-aliases/CommunitySubgroupCount)[]\>
+
+Counts members without fetching their identities.
+
+#### Parameters
+
+##### parent
+
+`string`
+
+the community JID
+
+##### hint?
+
+`string`
+
+a subgroup you already belong to
+
+#### Returns
+
+`Promise`\<[`CommunitySubgroupCount`](/api-reference/type-aliases/CommunitySubgroupCount)[]\>
+
+the counts supplied by WhatsApp
+
+### communitySubgroups()
+
+> **communitySubgroups**: (`parent`, `hint`?) => `Promise`\<[`CommunitySubgroup`](/api-reference/type-aliases/CommunitySubgroup)[]\>
+
+Lists visible subgroups, starting with the announcements group.
+
+#### Parameters
+
+##### parent
+
+`string`
+
+the community JID
+
+##### hint?
+
+`string`
+
+a subgroup you already belong to
+
+#### Returns
+
+`Promise`\<[`CommunitySubgroup`](/api-reference/type-aliases/CommunitySubgroup)[]\>
+
+the directory, including groups you can ask to join
+
+### communitySuggestGroup()
+
+> **communitySuggestGroup**: (`parent`, `proposal`) => `Promise`\<[`CommunitySubgroupSuggestion`](/api-reference/type-aliases/CommunitySubgroupSuggestion)\>
+
+Proposes a new subgroup for admin approval.
+
+#### Parameters
+
+##### parent
+
+`string`
+
+the community JID
+
+##### proposal
+
+[`CommunityGroupProposal`](/api-reference/type-aliases/CommunityGroupProposal)
+
+the name and settings to propose
+
+#### Returns
+
+`Promise`\<[`CommunitySubgroupSuggestion`](/api-reference/type-aliases/CommunitySubgroupSuggestion)\>
+
+the pending suggestion
+
+### communitySuggestions()
+
+> **communitySuggestions**: (`parent`, `hint`) => `Promise`\<[`CommunitySubgroupSuggestion`](/api-reference/type-aliases/CommunitySubgroupSuggestion)[]\>
+
+Lists pending suggestions, including who made each one.
+
+#### Parameters
+
+##### parent
+
+`string`
+
+the community JID
+
+##### hint
+
+`string`
+
+a subgroup you already belong to
+
+#### Returns
+
+`Promise`\<[`CommunitySubgroupSuggestion`](/api-reference/type-aliases/CommunitySubgroupSuggestion)[]\>
+
+the suggestions visible to you
+
+### communityToggleEphemeral()
+
+> **communityToggleEphemeral**: (`jid`, `ephemeralExpiration`) => `Promise`\<`void`\>
+
+Sets how long messages stay in the community.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the community
+
+##### ephemeralExpiration
+
+`number`
+
+in seconds; `0` turns it off
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### communityTransferOwnership()
+
+> **communityTransferOwnership**: (`parent`, `newOwner`) => `Promise`\<`void`\>
+
+Gives ownership to another admin. Ask the current owner for confirmation first.
+
+#### Parameters
+
+##### parent
+
+`string`
+
+the community JID
+
+##### newOwner
+
+`string`
+
+the admin's LID or phone number JID
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### communityUnlinkGroup()
+
+> **communityUnlinkGroup**: (`groupJid`, `parentCommunityJid`) => `Promise`\<`void`\>
+
+Takes a group out of a community. The group itself stays.
+
+#### Parameters
+
+##### groupJid
+
+`string`
+
+the group
+
+##### parentCommunityJid
+
+`string`
+
+the community
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### communityUpdateDescription()
+
+> **communityUpdateDescription**: (`jid`, `description`?) => `Promise`\<`void`\>
+
+Changes a community's description.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the community
+
+##### description?
+
+`string`
+
+the new description; leave it out to remove the current one
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### communityUpdateSubject()
+
+> **communityUpdateSubject**: (`jid`, `subject`) => `Promise`\<`void`\>
+
+Renames a community.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the community
+
+##### subject
+
+`string`
+
+the new name
+
+#### Returns
+
+`Promise`\<`void`\>
+
+## See
+
+https://baileys.wiki/features/communities

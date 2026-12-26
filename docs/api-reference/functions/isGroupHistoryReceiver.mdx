@@ -1,17 +1,19 @@
 ---
 title: "isGroupHistoryReceiver"
-description: "whether one of my ids is in the bundle's historyReceivers"
+description: "Tells whether a bundle was shared with you."
 ---
 
 > **isGroupHistoryReceiver**(`metadata`, `meIds`): `boolean`
 
-Defined in: [baileys/src/Utils/group-history.ts:696](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L696)
+Defined in: [baileys/src/Utils/group-history.ts:802](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L802)
 
-whether one of my ids is in the bundle's historyReceivers
+Tells whether a bundle was shared with you.
 
 ## Parameters
 
 ### metadata
+
+the bundle's metadata
 
 `undefined` | `null` | `IMessageHistoryMetadata`
 
@@ -19,6 +21,10 @@ whether one of my ids is in the bundle's historyReceivers
 
 (`undefined` \| `null` \| `string`)[]
 
+your own JIDs
+
 ## Returns
 
 `boolean`
+
+whether you are one of the receivers

@@ -1,11 +1,13 @@
 ---
 title: "UsernameAvailability"
-description: "Type Alias UsernameAvailability in the Baileys API."
+description: "Whether a username is free, from checkUsernameAvailability()."
 ---
 
 > **UsernameAvailability**: `object`
 
-Defined in: [baileys/src/Types/Username.ts:11](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Username.ts#L11)
+Defined in: [baileys/src/Types/Username.ts:15](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Username.ts#L15)
+
+Whether a username is free, from `checkUsernameAvailability()`.
 
 ## Type declaration
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/Types/Username.ts:11](https://github.com/WhiskeySockets
 
 > **available**: `boolean`
 
+Whether you can take it.
+
 ### suggestions
 
 > **suggestions**: `string`[]
+
+Similar usernames that are free.

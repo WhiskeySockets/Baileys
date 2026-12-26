@@ -7,11 +7,13 @@ description: "Function bindWaitForEvent in the Baileys API."
 
 > **bindWaitForEvent**\<`T`\>(`ev`, `event`): `WaitForUpdate`\<[`CoreEventMap`](/api-reference/type-aliases/CoreEventMap)\[`T`\]\>
 
-Defined in: [baileys/src/Utils/generics.ts:217](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L217)
+Defined in: [baileys/src/Utils/generics.ts:368](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L368)
+
+Makes a function that waits until an event passes a check.
 
 ### Type Parameters
 
-• **T** *extends* `"call"` \| `"connection.update"` \| `"creds.update"` \| `"messaging-history.set"` \| `"messaging-history.status"` \| `"chats.upsert"` \| `"chats.update"` \| `"lid-mapping.update"` \| `"chats.delete"` \| `"presence.update"` \| `"contacts.upsert"` \| `"contacts.update"` \| `"messages.delete"` \| `"messages.update"` \| `"messages.media-update"` \| `"messages.upsert"` \| `"messages.reaction"` \| `"message-receipt.update"` \| `"groups.upsert"` \| `"groups.update"` \| `"group-participants.update"` \| `"group.join-request"` \| `"group.member-tag.update"` \| `"blocklist.set"` \| `"blocklist.update"` \| `"labels.edit"` \| `"labels.association"` \| `"newsletter.reaction"` \| `"newsletter.view"` \| `"newsletter-participants.update"` \| `"newsletter-settings.update"` \| `"message-capping.update"` \| `"chats.lock"` \| `"settings.update"`
+• **T** *extends* `"call"` \| `"connection.update"` \| `"creds.update"` \| `"messaging-history.set"` \| `"messaging-history.status"` \| `"chats.upsert"` \| `"chats.update"` \| `"lid-mapping.update"` \| `"chats.delete"` \| `"presence.update"` \| `"contacts.upsert"` \| `"contacts.update"` \| `"contacts.number-change"` \| `"contacts.lid-change"` \| `"contacts.sync-request"` \| `"messages.delete"` \| `"messages.update"` \| `"messages.distribution-mismatch"` \| `"messages.media-update"` \| `"messages.upsert"` \| `"messages.reaction"` \| `"message-receipt.update"` \| `"groups.upsert"` \| `"groups.update"` \| `"groups.delete"` \| `"community.groups.update"` \| `"community-participants.update"` \| `"group.invite-revoked"` \| `"group.admin-report"` \| `"groups.dirty"` \| `"group-participants.update"` \| `"group.membership-request"` \| `"group.join-request"` \| `"group.member-tag.update"` \| `"chat-theme.update"` \| `"blocklist.set"` \| `"blocklist.update"` \| `"labels.edit"` \| `"labels.association"` \| `"newsletter.reaction"` \| `"newsletter.view"` \| `"newsletter-participants.update"` \| `"newsletter-settings.update"` \| `"account.notice"` \| `"message-capping.update"` \| `"chats.lock"` \| `"settings.update"`
 
 ### Parameters
 
@@ -19,23 +21,65 @@ Defined in: [baileys/src/Utils/generics.ts:217](https://github.com/WhiskeySocket
 
 `Pick`\<[`BaileysEventEmitter`](/api-reference/interfaces/BaileysEventEmitter)\<[`CoreEventMap`](/api-reference/type-aliases/CoreEventMap)\>, `"on"` \| `"off"`\>
 
+the event emitter, such as `sock.ev`
+
 #### event
 
 `T`
+
+the event's name
 
 ### Returns
 
 `WaitForUpdate`\<[`CoreEventMap`](/api-reference/type-aliases/CoreEventMap)\[`T`\]\>
 
+the function. Give it the check and, if you like, a time limit in milliseconds. It rejects when the
+connection closes
+
+## Call Signature
+
+> **bindWaitForEvent**\<`T`\>(`ev`, `event`): `WaitForUpdate`\<[`CoreEventMap`](/api-reference/type-aliases/CoreEventMap) & [`AssignmentEventMap`](/api-reference/type-aliases/AssignmentEventMap)\[`T`\]\>
+
+Defined in: [baileys/src/Utils/generics.ts:372](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L372)
+
+Makes a function that waits until an event passes a check.
+
+### Type Parameters
+
+• **T** *extends* `"call"` \| keyof AssignmentEventMap \| `"connection.update"` \| `"creds.update"` \| `"messaging-history.set"` \| `"messaging-history.status"` \| `"chats.upsert"` \| `"chats.update"` \| `"lid-mapping.update"` \| `"chats.delete"` \| `"presence.update"` \| `"contacts.upsert"` \| `"contacts.update"` \| `"contacts.number-change"` \| `"contacts.lid-change"` \| `"contacts.sync-request"` \| `"messages.delete"` \| `"messages.update"` \| `"messages.distribution-mismatch"` \| `"messages.media-update"` \| `"messages.upsert"` \| `"messages.reaction"` \| `"message-receipt.update"` \| `"groups.upsert"` \| `"groups.update"` \| `"groups.delete"` \| `"community.groups.update"` \| `"community-participants.update"` \| `"group.invite-revoked"` \| `"group.admin-report"` \| `"groups.dirty"` \| `"group-participants.update"` \| `"group.membership-request"` \| `"group.join-request"` \| `"group.member-tag.update"` \| `"chat-theme.update"` \| `"blocklist.set"` \| `"blocklist.update"` \| `"labels.edit"` \| `"labels.association"` \| `"newsletter.reaction"` \| `"newsletter.view"` \| `"newsletter-participants.update"` \| `"newsletter-settings.update"` \| `"account.notice"` \| `"message-capping.update"` \| `"chats.lock"` \| `"settings.update"`
+
+### Parameters
+
+#### ev
+
+`Pick`\<[`BaileysEventEmitter`](/api-reference/interfaces/BaileysEventEmitter)\<[`CoreEventMap`](/api-reference/type-aliases/CoreEventMap) & [`AssignmentEventMap`](/api-reference/type-aliases/AssignmentEventMap)\>, `"on"` \| `"off"`\>
+
+the event emitter, such as `sock.ev`
+
+#### event
+
+`T`
+
+the event's name
+
+### Returns
+
+`WaitForUpdate`\<[`CoreEventMap`](/api-reference/type-aliases/CoreEventMap) & [`AssignmentEventMap`](/api-reference/type-aliases/AssignmentEventMap)\[`T`\]\>
+
+the function. Give it the check and, if you like, a time limit in milliseconds. It rejects when the
+connection closes
+
 ## Call Signature
 
 > **bindWaitForEvent**\<`T`\>(`ev`, `event`): `WaitForUpdate`\<[`BaileysEventMap`](/api-reference/type-aliases/BaileysEventMap)\[`T`\]\>
 
-Defined in: [baileys/src/Utils/generics.ts:221](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L221)
+Defined in: [baileys/src/Utils/generics.ts:376](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L376)
+
+Makes a function that waits until an event passes a check.
 
 ### Type Parameters
 
-• **T** *extends* `"call"` \| keyof BusinessEventMap \| `"connection.update"` \| `"creds.update"` \| `"messaging-history.set"` \| `"messaging-history.status"` \| `"chats.upsert"` \| `"chats.update"` \| `"lid-mapping.update"` \| `"chats.delete"` \| `"presence.update"` \| `"contacts.upsert"` \| `"contacts.update"` \| `"messages.delete"` \| `"messages.update"` \| `"messages.media-update"` \| `"messages.upsert"` \| `"messages.reaction"` \| `"message-receipt.update"` \| `"groups.upsert"` \| `"groups.update"` \| `"group-participants.update"` \| `"group.join-request"` \| `"group.member-tag.update"` \| `"blocklist.set"` \| `"blocklist.update"` \| `"labels.edit"` \| `"labels.association"` \| `"newsletter.reaction"` \| `"newsletter.view"` \| `"newsletter-participants.update"` \| `"newsletter-settings.update"` \| `"message-capping.update"` \| `"chats.lock"` \| `"settings.update"`
+• **T** *extends* `"call"` \| keyof AssignmentEventMap \| `"labels.reorder"` \| `"labels.sublist"` \| `"chat-notes.update"` \| `"quick-replies.update"` \| `"stickers.favorite"` \| `"stickers.remove-recent"` \| `"messaging-history.error"` \| `"call-log.sync"` \| `"event.notification"` \| `"chats.lock-settings"` \| `"chats.clear"` \| `"favorites.update"` \| `"status-mute.update"` \| `"community.owner.update"` \| `"connection.update"` \| `"creds.update"` \| `"messaging-history.set"` \| `"messaging-history.status"` \| `"chats.upsert"` \| `"chats.update"` \| `"lid-mapping.update"` \| `"chats.delete"` \| `"presence.update"` \| `"contacts.upsert"` \| `"contacts.update"` \| `"contacts.number-change"` \| `"contacts.lid-change"` \| `"contacts.sync-request"` \| `"messages.delete"` \| `"messages.update"` \| `"messages.distribution-mismatch"` \| `"messages.media-update"` \| `"messages.upsert"` \| `"messages.reaction"` \| `"message-receipt.update"` \| `"groups.upsert"` \| `"groups.update"` \| `"groups.delete"` \| `"community.groups.update"` \| `"community-participants.update"` \| `"group.invite-revoked"` \| `"group.admin-report"` \| `"groups.dirty"` \| `"group-participants.update"` \| `"group.membership-request"` \| `"group.join-request"` \| `"group.member-tag.update"` \| `"chat-theme.update"` \| `"blocklist.set"` \| `"blocklist.update"` \| `"labels.edit"` \| `"labels.association"` \| `"newsletter.reaction"` \| `"newsletter.view"` \| `"newsletter-participants.update"` \| `"newsletter-settings.update"` \| `"account.notice"` \| `"message-capping.update"` \| `"chats.lock"` \| `"settings.update"`
 
 ### Parameters
 
@@ -43,10 +87,17 @@ Defined in: [baileys/src/Utils/generics.ts:221](https://github.com/WhiskeySocket
 
 [`BaileysEventEmitter`](/api-reference/interfaces/BaileysEventEmitter)
 
+the event emitter, such as `sock.ev`
+
 #### event
 
 `T`
 
+the event's name
+
 ### Returns
 
 `WaitForUpdate`\<[`BaileysEventMap`](/api-reference/type-aliases/BaileysEventMap)\[`T`\]\>
+
+the function. Give it the check and, if you like, a time limit in milliseconds. It rejects when the
+connection closes

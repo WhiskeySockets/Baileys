@@ -1,18 +1,13 @@
 ---
 title: "buildAckStanza"
-description: "Builds an ACK stanza for a received node."
+description: "Builds the stanza that tells WhatsApp you got a stanza, like WhatsApp Web (WAWebHandleMsgSendAck)."
 ---
 
 > **buildAckStanza**(`node`, `errorCode`?, `meId`?): [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
 
 Defined in: [baileys/src/Utils/stanza-ack.ts:11](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/stanza-ack.ts#L11)
 
-Builds an ACK stanza for a received node.
-Pure function -- no I/O, no side effects.
-
-Mirrors WhatsApp Web's ACK construction:
-- WAWebHandleMsgSendAck.sendAck / sendNack
-- WAWebCreateNackFromStanza.createNackFromStanza
+Builds the stanza that tells WhatsApp you got a stanza, like WhatsApp Web (`WAWebHandleMsgSendAck`).
 
 ## Parameters
 
@@ -20,14 +15,22 @@ Mirrors WhatsApp Web's ACK construction:
 
 [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
 
+the stanza you got
+
 ### errorCode?
 
 `number`
+
+why you couldn't use it, if so
 
 ### meId?
 
 `string`
 
+your own JID, needed for messages
+
 ## Returns
 
 [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
+
+the stanza

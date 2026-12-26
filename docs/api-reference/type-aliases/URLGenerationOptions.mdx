@@ -1,11 +1,13 @@
 ---
 title: "URLGenerationOptions"
-description: "Type Alias URLGenerationOptions in the Baileys API."
+description: "How to make a link preview."
 ---
 
 > **URLGenerationOptions**: `object`
 
-Defined in: [baileys/src/Utils/link-preview.ts:419](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/link-preview.ts#L419)
+Defined in: [baileys/src/Utils/link-preview.ts:403](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/link-preview.ts#L403)
+
+How to make a link preview.
 
 ## Type declaration
 
@@ -13,40 +15,58 @@ Defined in: [baileys/src/Utils/link-preview.ts:419](https://github.com/WhiskeySo
 
 > **fetchOpts**: `object`
 
+How to download the page and its image.
+
+#### fetchOpts.agent?
+
+> `optional` **agent**: `Agent`
+
+Node http(s) Agent (for example an HttpsProxyAgent), checked the same way as `dispatcher`.
+
 #### fetchOpts.dispatcher?
 
 > `optional` **dispatcher**: `RequestInit`\[`"dispatcher"`\]
 
-undici dispatcher (for example a ProxyAgent). The address is checked before each request, not when the dispatcher connects.
+An undici dispatcher, for example a `ProxyAgent`. The address is checked before each request, not when the dispatcher connects.
 
 #### fetchOpts.headers?
 
 > `optional` **headers**: `HeadersInit`
 
+Headers for the requests. Another website gets only harmless ones.
+
 #### fetchOpts.maxContentLength?
 
 > `optional` **maxContentLength**: `number`
 
-refuse thumbnail images larger than this many bytes
+Refuse thumbnail images larger than this many bytes.
 
 #### fetchOpts.proxyUrl?
 
 > `optional` **proxyUrl**: `string`
 
+Put in front of the link, for proxies that work that way.
+
 #### fetchOpts.timeout
 
 > **timeout**: `number`
 
-Timeout in ms
+Timeout in ms.
 
 ### logger?
 
 > `optional` **logger**: `ILogger`
 
+Gets errors.
+
 ### thumbnailWidth
 
 > **thumbnailWidth**: `number`
 
+The width of the image, in pixels.
+
 ### uploadImage?
 
 > `optional` **uploadImage**: [`WAMediaUploadFunction`](/api-reference/type-aliases/WAMediaUploadFunction)
+
+Uploads the image, so WhatsApp can show a large preview. Pass `sock.waUploadToServer`.

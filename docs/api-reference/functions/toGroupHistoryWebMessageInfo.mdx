@@ -5,7 +5,7 @@ description: "Converts a stored message into the WebMessageInfo WA Web puts in a
 
 > **toGroupHistoryWebMessageInfo**(`msg`): `IWebMessageInfo`
 
-Defined in: [baileys/src/Utils/group-history.ts:623](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L623)
+Defined in: [baileys/src/Utils/group-history.ts:705](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L705)
 
 Converts a stored message into the `WebMessageInfo` WA Web puts in a bundle.
 Only the fields WAWebMessagePluginGenerateWebMessageInfo writes are kept, so
@@ -17,6 +17,10 @@ receipts and other local state are not shared.
 
 [`WAMessage`](/api-reference/type-aliases/WAMessage)
 
+the stored message
+
 ## Returns
 
 `IWebMessageInfo`
+
+the message for the bundle

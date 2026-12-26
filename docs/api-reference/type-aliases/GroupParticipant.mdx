@@ -1,11 +1,13 @@
 ---
 title: "GroupParticipant"
-description: "Type Alias GroupParticipant in the Baileys API."
+description: "A member of a group."
 ---
 
 > **GroupParticipant**: [`Contact`](/api-reference/interfaces/Contact) & `object`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:4](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L4)
+Defined in: [baileys/src/Types/GroupMetadata.ts:6](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L6)
+
+A member of a group.
 
 ## Type declaration
 
@@ -13,10 +15,46 @@ Defined in: [baileys/src/Types/GroupMetadata.ts:4](https://github.com/WhiskeySoc
 
 > `optional` **admin**: `"admin"` \| `"superadmin"` \| `null`
 
+`'admin'` for an admin, `'superadmin'` for the creator, and `null` for everyone else.
+
+### error?
+
+> `optional` **error**: `string`
+
+Error code for a failed addition when creating the group.
+
+### historySentState?
+
+> `optional` **historySentState**: `string`
+
+WhatsApp's history sharing state for this member.
+
 ### isAdmin?
 
 > `optional` **isAdmin**: `boolean`
 
+Whether the member is an admin. Not always filled: use `admin`.
+
 ### isSuperAdmin?
 
 > `optional` **isSuperAdmin**: `boolean`
+
+Whether the member created the group. Not always filled: use `admin`.
+
+### joinRequestPending?
+
+> `optional` **joinRequestPending**: `boolean`
+
+True on a legacy private-invite add event that still requires approval.
+
+### joinTime?
+
+> `optional` **joinTime**: `number`
+
+When this member joined, in Unix seconds.
+
+### reason?
+
+> `optional` **reason**: `string`
+
+Reason for the addition or removal, when supplied.

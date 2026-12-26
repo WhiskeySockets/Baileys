@@ -1,20 +1,28 @@
 ---
 title: "assertMediaContent"
-description: "Checks whether the given message is a media message; if it is returns the inner content"
+description: "Finds the image, video, audio, sticker or file in a message."
 ---
 
 > **assertMediaContent**(`content`): `IVideoMessage` \| `IImageMessage` \| `IAudioMessage` \| `IDocumentMessage` \| `IStickerMessage`
 
-Defined in: [baileys/src/Utils/messages.ts:1348](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1348)
+Defined in: [baileys/src/Utils/messages.ts:2122](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L2122)
 
-Checks whether the given message is a media message; if it is returns the inner content
+Finds the image, video, audio, sticker or file in a message.
 
 ## Parameters
 
 ### content
+
+the content
 
 `undefined` | `null` | `IMessage`
 
 ## Returns
 
 `IVideoMessage` \| `IImageMessage` \| `IAudioMessage` \| `IDocumentMessage` \| `IStickerMessage`
+
+the media
+
+## Throws
+
+`Boom` 400 if there is none

@@ -1,18 +1,30 @@
 ---
 title: "OrderDetails"
-description: "Type Alias OrderDetails in the Baileys API."
+description: "What a customer ordered, from getOrderDetails()."
 ---
 
 > **OrderDetails**: `object`
 
-Defined in: [baileys/src/Types/Product.ts:71](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L71)
+Defined in: [baileys/src/Types/Product.ts:130](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L130)
+
+What a customer ordered, from `getOrderDetails()`.
 
 ## Type declaration
+
+### createdAt?
+
+> `optional` **createdAt**: `number`
+
+Creation timestamp returned by the seller-aware order query.
 
 ### price
 
 > **price**: [`OrderPrice`](/api-reference/type-aliases/OrderPrice)
 
+What the order costs.
+
 ### products
 
 > **products**: [`OrderProduct`](/api-reference/type-aliases/OrderProduct)[]
+
+The products in it.

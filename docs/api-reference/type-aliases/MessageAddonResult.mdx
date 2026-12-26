@@ -1,11 +1,13 @@
 ---
 title: "MessageAddonResult"
-description: "Type Alias MessageAddonResult in the Baileys API."
+description: "What decryptMessageAddon returns."
 ---
 
 > **MessageAddonResult**: [`DecryptedMessageAddon`](/api-reference/type-aliases/DecryptedMessageAddon) & `object` \| \{ `error?`: `unknown`; `kind?`: [`MessageAddonKind`](/api-reference/type-aliases/MessageAddonKind); `ok`: `false`; `reason`: [`MessageAddonFailureReason`](/api-reference/type-aliases/MessageAddonFailureReason); `targetKey?`: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey); \}
 
-Defined in: [baileys/src/Utils/message-addon.ts:228](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L228)
+Defined in: [baileys/src/Utils/message-addon.ts:300](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L300)
+
+What [decryptMessageAddon](/api-reference/functions/decryptMessageAddon) returns. Check `ok` first.
 
 ## Type declaration
 
@@ -17,9 +19,13 @@ Defined in: [baileys/src/Utils/message-addon.ts:228](https://github.com/WhiskeyS
 
 > `optional` **error**: `unknown`
 
+The error behind it, if there was one.
+
 ### kind?
 
 > `optional` **kind**: [`MessageAddonKind`](/api-reference/type-aliases/MessageAddonKind)
+
+What kind of addon it is, if that is known.
 
 ### ok
 
@@ -29,6 +35,10 @@ Defined in: [baileys/src/Utils/message-addon.ts:228](https://github.com/WhiskeyS
 
 > **reason**: [`MessageAddonFailureReason`](/api-reference/type-aliases/MessageAddonFailureReason)
 
+Why it failed.
+
 ### targetKey?
 
 > `optional` **targetKey**: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
+
+The message it belongs to, if that is known.

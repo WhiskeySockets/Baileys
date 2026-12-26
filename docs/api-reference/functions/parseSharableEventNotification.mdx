@@ -1,0 +1,32 @@
+---
+title: "parseSharableEventNotification"
+description: "Parses a sharable event MEX notification payload into a typed SharableEventNotification,"
+---
+
+> **parseSharableEventNotification**(`opName`, `data`): `undefined` \| [`SharableEventNotification`](/api-reference/type-aliases/SharableEventNotification)
+
+Defined in: [baileys/src/Utils/event-notifications.ts:164](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/event-notifications.ts#L164)
+
+Parses a sharable event MEX notification payload into a typed `SharableEventNotification`,
+matching `WAWebSharableEventNotificationHandler` and `WAWebSharableEventNotificationRows`.
+Returns `undefined` when the operation is unknown or required fields are missing.
+
+## Parameters
+
+### opName
+
+`string`
+
+the operation in the notification
+
+### data
+
+`Record`\<`string`, `unknown`\>
+
+its data
+
+## Returns
+
+`undefined` \| [`SharableEventNotification`](/api-reference/type-aliases/SharableEventNotification)
+
+the notification, or `undefined`

@@ -1,0 +1,42 @@
+---
+title: "AccountDisclosure"
+description: "A notice that applies to the account, from fetchAccountDisclosures()."
+---
+
+> **AccountDisclosure**: `object`
+
+Defined in: [baileys/src/Types/AccountNotice.ts:33](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/AccountNotice.ts#L33)
+
+A notice that applies to the account, from `fetchAccountDisclosures()`.
+
+## Type declaration
+
+### id
+
+> **id**: `string`
+
+WhatsApp's ID of the notice.
+
+### stage?
+
+> `optional` **stage**: `number`
+
+How far it got. See [AccountNoticeStage](/api-reference/enumerations/AccountNoticeStage).
+
+### timestamp?
+
+> `optional` **timestamp**: `number`
+
+When the state last changed, in Unix seconds.
+
+### type?
+
+> `optional` **type**: `string`
+
+WhatsApp's name for the kind of notice.
+
+### version?
+
+> `optional` **version**: `string`
+
+The version of the notice.

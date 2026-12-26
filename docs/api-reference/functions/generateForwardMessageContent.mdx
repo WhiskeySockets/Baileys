@@ -1,13 +1,14 @@
 ---
 title: "generateForwardMessageContent"
-description: "Generate forwarded message content like WA does"
+description: "Copies a message so it can be forwarded."
 ---
 
-> **generateForwardMessageContent**(`message`, `forceForward`?): `IMessage`
+> **generateForwardMessageContent**(`message`, `forceForward`?): `Message`
 
-Defined in: [baileys/src/Utils/messages.ts:428](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L428)
+Defined in: [baileys/src/Utils/messages.ts:782](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L782)
 
-Generate forwarded message content like WA does
+Copies a message so it can be forwarded.
+It copies every kind of message. `getForwardInfo` tells whether the WhatsApp apps would forward it.
 
 ## Parameters
 
@@ -15,12 +16,20 @@ Generate forwarded message content like WA does
 
 [`WAMessage`](/api-reference/type-aliases/WAMessage)
 
-the message to forward
+the message
 
 ### forceForward?
 
 `boolean`
 
+show it as forwarded even if you wrote it
+
 ## Returns
 
-`IMessage`
+`Message`
+
+the message content
+
+## Throws
+
+`Boom` 400 if the message has no content

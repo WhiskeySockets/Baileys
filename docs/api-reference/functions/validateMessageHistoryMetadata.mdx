@@ -1,20 +1,26 @@
 ---
 title: "validateMessageHistoryMetadata"
-description: "WAWebMessageHistoryValidation (shared by bundles and notices)"
+description: "Checks the metadata of a bundle or its notice, like WhatsApp Web (WAWebMessageHistoryValidation)."
 ---
 
 > **validateMessageHistoryMetadata**(`metadata`): `void`
 
-Defined in: [baileys/src/Utils/group-history.ts:677](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L677)
+Defined in: [baileys/src/Utils/group-history.ts:769](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L769)
 
-WAWebMessageHistoryValidation (shared by bundles and notices)
+Checks the metadata of a bundle or its notice, like WhatsApp Web (`WAWebMessageHistoryValidation`).
 
 ## Parameters
 
 ### metadata
+
+the metadata
 
 `undefined` | `null` | `IMessageHistoryMetadata`
 
 ## Returns
 
 `void`
+
+## Throws
+
+`Boom` 400 if something is missing or wrong

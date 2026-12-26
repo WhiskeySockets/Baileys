@@ -1,0 +1,30 @@
+---
+title: "USyncProtocolError"
+description: "Why the server didn't answer one protocol of a query."
+---
+
+> **USyncProtocolError**: `object`
+
+Defined in: [baileys/src/WAUSync/USyncQuery.ts:25](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L25)
+
+Why the server didn't answer one protocol of a query.
+
+## Type declaration
+
+### backoff?
+
+> `optional` **backoff**: `number`
+
+Seconds to wait before asking for this protocol again.
+
+### code
+
+> **code**: `number`
+
+The error code.
+
+### text?
+
+> `optional` **text**: `string`
+
+WhatsApp's explanation.

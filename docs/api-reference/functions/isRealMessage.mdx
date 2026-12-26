@@ -1,11 +1,13 @@
 ---
 title: "isRealMessage"
-description: "Function isRealMessage in the Baileys API."
+description: "Tells whether a message shows up in the chat, unlike reactions, poll votes and technical messages."
 ---
 
 > **isRealMessage**(`message`): `boolean`
 
-Defined in: [baileys/src/Utils/process-message.ts:249](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/process-message.ts#L249)
+Defined in: [baileys/src/Utils/process-message.ts:262](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/process-message.ts#L262)
+
+Tells whether a message shows up in the chat, unlike reactions, poll votes and technical messages.
 
 ## Parameters
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/Utils/process-message.ts:249](https://github.com/Whiske
 
 [`WAMessage`](/api-reference/type-aliases/WAMessage)
 
+the message
+
 ## Returns
 
 `boolean`
+
+whether it does

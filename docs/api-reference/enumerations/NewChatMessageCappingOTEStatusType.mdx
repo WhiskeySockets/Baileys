@@ -1,9 +1,11 @@
 ---
 title: "NewChatMessageCappingOTEStatusType"
-description: "Enumeration NewChatMessageCappingOTEStatusType in the Baileys API."
+description: "Whether the account can ask WhatsApp for more messages in this cycle."
 ---
 
-Defined in: [baileys/src/Types/State.ts:109](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L109)
+Defined in: [baileys/src/Types/State.ts:161](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L161)
+
+Whether the account can ask WhatsApp for more messages in this cycle. WhatsApp calls it `OTE`.
 
 ## Enumeration Members
 
@@ -11,7 +13,9 @@ Defined in: [baileys/src/Types/State.ts:109](https://github.com/WhiskeySockets/B
 
 > **ACTIVE\_IN\_CURRENT\_CYCLE**: `"ACTIVE_IN_CURRENT_CYCLE"`
 
-Defined in: [baileys/src/Types/State.ts:112](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L112)
+Defined in: [baileys/src/Types/State.ts:167](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L167)
+
+The account got more messages for this cycle.
 
 ***
 
@@ -19,7 +23,9 @@ Defined in: [baileys/src/Types/State.ts:112](https://github.com/WhiskeySockets/B
 
 > **ELIGIBLE**: `"ELIGIBLE"`
 
-Defined in: [baileys/src/Types/State.ts:111](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L111)
+Defined in: [baileys/src/Types/State.ts:165](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L165)
+
+The account can ask for more.
 
 ***
 
@@ -27,7 +33,9 @@ Defined in: [baileys/src/Types/State.ts:111](https://github.com/WhiskeySockets/B
 
 > **EXHAUSTED**: `"EXHAUSTED"`
 
-Defined in: [baileys/src/Types/State.ts:113](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L113)
+Defined in: [baileys/src/Types/State.ts:169](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L169)
+
+The account has used the extra messages.
 
 ***
 
@@ -35,4 +43,6 @@ Defined in: [baileys/src/Types/State.ts:113](https://github.com/WhiskeySockets/B
 
 > **NOT\_ELIGIBLE**: `"NOT_ELIGIBLE"`
 
-Defined in: [baileys/src/Types/State.ts:110](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L110)
+Defined in: [baileys/src/Types/State.ts:163](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L163)
+
+The account can't ask for more.

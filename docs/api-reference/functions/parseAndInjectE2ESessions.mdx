@@ -1,11 +1,13 @@
 ---
 title: "parseAndInjectE2ESessions"
-description: "Function parseAndInjectE2ESessions in the Baileys API."
+description: "Reads the keys WhatsApp sent for some devices, and starts a session with each."
 ---
 
-> **parseAndInjectE2ESessions**(`node`, `repository`): `Promise`\<`void`\>
+> **parseAndInjectE2ESessions**(`node`, `repository`, `onlyIfMissing`?, `withoutKeys`?): `Promise`\<`void`\>
 
-Defined in: [baileys/src/Utils/signal.ts:137](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/signal.ts#L137)
+Defined in: [baileys/src/Utils/signal.ts:190](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/signal.ts#L190)
+
+Reads the keys WhatsApp sent for some devices, and starts a session with each.
 
 ## Parameters
 
@@ -13,10 +15,32 @@ Defined in: [baileys/src/Utils/signal.ts:137](https://github.com/WhiskeySockets/
 
 [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
 
+WhatsApp's answer
+
 ### repository
 
 [`SignalRepositoryWithLIDStore`](/api-reference/interfaces/SignalRepositoryWithLIDStore)
 
+the Signal repository, `sock.signalRepository`
+
+### onlyIfMissing?
+
+`boolean`
+
+keeps a working session with the same identity key that was set up since the keys were asked for
+
+### withoutKeys?
+
+`Set`\<`string`\>
+
+only for internal use. Devices to look out for: those that got usable keys are removed, and all
+of them when a session can't be saved, as asking for the keys again wouldn't help
+
 ## Returns
 
 `Promise`\<`void`\>
+
+## Throws
+
+the first error of a device, after the other devices are done. If a session can't be saved, the rest is
+skipped and the error of the store is thrown

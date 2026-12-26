@@ -1,14 +1,13 @@
 ---
 title: "makeEventBuffer"
-description: "The event buffer logically consolidates different events into a single event"
+description: "Makes an event emitter that can hold back events and merge them, so your app gets fewer, larger ones."
 ---
 
 > **makeEventBuffer**(`logger`): `BaileysBufferableEventEmitter`
 
-Defined in: [baileys/src/Utils/event-buffer.ts:82](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/event-buffer.ts#L82)
+Defined in: [baileys/src/Utils/event-buffer.ts:134](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/event-buffer.ts#L134)
 
-The event buffer logically consolidates different events into a single event
-making the data processing more efficient.
+Makes an event emitter that can hold back events and merge them, so your app gets fewer, larger ones.
 
 ## Parameters
 
@@ -16,6 +15,10 @@ making the data processing more efficient.
 
 `ILogger`
 
+gets debug messages
+
 ## Returns
 
 `BaileysBufferableEventEmitter`
+
+the event emitter

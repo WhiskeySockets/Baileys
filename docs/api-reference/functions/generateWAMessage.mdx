@@ -1,11 +1,13 @@
 ---
 title: "generateWAMessage"
-description: "Function generateWAMessage in the Baileys API."
+description: "Builds a full message without sending it."
 ---
 
 > **generateWAMessage**(`jid`, `content`, `options`): `Promise`\<[`WAMessage`](/api-reference/type-aliases/WAMessage)\>
 
-Defined in: [baileys/src/Utils/messages.ts:973](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L973)
+Defined in: [baileys/src/Utils/messages.ts:1610](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1610)
+
+Builds a full message without sending it. Uploads media on the way.
 
 ## Parameters
 
@@ -13,14 +15,22 @@ Defined in: [baileys/src/Utils/messages.ts:973](https://github.com/WhiskeySocket
 
 `string`
 
+the chat
+
 ### content
 
 [`AnyMessageContent`](/api-reference/type-aliases/AnyMessageContent)
+
+the content, as you would pass it to `sendMessage()`
 
 ### options
 
 [`MessageGenerationOptions`](/api-reference/type-aliases/MessageGenerationOptions)
 
+your JID, how to upload media, the quote and other settings
+
 ## Returns
 
 `Promise`\<[`WAMessage`](/api-reference/type-aliases/WAMessage)\>
+
+the message, ready for `relayMessage()`

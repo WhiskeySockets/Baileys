@@ -1,11 +1,13 @@
 ---
 title: "prepareWAMessageMedia"
-description: "Function prepareWAMessageMedia in the Baileys API."
+description: "Encrypts and uploads an image, video, audio, sticker or file."
 ---
 
 > **prepareWAMessageMedia**(`message`, `options`): `Promise`\<`Message`\>
 
-Defined in: [baileys/src/Utils/messages.ts:141](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L141)
+Defined in: [baileys/src/Utils/messages.ts:208](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L208)
+
+Encrypts and uploads an image, video, audio, sticker or file.
 
 ## Parameters
 
@@ -13,10 +15,16 @@ Defined in: [baileys/src/Utils/messages.ts:141](https://github.com/WhiskeySocket
 
 [`AnyMediaMessageContent`](/api-reference/type-aliases/AnyMediaMessageContent)
 
+the media, as you would pass it to `sendMessage()`
+
 ### options
 
 [`MessageContentGenerationOptions`](/api-reference/type-aliases/MessageContentGenerationOptions)
 
+how to upload it, and more
+
 ## Returns
 
 `Promise`\<`Message`\>
+
+the message content with the uploaded media

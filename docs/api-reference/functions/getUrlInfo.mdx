@@ -1,14 +1,13 @@
 ---
 title: "getUrlInfo"
-description: "Given a piece of text, checks for any URL present, generates link preview for the same and returns it"
+description: "Makes the preview of a link."
 ---
 
 > **getUrlInfo**(`text`, `opts`): `Promise`\<`undefined` \| [`WAUrlInfo`](/api-reference/interfaces/WAUrlInfo)\>
 
-Defined in: [baileys/src/Utils/link-preview.ts:441](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/link-preview.ts#L441)
+Defined in: [baileys/src/Utils/link-preview.ts:434](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/link-preview.ts#L434)
 
-Given a piece of text, checks for any URL present, generates link preview for the same and returns it
-Return undefined if the fetch failed or no URL was found
+Makes the preview of a link. Needs `link-preview-js`.
 
 ## Parameters
 
@@ -16,14 +15,16 @@ Return undefined if the fetch failed or no URL was found
 
 `string`
 
-first matched URL in text
+the link
 
 ### opts
 
 [`URLGenerationOptions`](/api-reference/type-aliases/URLGenerationOptions) = `...`
 
+how to make it
+
 ## Returns
 
 `Promise`\<`undefined` \| [`WAUrlInfo`](/api-reference/interfaces/WAUrlInfo)\>
 
-the URL info required to generate link preview
+the preview, or `undefined` if the page has no title or couldn't be read

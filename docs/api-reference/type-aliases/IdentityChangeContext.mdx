@@ -1,17 +1,21 @@
 ---
 title: "IdentityChangeContext"
-description: "Type Alias IdentityChangeContext in the Baileys API."
+description: "What handleIdentityChange needs from the socket."
 ---
 
 > **IdentityChangeContext**: `object`
 
-Defined in: [baileys/src/Utils/identity-change-handler.ts:17](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/identity-change-handler.ts#L17)
+Defined in: [baileys/src/Utils/identity-change-handler.ts:27](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/identity-change-handler.ts#L27)
+
+What [handleIdentityChange](/api-reference/functions/handleIdentityChange) needs from the socket.
 
 ## Type declaration
 
 ### assertSessions()
 
 > **assertSessions**: (`jids`, `force`?) => `Promise`\<`boolean`\>
+
+Makes a session. With `force`, also if there is one already.
 
 #### Parameters
 
@@ -31,29 +35,32 @@ Defined in: [baileys/src/Utils/identity-change-handler.ts:17](https://github.com
 
 > **debounceCache**: `NodeCache`\<`boolean`\>
 
+Remembers the contacts handled a moment ago, so they aren't handled twice.
+
 ### inFlightRefreshes?
 
 > `optional` **inFlightRefreshes**: `Set`\<`string`\>
 
-Tracks identity-change refreshes currently in flight, keyed by jid (M11
-fix). A long-running `assertSessions` previously outlived the debounce
-TTL, letting a second identity change for the same jid race a parallel
-refresh and overwrite each other. The set MUST be the same instance for
-every invocation in a socket lifetime — otherwise the guard is moot.
-Optional for callers written against 7.0.x: when omitted, one set is kept
-per `debounceCache` instance, which is already per socket.
+The contacts whose sessions are being made anew, so two changes at once don't collide. Pass the same set every
+time. Without it, one is kept for each `debounceCache`.
 
 ### logger
 
 > **logger**: `ILogger`
 
+Gets what was done.
+
 ### meId
 
 > **meId**: `string` \| `undefined`
 
+Your own JID.
+
 ### meLid
 
 > **meLid**: `string` \| `undefined`
+
+Your own LID.
 
 ### onBeforeSessionRefresh()?
 
@@ -74,9 +81,39 @@ Must not throw; implementations are responsible for their own error handling.
 
 `void`
 
+### onIdentityChange()?
+
+> `optional` **onIdentityChange**: (`jid`, `info`) => `Promise`\<`void`\> \| `void`
+
+Invoked for every non-debounced primary identity change — including offline notifications
+and peers without an existing 1:1 session — matching WAWebHandleIdentityChange ->
+WAWebIdentityChangeApi.clearDeviceRecordForIdentityChange.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+##### info
+
+###### lid?
+
+`string`
+
+###### offline
+
+`boolean`
+
+#### Returns
+
+`Promise`\<`void`\> \| `void`
+
 ### validateSession()
 
 > **validateSession**: (`jid`) => `Promise`\<\{ `exists`: `boolean`; `reason?`: `string`; \}\>
+
+Tells whether there is a session with a contact.
 
 #### Parameters
 

@@ -5,8 +5,34 @@ description: "Result of resolveUsername: the LID behind a username, keyRequired 
 
 > **ResolvedUsername**: \{ `lid`: `string`; `username`: `string`; \} \| \{ `keyRequired`: `true`; \} \| `null`
 
-Defined in: [baileys/src/Types/Username.ts:42](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Username.ts#L42)
+Defined in: [baileys/src/Types/Username.ts:55](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Username.ts#L55)
 
 Result of `resolveUsername`: the LID behind a username, `keyRequired` when the
 account has a username key and none or a wrong one was given, or `null` when
 no account has the username
+
+## Type declaration
+
+\{ `lid`: `string`; `username`: `string`; \}
+
+### lid
+
+> **lid**: `string`
+
+The LID of the account.
+
+### username
+
+> **username**: `string`
+
+The username without `@`.
+
+\{ `keyRequired`: `true`; \}
+
+### keyRequired
+
+> **keyRequired**: `true`
+
+The account has a username key, and it was missing or wrong.
+
+`null`

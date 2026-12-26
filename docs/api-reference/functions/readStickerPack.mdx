@@ -1,0 +1,46 @@
+---
+title: "readStickerPack"
+description: "Unpacks a sticker pack you received."
+---
+
+> **readStickerPack**(`archive`, `message`): `Promise`\<[`ReceivedStickerPack`](/api-reference/type-aliases/ReceivedStickerPack)\>
+
+Defined in: [baileys/src/Utils/read-sticker-pack.ts:213](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/read-sticker-pack.ts#L213)
+
+Unpacks a sticker pack you received. Everything stays in memory, and the limits are those of WhatsApp Web:
+60 stickers of at most 1 MB each.
+
+## Parameters
+
+### archive
+
+`Buffer`
+
+the file of the message, from `downloadMediaMessage()`
+
+### message
+
+`IStickerPackMessage`
+
+the `stickerPackMessage`
+
+## Returns
+
+`Promise`\<[`ReceivedStickerPack`](/api-reference/type-aliases/ReceivedStickerPack)\>
+
+the pack. To send it as `stickerPack`, it has to meet the rules for a pack of your own
+
+## Throws
+
+`Boom` 400 if the archive can't be unpacked, holds no stickers or is over a limit
+
+## Example
+
+```ts
+const content = normalizeMessageContent(msg.message)
+if (content?.stickerPackMessage) {
+	const archive = await sock.downloadMediaMessage(msg, 'buffer', {})
+	const pack = await readStickerPack(archive, content.stickerPackMessage)
+	console.log(pack.name, pack.stickers.length)
+}
+```

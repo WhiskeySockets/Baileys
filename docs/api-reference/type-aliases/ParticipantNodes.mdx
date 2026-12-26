@@ -1,0 +1,30 @@
+---
+title: "ParticipantNodes"
+description: "Stanza nodes with a message encrypted for each device."
+---
+
+> **ParticipantNodes**: `object`
+
+Defined in: [baileys/src/Types/WASocket/advanced.ts:39](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L39)
+
+Stanza nodes with a message encrypted for each device.
+
+## Type declaration
+
+### failures?
+
+> `optional` **failures**: `object`[]
+
+The devices the message couldn't be encrypted for, if any.
+
+### nodes
+
+> **nodes**: [`BinaryNode`](/api-reference/type-aliases/BinaryNode)[]
+
+One `<to>` node per device.
+
+### shouldIncludeDeviceIdentity
+
+> **shouldIncludeDeviceIdentity**: `boolean`
+
+Whether the stanza needs this device's identity, because a device gets its first message from it.

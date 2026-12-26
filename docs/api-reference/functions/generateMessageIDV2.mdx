@@ -1,11 +1,13 @@
 ---
 title: "generateMessageIDV2"
-description: "Function generateMessageIDV2 in the Baileys API."
+description: "Makes an ID for a message, the way WhatsApp Web does."
 ---
 
 > **generateMessageIDV2**(`userId`?): `string`
 
-Defined in: [baileys/src/Utils/generics.ts:193](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L193)
+Defined in: [baileys/src/Utils/generics.ts:329](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L329)
+
+Makes an ID for a message, the way WhatsApp Web does.
 
 ## Parameters
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/Utils/generics.ts:193](https://github.com/WhiskeySocket
 
 `string`
 
+your own JID, which makes the ID more unique
+
 ## Returns
 
 `string`
+
+the ID, starting with `3EB0`

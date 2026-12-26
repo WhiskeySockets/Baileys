@@ -1,13 +1,13 @@
 ---
 title: "downloadMediaMessage"
-description: "Downloads the given message."
+description: "Downloads and decrypts the file of a message."
 ---
 
 > **downloadMediaMessage**\<`Type`\>(`message`, `type`, `options`, `ctx`?): `Promise`\<`Type` *extends* `"buffer"` ? `Buffer`\<`ArrayBufferLike`\> : `Transform`\>
 
-Defined in: [baileys/src/Utils/messages.ts:1283](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1283)
+Defined in: [baileys/src/Utils/messages.ts:2040](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L2040)
 
-Downloads the given message. Throws an error if it's not a media message
+Downloads and decrypts the file of a message.
 
 ## Type Parameters
 
@@ -19,18 +19,36 @@ Downloads the given message. Throws an error if it's not a media message
 
 [`WAMessage`](/api-reference/type-aliases/WAMessage)
 
+the message
+
 ### type
 
 `Type`
+
+`'buffer'` for all of it at once, `'stream'` for large files
 
 ### options
 
 [`MediaDownloadOptions`](/api-reference/type-aliases/MediaDownloadOptions)
 
+which part to download, and how
+
 ### ctx?
 
-`DownloadMediaMessageContext`
+[`DownloadMediaMessageContext`](/api-reference/type-aliases/DownloadMediaMessageContext)
+
+lets Baileys ask the phone for a file that is gone from the server
 
 ## Returns
 
 `Promise`\<`Type` *extends* `"buffer"` ? `Buffer`\<`ArrayBufferLike`\> : `Transform`\>
+
+the file
+
+## Throws
+
+`Boom` 400 if the message has no content, or 500 if its content has no file
+
+## See
+
+https://baileys.wiki/messaging/media-messages

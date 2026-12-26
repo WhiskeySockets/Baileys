@@ -1,9 +1,11 @@
 ---
 title: "RecentMessage"
-description: "Interface RecentMessage in the Baileys API."
+description: "A sent message, kept so it can be sent again."
 ---
 
-Defined in: [baileys/src/Utils/message-retry-manager.ts:23](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L23)
+Defined in: [baileys/src/Utils/message-retry-manager.ts:28](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L28)
+
+A sent message, kept so it can be sent again.
 
 ## Properties
 
@@ -11,9 +13,9 @@ Defined in: [baileys/src/Utils/message-retry-manager.ts:23](https://github.com/W
 
 > `optional` **groupStatus**: `boolean`
 
-Defined in: [baileys/src/Utils/message-retry-manager.ts:27](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L27)
+Defined in: [baileys/src/Utils/message-retry-manager.ts:34](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L34)
 
-the original send was flagged as a group status; unwrapped addons need it to resend the flag
+The original send was flagged as a group status; unwrapped addons need it to resend the flag.
 
 ***
 
@@ -21,7 +23,9 @@ the original send was flagged as a group status; unwrapped addons need it to res
 
 > **message**: `IMessage`
 
-Defined in: [baileys/src/Utils/message-retry-manager.ts:24](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L24)
+Defined in: [baileys/src/Utils/message-retry-manager.ts:30](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L30)
+
+Its content.
 
 ***
 
@@ -29,4 +33,6 @@ Defined in: [baileys/src/Utils/message-retry-manager.ts:24](https://github.com/W
 
 > **timestamp**: `number`
 
-Defined in: [baileys/src/Utils/message-retry-manager.ts:25](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L25)
+Defined in: [baileys/src/Utils/message-retry-manager.ts:32](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L32)
+
+When it was stored, in milliseconds.

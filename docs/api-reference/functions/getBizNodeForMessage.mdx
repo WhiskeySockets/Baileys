@@ -1,20 +1,22 @@
 ---
 title: "getBizNodeForMessage"
-description: "The <biz> node WhatsApp requires next to an outgoing buttons, list or interactive message,"
+description: "The <biz> node WhatsApp requires next to an outgoing list or interactive message,"
 ---
 
 > **getBizNodeForMessage**(`message`): `undefined` \| [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
 
-Defined in: [baileys/src/Utils/interactive-messages.ts:523](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L523)
+Defined in: [baileys/src/Utils/interactive-messages.ts:1124](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L1124)
 
-The `<biz>` node WhatsApp requires next to an outgoing buttons, list or interactive message,
+The `<biz>` node WhatsApp requires next to an outgoing list or interactive message,
 decided in one place for every send path. Each type gets the node WA Web reads on receive
 (WAWebHandleMsgParser, WAWebHandleMsgValidate):
 
-- interactive message: `<biz><interactive type="native_flow" v="1"><native_flow v="9" name="…"/></interactive></biz>`,
+- interactive message: `<biz><interactive type="native_flow" v="1"><native_flow v="9" name="mixed"/></interactive></biz>`,
   named by [getNativeFlowName](/api-reference/functions/getNativeFlowName). WA Web omits `v` on `<native_flow>`, but receivers show no buttons
-  without `v="9"`.
-- list: `<biz><list type="single_select|product_list" v="2"/></biz>`. Receivers drop a list without it.
+  without `v="9"`. With `nativeFlow.bizMode`, and for forms and payment buttons, the node names the flow of the
+  first button instead, in one of the two shapes of WAWebSendMsgCreateFanoutStanza.
+- list: `<biz><list type="product_list" v="2"/></biz>`, for every list type. Receivers drop a list without the
+  node, and the server does not deliver one sent with `type="single_select"` (it can answer with error 405).
 
 Returns `undefined` for every other message, templates included: they render only with an `<hsm>`
 node the server adds for Business API senders.
@@ -23,8 +25,12 @@ node the server adds for Business API senders.
 
 ### message
 
+the message content
+
 `undefined` | `null` | `IMessage`
 
 ## Returns
 
 `undefined` \| [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
+
+the node, or `undefined`

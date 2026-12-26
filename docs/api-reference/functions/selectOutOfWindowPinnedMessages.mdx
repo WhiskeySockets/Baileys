@@ -3,9 +3,9 @@ title: "selectOutOfWindowPinnedMessages"
 description: "Picks the pinned messages WA Web adds as outOfWindowPinnedMessages"
 ---
 
-> **selectOutOfWindowPinnedMessages**(`groupJid`, `pinned`, `inWindow`, `__namedParameters`): [`WAMessage`](/api-reference/type-aliases/WAMessage)[]
+> **selectOutOfWindowPinnedMessages**(`groupJid`, `pinned`, `inWindow`, `options`): [`WAMessage`](/api-reference/type-aliases/WAMessage)[]
 
-Defined in: [baileys/src/Utils/group-history.ts:508](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L508)
+Defined in: [baileys/src/Utils/group-history.ts:582](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L582)
 
 Picks the pinned messages WA Web adds as `outOfWindowPinnedMessages`
 (WAWebRetrieveOutOfWindowPinsForBundle): of the most recent `limit` pins, those not
@@ -19,18 +19,28 @@ already in the bundle, older than the time window, of a shareable type and not m
 
 `string`
 
+the group
+
 ### pinned
 
 [`WAMessage`](/api-reference/type-aliases/WAMessage)[]
+
+the pinned messages, last pinned first
 
 ### inWindow
 
 [`WAMessage`](/api-reference/type-aliases/WAMessage)[]
 
-### \_\_namedParameters
+the messages already in the bundle
+
+### options
 
 `Omit`\<[`SelectGroupHistoryOptions`](/api-reference/type-aliases/SelectGroupHistoryOptions), `"limit"`\> & `object` = `{}`
+
+how many pins to look at, and how old they must be
 
 ## Returns
 
 [`WAMessage`](/api-reference/type-aliases/WAMessage)[]
+
+the messages to add

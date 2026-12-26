@@ -1,13 +1,13 @@
 ---
 title: "buildListMessage"
-description: "Function buildListMessage in the Baileys API."
+description: "Builds a list where people pick one row."
 ---
 
 > **buildListMessage**(`options`): `IListMessage`
 
-Defined in: [baileys/src/Utils/interactive-messages.ts:412](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L412)
+Defined in: [baileys/src/Utils/interactive-messages.ts:994](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L994)
 
-Builds a single-select `listMessage`
+Builds a list where people pick one row.
 
 ## Parameters
 
@@ -15,6 +15,14 @@ Builds a single-select `listMessage`
 
 [`ListOptions`](/api-reference/type-aliases/ListOptions)
 
+the text and the rows
+
 ## Returns
 
 `IListMessage`
+
+the message
+
+## Throws
+
+`Boom` 400 if there are no rows

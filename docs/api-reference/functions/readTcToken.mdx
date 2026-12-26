@@ -1,13 +1,13 @@
 ---
 title: "readTcToken"
-description: "Read the unexpired trusted-contact token for a peer in its storage namespace."
+description: "Reads the token that shows a contact you have talked before."
 ---
 
-> **readTcToken**(`sock`, `jid`, `logger`?): `Promise`\<`undefined` \| `Uint8Array`\<`ArrayBufferLike`\>\>
+> **readTcToken**(`sock`, `jid`, `logger`?, `options`?): `Promise`\<`undefined` \| `Uint8Array`\<`ArrayBufferLike`\>\>
 
-Defined in: [baileys/src/Utils/tc-token-utils.ts:285](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/tc-token-utils.ts#L285)
+Defined in: [baileys/src/Utils/tc-token-utils.ts:293](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/tc-token-utils.ts#L293)
 
-Read the unexpired trusted-contact token for a peer in its storage namespace.
+Reads the token that shows a contact you have talked before. WhatsApp wants it for some messages and calls.
 
 ## Parameters
 
@@ -15,14 +15,30 @@ Read the unexpired trusted-contact token for a peer in its storage namespace.
 
 `TcTokenSocket`
 
+the socket
+
 ### jid
 
 `string`
+
+the contact
 
 ### logger?
 
 `ILogger`
 
+gets errors
+
+### options?
+
+`useUSync: false` to use only LIDs already known, instead of asking WhatsApp
+
+#### useUSync?
+
+`boolean`
+
 ## Returns
 
 `Promise`\<`undefined` \| `Uint8Array`\<`ArrayBufferLike`\>\>
+
+the token, or `undefined` if there is none or it expired

@@ -1,0 +1,30 @@
+---
+title: "OnWhatsAppResult"
+description: "An account found on WhatsApp."
+---
+
+> **OnWhatsAppResult**: `object`
+
+Defined in: [baileys/src/Types/WASocket/chats.ts:7](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/chats.ts#L7)
+
+An account found on WhatsApp.
+
+## Type declaration
+
+### exists
+
+> **exists**: `boolean`
+
+`true` for every result; accounts that don't exist are left out.
+
+### jid
+
+> **jid**: `string`
+
+The account's phone number JID, when WhatsApp gives it, otherwise the JID you asked about.
+
+### lid?
+
+> `optional` **lid**: `string`
+
+The account's LID, when WhatsApp gives it.

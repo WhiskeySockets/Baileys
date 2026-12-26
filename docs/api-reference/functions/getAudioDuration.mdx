@@ -1,13 +1,13 @@
 ---
 title: "getAudioDuration"
-description: "Reads the duration in seconds of an Ogg (Opus, Vorbis, FLAC), MP4/M4A, MP3, AAC (ADTS), WAV, AMR or FLAC file"
+description: "Reads the duration in seconds of an Ogg (Opus, Vorbis, FLAC, Speex), MP4/M4A, MP3, AAC (ADTS), WAV, AMR or FLAC file"
 ---
 
 > **getAudioDuration**(`buffer`): `Promise`\<`undefined` \| `number`\>
 
-Defined in: [baileys/src/Utils/messages-media.ts:292](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L292)
+Defined in: [baileys/src/Utils/messages-media.ts:394](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L394)
 
-Reads the duration in seconds of an Ogg (Opus, Vorbis, FLAC), MP4/M4A, MP3, AAC (ADTS), WAV, AMR or FLAC file
+Reads the duration in seconds of an Ogg (Opus, Vorbis, FLAC, Speex), MP4/M4A, MP3, AAC (ADTS), WAV, AMR or FLAC file
 from its headers, without decoding it. A file path is read in place, only the parts that are needed;
 a stream is buffered, and if it runs past 64 MiB it is not read further and the result is undefined.
 Returns undefined for other formats & files whose duration can't be read.
@@ -16,8 +16,12 @@ Returns undefined for other formats & files whose duration can't be read.
 
 ### buffer
 
+the audio: its bytes, its path or a stream
+
 `string` | `Buffer`\<`ArrayBufferLike`\> | `Readable`
 
 ## Returns
 
 `Promise`\<`undefined` \| `number`\>
+
+the seconds, or `undefined`

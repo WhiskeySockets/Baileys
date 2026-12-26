@@ -1,30 +1,46 @@
 ---
 title: "encodeSyncdPatch"
-description: "Function encodeSyncdPatch in the Baileys API."
+description: "Encrypts one or more changes to a collection so they can be sent."
 ---
 
-> **encodeSyncdPatch**(`__namedParameters`, `myAppStateKeyId`, `state`, `getAppStateSyncKey`): `Promise`\<\{ `patch`: `ISyncdPatch`; `state`: [`LTHashState`](/api-reference/type-aliases/LTHashState); \}\>
+> **encodeSyncdPatch**(`patchCreate`, `myAppStateKeyId`, `state`, `getAppStateSyncKey`): `Promise`\<\{ `patch`: `ISyncdPatch`; `state`: [`LTHashState`](/api-reference/type-aliases/LTHashState); \}\>
 
-Defined in: [baileys/src/Utils/chat-utils.ts:200](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L200)
+Defined in: [baileys/src/Utils/chat-utils.ts:249](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L249)
+
+Encrypts one or more changes to a collection so they can be sent.
 
 ## Parameters
 
-### \_\_namedParameters
+### patchCreate
 
-[`WAPatchCreate`](/api-reference/type-aliases/WAPatchCreate)
+the change, or several changes to the same collection that must apply together
+
+[`WAPatchCreate`](/api-reference/type-aliases/WAPatchCreate) | [`WAPatchCreate`](/api-reference/type-aliases/WAPatchCreate)[]
 
 ### myAppStateKeyId
 
 `string`
 
+the ID of the key to use, `myAppStateKeyId` of the credentials
+
 ### state
 
 [`LTHashState`](/api-reference/type-aliases/LTHashState)
+
+the collection's state
 
 ### getAppStateSyncKey
 
 `FetchAppStateSyncKey`
 
+finds a key by its ID
+
 ## Returns
 
 `Promise`\<\{ `patch`: `ISyncdPatch`; `state`: [`LTHashState`](/api-reference/type-aliases/LTHashState); \}\>
+
+the encrypted patch, and the state after it
+
+## Throws
+
+`Boom` if the key is missing. See [isMissingKeyError](/api-reference/functions/isMissingKeyError)

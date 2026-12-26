@@ -1,9 +1,15 @@
 ---
 title: "GroupMetadata"
-description: "Interface GroupMetadata in the Baileys API."
+description: "Everything about a group: its name, settings and members."
 ---
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:22](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L22)
+Defined in: [baileys/src/Types/GroupMetadata.ts:45](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L45)
+
+Everything about a group: its name, settings and members.
+
+## See
+
+https://baileys.wiki/features/groups
 
 ## Properties
 
@@ -11,9 +17,9 @@ Defined in: [baileys/src/Types/GroupMetadata.ts:22](https://github.com/WhiskeySo
 
 > `optional` **addressingMode**: [`WAMessageAddressingMode`](/api-reference/enumerations/WAMessageAddressingMode)
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:26](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L26)
+Defined in: [baileys/src/Types/GroupMetadata.ts:51](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L51)
 
-group uses 'lid' or 'pn' to send messages
+Whether the group's messages use LIDs or phone numbers.
 
 ***
 
@@ -21,9 +27,19 @@ group uses 'lid' or 'pn' to send messages
 
 > `optional` **allowAdminReports**: `boolean`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:52](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L52)
+Defined in: [baileys/src/Types/GroupMetadata.ts:95](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L95)
 
-is set when members may report messages to group admins
+Members can report messages to the admins.
+
+***
+
+### allowNonAdminSubGroupCreation?
+
+> `optional` **allowNonAdminSubGroupCreation**: `boolean`
+
+Defined in: [baileys/src/Types/GroupMetadata.ts:103](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L103)
+
+In a community, whether members can add groups directly. When off, they can only suggest them.
 
 ***
 
@@ -31,9 +47,9 @@ is set when members may report messages to group admins
 
 > `optional` **announce**: `boolean`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:50](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L50)
+Defined in: [baileys/src/Types/GroupMetadata.ts:93](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L93)
 
-is set when the group only allows admins to write messages
+Only admins can send messages.
 
 ***
 
@@ -41,9 +57,9 @@ is set when the group only allows admins to write messages
 
 > `optional` **author**: `string`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:72](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L72)
+Defined in: [baileys/src/Types/GroupMetadata.ts:155](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L155)
 
-the person who added you to group or changed some setting in group
+Who added you to the group or changed it. Only set in events.
 
 ***
 
@@ -51,7 +67,9 @@ the person who added you to group or changed some setting in group
 
 > `optional` **authorPn**: `string`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:73](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L73)
+Defined in: [baileys/src/Types/GroupMetadata.ts:157](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L157)
+
+The phone number JID of `author`.
 
 ***
 
@@ -59,7 +77,19 @@ Defined in: [baileys/src/Types/GroupMetadata.ts:73](https://github.com/WhiskeySo
 
 > `optional` **authorUsername**: `string`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:74](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L74)
+Defined in: [baileys/src/Types/GroupMetadata.ts:159](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L159)
+
+The username of `author`.
+
+***
+
+### autoAddDisabled?
+
+> `optional` **autoAddDisabled**: `boolean`
+
+Defined in: [baileys/src/Types/GroupMetadata.ts:111](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L111)
+
+Whether automatic additions to general chat are disabled.
 
 ***
 
@@ -67,7 +97,19 @@ Defined in: [baileys/src/Types/GroupMetadata.ts:74](https://github.com/WhiskeySo
 
 > `optional` **creation**: `number`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:38](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L38)
+Defined in: [baileys/src/Types/GroupMetadata.ts:71](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L71)
+
+When the group was created, in Unix seconds.
+
+***
+
+### defaultJoinApproval?
+
+> `optional` **defaultJoinApproval**: `boolean`
+
+Defined in: [baileys/src/Types/GroupMetadata.ts:136](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L136)
+
+Whether subgroups require approval by default.
 
 ***
 
@@ -75,7 +117,9 @@ Defined in: [baileys/src/Types/GroupMetadata.ts:38](https://github.com/WhiskeySo
 
 > `optional` **desc**: `string`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:39](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L39)
+Defined in: [baileys/src/Types/GroupMetadata.ts:73](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L73)
+
+The group's description.
 
 ***
 
@@ -83,7 +127,9 @@ Defined in: [baileys/src/Types/GroupMetadata.ts:39](https://github.com/WhiskeySo
 
 > `optional` **descId**: `string`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:43](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L43)
+Defined in: [baileys/src/Types/GroupMetadata.ts:81](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L81)
+
+The ID of this version of the description.
 
 ***
 
@@ -91,7 +137,9 @@ Defined in: [baileys/src/Types/GroupMetadata.ts:43](https://github.com/WhiskeySo
 
 > `optional` **descOwner**: `string`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:40](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L40)
+Defined in: [baileys/src/Types/GroupMetadata.ts:75](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L75)
+
+Who last changed the description.
 
 ***
 
@@ -99,7 +147,9 @@ Defined in: [baileys/src/Types/GroupMetadata.ts:40](https://github.com/WhiskeySo
 
 > `optional` **descOwnerPn**: `string`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:41](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L41)
+Defined in: [baileys/src/Types/GroupMetadata.ts:77](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L77)
+
+The phone number JID of who last changed the description.
 
 ***
 
@@ -107,7 +157,9 @@ Defined in: [baileys/src/Types/GroupMetadata.ts:41](https://github.com/WhiskeySo
 
 > `optional` **descOwnerUsername**: `string`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:42](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L42)
+Defined in: [baileys/src/Types/GroupMetadata.ts:79](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L79)
+
+The username of who last changed the description.
 
 ***
 
@@ -115,7 +167,9 @@ Defined in: [baileys/src/Types/GroupMetadata.ts:42](https://github.com/WhiskeySo
 
 > `optional` **descTime**: `number`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:44](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L44)
+Defined in: [baileys/src/Types/GroupMetadata.ts:83](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L83)
+
+When the description was last changed, in Unix seconds.
 
 ***
 
@@ -123,7 +177,77 @@ Defined in: [baileys/src/Types/GroupMetadata.ts:44](https://github.com/WhiskeySo
 
 > `optional` **ephemeralDuration**: `number`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:69](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L69)
+Defined in: [baileys/src/Types/GroupMetadata.ts:151](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L151)
+
+How long messages last, in seconds. Missing when disappearing messages are off.
+
+***
+
+### ephemeralTrigger?
+
+> `optional` **ephemeralTrigger**: `number`
+
+Defined in: [baileys/src/Types/GroupMetadata.ts:122](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L122)
+
+The trigger for the disappearing message setting.
+
+***
+
+### groupJoinContext?
+
+> `optional` **groupJoinContext**: `boolean`
+
+Defined in: [baileys/src/Types/GroupMetadata.ts:140](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L140)
+
+Whether the preview includes group join context.
+
+***
+
+### groupSafetyCheck?
+
+> `optional` **groupSafetyCheck**: `boolean`
+
+Defined in: [baileys/src/Types/GroupMetadata.ts:107](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L107)
+
+Whether the group safety check is enabled.
+
+***
+
+### growthLock?
+
+> `optional` **growthLock**: `null` \| \{ `expiration`: `number`; `type`: `string`; \}
+
+Defined in: [baileys/src/Types/GroupMetadata.ts:113](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L113)
+
+Temporary invitation restriction. Null when the restriction is lifted.
+
+#### Type declaration
+
+`null`
+
+\{ `expiration`: `number`; `type`: `string`; \}
+
+#### expiration
+
+> **expiration**: `number`
+
+Expiration in Unix seconds.
+
+#### type
+
+> **type**: `string`
+
+Kind of restriction.
+
+***
+
+### hiddenGroup?
+
+> `optional` **hiddenGroup**: `boolean`
+
+Defined in: [baileys/src/Types/GroupMetadata.ts:105](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L105)
+
+Whether this subgroup is hidden.
 
 ***
 
@@ -131,7 +255,9 @@ Defined in: [baileys/src/Types/GroupMetadata.ts:69](https://github.com/WhiskeySo
 
 > **id**: `string`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:23](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L23)
+Defined in: [baileys/src/Types/GroupMetadata.ts:47](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L47)
+
+The group's JID.
 
 ***
 
@@ -139,7 +265,9 @@ Defined in: [baileys/src/Types/GroupMetadata.ts:23](https://github.com/WhiskeySo
 
 > `optional` **inviteCode**: `string`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:70](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L70)
+Defined in: [baileys/src/Types/GroupMetadata.ts:153](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L153)
+
+The code of the group's invite link.
 
 ***
 
@@ -147,9 +275,9 @@ Defined in: [baileys/src/Types/GroupMetadata.ts:70](https://github.com/WhiskeySo
 
 > `optional` **isCommunity**: `boolean`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:62](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L62)
+Defined in: [baileys/src/Types/GroupMetadata.ts:142](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L142)
 
-is this a community
+Whether this is a community.
 
 ***
 
@@ -157,9 +285,19 @@ is this a community
 
 > `optional` **isCommunityAnnounce**: `boolean`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:64](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L64)
+Defined in: [baileys/src/Types/GroupMetadata.ts:144](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L144)
 
-is this the announce of a community
+Whether this is the announcement group of a community.
+
+***
+
+### isGeneralChat?
+
+> `optional` **isGeneralChat**: `boolean`
+
+Defined in: [baileys/src/Types/GroupMetadata.ts:109](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L109)
+
+Whether this is the general chat of a community.
 
 ***
 
@@ -167,9 +305,29 @@ is this the announce of a community
 
 > `optional` **joinApprovalMode**: `boolean`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:56](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L56)
+Defined in: [baileys/src/Types/GroupMetadata.ts:128](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L128)
 
-Request approval to join the group
+An admin has to approve people who want to join.
+
+***
+
+### joinApprovalTrigger?
+
+> `optional` **joinApprovalTrigger**: `string`
+
+Defined in: [baileys/src/Types/GroupMetadata.ts:126](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L126)
+
+How the approval policy change was triggered.
+
+***
+
+### joinRequestPending?
+
+> `optional` **joinRequestPending**: `boolean`
+
+Defined in: [baileys/src/Types/GroupMetadata.ts:89](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L89)
+
+Whether this account already has a pending request in the invitation preview.
 
 ***
 
@@ -177,9 +335,19 @@ Request approval to join the group
 
 > `optional` **linkedParent**: `string`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:46](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L46)
+Defined in: [baileys/src/Types/GroupMetadata.ts:85](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L85)
 
-if this group is part of a community, it returns the jid of the community to which it belongs
+The community this group belongs to.
+
+***
+
+### linkedParentSubject?
+
+> `optional` **linkedParentSubject**: `string`
+
+Defined in: [baileys/src/Types/GroupMetadata.ts:87](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L87)
+
+Name of the parent community shown on an invitation.
 
 ***
 
@@ -187,9 +355,19 @@ if this group is part of a community, it returns the jid of the community to whi
 
 > `optional` **memberAddMode**: `boolean`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:54](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L54)
+Defined in: [baileys/src/Types/GroupMetadata.ts:97](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L97)
 
-is set when the group also allows members to add participants
+Members can add people too, not only admins.
+
+***
+
+### memberLinkMode?
+
+> `optional` **memberLinkMode**: [`GroupMemberLinkMode`](/api-reference/type-aliases/GroupMemberLinkMode)
+
+Defined in: [baileys/src/Types/GroupMetadata.ts:99](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L99)
+
+Who may share the group invite link.
 
 ***
 
@@ -197,9 +375,29 @@ is set when the group also allows members to add participants
 
 > `optional` **memberShareGroupHistoryMode**: [`GroupMemberShareHistoryMode`](/api-reference/type-aliases/GroupMemberShareHistoryMode)
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:58](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L58)
+Defined in: [baileys/src/Types/GroupMetadata.ts:130](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L130)
 
-who may send the recent message history to new members (`<member_share_group_history_mode>`)
+Who may send the recent message history to new members (`<member_share_group_history_mode>`).
+
+***
+
+### missingParticipantIdentification?
+
+> `optional` **missingParticipantIdentification**: `boolean`
+
+Defined in: [baileys/src/Types/GroupMetadata.ts:138](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L138)
+
+Whether the server indicated incomplete participant details.
+
+***
+
+### noFrequentlyForwarded?
+
+> `optional` **noFrequentlyForwarded**: `boolean`
+
+Defined in: [baileys/src/Types/GroupMetadata.ts:101](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L101)
+
+Whether frequently forwarded messages are blocked.
 
 ***
 
@@ -207,7 +405,9 @@ who may send the recent message history to new members (`<member_share_group_his
 
 > `optional` **notify**: `string`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:24](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L24)
+Defined in: [baileys/src/Types/GroupMetadata.ts:49](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L49)
+
+The name to show in notifications.
 
 ***
 
@@ -215,7 +415,9 @@ Defined in: [baileys/src/Types/GroupMetadata.ts:24](https://github.com/WhiskeySo
 
 > **owner**: `undefined` \| `string`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:27](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L27)
+Defined in: [baileys/src/Types/GroupMetadata.ts:53](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L53)
+
+Who created the group.
 
 ***
 
@@ -223,7 +425,9 @@ Defined in: [baileys/src/Types/GroupMetadata.ts:27](https://github.com/WhiskeySo
 
 > `optional` **owner\_country\_code**: `string`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:30](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L30)
+Defined in: [baileys/src/Types/GroupMetadata.ts:59](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L59)
+
+The creator's country.
 
 ***
 
@@ -231,7 +435,9 @@ Defined in: [baileys/src/Types/GroupMetadata.ts:30](https://github.com/WhiskeySo
 
 > `optional` **ownerPn**: `string`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:28](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L28)
+Defined in: [baileys/src/Types/GroupMetadata.ts:55](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L55)
+
+The creator's phone number JID.
 
 ***
 
@@ -239,7 +445,9 @@ Defined in: [baileys/src/Types/GroupMetadata.ts:28](https://github.com/WhiskeySo
 
 > `optional` **ownerUsername**: `string`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:29](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L29)
+Defined in: [baileys/src/Types/GroupMetadata.ts:57](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L57)
+
+The creator's username.
 
 ***
 
@@ -247,7 +455,19 @@ Defined in: [baileys/src/Types/GroupMetadata.ts:29](https://github.com/WhiskeySo
 
 > **participants**: [`GroupParticipant`](/api-reference/type-aliases/GroupParticipant)[]
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:68](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L68)
+Defined in: [baileys/src/Types/GroupMetadata.ts:149](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L149)
+
+The members.
+
+***
+
+### propertyUpdateTime?
+
+> `optional` **propertyUpdateTime**: `number`
+
+Defined in: [baileys/src/Types/GroupMetadata.ts:124](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L124)
+
+Server time of a group property notification in Unix seconds.
 
 ***
 
@@ -255,9 +475,19 @@ Defined in: [baileys/src/Types/GroupMetadata.ts:68](https://github.com/WhiskeySo
 
 > `optional` **restrict**: `boolean`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:48](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L48)
+Defined in: [baileys/src/Types/GroupMetadata.ts:91](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L91)
 
-is set when the group only allows admins to change group settings
+Only admins can change the group's name, picture and settings.
+
+***
+
+### restrictThreshold?
+
+> `optional` **restrictThreshold**: `string`
+
+Defined in: [baileys/src/Types/GroupMetadata.ts:120](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L120)
+
+The threshold WhatsApp supplied when restricting group edits.
 
 ***
 
@@ -265,9 +495,19 @@ is set when the group only allows admins to change group settings
 
 > `optional` **size**: `number`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:66](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L66)
+Defined in: [baileys/src/Types/GroupMetadata.ts:146](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L146)
 
-number of group participants
+How many members the group has.
+
+***
+
+### subgroupCount?
+
+> `optional` **subgroupCount**: `number`
+
+Defined in: [baileys/src/Types/GroupMetadata.ts:134](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L134)
+
+Subgroup count from a community invitation.
 
 ***
 
@@ -275,7 +515,9 @@ number of group participants
 
 > **subject**: `string`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:31](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L31)
+Defined in: [baileys/src/Types/GroupMetadata.ts:61](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L61)
+
+The group's name.
 
 ***
 
@@ -283,9 +525,9 @@ Defined in: [baileys/src/Types/GroupMetadata.ts:31](https://github.com/WhiskeySo
 
 > `optional` **subjectOwner**: `string`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:33](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L33)
+Defined in: [baileys/src/Types/GroupMetadata.ts:63](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L63)
 
-group subject owner
+Who last changed the name.
 
 ***
 
@@ -293,7 +535,9 @@ group subject owner
 
 > `optional` **subjectOwnerPn**: `string`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:34](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L34)
+Defined in: [baileys/src/Types/GroupMetadata.ts:65](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L65)
+
+The phone number JID of who last changed the name.
 
 ***
 
@@ -301,7 +545,9 @@ Defined in: [baileys/src/Types/GroupMetadata.ts:34](https://github.com/WhiskeySo
 
 > `optional` **subjectOwnerUsername**: `string`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:35](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L35)
+Defined in: [baileys/src/Types/GroupMetadata.ts:67](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L67)
+
+The username of who last changed the name.
 
 ***
 
@@ -309,9 +555,9 @@ Defined in: [baileys/src/Types/GroupMetadata.ts:35](https://github.com/WhiskeySo
 
 > `optional` **subjectTime**: `number`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:37](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L37)
+Defined in: [baileys/src/Types/GroupMetadata.ts:69](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L69)
 
-group subject modification date
+When the name was last changed, in Unix seconds.
 
 ***
 
@@ -319,6 +565,6 @@ group subject modification date
 
 > `optional` **suspended**: `boolean`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:60](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L60)
+Defined in: [baileys/src/Types/GroupMetadata.ts:132](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L132)
 
-is set while WhatsApp has suspended the group (`<suspended/>` in the group info)
+WhatsApp has suspended the group.

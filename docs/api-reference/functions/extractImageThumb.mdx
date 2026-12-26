@@ -1,15 +1,19 @@
 ---
 title: "extractImageThumb"
-description: "Function extractImageThumb in the Baileys API."
+description: "Makes a small JPEG of an image."
 ---
 
 > **extractImageThumb**(`bufferOrFilePath`, `width`): `Promise`\<\{ `buffer`: `any`; `original`: \{ `height`: `any`; `width`: `any`; \}; \}\>
 
-Defined in: [baileys/src/Utils/messages-media.ts:181](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L181)
+Defined in: [baileys/src/Utils/messages-media.ts:243](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L243)
+
+Makes a small JPEG of an image. Needs `sharp` or `jimp`.
 
 ## Parameters
 
 ### bufferOrFilePath
+
+the image
 
 `string` | `Buffer`\<`ArrayBufferLike`\> | `Readable`
 
@@ -17,6 +21,10 @@ Defined in: [baileys/src/Utils/messages-media.ts:181](https://github.com/Whiskey
 
 `number` = `32`
 
+its new width, in pixels
+
 ## Returns
 
 `Promise`\<\{ `buffer`: `any`; `original`: \{ `height`: `any`; `width`: `any`; \}; \}\>
+
+the JPEG, and the size of the original

@@ -3,19 +3,21 @@ title: "NativeFlowButton"
 description: "A native flow button."
 ---
 
-> **NativeFlowButton**: \{ `id`: `string`; `text`: `string`; `type`: `"quick_reply"`; \} \| \{ `merchantUrl?`: `string`; `text`: `string`; `type`: `"cta_url"`; `url`: `string`; \} \| \{ `phoneNumber`: `string`; `text`: `string`; `type`: `"cta_call"`; \} \| \{ `code`: `string`; `text`: `string`; `type`: `"cta_copy"`; \} \| \{ `sections`: [`NativeFlowListSection`](/api-reference/type-aliases/NativeFlowListSection)[]; `title`: `string`; `type`: `"single_select"`; \} \| \{ `text?`: `string`; `type`: `"send_location"`; \} \| \{ `buttonParamsJson?`: `string`; `name`: `string`; `params?`: `Record`\<`string`, `unknown`\>; \}
+> **NativeFlowButton**: [`PaymentButton`](/api-reference/type-aliases/PaymentButton) \| \{ `id`: `string`; `text`: `string`; `type`: `"quick_reply"`; \} \| \{ `merchantUrl?`: `string`; `text`: `string`; `type`: `"cta_url"`; `url`: `string`; `webview?`: `boolean`; \} \| \{ `phoneNumber`: `string`; `text`: `string`; `type`: `"cta_call"`; \} \| \{ `code`: `string`; `text`: `string`; `type`: `"cta_copy"`; \} \| \{ `sections`: [`NativeFlowListSection`](/api-reference/type-aliases/NativeFlowListSection)[]; `title`: `string`; `type`: `"single_select"`; \} \| \{ `text?`: `string`; `type`: `"send_location"`; \} \| \{ `buttonParamsJson?`: `string`; `name`: `string`; `params?`: `Record`\<`string`, `unknown`\>; \}
 
-Defined in: [baileys/src/Types/Interactive.ts:47](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L47)
+Defined in: [baileys/src/Types/Interactive.ts:61](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L61)
 
 A native flow button.
 
 The typed variants build `buttonParamsJson` for you. Use `{ name, buttonParamsJson }` (or
-`{ name, params }`) for any other flow, for example `review_and_pay` or `galaxy_message`.
+`{ name, params }`) for any other flow, for example `galaxy_message`.
 
-WhatsApp shows either quick replies only (up to 10) or call-to-action buttons only (up to 3).
-Mixing the two in one message makes it unrenderable.
+WhatsApp Web shows either quick replies only (up to 10) or call-to-action buttons only (up to 3).
+Mixing the two in one message makes WhatsApp Web refuse it.
 
 ## Type declaration
+
+[`PaymentButton`](/api-reference/type-aliases/PaymentButton)
 
 \{ `id`: `string`; `text`: `string`; `type`: `"quick_reply"`; \}
 
@@ -23,23 +25,31 @@ Mixing the two in one message makes it unrenderable.
 
 > **id**: `string`
 
+The ID you get back when someone taps the button.
+
 ### text
 
 > **text**: `string`
+
+The text on the button.
 
 ### type
 
 > **type**: `"quick_reply"`
 
-\{ `merchantUrl?`: `string`; `text`: `string`; `type`: `"cta_url"`; `url`: `string`; \}
+\{ `merchantUrl?`: `string`; `text`: `string`; `type`: `"cta_url"`; `url`: `string`; `webview?`: `boolean`; \}
 
 ### merchantUrl?
 
 > `optional` **merchantUrl**: `string`
 
+The link of the business, if it is different.
+
 ### text
 
 > **text**: `string`
+
+The text on the button.
 
 ### type
 
@@ -49,15 +59,27 @@ Mixing the two in one message makes it unrenderable.
 
 > **url**: `string`
 
+The link to open.
+
+### webview?
+
+> `optional` **webview**: `boolean`
+
+Asks WhatsApp to open the page inside the app instead of the browser.
+
 \{ `phoneNumber`: `string`; `text`: `string`; `type`: `"cta_call"`; \}
 
 ### phoneNumber
 
 > **phoneNumber**: `string`
 
+The number to call.
+
 ### text
 
 > **text**: `string`
+
+The text on the button.
 
 ### type
 
@@ -69,9 +91,13 @@ Mixing the two in one message makes it unrenderable.
 
 > **code**: `string`
 
+The text to copy.
+
 ### text
 
 > **text**: `string`
+
+The text on the button.
 
 ### type
 
@@ -83,9 +109,13 @@ Mixing the two in one message makes it unrenderable.
 
 > **sections**: [`NativeFlowListSection`](/api-reference/type-aliases/NativeFlowListSection)[]
 
+The rows to pick from, in groups.
+
 ### title
 
 > **title**: `string`
+
+The text on the button that opens the list.
 
 ### type
 
@@ -97,6 +127,8 @@ Mixing the two in one message makes it unrenderable.
 
 > `optional` **text**: `string`
 
+The text on the button.
+
 ### type
 
 > **type**: `"send_location"`
@@ -107,10 +139,16 @@ Mixing the two in one message makes it unrenderable.
 
 > `optional` **buttonParamsJson**: `string`
 
+The flow's parameters as JSON. Used instead of `params` when both are set.
+
 ### name
 
 > **name**: `string`
 
+The name of the flow, for example `review_and_pay`.
+
 ### params?
 
 > `optional` **params**: `Record`\<`string`, `unknown`\>
+
+The flow's parameters.

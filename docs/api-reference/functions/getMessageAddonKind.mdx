@@ -1,18 +1,24 @@
 ---
 title: "getMessageAddonKind"
-description: "Function getMessageAddonKind in the Baileys API."
+description: "Tells what kind of addon a message is."
 ---
 
-> **getMessageAddonKind**(`message`): `undefined` \| `"pollAddOption"` \| `"pollVote"` \| `"encReaction"` \| `"encComment"` \| `"eventResponse"` \| `"eventEdit"` \| `"messageEdit"` \| `"pollEdit"`
+> **getMessageAddonKind**(`message`): `undefined` \| `"pollAddOption"` \| `"pollVote"` \| `"eventResponse"` \| `"eventEdit"` \| `"encReaction"` \| `"encComment"` \| `"messageEdit"` \| `"pollEdit"`
 
-Defined in: [baileys/src/Utils/message-addon.ts:142](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L142)
+Defined in: [baileys/src/Utils/message-addon.ts:160](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L160)
+
+Tells what kind of addon a message is.
 
 ## Parameters
 
 ### message
 
+the content
+
 `undefined` | `null` | `IMessage`
 
 ## Returns
 
-`undefined` \| `"pollAddOption"` \| `"pollVote"` \| `"encReaction"` \| `"encComment"` \| `"eventResponse"` \| `"eventEdit"` \| `"messageEdit"` \| `"pollEdit"`
+`undefined` \| `"pollAddOption"` \| `"pollVote"` \| `"eventResponse"` \| `"eventEdit"` \| `"encReaction"` \| `"encComment"` \| `"messageEdit"` \| `"pollEdit"`
+
+the kind, or `undefined` if it isn't one

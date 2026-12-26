@@ -1,18 +1,24 @@
 ---
 title: "jidDecode"
-description: "Function jidDecode in the Baileys API."
+description: "Takes a JID apart."
 ---
 
 > **jidDecode**(`jid`): `undefined` \| [`FullJid`](/api-reference/type-aliases/FullJid)
 
-Defined in: [baileys/src/WABinary/jid-utils.ts:55](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L55)
+Defined in: [baileys/src/WABinary/jid-utils.ts:100](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L100)
+
+Takes a JID apart.
 
 ## Parameters
 
 ### jid
+
+the JID
 
 `undefined` | `string`
 
 ## Returns
 
 `undefined` \| [`FullJid`](/api-reference/type-aliases/FullJid)
+
+its parts, or `undefined` if it isn't a JID

@@ -5,7 +5,7 @@ description: "Verifies the certificate chain the server sends in its Noise hello
 
 > **verifyNoiseCertificateChain**(`certChain`, `serverStaticKey`, `root`): `void`
 
-Defined in: [baileys/src/Utils/noise-handler.ts:68](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/noise-handler.ts#L68)
+Defined in: [baileys/src/Utils/noise-handler.ts:79](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/noise-handler.ts#L79)
 
 Verifies the certificate chain the server sends in its Noise hello, the same way
 WhatsApp Web does (WAVerifyChainCertificateWA6):
@@ -21,14 +21,24 @@ Throws a Boom with status 400 when any check fails.
 
 `Uint8Array`
 
+the certificates, as WhatsApp sent them
+
 ### serverStaticKey
 
 `Uint8Array`
+
+the server's key in this handshake
 
 ### root
 
 [`NoiseCertificateRoot`](/api-reference/type-aliases/NoiseCertificateRoot) = `...`
 
+the root to trust; WhatsApp's by default
+
 ## Returns
 
 `void`
+
+## Throws
+
+`Boom` 400 if a check fails

@@ -1,20 +1,24 @@
 ---
 title: "getContentType"
-description: "Get the key to access the true type of content"
+description: "Tells what kind of message it is."
 ---
 
 > **getContentType**(`content`): `undefined` \| keyof IMessage
 
-Defined in: [baileys/src/Utils/messages.ts:981](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L981)
+Defined in: [baileys/src/Utils/messages.ts:1623](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1623)
 
-Get the key to access the true type of content
+Tells what kind of message it is.
 
 ## Parameters
 
 ### content
+
+the content
 
 `undefined` | `IMessage`
 
 ## Returns
 
 `undefined` \| keyof IMessage
+
+the name of the field that is set, for example `'imageMessage'`

@@ -1,18 +1,24 @@
 ---
 title: "getCompanionWebClientType"
-description: "Function getCompanionWebClientType in the Baileys API."
+description: "Finds WhatsApp's number for a browser option."
 ---
 
-> **getCompanionWebClientType**(`__namedParameters`): [`CompanionWebClientType`](/api-reference/enumerations/CompanionWebClientType)
+> **getCompanionWebClientType**(`browser`): [`CompanionWebClientType`](/api-reference/enumerations/CompanionWebClientType)
 
-Defined in: [baileys/src/Utils/companion-reg-client-utils.ts:25](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/companion-reg-client-utils.ts#L25)
+Defined in: [baileys/src/Utils/companion-reg-client-utils.ts:42](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/companion-reg-client-utils.ts#L42)
+
+Finds WhatsApp's number for a `browser` option.
 
 ## Parameters
 
-### \_\_namedParameters
+### browser
 
 [`WABrowserDescription`](/api-reference/type-aliases/WABrowserDescription)
+
+the option
 
 ## Returns
 
 [`CompanionWebClientType`](/api-reference/enumerations/CompanionWebClientType)
+
+the number

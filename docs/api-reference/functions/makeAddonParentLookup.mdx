@@ -1,13 +1,13 @@
 ---
 title: "makeAddonParentLookup"
-description: "Adapt the socket's getMessage config hook to MessageAddonDeps.getParent"
+description: "Makes getParent of MessageAddonDeps from the getMessage of your config."
 ---
 
 > **makeAddonParentLookup**(`getMessage`): (`key`) => `Promise`\<`undefined` \| [`MessageAddonParent`](/api-reference/interfaces/MessageAddonParent)\>
 
-Defined in: [baileys/src/Utils/message-addon.ts:184](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L184)
+Defined in: [baileys/src/Utils/message-addon.ts:237](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L237)
 
-Adapt the socket's `getMessage` config hook to `MessageAddonDeps.getParent`
+Makes `getParent` of [MessageAddonDeps](/api-reference/interfaces/MessageAddonDeps) from the `getMessage` of your config.
 
 ## Parameters
 
@@ -15,9 +15,13 @@ Adapt the socket's `getMessage` config hook to `MessageAddonDeps.getParent`
 
 (`key`) => `Promise`\<`undefined` \| `IMessage`\>
 
+finds a stored message by its key
+
 ## Returns
 
 `Function`
+
+the function
 
 ### Parameters
 

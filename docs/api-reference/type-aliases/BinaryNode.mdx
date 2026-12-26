@@ -1,23 +1,22 @@
 ---
 title: "BinaryNode"
-description: "the binary node WA uses internally for communication"
+description: "A stanza, or a part of one: what WhatsApp and Baileys send each other."
 ---
 
 > **BinaryNode**: `object`
 
-Defined in: [baileys/src/WABinary/types.ts:9](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/types.ts#L9)
+Defined in: [baileys/src/WABinary/types.ts:6](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/types.ts#L6)
 
-the binary node WA uses internally for communication
-
-this is manipulated soley as an object and it does not have any functions.
-This is done for easy serialization, to prevent running into issues with prototypes &
-to maintain functional code structure
+A stanza, or a part of one: what WhatsApp and Baileys send each other. Works like an XML element. It is a plain
+object, so you can save it as it is.
 
 ## Type declaration
 
 ### attrs
 
 > **attrs**: `object`
+
+The attributes.
 
 #### Index Signature
 
@@ -27,6 +26,10 @@ to maintain functional code structure
 
 > `optional` **content**: [`BinaryNode`](/api-reference/type-aliases/BinaryNode)[] \| `string` \| `Uint8Array`
 
+What is inside: more nodes, text or bytes.
+
 ### tag
 
 > **tag**: `string`
+
+The name, such as `message` or `iq`.

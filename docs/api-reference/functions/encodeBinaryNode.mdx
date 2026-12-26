@@ -1,11 +1,13 @@
 ---
 title: "encodeBinaryNode"
-description: "Function encodeBinaryNode in the Baileys API."
+description: "Turns a node into bytes."
 ---
 
-> **encodeBinaryNode**(`node`, `opts`, `buffer`): `Buffer`
+> **encodeBinaryNode**(`node`, `opts`, `buffer`?): `Buffer`
 
-Defined in: [baileys/src/WABinary/encode.ts:47](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/encode.ts#L47)
+Defined in: [baileys/src/WABinary/encode.ts:343](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/encode.ts#L343)
+
+Turns a node into bytes.
 
 ## Parameters
 
@@ -13,14 +15,22 @@ Defined in: [baileys/src/WABinary/encode.ts:47](https://github.com/WhiskeySocket
 
 [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
 
+the node
+
 ### opts
 
 `Pick`\<`__module`, `"TAGS"` \| `"TOKEN_MAP"`\> = `constants`
 
-### buffer
+the tables to use
 
-`number`[] = `...`
+### buffer?
+
+`number`[]
+
+what to write in front
 
 ## Returns
 
 `Buffer`
+
+the bytes

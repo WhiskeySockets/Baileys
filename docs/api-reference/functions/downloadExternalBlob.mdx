@@ -1,11 +1,13 @@
 ---
 title: "downloadExternalBlob"
-description: "Function downloadExternalBlob in the Baileys API."
+description: "Downloads and decrypts app state that is too large to be sent in a stanza."
 ---
 
 > **downloadExternalBlob**(`blob`, `options`, `host`?): `Promise`\<`Buffer`\<`ArrayBuffer`\>\>
 
-Defined in: [baileys/src/Utils/chat-utils.ts:476](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L476)
+Defined in: [baileys/src/Utils/chat-utils.ts:559](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L559)
+
+Downloads and decrypts app state that is too large to be sent in a stanza.
 
 ## Parameters
 
@@ -13,14 +15,22 @@ Defined in: [baileys/src/Utils/chat-utils.ts:476](https://github.com/WhiskeySock
 
 `IExternalBlobReference`
 
+where it is
+
 ### options
 
 `RequestInit`
+
+options for the download
 
 ### host?
 
 `string`
 
+the server to download from
+
 ## Returns
 
 `Promise`\<`Buffer`\<`ArrayBuffer`\>\>
+
+the bytes

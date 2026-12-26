@@ -1,11 +1,14 @@
 ---
 title: "NewChatMessageCapInfo"
-description: "Type Alias NewChatMessageCapInfo in the Baileys API."
+description: "How many messages the account may send to new chats, and how many it has sent."
 ---
 
 > **NewChatMessageCapInfo**: `object`
 
-Defined in: [baileys/src/Types/State.ts:116](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L116)
+Defined in: [baileys/src/Types/State.ts:176](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L176)
+
+How many messages the account may send to new chats, and how many it has sent.
+The numbers come from WhatsApp unchanged and can be negative. Use `getNewChatQuota` to read them.
 
 ## Type declaration
 
@@ -13,30 +16,46 @@ Defined in: [baileys/src/Types/State.ts:116](https://github.com/WhiskeySockets/B
 
 > `optional` **capping\_status**: [`NewChatMessageCappingStatusType`](/api-reference/enumerations/NewChatMessageCappingStatusType)
 
+How close the account is to the limit.
+
 ### cycle\_end\_timestamp?
 
 > `optional` **cycle\_end\_timestamp**: `string`
+
+When the cycle ends and the count starts again, in Unix seconds.
 
 ### cycle\_start\_timestamp?
 
 > `optional` **cycle\_start\_timestamp**: `string`
 
+When the cycle started, in Unix seconds.
+
 ### mv\_status?
 
 > `optional` **mv\_status**: [`NewChatMessageCappingMVStatusType`](/api-reference/enumerations/NewChatMessageCappingMVStatusType)
+
+The status of the `MV` upgrade.
 
 ### ote\_status?
 
 > `optional` **ote\_status**: [`NewChatMessageCappingOTEStatusType`](/api-reference/enumerations/NewChatMessageCappingOTEStatusType)
 
+Whether the account can ask for more messages in this cycle.
+
 ### server\_sent\_timestamp?
 
 > `optional` **server\_sent\_timestamp**: `string`
+
+When WhatsApp sent this, in Unix seconds.
 
 ### total\_quota?
 
 > `optional` **total\_quota**: `number`
 
+How many messages the account may send to new chats in this cycle. `-1` with the status `NONE` means there is no limit.
+
 ### used\_quota?
 
 > `optional` **used\_quota**: `number`
+
+How many of them it has sent.

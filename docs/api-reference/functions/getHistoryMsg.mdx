@@ -1,11 +1,13 @@
 ---
 title: "getHistoryMsg"
-description: "Function getHistoryMsg in the Baileys API."
+description: "Finds the notification of chat history in a message."
 ---
 
 > **getHistoryMsg**(`message`): `IHistorySyncNotification`
 
-Defined in: [baileys/src/Utils/history.ts:162](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/history.ts#L162)
+Defined in: [baileys/src/Utils/history.ts:348](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/history.ts#L348)
+
+Finds the notification of chat history in a message.
 
 ## Parameters
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/Utils/history.ts:162](https://github.com/WhiskeySockets
 
 `IMessage`
 
+the content
+
 ## Returns
 
 `IHistorySyncNotification`
+
+the notification, or `undefined` if there is none

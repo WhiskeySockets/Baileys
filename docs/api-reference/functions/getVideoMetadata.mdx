@@ -5,7 +5,7 @@ description: "Reads the duration & display size of an MP4/MOV video from its moo
 
 > **getVideoMetadata**(`filePath`): `Promise`\<`undefined` \| \{ `height?`: `number`; `seconds?`: `number`; `width?`: `number`; \}\>
 
-Defined in: [baileys/src/Utils/messages-media.ts:460](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L460)
+Defined in: [baileys/src/Utils/messages-media.ts:598](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L598)
 
 Reads the duration & display size of an MP4/MOV video from its `moov` box,
 without loading the file into memory or needing ffmpeg.
@@ -15,8 +15,12 @@ Returns undefined if the file is not an MP4/MOV or carries neither value.
 
 ### filePath
 
-`string`
+the video, or its content
+
+`string` | `Buffer`\<`ArrayBufferLike`\>
 
 ## Returns
 
 `Promise`\<`undefined` \| \{ `height?`: `number`; `seconds?`: `number`; `width?`: `number`; \}\>
+
+the seconds, width and height, or `undefined`

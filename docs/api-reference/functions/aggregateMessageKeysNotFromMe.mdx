@@ -1,13 +1,13 @@
 ---
 title: "aggregateMessageKeysNotFromMe"
-description: "Given a list of message keys, aggregates them by chat & sender."
+description: "Groups the keys of other people's messages by chat and sender, for sending receipts."
 ---
 
 > **aggregateMessageKeysNotFromMe**(`keys`): `object`[]
 
-Defined in: [baileys/src/Utils/messages.ts:1253](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1253)
+Defined in: [baileys/src/Utils/messages.ts:1999](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1999)
 
-Given a list of message keys, aggregates them by chat & sender. Useful for sending read receipts in bulk
+Groups the keys of other people's messages by chat and sender, for sending receipts.
 
 ## Parameters
 
@@ -15,6 +15,10 @@ Given a list of message keys, aggregates them by chat & sender. Useful for sendi
 
 [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)[]
 
+the messages
+
 ## Returns
 
 `object`[]
+
+one entry per chat and sender, with the message IDs

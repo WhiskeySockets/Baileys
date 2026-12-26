@@ -1,11 +1,13 @@
 ---
 title: "generateProfilePicture"
-description: "Function generateProfilePicture in the Baileys API."
+description: "Cuts and scales an image for a profile picture."
 ---
 
 > **generateProfilePicture**(`mediaUpload`, `dimensions`?): `Promise`\<\{ `img`: `Buffer`\<`ArrayBufferLike`\>; \}\>
 
-Defined in: [baileys/src/Utils/messages-media.ts:222](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L222)
+Defined in: [baileys/src/Utils/messages-media.ts:297](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L297)
+
+Cuts and scales an image for a profile picture. Needs `sharp` or `jimp`.
 
 ## Parameters
 
@@ -13,7 +15,11 @@ Defined in: [baileys/src/Utils/messages-media.ts:222](https://github.com/Whiskey
 
 [`WAMediaUpload`](/api-reference/type-aliases/WAMediaUpload)
 
+the image
+
 ### dimensions?
+
+the new size; 640×640 by default
 
 #### height
 
@@ -26,3 +32,5 @@ Defined in: [baileys/src/Utils/messages-media.ts:222](https://github.com/Whiskey
 ## Returns
 
 `Promise`\<\{ `img`: `Buffer`\<`ArrayBufferLike`\>; \}\>
+
+the JPEG

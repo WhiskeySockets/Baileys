@@ -1,0 +1,30 @@
+---
+title: "CaptionEditOptions"
+description: "A new caption for a photo, video or file you sent."
+---
+
+> **CaptionEditOptions**: `object`
+
+Defined in: [baileys/src/Types/Message.ts:792](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L792)
+
+A new caption for a photo, video or file you sent. The file itself is not sent again.
+
+## Type declaration
+
+### caption
+
+> **caption**: `string`
+
+The new caption. It can't be empty, because WhatsApp ignores an edit without one.
+
+### key
+
+> **key**: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
+
+The message to change. You can edit your own messages for about 15 minutes.
+
+### mediaType
+
+> **mediaType**: `"image"` \| `"video"` \| `"document"`
+
+What the message is.

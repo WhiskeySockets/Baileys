@@ -1,11 +1,13 @@
 ---
 title: "MediaDownloadOptions"
-description: "Type Alias MediaDownloadOptions in the Baileys API."
+description: "How to download a file."
 ---
 
 > **MediaDownloadOptions**: `object`
 
-Defined in: [baileys/src/Utils/messages-media.ts:871](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L871)
+Defined in: [baileys/src/Utils/messages-media.ts:998](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L998)
+
+How to download a file.
 
 ## Type declaration
 
@@ -15,9 +17,18 @@ Defined in: [baileys/src/Utils/messages-media.ts:871](https://github.com/Whiskey
 
 Optional Node http/https Agent (e.g. SocksProxyAgent) for downloading media.
 
+### allowUnencrypted?
+
+> `optional` **allowUnencrypted**: `boolean`
+
+Download media without a `mediaKey` as it is. Only channel media is stored unencrypted, so
+don't set this for anything else. `downloadMediaMessage` ignores it and goes by the message's chat.
+
 ### endByte?
 
 > `optional` **endByte**: `number`
+
+Where to stop.
 
 ### host?
 
@@ -29,6 +40,10 @@ Optional media host override; falls back to DEF_MEDIA_HOST when not provided.
 
 > `optional` **options**: `RequestInit`
 
+Options for the request.
+
 ### startByte?
 
 > `optional` **startByte**: `number`
+
+The first byte to download.

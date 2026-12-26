@@ -1,8 +1,78 @@
 ---
 title: "IdentityChangeResult"
-description: "Type Alias IdentityChangeResult in the Baileys API."
+description: "What was done about a changed security code."
 ---
 
 > **IdentityChangeResult**: \{ `action`: `"no_identity_node"`; \} \| \{ `action`: `"invalid_notification"`; \} \| \{ `action`: `"skipped_companion_device"`; `device`: `number`; \} \| \{ `action`: `"skipped_self_primary"`; \} \| \{ `action`: `"debounced"`; \} \| \{ `action`: `"skipped_offline"`; \} \| \{ `action`: `"skipped_no_session"`; \} \| \{ `action`: `"session_refreshed"`; \} \| \{ `action`: `"session_refresh_failed"`; `error`: `unknown`; \}
 
-Defined in: [baileys/src/Utils/identity-change-handler.ts:6](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/identity-change-handler.ts#L6)
+Defined in: [baileys/src/Utils/identity-change-handler.ts:7](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/identity-change-handler.ts#L7)
+
+What was done about a changed security code. `action` tells which case it was.
+
+## Type declaration
+
+\{ `action`: `"no_identity_node"`; \}
+
+### action
+
+> **action**: `"no_identity_node"`
+
+\{ `action`: `"invalid_notification"`; \}
+
+### action
+
+> **action**: `"invalid_notification"`
+
+\{ `action`: `"skipped_companion_device"`; `device`: `number`; \}
+
+### action
+
+> **action**: `"skipped_companion_device"`
+
+### device
+
+> **device**: `number`
+
+The device it was about.
+
+\{ `action`: `"skipped_self_primary"`; \}
+
+### action
+
+> **action**: `"skipped_self_primary"`
+
+\{ `action`: `"debounced"`; \}
+
+### action
+
+> **action**: `"debounced"`
+
+\{ `action`: `"skipped_offline"`; \}
+
+### action
+
+> **action**: `"skipped_offline"`
+
+\{ `action`: `"skipped_no_session"`; \}
+
+### action
+
+> **action**: `"skipped_no_session"`
+
+\{ `action`: `"session_refreshed"`; \}
+
+### action
+
+> **action**: `"session_refreshed"`
+
+\{ `action`: `"session_refresh_failed"`; `error`: `unknown`; \}
+
+### action
+
+> **action**: `"session_refresh_failed"`
+
+### error
+
+> **error**: `unknown`
+
+The error.

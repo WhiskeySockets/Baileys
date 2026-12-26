@@ -1,11 +1,13 @@
 ---
 title: "pendingScheduledMessageCacheKey"
-description: "Function pendingScheduledMessageCacheKey in the Baileys API."
+description: "Where scheduledMessageCache keeps a message that waits for its key."
 ---
 
 > **pendingScheduledMessageCacheKey**(`revealKeyId`): `string`
 
-Defined in: [baileys/src/Utils/scheduled-messages.ts:107](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L107)
+Defined in: [baileys/src/Utils/scheduled-messages.ts:132](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L132)
+
+Where `scheduledMessageCache` keeps a message that waits for its key.
 
 ## Parameters
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/Utils/scheduled-messages.ts:107](https://github.com/Whi
 
 `string`
 
+the key's ID
+
 ## Returns
 
 `string`
+
+the cache key

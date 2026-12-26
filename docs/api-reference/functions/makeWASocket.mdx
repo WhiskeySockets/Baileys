@@ -1,11 +1,13 @@
 ---
 title: "makeWASocket"
-description: "Function makeWASocket in the Baileys API."
+description: "Creates a socket and connects it to WhatsApp."
 ---
 
-> **makeWASocket**(`config`): `object` & `object`
+> **makeWASocket**(`config`): [`WASocket`](/api-reference/type-aliases/WASocket)
 
-Defined in: [baileys/src/Socket/index.ts:6](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Socket/index.ts#L6)
+Defined in: [baileys/src/Socket/index.ts:20](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Socket/index.ts#L20)
+
+Creates a socket and connects it to WhatsApp.
 
 ## Parameters
 
@@ -13,6 +15,23 @@ Defined in: [baileys/src/Socket/index.ts:6](https://github.com/WhiskeySockets/Ba
 
 [`UserFacingSocketConfig`](/api-reference/type-aliases/UserFacingSocketConfig)
 
+only `auth` is required; see [SocketConfig](/api-reference/type-aliases/SocketConfig) for every option and
+[DEFAULT\_CONNECTION\_CONFIG](/api-reference/variables/DEFAULT_CONNECTION_CONFIG) for the defaults
+
 ## Returns
 
-`object` & `object`
+[`WASocket`](/api-reference/type-aliases/WASocket)
+
+the socket
+
+## Example
+
+```ts
+const { state, saveCreds } = await useMultiFileAuthState('auth')
+const sock = makeWASocket({ auth: state })
+sock.ev.on('creds.update', saveCreds)
+```
+
+## See
+
+https://baileys.wiki/quickstart

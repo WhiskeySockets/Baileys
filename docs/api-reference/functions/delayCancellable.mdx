@@ -1,11 +1,13 @@
 ---
 title: "delayCancellable"
-description: "Function delayCancellable in the Baileys API."
+description: "Waits, and can be stopped early."
 ---
 
 > **delayCancellable**(`ms`): `object`
 
-Defined in: [baileys/src/Utils/generics.ts:138](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L138)
+Defined in: [baileys/src/Utils/generics.ts:229](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L229)
+
+Waits, and can be stopped early.
 
 ## Parameters
 
@@ -13,9 +15,13 @@ Defined in: [baileys/src/Utils/generics.ts:138](https://github.com/WhiskeySocket
 
 `number`
 
+how long, in milliseconds
+
 ## Returns
 
 `object`
+
+the promise in `delay`, and `cancel()`, which rejects it
 
 ### cancel()
 

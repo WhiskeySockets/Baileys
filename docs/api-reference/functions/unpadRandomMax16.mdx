@@ -1,18 +1,28 @@
 ---
 title: "unpadRandomMax16"
-description: "Function unpadRandomMax16 in the Baileys API."
+description: "Removes the padding of a decrypted message."
 ---
 
 > **unpadRandomMax16**(`e`): `Uint8Array`\<`ArrayBuffer`\>
 
-Defined in: [baileys/src/Utils/generics.ts:71](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L71)
+Defined in: [baileys/src/Utils/generics.ts:104](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L104)
+
+Removes the padding of a decrypted message.
 
 ## Parameters
 
 ### e
+
+the message with padding
 
 `Uint8Array`\<`ArrayBufferLike`\> | `Buffer`\<`ArrayBufferLike`\>
 
 ## Returns
 
 `Uint8Array`\<`ArrayBuffer`\>
+
+the message without it
+
+## Throws
+
+`Error` if the message is empty or the padding is longer than the message

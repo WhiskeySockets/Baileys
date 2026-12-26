@@ -1,13 +1,13 @@
 ---
 title: "PendingScheduledMessage"
-description: "A scheduled message whose reveal key has not arrived yet, kept in scheduledMessageCache"
+description: "A scheduled message whose reveal key has not arrived yet, kept in scheduledMessageCache."
 ---
 
 > **PendingScheduledMessage**: `object`
 
-Defined in: [baileys/src/Utils/scheduled-messages.ts:92](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L92)
+Defined in: [baileys/src/Utils/scheduled-messages.ts:107](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L107)
 
-A scheduled message whose reveal key has not arrived yet, kept in `scheduledMessageCache`
+A scheduled message whose reveal key has not arrived yet, kept in `scheduledMessageCache`.
 
 ## Type declaration
 
@@ -15,38 +15,46 @@ A scheduled message whose reveal key has not arrived yet, kept in `scheduledMess
 
 > **encIv**: `string`
 
-base64
+In base64.
 
 ### encPayload
 
 > **encPayload**: `string`
 
-base64
+In base64.
 
 ### key
 
 > **key**: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
 
+The message.
+
 ### outerMessageSecret?
 
 > `optional` **outerMessageSecret**: `string`
 
-base64
+In base64.
 
 ### pushName?
 
 > `optional` **pushName**: `string` \| `null`
 
+The sender's name.
+
 ### revealKey?
 
 > `optional` **revealKey**: `string`
 
-base64; only for messages you scheduled from your phone
+base64; only for messages you scheduled from your phone.
 
 ### scheduledTimestamp
 
 > **scheduledTimestamp**: `number`
 
+When it goes out, in Unix seconds.
+
 ### verifiedBizName?
 
 > `optional` **verifiedBizName**: `string` \| `null`
+
+The sender's verified business name.

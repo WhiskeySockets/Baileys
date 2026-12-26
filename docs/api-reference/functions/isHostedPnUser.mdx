@@ -1,20 +1,24 @@
 ---
 title: "isHostedPnUser"
-description: "is the jid a hosted PN"
+description: "Tells whether a JID is a business hosted by Meta, by phone number."
 ---
 
 > **isHostedPnUser**(`jid`): `undefined` \| `boolean`
 
-Defined in: [baileys/src/WABinary/jid-utils.ts:105](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L105)
+Defined in: [baileys/src/WABinary/jid-utils.ts:197](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L197)
 
-is the jid a hosted PN
+Tells whether a JID is a business hosted by Meta, by phone number.
 
 ## Parameters
 
 ### jid
+
+the JID
 
 `undefined` | `string`
 
 ## Returns
 
 `undefined` \| `boolean`
+
+whether it ends in `@hosted`

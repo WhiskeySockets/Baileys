@@ -1,13 +1,13 @@
 ---
 title: "sentScheduledMessageCacheKey"
-description: "maps the ID of a scheduled message you sent to its reveal key ID, kept in scheduledMessageCache"
+description: "Where scheduledMessageCache keeps the key ID of a message you scheduled."
 ---
 
 > **sentScheduledMessageCacheKey**(`chatJid`, `messageId`): `string`
 
-Defined in: [baileys/src/Utils/scheduled-messages.ts:111](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L111)
+Defined in: [baileys/src/Utils/scheduled-messages.ts:148](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L148)
 
-maps the ID of a scheduled message you sent to its reveal key ID, kept in `scheduledMessageCache`
+Where `scheduledMessageCache` keeps the key ID of a message you scheduled.
 
 ## Parameters
 
@@ -15,10 +15,16 @@ maps the ID of a scheduled message you sent to its reveal key ID, kept in `sched
 
 `string`
 
+the chat
+
 ### messageId
 
 `string`
 
+the message's ID
+
 ## Returns
 
 `string`
+
+the cache key

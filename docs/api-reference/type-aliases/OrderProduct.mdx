@@ -1,11 +1,13 @@
 ---
 title: "OrderProduct"
-description: "Type Alias OrderProduct in the Baileys API."
+description: "A product in an order."
 ---
 
 > **OrderProduct**: `object`
 
-Defined in: [baileys/src/Types/Product.ts:61](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L61)
+Defined in: [baileys/src/Types/Product.ts:109](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L109)
+
+A product in an order.
 
 ## Type declaration
 
@@ -13,22 +15,46 @@ Defined in: [baileys/src/Types/Product.ts:61](https://github.com/WhiskeySockets/
 
 > **currency**: `string`
 
+The currency's code, for example `'EUR'`.
+
 ### id
 
 > **id**: `string`
+
+The product's ID.
 
 ### imageUrl
 
 > **imageUrl**: `string`
 
+A link to the product's image.
+
 ### name
 
 > **name**: `string`
+
+The product's name.
 
 ### price
 
 > **price**: `number`
 
+The price of one, times 1000: `6500` is 6.50.
+
+### properties?
+
+> `optional` **properties**: [`ProductVariantProperty`](/api-reference/type-aliases/ProductVariantProperty)[]
+
+Selected variant options, if present.
+
 ### quantity
 
 > **quantity**: `number`
+
+How many were ordered.
+
+### thumbnailId?
+
+> `optional` **thumbnailId**: `string`
+
+ID of the first product image.

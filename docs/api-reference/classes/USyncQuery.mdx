@@ -1,9 +1,12 @@
 ---
 title: "USyncQuery"
-description: "Class USyncQuery in the Baileys API."
+description: "A question to WhatsApp about some users, such as which devices they have."
 ---
 
-Defined in: [baileys/src/WAUSync/USyncQuery.ts:21](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L21)
+Defined in: [baileys/src/WAUSync/USyncQuery.ts:50](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L50)
+
+A question to WhatsApp about some users, such as which devices they have. Send it with
+`sock.executeUSyncQuery()`.
 
 ## Constructors
 
@@ -11,7 +14,7 @@ Defined in: [baileys/src/WAUSync/USyncQuery.ts:21](https://github.com/WhiskeySoc
 
 > **new USyncQuery**(): [`USyncQuery`](/api-reference/classes/USyncQuery)
 
-Defined in: [baileys/src/WAUSync/USyncQuery.ts:27](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L27)
+Defined in: [baileys/src/WAUSync/USyncQuery.ts:60](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L60)
 
 #### Returns
 
@@ -23,7 +26,9 @@ Defined in: [baileys/src/WAUSync/USyncQuery.ts:27](https://github.com/WhiskeySoc
 
 > **context**: `string`
 
-Defined in: [baileys/src/WAUSync/USyncQuery.ts:24](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L24)
+Defined in: [baileys/src/WAUSync/USyncQuery.ts:56](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L56)
+
+Why you ask. `'interactive'` by default.
 
 ***
 
@@ -31,7 +36,9 @@ Defined in: [baileys/src/WAUSync/USyncQuery.ts:24](https://github.com/WhiskeySoc
 
 > **mode**: `string`
 
-Defined in: [baileys/src/WAUSync/USyncQuery.ts:25](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L25)
+Defined in: [baileys/src/WAUSync/USyncQuery.ts:58](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L58)
+
+How to ask. `'query'` by default.
 
 ***
 
@@ -39,7 +46,9 @@ Defined in: [baileys/src/WAUSync/USyncQuery.ts:25](https://github.com/WhiskeySoc
 
 > **protocols**: `USyncQueryProtocol`[]
 
-Defined in: [baileys/src/WAUSync/USyncQuery.ts:22](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L22)
+Defined in: [baileys/src/WAUSync/USyncQuery.ts:52](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L52)
+
+What to ask.
 
 ***
 
@@ -47,7 +56,9 @@ Defined in: [baileys/src/WAUSync/USyncQuery.ts:22](https://github.com/WhiskeySoc
 
 > **users**: [`USyncUser`](/api-reference/classes/USyncUser)[]
 
-Defined in: [baileys/src/WAUSync/USyncQuery.ts:23](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L23)
+Defined in: [baileys/src/WAUSync/USyncQuery.ts:54](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L54)
+
+Who to ask about.
 
 ## Methods
 
@@ -55,11 +66,15 @@ Defined in: [baileys/src/WAUSync/USyncQuery.ts:23](https://github.com/WhiskeySoc
 
 > **parseUSyncQueryResult**(`result`): `undefined` \| [`USyncQueryResult`](/api-reference/type-aliases/USyncQueryResult)
 
-Defined in: [baileys/src/WAUSync/USyncQuery.ts:49](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L49)
+Defined in: [baileys/src/WAUSync/USyncQuery.ts:106](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L106)
+
+Reads WhatsApp's answer.
 
 #### Parameters
 
 ##### result
+
+the answer
 
 `undefined` | [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
 
@@ -67,29 +82,47 @@ Defined in: [baileys/src/WAUSync/USyncQuery.ts:49](https://github.com/WhiskeySoc
 
 `undefined` \| [`USyncQueryResult`](/api-reference/type-aliases/USyncQueryResult)
 
+the data, or `undefined` if the answer isn't a result
+
 ***
 
 ### withBotProfileProtocol()
 
 > **withBotProfileProtocol**(): [`USyncQuery`](/api-reference/classes/USyncQuery)
 
-Defined in: [baileys/src/WAUSync/USyncQuery.ts:125](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L125)
+Defined in: [baileys/src/WAUSync/USyncQuery.ts:222](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L222)
+
+Asks for the profile of each bot, as `bot` in the result.
 
 #### Returns
 
 [`USyncQuery`](/api-reference/classes/USyncQuery)
+
+the same query
 
 ***
 
 ### withContactProtocol()
 
-> **withContactProtocol**(): [`USyncQuery`](/api-reference/classes/USyncQuery)
+> **withContactProtocol**(`addressingMode`?): [`USyncQuery`](/api-reference/classes/USyncQuery)
 
-Defined in: [baileys/src/WAUSync/USyncQuery.ts:110](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L110)
+Defined in: [baileys/src/WAUSync/USyncQuery.ts:192](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L192)
+
+Asks whether each user is on WhatsApp, as `contact` in the result.
+
+#### Parameters
+
+##### addressingMode?
+
+[`USyncAddressingMode`](/api-reference/type-aliases/USyncAddressingMode)
+
+`'lid'` to get LIDs
 
 #### Returns
 
 [`USyncQuery`](/api-reference/classes/USyncQuery)
+
+the same query
 
 ***
 
@@ -97,7 +130,9 @@ Defined in: [baileys/src/WAUSync/USyncQuery.ts:110](https://github.com/WhiskeySo
 
 > **withContext**(`context`): [`USyncQuery`](/api-reference/classes/USyncQuery)
 
-Defined in: [baileys/src/WAUSync/USyncQuery.ts:39](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L39)
+Defined in: [baileys/src/WAUSync/USyncQuery.ts:84](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L84)
+
+Changes why you ask.
 
 #### Parameters
 
@@ -105,9 +140,13 @@ Defined in: [baileys/src/WAUSync/USyncQuery.ts:39](https://github.com/WhiskeySoc
 
 `string`
 
+for example `'interactive'`, `'background'` or `'message'`
+
 #### Returns
 
 [`USyncQuery`](/api-reference/classes/USyncQuery)
+
+the same query
 
 ***
 
@@ -115,11 +154,15 @@ Defined in: [baileys/src/WAUSync/USyncQuery.ts:39](https://github.com/WhiskeySoc
 
 > **withDeviceProtocol**(): [`USyncQuery`](/api-reference/classes/USyncQuery)
 
-Defined in: [baileys/src/WAUSync/USyncQuery.ts:105](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L105)
+Defined in: [baileys/src/WAUSync/USyncQuery.ts:181](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L181)
+
+Asks for each user's devices, as `devices` in the result.
 
 #### Returns
 
 [`USyncQuery`](/api-reference/classes/USyncQuery)
+
+the same query
 
 ***
 
@@ -127,11 +170,15 @@ Defined in: [baileys/src/WAUSync/USyncQuery.ts:105](https://github.com/WhiskeySo
 
 > **withDisappearingModeProtocol**(): [`USyncQuery`](/api-reference/classes/USyncQuery)
 
-Defined in: [baileys/src/WAUSync/USyncQuery.ts:120](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L120)
+Defined in: [baileys/src/WAUSync/USyncQuery.ts:212](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L212)
+
+Asks for each user's default timer for new chats, as `disappearing_mode` in the result.
 
 #### Returns
 
 [`USyncQuery`](/api-reference/classes/USyncQuery)
+
+the same query
 
 ***
 
@@ -139,11 +186,15 @@ Defined in: [baileys/src/WAUSync/USyncQuery.ts:120](https://github.com/WhiskeySo
 
 > **withLIDProtocol**(): [`USyncQuery`](/api-reference/classes/USyncQuery)
 
-Defined in: [baileys/src/WAUSync/USyncQuery.ts:130](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L130)
+Defined in: [baileys/src/WAUSync/USyncQuery.ts:232](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L232)
+
+Asks for each user's LID, as `lid` in the result.
 
 #### Returns
 
 [`USyncQuery`](/api-reference/classes/USyncQuery)
+
+the same query
 
 ***
 
@@ -151,7 +202,9 @@ Defined in: [baileys/src/WAUSync/USyncQuery.ts:130](https://github.com/WhiskeySo
 
 > **withMode**(`mode`): [`USyncQuery`](/api-reference/classes/USyncQuery)
 
-Defined in: [baileys/src/WAUSync/USyncQuery.ts:34](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L34)
+Defined in: [baileys/src/WAUSync/USyncQuery.ts:73](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L73)
+
+Changes how to ask.
 
 #### Parameters
 
@@ -159,9 +212,13 @@ Defined in: [baileys/src/WAUSync/USyncQuery.ts:34](https://github.com/WhiskeySoc
 
 `string`
 
+for example `'query'` or `'delta'`
+
 #### Returns
 
 [`USyncQuery`](/api-reference/classes/USyncQuery)
+
+the same query
 
 ***
 
@@ -169,11 +226,15 @@ Defined in: [baileys/src/WAUSync/USyncQuery.ts:34](https://github.com/WhiskeySoc
 
 > **withStatusProtocol**(): [`USyncQuery`](/api-reference/classes/USyncQuery)
 
-Defined in: [baileys/src/WAUSync/USyncQuery.ts:115](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L115)
+Defined in: [baileys/src/WAUSync/USyncQuery.ts:202](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L202)
+
+Asks for each user's About text, as `status` in the result.
 
 #### Returns
 
 [`USyncQuery`](/api-reference/classes/USyncQuery)
+
+the same query
 
 ***
 
@@ -181,7 +242,9 @@ Defined in: [baileys/src/WAUSync/USyncQuery.ts:115](https://github.com/WhiskeySo
 
 > **withUser**(`user`): [`USyncQuery`](/api-reference/classes/USyncQuery)
 
-Defined in: [baileys/src/WAUSync/USyncQuery.ts:44](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L44)
+Defined in: [baileys/src/WAUSync/USyncQuery.ts:95](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L95)
+
+Adds someone to ask about.
 
 #### Parameters
 
@@ -189,9 +252,13 @@ Defined in: [baileys/src/WAUSync/USyncQuery.ts:44](https://github.com/WhiskeySoc
 
 [`USyncUser`](/api-reference/classes/USyncUser)
 
+the user
+
 #### Returns
 
 [`USyncQuery`](/api-reference/classes/USyncQuery)
+
+the same query
 
 ***
 
@@ -199,8 +266,12 @@ Defined in: [baileys/src/WAUSync/USyncQuery.ts:44](https://github.com/WhiskeySoc
 
 > **withUsernameProtocol**(): [`USyncQuery`](/api-reference/classes/USyncQuery)
 
-Defined in: [baileys/src/WAUSync/USyncQuery.ts:135](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L135)
+Defined in: [baileys/src/WAUSync/USyncQuery.ts:242](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L242)
+
+Asks for each user's username, as `username` in the result.
 
 #### Returns
 
 [`USyncQuery`](/api-reference/classes/USyncQuery)
+
+the same query

@@ -1,11 +1,13 @@
 ---
 title: "aesEncrypWithIV"
-description: "Function aesEncrypWithIV in the Baileys API."
+description: "Encrypts with AES-256-CBC."
 ---
 
 > **aesEncrypWithIV**(`buffer`, `key`, `IV`): `Buffer`\<`ArrayBuffer`\>
 
-Defined in: [baileys/src/Utils/crypto.ts:109](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L109)
+Defined in: [baileys/src/Utils/crypto.ts:177](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L177)
+
+Encrypts with AES-256-CBC.
 
 ## Parameters
 
@@ -13,14 +15,22 @@ Defined in: [baileys/src/Utils/crypto.ts:109](https://github.com/WhiskeySockets/
 
 `Buffer`
 
+the data
+
 ### key
 
 `Buffer`
+
+the 32-byte key
 
 ### IV
 
 `Buffer`
 
+the initialization vector
+
 ## Returns
 
 `Buffer`\<`ArrayBuffer`\>
+
+the encrypted data, without the initialization vector

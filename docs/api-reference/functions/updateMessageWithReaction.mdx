@@ -1,13 +1,13 @@
 ---
 title: "updateMessageWithReaction"
-description: "Update the message with a new reaction"
+description: "Adds a reaction to a message in place of the same person's earlier one."
 ---
 
 > **updateMessageWithReaction**(`msg`, `reaction`): `void`
 
-Defined in: [baileys/src/Utils/messages.ts:1111](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1111)
+Defined in: [baileys/src/Utils/messages.ts:1759](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1759)
 
-Update the message with a new reaction
+Adds a reaction to a message in place of the same person's earlier one. Changes the message itself.
 
 ## Parameters
 
@@ -15,9 +15,13 @@ Update the message with a new reaction
 
 `Pick`\<[`WAMessage`](/api-reference/type-aliases/WAMessage), `"reactions"`\>
 
+the message
+
 ### reaction
 
 `IReaction`
+
+the reaction; an empty `text` removes it
 
 ## Returns
 

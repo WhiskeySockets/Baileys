@@ -1,424 +1,1006 @@
 ---
 title: "BaileysEventMap"
-description: "Type Alias BaileysEventMap in the Baileys API."
+description: "Every event of sock.ev, and what its listeners get."
 ---
 
 > **BaileysEventMap**: [`BusinessEventMap`](/api-reference/type-aliases/BusinessEventMap) & `object`
 
-Defined in: [baileys/src/Types/Events.ts:26](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L26)
+Defined in: [baileys/src/Types/Events.ts:95](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L95)
+
+Every event of `sock.ev`, and what its listeners get.
 
 ## Type declaration
+
+#### account.notice
+
+> **notice**: [`AccountNotice`](/api-reference/type-aliases/AccountNotice)[]
+
+The state of WhatsApp's own notices to the account changed on another device, for example because its owner
+accepted new terms on the phone. Baileys never accepts a notice.
 
 #### blocklist.set
 
 > **set**: `object`
 
+The full list of people you blocked.
+
 #### blocklist.set.blocklist
 
 > **blocklist**: `string`[]
+
+The JIDs.
 
 #### blocklist.update
 
 > **update**: `object`
 
+You blocked or unblocked people.
+
 #### blocklist.update.blocklist
 
 > **blocklist**: `string`[]
+
+The JIDs of the people it is about.
 
 #### blocklist.update.type
 
 > **type**: `"add"` \| `"remove"`
 
+`'add'` when you blocked them, `'remove'` when you unblocked them.
+
 ### call
 
 > **call**: [`WACallEvent`](/api-reference/type-aliases/WACallEvent)[]
 
-Receive an update on a call, including when the call was received, rejected, accepted
+A call came in, or its state changed.
+
+#### call-log.sync
+
+> **sync**: `object`
+
+A call log record arrived in app state, including during initial sync.
+
+#### call-log.sync.record
+
+> **record**: `proto.ICallLogRecord`
+
+Synced details of the call.
+
+#### chat-theme.update
+
+> **update**: [`ChatThemeChange`](/api-reference/type-aliases/ChatThemeChange)
+
+Someone set or removed the shared theme of a chat.
+
+#### chats.clear
+
+> **clear**: `object`
+
+A chat was cleared: its messages up to the end of `messageRange` are gone, except starred ones if `keepStarred`
+is set.
+
+#### chats.clear.id
+
+> **id**: `string`
+
+The chat.
+
+#### chats.clear.keepStarred
+
+> **keepStarred**: `boolean`
+
+Whether starred messages stay.
+
+#### chats.clear.messageRange
+
+> **messageRange**: `proto.SyncActionValue.ISyncActionMessageRange`
+
+Which messages are gone: those up to its last timestamp.
 
 #### chats.delete
 
 > **delete**: `string`[]
 
-delete chats with given ID
+Chats were deleted. Carries their JIDs.
 
 #### chats.lock
 
 > **lock**: `object`
 
-Settings and actions sync events
+A chat was locked or unlocked.
 
 #### chats.lock.id
 
 > **id**: `string`
 
+The chat.
+
 #### chats.lock.locked
 
 > **locked**: `boolean`
+
+Whether it is locked now.
+
+#### chats.lock-settings
+
+> **lock-settings**: `object`
+
+The settings of the locked chats folder. The secret code itself isn't included.
+
+#### chats.lock-settings.hasSecretCode
+
+> **hasSecretCode**: `boolean`
+
+Whether a secret code is set.
+
+#### chats.lock-settings.hideLockedChats
+
+> **hideLockedChats**: `boolean`
+
+Whether the folder is hidden from the chat list.
 
 #### chats.update
 
 > **update**: [`ChatUpdate`](/api-reference/type-aliases/ChatUpdate)[]
 
-update the given chats
+Chats changed. Only what changed is included.
 
 #### chats.upsert
 
 > **upsert**: [`Chat`](/api-reference/type-aliases/Chat)[]
 
-upsert chats
+New chats.
+
+#### community-participants.update
+
+> **update**: `object`
+
+Someone gained or lost a role in a linked group.
+
+#### community-participants.update.action
+
+> **action**: `"promote"` \| `"demote"`
+
+Which role change occurred.
+
+#### community-participants.update.author?
+
+> `optional` **author**: `string`
+
+Who made the change.
+
+#### community-participants.update.id
+
+> **id**: `string`
+
+Group that received the change.
+
+#### community-participants.update.linkedGroupJid?
+
+> `optional` **linkedGroupJid**: `string`
+
+Linked group named in the change.
+
+#### community-participants.update.participants
+
+> **participants**: [`GroupParticipant`](/api-reference/type-aliases/GroupParticipant)[]
+
+Affected members.
+
+#### community.groups.update
+
+> **update**: `object`
+
+A subgroup, sibling or parent link changed. The id identifies the group receiving the change.
+
+#### community.groups.update.action
+
+> **action**: `"link"` \| `"unlink"`
+
+The kind of change.
+
+#### community.groups.update.author?
+
+> `optional` **author**: `string`
+
+Who changed the link.
+
+#### community.groups.update.direction
+
+> **direction**: `"sub_group"` \| `"parent_group"` \| `"sibling_group"`
+
+Relationship of the affected groups to this group.
+
+#### community.groups.update.groups
+
+> **groups**: `object`[]
+
+Linked or unlinked groups in notification order.
+
+#### community.groups.update.id
+
+> **id**: `string`
+
+Group that received the change.
+
+#### community.groups.update.reason?
+
+> `optional` **reason**: `string`
+
+Why WhatsApp removed the link.
+
+#### community.groups.update.timestamp
+
+> **timestamp**: `number`
+
+Server time in Unix seconds.
+
+#### community.owner.update
+
+> **update**: `object`
+
+WhatsApp confirmed a change of community owner.
+
+#### community.owner.update.id
+
+> **id**: `string`
+
+The community JID.
+
+#### community.owner.update.newOwner
+
+> **newOwner**: `string`
+
+The new owner's JID.
+
+#### community.owner.update.oldOwner?
+
+> `optional` **oldOwner**: `string`
+
+Who transferred the community, when supplied. WhatsApp Web shows them as the former owner.
+
+#### community.owner.update.timestamp
+
+> **timestamp**: `number`
+
+When ownership changed, in Unix seconds.
 
 #### connection.update
 
 > **update**: `Partial`\<[`ConnectionState`](/api-reference/type-aliases/ConnectionState)\>
 
-connection state has been updated -- WS closed, opened, connecting etc.
+The connection changed: it opened or closed, or there is a new QR code. Only what changed is included.
+
+#### contacts.lid-change
+
+> **lid-change**: [`ContactLidChange`](/api-reference/type-aliases/ContactLidChange)
+
+A contact got a new LID. WhatsApp doesn't say that the phone number stayed the same, so Baileys moves nothing
+over by itself.
+
+#### contacts.number-change
+
+> **number-change**: [`ContactNumberChange`](/api-reference/type-aliases/ContactNumberChange)
+
+A contact changed their phone number. Baileys keeps sending to the JID you pass, so replace the old one where you
+store it. Members who change their number in a group are in `messages.upsert` as before.
+
+#### contacts.sync-request
+
+> **sync-request**: `object`
+
+WhatsApp asks the account to look its contacts up again, because some of them changed.
+
+#### contacts.sync-request.after?
+
+> `optional` **after**: `number`
+
+When to do it, in Unix seconds. Missing if WhatsApp didn't say.
 
 #### contacts.update
 
 > **update**: `Partial`\<[`Contact`](/api-reference/interfaces/Contact)\>[]
 
+Contacts changed. Only what changed is included.
+
 #### contacts.upsert
 
 > **upsert**: [`Contact`](/api-reference/interfaces/Contact)[]
+
+New contacts.
 
 #### creds.update
 
 > **update**: `Partial`\<[`AuthenticationCreds`](/api-reference/type-aliases/AuthenticationCreds)\>
 
-credentials updated -- some metadata, keys or something
+The credentials changed. Save them, or the device may be logged out.
+
+#### event.notification
+
+> **notification**: [`SharableEventNotification`](/api-reference/type-aliases/SharableEventNotification)
+
+News about an event: an invitation, a change, an answer, a reminder, or that it was deleted.
+
+#### favorites.update
+
+> **update**: `object`
+
+The full list of favorite chats, in order.
+
+#### favorites.update.ids
+
+> **ids**: `string`[]
+
+The JIDs of the chats.
 
 #### group-participants.update
 
 > **update**: `object`
 
-apply an action to participants in a group
+Members joined, left, or became admins, or stopped being ones.
 
 #### group-participants.update.action
 
 > **action**: [`ParticipantAction`](/api-reference/type-aliases/ParticipantAction)
 
+What happened to them.
+
 #### group-participants.update.author
 
 > **author**: `string`
+
+Who made the change.
 
 #### group-participants.update.authorPn?
 
 > `optional` **authorPn**: `string`
 
+The phone number JID of `author`.
+
 #### group-participants.update.authorUsername?
 
 > `optional` **authorUsername**: `string`
+
+The username of `author`.
 
 #### group-participants.update.id
 
 > **id**: `string`
 
+The group.
+
 #### group-participants.update.participants
 
 > **participants**: [`GroupParticipant`](/api-reference/type-aliases/GroupParticipant)[]
+
+The members it is about.
+
+#### group.admin-report
+
+> **admin-report**: `object`
+
+A member reported a message. Fetch the reports with groupFetchAdminReports.
+
+#### group.admin-report.id
+
+> **id**: `string`
+
+Group JID.
+
+#### group.admin-report.timestamp
+
+> **timestamp**: `number`
+
+Report time in Unix seconds.
+
+#### group.invite-revoked
+
+> **invite-revoked**: `object`
+
+A private invitation was revoked for a participant.
+
+#### group.invite-revoked.author?
+
+> `optional` **author**: `string`
+
+Who revoked the invitation.
+
+#### group.invite-revoked.expiration
+
+> **expiration**: `number`
+
+Original expiration in Unix seconds.
+
+#### group.invite-revoked.id
+
+> **id**: `string`
+
+Group JID.
+
+#### group.invite-revoked.participant
+
+> **participant**: `string`
+
+Person whose invitation was revoked.
 
 #### group.join-request
 
 > **join-request**: `object`
 
+Someone asked to join a group, or a request was withdrawn or refused.
+
 #### group.join-request.action
 
 > **action**: [`RequestJoinAction`](/api-reference/type-aliases/RequestJoinAction)
+
+What happened to the request.
 
 #### group.join-request.author
 
 > **author**: `string`
 
+Who caused the change: the person who asked, or the admin who refused.
+
 #### group.join-request.authorPn?
 
 > `optional` **authorPn**: `string`
+
+The phone number JID of `author`.
 
 #### group.join-request.authorUsername?
 
 > `optional` **authorUsername**: `string`
 
+The username of `author`.
+
 #### group.join-request.id
 
 > **id**: `string`
+
+The group.
 
 #### group.join-request.method
 
 > **method**: [`RequestJoinMethod`](/api-reference/type-aliases/RequestJoinMethod)
 
+How they asked to join.
+
+#### group.join-request.parentGroupJid?
+
+> `optional` **parentGroupJid**: `string`
+
+Parent community of the requested group.
+
 #### group.join-request.participant
 
 > **participant**: `string`
+
+The LID of the person who wants to join.
 
 #### group.join-request.participantPn?
 
 > `optional` **participantPn**: `string`
 
+Their phone number JID.
+
+#### group.join-request.participantUsername?
+
+> `optional` **participantUsername**: `string`
+
+The applicant's username.
+
+#### group.join-request.suppressSystemMessage?
+
+> `optional` **suppressSystemMessage**: `boolean`
+
+Whether WhatsApp asks clients to hide the system message.
+
 #### group.member-tag.update
 
 > **update**: `object`
+
+A member of a group changed their tag.
 
 #### group.member-tag.update.groupId
 
 > **groupId**: `string`
 
+The group.
+
 #### group.member-tag.update.label
 
 > **label**: `string`
 
-the new tag; an empty string when the member removed their tag
+The new tag; an empty string when the member removed their tag.
+
+#### group.member-tag.update.labelTimestamp?
+
+> `optional` **labelTimestamp**: `number`
+
+When the label was edited, in Unix seconds. Use this to order updates across history and live messages.
 
 #### group.member-tag.update.messageTimestamp?
 
 > `optional` **messageTimestamp**: `number`
 
+When the message was sent, in Unix seconds. Absent for a history snapshot.
+
 #### group.member-tag.update.participant
 
 > **participant**: `string`
+
+The member.
 
 #### group.member-tag.update.participantAlt?
 
 > `optional` **participantAlt**: `string`
 
+The member's other address: the phone number JID when `participant` is a LID, or the LID.
+
+#### group.member-tag.update.showAdminBadge?
+
+> `optional` **showAdminBadge**: `boolean`
+
+Whether the member turned on the "Admin" badge next to their name. Only counts while they are an admin.
+
+#### group.membership-request
+
+> **membership-request**: `object`
+
+This account requested admission and is awaiting approval.
+
+#### group.membership-request.id
+
+> **id**: `string`
+
+The group this account requested to join.
+
+#### group.membership-request.method?
+
+> `optional` **method**: `string`
+
+How the request was made.
+
+#### group.membership-request.parentGroupJid?
+
+> `optional` **parentGroupJid**: `string`
+
+Parent community of the requested group.
+
+#### group.membership-request.timestamp
+
+> **timestamp**: `number`
+
+Server time in Unix seconds.
+
+#### groups.delete
+
+> **delete**: `object`
+
+WhatsApp deleted a group or community.
+
+#### groups.delete.author?
+
+> `optional` **author**: `string`
+
+Who deleted it.
+
+#### groups.delete.id
+
+> **id**: `string`
+
+Deleted group.
+
+#### groups.delete.reason?
+
+> `optional` **reason**: `string`
+
+Why WhatsApp deleted it.
+
+#### groups.delete.timestamp
+
+> **timestamp**: `number`
+
+Server time in Unix seconds.
+
+#### groups.dirty
+
+> **dirty**: `string`[]
+
+These groups need fresh metadata. Pass their JIDs to groupMetadataBatch when ready.
+
 #### groups.update
 
 > **update**: `Partial`\<[`GroupMetadata`](/api-reference/interfaces/GroupMetadata)\>[]
+
+Groups changed. Only what changed is included.
 
 #### groups.upsert
 
 > **upsert**: [`GroupMetadata`](/api-reference/interfaces/GroupMetadata)[]
 
+New groups, for example when someone adds you.
+
 #### labels.association
 
 > **association**: `object`
+
+A label was put on a chat or message, or taken off.
 
 #### labels.association.association
 
 > **association**: [`LabelAssociation`](/api-reference/type-aliases/LabelAssociation)
 
+The label, and what it is on.
+
 #### labels.association.type
 
 > **type**: `"add"` \| `"remove"`
+
+`'add'` when it was put on, `'remove'` when it was taken off.
 
 #### labels.edit
 
 > **edit**: [`Label`](/api-reference/interfaces/Label)
 
+A label was created, changed or deleted.
+
 #### lid-mapping.update
 
 > **update**: [`LIDMapping`](/api-reference/type-aliases/LIDMapping)
+
+A phone number and a LID turned out to be the same person.
 
 #### message-capping.update
 
 > **update**: [`NewChatMessageCapInfo`](/api-reference/type-aliases/NewChatMessageCapInfo)
 
+The limit of messages to new chats changed. `getNewChatQuota` tells how much is left.
+
 #### message-receipt.update
 
 > **update**: [`MessageUserReceiptUpdate`](/api-reference/type-aliases/MessageUserReceiptUpdate)[]
+
+Someone in a group or status received, read or played your message.
 
 #### messages.delete
 
 > **delete**: \{ `keys`: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)[]; \} \| \{ `all`: `true`; `jid`: `string`; \}
 
+Messages were deleted on your devices, or all messages of a chat.
+
+##### Type declaration
+
+\{ `keys`: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)[]; \}
+
+\{ `all`: `true`; `jid`: `string`; \}
+
+#### messages.distribution-mismatch
+
+> **distribution-mismatch**: `object`
+
+The server acknowledged a different device list for a group message. Requires `detectGroupDistributionMismatch`.
+
+#### messages.distribution-mismatch.key
+
+> **key**: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
+
+The message whose recipients may have changed.
+
 #### messages.media-update
 
 > **media-update**: `object`[]
+
+The phone uploaded files again after `updateMediaMessage()` asked for them.
 
 #### messages.reaction
 
 > **reaction**: `object`[]
 
-message was reacted to. If reaction was removed -- then "reaction.text" will be falsey
+Someone reacted to a message. An empty `reaction.text` means the reaction was removed.
 
 #### messages.update
 
 > **update**: [`WAMessageUpdate`](/api-reference/type-aliases/WAMessageUpdate)[]
 
+Messages changed: their status, an edit, a poll vote, or deletion for everyone.
+
 #### messages.upsert
 
 > **upsert**: `object`
 
-add/update the given messages. If they were received while the connection was online,
-the update will have type: "notify"
-if requestId is provided, then the messages was received from the phone due to it being unavailable
+Messages arrived or were sent. `type` is `'notify'` for messages that arrive while you are online, and `'append'`
+for the ones this socket sends and the ones that waited while you were offline. `requestId` is set when the phone
+sent them because you asked for them.
 
 #### messages.upsert.messages
 
 > **messages**: [`WAMessage`](/api-reference/type-aliases/WAMessage)[]
 
+The messages.
+
 #### messages.upsert.requestId?
 
 > `optional` **requestId**: `string`
+
+The request these messages answer, when you asked the phone for them.
 
 #### messages.upsert.type
 
 > **type**: [`MessageUpsertType`](/api-reference/type-aliases/MessageUpsertType)
 
+`'notify'` for messages that arrive while you are online, `'append'` for your own and those you missed offline.
+
+#### messaging-history.error
+
+> **error**: `object`
+
+A history chunk could not be downloaded or decoded. No partial data was imported.
+
+#### messaging-history.error.attempts
+
+> **attempts**: `number`
+
+Number of attempts, including the original download.
+
+#### messaging-history.error.chunkOrder?
+
+> `optional` **chunkOrder**: `number` \| `null`
+
+Chunk number from the notification.
+
+#### messaging-history.error.peerDataRequestSessionId?
+
+> `optional` **peerDataRequestSessionId**: `string`
+
+For history you asked for, the ID that `fetchMessageHistory` returned, if the phone included it.
+
+#### messaging-history.error.retriable
+
+> **retriable**: `boolean`
+
+Whether the failure looks like a temporary network error.
+
+#### messaging-history.error.syncType?
+
+> `optional` **syncType**: `proto.Message.HistorySyncType` \| `null`
+
+Kind of history requested by the phone.
+
 #### messaging-history.set
 
 > **set**: `object`
 
-set chats (history sync), everything is reverse chronologically sorted
+A part of the chat history arrived from the phone. Newest first.
 
 #### messaging-history.set.chats
 
 > **chats**: [`Chat`](/api-reference/type-aliases/Chat)[]
 
+The chats.
+
 #### messaging-history.set.chunkOrder?
 
 > `optional` **chunkOrder**: `number` \| `null`
+
+The number of the chunk.
 
 #### messaging-history.set.contacts
 
 > **contacts**: [`Contact`](/api-reference/interfaces/Contact)[]
 
+The names of people in the history.
+
 #### messaging-history.set.isLatest?
 
 > `optional` **isLatest**: `boolean`
+
+`true` for the first chunk with chats that was processed, normally the one with the newest chats.
 
 #### messaging-history.set.lidPnMappings?
 
 > `optional` **lidPnMappings**: [`LIDMapping`](/api-reference/type-aliases/LIDMapping)[]
 
+Which LIDs and phone numbers belong together.
+
 #### messaging-history.set.messages
 
 > **messages**: [`WAMessage`](/api-reference/type-aliases/WAMessage)[]
+
+The messages, newest first.
 
 #### messaging-history.set.pastParticipants?
 
 > `optional` **pastParticipants**: `proto.IPastParticipants`[] \| `null`
 
+People who left your groups.
+
 #### messaging-history.set.peerDataRequestSessionId?
 
 > `optional` **peerDataRequestSessionId**: `string` \| `null`
+
+The ID `fetchMessageHistory()` returned, when this answers such a request.
 
 #### messaging-history.set.progress?
 
 > `optional` **progress**: `number` \| `null`
 
+How far the sync is, from 0 to 100.
+
+#### messaging-history.set.statuses?
+
+> `optional` **statuses**: [`WAMessage`](/api-reference/type-aliases/WAMessage)[]
+
+Unexpired personal statuses from the phone, oldest first. Hide posts with `ignore` set.
+
 #### messaging-history.set.syncType?
 
 > `optional` **syncType**: `proto.HistorySync.HistorySyncType` \| `null`
+
+The kind of sync the chunk is part of.
 
 #### messaging-history.status
 
 > **status**: `object`
 
-signals history sync milestones (completion or stall) per sync type
+One kind of history sync finished, or stopped sending more.
 
 #### messaging-history.status.explicit
 
 > **explicit**: `boolean`
 
-progress === 100 was received from the server.
+Progress === 100 was received from the server.
 when false, completion was inferred via timeout (no more chunks arriving).
 
 #### messaging-history.status.status
 
 > **status**: `"complete"` \| `"paused"`
 
-the status of this sync phase
+The status of this sync phase.
 
 #### messaging-history.status.syncType
 
 > **syncType**: `proto.HistorySync.HistorySyncType`
 
-which sync phase this status refers to
+Which sync phase this status refers to.
 
 #### newsletter-participants.update
 
 > **update**: `object`
 
+Someone's role in a channel changed.
+
 #### newsletter-participants.update.action
 
 > **action**: `string`
+
+What happened, for example `'promote'`.
 
 #### newsletter-participants.update.author
 
 > **author**: `string`
 
+Who made the change.
+
 #### newsletter-participants.update.id
 
 > **id**: `string`
+
+The channel.
 
 #### newsletter-participants.update.new\_role
 
 > **new\_role**: `string`
 
+Their new role, for example `'ADMIN'`.
+
 #### newsletter-participants.update.user
 
 > **user**: `string`
+
+Whose role changed.
 
 #### newsletter-settings.update
 
 > **update**: `object`
 
+A channel's settings changed.
+
 #### newsletter-settings.update.id
 
 > **id**: `string`
+
+The channel.
 
 #### newsletter-settings.update.update
 
 > **update**: `any`
 
+The settings that changed, as WhatsApp sent them.
+
 #### newsletter.reaction
 
 > **reaction**: `object`
 
-Newsletter-related events
+The number of reactions to a channel post changed.
 
 #### newsletter.reaction.id
 
 > **id**: `string`
 
+The channel.
+
 #### newsletter.reaction.reaction
 
 > **reaction**: `object`
+
+The reaction that changed.
 
 #### newsletter.reaction.reaction.code?
 
 > `optional` **code**: `string`
 
+The emoji.
+
 #### newsletter.reaction.reaction.count?
 
 > `optional` **count**: `number`
+
+Always `1`, not the total. `newsletterFetchMessages()` can ask for the totals.
 
 #### newsletter.reaction.reaction.removed?
 
 > `optional` **removed**: `boolean`
 
+`true` when a reaction was removed.
+
 #### newsletter.reaction.server\_id
 
 > **server\_id**: `string`
+
+The post's ID on the server.
 
 #### newsletter.view
 
 > **view**: `object`
 
+The number of views of a channel post changed.
+
 #### newsletter.view.count
 
 > **count**: `number`
+
+How many views it has now.
 
 #### newsletter.view.id
 
 > **id**: `string`
 
+The channel.
+
 #### newsletter.view.server\_id
 
 > **server\_id**: `string`
+
+The post's ID on the server.
 
 #### presence.update
 
 > **update**: `object`
 
-presence of contact in a chat updated
+Someone you subscribed to went online or offline, or is typing. `id` is the chat.
 
 #### presence.update.id
 
 > **id**: `string`
 
+The chat.
+
 #### presence.update.presences
 
 > **presences**: `object`
+
+What each person is doing, by JID. A one-to-one chat has one entry.
 
 ##### Index Signature
 
@@ -427,3 +1009,93 @@ presence of contact in a chat updated
 #### settings.update
 
 > **update**: \{ `setting`: `"unarchiveChats"`; `value`: `boolean`; \} \| \{ `setting`: `"locale"`; `value`: `string`; \} \| \{ `setting`: `"disableLinkPreviews"`; `value`: `proto.SyncActionValue.IPrivacySettingDisableLinkPreviewsAction`; \} \| \{ `setting`: `"timeFormat"`; `value`: `proto.SyncActionValue.ITimeFormatAction`; \} \| \{ `setting`: `"privacySettingRelayAllCalls"`; `value`: `proto.SyncActionValue.IPrivacySettingRelayAllCalls`; \} \| \{ `setting`: `"statusPrivacy"`; `value`: `proto.SyncActionValue.IStatusPrivacyAction`; \} \| \{ `setting`: `"notificationActivitySetting"`; `value`: `proto.SyncActionValue.NotificationActivitySettingAction.NotificationActivitySetting`; \} \| \{ `setting`: `"channelsPersonalisedRecommendation"`; `value`: `proto.SyncActionValue.IPrivacySettingChannelsPersonalisedRecommendationAction`; \}
+
+A setting of the account changed. `setting` says which.
+
+##### Type declaration
+
+\{ `setting`: `"unarchiveChats"`; `value`: `boolean`; \}
+
+\{ `setting`: `"locale"`; `value`: `string`; \}
+
+\{ `setting`: `"disableLinkPreviews"`; `value`: `proto.SyncActionValue.IPrivacySettingDisableLinkPreviewsAction`; \}
+
+\{ `setting`: `"timeFormat"`; `value`: `proto.SyncActionValue.ITimeFormatAction`; \}
+
+\{ `setting`: `"privacySettingRelayAllCalls"`; `value`: `proto.SyncActionValue.IPrivacySettingRelayAllCalls`; \}
+
+\{ `setting`: `"statusPrivacy"`; `value`: `proto.SyncActionValue.IStatusPrivacyAction`; \}
+
+\{ `setting`: `"notificationActivitySetting"`; `value`: `proto.SyncActionValue.NotificationActivitySettingAction.NotificationActivitySetting`; \}
+
+\{ `setting`: `"channelsPersonalisedRecommendation"`; `value`: `proto.SyncActionValue.IPrivacySettingChannelsPersonalisedRecommendationAction`; \}
+
+#### status-mute.update
+
+> **update**: `object`
+
+You muted or unmuted the statuses of a person or group.
+
+#### status-mute.update.id
+
+> **id**: `string`
+
+The JID of the person or group.
+
+#### status-mute.update.idAlt?
+
+> `optional` **idAlt**: `string`
+
+The corresponding LID or phone number JID, when known locally.
+
+#### status-mute.update.muted
+
+> **muted**: `boolean`
+
+Whether the statuses are muted.
+
+#### stickers.favorite
+
+> **favorite**: `object`
+
+A sticker entered or left the favorites list.
+
+#### stickers.favorite.fileSha256
+
+> **fileSha256**: `string`
+
+File hash from the sync index.
+
+#### stickers.favorite.isFavorite
+
+> **isFavorite**: `boolean`
+
+Whether the sticker is now a favorite.
+
+#### stickers.favorite.sticker
+
+> **sticker**: `proto.SyncActionValue.IStickerAction`
+
+Synced sticker details.
+
+#### stickers.remove-recent
+
+> **remove-recent**: `object`
+
+Remove the sticker from recents unless it was sent again after the supplied timestamp.
+
+#### stickers.remove-recent.fileSha256
+
+> **fileSha256**: `string`
+
+File hash from the sync index.
+
+#### stickers.remove-recent.lastStickerSentTs?
+
+> `optional` **lastStickerSentTs**: `number`
+
+The most recent send known to the removing device, if supplied.
+
+## See
+
+https://baileys.wiki/concepts/events

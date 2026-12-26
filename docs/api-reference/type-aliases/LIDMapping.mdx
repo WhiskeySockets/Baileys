@@ -1,11 +1,13 @@
 ---
 title: "LIDMapping"
-description: "Type Alias LIDMapping in the Baileys API."
+description: "A phone number JID and the LID of the same account."
 ---
 
 > **LIDMapping**: `object`
 
-Defined in: [baileys/src/Types/Auth.ts:23](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L23)
+Defined in: [baileys/src/Types/Auth.ts:41](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L41)
+
+A phone number JID and the LID of the same account.
 
 ## Type declaration
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/Types/Auth.ts:23](https://github.com/WhiskeySockets/Bai
 
 > **lid**: `string`
 
+The LID, ending in `@lid`.
+
 ### pn
 
 > **pn**: `string`
+
+The phone number JID, ending in `@s.whatsapp.net`.

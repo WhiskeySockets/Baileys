@@ -1,13 +1,13 @@
 ---
 title: "buildListSections"
-description: "Builds listMessage.sections from list sections"
+description: "Builds the sections of a list."
 ---
 
 > **buildListSections**(`sections`): `ISection`[]
 
-Defined in: [baileys/src/Utils/interactive-messages.ts:444](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L444)
+Defined in: [baileys/src/Utils/interactive-messages.ts:1038](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L1038)
 
-Builds `listMessage.sections` from list sections
+Builds the sections of a list.
 
 ## Parameters
 
@@ -15,6 +15,14 @@ Builds `listMessage.sections` from list sections
 
 [`ListSection`](/api-reference/type-aliases/ListSection)[]
 
+the sections
+
 ## Returns
 
 `ISection`[]
+
+the sections in WhatsApp's format
+
+## Throws
+
+`Boom` 400 if none has a row

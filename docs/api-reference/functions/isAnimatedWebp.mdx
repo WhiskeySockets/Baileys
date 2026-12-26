@@ -1,14 +1,13 @@
 ---
 title: "isAnimatedWebp"
-description: "Same check as WA Web's WAWebWebp.isAnimatedWebp: a RIFF/WEBP file whose first"
+description: "Tells whether a WebP image moves."
 ---
 
 > **isAnimatedWebp**(`buffer`): `boolean`
 
-Defined in: [baileys/src/Utils/messages-media.ts:162](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L162)
+Defined in: [baileys/src/Utils/messages-media.ts:212](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L212)
 
-Same check as WA Web's WAWebWebp.isAnimatedWebp: a RIFF/WEBP file whose first
-chunk is VP8X, with the animation bit (0x02) set in the VP8X flags byte.
+Tells whether a WebP image moves. Checks it like WhatsApp Web (`WAWebWebp.isAnimatedWebp`).
 
 ## Parameters
 
@@ -16,6 +15,10 @@ chunk is VP8X, with the animation bit (0x02) set in the VP8X flags byte.
 
 `Buffer`
 
+the start of the image
+
 ## Returns
 
 `boolean`
+
+whether it is an animated WebP

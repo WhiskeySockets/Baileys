@@ -1,0 +1,29 @@
+---
+title: "makePixCode"
+description: "Makes a static Pix code (copia e cola) from a Pix key, like WhatsApp does (WAWebPixCodeUtils.getPixStaticCode)."
+---
+
+> **makePixCode**(`options`): `string`
+
+Defined in: [baileys/src/Utils/payment-buttons.ts:70](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/payment-buttons.ts#L70)
+
+Makes a static Pix code (copia e cola) from a Pix key, like WhatsApp does (WAWebPixCodeUtils.getPixStaticCode).
+People can paste it in their bank app, or scan it as a QR code.
+
+## Parameters
+
+### options
+
+[`PixCodeOptions`](/api-reference/type-aliases/PixCodeOptions)
+
+the key, the name of its owner and the amount
+
+## Returns
+
+`string`
+
+the code
+
+## Throws
+
+`Boom` 400 if a value doesn't fit in a Pix code

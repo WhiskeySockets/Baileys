@@ -1,11 +1,11 @@
 ---
 title: "BusinessAgentUpdate"
-description: "A device that can take responsibility for WhatsApp Business chats."
+description: "A change to an agent, from the agent.update event."
 ---
 
-Defined in: [baileys/src/Types/BusinessAgent.ts:17](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/BusinessAgent.ts#L17)
+Defined in: [baileys/src/Types/BusinessAgent.ts:24](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/BusinessAgent.ts#L24)
 
-A device that can take responsibility for WhatsApp Business chats.
+A change to an agent, from the `agent.update` event.
 
 ## Extends
 
@@ -17,7 +17,9 @@ A device that can take responsibility for WhatsApp Business chats.
 
 > **deleted**: `boolean`
 
-Defined in: [baileys/src/Types/BusinessAgent.ts:7](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/BusinessAgent.ts#L7)
+Defined in: [baileys/src/Types/BusinessAgent.ts:10](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/BusinessAgent.ts#L10)
+
+Whether the agent was removed.
 
 #### Inherited from
 
@@ -29,7 +31,7 @@ Defined in: [baileys/src/Types/BusinessAgent.ts:7](https://github.com/WhiskeySoc
 
 > **deviceId**: `number`
 
-Defined in: [baileys/src/Types/BusinessAgent.ts:6](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/BusinessAgent.ts#L6)
+Defined in: [baileys/src/Types/BusinessAgent.ts:8](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/BusinessAgent.ts#L8)
 
 Zero is the primary device. -1 means the device is unknown.
 
@@ -43,7 +45,9 @@ Zero is the primary device. -1 means the device is unknown.
 
 > **id**: `string`
 
-Defined in: [baileys/src/Types/BusinessAgent.ts:3](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/BusinessAgent.ts#L3)
+Defined in: [baileys/src/Types/BusinessAgent.ts:4](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/BusinessAgent.ts#L4)
+
+The agent's ID.
 
 #### Inherited from
 
@@ -55,7 +59,9 @@ Defined in: [baileys/src/Types/BusinessAgent.ts:3](https://github.com/WhiskeySoc
 
 > **isMe**: `boolean`
 
-Defined in: [baileys/src/Types/BusinessAgent.ts:8](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/BusinessAgent.ts#L8)
+Defined in: [baileys/src/Types/BusinessAgent.ts:12](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/BusinessAgent.ts#L12)
+
+Whether this device is the agent.
 
 #### Inherited from
 
@@ -67,7 +73,9 @@ Defined in: [baileys/src/Types/BusinessAgent.ts:8](https://github.com/WhiskeySoc
 
 > **name**: `string`
 
-Defined in: [baileys/src/Types/BusinessAgent.ts:4](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/BusinessAgent.ts#L4)
+Defined in: [baileys/src/Types/BusinessAgent.ts:6](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/BusinessAgent.ts#L6)
+
+The agent's name.
 
 #### Inherited from
 
@@ -79,6 +87,6 @@ Defined in: [baileys/src/Types/BusinessAgent.ts:4](https://github.com/WhiskeySoc
 
 > **removed**: `boolean`
 
-Defined in: [baileys/src/Types/BusinessAgent.ts:19](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/BusinessAgent.ts#L19)
+Defined in: [baileys/src/Types/BusinessAgent.ts:26](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/BusinessAgent.ts#L26)
 
 A hard removal drops the agent from getAgents().

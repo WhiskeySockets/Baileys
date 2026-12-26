@@ -5,7 +5,9 @@ description: "Function decompressGroupHistory in the Baileys API."
 
 > **decompressGroupHistory**(`bytes`, `maxOutputLength`): `NonSharedBuffer`
 
-Defined in: [baileys/src/Utils/group-history.ts:336](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L336)
+Defined in: [baileys/src/Utils/group-history.ts:405](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L405)
+
+Decompresses a bundle.
 
 ## Parameters
 
@@ -13,10 +15,20 @@ Defined in: [baileys/src/Utils/group-history.ts:336](https://github.com/WhiskeyS
 
 `Uint8Array`
 
+the compressed bundle
+
 ### maxOutputLength
 
 `number` = `GROUP_HISTORY_MAX_INFLATED_BYTES`
 
+the largest size to accept, in bytes
+
 ## Returns
 
 `NonSharedBuffer`
+
+the encoded bundle
+
+## Throws
+
+`Boom` 413 if it is larger

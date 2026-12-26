@@ -1,26 +1,31 @@
 ---
 title: "getNextPreKeys"
-description: "get the next N keys for upload or processing"
+description: "Gets pre-keys to upload, and makes and saves the missing ones."
 ---
 
-> **getNextPreKeys**(`__namedParameters`, `count`): `Promise`\<\{ `preKeys`: \{\}; `update`: `Partial`\<[`AuthenticationCreds`](/api-reference/type-aliases/AuthenticationCreds)\>; \}\>
+> **getNextPreKeys**(`state`, `count`): `Promise`\<\{ `preKeys`: \{\}; `update`: `Partial`\<[`AuthenticationCreds`](/api-reference/type-aliases/AuthenticationCreds)\>; \}\>
 
-Defined in: [baileys/src/Utils/signal.ts:248](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/signal.ts#L248)
+Defined in: [baileys/src/Utils/signal.ts:334](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/signal.ts#L334)
 
-get the next N keys for upload or processing
+Gets pre-keys to upload, and makes and saves the missing ones. Never replaces a saved key: another process that
+shares the store may have made it, and a session that was started with it needs its private half.
 
 ## Parameters
 
-### \_\_namedParameters
+### state
 
 [`AuthenticationState`](/api-reference/type-aliases/AuthenticationState)
+
+your credentials and keys
 
 ### count
 
 `number`
 
-number of pre-keys to get or generate
+how many you need
 
 ## Returns
 
 `Promise`\<\{ `preKeys`: \{\}; `update`: `Partial`\<[`AuthenticationCreds`](/api-reference/type-aliases/AuthenticationCreds)\>; \}\>
+
+the keys by ID, and the change to save in the credentials

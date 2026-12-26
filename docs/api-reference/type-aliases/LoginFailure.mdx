@@ -1,0 +1,60 @@
+---
+title: "LoginFailure"
+description: "What WhatsApp said when it refused a login."
+---
+
+> **LoginFailure**: `object`
+
+Defined in: [baileys/src/Types/LoginFailure.ts:23](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/LoginFailure.ts#L23)
+
+What WhatsApp said when it refused a login.
+
+## Type declaration
+
+### code?
+
+> `optional` **code**: `string`
+
+WhatsApp's code for why the account was temporarily banned.
+
+### expiresAt?
+
+> `optional` **expiresAt**: `Date`
+
+When a temporary ban ends, counted from when this arrived.
+
+### kind
+
+> **kind**: [`LoginFailureKind`](/api-reference/type-aliases/LoginFailureKind)
+
+Why the login was refused.
+
+### message?
+
+> `optional` **message**: `string`
+
+WhatsApp's message.
+
+### noticeText?
+
+> `optional` **noticeText**: `string`
+
+The text of that notice.
+
+### noticeTitle?
+
+> `optional` **noticeTitle**: `string`
+
+The title of the notice WhatsApp shows the owner of the account.
+
+### reason
+
+> **reason**: `number`
+
+WhatsApp's number for the reason, for example 402 for a temporary ban.
+
+### url?
+
+> `optional` **url**: `string`
+
+A page of WhatsApp about the problem.

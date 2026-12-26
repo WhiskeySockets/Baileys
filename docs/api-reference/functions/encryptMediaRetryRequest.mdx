@@ -1,13 +1,13 @@
 ---
 title: "encryptMediaRetryRequest"
-description: "Generate a binary node that will request the phone to re-upload the media & return the newly uploaded URL"
+description: "Builds the stanza that asks the phone to upload a file again."
 ---
 
 > **encryptMediaRetryRequest**(`key`, `mediaKey`, `meId`): [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
 
-Defined in: [baileys/src/Utils/messages-media.ts:1430](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1430)
+Defined in: [baileys/src/Utils/messages-media.ts:1696](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1696)
 
-Generate a binary node that will request the phone to re-upload the media & return the newly uploaded URL
+Builds the stanza that asks the phone to upload a file again.
 
 ## Parameters
 
@@ -15,7 +15,11 @@ Generate a binary node that will request the phone to re-upload the media & retu
 
 [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
 
+the message
+
 ### mediaKey
+
+the media key
 
 `string` | `Uint8Array`\<`ArrayBufferLike`\>
 
@@ -23,6 +27,10 @@ Generate a binary node that will request the phone to re-upload the media & retu
 
 `string`
 
+your own JID
+
 ## Returns
 
 [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
+
+the stanza

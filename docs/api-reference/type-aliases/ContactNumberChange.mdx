@@ -1,0 +1,42 @@
+---
+title: "ContactNumberChange"
+description: "Someone changed their phone number."
+---
+
+> **ContactNumberChange**: `object`
+
+Defined in: [baileys/src/Types/Contact.ts:29](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Contact.ts#L29)
+
+Someone changed their phone number.
+
+## Type declaration
+
+### newJid
+
+> **newJid**: `string`
+
+Their new phone number JID.
+
+### newLid?
+
+> `optional` **newLid**: `string`
+
+The LID that belongs to the new number, if WhatsApp gave it. It can be the same as `oldLid`.
+
+### oldJid
+
+> **oldJid**: `string`
+
+Their old phone number JID.
+
+### oldLid?
+
+> `optional` **oldLid**: `string`
+
+The LID that belonged to the old number, if WhatsApp gave it.
+
+### timestamp?
+
+> `optional` **timestamp**: `number`
+
+When WhatsApp sent this, in Unix seconds.

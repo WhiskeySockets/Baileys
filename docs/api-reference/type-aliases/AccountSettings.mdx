@@ -1,11 +1,13 @@
 ---
 title: "AccountSettings"
-description: "Type Alias AccountSettings in the Baileys API."
+description: "Settings of the account that affect new messages and chats."
 ---
 
 > **AccountSettings**: `object`
 
-Defined in: [baileys/src/Types/Auth.ts:48](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L48)
+Defined in: [baileys/src/Types/Auth.ts:82](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L82)
+
+Settings of the account that affect new messages and chats.
 
 ## Type declaration
 
@@ -13,10 +15,10 @@ Defined in: [baileys/src/Types/Auth.ts:48](https://github.com/WhiskeySockets/Bai
 
 > `optional` **defaultDisappearingMode**: `Pick`\<`proto.IConversation`, `"ephemeralExpiration"` \| `"ephemeralSettingTimestamp"`\>
 
-the default mode to start new conversations with
+The disappearing messages timer for new chats.
 
 ### unarchiveChats
 
 > **unarchiveChats**: `boolean`
 
-unarchive chats when a new message is received
+Take a chat out of the archive when a message arrives.

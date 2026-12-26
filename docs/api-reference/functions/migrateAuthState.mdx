@@ -3,9 +3,9 @@ title: "migrateAuthState"
 description: "Copy Signal records to the destination and credentials in memory only."
 ---
 
-> **migrateAuthState**(`__namedParameters`): `Promise`\<[`MigrateAuthStateResult`](/api-reference/type-aliases/MigrateAuthStateResult)\>
+> **migrateAuthState**(`options`): `Promise`\<[`MigrateAuthStateResult`](/api-reference/type-aliases/MigrateAuthStateResult)\>
 
-Defined in: [baileys/src/Utils/migrate-auth-state.ts:81](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/migrate-auth-state.ts#L81)
+Defined in: [baileys/src/Utils/migrate-auth-state.ts:96](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/migrate-auth-state.ts#L96)
 
 Copy Signal records to the destination and credentials in memory only.
 Await the destination adapter’s `saveCreds()` before reopening the store.
@@ -29,10 +29,18 @@ Operational notes:
 
 ## Parameters
 
-### \_\_namedParameters
+### options
 
 [`MigrateAuthStateOptions`](/api-reference/type-aliases/MigrateAuthStateOptions)
+
+what to copy, and where
 
 ## Returns
 
 `Promise`\<[`MigrateAuthStateResult`](/api-reference/type-aliases/MigrateAuthStateResult)\>
+
+how much was copied, and what went wrong
+
+## Throws
+
+`Error` if the source can't list its records

@@ -1,18 +1,44 @@
 ---
 title: "USyncQueryResult"
-description: "Type Alias USyncQueryResult in the Baileys API."
+description: "WhatsApp's answer to a USyncQuery."
 ---
 
 > **USyncQueryResult**: `object`
 
-Defined in: [baileys/src/WAUSync/USyncQuery.ts:16](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L16)
+Defined in: [baileys/src/WAUSync/USyncQuery.ts:35](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L35)
+
+WhatsApp's answer to a [USyncQuery](/api-reference/classes/USyncQuery).
 
 ## Type declaration
+
+### errors?
+
+> `optional` **errors**: `object`
+
+Protocols the server refused, by name; their data is missing from `list`.
+
+#### Index Signature
+
+\[`protocol`: `string`\]: [`USyncProtocolError`](/api-reference/type-aliases/USyncProtocolError)
 
 ### list
 
 > **list**: [`USyncQueryResultList`](/api-reference/type-aliases/USyncQueryResultList)[]
 
+One entry per user.
+
+### refresh?
+
+> `optional` **refresh**: `object`
+
+Seconds after which the server wants a protocol's data refreshed, by name.
+
+#### Index Signature
+
+\[`protocol`: `string`\]: `number`
+
 ### sideList
 
 > **sideList**: [`USyncQueryResultList`](/api-reference/type-aliases/USyncQueryResultList)[]
+
+Not used yet. Always empty.

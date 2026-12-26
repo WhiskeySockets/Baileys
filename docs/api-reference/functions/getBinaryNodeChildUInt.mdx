@@ -1,11 +1,13 @@
 ---
 title: "getBinaryNodeChildUInt"
-description: "Function getBinaryNodeChildUInt in the Baileys API."
+description: "Reads the number in a child."
 ---
 
 > **getBinaryNodeChildUInt**(`node`, `childTag`, `length`): `undefined` \| `number`
 
-Defined in: [baileys/src/WABinary/generic-utils.ts:59](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/generic-utils.ts#L59)
+Defined in: [baileys/src/WABinary/generic-utils.ts:101](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/generic-utils.ts#L101)
+
+Reads the number in a child.
 
 ## Parameters
 
@@ -13,14 +15,22 @@ Defined in: [baileys/src/WABinary/generic-utils.ts:59](https://github.com/Whiske
 
 [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
 
+the node
+
 ### childTag
 
 `string`
+
+the child's tag
 
 ### length
 
 `number`
 
+how many bytes it has
+
 ## Returns
 
 `undefined` \| `number`
+
+the number, or `undefined`

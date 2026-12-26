@@ -1,15 +1,19 @@
 ---
 title: "makeNoiseHandler"
-description: "Function makeNoiseHandler in the Baileys API."
+description: "Makes the encryption of the connection to WhatsApp."
 ---
 
-> **makeNoiseHandler**(`__namedParameters`): `object`
+> **makeNoiseHandler**(`options`): `object`
 
-Defined in: [baileys/src/Utils/noise-handler.ts:113](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/noise-handler.ts#L113)
+Defined in: [baileys/src/Utils/noise-handler.ts:132](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/noise-handler.ts#L132)
+
+Makes the encryption of the connection to WhatsApp.
 
 ## Parameters
 
-### \_\_namedParameters
+### options
+
+your key, the header, and the logger
 
 #### certificateRoot?
 
@@ -36,6 +40,8 @@ overrides WhatsApp's root for the server certificate check; only for test server
 ## Returns
 
 `object`
+
+functions for the handshake, and to encrypt and decrypt frames
 
 ### authenticate()
 
@@ -74,7 +80,7 @@ It receives raw bytes during the handshake and a decoded [BinaryNode](/api-refer
 
 ### decrypt()
 
-> **decrypt**: (`data`) => `Uint8Array`\<`ArrayBufferLike`\>
+> **decrypt**: (`data`) => `Uint8Array`
 
 #### Parameters
 
@@ -84,7 +90,7 @@ It receives raw bytes during the handshake and a decoded [BinaryNode](/api-refer
 
 #### Returns
 
-`Uint8Array`\<`ArrayBufferLike`\>
+`Uint8Array`
 
 ### encodeFrame()
 
@@ -102,7 +108,7 @@ It receives raw bytes during the handshake and a decoded [BinaryNode](/api-refer
 
 ### encrypt()
 
-> **encrypt**: (`data`) => `Uint8Array`\<`ArrayBufferLike`\>
+> **encrypt**: (`data`) => `Uint8Array`
 
 #### Parameters
 
@@ -112,7 +118,7 @@ It receives raw bytes during the handshake and a decoded [BinaryNode](/api-refer
 
 #### Returns
 
-`Uint8Array`\<`ArrayBufferLike`\>
+`Uint8Array`
 
 ### finishInit()
 

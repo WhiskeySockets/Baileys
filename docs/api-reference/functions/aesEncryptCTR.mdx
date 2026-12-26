@@ -1,11 +1,13 @@
 ---
 title: "aesEncryptCTR"
-description: "Function aesEncryptCTR in the Baileys API."
+description: "Encrypts with AES-256-CTR."
 ---
 
 > **aesEncryptCTR**(`plaintext`, `key`, `iv`): `Buffer`\<`ArrayBuffer`\>
 
-Defined in: [baileys/src/Utils/crypto.ts:80](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L80)
+Defined in: [baileys/src/Utils/crypto.ts:112](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L112)
+
+Encrypts with AES-256-CTR.
 
 ## Parameters
 
@@ -13,14 +15,22 @@ Defined in: [baileys/src/Utils/crypto.ts:80](https://github.com/WhiskeySockets/B
 
 `Uint8Array`
 
+the data
+
 ### key
 
 `Uint8Array`
+
+the 32-byte key
 
 ### iv
 
 `Uint8Array`
 
+the initialization vector
+
 ## Returns
 
 `Buffer`\<`ArrayBuffer`\>
+
+the encrypted data

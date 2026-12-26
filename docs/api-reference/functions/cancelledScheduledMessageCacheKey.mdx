@@ -1,13 +1,13 @@
 ---
 title: "cancelledScheduledMessageCacheKey"
-description: "marks a scheduled message unscheduled while its reveal may still be on the way"
+description: "Where scheduledMessageCache keeps that a message was unscheduled while its key may still come."
 ---
 
 > **cancelledScheduledMessageCacheKey**(`revealKeyId`): `string`
 
-Defined in: [baileys/src/Utils/scheduled-messages.ts:114](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L114)
+Defined in: [baileys/src/Utils/scheduled-messages.ts:156](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L156)
 
-marks a scheduled message unscheduled while its reveal may still be on the way
+Where `scheduledMessageCache` keeps that a message was unscheduled while its key may still come.
 
 ## Parameters
 
@@ -15,6 +15,10 @@ marks a scheduled message unscheduled while its reveal may still be on the way
 
 `string`
 
+the key's ID
+
 ## Returns
 
 `string`
+
+the cache key

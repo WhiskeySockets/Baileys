@@ -1,0 +1,450 @@
+---
+title: "WASocketChats"
+description: "Chat settings, presence, and looking people up."
+---
+
+> **WASocketChats**: `object`
+
+Defined in: [baileys/src/Types/WASocket/chats.ts:21](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/chats.ts#L21)
+
+Chat settings, presence, and looking people up.
+
+## Type declaration
+
+### addOrEditContact()
+
+> **addOrEditContact**: (`jid`, `contact`) => `Promise`\<`void`\>
+
+Saves someone to your contacts, or changes their name there.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the person
+
+##### contact
+
+`proto.SyncActionValue.IContactAction`
+
+the name to save, and whether to save it to the phone's address book
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### chatModify()
+
+> **chatModify**: (`mod`, `jid`) => `Promise`\<`void`\>
+
+Changes a chat on all your devices: archive, mute, pin, mark read or unread, clear, delete and
+more. See [ChatModification](/api-reference/type-aliases/ChatModification) for every change.
+
+Archiving, clearing, deleting and marking as read or unread need the chat's last messages. A wrong
+list can make WhatsApp log out your linked devices.
+
+#### Parameters
+
+##### mod
+
+[`ChatModification`](/api-reference/type-aliases/ChatModification)
+
+what to change
+
+##### jid
+
+`string`
+
+the chat; an empty string for changes that aren't about a chat
+
+#### Returns
+
+`Promise`\<`void`\>
+
+#### Throws
+
+`Boom` 409 if another device archives or pins the chat while you do. Nothing is changed then
+
+#### Example
+
+```ts
+// mute for 8 hours: `mute` is the time it ends, in milliseconds
+await sock.chatModify({ mute: Date.now() + 8 * 60 * 60 * 1000 }, jid)
+```
+
+#### See
+
+https://baileys.wiki/messaging/chat-management
+
+### fetchBlocklist()
+
+> **fetchBlocklist**: () => `Promise`\<(`string` \| `undefined`)[]\>
+
+Lists the people you blocked. Also emits them in `blocklist.set`.
+
+#### Returns
+
+`Promise`\<(`string` \| `undefined`)[]\>
+
+their JIDs
+
+### fetchDisappearingDuration()
+
+> **fetchDisappearingDuration**: (...`jids`) => `Promise`\<[`USyncQueryResultList`](/api-reference/type-aliases/USyncQueryResultList)[] \| `undefined`\>
+
+Reads how long messages last by default in new chats people start. This isn't the timer of a chat
+you already have: that comes in `chats.update`, and in `ephemeralDuration` of `groupMetadata()`.
+
+#### Parameters
+
+##### jids
+
+...`string`[]
+
+the people
+
+#### Returns
+
+`Promise`\<[`USyncQueryResultList`](/api-reference/type-aliases/USyncQueryResultList)[] \| `undefined`\>
+
+one entry per person, with a [DisappearingModeData](/api-reference/type-aliases/DisappearingModeData) in `disappearing_mode`
+
+### fetchStatus()
+
+> **fetchStatus**: (...`jids`) => `Promise`\<[`USyncQueryResultList`](/api-reference/type-aliases/USyncQueryResultList)[] \| `undefined`\>
+
+Reads people's About text.
+
+#### Parameters
+
+##### jids
+
+...`string`[]
+
+the people
+
+#### Returns
+
+`Promise`\<[`USyncQueryResultList`](/api-reference/type-aliases/USyncQueryResultList)[] \| `undefined`\>
+
+one entry per person, with a [StatusData](/api-reference/type-aliases/StatusData) in `status`, or `undefined` if WhatsApp didn't answer
+
+### fetchUsernames()
+
+> **fetchUsernames**: (...`jids`) => `Promise`\<`object`[]\>
+
+Reads people's usernames. Also emits them in `contacts.update`.
+
+#### Parameters
+
+##### jids
+
+...`string`[]
+
+the people
+
+#### Returns
+
+`Promise`\<`object`[]\>
+
+one entry per person; `username` is `null` if they have none
+
+#### See
+
+https://baileys.wiki/features/usernames
+
+### getBotListV2()
+
+> **getBotListV2**: () => `Promise`\<[`BotListInfo`](/api-reference/type-aliases/BotListInfo)[]\>
+
+Lists the AI bots WhatsApp offers.
+
+#### Returns
+
+`Promise`\<[`BotListInfo`](/api-reference/type-aliases/BotListInfo)[]\>
+
+their JIDs and persona IDs
+
+### getKnownUsername()
+
+> **getKnownUsername**: (`jid`) => `string` \| `undefined`
+
+Gives someone's username if this socket has already seen it, without asking WhatsApp.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the person
+
+#### Returns
+
+`string` \| `undefined`
+
+the username without `@`, or `undefined` if it isn't known
+
+### onWhatsApp()
+
+> **onWhatsApp**: (...`phoneNumber`) => `Promise`\<[`OnWhatsAppResult`](/api-reference/type-aliases/OnWhatsAppResult)[] \| `undefined`\>
+
+Checks which phone numbers have WhatsApp. Numbers that don't are left out of the answer.
+
+#### Parameters
+
+##### phoneNumber
+
+...`string`[]
+
+phone numbers in international format, phone number JIDs or LIDs
+
+#### Returns
+
+`Promise`\<[`OnWhatsAppResult`](/api-reference/type-aliases/OnWhatsAppResult)[] \| `undefined`\>
+
+the accounts found, or `undefined` if WhatsApp didn't answer
+
+#### Example
+
+```ts
+const [account] = (await sock.onWhatsApp('15551234567')) ?? []
+if (account) await sock.sendMessage(account.jid, { text: 'Hello!' })
+```
+
+### presenceSubscribe()
+
+> **presenceSubscribe**: (`toJid`) => `Promise`\<`void`\>
+
+Asks to be told when someone is online or typing. The changes arrive in `presence.update`. Ask again
+after a reconnect.
+
+#### Parameters
+
+##### toJid
+
+`string`
+
+the person or group
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### profilePictureUrl()
+
+> **profilePictureUrl**: (`jid`, `type`?, `timeoutMs`?) => `Promise`\<`string` \| `undefined`\>
+
+Gets the link of someone's profile picture, or of a group's. The link expires.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the person or group
+
+##### type?
+
+`'preview'` for a small picture (the default), `'image'` for the full one
+
+`"preview"` | `"image"`
+
+##### timeoutMs?
+
+`number`
+
+how long to wait for the answer
+
+#### Returns
+
+`Promise`\<`string` \| `undefined`\>
+
+the link, or `undefined` if there is none
+
+#### Throws
+
+`Boom` when there is no picture or you may not see it
+
+### removeContact()
+
+> **removeContact**: (`jid`) => `Promise`\<`void`\>
+
+Removes someone from your contacts.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the person
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### reportChat()
+
+> **reportChat**: (`jid`, `options`) => `Promise`\<[`ReportChatResult`](/api-reference/type-aliases/ReportChatResult)\>
+
+Reports a person or a group to WhatsApp. Only the messages you pass go with the report, without the messages
+they quote and without the secrets of the chat. Media goes with its own key, as in WhatsApp Web, so WhatsApp can
+open it. It doesn't block the person, leave the group or delete the chat.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the person or group
+
+##### options
+
+[`ReportChatOptions`](/api-reference/type-aliases/ReportChatOptions)
+
+the messages to show WhatsApp
+
+#### Returns
+
+`Promise`\<[`ReportChatResult`](/api-reference/type-aliases/ReportChatResult)\>
+
+the ID of the report, if WhatsApp gave one
+
+#### Throws
+
+`Boom` 400 if a message is your own, is from another chat or has no content, or if the chat isn't a
+person or a group. Nothing is sent then
+
+#### Example
+
+```ts
+const { reportId } = await sock.reportChat(message.key.remoteJid!, { messages: [message] })
+```
+
+### resolveUsername()
+
+> **resolveUsername**: (`username`, `options`?) => `Promise`\<[`ResolvedUsername`](/api-reference/type-aliases/ResolvedUsername)\>
+
+Finds the account with a username.
+
+#### Parameters
+
+##### username
+
+`string`
+
+the username, with or without `@`
+
+##### options?
+
+the account's username key as `key`, if it has one
+
+###### key?
+
+`string`
+
+#### Returns
+
+`Promise`\<[`ResolvedUsername`](/api-reference/type-aliases/ResolvedUsername)\>
+
+the account's LID, `{ keyRequired: true }` if the key is missing or wrong, or `null` if nobody has
+the username
+
+### sendPresenceUpdate()
+
+> **sendPresenceUpdate**: (`type`, `toJid`?) => `Promise`\<`void`\>
+
+Shows you as online or offline, or as typing or recording in a chat.
+
+#### Parameters
+
+##### type
+
+[`WAPresence`](/api-reference/type-aliases/WAPresence)
+
+`'available'` or `'unavailable'` for the whole account; `'composing'`, `'recording'` or
+`'paused'` for one chat
+
+##### toJid?
+
+`string`
+
+the chat; required for `'composing'`, `'recording'` and `'paused'`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+#### Example
+
+```ts
+await sock.sendPresenceUpdate('composing', jid)
+```
+
+#### See
+
+https://baileys.wiki/features/presence
+
+### setFavorites()
+
+> **setFavorites**: (`orderedJids`) => `Promise`\<`void`\>
+
+Replaces the ordered list of favorite chats. An empty list clears it.
+Save the last `favorites.update` event next to your session and build the list from it. The event is not
+sent again after a restart, and whatever you leave out is removed. If you never received one, change the
+favorites in the app once: every change sends the full list. This call overwrites
+changes already synced before it began without reporting a conflict.
+
+#### Parameters
+
+##### orderedJids
+
+readonly `string`[]
+
+Up to 100 distinct users or groups. The first occurrence wins.
+
+#### Returns
+
+`Promise`\<`void`\>
+
+#### Throws
+
+Boom 409 if another device changed the list during sync. Retry with the last `favorites.update` list.
+
+### updateBlockStatus()
+
+> **updateBlockStatus**: (`jid`, `action`) => `Promise`\<`void`\>
+
+Blocks or unblocks someone. A LID is enough, also for people whose phone number you don't know.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the person's phone number JID or LID
+
+##### action
+
+`'block'` or `'unblock'`
+
+`"block"` | `"unblock"`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+#### Throws
+
+`Boom` 400 if Baileys doesn't know the LID of the phone number. Look the number up with
+`onWhatsApp()` first
+
+## See
+
+https://baileys.wiki/messaging/chat-management

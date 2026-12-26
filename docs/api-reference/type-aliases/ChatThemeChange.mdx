@@ -1,0 +1,46 @@
+---
+title: "ChatThemeChange"
+description: "A change of the theme everyone in a chat sees."
+---
+
+> **ChatThemeChange**: `object`
+
+Defined in: [baileys/src/Types/ChatTheme.ts:147](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/ChatTheme.ts#L147)
+
+A change of the theme everyone in a chat sees. The `chat-theme.update` event carries it.
+
+## Type declaration
+
+### author?
+
+> `optional` **author**: `string`
+
+Who changed it.
+
+### authorAlt?
+
+> `optional` **authorAlt**: `string`
+
+The other JID of the author: the phone number for a LID, or the LID for a phone number.
+
+### id
+
+> **id**: `string`
+
+The chat.
+
+### theme
+
+> **theme**: [`ChatTheme`](/api-reference/type-aliases/ChatTheme) \| `null`
+
+The new theme, or `null` if it was removed.
+
+### timestamp
+
+> **timestamp**: `number`
+
+When it was changed, in Unix milliseconds. Phones ignore a change older than the last one they applied.
+
+## See
+
+https://baileys.wiki/messaging/chat-themes

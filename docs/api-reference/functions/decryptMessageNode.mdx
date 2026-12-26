@@ -1,11 +1,13 @@
 ---
 title: "decryptMessageNode"
-description: "Function decryptMessageNode in the Baileys API."
+description: "Reads a message stanza and prepares to decrypt it."
 ---
 
 > **decryptMessageNode**(`stanza`, `meId`, `meLid`, `repository`, `logger`, `statusSessionMode`): `object`
 
-Defined in: [baileys/src/Utils/decode-wa-message.ts:330](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L330)
+Defined in: [baileys/src/Utils/decode-wa-message.ts:412](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L412)
+
+Reads a message stanza and prepares to decrypt it.
 
 ## Parameters
 
@@ -13,29 +15,44 @@ Defined in: [baileys/src/Utils/decode-wa-message.ts:330](https://github.com/Whis
 
 [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
 
+the message stanza
+
 ### meId
 
 `string`
+
+your own JID
 
 ### meLid
 
 `string`
 
+your own LID
+
 ### repository
 
 [`SignalRepositoryWithLIDStore`](/api-reference/interfaces/SignalRepositoryWithLIDStore)
+
+the Signal repository, `sock.signalRepository`
 
 ### logger
 
 `ILogger`
 
+gets errors
+
 ### statusSessionMode
+
+the `statusSessionMode` of the config
 
 `0` | `1` | `2` | `3`
 
 ## Returns
 
 `object`
+
+the message, and `decrypt()`, which fills in its content. If that fails, the message gets the stub type
+`CIPHERTEXT` instead
 
 ### author
 

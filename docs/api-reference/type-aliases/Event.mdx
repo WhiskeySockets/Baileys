@@ -1,11 +1,13 @@
 ---
 title: "Event"
-description: "Type Alias Event in the Baileys API."
+description: "An event WhatsApp Web can report."
 ---
 
 > **Event**: `object`
 
-Defined in: [baileys/src/WAM/constants.ts:22860](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAM/constants.ts#L22860)
+Defined in: [baileys/src/WAM/constants.ts:22872](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAM/constants.ts#L22872)
+
+An event WhatsApp Web can report.
 
 ## Type declaration
 
@@ -13,17 +15,25 @@ Defined in: [baileys/src/WAM/constants.ts:22860](https://github.com/WhiskeySocke
 
 > **id**: `number`
 
+Its number.
+
 ### name
 
 > **name**: `string`
+
+Its name.
 
 ### privateStatsIdInt?
 
 > `optional` **privateStatsIdInt**: `number`
 
+The ID that replaces yours in private statistics.
+
 ### props
 
 > **props**: `object`
+
+Its values: each has a number and a type.
 
 #### Index Signature
 
@@ -33,6 +43,10 @@ Defined in: [baileys/src/WAM/constants.ts:22860](https://github.com/WhiskeySocke
 
 > **wamChannel**: `string`
 
+How it is sent, for example `'regular'`.
+
 ### weight
 
 > **weight**: `number`
+
+How many events each report stands for, because WhatsApp Web reports only some of them.

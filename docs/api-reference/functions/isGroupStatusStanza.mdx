@@ -5,7 +5,7 @@ description: "True when the stanza itself marks a group status: a <status> stanz
 
 > **isGroupStatusStanza**(`node`): `boolean`
 
-Defined in: [baileys/src/Utils/group-status.ts:128](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-status.ts#L128)
+Defined in: [baileys/src/Utils/group-status.ts:144](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-status.ts#L144)
 
 True when the stanza itself marks a group status: a `<status>` stanza from a group
 (WAWebCommsHandleMessagingStanza) or `<meta is_group_status="true">` (WAWebHandleMsgParser).
@@ -17,6 +17,10 @@ WA Web uses this stanza-level flag to pick the `status` delivery receipt class.
 
 [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
 
+the stanza
+
 ## Returns
 
 `boolean`
+
+whether it is a group status

@@ -1,15 +1,19 @@
 ---
 title: "getBinaryNodeChild"
-description: "Function getBinaryNodeChild in the Baileys API."
+description: "Finds the first child of a node with a certain tag."
 ---
 
 > **getBinaryNodeChild**(`node`, `childTag`): `undefined` \| [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
 
-Defined in: [baileys/src/WABinary/generic-utils.ts:31](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/generic-utils.ts#L31)
+Defined in: [baileys/src/WABinary/generic-utils.ts:45](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/generic-utils.ts#L45)
+
+Finds the first child of a node with a certain tag.
 
 ## Parameters
 
 ### node
+
+the node
 
 `undefined` | [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
 
@@ -17,6 +21,10 @@ Defined in: [baileys/src/WABinary/generic-utils.ts:31](https://github.com/Whiske
 
 `string`
 
+the tag
+
 ## Returns
 
 `undefined` \| [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
+
+the child, or `undefined`

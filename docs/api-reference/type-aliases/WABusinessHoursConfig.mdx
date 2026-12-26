@@ -1,11 +1,13 @@
 ---
 title: "WABusinessHoursConfig"
-description: "Type Alias WABusinessHoursConfig in the Baileys API."
+description: "The opening hours of a business on one day."
 ---
 
 > **WABusinessHoursConfig**: `object`
 
-Defined in: [baileys/src/Types/index.ts:77](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L77)
+Defined in: [baileys/src/Types/index.ts:114](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L114)
+
+The opening hours of a business on one day.
 
 ## Type declaration
 
@@ -13,14 +15,22 @@ Defined in: [baileys/src/Types/index.ts:77](https://github.com/WhiskeySockets/Ba
 
 > `optional` **close\_time**: `number`
 
+When it closes, in minutes after midnight.
+
 ### day\_of\_week
 
 > **day\_of\_week**: `string`
+
+The day, for example `'mon'`.
 
 ### mode
 
 > **mode**: `string`
 
+`'specific_hours'`, `'open_24h'` or `'appointment_only'`.
+
 ### open\_time?
 
 > `optional` **open\_time**: `number`
+
+When it opens, in minutes after midnight.

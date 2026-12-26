@@ -1,11 +1,13 @@
 ---
 title: "getCodeFromWSError"
-description: "Function getCodeFromWSError in the Baileys API."
+description: "Turns an error of the WebSocket into a status code."
 ---
 
 > **getCodeFromWSError**(`error`): `number`
 
-Defined in: [baileys/src/Utils/generics.ts:445](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L445)
+Defined in: [baileys/src/Utils/generics.ts:635](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L635)
+
+Turns an error of the WebSocket into a status code.
 
 ## Parameters
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/Utils/generics.ts:445](https://github.com/WhiskeySocket
 
 `Error`
 
+the error
+
 ## Returns
 
 `number`
+
+the HTTP code in the error, 408 for network problems, or 500 for anything else

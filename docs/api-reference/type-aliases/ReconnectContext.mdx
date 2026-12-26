@@ -1,11 +1,13 @@
 ---
 title: "ReconnectContext"
-description: "Type Alias ReconnectContext in the Baileys API."
+description: "What a ReconnectPolicy knows about the connection that closed."
 ---
 
 > **ReconnectContext**: `object`
 
-Defined in: [baileys/src/Types/Socket.ts:256](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L256)
+Defined in: [baileys/src/Types/Socket.ts:426](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L426)
+
+What a [ReconnectPolicy](/api-reference/type-aliases/ReconnectPolicy) knows about the connection that closed.
 
 ## Type declaration
 
@@ -13,28 +15,28 @@ Defined in: [baileys/src/Types/Socket.ts:256](https://github.com/WhiskeySockets/
 
 > **attempt**: `number`
 
-1 for the first reconnect after a connection opened or `connect()` was called
+1 for the first reconnect after a connection opened or `connect()` was called.
 
 ### error
 
 > **error**: `Error` \| `undefined`
 
-the error that closed the connection
+The error that closed the connection.
 
 ### initiatedBy
 
 > **initiatedBy**: [`DisconnectInitiator`](/api-reference/type-aliases/DisconnectInitiator)
 
-who ended the connection
+Who ended the connection.
 
 ### isLoggedIn
 
 > **isLoggedIn**: `boolean`
 
-whether the account is paired (`creds.me` is set)
+Whether the account is paired (`creds.me` is set).
 
 ### statusCode
 
 > **statusCode**: `number` \| `undefined`
 
-the Boom status code of `error`, if any (see `DisconnectReason`)
+The Boom status code of `error`, if any (see `DisconnectReason`).

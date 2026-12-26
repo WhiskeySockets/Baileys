@@ -1,24 +1,16 @@
 ---
 title: "getNextPreKeysNode"
-description: "Build the IQ node for a pre-key upload and split the creds update into"
+description: "Builds the stanza that uploads pre-keys."
 ---
 
 > **getNextPreKeysNode**(`state`, `count`): `Promise`\<\{ `allocUpdate`: `Partial`\<[`AuthenticationCreds`](/api-reference/type-aliases/AuthenticationCreds)\>; `commitUpdate`: `Partial`\<[`AuthenticationCreds`](/api-reference/type-aliases/AuthenticationCreds)\>; `node`: [`BinaryNode`](/api-reference/type-aliases/BinaryNode); `update`: `Partial`\<[`AuthenticationCreds`](/api-reference/type-aliases/AuthenticationCreds)\>; \}\>
 
-Defined in: [baileys/src/Utils/signal.ts:277](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/signal.ts#L277)
+Defined in: [baileys/src/Utils/signal.ts:375](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/signal.ts#L375)
 
-Build the IQ node for a pre-key upload and split the creds update into
-two halves: an "allocation" update that's safe to commit immediately
-(advances `nextPreKeyId` so a parallel generation never reuses the
-same id range), and a "commit" update that should only be committed
-AFTER the server confirms the upload (advances `firstUnuploadedPreKeyId`
-— applying it before the server actually has the keys means a later
-upload-failure would leave generated-but-never-uploaded keys orphaned
-in the local store, since subsequent upload calls would skip past them).
+Builds the stanza that uploads pre-keys.
 
-Stage 10 (M2 closure): the previous single `update` collapsed both
-fields and was emitted before the upload completed, so a permanent
-upload failure permanently lost the generated keys.
+Apply `allocUpdate` to the credentials before you send it, so no ID is used twice. Apply `commitUpdate` only
+after WhatsApp confirms the upload, or keys that failed to upload are never sent again.
 
 ## Parameters
 
@@ -26,10 +18,16 @@ upload failure permanently lost the generated keys.
 
 [`AuthenticationState`](/api-reference/type-aliases/AuthenticationState)
 
+your credentials and keys
+
 ### count
 
 `number`
 
+how many keys to upload
+
 ## Returns
 
 `Promise`\<\{ `allocUpdate`: `Partial`\<[`AuthenticationCreds`](/api-reference/type-aliases/AuthenticationCreds)\>; `commitUpdate`: `Partial`\<[`AuthenticationCreds`](/api-reference/type-aliases/AuthenticationCreds)\>; `node`: [`BinaryNode`](/api-reference/type-aliases/BinaryNode); `update`: `Partial`\<[`AuthenticationCreds`](/api-reference/type-aliases/AuthenticationCreds)\>; \}\>
+
+the stanza, and the two changes for the credentials

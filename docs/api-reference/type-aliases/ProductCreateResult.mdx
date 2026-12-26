@@ -1,11 +1,13 @@
 ---
 title: "ProductCreateResult"
-description: "Type Alias ProductCreateResult in the Baileys API."
+description: "WhatsApp's raw answer to a new product."
 ---
 
 > **ProductCreateResult**: `object`
 
-Defined in: [baileys/src/Types/Product.ts:11](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L11)
+Defined in: [baileys/src/Types/Product.ts:25](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L25)
+
+WhatsApp's raw answer to a new product. `productCreate()` returns a [Product](/api-reference/type-aliases/Product) instead.
 
 ## Type declaration
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/Types/Product.ts:11](https://github.com/WhiskeySockets/
 
 > **data**: `object`
 
+The product.
+
 #### data.product
 
 > **product**: `object`
+
+The new product.

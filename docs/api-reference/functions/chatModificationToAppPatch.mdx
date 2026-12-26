@@ -1,11 +1,13 @@
 ---
 title: "chatModificationToAppPatch"
-description: "Function chatModificationToAppPatch in the Baileys API."
+description: "Turns what you pass to chatModify() into a change to the app state."
 ---
 
 > **chatModificationToAppPatch**(`mod`, `jid`): [`WAPatchCreate`](/api-reference/type-aliases/WAPatchCreate)
 
-Defined in: [baileys/src/Utils/chat-utils.ts:634](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L634)
+Defined in: [baileys/src/Utils/chat-utils.ts:769](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L769)
+
+Turns what you pass to `chatModify()` into a change to the app state.
 
 ## Parameters
 
@@ -13,10 +15,20 @@ Defined in: [baileys/src/Utils/chat-utils.ts:634](https://github.com/WhiskeySock
 
 [`ChatModification`](/api-reference/type-aliases/ChatModification)
 
+the change to the chat
+
 ### jid
 
 `string`
 
+the chat
+
 ## Returns
 
 [`WAPatchCreate`](/api-reference/type-aliases/WAPatchCreate)
+
+the change, ready for [encodeSyncdPatch](/api-reference/functions/encodeSyncdPatch)
+
+## Throws
+
+`Boom` if the change isn't supported

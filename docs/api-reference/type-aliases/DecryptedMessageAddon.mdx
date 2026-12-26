@@ -1,8 +1,62 @@
 ---
 title: "DecryptedMessageAddon"
-description: "Type Alias DecryptedMessageAddon in the Baileys API."
+description: "A decrypted addon."
 ---
 
 > **DecryptedMessageAddon**: \{ `kind`: `"pollVote"`; `message`: `proto.Message.IPollVoteMessage`; \} \| \{ `kind`: `"encReaction"`; `message`: `proto.Message.IReactionMessage`; \} \| \{ `kind`: `"eventResponse"`; `message`: `proto.Message.IEventResponseMessage`; \} \| \{ `kind`: `"encComment"` \| `"eventEdit"` \| `"messageEdit"` \| `"pollEdit"` \| `"pollAddOption"` \| `"botMessage"`; `message`: `proto.IMessage`; \}
 
-Defined in: [baileys/src/Utils/message-addon.ts:219](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L219)
+Defined in: [baileys/src/Utils/message-addon.ts:276](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L276)
+
+A decrypted addon. `kind` tells what `message` holds.
+
+## Type declaration
+
+\{ `kind`: `"pollVote"`; `message`: `proto.Message.IPollVoteMessage`; \}
+
+### kind
+
+> **kind**: `"pollVote"`
+
+### message
+
+> **message**: `proto.Message.IPollVoteMessage`
+
+The options that were voted for, as hashes.
+
+\{ `kind`: `"encReaction"`; `message`: `proto.Message.IReactionMessage`; \}
+
+### kind
+
+> **kind**: `"encReaction"`
+
+### message
+
+> **message**: `proto.Message.IReactionMessage`
+
+The reaction.
+
+\{ `kind`: `"eventResponse"`; `message`: `proto.Message.IEventResponseMessage`; \}
+
+### kind
+
+> **kind**: `"eventResponse"`
+
+### message
+
+> **message**: `proto.Message.IEventResponseMessage`
+
+The answer to the event.
+
+\{ `kind`: `"encComment"` \| `"eventEdit"` \| `"messageEdit"` \| `"pollEdit"` \| `"pollAddOption"` \| `"botMessage"`; `message`: `proto.IMessage`; \}
+
+### kind
+
+> **kind**: `"encComment"` \| `"eventEdit"` \| `"messageEdit"` \| `"pollEdit"` \| `"pollAddOption"` \| `"botMessage"`
+
+What kind of addon it was.
+
+### message
+
+> **message**: `proto.IMessage`
+
+The new content.
