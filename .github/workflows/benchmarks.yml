@@ -20,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: benchmarks-${{ github.event.pull_request.number || inputs.pull-request }}
+  group: benchmarks-${{ github.event_name }}-${{ github.event.pull_request.number || inputs.pull-request }}
   cancel-in-progress: true
 
 env:
