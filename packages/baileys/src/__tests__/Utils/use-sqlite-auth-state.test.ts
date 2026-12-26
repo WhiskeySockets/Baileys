@@ -265,6 +265,21 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			close()
 		})
 
+		itBuiltIn.each(['list', 'listIds'] as const)('ends a %s after a change that could not be undone', async method => {
+			let failsNow = false
+			const Database = await failOn(sql =>
+				failsNow && (sql === 'COMMIT' || sql === 'ROLLBACK') ? `${sql} failed` : undefined
+			)
+			const { state, close } = await useSqliteAuthState({ dbPath: ':memory:', database: new Database(':memory:') })
+			await state.keys.set({ session: { a: sampleSession(1), b: sampleSession(1) } })
+			const rows = state.keys[method]!('session')[Symbol.asyncIterator]()
+			expect((await rows.next()).done).toBe(false)
+			failsNow = true
+			await expect(state.keys.set({ session: { b: sampleSession(2) } })).rejects.toThrow('COMMIT failed')
+			await expect(rows.next()).rejects.toThrow(/could not undo it/)
+			close()
+		})
+
 		// only its older versions don't tell whether a transaction is open, so that we have to try
 		const itOlderNode = driver === 'node:sqlite' ? it : it.skip
 		itOlderNode('does not take its own transaction for one of the caller', async () => {

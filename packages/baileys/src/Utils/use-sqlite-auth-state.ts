@@ -578,6 +578,8 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 					): AsyncIterable<readonly [string, SignalDataTypeMap[T]]> {
 						assertUsable()
 						for (const row of stmts.keyList.iterate(type) as Iterable<{ id: string; value: string }>) {
+							// a change made since the last row may have failed
+							assertUsable()
 							let value: any = JSON.parse(row.value, BufferJSON.reviver)
 							if (type === 'app-state-sync-key' && value) {
 								value = proto.Message.AppStateSyncKeyData.fromObject(value)
@@ -589,6 +591,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 					listIds: async function* <T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string> {
 						assertUsable()
 						for (const row of stmts.keyListIds.iterate(type) as Iterable<{ id: string }>) {
+							assertUsable()
 							yield row.id
 						}
 					}
