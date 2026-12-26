@@ -424,7 +424,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			return ev.emit('event', { [event]: evData })
 		},
 		isBuffering() {
-			return isBuffering
+			// a listener of held messages can't have its own held back, as when `flush()` sends them
+			return isBuffering && !isSendingHeldMessages
 		},
 		buffer,
 		flush,

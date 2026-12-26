@@ -46,6 +46,17 @@ describe('held messages that go out because a message of another type comes', ()
 		expect(log).toEqual(['first/notify', `inner/${type}`, 'second/append'])
 	})
 
+	it('do not go round in circles when a listener answers each message that comes while events are held', () => {
+		const { ev, log } = setup(() => {})
+		ev.on('messages.upsert', ({ type }) => {
+			if (ev.isBuffering()) ev.emit('messages.upsert', upsert('answer', type))
+		})
+		ev.emit('messages.upsert', upsert('second', 'append'))
+		expect(ev.isBuffering()).toBe(true)
+		ev.flush()
+		expect(log).toEqual(['first/notify', 'second/append'])
+	})
+
 	it('are followed by later changes of what a listener emitted', () => {
 		const { ev, log } = setup(ev => ev.emit('messages.upsert', upsert('inner')))
 		ev.emit('messages.upsert', upsert('second', 'append'))
