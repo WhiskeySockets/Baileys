@@ -232,6 +232,26 @@ export type FormChoiceStep = {
 	button?: string
 }
 
+/** A follow-up question that shows up when someone picks a pill. */
+export type FormFollowUp = Omit<FormChoiceStep, 'type' | 'label' | 'button'> & {
+	/** The question. */
+	label?: string
+}
+
+/** An answer shown as a pill. */
+export type FormPill = FormChoice & {
+	/** Up to 3 questions that show up below once someone picks this pill. Not possible with `multiple`. */
+	followUps?: FormFollowUp[]
+}
+
+/** A question with its answers in a row of pills, which can open follow-up questions. */
+export type FormPillStep = Omit<FormChoiceStep, 'type' | 'options'> & {
+	/** A question with its answers in a row of pills. */
+	type: 'pills'
+	/** The pills, 1 to 14. */
+	options: FormPill[]
+}
+
 /** A text field of a form. */
 export type FormTextField = {
 	/** The name of the field in the answers you get back. */
@@ -261,7 +281,7 @@ export type FormOptions = {
 	/** The text on the button that opens the form. */
 	button: string
 	/** The steps, 1 to 3. People see one at a time. */
-	steps: (FormChoiceStep | FormTextStep)[]
+	steps: (FormChoiceStep | FormPillStep | FormTextStep)[]
 }
 
 /**

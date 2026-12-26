@@ -262,6 +262,30 @@ sock.ev.on('messages.reaction', reactions => {
 
 To keep reactions on a stored message, call `updateMessageWithReaction(storedMessage, reaction)`. It keeps one reaction per author. To react, see [Reaction message](/messaging/sending-messages#reaction-message).
 
+### Sticker reactions
+
+A reaction with a sticker is a sticker message linked to the message it reacts to. It arrives in `messages.upsert`, not in `messages.reaction`. `getStickerReaction` tells it apart from a normal sticker and gives you the key of the message it reacts to:
+
+```typescript
+import { downloadMediaMessage, getStickerReaction } from 'baileys'
+
+sock.ev.on('messages.upsert', async ({ messages }) => {
+  for (const msg of messages) {
+    const reaction = getStickerReaction(msg.message)
+    if (!reaction) continue
+
+    try {
+      const webp = await downloadMediaMessage(msg, 'buffer', {}, { logger, reuploadRequest: sock.updateMediaMessage })
+      console.log(`${webp.length} bytes, sent to ${reaction.key.id}`)
+    } catch (error) {
+      console.error('could not download the sticker', error)
+    }
+  }
+})
+```
+
+When someone removes the reaction, the sticker is deleted like any other message.
+
 ## Comments
 
 A decrypted comment is emitted as a new message on `messages.upsert`, with the same `type` as the envelope it came in. Its `commentMetadata.commentParentKey` is the key of the message it comments on.
