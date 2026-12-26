@@ -17,11 +17,9 @@ extern "C" {
     #[wasm_bindgen(catch, js_name = createPublicKey)]
     fn create_public_key(options: &JsValue) -> Result<KeyObject, JsValue>;
     #[wasm_bindgen(method, structural, catch, js_name = export)]
-    fn export_key(this: &KeyObject, options: &Object) -> Result<Uint8Array, JsValue>;
-    #[wasm_bindgen(method, structural, catch, js_name = export)]
-    fn export_jwk(this: &KeyObject, options: &Object) -> Result<JsValue, JsValue>;
+    fn export_key(this: &KeyObject, options: &Object) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(catch, js_name = diffieHellman)]
-    fn diffie_hellman(options: &Object) -> Result<Uint8Array, JsValue>;
+    fn diffie_hellman(options: &Object) -> Result<JsValue, JsValue>;
 }
 
 // RFC 8410 PKCS#8 and SubjectPublicKeyInfo headers. The final OCTET STRING
@@ -33,6 +31,16 @@ struct Secret(Uint8Array);
 impl Drop for Secret {
     fn drop(&mut self) {
         self.0.fill(0, 0, self.0.length());
+    }
+}
+
+/// Only a byte array may be read as one. Reading anything else throws past the
+/// caller, which then can't fall back to WASM.
+fn bytes(value: JsValue) -> Result<Uint8Array, JsValue> {
+    if js_sys::ArrayBuffer::is_view(&value) {
+        Ok(value.unchecked_into())
+    } else {
+        Err(JsValue::UNDEFINED)
     }
 }
 
@@ -75,7 +83,7 @@ fn derive_reply(private: &KeyObject) -> Result<[u8; 32], JsValue> {
     let public = create_public_key(private)?;
     let opts = Object::new();
     Reflect::set(&opts, &"format".into(), &"jwk".into())?;
-    decode_jwk(&public.export_jwk(&opts)?)
+    decode_jwk(&public.export_key(&opts)?)
 }
 
 fn decode_jwk(jwk: &JsValue) -> Result<[u8; 32], JsValue> {
@@ -94,7 +102,7 @@ fn decode_jwk(jwk: &JsValue) -> Result<[u8; 32], JsValue> {
 
 fn derive(private: &KeyObject) -> Result<[u8; 32], JsValue> {
     let serialized = create_public_key(private)?.export_key(&options("spki")?)?;
-    decode_public(&serialized)
+    decode_public(&bytes(serialized)?)
 }
 
 fn decode_public(serialized: &Uint8Array) -> Result<[u8; 32], JsValue> {
@@ -117,7 +125,7 @@ fn agree_imported(private: &KeyObject, peer: &KeyObject) -> Result<[u8; 32], JsV
     let opts = Object::new();
     Reflect::set(&opts, &"privateKey".into(), private)?;
     Reflect::set(&opts, &"publicKey".into(), peer)?;
-    read_secret(Secret(diffie_hellman(&opts)?))
+    read_secret(Secret(bytes(diffie_hellman(&opts)?)?))
 }
 
 fn read_secret(result: Secret) -> Result<[u8; 32], JsValue> {
