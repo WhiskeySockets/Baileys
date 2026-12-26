@@ -1,6 +1,26 @@
 import type { SignalDataSet, SignalDataTypeMap, SignalKeyStore } from '../Types'
 import type { ILogger } from './logger'
 
+const allocationHooks = Symbol('preKeyAllocation')
+
+/** Decides what happens to new pre-keys when saving them takes long. */
+export type PreKeyAllocationHooks = {
+	/** Throws once the connection that needs the keys has ended. Then they are not saved any more. */
+	assertNeeded: () => void
+	/** Another socket has saved other keys at these IDs, so they stay. Runs before the next allocation can start. */
+	onTaken?: () => void
+}
+
+type PreKeyAllocation<T = unknown> = (() => Promise<T>) & { [allocationHooks]?: PreKeyAllocationHooks }
+
+/** Marks the work of a transaction as one that only makes new pre-keys. */
+export const preKeyAllocation = <T>(hooks: PreKeyAllocationHooks, work: () => Promise<T>): PreKeyAllocation<T> =>
+	Object.assign(work, { [allocationHooks]: hooks })
+
+/** The hooks for saving what `work` changed. None if it changed anything else, as that must always be saved. */
+export const getAllocationHooks = (work: PreKeyAllocation, mutations: SignalDataSet) =>
+	Object.keys(mutations).every(type => type === 'pre-key') ? work[allocationHooks] : undefined
+
 /**
  * Pre-key validation + transactional-cache projection.
  *
@@ -16,6 +36,16 @@ export class PreKeyManager {
 		private readonly store: SignalKeyStore,
 		private readonly logger: ILogger
 	) {}
+
+	/** Whether the store has another key at one of these IDs. The same key can be there after a save that failed late. */
+	async isTaken({ 'pre-key': pending = {} }: SignalDataSet): Promise<boolean> {
+		const stored = await this.store.get('pre-key', Object.keys(pending))
+		return Object.entries(pending).some(([id, key]) => {
+			const other = stored[id]
+			// some stores give the bytes as parsed JSON
+			return !!key && !!other && !Buffer.from(other.public).equals(key.public)
+		})
+	}
 
 	/**
 	 * In-transaction processing: apply updates to the in-memory cache &
