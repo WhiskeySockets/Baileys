@@ -123,6 +123,30 @@ describe('pairs that are saved in turn', () => {
 		expect(rows).toEqual({ 5: '6', '6_reverse': '5' })
 	})
 
+	it('are not all gone through again for each lookup', async () => {
+		keepBusy()
+		let reads = 0
+		const list = pairs(1_000, 5_000).map(({ pn, lid }) => ({
+			get pn() {
+				reads++
+				return pn
+			},
+			get lid() {
+				reads++
+				return lid
+			}
+		}))
+		const added = add(list)
+		await store.getPNForLID('1@lid')
+		reads = 0
+		for (let i = 2; i < 100; i++) expect(await store.getPNForLID(`${i}@lid`)).toBeNull()
+		expect(reads).toBe(0)
+		// the rest is not touched for one that waits
+		expect(await store.getPNForLID('901250@lid')).toBe('1250:0@s.whatsapp.net')
+		expect(reads).toBeLessThan(2 * list.length)
+		await added
+	})
+
 	it('are saved in parts, with a pass of the event loop between them, also for who asks for all of them', async () => {
 		keepBusy()
 		beforeSave = () => block(51)
