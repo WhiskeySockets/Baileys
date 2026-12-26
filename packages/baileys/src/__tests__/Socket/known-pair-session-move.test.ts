@@ -388,6 +388,42 @@ describe('messages of a contact whose LID is known', () => {
 		expect(seen).toEqual(['first', 'next', 'next'])
 	})
 
+	it.each([
+		['number', phoneByNumber],
+		['LID', phoneByLid]
+	])('move a session of the phone that appears after a message of a linked device, by %s', async (_, attrs) => {
+		const { store, start, meet, savePair } = setup()
+		await savePair()
+		const linked = await meet(atLid(':5'))
+		const { migrate, seen, deliver } = start()
+		await deliver(deviceByLid, await linked.enc('first'))
+
+		// as another process does that didn't know the pair yet
+		store.rows.delete(`lid-mapping ${PN}`)
+		const phone = await meet(atPn(''))
+		await savePair()
+		await deliver(deviceByLid, await linked.enc('second'))
+		await deliver(attrs, await phone.enc('third'))
+		await deliver(attrs, await phone.enc('fourth'))
+		expect(seen).toEqual(['first', 'second', 'third', 'fourth'])
+		expect(migrate).toHaveBeenCalledTimes(2)
+	})
+
+	it('leave a session alone that the message of another device would not have moved', async () => {
+		const { store, start, meet, savePair } = setup()
+		await savePair()
+		await store.keys.set({ 'device-list': { [PN]: ['0'] } })
+		const phone = await meet(atLid(''))
+		const { deliver } = start()
+		for (const text of ['first', 'second']) await deliver(phoneByNumber, await phone.enc(text))
+
+		store.rows.delete(`lid-mapping ${PN}`)
+		const linked = await meet(atPn(':5'))
+		await savePair()
+		await deliver({ from: atLid(':5') }, await linked.enc('third'))
+		expect(store.rows.has(sessionRow(PN, ':5'))).toBe(true)
+	})
+
 	it('read a missing session row only once more, until there is a session again', async () => {
 		const { store, start, meet, savePair } = setup({ withCache: false })
 		await savePair()

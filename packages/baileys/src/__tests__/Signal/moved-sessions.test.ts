@@ -138,6 +138,15 @@ describe('sessions that were moved to the LID', () => {
 		expect(onMappingUpdate).toHaveBeenCalledTimes(2)
 	})
 
+	it('are looked for again after a device of the contact was set up anew', async () => {
+		const { repository, hasMoved, save } = setup()
+		await repository.migrateSession(pn, lid)
+		await save(`${LID}:5@lid`)
+		expect(hasMoved()).toBe(true)
+		await save(`${LID}:5@lid`)
+		expect(hasMoved()).toBe(false)
+	})
+
 	it('are looked for again when saving the move failed', async () => {
 		const { store, repository, hasMoved, save } = setup()
 		await repository.migrateSession(pn, lid)

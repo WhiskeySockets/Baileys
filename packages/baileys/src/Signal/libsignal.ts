@@ -247,9 +247,10 @@ export function makeLibSignalRepository(
 		}
 	}
 
-	const sharedStore = signalStore(auth, parsedKeys, readableRows, id => {
+	const sharedStore = signalStore(auth, parsedKeys, readableRows, (id, isDeleted) => {
 		const user = /^\d+(?=\.|_128\.)/.exec(id)?.[0]
 		if (user) return dropMoves((_, from) => isOfUser(from, user))
+		if (isDeleted) return dropMoves(address => isOfUser(address, id.split('_')[0]!))
 		moves.get(id.replace(/_status$/, ''))?.wanted?.delete(id)
 	})
 	const store = scopedSignalStore(sharedStore, 'default')
@@ -305,6 +306,22 @@ export function makeLibSignalRepository(
 				}
 			}
 		)
+	}
+
+	/** Does a move that a message of this contact went without, and tells whether there was anything to move. */
+	const catchUpMove = async ({ name }: SignalAddress) => {
+		const [user = '', domain] = name.split('_')
+		const skipped = domain && [...moves].find(([id, { state }]) => state === 'skipped' && isOfUser(id, user))
+		if (!skipped) return false
+		const [id, { from }] = skipped
+		const lid = lidDevice(user, parseAddress(id).deviceId)
+		try {
+			if (!areJidsSameUser((await lidMapping.getLIDForPN(from, { useUSync: false })) ?? undefined, lid)) return false
+			return (await repository.migrateSession(from, lid)).migrated > 0
+		} catch (err) {
+			logger.warn({ err, lid }, 'failed to move the sessions of a sender to their LID')
+			return false
+		}
 	}
 
 	const repository: SignalRepositoryWithLIDStore = {
@@ -371,7 +388,13 @@ export function makeLibSignalRepository(
 					}
 				}
 
-				return await open()
+				try {
+					return await open()
+				} catch (error) {
+					const isMissing = isSignalError(error, 'NO_SESSION') || isSignalError(error, 'MISSING_PRE_KEY')
+					if (move || !isMissing || !(await catchUpMove(address))) throw error
+					return await open()
+				}
 			} catch (error) {
 				throw normalizeDecryptError(error)
 			}
@@ -694,7 +717,7 @@ function signalStore(
 	keys: SignalKeyStoreWithRecordTransaction,
 	/** Collects the 6.x rows written here: the core made them, so it can read them. */
 	readableRows: WeakSet<object>,
-	onSessionSaved: (id: string) => void
+	onSessionChange: (id: string, isDeleted: boolean) => void
 ): SignalStore {
 	return {
 		getLocalIdentity: () => ({
@@ -729,7 +752,7 @@ function signalStore(
 				update.session = writes.sessions as SignalDataSet['session']
 				for (const [id, row] of Object.entries(writes.sessions)) {
 					if (isLegacySessionRecord(row)) readableRows.add(row)
-					if (row) onSessionSaved(id)
+					onSessionChange(id, !row)
 				}
 			}
 
