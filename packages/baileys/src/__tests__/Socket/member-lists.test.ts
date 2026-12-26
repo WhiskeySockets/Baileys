@@ -318,6 +318,31 @@ describe('member lists of many accounts at once', () => {
 		}
 	)
 
+	it('are saved if the app moves sessions itself and looks up the pairs that are being saved', async () => {
+		const list = members(1, 256)
+		const { sock, receive, acked, saved } = makeClient()
+		const { signalRepository } = sock
+		const { lidMapping } = signalRepository
+		const found: unknown[] = []
+		signalRepository.pnsWithSession = async pns => pns
+		signalRepository.migrateSession = async (pn, lid) => {
+			found.push(await lidMapping.getPNForLID(lid), await lidMapping.getLIDsForPNs([pn], { useUSync: false }))
+			return { migrated: 1, skipped: 0, total: 1 }
+		}
+
+		await nextPass()
+		await keepBusy()
+		await receive(added(list))
+		await nextPass()
+		// somebody needs this one before the list has its turn
+		expect(await lidMapping.getPNForLID(list[7]!.lid)).toBe(list[7]!.pn.replace('@', ':0@'))
+		expect(acked()).toBe(false)
+		await until(acked)
+		expect(saved()).toBe(256)
+		// each was looked up in both directions before it was saved
+		expect(found).toEqual(Array.from({ length: 512 }, () => null))
+	})
+
 	it('are not acked if the socket ends before their pairs are saved', async () => {
 		const logger = P({ level: 'silent' })
 		const failed = jest.spyOn(logger, 'error')
