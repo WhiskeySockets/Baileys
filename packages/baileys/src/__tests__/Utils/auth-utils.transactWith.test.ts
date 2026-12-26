@@ -306,10 +306,10 @@ describe('addTransactionCapability — transactWith', () => {
 		})
 	})
 
-	describe('without retries', () => {
-		const setUp = () => {
+	describe('number of tries', () => {
+		const setUp = (maxCommitRetries: number) => {
 			const made = makeStore()
-			const keys = addTransactionCapability(made.store, silentLogger(), { maxCommitRetries: 0, delayBetweenTriesMs: 1 })
+			const keys = addTransactionCapability(made.store, silentLogger(), { maxCommitRetries, delayBetweenTriesMs: 1 })
 			const save = () =>
 				keys.transactWith({ records: [{ type: 'session', id: 'a' }] }, async () => {
 					await keys.set({ session: { a: Buffer.from([1]) } })
@@ -317,22 +317,36 @@ describe('addTransactionCapability — transactWith', () => {
 			return { ...made, save }
 		}
 
-		it('saves with one try', async () => {
-			const { setCalls, save } = setUp()
+		const failingSetUp = (maxCommitRetries: number) => {
+			const { store, save } = setUp(maxCommitRetries)
+			const made = { tries: 0, save }
+			store.set = async () => {
+				made.tries++
+				throw new Error('disk full')
+			}
+
+			return made
+		}
+
+		// apps in plain JavaScript can leave the option out
+		const withoutRetry = [0, -1, -Infinity, NaN, undefined as unknown as number]
+
+		it.each(withoutRetry)('saves with one try for %p', async maxCommitRetries => {
+			const { setCalls, save } = setUp(maxCommitRetries)
 			await save()
 			expect(setCalls).toHaveLength(1)
 		})
 
-		it('gives the error of that try', async () => {
-			const { store, save } = setUp()
-			let tries = 0
-			store.set = async () => {
-				tries++
-				throw new Error('disk full')
-			}
+		it.each(withoutRetry)('gives the error of that try for %p', async maxCommitRetries => {
+			const failing = failingSetUp(maxCommitRetries)
+			await expect(failing.save()).rejects.toThrow('disk full')
+			expect(failing.tries).toBe(1)
+		})
 
-			await expect(save()).rejects.toThrow('disk full')
-			expect(tries).toBe(1)
+		it('gives the error of the last try for a number that is not whole', async () => {
+			const failing = failingSetUp(1.5)
+			await expect(failing.save()).rejects.toThrow('disk full')
+			expect(failing.tries).toBe(2)
 		})
 	})
 
