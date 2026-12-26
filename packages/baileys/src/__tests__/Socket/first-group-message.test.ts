@@ -26,7 +26,7 @@ class SyntheticSocket extends EventEmitter {
 jest.unstable_mockModule('../../Socket/Client/websocket', () => ({ WebSocketClient: SyntheticSocket }))
 const { default: makeWASocket } = await import('../../Socket')
 const { DEFAULT_CONNECTION_CONFIG, NOISE_WA_HEADER } = await import('../../Defaults')
-const { addTransactionCapability, initAuthCreds } = await import('../../Utils/auth-utils')
+const { addTransactionCapability, initAuthCreds, makeCacheableSignalKeyStore } = await import('../../Utils/auth-utils')
 const { Curve } = await import('../../Utils/crypto')
 const { encodeBigEndian, unpadRandomMax16 } = await import('../../Utils/generics')
 const { xmppPreKey, xmppSignedPreKey } = await import('../../Utils/signal')
@@ -87,11 +87,23 @@ const makeContact = (jid: string) => {
 type Contact = ReturnType<typeof makeContact>
 
 const MEMBERS = 40
-const setup = async (members: Contact[]) => {
+const setup = async (members: Contact[], transactionOpts = { maxCommitRetries: 1, delayBetweenTriesMs: 0 }) => {
 	const { rows, keys } = makeStore()
+	/** what the app does with its store, and how often it is used after the app closed it */
+	const store = { isClosed: false, callsAfterClose: 0 }
+	const whenOpen = () => {
+		if (!store.isClosed) return
+		store.callsAfterClose++
+		throw new Error('The database connection is not open')
+	}
+
+	const appKeys: AuthenticationState['keys'] = {
+		get: async (type, ids) => (whenOpen(), keys.get(type, ids)),
+		set: async data => (whenOpen(), keys.set(data))
+	}
 	const auth = {
 		creds: { ...initAuthCreds(), me: { id: '100000000001:1@s.whatsapp.net', lid: ME, name: 'Me' } },
-		keys
+		keys: makeCacheableSignalKeyStore(appKeys, logger)
 	}
 	const friend = makeContact(FRIEND)
 	const contacts = new Map([friend, makeContact(MY_PHONE), ...members].map(contact => [contact.jid, contact]))
@@ -102,7 +114,7 @@ const setup = async (members: Contact[]) => {
 			...DEFAULT_CONNECTION_CONFIG,
 			auth,
 			logger,
-			transactionOpts: { maxCommitRetries: 1, delayBetweenTriesMs: 0 }
+			transactionOpts
 		})
 		const transport = sock.ws as unknown as SyntheticSocket
 		const seen: BinaryNode[] = []
@@ -126,7 +138,7 @@ const setup = async (members: Contact[]) => {
 					const users = getBinaryNodeChildren(list, 'user').map(({ attrs }) => ({
 						tag: 'user',
 						attrs: { jid: attrs.jid! },
-						content: [devices]
+						content: [devices, { tag: 'lid', attrs: { val: attrs.jid! } }]
 					}))
 					content = [{ tag: 'usync', attrs: {}, content: [{ tag: 'list', attrs: {}, content: users }] }]
 				} else if (node.attrs.xmlns === 'encrypt' && getBinaryNodeChild(node, 'key')) {
@@ -166,7 +178,7 @@ const setup = async (members: Contact[]) => {
 		expect(sessions()).toBeLessThan(members.length)
 	}
 
-	return { ...(await connect()), connect, state, friend, sessions, halfway }
+	return { ...(await connect()), connect, state, friend, sessions, halfway, rows, store }
 }
 
 const receivers = (message: BinaryNode) =>
@@ -199,8 +211,8 @@ const readAs = async (member: Contact, message: BinaryNode) => {
 describe('the first message to a large group', () => {
 	const everyone = () => Array.from({ length: MEMBERS }, (_, i) => makeContact(memberJid(i)))
 	const open: Array<{ end: (error: undefined) => unknown }> = []
-	const start = async (members = everyone()) => {
-		const all = await setup(members)
+	const start = async (members = everyone(), transactionOpts?: Parameters<typeof setup>[1]) => {
+		const all = await setup(members, transactionOpts)
 		open.push(all.sock)
 		return { ...all, all: members }
 	}
@@ -244,11 +256,23 @@ describe('the first message to a large group', () => {
 			() => 'failed'
 		)
 		await halfway()
+		const ready = sessions()
+		// closing can take a while
+		const transport = sock.ws as unknown as SyntheticSocket
+		transport.close = async () => {
+			transport.isOpen = false
+			for (let i = 0; i < 5; i++) await pass()
+		}
 		await sock.end(undefined)
+		expect(sessions()).toBe(ready)
+		expect(ready).toBeGreaterThan(0)
+		expect(ready).toBeLessThan(MEMBERS)
 		expect(await first).toBe('failed')
 		expect(await messages()).toEqual([])
+		// nothing goes on in the background
+		for (let i = 0; i < MEMBERS; i++) await pass()
+		expect(sessions()).toBe(ready)
 
-		const ready = sessions()
 		const again = await connect()
 		open.push(again.sock)
 		await again.send('two')
@@ -257,6 +281,54 @@ describe('the first message to a large group', () => {
 		// sessions that were set up are used, not replaced
 		expect(again.keysAskedFor()).toHaveLength(MEMBERS - ready)
 		for (const member of all) expect(await readAs(member, message!)).toBe('two')
+	})
+
+	const ways = ['end', 'destroy', 'disconnect', 'logout'] as const
+	it.each(ways)('fails at once and leaves a store alone that the app closes after %s()', async way => {
+		// the default: a failed write is tried again for half a minute
+		const { sock, send, messages, halfway, store } = await start(everyone(), DEFAULT_CONNECTION_CONFIG.transactionOpts)
+		sock.ev.on('connection.update', ({ connection }) => {
+			if (connection === 'close') store.isClosed = true
+		})
+		const first = send('one').then(
+			() => 'sent',
+			(error: Error) => error.message
+		)
+		await halfway()
+		await sock[way](undefined)
+		expect(await first).toBe('Connection Closed')
+		for (let i = 0; i < MEMBERS; i++) await pass()
+		expect(store).toEqual({ isClosed: true, callsAfterClose: 0 })
+		expect(await messages()).toEqual([])
+	})
+
+	it('puts nothing back into a store that the app clears after a logout', async () => {
+		const { sock, send, halfway, rows } = await start()
+		sock.ev.on('connection.update', ({ connection }) => {
+			if (connection === 'close') rows.clear()
+		})
+		const first = send('one').catch(() => 'failed')
+		await halfway()
+		await sock.logout()
+		expect(await first).toBe('failed')
+		for (let i = 0; i < MEMBERS; i++) await pass()
+		expect([...rows.keys()]).toEqual([])
+	})
+
+	it('does not go out with the next connection of the same socket, as most members could not read it', async () => {
+		const { sock, send, messages, halfway, sessions, keysAskedFor } = await start()
+		const first = send('one').catch(() => 'failed')
+		await halfway()
+		await sock.disconnect()
+		const ready = sessions()
+		;(sock.ws as unknown as SyntheticSocket).isOpen = true
+		expect(await first).toBe('failed')
+		expect(sessions()).toBe(ready)
+		expect(await messages()).toEqual([])
+		expect(keysAskedFor()).toHaveLength(MEMBERS)
+		await send('two')
+		const [message] = await messages()
+		expect(receivers(message!)).toHaveLength(MEMBERS)
 	})
 
 	it('is followed by messages to the members of that time when somebody joins or leaves meanwhile', async () => {

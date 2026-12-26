@@ -176,6 +176,7 @@ export const extractE2ESessionFromRetryReceipt = (receipt: BinaryNode) => {
  * @param onlyIfMissing - keeps a working session with the same identity key that was set up since the keys were asked for
  * @param withoutKeys - only for internal use. Devices to look out for: those that got usable keys are removed, and all
  * of them when a session can't be saved, as asking for the keys again wouldn't help
+ * @param checkConnection - only for internal use. Runs before each device. When it throws, the rest is skipped
  * @throws the first error of a device, after the other devices are done. If a session can't be saved, the rest is
  * skipped and the error of the store is thrown
  */
@@ -183,7 +184,8 @@ export const parseAndInjectE2ESessions = async (
 	node: BinaryNode,
 	repository: SignalRepositoryWithLIDStore,
 	onlyIfMissing?: boolean,
-	withoutKeys?: Set<string>
+	withoutKeys?: Set<string>,
+	checkConnection?: () => void
 ) => {
 	const extractKey = (key: BinaryNode) =>
 		key
@@ -209,6 +211,7 @@ export const parseAndInjectE2ESessions = async (
 
 	for (const node of nodes) {
 		await takeHandshakeTurn()
+		checkConnection?.()
 		let bundle: Parameters<typeof repository.injectE2ESession>[0]
 		try {
 			bundle = {
