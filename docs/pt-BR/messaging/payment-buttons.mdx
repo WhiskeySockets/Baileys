@@ -11,19 +11,43 @@ O WhatsApp não movimenta o dinheiro nesses botões, e o Baileys não fica saben
 
 | Você quer | Botão |
 |---|---|
-| Deixar a pessoa copiar um código Pix, um boleto ou um número de conta, ou abrir uma página de pagamento | [`payment_request`](#cobrar-um-pagamento) |
+| Deixar a pessoa copiar um código ou abrir uma página de pagamento | [Um botão comum](#comece-com-um-botão-comum) |
+| Fazer o mesmo com a cobrança do próprio WhatsApp | [`payment_request`](#cobrar-um-pagamento) |
 | Compartilhar uma chave Pix sem valor | [`pix_key`](#compartilhar-uma-chave-pix) |
 | Mostrar os itens, o frete e o total de um pedido | [`review_and_pay`](#enviar-um-pedido) |
 | Avisar o cliente que um pedido foi pago ou enviado | [`order_status`](#atualizar-um-pedido) |
 | Lembrar alguém de um pagamento | [`payment_reminder`](#lembrar-alguém-de-um-pagamento) |
 
-Comece com `payment_request` se você só precisa receber. É o que tem menos exigências: o Android o mostra em conversas e grupos, e não pede uma conta comercial. `review_and_pay` mostra mais coisas, mas o WhatsApp decide pelo país e pela conta qual forma de pagamento oferecer.
-
 Escreva os valores em centésimos, como número inteiro: `4990` é R$ 49,90. `sendMessage` lança um erro `Boom` com status 400 para `49.9`, para ninguém receber uma cobrança com o valor errado.
+
+## Comece com um botão comum
+
+O WhatsApp libera alguns botões de pagamento conta por conta, e você não consegue ver quem já tem. Quem não tem recebe o texto, sem botão. Um [botão `cta_copy` ou `cta_url`](/pt-BR/messaging/interactive-messages) comum não depende dessa liberação, e copia o mesmo código ou abre a mesma página:
+
+```typescript
+import { makePixCode } from 'baileys'
+
+const pixCode = makePixCode({ name: 'Loja Azul', key: 'pix@example.com', total: 4990 })
+await sock.sendMessage(jid, {
+	interactive: {
+		body: `Order #1042: R$ 49.90\n\nPix: ${pixCode}`,
+		nativeFlow: { buttons: [{ type: 'cta_copy', text: 'Copy Pix code', code: pixCode }] }
+	}
+})
+
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Pay your invoice online: https://example.com/pay/1042',
+		nativeFlow: { buttons: [{ type: 'cta_url', text: 'Pay now', url: 'https://example.com/pay/1042' }] }
+	}
+})
+```
+
+Seja qual for o botão, coloque o código ou o link em `body` também. Assim a pessoa consegue pagar mesmo se não vir o botão.
 
 ## Cobrar um pagamento
 
-`payment_request` tem um botão para uma forma de pagamento.
+`payment_request` tem um botão para uma forma de pagamento. O Android mostra só o `body`, sem o botão, até o WhatsApp liberar as cobranças para a pessoa que recebe a mensagem. Use um [botão comum](#comece-com-um-botão-comum) se todos precisam de um.
 
 ### Pix
 
@@ -128,7 +152,7 @@ await sock.sendMessage(jid, {
 
 ## Compartilhar uma chave Pix
 
-`pix_key` mostra o nome e a chave, com um botão que copia a chave. É o que o WhatsApp envia quando alguém compartilha a própria chave Pix.
+`pix_key` mostra o nome e a chave, com um botão que copia a chave. É o que o WhatsApp envia quando alguém compartilha a própria chave Pix. O Android mostra a chave em conversas e grupos, mas deixa o `body` de fora.
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -186,17 +210,28 @@ Guarde o `referenceId` para atualizar o pedido depois. Use letras, números, `_`
 
 O WhatsApp escolhe qual botão mostrar:
 
-- O botão que copia o código Pix precisa de contas brasileiras dos dois lados. Em outros países aparece um botão que abre o pedido.
-- Boletos, links de pagamento e cartões salvos em um pedido também dependem do tipo da conta que envia. `payment_request` tem menos exigências, exceto para cartões salvos, que precisam de uma conta brasileira.
+- Com contas brasileiras dos dois lados, o botão pode oferecer o código Pix, o boleto ou o link de pagamento. O WhatsApp libera cada um conta por conta, e alguns também dependem do tipo da conta que envia.
+- Nos outros casos aparece um botão que abre o pedido.
 
 ## UPI na Índia
 
-O WhatsApp só abre a escolha de aplicativos UPI em pedidos de empresas que conectaram um provedor de pagamento à API oficial do WhatsApp. Um dispositivo conectado não consegue iniciar esse pagamento. Envie um link UPI como QR code, com o ID UPI no texto:
+O WhatsApp só abre a escolha de aplicativos UPI em pedidos de empresas que conectaram um provedor de pagamento à API oficial do WhatsApp. Um dispositivo conectado não consegue iniciar esse pagamento. Envie um link UPI. No Android, um botão de link o entrega a um aplicativo UPI:
 
 ```typescript
 const params = new URLSearchParams({ pa: 'shop@examplebank', pn: 'Blue Shop', am: '499.00', cu: 'INR', tn: 'Order 1042' })
 const upiLink = `upi://pay?${params.toString().replace(/\+/g, '%20')}`
 
+await sock.sendMessage(jid, {
+	interactive: {
+		body: `Pay ₹499.00 to shop@examplebank\n${upiLink}`,
+		nativeFlow: { buttons: [{ type: 'cta_url', text: 'Pay with UPI', url: upiLink }] }
+	}
+})
+```
+
+Um QR code com o ID UPI no texto também serve para quem paga com outro celular:
+
+```typescript
 // turn upiLink into a PNG with any QR code package
 await sock.sendMessage(jid, { image: qrCodePng, caption: `Pay ₹499.00 to shop@examplebank\n${upiLink}` })
 ```
@@ -225,16 +260,20 @@ await sock.sendMessage(jid, {
 })
 ```
 
-O pagamento fica `pending` (pendente), `captured` (pago) ou `failed` (falhou). Escreva a novidade em `body` também. O Android só mostra a atualização como um pedido se ela vier de uma conta comercial e o pedido estiver na mesma conversa. Nos outros casos, mostra o texto.
+O pagamento fica `pending` (pendente), `captured` (pago) ou `failed` (falhou). Escreva a novidade em `body` também. Se o pedido estiver na mesma conversa, o Android mostra a atualização como resposta a ele. Depois de `captured`, o próprio pedido aparece como "Pago".
+
+<Warning>
+"Pago" em um pedido é só o que o remetente escreveu. Se alguém enviar a você um pedido ou uma atualização que diz isso, confira no banco antes de entregar qualquer coisa.
+</Warning>
 
 ## Lembrar alguém de um pagamento
 
-`payment_reminder` mostra um cartão com o valor e a data, e um botão que abre a sua página. O WhatsApp mostra o valor e a data como você escrever.
+`payment_reminder` mostra um botão que abre a sua página. As contas que já têm o cartão de lembrete do WhatsApp também veem o título, o valor e a data como você escrever. As outras veem só o `body` e o botão, então escreva o valor e a data ali também.
 
 ```typescript
 await sock.sendMessage(jid, {
 	interactive: {
-		body: 'Your invoice is due soon',
+		body: 'Invoice 1042: R$ 49,90, due 15/01/2027',
 		nativeFlow: {
 			buttons: [
 				{
@@ -280,9 +319,9 @@ sock.ev.on('messages.update', updates => {
 })
 ```
 
-O erro 473 em um botão `pix_key` ou `review_and_pay` significa que o WhatsApp recusou o pagamento para essa conta. Envie um `payment_request`, ou o código como texto.
+O erro 473 em um botão `pix_key` ou `review_and_pay` significa que o WhatsApp recusou o pagamento para essa conta. Envie o código ou o link com um [botão comum](#comece-com-um-botão-comum).
 
-Se a mensagem chegar sem botão, primeiro atualize o WhatsApp no celular. Em um pedido, confira se o botão de pagamento é o primeiro.
+Se um `payment_request` chegar sem o botão, o WhatsApp ainda não o liberou para essa pessoa. Nos outros botões, primeiro atualize o WhatsApp no celular e confira se o botão de pagamento é o primeiro.
 
 ## Como o Baileys nomeia a mensagem
 
@@ -291,5 +330,7 @@ Os celulares comparam os botões com um nome que fica fora da mensagem criptogra
 ```typescript
 const button = { name: 'review_and_pay', params: { reference_id: 'ORDER-1042' } }
 ```
+
+Para atualizar um pedido desse jeito, use o nome `review_order` no botão. O Android não consegue mostrar um botão chamado `order_status`.
 
 Coloque o botão de pagamento primeiro, porque o nome vem do primeiro botão. Você ainda pode escolher o nome com [`nativeFlow.bizMode`](/pt-BR/messaging/interactive-messages#pedidos-e-pagamentos).

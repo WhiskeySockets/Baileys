@@ -187,7 +187,10 @@ export type OrderStatusButton = {
 	}
 }
 
-/** A button that pays in one way: it copies a code or a number, or opens a link. */
+/**
+ * A button that pays in one way: it copies a code or a number, or opens a link. Android shows only the text
+ * until WhatsApp turns payment requests on for the recipient. A `cta_copy` or `cta_url` button does not depend on this.
+ */
 export type PaymentRequestButton = {
 	type: 'payment_request'
 	/** The text on the button. */
@@ -208,7 +211,10 @@ export type PixCodeOptions = Pick<PixKey, 'name' | 'key'> & {
 	referenceId?: string
 }
 
-/** Reminds someone of a payment, with a button that opens a page. */
+/**
+ * Reminds someone of a payment, with a button that opens a page. Not every account sees the title, the amount
+ * and the date, so write them in `body` too.
+ */
 export type PaymentReminderButton = {
 	type: 'payment_reminder'
 	/** The page the button opens. */

@@ -11,19 +11,43 @@ WhatsApp doesn't move the money for these buttons, and Baileys doesn't learn whe
 
 | You want to | Button |
 |---|---|
-| Let people copy a Pix code, a boleto or an account number, or open a payment page | [`payment_request`](#ask-for-a-payment) |
+| Let people copy a code or open a payment page | [A regular button](#start-with-a-regular-button) |
+| Do the same with WhatsApp's own payment request | [`payment_request`](#ask-for-a-payment) |
 | Share a Pix key without an amount | [`pix_key`](#share-a-pix-key) |
 | Show the items, the shipping and the total of an order | [`review_and_pay`](#send-an-order) |
 | Tell the customer that an order was paid or shipped | [`order_status`](#update-an-order) |
 | Remind someone of a payment | [`payment_reminder`](#remind-someone-of-a-payment) |
 
-Start with `payment_request` if you only need people to pay. It has the fewest requirements: Android shows it in chats and groups, and doesn't ask for a business account. `review_and_pay` shows more, but WhatsApp decides by country and account which way to pay it offers.
-
 Write amounts in hundredths, as a whole number: `4990` is R$ 49.90. `sendMessage` throws a `Boom` error with status 400 for `49.9`, so that nobody gets a request for the wrong amount.
+
+## Start with a regular button
+
+WhatsApp turns some payment buttons on account by account, and you can't see who has them. People without them get the text and no button. A regular [`cta_copy` or `cta_url` button](/messaging/interactive-messages) has no such switch, and copies the same code or opens the same page:
+
+```typescript
+import { makePixCode } from 'baileys'
+
+const pixCode = makePixCode({ name: 'Loja Azul', key: 'pix@example.com', total: 4990 })
+await sock.sendMessage(jid, {
+	interactive: {
+		body: `Order #1042: R$ 49.90\n\nPix: ${pixCode}`,
+		nativeFlow: { buttons: [{ type: 'cta_copy', text: 'Copy Pix code', code: pixCode }] }
+	}
+})
+
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Pay your invoice online: https://example.com/pay/1042',
+		nativeFlow: { buttons: [{ type: 'cta_url', text: 'Pay now', url: 'https://example.com/pay/1042' }] }
+	}
+})
+```
+
+Whichever button you pick, put the code or the link in `body` too. People can then pay even if they see no button.
 
 ## Ask for a payment
 
-`payment_request` has one button for one way to pay.
+`payment_request` has one button for one way to pay. Android shows only `body`, without the button, until WhatsApp turns payment requests on for the person who gets the message. Use a [regular button](#start-with-a-regular-button) if everyone needs one.
 
 ### Pix
 
@@ -128,7 +152,7 @@ await sock.sendMessage(jid, {
 
 ## Share a Pix key
 
-`pix_key` shows the name and the key, with a button that copies the key. It is what WhatsApp sends when someone shares their Pix key.
+`pix_key` shows the name and the key, with a button that copies the key. It is what WhatsApp sends when someone shares their Pix key. Android shows it in chats and groups, but leaves out `body`.
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -186,17 +210,28 @@ Keep the `referenceId` to update the order later. Use letters, digits, `_`, `-` 
 
 WhatsApp chooses the button it shows:
 
-- The button that copies the Pix code needs Brazilian accounts on both sides. People elsewhere get a button that opens the order.
-- Boletos, payment links and saved cards in an order also depend on the type of the sending account. `payment_request` has fewer requirements, except for saved cards, which need a Brazilian account.
+- With Brazilian accounts on both sides, the button can offer the Pix code, the boleto or the payment link. WhatsApp turns each of these on account by account, and some also depend on the type of the sending account.
+- Everyone else gets a button that opens the order.
 
 ## UPI in India
 
-WhatsApp opens the UPI app chooser only for orders from businesses that connected a payment provider to the official WhatsApp API. A linked device can't start that checkout. Send a UPI link as a QR code instead, with the UPI ID in the text:
+WhatsApp opens the UPI app chooser only for orders from businesses that connected a payment provider to the official WhatsApp API. A linked device can't start that checkout. Send a UPI link instead. On Android, a link button hands it to a UPI app:
 
 ```typescript
 const params = new URLSearchParams({ pa: 'shop@examplebank', pn: 'Blue Shop', am: '499.00', cu: 'INR', tn: 'Order 1042' })
 const upiLink = `upi://pay?${params.toString().replace(/\+/g, '%20')}`
 
+await sock.sendMessage(jid, {
+	interactive: {
+		body: `Pay ₹499.00 to shop@examplebank\n${upiLink}`,
+		nativeFlow: { buttons: [{ type: 'cta_url', text: 'Pay with UPI', url: upiLink }] }
+	}
+})
+```
+
+A QR code with the UPI ID in the text also works for people who pay with another phone:
+
+```typescript
 // turn upiLink into a PNG with any QR code package
 await sock.sendMessage(jid, { image: qrCodePng, caption: `Pay ₹499.00 to shop@examplebank\n${upiLink}` })
 ```
@@ -225,16 +260,20 @@ await sock.sendMessage(jid, {
 })
 ```
 
-The payment is `pending`, `captured` (paid) or `failed`. Write the news in `body` too. Android shows the update as an order only if it comes from a business account and the order is in the same chat, and shows the text otherwise.
+The payment is `pending`, `captured` (paid) or `failed`. Write the news in `body` too. If the order is in the same chat, Android shows the update as a reply to it. After `captured`, the order itself says "Paid".
+
+<Warning>
+"Paid" on an order is only what the sender wrote. If someone sends you an order or an update that says so, check with your bank before you hand anything over.
+</Warning>
 
 ## Remind someone of a payment
 
-`payment_reminder` shows a card with the amount and the date, and a button that opens your page. WhatsApp shows the amount and the date as you write them.
+`payment_reminder` shows a button that opens your page. Accounts that have WhatsApp's reminder card also see the title, the amount and the date as you write them. Everyone else sees only `body` and the button, so write the amount and the date there too.
 
 ```typescript
 await sock.sendMessage(jid, {
 	interactive: {
-		body: 'Your invoice is due soon',
+		body: 'Invoice 1042: R$ 49,90, due 15/01/2027',
 		nativeFlow: {
 			buttons: [
 				{
@@ -280,9 +319,9 @@ sock.ev.on('messages.update', updates => {
 })
 ```
 
-Error 473 on a `pix_key` or `review_and_pay` button means that WhatsApp refused the payment for this account. Send a `payment_request`, or the code as text.
+Error 473 on a `pix_key` or `review_and_pay` button means that WhatsApp refused the payment for this account. Send the code or the link with a [regular button](#start-with-a-regular-button).
 
-If the message arrives without a button, update WhatsApp on the phone first. For an order, check that the payment button is the first one.
+If a `payment_request` arrives without its button, WhatsApp hasn't turned it on for that person. For other buttons, update WhatsApp on the phone first, and check that the payment button is the first one.
 
 ## How Baileys names the message
 
@@ -291,5 +330,7 @@ Phones compare the buttons with a name outside the encrypted message. Android dr
 ```typescript
 const button = { name: 'review_and_pay', params: { reference_id: 'ORDER-1042' } }
 ```
+
+To update an order this way, name the button `review_order`. Android can't show one named `order_status`.
 
 Put the payment button first, because the name comes from the first button. You can still choose the name with [`nativeFlow.bizMode`](/messaging/interactive-messages#orders-and-payments).
