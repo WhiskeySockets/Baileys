@@ -244,7 +244,22 @@ describe('event delivery', () => {
 			ev.emit('messages.upsert', upsert('a'))
 			ev.emit('messages.upsert', upsert('b', 'append'))
 			ev.flush()
-			expect(log).toEqual(['a/notify', 'inner/notify', 'b/append'])
+			expect(log).toEqual(['a/notify', 'b/append', 'inner/notify'])
+		})
+
+		it('ends when a listener answers each message with another one', () => {
+			const { ev, log } = setup()
+			ev.on('messages.upsert', event => {
+				log.push(describeUpsert(event))
+				if (log.length > 20) throw new Error('this never ends')
+				if (ev.isBuffering()) ev.emit('messages.upsert', upsert(`re-${event.messages[0]!.key.id}`, event.type))
+			})
+			ev.buffer()
+			ev.emit('messages.upsert', upsert('a'))
+			ev.emit('messages.upsert', upsert('b', 'append'))
+			ev.emit('messages.upsert', upsert('c'))
+			ev.flush()
+			expect(log).toEqual(['a/notify', 'b/append', 'c/notify', 're-a/notify', 're-b/append'])
 		})
 
 		it('survives a listener that destroys the buffer', () => {

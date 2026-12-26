@@ -342,19 +342,21 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			// If so, flush the buffered messages first to avoid type overshadowing
 			if (event === 'messages.upsert') {
 				const { type } = evData as BaileysEventMap['messages.upsert']
-				// a listener may emit or flush, so look again after sending
-				while (type !== lastUpsertType && data) {
-					const existingUpserts = Object.values(data.messageUpserts)
-					if (!existingUpserts.length) break
+				const held = type !== lastUpsertType && takeUpserts(data)
+				if (held) {
+					logger.debug(
+						{ bufferedType: held.type, newType: type },
+						'messages.upsert type mismatch, emitting buffered messages'
+					)
+					deliver('messages.upsert', held)
+					if (!isBuffering) return deliver(event, evData)
 
-					const bufferedType = existingUpserts[0]!.type
-					logger.debug({ bufferedType, newType: type }, 'messages.upsert type mismatch, emitting buffered messages')
-					// Clear the message upserts from the buffer, then emit them with their correct type
-					data.messageUpserts = {}
-					deliver('messages.upsert', { messages: existingUpserts.map(m => m.message), type: bufferedType })
+					// What a listener emitted meanwhile goes out after the buffered events. Sending it here too
+					// would never end when each message makes a listener emit another one.
+					const added = type !== lastUpsertType && takeUpserts(data)
+					if (added) singleEvents.push({ 'messages.upsert': added })
 				}
 
-				if (!isBuffering) return deliver(event, evData)
 				lastUpsertType = type
 			}
 
@@ -560,6 +562,15 @@ const makeBufferData = (): BufferedEventData => {
 		messageReceipts: {},
 		groupUpdates: {}
 	}
+}
+
+/** Takes the held messages out of the buffer. They all have the same type. */
+const takeUpserts = (data: BufferedEventData | undefined): BaileysEventMap['messages.upsert'] | undefined => {
+	const held = data && Object.values(data.messageUpserts)
+	if (!data || !held?.length) return
+
+	data.messageUpserts = {}
+	return { messages: held.map(({ message }) => message), type: held[0]!.type }
 }
 
 function append<E extends BufferableEvent>(
