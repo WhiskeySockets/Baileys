@@ -196,8 +196,75 @@ export type InteractiveCarouselOptions = {
 	messageVersion?: number
 }
 
+/** One answer people can pick in a form. */
+export type FormChoice = {
+	/** The ID you get back when someone picks it. */
+	id: string
+	/** The text of the answer. */
+	title: string
+}
+
+/** A question with answers to pick from. */
+export type FormChoiceStep = {
+	/** A question with answers to pick from. */
+	type: 'choice'
+	/** The name of the question in the answers you get back. */
+	id: string
+	/** The question. */
+	label: string
+	/** The answers to pick from, 1 to 100. */
+	options: FormChoice[]
+	/** Lets people pick more than one answer. */
+	multiple?: boolean
+	/** Lets people write an answer of their own. You get their text back instead of an option ID. */
+	allowCustomAnswer?: boolean
+	/** The option IDs that are picked at the start. */
+	default?: string | string[]
+	/** The text of the button that leaves this step. */
+	button?: string
+}
+
+/** A text field of a form. */
+export type FormTextField = {
+	/** The name of the field in the answers you get back. */
+	id: string
+	/** The text that says what to write. */
+	label: string
+	/** People can't go on without filling it in. */
+	required?: boolean
+	/** The text it holds at the start, up to 128 characters. */
+	default?: string
+}
+
+/** A step with text fields to fill in. */
+export type FormTextStep = {
+	/** A step with text fields. */
+	type: 'text'
+	/** The heading above the fields. */
+	label: string
+	/** The fields, 1 to 5. */
+	fields: FormTextField[]
+	/** The text of the button that leaves this step. */
+	button?: string
+}
+
+/** A form that opens in the chat. The whole form is in the message, so it needs no setup at Meta. */
+export type FormOptions = {
+	/** The text on the button that opens the form. */
+	button: string
+	/** The steps, 1 to 3. People see one at a time. */
+	steps: (FormChoiceStep | FormTextStep)[]
+}
+
 /**
- * An `interactiveMessage`. Set exactly one of `nativeFlow` or `carousel`.
+ * The answers of a form, by the ID of the question or field. Something left empty is missing.
+ * A question with `multiple` gives a list, but some clients send a single text if someone only wrote
+ * an answer of their own. `[answers.topics ?? []].flat()` reads both.
+ */
+export type FormAnswers = Record<string, string | string[]>
+
+/**
+ * An `interactiveMessage`. Set exactly one of `nativeFlow`, `form` or `carousel`.
  *
  * @example
  * ```ts
@@ -224,6 +291,8 @@ export type InteractiveMessageOptions = {
 	header?: InteractiveHeader
 	/** Buttons under the message. */
 	nativeFlow?: NativeFlowOptions
+	/** A form people fill in in the chat. */
+	form?: FormOptions
 	/** Cards people can swipe through. */
 	carousel?: InteractiveCarouselOptions
 }
@@ -394,6 +463,8 @@ export type InteractiveResponse = InteractiveResponseBase &
 				paramsJson?: string
 				/** `paramsJson` parsed, or `undefined` when it is missing or not valid JSON. */
 				params?: unknown
+				/** The answers, if this is the reply to a form. */
+				answers?: FormAnswers
 				/** `params.id` when it is a string, as sent for `single_select` rows. */
 				id?: string
 				/** The text of the reply. */
