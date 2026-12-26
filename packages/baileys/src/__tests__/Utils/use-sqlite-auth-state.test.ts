@@ -311,6 +311,10 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			circular.self = circular
 			await expect(keys.set({ session: { bad: sampleSession(1) } })).rejects.toMatchObject({ message: 'bad row' })
 			await expect(keys.set({ session: { circular } })).rejects.toThrow()
+			// one record of its own and an inherited one are two
+			const session = Object.assign(Object.create({ circular }), { good: sampleSession(1) })
+			await expect(keys.set({ session })).rejects.toThrow()
+			expect(saved()).toBe(0)
 			// it would have to wait for a transaction that is still open
 			other.exec('BEGIN IMMEDIATE')
 			other.exec('COMMIT')
