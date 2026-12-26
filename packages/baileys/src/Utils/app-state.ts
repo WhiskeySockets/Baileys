@@ -11,6 +11,7 @@ import type { ChatMutation, LTHashState, SignalKeyStore, WAPatchName } from '../
 import { type ChatMutationMap, downloadExternalPatch, LTHashMismatchError } from './chat-utils'
 import { toNumber } from './generics'
 import { decodeSyncActionData } from './group-history-toggle'
+import { nextTurn } from './map-yielding'
 
 type FetchKeys = (ids: string[]) => Promise<Record<string, proto.Message.IAppStateSyncKeyData>>
 
@@ -253,10 +254,11 @@ export const applyAppStatePage = async (
 		}
 	}
 
-	const readBatch = (version: number, process: () => AppStateBatch, records?: proto.ISyncdMutation[]) => {
+	const readBatch = async (version: number, process: () => AppStateBatch, records?: proto.ISyncdMutation[]) => {
 		try {
 			const batch = process()
 			try {
+				if (!records) await nextTurn()
 				const next = reconcileBatch(batch, records ? state.indexValueMap : {})
 				readActions(batch, next.version > minimumVersion, records)
 
@@ -289,7 +291,10 @@ export const applyAppStatePage = async (
 		const { version } = page.snapshot
 		const { keys, bytes } = encodeSnapshot(page.snapshot)
 		if (releaseSnapshot) page.snapshot = { version }
-		readBatch(toNumber(version?.version), () => processAppStateSnapshot(name, bytes, keys, verification.snapshot))
+		// a snapshot can have thousands of records, so its steps leave the event loop to others in between
+		await nextTurn()
+		await readBatch(toNumber(version?.version), () => processAppStateSnapshot(name, bytes, keys, verification.snapshot))
+		await nextTurn()
 	}
 
 	for (const patch of patches) {
@@ -304,7 +309,7 @@ export const applyAppStatePage = async (
 		}
 
 		const keys = keysFor(patch.mutations)
-		readBatch(
+		await readBatch(
 			toNumber(patch.version?.version),
 			() =>
 				processAppStatePatch(

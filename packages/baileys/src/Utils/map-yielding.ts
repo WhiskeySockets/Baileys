@@ -1,3 +1,6 @@
+/** Waits until timers, socket reads and other connections had their turn on the event loop */
+export const nextTurn = () => new Promise<void>(resolve => setImmediate(resolve))
+
 /** Workers already started share a turn, so this bounds how far a slice can overrun */
 const DEFAULT_CONCURRENCY = 25
 const DEFAULT_SLICE_MS = 10

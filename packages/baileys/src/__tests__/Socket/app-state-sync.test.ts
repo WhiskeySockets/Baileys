@@ -8,6 +8,16 @@ import { type BinaryNode, getBinaryNodeChild } from '../../WABinary'
 
 let socket: object
 jest.unstable_mockModule('../../Socket/socket', () => ({ makeSocket: () => socket }))
+/** runs whenever the library lets the event loop go on */
+let onTurn: (() => unknown) | undefined
+const mapYielding = { ...(await import('../../Utils/map-yielding')) }
+jest.unstable_mockModule('../../Utils/map-yielding', () => ({
+	...mapYielding,
+	nextTurn: async () => {
+		await onTurn?.()
+		await mapYielding.nextTurn()
+	}
+}))
 
 const { makeChatsSocket } = await import('../../Socket/chats')
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
@@ -25,6 +35,7 @@ const me = { id: '15550000001:2@s.whatsapp.net', name: 'Test User' }
 
 const cleanup: (() => void | Promise<void>)[] = []
 afterEach(async () => {
+	onTurn = undefined
 	for (const close of cleanup.splice(0)) await close()
 })
 
@@ -294,6 +305,144 @@ describe('app-state snapshot recovery and 409 conflict retry', () => {
 		expect(requestedKeys).toEqual([[missingKeyId]])
 		const saved = await state.keys.get('app-state-sync-version', ['regular_low'])
 		expect(saved.regular_low?.version).toBe(5)
+	})
+
+	describe('while the event loop goes on between the steps of a snapshot', () => {
+		const PINNED = '15555550101@s.whatsapp.net'
+		const OTHER = '15555550102@s.whatsapp.net'
+		const pin = (jid: string): WAPatchCreate => ({
+			type: 'regular_low',
+			apiVersion: 5,
+			operation: proto.SyncdMutation.SyncdOperation.SET,
+			index: ['pin_v1', jid],
+			syncAction: { pinAction: { pinned: true }, timestamp: 1_700_000_000_000 }
+		})
+
+		/** A server with a snapshot. Runs `action` in one of the pauses, and closes the store with the connection */
+		const start = async (pause: number, action: (test: Awaited<ReturnType<typeof setup>>) => unknown) => {
+			const test = await setup()
+			const { state, ev, responses } = test
+			const { patch, state: synced } = await encodeSyncdPatch(pin(PINNED), keyId, newLTHashState(), async () => key)
+			const content = await makeEncryptedSnapshot([{ ...patch, version: { version: synced.version } }])
+			const answer = ({ attrs }: BinaryNode): BinaryNode => ({
+				tag: 'collection',
+				attrs: { name: 'regular_low', has_more_patches: 'false' },
+				content: attrs.return_snapshot === 'true' ? [{ tag: 'snapshot', attrs: {}, content }] : []
+			})
+			responses.push(answer, answer, answer, answer)
+
+			const { get, set } = state.keys
+			let isStoreOpen = true
+			let pauses = 0
+			const late: string[] = []
+			state.keys.get = async (type, ids) => {
+				if (!isStoreOpen) late.push(`get ${type}`)
+				return get(type, ids)
+			}
+
+			state.keys.set = async data => {
+				if (!isStoreOpen) late.push(`set ${Object.keys(data).join()}`)
+				return set(data)
+			}
+
+			const pinned: (string | null | undefined)[] = []
+			ev.on('chats.update', chats => pinned.push(...chats.map(({ id }) => id)))
+			onTurn = () => (++pauses === pause ? action(test) : undefined)
+			const connection = (isOpen: boolean) => {
+				isStoreOpen = isOpen
+				;(test.sock.ws as unknown as { isOpen: boolean }).isOpen = isOpen
+				if (!isOpen) for (const close of test.connectionEnd) close()
+			}
+
+			return {
+				...test,
+				synced,
+				late,
+				pinned,
+				connection,
+				pauses: () => pauses,
+				sync: () => test.sock.resyncAppState(['regular_low'], false),
+				saved: async () => (await get('app-state-sync-version', ['regular_low'])).regular_low
+			}
+		}
+
+		it('pauses three times for a snapshot and not at all without one', async () => {
+			const { sync, saved, synced, pauses, pinned, ev } = await start(0, () => {})
+			await sync()
+			ev.flush()
+			expect(pauses()).toBe(3)
+			expect(await saved()).toEqual(synced)
+			expect(pinned).toEqual([PINNED])
+			await sync()
+			expect(pauses()).toBe(3)
+		})
+
+		describe.each([1, 2, 3])('in pause %d', pause => {
+			it('saves and tells nothing when the connection closes, and everything after the next one', async () => {
+				const test = await start(pause, () => test.connection(false))
+				await test.sync()
+				test.ev.flush()
+				expect(test.pauses()).toBeGreaterThanOrEqual(pause)
+				expect(test.late).toEqual([])
+				expect(await test.saved()).toBeUndefined()
+				expect(test.pinned).toEqual([])
+				test.connection(true)
+				await test.sync()
+				test.ev.flush()
+				expect(await test.saved()).toEqual(test.synced)
+				expect(test.pinned).toEqual([PINNED])
+			})
+
+			it('writes nothing for an old connection when a new one opened meanwhile', async () => {
+				const test = await start(pause, () => {
+					test.connection(false)
+					test.connection(true)
+				})
+				await test.sync()
+				test.ev.flush()
+				expect(await test.saved()).toBeUndefined()
+				expect(test.pinned).toEqual([])
+			})
+
+			it('brings nothing back when the login is removed', async () => {
+				const test = await start(pause, async ({ state }) => {
+					await state.keys.set({ 'app-state-sync-key': { [keyId]: null } })
+					test.connection(false)
+				})
+				await test.sync()
+				expect(test.late).toEqual([])
+				expect(await test.saved()).toBeUndefined()
+			})
+
+			it('lets another sync of the collection wait, and tells the app once', async () => {
+				let second: Promise<void> | undefined
+				const test = await start(pause, () => {
+					second = test.sync()
+				})
+				await test.sync()
+				await second
+				test.ev.flush()
+				expect(test.requests.map(({ attrs }) => attrs.version)).toEqual(['0', '1'])
+				expect(await test.saved()).toEqual(test.synced)
+				expect(test.pinned).toEqual([PINNED])
+			})
+
+			it('sends a change of the app after the snapshot', async () => {
+				let change: Promise<void> | undefined
+				const test = await start(pause, ({ sock }) => {
+					change = sock.chatModify({ pin: true }, OTHER)
+				})
+				await test.sync()
+				await change
+				test.ev.flush()
+				// the first sync, the one before the change, and the change
+				expect(test.requests.map(({ attrs }) => attrs.version)).toEqual(['0', '1', '1'])
+				expect(await test.saved()).toMatchObject({ version: 2 })
+				// pinning a chat also takes it out of the archive
+				expect(Object.keys((await test.saved())!.indexValueMap)).toHaveLength(3)
+				expect(test.pinned).toEqual([PINNED, OTHER])
+			})
+		})
 	})
 
 	const label = (name: string): WAPatchCreate => ({
