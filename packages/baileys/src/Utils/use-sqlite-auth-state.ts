@@ -1151,10 +1151,11 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 	const applySet = db.immediateTransaction(
 		([number, writes]: [number, [type: string, id: string, value: string | Uint8Array | null][]]) => {
 			for (const [type, id, value] of writes) {
+				const [area, code] = placeOf(type)
 				if (value === null) {
-					statements.delete.run(number, ...placeOf(type), id)
+					statements.delete.run(number, area, code, id)
 				} else {
-					statements.set.run(number, ...placeOf(type), id, value)
+					statements.set.run(number, area, code, id, value)
 				}
 			}
 		}
