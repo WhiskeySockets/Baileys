@@ -208,6 +208,21 @@ describe('errors', () => {
 		expect(calls).toEqual(['stored session is unreadable, treating it as absent', 'handshake'])
 	})
 
+	it('treats a 6.x row as absent that turns out to be unreadable only after beforeHandshake', async () => {
+		const { alice, bob } = await pair()
+		const row = JSON.parse(JSON.stringify(alice.sessions.get('bob.2')))
+		for (const session of Object.values<any>(row._sessions)) session.currentRatchet.rootKey = 'AAAA'
+		alice.sessions.set('bob.2', row)
+		const calls: string[] = []
+		const logger = { warn: (_: object, msg: string) => calls.push(msg) }
+		const beforeHandshake = () => void calls.push('handshake')
+
+		await processPreKeyBundle(alice.store(), bobAddress, bob.bundle(3), { logger, beforeHandshake })
+		expect(calls).toEqual(['handshake', 'stored session is unreadable, treating it as absent', 'handshake'])
+		const opener = await encrypt(alice.store(), bobAddress, text('fresh'))
+		expect(read(await decrypt(bob.store(), aliceAddress, opener))).toBe('fresh')
+	})
+
 	it('replaces an unreadable native row with the session of a pkmsg and logs it', async () => {
 		const alice = new Party('alice')
 		const bob = new Party('bob')
