@@ -195,7 +195,10 @@ describe('messages that waited for a reconnect', () => {
 		}
 	})
 
-	it('keep a channel post that is not handled yet when the connection drops', async () => {
+	it.each([
+		['with new stanzas', 100],
+		['without a new stanza', 0]
+	])('keep a channel post that is not handled yet when the connection drops, %s', async (_name, again) => {
 		const { sock, ws, decrypted, connect, receive, teardown } = await setup(1)
 		const posts: string[] = []
 		sock.ev.on('messages.upsert', ({ messages }) => {
@@ -214,8 +217,8 @@ describe('messages that waited for a reconnect', () => {
 			expect(decrypted.length).toBeLessThan(100)
 			expect(posts).toEqual([])
 			await connect()
-			receive(100)
-			await until(() => decrypted.length >= 100)
+			receive(again)
+			await until(() => decrypted.length >= again)
 			ws.emit('CB:ib,,offline', { tag: 'ib', attrs: {}, content: [{ tag: 'offline', attrs: { count: '100' } }] })
 			await until(() => posts.length > 0)
 			expect(posts).toEqual(['post'])

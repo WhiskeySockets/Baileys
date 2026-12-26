@@ -4242,6 +4242,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	ev.on('connection.update', ({ isOnline, connection, receivedPendingNotifications }) => {
 		if (connection) isOpen = connection === 'open'
 		if (receivedPendingNotifications !== undefined) isCatchingUp = !receivedPendingNotifications
+		// what was kept from the last connection doesn't wait for a new stanza
+		if (connection === 'open') offlineNodeProcessor.start()
 
 		if (typeof isOnline !== 'undefined') {
 			sendActiveReceipts = isOnline

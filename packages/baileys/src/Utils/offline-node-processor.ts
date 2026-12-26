@@ -38,8 +38,12 @@ export function makeOfflineNodeProcessor(
 
 	const enqueue = (type: MessageType, node: BinaryNode) => {
 		nodes.push({ type, node })
+		start()
+	}
 
-		if (isProcessing) {
+	/** Handles the nodes that wait. Does nothing if that is going on already. */
+	const start = () => {
+		if (isProcessing || !nodes.length) {
 			return
 		}
 
@@ -101,5 +105,5 @@ export function makeOfflineNodeProcessor(
 		processedSinceRelease = 0
 	}
 
-	return { enqueue, clear }
+	return { enqueue, start, clear }
 }
