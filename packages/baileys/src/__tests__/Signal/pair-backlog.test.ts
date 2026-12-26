@@ -541,6 +541,17 @@ describe('pairs that are saved in turn', () => {
 			}
 		)
 
+		it('the pair that another transaction stores later is the newest, also if that one ends first', async () => {
+			await storeKeys.transaction(async () => {
+				await store.storeLIDPNMappings([pair(100, 902)])
+				await runOutsideContext(() => storeKeys.transaction(() => store.storeLIDPNMappings([pair(200, 902)]), 'other'))
+				goOn()
+				await saved
+			}, 'app')
+			await store.settle!(['100@s.whatsapp.net', '200@s.whatsapp.net'])
+			expect(rows).toEqual({ 200: '902', '902_reverse': '200' })
+		})
+
 		it('the last pair of the same transaction is the newest', async () => {
 			await storeKeys.transaction(async () => {
 				await store.storeLIDPNMappings([pair(100, 902)])

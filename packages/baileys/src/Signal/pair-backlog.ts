@@ -126,9 +126,14 @@ export class PairBacklog {
 		note(noted, newer)
 		this.toSaveAgain.add(noted)
 		return isCommitted => {
+			const all = [...this.toSaveAgain]
 			this.toSaveAgain.delete(noted)
 			if (!isCommitted) return
-			for (const list of toLists(noted)) void runOutsideContext(() => this.saveNow(list)).catch(onError)
+			for (const list of toLists(noted)) {
+				// also newer than what other transactions have stored before this one and save again later
+				for (const other of all.slice(0, all.indexOf(noted))) note(other, list)
+				void runOutsideContext(() => this.saveNow(list)).catch(onError)
+			}
 		}
 	}
 
