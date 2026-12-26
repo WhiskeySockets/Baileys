@@ -160,7 +160,7 @@ import { USyncQuery, USyncUser } from '../WAUSync'
 import { deviceCacheKey, matchesDeviceRoster, refusedCompanionRosters } from './device-cache'
 import { groupDistributionHash } from './group-distribution'
 import { makeGroupSenderKeys } from './group-sender-keys'
-import { makeKnownGroups } from './known-groups'
+import { type GroupDistribution, isSameDistribution, makeKnownGroups } from './known-groups'
 import { makeNewsletterSocket } from './newsletter'
 
 const { AssociationType } = proto.MessageAssociation
@@ -1629,6 +1629,7 @@ export const makeMessagesSocket = (
 		await (async () => {
 			const associationType = message.messageContextInfo?.messageAssociation?.associationType
 			let distributionHash: string | undefined
+			let distribution: GroupDistribution | undefined
 			let usedKnownGroup = false
 			let refreshing: { stale: boolean } | undefined
 			const trackParentAck = !isRetryResend && !additionalAttributes?.edit && !newsletterMutation
@@ -2062,14 +2063,7 @@ export const makeMessagesSocket = (
 					// WAWebSendMsgCreateFanoutStanza / WAWebStatusPublishRequestArgs: empty skmsg <enc>
 					binaryNodeContent.push({ tag: 'enc', attrs: { v: '2', type: 'skmsg' } })
 				} else {
-					if (isGroup && groupData?.participants?.length) {
-						recipientUsersForRetry = new Set()
-						for (const p of groupData.participants) {
-							addRetryRecipient(p.id)
-							addRetryRecipient(p.lid)
-							addRetryRecipient(p.phoneNumber)
-						}
-					} else if (isStatus) {
+					if (isStatus) {
 						recipientUsersForRetry = new Set()
 						// a device JID only reaches that device, so send to users, by LID when it is known
 						// (WAWebEncryptAndSendStatusMsg)
@@ -2098,16 +2092,47 @@ export const makeMessagesSocket = (
 
 					const additionalDevices = await lookUpDevices(participantsList, !!useUserDevicesCache, false, joinedLids)
 					if (refreshing) refreshing.stale = false
-					// Cached device lists can include this socket even when a fresh lookup excludes it.
-					const senderDevice = jidDecode(meId)!.device ?? 0
-					for (const device of additionalDevices) {
-						if (
-							!isJidMetaAI(device.jid) &&
-							!isJidBot(device.jid) &&
-							((device.device ?? 0) !== senderDevice || !isOwnDevice(device.jid))
-						) {
-							devices.push(device)
-							if (recipientUsersForRetry) addRetryRecipient(device.jid)
+					const known = participant ? undefined : knownGroups.find(jid, groupData)
+					distribution = known?.distribution
+					if (distribution && isSameDistribution(distribution, additionalDevices, meId, meLid)) {
+						recipientUsersForRetry = distribution.recipients
+						const { leftOut } = distribution
+						let next = 0
+						for (let i = 0; i < additionalDevices.length; i++) {
+							if (leftOut[next] === i) next++
+							else devices.push(additionalDevices[i]!)
+						}
+					} else {
+						if (isGroup && groupData?.participants?.length) {
+							recipientUsersForRetry = new Set()
+							for (const p of groupData.participants) {
+								addRetryRecipient(p.id)
+								addRetryRecipient(p.lid)
+								addRetryRecipient(p.phoneNumber)
+							}
+						}
+
+						// Cached device lists can include this socket even when a fresh lookup excludes it.
+						const senderDevice = jidDecode(meId)!.device ?? 0
+						const leftOut: number[] = []
+						for (const [i, device] of additionalDevices.entries()) {
+							if (
+								!isJidMetaAI(device.jid) &&
+								!isJidBot(device.jid) &&
+								((device.device ?? 0) !== senderDevice || !isOwnDevice(device.jid))
+							) {
+								devices.push(device)
+								if (recipientUsersForRetry) addRetryRecipient(device.jid)
+							} else {
+								leftOut.push(i)
+							}
+						}
+
+						distribution = undefined
+						if (known) {
+							const deviceJids = additionalDevices.map(device => device.jid)
+							distribution = { meId, meLid, deviceJids, leftOut, recipients: recipientUsersForRetry }
+							known.distribution = distribution
 						}
 					}
 
@@ -2118,7 +2143,8 @@ export const makeMessagesSocket = (
 						meLid &&
 						!participantsList.some(jid => isJidMetaAI(jid) || isJidBot(jid))
 					) {
-						distributionHash = groupDistributionHash(devices, meLid)
+						distributionHash = distribution?.hash ?? groupDistributionHash(devices, meLid)
+						if (distribution) distribution.hash = distributionHash
 						additionalAttributes = { ...additionalAttributes, phash: distributionHash }
 					}
 
@@ -2737,8 +2763,9 @@ export const makeMessagesSocket = (
 			if (sentMessageRecipients && !participant && recipientUsersForRetry) {
 				const users = recipientUsersForRetry
 				const last = lastRecipients.get(destinationJid)
-				const isSame = last?.size === users.size && [...users].every(user => last.has(user))
-				const shared = isSame ? last : users
+				const isSame = last === users || (last?.size === users.size && [...users].every(user => last.has(user)))
+				const shared = isSame ? last! : users
+				if (distribution) distribution.recipients = shared
 				lastRecipients.set(destinationJid, shared)
 				sentMessageRecipients.set(`${destinationJid}\u0000${msgId}`, shared)
 			}

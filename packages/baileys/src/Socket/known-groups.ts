@@ -15,8 +15,40 @@ const COMMUNITY_CHANGES = new Set(['links', 'unlink', 'join_linked_group'])
 
 /** A list is asked for again after this time, also when nothing changed. */
 const KEEP_MS = 60 * 60 * 1000
-/** Members of all kept lists together, about 130 bytes each */
+/** Members of all kept lists together, about 200 bytes each with what the last message worked out */
 const MAX_MEMBERS = 50_000
+
+/** What the last message to a group worked out from its members and their devices */
+export type GroupDistribution = {
+	meId: string
+	meLid: string | undefined
+	/** Every device that was looked up, in that order */
+	deviceJids: string[]
+	/** The places in `deviceJids` that get no copy: this connection and bots */
+	leftOut: number[]
+	/** Who may ask for the message again */
+	recipients: Set<string> | undefined
+	/** Set once a message needed it */
+	hash?: string
+}
+
+/**
+ * Tells whether a new lookup found the same devices. It compares what is in the lists and not the objects, as the app's
+ * own cache can change those in place or return new ones.
+ */
+export const isSameDistribution = (
+	last: GroupDistribution,
+	devices: { jid: string }[],
+	meId: string,
+	meLid: string | undefined
+) => {
+	const { deviceJids } = last
+	if (last.meId !== meId || last.meLid !== meLid || deviceJids.length !== devices.length) return false
+	for (let i = 0; i < deviceJids.length; i++) if (deviceJids[i] !== devices[i]!.jid) return false
+	return true
+}
+
+type KnownGroup = { metadata: GroupMetadata; expiresAt: number; distribution?: GroupDistribution }
 
 type Socket = {
 	ws: { on(event: string, listener: (node: BinaryNode) => void): unknown }
@@ -36,7 +68,7 @@ export const makeKnownGroups = (
 	{ ws, groupMetadata, registerConnectionEndHandler }: Socket,
 	{ keepMs = KEEP_MS, maxMembers = MAX_MEMBERS } = {}
 ) => {
-	const lists = new Map<string, { metadata: GroupMetadata; expiresAt: number }>()
+	const lists = new Map<string, KnownGroup>()
 	/** Queries on their way. A change that arrives meanwhile removes its query, as the answer can be from before it. */
 	const lookups = new Map<string, Promise<GroupMetadata>>()
 	let members = 0
@@ -121,6 +153,11 @@ export const makeKnownGroups = (
 
 	return {
 		forget,
+		/** Where to keep what a message worked out from this list. It goes away with the list. */
+		find(jid: string, metadata: GroupMetadata | undefined): Pick<KnownGroup, 'distribution'> | undefined {
+			const known = lists.get(jid)
+			return known && known.metadata === metadata ? known : undefined
+		},
 		/** @param fresh - asks WhatsApp even when the list is known */
 		async get(jid: string, fresh: boolean): Promise<{ metadata: GroupMetadata; shared: boolean }> {
 			if (!fresh) {
