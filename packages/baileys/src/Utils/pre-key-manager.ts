@@ -1,13 +1,23 @@
 import type { SignalDataSet, SignalDataTypeMap, SignalKeyStore } from '../Types'
 import type { ILogger } from './logger'
 
-// Only allocations belong to a connection. A session commit can include a
-// pre-key deletion and must finish even when the connection has ended.
-export const checkPreKeySave = Symbol('checkPreKeySave')
+const allocationHooks = Symbol('preKeyAllocation')
 
-/** Carries the connection check through the transaction to the actual store write. */
-export const preKeyAllocation = <T>(check: () => void, work: () => Promise<T>) =>
-	Object.assign(work, { [checkPreKeySave]: check })
+/** Decides what happens to new pre-keys when saving them takes long. */
+export type PreKeyAllocationHooks = {
+	/** Throws once the connection that needs the keys has ended. Then they are not saved any more. */
+	assertNeeded: () => void
+}
+
+type PreKeyAllocation<T = unknown> = (() => Promise<T>) & { [allocationHooks]?: PreKeyAllocationHooks }
+
+/** Marks the work of a transaction as one that only makes new pre-keys. */
+export const preKeyAllocation = <T>(hooks: PreKeyAllocationHooks, work: () => Promise<T>): PreKeyAllocation<T> =>
+	Object.assign(work, { [allocationHooks]: hooks })
+
+/** The hooks for saving what `work` changed. None if it changed anything else, as that must always be saved. */
+export const getAllocationHooks = (work: PreKeyAllocation, mutations: SignalDataSet) =>
+	Object.keys(mutations).every(type => type === 'pre-key') ? work[allocationHooks] : undefined
 
 /**
  * Pre-key validation + transactional-cache projection.
@@ -25,15 +35,13 @@ export class PreKeyManager {
 		private readonly logger: ILogger
 	) {}
 
-	/** A second live socket may have saved these IDs during backoff. Bypass the failed transaction's read cache. */
-	async hasConflictingKeys({ 'pre-key': batch }: SignalDataSet): Promise<boolean> {
-		if (!batch) return false
-		const ids = Object.keys(batch)
-		const saved = await this.store.get('pre-key', ids)
-		return ids.some(id => {
-			const key = saved[id]
-			const pending = batch[id]
-			return key && pending && Buffer.compare(key.public, pending.public) !== 0
+	/** Whether the store has another key at one of these IDs. The same key can be there after a save that failed late. */
+	async isTaken({ 'pre-key': pending = {} }: SignalDataSet): Promise<boolean> {
+		const stored = await this.store.get('pre-key', Object.keys(pending))
+		return Object.entries(pending).some(([id, key]) => {
+			const other = stored[id]
+			// some stores give the bytes as parsed JSON
+			return !!key && !!other && !Buffer.from(other.public).equals(key.public)
 		})
 	}
 

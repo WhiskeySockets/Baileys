@@ -97,10 +97,12 @@ const stores = async (sqlite: boolean) => {
 	return { creds: initAuthCreds(), keys, other: async () => keys }
 }
 
-const account = (creds: AuthenticationCreds, keys: SignalKeyStore) => {
+const account = (creds: AuthenticationCreds, keys: SignalKeyStore, autoConnect = true) => {
+	const ownCreds = { ...creds, me: { id: '1234567890:1@s.whatsapp.net', name: 'Test' } }
 	const socket = makeSocket({
 		...DEFAULT_CONNECTION_CONFIG,
-		auth: { creds: { ...creds, me: { id: '1234567890:1@s.whatsapp.net', name: 'Test' } }, keys },
+		autoConnect,
+		auth: { creds: ownCreds, keys },
 		transactionOpts: { maxCommitRetries: 3, delayBetweenTriesMs: 400 }
 	})
 	cleanup.push(() => socket.end(undefined))
@@ -122,7 +124,29 @@ const account = (creds: AuthenticationCreds, keys: SignalKeyStore) => {
 		})()
 	}
 
-	return { socket, sent }
+	return { socket, sent, creds: ownCreds }
+}
+
+/** Fails the first save, and counts what the socket asks of the store */
+const busyOnce = (keys: SignalKeyStore) => {
+	const calls = { reads: 0, saves: 0 }
+	const store: SignalKeyStore = {
+		get: (type, ids) => {
+			calls.reads++
+			return keys.get(type, ids)
+		},
+		set: async data => {
+			if (++calls.saves === 1) throw new Error('busy')
+			await keys.set(data)
+		}
+	}
+	return { store, calls }
+}
+
+/** every key on the server must have its private key in the store */
+const expectSaved = async (keys: SignalKeyStore, sent: Map<string, string>) => {
+	const disk = await keys.get('pre-key', [...sent.keys()])
+	for (const [id, value] of sent) expect(Buffer.from(disk[id]!.public).toString('hex')).toBe(value)
 }
 
 describe.each(['get/set', 'SQLite'])('retrying failed pre-key saves on %s', kind => {
@@ -136,26 +160,15 @@ describe.each(['get/set', 'SQLite'])('retrying failed pre-key saves on %s', kind
 		async timing => {
 			const { creds, keys, other } = await stores(kind === 'SQLite')
 			jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
-			let attempts = 0
-			let reads = 0
-			const first = account(creds, {
-				get: (type, ids) => {
-					reads++
-					return keys.get(type, ids)
-				},
-				set: async data => {
-					if (++attempts === 1) throw new Error('busy')
-					await keys.set(data)
-				}
-			})
+			const { store, calls } = busyOnce(keys)
+			const first = account(creds, store)
 			const old = first.socket.uploadPreKeys(5).then(
 				() => true,
 				() => false
 			)
 			await turn()
-			expect(attempts).toBe(1)
+			expect(calls.saves).toBe(1)
 			expect(first.sent.size).toBe(0)
-			const before = timing === 'replacement before retry' || timing === 'overlapping sockets'
 			if (timing === 'replacement before retry') await first.socket.end(undefined)
 			const replace = async () => {
 				// The replacement has the credentials from before the failed save.
@@ -165,22 +178,53 @@ describe.each(['get/set', 'SQLite'])('retrying failed pre-key saves on %s', kind
 				return next
 			}
 
-			let next = before ? await replace() : undefined
+			const isEnded = timing === 'replacement before retry'
+			const isOverlap = timing === 'overlapping sockets'
+			let next = isEnded || isOverlap ? await replace() : undefined
 			jest.advanceTimersByTime(400)
 			await turn()
-			expect(await old).toBe(!before)
-			expect(attempts).toBe(before ? 1 : 2)
-			expect(reads).toBe(timing === 'replacement before retry' ? 1 : 2)
+			expect(await old).toBe(!isEnded && !isOverlap)
+			expect(calls.saves).toBe(isEnded || isOverlap ? 1 : 2)
+			// one for the allocation and one before the retry
+			expect(calls.reads).toBe(isEnded ? 1 : 2)
 			if (timing === 'replacement after retry') {
 				await first.socket.end(undefined)
 				next = await replace()
 			}
 
-			expect(first.sent.size).toBe(before ? 0 : 5)
+			expect(first.sent.size).toBe(isEnded || isOverlap ? 0 : 5)
 			const sent = new Map([...first.sent, ...(next?.sent ?? [])])
 			expect(sent.size).toBe(first.sent.size + (next?.sent.size ?? 0))
-			const disk = await keys.get('pre-key', [...sent.keys()])
-			for (const [id, value] of sent) expect(Buffer.from(disk[id]!.public).toString('hex')).toBe(value)
+			await expectSaved(keys, sent)
 		}
 	)
+
+	it.each([
+		['before the retry', true],
+		['after the retry', false]
+	])('uploads keys on the next connection when the socket reconnects %s', async (_, isBefore) => {
+		const { creds, keys } = await stores(kind === 'SQLite')
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+		const { store, calls } = busyOnce(keys)
+		const { socket, sent } = account(creds, store, false)
+		socket.connect().catch(() => {})
+		const old = socket.uploadPreKeys(5).catch(() => {})
+		await turn()
+		expect(calls.saves).toBe(1)
+		await socket.disconnect()
+		if (!isBefore) {
+			jest.advanceTimersByTime(400)
+			await old
+			expect(calls.saves).toBe(1)
+		}
+
+		socket.connect().catch(() => {})
+		// the login of the new connection waits for an upload that is running
+		const next = socket.uploadPreKeys(5)
+		jest.advanceTimersByTime(400)
+		await next
+		await old
+		expect(sent.size).toBe(5)
+		await expectSaved(keys, sent)
+	})
 })

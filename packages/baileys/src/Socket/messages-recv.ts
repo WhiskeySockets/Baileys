@@ -1890,7 +1890,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 
 				await authState.keys.transaction(
-					preKeyAllocation(assertConnected, allocate),
+					preKeyAllocation({ assertNeeded: assertConnected }, allocate),
 					authState.creds.me?.id || 'sendRetryRequest'
 				)
 			} catch (err) {

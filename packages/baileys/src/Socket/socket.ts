@@ -58,7 +58,7 @@ import {
 import { LiveMap } from '../Utils/live-map'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
-import { preKeyAllocation } from '../Utils/pre-key-manager'
+import { preKeyAllocation, type PreKeyAllocationHooks } from '../Utils/pre-key-manager'
 import { makePreKeyDigestCheck, reserveRepairPreKeyIds } from '../Utils/prekey-digest'
 import {
 	assertNodeErrorFree,
@@ -964,11 +964,14 @@ export const makeSocket = (config: SocketConfig) => {
 			logger.info({ count, retryCount }, 'uploading pre-keys')
 
 			if (!pendingNode) {
-				const assertCurrent = () => {
-					if (connection !== connectionGeneration) {
-						throw new Boom('connection changed before saving pre-keys', {
-							statusCode: DisconnectReason.connectionClosed
-						})
+				const hooks: PreKeyAllocationHooks = {
+					// after a reconnect of this socket the keys are still good, and the new connection waits for this upload
+					assertNeeded: () => {
+						if (closed || destroying) {
+							throw new Boom('connection ended before the pre-keys were saved', {
+								statusCode: DisconnectReason.connectionClosed
+							})
+						}
 					}
 				}
 
@@ -991,10 +994,7 @@ export const makeSocket = (config: SocketConfig) => {
 					return { node, commitUpdate }
 				}
 
-				const generated = await keys.transaction(
-					preKeyAllocation(assertCurrent, allocate),
-					creds.me?.id || 'upload-pre-keys'
-				)
+				const generated = await keys.transaction(preKeyAllocation(hooks, allocate), creds.me?.id || 'upload-pre-keys')
 				pendingNode = generated.node
 				pendingCommit = generated.commitUpdate
 			}

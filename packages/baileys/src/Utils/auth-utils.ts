@@ -18,7 +18,7 @@ import { Curve, signedKeyPair } from './crypto'
 import { delay, generateRegistrationId } from './generics'
 import { type LockRef, makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
-import { checkPreKeySave, PreKeyManager } from './pre-key-manager'
+import { getAllocationHooks, type PreKeyAllocationHooks, PreKeyManager } from './pre-key-manager'
 import { SignalKeyCache } from './signal-key-cache'
 
 /**
@@ -351,46 +351,39 @@ export const addTransactionCapability = (
 	}
 
 	/**
-	 * Commit transaction with retries
+	 * Commit transaction with retries. By the time of a retry, the socket of an `allocation` may have been replaced by
+	 * one that saved other pre-keys at the same IDs. Those are on the server, so they must not be replaced.
 	 */
-	async function commitWithRetry(
-		mutations: SignalDataSet,
-		work?: (() => Promise<unknown>) & { [checkPreKeySave]?: () => void }
-	): Promise<void> {
-		const types = Object.keys(mutations)
-		if (types.length === 0) {
+	async function commitWithRetry(mutations: SignalDataSet, allocation?: PreKeyAllocationHooks): Promise<void> {
+		if (Object.keys(mutations).length === 0) {
 			logger.trace('no mutations in transaction')
 			return
 		}
 
 		logger.trace('committing transaction')
 
-		// Only a standalone allocation can be abandoned. A new socket may already
-		// have saved different keys at these IDs while the old one was waiting.
-		const check = types.length === 1 && types[0] === 'pre-key' ? work?.[checkPreKeySave] : undefined
-		const attempts = check ? Math.max(1, maxCommitRetries || 1) : maxCommitRetries
-		for (let attempt = 0; attempt < attempts; attempt++) {
-			check?.()
-			if (attempt && check) {
-				let conflict: boolean
-				try {
-					conflict = await preKeyManager.hasConflictingKeys(mutations)
-				} catch (err) {
-					if (attempt + 1 >= attempts) throw err
-					await delay(delayBetweenTriesMs)
-					continue
+		for (let attempt = 0; attempt < maxCommitRetries; attempt++) {
+			let isTaken = false
+			try {
+				allocation?.assertNeeded()
+				if (allocation && attempt > 0) {
+					isTaken = await preKeyManager.isTaken(mutations)
+					// it can end during the read
+					allocation.assertNeeded()
+					if (isTaken) {
+						throw new Boom('another socket saved other pre-keys at these IDs', { statusCode: 409 })
+					}
 				}
 
-				check()
-				if (conflict) throw new Error('a different pre-key was saved while retrying the allocation')
-			}
-
-			try {
-				await watch('set', types, state.set(mutations))
-				logger.trace({ mutationCount: types.length }, 'committed transaction')
+				await watch('set', Object.keys(mutations), state.set(mutations))
+				logger.trace({ mutationCount: Object.keys(mutations).length }, 'committed transaction')
 				return
 			} catch (error) {
-				const retriesLeft = attempts - attempt - 1
+				// neither gets better with another try
+				allocation?.assertNeeded()
+				if (isTaken) throw error
+
+				const retriesLeft = maxCommitRetries - attempt - 1
 				logger.warn(`failed to commit mutations, retries left=${retriesLeft}`)
 
 				if (retriesLeft === 0) {
@@ -564,7 +557,7 @@ export const addTransactionCapability = (
 				try {
 					const result = await txStorage.run(ctx, work)
 					ctx.sealed = true
-					await commitWithRetry(ctx.mutations, work)
+					await commitWithRetry(ctx.mutations, getAllocationHooks(work, ctx.mutations))
 					logger.trace({ dbQueries: ctx.dbQueries }, 'transaction completed')
 					return result
 				} catch (err) {

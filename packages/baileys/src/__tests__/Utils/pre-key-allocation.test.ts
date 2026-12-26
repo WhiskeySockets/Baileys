@@ -1,84 +1,110 @@
 import { jest } from '@jest/globals'
 import type { SignalDataSet, SignalKeyStore } from '../../Types'
-import { addTransactionCapability, initAuthCreds } from '../../Utils/auth-utils'
+import { addTransactionCapability } from '../../Utils/auth-utils'
+import { Curve } from '../../Utils/crypto'
 import logger from '../../Utils/logger'
-import { preKeyAllocation } from '../../Utils/pre-key-manager'
+import { preKeyAllocation, type PreKeyAllocationHooks } from '../../Utils/pre-key-manager'
 
-const setup = (get: SignalKeyStore['get'] = async () => ({}), maxCommitRetries = 2) => {
+const key = Curve.generateKeyPair()
+const data: SignalDataSet = { 'pre-key': { '1': key } }
+
+/** The first save fails. `allocate` saves `data` as new pre-keys. */
+const setup = (get: SignalKeyStore['get'] = async () => ({}), maxCommitRetries = 3) => {
 	const set = jest.fn<(data: SignalDataSet) => Promise<void>>().mockResolvedValue(undefined)
 	set.mockRejectedValueOnce(new Error('busy'))
-	const store = addTransactionCapability({ get, set }, logger, {
-		maxCommitRetries,
-		delayBetweenTriesMs: 1
-	})
-	return { store, set }
-}
-
-describe('retrying a pre-key save', () => {
-	it('keeps trying while the allocation is current', async () => {
-		const { store, set } = setup()
-		const check = jest.fn<() => void>()
-		const data = { 'pre-key': { '1': initAuthCreds().noiseKey } }
-		await store.transaction(
-			preKeyAllocation(check, async () => store.set(data)),
+	const store = addTransactionCapability({ get, set }, logger, { maxCommitRetries, delayBetweenTriesMs: 1 })
+	const allocate = (hooks: Partial<PreKeyAllocationHooks> = {}, saved = data) =>
+		store.transaction(
+			preKeyAllocation({ assertNeeded: () => {}, ...hooks }, async () => store.set(saved)),
 			'me'
 		)
+	return { store, set, allocate }
+}
+
+/** a store with a pre-key at the ID, as `read` gives it */
+const storeWith = (read: unknown) => (async () => ({ '1': read })) as unknown as SignalKeyStore['get']
+
+describe('saving new pre-keys', () => {
+	it('tries again while the keys are needed', async () => {
+		const { set, allocate } = setup()
+		await allocate()
 		expect(set).toHaveBeenCalledTimes(2)
 		expect(set).toHaveBeenLastCalledWith(data)
 	})
 
-	it('checks again if the socket closes while the retry is reading', async () => {
-		let current = true
-		const { store, set } = setup(async () => {
-			current = false
-			return {}
-		})
-		const check = () => {
-			if (!current) throw new Error('ended')
+	it('does not start when the connection has ended', async () => {
+		const { set, allocate } = setup()
+		const assertNeeded = () => {
+			throw new Error('ended')
 		}
 
-		const allocate = preKeyAllocation(check, async () => store.set({ 'pre-key': { '1': initAuthCreds().noiseKey } }))
-		await expect(store.transaction(allocate, 'me')).rejects.toThrow('ended')
+		await expect(allocate({ assertNeeded })).rejects.toThrow('ended')
+		expect(set).not.toHaveBeenCalled()
+	})
+
+	it('stops when the connection ends while the retry reads the store', async () => {
+		let isEnded = false
+		const { set, allocate } = setup(async () => {
+			isEnded = true
+			return {}
+		})
+		const assertNeeded = () => {
+			if (isEnded) throw new Error('ended')
+		}
+
+		await expect(allocate({ assertNeeded })).rejects.toThrow('ended')
 		expect(set).toHaveBeenCalledTimes(1)
 	})
 
-	it('waits for the store to recover if both the first write and the next read fail', async () => {
+	it('waits for the store when the read before a retry fails too', async () => {
 		let reads = 0
-		const { store, set } = setup(async () => {
+		const { set, allocate } = setup(async () => {
 			if (++reads === 1) throw new Error('still busy')
 			return {}
-		}, 3)
-		const allocate = preKeyAllocation(
-			() => {},
-			async () => store.set({ 'pre-key': { '1': initAuthCreds().noiseKey } })
-		)
-		await store.transaction(allocate, 'me')
+		})
+		await allocate()
 		expect(reads).toBe(2)
 		expect(set).toHaveBeenCalledTimes(2)
 	})
 
-	it('does not report a successful allocation without writing when retries are disabled', async () => {
-		const { store, set } = setup(undefined, 0)
-		const allocate = preKeyAllocation(
-			() => {},
-			async () => store.set({ 'pre-key': { '1': initAuthCreds().noiseKey } })
-		)
-		await expect(store.transaction(allocate, 'me')).rejects.toThrow('busy')
+	it('leaves the key of another socket', async () => {
+		const { set, allocate } = setup(storeWith(Curve.generateKeyPair()))
+		await expect(allocate()).rejects.toMatchObject({ output: { statusCode: 409 } })
 		expect(set).toHaveBeenCalledTimes(1)
 	})
 
-	it.each(['session', 'sender-key'] as const)('never discards a %s write with a pre-key', async type => {
-		const { store, set } = setup()
-		const check = jest.fn(() => {
-			throw new Error('old connection')
-		})
-		const data: SignalDataSet = { 'pre-key': { '1': initAuthCreds().noiseKey }, [type]: { alice: new Uint8Array([1]) } }
-		await store.transaction(
-			preKeyAllocation(check, async () => store.set(data)),
-			'me'
-		)
-		expect(check).not.toHaveBeenCalled()
+	it.each([
+		['bytes', key],
+		['parsed JSON', JSON.parse(JSON.stringify(key))]
+	])('knows its own key after a save that failed late, from a store that gives %s', async (_, read) => {
+		const { set, allocate } = setup(storeWith(read))
+		await allocate()
 		expect(set).toHaveBeenCalledTimes(2)
-		expect(set).toHaveBeenLastCalledWith(data)
+	})
+
+	it.each(['session', 'sender-key', 'identity-key'] as const)('never gives up a %s in the same save', async type => {
+		const get = jest.fn(storeWith(Curve.generateKeyPair()))
+		const { set, allocate } = setup(get as SignalKeyStore['get'])
+		const assertNeeded = jest.fn(() => {
+			throw new Error('ended')
+		})
+		const mixed: SignalDataSet = { ...data, [type]: { alice: new Uint8Array([1]) } }
+		await allocate({ assertNeeded }, mixed)
+		expect(assertNeeded).not.toHaveBeenCalled()
+		expect(get).not.toHaveBeenCalled()
+		expect(set).toHaveBeenCalledTimes(2)
+		expect(set).toHaveBeenLastCalledWith(mixed)
+	})
+
+	it('removes a used pre-key without a check, also when that takes a second try', async () => {
+		const get = jest.fn(storeWith(key))
+		const { store, set } = setup(get as SignalKeyStore['get'])
+		await store.transactWith({ records: [{ type: 'session', id: 'alice' }] }, async () => {
+			await store.get('pre-key', ['1'])
+			await store.set({ session: { alice: new Uint8Array([1]) }, 'pre-key': { '1': null } })
+		})
+		expect(get).toHaveBeenCalledTimes(1)
+		expect(set).toHaveBeenCalledTimes(2)
+		expect(set).toHaveBeenLastCalledWith({ session: { alice: new Uint8Array([1]) }, 'pre-key': { '1': null } })
 	})
 })
