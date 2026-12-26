@@ -385,6 +385,26 @@ await sock.sendMessage(
 
 Para reagir a uma publicação de canal, a key precisa ter o `server_id` da publicação. Veja [Publicar em um canal](/pt-BR/features/newsletters#publicar-em-um-canal).
 
+#### Reagir com uma figurinha
+
+`stickerReaction` reage com uma figurinha em vez de um emoji. A figurinha é um arquivo WebP, como em uma [mensagem de figurinha](/pt-BR/messaging/media-messages#figurinha). Defina `isAnimated: true` se ela se mexer. Para remover a reação, apague a mensagem que você enviou:
+
+```typescript
+const sent = await sock.sendMessage(jid, {
+    stickerReaction: {
+        key: message.key,
+        sticker: { url: './heart.webp' }
+    }
+})
+
+// remove it again
+if (sent) await sock.sendMessage(jid, { delete: sent.key })
+```
+
+Funciona em conversas individuais e grupos. Em um grupo, a key precisa do `participant` que escreveu a mensagem, como em toda key de `messages.upsert`. O WhatsApp Web mostra um aviso no lugar da figurinha. Onde as reações com figurinha ainda não estão ativas, ele mostra uma figurinha comum na conversa.
+
+Para ler as que você recebe, veja [Reações com figurinha](/pt-BR/messaging/message-addons#reações-com-figurinha).
+
 ### Fixar mensagem
 
 Passe a key da mensagem em `pin` e defina em `type` se quer fixar ou desafixar. `time` define por quanto tempo ela fica fixada, 24 horas por padrão.
