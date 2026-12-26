@@ -60,6 +60,21 @@ A Status takes the same content as `sendMessage`:
 | `video` | A video, with an optional `caption` |
 | `audio` with `ptt: true` | A voice note |
 
+<div className="wa-pictures">
+  <Frame caption="Text status">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-status-open/android-light.webp" alt="An open text status on a blue background" width="360" height="800" />
+        <img className="hidden dark:block" src="/images/messages/screen-status-open/android-dark.webp" alt="An open text status on a blue background" width="360" height="800" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-status-open/web-light.webp" alt="An open text status on a blue background" width="520" height="820" />
+        <img className="hidden dark:block" src="/images/messages/screen-status-open/web-dark.webp" alt="An open text status on a blue background" width="520" height="820" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage('status@broadcast', { text: 'Hello!' }, { backgroundColor: '#1d6ef5', font: 1, statusJidList })
 
@@ -312,6 +327,10 @@ Each received publication sets `WAMessage.statusKind` to `personal`, `group` or 
 <div className="wa-pictures">
   <Frame caption="Status list">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-status-list/android-light.webp" alt="The list of statuses with one from Blue Shop" width="360" height="336" />
+        <img className="hidden dark:block" src="/images/messages/screen-status-list/android-dark.webp" alt="The list of statuses with one from Blue Shop" width="360" height="336" />
+      </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/screen-status-list/web-light.webp" alt="The list of statuses with one from Blue Shop" width="361" height="390" />
         <img className="hidden dark:block" src="/images/messages/screen-status-list/web-dark.webp" alt="The list of statuses with one from Blue Shop" width="361" height="390" />

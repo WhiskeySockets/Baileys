@@ -27,6 +27,17 @@ Baileys throws a 400 error when the message has no `key.id`, `key.remoteJid` or 
 
 Pass the most recent message in the chat as `lastMessages` so WhatsApp can reconcile state. Set `archive: false` to unarchive.
 
+<div className="wa-pictures">
+  <Frame caption="Archived chats">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-archived-chats/web-light.webp" alt="The list of archived chats with one chat in it" width="361" height="400" />
+        <img className="hidden dark:block" src="/images/messages/screen-archived-chats/web-dark.webp" alt="The list of archived chats with one chat in it" width="361" height="400" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 const lastMsgInChat = await getLastMessageInChat(jid) // implement this on your end
 await sock.chatModify({ archive: true, lastMessages: [lastMsgInChat] }, jid)
@@ -177,6 +188,17 @@ Baileys doesn't send `favorites.update` again after a restart, so save it. With 
 ## Star / unstar a message
 
 Set `star: true` to star messages and `star: false` to unstar them. You can batch multiple messages in the same call. For someone else's message in a group, also pass its `participant` from the message key.
+
+<div className="wa-pictures">
+  <Frame caption="Starred messages">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-starred-messages/web-light.webp" alt="The list of starred messages" width="361" height="520" />
+        <img className="hidden dark:block" src="/images/messages/screen-starred-messages/web-dark.webp" alt="The list of starred messages" width="361" height="520" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.chatModify({

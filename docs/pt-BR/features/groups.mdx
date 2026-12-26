@@ -33,6 +33,17 @@ Se não foi possível adicionar alguém, a entrada dessa pessoa em `participants
 
 ## Adicionar, remover, promover ou rebaixar
 
+<div className="wa-pictures">
+  <Frame caption="Lista de membros">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-group-members/web-light.webp" alt="A lista de membros com dois admins, cada um com uma etiqueta de membro" width="478" height="402" />
+        <img className="hidden dark:block" src="/images/messages/screen-group-members/web-dark.webp" alt="A lista de membros com dois admins, cada um com uma etiqueta de membro" width="478" height="402" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.groupParticipantsUpdate(
     jid,

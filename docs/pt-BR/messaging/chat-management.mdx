@@ -27,6 +27,17 @@ O Baileys lança um erro 400 quando a mensagem não tem `key.id`, `key.remoteJid
 
 Passe a mensagem mais recente da conversa em `lastMessages` para o WhatsApp reconciliar o estado. Use `archive: false` para desarquivar.
 
+<div className="wa-pictures">
+  <Frame caption="Conversas arquivadas">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-archived-chats/web-light.webp" alt="A lista de conversas arquivadas com uma conversa" width="361" height="400" />
+        <img className="hidden dark:block" src="/images/messages/screen-archived-chats/web-dark.webp" alt="A lista de conversas arquivadas com uma conversa" width="361" height="400" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 const lastMsgInChat = await getLastMessageInChat(jid) // implemente do seu lado
 await sock.chatModify({ archive: true, lastMessages: [lastMsgInChat] }, jid)
@@ -177,6 +188,17 @@ O Baileys não envia `favorites.update` de novo depois de um reinício, então s
 ## Favoritar / desfavoritar mensagem
 
 Use `star: true` para favoritar e `star: false` para desfavoritar. Você pode incluir várias mensagens na mesma chamada. Para a mensagem de outra pessoa em um grupo, passe também o `participant` da chave da mensagem.
+
+<div className="wa-pictures">
+  <Frame caption="Mensagens favoritas">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-starred-messages/web-light.webp" alt="A lista de mensagens favoritas" width="361" height="520" />
+        <img className="hidden dark:block" src="/images/messages/screen-starred-messages/web-dark.webp" alt="A lista de mensagens favoritas" width="361" height="520" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.chatModify({

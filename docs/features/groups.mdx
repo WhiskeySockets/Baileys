@@ -40,6 +40,17 @@ If someone couldn't be added, their entry in `participants` has an `error` code.
 
 `groupParticipantsUpdate` handles all four participant actions in a single method. Pass the group JID, an array of participant JIDs, and one of the four action strings.
 
+<div className="wa-pictures">
+  <Frame caption="Member list">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-group-members/web-light.webp" alt="The member list with two admins, each with a member tag" width="478" height="402" />
+        <img className="hidden dark:block" src="/images/messages/screen-group-members/web-dark.webp" alt="The member list with two admins, each with a member tag" width="478" height="402" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 // id & people to add to the group (will throw error if it fails)
 await sock.groupParticipantsUpdate(
