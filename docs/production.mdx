@@ -80,6 +80,34 @@ Put outgoing messages in a durable queue and send from a worker, so a crash or a
 
 Keep one queue per number, with its own pace. Start a new number slowly, message people who expect to hear from you, and raise the volume gradually. No pace makes unwanted messages safe: recipients report them, and WhatsApp bans the number.
 
+### Start faster on Node.js
+
+From Node.js 22.10 on, Node.js can keep the compiled code of your bot and its packages on disk, so later starts don't have to compile it again. Set `NODE_COMPILE_CACHE` to a folder that your process can write to:
+
+```bash
+NODE_COMPILE_CACHE=./.cache/node node index.js
+```
+
+Node.js writes the cache when the process exits by itself. It writes nothing if a signal ends the process, which is how Docker, systemd and PM2 stop a bot that doesn't handle `SIGTERM` or `SIGINT`. Write the cache once the connection is open instead:
+
+```javascript
+import module from 'node:module'
+
+sock.ev.on('connection.update', ({ connection }) => {
+  if (connection === 'open') module.flushCompileCache?.()
+})
+```
+
+We measured `import 'baileys'` on Node.js 24, without the cache and from the second start on, six times each:
+
+| | Without the cache | From the second start on |
+|---|---|---|
+| CPU instructions | 2.30 billion | 1.64 billion (29% fewer) |
+| CPU time | 0.21 s | 0.15 s |
+| Peak memory | 88 MB | 92 MB |
+
+The first start does more work than without the cache, because it also creates the 3.6 MB of files. In a container, keep the folder in a volume, or every start is a first start. After you update Node.js or move your project, the next start builds the cache again. Old files stay, so delete the folder now and then. Bun doesn't use this cache.
+
 ### Plan for updates
 
 WhatsApp Web changes without notice. Pin the Baileys version you tested, follow the [releases](https://github.com/WhiskeySockets/Baileys/releases) and [security advisories](https://github.com/WhiskeySockets/Baileys/security/advisories), and keep a test number to try each update on before you deploy it.
