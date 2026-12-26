@@ -7,6 +7,7 @@ import { proto } from 'protococktail'
 import type { SignalDataSet, SignalDataTypeMap } from '../../Types'
 import { addTransactionCapability } from '../../Utils/auth-utils'
 import { BufferJSON } from '../../Utils/generics'
+import { memberInsert } from '../../Utils/member-pairs'
 import { migrateAuthState } from '../../Utils/migrate-auth-state'
 import {
 	type BunSqliteDatabase,
@@ -109,6 +110,156 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 	/** Replaces the driver by one that misbehaves. */
 	const useDatabase = (Database: DatabaseClass) =>
 		Object.assign(sqliteDriverLoaders, { [driver]: async () => Database })
+
+	it.each(['own', 'shared'])('only inserts fresh pairs together in the %s file', async kind => {
+		const store = await openStore()
+		const path = kind === 'own' ? file('own.db') : shared()
+		const account = kind === 'own' ? await openOwn(path) : await store.account('a')
+		const { keys } = account.state
+		const insert = memberInsert(keys)!
+		const pnUser = '00123456789'
+		const lidUser = '98765432109876543210'
+		const pair = { pnUser, lidUser }
+		const other = { pnUser: '5555', lidUser: '2222' }
+		try {
+			await saveSession(await store.account('b'), pnUser + '.0', 3)
+			for (const id of [pnUser + '.4_status', pnUser + '_128.99']) {
+				await saveSession(account, id, 2)
+				expect(await insert([other, pair])).toBeUndefined()
+				expect(await keys.get('lid-mapping', [other.pnUser])).toEqual({})
+				await keys.set({ session: { [id]: null } })
+			}
+
+			// A prefix alone is not a match for a phone number.
+			await saveSession(account, pnUser + '1.0', 1)
+			expect(await insert([pair])).toEqual(new Set())
+			expect(await insert([pair, { pnUser: '1234', lidUser: '4321' }])).toEqual(new Set([pnUser]))
+			expect(await keys.get('lid-mapping', ['4321_reverse'])).toEqual({ '4321_reverse': '1234' })
+			expect(await insert([pair])).toEqual(new Set([pnUser]))
+			expect(await keys.get('lid-mapping', [pnUser, lidUser + '_reverse'])).toEqual({
+				[pnUser]: lidUser,
+				[lidUser + '_reverse']: pnUser
+			})
+			expect(await insert([{ pnUser, lidUser: other.lidUser }])).toBeUndefined()
+			expect(await insert([{ pnUser: other.pnUser, lidUser }])).toBeUndefined()
+			expect(await keys.get('lid-mapping', [other.pnUser, other.lidUser + '_reverse'])).toEqual({})
+
+			const raw = await openRaw(driver, path)
+			raw.db.exec(`CREATE TRIGGER fail BEFORE INSERT ON ${kind === 'own' ? 'signal_keys' : 'baileys_account_keys'}
+				WHEN NEW.id = '2222_reverse' BEGIN SELECT RAISE(ABORT, 'bad reverse'); END`)
+			raw.close()
+			await expect(insert([other])).rejects.toMatchObject({ message: expect.stringContaining('bad reverse') })
+			expect(await keys.get('lid-mapping', [other.pnUser, other.lidUser + '_reverse'])).toEqual({})
+		} finally {
+			account.close()
+			store.close()
+		}
+
+		await expect(insert([other])).rejects.toBeDefined()
+	})
+
+	it('refuses new members of an account that was closed while the store is open', async () => {
+		const store = await openStore()
+		const account = await store.account('a')
+		account.close()
+		await expect(memberInsert(account.state.keys)!([{ pnUser: '111', lidUser: '222' }])).rejects.toThrow(
+			/auth state is closed/
+		)
+		expect(await (await store.account('a')).state.keys.get('lid-mapping', ['111'])).toEqual({})
+		store.close()
+	})
+
+	it('falls back to get and set on SQLite builds without JSON or with a wrapped store', async () => {
+		const Database = await loadDriver(driver)
+		useDatabase(
+			class extends Database {
+				override prepare(sql: string) {
+					if (sql.includes('json_each')) throw new Error('no such table: json_each')
+					return super.prepare(sql)
+				}
+			}
+		)
+		const account = await openOwn(file('own.db'))
+		const { keys } = account.state
+		try {
+			expect(await memberInsert(keys)!([{ pnUser: '111', lidUser: '222' }])).toBeUndefined()
+			await keys.set({ 'lid-mapping': { '111': '222' } })
+			expect(await keys.get('lid-mapping', ['111'])).toEqual({ '111': '222' })
+			expect(memberInsert({ ...keys })).toBeUndefined()
+			const { get, set } = keys
+			keys.get = get.bind(keys)
+			expect(memberInsert(keys)).toBeUndefined()
+			keys.get = get
+			keys.set = set.bind(keys)
+			expect(memberInsert(keys)).toBeUndefined()
+		} finally {
+			account.close()
+		}
+	})
+
+	it.each(['own', 'shared'])(
+		'saves many pairs with few statements in the %s file without crossing accounts or types',
+		async kind => {
+			const Database = await loadDriver(driver)
+			let executions = 0
+			const count =
+				<T>(run: (...args: unknown[]) => T) =>
+				(...args: unknown[]) => {
+					executions++
+					return run(...args)
+				}
+
+			useDatabase(
+				class extends Database {
+					override prepare(sql: string) {
+						const statement = super.prepare(sql)
+						return {
+							get: count(statement.get.bind(statement)),
+							run: count(statement.run.bind(statement)),
+							iterate: count(statement.iterate.bind(statement))
+						}
+					}
+				}
+			)
+			const store = await openStore()
+			const account = kind === 'own' ? await openOwn(file('own.db')) : await store.account('a')
+			const { keys } = account.state
+			const ids = Array.from({ length: 1001 }, (_, i) => `peer-${i}`)
+			const mappings = Object.fromEntries(ids.map(id => [id, `value-"${id}"`]))
+			try {
+				await (await store.account('b')).state.keys.set({ 'lid-mapping': { 'peer-0': 'other', missing: 'other' } })
+				executions = 0
+				await keys.set({ 'lid-mapping': mappings, session: { 'peer-0': bytes(1), missing: bytes(2) } })
+				expect(executions).toBeGreaterThan(0)
+				expect(executions).toBeLessThan(20)
+				const requested = [...ids, 'peer-0', 'missing']
+				expect(await keys.get('lid-mapping', requested)).toEqual(mappings)
+				expect(await keys.get('session', requested)).toEqual({ 'peer-0': bytes(1), missing: bytes(2) })
+
+				await keys.set({ 'lid-mapping': { ...mappings, 'peer-0': null, 'peer-1000': 'new', 'peer-23': null } })
+				delete mappings['peer-0']
+				delete mappings['peer-23']
+				mappings['peer-1000'] = 'new'
+				expect(await keys.get('lid-mapping', requested)).toEqual(mappings)
+
+				const raw = await openRaw(driver, kind === 'own' ? file('own.db') : shared())
+				raw.db.exec(
+					`CREATE TRIGGER fail BEFORE INSERT ON ${kind === 'own' ? 'signal_keys' : 'baileys_account_keys'}
+				WHEN NEW.id = 'bad' BEGIN SELECT RAISE(ABORT, 'bad row'); END`
+				)
+				raw.close()
+				await expect(keys.set({ 'lid-mapping': { ...mappings, 'peer-1': 'wrong', bad: 'bad' } })).rejects.toMatchObject(
+					{
+						message: expect.stringContaining('bad row')
+					}
+				)
+				expect(await keys.get('lid-mapping', ['peer-1', 'bad'])).toEqual({ 'peer-1': mappings['peer-1'] })
+			} finally {
+				account.close()
+				store.close()
+			}
+		}
+	)
 
 	it('keeps every record type of each account apart, also after the file was closed', async () => {
 		const store = await openStore()
@@ -316,6 +467,9 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 			expect(await firstByteOf(a, 'p')).toBe(2)
 			await expect(during(async () => a.state.keys.clear!())).rejects.toThrow(refusal)
 			expect(await firstByteOf(a, 'p')).toBeUndefined()
+
+			const insert = memberInsert(a.state.keys)!
+			await expect(during(() => insert([{ pnUser: '111', lidUser: '222' }]))).rejects.toThrow(refusal)
 
 			// another account, or a change that failed, is no reason to refuse
 			await during(() => saveSession(b, 'p', 3))
@@ -596,46 +750,54 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 			)
 			await saveSession(account, 'a\ufffd', 3)
 			expect(await account.state.keys.get('session', ['a', id])).toEqual({})
+			expect(await account.state.keys.get('session', Array(130).fill(id))).toEqual({})
 			store.close()
 		})
 
 		// better-sqlite3 runs its own COMMIT and ROLLBACK, which a test can't make fail
 		const itBuiltIn = driver === 'better-sqlite3' ? it.skip : it
-		itBuiltIn('end the store when a change could not be undone, and a new store works', async () => {
-			let failsNow = false
-			class Faulty extends (await loadDriver(driver)) {
-				override exec(sql: string) {
-					if (failsNow && sql === 'COMMIT') throw new Error('disk I/O error')
-					if (failsNow && sql === 'ROLLBACK') throw new Error('no rollback')
-					return super.exec(sql)
+		itBuiltIn.each(['records', 'new members'])(
+			'end the store when %s could not be undone, and a new store works',
+			async kind => {
+				let failsNow = false
+				class Faulty extends (await loadDriver(driver)) {
+					override exec(sql: string) {
+						if (failsNow && sql === 'COMMIT') throw new Error('disk I/O error')
+						if (failsNow && sql === 'ROLLBACK') throw new Error('no rollback')
+						return super.exec(sql)
+					}
 				}
-			}
-			useDatabase(Faulty)
-			const store = await openStore()
-			const [a, b] = [await store.account('a'), await store.account('b')]
-			await saveSession(b, 'p', 1)
-			failsNow = true
-			await expect(saveSession(a, 'p', 2)).rejects.toThrow('disk I/O error')
-			failsNow = false
-			const refusal = /could not be undone.*openSqliteAuthStore\(\)/
-			await expect(saveSession(b, 'p', 3)).rejects.toThrow(refusal)
-			await expect(b.saveCreds()).rejects.toThrow(refusal)
-			await expect(store.account('c')).rejects.toThrow(refusal)
+				useDatabase(Faulty)
+				const store = await openStore()
+				const [a, b] = [await store.account('a'), await store.account('b')]
+				await saveSession(b, 'p', 1)
+				failsNow = true
+				const saving =
+					kind === 'records'
+						? a.state.keys.set({ session: { p: bytes(2), q: bytes(2) } })
+						: memberInsert(a.state.keys)!([{ pnUser: '111', lidUser: '222' }])
+				await expect(saving).rejects.toThrow('disk I/O error')
+				failsNow = false
+				const refusal = /could not be undone.*openSqliteAuthStore\(\)/
+				await expect(saveSession(b, 'p', 3)).rejects.toThrow(refusal)
+				await expect(b.saveCreds()).rejects.toThrow(refusal)
+				await expect(store.account('c')).rejects.toThrow(refusal)
 
-			// the file is free at once, also before the old store is closed
-			const again = await openStore()
-			const fresh = await again.account('b')
-			expect(await firstByteOf(fresh, 'p')).toBe(1)
-			await saveSession(fresh, 'p', 4)
-			b.close()
-			store.close()
-			store.close()
-			again.close()
-			const last = await openStore()
-			expect(await firstByteOf(await last.account('b'), 'p')).toBe(4)
-			expect(await firstByteOf(await last.account('a'), 'p')).toBeUndefined()
-			last.close()
-		})
+				// the file is free at once, also before the old store is closed
+				const again = await openStore()
+				const fresh = await again.account('b')
+				expect(await firstByteOf(fresh, 'p')).toBe(1)
+				await saveSession(fresh, 'p', 4)
+				b.close()
+				store.close()
+				store.close()
+				again.close()
+				const last = await openStore()
+				expect(await firstByteOf(await last.account('b'), 'p')).toBe(4)
+				expect(await firstByteOf(await last.account('a'), 'p')).toBeUndefined()
+				last.close()
+			}
+		)
 	})
 
 	describe('importAccount()', () => {
