@@ -49,9 +49,9 @@ const add = ({ results }, metric, name, value) => {
 
 // Both engines decide by time when they replace code with a faster version. Here they never do, and run everything
 // on one thread, so that the same code does the same work.
-// Where V8 puts things in memory also changes the work a little. Anything moves them, even the name of the folder, so
-// each sample has another seed. That makes this luck a part of the noise, and not of the pull request.
-const steady = (runtime, sample) =>
+// Where things are in memory also changes the work a little. Anything moves them, even the name of the folder, so each
+// process has a seed of its own. That makes this luck a part of the noise, and not of the pull request.
+const steady = (runtime, seed) =>
 	runtime === 'node'
 		? {
 				flags: [
@@ -59,25 +59,25 @@ const steady = (runtime, sample) =>
 					'--no-opt',
 					'--no-maglev',
 					'--no-liftoff',
-					`--hash-seed=${sample + 1}`,
-					`--random-seed=${sample + 1}`
+					`--hash-seed=${seed}`,
+					`--random-seed=${seed}`
 				]
 			}
 		: { variables: { BUN_JSC_useJIT: '0', BUN_JSC_useConcurrentGC: '0', GIGACAGE_ENABLED: '0' } }
 
-const measure = async (runtime, mode, side, { rounds = 1, flags = [], variables, wrapper = [] } = {}) => {
+const measure = async (runtime, mode, side, { rounds = 1, flags = [], variables, wrapper = [], seed = 0 } = {}) => {
 	const script = fileURLToPath(new URL('measure.mjs', import.meta.url))
 	const start = runtime === 'node' ? [process.execPath, '--expose-gc', ...flags] : [runtime]
 	const [command, ...args] = [...wrapper, ...start, script, mode, side.folder, rounds]
 	// the sides use the same random names for their files, so each has a folder of its own
 	const folder = mkdtempSync(join(tmpdir(), 'baileys-benchmarks-'))
-	const env = { ...process.env, ...variables, TMPDIR: folder, BENCH_CASES: JSON.stringify(names) }
+	const env = { ...process.env, ...variables, TMPDIR: folder, BENCH_CASES: JSON.stringify(names), BENCH_SEED: seed }
 	const { stdout } = await run(command, args, { env, timeout: 900_000, maxBuffer: 64 * 1024 * 1024 })
 	rmSync(folder, { recursive: true })
 	return JSON.parse(stdout)
 }
 
-const countWork = async (runtime, side, sample) => {
+const countWork = async (runtime, side, seed) => {
 	const dumps = mkdtempSync(join(tmpdir(), 'baileys-benchmarks-'))
 	const file = join(dumps, 'count')
 	// writes what happened since the last dump at each call of os.getPriority() in measure.mjs
@@ -92,7 +92,8 @@ const countWork = async (runtime, side, sample) => {
 	const rounds = 3
 	const measured = await measure(runtime, 'count', side, {
 		rounds,
-		...steady(runtime, sample),
+		...steady(runtime, seed),
+		seed,
 		wrapper: HAS_VALGRIND ? ['valgrind', '--tool=callgrind', ...options] : []
 	})
 	const fields = ['section', 'allocated']
@@ -154,7 +155,7 @@ const measurePackages = async (_, side) => {
 /** `isTimed` is work that another process on the machine would disturb. The others share the machine. */
 const PARTS = {
 	work: { metrics: ['instructions', 'firstInstructions', 'systemCalls', 'allocated'], samples: 5, run: countWork },
-	calls: { metrics: CALLS, samples: 2, run: countCalls },
+	calls: { metrics: CALLS, samples: 4, run: countCalls },
 	time: { metrics: ['cpu', 'warmUp', 'duration', 'block'], samples: 6, run: measureTime, isTimed: true },
 	memory: { metrics: ['memory'], samples: 6, run: measureMemory },
 	size: { metrics: ['size'], samples: 1, run: measurePackages }
@@ -163,9 +164,13 @@ const PARTS = {
 /** Whichever side goes first may find the machine in another state, so they take turns. */
 const takeSample = async ({ run, isTimed }, runtime, sides, sample) => {
 	const order = [...sides.slice(sample % sides.length), ...sides.slice(0, sample % sides.length)]
-	if (!isTimed) return Promise.all(order.map(side => run(runtime, side, sample)))
-	for (const side of order) await run(runtime, side, sample)
+	if (!isTimed) return Promise.all(order.map((side, index) => run(runtime, side, sample * sides.length + index + 1)))
+	for (const side of order) await run(runtime, side)
 }
+
+/** Bun doesn't tell most of what it allocates. */
+const isCounted = (runtime, metric) =>
+	metric === 'allocated' ? runtime === 'node' : HAS_VALGRIND || !PARTS.work.metrics.includes(metric)
 
 const measureRuntime = async runtime => {
 	const sides = makeSides()
@@ -178,7 +183,7 @@ const measureRuntime = async runtime => {
 		const start = Date.now()
 		for (let sample = 0; sample < count; sample++) await takeSample(part, runtime, Object.values(sides), sample)
 		for (const metric of part.metrics) samples[metric] = count
-		metrics.push(...part.metrics.filter(metric => name !== 'work' || metric === 'allocated' || HAS_VALGRIND))
+		metrics.push(...part.metrics.filter(metric => isCounted(runtime, metric)))
 		console.error(`${runtime} ${name}: ${Math.round((Date.now() - start) / 1000)} s`)
 	}
 

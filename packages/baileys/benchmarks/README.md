@@ -14,7 +14,7 @@ If the base has moved on, measure again: use _Re-run all jobs_ on the run of the
 
 The base is measured twice as often as the pull request. How far its own runs are apart is the **noise**, shown as `±`. Every change beyond it is listed under _Worse_ or _Better_, however small. So one report can have both, and a gain never hides a loss.
 
-A change is beyond the noise if at least 98% of all pairs of a run of the pull request and a run of the base agree on the direction, and if it is larger than the difference between the two halves of the runs of the base. For calls that are the same in every run of the base, any other number is a change.
+A change is beyond the noise if every run of the pull request is above all runs of the base, or every one below, and if it is larger than the difference between the two halves of the runs of the base. For calls that are the same in every run of the base, any other number is a change.
 
 No entry doesn't mean that nothing changed, only that it could not be told from the noise. Look at `±` in the full table to see how small a change the measurement could have found. Numbers that differ by more than 10% between runs of the same code are marked as _noisy_.
 
@@ -39,11 +39,11 @@ A worse result never fails the job. It fails if a case breaks with the change or
 
 - **Instructions and allocated bytes** repeat well, but the engines don't optimize the JavaScript while they are counted. A change that only helps the compiler shows in the CPU time instead.
 - **Instructions are not everything.** They leave out the work of the operating system. SQLite locks its file for every statement outside a transaction, so look at the system calls and the CPU time next to them.
-- **Where the engine puts things in memory** also changes the instructions a little, and anything moves them, even the name of a folder. So each sample has another seed for V8, and this luck is a part of the noise.
+- **Where the engine puts things in memory** also changes the instructions a little, and anything moves them, even the name of a folder. So every process has its own seed and some extra objects, and this luck is a part of the noise.
 - **Times** depend on what else the machine does, so they have the most noise. The versions take turns, and the fastest of 4 runs after the warm-up counts. A change can make the warm-up longer and every later run shorter, or the other way round, so both are shown.
 - **SQLite cases** use a file on the disk, as an app does. Those that load keys open the file again before each run. SQLite's checkpoints are off while calls are counted, so that no page is missed.
 - **Process memory** is measured without asking for a garbage collection, as in an app. The peak is taken while 4000 messages arrive at 200 connections. Only _in use_ collects garbage first, from the benchmark and not from the library.
-- **Bun** runs the same cases. Its instructions are counted without its compiler, which would do other work in every run. That is slow, so it leaves out the cases with a whole connection.
+- **Bun** runs the same cases. Its instructions are counted without its compiler, which would do other work in every run. Crypto and whole connections are left out there: WebAssembly would run without a compiler too, which no app does. Bun doesn't tell what it allocates.
 
 If a result is worse, look for new work per message, per device or per connection. If the cost is worth it, say so in the pull request.
 

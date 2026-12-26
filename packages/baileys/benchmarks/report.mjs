@@ -87,13 +87,8 @@ const escapeMarkdown = text => text.replace(/\s+/g, ' ').replace(/[\\|<>`*_[\]]/
 const relative = (before, after) => (after === before ? 0 : after / before - 1)
 
 /**
- * How many of all pairs of a run of the pull request and one of the base must agree. With 5 runs on each side the same
- * code passes this about once in 750 comparisons, with 6 about once in 4500.
- */
-const AGREEMENT = 0.98
-
-/**
- * Compares the runs of the pull request with all runs of the base.
+ * Compares the runs of the pull request with all runs of the base. A change is one that every run shows. With 5 runs on
+ * each side, the same code does that about once in 1500 comparisons, with 6 about once in 9000.
  *
  * @returns `noise` is how far a run of the base was from their middle at most. `verdict` is missing if the numbers
  * could as well come from the same code
@@ -106,13 +101,12 @@ export const compareResult = (metric, base, again, head) => {
 	const after = middle(head)
 	const change = relative(before, after)
 	const noise = Math.max(...same.map(value => Math.abs(relative(before, value))))
-	const pairs = head.flatMap(value => same.map(other => Math.sign(value - other)))
-	const agree = sign => pairs.filter(pair => pair === sign).length / pairs.length
+	const isApart = Math.min(...head) > Math.max(...same) || Math.max(...head) < Math.min(...same)
 
 	const isChange =
 		isExact && noise === 0
 			? after !== before
-			: Math.max(agree(1), agree(-1)) >= AGREEMENT && Math.abs(change) > Math.abs(relative(middle(base), middle(again)))
+			: isApart && Math.abs(change) > Math.abs(relative(middle(base), middle(again)))
 	return { before, after, change, noise, verdict: isChange ? (after > before ? 'worse' : 'better') : undefined }
 }
 

@@ -186,6 +186,8 @@ const modes = {
 	heap: heapMemory
 }
 
+// moves everything that comes later in memory, see compare.mjs
+globalThis.ballast = Array.from({ length: Number(process.env.BENCH_SEED ?? 0) * 1237 }, () => ({}))
 const baileys = await loadLibrary(packageDir)
 if (mode === 'calls') countStatements(baileys)
 const server = await startServer()
