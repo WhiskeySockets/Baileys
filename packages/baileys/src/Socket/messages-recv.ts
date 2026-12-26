@@ -247,10 +247,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	/** Direct messages that were sent again to devices they missed */
 	const sentToMissedDevices = makeBoundedLRU<string, true>(1024)
 	const storedDevices = makeStoredDevices(config.logger)
-	/** Notifications that can change a device list, from their arrival until they are handled */
-	const deviceChanges = new WeakMap<BinaryNode, () => void>()
-	/** Those whose change could not be saved yet */
-	const unsavedChanges = new WeakMap<BinaryNode, Promise<void>>()
+	/** Settle when the stored lists that a notification changes are deleted */
+	const deviceListDeletions = new WeakMap<BinaryNode, Promise<void>>()
 	const sock = makeMessagesSocket(
 		config,
 		pendingMessageAcks,
@@ -2000,11 +1998,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				{ op: 'preKeyLow.uploadPreKeys', stanzaId }
 			)
 		} else {
-			// also for changes that are not handled below, like our own
-			if (getBinaryNodeChild(node, 'identity')) {
-				await forgetStoredDevices(node, await deviceListKeys([from, node.attrs.lid]))
-			}
-
 			const result = await handleIdentityChange(node, {
 				meId: authState.creds.me?.id,
 				meLid: authState.creds.me?.lid,
@@ -2372,17 +2365,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			logger.warn({ err }, 'failed to store LID-PN mappings from group notification')
 		)
 
-	/** the keys of these users' device lists, by phone number and by LID */
-	const deviceListKeys = async (jids: (string | undefined)[]) => {
-		const users = await groupSenderKeys.resolveUsers(jids.filter(jid => !!jidDecode(jid)) as string[])
-		return new Set([...users].map(user => deviceCacheKey(jidDecode(user)!)))
-	}
-
-	const forgetStoredDevices = async (node: BinaryNode, keys: Set<string>, hash?: string) => {
-		const failed = await storedDevices.forget(keys, hash)
-		if (failed) unsavedChanges.set(node, failed.deleted)
-	}
-
 	const handleDevicesNotification = async (node: BinaryNode) => {
 		const [child] = getAllBinaryNodeChildren(node)
 		const from = jidNormalizedUser(node.attrs.from)
@@ -2399,15 +2381,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			logger.warn({ err }, 'failed to store LID-PN mapping from devices notification')
 		)
 
-		const changed = await deviceListKeys([
-			from,
-			node.attrs.lid,
-			...(child ? getBinaryNodeChildren(child, 'device') : []).map(({ attrs }) => attrs.jid)
-		])
-		const contact = child?.attrs.hash
-		const isKnown = !contact || [...changed].some(key => contactHash(jidDecode(key)!.user) === contact)
-		await forgetStoredDevices(node, changed, isKnown ? undefined : contact)
-
 		if (!child) {
 			logger.debug({ from }, 'devices notification missing child, skipping')
 			return
@@ -2422,6 +2395,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			logger.info({ deviceJids }, 'got my own devices')
 		}
 
+		const jids = [from, node.attrs.lid, ...devices.map(({ attrs }) => attrs.jid)].filter(jid => !!jidDecode(jid))
+		const users = await groupSenderKeys.resolveUsers(jids as string[])
+		const changed = new Set([...users].map(user => deviceCacheKey(jidDecode(user)!)))
 		if (!devices.length) {
 			if (tag !== 'update') {
 				logger.debug({ from, tag }, 'no devices in notification, skipping')
@@ -2485,6 +2461,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 					if (tag === 'remove') {
 						await signalRepository.deleteSession(entries.map(e => e.jid))
+					}
+
+					if (node.attrs.offline) {
+						// A newer change may have been handled first. WhatsApp Web looks these users up too (WAWebOfflineDeviceCache).
+						await userDevicesCache.del(user)
+						continue
 					}
 
 					const existingCache: FullJid[] = (await userDevicesCache?.get<FullJid[]>(user)) || []
@@ -3393,18 +3375,37 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				if (msg) await appendNotification(node, msg)
 			})
 		} finally {
-			deviceChanges.get(node)?.()
-			const ack = () =>
-				sendMessageAck(node, ackErrorCode).catch(ackErr => logger.error({ ackErr }, 'failed to ack notification'))
-			const unsaved = unsavedChanges.get(node)
-			if (unsaved) {
-				// WhatsApp Web does not ack a change either before it is saved. The server sends it again after a restart.
-				const connection = endedConnections
-				void unsaved.then(() => (connection === endedConnections ? ack() : undefined))
-			} else {
-				await ack()
-			}
+			await ackNotification(node, ackErrorCode)
 		}
+	}
+
+	const ackNotification = async (node: BinaryNode, errorCode?: number) => {
+		const ack = () =>
+			sendMessageAck(node, errorCode).catch(ackErr => logger.error({ ackErr }, 'failed to ack notification'))
+		const deletion = deviceListDeletions.get(node)
+		if (!deletion) return ack()
+		// WhatsApp Web does not ack a change either before it is saved. The server sends it again after a restart.
+		const connection = endedConnections
+		void deletion.then(() => (connection === endedConnections ? ack() : undefined))
+	}
+
+	/** Deletes the stored lists that a notification changes, also when nothing else is done with it */
+	const forgetChangedDevices = (node: BinaryNode) => {
+		const { type, from, lid } = node.attrs
+		const { me } = authState.creds
+		const [child] = getAllBinaryNodeChildren(node)
+		let deletion: Promise<void> | undefined
+		if (type === 'devices') {
+			const devices = getBinaryNodeChildren(child, 'device').map(({ attrs }) => attrs.jid)
+			deletion = storedDevices.forget([from, lid, ...devices], child?.attrs.hash)
+		} else if (type === 'encrypt' && getBinaryNodeChild(node, 'identity')) {
+			deletion = storedDevices.forget([from, lid])
+		} else if (type === 'account_sync' && getBinaryNodeChild(node, 'devices')) {
+			// a device of ours (WAWebHandleAccountSyncNotification)
+			deletion = storedDevices.forget([me?.id, me?.lid])
+		}
+
+		if (deletion) deviceListDeletions.set(node, deletion)
 	}
 
 	/** from the end of a connection until the next one is open */
@@ -4178,6 +4179,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		identifier: string,
 		exec: (node: BinaryNode) => Promise<void>
 	) => {
+		if (type === 'notification') forgetChangedDevices(node)
+
 		// Fast path: ack and drop ignored JIDs before entering the buffer/queue
 		const from = node.attrs.from
 		let ignoreJid = from
@@ -4206,16 +4209,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		if (ignoreJid && ignoreJid !== S_WHATSAPP_NET && shouldIgnoreJid(ignoreJid)) {
 			// a plain ack: ignoring a chat is the user's choice, not a failure to report to the server
-			await sendMessageAck(node)
+			await (type === 'notification' ? ackNotification(node) : sendMessageAck(node))
 			return
 		}
 
 		if (type === 'call') {
 			callHandlerAcks.set(node, runCallStanzaHandler(node))
-		}
-
-		if (type === 'notification' && (node.attrs.type === 'devices' || node.attrs.type === 'encrypt')) {
-			deviceChanges.set(node, storedDevices.holdForChange())
 		}
 
 		const isOffline = !!node.attrs.offline

@@ -481,7 +481,7 @@ export const makeMessagesSocket = (
 		})
 	/** Serializes writes to userDevicesCache across USync refresh and device-notification handling. */
 	const devicesMutex = makeMutex()
-	storedDevices.attach(authState)
+	storedDevices.attach(authState, signalRepository.lidMapping)
 	ev.on('connection.update', ({ receivedPendingNotifications }) => {
 		if (receivedPendingNotifications) storedDevices.caughtUp()
 	})
@@ -908,8 +908,6 @@ export const makeMessagesSocket = (
 				}
 			})
 
-			if (isDirect) storedDevices.save(deviceMap, since)
-
 			const userDeviceUpdates: { [userId: string]: string[] } = {}
 			// Migration looks up device-list by phone number only. A LID
 			// roster cannot authoritatively replace that inventory.
@@ -918,24 +916,9 @@ export const makeMessagesSocket = (
 				if (first && isPnUser(key)) userDeviceUpdates[first.user] = devices.map(d => String(d.device ?? 0))
 			}
 
-			const ownUser = jidDecode(authState.creds.me!.id)!.user
-			const ownDevices = userDeviceUpdates[ownUser]
-			if (ownDevices) {
-				delete userDeviceUpdates[ownUser]
-				runDetached(() => storedDevices.saveOwn(ownDevices), logger, { op: 'saveOwnDevices' })
-			}
-
-			if (Object.keys(userDeviceUpdates).length > 0) {
-				try {
-					await authState.keys.set({ 'device-list': userDeviceUpdates })
-					logger.debug(
-						{ userCount: Object.keys(userDeviceUpdates).length },
-						'stored user device lists for bulk migration'
-					)
-				} catch (error) {
-					logger.warn({ error }, 'failed to store user device lists')
-				}
-			}
+			const saving = storedDevices.save(userDeviceUpdates, isDirect ? deviceMap : undefined, since)
+			// session migration needs its records, the other lists are only faster
+			if (Object.keys(userDeviceUpdates).length) await saving
 		}
 
 		return deviceResults
@@ -1016,7 +999,7 @@ export const makeMessagesSocket = (
 	const forgetRefusedRosters = async (wireJids: string[], mapped: LIDMapping[], response?: BinaryNode) => {
 		const keys = refusedCompanionRosters(wireJids, mapped, response)
 		if (!keys.length) return
-		void storedDevices.forget(keys)
+		for (const key of keys) void storedDevices.forget([key])
 		await devicesMutex
 			.mutex(async () => {
 				for (const key of keys) await userDevicesCache.del(key)
@@ -1418,7 +1401,7 @@ export const makeMessagesSocket = (
 		// The same hash means the same devices. Messages that get it share a lookup, and it is not repeated for each one
 		// when the lists still differ after it. A device linked since then changes the hash.
 		if (refresh?.hash !== hash || performance.now() >= refresh.expiresAt) {
-			void storedDevices.forget(users.map(user => deviceCacheKey(jidDecode(user)!)))
+			for (const user of users) void storedDevices.forget([user])
 			const done = lookUpDevices(users, false, false, new Map(), true)
 			refresh = { hash, done, expiresAt: performance.now() + 60_000 }
 			deviceRefreshes.set(jid, refresh)

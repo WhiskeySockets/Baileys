@@ -352,6 +352,14 @@ describe('device lists of direct chats in the store', () => {
 				[ME, device(ME, 6), ALICE, device(ALICE, 5)]
 			],
 			[
+				'a new device of ours, as WhatsApp tells it',
+				() => [
+					{ attrs: { from: `${MY_NUMBER}@s.whatsapp.net`, type: 'account_sync' }, child: { tag: 'devices', attrs: {} } }
+				],
+				() => (world.devices[ME] = [0, 1, 6]),
+				[ME, device(ME, 6), ALICE, device(ALICE, 5)]
+			],
+			[
 				'a removed device of ours',
 				() => [change('add', ME, 6), change('remove', ME, 6)],
 				() => (world.devices[ME] = [0, 1]),
@@ -420,14 +428,14 @@ describe('device lists of direct chats in the store', () => {
 		expect(await next.send()).toEqual(LEFT)
 	})
 
-	it('does not use lists of 28 days', async () => {
+	it('does not use lists of a day', async () => {
 		await known()
 		const [entry, ...devices] = listOf(ALICE)!
 		const mark = entry!.slice(0, entry!.lastIndexOf(':'))
 		const now = Math.floor(Date.now() / 1000)
 		for (const [age, lookups] of [
-			[28 * DAY - 60, 0],
-			[28 * DAY, 1],
+			[DAY - 60, 0],
+			[DAY, 1],
 			[-60, 1]
 		] as const) {
 			world.rows.set(`device-list/${ALICE}`, [`${mark}:${now - age}`, ...devices])
@@ -465,6 +473,17 @@ describe('device lists of direct chats in the store', () => {
 		expect(await next.send()).toEqual(LEFT)
 	})
 
+	it('uses the lists of a new login after the credentials were loaded again', async () => {
+		const deviceSignature = Uint8Array.from([1, 250, 3])
+		world.creds.account = { deviceSignature }
+		await known()
+		// protobuf's toJSON turns bytes into base64
+		world.creds.account = { deviceSignature: Buffer.from(deviceSignature).toString('base64') as never }
+		const bot = await world.online()
+		expect(await bot.send()).toEqual(ALL)
+		expect(bot.lookups()).toBe(0)
+	})
+
 	it('does not use lists from before a logout', async () => {
 		world.creds.account = { deviceSignature: Buffer.from('first') }
 		await known()
@@ -474,6 +493,44 @@ describe('device lists of direct chats in the store', () => {
 		expect(await bot.send()).toEqual(LEFT)
 	})
 
+	it('saves the records for session migration before the message goes out, with the lists in one save', async () => {
+		const [alice, me] = [ALICE_PN.split('@')[0]!, `${MY_NUMBER}@s.whatsapp.net`]
+		world.devices[me] = [0, 1]
+		const bot = await world.online()
+		let rows: Rows | undefined
+		const isSent = new Promise<void>(resolve => {
+			const { ws } = bot.sock
+			const send = ws.send.bind(ws)
+			ws.send = (...args) => {
+				if (world.rows.has(`device-list/${alice}`)) rows ??= new Map(world.rows)
+				if (bot.calls.saves.length) resolve()
+				return send(...args)
+			}
+		})
+		expect(await bot.send(ALICE_PN)).toEqual([me, ALICE_PN, device(ALICE_PN, 5)])
+		await isSent
+		expect(rows!.get(`device-list/${alice}`)).toEqual(['0', '5'])
+		expect(rows!.get(`device-list/${MY_NUMBER}`)).toEqual(['0', expect.stringMatching(/^mark:/)])
+		expect(bot.calls.saves).toHaveLength(1)
+		expect(Object.keys(bot.calls.saves[0]!).sort()).toEqual([MY_NUMBER, me, alice, ALICE_PN].sort())
+	})
+
+	it('saves our own devices for session migration also when its record cannot be read', async () => {
+		await known()
+		const me = `${MY_NUMBER}@s.whatsapp.net`
+		world.devices[me] = [0, 1, 6]
+		const bot = await world.online()
+		const get = world.rows.get.bind(world.rows)
+		world.rows.get = id => {
+			if (id.startsWith('device-list/')) throw new Error('disk error')
+			return get(id)
+		}
+
+		await bot.sock.getUSyncDevices([me], false, false)
+		world.rows.get = get
+		expect(ownRow()).toEqual(['0', '6'])
+	})
+
 	it('keeps the mark when a group lookup by phone number saves our own devices', async () => {
 		await known()
 		const mark = ownRow()!.find(entry => entry.startsWith('mark:'))
@@ -481,7 +538,6 @@ describe('device lists of direct chats in the store', () => {
 		world.devices[`${MY_NUMBER}@s.whatsapp.net`] = [0, 1, 6]
 		const bot = await world.online()
 		await bot.sock.getUSyncDevices([`${MY_NUMBER}@s.whatsapp.net`], false, false)
-		await settle()
 		expect(ownRow()).toEqual(['0', '6', mark])
 		expect(await bot.send()).toEqual(ALL)
 		expect(bot.lookups()).toBe(1)
@@ -541,15 +597,164 @@ describe('device lists of direct chats in the store', () => {
 		expect(await next.send()).toEqual([...ALL, device(ALICE, 8)])
 	})
 
-	it('asks for all lists again after too many changes that named nobody we know', async () => {
+	describe('when it is not certain whose list has changed', () => {
+		const number = ALICE_PN.split('@')[0]!
+		const map = () => {
+			world.rows.set(`lid-mapping/${number}`, ALICE.split('@')[0])
+			world.rows.set(`lid-mapping/${ALICE.split('@')[0]}_reverse`, number)
+		}
+
+		const expectNoOldList = async () => {
+			world.devices[ALICE] = [0]
+			const next = await world.online()
+			expect(await next.send()).toEqual(LEFT)
+		}
+
+		beforeEach(known)
+
+		it.each([true, false])('asks again after a hash of the phone number (known to us: %s)', async isMapped => {
+			if (isMapped) map()
+			const bot = await world.online()
+			await bot.notify(update('400000000000@lid', contactHash(number)))
+			expect(world.unacked.size).toBe(0)
+			await bot.kill()
+			await expectNoOldList()
+		})
+
+		it('keeps the other lists when the hash is that of the sender', async () => {
+			map()
+			const bot = await world.online()
+			await bot.send(BOB)
+			await bot.notify(update(ALICE, contactHash(number)))
+			await bot.end()
+			expect(listOf(ALICE)).toBeNull()
+			const next = await world.online()
+			expect(await next.send(BOB)).toEqual([ME, BOB])
+			expect(next.lookups()).toBe(0)
+		})
+
+		it('asks again after a change by a phone number whose LID we do not know', async () => {
+			const bot = await world.online()
+			await bot.notify(change('remove', ALICE_PN, 5))
+			await bot.kill()
+			await expectNoOldList()
+		})
+
+		it('acks a change only after it could read whose it is', async () => {
+			map()
+			const bot = await world.online()
+			const get = world.rows.get.bind(world.rows)
+			world.rows.get = id => {
+				if (id.startsWith('lid-mapping/')) throw new Error('disk error')
+				return get(id)
+			}
+
+			await bot.notify(change('remove', ALICE_PN, 5))
+			expect(world.unacked.size).toBe(1)
+			world.rows.get = get
+			await new Promise(resolve => setTimeout(resolve, 1100))
+			await settle()
+			expect(world.unacked.size).toBe(0)
+			expect(listOf(ALICE)).toBeNull()
+		})
+
+		it('deletes the lists of both addresses when WhatsApp answers with another hash', async () => {
+			world.rows.set(`device-list/${ALICE_PN}`, listOf(ALICE))
+			map()
+			const bot = await world.online()
+			await bot.send()
+			world.onAnswer = () => new Promise(() => {})
+			await bot.ack(`m${world.nextId}`, '2:AAAAAAAA')
+			await bot.kill()
+			world.onAnswer = undefined
+			expect([listOf(ALICE), listOf(ALICE_PN)]).toEqual([null, null])
+		})
+	})
+
+	it('asks again after a change in a chat that the app ignores', async () => {
+		await known()
+		const bot = await world.online({ shouldIgnoreJid: jid => jid === ALICE })
+		await bot.notify(change('remove', ALICE, 5))
+		expect(world.unacked.size).toBe(0)
+		await bot.kill()
+		world.devices[ALICE] = [0]
+		const next = await world.online()
+		expect(await next.send()).toEqual(LEFT)
+	})
+
+	it('goes on with other notifications when a deletion never ends', async () => {
 		await known()
 		const bot = await world.online()
-		for (let i = 0; i < 201; i++) await bot.notify(update('400000000000@lid', `h${i}`))
-		expect(ownRow()!.length).toBeLessThan(5)
+		const updates: unknown[] = []
+		bot.sock.ev.on('contacts.update', update => updates.push(...update))
+		world.onSave = () => new Promise(() => {})
+		await bot.notify(change('remove', ALICE, 5))
+		await bot.notify({ attrs: { from: BOB, type: 'picture' }, child: { tag: 'set', attrs: { jid: BOB, id: '1' } } })
+		expect(updates).toContainEqual(expect.objectContaining({ id: BOB }))
+		expect([...world.unacked.values()].map(({ attrs }) => attrs.from)).toEqual([ALICE])
+	})
+
+	it('does not bring lists back that another socket on this login has dropped', async () => {
+		await known()
+		const me = `${MY_NUMBER}@s.whatsapp.net`
+		const bot = await world.online()
+		await bot.send(BOB) // has read our own record
+		const other = await world.online()
+		await other.notify(update('400000000000@lid', 'none'))
+		await other.end()
+		await bot.sock.getUSyncDevices([me], false, false)
 		await bot.end()
+		world.devices[ALICE] = [0]
 		const next = await world.online()
-		await next.send()
-		expect(next.lookups()).toBe(1)
+		expect(await next.send()).toEqual(LEFT)
+	})
+
+	it('writes nothing after the end, and handles the change after the next start', async () => {
+		await known()
+		const bot = await world.online()
+		let free: () => void = () => {}
+
+		world.onSave = () => new Promise<void>(resolve => (free = resolve))
+		await bot.send(BOB)
+		await bot.notify(change('remove', ALICE, 5))
+		await bot.end()
+		const saves = bot.calls.saves.length
+		free()
+		await settle()
+		expect(bot.calls.saves).toHaveLength(saves)
+		expect(world.unacked.size).toBe(1)
+		world.onSave = undefined
+		world.devices[ALICE] = [0]
+		const next = await world.online()
+		expect(world.unacked.size).toBe(0)
+		expect(await next.send()).toEqual(LEFT)
+	})
+
+	it('works with damaged records', async () => {
+		await known()
+		const damage = (row: unknown[]) => [null, 5, {}, ...row]
+		const [head, ...devices] = listOf(ALICE)!
+		const mark = head!.slice(0, head!.lastIndexOf(':'))
+		world.rows.set(`device-list/${MY_NUMBER}`, damage(ownRow()!))
+		for (const row of [
+			damage([head, ...devices]),
+			[`${mark}:x`, ...devices],
+			[head, ...devices, 5],
+			[head, 'x'],
+			'x',
+			[mark]
+		]) {
+			world.rows.set(`device-list/${ALICE}`, row)
+			const bot = await world.online()
+			expect(await bot.send()).toEqual(ALL)
+			expect(bot.lookups()).toBe(1)
+			await bot.end()
+		}
+
+		const bot = await world.online()
+		await bot.notify(change('remove', ALICE, 5))
+		expect(world.unacked.size).toBe(0)
+		expect(listOf(ALICE)).toBeNull()
 	})
 
 	it.each([1, 2, 3, 4, 5, 6, 7, 8])('reaches the devices of the moment in any order of events (%i)', async seed => {
@@ -571,10 +776,10 @@ describe('device lists of direct chats in the store', () => {
 			const id = 5 + random(4)
 			const isThere = ids.includes(id)
 			world.devices[jid] = isThere ? ids.filter(other => other !== id) : [...ids, id]
-			log.push(`${isThere ? 'remove' : 'add'} ${device(jid, id)}`)
 			const kind = random(4)
+			log.push(`${kind} ${isThere ? 'remove' : 'add'} ${device(jid, id)}`)
 			if (kind === 0) return update(jid, 'none')
-			if (kind === 1) return update('400000000000@lid', contactHash(jid.split('@')[0]!))
+			if (kind === 1) return update(random(2) ? jid : '400000000000@lid', contactHash(jid.split('@')[0]!))
 			return change(isThere ? 'remove' : 'add', jid, id)
 		}
 
