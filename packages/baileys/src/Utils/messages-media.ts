@@ -1422,7 +1422,15 @@ export const uploadWithNodeHttp = async (
 				// Handle redirects (3xx)
 				if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
 					res.resume() // Consume response to free resources
-					const newUrl = new URL(res.headers.location, url).toString()
+					let newUrl: string
+					try {
+						newUrl = new URL(res.headers.location, url).toString()
+					} catch (error) {
+						// nothing catches what this callback throws
+						reject(error)
+						return
+					}
+
 					resolve(
 						uploadWithNodeHttp(
 							{
@@ -1439,6 +1447,8 @@ export const uploadWithNodeHttp = async (
 				}
 
 				let body = ''
+				// an answer that breaks off has no end
+				res.on('error', reject)
 				res.on('data', chunk => (body += chunk))
 				res.on('end', () => {
 					try {
