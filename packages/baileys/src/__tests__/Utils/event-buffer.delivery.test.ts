@@ -273,5 +273,23 @@ describe('event delivery', () => {
 			ev.emit('messages.upsert', upsert('b', 'append'))
 			expect(log).toEqual(['a/notify'])
 		})
+
+		it('gives single events only to process handlers once it is destroyed, also in the middle of a flush', () => {
+			const { ev, log, note } = setup()
+			ev.on('messages.upsert', () => {
+				ev.destroy()
+				ev.on('chats.clear', note('clear'))
+				ev.on('chat-assignment.update', note('assignment'))
+				ev.process(events => void log.push(`process ${Object.keys(events).join()}`))
+			})
+			ev.buffer()
+			ev.emit('messages.upsert', upsert('a'))
+			ev.emit('chat-assignment.update', { assignments: [] } as never)
+			ev.flush()
+			expect(log.splice(0)).toEqual(['process chat-assignment.update'])
+
+			ev.emit('chats.clear', { id: '1@s.whatsapp.net', keepStarred: false, messageRange: {} })
+			expect(log).toEqual(['process chats.clear'])
+		})
 	})
 })

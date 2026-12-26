@@ -163,6 +163,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	let lastUpsertType: MessageUpsertType | undefined
 	// whether `singleEvents` has a cleared chat
 	let isClearHeld = false
+	let isDestroyed = false
 	let isBuffering = false
 	let bufferTimeout: NodeJS.Timeout | null = null
 	let flushPendingTimeout: NodeJS.Timeout | null = null // Add a specific timer for the debounced flush to prevent leak
@@ -173,6 +174,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	/** Gives events that happened together to their listeners, and then to those who get them in one object. */
 	const deliverTogether = (map: BaileysEventData) => {
 		const deliverEach = () => {
+			// a bot can add listeners again after `destroy()`, and those of single events get nothing then
+			if (isDestroyed) return
 			for (const event in map) {
 				const evData = map[event as keyof BaileysEventMap]
 				// a bot can also send such an object itself
@@ -195,7 +198,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 
 	/** The same for one event. The object for it is only made when somebody gets it. */
 	const deliver = (event: BaileysEvent, evData: unknown) => {
-		if (ev.listenerCount(TOGETHER) || (event as string) === TOGETHER) deliverTogether({ [event]: evData })
+		if (isDestroyed || ev.listenerCount(TOGETHER) || (event as string) === TOGETHER)
+			deliverTogether({ [event]: evData })
 		else ev.emit(event, evData)
 		return true
 	}
@@ -493,6 +497,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			absorbedMessageChanges = new Map()
 			recoveredMessages = new Map()
 			isBuffering = false
+			isDestroyed = true
 			bufferCount = 0
 			// Remove all listeners
 			ev.removeAllListeners()
