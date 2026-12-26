@@ -407,11 +407,17 @@ export const addTransactionCapability = (
 	const preKeyManager = new PreKeyManager({ get: readStore, set: data => state.set(data) }, logger)
 	/** the locks of each `transactWith` and plain `set` that waits or runs right now */
 	const inUse = new Set<LockRef[]>()
-	/** for each session watch: the locks in use since it began */
-	const watches = new Set<Set<LockRef[]>>()
+	/** for each session watch: the users whose sessions may have changed since it began */
+	const watches = new Set<Set<string>>()
+	const addUsers = (users: Set<string>, refs: LockRef[]) => {
+		// a move to a LID leaves nothing under the phone number
+		if (refs.some(({ namespace }) => namespace === 'device-list')) return
+		for (const { namespace, id } of refs) if (namespace === 'session') users.add(id.split(/[._]/, 1)[0]!)
+	}
+
 	const noteUse = (refs: LockRef[]) => {
 		inUse.add(refs)
-		for (const seen of watches) seen.add(refs)
+		for (const users of watches) addUsers(users, refs)
 	}
 
 	/**
@@ -705,19 +711,13 @@ export const addTransactionCapability = (
 			: {})
 	}
 	withSessionWatch(keys, async work => {
-		const seen = new Set(inUse)
-		watches.add(seen)
+		const users = new Set<string>()
+		for (const refs of inUse) addUsers(users, refs)
+		watches.add(users)
 		try {
 			await work()
 		} finally {
-			watches.delete(seen)
-		}
-
-		const users = new Set<string>()
-		for (const refs of seen) {
-			// a move to a LID leaves nothing under the phone number
-			if (refs.some(({ namespace }) => namespace === 'device-list')) continue
-			for (const { namespace, id } of refs) if (namespace === 'session') users.add(id.split(/[._]/, 1)[0]!)
+			watches.delete(users)
 		}
 
 		return users
