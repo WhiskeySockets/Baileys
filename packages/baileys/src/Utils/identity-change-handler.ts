@@ -86,6 +86,12 @@ const inFlightSet = (ctx: HandlerContext): Set<string> => {
  * @param ctx - your account, and how to make sessions
  * @returns what was done
  */
+export async function handleIdentityChange(node: BinaryNode, ctx: HandlerContext): Promise<IdentityChangeResult>
+// the last signature is the one that `Parameters<typeof handleIdentityChange>` sees
+export async function handleIdentityChange(
+	node: BinaryNode,
+	ctx: IdentityChangeContext
+): Promise<IdentityChangeResult>
 export async function handleIdentityChange(node: BinaryNode, ctx: HandlerContext): Promise<IdentityChangeResult> {
 	const inFlightRefreshes = inFlightSet(ctx)
 	const from = node.attrs.from
