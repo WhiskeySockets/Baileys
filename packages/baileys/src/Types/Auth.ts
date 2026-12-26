@@ -114,7 +114,9 @@ export type AuthenticationCreds = SignalCreds & {
 	pendingPreKeyUpload?:
 		| false
 		| {
-				/** When the last batch was sent, in Unix seconds. Not set if none was sent yet. */
+				/** When the first batch without a confirmation was sent, in Unix seconds. */
+				since?: number
+				/** When the last one was sent. Not set if none was sent yet. */
 				sentAt?: number
 		  }
 

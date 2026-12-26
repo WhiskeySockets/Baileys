@@ -406,7 +406,8 @@ describe('pre-key uploads across connections', () => {
 	it('does not send the keys again if only the confirmation got lost', async () => {
 		const pass = useFakeClock()
 		let count = 0
-		const a = account({ count: () => count, autoConnect: false, onUpload: () => 'no answer' })
+		let reaction: 'confirm' | 'no answer' = 'no answer'
+		const a = account({ count: () => count, autoConnect: false, onUpload: () => reaction })
 		void a.sock.connect().catch(() => {})
 		const low = a.sock.uploadPreKeys().catch(() => {})
 		await waitFor(() => a.log.includes('registration'))
@@ -421,6 +422,14 @@ describe('pre-key uploads across connections', () => {
 		await waitFor(() => a.log.includes('open'))
 
 		expect(a.server.uploads).toHaveLength(1)
+
+		// a login that finds few keys makes new ones
+		await a.sock.disconnect()
+		count = 8
+		reaction = 'confirm'
+		a.login()
+		await settle()
+		expect(a.server.uploads).toEqual([idsFrom(1), idsFrom(1 + BATCH)])
 		expect(a.creds.pendingPreKeyUpload).toBe(false)
 	})
 
@@ -446,39 +455,6 @@ describe('pre-key uploads across connections', () => {
 		await settle()
 		expect(a.server.uploads).toEqual([idsFrom(1), idsFrom(1 + BATCH), idsFrom(1 + 2 * BATCH)])
 	})
-
-	it.each(['no answer', 'busy'] as const)(
-		'keeps a request that came while a slow login check ran (%s)',
-		async reaction => {
-			const pass = useFakeClock()
-			const read = gate()
-			let reads = 0
-			const range = { nextPreKeyId: 1 + BATCH, firstUnuploadedPreKeyId: 1 + BATCH }
-			const creds = Object.assign(initAuthCreds(), range, { pendingPreKeyUpload: {} })
-			const disk: Disk = new Map([[String(BATCH), creds.noiseKey]])
-			const a = account({
-				creds,
-				disk,
-				count: () => BATCH,
-				onUpload: () => reaction,
-				store: makeStore(disk, op => (op === 'get' && ++reads === 1 ? read.wait : undefined))
-			})
-			a.login()
-			await settle()
-			await pass(60_000)
-			expect(a.log).toContain('open')
-			const upload = a.sock.uploadPreKeys().catch(() => {})
-			await settle()
-			for (const ms of [1_000, 2_000, 4_000]) await pass(ms)
-			read.release()
-			await settle()
-
-			expect(a.server.uploads).toHaveLength(reaction === 'busy' ? 4 : 1)
-			expect(a.creds.pendingPreKeyUpload).toBeTruthy()
-			await a.sock.end(undefined)
-			await upload
-		}
-	)
 
 	it('changes nothing when a login check ends after its connection, as another socket may use the store by now', async () => {
 		const read = gate()
@@ -662,7 +638,7 @@ describe('pre-key uploads across connections', () => {
 		['busy', 1],
 		['error', 6]
 	] as const)(
-		'uploads keys within ten minutes after the server had refused them for an hour (%s)',
+		'uploads keys within half an hour after the server had refused them for an hour (%s)',
 		async (reaction, batches) => {
 			const pass = useFakeClock()
 			let isRefusing = true
@@ -682,7 +658,7 @@ describe('pre-key uploads across connections', () => {
 			expect(a.disk.size).toBeLessThanOrEqual(batches * BATCH)
 
 			isRefusing = false
-			await loginEveryFiveMinutes(2)
+			await loginEveryFiveMinutes(6)
 			expect(a.creds.pendingPreKeyUpload).toBe(false)
 		}
 	)
@@ -725,7 +701,7 @@ describe('pre-key uploads across connections', () => {
 		expect(a.server.uploads).toEqual([idsFrom(1 + BATCH)])
 	})
 
-	it('adds one batch in ten minutes at most if every upload gets lost, also in new sockets', async () => {
+	it('adds fewer and fewer batches if every upload gets lost, also in new sockets', async () => {
 		const pass = useFakeClock()
 		const server = makeServer()
 		const disk: Disk = new Map()
@@ -742,7 +718,8 @@ describe('pre-key uploads across connections', () => {
 			creds = JSON.parse(JSON.stringify(a.creds, BufferJSON.replacer), BufferJSON.reviver)
 		}
 
-		expect(server.uploads.length).toBeLessThanOrEqual(7)
+		// after 0, 10, 20, 30 and 45 minutes
+		expect(server.uploads).toHaveLength(5)
 		expect(disk.size).toBe(server.uploads.length * BATCH)
 	})
 
@@ -761,7 +738,6 @@ describe('pre-key uploads across connections', () => {
 		a.login()
 		await settle()
 		expect(server.uploads).toEqual([idsFrom(1)])
-		expect(a.creds.pendingPreKeyUpload).toBe(false)
 	})
 
 	it('lets a request of the server wait too, and fulfills it later', async () => {
@@ -774,7 +750,8 @@ describe('pre-key uploads across connections', () => {
 		const content = [{ tag: 'count', attrs: { value: '8' } }]
 		a.sock.ws.emit('CB:notification', { tag: 'notification', attrs, content })
 		await settle()
-		expect(a.steps('count', 'registration')).toEqual(['count', 'count'])
+		// it has asked for the count at the login only
+		expect(a.steps('count', 'registration')).toEqual(['count'])
 
 		await pass(PAUSE_MS)
 		expect(a.server.uploads).toEqual([idsFrom(1)])
@@ -796,6 +773,114 @@ describe('pre-key uploads across connections', () => {
 		expect(timers).toHaveLength(1)
 		expect(stopped).toHaveBeenCalledWith(timers[0]!.value)
 	})
+
+	it('looks again after the pause, also if the login check itself failed', async () => {
+		const pass = useFakeClock()
+		const pendingPreKeyUpload = { sentAt: Math.floor(Date.now() / 1000) }
+		const creds = Object.assign(initAuthCreds(), { pendingPreKeyUpload })
+		let asked = 0
+		const a = account({ creds, count: () => (++asked === 1 ? undefined : 0), queryTimeout: 5_000 })
+		a.login()
+		await settle()
+		await pass(5_000)
+		await pass(PAUSE_MS - 5_000)
+		expect(asked).toBe(2)
+		expect(a.server.uploads).toHaveLength(1)
+	})
+
+	it('waits only for the rest of the pause after a reconnect', async () => {
+		const pass = useFakeClock()
+		let reaction: 'confirm' | 'no answer' = 'no answer'
+		const a = account({ autoConnect: false, onUpload: () => reaction })
+		a.login()
+		await settle()
+		await a.sock.disconnect()
+
+		reaction = 'confirm'
+		await pass(PAUSE_MS - 10_000)
+		a.login()
+		await settle()
+		await pass(9_000)
+		expect(a.server.uploads).toHaveLength(1)
+		await pass(1_000)
+		expect(a.server.uploads).toEqual([idsFrom(1), idsFrom(1 + BATCH)])
+	})
+
+	it('has nothing to check later once an upload of the app is confirmed', async () => {
+		const pass = useFakeClock()
+		const pendingPreKeyUpload = { sentAt: Math.floor(Date.now() / 1000) }
+		const a = account({ creds: Object.assign(initAuthCreds(), { pendingPreKeyUpload }) })
+		a.login()
+		await settle()
+		await a.sock.uploadPreKeys()
+		a.log.length = 0
+
+		await pass(PAUSE_MS)
+		expect(a.steps('count', 'digest', 'registration')).toEqual([])
+	})
+
+	it.each(Array.from({ length: 12 }, (_, i) => i + 1))(
+		'keeps its rules in any order, with a clock that jumps (%i)',
+		async seed => {
+			const pass = useFakeClock()
+			let state = seed * 7919
+			const random = (below: number) => (state = (state * 48271) % 2147483647) % below
+			const pick = <T>(...options: T[]) => options[random(options.length)]!
+			const reactions: string[] = []
+			const server = makeServer()
+			const disk: Disk = new Map()
+			let creds = initAuthCreds()
+			const open = () =>
+				account({
+					creds,
+					disk,
+					server,
+					autoConnect: false,
+					count: () => pick(0, 8, BATCH),
+					missingBundle: random(3) === 0,
+					onUpload: () => {
+						const reaction = pick('confirm', 'busy', 'error', 'no answer', 'no answer')
+						reactions.push(reaction)
+						return reaction
+					}
+				})
+			let a = open()
+			const uploads: Promise<unknown>[] = []
+			const lowKeys = { tag: 'count', attrs: { value: '8' } }
+			const steps = [
+				async () => a.login(),
+				async () => a.login(),
+				async () => a.sock.disconnect(),
+				async () => void uploads.push(a.sock.uploadPreKeys(pick(5, BATCH)).catch(() => {})),
+				async () => {
+					const attrs = { from: S_WHATSAPP_NET, id: String(random(1_000)), type: 'encrypt' }
+					a.sock.ws.emit('CB:notification', { tag: 'notification', attrs, content: [lowKeys] })
+				},
+				async () => {
+					await a.sock.end(undefined)
+					creds = JSON.parse(JSON.stringify(a.creds, BufferJSON.replacer), BufferJSON.reviver)
+					a = open()
+				},
+				async () => jest.setSystemTime(Date.now() + pick(-1, 1) * random(5 * 60 * 60 * 1000))
+			]
+			for (let i = 0; i < 60; i++) {
+				await pick(...steps)()
+				await settle()
+				await pass(pick(0, 1_000, 5_000, 30_000, PAUSE_MS))
+				expect(a.creds.firstUnuploadedPreKeyId).toBeLessThanOrEqual(a.creds.nextPreKeyId)
+			}
+
+			await a.sock.end(undefined)
+			await Promise.all(uploads)
+			// only a busy server gets a key a second time
+			const seen = new Set<string>()
+			server.uploads.forEach((ids, i) => {
+				expect(ids.filter(id => seen.has(id))).toEqual([])
+				if (reactions[i] !== 'busy') ids.forEach(id => seen.add(id))
+			})
+			expect(seen.size).toBeGreaterThan(0)
+		}
+	)
 
 	it('opens at once while an upload waits, and lets the app upload by itself', async () => {
 		const pendingPreKeyUpload = { sentAt: Math.floor(Date.now() / 1000) }

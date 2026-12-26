@@ -58,9 +58,9 @@ import { LiveMap } from '../Utils/live-map'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
 import {
-	isPreKeyUploadRecent,
+	getPreKeyUploadWait,
 	makePreKeyDigestCheck,
-	PREKEY_UPLOAD_PAUSE_SECONDS,
+	MIN_PREKEY_UPLOAD_PAUSE_SECONDS,
 	reserveRepairPreKeyIds
 } from '../Utils/prekey-digest'
 import {
@@ -936,15 +936,17 @@ export const makeSocket = (config: SocketConfig) => {
 
 	/**
 	 * Each upload without a confirmation leaves a batch in the store. So the uploads that Baileys starts by itself wait
-	 * after one, and if this connection lasts that long, it checks the keys again.
+	 * after one, and if this connection lasts that long, it checks the keys again. If the server was only busy, there is
+	 * nothing to wait for, but the next try should not follow at once.
 	 */
 	const checkPreKeysLater = () => {
+		const wait = getPreKeyUploadWait(creds) || MIN_PREKEY_UPLOAD_PAUSE_SECONDS
 		clearTimeout(preKeyCheckTimer)
 		preKeyCheckTimer = setTimeout(() => {
 			uploadPreKeysToServerIfRequired()
 				.then(digestKeyBundle)
 				.catch((err: unknown) => logger.warn({ err }, 'failed to check the pre-keys again'))
-		}, PREKEY_UPLOAD_PAUSE_SECONDS * 1000)
+		}, wait * 1000)
 	}
 
 	/** The upload that runs now. It stops when its connection ends or another upload starts. */
@@ -1035,9 +1037,10 @@ export const makeSocket = (config: SocketConfig) => {
 				const isSentKeyCurrent = () => isCurrent() && creds.signedPreKey === signedPreKey
 				// WAWebUploadPreKeysJob counts the keys as uploaded before it sends them too, so without an answer the next
 				// upload makes new ones. A retry receipt can have moved the ID further in the meantime.
+				const sentAt = unixTimestampSeconds()
 				const sentUpdate = {
 					firstUnuploadedPreKeyId: Math.max(firstUnuploadedPreKeyId, commitUpdate.firstUnuploadedPreKeyId!),
-					pendingPreKeyUpload: { sentAt: unixTimestampSeconds() }
+					pendingPreKeyUpload: { since: (pendingPreKeyUpload && pendingPreKeyUpload.since) || sentAt, sentAt }
 				}
 				ev.emit('creds.update', sentUpdate)
 				try {
@@ -1048,6 +1051,7 @@ export const makeSocket = (config: SocketConfig) => {
 					logger.info({ count }, 'uploaded pre-keys successfully')
 					// a newer upload is still waiting for its own confirmation
 					if (preKeyUpload === upload) {
+						clearTimeout(preKeyCheckTimer)
 						ev.emit('creds.update', {
 							pendingPreKeyUpload: false,
 							// a repair is done only if the server confirmed the keys that are current now
@@ -1105,7 +1109,7 @@ export const makeSocket = (config: SocketConfig) => {
 	const repairPreKeys = async (isStillNeeded: () => boolean) => {
 		for (let running; (running = joinablePreKeyUpload()); ) await running.promise.catch(() => {})
 		if (!isStillNeeded()) return
-		if (isPreKeyUploadRecent(creds)) checkPreKeysLater()
+		if (getPreKeyUploadWait(creds)) checkPreKeysLater()
 		else await startPreKeyUpload(INITIAL_PREKEY_COUNT, true)
 	}
 
@@ -1133,26 +1137,20 @@ export const makeSocket = (config: SocketConfig) => {
 
 	const uploadPreKeysToServerIfRequired = async () => {
 		const generation = connectionGeneration
-		const pendingBefore = creds.pendingPreKeyUpload
+		// even if there are enough keys now: a request of the server is ignored during the pause
+		if (getPreKeyUploadWait(creds)) checkPreKeysLater()
 		try {
 			const preKeyCount = await getAvailablePreKeysOnServer()
 			// A low count already requires a full upload. Only consult the latest local key
 			// when its absence could change that decision.
 			const lowServerCount = preKeyCount <= MIN_PREKEY_COUNT
-			// The server can ask for keys while it has more than that, so an upload it didn't confirm is repeated. If it has at
-			// least half a batch, only the confirmation got lost.
+			// The server can ask for keys while it has more than that, so an upload it didn't confirm is repeated once it has
+			// less than half a batch. If it has more, only the confirmation got lost.
 			const isUploadMissing = creds.pendingPreKeyUpload && preKeyCount < INITIAL_PREKEY_COUNT / 2
 			if (!lowServerCount && !isUploadMissing) {
 				const { exists, currentPreKeyId } = await verifyCurrentPreKeyExists()
 				if (exists || currentPreKeyId === 0) {
 					logger.info({ preKeyCount, currentPreKeyId }, 'pre-key validation passed')
-					// the count says nothing of an upload that was sent later, which has replaced the object
-					const isSame = creds.pendingPreKeyUpload === pendingBefore && generation === connectionGeneration
-					// it stays for the pause: only a confirmation ends that early
-					if (pendingBefore && isSame && !isPreKeyUploadRecent(creds)) {
-						ev.emit('creds.update', { pendingPreKeyUpload: false })
-					}
-
 					return
 				}
 
@@ -1160,9 +1158,8 @@ export const makeSocket = (config: SocketConfig) => {
 			}
 
 			if (generation !== connectionGeneration) return
-			if (isPreKeyUploadRecent(creds)) {
+			if (getPreKeyUploadWait(creds)) {
 				logger.info({ preKeyCount }, 'the last pre-key upload got no confirmation, waiting before the next one')
-				checkPreKeysLater()
 				return
 			}
 
