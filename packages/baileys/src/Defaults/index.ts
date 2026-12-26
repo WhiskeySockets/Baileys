@@ -5,7 +5,7 @@ import type { AuthenticationState, SocketConfig, WAVersion } from '../Types'
 import { Browsers } from '../Utils/browser-utils'
 import logger from '../Utils/logger'
 
-const version = [2, 3000, 1060740457]
+const version = [2, 3000, 1060799209]
 
 /** The status codes that mean you were logged out or blocked. */
 export const UNAUTHORIZED_CODES = [401, 403, 419]

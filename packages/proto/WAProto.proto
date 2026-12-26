@@ -1,7 +1,7 @@
 syntax = "proto3";
 package proto;
 
-/// WhatsApp Version: 2.3000.1060740457
+/// WhatsApp Version: 2.3000.1060799209
 
 message ACP2Setting {
     optional bool enabled = 1;
