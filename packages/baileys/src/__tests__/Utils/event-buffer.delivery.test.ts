@@ -1,0 +1,166 @@
+import { describe, expect, it, jest } from '@jest/globals'
+import P from 'pino'
+import type { BaileysEventMap, MessageUpsertType } from '../../Types'
+import { makeEventBuffer } from '../../Utils/event-buffer'
+
+type Upsert = BaileysEventMap['messages.upsert']
+
+const upsert = (id: string, type: MessageUpsertType = 'notify'): Upsert => ({
+	messages: [{ key: { remoteJid: '1@s.whatsapp.net', id, fromMe: false }, message: { conversation: id } }],
+	type
+})
+
+const describeUpsert = ({ messages, type }: Upsert) => `${messages.map(({ key }) => key.id).join('+')}/${type}`
+
+const setup = () => {
+	const ev = makeEventBuffer(P({ level: 'silent' }))
+	const log: string[] = []
+	const note = (text: string) => () => {
+		log.push(text)
+	}
+
+	return { ev, log, note }
+}
+
+describe('event delivery', () => {
+	it('goes to the listeners in order and then to the process handlers, buffered or not', () => {
+		const { ev, log, note } = setup()
+		ev.process(events => void log.push(`process ${Object.keys(events).join()}`))
+		ev.on('messages.upsert', note('first'))
+		ev.on('messages.upsert', note('second'))
+		ev.on('chats.clear', note('clear'))
+
+		ev.emit('messages.upsert', upsert('a'))
+		expect(log.splice(0)).toEqual(['first', 'second', 'process messages.upsert'])
+
+		ev.buffer()
+		ev.emit('chats.clear', { id: '1@s.whatsapp.net', keepStarred: false, messageRange: {} })
+		ev.emit('messages.upsert', upsert('b'))
+		expect(log).toEqual([])
+		ev.flush()
+		expect(log).toEqual(['first', 'second', 'process messages.upsert', 'clear', 'process chats.clear'])
+	})
+
+	it('keeps to the process handlers there were when the event came', () => {
+		const { ev, log, note } = setup()
+		const stop: (() => void)[] = []
+		ev.on('messages.upsert', () => {
+			log.push('listener')
+			stop.pop()?.()
+			if (log.length === 1) ev.process(note('added'))
+		})
+		stop.push(ev.process(note('removed')))
+
+		ev.emit('messages.upsert', upsert('a'))
+		expect(log.splice(0)).toEqual(['listener', 'removed'])
+		ev.emit('messages.upsert', upsert('b'))
+		expect(log).toEqual(['listener', 'added'])
+	})
+
+	it('stops only its own registration, also when stopped twice', () => {
+		const { ev, log, note } = setup()
+		const handler = note('handler')
+		const stop = ev.process(handler)
+		ev.process(handler)
+		stop()
+		stop()
+		ev.emit('messages.upsert', upsert('a'))
+		expect(log).toEqual(['handler'])
+	})
+
+	it('lets a throwing listener reach the caller of emit and flush, and is usable afterwards', () => {
+		const { ev, log, note } = setup()
+		ev.on('messages.upsert', ({ messages }) => {
+			log.push(`listener ${messages[0]!.key.id}`)
+			if (messages[0]!.key.id !== 'c') throw new Error('listener failed')
+		})
+		ev.process(note('process'))
+		expect(() => ev.emit('messages.upsert', upsert('a'))).toThrow('listener failed')
+
+		ev.buffer()
+		ev.emit('messages.upsert', upsert('b'))
+		expect(() => ev.flush()).toThrow('listener failed')
+		expect(ev.isBuffering()).toBe(false)
+
+		ev.emit('messages.upsert', upsert('c'))
+		expect(log).toEqual(['listener a', 'listener b', 'listener c', 'process'])
+	})
+
+	it('turns a process handler that throws into a rejection, and still reaches the next one', () => {
+		const { ev, log, note } = setup()
+		const failure = new Error('handler failed')
+		// replaced, as the test runner fails a test for a rejection that nobody handles
+		const reject = jest.spyOn(Promise, 'reject').mockImplementation(() => new Promise<never>(() => {}))
+		try {
+			ev.process(() => {
+				throw failure
+			})
+			ev.process(note('next'))
+			expect(ev.emit('messages.upsert', upsert('a'))).toBe(true)
+			expect(log).toEqual(['next'])
+			expect(reject.mock.calls).toEqual([[failure]])
+		} finally {
+			reject.mockRestore()
+		}
+	})
+
+	it('answers emit, on and off as an event emitter does', () => {
+		const { ev } = setup()
+		const listener = () => {}
+
+		expect(ev.emit('messages.upsert', upsert('a'))).toBe(true)
+		expect(ev.on('messages.upsert', listener)).toBeDefined()
+		expect(ev.off('messages.upsert', listener)).toBeDefined()
+	})
+
+	it('reaches no process handler after removeAllListeners without a name', () => {
+		const { ev, log, note } = setup()
+		ev.process(note('process'))
+		ev.on('messages.upsert', note('listener'))
+
+		// the public type asks for a name, but it was always possible without one
+		;(ev.removeAllListeners as (event?: string) => void)()
+		ev.emit('messages.upsert', upsert('a'))
+		expect(log).toEqual([])
+	})
+
+	describe('while a buffered batch goes out because the type changes', () => {
+		it('delivers each message once when a listener flushes', () => {
+			const { ev, log } = setup()
+			ev.on('messages.upsert', event => {
+				log.push(describeUpsert(event))
+				if (event.type === 'notify') ev.flush()
+			})
+			ev.buffer()
+			ev.emit('messages.upsert', upsert('a'))
+			ev.emit('messages.upsert', upsert('b', 'append'))
+			expect(log).toEqual(['a/notify', 'b/append'])
+			expect(ev.isBuffering()).toBe(false)
+		})
+
+		it('keeps a message that a listener emits', () => {
+			const { ev, log } = setup()
+			ev.on('messages.upsert', event => {
+				log.push(describeUpsert(event))
+				if (log.length === 1) ev.emit('messages.upsert', upsert('inner'))
+			})
+			ev.buffer()
+			ev.emit('messages.upsert', upsert('a'))
+			ev.emit('messages.upsert', upsert('b', 'append'))
+			ev.flush()
+			expect(log).toEqual(['a/notify', 'inner/notify', 'b/append'])
+		})
+
+		it('survives a listener that destroys the buffer', () => {
+			const { ev, log } = setup()
+			ev.on('messages.upsert', event => {
+				log.push(describeUpsert(event))
+				ev.destroy()
+			})
+			ev.buffer()
+			ev.emit('messages.upsert', upsert('a'))
+			ev.emit('messages.upsert', upsert('b', 'append'))
+			expect(log).toEqual(['a/notify'])
+		})
+	})
+})
