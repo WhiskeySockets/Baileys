@@ -113,6 +113,17 @@ describe('SignalKeyCache', () => {
 		expect(cache.get('lid-mapping.1555')).toBeUndefined()
 	})
 
+	it('gives back a pair that is no text as it is', () => {
+		const odd = { user: 1555 }
+		cache.set('lid-mapping.1', '10')
+		cache.set('lid-mapping.1', odd)
+		expect(cache.get('lid-mapping.1')).toBe(odd)
+		cache.set('lid-mapping.1', '')
+		expect(cache.get('lid-mapping.1')).toBe('')
+		cache.del('lid-mapping.1')
+		expect(cache.get('lid-mapping.1')).toBeUndefined()
+	})
+
 	it('drops pre-keys nobody reads, and then its timer', () => {
 		for (let id = 1; id <= 812; id++) cache.set(`pre-key.${id}`, makePair())
 		cache.set('session.1', randomBytes(8))

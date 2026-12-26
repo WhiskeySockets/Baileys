@@ -70,13 +70,14 @@ export class SignalKeyCache {
 		}
 
 		const pairKey = toPairKey(key)
-		return pairKey === undefined ? this.records.get<T>(key) : (this.lidPairs.get(pairKey) as T | undefined)
+		return (pairKey && (this.lidPairs.get(pairKey) as T | undefined)) ?? this.records.get<T>(key)
 	}
 
 	set<T>(key: string, value: T) {
 		const pairKey = toPairKey(key)
-		if (pairKey !== undefined) {
-			this.lidPairs.set(pairKey, value as string)
+		if (pairKey && typeof value === 'string') {
+			this.records.del(key)
+			this.lidPairs.set(pairKey, value)
 			return
 		}
 
@@ -106,11 +107,7 @@ export class SignalKeyCache {
 
 	del(key: string) {
 		const pairKey = toPairKey(key)
-		if (pairKey !== undefined) {
-			this.lidPairs.del(pairKey)
-			return
-		}
-
+		if (pairKey) this.lidPairs.del(pairKey)
 		this.records.del(key)
 		const id = toPreKeyId(key)
 		if (id !== undefined) this.dropPreKey(Math.floor(id / PAGE_SIZE), id % PAGE_SIZE)
