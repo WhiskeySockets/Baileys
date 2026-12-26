@@ -110,6 +110,7 @@ Node ≥ 20 (enforced by `engines` and `preinstall`).
 | Unit + integration tests | `pnpm test` |
 | End-to-end tests | `pnpm test:e2e` (requires the bartender mock server, see below) |
 | Run the example | `pnpm example` |
+| Benchmarks | `pnpm --filter baileys bench --base <other checkout>/packages/baileys` (see [the guide](packages/baileys/benchmarks/README.md)) |
 | Regenerate protobufs | `pnpm --filter protococktail generate` |
 | Validate the docs site | `cd docs && mint validate` |
 | Check docs links | `cd docs && mint broken-links` |
@@ -334,6 +335,10 @@ Before opening a PR:
 - New crypto/auth flow → e2e against bartender if feasible, otherwise a deterministic fixture-based unit test.
 
 Tests are colocated by area: `src/__tests__/Socket/`, `src/__tests__/Utils/`, `src/__tests__/binary/`. Match the existing layout.
+
+## Benchmarks
+
+The **Benchmarks** workflow compares every pull request with its base: instructions, allocated memory, store calls, event-loop blocks and package size. A worse result never fails the pull request. [packages/baileys/benchmarks/README.md](packages/baileys/benchmarks/README.md) explains how to read the result and how to run the benchmarks. If yours is worse on purpose, say why in the PR description.
 
 ## Security-sensitive changes
 

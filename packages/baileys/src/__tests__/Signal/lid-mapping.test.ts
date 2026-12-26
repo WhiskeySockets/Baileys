@@ -57,6 +57,16 @@ describe('LIDMappingStore', () => {
 		expect(jest.getTimerCount()).toBe(0)
 	})
 
+	it.each([
+		['number', { '1111': '2222' }],
+		['LID', { '2222_reverse': '1111' }]
+	])('completes a pair of which only the %s was saved', async (_, stored) => {
+		// @ts-ignore
+		mockKeys.get.mockResolvedValue(stored)
+		await lidMappingStore.storeLIDPNMappings([{ lid: '2222@lid', pn: '1111@s.whatsapp.net' }])
+		expect(mockKeys.set.mock.calls).toEqual([[{ 'lid-mapping': { '1111': '2222', '2222_reverse': '1111' } }]])
+	})
+
 	describe('getPNForLID', () => {
 		it('should correctly map a standard LID with a hosted device ID back to a standard PN with a hosted device', async () => {
 			const lidWithHostedDevice = `12345:${HOSTED_DEVICE_ID}@lid`
@@ -83,6 +93,7 @@ describe('LIDMappingStore', () => {
 	describe('getLIDsForPNs without USync', () => {
 		// getUSyncDevices relies on this to tell new mappings from known ones before storing
 		it('returns only locally stored mappings and never calls USync', async () => {
+			const trace = jest.spyOn(logger, 'trace')
 			// @ts-ignore
 			mockKeys.get.mockResolvedValue({ '111': '900' })
 
@@ -91,6 +102,8 @@ describe('LIDMappingStore', () => {
 			})
 			expect(result).toEqual([{ pn: '111@s.whatsapp.net', lid: '900@lid' }])
 			expect(mockPnToLIDFunc).not.toHaveBeenCalled()
+			expect(trace).not.toHaveBeenCalledWith(expect.stringContaining('batch getting from USync'))
+			trace.mockRestore()
 		})
 	})
 
@@ -127,7 +140,7 @@ describe('LIDMappingStore', () => {
 
 		it('skips the write when every pair is already stored', async () => {
 			// @ts-ignore
-			mockKeys.get.mockResolvedValue({ '111': '900' })
+			mockKeys.get.mockResolvedValue({ '111': '900', '900_reverse': '111' })
 
 			await lidMappingStore.storeLIDPNMappings([{ lid: '900@lid', pn: '111@s.whatsapp.net' }])
 			expect(mockKeys.set).not.toHaveBeenCalled()
@@ -135,7 +148,7 @@ describe('LIDMappingStore', () => {
 
 		it('writes only the new or changed pairs', async () => {
 			// @ts-ignore
-			mockKeys.get.mockResolvedValue({ '111': '900', '112': '800' })
+			mockKeys.get.mockResolvedValue({ '111': '900', '900_reverse': '111', '112': '800' })
 
 			await lidMappingStore.storeLIDPNMappings([
 				{ lid: '900@lid', pn: '111@s.whatsapp.net' },
@@ -254,6 +267,47 @@ describe('LIDMappingStore', () => {
 			expect(data).toEqual({ '112': '901', '901_reverse': '112' })
 			expect(await store.getLIDForPN('111@s.whatsapp.net')).toBeNull()
 			expect(await store.getPNForLID('900@lid')).toBeNull()
+		})
+
+		it('keeps the new LID of a number when its old one goes to somebody else in the same batch', async () => {
+			const { store, data } = makeStatefulStore()
+			await store.storeLIDPNMappings([
+				{ lid: '900@lid', pn: '111@s.whatsapp.net' },
+				{ lid: '901@lid', pn: '111@s.whatsapp.net' },
+				{ lid: '900@lid', pn: '112@s.whatsapp.net' }
+			])
+			expect(data).toEqual({ '111': '901', '901_reverse': '111', '112': '900', '900_reverse': '112' })
+		})
+
+		it('reports a pair whose save failed after it was stored, once', async () => {
+			const { keys, data } = makeStatefulStore()
+			const updates = jest.fn()
+			const store = makeStore(keys as unknown as SignalKeyStoreWithTransaction, logger, undefined, updates)
+			jest.spyOn(keys, 'set').mockImplementationOnce(async () => {
+				Object.assign(data, { '111': '900', '900_reverse': '111' })
+				throw new Error('connection lost')
+			})
+			const pair = { lid: '900@lid', pn: '111@s.whatsapp.net' }
+			await expect(store.storeLIDPNMappings([pair])).rejects.toThrow('connection lost')
+			expect(updates).not.toHaveBeenCalled()
+			await store.storeLIDPNMappings([pair])
+			await store.storeLIDPNMappings([pair])
+			expect(updates.mock.calls).toEqual([[pair]])
+		})
+
+		it('asks the key store again when the cache only has one direction left', async () => {
+			jest.useFakeTimers({ doNotFake: ['setImmediate'] })
+			const { store, data } = makeStatefulStore()
+			const pair = { lid: '900@lid', pn: '111@s.whatsapp.net' }
+			await store.storeLIDPNMappings([pair])
+			const twoDays = 2 * 24 * 60 * 60 * 1000
+			jest.advanceTimersByTime(twoDays)
+			// a direction that is used stays longer
+			expect(await store.getLIDForPN(pair.pn)).toBe(pair.lid)
+			jest.advanceTimersByTime(twoDays)
+			delete data['900_reverse']
+			await store.storeLIDPNMappings([pair])
+			expect(data['900_reverse']).toBe('111')
 		})
 
 		it('invokes onMappingUpdate only for new or changed pairs and preserves hosted domains', async () => {

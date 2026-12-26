@@ -14,6 +14,8 @@ import {
 	TimeMs,
 	UPLOAD_TIMEOUT
 } from '../Defaults'
+import { makeLibSignalRepository } from '../Signal/libsignal'
+import { storesMemberPairs } from '../Signal/lid-mapping'
 import {
 	type AuthenticationCreds,
 	type DisconnectInitiator,
@@ -84,6 +86,9 @@ import { hasPausedSince, watchPauses } from './pause-watch'
 
 /** How long the server may send nothing at all after a pause, in seconds in which the process runs */
 const SILENT_SECONDS_AFTER_PAUSE = 10
+
+/** How long the login's own request for the media servers may take. Uploads join it, so it must end even without an answer. */
+const LOGIN_MEDIA_CONN_TIMEOUT_MS = 10_000
 
 /**
  * Connects to WA servers and performs:
@@ -433,7 +438,7 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 	}
 
-	const refreshMediaConn = async (forceGet = false): Promise<MediaConnInfo> => {
+	const fetchMediaConn = async (forceGet: boolean, timeoutMs?: number): Promise<MediaConnInfo> => {
 		const cached = await safeAwaitMediaConn()
 		if (cached && !forceGet && new Date().getTime() - cached.fetchDate.getTime() <= cached.ttl * 1000) {
 			return cached
@@ -447,15 +452,18 @@ export const makeSocket = (config: SocketConfig) => {
 			}
 
 			mediaConn = (async () => {
-				const result = await query({
-					tag: 'iq',
-					attrs: {
-						type: 'set',
-						xmlns: 'w:m',
-						to: S_WHATSAPP_NET
+				const result = await query(
+					{
+						tag: 'iq',
+						attrs: {
+							type: 'set',
+							xmlns: 'w:m',
+							to: S_WHATSAPP_NET
+						},
+						content: [{ tag: 'media_conn', attrs: {} }]
 					},
-					content: [{ tag: 'media_conn', attrs: {} }]
-				})
+					timeoutMs
+				)
 				const mediaConnNode = getBinaryNodeChild(result, 'media_conn')!
 				const node: MediaConnInfo = {
 					hosts: getBinaryNodeChildren(mediaConnNode, 'host').map(({ attrs }) => ({
@@ -477,6 +485,8 @@ export const makeSocket = (config: SocketConfig) => {
 			return mediaConn
 		})
 	}
+
+	const refreshMediaConn = (forceGet = false) => fetchMediaConn(forceGet)
 
 	const getMediaHost = () => mediaHost
 
@@ -561,25 +571,22 @@ export const makeSocket = (config: SocketConfig) => {
 		return parsed
 	}
 
-	/** saves pairs, moving each new contact's session to its LID first */
-	const savePairs = async (pairs: LIDMapping[]) => {
+	// Moving a session needs its own commit before exposing the new alias.
+	const moveSessions = async (newPairs: LIDMapping[], confirmDevices = true) => {
 		const { lidMapping } = signalRepository
-		const known = await lidMapping.getLIDsForPNs(
-			pairs.map(({ pn }) => pn),
-			{ useUSync: false, settle: false }
-		)
-		const lidUsers = new Map(known?.map(({ pn, lid }) => [jidDecode(pn)?.user, jidDecode(lid)?.user]))
-		// received messages only migrate the session of a pair that isn't saved yet
-		const newPairs = pairs.filter(({ lid, pn }) => lidUsers.get(jidDecode(pn)?.user) !== jidDecode(lid)?.user)
+		let moved = false
 		const newPns = newPairs.map(({ pn }) => pn)
 		// a group can have thousands of members, few of them with a session
-		const toMigrate = new Set(newPns.length ? ((await signalRepository.pnsWithSession?.(newPns)) ?? newPns) : [])
+		const toMigrate = new Set(
+			newPns.length ? ((await signalRepository.pnsWithSession?.(newPns, { confirmDevices })) ?? newPns) : []
+		)
 		for (const { lid, pn } of newPairs) {
 			if (!toMigrate.has(pn)) continue
 			const { migrated } = await signalRepository.migrateSession(pn, lid)
 			// Saved right after the move, as the moved session is only found through its pair. An outer
 			// transaction would let a concurrent decrypt overwrite the session (see relayMessage).
 			if (migrated) {
+				moved = true
 				await lidMapping.storeLIDPNMappings([{ lid, pn }], { settle: false }).catch(err => {
 					// the store after the loop tries this pair again
 					logger.warn({ err, lid, pn }, 'failed to store the LID mapping of a migrated session')
@@ -587,7 +594,46 @@ export const makeSocket = (config: SocketConfig) => {
 			}
 		}
 
+		return moved
+	}
+
+	const savePairsNow = async (pairs: LIDMapping[]) => {
+		const { lidMapping } = signalRepository
+		if (pairs.length > 2 && storesMemberPairs(lidMapping)) {
+			const fresh =
+				makeSignalRepository === makeLibSignalRepository &&
+				signalRepository.pnsWithSession === preflight &&
+				signalRepository.migrateSession === migrate
+			return lidMapping.storeLIDPNMappings(pairs, { moveSessions, fresh, settle: false })
+		}
+
+		// A custom repository may implement neither batching nor a session preflight.
+		const known = await lidMapping.getLIDsForPNs(
+			pairs.map(({ pn }) => pn),
+			{ useUSync: false, settle: false }
+		)
+		const lidUsers = new Map(known?.map(({ pn, lid }) => [jidDecode(pn)?.user, jidDecode(lid)?.user]))
+		// received messages only migrate the session of a pair that isn't saved yet
+		const newPairs = pairs.filter(({ lid, pn }) => lidUsers.get(jidDecode(pn)?.user) !== jidDecode(lid)?.user)
+		await moveSessions(newPairs, false)
 		await lidMapping.storeLIDPNMappings(pairs, { settle: false })
+	}
+
+	// A later list must see the aliases committed by the previous list. Never put
+	// session migration inside the mapping transaction.
+	let savingPairs: Promise<void> | undefined
+	const savePairs = async (pairs: LIDMapping[]) => {
+		if (!pairs.length) return
+		// A caller already in a transaction may hold a lock an earlier save needs.
+		if (keys.isInTransaction()) return savePairsNow(pairs)
+		const save = () => savePairsNow(pairs)
+		const pending = savingPairs ? savingPairs.then(save, save) : save()
+		savingPairs = pending
+		try {
+			await pending
+		} finally {
+			if (savingPairs === pending) savingPairs = undefined
+		}
 	}
 
 	/**
@@ -775,14 +821,19 @@ export const makeSocket = (config: SocketConfig) => {
 
 	const signalRepository = makeSignalRepository({ creds, keys }, logger, pnFromLIDUSync, onLidMappingUpdate)
 
-	ev.on('lid-mapping.update', async mapping => {
-		if (savedLidMappings.delete(mapping)) return
-		const { lid, pn } = mapping
+	const { pnsWithSession: preflight, migrateSession: migrate } = signalRepository
+
+	const storeExternalMapping = async (lid: string, pn: string) => {
 		try {
 			await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }], { emit: false })
 		} catch (err) {
-			logger.warn({ lid, pn, err }, 'Failed to store LID-PN mapping')
+			logger.warn({ err, lid, pn }, 'Failed to store LID-PN mapping')
 		}
+	}
+
+	ev.on('lid-mapping.update', mapping => {
+		if (savedLidMappings.delete(mapping)) return
+		void storeExternalMapping(mapping.lid, mapping.pn)
 	})
 
 	let lastDateRecv: Date | undefined
@@ -1093,29 +1144,25 @@ export const makeSocket = (config: SocketConfig) => {
 	}
 
 	const uploadPreKeysToServerIfRequired = async () => {
+		const generation = connectionGeneration
 		try {
 			const preKeyCount = await getAvailablePreKeysOnServer()
-			const { exists: currentPreKeyExists, currentPreKeyId } = await verifyCurrentPreKeyExists()
-
-			logger.info(`${preKeyCount} pre-keys found on server`)
-			logger.info(`Current prekey ID: ${currentPreKeyId}, exists in storage: ${currentPreKeyExists}`)
-
+			// A low count already requires a full upload. Only consult the latest local key
+			// when its absence could change that decision.
 			const lowServerCount = preKeyCount <= MIN_PREKEY_COUNT
-			const missingCurrentPreKey = !currentPreKeyExists && currentPreKeyId > 0
+			if (!lowServerCount) {
+				const { exists, currentPreKeyId } = await verifyCurrentPreKeyExists()
+				if (exists || currentPreKeyId === 0) {
+					logger.info({ preKeyCount, currentPreKeyId }, 'pre-key validation passed')
+					return
+				}
 
-			const shouldUpload = lowServerCount || missingCurrentPreKey
-
-			if (shouldUpload) {
-				const reasons = []
-				if (lowServerCount) reasons.push(`server count low (${preKeyCount})`)
-				if (missingCurrentPreKey) reasons.push(`current prekey ${currentPreKeyId} missing from storage`)
-
-				logger.info(`Uploading PreKeys due to: ${reasons.join(', ')}`)
-				// Same batch as WA Web; un-uploaded keys are reused, only the shortfall is generated
-				await uploadPreKeys(INITIAL_PREKEY_COUNT)
-			} else {
-				logger.info(`PreKey validation passed - Server: ${preKeyCount}, Current prekey ${currentPreKeyId} exists`)
+				logger.info({ currentPreKeyId }, 'current pre-key missing from storage')
 			}
+
+			if (generation !== connectionGeneration) return
+			logger.info({ preKeyCount }, 'uploading pre-keys after login check')
+			await uploadPreKeys(INITIAL_PREKEY_COUNT)
 		} catch (error) {
 			logger.error({ error }, 'Failed to check/upload pre-keys during initialization')
 			// Don't throw - allow connection to continue even if pre-key check fails
@@ -1252,6 +1299,8 @@ export const makeSocket = (config: SocketConfig) => {
 		status = 'connecting'
 		lastDateRecv = undefined
 		const generation = ++connectionGeneration
+		// not when the last connection ended: its remaining downloads still use its host
+		mediaHost = DEF_MEDIA_HOST
 		ws.connect()
 
 		process.nextTick(() => {
@@ -1969,25 +2018,17 @@ export const makeSocket = (config: SocketConfig) => {
 		const generation = connectionGeneration
 		try {
 			updateServerTimeOffset(node)
-			await uploadPreKeysToServerIfRequired()
-			await sendPassiveIq('active')
+			// WAWebHandleSuccess refreshes the media hosts alongside the passive tasks. Nothing waits for them here:
+			// downloads have a default host and uploads join this lookup, so it needs a time limit of its own.
+			const timeoutMs = Math.min(defaultQueryTimeoutMs || Infinity, LOGIN_MEDIA_CONN_TIMEOUT_MS)
+			void fetchMediaConn(false, timeoutMs).catch((err: unknown) =>
+				logger.warn({ err }, 'failed to pre-fetch media_conn after login')
+			)
 
-			// Pre-fetch the media_conn host once the socket is ready so
-			// later downloads (app-state external blobs, history sync,
-			// media messages) hit the CDN shard WhatsApp assigned this
-			// connection instead of the hardcoded `mmg.whatsapp.net`
-			// fallback. The result is cached + TTL-managed inside
-			// `refreshMediaConn` itself, so subsequent calls are no-ops
-			// until the TTL expires. Failure here is non-fatal — uploads
-			// already re-fetch on demand, and downloads fall back to
-			// `DEF_MEDIA_HOST` (so we end up where we were before this
-			// fix), just with a structured warning the operator can
-			// alert on.
-			try {
-				await refreshMediaConn()
-			} catch (err) {
-				logger.warn({ err }, 'failed to pre-fetch media_conn on socket open')
-			}
+			// `active` starts the delivery of messages, which can use up and add pre-keys. The check comes first.
+			await uploadPreKeysToServerIfRequired()
+			if (generation !== connectionGeneration) return
+			await sendPassiveIq('active')
 		} catch (err) {
 			logger.warn({ err }, 'failed to send initial passive iq')
 		}

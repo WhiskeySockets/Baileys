@@ -37,9 +37,9 @@ export type LockManager = {
 	isLocked(ref: LockRef): boolean
 	/**
 	 * True if nobody holds or waits for the lock. It is only true until the next `await`: what has to happen while the
-	 * record is free must happen before that.
+	 * record is free must happen before that. Without this method, always take the lock.
 	 */
-	isFree(ref: LockRef): boolean
+	isFree?(ref: LockRef): boolean
 }
 
 /**

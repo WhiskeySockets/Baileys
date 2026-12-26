@@ -4,9 +4,16 @@ import type BetterSqlite3Module from 'better-sqlite3'
 import { createHash } from 'crypto'
 import { statSync } from 'fs'
 import { proto } from 'protococktail'
-import type { AuthenticationCreds, AuthenticationState, SignalDataSet, SignalDataTypeMap } from '../Types'
+import type {
+	AuthenticationCreds,
+	AuthenticationState,
+	SignalDataSet,
+	SignalDataTypeMap,
+	SignalKeyStore
+} from '../Types'
 import { initAuthCreds } from './auth-utils'
 import { BufferJSON, delay } from './generics'
+import { type Member, withMemberInsert } from './member-pairs'
 
 /** A live `better-sqlite3` database handle (the instance type, not the constructor). */
 type BetterSqliteDatabase = BetterSqlite3Module.Database
@@ -395,6 +402,131 @@ CREATE TABLE IF NOT EXISTS signal_keys (
 CREATE INDEX IF NOT EXISTS signal_keys_type_idx ON signal_keys(type);
 `
 
+/** One size, so that one prepared statement serves lists of any length. */
+const IDS_PER_SELECT = 64
+
+/** Below this, reading the rows one by one is as fast. */
+const MIN_IDS_FOR_SELECT_MANY = 16
+
+const ID_PLACEHOLDERS = Array(IDS_PER_SELECT).fill('?').join(', ')
+
+/** SQLite cuts text off at a NUL, or replaces broken Unicode, so two IDs could become the same. */
+const isStorable = (id: string) => !id.includes('\0') && !/\p{Surrogate}/u.test(id)
+
+/**
+ * Reads the stored values, in the order of `ids`. Many are read with one statement, which finds out whose value a row
+ * has from the ID SQLite returns. So if that can't be trusted for one of them, all are read one by one.
+ */
+const readValues = (
+	ids: string[],
+	selectOne: (id: string) => unknown,
+	selectMany: (ids: string[]) => Iterable<unknown>
+): [id: string, value: string][] => {
+	const values: [string, string][] = []
+	if (ids.length < MIN_IDS_FOR_SELECT_MANY || !ids.every(isStorable)) {
+		for (const id of ids) {
+			const row = selectOne(id) as { value: string } | undefined
+			if (row) values.push([id, row.value])
+		}
+
+		return values
+	}
+
+	const found = new Map<string, string>()
+	for (let i = 0; i < ids.length; i += IDS_PER_SELECT) {
+		const some = ids.slice(i, i + IDS_PER_SELECT)
+		// The statement always takes the same number of IDs. One that is there twice gives its row once.
+		while (some.length < IDS_PER_SELECT) some.push(some[0]!)
+		for (const { id, value } of selectMany(some) as Iterable<{ id: string; value: string }>) found.set(id, value)
+	}
+
+	for (const id of ids) {
+		const value = found.get(id)
+		if (value !== undefined) values.push([id, value])
+	}
+
+	return values
+}
+
+/** At most 257 parameters, below even SQLite's old default limit of 999. */
+const PAIRS_PER_INSERT = 128
+
+/** Below this, writing the rows one by one is as fast. */
+const MIN_PAIRS_FOR_INSERT_MANY = 16
+
+const putMappings = (db: SqliteConnection, single: SqliteStatement, rows: string[], accountId?: string) => {
+	const shared = accountId !== undefined
+	if (rows.length < MIN_PAIRS_FOR_INSERT_MANY * 2) {
+		for (let i = 0; i < rows.length; i += 2) {
+			if (shared) single.run(accountId, 'lid-mapping', rows[i], rows[i + 1])
+			else single.run('lid-mapping', rows[i], rows[i + 1])
+		}
+	} else {
+		const account = shared ? 'account_id, ' : ''
+		const size = Math.min(PAIRS_PER_INSERT, rows.length / 2)
+		const upsert = db.prepare(`WITH pairs(id, value) AS (VALUES ${Array(size).fill('(?, ?)').join(',')})
+			INSERT INTO ${shared ? 'baileys_account_keys' : 'signal_keys'} (${account}type, id, value)
+			SELECT ${shared ? '?, ' : ''}'lid-mapping', id, value FROM pairs WHERE id IS NOT NULL
+			ON CONFLICT(${account}type, id) DO UPDATE SET value = excluded.value`)
+		for (let i = 0; i < rows.length; i += size * 2) {
+			const args: (string | null)[] = rows.slice(i, i + size * 2)
+			while (args.length < size * 2) args.push(null)
+			if (shared) args.push(accountId)
+			upsert.run(...args)
+		}
+	}
+}
+
+// JSON carries strings, including leading zeroes and IDs wider than a JS number.
+// Existing pairs must agree both ways. Range checks on the session index cover
+// companions, legacy and status rows even when no device list exists.
+const insertMembers = (db: SqliteConnection, members: readonly Member[], accountId?: string) => {
+	const shared = accountId !== undefined
+	const table = shared ? 'baileys_account_keys' : 'signal_keys'
+	const account = shared ? 'account_id = ? AND ' : ''
+	const byPn: Record<string, string> = Object.create(null)
+	for (const { pnUser, lidUser } of members) byPn[pnUser] = lidUser
+	const json = JSON.stringify(byPn)
+	const params = shared ? [json, accountId, accountId, accountId, accountId] : [json]
+	let known: Set<string> | undefined
+	db.immediateTransaction(() => {
+		let check: SqliteStatement
+		try {
+			check = db.prepare(`SELECT m.key AS pn, f.value = json_quote(m.value) AND r.value = json_quote(m.key) AS matched
+				FROM json_each(?) m
+				LEFT JOIN ${table} f ON ${shared ? 'f.account_id = ? AND ' : ''}f.type = 'lid-mapping' AND f.id = m.key
+				LEFT JOIN ${table} r ON ${shared ? 'r.account_id = ? AND ' : ''}r.type = 'lid-mapping' AND r.id = m.value || '_reverse'
+				WHERE f.id IS NOT NULL OR r.id IS NOT NULL OR
+				EXISTS(SELECT 1 FROM ${table} WHERE ${account}type = 'session' AND id >= m.key || '.' AND id < m.key || '/') OR
+				EXISTS(SELECT 1 FROM ${table} WHERE ${account}type = 'session' AND id >= m.key || '_128.' AND id < m.key || '_128/')`)
+		} catch (err) {
+			// Some builds of SQLite omit JSON support.
+			if (/no such (table|function): json_(each|quote)/i.test(errorMessage(err))) return
+			throw err
+		}
+
+		const unchanged = new Set<string>()
+		for (const row of check.iterate(...params) as Iterable<{ pn: string; matched: number | null }>) {
+			// A session to move, a remap or a partial save needs normal conflict handling.
+			if (!row.matched) return
+			unchanged.add(row.pn)
+			delete byPn[row.pn]
+		}
+
+		known = unchanged
+		if (unchanged.size === members.length) return
+		const fresh = unchanged.size ? JSON.stringify(byPn) : json
+		const prefix = shared ? '?, ' : ''
+		db.prepare(
+			`WITH members AS (SELECT key AS pn, value AS lid FROM json_each(?))
+			INSERT INTO ${table} (${shared ? 'account_id, ' : ''}type, id, value)
+			SELECT ${prefix}'lid-mapping', pn, json_quote(lid) FROM members
+			UNION ALL SELECT ${prefix}'lid-mapping', lid || '_reverse', json_quote(pn) FROM members`
+		).run(...(shared ? [fresh, accountId, accountId] : [fresh]))
+	})(undefined)
+	return known
+}
+
 type SqliteAuthStateOptions = {
 	/**
 	 * Filesystem path to the SQLite database file. The file will be created if
@@ -452,7 +584,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 
 		// WAL mode allows concurrent reads alongside a single writer; matches
 		// what SQLite recommends for read-heavy workloads with sporadic writes.
-		db.exec('PRAGMA journal_mode = WAL')
+		await enableWal(db)
 		db.exec('PRAGMA synchronous = NORMAL')
 
 		db.exec(CREATE_SCHEMA_SQL)
@@ -493,25 +625,75 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 				const type = category as keyof SignalDataTypeMap
 				const bucket = data[type]
 				if (!bucket) continue
+				let rows: string[] | undefined
 				for (const id in bucket) {
 					const value = bucket[id]
 					if (value === null) {
 						stmts.keyDelete.run(type, id)
+					} else if (type === 'lid-mapping' && typeof value === 'string') {
+						rows ??= []
+						rows.push(id, JSON.stringify(value))
 					} else {
 						stmts.keyUpsert.run(type, id, JSON.stringify(value, BufferJSON.replacer))
 					}
 				}
+
+				if (rows?.length) putMappings(handle, stmts.keyUpsert, rows)
 			}
 		})
 
 		// `db` is captured by `close` below; the non-null narrowing inside this
 		// successful-init branch is local.
 		const handle = db
+		const given = opts.database as { inTransaction?: boolean; isTransaction?: boolean } | undefined
+		let hasFailed = false
+		let failure: unknown
+		const assertUsable = () => {
+			if (hasFailed) {
+				throw withCause(
+					'A change could not be saved, and SQLite could not undo it. Close this auth state and open the file again.',
+					failure
+				)
+			}
+		}
+
+		// After a change that can't be undone, its transaction is still open. The next one would become a part of it and
+		// look saved, and all of them would be lost when the file is closed.
+		const change = <T>(run: () => T) => {
+			assertUsable()
+			// a transaction that the caller opened is the caller's to end
+			const isCallers = given && (given.inTransaction ?? given.isTransaction ?? isInTransaction(handle))
+			if (isCallers === 'ours') {
+				hasFailed = true
+				assertUsable()
+			}
+
+			try {
+				return run()
+			} catch (err) {
+				if (!isCallers && isInTransaction(handle)) {
+					hasFailed = true
+					failure = err
+					try {
+						if (ownsDb) handle.close()
+					} catch {
+						// the first error wins
+					}
+				}
+
+				throw err
+			}
+		}
+
+		const register = (keys: SignalKeyStore) =>
+			withMemberInsert(keys, async members => change(() => insertMembers(handle, members)))
+
 		return {
 			state: {
 				creds,
-				keys: {
+				keys: register({
 					get: async (type, ids) => {
+						assertUsable()
 						const out: Record<string, SignalDataTypeMap[typeof type]> = {}
 						for (const id of ids) {
 							const row = stmts.keySelect.get(type, id) as { value: string } | undefined
@@ -527,15 +709,18 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 						return out
 					},
 					set: async data => {
-						applySetTx(data)
+						change(() => applySetTx(data))
 					},
 					clear: async () => {
-						stmts.clearKeys.run()
+						change(() => stmts.clearKeys.run())
 					},
 					list: async function* <T extends keyof SignalDataTypeMap>(
 						type: T
 					): AsyncIterable<readonly [string, SignalDataTypeMap[T]]> {
+						assertUsable()
 						for (const row of stmts.keyList.iterate(type) as Iterable<{ id: string; value: string }>) {
+							// a change made since the last row may have failed
+							assertUsable()
 							let value: any = JSON.parse(row.value, BufferJSON.reviver)
 							if (type === 'app-state-sync-key' && value) {
 								value = proto.Message.AppStateSyncKeyData.fromObject(value)
@@ -545,17 +730,20 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 						}
 					},
 					listIds: async function* <T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string> {
+						assertUsable()
 						for (const row of stmts.keyListIds.iterate(type) as Iterable<{ id: string }>) {
+							assertUsable()
 							yield row.id
 						}
 					}
-				}
+				})
 			},
 			saveCreds: async () => {
-				persistCreds(creds)
+				change(() => persistCreds(creds))
 			},
 			close: () => {
-				handle.close()
+				// our own connection is closed by then
+				if (!hasFailed || !ownsDb) handle.close()
 			}
 		}
 	} catch (err) {
@@ -608,9 +796,6 @@ const LIST_PAGE_SIZE = 256
 const WAL_RETRY_MS = 20
 const WAL_MAX_WAIT_MS = 5000
 
-/** SQLite cuts text off at a NUL, or replaces broken Unicode, so two IDs could become the same. */
-const isStorable = (id: string) => !id.includes('\0') && !/\p{Surrogate}/u.test(id)
-
 const assertAccountId = (accountId: string): void => {
 	if (typeof accountId !== 'string' || accountId === '' || !isStorable(accountId)) {
 		throw new Error('The account ID must be a non-empty string of valid Unicode without NUL characters')
@@ -643,14 +828,23 @@ const enableWal = async (db: SqliteConnection): Promise<void> => {
 	}
 }
 
-/** Whether a failed change left its transaction open. Later changes would then look saved without being so. */
-const isStuckInTransaction = (db: SqliteConnection): boolean => {
+/**
+ * Whether a transaction is open. After a failed change, later ones would then look saved without being so. Gives `ours`
+ * if it is the one opened here to find out, because SQLite could not undo it.
+ */
+const isInTransaction = (db: SqliteConnection): boolean | 'ours' => {
 	try {
 		db.exec('BEGIN')
+	} catch (err) {
+		// better-sqlite3 also refuses this while a list is being read
+		return /within a transaction/i.test(errorMessage(err))
+	}
+
+	try {
 		db.exec('ROLLBACK')
 		return false
 	} catch {
-		return true
+		return 'ours'
 	}
 }
 
@@ -663,6 +857,9 @@ const prepareStoreStatements = (db: SqliteConnection) => ({
 	deleteCreds: db.prepare('DELETE FROM baileys_accounts WHERE account_id = ?'),
 	listAccounts: db.prepare('SELECT account_id FROM baileys_accounts ORDER BY account_id'),
 	get: db.prepare('SELECT value FROM baileys_account_keys WHERE account_id = ? AND type = ? AND id = ?'),
+	getMany: db.prepare(
+		`SELECT id, value FROM baileys_account_keys WHERE account_id = ? AND type = ? AND id IN (${ID_PLACEHOLDERS})`
+	),
 	set: db.prepare(
 		'INSERT INTO baileys_account_keys (account_id, type, id, value) VALUES (?, ?, ?, ?) ON CONFLICT(account_id, type, id) DO UPDATE SET value = excluded.value'
 	),
@@ -880,11 +1077,11 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 	}
 
 	/** Runs a change. If it fails and can't be undone either, the connection is given up, which undoes it. */
-	const change = (run: () => void) => {
+	const change = <T>(run: () => T) => {
 		try {
-			run()
+			return run()
 		} catch (err) {
-			if (isStuckInTransaction(db)) {
+			if (isInTransaction(db)) {
 				failure = withCause(
 					`A change to ${dbPath} failed and could not be undone, so this SQLite auth store can't be used any more. ` +
 						'Open a new one with `openSqliteAuthStore()` and get your accounts from it.',
@@ -903,13 +1100,22 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 
 	const applySet = db.immediateTransaction(
 		([accountId, writes]: [string, [type: string, id: string, value: string | null][]]) => {
+			let rows: string[] | undefined
 			for (const [type, id, value] of writes) {
+				if (type === 'lid-mapping' && value !== null) {
+					rows ??= []
+					rows.push(id, value)
+					continue
+				}
+
 				if (value === null) {
 					statements.delete.run(accountId, type, id)
 				} else {
 					statements.set.run(accountId, type, id, value)
 				}
 			}
+
+			if (rows?.length) putMappings(db, statements.set, rows, accountId)
 		}
 	)
 
@@ -981,21 +1187,28 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 			}
 		}
 
+		const register = (keys: SignalKeyStore) =>
+			withMemberInsert(keys, async members => {
+				assertOpen()
+				const known = change(() => insertMembers(db, members, accountId))
+				if (known && known.size < members.length) account.changes++
+				return known
+			})
+
 		return {
 			state: {
 				creds,
-				keys: {
+				keys: register({
 					get: async (type, ids) => {
 						assertOpen()
-						const found: [string, SignalDataTypeMap[typeof type]][] = []
-						for (const id of ids) {
-							if (!isStorable(id)) continue
-							const row = statements.get.get(accountId, type, id) as { value: string } | undefined
-							if (row) found.push([id, decodeValue(type, row.value)])
-						}
-
+						const found = readValues(
+							// nothing is ever saved under the others
+							ids.filter(isStorable),
+							id => statements.get.get(accountId, type, id),
+							some => statements.getMany.iterate(accountId, type, ...some)
+						)
 						// unlike an assignment, this also works for the ID `__proto__`
-						return Object.fromEntries(found)
+						return Object.fromEntries(found.map(([id, value]) => [id, decodeValue(type, value)]))
 					},
 					set: async data => {
 						// before the transaction, so that a value that can't be encoded never starts one
@@ -1005,7 +1218,13 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 								for (const [id, value] of Object.entries(records ?? {})) {
 									if (!isStorable(id))
 										throw new Error(`The ID of a ${type} record has a NUL character or broken Unicode`)
-									all.push([type, id, value === null ? null : JSON.stringify(value, BufferJSON.replacer)])
+									const text =
+										type === 'lid-mapping' && typeof value === 'string'
+											? JSON.stringify(value)
+											: value === null
+												? null
+												: JSON.stringify(value, BufferJSON.replacer)
+									all.push([type, id, text])
 								}
 							}
 
@@ -1027,7 +1246,7 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 					listIds: async function* <T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string> {
 						for (const { id } of pages(statements.listIds, type)) yield id
 					}
-				}
+				})
 			},
 			saveCreds: async () => {
 				const value = encode(() => JSON.stringify(creds, BufferJSON.replacer))

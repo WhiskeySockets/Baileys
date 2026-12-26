@@ -1,6 +1,7 @@
 import type { LIDMapping, SignalKeyStoreWithTransaction } from '../Types'
 import { LiveMap } from '../Utils/live-map'
 import type { ILogger } from '../Utils/logger'
+import { memberInsert } from '../Utils/member-pairs'
 import { TtlCache } from '../Utils/ttl-cache'
 import {
 	isHostedLidUser,
@@ -44,12 +45,31 @@ export class LIDMappingStore {
 	}
 
 	/** With `settle: false`, both this and `getLIDsForPNs` ignore pairs that still have to be saved. */
-	async storeLIDPNMappings(pairs: LIDMapping[], options?: { emit?: boolean; settle?: boolean }): Promise<void> {
+	async storeLIDPNMappings(
+		pairs: LIDMapping[],
+		options?: {
+			emit?: boolean
+			settle?: boolean
+			moveSessions?: (pairs: LIDMapping[]) => Promise<boolean>
+			fresh?: boolean
+		}
+	): Promise<void> {
 		if (this.isSaving && options?.settle !== false) await this.settle(pairs.flatMap(({ lid, pn }) => [lid, pn]))
 		if (pairs.length === 0) return
 
-		const validatedPairs: Array<{ pnUser: string; lidUser: string; pnServer: string; lidServer: string }> = []
-		for (const { lid, pn } of pairs) {
+		// Resolve conflicts before skipping cache hits. The last pair wins per PN and per LID.
+		type Pair = {
+			source: LIDMapping
+			companions?: string[]
+			pnUser: string
+			lidUser: string
+			pnServer: string
+			lidServer: string
+		}
+		const byPn = new Map<string, Pair>()
+		const byLid = new Map<string, string>()
+		for (const source of pairs) {
+			const { lid, pn } = source
 			const reversed = isPn(lid) && isLid(pn)
 			if (!reversed && !(isLid(lid) && isPn(pn))) {
 				this.logger.warn(`Invalid LID-PN mapping: ${lid}, ${pn}`)
@@ -60,127 +80,134 @@ export class LIDMappingStore {
 			const pnDecoded = jidDecode(reversed ? lid : pn)
 			if (!lidDecoded || !pnDecoded) continue
 
-			validatedPairs.push({
-				pnUser: pnDecoded.user,
-				lidUser: lidDecoded.user,
+			const pnUser = pnDecoded.user
+			const lidUser = lidDecoded.user
+			const otherPn = byLid.get(lidUser)
+			if (otherPn && otherPn !== pnUser) byPn.delete(otherPn)
+			const previous = byPn.get(pnUser)
+			if (previous && previous.lidUser !== lidUser) byLid.delete(previous.lidUser)
+			// A device-specific occurrence can be the only way a get/set store
+			// knows about that companion, even if the user appears again.
+			let companions = previous?.companions
+			if (previous && jidDecode(previous.source.pn)?.device) (companions ??= []).push(previous.source.pn)
+			byPn.set(pnUser, {
+				companions,
+				source: reversed ? { pn: lid, lid: pn } : source,
+				pnUser,
+				lidUser,
 				pnServer: pnDecoded.server === 'hosted' ? 'hosted' : 's.whatsapp.net',
 				lidServer: lidDecoded.server === 'hosted.lid' ? 'hosted.lid' : 'lid'
 			})
-		}
-
-		if (validatedPairs.length === 0) return
-
-		// Last pair wins per PN and per LID, so a conflicting batch cannot
-		// leave a forward entry pointing at a LID whose reverse moved on.
-		const byPn = new Map<string, { lidUser: string; pnServer: string; lidServer: string }>()
-		const byLid = new Map<string, string>()
-		for (const { pnUser, lidUser, pnServer, lidServer } of validatedPairs) {
-			const otherPn = byLid.get(lidUser)
-			if (otherPn && otherPn !== pnUser) byPn.delete(otherPn)
-			const otherLid = byPn.get(pnUser)?.lidUser
-			if (otherLid && otherLid !== lidUser) byLid.delete(otherLid)
-			byPn.set(pnUser, { lidUser, pnServer, lidServer })
 			byLid.set(lidUser, pnUser)
 		}
 
-		// This runs for almost every inbound message, so pairs the cache already
-		// holds in both directions must not cost a key store read.
-		const finalPairs = [...byPn]
-			.map(([pnUser, { lidUser, pnServer, lidServer }]) => ({ pnUser, lidUser, pnServer, lidServer }))
-			.filter(
-				({ pnUser, lidUser }) =>
-					this.mappingCache.get(`pn:${pnUser}`) !== lidUser ||
-					this.mappingCache.get(`lid:${lidUser}`) !== pnUser ||
-					this.mappingCache.get(`failed:${pnUser}`) === lidUser
-			)
-		if (finalPairs.length === 0) return
+		// New pairs need both directions to find stale entries. Each user occurs at most once.
+		const pending: Pair[] = []
+		let insert = options?.fresh ? memberInsert(this.keys) : undefined
+		for (const pair of byPn.values()) {
+			const { pnUser, lidUser } = pair
+			if (this.mappingCache.size) {
+				const lid = this.mappingCache.get(`pn:${pnUser}`)
+				const pn = this.mappingCache.get(`lid:${lidUser}`)
+				const failed = this.mappingCache.get(`failed:${pnUser}`)
+				if (lid === lidUser && pn === pnUser && failed !== lidUser) continue
+				if (lid || pn || failed) insert = undefined
+			}
 
-		// Read both directions for every pair so a remap can delete the stale
-		// entry it replaces instead of leaving it resolving forever.
-		const readKeys = new Set<string>()
-		for (const { pnUser, lidUser } of finalPairs) {
-			readKeys.add(pnUser)
-			readKeys.add(`${lidUser}_reverse`)
+			if (insert && (!/^\d+$/.test(pnUser) || !/^\d+$/.test(lidUser))) insert = undefined
+			pending.push(pair)
 		}
 
-		const stored = await this.keys.get('lid-mapping', [...readKeys])
-
-		const pairMap: { [_: string]: string } = {}
-		const emittedPairs: LIDMapping[] = []
-		// Stale key to the value it must still hold for deletion to be safe.
-		const deletions = new Map<string, string>()
+		if (!pending.length) return
 		const cacheEvictions = new Set<string>()
+		let writes: Pair[] = []
+		const known = insert && pending.length >= 16 ? await insert(pending) : undefined
+		if (known) {
+			writes = pending
+		} else {
+			const readKeys: string[] = []
+			for (const { pnUser, lidUser } of pending) readKeys.push(pnUser, `${lidUser}_reverse`)
+			const stored = await this.keys.get('lid-mapping', readKeys)
+			if (options?.moveSessions) {
+				const changed: LIDMapping[] = []
+				for (const { pnUser, lidUser, source, companions } of pending) {
+					if (stored[pnUser] === lidUser) continue
+					changed.push(source)
+					companions?.forEach(pn => changed.push({ pn, lid: source.lid }))
+				}
 
-		for (const { pnUser, lidUser, pnServer, lidServer } of finalPairs) {
-			// Cache and store can disagree after a partial failure, so treat
-			// both as candidates for the entry being replaced.
-			const staleLidUsers = new Set(
-				[this.mappingCache.get(`pn:${pnUser}`), stored[pnUser]].filter(
-					(user): user is string => !!user && user !== lidUser
-				)
-			)
-			const stalePnUsers = new Set(
-				[this.mappingCache.get(`lid:${lidUser}`), stored[`${lidUser}_reverse`]].filter(
-					(user): user is string => !!user && user !== pnUser
-				)
-			)
-
-			// a write that failed can have saved one direction only
-			const failed = this.mappingCache.get(`failed:${pnUser}`) === lidUser
-			if (!failed && stored[pnUser] === lidUser && staleLidUsers.size === 0 && stalePnUsers.size === 0) {
-				this.logger.debug({ pnUser, lidUser }, 'LID mapping already exists, skipping')
-				this.mappingCache.set(`pn:${pnUser}`, lidUser)
-				if (stored[`${lidUser}_reverse`] === pnUser) this.mappingCache.set(`lid:${lidUser}`, pnUser)
-				continue
+				// A session move immediately saves its pair. Re-read in that rare case
+				// so remaps and failed saves are resolved against the committed state.
+				if (changed.length && (await options.moveSessions(changed))) {
+					return this.storeLIDPNMappings(pairs, { ...options, moveSessions: undefined })
+				}
 			}
 
-			pairMap[pnUser] = lidUser
-			emittedPairs.push({ lid: `${lidUser}@${lidServer}`, pn: `${pnUser}@${pnServer}` })
-			for (const staleLidUser of staleLidUsers) {
-				deletions.set(`${staleLidUser}_reverse`, pnUser)
-				cacheEvictions.add(`lid:${staleLidUser}`)
+			const batchData: Record<string, string | null> = {}
+			// Stale key to the value it must still hold for deletion to be safe.
+			const deletions = new Map<string, string>()
+
+			for (const pair of pending) {
+				const { pnUser, lidUser } = pair
+				const savedLid = stored[pnUser]
+				const savedPn = stored[`${lidUser}_reverse`]
+				const cachedLid = this.mappingCache.get(`pn:${pnUser}`)
+				const cachedPn = this.mappingCache.get(`lid:${lidUser}`)
+
+				// A failed write may have left the cache and store pointing to different users.
+				let stale = false
+				for (const old of [cachedLid, savedLid]) {
+					if (old && old !== lidUser) {
+						deletions.set(`${old}_reverse`, pnUser)
+						cacheEvictions.add(`lid:${old}`)
+						stale = true
+					}
+				}
+
+				for (const old of [cachedPn, savedPn]) {
+					if (old && old !== pnUser) {
+						deletions.set(old, lidUser)
+						cacheEvictions.add(`pn:${old}`)
+						stale = true
+					}
+				}
+
+				// A crash can leave only one direction in stores that save record by record, so both must be there.
+				const isSaved = savedLid === lidUser && savedPn === pnUser
+				if (!stale && isSaved && this.mappingCache.get(`failed:${pnUser}`) !== lidUser) {
+					this.mappingCache.set(`pn:${pnUser}`, lidUser)
+					this.mappingCache.set(`lid:${lidUser}`, pnUser)
+					continue
+				}
+
+				writes.push(pair)
 			}
 
-			for (const stalePnUser of stalePnUsers) {
-				deletions.set(stalePnUser, lidUser)
-				cacheEvictions.add(`pn:${stalePnUser}`)
+			if (!writes.length) return
+
+			// Only remove a stale entry that still points back.
+			if (deletions.size > 0) {
+				const verify = await this.keys.get('lid-mapping', [...deletions.keys()])
+				for (const [key, expected] of deletions) {
+					if (verify[key] === expected) batchData[key] = null
+				}
 			}
-		}
 
-		if (Object.keys(pairMap).length === 0) return
-
-		// Only delete a stale entry that still points back at this pair; it
-		// may already have been reassigned to someone else.
-		if (deletions.size > 0) {
-			const verify = await this.keys.get('lid-mapping', [...deletions.keys()])
-			for (const [key, expected] of [...deletions]) {
-				if (verify[key] !== expected) deletions.delete(key)
+			// An assignment in this batch takes precedence over a deletion.
+			for (const { pnUser, lidUser } of writes) {
+				batchData[pnUser] = lidUser
+				batchData[`${lidUser}_reverse`] = pnUser
 			}
-		}
 
-		this.logger.trace({ pairMap }, `Storing ${Object.keys(pairMap).length} pn mappings`)
-
-		const batchData: { [key: string]: string | null } = {}
-		const writtenReverseKeys = new Set(Object.values(pairMap).map(lidUser => `${lidUser}_reverse`))
-		for (const key of deletions.keys()) {
-			// Never delete a key this same batch is about to write.
-			if (!(key in pairMap) && !writtenReverseKeys.has(key)) {
-				batchData[key] = null
+			this.logger.trace({ count: writes.length }, 'storing pn mappings')
+			try {
+				await this.keys.transaction(async () => {
+					await this.keys.set({ 'lid-mapping': batchData })
+				}, 'lid-mapping')
+			} catch (err) {
+				for (const { pnUser, lidUser } of writes) this.mappingCache.set(`failed:${pnUser}`, lidUser)
+				throw err
 			}
-		}
-
-		for (const [pnUser, lidUser] of Object.entries(pairMap)) {
-			batchData[pnUser] = lidUser
-			batchData[`${lidUser}_reverse`] = pnUser
-		}
-
-		try {
-			await this.keys.transaction(async () => {
-				await this.keys.set({ 'lid-mapping': batchData })
-			}, 'lid-mapping')
-		} catch (err) {
-			for (const [pnUser, lidUser] of Object.entries(pairMap)) this.mappingCache.set(`failed:${pnUser}`, lidUser)
-			throw err
 		}
 
 		// Update cache after successful DB write
@@ -188,16 +215,17 @@ export class LIDMappingStore {
 			this.mappingCache.del(key)
 		}
 
-		for (const [pnUser, lidUser] of Object.entries(pairMap)) {
+		for (const { pnUser, lidUser } of writes) {
 			this.mappingCache.set(`pn:${pnUser}`, lidUser)
 			this.mappingCache.set(`lid:${lidUser}`, pnUser)
 			this.mappingCache.del(`failed:${pnUser}`)
 		}
 
 		if (options?.emit !== false && this.onMappingUpdate) {
-			for (const mapping of emittedPairs) {
+			for (const { pnUser, lidUser, pnServer, lidServer } of writes) {
+				if (known?.has(pnUser)) continue
 				try {
-					this.onMappingUpdate(mapping)
+					this.onMappingUpdate({ lid: `${lidUser}@${lidServer}`, pn: `${pnUser}@${pnServer}` })
 				} catch (err) {
 					// the pair is saved, so a failing listener must not fail the caller
 					this.logger.error({ err }, 'LID mapping listener failed')
@@ -294,7 +322,7 @@ export class LIDMappingStore {
 						this.logger.warn(`Invalid entry for ${pn} (pair not resolved)`)
 						continue
 					}
-				} else {
+				} else if (useUSync) {
 					this.logger.trace(`No LID mapping found for PN user ${pnUser}; batch getting from USync`)
 					const device = decoded!.device || 0
 					let normalizedPn = jidNormalizedUser(pn)
@@ -457,3 +485,9 @@ export class LIDMappingStore {
 		this.mappingCache.close()
 	}
 }
+
+// Capture the implementations at load time. Applications can replace either method.
+const storeMappings = LIDMappingStore.prototype.storeLIDPNMappings
+const readMappings = LIDMappingStore.prototype.getLIDsForPNs
+export const storesMemberPairs = (store: LIDMappingStore) =>
+	store.storeLIDPNMappings === storeMappings && store.getLIDsForPNs === readMappings
