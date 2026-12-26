@@ -79,24 +79,19 @@ function _writeBytes(val, buf, pos) {
 	buf.set(val, pos);
 }
 
-// What encode() returns when it got no writer. The bytes are complete, so `encode(m).finish()` only
-// hands them over. For everything else it is a protobufjs Writer: the first use of its state (ldelim(),
-// `len`, writing more fields) fills that state in.
+// What encode() returns when it got no writer. The bytes are complete, so finish() only copies them: a
+// program may change what it gets and still use the writer. For everything else it is a protobufjs Writer:
+// the first use of its state (ldelim(), `len`, writing more fields) fills that state in.
 function Encoded(bytes) {
 	this._bytes = bytes;
-	this._taken = false;
 }
 Encoded.prototype = Object.create(($Buffer ? $protobuf.BufferWriter : $Writer).prototype);
 Encoded.prototype.finish = function finish() {
 	const bytes = this._bytes;
 	if (bytes === null) return $Writer.prototype.finish.call(this);
-	if (this._taken) {
-		const again = _alloc(bytes.length);
-		again.set(bytes);
-		return again;
-	}
-	this._taken = true;
-	return bytes;
+	const out = _alloc(bytes.length);
+	_copy(bytes, 0, bytes.length, out);
+	return out;
 };
 for (const key of ["len", "head", "tail", "states"]) {
 	Object.defineProperty(Encoded.prototype, key, {
@@ -645,11 +640,16 @@ function _decField(m, byId, tag, b, p, end, depth) {
 	return _rPos;
 }
 
+// What protobufjs gives a map entry that has a key but no value.
+function _entryDefault(tc) {
+	return tc === 12 ? false : tc === 13 ? "" : tc === 14 ? [] : tc === 16 ? null : 0;
+}
+
 function _decMapEntry(map, f, b, p, end, depth) {
 	const e = _rEnd(b, p, end);
 	p = _rPos;
 	let key = f.keyType === 13 ? "" : 0;
-	let value = f.valueType === 13 ? "" : f.valueType === 16 ? null : 0;
+	let value = _entryDefault(f.valueType);
 	while (p < e) {
 		const tag = _rV32(b, p, e);
 		p = _rPos;
@@ -765,6 +765,18 @@ function _toPlain(f, tc, v, o, depth) {
 	return v;
 }
 
+// Sets the field `f` of the message `m` from `v`, which is not null.
+function _fromField(m, f, v, depth, owner) {
+	if (f.flags & REPEATED) {
+		if (v) m[f.name] = _fromList(f, v, depth, owner);
+	} else if (f.tc === 17) {
+		if (v) m[f.name] = _fromMap(f, v, depth, owner);
+	} else {
+		const value = _fromPlain(f, f.tc, v, depth, owner);
+		if (value !== undefined) m[f.name] = value;
+	}
+}
+
 function _fromList(f, v, depth, owner) {
 	if (!Array.isArray(v)) throw _expected(owner, f, "array");
 	const list = [];
@@ -778,8 +790,24 @@ function _fromList(f, v, depth, owner) {
 function _fromMap(f, v, depth, owner) {
 	if (!$util.isObject(v)) throw _expected(owner, f, "object");
 	const map = {};
-	for (const key of Object.keys(v)) _setKey(map, key, _fromPlain(f, f.valueType, v[key], depth, owner));
+	for (const key of Object.keys(v)) {
+		const value = _fromPlain(f, f.valueType, v[key], depth, owner);
+		// protobufjs adds the key "__proto__" before it looks at the value.
+		if (value !== undefined || key === "__proto__") _setKey(map, key, value);
+	}
 	return map;
+}
+
+// Sets the key of the field `f` in the plain object `d` from `v`, which is not null.
+function _toField(d, f, v, o, depth) {
+	if (f.flags & REPEATED) {
+		if (v.length) d[f.name] = _toList(f, v, o, depth);
+	} else if (f.tc === 17) {
+		if (Object.keys(v).length) d[f.name] = _toMap(f, v, o, depth);
+	} else {
+		d[f.name] = _toPlain(f, f.tc, v, o, depth);
+		if (o.oneofs && f.flags & OPTIONAL) d["_" + f.name] = f.name;
+	}
 }
 
 function _toList(f, v, o, depth) {
@@ -815,7 +843,11 @@ function _default({ tc, flags, first }) {
 
 function $E(fullName, pairs) {
 	const byId = {}, values = Object.create(byId);
-	for (let i = 0; i < pairs.length; i += 2) values[(byId[pairs[i + 1]] = pairs[i])] = pairs[i + 1];
+	for (let i = 0; i < pairs.length; i += 2) {
+		values[pairs[i]] = pairs[i + 1];
+		// Of several names for one number, the first is the one the number turns into.
+		if (!hasOwn.call(byId, pairs[i + 1])) byId[pairs[i + 1]] = pairs[i];
+	}
 	_types.set(fullName, values);
 	return values;
 }
@@ -918,8 +950,11 @@ function $M(fullName, list, oneofs, specialized) {
 		return l === undefined && r instanceof Uint8Array ? use().decode(r, 0, r.length, n) : _decodeFrom(use(), r, l, n);
 	};
 
-	Message.fromObject = function fromObject(d, n) {
+	// Without fields, protobufjs takes anything here.
+	Message.fromObject = fields.length ? function fromObject(d, n) {
 		return use().fromObject(d, n);
+	} : function fromObject(d, n) {
+		return d instanceof Message ? d : new Message();
 	};
 
 	Message.toObject = fields.length ? function toObject(m, o, q) {
@@ -948,20 +983,27 @@ function _buildCodec(Message, fullName, parsed, oneofs, specialized) {
 	const lists = fields.filter(f => f.flags & REPEATED).map(f => f.name);
 	const maps = fields.filter(f => f.tc === 17).map(f => f.name);
 
+	const containers = fields.filter(f => f.flags & REPEATED || f.tc === 17);
 	// Whether `m` inherits nothing but the defaults of its class.
 	const isPlain = m => {
 		const proto = Object.getPrototypeOf(m);
-		return proto === Message.prototype || proto === Object.prototype;
+		if (proto !== Message.prototype) return proto === Object.prototype;
+		for (let i = 0; i < containers.length; i++) {
+			if (proto[containers[i].name] !== (containers[i].tc === 17 ? $util.emptyObject : $util.emptyArray)) return false;
+		}
+		return true;
 	};
 
 	const codec = {
 		Message,
 		isPlain,
-		containers: fields.filter(f => f.flags & REPEATED || f.tc === 17),
+		containers,
 		make: () => new Message(),
 		// Writes the fields of `m` into the scratch buffer.
 		enc(m, depth) {
 			if (depth > $util.recursionLimit) throw Error("max depth exceeded");
+			// Without fields, protobufjs takes anything here, null included.
+			if (fields.length === 0) return;
 			// Lists are also written when `m` inherits them, other fields only when they are its own.
 			const given = lists.length === 0 || isPlain(m) ? _fieldsOf(m, byName) : ordered;
 			for (let i = 0; i < given.length; i++) {
@@ -986,16 +1028,8 @@ function _buildCodec(Message, fullName, parsed, oneofs, specialized) {
 			const given = Object.getPrototypeOf(d) === Object.prototype ? _fieldsOf(d, byName) : fields;
 			if (!inOrder && given !== fields) given.sort(_byIndex);
 			for (let i = 0; i < given.length; i++) {
-				const f = given[i], v = d[f.name];
-				if (v == null) continue;
-				if (f.flags & REPEATED) {
-					if (v) m[f.name] = _fromList(f, v, depth, fullName);
-				} else if (f.tc === 17) {
-					if (v) m[f.name] = _fromMap(f, v, depth, fullName);
-				} else {
-					const value = _fromPlain(f, f.tc, v, depth, fullName);
-					if (value !== undefined) m[f.name] = value;
-				}
+				const v = d[given[i].name];
+				if (v != null) _fromField(m, given[i], v, depth, fullName);
 			}
 		},
 		// Sets the keys of the plain object `d` from the message `m`, in field-number order.
@@ -1003,18 +1037,9 @@ function _buildCodec(Message, fullName, parsed, oneofs, specialized) {
 			const given = isPlain(m) ? _fieldsOf(m, byName) : ordered;
 			for (let i = 0; i < given.length; i++) {
 				const f = given[i], v = m[f.name];
-				if (v == null) continue;
-				if (f.flags & REPEATED) {
-					if (v.length) d[f.name] = _toList(f, v, o, depth);
-				} else if (f.tc === 17) {
-					if (Object.keys(v).length) d[f.name] = _toMap(f, v, o, depth);
-				} else if (given !== ordered || hasOwn.call(m, f.name)) {
-					d[f.name] = _toPlain(f, f.tc, v, o, depth);
-					if (o.oneofs) {
-						if (f.flags & OPTIONAL) d["_" + f.name] = f.name;
-						else if (f.flags & ONEOF) for (const name in oneofs) if (oneofs[name].includes(f.name)) d[name] = f.name;
-					}
-				}
+				if (v == null || (given === ordered && !(f.flags & REPEATED || f.tc === 17 || hasOwn.call(m, f.name)))) continue;
+				_toField(d, f, v, o, depth);
+				if (o.oneofs && f.flags & ONEOF) for (const name in oneofs) if (oneofs[name].includes(f.name)) d[name] = f.name;
 			}
 		},
 		fromObject,

@@ -78,6 +78,9 @@ function valueCode(field) {
 
 // What the runtime has to know about a field.
 function describe(field) {
+	// The schema is proto3. These kinds of proto2 and editions need code that the runtime does not have.
+	const unsupported = field.required ? 'required' : field.delimited ? 'group' : field.options?.default !== undefined ? 'explicit default' : ''
+	if (unsupported) throw new Error(`${field.fullName}: unsupported kind of field: ${unsupported}`)
 	const code = field.map ? MAP : valueCode(field)
 	let flags = 0
 	if (field.repeated) flags = REPEATED | (field.packed && code !== STRING && code !== BYTES && code !== MESSAGE ? PACKED : 0)
@@ -126,7 +129,6 @@ const TO = { 2: 'v', 3: 'v', 8: 'v', 12: 'v', 13: 'v' }
 
 // Code for the types in HOT_TYPES. It does what the same functions of `codec` in runtime.js do.
 function emitSpecialized(type, fields, hotFields) {
-	if (fields.some(f => f.code === MAP || f.flags & ONEOF)) throw new Error(`${pathOf(type)}: maps and oneofs are not supported in HOT_TYPES`)
 	const ordered = [...fields].sort((a, b) => a.id - b.id)
 	const hot = hotFields ? ordered.filter(f => hotFields.has(f.name)) : ordered
 
@@ -138,11 +140,15 @@ function emitSpecialized(type, fields, hotFields) {
 	}
 	const read = (code, end) => (READERS[code] ?? `_rValue(${code},b,p,E)`).replace('E', end)
 
+	// `fields[i]` is what the runtime knows about a field, in schema order.
+	const known = f => `fields[${fields.indexOf(f)}]`
+	const isContainer = f => f.flags & REPEATED || f.code === MAP
 	const write = (f, v) => {
 		if (f.code === MESSAGE) return `{const lp=_open(${f.tag});${cls(f)}.enc(${v},depth+1);_close(lp);}`
 		return WRITERS[f.code] ? `${WRITERS[f.code]}(${f.tag},${v});` : `{_wV32(${f.tag});_wNum(${f.code},${v});}`
 	}
 	const encode = f => {
+		if (f.code === MAP) return `_encField(${known(f)},v,depth);`
 		if (f.flags & PACKED) return `if(v.length){const lp=_open(${f.tag});for(let i=0;i<v.length;i++)_wNum(${f.code},v[i]);_close(lp);}`
 		return f.flags & REPEATED ? `for(let i=0;i<v.length;i++)${write(f, 'v[i]')}` : write(f, 'v')
 	}
@@ -151,52 +157,71 @@ function emitSpecialized(type, fields, hotFields) {
 			const value = `${cls(f)}.decode(b,_rPos,e,depth+1)`
 			return `{const e=_rEnd(b,p,end);${f.flags & REPEATED ? `m.${f.name}.push(${value})` : `m.${f.name}=${value}`};p=e;break;}`
 		}
-		if (!(f.flags & REPEATED)) return `m.${f.name}=${read(f.code, 'end')};p=_rPos;break;`
+		if (!isContainer(f)) return `m.${f.name}=${read(f.code, 'end')};p=_rPos;break;`
 		if (f.code === STRING || f.code === BYTES) return `m.${f.name}.push(${read(f.code, 'end')});p=_rPos;break;`
 		return 'p=_decField(m,byId,tag,b,p,end,depth);break;'
 	}
 
 	// Where a message has one or two of very many fields, going by its keys (as _fieldsOf does) is cheaper
 	// than asking for every field. Keys in another order than the field numbers are left to `generic`. That
-	// has to be known before anything is written: starting over after a nested message would write that one
-	// twice, and with it everything nested in it, twice on each level.
+	// has to be known before anything is written, because starting over would write nested messages twice.
 	const byKeys = ordered.length > 100
+	// Lists and maps count when they are inherited, too, and the keys do not show those.
+	const inherits = otherwise => (ordered.some(isContainer) ? `if(!codec.isPlain(m))return ${otherwise};` : '')
 	let enc
 	if (byKeys) {
 		const cases = hot.map(f => `case ${str(f.name)}:if((v=m.${f.name})!=null){${encode(f)}}break;`)
 		const sorted = 'if(keys.length>1)for(let i=0,last=0;i<keys.length;i++){const f=byName[keys[i]];if(f===undefined)continue;if(f.id<last)return generic(m,depth);last=f.id;}'
 		const cold = 'const f=byName[keys[i]];if(f!==undefined&&(v=m[f.name])!=null)_encField(f,v,depth);'
-		// Lists count when they are inherited, too, and the keys do not show those.
-		const inherits = ordered.some(f => f.flags & REPEATED) ? 'if(!codec.isPlain(m))return generic(m,depth);' : ''
-		enc = `${inherits}const keys=Object.getOwnPropertyNames(m);let v;${sorted}for(let i=0;i<keys.length;i++)switch(keys[i]){${cases.join('')}default:{${cold}}}`
+		enc = `${inherits('generic(m,depth)')}const keys=Object.getOwnPropertyNames(m);let v;${sorted}for(let i=0;i<keys.length;i++)switch(keys[i]){${cases.join('')}default:{${cold}}}`
 	} else {
 		const own = f => (f.flags & REPEATED ? '' : `&&hasOwn.call(m,${str(f.name)})`)
 		enc = `let v;${ordered.map(f => `if((v=m.${f.name})!=null${own(f)}){${encode(f)}}`).join('')}`
 	}
 	const cases = hot.map(f => `case ${f.id}:${decode(f)}`).join('')
 
-	// `fields[i]` is what the runtime knows about a field, in schema order.
-	const from = fields.map((f, i) => {
-		if (f.flags & REPEATED) return `if(v=d.${f.name})m.${f.name}=_fromList(fields[${i}],v,depth,${str(pathOf(type))});`
-		if (FROM[f.code]) return `if((v=d.${f.name})!=null)m.${f.name}=${FROM[f.code]};`
-		return `if((v=d.${f.name})!=null&&(v=_fromPlain(fields[${i}],${f.code},v,depth,${str(pathOf(type))}))!==undefined)m.${f.name}=v;`
-	})
-	const to = ordered.map(f => {
-		const i = fields.indexOf(f)
-		if (f.flags & REPEATED) return `if((v=m.${f.name})&&v.length)d.${f.name}=_toList(fields[${i}],v,o,depth);`
-		const value = TO[f.code] ?? `_toPlain(fields[${i}],${f.code},v,o,depth)`
-		return `if((v=m.${f.name})!=null&&hasOwn.call(m,${str(f.name)})){d.${f.name}=${value};${f.flags & OPTIONAL ? `if(oneofs)d._${f.name}=${str(f.name)};` : ''}}`
-	})
-	const lists = fields.filter(f => f.flags & REPEATED).map(f => `this.${f.name}=[];`).join('')
+	const set = f => {
+		const field = known(f)
+		if (f.code === MAP) return `_fromField(m,${field},v,depth,${str(pathOf(type))});`
+		if (f.flags & REPEATED && f.code === STRING) return `if(v){if(!Array.isArray(v))throw _expected(${str(pathOf(type))},${field},"array");const l=m.${f.name}=[];for(let i=0;i<v.length;i++)l[i]=String(v[i]);}`
+		if (f.flags & REPEATED) return `if(v)m.${f.name}=_fromList(${field},v,depth,${str(pathOf(type))});`
+		if (FROM[f.code]) return `m.${f.name}=${FROM[f.code]};`
+		if (f.code === MESSAGE) return `if(!$util.isObject(v))throw _expected(${str(pathOf(type))},${field},"object");m.${f.name}=${cls(f)}.Message.fromObject(v,depth+1);`
+		return `if((v=_fromPlain(${field},${f.code},v,depth,${str(pathOf(type))}))!==undefined)m.${f.name}=v;`
+	}
+	let from
+	if (byKeys) {
+		const cases = hot.map(f => `case ${str(f.name)}:if((v=d.${f.name})!=null){${set(f)}}break;`)
+		const sorted = 'if(keys.length>1)for(let i=0,last=0;i<keys.length;i++){const f=byName[keys[i]];if(f===undefined)continue;if(f.index<last)return genericFrom(d,depth);last=f.index;}'
+		const cold = `const f=byName[keys[i]];if(f!==undefined&&(v=d[f.name])!=null)_fromField(m,f,v,depth,${str(pathOf(type))});`
+		from = `if(Object.getPrototypeOf(d)!==Object.prototype)return genericFrom(d,depth);const keys=Object.getOwnPropertyNames(d);let v;${sorted}for(let i=0;i<keys.length;i++)switch(keys[i]){${cases.join('')}default:{${cold}}}`
+	} else from = `let v;${fields.map(f => `if((v=d.${f.name})!=null){${set(f)}}`).join('')}`
+	const put = f => {
+		const field = known(f)
+		if (f.code === MAP) return `_toField(d,${field},v,o,depth);`
+		if (f.flags & REPEATED) return `if(v.length)d.${f.name}=_toList(${field},v,o,depth);`
+		const value = f.code === MESSAGE ? `${cls(f)}.Message.toObject(v,o,depth+1)` : (TO[f.code] ?? `_toPlain(${field},${f.code},v,o,depth)`)
+		return `d.${f.name}=${value};${f.flags & OPTIONAL ? `if(oneofs)d._${f.name}=${str(f.name)};` : ''}`
+	}
+	let to
+	if (byKeys) {
+		const cases = hot.map(f => `case ${str(f.name)}:if((v=m.${f.name})!=null){${put(f)}}break;`)
+		const sorted = 'if(keys.length>1)for(let i=0,last=0;i<keys.length;i++){const f=byName[keys[i]];if(f===undefined)continue;if(f.id<last)return genericTo(m,o,depth);last=f.id;}'
+		const cold = 'const f=byName[keys[i]];if(f!==undefined&&(v=m[f.name])!=null)_toField(d,f,v,o,depth);'
+		to = `${inherits('genericTo(m,o,depth)')}const keys=Object.getOwnPropertyNames(m);${sorted}for(let i=0;i<keys.length;i++)switch(keys[i]){${cases.join('')}default:{${cold}}}`
+	} else to = ordered.map(f => `if((v=m.${f.name})!=null${isContainer(f) ? '' : `&&hasOwn.call(m,${str(f.name)})`}){${put(f)}}`).join('')
+	const containers = fields.filter(isContainer).map(f => `this.${f.name}=${f.code === MAP ? '{}' : '[]'};`).join('')
+	const options = ['arrays', 'objects', 'defaults', ...(fields.some(f => f.flags & ONEOF) ? ['oneofs'] : [])].map(name => `o.${name}`).join('||')
 
 	const parts = [
-		`function New(){${lists}}New.prototype=M.prototype;`,
-		'const generic=codec.enc;',
+		`function New(){${containers}}New.prototype=M.prototype;`,
+		`const generic=codec.enc,genericFrom=codec.fromObject,genericTo=codec.toObject;`,
 		'codec.make=()=>new New();',
 		`codec.enc=(m,depth)=>{if(depth>$util.recursionLimit)throw Error("max depth exceeded");${enc}};`,
 		`codec.decode=(b,p,end,depth)=>{if(depth>$Reader.recursionLimit)throw Error("maximum nesting depth exceeded");const m=new New();while(p<end){const tag=_rV32(b,p,end);p=_rPos;switch(tag>>>3){${cases}default:p=_decField(m,byId,tag,b,p,end,depth);}}return m;};`
 	]
-	if (!byKeys) parts.push(`codec.from=(m,d,depth)=>{let v;${from.join('')}};`, `codec.to=(d,m,o,depth)=>{const oneofs=o.oneofs;let v;${to.join('')}};`)
+	parts.push(`codec.fromObject=(d,depth)=>{if(d instanceof M)return d;if(!$util.isObject(d))throw TypeError(${str(`.${pathOf(type)}: object expected`)});if(depth===undefined)depth=0;if(depth>$util.recursionLimit)throw Error("maximum nesting depth exceeded");const m=new New();${from}return m;};`)
+	parts.push(`codec.toObject=(m,o,depth)=>{if(!o)o={};if(depth===undefined)depth=0;if(${options})return genericTo(m,o,depth);if(depth>$util.recursionLimit)throw Error("max depth exceeded");const d={},oneofs=o.oneofs;let v;${to}return d;};`)
 	if (classes.size) parts.unshift(`let ${[...classes.values()]};`)
 	return `(codec,M,fields,byId,byName)=>{${parts.join('')}}`
 }

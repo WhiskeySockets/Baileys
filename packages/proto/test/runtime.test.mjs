@@ -41,11 +41,11 @@ describe('generated file', () => {
 
 describe('generator', () => {
 	// Next to protobufjs, so that the generated file can import it.
-	const generate = async (name, body, message = 'Sample') => {
+	const generate = async (name, body, message = 'Sample', syntax = 'proto3') => {
 		const directory = file('../node_modules/.cache')
 		mkdirSync(directory, { recursive: true })
 		const [schema, output] = [join(directory, `${name}.proto`), join(directory, `${name}.mjs`)]
-		writeFileSync(schema, `syntax = "proto3";\npackage proto;\nmessage ${message} { ${body} }\n`)
+		writeFileSync(schema, `syntax = "${syntax}";\npackage proto;\nmessage ${message} { ${body} }\n`)
 		generateIndexJs(schema, output)
 		return (await import(pathToFileURL(output))).proto
 	}
@@ -55,15 +55,30 @@ describe('generator', () => {
 		assert.deepEqual(Object.keys(Sample.create()), ['a', 'b', 'c'])
 	})
 
-	it('writes inherited lists of a type with very many fields', async () => {
-		const others = Array.from({ length: 101 }, (_, i) => `optional int32 f${i} = ${i + 2};`).join(' ')
+	const others = Array.from({ length: 101 }, (_, i) => `optional int32 f${i} = ${i + 2};`).join(' ')
+
+	it('converts inherited maps of a type with very many fields, but does not write them', async () => {
+		const { Message } = await generate('many-fields-map', `map<string, int32> map = 1; ${others}`, 'Message')
+		const inherited = Object.create({ map: { a: 1 }, f0: 1 })
+		assert.deepEqual(Message.toObject(inherited), { map: { a: 1 } })
+		assert.equal(hex(Message.encode(inherited).finish()), '')
+		assert.equal(hex(Message.encode({ map: { a: 1 }, f0: 1 }).finish()), '0a050a016110011001')
+	})
+
+	it('writes and converts inherited lists of a type with very many fields', async () => {
 		const { Message } = await generate('many-fields', `repeated string list = 1; ${others}`, 'Message')
 		assert.equal(hex(Message.encode(Object.create({ list: ['a'], f0: 1 })).finish()), '0a0161')
 		assert.equal(hex(Message.encode({ f0: 1, list: ['a'] }).finish()), '0a01611001')
+		assert.deepEqual(Message.toObject(Object.create({ list: ['a'], f0: 1 })), { list: ['a'] })
+		assert.deepEqual(Message.toObject({ f0: 1, list: ['a'] }), { f0: 1, list: ['a'] })
 	})
 
 	it('stops at a schema it has no code for', async () => {
-		await assert.rejects(generate('map-key', 'map<bool, int32> a = 1;'), /unsupported map key type bool/)
+		await assert.rejects(generate('map-key', 'map<bool, int32> a = 1;'), /proto\.Sample\.a: unsupported map key type bool/)
+		await assert.rejects(generate('required', 'required int32 a = 1;', 'Sample', 'proto2'), /proto\.Sample\.a: unsupported kind of field: required/)
+		await assert.rejects(generate('default', 'optional int32 a = 1 [default = 5];', 'Sample', 'proto2'), /proto\.Sample\.a: unsupported kind of field: explicit default/)
+		await assert.rejects(generate('group', 'optional group Group = 1 { optional int32 a = 1; }', 'Sample', 'proto2'), /proto\.Sample\.group: unsupported kind of field: group/)
+		await assert.rejects(generate('extension', '} extend Sample { optional int32 a = 100;', 'Sample', 'proto2'), /only messages and enums are supported/)
 	})
 })
 
@@ -89,9 +104,12 @@ describe('encode() without a writer', () => {
 	it('gives a buffer of its own on every finish()', () => {
 		const writer = proto.Message.encode({ conversation: 'x' })
 		const first = writer.finish()
-		const second = writer.finish()
 		first.fill(0)
+		const second = writer.finish()
 		assert.equal(hex(second), '0a0178')
+		first.fill(1)
+		assert.equal(hex(second), '0a0178')
+		assert.equal(hex(writer.uint32(5).finish()), '0a017805')
 	})
 })
 

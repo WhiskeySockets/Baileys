@@ -1,6 +1,9 @@
 // Compares index.js with the static code protobufjs-cli generates from the same schema, for every type.
 // That code is what this package used to ship, so a difference here is one that users can see.
 //
+// A second, made-up schema has every kind of field, also those the schema of WhatsApp Web does not use yet: an
+// update could bring them any day.
+//
 // Values and bytes are random but the same on every run. To search further:
 //   PARITY_SEED=7 PARITY_ROUNDS=20 pnpm --filter protococktail test
 
@@ -15,10 +18,38 @@ import Long from 'long'
 import protobuf from 'protobufjs'
 import minimal from 'protobufjs/minimal.js'
 import { proto } from '../index.js'
+import { generateIndexJs } from '../scripts/codegen.mjs'
 
 const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
+const cache = join(pkgRoot, 'node_modules', '.cache')
 const schema = protobuf.loadSync(join(pkgRoot, 'WAProto.proto'))
 schema.resolveAll()
+
+function everyKindOfField() {
+	const kinds = ['double', 'float', 'int32', 'uint32', 'sint32', 'int64', 'uint64', 'sint64', 'fixed32', 'sfixed32', 'fixed64', 'sfixed64', 'bool', 'Kind', 'string', 'bytes', 'Leaf', 'Empty']
+	const packable = kinds.slice(0, 14)
+	const keys = ['int32', 'uint32', 'sint32', 'fixed32', 'sfixed32', 'string']
+	const fields = (prefix, first, declare, of = kinds) => of.map((kind, i) => `${declare(kind)} ${prefix}_${kind.toLowerCase()} = ${first + i}`)
+	const lines = list => list.map(line => `${line};`).join(' ')
+	const plain = lines(fields('plain', 20, kind => kind))
+	const optional = lines(fields('optional', 40, kind => `optional ${kind}`))
+	const choice = `oneof choice { ${lines(fields('choice', 60, kind => kind))} } oneof other { string second = 90; Leaf third = 3; }`
+	const lists = lines(fields('list', 100, kind => `repeated ${kind}`)) + lines(fields('unpacked', 120, kind => `repeated ${kind}`, packable).map(line => `${line} [packed = false]`))
+	const maps = lines(fields('map', 140, kind => `map<string, ${kind}>`)) + lines(fields('key', 160, key => `map<${key}, string>`, keys))
+	// Out of order. More than a hundred fields, so that the generated code goes by the keys of a message, and fewer.
+	const most = `${optional} ${choice} ${lists} ${maps}`
+	const all = `${most} ${plain} string conversation = 2; Leaf image_message = 1;`
+	return `syntax = "proto3"; package proto;
+		enum Kind { ZERO = 0; ONE = 1; MINUS = -1; FAR = 100000; }
+		enum Alias { option allow_alias = true; A = 0; B = 0; C = 1; D = 1; }
+		message Leaf { optional string text = 1; Alias alias = 2; int32 last = 536870911; }
+		message Empty {}
+		message Plain { ${plain} } message Optional { ${optional} } message Choice { ${choice} optional int32 free = 1; }
+		message Lists { ${lists} } message Maps { ${maps} } message Mixed { ${all} }
+		message Message { ${all} } message ContextInfo { ${most} } message MessageKey { ${most} }`
+}
+const madeUp = protobuf.parse(everyKindOfField()).root
+madeUp.resolveAll()
 
 const types = []
 const enums = []
@@ -30,23 +61,33 @@ const collect = parent => {
 	}
 }
 collect(schema)
+collect(madeUp)
 
 const pathOf = type => type.fullName.slice('.proto.'.length)
-const at = (root, type) => pathOf(type).split('.').reduce((parent, name) => parent[name], root)
+// The class or enum in `proto` or `reference`, or in the code for the made-up schema that belongs to it.
+const madeUpCode = new Map()
+const at = (root, type) => pathOf(type).split('.').reduce((parent, name) => parent[name], type.root === madeUp ? madeUpCode.get(root) : root)
 const isMessage = field => field.resolvedType instanceof protobuf.Type
 
 let reference
 before(async () => {
-	const cache = join(pkgRoot, 'node_modules', '.cache')
 	mkdirSync(cache, { recursive: true })
-	const file = join(cache, 'pbjs-reference.mjs')
 	const pbjs = join(dirname(createRequire(import.meta.url).resolve('protobufjs-cli/package.json')), 'bin', 'pbjs')
 	const options = ['-t', 'static-module', '-w', 'es6', '--no-beautify', '--no-bundle', '--no-delimited', '--no-verify', '--no-comments']
-	// A root of its own, because index.js registers itself under the default one.
-	execFileSync(process.execPath, [pbjs, ...options, '--root', 'pbjs-reference', '-o', file, join(pkgRoot, 'WAProto.proto')])
-	const code = readFileSync(file, 'utf8').replace('import * as $protobuf from "protobufjs/minimal"', 'import $protobuf from "protobufjs/minimal.js"')
-	writeFileSync(file, code)
-	reference = (await import(pathToFileURL(file))).proto
+	const generate = async (name, path) => {
+		const file = join(cache, `${name}.mjs`)
+		// A root of its own, because index.js registers itself under the default one.
+		execFileSync(process.execPath, [pbjs, ...options, '--root', name, '-o', file, path])
+		const code = readFileSync(file, 'utf8').replace('import * as $protobuf from "protobufjs/minimal"', 'import $protobuf from "protobufjs/minimal.js"')
+		writeFileSync(file, code)
+		return (await import(pathToFileURL(file))).proto
+	}
+	reference = await generate('pbjs-reference', join(pkgRoot, 'WAProto.proto'))
+
+	const [path, file] = [join(cache, 'every-kind.proto'), join(cache, 'every-kind.mjs')]
+	writeFileSync(path, everyKindOfField())
+	generateIndexJs(path, file)
+	madeUpCode.set(proto, (await import(pathToFileURL(file))).proto).set(reference, await generate('every-kind-reference', path))
 
 	// Where the reference is wrong: protobufjs always takes ten bytes for a 32-bit varint of more than five,
 	// and returns a partial number for a 64-bit varint that is cut off at the end of the input.
@@ -165,9 +206,9 @@ function randomWire(type, depth = 0) {
 			const id = pick([1000, 536870911, 0]) * 8
 			out.push(...pick([[...varint(id), ...varint(-1)], [...varint(id + 1), ...randomBytes(8)], [...varint(id + 2), 2, 0, 0], [...varint(id + 3), 8, 1, ...varint(id + 4)], [...varint(id + 5), ...randomBytes(4)], varint(id + 6)]))
 		} else if (field.map) {
-			const key = field.keyType === 'string' ? [10, ...delimited([...Buffer.from(pick(['__proto__', 'a', '']))])] : [8, ...varint(int(400))]
-			const value = isMessage(field) ? delimited(randomWire(field.resolvedType, depth + 1)) : [2, 65, 66]
-			out.push(...varint(field.id * 8 + 2), ...delimited([...(chance(0.9) ? key : []), ...(chance(0.9) ? [18, ...value] : []), ...(chance(0.1) ? [24, 1] : [])]))
+			const key = field.keyType === 'string' ? [10, ...delimited([...Buffer.from(pick(['__proto__', 'a', '']))])] : WIRE[field.keyType] ? [13, ...randomBytes(4)] : [8, ...varint(int(400))]
+			const value = [16 + (isMessage(field) ? 2 : (WIRE[field.type] ?? 0)), ...randomPayload(field, depth)]
+			out.push(...varint(field.id * 8 + 2), ...delimited([...(chance(0.9) ? key : []), ...(chance(0.8) ? value : []), ...(chance(0.1) ? [24, 1] : [])]))
 		} else if (field.repeated && !isMessage(field) && WIRE[field.type] !== 2 && chance(0.6)) {
 			out.push(...varint(field.id * 8 + 2), ...delimited(Array.from({ length: int(5) }, () => randomPayload(field, depth)).flat()))
 		} else {
@@ -254,7 +295,10 @@ const rounds = Number(process.env.PARITY_ROUNDS ?? 1)
 function forEveryType(name, check) {
 	it(name, () => {
 		for (let round = 0; round < rounds; round++) {
-			for (const [i, type] of types.entries()) check(type, (Number(process.env.PARITY_SEED ?? 1) + round) * 100_000 + i)
+			for (const [i, type] of types.entries()) {
+				// The made-up types are few, and most of them have more than a hundred fields.
+				for (let n = type.root === madeUp ? 20 : 1; n > 0; n--) check(type, (Number(process.env.PARITY_SEED ?? 1) + round) * 100_000 + i + n * 1009)
+			}
 		}
 	})
 }
@@ -291,7 +335,7 @@ describe('index.js against protobufjs-cli output', () => {
 		}
 	})
 
-	const OPTIONS = [{}, { longs: String, enums: String, bytes: String }, { longs: Number, bytes: Array }, { defaults: true, oneofs: true, longs: BigInt }, { arrays: true, objects: true, json: true }]
+	const OPTIONS = [{}, { longs: String, enums: String, bytes: String }, { longs: Number, bytes: Array }, { defaults: true, oneofs: true, longs: BigInt }, { arrays: true, objects: true, json: true }, { oneofs: true }]
 	const checkObject = (type, seed, wrong, count) => {
 		const make = () => {
 			state = seed
@@ -308,6 +352,13 @@ describe('index.js against protobufjs-cli output', () => {
 		same(type, 'JSON', cls => JSON.stringify(cls.fromObject(make())), make)
 		same(type, 'round trip', cls => cls.decode(cls.encode(cls.fromObject(make())).finish()), make)
 	}
+	forEveryType('takes and rejects no message at all alike', type => {
+		for (const nothing of [null, undefined]) {
+			same(type, 'encode', cls => cls.encode(nothing).finish(), () => nothing)
+			same(type, 'encode into a writer', cls => cls.encode(nothing, minimal.Writer.create().uint32(5)).finish(), () => nothing)
+			same(type, 'toObject', cls => cls.toObject(nothing), () => nothing)
+		}
+	})
 	forEveryType('converts and encodes every field alike', (type, seed) => checkObject(type, seed, false, type.fieldsArray.length))
 	forEveryType('converts and encodes random objects alike', (type, seed) => checkObject(type, seed, false))
 	forEveryType('treats values of the wrong type alike', (type, seed) => checkObject(type, seed, true))
@@ -365,6 +416,94 @@ describe('index.js against protobufjs-cli output', () => {
 		same(type, 'toObject', cls => cls.toObject(make()), input)
 	})
 
+	forEveryType('fromObject() returns a message as it is, and rejects what is no object or list with the same error', type => {
+		const error = action => {
+			try {
+				return `returns ${show(action())}`
+			} catch (error) {
+				return `${error.constructor.name}: ${error.message}`
+			}
+		}
+		const message = at(proto, type).create()
+		assert.equal(at(proto, type).fromObject(message), message, pathOf(type))
+		const inputs = [5, 'text', null, undefined]
+		for (const field of type.fieldsArray) if (field.repeated || field.map || isMessage(field)) inputs.push({ [field.name]: 5 }, { [field.name]: 'text' })
+		for (const input of inputs) {
+			const [actual, expected] = [proto, reference].map(root => error(() => at(root, type).fromObject(input)))
+			assert.equal(actual, expected, `${pathOf(type)}: ${show(input)}`)
+		}
+	})
+
+	it('treats every field of Message alike, alone and before or after another', () => {
+		const type = types.find(type => pathOf(type) === 'Message')
+		for (const [seed, field] of type.fieldsArray.entries()) {
+			const value = () => {
+				state = seed
+				return randomValue(field, 2)
+			}
+			for (const make of [
+				() => ({ [field.name]: value() }),
+				() => ({ [field.name]: value(), stickerMessage: { url: 'u' }, unknown: 1 }),
+				() => ({ stickerMessage: { url: 'u' }, unknown: 1, [field.name]: value() }),
+				() => ({ stickerMessage: null, [field.name]: value() }),
+				() => ({ stickerMessage: { url: 'u' }, [field.name]: 5 })
+			]) {
+				same(type, 'encode', cls => cls.encode(make()).finish(), make)
+				same(type, 'fromObject', cls => cls.fromObject(make()), make)
+				for (const options of [undefined, ...OPTIONS]) same(type, 'toObject', cls => cls.toObject(cls.fromObject(make()), options), make)
+			}
+		}
+	})
+
+	it('gives the same bytes however the writer of encode() is used', () => {
+		const messages = [{}, { conversation: 'x' }, { conversation: 'y'.repeat(300) }, { imageMessage: { jpegThumbnail: Buffer.alloc(9000, 3) }, messageContextInfo: { messageSecret: Buffer.alloc(32, 7) } }]
+		for (let round = 0; round < 3000 * rounds; round++) {
+			const use = root => {
+				state = round
+				const writer = root.Message.encode(pick(messages))
+				const results = []
+				const log = []
+				for (let steps = 2 + int(10); steps > 0; steps--) {
+					const step = pick(['finish', 'finish', 'write', 'fork', 'ldelim', 'reset', 'encode', 'change a result'])
+					log.push(step)
+					if (step === 'finish') results.push(writer.finish())
+					else if (step === 'write') writer.uint32(int(1e6)).string('text')
+					else if (step === 'encode') root.Message.encode(pick(messages), writer)
+					else if (step !== 'change a result') writer[step]()
+					else if (results.length) pick(results).fill(int(256))
+					log.push(results.map(show))
+				}
+				return log
+			}
+			assert.deepEqual(use(proto), use(reference), `round ${round}`)
+		}
+	})
+
+	it('gives a map entry without a value or a key the same default', () => {
+		let maps = 0
+		for (const type of types) {
+			for (const field of type.fieldsArray.filter(field => field.map)) {
+				maps++
+				const key = field.keyType === 'string' ? [10, 1, 97] : WIRE[field.keyType] ? [13, 7, 0, 0, 0] : [8, 7]
+				const value = [16 + (isMessage(field) ? 2 : (WIRE[field.type] ?? 0)), ...(isMessage(field) ? [0] : WIRE[field.type] === 2 ? [1, 65] : Array(WIRE[field.type] ? (WIRE[field.type] === 1 ? 8 : 4) : 1).fill(1))]
+				for (const entry of [[], key, value, [...key, ...value]]) {
+					const bytes = Buffer.from([...varint(field.id * 8 + 2), entry.length, ...entry])
+					same(type, `entry of ${field.name}`, cls => cls.decode(bytes), () => bytes)
+				}
+			}
+		}
+		assert.ok(maps > 50, 'the made-up schema has maps of every kind')
+	})
+
+	it('leaves out map values it cannot convert, as protobufjs does', () => {
+		const type = types.find(type => type.root === madeUp && pathOf(type) === 'Maps')
+		for (const key of ['a', '__proto__']) {
+			for (const input of [{ mapBytes: { [key]: 5 } }, { mapKind: { [key]: 'no such name' } }]) {
+				same(type, 'keys after fromObject', cls => Object.values(cls.fromObject(input)).map(map => Object.getOwnPropertyNames(map)), () => input)
+			}
+		}
+	})
+
 	forEveryType('treats inherited values alike', (type, seed) => {
 		const make = () => {
 			state = seed
@@ -374,6 +513,24 @@ describe('index.js against protobufjs-cli output', () => {
 		same(type, 'encode', cls => cls.encode(make()).finish(), input)
 		same(type, 'fromObject', cls => cls.fromObject(make()), input)
 		same(type, 'toObject', cls => cls.toObject(make()), input)
+	})
+
+	forEveryType('reads lists and maps that a program put on the prototype of a class', (type, seed) => {
+		const names = type.fieldsArray.filter(field => field.repeated || field.map).map(field => field.name)
+		if (!names.length) return
+		const make = () => {
+			state = seed
+			return randomObject(type, 0, false, type.fieldsArray.length)
+		}
+		const prototypes = [at(proto, type).prototype, at(reference, type).prototype]
+		const defaults = prototypes.map(prototype => Object.fromEntries(names.map(name => [name, prototype[name]])))
+		try {
+			for (const prototype of prototypes) for (const name of names) prototype[name] = make()[name]
+			same(type, 'encode', cls => cls.encode(Object.create(cls.prototype)).finish(), make)
+			same(type, 'toObject', cls => cls.toObject(Object.create(cls.prototype)), make)
+		} finally {
+			for (const [i, prototype] of prototypes.entries()) Object.assign(prototype, defaults[i])
+		}
 	})
 
 	forEveryType('converts nested messages with the functions their classes have at that time', (type, seed) => {
