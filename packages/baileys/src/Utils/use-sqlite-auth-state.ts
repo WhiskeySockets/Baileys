@@ -395,6 +395,38 @@ CREATE TABLE IF NOT EXISTS signal_keys (
 CREATE INDEX IF NOT EXISTS signal_keys_type_idx ON signal_keys(type);
 `
 
+const LIST_PAGE_SIZE = 256
+
+/**
+ * One page of a listing, from an ID on. The ID goes in and out as bytes: `node:sqlite` cuts a text at a NUL character, so
+ * a page that starts at such a text could be the same one again and again.
+ */
+const listPage = (columns: string, table: string, where: string) =>
+	`SELECT ${columns}, CAST(id AS BLOB) AS position FROM ${table}
+		WHERE ${where} AND id >= CAST(? AS TEXT) ORDER BY id LIMIT ${LIST_PAGE_SIZE}`
+
+/** Reads page by page, because better-sqlite3 refuses every change on a connection that has a query open. */
+function* readPages<Row extends { id: string }>(
+	statement: SqliteStatement,
+	params: string[],
+	assertUsable: () => void
+): Generator<Row> {
+	let last: Uint8Array | undefined
+	while (true) {
+		assertUsable()
+		const rows = [...statement.iterate(...params, last ?? '')] as (Row & { position: Uint8Array })[]
+		for (const row of rows) {
+			// a change made since the last row may have failed
+			assertUsable()
+			// a page starts with the last record of the one before, unless that was deleted
+			if (row !== rows[0] || !last || Buffer.compare(row.position, last) !== 0) yield row
+		}
+
+		if (rows.length < LIST_PAGE_SIZE) return
+		last = rows[rows.length - 1]!.position
+	}
+}
+
 /** One size, so that one prepared statement serves lists of any length. */
 const IDS_PER_SELECT = 64
 
@@ -513,8 +545,8 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 				'INSERT INTO signal_keys (type, id, value) VALUES (?, ?, ?) ON CONFLICT(type, id) DO UPDATE SET value = excluded.value'
 			),
 			keyDelete: db.prepare('DELETE FROM signal_keys WHERE type = ? AND id = ?'),
-			keyListIds: db.prepare('SELECT id FROM signal_keys WHERE type = ?'),
-			keyList: db.prepare('SELECT id, value FROM signal_keys WHERE type = ?'),
+			keyListIds: db.prepare(listPage('id', 'signal_keys', 'type = ?')),
+			keyList: db.prepare(listPage('id, value', 'signal_keys', 'type = ?')),
 			clearKeys: db.prepare('DELETE FROM signal_keys')
 		}
 
@@ -623,9 +655,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 						type: T
 					): AsyncIterable<readonly [string, SignalDataTypeMap[T]]> {
 						assertUsable()
-						for (const row of stmts.keyList.iterate(type) as Iterable<{ id: string; value: string }>) {
-							// a change made since the last row may have failed
-							assertUsable()
+						for (const row of readPages<{ id: string; value: string }>(stmts.keyList, [type], assertUsable)) {
 							let value: any = JSON.parse(row.value, BufferJSON.reviver)
 							if (type === 'app-state-sync-key' && value) {
 								value = proto.Message.AppStateSyncKeyData.fromObject(value)
@@ -635,11 +665,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 						}
 					},
 					listIds: async function* <T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string> {
-						assertUsable()
-						for (const row of stmts.keyListIds.iterate(type) as Iterable<{ id: string }>) {
-							assertUsable()
-							yield row.id
-						}
+						for (const { id } of readPages<{ id: string }>(stmts.keyListIds, [type], assertUsable)) yield id
 					}
 				}
 			},
@@ -695,8 +721,6 @@ CREATE TABLE IF NOT EXISTS baileys_account_keys (
  * A quarter of SQLite's default keeps each stop short.
  */
 const STORE_CHECKPOINT_PAGES = 250
-
-const LIST_PAGE_SIZE = 256
 
 const WAL_RETRY_MS = 20
 const WAL_MAX_WAIT_MS = 5000
@@ -771,12 +795,8 @@ const prepareStoreStatements = (db: SqliteConnection) => ({
 	delete: db.prepare('DELETE FROM baileys_account_keys WHERE account_id = ? AND type = ? AND id = ?'),
 	hasKeys: db.prepare('SELECT 1 FROM baileys_account_keys WHERE account_id = ? LIMIT 1'),
 	clear: db.prepare('DELETE FROM baileys_account_keys WHERE account_id = ?'),
-	list: db.prepare(
-		`SELECT id, value FROM baileys_account_keys WHERE account_id = ? AND type = ? AND id >= ? ORDER BY id LIMIT ${LIST_PAGE_SIZE}`
-	),
-	listIds: db.prepare(
-		`SELECT id FROM baileys_account_keys WHERE account_id = ? AND type = ? AND id >= ? ORDER BY id LIMIT ${LIST_PAGE_SIZE}`
-	)
+	list: db.prepare(listPage('id, value', 'baileys_account_keys', 'account_id = ? AND type = ?')),
+	listIds: db.prepare(listPage('id', 'baileys_account_keys', 'account_id = ? AND type = ?'))
 })
 
 type AccountRows = { creds: string; keys: { type: string; id: string; value: string }[] }
@@ -1066,22 +1086,8 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 			account.changes++
 		}
 
-		/** Reads page by page, because better-sqlite3 refuses changes by any account while a query is still open. */
-		function* pages<Row extends { id: string }>(statement: SqliteStatement, type: string): Generator<Row> {
-			let last: string | undefined
-			while (true) {
-				assertOpen()
-				const rows = [...statement.iterate(accountId, type, last ?? '')] as Row[]
-				for (const row of rows) {
-					assertOpen()
-					// a page starts with the last record of the one before
-					if (row.id !== last) yield row
-				}
-
-				if (rows.length < LIST_PAGE_SIZE) return
-				last = rows[rows.length - 1]!.id
-			}
-		}
+		const pages = <Row extends { id: string }>(statement: SqliteStatement, type: string) =>
+			readPages<Row>(statement, [accountId, type], assertOpen)
 
 		return {
 			state: {
