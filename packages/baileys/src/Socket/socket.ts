@@ -78,7 +78,7 @@ import {
 } from '../WABinary'
 import { BinaryInfo } from '../WAM/BinaryInfo.js'
 import { USyncQuery, USyncUser } from '../WAUSync/'
-import { getWatchedAttributes } from './Client/types'
+import { getWatchedAttributes, isEveryNameWatched } from './Client/types'
 import { WebSocketClient } from './Client'
 import { executeWMexQuery } from './mex.js'
 import { hasPausedSince, watchPauses } from './pause-watch'
@@ -1149,16 +1149,16 @@ export const makeSocket = (config: SocketConfig) => {
 			// A bot that replaced `ws.emit` may look for any name there, or hold frames back, so it still gets every one.
 			let watched = ws.emit === ownEmit ? getWatchedAttributes(l0) : undefined
 			for (const key of watched?.size === 0 ? [] : Object.keys(l1)) {
-				// a listener for the last name can have replaced it
-				if (ws.emit !== ownEmit) watched = undefined
 				// with one of these in it, a listener's name doesn't tell where the attribute ends
 				if (watched && !watched.has(key) && !key.includes(':') && !key.includes(',')) continue
 				anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0},${key}:${l1[key]},${l2}`, frame) || anyTriggered
 				anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0},${key}:${l1[key]}`, frame) || anyTriggered
 				anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0},${key}`, frame) || anyTriggered
+				// one of these listeners can have replaced `ws.emit`, or added one too many to remember
+				if (ws.emit !== ownEmit || isEveryNameWatched) watched = undefined
 			}
 
-			if (!watched || watched.has('') || ws.emit !== ownEmit) {
+			if (!watched || watched.has('')) {
 				anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0},,${l2}`, frame) || anyTriggered
 			}
 

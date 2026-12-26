@@ -8,27 +8,32 @@ import type { SocketConfig } from '../../Types'
  * many only means that a few names are made for nothing. So that it can't grow forever, it is given up when there are
  * more than any bot needs, and every name is made from then on.
  */
-let watchedAttributes: Map<string, Set<string>> | undefined = new Map()
+const watchedAttributes = new Map<string, Set<string>>()
 let watchedCount = 0
 const MAX_WATCHED = 1_000
+/** True once there were more, so that a frame needs all its names */
+export let isEveryNameWatched = false
 
 const NO_ATTRIBUTES: ReadonlySet<string> = new Set()
 
 const noteListener = (event: string | symbol) => {
-	if (!watchedAttributes || typeof event !== 'string' || !event.startsWith('CB:') || !event.includes(',')) return
+	if (isEveryNameWatched || typeof event !== 'string' || !event.startsWith('CB:') || !event.includes(',')) return
 	// CB:tag,attribute:value,child
 	const [tag, attribute] = event.slice(3).split(',', 2) as [string, string]
 	const name = attribute.split(':', 1)[0]!
 	const attributes = watchedAttributes.get(tag) ?? new Set()
 	if (attributes.has(name)) return
 	watchedAttributes.set(tag, attributes.add(name))
-	if (++watchedCount > MAX_WATCHED) watchedAttributes = undefined
+	if (++watchedCount > MAX_WATCHED) {
+		isEveryNameWatched = true
+		watchedAttributes.clear()
+	}
 }
 
 /** The attributes of this stanza that a `CB:` listener may look at. `undefined` if it can be any. */
 export const getWatchedAttributes = (tag: string): ReadonlySet<string> | undefined => {
 	// a listener's name doesn't tell where a tag with a comma ends
-	if (!watchedAttributes || tag.includes(',')) return undefined
+	if (isEveryNameWatched || tag.includes(',')) return undefined
 	return watchedAttributes.get(tag) ?? NO_ATTRIBUTES
 }
 

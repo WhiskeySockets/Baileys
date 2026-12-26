@@ -363,4 +363,20 @@ describe('received frame dispatch', () => {
 			await teardown()
 		}
 	})
+
+	it('reaches listeners that another one adds after one too many to remember', async () => {
+		const { ws, receive, teardown } = await setup()
+		try {
+			const reached: string[] = []
+			ws.on('CB:cap,first:a', () => {
+				// from here on the process looks for every name, so this is the last test here
+				for (let i = 0; i <= 1_000; i++) ws.on(`CB:many-${i},x`, () => {})
+				for (const name of ['CB:cap,other:b', 'CB:cap,,x']) ws.on(name, () => reached.push(name))
+			})
+			await receive({ tag: 'cap', attrs: { first: 'a', other: 'b' }, content: [{ tag: 'x', attrs: {} }] })
+			expect(reached).toEqual(['CB:cap,other:b', 'CB:cap,,x'])
+		} finally {
+			await teardown()
+		}
+	})
 })
