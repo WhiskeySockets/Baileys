@@ -5,6 +5,25 @@ import { proto } from '../index.js'
 
 const { Writer } = protobuf
 
+describe('repeated numbers', () => {
+	// WA Web throws on the whole message when one of these arrives packed (WAProtoUtils.typeToEncType)
+	it('writes ImageMessage.scanLengths unpacked, like WA Web', () => {
+		const bytes = proto.Message.ImageMessage.encode({ scanLengths: [1, 300] }).finish()
+		assert.equal(Buffer.from(bytes).toString('hex'), 'b00101b001ac02')
+		assert.deepEqual(proto.Message.ImageMessage.decode(bytes).scanLengths, [1, 300])
+	})
+
+	it('still reads a packed scanLengths', () => {
+		const packed = Buffer.from('b2010301ac02', 'hex')
+		assert.deepEqual(proto.Message.ImageMessage.decode(packed).scanLengths, [1, 300])
+	})
+
+	it('keeps DeviceListMetadata.senderKeyIndexes packed', () => {
+		const bytes = proto.DeviceListMetadata.encode({ senderKeyIndexes: [1, 2] }).finish()
+		assert.equal(Buffer.from(bytes).toString('hex'), '1a020102')
+	})
+})
+
 describe('field numbers', () => {
 	it('encodes pollResultSnapshotMessageV3 as field 115, like WA Web', () => {
 		const bytes = proto.Message.encode({
