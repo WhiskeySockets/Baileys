@@ -54,6 +54,17 @@ for (const group of linkedGroups) {
 
 `communitySubgroups` lists the groups you can see, including the ones you haven't joined. The announcement group comes first and has `defaultSubgroup: true`. `communitySubgroupCounts` returns how many people are in each group, without naming them.
 
+<div className="wa-pictures">
+  <Frame caption="Community">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-community-info/web-light.webp" alt="A community with its announcements and two groups" width="361" height="440" />
+        <img className="hidden dark:block" src="/images/messages/screen-community-info/web-dark.webp" alt="A community with its announcements and two groups" width="361" height="440" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 const groups = await sock.communitySubgroups(communityJid)
 const counts = await sock.communitySubgroupCounts(communityJid)
@@ -152,6 +163,21 @@ await sock.communityUpdateDescription(communityJid)
 ```
 
 ## Invites
+
+<div className="wa-pictures">
+  <Frame caption="Community invite">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/community-invite/android-light.webp" alt="An invitation with the name of the community and a button to join" width="360" height="158" />
+        <img className="hidden dark:block" src="/images/messages/community-invite/android-dark.webp" alt="An invitation with the name of the community and a button to join" width="360" height="158" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/community-invite/web-light.webp" alt="An invitation with the name of the community and a button to join" width="440" height="170" />
+        <img className="hidden dark:block" src="/images/messages/community-invite/web-dark.webp" alt="An invitation with the name of the community and a button to join" width="440" height="170" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 const code = await sock.communityInviteCode(communityJid)

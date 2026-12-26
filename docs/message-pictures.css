@@ -1,0 +1,8 @@
+/* Pictures of messages: next to each other where there is room, each with its own tabs */
+.wa-pictures { display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-start; margin: 1.25rem 0 1.75rem; }
+.wa-pictures > * { flex: 1 1 260px; max-width: 460px; margin: 0; min-width: 0; }
+.wa-pictures .tab-container { width: 100%; min-width: 0; }
+.wa-pictures [role="tablist"] { margin: 0 0 0.5rem; padding-inline: 0.5rem; gap: 1rem; }
+.wa-pictures [data-component-part="tab-button"] { padding-block: 0.25rem 0.5rem; }
+.wa-pictures [role="tabpanel"] { overflow: hidden; }
+.wa-pictures img { margin: 0 auto; height: auto; border-radius: 0.5rem; }
