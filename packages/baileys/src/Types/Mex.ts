@@ -4,7 +4,11 @@ export enum XWAPaths {
 	xwa2_group_update_users_role = 'xwa2_group_update_users_role',
 	/** Create a channel. */
 	xwa2_newsletter_create = 'xwa2_newsletter_create',
-	/** Read a channel's followers. */
+	/**
+	 * Read a channel's followers.
+	 *
+	 * @deprecated WhatsApp doesn't use it. `newsletterSubscribers()` reads the count from the channel's metadata.
+	 */
 	xwa2_newsletter_subscribers = 'xwa2_newsletter_subscribers',
 	/** Read a channel's views. */
 	xwa2_newsletter_view = 'xwa2_newsletter_view',
@@ -14,9 +18,19 @@ export enum XWAPaths {
 	xwa2_newsletter_admin_count = 'xwa2_newsletter_admin',
 	/** Read what you may do as an admin, for all your channels. */
 	xwa2_newsletters_admin_capabilities = 'xwa2_newsletters_admin_capabilities',
-	/** Mute a channel. */
+	/** Change a notification setting of a channel. */
+	xwa2_newsletter_update_user_setting = 'xwa2_newsletter_update_user_setting',
+	/**
+	 * Mute a channel.
+	 *
+	 * @deprecated Use `xwa2_newsletter_update_user_setting`.
+	 */
 	xwa2_newsletter_mute_v2 = 'xwa2_newsletter_mute_v2',
-	/** Unmute a channel. */
+	/**
+	 * Unmute a channel.
+	 *
+	 * @deprecated Use `xwa2_newsletter_update_user_setting`.
+	 */
 	xwa2_newsletter_unmute_v2 = 'xwa2_newsletter_unmute_v2',
 	/** Follow a channel. Older name. */
 	xwa2_newsletter_follow = 'xwa2_newsletter_follow',
@@ -29,7 +43,7 @@ export enum XWAPaths {
 	/** Give a channel to another owner. */
 	xwa2_newsletter_change_owner = 'xwa2_newsletter_change_owner',
 	/** Remove an admin from a channel. */
-	xwa2_newsletter_demote = 'xwa2_newsletter_demote',
+	xwa2_newsletter_demote = 'xwa2_newsletter_admin_demote',
 	/** Delete a channel. */
 	xwa2_newsletter_delete_v2 = 'xwa2_newsletter_delete_v2',
 	/** Read whether the account may message new people. */
@@ -57,29 +71,43 @@ export enum QueryIds {
 	/** Count members in each subgroup. */
 	COMMUNITY_SUBGROUP_COUNTS = '24079399904996141',
 	/** Create a channel. */
-	CREATE = '8823471724422422',
+	CREATE = '25149874324715067',
 	/** Change a channel's name, description or picture. */
 	UPDATE_METADATA = '24250201037901610',
 	/** Read a channel. */
 	METADATA = '6563316087068696',
-	/** Read a channel's followers. */
+	/**
+	 * Lists a channel's open admin invitations, not its followers.
+	 *
+	 * @deprecated Use `newsletterSubscribers()`, which reads the count from the channel's metadata.
+	 */
 	SUBSCRIBERS = '9783111038412085',
 	/** Follow a channel. */
 	FOLLOW = '24404358912487870',
 	/** Stop following a channel. */
 	UNFOLLOW = '9767147403369991',
-	/** Mute a channel. */
+	/** Change a notification setting of a channel. */
+	NEWSLETTER_USER_SETTING = '31938993655691868',
+	/**
+	 * Mute a channel.
+	 *
+	 * @deprecated Use `NEWSLETTER_USER_SETTING`.
+	 */
 	MUTE = '29766401636284406',
-	/** Unmute a channel. */
+	/**
+	 * Unmute a channel.
+	 *
+	 * @deprecated Use `NEWSLETTER_USER_SETTING`.
+	 */
 	UNMUTE = '9864994326891137',
 	/** Count a channel's admins. */
-	ADMIN_COUNT = '7130823597031706',
+	ADMIN_COUNT = '26278439461859188',
 	/** Read what you may do as an admin, for all your channels. */
 	NEWSLETTERS_ADMIN_CAPABILITIES = '29854140540934001',
 	/** Give a channel to another owner. */
-	CHANGE_OWNER = '7341777602580933',
+	CHANGE_OWNER = '9546742745432473',
 	/** Remove an admin from a channel. */
-	DEMOTE = '6551828931592903',
+	DEMOTE = '9880997548630971',
 	/** Delete a channel. */
 	DELETE = '30062808666639665',
 	/** Read whether the account may message new people. */
