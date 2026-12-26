@@ -462,7 +462,8 @@ export class LIDMappingStore {
 		if (this.keys.isInTransaction()) return save(pairs)
 		this.backlog ??= new PairBacklog(save)
 		if (this.isClosed) this.backlog.close()
-		if (this.mappingCache.size) pairs = this.backlog.withoutSaved(pairs, this.isSaved)
+		// an app that has replaced a method here still gets all pairs
+		if (this.mappingCache.size && storesMemberPairs(this)) pairs = this.backlog.withoutSaved(pairs, this.isSaved)
 		if (!pairs.length) return Promise.resolve()
 		return inTurn ? this.backlog.add(pairs) : this.backlog.saveNow(pairs)
 	}

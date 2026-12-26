@@ -170,6 +170,20 @@ describe('pairs that are saved in turn', () => {
 		expect(saves).toEqual([[pair(101, 901)], [pair(102, 902)]])
 	})
 
+	it('are all passed on if an app has replaced how they are saved, also those that were saved before', async () => {
+		const seen: LIDMapping[][] = []
+		const original = store.storeLIDPNMappings.bind(store)
+		store.storeLIDPNMappings = async (some, options) => {
+			seen.push(some)
+			return original(some, options)
+		}
+
+		await saveNow([pair(100, 900)])
+		await add([pair(100, 900), pair(101, 901)])
+		await saveNow([pair(100, 900)])
+		expect(seen).toEqual([[pair(100, 900)], [pair(100, 900), pair(101, 901)], [pair(100, 900)]])
+	})
+
 	it('that were saved before still replace a pair that waits or comes before them in the list', async () => {
 		await store.storeLIDPNMappings([pair(100, 900), pair(200, 800)])
 		keepBusy()
