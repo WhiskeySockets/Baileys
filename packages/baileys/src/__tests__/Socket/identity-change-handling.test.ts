@@ -46,6 +46,12 @@ describe('Identity Change Handling', () => {
 		}
 	}
 
+	it('keeps the NodeCache API on the public identity change context', () => {
+		const cache: NodeCache<boolean> = createContext().debounceCache
+		expect(cache.set(mockMeId, true)).toBe(true)
+		expect(cache.del(mockMeId)).toBe(1)
+	})
+
 	beforeEach(() => {
 		jest.clearAllMocks()
 		mockValidateSession = jest.fn()
