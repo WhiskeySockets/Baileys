@@ -1,6 +1,6 @@
 import { proto } from 'protococktail'
 import type { PollMessageOptions } from '../../Types'
-import { generateWAMessageContent, getPollCreationMessage } from '../../Utils/messages'
+import { generateWAMessageContent, getAggregateVotesInPollMessage, getPollCreationMessage } from '../../Utils/messages'
 
 const generate = (poll: Partial<PollMessageOptions>) =>
 	generateWAMessageContent(
@@ -29,6 +29,27 @@ describe('quiz messages', () => {
 		)
 		expect(poll?.correctAnswer?.optionHash).toMatch(/^[0-9a-f]{64}$/)
 		expect(poll?.correctAnswer).toEqual(poll?.options?.[1])
+	})
+
+	it('counts the votes of an image poll', async () => {
+		const message = await generate({
+			contentType: 'IMAGE',
+			optionImageHashes: [new Uint8Array(32), new Uint8Array(32).fill(1)]
+		})
+		const paris = Buffer.from(getPollCreationMessage(message)!.options![1]!.optionHash!, 'hex')
+		const pollUpdates = [
+			{
+				pollUpdateMessageKey: { remoteJid: '22222@s.whatsapp.net', fromMe: false, id: 'V1' },
+				vote: { selectedOptions: [paris] }
+			}
+		]
+		const stored = JSON.parse(JSON.stringify(proto.Message.fromObject(message)))
+		for (const poll of [message, stored]) {
+			expect(getAggregateVotesInPollMessage({ message: poll, pollUpdates })).toEqual([
+				{ name: 'Lyon', voters: [] },
+				{ name: 'Paris', voters: ['22222@s.whatsapp.net'] }
+			])
+		}
 	})
 
 	it('leaves the quiz fields out of a normal poll', async () => {

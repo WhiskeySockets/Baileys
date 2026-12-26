@@ -224,6 +224,172 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 		close()
 	})
 
+	describe('when SQLite fails', () => {
+		const load = sqliteDriverLoaders[driver]
+		afterEach(() => {
+			Object.assign(sqliteDriverLoaders, { [driver]: load })
+		})
+
+		/** Uses a driver whose `exec` throws what `fail` returns. */
+		const failOn = async (fail: (sql: string) => string | undefined) => {
+			const Database = (await load()) as new (path: string) => NodeSqliteDatabase
+			class Faulty extends Database {
+				override exec(sql: string) {
+					const message = fail(sql)
+					if (message) throw new Error(message)
+					return super.exec(sql)
+				}
+			}
+			Object.assign(sqliteDriverLoaders, { [driver]: async () => Faulty })
+			return Faulty
+		}
+
+		it('opens a new file that another process is creating', async () => {
+			let refusals = 3
+			// SQLite answers this at once instead of waiting for `busy_timeout`
+			await failOn(sql => (sql.includes('journal_mode') && refusals-- > 0 ? 'database is locked' : undefined))
+			const { saveCreds, close } = await useSqliteAuthState({ dbPath: ':memory:' })
+			await saveCreds()
+			close()
+			expect(refusals).toBeLessThan(0)
+		})
+
+		it('gives any other error at once', async () => {
+			let tries = 0
+			await failOn(sql => (sql.includes('journal_mode') && ++tries ? 'disk I/O error' : undefined))
+			await expect(useSqliteAuthState({ dbPath: ':memory:' })).rejects.toThrow('disk I/O error')
+			expect(tries).toBe(1)
+		})
+
+		// better-sqlite3 runs its own COMMIT and ROLLBACK, which a test can't make fail
+		const itBuiltIn = driver === 'better-sqlite3' ? it.skip : it
+		itBuiltIn.each(['own', 'given'])('never reports a change as saved after one it could not undo (%s)', async kind => {
+			const path = tempDbPath('undo')
+			let failsNow = false
+			const Database = await failOn(sql =>
+				failsNow && (sql === 'COMMIT' || sql === 'ROLLBACK') ? `${sql} failed` : undefined
+			)
+			const open = () => useSqliteAuthState({ dbPath: path, ...(kind === 'given' && { database: new Database(path) }) })
+			const save = ({ state }: Awaited<ReturnType<typeof open>>, value: number) =>
+				state.keys.set({ session: { peer: sampleSession(value) } })
+			try {
+				const store = await open()
+				await save(store, 1)
+				failsNow = true
+				await expect(save(store, 2)).rejects.toThrow('COMMIT failed')
+				failsNow = false
+				const refusal = /could not undo it/
+				await expect(save(store, 3)).rejects.toThrow(refusal)
+				await expect(store.saveCreds()).rejects.toThrow(refusal)
+				await expect(store.state.keys.clear!()).rejects.toThrow(refusal)
+				await expect(store.state.keys.get('session', ['peer'])).rejects.toThrow(refusal)
+				store.close()
+
+				const again = await open()
+				expect((await again.state.keys.get('session', ['peer'])).peer?.[0]).toBe(1)
+				await save(again, 4)
+				again.close()
+				const last = await open()
+				expect((await last.state.keys.get('session', ['peer'])).peer?.[0]).toBe(4)
+				last.close()
+			} finally {
+				await removeDb(path)
+			}
+		})
+
+		itBuiltIn('refuses later changes after one that threw undefined and could not be undone', async () => {
+			let failsNow = false
+			const Database = await failOn(sql => (failsNow && sql === 'ROLLBACK' ? 'ROLLBACK failed' : undefined))
+			const { state, close } = await useSqliteAuthState({ dbPath: ':memory:', database: new Database(':memory:') })
+			const thrown: unknown = undefined
+			const peer: any = {
+				toJSON() {
+					throw thrown
+				}
+			}
+			failsNow = true
+			await expect(state.keys.set({ session: { peer } })).rejects.toBeUndefined()
+			failsNow = false
+			await expect(state.keys.set({ session: { peer: sampleSession(1) } })).rejects.toThrow(/could not undo it/)
+			close()
+		})
+
+		itBuiltIn.each(['list', 'listIds'] as const)('ends a %s after a change that could not be undone', async method => {
+			let failsNow = false
+			const Database = await failOn(sql =>
+				failsNow && (sql === 'COMMIT' || sql === 'ROLLBACK') ? `${sql} failed` : undefined
+			)
+			const { state, close } = await useSqliteAuthState({ dbPath: ':memory:', database: new Database(':memory:') })
+			await state.keys.set({ session: { a: sampleSession(1), b: sampleSession(1) } })
+			const rows = state.keys[method]!('session')[Symbol.asyncIterator]()
+			expect((await rows.next()).done).toBe(false)
+			failsNow = true
+			await expect(state.keys.set({ session: { b: sampleSession(2) } })).rejects.toThrow('COMMIT failed')
+			await expect(rows.next()).rejects.toThrow(/could not undo it/)
+			close()
+		})
+
+		// only its older versions don't tell whether a transaction is open, so that we have to try
+		const itOlderNode = driver === 'node:sqlite' ? it : it.skip
+		itOlderNode('does not take its own transaction for one of the caller', async () => {
+			const path = tempDbPath('probe')
+			let failsNow = false
+			const Database = await failOn(sql => (failsNow && sql === 'ROLLBACK' ? 'ROLLBACK failed' : undefined))
+			const handle = new Database(path)
+			const database: NodeSqliteDatabase = {
+				exec: sql => handle.exec(sql),
+				prepare: sql => handle.prepare(sql),
+				close: () => handle.close()
+			}
+			try {
+				const { state, close } = await useSqliteAuthState({ dbPath: path, database })
+				await state.keys.set({ session: { peer: sampleSession(1) } })
+				failsNow = true
+				const refusal = /could not undo it/
+				await expect(state.keys.set({ session: { peer: sampleSession(2) } })).rejects.toThrow(refusal)
+				failsNow = false
+				await expect(state.keys.get('session', ['peer'])).rejects.toThrow(refusal)
+				close()
+
+				const again = await useSqliteAuthState({ dbPath: path, driver })
+				expect((await again.state.keys.get('session', ['peer'])).peer?.[0]).toBe(1)
+				again.close()
+			} finally {
+				await removeDb(path)
+			}
+		})
+
+		it('goes on after a change that the driver refused during a list', async () => {
+			const { state, close } = await useSqliteAuthState({ dbPath: ':memory:', driver })
+			await state.keys.set({ session: { a: sampleSession(1), b: sampleSession(2) } })
+			for await (const id of state.keys.listIds!('session')) {
+				try {
+					await state.keys.set({ session: { [id]: sampleSession(3) } })
+				} catch {
+					// better-sqlite3 allows no change while it reads the list
+				}
+			}
+
+			await state.keys.set({ session: { a: sampleSession(4) } })
+			expect((await state.keys.get('session', ['a'])).a?.[0]).toBe(4)
+			close()
+		})
+
+		it('goes on after a failed change inside a transaction of the caller', async () => {
+			const Database = await failOn(() => undefined)
+			const database = new Database(':memory:')
+			const { state, close } = await useSqliteAuthState({ dbPath: ':memory:', database })
+			const circular: any = {}
+			circular.self = circular
+			database.exec('BEGIN')
+			await expect(state.keys.set({ session: { peer: circular } })).rejects.toThrow()
+			await state.keys.set({ session: { peer: sampleSession(5) } })
+			database.exec('COMMIT')
+			expect((await state.keys.get('session', ['peer'])).peer?.[0]).toBe(5)
+			close()
+		})
+	})
+
 	it('clear() empties signal_keys but keeps creds', async () => {
 		const { state, saveCreds, close } = await useSqliteAuthState({ dbPath: ':memory:' })
 		state.creds.advSecretKey = 'still-here'
