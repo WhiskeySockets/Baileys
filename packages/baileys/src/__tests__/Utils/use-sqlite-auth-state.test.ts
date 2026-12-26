@@ -22,6 +22,7 @@ import type { SignalDataTypeMap } from '../../Types'
 import {
 	type BunSqliteDatabase,
 	type NodeSqliteDatabase,
+	openSqliteAuthStore,
 	type SqliteAuthStateDriver,
 	sqliteDriverLoaders,
 	useSqliteAuthState as useSqliteAuthStateBase
@@ -192,103 +193,76 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 		close()
 	})
 
-	describe('the page cache of many files', () => {
+	describe('the page cache', () => {
 		type Handle = { prepare(sql: string): { get(): unknown }; exec(sql: string): void; close(): void }
 
 		const load = sqliteDriverLoaders[driver] as () => Promise<new (path: string) => Handle>
 		const setLoader = (loader: unknown) => Object.assign(sqliteDriverLoaders, { [driver]: loader })
-		const handles: Handle[] = []
-		const paths: string[] = []
-		const states: { close(): void }[] = []
-		const makePath = () => {
-			const path = tempDbPath('cache')
-			paths.push(path)
-			return path
-		}
-
 		const read = (handle: Handle, name: string) =>
 			Object.values(handle.prepare(`PRAGMA ${name}`).get() as Record<string, number>)[0]
-		/** opens a file, and gives its state and the size of its cache */
-		const open = async (dbPath = makePath()) => {
-			const state = await useSqliteAuthState({ dbPath })
-			states.push(state)
-			return { state, cache: read(handles.at(-1)!, 'cache_size') }
-		}
 
-		beforeEach(async () => {
-			const Database = await load()
-			setLoader(
-				async () =>
-					function (path: string) {
-						const handle = new Database(path)
-						handles.push(handle)
-						return handle
-					}
-			)
+		let path: string
+		beforeEach(() => {
+			path = tempDbPath('cache')
 		})
 
 		afterEach(async () => {
 			setLoader(load)
-			for (const state of states.splice(0)) state.close()
-			for (const path of paths.splice(0)) await removeDb(path)
-			handles.length = 0
+			await removeDb(path)
 		})
 
-		it('is the one of the driver for the first ten, and 512 KB for more', async () => {
-			const first = []
-			for (let k = 0; k < 10; k++) first.push(await open())
-			const full = first[0]!.cache!
-			expect(first.map(({ cache }) => cache)).toEqual(Array(10).fill(full))
-			expect(full).not.toBe(-512)
+		it('is limited to 1,000 KB for a file it opens, but not for a big change', async () => {
+			const Database = await load()
+			let handle: Handle | undefined
+			let spill: number | undefined
+			setLoader(
+				async () =>
+					function (file: string) {
+						handle = new Database(file)
+						spill = read(handle, 'cache_spill')
+						return handle
+					}
+			)
+			const { state, close } = await useSqliteAuthState({ dbPath: path })
+			expect(read(handle!, 'cache_size')).toBe(-1000)
+			expect(read(handle!, 'cache_spill')).toBe(spill)
 
-			const more = await open()
-			expect(more.cache).toBe(-512)
-			// a change may still fill as much memory as before
-			expect(read(handles.at(-1)!, 'cache_spill')).toBeGreaterThan(400)
 			const session = Object.fromEntries(Array.from({ length: 3_000 }, (_, k) => [`${k * 7919}`, Buffer.alloc(600, k)]))
-			await more.state.state.keys.set({ session })
-			expect(await more.state.state.keys.get('session', ['7919'])).toEqual({ 7919: Buffer.alloc(600, 1) })
-
-			// closing makes room again
-			more.state.close()
-			first[0]!.state.close()
-			states.splice(states.indexOf(more.state), 1)
-			states.splice(states.indexOf(first[0]!.state), 1)
-			expect((await open()).cache).toBe(full)
-			expect((await open()).cache).toBe(-512)
+			await state.keys.set({ session })
+			expect(await state.keys.get('session', ['0', '7919'])).toEqual({
+				0: Buffer.alloc(600),
+				7919: Buffer.alloc(600, 1)
+			})
+			close()
 		})
 
-		it('stays as it is for a database of the app, which does not count either', async () => {
+		it('stays as it is for a database of the app', async () => {
 			const Database = await load()
-			for (let k = 0; k < 12; k++) {
-				const database = new Database(makePath())
-				database.exec('PRAGMA cache_size = -3000')
-				states.push(await useSqliteAuthState({ dbPath: '', database: database as never }))
-				expect(read(database, 'cache_size')).toBe(-3000)
-			}
-
-			expect((await open()).cache).not.toBe(-512)
+			const database = new Database(path)
+			database.exec('PRAGMA cache_size = -3000')
+			const spill = read(database, 'cache_spill')
+			const { close } = await useSqliteAuthState({ dbPath: '', database: database as never })
+			expect(read(database, 'cache_size')).toBe(-3000)
+			expect(read(database, 'cache_spill')).toBe(spill)
+			close()
 		})
 
-		it('stays smaller if the file says so, and a file that cannot be opened does not count', async () => {
-			const small = makePath()
+		it('stays as it is for a store with many accounts', async () => {
 			const Database = await load()
-			const database = new Database(small)
-			database.exec('PRAGMA default_cache_size = 100')
-			database.close()
-			// some builds of SQLite don't look at it any more
-			const again = new Database(small)
-			const isStored = read(again, 'cache_size') === 100
-			again.close()
-			for (let k = 0; k < 10; k++) await open()
-			expect((await open(small)).cache).toBe(isStored ? 100 : -512)
-			states.pop()!.close()
-			states.pop()!.close()
-
-			const broken = makePath()
-			await fs.writeFile(broken, 'this is no database, but it is long enough to be read as one'.repeat(20))
-			await expect(open(broken)).rejects.toThrow()
-			expect((await open()).cache).not.toBe(-512)
+			let handle: Handle | undefined
+			let size: number | undefined
+			setLoader(
+				async () =>
+					function (file: string) {
+						handle = new Database(file)
+						size = read(handle, 'cache_size')
+						return handle
+					}
+			)
+			const store = await openSqliteAuthStore({ dbPath: path, driver })
+			await store.account('alice')
+			expect(read(handle!, 'cache_size')).toBe(size)
+			store.close()
 		})
 	})
 
