@@ -86,6 +86,7 @@ import {
 import { getBizNodeForMessage } from '../Utils/interactive-messages'
 import { makeLockManager } from '../Utils/lock-manager'
 import { makeKeyedMutex } from '../Utils/make-mutex'
+import { nextTurn } from '../Utils/map-yielding'
 import type { RetryReason } from '../Utils/message-retry-manager'
 import { makeOfflineNodeProcessor, type MessageType } from '../Utils/offline-node-processor'
 import {
@@ -4078,6 +4079,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await handleMessage(node)
 	}
 
+	let isOpen = false
+	/** true until the server has sent everything that waited for this connection */
+	let isCatchingUp = false
 	const offlineNodeProcessor = makeOfflineNodeProcessor(
 		new Map<MessageType, (node: BinaryNode) => Promise<void>>([
 			['message', handleMessage],
@@ -4089,7 +4093,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		{
 			isWsOpen: () => ws.isOpen,
 			onUnexpectedError,
-			yieldToEventLoop: () => new Promise(resolve => setImmediate(resolve))
+			yieldToEventLoop: nextTurn,
+			// The first sync builds chats out of history and settings, so its events stay together
+			releaseEvents: () => {
+				if (isOpen && isCatchingUp && authState.creds.accountSyncCounter) ev.release()
+			}
 		}
 	)
 
@@ -4231,7 +4239,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			})
 	}
 
-	ev.on('connection.update', ({ isOnline, connection }) => {
+	ev.on('connection.update', ({ isOnline, connection, receivedPendingNotifications }) => {
+		if (connection) isOpen = connection === 'open'
+		if (receivedPendingNotifications !== undefined) isCatchingUp = !receivedPendingNotifications
+
 		if (typeof isOnline !== 'undefined') {
 			sendActiveReceipts = isOnline
 			logger.trace(`sendActiveReceipts set to "${sendActiveReceipts}"`)
@@ -4289,6 +4300,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	registerConnectionEndHandler(error => {
 		const isLoggedOut = (error as Boom | undefined)?.output?.statusCode === DisconnectReason.loggedOut
 		isConnectionOver = true
+		// the app's call handler may have answered a call already, so the server won't send that one again
+		offlineNodeProcessor.clear(node => !!callHandlerAcks.get(node))
 		setSentAgain?.(!isLoggedOut)
 		requestedPlaceholderResends.clear()
 		sendActiveReceipts = false
