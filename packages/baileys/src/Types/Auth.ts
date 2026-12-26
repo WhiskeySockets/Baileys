@@ -314,7 +314,7 @@ export type SignalKeyStoreWithRecordTransaction = SignalKeyStoreWithTransaction 
 
 /** How often a transaction is saved again when the store fails. */
 export type TransactionCapabilityOptions = {
-	/** How many times to try saving. */
+	/** How many times to try saving. There is always one try, also with 0. */
 	maxCommitRetries: number
 	/** How long to wait between tries, in milliseconds. */
 	delayBetweenTriesMs: number

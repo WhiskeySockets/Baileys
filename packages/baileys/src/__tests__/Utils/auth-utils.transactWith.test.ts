@@ -306,6 +306,36 @@ describe('addTransactionCapability — transactWith', () => {
 		})
 	})
 
+	describe('without retries', () => {
+		const setUp = () => {
+			const made = makeStore()
+			const keys = addTransactionCapability(made.store, silentLogger(), { maxCommitRetries: 0, delayBetweenTriesMs: 1 })
+			const save = () =>
+				keys.transactWith({ records: [{ type: 'session', id: 'a' }] }, async () => {
+					await keys.set({ session: { a: Buffer.from([1]) } })
+				})
+			return { ...made, save }
+		}
+
+		it('saves with one try', async () => {
+			const { setCalls, save } = setUp()
+			await save()
+			expect(setCalls).toHaveLength(1)
+		})
+
+		it('gives the error of that try', async () => {
+			const { store, save } = setUp()
+			let tries = 0
+			store.set = async () => {
+				tries++
+				throw new Error('disk full')
+			}
+
+			await expect(save()).rejects.toThrow('disk full')
+			expect(tries).toBe(1)
+		})
+	})
+
 	describe('interop with deprecated `transaction(work, key)` API', () => {
 		it('a legacy outer transaction does not bypass the inner transactWith record lock', async () => {
 			const { store } = makeStore()
