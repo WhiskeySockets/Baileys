@@ -272,7 +272,7 @@ describe('socket waiters and close lifecycle', () => {
 		})
 
 		it('ends with the connection, even while the query is still being sent', async () => {
-			const { sock, ws, teardown } = await makeOpenSocket({ defaultQueryTimeoutMs: undefined })
+			const { sock, ws, teardown } = await makeOpenSocket({ defaultQueryTimeoutMs: undefined, connectTimeoutMs: 200 })
 			try {
 				ws.hangNextSend = true
 				const sending = sock.query(get('hanging'))
@@ -288,7 +288,7 @@ describe('socket waiters and close lifecycle', () => {
 		})
 
 		it('times out while the query is still being sent', async () => {
-			const { sock, ws, teardown } = await makeOpenSocket()
+			const { sock, ws, teardown } = await makeOpenSocket({ connectTimeoutMs: 200 })
 			try {
 				ws.hangNextSend = true
 				await expect(raceTimeout(sock.query(get('hanging'), 20))).rejects.toMatchObject({
@@ -342,6 +342,26 @@ describe('socket waiters and close lifecycle', () => {
 				ws.emit('TAG:shared', answer)
 				await expect(raceTimeout(first)).resolves.toBe(answer)
 				expect(ws.listenerCount('TAG:shared')).toBe(0)
+			} finally {
+				await teardown()
+			}
+		})
+
+		it('leaves the ID free when a hook of the bot stops the wait from starting', async () => {
+			const { sock, ws, teardown } = await makeOpenSocket()
+			try {
+				const hook = () => {
+					throw new Error('hook failed')
+				}
+
+				ws.on('newListener', hook)
+				await expect(raceTimeout(sock.waitForMessage('hooked'))).rejects.toThrow('hook failed')
+				ws.off('newListener', hook)
+
+				const waiting = sock.waitForMessage('hooked')
+				const answer = get('hooked')
+				ws.emit('TAG:hooked', answer)
+				await expect(raceTimeout(waiting)).resolves.toBe(answer)
 			} finally {
 				await teardown()
 			}

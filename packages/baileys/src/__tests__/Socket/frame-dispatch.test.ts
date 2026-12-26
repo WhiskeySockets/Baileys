@@ -176,6 +176,19 @@ describe('received frame dispatch', () => {
 			}
 		})
 
+		it('may have a colon in the attribute', async () => {
+			const { ws, receive, teardown } = await setup()
+			try {
+				const reached: string[] = []
+				const listened = ['CB:colon,xml:lang:en,x', 'CB:colon,xml:lang:en', 'CB:colon,xml:lang']
+				for (const name of listened) ws.on(name, () => reached.push(name))
+				await receive({ tag: 'colon', attrs: { 'xml:lang': 'en' }, content: [{ tag: 'x', attrs: {} }] })
+				expect(reached).toEqual(listened)
+			} finally {
+				await teardown()
+			}
+		})
+
 		// a tag of its own for each: the socket remembers which attributes anyone listened to
 		it.each(['on', 'addListener', 'once', 'prependListener', 'prependOnceListener'] as const)(
 			'reach a listener added with %s',

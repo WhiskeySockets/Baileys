@@ -319,8 +319,9 @@ export const makeSocket = (config: SocketConfig) => {
 				resolve(data)
 			}
 		})
-		responseWaits.set(msgId, cancel)
+		// first, as a `newListener` hook of a bot may throw, and the tag would stay taken
 		ws.on(`TAG:${msgId}`, onRecv)
+		responseWaits.set(msgId, cancel)
 
 		const waitForResponse = async () => {
 			let isTimedOut = false
@@ -1144,7 +1145,8 @@ export const makeSocket = (config: SocketConfig) => {
 			// A bot that replaced `ws.emit` may look for any name there, or hold frames back, so it still gets every one.
 			const watched = ws.emit === ownEmit ? getWatchedAttributes(l0) : undefined
 			for (const key of watched?.size === 0 ? [] : Object.keys(l1)) {
-				if (watched && !watched.has(key)) continue
+				// with a colon in it, a listener's name doesn't tell where the attribute ends
+				if (watched && !watched.has(key) && !key.includes(':')) continue
 				anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0},${key}:${l1[key]},${l2}`, frame) || anyTriggered
 				anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0},${key}:${l1[key]}`, frame) || anyTriggered
 				anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0},${key}`, frame) || anyTriggered
