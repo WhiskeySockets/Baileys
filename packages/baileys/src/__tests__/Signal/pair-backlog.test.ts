@@ -519,6 +519,28 @@ describe('pairs that are saved in turn', () => {
 			expect(saves).toEqual([])
 		})
 
+		it.each([
+			['number', pair(100, 903), { 100: '903', '903_reverse': '100' }],
+			['LID', pair(200, 902), { 200: '902', '902_reverse': '200' }]
+		])(
+			'a list with the same %s that comes while a transaction prepares its own is the newest',
+			async (_, last, left) => {
+				let prepared!: () => void
+				await storeKeys.transaction(async () => {
+					beforeSave = () => new Promise<void>(resolve => (prepared = resolve))
+					const own = saveNow([pair(100, 902)])
+					beforeSave = undefined
+					const newest = runOutsideContext(() => saveNow([last]))
+					prepared()
+					await own
+					goOn()
+					await newest
+				}, 'app')
+				await store.settle!(['100@s.whatsapp.net', '200@s.whatsapp.net'])
+				expect(rows).toEqual(left)
+			}
+		)
+
 		it('the last pair of the same transaction is the newest', async () => {
 			await storeKeys.transaction(async () => {
 				await store.storeLIDPNMappings([pair(100, 902)])

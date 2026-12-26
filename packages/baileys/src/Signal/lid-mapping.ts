@@ -151,16 +151,7 @@ export class LIDMappingStore {
 			byLid.set(lidUser, pnUser)
 		}
 
-		if (isInTransaction) {
-			const saveAgain = this.backlog!.saveAgain(
-				[...byPn.values()].map(({ source }) => source),
-				err => this.logger.warn({ err }, 'failed to save the LID mappings of a transaction after older ones')
-			)
-			// a store that an app has wrapped doesn't tell when a transaction ends
-			const atEnd = afterTransaction.get(this.keys)
-			if (atEnd && saveAgain) atEnd(saveAgain)
-			else saveAgain?.(true)
-		}
+		if (isInTransaction) this.saveAgainLater([...byPn.values()].map(({ source }) => source))
 
 		// New pairs need both directions to find stale entries. Each user occurs at most once.
 		const pending: Pair[] = []
@@ -545,7 +536,12 @@ export class LIDMappingStore {
 		unfinished?: (pair: LIDMapping) => boolean
 	): Promise<void> {
 		// saving needs locks that a transaction can hold
-		if (this.keys.isInTransaction()) return save(pairs)
+		if (this.keys.isInTransaction()) {
+			if (!this.backlog) return save(pairs)
+			this.saveAgainLater(pairs)
+			return this.backlog.runSave(() => save(pairs))
+		}
+
 		this.backlog ??= new PairBacklog(save)
 		this.backlog.addNewer(pairs)
 		if (this.isClosed) this.backlog.close()
@@ -556,6 +552,17 @@ export class LIDMappingStore {
 
 		if (!pairs.length) return Promise.resolve()
 		return inTurn ? this.backlog.add(pairs) : this.backlog.saveNow(pairs)
+	}
+
+	/** What a transaction saves is saved again after it if something older about the same people still has to be saved. */
+	private saveAgainLater(pairs: LIDMapping[]) {
+		const saveAgain = this.backlog!.saveAgain(pairs, err =>
+			this.logger.warn({ err }, 'failed to save the LID mappings of a transaction after older ones')
+		)
+		// a store that an app has wrapped doesn't tell when a transaction ends
+		const atEnd = afterTransaction.get(this.keys)
+		if (atEnd && saveAgain) atEnd(saveAgain)
+		else saveAgain?.(true)
 	}
 
 	private isSaved({ pn, lid }: LIDMapping) {

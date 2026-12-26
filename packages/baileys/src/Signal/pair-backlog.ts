@@ -188,6 +188,12 @@ export class PairBacklog {
 		return last
 	}
 
+	/** Runs a save of a transaction. It must not wait for the others, nor count as newer than what comes in meanwhile. */
+	runSave(save: () => Promise<void>) {
+		const state = { backlog: this as PairBacklog, isDone: false }
+		return inSave.run(state, save).finally(() => (state.isDone = true))
+	}
+
 	/** Forgets what waits for a turn. */
 	close() {
 		this.isClosed = true
