@@ -86,6 +86,7 @@ import {
 import { getBizNodeForMessage } from '../Utils/interactive-messages'
 import { makeLockManager } from '../Utils/lock-manager'
 import { makeKeyedMutex } from '../Utils/make-mutex'
+import { nextTurn } from '../Utils/map-yielding'
 import type { RetryReason } from '../Utils/message-retry-manager'
 import { makeOfflineNodeProcessor, type MessageType } from '../Utils/offline-node-processor'
 import {
@@ -4092,7 +4093,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		{
 			isWsOpen: () => ws.isOpen,
 			onUnexpectedError,
-			yieldToEventLoop: () => new Promise(resolve => setImmediate(resolve)),
+			yieldToEventLoop: nextTurn,
 			// The first sync builds chats out of history and settings, so its events stay together
 			releaseEvents: () => {
 				if (isOpen && isCatchingUp && authState.creds.accountSyncCounter) ev.release()

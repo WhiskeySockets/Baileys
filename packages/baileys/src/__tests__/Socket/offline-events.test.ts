@@ -141,7 +141,7 @@ describe('messages that waited for a reconnect', () => {
 		expect(await receiveBacklog(450, 0)).toEqual({ early: [], seen: ['450 append', 'all received'], unread: 450 })
 	})
 
-	it.each([1, 2, 3, 5, 10, 22, 30])(
+	it.each([1, 2, 3, 5, 10, 22, 30, 45, 60])(
 		'reach the app before the close when the connection drops after %i turns of the event loop',
 		async turns => {
 			const { sock, ws, decrypted, receive, teardown } = await setup(1)
