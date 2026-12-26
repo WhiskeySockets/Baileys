@@ -92,8 +92,12 @@ const passesDuring = async (work: () => Promise<unknown>) => {
 		passes++
 		next = setImmediate(count)
 	})
-	await work()
-	clearImmediate(next)
+	try {
+		await work()
+	} finally {
+		clearImmediate(next)
+	}
+
 	return passes
 }
 
