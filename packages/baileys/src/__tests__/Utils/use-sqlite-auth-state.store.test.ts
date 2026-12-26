@@ -46,7 +46,7 @@ const openRaw = async (driver: SqliteAuthStateDriver, path: string) => {
 const bytes = (fill: number, length = 32) => Buffer.alloc(length, fill)
 
 /** One record of every type Baileys stores. */
-const everyType = (): SignalDataSet => ({
+const everyType = (): Required<SignalDataSet> => ({
 	'pre-key': { '1': { public: bytes(1), private: bytes(2) } },
 	session: { 'peer_1.0': bytes(3, 900) },
 	'sender-key': { 'group@g.us::peer::0': bytes(4, 300) },
@@ -75,7 +75,7 @@ const firstByteOf = async (account: Account, id: string) => (await account.state
 const expectEveryType = async (account: Account) => {
 	const data = everyType()
 	for (const type of Object.keys(data) as (keyof SignalDataTypeMap)[]) {
-		const saved = await account.state.keys.get(type, Object.keys(data[type]!))
+		const saved = await account.state.keys.get(type, Object.keys(data[type]))
 		expect(comparable(saved)).toEqual(comparable(data[type]))
 	}
 }
@@ -228,10 +228,25 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 			'identity-key',
 			'message-secret'
 		] as const) {
-			expect([type, await pagesOf({ [type]: { another: Object.values(small[type]!)[0] } })]).toEqual([type, 1])
+			expect([type, await pagesOf({ [type]: { another: Object.values(small[type])[0] } })]).toEqual([type, 1])
 		}
 
 		expect(await pagesOf(session(3001))).toBe(1)
+		store.close()
+	})
+
+	it('keeps each type in the table where existing files have it', async () => {
+		const store = await openStore()
+		await (await store.account('a')).state.keys.set(everyType())
+		const raw = await openRaw(driver, shared())
+		const typesIn = (table: string) =>
+			raw.row(`SELECT group_concat(type, ' ') AS types FROM (SELECT DISTINCT type FROM ${table} ORDER BY type)`).types
+		// To move a type to the other table, also move its records in the files that people have. Otherwise nothing finds them.
+		expect(typesIn('baileys_small_keys')).toBe('device-list identity-key lid-mapping message-secret pre-key tctoken')
+		expect(typesIn('baileys_keys')).toBe(
+			'app-state-sync-key app-state-sync-version sender-key sender-key-memory session'
+		)
+		raw.close()
 		store.close()
 	})
 
