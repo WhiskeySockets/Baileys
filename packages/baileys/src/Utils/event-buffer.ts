@@ -145,6 +145,9 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	// These are single updates, delivered in order after the buffered ones: every transfer counts,
 	// and a cleared chat may still have messages in the buffer.
 	let singleEvents: BaileysEventData[] = []
+	// When a type change sends buffered messages out, a listener can emit new ones that the buffer can't hold together
+	// with the new type. They are delivered in order before the buffered events.
+	let earlierUpserts: BaileysEventData[] = []
 	// A poll add-option is a single-option delta, not replaceable message state:
 	// coalescing two additions for the same poll would drop the first, and absorbing
 	// one into a buffered parent poll would hide it. An edit names its own author and time,
@@ -225,6 +228,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			conditionalChatUpdatesLeft += updates.length
 		}
 
+		const pendingEarlierUpserts = earlierUpserts
+		earlierUpserts = []
 		const pendingSingleEvents = singleEvents
 		singleEvents = []
 		isClearHeld = false
@@ -242,6 +247,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		data = newData
 		absorbedMessageChanges = new Map()
 		recoveredMessages = new Map()
+
+		for (const upsert of pendingEarlierUpserts) ev.emit('event', upsert)
 
 		if (Object.keys(consolidatedData).length) {
 			ev.emit('event', consolidatedData)
@@ -310,6 +317,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					if (existingUpserts.length > 0) {
 						const bufferedType = existingUpserts[0]!.type
 						logger.debug({ bufferedType, newType: type }, 'messages.upsert type mismatch, emitting buffered messages')
+						// Clear the message upserts from the buffer first: a listener can flush or emit messages too
+						data.messageUpserts = {}
 						// Emit the buffered messages with their correct type
 						ev.emit('event', {
 							'messages.upsert': {
@@ -317,8 +326,11 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 								type: bufferedType
 							}
 						})
-						// Clear the message upserts from the buffer
-						data.messageUpserts = {}
+						const added = Object.values(data.messageUpserts)
+						if (added.length > 0 && added[0]!.type !== type) {
+							data.messageUpserts = {}
+							earlierUpserts.push({ 'messages.upsert': { messages: added.map(m => m.message), type: added[0]!.type } })
+						}
 					}
 
 					lastUpsertType = type
@@ -451,6 +463,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			// Clear history cache
 			historyCache.clear()
 			pendingChatUpdates.clear()
+			earlierUpserts = []
 			singleEvents = []
 			isClearHeld = false
 			// Reset buffer data
