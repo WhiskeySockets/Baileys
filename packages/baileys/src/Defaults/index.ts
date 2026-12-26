@@ -197,8 +197,12 @@ export const HISTORY_SYNC_PAUSED_TIMEOUT_MS = 120_000
 /** Upload more pre-keys when WhatsApp has fewer than this. */
 export const MIN_PREKEY_COUNT = 5
 
-/** How many stanzas each `offline_batch` request asks for during the offline catch-up. Same as WhatsApp Web. */
-export const OFFLINE_BATCH_SIZE = 200
+/**
+ * How many stanzas each `offline_batch` request asked for in earlier versions.
+ *
+ * @deprecated Baileys asks for 200 now, like WhatsApp Web, and no longer uses this
+ */
+export const OFFLINE_BATCH_SIZE = 100
 
 /**
  * The shortest time between two `offline_batch` requests, in milliseconds. Same as WhatsApp Web. If a batch is not

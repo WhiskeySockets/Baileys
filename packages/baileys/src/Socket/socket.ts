@@ -9,7 +9,6 @@ import {
 	MIN_PREKEY_COUNT,
 	NOISE_WA_HEADER,
 	OFFLINE_BATCH_DEBOUNCE_MS,
-	OFFLINE_BATCH_SIZE,
 	PROCESSABLE_HISTORY_TYPES,
 	TimeMs,
 	UPLOAD_TIMEOUT
@@ -81,6 +80,9 @@ import { USyncQuery, USyncUser } from '../WAUSync/'
 import { WebSocketClient } from './Client'
 import { executeWMexQuery } from './mex.js'
 import { hasPausedSince, watchPauses } from './pause-watch'
+
+/** How many stanzas each `offline_batch` request asks for during the offline catch-up. Same as WhatsApp Web. */
+const OFFLINE_BATCH_COUNT = 200
 
 /** How long the server may send nothing at all after a pause, in seconds in which the process runs */
 const SILENT_SECONDS_AFTER_PAUSE = 10
@@ -2063,7 +2065,7 @@ export const makeSocket = (config: SocketConfig) => {
 			await sendNode({
 				tag: 'ib',
 				attrs: {},
-				content: [{ tag: 'offline_batch', attrs: { count: OFFLINE_BATCH_SIZE.toString() } }]
+				content: [{ tag: 'offline_batch', attrs: { count: OFFLINE_BATCH_COUNT.toString() } }]
 			})
 		} catch (error) {
 			logger.warn({ error }, 'failed to request offline batch')
@@ -2099,11 +2101,11 @@ export const makeSocket = (config: SocketConfig) => {
 
 		offlineStanzasSinceRequest += 1
 		// the timer for the next batch is set already
-		if (offlineStanzasSinceRequest > OFFLINE_BATCH_SIZE && offlineBatchTimer) {
+		if (offlineStanzasSinceRequest > OFFLINE_BATCH_COUNT && offlineBatchTimer) {
 			return
 		}
 
-		const isComplete = offlineStanzasSinceRequest >= OFFLINE_BATCH_SIZE
+		const isComplete = offlineStanzasSinceRequest >= OFFLINE_BATCH_COUNT
 		const sinceRequest = isComplete ? performance.now() - offlineBatchRequestedAt : 0
 		clearTimeout(offlineBatchTimer)
 		offlineBatchTimer = setTimeout(
