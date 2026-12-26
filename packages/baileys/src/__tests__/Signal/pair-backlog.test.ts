@@ -552,6 +552,20 @@ describe('pairs that are saved in turn', () => {
 			expect(rows).toEqual({ 200: '902', '902_reverse': '200' })
 		})
 
+		it('a pair that has waited for the older one does not replace that of a later transaction', async () => {
+			// it takes long to move the sessions
+			const moveSessions = async () => {
+				for (let i = 0; i < 10; i++) await nextPass()
+				return true
+			}
+
+			const waited = store.storeLIDPNMappings([pair(100, 903)], { moveSessions })
+			await storeKeys.transaction(() => store.storeLIDPNMappings([pair(100, 902)]), 'app')
+			goOn()
+			await waited
+			await isLast('902')
+		})
+
 		it('the last pair of the same transaction is the newest', async () => {
 			await storeKeys.transaction(async () => {
 				await store.storeLIDPNMappings([pair(100, 902)])

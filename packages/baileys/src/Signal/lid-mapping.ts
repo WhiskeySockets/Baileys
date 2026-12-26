@@ -111,8 +111,13 @@ export class LIDMappingStore {
 		options?: { emit?: boolean; moveSessions?: (pairs: LIDMapping[]) => Promise<boolean>; fresh?: boolean }
 	): Promise<void> {
 		const isInTransaction = !!this.backlog && this.keys.isInTransaction()
-		if (!isInTransaction) this.backlog?.addNewer(pairs)
-		if (this.isSaving) await this.settle!(pairs.flatMap(({ lid, pn }) => [lid, pn]))
+		if (!isInTransaction) {
+			this.backlog?.addNewer(pairs)
+			// saved in line with the older ones, so that a later one about the same people is saved after it
+			if (this.isSaving && this.backlog!.settle(pairs.flatMap(({ lid, pn }) => [lid, pn])))
+				return this.backlog!.saveNow(pairs, part => this.storeLIDPNMappings(part, options))
+		}
+
 		if (pairs.length === 0) return
 
 		// Resolve conflicts before skipping cache hits. The last pair wins per PN and per LID.

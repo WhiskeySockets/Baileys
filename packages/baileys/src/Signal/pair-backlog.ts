@@ -108,9 +108,9 @@ export class PairBacklog {
 	}
 
 	/** Saves the pairs now, and before them what waits for the same users. */
-	saveNow(pairs: LIDMapping[]): Promise<void> {
+	saveNow(pairs: LIDMapping[], save = this.save): Promise<void> {
 		void this.settle(pairs.flatMap(({ pn, lid }) => [pn, lid]))
-		return this.saveAll(pairs)
+		return this.saveAll(pairs, save)
 	}
 
 	/**
@@ -221,9 +221,9 @@ export class PairBacklog {
 		this.isTakingTurns = false
 	}
 
-	private saveAll(pairs: LIDMapping[]) {
+	private saveAll(pairs: LIDMapping[], save = this.save) {
 		const users = usersOf(pairs)
-		const save = { backlog: this as PairBacklog, isDone: false }
+		const state = { backlog: this as PairBacklog, isDone: false }
 		const saved = this.lastSave
 			.then(async () => {
 				const errors: unknown[] = []
@@ -231,13 +231,13 @@ export class PairBacklog {
 					if (at) await takeTurn()
 					// one session that can't be moved doesn't keep the other parts from being saved
 					await inSave
-						.run(save, () => this.save(pairs.slice(at, at + PAIRS_PER_SAVE)))
+						.run(state, () => save(pairs.slice(at, at + PAIRS_PER_SAVE)))
 						.catch((err: unknown) => errors.push(err))
 				}
 
 				if (errors.length) throw errors[0]
 			})
-			.finally(() => (save.isDone = true))
+			.finally(() => (state.isDone = true))
 		// whoever added the pairs gets the error
 		this.lastSave = saved.catch(() => {}).then(() => void this.saving.delete(users))
 		this.saving.set(users, this.lastSave)
