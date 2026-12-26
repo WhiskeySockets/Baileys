@@ -93,22 +93,26 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: work on Node, 1 of 8
-            args: --part work --part size --shard 1/8
-          - name: work on Node, 2 of 8
-            args: --part work --shard 2/8
-          - name: work on Node, 3 of 8
-            args: --part work --shard 3/8
-          - name: work on Node, 4 of 8
-            args: --part work --shard 4/8
-          - name: work on Node, 5 of 8
-            args: --part work --shard 5/8
-          - name: work on Node, 6 of 8
-            args: --part work --shard 6/8
-          - name: work on Node, 7 of 8
-            args: --part work --shard 7/8
-          - name: work on Node, 8 of 8
-            args: --part work --shard 8/8
+          - name: work on Node, 1 of 10
+            args: --part work --part size --shard 1/10
+          - name: work on Node, 2 of 10
+            args: --part work --shard 2/10
+          - name: work on Node, 3 of 10
+            args: --part work --shard 3/10
+          - name: work on Node, 4 of 10
+            args: --part work --shard 4/10
+          - name: work on Node, 5 of 10
+            args: --part work --shard 5/10
+          - name: work on Node, 6 of 10
+            args: --part work --shard 6/10
+          - name: work on Node, 7 of 10
+            args: --part work --shard 7/10
+          - name: work on Node, 8 of 10
+            args: --part work --shard 8/10
+          - name: work on Node, 9 of 10
+            args: --part work --shard 9/10
+          - name: work on Node, 10 of 10
+            args: --part work --shard 10/10
           # without its compiler, WebAssembly says nothing
           - name: work on Bun, 1 of 2
             args: --part work --runtime bun --cases ^(binary|events|lid|sqlite) --shard 1/2
@@ -208,4 +212,4 @@ jobs:
       - name: Report
         env:
           COMMITS: ${{ needs.changes.outputs.commits }}
-        run: node packages/baileys/benchmarks/summary.mjs --commits "$COMMITS" --expect 13 $(find numbers -name '*.json')
+        run: node packages/baileys/benchmarks/summary.mjs --commits "$COMMITS" --expect 15 $(find numbers -name '*.json')
