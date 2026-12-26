@@ -106,7 +106,9 @@ describe('channel requests', () => {
 		query.mockResolvedValueOnce(mexReply({ xwa2_newsletter: { id: CHANNEL, thread_metadata: null } }))
 		await expect(sock.newsletterSubscribers(CHANNEL)).rejects.toThrow('the response has no count')
 
-		query.mockResolvedValueOnce(mexReply({ xwa2_newsletter: { id: CHANNEL, thread_metadata: { subscribers_count: 'unknown' } } }))
+		query.mockResolvedValueOnce(
+			mexReply({ xwa2_newsletter: { id: CHANNEL, thread_metadata: { subscribers_count: 'unknown' } } })
+		)
 		await expect(sock.newsletterSubscribers(CHANNEL)).rejects.toThrow('the response has no count')
 	})
 })
