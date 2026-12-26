@@ -187,3 +187,41 @@ describe('session updates inside nested transactions', () => {
 		expect(Buffer.from(secondRead).toString()).toBe('second')
 	})
 })
+
+/** Stores such as the auth folder write one record type after the other. */
+describe('a save that stops between two record types', () => {
+	it('sends to the new identity of a peer that registered again', async () => {
+		const jid = '5511900000002@s.whatsapp.net'
+		const store = makeMemoryKeyStore()
+		let stops = false
+		const partial: SignalKeyStore = {
+			get: store.get,
+			set: async update => {
+				if (!stops) return store.set(update)
+				const [first] = Object.entries(update)
+				await store.set(Object.fromEntries([first!]))
+				throw new Error('the process stopped')
+			}
+		}
+		const creds = initAuthCreds()
+		const open = () =>
+			makeLibSignalRepository(
+				{ creds, keys: addTransactionCapability(partial, logger, { maxCommitRetries: 1, delayBetweenTriesMs: 1 }) },
+				logger
+			)
+		await open().injectE2ESession({ jid, session: (await bundleOf(makeParty(), 1)) as never })
+
+		const registeredAgain = makeParty()
+		const session = (await bundleOf(registeredAgain, 1)) as never
+		stops = true
+		await expect(open().injectE2ESession({ jid, session })).rejects.toThrow('the process stopped')
+		stops = false
+
+		const message = await open().encryptMessage({ jid, data: Buffer.from('hello') })
+		const plaintext = await registeredAgain.repository.decryptMessage({
+			jid: '5511900000001@s.whatsapp.net',
+			...message
+		})
+		expect(Buffer.from(plaintext).toString()).toBe('hello')
+	})
+})

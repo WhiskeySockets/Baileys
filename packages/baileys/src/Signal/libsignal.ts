@@ -20,6 +20,7 @@ import {
 	parseAddress,
 	processPreKeyBundle,
 	processSenderKeyDistribution,
+	type RecordRef as SignalRecordRef,
 	type RecordType,
 	senderKeyId,
 	type SignalAddress,
@@ -145,8 +146,6 @@ export function makeLibSignalRepository(
 	 * is a different object and is checked again.
 	 */
 	const readableRows = new WeakSet<object>()
-	// Bound delegate so repository methods can pre-resolve before acquiring locks.
-	const resolveLIDSignalAddress = (id: string) => resolveSignalAddressId(id, lidMapping)
 
 	// Baileys' `addTransactionCapability` returns a store with `transactWith`
 	// implemented; narrow to the record-transaction variant so the internal
@@ -221,53 +220,8 @@ export function makeLibSignalRepository(
 		}
 	}
 
-	const sharedStore = signalStore(auth, parsedKeys, readableRows)
-	const store = scopedSignalStore(sharedStore, 'default')
-	const statusStore = scopedSignalStore(sharedStore, 'status')
-	const options: SignalOptions = { logger }
-
-	/**
-	 * The address the session rows live under: a PN address resolves to its
-	 * LID once a mapping exists, so PN and LID operations share one row and lock.
-	 */
-	const wireAddress = async (jid: string): Promise<SignalAddress> =>
-		parseAddress(await resolveLIDSignalAddress(addressId(jid)))
-
-	/**
-	 * A sender may mark a status as status-scoped yet build it on the chat session it
-	 * already has with us. Its one-time pre-key was consumed when that chat session
-	 * began, so the absent status row cannot open it. Only that case is redirected:
-	 * no status session yet, and a handshake matching a retained chat session.
-	 */
-	const decryptStatusHandshake = async (address: SignalAddress, ciphertext: Uint8Array) => {
-		const id = addressToString(address)
-		const message = { type: 'pkmsg' as const, ciphertext }
-		return statusStore.transaction!(
-			[
-				{ type: 'session', id },
-				{ type: 'identity', id }
-			],
-			async () => {
-				try {
-					return await decrypt(statusStore, address, message, options)
-				} catch (error) {
-					if (!isSignalError(error, 'MISSING_PRE_KEY')) throw error
-					const [chat, status] = await Promise.all([store.loadSession(id), statusStore.loadSession(id)])
-					const handshakeBaseKey = preKeyMessageBaseKey(ciphertext)
-					if (status || !handshakeBaseKey) throw error
-					const current = currentBaseKey(chat)
-					if (current && sameBytes(current, handshakeBaseKey)) {
-						logger.debug({ address: id }, 'decrypting status handshake with the matching chat session')
-						return decrypt(store, address, message, options)
-					}
-
-					const plaintext = await decryptArchivedStatus(store, address, ciphertext, chat, options, error)
-					logger.debug({ address: id }, 'decrypted status handshake with its archived chat session')
-					return plaintext
-				}
-			}
-		)
-	}
+	const store = new RepositoryStore(auth.creds, parsedKeys, readableRows, 'default')
+	const options = { logger }
 
 	const repository: SignalRepositoryWithLIDStore = {
 		supportsStatusSessions: true,
@@ -301,20 +255,25 @@ export function makeLibSignalRepository(
 				throw new Error('Unsupported session scope')
 			}
 
-			const address = await wireAddress(jid)
+			const address = await wireAddress(jid, lidMapping)
 			try {
 				if (sessionScope === 'status' && type === 'pkmsg') {
-					return await decryptStatusHandshake(address, ciphertext)
+					return await decryptStatusHandshake(store, address, ciphertext, options)
 				}
 
-				return await decrypt(sessionScope === 'status' ? statusStore : store, address, { type, ciphertext }, options)
+				return await decrypt(
+					sessionScope === 'status' ? store.forStatus() : store,
+					address,
+					{ type, ciphertext },
+					options
+				)
 			} catch (error) {
 				throw normalizeDecryptError(error)
 			}
 		},
 
 		async encryptMessage({ jid, data }) {
-			const { type, ciphertext } = await encrypt(store, await wireAddress(jid), data, options)
+			const { type, ciphertext } = await encrypt(store, await wireAddress(jid, lidMapping), data, options)
 			return { type, ciphertext }
 		},
 
@@ -355,7 +314,7 @@ export function makeLibSignalRepository(
 		},
 
 		async injectE2ESession({ jid, session, onlyIfMissing }) {
-			const address = await wireAddress(jid)
+			const address = await wireAddress(jid, lidMapping)
 			const setUp = (sessionStore: SignalStore = store) => {
 				logger.trace({ jid }, 'injecting E2EE session')
 				return processPreKeyBundle(
@@ -379,7 +338,7 @@ export function makeLibSignalRepository(
 
 			// checked under the locks the setup takes, so two answers can't both set up a session
 			const id = addressToString(address)
-			await store.transaction!(
+			await store.transaction(
 				[
 					{ type: 'session', id },
 					{ type: 'identity', id }
@@ -396,7 +355,9 @@ export function makeLibSignalRepository(
 					}
 
 					// The key store does not cache misses. This read belongs to this setup alone, under the same locks.
-					await setUp({ ...store, loadSession: key => (key === id ? row : store.loadSession(key)) })
+					const known = Object.create(store) as SignalStore
+					known.loadSession = key => (key === id ? row : store.loadSession(key))
+					await setUp(known)
 				}
 			)
 		},
@@ -428,12 +389,12 @@ export function makeLibSignalRepository(
 			// deletion target the same row the session operations use.
 			const addresses: SignalAddress[] = []
 			for (const jid of jids) {
-				addresses.push(await wireAddress(jid))
+				addresses.push(await wireAddress(jid, lidMapping))
 			}
 
 			// Without a scope both ratchets go: callers reset a device, not one channel.
 			if (sessionScope !== 'status') await deleteSignalSessions(store, addresses)
-			if (sessionScope !== 'default') await deleteSignalSessions(statusStore, addresses)
+			if (sessionScope !== 'default') await deleteSignalSessions(store.forStatus(), addresses)
 		},
 
 		close() {
@@ -587,58 +548,145 @@ const STORE_TYPES: { [type in RecordType]: SignalDataType } = {
 }
 
 /**
- * libsignal's store over the Baileys key store. Ids arrive already resolved to
- * their wire address, and every write of one operation lands in a single
- * `set` inside the operation's transaction.
+ * Both scopes share the identity and lock both ratchets. Map directly to the
+ * Baileys store so a normal chat write can pass its session map through.
  */
-function signalStore(
-	{ creds }: SignalAuthState,
-	keys: SignalKeyStoreWithRecordTransaction,
-	/** Collects the 6.x rows written here: the core made them, so it can read them. */
-	readableRows: WeakSet<object>
-): SignalStore {
-	return {
-		getLocalIdentity: () => ({
-			identityKeyPair: { public: creds.signedIdentityKey.public, private: creds.signedIdentityKey.private },
-			registrationId: creds.registrationId
-		}),
-		loadSession: async id => {
-			const { [id]: stored } = await keys.get('session', [id])
-			return stored
-		},
-		loadIdentity: async id => {
-			const { [id]: identity } = await keys.get('identity-key', [id])
-			return identity
-		},
-		loadPreKey: async id => {
-			const { [id]: stored } = await keys.get('pre-key', [String(id)])
-			return stored ? { public: stored.public, private: stored.private } : undefined
-		},
-		loadSignedPreKey: id => {
-			const { keyId, keyPair, signature } = creds.signedPreKey
-			return id === keyId ? { keyPair, signature } : undefined
-		},
-		loadSenderKey: async id => {
-			const { [id]: key } = await keys.get('sender-key', [id])
-			return key ? normalizeStoredSenderKey(key) : null
-		},
-		transaction: (records, work) =>
-			keys.transactWith({ records: records.map(({ type, id }) => ({ type: STORE_TYPES[type], id })) }, work),
-		commit: (writes: SignalWrites) => {
-			const update: SignalDataSet = {}
-			if (writes.sessions) {
-				update.session = writes.sessions as SignalDataSet['session']
-				for (const row of Object.values(writes.sessions)) {
-					if (isLegacySessionRecord(row)) readableRows.add(row)
+class RepositoryStore implements SignalStore {
+	constructor(
+		private readonly creds: SignalAuthState['creds'],
+		private readonly keys: SignalKeyStoreWithRecordTransaction,
+		private readonly readableRows: WeakSet<object>,
+		private readonly scope: 'default' | 'status'
+	) {}
+
+	// Most repositories only use the chat scope. Both views lock the same rows.
+	forStatus() {
+		return new RepositoryStore(this.creds, this.keys, this.readableRows, 'status')
+	}
+
+	getLocalIdentity() {
+		const { signedIdentityKey, registrationId } = this.creds
+		return { identityKeyPair: { public: signedIdentityKey.public, private: signedIdentityKey.private }, registrationId }
+	}
+
+	async loadSession(id: string) {
+		const key = this.scope === 'status' ? statusSessionId(id) : id
+		return (await this.keys.get('session', [key]))[key]
+	}
+
+	async loadIdentity(id: string) {
+		return (await this.keys.get('identity-key', [id]))[id]
+	}
+
+	async loadPreKey(id: number) {
+		const { [id]: stored } = await this.keys.get('pre-key', [String(id)])
+		return stored ? { public: stored.public, private: stored.private } : undefined
+	}
+
+	loadSignedPreKey(id: number) {
+		const { keyId, keyPair, signature } = this.creds.signedPreKey
+		return id === keyId ? { keyPair, signature } : undefined
+	}
+
+	async loadSenderKey(id: string) {
+		const { [id]: key } = await this.keys.get('sender-key', [id])
+		return key ? normalizeStoredSenderKey(key) : null
+	}
+
+	transaction<T>(refs: readonly SignalRecordRef[], work: () => Promise<T>) {
+		const records: RecordRef[] = []
+		for (const { type, id } of refs) {
+			records.push({ type: STORE_TYPES[type], id })
+			if (type === 'session') records.push({ type, id: statusSessionId(id) })
+		}
+
+		return this.keys.transactWith({ records }, work)
+	}
+
+	async commit(writes: SignalWrites) {
+		const update: SignalDataSet = {}
+		let sessions = writes.sessions
+		if (this.scope === 'status' && sessions) {
+			const scoped: NonNullable<SignalWrites['sessions']> = {}
+			for (const [id, row] of Object.entries(sessions)) scoped[statusSessionId(id)] = row
+			sessions = scoped
+		}
+
+		if (writes.identities) {
+			// Replacing the identity through either scope voids its sibling in the same write.
+			for (const [id, identity] of Object.entries(writes.identities)) {
+				const previous = await this.loadIdentity(id)
+				const sibling = this.scope === 'status' ? id : statusSessionId(id)
+				if (previous && !sameBytes(previous, identity) && !(sessions && sibling in sessions)) {
+					sessions = { ...sessions, [sibling]: null }
 				}
 			}
-
-			if (writes.identities) update['identity-key'] = writes.identities
-			if (writes.preKeys) update['pre-key'] = writes.preKeys
-			if (writes.senderKeys) update['sender-key'] = writes.senderKeys
-			return keys.set(update)
 		}
+
+		// The session goes first. A store that writes one type after the other and
+		// stops here then has a session that puts the identity right on its next use.
+		if (sessions) {
+			update.session = sessions as SignalDataSet['session']
+			for (const id in sessions) {
+				const row = sessions[id]
+				if (isLegacySessionRecord(row)) this.readableRows.add(row)
+			}
+		}
+
+		if (writes.identities) update['identity-key'] = writes.identities
+		if (writes.preKeys) update['pre-key'] = writes.preKeys
+		if (writes.senderKeys) update['sender-key'] = writes.senderKeys
+		return this.keys.set(update)
 	}
+}
+
+/**
+ * The address the session rows live under: a PN address resolves to its
+ * LID once a mapping exists, so PN and LID operations share one row and lock.
+ */
+const wireAddress = async (jid: string, lidMapping: LIDMappingStore): Promise<SignalAddress> =>
+	parseAddress(await resolveSignalAddressId(addressId(jid), lidMapping))
+
+/**
+ * A sender may mark a status as status-scoped yet build it on the chat session it
+ * already has with us. Its one-time pre-key was consumed when that chat session
+ * began, so the absent status row cannot open it. Only that case is redirected:
+ * no status session yet, and a handshake matching a retained chat session.
+ */
+async function decryptStatusHandshake(
+	store: RepositoryStore,
+	address: SignalAddress,
+	ciphertext: Uint8Array,
+	options: SignalOptions & { logger: ILogger }
+) {
+	const statusStore = store.forStatus()
+	const id = addressToString(address)
+	const message = { type: 'pkmsg' as const, ciphertext }
+	return statusStore.transaction(
+		[
+			{ type: 'session', id },
+			{ type: 'identity', id }
+		],
+		async () => {
+			try {
+				return await decrypt(statusStore, address, message, options)
+			} catch (error) {
+				if (!isSignalError(error, 'MISSING_PRE_KEY')) throw error
+				const [chat, status] = await Promise.all([store.loadSession(id), statusStore.loadSession(id)])
+				const handshakeBaseKey = preKeyMessageBaseKey(ciphertext)
+				if (status || !handshakeBaseKey) throw error
+				const current = currentBaseKey(chat)
+				if (current && sameBytes(current, handshakeBaseKey)) {
+					options.logger.debug({ address: id }, 'decrypting status handshake with the matching chat session')
+					return decrypt(store, address, message, options)
+				}
+
+				const plaintext = await decryptArchivedStatus(store, address, ciphertext, chat, options, error)
+				options.logger.debug({ address: id }, 'decrypted status handshake with its archived chat session')
+				return plaintext
+			}
+		}
+	)
 }
 
 /** Status publications use their own pairwise ratchet with a peer, stored beside the chat row. */
@@ -684,28 +732,28 @@ async function decryptArchivedStatus(
 		throw missingPreKey
 	}
 
-	const archivedStore: SignalStore = {
-		...store,
-		async commit({ sessions, preKeys }) {
-			const session = sessions?.[id]
-			// anything but this entry reopened means the core opened a session of its own: write nothing
-			if (preKeys || !isLegacySessionRecord(session) || closedAt(session) !== -1) {
-				throw missingPreKey
-			}
-
-			const entry = session._sessions![entryId]!
-			const { skippedMessageKeyLimit = row.skippedMessageKeyLimit } = session
-			await store.commit({
-				sessions: {
-					[id]: {
-						...row,
-						...(skippedMessageKeyLimit === undefined ? {} : { skippedMessageKeyLimit }),
-						_sessions: { ...row._sessions, [entryId]: { ...entry, indexInfo: { ...entry.indexInfo, closed } } }
-					}
-				}
-			})
+	// Delegate all reads and locking to the chat store. Only the archive write differs.
+	const archivedStore = Object.create(store) as SignalStore
+	archivedStore.commit = async ({ sessions, preKeys }) => {
+		const session = sessions?.[id]
+		// anything but this entry reopened means the core opened a session of its own: write nothing
+		if (preKeys || !isLegacySessionRecord(session) || closedAt(session) !== -1) {
+			throw missingPreKey
 		}
+
+		const entry = session._sessions![entryId]!
+		const { skippedMessageKeyLimit = row.skippedMessageKeyLimit } = session
+		await store.commit({
+			sessions: {
+				[id]: {
+					...row,
+					...(skippedMessageKeyLimit === undefined ? {} : { skippedMessageKeyLimit }),
+					_sessions: { ...row._sessions, [entryId]: { ...entry, indexInfo: { ...entry.indexInfo, closed } } }
+				}
+			}
+		})
 	}
+
 	return decrypt(archivedStore, address, { type: 'pkmsg', ciphertext }, options)
 }
 
@@ -736,48 +784,6 @@ function preKeyMessageBaseKey(ciphertext: Uint8Array): Uint8Array | undefined {
 		return baseKey?.length ? withoutKeyType(baseKey) : undefined
 	} catch {
 		return undefined
-	}
-}
-
-/**
- * The chat and status ratchets with one peer share its identity key. `scope`
- * selects which session row an operation reads and writes; both rows are locked
- * together, so an identity replacement seen through either scope clears the
- * other ratchet in the same commit.
- */
-function scopedSignalStore(base: SignalStore, scope: 'default' | 'status'): SignalStore {
-	const rowId = scope === 'status' ? statusSessionId : (id: string) => id
-	const siblingId = scope === 'status' ? (id: string) => id : statusSessionId
-	return {
-		...base,
-		loadSession: id => base.loadSession(rowId(id)),
-		transaction: (records, work) =>
-			base.transaction!(
-				records.flatMap(record =>
-					record.type === 'session'
-						? [
-								{ type: 'session' as const, id: record.id },
-								{ type: 'session' as const, id: statusSessionId(record.id) }
-							]
-						: [record]
-				),
-				work
-			),
-		commit: async writes => {
-			const sessions: NonNullable<SignalWrites['sessions']> = {}
-			for (const [id, session] of Object.entries(writes.sessions ?? {})) {
-				sessions[rowId(id)] = session
-			}
-
-			for (const [id, identity] of Object.entries(writes.identities ?? {})) {
-				const previous = await base.loadIdentity(id)
-				if (previous && !sameBytes(previous, identity) && !(siblingId(id) in sessions)) {
-					sessions[siblingId(id)] = null
-				}
-			}
-
-			return base.commit(Object.keys(sessions).length ? { ...writes, sessions } : writes)
-		}
 	}
 }
 
