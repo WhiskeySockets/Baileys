@@ -19,6 +19,8 @@ import { promises as fs } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import type { SignalDataTypeMap } from '../../Types'
+import { addTransactionCapability } from '../../Utils/auth-utils'
+import logger from '../../Utils/logger'
 import {
 	type BunSqliteDatabase,
 	type NodeSqliteDatabase,
@@ -192,6 +194,92 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 		close()
 	})
 
+	describe.each(['list', 'listIds'] as const)('%s', method => {
+		const RECORDS = 700
+		const idOf = (index: number) => String(index).padStart(4, '0')
+		const allIds = Array.from({ length: RECORDS }, (_, index) => idOf(index))
+
+		const openWith = async (ids: string[]) => {
+			const auth = await useSqliteAuthState({ dbPath: ':memory:' })
+			await auth.state.keys.set({ session: Object.fromEntries(ids.map(id => [id, sampleSession(1)])) })
+			async function* rows() {
+				for await (const row of auth.state.keys[method]!('session')) yield typeof row === 'string' ? row : row[0]
+			}
+
+			return { ...auth, rows }
+		}
+
+		it('allows every kind of save while the records are read', async () => {
+			const { state, saveCreds, close, rows } = await openWith(allIds)
+			const keys = addTransactionCapability(state.keys, logger, { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
+			const seen: string[] = []
+			for await (const id of rows()) {
+				seen.push(id)
+				if (seen.length % 100 !== 1) continue
+				await state.keys.set({ session: { [id]: sampleSession(2) }, 'lid-mapping': { [id]: 'saved' } })
+				await keys.transaction(async () => keys.set({ 'device-list': { [id]: ['0'] } }), id)
+				await saveCreds()
+			}
+
+			expect(seen).toEqual(allIds)
+			const saved = allIds.filter((_, index) => index % 100 === 0)
+			const sessions = await state.keys.get('session', saved)
+			expect(Object.values(sessions).map(session => session[0])).toEqual(saved.map(() => 2))
+			expect(Object.keys(await state.keys.get('lid-mapping', saved))).toEqual(saved)
+			expect(Object.keys(await state.keys.get('device-list', saved))).toEqual(saved)
+			close()
+		})
+
+		it('misses and repeats no record when others are deleted meanwhile', async () => {
+			const { state, close, rows } = await openWith(allIds)
+			const seen: string[] = []
+			for await (const id of rows()) {
+				seen.push(id)
+				await state.keys.set({ session: { [id]: null } })
+			}
+
+			expect(seen).toEqual(allIds)
+			expect(await state.keys.get('session', allIds)).toEqual({})
+			close()
+		})
+
+		it('gives no more records after the state was closed', async () => {
+			const { close, rows } = await openWith(allIds)
+			const listing = rows()
+			expect(await listing.next()).toEqual({ done: false, value: '0000' })
+			close()
+			await expect(listing.next()).rejects.toThrow('This SQLite auth state is closed')
+		})
+
+		it('comes to an end with IDs that contain a NUL character', async () => {
+			const { close, rows } = await openWith(allIds.map(id => `same\0${id}`))
+			const listing = rows()
+			let count = 0
+			while (count <= RECORDS && !(await listing.next()).done) count++
+			expect(count).toBe(RECORDS)
+			close()
+		})
+	})
+
+	it('gives the error of the driver after the state was closed', async () => {
+		const { state, saveCreds, close } = await useSqliteAuthState({ dbPath: ':memory:' })
+		close()
+		const { keys } = state
+		const calls = [
+			async () => keys.get('session', ['1']),
+			async () => keys.set({ session: { '1': sampleSession(1) } }),
+			async () => keys.clear!(),
+			saveCreds
+		]
+		const messages: string[] = []
+		for (const call of calls) {
+			await call().catch((err: Error) => messages.push(err.message))
+		}
+
+		expect(messages).toHaveLength(calls.length)
+		expect(messages).not.toContain('This SQLite auth state is closed')
+	})
+
 	describe('when SQLite fails', () => {
 		const load = sqliteDriverLoaders[driver]
 		afterEach(() => {
@@ -327,14 +415,17 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			}
 		})
 
-		it('goes on after a change that the driver refused during a list', async () => {
-			const { state, close } = await useSqliteAuthState({ dbPath: ':memory:', driver })
+		it('goes on after a change that the driver refused during a query of the caller', async () => {
+			const Database = await failOn(() => undefined)
+			const database = new Database(':memory:')
+			const { state, close } = await useSqliteAuthState({ dbPath: ':memory:', database })
 			await state.keys.set({ session: { a: sampleSession(1), b: sampleSession(2) } })
-			for await (const id of state.keys.listIds!('session')) {
+			const rows = database.prepare('SELECT id FROM signal_keys').iterate() as unknown as Iterable<{ id: string }>
+			for (const { id } of rows) {
 				try {
 					await state.keys.set({ session: { [id]: sampleSession(3) } })
 				} catch {
-					// better-sqlite3 allows no change while it reads the list
+					// better-sqlite3 allows no change while it reads the rows
 				}
 			}
 
@@ -409,6 +500,40 @@ describeNodeSqlite('useSqliteAuthState across drivers', () => {
 		await state.keys.set({ session: { [jid]: sampleSession(0x07) } })
 		const got = await state.keys.get('session', [jid])
 		expect(Buffer.from(got[jid] as Uint8Array)).toEqual(Buffer.from([0x07]))
+		close()
+	})
+
+	it('makes no index on the type in a new file', async () => {
+		const DatabaseSync = await sqliteDriverLoaders['node:sqlite']()
+		const database: NodeSqliteDatabase = new DatabaseSync(':memory:')
+		const { close } = await useSqliteAuthStateBase({ dbPath: ':memory:', database })
+
+		// every new key would have to be added to it, and the primary key already finds the keys of a type
+		const indexes = database.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL")
+		expect(indexes.get()).toEqual({ n: 0 })
+		const plan = database.prepare('EXPLAIN QUERY PLAN SELECT id, value FROM signal_keys WHERE type = ?')
+		expect(plan.get('session')).toMatchObject({
+			detail: 'SEARCH signal_keys USING INDEX sqlite_autoindex_signal_keys_1 (type=?)'
+		})
+		close()
+	})
+
+	it('leaves the index on the type of an existing file, and keeps it up to date', async () => {
+		const DatabaseSync = await sqliteDriverLoaders['node:sqlite']()
+		const database: NodeSqliteDatabase = new DatabaseSync(':memory:')
+		await useSqliteAuthStateBase({ dbPath: ':memory:', database })
+		database.exec('CREATE INDEX signal_keys_type_idx ON signal_keys(type)')
+
+		const { state, close } = await useSqliteAuthStateBase({ dbPath: ':memory:', database })
+		await state.keys.set({ 'lid-mapping': { a: '1', b: '2', c: '3' }, session: { [jid]: sampleSession(1) } })
+		await state.keys.set({ 'lid-mapping': { a: null, b: '4' } })
+
+		const ids = database.prepare(
+			"SELECT group_concat(id) AS ids FROM (SELECT id FROM signal_keys INDEXED BY signal_keys_type_idx WHERE type = 'lid-mapping' ORDER BY id)"
+		)
+		expect(ids.get()).toEqual({ ids: 'b,c' })
+		expect(await state.keys.get('lid-mapping', ['a', 'b', 'c'])).toEqual({ b: '4', c: '3' })
+		expect(database.prepare('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' })
 		close()
 	})
 
