@@ -1995,12 +1995,13 @@ export const makeSocket = (config: SocketConfig) => {
 		ev.emit('creds.update', { me: { ...authState.creds.me!, lid: node.attrs.lid } })
 
 		status = 'open'
-		ev.emit('connection.update', { connection: 'open' })
-		settleConnect()
 		// Not at `open`: if the server drops every connection right after the login, the reconnect delays must still grow.
+		// Set up before the event, as a listener can throw.
 		void activeSettled.then(() => {
 			if (generation === connectionGeneration) reconnectAttempt = 0
 		})
+		ev.emit('connection.update', { connection: 'open' })
+		settleConnect()
 		void sendUnifiedSession()
 
 		// Validate our key-bundle against the server. The connection is open already, so nothing waits for it.

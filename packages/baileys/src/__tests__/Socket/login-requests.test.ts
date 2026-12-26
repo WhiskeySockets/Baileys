@@ -297,9 +297,10 @@ describe('the requests after a login', () => {
 	})
 
 	it.each([
-		['before `active` is answered', true, [1, 2, 3]],
-		['after `active` is answered', false, [1, 1, 1]]
-	])('count the reconnects if each connection ends %s', async (_, unanswered, expected) => {
+		['before `active` is answered', true, [1, 2, 3], false],
+		['after `active` is answered', false, [1, 1, 1], false],
+		['after `active` is answered, with a listener that throws', false, [1, 1, 1], true]
+	])('count the reconnects if each connection ends %s', async (_, unanswered, expected, throws) => {
 		const attempts: number[] = []
 		const reconnect = ({ attempt }: ReconnectContext) => {
 			attempts.push(attempt)
@@ -308,6 +309,9 @@ describe('the requests after a login', () => {
 
 		const { sock, login, hold, log, opened } = setup({ config: { autoConnect: false, reconnect } })
 		if (unanswered) hold('active')
+		sock.ev.on('connection.update', ({ connection }) => {
+			if (throws && connection === 'open') throw new Error('from the app')
+		})
 		const ws = sock.ws as unknown as FakeSocketClient
 		const connect = jest.spyOn(ws, 'connect')
 		void sock.connect().catch(() => {})
