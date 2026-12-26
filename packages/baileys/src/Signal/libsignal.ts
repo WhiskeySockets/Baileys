@@ -51,6 +51,7 @@ import type {
 import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
 import { generateSignalPubKey } from '../Utils/crypto'
 import { MISSING_KEYS_ERROR_TEXT } from '../Utils/decode-wa-message'
+import { beginHandshake, takeHandshakeTurn } from '../Utils/handshake-turns'
 import type { ILogger } from '../Utils/logger'
 import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser, jidDecode, jidEncode, WAJIDDomains } from '../WABinary'
 import { LIDMappingStore } from './lid-mapping'
@@ -224,7 +225,7 @@ export function makeLibSignalRepository(
 	const sharedStore = signalStore(auth, parsedKeys, readableRows)
 	const store = scopedSignalStore(sharedStore, 'default')
 	const statusStore = scopedSignalStore(sharedStore, 'status')
-	const options: SignalOptions = { logger }
+	const options: SignalOptions = { logger, beforeHandshake: () => beginHandshake(auth.keys) }
 
 	/**
 	 * The address the session rows live under: a PN address resolves to its
@@ -375,6 +376,8 @@ export function makeLibSignalRepository(
 				)
 			}
 
+			// before the locks and the reads, so that nothing is held or kept in memory while this waits
+			await takeHandshakeTurn(auth.keys)
 			if (!onlyIfMissing) return setUp()
 
 			// checked under the locks the setup takes, so two answers can't both set up a session

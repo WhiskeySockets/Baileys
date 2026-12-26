@@ -26,15 +26,6 @@ import type { DeviceListData, ParsedDeviceInfo, USyncQueryResultList } from '../
 import { Curve, generateSignalPubKey } from './crypto'
 import { encodeBigEndian } from './generics'
 
-function chunk<T>(array: T[], size: number): T[][] {
-	const chunks: T[][] = []
-	for (let i = 0; i < array.length; i += size) {
-		chunks.push(array.slice(i, i + size))
-	}
-
-	return chunks
-}
-
 /**
  * Builds the identity of an account's phone.
  *
@@ -215,46 +206,38 @@ export const parseAndInjectE2ESessions = async (
 		}
 	}
 
-	// Most of the work in repository.injectE2ESession is CPU intensive, not IO
-	// So Promise.all doesn't really help here,
-	// but blocks even loop if we're using it inside keys.transaction, and it makes it "sync" actually
-	// This way we chunk it in smaller parts and between those parts we can yield to the event loop
-	// It's rare case when you need to E2E sessions for so many users, but it's possible
-	const chunkSize = 100
-	const chunks = chunk(nodes, chunkSize)
-
-	for (const nodesChunk of chunks) {
-		for (const node of nodesChunk) {
-			let bundle: Parameters<typeof repository.injectE2ESession>[0]
-			try {
-				bundle = {
-					jid: node.attrs.jid!,
-					onlyIfMissing,
-					session: {
-						registrationId: getBinaryNodeChildUInt(node, 'registration', 4)!,
-						identityKey: generateSignalPubKey(getBinaryNodeChildBuffer(node, 'identity')!),
-						signedPreKey: extractKey(getBinaryNodeChild(node, 'skey')!)!,
-						preKey: extractKey(getBinaryNodeChild(node, 'key')!)!
-					}
+	// This is mostly CPU work. The repository lets the event loop go on in between (see handshake-turns), so one after
+	// the other is as fast as all at once.
+	for (const node of nodes) {
+		let bundle: Parameters<typeof repository.injectE2ESession>[0]
+		try {
+			bundle = {
+				jid: node.attrs.jid!,
+				onlyIfMissing,
+				session: {
+					registrationId: getBinaryNodeChildUInt(node, 'registration', 4)!,
+					identityKey: generateSignalPubKey(getBinaryNodeChildBuffer(node, 'identity')!),
+					signedPreKey: extractKey(getBinaryNodeChild(node, 'skey')!)!,
+					preKey: extractKey(getBinaryNodeChild(node, 'key')!)!
 				}
-			} catch (err) {
-				firstError ??= err
-				continue
+			}
+		} catch (err) {
+			firstError ??= err
+			continue
+		}
+
+		try {
+			await repository.injectE2ESession(bundle)
+			withoutKeys?.delete(bundle.jid)
+		} catch (err) {
+			// Keys that can't be used are a SignalError. Anything else is the store, which already retried for a while
+			// and would do so again for each device
+			if (!isSignalError(err)) {
+				withoutKeys?.clear()
+				throw err
 			}
 
-			try {
-				await repository.injectE2ESession(bundle)
-				withoutKeys?.delete(bundle.jid)
-			} catch (err) {
-				// Keys that can't be used are a SignalError. Anything else is the store, which already retried for a while
-				// and would do so again for each device
-				if (!isSignalError(err)) {
-					withoutKeys?.clear()
-					throw err
-				}
-
-				firstError ??= err
-			}
+			firstError ??= err
 		}
 	}
 

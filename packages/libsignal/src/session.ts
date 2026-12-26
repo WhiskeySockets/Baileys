@@ -217,6 +217,8 @@ export const decrypt = async (
 		'receiving',
 		async (snapshot, handle) => {
 			if (type === 'msg') return decryptWhisperWithSnapshot(snapshot, handle, ciphertext)
+			// a peer sends these until our first reply, so most come with a session that is there already
+			if (!snapshot.session && !snapshot.legacySession) await options.beforeHandshake?.()
 			try {
 				return await decryptPreKeyWithSnapshot(snapshot, handle, ciphertext)
 			} catch (error) {
@@ -246,8 +248,9 @@ export const processPreKeyBundle = async (
 	bundle: PreKeyBundle,
 	options: SignalOptions = {}
 ): Promise<void> => {
-	await runSession(store, address, options, 'sending', (snapshot, handle) =>
-		processBundleWithSnapshot(snapshot, handle, {
+	await runSession(store, address, options, 'sending', async (snapshot, handle) => {
+		await options.beforeHandshake?.()
+		return processBundleWithSnapshot(snapshot, handle, {
 			registrationId: bundle.registrationId,
 			identityKey: bundle.identityKey,
 			preKey: bundle.preKey ? { keyId: bundle.preKey.keyId, publicKey: bundle.preKey.publicKey } : undefined,
@@ -257,7 +260,7 @@ export const processPreKeyBundle = async (
 				signature: bundle.signedPreKey.signature
 			}
 		})
-	)
+	})
 }
 
 /** True when the stored row for `address` has a session that can send. */

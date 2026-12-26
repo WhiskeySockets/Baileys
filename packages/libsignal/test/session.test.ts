@@ -206,4 +206,39 @@ describe('errors', () => {
 		expect(read(await decrypt(bob.store(), aliceAddress, opener, { logger }))).toBe('fresh')
 		expect(warnings).toContain('stored session is unreadable, treating it as absent')
 	})
+
+	it('calls beforeHandshake only when a session starts, and waits for it', async () => {
+		const alice = new Party('alice')
+		const bob = new Party('bob')
+		const calls: string[] = []
+		const options = (name: string) => ({
+			beforeHandshake: async () => {
+				await new Promise(resolve => setImmediate(resolve))
+				// nothing has been calculated or saved yet
+				calls.push(`${name} ${alice.sessions.size}${bob.sessions.size}`)
+			}
+		})
+		await processPreKeyBundle(alice.store(), bobAddress, bob.bundle(1), options('bundle'))
+		const first = await encrypt(alice.store(), bobAddress, text('one'), options('encrypt'))
+		const second = await encrypt(alice.store(), bobAddress, text('two'), options('encrypt'))
+		expect(second.type).toBe('pkmsg')
+		await decrypt(bob.store(), aliceAddress, first, options('first'))
+		await decrypt(bob.store(), aliceAddress, second, options('second'))
+		const reply = await encrypt(bob.store(), aliceAddress, text('three'), options('encrypt'))
+		expect(read(await decrypt(alice.store(), bobAddress, reply, options('reply')))).toBe('three')
+		expect(calls).toEqual(['bundle 00', 'first 10'])
+	})
+
+	it('saves nothing when beforeHandshake fails', async () => {
+		const alice = new Party('alice')
+		const bob = new Party('bob')
+		const beforeHandshake = () => {
+			throw new Error('closed')
+		}
+
+		await expect(processPreKeyBundle(alice.store(), bobAddress, bob.bundle(1), { beforeHandshake })).rejects.toThrow(
+			'closed'
+		)
+		expect(alice.commits).toEqual([])
+	})
 })

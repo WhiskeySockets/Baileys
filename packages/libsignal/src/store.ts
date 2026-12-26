@@ -99,4 +99,11 @@ export type SignalOptions = {
 	/** Same choice for sender-key records. Defaults to `'legacy'`. */
 	senderKeyFormat?: 'legacy' | 'native'
 	logger?: SignalLogger
+	/**
+	 * Called before the long calculation that starts a session, from a bundle or from a `pkmsg` without a stored
+	 * session. An app with many accounts can wait here, so that many of them at once don't block the event loop. The
+	 * records of the session stay locked meanwhile, so it must not wait for anything that needs them. If it throws,
+	 * nothing is saved.
+	 */
+	beforeHandshake?(): MaybePromise<void>
 }
