@@ -7,7 +7,6 @@ import { proto } from 'protococktail'
 import type { AuthenticationCreds, AuthenticationState, SignalDataSet, SignalDataTypeMap } from '../Types'
 import { initAuthCreds } from './auth-utils'
 import { BufferJSON, delay } from './generics'
-import { fromStoredBytes, toStoredBytes } from './stored-key-codec'
 
 /** A live `better-sqlite3` database handle (the instance type, not the constructor). */
 type BetterSqliteDatabase = BetterSqlite3Module.Database
@@ -258,6 +257,13 @@ export const sqliteDriverLoaders = {
 const BETTER_SQLITE_HINT = 'install `better-sqlite3` (`npm install better-sqlite3`)'
 const NODE_SQLITE_HINT = "use Node's built-in `node:sqlite` (Node 22.13+ or 23.4+, no flag needed)"
 
+const hasOneRecord = (data: SignalDataSet) =>
+	Object.values(data).reduce((count, records) => count + Object.keys(records ?? {}).length, 0) === 1
+
+/** A trigger that the app added can make a statement fail and still keep its row. Only a transaction undoes that. */
+const hasTriggers = (db: SqliteConnection) =>
+	Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'trigger' LIMIT 1").get())
+
 const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
 const withCause = (message: string, cause: unknown): Error => Object.assign(new Error(message), { cause })
@@ -396,6 +402,48 @@ CREATE TABLE IF NOT EXISTS signal_keys (
 CREATE INDEX IF NOT EXISTS signal_keys_type_idx ON signal_keys(type);
 `
 
+const LIST_PAGE_SIZE = 256
+
+/** One page of a listing, from an ID on. */
+const listPage = (columns: string, table: string, where: string) =>
+	`SELECT ${columns} FROM ${table} WHERE ${where} AND id >= CAST(? AS TEXT) ORDER BY id LIMIT ${LIST_PAGE_SIZE}`
+
+/**
+ * The lowest ID that can come after a full page. It is read as bytes, because some drivers cut a text at a NUL character
+ * or replace broken Unicode. The next page could then be the same one again and again.
+ */
+const listNext = (table: string, where: string) =>
+	`SELECT CAST(id || char(0) AS BLOB) AS start FROM ${table}
+		WHERE ${where} AND id >= CAST(? AS TEXT) ORDER BY id LIMIT 1 OFFSET ${LIST_PAGE_SIZE - 1}`
+
+/** Reads page by page, because better-sqlite3 refuses every change on a connection that has a query open. */
+function* readPages<Row extends { id: string }>(
+	page: SqliteStatement,
+	next: SqliteStatement,
+	params: string[],
+	assertUsable: () => void
+): Generator<Row> {
+	let start: string | Uint8Array | undefined = ''
+	while (start !== undefined) {
+		assertUsable()
+		const rows: Row[] = []
+		let nextStart: Uint8Array | undefined
+		for (const row of page.iterate(...params, start)) {
+			// asked before the page is read to its end, so another process can't change the records in between
+			if (rows.push(row as Row) === LIST_PAGE_SIZE) {
+				nextStart = (next.get(...params, start) as { start: Uint8Array }).start
+			}
+		}
+
+		start = nextStart
+		for (const row of rows) {
+			// a change made since the last row may have failed
+			assertUsable()
+			yield row
+		}
+	}
+}
+
 /** One size, so that one prepared statement serves lists of any length. */
 const IDS_PER_SELECT = 64
 
@@ -411,27 +459,27 @@ const isStorable = (id: string) => !id.includes('\0') && !/\p{Surrogate}/u.test(
  * Reads the stored values, in the order of `ids`. Many are read with one statement, which finds out whose value a row
  * has from the ID SQLite returns. So if that can't be trusted for one of them, all are read one by one.
  */
-const readValues = <Value = string>(
+const readValues = (
 	ids: string[],
 	selectOne: (id: string) => unknown,
 	selectMany: (ids: string[]) => Iterable<unknown>
-): [id: string, value: Value][] => {
-	const values: [string, Value][] = []
+): [id: string, value: string][] => {
+	const values: [string, string][] = []
 	if (ids.length < MIN_IDS_FOR_SELECT_MANY || !ids.every(isStorable)) {
 		for (const id of ids) {
-			const row = selectOne(id) as { value: Value } | undefined
+			const row = selectOne(id) as { value: string } | undefined
 			if (row) values.push([id, row.value])
 		}
 
 		return values
 	}
 
-	const found = new Map<string, Value>()
+	const found = new Map<string, string>()
 	for (let i = 0; i < ids.length; i += IDS_PER_SELECT) {
 		const some = ids.slice(i, i + IDS_PER_SELECT)
 		// The statement always takes the same number of IDs. One that is there twice gives its row once.
 		while (some.length < IDS_PER_SELECT) some.push(some[0]!)
-		for (const { id, value } of selectMany(some) as Iterable<{ id: string; value: Value }>) found.set(id, value)
+		for (const { id, value } of selectMany(some) as Iterable<{ id: string; value: string }>) found.set(id, value)
 	}
 
 	for (const id of ids) {
@@ -514,8 +562,9 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 				'INSERT INTO signal_keys (type, id, value) VALUES (?, ?, ?) ON CONFLICT(type, id) DO UPDATE SET value = excluded.value'
 			),
 			keyDelete: db.prepare('DELETE FROM signal_keys WHERE type = ? AND id = ?'),
-			keyListIds: db.prepare('SELECT id FROM signal_keys WHERE type = ?'),
-			keyList: db.prepare('SELECT id, value FROM signal_keys WHERE type = ?'),
+			keyListIds: db.prepare(listPage('id', 'signal_keys', 'type = ?')),
+			keyList: db.prepare(listPage('id, value', 'signal_keys', 'type = ?')),
+			keyListNext: db.prepare(listNext('signal_keys', 'type = ?')),
 			clearKeys: db.prepare('DELETE FROM signal_keys')
 		}
 
@@ -531,11 +580,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 
 		const creds = loadCreds()
 
-		// One BEGIN IMMEDIATE transaction per `set` call covers every type +
-		// every id at once. The write lock is taken up front, so the whole
-		// call either gets the lock or fails fast, without leaving the
-		// caller mid-write.
-		const applySetTx = db.immediateTransaction((data: SignalDataSet) => {
+		const applySet = (data: SignalDataSet) => {
 			for (const category in data) {
 				const type = category as keyof SignalDataTypeMap
 				const bucket = data[type]
@@ -549,13 +594,22 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 					}
 				}
 			}
-		})
+		}
+
+		// One BEGIN IMMEDIATE transaction per `set` call covers every type +
+		// every id at once. The write lock is taken up front, so the whole
+		// call either gets the lock or fails fast, without leaving the
+		// caller mid-write.
+		const applySetTx = db.immediateTransaction(applySet)
+		// On the app's connection a single statement is only committed once a statement of the app that still runs has ended.
+		const needsTransaction = !ownsDb || hasTriggers(db)
 
 		// `db` is captured by `close` below; the non-null narrowing inside this
 		// successful-init branch is local.
 		const handle = db
 		const given = opts.database as { inTransaction?: boolean; isTransaction?: boolean } | undefined
 		let hasFailed = false
+		let isClosed = false
 		let failure: unknown
 		const assertUsable = () => {
 			if (hasFailed) {
@@ -565,6 +619,15 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 				)
 			}
 		}
+
+		/** A listing may still have records of its page, for which the driver has no error. */
+		const assertListable = () => {
+			assertUsable()
+			if (isClosed) throw new Error('This SQLite auth state is closed')
+		}
+
+		const pages = <Row extends { id: string }>(statement: SqliteStatement, type: string) =>
+			readPages<Row>(statement, stmts.keyListNext, [type], assertListable)
 
 		// After a change that can't be undone, its transaction is still open. The next one would become a part of it and
 		// look saved, and all of them would be lost when the file is closed.
@@ -615,7 +678,8 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 						return out
 					},
 					set: async data => {
-						change(() => applySetTx(data))
+						// one statement is a transaction of its own, with the same lock and the same wait for it
+						change(() => (needsTransaction || !hasOneRecord(data) ? applySetTx : applySet)(data))
 					},
 					clear: async () => {
 						change(() => stmts.clearKeys.run())
@@ -623,10 +687,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 					list: async function* <T extends keyof SignalDataTypeMap>(
 						type: T
 					): AsyncIterable<readonly [string, SignalDataTypeMap[T]]> {
-						assertUsable()
-						for (const row of stmts.keyList.iterate(type) as Iterable<{ id: string; value: string }>) {
-							// a change made since the last row may have failed
-							assertUsable()
+						for (const row of pages<{ id: string; value: string }>(stmts.keyList, type)) {
 							let value: any = JSON.parse(row.value, BufferJSON.reviver)
 							if (type === 'app-state-sync-key' && value) {
 								value = proto.Message.AppStateSyncKeyData.fromObject(value)
@@ -636,11 +697,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 						}
 					},
 					listIds: async function* <T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string> {
-						assertUsable()
-						for (const row of stmts.keyListIds.iterate(type) as Iterable<{ id: string }>) {
-							assertUsable()
-							yield row.id
-						}
+						for (const { id } of pages(stmts.keyListIds, type)) yield id
 					}
 				}
 			},
@@ -650,6 +707,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 			close: () => {
 				// our own connection is closed by then
 				if (!hasFailed || !ownsDb) handle.close()
+				isClosed = true
 			}
 		}
 	} catch (err) {
@@ -676,76 +734,52 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 
 // The names differ from the tables of `useSqliteAuthState()`, so both can use one file.
 // `source` is the `fingerprintOf` the account that was imported.
-//
-// SQLite writes whole pages of 4 KB, and nearly all that a save costs is the number of pages. So the keys are sorted in
-// a way that puts what one message changes next to each other: by account, then by contact. `WITHOUT ROWID` makes the
-// sorted table the only one. Otherwise each new key changes a page of the table and one of its index.
-//
-// Without `IF NOT EXISTS`, so that old tables are never copied into new ones that already have accounts.
 const CREATE_STORE_SCHEMA_SQL = `
-CREATE TABLE baileys_creds (
+CREATE TABLE IF NOT EXISTS baileys_accounts (
   account_id TEXT PRIMARY KEY,
   value TEXT NOT NULL,
   source TEXT
 );
-CREATE TABLE baileys_account_numbers (
-  number INTEGER PRIMARY KEY,
-  account_id TEXT NOT NULL UNIQUE
-);
-CREATE TABLE baileys_keys (
-  account INTEGER NOT NULL,
-  area INTEGER NOT NULL,
-  id TEXT NOT NULL,
+CREATE TABLE IF NOT EXISTS baileys_account_keys (
+  account_id TEXT NOT NULL,
   type TEXT NOT NULL,
-  value NOT NULL,
-  PRIMARY KEY (account, area, id, type)
-) WITHOUT ROWID;
+  id TEXT NOT NULL,
+  value TEXT NOT NULL,
+  PRIMARY KEY (account_id, type, id)
+);
 `
 
 /**
- * Where the keys of a type are. The types that belong to a contact share an area, because their IDs start with the
- * contact. Pairs have their own, as a group brings many at once and they are small. Files of users have these numbers
- * and letters, so they can't change, and a type can't be added without moving the rows it has in `OTHER_AREA`. A new
- * kind of row for the types that are here only needs a new letter: rows with an unknown one are left alone until all
- * keys of the account are deleted.
+ * The types whose records always stay small. Their table has no row IDs, so a new record changes one page of the file. In
+ * the other table it changes two, because an index has its key once more. But without row IDs, a record of more than about
+ * 1,000 bytes takes a second page each time it changes, and sessions and group keys grow past that.
+ *
+ * To add a type here, also move its records in the files that people have.
  */
-const PLACES = new Map<string, readonly [area: number, type: string]>([
-	['session', [0, 's']],
-	['identity-key', [0, 'i']],
-	['device-list', [0, 'd']],
-	['tctoken', [0, 't']],
-	['message-secret', [0, 'm']],
-	['lid-mapping', [1, 'l']],
-	['sender-key', [2, 'k']],
-	['sender-key-memory', [2, 'm']],
-	['pre-key', [3, 'p']]
+const SMALL_TYPES: ReadonlySet<string> = new Set<keyof SignalDataTypeMap>([
+	'message-secret',
+	'pre-key',
+	'identity-key',
+	'lid-mapping',
+	'device-list',
+	'tctoken'
 ])
-const OTHER_AREA = 4
 
-const placeOf = (type: string): readonly [area: number, type: string] => PLACES.get(type) ?? [OTHER_AREA, type]
+const SMALL_TYPES_SQL = [...SMALL_TYPES].map(type => `'${type}'`).join(', ')
 
-/** Picks a value for each type in {@link PLACES}, in SQL. */
-const caseOfType = (pick: (place: readonly [area: number, type: string]) => string, other: string) =>
-	`CASE type ${[...PLACES].map(([type, place]) => `WHEN '${type}' THEN ${pick(place)}`).join(' ')} ELSE ${other} END`
-
-/**
- * The tables of the first revisions with `openSqliteAuthStore()`, and how to copy them. No release had them. The keys
- * stay JSON until they are saved again. Bytes were never valid there, and as text they are refused as before.
- */
-const OLD_TABLES = new Map([
-	[
-		'baileys_accounts',
-		'INSERT INTO baileys_creds (account_id, value, source) SELECT account_id, value, source FROM baileys_accounts'
-	],
-	[
-		'baileys_account_keys',
-		`INSERT INTO baileys_account_numbers (account_id) SELECT DISTINCT account_id FROM baileys_account_keys;
-		INSERT INTO baileys_keys (account, area, id, type, value)
-			SELECT number, ${caseOfType(([area]) => `${area}`, `${OTHER_AREA}`)}, id, ${caseOfType(([, type]) => `'${type}'`, 'type')},
-				CAST(value AS TEXT)
-			FROM baileys_account_keys JOIN baileys_account_numbers USING (account_id) ORDER BY 1, 2, 3, 4`
-	]
-])
+// The first files had all types in one table. Of two processes that move them at once, the second one finds none.
+const CREATE_SMALL_KEYS_SQL = `
+CREATE TABLE IF NOT EXISTS baileys_account_small_keys (
+  account_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  id TEXT NOT NULL,
+  value TEXT NOT NULL,
+  PRIMARY KEY (account_id, type, id)
+) WITHOUT ROWID;
+INSERT INTO baileys_account_small_keys (account_id, type, id, value)
+  SELECT account_id, type, id, value FROM baileys_account_keys WHERE type IN (${SMALL_TYPES_SQL}) ORDER BY 1, 2, 3;
+DELETE FROM baileys_account_keys WHERE type IN (${SMALL_TYPES_SQL});
+`
 
 /**
  * A checkpoint copies pages of every account and stops all of them meanwhile.
@@ -753,11 +787,8 @@ const OLD_TABLES = new Map([
  */
 const STORE_CHECKPOINT_PAGES = 250
 
-const LIST_PAGE_SIZE = 256
-
-const LOCK_RETRY_MS = 20
+const WAL_RETRY_MS = 20
 const WAL_MAX_WAIT_MS = 5000
-const MOVE_MAX_WAIT_MS = 120_000
 
 const assertAccountId = (accountId: string): void => {
 	if (typeof accountId !== 'string' || accountId === '' || !isStorable(accountId)) {
@@ -774,16 +805,6 @@ const decodeValue = <T extends keyof SignalDataTypeMap>(type: T, text: string): 
 	return value
 }
 
-/** `openSqliteAuthStore()` saves bytes for what a message changes, and JSON for everything else. */
-const encodeStored = (type: string, value: unknown): string | Uint8Array =>
-	toStoredBytes(type, value) ?? JSON.stringify(value, BufferJSON.replacer)
-
-const decodeStored = <T extends keyof SignalDataTypeMap>(type: T, stored: string | Uint8Array): SignalDataTypeMap[T] =>
-	typeof stored === 'string' ? decodeValue(type, stored) : (fromStoredBytes(stored) as SignalDataTypeMap[T])
-
-/** Whether something failed because another connection is writing to the file. */
-const isLocked = (err: unknown): boolean => /locked|busy/i.test(errorMessage(err))
-
 /**
  * Switches a file to WAL. While another process does the same to a new file,
  * SQLite reports it as locked at once, without waiting for `busy_timeout`.
@@ -795,8 +816,8 @@ const enableWal = async (db: SqliteConnection): Promise<void> => {
 			db.exec('PRAGMA journal_mode = WAL')
 			return
 		} catch (err) {
-			if (performance.now() >= deadline || !isLocked(err)) throw err
-			await delay(LOCK_RETRY_MS)
+			if (performance.now() >= deadline || !/locked|busy/i.test(errorMessage(err))) throw err
+			await delay(WAL_RETRY_MS)
 		}
 	}
 }
@@ -821,105 +842,36 @@ const isInTransaction = (db: SqliteConnection): boolean | 'ours' => {
 	}
 }
 
-const prepareStoreStatements = (db: SqliteConnection) => ({
-	loadAccount: db.prepare('SELECT value, source FROM baileys_creds WHERE account_id = ?'),
-	saveCreds: db.prepare(
-		'INSERT INTO baileys_creds (account_id, value) VALUES (?, ?) ON CONFLICT(account_id) DO UPDATE SET value = excluded.value'
-	),
-	importCreds: db.prepare('INSERT INTO baileys_creds (account_id, value, source) VALUES (?, ?, ?)'),
-	deleteCreds: db.prepare('DELETE FROM baileys_creds WHERE account_id = ?'),
-	listAccounts: db.prepare('SELECT account_id FROM baileys_creds ORDER BY account_id'),
-	get: db.prepare('SELECT value FROM baileys_keys WHERE account = ? AND area = ? AND type = ? AND id = ?'),
+const prepareKeyStatements = (db: SqliteConnection, table: string) => ({
+	get: db.prepare(`SELECT value FROM ${table} WHERE account_id = ? AND type = ? AND id = ?`),
 	getMany: db.prepare(
-		`SELECT id, value FROM baileys_keys WHERE account = ? AND area = ? AND type = ? AND id IN (${ID_PLACEHOLDERS})`
+		`SELECT id, value FROM ${table} WHERE account_id = ? AND type = ? AND id IN (${ID_PLACEHOLDERS})`
 	),
 	set: db.prepare(
-		'INSERT INTO baileys_keys (account, area, type, id, value) VALUES (?, ?, ?, ?, ?) ON CONFLICT(account, area, id, type) DO UPDATE SET value = excluded.value'
+		`INSERT INTO ${table} (account_id, type, id, value) VALUES (?, ?, ?, ?) ON CONFLICT(account_id, type, id) DO UPDATE SET value = excluded.value`
 	),
-	delete: db.prepare('DELETE FROM baileys_keys WHERE account = ? AND area = ? AND type = ? AND id = ?'),
-	hasKeys: db.prepare('SELECT 1 FROM baileys_keys WHERE account = ? LIMIT 1'),
-	clear: db.prepare('DELETE FROM baileys_keys WHERE account = ?'),
-	list: db.prepare(
-		`SELECT id, value FROM baileys_keys WHERE account = ? AND area = ? AND type = ? AND id >= ? ORDER BY id LIMIT ${LIST_PAGE_SIZE}`
-	),
-	listIds: db.prepare(
-		`SELECT id FROM baileys_keys WHERE account = ? AND area = ? AND type = ? AND id >= ? ORDER BY id LIMIT ${LIST_PAGE_SIZE}`
-	)
+	delete: db.prepare(`DELETE FROM ${table} WHERE account_id = ? AND type = ? AND id = ?`),
+	clear: db.prepare(`DELETE FROM ${table} WHERE account_id = ?`),
+	list: db.prepare(listPage('id, value', table, 'account_id = ? AND type = ?')),
+	listIds: db.prepare(listPage('id', table, 'account_id = ? AND type = ?')),
+	listNext: db.prepare(listNext(table, 'account_id = ? AND type = ?'))
 })
 
-/**
- * The number that stands for an account in the key table, if it has one. It is never deleted, not even with the account:
- * another process can still have that open, and must not write into the one that would get the number next.
- */
-const findNumber = (db: SqliteConnection, accountId: string): number | undefined =>
-	(
-		db.prepare('SELECT number FROM baileys_account_numbers WHERE account_id = ?').get(accountId) as
-			| { number: number }
-			| undefined
-	)?.number
-
-/** Like {@link findNumber}, but gives a new account its number. */
-const takeNumber = (db: SqliteConnection, accountId: string): number => {
-	db.prepare('INSERT INTO baileys_account_numbers (account_id) VALUES (?) ON CONFLICT(account_id) DO NOTHING').run(
-		accountId
-	)
-	return findNumber(db, accountId)!
-}
-
-/**
- * Creates the tables, and moves what an earlier revision saved into them. All of it happens or nothing. A process that
- * still runs such a revision fails from then on, also when it saves credentials: it would go on with a login whose keys
- * change elsewhere.
- *
- * A view in place of each old table keeps such a revision from creating it, also in a new file. It would find none of the
- * accounts and pair them again, and the keys of two logins can't be put together.
- */
-const prepareStoreSchema = async (db: SqliteConnection, dbPath: string): Promise<void> => {
-	const names = ['baileys_keys', ...OLD_TABLES.keys()].map(name => `'${name}'`).join()
-	const select = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (${names})`)
-	/** The old tables that are left, none for a new file, or `undefined` when the file is ready. */
-	const findOld = (): string[] | undefined => {
-		const found = ([...select.iterate()] as { name: string }[]).map(({ name }) => name)
-		const old = found.filter(name => OLD_TABLES.has(name))
-		// the new tables are created together, so one of them stands for all
-		return old.length === 0 && found.length > 0 ? undefined : old
-	}
-
-	const prepare = db.immediateTransaction(() => {
-		// another process may have been faster
-		const old = findOld()
-		if (!old) return
-		db.exec(CREATE_STORE_SCHEMA_SQL)
-		for (const [name, copy] of OLD_TABLES) {
-			if (old.includes(name)) {
-				db.exec(copy)
-				db.exec(`DROP TABLE ${name}`)
-			}
-
-			db.exec(`CREATE VIEW ${name} AS SELECT 'The accounts are in the other baileys_ tables' AS note`)
-		}
-	})
-	const deadline = performance.now() + MOVE_MAX_WAIT_MS
-	// finding out doesn't have to wait for other processes
-	for (let old = findOld(); old; old = findOld()) {
-		try {
-			prepare(undefined)
-		} catch (err) {
-			if (old.length === 0) throw err
-			// each try waits for `busy_timeout`, which is too short when another process moves the keys of many accounts
-			if (!isLocked(err) || performance.now() >= deadline) {
-				throw withCause(
-					`${dbPath} was made by an earlier revision of Baileys. It has to be converted once, and that failed: ` +
-						`${errorMessage(err)}. Nothing was changed. The file, the -wal and -shm files next to it and their folder ` +
-						'have to be writable, and the disk needs free space for three more copies of the file.',
-					err
-				)
-			}
-
-			await delay(LOCK_RETRY_MS)
-		}
-	}
-}
+const prepareStoreStatements = (db: SqliteConnection) => ({
+	loadAccount: db.prepare('SELECT value, source FROM baileys_accounts WHERE account_id = ?'),
+	saveCreds: db.prepare(
+		'INSERT INTO baileys_accounts (account_id, value) VALUES (?, ?) ON CONFLICT(account_id) DO UPDATE SET value = excluded.value'
+	),
+	importCreds: db.prepare('INSERT INTO baileys_accounts (account_id, value, source) VALUES (?, ?, ?)'),
+	deleteCreds: db.prepare('DELETE FROM baileys_accounts WHERE account_id = ?'),
+	listAccounts: db.prepare('SELECT account_id FROM baileys_accounts ORDER BY account_id'),
+	hasKeys: db.prepare(
+		`SELECT 1 FROM baileys_account_keys WHERE account_id = ?
+			UNION ALL SELECT 1 FROM baileys_account_small_keys WHERE account_id = ? LIMIT 1`
+	),
+	keys: prepareKeyStatements(db, 'baileys_account_keys'),
+	smallKeys: prepareKeyStatements(db, 'baileys_account_small_keys')
+})
 
 type AccountRows = { creds: string; keys: { type: string; id: string; value: string }[] }
 
@@ -1011,13 +963,6 @@ const fingerprintOf = ({ creds, keys }: AccountRows): string => {
 	return hash.digest('hex')
 }
 
-/** What to save for the JSON of a record that `readOneAccount()` could decode. */
-const toStored = (type: string, json: string): string | Uint8Array => {
-	// `BufferJSON.reviver` takes most of the time. A session that has something for it to change stays JSON anyway.
-	const reviver = type === 'session' ? undefined : BufferJSON.reviver
-	return toStoredBytes(type, JSON.parse(json, reviver)) ?? json
-}
-
 /** The accounts of one SQLite file, see {@link openSqliteAuthStore}. */
 export interface SqliteAuthStore {
 	/**
@@ -1041,7 +986,6 @@ export interface SqliteAuthStore {
 	/**
 	 * Deletes the credentials and all keys of an account. States of it that this store has open refuse every call from
 	 * then on. Another store or process that has the account open doesn't notice. The account has to be paired again.
-	 * Its ID stays in the file.
 	 *
 	 * @param accountId - the account to delete
 	 * @returns whether there was anything to delete
@@ -1076,11 +1020,10 @@ export interface SqliteAuthStore {
 /** An account that is open, with the `creds` all its states share. */
 type OpenAccount = {
 	creds: AuthenticationCreds
-	/** See {@link findNumber}. It is only kept once it is saved. */
-	number: number | undefined
 	states: number
 	/** Counts the saved changes. */
 	changes: number
+	isDeleted: boolean
 }
 
 /**
@@ -1113,7 +1056,11 @@ export async function openSqliteAuthStore(opts: {
 		await enableWal(db)
 		db.exec('PRAGMA synchronous = NORMAL')
 		db.exec(`PRAGMA wal_autocheckpoint = ${STORE_CHECKPOINT_PAGES}`)
-		await prepareStoreSchema(db, dbPath)
+		db.exec(CREATE_STORE_SCHEMA_SQL)
+		if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'baileys_account_small_keys'").get()) {
+			db.immediateTransaction(() => db.exec(CREATE_SMALL_KEYS_SQL))(undefined)
+		}
+
 		return makeSqliteAuthStore(db, dbPath)
 	} catch (err) {
 		db.close()
@@ -1123,6 +1070,7 @@ export async function openSqliteAuthStore(opts: {
 
 const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthStore => {
 	const statements = prepareStoreStatements(db)
+	const statementsFor = (type: string) => (SMALL_TYPES.has(type) ? statements.smallKeys : statements.keys)
 	const openAccounts = new Map<string, OpenAccount>()
 	let isStoreClosed = false
 	let failure: Error | undefined
@@ -1154,49 +1102,42 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 		}
 	}
 
-	const applySet = db.immediateTransaction(
-		([number, writes]: [number, [type: string, id: string, value: string | Uint8Array | null][]]) => {
-			for (const [type, id, value] of writes) {
-				const [area, code] = placeOf(type)
-				if (value === null) {
-					statements.delete.run(number, area, code, id)
-				} else {
-					statements.set.run(number, area, code, id, value)
-				}
+	const applySet = ([accountId, writes]: [string, [type: string, id: string, value: string | null][]]) => {
+		for (const [type, id, value] of writes) {
+			if (value === null) {
+				statementsFor(type).delete.run(accountId, type, id)
+			} else {
+				statementsFor(type).set.run(accountId, type, id, value)
 			}
 		}
-	)
+	}
+
+	const applySetTx = db.immediateTransaction(applySet)
+	const needsTransaction = hasTriggers(db)
+
+	const clearKeys = (accountId: string) => {
+		statements.keys.clear.run(accountId)
+		statements.smallKeys.clear.run(accountId)
+	}
+
+	const clearKeysTx = db.immediateTransaction(clearKeys)
 
 	const removeAccount = db.immediateTransaction((accountId: string) => {
 		statements.deleteCreds.run(accountId)
-		const number = findNumber(db, accountId)
-		if (number !== undefined) statements.clear.run(number)
+		clearKeys(accountId)
 	})
-
-	const hasKeys = (accountId: string): boolean => {
-		const number = findNumber(db, accountId)
-		return number !== undefined && Boolean(statements.hasKeys.get(number))
-	}
 
 	const loadCreds = (accountId: string): AuthenticationCreds => {
 		const row = statements.loadAccount.get(accountId) as { value: string } | undefined
 		return row ? decodeCreds(row.value) : initAuthCreds()
 	}
 
-	const changeAccount = (account: OpenAccount, run: () => void) => {
-		change(run)
-		account.changes++
-	}
-
-	/** Without a number nothing was saved yet. Another process can do that at any time, so it is looked for again. */
-	const numberOf = (account: OpenAccount, accountId: string) => (account.number ??= findNumber(db, accountId))
-
 	const openState = (accountId: string): Awaited<ReturnType<typeof useSqliteAuthState>> => {
 		const account = openAccounts.get(accountId) ?? {
 			creds: loadCreds(accountId),
-			number: findNumber(db, accountId),
 			states: 0,
-			changes: 0
+			changes: 0,
+			isDeleted: false
 		}
 		openAccounts.set(accountId, account)
 		account.states++
@@ -1208,9 +1149,7 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 		const assertOpen = () => {
 			assertStoreOpen()
 			if (isClosed) throw new Error('This SQLite auth state is closed')
-			// it stays in the map while one of its states is open
-			if (openAccounts.get(accountId) !== account)
-				throw new Error('This account was deleted from the SQLite auth store')
+			if (account.isDeleted) throw new Error('This account was deleted from the SQLite auth store')
 		}
 
 		/**
@@ -1229,25 +1168,14 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 			return encoded
 		}
 
-		/** Reads page by page, because better-sqlite3 refuses changes by any account while a query is still open. */
-		function* pages<Row extends { id: string }>(statement: SqliteStatement, type: string): Generator<Row> {
-			assertOpen()
-			const number = numberOf(account, accountId)
-			if (number === undefined) return
-			const place = placeOf(type)
-			let last: string | undefined
-			while (true) {
-				assertOpen()
-				const rows = [...statement.iterate(number, ...place, last ?? '')] as Row[]
-				for (const row of rows) {
-					assertOpen()
-					// a page starts with the last record of the one before
-					if (row.id !== last) yield row
-				}
+		const changeAccount = (run: () => void) => {
+			change(run)
+			account.changes++
+		}
 
-				if (rows.length < LIST_PAGE_SIZE) return
-				last = rows[rows.length - 1]!.id
-			}
+		const pages = <Row extends { id: string }>(columns: 'list' | 'listIds', type: string) => {
+			const { [columns]: page, listNext } = statementsFor(type)
+			return readPages<Row>(page, listNext, [accountId, type], assertOpen)
 		}
 
 		return {
@@ -1256,67 +1184,60 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 				keys: {
 					get: async (type, ids) => {
 						assertOpen()
-						const number = numberOf(account, accountId)
-						if (number === undefined) return {}
-						const place = placeOf(type)
-						const found = readValues<string | Uint8Array>(
+						const { get, getMany } = statementsFor(type)
+						const found = readValues(
 							// nothing is ever saved under the others
 							ids.filter(isStorable),
-							id => statements.get.get(number, ...place, id),
-							some => statements.getMany.iterate(number, ...place, ...some)
+							id => get.get(accountId, type, id),
+							some => getMany.iterate(accountId, type, ...some)
 						)
 						// unlike an assignment, this also works for the ID `__proto__`
-						return Object.fromEntries(found.map(([id, value]) => [id, decodeStored(type, value)]))
+						return Object.fromEntries(found.map(([id, value]) => [id, decodeValue(type, value)]))
 					},
 					set: async data => {
 						// before the transaction, so that a value that can't be encoded never starts one
 						const writes = encode(() => {
-							const all: [string, string, string | Uint8Array | null][] = []
+							const all: [string, string, string | null][] = []
 							for (const [type, records] of Object.entries(data)) {
 								for (const [id, value] of Object.entries(records ?? {})) {
 									if (!isStorable(id))
 										throw new Error(`The ID of a ${type} record has a NUL character or broken Unicode`)
-									all.push([type, id, value === null ? null : encodeStored(type, value)])
+									all.push([type, id, value === null ? null : JSON.stringify(value, BufferJSON.replacer)])
 								}
 							}
 
 							return all
 						})
-						if (writes.length === 0) return
-						changeAccount(account, () => {
-							// in a transaction of its own, so that an undone change can't leave a number that nobody has
-							account.number ??= takeNumber(db, accountId)
-							applySet([account.number, writes])
-						})
+						// one statement is a transaction of its own, with the same lock and the same wait for it
+						if (writes.length > 0) {
+							changeAccount(() => (needsTransaction || writes.length > 1 ? applySetTx : applySet)([accountId, writes]))
+						}
 					},
 					clear: async () => {
 						assertOpen()
-						changeAccount(account, () => {
-							const number = numberOf(account, accountId)
-							if (number !== undefined) statements.clear.run(number)
-						})
+						changeAccount(() => clearKeysTx(accountId))
 					},
 					list: async function* <T extends keyof SignalDataTypeMap>(
 						type: T
 					): AsyncIterable<readonly [string, SignalDataTypeMap[T]]> {
-						for (const row of pages<{ id: string; value: string | Uint8Array }>(statements.list, type)) {
-							yield [row.id, decodeStored(type, row.value)] as const
+						for (const row of pages<{ id: string; value: string }>('list', type)) {
+							yield [row.id, decodeValue(type, row.value)] as const
 						}
 					},
 					listIds: async function* <T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string> {
-						for (const { id } of pages(statements.listIds, type)) yield id
+						for (const { id } of pages('listIds', type)) yield id
 					}
 				}
 			},
 			saveCreds: async () => {
 				const value = encode(() => JSON.stringify(creds, BufferJSON.replacer))
-				changeAccount(account, () => statements.saveCreds.run(accountId, value))
+				changeAccount(() => statements.saveCreds.run(accountId, value))
 			},
 			close: () => {
 				if (isClosed) return
 				isClosed = true
 				// after a deletion the ID can belong to a new account
-				if (--account.states === 0 && openAccounts.get(accountId) === account) openAccounts.delete(accountId)
+				if (--account.states === 0 && !account.isDeleted) openAccounts.delete(accountId)
 			}
 		}
 	}
@@ -1334,9 +1255,14 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 		deleteAccount: async accountId => {
 			assertAccountId(accountId)
 			assertStoreOpen()
-			const exists = Boolean(statements.loadAccount.get(accountId)) || hasKeys(accountId)
+			const exists = Boolean(statements.loadAccount.get(accountId) ?? statements.hasKeys.get(accountId, accountId))
 			change(() => removeAccount(accountId))
-			openAccounts.delete(accountId)
+			const account = openAccounts.get(accountId)
+			if (account) {
+				account.isDeleted = true
+				openAccounts.delete(accountId)
+			}
+
 			return exists
 		},
 		importAccount: async source => {
@@ -1354,7 +1280,7 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 					throw new Error(`"${accountId}" is open in this store. Import an account before you open it.`)
 				}
 
-				if (existing || hasKeys(accountId)) {
+				if (existing || statements.hasKeys.get(accountId, accountId)) {
 					throw new Error(
 						`"${accountId}" is already in this store, and ${source.dbPath} is not what was copied there. If you want the ` +
 							'account from the old file, call `deleteAccount()` and import it again. Otherwise keep using the one in the store.'
@@ -1362,10 +1288,7 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 				}
 
 				statements.importCreds.run(accountId, rows.creds, fingerprint)
-				// not kept, as it goes when this transaction is undone
-				const number = takeNumber(db, accountId)
-				for (const { type, id, value } of rows.keys)
-					statements.set.run(number, ...placeOf(type), id, toStored(type, value))
+				for (const { type, id, value } of rows.keys) statementsFor(type).set.run(accountId, type, id, value)
 				migrated = true
 			})
 			// The caller may delete the old file next, so the copy has to be on the disk.

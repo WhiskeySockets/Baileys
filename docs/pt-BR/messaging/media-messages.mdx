@@ -17,6 +17,21 @@ type WAMediaUpload = Buffer | { url: URL | string } | { stream: Readable }
 
 ### Imagem
 
+<div className="wa-pictures">
+  <Frame caption="Imagem">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/image/android-light.webp" alt="Uma foto de uma caneca com legenda" width="360" height="259" />
+        <img className="hidden dark:block" src="/images/messages/image/android-dark.webp" alt="Uma foto de uma caneca com legenda" width="360" height="259" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/image/web-light.webp" alt="Uma foto de uma caneca com legenda" width="440" height="306" />
+        <img className="hidden dark:block" src="/images/messages/image/web-dark.webp" alt="Uma foto de uma caneca com legenda" width="440" height="306" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(
     jid,
@@ -32,6 +47,33 @@ await sock.sendMessage(
 Quando a imagem é um JPEG progressivo com pelo menos três scans, o Baileys calcula `scansSidecar` e `scanLengths` durante a criptografia, para que quem recebe possa verificar e renderizar cada scan conforme o download avança. Como o WhatsApp Web, ele omite os dois quando dois scans terminam no mesmo bloco de criptografia de 16 bytes, o que acontece com scans muito pequenos. A mídia de canais é enviada sem criptografia e sem sidecar, e outros formatos de imagem são enviados como estão.
 
 ### Vídeo
+
+<div className="wa-pictures">
+  <Frame caption="Vídeo">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/video/android-light.webp" alt="Um vídeo com o botão de reproduzir e a duração" width="360" height="165" />
+        <img className="hidden dark:block" src="/images/messages/video/android-dark.webp" alt="Um vídeo com o botão de reproduzir e a duração" width="360" height="165" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/video/web-light.webp" alt="Um vídeo com o botão de reproduzir e a duração" width="440" height="213" />
+        <img className="hidden dark:block" src="/images/messages/video/web-dark.webp" alt="Um vídeo com o botão de reproduzir e a duração" width="440" height="213" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Recado de vídeo">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/video-note/android-light.webp" alt="Um vídeo redondo com o botão de reproduzir e a duração" width="360" height="256" />
+        <img className="hidden dark:block" src="/images/messages/video-note/android-dark.webp" alt="Um vídeo redondo com o botão de reproduzir e a duração" width="360" height="256" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/video-note/web-light.webp" alt="Um vídeo redondo com o botão de reproduzir e a duração" width="440" height="267" />
+        <img className="hidden dark:block" src="/images/messages/video-note/web-dark.webp" alt="Um vídeo redondo com o botão de reproduzir e a duração" width="440" height="267" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(
@@ -110,6 +152,8 @@ O Baileys grava o tipo escolhido na mensagem. Para os tipos que o Baileys apenas
 
 Envie a enquete e depois envie cada imagem em uma chamada separada. Use o nome da opção como legenda. O WhatsApp Web usa o SHA-256 de cada imagem para vinculá-la à opção na mesma posição em `values`.
 
+O WhatsApp Web só mostra enquetes com imagens em canais. Em conversas individuais e grupos, ele diz que não foi possível carregar a mensagem e pede para abri-la no celular.
+
 ```typescript
 import { createHash } from 'node:crypto'
 
@@ -133,6 +177,21 @@ if (poll) {
 
 Envie o álbum com a quantidade de imagens e vídeos. Em seguida, envie cada arquivo separadamente com a associação `MEDIA_ALBUM`.
 
+<div className="wa-pictures">
+  <Frame caption="Álbum">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/album/android-light.webp" alt="Três fotos e um vídeo agrupados em uma mensagem" width="360" height="299" />
+        <img className="hidden dark:block" src="/images/messages/album/android-dark.webp" alt="Três fotos e um vídeo agrupados em uma mensagem" width="360" height="299" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/album/web-light.webp" alt="Três fotos e um vídeo agrupados em uma mensagem" width="440" height="385" />
+        <img className="hidden dark:block" src="/images/messages/album/web-dark.webp" alt="Três fotos e um vídeo agrupados em uma mensagem" width="440" height="385" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 const album = await sock.sendMessage(jid, {
     album: { expectedImageCount: 1, expectedVideoCount: 1 }
@@ -146,6 +205,21 @@ if (album) {
 ### GIF
 
 O WhatsApp não suporta `.gif`. Envie como `.mp4` com `gifPlayback: true`.
+
+<div className="wa-pictures">
+  <Frame caption="GIF">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/gif/android-light.webp" alt="Um GIF com a indicação GIF" width="360" height="275" />
+        <img className="hidden dark:block" src="/images/messages/gif/android-dark.webp" alt="Um GIF com a indicação GIF" width="360" height="275" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/gif/web-light.webp" alt="Um GIF com a indicação GIF" width="440" height="357" />
+        <img className="hidden dark:block" src="/images/messages/gif/web-dark.webp" alt="Um GIF com a indicação GIF" width="440" height="357" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(
@@ -161,6 +235,25 @@ await sock.sendMessage(
 ### Figurinha
 
 Figurinhas são arquivos `.webp`. O Baileys lê o cabeçalho WebP e define `isAnimated` para figurinhas animadas, seja um `Buffer`, uma `url` ou um `stream`. Passe `isAnimated` você mesmo para substituir a detecção. Para figurinhas animadas, o Baileys também calcula `firstFrameSidecar` e `firstFrameLength` durante a criptografia, para que quem recebe possa verificar e mostrar o primeiro quadro antes de baixar a figurinha inteira. A mídia de canais é enviada sem criptografia e não carrega nenhum.
+
+<div className="wa-pictures">
+  <Frame caption="Figurinha">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/sticker/android-light.webp" alt="Uma figurinha de uma caneca sorrindo, sem balão em volta" width="360" height="166" />
+        <img className="hidden dark:block" src="/images/messages/sticker/android-dark.webp" alt="Uma figurinha de uma caneca sorrindo, sem balão em volta" width="360" height="166" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Figurinha animada">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/sticker-animated/android-light.webp" alt="Uma figurinha animada de uma caneca sorrindo que se inclina" width="360" height="166" />
+        <img className="hidden dark:block" src="/images/messages/sticker-animated/android-dark.webp" alt="Uma figurinha animada de uma caneca sorrindo que se inclina" width="360" height="166" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(
@@ -188,6 +281,17 @@ await sock.sendMessage(
 ### Pacote de figurinhas
 
 Passe `stickerPack` para enviar um pacote inteiro. Quem recebe vê um pacote que pode abrir e salvar, igual a um enviado pelo app do WhatsApp. O Baileys compacta as figurinhas com a capa, criptografa o arquivo e faz o upload, depois envia uma prévia das quatro primeiras figurinhas.
+
+<div className="wa-pictures">
+  <Frame caption="Pacote de figurinhas">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/sticker-pack/web-light.webp" alt="Um pacote de figurinhas com o nome, a prévia de quatro figurinhas e um botão para vê-lo" width="440" height="172" />
+        <img className="hidden dark:block" src="/images/messages/sticker-pack/web-dark.webp" alt="Um pacote de figurinhas com o nome, a prévia de quatro figurinhas e um botão para vê-lo" width="440" height="172" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(
@@ -219,6 +323,21 @@ O Baileys verifica tudo isso antes de qualquer upload e lança um erro `Boom` co
 ### Documento
 
 Envie qualquer arquivo como documento. `mimetype` é obrigatório, e `fileName` é o nome que o destinatário vê.
+
+<div className="wa-pictures">
+  <Frame caption="Documento">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/document-caption/android-light.webp" alt="Um PDF com a prévia da primeira página, o nome, o tamanho e uma legenda" width="360" height="214" />
+        <img className="hidden dark:block" src="/images/messages/document-caption/android-dark.webp" alt="Um PDF com a prévia da primeira página, o nome, o tamanho e uma legenda" width="360" height="214" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/document-caption/web-light.webp" alt="Um PDF com a prévia da primeira página, o nome, o tamanho e uma legenda" width="440" height="223" />
+        <img className="hidden dark:block" src="/images/messages/document-caption/web-dark.webp" alt="Um PDF com a prévia da primeira página, o nome, o tamanho e uma legenda" width="440" height="223" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -256,6 +375,21 @@ A imagem pode ter até 16 MB. Se não for possível criar as prévias em 30 segu
 
 Converta com `ffmpeg` antes de enviar:
 
+<div className="wa-pictures">
+  <Frame caption="Arquivo de áudio">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/audio/android-light.webp" alt="Um arquivo de áudio com o botão de reproduzir e a duração" width="360" height="78" />
+        <img className="hidden dark:block" src="/images/messages/audio/android-dark.webp" alt="Um arquivo de áudio com o botão de reproduzir e a duração" width="360" height="78" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/audio/web-light.webp" alt="Um arquivo de áudio com o botão de reproduzir e a duração" width="440" height="88" />
+        <img className="hidden dark:block" src="/images/messages/audio/web-dark.webp" alt="Um arquivo de áudio com o botão de reproduzir e a duração" width="440" height="88" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```bash
 ffmpeg -i input.mp4 -c:a libopus -ac 1 -avoid_negative_ts make_zero output.ogg
 ```
@@ -283,6 +417,21 @@ Se você não informar `mimetype`, o Baileys também lê o tipo do arquivo: MP3,
 ### Mensagem de voz
 
 Use `ptt: true` para enviar o áudio como mensagem de voz. Adicione `convertAudio: true` para o Baileys convertê-lo para o formato das mensagens de voz do próprio WhatsApp.
+
+<div className="wa-pictures">
+  <Frame caption="Mensagem de voz">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/voice-note/android-light.webp" alt="Uma mensagem de voz com a forma de onda e a foto de quem enviou" width="360" height="78" />
+        <img className="hidden dark:block" src="/images/messages/voice-note/android-dark.webp" alt="Uma mensagem de voz com a forma de onda e a foto de quem enviou" width="360" height="78" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/voice-note/web-light.webp" alt="Uma mensagem de voz com a forma de onda e a foto de quem enviou" width="440" height="88" />
+        <img className="hidden dark:block" src="/images/messages/voice-note/web-dark.webp" alt="Uma mensagem de voz com a forma de onda e a foto de quem enviou" width="440" height="88" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -314,6 +463,47 @@ console.log(issues) // ['not-ogg-opus']
 Com o pacote opcional `audio-decode` instalado, o Baileys calcula a forma de onda mostrada na conversa. Você também pode passar a sua em `waveform`: um `Uint8Array` com 64 valores de 0 a 100.
 
 ### Visualizar uma vez
+
+Adicione `viewOnce: true` a uma foto, um vídeo ou uma mensagem de voz. Quem recebe pode abrir a foto ou o vídeo uma vez, ou ouvir a mensagem de voz uma vez.
+
+<div className="wa-pictures">
+  <Frame caption="Foto de visualização única">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/view-once-image/android-light.webp" alt="Uma foto que abre uma vez, mostrada como uma etiqueta pequena" width="360" height="78" />
+        <img className="hidden dark:block" src="/images/messages/view-once-image/android-dark.webp" alt="Uma foto que abre uma vez, mostrada como uma etiqueta pequena" width="360" height="78" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/view-once-image/web-light.webp" alt="Uma foto que abre uma vez, mostrada como uma etiqueta pequena" width="440" height="125" />
+        <img className="hidden dark:block" src="/images/messages/view-once-image/web-dark.webp" alt="Uma foto que abre uma vez, mostrada como uma etiqueta pequena" width="440" height="125" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Mensagem de voz de reprodução única">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/view-once-voice/android-light.webp" alt="Uma mensagem de voz que toca uma vez, mostrada como uma etiqueta pequena" width="360" height="78" />
+        <img className="hidden dark:block" src="/images/messages/view-once-voice/android-dark.webp" alt="Uma mensagem de voz que toca uma vez, mostrada como uma etiqueta pequena" width="360" height="78" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/view-once-voice/web-light.webp" alt="Uma mensagem de voz que toca uma vez, mostrada como uma etiqueta pequena" width="440" height="124" />
+        <img className="hidden dark:block" src="/images/messages/view-once-voice/web-dark.webp" alt="Uma mensagem de voz que toca uma vez, mostrada como uma etiqueta pequena" width="440" height="124" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Vídeo de visualização única">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/view-once-video/android-light.webp" alt="Um vídeo que abre uma vez" width="360" height="78" />
+        <img className="hidden dark:block" src="/images/messages/view-once-video/android-dark.webp" alt="Um vídeo que abre uma vez" width="360" height="78" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/view-once-video/web-light.webp" alt="Um vídeo que abre uma vez" width="440" height="125" />
+        <img className="hidden dark:block" src="/images/messages/view-once-video/web-dark.webp" alt="Um vídeo que abre uma vez" width="440" height="125" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(

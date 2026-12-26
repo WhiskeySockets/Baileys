@@ -19,6 +19,8 @@ import { promises as fs } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import type { SignalDataTypeMap } from '../../Types'
+import { addTransactionCapability } from '../../Utils/auth-utils'
+import logger from '../../Utils/logger'
 import {
 	type BunSqliteDatabase,
 	type NodeSqliteDatabase,
@@ -62,7 +64,7 @@ const removeDb = async (path: string) => {
 // `as any` to satisfy `state.keys.set({ session: { ... } })`. Buffer is a
 // Uint8Array at runtime; the cast is purely to widen one to the other for
 // TypeScript's mapped-type machinery.
-const sampleSession = (b: number): SignalDataTypeMap['session'] => Buffer.from([b]) as Uint8Array
+const sampleSession = (b: number): SignalDataTypeMap['session'] => Buffer.from([b])
 
 describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) => {
 	if (!available) {
@@ -192,6 +194,232 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 		close()
 	})
 
+	describe('a change of one record', () => {
+		/** Opens the same file twice, like two processes do. The first connection counts the transactions it starts. */
+		const openTwice = async (path: string) => {
+			const load = sqliteDriverLoaders[driver]
+			const Database = (await load()) as new (path: string) => NodeSqliteDatabase
+			const [database, other] = [new Database(path), new Database(path)] as [any, NodeSqliteDatabase]
+			let started = 0
+			const { exec, transaction } = database
+			database.exec = (sql: string) => {
+				if (sql.startsWith('BEGIN')) started++
+				return exec.call(database, sql)
+			}
+
+			if (transaction) {
+				database.transaction = (run: (arg: unknown) => void) => {
+					const { immediate } = transaction.call(database, run)
+					return {
+						immediate: (arg: unknown) => {
+							started++
+							return immediate(arg)
+						}
+					}
+				}
+			}
+
+			Object.assign(sqliteDriverLoaders, {
+				[driver]: async () =>
+					function () {
+						return database
+					}
+			})
+			const auth = await useSqliteAuthState({ dbPath: path }).finally(() =>
+				Object.assign(sqliteDriverLoaders, { [driver]: load })
+			)
+			const closeBoth = () => {
+				auth.close()
+				// Bun only lets go of the file with `true`
+				if (driver === 'bun:sqlite') (other as unknown as BunSqliteDatabase).close(true)
+				else other.close()
+			}
+
+			return {
+				keys: auth.state.keys,
+				database: database as NodeSqliteDatabase,
+				other,
+				started: () => started,
+				saved: () => (other.prepare(COUNT_SESSIONS).get() as { count: number }).count,
+				closeBoth
+			}
+		}
+
+		const COUNT_SESSIONS = "SELECT count(*) AS count FROM signal_keys WHERE type = 'session'"
+		let path: string
+		beforeEach(() => {
+			path = tempDbPath('one')
+		})
+		afterEach(() => removeDb(path))
+
+		it('is saved without a transaction around it, and others see it at once', async () => {
+			const { keys, saved, started, closeBoth } = await openTwice(path)
+			await keys.set({ session: { a: sampleSession(1) } })
+			expect([saved(), started()]).toEqual([1, 0])
+			await keys.set({ session: { a: null }, 'identity-key': {} })
+			expect([saved(), started()]).toEqual([0, 0])
+			await keys.set({ session: { a: sampleSession(1), b: sampleSession(2) } })
+			expect([saved(), started()]).toEqual([2, 1])
+			await keys.set({ session: { a: null }, 'identity-key': { a: sampleSession(3) } })
+			expect([saved(), started()]).toEqual([1, 2])
+			closeBoth()
+		})
+
+		it('is not reported as saved in a database of the app before others see it', async () => {
+			const Database = (await sqliteDriverLoaders[driver]()) as new (path: string) => any
+			const [database, other] = [new Database(path), new Database(path)]
+			const { state } = await useSqliteAuthState({ dbPath: path, database })
+			const save = () =>
+				(async () => state.keys.set({ session: { a: sampleSession(1) } }))().then(
+					() => true,
+					() => false
+				)
+			const saved = () => other.prepare(COUNT_SESSIONS).get().count
+			database.exec('CREATE TABLE app (x)')
+			// SQLite commits nothing on this connection until all of these rows are read
+			const rows = database.prepare('INSERT INTO app VALUES (1), (2) RETURNING x').iterate()
+			rows.next()
+			expect([await save(), saved()]).toEqual([false, 0])
+			while (!rows.next().done);
+			expect([await save(), saved()]).toEqual([true, 1])
+			for (const db of [database, other]) db.close(...(driver === 'bun:sqlite' ? [true] : []))
+		})
+
+		it('waits for a lock and then fails, as a change of several does', async () => {
+			const { keys, database, other, saved, closeBoth } = await openTwice(path)
+			database.exec('PRAGMA busy_timeout = 60')
+			other.exec('BEGIN IMMEDIATE')
+			for (const ids of [['a'], ['a', 'b']]) {
+				const session = Object.fromEntries(ids.map(id => [id, sampleSession(1)]))
+				const start = performance.now()
+				// better-sqlite3 keeps the error class of the first test file in this process, which `toThrow` doesn't take for an error
+				await expect(keys.set({ session })).rejects.toMatchObject({ message: expect.stringContaining('locked') })
+				expect(performance.now() - start).toBeGreaterThan(40)
+			}
+
+			other.exec('COMMIT')
+			expect(saved()).toBe(0)
+			await keys.set({ session: { a: sampleSession(1) } })
+			expect(saved()).toBe(1)
+			closeBoth()
+		})
+
+		it('leaves nothing open when it fails', async () => {
+			const { keys, other, saved, closeBoth } = await openTwice(path)
+			other.exec(
+				"CREATE TRIGGER fail BEFORE INSERT ON signal_keys WHEN NEW.id = 'bad' BEGIN SELECT RAISE(ABORT, 'bad row'); END"
+			)
+			const circular: any = {}
+			circular.self = circular
+			await expect(keys.set({ session: { bad: sampleSession(1) } })).rejects.toMatchObject({ message: 'bad row' })
+			await expect(keys.set({ session: { circular } })).rejects.toThrow()
+			// it would have to wait for a transaction that is still open
+			other.exec('BEGIN IMMEDIATE')
+			other.exec('COMMIT')
+			await keys.set({ session: { good: sampleSession(1) } })
+			expect(saved()).toBe(1)
+			closeBoth()
+		})
+
+		it('is undone when a trigger of the app fails after the row was saved', async () => {
+			;(await openTwice(path)).closeBoth()
+			const Database = (await sqliteDriverLoaders[driver]()) as new (path: string) => any
+			const app = new Database(path)
+			app.exec("CREATE TRIGGER fail AFTER INSERT ON signal_keys BEGIN SELECT RAISE(FAIL, 'bad row'); END")
+			app.close(...(driver === 'bun:sqlite' ? [true] : []))
+			const { keys, saved, closeBoth } = await openTwice(path)
+			await expect(keys.set({ session: { a: sampleSession(1) } })).rejects.toMatchObject({ message: 'bad row' })
+			expect(saved()).toBe(0)
+			closeBoth()
+		})
+	})
+
+	describe.each(['list', 'listIds'] as const)('%s', method => {
+		const RECORDS = 700
+		const idOf = (index: number) => String(index).padStart(4, '0')
+		const allIds = Array.from({ length: RECORDS }, (_, index) => idOf(index))
+
+		const openWith = async (ids: string[]) => {
+			const auth = await useSqliteAuthState({ dbPath: ':memory:' })
+			await auth.state.keys.set({ session: Object.fromEntries(ids.map(id => [id, sampleSession(1)])) })
+			async function* rows() {
+				for await (const row of auth.state.keys[method]!('session')) yield typeof row === 'string' ? row : row[0]
+			}
+
+			return { ...auth, rows }
+		}
+
+		it('allows every kind of save while the records are read', async () => {
+			const { state, saveCreds, close, rows } = await openWith(allIds)
+			const keys = addTransactionCapability(state.keys, logger, { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
+			const seen: string[] = []
+			for await (const id of rows()) {
+				seen.push(id)
+				if (seen.length % 100 !== 1) continue
+				await state.keys.set({ session: { [id]: sampleSession(2) }, 'lid-mapping': { [id]: 'saved' } })
+				await keys.transaction(async () => keys.set({ 'device-list': { [id]: ['0'] } }), id)
+				await saveCreds()
+			}
+
+			expect(seen).toEqual(allIds)
+			const saved = allIds.filter((_, index) => index % 100 === 0)
+			const sessions = await state.keys.get('session', saved)
+			expect(Object.values(sessions).map(session => session[0])).toEqual(saved.map(() => 2))
+			expect(Object.keys(await state.keys.get('lid-mapping', saved))).toEqual(saved)
+			expect(Object.keys(await state.keys.get('device-list', saved))).toEqual(saved)
+			close()
+		})
+
+		it('misses and repeats no record when others are deleted meanwhile', async () => {
+			const { state, close, rows } = await openWith(allIds)
+			const seen: string[] = []
+			for await (const id of rows()) {
+				seen.push(id)
+				await state.keys.set({ session: { [id]: null } })
+			}
+
+			expect(seen).toEqual(allIds)
+			expect(await state.keys.get('session', allIds)).toEqual({})
+			close()
+		})
+
+		it('gives no more records after the state was closed', async () => {
+			const { close, rows } = await openWith(allIds)
+			const listing = rows()
+			expect(await listing.next()).toEqual({ done: false, value: '0000' })
+			close()
+			await expect(listing.next()).rejects.toThrow('This SQLite auth state is closed')
+		})
+
+		it('comes to an end with IDs that contain a NUL character', async () => {
+			const { close, rows } = await openWith(allIds.map(id => `same\0${id}`))
+			const listing = rows()
+			let count = 0
+			while (count <= RECORDS && !(await listing.next()).done) count++
+			expect(count).toBe(RECORDS)
+			close()
+		})
+	})
+
+	it('gives the error of the driver after the state was closed', async () => {
+		const { state, saveCreds, close } = await useSqliteAuthState({ dbPath: ':memory:' })
+		close()
+		const { keys } = state
+		const calls = [
+			async () => keys.get('session', ['1']),
+			async () => keys.set({ session: { '1': sampleSession(1) } }),
+			async () => keys.clear!(),
+			saveCreds
+		]
+		const messages: string[] = []
+		for (const call of calls) {
+			await call().catch((err: Error) => messages.push(err.message))
+		}
+
+		expect(messages).toHaveLength(calls.length)
+		expect(messages).not.toContain('This SQLite auth state is closed')
+	})
+
 	describe('when SQLite fails', () => {
 		const load = sqliteDriverLoaders[driver]
 		afterEach(() => {
@@ -239,7 +467,7 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			)
 			const open = () => useSqliteAuthState({ dbPath: path, ...(kind === 'given' && { database: new Database(path) }) })
 			const save = ({ state }: Awaited<ReturnType<typeof open>>, value: number) =>
-				state.keys.set({ session: { peer: sampleSession(value) } })
+				state.keys.set({ session: { peer: sampleSession(value), other: sampleSession(value) } })
 			try {
 				const store = await open()
 				await save(store, 1)
@@ -276,7 +504,7 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 				}
 			}
 			failsNow = true
-			await expect(state.keys.set({ session: { peer } })).rejects.toBeUndefined()
+			await expect(state.keys.set({ session: { other: sampleSession(1), peer } })).rejects.toBeUndefined()
 			failsNow = false
 			await expect(state.keys.set({ session: { peer: sampleSession(1) } })).rejects.toThrow(/could not undo it/)
 			close()
@@ -292,7 +520,8 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			const rows = state.keys[method]!('session')[Symbol.asyncIterator]()
 			expect((await rows.next()).done).toBe(false)
 			failsNow = true
-			await expect(state.keys.set({ session: { b: sampleSession(2) } })).rejects.toThrow('COMMIT failed')
+			const both = { a: sampleSession(2), b: sampleSession(2) }
+			await expect(state.keys.set({ session: both })).rejects.toThrow('COMMIT failed')
 			await expect(rows.next()).rejects.toThrow(/could not undo it/)
 			close()
 		})
@@ -327,14 +556,17 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			}
 		})
 
-		it('goes on after a change that the driver refused during a list', async () => {
-			const { state, close } = await useSqliteAuthState({ dbPath: ':memory:', driver })
+		it('goes on after a change that the driver refused during a query of the caller', async () => {
+			const Database = await failOn(() => undefined)
+			const database = new Database(':memory:')
+			const { state, close } = await useSqliteAuthState({ dbPath: ':memory:', database })
 			await state.keys.set({ session: { a: sampleSession(1), b: sampleSession(2) } })
-			for await (const id of state.keys.listIds!('session')) {
+			const rows = database.prepare('SELECT id FROM signal_keys').iterate() as unknown as Iterable<{ id: string }>
+			for (const { id } of rows) {
 				try {
 					await state.keys.set({ session: { [id]: sampleSession(3) } })
 				} catch {
-					// better-sqlite3 allows no change while it reads the list
+					// better-sqlite3 allows no change while it reads the rows
 				}
 			}
 

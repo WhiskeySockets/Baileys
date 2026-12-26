@@ -51,13 +51,55 @@ To set `contextInfo` fields yourself, put `contextInfo` in the content, next to 
 
 The simplest message sends a plain string in the `text` field.
 
+<div className="wa-pictures">
+  <Frame caption="Text">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/text/android-light.webp" alt="A text message with bold and italic words" width="360" height="67" />
+        <img className="hidden dark:block" src="/images/messages/text/android-dark.webp" alt="A text message with bold and italic words" width="360" height="67" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/text/web-light.webp" alt="A text message with bold and italic words" width="440" height="77" />
+        <img className="hidden dark:block" src="/images/messages/text/web-dark.webp" alt="A text message with bold and italic words" width="440" height="77" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Formatted text">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/text-formatted/android-light.webp" alt="A message with bold, italic, crossed-out and code text and a bulleted list" width="360" height="141" />
+        <img className="hidden dark:block" src="/images/messages/text-formatted/android-dark.webp" alt="A message with bold, italic, crossed-out and code text and a bulleted list" width="360" height="141" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/text-formatted/web-light.webp" alt="A message with bold, italic, crossed-out and code text and a bulleted list" width="440" height="146" />
+        <img className="hidden dark:block" src="/images/messages/text-formatted/web-dark.webp" alt="A message with bold, italic, crossed-out and code text and a bulleted list" width="440" height="146" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, { text: 'hello world' })
 ```
 
 ### Quote / reply
 
-Pass the original `WAMessage` object as `quoted` in the options to thread a reply beneath it. This works with all message types.
+Pass the original `WAMessage` object as `quoted` in the options to thread a reply beneath it. This works with every message type. A channel post can only quote a post from the same channel, so Baileys leaves out a quote from another chat.
+
+<div className="wa-pictures">
+  <Frame caption="Reply">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/reply/android-light.webp" alt="A message that quotes the one it answers" width="360" height="157" />
+        <img className="hidden dark:block" src="/images/messages/reply/android-dark.webp" alt="A message that quotes the one it answers" width="360" height="157" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/reply/web-light.webp" alt="A message that quotes the one it answers" width="440" height="159" />
+        <img className="hidden dark:block" src="/images/messages/reply/web-dark.webp" alt="A message that quotes the one it answers" width="440" height="159" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, { text: 'hello world' }, { quoted: message })
@@ -89,6 +131,17 @@ if (context?.quotedMessage) {
 
 Include the `@number` mention in the text and list the full JIDs in `mentions`. The `@` prefix in the text is optional but recommended so WhatsApp highlights the mention in the UI.
 
+<div className="wa-pictures">
+  <Frame caption="Mention">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/mention/web-light.webp" alt="A group message in which the name of a person is highlighted" width="440" height="78" />
+        <img className="hidden dark:block" src="/images/messages/mention/web-dark.webp" alt="A group message in which the name of a person is highlighted" width="440" height="78" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(
     jid,
@@ -104,6 +157,21 @@ Baileys copies `mentions` into the message's `contextInfo.mentionedJid` exactly 
 ### Mention everyone in a group
 
 Set `mentionAll: true` to mention every member of a group without listing their JIDs. Baileys marks the message with `contextInfo.nonJidMentions` instead of adding JIDs to `mentionedJid`. Add `@all` to the text so readers can see the mention, as in the example below.
+
+<div className="wa-pictures">
+  <Frame caption="Mention of everyone">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/mention-all/android-light.webp" alt="A group message in which @all is highlighted" width="360" height="86" />
+        <img className="hidden dark:block" src="/images/messages/mention-all/android-dark.webp" alt="A group message in which @all is highlighted" width="360" height="86" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/mention-all/web-light.webp" alt="A group message in which @all is highlighted" width="440" height="97" />
+        <img className="hidden dark:block" src="/images/messages/mention-all/web-dark.webp" alt="A group message in which @all is highlighted" width="440" height="97" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(
@@ -153,6 +221,21 @@ Baileys generates the 32-byte `messageSecret`, stores it for decrypting the repl
 
 Pass a stored `WAMessage` as `forward`. Messages from other people get the "Forwarded" label.
 
+<div className="wa-pictures">
+  <Frame caption="Forwarded message">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/forwarded/android-light.webp" alt="A message, and below it the same message marked as forwarded" width="360" height="137" />
+        <img className="hidden dark:block" src="/images/messages/forwarded/android-dark.webp" alt="A message, and below it the same message marked as forwarded" width="360" height="137" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/forwarded/web-light.webp" alt="A message, and below it the same message marked as forwarded" width="440" height="111" />
+        <img className="hidden dark:block" src="/images/messages/forwarded/web-dark.webp" alt="A message, and below it the same message marked as forwarded" width="440" height="111" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 const msg = getMessageFromStore() // implement this on your end
 await sock.sendMessage(jid, { forward: msg }) // WA forward the message!
@@ -183,6 +266,21 @@ if (info.canForward) {
 
 Send a pin on the map by providing `degreesLatitude` and `degreesLongitude`.
 
+<div className="wa-pictures">
+  <Frame caption="Location">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/location-place/android-light.webp" alt="A map with a pin, the name of the place and its address" width="360" height="224" />
+        <img className="hidden dark:block" src="/images/messages/location-place/android-dark.webp" alt="A map with a pin, the name of the place and its address" width="360" height="224" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/location-place/web-light.webp" alt="A map with a pin, the name of the place and its address" width="440" height="245" />
+        <img className="hidden dark:block" src="/images/messages/location-place/web-dark.webp" alt="A map with a pin, the name of the place and its address" width="440" height="245" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(
     jid,
@@ -195,7 +293,7 @@ await sock.sendMessage(
 )
 ```
 
-To ask the recipient for their location instead, send `requestLocation`:
+To ask the recipient for their location instead, send `requestLocation`. Not every WhatsApp app shows it: WhatsApp Web can't, and some phones say that the message isn't supported. Ask in a normal text message too.
 
 ```typescript
 await sock.sendMessage(jid, { requestLocation: true })
@@ -204,6 +302,33 @@ await sock.sendMessage(jid, { requestLocation: true })
 ### Contact message (vCard)
 
 Build a vCard string and pass it with the contact's `displayName`.
+
+<div className="wa-pictures">
+  <Frame caption="Contact">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/contact/android-light.webp" alt="A contact card with a Message button" width="360" height="124" />
+        <img className="hidden dark:block" src="/images/messages/contact/android-dark.webp" alt="A contact card with a Message button" width="360" height="124" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/contact/web-light.webp" alt="A contact card with a Message button" width="440" height="142" />
+        <img className="hidden dark:block" src="/images/messages/contact/web-dark.webp" alt="A contact card with a Message button" width="440" height="142" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Several contacts">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/contacts/android-light.webp" alt="A card for two contacts with a View all button" width="360" height="119" />
+        <img className="hidden dark:block" src="/images/messages/contacts/android-dark.webp" alt="A card for two contacts with a View all button" width="360" height="119" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/contacts/web-light.webp" alt="A card for two contacts with a View all button" width="440" height="142" />
+        <img className="hidden dark:block" src="/images/messages/contacts/web-dark.webp" alt="A card for two contacts with a View all button" width="440" height="142" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 const vcard = 'BEGIN:VCARD\n' // metadata of the contact card
@@ -241,6 +366,21 @@ await sock.sendMessage(jid, {
 
 Pass the `key` of the message you want to react to. Use an empty string for `text` to remove an existing reaction.
 
+<div className="wa-pictures">
+  <Frame caption="Reaction">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/reaction/android-light.webp" alt="A message with a blue heart below it" width="360" height="70" />
+        <img className="hidden dark:block" src="/images/messages/reaction/android-dark.webp" alt="A message with a blue heart below it" width="360" height="70" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/reaction/web-light.webp" alt="A message with a blue heart below it" width="440" height="79" />
+        <img className="hidden dark:block" src="/images/messages/reaction/web-dark.webp" alt="A message with a blue heart below it" width="440" height="79" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(
     jid,
@@ -255,6 +395,26 @@ await sock.sendMessage(
 
 To react to a channel post, the key needs the post's `server_id`. See [Post to a channel](/features/newsletters#post-to-a-channel).
 
+#### React with a sticker
+
+`stickerReaction` reacts with a sticker instead of an emoji. The sticker is a WebP file, as in a [sticker message](/messaging/media-messages#sticker-message). Set `isAnimated: true` if it moves. To remove the reaction, delete the message you sent:
+
+```typescript
+const sent = await sock.sendMessage(jid, {
+    stickerReaction: {
+        key: message.key,
+        sticker: { url: './heart.webp' }
+    }
+})
+
+// remove it again
+if (sent) await sock.sendMessage(jid, { delete: sent.key })
+```
+
+This works in individual chats and groups. In a group, the key needs the `participant` who wrote the message, as in every key from `messages.upsert`. WhatsApp Web shows a note in place of the sticker. Where sticker reactions aren't turned on yet, it shows a normal sticker in the chat.
+
+To read the ones you receive, see [Sticker reactions](/messaging/message-addons#sticker-reactions).
+
 ### Pin message
 
 Pass the key of the message as `pin`, and set `type` to pin or unpin it. `time` sets how long the pin lasts, 24 hours by default.
@@ -264,6 +424,21 @@ Pass the key of the message as `pin`, and set `type` to pin or unpin it. `time` 
 | 24 hours | 86400     |
 | 7 days   | 604800    |
 | 30 days  | 2592000   |
+
+<div className="wa-pictures">
+  <Frame caption="Pinned message">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/pin/android-light.webp" alt="A message with a pin next to the time, and a notice that it was pinned" width="360" height="65" />
+        <img className="hidden dark:block" src="/images/messages/pin/android-dark.webp" alt="A message with a pin next to the time, and a notice that it was pinned" width="360" height="65" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/pin/web-light.webp" alt="A message with a pin next to the time, and a notice that it was pinned" width="440" height="99" />
+        <img className="hidden dark:block" src="/images/messages/pin/web-dark.webp" alt="A message with a pin next to the time, and a notice that it was pinned" width="440" height="99" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 import { proto } from 'baileys'
@@ -283,6 +458,17 @@ await sock.sendMessage(jid, {
 ### Keep a message
 
 In a chat with disappearing messages, `keep` saves a message for everyone and `unkeep` lets it disappear again.
+
+<div className="wa-pictures">
+  <Frame caption="Kept message">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/keep/web-light.webp" alt="A message with a bookmark next to the time, in a chat with disappearing messages" width="440" height="141" />
+        <img className="hidden dark:block" src="/images/messages/keep/web-dark.webp" alt="A message with a bookmark next to the time, in a chat with disappearing messages" width="440" height="141" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, { keep: message.key })
@@ -327,6 +513,47 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 ### Poll message
 
 Create a poll with a name, an array of option strings, and the number of options a voter can select. Set `toAnnouncementGroup` to `true` when posting to a community announcement group. Set `allowAddOption` to let other participants add options after the poll is created, or `hideParticipantName` to ask WhatsApp apps to hide voter names in poll results (Baileys still gives you the voters, so hide them yourself if you show the results); either option emits `pollCreationMessageV6` (except in community announcement groups, which keep `pollCreationMessageV2`).
+
+WhatsApp is still rolling out both options. In an account that doesn't have them yet, WhatsApp Web says that the message couldn't load instead of showing the poll. If everyone has to see it, leave both options out.
+
+<div className="wa-pictures">
+  <Frame caption="Poll">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/poll/android-light.webp" alt="A poll with three options where people select one" width="360" height="326" />
+        <img className="hidden dark:block" src="/images/messages/poll/android-dark.webp" alt="A poll with three options where people select one" width="360" height="326" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/poll/web-light.webp" alt="A poll with three options where people select one" width="440" height="319" />
+        <img className="hidden dark:block" src="/images/messages/poll/web-dark.webp" alt="A poll with three options where people select one" width="440" height="319" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Poll with several answers">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/poll-multiple/android-light.webp" alt="A poll with three options where people select one or more" width="360" height="326" />
+        <img className="hidden dark:block" src="/images/messages/poll-multiple/android-dark.webp" alt="A poll with three options where people select one or more" width="360" height="326" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/poll-multiple/web-light.webp" alt="A poll with three options where people select one or more" width="440" height="319" />
+        <img className="hidden dark:block" src="/images/messages/poll-multiple/web-dark.webp" alt="A poll with three options where people select one or more" width="440" height="319" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Hidden names">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/poll-anonymous/android-light.webp" alt="A poll that says the names of the voters are hidden" width="360" height="343" />
+        <img className="hidden dark:block" src="/images/messages/poll-anonymous/android-dark.webp" alt="A poll that says the names of the voters are hidden" width="360" height="343" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/poll-anonymous/web-light.webp" alt="A poll that says the names of the voters are hidden" width="440" height="320" />
+        <img className="hidden dark:block" src="/images/messages/poll-anonymous/web-dark.webp" alt="A poll that says the names of the voters are hidden" width="440" height="320" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(
@@ -396,6 +623,21 @@ if (poll?.pollType === proto.Message.PollType.QUIZ) {
 
 Pass the key of the poll message and the names of the options you choose, exactly as they appear in the poll. A new vote replaces your earlier one, and an empty `selectedOptions` removes it.
 
+<div className="wa-pictures">
+  <Frame caption="Vote in a poll">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/poll-vote/android-light.webp" alt="A poll in which one option is selected and has one vote" width="360" height="326" />
+        <img className="hidden dark:block" src="/images/messages/poll-vote/android-dark.webp" alt="A poll in which one option is selected and has one vote" width="360" height="326" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/poll-vote/web-light.webp" alt="A poll in which one option is selected and has one vote" width="440" height="319" />
+        <img className="hidden dark:block" src="/images/messages/poll-vote/web-dark.webp" alt="A poll in which one option is selected and has one vote" width="440" height="319" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
     pollVote: {
@@ -410,6 +652,33 @@ Baileys encrypts the vote with the poll's message secret, which it stores when t
 ### Event message
 
 Create an event with a name and a start date. Other fields are optional. Set `call` to `'audio'` or `'video'` to attach a call link; Baileys creates it with `sock.createCallLink`.
+
+<div className="wa-pictures">
+  <Frame caption="Event">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/event/android-light.webp" alt="An event card with the date, the place and a Respond button" width="360" height="186" />
+        <img className="hidden dark:block" src="/images/messages/event/android-dark.webp" alt="An event card with the date, the place and a Respond button" width="360" height="186" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/event/web-light.webp" alt="An event card with the date, the place and a Respond button" width="440" height="192" />
+        <img className="hidden dark:block" src="/images/messages/event/web-dark.webp" alt="An event card with the date, the place and a Respond button" width="440" height="192" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Event details">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/event/android-light-open.webp" alt="The open event with its description, date, place and guests" width="360" height="755" />
+        <img className="hidden dark:block" src="/images/messages/event/android-dark-open.webp" alt="The open event with its description, date, place and guests" width="360" height="755" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/event/web-light-open.webp" alt="The open event with its description, date, place and guests" width="615" height="532" />
+        <img className="hidden dark:block" src="/images/messages/event/web-dark-open.webp" alt="The open event with its description, date, place and guests" width="615" height="532" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 const eventMsg = await sock.sendMessage(
@@ -439,6 +708,21 @@ Responses are encrypted like poll votes. See [Event responses](/messaging/messag
 
 Pass the key of the event message and your answer. `extraGuestCount` is optional and says how many people you bring along. Send another answer to change yours.
 
+<div className="wa-pictures">
+  <Frame caption="Answered event">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/event-going/android-light.webp" alt="An event card with two guests, where the button shows the answer Going" width="360" height="186" />
+        <img className="hidden dark:block" src="/images/messages/event-going/android-dark.webp" alt="An event card with two guests, where the button shows the answer Going" width="360" height="186" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/event-going/web-light.webp" alt="An event card with two guests, where the button shows the answer Going" width="440" height="193" />
+        <img className="hidden dark:block" src="/images/messages/event-going/web-dark.webp" alt="An event card with two guests, where the button shows the answer Going" width="440" height="193" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
     eventResponse: {
@@ -454,6 +738,25 @@ Baileys encrypts the answer with the event's message secret, which it stores whe
 ### Edit or cancel an event
 
 Pass the key of an event you created and all of its details, changed or not. The edit replaces the whole event, so a field you leave out is removed. Set `isCancelled: true` to cancel it.
+
+<div className="wa-pictures">
+  <Frame caption="Edited event">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/event-edited/web-light.webp" alt="An event card with a new name and the Edited label, and a notice that it was updated" width="440" height="236" />
+        <img className="hidden dark:block" src="/images/messages/event-edited/web-dark.webp" alt="An event card with a new name and the Edited label, and a notice that it was updated" width="440" height="236" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Cancelled event">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/event-cancelled/web-light.webp" alt="An event card that says the event was cancelled, and a notice about it" width="440" height="236" />
+        <img className="hidden dark:block" src="/images/messages/event-cancelled/web-dark.webp" alt="An event card that says the event was cancelled, and a notice about it" width="440" height="236" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 const details = {
@@ -498,6 +801,21 @@ Recipients can't read the message until its time comes. Your copy is kept in [`s
 
 Adding an option is supported for group polls only; sending one to an individual chat throws a 400 error. Other participants' additions only display when the poll was created with `allowAddOption: true` (the poll creator can always add options). Add an option to an existing group poll by passing the poll message key. Baileys encrypts the option with the poll message secret, looking it up from the stored poll; pass `messageSecret` yourself when the poll is not in the store. See [Poll add options](/messaging/message-addons#poll-add-options) for receiving added options and counting votes on them.
 
+<div className="wa-pictures">
+  <Frame caption="Added option">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/poll-add-option/android-light.webp" alt="A poll with a fourth option and the Edited label" width="360" height="427" />
+        <img className="hidden dark:block" src="/images/messages/poll-add-option/android-dark.webp" alt="A poll with a fourth option and the Edited label" width="360" height="427" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/poll-add-option/web-light.webp" alt="A poll with a fourth option and the Edited label" width="440" height="442" />
+        <img className="hidden dark:block" src="/images/messages/poll-add-option/web-dark.webp" alt="A poll with a fourth option and the Edited label" width="440" height="442" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
     addPollOption: {
@@ -511,6 +829,25 @@ await sock.sendMessage(jid, {
 
 In a chat where you only know the other person's [LID](/concepts/jids), you can ask for their phone number or share yours. WhatsApp offers the request to business accounts.
 
+<div className="wa-pictures">
+  <Frame caption="Request">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/request-phone-number/web-light.webp" alt="A request to share your phone number, with a button to do it" width="440" height="135" />
+        <img className="hidden dark:block" src="/images/messages/request-phone-number/web-dark.webp" alt="A request to share your phone number, with a button to do it" width="440" height="135" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Shared number">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/share-phone-number/web-light.webp" alt="The notice that someone shared their phone number" width="440" height="53" />
+        <img className="hidden dark:block" src="/images/messages/share-phone-number/web-dark.webp" alt="The notice that someone shared their phone number" width="440" height="53" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 // ask for their number
 await sock.sendMessage(lidJid, { requestPhoneNumber: true })
@@ -522,6 +859,17 @@ await sock.sendMessage(lidJid, { sharePhoneNumber: true })
 ### Group invite message
 
 Send an in-chat group invite card with `groupInvite`, using the `inviteCode` and `inviteExpiration` (Unix seconds) returned in a `403` `add_request` result from `groupParticipantsUpdate`.
+
+<div className="wa-pictures">
+  <Frame caption="Group invite">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/group-invite/web-light.webp" alt="An invitation with the name of the group and a button to join" width="440" height="169" />
+        <img className="hidden dark:block" src="/images/messages/group-invite/web-dark.webp" alt="An invitation with the name of the group and a button to join" width="440" height="169" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(userJid, {
@@ -547,6 +895,33 @@ yarn add link-preview-js
 
 Once installed, send a message with a URL in the `text` field — Baileys detects the URL automatically and fetches preview metadata.
 
+<div className="wa-pictures">
+  <Frame caption="Link preview">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/link-preview/android-light.webp" alt="A link with a small picture, a title and a description" width="360" height="170" />
+        <img className="hidden dark:block" src="/images/messages/link-preview/android-dark.webp" alt="A link with a small picture, a title and a description" width="360" height="170" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/link-preview/web-light.webp" alt="A link with a small picture, a title and a description" width="440" height="168" />
+        <img className="hidden dark:block" src="/images/messages/link-preview/web-dark.webp" alt="A link with a small picture, a title and a description" width="440" height="168" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Large link preview">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/link-preview-large/android-light.webp" alt="A link with a large picture, a title and a description" width="360" height="341" />
+        <img className="hidden dark:block" src="/images/messages/link-preview-large/android-dark.webp" alt="A link with a large picture, a title and a description" width="360" height="341" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/link-preview-large/web-light.webp" alt="A link with a large picture, a title and a description" width="440" height="398" />
+        <img className="hidden dark:block" src="/images/messages/link-preview-large/web-dark.webp" alt="A link with a large picture, a title and a description" width="440" height="398" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(
     jid,
@@ -557,6 +932,21 @@ await sock.sendMessage(
 ```
 
 Set `linkPreview` to `null` to send one message without a preview:
+
+<div className="wa-pictures">
+  <Frame caption="No preview">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/link/android-light.webp" alt="A message with only the link" width="360" height="48" />
+        <img className="hidden dark:block" src="/images/messages/link/android-dark.webp" alt="A message with only the link" width="360" height="48" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/link/web-light.webp" alt="A message with only the link" width="440" height="55" />
+        <img className="hidden dark:block" src="/images/messages/link/web-dark.webp" alt="A message with only the link" width="440" height="55" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -595,6 +985,29 @@ Send a protocol message to enable or disable disappearing messages in a chat, or
 
 <Steps>
   <Step title="Enable disappearing messages for a chat">
+<div className="wa-pictures">
+  <Frame caption="Turned on">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/disappearing-on/web-light.webp" alt="The notice that disappearing messages were turned on" width="440" height="95" />
+        <img className="hidden dark:block" src="/images/messages/disappearing-on/web-dark.webp" alt="The notice that disappearing messages were turned on" width="440" height="95" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Setting">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-chat-disappearing/android-light.webp" alt="The setting for disappearing messages in a chat, with 24 hours, 7 days, 90 days and off" width="360" height="597" />
+        <img className="hidden dark:block" src="/images/messages/screen-chat-disappearing/android-dark.webp" alt="The setting for disappearing messages in a chat, with 24 hours, 7 days, 90 days and off" width="360" height="597" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-chat-disappearing/web-light.webp" alt="The setting for disappearing messages in a chat, with 24 hours, 7 days, 90 days and off" width="478" height="640" />
+        <img className="hidden dark:block" src="/images/messages/screen-chat-disappearing/web-dark.webp" alt="The setting for disappearing messages in a chat, with 24 hours, 7 days, 90 days and off" width="478" height="640" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
     ```typescript
     // turn on disappearing messages
     await sock.sendMessage(
@@ -611,6 +1024,21 @@ Send a protocol message to enable or disable disappearing messages in a chat, or
     ```
   </Step>
   <Step title="Disable disappearing messages for a chat">
+<div className="wa-pictures">
+  <Frame caption="Turned off">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/disappearing-off/android-light.webp" alt="The notices that disappearing messages were turned on and then off" width="360" height="144" />
+        <img className="hidden dark:block" src="/images/messages/disappearing-off/android-dark.webp" alt="The notices that disappearing messages were turned on and then off" width="360" height="144" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/disappearing-off/web-light.webp" alt="The notices that disappearing messages were turned on and then off" width="440" height="140" />
+        <img className="hidden dark:block" src="/images/messages/disappearing-off/web-dark.webp" alt="The notices that disappearing messages were turned on and then off" width="440" height="140" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
     ```typescript
     // turn off disappearing messages
     await sock.sendMessage(
