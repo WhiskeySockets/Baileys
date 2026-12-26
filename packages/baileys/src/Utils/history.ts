@@ -18,7 +18,6 @@ import {
 import { getKeyAuthor, toNumber, unixTimestampSeconds } from './generics'
 import { isGroupStatusAddon } from './group-status'
 import type { ILogger } from './logger.js'
-import { nextTurn } from './map-yielding'
 import { getContentType, normalizeMessageContent, updateMessageWithEventResponse } from './messages'
 import { downloadContentFromMessage } from './messages-media'
 
@@ -320,6 +319,7 @@ export const processHistoryMessage = (item: proto.IHistorySync, logger?: ILogger
  * @param logger - gets the progress
  * @param host - the server to download from, `sock.getMediaHost()`
  * @param maxInflatedBytes - the most bytes to unpack, {@link HISTORY_MAX_INFLATED_BYTES} by default
+ * @param onDecoded - awaited between decoding the part and sorting it, which both take long
  * @returns what `messaging-history.set` emits
  * @throws `Boom` 413 if the part unpacks beyond the limit
  */
@@ -328,7 +328,8 @@ export const downloadAndProcessHistorySyncNotification = async (
 	options: RequestInit,
 	logger?: ILogger,
 	host?: string,
-	maxInflatedBytes = HISTORY_MAX_INFLATED_BYTES
+	maxInflatedBytes = HISTORY_MAX_INFLATED_BYTES,
+	onDecoded?: () => Promise<void>
 ) => {
 	let historyMsg: proto.HistorySync
 	if (msg.initialHistBootstrapInlinePayload) {
@@ -337,8 +338,7 @@ export const downloadAndProcessHistorySyncNotification = async (
 		historyMsg = await downloadHistory(msg, options, host, maxInflatedBytes)
 	}
 
-	// a part has thousands of messages, so decoding and sorting them are two pieces of work for the event loop
-	await nextTurn()
+	await onDecoded?.()
 	return processHistoryMessage(historyMsg, logger)
 }
 

@@ -18,9 +18,9 @@ import { makeBoundedLRU } from './bounded-lru'
 import { toNumber, unixTimestampSeconds } from './generics'
 import { LiveMap } from './live-map'
 import type { ILogger } from './logger'
-import { nextTurn } from './map-yielding'
 import { getMessageSecret, type MessageAddonParent, toMessageSecretBytes } from './message-addon'
 import { getContentType, normalizeMessageContent } from './messages'
+import type { WorkInSteps } from './work-in-steps'
 
 /** Records written to the key store in one `set` call */
 const WRITE_CHUNK_SIZE = 500
@@ -157,7 +157,9 @@ export class MessageSecretStore {
 		private readonly getMeId: () => string | undefined,
 		private readonly logger?: ILogger,
 		/** resolves LID/PN alternates, so deletes also reach records stored under the other form */
-		private readonly lidMapping?: Pick<LIDMappingStore, 'getLIDForPN' | 'getPNForLID'>
+		private readonly lidMapping?: Pick<LIDMappingStore, 'getLIDForPN' | 'getPNForLID'>,
+		/** lets the event loop go on between key store writes */
+		private readonly steps?: WorkInSteps
 	) {}
 
 	/** Store the secret of one message, if it carries one. Never throws. */
@@ -256,6 +258,7 @@ export class MessageSecretStore {
 			const failed = new Map<string, MessageSecretRecord>()
 			/** the last record written for each id, so a failed older write is not retried over a newer one */
 			const attempted = new Map<string, MessageSecretRecord>()
+			const done = this.steps?.begin()
 			try {
 				while (this.pending.size) {
 					const entries = [...this.pending]
@@ -267,8 +270,8 @@ export class MessageSecretStore {
 
 					for (let i = 0; i < entries.length; i += WRITE_CHUNK_SIZE) {
 						// a history sync brings thousands of secrets, and a synchronous key store such as SQLite would hold up
-						// the event loop until all are written. After the socket has closed the key store may close too, so hurry
-						if (i && !this.closed) await nextTurn()
+						// the event loop until all are written
+						if (i) await this.steps?.nextStep()
 						const slice = entries.slice(i, i + WRITE_CHUNK_SIZE)
 						if (!(await this.write(slice))) slice.forEach(([id, record]) => failed.set(id, record))
 					}
@@ -280,6 +283,7 @@ export class MessageSecretStore {
 				}
 			} finally {
 				this.inFlight.clear()
+				done?.()
 			}
 
 			if (this.pending.size || this.failedDeletes.size) {

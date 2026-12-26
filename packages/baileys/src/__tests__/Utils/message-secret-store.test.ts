@@ -22,6 +22,7 @@ import { migrateAuthState } from '../../Utils/migrate-auth-state'
 import processMessage from '../../Utils/process-message'
 import { useMultiFileAuthState } from '../../Utils/use-multi-file-auth-state'
 import { useSqliteAuthState } from '../../Utils/use-sqlite-auth-state'
+import { WorkInSteps } from '../../Utils/work-in-steps'
 
 type AddonVector = { name: string; secret: string; iv: string; ciphertext: string }
 
@@ -294,7 +295,8 @@ describe('MessageSecretStore', () => {
 			return set(d)
 		}
 
-		const s = new MessageSecretStore(store, () => ME_ID, silent)
+		const steps = new WorkInSteps()
+		const s = new MessageSecretStore(store, () => ME_ID, silent, undefined, steps)
 		const messages = Array.from({ length: 1_200 }, (_, i) => ({
 			key: { ...parentKey, id: `ID${i}` },
 			message: pollMessage(Buffer.alloc(32, `secret ${i} `))
@@ -305,11 +307,11 @@ describe('MessageSecretStore', () => {
 		expect(new Set(turnOfWrite).size).toBe(3)
 		expect(Object.keys(data['message-secret']!)).toHaveLength(1_200)
 
-		// once the socket has closed, the rest is written without a pause
+		// the end of the connection waits for all of them, without a break
 		turnOfWrite.length = 0
 		s.rememberMessages(messages.map(({ key, message }) => ({ key: { ...key, id: `${key.id}-2` }, message })))
-		s.close()
-		for (turn = 0; turn < 10; turn++) await settle()
+		turn = 0
+		await steps.finish(() => s.flush())
 		expect(turnOfWrite).toHaveLength(3)
 		expect(new Set(turnOfWrite).size).toBe(1)
 		expect(Object.keys(data['message-secret']!)).toHaveLength(2_400)

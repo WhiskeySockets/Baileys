@@ -7,6 +7,7 @@ import type { AuthenticationCreds, BaileysEventEmitter, BaileysEventMap, WAMessa
 import { initAuthCreds } from '../../Utils/auth-utils'
 import { makeEventBuffer } from '../../Utils/event-buffer'
 import processMessage from '../../Utils/process-message'
+import { WorkInSteps } from '../../Utils/work-in-steps'
 
 const logger = P({ level: 'silent' })
 
@@ -103,7 +104,8 @@ describe('processMessage history sync isLatest (#2005)', () => {
 		try {
 			await processMessage(makeHistoryNotificationMsg('TURNS', proto.HistorySync.HistorySyncType.RECENT), {
 				...ctx,
-				messageSecretStore: messageSecretStore as any
+				messageSecretStore: messageSecretStore as any,
+				steps: new WorkInSteps()
 			})
 		} finally {
 			isDone = true

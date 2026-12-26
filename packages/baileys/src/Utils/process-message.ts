@@ -41,13 +41,13 @@ import { getChatThemeChange } from './chat-theme'
 import { toNumber } from './generics'
 import { downloadAndProcessHistorySyncNotification } from './history'
 import type { ILogger } from './logger'
-import { nextTurn } from './map-yielding'
 import { publishHistoryMemberLabels, publishMemberLabel, rememberMemberLabel } from './member-label'
 import { decryptMessageAddon, getMessageAddonKind, makeAddonParentLookup, SECRET_ENC_TYPE } from './message-addon'
 import { claimInboundMessage } from './message-claim'
 import { messageSecretCrypto } from './message-secret-crypto'
 import type { MessageSecretStore } from './message-secret-store'
 import { buildMergedTcTokenIndexWrite, resolveTcTokenJid } from './tc-token-utils'
+import type { WorkInSteps } from './work-in-steps'
 
 type ProcessMessageContext = {
 	shouldProcessHistoryMsg: boolean
@@ -90,6 +90,8 @@ type ProcessMessageContext = {
 	 * parent up here before `getMessage`.
 	 */
 	messageSecretStore?: MessageSecretStore
+	/** Lets the event loop go on between the steps of a history sync part. Without it, a part is processed in one go */
+	steps?: WorkInSteps
 }
 
 /**
@@ -690,14 +692,15 @@ const readHistoryChunk = async (
 	options: RequestInit,
 	ev: CoreEventSink,
 	logger?: ILogger,
-	host?: string
+	host?: string,
+	onDecoded?: () => Promise<void>
 ) => {
 	const { syncType, chunkOrder, peerDataRequestSessionId } = msg
 	const bootstrap =
 		syncType === proto.Message.HistorySyncType.INITIAL_BOOTSTRAP && !msg.initialHistBootstrapInlinePayload
 	for (let attempts = 1; ; attempts++) {
 		try {
-			return await downloadAndProcessHistorySyncNotification(msg, options, logger, host)
+			return await downloadAndProcessHistorySyncNotification(msg, options, logger, host, undefined, onDecoded)
 		} catch (err) {
 			let retriable = !options.signal?.aborted && isHistoryNetworkError(err)
 			if (bootstrap && retriable && attempts < 3) {
@@ -739,6 +742,7 @@ const processMessage = async (
 		getMediaHost,
 		upsertType,
 		messageSecretStore,
+		steps,
 		isBlockedNonAdminMessage
 	}: ProcessMessageContext
 ) => {
@@ -755,6 +759,8 @@ const processMessage = async (
 	// session save) would permanently mark the message processed and the
 	// retry/redelivery path would silently drop it.
 	let idempotencyKey = claimedKey
+	/** set for a decoded history sync part. The phone doesn't send it again, so the end of the connection waits for it */
+	let finishPart: (() => void) | undefined
 	// the catch at the end releases this key when the work fails, also a key that the caller claimed
 	if (idempotencyKey === undefined && processedMessageCache && message.key?.id) {
 		const claim = await claimInboundMessage(message, processedMessageCache, creds.me?.id, logger)
@@ -893,7 +899,10 @@ const processMessage = async (
 					)
 
 					if (process) {
-						const data = await readHistoryChunk(histNotification, options, ev, logger, getMediaHost?.())
+						const data = await readHistoryChunk(histNotification, options, ev, logger, getMediaHost?.(), async () => {
+							finishPart = steps?.begin()
+							await steps?.nextStep()
+						})
 
 						if (data.lidPnMappings?.length) {
 							logger?.debug({ count: data.lidPnMappings.length }, 'processing LID-PN mappings from history sync')
@@ -905,11 +914,10 @@ const processMessage = async (
 						}
 
 						await storeTcTokensFromHistorySync(data.chats, signalRepository, keyStore, logger)
-						// with thousands of messages each step takes long enough to let the event loop go on in between
-						await nextTurn()
+						await steps?.nextStep()
 						messageSecretStore?.rememberMessages(data.messages)
 						if (data.statuses) messageSecretStore?.rememberMessages(data.statuses)
-						await nextTurn()
+						await steps?.nextStep()
 
 						// decided together with the update below, so a chunk that failed or one processed
 						// at the same time can't take or repeat the flag
@@ -1294,23 +1302,25 @@ const processMessage = async (
 		if (Object.keys(chat).length > 1) {
 			ev.emit('chats.update', [chat])
 		}
-	})().catch(async err => {
-		// Rollback the in-flight idempotency marker so a redelivery /
-		// retry of THIS message can re-enter and complete. Without this,
-		// any throw from the body permanently locks the (msgId, chat, sender)
-		// pair into the "already processed" branch above and we'd
-		// silently drop the next attempt — exactly what the retry /
-		// redelivery path is designed to recover from.
-		if (processedMessageCache && idempotencyKey) {
-			try {
-				await processedMessageCache.del(idempotencyKey)
-			} catch (delErr) {
-				logger?.warn?.({ err: delErr }, 'processMessage: failed to roll back idempotency key after error')
+	})()
+		.catch(async err => {
+			// Rollback the in-flight idempotency marker so a redelivery /
+			// retry of THIS message can re-enter and complete. Without this,
+			// any throw from the body permanently locks the (msgId, chat, sender)
+			// pair into the "already processed" branch above and we'd
+			// silently drop the next attempt — exactly what the retry /
+			// redelivery path is designed to recover from.
+			if (processedMessageCache && idempotencyKey) {
+				try {
+					await processedMessageCache.del(idempotencyKey)
+				} catch (delErr) {
+					logger?.warn?.({ err: delErr }, 'processMessage: failed to roll back idempotency key after error')
+				}
 			}
-		}
 
-		throw err
-	})
+			throw err
+		})
+		.finally(() => finishPart?.())
 }
 
 export default processMessage
