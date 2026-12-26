@@ -24,8 +24,8 @@ describe('pairs that are saved in turn', () => {
 	const save = async (some: LIDMapping[]) => {
 		await beforeSave?.()
 		// like the socket does, before it moves the sessions
-		await store.getLIDsForPNs([some[0]!.pn], { useUSync: false, settle: false })
-		await store.storeLIDPNMappings(some, { settle: false })
+		await store.getLIDsForPNs([some[0]!.pn], { useUSync: false })
+		await store.storeLIDPNMappings(some)
 		saves.push(some)
 	}
 
@@ -183,6 +183,34 @@ describe('pairs that are saved in turn', () => {
 		expect(await store.getLIDForPN('100@s.whatsapp.net', { useUSync: false })).toBe('903@lid')
 		await inTurn
 		expect(rows).toEqual({ 100: '903', '903_reverse': '100', 102: '902', '902_reverse': '102' })
+	})
+
+	it('never replace a newer pair, also if only that one was asked for', async () => {
+		keepBusy()
+		const older = add([pair(100, 901), pair(101, 902)])
+		const newer = add([pair(100, 903)])
+		// nothing in the older list has this LID, but its phone number is there
+		expect(await store.getPNForLID('903@lid')).toBe('100:0@s.whatsapp.net')
+		expect(rows).not.toHaveProperty('101')
+		await Promise.all([older, newer])
+		expect(rows).toEqual({ 100: '903', '903_reverse': '100', 101: '902', '902_reverse': '101' })
+	})
+
+	it('are also waited for by what an earlier save has started and left running', async () => {
+		let ask!: () => void
+		let isSaved!: () => void
+		const asked = new Promise<void>(resolve => (ask = resolve))
+		let found: Promise<string | null> | undefined
+		beforeSave = async () => void (found = asked.then(() => store.getPNForLID('901100@lid')))
+		await saveNow([pair(5, 6)])
+
+		beforeSave = () => new Promise(resolve => (isSaved = resolve))
+		const added = add(pairs(1_000, 200))
+		ask()
+		for (let i = 0; i < 5; i++) await nextPass()
+		isSaved()
+		expect(await found).toBe('1100:0@s.whatsapp.net')
+		await added
 	})
 
 	it('wait for nobody in a transaction, which can hold a lock that saving needs', async () => {

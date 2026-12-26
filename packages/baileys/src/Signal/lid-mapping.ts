@@ -44,17 +44,11 @@ export class LIDMappingStore {
 		this.logger = logger
 	}
 
-	/** With `settle: false`, both this and `getLIDsForPNs` ignore pairs that still have to be saved. */
 	async storeLIDPNMappings(
 		pairs: LIDMapping[],
-		options?: {
-			emit?: boolean
-			settle?: boolean
-			moveSessions?: (pairs: LIDMapping[]) => Promise<boolean>
-			fresh?: boolean
-		}
+		options?: { emit?: boolean; moveSessions?: (pairs: LIDMapping[]) => Promise<boolean>; fresh?: boolean }
 	): Promise<void> {
-		if (this.isSaving && options?.settle !== false) await this.settle(pairs.flatMap(({ lid, pn }) => [lid, pn]))
+		if (this.isSaving) await this.settle(pairs.flatMap(({ lid, pn }) => [lid, pn]))
 		if (pairs.length === 0) return
 
 		// Resolve conflicts before skipping cache hits. The last pair wins per PN and per LID.
@@ -238,9 +232,9 @@ export class LIDMappingStore {
 		return (await this.getLIDsForPNs([pn], options))?.[0]?.lid || null
 	}
 
-	async getLIDsForPNs(pns: string[], options?: { useUSync?: boolean; settle?: boolean }): Promise<LIDMapping[] | null> {
+	async getLIDsForPNs(pns: string[], options?: { useUSync?: boolean }): Promise<LIDMapping[] | null> {
 		if (pns.length === 0) return null
-		if (this.isSaving && options?.settle !== false) await this.settle(pns)
+		if (this.isSaving) await this.settle(pns)
 
 		const sortedPns = [...new Set(pns)].sort()
 		const cacheKey = `${options?.useUSync === false ? 'local:' : 'lookup:'}${sortedPns.join(',')}`

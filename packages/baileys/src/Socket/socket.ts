@@ -587,7 +587,7 @@ export const makeSocket = (config: SocketConfig) => {
 			// transaction would let a concurrent decrypt overwrite the session (see relayMessage).
 			if (migrated) {
 				moved = true
-				await lidMapping.storeLIDPNMappings([{ lid, pn }], { settle: false }).catch(err => {
+				await lidMapping.storeLIDPNMappings([{ lid, pn }]).catch(err => {
 					// the store after the loop tries this pair again
 					logger.warn({ err, lid, pn }, 'failed to store the LID mapping of a migrated session')
 				})
@@ -604,19 +604,19 @@ export const makeSocket = (config: SocketConfig) => {
 				makeSignalRepository === makeLibSignalRepository &&
 				signalRepository.pnsWithSession === preflight &&
 				signalRepository.migrateSession === migrate
-			return lidMapping.storeLIDPNMappings(pairs, { moveSessions, fresh, settle: false })
+			return lidMapping.storeLIDPNMappings(pairs, { moveSessions, fresh })
 		}
 
 		// A custom repository may implement neither batching nor a session preflight.
 		const known = await lidMapping.getLIDsForPNs(
 			pairs.map(({ pn }) => pn),
-			{ useUSync: false, settle: false }
+			{ useUSync: false }
 		)
 		const lidUsers = new Map(known?.map(({ pn, lid }) => [jidDecode(pn)?.user, jidDecode(lid)?.user]))
 		// received messages only migrate the session of a pair that isn't saved yet
 		const newPairs = pairs.filter(({ lid, pn }) => lidUsers.get(jidDecode(pn)?.user) !== jidDecode(lid)?.user)
 		await moveSessions(newPairs, false)
-		await lidMapping.storeLIDPNMappings(pairs, { settle: false })
+		await lidMapping.storeLIDPNMappings(pairs)
 	}
 
 	// A later list must see the aliases committed by the previous list. Never put

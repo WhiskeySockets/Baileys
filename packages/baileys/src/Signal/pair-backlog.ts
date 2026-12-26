@@ -1,4 +1,5 @@
 import { Boom } from '@hapi/boom'
+import { AsyncLocalStorage } from 'async_hooks'
 import { DisconnectReason, type LIDMapping } from '../Types'
 import { takeTurn } from '../Utils/turns'
 import { isHostedLidUser, isLidUser, jidDecode } from '../WABinary'
@@ -18,6 +19,9 @@ const isPlain = (jid: string) => /^\d+@(?:s\.whatsapp\.net|lid)$/.test(jid)
 const toPlain = (jid: string) =>
 	`${jidDecode(jid)?.user}@${isLidUser(jid) || isHostedLidUser(jid) ? 'lid' : 's.whatsapp.net'}`
 
+/** What runs for a save, like the move of a session, must not wait for that save. */
+const inSave = new AsyncLocalStorage<{ backlog: PairBacklog; isDone: boolean }>()
+
 /**
  * Lists of pairs that an account has received but not saved yet, oldest first. All accounts in the process take turns to
  * save theirs, after more urgent work. Whoever asks for a pair has it saved at once, so none is ever used before that.
@@ -30,7 +34,6 @@ export class PairBacklog {
 	private lastSave: Promise<void> = Promise.resolve()
 	private isClosed = false
 
-	/** @param save - saves pairs. It must not wait for `settle`, which waits for it. */
 	constructor(private readonly save: (pairs: LIDMapping[]) => Promise<void>) {}
 
 	get isEmpty() {
@@ -62,7 +65,8 @@ export class PairBacklog {
 
 	/** Waits until the pairs of these users are saved. */
 	settle(jids: string[]): Promise<void> | undefined {
-		if (this.isEmpty) return
+		const save = inSave.getStore()
+		if (this.isEmpty || (save?.backlog === this && !save.isDone)) return
 		const wanted = new Set(jids.map(toPlain))
 		const isWanted = ({ pn, lid }: LIDMapping) => wanted.has(pn) || wanted.has(lid)
 		// what shares a user with a wanted pair is saved with it, so the last pair of a user wins
@@ -115,12 +119,15 @@ export class PairBacklog {
 
 	private saveAll(pairs: LIDMapping[]) {
 		this.saving.add(pairs)
-		const saved = this.lastSave.then(async () => {
-			for (let at = 0; at < pairs.length; at += PAIRS_PER_SAVE) {
-				if (at) await takeTurn()
-				await this.save(pairs.slice(at, at + PAIRS_PER_SAVE))
-			}
-		})
+		const save = { backlog: this as PairBacklog, isDone: false }
+		const saved = this.lastSave
+			.then(async () => {
+				for (let at = 0; at < pairs.length; at += PAIRS_PER_SAVE) {
+					if (at) await takeTurn()
+					await inSave.run(save, () => this.save(pairs.slice(at, at + PAIRS_PER_SAVE)))
+				}
+			})
+			.finally(() => (save.isDone = true))
 		// whoever added the pairs gets the error
 		this.lastSave = saved.catch(() => {}).then(() => void this.saving.delete(pairs))
 		return saved
