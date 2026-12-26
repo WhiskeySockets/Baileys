@@ -451,10 +451,26 @@ describe('messages that can start a session', () => {
 		expect(next.started).toBe(100)
 		for (const { answer } of [busy, hanging, next]) answer()
 		await Promise.all([busy.done, hanging.done, next.done])
+		// and all places are free again, no more and no fewer
 		const seen = { reading: 0, most: 0 }
-		const all = messages(64, seen)
-		expect(seen.reading).toBe(64)
-		await Promise.all(all)
+		await Promise.all(messages(300, seen, 1))
+		expect(seen.most).toBeGreaterThanOrEqual(64)
+		expect(seen.most).toBeLessThanOrEqual(64 + 4)
+	}, 10_000)
+
+	it('count only once when their connection ends while its store hangs', async () => {
+		const connection = {}
+		const old = hang(connection, 100)
+		endHandshakeTurns(connection)
+		expect(old.started).toBe(64)
+		await idle()
+		expect(old.started).toBe(100)
+		// until the time of those that hang is up
+		await new Promise(resolve => setTimeout(resolve, 3_200))
+		const next = hang({}, 64)
+		expect(next.started).toBe(64)
+		for (const { answer } of [old, next]) answer()
+		await Promise.all([old.done, next.done])
 	}, 10_000)
 
 	it('go on one after the other while all others hang', async () => {
@@ -555,8 +571,12 @@ describe('messages that can start a session', () => {
 		let answer!: () => void
 		const store = new Promise<void>(resolve => (answer = resolve))
 		const hanging = Array.from({ length: 100 }, () => withHandshakeRoom({}, () => store))
-		const seen = { reading: 0, most: 0 }
-		expect(await Promise.all(messages(100, seen))).toHaveLength(100)
+		let finished = 0
+		const others = messages(100, { reading: 0, most: 0 }).map(message => message.then(() => finished++))
+		for (let i = 0; i < 20; i++) await pass()
+		// long before the ones that hang stop counting
+		expect(finished).toBe(100)
+		await Promise.all(others)
 		answer()
 		await Promise.all(hanging)
 	})

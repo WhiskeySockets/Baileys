@@ -216,7 +216,8 @@ export const endHandshakeTurns = (connection: object) => {
 		rooms.delete(connection)
 		full.delete(room)
 		open -= room.open
-		starts.push(...room.waiting)
+		// taken out, or a message that still hangs would count them again when its time is up
+		starts.push(...room.waiting.splice(0))
 	}
 
 	for (const start of starts) start()
