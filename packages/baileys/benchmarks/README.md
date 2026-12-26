@@ -1,33 +1,50 @@
 # Benchmarks
 
-They show whether a change makes Baileys do more work, use more memory or block the event loop for longer. Everything runs on one machine, without the internet, and with the same input every time.
+They show what a change to Baileys costs or saves: work, memory, SQL calls and time. Everything runs on one machine, without the internet, against a small WhatsApp server of its own and with the same input every time.
 
-The **Benchmarks** workflow builds each pull request and its base, measures both in the same job and writes a table. To open it, click _Details_ next to the check **Compare with the base**, then _Summary_. A worse result never fails the job. It fails only if a case breaks with the change or if numbers are missing. A case that can't run on the base is named, but not compared. If only documentation changed, nothing is measured.
+The **Benchmarks** workflow measures each pull request. To open the report, click _Details_ next to the check **Compare with the base**, then _Summary_. If only documentation changed, nothing is measured.
 
-## Read the result
+## What is compared
 
-| Result                     | What it is                                                                                         | Marked 🔺                                                                                  |
-| -------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| Instructions               | What the processor has to do, counted by valgrind. It includes JavaScript, WebAssembly and crypto. | more than 3% above the base                                                                |
-| Allocated                  | Memory that V8 requested for objects and buffers, also what was freed again                        | more than 3% above the base                                                                |
-| Store calls                | Reads and writes of the key store                                                                  | any increase                                                                               |
-| Longest block              | The longest time that the event loop could do nothing else                                         | slower in all 8 pairs of runs, and the median of the pairs is more than 50% above the base |
-| Memory per idle connection | What one more open connection keeps in memory                                                      | more than 3% above the base                                                                |
-| npm package                | The size of the download                                                                           | more than 1% above the base                                                                |
+The pull request is merged into the newest commit of its base branch, and compared with that commit alone. Both are built and measured in the same job, so the report shows what this one pull request changes. It names both commits.
 
-All of these except the longest block are nearly the same in every run (within 1%), so a mark means that something changed. V8 doesn't optimize the JavaScript while it counts. A change that only helps V8 optimize better does not show there.
+If the base has moved on, measure again: use _Re-run all jobs_ on the run of the pull request. Maintainers can also start the workflow by hand with the number of a pull request. That doesn't work for forks, because a manual run shares its caches with the other workflows of the branch.
 
-The longest block is a time. Both versions take turns in 8 pairs of runs. It is marked only if this change is slower in every pair **and** the median of the pairs is more than 50% above the base. Other work on the machine can change it a lot, and a small increase without a mark says nothing. Look at it if you change where long work gives way to other work, because the other results don't show that.
+## Read the report
 
-Allocated memory is the growth of the V8 heap and of the external memory that V8 knows about, added up between garbage collections. Memory that native code allocates without telling V8 is not in it.
+The base is measured twice as often as the pull request. How far its own runs are apart is the **noise**, shown as `±`. Every change beyond it is listed under _Worse_ or _Better_, however small. So one report can have both, and a gain never hides a loss.
 
-Work that waits for a disk or for WhatsApp is not measured.
+A change is beyond the noise if at least 95% of all pairs of a run of the pull request and a run of the base agree on the direction, and if it is larger than the difference between the two halves of the runs of the base. For calls that are the same in every run of the base, any other number is a change.
+
+No entry doesn't mean that nothing changed, only that it could not be told from the noise. Look at `±` in the full table to see how small a change the measurement could have found.
+
+A worse result never fails the job. It fails if a case breaks with the change or if numbers are missing. A case that can't run on the base, for example because it needs something new, is named but not compared.
+
+| Result                    | What it is                                                                                          |
+| ------------------------- | --------------------------------------------------------------------------------------------------- |
+| Instructions              | What the processor has to do, counted by valgrind: JavaScript, WebAssembly and crypto. Node only.   |
+| Allocated                 | Memory that V8 requested for objects and buffers, also what was freed again. Node only.             |
+| Store calls               | Reads and writes of a key store in memory                                                           |
+| SQL reads, writes, other  | Statements of `useSqliteAuthState`. _Other_ are those that begin and end transactions, and settings |
+| Commits and pages written | What reached the database, read from SQLite's write-ahead log                                       |
+| CPU time                  | Time of the processor, with the compiler of the runtime at work as in an app                        |
+| Duration                  | Time until the work is done, for example until the app has all messages                             |
+| Longest block             | The longest time that the event loop could do nothing else                                          |
+| Process memory            | What the operating system gives to a process with 200 connections                                   |
+| In use, per connection    | What one connection keeps after a garbage collection                                                |
+| Size                      | The download of each npm package                                                                    |
+
+- **Instructions and allocated bytes** repeat well, but V8 doesn't optimize the JavaScript while it counts. A change that only helps V8 optimize better shows in the CPU time instead.
+- **Times** depend on what else the machine does, so they have the most noise. The versions take turns, and the fastest of 5 rounds counts.
+- **SQLite cases** use a file on the disk. SQLite's checkpoints are off while calls are counted, so that no page is missed.
+- **Process memory** is measured without asking for a garbage collection, as in an app. The peak is taken while 4000 messages arrive at 200 connections. Only _in use_ collects garbage first, from the benchmark and not from the library.
+- **Bun** runs the same cases. Its instructions are not counted, because its compiler does other work in every run.
 
 If a result is worse, look for new work per message, per device or per connection. If the cost is worth it, say so in the pull request.
 
 ## Run them
 
-You need Node 22 or newer. Build your change, and the version to compare it with in a second folder:
+You need Node 22 or newer and `openssl`. Build your change, and the version to compare it with in a second folder:
 
 ```bash
 pnpm install && pnpm build
@@ -36,10 +53,12 @@ git worktree add ../baileys-base origin/master
 pnpm --filter baileys bench --base "$PWD/../baileys-base/packages/baileys"
 ```
 
+This takes a while. `--part calls` counts only the calls, which takes about a minute and doesn't depend on the machine. The other parts are `work`, `time`, `memory` and `size`. `--runtime bun` uses Bun, and `--samples 2` measures less often.
+
 Instructions are only counted on Linux and need `valgrind`. The other results work everywhere.
 
 If you changed anything in `packages/core`, also run `pnpm build:core` in both folders before `pnpm build`. Otherwise both use the published version of the core, and your change is not measured. [AGENTS.md](../../../AGENTS.md) lists the tools this needs.
 
 ## Add a case
 
-Add it to `cases.mjs`. Keep it offline, with fixed input, and let it take a few milliseconds. It must fail when the result is wrong.
+Add it to `cases.mjs`, `store-cases.mjs` for the key stores or `socket-cases.mjs` for whole connections. Keep it offline, with fixed input, and let it take a few milliseconds. It must fail when the result is wrong.
