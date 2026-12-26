@@ -75,7 +75,7 @@ import {
 } from '../Utils/account-notifications'
 import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import { isBotJid } from '../Utils/bot-message'
-import { makeBoundedLRU } from '../Utils/bounded-lru'
+import { OnDemandLRU } from '../Utils/bounded-lru'
 import { communityOwnerUpdate } from '../Utils/community'
 import {
 	downloadGroupHistoryBundle,
@@ -240,9 +240,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const { logger, retryRequestDelayMs, maxMsgRetryCount, getMessage, shouldIgnoreJid, enableAutoSessionRecreation } =
 		config
 	const pendingMessageAcks = new Map<string, PendingNewsletterAck>()
-	const newsletterServerIds = makeBoundedLRU<string, string>(1024)
+	const newsletterServerIds = new OnDemandLRU<string, string>(1024)
 	/** Normalized recipient user JIDs per sent group/status/reaction message, used to authorize retry receipts. */
-	const sentMessageRecipients = makeBoundedLRU<string, Set<string>>(1024)
+	const sentMessageRecipients = new OnDemandLRU<string, Set<string>>(1024)
 	const sock = makeMessagesSocket(config, pendingMessageAcks, newsletterServerIds, sentMessageRecipients)
 	const {
 		userDevicesCache,
@@ -285,10 +285,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const isBlockedNonAdminMessage = makeNonAdminMessageCheck(config, signalRepository.lidMapping, logger)
 
 	/** bundles being imported or imported by this socket, so a redelivered bundle is not imported twice automatically */
-	const importedGroupHistoryBundles = makeBoundedLRU<string, symbol>(256)
+	const importedGroupHistoryBundles = new OnDemandLRU<string, symbol>(256)
 
 	/** fallback base-key cache for repeated retries when messageRetryManager is disabled */
-	const fallbackBaseKeys = makeBoundedLRU<string, Uint8Array>(1024, {
+	const fallbackBaseKeys = new OnDemandLRU<string, Uint8Array>(1024, {
 		ttl: 15 * 60 * 1000,
 		ttlAutopurge: true
 	})
@@ -504,7 +504,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	 * ids this socket already asked the phone for, so they are only requested automatically once
 	 * (WAWebNonMessageDataRequestPlaceholderMessageResendUtils)
 	 */
-	const requestedPlaceholderResends = makeBoundedLRU<string, true>(4096)
+	const requestedPlaceholderResends = new OnDemandLRU<string, true>(4096)
 	const autoPlaceholderResendEnabled = config.enableAutoPlaceholderResend !== false
 
 	const EXCLUDED_PLACEHOLDER_UNAVAILABLE_TYPES = new Set([

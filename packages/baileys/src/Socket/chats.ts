@@ -1,4 +1,3 @@
-import NodeCache from '@cacheable/node-cache'
 import { Boom } from '@hapi/boom'
 import { randomUUID } from 'crypto'
 import { proto } from 'protococktail'
@@ -62,7 +61,7 @@ import { parseAccountDisclosures, parseDisappearingMode, withDisappearingMode } 
 import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import { applyAppStatePage, requestAppStateKeys } from '../Utils/app-state'
 import { isBotJid } from '../Utils/bot-message'
-import { makeBoundedLRU } from '../Utils/bounded-lru'
+import { OnDemandLRU } from '../Utils/bounded-lru'
 import {
 	agentIdOf,
 	applyAssignments,
@@ -247,12 +246,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const requestedAppStateKeys = new Set<string>()
 	let appStateConnection = 0
 
-	const placeholderResendCache =
-		config.placeholderResendCache ||
-		(new NodeCache<number>({
-			stdTTL: DEFAULT_CACHE_TTLS.MSG_RETRY, // 1 hour
-			useClones: false
-		}) as CacheStore)
+	const placeholderResendCache: CacheStore =
+		config.placeholderResendCache || new TtlCache({ stdTTL: DEFAULT_CACHE_TTLS.MSG_RETRY }) // 1 hour
 
 	/**
 	 * Idempotency cache. The receive path claims the
@@ -873,7 +868,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	}
 
 	// last username emitted per user, so a username repeated on every message is emitted once
-	const knownUsernames = makeBoundedLRU<string, string>(5_000)
+	const knownUsernames = new OnDemandLRU<string, string>(5_000)
 
 	/** emit `contacts.update` for usernames learned from WhatsApp, the way WA Web updates its contact records */
 	const learnUsernames = (updates: UsernameUpdate[]) => {
