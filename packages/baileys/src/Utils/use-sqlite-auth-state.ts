@@ -864,6 +864,9 @@ const takeNumber = (db: SqliteConnection, accountId: string): number => {
 	return findNumber(db, accountId)!
 }
 
+/** Its message has the ID of an account, which can look like the one of a locked file. */
+class AccountInBothError extends Error {}
+
 /**
  * An earlier revision finds none of the accounts in the new tables, so it can have started another login under the same
  * ID. The keys of two logins must not be mixed, not even when one of them has no credentials.
@@ -878,7 +881,7 @@ const assertNotInBoth = (db: SqliteConnection, oldTable: string): void => {
 		)
 		.get() as { account_id: string } | undefined
 	if (found) {
-		throw new Error(
+		throw new AccountInBothError(
 			`the account "${found.account_id}" was also used with this revision, and two logins can't be put together. To ` +
 				'keep the one of this revision, delete the account with the earlier one'
 		)
@@ -921,7 +924,7 @@ const prepareStoreSchema = async (db: SqliteConnection, dbPath: string): Promise
 		} catch (err) {
 			if (old.length === 0) throw err
 			// each try waits for `busy_timeout`, which is too short when another process moves the keys of many accounts
-			if (!isLocked(err) || performance.now() >= deadline) {
+			if (err instanceof AccountInBothError || !isLocked(err) || performance.now() >= deadline) {
 				throw withCause(
 					`${dbPath} was made by an earlier revision of Baileys. It has to be converted once, and that failed: ` +
 						`${errorMessage(err)}. Nothing was changed. The file, the -wal and -shm files next to it and their folder ` +

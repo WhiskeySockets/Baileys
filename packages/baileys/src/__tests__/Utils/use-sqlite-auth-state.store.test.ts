@@ -792,6 +792,17 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 			again.close()
 		})
 
+		it('is refused at once when the ID of that account looks like the error of a locked file', async () => {
+			const store = await openStore()
+			await saveSession(await store.account('busy'), 'p', 1)
+			store.close()
+			await makeOldFile()
+			const raw = await openRaw(driver, shared())
+			raw.db.exec("INSERT INTO baileys_accounts VALUES ('busy', '{}', NULL)")
+			raw.close()
+			await expect(openStore()).rejects.toThrow(/the account "busy" was also used with this revision/)
+		})
+
 		it('is taken over when the account was deleted from the new tables', async () => {
 			const store = await openStore()
 			await saveSession(await store.account('a'), 'p', 1)
