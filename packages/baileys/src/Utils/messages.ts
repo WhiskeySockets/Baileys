@@ -1821,14 +1821,20 @@ export function getAggregateVotesInPollMessage(
 	meId?: string,
 	addedOptionNames: string[] = []
 ) {
-	const opts = [
-		...(getPollCreationMessage(message)?.options || []),
+	const poll = getPollCreationMessage(message)
+	// a message that was stored as JSON has the name of the enum value
+	const contentType: unknown = poll?.pollContentType
+	const hasImages = contentType === proto.Message.PollContentType.IMAGE || contentType === 'IMAGE'
+	const opts: proto.Message.PollCreationMessage.IOption[] = [
+		...(poll?.options || []),
 		...addedOptionNames.filter(Boolean).map(optionName => ({ optionName }))
 	]
 	const voteHashMap = opts.reduce(
 		(acc, opt) => {
-			const hash = sha256(Buffer.from(opt.optionName || '')).toString('base64')
-			acc[hash] = {
+			// a vote in an image poll holds the optionHash, any other vote the hash of the name
+			const hash =
+				hasImages && opt.optionHash ? Buffer.from(opt.optionHash, 'hex') : sha256(Buffer.from(opt.optionName || ''))
+			acc[hash.toString('base64')] = {
 				name: opt.optionName || '',
 				voters: []
 			}

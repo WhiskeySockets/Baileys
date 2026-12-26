@@ -1,7 +1,6 @@
 import { Boom } from '@hapi/boom'
 import { AsyncLocalStorage } from 'async_hooks'
 import { randomBytes } from 'crypto'
-import { LRUCache } from 'lru-cache'
 import { DEFAULT_CACHE_TTLS } from '../Defaults'
 import type {
 	AuthenticationCreds,
@@ -14,11 +13,13 @@ import type {
 	TransactionCapabilityOptions,
 	TransactionScope
 } from '../Types'
+import { runOutsideContext } from './async-context'
 import { Curve, signedKeyPair } from './crypto'
 import { delay, generateRegistrationId } from './generics'
-import { makeLockManager } from './lock-manager'
+import { type LockRef, makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
 import { PreKeyManager } from './pre-key-manager'
+import { SignalKeyCache } from './signal-key-cache'
 
 /**
  * Transaction context stored in AsyncLocalStorage.
@@ -68,22 +69,39 @@ export function makeCacheableSignalKeyStore(
 	logger?: ILogger,
 	_cache?: CacheStore
 ): SignalKeyStore {
-	const lruCache = new LRUCache<string, SignalDataTypeMap[keyof SignalDataTypeMap]>({
-		ttl: DEFAULT_CACHE_TTLS.SIGNAL_STORE * 1000,
-		ttlAutopurge: true
-	})
-
-	const cache: CacheStore = _cache ?? {
-		get: <T>(key: string) => lruCache.get(key) as T | undefined,
-		set: (key, value) => void lruCache.set(key, value as SignalDataTypeMap[keyof SignalDataTypeMap]),
-		del: key => void lruCache.delete(key),
-		flushAll: () => lruCache.clear()
-	}
+	const builtIn = new SignalKeyCache(DEFAULT_CACHE_TTLS.SIGNAL_STORE)
+	const cache: CacheStore = _cache ?? builtIn
 
 	const cacheLocks = makeLockManager()
+	/** goes up when records leave the cache, so a read that began before doesn't put an old value back */
+	let removals = 0
+	/** goes up before and after the store is cleared, as nobody knows if a save in between came before or after it */
+	let clears = 0
 
 	function getUniqueId(type: string, id: string) {
 		return `${type}.${id}`
+	}
+
+	/**
+	 * Runs one of the two for each record. A `set` holds the lock of a record from before it writes to the store until the
+	 * cache has the new value. The built-in cache answers at once, so nothing gets in between while a record is free, and
+	 * it needs no lock of its own. A cache that was passed in can take its time, so there every record is locked.
+	 */
+	const forEachRecord = async (
+		type: string,
+		ids: string[],
+		whileFree: (id: string, key: string) => void,
+		whileLocked: (id: string, key: string) => Promise<void>
+	) => {
+		const waiting: Promise<void>[] = []
+		for (const id of ids) {
+			const ref = { namespace: type, id }
+			const key = getUniqueId(type, id)
+			if (!_cache && cacheLocks.isFree?.(ref)) whileFree(id, key)
+			else waiting.push(cacheLocks.withLock(ref, () => whileLocked(id, key)))
+		}
+
+		if (waiting.length) await Promise.all(waiting)
 	}
 
 	return {
@@ -91,55 +109,60 @@ export function makeCacheableSignalKeyStore(
 			const data: { [_: string]: SignalDataTypeMap[typeof type] } = {}
 			const idsToFetch: string[] = []
 
-			// Per-record locking for the read path. The lock scope is just the
-			// cache `get` — point reads on distinct records proceed in parallel.
-			await Promise.all(
-				ids.map(id =>
-					cacheLocks.withLock({ namespace: type, id }, async () => {
-						const item = (await cache.get<SignalDataTypeMap[typeof type]>(getUniqueId(type, id))) as any
-						// `null` is the SignalDataSet delete sentinel. A cached
-						// `null` (from a previous `set({ type: { id: null } })`)
-						// must be treated as a miss for the read API, which
-						// returns "absent" by omitting the id — not "present
-						// with value null". Without this filter `get` would
-						// surface tombstones to libsignal.
-						if (typeof item !== 'undefined' && item !== null) {
-							data[id] = item
-						} else {
-							idsToFetch.push(id)
-						}
-					})
-				)
+			const take = (id: string, item: any) => {
+				// `null` is the SignalDataSet delete sentinel. A cached
+				// `null` (from a previous `set({ type: { id: null } })`)
+				// must be treated as a miss for the read API, which
+				// returns "absent" by omitting the id — not "present
+				// with value null". Without this filter `get` would
+				// surface tombstones to libsignal.
+				if (typeof item !== 'undefined' && item !== null) {
+					data[id] = item
+				} else {
+					idsToFetch.push(id)
+				}
+			}
+
+			await forEachRecord(
+				type,
+				ids,
+				(id, key) => take(id, builtIn.get(key)),
+				async (id, key) => take(id, await cache.get(key))
 			)
 
 			if (idsToFetch.length) {
 				logger?.trace({ items: idsToFetch.length }, 'loading from store')
+				const removalsBefore = removals
 				const fetched = await store.get(type, idsToFetch)
-				// Populate cache + result under per-record locks so a concurrent
-				// `set` cannot race with this fetched value being written back.
-				await Promise.all(
-					idsToFetch.map(id =>
-						cacheLocks.withLock({ namespace: type, id }, async () => {
-							// Re-check the cache after reacquiring the lock. A
-							// concurrent `set()` may have committed a newer
-							// value while we were outside the lock running
-							// `store.get()`. Without this we'd overwrite the
-							// fresh write with the older fetched value and
-							// return stale data.
-							const current = (await cache.get<SignalDataTypeMap[typeof type]>(getUniqueId(type, id))) as any
-							if (typeof current !== 'undefined') {
-								if (current !== null) data[id] = current
-								return
-							}
+				/** Gives the value the cache is missing. */
+				const settle = (id: string, current: any) => {
+					// A concurrent `set()` may have committed a newer
+					// value while `store.get()` was running. Without
+					// this we'd overwrite the fresh write with the older
+					// fetched value and return stale data.
+					if (typeof current !== 'undefined') {
+						if (current !== null) data[id] = current
+						return
+					}
 
-							const item = fetched[id]
-							if (item !== null && item !== undefined) {
-								data[id] = item
-								// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-								await cache.set(getUniqueId(type, id), item as SignalDataTypeMap[keyof SignalDataTypeMap])
-							}
-						})
-					)
+					const item = fetched[id]
+					if (item === null || item === undefined) return
+					data[id] = item
+					// what left the cache in the meantime can be newer than this, or deleted
+					return removals === removalsBefore ? item : undefined
+				}
+
+				await forEachRecord(
+					type,
+					idsToFetch,
+					(id, key) => {
+						const item = settle(id, builtIn.get(key))
+						if (item !== undefined) builtIn.set(key, item)
+					},
+					async (id, key) => {
+						const item = settle(id, await cache.get(key))
+						if (item !== undefined) await cache.set(key, item)
+					}
 				)
 			}
 
@@ -158,10 +181,27 @@ export function makeCacheableSignalKeyStore(
 			}
 
 			await cacheLocks.withLocks(refs, async () => {
-				// Durable store FIRST. If it throws the cache is
-				// untouched, so a subsequent `get` does not return an
-				// uncommitted value.
-				await store.set(data)
+				const clearsBefore = clears
+				const forget = () => {
+					removals++
+					return Promise.allSettled(refs.map(async ({ namespace, id }) => cache.del(getUniqueId(namespace, id))))
+				}
+
+				// Durable store FIRST. If it throws, nobody knows what was
+				// saved: a connection can be lost after the save. So the
+				// records leave the cache, and the next `get` asks the store.
+				try {
+					await store.set(data)
+				} catch (error) {
+					await forget()
+					throw error
+				}
+
+				// The store may not have the new values any more, so the next `get` asks it.
+				if (clears !== clearsBefore) {
+					await forget()
+					return
+				}
 
 				let updated = 0
 				for (const type in data) {
@@ -173,6 +213,7 @@ export function makeCacheableSignalKeyStore(
 						// hit and short-circuit the store lookup, masking
 						// any later writes from sibling adapters until TTL.
 						if (value === null || value === undefined) {
+							removals++
 							await cache.del(getUniqueId(type, id))
 						} else {
 							await cache.set(getUniqueId(type, id), value)
@@ -182,12 +223,25 @@ export function makeCacheableSignalKeyStore(
 					}
 				}
 
+				// a cache that was passed in can take its time
+				if (clears !== clearsBefore) await forget()
+
 				logger?.trace({ keys: updated }, 'updated cache after durable write')
 			})
 		},
 		async clear() {
+			// when this fails, nothing is deleted
 			await cache.flushAll()
-			await store.clear?.()
+			// not before, or a save would drop its records although nothing is cleared
+			clears++
+			try {
+				await store.clear?.()
+			} finally {
+				// again, so a read during the call doesn't leave an old value here
+				removals++
+				clears++
+				await cache.flushAll()
+			}
 		},
 		// Enumeration cannot be satisfied from the sparse in-memory cache — pass through.
 		// A long-running enumeration must not block point reads/writes for the
@@ -202,6 +256,51 @@ export function makeCacheableSignalKeyStore(
 					listIds: <T extends keyof SignalDataTypeMap>(type: T) => store.listIds!(type)
 				}
 			: {})
+	}
+}
+
+/** How long a key store call may take before it is logged */
+const STORE_CALL_WARN_MS = 30_000
+
+/**
+ * Logs a warning once about each store call that hasn't finished after `STORE_CALL_WARN_MS`. It only reports: the
+ * call, and whoever waits for its records, keep waiting. All calls share one timer, which stops when none is running
+ * or all running ones were reported.
+ */
+const createStoreWatchdog = (logger: ILogger) => {
+	type StoreCall = { op: 'get' | 'set'; types: string[]; startedAt: number }
+	const running = new Set<StoreCall>()
+	let timer: ReturnType<typeof setInterval> | undefined
+
+	const sweep = () => {
+		const now = performance.now()
+		for (const call of running) {
+			const elapsedMs = Math.round(now - call.startedAt)
+			if (elapsedMs < STORE_CALL_WARN_MS) continue
+
+			running.delete(call)
+			logger.warn({ op: call.op, types: call.types, elapsedMs }, 'key store call has not finished')
+		}
+
+		if (!running.size) {
+			clearInterval(timer)
+			timer = undefined
+		}
+	}
+
+	return async <T>(op: StoreCall['op'], types: string[], result: T | Promise<T>): Promise<T> => {
+		const call: StoreCall = { op, types, startedAt: performance.now() }
+		running.add(call)
+		if (!timer) {
+			timer = runOutsideContext(() => setInterval(sweep, STORE_CALL_WARN_MS / 6))
+			timer.unref?.()
+		}
+
+		try {
+			return await result
+		} finally {
+			running.delete(call)
+		}
 	}
 }
 
@@ -240,7 +339,9 @@ export const addTransactionCapability = (
 		}
 	}
 	const locks = makeLockManager()
-	const preKeyManager = new PreKeyManager(state, logger)
+	const watch = createStoreWatchdog(logger)
+	const readStore: SignalKeyStore['get'] = async (type, ids) => watch('get', [type], state.get(type, ids))
+	const preKeyManager = new PreKeyManager({ get: readStore, set: data => state.set(data) }, logger)
 
 	/**
 	 * Check if currently in a transaction
@@ -262,7 +363,7 @@ export const addTransactionCapability = (
 
 		for (let attempt = 0; attempt < maxCommitRetries; attempt++) {
 			try {
-				await state.set(mutations)
+				await watch('set', Object.keys(mutations), state.set(mutations))
 				logger.trace({ mutationCount: Object.keys(mutations).length }, 'committed transaction')
 				return
 			} catch (error) {
@@ -284,7 +385,7 @@ export const addTransactionCapability = (
 
 			if (!ctx) {
 				// No transaction - direct read without exclusive lock for concurrency
-				return state.get(type, ids)
+				return readStore(type, ids)
 			}
 
 			// In transaction - check cache first
@@ -297,7 +398,7 @@ export const addTransactionCapability = (
 
 				// Per-type read serialization, same semantic as before but routed
 				// through the canonical LockManager instead of a private PQueue.
-				const fetched = await locks.withLock({ namespace: '__type__', id: type }, () => state.get(type, missing))
+				const fetched = await locks.withLock({ namespace: '__type__', id: type }, () => readStore(type, missing))
 
 				// Update cache
 				ctx.cache[type] = ctx.cache[type] || ({} as any)
@@ -346,7 +447,7 @@ export const addTransactionCapability = (
 
 				await locks.withLocks(lockRefs, async () => {
 					if ('pre-key' in data) {
-						await preKeyManager.validateDeletions(data, 'pre-key' as keyof SignalDataTypeMap)
+						await preKeyManager.validateDeletions(data, 'pre-key')
 					}
 
 					// `validateDeletions` may have emptied the pre-key bucket
@@ -364,7 +465,7 @@ export const addTransactionCapability = (
 					}
 
 					if (hasAny) {
-						await state.set(data)
+						await watch('set', Object.keys(data), state.set(data))
 					}
 				})
 				return
@@ -460,7 +561,11 @@ export const addTransactionCapability = (
 			const newLockKeys = needsAcquire.map(lockKeyForRecord)
 			const lockRefs = needsAcquire.map(r => ({ namespace: r.type, id: r.id }))
 
-			return locks.withLocks(lockRefs, async () => {
+			// An outer transaction notes these locks once this one has them. If that happened at once, another one that
+			// starts next to it in the same outer transaction would take them for its own.
+			const withLocks = <R>(refs: LockRef[], run: () => Promise<R>) => locks.withLocks(refs, run, { later: !!existing })
+
+			return withLocks(lockRefs, async () => {
 				if (existing) {
 					// Nested transaction — share outer's ctx, mark the newly held
 					// locks so deeper nesting sees them as held.

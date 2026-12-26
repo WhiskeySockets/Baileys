@@ -1,3 +1,4 @@
+import type NodeCache from '@cacheable/node-cache'
 import { areJidsSameUser, type BinaryNode, getBinaryNodeChild, jidDecode } from '../WABinary'
 import { isStringNullOrEmpty } from './generics'
 import type { ILogger } from './logger'
@@ -33,12 +34,7 @@ export type IdentityChangeContext = {
 	/** Makes a session. With `force`, also if there is one already. */
 	assertSessions: (jids: string[], force?: boolean) => Promise<boolean>
 	/** Remembers the contacts handled a moment ago, so they aren't handled twice. */
-	debounceCache: {
-		/** Returns whether this contact was handled recently. */
-		get(key: string): boolean | undefined
-		/** Marks this contact as handled. */
-		set(key: string, value: boolean): unknown
-	}
+	debounceCache: NodeCache<boolean>
 	/** Gets what was done. */
 	logger: ILogger
 	/**
@@ -61,9 +57,17 @@ export type IdentityChangeContext = {
 	onIdentityChange?: (jid: string, info: { lid?: string; offline: boolean }) => Promise<void> | void
 }
 
+// The socket uses a lighter cache. Callers with an IdentityChangeContext still have the full NodeCache API.
+type HandlerContext = Omit<IdentityChangeContext, 'debounceCache'> & {
+	debounceCache: {
+		get(key: string): boolean | undefined
+		set(key: string, value: boolean): unknown
+	}
+}
+
 const inFlightByDebounceCache = new WeakMap<object, Set<string>>()
 
-const inFlightSet = (ctx: IdentityChangeContext): Set<string> => {
+const inFlightSet = (ctx: HandlerContext): Set<string> => {
 	if (ctx.inFlightRefreshes) return ctx.inFlightRefreshes
 	let set = inFlightByDebounceCache.get(ctx.debounceCache)
 	if (!set) {
@@ -82,10 +86,10 @@ const inFlightSet = (ctx: IdentityChangeContext): Set<string> => {
  * @param ctx - your account, and how to make sessions
  * @returns what was done
  */
-export async function handleIdentityChange(
-	node: BinaryNode,
-	ctx: IdentityChangeContext
-): Promise<IdentityChangeResult> {
+export async function handleIdentityChange(node: BinaryNode, ctx: HandlerContext): Promise<IdentityChangeResult>
+// the last signature is the one that `Parameters<typeof handleIdentityChange>` sees
+export async function handleIdentityChange(node: BinaryNode, ctx: IdentityChangeContext): Promise<IdentityChangeResult>
+export async function handleIdentityChange(node: BinaryNode, ctx: HandlerContext): Promise<IdentityChangeResult> {
 	const inFlightRefreshes = inFlightSet(ctx)
 	const from = node.attrs.from
 	if (!from) {
