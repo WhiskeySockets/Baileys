@@ -1147,8 +1147,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 			// Most attributes interest no listener, and making three names for each costs more than all the rest here.
 			// A bot that replaced `ws.emit` may look for any name there, or hold frames back, so it still gets every one.
-			// The same goes for a tag with a comma, as a listener's name doesn't tell where that ends.
-			let watched = ws.emit === ownEmit && !l0.includes(',') ? getWatchedAttributes(l0) : undefined
+			let watched = ws.emit === ownEmit ? getWatchedAttributes(l0) : undefined
 			for (const key of watched?.size === 0 ? [] : Object.keys(l1)) {
 				// a listener for the last name can have replaced it
 				if (ws.emit !== ownEmit) watched = undefined

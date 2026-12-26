@@ -5,22 +5,32 @@ import type { SocketConfig } from '../../Types'
 /**
  * The attributes that `CB:` listeners look at, by stanza tag, with '' for the first child. Only names with these have to
  * be made for a frame. All sockets share it, as they listen to nearly the same, and nothing is taken out again: one too
- * many only means that a few names are made for nothing.
+ * many only means that a few names are made for nothing. So that it can't grow forever, it is given up when there are
+ * more than any bot needs, and every name is made from then on.
  */
-const watchedAttributes = new Map<string, Set<string>>()
+let watchedAttributes: Map<string, Set<string>> | undefined = new Map()
+let watchedCount = 0
+const MAX_WATCHED = 1_000
 
 const NO_ATTRIBUTES: ReadonlySet<string> = new Set()
 
 const noteListener = (event: string | symbol) => {
-	if (typeof event !== 'string' || !event.startsWith('CB:') || !event.includes(',')) return
+	if (!watchedAttributes || typeof event !== 'string' || !event.startsWith('CB:') || !event.includes(',')) return
 	// CB:tag,attribute:value,child
 	const [tag, attribute] = event.slice(3).split(',', 2) as [string, string]
+	const name = attribute.split(':', 1)[0]!
 	const attributes = watchedAttributes.get(tag) ?? new Set()
-	watchedAttributes.set(tag, attributes.add(attribute.split(':', 1)[0]!))
+	if (attributes.has(name)) return
+	watchedAttributes.set(tag, attributes.add(name))
+	if (++watchedCount > MAX_WATCHED) watchedAttributes = undefined
 }
 
-/** The attributes of this stanza that a `CB:` listener may look at */
-export const getWatchedAttributes = (tag: string): ReadonlySet<string> => watchedAttributes.get(tag) ?? NO_ATTRIBUTES
+/** The attributes of this stanza that a `CB:` listener may look at. `undefined` if it can be any. */
+export const getWatchedAttributes = (tag: string): ReadonlySet<string> | undefined => {
+	// a listener's name doesn't tell where a tag with a comma ends
+	if (!watchedAttributes || tag.includes(',')) return undefined
+	return watchedAttributes.get(tag) ?? NO_ATTRIBUTES
+}
 
 export abstract class AbstractSocketClient extends EventEmitter {
 	abstract get isOpen(): boolean
