@@ -262,6 +262,30 @@ sock.ev.on('messages.reaction', reactions => {
 
 Para manter as reações em uma mensagem guardada, chame `updateMessageWithReaction(storedMessage, reaction)`. Ele mantém uma reação por autor. Para reagir, veja [Reação](/pt-BR/messaging/sending-messages#reação).
 
+### Reações com figurinha
+
+Uma reação com figurinha é uma mensagem de figurinha ligada à mensagem que recebeu a reação. Ela chega em `messages.upsert`, não em `messages.reaction`. `getStickerReaction` a diferencia de uma figurinha comum e dá a key da mensagem que recebeu a reação:
+
+```typescript
+import { downloadMediaMessage, getStickerReaction } from 'baileys'
+
+sock.ev.on('messages.upsert', async ({ messages }) => {
+  for (const msg of messages) {
+    const reaction = getStickerReaction(msg.message)
+    if (!reaction) continue
+
+    try {
+      const webp = await downloadMediaMessage(msg, 'buffer', {}, { logger, reuploadRequest: sock.updateMediaMessage })
+      console.log(`${webp.length} bytes, sent to ${reaction.key.id}`)
+    } catch (error) {
+      console.error('could not download the sticker', error)
+    }
+  }
+})
+```
+
+Quando alguém remove a reação, a figurinha é apagada como qualquer outra mensagem.
+
 ## Comentários
 
 Um comentário decifrado é emitido como uma nova mensagem em `messages.upsert`, com o mesmo `type` do envelope em que chegou. O seu `commentMetadata.commentParentKey` é a key da mensagem comentada.

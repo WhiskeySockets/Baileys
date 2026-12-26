@@ -138,6 +138,21 @@ WhatsApp reviews collections before customers see them; `reviewStatus` says wher
 
 Send a product from a catalog as a message with `product`. `productId` is its ID in the catalog, `businessOwnerJid` is the account that owns the catalog, and `priceAmount1000` is the price times 1000.
 
+<div className="wa-pictures">
+  <Frame caption="Product">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/product/android-light.webp" alt="A product with its photo, name, price, a text and a View button" width="360" height="336" />
+        <img className="hidden dark:block" src="/images/messages/product/android-dark.webp" alt="A product with its photo, name, price, a text and a View button" width="360" height="336" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/product/web-light.webp" alt="A product with its photo, name, price, a text and a View button" width="440" height="399" />
+        <img className="hidden dark:block" src="/images/messages/product/web-dark.webp" alt="A product with its photo, name, price, a text and a View button" width="440" height="399" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
   product: {

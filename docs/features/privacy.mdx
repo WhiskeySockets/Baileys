@@ -18,6 +18,21 @@ You can pass a LID or a phone number JID. A LID is enough, even when you don't k
 
 Baileys keeps the result until the socket disconnects. Pass `true` to fetch it again.
 
+<div className="wa-pictures">
+  <Frame caption="Privacy settings">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-privacy-settings/android-light.webp" alt="The privacy settings, such as last seen, profile picture, read receipts and groups" width="360" height="756" />
+        <img className="hidden dark:block" src="/images/messages/screen-privacy-settings/android-dark.webp" alt="The privacy settings, such as last seen, profile picture, read receipts and groups" width="360" height="756" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-privacy-settings/web-light.webp" alt="The privacy settings, such as last seen, profile picture, read receipts and groups" width="361" height="755" />
+        <img className="hidden dark:block" src="/images/messages/screen-privacy-settings/web-dark.webp" alt="The privacy settings, such as last seen, profile picture, read receipts and groups" width="361" height="755" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 const privacySettings = await sock.fetchPrivacySettings(true)
 console.log(privacySettings.last, privacySettings.online, privacySettings.readreceipts)
@@ -26,6 +41,17 @@ console.log(privacySettings.last, privacySettings.online, privacySettings.readre
 ## Fetch your block list
 
 Returns an array of JIDs you have blocked.
+
+<div className="wa-pictures">
+  <Frame caption="Blocked contacts">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-privacy-blocked/web-light.webp" alt="The list of blocked contacts with one person in it" width="361" height="340" />
+        <img className="hidden dark:block" src="/images/messages/screen-privacy-blocked/web-dark.webp" alt="The list of blocked contacts with one person in it" width="361" height="340" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 const response = await sock.fetchBlocklist()
@@ -46,6 +72,21 @@ sock.ev.on('blocklist.update', ({ blocklist, type }) => {
 ## Update last seen privacy
 
 Controls who can see the last time you were active on WhatsApp.
+
+<div className="wa-pictures">
+  <Frame caption="Last seen and online">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-privacy-last-seen/android-light.webp" alt="The choices for who can see when you were last seen and when you are online" width="360" height="530" />
+        <img className="hidden dark:block" src="/images/messages/screen-privacy-last-seen/android-dark.webp" alt="The choices for who can see when you were last seen and when you are online" width="360" height="530" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-privacy-last-seen/web-light.webp" alt="The choices for who can see when you were last seen and when you are online" width="361" height="640" />
+        <img className="hidden dark:block" src="/images/messages/screen-privacy-last-seen/web-dark.webp" alt="The choices for who can see when you were last seen and when you are online" width="361" height="640" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 const value = 'all' // 'contacts' | 'contact_blacklist' | 'none'
@@ -127,6 +168,21 @@ await sock.updateReadReceiptsPrivacy(value)
 
 Controls who can add you to groups without your approval.
 
+<div className="wa-pictures">
+  <Frame caption="Groups">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-privacy-groups/android-light.webp" alt="The choices for who can add you to groups" width="360" height="422" />
+        <img className="hidden dark:block" src="/images/messages/screen-privacy-groups/android-dark.webp" alt="The choices for who can add you to groups" width="360" height="422" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-privacy-groups/web-light.webp" alt="The choices for who can add you to groups" width="361" height="500" />
+        <img className="hidden dark:block" src="/images/messages/screen-privacy-groups/web-dark.webp" alt="The choices for who can add you to groups" width="361" height="500" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 const value = 'all' // 'contacts' | 'contact_blacklist'
 await sock.updateGroupsAddPrivacy(value)
@@ -200,6 +256,21 @@ await sock.updateMessagesPrivacy('contacts') // or 'all'
 
 ## Update who can call you
 
+<div className="wa-pictures">
+  <Frame caption="Calls">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-privacy-calls/android-light.webp" alt="The switch that silences unknown callers" width="360" height="270" />
+        <img className="hidden dark:block" src="/images/messages/screen-privacy-calls/android-dark.webp" alt="The switch that silences unknown callers" width="360" height="270" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-privacy-calls/web-light.webp" alt="The switch that silences unknown callers" width="361" height="420" />
+        <img className="hidden dark:block" src="/images/messages/screen-privacy-calls/web-dark.webp" alt="The switch that silences unknown callers" width="361" height="420" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.updateCallPrivacy('known') // or 'all'
 ```
@@ -244,6 +315,17 @@ sock.ev.on('account.notice', notices => {
 ## Turn on advanced chat privacy
 
 Advanced chat privacy stops people from exporting a chat, saving its media automatically and using its messages with Meta AI. It applies to both sides of a one-to-one chat:
+
+<div className="wa-pictures">
+  <Frame caption="Turned on, then off">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/limit-sharing-off/web-light.webp" alt="The notices that advanced chat privacy was turned on and then off" width="440" height="98" />
+        <img className="hidden dark:block" src="/images/messages/limit-sharing-off/web-dark.webp" alt="The notices that advanced chat privacy was turned on and then off" width="440" height="98" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, { limitSharing: true })
