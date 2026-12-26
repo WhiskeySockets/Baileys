@@ -356,6 +356,9 @@ export function makeLibSignalRepository(
 		},
 
 		async injectE2ESession({ jid, session, onlyIfMissing }) {
+			// before the locks and the reads, so that nothing is held or kept in memory while this waits. Before the
+			// address too: the LID of a phone number can become known meanwhile, and its sessions move there
+			await takeHandshakeTurn(auth.keys)
 			const address = await wireAddress(jid)
 			const setUp = (sessionStore: SignalStore = store) => {
 				logger.trace({ jid }, 'injecting E2EE session')
@@ -376,8 +379,6 @@ export function makeLibSignalRepository(
 				)
 			}
 
-			// before the locks and the reads, so that nothing is held or kept in memory while this waits
-			await takeHandshakeTurn(auth.keys)
 			if (!onlyIfMissing) return setUp()
 
 			// checked under the locks the setup takes, so two answers can't both set up a session

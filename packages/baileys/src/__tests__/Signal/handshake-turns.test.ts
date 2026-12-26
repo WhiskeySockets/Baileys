@@ -178,6 +178,27 @@ describe('starting many sessions at once', () => {
 		expect(me.rows.has(`session:${id}`)).toBe(true)
 	})
 
+	it('sets the session up under the LID that became known while it waited', async () => {
+		const me = makeParty(`${userOf(1)}@lid`)
+		const pn = '15550001111@s.whatsapp.net'
+		const lid = `${userOf(2)}@lid`
+		const node = answer([{ ...(await keysOf(makeParty(lid))), attrs: { jid: pn } }])
+		// other accounts are ahead, for a pass of the event loop each
+		const others = Promise.all(
+			Array.from({ length: 5 }, async () => {
+				await takeHandshakeTurn({})
+				const until = performance.now() + 9
+				while (performance.now() < until);
+			})
+		)
+		const setUp = parseAndInjectE2ESessions(node, me.repository, true)
+		await pass()
+		await me.repository.migrateSession(pn, lid)
+		await me.repository.lidMapping.storeLIDPNMappings([{ lid, pn }])
+		await Promise.all([others, setUp])
+		expect((await me.repository.encryptMessage({ jid: pn, data: Buffer.from('hi') })).type).toBe('pkmsg')
+	})
+
 	it('keeps the messages of a contact in order, also when the first one has to wait', async () => {
 		const [me, contact] = [1, 2].map(i => makeParty(`${userOf(i)}@lid`)) as [Party, Party]
 		await connect(contact, me, 1)
