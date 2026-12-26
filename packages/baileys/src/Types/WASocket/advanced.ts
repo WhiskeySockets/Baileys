@@ -180,7 +180,10 @@ export type WASocketAdvanced = {
 	 */
 	uploadPreKeys: (count?: number) => Promise<void>
 
-	/** Uploads one-time keys if the server is running low. Errors are logged, not thrown. */
+	/**
+	 * Uploads one-time keys if the server is running low. Errors are logged, not thrown. After an upload that got no
+	 * confirmation, it waits ten minutes before the next one.
+	 */
 	uploadPreKeysToServerIfRequired: () => Promise<void>
 
 	/**

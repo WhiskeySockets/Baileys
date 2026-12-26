@@ -110,14 +110,12 @@ export type AuthenticationCreds = SignalCreds & {
 	firstUnuploadedPreKeyId: number
 	/** The ID the next one-time key gets. */
 	nextPreKeyId: number
-	/** Set while an upload of one-time keys isn't confirmed. The next login uploads new ones if needed. */
+	/** Set while an upload of one-time keys isn't confirmed. A later login uploads new ones if needed. */
 	pendingPreKeyUpload?:
 		| false
 		| {
-				/** How many batches were sent without a confirmation. */
-				sent: number
-				/** When the first of them was started, in Unix seconds. */
-				since: number
+				/** When the last batch was sent, in Unix seconds. Not set if none was sent yet. */
+				sentAt?: number
 		  }
 
 	/** When account settings were last synced, in Unix seconds. */

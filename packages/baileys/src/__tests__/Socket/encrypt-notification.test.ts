@@ -37,7 +37,6 @@ const { DEFAULT_CONNECTION_CONFIG, INITIAL_PREKEY_COUNT } = await import('../../
 const { default: makeWASocket } = await import('../../Socket')
 const { decodeBinaryNode, getBinaryNodeChild, getBinaryNodeChildren, S_WHATSAPP_NET } = await import('../../WABinary')
 const { Curve, signedKeyPair } = await import('../../Utils/crypto')
-const { unixTimestampSeconds } = await import('../../Utils/generics')
 const { makeSession } = await import('../TestUtils/session')
 
 /** The Noise handshake never runs, so outgoing frames are unencrypted: [intro][3-byte length][node] */
@@ -207,7 +206,7 @@ describe('encrypt notification from the server', () => {
 
 			await state.keys.set({ 'pre-key': pending })
 			// an upload the server refused
-			const pendingPreKeyUpload = { sent: 0, since: unixTimestampSeconds() }
+			const pendingPreKeyUpload = {}
 			Object.assign(state.creds, { firstUnuploadedPreKeyId: 1, nextPreKeyId: 101, pendingPreKeyUpload })
 
 			const handled = handle(encryptNotification('reuse-1', [{ tag: 'count', attrs: { value: '0' } }]))
@@ -432,7 +431,7 @@ describe('encrypt notification from the server', () => {
 			delete waiting[5]
 			await state.keys.set({ 'pre-key': waiting })
 			// an upload the server refused
-			const pendingPreKeyUpload = { sent: 0, since: unixTimestampSeconds() }
+			const pendingPreKeyUpload = {}
 			Object.assign(state.creds, {
 				nextPreKeyId: INITIAL_PREKEY_COUNT + 1,
 				firstUnuploadedPreKeyId: 1,
@@ -468,7 +467,7 @@ describe('encrypt notification from the server', () => {
 			await answerNext(sock, ws, isDigestQuery, notFound)
 			// the changed key is still current when the first try fails, so the repair goes on
 			const failed = await answerNext(sock, ws, isPreKeyUpload, [
-				{ tag: 'error', attrs: { code: '500', text: 'internal' } }
+				{ tag: 'error', attrs: { code: '503', text: 'internal' } }
 			])
 			const upload = await answerNext(sock, ws, node => isPreKeyUpload(node) && node.attrs.id !== failed.attrs.id)
 			await repairing
@@ -481,7 +480,7 @@ describe('encrypt notification from the server', () => {
 		})
 
 		it.each([
-			['stops the retries of a repair', [{ tag: 'error', attrs: { code: '500', text: 'internal' } }]],
+			['stops the retries of a repair', [{ tag: 'error', attrs: { code: '503', text: 'internal' } }]],
 			['does not start the wait after a repair', undefined]
 		])('%s when the signed key changed during the upload', async (_, answer) => {
 			const { sock, ws, state } = await setup()

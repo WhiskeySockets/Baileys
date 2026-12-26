@@ -13,6 +13,15 @@ const POST_QUANTUM_HASH_BYTES = 32
 /** half of the 24-bit IDs, so there are always enough left after a jump */
 const MAX_REPAIR_PREKEY_ID = 2 ** 23
 
+/** how long Baileys waits after an upload without a confirmation: about the longest pause of WAWebUploadPreKeysJob */
+export const PREKEY_UPLOAD_PAUSE_SECONDS = 10 * 60
+
+/** whether keys were sent so recently, without a confirmation, that the next upload should wait */
+export const isPreKeyUploadRecent = ({ pendingPreKeyUpload }: AuthenticationCreds) => {
+	const elapsed = unixTimestampSeconds() - ((pendingPreKeyUpload && pendingPreKeyUpload.sentAt) || 0)
+	return elapsed >= 0 && elapsed < PREKEY_UPLOAD_PAUSE_SECONDS
+}
+
 type PreKeyDigestResult = 'ok' | 'unsupported' | 'registration' | 'identity' | 'signed-pre-key' | 'pre-key' | 'hash'
 
 const malformed = (tag: string) => new Boom(`malformed <${tag}> in the pre-key digest`, { statusCode: 502 })
