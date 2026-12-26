@@ -192,6 +192,7 @@ function damage(bytes) {
 // A string that shows everything a caller can tell apart: classes, key order, holes, -0, Buffer or not.
 function show(value) {
 	if (typeof value === 'string') return JSON.stringify(value)
+	if (value?.get) return 'getter'
 	if (typeof value !== 'object' || value === null) return Object.is(value, -0) ? '-0' : `${typeof value} ${String(value)}`
 	if (Long.isLong(value)) return `Long ${value} ${value.unsigned}`
 	if (value instanceof Uint8Array) return `${value.constructor.name} ${Buffer.from(value).toString('hex')}`
@@ -213,6 +214,42 @@ function same(type, what, action, input) {
 	if (expected !== actual) assert.equal(actual, expected, `${pathOf(type)}: ${what} differs for ${show(input()).slice(0, 2000)}`)
 }
 
+// Every own property of an object, in order, with its kind: value or accessor, attributes, type, and for a function
+// its name and number of parameters. A getter in place of a value is a difference even if it returns the same.
+function shape(object) {
+	return Object.getOwnPropertyNames(object).map(key => {
+		const { value, get, set, writable, enumerable, configurable } = Object.getOwnPropertyDescriptor(object, key)
+		const kind = get || set ? `accessor ${typeof get} ${typeof set}` : typeof value === 'function' ? `function ${value.name}/${value.length}` : typeof value
+		return `${key}: ${kind} ${writable} ${enumerable} ${configurable}`
+	})
+}
+
+function sameKinds() {
+	assert.deepEqual(shape(proto), shape(reference), 'proto')
+	assert.equal(Object.getPrototypeOf(proto), Object.getPrototypeOf(reference))
+	for (const type of types) {
+		const kinds = root => {
+			const cls = at(root, type)
+			const message = new cls()
+			return {
+				class: [typeof cls, String(cls), Object.getPrototypeOf(cls) === Function.prototype, Object.isExtensible(cls)],
+				members: shape(cls),
+				prototype: [Object.getPrototypeOf(cls.prototype) === Object.prototype, cls.prototype.constructor === cls, ...shape(cls.prototype)],
+				message: [message instanceof cls, cls.create() instanceof cls, message.constructor === cls, ...shape(message)]
+			}
+		}
+		const [actual, expected] = [kinds(proto), kinds(reference)]
+		// The source text differs, but both have to be functions and not classes, which need `new`.
+		for (const { class: facts } of [actual, expected]) facts[1] = facts[1].startsWith('function')
+		assert.deepEqual(actual, expected, pathOf(type))
+	}
+	for (const type of enums) {
+		const kinds = root => [at(root, type), Object.getPrototypeOf(at(root, type))].map(shape)
+		assert.deepEqual(kinds(proto), kinds(reference), pathOf(type))
+		assert.equal(Object.getPrototypeOf(Object.getPrototypeOf(at(proto, type))), Object.prototype, pathOf(type))
+	}
+}
+
 const rounds = Number(process.env.PARITY_ROUNDS ?? 1)
 function forEveryType(name, check) {
 	it(name, () => {
@@ -225,6 +262,9 @@ function forEveryType(name, check) {
 // --- Tests ---
 
 describe('index.js against protobufjs-cli output', () => {
+	// First here, before anything is used, and once more at the end.
+	it('has the same kind of every message, enum, member and property', sameKinds)
+
 	forEveryType('has the same classes, members, prototypes and defaults', type => {
 		const members = object => Object.keys(object).map(key => `${key}:${typeof object[key]}:${object[key]?.name}`)
 		same(type, 'static members', cls => members(cls), () => type.name)
@@ -233,10 +273,13 @@ describe('index.js against protobufjs-cli output', () => {
 		same(type, 'accessors', cls => Object.getOwnPropertyNames(cls.prototype).sort(), () => type.name)
 		for (const oneof of type.oneofsArray) {
 			same(type, `oneof ${oneof.name}`, cls => {
-				const message = cls.create({ [oneof.oneof.at(-1)]: 1 })
+				const field = oneof.oneof.at(-1)
+				const message = cls.create({ [field]: 1 })
 				const before = message[oneof.name]
+				message[oneof.name] = field
+				const kept = { ...message }
 				message[oneof.name] = 'other'
-				return [before, message]
+				return [before, kept, message, message[oneof.name], Object.assign(cls.create(), { [field]: null })[oneof.name]]
 			}, () => oneof.name)
 		}
 	})
@@ -269,6 +312,24 @@ describe('index.js against protobufjs-cli output', () => {
 	forEveryType('converts and encodes random objects alike', (type, seed) => checkObject(type, seed, false))
 	forEveryType('treats values of the wrong type alike', (type, seed) => checkObject(type, seed, true))
 
+	forEveryType('reads hidden fields, and leaves unknown properties alone', (type, seed) => {
+		const make = () => {
+			state = seed
+			const object = randomObject(type)
+			for (const key of Object.keys(object)) Object.defineProperty(object, key, { enumerable: false })
+			return Object.defineProperty(object, 'unknown', {
+				enumerable: true,
+				get() {
+					throw new Error('nothing should read this')
+				}
+			})
+		}
+		const input = () => Object.getOwnPropertyDescriptors(make())
+		same(type, 'encode', cls => cls.encode(make()).finish(), input)
+		same(type, 'fromObject', cls => cls.fromObject(make()), input)
+		same(type, 'toObject', cls => cls.toObject(make()), input)
+	})
+
 	forEveryType('decodes valid, damaged and hostile bytes alike', (type, seed) => {
 		state = seed
 		for (let i = 0; i < 12; i++) {
@@ -286,4 +347,6 @@ describe('index.js against protobufjs-cli output', () => {
 			same(type, 'decode, toObject and encode', cls => [cls.toObject(cls.decode(inside), OPTIONS[3]), cls.encode(cls.decode(inside)).finish()], input)
 		}
 	})
+
+	it('still has the same kinds after all of them were used', sameKinds)
 })

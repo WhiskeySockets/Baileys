@@ -95,14 +95,14 @@ function describe(field) {
 }
 
 function emitField({ id, name, code, flags, ref, extra }) {
-	const parts = [id, str(name), code, flags]
-	if (ref || extra) parts.push(ref ? str(ref) : 0)
-	if (extra) parts.push(extra)
-	return `[${parts.join(',')}]`
+	const parts = [id, name, code, flags]
+	if (ref || extra) parts.push(extra)
+	if (ref) parts.push(ref)
+	return parts.join(' ')
 }
 
 function emitEnum(type) {
-	return `$E([${Object.entries(type.values).flatMap(([name, value]) => [str(name), value])}])`
+	return `$E(${str(pathOf(type))},[${Object.entries(type.values).flatMap(([name, value]) => [str(name), value])}])`
 }
 
 // Tagged writers of the runtime, by type code. The other types are too rare here for one.
@@ -130,11 +130,11 @@ function emitSpecialized(type, fields, hotFields) {
 	const ordered = [...fields].sort((a, b) => a.id - b.id)
 	const hot = hotFields ? ordered.filter(f => hotFields.has(f.name)) : ordered
 
-	// Classes are looked up on first use, because looking one up builds it.
+	// Codecs are looked up on first use, because looking one up builds it.
 	const classes = new Map()
 	const cls = ({ ref }) => {
 		if (!classes.has(ref)) classes.set(ref, `c${classes.size}`)
-		return `(${classes.get(ref)}||(${classes.get(ref)}=_resolve(${str(ref)})._codec))`
+		return `(${classes.get(ref)}||(${classes.get(ref)}=_types.get(${str(ref)})()))`
 	}
 	const read = (code, end) => (READERS[code] ?? `_rValue(${code},b,p,E)`).replace('E', end)
 
@@ -161,8 +161,8 @@ function emitSpecialized(type, fields, hotFields) {
 	const byKeys = ordered.length > 100
 	let enc
 	if (byKeys) {
-		const cases = hot.map(f => `case ${str(f.name)}:if(${f.id}<last)break sorted;last=${f.id};${encode(f)}break;`)
-		enc = `const keys=Object.keys(m),start=_ep;let last=0;sorted:{for(let i=0;i<keys.length;i++){const v=m[keys[i]];if(v!=null)switch(keys[i]){${cases.join('')}default:if(byName[keys[i]]!==undefined)break sorted;}}return;}_ep=start;generic(m,depth);`
+		const cases = hot.map(f => `case ${str(f.name)}:if((v=m.${f.name})==null)break;if(${f.id}<last)break sorted;last=${f.id};${encode(f)}break;`)
+		enc = `const keys=Object.getOwnPropertyNames(m),start=_ep;let last=0,v;sorted:{for(let i=0;i<keys.length;i++)switch(keys[i]){${cases.join('')}default:if(byName[keys[i]]!==undefined)break sorted;}return;}_ep=start;generic(m,depth);`
 	} else {
 		const own = f => (f.flags & REPEATED ? '' : `&&hasOwn.call(m,${str(f.name)})`)
 		enc = `let v;${ordered.map(f => `if((v=m.${f.name})!=null${own(f)}){${encode(f)}}`).join('')}`
@@ -198,25 +198,25 @@ function emitSpecialized(type, fields, hotFields) {
 function emitMessage(type) {
 	const path = pathOf(type)
 	const fields = type.fieldsArray.map(describe)
-	const oneofs = type.oneofsArray
-		.filter(oneof => !oneof.fieldsArray.every(field => field.options?.proto3_optional))
-		.map(oneof => `${str(oneof.name)}:${str(oneof.oneof)}`)
-	const nested = type.nestedArray.map(child => emitLazy('C', child)).join('')
+	const oneofs = type.oneofsArray.some(oneof => !oneof.fieldsArray.every(field => field.options?.proto3_optional))
 	const args = [
 		str(path),
-		`[${fields.map(emitField)}]`,
-		oneofs.length ? `{${oneofs}}` : 0,
-		nested ? `C=>{${nested}}` : 0,
+		str(fields.map(emitField).join()),
+		oneofs ? `{${type.oneofsArray.map(oneof => `${str(oneof.name)}:${str(oneof.oneof)}`)}}` : 0,
 		HOT_TYPES.has(path) ? emitSpecialized(type, fields, HOT_TYPES.get(path)) : 0
 	]
 	while (args.at(-1) === 0) args.pop()
 	return `$M(${args.join(',')})`
 }
 
-function emitLazy(target, type) {
-	if (type instanceof protobuf.Enum) return `$lazy(${target},${str(type.name)},()=>${emitEnum(type)});`
-	if (type instanceof protobuf.Type) return `$lazy(${target},${str(type.name)},()=>${emitMessage(type)});`
-	throw new Error(`${type.fullName}: only messages and enums are supported`)
+// `proto.A=...;proto.A.B=...;`, one statement per line.
+function emitTypes(parent, path) {
+	return parent.nestedArray.flatMap(type => {
+		const name = `${path}.${type.name}`
+		if (type instanceof protobuf.Enum) return `${name}=${emitEnum(type)};`
+		if (type instanceof protobuf.Type) return [`${name}=${emitMessage(type)};`, ...emitTypes(type, name)]
+		throw new Error(`${type.fullName}: only messages and enums are supported`)
+	})
 }
 
 // generate.mjs calls this and appends the revision exports.
@@ -231,7 +231,8 @@ export function generateIndexJs(protoPath, outputPath) {
 		readFileSync(runtime, 'utf8').trim(),
 		'',
 		'export const proto = ($root.proto = {});',
-		...root.nestedArray[0].nestedArray.map(type => emitLazy('proto', type)),
+		...emitTypes(root.nestedArray[0], 'proto'),
+		'_optional.clear();',
 		'export { $root as default };'
 	]
 	writeFileSync(outputPath, `${lines.join('\n')}\n`)

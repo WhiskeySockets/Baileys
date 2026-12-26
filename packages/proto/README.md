@@ -51,9 +51,9 @@ Baileys re-exports `proto` from this package, both from its root and from `baile
 
 ## Generated code
 
-`index.js` is `scripts/runtime.js` followed by a compact list of the fields of every message and enum. The runtime has one implementation of `create`, `encode`, `decode`, `fromObject`, `toObject` and `toJSON` for all messages, and builds a class when it is first used. protobufjs-cli would write a copy of these functions for every message instead.
+`index.js` is `scripts/runtime.js` followed by a compact list of the fields of every message and enum. The runtime has one implementation of `encode`, `decode`, `fromObject`, `toObject` and `toJSON` for all messages, where protobufjs-cli would write a copy for every message. All classes and enums exist from the start, as ordinary properties. Only the tables a message needs for encoding, decoding and converting are built when it is first used.
 
-- **Same behavior as protobufjs-cli's code.** `test/pbjs-parity.test.mjs` generates that code from the schema in the checkout and compares the two for every message: classes and defaults, every field, random objects, values of the wrong type, and damaged or hostile bytes. It needs no change for a new revision. `PARITY_SEED=<n> PARITY_ROUNDS=<n>` tries more inputs. `test/runtime.test.mjs` covers the runtime itself.
+- **Same behavior as protobufjs-cli's code.** `test/pbjs-parity.test.mjs` generates that code from the schema in the checkout and compares the two for every message: the kind and attributes of every property, classes and defaults, every field, random objects, values of the wrong type, and damaged or hostile bytes. It needs no change for a new revision. `PARITY_SEED=<n> PARITY_ROUNDS=<n>` tries more inputs. `test/runtime.test.mjs` covers the runtime itself.
 - **Do not edit `index.js`.** Change `scripts/runtime.js` or `scripts/codegen.mjs` and run `pnpm --filter protococktail generate`. A test fails when `index.js` is not what the generator writes.
 - **`HOT_TYPES` in `scripts/codegen.mjs`** lists the messages that get encode, decode and conversion code of their own because nearly all traffic goes through them. Adding or removing one changes speed and file size, never results.
 - protobufjs is still a dependency: the runtime uses its `Reader`, `Writer` and utilities, and `index.d.ts` its types.

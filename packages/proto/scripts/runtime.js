@@ -16,7 +16,9 @@
 //   content along when the length needs more bytes.
 // - Decoding passes the position as an argument and returns values directly. A read that moves the
 //   position by an unknown amount leaves the new one in `_rPos`.
-// - Classes and enums are built on first access (`$lazy`), because most programs use few of them.
+// - Every class and enum is complete from the start: an ordinary property with all its members, as in the
+//   code of protobufjs-cli. Only the field tables and functions behind encode(), decode() and the
+//   conversions (the codec) are built on first use, because most programs use few messages.
 
 import $protobuf from "protobufjs/minimal.js";
 import Long from "long";
@@ -408,10 +410,10 @@ function _encField(f, v, depth) {
 	} else _encValue(tc, f.tag, v, f, depth);
 }
 
-// The fields `m` has as own properties, in field-number order. Going by the keys of the message instead of
+// The fields `m` has as own properties, enumerable or not, in field-number order. Going by the keys of the message instead of
 // by the fields of its type matters for types like Message, where one of more than a hundred is set.
 function _fieldsOf(m, byName) {
-	const keys = Object.keys(m), found = [];
+	const keys = Object.getOwnPropertyNames(m), found = [];
 	let last = -1, sorted = true;
 	for (let i = 0; i < keys.length; i++) {
 		const f = byName[keys[i]];
@@ -792,17 +794,17 @@ function _toMap(f, v, o, depth) {
 }
 
 // The value a field has on the prototype, so what reading an unset field gives.
-function _default(f) {
-	if (f.flags & REPEATED) return $util.emptyArray;
-	if (f.tc === 17) return $util.emptyObject;
-	if (f.flags & (OPTIONAL | ONEOF)) return null;
-	switch (f.tc) {
+function _default({ tc, flags, first }) {
+	if (flags & REPEATED) return $util.emptyArray;
+	if (tc === 17) return $util.emptyObject;
+	if (flags & (OPTIONAL | ONEOF)) return null;
+	switch (tc) {
 		case 5: case 7: case 11: return $Long.ZERO;
 		case 6: case 10: return $Long.UZERO;
 		case 12: return false;
 		case 13: return "";
 		case 14: return $util.newBuffer([]);
-		case 15: return f.first;
+		case 15: return first;
 		case 16: return null;
 		default: return 0;
 	}
@@ -810,85 +812,143 @@ function _default(f) {
 
 // --- Building classes and enums ---
 
-function $E(pairs) {
+function $E(fullName, pairs) {
 	const byId = {}, values = Object.create(byId);
 	for (let i = 0; i < pairs.length; i += 2) values[(byId[pairs[i + 1]] = pairs[i])] = pairs[i + 1];
+	_types.set(fullName, values);
 	return values;
 }
 
-// Defines `target[name]`, built by `factory` on first access and an ordinary property from then on.
-function $lazy(target, name, factory) {
-	let value;
-	const define = v => Reflect.defineProperty(target, name, { value: v, enumerable: true, configurable: true, writable: true });
-	Object.defineProperty(target, name, {
-		enumerable: true,
-		configurable: true,
-		get() {
-			// `define` does nothing on a frozen target, so the value is also kept here.
-			if (value === undefined) define((value = factory()));
-			return value;
-		},
-		set: define
-	});
-}
+// By full name: the enums, and for each message a function that returns its codec. Fields find the type they
+// refer to here and not in `protobufjs.roots`, where another copy of these bindings may have put its own.
+const _types = new Map();
 
-// What a field refers to: the enum, or the codec of the message class (see $M). It is looked up on first
-// use, because that builds it, and in this module's own `proto`: another copy of these bindings may have
-// put its own under `protobufjs.roots.default`.
 function _enum(f) {
-	return f.type || (f.type = _resolve(f.ref));
+	return f.type || (f.type = _types.get(f.ref));
 }
 
 function _codec(f) {
-	return f.type || (f.type = _resolve(f.ref)._codec);
+	return f.type || (f.type = _types.get(f.ref)());
 }
 
-function _resolve(path) {
-	return path.split(".").reduce((at, name) => at[name], { proto });
+// protobufjs gives every `optional` field a oneof of its own, named after the field: reading it gives that
+// name while the field is set. Messages share the accessors of fields with the same name.
+const _optional = new Map();
+function _optionalOneof(name) {
+	let accessors = _optional.get(name);
+	if (accessors === undefined) {
+		accessors = {
+			get() {
+				return hasOwn.call(this, name) && this[name] != null ? name : undefined;
+			},
+			set(value) {
+				if (value !== name) delete this[name];
+			}
+		};
+		_optional.set(name, accessors);
+	}
+	return accessors;
 }
 
-// Builds a message class. `raw` lists its fields in schema order, as codegen.mjs writes them:
-// [number, name, type code, flags, class path?, map key type | value type << 8, or first enum value?]
-// `specialized` replaces parts of the codec of the most used types with generated code.
-function $M(fullName, raw, oneofs, nested, specialized) {
+// The field list of a message as codegen.mjs writes it, in schema order: "number name code flags" for each
+// field, separated by commas. After that follow, where there are any, the map key type | value type << 8 or
+// the first value of an enum, and the full name of the type. One string takes much less memory than arrays.
+function _parseFields(list) {
+	if (list === "") return [];
+	return list.split(",").map((field, index) => {
+		const [id, name, code, flags, extra = 0, ref] = field.split(" ");
+		return { id: +id, name, tc: +code, flags: +flags, first: +extra, ref, index };
+	});
+}
+
+const _toJSON = function toJSON() {
+	return this.constructor.toObject(this, $util.toJSONOptions);
+};
+
+// Builds a message class. `oneofs` has the names and fields of its oneofs, unless all of them belong to
+// `optional` fields. `specialized` replaces parts of the codec of the most used types with generated code.
+function $M(fullName, list, oneofs, specialized) {
+	let codec = null;
+	const use = () => codec || (codec = _buildCodec(Message, fullName, _parseFields(list), oneofs, specialized));
+	_types.set(fullName, use);
+
+	// A computed key names the function. Redefining `name` would cost about 1 KB for each class.
+	const name = fullName.slice(fullName.lastIndexOf(".") + 1);
+	const { [name]: Message } = {
+		[name]: function (p) {
+			const containers = use().containers;
+			for (let i = 0; i < containers.length; i++) this[containers[i].name] = containers[i].tc === 17 ? {} : [];
+			if (p) {
+				for (let keys = Object.keys(p), i = 0; i < keys.length; ++i) {
+					if (p[keys[i]] != null && keys[i] !== "__proto__") this[keys[i]] = p[keys[i]];
+				}
+			}
+		}
+	};
+
+	const fields = _parseFields(list), prototype = Message.prototype;
+	for (const f of fields) prototype[f.name] = _default(f);
+	if (oneofs) {
+		for (const name in oneofs) {
+			Object.defineProperty(prototype, name, { get: $util.oneOfGetter(oneofs[name]), set: $util.oneOfSetter(oneofs[name]) });
+		}
+	} else {
+		for (const f of fields) if (f.flags & OPTIONAL) Object.defineProperty(prototype, "_" + f.name, _optionalOneof(f.name));
+	}
+	prototype.toJSON = _toJSON;
+
+	Message.create = function create(properties) {
+		return new Message(properties);
+	};
+
+	Message.encode = function encode(m, w, q) {
+		const start = _ep;
+		try {
+			use().enc(m, q === undefined ? 0 : q);
+			return _finishEncode(start, w);
+		} catch (err) {
+			_release(start);
+			throw err;
+		}
+	};
+
+	Message.decode = function decode(r, l, e, n) {
+		if (n === undefined) n = 0;
+		return l === undefined && r instanceof Uint8Array ? use().decode(r, 0, r.length, n) : _decodeFrom(use(), r, l, n);
+	};
+
+	Message.fromObject = function fromObject(d, n) {
+		return use().fromObject(d, n);
+	};
+
+	Message.toObject = fields.length ? function toObject(m, o, q) {
+		return use().toObject(m, o, q);
+	} : function toObject() {
+		return {};
+	};
+
+	Message.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+		return (typeUrlPrefix === undefined ? "type.googleapis.com" : typeUrlPrefix) + "/" + fullName;
+	};
+
+	return Message;
+}
+
+// How this module encodes, decodes and converts messages of one class, nested ones included.
+function _buildCodec(Message, fullName, parsed, oneofs, specialized) {
 	const byName = Object.create(null), byId = Object.create(null);
-	const fields = raw.map(([id, name, tc, flags, ref, extra = 0], index) => {
+	const fields = parsed.map(({ id, name, tc, flags, first, ref, index }) => {
 		const tag = ((id << 3) | (flags & PACKED ? 2 : _WIRE[tc])) >>> 0;
-		return (byName[name] = byId[id] = {
-			id, name, tc, flags, tag, ref, index, order: 0, type: null,
-			first: extra, keyType: extra & 255, valueType: extra >> 8
-		});
+		return (byName[name] = byId[id] = { id, name, tc, flags, tag, ref, index, order: 0, type: null, first, keyType: first & 255, valueType: first >> 8 });
 	});
 	const ordered = [...fields].sort((a, b) => a.id - b.id);
 	ordered.forEach((f, i) => (f.order = i));
 	const inOrder = fields.every(f => f.order === f.index);
-	const containers = fields.filter(f => f.flags & REPEATED || f.tc === 17);
 	const lists = fields.filter(f => f.flags & REPEATED).map(f => f.name);
 	const maps = fields.filter(f => f.tc === 17).map(f => f.name);
 
-	function Message(p) {
-		for (let i = 0; i < containers.length; i++) this[containers[i].name] = containers[i].tc === 17 ? {} : [];
-		if (p) {
-			for (let keys = Object.keys(p), i = 0; i < keys.length; ++i) {
-				if (p[keys[i]] != null && keys[i] !== "__proto__") this[keys[i]] = p[keys[i]];
-			}
-		}
-	}
-	Object.defineProperty(Message, "name", { value: fullName.slice(fullName.lastIndexOf(".") + 1), configurable: true });
-
-	const defineOneof = (name, names) => Object.defineProperty(Message.prototype, name, {
-		get: $util.oneOfGetter(names),
-		set: $util.oneOfSetter(names)
-	});
-	for (const f of fields) {
-		Message.prototype[f.name] = _default(f);
-		// protobufjs gives every `optional` field a oneof of its own.
-		if (f.flags & OPTIONAL) defineOneof("_" + f.name, [f.name]);
-	}
-	for (const name in oneofs) defineOneof(name, oneofs[name]);
-
-	// How this module encodes, decodes and converts messages of this class, nested ones included.
 	const codec = {
+		containers: fields.filter(f => f.flags & REPEATED || f.tc === 17),
 		make: () => new Message(),
 		// Writes the fields of `m` into the scratch buffer.
 		enc(m, depth) {
@@ -979,40 +1039,6 @@ function $M(fullName, raw, oneofs, nested, specialized) {
 		return d;
 	}
 
-	Message.create = function create(properties) {
-		return new Message(properties);
-	};
-
-	Message.encode = function encode(m, w, q) {
-		const start = _ep;
-		try {
-			codec.enc(m, q === undefined ? 0 : q);
-			return _finishEncode(start, w);
-		} catch (err) {
-			_release(start);
-			throw err;
-		}
-	};
-
-	Message.decode = function decode(r, l, e, n) {
-		if (n === undefined) n = 0;
-		return l === undefined && r instanceof Uint8Array ? codec.decode(r, 0, r.length, n) : _decodeFrom(codec, r, l, n);
-	};
-
-	Message.fromObject = fromObject;
-	Message.toObject = toObject;
-
-	Message.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
-		return (typeUrlPrefix === undefined ? "type.googleapis.com" : typeUrlPrefix) + "/" + fullName;
-	};
-
-	Message.prototype.toJSON = function toJSON() {
-		return this.constructor.toObject(this, $util.toJSONOptions);
-	};
-
-	// Not part of the API, so not enumerable.
-	Object.defineProperty(Message, "_codec", { value: codec });
 	if (specialized) specialized(codec, Message, fields, byId, byName);
-	if (nested) nested(Message);
-	return Message;
+	return codec;
 }
