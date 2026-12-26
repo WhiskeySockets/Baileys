@@ -69,6 +69,14 @@ describe('wrapGroupStatusMessage', () => {
 		expect(imageMessage.contextInfo).toBeUndefined()
 	})
 
+	it('marks a post that mentions a group', () => {
+		const wrapped = wrapGroupStatusMessage({
+			groupMentionedMessage: { message: { extendedTextMessage: { text: 'x' } } }
+		})
+		const inner = wrapped.groupStatusMessageV2?.message?.groupMentionedMessage?.message
+		expect(inner?.extendedTextMessage?.contextInfo?.isGroupStatus).toBe(true)
+	})
+
 	it('leaves a protocol message inside an ephemeral wrapper unwrapped', () => {
 		const content = {
 			ephemeralMessage: {

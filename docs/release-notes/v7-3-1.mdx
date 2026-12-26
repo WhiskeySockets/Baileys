@@ -1,0 +1,48 @@
+---
+title: "v7.3.1"
+description: "A security release: five fixes for message resends, logs, video thumbnails, history sync and shared group history."
+---
+
+7.3.1 contains only security fixes. We recommend that everyone on 7.x upgrades. It needs no code changes and no relogin, and nothing was removed from the public API.
+
+<CodeGroup>
+```sh npm
+# New project
+npm install baileys@7.3.1
+# Upgrade an existing project
+npm install baileys@^7.3.1
+```
+```sh yarn
+# New project
+yarn add baileys@7.3.1
+# Upgrade an existing project
+yarn add baileys@^7.3.1
+```
+```sh pnpm
+# New project
+pnpm add baileys@7.3.1
+# Upgrade an existing project
+pnpm add baileys@^7.3.1
+```
+</CodeGroup>
+
+## Security fixes
+
+- **Message resends**: when a device can't decrypt a message, it asks for it again. For group messages, statuses and reactions to statuses, Baileys now checks that the person asking was meant to get the message. If they are missing from the member list your app keeps, Baileys asks WhatsApp for the current one before it refuses. ([GHSA-x2pr-g2wh-m7pq](https://github.com/WhiskeySockets/Baileys/security/advisories/GHSA-x2pr-g2wh-m7pq))
+- **Logs**: the log no longer contains the media key and download path of history sync, or the secrets in account settings, such as the secret code of locked chats. ([GHSA-pp2h-42hr-fw78](https://github.com/WhiskeySockets/Baileys/security/advisories/GHSA-pp2h-42hr-fw78))
+- **Video thumbnails**: `ffmpeg` may now only read video formats when Baileys makes a thumbnail, so a playlist disguised as a video can't make it open other files. It is also stopped after 60 seconds. ([GHSA-7jgx-6q7c-cxq7](https://github.com/WhiskeySockets/Baileys/security/advisories/GHSA-7jgx-6q7c-cxq7))
+- **History sync**: Baileys stops unpacking a part of the history once it passes 256 MB, so a small file can't use up all the memory. ([GHSA-9xf3-r85r-v86j](https://github.com/WhiskeySockets/Baileys/security/advisories/GHSA-9xf3-r85r-v86j), [GHSA-mxpf-29q3-gxf6](https://github.com/WhiskeySockets/Baileys/security/advisories/GHSA-mxpf-29q3-gxf6))
+- **Shared group history**: a phone number and a LID with the same digits no longer count as the same person when Baileys checks who a shared history is for. ([GHSA-jh5r-fcvq-7393](https://github.com/WhiskeySockets/Baileys/security/advisories/GHSA-jh5r-fcvq-7393))
+
+## After you upgrade
+
+- **Old logs**: if you kept logs at `info` level or lower from an earlier version, treat them as private. Remove lines with `got history notification`, `processing sync action` and `unprocessable update` before you share them.
+- **`getMessage`**: Baileys remembers who got a message only while it runs. If you send statuses to selected people, look at `key.participant` in [`getMessage`](/concepts/socket-config#getmessage). It is the device that asks for the message.
+
+## Thanks
+
+[@mohansundarm2006-lgtm](https://github.com/mohansundarm2006-lgtm) reported the history sync and shared group history problems privately. If you find a security problem, please [report it privately](https://github.com/WhiskeySockets/Baileys/security/advisories/new) too.
+
+### Support Baileys
+
+You can support individual maintainers directly: [@purpshell](https://purpshell.dev/sponsor) and [@jlucaso1](https://github.com/sponsors/jlucaso1).

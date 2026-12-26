@@ -1,0 +1,6 @@
+/* The search box added by sidebar-search.js */
+#sidebar-search { display: flex; flex: none; align-items: center; gap: 0.5rem; margin: 1.25rem 1.25rem 0; padding: 0 0.625rem; height: 2.25rem; border: 1px solid rgb(127 127 127 / 25%); border-radius: 0.625rem; background: rgb(127 127 127 / 6%); color: rgb(107 114 128); font-size: 0.875rem; cursor: pointer; }
+#sidebar-search:hover { background: rgb(127 127 127 / 12%); }
+#sidebar-search span { flex: 1; text-align: left; }
+#sidebar-search kbd { font: inherit; font-size: 0.75rem; }
+.dark #sidebar-search { color: rgb(163 163 163); }

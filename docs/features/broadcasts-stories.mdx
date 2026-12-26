@@ -40,13 +40,13 @@ Key options explained:
 
 | Option           | Description                                                                                     |
 | ---------------- | ----------------------------------------------------------------------------------------------- |
-| `broadcast`      | Set to `true` to enable broadcast mode                                                         |
+| `broadcast`      | Optional. Tells Baileys that this is a broadcast. Sending to `status@broadcast` is what makes it a Status |
 | `statusJidList`  | Array of contact JIDs who will receive this Status update                                      |
 | `backgroundColor`| Background color for text and voice note status updates: `'#1d6ef5'` or a number such as `0xff1d6ef5` |
 | `font`           | Font style for text status updates                                                              |
 
 <Note>
-  `statusJidList` is required when publishing to `status@broadcast`. It determines which of your contacts can see the story. You must build and maintain this list yourself.
+  `statusJidList` is required when publishing to `status@broadcast`. It determines which of your contacts can see the story. You must build and maintain this list yourself. If it is empty, Baileys logs a warning and nobody sees the Status.
 </Note>
 
 ## Supported content types
@@ -59,6 +59,21 @@ A Status takes the same content as `sendMessage`:
 | `image` | A photo, with an optional `caption` |
 | `video` | A video, with an optional `caption` |
 | `audio` with `ptt: true` | A voice note |
+
+<div className="wa-pictures">
+  <Frame caption="Text status">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-status-open/android-light.webp" alt="An open text status on a blue background" width="360" height="800" />
+        <img className="hidden dark:block" src="/images/messages/screen-status-open/android-dark.webp" alt="An open text status on a blue background" width="360" height="800" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-status-open/web-light.webp" alt="An open text status on a blue background" width="520" height="820" />
+        <img className="hidden dark:block" src="/images/messages/screen-status-open/web-dark.webp" alt="An open text status on a blue background" width="520" height="820" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage('status@broadcast', { text: 'Hello!' }, { backgroundColor: '#1d6ef5', font: 1, statusJidList })
@@ -176,6 +191,36 @@ if (audience) {
 
 If several parts of your app change the lists, run the changes one at a time and start each from the newest value. Otherwise the last one replaces the others. With `emitOwnEvents: false`, your own changes don't arrive in `settings.update`, so update your saved value yourself after each one.
 
+### Post to the audience from your settings
+
+`resolveStatusAudience` turns your saved setting into a list for `statusJidList`, so a Status you post through Baileys reaches the same people as one from your phone. It works for contacts, exclusions, "only share with", close friends and custom lists.
+
+```typescript
+import { type LIDMapping, resolveStatusAudience } from 'baileys'
+
+const contacts = new Set<string>() // everyone in your address book
+const mappings = new Map<string, LIDMapping>() // fill it from messaging-history.set and lid-mapping.update
+
+if (audience) {
+    const statusJidList = resolveStatusAudience(audience, {
+        isCurrent: true,
+        contacts: [...contacts],
+        contactsComplete: true,
+        mappings: [...mappings.values()]
+    })
+    await sock.sendMessage('status@broadcast', { text: 'Back at 3pm' }, { statusJidList })
+}
+```
+
+It asks WhatsApp for nothing and works only with what you pass:
+
+- `isCurrent: true` confirms that the setting, contacts and mappings are up to date.
+- `contactsComplete: true` confirms that `contacts` holds your whole address book, without yourself. Only the "only share with" mode works without it.
+- `mappings` needs the LID of every phone number in the lists.
+- `recipients` narrows the result to these people.
+
+It throws a `Boom` when something is missing, rather than post to the wrong people. Save the list you posted with, because you need it to [delete the Status](#delete-a-status-update).
+
 ## Group statuses
 
 A group status is a Status posted inside a group. Only that group's members see it, and it expires after 24 hours like any other Status. On the wire it is a regular group message, encrypted with the group's sender key and wrapped in `groupStatusMessageV2`. The stanza carries `<meta is_group_status="true"/>`.
@@ -225,6 +270,17 @@ await sock.sendMessage(groupJid, { react: { text: '\u{1F49A}', key: post.key } }
 
 A reply is an ordinary group message that quotes the status. Do not pass `groupStatus` for a reply.
 
+<div className="wa-pictures">
+  <Frame caption="Reply to a group status">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/group-status-reply/web-light.webp" alt="A group message that quotes a status" width="440" height="113" />
+        <img className="hidden dark:block" src="/images/messages/group-status-reply/web-dark.webp" alt="A group message that quotes a status" width="440" height="113" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(groupJid, { text: 'See you there' }, { quoted: post })
 ```
@@ -268,6 +324,21 @@ Personal and group Status updates can arrive as top-level `<status>` stanzas. Ba
 
 Each received publication sets `WAMessage.statusKind` to `personal`, `group` or `channel`. A Status mention or a quoted Status inside an ordinary chat message does not set it.
 
+<div className="wa-pictures">
+  <Frame caption="Status list">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-status-list/android-light.webp" alt="The list of statuses with one from Blue Shop" width="360" height="336" />
+        <img className="hidden dark:block" src="/images/messages/screen-status-list/android-dark.webp" alt="The list of statuses with one from Blue Shop" width="360" height="336" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-status-list/web-light.webp" alt="The list of statuses with one from Blue Shop" width="361" height="390" />
+        <img className="hidden dark:block" src="/images/messages/screen-status-list/web-dark.webp" alt="The list of statuses with one from Blue Shop" width="361" height="390" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 sock.ev.on('messages.upsert', ({ messages }) => {
     for (const msg of messages) {
@@ -283,6 +354,32 @@ When a stanza carries `<meta session_scope="status">`, its pairwise message uses
 <Note>
   A custom `signalRepository` must declare `supportsStatusSessions: true` and honor `sessionScope` in `decryptMessage` and `validateSession`, and the optional scope argument of `deleteSession`. Without the flag, Baileys rejects scoped Status stanzas instead of decrypting them with the chat session.
 </Note>
+
+### Statuses from before you linked
+
+When you link a device, the phone also sends the personal Status updates that haven't expired. They come in `statuses` of `messaging-history.set`, oldest first, not in `messages.upsert`. Posts with `ignore` set are ones to hide.
+
+```typescript
+sock.ev.on('messaging-history.set', ({ statuses = [] }) => {
+    for (const post of statuses) {
+        if (!post.ignore) console.log(post.key.participant, post.message)
+    }
+})
+```
+
+## Mute someone's Status updates
+
+`updateStatusMute` mutes the Status updates of a person or a group on all your devices. It doesn't mute the chat. `status-mute.update` fires when this changes, also from your phone. Save what it says: Baileys keeps no list. If you linked the account before this event existed, don't count on hearing what was already muted. With `emitOwnEvents: false`, your own `updateStatusMute` calls don't fire the event.
+
+```typescript
+sock.ev.on('status-mute.update', ({ id, idAlt, muted }) => {
+    console.log(id, muted ? 'muted' : 'unmuted')
+})
+
+await sock.updateStatusMute('1234@s.whatsapp.net', true) // false to unmute
+```
+
+Baileys keeps delivering the Status updates of people you muted, so skip them yourself. `idAlt` is the person's other JID, the phone number or the LID, when Baileys knows it.
 
 ## React to a Status update
 

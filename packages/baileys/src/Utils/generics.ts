@@ -1,12 +1,12 @@
 import { Boom } from '@hapi/boom'
-import { createHash, randomBytes, randomInt } from 'crypto'
+import { createHash, randomBytes, randomFillSync, randomInt } from 'crypto'
 import type Long from 'long'
 import { proto } from 'protococktail'
-const baileysVersion = [2, 3000, 1060042243]
+const baileysVersion = [2, 3000, 1060740457]
 import type {
+	AssignmentEventMap,
 	BaileysEventEmitter,
 	BaileysEventMap,
-	BusinessEventMap,
 	ConnectionState,
 	CoreEventMap,
 	HttpRequestOptions,
@@ -218,7 +218,7 @@ export const debouncedTimeout = (intervalMs = 1000, task?: () => void) => {
  *
  * @param ms - how long, in milliseconds
  */
-export const delay = (ms: number) => delayCancellable(ms).delay
+export const delay = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
 
 /**
  * Waits, and can be stopped early.
@@ -227,20 +227,29 @@ export const delay = (ms: number) => delayCancellable(ms).delay
  * @returns the promise in `delay`, and `cancel()`, which rejects it
  */
 export const delayCancellable = (ms: number) => {
-	const stack = new Error().stack
+	const origin = new Error()
 	let timeout: NodeJS.Timeout
-	let reject: (error: any) => void
+	let settled = false
+	let reject: (error: unknown) => void
 	const delay: Promise<void> = new Promise((resolve, _reject) => {
-		timeout = setTimeout(resolve, ms)
+		timeout = setTimeout(() => {
+			settled = true
+			resolve()
+		}, ms)
 		reject = _reject
 	})
 	const cancel = () => {
+		if (settled) {
+			return
+		}
+
+		settled = true
 		clearTimeout(timeout)
 		reject(
 			new Boom('Cancelled', {
 				statusCode: 500,
 				data: {
-					stack
+					stack: origin.stack
 				}
 			})
 		)
@@ -257,34 +266,56 @@ export const delayCancellable = (ms: number) => {
  * @returns the result
  * @throws `Boom` 408 when it takes too long
  */
-export async function promiseTimeout<T>(
+export function promiseTimeout<T>(
 	ms: number | undefined,
 	promise: (resolve: (v: T) => void, reject: (error: any) => void) => void
-) {
+): Promise<T> {
 	if (!ms) {
 		return new Promise(promise)
 	}
 
-	const stack = new Error().stack
-	// Create a promise that rejects in <ms> milliseconds
-	const { delay, cancel } = delayCancellable(ms)
-	const p = new Promise((resolve, reject) => {
-		delay
-			.then(() =>
-				reject(
-					new Boom('Timed Out', {
-						statusCode: DisconnectReason.timedOut,
-						data: {
-							stack
-						}
-					})
-				)
-			)
-			.catch(err => reject(err))
+	const origin = new Error()
+	return new Promise<T>((resolve, reject) => {
+		let settled = false
 
-		promise(resolve, reject)
-	}).finally(cancel)
-	return p as Promise<T>
+		const onResolve = (value: T) => {
+			if (settled) {
+				return
+			}
+
+			settled = true
+			clearTimeout(timer)
+			resolve(value)
+		}
+
+		const onReject = (err: unknown) => {
+			if (settled) {
+				return
+			}
+
+			settled = true
+			clearTimeout(timer)
+			reject(err)
+		}
+
+		// before the executor runs, so that the time it takes counts too
+		const timer = setTimeout(() => {
+			onReject(
+				new Boom('Timed Out', {
+					statusCode: DisconnectReason.timedOut,
+					data: {
+						stack: origin.stack
+					}
+				})
+			)
+		}, ms)
+
+		try {
+			promise(onResolve, onReject)
+		} catch (err) {
+			onReject(err)
+		}
+	})
 }
 
 // inspired from whatsmeow code
@@ -297,7 +328,10 @@ export async function promiseTimeout<T>(
  */
 export const generateMessageIDV2 = (userId?: string): string => {
 	const data = Buffer.alloc(8 + 20 + 16)
-	data.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 1000)))
+	// seconds as a 64 bit number, whose upper half stays 0 until the year 2106
+	const seconds = Math.floor(Date.now() / 1000)
+	data.writeUInt32BE(Math.floor(seconds / 0x100000000), 0)
+	data.writeUInt32BE(seconds >>> 0, 4)
 
 	if (userId) {
 		const id = jidDecode(userId)
@@ -307,11 +341,10 @@ export const generateMessageIDV2 = (userId?: string): string => {
 		}
 	}
 
-	const random = randomBytes(16)
-	random.copy(data, 28)
+	randomFillSync(data, 28, 16)
 
-	const hash = createHash('sha256').update(data).digest()
-	return '3EB0' + hash.toString('hex').toUpperCase().substring(0, 18)
+	const hash = createHash('sha256').update(data).digest('hex')
+	return '3EB0' + hash.substring(0, 18).toUpperCase()
 }
 
 // generate a random ID to attach to a message
@@ -336,10 +369,10 @@ export function bindWaitForEvent<T extends keyof CoreEventMap>(
 	ev: Pick<BaileysEventEmitter<CoreEventMap>, 'on' | 'off'>,
 	event: T
 ): WaitForUpdate<CoreEventMap[T]>
-export function bindWaitForEvent<T extends keyof (CoreEventMap & BusinessEventMap)>(
-	ev: Pick<BaileysEventEmitter<CoreEventMap & BusinessEventMap>, 'on' | 'off'>,
+export function bindWaitForEvent<T extends keyof (CoreEventMap & AssignmentEventMap)>(
+	ev: Pick<BaileysEventEmitter<CoreEventMap & AssignmentEventMap>, 'on' | 'off'>,
 	event: T
-): WaitForUpdate<(CoreEventMap & BusinessEventMap)[T]>
+): WaitForUpdate<(CoreEventMap & AssignmentEventMap)[T]>
 export function bindWaitForEvent<T extends keyof BaileysEventMap>(
 	ev: BaileysEventEmitter,
 	event: T
@@ -479,7 +512,9 @@ export const generateMdTagPrefix = () => {
 
 const STATUS_MAP: { [_: string]: proto.WebMessageInfo.Status } = {
 	sender: proto.WebMessageInfo.Status.SERVER_ACK,
+	delivery: proto.WebMessageInfo.Status.DELIVERY_ACK,
 	played: proto.WebMessageInfo.Status.PLAYED,
+	'played-self': proto.WebMessageInfo.Status.PLAYED,
 	read: proto.WebMessageInfo.Status.READ,
 	'read-self': proto.WebMessageInfo.Status.READ
 }

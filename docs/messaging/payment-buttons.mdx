@@ -1,0 +1,408 @@
+---
+title: "Pix, boleto and other payment buttons"
+description: "Ask for a payment with a Pix key, a boleto, a link or a bank account, and update the order."
+---
+
+Payment buttons let people copy a Pix code, a boleto or an account number, or open a payment page, without leaving the chat. Baileys builds the parameters WhatsApp expects and names the message so that phones show it.
+
+WhatsApp doesn't move the money for these buttons, and Baileys doesn't learn whether someone paid. Check the payment with your bank or payment provider.
+
+## Pick a button
+
+| You want to | Button |
+|---|---|
+| Let people copy a code or open a payment page | [A regular button](#start-with-a-regular-button) |
+| Do the same with WhatsApp's own payment request | [`payment_request`](#ask-for-a-payment) |
+| Share a Pix key without an amount | [`pix_key`](#share-a-pix-key) |
+| Show the items, the shipping and the total of an order | [`review_and_pay`](#send-an-order) |
+| Tell the customer that an order was paid or shipped | [`order_status`](#update-an-order) |
+| Remind someone of a payment | [`payment_reminder`](#remind-someone-of-a-payment) |
+
+Write amounts in hundredths, as a whole number: `4990` is R$ 49.90. `sendMessage` throws a `Boom` error with status 400 for `49.9`, so that nobody gets a request for the wrong amount.
+
+## Start with a regular button
+
+WhatsApp turns some payment buttons on account by account, and you can't see who has them. People without them get the text and no button. A regular [`cta_copy` or `cta_url` button](/messaging/interactive-messages) has no such switch, and copies the same code or opens the same page:
+
+```typescript
+import { makePixCode } from 'baileys'
+
+const pixCode = makePixCode({ name: 'Loja Azul', key: 'pix@example.com', total: 4990 })
+await sock.sendMessage(jid, {
+	interactive: {
+		body: `Order #1042: R$ 49.90\n\nPix: ${pixCode}`,
+		nativeFlow: { buttons: [{ type: 'cta_copy', text: 'Copy Pix code', code: pixCode }] }
+	}
+})
+
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Pay your invoice online: https://example.com/pay/1042',
+		nativeFlow: { buttons: [{ type: 'cta_url', text: 'Pay now', url: 'https://example.com/pay/1042' }] }
+	}
+})
+```
+
+Whichever button you pick, put the code or the link in `body` too. People can then pay even if they see no button.
+
+## Ask for a payment
+
+`payment_request` has one button for one way to pay. Android shows only `body`, without the button, until WhatsApp turns payment requests on for the person who gets the message. Use a [regular button](#start-with-a-regular-button) if everyone needs one.
+
+### Pix
+
+Pass your Pix key and the total. Baileys makes the Pix code (copia e cola) with the amount in it, and the button copies it. People paste it in their bank app.
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Order #1042: 1 blue mug, R$ 49.90\nPix key: pix@example.com',
+		nativeFlow: {
+			buttons: [
+				{
+					type: 'payment_request',
+					text: 'Copy Pix code',
+					total: 4990,
+					method: { type: 'pix_key', name: 'Loja Azul', key: 'pix@example.com', keyType: 'EMAIL' }
+				}
+			]
+		}
+	}
+})
+```
+
+`keyType` is `PHONE`, `EMAIL`, `CPF`, `CNPJ` or `EVP` (a random key). Write a phone number with its country code. Leave out `total` to let people type the amount themselves.
+
+If your payment provider gives you a Pix code for each charge, send that one instead. The provider can then tell you when it is paid. Use `method: { type: 'pix_code', code, name, key, keyType }`.
+
+### Boleto
+
+The button copies the number of the boleto (linha digitável).
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: `Your boleto is due on January 15:\n${boletoNumber}`,
+		nativeFlow: {
+			buttons: [
+				{
+					type: 'payment_request',
+					text: 'Copy boleto number',
+					total: 15000,
+					method: { type: 'boleto', digitableLine: boletoNumber }
+				}
+			]
+		}
+	}
+})
+```
+
+To send the PDF too, send it as a [document](/messaging/media-messages) before this message.
+
+### Payment link
+
+The button opens the page. You can use any provider that gives you a link.
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Pay your invoice online: https://example.com/pay/1042',
+		nativeFlow: {
+			buttons: [
+				{
+					type: 'payment_request',
+					text: 'Pay now',
+					method: { type: 'payment_link', url: 'https://example.com/pay/1042' }
+				}
+			]
+		}
+	}
+})
+```
+
+### Bank account or wallet
+
+The button copies the account number. Use it for a CLABE, an IBAN, a CBU, a mobile money number and similar.
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Pay by bank transfer to Tienda Azul, Banco Azul\nCLABE: 032180000118359719',
+		nativeFlow: {
+			buttons: [
+				{
+					type: 'payment_request',
+					text: 'Copy CLABE',
+					method: {
+						type: 'account',
+						accountType: 'bank_account',
+						identifierType: 'clabe',
+						value: '032180000118359719',
+						institution: 'Banco Azul',
+						beneficiary: 'Tienda Azul'
+					}
+				}
+			]
+		}
+	}
+})
+```
+
+`identifierType` says which kind of number it is. The type lists the kinds WhatsApp has a label for, and it shows any other kind under its own name.
+
+## Share a Pix key
+
+`pix_key` shows the name and the key, with a button that copies the key. It is what WhatsApp sends when someone shares their Pix key. Android shows it in chats and groups, but leaves out `body`.
+
+<div className="wa-pictures">
+  <Frame caption="Pix key">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/pix-key/android-light.webp" alt="A Pix key with the name of the shop and a button that copies it" width="360" height="159" />
+        <img className="hidden dark:block" src="/images/messages/pix-key/android-dark.webp" alt="A Pix key with the name of the shop and a button that copies it" width="360" height="159" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/pix-key/web-light.webp" alt="A Pix key with the name of the shop and a button that copies it" width="440" height="186" />
+        <img className="hidden dark:block" src="/images/messages/pix-key/web-dark.webp" alt="A Pix key with the name of the shop and a button that copies it" width="440" height="186" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Pay with Pix',
+		nativeFlow: {
+			buttons: [
+				{
+					type: 'pix_key',
+					name: 'Loja Azul',
+					key: '+5511999999999',
+					keyType: 'PHONE'
+				}
+			]
+		}
+	}
+})
+```
+
+## Send an order
+
+`review_and_pay` shows an order. Baileys adds up the items, the tax and the shipping, and takes off the discount. The total here is R$ 49.90.
+
+<div className="wa-pictures">
+  <Frame caption="Order">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/review-and-pay/android-light.webp" alt="An order with its items, the total and a button that opens it" width="360" height="319" />
+        <img className="hidden dark:block" src="/images/messages/review-and-pay/android-dark.webp" alt="An order with its items, the total and a button that opens it" width="360" height="319" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/review-and-pay/web-light.webp" alt="An order with its items, the total and a button that opens it" width="440" height="241" />
+        <img className="hidden dark:block" src="/images/messages/review-and-pay/web-dark.webp" alt="An order with its items, the total and a button that opens it" width="440" height="241" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Amount only">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/review-and-pay-total/android-light.webp" alt="A payment request with only a total and a button that opens it" width="360" height="279" />
+        <img className="hidden dark:block" src="/images/messages/review-and-pay-total/android-dark.webp" alt="A payment request with only a total and a button that opens it" width="360" height="279" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/review-and-pay-total/web-light.webp" alt="A payment request with only a total and a button that opens it" width="440" height="240" />
+        <img className="hidden dark:block" src="/images/messages/review-and-pay-total/web-dark.webp" alt="A payment request with only a total and a button that opens it" width="440" height="240" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Your order',
+		nativeFlow: {
+			buttons: [
+				{
+					type: 'review_and_pay',
+					referenceId: 'ORDER-1042',
+					currency: 'BRL',
+					methods: [{ type: 'pix_key', name: 'Loja Azul', key: 'pix@example.com', keyType: 'EMAIL' }],
+					order: {
+						items: [
+							{ name: 'Blue mug', amount: 2000, quantity: 2 },
+							{ name: 'Gift box', amount: 500, quantity: 1 }
+						],
+						shipping: 1000,
+						discount: 510
+					}
+				}
+			]
+		}
+	}
+})
+```
+
+Leave out `order` and set `total` to ask for an amount only.
+
+`methods` takes the same ways to pay as `payment_request`, and you can pass more than one. An `account` goes only with other accounts and payment links. On Android, use one account.
+
+Keep the `referenceId` to update the order later. Use letters, digits, `_`, `-` and `.`, and a new ID for each order.
+
+WhatsApp chooses the button it shows:
+
+- With Brazilian accounts on both sides, the button can offer the Pix code, the boleto or the payment link. WhatsApp turns each of these on account by account, and some also depend on the type of the sending account.
+- Everyone else gets a button that opens the order.
+
+## UPI in India
+
+WhatsApp opens the UPI app chooser only for orders from businesses that connected a payment provider to the official WhatsApp API. A linked device can't start that checkout. Send a UPI link instead. On Android, a link button hands it to a UPI app:
+
+```typescript
+const params = new URLSearchParams({ pa: 'shop@examplebank', pn: 'Blue Shop', am: '499.00', cu: 'INR', tn: 'Order 1042' })
+const upiLink = `upi://pay?${params.toString().replace(/\+/g, '%20')}`
+
+await sock.sendMessage(jid, {
+	interactive: {
+		body: `Pay ₹499.00 to shop@examplebank\n${upiLink}`,
+		nativeFlow: { buttons: [{ type: 'cta_url', text: 'Pay with UPI', url: upiLink }] }
+	}
+})
+```
+
+A QR code with the UPI ID in the text also works for people who pay with another phone:
+
+```typescript
+// turn upiLink into a PNG with any QR code package
+await sock.sendMessage(jid, { image: qrCodePng, caption: `Pay ₹499.00 to shop@examplebank\n${upiLink}` })
+```
+
+With a payment provider such as Razorpay, PayU or Cashfree, create a payment page and send it with a [payment link](#payment-link). The page can open the UPI apps.
+
+## Update an order
+
+`order_status` changes an order you sent with `review_and_pay`. Use the same `referenceId`.
+
+<div className="wa-pictures">
+  <Frame caption="Order update">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/order-status/android-light.webp" alt="An order, and below it a reply that says it was paid and shipped" width="360" height="417" />
+        <img className="hidden dark:block" src="/images/messages/order-status/android-dark.webp" alt="An order, and below it a reply that says it was paid and shipped" width="360" height="417" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/order-status/web-light.webp" alt="An order, and below it a reply that says it was paid and shipped" width="440" height="383" />
+        <img className="hidden dark:block" src="/images/messages/order-status/web-dark.webp" alt="An order, and below it a reply that says it was paid and shipped" width="440" height="383" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Payment received. Your order is on its way.',
+		nativeFlow: {
+			buttons: [
+				{
+					type: 'order_status',
+					referenceId: 'ORDER-1042',
+					status: 'shipped',
+					payment: { status: 'captured' }
+				}
+			]
+		}
+	}
+})
+```
+
+The payment is `pending`, `captured` (paid) or `failed`. If the order is in the same chat, the update shows as a reply to it. After `captured`, the order itself says "Paid" on Android. WhatsApp Web doesn't mark it and keeps the button that copies the Pix code, so always write in `body` that you received the payment.
+
+<Warning>
+"Paid" on an order is only what the sender wrote. If someone sends you an order or an update that says so, check with your bank before you hand anything over.
+</Warning>
+
+## Remind someone of a payment
+
+`payment_reminder` shows a button that opens your page. Accounts that have WhatsApp's reminder card also see the title, the amount and the date as you write them. Everyone else sees only `body` and the button, so write the amount and the date there too.
+
+<div className="wa-pictures">
+  <Frame caption="Payment reminder">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/payment-reminder/android-light.webp" alt="A reminder with a Pay now button" width="360" height="116" />
+        <img className="hidden dark:block" src="/images/messages/payment-reminder/android-dark.webp" alt="A reminder with a Pay now button" width="360" height="116" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/payment-reminder/web-light.webp" alt="A reminder with a Pay now button" width="440" height="112" />
+        <img className="hidden dark:block" src="/images/messages/payment-reminder/web-dark.webp" alt="A reminder with a Pay now button" width="440" height="112" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Invoice 1042: R$ 49,90, due 15/01/2027',
+		nativeFlow: {
+			buttons: [
+				{
+					type: 'payment_reminder',
+					url: 'https://example.com/pay/1042',
+					text: 'Pay now',
+					title: 'Invoice 1042',
+					amountDue: 'R$ 49,90',
+					dueDate: '15/01/2027'
+				}
+			]
+		}
+	}
+})
+```
+
+## Make a Pix code
+
+`makePixCode` gives you the same code as text, for a plain message, a QR code or an invoice.
+
+```typescript
+import { makePixCode } from 'baileys'
+
+const code = makePixCode({ name: 'Loja Azul', key: 'pix@example.com', total: 4990, referenceId: 'ORDER1042' })
+await sock.sendMessage(jid, { text: `Pix copia e cola:\n\n${code}` })
+```
+
+`referenceId` takes up to 25 letters and digits. A code made from a key is static: it has no expiry and can be paid more than once.
+
+## If the message doesn't arrive
+
+WhatsApp can refuse a payment button from an account that may not use it. Baileys reports this in `messages.update`:
+
+```typescript
+import { WAMessageStatus } from 'baileys'
+
+sock.ev.on('messages.update', updates => {
+	for (const { key, update } of updates) {
+		if (update.status === WAMessageStatus.ERROR) {
+			console.log('WhatsApp refused', key.id, update.messageStubParameters)
+		}
+	}
+})
+```
+
+Error 473 on a `pix_key` or `review_and_pay` button means that WhatsApp refused the payment for this account. Send the code or the link with a [regular button](#start-with-a-regular-button).
+
+If a `payment_request` arrives without its button, WhatsApp hasn't turned it on for that person. For other buttons, update WhatsApp on the phone first, and check that the payment button is the first one.
+
+## How Baileys names the message
+
+Phones compare the buttons with a name outside the encrypted message. Android drops a Pix key, an order or a payment reminder that goes out under the general name `mixed`, and shows nothing. Baileys therefore gives these messages their own name when their button comes first. This also applies when you pass the parameters yourself:
+
+```typescript
+const button = { name: 'review_and_pay', params: { reference_id: 'ORDER-1042' } }
+```
+
+To update an order this way, name the button `review_order`. Android can't show one named `order_status`.
+
+Put the payment button first, because the name comes from the first button. You can still choose the name with [`nativeFlow.bizMode`](/messaging/interactive-messages#orders-and-payments).

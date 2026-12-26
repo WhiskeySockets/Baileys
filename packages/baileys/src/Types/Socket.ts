@@ -1,10 +1,10 @@
 import type { Agent } from 'https'
-import { proto } from 'protococktail'
+import type { proto } from 'protococktail'
 import type { URL } from 'url'
 import type { ILogger } from '../Utils/logger'
 import type { AuthenticationState, LIDMapping, SignalAuthState, TransactionCapabilityOptions } from './Auth'
 import type { GroupMetadata } from './GroupMetadata'
-import { type MediaConnInfo, type WAMessageKey } from './Message'
+import type { MediaConnInfo, WAMessageKey } from './Message'
 import type { SignalRepositoryWithLIDStore } from './Signal'
 import type { DisconnectInitiator } from './State'
 
@@ -122,7 +122,8 @@ export type SocketConfig = {
 	defaultQueryTimeoutMs: number | undefined
 	/**
 	 * How often to ping WhatsApp, in milliseconds. The connection closes when nothing arrives within this time plus 5
-	 * seconds.
+	 * seconds. If the process was blocked or asleep in between for more than about 2 seconds, it sends another ping first
+	 * and waits about 10 seconds more.
 	 * @default 30000
 	 */
 	keepAliveIntervalMs: number
@@ -404,6 +405,13 @@ export type SocketConfig = {
 	 * @see https://baileys.wiki/concepts/socket-config#cachedgroupmetadata
 	 */
 	cachedGroupMetadata: (jid: string) => Promise<GroupMetadata | undefined>
+
+	/**
+	 * Check the device list on ordinary group sends with a local LID. A mismatch emits
+	 * `messages.distribution-mismatch` and bypasses cached membership and devices on the next group send.
+	 * Baileys never resends the message automatically. Off by default.
+	 */
+	detectGroupDistributionMismatch?: boolean
 
 	/** Makes the part that encrypts and decrypts messages. Replace it only if you write your own Signal code. */
 	makeSignalRepository: (

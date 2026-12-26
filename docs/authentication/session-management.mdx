@@ -47,7 +47,82 @@ It uses `better-sqlite3` when that is installed, Node's built-in `node:sqlite` o
 | `driver` | `'better-sqlite3'`, `'node:sqlite'` or `'bun:sqlite'`, to pick one yourself. They all read the same file. |
 | `database` | A database you already opened, used instead of `dbPath`. `close()` closes it too. |
 
-Use one file per account.
+Use one file per account. For hundreds of accounts, see [Many accounts in one file](#many-accounts-in-one-file).
+
+### Many accounts in one file
+
+With one file per account, every account has its own connection and three open files. If you run hundreds of accounts, open one file with `openSqliteAuthStore()` and get every account from it. They share one connection, and each account sees only its own records:
+
+```typescript
+import makeWASocket, { openSqliteAuthStore } from 'baileys'
+
+const store = await openSqliteAuthStore({ dbPath: './sessions.db' })
+
+const { state, saveCreds, close } = await store.account('alice')
+const sock = makeWASocket({ auth: state })
+sock.ev.on('creds.update', saveCreds)
+```
+
+`store.account()` returns the same as `useSqliteAuthState()`, but its `close()` closes only this account's state. `store.close()` closes the file. To reconnect, stop the old socket and call `store.account('alice')` again. Both states share the same `creds`, so an old socket that goes on would change them for the new one. It doesn't matter whether the old state is closed before or after that.
+
+`dbPath` has to be the path of a file, not a `file:` URI. `':memory:'` works too, but keeps nothing after `close()`.
+
+| Method | What it does |
+| --- | --- |
+| `account(id)` | Opens an account, or starts a new one that has to be paired. |
+| `listAccounts()` | Returns the IDs of the accounts with saved credentials. |
+| `deleteAccount(id)` | Deletes an account and all its keys. States that this store has open refuse every call from then on. Another store or process with the same account doesn't notice. |
+| `importAccount({ dbPath, accountId })` | Copies an account from its own file. See [Move an account into a store](#move-an-account-into-a-store). |
+| `close()` | Closes the file for all accounts. |
+
+The accounts also share their problems: a damaged file affects all of them. Keep backups, and stay with one file per account if you run only a few.
+
+- **Open the file once and share the store.** Use each account in one place at a time.
+- **Give each account a cache of its own.** If you wrap `state.keys` with `makeCacheableSignalKeyStore()`, do it again for each `store.account()` call. Never pass the same cache to two accounts, or keep one after `deleteAccount()`.
+- **Use the same driver everywhere.** If your app or a worker thread opens the file too, pass the same `driver` there, and load only one copy of `better-sqlite3`. Two drivers in one process don't see each other's locks, so saved changes can be lost.
+- **Don't move, replace or delete the file while it is open.** To restore a backup, close the store, delete the `-wal` and `-shm` files next to the old file, and put the backup in its place.
+- **Don't open the file through a hard link**, such as the ones some backup tools make: the latest changes can be missing there.
+
+<Warning>
+  SQLite runs on the JavaScript thread. If another process holds a lock on the file, a change waits up to 5 seconds for it. Nothing else in your process runs meanwhile, for any account. After that the change fails with "database is locked". Don't let backup scripts or other programs keep the file locked.
+</Warning>
+
+If a change fails and SQLite can't undo it, the store refuses every call after it. Close it, open a new one, and reconnect your accounts.
+
+### Move an account into a store
+
+Disconnect the account and call `close()` first. Don't open it in the store before the import is done:
+
+```typescript
+import { openSqliteAuthStore } from 'baileys'
+
+const store = await openSqliteAuthStore({ dbPath: './sessions.db' })
+await store.importAccount({ dbPath: './alice.db', accountId: 'alice' })
+
+const alice = await store.account('alice')
+```
+
+The account is copied completely or not at all, and the account in the old file stays as it was. Only SQLite may write changes from the `-wal` file next to it into the file. Delete the old file once the account works, and never connect from it again: its encryption sessions are out of date. If you imported the account from the store's own file, keep that file. The copy blocks everything else in your process, so run it before you open sockets.
+
+A file with a record that can't be decoded is refused.
+
+Importing again does nothing once the account was copied. If the old file changed after the copy, it throws, because only you know which of the two was used last. If it was the old file, call `store.deleteAccount()` and import again. Otherwise keep using the account in the store.
+
+<Warning>
+`useSqliteAuthState()` doesn't see the accounts of a store. If you pass it the store's file, it opens the account that was saved there without a store, or starts a new login. Before you go back to it, or to a version of Baileys without `openSqliteAuthStore()`, stop the socket of each account and move the account to a new file of its own:
+
+```typescript
+import { migrateAuthState, openSqliteAuthStore, useSqliteAuthState } from 'baileys'
+
+const store = await openSqliteAuthStore({ dbPath: './sessions.db' })
+const from = await store.account('alice')
+const own = await useSqliteAuthState({ dbPath: './alice-new.db' })
+
+const { verified, warnings } = await migrateAuthState({ from: from.state, to: own.state })
+if (!verified) throw new Error(`Not everything was copied, start again with an empty file: ${warnings.join(', ')}`)
+await own.saveCreds()
+```
+</Warning>
 
 ## useMultiFileAuthState
 

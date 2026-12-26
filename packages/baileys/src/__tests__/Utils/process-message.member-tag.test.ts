@@ -55,6 +55,7 @@ describe('processMessage: GROUP_MEMBER_LABEL_CHANGE', () => {
 				label: 'Moderator',
 				participant,
 				participantAlt,
+				labelTimestamp: 1700000000,
 				messageTimestamp: 1675888000,
 				showAdminBadge: false
 			}
@@ -63,13 +64,29 @@ describe('processMessage: GROUP_MEMBER_LABEL_CHANGE', () => {
 
 	it('emits group.member-tag.update with an empty label when a member removes their tag', async () => {
 		expect(await run({ label: '', labelTimestamp: 1700000000 })).toEqual([
-			{ groupId: groupJid, label: '', participant, participantAlt, messageTimestamp: 1675888000, showAdminBadge: false }
+			{
+				groupId: groupJid,
+				label: '',
+				participant,
+				participantAlt,
+				labelTimestamp: 1700000000,
+				messageTimestamp: 1675888000,
+				showAdminBadge: false
+			}
 		])
 	})
 
 	it('emits group.member-tag.update with an empty label when the label field is absent', async () => {
 		expect(await run({ labelTimestamp: 1700000000 })).toEqual([
-			{ groupId: groupJid, label: '', participant, participantAlt, messageTimestamp: 1675888000, showAdminBadge: false }
+			{
+				groupId: groupJid,
+				label: '',
+				participant,
+				participantAlt,
+				labelTimestamp: 1700000000,
+				messageTimestamp: 1675888000,
+				showAdminBadge: false
+			}
 		])
 	})
 

@@ -2,7 +2,12 @@ import type { proto } from 'protococktail'
 import type { BinaryNode } from '../../WABinary/types'
 import type {
 	GroupAdminReport,
+	GroupBatchMetadataResult,
 	GroupCreateOptions,
+	GroupInvitePictureSource,
+	GroupJoinResult,
+	GroupMemberLinkMode,
+	GroupMembershipRequest,
 	GroupMetadata,
 	MemberLabelOptions,
 	ParticipantAction
@@ -21,6 +26,10 @@ export type JoinRequestResult = {
 export type ParticipantUpdateResult = JoinRequestResult & {
 	/** The person's phone number JID, when `jid` is a LID. */
 	phoneNumber?: string
+	/** Whether adding the member requires a private invite or admin approval. */
+	addOutcome?: 'invite_required' | 'pending'
+	/** Error returned on the membership request itself. */
+	requestError?: string
 	/** The raw answer. For a `403` add, it can carry an invite to send instead. */
 	content: BinaryNode
 }
@@ -47,6 +56,71 @@ export type GroupSetting = 'announcement' | 'not_announcement' | 'locked' | 'unl
  */
 export type WASocketGroups = {
 	/**
+	 * Choose who can share the invite link, independently of adding members.
+	 *
+	 * @param jid - the group
+	 * @param mode - allow every member or only admins to share links
+	 */
+	groupMemberLinkMode: (jid: string, mode: GroupMemberLinkMode) => Promise<void>
+	/**
+	 * Block or allow frequently forwarded messages.
+	 *
+	 * @param jid - the group
+	 * @param enabled - block frequently forwarded messages when true
+	 */
+	groupRestrictForwarded: (jid: string, enabled: boolean) => Promise<void>
+	/**
+	 * Join by link and distinguish admission from a pending request.
+	 *
+	 * @param code - the code at the end of the invitation link
+	 * @returns the group JID and admission outcome
+	 */
+	groupJoinByCode: (code: string) => Promise<GroupJoinResult>
+	/**
+	 * Accept a private invitation. Only confirmed admission produces a local add message.
+	 *
+	 * @param invite - the private group invitation
+	 * @param key - the message key or the inviter’s JID
+	 * @returns the group JID and admission outcome
+	 */
+	groupJoinByInvite: (invite: proto.Message.IGroupInviteMessage, key: string | WAMessageKey) => Promise<GroupJoinResult>
+	/**
+	 * Look up a group picture using a link or a private invitation without joining.
+	 *
+	 * @param source - the invitation and its group or sender
+	 * @param type - preview or full image
+	 * @returns the picture URL when available
+	 */
+	groupInvitePicture: (source: GroupInvitePictureSource, type?: 'preview' | 'image') => Promise<string | undefined>
+
+	/**
+	 * Preview a private invitation without joining. An expired invitation can return status 410.
+	 *
+	 * @param invite - the private group invitation
+	 * @param inviter - the JID of the person who sent it
+	 * @returns the group metadata
+	 */
+	groupGetInviteInfoV4: (invite: proto.Message.IGroupInviteMessage, inviter: string) => Promise<GroupMetadata>
+	/**
+	 * List pending applications with the applicant and the person who submitted each one.
+	 *
+	 * @param jid - the group
+	 * @returns the pending applications
+	 */
+	groupMembershipRequests: (jid: string) => Promise<GroupMembershipRequest[]>
+	/**
+	 * Withdraw applications and return the status of each applicant in WhatsApp's answer.
+	 *
+	 * @param jid - the group
+	 * @param participants - the applicants to withdraw
+	 * @returns the server status of each applicant; one that is missing got no answer, so read the pending list again
+	 */
+	groupCancelMembershipRequests: (
+		jid: string,
+		participants: string[]
+	) => Promise<{ jid: string; status: string; phoneNumber?: string; username?: string }[]>
+
+	/**
 	 * Fetches a group's info and members from WhatsApp. Cache the answer: asking before every message
 	 * is slow and can get you rate-limited.
 	 *
@@ -61,6 +135,14 @@ export type WASocketGroups = {
 	groupMetadata: (jid: string) => Promise<GroupMetadata>
 
 	/**
+	 * Fetch selected groups together. Reports omitted, failed and truncated groups separately.
+	 *
+	 * @param jids - up to 10,000 group JIDs
+	 * @returns complete metadata and separate lists of failed, truncated and missing groups
+	 */
+	groupMetadataBatch: (jids: string[]) => Promise<GroupBatchMetadataResult>
+
+	/**
 	 * Fetches every group you are in. Also emits them in `groups.update`.
 	 *
 	 * @returns the groups, by JID
@@ -72,7 +154,7 @@ export type WASocketGroups = {
 	 *
 	 * @param subject - the group's name
 	 * @param participants - the people to add
-	 * @param options - who can send the message history to new members
+	 * @param options - initial description, permissions and disappearing message duration
 	 * @returns the new group
 	 *
 	 * @example

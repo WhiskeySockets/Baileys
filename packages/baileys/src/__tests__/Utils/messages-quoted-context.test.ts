@@ -134,6 +134,82 @@ describe('generateWAMessageFromContent quoted context', () => {
 		expect(warn).toHaveBeenCalledWith({ quotedId: 'QUOTED_ID' }, expect.stringContaining('sending without the quote'))
 	})
 
+	it('keeps only the mentioned people and groups of the quoted message', () => {
+		const groupMentions = [{ groupJid: group, groupSubject: 'Team' }]
+		const quoted: WAMessage = {
+			key: { remoteJid: contactPn, id: 'QUOTED_ID', fromMe: false },
+			message: {
+				groupMentionedMessage: {
+					message: {
+						extendedTextMessage: {
+							text: 'hi @100000000003',
+							contextInfo: {
+								stanzaId: 'OLDER',
+								quotedMessage: { conversation: 'older' },
+								mentionedJid: ['100000000003@s.whatsapp.net'],
+								groupMentions,
+								isForwarded: true,
+								forwardingScore: 2,
+								expiration: 86400
+							}
+						}
+					}
+				},
+				messageContextInfo: { messageSecret: new Uint8Array(32) }
+			}
+		}
+		const contextInfo = reply(contactPn, quoted)
+
+		expect(proto.Message.toObject(contextInfo!.quotedMessage as proto.Message)).toEqual({
+			extendedTextMessage: {
+				text: 'hi @100000000003',
+				contextInfo: { mentionedJid: ['100000000003@s.whatsapp.net'], groupMentions }
+			}
+		})
+		// the people in the quote are not mentioned again
+		expect(contextInfo?.mentionedJid).toBeFalsy()
+	})
+
+	it.each(['pollCreationMessage', 'pollCreationMessageV3', 'pollCreationMessageV6'] as const)(
+		'quotes a poll (%s) by its name',
+		type => {
+			const poll = {
+				name: 'Lunch?',
+				options: [{ optionName: 'Pizza' }],
+				selectableOptionsCount: 1,
+				encKey: Buffer.from('x')
+			}
+			const quoted: WAMessage = { key: { remoteJid: contactPn, id: 'POLL', fromMe: false }, message: { [type]: poll } }
+
+			expect(reply(contactPn, quoted)?.quotedMessage?.[type]).toEqual({ name: 'Lunch?', options: [] })
+			expect(quoted.message?.[type]?.options).toHaveLength(1)
+		}
+	)
+
+	describe('your own message', () => {
+		const myLid = '900000000001:3@lid'
+		const participantOf = (jid: string, key: WAMessage['key'], userLid?: string) =>
+			generateWAMessageFromContent(
+				jid,
+				{ extendedTextMessage: { text: 'reply' } },
+				{ userJid: me, userLid, quoted: { key, message: { conversation: 'mine' } } }
+			).message?.extendedTextMessage?.contextInfo?.participant
+
+		it.each<[string, WAMessage['key']]>([
+			['a LID chat', { remoteJid: contactLid, id: 'Q', fromMe: true }],
+			['a group with a LID participant', { remoteJid: group, id: 'Q', fromMe: true, participant: '900000000001@lid' }],
+			['a group known to use LIDs', { remoteJid: group, id: 'Q', fromMe: true, addressingMode: 'lid' }]
+		])('is quoted with your LID in %s', (_, key) => {
+			expect(participantOf(key.remoteJid!, key, myLid)).toBe('900000000001@lid')
+		})
+
+		it('is quoted with your phone number elsewhere, or when your LID is not known', () => {
+			const key = { remoteJid: contactPn, id: 'Q', fromMe: true }
+			expect(participantOf(contactPn, key, myLid)).toBe('100000000001@s.whatsapp.net')
+			expect(participantOf(contactLid, { ...key, remoteJid: contactLid })).toBe('100000000001@s.whatsapp.net')
+		})
+	})
+
 	it('says what is missing when quoted has no key', () => {
 		const quoted = { message: { conversation: 'hi' } } as unknown as WAMessage
 		expect(() => reply(contactPn, quoted)).toThrow('quoted needs the `key`')

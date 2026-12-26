@@ -1,8 +1,19 @@
+import type { proto } from 'protococktail'
 import type { Contact } from './Contact'
 import type { WAMessageAddressingMode } from './Message'
 
 /** A member of a group. */
 export type GroupParticipant = Contact & {
+	/** True on a legacy private-invite add event that still requires approval. */
+	joinRequestPending?: boolean
+	/** Error code for a failed addition when creating the group. */
+	error?: string
+	/** When this member joined, in Unix seconds. */
+	joinTime?: number
+	/** WhatsApp's history sharing state for this member. */
+	historySentState?: string
+	/** Reason for the addition or removal, when supplied. */
+	reason?: string
 	/** Whether the member is an admin. Not always filled: use `admin`. */
 	isAdmin?: boolean
 	/** Whether the member created the group. Not always filled: use `admin`. */
@@ -72,6 +83,10 @@ export interface GroupMetadata {
 	descTime?: number
 	/** The community this group belongs to. */
 	linkedParent?: string
+	/** Name of the parent community shown on an invitation. */
+	linkedParentSubject?: string
+	/** Whether this account already has a pending request in the invitation preview. */
+	joinRequestPending?: boolean
 	/** Only admins can change the group's name, picture and settings. */
 	restrict?: boolean
 	/** Only admins can send messages. */
@@ -80,12 +95,49 @@ export interface GroupMetadata {
 	allowAdminReports?: boolean
 	/** Members can add people too, not only admins. */
 	memberAddMode?: boolean
+	/** Who may share the group invite link. */
+	memberLinkMode?: GroupMemberLinkMode
+	/** Whether frequently forwarded messages are blocked. */
+	noFrequentlyForwarded?: boolean
+	/** In a community, whether members can add groups directly. When off, they can only suggest them. */
+	allowNonAdminSubGroupCreation?: boolean
+	/** Whether this subgroup is hidden. */
+	hiddenGroup?: boolean
+	/** Whether the group safety check is enabled. */
+	groupSafetyCheck?: boolean
+	/** Whether this is the general chat of a community. */
+	isGeneralChat?: boolean
+	/** Whether automatic additions to general chat are disabled. */
+	autoAddDisabled?: boolean
+	/** Temporary invitation restriction. Null when the restriction is lifted. */
+	growthLock?: {
+		/** Kind of restriction. */
+		type: string
+		/** Expiration in Unix seconds. */
+		expiration: number
+	} | null
+	/** The threshold WhatsApp supplied when restricting group edits. */
+	restrictThreshold?: string
+	/** The trigger for the disappearing message setting. */
+	ephemeralTrigger?: number
+	/** Server time of a group property notification in Unix seconds. */
+	propertyUpdateTime?: number
+	/** How the approval policy change was triggered. */
+	joinApprovalTrigger?: string
 	/** An admin has to approve people who want to join. */
 	joinApprovalMode?: boolean
 	/** Who may send the recent message history to new members (`<member_share_group_history_mode>`). */
 	memberShareGroupHistoryMode?: GroupMemberShareHistoryMode
 	/** WhatsApp has suspended the group. */
 	suspended?: boolean
+	/** Subgroup count from a community invitation. */
+	subgroupCount?: number
+	/** Whether subgroups require approval by default. */
+	defaultJoinApproval?: boolean
+	/** Whether the server indicated incomplete participant details. */
+	missingParticipantIdentification?: boolean
+	/** Whether the preview includes group join context. */
+	groupJoinContext?: boolean
 	/** Whether this is a community. */
 	isCommunity?: boolean
 	/** Whether this is the announcement group of a community. */
@@ -131,6 +183,20 @@ export type MemberLabelOptions = {
 
 /** Settings for a new group. */
 export type GroupCreateOptions = {
+	/** Initial description. */
+	description?: string
+	/** Limit editing the group settings to admins. */
+	restrict?: boolean
+	/** Limit sending messages to admins. */
+	announce?: boolean
+	/** Require approval before admitting new members. */
+	joinApprovalMode?: boolean
+	/** Lifetime of disappearing messages in seconds. */
+	ephemeralDuration?: number
+	/** Who can add members. */
+	memberAddMode?: 'admin_add' | 'all_member_add'
+	/** Who can share invite links. */
+	memberLinkMode?: GroupMemberLinkMode
 	/**
 	 * Sent as `<member_share_group_history_mode>` inside `<create>`.
 	 * WA Web always sends it and defaults to `all_member_share`; Baileys only sends it when set.
@@ -158,3 +224,73 @@ export interface GroupModificationResponse {
 	/** The result for each member. */
 	participants?: { [key: string]: {} }
 }
+
+/** Whether WhatsApp admitted this account or sent a request to the admins. */
+export type GroupJoinResult = {
+	/** The group the invite points to. */
+	jid: string
+	/** Pending requests still need approval. */
+	outcome: 'joined' | 'pending'
+}
+
+/** A pending application and the person who submitted it. */
+export interface GroupMembershipRequest {
+	/** The applicant's JID. */
+	jid: string
+	/** The applicant's phone number JID. */
+	phoneNumber?: string
+	/** The applicant's username. */
+	username?: string
+	/** Who submitted the application. May be the applicant. */
+	addedBy: string
+	/** Phone number JID of the person who submitted it. */
+	addedByPn?: string
+	/** Username of the person who submitted it. */
+	addedByUsername?: string
+	/** Parent community for a linked group. */
+	parentGroupJid?: string
+	/** How the request was made. */
+	method: RequestJoinMethod
+	/** When the request was made, in Unix seconds. */
+	requestTime: number
+}
+
+/** Results of one group metadata query, separated by what WhatsApp returned. */
+export interface GroupBatchMetadataResult {
+	/** Complete metadata by group JID. */
+	groups: Record<string, GroupMetadata>
+	/** Groups that returned an error. */
+	errors: {
+		/** Group JID. */
+		jid: string
+		/** Server error code. */
+		status: string
+	}[]
+	/** Groups returned without the full participant list. */
+	truncated: {
+		/** Group JID. */
+		jid: string
+		/** Reported participant count. */
+		size: number
+	}[]
+	/** Requested JIDs missing from the response. */
+	missing: string[]
+}
+
+/** Who can share a group's invite link. */
+export type GroupMemberLinkMode = 'all_member_link' | 'admin_link'
+
+/** Credentials for previewing a group's picture before joining. */
+export type GroupInvitePictureSource =
+	| {
+			/** Group JID from the link preview. */
+			jid: string
+			/** Code at the end of the shared link. */
+			code: string
+	  }
+	| {
+			/** The private invitation message. */
+			invite: proto.Message.IGroupInviteMessage
+			/** JID of the person who sent the invitation. */
+			inviter: string
+	  }

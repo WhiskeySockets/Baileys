@@ -40,9 +40,14 @@ Quando outro dispositivo altera o app state, o WhatsApp envia uma notificação 
 | Favoritar uma mensagem | `messages.update` com `starred` |
 | Salvar ou remover um contato | `contacts.upsert`, `contacts.update` |
 | Criar ou alterar uma etiqueta, etiquetar uma conversa ou mensagem | `labels.edit`, `labels.association` |
+| Mudar a ordem das etiquetas ou a sublista de uma conversa | `labels.reorder`, `labels.sublist` |
+| Salvar ou apagar uma resposta rápida | `quick-replies.update` |
+| Escrever uma nota sobre um cliente | `chat-notes.update` |
 | Trancar uma conversa | `chats.lock` |
 | Alterar as configurações de conversas trancadas | `chats.lock-settings` |
 | Alterar as conversas favoritas | `favorites.update` |
+| Adicionar ou remover uma figurinha favorita, remover uma recente | `stickers.favorite`, `stickers.remove-recent` |
+| Fazer ou receber uma chamada | `call-log.sync` |
 | Mudar o seu push name ou a configuração de desarquivar | `creds.update` |
 | Mudar localidade, pré-visualização de links, formato de hora e outras configurações | `settings.update` |
 | Atribuir uma conversa a um agente | `chat-assignment.update`, `agent.update` |

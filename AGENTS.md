@@ -55,8 +55,8 @@ The protobuf bindings live in `packages/proto` (npm `protococktail`, versioned `
 
 protococktail versioning rules. Baileys depends on it with a caret range (`^<major>`), so every protococktail release reaches existing Baileys users without a Baileys release:
 
-- **The major goes up when Baileys fails against a new schema.** If the Baileys type check, build or tests fail against a new revision, that revision is `<major + 1>.<revision>.0` (`packages/proto/scripts/bump-major.mjs`). Adapt Baileys in the same PR and move it to `^<major + 1>`. Never publish a schema that breaks Baileys on the current major. Field renames count: protobufjs encodes and decodes by field name, so a rename silently drops the field at runtime.
-- **The update PR has to pass CI before it is done.** `update-proto.yml` opens it with `PERSONAL_TOKEN` so the full CI runs. Nothing merges on its own: a maintainer reviews and merges it once CI passes. If CI fails, bump the major and fix Baileys in the same PR, by hand.
+- **The major goes up only when the Baileys type check fails against a new schema.** That means WhatsApp removed, renamed or rewrote something Baileys uses, and the revision is `<major + 1>.<revision>.0` (`packages/proto/scripts/bump-major.mjs`). Adapt Baileys in the same PR and move it to `^<major + 1>`. Additions never raise the major, so Baileys must not keep its own copy of a WhatsApp enum that has to list every value. A failing build or test alone does not raise it either; fix Baileys in the update PR. Never publish a schema that breaks Baileys on the current major. Field renames count: protobufjs encodes and decodes by field name, so a rename silently drops the field at runtime.
+- **The update PR has to pass CI before it is done.** `update-proto.yml` opens it with `PERSONAL_TOKEN` so the full CI runs. Nothing merges on its own: a maintainer reviews and merges it once CI passes. If CI fails, fix Baileys in the same PR, by hand.
 - **Publish only from `master`, after the update PR is merged.** The merge is the approval: `tag-proto.yml` tags `protococktail@<version>` on the merge commit when `packages/proto/package.json` changes. Never publish from a PR branch or dispatch `proto-release.yml` from one. The version on npm has to be the one in `master`'s `packages/proto`, because that is what every Baileys PR builds and tests against.
 - **Within a major, nothing is dropped.** Types missing from a new revision keep their last known definition; a major removes them. Before decoding a removed type by hand in Baileys, check whether WhatsApp Web still handles it at all.
 
@@ -110,6 +110,7 @@ Node ≥ 20 (enforced by `engines` and `preinstall`).
 | Unit + integration tests | `pnpm test` |
 | End-to-end tests | `pnpm test:e2e` (requires the bartender mock server, see below) |
 | Run the example | `pnpm example` |
+| Benchmarks | `pnpm --filter baileys bench --base <other checkout>/packages/baileys` (see [the guide](packages/baileys/benchmarks/README.md)) |
 | Regenerate protobufs | `pnpm --filter protococktail generate` |
 | Validate the docs site | `cd docs && mint validate` |
 | Check docs links | `cd docs && mint broken-links` |
@@ -334,6 +335,10 @@ Before opening a PR:
 - New crypto/auth flow → e2e against bartender if feasible, otherwise a deterministic fixture-based unit test.
 
 Tests are colocated by area: `src/__tests__/Socket/`, `src/__tests__/Utils/`, `src/__tests__/binary/`. Match the existing layout.
+
+## Benchmarks
+
+The **Benchmarks** workflow compares every pull request with its base: instructions, allocated memory, store calls, event-loop blocks and package size. A worse result never fails the pull request. [packages/baileys/benchmarks/README.md](packages/baileys/benchmarks/README.md) explains how to read the result and how to run the benchmarks. If yours is worse on purpose, say why in the PR description.
 
 ## Security-sensitive changes
 

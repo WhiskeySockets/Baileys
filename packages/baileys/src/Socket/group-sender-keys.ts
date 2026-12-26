@@ -1,7 +1,7 @@
 import { parseAddress, senderKeyId } from 'libsignal'
-import { LRUCache } from 'lru-cache'
 import type { SignalKeyStoreWithTransaction } from '../Types'
 import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
+import { makeBoundedLRU } from '../Utils/bounded-lru'
 import type { ILogger } from '../Utils/logger'
 import {
 	isHostedLidUser,
@@ -55,8 +55,7 @@ export const makeGroupSenderKeys = ({
 	 * A send checks the changes since the previous send, in case the index missed the group: the store
 	 * can't list its groups, failed, or a message was being sent at the same time.
 	 */
-	const userChanges = new LRUCache<string, Map<number | undefined, number>>({
-		max: MAX_TRACKED_USERS,
+	const userChanges = makeBoundedLRU<string, Map<number | undefined, number>>(MAX_TRACKED_USERS, {
 		dispose: (changes, _, reason) => {
 			if (reason === 'evict') lastDroppedChange = Math.max(lastDroppedChange, ...changes.values())
 		}
@@ -65,8 +64,7 @@ export const makeGroupSenderKeys = ({
 	/** the newest change we no longer have details of. Groups last checked before it get a new key */
 	let lastDroppedChange = 0
 	/** changed users we know only the PN or only the LID of, while a group may list them under the other one */
-	const unmappedUsers = new LRUCache<string, Set<number | undefined>>({
-		max: MAX_TRACKED_USERS,
+	const unmappedUsers = makeBoundedLRU<string, Set<number | undefined>>(MAX_TRACKED_USERS, {
 		dispose: (_, __, reason) => {
 			if (reason === 'evict') lastDroppedChange = ++changeCount
 		}
@@ -76,8 +74,7 @@ export const makeGroupSenderKeys = ({
 	const unsavedGroups = new Set<string>()
 	const communityAnnounceGroups = new Set<string>()
 	/** by group, the members who left while we knew only one of their addresses */
-	const unmappedDepartures = new LRUCache<string, Set<string>>({
-		max: MAX_TRACKED_USERS,
+	const unmappedDepartures = makeBoundedLRU<string, Set<string>>(MAX_TRACKED_USERS, {
 		dispose: (_, groupJid, reason) => {
 			if (reason === 'evict') unsavedGroups.add(groupJid)
 		}

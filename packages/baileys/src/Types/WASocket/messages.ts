@@ -89,9 +89,10 @@ export type WASocketMessages = {
 	star: (jid: string, messages: StarredMessageKey[], star: boolean) => Promise<void>
 
 	/**
-	 * Marks messages as read. The sender only sees blue ticks if your read receipts are turned on.
+	 * Marks messages as read. By default all chats follow your read receipt setting.
 	 *
 	 * @param keys - the keys of the messages; they can come from different chats
+	 * @param options - set `perChat` for trusted chats to share group reads even with receipts off and keep channel and announcement reads private
 	 *
 	 * @example
 	 * ```ts
@@ -99,7 +100,15 @@ export type WASocketMessages = {
 	 * ```
 	 * @see https://baileys.wiki/messaging/receipts
 	 */
-	readMessages: (keys: WAMessageKey[]) => Promise<void>
+	readMessages: (keys: WAMessageKey[], options?: { perChat?: boolean }) => Promise<void>
+
+	/**
+	 * Marks a received message as played. Groups see playback, channels never do, and other chats follow your read receipt setting.
+	 *
+	 * @param key - the received message, including the author for groups and statuses
+	 * @see https://baileys.wiki/messaging/receipts
+	 */
+	markPlayed: (key: WAMessageKey) => Promise<void>
 
 	/**
 	 * Sends receipts for messages in any number of chats, grouped the way WhatsApp expects. Your own

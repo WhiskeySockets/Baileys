@@ -1,5 +1,4 @@
 import { AsyncLocalStorage } from 'async_hooks'
-import { LRUCache } from 'lru-cache'
 import { proto } from 'protococktail'
 import type { LIDMappingStore } from '../Signal/lid-mapping'
 import type { ChatMutation, MessageSecretRecord, SignalKeyStore, WAMessage, WAMessageKey } from '../Types'
@@ -15,7 +14,9 @@ import {
 	jidEncode,
 	jidNormalizedUser
 } from '../WABinary'
+import { makeBoundedLRU } from './bounded-lru'
 import { toNumber, unixTimestampSeconds } from './generics'
+import { LiveMap } from './live-map'
 import type { ILogger } from './logger'
 import { getMessageSecret, type MessageAddonParent, toMessageSecretBytes } from './message-addon'
 import { getContentType, normalizeMessageContent } from './messages'
@@ -32,6 +33,22 @@ const RETRY_MAX_MS = 60_000
 
 /** WhatsApp Web deletes status messages, and with them their secrets, 24 hours after they were posted */
 const STATUS_LIFETIME_S = 24 * 60 * 60
+
+const copySecret = (bytes: Uint8Array): Buffer => {
+	// Allocate unpooled so 32-byte long-lived secrets do not pin 8 KB Buffer.poolSize slabs
+	const copy = Buffer.allocUnsafeSlow(bytes.length)
+	copy.set(bytes)
+	return copy
+}
+
+const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => {
+	if (a.length !== b.length) return false
+	for (let i = 0; i < a.length; i++) {
+		if (a[i] !== b[i]) return false
+	}
+
+	return true
+}
 
 /** Same normalisation as the addon resolver: no device or agent, hosted domains on their plain server */
 const toPlainJid = (jid: string) => {
@@ -114,10 +131,10 @@ export const getMessageSecretKeyId = (key: WAMessageKey, meId: string | undefine
  * secrets until the device is removed.
  */
 export class MessageSecretStore {
-	private readonly recent = new LRUCache<string, MessageSecretRecord>({ max: RECENT_SECRETS_SIZE })
-	private pending = new Map<string, MessageSecretRecord>()
+	private readonly recent = makeBoundedLRU<string, MessageSecretRecord>(RECENT_SECRETS_SIZE)
+	private pending = new LiveMap<string, MessageSecretRecord>()
 	/** records taken from `pending` by the running flush, readable until their write is done */
-	private inFlight = new Map<string, MessageSecretRecord>()
+	private inFlight = new LiveMap<string, MessageSecretRecord>()
 	/** ids whose key store delete failed; retried with the next flush unless a newer record replaced them */
 	private failedDeletes = new Set<string>()
 	/** bumped on every delete, so a key store read that raced one is neither cached nor returned */
@@ -157,8 +174,8 @@ export class MessageSecretStore {
 			if (!id) return
 
 			const existing = this.recent.get(id) ?? this.pending.get(id) ?? this.inFlight.get(id)
-			const sameSecret = !!existing && Buffer.from(existing.secret).equals(secret)
-			const record: MessageSecretRecord = { secret: Buffer.from(secret) }
+			const sameSecret = !!existing && sameBytes(existing.secret, secret)
+			const record: MessageSecretRecord = { secret: sameSecret ? existing.secret : copySecret(secret) }
 			// a later pass of the same message may add the send time or expiry the first one lacked
 			const ts = timestampS || (sameSecret ? existing.timestampS : undefined)
 			if (ts) record.timestampS = ts
@@ -198,8 +215,10 @@ export class MessageSecretStore {
 				// a record stored meanwhile wins; after a delete during the read, the read may be stale
 				record = this.recent.get(id) ?? this.pending.get(id)
 				if (!record && deletes === this.deletes && stored) {
-					record = stored
-					this.recent.set(id, stored)
+					const secret = toMessageSecretBytes(stored.secret)
+					if (secret?.length !== 32) return undefined
+					record = { ...stored, secret: copySecret(secret) }
+					this.recent.set(id, record)
 				}
 
 				if (!record) return undefined
@@ -239,7 +258,7 @@ export class MessageSecretStore {
 			try {
 				while (this.pending.size) {
 					const entries = [...this.pending]
-					this.pending = new Map()
+					this.pending = new LiveMap()
 					for (const [id, record] of entries) {
 						this.inFlight.set(id, record)
 						attempted.set(id, record)

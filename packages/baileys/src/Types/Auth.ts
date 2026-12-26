@@ -113,6 +113,8 @@ export type AuthenticationCreds = SignalCreds & {
 
 	/** When account settings were last synced, in Unix seconds. */
 	lastAccountSyncTimestamp?: number
+	/** When Baileys last replaced this device's keys on the server because they didn't match, in Unix seconds. */
+	lastPreKeyRepairTimestamp?: number
 	/** The app on the phone, for example `'android'`, `'iphone'` or `'smba'` (WhatsApp Business on Android). */
 	platform?: string
 

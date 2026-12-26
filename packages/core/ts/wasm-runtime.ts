@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { initSync } from "../pkg/baileys_core.js";
+import { initSync, type InitOutput } from "../pkg/baileys_core.js";
 
 export type WasmVariant = "simd" | "nosimd";
 type WasmLocation = string | URL;
@@ -72,6 +72,11 @@ function readFlag(name: string): string | undefined {
 	return legacy;
 }
 
+let wasm: InitOutput | undefined;
+
+/** The exports of the module {@link initializeWasm} loaded. */
+export const wasmExports = (): InitOutput => wasm!;
+
 export function initializeWasm(
 	resolveWasm: (variant: WasmVariant) => WasmLocation,
 ): boolean {
@@ -81,7 +86,7 @@ export function initializeWasm(
 	if (simdSupported) {
 		try {
 			const module = compileWasm(resolveWasm("simd"));
-			initSync({ module });
+			wasm = initSync({ module });
 			return true;
 		} catch (error) {
 			// A SIMD compile failure can still happen if the probe and the actual
@@ -94,6 +99,6 @@ export function initializeWasm(
 	}
 
 	const module = compileWasm(resolveWasm("nosimd"));
-	initSync({ module });
+	wasm = initSync({ module });
 	return false;
 }

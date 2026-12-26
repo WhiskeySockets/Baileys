@@ -119,6 +119,9 @@ importers:
       '@whiskeysockets/eslint-config':
         specifier: ^1.0.0
         version: 1.0.0(eslint@9.39.4(jiti@2.7.0))(typescript@5.9.3)
+      baileys-core-0.6.1:
+        specifier: npm:baileys-core@0.6.1
+        version: baileys-core@0.6.1
       better-sqlite3:
         specifier: ^12.11.1
         version: 12.11.1
@@ -2123,6 +2126,10 @@ packages:
     engines: {node: ^18.14.0 || ^20.0.0 || ^22.0.0 || >=24.0.0}
     peerDependencies:
       '@babel/core': ^7.29.6
+
+  baileys-core@0.6.1:
+    resolution: {integrity: sha512-drQflkpZlOfcmvOfJLNknQFncbo5grCFRPPIk4uSD4tmZ1JSCoSeWHbbVmBNgj2ScT59YPRvC9N0xsatrqLutg==}
+    engines: {node: '>=20.0.0'}
 
   baileys@7.0.0-rc14:
     resolution: {integrity: sha512-pewtrljhWx5JTUBvvkXZz1fL3JPiwzjBsnhx/DWf2LWBx1cZNH7J/sF22xDehba5mySWUQU4a1Pwt7lWARUxaA==}
@@ -6170,6 +6177,8 @@ snapshots:
       '@babel/core': 7.29.17
       babel-plugin-jest-hoist: 30.5.0
       babel-preset-current-node-syntax: 1.2.0(@babel/core@7.29.17)
+
+  baileys-core@0.6.1: {}
 
   baileys@7.0.0-rc14(audio-decode@2.2.3)(jimp@1.6.1)(link-preview-js@4.0.4)(sharp@0.35.6(@types/node@24.12.3)):
     dependencies:

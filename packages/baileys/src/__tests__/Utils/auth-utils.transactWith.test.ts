@@ -138,6 +138,34 @@ describe('addTransactionCapability — transactWith', () => {
 		expect(Buffer.from((setCalls[0] as any).session.a)).toEqual(Buffer.from([2]))
 	})
 
+	it('keeps transactions apart that start next to each other in the same outer one', async () => {
+		const { store, data } = makeStore()
+		data.session = { a: Uint8Array.of(0) }
+		const keys = addTransactionCapability(store, silentLogger(), { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
+		let active = 0
+		let most = 0
+		const increment = () =>
+			keys.transactWith(
+				{
+					records: [
+						{ type: 'session', id: 'a' },
+						{ type: 'session', id: 'b' }
+					]
+				},
+				async () => {
+					most = Math.max(most, ++active)
+					const { a } = await keys.get('session', ['a'])
+					await delay(1)
+					await keys.set({ session: { a: Uint8Array.of(a![0]! + 1) } })
+					active--
+				}
+			)
+
+		await keys.transaction(() => Promise.all([increment(), increment()]), 'outer')
+		expect(most).toBe(1)
+		expect(data.session.a).toEqual(Uint8Array.of(2))
+	})
+
 	it('does not commit on throw — mutations are rolled back', async () => {
 		const { store, setCalls } = makeStore()
 		const keys = addTransactionCapability(store, silentLogger(), {

@@ -1,3 +1,4 @@
+import { isSignalError } from 'libsignal'
 import { KEY_BUNDLE_TYPE } from '../Defaults'
 import type { SignalRepositoryWithLIDStore } from '../Types'
 import type {
@@ -180,9 +181,18 @@ export const extractE2ESessionFromRetryReceipt = (receipt: BinaryNode) => {
  *
  * @param node - WhatsApp's answer
  * @param repository - the Signal repository, `sock.signalRepository`
- * @throws the first error WhatsApp gave for a device, after the other devices are done
+ * @param onlyIfMissing - keeps a working session with the same identity key that was set up since the keys were asked for
+ * @param withoutKeys - only for internal use. Devices to look out for: those that got usable keys are removed, and all
+ * of them when a session can't be saved, as asking for the keys again wouldn't help
+ * @throws the first error of a device, after the other devices are done. If a session can't be saved, the rest is
+ * skipped and the error of the store is thrown
  */
-export const parseAndInjectE2ESessions = async (node: BinaryNode, repository: SignalRepositoryWithLIDStore) => {
+export const parseAndInjectE2ESessions = async (
+	node: BinaryNode,
+	repository: SignalRepositoryWithLIDStore,
+	onlyIfMissing?: boolean,
+	withoutKeys?: Set<string>
+) => {
 	const extractKey = (key: BinaryNode) =>
 		key
 			? {
@@ -192,7 +202,8 @@ export const parseAndInjectE2ESessions = async (node: BinaryNode, repository: Si
 				}
 			: undefined
 	// a <user> can carry its own <error> (e.g. a removed companion device). As WAWebFetchPrekeysJob and
-	// WAWebManageE2ESessionsJob do, the other users' bundles are still injected before the first error is thrown
+	// WAWebManageE2ESessionsJob do, the other users' bundles are still injected before the first error is thrown.
+	// The same goes for a bundle that can't be used (WAWebProcessKeyBundle)
 	const nodes: BinaryNode[] = []
 	let firstError: unknown
 	for (const user of getBinaryNodeChildren(getBinaryNodeChild(node, 'list'), 'user')) {
@@ -214,22 +225,36 @@ export const parseAndInjectE2ESessions = async (node: BinaryNode, repository: Si
 
 	for (const nodesChunk of chunks) {
 		for (const node of nodesChunk) {
-			const signedKey = getBinaryNodeChild(node, 'skey')!
-			const key = getBinaryNodeChild(node, 'key')!
-			const identity = getBinaryNodeChildBuffer(node, 'identity')!
-			const jid = node.attrs.jid!
-
-			const registrationId = getBinaryNodeChildUInt(node, 'registration', 4)
-
-			await repository.injectE2ESession({
-				jid,
-				session: {
-					registrationId: registrationId!,
-					identityKey: generateSignalPubKey(identity),
-					signedPreKey: extractKey(signedKey)!,
-					preKey: extractKey(key)!
+			let bundle: Parameters<typeof repository.injectE2ESession>[0]
+			try {
+				bundle = {
+					jid: node.attrs.jid!,
+					onlyIfMissing,
+					session: {
+						registrationId: getBinaryNodeChildUInt(node, 'registration', 4)!,
+						identityKey: generateSignalPubKey(getBinaryNodeChildBuffer(node, 'identity')!),
+						signedPreKey: extractKey(getBinaryNodeChild(node, 'skey')!)!,
+						preKey: extractKey(getBinaryNodeChild(node, 'key')!)!
+					}
 				}
-			})
+			} catch (err) {
+				firstError ??= err
+				continue
+			}
+
+			try {
+				await repository.injectE2ESession(bundle)
+				withoutKeys?.delete(bundle.jid)
+			} catch (err) {
+				// Keys that can't be used are a SignalError. Anything else is the store, which already retried for a while
+				// and would do so again for each device
+				if (!isSignalError(err)) {
+					withoutKeys?.clear()
+					throw err
+				}
+
+				firstError ??= err
+			}
 		}
 	}
 
@@ -299,14 +324,33 @@ export const extractDeviceJids = (
 }
 
 /**
- * Gets pre-keys to upload, and makes and saves the missing ones.
+ * Gets pre-keys to upload, and makes and saves the missing ones. Never replaces a saved key: another process that
+ * shares the store may have made it, and a session that was started with it needs its private half.
  *
  * @param state - your credentials and keys
  * @param count - how many you need
  * @returns the keys by ID, and the change to save in the credentials
  */
-export const getNextPreKeys = async ({ creds, keys }: AuthenticationState, count: number) => {
+export const getNextPreKeys = async (
+	{ creds, keys }: AuthenticationState,
+	count: number
+): Promise<{ update: Partial<AuthenticationCreds>; preKeys: { [id: string]: KeyPair } }> => {
 	const { newPreKeys, lastPreKeyId, preKeysRange } = generateOrGetPreKeys(creds, count)
+	const stored = await getPreKeys(keys, preKeysRange[0], preKeysRange[0] + preKeysRange[1])
+
+	const taken = Object.keys(newPreKeys).filter(id => stored[id])
+	let isKeyMissing = false
+	for (let id = creds.firstUnuploadedPreKeyId; id < Math.min(creds.nextPreKeyId, preKeysRange[0] + count); id++) {
+		if (!stored[id]) isKeyMissing = true
+	}
+
+	if (taken.length || isKeyMissing) {
+		// If some are taken, these credentials are older than the store, so continue after the keys it has.
+		// If one is missing, its save failed, or it was sent and used and the confirmation of the upload got lost. That
+		// looks the same here, and an ID that was sent must not get another key. So all of these IDs are left behind.
+		const nextPreKeyId = Math.max(creds.nextPreKeyId, ...taken.map(id => Number(id) + 1))
+		return getNextPreKeys({ creds: { ...creds, nextPreKeyId, firstUnuploadedPreKeyId: nextPreKeyId }, keys }, count)
+	}
 
 	const update: Partial<AuthenticationCreds> = {
 		nextPreKeyId: Math.max(lastPreKeyId + 1, creds.nextPreKeyId),
@@ -315,9 +359,7 @@ export const getNextPreKeys = async ({ creds, keys }: AuthenticationState, count
 
 	await keys.set({ 'pre-key': newPreKeys })
 
-	const preKeys = await getPreKeys(keys, preKeysRange[0], preKeysRange[0] + preKeysRange[1])
-
-	return { update, preKeys }
+	return { update, preKeys: { ...stored, ...newPreKeys } }
 }
 
 /**
@@ -335,6 +377,9 @@ export const getNextPreKeysNode = async (state: AuthenticationState, count: numb
 	const { update, preKeys } = await getNextPreKeys(state, count)
 
 	const allocUpdate: Partial<AuthenticationCreds> = { nextPreKeyId: update.nextPreKeyId }
+	// when IDs were skipped, an upload that fails must not go back to them: another process has those keys
+	const firstPreKeyId = Number(Object.keys(preKeys)[0])
+	if (firstPreKeyId > creds.firstUnuploadedPreKeyId) allocUpdate.firstUnuploadedPreKeyId = firstPreKeyId
 	const commitUpdate: Partial<AuthenticationCreds> = { firstUnuploadedPreKeyId: update.firstUnuploadedPreKeyId }
 
 	const node: BinaryNode = {

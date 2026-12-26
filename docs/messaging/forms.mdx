@@ -1,0 +1,347 @@
+---
+title: "Send forms"
+description: "Ask questions in the chat with choices, pills and text fields, and read the answers."
+---
+
+A form asks up to three steps of questions in the chat. People tap a button, answer one step after the other, and send everything back as one message. The whole form is in the message, so you don't need a business account at Meta or a form ID.
+
+<div className="wa-pictures">
+  <Frame caption="Form">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/form/android-light.webp" alt="A question with a Give feedback button" width="360" height="97" />
+        <img className="hidden dark:block" src="/images/messages/form/android-dark.webp" alt="A question with a Give feedback button" width="360" height="97" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/form/web-light.webp" alt="A question with a Give feedback button" width="440" height="112" />
+        <img className="hidden dark:block" src="/images/messages/form/web-dark.webp" alt="A question with a Give feedback button" width="440" height="112" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Open form">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/form/android-light-open.webp" alt="The first of three steps, a question with three answers to pick from" width="360" height="349" />
+        <img className="hidden dark:block" src="/images/messages/form/android-dark-open.webp" alt="The first of three steps, a question with three answers to pick from" width="360" height="349" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/form/web-light-open.webp" alt="The first of three steps, a question with three answers to pick from" width="454" height="264" />
+        <img className="hidden dark:block" src="/images/messages/form/web-dark-open.webp" alt="The first of three steps, a question with three answers to pick from" width="454" height="264" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'How was your order?',
+		form: {
+			button: 'Give feedback',
+			steps: [
+				{
+					type: 'choice',
+					id: 'rating',
+					label: 'How do you rate us?',
+					options: [
+						{ id: 'great', title: 'Great' },
+						{ id: 'okay', title: 'Okay' },
+						{ id: 'bad', title: 'Not so good' }
+					]
+				},
+				{
+					type: 'choice',
+					id: 'topics',
+					label: 'What should we improve?',
+					multiple: true,
+					allowCustomAnswer: true,
+					options: [
+						{ id: 'delivery', title: 'Delivery' },
+						{ id: 'price', title: 'Prices' }
+					]
+				},
+				{
+					type: 'text',
+					label: 'About you',
+					fields: [
+						{ id: 'name', label: 'Your name', required: true },
+						{ id: 'city', label: 'Your city' }
+					]
+				}
+			]
+		}
+	}
+})
+```
+
+## What you can build
+
+| You want to | Use |
+|---|---|
+| Ask for a rating or a delivery day | [One answer](#one-answer) |
+| Let people choose topics or extras | [Several answers](#several-answers) |
+| Take an order where each item has its own options | [Pills and follow-up questions](#pills-and-follow-up-questions) |
+| Ask for a name, an address or a note | [Text fields](#text-fields) |
+| Book appointments and confirm them | [A form from start to finish](#a-form-from-start-to-finish) |
+
+You can put up to three of these steps in one form, in any order.
+
+## Step types
+
+### One answer
+
+People pick one option. With `default`, one is picked from the start.
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'When should we deliver?',
+		form: {
+			button: 'Pick a day',
+			steps: [
+				{
+					type: 'choice',
+					id: 'day',
+					label: 'Delivery day',
+					default: 'today',
+					options: [
+						{ id: 'today', title: 'Today' },
+						{ id: 'tomorrow', title: 'Tomorrow' }
+					]
+				}
+			]
+		}
+	}
+})
+```
+
+### Several answers
+
+With `multiple`, people can pick more than one option. With `allowCustomAnswer`, they can also write an answer of their own. Both work in every question with options.
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Tell us what you like, and we only write about that.',
+		form: {
+			button: 'Choose topics',
+			steps: [
+				{
+					type: 'choice',
+					id: 'topics',
+					label: 'What do you want to hear about?',
+					multiple: true,
+					allowCustomAnswer: true,
+					default: ['offers'],
+					options: [
+						{ id: 'offers', title: 'Offers' },
+						{ id: 'news', title: 'New products' },
+						{ id: 'events', title: 'Events' }
+					]
+				}
+			]
+		}
+	}
+})
+```
+
+### Pills and follow-up questions
+
+`pills` shows the options in a row. Each pill can have up to three `followUps`, which show up below once someone picks it. Here, people who pick the shirt see the sizes, and people who pick the mug see the colors:
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Order your team shirt or mug.',
+		form: {
+			button: 'Order',
+			steps: [
+				{
+					type: 'pills',
+					id: 'item',
+					label: 'What would you like?',
+					options: [
+						{
+							id: 'shirt',
+							title: 'Shirt',
+							followUps: [
+								{
+									id: 'size',
+									label: 'Which size?',
+									options: [
+										{ id: 's', title: 'Small' },
+										{ id: 'm', title: 'Medium' },
+										{ id: 'l', title: 'Large' }
+									]
+								}
+							]
+						},
+						{
+							id: 'mug',
+							title: 'Mug',
+							followUps: [
+								{
+									id: 'color',
+									label: 'Which color?',
+									options: [
+										{ id: 'blue', title: 'Blue' },
+										{ id: 'white', title: 'White' }
+									]
+								}
+							]
+						}
+					]
+				}
+			]
+		}
+	}
+})
+```
+
+You only get answers to the follow-up questions people saw: `{ item: 'shirt', size: 'm' }`. If you set no `default`, WhatsApp Web starts with the first pill that has follow-up questions.
+
+A pill can't have follow-up questions if the step has `multiple`.
+
+### Text fields
+
+One step can have up to five text fields. People can't go on until every `required` field has text. `button` changes the text of the button that leaves the step.
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Where should we send it?',
+		form: {
+			button: 'Enter address',
+			steps: [
+				{
+					type: 'text',
+					label: 'Delivery address',
+					button: 'Send address',
+					fields: [
+						{ id: 'street', label: 'Street and number', required: true },
+						{ id: 'city', label: 'City', required: true, default: 'Springfield' },
+						{ id: 'note', label: 'Note for the driver' }
+					]
+				}
+			]
+		}
+	}
+})
+```
+
+Every field is plain text of up to 128 characters. WhatsApp doesn't check emails, numbers or dates, so check them when the answer arrives.
+
+## Read the answers
+
+`getInteractiveResponse` gives you the answers in `answers`, under the IDs you chose:
+
+```typescript
+import { getInteractiveResponse } from 'baileys'
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+	for (const msg of messages) {
+		const response = getInteractiveResponse(msg)
+		if (response?.type !== 'native_flow' || !response.answers) continue
+
+		const { rating, topics, name } = response.answers
+		console.log(rating, [topics ?? []].flat(), name)
+		// great [ 'delivery' ] Ana
+	}
+})
+```
+
+- A question or field people left empty is missing from `answers`.
+- A question with `multiple` gives a list. Some clients send a single text when someone only wrote an answer of their own, so read it with `[topics ?? []].flat()`.
+- With `allowCustomAnswer`, you get what the person wrote instead of an option ID. Check the answers before you use them, as with any other message.
+- Some clients don't quote the form in the reply, so `quotedId` can be missing. If you send several forms to one person, put something of your own in the IDs, for example `rating_1042`.
+
+## A form from start to finish
+
+This bot sends a booking form, checks the answer and confirms the appointment. People can answer an old form, so it checks that the time is still free:
+
+```typescript
+import { getInteractiveResponse } from 'baileys'
+
+const slots = new Map([
+	['mon_10', 'Monday, 10:00'],
+	['mon_14', 'Monday, 14:00'],
+	['tue_09', 'Tuesday, 09:00']
+])
+
+const sendBookingForm = (jid: string) =>
+	sock.sendMessage(jid, {
+		interactive: {
+			body: 'Book your appointment in two steps.',
+			form: {
+				button: 'Book now',
+				steps: [
+					{
+						type: 'choice',
+						id: 'booking_slot',
+						label: 'When does it suit you?',
+						options: [...slots].map(([id, title]) => ({ id, title }))
+					},
+					{
+						type: 'text',
+						label: 'Who is it for?',
+						fields: [{ id: 'booking_name', label: 'Name', required: true }]
+					}
+				]
+			}
+		}
+	})
+
+sock.ev.on('messages.upsert', async ({ messages, type }) => {
+	if (type !== 'notify') return
+	for (const msg of messages) {
+		const jid = msg.key.remoteJid
+		const response = getInteractiveResponse(msg)
+		if (!jid || msg.key.fromMe || response?.type !== 'native_flow' || !response.answers) continue
+
+		const { booking_slot: slot, booking_name: name } = response.answers
+		if (typeof slot !== 'string' || typeof name !== 'string') continue
+
+		const time = slots.get(slot)
+		if (!slots.size) {
+			await sock.sendMessage(jid, { text: 'Sorry, we are fully booked.' })
+			continue
+		}
+
+		if (!time) {
+			await sock.sendMessage(jid, { text: 'That time is taken. Please pick another one.' })
+			await sendBookingForm(jid)
+			continue
+		}
+
+		slots.delete(slot)
+		await sock.sendMessage(jid, { text: `See you ${time}, ${name}!` }, { quoted: msg })
+	}
+})
+```
+
+If you need more than three steps, send the next form after the first answer. You can then pick the questions based on what the person said.
+
+## Limits
+
+| Part | Limit |
+|---|---|
+| Steps in a form | 1 to 3 |
+| Options in a `choice` step or a follow-up question | 1 to 100 |
+| Pills in a `pills` step | 1 to 14 |
+| Follow-up questions of a pill | up to 3 |
+| Fields in a `text` step | 1 to 5 |
+| Text in a field | up to 128 characters |
+
+Every question and every field needs an `id` of its own in the whole form, also follow-up questions of different pills. The ID `response` is taken, because phones use it to wrap the answers.
+
+`sendMessage` throws a `Boom` error with status 400 if the form breaks a limit, because WhatsApp would show no form at all.
+
+## Good to know
+
+- On WhatsApp Web, the person who sent the form sees no button on their own copy.
+- A message has either a form or buttons, not both. You can still set a `header` and a `footer`.
+- People can send the same form more than once. If only one answer counts, remember who answered.
+
+<Note>
+A form is not a WhatsApp Flow. Flows are the `galaxy_message` button. They are stored at Meta, which looks them up when someone taps the button. If you copy the `flow_id` of another business, the button shows up, but people get "Something went wrong".
+</Note>

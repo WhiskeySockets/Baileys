@@ -33,10 +33,11 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 	WebSocketClient: FakeSocketClient
 }))
 
+const { proto } = await import('../../../WAProto/index.js')
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
 const { initAuthCreds } = await import('../../Utils/auth-utils')
-const { decodeBinaryNode } = await import('../../WABinary')
+const { decodeBinaryNode, getBinaryNodeChildren } = await import('../../WABinary')
 
 const ME_PN = '5511999999999:4@s.whatsapp.net'
 const CONTACT = '5550001111@s.whatsapp.net'
@@ -55,7 +56,7 @@ const decodeSentFrame = async (frame: Uint8Array): Promise<BinaryNode> => {
 }
 
 /** Relays `message` to CONTACT, whose only device is known, and returns the message stanza */
-const relay = async (message: WAMessageContent, participant?: { jid: string; count: number }) => {
+const relay = async (message: WAMessageContent, participant?: { jid: string; count: number }, jid = CONTACT) => {
 	const creds = initAuthCreds()
 	creds.me = { id: ME_PN, name: 'Me' }
 	// a token issued this bucket, so the send does not start a privacy token query nobody answers
@@ -99,7 +100,7 @@ const relay = async (message: WAMessageContent, participant?: { jid: string; cou
 	await sock.signalRepository.lidMapping.storeLIDPNMappings([{ lid: CONTACT_LID, pn: CONTACT }])
 
 	try {
-		await sock.relayMessage(CONTACT, message, { messageId: 'MSG_1', participant })
+		await sock.relayMessage(jid, message, { messageId: 'MSG_1', participant })
 		const nodes = await Promise.all(ws.sent.map(decodeSentFrame))
 		const stanza = nodes.find(node => node.tag === 'message' && node.attrs.id === 'MSG_1')
 		expect(stanza).toBeDefined()
@@ -176,6 +177,45 @@ describe('decrypt-fail="hide"', () => {
 })
 
 describe('retry resend', () => {
+	it.each<[WAMessageContent, string | undefined]>([
+		[
+			{
+				ephemeralMessage: {
+					message: { protocolMessage: { key, type: proto.Message.ProtocolMessage.Type.MESSAGE_EDIT } }
+				}
+			},
+			'1'
+		],
+		[{ pinInChatMessage: { key, type: 1 } }, '2'],
+		[{ keepInChatMessage: { key, keepType: proto.KeepType.UNDO_KEEP_FOR_ALL } }, '7'],
+		[{ keepInChatMessage: { key: { ...key, fromMe: false }, keepType: proto.KeepType.UNDO_KEEP_FOR_ALL } }, undefined],
+		[{ protocolMessage: { key, type: proto.Message.ProtocolMessage.Type.REVOKE } }, '7']
+	])('restores edit metadata from %j', async (message, edit) => {
+		const stanza = await relay(message, RETRY)
+		expect(stanza.attrs.to).toBe(RETRY.jid)
+		expect(stanza.attrs.edit).toBe(edit)
+	})
+
+	it('addresses the admin revoke only to the requesting group device', async () => {
+		const remoteJid = '123@g.us'
+		const stanza = await relay(
+			{
+				protocolMessage: {
+					key: { remoteJid, fromMe: false, participant: '123@lid', id: 'target' },
+					type: proto.Message.ProtocolMessage.Type.REVOKE
+				}
+			},
+			RETRY,
+			remoteJid
+		)
+		expect(stanza.attrs).toMatchObject({ to: remoteJid, participant: RETRY.jid, edit: '8' })
+	})
+
+	it('restores one poll creation marker', async () => {
+		const stanza = await relay({ pollCreationMessageV3: { name: 'test' } }, RETRY)
+		expect(getBinaryNodeChildren(stanza, 'meta').map(node => node.attrs)).toEqual([{ polltype: 'creation' }])
+	})
+
 	it('keeps the mediatype attribute', async () => {
 		const image = {
 			imageMessage: { mimetype: 'image/jpeg', url: 'https://mmg.whatsapp.net/x', mediaKey: new Uint8Array(32) }

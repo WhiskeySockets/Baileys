@@ -28,6 +28,24 @@ sock.ev.on('messages.upsert', async ({ messages, type }) => {
 
 `readMessages` consulta primeiro a sua configuração de privacidade de recibos de leitura. Quando ela é `all`, o Baileys envia `read`. Caso contrário envia `read-self`: os seus outros dispositivos marcam as mensagens como lidas, e o remetente não vê os tiques azuis. Veja [Recibos de leitura](/pt-BR/features/privacy#recibos-de-leitura).
 
+Por padrão, todas as conversas seguem essa configuração. Os aplicativos do WhatsApp decidem por conversa: os membros de um grupo sempre veem que você leu uma mensagem, e em canais e nos avisos do WhatsApp ninguém vê. Passe `perChat` para fazer o mesmo:
+
+```typescript
+await sock.readMessages(unread, { perChat: true })
+```
+
+<Warning>
+  Com `perChat`, os membros do grupo veem os seus recibos de leitura mesmo que você os tenha desativado.
+</Warning>
+
+## Marcar uma mensagem de voz como reproduzida
+
+`markPlayed` avisa ao remetente que você reproduziu uma mensagem de voz ou um vídeo. Em grupos, o remetente sempre vê. Em canais, ninguém vê. Nas outras conversas, vale a sua configuração de recibos de leitura.
+
+```typescript
+await sock.markPlayed(voiceNote.key)
+```
+
 ## Enviar outros tipos de recibo
 
 `sendReceipts(keys, type)` envia um tipo de recibo para uma lista de keys, agrupadas por conversa e remetente. `sendReceipt(jid, participant, messageIds, type)` envia uma única stanza de recibo. Passe `participant` para mensagens de grupo e `undefined` para os outros recibos de leitura ou reprodução. A exceção é um recibo `sender` em conversa direta: o Baileys o envia para `participant`, então passe ali o JID do dispositivo remetente.
@@ -35,9 +53,6 @@ sock.ev.on('messages.upsert', async ({ messages, type }) => {
 `sendReceipts` ignora keys com `fromMe: true`, como o `readMessages`. Para enviar um recibo de uma mensagem de um dos seus próprios dispositivos, como um recibo `sender`, chame `sendReceipt` diretamente.
 
 ```typescript
-// mark a voice note as played
-await sock.sendReceipts([voiceNote.key], 'played')
-
 // one receipt for several messages from the same sender in a group
 await sock.sendReceipt(groupJid, senderJid, [id1, id2], 'read')
 ```
@@ -58,7 +73,8 @@ Os valores de `MessageReceiptType` são:
 | `undefined` | Entregue |
 | `read` | Lida, visível para o remetente |
 | `read-self` | Lida só nesta conta |
-| `played` | Mensagem de voz ou vídeo reproduzido |
+| `played` | Mensagem de voz ou vídeo reproduzido, visível para o remetente |
+| `played-self` | Mensagem de voz ou vídeo reproduzido, só nesta conta |
 | `inactive` | Entregue a um dispositivo que ninguém está usando |
 | `sender` | Enviada de outro dos seus dispositivos |
 | `hist_sync` | Sincronização de histórico recebida |
@@ -103,7 +119,7 @@ sock.ev.on('message-receipt.update', updates => {
     // receipt.userJid: who sent the receipt
     // receipt.receiptTimestamp: delivered at (seconds)
     // receipt.readTimestamp: read at (seconds)
-    // receipt.playedTimestamp: played at (seconds), one-to-one chats only
+    // receipt.playedTimestamp: played at (seconds)
     console.log(key.id, receipt)
   }
 })

@@ -35,7 +35,7 @@ const STICKER_SIZE = 512
 const PACK_ID_REGEX = /^[A-Za-z0-9._-]{1,128}$/
 const TRANSPARENT = { r: 0, g: 0, b: 0, alpha: 0 }
 
-const isWebp = (buffer: Buffer) =>
+export const isWebp = (buffer: Buffer) =>
 	buffer.length >= 12 && buffer.toString('latin1', 0, 4) === 'RIFF' && buffer.toString('latin1', 8, 12) === 'WEBP'
 
 const isPng = (buffer: Buffer) =>

@@ -42,7 +42,7 @@
         "language": "en",
         "default": true,
         "banner": {
-          "content": "Baileys is back in active development with the [Baileys Advent](/status) led by the maintainers at [Polymorfa](https://polymorfa.com). [Read the latest release: v7.3.0](/release-notes/v7-3-0)",
+          "content": "Baileys is back in active development with the [Baileys Advent](/status) led by the maintainers at [Polymorfa](https://polymorfa.com). [Read the latest release: v7.3.1](/release-notes/v7-3-1)",
           "dismissible": true
         },
         "tabs": [
@@ -85,6 +85,8 @@
                   "messaging/sending-messages",
                   "messaging/media-messages",
                   "messaging/interactive-messages",
+                  "messaging/forms",
+                  "messaging/payment-buttons",
                   "messaging/message-actions",
                   "messaging/message-addons",
                   "messaging/receipts",
@@ -139,6 +141,7 @@
               {
                 "group": "Release notes",
                 "pages": [
+                  "release-notes/v7-3-1",
                   "release-notes/v7-3-0",
                   "release-notes/v7-2-4",
                   "release-notes/v7-2-3",
@@ -959,7 +962,7 @@
       {
         "language": "pt-BR",
         "banner": {
-          "content": "O Baileys voltou ao desenvolvimento ativo com o [Advent da Baileys](/pt-BR/status), liderado pelos mantenedores na [Polymorfa](https://polymorfa.com/pt-br). [Leia a versão mais recente: v7.3.0](/pt-BR/release-notes/v7-3-0)",
+          "content": "O Baileys voltou ao desenvolvimento ativo com o [Advent da Baileys](/pt-BR/status), liderado pelos mantenedores na [Polymorfa](https://polymorfa.com/pt-br). [Leia a versão mais recente: v7.3.1](/pt-BR/release-notes/v7-3-1)",
           "dismissible": true
         },
         "tabs": [
@@ -1002,6 +1005,8 @@
                   "pt-BR/messaging/sending-messages",
                   "pt-BR/messaging/media-messages",
                   "pt-BR/messaging/interactive-messages",
+                  "pt-BR/messaging/forms",
+                  "pt-BR/messaging/payment-buttons",
                   "pt-BR/messaging/message-actions",
                   "pt-BR/messaging/message-addons",
                   "pt-BR/messaging/receipts",
@@ -1056,6 +1061,7 @@
               {
                 "group": "Notas de versão",
                 "pages": [
+                  "pt-BR/release-notes/v7-3-1",
                   "pt-BR/release-notes/v7-3-0",
                   "pt-BR/release-notes/v7-2-4",
                   "pt-BR/release-notes/v7-2-3",

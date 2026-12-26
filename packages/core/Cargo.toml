@@ -12,7 +12,6 @@ wasm-opt = [
     "--gufa-optimizing",
     "--inlining-optimizing",
     "--ignore-implicit-traps",
-    "--traps-never-happen",
     "--coalesce-locals-learning",
     "--converge",
     # Enable modern WASM features for better optimization
@@ -37,7 +36,7 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 default = []
-audio = ["dep:symphonia"]
+audio = ["dep:symphonia", "dep:wasm-bindgen-futures"]
 image = ["dep:image"]
 sticker = ["dep:img-parts"]
 
@@ -98,7 +97,9 @@ wacore-libsignal = { git = "https://github.com/oxidezap/whatsapp-rust.git", rev 
 wacore-noise = { git = "https://github.com/oxidezap/whatsapp-rust.git", rev = "ec30606e790b56e357213901eab07a3e2ebf18f4", package = "wacore-noise" }
 waproto = { git = "https://github.com/oxidezap/whatsapp-rust.git", rev = "ec30606e790b56e357213901eab07a3e2ebf18f4", package = "waproto" }
 wasm-bindgen = "0.2.100"
-wasm-bindgen-futures = "0.4.55"
+# Only for audio. A future wasm-bindgen runs in a later turn cannot report a
+# throw or a panic to anyone, so nothing else may export an async function.
+wasm-bindgen-futures = { version = "0.4.55", optional = true }
 web-sys = { version = "0.3", features = [
     "ReadableStream",
     "ReadableStreamDefaultReader",

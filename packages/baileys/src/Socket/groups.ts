@@ -2,28 +2,37 @@ import { Boom } from '@hapi/boom'
 import { proto } from 'protococktail'
 import type {
 	GroupAdminReport,
+	GroupBatchMetadataResult,
 	GroupCreateOptions,
+	GroupInvitePictureSource,
+	GroupJoinResult,
+	GroupMemberLinkMode,
 	GroupMemberShareHistoryMode,
+	GroupMembershipRequest,
 	GroupMetadata,
 	GroupParticipant,
 	LIDMapping,
 	ParticipantAction,
+	ParticipantUpdateResult,
 	SocketConfig,
 	WAMessageKey
 } from '../Types'
 import { QueryIds, WAMessageAddressingMode, WAMessageStubType, XWAPaths } from '../Types'
 import { generateMessageIDV2, getGroupMetadataUsernames, unixTimestampSeconds } from '../Utils'
 import {
+	areJidsSameUser,
 	type BinaryNode,
 	getBinaryNodeChild,
 	getBinaryNodeChildren,
 	getBinaryNodeChildString,
 	isHostedLidUser,
 	isHostedPnUser,
+	isJidGroup,
 	isLidUser,
 	isPnUser,
 	jidEncode,
-	jidNormalizedUser
+	jidNormalizedUser,
+	S_WHATSAPP_NET
 } from '../WABinary'
 import { makeChatsSocket } from './chats'
 import { executeWMexQuery } from './mex'
@@ -103,6 +112,62 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		return metadata
 	}
 
+	const readGroups = (
+		node: BinaryNode,
+		data: Record<string, GroupMetadata>,
+		lidMappings: LIDMapping[],
+		truncatedGroups: GroupBatchMetadataResult['truncated'],
+		errors?: GroupBatchMetadataResult['errors'],
+		missing?: Set<string>
+	) => {
+		for (const groupNode of getBinaryNodeChildren(getBinaryNodeChild(node, 'groups'), 'group')) {
+			const { id, truncated, size, error } = groupNode.attrs
+			if (!id) continue
+			const jid = id.includes('@') ? id : jidEncode(id, 'g.us')
+			if (missing && !missing.delete(jid)) continue
+			if (error) {
+				if (errors) errors.push({ jid, status: error })
+				else config.logger.warn({ error }, 'could not read a participating group')
+				continue
+			}
+
+			if (truncated === 'true') {
+				truncatedGroups.push({ jid, size: Number(size) || 0 })
+				continue
+			}
+
+			const meta = extractGroupMetadata({ tag: 'result', attrs: {}, content: [groupNode] })
+			data[meta.id] = meta
+			learnUsernames(getGroupMetadataUsernames(meta))
+			lidMappings.push(...collectGroupMetadataLidMappings(meta))
+		}
+	}
+
+	const queryGroups = (jids: string[], context?: string) =>
+		groupQuery('@g.us', 'get', [
+			{
+				tag: 'query',
+				attrs: context ? { context } : {},
+				content: jids.map(jid => ({ tag: 'group', attrs: { jid } }))
+			}
+		])
+
+	/** Fetch metadata for specific groups without listing all participating groups. */
+	const groupMetadataBatch = async (jids: string[]): Promise<GroupBatchMetadataResult> => {
+		const missing = new Set(jids)
+		const groups: Record<string, GroupMetadata> = {}
+		const errors: GroupBatchMetadataResult['errors'] = []
+		const truncated: GroupBatchMetadataResult['truncated'] = []
+		if (missing.size > 10_000) throw new Boom('Too many groups in a batch', { statusCode: 400 })
+		if (missing.size) {
+			const pairs: LIDMapping[] = []
+			readGroups(await queryGroups([...missing]), groups, pairs, truncated, errors, missing)
+			if (pairs.length) await storeLidMappings(pairs)
+		}
+
+		return { groups, errors, truncated, missing: [...missing] }
+	}
+
 	const groupFetchAllParticipating = async () => {
 		const result = await query({
 			tag: 'iq',
@@ -125,41 +190,14 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		const data: { [_: string]: GroupMetadata } = {}
 		const lidMappings: LIDMapping[] = []
 		const truncatedGroups: { jid: string; size: number }[] = []
-		const readGroups = (node: BinaryNode) => {
-			for (const groupNode of getBinaryNodeChildren(getBinaryNodeChild(node, 'groups'), 'group')) {
-				const { id, truncated, size, error } = groupNode.attrs
-				if (error || !id) {
-					config.logger.warn({ id, error }, 'could not read a participating group')
-					continue
-				}
 
-				if (truncated === 'true') {
-					truncatedGroups.push({ jid: id.includes('@') ? id : jidEncode(id, 'g.us'), size: Number(size) || 0 })
-					continue
-				}
-
-				const meta = extractGroupMetadata({ tag: 'result', attrs: {}, content: [groupNode] })
-				data[meta.id] = meta
-				learnUsernames(getGroupMetadataUsernames(meta))
-				lidMappings.push(...collectGroupMetadataLidMappings(meta))
-			}
-		}
-
-		readGroups(result)
+		readGroups(result, data, lidMappings, truncatedGroups)
 
 		// Large groups come back without their participants, and are asked for again in batches
 		// of 50k participants (WAWebQueryAndUpdateGroupMetadataJob)
 		for (const jids of batchBySize(truncatedGroups.splice(0), MAX_BATCH_PARTICIPANTS)) {
 			try {
-				readGroups(
-					await groupQuery('@g.us', 'get', [
-						{
-							tag: 'query',
-							attrs: { context: 'get_participating_groups_paginated' },
-							content: jids.map(jid => ({ tag: 'group', attrs: { jid } }))
-						}
-					])
-				)
+				readGroups(await queryGroups(jids, 'get_participating_groups_paginated'), data, lidMappings, truncatedGroups)
 			} catch (err) {
 				config.logger.warn({ err, jids }, 'failed to fetch large participating groups')
 			}
@@ -185,15 +223,149 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		await sock.cleanDirtyBits('groups')
 	})
 
+	// The socket stores IQ errors in Boom.data. Preview callers need to distinguish unavailable and expired links.
+	const inviteError = (err: unknown): never => {
+		if (err instanceof Boom && typeof err.data === 'number' && err.data >= 400 && err.data <= 599) {
+			const unavailable = new Boom('Group invitation unavailable', { statusCode: err.data, data: err.data })
+			// how long WhatsApp asks to wait
+			const { rateLimit } = err.output.payload
+			if (rateLimit) unavailable.output.payload.rateLimit = rateLimit
+			throw unavailable
+		}
+
+		throw err
+	}
+
+	const privateInvite = (invite: proto.Message.IGroupInviteMessage, admin?: string | null) => {
+		const { groupJid: jid, inviteCode: code, inviteExpiration } = invite
+		if (!jid || !code || !admin || !Number.isSafeInteger(Number(inviteExpiration)) || !inviteExpiration) {
+			throw new Boom('Incomplete group invitation', { statusCode: 400 })
+		}
+
+		return { jid, attrs: { code, expiration: inviteExpiration.toString(), admin } }
+	}
+
+	const acceptPrivateInvite = async (
+		inviteMessage: proto.Message.IGroupInviteMessage,
+		key: string | WAMessageKey,
+		legacy: boolean
+	) => {
+		key = typeof key === 'string' ? { remoteJid: key } : key
+		const { jid, attrs } = privateInvite(inviteMessage, key.remoteJid)
+		const results = await groupQuery(jid, 'set', [{ tag: 'accept', attrs }])
+		if (
+			!legacy &&
+			(results.attrs.type !== 'result' || !isJidGroup(results.attrs.from) || !areJidsSameUser(results.attrs.from, jid))
+		) {
+			throw new Boom('Unexpected private invitation response', { statusCode: 502 })
+		}
+
+		const pending = !!getBinaryNodeChild(results, 'membership_approval_request')
+		// if we have the full message key
+		// update the invite message to be expired
+		if (key.id) {
+			// create new invite message that is expired
+			inviteMessage = proto.Message.GroupInviteMessage.fromObject(inviteMessage)
+			inviteMessage.inviteExpiration = 0
+			inviteMessage.inviteCode = ''
+			ev.emit('messages.update', [
+				{
+					key,
+					update: {
+						message: {
+							groupInviteMessage: inviteMessage
+						}
+					}
+				}
+			])
+		}
+
+		// Older callers receive the local add even when the server only recorded a request.
+		if (!pending || legacy) {
+			await upsertMessage(
+				{
+					key: {
+						remoteJid: inviteMessage.groupJid,
+						id: generateMessageIDV2(sock.user?.id),
+						fromMe: false,
+						participant: key.remoteJid
+					},
+					messageStubType: WAMessageStubType.GROUP_PARTICIPANT_ADD,
+					messageStubParameters: [
+						JSON.stringify(pending ? { ...authState.creds.me, joinRequestPending: true } : authState.creds.me)
+					],
+					participant: key.remoteJid,
+					messageTimestamp: unixTimestampSeconds()
+				},
+				'notify'
+			)
+		}
+
+		return { jid, pending, from: results.attrs.from }
+	}
+
+	/** Return the raw attributes of each pending membership request. */
+	const groupRequestParticipantsList = async (jid: string) => {
+		const result = await groupQuery(jid, 'get', [{ tag: 'membership_approval_requests', attrs: {} }])
+		const node = getBinaryNodeChild(result, 'membership_approval_requests')
+		return getBinaryNodeChildren(node, 'membership_approval_request').map(v => v.attrs)
+	}
+
+	const updateGroupProperty = async (jid: string, update: Record<string, unknown>) => {
+		const result = await executeWMexQuery<{ id?: string; state?: string } | null>(
+			{
+				group_id: jid,
+				update
+			},
+			QueryIds.GROUP_UPDATE_PROPERTY,
+			XWAPaths.xwa2_group_update_property,
+			sock.query,
+			sock.generateMessageTag
+		)
+		// WAWebMexUpdateGroupPropertyJob: any state other than ACTIVE is a failure
+		if (result?.state && result.state !== 'ACTIVE') {
+			throw new Boom(`group property update failed, group is in ${result.state} state`, {
+				statusCode: 405,
+				data: result
+			})
+		}
+	}
+
+	const acceptCode = (code: string) => groupQuery('@g.us', 'set', [{ tag: 'invite', attrs: { code } }])
+
 	return {
 		...sock,
 		groupMetadata,
+		groupMetadataBatch,
 		groupCreate: async (subject: string, participants: string[], options: GroupCreateOptions = {}) => {
 			const key = generateMessageIDV2()
 			const content: BinaryNode[] = participants.map(jid => ({
 				tag: 'participant',
 				attrs: { jid }
 			}))
+			if (options.description)
+				content.push({
+					tag: 'description',
+					attrs: { id: generateMessageIDV2() },
+					content: [{ tag: 'body', attrs: {}, content: Buffer.from(options.description) }]
+				})
+			if (options.restrict) content.push({ tag: 'locked', attrs: {} })
+			if (options.announce) content.push({ tag: 'announcement', attrs: {} })
+			if (options.ephemeralDuration !== undefined) {
+				if (!Number.isSafeInteger(options.ephemeralDuration) || options.ephemeralDuration < 0)
+					throw new Boom('Invalid disappearing message duration', { statusCode: 400 })
+				if (options.ephemeralDuration)
+					content.push({ tag: 'ephemeral', attrs: { expiration: String(options.ephemeralDuration) } })
+			}
+
+			if (options.joinApprovalMode !== undefined)
+				content.push({
+					tag: 'membership_approval_mode',
+					attrs: {},
+					content: [{ tag: 'group_join', attrs: { state: options.joinApprovalMode ? 'on' : 'off' } }]
+				})
+			if (options.memberAddMode) content.push({ tag: 'member_add_mode', attrs: {}, content: options.memberAddMode })
+			if (options.memberLinkMode) content.push({ tag: 'member_link_mode', attrs: {}, content: options.memberLinkMode })
 			if (options.memberShareGroupHistoryMode) {
 				content.push({
 					tag: 'member_share_group_history_mode',
@@ -235,16 +407,56 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 				}
 			])
 		},
-		groupRequestParticipantsList: async (jid: string) => {
-			const result = await groupQuery(jid, 'get', [
+		groupRequestParticipantsList,
+		/** List applicants, including who requested each addition and when. */
+		groupMembershipRequests: async (jid: string): Promise<GroupMembershipRequest[]> => {
+			const requests = await groupRequestParticipantsList(jid)
+			return requests.map(attrs => {
+				const method = attrs.request_method
+				const requestTime = Number(attrs.request_time)
+				if (!attrs.jid || !Number.isSafeInteger(requestTime) || requestTime < 0) {
+					throw new Boom('Invalid membership request', { statusCode: 502 })
+				}
+
+				return {
+					jid: attrs.jid,
+					...(attrs.phone_number ? { phoneNumber: attrs.phone_number } : {}),
+					...(attrs.username ? { username: attrs.username } : {}),
+					addedBy: attrs.requestor || attrs.jid,
+					addedByPn: attrs.requestor_pn,
+					addedByUsername: attrs.requestor_username,
+					parentGroupJid: attrs.parent_group_jid,
+					requestTime,
+					method:
+						method === 'invite_link' || method === 'linked_group_join' || method === 'non_admin_add'
+							? method
+							: undefined
+				}
+			})
+		},
+		/** Withdraw pending applications and return the status of each applicant in WhatsApp's answer. */
+		groupCancelMembershipRequests: async (jid: string, participants: string[]) => {
+			if (!participants.length) throw new Boom('participants must not be empty', { statusCode: 400 })
+			const result = await groupQuery(jid, 'set', [
 				{
-					tag: 'membership_approval_requests',
-					attrs: {}
+					tag: 'cancel_membership_requests',
+					attrs: {},
+					content: participants.map(jid => ({ tag: 'participant', attrs: { jid } }))
 				}
 			])
-			const node = getBinaryNodeChild(result, 'membership_approval_requests')
-			const participants = getBinaryNodeChildren(node, 'membership_approval_request')
-			return participants.map(v => v.attrs)
+			const affected = getBinaryNodeChildren(getBinaryNodeChild(result, 'cancel_membership_requests'), 'participant')
+			if (!affected.length) throw new Boom('Missing cancellation results', { statusCode: 502 })
+			const updates = affected.map(({ attrs }) => {
+				if (!attrs.jid) throw new Boom('Missing applicant', { statusCode: 502 })
+				return {
+					jid: attrs.jid,
+					status: attrs.error || '200',
+					...(attrs.phone_number ? { phoneNumber: attrs.phone_number } : {}),
+					...(attrs.username ? { username: attrs.username } : {})
+				}
+			})
+			learnUsernames(updates.map(({ jid, username }) => ({ id: jid, username })))
+			return updates
 		},
 		groupRequestParticipantsUpdate: async (jid: string, participants: string[], action: 'approve' | 'reject') => {
 			const result = await groupQuery(jid, 'set', [
@@ -270,7 +482,11 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 				return { status: p.attrs.error || '200', jid: p.attrs.jid }
 			})
 		},
-		groupParticipantsUpdate: async (jid: string, participants: string[], action: ParticipantAction) => {
+		groupParticipantsUpdate: async (
+			jid: string,
+			participants: string[],
+			action: ParticipantAction
+		): Promise<ParticipantUpdateResult[]> => {
 			const result = await groupQuery(jid, 'set', [
 				{
 					tag: action,
@@ -289,10 +505,19 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 			const updates = participantsAffected.map(p => {
 				addLIDMapping(lidMappings, p.attrs.jid, p.attrs.phone_number)
 				addLIDMapping(lidMappings, p.attrs.jid, p.attrs.lid)
+				const request =
+					action === 'add' && p.attrs.error === '421' ? getBinaryNodeChild(p, 'membership_approval_request') : undefined
+				const invite = action === 'add' && p.attrs.error === '403' && getBinaryNodeChild(p, 'add_request')
 				return {
 					status: p.attrs.error || '200',
 					jid: p.attrs.jid,
 					...(p.attrs.phone_number ? { phoneNumber: p.attrs.phone_number } : {}),
+					...(invite ? { addOutcome: 'invite_required' as const } : {}),
+					...(request?.attrs.error
+						? { requestError: request.attrs.error }
+						: request
+							? { addOutcome: 'pending' as const }
+							: {}),
 					content: p
 				}
 			})
@@ -324,8 +549,16 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 			const inviteNode = getBinaryNodeChild(result, 'invite')
 			return inviteNode?.attrs.code
 		},
+		/** Use an invite link and check whether an admin still needs to approve you. */
+		groupJoinByCode: async (code: string): Promise<GroupJoinResult> => {
+			const result = await acceptCode(code)
+			const pending = getBinaryNodeChild(result, 'membership_approval_request')
+			const jid = (pending ?? getBinaryNodeChild(result, 'group'))?.attrs.jid
+			if (!jid || !isJidGroup(jid)) throw new Boom('Missing group in invite response', { statusCode: 502 })
+			return { jid, outcome: pending ? 'pending' : 'joined' }
+		},
 		groupAcceptInvite: async (code: string) => {
-			const results = await groupQuery('@g.us', 'set', [{ tag: 'invite', attrs: { code } }])
+			const results = await acceptCode(code)
 			// WAWebGroupInviteJob: w:g2 returns <group jid/> or <membership_approval_request jid/>
 			const result = getBinaryNodeChild(results, 'group') || getBinaryNodeChild(results, 'membership_approval_request')
 			return result?.attrs.jid
@@ -357,58 +590,47 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		 * @param inviteMessage the message to accept
 		 */
 		groupAcceptInviteV4: ev.createBufferedFunction(
-			async (key: string | WAMessageKey, inviteMessage: proto.Message.IGroupInviteMessage) => {
-				key = typeof key === 'string' ? { remoteJid: key } : key
-				const results = await groupQuery(inviteMessage.groupJid!, 'set', [
-					{
-						tag: 'accept',
-						attrs: {
-							code: inviteMessage.inviteCode!,
-							expiration: inviteMessage.inviteExpiration!.toString(),
-							admin: key.remoteJid!
-						}
-					}
-				])
-
-				// if we have the full message key
-				// update the invite message to be expired
-				if (key.id) {
-					// create new invite message that is expired
-					inviteMessage = proto.Message.GroupInviteMessage.fromObject(inviteMessage)
-					inviteMessage.inviteExpiration = 0
-					inviteMessage.inviteCode = ''
-					ev.emit('messages.update', [
-						{
-							key,
-							update: {
-								message: {
-									groupInviteMessage: inviteMessage
-								}
-							}
-						}
-					])
-				}
-
-				// generate the group add message
-				await upsertMessage(
-					{
-						key: {
-							remoteJid: inviteMessage.groupJid,
-							id: generateMessageIDV2(sock.user?.id),
-							fromMe: false,
-							participant: key.remoteJid
-						},
-						messageStubType: WAMessageStubType.GROUP_PARTICIPANT_ADD,
-						messageStubParameters: [JSON.stringify(authState.creds.me)],
-						participant: key.remoteJid,
-						messageTimestamp: unixTimestampSeconds()
-					},
-					'notify'
-				)
-
-				return results.attrs.from
+			async (key: string | WAMessageKey, inviteMessage: proto.Message.IGroupInviteMessage) =>
+				(await acceptPrivateInvite(inviteMessage, key, true)).from
+		),
+		/** Accept a private invite and check whether an admin still needs to approve you. */
+		groupJoinByInvite: ev.createBufferedFunction(
+			async (invite: proto.Message.IGroupInviteMessage, key: string | WAMessageKey): Promise<GroupJoinResult> => {
+				const { jid, pending } = await acceptPrivateInvite(invite, key, false).catch(inviteError)
+				return { jid, outcome: pending ? 'pending' : 'joined' }
 			}
 		),
+		/** Look up the invite picture without joining or fetching its bytes. */
+		groupInvitePicture: async (source: GroupInvitePictureSource, type: 'preview' | 'image' = 'preview') => {
+			const picture = { type, query: 'url' }
+			let result: BinaryNode
+			if ('invite' in source) {
+				const { jid, attrs } = privateInvite(source.invite, source.inviter)
+				result = await query({
+					tag: 'iq',
+					attrs: { to: S_WHATSAPP_NET, target: jid, type: 'get', xmlns: 'w:profile:picture' },
+					content: [{ tag: 'picture', attrs: picture, content: [{ tag: 'add_request', attrs }] }]
+				}).catch(inviteError)
+			} else {
+				if (!source.jid || !source.code) throw new Boom('Incomplete group invitation', { statusCode: 400 })
+				result = await groupQuery(source.jid, 'get', [
+					{ tag: 'picture', attrs: { ...picture, invite: source.code } }
+				]).catch(inviteError)
+			}
+
+			return getBinaryNodeChild(result, 'picture')?.attrs.url
+		},
+		/** Preview a private invitation without accepting it. Expired invitations fail with status 410. */
+		groupGetInviteInfoV4: async (invite: proto.Message.IGroupInviteMessage, inviter: string) => {
+			const { jid, attrs } = privateInvite(invite, inviter)
+			const result = await groupQuery(jid, 'get', [
+				{ tag: 'query', attrs: {}, content: [{ tag: 'add_request', attrs }] }
+			]).catch(inviteError)
+			const metadata = extractGroupMetadata(result)
+			learnUsernames(getGroupMetadataUsernames(metadata))
+			await storeLidMappings(collectGroupMetadataLidMappings(metadata))
+			return metadata
+		},
 		groupGetInviteInfo: async (code: string) => {
 			const results = await groupQuery('@g.us', 'get', [{ tag: 'invite', attrs: { code } }])
 			const metadata = extractGroupMetadata(results)
@@ -424,6 +646,15 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		},
 		groupSettingUpdate: async (jid: string, setting: 'announcement' | 'not_announcement' | 'locked' | 'unlocked') => {
 			await groupQuery(jid, 'set', [{ tag: setting, attrs: {} }])
+		},
+		/** Set the invite link permission. */
+		groupMemberLinkMode: (jid: string, mode: GroupMemberLinkMode) =>
+			updateGroupProperty(jid, { member_link_mode: mode === 'all_member_link' ? 'ALL_MEMBER_LINK' : 'ADMIN_LINK' }),
+		/** Set the restriction on frequently forwarded messages. */
+		groupRestrictForwarded: async (jid: string, enabled: boolean) => {
+			await groupQuery(jid, 'set', [
+				{ tag: enabled ? 'no_frequently_forwarded' : 'frequently_forwarded_ok', attrs: {} }
+			])
 		},
 		groupMemberAddMode: async (jid: string, mode: 'admin_add' | 'all_member_add') => {
 			await groupQuery(jid, 'set', [{ tag: 'member_add_mode', attrs: {}, content: mode }])
@@ -451,23 +682,9 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		 * WA Web changes this with the MEX mutation WAWebMexUpdateGroupPropertyJobMutation.
 		 */
 		groupMemberShareHistoryMode: async (jid: string, mode: 'admin_share' | 'all_member_share') => {
-			const result = await executeWMexQuery<{ id?: string; state?: string } | null>(
-				{
-					group_id: jid,
-					update: { member_share_group_history_mode: mode === 'all_member_share' ? 'ALL_MEMBER_SHARE' : 'ADMIN_SHARE' }
-				},
-				QueryIds.GROUP_UPDATE_PROPERTY,
-				XWAPaths.xwa2_group_update_property,
-				sock.query,
-				sock.generateMessageTag
-			)
-			// WAWebMexUpdateGroupPropertyJob: any state other than ACTIVE is a failure
-			if (result?.state && result.state !== 'ACTIVE') {
-				throw new Boom(`group property update failed, group is in ${result.state} state`, {
-					statusCode: 405,
-					data: result
-				})
-			}
+			await updateGroupProperty(jid, {
+				member_share_group_history_mode: mode === 'all_member_share' ? 'ALL_MEMBER_SHARE' : 'ADMIN_SHARE'
+			})
 		},
 		groupJoinApprovalMode: async (jid: string, mode: 'on' | 'off') => {
 			await groupQuery(jid, 'set', [
@@ -514,6 +731,10 @@ export const extractGroupMetadata = (result: BinaryNode) => {
 
 	const groupId = group.attrs.id.includes('@') ? group.attrs.id : jidEncode(group.attrs.id, 'g.us')
 	const eph = getBinaryNodeChild(group, 'ephemeral')?.attrs.expiration
+	const memberLinkMode = getBinaryNodeChildString(group, 'member_link_mode')
+	const parent = getBinaryNodeChild(group, 'parent')
+	const growth = getBinaryNodeChild(group, 'growth_locked')?.attrs
+	const trigger = getBinaryNodeChild(group, 'ephemeral')?.attrs.trigger
 	const memberAddMode = getBinaryNodeChildString(group, 'member_add_mode') === 'all_member_add'
 	const memberShareGroupHistoryMode = getBinaryNodeChildString(group, 'member_share_group_history_mode') as
 		| GroupMemberShareHistoryMode
@@ -540,18 +761,43 @@ export const extractGroupMetadata = (result: BinaryNode) => {
 		descOwnerUsername,
 		descTime,
 		linkedParent: getBinaryNodeChild(group, 'linked_parent')?.attrs.jid || undefined,
+		linkedParentSubject: getBinaryNodeChild(group, 'linked_parent')?.attrs.subject,
+		...(getBinaryNodeChild(group, 'membership_approval_request') ? { joinRequestPending: true } : {}),
 		restrict: !!getBinaryNodeChild(group, 'locked'),
 		announce: !!getBinaryNodeChild(group, 'announcement'),
 		allowAdminReports: !!getBinaryNodeChild(group, 'allow_admin_reports'),
-		isCommunity: !!getBinaryNodeChild(group, 'parent'),
+		isCommunity: !!parent,
+		subgroupCount: parent?.attrs.num_sub_groups ? Number(parent.attrs.num_sub_groups) : undefined,
+		defaultJoinApproval: parent?.attrs.default_membership_approval_mode
+			? parent.attrs.default_membership_approval_mode === 'request_required'
+			: undefined,
+		missingParticipantIdentification: !!getBinaryNodeChild(group, 'missing_participant_identification'),
+		...(getBinaryNodeChild(group, 'group_join_context') ? { groupJoinContext: true } : {}),
 		isCommunityAnnounce: !!getBinaryNodeChild(group, 'default_sub_group'),
 		suspended: !!getBinaryNodeChild(group, 'suspended'),
 		joinApprovalMode: !!getBinaryNodeChild(group, 'membership_approval_mode'),
 		memberAddMode,
+		memberLinkMode:
+			memberLinkMode === 'admin_link' || memberLinkMode === 'all_member_link' ? memberLinkMode : undefined,
+		noFrequentlyForwarded: !!getBinaryNodeChild(group, 'no_frequently_forwarded'),
+		allowNonAdminSubGroupCreation: !!getBinaryNodeChild(group, 'allow_non_admin_sub_group_creation'),
+		hiddenGroup: !!getBinaryNodeChild(group, 'hidden_group'),
+		isGeneralChat: !!getBinaryNodeChild(group, 'general_chat'),
+		autoAddDisabled: !!getBinaryNodeChild(group, 'auto_add_disabled'),
+		groupSafetyCheck: !!getBinaryNodeChild(group, 'group_safety_check'),
+		growthLock: growth?.type && growth.expiration ? { type: growth.type, expiration: Number(growth.expiration) } : null,
+		ephemeralTrigger: trigger ? Number(trigger) : undefined,
 		...(memberShareGroupHistoryMode ? { memberShareGroupHistoryMode } : {}),
 		participants: getBinaryNodeChildren(group, 'participant').map(({ attrs }) => {
 			return {
 				id: attrs.jid!,
+				...(attrs.error ? { error: attrs.error } : {}),
+				...(attrs.join_time ? { joinTime: Number(attrs.join_time) } : {}),
+				...(attrs.group_history_sent === 'true'
+					? { historySentState: 'HISTORY_SENT' }
+					: attrs.group_history_sent === 'false'
+						? { historySentState: 'HISTORY_NOT_SENT' }
+						: {}),
 				phoneNumber: isLidJid(attrs.jid) && isPnJid(attrs.phone_number) ? attrs.phone_number : undefined,
 				lid: isPnJid(attrs.jid) && isLidJid(attrs.lid) ? attrs.lid : undefined,
 				username: attrs.participant_username || attrs.username || undefined,

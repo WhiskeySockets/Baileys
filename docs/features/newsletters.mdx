@@ -61,6 +61,17 @@ await sock.newsletterDemote(channelJid, adminJid)
 await sock.newsletterDelete(channelJid)
 ```
 
+`newsletterAdminCapabilities` lists what you may do in every channel you manage, with one request:
+
+```typescript
+const capabilities = await sock.newsletterAdminCapabilities()
+for (const [channel, names] of Object.entries(capabilities)) {
+  console.log(channel, names)
+}
+```
+
+WhatsApp adds names over time, so ignore the ones you don't know. The result is an empty object if you manage no channel.
+
 ## Post to a channel
 
 Send posts with `sendMessage` and the channel JID. Text, media, polls, [quizzes](/messaging/sending-messages#quiz), albums and link previews work. Baileys uploads channel media to the channel endpoints and adds the metadata WhatsApp Web sends.

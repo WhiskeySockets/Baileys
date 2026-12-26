@@ -1,7 +1,8 @@
-import { LRUCache } from 'lru-cache'
+import type { LRUCache } from 'lru-cache'
 import type { proto } from 'protococktail'
 import type { RecentMessageCacheOptions } from '../Types/Socket'
 import { isJidGroup } from '../WABinary'
+import { makeBoundedLRU } from './bounded-lru'
 import type { ILogger } from './logger'
 
 /**
@@ -111,8 +112,7 @@ const createRecentMessagesCache = (
 	ttl: number | undefined,
 	keyIndex?: Map<string, string>
 ): LRUCache<string, RecentMessage> =>
-	new LRUCache<string, RecentMessage>({
-		max,
+	makeBoundedLRU<string, RecentMessage>(max, {
 		...(ttl ? { ttl, ttlAutopurge: true } : {}),
 		dispose: (_value: RecentMessage, key: string) => {
 			const separatorIndex = key.lastIndexOf(MESSAGE_KEY_SEPARATOR)
@@ -128,7 +128,7 @@ const createRecentMessagesCache = (
 const getGroupScopeCache = (scope: object, max: number, ttl: number | undefined): GroupScopeCache => {
 	const existing = groupScopeCaches.get(scope)
 	if (existing) {
-		if (existing.messages.max !== max || existing.messages.ttl !== (ttl ?? 0)) {
+		if (existing.messages.maxSize !== max || existing.messages.ttl !== (ttl ?? 0)) {
 			const resized = createRecentMessagesCache(max, ttl)
 			const now = Date.now()
 			// carried entries keep their age, but follow the new time limit instead of the one they were stored with
@@ -148,13 +148,12 @@ const getGroupScopeCache = (scope: object, max: number, ttl: number | undefined)
 
 	const created: GroupScopeCache = {
 		messages: createRecentMessagesCache(max, ttl),
-		status: new LRUCache<string, true>({
-			max: 1024,
+		status: makeBoundedLRU<string, true>(1024, {
 			ttl: 15 * 60 * 1000,
 			ttlAutopurge: true
 		}),
 		// no time limit: a send from the previous socket can stay pending longer than any fixed one
-		revoked: new LRUCache<string, true>({ max: 10_000 })
+		revoked: makeBoundedLRU<string, true>(10_000)
 	}
 	groupScopeCaches.set(scope, created)
 	return created
@@ -169,23 +168,20 @@ export class MessageRetryManager {
 	private cleared = false
 	private recentMessagesMap: LRUCache<string, RecentMessage>
 	private messageKeyIndex = new Map<string, string>()
-	private sessionRecreateHistory = new LRUCache<string, number>({
-		// Bound the cache. Without a max, a server that targets us with a
+	private sessionRecreateHistory = makeBoundedLRU<string, number>(10_000, {
+		// Bound the cache. Without a limit, a server that targets us with a
 		// stream of unique-jid identity changes could grow this map without
-		// bound. 10k entries × ~32 bytes per jid + timestamp = ~320 KB ceiling.
-		max: 10_000,
+		// bound. A full cache takes a few MB, an empty one next to nothing.
 		ttl: RECREATE_SESSION_TIMEOUT * 2,
 		ttlAutopurge: true
 	})
-	private retryCounters = new LRUCache<string, number>({
+	private retryCounters = makeBoundedLRU<string, number>(10_000, {
 		// Bound the cache (see sessionRecreateHistory above).
-		max: 10_000,
 		ttl: 15 * 60 * 1000,
 		ttlAutopurge: true,
 		updateAgeOnGet: true
 	}) // 15 minutes TTL
-	private baseKeys = new LRUCache<string, Uint8Array>({
-		max: 1024,
+	private baseKeys = makeBoundedLRU<string, Uint8Array>(1024, {
 		ttl: 15 * 60 * 1000,
 		ttlAutopurge: true
 	})
@@ -193,8 +189,7 @@ export class MessageRetryManager {
 	 * Chat and message IDs of messages sent as group status addons. Kept separately so retries can still
 	 * carry `is_group_status` after the cached payload is evicted.
 	 */
-	private groupStatusIds = new LRUCache<string, true>({
-		max: 1024,
+	private groupStatusIds = makeBoundedLRU<string, true>(1024, {
 		ttl: 15 * 60 * 1000,
 		ttlAutopurge: true
 	})

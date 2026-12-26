@@ -25,9 +25,36 @@ describe('LIDMappingStore', () => {
 	const mockPnToLIDFunc = jest.fn<(jids: string[]) => Promise<LIDMapping[] | undefined>>()
 	let lidMappingStore: LIDMappingStore
 
+	/** all stores share one timer, so each test closes its own */
+	const stores: LIDMappingStore[] = []
+	const makeStore = (...args: ConstructorParameters<typeof LIDMappingStore>) => {
+		const store = new LIDMappingStore(...args)
+		stores.push(store)
+		return store
+	}
+
 	beforeEach(() => {
 		jest.clearAllMocks()
-		lidMappingStore = new LIDMappingStore(mockKeys, logger, mockPnToLIDFunc)
+		lidMappingStore = makeStore(mockKeys, logger, mockPnToLIDFunc)
+	})
+
+	afterEach(() => {
+		for (const store of stores.splice(0)) store.close()
+		jest.useRealTimers()
+	})
+
+	it('uses one timer, however many contacts it remembers and how often they are read', async () => {
+		// saving many pairs may give the event loop a turn in between
+		jest.useFakeTimers({ doNotFake: ['setImmediate'] })
+		// @ts-ignore
+		mockKeys.get.mockResolvedValue({})
+		const pairs = Array.from({ length: 256 }, (_, i) => ({ lid: `9${i}@lid`, pn: `1${i}@s.whatsapp.net` }))
+		await lidMappingStore.storeLIDPNMappings(pairs)
+		await lidMappingStore.storeLIDPNMappings(pairs)
+		expect(jest.getTimerCount()).toBe(1)
+
+		lidMappingStore.close()
+		expect(jest.getTimerCount()).toBe(0)
 	})
 
 	describe('getPNForLID', () => {
@@ -147,7 +174,7 @@ describe('LIDMappingStore', () => {
 				}
 			}
 			return {
-				store: new LIDMappingStore(keys as unknown as SignalKeyStoreWithTransaction, logger),
+				store: makeStore(keys as unknown as SignalKeyStoreWithTransaction, logger),
 				keys,
 				data
 			}
@@ -198,6 +225,25 @@ describe('LIDMappingStore', () => {
 			expect(get).not.toHaveBeenCalled()
 		})
 
+		it('writes both directions again after a write that saved only one', async () => {
+			const { store, keys, data } = makeStatefulStore()
+			jest.spyOn(keys, 'set').mockImplementationOnce(async () => {
+				data['111'] = '900'
+				throw new Error('disk full')
+			})
+			const pair = { lid: '900@lid', pn: '111@s.whatsapp.net' }
+			await expect(store.storeLIDPNMappings([pair])).rejects.toThrow('disk full')
+			// reads the saved half, as the caller does before it tries again
+			expect(await store.getLIDForPN(pair.pn, { useUSync: false })).toBe('900@lid')
+
+			await store.storeLIDPNMappings([pair])
+			expect(data).toEqual({ '111': '900', '900_reverse': '111' })
+
+			const get = jest.spyOn(keys, 'get')
+			await store.storeLIDPNMappings([pair])
+			expect(get).not.toHaveBeenCalled()
+		})
+
 		it('resolves conflicting pairs in one batch with the last pair winning', async () => {
 			const { store, data } = makeStatefulStore()
 			await store.storeLIDPNMappings([
@@ -232,7 +278,7 @@ describe('LIDMappingStore', () => {
 					await work()
 				}
 			}
-			const store = new LIDMappingStore(keys as unknown as SignalKeyStoreWithTransaction, logger, undefined, mapping =>
+			const store = makeStore(keys as unknown as SignalKeyStoreWithTransaction, logger, undefined, mapping =>
 				received.push(mapping)
 			)
 

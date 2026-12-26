@@ -9,6 +9,21 @@ Além de enviar mensagens novas, o Baileys tem métodos para o que vem depois: d
 
 Passe a `key` da mensagem que você quer remover em um objeto de conteúdo `delete`. A mensagem some para todos os participantes da conversa.
 
+<div className="wa-pictures">
+  <Frame caption="Mensagem apagada">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/deleted/android-light.webp" alt="O aviso de que uma mensagem foi apagada" width="360" height="68" />
+        <img className="hidden dark:block" src="/images/messages/deleted/android-dark.webp" alt="O aviso de que uma mensagem foi apagada" width="360" height="68" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/deleted/web-light.webp" alt="O aviso de que uma mensagem foi apagada" width="440" height="59" />
+        <img className="hidden dark:block" src="/images/messages/deleted/web-dark.webp" alt="O aviso de que uma mensagem foi apagada" width="440" height="59" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 const msg = await sock.sendMessage(jid, { text: 'hello world' })
 await sock.sendMessage(jid, { delete: msg!.key })
@@ -22,6 +37,21 @@ await sock.sendMessage(jid, { delete: msg!.key })
 
 Passe o conteúdo novo junto com o campo `edit`, que recebe a key da mensagem original. Qualquer tipo de conteúdo editável serve.
 
+<div className="wa-pictures">
+  <Frame caption="Mensagem editada">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/edited/android-light.webp" alt="Uma mensagem com a indicação de que foi editada" width="360" height="65" />
+        <img className="hidden dark:block" src="/images/messages/edited/android-dark.webp" alt="Uma mensagem com a indicação de que foi editada" width="360" height="65" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/edited/web-light.webp" alt="Uma mensagem com a indicação de que foi editada" width="440" height="56" />
+        <img className="hidden dark:block" src="/images/messages/edited/web-dark.webp" alt="Uma mensagem com a indicação de que foi editada" width="440" height="56" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 const sent = await sock.sendMessage(jid, { text: 'hello world' })
 
@@ -32,6 +62,37 @@ await sock.sendMessage(jid, {
 ```
 
 O Baileys envia a edição como uma `protocolMessage` do tipo `MESSAGE_EDIT`. Para receber edições de outras pessoas, veja [Edições](/pt-BR/messaging/message-addons#edições).
+
+### Editar só a legenda
+
+`editCaption` muda a legenda de uma foto, um vídeo ou um documento que você enviou. O arquivo não é enviado de novo. Defina `mediaType` como `'image'`, `'video'` ou `'document'`.
+
+<div className="wa-pictures">
+  <Frame caption="Legenda editada">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/edited-video-caption/android-light.webp" alt="Um vídeo com uma nova legenda e a indicação de que foi editada" width="360" height="212" />
+        <img className="hidden dark:block" src="/images/messages/edited-video-caption/android-dark.webp" alt="Um vídeo com uma nova legenda e a indicação de que foi editada" width="360" height="212" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/edited-video-caption/web-light.webp" alt="Um vídeo com uma nova legenda e a indicação de que foi editada" width="440" height="244" />
+        <img className="hidden dark:block" src="/images/messages/edited-video-caption/web-dark.webp" alt="Um vídeo com uma nova legenda e a indicação de que foi editada" width="440" height="244" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+const photo = await sock.sendMessage(jid, { image: { url: './photo.jpg' }, caption: 'Our new shop' })
+
+await sock.sendMessage(jid, {
+  editCaption: { key: photo!.key, mediaType: 'image', caption: 'Our new shop, open from Monday' }
+})
+```
+
+Você pode adicionar `mentions` e `groupMentions` ao lado de `editCaption`. A mensagem precisa ser sua e estar na conversa para onde você envia a edição, senão `sendMessage` lança um erro `Boom` com status 400. Se um lado é um LID e o outro é um número de telefone que o Baileys ainda não consegue associar, ele não tem como conferir a conversa e envia a edição. A legenda não pode ficar vazia, porque o WhatsApp ignora uma edição sem legenda. Em um canal, use `edit` com a mídia.
+
+A edição traz só a legenda, como no WhatsApp Web. Se você guarda mensagens, junte-a à mensagem de mídia guardada com [`applyMessageEdit`](/pt-BR/messaging/message-addons#aplicar-uma-edição).
 
 ## Marcar como lida
 

@@ -27,10 +27,27 @@ Baileys throws a 400 error when the message has no `key.id`, `key.remoteJid` or 
 
 Pass the most recent message in the chat as `lastMessages` so WhatsApp can reconcile state. Set `archive: false` to unarchive.
 
+<div className="wa-pictures">
+  <Frame caption="Archived chats">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-archived-chats/android-light.webp" alt="The list of archived chats with one chat in it" width="360" height="296" />
+        <img className="hidden dark:block" src="/images/messages/screen-archived-chats/android-dark.webp" alt="The list of archived chats with one chat in it" width="360" height="296" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-archived-chats/web-light.webp" alt="The list of archived chats with one chat in it" width="361" height="400" />
+        <img className="hidden dark:block" src="/images/messages/screen-archived-chats/web-dark.webp" alt="The list of archived chats with one chat in it" width="361" height="400" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 const lastMsgInChat = await getLastMessageInChat(jid) // implement this on your end
 await sock.chatModify({ archive: true, lastMessages: [lastMsgInChat] }, jid)
 ```
+
+Archiving a pinned chat also unpins it, as in WhatsApp.
 
 ## Mute / unmute a chat
 
@@ -114,6 +131,21 @@ await sock.chatModify({
 
 ## Pin / unpin a chat
 
+<div className="wa-pictures">
+  <Frame caption="Chat list">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-chat-list/android-light.webp" alt="The chat list with a pinned chat at the top, unread chats and a muted chat" width="360" height="422" />
+        <img className="hidden dark:block" src="/images/messages/screen-chat-list/android-dark.webp" alt="The chat list with a pinned chat at the top, unread chats and a muted chat" width="360" height="422" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-chat-list/web-light.webp" alt="The chat list with a pinned chat at the top, unread chats and a muted chat" width="361" height="540" />
+        <img className="hidden dark:block" src="/images/messages/screen-chat-list/web-dark.webp" alt="The chat list with a pinned chat at the top, unread chats and a muted chat" width="361" height="540" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.chatModify({
         pin: true // or `false` to unpin
@@ -122,9 +154,63 @@ await sock.chatModify({
 )
 ```
 
+Pinning an archived chat also unarchives it. When you pin, `lastMessages` is optional. It tells your other devices up to which message the unarchive applies:
+
+```typescript
+await sock.chatModify({ pin: true, lastMessages: [lastMsgInChat] }, jid)
+```
+
+If another device archives or pins the same chat at that moment, the call can fail with status 409 and change nothing. Check the chat before you try again.
+
+## Favorite chats
+
+`setFavorites` replaces the list of favorite chats, in order. It takes up to 100 people and groups. Build the new list from the last `favorites.update` event, because whatever you leave out is removed.
+
+```typescript
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+
+// before makeWASocket(), so you don't miss a change while the file loads
+const file = 'favorites.json'
+let favorites: string[] | undefined = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : undefined
+
+const sock = makeWASocket({ auth: state })
+
+sock.ev.on('favorites.update', ({ ids }) => {
+  favorites = ids
+  try {
+    writeFileSync(file, JSON.stringify(ids))
+  } catch (err) {
+    console.error('favorites not saved', err)
+  }
+})
+
+// once connected
+if (favorites) await sock.setFavorites([...favorites, jid])
+await sock.setFavorites([]) // remove all of them
+```
+
+If another device changes the list at the same moment, the call throws a `Boom` with status 409. Your listener has the new list by then, so build yours again and retry.
+
+Baileys doesn't send `favorites.update` again after a restart, so save it. With a database, write the changes in the order they arrive. If you never received one, or your app may have crashed before it saved the last one, change the favorites on the phone once: every change sends the full list. Favorites need a phone whose WhatsApp version supports them.
+
 ## Star / unstar a message
 
 Set `star: true` to star messages and `star: false` to unstar them. You can batch multiple messages in the same call. For someone else's message in a group, also pass its `participant` from the message key.
+
+<div className="wa-pictures">
+  <Frame caption="Starred messages">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-starred-messages/android-light.webp" alt="The list of starred messages" width="360" height="302" />
+        <img className="hidden dark:block" src="/images/messages/screen-starred-messages/android-dark.webp" alt="The list of starred messages" width="360" height="302" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-starred-messages/web-light.webp" alt="The list of starred messages" width="361" height="520" />
+        <img className="hidden dark:block" src="/images/messages/screen-starred-messages/web-dark.webp" alt="The list of starred messages" width="361" height="520" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.chatModify({
@@ -249,6 +335,21 @@ The second argument is a `proto.SyncActionValue.IContactAction`. Contacts saved 
 ## Update your profile
 
 ### Change profile status
+
+<div className="wa-pictures">
+  <Frame caption="Profile">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-profile/android-light.webp" alt="The profile with its picture, name and about text" width="360" height="430" />
+        <img className="hidden dark:block" src="/images/messages/screen-profile/android-dark.webp" alt="The profile with its picture, name and about text" width="360" height="430" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-profile/web-light.webp" alt="The profile with its picture, name and about text" width="361" height="560" />
+        <img className="hidden dark:block" src="/images/messages/screen-profile/web-dark.webp" alt="The profile with its picture, name and about text" width="361" height="560" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.updateProfileStatus('Hello World!')

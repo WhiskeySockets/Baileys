@@ -360,6 +360,7 @@ describe('sending associated messages', () => {
 		['HD', { text: 'text' }, 'image or video'],
 		['HD_IMAGE_DUAL_UPLOAD', { video: hd }, 'image'],
 		['ORIGINAL_IMAGE_DUAL_UPLOAD', { video: hd }, 'image'],
+		['AVIF_IMAGE_DUAL_UPLOAD', { video: hd }, 'image'],
 		['HD_VIDEO_DUAL_UPLOAD', { image: hd }, 'video'],
 		['HEVC_VIDEO_DUAL_UPLOAD', { image: hd }, 'video'],
 		['AV1_VIDEO_DUAL_UPLOAD', { image: hd }, 'video'],

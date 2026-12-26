@@ -1,6 +1,10 @@
 import { proto } from 'protococktail'
 import { chatModificationToAppPatch } from '../../Utils/chat-utils'
-import { getStatusAudienceMetadata, normalizeStatusAudienceSetting } from '../../Utils/status-audience'
+import {
+	getStatusAudienceMetadata,
+	normalizeStatusAudienceSetting,
+	resolveStatusAudience
+} from '../../Utils/status-audience'
 
 const { StatusDistributionMode } = proto.SyncActionValue.StatusPrivacyAction
 const FRIEND = '200000000002@lid'
@@ -69,5 +73,62 @@ describe('statusAudience app state patch', () => {
 		['no selected list', { mode: StatusDistributionMode.CUSTOM_LIST, customLists: [family] }, 'isSelected']
 	])('refuses %s', (_, setting, message) => {
 		expect(() => normalizeStatusAudienceSetting(setting)).toThrow(message)
+	})
+})
+
+describe('resolveStatusAudience', () => {
+	const { ALLOW_LIST, DENY_LIST, CONTACTS, CUSTOM_LIST, CLOSE_FRIENDS } = StatusDistributionMode
+	const pn = '123@s.whatsapp.net'
+	const other = '123@lid'
+	const options = {
+		isCurrent: true,
+		contactsComplete: true,
+		contacts: [pn, FRIEND, other, '123:5@lid'],
+		mappings: [{ pn, lid: FRIEND }]
+	}
+
+	it('deduplicates contacts and applies exclusions across devices in both directions', () => {
+		expect(resolveStatusAudience({ mode: CONTACTS }, options)).toEqual([FRIEND, other])
+		for (const excluded of ['123:7@c.us', FRIEND]) {
+			expect(resolveStatusAudience({ mode: DENY_LIST, userJid: [excluded] }, options)).toEqual([other])
+		}
+	})
+
+	it('only narrows the account setting and never fills in an empty audience', () => {
+		const setting = { mode: ALLOW_LIST, userJid: [FRIEND] }
+		expect(resolveStatusAudience(setting, { ...options, recipients: [pn, other] })).toEqual([FRIEND])
+		expect(resolveStatusAudience(setting, { ...options, recipients: [] })).toEqual([])
+		expect(resolveStatusAudience({ mode: ALLOW_LIST, userJid: [] }, { isCurrent: true })).toEqual([])
+		expect(resolveStatusAudience({ mode: DENY_LIST, userJid: [other] }, { ...options, recipients: [other] })).toEqual(
+			[]
+		)
+	})
+
+	it('limits a selected list to eligible contacts and rejects ambiguous lists', () => {
+		const list = { ...closeFriends, userJid: [pn, '8@lid'] }
+		expect(resolveStatusAudience({ mode: CUSTOM_LIST, customLists: [family, list] }, options)).toEqual([FRIEND])
+		expect(resolveStatusAudience({ mode: CLOSE_FRIENDS, customLists: [list] }, options)).toEqual([FRIEND])
+		expect(() =>
+			resolveStatusAudience({ mode: CUSTOM_LIST, customLists: [list, { ...family, isSelected: true }] }, options)
+		).toThrow()
+	})
+
+	it('refuses stale, missing, conflicting or malformed inputs before returning recipients', () => {
+		for (const change of [
+			{ isCurrent: false },
+			{ contactsComplete: false },
+			{ contacts: undefined },
+			{ mappings: [] },
+			{ mappings: [...options.mappings, { pn, lid: other }] },
+			{ mappings: [...options.mappings, { pn: '5@s.whatsapp.net', lid: FRIEND }] }
+		]) {
+			expect(() => resolveStatusAudience({ mode: CONTACTS }, { ...options, ...change })).toThrow()
+		}
+
+		for (const userJid of [undefined, ['invalid'], ['4@s.whatsapp.net'], ['9@g.us'], ['1:bad@lid']]) {
+			expect(() => resolveStatusAudience({ mode: DENY_LIST, userJid }, options)).toThrow()
+		}
+
+		expect(() => resolveStatusAudience({}, options)).toThrow()
 	})
 })

@@ -33,6 +33,7 @@ import makeWASocket, {
   type WAMessageKey,
   type Chat,
   type Contact,
+  applyMessageEdit,
   proto,
   updateMessageWithEventResponse,
   updateMessageWithPollAddOption,
@@ -50,6 +51,18 @@ function messageKey(key: WAMessageKey): string {
   return `${key.remoteJid}:${key.id}:${key.fromMe ? 'me' : 'them'}`
 }
 
+// Store a message. If the stored copy has a newer edit, keep that and add only the rest, such as new votes
+function storeMessage(msg: WAMessage) {
+  if (!msg.key.id) return
+  const id = messageKey(msg.key)
+  const existing = messages.get(id)
+  if (existing && (existing.editTimestampMs ?? 0) > (msg.editTimestampMs ?? 0)) {
+    applyUpdate(existing, { ...msg, message: undefined, editTimestampMs: existing.editTimestampMs })
+  } else {
+    messages.set(id, msg)
+  }
+}
+
 // Merge an update into the stored message
 function applyUpdate(msg: WAMessage, update: Partial<WAMessage>) {
   const { key, message, messageTimestamp, pollUpdates, pollAddOption, eventResponses, ...rest } = update
@@ -64,11 +77,7 @@ function applyUpdate(msg: WAMessage, update: Partial<WAMessage>) {
   for (const response of eventResponses ?? []) updateMessageWithEventResponse(msg, response)
   if (pollAddOption) updateMessageWithPollAddOption(msg, pollAddOption)
 
-  const edited = message?.editedMessage?.message
-  if (edited) {
-    // the edit has no message secret, and later votes, answers and edits need it
-    msg.message = { ...edited, messageContextInfo: msg.message?.messageContextInfo }
-  } else if (message !== undefined) {
+  if (message !== undefined) {
     msg.message = message // null when the message was deleted for everyone
   }
 }
@@ -88,20 +97,35 @@ sock.ev.process(async (events) => {
     await saveCreds()
   }
 
+  // History sync — bulk insert. It comes first, because edits and votes in the same batch can belong to it
+  if (events['messaging-history.set']) {
+    for (const msg of events['messaging-history.set'].messages) storeMessage(msg)
+    for (const chat of events['messaging-history.set'].chats) {
+      if (chat.id) chats.set(chat.id, chat)
+    }
+    for (const contact of events['messaging-history.set'].contacts) {
+      contacts.set(contact.id, contact)
+    }
+  }
+
   // Populate message store
   if (events['messages.upsert']) {
-    for (const msg of events['messages.upsert'].messages) {
-      if (msg.key.id) {
-        messages.set(messageKey(msg.key), msg)
-      }
-    }
+    for (const msg of events['messages.upsert'].messages) storeMessage(msg)
   }
 
   // Apply message updates (status, edits, deletes, poll votes, event answers)
   if (events['messages.update']) {
-    for (const { key, update } of events['messages.update']) {
-      const existing = messages.get(messageKey(key))
-      if (existing) applyUpdate(existing, update)
+    for (const change of events['messages.update']) {
+      const id = messageKey(change.key)
+      const existing = messages.get(id)
+      if (!existing) continue
+
+      if (change.update.message?.editedMessage) {
+        // checks who sent the edit, and keeps the file, the quote and the message secret
+        messages.set(id, applyMessageEdit(existing, change))
+      } else {
+        applyUpdate(existing, change.update)
+      }
     }
   }
 
@@ -109,21 +133,6 @@ sock.ev.process(async (events) => {
     for (const { key, reaction } of events['messages.reaction']) {
       const existing = messages.get(messageKey(key))
       if (existing) updateMessageWithReaction(existing, reaction)
-    }
-  }
-
-  // History sync — bulk insert
-  if (events['messaging-history.set']) {
-    for (const msg of events['messaging-history.set'].messages) {
-      if (msg.key.id) {
-        messages.set(messageKey(msg.key), msg)
-      }
-    }
-    for (const chat of events['messaging-history.set'].chats) {
-      if (chat.id) chats.set(chat.id, chat)
-    }
-    for (const contact of events['messaging-history.set'].contacts) {
-      contacts.set(contact.id, contact)
     }
   }
 
@@ -163,6 +172,8 @@ sock.ev.process(async (events) => {
   }
 })
 ```
+
+Don't replace a stored message with the content of an edit. An edited caption holds only the caption, so you would lose the photo, video or file. `applyMessageEdit` merges it into the stored message. See [Apply an edit](/messaging/message-addons#apply-an-edit).
 
 ### Apply a cleared chat
 
@@ -206,6 +217,8 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 For a production deployment, replace the in-memory Maps with your database of choice. The structure of the store stays the same — you are just changing where data is read from and written to.
 
 Save messages as protobuf bytes with `proto.Message.encode`, as the examples do. `JSON.stringify` turns the media keys and message secrets into plain text and enum values into names, so a message read back from JSON can't be sent again correctly.
+
+The examples save only new messages. Handle `messages.update` too, or edits are lost: load the message, apply the edit with [`applyMessageEdit`](/messaging/message-addons#apply-an-edit) and save the result. Save `editTimestampMs` in its own column or field, because `proto.Message.encode` leaves it out. Without it, an old edit can replace a newer one after a restart.
 
 ### SQLite example (with `better-sqlite3`)
 

@@ -2611,7 +2611,7 @@
 			]
 		},
 		"WAWebMexFetchGroupInfoIncludBotsJobAcp2Query": {
-			"id": "40388198997445170",
+			"id": "29797839469820279",
 			"kind": "query",
 			"roots": [
 				"xwa2_group_query_by_id"
@@ -2621,11 +2621,12 @@
 				"query_context",
 				"include_username",
 				"include_membership_form",
+				"include_group_keys",
 				"participants_phash"
 			]
 		},
 		"WAWebMexFetchGroupInfoIncludBotsJobQuery": {
-			"id": "29271059362564039",
+			"id": "28851008657931674",
 			"kind": "query",
 			"roots": [
 				"xwa2_group_query_by_id"
@@ -2635,11 +2636,12 @@
 				"query_context",
 				"include_username",
 				"include_membership_form",
+				"include_group_keys",
 				"participants_phash"
 			]
 		},
 		"WAWebMexFetchGroupInfoJobAcp2Query": {
-			"id": "29587405674282945",
+			"id": "39992921546989318",
 			"kind": "query",
 			"roots": [
 				"xwa2_group_query_by_id"
@@ -2649,11 +2651,12 @@
 				"query_context",
 				"include_username",
 				"include_membership_form",
+				"include_group_keys",
 				"participants_phash"
 			]
 		},
 		"WAWebMexFetchGroupInfoJobQuery": {
-			"id": "28997152336593340",
+			"id": "29069915892672166",
 			"kind": "query",
 			"roots": [
 				"xwa2_group_query_by_id"
@@ -2663,6 +2666,7 @@
 				"query_context",
 				"include_username",
 				"include_membership_form",
+				"include_group_keys",
 				"participants_phash"
 			]
 		},

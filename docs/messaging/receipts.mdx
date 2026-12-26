@@ -28,6 +28,24 @@ sock.ev.on('messages.upsert', async ({ messages, type }) => {
 
 `readMessages` checks your read receipts privacy setting first. When it is set to `all`, Baileys sends `read`. Otherwise it sends `read-self`: your other devices mark the messages as read, and the sender does not see blue ticks. See [Update read receipts privacy](/features/privacy#update-read-receipts-privacy).
 
+By default every chat follows that setting. WhatsApp's own apps decide per chat: members of a group always see that you read a message, and channels and WhatsApp's announcements never do. Pass `perChat` to do the same:
+
+```typescript
+await sock.readMessages(unread, { perChat: true })
+```
+
+<Warning>
+  With `perChat`, group members see your read receipts even if you turned them off.
+</Warning>
+
+## Mark a voice note as played
+
+`markPlayed` tells the sender that you played a voice note or video. In groups the sender always sees it. In channels nobody does. Elsewhere it follows your read receipts setting.
+
+```typescript
+await sock.markPlayed(voiceNote.key)
+```
+
 ## Send other receipt types
 
 `sendReceipts(keys, type)` sends one receipt type for a list of keys, grouped by chat and sender. `sendReceipt(jid, participant, messageIds, type)` sends a single receipt stanza. Pass `participant` for group messages and `undefined` for other read or played receipts. A `sender` receipt in a direct chat is the exception: Baileys sends it to `participant`, so pass the sending device's JID there.
@@ -35,9 +53,6 @@ sock.ev.on('messages.upsert', async ({ messages, type }) => {
 `sendReceipts` skips keys with `fromMe: true`, like `readMessages`. To send a receipt for a message from one of your own devices, such as a `sender` receipt, call `sendReceipt` directly.
 
 ```typescript
-// mark a voice note as played
-await sock.sendReceipts([voiceNote.key], 'played')
-
 // one receipt for several messages from the same sender in a group
 await sock.sendReceipt(groupJid, senderJid, [id1, id2], 'read')
 ```
@@ -58,7 +73,8 @@ The `MessageReceiptType` values are:
 | `undefined` | Delivered |
 | `read` | Read, visible to the sender |
 | `read-self` | Read on this account only |
-| `played` | Voice note or video played |
+| `played` | Voice note or video played, visible to the sender |
+| `played-self` | Voice note or video played, on this account only |
 | `inactive` | Delivered to a device nobody is using |
 | `sender` | Sent from another of your devices |
 | `hist_sync` | History sync received |
@@ -103,7 +119,7 @@ sock.ev.on('message-receipt.update', updates => {
     // receipt.userJid: who sent the receipt
     // receipt.receiptTimestamp: delivered at (seconds)
     // receipt.readTimestamp: read at (seconds)
-    // receipt.playedTimestamp: played at (seconds), one-to-one chats only
+    // receipt.playedTimestamp: played at (seconds)
     console.log(key.id, receipt)
   }
 })

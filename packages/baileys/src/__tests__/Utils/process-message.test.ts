@@ -327,6 +327,23 @@ describe('processMessage — chat disappearing duration updates', () => {
 		expect(chatUpdates[0]!.ephemeralExpiration).toBeUndefined()
 	})
 
+	it('preserves the mode of an explicit timer change', async () => {
+		const { ctx, chatUpdates } = makeContext()
+		const disappearingMode = { initiator: proto.DisappearingMode.Initiator.CHANGED_IN_CHAT, initiatedByMe: false }
+		const msg = createBaseMessage(
+			{ remoteJid: '11@lid', id: 'change', fromMe: false },
+			{
+				protocolMessage: {
+					type: proto.Message.ProtocolMessage.Type.EPHEMERAL_SETTING,
+					ephemeralExpiration: 0,
+					disappearingMode
+				}
+			}
+		)
+		await processMessage(msg, ctx)
+		expect(chatUpdates[0]).toMatchObject({ ephemeralExpiration: null, disappearingMode })
+	})
+
 	it('updates chat disappearing duration on EPHEMERAL_SYNC_RESPONSE in 1:1 chats', async () => {
 		const { ctx, chatUpdates } = makeContext()
 		const msg = createBaseMessage(
