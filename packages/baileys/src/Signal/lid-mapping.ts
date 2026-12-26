@@ -589,7 +589,7 @@ export class LIDMappingStore {
 	}
 
 	/** Whether any pair still has to be saved. If not, there is nothing to `settle`. */
-	get isSaving(): boolean {
+	private get isSaving() {
 		return !!this.backlog && !this.backlog.isEmpty
 	}
 

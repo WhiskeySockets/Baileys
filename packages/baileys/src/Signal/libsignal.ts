@@ -64,8 +64,8 @@ async function resolveSignalAddressId(id: string, lidMapping: LIDMappingStore): 
 	const domainType = parseInt(domainType_ || '0')
 
 	if (domainType === WAJIDDomains.LID || domainType === WAJIDDomains.HOSTED_LID) {
-		// saving a pair moves the session here
-		if (lidMapping.isSaving) await lidMapping.settle?.([`${user}@lid`])
+		// saving a pair moves the session here; the check is private, as apps can have a pair store of their own type
+		if (lidMapping['isSaving']) await lidMapping.settle?.([`${user}@lid`])
 		return id
 	}
 
