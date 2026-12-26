@@ -350,6 +350,13 @@ describe('pairs that are saved in turn', () => {
 		await older
 	})
 
+	it('are neither saved nor waited for if they come after the store has closed', async () => {
+		store.close()
+		await expect(add(pairs(1_000, 300))).rejects.toThrow('Socket ended before the pairs were saved')
+		for (let i = 0; i < 5; i++) await nextPass()
+		expect(saves).toEqual([])
+	})
+
 	it('are forgotten when the store closes, and whoever added them hears of it', async () => {
 		keepBusy()
 		const added = add(pairs(100, 3))

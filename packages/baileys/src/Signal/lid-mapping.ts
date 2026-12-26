@@ -26,6 +26,7 @@ export class LIDMappingStore {
 	private readonly logger: ILogger
 
 	private backlog: PairBacklog | undefined
+	private isClosed = false
 	private pnToLIDFunc?: (jids: string[]) => Promise<LIDMapping[] | undefined>
 	private onMappingUpdate?: (mapping: LIDMapping) => void
 
@@ -460,6 +461,7 @@ export class LIDMappingStore {
 		// saving needs locks that a transaction can hold
 		if (this.keys.isInTransaction()) return save(pairs)
 		this.backlog ??= new PairBacklog(save)
+		if (this.isClosed) this.backlog.close()
 		if (this.mappingCache.size) pairs = this.backlog.withoutSaved(pairs, this.isSaved)
 		if (!pairs.length) return Promise.resolve()
 		return inTurn ? this.backlog.add(pairs) : this.backlog.saveNow(pairs)
@@ -489,6 +491,7 @@ export class LIDMappingStore {
 	 * Close the cache and release resources
 	 */
 	close(): void {
+		this.isClosed = true
 		this.backlog?.close()
 		this.mappingCache.close()
 	}
