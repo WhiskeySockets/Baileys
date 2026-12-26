@@ -5,6 +5,7 @@ import { AbstractSocketClient } from '../../Socket/Client/types'
 import { deviceCacheKey } from '../../Socket/device-cache'
 import type { CacheStore, GroupMetadata, SignalKeyStore } from '../../Types'
 import { WAMessageAddressingMode } from '../../Types'
+import type { SignalRepositoryWithLIDStore } from '../../Types/Signal'
 import {
 	type BinaryNode,
 	decodeBinaryNode,
@@ -123,6 +124,8 @@ const setup = async (options?: {
 	withKeyBundles?: boolean
 	/** makes listing the groups fail */
 	failList?: boolean
+	/** replaces methods of the repository */
+	repository?: (base: SignalRepositoryWithLIDStore) => Partial<SignalRepositoryWithLIDStore>
 	/** makes writes of the store fail while it returns true */
 	failWrites?: () => boolean
 }) => {
@@ -230,7 +233,8 @@ const setup = async (options?: {
 				encryptMessage: async ({ jid, data }) => {
 					skdmsSent.push({ jid, bytes: new Uint8Array(data) })
 					return { type: 'msg', ciphertext: Buffer.from(data) }
-				}
+				},
+				...options?.repository?.(base)
 			}
 		}
 	})
@@ -316,6 +320,15 @@ const setup = async (options?: {
 	}
 }
 
+/** the sender key in a message for one device, which has random padding */
+const distributedKey = (bytes: Uint8Array) => {
+	const message = proto.Message.decode(unpadRandomMax16(bytes))
+	const distribution = message.senderKeyDistributionMessage!.axolotlSenderKeyDistributionMessage!
+	// the first byte is the version
+	const { id, iteration, chainKey, signingKey } = proto.SenderKeyDistributionMessage.decode(distribution.subarray(1))
+	return { id, iteration, chainKey: Buffer.from(chainKey!), signingKey: Buffer.from(signingKey!) }
+}
+
 describe('group sender key rotation (#2297)', () => {
 	it('rotates group sender key and clears sender-key-memory on primary identity change even without a 1:1 session, leaving other groups untouched', async () => {
 		const client = await setup()
@@ -360,6 +373,81 @@ describe('group sender key rotation (#2297)', () => {
 			const skdmAfter = client.skdmsSent.find(s => s.jid === ALICE_LID)?.bytes
 			expect(skdmAfter).toBeDefined()
 			expect(Buffer.from(skdmAfter!).equals(Buffer.from(skdmBefore!))).toBe(false)
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('gives everyone the new key when our stored one is damaged', async () => {
+		const client = await setup()
+		try {
+			await client.sock.relayMessage(GROUP_A, { conversation: 'msg 1' }, { messageId: 'A1' })
+			const [oldKey] = client.skdmsSent
+			client.skdmsSent.length = 0
+			const [senderKeyId] = client.senderKeyIdsForGroup(GROUP_A)
+			client.rows.set(senderKeyId!, Buffer.from('{"trunc'))
+
+			await client.sock.relayMessage(GROUP_A, { conversation: 'msg 2' }, { messageId: 'A2' })
+			expect(client.skdmsSent.map(({ jid }) => jid).sort()).toEqual([ALICE_LID, BOB_LID])
+			const [forAlice, forBob] = client.skdmsSent.map(({ bytes }) => distributedKey(bytes))
+			expect(forAlice).toEqual(forBob)
+			expect(forAlice!.signingKey).not.toEqual(distributedKey(oldKey!.bytes).signingKey)
+			expect(client.rows.get(`sender-key-memory/${GROUP_A}`)).toEqual({ [ALICE_LID]: true, [BOB_LID]: true })
+
+			client.skdmsSent.length = 0
+			await client.sock.relayMessage(GROUP_A, { conversation: 'msg 3' }, { messageId: 'A3' })
+			expect(client.skdmsSent).toEqual([])
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('gives no new key to the one who asked for a resend when ours is damaged, and everyone one with the next message', async () => {
+		const client = await setup()
+		try {
+			await client.sock.relayMessage(GROUP_A, { conversation: 'msg 1' }, { messageId: 'A1' })
+			const [senderKeyId] = client.senderKeyIdsForGroup(GROUP_A)
+			client.rows.set(senderKeyId!, Buffer.from('{"trunc'))
+			client.skdmsSent.length = 0
+			await client.sock.relayMessage(
+				GROUP_A,
+				{ conversation: 'msg 1' },
+				{ messageId: 'A1', participant: { jid: ALICE_LID, count: 1 } }
+			)
+			// they may have left the group since, and nothing would remember that they have the new key
+			expect(client.skdmsSent.map(({ jid }) => jid)).toEqual([ALICE_LID])
+			const resent = proto.Message.decode(unpadRandomMax16(client.skdmsSent[0]!.bytes))
+			expect(resent.conversation).toBe('msg 1')
+			expect(resent.senderKeyDistributionMessage).toBeFalsy()
+
+			client.skdmsSent.length = 0
+			await client.sock.relayMessage(GROUP_A, { conversation: 'msg 2' }, { messageId: 'A2' })
+			expect(client.skdmsSent.map(({ jid }) => jid).sort()).toEqual([ALICE_LID, BOB_LID])
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('forgets who has the old key when a custom repository replaced it', async () => {
+		let replaced = false
+		const client = await setup({
+			repository: base => ({
+				encryptGroupMessage: async opts => ({
+					...(await base.encryptGroupMessage(opts)),
+					...(replaced ? { senderKeyReplaced: true } : {})
+				}),
+				encryptMessage: async ({ jid, data }) => {
+					if (replaced && jid === BOB_LID) throw new Error('no session')
+					return { type: 'msg', ciphertext: Buffer.from(data) }
+				}
+			})
+		})
+		try {
+			await client.sock.relayMessage(GROUP_A, { conversation: 'msg 1' }, { messageId: 'A1' })
+			expect(client.rows.get(`sender-key-memory/${GROUP_A}`)).toEqual({ [ALICE_LID]: true, [BOB_LID]: true })
+			replaced = true
+			await client.sock.relayMessage(GROUP_A, { conversation: 'msg 2' }, { messageId: 'A2' })
+			expect(client.rows.get(`sender-key-memory/${GROUP_A}`)).toEqual({ [ALICE_LID]: true })
 		} finally {
 			await client.end()
 		}

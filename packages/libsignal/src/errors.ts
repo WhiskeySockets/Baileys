@@ -102,3 +102,5 @@ export const fromCoreError = (error: unknown, fallback?: SignalErrorCode): Signa
 		cause: error
 	})
 }
+
+export const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error))

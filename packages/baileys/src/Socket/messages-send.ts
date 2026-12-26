@@ -2142,11 +2142,27 @@ export const makeMessagesSocket = (
 					const bytes = writeRandomPadMax16(encodedProto)
 					reportingMessage = commentContent ?? patched
 
-					const { ciphertext, senderKeyDistributionMessage } = await signalRepository.encryptGroupMessage({
-						group: destinationJid,
-						data: bytes,
-						meId: groupSenderIdentity
-					})
+					const { ciphertext, senderKeyDistributionMessage, senderKeyReplaced } =
+						await signalRepository.encryptGroupMessage({
+							group: destinationJid,
+							data: bytes,
+							meId: groupSenderIdentity
+						})
+					// the devices that had the key only have the damaged one
+					if (senderKeyReplaced) {
+						for (const deviceJid of Object.keys(senderKeyMap)) delete senderKeyMap[deviceJid]
+						// a custom repository may not have done this, and what is saved below is added to the stored ones
+						try {
+							await authState.keys.transaction(
+								async () => authState.keys.set({ 'sender-key-memory': { [jid]: null } }),
+								`sender-key-memory:${jid}`
+							)
+							groupSenderKeys.onMemoryChanged(jid, null)
+						} catch (err) {
+							groupSenderKeys.replaceBeforeNextSend(jid)
+							logger.warn({ msgId, err }, 'could not forget who has the old sender key')
+						}
+					}
 
 					const senderKeyRecipients: string[] = []
 					const anyDeviceHasKey = devices.some(device => !!senderKeyMap[device.jid])

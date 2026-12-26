@@ -225,6 +225,8 @@ export function makeLibSignalRepository(
 	const store = scopedSignalStore(sharedStore, 'default')
 	const statusStore = scopedSignalStore(sharedStore, 'status')
 	const options: SignalOptions = { logger }
+	/** nobody has the key that replaces a damaged one. Runs in the transaction that saves the new key */
+	const forgetSenderKeyHolders = async (group: string) => parsedKeys.set({ 'sender-key-memory': { [group]: null } })
 
 	/**
 	 * The address the session rows live under: a PN address resolves to its
@@ -319,11 +321,26 @@ export function makeLibSignalRepository(
 		},
 
 		async encryptGroupMessage({ group, meId, data }) {
-			return groupEncrypt(store, group, jidToSignalProtocolAddress(meId), data, options)
+			let senderKeyReplaced = false
+			const encrypted = await groupEncrypt(store, group, jidToSignalProtocolAddress(meId), data, {
+				...options,
+				onSenderKeyReplaced: async () => {
+					await forgetSenderKeyHolders(group)
+					senderKeyReplaced = true
+				}
+			})
+			return senderKeyReplaced ? { ...encrypted, senderKeyReplaced } : encrypted
 		},
 
 		async getSenderKeyDistributionMessage({ group, meId }) {
-			return createSenderKeyDistribution(store, group, jidToSignalProtocolAddress(meId), options)
+			return createSenderKeyDistribution(store, group, jidToSignalProtocolAddress(meId), {
+				...options,
+				// This is for a single device that may have left the group, and who has a new key has to be remembered. So
+				// nothing is saved, and the next message to the group replaces the key for everyone.
+				onSenderKeyReplaced: () => {
+					throw new Error('The stored sender key is damaged')
+				}
+			})
 		},
 
 		async hasSenderKey({ group, meId }) {
@@ -571,6 +588,8 @@ const addressId = (jid: string): string => addressToString(jidToSignalProtocolAd
  */
 const normalizeStoredSenderKey = (stored: unknown): Uint8Array => {
 	if (!Array.isArray(stored)) return stored as Uint8Array
+	// a store may also give the bytes back as an array of numbers
+	if (typeof stored[0] === 'number') return Uint8Array.from(stored)
 	const states = stored.map(state =>
 		state && Array.isArray(state.senderMessageKeys)
 			? { ...state, senderMessageKeys: state.senderMessageKeys.filter((k: { seed?: unknown }) => k?.seed) }

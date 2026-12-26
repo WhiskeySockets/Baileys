@@ -34,18 +34,29 @@ export const withLock = <T>(store: Lockable, records: readonly RecordRef[], work
 	return first ? serialize(`${first.type}\u0000${first.id}`, work) : work()
 }
 
-/** The core's address handle lives in WASM memory and must be freed. */
-export const withCoreAddress = async <T>(
-	address: SignalAddress,
-	work: (handle: ProtocolAddress) => Promise<T>
-): Promise<T> => {
-	const handle = new ProtocolAddress(address.name, address.deviceId)
+type Freeable = { free(): void }
+
+/** Objects of the core live in WASM memory and must be freed. */
+export const using = async <R extends Freeable, T>(handle: R, work: (handle: R) => T | Promise<T>): Promise<T> => {
+	let result: T
 	try {
-		return await work(handle)
-	} finally {
-		handle.free()
+		result = await work(handle)
+	} catch (error) {
+		try {
+			handle.free()
+		} catch {
+			// A panic in the core leaves the handle borrowed. What failed matters more than these few bytes.
+		}
+
+		throw error
 	}
+
+	handle.free()
+	return result
 }
+
+export const withCoreAddress = <T>(address: SignalAddress, work: (handle: ProtocolAddress) => Promise<T>): Promise<T> =>
+	using(new ProtocolAddress(address.name, address.deviceId), work)
 
 export const hasWrites = (writes: SignalWrites): boolean =>
 	Object.values(writes).some(group => group && Object.keys(group).length > 0)

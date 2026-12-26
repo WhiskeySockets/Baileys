@@ -122,9 +122,11 @@ Main entry, `libsignal`:
 | `generateIdentityKeyPair`, `generateRegistrationId`, `generatePreKey`, `generateSignedPreKey` | key generation |
 | `SignalError`, `UntrustedIdentityError`, `isSignalError` | errors |
 
-`options` is `{ sessionFormat?, senderKeyFormat?, logger? }`. Both formats
+`options` is `{ sessionFormat?, senderKeyFormat?, onSenderKeyReplaced?, logger? }`. Both formats
 default to `'legacy'` (see below). `logger` is pino-compatible and receives a
 warning when a stored session cannot be read and is treated as absent.
+`onSenderKeyReplaced` is called when our own sender key cannot be read and
+a new one takes its place. Send the new distribution message to every member then.
 
 `libsignal/crypto`: `aesCbcEncrypt`, `aesCbcDecrypt` (AES-256-CBC, PKCS#7),
 `hmacSha256`, `verifyMac`, `sha512`, `hkdf` (HKDF-SHA256), `deriveSecrets`
