@@ -1,6 +1,7 @@
 import { describe, expect, it, jest } from '@jest/globals'
+import { EventEmitter } from 'events'
 import P from 'pino'
-import type { BaileysEventMap, MessageUpsertType } from '../../Types'
+import type { BaileysEventEmitter, BaileysEventMap, MessageUpsertType } from '../../Types'
 import { makeEventBuffer } from '../../Utils/event-buffer'
 
 type Upsert = BaileysEventMap['messages.upsert']
@@ -39,6 +40,60 @@ describe('event delivery', () => {
 		expect(log).toEqual([])
 		ev.flush()
 		expect(log).toEqual(['first', 'second', 'process messages.upsert', 'clear', 'process chats.clear'])
+	})
+
+	// not in the types, but bots use it
+	describe("the 'event' channel", () => {
+		type Channel = BaileysEventEmitter<{ event: Partial<BaileysEventMap> }>
+
+		it('gives a bot the same as process, in the order they were added, until it stops', () => {
+			const { ev, log, note } = setup()
+			const channel = ev as unknown as Channel
+			const listener = (events: Partial<BaileysEventMap>) => void log.push(`channel ${Object.keys(events).join()}`)
+			ev.process(note('first'))
+			channel.on('event', listener)
+			ev.process(note('last'))
+			ev.on('messages.upsert', note('listener'))
+
+			ev.emit('messages.upsert', upsert('a'))
+			expect(log.splice(0)).toEqual(['listener', 'first', 'channel messages.upsert', 'last'])
+
+			ev.buffer()
+			ev.emit('messages.upsert', upsert('b'))
+			ev.emit('chats.update', [{ id: '1@s.whatsapp.net' }])
+			ev.flush()
+			expect(log.splice(0)).toEqual(['listener', 'first', 'channel chats.update,messages.upsert', 'last'])
+
+			channel.off('event', listener)
+			ev.emit('messages.upsert', upsert('c'))
+			expect(log).toEqual(['listener', 'first', 'last'])
+		})
+
+		it('takes an object with events from a bot', () => {
+			const { ev, log } = setup()
+			ev.on('messages.upsert', event => void log.push(describeUpsert(event)))
+			ev.on('messages.delete', () => void log.push('deleted'))
+			;(ev as unknown as Channel).emit('event', {
+				'messages.upsert': upsert('a'),
+				'messages.delete': { jid: '1@s.whatsapp.net', all: true }
+			})
+			expect(log).toEqual(['a/notify', 'deleted'])
+		})
+
+		it('is left out while nobody listens to it', () => {
+			const { ev, note } = setup()
+			ev.on('messages.upsert', note('listener'))
+			const emit = jest.spyOn(EventEmitter.prototype, 'emit')
+			const rawListeners = jest.spyOn(EventEmitter.prototype, 'rawListeners')
+			try {
+				ev.emit('messages.upsert', upsert('a'))
+				expect(emit.mock.calls.map(([name]) => name)).toEqual(['messages.upsert'])
+				expect(rawListeners).not.toHaveBeenCalled()
+			} finally {
+				emit.mockRestore()
+				rawListeners.mockRestore()
+			}
+		})
 	})
 
 	it('keeps to the process handlers there were when the event came', () => {
@@ -102,6 +157,20 @@ describe('event delivery', () => {
 		} finally {
 			reject.mockRestore()
 		}
+	})
+
+	it('starts a query that a process handler returns, even if it only runs once somebody waits for it', async () => {
+		const { ev, log } = setup()
+		const query = {
+			then(resolve: () => void) {
+				log.push('query ran')
+				resolve()
+			}
+		}
+		ev.process(() => query as Promise<void>)
+		ev.emit('messages.upsert', upsert('a'))
+		await Promise.resolve()
+		expect(log).toEqual(['query ran'])
 	})
 
 	it('answers emit, on and off as an event emitter does', () => {

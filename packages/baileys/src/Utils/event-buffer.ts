@@ -105,6 +105,9 @@ const SINGLE_EVENTS = new Set<BaileysEvent>(['agent.update', 'chat-assignment.up
 
 const BUFFERABLE_EVENT_SET = new Set<BaileysEvent>(BUFFERABLE_EVENT)
 
+/** What `process` listens to: it gets the events that happened together in one object. Bots listen to it as well. */
+const TOGETHER = 'event'
+
 type BaileysBufferableEventEmitter = BaileysEventEmitter & {
 	/** Calls your handler with all events that happened together, in one object. */
 	process(handler: (events: BaileysEventData) => void | Promise<void>): () => void
@@ -125,8 +128,6 @@ type BaileysBufferableEventEmitter = BaileysEventEmitter & {
 	destroy(): void
 }
 
-type ProcessHandler = { run: (events: BaileysEventData) => void | Promise<void> }
-
 /**
  * Makes an event emitter that can hold back events and merge them, so your app gets fewer, larger ones.
  *
@@ -135,18 +136,16 @@ type ProcessHandler = { run: (events: BaileysEventData) => void | Promise<void> 
  */
 export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter => {
 	const ev = new EventEmitter()
-	// Each change makes a new array, so an event that is being delivered still goes to the handlers it began with.
-	let processHandlers: readonly ProcessHandler[] = []
 	const historyCache = new Set<string>()
 
 	// only made once there is something to merge: many buffers stay empty
 	let data: BufferedEventData | undefined
-	let absorbedMessageChanges: AbsorbedMessageChanges = new Map()
-	// recovered messages that replaced a buffered one, by key, until the buffer is flushed
-	let recoveredMessages = new Map<string, WAMessage>()
 	// Initial-sync app state updates (pin, mute, archive, read) for chats history sync hasn't delivered yet.
 	// Kept per chat in arrival order and across flushes, and applied on top of the chat once it arrives.
 	const pendingChatUpdates: PendingChatUpdates = new Map()
+	let absorbedMessageChanges: AbsorbedMessageChanges = new Map()
+	// recovered messages that replaced a buffered one, by key, until the buffer is flushed
+	let recoveredMessages = new Map<string, WAMessage>()
 	// These are single updates, delivered in order after the buffered ones: every transfer counts,
 	// and a cleared chat may still have messages in the buffer.
 	let singleEvents: BaileysEventData[] = []
@@ -169,33 +168,25 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	const MAX_HISTORY_CACHE_SIZE = 10000 // Limit the history cache size to prevent memory bloat
 	const BUFFER_TIMEOUT_MS = 30000 // 30 seconds
 
-	const runProcessHandlers = (handlers: readonly ProcessHandler[], map: BaileysEventData) => {
-		for (const handler of handlers) {
-			try {
-				void handler.run(map)
-			} catch (err) {
-				// reported like the error of an async handler; it must not reach the code that emitted the event
-				void Promise.reject(err)
-			}
-		}
-	}
-
-	/** Gives one event to its listeners, and then to the `process` handlers. */
-	const deliver = (event: BaileysEvent, evData: unknown) => {
-		const handlers = processHandlers
-		ev.emit(event, evData)
-		if (handlers.length) runProcessHandlers(handlers, { [event]: evData } as BaileysEventData)
-		return true
-	}
-
-	/** The same for events that happened together: the `process` handlers get them in one object. */
+	/** Gives events that happened together to their listeners, and then to those who get them in one object. */
 	const deliverTogether = (map: BaileysEventData) => {
-		const handlers = processHandlers
+		// what a listener of these events adds or removes only counts for the next ones
+		const listeners = ev.rawListeners(TOGETHER)
 		for (const event in map) {
-			ev.emit(event, map[event as keyof BaileysEventMap])
+			const evData = map[event as keyof BaileysEventMap]
+			// a bot can also send such an object itself
+			if (event === TOGETHER) deliverTogether(evData as BaileysEventData)
+			else ev.emit(event, evData)
 		}
 
-		runProcessHandlers(handlers, map)
+		for (const listener of listeners) listener.call(ev, map)
+	}
+
+	/** The same for one event. The object for it is only made when somebody gets it. */
+	const deliver = (event: BaileysEvent, evData: unknown) => {
+		if (ev.listenerCount(TOGETHER) || (event as string) === TOGETHER) deliverTogether({ [event]: evData })
+		else ev.emit(event, evData)
+		return true
 	}
 
 	function buffer() {
@@ -279,11 +270,20 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	}
 
 	return {
-		process(run) {
-			const handler = { run }
-			processHandlers = [...processHandlers, handler]
+		process(handler) {
+			const listener = (map: BaileysEventData) => {
+				try {
+					// starts what only runs once somebody waits for it, such as the queries of some database libraries
+					void Promise.resolve(handler(map))
+				} catch (err) {
+					// reported like the error of an async handler; it must not reach the code that emitted the event
+					void Promise.reject(err)
+				}
+			}
+
+			ev.on(TOGETHER, listener)
 			return () => {
-				processHandlers = processHandlers.filter(other => other !== handler)
+				ev.off(TOGETHER, listener)
 			}
 		},
 		emit<T extends BaileysEvent>(event: BaileysEvent, evData: BaileysEventMap[T]) {
@@ -456,11 +456,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		},
 		on: (...args) => ev.on(...args),
 		off: (...args) => ev.off(...args),
-		removeAllListeners(...args) {
-			// without a name, which only the types forbid, it also stops the `process` handlers
-			if (!args.length) processHandlers = []
-			return ev.removeAllListeners(...args)
-		},
+		removeAllListeners: (...args) => ev.removeAllListeners(...args),
 		destroy() {
 			// Clear buffer timeout
 			if (bufferTimeout) {
@@ -480,14 +476,13 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			isClearHeld = false
 			// Reset buffer data
 			data = undefined
+			separateUpdates = []
 			absorbedMessageChanges = new Map()
 			recoveredMessages = new Map()
-			separateUpdates = []
 			isBuffering = false
 			bufferCount = 0
 			// Remove all listeners
 			ev.removeAllListeners()
-			processHandlers = []
 			logger.debug('Event buffer destroyed')
 		}
 	}
