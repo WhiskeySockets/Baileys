@@ -8,6 +8,7 @@ import {
 	describeCommits,
 	formatSize,
 	GUIDE,
+	KINDS,
 	MARKS,
 	MEMORY,
 	METRICS,
@@ -93,6 +94,7 @@ export const readNumbers = text => {
 	const saved = JSON.parse(text)
 	check(isObject(saved), 'the file')
 	const { commits, cases, baseCases, runtimes } = saved
+	check(isObject(runtimes) && Object.keys(runtimes).length > 0, 'runtimes')
 	check(commits === undefined || (typeof commits === 'string' && COMMITS.test(commits)), 'commits')
 	return {
 		commits,
@@ -127,46 +129,89 @@ export const readNumbers = text => {
 /** The comment of an earlier run is found by this. */
 export const MARKER = '<!-- baileys-benchmarks -->'
 
-/** So many cases that are worse, and that are better, are always visible. Other changes are folded, up to the second number. */
-const MOST_VISIBLE = 10
-const MOST_FOLDED = 150
+/** So many cases are always visible, and at least so many of them are better if there are any. The others are folded. */
+const MOST_VISIBLE = 8
+const BETTER_VISIBLE = 2
+const MOST_FOLDED = 100
+const MOST_NAMED = 20
+/** GitHub refuses a comment of 65536 characters. */
+const LONGEST = 65_000
+
+/** Calls that are fewer than this hardly matter, so one more of them is not a large change, also if there were none. */
+const FEW = 10
 
 const code = name => `\`${name}\``
 const count = (number, one) => `${number} ${one}${number === 1 ? '' : 's'}`
+const kindOf = ({ metric }) => METRICS[metric].kind
+const isTime = result => kindOf(result) === 'time'
 
-const makeRow = ({ runtime, name, metric, before, after, change, noise, verdict }) => {
+/** How much a change matters. Times are less certain, so another number comes first unless a time changed far more. */
+const weigh = result => {
+	const { metric, before, after, change } = result
+	const isCount = METRICS[metric].isExact || before === 0
+	const size = isCount ? Math.abs(after - before) / Math.max(before, FEW) : Math.abs(change)
+	return isTime(result) ? size / 2 : size
+}
+
+const byWeight = (a, b) => weigh(b) - weigh(a)
+
+/** All that changed in one case, on Node and Bun. Instructions, time and memory of the same work are one change. */
+const groupCases = results => {
+	const compared = results.filter(({ change }) => change !== undefined)
+	// the numbers of idle connections and of those that got messages belong together
+	const cases = Map.groupBy(compared, ({ metric, name }) => (metric === 'memory' ? name.split(':')[0] : name))
+	return [...cases.values()].map(found => {
+		const pick = verdict => found.filter(result => result.verdict === verdict).toSorted(byWeight)
+		const [losses, gains] = [pick('worse'), pick('better')]
+		return { losses, gains, main: losses[0] ?? gains[0] }
+	})
+}
+
+/** The largest loss of each kind comes first, so that many of one kind don't hide another. */
+const pickVisible = (worse, better) => {
+	const largest = KINDS.flatMap(kind => {
+		const find = ({ losses }) => losses.find(result => kindOf(result) === kind)
+		return worse.filter(find).toSorted((a, b) => byWeight(find(a), find(b)))[0] ?? []
+	})
+	const losses = [...new Set([...largest, ...worse])].slice(0, MOST_VISIBLE)
+	return [losses, better.slice(0, Math.max(BETTER_VISIBLE, MOST_VISIBLE - losses.length))]
+}
+
+const byKind = ({ main: a }, { main: b }) => KINDS.indexOf(kindOf(a)) - KINDS.indexOf(kindOf(b)) || byWeight(a, b)
+
+const formatChange = result => `${isTime(result) ? '~' : ''}${percent(result.change)}${MARKS[result.verdict]}`
+
+const makeRow = ({ losses, gains, main }) => {
+	const { runtime, name, metric, before, after, noise } = main
 	const { title, format } = METRICS[metric]
-	const what = `${metric === 'memory' ? name : `${code(name)}: ${title}`} (${RUNTIMES[runtime]})`
-	return [what, format(before), format(after), `${percent(change)}${MARKS[verdict]}${noise > NOISY ? ' noisy' : ''}`]
-}
-
-const makeTable = results => table(['What', 'Base', 'This PR', 'Change'], results.map(makeRow))
-
-const describeVerdict = ({ worse, better, total, problems, isBroken }, { parts, missing, conclusion }) => {
-	const numbers = [
-		better.length && `${better.length} better`,
-		worse.length && `${worse.length} worse`,
-		`${total - better.length - worse.length} unchanged`
+	// the largest change of each other kind
+	const groups = Map.groupBy([...losses, ...gains], result => `${result.verdict} ${KINDS.indexOf(kindOf(result))}`)
+	const others = [...groups.keys()]
+		.toSorted()
+		.toReversed()
+		.map(key => groups.get(key)[0])
+		.filter(result => result !== main)
+		.toSorted((a, b) => KINDS.indexOf(kindOf(a)) - KINDS.indexOf(kindOf(b)))
+	return [
+		`${metric === 'memory' ? name : `${code(name)}: ${title}`} (${RUNTIMES[runtime]})`,
+		format(before),
+		format(after),
+		`${formatChange(main)}${noise > NOISY ? ' noisy' : ''}`,
+		others
+			.map(result => {
+				const where = result.runtime === runtime ? '' : ` (${RUNTIMES[result.runtime]})`
+				return `${result.metric === 'memory' ? result.name.split(': ')[1] : METRICS[result.metric].title}${where} ${formatChange(result)}`
+			})
+			.join('; ')
 	]
-		.filter(Boolean)
-		.join(', ')
-	if (!isBroken && conclusion === 'success') {
-		return better.length + worse.length
-			? `Benchmarks: ${numbers}`
-			: `Benchmarks: no measurable change in ${count(total, 'result')}`
-	}
-
-	const failed = new Set(problems.filter(({ side }) => side === 'head').map(({ name }) => name)).size
-	const reason =
-		conclusion === 'cancelled'
-			? 'the run was cancelled'
-			: missing.length
-				? `${missing.length} of ${count(parts.length, 'measurement')} failed`
-				: failed
-					? `${count(failed, 'case')} failed`
-					: 'the run failed'
-	return `Benchmarks incomplete: ${reason}.${total ? ` The others: ${numbers}` : ' Nothing was compared'}`
 }
+
+const makeTable = cases => {
+	const [header, line, ...rows] = table(['What', 'Base', 'This PR', 'Change', 'Also changed'], cases.map(makeRow))
+	return [header, line.replace(/---: \|$/, '--- |'), ...rows]
+}
+
+const formatPackage = size => `${code(size.name)} ${formatSize(size)}`
 
 /**
  * @param byPart - what the jobs saved, by the index in `parts`, after `readNumbers`
@@ -175,57 +220,84 @@ const describeVerdict = ({ worse, better, total, problems, isBroken }, { parts, 
  */
 export const makeComment = ({ parts, byPart, commits, run }) => {
 	const { runs, missing } = selectRuns(parts, byPart, commits)
-	const compared = compareRuns({ runs, missing })
-	const { sizes, problems, removed } = compared
-	const bySize = (a, b) => Math.abs(b.change) - Math.abs(a.change) || 0
-	const [worse, better] = [compared.worse.toSorted(bySize), compared.better.toSorted(bySize)]
-	// one case can change in many ways, so only the largest of them is visible
-	const visible = [worse, better].flatMap(changes =>
-		[...Map.groupBy(changes, ({ name }) => name).values()].map(([largest]) => largest).slice(0, MOST_VISIBLE)
-	)
-	const others = [...worse, ...better].filter(result => !visible.includes(result))
-	const folded = others.slice(0, MOST_FOLDED)
-	const changedSizes = sizes.filter(
-		({ change, isMissing }) => !isMissing && (change === undefined || Math.abs(change) >= 0.001)
-	)
+	const { results, sizes, problems, lost, removed, isBroken } = compareRuns({ runs, missing })
+	const cases = groupCases(results)
+	const changed = cases.filter(({ main }) => main).toSorted((a, b) => byWeight(a.main, b.main))
+	const worse = changed.filter(({ losses }) => losses.length)
+	const better = changed.filter(({ losses }) => !losses.length)
+	const mixed = worse.filter(({ gains }) => gains.length).length
 
-	const listProblems = (title, side) => {
-		const found = problems.filter(problem => problem.side === side)
-		const names = new Set(found.map(({ name, runtime }) => `${code(name)} (${RUNTIMES[runtime]})`))
-		return names.size
-			? [`${title}: ${[...names].slice(0, 20).join(', ')}${names.size > 20 ? ' and more' : ''}.`, '']
-			: []
+	const visible = pickVisible(worse, better)
+	const folded = [...worse, ...better].filter(found => !visible.flat().includes(found))
+	const rows = visible.flatMap(group => group.toSorted(byKind))
+	const packages = [...new Map(sizes.map(size => [size.name, size])).values()]
+		.filter(({ change, isMissing }) => !isMissing && (change === undefined || Math.abs(change) >= 0.001))
+		.toSorted((a, b) => Math.abs(b.change ?? Infinity) - Math.abs(a.change ?? Infinity) || 0)
+
+	const namesOf = side => [
+		...new Set(
+			problems
+				.filter(problem => problem.side === side)
+				.map(({ name, runtime }) => `${code(name)} (${RUNTIMES[runtime]})`)
+		)
+	]
+	const [failed, notCompared] = [namesOf('head'), namesOf('base')]
+
+	const findReason = () => {
+		if (run.conclusion === 'cancelled') return 'the run was cancelled'
+		if (missing.length) return `${missing.length} of ${count(parts.length, 'measurement')} failed`
+		if (failed.length) return `${count(new Set(failed.map(name => name.split(' (')[0])).size, 'case')} failed`
+		if (lost.length) return `${count(lost.length, 'case')} failed on the base`
+		if (isBroken) return 'numbers are missing'
+		if (run.conclusion !== 'success') return 'the run failed'
+		if (!cases.length) return 'there are no results'
 	}
 
-	return [
-		MARKER,
-		`**${describeVerdict(compared, { parts, missing, conclusion: run.conclusion })}**`,
-		'',
-		...(missing.length ? [`Failed: ${missing.join('; ')}.`, ''] : []),
-		...listProblems('Failed or without all numbers', 'head'),
-		...listProblems('Not compared, because the base has no numbers', 'base'),
-		...(visible.length ? makeTable(visible) : []),
+	const reason = findReason()
+	const [size] = packages
+	const numbers = [
+		better.length && `${better.length} better`,
+		worse.length > mixed && `${worse.length - mixed} worse`,
+		mixed && `${mixed} mixed`,
+		changed.length || reason ? `${cases.length - changed.length} unchanged` : 'no measurable change',
+		notCompared.length && `${notCompared.length} not compared`,
+		size && `npm package ${code(size.name)} ${size.change === undefined ? 'new or removed' : percent(size.change)}`
+	]
+		.filter(Boolean)
+		.join(', ')
+	const verdict = reason
+		? `Benchmarks incomplete: ${reason}. ${cases.length ? `Of ${count(cases.length, 'case')} with results: ${numbers}` : 'Nothing was compared'}`
+		: `Benchmarks of ${count(cases.length, 'case')}: ${numbers}`
+
+	const list = (title, names) =>
+		names.length
+			? [`${title}: ${names.slice(0, MOST_NAMED).join(', ')}${names.length > MOST_NAMED ? ' and more' : ''}.`, '']
+			: []
+	const start = [MARKER, `**${verdict}**`, '', ...(missing.length ? [`Failed: ${missing.join('; ')}.`, ''] : [])]
+	const end = [describeCommits(run.head_sha, commits?.split('..')[0]), '', `[Full report](${run.html_url}) · ${GUIDE}`]
+	const text = [
+		...start,
+		...list('Failed or without all numbers', failed),
+		...list('Not compared, because the base has no numbers', notCompared),
+		...(rows.length ? makeTable(rows) : []),
+		...([...rows, ...folded].some(({ losses, gains }) => [...losses, ...gains].some(isTime))
+			? ['~ Times depend on the machine, so they are less certain than the other numbers.', '']
+			: []),
 		...(folded.length
 			? [
 					'<details>',
-					`<summary>${count(others.length, 'more change')}${others.length > folded.length ? `, the first ${folded.length}` : ''}</summary>`,
+					`<summary>${count(folded.length, 'more case')}${folded.length > MOST_FOLDED ? `, the first ${MOST_FOLDED}` : ''}</summary>`,
 					'',
-					...makeTable(folded),
+					...makeTable(folded.slice(0, MOST_FOLDED)),
 					'</details>',
 					''
 				]
 			: []),
-		...(changedSizes.length
-			? [
-					`Size of the npm packages: ${changedSizes.map(size => `${code(size.name)} ${formatSize(size)}`).join(', ')}.`,
-					''
-				]
-			: []),
+		...list('Size of the npm packages', packages.map(formatPackage)),
 		...(removed.length ? [`This pull request removes ${count(removed.length, 'case')} from the benchmarks.`, ''] : []),
-		commits ? describeCommits(commits) : `The pull request at ${run.head_sha.slice(0, 10)}.`,
-		'',
-		`[Full report](${run.html_url}) · ${GUIDE}`
+		...end
 	].join('\n')
+	return text.length < LONGEST ? text : [...start, 'The rest is too long for a comment.', '', ...end].join('\n')
 }
 
 /** The numbers only count for the commit that was measured, so a pull request that has moved on doesn't match. */

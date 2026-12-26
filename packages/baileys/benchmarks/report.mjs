@@ -10,24 +10,27 @@ const inBytes = value => (value < MB ? `${(value / 1024).toFixed(1)} KB` : `${(v
 const inMs = value => `${value.toFixed(value < 10 ? 2 : 1)} ms`
 const inCalls = value => String(Math.round(value * 10) / 10)
 
+/** What an app feels most comes first. */
+export const KINDS = ['sql', 'memory', 'work', 'time']
+
 /** `isExact` is a count that is the same in nearly every run, so its mean shows also a single call. */
 export const METRICS = {
-	instructions: { title: 'Instructions', format: inMillions },
-	firstInstructions: { title: 'Instructions, first run', format: inMillions },
-	systemCalls: { title: 'System calls', format: inCalls },
-	allocated: { title: 'Allocated', format: inBytes },
-	storeCalls: { title: 'Store calls', format: inCalls, isExact: true },
-	sqlReads: { title: 'SQL reads', format: inCalls, isExact: true },
-	sqlWrites: { title: 'SQL writes', format: inCalls, isExact: true },
-	sqlOther: { title: 'Other SQL', format: inCalls, isExact: true },
-	commits: { title: 'Commits', format: inCalls, isExact: true },
-	pages: { title: 'Pages written', format: inCalls, isExact: true },
-	cpu: { title: 'CPU time', format: inMs },
-	warmUp: { title: 'CPU time, warm-up', format: inMs },
-	duration: { title: 'Duration', format: inMs },
-	block: { title: 'Longest block', format: inMs },
-	memory: { title: 'Memory', format: inBytes },
-	size: { title: 'Package size', format: inBytes }
+	instructions: { title: 'Instructions', kind: 'work', format: inMillions },
+	firstInstructions: { title: 'Instructions, first run', kind: 'work', format: inMillions },
+	systemCalls: { title: 'System calls', kind: 'sql', format: inCalls },
+	allocated: { title: 'Allocated', kind: 'work', format: inBytes },
+	storeCalls: { title: 'Store calls', kind: 'sql', format: inCalls, isExact: true },
+	sqlReads: { title: 'SQL reads', kind: 'sql', format: inCalls, isExact: true },
+	sqlWrites: { title: 'SQL writes', kind: 'sql', format: inCalls, isExact: true },
+	sqlOther: { title: 'Other SQL', kind: 'sql', format: inCalls, isExact: true },
+	commits: { title: 'Commits', kind: 'sql', format: inCalls, isExact: true },
+	pages: { title: 'Pages written', kind: 'sql', format: inCalls, isExact: true },
+	cpu: { title: 'CPU time', kind: 'time', format: inMs },
+	warmUp: { title: 'CPU time, warm-up', kind: 'time', format: inMs },
+	duration: { title: 'Duration', kind: 'time', format: inMs },
+	block: { title: 'Longest block', kind: 'time', format: inMs },
+	memory: { title: 'Memory', kind: 'memory', format: inBytes },
+	size: { title: 'Package size', kind: 'size', format: inBytes }
 }
 
 export const MEMORY = {
@@ -90,8 +93,22 @@ const relative = (before, after) => (after === before ? 0 : after / before - 1)
 const SMALLEST = 0.001
 
 /**
- * Compares the runs of the pull request with all runs of the base. A change is one that every run shows. With 5 runs on
- * each side, the same code does that about once in 1500 comparisons, with 6 about once in 9000.
+ * The runs of the base that `head` is beyond, or `undefined` if it isn't. That is all of them, or all but one that went
+ * wrong. Then the gap to the others has to be at least half as wide as they are apart.
+ */
+const findBeyond = (same, head) => {
+	const [lowest, highest] = [Math.min(...head), Math.max(...head)]
+	const sorted = same.toSorted((a, b) => a - b)
+	if (lowest > sorted.at(-1) || highest < sorted[0]) return same
+	const [low, high] = [sorted.slice(0, -1), sorted.slice(1)]
+	const isFar = (gap, others) => gap > 0 && gap >= (others.at(-1) - others[0]) / 2
+	if (isFar(lowest - low.at(-1), low)) return low
+	if (isFar(high[0] - highest, high)) return high
+}
+
+/**
+ * Compares the runs of the pull request with all runs of the base. A change is one that every run shows. In numbers of
+ * the same code, this finds about one in 9000.
  *
  * @returns `noise` is how far a run of the base was from their middle at most. `verdict` is missing if the numbers
  * could as well come from the same code
@@ -100,13 +117,13 @@ export const compareResult = (metric, base, again, head) => {
 	const same = [...base, ...again]
 	const { isExact } = METRICS[metric]
 	const middle = isExact ? mean : median
-	const before = middle(same)
+	const beyond = findBeyond(same, head)
+	const before = middle(beyond ?? same)
 	const after = middle(head)
 	const change = relative(before, after)
 	const noise = Math.max(...same.map(value => Math.abs(relative(before, value))))
-	const isApart = Math.min(...head) > Math.max(...same) || Math.max(...head) < Math.min(...same)
 	const isLarge = isExact || Math.abs(change) >= SMALLEST
-	const isChange = isApart && isLarge && Math.abs(after - before) > Math.abs(middle(base) - middle(again))
+	const isChange = beyond && isLarge && Math.abs(after - before) > Math.abs(median(base) - median(again))
 	return { before, after, change, noise, verdict: isChange ? (after > before ? 'worse' : 'better') : undefined }
 }
 
@@ -242,25 +259,34 @@ export const compareRuns = ({ runs, missing = [] }) => {
 	const all = compared.flatMap(({ results }) => results)
 	const [sizes, results] = [true, false].map(isSize => all.filter(({ metric }) => (metric === 'size') === isSize))
 	const { cases = [], baseCases } = runs[0] ?? {}
+	const problems = compared.flatMap(({ problems }) => problems)
+	// a new case can need what the base doesn't have yet, but the base has to pass its own
+	const isLost = ({ name, side }) => side === 'base' && baseCases?.includes(name)
 	return {
 		results,
 		sizes,
 		worse: results.filter(({ verdict }) => verdict === 'worse'),
 		better: results.filter(({ verdict }) => verdict === 'better'),
 		total: results.filter(({ change }) => change !== undefined).length,
-		problems: compared.flatMap(({ problems }) => problems),
+		problems,
+		lost: [...new Set(problems.filter(isLost).map(({ name }) => name))],
 		removed: (baseCases ?? []).filter(name => !cases.includes(name)),
-		isBroken: missing.length > 0 || !compared.length || compared.some(({ isBroken }) => isBroken)
+		isBroken:
+			missing.length > 0 ||
+			!runs.length ||
+			runs.some(({ runtimes }) => !Object.keys(runtimes).length) ||
+			compared.some(({ isBroken }) => isBroken)
 	}
 }
 
 const REPOSITORY = 'https://github.com/WhiskeySockets/Baileys'
 export const GUIDE = `[How to read this](${REPOSITORY}/blob/master/packages/baileys/benchmarks/README.md)`
 
-export const describeCommits = commits => {
-	const [base, head] = commits.split('..').map(commit => `[\`${commit.slice(0, 10)}\`](${REPOSITORY}/commit/${commit})`)
-	return `The pull request at ${head}, merged into ${base}, against that commit alone.`
-}
+const link = commit => `[\`${commit.slice(0, 10)}\`](${REPOSITORY}/commit/${commit})`
+
+/** @param base - missing if nobody knows what it was compared with */
+export const describeCommits = (head, base) =>
+	`The pull request at ${link(head)}${base ? `, merged into ${link(base)}, compared with ${link(base)}` : ''}.`
 
 const describeProblem = ({ runtime, name, side, error, metrics }) => {
 	const where = side === 'head' ? 'with this change' : 'on the base'
@@ -272,7 +298,8 @@ const describeProblem = ({ runtime, name, side, error, metrics }) => {
 /** @returns the text for the job summary, together with the result of `compareRuns` */
 export const makeReport = ({ runs, missing = [] }) => {
 	const compared = compareRuns({ runs, missing })
-	const { results, sizes, worse, better, total, problems, removed, isBroken } = compared
+	const { results, sizes, worse, better, total, problems, lost, removed, isBroken } = compared
+	const isIncomplete = isBroken || lost.length > 0
 	const { commits, baseCases } = runs[0] ?? {}
 	const notes = [...missing.map(name => `- **${name}**: this job failed`), ...problems.map(describeProblem)]
 	const label = name => `${escapeMarkdown(name)}${baseCases && !baseCases.includes(name) ? ' (new case)' : ''}`
@@ -306,8 +333,8 @@ export const makeReport = ({ runs, missing = [] }) => {
 	const text = [
 		'### Benchmarks',
 		'',
-		...(commits ? [describeCommits(commits), ''] : []),
-		...(isBroken ? ['**❌ A case fails or numbers are missing, so this comparison is not complete.**', ''] : []),
+		...(commits ? [describeCommits(...commits.split('..').toReversed()), ''] : []),
+		...(isIncomplete ? ['**❌ A case fails or numbers are missing, so this comparison is not complete.**', ''] : []),
 		...notes,
 		...(notes.length ? [''] : []),
 		`**${worse.length} worse and ${better.length} better**, of ${total} results. Every change beyond the noise of the base is listed. None blocks the pull request.`,

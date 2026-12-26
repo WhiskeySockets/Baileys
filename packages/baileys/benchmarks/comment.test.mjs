@@ -8,22 +8,52 @@ import { postComment } from './post-comment.mjs'
 const [BASE, HEAD, OLD] = ['b', 'a', 'c'].map(digit => digit.repeat(40))
 const NAME = 'socket: receive 100 messages (SQLite)'
 const five = value => Array.from({ length: 5 }, () => value)
-const side = instructions => ({ results: { instructions: { [NAME]: five(instructions) } }, errors: {} })
-const numbers = ({ head = 1e6, ...rest } = {}) => ({
+const side = (instructions, name = NAME) => ({ results: { instructions: { [name]: five(instructions) } }, errors: {} })
+const numbers = ({ head = 1e6, name = NAME, ...rest } = {}) => ({
 	commits: `${BASE}..${HEAD}`,
-	cases: [NAME],
-	baseCases: [NAME],
+	cases: [name],
+	baseCases: [name],
 	runtimes: {
 		node: {
 			version: 'v1.2.3',
-			names: [NAME],
+			names: [name],
 			metrics: ['instructions'],
 			samples: { instructions: 5 },
-			sides: { base: side(1e6), again: side(1e6), head: typeof head === 'number' ? side(head) : head }
+			sides: { base: side(1e6, name), again: side(1e6, name), head: typeof head === 'number' ? side(head, name) : head }
 		}
 	},
 	...rest
 })
+
+/** Numbers of several cases: `{ [case]: { [metric]: [base, head] } }` */
+const casesOf = cases => {
+	const names = Object.keys(cases)
+	const metrics = [...new Set(Object.values(cases).flatMap(Object.keys))]
+	const pick = index => {
+		const read = metric => names.map(name => [name, five((cases[name][metric] ?? [1, 1])[index])])
+		return {
+			results: Object.fromEntries(metrics.map(metric => [metric, Object.fromEntries(read(metric))])),
+			errors: {}
+		}
+	}
+
+	const samples = Object.fromEntries(metrics.map(metric => [metric, 5]))
+	const sides = { base: pick(0), again: pick(0), head: pick(1) }
+	return numbers({ cases: names, baseCases: names, runtimes: { node: { names, metrics, samples, sides } } })
+}
+
+/** Adds the sizes of packages: `{ [name]: [base, head] }` */
+const withSizes = (saved, packages) => {
+	const { metrics, samples, sides } = saved.runtimes.node
+	metrics.push('size')
+	samples.size = 1
+	for (const [name, { results }] of Object.entries(sides)) {
+		const index = name === 'head' ? 1 : 0
+		results.size = Object.fromEntries(Object.entries(packages).map(([key, sizes]) => [key, [sizes[index]]]))
+	}
+
+	return saved
+}
 
 /** A zip file like the ones of upload-artifact, which doesn't put the sizes into the first header. */
 const zip = (text, { name = 'numbers.json', entries = 1 } = {}) => {
@@ -94,54 +124,93 @@ const post = async options => {
 	return { reason, method, path, body, log, lines: body?.split('\n') }
 }
 
+const pack = saved => zip(JSON.stringify(saved))
 const withPart = file => [file, ...parts.slice(1).map(() => zip(JSON.stringify(numbers())))]
+
+const rowsOf = text => text.split('\n').filter(line => line.startsWith('| `'))
 
 test('a run without changes says so, and names the commits and the run', async () => {
 	const { method, path, lines, body } = await post()
 	assert.deepEqual([method, path], ['POST', '/repos/owner/name/issues/12/comments'])
-	assert.deepEqual(lines.slice(0, 2), [MARKER, `**Benchmarks: no measurable change in ${parts.length} results**`])
-	assert.match(body, /at \[`a{10}`\][^\n]*into \[`b{10}`\]/)
+	assert.deepEqual(lines.slice(0, 2), [MARKER, '**Benchmarks of 1 case: no measurable change**'])
+	assert.match(body, /at \[`a{10}`\][^\n]*merged into \[`b{10}`\][^\n]*compared with \[`b{10}`\]/)
 	assert.match(body, /\[Full report\]\(https:\/\/github\.com\/WhiskeySockets\/Baileys\/actions\/runs\/7\)/)
 	assert.doesNotMatch(body, /1\.2\.3|\| What/)
 })
 
-test('each case is visible once, with its largest change', async () => {
-	const files = [2e6, 3e6].map(head => zip(JSON.stringify(numbers({ head }))))
-	const { body } = await post({ files: [...files, ...withPart().slice(2)] })
-	assert.match(body, /\+200\.0% 🔺 \|\n\n<details>\n<summary>1 more change<\/summary>[^]*\+100\.0% 🔺/)
-})
-
-test('changes are in one table, worse first', async () => {
-	const files = [2e6, 5e5].map(head => zip(JSON.stringify(numbers({ head }))))
-	const { lines, body } = await post({ files: [...files, ...withPart().slice(2)] })
-	assert.equal(lines[1], `**Benchmarks: 1 better, 1 worse, ${parts.length - 2} unchanged**`)
-	const rows = lines.filter(line => line.startsWith('| `'))
-	assert.deepEqual(rows, [
-		`| \`${NAME}\`: Instructions (Node) | 1.00 M | 2.00 M | +100.0% 🔺 |`,
-		`| \`${NAME}\`: Instructions (Node) | 1.00 M | 0.50 M | -50.0% 🟢 |`
-	])
-	assert.equal(body.match(/\| What/g).length, 1)
-})
-
-test('many changes are folded, and the comment stays below the limit of GitHub', async () => {
-	const names = Array.from({ length: 200 }, (_, index) => `socket: ${'x'.repeat(80)} ${index}`)
-	const all = value => ({
-		results: { instructions: Object.fromEntries(names.map(name => [name, five(value)])) },
-		errors: {}
+test('losses come first, and what changed in one case is one row', async () => {
+	const saved = casesOf({
+		'a: faster': { instructions: [2e6, 1e6], cpu: [10, 4], duration: [10, 5] },
+		'a: slower': { instructions: [1e6, 2e6] },
+		'a: both': { sqlReads: [500, 8], instructions: [1e6, 1.5e6] },
+		'a: same': {}
 	})
-	const many = numbers({ cases: names, baseCases: names })
-	Object.assign(many.runtimes.node, { names, sides: { base: all(1e6), again: all(1e6), head: all(2e6) } })
-	const { body, lines } = await post({ files: parts.map(() => zip(JSON.stringify(many))) })
-	assert(body.length < 60_000, `${body.length} characters`)
-	assert.equal(lines.filter(line => line.startsWith('| `')).length, 160)
-	assert.match(body, /more changes, the first 150/)
+	const { lines, body } = await post({ files: withPart(pack(saved)) })
+	assert.equal(lines[1], '**Benchmarks of 5 cases: 1 better, 1 worse, 1 mixed, 2 unchanged**')
+	assert.deepEqual(rowsOf(body), [
+		'| `a: slower`: Instructions (Node) | 1.00 M | 2.00 M | +100.0% 🔺 |  |',
+		'| `a: both`: Instructions (Node) | 1.00 M | 1.50 M | +50.0% 🔺 | SQL reads -98.4% 🟢 |',
+		'| `a: faster`: Instructions (Node) | 2.00 M | 1.00 M | -50.0% 🟢 | CPU time ~-60.0% 🟢 |'
+	])
+	assert.match(body, /~ Times depend on the machine/)
+})
+
+test('calls that were not there before do not hide a large loss, nor the gains', async () => {
+	const twelve = (group, reads) =>
+		Array.from({ length: 12 }, (_, index) => [`${group}: ${index}`, { sqlReads: [0, reads] }])
+	const saved = casesOf({
+		...Object.fromEntries([...twelve('few', 1), ...twelve('many', 100)]),
+		'a: slow': { cpu: [10, 18] },
+		'a: fast': { cpu: [10, 5] }
+	})
+	const { body } = await post({ files: withPart(pack(saved)) })
+	const [visible] = body.split('<details>')
+	assert.match(visible, /`a: slow`: CPU time \(Node\) \| 10\.0 ms \| 18\.0 ms \| ~\+80\.0% 🔺/)
+	assert.match(visible, /`a: fast`/)
+	assert.doesNotMatch(visible, /`few/)
+	assert.deepEqual([rowsOf(visible).length, rowsOf(body).length], [9, 26])
+})
+
+test('the comment stays below the limit of GitHub, whatever the pull request saves', async () => {
+	const names = Array.from({ length: 200 }, (_, index) => `socket: ${'x'.repeat(80)} ${index}`)
+	const huge = { instructions: [1e14, 9e14], cpu: [1e14, 9e14], sqlReads: [1, 9e14] }
+	const packages = Array.from({ length: 200 }, (_, index) => [
+		`@${'a'.repeat(40)}/${'b'.repeat(55)}${index}`,
+		[1, 9e14]
+	])
+	const saved = withSizes(casesOf(Object.fromEntries(names.map(name => [name, huge]))), Object.fromEntries(packages))
+	saved.runtimes.bun = saved.runtimes.node
+	const { body } = await post({ files: parts.map(() => pack(saved)) })
+	assert(body.length < 65_000, `${body.length} characters`)
+	assert.match(body, /200 cases: 200 worse/)
+	assert.match(body, /\[Full report\]/)
+	assert.equal(new Set(body.match(/@a+\/b+\d+/g)).size, 20)
+})
+
+test('the size of a package is in the first line', async () => {
+	const saved = withSizes(casesOf({ [NAME]: { instructions: [1, 1] } }), { baileys: [5e5, 5e6], core: [5, 5] })
+	const { lines, body } = await post({ files: parts.map(() => pack(saved)) })
+	assert.equal(lines[1], '**Benchmarks of 1 case: no measurable change, npm package `baileys` +900.0%**')
+	assert.match(body, /Size of the npm packages: `baileys` 488\.3 KB → 4\.77 MB \(\+900\.0%\)\./)
+})
+
+test('a part or a base without any numbers is never "no change"', async () => {
+	const empty = await post({ files: withPart(pack(numbers({ runtimes: {} }))) })
+	assert.match(empty.lines[1], /incomplete: 1 of/)
+	const broken = numbers()
+	const failing = { results: {}, errors: { [NAME]: 'x' } }
+	Object.assign(broken.runtimes.node.sides, { base: failing, again: failing })
+	const failed = await post({ files: parts.map(() => pack(broken)) })
+	assert.equal(failed.lines[1], '**Benchmarks incomplete: 1 case failed on the base. Nothing was compared**')
+	const added = await post({ files: parts.map(() => pack({ ...broken, baseCases: [] })) })
+	assert.equal(added.lines[1], '**Benchmarks incomplete: there are no results. Nothing was compared**')
 })
 
 test('a measurement that is missing is never "no change"', async () => {
 	const { lines, body } = await post({ run: { conclusion: 'failure' }, files: withPart(Buffer.from('')) })
 	assert.equal(
 		lines[1],
-		`**Benchmarks incomplete: 1 of ${parts.length} measurements failed. The others: ${parts.length - 1} unchanged**`
+		`**Benchmarks incomplete: 1 of ${parts.length} measurements failed. Of 1 case with results: 1 unchanged**`
 	)
 	assert.match(body, new RegExp(`Failed: ${parts[0].name}\\.`))
 	assert.doesNotMatch(body, /no measurable change/)
@@ -149,7 +218,7 @@ test('a measurement that is missing is never "no change"', async () => {
 
 test('a run that failed or was cancelled is incomplete, also with all numbers or with none', async () => {
 	const verdict = async options => (await post(options)).lines[1]
-	assert.match(await verdict({ run: { conclusion: 'failure' } }), /incomplete: the run failed\. The others/)
+	assert.match(await verdict({ run: { conclusion: 'failure' } }), /incomplete: the run failed\. Of 1 case/)
 	assert.match(await verdict({ run: { conclusion: 'cancelled' } }), /incomplete: the run was cancelled\./)
 	assert.match(
 		await verdict({ run: { conclusion: 'failure' }, files: [] }),
@@ -168,13 +237,18 @@ test('a case that fails is named, without its message', async () => {
 	assert.doesNotMatch(body, /everyone|<img|evil/)
 })
 
-test('a case that only fails on the base is no failure', async () => {
-	const broken = numbers()
-	const failing = { results: {}, errors: { [NAME]: 'not a function' } }
-	Object.assign(broken.runtimes.node.sides, { base: failing, again: failing })
-	const { lines, body } = await post({ files: withPart(zip(JSON.stringify(broken))) })
-	assert.match(lines[1], /no measurable change/)
-	assert.match(body, /Not compared, because the base has no numbers: `socket/)
+test('a new case that the base cannot run is no failure, but it is counted', async () => {
+	const added = numbers({ name: 'socket: new', baseCases: [NAME] })
+	const failing = { results: {}, errors: { 'socket: new': 'not a function' } }
+	Object.assign(added.runtimes.node.sides, { base: failing, again: failing })
+	const { lines, body } = await post({ files: withPart(pack(added)) })
+	assert.equal(lines[1], '**Benchmarks of 1 case: no measurable change, 1 not compared**')
+	assert.match(body, /Not compared, because the base has no numbers: `socket: new`/)
+})
+
+test('the commit is linked, also if no numbers name it', async () => {
+	const { body } = await post({ run: { conclusion: 'failure' }, files: [] })
+	assert.match(body, /The pull request at \[`a{10}`\]\(https:[^)]*\/commit\/a{40}\)\.\n/)
 })
 
 test('numbers of an earlier attempt with another base are missing', async () => {

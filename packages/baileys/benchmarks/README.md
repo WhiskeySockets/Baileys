@@ -6,13 +6,17 @@ The **Benchmarks** workflow measures each pull request and writes the result int
 
 ## Read the comment
 
-The first line is the result:
+The first line counts cases. One case can have many numbers, on Node and on Bun: instructions, time, memory, SQL.
 
-- **3 better, 1 worse, 62 unchanged** counts single results: one number, for one case, on Node or Bun. _Unchanged_ means that no change could be told from the noise.
-- **no measurable change** means that all of them are unchanged.
-- **incomplete** means that a job or a case failed. The comment names it. What is missing can be better or worse.
+- **Better** and **worse** mean that all changes of the case go that way. **Mixed** has both, for example fewer SQL reads for more instructions.
+- **Unchanged** means that no change could be told from the noise. If that is so for every case, the line says _no measurable change_.
+- **Not compared** is a new case that the base can't run yet.
+- **Incomplete** means that a job or a case failed, or that numbers are missing. The comment names them. What is missing can be better or worse.
+- If the size of an npm package changed, the largest change is there too.
 
-The table has only what changed, worse first and the largest change on top. It shows each case once, with its largest change. The others are folded. Below it are the two commits that were compared. While a new run is going, the comment still shows the last one, so look at the commit. _Full report_ opens the run with all numbers, the noise and the messages of cases that failed.
+The table has only what changed. Each case is one row with its largest change, and _Also changed_ has the largest one of every other kind. Cases that are worse or mixed come first. In both groups, SQL is above memory, instructions and time, because apps feel it most. A `~` marks times, which are less certain. So a time only stands for its case if it changed at least twice as much as every other number. If many cases changed, the largest are visible and the others are folded.
+
+Below the table are the commits that were compared. While a new run is going, the comment still shows the last one, so look at the commit. _Full report_ opens the run with all numbers, the noise and the messages of cases that failed.
 
 A pull request runs its own code in these jobs, so one with bad intentions can fake its own numbers.
 
@@ -20,13 +24,15 @@ A pull request runs its own code in these jobs, so one with bad intentions can f
 
 The pull request is merged into the newest commit of its base branch, and compared with that commit alone. Both are built and measured in the same job, so the report shows what this one pull request changes. It names both commits.
 
-If the base has moved on, measure again: use _Re-run all jobs_ on the run of the pull request. Maintainers can also start the workflow by hand with the number of a pull request. That doesn't work for forks, because a manual run shares its caches with the other workflows of the branch.
+If the base has moved on, measure again with _Re-run all jobs_ on the run of the pull request.
 
 ## Read the full report
 
 The base is measured twice as often as the pull request. How far its own runs are apart is the **noise**, shown as `±`. Every change beyond it is listed under _Worse_ or _Better_, from 0.1% on. So one report can have both, and a gain never hides a loss. The sizes of the npm packages have a list of their own.
 
-A change is beyond the noise if every run of the pull request is above all runs of the base, or every one below, and if it is larger than the difference between the two halves of the runs of the base. Calls repeat exactly, so a single one more or less is listed. If only some runs have it, a timer was the reason, and only the full table shows it.
+A change is beyond the noise if every run of the pull request is above all runs of the base, or every one below, and if it is larger than the difference between the two halves of the runs of the base. A single run of the base may be off, because a busy machine can slow one down. Then the gap to the others has to be at least half as wide as they are apart. Two such runs can still hide a change, and one in the pull request can hide a gain.
+
+Calls repeat exactly, so a single one more or less is listed. If only some runs have it, a timer was the reason, and only the full table shows it.
 
 No entry doesn't mean that nothing changed, only that it could not be told from the noise. `±` in the full table is the largest distance of a run of the base from the middle of them all. A change much smaller than that can't be found. Numbers that differ by more than 10% between runs of the same code are marked as _noisy_.
 
@@ -34,22 +40,22 @@ It is the summary of the run: use the link in the comment, or _Details_ next to 
 
 A worse result never fails the job. It fails if a case breaks with the change or if numbers are missing. A case that can't run on the base, for example because it needs something new, is named but not compared.
 
-| Result                    | What it is                                                                                          |
-| ------------------------- | --------------------------------------------------------------------------------------------------- |
-| Instructions              | What the processor has to do, counted by valgrind: JavaScript, WebAssembly and crypto               |
-| Instructions, first run   | The same for the first run, which also loads code                                                   |
-| System calls              | What the operating system is asked for, for example to lock, read and write files                   |
-| Allocated                 | Memory that the engine requested for objects and buffers, also what was freed again                 |
-| Store calls               | Reads and writes of a key store in memory                                                           |
-| SQL reads, writes, other  | Statements of `useSqliteAuthState`. _Other_ are those that begin and end transactions, and settings |
-| Commits and pages written | What reached the database, read from SQLite's write-ahead log                                       |
-| CPU time                  | Time of the processor, with the compiler of the runtime at work as in an app                        |
-| CPU time, warm-up         | What the first 8 runs take together, until the compiler has settled                                 |
-| Duration                  | Time until the work is done, for example until the app has all messages                             |
-| Longest block             | The longest time that the event loop could do nothing else                                          |
-| Process memory            | What the operating system gives to a process with 200 connections                                   |
-| In use, per connection    | What one connection keeps after a garbage collection                                                |
-| Size                      | The download of each npm package                                                                    |
+| Result                    | What it is                                                                                                          |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Instructions              | What the processor has to do, counted by valgrind: JavaScript, WebAssembly and crypto                               |
+| Instructions, first run   | The same for the first run, which also loads code                                                                   |
+| System calls              | What the operating system is asked for, for example to lock, read and write files                                   |
+| Allocated                 | Memory that the engine requested for objects and buffers, also what was freed again                                 |
+| Store calls               | Reads and writes of a key store in memory                                                                           |
+| SQL reads, writes, other  | Statements of `useSqliteAuthState`. _Other_ are those that begin and end transactions, and settings                 |
+| Commits and pages written | What reached the database, read from SQLite's write-ahead log. A statement outside of a transaction is a commit too |
+| CPU time                  | Time of the processor, with the compiler of the runtime at work as in an app                                        |
+| CPU time, warm-up         | What the first 8 runs take together, until the compiler has settled                                                 |
+| Duration                  | Time until the work is done, for example until the app has all messages                                             |
+| Longest block             | The longest time that the event loop could do nothing else                                                          |
+| Process memory            | What the operating system gives to a process with 200 connections                                                   |
+| In use, per connection    | What one connection keeps after a garbage collection                                                                |
+| Size                      | The download of each npm package                                                                                    |
 
 - **Instructions and allocated bytes** repeat well, but the engines don't optimize the JavaScript while they are counted. A change that only helps the compiler shows in the CPU time instead.
 - **Instructions are not everything.** They leave out the work of the operating system. SQLite locks its file for every statement outside a transaction, so look at the system calls and the CPU time next to them.

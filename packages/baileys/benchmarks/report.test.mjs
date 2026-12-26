@@ -70,6 +70,19 @@ test('a change below 3% is one if the base repeats well enough', () => {
 	}
 })
 
+test('one run of the base that went wrong does not hide a change', () => {
+	const verdict = (base, head, metric = 'cpu') => compareResult(metric, base, repeat(10, 6), repeat(head, 6)).verdict
+	const spike = [10, 10, 10, 10, 10, 15]
+	assert.equal(verdict(spike, 14.5), 'worse')
+	assert.equal(verdict([10, 10, 10, 10, 10, 5], 5.5), 'better')
+	assert.equal(verdict(spike, 14.5, 'sqlReads'), 'worse')
+	assert.equal(compareResult('sqlReads', spike, repeat(10, 6), repeat(14.5, 6)).before, 10)
+	// two of them are noise, and so is a gap that is small next to the other runs
+	assert.equal(verdict([10, 10, 10, 10, 15, 15], 14.5), undefined)
+	assert.equal(verdict([8, 10, 10, 10, 10.2, 15], 10.5), undefined)
+	assert.equal(verdict(spike, 10), undefined)
+})
+
 test('a tiny change is only listed if it is a call', () => {
 	const verdict = metric => compareResult(metric, repeat(10_000), repeat(10_000), repeat(10_001)).verdict
 	assert.deepEqual([verdict('allocated'), verdict('sqlReads')], [undefined, 'worse'])

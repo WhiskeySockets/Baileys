@@ -2,29 +2,21 @@ name: Benchmarks
 
 # Compares every pull request with its base. Both are built and measured in the same job, and the pull request is
 # merged into the newest base first, so that only its own changes count. To measure again after master has moved on,
-# use "Re-run all jobs", or "Run workflow" with the number of the pull request.
+# use "Re-run all jobs".
 # It only reports: a worse result never fails the job. See packages/baileys/benchmarks/README.md.
 #
-# It runs code from forks, so it must stay on `pull_request` with read-only permissions and without secrets.
-# A manual run shares its caches with the workflows of its branch, so it refuses pull requests from forks.
+# It runs code from forks, so it must stay on `pull_request` with read-only permissions and without secrets. Don't add
+# a manual start: it would share its caches with the workflows of its branch, and those of master publish releases.
 
 on:
   pull_request:
-  workflow_dispatch:
-    inputs:
-      pull-request:
-        description: Number of the pull request. It is merged into the branch that you choose above.
-        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: benchmarks-${{ github.event_name }}-${{ github.event.pull_request.number || inputs.pull-request }}
+  group: benchmarks-${{ github.event.pull_request.number }}
   cancel-in-progress: true
-
-env:
-  PULL_REQUEST: ${{ github.event.pull_request.number || inputs.pull-request }}
 
 jobs:
   changes:
@@ -34,25 +26,12 @@ jobs:
     outputs:
       only-docs: ${{ steps.merge.outputs.only-docs }}
       base: ${{ steps.merge.outputs.base }}
-      head: ${{ steps.merge.outputs.head }}
       parts: ${{ steps.parts.outputs.parts }}
     steps:
-      - name: Refuse forks in a manual run
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          [[ "$PULL_REQUEST" =~ ^[0-9]+$ ]] || { echo "::error::Not the number of a pull request"; exit 1; }
-          from="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PULL_REQUEST" --jq '.head.repo.full_name')"
-          if [ "$from" != "$GITHUB_REPOSITORY" ]; then
-            echo "::error::This pull request comes from a fork. Use \"Re-run all jobs\" on its own run instead."
-            exit 1
-          fi
-
       # the newest commit of the base, not the one from when the pull request was pushed
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.base.ref || github.ref }}
+          ref: ${{ github.event.pull_request.base.ref }}
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
@@ -64,18 +43,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh auth setup-git
-          git fetch --quiet origin "${HEAD:-refs/pull/$PULL_REQUEST/head}"
+          git fetch --quiet origin "$HEAD"
           base="$(git rev-parse HEAD)"
-          head="$(git rev-parse FETCH_HEAD)"
           git config user.name benchmarks && git config user.email benchmarks@localhost
-          if ! git merge --quiet --no-edit "$head"; then
+          if ! git merge --quiet --no-edit "$HEAD"; then
             echo "::error::The pull request conflicts with its base, so there is nothing to measure yet."
             exit 1
           fi
-          {
-            echo "base=$base"
-            echo "head=$head"
-          } >> "$GITHUB_OUTPUT"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
           if git diff --quiet "$base" HEAD -- . ':!docs' ':!*.md'; then
             echo "only-docs=true" >> "$GITHUB_OUTPUT"
             echo "Only documentation changed, so there is nothing to measure." | tee -a "$GITHUB_STEP_SUMMARY"
@@ -97,9 +72,10 @@ jobs:
         include: ${{ fromJSON(needs.changes.outputs.parts) }}
     env:
       BASE: ${{ needs.changes.outputs.base }}
-      HEAD: ${{ needs.changes.outputs.head }}
+      HEAD: ${{ github.event.pull_request.head.sha }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.changes.outputs.base }}
           fetch-depth: 0
@@ -108,7 +84,8 @@ jobs:
 
       # Files are downloaded when git needs them, and GitHub refuses some of that without a token. Only this step has it,
       # and it runs nothing of the pull request.
-      - name: Merge the pull request, and get the base
+      - &merge
+        name: Merge the pull request, and get the base
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -123,7 +100,6 @@ jobs:
         uses: ./.github/actions/setup-workspace
         with:
           node-version: 24.x
-          pull-request: ${{ env.PULL_REQUEST }}
 
       - name: Install valgrind
         if: contains(matrix.args, 'work')
@@ -131,7 +107,7 @@ jobs:
 
       - name: Setup Bun
         if: contains(matrix.args, 'bun')
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.4
 
@@ -153,7 +129,7 @@ jobs:
           ARGS: ${{ matrix.args }}
         run: node packages/baileys/benchmarks/compare.mjs --base "$RUNNER_TEMP/base/packages/baileys" --commits "$BASE..$HEAD" --save numbers.json $ARGS
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: numbers-${{ strategy.job-index }}
           path: numbers.json
@@ -164,24 +140,24 @@ jobs:
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.only-docs != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    env:
+      BASE: ${{ needs.changes.outputs.base }}
+      HEAD: ${{ github.event.pull_request.head.sha }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      # The same code that measured. What GitHub merged itself can be older than that.
+      - *checkout
+      - *merge
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24.x
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: numbers
 
       - name: Test the report
-        run: node --test packages/baileys/benchmarks/report.test.mjs packages/baileys/benchmarks/comment.test.mjs
+        run: node --test packages/baileys/benchmarks/*.test.mjs
 
       - name: Report
-        env:
-          BASE: ${{ needs.changes.outputs.base }}
-          HEAD: ${{ needs.changes.outputs.head }}
         run: node packages/baileys/benchmarks/summary.mjs --all numbers --commits "$BASE..$HEAD"

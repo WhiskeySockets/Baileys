@@ -20,10 +20,6 @@ inputs:
       cannot run without it, such as the bridge's own build.
     required: false
     default: 'false'
-  pull-request:
-    description: Number of the pull request whose changes count, when the event itself has none
-    required: false
-    default: ''
   node-version:
     description: Node version to install
     required: false
@@ -48,7 +44,8 @@ runs:
       env:
         FORCE_BUILD: ${{ inputs.force-bridge-build }}
         GH_TOKEN: ${{ github.token }}
-        PR_NUMBER: ${{ github.event.pull_request.number || inputs.pull-request }}
+        EVENT_NAME: ${{ github.event_name }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
       run: |
         set -euo pipefail
 
@@ -70,7 +67,7 @@ runs:
 
         # On a push to a protected branch there is no diff to consult and the
         # published bridge may already be behind, so always build.
-        if [ -z "$PR_NUMBER" ]; then
+        if [ "$EVENT_NAME" != "pull_request" ] && [ "$EVENT_NAME" != "pull_request_target" ]; then
           echo "changed=true" >> "$GITHUB_OUTPUT"
           echo "Not a pull request; building the bridge from source."
           exit 0
