@@ -18,6 +18,7 @@ import {
 import { getKeyAuthor, toNumber, unixTimestampSeconds } from './generics'
 import { isGroupStatusAddon } from './group-status'
 import type { ILogger } from './logger.js'
+import { nextTurn } from './map-yielding'
 import { getContentType, normalizeMessageContent, updateMessageWithEventResponse } from './messages'
 import { downloadContentFromMessage } from './messages-media'
 
@@ -336,6 +337,8 @@ export const downloadAndProcessHistorySyncNotification = async (
 		historyMsg = await downloadHistory(msg, options, host, maxInflatedBytes)
 	}
 
+	// a part has thousands of messages, so decoding and sorting them are two pieces of work for the event loop
+	await nextTurn()
 	return processHistoryMessage(historyMsg, logger)
 }
 

@@ -41,6 +41,7 @@ import { getChatThemeChange } from './chat-theme'
 import { toNumber } from './generics'
 import { downloadAndProcessHistorySyncNotification } from './history'
 import type { ILogger } from './logger'
+import { nextTurn } from './map-yielding'
 import { publishHistoryMemberLabels, publishMemberLabel, rememberMemberLabel } from './member-label'
 import { decryptMessageAddon, getMessageAddonKind, makeAddonParentLookup, SECRET_ENC_TYPE } from './message-addon'
 import { claimInboundMessage } from './message-claim'
@@ -904,8 +905,11 @@ const processMessage = async (
 						}
 
 						await storeTcTokensFromHistorySync(data.chats, signalRepository, keyStore, logger)
+						// with thousands of messages each step takes long enough to let the event loop go on in between
+						await nextTurn()
 						messageSecretStore?.rememberMessages(data.messages)
 						if (data.statuses) messageSecretStore?.rememberMessages(data.statuses)
+						await nextTurn()
 
 						// decided together with the update below, so a chunk that failed or one processed
 						// at the same time can't take or repeat the flag

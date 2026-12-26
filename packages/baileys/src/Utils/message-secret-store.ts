@@ -18,6 +18,7 @@ import { makeBoundedLRU } from './bounded-lru'
 import { toNumber, unixTimestampSeconds } from './generics'
 import { LiveMap } from './live-map'
 import type { ILogger } from './logger'
+import { nextTurn } from './map-yielding'
 import { getMessageSecret, type MessageAddonParent, toMessageSecretBytes } from './message-addon'
 import { getContentType, normalizeMessageContent } from './messages'
 
@@ -267,7 +268,7 @@ export class MessageSecretStore {
 					for (let i = 0; i < entries.length; i += WRITE_CHUNK_SIZE) {
 						// a history sync brings thousands of secrets, and a synchronous key store such as SQLite would hold up
 						// the event loop until all are written. After the socket has closed the key store may close too, so hurry
-						if (i && !this.closed) await new Promise<void>(resolve => setImmediate(resolve))
+						if (i && !this.closed) await nextTurn()
 						const slice = entries.slice(i, i + WRITE_CHUNK_SIZE)
 						if (!(await this.write(slice))) slice.forEach(([id, record]) => failed.set(id, record))
 					}
