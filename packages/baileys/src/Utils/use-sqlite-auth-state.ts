@@ -4,7 +4,7 @@ import type BetterSqlite3Module from 'better-sqlite3'
 import { createHash } from 'crypto'
 import { statSync } from 'fs'
 import { proto } from 'protococktail'
-import type { AuthenticationCreds, AuthenticationState, SignalDataTypeMap } from '../Types'
+import type { AuthenticationCreds, AuthenticationState, SignalDataSet, SignalDataTypeMap } from '../Types'
 import { initAuthCreds } from './auth-utils'
 import { BufferJSON, delay } from './generics'
 
@@ -256,6 +256,9 @@ export const sqliteDriverLoaders = {
 
 const BETTER_SQLITE_HINT = 'install `better-sqlite3` (`npm install better-sqlite3`)'
 const NODE_SQLITE_HINT = "use Node's built-in `node:sqlite` (Node 22.13+ or 23.4+, no flag needed)"
+
+const hasOneRecord = (data: SignalDataSet) =>
+	Object.values(data).reduce((count, records) => count + Object.keys(records ?? {}).length, 0) === 1
 
 const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
@@ -530,12 +533,18 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 
 		const creds = loadCreds()
 
-		const applySet = (writes: [type: string, id: string, value: unknown][]) => {
-			for (const [type, id, value] of writes) {
-				if (value === null) {
-					stmts.keyDelete.run(type, id)
-				} else {
-					stmts.keyUpsert.run(type, id, JSON.stringify(value, BufferJSON.replacer))
+		const applySet = (data: SignalDataSet) => {
+			for (const category in data) {
+				const type = category as keyof SignalDataTypeMap
+				const bucket = data[type]
+				if (!bucket) continue
+				for (const id in bucket) {
+					const value = bucket[id]
+					if (value === null) {
+						stmts.keyDelete.run(type, id)
+					} else {
+						stmts.keyUpsert.run(type, id, JSON.stringify(value, BufferJSON.replacer))
+					}
 				}
 			}
 		}
@@ -610,14 +619,8 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 						return out
 					},
 					set: async data => {
-						const writes: [string, string, unknown][] = []
-						for (const type in data) {
-							const records = data[type as keyof SignalDataTypeMap]
-							for (const id in records) writes.push([type, id, records[id]])
-						}
-
 						// one statement is a transaction of its own, with the same lock and the same wait for it
-						change(() => (writes.length > 1 ? applySetTx : applySet)(writes))
+						change(() => (hasOneRecord(data) ? applySet : applySetTx)(data))
 					},
 					clear: async () => {
 						change(() => stmts.clearKeys.run())
