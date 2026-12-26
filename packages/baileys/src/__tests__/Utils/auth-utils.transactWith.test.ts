@@ -339,3 +339,52 @@ describe('addTransactionCapability — transactWith', () => {
 		})
 	})
 })
+
+describe('reads inside transactions', () => {
+	it('do not wait for the read of another record of the same type', async () => {
+		const { store } = makeStore()
+		await store.set({ session: { 'a.0': Buffer.from('a'), 'b.0': Buffer.from('b') } })
+		const waiting: string[] = []
+		let letGo = () => {}
+
+		const bothAsked = new Promise<void>(resolve => (letGo = resolve))
+		const slow: SignalKeyStore = {
+			...store,
+			async get(type, ids) {
+				waiting.push(...ids)
+				if (waiting.length === 2) letGo()
+				await bothAsked
+				return store.get(type, ids)
+			}
+		}
+		const keys = addTransactionCapability(slow, silentLogger(), { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
+		const read = (id: string) =>
+			keys.transactWith({ records: [{ type: 'session', id }] }, async () => (await keys.get('session', [id]))[id])
+
+		const reads = Promise.all([read('a.0'), read('b.0')])
+		await delay(20)
+		expect(waiting).toEqual(['a.0', 'b.0'])
+		expect(await reads).toEqual([Buffer.from('a'), Buffer.from('b')])
+	})
+
+	it('still wait for a transaction that changes the same record', async () => {
+		const { store } = makeStore()
+		await store.set({ session: { 'a.0': Buffer.from([1]) } })
+		const slow: SignalKeyStore = {
+			...store,
+			get: async (type, ids) => {
+				await delay(2)
+				return store.get(type, ids)
+			}
+		}
+		const keys = addTransactionCapability(slow, silentLogger(), { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
+		const countUp = () =>
+			keys.transactWith({ records: [{ type: 'session', id: 'a.0' }] }, async () => {
+				const { 'a.0': value } = await keys.get('session', ['a.0'])
+				await keys.set({ session: { 'a.0': Buffer.from([(value as Uint8Array)[0]! + 1]) } })
+			})
+
+		await Promise.all(Array.from({ length: 10 }, countUp))
+		expect((await store.get('session', ['a.0']))['a.0']).toEqual(Buffer.from([11]))
+	})
+})

@@ -4,10 +4,10 @@ import { makeMultiKeyMutex } from './make-mutex'
 /**
  * One unit of locking — a (namespace, id) pair. The `namespace` is usually a
  * {@link SignalDataType} when locking a real record, but the lock manager also
- * accepts internal-use namespaces (e.g. `'__type__'` for per-type batched
- * writes, `'__legacy__'` for backwards compatibility with the string-keyed
- * `transaction(work, key)` API). Internal namespaces are deliberately prefixed
- * to avoid collision with `SignalDataType` values.
+ * accepts internal-use namespaces (e.g. `'__legacy__'` for backwards
+ * compatibility with the string-keyed `transaction(work, key)` API). Internal
+ * namespaces are deliberately prefixed to avoid collision with
+ * `SignalDataType` values.
  */
 export type LockRef = {
 	namespace: string
