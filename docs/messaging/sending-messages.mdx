@@ -64,6 +64,14 @@ The simplest message sends a plain string in the `text` field.
       </Tab>
     </Tabs>
   </Frame>
+  <Frame caption="Formatted text">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/text-formatted/web-light.webp" alt="A message with bold, italic, crossed-out and code text and a bulleted list" width="440" height="146" />
+        <img className="hidden dark:block" src="/images/messages/text-formatted/web-dark.webp" alt="A message with bold, italic, crossed-out and code text and a bulleted list" width="440" height="146" />
+      </Tab>
+    </Tabs>
+  </Frame>
 </div>
 
 ```typescript
@@ -337,6 +345,17 @@ Pass the key of the message as `pin`, and set `type` to pin or unpin it. `time` 
 | 7 days   | 604800    |
 | 30 days  | 2592000   |
 
+<div className="wa-pictures">
+  <Frame caption="Pinned message">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/pin/web-light.webp" alt="A message with a pin next to the time, and a notice that it was pinned" width="440" height="99" />
+        <img className="hidden dark:block" src="/images/messages/pin/web-dark.webp" alt="A message with a pin next to the time, and a notice that it was pinned" width="440" height="99" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 import { proto } from 'baileys'
 
@@ -355,6 +374,17 @@ await sock.sendMessage(jid, {
 ### Keep a message
 
 In a chat with disappearing messages, `keep` saves a message for everyone and `unkeep` lets it disappear again.
+
+<div className="wa-pictures">
+  <Frame caption="Kept message">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/keep/web-light.webp" alt="A message with a bookmark next to the time, in a chat with disappearing messages" width="440" height="141" />
+        <img className="hidden dark:block" src="/images/messages/keep/web-dark.webp" alt="A message with a bookmark next to the time, in a chat with disappearing messages" width="440" height="141" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, { keep: message.key })
@@ -494,6 +524,17 @@ if (poll?.pollType === proto.Message.PollType.QUIZ) {
 ### Vote in a poll
 
 Pass the key of the poll message and the names of the options you choose, exactly as they appear in the poll. A new vote replaces your earlier one, and an empty `selectedOptions` removes it.
+
+<div className="wa-pictures">
+  <Frame caption="Vote in a poll">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/poll-vote/web-light.webp" alt="A poll in which one option is selected and has one vote" width="440" height="319" />
+        <img className="hidden dark:block" src="/images/messages/poll-vote/web-dark.webp" alt="A poll in which one option is selected and has one vote" width="440" height="319" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -736,6 +777,17 @@ Send a protocol message to enable or disable disappearing messages in a chat, or
 
 <Steps>
   <Step title="Enable disappearing messages for a chat">
+<div className="wa-pictures">
+  <Frame caption="Turned on">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/disappearing-on/web-light.webp" alt="The notice that disappearing messages were turned on" width="440" height="95" />
+        <img className="hidden dark:block" src="/images/messages/disappearing-on/web-dark.webp" alt="The notice that disappearing messages were turned on" width="440" height="95" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
     ```typescript
     // turn on disappearing messages
     await sock.sendMessage(
@@ -752,6 +804,17 @@ Send a protocol message to enable or disable disappearing messages in a chat, or
     ```
   </Step>
   <Step title="Disable disappearing messages for a chat">
+<div className="wa-pictures">
+  <Frame caption="Turned off">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/disappearing-off/web-light.webp" alt="The notices that disappearing messages were turned on and then off" width="440" height="140" />
+        <img className="hidden dark:block" src="/images/messages/disappearing-off/web-dark.webp" alt="The notices that disappearing messages were turned on and then off" width="440" height="140" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
     ```typescript
     // turn off disappearing messages
     await sock.sendMessage(

@@ -62,6 +62,14 @@ Para definir campos do `contextInfo`, coloque `contextInfo` no conteúdo, ao lad
       </Tab>
     </Tabs>
   </Frame>
+  <Frame caption="Texto formatado">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/text-formatted/web-light.webp" alt="Uma mensagem com texto em negrito, itálico, riscado e código e uma lista com marcadores" width="440" height="146" />
+        <img className="hidden dark:block" src="/images/messages/text-formatted/web-dark.webp" alt="Uma mensagem com texto em negrito, itálico, riscado e código e uma lista com marcadores" width="440" height="146" />
+      </Tab>
+    </Tabs>
+  </Frame>
 </div>
 
 ```typescript
@@ -325,6 +333,17 @@ Passe a key da mensagem em `pin` e defina em `type` se quer fixar ou desafixar. 
 | 7 dias | `604800` |
 | 30 dias | `2592000` |
 
+<div className="wa-pictures">
+  <Frame caption="Mensagem fixada">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/pin/web-light.webp" alt="Uma mensagem com um alfinete ao lado da hora e um aviso de que ela foi fixada" width="440" height="99" />
+        <img className="hidden dark:block" src="/images/messages/pin/web-dark.webp" alt="Uma mensagem com um alfinete ao lado da hora e um aviso de que ela foi fixada" width="440" height="99" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 import { proto } from 'baileys'
 
@@ -343,6 +362,17 @@ await sock.sendMessage(jid, {
 ### Manter uma mensagem
 
 Em uma conversa com mensagens temporárias, `keep` mantém uma mensagem para todos e `unkeep` deixa que ela desapareça de novo.
+
+<div className="wa-pictures">
+  <Frame caption="Mensagem salva">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/keep/web-light.webp" alt="Uma mensagem com um marcador ao lado da hora, em uma conversa com mensagens temporárias" width="440" height="141" />
+        <img className="hidden dark:block" src="/images/messages/keep/web-dark.webp" alt="Uma mensagem com um marcador ao lado da hora, em uma conversa com mensagens temporárias" width="440" height="141" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, { keep: message.key })
@@ -482,6 +512,17 @@ if (poll?.pollType === proto.Message.PollType.QUIZ) {
 ### Votar em uma enquete
 
 Informe a key da mensagem da enquete e os nomes das opções escolhidas, exatamente como aparecem na enquete. Um voto novo substitui o anterior, e `selectedOptions` vazio remove o voto.
+
+<div className="wa-pictures">
+  <Frame caption="Voto em uma enquete">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/poll-vote/web-light.webp" alt="Uma enquete com uma opção marcada, que tem um voto" width="440" height="319" />
+        <img className="hidden dark:block" src="/images/messages/poll-vote/web-dark.webp" alt="Uma enquete com uma opção marcada, que tem um voto" width="440" height="319" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -718,6 +759,17 @@ await sock.sendMessage(jid, {
 
 <Steps>
   <Step title="Habilitar mensagens que desaparecem na conversa">
+<div className="wa-pictures">
+  <Frame caption="Ativadas">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/disappearing-on/web-light.webp" alt="O aviso de que as mensagens temporárias foram ativadas" width="440" height="95" />
+        <img className="hidden dark:block" src="/images/messages/disappearing-on/web-dark.webp" alt="O aviso de que as mensagens temporárias foram ativadas" width="440" height="95" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
     ```typescript
     await sock.sendMessage(
         jid,
@@ -731,6 +783,17 @@ await sock.sendMessage(jid, {
     ```
   </Step>
   <Step title="Desabilitar mensagens que desaparecem na conversa">
+<div className="wa-pictures">
+  <Frame caption="Desativadas">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/disappearing-off/web-light.webp" alt="Os avisos de que as mensagens temporárias foram ativadas e depois desativadas" width="440" height="140" />
+        <img className="hidden dark:block" src="/images/messages/disappearing-off/web-dark.webp" alt="Os avisos de que as mensagens temporárias foram ativadas e depois desativadas" width="440" height="140" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
     ```typescript
     await sock.sendMessage(
         jid,
