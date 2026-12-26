@@ -1,0 +1,79 @@
+name: Benchmarks
+
+# Compares every pull request with its base, both built and measured in the same job.
+# It only reports: a worse result never fails the job. See packages/baileys/benchmarks/README.md.
+#
+# It runs code from forks, so it must stay on `pull_request` with read-only permissions and without secrets.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmarks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Look for changes to measure
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      only-docs: ${{ steps.diff.outputs.only-docs }}
+    steps:
+      # the pull request merged into its base, and that base as the first parent
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      # everything that is not known to be text gets measured
+      - id: diff
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- . ':!docs' ':!*.md'; then
+            echo "only-docs=true" >> "$GITHUB_OUTPUT"
+            echo "Only documentation changed, so there is nothing to measure." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+  compare:
+    name: Compare with the base
+    needs: changes
+    if: needs.changes.outputs.only-docs != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Setup workspace
+        id: setup
+        uses: ./.github/actions/setup-workspace
+        with:
+          node-version: 24.x
+
+      - name: Install valgrind
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends valgrind
+
+      - name: Build the pull request
+        run: pnpm build
+
+      - name: Build the base
+        env:
+          BUILD_BRIDGE: ${{ steps.setup.outputs.bridge-built }}
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/base" HEAD^1
+          cd "$RUNNER_TEMP/base"
+          pnpm install --frozen-lockfile
+          # both sides compile the bridge, or neither does
+          if [ "$BUILD_BRIDGE" = "true" ]; then pnpm build:core; fi
+          pnpm build
+
+      - name: Test the report
+        run: pnpm --filter baileys bench:test
+
+      - name: Compare
+        run: pnpm --filter baileys bench --base "$RUNNER_TEMP/base/packages/baileys"
