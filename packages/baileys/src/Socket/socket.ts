@@ -874,8 +874,16 @@ export const makeSocket = (config: SocketConfig) => {
 		return result
 	}
 
+	/** Whether this login asked the server to hold everything back until `active`. */
+	let isPassiveLogin = true
+
+	/** An upload that a release without `pendingPreKeyUpload` left unconfirmed only shows in the IDs. */
+	const isPreKeyUploadConfirmed = () =>
+		creds.pendingPreKeyUpload === false && creds.firstUnuploadedPreKeyId === creds.nextPreKeyId
+
 	/** connection handshake */
 	const validateConnection = async () => {
+		isPassiveLogin = true
 		let helloMsg: proto.IHandshakeMessage = {
 			clientHello: { ephemeral: ephemeralKeyPair.public }
 		}
@@ -896,9 +904,16 @@ export const makeSocket = (config: SocketConfig) => {
 		let node: proto.IClientPayload
 		if (!creds.me || pendingPairing) {
 			node = generateRegistrationNode(creds, config)
+			// the server has no keys of a new device, whatever these credentials were used for before
+			if (creds.pendingPreKeyUpload === false) {
+				ev.emit('creds.update', { pendingPreKeyUpload: {} })
+			}
+
 			logger.info({ node }, 'not logged in, attempting registration...')
 		} else {
 			node = generateLoginNode(creds.me.id, config)
+			// WAWebRegisterPassiveTasks: only a login that has keys to upload is passive, and it goes by what was stored
+			isPassiveLogin = node.passive = !isPreKeyUploadConfirmed()
 			logger.info({ node }, 'logging in...')
 		}
 
@@ -1123,6 +1138,7 @@ export const makeSocket = (config: SocketConfig) => {
 		logger,
 		query,
 		repairPreKeys,
+		refillPreKeys: () => uploadPreKeysToServerIfRequired(),
 		getConnection: currentConnection
 	})
 
@@ -1154,6 +1170,11 @@ export const makeSocket = (config: SocketConfig) => {
 				const { exists, currentPreKeyId } = await verifyCurrentPreKeyExists()
 				if (exists || currentPreKeyId === 0) {
 					logger.info({ preKeyCount, currentPreKeyId }, 'pre-key validation passed')
+					// From now on, logins go by this instead of asking. An upload without a confirmation still counts.
+					if (!creds.pendingPreKeyUpload && generation === connectionGeneration) {
+						ev.emit('creds.update', { pendingPreKeyUpload: false, firstUnuploadedPreKeyId: creds.nextPreKeyId })
+					}
+
 					return
 				}
 
@@ -2033,17 +2054,26 @@ export const makeSocket = (config: SocketConfig) => {
 			updateServerTimeOffset(node)
 			// WAWebHandleSuccess refreshes the media hosts alongside the passive tasks. Nothing waits for them here:
 			// downloads have a default host and uploads join this lookup, so it needs a time limit of its own.
-			void fetchMediaConn(false, atMost(LOGIN_MEDIA_CONN_TIMEOUT_MS)).catch((err: unknown) =>
+			const mediaConnSettled = fetchMediaConn(false, atMost(LOGIN_MEDIA_CONN_TIMEOUT_MS)).catch((err: unknown) =>
 				logger.warn({ err }, 'failed to pre-fetch media_conn after login')
 			)
 
-			// `active` starts the delivery of messages, which can use up and add pre-keys. The check comes first.
-			// If the store or the server takes too long, the check goes on while the connection opens.
-			await promiseTimeout<void>(LOGIN_STEP_TIMEOUT_MS, (resolve, reject) => {
-				uploadPreKeysToServerIfRequired().then(resolve, reject)
-			}).catch((err: unknown) => logger.warn({ err }, 'pre-key check is still running, opening without it'))
-			if (generation !== connectionGeneration) return
-			await sendPassiveIq('active')
+			if (isPassiveLogin) {
+				// `active` starts the delivery of messages, which can use up and add pre-keys. The check comes first.
+				// If the store or the server takes too long, the check goes on while the connection opens.
+				await promiseTimeout<void>(LOGIN_STEP_TIMEOUT_MS, (resolve, reject) => {
+					uploadPreKeysToServerIfRequired().then(resolve, reject)
+				}).catch((err: unknown) => logger.warn({ err }, 'pre-key check is still running, opening without it'))
+				if (generation !== connectionGeneration) return
+				await sendPassiveIq('active')
+			} else {
+				// Messages can follow at once, so nothing is awaited before `open`. The reconnect delays start again only
+				// after an answer or its time limit: a server that drops every connection right after the login must not be
+				// asked every second.
+				void mediaConnSettled.then(() => {
+					if (generation === connectionGeneration) reconnectAttempt = 0
+				})
+			}
 		} catch (err) {
 			logger.warn({ err }, 'failed to send initial passive iq')
 		}
@@ -2059,7 +2089,7 @@ export const makeSocket = (config: SocketConfig) => {
 		ev.emit('creds.update', { me: { ...authState.creds.me!, lid: node.attrs.lid } })
 
 		status = 'open'
-		reconnectAttempt = 0
+		if (isPassiveLogin) reconnectAttempt = 0
 		ev.emit('connection.update', { connection: 'open' })
 		settleConnect()
 		void sendUnifiedSession()

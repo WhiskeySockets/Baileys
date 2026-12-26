@@ -110,7 +110,10 @@ export type AuthenticationCreds = SignalCreds & {
 	firstUnuploadedPreKeyId: number
 	/** The ID the next one-time key gets. */
 	nextPreKeyId: number
-	/** Set while an upload of one-time keys isn't confirmed. A later login uploads new ones if needed. */
+	/**
+	 * Set while an upload of one-time keys isn't confirmed. A later login uploads new ones if needed.
+	 * `false` once WhatsApp has the keys: logins don't ask how many are left. Without it, the next login asks once.
+	 */
 	pendingPreKeyUpload?:
 		| false
 		| {

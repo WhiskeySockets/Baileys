@@ -8,7 +8,8 @@ import { getPreKeyUploadWait, makePreKeyDigestCheck, reserveRepairPreKeyIds } fr
 import { type BinaryNode, S_WHATSAPP_NET } from '../../WABinary'
 
 const HOUR = 60 * 60
-const IDS = [1, 2, 3]
+/** more than the few that make the check upload new ones */
+const IDS = [1, 2, 3, 4, 5, 6]
 
 const setup = () => {
 	const creds: AuthenticationCreds = initAuthCreds()
@@ -21,6 +22,7 @@ const setup = () => {
 	const repairPreKeys = jest.fn(async (isStillNeeded: () => boolean) => {
 		if (isStillNeeded()) creds.lastPreKeyRepairTimestamp = Math.floor(Date.now() / 1000)
 	})
+	const refillPreKeys = jest.fn(async () => {})
 	const connection: { id: number | undefined } = { id: 1 }
 	const make = () =>
 		makePreKeyDigestCheck({
@@ -29,6 +31,7 @@ const setup = () => {
 			logger: P({ level: 'silent' }),
 			query,
 			repairPreKeys,
+			refillPreKeys,
 			getConnection: () => connection.id
 		})
 
@@ -64,7 +67,20 @@ const setup = () => {
 		for (let i = 0; i < 2; i++) answer(replace(digest(), 'hash', Buffer.alloc(20)))
 	}
 
-	return { creds, preKeys, connection, get, query, repairPreKeys, make, digest, replace, answer, answerMismatch }
+	return {
+		creds,
+		preKeys,
+		connection,
+		get,
+		query,
+		repairPreKeys,
+		refillPreKeys,
+		make,
+		digest,
+		replace,
+		answer,
+		answerMismatch
+	}
 }
 
 describe('pre-key digest check', () => {
@@ -92,8 +108,8 @@ describe('pre-key digest check', () => {
 	})
 
 	it.each([
-		['the order of the list', [3, 1, 2], [3, 1, 2]],
-		['the order of the IDs', [3, 1, 2], [1, 2, 3]]
+		['the order of the list', [3, 1, 2, 6, 5, 4], [3, 1, 2, 6, 5, 4]],
+		['the order of the IDs', [3, 1, 2, 6, 5, 4], IDS]
 	])('accepts a hash over %s', async (_, ids, hashIds) => {
 		const { make, answer, digest, repairPreKeys } = setup()
 		answer(digest(ids, hashIds))
@@ -101,6 +117,31 @@ describe('pre-key digest check', () => {
 		await make()()
 
 		expect(repairPreKeys).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		['none', [], 1],
+		['5', IDS.slice(0, 5), 1],
+		['6', IDS, 0]
+	])('uploads more keys if the server has %s left', async (_, ids, uploads) => {
+		const { make, answer, digest, repairPreKeys, refillPreKeys } = setup()
+		answer(digest(ids))
+
+		await make()()
+
+		expect(refillPreKeys).toHaveBeenCalledTimes(uploads)
+		expect(repairPreKeys).not.toHaveBeenCalled()
+	})
+
+	it('uploads nothing for a connection that has ended, however few keys are left', async () => {
+		const { make, answer, digest, refillPreKeys, connection } = setup()
+		answer(digest([]))
+
+		const done = make()()
+		connection.id = undefined
+		await done
+
+		expect(refillPreKeys).not.toHaveBeenCalled()
 	})
 
 	it('finds a key that was lost after an earlier match', async () => {

@@ -1,5 +1,6 @@
 import { Boom } from '@hapi/boom'
 import { createHash, randomInt } from 'crypto'
+import { MIN_PREKEY_COUNT } from '../Defaults'
 import type { AuthenticationCreds, SignalKeyStore } from '../Types'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren, S_WHATSAPP_NET } from '../WABinary'
 import { unixTimestampSeconds } from './generics'
@@ -76,6 +77,8 @@ type PreKeyDigestDeps = {
 	query: (node: BinaryNode) => Promise<BinaryNode>
 	/** uploads new keys, unless they aren't needed any more when its turn comes */
 	repairPreKeys: (isStillNeeded: () => boolean) => Promise<void>
+	/** uploads more keys, when the server has few of them left */
+	refillPreKeys: () => Promise<void>
 	/** a number that differs for each connection, or `undefined` while there is none */
 	getConnection: () => number | undefined
 }
@@ -105,10 +108,11 @@ export const makePreKeyDigestCheck = ({
 	logger,
 	query,
 	repairPreKeys,
+	refillPreKeys,
 	getConnection
 }: PreKeyDigestDeps) => {
 	/** `not-found` when the server has no record of this device; other errors say nothing about the keys */
-	const compare = async (): Promise<PreKeyDigestResult | 'not-found'> => {
+	const compare = async (): Promise<PreKeyDigestResult | 'not-found' | 'few'> => {
 		let reply: BinaryNode
 		try {
 			reply = await query({
@@ -123,7 +127,8 @@ export const makePreKeyDigestCheck = ({
 
 		const digest = parsePreKeyDigest(reply)
 		const { signedIdentityKey, signedPreKey, registrationId } = creds
-		if (digest.hash.length !== LEGACY_HASH_BYTES) return 'unsupported'
+		const isLow = digest.preKeyIds.length <= MIN_PREKEY_COUNT
+		if (digest.hash.length !== LEGACY_HASH_BYTES) return isLow ? 'few' : 'unsupported'
 		if (digest.registrationId !== registrationId) return 'registration'
 		if (!Buffer.from(signedIdentityKey.public).equals(digest.identity)) return 'identity'
 		if (digest.signedPreKeyId !== signedPreKey.keyId) return 'signed-pre-key'
@@ -146,7 +151,8 @@ export const makePreKeyDigestCheck = ({
 			for (const id of ids) hash.update(publicKeys.get(id)!)
 			return hash.digest().equals(digest.hash)
 		})
-		return matches ? 'ok' : 'hash'
+		if (!matches) return 'hash'
+		return isLow ? 'few' : 'ok'
 	}
 
 	/** the seconds since the last repair, while it is too early for the next one; the time is saved for a restart */
@@ -180,6 +186,14 @@ export const makePreKeyDigestCheck = ({
 		}
 
 		let result = await compare()
+		// Most logins don't ask for the number of keys. This finds out if a request of the server for more was missed, or if
+		// the credentials are an old copy that says the server has keys.
+		if (result === 'few') {
+			logger.info('the server has few keys left, uploading more')
+			if (connection === getConnection()) await refillPreKeys()
+			return
+		}
+
 		if (!needsRepair(result)) return
 
 		if (result !== 'not-found') {
