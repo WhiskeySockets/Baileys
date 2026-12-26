@@ -39,7 +39,7 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
-const { Curve, initAuthCreds } = await import('../../Utils')
+const { Curve, DEF_MEDIA_HOST, initAuthCreds } = await import('../../Utils')
 const { decodeBinaryNode, getAllBinaryNodeChildren, S_WHATSAPP_NET } = await import('../../WABinary')
 
 type Request = 'count' | 'upload' | 'active' | 'media_conn'
@@ -53,6 +53,10 @@ const REQUESTS: { [tag: string]: Request } = {
 }
 
 const countOf = (value: number): BinaryNode[] => [{ tag: 'count', attrs: { value: String(value) } }]
+
+const mediaServer = (hostname: string): BinaryNode[] => [
+	{ tag: 'media_conn', attrs: { auth: 'a', ttl: '3600' }, content: [{ tag: 'host', attrs: { hostname } }] }
+]
 
 const ANSWERS: Record<Request, Answer> = {
 	count: countOf(800),
@@ -298,9 +302,9 @@ describe('the requests after a login', () => {
 		expect(log.filter(entry => entry === 'media_conn')).toHaveLength(1)
 	})
 
-	it('do not wait for the media servers after `active` failed', async () => {
-		const { login, opened } = setup({
-			answers: { active: 'error', media_conn: 'none' },
+	it.each(['succeeded', 'failed'])('do not wait for the media servers after `active` %s', async outcome => {
+		const { login, log, opened } = setup({
+			answers: { active: outcome === 'failed' ? 'error' : [], media_conn: 'none' },
 			// a caller can turn the time limit of requests off
 			defaultQueryTimeoutMs: null
 		})
@@ -308,6 +312,75 @@ describe('the requests after a login', () => {
 		login()
 
 		await opened()
+		expect(log).toContain('media_conn')
+	})
+
+	it.each([
+		['off', null, false],
+		['off', null, true],
+		['shorter', 50, false],
+		['shorter', 50, true]
+	])(
+		'let an upload ask again if the media servers were never sent (time limit of requests %s: %s, forced: %s)',
+		async (_, defaultQueryTimeoutMs, forced) => {
+			const { setTimeout: realSetTimeout } = globalThis
+			if (defaultQueryTimeoutMs === null) {
+				// only the limit of the login's own request passes sooner
+				jest
+					.spyOn(globalThis, 'setTimeout')
+					.mockImplementation(((run: () => void, ms?: number) =>
+						realSetTimeout(run, ms === 10_000 ? 50 : ms)) as typeof setTimeout)
+			}
+
+			const answers: Partial<Record<Request, Answer>> = { media_conn: 'none' }
+			const { sock, login, log, opened } = setup({ answers, defaultQueryTimeoutMs })
+			login()
+			await opened()
+			answers.media_conn = mediaServer('mmg-one.whatsapp.net')
+
+			const { hosts } = await sock.refreshMediaConn(forced)
+
+			expect(hosts[0]!.hostname).toBe('mmg-one.whatsapp.net')
+			expect(log.filter(entry => entry === 'media_conn')).toHaveLength(2)
+		}
+	)
+
+	it('use the media server of the current connection only', async () => {
+		const answers: Partial<Record<Request, Answer>> = { media_conn: mediaServer('mmg-one.whatsapp.net') }
+		const { sock, login, log, opened } = setup({ answers })
+		login()
+		await opened()
+		await pause()
+		expect(sock.getMediaHost()).toBe('mmg-one.whatsapp.net')
+
+		await sock.disconnect()
+		// downloads of the ended connection can still be running
+		expect(sock.getMediaHost()).toBe('mmg-one.whatsapp.net')
+		answers.media_conn = 'error'
+		log.length = 0
+		void sock.connect().catch(() => {})
+		login()
+		await opened()
+		await pause()
+
+		expect(log).toContain('media_conn answered')
+		expect(sock.getMediaHost()).toBe(DEF_MEDIA_HOST)
+	})
+
+	it('ignore a media server that arrives as its connection is replaced', async () => {
+		const { sock, login, hold, log } = setup({ answers: { media_conn: mediaServer('mmg-one.whatsapp.net') } })
+		const release = hold('media_conn')
+		login()
+		await waitFor(() => log.includes('media_conn'))
+		await pause()
+
+		release()
+		void sock.disconnect()
+		void sock.connect().catch(() => {})
+		await pause()
+
+		expect(log).toContain('media_conn answered')
+		expect(sock.getMediaHost()).toBe(DEF_MEDIA_HOST)
 	})
 
 	it('replace a missing key before a retry receipt can hide that it is missing', async () => {
