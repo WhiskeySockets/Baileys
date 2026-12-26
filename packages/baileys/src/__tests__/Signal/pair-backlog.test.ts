@@ -418,10 +418,14 @@ describe('pairs that are saved in turn', () => {
 
 	it('are also replaced by a transaction if an app has wrapped the key store', async () => {
 		store = new LIDMappingStore({ ...storeKeys }, logger)
-		keepBusy()
-		const added = add([pair(100, 901)])
+		let goOn!: () => void
+		beforeSave = () => new Promise<void>(resolve => (goOn = resolve))
+		const saved = saveNow([pair(100, 901)])
+		await nextPass()
+		beforeSave = undefined
 		await storeKeys.transaction(() => store.storeLIDPNMappings([pair(100, 902)]), 'app')
-		await added
+		goOn()
+		await saved
 		expect(await store.getLIDForPN('100@s.whatsapp.net', { useUSync: false })).toBe('902@lid')
 		expect(rows).toEqual({ 100: '902', '902_reverse': '100' })
 	})
