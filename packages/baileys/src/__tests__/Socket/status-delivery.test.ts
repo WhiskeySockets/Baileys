@@ -363,6 +363,71 @@ it('records sender-key delivery only after transport succeeds', async () => {
 	}
 })
 
+it.each(['distribution', 'transport'] as const)(
+	'keeps the saved sender-key list unchanged when the %s of a group send fails',
+	async step => {
+		let failDistribution = step === 'distribution'
+		const { rows, sock, transport, encrypt, group } = await groupSendFixture(
+			[['200000000002@lid', '300000000003@lid']],
+			msg => {
+				if (failDistribution && msg.senderKeyDistributionMessage) throw new Error('authored distribution failure')
+				return msg
+			}
+		)
+		const row = `sender-key-memory/${group}`
+		const saved = Object.freeze({ '200000000002:2@lid': true })
+		rows.set(row, saved)
+		const send = (messageId: string) =>
+			sock.relayMessage(
+				group,
+				{ conversation: 'authored group message' },
+				{ messageId, useCachedGroupMetadata: true, useUserDevicesCache: true }
+			)
+		try {
+			transport.rejectNext = step === 'transport'
+			// a message is still sent when a device could not be given the key
+			if (failDistribution) await send('authored-failed')
+			else await expect(send('authored-failed')).rejects.toThrow('authored transport failure')
+			expect(rows.get(row)).toBe(saved)
+			expect(saved).toEqual({ '200000000002:2@lid': true })
+
+			failDistribution = false
+			encrypt.mockClear()
+			await send('authored-sent')
+			expect(encrypt).toHaveBeenCalledTimes(1)
+			expect(rows.get(row)).toEqual({ '200000000002:2@lid': true, '300000000003:2@lid': true })
+		} finally {
+			sock.messageRetryManager?.clear()
+			await sock.end(new Error('authored failed send test complete'))
+		}
+	}
+)
+
+it('gives a new device the key in the second of two simultaneous group sends when the first one fails', async () => {
+	const { rows, sock, transport, encrypt, group } = await groupSendFixture([['200000000002@lid', '300000000003@lid']])
+	rows.set(`sender-key-memory/${group}`, { '200000000002:2@lid': true })
+	try {
+		transport.rejectNext = true
+		const results = await Promise.allSettled(
+			['first', 'second'].map(messageId =>
+				sock.relayMessage(
+					group,
+					{ conversation: 'authored simultaneous send' },
+					{ messageId, useCachedGroupMetadata: true, useUserDevicesCache: true }
+				)
+			)
+		)
+		expect(results.map(({ status }) => status)).toEqual(['rejected', 'fulfilled'])
+		expect(encrypt).toHaveBeenCalledTimes(2)
+		const second = (await sentNodes(transport)).find(node => node.attrs.id === 'second')!
+		const participants = (second.content as BinaryNode[]).find(node => node.tag === 'participants')!
+		expect((participants.content as BinaryNode[]).map(node => node.attrs.jid)).toEqual(['300000000003:2@lid'])
+	} finally {
+		sock.messageRetryManager?.clear()
+		await sock.end(new Error('authored simultaneous send test complete'))
+	}
+})
+
 it('merges delivery markers from concurrent group sends without dropping either device', async () => {
 	const { rows, sock, group } = await groupSendFixture([['200000000002@lid'], ['300000000003@lid']])
 	try {
