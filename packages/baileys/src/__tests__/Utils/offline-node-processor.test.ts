@@ -47,6 +47,23 @@ describe('makeOfflineNodeProcessor', () => {
 			expect(handler).toHaveBeenCalledTimes(1)
 		})
 
+		it('tells how many nodes wait, also after a handler failed', async () => {
+			const sizes: number[] = []
+			const handler = async (node: BinaryNode) => {
+				if (node.attrs.id === 'msg-2') throw new Error('failed')
+			}
+
+			const processor = makeOfflineNodeProcessor(new Map([['message', handler]]), {
+				isWsOpen: () => true,
+				onUnexpectedError: mockOnUnexpectedError,
+				yieldToEventLoop: async () => {},
+				onBacklogChange: size => sizes.push(size)
+			})
+			for (const id of ['msg-1', 'msg-2', 'msg-3']) processor.enqueue('message', makeNode(id))
+			await new Promise(r => setTimeout(r, 10))
+			expect(sizes).toEqual([1, 1, 2, 2, 1, 0])
+		})
+
 		it('should process multiple nodes in FIFO order', async () => {
 			const processed: string[] = []
 			const handler = jest.fn<(node: BinaryNode) => Promise<void>>().mockImplementation(async node => {
