@@ -322,7 +322,7 @@ Carrosséis aparecem no Android, no iPhone e no WhatsApp Web, inclusive com bot�
 
 ## Formulários
 
-Um formulário faz até três etapas de perguntas na própria conversa. A pessoa toca num botão, responde uma etapa de cada vez e envia tudo numa mensagem só. O formulário inteiro vai na mensagem, então você não precisa de uma conta comercial na Meta nem de um ID de formulário.
+Um formulário faz até três etapas de perguntas na própria conversa, com opções, opções em linha e campos de texto. A pessoa envia todas as respostas numa mensagem só. Veja [Formulários](/pt-BR/messaging/forms) para conhecer cada tipo de etapa, ler as respostas e ver um exemplo completo.
 
 <div className="wa-pictures">
   <Frame caption="Formulário">
@@ -350,83 +350,6 @@ Um formulário faz até três etapas de perguntas na própria conversa. A pessoa
     </Tabs>
   </Frame>
 </div>
-
-```typescript
-await sock.sendMessage(jid, {
-	interactive: {
-		body: 'How was your order?',
-		form: {
-			button: 'Give feedback',
-			steps: [
-				{
-					type: 'choice',
-					id: 'rating',
-					label: 'How do you rate us?',
-					options: [
-						{ id: 'great', title: 'Great' },
-						{ id: 'okay', title: 'Okay' },
-						{ id: 'bad', title: 'Not so good' }
-					]
-				},
-				{
-					type: 'choice',
-					id: 'topics',
-					label: 'What should we improve?',
-					multiple: true,
-					allowCustomAnswer: true,
-					options: [
-						{ id: 'delivery', title: 'Delivery' },
-						{ id: 'price', title: 'Prices' }
-					]
-				},
-				{
-					type: 'text',
-					label: 'About you',
-					fields: [
-						{ id: 'name', label: 'Your name', required: true },
-						{ id: 'city', label: 'Your city' }
-					]
-				}
-			]
-		}
-	}
-})
-```
-
-| Etapa | O que a pessoa faz | Limites |
-|---|---|---|
-| `choice` | Escolhe uma resposta, ou várias com `multiple` | 1 a 100 opções |
-| `text` | Preenche campos de texto | 1 a 5 campos |
-
-Cada pergunta e cada campo de texto precisa de um `id` próprio. As respostas voltam com esses IDs. O ID `response` é reservado, porque os celulares o usam para envolver as respostas. Use `default` para deixar algo preenchido desde o início e `button` para mudar o texto do botão que sai de uma etapa. `sendMessage` lança um erro `Boom` com status 400 se o formulário passar de um limite, porque o WhatsApp não mostraria formulário nenhum.
-
-`getInteractiveResponse` entrega as respostas em `answers`:
-
-```typescript
-import { getInteractiveResponse } from 'baileys'
-
-sock.ev.on('messages.upsert', ({ messages }) => {
-	for (const msg of messages) {
-		const response = getInteractiveResponse(msg)
-		if (response?.type !== 'native_flow' || !response.answers) continue
-
-		const { rating, topics, name } = response.answers
-		console.log(rating, [topics ?? []].flat(), name)
-		// great [ 'delivery' ] Ana
-	}
-})
-```
-
-- Uma pergunta que pode ser pulada não aparece em `answers` se a pessoa a deixou vazia.
-- Uma pergunta com `multiple` traz uma lista. Alguns clientes enviam um texto só quando a pessoa apenas escreveu uma resposta própria, então leia com `[topics ?? []].flat()`.
-- Com `allowCustomAnswer`, você recebe o que a pessoa escreveu em vez do ID de uma opção. Confira as respostas antes de usá-las, como em qualquer outra mensagem.
-- Alguns clientes não citam o formulário na resposta, então `quotedId` pode faltar. Se você envia vários formulários para a mesma pessoa, coloque algo seu nos IDs, por exemplo `rating_1042`.
-
-No WhatsApp Web, quem enviou o formulário não vê o botão na própria cópia.
-
-<Note>
-Um formulário não é um WhatsApp Flow. Os Flows são o botão `galaxy_message`. Eles ficam guardados na Meta, que os procura quando alguém toca no botão. Se você copiar o `flow_id` de outra empresa, o botão aparece, mas a pessoa recebe "Algo deu errado".
-</Note>
 
 ## Listas
 

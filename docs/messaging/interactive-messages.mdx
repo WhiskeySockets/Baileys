@@ -322,7 +322,7 @@ Carousels render on Android, iPhone and WhatsApp Web, including `cta_copy` butto
 
 ## Forms
 
-A form asks up to three steps of questions in the chat. People tap a button, answer one step after the other, and send everything back as one message. The whole form is in the message, so you don't need a business account at Meta or a form ID.
+A form asks up to three steps of questions in the chat, with choices, pills and text fields. People send all answers back as one message. See [Forms](/messaging/forms) for every kind of step, how to read the answers, and a full example.
 
 <div className="wa-pictures">
   <Frame caption="Form">
@@ -350,83 +350,6 @@ A form asks up to three steps of questions in the chat. People tap a button, ans
     </Tabs>
   </Frame>
 </div>
-
-```typescript
-await sock.sendMessage(jid, {
-	interactive: {
-		body: 'How was your order?',
-		form: {
-			button: 'Give feedback',
-			steps: [
-				{
-					type: 'choice',
-					id: 'rating',
-					label: 'How do you rate us?',
-					options: [
-						{ id: 'great', title: 'Great' },
-						{ id: 'okay', title: 'Okay' },
-						{ id: 'bad', title: 'Not so good' }
-					]
-				},
-				{
-					type: 'choice',
-					id: 'topics',
-					label: 'What should we improve?',
-					multiple: true,
-					allowCustomAnswer: true,
-					options: [
-						{ id: 'delivery', title: 'Delivery' },
-						{ id: 'price', title: 'Prices' }
-					]
-				},
-				{
-					type: 'text',
-					label: 'About you',
-					fields: [
-						{ id: 'name', label: 'Your name', required: true },
-						{ id: 'city', label: 'Your city' }
-					]
-				}
-			]
-		}
-	}
-})
-```
-
-| Step | What people do | Limits |
-|---|---|---|
-| `choice` | Pick one answer, or several with `multiple` | 1 to 100 options |
-| `text` | Fill in text fields | 1 to 5 fields |
-
-Every question and every text field needs an `id` of its own. You get the answers back under these IDs. The ID `response` is taken, because phones use it to wrap the answers. Set `default` to fill something in at the start, and `button` to change the text of the button that leaves a step. `sendMessage` throws a `Boom` error with status 400 if the form breaks a limit, because WhatsApp would show no form at all.
-
-`getInteractiveResponse` gives you the answers in `answers`:
-
-```typescript
-import { getInteractiveResponse } from 'baileys'
-
-sock.ev.on('messages.upsert', ({ messages }) => {
-	for (const msg of messages) {
-		const response = getInteractiveResponse(msg)
-		if (response?.type !== 'native_flow' || !response.answers) continue
-
-		const { rating, topics, name } = response.answers
-		console.log(rating, [topics ?? []].flat(), name)
-		// great [ 'delivery' ] Ana
-	}
-})
-```
-
-- A question people can skip is missing from `answers` if they left it empty.
-- A question with `multiple` gives a list. Some clients send a single text when someone only wrote an answer of their own, so read it with `[topics ?? []].flat()`.
-- With `allowCustomAnswer`, you get what the person wrote instead of an option ID. Check the answers before you use them, as with any other message.
-- Some clients don't quote the form in the reply, so `quotedId` can be missing. If you send several forms to one person, put something of your own in the IDs, for example `rating_1042`.
-
-On WhatsApp Web, the person who sent the form sees no button on their own copy.
-
-<Note>
-A form is not a WhatsApp Flow. Flows are the `galaxy_message` button. They are stored at Meta, which looks them up when someone taps the button. If you copy the `flow_id` of another business, the button shows up, but people get "Something went wrong".
-</Note>
 
 ## Lists
 
