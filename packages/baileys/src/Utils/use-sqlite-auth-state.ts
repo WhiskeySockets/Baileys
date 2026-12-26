@@ -619,8 +619,9 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 						return out
 					},
 					set: async data => {
-						// one statement is a transaction of its own, with the same lock and the same wait for it
-						change(() => (hasOneRecord(data) ? applySet : applySetTx)(data))
+						// One statement is a transaction of its own, with the same lock and the same wait for it. But on the app's
+						// connection it would only be committed once a statement of the app that still runs has ended.
+						change(() => (ownsDb && hasOneRecord(data) ? applySet : applySetTx)(data))
 					},
 					clear: async () => {
 						change(() => stmts.clearKeys.run())

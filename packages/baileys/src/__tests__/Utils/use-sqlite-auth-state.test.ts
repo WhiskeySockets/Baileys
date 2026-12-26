@@ -62,7 +62,7 @@ const removeDb = async (path: string) => {
 // `as any` to satisfy `state.keys.set({ session: { ... } })`. Buffer is a
 // Uint8Array at runtime; the cast is purely to widen one to the other for
 // TypeScript's mapped-type machinery.
-const sampleSession = (b: number): SignalDataTypeMap['session'] => Buffer.from([b]) as Uint8Array
+const sampleSession = (b: number): SignalDataTypeMap['session'] => Buffer.from([b])
 
 describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) => {
 	if (!available) {
@@ -195,14 +195,13 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 	describe('a change of one record', () => {
 		/** Opens the same file twice, like two processes do. The first connection counts the transactions it starts. */
 		const openTwice = async (path: string) => {
-			const Database = (await sqliteDriverLoaders[driver]()) as new (path: string) => NodeSqliteDatabase
+			const load = sqliteDriverLoaders[driver]
+			const Database = (await load()) as new (path: string) => NodeSqliteDatabase
 			const [database, other] = [new Database(path), new Database(path)] as [any, NodeSqliteDatabase]
 			let started = 0
 			const { exec, transaction } = database
 			database.exec = (sql: string) => {
 				if (sql.startsWith('BEGIN')) started++
-				// older versions of Node find out with these two if a transaction is open
-				if (sql === 'ROLLBACK') started--
 				return exec.call(database, sql)
 			}
 
@@ -218,7 +217,15 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 				}
 			}
 
-			const auth = await useSqliteAuthState({ dbPath: path, database })
+			Object.assign(sqliteDriverLoaders, {
+				[driver]: async () =>
+					function () {
+						return database
+					}
+			})
+			const auth = await useSqliteAuthState({ dbPath: path }).finally(() =>
+				Object.assign(sqliteDriverLoaders, { [driver]: load })
+			)
 			const closeBoth = () => {
 				auth.close()
 				// Bun only lets go of the file with `true`
@@ -254,6 +261,26 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			await keys.set({ session: { a: null }, 'identity-key': { a: sampleSession(3) } })
 			expect([saved(), started()]).toEqual([1, 2])
 			closeBoth()
+		})
+
+		it('is not reported as saved in a database of the app before others see it', async () => {
+			const Database = (await sqliteDriverLoaders[driver]()) as new (path: string) => any
+			const [database, other] = [new Database(path), new Database(path)]
+			const { state } = await useSqliteAuthState({ dbPath: path, database })
+			const save = () =>
+				(async () => state.keys.set({ session: { a: sampleSession(1) } }))().then(
+					() => true,
+					() => false
+				)
+			const saved = () => other.prepare(COUNT_SESSIONS).get().count
+			database.exec('CREATE TABLE app (x)')
+			// SQLite commits nothing on this connection until all of these rows are read
+			const rows = database.prepare('INSERT INTO app VALUES (1), (2) RETURNING x').iterate()
+			rows.next()
+			expect([await save(), saved()]).toEqual([false, 0])
+			while (!rows.next().done);
+			expect([await save(), saved()]).toEqual([true, 1])
+			for (const db of [database, other]) db.close(...(driver === 'bun:sqlite' ? [true] : []))
 		})
 
 		it('waits for a lock and then fails, as a change of several does', async () => {
