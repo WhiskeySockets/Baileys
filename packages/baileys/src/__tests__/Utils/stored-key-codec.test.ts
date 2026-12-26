@@ -185,6 +185,8 @@ describe('stored keys', () => {
 		['a time that is too large', { secret: Buffer.alloc(32), expiresAtS: 2 ** 32 }],
 		['a time that is a fraction', { secret: Buffer.alloc(32), timestampS: 1.5 }],
 		['a time that is null', { secret: Buffer.alloc(32), timestampS: null }],
+		['a time that is not listed', Object.defineProperty({ secret: Buffer.alloc(32) }, 'timestampS', { value: 5 })],
+		['a secret that is not listed', Object.defineProperty({}, 'secret', { value: Buffer.alloc(32) })],
 		['toJSON()', Object.defineProperty({ secret: Buffer.alloc(32) }, 'toJSON', { value: () => 'own' })]
 	])('are not made of a message secret with %s', (_, value) => {
 		expect(toStoredBytes('message-secret', value)).toBeUndefined()
@@ -214,7 +216,7 @@ describe('stored keys', () => {
 
 	it('stay readable, as they are in files of users', () => {
 		// not computed, so that a change of the format is noticed
-		expect(toStoredBytes('sender-key', Buffer.from([5, 6]))!.toString('hex')).toBe('010506')
+		expect(toStoredBytes('sender-key', Buffer.from([5, 6]))!.toString('hex')).toBe('01000000020506')
 		const secret = { secret: Buffer.alloc(32, 0xab), timestampS: 1, expiresAtS: 2 }
 		const secretBytes = '02' + '00000001' + '00000002' + 'ab'.repeat(32)
 		expect(toStoredBytes('message-secret', secret)!.toString('hex')).toBe(secretBytes)
@@ -236,7 +238,8 @@ describe('stored keys', () => {
 			record(entry(1, { pendingPreKey: { signedKeyId: 1, baseKey: publicKey(5) } }))
 		)!
 		const secret = toStoredBytes('message-secret', { secret: Buffer.alloc(32) })!
-		for (const stored of [session, secret]) {
+		const key = toStoredBytes('identity-key', Buffer.alloc(33, 5))!
+		for (const stored of [session, secret, key]) {
 			for (let length = 0; length < stored.length; length++) {
 				expect(() => fromStoredBytes(stored.subarray(0, length))).toThrow(damaged)
 			}

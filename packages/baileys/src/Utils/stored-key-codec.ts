@@ -16,6 +16,8 @@ const SECRET_LENGTH = 32
 const PRIVATE_KEY_LENGTH = 32
 const PUBLIC_KEY_LENGTH = 33
 const SECRET_ROW_LENGTH = 1 + 4 + 4 + SECRET_LENGTH
+/** The first byte and the length, without which a row that was cut off would give a shorter key. */
+const BYTES_HEAD_LENGTH = 1 + 4
 const MAX_INT = 0xffff_ffff_ffff
 /** Of both kinds of keys, as private ones are padded. */
 const BASE64_LENGTH = 44
@@ -288,11 +290,16 @@ const encodeSecret = (record: MessageSecretRecord): Buffer => {
 	if (!isOnlyBytes(secret) || secret.length !== SECRET_LENGTH) throw STAYS_JSON
 	assertPlainObject(record)
 	let last = -1
+	let listed = 0
 	for (const key in record) {
 		const position = SECRET_KEYS.indexOf(key)
 		if (position <= last) throw STAYS_JSON
 		last = position
+		if (record[key as keyof MessageSecretRecord] !== undefined) listed++
 	}
+
+	// JSON leaves out a property that is not listed
+	if (listed !== 1 + Number(timestampS !== undefined) + Number(expiresAtS !== undefined)) throw STAYS_JSON
 
 	const bytes = Buffer.allocUnsafeSlow(SECRET_ROW_LENGTH)
 	bytes[0] = SECRET
@@ -378,9 +385,10 @@ export const toStoredBytes = (type: string, value: unknown): Buffer | undefined 
 	// The store makes a message of the JSON of this type, whatever is in it.
 	if (type === 'app-state-sync-key') return undefined
 	if (isOnlyBytes(value)) {
-		const bytes = Buffer.allocUnsafeSlow(1 + value.length)
+		const bytes = Buffer.allocUnsafeSlow(BYTES_HEAD_LENGTH + value.length)
 		bytes[0] = BYTES
-		bytes.set(value, 1)
+		bytes.writeUInt32BE(value.length, 1)
+		bytes.set(value, BYTES_HEAD_LENGTH)
 		return bytes
 	}
 
@@ -405,9 +413,13 @@ export const toStoredBytes = (type: string, value: unknown): Buffer | undefined 
 export const fromStoredBytes = (stored: Uint8Array): unknown => {
 	const bytes = Buffer.from(stored.buffer, stored.byteOffset, stored.byteLength)
 	switch (bytes[0]) {
-		case BYTES:
+		case BYTES: {
+			const length = bytes.length - BYTES_HEAD_LENGTH
+			if (length < 0 || bytes.readUInt32BE(1) !== length) throw damaged()
 			// a copy, so that it doesn't keep the row
-			return Buffer.from(bytes.subarray(1))
+			return Buffer.from(bytes.subarray(BYTES_HEAD_LENGTH))
+		}
+
 		case SECRET:
 			return decodeSecret(bytes)
 		case SESSION: {
