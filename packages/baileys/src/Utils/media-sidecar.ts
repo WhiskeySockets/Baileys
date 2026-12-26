@@ -624,7 +624,7 @@ export const createScansSidecar = (macKey: Uint8Array, iv: Uint8Array, logger?: 
 		}
 	}
 
-	const finalize = async (fileLength: number, encFilePath: string): Promise<ScansSidecarResult | undefined> => {
+	const finalize = async (fileLength: number, encrypted: string | Buffer): Promise<ScansSidecarResult | undefined> => {
 		if (!valid || !progressive || !ended || pos !== fileLength || scanLengths.length < MIN_PROGRESSIVE_SCANS) {
 			return undefined
 		}
@@ -669,7 +669,7 @@ export const createScansSidecar = (macKey: Uint8Array, iv: Uint8Array, logger?: 
 		}
 
 		try {
-			for await (const chunk of createReadStream(encFilePath)) {
+			for await (const chunk of typeof encrypted === 'string' ? createReadStream(encrypted) : [encrypted]) {
 				feedEncryptedChunk(chunk as Buffer)
 			}
 		} catch (err) {

@@ -61,6 +61,7 @@ import {
 	replyButtonsToInteractive
 } from './interactive-messages'
 import type { ILogger } from './logger'
+import { freeBytes } from './media-stream'
 import {
 	downloadContentFromMessage,
 	encryptedStream,
@@ -80,6 +81,7 @@ import { needsMessageSecret } from './reporting-utils'
 import { getStatusAudienceMetadata } from './status-audience'
 import { prepareStickerPackMessage } from './sticker-pack'
 import { canCarryStickerSound, readStickerSound, wrapSoundSticker } from './sticker-sound'
+import { type FileInMemory, getUploadFromMemory, takeUploadMemory } from './upload-memory'
 import { prepareVoiceNote } from './voice-note'
 
 type ExtractByKey<T, K extends PropertyKey> = T extends Record<K, any> ? T : never
@@ -528,9 +530,12 @@ export const prepareWAMessageMedia = async (
 	const encryptionMediaType = options.mediaTypeOverride || mediaType
 	// some overrides, like `ptt`, only change the encryption keys and have no upload path of their own
 	const uploadMediaType = MEDIA_PATH_MAP[encryptionMediaType] ? encryptionMediaType : mediaType
+	const uploadFromMemory = mediaIsBuffer && !needsOriginalFileOnDisk ? getUploadFromMemory(options.upload) : undefined
+	const returnMemory = uploadFromMemory && takeUploadMemory((uploadData.media as Buffer).length)
 	const {
 		mediaKey,
 		encFilePath,
+		encrypted,
 		originalFilePath,
 		fileEncSha256,
 		fileSha256,
@@ -544,7 +549,11 @@ export const prepareWAMessageMedia = async (
 		logger,
 		isPrivateCopy: !!mediaCopy,
 		saveOriginalFileIfRequired: needsOriginalFileOnDisk,
-		opts: options.options
+		opts: options.options,
+		inMemory: !!returnMemory
+	}).catch(error => {
+		returnMemory?.()
+		throw error
 	})
 
 	const fileEncSha256B64 = fileEncSha256.toString('base64')
@@ -552,11 +561,14 @@ export const prepareWAMessageMedia = async (
 	const metadata = metadataSource ? addMediaMetadata(metadataSource) : Promise.resolve()
 	const previewUpload = documentPreview && startDocumentPreview(documentPreview, mediaKey, options)
 	const { mediaUrl, directPath } = await (async () => {
-		const result = await options.upload(encFilePath, {
-			fileEncSha256B64,
-			mediaType: uploadMediaType,
-			timeoutMs: options.mediaUploadTimeoutMs
-		})
+		const uploadOptions = { fileEncSha256B64, mediaType: uploadMediaType, timeoutMs: options.mediaUploadTimeoutMs }
+		const file: FileInMemory | undefined = encrypted && { bytes: encrypted, holders: 0 }
+		const result = await (file ? uploadFromMemory!(file, uploadOptions) : options.upload(encFilePath, uploadOptions))
+		// a request that failed could still be sending them
+		if (file?.holders === 0) {
+			freeBytes(file.bytes)
+		}
+
 		logger?.debug({ mediaType: uploadMediaType, cacheableKey }, 'uploaded media')
 		return result
 	})()
@@ -565,6 +577,7 @@ export const prepareWAMessageMedia = async (
 			throw error
 		})
 		.finally(async () => {
+			returnMemory?.()
 			// addMediaMetadata never rejects; let it finish reading the original before it is removed
 			await metadata
 			// each on its own, so a failure doesn't leave the other file behind

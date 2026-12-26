@@ -11,6 +11,22 @@ export const chunkToBuffer = (chunk: Buffer | ArrayBufferView | Uint8Array | str
 			? Buffer.from(chunk.buffer as ArrayBuffer, chunk.byteOffset, chunk.byteLength)
 			: Buffer.from(chunk)
 
+type Releasable = ArrayBuffer & { transfer?(byteLength: number): ArrayBuffer }
+
+export const canFreeBytes = 'transfer' in ArrayBuffer.prototype
+
+/**
+ * Frees bytes that nothing else can hold any more. Otherwise their memory stays until the next garbage collection, and
+ * V8 starts one of the whole heap for every 64 MB of it.
+ */
+export const freeBytes = (bytes: Uint8Array) => {
+	const buffer = bytes.buffer as Releasable
+	// a part of a larger buffer, such as the pool for small ones, belongs to others too
+	if (canFreeBytes && buffer.byteLength === bytes.byteLength) {
+		buffer.transfer!(0)
+	}
+}
+
 export type ReadOptions = RequestInit & { maxContentLength?: number }
 
 /**
