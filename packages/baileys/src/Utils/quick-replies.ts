@@ -26,5 +26,6 @@ export const parseQuickReplies = (mutations: Iterable<ChatMutation>, includeDele
 			deleted
 		})
 	}
+
 	return replies
 }
