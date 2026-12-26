@@ -8,8 +8,8 @@ const makeRandom = (seed: number) => (max: number) => (seed = (seed * 48_271) % 
 
 describe('PairCache', () => {
 	const caches: PairCache[] = []
-	const makeCache = (stdTTL = 3 * 24 * 60 * 60, updateAgeOnGet = true) => {
-		const cache = new PairCache({ stdTTL, updateAgeOnGet })
+	const makeCache = (ttl = 3 * 24 * 60 * 60) => {
+		const cache = new PairCache(ttl)
 		caches.push(cache)
 		return cache
 	}
@@ -89,10 +89,10 @@ describe('PairCache', () => {
 		}
 	})
 
-	it.each([true, false])('forgets an entry exactly when a TtlCache does (updateAgeOnGet: %s)', updateAgeOnGet => {
+	it('forgets an entry exactly when a TtlCache does', () => {
 		const random = makeRandom(11)
-		const cache = makeCache(undefined, updateAgeOnGet)
-		const reference = new TtlCache<string>({ stdTTL: 3 * 24 * 60 * 60, updateAgeOnGet })
+		const cache = makeCache()
+		const reference = new TtlCache<string>({ stdTTL: 3 * 24 * 60 * 60, updateAgeOnGet: true })
 		for (let k = 0; k < 3_000; k++) {
 			const key = `${['pn', 'lid', 'failed'][random(3)]}:${random(60)}`
 			if (random(3) === 0) {
@@ -136,6 +136,14 @@ describe('PairCache', () => {
 		expect(cache.size).toBe(2_501)
 		expect(cache.get('pn:4999')).toBe('4999')
 		expect(cache.get('pn:9999')).toBe('7')
+	})
+
+	it('lets go of the texts of deleted users', () => {
+		const cache = makeCache()
+		cache.set('pn:1', '10')
+		cache.set('pn:2', 'a user that is no number')
+		cache.del('pn:2')
+		expect((cache as unknown as { users: unknown[] }).users).toEqual([10, 0])
 	})
 
 	it('has a timer only while it holds something', () => {

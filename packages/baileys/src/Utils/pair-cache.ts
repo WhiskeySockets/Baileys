@@ -13,9 +13,9 @@ const compactKey = (key: string) => {
 }
 
 /**
- * Remembers the LID of a phone number (`pn:<user>`) and the phone number of a LID (`lid:<user>`). It does the same as a
- * `TtlCache<string>`, but an account has two of these entries for every member of its groups, so
- * plain numbers are kept as numbers and there is no object for each entry.
+ * Remembers the LID of a phone number (`pn:<user>`) and the phone number of a LID (`lid:<user>`), until nobody has asked
+ * for it for a while. An account has two of these entries for every member of its groups, so plain numbers are kept as
+ * numbers and there is no object for each entry. Otherwise it is like a `TtlCache<string>` with `updateAgeOnGet`.
  */
 export class PairCache {
 	/** Where the user and the time of each key are in the two lists */
@@ -26,9 +26,9 @@ export class PairCache {
 	private free: number[] = []
 	private readonly ttlMs: number
 
-	/** @param options - `stdTTL` in seconds; `updateAgeOnGet` starts the time of an entry again on reads */
-	constructor(private readonly options: { stdTTL: number; updateAgeOnGet?: boolean }) {
-		this.ttlMs = options.stdTTL * 1000
+	/** @param ttl - how long an entry stays after its last use, in seconds; more than 0 */
+	constructor(ttl: number) {
+		this.ttlMs = ttl * 1000
 	}
 
 	get size() {
@@ -45,7 +45,7 @@ export class PairCache {
 			return
 		}
 
-		if (this.options.updateAgeOnGet) this.expiresAt[place] = now + this.ttlMs
+		this.expiresAt[place] = now + this.ttlMs
 		return String(this.users[place])
 	}
 
@@ -86,6 +86,8 @@ export class PairCache {
 
 	private drop(key: string | number, place: number) {
 		this.places.delete(key)
+		// a user that isn't a number would stay as a text
+		this.users[place] = 0
 		this.free.push(place)
 		if (!this.places.size) this.close()
 	}

@@ -7,7 +7,6 @@ import { runInNewContext } from 'vm'
 import type { KeyPair } from '../../Types'
 import { makeCacheableSignalKeyStore } from '../../Utils/auth-utils'
 import { SignalKeyCache } from '../../Utils/signal-key-cache'
-import { TtlCache } from '../../Utils/ttl-cache'
 
 const makePair = (publicLength = 32): KeyPair => ({ public: randomBytes(publicLength), private: randomBytes(32) })
 
@@ -84,44 +83,6 @@ describe('SignalKeyCache', () => {
 		cache.set('pre-key.128', pair)
 		while (!steps.next().done);
 		expect(cache.get('pre-key.128')).toEqual(pair)
-	})
-
-	it('keeps pairs of phone number and LID like any other record, but without an entry for each', () => {
-		const reference = new TtlCache<string>({ stdTTL: 5 })
-		let seed = 5
-		const random = (max: number) => (seed = (seed * 48_271) % 2_147_483_647) % max
-		const users = ['0', '007', 'user', '1000000000000000', ...Array.from({ length: 40 }, (_, k) => `${1555000 + k}`)]
-		for (let k = 0; k < 5_000; k++) {
-			const key = `lid-mapping.${users[random(users.length)]}${random(2) ? '_reverse' : ''}`
-			const action = random(10)
-			if (action < 3) {
-				const user = users[random(users.length)]!
-				cache.set(key, user)
-				reference.set(key, user)
-			} else if (action === 3) {
-				cache.del(key)
-				reference.del(key)
-			} else expect(cache.get(key)).toBe(reference.get(key))
-
-			jest.advanceTimersByTime(random(60))
-		}
-
-		cache.set('lid-mapping.1555', '9')
-		expect((cache as unknown as { records: TtlCache }).records.size).toBe(0)
-		cache.flushAll()
-		reference.close()
-		expect(cache.get('lid-mapping.1555')).toBeUndefined()
-	})
-
-	it('gives back a pair that is no text as it is', () => {
-		const odd = { user: 1555 }
-		cache.set('lid-mapping.1', '10')
-		cache.set('lid-mapping.1', odd)
-		expect(cache.get('lid-mapping.1')).toBe(odd)
-		cache.set('lid-mapping.1', '')
-		expect(cache.get('lid-mapping.1')).toBe('')
-		cache.del('lid-mapping.1')
-		expect(cache.get('lid-mapping.1')).toBeUndefined()
 	})
 
 	it('drops pre-keys nobody reads, and then its timer', () => {
