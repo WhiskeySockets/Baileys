@@ -1,15 +1,8 @@
 import type { WAMediaUploadFunction } from '../Types'
 import { canFreeBytes } from './media-stream'
 
-/** An encrypted file that is uploaded from memory, without a temporary file. */
-export type FileInMemory = {
-	bytes: Buffer<ArrayBuffer>
-	/** how many requests may still hold the bytes */
-	holders: number
-}
-
 type UploadFromMemory = (
-	file: FileInMemory,
+	encryptedFile: Buffer,
 	options: Parameters<WAMediaUploadFunction>[1]
 ) => ReturnType<WAMediaUploadFunction>
 
@@ -20,12 +13,17 @@ export const MAX_FILES_IN_MEMORY = 25 * MAX_FILE_IN_MEMORY
 
 let used = 0
 
+/** The padding fills up the last block, or adds one, and the MAC takes 10 bytes. */
+export const getEncryptedLength = (length: number) => length - (length % 16) + 26
+
 /**
- * Takes memory for a file. Gives a function that gives it back, or undefined if the file must go through the disk:
- * it is too large, too much is in use, or this runtime can't free bytes before the next garbage collection.
+ * Takes memory for the encryption of a file. Gives a function that gives it back, or undefined if the file must go
+ * through the disk: it is too large, too much is in use, or this runtime can't free bytes before the next garbage
+ * collection, which the encryption does with its parts.
  */
-export const takeUploadMemory = (size: number) => {
-	if (!canFreeBytes || size > MAX_FILE_IN_MEMORY || used + size > MAX_FILES_IN_MEMORY) {
+export const takeUploadMemory = (length: number) => {
+	const size = getEncryptedLength(length)
+	if (!canFreeBytes || length > MAX_FILE_IN_MEMORY || used + size > MAX_FILES_IN_MEMORY) {
 		return undefined
 	}
 

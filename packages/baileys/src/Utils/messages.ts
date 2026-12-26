@@ -52,7 +52,6 @@ import {
 	replyButtonsToInteractive
 } from './interactive-messages'
 import type { ILogger } from './logger'
-import { freeBytes } from './media-stream'
 import {
 	downloadContentFromMessage,
 	encryptedStream,
@@ -72,7 +71,7 @@ import { needsMessageSecret } from './reporting-utils'
 import { getStatusAudienceMetadata } from './status-audience'
 import { prepareStickerPackMessage } from './sticker-pack'
 import { canCarryStickerSound, readStickerSound, wrapSoundSticker } from './sticker-sound'
-import { type FileInMemory, getUploadFromMemory, takeUploadMemory } from './upload-memory'
+import { getUploadFromMemory, takeUploadMemory } from './upload-memory'
 import { prepareVoiceNote } from './voice-note'
 
 type ExtractByKey<T, K extends PropertyKey> = T extends Record<K, any> ? T : never
@@ -553,13 +552,9 @@ export const prepareWAMessageMedia = async (
 	const previewUpload = documentPreview && startDocumentPreview(documentPreview, mediaKey, options)
 	const { mediaUrl, directPath } = await (async () => {
 		const uploadOptions = { fileEncSha256B64, mediaType: uploadMediaType, timeoutMs: options.mediaUploadTimeoutMs }
-		const file: FileInMemory | undefined = encrypted && { bytes: encrypted, holders: 0 }
-		const result = await (file ? uploadFromMemory!(file, uploadOptions) : options.upload(encFilePath, uploadOptions))
-		// a request that failed could still be sending them
-		if (file?.holders === 0) {
-			freeBytes(file.bytes)
-		}
-
+		const result = await (encrypted
+			? uploadFromMemory!(encrypted, uploadOptions)
+			: options.upload(encFilePath, uploadOptions))
 		logger?.debug({ mediaType: uploadMediaType, cacheableKey }, 'uploaded media')
 		return result
 	})()

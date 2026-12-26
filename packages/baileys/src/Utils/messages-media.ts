@@ -8,9 +8,8 @@ import type { Agent } from 'https'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { proto } from 'protococktail'
-import { pipeline, Readable, Transform, Writable } from 'stream'
+import { pipeline, Readable, Transform } from 'stream'
 import { finished } from 'stream/promises'
-import { TLSSocket } from 'tls'
 import { URL } from 'url'
 import {
 	DEFAULT_ORIGIN,
@@ -60,7 +59,7 @@ import type { ILogger } from './logger'
 import { getImageProcessingLibrary } from './media-image'
 import { createFirstFrameSidecar, createScansSidecar, createStreamingSidecar } from './media-sidecar'
 import { chunkToBuffer, freeBytes } from './media-stream'
-import { type FileInMemory, setUploadFromMemory } from './upload-memory'
+import { getEncryptedLength, setUploadFromMemory } from './upload-memory'
 
 const getTmpFilesDirectory = () => tmpdir()
 
@@ -843,9 +842,8 @@ export const encryptedStream = async (
 	const mediaKey = givenMediaKey ?? Crypto.randomBytes(32)
 	const { cipherKey, iv, macKey } = await getMediaKeys(mediaKey, mediaType)
 
-	// the padding fills up the last block, or adds one, and the MAC takes 10 bytes
 	const encrypted =
-		inMemory && Buffer.isBuffer(media) ? Buffer.allocUnsafeSlow(media.length - (media.length % 16) + 26) : undefined
+		inMemory && Buffer.isBuffer(media) ? Buffer.allocUnsafeSlow(getEncryptedLength(media.length)) : undefined
 	let encryptedLength = 0
 	const encFilePath = encrypted ? '' : join(getTmpFilesDirectory(), mediaType + generateMessageIDV2() + '-enc')
 	const encFileWriteStream = encrypted ? undefined : createWriteStream(encFilePath)
@@ -1396,7 +1394,7 @@ export type UploadParams = {
 	/** The file. */
 	filePath: string
 	/** The file, if it is in memory. `filePath` is not used then. */
-	memory?: FileInMemory
+	memory?: Buffer
 	/** The headers of the request. */
 	headers: Record<string, string>
 	/** How long nothing may happen before the upload fails, in milliseconds. 60 seconds by default. */
@@ -1410,45 +1408,14 @@ export type UploadParams = {
 // host kept sendMessage pending forever and the next host was never tried.
 const DEFAULT_UPLOAD_IDLE_TIMEOUT_MS = 60_000
 
-/** `http`, but not at the start of the app: Node loads all of undici for an import of it. */
-const loadHttp = async () => {
-	const { getBuiltinModule } = process as unknown as { getBuiltinModule?: (id: 'http') => typeof import('http') }
-	return getBuiltinModule?.('http') ?? (await import('http'))
-}
-
-/** Whether only Node itself sees what is written. A custom agent, or a tool that records requests, may keep the bytes. */
-const isPlainRequest = (req: ClientRequest, { OutgoingMessage }: typeof import('http')) =>
-	req.write === OutgoingMessage.prototype.write &&
-	// Bun sends requests without a socket of Node's kind
-	(!!process.versions.bun ||
-		(!!req.socket &&
-			Object.getPrototypeOf(req.socket) === TLSSocket.prototype &&
-			req.socket.write === Writable.prototype.write))
-
-/**
- * Sends a file from memory. In parts, so that a slow connection still counts as an active one.
- *
- * @returns what to call after the answer: the request holds the bytes no longer, if all parts were sent
- */
-const sendFromMemory = (file: FileInMemory, req: ClientRequest, http: typeof import('http')) => {
+/** Sends a file from memory. In parts, so that a slow connection still counts as an active one. */
+const sendFromMemory = (file: Buffer, req: ClientRequest) => {
 	const PART_SIZE = 64 * 1024
-	file.holders++
-	let waiting = 0
-	for (let start = 0; start < file.bytes.length; start += PART_SIZE) {
-		waiting++
-		req.write(file.bytes.subarray(start, start + PART_SIZE), error => {
-			if (!error && isPlainRequest(req, http)) {
-				waiting--
-			}
-		})
+	for (let start = 0; start < file.length; start += PART_SIZE) {
+		req.write(file.subarray(start, start + PART_SIZE))
 	}
 
 	req.end()
-	return () => {
-		if (!waiting) {
-			file.holders--
-		}
-	}
 }
 
 /** Where a redirect leads. Throws if the address is broken or goes from https to http, which browsers refuse too. */
@@ -1480,11 +1447,9 @@ export const uploadWithNodeHttp = async (
 	const httpModule = parsedUrl.protocol === 'https:' ? await import('https') : await import('http')
 
 	// Get file size for Content-Length header (required for Node.js streaming)
-	const fileSize = memory ? memory.bytes.length : (await fs.stat(filePath)).size
-	const http = await loadHttp()
+	const fileSize = memory ? memory.length : (await fs.stat(filePath)).size
 
 	return new Promise((resolve, reject) => {
-		let afterAnswer: (() => void) | undefined
 		/** A file in memory is read already. */
 		let hasReadAll = () => true
 		const req = httpModule.request(
@@ -1503,15 +1468,16 @@ export const uploadWithNodeHttp = async (
 			res => {
 				// an answer that breaks off has no end
 				res.on('error', reject)
-				res.on('end', () => {
-					afterAnswer?.()
-					// a host can answer before it has the whole file, and then nobody needs the rest. After the last
-					// byte the connection can be used again, but its answer can come before `req.writableFinished` is set
+				// a host can answer before it has the whole file, and then nobody needs the rest. After the last
+				// byte the connection can be used again, but its answer can come before `req.writableFinished` is set
+				const stopSending = () => {
 					const hasSentAll = hasReadAll() && !req.writableLength
 					if (!hasSentAll) {
 						req.destroy()
 					}
-				})
+				}
+
+				res.on('end', stopSending)
 
 				// Handle redirects (3xx)
 				if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
@@ -1522,6 +1488,7 @@ export const uploadWithNodeHttp = async (
 					} catch (error) {
 						// nothing catches what this callback throws
 						reject(error)
+						stopSending()
 						return
 					}
 
@@ -1538,6 +1505,7 @@ export const uploadWithNodeHttp = async (
 							redirectCount + 1
 						)
 					)
+					stopSending()
 					return
 				}
 
@@ -1560,7 +1528,7 @@ export const uploadWithNodeHttp = async (
 		})
 
 		if (memory) {
-			afterAnswer = sendFromMemory(memory, req, http)
+			sendFromMemory(memory, req)
 			return
 		}
 
@@ -1702,7 +1670,7 @@ export const getWAUploadToServer = (
 	refreshMediaConn: (force: boolean) => Promise<MediaConnInfo>
 ): WAMediaUploadFunction => {
 	const send = async (
-		file: string | FileInMemory,
+		file: string | Buffer,
 		{ mediaType, fileEncSha256B64, timeoutMs, newsletter }: Parameters<WAMediaUploadFunction>[1]
 	): ReturnType<WAMediaUploadFunction> => {
 		const agent = fetchAgent ?? options?.agent

@@ -135,6 +135,17 @@ describe('an upload when a host fails while it answers', () => {
 			expect(connections[0]!.destroyed).toBe(true)
 		})
 
+		it.each([
+			['a redirect', 'https://two.example.com/a'],
+			['a redirect to a broken address', 'https://[']
+		])('stops sending after %s that is not finished either', async (_, location) => {
+			answerEarly = socket =>
+				void socket.write(`HTTP/1.1 307 Temporary Redirect\r\nLocation: ${location}\r\nContent-Length: 100\r\n\r\n{`)
+			await expect(upload(false, bigFile)).resolves.toMatchObject({ directPath: '/a' })
+			expect(connections).toHaveLength(2)
+			expect(connections[0]!.destroyed).toBe(true)
+		})
+
 		it('still reads the whole answer', async () => {
 			answerEarly = socket => {
 				socket.write('HTTP/1.1 200 OK\r\nContent-Length: 24\r\n\r\n{"direct_path"')

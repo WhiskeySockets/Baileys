@@ -5,12 +5,16 @@ import * as http from 'http'
 import * as https from 'https'
 import * as net from 'net'
 import { join } from 'path'
-import * as tls from 'tls'
 import type { SocketConfig } from '../../Types'
 import { canFreeBytes, freeBytes } from '../../Utils/media-stream'
 import { prepareWAMessageMedia } from '../../Utils/messages'
 import { encryptedStream, getWAUploadToServer } from '../../Utils/messages-media'
-import { MAX_FILE_IN_MEMORY, MAX_FILES_IN_MEMORY, takeUploadMemory } from '../../Utils/upload-memory'
+import {
+	getEncryptedLength,
+	MAX_FILE_IN_MEMORY,
+	MAX_FILES_IN_MEMORY,
+	takeUploadMemory
+} from '../../Utils/upload-memory'
 
 const logger = {
 	level: 'silent',
@@ -130,22 +134,35 @@ describe('uploads', () => {
 		})
 	}
 
+	const listenWithoutTls = async (handler = answer) => {
+		await listen(http.createServer(handler))
+		agent = new https.Agent()
+		const { port } = server.address() as net.AddressInfo
+		Object.assign(agent, { createConnection: () => net.connect(port, '127.0.0.1') })
+	}
+
 	type Write = (data: Uint8Array | string, ...rest: never[]) => boolean
 
-	/** Wraps `write` of a request or socket as tools that record requests do. */
-	const record = (target: { write: Write }, seen: Uint8Array[]) => {
-		const { write } = target
-		target.write = function (this: unknown, data, ...rest) {
+	/** Wraps `write` of a request or socket as tools that record requests do. Gives a function that undoes it. */
+	const record = (target: object, seen: Uint8Array[]) => {
+		const own = Object.getOwnPropertyDescriptor(target, 'write')
+		const { write } = target as { write: Write }
+		;(target as { write: Write }).write = function (this: unknown, data, ...rest) {
 			if (typeof data !== 'string') seen.push(data)
 			return write.call(this, data, ...rest)
 		}
+
+		return () => {
+			delete (target as { write?: Write }).write
+			if (own) Object.defineProperty(target, 'write', own)
+		}
 	}
 
-	itOnNode.each([
+	it.each([
 		[
-			'the socket',
+			"the agent's socket",
 			(seen: Uint8Array[]) => {
-				const { createConnection } = agent as unknown as { createConnection: (...args: unknown[]) => tls.TLSSocket }
+				const { createConnection } = agent as unknown as { createConnection: (...args: unknown[]) => net.Socket }
 				Object.assign(agent, {
 					createConnection: (...args: unknown[]) => {
 						const socket = createConnection.apply(agent, args)
@@ -153,32 +170,23 @@ describe('uploads', () => {
 						return socket
 					}
 				})
+				return () => {}
 			}
 		],
-		['every socket', (seen: Uint8Array[]) => record(net.Socket.prototype as { write: Write }, seen)],
-		['every request', (seen: Uint8Array[]) => record(http.ClientRequest.prototype as { write: Write }, seen)]
-	])('leaves the file alone when something else sees it: a wrapper of %s', async (_, wrap) => {
-		await listenWithTls()
+		['every socket', (seen: Uint8Array[]) => record(net.Socket.prototype, seen)],
+		['every request', (seen: Uint8Array[]) => record(http.OutgoingMessage.prototype, seen)]
+	])('keeps the bytes that a wrapper of %s saw', async (_, wrap) => {
+		await (process.versions.bun ? listenWithoutTls() : listenWithTls())
 		const seen: Uint8Array[] = []
-		wrap(seen)
+		const undo = wrap(seen)
 		try {
-			const released = await countReleased(() => send(randomBytes(300_000)))
-			// only the encrypted part that the file is made of
-			expectReleased(released, 300_000, 301_000)
-			expect(sha256(Buffer.concat(seen))).toEqual(sha256(received[0]!))
+			await send(randomBytes(300_000))
 		} finally {
-			// both only inherit it
-			delete (net.Socket.prototype as { write?: Write }).write
-			delete (http.ClientRequest.prototype as { write?: Write }).write
+			undo()
 		}
-	})
 
-	const listenWithoutTls = async (handler = answer) => {
-		await listen(http.createServer(handler))
-		agent = new https.Agent()
-		const { port } = server.address() as net.AddressInfo
-		Object.assign(agent, { createConnection: () => net.connect(port, '127.0.0.1') })
-	}
+		expect(sha256(Buffer.concat(seen))).toEqual(sha256(received[0]!))
+	})
 
 	/** Whether the upload that `work` starts goes through a temporary file. Checks that none is left. */
 	const usesDisk = async (work: () => Promise<unknown>) => {
@@ -198,7 +206,7 @@ describe('uploads', () => {
 		return paths.length > 0
 	}
 
-	itOnNode('sends a small Buffer from memory and frees it after the answer', async () => {
+	itOnNode('sends a small Buffer from memory and frees the parts it is encrypted in', async () => {
 		await listenWithTls()
 		const document = randomBytes(300_000)
 		const hash = sha256(document)
@@ -206,11 +214,10 @@ describe('uploads', () => {
 			expect(await usesDisk(() => send(document))).toBe(!canFreeBytes)
 		})
 		expect(sha256(document)).toEqual(hash)
-		// the encrypted part and the file made of it
-		expectReleased(released, 600_000, 601_000)
+		expectReleased(released, 300_000, 301_000)
 	})
 
-	it('sends a file from memory again when the first server fails, and only then frees it', async () => {
+	it('sends a file from memory again when the first server fails', async () => {
 		let requests = 0
 		await listenWithoutTls((req, res) => {
 			if (++requests === 1) {
@@ -238,19 +245,6 @@ describe('uploads', () => {
 		await send(randomBytes(200_000))
 	})
 
-	itOnNode('frees a file from memory after a redirect too', async () => {
-		await listenWithTls((req, res) => {
-			if (req.url!.startsWith('/moved')) {
-				answer(req, res)
-			} else {
-				req.resume()
-				req.on('end', () => res.writeHead(307, { location: '/moved' }).end())
-			}
-		})
-		const released = await countReleased(() => send(randomBytes(300_000)))
-		expectReleased(released, 600_000, 601_000)
-	})
-
 	it('gives the memory back when all servers fail', async () => {
 		await listenWithoutTls((req, res) => {
 			req.resume()
@@ -273,7 +267,7 @@ describe('uploads', () => {
 		return taken.length
 	}
 
-	const allPlaces = canFreeBytes ? MAX_FILES_IN_MEMORY / MAX_FILE_IN_MEMORY : 0
+	const allPlaces = canFreeBytes ? Math.floor(MAX_FILES_IN_MEMORY / getEncryptedLength(MAX_FILE_IN_MEMORY)) : 0
 
 	it('gives the memory back each time a server breaks off in the middle of its answer', async () => {
 		await listenWithoutTls((req, res) => {
@@ -330,14 +324,25 @@ describe('uploads', () => {
 		await listenWithoutTls()
 		expect(await usesDisk(() => send(randomBytes(MAX_FILE_IN_MEMORY + 1)))).toBe(true)
 
-		const taken = Array.from({ length: MAX_FILES_IN_MEMORY / MAX_FILE_IN_MEMORY }, () =>
-			takeUploadMemory(MAX_FILE_IN_MEMORY)
-		)
+		const taken: (() => void)[] = []
+		for (const length of [MAX_FILE_IN_MEMORY, 1000]) {
+			for (let giveBack; (giveBack = takeUploadMemory(length)); ) taken.push(giveBack)
+		}
+
 		received = []
 		expect(await usesDisk(() => send(randomBytes(1000)))).toBe(true)
-		taken.forEach(giveBack => giveBack?.())
+		taken.forEach(giveBack => giveBack())
 		received = []
 		expect(await usesDisk(() => send(randomBytes(1000)))).toBe(!canFreeBytes)
+	})
+
+	it('counts what a file takes once it is encrypted', () => {
+		if (!canFreeBytes) return
+		const taken: (() => void)[] = []
+		for (let giveBack; (giveBack = takeUploadMemory(16)); ) taken.push(giveBack)
+		taken.forEach(giveBack => giveBack())
+		// 16 bytes, a block of padding and 10 bytes of the MAC
+		expect(taken).toHaveLength(Math.floor(MAX_FILES_IN_MEMORY / 42))
 	})
 
 	it("gives an app's own upload function the path of a file", async () => {
@@ -349,12 +354,6 @@ describe('uploads', () => {
 			return upload(path, options)
 		})
 		expect(size).toBe(1018)
-	})
-
-	itOnNode('leaves the file alone when the agent opens connections of its own', async () => {
-		await listenWithoutTls()
-		const released = await countReleased(() => send(randomBytes(300_000)))
-		expectReleased(released, 300_000, 301_000)
 	})
 })
 
