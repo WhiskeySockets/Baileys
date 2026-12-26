@@ -132,7 +132,6 @@ import {
 	resolveTcTokenJid,
 	shouldSendNewTcToken
 } from '../Utils/tc-token-utils'
-import { TtlCache } from '../Utils/ttl-cache'
 import { getContextInfo, toWireContent } from '../Utils/wire-content'
 import {
 	areJidsSameUser,
@@ -478,7 +477,10 @@ export const makeMessagesSocket = (
 	/** scheduled messages waiting to be revealed or posted, and reveal keys that came before their message */
 	const scheduledMessageCache: CacheStore =
 		config.scheduledMessageCache ||
-		new TtlCache<string | PendingScheduledMessage>({ stdTTL: SCHEDULED_MESSAGE_RETENTION_SECONDS })
+		(new NodeCache<string | PendingScheduledMessage>({
+			stdTTL: SCHEDULED_MESSAGE_RETENTION_SECONDS,
+			useClones: false
+		}) as CacheStore)
 
 	// Initialize message retry manager if enabled
 	const messageRetryManager = enableRecentMessageCache
