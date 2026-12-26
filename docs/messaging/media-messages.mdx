@@ -63,6 +63,14 @@ Set `ptv: true` to send the video as a video note (circle video).
       </Tab>
     </Tabs>
   </Frame>
+  <Frame caption="Video note">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/video-note/android-light.webp" alt="A round video with a play button and its length" width="360" height="256" />
+        <img className="hidden dark:block" src="/images/messages/video-note/android-dark.webp" alt="A round video with a play button and its length" width="360" height="256" />
+      </Tab>
+    </Tabs>
+  </Frame>
 </div>
 
 ```typescript
@@ -208,6 +216,17 @@ await sock.sendMessage(
 ### Sticker message
 
 Stickers are `.webp` files. Baileys reads the WebP header and sets `isAnimated` for animated stickers, whether you pass a `Buffer`, a `url` or a `stream`. Pass `isAnimated` yourself to override the detection. For animated stickers, Baileys also computes `firstFrameSidecar` and `firstFrameLength` while encrypting, so a recipient can verify and show the first frame before the whole sticker downloads. Channel media is sent unencrypted and carries none.
+
+<div className="wa-pictures">
+  <Frame caption="Sticker">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/sticker/android-light.webp" alt="A sticker of a smiling mug, without a bubble around it" width="360" height="166" />
+        <img className="hidden dark:block" src="/images/messages/sticker/android-dark.webp" alt="A sticker of a smiling mug, without a bubble around it" width="360" height="166" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(

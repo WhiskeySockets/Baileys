@@ -61,6 +61,14 @@ Quando a imagem é um JPEG progressivo com pelo menos três scans, o Baileys cal
       </Tab>
     </Tabs>
   </Frame>
+  <Frame caption="Recado de vídeo">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/video-note/android-light.webp" alt="Um vídeo redondo com o botão de reproduzir e a duração" width="360" height="256" />
+        <img className="hidden dark:block" src="/images/messages/video-note/android-dark.webp" alt="Um vídeo redondo com o botão de reproduzir e a duração" width="360" height="256" />
+      </Tab>
+    </Tabs>
+  </Frame>
 </div>
 
 ```typescript
@@ -206,6 +214,17 @@ await sock.sendMessage(
 ### Figurinha
 
 Figurinhas são arquivos `.webp`. O Baileys lê o cabeçalho WebP e define `isAnimated` para figurinhas animadas, seja um `Buffer`, uma `url` ou um `stream`. Passe `isAnimated` você mesmo para substituir a detecção. Para figurinhas animadas, o Baileys também calcula `firstFrameSidecar` e `firstFrameLength` durante a criptografia, para que quem recebe possa verificar e mostrar o primeiro quadro antes de baixar a figurinha inteira. A mídia de canais é enviada sem criptografia e não carrega nenhum.
+
+<div className="wa-pictures">
+  <Frame caption="Figurinha">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/sticker/android-light.webp" alt="Uma figurinha de uma caneca sorrindo, sem balão em volta" width="360" height="166" />
+        <img className="hidden dark:block" src="/images/messages/sticker/android-dark.webp" alt="Uma figurinha de uma caneca sorrindo, sem balão em volta" width="360" height="166" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(
