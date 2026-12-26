@@ -3791,7 +3791,8 @@ export const makeMessagesSocket = (
 				}
 
 				const parent = association?.parent
-				const parentKey = parent ? ('key' in parent ? parent.key : parent) : albumParentKey
+				const stickerReactionKey = 'stickerReaction' in content ? content.stickerReaction.key : undefined
+				const parentKey = parent ? ('key' in parent ? parent.key : parent) : (albumParentKey ?? stickerReactionKey)
 				let associationType: number | undefined
 				if (association) {
 					const { type } = association
