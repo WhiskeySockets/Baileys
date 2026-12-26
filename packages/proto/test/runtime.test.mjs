@@ -8,9 +8,10 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { runInNewContext } from 'node:vm'
+import protobufFull from 'protobufjs'
 import protobuf from 'protobufjs/minimal.js'
 import { proto } from '../index.js'
-import { generateIndexJs } from '../scripts/codegen.mjs'
+import { generateIndexJs, HOT_TYPES } from '../scripts/codegen.mjs'
 
 const { BufferWriter, Reader, Writer, util } = protobuf
 const hex = bytes => Buffer.from(bytes).toString('hex')
@@ -36,6 +37,28 @@ describe('generated file', () => {
 		} finally {
 			rmSync(directory, { recursive: true, force: true })
 		}
+	})
+})
+
+describe('types with a fast path', () => {
+	it('have code of their own, and exist in the schema', () => {
+		const schema = protobufFull.loadSync(file('../WAProto.proto'))
+		const lines = readFileSync(file('../index.js'), 'utf8').split('\n')
+		const missing = []
+		for (const [path, names] of HOT_TYPES) {
+			const type = schema.lookup(`.${path}`)
+			if (type?.fullName !== `.${path}`) {
+				missing.push(path)
+				continue
+			}
+			const line = lines.find(line => line.startsWith(`${path}=$M(`))
+			assert.ok(line.includes('(codec,M,fields,byId,byName)=>'), `${path} has no fast path`)
+			for (const name of names ?? []) if (!type.fields[name]) missing.push(`${path}.${name}`)
+		}
+		assert.ok(missing.length < HOT_TYPES.size / 2, `most of HOT_TYPES is missing: ${missing.join(', ')}`)
+		// A few are not an error: WhatsApp may remove or rename one any day, and only speed is lost then. The daily
+		// update has to go through. GitHub shows this line as a warning on the pull request.
+		if (missing.length) console.log(`::warning file=packages/proto/scripts/codegen.mjs::HOT_TYPES names what the schema does not have: ${missing.join(', ')}. Remove or rename it there.`)
 	})
 })
 
@@ -346,6 +369,46 @@ describe('decode()', () => {
 				util.recursionLimit = limit
 				Reader.recursionLimit = readerLimit
 			}
+		}
+	})
+})
+
+describe("a caller's own Reader or Writer", () => {
+	// `ExtendedTextMessage` has a fast path, `DeviceProps` has none.
+	const cases = [
+		[proto.Message, { extendedTextMessage: { text: 'secret' } }, message => message.extendedTextMessage.text],
+		[proto.DeviceProps, { os: 'secret' }, message => message.os]
+	]
+
+	it('decides what decode() returns', () => {
+		class Redacting extends protobuf.BufferReader {
+			string() {
+				super.string()
+				return 'redacted'
+			}
+		}
+		for (const [type, message, text] of cases) {
+			const bytes = type.encode(message).finish()
+			assert.equal(text(type.decode(new Redacting(bytes))), 'redacted')
+			const reader = Reader.create(bytes)
+			reader.string = () => (Reader.prototype.bytes.call(reader), 'redacted')
+			assert.equal(text(type.decode(reader)), 'redacted')
+			assert.equal(text(type.decode(Reader.create(bytes))), 'secret')
+		}
+	})
+
+	it('decides what encode() writes', () => {
+		class Redacting extends BufferWriter {
+			string() {
+				return super.string('redacted')
+			}
+		}
+		for (const [type, message, text] of cases) {
+			assert.equal(text(type.decode(type.encode(message, new Redacting()).finish())), 'redacted')
+			const writer = Writer.create()
+			writer.string = () => BufferWriter.prototype.string.call(writer, 'redacted')
+			assert.equal(text(type.decode(type.encode(message, writer).finish())), 'redacted')
+			assert.equal(text(type.decode(type.encode(message, Writer.create()).finish())), 'secret')
 		}
 	})
 })

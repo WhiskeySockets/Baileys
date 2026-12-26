@@ -145,11 +145,14 @@ const INTEGERS = {
 Object.assign(INTEGERS, { sint32: INTEGERS.int32, sfixed32: INTEGERS.int32, fixed32: INTEGERS.uint32 })
 Object.assign(INTEGERS, { sint64: INTEGERS.int64, sfixed64: INTEGERS.int64, fixed64: INTEGERS.uint64 })
 
+// Also the hashes that decode() makes of 64-bit keys.
+const LONG_KEYS = [0, 5, '-9223372036854775808', '18446744073709551615', ...[1, -2, 2 ** 40].map(value => minimal.util.longToHash(Long.fromNumber(value)))]
+
 function randomValue(field, depth, wrong) {
 	if (wrong && chance(0.3)) return pick(WRONG)
 	if (field.resolvedType instanceof protobuf.Enum) {
 		const [name, value] = pick(Object.entries(field.resolvedType.values))
-		return chance(0.1) ? 9999 : wrong && chance(0.5) ? name : value
+		return chance(0.1) ? pick([9999, -0]) : wrong && chance(0.5) ? name : value
 	}
 	if (field.resolvedType) return randomObject(field.resolvedType, depth + 1, wrong)
 	switch (field.type) {
@@ -168,7 +171,7 @@ function randomObject(type, depth = 0, wrong = false, count = pick([0, 1, 2, 3, 
 		if (!field || (depth > 3 && isMessage(field))) continue
 		const value = () => randomValue(field, depth, wrong)
 		if (field.map) {
-			const key = () => (field.keyType === 'string' ? pick(['a', '', '__proto__', 'constructor']) : pick([0, 5, 4294967295]))
+			const key = () => pick(field.keyType === 'string' ? ['a', '', '__proto__', 'constructor'] : field.keyType === 'bool' ? ['false', 'true', 0] : field.keyType.endsWith('64') ? LONG_KEYS : [0, 5, 4294967295])
 			object[field.name] = Object.fromEntries(Array.from({ length: int(3) }, () => [key(), value()]))
 		} else object[field.name] = field.repeated && !(wrong && chance(0.2)) ? Array.from({ length: int(4) }, value) : value()
 	}
@@ -485,7 +488,7 @@ describe('index.js against protobufjs-cli output', () => {
 		for (const type of types) {
 			for (const field of type.fieldsArray.filter(field => field.map)) {
 				maps++
-				const key = field.keyType === 'string' ? [10, 1, 97] : WIRE[field.keyType] ? [13, 7, 0, 0, 0] : [8, 7]
+				const key = field.keyType === 'string' ? [10, 1, 97] : WIRE[field.keyType] ? [8 + WIRE[field.keyType], 7, ...Array(WIRE[field.keyType] === 1 ? 7 : 3).fill(0)] : [8, 7]
 				const value = [16 + (isMessage(field) ? 2 : (WIRE[field.type] ?? 0)), ...(isMessage(field) ? [0] : WIRE[field.type] === 2 ? [1, 65] : Array(WIRE[field.type] ? (WIRE[field.type] === 1 ? 8 : 4) : 1).fill(1))]
 				for (const entry of [[], key, value, [...key, ...value]]) {
 					const bytes = Buffer.from([...varint(field.id * 8 + 2), entry.length, ...entry])
@@ -570,6 +573,66 @@ describe('index.js against protobufjs-cli output', () => {
 			}, input)
 			same(type, 'decode, toObject and encode', cls => [cls.toObject(cls.decode(inside), OPTIONS[3]), cls.encode(cls.decode(inside)).finish()], input)
 		}
+	})
+
+	// A caller's own Reader or Writer, to check or change values: it has to see every call it saw before, and what it
+	// returns has to count. As a subclass, and as an instance with methods of its own.
+	const spy = (object, log, change) => {
+		const methods = new Set()
+		for (let proto = Object.getPrototypeOf(object); proto !== Object.prototype; proto = Object.getPrototypeOf(proto)) {
+			for (const key of Object.getOwnPropertyNames(proto)) if (key !== 'constructor' && typeof object[key] === 'function') methods.add(key)
+		}
+		const spies = {}
+		for (const key of methods) {
+			const method = object[key]
+			spies[key] = function (...args) {
+				log.push(`${key}(${args.map(arg => (typeof arg === 'function' ? 'function' : show(arg)))})`)
+				return change(key, args, changed => method.apply(this, changed))
+			}
+		}
+		return spies
+	}
+	const spied = (object, how, log, change) => {
+		const spies = spy(object, log, change)
+		return how === 'subclass' ? Object.setPrototypeOf(object, Object.assign(Object.create(Object.getPrototypeOf(object)), spies)) : Object.assign(object, spies)
+	}
+	const changeRead = (key, args, call) => (key === 'string' ? `${call(args)}!` : key === 'bool' ? !call(args) : call(args))
+	const changeWritten = (key, args, call) => call(key === 'string' ? [`${args[0]}!`] : key === 'bool' ? [!args[0]] : args)
+
+	forEveryType('calls the same methods of a Reader or Writer of the caller, and uses what they return', (type, seed) => {
+		const { Reader, BufferReader, Writer, BufferWriter } = minimal
+		state = seed
+		const how = pick(['subclass', 'instance'])
+		const inputs = [randomWire(type), damage(randomWire(type))].map(bytes => [Buffer.from(bytes), pick([Reader, BufferReader]), pick([undefined, 1000 * 8 + 4])])
+		for (const [bytes, Base, group] of inputs) {
+			for (const length of [undefined, bytes.length]) {
+				same(type, `decode with a ${how} of ${Base.name}`, cls => {
+					const log = []
+					const reader = spied(new Base(Buffer.concat([bytes, Buffer.from(length === undefined ? [] : [1, 2])])), how, log, changeRead)
+					return [run(() => cls.decode(reader, length, group)), reader.pos, reader.len, log]
+				}, () => bytes)
+			}
+		}
+		const make = () => {
+			state = seed
+			return randomObject(type)
+		}
+		for (const Base of [Writer, BufferWriter]) {
+			same(type, `encode with a ${how} of ${Base.name}`, cls => {
+				const log = []
+				const writer = spied(new Base(), how, log, changeWritten)
+				return [cls.encode(make(), writer) === writer, writer.finish(), log]
+			}, make)
+		}
+	})
+
+	forEveryType('stops at the end of a group, as protobufjs does for the ones it reads itself', (type, seed) => {
+		state = seed
+		const bytes = Buffer.from([...randomWire(type), ...varint(1000 * 8 + 4), 1, 2, 3])
+		same(type, 'decode', cls => {
+			const reader = minimal.Reader.create(bytes)
+			return [cls.decode(reader, undefined, 1000 * 8 + 4), reader.pos, reader.len]
+		}, () => bytes)
 	})
 
 	it('still has the same kinds after all of them were used', sameKinds)

@@ -23,7 +23,7 @@ const ONEOF = 8
 // which is used once per connection, or for ProtocolMessage with its many nested types.
 // For large types the set names the fields worth a `case` when decoding (a function too large is never
 // optimized); the others go through the shared code.
-const HOT_TYPES = new Map([
+export const HOT_TYPES = new Map([
 	['proto.Message', new Set([
 		'conversation', 'senderKeyDistributionMessage', 'imageMessage', 'extendedTextMessage',
 		'documentMessage', 'audioMessage', 'videoMessage', 'protocolMessage', 'stickerMessage',

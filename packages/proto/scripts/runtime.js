@@ -684,8 +684,9 @@ function _setKey(map, key, value) {
 
 // decode() for everything but a plain `decode(bytes)`: with a length, from a protobufjs Reader or an array,
 // or from a Buffer of another realm, which is no `Uint8Array` here.
-function _decodeFrom(codec, r, l, depth) {
+function _decodeFrom(codec, r, l, e, depth) {
 	if (!(r instanceof $Reader)) r = $Reader.create(r);
+	if (e !== undefined || !_isStockReader(r)) return _decodeWith(codec, r, l, e, depth);
 	const end = _limit(r.pos, l, r.len);
 	const m = codec.decode(Array.isArray(r.buf) ? Uint8Array.from(r.buf) : r.buf, r.pos, end, depth);
 	r.pos = end;
@@ -696,6 +697,107 @@ function _limit(pos, l, len) {
 	const end = l === undefined ? len : pos + l;
 	if (!(end >= pos && end <= len)) throw _oob(pos, l, len);
 	return end;
+}
+
+// --- A Reader or Writer of the caller's own ---
+// The code above works on the bytes themselves. A program can also pass an instance of its own subclass, or one
+// with methods it replaced, to check or change values. Those methods have to be called for every field, in the
+// order of protobufjs-cli's code. This is only for them: it is slower.
+
+// The Reader and Writer methods, by type code.
+const _METHOD = ["double", "float", "int32", "uint32", "sint32", "int64", "uint64", "sint64", "fixed32", "sfixed32", "fixed64", "sfixed64", "bool", "string", "bytes", "int32"];
+const _ownKeys = o => Object.getOwnPropertyNames(o).length;
+const _readerKeys = _ownKeys(new $Reader([])), _writerKeys = _ownKeys(new $Writer()), _encodedKeys = _ownKeys(new Encoded(null));
+
+// Whether `r` is just as protobufjs creates it. An additional property may be a replaced method.
+function _isStockReader(r) {
+	const type = Object.getPrototypeOf(r);
+	return (type === $protobuf.BufferReader.prototype || type === $Reader.prototype) && _ownKeys(r) === _readerKeys;
+}
+
+function _isStockWriter(w) {
+	const type = Object.getPrototypeOf(w), keys = _ownKeys(w);
+	// _toWriter() adds the properties of a Writer.
+	if (type === Encoded.prototype) return keys === _encodedKeys || keys === _encodedKeys + _writerKeys;
+	return (type === $protobuf.BufferWriter.prototype || type === $Writer.prototype) && keys === _writerKeys;
+}
+
+function _encodeWith(codec, m, w, depth) {
+	if (depth > $util.recursionLimit) throw Error("max depth exceeded");
+	// Without fields, protobufjs takes anything here, null included.
+	if (codec.ordered.length === 0) return w;
+	for (const f of codec.isPlain(m) ? _fieldsOf(m, codec.byName) : codec.ordered) {
+		const { name, tc, tag, flags } = f, v = m[name];
+		if (v == null || !(flags & REPEATED || hasOwn.call(m, name))) continue;
+		if (flags & PACKED) {
+			if (!v.length) continue;
+			w.uint32(tag).fork();
+			for (let i = 0; i < v.length; i++) w[_METHOD[tc]](v[i]);
+			w.ldelim();
+		} else if (flags & REPEATED) {
+			for (let i = 0; i < v.length; i++) _encodeValueWith(f, tc, tag, v[i], w, depth);
+		} else if (tc === 17) {
+			for (const key of Object.keys(v)) {
+				w.uint32(tag).fork().uint32(8 | _WIRE[f.keyType])[_METHOD[f.keyType]](key);
+				_encodeValueWith(f, f.valueType, 16 | _WIRE[f.valueType], v[key], w, depth).ldelim();
+			}
+		} else _encodeValueWith(f, tc, tag, v, w, depth);
+	}
+	return w;
+}
+
+function _encodeValueWith(f, tc, tag, v, w, depth) {
+	return tc === 16 ? _codec(f).Message.encode(v, w.uint32(tag).fork(), depth + 1).ldelim() : w.uint32(tag)[_METHOD[tc]](v);
+}
+
+// `e` is the tag that ends a group.
+function _decodeWith(codec, r, l, e, depth) {
+	if (depth > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+	const outer = r.len, end = l === undefined ? outer : r.pos + l;
+	if (end > outer) throw RangeError("index out of range");
+	if (l !== undefined) r.len = end;
+	const m = new codec.Message();
+	while (r.pos < end) {
+		const tag = r.uint32();
+		if (tag === e) break;
+		const f = codec.byId[tag >>> 3];
+		if (f === undefined) {
+			r.skipType(tag & 7, depth);
+			continue;
+		}
+		const { name, tc } = f;
+		if (tc === 17) {
+			let key = _entryDefault(f.keyType), value = _entryDefault(f.valueType);
+			_eachWith(r, end, () => {
+				const inner = r.uint32();
+				if (inner >>> 3 === 1) key = r[_METHOD[f.keyType]]();
+				else if (inner >>> 3 === 2) value = _decodeValueWith(f, f.valueType, r, depth);
+				else r.skipType(inner & 7, depth);
+			});
+			_setKey(m[name], typeof key === "object" ? $util.longToHash(key) : key, value);
+		} else if (!(f.flags & REPEATED)) m[name] = _decodeValueWith(f, tc, r, depth);
+		else if ((tag & 7) === 2 && _WIRE[tc] !== 2) _eachWith(r, end, () => m[name].push(r[_METHOD[tc]]()));
+		else m[name].push(_decodeValueWith(f, tc, r, depth));
+	}
+	if (l !== undefined) {
+		if (r.pos !== end) throw RangeError("index out of range");
+		r.len = outer;
+	}
+	return m;
+}
+
+// Reads a length and calls `read` until that many bytes are used up.
+function _eachWith(r, end, read) {
+	const inner = r.uint32() + r.pos;
+	if (inner > r.len) throw RangeError("index out of range");
+	r.len = inner;
+	while (r.pos < inner) read();
+	if (r.pos !== inner) throw RangeError("index out of range");
+	r.len = end;
+}
+
+function _decodeValueWith(f, tc, r, depth) {
+	return tc === 16 ? _codec(f).Message.decode(r, r.uint32(), undefined, depth + 1) : r[_METHOD[tc]]();
 }
 
 // --- Conversion from and to plain objects ---
@@ -741,8 +843,9 @@ function _fromPlain(f, tc, v, depth, owner) {
 			return out;
 		}
 		case 15: {
-			if (typeof v === "number") return v;
 			const values = _enum(f);
+			// protobufjs-cli's code compares with the known values, which turns -0 into 0 where that is one.
+			if (typeof v === "number") return v === 0 && 1 / v < 0 && values[0] !== undefined ? 0 : v;
 			if (typeof v === "string" && hasOwn.call(values, v)) return values[v];
 			// protobufjs ignores an unknown name in a single field and takes the first value in a repeated one.
 			return f.flags & REPEATED ? f.first : undefined;
@@ -941,6 +1044,7 @@ function $M(fullName, list, oneofs, specialized) {
 	};
 
 	Message.encode = function encode(m, w, q) {
+		if (w && !_isStockWriter(w)) return _encodeWith(use(), m, w, q === undefined ? 0 : q);
 		const start = _ep;
 		try {
 			use().enc(m, q === undefined ? 0 : q);
@@ -953,7 +1057,7 @@ function $M(fullName, list, oneofs, specialized) {
 
 	Message.decode = function decode(r, l, e, n) {
 		if (n === undefined) n = 0;
-		return l === undefined && r instanceof Uint8Array ? use().decode(r, 0, r.length, n) : _decodeFrom(use(), r, l, n);
+		return l === undefined && r instanceof Uint8Array ? use().decode(r, 0, r.length, n) : _decodeFrom(use(), r, l, e, n);
 	};
 
 	// Without fields, protobufjs takes anything here.
@@ -1004,6 +1108,9 @@ function _buildCodec(Message, fullName, parsed, oneofs, specialized) {
 		Message,
 		isPlain,
 		containers,
+		ordered,
+		byId,
+		byName,
 		make: () => new Message(),
 		// Writes the fields of `m` into the scratch buffer.
 		enc(m, depth) {
