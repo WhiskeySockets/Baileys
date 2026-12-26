@@ -17,6 +17,7 @@ import {
 import {
 	type AuthenticationCreds,
 	type DisconnectInitiator,
+	type KeyPair,
 	type LIDMapping,
 	type MediaConnInfo,
 	type NewChatMessageCapInfo,
@@ -45,7 +46,6 @@ import {
 	generateRegistrationNode,
 	getCodeFromWSError,
 	getErrorCodeFromStreamError,
-	getNextPreKeysNode,
 	getPairingCodePlatform,
 	getPreKeys,
 	makeEventBuffer,
@@ -58,6 +58,7 @@ import {
 import { LiveMap } from '../Utils/live-map'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
+import { countMissingPreKeys, getPreKeysNodeWith, prepareKeyPairs } from '../Utils/pre-key-batch'
 import { makePreKeyDigestCheck, reserveRepairPreKeyIds } from '../Utils/prekey-digest'
 import {
 	assertNodeErrorFree,
@@ -923,7 +924,20 @@ export const makeSocket = (config: SocketConfig) => {
 	}
 
 	// WAWeb has no time throttle here; the server drives uploads via PreKeyLow notifications.
-	let uploadPreKeysPromise: Promise<void> | null = null
+	/** Resolves with false if it was a repair that is no longer needed, so nothing was uploaded. */
+	let uploadPreKeysPromise: Promise<boolean> | null = null
+	/** the connection for which that upload was started */
+	let uploadPreKeysConnection: number | undefined
+
+	// The next connection may use the same store and give out the same IDs. A connection that
+	// ended while its keys were made must not save them after that.
+	const assertPreKeysConnection = (connection: number) => {
+		if (connection !== connectionGeneration) {
+			throw new Boom('connection ended before its pre-keys were made, deferring to reconnect', {
+				statusCode: DisconnectReason.connectionClosed
+			})
+		}
+	}
 
 	/**
 	 * Generates and uploads a batch of one-time pre-keys to the server.
@@ -933,11 +947,20 @@ export const makeSocket = (config: SocketConfig) => {
 	 * Only one upload runs at a time: a call made while one is in flight
 	 * waits for it instead of starting another.
 	 */
-	const uploadPreKeys = async (count = INITIAL_PREKEY_COUNT) => {
+	const uploadPreKeys = async (count = INITIAL_PREKEY_COUNT): Promise<void> => {
 		if (uploadPreKeysPromise) {
 			logger.debug('Pre-key upload already in progress, waiting for completion')
-			await uploadPreKeysPromise
-			return
+			const connection = connectionGeneration
+			const isOfThisConnection = uploadPreKeysConnection === connection
+			try {
+				if (await uploadPreKeysPromise) return
+			} catch (err) {
+				if (isOfThisConnection) throw err
+			}
+
+			// it was dropped, or its connection ended, and the keys are still needed if this connection goes on
+			assertPreKeysConnection(connection)
+			return uploadPreKeys(count)
 		}
 
 		await startPreKeyUpload(count)
@@ -947,8 +970,9 @@ export const makeSocket = (config: SocketConfig) => {
 	 * Starts an upload, or a repair, which leaves the IDs behind that the server may know with other keys.
 	 * A repair is tried again only while its connection and the signed key it sent are current.
 	 */
-	const startPreKeyUpload = async (count: number, isRepair = false) => {
+	const startPreKeyUpload = async (count: number, isRepairNeeded?: () => boolean) => {
 		const connection = connectionGeneration
+		const isRepair = !!isRepairNeeded
 		// Generate ONCE (outside the retry loop): pre-keys are persisted to
 		// the store, and `nextPreKeyId` advances so a parallel call doesn't
 		// reuse the id range. `firstUnuploadedPreKeyId` is HELD BACK in
@@ -959,11 +983,15 @@ export const makeSocket = (config: SocketConfig) => {
 		let pendingNode: BinaryNode | undefined
 		let pendingCommit: Partial<AuthenticationCreds> | undefined
 
-		const uploadLogic = async (retryCount: number): Promise<void> => {
+		const assertActive = () => assertPreKeysConnection(connection)
+
+		/** Resolves with false if it needs more key pairs, up to `count`. Nothing is saved or sent then. */
+		const uploadLogic = async (pairs: KeyPair[], retryCount: number): Promise<boolean> => {
 			logger.info({ count, retryCount }, 'uploading pre-keys')
 
 			if (!pendingNode) {
 				const generated = await keys.transaction(async () => {
+					if (pairs.length) assertActive()
 					logger.debug({ requestedCount: count }, 'generating pre-keys with requested count')
 					// In this transaction, so no other allocation can put `nextPreKeyId` back. The node is made from the live
 					// `creds`, as the signed key can change while the keys are made.
@@ -971,16 +999,22 @@ export const makeSocket = (config: SocketConfig) => {
 						const { nextPreKeyId, firstUnuploadedPreKeyId: first } = creds
 						const waiting = nextPreKeyId - first >= count ? await getPreKeys(keys, first, first + count) : {}
 						// a batch with a missing key can't be sent again, so the repair starts at a random ID like the others
-						const firstUnuploadedPreKeyId = Object.keys(waiting).length === count ? first : nextPreKeyId
-						ev.emit('creds.update', reserveRepairPreKeyIds({ ...creds, firstUnuploadedPreKeyId }, count))
+						if (Object.keys(waiting).length < count) {
+							if (pairs.length < count) return undefined
+							const repairCreds = { ...creds, firstUnuploadedPreKeyId: nextPreKeyId }
+							ev.emit('creds.update', reserveRepairPreKeyIds(repairCreds, count))
+						}
 					}
 
-					const { allocUpdate, commitUpdate, node } = await getNextPreKeysNode({ creds, keys }, count)
+					const prepared = await getPreKeysNodeWith({ creds, keys }, count, pairs)
+					if (!prepared) return undefined
+					const { allocUpdate, commitUpdate, node } = prepared
 					// Allocation half: commit immediately so parallel generation
 					// never collides on the same id range.
 					ev.emit('creds.update', allocUpdate)
 					return { node, commitUpdate }
 				}, creds?.me?.id || 'upload-pre-keys')
+				if (!generated) return false
 				pendingNode = generated.node
 				pendingCommit = generated.commitUpdate
 			}
@@ -1022,6 +1056,7 @@ export const makeSocket = (config: SocketConfig) => {
 					firstUnuploadedPreKeyId,
 					...(isRepair && isSentKeyCurrent() && { lastPreKeyRepairTimestamp: unixTimestampSeconds() })
 				})
+				return true
 			} catch (uploadError) {
 				logger.error({ uploadError: (uploadError as Error).toString(), count }, 'Failed to upload pre-keys to server')
 
@@ -1034,7 +1069,7 @@ export const makeSocket = (config: SocketConfig) => {
 					logger.info(`Retrying pre-key upload in ${backoffDelay}ms`)
 					await new Promise(resolve => setTimeout(resolve, backoffDelay))
 					// a repair of an earlier connection or signed key would send an old bundle
-					if (!isRepair || isSentKeyCurrent()) return uploadLogic(retryCount + 1)
+					if (!isRepair || isSentKeyCurrent()) return uploadLogic(pairs, retryCount + 1)
 				}
 
 				// Permanent failure: leave `firstUnuploadedPreKeyId` UNCHANGED so
@@ -1046,12 +1081,37 @@ export const makeSocket = (config: SocketConfig) => {
 
 		// Add timeout protection
 		let uploadTimer: ReturnType<typeof setTimeout> | undefined
-		uploadPreKeysPromise = Promise.race([
-			uploadLogic(0),
-			new Promise<void>((_, reject) => {
-				uploadTimer = setTimeout(() => reject(new Boom('Pre-key upload timeout', { statusCode: 408 })), UPLOAD_TIMEOUT)
-			})
-		])
+		const upload = async () => {
+			const missing = countMissingPreKeys(creds, count)
+			// outside the transaction, so that a retry receipt can take its one key in the meantime.
+			// A repair makes a whole batch, but sends one again that is saved and never arrived
+			const pairs = await prepareKeyPairs(isRepair && missing > 0 ? count : missing, assertActive)
+			let isUploaded = false
+			while (!isUploaded) {
+				// the signed key can have changed since the check that found the mismatch
+				if (isRepairNeeded && !isRepairNeeded()) return false
+				// the time starts here, as the wait can be long when many accounts make keys
+				isUploaded = await Promise.race([
+					uploadLogic(pairs, 0),
+					new Promise<never>((_, reject) => {
+						uploadTimer = setTimeout(
+							() => reject(new Boom('Pre-key upload timeout', { statusCode: 408 })),
+							UPLOAD_TIMEOUT
+						)
+					})
+				])
+				if (!isUploaded) {
+					// IDs had to be left behind, so the upload needs a whole batch
+					clearTimeout(uploadTimer)
+					pairs.push(...(await prepareKeyPairs(count - pairs.length, assertActive)))
+				}
+			}
+
+			return true
+		}
+
+		uploadPreKeysPromise = upload()
+		uploadPreKeysConnection = connection
 
 		try {
 			await uploadPreKeysPromise
@@ -1065,7 +1125,7 @@ export const makeSocket = (config: SocketConfig) => {
 	/** uploads a batch of its own: one that is already on its way was made before the mismatch was known */
 	const repairPreKeys = async (isStillNeeded: () => boolean) => {
 		while (uploadPreKeysPromise) await uploadPreKeysPromise.catch(() => {})
-		if (isStillNeeded()) await startPreKeyUpload(INITIAL_PREKEY_COUNT, true)
+		if (isStillNeeded()) await startPreKeyUpload(INITIAL_PREKEY_COUNT, isStillNeeded)
 	}
 
 	// Compares the keys the server holds for this device with ours, and uploads new ones when they differ

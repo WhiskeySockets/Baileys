@@ -25,6 +25,7 @@ import {
 import type { DeviceListData, ParsedDeviceInfo, USyncQueryResultList } from '../WAUSync'
 import { Curve, generateSignalPubKey } from './crypto'
 import { encodeBigEndian } from './generics'
+import { findPreKeyIds } from './pre-key-ids'
 
 function chunk<T>(array: T[], size: number): T[][] {
 	const chunks: T[][] = []
@@ -335,26 +336,13 @@ export const getNextPreKeys = async (
 	{ creds, keys }: AuthenticationState,
 	count: number
 ): Promise<{ update: Partial<AuthenticationCreds>; preKeys: { [id: string]: KeyPair } }> => {
-	const { newPreKeys, lastPreKeyId, preKeysRange } = generateOrGetPreKeys(creds, count)
-	const stored = await getPreKeys(keys, preKeysRange[0], preKeysRange[0] + preKeysRange[1])
-
-	const taken = Object.keys(newPreKeys).filter(id => stored[id])
-	let isKeyMissing = false
-	for (let id = creds.firstUnuploadedPreKeyId; id < Math.min(creds.nextPreKeyId, preKeysRange[0] + count); id++) {
-		if (!stored[id]) isKeyMissing = true
-	}
-
-	if (taken.length || isKeyMissing) {
-		// If some are taken, these credentials are older than the store, so continue after the keys it has.
-		// If one is missing, its save failed, or it was sent and used and the confirmation of the upload got lost. That
-		// looks the same here, and an ID that was sent must not get another key. So all of these IDs are left behind.
-		const nextPreKeyId = Math.max(creds.nextPreKeyId, ...taken.map(id => Number(id) + 1))
-		return getNextPreKeys({ creds: { ...creds, nextPreKeyId, firstUnuploadedPreKeyId: nextPreKeyId }, keys }, count)
-	}
+	const { first, next, stored } = await findPreKeyIds({ creds, keys }, count)
+	const ids = { nextPreKeyId: next, firstUnuploadedPreKeyId: first }
+	const { newPreKeys, lastPreKeyId } = generateOrGetPreKeys({ ...creds, ...ids }, count)
 
 	const update: Partial<AuthenticationCreds> = {
-		nextPreKeyId: Math.max(lastPreKeyId + 1, creds.nextPreKeyId),
-		firstUnuploadedPreKeyId: Math.max(creds.firstUnuploadedPreKeyId, lastPreKeyId + 1)
+		nextPreKeyId: Math.max(lastPreKeyId + 1, next),
+		firstUnuploadedPreKeyId: Math.max(first, lastPreKeyId + 1)
 	}
 
 	await keys.set({ 'pre-key': newPreKeys })
