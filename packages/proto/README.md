@@ -1,6 +1,6 @@
 # protococktail
 
-The WhatsApp protobuf schema (`WAProto.proto`) and its generated [protobufjs](https://github.com/protobufjs/protobuf.js) bindings, as used by [Baileys](https://github.com/WhiskeySockets/Baileys). The schema is extracted from the WhatsApp Web client, and each release records which client revision it came from.
+The WhatsApp protobuf schema (`WAProto.proto`) and generated bindings with the API of [protobufjs](https://github.com/protobufjs/protobuf.js), as used by [Baileys](https://github.com/WhiskeySockets/Baileys). The schema is extracted from the WhatsApp Web client, and each release records which client revision it came from.
 
 ```js
 import { proto, revision, waVersion } from 'protococktail'
@@ -16,7 +16,7 @@ The package is ESM only and ships its own types. It contains:
 
 | File | Contents |
 |---|---|
-| `index.js`, `index.d.ts` | The `proto` namespace (static protobufjs code), `revision` and `waVersion` |
+| `index.js`, `index.d.ts` | The `proto` namespace, `revision` and `waVersion` |
 | `data/` | The data sets below, stored as JSON and exposed through typed Node.js modules |
 
 The extracted `WAProto.proto` and `metadata.json` are in `packages/proto` at the matching `protococktail@<version>` Git tag. For runtime revision information, import `revision` and `waVersion` from `protococktail`.
@@ -49,6 +49,16 @@ The types of these exports are the stable API. Their contents follow WhatsApp We
 
 Baileys re-exports `proto` from this package, both from its root and from `baileys/WAProto/index.js`.
 
+## Generated code
+
+`index.js` is `scripts/runtime.js` followed by a compact list of the fields of every message and enum. The runtime has one implementation of `create`, `encode`, `decode`, `fromObject`, `toObject` and `toJSON` for all messages, and builds a class when it is first used. protobufjs-cli would write a copy of these functions for every message instead.
+
+- **Same behavior as protobufjs-cli's code.** `test/pbjs-parity.test.mjs` generates that code from the schema in the checkout and compares the two for every message: classes and defaults, every field, random objects, values of the wrong type, and damaged or hostile bytes. It needs no change for a new revision. `PARITY_SEED=<n> PARITY_ROUNDS=<n>` tries more inputs. `test/runtime.test.mjs` covers the runtime itself.
+- **Do not edit `index.js`.** Change `scripts/runtime.js` or `scripts/codegen.mjs` and run `pnpm --filter protococktail generate`. A test fails when `index.js` is not what the generator writes.
+- **`HOT_TYPES` in `scripts/codegen.mjs`** lists the messages that get encode, decode and conversion code of their own because nearly all traffic goes through them. Adding or removing one changes speed and file size, never results.
+- protobufjs is still a dependency: the runtime uses its `Reader`, `Writer` and utilities, and `index.d.ts` its types.
+- Nested messages are encoded and decoded inside the runtime. Replacing `encode` or `decode` on a class affects calls to that class only, not messages that contain it.
+
 ## Versioning
 
 Versions are `<major>.<revision>.<patch>`:
@@ -77,7 +87,7 @@ pnpm --filter protococktail run update -- --cellar 1057172481    # a stored cell
 
 1. `scripts/extract.mjs` reads the `internalSpec` definitions from the modules in `scripts/modules.json`. `scripts/extract-data.mjs` extracts the five data sets from the same revision and prints which sets changed. Fields WhatsApp marks required are written without a label (proto3 implicit presence), as in every earlier release.
 2. Writes `metadata.json`, regenerates the bindings, and runs `buf breaking` against the previous `WAProto.proto`. A new revision gets `<major>.<revision>.0` and a same-revision schema or data change increments the patch. `buf breaking` findings are printed but do not change the major. The major goes up only when the Baileys type check in `scripts/gate.sh` fails, and then `scripts/bump-major.mjs` sets `<major + 1>.<revision>.0`. Baileys keeps depending on `^<major>` until a Baileys patch adapts to the change and moves to the new major; in the monorepo that adaptation goes in the same update PR, because Baileys builds against the workspace copy.
-3. `scripts/generate.mjs`: runs `pbjs`/`pbts` from protobufjs-cli, then `scripts/fix-imports.mjs` (ESM imports, `long` wiring, faster Long conversions), then appends `revision` and `waVersion`.
+3. `scripts/generate.mjs`: writes `index.js` with `scripts/codegen.mjs` and `index.d.ts` with `pbjs`/`pbts` from protobufjs-cli, then appends `revision` and `waVersion` (see [Generated code](#generated-code)).
 
 The data extractor also runs on its own with `pnpm --filter protococktail extract-data -- --cellar <rev> --only wam,mex`.
 
@@ -121,4 +131,4 @@ A Baileys release (`publish-release.yml`) refuses to publish unless the `protoco
 
 ## License
 
-MIT
+MIT. Parts of the runtime follow protobuf.js, which is under the BSD 3-Clause license in `LICENSE-protobufjs`.
