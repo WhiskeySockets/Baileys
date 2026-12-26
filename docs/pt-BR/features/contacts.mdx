@@ -46,16 +46,16 @@ sock.ev.on('contacts.upsert', (contacts) => {
 sock.ev.on('contacts.update', async (updates) => {
   for (const contact of updates) {
     if (typeof contact.imgUrl !== 'undefined') {
-      const url = contact.imgUrl
-        ? await sock.profilePictureUrl(contact.id!).catch(() => null)
-        : null
+      const url = contact.imgUrl === 'removed'
+        ? null
+        : await sock.profilePictureUrl(contact.id!).catch(() => null)
       console.log(`${contact.id} has a new profile picture: ${url}`)
     }
   }
 })
 ```
 
-`imgUrl` pode ser um link, `'changed'` quando há uma foto nova, ou `null` quando ela foi removida.
+Neste evento, `imgUrl` é `'changed'` quando há uma foto nova e `'removed'` quando ela foi apagada.
 
 ### Quando alguém muda de número
 

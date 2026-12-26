@@ -9,7 +9,7 @@ Pass a file where the content has its type, such as `image` or `video`. A file c
 type WAMediaUpload = Buffer | { url: URL | string } | { stream: Readable }
 ```
 
-Prefer `{ url }` or `{ stream }` for large files. Baileys then encrypts and uploads the file piece by piece and never holds all of it in memory.
+Prefer `{ url }` or `{ stream }` for large files. Baileys then encrypts and uploads the file piece by piece, without holding all of it in memory. Making a waveform for a voice note still reads the whole file, so pass your own `waveform` for a long one.
 
 To save a file you received, see [Download media](/messaging/downloading-media).
 
@@ -485,7 +485,7 @@ await sock.sendMessage(
 ## Good to know
 
 - **People can start before all of it has arrived.** While it encrypts, Baileys adds checksums for parts of the file: `streamingSidecar` for video and audio, `firstFrameSidecar` and `firstFrameLength` for animated stickers, and `scansSidecar` and `scanLengths` for progressive JPEG photos with at least three scans. The last two are left out when two scans end within the same 16-byte encryption block, as in WhatsApp Web. That happens with very small scans.
-- **Channels.** WhatsApp stores channel media without encryption, so files in channels carry no checksums.
+- **Channels.** WhatsApp stores channel media without encryption, so files in channels don't have these partial checksums. They still have the `fileSha256` of the whole file.
 
 ## Related
 

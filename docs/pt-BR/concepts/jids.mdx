@@ -25,12 +25,13 @@ A maioria das coisas que trazem um ID também traz o outro:
 Esta função devolve o ID para salvar:
 
 ```typescript
-import { isLidUser } from 'baileys'
+import { isLidUser, jidNormalizedUser } from 'baileys'
 
 async function canonicalLid(jid: string): Promise<string> {
-  if (isLidUser(jid)) return jid
-  const lid = await sock.signalRepository.lidMapping.getLIDForPN(jid)
-  return lid ?? jid // fall back to the original if no mapping exists yet
+  const user = jidNormalizedUser(jid) // without the device number
+  if (isLidUser(user)) return user
+  const lid = await sock.signalRepository.lidMapping.getLIDForPN(user)
+  return lid ?? user // fall back to the original if no mapping exists yet
 }
 ```
 

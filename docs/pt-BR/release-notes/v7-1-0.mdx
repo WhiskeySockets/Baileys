@@ -1,17 +1,17 @@
 ---
-title: "v7.1.0 - O Baileys voltou."
-description: "A carta dos mantenedores que acompanhou o Baileys 7.1.0."
+title: "v7.1.0 - A Baileys voltou."
+description: "A carta dos mantenedores que acompanhou a Baileys 7.1.0 (2026-12-05)."
 ---
 
 > Este artigo foi traduzido automaticamente e pode conter imprecisões. [Leia o artigo original em inglês](/release-notes/v7-1-0).
 
 ## Contexto
 
-**PS: Se você perdeu, o Baileys 7.0.2, junto com o libsignal 6.0.1, são atualizações críticas de segurança publicadas dias antes deste artigo. [Saiba mais.](https://github.com/WhiskeySockets/Baileys/releases/tag/v7.0.2)**
+**PS: Se você perdeu, a Baileys 7.0.2, junto com o libsignal 6.0.1, são atualizações críticas de segurança publicadas dias antes deste artigo. [Saiba mais.](https://github.com/WhiskeySockets/Baileys/releases/tag/v7.0.2)**
 
-Fala, pessoal! Eu sou o Rajeh, talvez você me conheça pelo nick [@purpshell](https://github.com/purpshell). Já se passaram 3 meses desde que lançamos a última release candidate (rc14) do que teria sido o Baileys v7.0.0. Eu sei, eu sei, não foi a fase mais bonita da história recente do Baileys, e com certeza deixou muita gente confusa e preocupada com o futuro do projeto.
+Fala, pessoal! Eu sou o Rajeh, talvez você me conheça pelo nick [@purpshell](https://github.com/purpshell). Já se passaram 3 meses desde que lançamos a última release candidate (rc14) do que teria sido a Baileys v7.0.0. Eu sei, eu sei, não foi a fase mais bonita da história recente da Baileys, e com certeza deixou muita gente confusa e preocupada com o futuro do projeto.
 
-A opinião popular circulando nos grupos de WhatsApp e Telegram e na comunidade é que "o Baileys foi abandonada pelo time da WhiskeySockets". Isso é categoricamente falso. Em agosto, fiz um anúncio sobre o futuro do Baileys. Nele, expliquei que o Baileys entraria em um ciclo curto de desenvolvimento em alta velocidade e depois fecharia com cerca de um ano de LTS (suporte de longo prazo), ou seja, o Baileys continuaria recebendo atualizações de segurança, estabilidade e das funcionalidades existentes até o fim de 2028.
+A opinião popular circulando nos grupos de WhatsApp e Telegram e na comunidade é que "a Baileys foi abandonada pelo time da WhiskeySockets". Isso é categoricamente falso. Em agosto, fiz um anúncio sobre o futuro da Baileys. Nele, expliquei que a Baileys entraria em um ciclo curto de desenvolvimento em alta velocidade e depois fecharia com cerca de um ano de LTS (suporte de longo prazo), ou seja, a Baileys continuaria recebendo atualizações de segurança, estabilidade e das funcionalidades existentes até o fim de 2028.
 
 Era um horizonte bem longo com o qual nos comprometemos. Quero retirar essa declaração e substituí-la por outra na próxima seção.
 
@@ -31,16 +31,16 @@ O [Sentinel](https://sentinel.polymorfa.com/), da Polymorfa, é um sistema autom
 
     Isso nos permite tratar o WhatsApp Web como nossa fonte da verdade, em vez de correr atrás de uma IR em JSON, como na minha tentativa fracassada com o jigger e nas tentativas do zapo e do oxidezap.
 
-    Automaticamente, agora conseguimos saber se as coisas que importam para nós vão quebrar ou não. Esses testes são agnósticos de linguagem e, como temos um harness de testes próprio, adaptamos os testes para rodar no hypermeow, no Baileys e no whatsapp-rust, nessa ordem, com mais bibliotecas entrando em breve.
+    Automaticamente, agora conseguimos saber se as coisas que importam para nós vão quebrar ou não. Esses testes são agnósticos de linguagem e, como temos um harness de testes próprio, adaptamos os testes para rodar no hypermeow, na Baileys e no whatsapp-rust, nessa ordem, com mais bibliotecas entrando em breve.
 3. Essas informações são empacotadas direitinho em um pacote e enviadas via MCP para um agente de programação com IA. Ele avalia as mudanças e mergulha fundo no código-fonte para entender o que aconteceu. Ele recomenda os patches certos e abre mudanças automaticamente no core da [Polymorfa](https://polymorfa.com/). Também sugere PRs para outras [bibliotecas](https://sentinel.polymorfa.com/libraries), e você vai ver isso em produção na próxima semana, em coordenação com os mantenedores de: hypermeow, whatsmeow, whatsapp-rust, Baileys Cobalt e zapo, nessa ordem.
 4. O agente de programação com IA então usa as ferramentas MCP internas do Sentinel para avisar os mantenedores sobre as próximas mudanças no Discord/Slack, avaliar problemas de conformidade (lacunas de paridade), fazer benchmarks de desempenho e medir a % de conclusão e a % coberta por testes.
 5. O resultado final: um pull request ou issue sobre um problema real e verificado, publicado depois da verificação humana dos mantenedores e da publicação pela Polymorfa.
 
 O Sentinel torna 100x mais fácil mantermos nossas bibliotecas, apesar das enormes diferenças de arquitetura, estilo de código e por aí vai, e não obriga as bibliotecas a seguir um padrão específico (como o Cobalt faz ao usar @Annotates nos módulos do WA Web).
 
-### O advento do Baileys
+### O advento da Baileys
 
-Durante o mês de dezembro de 2026, vou me desafiar, como pessoa e junto com os membros do meu time na [Polymorfa](https://polymorfa.com/), a lançar uma versão minor ou patch do Baileys todo santo dia até o Ano-Novo.
+Durante o mês de dezembro de 2026, vou me desafiar, como pessoa e junto com os membros do meu time na [Polymorfa](https://polymorfa.com/), a lançar uma versão minor ou patch da Baileys todo santo dia até o Ano-Novo.
 
 **Sem breaking changes.** Só adições legais, mudanças documentadas e feedback real, interagindo diretamente com os usuários. Vamos começar limpando o backlog de issues e PRs que existe hoje. Já planejamos as próximas 2 versões minor: a 7.2.0 na segunda-feira, 7 de dezembro, e a 7.3.0 na quarta-feira, 9 de dezembro, e versões patch com correções de bugs e funcionalidades sem breaking changes vão pingar entre elas.
 
@@ -67,13 +67,13 @@ Rajeh ["purpshell"](https://github.com/purpshell) Taher
 
 PR relacionado: https://github.com/WhiskeySockets/Baileys/pull/2979
 
-Esta versão (originalmente 7.0.0) está em desenvolvimento desde janeiro de 2026. Houve vários obstáculos no caminho, incluindo o fato de que o libsignal-node (e o libsignal do whatsapp-rust) eram ambos GPL, apesar de o Baileys ser MIT.
+Esta versão (originalmente 7.0.0) está em desenvolvimento desde janeiro de 2026. Houve vários obstáculos no caminho, incluindo o fato de que o libsignal-node (e o libsignal do whatsapp-rust) eram ambos GPL, apesar de a Baileys ser MIT.
 
 ### libsignal v7.0.0
 
 Ficamos meses quebrando a cabeça com a questão do libsignal e, depois de um tempo, o João terminou uma reescrita mais rápida e eficiente do libsignal (wacore-libsignal) no [whatsapp-rust@v0.8.0](https://github.com/oxidezap/whatsapp-rust/releases/tag/v0.8.0), com licença MIT.
 
-O João abriu o PR inicial do libsignal em Rust no Baileys lá em 16 de novembro de 2025.
+O João abriu o PR inicial do libsignal em Rust na Baileys lá em 16 de novembro de 2025.
 
 Hoje, o libsignal 7.0.0 é um pacote reescrito, com uma nova API. Ele lida direito com logs, erros com códigos e um store com tipagem segura, e de algum jeito mantém o mesmo formato de armazenamento de sessões. Ou seja: as sessões podem ir da 6.x.x para a 7.x.x e voltar.
 
@@ -87,10 +87,10 @@ Além disso, o libsignal veio morar em casa com o resto dos pacotes, no monorepo
 
 ### Monorepo pnpm
 
-O Baileys agora é um monorepo gerenciado pelo pnpm, para facilitar a colaboração, manter a documentação em sincronia com as mudanças, publicar os diferentes pacotes juntos e evitar que as funcionalidades com ponte para Rust saiam de sincronia.
+A Baileys agora é um monorepo gerenciado pelo pnpm, para facilitar a colaboração, manter a documentação em sincronia com as mudanças, publicar os diferentes pacotes juntos e evitar que as funcionalidades com ponte para Rust saiam de sincronia.
 
-Isso tem um efeito colateral: instalar o Baileys pelo GitHub **não é mais recomendado**. Instale pelo registro do NPM, para a sua segurança e para a estabilidade do projeto.
-- As releases no NPM são assinadas pelo GitHub com provenance. Se o repositório do Baileys (ou qualquer repositório que você instale desse jeito) for comprometido, **o seu NPM não tem como perceber, já que ele só fixa a branch e reescreve o lockfile a cada instalação.**
+Isso tem um efeito colateral: instalar a Baileys pelo GitHub **não é mais recomendado**. Instale pelo registro do NPM, para a sua segurança e para a estabilidade do projeto.
+- As releases no NPM são assinadas pelo GitHub com provenance. Se o repositório da Baileys (ou qualquer repositório que você instale desse jeito) for comprometido, **o seu NPM não tem como perceber, já que ele só fixa a branch e reescreve o lockfile a cada instalação.**
 - Vamos descontinuar a branch `develop` depois de 100 autores de PR diferentes não apontarem suas branches para ela após o nosso anúncio. A `master` vai ser menos "estável", mas vai ter proteção de branch. Sem force-push, sem pular PRs. Sem merge de PRs que não estejam prontos ou testados para produção.
 - Migre agora: `npm install baileys@latest`
 
@@ -123,15 +123,15 @@ Foi aí que fiquei pensando nas últimas semanas e encontrei a solução:
 
 `<major>.<client_revision>.<patch>`
 
-Mantendo fora do pacote principal do Baileys todas essas definições que mudam fácil e podem ser rastreadas fácil, o Baileys pode fixar a versão `<major>`.
+Mantendo fora do pacote principal da Baileys todas essas definições que mudam fácil e podem ser rastreadas fácil, a Baileys pode fixar a versão `<major>`.
 
-Exemplo prático: o WhatsApp lança a revisão `1029496320`. O protococktail publica como `1.1029496320.0`. O Baileys fixa `^1.1029496320.0`.
+Exemplo prático: o WhatsApp lança a revisão `1029496320`. O protococktail publica como `1.1029496320.0`. A Baileys fixa `^1.1029496320.0`.
 
 Agora, quando o WhatsApp lançar outra revisão, um `npm update` vai colocar o seu Baileys automaticamente na revisão mais recente.
 
-Exemplo: quando o WhatsApp lança uma nova revisão (`1029496321`) que quebra as coisas, em que o Baileys não compila, a gente simplesmente sobe o `<major>` e fixa em uma nova release do Baileys, por exemplo `2.1029496321.0`, e o Baileys fixa `^2.1029496321.0`.
+Exemplo: quando o WhatsApp lança uma nova revisão (`1029496321`) que quebra as coisas, em que a Baileys não compila, a gente simplesmente sobe o `<major>` e fixa em uma nova release da Baileys, por exemplo `2.1029496321.0`, e a Baileys fixa `^2.1029496321.0`.
 
-Assim, o Baileys pode atualizar com segurança quando puder (e te dar acesso a novos tipos de mensagem via protos, e a abprops, wam, consultas mex etc.), sem mudar a versão da própria Baileys. Isso tira o peso das costas dos mantenedores do Baileys e de quem passa horas fazendo PRs para corrigir esses problemas pequenos, mas cheios de consequências.
+Assim, a Baileys pode atualizar com segurança quando puder (e te dar acesso a novos tipos de mensagem via protos, e a abprops, wam, consultas mex etc.), sem mudar a versão da própria Baileys. Isso tira o peso das costas dos mantenedores da Baileys e de quem passa horas fazendo PRs para corrigir esses problemas pequenos, mas cheios de consequências.
 
 Quando a gente errar e precisar corrigir com outra publicação, sobe o `<patch>`. Isso funciona perfeitamente dentro das regras do Semver e do NPM.
 
@@ -147,7 +147,7 @@ Finalmente, chegamos ao nível do pacote Baileys.
 - No lugar de `useMultiFileAuthState`, agora temos o `useSqliteAuthState`! Você pode migrar do formato baseado em arquivos usando a função `migrateAuthState`.
   - Depois de chamar `migrateAuthState`, chame `saveCreds()` no adaptador de destino e aguarde a conclusão antes de reabrir o armazenamento. A função copia as credenciais apenas na memória, então talvez seja necessário parear o dispositivo novamente se você pular essa etapa.
   - O novo estado de autenticação é bem mais rígido e resistente a corrupção.
-  - O SignalKeyStore foi atualizado para permitir listar entradas e CRUD, adicionando `clear()`, `list()` e `listIds()`, além de `get()` e `set()`. Isso permite um processo de leitura e armazenamento mais organizado. Também permite migrar depois o estado de autenticação do Baileys para outras bibliotecas, e é necessário para a função `migrateAuthState`.
+  - O SignalKeyStore foi atualizado para permitir listar entradas e CRUD, adicionando `clear()`, `list()` e `listIds()`, além de `get()` e `set()`. Isso permite um processo de leitura e armazenamento mais organizado. Também permite migrar depois o estado de autenticação da Baileys para outras bibliotecas, e é necessário para a função `migrateAuthState`.
 - Para quem chama `keys.transaction(work, key)` diretamente: ela foi descontinuada em favor de `keys.transactWith({ records }, work)`. Os dois padrões continuam funcionando por enquanto.
 - Se por algum motivo você chama `sock.messageMutex.mutex(task)` ou outros mutexes manualmente sem uma chave, agora eles exigem uma chave por coleção. Emite o aviso `BAILEYS_UNKEYED_MUTEX`.
 - Se você importa qualquer parte da implementação antiga de Signal Group (`baileys/lib/Signal/Group/*`), ela só foi mantida por compatibilidade, com um aviso.
@@ -163,7 +163,7 @@ Ela também tem pouquíssimos bugs, depois de passarmos meses corrigindo bugs de
 
 #### Só mais uma coisa
 
-Tem uma coisa que eu sempre odiei no Baileys: o ciclo de vida da conexão. Você tem que fazer uma dança esquisita, criando um socket e depois derrubando ele na menor desconexão, e reconstruindo tudo de novo. Todo mundo que já usou o Baileys viu isso no arquivo Example.ts.
+Tem uma coisa que eu sempre odiei na Baileys: o ciclo de vida da conexão. Você tem que fazer uma dança esquisita, criando um socket e depois derrubando ele na menor desconexão, e reconstruindo tudo de novo. Todo mundo que já usou a Baileys viu isso no arquivo Example.ts.
 
 Isso tem várias desvantagens:
 - Caches importantes são limpos, aumentando as requisições e, com isso, os banimentos, os erros de aguardando mensagem e por aí vai.

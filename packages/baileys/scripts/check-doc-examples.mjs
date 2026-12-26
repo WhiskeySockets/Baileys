@@ -17,7 +17,7 @@ const filter = process.argv[2] ?? ''
 const skipDirs = ['api-reference', 'voip-reference', 'node_modules', 'pt-BR', 'migration', 'release-notes']
 
 /** the pages about baileys-voip, whose types are not in this package */
-const isVoipPage = page => page.startsWith('calls/') && page !== 'calls/call-events.mdx'
+const isVoipPage = page => path.dirname(page) === 'calls' && path.basename(page) !== 'call-events.mdx'
 
 const PRELUDE = {
 	makeWASocket: "typeof import('baileys').default",

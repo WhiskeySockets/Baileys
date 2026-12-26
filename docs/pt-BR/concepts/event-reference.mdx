@@ -50,7 +50,7 @@ Todos os eventos que você pode escutar com [`sock.ev`](/pt-BR/concepts/events).
 | `chats.lock-settings` | `{ hideLockedChats, hasSecretCode }` | As configurações da pasta de conversas trancadas mudaram em outro dispositivo. O código secreto em si não é incluído. |
 | `favorites.update` | `{ ids }` | A lista de conversas favoritas mudou. `ids` é a lista completa, em ordem. |
 | `chat-theme.update` | `{ id, theme, timestamp, author?, authorAlt? }` | Alguém definiu ou removeu o tema compartilhado de uma conversa. Veja [Temas de conversa](/pt-BR/messaging/chat-themes#quando-alguém-o-altera). |
-| `presence.update` | `{ id, presences, groupOnlineCount? }` | Alguém em uma conversa que você assinou ficou online, saiu, está digitando ou gravando. Veja [Presença](/pt-BR/features/presence). |
+| `presence.update` | `{ id, presences }` | Alguém em uma conversa que você assinou ficou online, saiu, está digitando ou gravando. Veja [Presença](/pt-BR/features/presence). |
 | `status-mute.update` | `{ id, idAlt?, muted }` | Você silenciou ou reativou os status de uma pessoa ou de um grupo. Veja [Silenciar os status de alguém](/pt-BR/features/broadcasts-stories#silenciar-os-status-de-alguém). |
 | `stickers.favorite` | `{ fileSha256, isFavorite, sticker }` | Uma figurinha entrou nas suas favoritas ou saiu delas. |
 | `stickers.remove-recent` | `{ fileSha256, lastStickerSentTs? }` | Uma figurinha foi removida das recentes. Mantenha-a se você a enviou de novo depois de `lastStickerSentTs`. |

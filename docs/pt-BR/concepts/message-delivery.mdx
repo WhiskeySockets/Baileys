@@ -10,7 +10,6 @@ Para a maioria das aplicações, dois callbacks bastam:
 ```typescript
 const sock = makeWASocket({
   auth: state,
-  autoConnect: false,
   getMessage: async key => loadMessage(key), // a message you stored
   cachedGroupMetadata: async jid => groupCache.get(jid), // the members of a group
 })

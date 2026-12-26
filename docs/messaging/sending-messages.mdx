@@ -458,7 +458,7 @@ await sock.sendMessage(jid, {
 })
 ```
 
-`getUrlInfo(url)` returns the same object for a link, so you can fetch it once and reuse it. It only opens public addresses and rejects local and private ones. For a large image in the preview, see [`generateHighQualityLinkPreview`](#link-previews).
+`getUrlInfo(url)` returns the same object for a link, so you can fetch it once and reuse it. It only opens public addresses and rejects local and private ones. For a large image in the preview, pass `generateHighQualityLinkPreview: true` to `makeWASocket`.
 
 ## Send options
 

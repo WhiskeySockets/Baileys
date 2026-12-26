@@ -50,7 +50,7 @@ Every event you can listen to with [`sock.ev`](/concepts/events). The [`BaileysE
 | `chats.lock-settings` | `{ hideLockedChats, hasSecretCode }` | The settings of the locked chats folder changed on another device. The secret code itself is not included. |
 | `favorites.update` | `{ ids }` | The list of favorite chats changed. `ids` is the whole list, in order. |
 | `chat-theme.update` | `{ id, theme, timestamp, author?, authorAlt? }` | Someone set or removed the shared theme of a chat. See [Chat themes](/messaging/chat-themes#when-someone-changes-it). |
-| `presence.update` | `{ id, presences, groupOnlineCount? }` | Someone in a chat you subscribed to came online, left, types or records. See [Presence](/features/presence). |
+| `presence.update` | `{ id, presences }` | Someone in a chat you subscribed to came online, left, types or records. See [Presence](/features/presence). |
 | `status-mute.update` | `{ id, idAlt?, muted }` | You muted or unmuted the Status updates of a person or group. See [Mute someone's Status updates](/features/broadcasts-stories#mute-someones-status-updates). |
 | `stickers.favorite` | `{ fileSha256, isFavorite, sticker }` | A sticker was added to your favorites or removed from them. |
 | `stickers.remove-recent` | `{ fileSha256, lastStickerSentTs? }` | A sticker was removed from the recent ones. Keep it if you sent it again after `lastStickerSentTs`. |

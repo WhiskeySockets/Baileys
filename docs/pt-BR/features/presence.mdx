@@ -24,7 +24,7 @@ sock.ev.on('presence.update', ({ id, presences }) => {
 })
 ```
 
-`id` é a conversa. Em um grupo, `presences` tem uma entrada para cada pessoa. Em uma conversa individual, tem uma só.
+`id` é a conversa. `presences` traz só as pessoas que mudaram, por JID. Em um grupo, some cada atualização ao que você já sabe, em vez de substituir tudo.
 
 | Campo | Significado |
 |---|---|

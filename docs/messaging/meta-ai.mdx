@@ -25,18 +25,21 @@ await sock.sendMessage(chatOrGroupJid, {
 The first part of the reply arrives in `messages.upsert` like any other message. Meta AI writes the rest as edits of that message, so each longer version arrives in `messages.update`, in `update.message.editedMessage.message`:
 
 ```typescript
-import { META_AI_BOT_JID, normalizeMessageContent } from 'baileys'
+import { META_AI_BOT_JID, normalizeMessageContent, type WAMessageKey } from 'baileys'
+
+const isFromMetaAi = ({ fromMe, remoteJid, participant }: WAMessageKey) =>
+  !fromMe && (remoteJid === META_AI_BOT_JID || participant === META_AI_BOT_JID)
 
 sock.ev.on('messages.upsert', ({ messages }) => {
   for (const msg of messages) {
-    const { remoteJid, participant } = msg.key
-    if (remoteJid !== META_AI_BOT_JID && participant !== META_AI_BOT_JID) continue
+    if (!isFromMetaAi(msg.key)) continue
     console.log('reply', msg.key.id, normalizeMessageContent(msg.message))
   }
 })
 
 sock.ev.on('messages.update', updates => {
   for (const { key, update } of updates) {
+    if (!isFromMetaAi(key)) continue
     const longer = update.message?.editedMessage?.message
     if (longer) console.log('now', key.id, longer)
   }

@@ -9,7 +9,7 @@ Passe um arquivo no campo do tipo, como `image` ou `video`. O arquivo pode ser u
 type WAMediaUpload = Buffer | { url: URL | string } | { stream: Readable }
 ```
 
-Prefira `{ url }` ou `{ stream }` para arquivos grandes. O Baileys então criptografa e envia o arquivo em partes e nunca o mantém inteiro na memória.
+Prefira `{ url }` ou `{ stream }` para arquivos grandes. O Baileys então criptografa e envia o arquivo em partes, sem mantê-lo inteiro na memória. Gerar a waveform de uma mensagem de voz ainda lê o arquivo inteiro, então passe a sua própria `waveform` em uma mensagem longa.
 
 Para salvar um arquivo recebido, veja [Baixar mídia](/pt-BR/messaging/downloading-media).
 
@@ -485,7 +485,7 @@ await sock.sendMessage(
 ## Bom saber
 
 - **Dá para começar antes de tudo chegar.** Durante a criptografia, o Baileys adiciona checksums de partes do arquivo: `streamingSidecar` para vídeo e áudio, `firstFrameSidecar` e `firstFrameLength` para figurinhas animadas, e `scansSidecar` e `scanLengths` para fotos JPEG progressivas com pelo menos três scans. Os dois últimos ficam de fora quando dois scans terminam no mesmo bloco de criptografia de 16 bytes, como no WhatsApp Web. Isso acontece com scans muito pequenos.
-- **Canais.** O WhatsApp guarda a mídia de canais sem criptografia, então os arquivos em canais não levam checksums.
+- **Canais.** O WhatsApp guarda a mídia de canais sem criptografia, então os arquivos em canais não têm esses checksums parciais. Eles ainda têm o `fileSha256` do arquivo inteiro.
 
 ## Relacionado
 
