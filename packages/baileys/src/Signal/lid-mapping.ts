@@ -91,14 +91,21 @@ export class LIDMappingStore {
 				if (!value || typeof value !== 'string') continue
 				const { pnUser, lidUser } = toPair(id, value)
 				if (savesSince.some(({ byPn, byLid }) => byPn.has(pnUser) || byLid.has(lidUser))) continue
-				this.mappingCache.set(`pn:${pnUser}`, lidUser)
-				this.mappingCache.set(`lid:${lidUser}`, pnUser)
+				this.remember(`pn:${pnUser}`, lidUser)
+				this.remember(`lid:${lidUser}`, pnUser)
 			}
 
 			return stored
 		} finally {
 			this.reads.delete(savesSince)
 		}
+	}
+
+	/** One of two rows that contradict each other is left over. Then the half that nobody has asked for is read when needed. */
+	private remember(key: string, user: string) {
+		const known = this.mappingCache.get(key)
+		if (!known) this.mappingCache.set(key, user)
+		else if (known !== user) this.mappingCache.del(key)
 	}
 
 	private startSave(pairs: SavedPairs, ownRead: SavedPairs[]) {

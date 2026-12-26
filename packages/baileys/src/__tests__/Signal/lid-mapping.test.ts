@@ -67,6 +67,15 @@ describe('LIDMappingStore', () => {
 		expect(mockKeys.set.mock.calls).toEqual([[{ 'lid-mapping': { '1111': '2222', '2222_reverse': '1111' } }]])
 	})
 
+	it('reads a LID again when a row of its number differs from what is known', async () => {
+		const rows: Record<string, string> = { '1111': '9999', '9999_reverse': '1111', '2222': '9999' }
+		// @ts-ignore
+		mockKeys.get.mockImplementation(async (_type, ids: string[]) => Object.fromEntries(ids.map(id => [id, rows[id]])))
+		expect(await lidMappingStore.getPNForLID('9999@lid')).toBe('1111:0@s.whatsapp.net')
+		await lidMappingStore.getLIDForPN('2222@s.whatsapp.net', { useUSync: false })
+		expect(await lidMappingStore.getPNForLID('9999@lid')).toBe('1111:0@s.whatsapp.net')
+	})
+
 	describe('getPNForLID', () => {
 		it('should correctly map a standard LID with a hosted device ID back to a standard PN with a hosted device', async () => {
 			const lidWithHostedDevice = `12345:${HOSTED_DEVICE_ID}@lid`
