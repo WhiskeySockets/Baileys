@@ -193,6 +193,22 @@ The header can carry one image, video or document. Baileys uploads it like any o
       </Tab>
     </Tabs>
   </Frame>
+  <Frame caption="Video above the buttons">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/header-video/web-light.webp" alt="A video above the text and a link button" width="440" height="304" />
+        <img className="hidden dark:block" src="/images/messages/header-video/web-dark.webp" alt="A video above the text and a link button" width="440" height="304" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Document above the buttons">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/header-document/web-light.webp" alt="A PDF above the text and a link button" width="440" height="184" />
+        <img className="hidden dark:block" src="/images/messages/header-document/web-dark.webp" alt="A PDF above the text and a link button" width="440" height="184" />
+      </Tab>
+    </Tabs>
+  </Frame>
 </div>
 
 ```typescript
@@ -479,6 +495,25 @@ Receiving and parsing replies to all of these types remains supported in `getInt
 ## Read the reply
 
 Replies arrive in `messages.upsert` like any other message. `getInteractiveResponse` turns every reply type into one shape.
+
+<div className="wa-pictures">
+  <Frame caption="Answer to quick replies">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/quick-reply-response/web-light.webp" alt="A question with two reply buttons, and the answer that quotes it" width="440" height="305" />
+        <img className="hidden dark:block" src="/images/messages/quick-reply-response/web-dark.webp" alt="A question with two reply buttons, and the answer that quotes it" width="440" height="305" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Answer to a list">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/list-response/web-light.webp" alt="A question with a list button, and the picked row that quotes it" width="440" height="259" />
+        <img className="hidden dark:block" src="/images/messages/list-response/web-dark.webp" alt="A question with a list button, and the picked row that quotes it" width="440" height="259" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 import { getInteractiveResponse } from 'baileys'

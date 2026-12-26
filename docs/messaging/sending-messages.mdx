@@ -66,6 +66,10 @@ The simplest message sends a plain string in the `text` field.
   </Frame>
   <Frame caption="Formatted text">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/text-formatted/android-light.webp" alt="A message with bold, italic, crossed-out and code text and a bulleted list" width="360" height="141" />
+        <img className="hidden dark:block" src="/images/messages/text-formatted/android-dark.webp" alt="A message with bold, italic, crossed-out and code text and a bulleted list" width="360" height="141" />
+      </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/text-formatted/web-light.webp" alt="A message with bold, italic, crossed-out and code text and a bulleted list" width="440" height="146" />
         <img className="hidden dark:block" src="/images/messages/text-formatted/web-dark.webp" alt="A message with bold, italic, crossed-out and code text and a bulleted list" width="440" height="146" />
@@ -85,6 +89,10 @@ Pass the original `WAMessage` object as `quoted` in the options to thread a repl
 <div className="wa-pictures">
   <Frame caption="Reply">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/reply/android-light.webp" alt="A message that quotes the one it answers" width="360" height="157" />
+        <img className="hidden dark:block" src="/images/messages/reply/android-dark.webp" alt="A message that quotes the one it answers" width="360" height="157" />
+      </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/reply/web-light.webp" alt="A message that quotes the one it answers" width="440" height="159" />
         <img className="hidden dark:block" src="/images/messages/reply/web-dark.webp" alt="A message that quotes the one it answers" width="440" height="159" />
@@ -153,6 +161,10 @@ Set `mentionAll: true` to mention every member of a group without listing their 
 <div className="wa-pictures">
   <Frame caption="Mention of everyone">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/mention-all/android-light.webp" alt="A group message in which @all is highlighted" width="360" height="86" />
+        <img className="hidden dark:block" src="/images/messages/mention-all/android-dark.webp" alt="A group message in which @all is highlighted" width="360" height="86" />
+      </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/mention-all/web-light.webp" alt="A group message in which @all is highlighted" width="440" height="97" />
         <img className="hidden dark:block" src="/images/messages/mention-all/web-dark.webp" alt="A group message in which @all is highlighted" width="440" height="97" />
@@ -357,6 +369,10 @@ Pass the `key` of the message you want to react to. Use an empty string for `tex
 <div className="wa-pictures">
   <Frame caption="Reaction">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/reaction/android-light.webp" alt="A message with a blue heart below it" width="360" height="70" />
+        <img className="hidden dark:block" src="/images/messages/reaction/android-dark.webp" alt="A message with a blue heart below it" width="360" height="70" />
+      </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/reaction/web-light.webp" alt="A message with a blue heart below it" width="440" height="79" />
         <img className="hidden dark:block" src="/images/messages/reaction/web-dark.webp" alt="A message with a blue heart below it" width="440" height="79" />
@@ -392,6 +408,10 @@ Pass the key of the message as `pin`, and set `type` to pin or unpin it. `time` 
 <div className="wa-pictures">
   <Frame caption="Pinned message">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/pin/android-light.webp" alt="A message with a pin next to the time, and a notice that it was pinned" width="360" height="65" />
+        <img className="hidden dark:block" src="/images/messages/pin/android-dark.webp" alt="A message with a pin next to the time, and a notice that it was pinned" width="360" height="65" />
+      </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/pin/web-light.webp" alt="A message with a pin next to the time, and a notice that it was pinned" width="440" height="99" />
         <img className="hidden dark:block" src="/images/messages/pin/web-dark.webp" alt="A message with a pin next to the time, and a notice that it was pinned" width="440" height="99" />
@@ -501,6 +521,18 @@ WhatsApp is still rolling out both options. In an account that doesn't have them
       </Tab>
     </Tabs>
   </Frame>
+  <Frame caption="Hidden names">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/poll-anonymous/android-light.webp" alt="A poll that says the names of the voters are hidden" width="360" height="343" />
+        <img className="hidden dark:block" src="/images/messages/poll-anonymous/android-dark.webp" alt="A poll that says the names of the voters are hidden" width="360" height="343" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/poll-anonymous/web-light.webp" alt="A poll that says the names of the voters are hidden" width="440" height="320" />
+        <img className="hidden dark:block" src="/images/messages/poll-anonymous/web-dark.webp" alt="A poll that says the names of the voters are hidden" width="440" height="320" />
+      </Tab>
+    </Tabs>
+  </Frame>
 </div>
 
 ```typescript
@@ -574,6 +606,10 @@ Pass the key of the poll message and the names of the options you choose, exactl
 <div className="wa-pictures">
   <Frame caption="Vote in a poll">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/poll-vote/android-light.webp" alt="A poll in which one option is selected and has one vote" width="360" height="326" />
+        <img className="hidden dark:block" src="/images/messages/poll-vote/android-dark.webp" alt="A poll in which one option is selected and has one vote" width="360" height="326" />
+      </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/poll-vote/web-light.webp" alt="A poll in which one option is selected and has one vote" width="440" height="319" />
         <img className="hidden dark:block" src="/images/messages/poll-vote/web-dark.webp" alt="A poll in which one option is selected and has one vote" width="440" height="319" />
@@ -655,6 +691,10 @@ Pass the key of the event message and your answer. `extraGuestCount` is optional
 <div className="wa-pictures">
   <Frame caption="Answered event">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/event-going/android-light.webp" alt="An event card with two guests, where the button shows the answer Going" width="360" height="186" />
+        <img className="hidden dark:block" src="/images/messages/event-going/android-dark.webp" alt="An event card with two guests, where the button shows the answer Going" width="360" height="186" />
+      </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/event-going/web-light.webp" alt="An event card with two guests, where the button shows the answer Going" width="440" height="193" />
         <img className="hidden dark:block" src="/images/messages/event-going/web-dark.webp" alt="An event card with two guests, where the button shows the answer Going" width="440" height="193" />
@@ -740,6 +780,21 @@ Recipients can't read the message until its time comes. Your copy is kept in [`s
 ### Add a poll option
 
 Adding an option is supported for group polls only; sending one to an individual chat throws a 400 error. Other participants' additions only display when the poll was created with `allowAddOption: true` (the poll creator can always add options). Add an option to an existing group poll by passing the poll message key. Baileys encrypts the option with the poll message secret, looking it up from the stored poll; pass `messageSecret` yourself when the poll is not in the store. See [Poll add options](/messaging/message-addons#poll-add-options) for receiving added options and counting votes on them.
+
+<div className="wa-pictures">
+  <Frame caption="Added option">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/poll-add-option/android-light.webp" alt="A poll with a fourth option and the Edited label" width="360" height="427" />
+        <img className="hidden dark:block" src="/images/messages/poll-add-option/android-dark.webp" alt="A poll with a fourth option and the Edited label" width="360" height="427" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/poll-add-option/web-light.webp" alt="A poll with a fourth option and the Edited label" width="440" height="442" />
+        <img className="hidden dark:block" src="/images/messages/poll-add-option/web-dark.webp" alt="A poll with a fourth option and the Edited label" width="440" height="442" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -835,6 +890,10 @@ Once installed, send a message with a URL in the `text` field — Baileys detect
   </Frame>
   <Frame caption="Large link preview">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/link-preview-large/android-light.webp" alt="A link with a large picture, a title and a description" width="360" height="341" />
+        <img className="hidden dark:block" src="/images/messages/link-preview-large/android-dark.webp" alt="A link with a large picture, a title and a description" width="360" height="341" />
+      </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/link-preview-large/web-light.webp" alt="A link with a large picture, a title and a description" width="440" height="398" />
         <img className="hidden dark:block" src="/images/messages/link-preview-large/web-dark.webp" alt="A link with a large picture, a title and a description" width="440" height="398" />
@@ -857,6 +916,10 @@ Set `linkPreview` to `null` to send one message without a preview:
 <div className="wa-pictures">
   <Frame caption="No preview">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/link/android-light.webp" alt="A message with only the link" width="360" height="48" />
+        <img className="hidden dark:block" src="/images/messages/link/android-dark.webp" alt="A message with only the link" width="360" height="48" />
+      </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/link/web-light.webp" alt="A message with only the link" width="440" height="55" />
         <img className="hidden dark:block" src="/images/messages/link/web-dark.webp" alt="A message with only the link" width="440" height="55" />
@@ -932,6 +995,10 @@ Send a protocol message to enable or disable disappearing messages in a chat, or
 <div className="wa-pictures">
   <Frame caption="Turned off">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/disappearing-off/android-light.webp" alt="The notices that disappearing messages were turned on and then off" width="360" height="144" />
+        <img className="hidden dark:block" src="/images/messages/disappearing-off/android-dark.webp" alt="The notices that disappearing messages were turned on and then off" width="360" height="144" />
+      </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/disappearing-off/web-light.webp" alt="The notices that disappearing messages were turned on and then off" width="440" height="140" />
         <img className="hidden dark:block" src="/images/messages/disappearing-off/web-dark.webp" alt="The notices that disappearing messages were turned on and then off" width="440" height="140" />

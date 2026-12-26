@@ -193,6 +193,22 @@ O cabeçalho pode levar uma imagem, um vídeo ou um documento. O Baileys faz o u
       </Tab>
     </Tabs>
   </Frame>
+  <Frame caption="Vídeo acima dos botões">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/header-video/web-light.webp" alt="Um vídeo acima do texto e de um botão de link" width="440" height="304" />
+        <img className="hidden dark:block" src="/images/messages/header-video/web-dark.webp" alt="Um vídeo acima do texto e de um botão de link" width="440" height="304" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Documento acima dos botões">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/header-document/web-light.webp" alt="Um PDF acima do texto e de um botão de link" width="440" height="184" />
+        <img className="hidden dark:block" src="/images/messages/header-document/web-dark.webp" alt="Um PDF acima do texto e de um botão de link" width="440" height="184" />
+      </Tab>
+    </Tabs>
+  </Frame>
 </div>
 
 ```typescript
@@ -479,6 +495,25 @@ O recebimento e a leitura de respostas de todos esses tipos continuam funcionand
 ## Leia a resposta
 
 As respostas chegam em `messages.upsert` como qualquer outra mensagem. `getInteractiveResponse` converte todos os tipos de resposta para um formato só.
+
+<div className="wa-pictures">
+  <Frame caption="Resposta às respostas rápidas">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/quick-reply-response/web-light.webp" alt="Uma pergunta com dois botões de resposta e a resposta que a cita" width="440" height="305" />
+        <img className="hidden dark:block" src="/images/messages/quick-reply-response/web-dark.webp" alt="Uma pergunta com dois botões de resposta e a resposta que a cita" width="440" height="305" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Resposta a uma lista">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/list-response/web-light.webp" alt="Uma pergunta com um botão de lista e a linha escolhida, que a cita" width="440" height="259" />
+        <img className="hidden dark:block" src="/images/messages/list-response/web-dark.webp" alt="Uma pergunta com um botão de lista e a linha escolhida, que a cita" width="440" height="259" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 import { getInteractiveResponse } from 'baileys'

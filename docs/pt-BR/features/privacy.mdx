@@ -245,6 +245,17 @@ sock.ev.on('account.notice', notices => {
 
 A privacidade avançada da conversa impede que as pessoas exportem uma conversa, salvem a mídia dela automaticamente e usem as mensagens dela com a Meta AI. Ela vale para os dois lados de uma conversa individual:
 
+<div className="wa-pictures">
+  <Frame caption="Ativada e depois desativada">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/limit-sharing-off/web-light.webp" alt="Os avisos de que a privacidade avançada da conversa foi ativada e depois desativada" width="440" height="98" />
+        <img className="hidden dark:block" src="/images/messages/limit-sharing-off/web-dark.webp" alt="Os avisos de que a privacidade avançada da conversa foi ativada e depois desativada" width="440" height="98" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, { limitSharing: true })
 ```

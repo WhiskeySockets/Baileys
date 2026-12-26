@@ -64,6 +64,10 @@ Para definir campos do `contextInfo`, coloque `contextInfo` no conteúdo, ao lad
   </Frame>
   <Frame caption="Texto formatado">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/text-formatted/android-light.webp" alt="Uma mensagem com texto em negrito, itálico, riscado e código e uma lista com marcadores" width="360" height="141" />
+        <img className="hidden dark:block" src="/images/messages/text-formatted/android-dark.webp" alt="Uma mensagem com texto em negrito, itálico, riscado e código e uma lista com marcadores" width="360" height="141" />
+      </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/text-formatted/web-light.webp" alt="Uma mensagem com texto em negrito, itálico, riscado e código e uma lista com marcadores" width="440" height="146" />
         <img className="hidden dark:block" src="/images/messages/text-formatted/web-dark.webp" alt="Uma mensagem com texto em negrito, itálico, riscado e código e uma lista com marcadores" width="440" height="146" />
@@ -81,6 +85,10 @@ await sock.sendMessage(jid, { text: 'hello world' })
 <div className="wa-pictures">
   <Frame caption="Resposta">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/reply/android-light.webp" alt="Uma mensagem que cita aquela a que responde" width="360" height="157" />
+        <img className="hidden dark:block" src="/images/messages/reply/android-dark.webp" alt="Uma mensagem que cita aquela a que responde" width="360" height="157" />
+      </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/reply/web-light.webp" alt="Uma mensagem que cita aquela a que responde" width="440" height="159" />
         <img className="hidden dark:block" src="/images/messages/reply/web-dark.webp" alt="Uma mensagem que cita aquela a que responde" width="440" height="159" />
@@ -147,6 +155,10 @@ Defina `mentionAll: true` para mencionar todos os membros de um grupo sem listar
 <div className="wa-pictures">
   <Frame caption="Menção a todos">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/mention-all/android-light.webp" alt="Uma mensagem de grupo em que @all está destacado" width="360" height="86" />
+        <img className="hidden dark:block" src="/images/messages/mention-all/android-dark.webp" alt="Uma mensagem de grupo em que @all está destacado" width="360" height="86" />
+      </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/mention-all/web-light.webp" alt="Uma mensagem de grupo em que @all está destacado" width="440" height="97" />
         <img className="hidden dark:block" src="/images/messages/mention-all/web-dark.webp" alt="Uma mensagem de grupo em que @all está destacado" width="440" height="97" />
@@ -345,6 +357,10 @@ await sock.sendMessage(jid, {
 <div className="wa-pictures">
   <Frame caption="Reação">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/reaction/android-light.webp" alt="Uma mensagem com um coração azul abaixo dela" width="360" height="70" />
+        <img className="hidden dark:block" src="/images/messages/reaction/android-dark.webp" alt="Uma mensagem com um coração azul abaixo dela" width="360" height="70" />
+      </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/reaction/web-light.webp" alt="Uma mensagem com um coração azul abaixo dela" width="440" height="79" />
         <img className="hidden dark:block" src="/images/messages/reaction/web-dark.webp" alt="Uma mensagem com um coração azul abaixo dela" width="440" height="79" />
@@ -380,6 +396,10 @@ Passe a key da mensagem em `pin` e defina em `type` se quer fixar ou desafixar. 
 <div className="wa-pictures">
   <Frame caption="Mensagem fixada">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/pin/android-light.webp" alt="Uma mensagem com um alfinete ao lado da hora e um aviso de que ela foi fixada" width="360" height="65" />
+        <img className="hidden dark:block" src="/images/messages/pin/android-dark.webp" alt="Uma mensagem com um alfinete ao lado da hora e um aviso de que ela foi fixada" width="360" height="65" />
+      </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/pin/web-light.webp" alt="Uma mensagem com um alfinete ao lado da hora e um aviso de que ela foi fixada" width="440" height="99" />
         <img className="hidden dark:block" src="/images/messages/pin/web-dark.webp" alt="Uma mensagem com um alfinete ao lado da hora e um aviso de que ela foi fixada" width="440" height="99" />
@@ -489,6 +509,18 @@ O WhatsApp ainda está liberando essas duas opções aos poucos. Em uma conta qu
       </Tab>
     </Tabs>
   </Frame>
+  <Frame caption="Nomes ocultos">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/poll-anonymous/android-light.webp" alt="Uma enquete que diz que os nomes de quem vota ficam ocultos" width="360" height="343" />
+        <img className="hidden dark:block" src="/images/messages/poll-anonymous/android-dark.webp" alt="Uma enquete que diz que os nomes de quem vota ficam ocultos" width="360" height="343" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/poll-anonymous/web-light.webp" alt="Uma enquete que diz que os nomes de quem vota ficam ocultos" width="440" height="320" />
+        <img className="hidden dark:block" src="/images/messages/poll-anonymous/web-dark.webp" alt="Uma enquete que diz que os nomes de quem vota ficam ocultos" width="440" height="320" />
+      </Tab>
+    </Tabs>
+  </Frame>
 </div>
 
 ```typescript
@@ -562,6 +594,10 @@ Informe a key da mensagem da enquete e os nomes das opções escolhidas, exatame
 <div className="wa-pictures">
   <Frame caption="Voto em uma enquete">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/poll-vote/android-light.webp" alt="Uma enquete com uma opção marcada, que tem um voto" width="360" height="326" />
+        <img className="hidden dark:block" src="/images/messages/poll-vote/android-dark.webp" alt="Uma enquete com uma opção marcada, que tem um voto" width="360" height="326" />
+      </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/poll-vote/web-light.webp" alt="Uma enquete com uma opção marcada, que tem um voto" width="440" height="319" />
         <img className="hidden dark:block" src="/images/messages/poll-vote/web-dark.webp" alt="Uma enquete com uma opção marcada, que tem um voto" width="440" height="319" />
@@ -643,6 +679,10 @@ Informe a key da mensagem do evento e a sua resposta. `extraGuestCount` é opcio
 <div className="wa-pictures">
   <Frame caption="Evento respondido">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/event-going/android-light.webp" alt="Um cartão de evento com dois convidados, em que o botão mostra a resposta de que a pessoa vai" width="360" height="186" />
+        <img className="hidden dark:block" src="/images/messages/event-going/android-dark.webp" alt="Um cartão de evento com dois convidados, em que o botão mostra a resposta de que a pessoa vai" width="360" height="186" />
+      </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/event-going/web-light.webp" alt="Um cartão de evento com dois convidados, em que o botão mostra a resposta de que a pessoa vai" width="440" height="193" />
         <img className="hidden dark:block" src="/images/messages/event-going/web-dark.webp" alt="Um cartão de evento com dois convidados, em que o botão mostra a resposta de que a pessoa vai" width="440" height="193" />
@@ -728,6 +768,21 @@ Os destinatários só conseguem ler a mensagem quando chega a hora. A sua cópia
 ### Adicionar uma opção à enquete
 
 Adicionar uma opção só é suportado em enquetes de grupo; enviar para uma conversa individual lança um erro 400. Opções adicionadas por outros participantes só aparecem quando a enquete foi criada com `allowAddOption: true` (quem criou a enquete sempre pode adicionar opções). Adicione uma opção a uma enquete de grupo existente informando a chave da mensagem da enquete. O Baileys cifra a opção com o segredo da mensagem da enquete, buscando-o na enquete armazenada; informe `messageSecret` você mesmo quando a enquete não estiver no armazenamento. Veja [Opções adicionadas a enquetes](/pt-BR/messaging/message-addons#opções-adicionadas-a-enquetes) para receber opções adicionadas e contar votos nelas.
+
+<div className="wa-pictures">
+  <Frame caption="Opção adicionada">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/poll-add-option/android-light.webp" alt="Uma enquete com uma quarta opção e a indicação de que foi editada" width="360" height="427" />
+        <img className="hidden dark:block" src="/images/messages/poll-add-option/android-dark.webp" alt="Uma enquete com uma quarta opção e a indicação de que foi editada" width="360" height="427" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/poll-add-option/web-light.webp" alt="Uma enquete com uma quarta opção e a indicação de que foi editada" width="440" height="442" />
+        <img className="hidden dark:block" src="/images/messages/poll-add-option/web-dark.webp" alt="Uma enquete com uma quarta opção e a indicação de que foi editada" width="440" height="442" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -819,6 +874,10 @@ yarn add link-preview-js
   </Frame>
   <Frame caption="Pré-visualização grande">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/link-preview-large/android-light.webp" alt="Um link com uma imagem grande, um título e uma descrição" width="360" height="341" />
+        <img className="hidden dark:block" src="/images/messages/link-preview-large/android-dark.webp" alt="Um link com uma imagem grande, um título e uma descrição" width="360" height="341" />
+      </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/link-preview-large/web-light.webp" alt="Um link com uma imagem grande, um título e uma descrição" width="440" height="398" />
         <img className="hidden dark:block" src="/images/messages/link-preview-large/web-dark.webp" alt="Um link com uma imagem grande, um título e uma descrição" width="440" height="398" />
@@ -841,6 +900,10 @@ Defina `linkPreview` como `null` para enviar uma mensagem sem pré-visualizaçã
 <div className="wa-pictures">
   <Frame caption="Sem pré-visualização">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/link/android-light.webp" alt="Uma mensagem só com o link" width="360" height="48" />
+        <img className="hidden dark:block" src="/images/messages/link/android-dark.webp" alt="Uma mensagem só com o link" width="360" height="48" />
+      </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/link/web-light.webp" alt="Uma mensagem só com o link" width="440" height="55" />
         <img className="hidden dark:block" src="/images/messages/link/web-dark.webp" alt="Uma mensagem só com o link" width="440" height="55" />
@@ -911,6 +974,10 @@ await sock.sendMessage(jid, {
 <div className="wa-pictures">
   <Frame caption="Desativadas">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/disappearing-off/android-light.webp" alt="Os avisos de que as mensagens temporárias foram ativadas e depois desativadas" width="360" height="144" />
+        <img className="hidden dark:block" src="/images/messages/disappearing-off/android-dark.webp" alt="Os avisos de que as mensagens temporárias foram ativadas e depois desativadas" width="360" height="144" />
+      </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/disappearing-off/web-light.webp" alt="Os avisos de que as mensagens temporárias foram ativadas e depois desativadas" width="440" height="140" />
         <img className="hidden dark:block" src="/images/messages/disappearing-off/web-dark.webp" alt="Os avisos de que as mensagens temporárias foram ativadas e depois desativadas" width="440" height="140" />

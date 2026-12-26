@@ -176,6 +176,10 @@ Envie o álbum com a quantidade de imagens e vídeos. Em seguida, envie cada arq
 <div className="wa-pictures">
   <Frame caption="Álbum">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/album/android-light.webp" alt="Três fotos e um vídeo agrupados em uma mensagem" width="360" height="299" />
+        <img className="hidden dark:block" src="/images/messages/album/android-dark.webp" alt="Três fotos e um vídeo agrupados em uma mensagem" width="360" height="299" />
+      </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/album/web-light.webp" alt="Três fotos e um vídeo agrupados em uma mensagem" width="440" height="385" />
         <img className="hidden dark:block" src="/images/messages/album/web-dark.webp" alt="Três fotos e um vídeo agrupados em uma mensagem" width="440" height="385" />
@@ -265,6 +269,17 @@ await sock.sendMessage(
 ### Pacote de figurinhas
 
 Passe `stickerPack` para enviar um pacote inteiro. Quem recebe vê um pacote que pode abrir e salvar, igual a um enviado pelo app do WhatsApp. O Baileys compacta as figurinhas com a capa, criptografa o arquivo e faz o upload, depois envia uma prévia das quatro primeiras figurinhas.
+
+<div className="wa-pictures">
+  <Frame caption="Pacote de figurinhas">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/sticker-pack/web-light.webp" alt="Um pacote de figurinhas com o nome, a prévia de quatro figurinhas e um botão para vê-lo" width="440" height="172" />
+        <img className="hidden dark:block" src="/images/messages/sticker-pack/web-dark.webp" alt="Um pacote de figurinhas com o nome, a prévia de quatro figurinhas e um botão para vê-lo" width="440" height="172" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(
@@ -459,6 +474,14 @@ Com o pacote opcional `audio-decode` instalado, o Baileys calcula a forma de ond
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/view-once-voice/web-light.webp" alt="Uma mensagem de voz que toca uma vez, mostrada como uma etiqueta pequena" width="440" height="124" />
         <img className="hidden dark:block" src="/images/messages/view-once-voice/web-dark.webp" alt="Uma mensagem de voz que toca uma vez, mostrada como uma etiqueta pequena" width="440" height="124" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Vídeo de visualização única">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/view-once-video/web-light.webp" alt="O aviso de que um vídeo que abre uma vez precisa ser aberto no celular" width="440" height="125" />
+        <img className="hidden dark:block" src="/images/messages/view-once-video/web-dark.webp" alt="O aviso de que um vídeo que abre uma vez precisa ser aberto no celular" width="440" height="125" />
       </Tab>
     </Tabs>
   </Frame>

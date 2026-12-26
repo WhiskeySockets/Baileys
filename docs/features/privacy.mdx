@@ -245,6 +245,17 @@ sock.ev.on('account.notice', notices => {
 
 Advanced chat privacy stops people from exporting a chat, saving its media automatically and using its messages with Meta AI. It applies to both sides of a one-to-one chat:
 
+<div className="wa-pictures">
+  <Frame caption="Turned on, then off">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/limit-sharing-off/web-light.webp" alt="The notices that advanced chat privacy was turned on and then off" width="440" height="98" />
+        <img className="hidden dark:block" src="/images/messages/limit-sharing-off/web-dark.webp" alt="The notices that advanced chat privacy was turned on and then off" width="440" height="98" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, { limitSharing: true })
 ```

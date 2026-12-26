@@ -453,6 +453,17 @@ const reports = await sock.groupFetchAdminReports(jid)
 
 A member tag is a short label a member sets for themselves in a group. Set your own tag with `updateMemberLabel`. Baileys keeps the first 30 characters. Pass an empty string to remove your tag.
 
+<div className="wa-pictures">
+  <Frame caption="Member tag">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/member-label/web-light.webp" alt="A group message with a tag below the name of the sender" width="440" height="94" />
+        <img className="hidden dark:block" src="/images/messages/member-label/web-dark.webp" alt="A group message with a tag below the name of the sender" width="440" height="94" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.updateMemberLabel(jid, 'Moderator')
 ```

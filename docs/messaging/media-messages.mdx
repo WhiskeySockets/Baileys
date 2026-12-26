@@ -178,6 +178,10 @@ Send the album with the image and video counts. Then send each file separately w
 <div className="wa-pictures">
   <Frame caption="Album">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/album/android-light.webp" alt="Three photos and a video grouped in one message" width="360" height="299" />
+        <img className="hidden dark:block" src="/images/messages/album/android-dark.webp" alt="Three photos and a video grouped in one message" width="360" height="299" />
+      </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/album/web-light.webp" alt="Three photos and a video grouped in one message" width="440" height="385" />
         <img className="hidden dark:block" src="/images/messages/album/web-dark.webp" alt="Three photos and a video grouped in one message" width="440" height="385" />
@@ -267,6 +271,17 @@ await sock.sendMessage(
 ### Sticker pack
 
 Pass `stickerPack` to send a whole pack. The recipient sees it as a pack they can open and save, the same as one sent from the WhatsApp app. Baileys zips the stickers with the cover, encrypts the archive and uploads it, then uploads a preview of the first four stickers.
+
+<div className="wa-pictures">
+  <Frame caption="Sticker pack">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/sticker-pack/web-light.webp" alt="A sticker pack with its name, a preview of four stickers and a button to view it" width="440" height="172" />
+        <img className="hidden dark:block" src="/images/messages/sticker-pack/web-dark.webp" alt="A sticker pack with its name, a preview of four stickers and a button to view it" width="440" height="172" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(
@@ -466,6 +481,14 @@ Add `viewOnce: true` to any media content object to make the message self-destru
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/view-once-voice/web-light.webp" alt="A voice note that plays once, shown as a small label" width="440" height="124" />
         <img className="hidden dark:block" src="/images/messages/view-once-voice/web-dark.webp" alt="A voice note that plays once, shown as a small label" width="440" height="124" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="View-once video">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/view-once-video/web-light.webp" alt="The notice that a video that opens once has to be opened on the phone" width="440" height="125" />
+        <img className="hidden dark:block" src="/images/messages/view-once-video/web-dark.webp" alt="The notice that a video that opens once has to be opened on the phone" width="440" height="125" />
       </Tab>
     </Tabs>
   </Frame>

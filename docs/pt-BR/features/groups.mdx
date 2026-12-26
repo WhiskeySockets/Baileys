@@ -416,9 +416,20 @@ const reports = await sock.groupFetchAdminReports(jid)
 
 `group.admin-report` dispara quando um membro denuncia uma mensagem. Os JIDs de quem denunciou podem ser LIDs ou JIDs de número de telefone.
 
-## Tags de membro
+## Etiquetas de membro
 
-Uma tag de membro é um rótulo curto que cada membro define para si mesmo em um grupo. Defina a sua própria tag com `updateMemberLabel`. O Baileys mantém os primeiros 30 caracteres. Passe uma string vazia para remover a sua tag.
+Uma etiqueta de membro é um rótulo curto que cada membro define para si mesmo em um grupo. Defina a sua própria etiqueta com `updateMemberLabel`. O Baileys mantém os primeiros 30 caracteres. Passe uma string vazia para remover a sua etiqueta.
+
+<div className="wa-pictures">
+  <Frame caption="Etiqueta de membro">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/member-label/web-light.webp" alt="Uma mensagem de grupo com uma etiqueta abaixo do nome de quem enviou" width="440" height="94" />
+        <img className="hidden dark:block" src="/images/messages/member-label/web-dark.webp" alt="Uma mensagem de grupo com uma etiqueta abaixo do nome de quem enviou" width="440" height="94" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.updateMemberLabel(jid, 'Moderator')
@@ -430,11 +441,11 @@ Se você é admin, também pode mostrar o selo "Admin" ao lado do seu nome nas s
 await sock.updateMemberLabel(jid, 'Moderator', { showAdminBadge: true })
 ```
 
-Cada chamada define a tag e o selo, então passe os dois sempre: deixar `showAdminBadge` de fora desativa o selo. Para mostrar só o selo, passe uma string vazia como tag. O WhatsApp Web ignora a configuração do selo, e a lista de membros sempre mostra quem é admin.
+Cada chamada define a etiqueta e o selo, então passe os dois sempre: deixar `showAdminBadge` de fora desativa o selo. Para mostrar só o selo, passe uma string vazia como etiqueta. O WhatsApp Web ignora a configuração do selo, e a lista de membros sempre mostra quem é admin.
 
-Quando um membro define ou remove a própria tag, o Baileys emite `group.member-tag.update`. `label` é uma string vazia quando o membro removeu a tag.
+Quando um membro define ou remove a própria etiqueta, o Baileys emite `group.member-tag.update`. `label` é uma string vazia quando o membro removeu a etiqueta.
 
-As tags também chegam do histórico de conversas quando você vincula um dispositivo. O Baileys descarta uma tag mais antiga que outra que já viu, mas lembra só das últimas 10.000 e as esquece quando o processo reinicia. Se você armazena tags, guarde `labelTimestamp` (segundos Unix) e ignore as mais antigas. Quando alguém sai do grupo, a tag deixa de existir, e nenhum evento avisa.
+As etiquetas também chegam do histórico de conversas quando você vincula um dispositivo. O Baileys descarta uma etiqueta mais antiga que outra que já viu, mas lembra só das últimas 10.000 e as esquece quando o processo reinicia. Se você armazena etiquetas, guarde `labelTimestamp` (segundos Unix) e ignore as mais antigas. Quando alguém sai do grupo, a etiqueta deixa de existir, e nenhum evento avisa.
 
 ```typescript
 sock.ev.on('group.member-tag.update', ({ groupId, participant, label }) => {
