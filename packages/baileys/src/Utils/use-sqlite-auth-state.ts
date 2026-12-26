@@ -392,7 +392,6 @@ CREATE TABLE IF NOT EXISTS signal_keys (
   value TEXT NOT NULL,
   PRIMARY KEY (type, id)
 );
-CREATE INDEX IF NOT EXISTS signal_keys_type_idx ON signal_keys(type);
 `
 
 const LIST_PAGE_SIZE = 256

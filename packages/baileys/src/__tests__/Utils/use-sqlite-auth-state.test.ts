@@ -503,6 +503,40 @@ describeNodeSqlite('useSqliteAuthState across drivers', () => {
 		close()
 	})
 
+	it('makes no index on the type in a new file', async () => {
+		const DatabaseSync = await sqliteDriverLoaders['node:sqlite']()
+		const database: NodeSqliteDatabase = new DatabaseSync(':memory:')
+		const { close } = await useSqliteAuthStateBase({ dbPath: ':memory:', database })
+
+		// every new key would have to be added to it, and the primary key already finds the keys of a type
+		const indexes = database.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL")
+		expect(indexes.get()).toEqual({ n: 0 })
+		const plan = database.prepare('EXPLAIN QUERY PLAN SELECT id, value FROM signal_keys WHERE type = ?')
+		expect(plan.get('session')).toMatchObject({
+			detail: 'SEARCH signal_keys USING INDEX sqlite_autoindex_signal_keys_1 (type=?)'
+		})
+		close()
+	})
+
+	it('leaves the index on the type of an existing file, and keeps it up to date', async () => {
+		const DatabaseSync = await sqliteDriverLoaders['node:sqlite']()
+		const database: NodeSqliteDatabase = new DatabaseSync(':memory:')
+		await useSqliteAuthStateBase({ dbPath: ':memory:', database })
+		database.exec('CREATE INDEX signal_keys_type_idx ON signal_keys(type)')
+
+		const { state, close } = await useSqliteAuthStateBase({ dbPath: ':memory:', database })
+		await state.keys.set({ 'lid-mapping': { a: '1', b: '2', c: '3' }, session: { [jid]: sampleSession(1) } })
+		await state.keys.set({ 'lid-mapping': { a: null, b: '4' } })
+
+		const ids = database.prepare(
+			"SELECT group_concat(id) AS ids FROM (SELECT id FROM signal_keys INDEXED BY signal_keys_type_idx WHERE type = 'lid-mapping' ORDER BY id)"
+		)
+		expect(ids.get()).toEqual({ ids: 'b,c' })
+		expect(await state.keys.get('lid-mapping', ['a', 'b', 'c'])).toEqual({ b: '4', c: '3' })
+		expect(database.prepare('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' })
+		close()
+	})
+
 	it('nests keys.set inside a transaction the caller opened on a node:sqlite handle', async () => {
 		const DatabaseSync = await sqliteDriverLoaders['node:sqlite']()
 		const database: NodeSqliteDatabase = new DatabaseSync(':memory:')
