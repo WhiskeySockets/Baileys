@@ -237,9 +237,10 @@ export const cleanMessage = (message: WAMessage, meId: string, meLid: string) =>
 		if (!message.key.fromMe) {
 			// if the sender believed the message being reacted to is not from them
 			// we've to correct the key to be from them, or some other participant
+			const author = msgKey.participant || msgKey.remoteJid!
+			// a phone number and a LID can have the same digits, so compare with our own JID of the same kind
 			msgKey.fromMe = !msgKey.fromMe
-				? areJidsSameUser(msgKey.participant || msgKey.remoteJid!, meId) ||
-					areJidsSameUser(msgKey.participant || msgKey.remoteJid!, meLid)
+				? areJidsSameUser(author, isLidUser(author) || isHostedLidUser(author) ? meLid : meId)
 				: // if the message being reacted to, was from them
 					// fromMe automatically becomes false
 					false

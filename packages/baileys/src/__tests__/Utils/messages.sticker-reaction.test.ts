@@ -2,7 +2,7 @@ import { jest } from '@jest/globals'
 import P from 'pino'
 import { proto } from '../../../WAProto/index.js'
 import type { AnyMessageContent, WAMessage, WAMessageKey } from '../../Types'
-import { generateWAMessage, getStickerReaction } from '../../Utils/messages'
+import { generateWAMessage, generateWAMessageContent, getStickerReaction } from '../../Utils/messages'
 import { cleanMessage } from '../../Utils/process-message'
 
 const me = '11111@s.whatsapp.net'
@@ -65,6 +65,23 @@ describe('sticker reactions', () => {
 		const toOwn = received(group, peer, { remoteJid: group, id: 'PARENT', fromMe: true })
 		cleanMessage(toOwn, me, meLid)
 		expect(getStickerReaction(toOwn.message)?.key).toMatchObject({ remoteJid: group, participant: peer, fromMe: false })
+	})
+
+	it('checks the chat in the key when there is no other', async () => {
+		const generate = (key: WAMessageKey) =>
+			generateWAMessageContent({ stickerReaction: { key, sticker: Buffer.from('webp') } }, { upload: upload as never })
+		await expect(generate({ remoteJid: group, id: 'PARENT' })).rejects.toThrow('needs the participant')
+		await expect(generate({ remoteJid: '123@newsletter', id: 'PARENT' })).rejects.toThrow('individual chats and groups')
+	})
+
+	it("doesn't take a LID with the digits of our number for us", () => {
+		const message = received(group, peer, { remoteJid: group, id: 'PARENT', fromMe: false, participant: '11111@lid' })
+		cleanMessage(message, me, meLid)
+		expect(getStickerReaction(message.message)?.key).toMatchObject({ participant: '11111@lid', fromMe: false })
+
+		const toMine = received(group, peer, { remoteJid: group, id: 'PARENT', fromMe: false, participant: meLid })
+		cleanMessage(toMine, me, meLid)
+		expect(getStickerReaction(toMine.message)?.key.fromMe).toBe(true)
 	})
 
 	it('reads one from a disappearing chat, and ignores other stickers', () => {

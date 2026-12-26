@@ -274,8 +274,12 @@ sock.ev.on('messages.upsert', async ({ messages }) => {
     const reaction = getStickerReaction(msg.message)
     if (!reaction) continue
 
-    const webp = await downloadMediaMessage(msg, 'buffer', {})
-    console.log(`${webp.length} bytes, sent to ${reaction.key.id}`)
+    try {
+      const webp = await downloadMediaMessage(msg, 'buffer', {}, { logger, reuploadRequest: sock.updateMediaMessage })
+      console.log(`${webp.length} bytes, sent to ${reaction.key.id}`)
+    } catch (error) {
+      console.error('could not download the sticker', error)
+    }
   }
 })
 ```

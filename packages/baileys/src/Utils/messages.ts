@@ -1352,7 +1352,7 @@ const prepareStickerReaction = async (
 	{ key, ...sticker }: StickerReactionContent,
 	options: MessageContentGenerationOptions
 ): Promise<proto.IMessage> => {
-	const { jid } = options
+	const jid = options.jid || key?.remoteJid
 	if (jid && (isJidNewsletter(jid) || isJidBroadcast(jid))) {
 		throw new Boom('Sticker reactions can only be sent in individual chats and groups', { statusCode: 400 })
 	}
