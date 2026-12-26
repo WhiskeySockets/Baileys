@@ -69,8 +69,7 @@ const until = async (isDone: () => boolean) => {
 	}
 }
 
-/** Receives waiting messages after a reconnect and lists what the app gets */
-const receiveBacklog = async (count: number, accountSyncCounter: number) => {
+const setup = async (accountSyncCounter: number) => {
 	const { state, clear } = await makeSession()
 	state.creds.me = { id: '15550000001:1@s.whatsapp.net', lid: '9990001:1@lid', name: 'Test' }
 	state.creds.accountSyncCounter = accountSyncCounter
@@ -81,35 +80,51 @@ const receiveBacklog = async (count: number, accountSyncCounter: number) => {
 		fireInitQueries: false
 	})
 	const ws = sock.ws as unknown as FakeSocketClient
+	const decrypted: string[] = []
+	sock.signalRepository.decryptMessage = async ({ ciphertext }) => {
+		decrypted.push(Buffer.from(ciphertext).toString())
+		return encodeWAMessage({ conversation: 'text' })
+	}
+
+	await until(() => ws.frames >= 2)
+	sock.ev.emit('connection.update', { connection: 'open' })
+	return {
+		sock,
+		ws,
+		decrypted,
+		receive: (count: number) => {
+			for (let i = 0; i < count; i++) {
+				const attrs = { id: `ID${i}`, from: `999000${i % 3}2@lid`, type: 'text', t: '1700000000', offline: '0' }
+				const content = [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: Buffer.from(attrs.id) }]
+				ws.emit('CB:message', { tag: 'message', attrs, content } satisfies BinaryNode)
+			}
+		},
+		teardown: async () => {
+			await sock.end(undefined)
+			await clear()
+		}
+	}
+}
+
+/** Receives waiting messages after a reconnect and lists what the app gets */
+const receiveBacklog = async (count: number, accountSyncCounter: number) => {
+	const { sock, ws, decrypted, receive, teardown } = await setup(accountSyncCounter)
 	const seen: string[] = []
 	let unread = 0
 	sock.ev.on('messages.upsert', ({ messages, type }) => seen.push(`${messages.length} ${type}`))
 	sock.ev.on('chats.update', chats => chats.forEach(chat => (unread += chat.unreadCount || 0)))
 	sock.ev.on('connection.update', update => update.receivedPendingNotifications && seen.push('all received'))
-	let decrypted = 0
-	sock.signalRepository.decryptMessage = async () => {
-		decrypted++
-		return encodeWAMessage({ conversation: 'text' })
-	}
 
 	try {
-		await until(() => ws.frames >= 2)
-		sock.ev.emit('connection.update', { connection: 'open' })
-		for (let i = 0; i < count; i++) {
-			const attrs = { id: `ID${i}`, from: `999000${i % 3}2@lid`, type: 'text', t: '1700000000', offline: '0' }
-			const content = [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: Buffer.from('x') }]
-			ws.emit('CB:message', { tag: 'message', attrs, content } satisfies BinaryNode)
-		}
-
-		await until(() => decrypted === count)
+		receive(count)
+		await until(() => decrypted.length === count)
 		await new Promise(resolve => setTimeout(resolve, 20))
 		const early = [...seen]
 		ws.emit('CB:ib,,offline', { tag: 'ib', attrs: {}, content: [{ tag: 'offline', attrs: { count: `${count}` } }] })
 		await until(() => seen.includes('all received'))
 		return { early, seen, unread }
 	} finally {
-		await sock.end(undefined)
-		await clear()
+		await teardown()
 	}
 }
 
@@ -125,4 +140,27 @@ describe('messages that waited for a reconnect', () => {
 	it('stay together during the first sync of a new login', async () => {
 		expect(await receiveBacklog(450, 0)).toEqual({ early: [], seen: ['450 append', 'all received'], unread: 450 })
 	})
+
+	it.each([1, 2, 3, 5, 10, 22, 30])(
+		'reach the app before the close when the connection drops after %i turns of the event loop',
+		async turns => {
+			const { sock, ws, decrypted, receive, teardown } = await setup(1)
+			const seen: string[] = []
+			sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
+			sock.ev.on('connection.update', ({ connection }) => connection === 'close' && seen.push('close'))
+			try {
+				receive(450)
+				for (let i = 0; i < turns; i++) await new Promise(resolve => setImmediate(resolve))
+				ws.drop()
+				await until(() => seen.includes('close'))
+				await new Promise(resolve => setTimeout(resolve, 20))
+				// what was decrypted can't come again; the rest was not answered, so the server still has it
+				expect(decrypted.length).toBeGreaterThan(0)
+				expect(decrypted.length).toBeLessThan(450)
+				expect(seen).toEqual([...decrypted, 'close'])
+			} finally {
+				await teardown()
+			}
+		}
+	)
 })

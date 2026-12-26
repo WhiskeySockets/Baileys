@@ -18,6 +18,9 @@ export type OfflineNodeProcessorDeps = {
 /** WhatsApp Web also asks for 200 at a time, and saves and shows them without waiting for the rest. */
 const EVENTS_BATCH_SIZE = 200
 
+/** The first nodes after a connect take much longer than later ones, so a turn of the event loop has a time limit too */
+const MAX_TURN_MS = 10
+
 /**
  * Creates a processor for offline stanza nodes that:
  * - Queues nodes for sequential processing
@@ -44,6 +47,7 @@ export function makeOfflineNodeProcessor(
 
 		const promise = async () => {
 			let processedInBatch = 0
+			let turnStartedAt = performance.now()
 
 			try {
 				while (nodes.length && deps.isWsOpen()) {
@@ -75,9 +79,10 @@ export function makeOfflineNodeProcessor(
 
 					// Yield to event loop after processing a batch
 					// This prevents blocking the event loop for too long when there are many offline nodes
-					if (processedInBatch >= batchSize) {
+					if (processedInBatch >= batchSize || performance.now() - turnStartedAt >= MAX_TURN_MS) {
 						processedInBatch = 0
 						await deps.yieldToEventLoop()
+						turnStartedAt = performance.now()
 					}
 				}
 			} finally {

@@ -245,6 +245,35 @@ describe('makeOfflineNodeProcessor', () => {
 			expect(yieldCalls).toBe(0)
 		})
 
+		it('yields before the batch is full when the nodes take long, without other parts of events', async () => {
+			let now = 0
+			const clock = jest.spyOn(performance, 'now').mockImplementation(() => now)
+			let processed = 0
+			const yieldedAt: number[] = []
+			const releasedAt: number[] = []
+			const handler = async () => {
+				processed++
+				// the first ones are slow
+				now += processed <= 4 ? 6 : 0.5
+			}
+
+			try {
+				const processor = makeOfflineNodeProcessor(new Map([['message', handler]]), {
+					isWsOpen: () => true,
+					onUnexpectedError: mockOnUnexpectedError,
+					yieldToEventLoop: async () => void yieldedAt.push(processed),
+					releaseEvents: () => releasedAt.push(processed)
+				})
+				for (let i = 0; i < 210; i++) processor.enqueue('message', makeNode(`msg-${i}`))
+				await new Promise(r => setTimeout(r, 10))
+			} finally {
+				clock.mockRestore()
+			}
+
+			expect(yieldedAt.slice(0, 4)).toEqual([2, 4, 14, 24])
+			expect(releasedAt).toEqual([200])
+		})
+
 		it('should yield exactly at batchSize boundary', async () => {
 			const handler = jest.fn<(node: BinaryNode) => Promise<void>>().mockResolvedValue(undefined)
 			const processor = createProcessor(new Map([['message', handler]]), 3)
