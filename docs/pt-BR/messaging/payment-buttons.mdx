@@ -56,7 +56,7 @@ Passe a sua chave Pix e o total. O Baileys gera o código Pix (copia e cola) já
 ```typescript
 await sock.sendMessage(jid, {
 	interactive: {
-		body: 'Order #1042: 1 blue mug',
+		body: 'Order #1042: 1 blue mug, R$ 49.90\nPix key: pix@example.com',
 		nativeFlow: {
 			buttons: [
 				{
@@ -82,7 +82,7 @@ O botão copia o número do boleto (linha digitável).
 ```typescript
 await sock.sendMessage(jid, {
 	interactive: {
-		body: 'Your boleto is due on January 15',
+		body: `Your boleto is due on January 15:\n${boletoNumber}`,
 		nativeFlow: {
 			buttons: [
 				{
@@ -106,7 +106,7 @@ O botão abre a página. Você pode usar qualquer provedor que gere um link.
 ```typescript
 await sock.sendMessage(jid, {
 	interactive: {
-		body: 'Pay your invoice online',
+		body: 'Pay your invoice online: https://example.com/pay/1042',
 		nativeFlow: {
 			buttons: [
 				{
@@ -127,7 +127,7 @@ O botão copia o número da conta. Use para CLABE, IBAN, CBU, número de mobile 
 ```typescript
 await sock.sendMessage(jid, {
 	interactive: {
-		body: 'Pay by bank transfer',
+		body: 'Pay by bank transfer to Tienda Azul, Banco Azul\nCLABE: 032180000118359719',
 		nativeFlow: {
 			buttons: [
 				{
