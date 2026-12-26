@@ -11,33 +11,40 @@ describe('takeTurn', () => {
 		jest.spyOn(performance, 'now').mockImplementation(() => clock.now)
 	})
 
-	afterEach(() => {
+	afterEach(async () => {
+		// the next test starts in a pass without a turn
+		for (let i = 0; i < 3; i++) await nextPass()
 		jest.restoreAllMocks()
 	})
 
-	it('starts one piece per pass in an idle process, in the order they came', async () => {
+	it('starts one piece at once and one in each of the next passes in an idle process, in the order they came', async () => {
 		const started: string[] = []
-		for (const name of ['a', 'b', 'c']) void takeTurn(clock.now).then(() => started.push(name))
-		await nextPass()
+		for (const name of ['a', 'b', 'c', 'd']) void takeTurn(clock.now).then(() => started.push(name))
+		await Promise.resolve()
 		expect(started).toEqual(['a'])
-		await nextPass()
-		expect(started).toEqual(['a', 'b'])
-		await nextPass()
-		expect(started).toEqual(['a', 'b', 'c'])
+		for (let passes = 0; passes < 5; passes++) {
+			const before = started.length
+			await nextPass()
+			expect(started.length - before).toBeLessThanOrEqual(1)
+		}
+
+		expect(started).toEqual(['a', 'b', 'c', 'd'])
 	})
 
 	it('starts what somebody waits for before the rest', async () => {
 		const started: string[] = []
+		void takeTurn(clock.now).then(() => started.push('first'))
 		void takeTurn(clock.now).then(() => started.push('a'))
 		void takeTurn(clock.now).then(() => started.push('b'))
 		void takeTurn().then(() => started.push('asked for first'))
 		void takeTurn().then(() => started.push('asked for second'))
-		for (let i = 0; i < 4; i++) await nextPass()
-		expect(started).toEqual(['asked for first', 'asked for second', 'a', 'b'])
+		for (let i = 0; i < 6; i++) await nextPass()
+		expect(started).toEqual(['first', 'asked for first', 'asked for second', 'a', 'b'])
 	})
 
 	it('lets other work go first, but not for longer than about 50 ms', async () => {
 		let isDone = false
+		void takeTurn(clock.now)
 		void takeTurn(clock.now).then(() => (isDone = true))
 		const { tookMs } = await keepBusyUntil(clock, 5, () => isDone)
 		expect(tookMs).toBeGreaterThanOrEqual(45)
@@ -73,8 +80,9 @@ describe('takeTurn', () => {
 		jest.useFakeTimers({ doNotFake: ['performance'] })
 		try {
 			let isDone = false
+			void takeTurn(clock.now)
 			void takeTurn(clock.now).then(() => (isDone = true))
-			await nextPass()
+			for (let i = 0; i < 3; i++) await nextPass()
 			expect(isDone).toBe(true)
 		} finally {
 			jest.useRealTimers()

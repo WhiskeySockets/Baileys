@@ -259,7 +259,7 @@ describe('member lists of many accounts at once', () => {
 			most = Math.max(most, total() - before)
 			for (const account of waiting) {
 				if (!account.acked()) continue
-				expect(account.saves).toEqual([128, 22])
+				expect(account.saves).toEqual([150])
 				waiting.delete(account)
 			}
 		}
@@ -272,9 +272,9 @@ describe('member lists of many accounts at once', () => {
 	it('with thousands of members are saved in parts', async () => {
 		const { receive, saves, acked } = makeClient()
 		await nextPass()
-		await receive(added(members(1, 1_000)))
+		await receive(added(members(1, 3_000)))
 		await until(acked)
-		expect(saves).toEqual([128, 128, 128, 128, 128, 128, 128, 104])
+		expect(saves).toEqual([1_024, 1_024, 952])
 	})
 
 	it('do not wait for a store that hangs or fails', async () => {
@@ -359,15 +359,16 @@ describe('member lists of many accounts at once', () => {
 	}
 
 	it('that a call asked for are saved when it returns, also if the socket ends meanwhile', async () => {
-		const { sock, store, receive, sent, saves, saved } = makeClient()
-		store.beforeSave = () => block(51)
+		const { sock, store, receive, sent, saved } = makeClient()
+		const saving = gate()
+		store.beforeSave = () => saving.opened
 		await nextPass()
 		await keepBusy()
 		const metadata = sock.groupMetadata(GROUP)
 		await receive(listReply(await askedFor(sent, 'w:g2'), members(1, 300)))
-		await until(() => saves.length > 0)
-		expect(saved()).toBe(128)
+		await until(() => store.saving)
 		await sock.end(undefined)
+		saving.open()
 		expect((await metadata).participants).toHaveLength(300)
 		expect(saved()).toBe(300)
 	})

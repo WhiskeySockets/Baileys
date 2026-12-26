@@ -100,8 +100,8 @@ it('member lists and received data that never stop let no connection and no quer
 				keys: {
 					get: async () => ({}),
 					set: async (update: SignalDataSet) => {
-						if (!update['lid-mapping']) return
-						clock.now += 50
+						// 50 ms for a list
+						clock.now += (50 * Object.keys(update['lid-mapping'] ?? {}).length) / (2 * 128)
 					}
 				}
 			}
@@ -128,15 +128,11 @@ it('member lists and received data that never stop let no connection and no quer
 			// more than fits into 50 ms, in every pass
 			for (let i = 0; i < 2; i++) ws.receive({ tag: 'presence', attrs: { from: '15550000002@s.whatsapp.net' } })
 			for (const data of ws.arriving.splice(0)) ws.emit('message', Buffer.from(data))
-			// 100 ms of saving, which is also more than fits
-			if (pass % accounts.length === account) {
-				for (let i = 0; i < 2; i++) {
-					void sock.learnLIDMappings(members(account, lists++), { inTurn: true }).then(
-						() => learned++,
-						() => {}
-					)
-				}
-			}
+			// half a second of saving for all accounts, which is also more than fits
+			void sock.learnLIDMappings(members(account, lists++), { inTurn: true }).then(
+				() => learned++,
+				() => {}
+			)
 
 			if (pass % 10 === 0) {
 				sock.query({ tag: 'iq', attrs: { to: '@s.whatsapp.net', type: 'get', xmlns: 'test' } }, 5_000).then(
