@@ -38,4 +38,16 @@ describe('getAudioWaveform', () => {
 		const [view] = decoder.mock.calls.at(-1) as unknown as [Uint8Array]
 		expect(Buffer.from(view.buffer).toString('latin1')).toBe('RIFF....WAVE')
 	})
+
+	it('keeps the shape of audio shorter than the 64 waveform bars', async () => {
+		// fewer samples than bars: each bar used to average an empty block, so every bar came out 0
+		decoded = {
+			channelData: [new Float32Array(32).map((_, i) => (i < 16 ? 0.25 : 0.5))],
+			sampleRate: 48000
+		}
+
+		const waveform = await getAudioWaveform(Buffer.from('audio'))
+
+		expect(waveform).toEqual(expectedWaveform)
+	})
 })
