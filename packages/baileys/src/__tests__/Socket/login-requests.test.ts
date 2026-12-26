@@ -270,6 +270,34 @@ describe('the requests after a login', () => {
 		}
 	)
 
+	it.each([
+		['before the request is sent', async () => {}],
+		['before it is answered', () => pause()],
+		[
+			'after it is answered',
+			(release: () => void) =>
+				pause()
+					.then(release)
+					.then(() => pause())
+		]
+	])('ask for the media servers again if the last connection ended %s', async (_, untilEnd) => {
+		const { sock, login, hold, log, opened } = setup()
+		const release = hold('media_conn')
+		login()
+		await untilEnd(release)
+		await sock.disconnect()
+		release()
+		await pause()
+		log.length = 0
+
+		void sock.connect().catch(() => {})
+		login()
+		await opened()
+		await sock.refreshMediaConn()
+
+		expect(log.filter(entry => entry === 'media_conn')).toHaveLength(1)
+	})
+
 	it('do not wait for the media servers after `active` failed', async () => {
 		const { login, opened } = setup({
 			answers: { active: 'error', media_conn: 'none' },
