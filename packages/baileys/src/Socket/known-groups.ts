@@ -2,12 +2,16 @@ import type { GroupMetadata } from '../Types'
 import { startExpiring, stopExpiring } from '../Utils/ttl-cache'
 import {
 	type BinaryNode,
+	getAllBinaryNodeChildren,
 	getBinaryNodeChild,
 	getBinaryNodeChildren,
 	isJidBot,
 	isJidGroup,
 	isJidMetaAI
 } from '../WABinary'
+
+/** Answers to changes of a community, which can change its groups too */
+const COMMUNITY_CHANGES = new Set(['links', 'unlink', 'join_linked_group'])
 
 /** A list is asked for again after this time, also when nothing changed. */
 const KEEP_MS = 60 * 60 * 1000
@@ -26,7 +30,7 @@ type Socket = {
  * WhatsApp Web changes its stored list with each notification (WAWebDBGroupParticipant). Here a notification only drops
  * the list, and the next message asks again. A list is also dropped after an own change and when WhatsApp reports missed
  * changes, and none outlives the connection. The caller has to send the hash of the devices along whenever `shared` is
- * true, and to call `forget` when WhatsApp answers with another one.
+ * true, and to call `forget` when WhatsApp answers with another one or refuses the message.
  */
 export const makeKnownGroups = (
 	{ ws, groupMetadata, registerConnectionEndHandler }: Socket,
@@ -98,12 +102,20 @@ export const makeKnownGroups = (
 			for (const { attrs } of getBinaryNodeChildren(dirty, 'group')) forget(attrs.jid)
 		}
 	})
-	ws.on('CB:ib,,dirty', node => {
-		if (getBinaryNodeChild(node, 'dirty')?.attrs.type === 'groups') forgetAll()
+	ws.on('CB:ib', node => {
+		const changed = getBinaryNodeChildren(node, 'dirty').map(({ attrs }) => attrs.type)
+		if (changed.includes('groups') || changed.includes('communities')) forgetAll()
 	})
-	// the answer to an own change; the answer to a query for the members has a <group>
+	// answers to own changes
 	ws.on('CB:iq,type:result', node => {
-		if (isJidGroup(node.attrs.from) && !getBinaryNodeChild(node, 'group')) forget(node.attrs.from)
+		const { from } = node.attrs
+		if (!isJidGroup(from)) return
+		// the answer to a query for members; after joining, <group> has only a jid
+		if (getBinaryNodeChild(node, 'groups') || getBinaryNodeChild(node, 'group')?.attrs.id) return
+		const [change] = getAllBinaryNodeChildren(node)
+		// joining and leaving are addressed to all groups
+		if (from === '@g.us' || (change && COMMUNITY_CHANGES.has(change.tag))) forgetAll()
+		else forget(from)
 	})
 	registerConnectionEndHandler(forgetAll)
 

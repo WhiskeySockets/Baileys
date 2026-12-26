@@ -1,6 +1,7 @@
 import { jest } from '@jest/globals'
 import { EventEmitter } from 'events'
 import P from 'pino'
+import { proto } from '../../../WAProto/index.js'
 import type { AuthenticationState, SignalDataTypeMap, SocketConfig } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
@@ -34,6 +35,7 @@ const GROUP = '120363000000001@g.us'
 const ALICE = '200000000002@lid'
 const BOB = '200000000003@lid'
 const WRONG_HASH = '2:AAAAAAAA'
+const TEXT: proto.IMessage = { conversation: 'hello' }
 
 const createAuthState = (): AuthenticationState => {
 	const rows = new Map<string, unknown>()
@@ -55,7 +57,7 @@ const createAuthState = (): AuthenticationState => {
 
 /** A socket whose server answers queries for the group with `members` and queries for devices with one device each */
 const setup = async (config: Partial<SocketConfig> = {}) => {
-	const state = { members: [ALICE] }
+	const state = { members: [ALICE], devices: {} as Record<string, BinaryNode[]> }
 	const sock = makeWASocket({
 		...DEFAULT_CONNECTION_CONFIG,
 		auth: createAuthState(),
@@ -101,7 +103,13 @@ const setup = async (config: Partial<SocketConfig> = {}) => {
 						{
 							tag: 'devices',
 							attrs: {},
-							content: [{ tag: 'device-list', attrs: {}, content: [{ tag: 'device', attrs: { id: '0' } }] }]
+							content: [
+								{
+									tag: 'device-list',
+									attrs: {},
+									content: state.devices[attrs.jid!] ?? [{ tag: 'device', attrs: { id: '0' } }]
+								}
+							]
 						}
 					]
 				}))
@@ -119,9 +127,9 @@ const setup = async (config: Partial<SocketConfig> = {}) => {
 	transport.onSent = () => void answer()
 	await new Promise<void>(resolve => process.nextTick(resolve))
 	sock.ev.emit('connection.update', { receivedPendingNotifications: true })
-	const send = async (options: Partial<Parameters<typeof sock.relayMessage>[2]> = {}) => {
+	const send = async (options: Partial<Parameters<typeof sock.relayMessage>[2]> = {}, message = TEXT) => {
 		const id = `message-${seen.length}`
-		await sock.relayMessage(GROUP, { conversation: 'hello' }, { messageId: id, ...options })
+		await sock.relayMessage(GROUP, message, { messageId: id, ...options })
 		await answer()
 		return seen.find(node => node.tag === 'message' && node.attrs.id === id)!
 	}
@@ -196,6 +204,41 @@ describe('members of a group between messages', () => {
 		expect(queries()).toBe(3)
 	})
 
+	const device = (id: number, attrs = {}): BinaryNode => ({
+		tag: 'device',
+		attrs: { id: String(id), 'key-index': '1', ...attrs }
+	})
+
+	it('finds a second missed device within the minute of the last refresh', async () => {
+		const { state, send, ack, receivers } = await start()
+		await send()
+		for (const [id, phash] of [
+			[7, '2:AAAAAAAA'],
+			[8, '2:BBBBBBBB']
+		] as const) {
+			// the notification about this device never came
+			state.devices[ALICE] = [...(state.devices[ALICE] ?? [device(0)]), device(id)]
+			ack(await send(), { phash })
+			expect(receivers(await send())).toEqual([ALICE.replace('@', `:${id}@`)])
+		}
+	})
+
+	it('leaves hosted devices out of the hash, as they get no group key', async () => {
+		const { state, send, receivers } = await start()
+		const plain = (await (await start()).send(), await current!.send()).attrs.phash
+		state.devices[ALICE] = [device(0), device(99, { is_hosted: 'true' })]
+		expect(receivers(await send())).toEqual([ALICE])
+		expect((await send()).attrs.phash).toBe(plain)
+	})
+
+	it('asks again after WhatsApp refused a message', async () => {
+		const { send, ack, queries } = await start()
+		await send()
+		ack(await send(), { error: '421' })
+		await send()
+		expect(queries()).toBe(2)
+	})
+
 	it('keeps the list after an ack with the same hash or none', async () => {
 		const { send, ack, queries } = await start()
 		await send()
@@ -207,14 +250,20 @@ describe('members of a group between messages', () => {
 	})
 
 	it.each([
-		['useCachedGroupMetadata is false', { useCachedGroupMetadata: false }],
-		['the message is an edit, whose ack is not checked', { additionalAttributes: { edit: '1' } }],
-		['the caller sets the hash', { additionalAttributes: { phash: WRONG_HASH } }]
-	])('asks each time when %s', async (_, options) => {
+		['useCachedGroupMetadata is false', { useCachedGroupMetadata: false }, TEXT],
+		['the message is an edit, whose ack is not checked', { additionalAttributes: { edit: '1' } }, TEXT],
+		['a reaction is removed', {}, { reactionMessage: { key: { remoteJid: GROUP, id: '1' }, text: '' } }],
+		[
+			'an edit is relayed without its attribute',
+			{},
+			{ protocolMessage: { type: proto.Message.ProtocolMessage.Type.MESSAGE_EDIT, key: { remoteJid: GROUP, id: '1' } } }
+		],
+		['the caller sets the hash', { additionalAttributes: { phash: WRONG_HASH } }, TEXT]
+	])('asks each time when %s', async (_, options, message) => {
 		const { send, queries } = await start()
 		await send()
-		await send(options)
-		await send(options)
+		await send(options, message)
+		await send(options, message)
 		expect(queries()).toBe(3)
 	})
 

@@ -474,7 +474,8 @@ export const makeMessagesSocket = (
 	const devicesMutex = makeMutex()
 	const knownGroups = makeKnownGroups(sock)
 	// Created only after a mismatch. A group stays stale until a refresh succeeds, with one attempt a minute.
-	let groupRefresh: LRUCache<string, { stale: boolean; notBefore: number }> | undefined
+	// The minute counts for one hash: another one means that something else has changed.
+	let groupRefresh: LRUCache<string, { stale: boolean; hash: string; notBefore: number }> | undefined
 
 	/** scheduled messages waiting to be revealed or posted, and reveal keys that came before their message */
 	const scheduledMessageCache: CacheStore =
@@ -1529,6 +1530,9 @@ export const makeMessagesSocket = (
 			: undefined
 		const isStatusReaction = isStatus && Boolean(normalizedMsg?.reactionMessage || normalizedMsg?.encReactionMessage)
 		const protocolMsg = normalizedMsg?.protocolMessage
+		const isEdit =
+			Number(normalizedMsg?.secretEncryptedMessage?.secretEncType) === SECRET_ENC_TYPE.EVENT_EDIT ||
+			protocolMsg?.type === proto.Message.ProtocolMessage.Type.MESSAGE_EDIT
 		const revokedKey =
 			!isRetryResend && protocolMsg?.type === proto.Message.ProtocolMessage.Type.REVOKE && protocolMsg.key?.id
 				? protocolMsg.key
@@ -1815,6 +1819,8 @@ export const makeMessagesSocket = (
 					isGroup &&
 					!!meLid &&
 					trackParentAck &&
+					!isEdit &&
+					!additionalAttributes?.edit &&
 					!additionalAttributes?.phash &&
 					!groupStatus &&
 					!invokedBotJid &&
@@ -2461,10 +2467,6 @@ export const makeMessagesSocket = (
 				}
 			}
 
-			const isEdit =
-				Number(normalizedMsg?.secretEncryptedMessage?.secretEncType) === SECRET_ENC_TYPE.EVENT_EDIT ||
-				protocolMsg?.type === proto.Message.ProtocolMessage.Type.MESSAGE_EDIT
-
 			// WA Web never attaches peer_recipient_* or tctoken to peer (AppStateSync) messages
 			const isPeerMessage = additionalAttributes?.['category'] === 'peer'
 			const peerRecipientAttrs: BinaryNodeAttributes = {}
@@ -2940,7 +2942,11 @@ export const makeMessagesSocket = (
 
 			if (!isNewsletter) {
 				// A reused ID makes it impossible to tell which distribution the ACK describes.
-				if (pending) pending.distributionHash = undefined
+				if (pending?.distributionHash) {
+					pending.distributionHash = undefined
+					knownGroups.forget(jid)
+				}
+
 				await sendNode(stanza)
 				return
 			}
@@ -2977,6 +2983,9 @@ export const makeMessagesSocket = (
 						)
 				)
 
+				// it can be refused because the group has changed, such as its addressing mode
+				if (entry.distributionHash && ack && !(ack instanceof Boom) && ack.attrs.error) knownGroups.forget(jid)
+
 				if (
 					entry.distributionHash &&
 					ack &&
@@ -2990,7 +2999,9 @@ export const makeMessagesSocket = (
 					ack.attrs.phash !== entry.distributionHash
 				) {
 					groupRefresh ??= makeBoundedLRU(1024)
-					groupRefresh.set(jid, { stale: true, notBefore: groupRefresh.get(jid)?.notBefore ?? 0 })
+					const { phash: hash } = ack.attrs
+					const last = groupRefresh.get(jid)
+					groupRefresh.set(jid, { stale: true, hash, notBefore: last?.hash === hash ? last.notBefore : 0 })
 					knownGroups.forget(jid)
 					if (config.detectGroupDistributionMismatch) {
 						ev.emit('messages.distribution-mismatch', { key: { remoteJid: jid, id, fromMe: true } })

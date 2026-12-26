@@ -77,9 +77,37 @@ describe('known groups', () => {
 		],
 		[
 			'the sign that group changes were missed',
-			'CB:ib,,dirty',
+			'CB:ib',
 			{ tag: 'ib', attrs: {}, content: [{ tag: 'dirty', attrs: { type: 'groups' } }] }
 		],
+		[
+			'the same sign behind another one',
+			'CB:ib',
+			{
+				tag: 'ib',
+				attrs: {},
+				content: ['account_sync', 'communities'].map(type => ({ tag: 'dirty', attrs: { type } }))
+			}
+		],
+		[
+			'leaving a group',
+			'CB:iq,type:result',
+			{
+				tag: 'iq',
+				attrs: { from: '@g.us', type: 'result' },
+				content: [{ tag: 'leave', attrs: {}, content: [{ tag: 'group', attrs: { id: GROUP } }] }]
+			}
+		],
+		[
+			'joining a group with a link',
+			'CB:iq,type:result',
+			{ tag: 'iq', attrs: { from: '@g.us', type: 'result' }, content: [{ tag: 'group', attrs: { jid: GROUP } }] }
+		],
+		...['links', 'unlink', 'join_linked_group'].map((tag): [string, string, BinaryNode] => [
+			`the answer to ${tag} from its community`,
+			'CB:iq,type:result',
+			{ tag: 'iq', attrs: { from: OTHER, type: 'result' }, content: [{ tag, attrs: {} }] }
+		]),
 		[
 			'the answer to an own change',
 			'CB:iq,type:result',
@@ -124,8 +152,17 @@ describe('known groups', () => {
 		const { groups, groupMetadata, emit } = setup()
 		await groups.get(GROUP, false)
 		emit('CB:notification,type:w:gp2', notification(OTHER))
-		emit('CB:ib,,dirty', { tag: 'ib', attrs: {}, content: [{ tag: 'dirty', attrs: { type: 'account_sync' } }] })
-		emit('CB:iq,type:result', { tag: 'iq', attrs: { from: GROUP }, content: [{ tag: 'group', attrs: {} }] })
+		emit('CB:ib', { tag: 'ib', attrs: {}, content: [{ tag: 'dirty', attrs: { type: 'account_sync' } }] })
+		const answers: [string, BinaryNode][] = [
+			[GROUP, { tag: 'group', attrs: { id: GROUP } }],
+			['@g.us', { tag: 'groups', attrs: {} }],
+			['@g.us', { tag: 'group', attrs: { id: OTHER } }],
+			['s.whatsapp.net', { tag: 'devices', attrs: {} }]
+		]
+		for (const [from, child] of answers) {
+			emit('CB:iq,type:result', { tag: 'iq', attrs: { from }, content: [child] })
+		}
+
 		expect((await groups.get(GROUP, false)).shared).toBe(true)
 		expect(groupMetadata).toHaveBeenCalledTimes(1)
 	})
