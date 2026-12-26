@@ -1,6 +1,6 @@
 import type { BinaryNode } from '../../WABinary/types'
 import type { BusinessAgent } from '../BusinessAgent'
-import type { ChatNoteInput, QuickReplyAction, UpdateBussinesProfileProps } from '../Bussines'
+import type { ChatNoteInput, QuickReply, QuickReplyAction, UpdateBussinesProfileProps } from '../Bussines'
 import type { WABusinessProfile } from '../index'
 import type { LabelActionBody } from '../Label'
 import type { WAMediaUpload } from '../Message'
