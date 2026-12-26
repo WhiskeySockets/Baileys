@@ -41,7 +41,7 @@ fn err(context: &str, detail: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&format!("{context}: {detail}"))
 }
 
-fn signal_error(context: &str, error: SignalProtocolError) -> JsValue {
+pub(super) fn signal_error(context: &str, error: SignalProtocolError) -> JsValue {
     match error {
         SignalProtocolError::SessionNotFound(_) => err(context, "SessionNotFound"),
         SignalProtocolError::BadMac(_) => err(context, "BadMac"),

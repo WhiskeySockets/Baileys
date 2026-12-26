@@ -1,5 +1,5 @@
 /** Import this before the core: it has to see the instance being created. */
-type Exports = { __wbindgen_add_to_stack_pointer: (bytes: number) => number };
+type Exports = { memory: WebAssembly.Memory; __wbindgen_add_to_stack_pointer: (bytes: number) => number };
 
 const { Instance } = WebAssembly;
 let exports: Exports | undefined;
@@ -13,3 +13,6 @@ WebAssembly.Instance = class extends Instance {
 
 /** Where the stack of the first instance ends. It only moves between calls when one of them leaked. */
 export const wasmStack = (): number => exports!.__wbindgen_add_to_stack_pointer(0);
+
+/** Look for a synthetic fixture after a synchronous return, before another call reuses the heap. */
+export const wasmContains = (needle: Buffer): boolean => Buffer.from(exports!.memory.buffer).includes(needle);

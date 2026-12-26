@@ -15,6 +15,7 @@ pub mod legacy_session;
 pub mod logger;
 pub mod message_secret;
 mod node_crypto;
+mod node_curve;
 pub mod noise_session;
 pub mod protocol_address;
 pub mod sender_key_name;

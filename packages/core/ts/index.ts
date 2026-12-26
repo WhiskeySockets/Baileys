@@ -19,4 +19,5 @@ export {
 	decryptWhisperWithSnapshot,
 	encryptWithSnapshot,
 	processBundleWithSnapshot,
+	receiveSessionRatchet,
 } from "./snapshot-operations.js";
