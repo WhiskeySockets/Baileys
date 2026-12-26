@@ -8,6 +8,10 @@ import { type BinaryNode, decodeBinaryNode } from '../../WABinary'
 class FakeSocketClient extends AbstractSocketClient {
 	open = false
 	closed = false
+	bytes: number | undefined
+	override get bytesReceived() {
+		return this.bytes
+	}
 	onSentNode?: (node: BinaryNode, cb?: (err?: Error) => void) => boolean
 	get isOpen() {
 		return this.open
@@ -420,6 +424,7 @@ describe('keep-alive by the clock', () => {
 		return {
 			clock,
 			sock,
+			ws,
 			pings,
 			answer,
 			talk,
@@ -452,7 +457,7 @@ describe('keep-alive by the clock', () => {
 
 	it.each([
 		[0, 26],
-		[1_000, 0]
+		[1_000, 13]
 	])('counts pings over ten minutes with traffic every %i ms (zero means idle)', (traffic, expected) =>
 		run([{ keepAliveIntervalMs: interval }, () => true, 0.5], async ({ clock, pings, talk, getClosedAt }) => {
 			if (traffic) {
@@ -551,16 +556,143 @@ describe('keep-alive by the clock', () => {
 			expect(getClosedAt()).toBeUndefined()
 		}))
 
-	it.each([100, 10_000, 30_000, 60_000])('accepts traffic without ping replies at interval %i', keepAliveIntervalMs =>
-		run([{ keepAliveIntervalMs }, () => false], async ({ clock, talk, pings, getClosedAt }) => {
-			await clock.run(keepAliveIntervalMs)
+	/** Traffic that answers nothing the client sent */
+	const keepTalking = (clock: ReturnType<typeof useClock>, talk: () => void, everyMs: number, forMs: number) => {
+		for (let at = everyMs; at <= forMs; at += everyMs) clock.arrive(at, talk)
+	}
+
+	it.each([
+		['are stuck', true, 0],
+		['are stuck', true, 1],
+		['get no answer', false, 0],
+		['get no answer', false, 1]
+	])('ends a connection that receives data while its own frames %s (stuck: %s, random %i)', (_, isStuck, phase) =>
+		run(
+			[{ keepAliveIntervalMs: interval }, () => false, phase],
+			async ({ clock, pings, talk, holdWrites, getClosedAt }) => {
+				if (isStuck) holdWrites(() => {})
+				keepTalking(clock, talk, 1_000, 300_000)
+				await clock.run(300_000)
+				const first = pings[0]!.sentAt
+				expect(first).toBe(phase ? 30_000 : 60_000)
+				// 15 seconds between them, plus up to a second each until data arrives after the ping
+				expect(pings).toHaveLength(3)
+				expect(getClosedAt()! - first).toBeGreaterThanOrEqual(45_000)
+				expect(getClosedAt()! - first).toBeLessThanOrEqual(48_000)
+			}
+		)
+	)
+
+	it.each([
+		[100, 15_000],
+		[10_000, 15_000],
+		[60_000, 90_000]
+	])(
+		'gives the server at least the interval plus 5 s to answer while data arrives (%i ms)',
+		(keepAliveIntervalMs, patience) =>
+			run([{ keepAliveIntervalMs }, () => false], async ({ clock, pings, talk, getClosedAt }) => {
+				const enough = 2 * keepAliveIntervalMs + patience + 2_000
+				keepTalking(clock, talk, 500, enough)
+				await clock.run(enough)
+				expect(patience).toBeGreaterThanOrEqual(keepAliveIntervalMs + 5_000)
+				expect(getClosedAt()! - pings[0]!.sentAt).toBeGreaterThanOrEqual(patience)
+				expect(getClosedAt()! - pings[0]!.sentAt).toBeLessThanOrEqual(patience + 1_000)
+			})
+	)
+
+	it.each([false, true])('keeps a busy connection whose answers take 40 seconds (process stalls: %s)', stalls =>
+		run(
+			[{ keepAliveIntervalMs: interval }, () => false],
+			async ({ clock, pings, talk, holdWrites, answer, getClosedAt }) => {
+				holdWrites(written => {
+					written()
+					const ping = pings.length
+					clock.arrive(40_000, () => answer(ping))
+				})
+				keepTalking(clock, talk, 1_000, 600_000)
+				while (clock.elapsed() < 600_000) {
+					await clock.run(1_000)
+					if (stalls) clock.pause(3_000)
+				}
+
+				expect(pings.length).toBeGreaterThan(5)
+				expect(getClosedAt()).toBeUndefined()
+			}
+		)
+	)
+
+	it('gives a busy process that keeps stopping more time, but not without end', () =>
+		run([{ keepAliveIntervalMs: interval }, () => false], async ({ clock, pings, talk, getClosedAt }) => {
+			keepTalking(clock, talk, 500, 600_000)
+			while (clock.elapsed() < 600_000 && getClosedAt() === undefined) {
+				await clock.run(1_000)
+				clock.pause(3_000)
+			}
+
+			expect(getClosedAt()! - pings[0]!.sentAt).toBeGreaterThan(80_000)
+			expect(getClosedAt()! - pings[0]!.sentAt).toBeLessThan(250_000)
+		}))
+
+	it.each([
+		[20_000, false],
+		[Infinity, true]
+	])('waits for an answer that has arrived but takes %s ms to decode', (decodeMs, closes) =>
+		run([{ keepAliveIntervalMs: interval }, () => false], async ({ clock, pings, talk, answer, getClosedAt }) => {
+			keepTalking(clock, talk, 1_000, 60_000)
+			await clock.run(60_000)
 			expect(pings).toHaveLength(1)
-			for (let i = 1; i <= 600; i++) clock.arrive(i * 50, talk)
-			await clock.run(30_000)
-			expect(pings).toHaveLength(1)
+			keepTalking(clock, talk, 1_000, 43_000)
+			await clock.run(43_500)
+			let finish!: () => void
+			decoding = new Promise(resolve => (finish = resolve))
+			answer(1)
+			if (!closes) clock.arrive(decodeMs, finish)
+			await clock.run(closes ? 60_000 : 25_000)
+			expect(getClosedAt() !== undefined).toBe(closes)
+			finish()
+		})
+	)
+
+	it.each(['result', 'ack'])('sends no pings while the server answers other frames (%s)', kind =>
+		run([{ keepAliveIntervalMs: interval }, () => false], async ({ clock, ws, pings, getClosedAt }) => {
+			const node: BinaryNode =
+				kind === 'ack' ? { tag: 'ack', attrs: { id: 'A' } } : { tag: 'iq', attrs: { type: 'result', id: 'A' } }
+			keepTalking(clock, () => ((nextFrames = [node]), ws.emit('message', Buffer.alloc(0))), 10_000, 600_000)
+			await clock.run(600_000)
+			expect(pings).toHaveLength(0)
 			expect(getClosedAt()).toBeUndefined()
 		})
 	)
+
+	it.each(['destroy', 'disconnect'] as const)('leaves no timer after %s while data arrives without an answer', how =>
+		run([{ keepAliveIntervalMs: interval }, () => false], async ({ clock, sock, pings, talk }) => {
+			keepTalking(clock, talk, 1_000, 70_000)
+			await clock.run(70_000)
+			expect(pings).toHaveLength(1)
+			await sock[how]()
+			await clock.run(100_000)
+			expect(pings).toHaveLength(1)
+			expect(clock.hasTimerWithin(Infinity)).toBe(false)
+		})
+	)
+
+	it('waits for a large frame that is still arriving, but not without end', () =>
+		run([{ keepAliveIntervalMs: interval }, () => false], async ({ clock, ws, getClosedAt }) => {
+			ws.bytes = 0
+			for (let at = 1_000; at <= 600_000; at += 1_000) clock.arrive(at, () => (ws.bytes! += 1_000))
+			await clock.run(75_000)
+			expect(getClosedAt()).toBeUndefined()
+			await clock.run(100_000)
+			expect(getClosedAt()).toBeDefined()
+		}))
+
+	it('ends the connection when a large frame stops arriving', () =>
+		run([{ keepAliveIntervalMs: interval }, () => false], async ({ clock, ws, getClosedAt }) => {
+			ws.bytes = 0
+			for (let at = 1_000; at <= 35_000; at += 1_000) clock.arrive(at, () => (ws.bytes! += 1_000))
+			await clock.run(90_000)
+			expect(getClosedAt()).toBeDefined()
+		}))
 
 	it.each([
 		[100, 5_100],
@@ -605,7 +737,7 @@ describe('keep-alive by the clock', () => {
 			clock.arrive(25_000, talk)
 			clock.pause(30_000)
 			await clock.run(22_500)
-			expect(pings.map(ping => ping.sentAt)).toEqual([52_500])
+			expect(pings.map(ping => ping.sentAt)).toEqual([45_000])
 		}))
 
 	it('stops pinging when closed during a ping', () =>
@@ -628,13 +760,14 @@ describe('keep-alive by the clock', () => {
 			})
 		}))
 
-	it('starts the next idle period from a frame at the last moment', () =>
-		run([{ keepAliveIntervalMs: interval }, () => false], async ({ clock, talk, getClosedAt }) => {
+	it('gives the server more time after a frame at the last moment, but asks again for an answer', () =>
+		run([{ keepAliveIntervalMs: interval }, () => false], async ({ clock, pings, talk, getClosedAt }) => {
 			await clock.run(49_999)
 			expect(getClosedAt()).toBeUndefined()
 			talk()
 			await clock.run(60_000)
-			expect(getClosedAt()).toBe(92_499)
+			expect(pings.map(ping => ping.sentAt)).toEqual([30_000, 64_999])
+			expect(getClosedAt()).toBe(84_999)
 		}))
 
 	it('ends the connection when a ping can not be written', () =>
@@ -1112,6 +1245,67 @@ describe('pauses of the process', () => {
 			await teardown()
 		}
 	})
+
+	it.each([
+		['quiet', 0, 60_000 / 22_500],
+		['busy', 5_000, 60_000 / 45_000]
+	])(
+		'spreads the pings of 1000 %s connections',
+		async (_, talkEveryMs, perMinute) => {
+			const sockets: Awaited<ReturnType<typeof setup>>[] = []
+			while (sockets.length < 1_000) {
+				sockets.push(...(await Promise.all(Array.from({ length: 50 }, () => setup({ keepAliveIntervalMs: 30_000 })))))
+			}
+
+			const loginsBefore = logins
+			const clock = useClock()
+			const sentAt: number[] = []
+			let closes = 0
+			try {
+				for (const { ws, sock, deliver } of sockets) {
+					sock.ev.on('connection.update', ({ connection }) => {
+						if (connection === 'close') closes++
+					})
+					ws.onSentNode = (node, cb) => {
+						if (!isPingIq(node)) return false
+						sentAt.push(clock.elapsed())
+						cb?.()
+						deliver({ tag: 'iq', attrs: { type: 'result', id: node.attrs.id! } })
+						return true
+					}
+
+					ws.emit('open')
+				}
+
+				await waitForLogins(clock, loginsBefore + sockets.length)
+				const minutes = 3
+				for (let at = talkEveryMs; talkEveryMs && at <= minutes * 60_000; at += talkEveryMs) {
+					clock.arrive(at, () => {
+						for (const { deliver } of sockets)
+							deliver({ tag: 'presence', attrs: { from: '15550000002@s.whatsapp.net' } })
+					})
+				}
+
+				await clock.run(minutes * 60_000)
+				const perSecond = new Map<number, number>()
+				for (const at of sentAt) {
+					const second = Math.floor(at / 1_000)
+					perSecond.set(second, (perSecond.get(second) ?? 0) + 1)
+				}
+
+				const average = sentAt.length / sockets.length / minutes
+				const peak = Math.max(...perSecond.values())
+				expect(average).toBeGreaterThan(perMinute * 0.75)
+				expect(average).toBeLessThan(perMinute * 1.1)
+				expect(peak).toBeLessThan(150)
+				expect(closes).toBe(0)
+			} finally {
+				clock.restore()
+				await Promise.all(sockets.map(({ teardown }) => teardown()))
+			}
+		},
+		60_000
+	)
 
 	it('spreads the pings of many sockets after a pause', async () => {
 		const sockets = await Promise.all(Array.from({ length: 20 }, () => setup({ keepAliveIntervalMs: 30_000 })))

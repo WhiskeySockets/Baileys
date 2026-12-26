@@ -125,6 +125,9 @@ export type SocketConfig = {
 	 * random time between half of this and all of it. The connection closes when nothing at all arrives within 20 seconds
 	 * after a ping. With an interval below 20 seconds, it waits that interval instead, but at least 5 seconds. If the
 	 * process was blocked or asleep in between for more than about 2 seconds, it sends one more ping first.
+	 *
+	 * While data arrives, a ping goes out when WhatsApp has answered nothing for one to two intervals. The connection also
+	 * closes when three pings in a row stay without an answer.
 	 * @default 30000
 	 */
 	keepAliveIntervalMs: number

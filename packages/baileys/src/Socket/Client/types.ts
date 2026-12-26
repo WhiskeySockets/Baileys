@@ -9,6 +9,14 @@ export abstract class AbstractSocketClient extends EventEmitter {
 	abstract get isConnecting(): boolean
 
 	/**
+	 * Bytes this connection has received, including those of a message that is not complete yet.
+	 * `undefined` if the runtime doesn't tell, as on Bun.
+	 */
+	get bytesReceived(): number | undefined {
+		return undefined
+	}
+
+	/**
 	 * Called when an async listener on this client rejects. Stanza listeners are async,
 	 * and without this a rejection is unhandled, which ends the process on default Node.
 	 */

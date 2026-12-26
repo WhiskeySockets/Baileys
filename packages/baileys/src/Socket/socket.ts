@@ -86,6 +86,9 @@ import { hasPausedSince, watchPauses } from './pause-watch'
 /** WhatsApp Web's dead socket timer starts when it sends a ping. */
 const PING_TIMEOUT_MS = 20_000
 
+/** How many pings in a row the server may leave unanswered while other data keeps arriving */
+const MAX_UNANSWERED_PINGS = 3
+
 /** Timers with a longer delay run at once */
 const MAX_TIMER_MS = 2 ** 31 - 1
 
@@ -780,9 +783,16 @@ export const makeSocket = (config: SocketConfig) => {
 	})
 
 	let lastReceivedAt = 0
+	/** when the server last answered anything we sent, which shows that our side still gets through */
+	let lastAnsweredAt = 0
+	let isAnswerDue = false
+	/** how much data has arrived, and how much of it has been decoded */
+	let arrivals = 0
+	let decoded = 0
 	let epoch = 1
 	let keepAliveReq: NodeJS.Timeout
 	let onPingResponse: (() => void) | undefined
+	let onAnswer: (() => void) | undefined
 	let stopWatchingPauses: (() => void) | undefined
 	let connectionGeneration = 0
 	let qrTimer: NodeJS.Timeout
@@ -1137,6 +1147,12 @@ export const makeSocket = (config: SocketConfig) => {
 	const handleFrame = (frame: Uint8Array | BinaryNode) => {
 		if (!(frame instanceof Uint8Array)) {
 			noteOfflineStanza(frame)
+			const { tag, attrs } = frame
+			if (tag === 'ack' || (tag === 'iq' && (attrs.type === 'result' || attrs.type === 'error'))) {
+				lastAnsweredAt = Date.now()
+				isAnswerDue = false
+				onAnswer?.()
+			}
 		}
 
 		let anyTriggered = false
@@ -1175,6 +1191,7 @@ export const makeSocket = (config: SocketConfig) => {
 	const onMessageReceived = async (data: Buffer) => {
 		// A frame can still be waiting for decoding when the keep-alive runs.
 		lastReceivedAt = Date.now()
+		arrivals++
 		onPingResponse?.()
 		try {
 			await noise.decodeFrame(data, frame => {
@@ -1193,6 +1210,8 @@ export const makeSocket = (config: SocketConfig) => {
 			// the encrypted stream can't be read past this point
 			logger.error({ err }, 'error in decoding frame')
 			void onConnectionEnd(err, 'transport')
+		} finally {
+			decoded++
 		}
 	}
 
@@ -1557,6 +1576,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 	const stopKeepAlive = () => {
 		onPingResponse = undefined
+		onAnswer = undefined
 		clearTimeout(keepAliveReq)
 		stopWatchingPauses?.()
 		stopWatchingPauses = undefined
@@ -1575,7 +1595,8 @@ export const makeSocket = (config: SocketConfig) => {
 	const startKeepAliveRequest = () => {
 		stopKeepAlive()
 		stopWatchingPauses = watchPauses()
-		lastReceivedAt = Date.now()
+		lastReceivedAt = lastAnsweredAt = Date.now()
+		isAnswerDue = false
 		// apps in plain JavaScript can pass undefined or NaN, such as from a missing environment variable
 		const interval =
 			keepAliveIntervalMs >= 0
@@ -1583,20 +1604,35 @@ export const makeSocket = (config: SocketConfig) => {
 				: DEFAULT_CONNECTION_CONFIG.keepAliveIntervalMs
 		// Short custom intervals used to detect silence on the next tick after interval + 5 s.
 		const timeout = Math.min(PING_TIMEOUT_MS, Math.max(interval, 5_000))
+		/** Seconds between unanswered pings while data arrives: WhatsApp Web's shortest wait, for the default interval */
+		const secondsPerPing = Math.ceil(Math.max(interval / 2, 5_000) / 1_000)
 		let idleDelay: number
+		let answerDelay: number
+		let secondsUnanswered = 0
+		let arrivalsToDecode: number | undefined
 
 		const waitForIdle = () => {
 			idleDelay = interval - Math.floor((Math.random() * interval) / 2)
-			keepAliveReq = setTimeout(checkIdle, idleDelay)
+			// WhatsApp Web pings while messages arrive too, since they don't show that our side gets through
+			answerDelay = 2 * interval - Math.floor(Math.random() * interval)
+			checkIdle(true)
 		}
 
 		const ping = (isRetry = false) => {
 			const sentAt = Date.now()
+			const bytesBefore = ws.bytesReceived
+			if (!isAnswerDue) {
+				isAnswerDue = true
+				secondsUnanswered = 0
+				arrivalsToDecode = undefined
+			}
+
 			// Any inbound frame answers this probe. Its callback also identifies the current ping across reconnects.
 			const received = () => {
 				onPingResponse = undefined
 				clearTimeout(keepAliveReq)
-				waitForIdle()
+				if (isAnswerDue) waitForAnswer()
+				else waitForIdle()
 			}
 
 			const expired = () => {
@@ -1604,7 +1640,11 @@ export const makeSocket = (config: SocketConfig) => {
 				setImmediate(() =>
 					setImmediate(() => {
 						if (onPingResponse !== received) return
-						if (!isRetry && hasPausedSince(sentAt)) {
+						if (ws.bytesReceived !== bytesBefore) {
+							// a large frame is still on its way
+							lastReceivedAt = Date.now()
+							received()
+						} else if (!isRetry && hasPausedSince(sentAt)) {
 							// Both the write and reply timers may have expired during the same pause.
 							clearTimeout(keepAliveReq)
 							keepAliveReq = setTimeout(() => ping(true), Math.random() * 1_000)
@@ -1636,11 +1676,49 @@ export const makeSocket = (config: SocketConfig) => {
 			})
 		}
 
-		// Busy sockets only update lastReceivedAt. Check the new due time when the old timer runs.
+		/**
+		 * Data arrives, so the server gets more time, but it has to answer one of a few pings. Counts runs of a second for the
+		 * same reason as above, so a slow process waits longer.
+		 */
+		const waitForAnswer = () => {
+			const limit = MAX_UNANSWERED_PINGS * secondsPerPing
+			const answered = () => {
+				onAnswer = undefined
+				clearTimeout(keepAliveReq)
+				waitForIdle()
+			}
+
+			const wait = () => {
+				keepAliveReq = setTimeout(() => {
+					secondsUnanswered++
+					if (secondsUnanswered < limit) {
+						if (secondsUnanswered % secondsPerPing) return wait()
+						onAnswer = undefined
+						return ping()
+					}
+
+					// the answer can be in what has arrived but is not decoded yet
+					arrivalsToDecode ??= arrivals
+					if (decoded < arrivalsToDecode && secondsUnanswered < 2 * limit) return wait()
+					setImmediate(() =>
+						setImmediate(() => {
+							if (onAnswer === answered) endLostConnection()
+						})
+					)
+				}, 1_000)
+			}
+
+			onAnswer = answered
+			wait()
+		}
+
+		// Busy sockets only update the dates. Check the new due time when the old timer runs.
 		const checkIdle = (staggered = false) => {
+			const now = Date.now()
 			// the date can be set back, which would put off the ping for as long
-			lastReceivedAt = Math.min(lastReceivedAt, Date.now())
-			const remaining = lastReceivedAt + idleDelay - Date.now()
+			lastReceivedAt = Math.min(lastReceivedAt, now)
+			lastAnsweredAt = Math.min(lastAnsweredAt, now)
+			const remaining = Math.min(lastReceivedAt + idleDelay, lastAnsweredAt + answerDelay) - now
 			if (remaining > 0) {
 				keepAliveReq = setTimeout(checkIdle, remaining)
 			} else if (!staggered && remaining < -1_000) {

@@ -45,6 +45,8 @@ const CLOSE_GRACE_MS = 2_000
 
 export class WebSocketClient extends AbstractSocketClient {
 	protected socket: WebSocket | null = null
+	/** the TCP or TLS socket below, which Bun doesn't pass on */
+	private transport: { bytesRead?: number } | undefined
 
 	constructor(...args: ConstructorParameters<typeof AbstractSocketClient>) {
 		super(...args)
@@ -66,6 +68,9 @@ export class WebSocketClient extends AbstractSocketClient {
 	get isConnecting(): boolean {
 		return this.socket?.readyState === WebSocket.CONNECTING
 	}
+	get bytesReceived(): number | undefined {
+		return this.transport?.bytesRead
+	}
 
 	connect() {
 		if (this.socket && this.socket.readyState !== WebSocket.CLOSED) {
@@ -84,6 +89,8 @@ export class WebSocketClient extends AbstractSocketClient {
 			agent: this.config.agent
 		})
 
+		this.transport = undefined
+		this.socket.once('upgrade', response => (this.transport = response.socket))
 		this.socket.setMaxListeners(0)
 
 		// 'unexpected-response' is deliberately not forwarded: ws only aborts the handshake
@@ -105,6 +112,7 @@ export class WebSocketClient extends AbstractSocketClient {
 		if (socket.readyState === WebSocket.CLOSED) {
 			if (this.socket === socket) {
 				this.socket = null
+				this.transport = undefined
 			}
 
 			return
@@ -143,6 +151,7 @@ export class WebSocketClient extends AbstractSocketClient {
 
 		if (this.socket === socket) {
 			this.socket = null
+			this.transport = undefined
 		}
 	}
 	send(str: string | Uint8Array, cb?: (err?: Error) => void): boolean {
