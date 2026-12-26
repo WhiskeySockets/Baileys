@@ -75,6 +75,8 @@ export type NativeFlowButton =
 			url: string
 			/** The link of the business, if it is different. */
 			merchantUrl?: string
+			/** Asks WhatsApp to open the page inside the app instead of the browser. */
+			webview?: boolean
 	  }
 	| {
 			type: 'cta_call'

@@ -89,6 +89,23 @@ await sock.sendMessage(jid, {
 
 Coloque apenas respostas rápidas (até 10) ou apenas botões de ação (até 3) na mesma mensagem. Os apps de celular e o WhatsApp para Mac ainda exibem conjuntos mistos, mas o WhatsApp Web recusa qualquer mensagem que misture respostas rápidas com botões de ação ou passe desses limites. O Baileys registra um aviso no log quando isso acontece.
 
+### Abrir uma página dentro do WhatsApp
+
+Defina `webview: true` em um botão de link para abrir a página dentro do WhatsApp em vez do navegador. Ao fechar a página, a pessoa volta para a conversa:
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Your table for two is ready to book',
+		nativeFlow: {
+			buttons: [{ type: 'cta_url', text: 'Book a table', url: 'https://example.com/book', webview: true }]
+		}
+	}
+})
+```
+
+O WhatsApp decide se segue esse pedido, então confira se a página também funciona em um navegador comum. O WhatsApp Web sempre a abre no navegador.
+
 ### Botões de copiar código
 
 Versões recentes do Android comum descartam payloads `interactiveMessage` 1:1 só de texto com `cta_copy` quando o remetente não é uma conta Enterprise verificada (inclusive contas do app WhatsApp Business), e o iPhone oculta payloads `interactiveMessage` com `cta_copy` sem envelope. Já o WhatsApp Web descarta os metadados de `<biz>` ao abrir `documentWithCaptionMessage` e não exibe cartões `limited_time_offer` na conversa.

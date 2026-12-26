@@ -89,6 +89,23 @@ await sock.sendMessage(jid, {
 
 Keep either quick replies only (up to 10) or call-to-action buttons only (up to 3) in one message. Phone apps and WhatsApp for Mac still render mixed button sets, but WhatsApp Web refuses any message that mixes quick replies with call-to-action buttons or exceeds those limits. Baileys logs a warning when you do.
 
+### Open a page inside WhatsApp
+
+Set `webview: true` on a link button to open the page inside WhatsApp instead of the browser. People can close it and are back in the chat:
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Your table for two is ready to book',
+		nativeFlow: {
+			buttons: [{ type: 'cta_url', text: 'Book a table', url: 'https://example.com/book', webview: true }]
+		}
+	}
+})
+```
+
+WhatsApp decides whether to follow this, so make sure that the page also works in a normal browser. WhatsApp Web always opens it in the browser.
+
 ### Copy-code buttons
 
 Recent consumer Android clients drop incoming 1:1 text-only `cta_copy` `interactiveMessage` payloads from non-enterprise senders (including WhatsApp Business app accounts), and iPhone hides unwrapped `cta_copy` `interactiveMessage` payloads altogether. WhatsApp Web, on the other hand, drops `<biz>` metadata when unwrapping `documentWithCaptionMessage` and does not render `limited_time_offer` cards in chat bubbles.
