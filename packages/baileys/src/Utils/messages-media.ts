@@ -3,12 +3,12 @@ import { execFile } from 'child_process'
 import * as Crypto from 'crypto'
 import { once } from 'events'
 import { createReadStream, createWriteStream, promises as fs, WriteStream } from 'fs'
-import { type ClientRequest, OutgoingMessage } from 'http'
+import type { ClientRequest } from 'http'
 import type { Agent } from 'https'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { proto } from 'protococktail'
-import { pipeline, Readable, Transform, Writable } from 'stream'
+import { pipeline, Readable, Stream, Transform, Writable } from 'stream'
 import { finished } from 'stream/promises'
 import { TLSSocket } from 'tls'
 import { URL } from 'url'
@@ -1411,13 +1411,19 @@ export type UploadParams = {
 const DEFAULT_UPLOAD_IDLE_TIMEOUT_MS = 60_000
 
 /** Whether only Node itself sees what is written. A custom agent, or a tool that records requests, may keep the bytes. */
-const isPlainRequest = (req: ClientRequest) =>
-	req.write === OutgoingMessage.prototype.write &&
-	// Bun sends requests without a socket of Node's kind
-	(!!process.versions.bun ||
-		(!!req.socket &&
-			Object.getPrototypeOf(req.socket) === TLSSocket.prototype &&
-			req.socket.write === Writable.prototype.write))
+const isPlainRequest = (req: ClientRequest) => {
+	// `OutgoingMessage.prototype`, if this is a `ClientRequest` itself. An import of `http` would make Node load undici
+	const outgoingMessage = Object.getPrototypeOf(Object.getPrototypeOf(req))
+	return (
+		Object.getPrototypeOf(outgoingMessage) === Stream.prototype &&
+		req.write === outgoingMessage.write &&
+		// Bun sends requests without a socket of Node's kind
+		(!!process.versions.bun ||
+			(!!req.socket &&
+				Object.getPrototypeOf(req.socket) === TLSSocket.prototype &&
+				req.socket.write === Writable.prototype.write))
+	)
+}
 
 /**
  * Sends a file from memory. In parts, so that a slow connection still counts as an active one.
