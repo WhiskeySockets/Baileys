@@ -5,8 +5,9 @@ import { makeLibSignalRepository } from '../../Signal/libsignal'
 import type { SignalDataSet, SignalKeyStore } from '../../Types'
 import { addTransactionCapability, initAuthCreds } from '../../Utils/auth-utils'
 import { Curve, generateSignalPubKey } from '../../Utils/crypto'
-import { encodeBigEndian } from '../../Utils/generics'
-import { takeHandshakeTurn } from '../../Utils/handshake-turns'
+import { decryptMessageNode } from '../../Utils/decode-wa-message'
+import { encodeBigEndian, encodeWAMessage } from '../../Utils/generics'
+import { takeHandshakeTurn, withHandshakeRoom } from '../../Utils/handshake-turns'
 import { parseAndInjectE2ESessions, xmppPreKey, xmppSignedPreKey } from '../../Utils/signal'
 import type { BinaryNode } from '../../WABinary'
 
@@ -239,6 +240,43 @@ describe('starting many sessions at once', () => {
 		await me.repository.lidMapping.storeLIDPNMappings([{ lid, pn }])
 		await Promise.all([others, setUp])
 		expect((await me.repository.encryptMessage({ jid: pn, data: Buffer.from('hi') })).type).toBe('pkmsg')
+	})
+
+	it('asks the server for all LIDs at once, also while many other messages are in work', async () => {
+		const me = makeParty(`${userOf(1)}@lid`)
+		const contacts = strangers(20)
+		let answerLookups!: () => void
+		const answered = new Promise<void>(resolve => (answerLookups = resolve))
+		const asked: string[] = []
+		const repository = makeLibSignalRepository(me, logger, async pns => {
+			asked.push(...pns)
+			await answered
+			return pns.map(pn => ({ pn, lid: `${pn.split('@')[0]}@lid` }))
+		})
+		const messages: ReturnType<typeof decryptMessageNode>[] = []
+		for (const [i, contact] of contacts.entries()) {
+			await connect(contact, me, i + 1)
+			const data = encodeWAMessage({ conversation: `hello ${i}` })
+			const { type, ciphertext } = await contact.repository.encryptMessage({ jid: me.jid, data })
+			const from = contact.jid.replace('lid', 's.whatsapp.net')
+			const content = [{ tag: 'enc', attrs: { v: '2', type }, content: ciphertext }]
+			const stanza = { tag: 'message', attrs: { id: `${i}`, from, type: 'text', t: '1' }, content }
+			messages.push(decryptMessageNode(stanza, `${userOf(0)}@s.whatsapp.net`, me.jid, repository, logger))
+		}
+
+		let finishOthers!: () => void
+		const finished = new Promise<void>(resolve => (finishOthers = resolve))
+		const others = Array.from({ length: 64 }, () => withHandshakeRoom({}, () => finished))
+		const all = Promise.all(messages.map(message => message.decrypt()))
+		for (let i = 0; i < 3; i++) await pass()
+		expect(asked).toHaveLength(20)
+		answerLookups()
+		await all
+		expect(messages.map(({ fullMessage }) => fullMessage.message?.conversation)).toEqual(
+			contacts.map((_, i) => `hello ${i}`)
+		)
+		finishOthers()
+		await Promise.all(others)
 	})
 
 	it('keeps the messages of a contact in order, also when the first one has to wait', async () => {

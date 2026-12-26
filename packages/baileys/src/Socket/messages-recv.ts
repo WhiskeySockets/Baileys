@@ -83,7 +83,7 @@ import {
 	isGroupHistoryReceiver,
 	processGroupHistoryBundle
 } from '../Utils/group-history'
-import { endHandshakeTurns, resumeHandshakeTurns, withHandshakeRoom } from '../Utils/handshake-turns'
+import { endHandshakeTurns, resumeHandshakeTurns } from '../Utils/handshake-turns'
 import { getBizNodeForMessage } from '../Utils/interactive-messages'
 import { makeLockManager } from '../Utils/lock-manager'
 import { makeKeyedMutex } from '../Utils/make-mutex'
@@ -236,8 +236,6 @@ const MAX_WIRE_RETRY_COUNT = 5
 
 /** how long the end of a connection waits for messages that are being processed */
 const MAX_OPEN_MESSAGE_WAIT_MS = 2_000
-
-const nextPass = () => new Promise<void>(resolve => setImmediate(resolve))
 
 export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const { logger, retryRequestDelayMs, maxMsgRetryCount, getMessage, shouldIgnoreJid, enableAutoSessionRecreation } =
@@ -3552,8 +3550,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	}
 
 	const handleMessage = async (node: BinaryNode) => {
-		const encNodes = getBinaryNodeChildren(node, 'enc')
-		const encNode = encNodes.find(enc => enc.attrs.type === 'msmsg')
+		const encNode = getBinaryNodeChildren(node, 'enc').find(enc => enc.attrs.type === 'msmsg')
 		if (encNode) {
 			return handleBotMessage(node, encNode)
 		}
@@ -3623,8 +3620,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			// serialize so the per-chat history append, receipt projection,
 			// and signal-layer state stay consistent.
 			await processMessageInTurn(node, msg.key?.remoteJid, arrival, async release => {
-				if (encNodes.some(enc => enc.attrs.type === 'pkmsg')) await withHandshakeRoom(authState.keys, decrypt)
-				else await decrypt()
+				await decrypt()
 
 				if (
 					msg.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT &&
@@ -4095,7 +4091,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		{
 			isWsOpen: () => ws.isOpen,
 			onUnexpectedError,
-			yieldToEventLoop: nextPass
+			yieldToEventLoop: () => new Promise(resolve => setImmediate(resolve))
 		}
 	)
 

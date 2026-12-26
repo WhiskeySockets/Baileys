@@ -51,7 +51,7 @@ import type {
 import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
 import { generateSignalPubKey } from '../Utils/crypto'
 import { MISSING_KEYS_ERROR_TEXT } from '../Utils/decode-wa-message'
-import { beginHandshake, takeHandshakeTurn } from '../Utils/handshake-turns'
+import { beginHandshake, takeHandshakeTurn, withHandshakeRoom } from '../Utils/handshake-turns'
 import type { ILogger } from '../Utils/logger'
 import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser, jidDecode, jidEncode, WAJIDDomains } from '../WABinary'
 import { LIDMappingStore } from './lid-mapping'
@@ -302,16 +302,20 @@ export function makeLibSignalRepository(
 				throw new Error('Unsupported session scope')
 			}
 
-			const address = await wireAddress(jid)
-			try {
-				if (sessionScope === 'status' && type === 'pkmsg') {
-					return await decryptStatusHandshake(address, ciphertext)
-				}
+			const open = async () => {
+				const address = await wireAddress(jid)
+				try {
+					if (sessionScope === 'status' && type === 'pkmsg') {
+						return await decryptStatusHandshake(address, ciphertext)
+					}
 
-				return await decrypt(sessionScope === 'status' ? statusStore : store, address, { type, ciphertext }, options)
-			} catch (error) {
-				throw normalizeDecryptError(error)
+					return await decrypt(sessionScope === 'status' ? statusStore : store, address, { type, ciphertext }, options)
+				} catch (error) {
+					throw normalizeDecryptError(error)
+				}
 			}
+
+			return type === 'pkmsg' ? withHandshakeRoom(auth.keys, open) : open()
 		},
 
 		async encryptMessage({ jid, data }) {

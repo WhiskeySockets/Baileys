@@ -163,6 +163,8 @@ const letOthersIn = () => {
  * This keeps the memory low, but it is no strict limit: a message counts for {@link MAX_HOLD_MS} at most, so others go on
  * when a store hangs.
  *
+ * A lookup on the server belongs before this, as a message that waits for the network must not take a place.
+ *
  * @param decrypt - looks up the address itself, because the LID of a phone number can become known while this waits
  */
 export const withHandshakeRoom = async <T>(connection: object, decrypt: () => Promise<T>) => {

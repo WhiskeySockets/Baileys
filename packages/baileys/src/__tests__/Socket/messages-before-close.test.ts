@@ -227,21 +227,32 @@ describe('many first messages at once', () => {
 		const { sock, ws, seen, decryptForReal, teardown } = test
 		decryptForReal()
 		const { decryptMessage } = sock.signalRepository
-		let [open, most] = [0, 0]
+		const messages = await firstMessages(test, 150)
+		/** the one-time keys that were read for a message that isn't decrypted yet */
+		const inMemory = new Set<string>()
+		let most = 0
+		const { keys } = sock.authState
+		const { get } = keys
+		keys.get = async (type, ids) => {
+			if (type === 'pre-key') for (const id of ids) inMemory.add(id)
+			most = Math.max(most, inMemory.size)
+			return get(type, ids)
+		}
+
 		sock.signalRepository.decryptMessage = async message => {
-			most = Math.max(most, ++open)
 			try {
 				return await decryptMessage(message)
 			} finally {
-				open--
+				inMemory.delete(String(500 + parseInt(message.jid) - 8880000))
 			}
 		}
 
-		const messages = await firstMessages(test, 150)
 		try {
 			for (const node of messages) ws.emit('CB:message', node)
 			await until(() => seen.length === 150)
 			expect(seen.sort()).toEqual(messages.map(({ attrs }) => attrs.id!).sort())
+			expect(inMemory.size).toBe(0)
+			expect(most).toBeGreaterThan(4)
 			expect(most).toBeLessThanOrEqual(64 + 4)
 		} finally {
 			await teardown()
