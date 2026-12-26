@@ -1,5 +1,6 @@
 import { jest } from '@jest/globals'
 import { AbstractSocketClient } from '../../Socket/Client/types'
+import type { AuthenticationState, SignalDataTypeMap } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 /** In-memory socket client: never connects, records every frame the socket sends */
@@ -35,6 +36,7 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 const { DEFAULT_CONNECTION_CONFIG, INITIAL_PREKEY_COUNT } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
 const { decodeBinaryNode, getBinaryNodeChild, getBinaryNodeChildren, S_WHATSAPP_NET } = await import('../../WABinary')
+const { initAuthCreds } = await import('../../Utils/auth-utils')
 const { Curve, signedKeyPair } = await import('../../Utils/crypto')
 const { makeSession } = await import('../TestUtils/session')
 
@@ -104,30 +106,46 @@ describe('encrypt notification from the server', () => {
 	describe('one-time pre-key refill', () => {
 		type Sock = ReturnType<typeof makeWASocket>
 
+		/** Keeps the keys in memory: a file for each key of a full batch takes longer than the test itself */
+		const makeState = (): AuthenticationState => {
+			const rows = new Map<string, unknown>()
+			return {
+				creds: initAuthCreds(),
+				keys: {
+					get: async <T extends keyof SignalDataTypeMap>(type: T, ids: string[]) =>
+						Object.fromEntries(
+							ids.filter(id => rows.has(`${type}/${id}`)).map(id => [id, rows.get(`${type}/${id}`)])
+						) as { [id: string]: SignalDataTypeMap[T] },
+					set: async data => {
+						for (const [type, entries] of Object.entries(data)) {
+							for (const [id, value] of Object.entries(entries)) {
+								if (value) rows.set(`${type}/${id}`, value)
+								else rows.delete(`${type}/${id}`)
+							}
+						}
+					}
+				}
+			}
+		}
+
 		const setup = async () => {
-			const session = await makeSession()
-			session.state.creds.me = { id: '1234567890:1@s.whatsapp.net', name: 'Test User' }
+			const state = makeState()
+			state.creds.me = { id: '1234567890:1@s.whatsapp.net', name: 'Test User' }
 			const sock = makeWASocket({
 				...DEFAULT_CONNECTION_CONFIG,
-				auth: session.state,
+				auth: state,
 				markOnlineOnConnect: false,
 				transactionOpts: { maxCommitRetries: 1, delayBetweenTriesMs: 1 }
 			})
 			const ws = sock.ws as unknown as FakeSocketClient
-			teardown = async () => {
-				try {
-					await sock.end(undefined)
-				} finally {
-					await session.clear()
-				}
-			}
+			teardown = () => sock.end(undefined)
 
 			const [handle] = sock.ws.listeners('CB:notification')
 			if (!handle) {
 				throw new Error('Missing notification handler')
 			}
 
-			return { sock, ws, state: session.state, handle }
+			return { sock, ws, state, handle }
 		}
 
 		const sentNodes = async (ws: FakeSocketClient) => Promise.all(ws.sent.map(decodeSentFrame))
