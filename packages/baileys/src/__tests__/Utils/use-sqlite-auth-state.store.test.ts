@@ -1,5 +1,5 @@
 /** `openSqliteAuthStore`: several accounts in one file. */
-import { promises as fs, readdirSync, readFileSync } from 'fs'
+import { promises as fs, readdirSync, readFileSync, statSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import P from 'pino'
@@ -185,7 +185,7 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 		expect([saved(), started]).toEqual([2, 0])
 		await a.state.keys.set({ session: { p: null } })
 		expect([saved(), started]).toEqual([1, 0])
-		await a.state.keys.set({ session: { p: bytes(3) }, 'identity-key': { p: bytes(4) } })
+		await a.state.keys.set({ session: { p: bytes(3) }, 'sender-key': { p: bytes(4) } })
 		expect([saved(), started]).toEqual([3, 1])
 		expect([await firstByteOf(a, 'p'), await firstByteOf(b, 'p')]).toEqual([3, 2])
 		raw.close()
@@ -201,6 +201,125 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 		expect(raw.row('SELECT count(*) AS count FROM baileys_account_keys').count).toBe(0)
 		raw.close()
 		store.close()
+	})
+
+	it('changes one page of the file for a new small record, and for a session that grew', async () => {
+		const store = await openStore()
+		const { keys } = (await store.account('a')).state
+		const session = (length: number) => ({ session: { p: 'x'.repeat(length) as unknown as Uint8Array } })
+		await keys.set({ ...everyType(), ...session(3000) })
+		const raw = await openRaw(driver, shared())
+		const pageSize = raw.row('PRAGMA page_size').page_size as number
+		raw.close()
+		const pagesOf = async (data: SignalDataSet) => {
+			const size = () => statSync(`${shared()}-wal`).size
+			const before = size()
+			await keys.set(data)
+			// SQLite puts 24 bytes before each page
+			return (size() - before) / (pageSize + 24)
+		}
+
+		const small = everyType()
+		for (const type of [
+			'pre-key',
+			'lid-mapping',
+			'device-list',
+			'tctoken',
+			'identity-key',
+			'message-secret'
+		] as const) {
+			expect([type, await pagesOf({ [type]: { another: Object.values(small[type]!)[0] } })]).toEqual([type, 1])
+		}
+
+		expect(await pagesOf(session(3001))).toBe(1)
+		store.close()
+	})
+
+	it('finds and deletes an account that only has small records', async () => {
+		const store = await openStore()
+		const [a, b] = [await store.account('a'), await store.account('b')]
+		for (const { state } of [a, b]) await state.keys.set({ 'lid-mapping': { '123': '456' } })
+		await a.state.keys.clear!()
+		expect(await collect(a.state.keys.list!('lid-mapping'))).toEqual([])
+		expect(await collect(b.state.keys.list!('lid-mapping'))).toEqual([['123', '456']])
+		expect([await store.deleteAccount('a'), await store.deleteAccount('b')]).toEqual([false, true])
+		expect(await collect((await store.account('b')).state.keys.list!('lid-mapping'))).toEqual([])
+		store.close()
+	})
+
+	it('clears all keys of an account or none', async () => {
+		const store = await openStore()
+		const a = await store.account('a')
+		await a.state.keys.set(everyType())
+		const raw = await openRaw(driver, shared())
+		for (const table of ['baileys_account_keys', 'baileys_account_small_keys']) {
+			raw.db.exec(`CREATE TRIGGER fail BEFORE DELETE ON ${table} BEGIN SELECT RAISE(ABORT, 'not deleted'); END`)
+			await expect(a.state.keys.clear!()).rejects.toMatchObject({ message: 'not deleted' })
+			await expectEveryType(a)
+			raw.db.exec('DROP TRIGGER fail')
+		}
+
+		await a.state.keys.clear!()
+		expect(await a.state.keys.get('session', ['peer_1.0'])).toEqual({})
+		raw.close()
+		store.close()
+	})
+
+	describe('a file that has all types in one table', () => {
+		const counts = (raw: Awaited<ReturnType<typeof openRaw>>) =>
+			['baileys_account_keys', 'baileys_account_small_keys'].map(table =>
+				raw.row('SELECT count(*) AS count FROM sqlite_master WHERE name = ?', table).count
+					? raw.row(`SELECT count(*) AS count FROM ${table}`).count
+					: undefined
+			)
+		/** Writes it like the first version did. */
+		const makeOld = async () => {
+			const raw = await openRaw(driver, shared())
+			raw.db.exec(`
+				CREATE TABLE baileys_accounts (account_id TEXT PRIMARY KEY, value TEXT NOT NULL, source TEXT);
+				CREATE TABLE baileys_account_keys (
+					account_id TEXT NOT NULL, type TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL,
+					PRIMARY KEY (account_id, type, id)
+				);
+			`)
+			const insert = raw.db.prepare('INSERT INTO baileys_account_keys VALUES (?, ?, ?, ?)')
+			for (const account of ['a', 'b']) {
+				for (const [type, records] of Object.entries(everyType())) {
+					for (const [id, value] of Object.entries(records)) {
+						insert.run(account, type, id, JSON.stringify(value, BufferJSON.replacer))
+					}
+				}
+			}
+
+			return raw
+		}
+
+		it('keeps every record', async () => {
+			const raw = await makeOld()
+			expect(counts(raw)).toEqual([22, undefined])
+			for (let i = 0; i < 2; i++) {
+				const store = await openStore()
+				for (const id of ['a', 'b']) await expectEveryType(await store.account(id))
+				expect(counts(raw)).toEqual([10, 12])
+				store.close()
+			}
+
+			raw.close()
+		})
+
+		it('stays as it was when its records cannot be moved', async () => {
+			const raw = await makeOld()
+			raw.db.exec(
+				"CREATE TRIGGER fail BEFORE DELETE ON baileys_account_keys BEGIN SELECT RAISE(FAIL, 'not deleted'); END"
+			)
+			await expect(openStore()).rejects.toMatchObject({ message: 'not deleted' })
+			expect(counts(raw)).toEqual([22, undefined])
+			raw.db.exec('DROP TRIGGER fail')
+			const store = await openStore()
+			await expectEveryType(await store.account('a'))
+			store.close()
+			raw.close()
+		})
 	})
 
 	it('lists more than one page while records change', async () => {
@@ -441,7 +560,7 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 			await keys.transaction(async () => {
 				await keys.set({ 'lid-mapping': { [ids[1]!]: 'mine' } })
 				await b.state.keys.set({ 'lid-mapping': all('b') })
-				raw.db.exec('BEGIN IMMEDIATE; UPDATE baileys_account_keys SET value = \'"other"\'')
+				raw.db.exec('BEGIN IMMEDIATE; UPDATE baileys_account_small_keys SET value = \'"other"\'')
 				expect(await keys.get('lid-mapping', ids)).toEqual({ ...all('a'), [ids[1]!]: 'mine' })
 				expect(await a.state.keys.get('lid-mapping', ids)).toEqual(all('a'))
 				expect(await b.state.keys.get('lid-mapping', ids)).toEqual(all('b'))

@@ -750,6 +750,38 @@ CREATE TABLE IF NOT EXISTS baileys_account_keys (
 `
 
 /**
+ * The types whose records always stay small. Their table has no row IDs, so a new record changes one page of the file. In
+ * the other table it changes two, because an index has its key once more. But without row IDs, a record of more than about
+ * 1,000 bytes takes a second page each time it changes, and sessions and group keys grow past that.
+ *
+ * To add a type here, also move its records in the files that people have.
+ */
+const SMALL_TYPES: ReadonlySet<string> = new Set<keyof SignalDataTypeMap>([
+	'message-secret',
+	'pre-key',
+	'identity-key',
+	'lid-mapping',
+	'device-list',
+	'tctoken'
+])
+
+const SMALL_TYPES_SQL = [...SMALL_TYPES].map(type => `'${type}'`).join(', ')
+
+// The first files had all types in one table. Of two processes that move them at once, the second one finds none.
+const CREATE_SMALL_KEYS_SQL = `
+CREATE TABLE IF NOT EXISTS baileys_account_small_keys (
+  account_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  id TEXT NOT NULL,
+  value TEXT NOT NULL,
+  PRIMARY KEY (account_id, type, id)
+) WITHOUT ROWID;
+INSERT INTO baileys_account_small_keys (account_id, type, id, value)
+  SELECT account_id, type, id, value FROM baileys_account_keys WHERE type IN (${SMALL_TYPES_SQL}) ORDER BY 1, 2, 3;
+DELETE FROM baileys_account_keys WHERE type IN (${SMALL_TYPES_SQL});
+`
+
+/**
  * A checkpoint copies pages of every account and stops all of them meanwhile.
  * A quarter of SQLite's default keeps each stop short.
  */
@@ -810,6 +842,21 @@ const isInTransaction = (db: SqliteConnection): boolean | 'ours' => {
 	}
 }
 
+const prepareKeyStatements = (db: SqliteConnection, table: string) => ({
+	get: db.prepare(`SELECT value FROM ${table} WHERE account_id = ? AND type = ? AND id = ?`),
+	getMany: db.prepare(
+		`SELECT id, value FROM ${table} WHERE account_id = ? AND type = ? AND id IN (${ID_PLACEHOLDERS})`
+	),
+	set: db.prepare(
+		`INSERT INTO ${table} (account_id, type, id, value) VALUES (?, ?, ?, ?) ON CONFLICT(account_id, type, id) DO UPDATE SET value = excluded.value`
+	),
+	delete: db.prepare(`DELETE FROM ${table} WHERE account_id = ? AND type = ? AND id = ?`),
+	clear: db.prepare(`DELETE FROM ${table} WHERE account_id = ?`),
+	list: db.prepare(listPage('id, value', table, 'account_id = ? AND type = ?')),
+	listIds: db.prepare(listPage('id', table, 'account_id = ? AND type = ?')),
+	listNext: db.prepare(listNext(table, 'account_id = ? AND type = ?'))
+})
+
 const prepareStoreStatements = (db: SqliteConnection) => ({
 	loadAccount: db.prepare('SELECT value, source FROM baileys_accounts WHERE account_id = ?'),
 	saveCreds: db.prepare(
@@ -818,19 +865,12 @@ const prepareStoreStatements = (db: SqliteConnection) => ({
 	importCreds: db.prepare('INSERT INTO baileys_accounts (account_id, value, source) VALUES (?, ?, ?)'),
 	deleteCreds: db.prepare('DELETE FROM baileys_accounts WHERE account_id = ?'),
 	listAccounts: db.prepare('SELECT account_id FROM baileys_accounts ORDER BY account_id'),
-	get: db.prepare('SELECT value FROM baileys_account_keys WHERE account_id = ? AND type = ? AND id = ?'),
-	getMany: db.prepare(
-		`SELECT id, value FROM baileys_account_keys WHERE account_id = ? AND type = ? AND id IN (${ID_PLACEHOLDERS})`
+	hasKeys: db.prepare(
+		`SELECT 1 FROM baileys_account_keys WHERE account_id = ?
+			UNION ALL SELECT 1 FROM baileys_account_small_keys WHERE account_id = ? LIMIT 1`
 	),
-	set: db.prepare(
-		'INSERT INTO baileys_account_keys (account_id, type, id, value) VALUES (?, ?, ?, ?) ON CONFLICT(account_id, type, id) DO UPDATE SET value = excluded.value'
-	),
-	delete: db.prepare('DELETE FROM baileys_account_keys WHERE account_id = ? AND type = ? AND id = ?'),
-	hasKeys: db.prepare('SELECT 1 FROM baileys_account_keys WHERE account_id = ? LIMIT 1'),
-	clear: db.prepare('DELETE FROM baileys_account_keys WHERE account_id = ?'),
-	list: db.prepare(listPage('id, value', 'baileys_account_keys', 'account_id = ? AND type = ?')),
-	listIds: db.prepare(listPage('id', 'baileys_account_keys', 'account_id = ? AND type = ?')),
-	listNext: db.prepare(listNext('baileys_account_keys', 'account_id = ? AND type = ?'))
+	keys: prepareKeyStatements(db, 'baileys_account_keys'),
+	smallKeys: prepareKeyStatements(db, 'baileys_account_small_keys')
 })
 
 type AccountRows = { creds: string; keys: { type: string; id: string; value: string }[] }
@@ -1017,6 +1057,10 @@ export async function openSqliteAuthStore(opts: {
 		db.exec('PRAGMA synchronous = NORMAL')
 		db.exec(`PRAGMA wal_autocheckpoint = ${STORE_CHECKPOINT_PAGES}`)
 		db.exec(CREATE_STORE_SCHEMA_SQL)
+		if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'baileys_account_small_keys'").get()) {
+			db.immediateTransaction(() => db.exec(CREATE_SMALL_KEYS_SQL))(undefined)
+		}
+
 		return makeSqliteAuthStore(db, dbPath)
 	} catch (err) {
 		db.close()
@@ -1026,6 +1070,7 @@ export async function openSqliteAuthStore(opts: {
 
 const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthStore => {
 	const statements = prepareStoreStatements(db)
+	const statementsFor = (type: string) => (SMALL_TYPES.has(type) ? statements.smallKeys : statements.keys)
 	const openAccounts = new Map<string, OpenAccount>()
 	let isStoreClosed = false
 	let failure: Error | undefined
@@ -1060,9 +1105,9 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 	const applySet = ([accountId, writes]: [string, [type: string, id: string, value: string | null][]]) => {
 		for (const [type, id, value] of writes) {
 			if (value === null) {
-				statements.delete.run(accountId, type, id)
+				statementsFor(type).delete.run(accountId, type, id)
 			} else {
-				statements.set.run(accountId, type, id, value)
+				statementsFor(type).set.run(accountId, type, id, value)
 			}
 		}
 	}
@@ -1070,9 +1115,16 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 	const applySetTx = db.immediateTransaction(applySet)
 	const needsTransaction = hasTriggers(db)
 
+	const clearKeys = (accountId: string) => {
+		statements.keys.clear.run(accountId)
+		statements.smallKeys.clear.run(accountId)
+	}
+
+	const clearKeysTx = db.immediateTransaction(clearKeys)
+
 	const removeAccount = db.immediateTransaction((accountId: string) => {
 		statements.deleteCreds.run(accountId)
-		statements.clear.run(accountId)
+		clearKeys(accountId)
 	})
 
 	const loadCreds = (accountId: string): AuthenticationCreds => {
@@ -1121,8 +1173,10 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 			account.changes++
 		}
 
-		const pages = <Row extends { id: string }>(statement: SqliteStatement, type: string) =>
-			readPages<Row>(statement, statements.listNext, [accountId, type], assertOpen)
+		const pages = <Row extends { id: string }>(columns: 'list' | 'listIds', type: string) => {
+			const { [columns]: page, listNext } = statementsFor(type)
+			return readPages<Row>(page, listNext, [accountId, type], assertOpen)
+		}
 
 		return {
 			state: {
@@ -1130,11 +1184,12 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 				keys: {
 					get: async (type, ids) => {
 						assertOpen()
+						const { get, getMany } = statementsFor(type)
 						const found = readValues(
 							// nothing is ever saved under the others
 							ids.filter(isStorable),
-							id => statements.get.get(accountId, type, id),
-							some => statements.getMany.iterate(accountId, type, ...some)
+							id => get.get(accountId, type, id),
+							some => getMany.iterate(accountId, type, ...some)
 						)
 						// unlike an assignment, this also works for the ID `__proto__`
 						return Object.fromEntries(found.map(([id, value]) => [id, decodeValue(type, value)]))
@@ -1160,17 +1215,17 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 					},
 					clear: async () => {
 						assertOpen()
-						changeAccount(() => statements.clear.run(accountId))
+						changeAccount(() => clearKeysTx(accountId))
 					},
 					list: async function* <T extends keyof SignalDataTypeMap>(
 						type: T
 					): AsyncIterable<readonly [string, SignalDataTypeMap[T]]> {
-						for (const row of pages<{ id: string; value: string }>(statements.list, type)) {
+						for (const row of pages<{ id: string; value: string }>('list', type)) {
 							yield [row.id, decodeValue(type, row.value)] as const
 						}
 					},
 					listIds: async function* <T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string> {
-						for (const { id } of pages(statements.listIds, type)) yield id
+						for (const { id } of pages('listIds', type)) yield id
 					}
 				}
 			},
@@ -1200,7 +1255,7 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 		deleteAccount: async accountId => {
 			assertAccountId(accountId)
 			assertStoreOpen()
-			const exists = Boolean(statements.loadAccount.get(accountId) ?? statements.hasKeys.get(accountId))
+			const exists = Boolean(statements.loadAccount.get(accountId) ?? statements.hasKeys.get(accountId, accountId))
 			change(() => removeAccount(accountId))
 			const account = openAccounts.get(accountId)
 			if (account) {
@@ -1225,7 +1280,7 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 					throw new Error(`"${accountId}" is open in this store. Import an account before you open it.`)
 				}
 
-				if (existing || statements.hasKeys.get(accountId)) {
+				if (existing || statements.hasKeys.get(accountId, accountId)) {
 					throw new Error(
 						`"${accountId}" is already in this store, and ${source.dbPath} is not what was copied there. If you want the ` +
 							'account from the old file, call `deleteAccount()` and import it again. Otherwise keep using the one in the store.'
@@ -1233,7 +1288,7 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 				}
 
 				statements.importCreds.run(accountId, rows.creds, fingerprint)
-				for (const { type, id, value } of rows.keys) statements.set.run(accountId, type, id, value)
+				for (const { type, id, value } of rows.keys) statementsFor(type).set.run(accountId, type, id, value)
 				migrated = true
 			})
 			// The caller may delete the old file next, so the copy has to be on the disk.
