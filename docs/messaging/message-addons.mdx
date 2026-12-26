@@ -128,7 +128,7 @@ The result keeps `messageContextInfo`, so later votes, edits and reactions can s
 
 ## Poll votes
 
-Each vote arrives as `messages.update` on the poll's key. `update.pollUpdates` holds one `PollUpdate` with the decrypted vote. `vote.selectedOptions` holds SHA-256 hashes of the option names, not the names.
+Each vote arrives as `messages.update` on the poll's key. `update.pollUpdates` holds one `PollUpdate` with the decrypted vote. `vote.selectedOptions` holds SHA-256 hashes of the option names, not the names. In an image poll it holds the `optionHash` of each option as bytes.
 
 A voter's new vote replaces their old one. Keep the poll's updates with `updateMessageWithPollUpdate`, then count them with `getAggregateVotesInPollMessage`, which matches the hashes to the poll's options:
 

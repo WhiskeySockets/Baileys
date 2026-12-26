@@ -1,5 +1,9 @@
 import { jest } from '@jest/globals'
-import * as publishedCore from 'baileys-core-0.6.1'
+
+// TypeScript must not see this name: it is the same package and version as the core in this repository,
+// and ts-jest then fails to compile any test on its own
+const PUBLISHED_CORE = 'baileys-core-0.6.1' as string
+const publishedCore = (await import(PUBLISHED_CORE)) as typeof import('baileys-core')
 
 jest.unstable_mockModule('baileys-core', () => publishedCore)
 
