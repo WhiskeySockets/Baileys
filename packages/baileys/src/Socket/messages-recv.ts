@@ -3598,14 +3598,20 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					if (isLidUser(alt) || isHostedLidUser(alt)) {
 						const existingPn = await signalRepository.lidMapping.getPNForLID(alt)
 						if (existingPn !== primaryJid) {
-							await signalRepository.migrateSession(primaryJid, alt)
+							if (!existingPn || !signalRepository.hasMovedSessions?.(primaryJid, alt)) {
+								await signalRepository.migrateSession(primaryJid, alt)
+							}
+
 							await signalRepository.lidMapping.storeLIDPNMappings([{ lid: alt, pn: primaryJid }])
 						}
 					} else {
 						// a USync lookup would store the mapping itself, and the session would never move
 						const existingLid = await signalRepository.lidMapping.getLIDForPN(alt, { useUSync: false })
 						if (existingLid !== primaryJid) {
-							await signalRepository.migrateSession(alt, primaryJid)
+							if (!existingLid || !signalRepository.hasMovedSessions?.(alt, primaryJid)) {
+								await signalRepository.migrateSession(alt, primaryJid)
+							}
+
 							await signalRepository.lidMapping.storeLIDPNMappings([{ lid: primaryJid, pn: alt }])
 						}
 					}
