@@ -313,7 +313,7 @@ await sock.sendMessage(jid, {
 })
 ```
 
-O pagamento fica `pending` (pendente), `captured` (pago) ou `failed` (falhou). Escreva a novidade em `body` também. Se o pedido estiver na mesma conversa, o Android mostra a atualização como resposta a ele. Depois de `captured`, o próprio pedido aparece como "Pago".
+O pagamento fica `pending` (pendente), `captured` (pago) ou `failed` (falhou). Se o pedido estiver na mesma conversa, a atualização aparece como resposta a ele. Depois de `captured`, o próprio pedido aparece como "Pago" no Android. O WhatsApp Web não faz essa marcação e mantém o botão que copia o código Pix. Por isso, sempre escreva em `body` que você recebeu o pagamento.
 
 <Warning>
 "Pago" em um pedido é só o que o remetente escreveu. Se alguém enviar a você um pedido ou uma atualização que diz isso, confira no banco antes de entregar qualquer coisa.
