@@ -107,8 +107,17 @@ export const jidDecode = (jid: string | undefined): FullJid | undefined => {
 	const server = jid!.slice(sepIdx + 1)
 	const userCombined = jid!.slice(0, sepIdx)
 
-	const [userAgent, device] = userCombined.split(':')
-	const [user, agent] = userAgent!.split('_')
+	// most JIDs have neither a device nor an agent, and splitting is the expensive part
+	let user = userCombined
+	let device: string | undefined
+	let agent: string | undefined
+	if (user.includes(':')) {
+		;[user, device] = user.split(':') as [string, string]
+	}
+
+	if (user.includes('_')) {
+		;[user, agent] = user.split('_') as [string, string]
+	}
 
 	let domainType = WAJIDDomains.WHATSAPP
 	if (server === 'lid') {
@@ -123,7 +132,7 @@ export const jidDecode = (jid: string | undefined): FullJid | undefined => {
 
 	return {
 		server: server as JidServer,
-		user: user!,
+		user,
 		domainType,
 		device: device ? +device : undefined
 	}
@@ -211,7 +220,7 @@ const botRegexp = /^1313555\d{4}$|^131655500\d{2}$/
  * @param jid - the JID, ending in `@c.us`
  * @returns whether it is
  */
-export const isJidBot = (jid: string | undefined) => jid && botRegexp.test(jid.split('@')[0]!) && jid.endsWith('@c.us')
+export const isJidBot = (jid: string | undefined) => jid && jid.endsWith('@c.us') && botRegexp.test(jid.split('@')[0]!)
 
 /**
  * Removes the device from a JID, and turns `@c.us` into `@s.whatsapp.net`.
@@ -220,6 +229,11 @@ export const isJidBot = (jid: string | undefined) => jid && botRegexp.test(jid.s
  * @returns the JID, or an empty string if it isn't one
  */
 export const jidNormalizedUser = (jid: string | undefined) => {
+	// already without device and agent, as most are
+	if (typeof jid === 'string' && jid.includes('@') && !/[:_]/.test(jid) && !jid.endsWith('@c.us')) {
+		return jid
+	}
+
 	const result = jidDecode(jid)
 	if (!result) {
 		return ''
