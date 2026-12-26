@@ -18,6 +18,10 @@ O WhatsApp criou mensagens interativas para contas comerciais, e cada cliente ap
     <img className="block dark:hidden" src="/images/messages/quick-replies/android-light.webp" alt="Uma pergunta com dois botões de resposta" width="360" height="195" />
     <img className="hidden dark:block" src="/images/messages/quick-replies/android-dark.webp" alt="Uma pergunta com dois botões de resposta" width="360" height="195" />
   </Frame>
+  <Frame caption="Respostas rápidas (WhatsApp Web)">
+    <img className="block dark:hidden" src="/images/messages/quick-replies/web-light.webp" alt="Uma pergunta com dois botões de resposta" width="440" height="192" />
+    <img className="hidden dark:block" src="/images/messages/quick-replies/web-dark.webp" alt="Uma pergunta com dois botões de resposta" width="440" height="192" />
+  </Frame>
 </div>
 
 ```typescript
@@ -43,9 +47,17 @@ Botões de ação abrem um link, iniciam uma ligação ou copiam um código. Ele
     <img className="block dark:hidden" src="/images/messages/cta-url/android-light.webp" alt="Uma mensagem com um botão que abre um link" width="360" height="109" />
     <img className="hidden dark:block" src="/images/messages/cta-url/android-dark.webp" alt="Uma mensagem com um botão que abre um link" width="360" height="109" />
   </Frame>
+  <Frame caption="Botão de link (WhatsApp Web)">
+    <img className="block dark:hidden" src="/images/messages/cta-url/web-light.webp" alt="Uma mensagem com um botão que abre um link" width="440" height="115" />
+    <img className="hidden dark:block" src="/images/messages/cta-url/web-dark.webp" alt="Uma mensagem com um botão que abre um link" width="440" height="115" />
+  </Frame>
   <Frame caption="Botão de ligação (Android)">
     <img className="block dark:hidden" src="/images/messages/cta-call/android-light.webp" alt="Uma mensagem com um botão que inicia uma ligação" width="360" height="109" />
     <img className="hidden dark:block" src="/images/messages/cta-call/android-dark.webp" alt="Uma mensagem com um botão que inicia uma ligação" width="360" height="109" />
+  </Frame>
+  <Frame caption="Botão de ligação (WhatsApp Web)">
+    <img className="block dark:hidden" src="/images/messages/cta-call/web-light.webp" alt="Uma mensagem com um botão que inicia uma ligação" width="440" height="115" />
+    <img className="hidden dark:block" src="/images/messages/cta-call/web-dark.webp" alt="Uma mensagem com um botão que inicia uma ligação" width="440" height="115" />
   </Frame>
 </div>
 
@@ -79,6 +91,10 @@ Por padrão (`copyButtonFormat: 'auto'`), o Baileys resolve isso automaticamente
     <img className="block dark:hidden" src="/images/messages/copy-code-auto/android-light.webp" alt="Um código de desconto com um botão que o copia" width="360" height="146" />
     <img className="hidden dark:block" src="/images/messages/copy-code-auto/android-dark.webp" alt="Um código de desconto com um botão que o copia" width="360" height="146" />
   </Frame>
+  <Frame caption="Botão de copiar código (WhatsApp Web)">
+    <img className="block dark:hidden" src="/images/messages/copy-code-auto/web-light.webp" alt="Um código de desconto com um botão que o copia" width="440" height="143" />
+    <img className="hidden dark:block" src="/images/messages/copy-code-auto/web-dark.webp" alt="Um código de desconto com um botão que o copia" width="440" height="143" />
+  </Frame>
 </div>
 
 ```typescript
@@ -102,6 +118,10 @@ Um cartão de oferta tem o título `text` e, ao ser tocado, copia `copyCode` ou 
   <Frame caption="Cartão de oferta (Android)">
     <img className="block dark:hidden" src="/images/messages/limited-time-offer/android-light.webp" alt="Uma oferta com um botão de link e um botão que copia o código" width="360" height="165" />
     <img className="hidden dark:block" src="/images/messages/limited-time-offer/android-dark.webp" alt="Uma oferta com um botão de link e um botão que copia o código" width="360" height="165" />
+  </Frame>
+  <Frame caption="Cartão de oferta (WhatsApp Web)">
+    <img className="block dark:hidden" src="/images/messages/limited-time-offer/web-light.webp" alt="Uma oferta com um botão de link e um botão que copia o código" width="440" height="164" />
+    <img className="hidden dark:block" src="/images/messages/limited-time-offer/web-dark.webp" alt="Uma oferta com um botão de link e um botão que copia o código" width="440" height="164" />
   </Frame>
 </div>
 
@@ -322,9 +342,17 @@ No Baileys 7.2.4, o WhatsApp não entregava listas enviadas com `type="single_se
     <img className="block dark:hidden" src="/images/messages/list/android-light.webp" alt="Uma pergunta com um botão que abre a lista" width="360" height="146" />
     <img className="hidden dark:block" src="/images/messages/list/android-dark.webp" alt="Uma pergunta com um botão que abre a lista" width="360" height="146" />
   </Frame>
+  <Frame caption="Lista (WhatsApp Web)">
+    <img className="block dark:hidden" src="/images/messages/list/web-light.webp" alt="Uma pergunta com um botão que abre a lista" width="440" height="127" />
+    <img className="hidden dark:block" src="/images/messages/list/web-dark.webp" alt="Uma pergunta com um botão que abre a lista" width="440" height="127" />
+  </Frame>
   <Frame caption="Lista aberta (Android)">
     <img className="block dark:hidden" src="/images/messages/list/android-light-open.webp" alt="A lista aberta com três linhas para escolher" width="360" height="405" />
     <img className="hidden dark:block" src="/images/messages/list/android-dark-open.webp" alt="A lista aberta com três linhas para escolher" width="360" height="405" />
+  </Frame>
+  <Frame caption="Lista aberta (WhatsApp Web)">
+    <img className="block dark:hidden" src="/images/messages/list/web-light-open.webp" alt="A lista aberta com três linhas para escolher" width="440" height="341" />
+    <img className="hidden dark:block" src="/images/messages/list/web-dark-open.webp" alt="A lista aberta com três linhas para escolher" width="440" height="341" />
   </Frame>
 </div>
 
@@ -356,6 +384,10 @@ await sock.sendMessage(jid, {
   <Frame caption="Botões de resposta (Android)">
     <img className="block dark:hidden" src="/images/messages/reply-buttons/android-light.webp" alt="Uma pergunta com rodapé e dois botões de resposta" width="360" height="169" />
     <img className="hidden dark:block" src="/images/messages/reply-buttons/android-dark.webp" alt="Uma pergunta com rodapé e dois botões de resposta" width="360" height="169" />
+  </Frame>
+  <Frame caption="Botões de resposta (WhatsApp Web)">
+    <img className="block dark:hidden" src="/images/messages/reply-buttons/web-light.webp" alt="Uma pergunta com rodapé e dois botões de resposta" width="440" height="187" />
+    <img className="hidden dark:block" src="/images/messages/reply-buttons/web-dark.webp" alt="Uma pergunta com rodapé e dois botões de resposta" width="440" height="187" />
   </Frame>
 </div>
 

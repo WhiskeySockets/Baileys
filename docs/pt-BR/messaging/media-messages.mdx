@@ -22,6 +22,10 @@ type WAMediaUpload = Buffer | { url: URL | string } | { stream: Readable }
     <img className="block dark:hidden" src="/images/messages/image/android-light.webp" alt="Uma foto de uma caneca com legenda" width="360" height="259" />
     <img className="hidden dark:block" src="/images/messages/image/android-dark.webp" alt="Uma foto de uma caneca com legenda" width="360" height="259" />
   </Frame>
+  <Frame caption="Imagem (WhatsApp Web)">
+    <img className="block dark:hidden" src="/images/messages/image/web-light.webp" alt="Uma foto de uma caneca com legenda" width="440" height="306" />
+    <img className="hidden dark:block" src="/images/messages/image/web-dark.webp" alt="Uma foto de uma caneca com legenda" width="440" height="306" />
+  </Frame>
 </div>
 
 ```typescript
@@ -44,6 +48,10 @@ Quando a imagem é um JPEG progressivo com pelo menos três scans, o Baileys cal
   <Frame caption="Vídeo (Android)">
     <img className="block dark:hidden" src="/images/messages/video/android-light.webp" alt="Um vídeo com o botão de reproduzir e a duração" width="360" height="165" />
     <img className="hidden dark:block" src="/images/messages/video/android-dark.webp" alt="Um vídeo com o botão de reproduzir e a duração" width="360" height="165" />
+  </Frame>
+  <Frame caption="Vídeo (WhatsApp Web)">
+    <img className="block dark:hidden" src="/images/messages/video/web-light.webp" alt="Um vídeo com o botão de reproduzir e a duração" width="440" height="213" />
+    <img className="hidden dark:block" src="/images/messages/video/web-dark.webp" alt="Um vídeo com o botão de reproduzir e a duração" width="440" height="213" />
   </Frame>
 </div>
 
@@ -166,6 +174,10 @@ O WhatsApp não suporta `.gif`. Envie como `.mp4` com `gifPlayback: true`.
     <img className="block dark:hidden" src="/images/messages/gif/android-light.webp" alt="Um GIF com a indicação GIF" width="360" height="275" />
     <img className="hidden dark:block" src="/images/messages/gif/android-dark.webp" alt="Um GIF com a indicação GIF" width="360" height="275" />
   </Frame>
+  <Frame caption="GIF (WhatsApp Web)">
+    <img className="block dark:hidden" src="/images/messages/gif/web-light.webp" alt="Um GIF com a indicação GIF" width="440" height="357" />
+    <img className="hidden dark:block" src="/images/messages/gif/web-dark.webp" alt="Um GIF com a indicação GIF" width="440" height="357" />
+  </Frame>
 </div>
 
 ```typescript
@@ -246,6 +258,10 @@ Envie qualquer arquivo como documento. `mimetype` é obrigatório, e `fileName` 
     <img className="block dark:hidden" src="/images/messages/document-caption/android-light.webp" alt="Um PDF com a prévia da primeira página, o nome, o tamanho e uma legenda" width="360" height="214" />
     <img className="hidden dark:block" src="/images/messages/document-caption/android-dark.webp" alt="Um PDF com a prévia da primeira página, o nome, o tamanho e uma legenda" width="360" height="214" />
   </Frame>
+  <Frame caption="Documento (WhatsApp Web)">
+    <img className="block dark:hidden" src="/images/messages/document-caption/web-light.webp" alt="Um PDF com a prévia da primeira página, o nome, o tamanho e uma legenda" width="440" height="223" />
+    <img className="hidden dark:block" src="/images/messages/document-caption/web-dark.webp" alt="Um PDF com a prévia da primeira página, o nome, o tamanho e uma legenda" width="440" height="223" />
+  </Frame>
 </div>
 
 ```typescript
@@ -289,6 +305,10 @@ Converta com `ffmpeg` antes de enviar:
     <img className="block dark:hidden" src="/images/messages/audio/android-light.webp" alt="Um arquivo de áudio com o botão de reproduzir e a duração" width="360" height="78" />
     <img className="hidden dark:block" src="/images/messages/audio/android-dark.webp" alt="Um arquivo de áudio com o botão de reproduzir e a duração" width="360" height="78" />
   </Frame>
+  <Frame caption="Arquivo de áudio (WhatsApp Web)">
+    <img className="block dark:hidden" src="/images/messages/audio/web-light.webp" alt="Um arquivo de áudio com o botão de reproduzir e a duração" width="440" height="88" />
+    <img className="hidden dark:block" src="/images/messages/audio/web-dark.webp" alt="Um arquivo de áudio com o botão de reproduzir e a duração" width="440" height="88" />
+  </Frame>
 </div>
 
 ```bash
@@ -323,6 +343,10 @@ Use `ptt: true` para enviar o áudio como mensagem de voz. Adicione `convertAudi
   <Frame caption="Mensagem de voz (Android)">
     <img className="block dark:hidden" src="/images/messages/voice-note/android-light.webp" alt="Uma mensagem de voz com a foto de quem enviou" width="360" height="78" />
     <img className="hidden dark:block" src="/images/messages/voice-note/android-dark.webp" alt="Uma mensagem de voz com a foto de quem enviou" width="360" height="78" />
+  </Frame>
+  <Frame caption="Mensagem de voz (WhatsApp Web)">
+    <img className="block dark:hidden" src="/images/messages/voice-note/web-light.webp" alt="Uma mensagem de voz com a foto de quem enviou" width="440" height="88" />
+    <img className="hidden dark:block" src="/images/messages/voice-note/web-dark.webp" alt="Uma mensagem de voz com a foto de quem enviou" width="440" height="88" />
   </Frame>
 </div>
 
@@ -365,6 +389,10 @@ Com o pacote opcional `audio-decode` instalado, o Baileys calcula a forma de ond
   <Frame caption="Mensagem de voz de reprodução única (Android)">
     <img className="block dark:hidden" src="/images/messages/view-once-voice/android-light.webp" alt="Uma mensagem de voz que toca uma vez, mostrada como uma etiqueta pequena" width="360" height="78" />
     <img className="hidden dark:block" src="/images/messages/view-once-voice/android-dark.webp" alt="Uma mensagem de voz que toca uma vez, mostrada como uma etiqueta pequena" width="360" height="78" />
+  </Frame>
+  <Frame caption="Mensagem de voz de reprodução única (WhatsApp Web)">
+    <img className="block dark:hidden" src="/images/messages/view-once-voice/web-light.webp" alt="Uma mensagem de voz que toca uma vez, mostrada como uma etiqueta pequena" width="440" height="124" />
+    <img className="hidden dark:block" src="/images/messages/view-once-voice/web-dark.webp" alt="Uma mensagem de voz que toca uma vez, mostrada como uma etiqueta pequena" width="440" height="124" />
   </Frame>
 </div>
 

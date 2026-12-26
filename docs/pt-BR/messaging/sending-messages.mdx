@@ -54,6 +54,10 @@ Para definir campos do `contextInfo`, coloque `contextInfo` no conteúdo, ao lad
     <img className="block dark:hidden" src="/images/messages/text/android-light.webp" alt="Uma mensagem de texto com palavras em negrito e itálico" width="360" height="67" />
     <img className="hidden dark:block" src="/images/messages/text/android-dark.webp" alt="Uma mensagem de texto com palavras em negrito e itálico" width="360" height="67" />
   </Frame>
+  <Frame caption="Texto (WhatsApp Web)">
+    <img className="block dark:hidden" src="/images/messages/text/web-light.webp" alt="Uma mensagem de texto com palavras em negrito e itálico" width="440" height="77" />
+    <img className="hidden dark:block" src="/images/messages/text/web-dark.webp" alt="Uma mensagem de texto com palavras em negrito e itálico" width="440" height="77" />
+  </Frame>
 </div>
 
 ```typescript
@@ -194,6 +198,10 @@ if (info.canForward) {
     <img className="block dark:hidden" src="/images/messages/location-place/android-light.webp" alt="Um mapa com um marcador, o nome do lugar e o endereço" width="360" height="224" />
     <img className="hidden dark:block" src="/images/messages/location-place/android-dark.webp" alt="Um mapa com um marcador, o nome do lugar e o endereço" width="360" height="224" />
   </Frame>
+  <Frame caption="Localização (WhatsApp Web)">
+    <img className="block dark:hidden" src="/images/messages/location-place/web-light.webp" alt="Um mapa com um marcador, o nome do lugar e o endereço" width="440" height="245" />
+    <img className="hidden dark:block" src="/images/messages/location-place/web-dark.webp" alt="Um mapa com um marcador, o nome do lugar e o endereço" width="440" height="245" />
+  </Frame>
 </div>
 
 ```typescript
@@ -221,9 +229,17 @@ await sock.sendMessage(jid, { requestLocation: true })
     <img className="block dark:hidden" src="/images/messages/contact/android-light.webp" alt="Um cartão de contato com um botão para enviar mensagem" width="360" height="124" />
     <img className="hidden dark:block" src="/images/messages/contact/android-dark.webp" alt="Um cartão de contato com um botão para enviar mensagem" width="360" height="124" />
   </Frame>
+  <Frame caption="Contato (WhatsApp Web)">
+    <img className="block dark:hidden" src="/images/messages/contact/web-light.webp" alt="Um cartão de contato com um botão para enviar mensagem" width="440" height="142" />
+    <img className="hidden dark:block" src="/images/messages/contact/web-dark.webp" alt="Um cartão de contato com um botão para enviar mensagem" width="440" height="142" />
+  </Frame>
   <Frame caption="Vários contatos (Android)">
     <img className="block dark:hidden" src="/images/messages/contacts/android-light.webp" alt="Um cartão com dois contatos e um botão para ver todos" width="360" height="119" />
     <img className="hidden dark:block" src="/images/messages/contacts/android-dark.webp" alt="Um cartão com dois contatos e um botão para ver todos" width="360" height="119" />
+  </Frame>
+  <Frame caption="Vários contatos (WhatsApp Web)">
+    <img className="block dark:hidden" src="/images/messages/contacts/web-light.webp" alt="Um cartão com dois contatos e um botão para ver todos" width="440" height="142" />
+    <img className="hidden dark:block" src="/images/messages/contacts/web-dark.webp" alt="Um cartão com dois contatos e um botão para ver todos" width="440" height="142" />
   </Frame>
 </div>
 
@@ -353,9 +369,17 @@ Crie uma enquete com um nome, uma lista de opções e quantas opções cada pess
     <img className="block dark:hidden" src="/images/messages/poll/android-light.webp" alt="Uma enquete com três opções em que se escolhe uma" width="360" height="326" />
     <img className="hidden dark:block" src="/images/messages/poll/android-dark.webp" alt="Uma enquete com três opções em que se escolhe uma" width="360" height="326" />
   </Frame>
+  <Frame caption="Enquete (WhatsApp Web)">
+    <img className="block dark:hidden" src="/images/messages/poll/web-light.webp" alt="Uma enquete com três opções em que se escolhe uma" width="440" height="319" />
+    <img className="hidden dark:block" src="/images/messages/poll/web-dark.webp" alt="Uma enquete com três opções em que se escolhe uma" width="440" height="319" />
+  </Frame>
   <Frame caption="Enquete com várias respostas (Android)">
     <img className="block dark:hidden" src="/images/messages/poll-multiple/android-light.webp" alt="Uma enquete com três opções em que se escolhe uma ou mais" width="360" height="326" />
     <img className="hidden dark:block" src="/images/messages/poll-multiple/android-dark.webp" alt="Uma enquete com três opções em que se escolhe uma ou mais" width="360" height="326" />
+  </Frame>
+  <Frame caption="Enquete com várias respostas (WhatsApp Web)">
+    <img className="block dark:hidden" src="/images/messages/poll-multiple/web-light.webp" alt="Uma enquete com três opções em que se escolhe uma ou mais" width="440" height="319" />
+    <img className="hidden dark:block" src="/images/messages/poll-multiple/web-dark.webp" alt="Uma enquete com três opções em que se escolhe uma ou mais" width="440" height="319" />
   </Frame>
 </div>
 
@@ -446,6 +470,10 @@ Crie um evento com um nome e uma data de início. Os outros campos são opcionai
   <Frame caption="Evento (Android)">
     <img className="block dark:hidden" src="/images/messages/event/android-light.webp" alt="Um cartão de evento com a data, o lugar e um botão para responder" width="360" height="174" />
     <img className="hidden dark:block" src="/images/messages/event/android-dark.webp" alt="Um cartão de evento com a data, o lugar e um botão para responder" width="360" height="174" />
+  </Frame>
+  <Frame caption="Evento (WhatsApp Web)">
+    <img className="block dark:hidden" src="/images/messages/event/web-light.webp" alt="Um cartão de evento com a data, o lugar e um botão para responder" width="440" height="192" />
+    <img className="hidden dark:block" src="/images/messages/event/web-dark.webp" alt="Um cartão de evento com a data, o lugar e um botão para responder" width="440" height="192" />
   </Frame>
   <Frame caption="Detalhes do evento (Android)">
     <img className="block dark:hidden" src="/images/messages/event/android-light-open.webp" alt="O evento aberto com a descrição, a data, o lugar e os convidados" width="360" height="800" />
@@ -585,6 +613,10 @@ Veja [Enviar uma mensagem de convite de grupo](/pt-BR/features/groups#enviar-uma
   <Frame caption="Pré-visualização de link (Android)">
     <img className="block dark:hidden" src="/images/messages/link-preview/android-light.webp" alt="Um link com uma imagem pequena, um título e uma descrição" width="360" height="170" />
     <img className="hidden dark:block" src="/images/messages/link-preview/android-dark.webp" alt="Um link com uma imagem pequena, um título e uma descrição" width="360" height="170" />
+  </Frame>
+  <Frame caption="Pré-visualização de link (WhatsApp Web)">
+    <img className="block dark:hidden" src="/images/messages/link-preview/web-light.webp" alt="Um link com uma imagem pequena, um título e uma descrição" width="440" height="168" />
+    <img className="hidden dark:block" src="/images/messages/link-preview/web-dark.webp" alt="Um link com uma imagem pequena, um título e uma descrição" width="440" height="168" />
   </Frame>
 </div>
 
