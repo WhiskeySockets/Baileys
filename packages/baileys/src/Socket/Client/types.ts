@@ -16,11 +16,15 @@ export let isEveryNameWatched = false
 
 const NO_ATTRIBUTES: ReadonlySet<string> = new Set()
 
+type Listener = Parameters<EventEmitter['on']>[1]
+
 const noteListener = (event: string | symbol) => {
-	if (isEveryNameWatched || typeof event !== 'string' || !event.startsWith('CB:') || !event.includes(',')) return
+	if (isEveryNameWatched || typeof event !== 'string' || !event.startsWith('CB:')) return
 	// CB:tag,attribute:value,child
-	const [tag, attribute] = event.slice(3).split(',', 2) as [string, string]
-	const name = attribute.split(':', 1)[0]!
+	const tagEnd = event.indexOf(',')
+	if (tagEnd < 0) return
+	const tag = event.slice(3, tagEnd)
+	const name = /[^:,]*/.exec(event.slice(tagEnd + 1))![0]
 	const attributes = watchedAttributes.get(tag) ?? new Set()
 	if (attributes.has(name)) return
 	watchedAttributes.set(tag, attributes.add(name))
@@ -58,19 +62,19 @@ export abstract class AbstractSocketClient extends EventEmitter {
 	}
 
 	// `once` and `prependOnceListener` go through these too
-	override on(...args: Parameters<EventEmitter['on']>) {
-		noteListener(args[0])
-		return super.on(...args)
+	override on(event: string | symbol, listener: Listener) {
+		noteListener(event)
+		return super.on(event, listener)
 	}
 
-	override addListener(...args: Parameters<EventEmitter['on']>) {
-		noteListener(args[0])
-		return super.addListener(...args)
+	override addListener(event: string | symbol, listener: Listener) {
+		noteListener(event)
+		return super.addListener(event, listener)
 	}
 
-	override prependListener(...args: Parameters<EventEmitter['on']>) {
-		noteListener(args[0])
-		return super.prependListener(...args)
+	override prependListener(event: string | symbol, listener: Listener) {
+		noteListener(event)
+		return super.prependListener(event, listener)
 	}
 
 	[captureRejectionSymbol](err: unknown, event: string | symbol) {
