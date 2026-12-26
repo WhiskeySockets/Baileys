@@ -381,6 +381,26 @@ async function openSqlite(dbPath: string, driver: SqliteAuthStateDriver | undefi
 
 const CREDS_ROW_KEY = '__creds__'
 
+/** How many files `useSqliteAuthState` has open in this process, without those of a `database` that was passed in */
+let openFiles = 0
+
+/** So many files keep the page cache of their driver, which is up to 2, 8 or 16 MB for each */
+const FILES_WITH_FULL_CACHE = 10
+const SMALL_CACHE_KB = 512
+
+/**
+ * Makes the page cache of a connection smaller, as with hundreds of accounts it adds up to more memory than anything
+ * else. A big change may still take as much as before: if its pages had to leave the cache early, SQLite would write
+ * them several times.
+ */
+const limitCache = (db: SqliteConnection) => {
+	const { cache_size: size } = db.prepare('PRAGMA cache_size').get() as { cache_size: number }
+	// below 0 in KB, otherwise in pages, which have at least 512 bytes
+	if (size < 0 ? -size <= SMALL_CACHE_KB : size / 2 <= SMALL_CACHE_KB) return
+	db.exec(`PRAGMA cache_size = ${-SMALL_CACHE_KB}`)
+	db.exec(`PRAGMA cache_spill = ${size}`)
+}
+
 const CREATE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS creds (
   key TEXT PRIMARY KEY,
@@ -485,6 +505,13 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 	// the startup failure path.
 	let db: SqliteConnection | undefined
 	const ownsDb = !opts.database
+	let isCounted = false
+	const close = (connection: SqliteConnection) => {
+		if (isCounted) openFiles--
+		isCounted = false
+		connection.close()
+	}
+
 	try {
 		if (opts.database) {
 			// Order matters: better-sqlite3 handles also carry `inTransaction`,
@@ -494,12 +521,15 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 				: wrapBuiltinSqlite(opts.database, isBunSqliteDatabase(opts.database) ? 'bun:sqlite' : 'node:sqlite')
 		} else {
 			db = await openSqlite(opts.dbPath, opts.driver)
+			openFiles++
+			isCounted = true
 		}
 
 		// WAL mode allows concurrent reads alongside a single writer; matches
 		// what SQLite recommends for read-heavy workloads with sporadic writes.
 		await enableWal(db)
 		db.exec('PRAGMA synchronous = NORMAL')
+		if (ownsDb && openFiles > FILES_WITH_FULL_CACHE) limitCache(db)
 
 		db.exec(CREATE_SCHEMA_SQL)
 
@@ -583,7 +613,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 					hasFailed = true
 					failure = err
 					try {
-						if (ownsDb) handle.close()
+						if (ownsDb) close(handle)
 					} catch {
 						// the first error wins
 					}
@@ -648,7 +678,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 			},
 			close: () => {
 				// our own connection is closed by then
-				if (!hasFailed || !ownsDb) handle.close()
+				if (!hasFailed || !ownsDb) close(handle)
 			}
 		}
 	} catch (err) {
@@ -659,7 +689,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		// theirs.
 		if (ownsDb && db) {
 			try {
-				db.close()
+				close(db)
 			} catch {
 				// best-effort — original error wins.
 			}
