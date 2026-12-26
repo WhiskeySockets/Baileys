@@ -8,7 +8,7 @@ import type { Agent } from 'https'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { proto } from 'protococktail'
-import { pipeline, Readable, Stream, Transform, Writable } from 'stream'
+import { pipeline, Readable, Transform, Writable } from 'stream'
 import { finished } from 'stream/promises'
 import { TLSSocket } from 'tls'
 import { URL } from 'url'
@@ -1410,34 +1410,34 @@ export type UploadParams = {
 // host kept sendMessage pending forever and the next host was never tried.
 const DEFAULT_UPLOAD_IDLE_TIMEOUT_MS = 60_000
 
-/** Whether only Node itself sees what is written. A custom agent, or a tool that records requests, may keep the bytes. */
-const isPlainRequest = (req: ClientRequest) => {
-	// `OutgoingMessage.prototype`, if this is a `ClientRequest` itself. An import of `http` would make Node load undici
-	const outgoingMessage = Object.getPrototypeOf(Object.getPrototypeOf(req))
-	return (
-		Object.getPrototypeOf(outgoingMessage) === Stream.prototype &&
-		req.write === outgoingMessage.write &&
-		// Bun sends requests without a socket of Node's kind
-		(!!process.versions.bun ||
-			(!!req.socket &&
-				Object.getPrototypeOf(req.socket) === TLSSocket.prototype &&
-				req.socket.write === Writable.prototype.write))
-	)
+/** `http`, but not at the start of the app: Node loads all of undici for an import of it. */
+const loadHttp = async () => {
+	const { getBuiltinModule } = process as unknown as { getBuiltinModule?: (id: 'http') => typeof import('http') }
+	return getBuiltinModule?.('http') ?? (await import('http'))
 }
+
+/** Whether only Node itself sees what is written. A custom agent, or a tool that records requests, may keep the bytes. */
+const isPlainRequest = (req: ClientRequest, { OutgoingMessage }: typeof import('http')) =>
+	req.write === OutgoingMessage.prototype.write &&
+	// Bun sends requests without a socket of Node's kind
+	(!!process.versions.bun ||
+		(!!req.socket &&
+			Object.getPrototypeOf(req.socket) === TLSSocket.prototype &&
+			req.socket.write === Writable.prototype.write))
 
 /**
  * Sends a file from memory. In parts, so that a slow connection still counts as an active one.
  *
  * @returns what to call after the answer: the request holds the bytes no longer, if all parts were sent
  */
-const sendFromMemory = (file: FileInMemory, req: ClientRequest) => {
+const sendFromMemory = (file: FileInMemory, req: ClientRequest, http: typeof import('http')) => {
 	const PART_SIZE = 64 * 1024
 	file.holders++
 	let waiting = 0
 	for (let start = 0; start < file.bytes.length; start += PART_SIZE) {
 		waiting++
 		req.write(file.bytes.subarray(start, start + PART_SIZE), error => {
-			if (!error && isPlainRequest(req)) {
+			if (!error && isPlainRequest(req, http)) {
 				waiting--
 			}
 		})
@@ -1481,6 +1481,7 @@ export const uploadWithNodeHttp = async (
 
 	// Get file size for Content-Length header (required for Node.js streaming)
 	const fileSize = memory ? memory.bytes.length : (await fs.stat(filePath)).size
+	const http = await loadHttp()
 
 	return new Promise((resolve, reject) => {
 		let afterAnswer: (() => void) | undefined
@@ -1559,7 +1560,7 @@ export const uploadWithNodeHttp = async (
 		})
 
 		if (memory) {
-			afterAnswer = sendFromMemory(memory, req)
+			afterAnswer = sendFromMemory(memory, req, http)
 			return
 		}
 
