@@ -110,6 +110,8 @@ export type AuthenticationCreds = SignalCreds & {
 	firstUnuploadedPreKeyId: number
 	/** The ID the next one-time key gets. */
 	nextPreKeyId: number
+	/** Set while WhatsApp hasn't confirmed the one-time keys it asked for. The next login uploads them again if needed. */
+	preKeyUploadPending?: boolean
 
 	/** When account settings were last synced, in Unix seconds. */
 	lastAccountSyncTimestamp?: number
