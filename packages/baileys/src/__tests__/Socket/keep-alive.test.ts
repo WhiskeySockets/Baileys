@@ -302,7 +302,8 @@ const useClock = () => {
 	}
 
 	const add = (run: () => void, ms: number, isRepeating: boolean) => {
-		const every = Math.max(1, ms || 0)
+		// longer ones than this run at once
+		const every = ms > 2 ** 31 - 1 ? 1 : Math.max(1, ms || 0)
 		const timer = { unref: () => timer, ref: () => timer, hasRef: () => true }
 		timers.set(timer, { at: now + every, every: isRepeating ? every : undefined, run })
 		return timer
@@ -334,6 +335,11 @@ const useClock = () => {
 		hasTimerWithin: (ms: number) => [...timers.values()].some(({ at }) => at - now <= ms),
 		arrive: (inMs: number, read: () => void) => void arrivals.add({ at: now + inMs, read }),
 		pause: (ms: number) => void (now += ms),
+		/** Moves the date back but not the timers, as when the system corrects its clock */
+		setBack: (ms: number) => {
+			now -= ms
+			for (const timer of timers.values()) timer.at -= ms
+		},
 		run: async (ms: number) => {
 			const end = now + ms
 			await settle()
@@ -820,6 +826,58 @@ describe('keep-alive by the clock', () => {
 				await clock.run(120_000)
 				expect(getClosedAt()).toBeUndefined()
 			})
+	)
+
+	it('ends a dead connection although the process keeps stopping', () =>
+		run([{ keepAliveIntervalMs: interval }, () => false], async ({ clock, getClosedAt }) => {
+			for (let i = 0; i < 40 && getClosedAt() === undefined; i++) {
+				await clock.run(5_000)
+				clock.pause(3_000)
+			}
+
+			expect(getClosedAt()).toBeLessThan(120_000)
+		}))
+
+	it('keeps a server that answers in time although the process keeps stopping', () =>
+		run([{ keepAliveIntervalMs: interval }, () => false], async ({ clock, pings, holdWrites, answer, getClosedAt }) => {
+			holdWrites(written => {
+				const ping = pings.length
+				clock.arrive(100, written)
+				clock.arrive(18_000, () => answer(ping))
+			})
+			for (let i = 0; i < 100; i++) {
+				await clock.run(3_000)
+				clock.pause(i % 10 ? 3_000 : 40_000)
+			}
+
+			expect(pings.length).toBeGreaterThan(5)
+			expect(getClosedAt()).toBeUndefined()
+		}))
+
+	it('notices silence after the date was set back', () =>
+		run([{ keepAliveIntervalMs: interval }, () => false], async ({ clock, pings, getClosedAt }) => {
+			await clock.run(10_000)
+			clock.setBack(3_600_000)
+			await clock.run(120_000)
+			expect(pings.length).toBeGreaterThan(0)
+			expect(getClosedAt()).toBeDefined()
+		}))
+
+	it.each([undefined, NaN, Infinity, 2 ** 31, 1e12])('neither floods nor closes with an interval of %s ms', value =>
+		run(
+			[{ keepAliveIntervalMs: value as number }, () => false],
+			async ({ clock, pings, holdWrites, answer, getClosedAt }) => {
+				holdWrites(written => {
+					written()
+					const ping = pings.length
+					clock.arrive(100, () => answer(ping))
+				})
+				await clock.run(60_000)
+				expect(getClosedAt()).toBeUndefined()
+				expect(pings.length).toBeLessThan(5)
+				expect(clock.hasTimerWithin(1)).toBe(false)
+			}
+		)
 	)
 
 	it('requires an uninterrupted deadline when the process keeps stopping', () =>

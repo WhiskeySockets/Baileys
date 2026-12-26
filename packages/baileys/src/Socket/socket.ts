@@ -5,6 +5,7 @@ import { URL } from 'url'
 import {
 	DEF_CALLBACK_PREFIX,
 	DEF_TAG_PREFIX,
+	DEFAULT_CONNECTION_CONFIG,
 	INITIAL_PREKEY_COUNT,
 	MIN_PREKEY_COUNT,
 	NOISE_WA_HEADER,
@@ -84,6 +85,9 @@ import { hasPausedSince, watchPauses } from './pause-watch'
 
 /** WhatsApp Web's dead socket timer starts when it sends a ping. */
 const PING_TIMEOUT_MS = 20_000
+
+/** Timers with a longer delay run at once */
+const MAX_TIMER_MS = 2 ** 31 - 1
 
 /**
  * Connects to WA servers and performs:
@@ -1572,16 +1576,21 @@ export const makeSocket = (config: SocketConfig) => {
 		stopKeepAlive()
 		stopWatchingPauses = watchPauses()
 		lastReceivedAt = Date.now()
+		// apps in plain JavaScript can pass undefined or NaN, such as from a missing environment variable
+		const interval =
+			keepAliveIntervalMs >= 0
+				? Math.min(keepAliveIntervalMs, MAX_TIMER_MS)
+				: DEFAULT_CONNECTION_CONFIG.keepAliveIntervalMs
 		// Short custom intervals used to detect silence on the next tick after interval + 5 s.
-		const timeout = Math.min(PING_TIMEOUT_MS, Math.max(keepAliveIntervalMs, 5_000))
+		const timeout = Math.min(PING_TIMEOUT_MS, Math.max(interval, 5_000))
 		let idleDelay: number
 
 		const waitForIdle = () => {
-			idleDelay = keepAliveIntervalMs - Math.floor((Math.random() * keepAliveIntervalMs) / 2)
+			idleDelay = interval - Math.floor((Math.random() * interval) / 2)
 			keepAliveReq = setTimeout(checkIdle, idleDelay)
 		}
 
-		const ping = () => {
+		const ping = (isRetry = false) => {
 			const sentAt = Date.now()
 			// Any inbound frame answers this probe. Its callback also identifies the current ping across reconnects.
 			const received = () => {
@@ -1595,10 +1604,10 @@ export const makeSocket = (config: SocketConfig) => {
 				setImmediate(() =>
 					setImmediate(() => {
 						if (onPingResponse !== received) return
-						if (hasPausedSince(sentAt)) {
+						if (!isRetry && hasPausedSince(sentAt)) {
 							// Both the write and reply timers may have expired during the same pause.
 							clearTimeout(keepAliveReq)
-							keepAliveReq = setTimeout(ping, Math.random() * 1_000)
+							keepAliveReq = setTimeout(() => ping(true), Math.random() * 1_000)
 						} else {
 							endLostConnection()
 						}
@@ -1606,20 +1615,31 @@ export const makeSocket = (config: SocketConfig) => {
 				)
 			}
 
+			// Counts runs of a second, not time: a further pause is one run however long it is. This gives the server its time
+			// to answer, but a process that keeps stopping can't put off the end of a dead connection forever.
+			const waitRuns = (left: number) => {
+				if (left > 0) keepAliveReq = setTimeout(() => waitRuns(left - 1_000), Math.min(left, 1_000))
+				else expired()
+			}
+
 			onPingResponse = received
-			keepAliveReq = setTimeout(expired, timeout)
+			if (isRetry) waitRuns(timeout)
+			else keepAliveReq = setTimeout(expired, timeout)
 			sendPing().catch(err => {
 				if (onPingResponse !== received) return
-				if (err instanceof Boom && err.output.statusCode === DisconnectReason.timedOut) {
-					expired()
-				} else {
+				if (!(err instanceof Boom) || err.output.statusCode !== DisconnectReason.timedOut) {
 					endLostConnection()
+				} else if (!isRetry || !hasPausedSince(sentAt)) {
+					// a retry that was interrupted again goes on counting
+					expired()
 				}
 			})
 		}
 
 		// Busy sockets only update lastReceivedAt. Check the new due time when the old timer runs.
 		const checkIdle = (staggered = false) => {
+			// the date can be set back, which would put off the ping for as long
+			lastReceivedAt = Math.min(lastReceivedAt, Date.now())
 			const remaining = lastReceivedAt + idleDelay - Date.now()
 			if (remaining > 0) {
 				keepAliveReq = setTimeout(checkIdle, remaining)

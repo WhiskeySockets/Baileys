@@ -121,9 +121,10 @@ export type SocketConfig = {
 	 */
 	defaultQueryTimeoutMs: number | undefined
 	/**
-	 * How often to ping WhatsApp, in milliseconds. The connection closes when nothing arrives within this time plus 5
-	 * seconds. If the process was blocked or asleep in between for more than about 2 seconds, it sends another ping first
-	 * and waits about 10 seconds more.
+	 * How long the connection may be silent before Baileys pings WhatsApp, in milliseconds. Each ping goes out after a
+	 * random time between half of this and all of it. The connection closes when nothing at all arrives within 20 seconds
+	 * after a ping. With an interval below 20 seconds, it waits that interval instead, but at least 5 seconds. If the
+	 * process was blocked or asleep in between for more than about 2 seconds, it sends one more ping first.
 	 * @default 30000
 	 */
 	keepAliveIntervalMs: number
