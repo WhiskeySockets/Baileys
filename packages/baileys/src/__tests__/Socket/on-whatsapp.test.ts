@@ -516,41 +516,43 @@ describe('onWhatsApp with LIDs and PN-LID resolution (#1522)', () => {
 
 	const noReply = (iq: BinaryNode) => usyncResult(iq.attrs.id!, [])
 
-	it.each(['before the list is checked', 'after the list was checked'])(
-		'moves a session that is saved during a list, begun %s',
-		async begun => {
-			const { sock, keys, data } = makeTestSocket(noReply)
-			data['device-list'] = { '15550000000': ['0'] }
-			const { set } = keys
-			const early = begun === 'before the list is checked'
-			let goOn = () => {}
+	it.each([
+		['before the list is checked', 128],
+		['before the list is checked', 1],
+		['after the list was checked', 128],
+		['after the list was checked', 1]
+	] as const)('moves a session that is saved during a list, begun %s (%s members)', async (begun, size) => {
+		const { sock, keys, data } = makeTestSocket(noReply)
+		data['device-list'] = { '15550000000': ['0'] }
+		const { set } = keys
+		const early = begun === 'before the list is checked'
+		let goOn = () => {}
 
-			const waits = new Promise<void>(resolve => (goOn = resolve))
-			let firstBegins = () => {}
+		const waits = new Promise<void>(resolve => (goOn = resolve))
+		let firstBegins = () => {}
 
-			const begins = new Promise<void>(resolve => (firstBegins = resolve))
-			keys.set = async update => {
-				if (update[early ? 'session' : 'lid-mapping']) {
-					firstBegins()
-					await waits
-				}
-
-				await set(update)
+		const begins = new Promise<void>(resolve => (firstBegins = resolve))
+		keys.set = async update => {
+			if (update[early ? 'session' : 'lid-mapping']) {
+				firstBegins()
+				await waits
 			}
 
-			const { pn, lid } = members[0]!
-			const setUp = () => sock.signalRepository.injectE2ESession({ jid: pn, session: newSession() })
-			const saveList = () => sock.learnLIDMappings(members)
-			const first = early ? setUp() : saveList()
-			await begins
-			const second = early ? saveList() : setUp()
-			// long enough for the second one to do all it can meanwhile
-			setTimeout(goOn, 50)
-			await Promise.all([first, second])
-			expect(Object.keys(data.session!)).toEqual(['200000000000000_1.0'])
-			expect(await sock.signalRepository.validateSession(lid)).toEqual({ exists: true })
+			await set(update)
 		}
-	)
+
+		const { pn, lid } = members[0]!
+		const setUp = () => sock.signalRepository.injectE2ESession({ jid: pn, session: newSession() })
+		const saveList = () => sock.learnLIDMappings(members.slice(0, size))
+		const first = early ? setUp() : saveList()
+		await begins
+		const second = early ? saveList() : setUp()
+		// long enough for the second one to do all it can meanwhile
+		setTimeout(goOn, 50)
+		await Promise.all([first, second])
+		expect(Object.keys(data.session!)).toEqual(['200000000000000_1.0'])
+		expect(await sock.signalRepository.validateSession(lid)).toEqual({ exists: true })
+	})
 
 	it.each([false, true])(
 		'moves a session from before the list once (saved in another transaction: %s)',
@@ -568,7 +570,7 @@ describe('onWhatsApp with LIDs and PN-LID resolution (#1522)', () => {
 		}
 	)
 
-	it('moves a session with the next list when the move failed', async () => {
+	it('moves a session with the next list when the move failed, and all others at once', async () => {
 		const { sock, keys, data } = makeTestSocket(noReply)
 		const { set } = keys
 		let pairsSaved = () => {}
@@ -591,11 +593,11 @@ describe('onWhatsApp with LIDs and PN-LID resolution (#1522)', () => {
 		const results = await Promise.allSettled([list, sock.authState.keys.set({ session })])
 		expect(results).toMatchObject([{ reason: { message: 'disk full' } }, { status: 'fulfilled' }])
 		expect(Object.keys(data['lid-mapping']!)).toHaveLength(256)
-		expect(migrate.mock.calls).toEqual([first])
+		expect(migrate.mock.calls).toEqual([first, second])
 		await sock.learnLIDMappings(members.slice(2))
-		expect(migrate.mock.calls).toEqual([first])
+		expect(migrate).toHaveBeenCalledTimes(2)
 		await sock.learnLIDMappings(members)
-		expect(migrate.mock.calls).toEqual([first, first, second])
+		expect(migrate.mock.calls).toEqual([first, second, first])
 		await sock.learnLIDMappings(members)
 		expect(migrate).toHaveBeenCalledTimes(3)
 	})

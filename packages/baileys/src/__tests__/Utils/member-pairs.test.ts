@@ -149,12 +149,23 @@ describe('addTransactionCapability', () => {
 		await expect(watchSessions(keys, () => Promise.reject(new Error('disk full')))).rejects.toThrow('disk full')
 		const add = jest.spyOn(Set.prototype, 'add')
 		await change()
-		const kept = add.mock.calls.filter(
-			([value]) => Array.isArray(value) && value.some(ref => ref.namespace === 'session')
-		)
+		const noted = add.mock.calls.filter(([value]) => value === '100')
 		add.mockRestore()
-		// only the list of the transactions that run right now
-		expect(kept).toHaveLength(1)
+		expect(noted).toEqual([])
+	})
+
+	it('keeps nothing per transaction while a list takes long', async () => {
+		const keys = inTransactions(makeStore().store)
+		const change = (id: string) => keys.transactWith({ records: [{ type: 'session', id }] }, async () => {})
+		const add = jest.spyOn(Set.prototype, 'add')
+		const users = await watchSessions(keys, async () => {
+			for (let i = 0; i < 50; i++) await change('100.0')
+			await change('101.0')
+		})
+		const sizes = add.mock.contexts.map(set => (set as Set<unknown>).size)
+		add.mockRestore()
+		expect(users).toEqual(new Set(['100', '101']))
+		expect(Math.max(...sizes)).toBeLessThan(5)
 	})
 })
 

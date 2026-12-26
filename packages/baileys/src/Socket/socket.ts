@@ -598,28 +598,14 @@ export const makeSocket = (config: SocketConfig) => {
 		return moved
 	}
 
-	/** the numbers with a saved pair whose session still has to move to the LID */
-	const unmoved = new Set<string>()
-
-	const savePairsNow = async (pairs: LIDMapping[]) => {
+	const saveAndMove = async (pairs: LIDMapping[]) => {
 		const { lidMapping } = signalRepository
 		if (pairs.length > 2 && storesMemberPairs(lidMapping)) {
 			const fresh =
 				makeSignalRepository === makeLibSignalRepository &&
 				signalRepository.pnsWithSession === preflight &&
 				signalRepository.migrateSession === migrate
-			const changed = await watchSessions(keys, () => lidMapping.storeLIDPNMappings(pairs, { moveSessions, fresh }))
-			// A message may have saved a session under a number after the check and before the pair was there. If it is still
-			// being saved, the move waits for it. A move that fails is tried again with the next list that has the number.
-			for (const { pn } of pairs) if (changed.has(jidDecode(pn)?.user ?? '')) unmoved.add(pn)
-			for (const { pn } of pairs) {
-				if (!unmoved.has(pn)) continue
-				const lid = await lidMapping.getLIDForPN(pn, { useUSync: false })
-				if (lid) await signalRepository.migrateSession(pn, lid)
-				unmoved.delete(pn)
-			}
-
-			return
+			return lidMapping.storeLIDPNMappings(pairs, { moveSessions, fresh })
 		}
 
 		// A custom repository may implement neither batching nor a session preflight.
@@ -632,6 +618,27 @@ export const makeSocket = (config: SocketConfig) => {
 		const newPairs = pairs.filter(({ lid, pn }) => lidUsers.get(jidDecode(pn)?.user) !== jidDecode(lid)?.user)
 		await moveSessions(newPairs, false)
 		await lidMapping.storeLIDPNMappings(pairs)
+	}
+
+	/** the numbers with a saved pair whose session still has to move to the LID */
+	const unmoved = new Set<string>()
+
+	const savePairsNow = async (pairs: LIDMapping[]) => {
+		const changed = await watchSessions(keys, () => saveAndMove(pairs))
+		if (!changed.size && !unmoved.size) return
+		// A message may have saved a session under a number after the check and before the pair was there. If it is still
+		// being saved, the move waits for it. A move that fails is tried again with the next list that has the number.
+		const pns = new Set(pairs.map(({ pn }) => pn))
+		for (const pn of pns) if (changed.has(jidDecode(pn)?.user ?? '')) unmoved.add(pn)
+		const moves = [...pns]
+			.filter(pn => unmoved.has(pn))
+			.map(async pn => {
+				const lid = await signalRepository.lidMapping.getLIDForPN(pn, { useUSync: false })
+				if (lid) await signalRepository.migrateSession(pn, lid)
+				unmoved.delete(pn)
+			})
+		// all at once, so one that fails doesn't keep the others from moving
+		await Promise.all(moves)
 	}
 
 	// A later list must see the aliases committed by the previous list. Never put
