@@ -10,10 +10,8 @@ type OfflineNode = {
 export type OfflineNodeProcessorDeps = {
 	isWsOpen: () => boolean
 	onUnexpectedError: (error: Error, msg: string) => void
-	yieldToEventLoop?: () => Promise<void>
+	yieldToEventLoop: () => Promise<void>
 }
-
-const nextPass = () => new Promise<void>(resolve => setImmediate(resolve))
 
 /**
  * Creates a processor for offline stanza nodes that:
@@ -64,7 +62,7 @@ export function makeOfflineNodeProcessor(
 					// This prevents blocking the event loop for too long when there are many offline nodes
 					if (processedInBatch >= batchSize) {
 						processedInBatch = 0
-						await (deps.yieldToEventLoop ?? nextPass)()
+						await deps.yieldToEventLoop()
 					}
 				}
 			} finally {

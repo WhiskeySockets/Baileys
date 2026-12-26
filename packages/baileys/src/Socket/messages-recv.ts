@@ -237,6 +237,8 @@ const MAX_WIRE_RETRY_COUNT = 5
 /** how long the end of a connection waits for messages that are being processed */
 const MAX_OPEN_MESSAGE_WAIT_MS = 2_000
 
+const nextPass = () => new Promise<void>(resolve => setImmediate(resolve))
+
 export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const { logger, retryRequestDelayMs, maxMsgRetryCount, getMessage, shouldIgnoreJid, enableAutoSessionRecreation } =
 		config
@@ -4090,7 +4092,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		]),
 		{
 			isWsOpen: () => ws.isOpen,
-			onUnexpectedError
+			onUnexpectedError,
+			yieldToEventLoop: nextPass
 		}
 	)
 
