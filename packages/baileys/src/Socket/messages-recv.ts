@@ -2030,7 +2030,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		fullNode: BinaryNode,
 		child: BinaryNode,
 		append: (msg: Partial<WAMessage>) => Promise<void>,
-		learnPairs: (pairs: LIDMapping[]) => void
+		learnPairs: (pairs: LIDMapping[]) => Promise<void>
 	) => {
 		const msg: Partial<WAMessage> = {}
 		const actingParticipantLid = fullNode.attrs.participant
@@ -2144,7 +2144,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			case 'create':
 				const metadata = extractGroupMetadata(child)
 				learnUsernames(getGroupMetadataUsernames(metadata))
-				learnPairs(collectGroupMetadataLidMappings(metadata))
+				await learnPairs(collectGroupMetadataLidMappings(metadata))
 
 				msg.messageStubType = WAMessageStubType.GROUP_CREATE
 				msg.messageStubParameters = [metadata.subject]
@@ -3278,7 +3278,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await upsertInboundMessage(fullMsg, 'append')
 	}
 
-	const processGroupNotification = async (node: BinaryNode, learnPairs: (pairs: LIDMapping[]) => void) => {
+	const processGroupNotification = async (node: BinaryNode, learnPairs: (pairs: LIDMapping[]) => Promise<void>) => {
 		const children = getAllBinaryNodeChildren(node)
 		const pairs: LIDMapping[] = []
 		addLIDMapping(pairs, node.attrs.participant, node.attrs.participant_pn)
@@ -3291,7 +3291,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 		}
 
-		learnPairs(pairs)
+		await learnPairs(pairs)
 
 		let index = 0
 		const append = (msg: Partial<WAMessage>) => {
@@ -3334,8 +3334,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 			await notificationMutex.mutex(async () => {
 				if (node.attrs.type === 'w:gp2') {
-					return processGroupNotification(node, pairs => {
-						if (pairs.length) saves.push(storeGroupMappings(pairs))
+					return processGroupNotification(node, async pairs => {
+						if (!pairs.length) return
+						const saved = storeGroupMappings(pairs)
+						saves.push(saved)
+						// whoever asks an app's own store doesn't wait for these pairs, so they have to be there before the event
+						if (!signalRepository.lidMapping.savePairs) await saved
 					})
 				}
 

@@ -343,6 +343,53 @@ describe('member lists of many accounts at once', () => {
 		expect(found).toEqual(Array.from({ length: 512 }, () => null))
 	})
 
+	it("are in an app's own pair store that knows no turns before the app hears of them, with the sessions moved", async () => {
+		const list = members(1, 256)
+		const member = list.at(-1)!
+		let repository!: ReturnType<typeof makeLibSignalRepository>
+		const client = makeClient(
+			0,
+			{},
+			{
+				makeSignalRepository: (...args) => {
+					repository = makeLibSignalRepository(...args)
+					const store = repository.lidMapping
+					const own: Partial<typeof store> = {
+						storeLIDPNMappings: pairs => store.storeLIDPNMappings(pairs),
+						getLIDForPN: pn => store.getLIDForPN(pn),
+						getLIDsForPNs: (pns, options) => store.getLIDsForPNs(pns, options),
+						getPNForLID: lid => store.getPNForLID(lid),
+						getPNsForLIDs: lids => store.getPNsForLIDs(lids),
+						close: () => store.close()
+					}
+					return { ...repository, lidMapping: own as typeof store }
+				}
+			}
+		)
+		const { sock, data, store, saves, receive, acked, messages, saved } = client
+		const peer = await makePeer(member.pn, { ...sock, signalRepository: repository })
+		const savedAtEvent: number[] = []
+		sock.ev.on('group-participants.update', () => void savedAtEvent.push(saved()))
+		const saving = gate()
+		store.beforeSave = () => saving.opened
+		await nextPass()
+		await keepBusy()
+		await receive(added(list))
+		await until(() => store.saving)
+		for (let i = 0; i < 5; i++) await nextPass()
+		sock.ev.flush()
+		expect([savedAtEvent, acked()]).toEqual([[], false])
+		saving.open()
+		await until(acked)
+		sock.ev.flush()
+		expect(savedAtEvent).toEqual([256])
+		// the pair of the moved session comes first, then the rest in one piece
+		expect(saves).toEqual([1, 255])
+		await receive(await peer.write('hello', { participant: member.lid, addressing_mode: 'lid' }))
+		await until(() => messages().some(({ message }) => message?.conversation === 'hello'))
+		expect(Object.keys(data.session!)).toEqual([`${member.lid.split('@')[0]}_1.0`])
+	})
+
 	it('are not acked if the socket ends before their pairs are saved', async () => {
 		const logger = P({ level: 'silent' })
 		const failed = jest.spyOn(logger, 'error')
