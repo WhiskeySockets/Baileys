@@ -19,6 +19,7 @@ import { promises as fs } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import type { SignalDataTypeMap } from '../../Types'
+import { memberInsert } from '../../Utils/member-pairs'
 import {
 	type BunSqliteDatabase,
 	type NodeSqliteDatabase,
@@ -248,6 +249,8 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 				failsNow = false
 				const refusal = /could not undo it/
 				await expect(save(store, 3)).rejects.toThrow(refusal)
+				const members = [{ pnUser: '111', lidUser: '222' }]
+				await expect(memberInsert(store.state.keys)!(members)).rejects.toThrow(refusal)
 				await expect(store.saveCreds()).rejects.toThrow(refusal)
 				await expect(store.state.keys.clear!()).rejects.toThrow(refusal)
 				await expect(store.state.keys.get('session', ['peer'])).rejects.toThrow(refusal)
@@ -263,6 +266,19 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			} finally {
 				await removeDb(path)
 			}
+		})
+
+		itBuiltIn('refuses later changes after the pairs of a member list that it could not undo', async () => {
+			let failsNow = false
+			const Database = await failOn(sql =>
+				failsNow && (sql === 'COMMIT' || sql === 'ROLLBACK') ? `${sql} failed` : undefined
+			)
+			const { state, close } = await useSqliteAuthState({ dbPath: ':memory:', database: new Database(':memory:') })
+			failsNow = true
+			await expect(memberInsert(state.keys)!([{ pnUser: '111', lidUser: '222' }])).rejects.toThrow('COMMIT failed')
+			failsNow = false
+			await expect(state.keys.set({ session: { peer: sampleSession(1) } })).rejects.toThrow(/could not undo it/)
+			close()
 		})
 
 		itBuiltIn('refuses later changes after one that threw undefined and could not be undone', async () => {
