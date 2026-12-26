@@ -802,6 +802,25 @@ function _decodeValueWith(f, tc, r, depth) {
 
 // --- Conversion from and to plain objects ---
 
+// Base64 as protobufjs reads it. Buffer is many times faster, but skips what protobufjs rejects and stops at other
+// places, so it only gets complete groups of four, with nothing but padding after the letters of the alphabet.
+function _readBase64(s) {
+	const out = _alloc($util.base64.length(s));
+	if ($Buffer && s.length % 4 === 0) {
+		const end = s.search(/[^A-Za-z0-9+/]/), rest = end === -1 ? "" : s.slice(end);
+		if (rest === "" || rest === "=" || rest === "==") {
+			out.write(s, "base64");
+			return out;
+		}
+	}
+	$util.base64.decode(s, out, 0);
+	return out;
+}
+
+function _toBase64(v) {
+	return $Buffer && v instanceof Uint8Array ? $Buffer.from(v.buffer, v.byteOffset, v.length).toString("base64") : $util.base64.encode(v, 0, v.length);
+}
+
 function longToString(value, unsigned) {
 	if (typeof value === "string") return value;
 	if (typeof value === "number") return String(value);
@@ -838,9 +857,7 @@ function _fromPlain(f, tc, v, depth, owner) {
 		case 13: return String(v);
 		case 14: {
 			if (typeof v !== "string") return v.length >= 0 ? v : undefined;
-			const out = _alloc($util.base64.length(v));
-			$util.base64.decode(v, out, 0);
-			return out;
+			return _readBase64(v);
 		}
 		case 15: {
 			const values = _enum(f);
@@ -867,7 +884,7 @@ function _toPlain(f, tc, v, o, depth) {
 			if (o.longs === BigInt) return typeof v === "number" ? BigInt(v) : _toBigInt(v, unsigned);
 			return v;
 		}
-		case 14: return o.bytes === String ? $util.base64.encode(v, 0, v.length) : o.bytes === Array ? Array.prototype.slice.call(v) : v;
+		case 14: return o.bytes === String ? _toBase64(v) : o.bytes === Array ? Array.prototype.slice.call(v) : v;
 		case 15: return o.enums === String ? _enum(f)[v] ?? v : v;
 		case 16: return _codec(f).Message.toObject(v, o, depth + 1);
 	}

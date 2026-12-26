@@ -2,6 +2,7 @@
 // which pbjs-parity.test.mjs checks.
 
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -410,5 +411,93 @@ describe("a caller's own Reader or Writer", () => {
 			assert.equal(text(type.decode(type.encode(message, writer).finish())), 'redacted')
 			assert.equal(text(type.decode(type.encode(message, Writer.create()).finish())), 'secret')
 		}
+	})
+})
+
+describe('base64', () => {
+	// With a fast path and without one. protobufjs-cli's code uses these functions of protobufjs directly.
+	const types = [[proto.PreKeySignalMessage, 'message'], [proto.SignalMessage, 'ciphertext']]
+	const expected = text => {
+		const bytes = util.newBuffer(util.base64.length(text))
+		return { bytes, written: util.base64.decode(text, bytes, 0) }
+	}
+	const outcome = run => {
+		try {
+			return run()
+		} catch (error) {
+			return { error: `${error.name}: ${error.message}` }
+		}
+	}
+	const check = text => {
+		const want = outcome(() => expected(text))
+		for (const [type, field] of types) {
+			const got = outcome(() => type.fromObject({ [field]: text })[field])
+			if (want.error) {
+				assert.equal(got.error, want.error, JSON.stringify(text))
+				continue
+			}
+			assert.equal(got.error, undefined, JSON.stringify(text))
+			assert.equal(Object.getPrototypeOf(got), Object.getPrototypeOf(want.bytes))
+			assert.equal(got.length, want.bytes.length, JSON.stringify(text))
+			// What protobufjs does not write is whatever the memory held before.
+			assert.equal(hex(got.subarray(0, want.written)), hex(want.bytes.subarray(0, want.written)), JSON.stringify(text))
+			// Neither keeps more memory alive than the other.
+			assert.equal(got.buffer.byteLength, want.bytes.buffer.byteLength)
+		}
+		return !want.error
+	}
+	let state = 7
+	const random = n => (state = (Math.imul(state, 1103515245) + 12345) >>> 0) % 65536 % n
+	const randomBytes = length => Uint8Array.from({ length }, () => random(256))
+
+	it('is read as protobufjs reads it, errors included', () => {
+		const texts = [
+			'', '=', '==', '===', '====', 'A', 'A=', 'A==', 'A===', 'AB', 'AB=', 'AB==', 'AB===', 'ABC', 'ABC=', 'ABC==', 'ABCD', 'ABCD=', 'ABCD====',
+			'AB==ABCD', 'ABC=ABCD', 'AB=C', 'A=BC', '=ABC', 'AB=\n', 'ABC\n', 'ABCD\n', '\nABC', 'AB CD', 'ABCD EFG', 'ABCD\r\nEF', ' ABC', 'ABC ', '\tABC',
+			'A-_B', 'ABC-', 'ABC_', 'AB-=', 'AB_=', '-_==', 'AB\0D', 'AB.D', 'ABCé', 'ABCŁ', 'ABC\u{1F600}', 'ABCＡ', 'QUJD\u2028', 'AR==', 'ABF=', '/+/+', '++==', '//8='
+		]
+		assert.ok(texts.filter(check).length > 10)
+	})
+
+	it('is read as protobufjs reads it for random texts', () => {
+		const strange = [...'=-_ \n\r\t.é\0', '==', 'Ł']
+		let accepted = 0
+		for (let i = 0; i < 4000; i++) {
+			let text = util.base64.encode(randomBytes(40), 0, random(41)).slice(0, random(60))
+			for (let n = random(3); n > 0; n--) {
+				const at = random(3) ? text.length - random(4) : random(text.length + 1)
+				text = text.slice(0, Math.max(at, 0)) + strange[random(strange.length)] + text.slice(Math.max(at, 0) + random(2))
+			}
+			if (check(text)) accepted++
+		}
+		assert.ok(accepted > 500 && accepted < 3500, `${accepted} accepted`)
+	})
+
+	it('is the same in both directions for every length, and for large data', () => {
+		for (const length of [...Array(70).keys(), 3000, 4095, 4096, 4097, 8192, 24573, 200_000]) {
+			const around = randomBytes(length + 5), bytes = around.subarray(3, length + 3)
+			const text = util.base64.encode(bytes, 0, length)
+			check(text)
+			for (const value of [bytes, Buffer.from(around.buffer, 3, length), Array.from(bytes), new Uint8ClampedArray(bytes)]) {
+				for (const [type, field] of types) {
+					assert.equal(type.toObject({ [field]: value, __proto__: type.prototype }, { bytes: String })[field], text)
+				}
+			}
+		}
+	})
+
+	it('works without Buffer, as in a browser', () => {
+		const [text, bad] = [util.base64.encode(randomBytes(100), 0, 100), 'AB-_']
+		const script = `
+			delete globalThis.Buffer
+			import(${JSON.stringify(new URL('../index.js', import.meta.url).href)}).then(({ proto }) => {
+				const message = proto.SignalMessage.fromObject({ ciphertext: ${JSON.stringify(text)} })
+				let error
+				try { proto.SignalMessage.fromObject({ ciphertext: '${bad}' }) } catch (e) { error = e.message }
+				const again = proto.SignalMessage.decode(proto.SignalMessage.encode(message).finish())
+				console.log(JSON.stringify([typeof Buffer, message.ciphertext.constructor.name, again.toJSON().ciphertext, error]))
+			})`
+		const output = execFileSync(process.execPath, ['-e', script], { encoding: 'utf8' })
+		assert.deepEqual(JSON.parse(output), ['undefined', 'Uint8Array', text, 'invalid encoding'])
 	})
 })
