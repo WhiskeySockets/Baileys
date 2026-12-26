@@ -89,7 +89,7 @@ const countWork = async (runtime, side, sample) => {
 		return { instructions, systemCalls }
 	}
 
-	const rounds = 4
+	const rounds = 3
 	const measured = await measure(runtime, 'count', side, {
 		rounds,
 		...steady(runtime, sample),
@@ -123,7 +123,7 @@ const countCalls = async (runtime, side) => {
 
 const measureTime = async (runtime, side) => {
 	// Bun still compiles code in the 7th round
-	const [rounds, warmUp] = [18, 8]
+	const [rounds, warmUp] = [16, 8]
 	const fields = ['block', 'duration', 'cpu']
 	const measured = await measure(runtime, 'time', side, { rounds })
 	addCases(side, measured, names, { rounds, warmUp, fields }, (found, first) => ({
@@ -155,7 +155,7 @@ const measurePackages = async (_, side) => {
 const PARTS = {
 	work: { metrics: ['instructions', 'firstInstructions', 'systemCalls', 'allocated'], samples: 5, run: countWork },
 	calls: { metrics: CALLS, samples: 2, run: countCalls },
-	time: { metrics: ['cpu', 'warmUp', 'duration', 'block'], samples: 8, run: measureTime, isTimed: true },
+	time: { metrics: ['cpu', 'warmUp', 'duration', 'block'], samples: 6, run: measureTime, isTimed: true },
 	memory: { metrics: ['memory'], samples: 6, run: measureMemory },
 	size: { metrics: ['size'], samples: 1, run: measurePackages }
 }
