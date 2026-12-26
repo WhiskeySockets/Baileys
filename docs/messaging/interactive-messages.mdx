@@ -126,12 +126,21 @@ await sock.sendMessage(jid, {
 })
 ```
 
-Always include the code in the message body as well (for example, `Your code: SAVE10`) so recipients can read and copy it manually on any client. You can also send a `limited_time_offer` card directly (with optional expiration countdowns or URLs) via `nativeFlow.limitedTimeOffer`.
+Always include the code in the message body as well (for example, `Your code: SAVE10`) so recipients can read and copy it manually on any client. To add a title and an end date to the code, send an [offer button](#offer-buttons).
 
-An offer card has a `text` title, and copies `copyCode` or opens `url` when tapped. If you set both, `copyCode` wins. `expirationTime` is optional and takes a `Date` or Unix milliseconds:
+You can override the automatic per-device strategy with `nativeFlow.copyButtonFormat`:
+
+- `'auto'` (default): per-device patching in 1:1 chats (`limited_time_offer` for text-only phones, `documentWithCaptionMessage` for media-header phones, unwrapped `cta_copy` for Web); unwrapped `interactiveMessage` in groups.
+- `'offer'`: sends a text-only `cta_copy` as a `limited_time_offer` copy card to every device (renders and copies on consumer Android, Business Android, iPhone and Mac; WhatsApp Web does not render offer cards).
+- `'wrapped'`: wraps the `interactiveMessage` in `documentWithCaptionMessage` for every device. This renders and copies on iPhone, WhatsApp for Mac, Business Android and (with header media) consumer Android, but WhatsApp Web cannot load wrapped native flow messages.
+- `'interactive'`: sends the unwrapped `interactiveMessage` untouched to every device (for verified Enterprise accounts or Web-only targets).
+
+### Offer buttons
+
+An offer button shows the name of an offer and copies its code when tapped. Set it with `limitedTimeOffer`, next to `buttons`. You can combine it with link buttons, like "Shop now" here:
 
 <div className="wa-pictures">
-  <Frame caption="Offer card">
+  <Frame caption="Offer button">
     <Tabs>
       <Tab title="Android">
         <img className="block dark:hidden" src="/images/messages/limited-time-offer/android-light.webp" alt="An offer with a link button and a button that copies the code" width="360" height="165" />
@@ -161,12 +170,11 @@ await sock.sendMessage(jid, {
 })
 ```
 
-You can override the automatic per-device strategy with `nativeFlow.copyButtonFormat`:
+- `text` is the name of the offer.
+- `copyCode` is the code to copy. You can pass `url` instead, to open a page. If you set both, `copyCode` wins.
+- `expirationTime` is optional and takes a `Date` or Unix milliseconds.
 
-- `'auto'` (default): per-device patching in 1:1 chats (`limited_time_offer` for text-only phones, `documentWithCaptionMessage` for media-header phones, unwrapped `cta_copy` for Web); unwrapped `interactiveMessage` in groups.
-- `'offer'`: sends a text-only `cta_copy` as a `limited_time_offer` copy card to every device (renders and copies on consumer Android, Business Android, iPhone and Mac; WhatsApp Web does not render offer cards).
-- `'wrapped'`: wraps the `interactiveMessage` in `documentWithCaptionMessage` for every device. This renders and copies on iPhone, WhatsApp for Mac, Business Android and (with header media) consumer Android, but WhatsApp Web cannot load wrapped native flow messages.
-- `'interactive'`: sends the unwrapped `interactiveMessage` untouched to every device (for verified Enterprise accounts or Web-only targets).
+WhatsApp Web doesn't show offers. In individual chats, Baileys sends it a normal copy button with the name and the code instead, so the offer works there too.
 
 ### Header media
 

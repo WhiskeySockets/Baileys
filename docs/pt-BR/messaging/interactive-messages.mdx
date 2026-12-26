@@ -126,12 +126,21 @@ await sock.sendMessage(jid, {
 })
 ```
 
-Inclua o código também no texto da mensagem (por exemplo, `Your code: SAVE10`) para que o destinatário sempre consiga ler e copiar manualmente em qualquer cliente. Você também pode enviar um cartão `limited_time_offer` diretamente (com contagem regressiva ou URL opcional) via `nativeFlow.limitedTimeOffer`.
+Inclua o código também no texto da mensagem (por exemplo, `Your code: SAVE10`) para que o destinatário sempre consiga ler e copiar manualmente em qualquer cliente. Para dar um título e uma data de término ao código, envie um [botão de oferta](#botões-de-oferta).
 
-Um cartão de oferta tem o título `text` e, ao ser tocado, copia `copyCode` ou abre `url`. Se você definir os dois, vale o `copyCode`. `expirationTime` é opcional e aceita uma `Date` ou milissegundos Unix:
+Você pode trocar a estratégia automática por dispositivo usando `nativeFlow.copyButtonFormat`:
+
+- `'auto'` (padrão): ajuste por dispositivo em conversas 1:1 (`limited_time_offer` em celulares para só texto, `documentWithCaptionMessage` para cabeçalho com mídia, `cta_copy` sem envelope no Web); `interactiveMessage` sem envelope em grupos.
+- `'offer'`: envia `cta_copy` só de texto como cartão `limited_time_offer` para todos os dispositivos (aparece e copia no Android comum, Android Business, iPhone e Mac; o WhatsApp Web não exibe cartões de oferta).
+- `'wrapped'`: envolve a `interactiveMessage` em `documentWithCaptionMessage` para todos os dispositivos. Aparece e copia no iPhone, no WhatsApp para Mac, no Android Business e (com mídia no cabeçalho) no Android comum, mas o WhatsApp Web não consegue carregar mensagens de native flow com envelope.
+- `'interactive'`: envia a `interactiveMessage` sem envelope e sem alterações para todos os dispositivos (para contas Enterprise verificadas ou públicos que usam apenas Web).
+
+### Botões de oferta
+
+Um botão de oferta mostra o nome de uma oferta e copia o código dela quando alguém toca nele. Defina-o com `limitedTimeOffer`, ao lado de `buttons`. Você pode combiná-lo com botões de link, como "Shop now" aqui:
 
 <div className="wa-pictures">
-  <Frame caption="Cartão de oferta">
+  <Frame caption="Botão de oferta">
     <Tabs>
       <Tab title="Android">
         <img className="block dark:hidden" src="/images/messages/limited-time-offer/android-light.webp" alt="Uma oferta com um botão de link e um botão que copia o código" width="360" height="165" />
@@ -161,12 +170,11 @@ await sock.sendMessage(jid, {
 })
 ```
 
-Você pode trocar a estratégia automática por dispositivo usando `nativeFlow.copyButtonFormat`:
+- `text` é o nome da oferta.
+- `copyCode` é o código a copiar. Você pode passar `url` no lugar dele, para abrir uma página. Se você definir os dois, vale o `copyCode`.
+- `expirationTime` é opcional e aceita uma `Date` ou milissegundos Unix.
 
-- `'auto'` (padrão): ajuste por dispositivo em conversas 1:1 (`limited_time_offer` em celulares para só texto, `documentWithCaptionMessage` para cabeçalho com mídia, `cta_copy` sem envelope no Web); `interactiveMessage` sem envelope em grupos.
-- `'offer'`: envia `cta_copy` só de texto como cartão `limited_time_offer` para todos os dispositivos (aparece e copia no Android comum, Android Business, iPhone e Mac; o WhatsApp Web não exibe cartões de oferta).
-- `'wrapped'`: envolve a `interactiveMessage` em `documentWithCaptionMessage` para todos os dispositivos. Aparece e copia no iPhone, no WhatsApp para Mac, no Android Business e (com mídia no cabeçalho) no Android comum, mas o WhatsApp Web não consegue carregar mensagens de native flow com envelope.
-- `'interactive'`: envia a `interactiveMessage` sem envelope e sem alterações para todos os dispositivos (para contas Enterprise verificadas ou públicos que usam apenas Web).
+O WhatsApp Web não mostra ofertas. Em conversas individuais, o Baileys envia a ele um botão de copiar comum com o nome e o código, para que a oferta funcione lá também.
 
 ### Mídia no cabeçalho
 
