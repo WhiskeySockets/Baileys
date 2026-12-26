@@ -807,8 +807,6 @@ export const makeSocket = (config: SocketConfig) => {
 	let refreshPairingQR: (() => void) | undefined
 	/** true between the offline_preview and the offline end marker of the current connection */
 	let offlineCatchUpActive = false
-	/** offline stanzas received since the last offline_batch request */
-	let offlineStanzasSinceRequest = 0
 	/** when the last offline_batch request was made, by the monotonic clock */
 	let offlineBatchRequestedAt = 0
 	let offlineBatchTimer: NodeJS.Timeout | undefined
@@ -2068,13 +2066,11 @@ export const makeSocket = (config: SocketConfig) => {
 	/**
 	 * The server delivers the offline catch-up one batch per offline_batch request and
 	 * holds the rest, live stanzas included, until asked again, so keep asking
-	 * until the offline end marker comes. WA Web (WAWebOfflineHandler) asks again once
-	 * something of the current batch has arrived, 100 ms have passed since the last
-	 * request and at most 200 messages are unprocessed. Here the batch must be
-	 * complete too, or nothing more of it arrive for 100 ms.
+	 * until the offline end marker comes. Like WA Web (WAWebOfflineHandler), ask again
+	 * once something has arrived since the last request, 100 ms have passed since then
+	 * and at most 200 stanzas are unhandled. The batch needn't be complete.
 	 */
 	const requestOfflineBatch = async () => {
-		offlineStanzasSinceRequest = 0
 		offlineBatchRequestedAt = performance.now()
 		clearTimeout(offlineBacklogTimer)
 		offlineBacklogTimer = undefined
@@ -2102,35 +2098,24 @@ export const makeSocket = (config: SocketConfig) => {
 
 	const stopOfflineCatchUp = () => {
 		offlineCatchUpActive = false
-		offlineStanzasSinceRequest = 0
 		clearTimeout(offlineBatchTimer)
 		offlineBatchTimer = undefined
 		clearTimeout(offlineBacklogTimer)
 		offlineBacklogTimer = undefined
 	}
 
-	/**
-	 * Counts a stanza of the offline catch-up and asks for the next batch: as soon as this one is complete, or once it
-	 * stops arriving, as the server may send fewer.
-	 */
+	/** asks for the next batch once a stanza of the offline catch-up has arrived, see {@link requestOfflineBatch} */
 	const noteOfflineStanza = (frame: BinaryNode) => {
-		if (!offlineCatchUpActive || frame.attrs?.offline === undefined) {
+		// with a timer running, the next request is on its way already
+		if (!offlineCatchUpActive || frame.attrs?.offline === undefined || offlineBatchTimer || offlineBacklogTimer) {
 			return
 		}
 
-		offlineStanzasSinceRequest += 1
-		// the next batch is on its way already
-		if (offlineBacklogTimer || (offlineStanzasSinceRequest > OFFLINE_BATCH_COUNT && offlineBatchTimer)) {
-			return
-		}
-
-		const isComplete = offlineStanzasSinceRequest >= OFFLINE_BATCH_COUNT
-		const sinceRequest = isComplete ? performance.now() - offlineBatchRequestedAt : 0
-		clearTimeout(offlineBatchTimer)
+		const sinceRequest = performance.now() - offlineBatchRequestedAt
 		offlineBatchTimer = setTimeout(
 			() => {
 				offlineBatchTimer = undefined
-				if (closed || !offlineCatchUpActive || !offlineStanzasSinceRequest) {
+				if (closed || !offlineCatchUpActive) {
 					return
 				}
 
@@ -2142,7 +2127,7 @@ export const makeSocket = (config: SocketConfig) => {
 					return
 				}
 
-				logger.debug({ received: offlineStanzasSinceRequest }, 'requesting next offline batch')
+				logger.debug({ waiting: offlineBacklog }, 'requesting next offline batch')
 				void requestOfflineBatch()
 			},
 			Math.max(OFFLINE_BATCH_DEBOUNCE_MS - sinceRequest, 0)

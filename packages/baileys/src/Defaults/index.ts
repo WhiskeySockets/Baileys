@@ -204,10 +204,7 @@ export const MIN_PREKEY_COUNT = 5
  */
 export const OFFLINE_BATCH_SIZE = 100
 
-/**
- * The shortest time between two `offline_batch` requests, in milliseconds. Same as WhatsApp Web. If a batch is not
- * complete, also how long to wait after its last stanza before asking for the next one.
- */
+/** The shortest time between two `offline_batch` requests, in milliseconds. Same as WhatsApp Web. */
 export const OFFLINE_BATCH_DEBOUNCE_MS = 100
 
 /** How many pre-keys to upload the first time. */

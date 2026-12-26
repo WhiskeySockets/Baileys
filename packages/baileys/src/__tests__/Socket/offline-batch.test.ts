@@ -241,7 +241,7 @@ describe('offline catch-up batches', () => {
 		}
 	})
 
-	it('requests a complete batch right away, but not within 100 ms of the last request', async () => {
+	it('asks again once something has arrived, but not within 100 ms of the last request', async () => {
 		const { ws, batchRequests, teardown } = await setup()
 		const deliver = async (frames: BinaryNode[]) => {
 			nextFrames = frames
@@ -251,34 +251,27 @@ describe('offline catch-up batches', () => {
 
 		try {
 			jest.useFakeTimers()
-			nextFrames = [offlinePreview]
-			ws.emit('message', Buffer.alloc(0))
-			await jest.advanceTimersByTimeAsync(0)
+			await deliver([offlinePreview])
 			expect(await batchRequests()).toBe(1)
 
-			// complete 40 ms after the request: the rest of the 100 ms is waited for
+			// the server sent only a part: 100 ms after the request the next one goes out all the same
 			await jest.advanceTimersByTimeAsync(40)
-			await deliver(offlineBatch(BATCH_SIZE))
+			await deliver(offlineBatch(10))
 			await jest.advanceTimersByTimeAsync(30)
-			// more stanzas do not put the request off
-			await deliver(offlineBatch(10, BATCH_SIZE))
+			// more stanzas do not put it off
+			await deliver(offlineBatch(10, 10))
 			await jest.advanceTimersByTimeAsync(29)
 			expect(await batchRequests()).toBe(1)
 			await jest.advanceTimersByTimeAsync(1)
 			expect(await batchRequests()).toBe(2)
 
-			// complete 150 ms after the request: nothing to wait for
-			await deliver(offlineBatch(BATCH_SIZE - 2, 500))
-			await jest.advanceTimersByTimeAsync(90)
-			await deliver(offlineBatch(1, 900))
-			await jest.advanceTimersByTimeAsync(60)
-			expect(await batchRequests()).toBe(2)
-			await deliver(offlineBatch(1, 901))
-			await jest.advanceTimersByTimeAsync(1)
-			expect(await batchRequests()).toBe(3)
-
-			// and nothing is asked for twice
+			// nothing has arrived since then, so nothing is asked for
 			await jest.advanceTimersByTimeAsync(1000)
+			expect(await batchRequests()).toBe(2)
+
+			// the answer took longer than 100 ms: nothing to wait for
+			await deliver(offlineBatch(1, 20))
+			await jest.advanceTimersByTimeAsync(1)
 			expect(await batchRequests()).toBe(3)
 		} finally {
 			jest.useRealTimers()
@@ -301,38 +294,11 @@ describe('offline catch-up batches', () => {
 		}
 	})
 
-	it('waits for the batch to go quiet before requesting the next one', async () => {
-		const { ws, receive, batchRequests, teardown } = await setup()
-		const deliver = async (frames: BinaryNode[]) => {
-			nextFrames = frames
-			ws.emit('message', Buffer.alloc(0))
-			await jest.advanceTimersByTimeAsync(0)
-		}
-
-		try {
-			await receive([offlinePreview])
-			jest.useFakeTimers()
-			await deliver(offlineBatch(10))
-			await jest.advanceTimersByTimeAsync(99)
-			expect(await batchRequests()).toBe(1)
-
-			// another stanza inside the quiet period restarts it
-			await deliver(offlineBatch(10, 10))
-			await jest.advanceTimersByTimeAsync(99)
-			expect(await batchRequests()).toBe(1)
-
-			await jest.advanceTimersByTimeAsync(1)
-			expect(await batchRequests()).toBe(2)
-		} finally {
-			jest.useRealTimers()
-			await teardown()
-		}
-	})
-
 	it('stops requesting batches when the connection closes', async () => {
 		const { ws, receive, batchRequests, teardown } = await setup()
 		try {
-			await receive([offlinePreview])
+			// within the 100 ms, so the next request is still to come
+			await receive([offlinePreview], 0)
 			await receive(offlineBatch(10), 0)
 			ws.emit('close')
 			await settle()
