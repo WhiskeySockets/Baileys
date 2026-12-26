@@ -571,6 +571,7 @@ describe('pre-key uploads across connections', () => {
 		await settle()
 		await pass(400)
 		await pass(400)
+		await pass(400)
 
 		expect(a.steps('registration', 'active', 'open')).toEqual(['registration', 'active', 'open'])
 		expect(a.server.uploads).toHaveLength(1)
