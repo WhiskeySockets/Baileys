@@ -178,11 +178,17 @@ const measureRuntime = async runtime => {
 	// a package has one size
 	for (const name of options.part.filter(name => runtime === 'node' || name !== 'size')) {
 		const part = PARTS[name]
+		const metricsOfPart = part.metrics.filter(metric => isCounted(runtime, metric))
+		if (!metricsOfPart.length) {
+			console.error(`${runtime} ${name}: not measured, this needs valgrind on Linux`)
+			continue
+		}
+
 		const count = name === 'size' ? 1 : Number(options.samples ?? part.samples)
 		const start = Date.now()
 		for (let sample = 0; sample < count; sample++) await takeSample(part, runtime, Object.values(sides), sample)
 		for (const metric of part.metrics) samples[metric] = count
-		metrics.push(...part.metrics.filter(metric => isCounted(runtime, metric)))
+		metrics.push(...metricsOfPart)
 		console.error(`${runtime} ${name}: ${Math.round((Date.now() - start) / 1000)} s`)
 	}
 

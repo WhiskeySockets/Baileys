@@ -82,6 +82,18 @@ test('a change inside the noise of the base is none', () => {
 	assert(noise > 0.09 && noise < 0.11)
 })
 
+test('it does not matter which run of the base came first', () => {
+	const verdict = (base, again) => compareResult('pages', base, again, [100, 100]).verdict
+	assert.equal(verdict([0, 0], [1, 1]), 'worse')
+	assert.equal(verdict([1, 1], [0, 0]), 'worse')
+})
+
+test('a run without any numbers fails the job', () => {
+	const empty = run()
+	empty.runtimes.node.metrics = []
+	assert.equal(makeReport({ runs: [empty] }).isBroken, true)
+})
+
 test('a change is no larger than the noise if both runs of the base differ as much', () => {
 	assert.equal(compareResult('cpu', repeat(100), repeat(110), repeat(130)).verdict, 'worse')
 	assert.equal(compareResult('cpu', repeat(100), repeat(120), repeat(121)).verdict, undefined)

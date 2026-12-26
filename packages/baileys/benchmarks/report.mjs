@@ -102,7 +102,7 @@ export const compareResult = (metric, base, again, head) => {
 	const change = relative(before, after)
 	const noise = Math.max(...same.map(value => Math.abs(relative(before, value))))
 	const isApart = Math.min(...head) > Math.max(...same) || Math.max(...head) < Math.min(...same)
-	const isChange = isApart && Math.abs(change) > Math.abs(relative(middle(base), middle(again)))
+	const isChange = isApart && Math.abs(after - before) > Math.abs(middle(base) - middle(again))
 	return { before, after, change, noise, verdict: isChange ? (after > before ? 'worse' : 'better') : undefined }
 }
 
@@ -137,7 +137,7 @@ const RUNTIMES = { node: 'Node', bun: 'Bun' }
 const compareRun = (runtime, { names, metrics, samples, sides }) => {
 	const results = []
 	const notes = new Map()
-	let isBroken = false
+	let isBroken = !metrics.length
 	const { base, again, head } = sides
 
 	const isComplete = (side, metric, name) => {
