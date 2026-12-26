@@ -371,6 +371,7 @@ export const addTransactionCapability = (
 					// it can end during the read
 					allocation.assertNeeded()
 					if (isTaken) {
+						allocation.onTaken?.()
 						throw new Boom('another socket saved other pre-keys at these IDs', { statusCode: 409 })
 					}
 				}

@@ -67,9 +67,11 @@ describe('saving new pre-keys', () => {
 		expect(set).toHaveBeenCalledTimes(2)
 	})
 
-	it('leaves the key of another socket', async () => {
+	it('leaves the key of another socket, and says so once', async () => {
 		const { set, allocate } = setup(storeWith(Curve.generateKeyPair()))
-		await expect(allocate()).rejects.toMatchObject({ output: { statusCode: 409 } })
+		const onTaken = jest.fn()
+		await expect(allocate({ onTaken })).rejects.toMatchObject({ output: { statusCode: 409 } })
+		expect(onTaken).toHaveBeenCalledTimes(1)
 		expect(set).toHaveBeenCalledTimes(1)
 	})
 

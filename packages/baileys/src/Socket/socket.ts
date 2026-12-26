@@ -964,6 +964,7 @@ export const makeSocket = (config: SocketConfig) => {
 			logger.info({ count, retryCount }, 'uploading pre-keys')
 
 			if (!pendingNode) {
+				let isTaken = false as boolean
 				const hooks: PreKeyAllocationHooks = {
 					// after a reconnect of this socket the keys are still good, and the new connection waits for this upload
 					assertNeeded: () => {
@@ -972,6 +973,11 @@ export const makeSocket = (config: SocketConfig) => {
 								statusCode: DisconnectReason.connectionClosed
 							})
 						}
+					},
+					onTaken: () => {
+						isTaken = true
+						// the other socket uploads the keys at these IDs
+						ev.emit('creds.update', { firstUnuploadedPreKeyId: creds.nextPreKeyId })
 					}
 				}
 
@@ -994,7 +1000,14 @@ export const makeSocket = (config: SocketConfig) => {
 					return { node, commitUpdate }
 				}
 
-				const generated = await keys.transaction(preKeyAllocation(hooks, allocate), creds.me?.id || 'upload-pre-keys')
+				let generated: Awaited<ReturnType<typeof allocate>>
+				try {
+					generated = await keys.transaction(preKeyAllocation(hooks, allocate), creds.me?.id || 'upload-pre-keys')
+				} catch (err) {
+					if (!isTaken || retryCount >= 3) throw err
+					return uploadLogic(retryCount + 1)
+				}
+
 				pendingNode = generated.node
 				pendingCommit = generated.commitUpdate
 			}

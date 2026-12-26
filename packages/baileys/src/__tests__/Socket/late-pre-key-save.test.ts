@@ -183,16 +183,18 @@ describe.each(['get/set', 'SQLite'])('retrying failed pre-key saves on %s', kind
 			let next = isEnded || isOverlap ? await replace() : undefined
 			jest.advanceTimersByTime(400)
 			await turn()
-			expect(await old).toBe(!isEnded && !isOverlap)
-			expect(calls.saves).toBe(isEnded || isOverlap ? 1 : 2)
-			// one for the allocation and one before the retry
-			expect(calls.reads).toBe(isEnded ? 1 : 2)
+			expect(await old).toBe(!isEnded)
+			expect(calls.saves).toBe(isEnded ? 1 : 2)
+			// one for the allocation and one before the retry, and one more for the second allocation
+			expect(calls.reads).toBe(isEnded ? 1 : isOverlap ? 3 : 2)
 			if (timing === 'replacement after retry') {
 				await first.socket.end(undefined)
 				next = await replace()
 			}
 
-			expect(first.sent.size).toBe(isEnded || isOverlap ? 0 : 5)
+			expect(first.sent.size).toBe(isEnded ? 0 : 5)
+			// the keys of the other socket are not sent by this one, now or later
+			if (isOverlap) await first.socket.uploadPreKeys(5)
 			const sent = new Map([...first.sent, ...(next?.sent ?? [])])
 			expect(sent.size).toBe(first.sent.size + (next?.sent.size ?? 0))
 			await expectSaved(keys, sent)

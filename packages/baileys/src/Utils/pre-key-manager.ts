@@ -7,6 +7,8 @@ const allocationHooks = Symbol('preKeyAllocation')
 export type PreKeyAllocationHooks = {
 	/** Throws once the connection that needs the keys has ended. Then they are not saved any more. */
 	assertNeeded: () => void
+	/** Another socket has saved other keys at these IDs, so they stay. Runs before the next allocation can start. */
+	onTaken?: () => void
 }
 
 type PreKeyAllocation<T = unknown> = (() => Promise<T>) & { [allocationHooks]?: PreKeyAllocationHooks }
