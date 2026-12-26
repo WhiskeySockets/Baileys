@@ -185,60 +185,31 @@ export const makeSocket = (config: SocketConfig) => {
 	const ws = new WebSocketClient(url, config)
 
 	/** send a raw buffer */
-	const sendRawMessage = (data: Uint8Array | Buffer): Promise<void> => {
+	const sendRawMessage = async (data: Uint8Array | Buffer): Promise<void> => {
 		if (!ws.isOpen) {
-			return Promise.reject(new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed }))
+			throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
 		}
 
-		let bytes: Uint8Array | Buffer
+		const bytes = noise.encodeFrame(data)
+		let timer: NodeJS.Timeout | undefined
 		try {
-			bytes = noise.encodeFrame(data)
-		} catch (err) {
-			return Promise.reject(err)
+			const written = await new Promise<boolean>((resolve, reject) => {
+				if (connectTimeoutMs) {
+					timer = setTimeout(() => resolve(false), connectTimeoutMs)
+				}
+
+				ws.send(bytes, err => (err ? reject(err) : resolve(true)))
+			})
+			if (!written) {
+				// created after the await, where the stack still names the callers that wait for this write
+				throw new Boom('Timed Out', {
+					statusCode: DisconnectReason.timedOut,
+					data: { stack: new Error('the write did not finish in time').stack }
+				})
+			}
+		} finally {
+			clearTimeout(timer)
 		}
-
-		// keeps the caller's stack for a timeout; it is only formatted when read
-		const origin = new Error()
-		return new Promise<void>((resolve, reject) => {
-			let settled = false
-			let timer: NodeJS.Timeout | undefined
-
-			const finish = (err?: unknown) => {
-				if (settled) {
-					return
-				}
-
-				settled = true
-				if (timer !== undefined) {
-					clearTimeout(timer)
-				}
-
-				if (err) {
-					reject(err)
-				} else {
-					resolve()
-				}
-			}
-
-			if (connectTimeoutMs) {
-				timer = setTimeout(() => {
-					finish(
-						new Boom('Timed Out', {
-							statusCode: DisconnectReason.timedOut,
-							data: {
-								stack: origin.stack
-							}
-						})
-					)
-				}, connectTimeoutMs)
-			}
-
-			try {
-				ws.send(bytes, finish)
-			} catch (err) {
-				finish(err)
-			}
-		})
 	}
 
 	/** send a binary node */
