@@ -79,19 +79,24 @@ function _writeBytes(val, buf, pos) {
 	buf.set(val, pos);
 }
 
-// What encode() returns when it got no writer. The bytes are complete, so finish() only copies them: a
-// program may change what it gets and still use the writer. For everything else it is a protobufjs Writer:
-// the first use of its state (ldelim(), `len`, writing more fields) fills that state in.
+// What encode() returns when it got no writer. The bytes are complete, so `encode(m).finish()` only
+// hands them over. For everything else it is a protobufjs Writer: the first use of its state (ldelim(),
+// `len`, writing more fields) fills that state in.
 function Encoded(bytes) {
 	this._bytes = bytes;
+	this._taken = false;
 }
 Encoded.prototype = Object.create(($Buffer ? $protobuf.BufferWriter : $Writer).prototype);
 Encoded.prototype.finish = function finish() {
 	const bytes = this._bytes;
 	if (bytes === null) return $Writer.prototype.finish.call(this);
-	const out = _alloc(bytes.length);
-	_copy(bytes, 0, bytes.length, out);
-	return out;
+	if (this._taken) {
+		const again = _alloc(bytes.length);
+		again.set(bytes);
+		return again;
+	}
+	this._taken = true;
+	return bytes;
 };
 for (const key of ["len", "head", "tail", "states"]) {
 	Object.defineProperty(Encoded.prototype, key, {

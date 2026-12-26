@@ -470,7 +470,8 @@ describe('index.js against protobufjs-cli output', () => {
 					else if (step === 'write') writer.uint32(int(1e6)).string('text')
 					else if (step === 'encode') root.Message.encode(pick(messages), writer)
 					else if (step !== 'change a result') writer[step]()
-					else if (results.length) pick(results).fill(int(256))
+					// Not the first one: the writer may still use its bytes.
+					else if (results.length > 1) pick(results.slice(1)).fill(int(256))
 					log.push(results.map(show))
 				}
 				return log

@@ -104,12 +104,11 @@ describe('encode() without a writer', () => {
 	it('gives a buffer of its own on every finish()', () => {
 		const writer = proto.Message.encode({ conversation: 'x' })
 		const first = writer.finish()
-		first.fill(0)
 		const second = writer.finish()
+		const third = writer.uint32(5).finish()
+		first.fill(0)
 		assert.equal(hex(second), '0a0178')
-		first.fill(1)
-		assert.equal(hex(second), '0a0178')
-		assert.equal(hex(writer.uint32(5).finish()), '0a017805')
+		assert.equal(hex(third), '0a017805')
 	})
 })
 

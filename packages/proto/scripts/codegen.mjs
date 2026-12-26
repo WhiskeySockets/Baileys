@@ -159,7 +159,8 @@ function emitSpecialized(type, fields, hotFields) {
 		}
 		if (!isContainer(f)) return `m.${f.name}=${read(f.code, 'end')};p=_rPos;break;`
 		if (f.code === STRING || f.code === BYTES) return `m.${f.name}.push(${read(f.code, 'end')});p=_rPos;break;`
-		return 'p=_decField(m,byId,tag,b,p,end,depth);break;'
+		const single = f.code === MAP ? '' : `if((tag&7)!==2){m.${f.name}.push(${read(f.code, 'end')});p=_rPos;break;}`
+		return `${single}p=_decField(m,byId,tag,b,p,end,depth);break;`
 	}
 
 	// Where a message has one or two of very many fields, going by its keys (as _fieldsOf does) is cheaper
