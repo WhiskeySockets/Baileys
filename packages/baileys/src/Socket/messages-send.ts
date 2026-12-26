@@ -2941,9 +2941,10 @@ export const makeMessagesSocket = (
 			}
 
 			if (!isNewsletter) {
-				// A reused ID makes it impossible to tell which distribution the ACK describes.
-				if (pending?.distributionHash) {
-					pending.distributionHash = undefined
+				// A reused ID makes it impossible to tell which distribution the ACK describes. This send may be the only
+				// one of the two with a hash.
+				if (pending?.distributionHash || distributionHash) {
+					if (pending) pending.distributionHash = undefined
 					knownGroups.forget(jid)
 				}
 

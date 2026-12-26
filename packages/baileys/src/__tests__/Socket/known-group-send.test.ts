@@ -128,7 +128,7 @@ const setup = async (config: Partial<SocketConfig> = {}) => {
 	await new Promise<void>(resolve => process.nextTick(resolve))
 	sock.ev.emit('connection.update', { receivedPendingNotifications: true })
 	const send = async (options: Partial<Parameters<typeof sock.relayMessage>[2]> = {}, message = TEXT) => {
-		const id = `message-${seen.length}`
+		const id = options.messageId ?? `message-${seen.length}`
 		await sock.relayMessage(GROUP, message, { messageId: id, ...options })
 		await answer()
 		return seen.find(node => node.tag === 'message' && node.attrs.id === id)!
@@ -237,6 +237,20 @@ describe('members of a group between messages', () => {
 		ack(await send(), { error: '421' })
 		await send()
 		expect(queries()).toBe(2)
+	})
+
+	it.each([
+		['a first message that asked', 0],
+		['a first message that used the list', 1]
+	])('asks again after a message ID was used twice, with %s', async (_, earlier) => {
+		const { state, send, receivers, queries } = await start()
+		for (let i = 0; i < earlier; i++) await send()
+		await send({ messageId: 'twice' })
+		// the notification about this member never came, and the ack can belong to either message
+		state.members.push(BOB)
+		await send({ messageId: 'twice' })
+		expect(queries()).toBe(1)
+		expect(receivers(await send())).toEqual([BOB])
 	})
 
 	it('keeps the list after an ack with the same hash or none', async () => {
