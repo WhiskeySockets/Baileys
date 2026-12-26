@@ -169,7 +169,7 @@ export type NativeFlowOptions = {
 	 * `'auto'` does. The formats `'offer'` and `'wrapped'` still apply. `sendMessage` throws if the first button has no
 	 * known flow, if it is a copy button that `'offer'` turns into a card, or if the buttons can't be in one message.
 	 * The server can refuse a named flow that the account may not use. A retry that takes the message from `getMessage`
-	 * uses `mixed`, because the message does not hold this choice.
+	 * uses the default, because the message does not hold this choice.
 	 */
 	bizMode?: 'compat' | 'merchant' | 'interactive'
 }

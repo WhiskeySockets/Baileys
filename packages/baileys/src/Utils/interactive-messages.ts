@@ -197,7 +197,14 @@ const nativeFlowButtonsBreakGrouping = (
 type NamedBizMode = 'merchant' | 'interactive'
 
 /** Kept beside the message, so the choice also applies when a retry sends the same message again */
-const namedBizModes = new WeakMap<proto.Message.IInteractiveMessage, NamedBizMode>()
+const bizModes = new WeakMap<proto.Message.IInteractiveMessage, NamedBizMode | 'compat'>()
+
+const firstNativeFlow = (message: proto.Message.IInteractiveMessage) =>
+	knownNativeFlow(message.nativeFlowMessage?.buttons?.[0]?.name)
+
+/** The caller's choice, or else what the first button needs. It depends on the message only, so retries agree. */
+const getBizMode = (message: proto.Message.IInteractiveMessage): NamedBizMode | 'compat' =>
+	bizModes.get(message) ?? (firstNativeFlow(message) === FORM_NATIVE_FLOW ? 'interactive' : 'compat')
 
 /** Interactive messages whose caller opted out of automatic per-device `cta_copy` patching */
 const noHybridInteractivePatch = new WeakSet<proto.Message.IInteractiveMessage>()
@@ -338,12 +345,15 @@ export const buildInteractiveMessage = async (
 
 	if (options.nativeFlow) {
 		const buttons = options.nativeFlow.buttons.map(buildNativeFlowButton)
-		const bizMode = options.nativeFlow.bizMode ?? 'compat'
-		if (bizMode === 'compat') {
+		const { bizMode } = options.nativeFlow
+		if (bizMode) {
+			bizModes.set(message, bizMode)
+		}
+
+		if (!bizMode || bizMode === 'compat') {
 			checkNativeFlowButtonGrouping(buttons, logger)
 		} else {
 			assertNamedBizFlow(bizMode, buttons)
-			namedBizModes.set(message, bizMode)
 			// the name belongs to the first button, and the patch for phones moves or drops a copy button
 			noHybridInteractivePatch.add(message)
 		}
@@ -802,9 +812,13 @@ export const buildInteractiveContent = async (
 		if (format === 'offer') {
 			const asOffer = toCopyOfferMessage(interactiveMessage)
 			if (asOffer) {
-				const bizMode = namedBizModes.get(interactiveMessage)
+				const bizMode = bizModes.get(interactiveMessage)
 				// the offer card takes the copy button out, so it can't be the button that names the flow
-				if (bizMode && interactiveMessage.nativeFlowMessage?.buttons?.[0]?.name === COPY_NATIVE_FLOW) {
+				if (
+					bizMode &&
+					bizMode !== 'compat' &&
+					interactiveMessage.nativeFlowMessage?.buttons?.[0]?.name === COPY_NATIVE_FLOW
+				) {
 					throw new Boom(
 						`bizMode "${bizMode}" can't name a copy button that copyButtonFormat "offer" turns into a card`,
 						{
@@ -814,7 +828,7 @@ export const buildInteractiveContent = async (
 				}
 
 				if (bizMode) {
-					namedBizModes.set(asOffer, bizMode)
+					bizModes.set(asOffer, bizMode)
 				}
 
 				noHybridInteractivePatch.add(asOffer)
@@ -1083,12 +1097,8 @@ export const getBizNodeForMessage = (message: WAMessageContent | null | undefine
 	}
 
 	const { interactiveMessage } = content
-	const firstButtonName = interactiveMessage?.nativeFlowMessage?.buttons?.[0]?.name
-	// A form always goes out under its own name. It depends on the message only, so a retry agrees.
-	const bizMode =
-		interactiveMessage &&
-		(namedBizModes.get(interactiveMessage) ?? (firstButtonName === FORM_NATIVE_FLOW ? 'interactive' : undefined))
-	const namedFlow = bizMode && knownNativeFlow(firstButtonName)
+	const bizMode = interactiveMessage ? getBizMode(interactiveMessage) : 'compat'
+	const namedFlow = interactiveMessage && bizMode !== 'compat' ? firstNativeFlow(interactiveMessage) : undefined
 	if (namedFlow && bizMode === 'merchant') {
 		return { tag: 'biz', attrs: { native_flow_name: namedFlow } }
 	}

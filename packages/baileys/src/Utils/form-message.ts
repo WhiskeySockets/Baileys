@@ -13,6 +13,9 @@ const MAX_CHOICE_OPTIONS = 100
 const MAX_TEXT_FIELDS = 5
 const MAX_DEFAULT_LENGTH = 128
 
+// WhatsApp refuses the first one. The second one is where the phone apps put all answers.
+const RESERVED_IDS: ReadonlySet<string> = new Set(['__proto__', 'response'])
+
 const invalid = (message: string) => new Boom(message, { statusCode: 400 })
 
 const assertCount = (count: number, max: number, what: string) => {
@@ -97,8 +100,8 @@ export const buildFormNativeFlow = (form: FormOptions): proto.Message.Interactiv
 	const ids = new Set<string>()
 	for (const { id } of form.steps.flatMap<{ id: string }>(step => (step.type === 'text' ? step.fields : [step]))) {
 		assertText(id, 'The ID of a question')
-		if (id === '__proto__') {
-			throw invalid('"__proto__" can\'t be the ID of a question')
+		if (RESERVED_IDS.has(id)) {
+			throw invalid(`"${id}" can't be the ID of a question`)
 		}
 
 		if (ids.has(id)) {
@@ -169,7 +172,7 @@ export const parseFormAnswers = (params: unknown): FormAnswers | undefined => {
 				return inner
 			}
 		} catch {
-			// a question with the ID "response"
+			// not the wrapper of a phone app
 		}
 	}
 

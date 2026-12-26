@@ -144,8 +144,28 @@ describe('form message', () => {
 		expect(answersOf(reply({}))).toEqual({})
 	})
 
-	it('reads a question with the ID "response"', () => {
-		expect(answersOf(reply({ response: 'yes' }))).toEqual({ response: 'yes' })
+	it.each(['response', '__proto__'])('refuses the reserved ID "%s"', async id => {
+		const error = { output: { statusCode: 400 } }
+		await expect(generate({ button: 'Open form', steps: [{ ...rating, id }] })).rejects.toMatchObject(error)
+		const text = { ...contact, fields: [{ id, label: 'Name' }] }
+		await expect(generate({ button: 'Open form', steps: [text] })).rejects.toMatchObject(error)
+	})
+
+	it('keeps the mixed name for a raw form with bizMode "compat"', async () => {
+		const send = (bizMode?: 'compat') =>
+			generateWAMessageContent(
+				{
+					interactive: {
+						body: 'Quick survey',
+						nativeFlow: { buttons: [{ name: 'form_message', params: {} }], bizMode }
+					}
+				},
+				{ logger: P({ level: 'silent' }), upload: async () => ({ mediaUrl: '', directPath: '' }) }
+			)
+		const mixed = JSON.stringify(getBizNodeForMessage(await send('compat')))
+		expect(mixed).toContain('"name":"mixed"')
+		expect(mixed).toContain('"v":"9"')
+		expect(JSON.stringify(getBizNodeForMessage(await send()))).toContain('"name":"form_message"')
 	})
 
 	it('gives no answers for something else', () => {
