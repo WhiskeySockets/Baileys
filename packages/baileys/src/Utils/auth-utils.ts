@@ -405,10 +405,14 @@ export const addTransactionCapability = (
 	const watch = createStoreWatchdog(logger)
 	const readStore: SignalKeyStore['get'] = async (type, ids) => watch('get', [type], state.get(type, ids))
 	const preKeyManager = new PreKeyManager({ get: readStore, set: data => state.set(data) }, logger)
-	/** the locks of each `transactWith` that waits or runs right now */
+	/** the locks of each `transactWith` and plain `set` that waits or runs right now */
 	const inUse = new Set<LockRef[]>()
 	/** for each session watch: the locks in use since it began */
 	const watches = new Set<Set<LockRef[]>>()
+	const noteUse = (refs: LockRef[]) => {
+		inUse.add(refs)
+		for (const seen of watches) seen.add(refs)
+	}
 
 	/**
 	 * Check if currently in a transaction
@@ -514,7 +518,10 @@ export const addTransactionCapability = (
 					}
 				}
 
-				await locks().withLocks(lockRefs, async () => {
+				// without the device lists, by which a watch knows a move
+				const sessionRefs = lockRefs.filter(({ namespace }) => namespace === 'session')
+				noteUse(sessionRefs)
+				const saving = locks().withLocks(lockRefs, async () => {
 					if ('pre-key' in data) {
 						await preKeyManager.validateDeletions(data, 'pre-key')
 					}
@@ -537,6 +544,12 @@ export const addTransactionCapability = (
 						await watch('set', Object.keys(data), state.set(data))
 					}
 				})
+				try {
+					await saving
+				} finally {
+					inUse.delete(sessionRefs)
+				}
+
 				return
 			}
 
@@ -635,8 +648,7 @@ export const addTransactionCapability = (
 			const withLocks = <R>(refs: LockRef[], run: () => Promise<R>) =>
 				locks().withLocks(refs, run, { later: !!existing })
 
-			inUse.add(lockRefs)
-			for (const seen of watches) seen.add(lockRefs)
+			noteUse(lockRefs)
 			return withLocks(lockRefs, async () => {
 				if (existing) {
 					// Nested transaction — share outer's ctx, mark the newly held

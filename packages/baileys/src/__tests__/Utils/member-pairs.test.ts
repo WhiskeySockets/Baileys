@@ -121,6 +121,23 @@ describe('addTransactionCapability', () => {
 		await expect(memberInsert(inTransactions(store))!(members)).rejects.toThrow('disk full')
 	})
 
+	it('sees sessions that are saved without a transaction, until they are saved', async () => {
+		const { store, wait } = makeStore()
+		const keys = inTransactions(store)
+		const save = makeGate()
+		wait.set = () => save.opened
+		const saving = keys.set({ session: { '100.0': new Uint8Array(1) }, 'device-list': { '100': ['0'] } })
+		const nothing = async () => {}
+
+		expect(await watchSessions(keys, nothing)).toEqual(new Set(['100']))
+		save.open()
+		await saving
+		expect(await watchSessions(keys, nothing)).toEqual(new Set())
+		wait.set = () => Promise.reject(new Error('disk full'))
+		await expect(keys.set({ session: { '100.0': null } })).rejects.toThrow('disk full')
+		expect(await watchSessions(keys, nothing)).toEqual(new Set())
+	})
+
 	it('stops watching sessions after a list, also after one that failed', async () => {
 		const keys = inTransactions(makeStore().store)
 		const records = [

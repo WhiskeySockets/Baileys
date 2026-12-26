@@ -598,6 +598,9 @@ export const makeSocket = (config: SocketConfig) => {
 		return moved
 	}
 
+	/** the numbers with a saved pair whose session still has to move to the LID */
+	const unmoved = new Set<string>()
+
 	const savePairsNow = async (pairs: LIDMapping[]) => {
 		const { lidMapping } = signalRepository
 		if (pairs.length > 2 && storesMemberPairs(lidMapping)) {
@@ -607,11 +610,13 @@ export const makeSocket = (config: SocketConfig) => {
 				signalRepository.migrateSession === migrate
 			const changed = await watchSessions(keys, () => lidMapping.storeLIDPNMappings(pairs, { moveSessions, fresh }))
 			// A message may have saved a session under a number after the check and before the pair was there. If it is still
-			// being saved, the move waits for it.
+			// being saved, the move waits for it. A move that fails is tried again with the next list that has the number.
+			for (const { pn } of pairs) if (changed.has(jidDecode(pn)?.user ?? '')) unmoved.add(pn)
 			for (const { pn } of pairs) {
-				if (!changed.has(jidDecode(pn)?.user ?? '')) continue
+				if (!unmoved.has(pn)) continue
 				const lid = await lidMapping.getLIDForPN(pn, { useUSync: false })
 				if (lid) await signalRepository.migrateSession(pn, lid)
+				unmoved.delete(pn)
 			}
 
 			return

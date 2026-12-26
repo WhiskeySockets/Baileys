@@ -568,6 +568,38 @@ describe('onWhatsApp with LIDs and PN-LID resolution (#1522)', () => {
 		}
 	)
 
+	it('moves a session with the next list when the move failed', async () => {
+		const { sock, keys, data } = makeTestSocket(noReply)
+		const { set } = keys
+		let pairsSaved = () => {}
+
+		const saved = new Promise<void>(resolve => (pairsSaved = resolve))
+		keys.set = async changes => {
+			if (changes.session) await saved
+			await set(changes)
+			if (changes['lid-mapping']) pairsSaved()
+		}
+
+		const migrate = jest
+			.spyOn(sock.signalRepository, 'migrateSession')
+			.mockResolvedValue({ migrated: 1, skipped: 0, total: 1 })
+			.mockRejectedValueOnce(new Error('disk full'))
+		const [first, second] = members.map(({ pn, lid }) => [pn, lid])
+		// an app can save sessions itself, without a transaction
+		const session = { '15550000000.0': Buffer.of(1), '15550000001.0': Buffer.of(2) }
+		const list = sock.learnLIDMappings(members)
+		const results = await Promise.allSettled([list, sock.authState.keys.set({ session })])
+		expect(results).toMatchObject([{ reason: { message: 'disk full' } }, { status: 'fulfilled' }])
+		expect(Object.keys(data['lid-mapping']!)).toHaveLength(256)
+		expect(migrate.mock.calls).toEqual([first])
+		await sock.learnLIDMappings(members.slice(2))
+		expect(migrate.mock.calls).toEqual([first])
+		await sock.learnLIDMappings(members)
+		expect(migrate.mock.calls).toEqual([first, first, second])
+		await sock.learnLIDMappings(members)
+		expect(migrate).toHaveBeenCalledTimes(3)
+	})
+
 	it('does not ask the server about a changed session whose pair the list dropped', async () => {
 		const { sock, sentIqs } = makeTestSocket(noReply)
 		const keys = sock.authState.keys as SignalKeyStoreWithRecordTransaction
