@@ -49,7 +49,8 @@ class FakeSocketClient extends AbstractSocketClient {
 	}
 }
 
-const actual = await import('../../Utils/noise-handler')
+// a copy, as Bun replaces what the imported module exports
+const actual = { ...(await import('../../Utils/noise-handler')) }
 jest.unstable_mockModule('../../Utils/noise-handler', () => ({
 	...actual,
 	makeNoiseHandler: (options: Parameters<typeof actual.makeNoiseHandler>[0]) => ({
@@ -157,4 +158,5 @@ it('member lists and received data that never stop let no connection and no quer
 	expect(learned).toBeGreaterThan(200)
 	expect(lists - learned).toBeGreaterThan(100)
 	for (const { sock } of accounts) await sock.destroy()
-})
+	// a second of work, more on a busy machine
+}, 30_000)

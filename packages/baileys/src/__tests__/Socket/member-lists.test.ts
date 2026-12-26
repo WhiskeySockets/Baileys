@@ -319,7 +319,9 @@ describe('member lists of many accounts at once', () => {
 	)
 
 	it('are not acked if the socket ends before their pairs are saved', async () => {
-		const { sock, data, receive, acked, saves } = makeClient()
+		const logger = P({ level: 'silent' })
+		const failed = jest.spyOn(logger, 'error')
+		const { sock, data, receive, acked, saves } = makeClient(0, {}, { logger })
 		await nextPass()
 		await keepBusy()
 		await receive(added(members(1, 256)))
@@ -327,6 +329,8 @@ describe('member lists of many accounts at once', () => {
 		await sock.end(undefined)
 		for (let i = 0; i < 50; i++) await nextPass()
 		expect([saves, acked()]).toEqual([[], false])
+		// nothing went wrong that an app has to look at
+		expect(failed).not.toHaveBeenCalled()
 
 		// the server sends it again
 		const again = makeClient(0, data)
