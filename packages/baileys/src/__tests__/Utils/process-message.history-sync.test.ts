@@ -93,6 +93,9 @@ describe('processMessage history sync isLatest (#2005)', () => {
 			turns.decode = turn
 			return decode(...args)
 		})
+		// every step is long enough for a break
+		let now = 0
+		const clock = jest.spyOn(performance, 'now').mockImplementation(() => (now += 10))
 		const messageSecretStore = { rememberMessages: () => (turns.secrets = turn) }
 		ctx.ev.on('messaging-history.set', () => (turns.event = turn))
 		const count = () => {
@@ -110,6 +113,7 @@ describe('processMessage history sync isLatest (#2005)', () => {
 		} finally {
 			isDone = true
 			spy.mockRestore()
+			clock.mockRestore()
 		}
 
 		expect(historyEvents).toHaveLength(1)

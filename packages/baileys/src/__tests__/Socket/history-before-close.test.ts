@@ -1,5 +1,5 @@
 import { jest } from '@jest/globals'
-import { promises as fs } from 'fs'
+import { promises as fs, stat } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import P from 'pino'
@@ -102,6 +102,12 @@ const notification = {
 
 const turn = () => new Promise(resolve => setImmediate(resolve))
 
+/** Every look at the clock is 10 ms later, so each step of the work is long enough for a break */
+const slowClock = () => {
+	let now = 0
+	return jest.spyOn(performance, 'now').mockImplementation(() => (now += 10))
+}
+
 /** Processes a part and drops the connection some turns of the event loop after it was decoded */
 const run = async (turns: number) => {
 	const dir = await fs.mkdtemp(join(tmpdir(), 'baileys-history-'))
@@ -135,6 +141,7 @@ const run = async (turns: number) => {
 		else queueMicrotask(() => ws.drop())
 		return decode(...args)
 	})
+	const clock = slowClock()
 	try {
 		while (ws.frames < 2) await turn()
 		await sock.upsertMessage(notification, 'append')
@@ -157,6 +164,7 @@ const run = async (turns: number) => {
 		return { seen, secrets, pairs }
 	} finally {
 		spy.mockRestore()
+		clock.mockRestore()
 		await sock.end(undefined)
 		await fs.rm(dir, { recursive: true, force: true })
 	}
@@ -165,7 +173,7 @@ const run = async (turns: number) => {
 const describeSqlite = hasNodeSqlite ? describe : describe.skip
 
 describeSqlite('a history sync part that is being processed when the connection ends', () => {
-	it.each([0, 1, 2, 3, 4, 5, 6, 8])(
+	it.each([0, 1, 2, 3, 4, 5, 6, 8, 10, 12])(
 		'reaches the app and the key store before the close, dropped after %i turns',
 		async turns => {
 			expect(await run(turns)).toEqual({ seen: [`${MESSAGES} messages`, 'close'], secrets: MESSAGES, pairs: PAIRS })
@@ -180,10 +188,12 @@ describe('work in steps', () => {
 
 	it('has breaks again with the next connection', async () => {
 		const steps = new WorkInSteps()
-		const isBreak = async () => {
+		const isBreak = async (startedAt = 0) => {
+			const done = steps.begin(startedAt)
 			let hadTurn = false
 			setImmediate(() => (hadTurn = true))
 			await steps.nextStep()
+			done()
 			return hadTurn
 		}
 
@@ -192,6 +202,24 @@ describe('work in steps', () => {
 		expect(await isBreak()).toBe(false)
 		steps.resume()
 		expect(await isBreak()).toBe(true)
+		// short work has none
+		expect(await isBreak(performance.now())).toBe(false)
+	})
+
+	it('lets a timer that is due run in a break after a socket read', async () => {
+		const steps = new WorkInSteps()
+		const hadTurn = await new Promise<boolean>((resolve, reject) => {
+			// a file system call calls back in the same phase of the event loop as a socket
+			stat(process.execPath, () => {
+				let isDue = false
+				setTimeout(() => (isDue = true), 1)
+				const until = performance.now() + 10
+				while (performance.now() < until);
+				steps.begin(0)
+				steps.nextStep().then(() => resolve(isDue), reject)
+			})
+		})
+		expect(hadTurn).toBe(true)
 	})
 
 	it('does not hold up the end of the connection for longer than two seconds', async () => {

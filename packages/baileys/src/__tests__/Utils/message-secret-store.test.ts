@@ -295,6 +295,9 @@ describe('MessageSecretStore', () => {
 			return set(d)
 		}
 
+		// every write is long enough for a break
+		let now = 0
+		const clock = jest.spyOn(performance, 'now').mockImplementation(() => (now += 10))
 		const steps = new WorkInSteps()
 		const s = new MessageSecretStore(store, () => ME_ID, silent, undefined, steps)
 		const messages = Array.from({ length: 1_200 }, (_, i) => ({
@@ -302,7 +305,7 @@ describe('MessageSecretStore', () => {
 			message: pollMessage(Buffer.alloc(32, `secret ${i} `))
 		}))
 		s.rememberMessages(messages)
-		for (; turn < 10; turn++) await settle()
+		for (; turn < 20; turn++) await settle()
 		expect(turnOfWrite).toHaveLength(3)
 		expect(new Set(turnOfWrite).size).toBe(3)
 		expect(Object.keys(data['message-secret']!)).toHaveLength(1_200)
@@ -312,6 +315,7 @@ describe('MessageSecretStore', () => {
 		s.rememberMessages(messages.map(({ key, message }) => ({ key: { ...key, id: `${key.id}-2` }, message })))
 		turn = 0
 		await steps.finish(() => s.flush())
+		clock.mockRestore()
 		expect(turnOfWrite).toHaveLength(3)
 		expect(new Set(turnOfWrite).size).toBe(1)
 		expect(Object.keys(data['message-secret']!)).toHaveLength(2_400)

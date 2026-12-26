@@ -1,3 +1,8 @@
+import { nextTurn } from './map-yielding'
+
+/** Work that is shorter than this has no breaks */
+const MIN_STEP_MS = 5
+
 /** How long the end of a connection waits for work that has begun, e.g. if the key store doesn't answer */
 const MAX_FINISH_WAIT_MS = 2_000
 
@@ -8,12 +13,18 @@ const MAX_FINISH_WAIT_MS = 2_000
 export class WorkInSteps {
 	private open = 0
 	private isEnding = false
+	private stepStartedAt = 0
 	private onAllDone: (() => void) | undefined
 
-	/** Call this before the first break. Returns a function to call when the work is done */
-	begin() {
+	/**
+	 * Call this before the first break
+	 *
+	 * @param startedAt - when the work began, if that was earlier
+	 * @returns a function to call when the work is done
+	 */
+	begin(startedAt = performance.now()) {
 		let isDone = false
-		this.open++
+		if (!this.open++) this.stepStartedAt = startedAt
 		return () => {
 			if (isDone) return
 			isDone = true
@@ -21,9 +32,11 @@ export class WorkInSteps {
 		}
 	}
 
-	/** Waits until timers, socket reads and other connections had their turn, unless the connection ends */
+	/** Waits until timers, socket reads and other connections had their turn, unless the last one was just now or the connection ends */
 	async nextStep() {
-		if (!this.isEnding) await new Promise<void>(resolve => setImmediate(resolve))
+		if (this.isEnding || performance.now() - this.stepStartedAt < MIN_STEP_MS) return
+		await nextTurn()
+		this.stepStartedAt = performance.now()
 	}
 
 	/**

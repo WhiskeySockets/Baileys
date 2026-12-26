@@ -693,7 +693,7 @@ const readHistoryChunk = async (
 	ev: CoreEventSink,
 	logger?: ILogger,
 	host?: string,
-	onDecoded?: () => Promise<void>
+	onDecoded?: (startedAt: number) => Promise<void>
 ) => {
 	const { syncType, chunkOrder, peerDataRequestSessionId } = msg
 	const bootstrap =
@@ -899,10 +899,17 @@ const processMessage = async (
 					)
 
 					if (process) {
-						const data = await readHistoryChunk(histNotification, options, ev, logger, getMediaHost?.(), async () => {
-							finishPart = steps?.begin()
-							await steps?.nextStep()
-						})
+						const data = await readHistoryChunk(
+							histNotification,
+							options,
+							ev,
+							logger,
+							getMediaHost?.(),
+							async startedAt => {
+								finishPart = steps?.begin(startedAt)
+								await steps?.nextStep()
+							}
+						)
 
 						if (data.lidPnMappings?.length) {
 							logger?.debug({ count: data.lidPnMappings.length }, 'processing LID-PN mappings from history sync')
