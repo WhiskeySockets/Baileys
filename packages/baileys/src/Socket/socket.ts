@@ -82,8 +82,8 @@ import { WebSocketClient } from './Client'
 import { executeWMexQuery } from './mex.js'
 import { hasPausedSince, watchPauses } from './pause-watch'
 
-/** How long the server may send nothing at all after a pause, in seconds in which the process runs */
-const SILENT_SECONDS_AFTER_PAUSE = 10
+/** WhatsApp Web's dead socket timer starts when it sends a ping. */
+const PING_TIMEOUT_MS = 20_000
 
 /**
  * Connects to WA servers and performs:
@@ -775,13 +775,11 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 	})
 
-	let lastReceivedAt: number | undefined
+	let lastReceivedAt = 0
 	let epoch = 1
 	let keepAliveReq: NodeJS.Timeout
-	let keepAliveGeneration = 0
+	let onPingResponse: (() => void) | undefined
 	let stopWatchingPauses: (() => void) | undefined
-	/** how often data has arrived, whether or not it is decoded yet */
-	let arrivals = 0
 	let connectionGeneration = 0
 	let qrTimer: NodeJS.Timeout
 	/** re-renders the pairing QR on screen, set while a QR flow is live on this connection */
@@ -1133,8 +1131,6 @@ export const makeSocket = (config: SocketConfig) => {
 	}
 
 	const handleFrame = (frame: Uint8Array | BinaryNode) => {
-		lastReceivedAt = Date.now()
-
 		if (!(frame instanceof Uint8Array)) {
 			noteOfflineStanza(frame)
 		}
@@ -1175,7 +1171,7 @@ export const makeSocket = (config: SocketConfig) => {
 	const onMessageReceived = async (data: Buffer) => {
 		// A frame can still be waiting for decoding when the keep-alive runs.
 		lastReceivedAt = Date.now()
-		arrivals++
+		onPingResponse?.()
 		try {
 			await noise.decodeFrame(data, frame => {
 				// A listener that throws on one malformed stanza must not take down the process
@@ -1241,7 +1237,6 @@ export const makeSocket = (config: SocketConfig) => {
 
 		closed = false
 		status = 'connecting'
-		lastReceivedAt = undefined
 		const generation = ++connectionGeneration
 		ws.connect()
 
@@ -1557,8 +1552,8 @@ export const makeSocket = (config: SocketConfig) => {
 	}
 
 	const stopKeepAlive = () => {
-		keepAliveGeneration += 1
-		clearInterval(keepAliveReq)
+		onPingResponse = undefined
+		clearTimeout(keepAliveReq)
 		stopWatchingPauses?.()
 		stopWatchingPauses = undefined
 	}
@@ -1566,116 +1561,77 @@ export const makeSocket = (config: SocketConfig) => {
 	const endLostConnection = () =>
 		void onConnectionEnd(new Boom('Connection was lost', { statusCode: DisconnectReason.connectionLost }), 'transport')
 
-	/** Any reply shows the connection works, even an error one, so this doesn't use query() */
-	const sendPing = (timeoutMs: number, signal?: AbortSignal) => {
-		const id = generateMessageTag()
-		const answer = waitForMessageInternal(id, timeoutMs, signal)
-		const send = async () =>
-			sendNode({
-				tag: 'iq',
-				attrs: { id, to: S_WHATSAPP_NET, type: 'get', xmlns: 'w:p' },
-				content: [{ tag: 'ping', attrs: {} }]
-			})
-		return { answer, written: send() }
-	}
+	const sendPing = async () =>
+		sendNode({
+			tag: 'iq',
+			attrs: { id: generateMessageTag(), to: S_WHATSAPP_NET, type: 'get', xmlns: 'w:p' },
+			content: [{ tag: 'ping', attrs: {} }]
+		})
 
-	const isTimeout = (err: unknown) => err instanceof Boom && err.output.statusCode === DisconnectReason.timedOut
+	const startKeepAliveRequest = () => {
+		stopKeepAlive()
+		stopWatchingPauses = watchPauses()
+		lastReceivedAt = Date.now()
+		// Short custom intervals used to detect silence on the next tick after interval + 5 s.
+		const timeout = Math.min(PING_TIMEOUT_MS, Math.max(keepAliveIntervalMs, 5_000))
+		let idleDelay: number
 
-	/**
-	 * Timers run before what arrived in a pause is read, so a connection can look lost after one although it works. This
-	 * reads that first, and then ends the connection only if the server doesn't react to a new ping
-	 */
-	const checkAfterPause = () => {
-		clearInterval(keepAliveReq)
-		const generation = ++keepAliveGeneration
-		const isCurrent = () => generation === keepAliveGeneration && !closed
-		// all sockets of a process can get here at once
-		keepAliveReq = setTimeout(() => {
-			const arrivalsBefore = arrivals
-			let seconds = 0
-			const isLost = () => {
-				const isSilent = arrivals === arrivalsBefore
-				return seconds >= SILENT_SECONDS_AFTER_PAUSE + (isSilent ? 0 : keepAliveIntervalMs / 1_000)
+		const waitForIdle = () => {
+			idleDelay = keepAliveIntervalMs - Math.floor((Math.random() * keepAliveIntervalMs) / 2)
+			keepAliveReq = setTimeout(checkIdle, idleDelay)
+		}
+
+		const ping = () => {
+			const sentAt = Date.now()
+			// Any inbound frame answers this probe. Its callback also identifies the current ping across reconnects.
+			const received = () => {
+				onPingResponse = undefined
+				clearTimeout(keepAliveReq)
+				waitForIdle()
 			}
 
-			// counts runs, not time: a further pause is one run however long it is
-			keepAliveReq = setInterval(() => {
-				seconds++
-				if (!isLost()) return
-				// what arrived since the last run is read before this decides
+			const expired = () => {
+				// Let the poll phase read data queued behind the timer, even on a short stall.
 				setImmediate(() =>
-					setTimeout(() => {
-						if (isCurrent() && isLost()) endLostConnection()
-					}, 1)
+					setImmediate(() => {
+						if (onPingResponse !== received) return
+						if (hasPausedSince(sentAt)) {
+							// Both the write and reply timers may have expired during the same pause.
+							clearTimeout(keepAliveReq)
+							keepAliveReq = setTimeout(ping, Math.random() * 1_000)
+						} else {
+							endLostConnection()
+						}
+					})
 				)
-			}, 1_000)
-			const { answer, written } = sendPing(0)
-			answer.then(
-				() => {
-					if (isCurrent()) startKeepAliveRequest(true)
-				},
-				() => {}
-			)
-			written.catch(err => {
-				if (!isTimeout(err) && isCurrent()) endLostConnection()
-			})
-		}, Math.random() * 1_000)
-	}
+			}
 
-	const startKeepAliveRequest = (afterPause = false) => {
-		clearInterval(keepAliveReq)
-		const generation = ++keepAliveGeneration
-		stopWatchingPauses ??= watchPauses()
-		// Spread simultaneous logins over the second half of the first interval (15–30 s by default).
-		// A successful post-pause probe already has a random phase.
-		const firstDelay = afterPause
-			? keepAliveIntervalMs
-			: keepAliveIntervalMs - Math.floor((Math.random() * keepAliveIntervalMs) / 2)
-		let due = Date.now() + firstDelay
-		const tick = () => {
-			const now = Date.now()
-			const overdue = now - due > 1_000
-			due = now + keepAliveIntervalMs
-			lastReceivedAt ??= now
-			if (now - lastReceivedAt > keepAliveIntervalMs + 5_000) {
-				if (hasPausedSince(lastReceivedAt)) return checkAfterPause()
-
-				// Even a short stall can leave a reply queued behind this timer. Give I/O a turn.
-				const before = arrivals
-				setImmediate(() =>
-					setTimeout(() => {
-						if (generation !== keepAliveGeneration) return
-						if (arrivals !== before) tick()
-						else if (hasPausedSince(now)) checkAfterPause()
-						else endLostConnection()
-					}, 1)
-				)
-			} else if (overdue) {
-				// A pause can bunch up otherwise healthy sockets before the silence limit.
-				clearInterval(keepAliveReq)
-				keepAliveReq = setTimeout(start, Math.random() * 1_000)
-			} else if (ws.isOpen) {
-				const sentAt = now
-				const controller = new AbortController()
-				const { answer, written } = sendPing(keepAliveIntervalMs + 5000, controller.signal)
-				Promise.all([answer, written]).catch(err => {
-					controller.abort()
-					if (generation !== keepAliveGeneration || closed) return
-					if (isTimeout(err) && hasPausedSince(sentAt)) return checkAfterPause()
-					logger.error({ trace: err.stack }, 'error in sending keep alive')
+			onPingResponse = received
+			keepAliveReq = setTimeout(expired, timeout)
+			sendPing().catch(err => {
+				if (onPingResponse !== received) return
+				if (err instanceof Boom && err.output.statusCode === DisconnectReason.timedOut) {
+					expired()
+				} else {
 					endLostConnection()
-				})
+				}
+			})
+		}
+
+		// Busy sockets only update lastReceivedAt. Check the new due time when the old timer runs.
+		const checkIdle = (staggered = false) => {
+			const remaining = lastReceivedAt + idleDelay - Date.now()
+			if (remaining > 0) {
+				keepAliveReq = setTimeout(checkIdle, remaining)
+			} else if (!staggered && remaining < -1_000) {
+				// Spread timers that fell due together during a pause, then check for queued traffic again.
+				keepAliveReq = setTimeout(() => checkIdle(true), Math.random() * 1_000)
 			} else {
-				logger.warn('keep alive called when WS not open')
+				ping()
 			}
 		}
 
-		const start = () => {
-			keepAliveReq = setInterval(tick, keepAliveIntervalMs)
-			tick()
-		}
-
-		keepAliveReq = setTimeout(start, firstDelay)
+		waitForIdle()
 	}
 
 	/** i have no idea why this exists. pls enlighten me */
