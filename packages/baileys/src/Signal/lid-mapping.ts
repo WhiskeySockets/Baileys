@@ -15,6 +15,16 @@ import {
 const isLid = (jid: string) => isLidUser(jid) || isHostedLidUser(jid)
 const isPn = (jid: string) => isPnUser(jid) || isHostedPnUser(jid)
 
+type UnsavedPair = { pnUser: string; lidUser: string; pnServer: string; lidServer: string }
+
+/** What saving some pairs writes, and what changes in the cache once it is written. */
+export type PlannedPairs = {
+	data: { [key: string]: string | null }
+	pairMap: { [pnUser: string]: string }
+	emittedPairs: LIDMapping[]
+	cacheEvictions: Set<string>
+}
+
 export class LIDMappingStore {
 	private readonly mappingCache = new TtlCache<string>({
 		stdTTL: 3 * 24 * 60 * 60, // 3 days
@@ -42,9 +52,27 @@ export class LIDMappingStore {
 	}
 
 	async storeLIDPNMappings(pairs: LIDMapping[], options?: { emit?: boolean }): Promise<void> {
-		if (pairs.length === 0) return
+		const unsaved = this.unsavedPairs(pairs)
+		if (!unsaved.length) return
 
-		const validatedPairs: Array<{ pnUser: string; lidUser: string; pnServer: string; lidServer: string }> = []
+		const planned: { plan?: PlannedPairs } = {}
+		try {
+			await this.keys.transaction(async () => {
+				// Read under the lock, so nobody saves another pair for the same contact in between.
+				planned.plan = await this.planPairs(unsaved)
+				if (planned.plan) await this.keys.set({ 'lid-mapping': planned.plan.data })
+			}, 'lid-mapping')
+		} catch (err) {
+			if (planned.plan) this.endSave(planned.plan, { saved: false })
+			throw err
+		}
+
+		if (planned.plan) this.endSave(planned.plan, { saved: true, emit: options?.emit })
+	}
+
+	/** The pairs that the cache doesn't know as saved, one for each contact. */
+	private unsavedPairs(pairs: LIDMapping[]): UnsavedPair[] {
+		const validatedPairs: UnsavedPair[] = []
 		for (const { lid, pn } of pairs) {
 			const reversed = isPn(lid) && isLid(pn)
 			if (!reversed && !(isLid(lid) && isPn(pn))) {
@@ -64,8 +92,6 @@ export class LIDMappingStore {
 			})
 		}
 
-		if (validatedPairs.length === 0) return
-
 		// Last pair wins per PN and per LID, so a conflicting batch cannot
 		// leave a forward entry pointing at a LID whose reverse moved on.
 		const byPn = new Map<string, { lidUser: string; pnServer: string; lidServer: string }>()
@@ -81,7 +107,7 @@ export class LIDMappingStore {
 
 		// This runs for almost every inbound message, so pairs the cache already
 		// holds in both directions must not cost a key store read.
-		const finalPairs = [...byPn]
+		return [...byPn]
 			.map(([pnUser, { lidUser, pnServer, lidServer }]) => ({ pnUser, lidUser, pnServer, lidServer }))
 			.filter(
 				({ pnUser, lidUser }) =>
@@ -89,8 +115,13 @@ export class LIDMappingStore {
 					this.mappingCache.get(`lid:${lidUser}`) !== pnUser ||
 					this.mappingCache.get(`failed:${pnUser}`) === lidUser
 			)
-		if (finalPairs.length === 0) return
+	}
 
+	/**
+	 * What has to be written to save these pairs, or nothing if they are all saved. Whoever writes it holds the lock of
+	 * `transaction(work, 'lid-mapping')` from here until it is written, and then calls `endSave`.
+	 */
+	private async planPairs(finalPairs: UnsavedPair[]): Promise<PlannedPairs | undefined> {
 		// Read both directions for every pair so a remap can delete the stale
 		// entry it replaces instead of leaving it resolving forever.
 		const readKeys = new Set<string>()
@@ -170,13 +201,16 @@ export class LIDMappingStore {
 			batchData[`${lidUser}_reverse`] = pnUser
 		}
 
-		try {
-			await this.keys.transaction(async () => {
-				await this.keys.set({ 'lid-mapping': batchData })
-			}, 'lid-mapping')
-		} catch (err) {
+		return { data: batchData, pairMap, emittedPairs, cacheEvictions }
+	}
+
+	private endSave(
+		{ pairMap, emittedPairs, cacheEvictions }: PlannedPairs,
+		{ saved, emit }: { saved: boolean; emit?: boolean }
+	) {
+		if (!saved) {
 			for (const [pnUser, lidUser] of Object.entries(pairMap)) this.mappingCache.set(`failed:${pnUser}`, lidUser)
-			throw err
+			return
 		}
 
 		// Update cache after successful DB write
@@ -190,7 +224,7 @@ export class LIDMappingStore {
 			this.mappingCache.del(`failed:${pnUser}`)
 		}
 
-		if (options?.emit !== false && this.onMappingUpdate) {
+		if (emit !== false && this.onMappingUpdate) {
 			for (const mapping of emittedPairs) {
 				try {
 					this.onMappingUpdate(mapping)
@@ -429,4 +463,12 @@ export class LIDMappingStore {
 	close(): void {
 		this.mappingCache.close()
 	}
+}
+
+/** For what saves pairs together with something else. See `planPairs`. */
+export const pairSaves = {
+	/** `storeLIDPNMappings` as it is here, to find out if an app put its own in its place, also on the class */
+	original: LIDMappingStore.prototype.storeLIDPNMappings,
+	plan: (store: LIDMappingStore, pairs: LIDMapping[]) => store['planPairs'](store['unsavedPairs'](pairs)),
+	end: (store: LIDMappingStore, plan: PlannedPairs, saved: boolean) => store['endSave'](plan, { saved })
 }

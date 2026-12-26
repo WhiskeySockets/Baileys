@@ -16,10 +16,11 @@ import type {
 import { runOutsideContext } from './async-context'
 import { Curve, signedKeyPair } from './crypto'
 import { delay, generateRegistrationId } from './generics'
-import { type LockRef, makeLockManager } from './lock-manager'
+import { LEGACY_NAMESPACE, type LockRef, locksOf, makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
 import { PreKeyManager } from './pre-key-manager'
 import { SignalKeyCache } from './signal-key-cache'
+import { sqliteStores } from './sqlite-stores'
 
 /**
  * Transaction context stored in AsyncLocalStorage.
@@ -39,8 +40,6 @@ interface TransactionContext {
 	/** Sealed by `transactWith` after the work() promise resolves; further writes from detached async become no-ops. */
 	sealed: boolean
 }
-
-const LEGACY_NAMESPACE = '__legacy__'
 
 /**
  * Build the canonical heldLocks key. Uses the same `\0` (NUL) separator
@@ -104,7 +103,7 @@ export function makeCacheableSignalKeyStore(
 		if (waiting.length) await Promise.all(waiting)
 	}
 
-	return {
+	const cached: SignalKeyStore = {
 		async get(type, ids) {
 			const data: { [_: string]: SignalDataTypeMap[typeof type] } = {}
 			const idsToFetch: string[] = []
@@ -190,37 +189,37 @@ export function makeCacheableSignalKeyStore(
 				// Durable store FIRST. If it throws, nobody knows what was
 				// saved: a connection can be lost after the save. So the
 				// records leave the cache, and the next `get` asks the store.
+				let updated = 0
 				try {
 					await store.set(data)
+					// The store may not have the new values any more, so the next `get` asks it.
+					if (clears !== clearsBefore) {
+						await forget()
+						return
+					}
+
+					for (const type in data) {
+						for (const id in data[type as keyof SignalDataTypeMap]) {
+							const value = data[type as keyof SignalDataTypeMap]![id]
+							// `null` is the delete sentinel — evict rather than
+							// caching `null`. Otherwise the read path (post-
+							// tombstone filter) would treat the slot as a cache
+							// hit and short-circuit the store lookup, masking
+							// any later writes from sibling adapters until TTL.
+							if (value === null || value === undefined) {
+								removals++
+								await cache.del(getUniqueId(type, id))
+							} else {
+								await cache.set(getUniqueId(type, id), value)
+							}
+
+							updated += 1
+						}
+					}
 				} catch (error) {
+					// A custom cache can also fail partway through an already committed batch.
 					await forget()
 					throw error
-				}
-
-				// The store may not have the new values any more, so the next `get` asks it.
-				if (clears !== clearsBefore) {
-					await forget()
-					return
-				}
-
-				let updated = 0
-				for (const type in data) {
-					for (const id in data[type as keyof SignalDataTypeMap]) {
-						const value = data[type as keyof SignalDataTypeMap]![id]
-						// `null` is the delete sentinel — evict rather than
-						// caching `null`. Otherwise the read path (post-
-						// tombstone filter) would treat the slot as a cache
-						// hit and short-circuit the store lookup, masking
-						// any later writes from sibling adapters until TTL.
-						if (value === null || value === undefined) {
-							removals++
-							await cache.del(getUniqueId(type, id))
-						} else {
-							await cache.set(getUniqueId(type, id), value)
-						}
-
-						updated += 1
-					}
 				}
 
 				// a cache that was passed in can take its time
@@ -257,6 +256,8 @@ export function makeCacheableSignalKeyStore(
 				}
 			: {})
 	}
+	if (sqliteStores.has(store)) sqliteStores.add(cached)
+	return cached
 }
 
 /** How long a key store call may take before it is logged */
@@ -379,7 +380,7 @@ export const addTransactionCapability = (
 		}
 	}
 
-	return {
+	const store: SignalKeyStoreWithRecordTransaction = {
 		get: async (type, ids) => {
 			const ctx = txStorage.getStore()
 
@@ -617,6 +618,9 @@ export const addTransactionCapability = (
 				}
 			: {})
 	}
+	locksOf.set(store, locks)
+	if (sqliteStores.has(state)) sqliteStores.add(store)
+	return store
 }
 
 /**

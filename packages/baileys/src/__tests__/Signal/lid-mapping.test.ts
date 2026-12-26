@@ -292,4 +292,31 @@ describe('LIDMappingStore', () => {
 			expect(received).toEqual([{ lid: '900@hosted.lid', pn: '111@hosted' }])
 		})
 	})
+
+	it('leaves no old row when two pairs for one number are saved at the same time', async () => {
+		const data: Record<string, string> = {}
+		let last: Promise<unknown> = Promise.resolve()
+		const keys = {
+			get: async (_type: string, ids: string[]) => {
+				const found = Object.fromEntries(ids.filter(id => data[id]).map(id => [id, data[id]]))
+				await new Promise(resolve => setImmediate(resolve))
+				return found
+			},
+			set: async (set: { 'lid-mapping': Record<string, string | null> }) => {
+				// long enough for the other save to go on
+				for (let i = 0; i < 3; i++) await new Promise(resolve => setImmediate(resolve))
+				for (const [id, value] of Object.entries(set['lid-mapping'])) {
+					if (value === null) delete data[id]
+					else data[id] = value
+				}
+			},
+			transaction: (work: () => Promise<void>) => (last = last.then(work))
+		}
+		const store = makeStore(keys as unknown as SignalKeyStoreWithTransaction, logger)
+		await Promise.all([
+			store.storeLIDPNMappings([{ lid: '901@lid', pn: '111@s.whatsapp.net' }]),
+			store.storeLIDPNMappings([{ lid: '902@lid', pn: '111@s.whatsapp.net' }])
+		])
+		expect(data).toEqual({ '111': '902', '902_reverse': '111' })
+	})
 })
