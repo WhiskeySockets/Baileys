@@ -400,8 +400,9 @@ export type SocketConfig = {
 	getMessage: (key: WAMessageKey) => Promise<proto.IMessage | undefined>
 
 	/**
-	 * Returns a group's metadata from your cache, so Baileys doesn't have to ask WhatsApp each time you send to the group.
-	 * Return `undefined` when you don't have it, which is the default.
+	 * Returns a group's metadata from your cache, so Baileys doesn't have to ask WhatsApp when you send to the group.
+	 * Return `undefined` when you don't have it, which is the default. Baileys then asks once and keeps the answer in
+	 * memory until something changes in the group, for an hour at most.
 	 * @see https://baileys.wiki/concepts/socket-config#cachedgroupmetadata
 	 */
 	cachedGroupMetadata: (jid: string) => Promise<GroupMetadata | undefined>

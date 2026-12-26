@@ -114,7 +114,7 @@ A maioria dos problemas com o Baileys cai em poucas categorias: conexão, estado
   </Accordion>
 
   <Accordion title="Mensagens em grupo falhando ou lentas">
-    Para enviar a um grupo, o Baileys precisa da lista de participantes para montar a criptografia. Se você não guardar esses metadados em cache, o Baileys faz uma requisição ao WhatsApp a cada mensagem, o que é lento e pode atingir limites de uso.
+    Para enviar a um grupo, o Baileys precisa da lista de participantes para montar a criptografia. O Baileys guarda a lista em memória, mas faz uma requisição ao WhatsApp na primeira mensagem depois de uma reconexão ou de uma mudança no grupo. Com muitos grupos, isso é lento e pode atingir limites de uso.
 
     Defina `cachedGroupMetadata` em `SocketConfig` e mantenha o cache atualizado com os eventos de grupo:
 

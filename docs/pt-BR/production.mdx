@@ -70,7 +70,7 @@ Crie alertas para `401`, `403`, `411` e `440`. Todos precisam que alguém olhe. 
 ### Entregue ao Baileys suas mensagens e os metadados de grupos
 
 - **`getMessage`** retorna uma mensagem que você guardou. O Baileys o usa quando um destinatário pede um reenvio e a mensagem não está mais na memória, por exemplo depois de um restart. Sem ele, esse destinatário pode ficar preso em "Aguardando mensagem".
-- **`cachedGroupMetadata`** retorna os participantes de um grupo. Sem ele, cada envio para um grupo busca a lista no WhatsApp, o que leva a limites de requisições.
+- **`cachedGroupMetadata`** retorna os participantes de um grupo. Sem ele, o próprio Baileys guarda a lista em memória, mas precisa buscá-la de novo no WhatsApp depois de cada reconexão. Com muitos grupos, isso leva a limites de requisições.
 
 Os dois estão em [Configuração do socket](/pt-BR/concepts/socket-config#confiabilidade-de-mensagens).
 

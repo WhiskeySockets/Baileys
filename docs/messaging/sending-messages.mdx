@@ -27,7 +27,7 @@ The third argument holds the options for this message only:
 | `scheduledTimestamp` | Has WhatsApp post the message later. See [Scheduled message](#scheduled-message). |
 | `messageId` | Uses your own message ID, so you can save it before you send. Create it with `generateMessageIDV2`. |
 | `timestamp` | The `Date` to put on the returned message. The default is now. |
-| `useCachedGroupMetadata` | Set it to `false` to fetch the group's members from WhatsApp instead of using your [`cachedGroupMetadata`](/concepts/socket-config#cachedgroupmetadata). |
+| `useCachedGroupMetadata` | Set it to `false` to fetch the group's members from WhatsApp instead of using your [`cachedGroupMetadata`](/concepts/socket-config#cachedgroupmetadata) or the list Baileys keeps. |
 | `mediaUploadTimeoutMs` | See [Upload timeout](/messaging/media-messages#upload-timeout). |
 | `groupStatus`, `statusJidList`, `statusMentions`, `statusAudience`, `backgroundColor`, `font` | Options for Status. See [Broadcasts and stories](/features/broadcasts-stories). |
 
