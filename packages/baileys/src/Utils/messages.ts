@@ -593,7 +593,7 @@ export const prepareWAMessageMedia = async (
 	}
 
 	let previewUpload: ReturnType<typeof startDocumentPreview> | undefined
-	const encryptAndUpload = async (knownHash?: Buffer): Promise<SentUpload<MediaDetails>> => {
+	const encryptAndUpload = async (knownHash?: Buffer<ArrayBuffer>): Promise<SentUpload<MediaDetails>> => {
 		const encrypted = await encryptedStream(mediaCopy ?? uploadData.media, encryptionMediaType, {
 			logger,
 			isPrivateCopy: !!mediaCopy,

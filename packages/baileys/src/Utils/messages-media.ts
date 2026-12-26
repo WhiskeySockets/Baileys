@@ -810,7 +810,7 @@ type EncryptedStreamOptions = {
 	/** nobody else can change the Buffer in `media`, so no copy of it is needed */
 	isPrivateCopy?: boolean
 	/** the SHA-256 of the file, if it is known already */
-	fileSha256?: Buffer
+	fileSha256?: Buffer<ArrayBuffer>
 }
 
 /**
