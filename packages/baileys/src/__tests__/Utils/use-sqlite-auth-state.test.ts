@@ -318,6 +318,18 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			expect(saved()).toBe(1)
 			closeBoth()
 		})
+
+		it('is undone when a trigger of the app fails after the row was saved', async () => {
+			;(await openTwice(path)).closeBoth()
+			const Database = (await sqliteDriverLoaders[driver]()) as new (path: string) => any
+			const app = new Database(path)
+			app.exec("CREATE TRIGGER fail AFTER INSERT ON signal_keys BEGIN SELECT RAISE(FAIL, 'bad row'); END")
+			app.close(...(driver === 'bun:sqlite' ? [true] : []))
+			const { keys, saved, closeBoth } = await openTwice(path)
+			await expect(keys.set({ session: { a: sampleSession(1) } })).rejects.toMatchObject({ message: 'bad row' })
+			expect(saved()).toBe(0)
+			closeBoth()
+		})
 	})
 
 	describe('when SQLite fails', () => {

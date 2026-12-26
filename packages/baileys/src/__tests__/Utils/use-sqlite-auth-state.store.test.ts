@@ -192,6 +192,17 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 		store.close()
 	})
 
+	it('undoes one record when a trigger of the app fails after its row was saved', async () => {
+		;(await openStore()).close()
+		const raw = await openRaw(driver, shared())
+		raw.db.exec("CREATE TRIGGER fail AFTER INSERT ON baileys_account_keys BEGIN SELECT RAISE(FAIL, 'bad row'); END")
+		const store = await openStore()
+		await expect(saveSession(await store.account('a'), 'p', 1)).rejects.toMatchObject({ message: 'bad row' })
+		expect(raw.row('SELECT count(*) AS count FROM baileys_account_keys').count).toBe(0)
+		raw.close()
+		store.close()
+	})
+
 	it('lists more than one page while records change', async () => {
 		const store = await openStore()
 		const [a, b] = [await store.account('a'), await store.account('b')]

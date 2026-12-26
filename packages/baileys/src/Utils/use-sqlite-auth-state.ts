@@ -260,6 +260,10 @@ const NODE_SQLITE_HINT = "use Node's built-in `node:sqlite` (Node 22.13+ or 23.4
 const hasOneRecord = (data: SignalDataSet) =>
 	Object.values(data).reduce((count, records) => count + Object.keys(records ?? {}).length, 0) === 1
 
+/** A trigger that the app added can make a statement fail and still keep its row. Only a transaction undoes that. */
+const hasTriggers = (db: SqliteConnection) =>
+	Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'trigger' LIMIT 1").get())
+
 const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
 const withCause = (message: string, cause: unknown): Error => Object.assign(new Error(message), { cause })
@@ -554,6 +558,8 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		// call either gets the lock or fails fast, without leaving the
 		// caller mid-write.
 		const applySetTx = db.immediateTransaction(applySet)
+		// On the app's connection a single statement is only committed once a statement of the app that still runs has ended.
+		const needsTransaction = !ownsDb || hasTriggers(db)
 
 		// `db` is captured by `close` below; the non-null narrowing inside this
 		// successful-init branch is local.
@@ -619,9 +625,8 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 						return out
 					},
 					set: async data => {
-						// One statement is a transaction of its own, with the same lock and the same wait for it. But on the app's
-						// connection it would only be committed once a statement of the app that still runs has ended.
-						change(() => (ownsDb && hasOneRecord(data) ? applySet : applySetTx)(data))
+						// one statement is a transaction of its own, with the same lock and the same wait for it
+						change(() => (needsTransaction || !hasOneRecord(data) ? applySetTx : applySet)(data))
 					},
 					clear: async () => {
 						change(() => stmts.clearKeys.run())
@@ -1021,6 +1026,7 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 	}
 
 	const applySetTx = db.immediateTransaction(applySet)
+	const needsTransaction = hasTriggers(db)
 
 	const removeAccount = db.immediateTransaction((accountId: string) => {
 		statements.deleteCreds.run(accountId)
@@ -1120,7 +1126,9 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 							return all
 						})
 						// one statement is a transaction of its own, with the same lock and the same wait for it
-						if (writes.length > 0) changeAccount(() => (writes.length > 1 ? applySetTx : applySet)([accountId, writes]))
+						if (writes.length > 0) {
+							changeAccount(() => (needsTransaction || writes.length > 1 ? applySetTx : applySet)([accountId, writes]))
+						}
 					},
 					clear: async () => {
 						assertOpen()
