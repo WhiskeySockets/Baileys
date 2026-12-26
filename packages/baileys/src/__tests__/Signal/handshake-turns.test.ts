@@ -1,4 +1,5 @@
 import { describe, expect, it } from '@jest/globals'
+import { decrypt, processPreKeyBundle, type SessionStore } from 'libsignal'
 import P from 'pino'
 import { makeLibSignalRepository } from '../../Signal/libsignal'
 import type { SignalDataSet, SignalKeyStore } from '../../Types'
@@ -95,6 +96,43 @@ const passesDuring = async (work: () => Promise<unknown>) => {
 	clearImmediate(next)
 	return passes
 }
+
+describe('the installed libsignal', () => {
+	// an older one ignores the option without an error, and then nothing waits for its turn
+	it('calls beforeHandshake before it starts a session', async () => {
+		const { signedIdentityKey, signedPreKey, registrationId } = initAuthCreds()
+		const saved: unknown[] = []
+		const store: SessionStore = {
+			getLocalIdentity: () => ({ identityKeyPair: signedIdentityKey, registrationId }),
+			loadSession: () => undefined,
+			loadIdentity: () => undefined,
+			loadPreKey: () => undefined,
+			loadSignedPreKey: () => signedPreKey,
+			commit: writes => void saved.push(writes)
+		}
+		const beforeHandshake = async () => {
+			throw new Error('was asked')
+		}
+
+		const address = { name: userOf(1), deviceId: 0 }
+		const bundle = {
+			registrationId,
+			identityKey: generateSignalPubKey(signedIdentityKey.public),
+			signedPreKey: {
+				keyId: signedPreKey.keyId,
+				publicKey: generateSignalPubKey(signedPreKey.keyPair.public),
+				signature: signedPreKey.signature
+			}
+		}
+		await expect(processPreKeyBundle(store, address, bundle, { beforeHandshake })).rejects.toThrow('was asked')
+
+		const [me, contact] = [1, 2].map(i => makeParty(`${userOf(i)}@lid`)) as [Party, Party]
+		await connect(contact, me, 1)
+		const { type, ciphertext } = await write(contact, me, 'hello')
+		await expect(decrypt(store, address, { type, ciphertext }, { beforeHandshake })).rejects.toThrow('was asked')
+		expect(saved).toEqual([])
+	})
+})
 
 describe('starting many sessions at once', () => {
 	it('lets the event loop go on while the sessions of a large group are set up', async () => {
