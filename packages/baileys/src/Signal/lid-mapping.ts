@@ -163,9 +163,11 @@ export class LIDMappingStore {
 					}
 				}
 
-				if (!stale && savedLid === lidUser && this.mappingCache.get(`failed:${pnUser}`) !== lidUser) {
+				// A crash can leave only one direction in stores that save record by record, so both must be there.
+				const isSaved = savedLid === lidUser && savedPn === pnUser
+				if (!stale && isSaved && this.mappingCache.get(`failed:${pnUser}`) !== lidUser) {
 					this.mappingCache.set(`pn:${pnUser}`, lidUser)
-					if (savedPn === pnUser) this.mappingCache.set(`lid:${lidUser}`, pnUser)
+					this.mappingCache.set(`lid:${lidUser}`, pnUser)
 					continue
 				}
 

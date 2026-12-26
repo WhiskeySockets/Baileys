@@ -57,6 +57,16 @@ describe('LIDMappingStore', () => {
 		expect(jest.getTimerCount()).toBe(0)
 	})
 
+	it.each([
+		['number', { '1111': '2222' }],
+		['LID', { '2222_reverse': '1111' }]
+	])('completes a pair of which only the %s was saved', async (_, stored) => {
+		// @ts-ignore
+		mockKeys.get.mockResolvedValue(stored)
+		await lidMappingStore.storeLIDPNMappings([{ lid: '2222@lid', pn: '1111@s.whatsapp.net' }])
+		expect(mockKeys.set.mock.calls).toEqual([[{ 'lid-mapping': { '1111': '2222', '2222_reverse': '1111' } }]])
+	})
+
 	describe('getPNForLID', () => {
 		it('should correctly map a standard LID with a hosted device ID back to a standard PN with a hosted device', async () => {
 			const lidWithHostedDevice = `12345:${HOSTED_DEVICE_ID}@lid`
@@ -130,7 +140,7 @@ describe('LIDMappingStore', () => {
 
 		it('skips the write when every pair is already stored', async () => {
 			// @ts-ignore
-			mockKeys.get.mockResolvedValue({ '111': '900' })
+			mockKeys.get.mockResolvedValue({ '111': '900', '900_reverse': '111' })
 
 			await lidMappingStore.storeLIDPNMappings([{ lid: '900@lid', pn: '111@s.whatsapp.net' }])
 			expect(mockKeys.set).not.toHaveBeenCalled()
@@ -138,7 +148,7 @@ describe('LIDMappingStore', () => {
 
 		it('writes only the new or changed pairs', async () => {
 			// @ts-ignore
-			mockKeys.get.mockResolvedValue({ '111': '900', '112': '800' })
+			mockKeys.get.mockResolvedValue({ '111': '900', '900_reverse': '111', '112': '800' })
 
 			await lidMappingStore.storeLIDPNMappings([
 				{ lid: '900@lid', pn: '111@s.whatsapp.net' },
