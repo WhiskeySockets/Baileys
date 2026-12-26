@@ -82,8 +82,8 @@ await sock.sendMessage(jid, { text: 'hello world' })
   <Frame caption="Resposta">
     <Tabs>
       <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/reply/web-light.webp" alt="Uma mensagem que cita aquela a que responde" width="440" height="167" />
-        <img className="hidden dark:block" src="/images/messages/reply/web-dark.webp" alt="Uma mensagem que cita aquela a que responde" width="440" height="167" />
+        <img className="block dark:hidden" src="/images/messages/reply/web-light.webp" alt="Uma mensagem que cita aquela a que responde" width="440" height="159" />
+        <img className="hidden dark:block" src="/images/messages/reply/web-dark.webp" alt="Uma mensagem que cita aquela a que responde" width="440" height="159" />
       </Tab>
     </Tabs>
   </Frame>
@@ -341,6 +341,17 @@ await sock.sendMessage(jid, {
 ```
 
 ### Reação
+
+<div className="wa-pictures">
+  <Frame caption="Reação">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/reaction/web-light.webp" alt="Uma mensagem com um coração azul abaixo dela" width="440" height="79" />
+        <img className="hidden dark:block" src="/images/messages/reaction/web-dark.webp" alt="Uma mensagem com um coração azul abaixo dela" width="440" height="79" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(
@@ -629,6 +640,17 @@ As respostas são cifradas como os votos em enquetes. Veja [Respostas a eventos]
 
 Informe a key da mensagem do evento e a sua resposta. `extraGuestCount` é opcional e diz quantas pessoas você vai levar. Envie outra resposta para mudar a sua.
 
+<div className="wa-pictures">
+  <Frame caption="Evento respondido">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/event-going/web-light.webp" alt="Um cartão de evento com dois convidados, em que o botão mostra a resposta de que a pessoa vai" width="440" height="193" />
+        <img className="hidden dark:block" src="/images/messages/event-going/web-dark.webp" alt="Um cartão de evento com dois convidados, em que o botão mostra a resposta de que a pessoa vai" width="440" height="193" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
     eventResponse: {
@@ -644,6 +666,25 @@ O Baileys cifra a resposta com o message secret do evento, que ele guarda quando
 ### Editar ou cancelar um evento
 
 Informe a key de um evento que você criou e todos os dados dele, alterados ou não. A edição substitui o evento inteiro, então um campo que você omitir é removido. Defina `isCancelled: true` para cancelá-lo.
+
+<div className="wa-pictures">
+  <Frame caption="Evento editado">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/event-edited/web-light.webp" alt="Um cartão de evento com um novo nome, a indicação de que foi editado e um aviso da atualização" width="440" height="236" />
+        <img className="hidden dark:block" src="/images/messages/event-edited/web-dark.webp" alt="Um cartão de evento com um novo nome, a indicação de que foi editado e um aviso da atualização" width="440" height="236" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Evento cancelado">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/event-cancelled/web-light.webp" alt="Um cartão que diz que o evento foi cancelado e um aviso sobre isso" width="440" height="236" />
+        <img className="hidden dark:block" src="/images/messages/event-cancelled/web-dark.webp" alt="Um cartão que diz que o evento foi cancelado e um aviso sobre isso" width="440" height="236" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 const details = {

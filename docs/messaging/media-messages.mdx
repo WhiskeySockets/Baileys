@@ -175,6 +175,17 @@ if (poll) {
 
 Send the album with the image and video counts. Then send each file separately with a `MEDIA_ALBUM` association.
 
+<div className="wa-pictures">
+  <Frame caption="Album">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/album/web-light.webp" alt="Three photos and a video grouped in one message" width="440" height="385" />
+        <img className="hidden dark:block" src="/images/messages/album/web-dark.webp" alt="Three photos and a video grouped in one message" width="440" height="385" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 const album = await sock.sendMessage(jid, {
     album: { expectedImageCount: 1, expectedVideoCount: 1 }

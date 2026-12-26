@@ -86,8 +86,8 @@ Pass the original `WAMessage` object as `quoted` in the options to thread a repl
   <Frame caption="Reply">
     <Tabs>
       <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/reply/web-light.webp" alt="A message that quotes the one it answers" width="440" height="167" />
-        <img className="hidden dark:block" src="/images/messages/reply/web-dark.webp" alt="A message that quotes the one it answers" width="440" height="167" />
+        <img className="block dark:hidden" src="/images/messages/reply/web-light.webp" alt="A message that quotes the one it answers" width="440" height="159" />
+        <img className="hidden dark:block" src="/images/messages/reply/web-dark.webp" alt="A message that quotes the one it answers" width="440" height="159" />
       </Tab>
     </Tabs>
   </Frame>
@@ -353,6 +353,17 @@ await sock.sendMessage(jid, {
 ### Reaction message
 
 Pass the `key` of the message you want to react to. Use an empty string for `text` to remove an existing reaction.
+
+<div className="wa-pictures">
+  <Frame caption="Reaction">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/reaction/web-light.webp" alt="A message with a blue heart below it" width="440" height="79" />
+        <img className="hidden dark:block" src="/images/messages/reaction/web-dark.webp" alt="A message with a blue heart below it" width="440" height="79" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(
@@ -641,6 +652,17 @@ Responses are encrypted like poll votes. See [Event responses](/messaging/messag
 
 Pass the key of the event message and your answer. `extraGuestCount` is optional and says how many people you bring along. Send another answer to change yours.
 
+<div className="wa-pictures">
+  <Frame caption="Answered event">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/event-going/web-light.webp" alt="An event card with two guests, where the button shows the answer Going" width="440" height="193" />
+        <img className="hidden dark:block" src="/images/messages/event-going/web-dark.webp" alt="An event card with two guests, where the button shows the answer Going" width="440" height="193" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
     eventResponse: {
@@ -656,6 +678,25 @@ Baileys encrypts the answer with the event's message secret, which it stores whe
 ### Edit or cancel an event
 
 Pass the key of an event you created and all of its details, changed or not. The edit replaces the whole event, so a field you leave out is removed. Set `isCancelled: true` to cancel it.
+
+<div className="wa-pictures">
+  <Frame caption="Edited event">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/event-edited/web-light.webp" alt="An event card with a new name and the Edited label, and a notice that it was updated" width="440" height="236" />
+        <img className="hidden dark:block" src="/images/messages/event-edited/web-dark.webp" alt="An event card with a new name and the Edited label, and a notice that it was updated" width="440" height="236" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Cancelled event">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/event-cancelled/web-light.webp" alt="An event card that says the event was cancelled, and a notice about it" width="440" height="236" />
+        <img className="hidden dark:block" src="/images/messages/event-cancelled/web-dark.webp" alt="An event card that says the event was cancelled, and a notice about it" width="440" height="236" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 const details = {
