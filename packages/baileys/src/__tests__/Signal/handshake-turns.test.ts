@@ -1,0 +1,185 @@
+import { jest } from '@jest/globals'
+import P from 'pino'
+import { makeLibSignalRepository } from '../../Signal/libsignal'
+import type { SignalDataSet, SignalKeyStore } from '../../Types'
+import { addTransactionCapability, initAuthCreds } from '../../Utils/auth-utils'
+import { Curve } from '../../Utils/crypto'
+import { encodeBigEndian } from '../../Utils/generics'
+import { takeHandshakeTurn } from '../../Utils/handshake-turns'
+import { parseAndInjectE2ESessions, xmppPreKey, xmppSignedPreKey } from '../../Utils/signal'
+import type { BinaryNode } from '../../WABinary'
+
+const logger = P({ level: 'silent' })
+const pass = () => new Promise<void>(resolve => setImmediate(resolve))
+const userOf = (i: number) => String(100000000000 + i)
+
+const makeAccount = (jid = `${userOf(1)}@lid`) => {
+	const rows = new Map<string, unknown>()
+	/** what every write waits for */
+	const disk = { write: async () => {} }
+	const store = {
+		get: async (type: string, ids: string[]) =>
+			Object.fromEntries(ids.filter(id => rows.has(`${type}:${id}`)).map(id => [id, rows.get(`${type}:${id}`)])),
+		set: async (data: SignalDataSet) => {
+			await disk.write()
+			for (const [type, entries] of Object.entries(data)) {
+				for (const [id, value] of Object.entries(entries)) {
+					if (value === null) rows.delete(`${type}:${id}`)
+					else rows.set(`${type}:${id}`, value)
+				}
+			}
+		}
+	} as unknown as SignalKeyStore
+	const creds = initAuthCreds()
+	const keys = addTransactionCapability(store, logger, { maxCommitRetries: 1, delayBetweenTriesMs: 0 })
+	return { jid, creds, keys, rows, disk, repository: makeLibSignalRepository({ creds, keys }, logger) }
+}
+
+type Account = ReturnType<typeof makeAccount>
+
+/** the entries of `count` new contacts in the answer to a key query */
+const strangers = (count: number, offset = 1_000): BinaryNode[] =>
+	Array.from({ length: count }, (_, i) => {
+		const creds = initAuthCreds()
+		return {
+			tag: 'user',
+			attrs: { jid: `${userOf(offset + i)}@lid` },
+			content: [
+				{ tag: 'registration', attrs: {}, content: encodeBigEndian(creds.registrationId) },
+				{ tag: 'identity', attrs: {}, content: creds.signedIdentityKey.public },
+				xmppPreKey(Curve.generateKeyPair(), 1),
+				xmppSignedPreKey(creds.signedPreKey)
+			]
+		}
+	})
+const setUp = (account: Account, users: BinaryNode[]) =>
+	parseAndInjectE2ESessions(
+		{ tag: 'iq', attrs: {}, content: [{ tag: 'list', attrs: {}, content: users }] },
+		account.repository,
+		true
+	)
+const sessionsOf = ({ rows }: Account) => [...rows.keys()].filter(key => key.startsWith('session:')).length
+
+/** counts how often the event loop went on while `work` ran */
+const passesDuring = async (work: () => Promise<unknown>) => {
+	let passes = 0
+	let next = setImmediate(function count() {
+		passes++
+		next = setImmediate(count)
+	})
+	try {
+		await work()
+	} finally {
+		clearImmediate(next)
+	}
+
+	return passes
+}
+
+describe('setting up many sessions at once', () => {
+	it('lets the event loop go on while the sessions of a large group are set up', async () => {
+		const me = makeAccount()
+		const members = strangers(80)
+		expect(await passesDuring(() => setUp(me, members))).toBeGreaterThanOrEqual(19)
+		expect(sessionsOf(me)).toBe(80)
+	})
+
+	it('shares the turns between all connections of the process', async () => {
+		const accounts = Array.from({ length: 40 }, () => makeAccount())
+		const contacts = strangers(40)
+		await pass()
+		let done = 0
+		const perPass: number[] = []
+		const all = Promise.all(accounts.map((account, i) => setUp(account, [contacts[i]!]).then(() => done++)))
+		while (done < 40) {
+			const before = done
+			await pass()
+			perPass.push(done - before)
+		}
+
+		await all
+		expect(Math.max(...perPass)).toBeLessThanOrEqual(8)
+		expect(accounts.map(sessionsOf)).toEqual(accounts.map(() => 1))
+	})
+
+	it('starts what waits in the order it came, and a large group does not go first', async () => {
+		const [group, chat] = [makeAccount(), makeAccount()]
+		const members = strangers(60)
+		const contact = strangers(1, 5_000)
+		let isGroupDone = false
+		const groupSetUp = setUp(group, members).then(() => (isGroupDone = true))
+		await pass()
+		await setUp(chat, contact)
+		expect(isGroupDone).toBe(false)
+		expect(sessionsOf(group)).toBeLessThan(20)
+		await groupSetUp
+
+		await pass()
+		const order: number[] = []
+		await Promise.all(Array.from({ length: 30 }, (_, i) => takeHandshakeTurn().then(() => order.push(i))))
+		expect(order).toEqual(order.map((_, i) => i))
+	})
+
+	it('does not hold up chats that have a session already', async () => {
+		const me = makeAccount()
+		await setUp(me, strangers(1, 5_000))
+		const members = strangers(60)
+		let isDone = false
+		const groupSetUp = setUp(me, members).then(() => (isDone = true))
+		await pass()
+		const passes = await passesDuring(() =>
+			me.repository.encryptMessage({ jid: `${userOf(5_000)}@lid`, data: Buffer.from('hi') })
+		)
+		expect(passes).toBe(0)
+		expect(isDone).toBe(false)
+		await groupSetUp
+	})
+
+	it('goes on for others while one store is slow and another one fails', async () => {
+		const [slow, broken, healthy] = [makeAccount(), makeAccount(), makeAccount()]
+		let finishWrite!: () => void
+		const written = new Promise<void>(resolve => (finishWrite = resolve))
+		slow.disk.write = () => written
+		broken.disk.write = async () => {
+			throw new Error('disk full')
+		}
+
+		const waiting = Array.from({ length: 10 }, (_, i) => setUp(slow, strangers(1, 2_000 + i)))
+		const failing = Array.from({ length: 10 }, (_, i) => setUp(broken, strangers(1, 3_000 + i)))
+		const results = Promise.allSettled(failing)
+		await setUp(healthy, strangers(10))
+		expect(sessionsOf(healthy)).toBe(10)
+		expect(sessionsOf(slow)).toBe(0)
+		expect((await results).map(({ status }) => status)).toEqual(failing.map(() => 'rejected'))
+		finishWrite()
+		await Promise.all(waiting)
+		expect(sessionsOf(slow)).toBe(10)
+	})
+
+	it('stays part of a transaction of the app', async () => {
+		const me = makeAccount()
+		const members = strangers(12)
+		const cancelled = me.keys.transaction(async () => {
+			await setUp(me, members)
+			throw new Error('changed my mind')
+		}, 'app')
+		await expect(cancelled).rejects.toThrow('changed my mind')
+		expect(sessionsOf(me)).toBe(0)
+
+		await me.keys.transaction(async () => {
+			await setUp(me, members)
+			expect(sessionsOf(me)).toBe(0)
+		}, 'app')
+		expect(sessionsOf(me)).toBe(12)
+	})
+
+	it('gives turns while an app fakes the timers in its tests', async () => {
+		await pass()
+		jest.useFakeTimers()
+		try {
+			await Promise.all(Array.from({ length: 12 }, () => takeHandshakeTurn()))
+		} finally {
+			jest.useRealTimers()
+		}
+	})
+})

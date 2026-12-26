@@ -1026,6 +1026,24 @@ export const makeMessagesSocket = (
 			]
 		})
 
+	let endedConnections = 0
+	registerConnectionEndHandler(() => void endedConnections++)
+
+	/**
+	 * Setting up sessions pauses in between, and the app can close or clear its key store when the connection ends. The
+	 * check this returns throws from then on, also when there is a new connection already.
+	 */
+	const watchConnection = () => {
+		const ended = endedConnections
+		return () => {
+			if (endedConnections === ended && sock.ws.isOpen) return
+			throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
+		}
+	}
+
+	const isConnectionClosed = (err: unknown) =>
+		err instanceof Boom && err.output.statusCode === DisconnectReason.connectionClosed
+
 	/** Lets the next send refresh the rosters of refused companions in its normal batched USync query. */
 	const forgetRefusedRosters = async (wireJids: string[], mapped: LIDMapping[], response?: BinaryNode) => {
 		const keys = refusedCompanionRosters(wireJids, mapped, response)
@@ -1045,6 +1063,7 @@ export const makeMessagesSocket = (
 		wireJids: string[],
 		mapped: LIDMapping[],
 		withoutKeys: Set<string>,
+		checkConnection: () => void,
 		refusal?: Boom
 	) => {
 		const companions = refusal ? wireJids.filter(jid => !!jidDecode(jid)?.device) : []
@@ -1057,8 +1076,9 @@ export const makeMessagesSocket = (
 			const result = await fetchSessions(mainJids)
 			// the main devices were answered, so the refusal was about the companions
 			if (refusal?.data === 406) await forgetRefusedRosters(companions, mapped)
-			await parseAndInjectE2ESessions(result, signalRepository, true)
+			await parseAndInjectE2ESessions(result, signalRepository, true, undefined, checkConnection)
 		} catch (err) {
+			if (isConnectionClosed(err)) throw err
 			logger.warn({ err, count: mainJids.length }, 'could not fetch every main device session')
 			return err
 		}
@@ -1074,6 +1094,7 @@ export const makeMessagesSocket = (
 	 */
 	const ensureSessions = async (jids: string[], force?: boolean, joinedLids?: JoinedLids) => {
 		let didFetchNewSession = false
+		const checkConnection = watchConnection()
 		const uniqueJids = [...new Set(jids)]
 		const jidsRequiringFetch: string[] = []
 
@@ -1114,8 +1135,9 @@ export const makeMessagesSocket = (
 			try {
 				result = await fetchSessions(wireJids, force)
 				// another send can have asked for the same device and set up its session first
-				await parseAndInjectE2ESessions(result, signalRepository, !force, withoutKeys)
+				await parseAndInjectE2ESessions(result, signalRepository, !force, withoutKeys, checkConnection)
 			} catch (err) {
+				if (isConnectionClosed(err)) throw err
 				error = err
 				if (!force && (result || (err instanceof Boom && err.data === 406))) {
 					await forgetRefusedRosters(wireJids, mapped, result)
@@ -1125,7 +1147,7 @@ export const makeMessagesSocket = (
 			// only an <error> the server answered with has its code as data, a timeout or a lost connection doesn't
 			const refusal = !result && error instanceof Boom && typeof error.data === 'number' ? error : undefined
 			if (joinedLids && (result || refusal)) {
-				const again = await fetchMainDeviceSessions(wireJids, mapped, withoutKeys, refusal)
+				const again = await fetchMainDeviceSessions(wireJids, mapped, withoutKeys, checkConnection, refusal)
 				error ??= again
 			}
 
@@ -1141,13 +1163,14 @@ export const makeMessagesSocket = (
 	 * some devices (a removed companion still in the device cache gets an <error> in its <user>). Like
 	 * WAWebSendMsgCreateFanoutStanza, which logs a failed ensureE2ESessions and goes on, devices left without a
 	 * session fail to encrypt and are dropped from the fan-out. Returns the fetch error, so a send that then
-	 * reaches no device fails with it.
+	 * reaches no device fails with it. When the connection has ended, the send can't go out and fails right away.
 	 */
 	const assertSessionsForSend = async (jids: string[], joinedLids: JoinedLids = new Map()) => {
 		try {
 			await ensureSessions(jids, false, joinedLids)
 			return undefined
 		} catch (err) {
+			if (isConnectionClosed(err) || !sock.ws.isOpen) throw err
 			logger.warn({ err, count: jids.length }, 'could not fetch every session, sending to the devices that have one')
 			return err
 		}
@@ -1580,6 +1603,7 @@ export const makeMessagesSocket = (
 					}
 				})
 			} catch (err) {
+				if (isConnectionClosed(err)) throw err
 				logger.warn({ botJid, err }, 'Failed to encrypt inline bot copy; sending to chat without <bot>')
 				return undefined
 			}

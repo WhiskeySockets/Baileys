@@ -25,15 +25,7 @@ import {
 import type { DeviceListData, ParsedDeviceInfo, USyncQueryResultList } from '../WAUSync'
 import { Curve, generateSignalPubKey } from './crypto'
 import { encodeBigEndian } from './generics'
-
-function chunk<T>(array: T[], size: number): T[][] {
-	const chunks: T[][] = []
-	for (let i = 0; i < array.length; i += size) {
-		chunks.push(array.slice(i, i + size))
-	}
-
-	return chunks
-}
+import { takeHandshakeTurn } from './handshake-turns'
 
 /**
  * Builds the identity of an account's phone.
@@ -184,6 +176,7 @@ export const extractE2ESessionFromRetryReceipt = (receipt: BinaryNode) => {
  * @param onlyIfMissing - keeps a working session with the same identity key that was set up since the keys were asked for
  * @param withoutKeys - only for internal use. Devices to look out for: those that got usable keys are removed, and all
  * of them when a session can't be saved, as asking for the keys again wouldn't help
+ * @param checkConnection - only for internal use. Runs before each device. When it throws, the rest is skipped
  * @throws the first error of a device, after the other devices are done. If a session can't be saved, the rest is
  * skipped and the error of the store is thrown
  */
@@ -191,7 +184,8 @@ export const parseAndInjectE2ESessions = async (
 	node: BinaryNode,
 	repository: SignalRepositoryWithLIDStore,
 	onlyIfMissing?: boolean,
-	withoutKeys?: Set<string>
+	withoutKeys?: Set<string>,
+	checkConnection?: () => void
 ) => {
 	const extractKey = (key: BinaryNode) =>
 		key
@@ -215,46 +209,38 @@ export const parseAndInjectE2ESessions = async (
 		}
 	}
 
-	// Most of the work in repository.injectE2ESession is CPU intensive, not IO
-	// So Promise.all doesn't really help here,
-	// but blocks even loop if we're using it inside keys.transaction, and it makes it "sync" actually
-	// This way we chunk it in smaller parts and between those parts we can yield to the event loop
-	// It's rare case when you need to E2E sessions for so many users, but it's possible
-	const chunkSize = 100
-	const chunks = chunk(nodes, chunkSize)
-
-	for (const nodesChunk of chunks) {
-		for (const node of nodesChunk) {
-			let bundle: Parameters<typeof repository.injectE2ESession>[0]
-			try {
-				bundle = {
-					jid: node.attrs.jid!,
-					onlyIfMissing,
-					session: {
-						registrationId: getBinaryNodeChildUInt(node, 'registration', 4)!,
-						identityKey: generateSignalPubKey(getBinaryNodeChildBuffer(node, 'identity')!),
-						signedPreKey: extractKey(getBinaryNodeChild(node, 'skey')!)!,
-						preKey: extractKey(getBinaryNodeChild(node, 'key')!)!
-					}
+	for (const node of nodes) {
+		await takeHandshakeTurn()
+		checkConnection?.()
+		let bundle: Parameters<typeof repository.injectE2ESession>[0]
+		try {
+			bundle = {
+				jid: node.attrs.jid!,
+				onlyIfMissing,
+				session: {
+					registrationId: getBinaryNodeChildUInt(node, 'registration', 4)!,
+					identityKey: generateSignalPubKey(getBinaryNodeChildBuffer(node, 'identity')!),
+					signedPreKey: extractKey(getBinaryNodeChild(node, 'skey')!)!,
+					preKey: extractKey(getBinaryNodeChild(node, 'key')!)!
 				}
-			} catch (err) {
-				firstError ??= err
-				continue
+			}
+		} catch (err) {
+			firstError ??= err
+			continue
+		}
+
+		try {
+			await repository.injectE2ESession(bundle)
+			withoutKeys?.delete(bundle.jid)
+		} catch (err) {
+			// Keys that can't be used are a SignalError. Anything else is the store, which already retried for a while
+			// and would do so again for each device
+			if (!isSignalError(err)) {
+				withoutKeys?.clear()
+				throw err
 			}
 
-			try {
-				await repository.injectE2ESession(bundle)
-				withoutKeys?.delete(bundle.jid)
-			} catch (err) {
-				// Keys that can't be used are a SignalError. Anything else is the store, which already retried for a while
-				// and would do so again for each device
-				if (!isSignalError(err)) {
-					withoutKeys?.clear()
-					throw err
-				}
-
-				firstError ??= err
-			}
+			firstError ??= err
 		}
 	}
 
