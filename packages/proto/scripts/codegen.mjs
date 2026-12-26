@@ -16,10 +16,13 @@ const PACKED = 2
 const OPTIONAL = 4
 const ONEOF = 8
 
-// The types every sent, received and synced message goes through. They get code of their own, which the
-// engine optimizes better than the shared loops in runtime.js. A type that is missing here, or renamed
-// by WhatsApp, only loses that speed. For large types the set names the fields worth a `case` when
-// decoding (a function too large is never optimized); the others go through the shared code.
+// The types every sent, received and synced message goes through, the common kinds of messages and the
+// app state. They get code of their own, which the engine optimizes better than the shared loops in
+// runtime.js. A type that is missing here, or renamed by WhatsApp, only loses that speed. Each one adds
+// 1 to 35 KB to index.js and has to be compiled on its first use. That does not pay for ClientPayload,
+// which is used once per connection, or for ProtocolMessage with its many nested types.
+// For large types the set names the fields worth a `case` when decoding (a function too large is never
+// optimized); the others go through the shared code.
 const HOT_TYPES = new Map([
 	['proto.Message', new Set([
 		'conversation', 'senderKeyDistributionMessage', 'imageMessage', 'extendedTextMessage',
@@ -61,7 +64,25 @@ const HOT_TYPES = new Map([
 	['proto.Pushname', null],
 	['proto.Message.ReactionMessage', null],
 	['proto.Message.DeviceSentMessage', null],
-	['proto.Message.FutureProofMessage', null]
+	['proto.Message.FutureProofMessage', null],
+	['proto.Message.AudioMessage', null],
+	['proto.Message.VideoMessage', null],
+	['proto.Message.DocumentMessage', null],
+	['proto.Message.StickerMessage', null],
+	['proto.Message.LocationMessage', null],
+	['proto.Message.ContactMessage', null],
+	['proto.Message.PollCreationMessage', null],
+	['proto.Message.PollCreationMessage.Option', null],
+	['proto.Message.AppStateSyncKeyData', null],
+	['proto.Message.AppStateSyncKeyFingerprint', null],
+	['proto.SyncdPatch', null],
+	['proto.SyncdMutation', null],
+	['proto.SyncdRecord', null],
+	['proto.SyncdIndex', null],
+	['proto.SyncdValue', null],
+	['proto.KeyId', null],
+	['proto.SyncActionData', null],
+	['proto.PreKeySignalMessage', null]
 ])
 
 const str = value => JSON.stringify(value)
