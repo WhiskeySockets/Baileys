@@ -110,6 +110,13 @@ describe('SignalKeyCache', () => {
 		}
 	})
 
+	const itOnNode = process.versions.bun ? it.skip : it
+
+	itOnNode('does not hold on to a block as its first record either', () => {
+		cache.set('identity-key.1', Buffer.alloc(8_192, 7).subarray(0, 33))
+		expect(cache.get<Uint8Array>('identity-key.1')!.buffer.byteLength).toBe(33)
+	})
+
 	it('does not copy bytes that have their own memory', () => {
 		const bytes = new Uint8Array(100)
 		cache.set('identity-key.1', bytes)

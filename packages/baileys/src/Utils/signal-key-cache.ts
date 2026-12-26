@@ -33,8 +33,9 @@ const isRawPair = (value: unknown): value is KeyPair => {
  * stays as long as one of them does.
  */
 const ownBytes = (bytes: Uint8Array) => {
-	// the offset first, as Bun makes an object when it is asked for the buffer
-	if (!bytes.byteOffset || bytes.buffer.byteLength < bytes.length * 2) return bytes
+	// Bun has no such blocks, and makes an object when it is asked for the buffer
+	if (!bytes.byteOffset && process.versions.bun) return bytes
+	if (bytes.buffer.byteLength < bytes.length * 2) return bytes
 	const copy = Buffer.allocUnsafeSlow(bytes.length)
 	copy.set(bytes)
 	return Buffer.isBuffer(bytes) ? copy : new Uint8Array(copy.buffer)
