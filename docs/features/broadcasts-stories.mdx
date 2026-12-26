@@ -40,13 +40,13 @@ Key options explained:
 
 | Option           | Description                                                                                     |
 | ---------------- | ----------------------------------------------------------------------------------------------- |
-| `broadcast`      | Set to `true` to enable broadcast mode                                                         |
+| `broadcast`      | Optional. Tells Baileys that this is a broadcast. Sending to `status@broadcast` is what makes it a Status |
 | `statusJidList`  | Array of contact JIDs who will receive this Status update                                      |
 | `backgroundColor`| Background color for text and voice note status updates: `'#1d6ef5'` or a number such as `0xff1d6ef5` |
 | `font`           | Font style for text status updates                                                              |
 
 <Note>
-  `statusJidList` is required when publishing to `status@broadcast`. It determines which of your contacts can see the story. You must build and maintain this list yourself.
+  `statusJidList` is required when publishing to `status@broadcast`. It determines which of your contacts can see the story. You must build and maintain this list yourself. If it is empty, Baileys logs a warning and nobody sees the Status.
 </Note>
 
 ## Supported content types
@@ -59,6 +59,21 @@ A Status takes the same content as `sendMessage`:
 | `image` | A photo, with an optional `caption` |
 | `video` | A video, with an optional `caption` |
 | `audio` with `ptt: true` | A voice note |
+
+<div className="wa-pictures">
+  <Frame caption="Text status">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-status-open/android-light.webp" alt="An open text status on a blue background" width="360" height="800" />
+        <img className="hidden dark:block" src="/images/messages/screen-status-open/android-dark.webp" alt="An open text status on a blue background" width="360" height="800" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-status-open/web-light.webp" alt="An open text status on a blue background" width="520" height="820" />
+        <img className="hidden dark:block" src="/images/messages/screen-status-open/web-dark.webp" alt="An open text status on a blue background" width="520" height="820" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage('status@broadcast', { text: 'Hello!' }, { backgroundColor: '#1d6ef5', font: 1, statusJidList })
@@ -255,6 +270,17 @@ await sock.sendMessage(groupJid, { react: { text: '\u{1F49A}', key: post.key } }
 
 A reply is an ordinary group message that quotes the status. Do not pass `groupStatus` for a reply.
 
+<div className="wa-pictures">
+  <Frame caption="Reply to a group status">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/group-status-reply/web-light.webp" alt="A group message that quotes a status" width="440" height="113" />
+        <img className="hidden dark:block" src="/images/messages/group-status-reply/web-dark.webp" alt="A group message that quotes a status" width="440" height="113" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(groupJid, { text: 'See you there' }, { quoted: post })
 ```
@@ -297,6 +323,21 @@ await sock.sendMessage('1234567890123456789@broadcast', { text: 'Hello everyone!
 Personal and group Status updates can arrive as top-level `<status>` stanzas. Baileys decrypts them through the normal message pipeline, including the offline queue, and emits them in `messages.upsert`. Channel Status updates keep their plaintext handling.
 
 Each received publication sets `WAMessage.statusKind` to `personal`, `group` or `channel`. A Status mention or a quoted Status inside an ordinary chat message does not set it.
+
+<div className="wa-pictures">
+  <Frame caption="Status list">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-status-list/android-light.webp" alt="The list of statuses with one from Blue Shop" width="360" height="336" />
+        <img className="hidden dark:block" src="/images/messages/screen-status-list/android-dark.webp" alt="The list of statuses with one from Blue Shop" width="360" height="336" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-status-list/web-light.webp" alt="The list of statuses with one from Blue Shop" width="361" height="390" />
+        <img className="hidden dark:block" src="/images/messages/screen-status-list/web-dark.webp" alt="The list of statuses with one from Blue Shop" width="361" height="390" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 sock.ev.on('messages.upsert', ({ messages }) => {

@@ -40,6 +40,17 @@ If someone couldn't be added, their entry in `participants` has an `error` code.
 
 `groupParticipantsUpdate` handles all four participant actions in a single method. Pass the group JID, an array of participant JIDs, and one of the four action strings.
 
+<div className="wa-pictures">
+  <Frame caption="Member list">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-group-members/web-light.webp" alt="The member list with two admins, each with a member tag" width="478" height="402" />
+        <img className="hidden dark:block" src="/images/messages/screen-group-members/web-dark.webp" alt="The member list with two admins, each with a member tag" width="478" height="402" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 // id & people to add to the group (will throw error if it fails)
 await sock.groupParticipantsUpdate(
@@ -56,6 +67,17 @@ It returns one result per participant with `status` (`'200'` or the server's err
 ## Update the group subject and description
 
 <CodeGroup>
+
+<div className="wa-pictures">
+  <Frame caption="Group info">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-group-info/web-light.webp" alt="The group info with the name of the group and its description" width="478" height="820" />
+        <img className="hidden dark:block" src="/images/messages/screen-group-info/web-dark.webp" alt="The group info with the name of the group and its description" width="478" height="820" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript Change subject
 await sock.groupUpdateSubject(jid, 'New Subject!')
@@ -82,6 +104,17 @@ await sock.removeProfilePicture(groupJid)
 ## Change group settings
 
 `groupSettingUpdate` controls two independent aspects: who can send messages, and who can change group settings.
+
+<div className="wa-pictures">
+  <Frame caption="Group permissions">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-group-permissions/web-light.webp" alt="The group permissions, with switches for editing settings, sending messages, adding members and approving new members" width="478" height="580" />
+        <img className="hidden dark:block" src="/images/messages/screen-group-permissions/web-dark.webp" alt="The group permissions, with switches for editing settings, sending messages, adding members and approving new members" width="478" height="580" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 // only allow admins to send messages
@@ -113,6 +146,17 @@ await sock.groupLeave(jid)
 ### Get the invite code
 
 The raw `code` value is just the token. Prepend `'https://chat.whatsapp.com/'` to build a shareable link.
+
+<div className="wa-pictures">
+  <Frame caption="Invite link">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-group-invite/web-light.webp" alt="The invite link of a group, with options to send, copy or reset it" width="478" height="480" />
+        <img className="hidden dark:block" src="/images/messages/screen-group-invite/web-dark.webp" alt="The invite link of a group, with options to send, copy or reset it" width="478" height="480" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 const code = await sock.groupInviteCode(jid)
@@ -452,6 +496,17 @@ const reports = await sock.groupFetchAdminReports(jid)
 ## Member tags
 
 A member tag is a short label a member sets for themselves in a group. Set your own tag with `updateMemberLabel`. Baileys keeps the first 30 characters. Pass an empty string to remove your tag.
+
+<div className="wa-pictures">
+  <Frame caption="Member tag">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/member-label/web-light.webp" alt="A group message with a tag below the name of the sender" width="440" height="94" />
+        <img className="hidden dark:block" src="/images/messages/member-label/web-dark.webp" alt="A group message with a tag below the name of the sender" width="440" height="94" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.updateMemberLabel(jid, 'Moderator')
