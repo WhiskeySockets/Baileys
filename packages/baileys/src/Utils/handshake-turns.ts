@@ -3,7 +3,7 @@ import { runOutsideContext } from './async-context'
 
 /** After this much time, sockets and timers get their turn. A handshake that has begun is not interrupted. */
 const PASS_MS = 8
-/** Each one takes 2 to 3 ms on a fast machine. Those that start together haven't used any time yet, so they are counted. */
+/** Together they take about 3 ms on a fast machine. Those that start together haven't used any time yet, so they are counted. */
 const PER_PASS = 4
 
 /** What waits for a later pass of the event loop, in the order it came */

@@ -891,6 +891,7 @@ export const makeMessagesSocket = (
 
 						if (lidsToRefresh.length) await assertSessions(lidsToRefresh, true)
 					} catch (err) {
+						if (isConnectionClosed(err)) throw err
 						logger.warn({ err, count: newLids.length }, 'failed to assert sessions for newly mapped LIDs')
 					}
 				}
@@ -902,6 +903,7 @@ export const makeMessagesSocket = (
 					try {
 						await assertSessions(knownLids)
 					} catch (err) {
+						if (isConnectionClosed(err)) throw err
 						logger.warn({ err, count: knownLids.length }, 'failed to assert sessions for known LIDs')
 					}
 				}

@@ -40,6 +40,8 @@ const ME = '100000000002:1@lid'
 const MY_PHONE = '100000000002@lid'
 const FRIEND = '300000000001@lid'
 const memberJid = (i: number) => `${200000000000 + i}@lid`
+const phoneOf = (jid: string) => jid.replace(/^2(\d+)@lid$/, '5$1@s.whatsapp.net')
+const lidOf = (jid: string) => jid.replace(/^5(\d+)@s\.whatsapp\.net$/, '2$1@lid')
 const pass = () => new Promise<void>(resolve => setImmediate(resolve))
 
 const makeStore = () => {
@@ -107,7 +109,7 @@ const setup = async (members: Contact[], transactionOpts = { maxCommitRetries: 1
 	}
 	const friend = makeContact(FRIEND)
 	const contacts = new Map([friend, makeContact(MY_PHONE), ...members].map(contact => [contact.jid, contact]))
-	const state = { members: members.map(({ jid }) => jid) }
+	const state = { members: members.map(({ jid }) => jid), refuseKeysOnce: false }
 
 	const connect = async () => {
 		const sock = makeWASocket({
@@ -138,12 +140,17 @@ const setup = async (members: Contact[], transactionOpts = { maxCommitRetries: 1
 					const users = getBinaryNodeChildren(list, 'user').map(({ attrs }) => ({
 						tag: 'user',
 						attrs: { jid: attrs.jid! },
-						content: [devices, { tag: 'lid', attrs: { val: attrs.jid! } }]
+						content: [devices, { tag: 'lid', attrs: { val: lidOf(attrs.jid!) } }]
 					}))
 					content = [{ tag: 'usync', attrs: {}, content: [{ tag: 'list', attrs: {}, content: users }] }]
 				} else if (node.attrs.xmlns === 'encrypt' && getBinaryNodeChild(node, 'key')) {
 					const users = getBinaryNodeChildren(getBinaryNodeChild(node, 'key'), 'user')
-					content = [{ tag: 'list', attrs: {}, content: users.map(({ attrs }) => contacts.get(attrs.jid!)!.bundle) }]
+					const error = { tag: 'error', attrs: { code: '500', text: 'internal-server-error' } }
+					const bundles = users.map(({ attrs }) =>
+						state.refuseKeysOnce ? { tag: 'user', attrs, content: [error] } : contacts.get(attrs.jid!)!.bundle
+					)
+					state.refuseKeysOnce = false
+					content = [{ tag: 'list', attrs: {}, content: bundles }]
 				}
 
 				const result = { tag: 'iq', attrs: { type: 'result', id: node.attrs.id!, from: node.attrs.to! }, content }
@@ -301,6 +308,46 @@ describe('the first message to a large group', () => {
 		for (let i = 0; i < MEMBERS; i++) await pass()
 		expect(store).toEqual({ isClosed: true, callsAfterClose: 0 })
 		expect(await messages()).toEqual([])
+	})
+
+	it('leaves the store alone, too, when only the second query for keys gets them', async () => {
+		const { sock, state, send, messages, halfway, store, keysAskedFor } = await start()
+		sock.ev.on('connection.update', ({ connection }) => {
+			if (connection === 'close') store.isClosed = true
+		})
+		state.refuseKeysOnce = true
+		const first = send('one').then(
+			() => 'sent',
+			(error: Error) => error.message
+		)
+		await halfway()
+		expect(keysAskedFor()).toHaveLength(MEMBERS * 2)
+		await sock.end(undefined)
+		expect(await first).toBe('Connection Closed')
+		for (let i = 0; i < MEMBERS; i++) await pass()
+		expect(store).toEqual({ isClosed: true, callsAfterClose: 0 })
+		expect(await messages()).toEqual([])
+	})
+
+	it.each(['new', 'known'])('stops a device lookup that sets up sessions for %s LIDs', async kind => {
+		const { sock, halfway, sessions, store, all } = await start()
+		sock.ev.on('connection.update', ({ connection }) => {
+			if (connection === 'close') store.isClosed = true
+		})
+		const pairs = all.map(({ jid }) => ({ lid: jid, pn: phoneOf(jid) }))
+		if (kind === 'known') await sock.signalRepository.lidMapping.storeLIDPNMappings(pairs)
+		const phones = pairs.map(({ pn }) => pn)
+		const lookup = sock.getUSyncDevices(phones, false, false).then(
+			() => 'done',
+			(error: Error) => error.message
+		)
+		await halfway()
+		const ready = sessions()
+		await sock.end(undefined)
+		expect(await lookup).toBe('Connection Closed')
+		for (let i = 0; i < MEMBERS; i++) await pass()
+		expect(sessions()).toBe(ready)
+		expect(store).toEqual({ isClosed: true, callsAfterClose: 0 })
 	})
 
 	it('puts nothing back into a store that the app clears after a logout', async () => {
