@@ -247,6 +247,30 @@ describe('event delivery', () => {
 			expect(log).toEqual(['a/notify', 'b/append', 'inner/notify'])
 		})
 
+		it('leaves out a message that a listener emitted when it is deleted before the flush', () => {
+			const { ev, log } = setup()
+			ev.on('messages.upsert', event => {
+				log.push(describeUpsert(event))
+				if (event.messages[0]!.key.id !== 'a') return
+				const [one, two] = ['one', 'two'].map(id => upsert(id).messages[0]!)
+				ev.emit('messages.upsert', { messages: [one!, two!], type: 'notify' })
+			})
+			ev.on('messages.delete', event => void log.push(`delete ${'keys' in event && event.keys[0]!.id}`))
+			ev.buffer()
+			ev.emit('messages.upsert', upsert('a'))
+			ev.emit('messages.upsert', upsert('b', 'append'))
+			ev.emit('messages.delete', { keys: [upsert('one').messages[0]!.key] })
+			ev.flush()
+			expect(log.splice(0)).toEqual(['a/notify', 'b/append', 'delete one', 'two/notify'])
+
+			ev.buffer()
+			ev.emit('messages.upsert', upsert('a'))
+			ev.emit('messages.upsert', upsert('b', 'append'))
+			ev.emit('messages.delete', { keys: ['one', 'two'].map(id => upsert(id).messages[0]!.key) })
+			ev.flush()
+			expect(log).toEqual(['a/notify', 'b/append', 'delete one'])
+		})
+
 		it('ends when a listener answers each message with another one', () => {
 			const { ev, log } = setup()
 			ev.on('messages.upsert', event => {

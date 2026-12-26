@@ -379,6 +379,12 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 				const { keys } = evData as { keys: WAMessageKey[] }
 				const deleted = new Set(keys.map(stringifyMessageKey))
 				separateUpdates = separateUpdates.filter(({ key }) => !deleted.has(stringifyMessageKey(key)))
+				// those that a listener emitted, as they go out after the deletion
+				singleEvents = singleEvents.filter(({ 'messages.upsert': upsert }) => {
+					if (!upsert) return true
+					upsert.messages = upsert.messages.filter(({ key }) => !deleted.has(stringifyMessageKey(key)))
+					return upsert.messages.length > 0
+				})
 			}
 
 			if (!BUFFERABLE_EVENT_SET.has(event)) return deliver(event, evData)
