@@ -1002,13 +1002,13 @@ export const makeSocket = (config: SocketConfig) => {
 				return generated
 			}, creds?.me?.id || 'upload-pre-keys')
 
-		/** the uploads without a confirmation before this one, unless there are too many */
+		/** The uploads without a confirmation before this one, unless there are too many. A repair is never held back by them. */
 		const countUnconfirmed = () => {
 			const now = unixTimestampSeconds()
 			const { sent, since } = creds.pendingPreKeyUpload || { sent: 0, since: now }
 			const left = sent - Math.floor((now - since) / UNCONFIRMED_UPLOAD_SECONDS)
 			if (left <= 0 || since > now) return { sent: 0, since: now }
-			if (left < MAX_UNCONFIRMED_UPLOADS) return { sent, since }
+			if (isRepair || left < MAX_UNCONFIRMED_UPLOADS) return { sent, since }
 			throw new Boom('too many pre-key uploads without a confirmation', { statusCode: 429 })
 		}
 

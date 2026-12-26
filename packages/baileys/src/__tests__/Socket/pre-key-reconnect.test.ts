@@ -730,6 +730,20 @@ describe('pre-key uploads across connections', () => {
 		expect(disk.size).toBe(server.uploads.length * BATCH)
 	})
 
+	it('repairs the keys on the server even if too many uploads are unconfirmed', async () => {
+		const pendingPreKeyUpload = { sent: 4, since: Math.floor(Date.now() / 1000) }
+		const creds = Object.assign(initAuthCreds(), { pendingPreKeyUpload })
+		const a = account({ creds, missingBundle: true })
+		await expect(a.sock.uploadPreKeys()).rejects.toThrow('too many pre-key uploads')
+
+		a.login()
+		await waitFor(() => a.log.includes('open'))
+		await waitFor(() => a.creds.lastPreKeyRepairTimestamp !== undefined)
+
+		expect(a.server.uploads).toHaveLength(1)
+		expect(a.creds.pendingPreKeyUpload).toBe(false)
+	})
+
 	it('sends nothing more once the time limit of an upload has passed', async () => {
 		const pass = useFakeClock()
 		const a = account({ onUpload: () => 'no answer' })
