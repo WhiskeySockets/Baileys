@@ -153,11 +153,10 @@ import {
 	jidDecode,
 	jidEncode,
 	jidNormalizedUser,
-	type JidWithDevice,
 	S_WHATSAPP_NET
 } from '../WABinary'
 import { USyncQuery, USyncUser } from '../WAUSync'
-import { deviceCacheKey, matchesDeviceRoster, refusedCompanionRosters } from './device-cache'
+import { deviceCacheKey, type DeviceWithJid, refusedCompanionRosters, resolveCachedDevices } from './device-cache'
 import { groupDistributionHash } from './group-distribution'
 import { makeGroupSenderKeys } from './group-sender-keys'
 import { makeNewsletterSocket } from './newsletter'
@@ -422,6 +421,12 @@ export const rememberGroupStatusId = (owner: object, groupJid: string, id: strin
 
 export const isKnownGroupStatusId = (owner: object, groupJid: string, id: string) =>
 	groupStatusIdStores.get(owner)?.has(messageAckKey(groupJid, id)) === true
+
+const hasSameItems = (one: Set<string>, other: Set<string>) => {
+	if (one.size !== other.size) return false
+	for (const item of one) if (!other.has(item)) return false
+	return true
+}
 
 export const makeMessagesSocket = (
 	config: SocketConfig,
@@ -702,11 +707,6 @@ export const makeMessagesSocket = (
 		await sendNode({ tag: 'receipt', attrs })
 	}
 
-	/** Device info with wire JID */
-	type DeviceWithJid = JidWithDevice & {
-		jid: string
-	}
-
 	/** maps receivers to the participant ids of the group, so the fanout uses the group's addressing */
 	const resolveGroupDirectRecipients = (receivers: string[], participants: GroupParticipant[]) => {
 		const result = new Set<string>()
@@ -739,70 +739,11 @@ export const makeMessagesSocket = (
 		ignoreZeroDevices: boolean,
 		joinedLids?: JoinedLids
 	): Promise<DeviceWithJid[]> => {
-		const deviceResults: DeviceWithJid[] = []
-
 		if (!useCache) {
 			logger.debug('not using cache for devices')
 		}
 
-		const toFetch: string[] = []
-
-		const requests = jids
-			.map(jid => {
-				const decoded = jidDecode(jid)
-				const user = decoded?.user
-				const device = decoded?.device
-				const isExplicitDevice = typeof device === 'number' && device >= 0
-
-				if (isExplicitDevice && user) {
-					deviceResults.push({
-						user,
-						device,
-						jid
-					})
-					return null
-				}
-
-				// A bot has no device list (its usync query is empty); it is addressed directly
-				if (isJidMetaAI(jid) && user) {
-					deviceResults.push({
-						user,
-						device: 0,
-						jid: jidNormalizedUser(jid)
-					})
-					return null
-				}
-
-				jid = jidNormalizedUser(jid)
-				return decoded ? { jid, key: deviceCacheKey(decoded) } : null
-			})
-			.filter(jid => jid !== null)
-
-		let mgetDevices: undefined | Record<string, FullJid[] | undefined>
-
-		if (useCache && userDevicesCache.mget) {
-			const usersToFetch = requests.map(j => j.key)
-			mgetDevices = await userDevicesCache.mget(usersToFetch)
-		}
-
-		for (const { jid, key } of requests) {
-			if (useCache) {
-				const devices = mgetDevices?.[key] || (userDevicesCache.mget ? undefined : await userDevicesCache.get(key))
-				if (devices && matchesDeviceRoster(key, devices)) {
-					const devicesWithJid = devices.map(d => ({
-						...d,
-						jid: jidEncode(d.user, d.server, d.device)
-					}))
-					deviceResults.push(...devicesWithJid)
-
-					logger.trace({ key }, 'using cache for devices')
-				} else {
-					toFetch.push(jid)
-				}
-			} else {
-				toFetch.push(jid)
-			}
-		}
+		const { deviceResults, toFetch } = await resolveCachedDevices(jids, useCache, userDevicesCache, logger)
 
 		if (!toFetch.length) {
 			return deviceResults
@@ -1589,7 +1530,8 @@ export const makeMessagesSocket = (
 		let senderKeyMemoryUpdate: { [jid: string]: boolean } | undefined
 		let recipientUsersForRetry: Set<string> | undefined
 		const addRetryRecipient = (recipientJid: string | undefined | null) => {
-			if (!recipientJid) return
+			if (!recipientJid || !sentMessageRecipients || participant) return
+			if (recipientUsersForRetry?.has(recipientJid)) return
 			const normalized = jidNormalizedUser(recipientJid)
 			if (!normalized) return
 			recipientUsersForRetry ??= new Set()
@@ -2724,8 +2666,7 @@ export const makeMessagesSocket = (
 			if (sentMessageRecipients && !participant && recipientUsersForRetry) {
 				const users = recipientUsersForRetry
 				const last = lastRecipients.get(destinationJid)
-				const isSame = last?.size === users.size && [...users].every(user => last.has(user))
-				const shared = isSame ? last : users
+				const shared = last && hasSameItems(last, users) ? last : users
 				lastRecipients.set(destinationJid, shared)
 				sentMessageRecipients.set(`${destinationJid}\u0000${msgId}`, shared)
 			}
