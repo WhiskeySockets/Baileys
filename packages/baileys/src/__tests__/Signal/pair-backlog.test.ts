@@ -194,6 +194,16 @@ describe('pairs that are saved in turn', () => {
 		expect(rows).toMatchObject({ 100: '900', '900_reverse': '100', 200: '800', '800_reverse': '200' })
 	})
 
+	it('are saved again if the LID belongs to another number the other way round', async () => {
+		Object.assign(rows, { 100: '900', 200: '900', '900_reverse': '200' })
+		for (const pn of [100, 200]) {
+			expect(await store.getLIDForPN(`${pn}@s.whatsapp.net`, { useUSync: false })).toBe('900@lid')
+		}
+
+		await saveNow([pair(100, 900)])
+		expect(rows).toEqual({ 100: '900', '900_reverse': '100' })
+	})
+
 	it('that were saved before still replace a pair that is being saved', async () => {
 		await store.storeLIDPNMappings([pair(100, 900)])
 		let end!: () => void
