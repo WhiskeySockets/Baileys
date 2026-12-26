@@ -18,6 +18,21 @@ Você pode passar um LID ou um JID de número de telefone. O LID basta, mesmo qu
 
 O Baileys guarda o resultado até o socket desconectar. Passe `true` para buscar de novo.
 
+<div className="wa-pictures">
+  <Frame caption="Configurações de privacidade">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-privacy-settings/android-light.webp" alt="As configurações de privacidade, como visto por último, foto do perfil, confirmações de leitura e grupos" width="360" height="756" />
+        <img className="hidden dark:block" src="/images/messages/screen-privacy-settings/android-dark.webp" alt="As configurações de privacidade, como visto por último, foto do perfil, confirmações de leitura e grupos" width="360" height="756" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-privacy-settings/web-light.webp" alt="As configurações de privacidade, como visto por último, foto do perfil, confirmações de leitura e grupos" width="361" height="755" />
+        <img className="hidden dark:block" src="/images/messages/screen-privacy-settings/web-dark.webp" alt="As configurações de privacidade, como visto por último, foto do perfil, confirmações de leitura e grupos" width="361" height="755" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 const privacySettings = await sock.fetchPrivacySettings(true)
 console.log(privacySettings.last, privacySettings.online, privacySettings.readreceipts)
@@ -26,6 +41,17 @@ console.log(privacySettings.last, privacySettings.online, privacySettings.readre
 ## Buscar lista de bloqueados
 
 Retorna um array com os JIDs que você bloqueou.
+
+<div className="wa-pictures">
+  <Frame caption="Contatos bloqueados">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-privacy-blocked/web-light.webp" alt="A lista de contatos bloqueados com uma pessoa" width="361" height="340" />
+        <img className="hidden dark:block" src="/images/messages/screen-privacy-blocked/web-dark.webp" alt="A lista de contatos bloqueados com uma pessoa" width="361" height="340" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 const response = await sock.fetchBlocklist()
@@ -46,6 +72,21 @@ O `fetchBlocklist` emite `blocklist.set` com a lista completa. O Baileys também
 ## Privacidade do visto por último
 
 Controla quem pode ver a última vez que você esteve ativo no WhatsApp.
+
+<div className="wa-pictures">
+  <Frame caption="Visto por último e online">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-privacy-last-seen/android-light.webp" alt="As opções de quem pode ver quando você foi visto por último e quando está online" width="360" height="530" />
+        <img className="hidden dark:block" src="/images/messages/screen-privacy-last-seen/android-dark.webp" alt="As opções de quem pode ver quando você foi visto por último e quando está online" width="360" height="530" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-privacy-last-seen/web-light.webp" alt="As opções de quem pode ver quando você foi visto por último e quando está online" width="361" height="640" />
+        <img className="hidden dark:block" src="/images/messages/screen-privacy-last-seen/web-dark.webp" alt="As opções de quem pode ver quando você foi visto por último e quando está online" width="361" height="640" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 const value = 'all' // 'contacts' | 'contact_blacklist' | 'none'
@@ -127,6 +168,21 @@ await sock.updateReadReceiptsPrivacy(value)
 
 Controla quem pode adicionar você a grupos sem a sua aprovação.
 
+<div className="wa-pictures">
+  <Frame caption="Grupos">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-privacy-groups/android-light.webp" alt="As opções de quem pode adicionar você a grupos" width="360" height="422" />
+        <img className="hidden dark:block" src="/images/messages/screen-privacy-groups/android-dark.webp" alt="As opções de quem pode adicionar você a grupos" width="360" height="422" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-privacy-groups/web-light.webp" alt="As opções de quem pode adicionar você a grupos" width="361" height="500" />
+        <img className="hidden dark:block" src="/images/messages/screen-privacy-groups/web-dark.webp" alt="As opções de quem pode adicionar você a grupos" width="361" height="500" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 const value = 'all' // 'contacts' | 'contact_blacklist'
 await sock.updateGroupsAddPrivacy(value)
@@ -200,6 +256,21 @@ await sock.updateMessagesPrivacy('contacts') // or 'all'
 
 ## Quem pode ligar para você
 
+<div className="wa-pictures">
+  <Frame caption="Ligações">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-privacy-calls/android-light.webp" alt="A opção que silencia ligações de números desconhecidos" width="360" height="270" />
+        <img className="hidden dark:block" src="/images/messages/screen-privacy-calls/android-dark.webp" alt="A opção que silencia ligações de números desconhecidos" width="360" height="270" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-privacy-calls/web-light.webp" alt="A opção que silencia ligações de números desconhecidos" width="361" height="420" />
+        <img className="hidden dark:block" src="/images/messages/screen-privacy-calls/web-dark.webp" alt="A opção que silencia ligações de números desconhecidos" width="361" height="420" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.updateCallPrivacy('known') // or 'all'
 ```
@@ -244,6 +315,17 @@ sock.ev.on('account.notice', notices => {
 ## Ativar a privacidade avançada da conversa
 
 A privacidade avançada da conversa impede que as pessoas exportem uma conversa, salvem a mídia dela automaticamente e usem as mensagens dela com a Meta AI. Ela vale para os dois lados de uma conversa individual:
+
+<div className="wa-pictures">
+  <Frame caption="Ativada e depois desativada">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/limit-sharing-off/web-light.webp" alt="Os avisos de que a privacidade avançada da conversa foi ativada e depois desativada" width="440" height="98" />
+        <img className="hidden dark:block" src="/images/messages/limit-sharing-off/web-dark.webp" alt="Os avisos de que a privacidade avançada da conversa foi ativada e depois desativada" width="440" height="98" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, { limitSharing: true })

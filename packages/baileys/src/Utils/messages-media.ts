@@ -1474,6 +1474,16 @@ const sendFromMemory = (file: FileInMemory, req: ClientRequest) => {
 	}
 }
 
+/** Where a redirect leads. Throws if the address is broken or goes from https to http, which browsers refuse too. */
+const getUploadRedirect = (location: string, from: string) => {
+	const to = new URL(location, from)
+	if (new URL(from).protocol === 'https:' && to.protocol !== 'https:') {
+		throw new Error('Upload redirect is not allowed')
+	}
+
+	return to.toString()
+}
+
 /**
  * Uploads a file without loading it into memory. Works on Node.js and Bun.
  *
@@ -1497,6 +1507,7 @@ export const uploadWithNodeHttp = async (
 
 	return new Promise((resolve, reject) => {
 		let afterAnswer: (() => void) | undefined
+		let stream: ReadStream | undefined
 		const req = httpModule.request(
 			{
 				hostname: parsedUrl.hostname,
@@ -1511,10 +1522,30 @@ export const uploadWithNodeHttp = async (
 				timeout: timeoutMs
 			},
 			res => {
+				// an answer that breaks off has no end
+				res.on('error', reject)
+				res.on('end', () => {
+					// a host can answer before it has the whole file, and then nobody needs the rest. After the last
+					// byte the connection can be used again, but its answer can come before `req.writableFinished` is set
+					const hasReadAll = !stream || (stream.bytesRead >= fileSize && !stream.readableLength)
+					const hasSentAll = hasReadAll && !req.writableLength
+					if (!hasSentAll) {
+						req.destroy()
+					}
+				})
+
 				// Handle redirects (3xx)
 				if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
 					res.resume() // Consume response to free resources
-					const newUrl = new URL(res.headers.location, url).toString()
+					let newUrl: string
+					try {
+						newUrl = getUploadRedirect(res.headers.location, url)
+					} catch (error) {
+						// nothing catches what this callback throws
+						reject(error)
+						return
+					}
+
 					resolve(
 						uploadWithNodeHttp(
 							{
@@ -1555,16 +1586,17 @@ export const uploadWithNodeHttp = async (
 			return
 		}
 
-		const stream = createReadStream(filePath)
+		const source = createReadStream(filePath)
+		stream = source
 		// pipe() leaves the source open when the request closes early (timeout, error), so a
 		// stalled upload would keep its file descriptor and buffered data
 		req.on('close', () => {
-			if (!stream.readableEnded) {
-				stream.destroy()
+			if (!source.readableEnded) {
+				source.destroy()
 			}
 		})
-		sendFile(stream, req)
-		stream.on('error', err => {
+		sendFile(source, req)
+		source.on('error', err => {
 			req.destroy()
 			reject(err)
 		})
@@ -1591,8 +1623,11 @@ const uploadWithDispatcher = async (
 		})
 		const { location } = response.headers
 		if (response.status >= 300 && response.status < 400 && typeof location === 'string') {
+			// nobody reads this answer, so nothing else would catch it breaking off
+			response.body.on('error', () => {})
 			response.body.resume()
-			const newUrl = new URL(location, url).toString()
+			body.destroy()
+			const newUrl = getUploadRedirect(location, url)
 			return await uploadWithDispatcher(
 				{
 					url: newUrl,
