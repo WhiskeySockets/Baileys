@@ -637,8 +637,9 @@ export const makeSocket = (config: SocketConfig) => {
 				if (lid) await signalRepository.migrateSession(pn, lid)
 				unmoved.delete(pn)
 			})
-		// all at once, so one that fails doesn't keep the others from moving
-		await Promise.all(moves)
+		// All at once, so one that fails doesn't keep the others from moving. The list waits for all of them, as a
+		// transaction around it would lose what is moved after its end.
+		for (const move of await Promise.allSettled(moves)) if (move.status === 'rejected') throw move.reason
 	}
 
 	// A later list must see the aliases committed by the previous list. Never put

@@ -573,6 +573,7 @@ describe('onWhatsApp with LIDs and PN-LID resolution (#1522)', () => {
 	it('moves a session with the next list when the move failed, and all others at once', async () => {
 		const { sock, keys, data } = makeTestSocket(noReply)
 		const { set } = keys
+		let secondMoved = false
 		let pairsSaved = () => {}
 
 		const saved = new Promise<void>(resolve => (pairsSaved = resolve))
@@ -586,6 +587,11 @@ describe('onWhatsApp with LIDs and PN-LID resolution (#1522)', () => {
 			.spyOn(sock.signalRepository, 'migrateSession')
 			.mockResolvedValue({ migrated: 1, skipped: 0, total: 1 })
 			.mockRejectedValueOnce(new Error('disk full'))
+			.mockImplementationOnce(async () => {
+				await new Promise(resolve => setTimeout(resolve, 20))
+				secondMoved = true
+				return { migrated: 1, skipped: 0, total: 1 }
+			})
 		const [first, second] = members.map(({ pn, lid }) => [pn, lid])
 		// an app can save sessions itself, without a transaction
 		const session = { '15550000000.0': Buffer.of(1), '15550000001.0': Buffer.of(2) }
@@ -594,6 +600,8 @@ describe('onWhatsApp with LIDs and PN-LID resolution (#1522)', () => {
 		expect(results).toMatchObject([{ reason: { message: 'disk full' } }, { status: 'fulfilled' }])
 		expect(Object.keys(data['lid-mapping']!)).toHaveLength(256)
 		expect(migrate.mock.calls).toEqual([first, second])
+		// also when the list is part of a transaction, which ends with it
+		expect(secondMoved).toBe(true)
 		await sock.learnLIDMappings(members.slice(2))
 		expect(migrate).toHaveBeenCalledTimes(2)
 		await sock.learnLIDMappings(members)
