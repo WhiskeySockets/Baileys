@@ -84,7 +84,7 @@ await sock.sendMessage(jid, { text: 'hello world' })
 
 ### Quote / reply
 
-Pass the original `WAMessage` object as `quoted` in the options to thread a reply beneath it. This works with all message types.
+Pass the original `WAMessage` object as `quoted` in the options to thread a reply beneath it. This works with every message type. A channel post can only quote a post from the same channel, so Baileys leaves out a quote from another chat.
 
 <div className="wa-pictures">
   <Frame caption="Reply">

@@ -98,7 +98,7 @@ export type NativeFlowButton =
 			/** The rows to pick from, in groups. */
 			sections: NativeFlowListSection[]
 	  }
-	/** Not shown on iPhone, Android or WhatsApp Web. Prefer `requestLocation`. */
+	/** Not shown on iPhone, Android or WhatsApp Web. Ask for the location in a text message. */
 	| {
 			type: 'send_location'
 			/** The text on the button. */

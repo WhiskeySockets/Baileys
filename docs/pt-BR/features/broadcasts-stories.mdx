@@ -40,13 +40,13 @@ Opções principais:
 
 | Opção | Descrição |
 | --- | --- |
-| `broadcast` | `true` para habilitar modo de transmissão |
+| `broadcast` | Opcional. Informa ao Baileys que é uma transmissão. O que faz a mensagem virar um Status é o envio para `status@broadcast` |
 | `statusJidList` | Array de JIDs dos contatos que receberão este status |
 | `backgroundColor` | Cor de fundo para status de texto e de voz: `'#1d6ef5'` ou um número como `0xff1d6ef5` |
 | `font` | Estilo de fonte para status de texto |
 
 <Note>
-  `statusJidList` é obrigatório ao publicar em `status@broadcast`. Ele define quais dos seus contatos podem ver o status. Você é responsável por construir e manter essa lista.
+  `statusJidList` é obrigatório ao publicar em `status@broadcast`. Ele define quais dos seus contatos podem ver o status. Você é responsável por construir e manter essa lista. Se ela estiver vazia, o Baileys registra um aviso no log e ninguém vê o Status.
 </Note>
 
 ## Tipos de conteúdo suportados

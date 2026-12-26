@@ -636,7 +636,7 @@ WhatsApp Desktop for Windows runs WhatsApp Web and shares its behavior. WhatsApp
 |---|---|---|---|---|---|
 | Quick replies (`quick_reply`, `replyButtons`) | Renders | Renders | Renders | Renders | Renders |
 | `cta_url` | Renders | Renders | Renders | Renders | Renders |
-| `cta_call` | Renders (click is a no-op in browser) | Renders | Renders | Renders | Renders |
+| `cta_call` | Renders (a click opens a dialog instead of calling) | Renders | Renders | Renders | Renders |
 | `cta_copy` (default `'auto'`, text-only, 1:1) | Renders and copies | Renders and copies (offer button) | Renders and copies (offer button) | Renders and copies (offer button) | Hidden (use a `cta_copy` button with `copyButtonFormat: 'offer'` for Mac) |
 | `cta_copy` (default `'auto'`, with header media, 1:1) | Renders and copies | Renders and copies | Renders and copies | Renders and copies | Hidden (use a `cta_copy` button with `copyButtonFormat: 'wrapped'` for Mac) |
 | `cta_copy` (`copyButtonFormat: 'offer'`, text-only) | Does not render card | Renders and copies | Renders and copies | Renders and copies | Renders and copies |

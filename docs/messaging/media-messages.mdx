@@ -469,7 +469,7 @@ If the optional `audio-decode` package is installed, Baileys computes the wavefo
 
 ### View-once message
 
-Add `viewOnce: true` to any media content object to make the message self-destruct after the recipient views it. This works with images, videos, and audio.
+Add `viewOnce: true` to a photo, video or voice note. The recipient can open a photo or video once, or play a voice note once.
 
 <div className="wa-pictures">
   <Frame caption="View-once photo">
@@ -517,7 +517,7 @@ await sock.sendMessage(
         image: {
             url: './Media/ma_img.png'
         },
-        viewOnce: true, //works with video, audio too
+        viewOnce: true,
         caption: 'hello word'
     }
 )

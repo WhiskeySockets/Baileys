@@ -82,6 +82,8 @@ await sock.sendMessage(jid, { text: 'hello world' })
 
 ### Citação / resposta
 
+Passe o `WAMessage` original como `quoted` nas opções para responder a ele. Funciona com qualquer tipo de mensagem. Uma publicação de canal só pode citar uma publicação do mesmo canal, então o Baileys deixa de fora uma citação de outra conversa.
+
 <div className="wa-pictures">
   <Frame caption="Resposta">
     <Tabs>
