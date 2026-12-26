@@ -2,7 +2,7 @@ import { Boom } from '@hapi/boom'
 import { execFile } from 'child_process'
 import * as Crypto from 'crypto'
 import { once } from 'events'
-import { createReadStream, createWriteStream, promises as fs, type ReadStream, WriteStream } from 'fs'
+import { createReadStream, createWriteStream, promises as fs, WriteStream } from 'fs'
 import { type ClientRequest, OutgoingMessage } from 'http'
 import type { Agent } from 'https'
 import { tmpdir } from 'os'
@@ -1478,7 +1478,8 @@ export const uploadWithNodeHttp = async (
 
 	return new Promise((resolve, reject) => {
 		let afterAnswer: (() => void) | undefined
-		let stream: ReadStream | undefined
+		/** A file in memory is read already. */
+		let hasReadAll = () => true
 		const req = httpModule.request(
 			{
 				hostname: parsedUrl.hostname,
@@ -1499,8 +1500,7 @@ export const uploadWithNodeHttp = async (
 					afterAnswer?.()
 					// a host can answer before it has the whole file, and then nobody needs the rest. After the last
 					// byte the connection can be used again, but its answer can come before `req.writableFinished` is set
-					const hasReadAll = !stream || (stream.bytesRead >= fileSize && !stream.readableLength)
-					const hasSentAll = hasReadAll && !req.writableLength
+					const hasSentAll = hasReadAll() && !req.writableLength
 					if (!hasSentAll) {
 						req.destroy()
 					}
@@ -1557,17 +1557,17 @@ export const uploadWithNodeHttp = async (
 			return
 		}
 
-		const source = createReadStream(filePath)
-		stream = source
+		const stream = createReadStream(filePath)
+		hasReadAll = () => stream.bytesRead >= fileSize && !stream.readableLength
 		// pipe() leaves the source open when the request closes early (timeout, error), so a
 		// stalled upload would keep its file descriptor and buffered data
 		req.on('close', () => {
-			if (!source.readableEnded) {
-				source.destroy()
+			if (!stream.readableEnded) {
+				stream.destroy()
 			}
 		})
-		source.pipe(req)
-		source.on('error', err => {
+		stream.pipe(req)
+		stream.on('error', err => {
 			req.destroy()
 			reject(err)
 		})
