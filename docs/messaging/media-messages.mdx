@@ -18,13 +18,17 @@ Prefer `{ url }` or `{ stream }` over a raw `Buffer`. When you pass a URL, Baile
 ### Image message
 
 <div className="wa-pictures">
-  <Frame caption="Image (Android)">
-    <img className="block dark:hidden" src="/images/messages/image/android-light.webp" alt="A photo of a mug with a caption" width="360" height="259" />
-    <img className="hidden dark:block" src="/images/messages/image/android-dark.webp" alt="A photo of a mug with a caption" width="360" height="259" />
-  </Frame>
-  <Frame caption="Image (WhatsApp Web)">
-    <img className="block dark:hidden" src="/images/messages/image/web-light.webp" alt="A photo of a mug with a caption" width="440" height="306" />
-    <img className="hidden dark:block" src="/images/messages/image/web-dark.webp" alt="A photo of a mug with a caption" width="440" height="306" />
+  <Frame caption="Image">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/image/android-light.webp" alt="A photo of a mug with a caption" width="360" height="259" />
+        <img className="hidden dark:block" src="/images/messages/image/android-dark.webp" alt="A photo of a mug with a caption" width="360" height="259" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/image/web-light.webp" alt="A photo of a mug with a caption" width="440" height="306" />
+        <img className="hidden dark:block" src="/images/messages/image/web-dark.webp" alt="A photo of a mug with a caption" width="440" height="306" />
+      </Tab>
+    </Tabs>
   </Frame>
 </div>
 
@@ -47,13 +51,17 @@ When the image is a progressive JPEG with at least three scans, Baileys computes
 Set `ptv: true` to send the video as a video note (circle video).
 
 <div className="wa-pictures">
-  <Frame caption="Video (Android)">
-    <img className="block dark:hidden" src="/images/messages/video/android-light.webp" alt="A video with a play button and its length" width="360" height="165" />
-    <img className="hidden dark:block" src="/images/messages/video/android-dark.webp" alt="A video with a play button and its length" width="360" height="165" />
-  </Frame>
-  <Frame caption="Video (WhatsApp Web)">
-    <img className="block dark:hidden" src="/images/messages/video/web-light.webp" alt="A video with a play button and its length" width="440" height="213" />
-    <img className="hidden dark:block" src="/images/messages/video/web-dark.webp" alt="A video with a play button and its length" width="440" height="213" />
+  <Frame caption="Video">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/video/android-light.webp" alt="A video with a play button and its length" width="360" height="165" />
+        <img className="hidden dark:block" src="/images/messages/video/android-dark.webp" alt="A video with a play button and its length" width="360" height="165" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/video/web-light.webp" alt="A video with a play button and its length" width="440" height="213" />
+        <img className="hidden dark:block" src="/images/messages/video/web-dark.webp" alt="A video with a play button and its length" width="440" height="213" />
+      </Tab>
+    </Tabs>
   </Frame>
 </div>
 
@@ -172,13 +180,17 @@ if (album) {
 WhatsApp does not support `.gif` files. Send GIFs as `.mp4` videos with the `gifPlayback` flag set to `true`.
 
 <div className="wa-pictures">
-  <Frame caption="GIF (Android)">
-    <img className="block dark:hidden" src="/images/messages/gif/android-light.webp" alt="A GIF with the GIF label" width="360" height="275" />
-    <img className="hidden dark:block" src="/images/messages/gif/android-dark.webp" alt="A GIF with the GIF label" width="360" height="275" />
-  </Frame>
-  <Frame caption="GIF (WhatsApp Web)">
-    <img className="block dark:hidden" src="/images/messages/gif/web-light.webp" alt="A GIF with the GIF label" width="440" height="357" />
-    <img className="hidden dark:block" src="/images/messages/gif/web-dark.webp" alt="A GIF with the GIF label" width="440" height="357" />
+  <Frame caption="GIF">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/gif/android-light.webp" alt="A GIF with the GIF label" width="360" height="275" />
+        <img className="hidden dark:block" src="/images/messages/gif/android-dark.webp" alt="A GIF with the GIF label" width="360" height="275" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/gif/web-light.webp" alt="A GIF with the GIF label" width="440" height="357" />
+        <img className="hidden dark:block" src="/images/messages/gif/web-dark.webp" alt="A GIF with the GIF label" width="440" height="357" />
+      </Tab>
+    </Tabs>
   </Frame>
 </div>
 
@@ -256,13 +268,17 @@ Baileys checks all of this before uploading anything and throws a `Boom` error w
 Send any file as a document. `mimetype` is required, and `fileName` is the name the recipient sees.
 
 <div className="wa-pictures">
-  <Frame caption="Document (Android)">
-    <img className="block dark:hidden" src="/images/messages/document-caption/android-light.webp" alt="A PDF with a preview of its first page, its name, size and a caption" width="360" height="214" />
-    <img className="hidden dark:block" src="/images/messages/document-caption/android-dark.webp" alt="A PDF with a preview of its first page, its name, size and a caption" width="360" height="214" />
-  </Frame>
-  <Frame caption="Document (WhatsApp Web)">
-    <img className="block dark:hidden" src="/images/messages/document-caption/web-light.webp" alt="A PDF with a preview of its first page, its name, size and a caption" width="440" height="223" />
-    <img className="hidden dark:block" src="/images/messages/document-caption/web-dark.webp" alt="A PDF with a preview of its first page, its name, size and a caption" width="440" height="223" />
+  <Frame caption="Document">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/document-caption/android-light.webp" alt="A PDF with a preview of its first page, its name, size and a caption" width="360" height="214" />
+        <img className="hidden dark:block" src="/images/messages/document-caption/android-dark.webp" alt="A PDF with a preview of its first page, its name, size and a caption" width="360" height="214" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/document-caption/web-light.webp" alt="A PDF with a preview of its first page, its name, size and a caption" width="440" height="223" />
+        <img className="hidden dark:block" src="/images/messages/document-caption/web-dark.webp" alt="A PDF with a preview of its first page, its name, size and a caption" width="440" height="223" />
+      </Tab>
+    </Tabs>
   </Frame>
 </div>
 
@@ -303,13 +319,17 @@ The picture can have up to 16 MB. If the previews can't be made within 30 second
 For audio to play correctly across all devices, convert your file with `ffmpeg` before sending. The key flags are `libopus` codec, single channel (`-ac 1`), and `avoid_negative_ts make_zero`.
 
 <div className="wa-pictures">
-  <Frame caption="Audio file (Android)">
-    <img className="block dark:hidden" src="/images/messages/audio/android-light.webp" alt="An audio file with a play button and its length" width="360" height="78" />
-    <img className="hidden dark:block" src="/images/messages/audio/android-dark.webp" alt="An audio file with a play button and its length" width="360" height="78" />
-  </Frame>
-  <Frame caption="Audio file (WhatsApp Web)">
-    <img className="block dark:hidden" src="/images/messages/audio/web-light.webp" alt="An audio file with a play button and its length" width="440" height="88" />
-    <img className="hidden dark:block" src="/images/messages/audio/web-dark.webp" alt="An audio file with a play button and its length" width="440" height="88" />
+  <Frame caption="Audio file">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/audio/android-light.webp" alt="An audio file with a play button and its length" width="360" height="78" />
+        <img className="hidden dark:block" src="/images/messages/audio/android-dark.webp" alt="An audio file with a play button and its length" width="360" height="78" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/audio/web-light.webp" alt="An audio file with a play button and its length" width="440" height="88" />
+        <img className="hidden dark:block" src="/images/messages/audio/web-dark.webp" alt="An audio file with a play button and its length" width="440" height="88" />
+      </Tab>
+    </Tabs>
   </Frame>
 </div>
 
@@ -345,13 +365,17 @@ If you leave out `mimetype`, Baileys reads the type from the file too: MP3, MP4/
 Set `ptt: true` to send the audio as a voice note. Add `convertAudio: true` to have Baileys turn it into the format of WhatsApp's own voice notes.
 
 <div className="wa-pictures">
-  <Frame caption="Voice note (Android)">
-    <img className="block dark:hidden" src="/images/messages/voice-note/android-light.webp" alt="A voice note with the picture of the sender" width="360" height="78" />
-    <img className="hidden dark:block" src="/images/messages/voice-note/android-dark.webp" alt="A voice note with the picture of the sender" width="360" height="78" />
-  </Frame>
-  <Frame caption="Voice note (WhatsApp Web)">
-    <img className="block dark:hidden" src="/images/messages/voice-note/web-light.webp" alt="A voice note with the picture of the sender" width="440" height="88" />
-    <img className="hidden dark:block" src="/images/messages/voice-note/web-dark.webp" alt="A voice note with the picture of the sender" width="440" height="88" />
+  <Frame caption="Voice note">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/voice-note/android-light.webp" alt="A voice note with the picture of the sender" width="360" height="78" />
+        <img className="hidden dark:block" src="/images/messages/voice-note/android-dark.webp" alt="A voice note with the picture of the sender" width="360" height="78" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/voice-note/web-light.webp" alt="A voice note with the picture of the sender" width="440" height="88" />
+        <img className="hidden dark:block" src="/images/messages/voice-note/web-dark.webp" alt="A voice note with the picture of the sender" width="440" height="88" />
+      </Tab>
+    </Tabs>
   </Frame>
 </div>
 
@@ -389,17 +413,29 @@ If the optional `audio-decode` package is installed, Baileys computes the wavefo
 Add `viewOnce: true` to any media content object to make the message self-destruct after the recipient views it. This works with images, videos, and audio.
 
 <div className="wa-pictures">
-  <Frame caption="View-once photo (Android)">
-    <img className="block dark:hidden" src="/images/messages/view-once-image/android-light.webp" alt="A photo that opens once, shown as a small label" width="360" height="78" />
-    <img className="hidden dark:block" src="/images/messages/view-once-image/android-dark.webp" alt="A photo that opens once, shown as a small label" width="360" height="78" />
+  <Frame caption="View-once photo">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/view-once-image/android-light.webp" alt="A photo that opens once, shown as a small label" width="360" height="78" />
+        <img className="hidden dark:block" src="/images/messages/view-once-image/android-dark.webp" alt="A photo that opens once, shown as a small label" width="360" height="78" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/view-once-image/web-light.webp" alt="A photo that opens once, shown as a small label" width="440" height="125" />
+        <img className="hidden dark:block" src="/images/messages/view-once-image/web-dark.webp" alt="A photo that opens once, shown as a small label" width="440" height="125" />
+      </Tab>
+    </Tabs>
   </Frame>
-  <Frame caption="Voice note that plays once (Android)">
-    <img className="block dark:hidden" src="/images/messages/view-once-voice/android-light.webp" alt="A voice note that plays once, shown as a small label" width="360" height="78" />
-    <img className="hidden dark:block" src="/images/messages/view-once-voice/android-dark.webp" alt="A voice note that plays once, shown as a small label" width="360" height="78" />
-  </Frame>
-  <Frame caption="Voice note that plays once (WhatsApp Web)">
-    <img className="block dark:hidden" src="/images/messages/view-once-voice/web-light.webp" alt="A voice note that plays once, shown as a small label" width="440" height="124" />
-    <img className="hidden dark:block" src="/images/messages/view-once-voice/web-dark.webp" alt="A voice note that plays once, shown as a small label" width="440" height="124" />
+  <Frame caption="Voice note that plays once">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/view-once-voice/android-light.webp" alt="A voice note that plays once, shown as a small label" width="360" height="78" />
+        <img className="hidden dark:block" src="/images/messages/view-once-voice/android-dark.webp" alt="A voice note that plays once, shown as a small label" width="360" height="78" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/view-once-voice/web-light.webp" alt="A voice note that plays once, shown as a small label" width="440" height="124" />
+        <img className="hidden dark:block" src="/images/messages/view-once-voice/web-dark.webp" alt="A voice note that plays once, shown as a small label" width="440" height="124" />
+      </Tab>
+    </Tabs>
   </Frame>
 </div>
 

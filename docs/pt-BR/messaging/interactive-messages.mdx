@@ -14,13 +14,17 @@ O WhatsApp criou mensagens interativas para contas comerciais, e cada cliente ap
 `interactive` com `nativeFlow` envia uma `interactiveMessage`. É o formato que o WhatsApp usa nas mensagens comerciais atuais.
 
 <div className="wa-pictures">
-  <Frame caption="Respostas rápidas (Android)">
-    <img className="block dark:hidden" src="/images/messages/quick-replies/android-light.webp" alt="Uma pergunta com dois botões de resposta" width="360" height="195" />
-    <img className="hidden dark:block" src="/images/messages/quick-replies/android-dark.webp" alt="Uma pergunta com dois botões de resposta" width="360" height="195" />
-  </Frame>
-  <Frame caption="Respostas rápidas (WhatsApp Web)">
-    <img className="block dark:hidden" src="/images/messages/quick-replies/web-light.webp" alt="Uma pergunta com dois botões de resposta" width="440" height="192" />
-    <img className="hidden dark:block" src="/images/messages/quick-replies/web-dark.webp" alt="Uma pergunta com dois botões de resposta" width="440" height="192" />
+  <Frame caption="Respostas rápidas">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/quick-replies/android-light.webp" alt="Uma pergunta com dois botões de resposta" width="360" height="195" />
+        <img className="hidden dark:block" src="/images/messages/quick-replies/android-dark.webp" alt="Uma pergunta com dois botões de resposta" width="360" height="195" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/quick-replies/web-light.webp" alt="Uma pergunta com dois botões de resposta" width="440" height="192" />
+        <img className="hidden dark:block" src="/images/messages/quick-replies/web-dark.webp" alt="Uma pergunta com dois botões de resposta" width="440" height="192" />
+      </Tab>
+    </Tabs>
   </Frame>
 </div>
 
@@ -43,21 +47,29 @@ await sock.sendMessage(jid, {
 Botões de ação abrem um link, iniciam uma ligação ou copiam um código. Eles não enviam resposta.
 
 <div className="wa-pictures">
-  <Frame caption="Botão de link (Android)">
-    <img className="block dark:hidden" src="/images/messages/cta-url/android-light.webp" alt="Uma mensagem com um botão que abre um link" width="360" height="109" />
-    <img className="hidden dark:block" src="/images/messages/cta-url/android-dark.webp" alt="Uma mensagem com um botão que abre um link" width="360" height="109" />
+  <Frame caption="Botão de link">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/cta-url/android-light.webp" alt="Uma mensagem com um botão que abre um link" width="360" height="109" />
+        <img className="hidden dark:block" src="/images/messages/cta-url/android-dark.webp" alt="Uma mensagem com um botão que abre um link" width="360" height="109" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/cta-url/web-light.webp" alt="Uma mensagem com um botão que abre um link" width="440" height="115" />
+        <img className="hidden dark:block" src="/images/messages/cta-url/web-dark.webp" alt="Uma mensagem com um botão que abre um link" width="440" height="115" />
+      </Tab>
+    </Tabs>
   </Frame>
-  <Frame caption="Botão de link (WhatsApp Web)">
-    <img className="block dark:hidden" src="/images/messages/cta-url/web-light.webp" alt="Uma mensagem com um botão que abre um link" width="440" height="115" />
-    <img className="hidden dark:block" src="/images/messages/cta-url/web-dark.webp" alt="Uma mensagem com um botão que abre um link" width="440" height="115" />
-  </Frame>
-  <Frame caption="Botão de ligação (Android)">
-    <img className="block dark:hidden" src="/images/messages/cta-call/android-light.webp" alt="Uma mensagem com um botão que inicia uma ligação" width="360" height="109" />
-    <img className="hidden dark:block" src="/images/messages/cta-call/android-dark.webp" alt="Uma mensagem com um botão que inicia uma ligação" width="360" height="109" />
-  </Frame>
-  <Frame caption="Botão de ligação (WhatsApp Web)">
-    <img className="block dark:hidden" src="/images/messages/cta-call/web-light.webp" alt="Uma mensagem com um botão que inicia uma ligação" width="440" height="115" />
-    <img className="hidden dark:block" src="/images/messages/cta-call/web-dark.webp" alt="Uma mensagem com um botão que inicia uma ligação" width="440" height="115" />
+  <Frame caption="Botão de ligação">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/cta-call/android-light.webp" alt="Uma mensagem com um botão que inicia uma ligação" width="360" height="109" />
+        <img className="hidden dark:block" src="/images/messages/cta-call/android-dark.webp" alt="Uma mensagem com um botão que inicia uma ligação" width="360" height="109" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/cta-call/web-light.webp" alt="Uma mensagem com um botão que inicia uma ligação" width="440" height="115" />
+        <img className="hidden dark:block" src="/images/messages/cta-call/web-dark.webp" alt="Uma mensagem com um botão que inicia uma ligação" width="440" height="115" />
+      </Tab>
+    </Tabs>
   </Frame>
 </div>
 
@@ -87,13 +99,17 @@ Por padrão (`copyButtonFormat: 'auto'`), o Baileys resolve isso automaticamente
 - **Dispositivos conectados** (como WhatsApp Web e Windows): recebem a `interactiveMessage` sem envelope com `cta_copy`, então a cópia em um clique funciona tanto para contas normais quanto para contas Business.
 
 <div className="wa-pictures">
-  <Frame caption="Botão de copiar código (Android)">
-    <img className="block dark:hidden" src="/images/messages/copy-code-auto/android-light.webp" alt="Um código de desconto com um botão que o copia" width="360" height="146" />
-    <img className="hidden dark:block" src="/images/messages/copy-code-auto/android-dark.webp" alt="Um código de desconto com um botão que o copia" width="360" height="146" />
-  </Frame>
-  <Frame caption="Botão de copiar código (WhatsApp Web)">
-    <img className="block dark:hidden" src="/images/messages/copy-code-auto/web-light.webp" alt="Um código de desconto com um botão que o copia" width="440" height="143" />
-    <img className="hidden dark:block" src="/images/messages/copy-code-auto/web-dark.webp" alt="Um código de desconto com um botão que o copia" width="440" height="143" />
+  <Frame caption="Botão de copiar código">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/copy-code-auto/android-light.webp" alt="Um código de desconto com um botão que o copia" width="360" height="146" />
+        <img className="hidden dark:block" src="/images/messages/copy-code-auto/android-dark.webp" alt="Um código de desconto com um botão que o copia" width="360" height="146" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/copy-code-auto/web-light.webp" alt="Um código de desconto com um botão que o copia" width="440" height="143" />
+        <img className="hidden dark:block" src="/images/messages/copy-code-auto/web-dark.webp" alt="Um código de desconto com um botão que o copia" width="440" height="143" />
+      </Tab>
+    </Tabs>
   </Frame>
 </div>
 
@@ -115,13 +131,17 @@ Inclua o código também no texto da mensagem (por exemplo, `Your code: SAVE10`)
 Um cartão de oferta tem o título `text` e, ao ser tocado, copia `copyCode` ou abre `url`. Se você definir os dois, vale o `copyCode`. `expirationTime` é opcional e aceita uma `Date` ou milissegundos Unix:
 
 <div className="wa-pictures">
-  <Frame caption="Cartão de oferta (Android)">
-    <img className="block dark:hidden" src="/images/messages/limited-time-offer/android-light.webp" alt="Uma oferta com um botão de link e um botão que copia o código" width="360" height="165" />
-    <img className="hidden dark:block" src="/images/messages/limited-time-offer/android-dark.webp" alt="Uma oferta com um botão de link e um botão que copia o código" width="360" height="165" />
-  </Frame>
-  <Frame caption="Cartão de oferta (WhatsApp Web)">
-    <img className="block dark:hidden" src="/images/messages/limited-time-offer/web-light.webp" alt="Uma oferta com um botão de link e um botão que copia o código" width="440" height="164" />
-    <img className="hidden dark:block" src="/images/messages/limited-time-offer/web-dark.webp" alt="Uma oferta com um botão de link e um botão que copia o código" width="440" height="164" />
+  <Frame caption="Cartão de oferta">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/limited-time-offer/android-light.webp" alt="Uma oferta com um botão de link e um botão que copia o código" width="360" height="165" />
+        <img className="hidden dark:block" src="/images/messages/limited-time-offer/android-dark.webp" alt="Uma oferta com um botão de link e um botão que copia o código" width="360" height="165" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/limited-time-offer/web-light.webp" alt="Uma oferta com um botão de link e um botão que copia o código" width="440" height="164" />
+        <img className="hidden dark:block" src="/images/messages/limited-time-offer/web-dark.webp" alt="Uma oferta com um botão de link e um botão que copia o código" width="440" height="164" />
+      </Tab>
+    </Tabs>
   </Frame>
 </div>
 
@@ -153,9 +173,17 @@ Você pode trocar a estratégia automática por dispositivo usando `nativeFlow.c
 O cabeçalho pode levar uma imagem, um vídeo ou um documento. O Baileys faz o upload como qualquer outra mídia.
 
 <div className="wa-pictures">
-  <Frame caption="Imagem acima dos botões (Android)">
-    <img className="block dark:hidden" src="/images/messages/header-image/android-light.webp" alt="Uma foto acima do texto e de um botão de link" width="360" height="303" />
-    <img className="hidden dark:block" src="/images/messages/header-image/android-dark.webp" alt="Uma foto acima do texto e de um botão de link" width="360" height="303" />
+  <Frame caption="Imagem acima dos botões">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/header-image/android-light.webp" alt="Uma foto acima do texto e de um botão de link" width="360" height="303" />
+        <img className="hidden dark:block" src="/images/messages/header-image/android-dark.webp" alt="Uma foto acima do texto e de um botão de link" width="360" height="303" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/header-image/web-light.webp" alt="Uma foto acima do texto e de um botão de link" width="440" height="366" />
+        <img className="hidden dark:block" src="/images/messages/header-image/web-dark.webp" alt="Uma foto acima do texto e de um botão de link" width="440" height="366" />
+      </Tab>
+    </Tabs>
   </Frame>
 </div>
 
@@ -218,9 +246,17 @@ A própria mensagem não diz qual `bizMode` você escolheu. O Baileys se lembra 
 Um carrossel é uma fileira horizontal de cartões. Cada cartão precisa de um cabeçalho com imagem ou vídeo e de botões próprios (incluindo `quick_reply`, `cta_url` ou `cta_copy`).
 
 <div className="wa-pictures">
-  <Frame caption="Carrossel (Android)">
-    <img className="block dark:hidden" src="/images/messages/carousel/android-light.webp" alt="Uma fileira de cartões, cada um com uma foto e um botão" width="360" height="311" />
-    <img className="hidden dark:block" src="/images/messages/carousel/android-dark.webp" alt="Uma fileira de cartões, cada um com uma foto e um botão" width="360" height="311" />
+  <Frame caption="Carrossel">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/carousel/android-light.webp" alt="Uma fileira de cartões, cada um com uma foto e um botão" width="360" height="311" />
+        <img className="hidden dark:block" src="/images/messages/carousel/android-dark.webp" alt="Uma fileira de cartões, cada um com uma foto e um botão" width="360" height="311" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/carousel/web-light.webp" alt="Uma fileira de cartões, cada um com uma foto e um botão" width="440" height="300" />
+        <img className="hidden dark:block" src="/images/messages/carousel/web-dark.webp" alt="Uma fileira de cartões, cada um com uma foto e um botão" width="440" height="300" />
+      </Tab>
+    </Tabs>
   </Frame>
 </div>
 
@@ -338,21 +374,29 @@ No Baileys 7.2.4, o WhatsApp não entregava listas enviadas com `type="single_se
 </Warning>
 
 <div className="wa-pictures">
-  <Frame caption="Lista (Android)">
-    <img className="block dark:hidden" src="/images/messages/list/android-light.webp" alt="Uma pergunta com um botão que abre a lista" width="360" height="146" />
-    <img className="hidden dark:block" src="/images/messages/list/android-dark.webp" alt="Uma pergunta com um botão que abre a lista" width="360" height="146" />
+  <Frame caption="Lista">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/list/android-light.webp" alt="Uma pergunta com um botão que abre a lista" width="360" height="146" />
+        <img className="hidden dark:block" src="/images/messages/list/android-dark.webp" alt="Uma pergunta com um botão que abre a lista" width="360" height="146" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/list/web-light.webp" alt="Uma pergunta com um botão que abre a lista" width="440" height="127" />
+        <img className="hidden dark:block" src="/images/messages/list/web-dark.webp" alt="Uma pergunta com um botão que abre a lista" width="440" height="127" />
+      </Tab>
+    </Tabs>
   </Frame>
-  <Frame caption="Lista (WhatsApp Web)">
-    <img className="block dark:hidden" src="/images/messages/list/web-light.webp" alt="Uma pergunta com um botão que abre a lista" width="440" height="127" />
-    <img className="hidden dark:block" src="/images/messages/list/web-dark.webp" alt="Uma pergunta com um botão que abre a lista" width="440" height="127" />
-  </Frame>
-  <Frame caption="Lista aberta (Android)">
-    <img className="block dark:hidden" src="/images/messages/list/android-light-open.webp" alt="A lista aberta com três linhas para escolher" width="360" height="405" />
-    <img className="hidden dark:block" src="/images/messages/list/android-dark-open.webp" alt="A lista aberta com três linhas para escolher" width="360" height="405" />
-  </Frame>
-  <Frame caption="Lista aberta (WhatsApp Web)">
-    <img className="block dark:hidden" src="/images/messages/list/web-light-open.webp" alt="A lista aberta com três linhas para escolher" width="440" height="341" />
-    <img className="hidden dark:block" src="/images/messages/list/web-dark-open.webp" alt="A lista aberta com três linhas para escolher" width="440" height="341" />
+  <Frame caption="Lista aberta">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/list/android-light-open.webp" alt="A lista aberta com três linhas para escolher" width="360" height="405" />
+        <img className="hidden dark:block" src="/images/messages/list/android-dark-open.webp" alt="A lista aberta com três linhas para escolher" width="360" height="405" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/list/web-light-open.webp" alt="A lista aberta com três linhas para escolher" width="440" height="341" />
+        <img className="hidden dark:block" src="/images/messages/list/web-dark-open.webp" alt="A lista aberta com três linhas para escolher" width="440" height="341" />
+      </Tab>
+    </Tabs>
   </Frame>
 </div>
 
@@ -381,13 +425,17 @@ await sock.sendMessage(jid, {
 `replyButtons` é um atalho para respostas rápidas de native flow. O Baileys envia como uma `interactiveMessage`, então aparece em todos os clientes.
 
 <div className="wa-pictures">
-  <Frame caption="Botões de resposta (Android)">
-    <img className="block dark:hidden" src="/images/messages/reply-buttons/android-light.webp" alt="Uma pergunta com rodapé e dois botões de resposta" width="360" height="169" />
-    <img className="hidden dark:block" src="/images/messages/reply-buttons/android-dark.webp" alt="Uma pergunta com rodapé e dois botões de resposta" width="360" height="169" />
-  </Frame>
-  <Frame caption="Botões de resposta (WhatsApp Web)">
-    <img className="block dark:hidden" src="/images/messages/reply-buttons/web-light.webp" alt="Uma pergunta com rodapé e dois botões de resposta" width="440" height="187" />
-    <img className="hidden dark:block" src="/images/messages/reply-buttons/web-dark.webp" alt="Uma pergunta com rodapé e dois botões de resposta" width="440" height="187" />
+  <Frame caption="Botões de resposta">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/reply-buttons/android-light.webp" alt="Uma pergunta com rodapé e dois botões de resposta" width="360" height="169" />
+        <img className="hidden dark:block" src="/images/messages/reply-buttons/android-dark.webp" alt="Uma pergunta com rodapé e dois botões de resposta" width="360" height="169" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/reply-buttons/web-light.webp" alt="Uma pergunta com rodapé e dois botões de resposta" width="440" height="187" />
+        <img className="hidden dark:block" src="/images/messages/reply-buttons/web-dark.webp" alt="Uma pergunta com rodapé e dois botões de resposta" width="440" height="187" />
+      </Tab>
+    </Tabs>
   </Frame>
 </div>
 

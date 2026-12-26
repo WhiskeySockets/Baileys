@@ -82,7 +82,6 @@
               {
                 "group": "Messaging",
                 "pages": [
-                  "messaging/message-gallery",
                   "messaging/sending-messages",
                   "messaging/media-messages",
                   "messaging/interactive-messages",
@@ -1002,7 +1001,6 @@
               {
                 "group": "Mensagens",
                 "pages": [
-                  "pt-BR/messaging/message-gallery",
                   "pt-BR/messaging/sending-messages",
                   "pt-BR/messaging/media-messages",
                   "pt-BR/messaging/interactive-messages",

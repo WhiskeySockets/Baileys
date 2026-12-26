@@ -52,13 +52,17 @@ To set `contextInfo` fields yourself, put `contextInfo` in the content, next to 
 The simplest message sends a plain string in the `text` field.
 
 <div className="wa-pictures">
-  <Frame caption="Text (Android)">
-    <img className="block dark:hidden" src="/images/messages/text/android-light.webp" alt="A text message with bold and italic words" width="360" height="67" />
-    <img className="hidden dark:block" src="/images/messages/text/android-dark.webp" alt="A text message with bold and italic words" width="360" height="67" />
-  </Frame>
-  <Frame caption="Text (WhatsApp Web)">
-    <img className="block dark:hidden" src="/images/messages/text/web-light.webp" alt="A text message with bold and italic words" width="440" height="77" />
-    <img className="hidden dark:block" src="/images/messages/text/web-dark.webp" alt="A text message with bold and italic words" width="440" height="77" />
+  <Frame caption="Text">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/text/android-light.webp" alt="A text message with bold and italic words" width="360" height="67" />
+        <img className="hidden dark:block" src="/images/messages/text/android-dark.webp" alt="A text message with bold and italic words" width="360" height="67" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/text/web-light.webp" alt="A text message with bold and italic words" width="440" height="77" />
+        <img className="hidden dark:block" src="/images/messages/text/web-dark.webp" alt="A text message with bold and italic words" width="440" height="77" />
+      </Tab>
+    </Tabs>
   </Frame>
 </div>
 
@@ -165,13 +169,17 @@ Baileys generates the 32-byte `messageSecret`, stores it for decrypting the repl
 Pass a stored `WAMessage` as `forward`. Messages from other people get the "Forwarded" label.
 
 <div className="wa-pictures">
-  <Frame caption="Forwarded message (Android)">
-    <img className="block dark:hidden" src="/images/messages/forwarded/android-light.webp" alt="A message, and below it the same message marked as forwarded" width="360" height="137" />
-    <img className="hidden dark:block" src="/images/messages/forwarded/android-dark.webp" alt="A message, and below it the same message marked as forwarded" width="360" height="137" />
-  </Frame>
-  <Frame caption="Forwarded message (WhatsApp Web)">
-    <img className="block dark:hidden" src="/images/messages/forwarded/web-light.webp" alt="A message, and below it the same message marked as forwarded" width="440" height="111" />
-    <img className="hidden dark:block" src="/images/messages/forwarded/web-dark.webp" alt="A message, and below it the same message marked as forwarded" width="440" height="111" />
+  <Frame caption="Forwarded message">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/forwarded/android-light.webp" alt="A message, and below it the same message marked as forwarded" width="360" height="137" />
+        <img className="hidden dark:block" src="/images/messages/forwarded/android-dark.webp" alt="A message, and below it the same message marked as forwarded" width="360" height="137" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/forwarded/web-light.webp" alt="A message, and below it the same message marked as forwarded" width="440" height="111" />
+        <img className="hidden dark:block" src="/images/messages/forwarded/web-dark.webp" alt="A message, and below it the same message marked as forwarded" width="440" height="111" />
+      </Tab>
+    </Tabs>
   </Frame>
 </div>
 
@@ -206,13 +214,17 @@ if (info.canForward) {
 Send a pin on the map by providing `degreesLatitude` and `degreesLongitude`.
 
 <div className="wa-pictures">
-  <Frame caption="Location (Android)">
-    <img className="block dark:hidden" src="/images/messages/location-place/android-light.webp" alt="A map with a pin, the name of the place and its address" width="360" height="224" />
-    <img className="hidden dark:block" src="/images/messages/location-place/android-dark.webp" alt="A map with a pin, the name of the place and its address" width="360" height="224" />
-  </Frame>
-  <Frame caption="Location (WhatsApp Web)">
-    <img className="block dark:hidden" src="/images/messages/location-place/web-light.webp" alt="A map with a pin, the name of the place and its address" width="440" height="245" />
-    <img className="hidden dark:block" src="/images/messages/location-place/web-dark.webp" alt="A map with a pin, the name of the place and its address" width="440" height="245" />
+  <Frame caption="Location">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/location-place/android-light.webp" alt="A map with a pin, the name of the place and its address" width="360" height="224" />
+        <img className="hidden dark:block" src="/images/messages/location-place/android-dark.webp" alt="A map with a pin, the name of the place and its address" width="360" height="224" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/location-place/web-light.webp" alt="A map with a pin, the name of the place and its address" width="440" height="245" />
+        <img className="hidden dark:block" src="/images/messages/location-place/web-dark.webp" alt="A map with a pin, the name of the place and its address" width="440" height="245" />
+      </Tab>
+    </Tabs>
   </Frame>
 </div>
 
@@ -239,21 +251,29 @@ await sock.sendMessage(jid, { requestLocation: true })
 Build a vCard string and pass it with the contact's `displayName`.
 
 <div className="wa-pictures">
-  <Frame caption="Contact (Android)">
-    <img className="block dark:hidden" src="/images/messages/contact/android-light.webp" alt="A contact card with a Message button" width="360" height="124" />
-    <img className="hidden dark:block" src="/images/messages/contact/android-dark.webp" alt="A contact card with a Message button" width="360" height="124" />
+  <Frame caption="Contact">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/contact/android-light.webp" alt="A contact card with a Message button" width="360" height="124" />
+        <img className="hidden dark:block" src="/images/messages/contact/android-dark.webp" alt="A contact card with a Message button" width="360" height="124" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/contact/web-light.webp" alt="A contact card with a Message button" width="440" height="142" />
+        <img className="hidden dark:block" src="/images/messages/contact/web-dark.webp" alt="A contact card with a Message button" width="440" height="142" />
+      </Tab>
+    </Tabs>
   </Frame>
-  <Frame caption="Contact (WhatsApp Web)">
-    <img className="block dark:hidden" src="/images/messages/contact/web-light.webp" alt="A contact card with a Message button" width="440" height="142" />
-    <img className="hidden dark:block" src="/images/messages/contact/web-dark.webp" alt="A contact card with a Message button" width="440" height="142" />
-  </Frame>
-  <Frame caption="Several contacts (Android)">
-    <img className="block dark:hidden" src="/images/messages/contacts/android-light.webp" alt="A card for two contacts with a View all button" width="360" height="119" />
-    <img className="hidden dark:block" src="/images/messages/contacts/android-dark.webp" alt="A card for two contacts with a View all button" width="360" height="119" />
-  </Frame>
-  <Frame caption="Several contacts (WhatsApp Web)">
-    <img className="block dark:hidden" src="/images/messages/contacts/web-light.webp" alt="A card for two contacts with a View all button" width="440" height="142" />
-    <img className="hidden dark:block" src="/images/messages/contacts/web-dark.webp" alt="A card for two contacts with a View all button" width="440" height="142" />
+  <Frame caption="Several contacts">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/contacts/android-light.webp" alt="A card for two contacts with a View all button" width="360" height="119" />
+        <img className="hidden dark:block" src="/images/messages/contacts/android-dark.webp" alt="A card for two contacts with a View all button" width="360" height="119" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/contacts/web-light.webp" alt="A card for two contacts with a View all button" width="440" height="142" />
+        <img className="hidden dark:block" src="/images/messages/contacts/web-dark.webp" alt="A card for two contacts with a View all button" width="440" height="142" />
+      </Tab>
+    </Tabs>
   </Frame>
 </div>
 
@@ -381,21 +401,29 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 Create a poll with a name, an array of option strings, and the number of options a voter can select. Set `toAnnouncementGroup` to `true` when posting to a community announcement group. Set `allowAddOption` to let other participants add options after the poll is created, or `hideParticipantName` to ask WhatsApp apps to hide voter names in poll results (Baileys still gives you the voters, so hide them yourself if you show the results); either option emits `pollCreationMessageV6` (except in community announcement groups, which keep `pollCreationMessageV2`).
 
 <div className="wa-pictures">
-  <Frame caption="Poll (Android)">
-    <img className="block dark:hidden" src="/images/messages/poll/android-light.webp" alt="A poll with three options where people select one" width="360" height="326" />
-    <img className="hidden dark:block" src="/images/messages/poll/android-dark.webp" alt="A poll with three options where people select one" width="360" height="326" />
+  <Frame caption="Poll">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/poll/android-light.webp" alt="A poll with three options where people select one" width="360" height="326" />
+        <img className="hidden dark:block" src="/images/messages/poll/android-dark.webp" alt="A poll with three options where people select one" width="360" height="326" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/poll/web-light.webp" alt="A poll with three options where people select one" width="440" height="319" />
+        <img className="hidden dark:block" src="/images/messages/poll/web-dark.webp" alt="A poll with three options where people select one" width="440" height="319" />
+      </Tab>
+    </Tabs>
   </Frame>
-  <Frame caption="Poll (WhatsApp Web)">
-    <img className="block dark:hidden" src="/images/messages/poll/web-light.webp" alt="A poll with three options where people select one" width="440" height="319" />
-    <img className="hidden dark:block" src="/images/messages/poll/web-dark.webp" alt="A poll with three options where people select one" width="440" height="319" />
-  </Frame>
-  <Frame caption="Poll with several answers (Android)">
-    <img className="block dark:hidden" src="/images/messages/poll-multiple/android-light.webp" alt="A poll with three options where people select one or more" width="360" height="326" />
-    <img className="hidden dark:block" src="/images/messages/poll-multiple/android-dark.webp" alt="A poll with three options where people select one or more" width="360" height="326" />
-  </Frame>
-  <Frame caption="Poll with several answers (WhatsApp Web)">
-    <img className="block dark:hidden" src="/images/messages/poll-multiple/web-light.webp" alt="A poll with three options where people select one or more" width="440" height="319" />
-    <img className="hidden dark:block" src="/images/messages/poll-multiple/web-dark.webp" alt="A poll with three options where people select one or more" width="440" height="319" />
+  <Frame caption="Poll with several answers">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/poll-multiple/android-light.webp" alt="A poll with three options where people select one or more" width="360" height="326" />
+        <img className="hidden dark:block" src="/images/messages/poll-multiple/android-dark.webp" alt="A poll with three options where people select one or more" width="360" height="326" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/poll-multiple/web-light.webp" alt="A poll with three options where people select one or more" width="440" height="319" />
+        <img className="hidden dark:block" src="/images/messages/poll-multiple/web-dark.webp" alt="A poll with three options where people select one or more" width="440" height="319" />
+      </Tab>
+    </Tabs>
   </Frame>
 </div>
 
@@ -483,21 +511,29 @@ Baileys encrypts the vote with the poll's message secret, which it stores when t
 Create an event with a name and a start date. Other fields are optional. Set `call` to `'audio'` or `'video'` to attach a call link; Baileys creates it with `sock.createCallLink`.
 
 <div className="wa-pictures">
-  <Frame caption="Event (Android)">
-    <img className="block dark:hidden" src="/images/messages/event/android-light.webp" alt="An event card with the date, the place and a Respond button" width="360" height="174" />
-    <img className="hidden dark:block" src="/images/messages/event/android-dark.webp" alt="An event card with the date, the place and a Respond button" width="360" height="174" />
+  <Frame caption="Event">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/event/android-light.webp" alt="An event card with the date, the place and a Respond button" width="360" height="174" />
+        <img className="hidden dark:block" src="/images/messages/event/android-dark.webp" alt="An event card with the date, the place and a Respond button" width="360" height="174" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/event/web-light.webp" alt="An event card with the date, the place and a Respond button" width="440" height="192" />
+        <img className="hidden dark:block" src="/images/messages/event/web-dark.webp" alt="An event card with the date, the place and a Respond button" width="440" height="192" />
+      </Tab>
+    </Tabs>
   </Frame>
-  <Frame caption="Event (WhatsApp Web)">
-    <img className="block dark:hidden" src="/images/messages/event/web-light.webp" alt="An event card with the date, the place and a Respond button" width="440" height="192" />
-    <img className="hidden dark:block" src="/images/messages/event/web-dark.webp" alt="An event card with the date, the place and a Respond button" width="440" height="192" />
-  </Frame>
-  <Frame caption="Event details (Android)">
-    <img className="block dark:hidden" src="/images/messages/event/android-light-open.webp" alt="The open event with its description, date, place and guests" width="360" height="800" />
-    <img className="hidden dark:block" src="/images/messages/event/android-dark-open.webp" alt="The open event with its description, date, place and guests" width="360" height="800" />
-  </Frame>
-  <Frame caption="Event details (WhatsApp Web)">
-    <img className="block dark:hidden" src="/images/messages/event/web-light-open.webp" alt="The open event with its description, date, place and guests" width="615" height="532" />
-    <img className="hidden dark:block" src="/images/messages/event/web-dark-open.webp" alt="The open event with its description, date, place and guests" width="615" height="532" />
+  <Frame caption="Event details">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/event/android-light-open.webp" alt="The open event with its description, date, place and guests" width="360" height="800" />
+        <img className="hidden dark:block" src="/images/messages/event/android-dark-open.webp" alt="The open event with its description, date, place and guests" width="360" height="800" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/event/web-light-open.webp" alt="The open event with its description, date, place and guests" width="615" height="532" />
+        <img className="hidden dark:block" src="/images/messages/event/web-dark-open.webp" alt="The open event with its description, date, place and guests" width="615" height="532" />
+      </Tab>
+    </Tabs>
   </Frame>
 </div>
 
@@ -632,13 +668,17 @@ See [Send a group invite message](/features/groups#send-a-group-invite-message) 
 By default, WhatsApp Web does not generate link previews. Baileys can generate them for you, but you must first install the optional dependency:
 
 <div className="wa-pictures">
-  <Frame caption="Link preview (Android)">
-    <img className="block dark:hidden" src="/images/messages/link-preview/android-light.webp" alt="A link with a small picture, a title and a description" width="360" height="170" />
-    <img className="hidden dark:block" src="/images/messages/link-preview/android-dark.webp" alt="A link with a small picture, a title and a description" width="360" height="170" />
-  </Frame>
-  <Frame caption="Link preview (WhatsApp Web)">
-    <img className="block dark:hidden" src="/images/messages/link-preview/web-light.webp" alt="A link with a small picture, a title and a description" width="440" height="168" />
-    <img className="hidden dark:block" src="/images/messages/link-preview/web-dark.webp" alt="A link with a small picture, a title and a description" width="440" height="168" />
+  <Frame caption="Link preview">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/link-preview/android-light.webp" alt="A link with a small picture, a title and a description" width="360" height="170" />
+        <img className="hidden dark:block" src="/images/messages/link-preview/android-dark.webp" alt="A link with a small picture, a title and a description" width="360" height="170" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/link-preview/web-light.webp" alt="A link with a small picture, a title and a description" width="440" height="168" />
+        <img className="hidden dark:block" src="/images/messages/link-preview/web-dark.webp" alt="A link with a small picture, a title and a description" width="440" height="168" />
+      </Tab>
+    </Tabs>
   </Frame>
 </div>
 
