@@ -55,6 +55,8 @@ type E2ESession = {
 type E2ESessionOpts = {
 	jid: string
 	session: E2ESession
+	/** Keeps a working session with the same identity key that is there by now instead of replacing it. */
+	onlyIfMissing?: boolean
 }
 
 /** Encrypts and decrypts messages with the Signal protocol. */
