@@ -3,6 +3,7 @@ import { WAMessageStubType } from '../Types'
 import { getKeyAuthor } from './generics'
 import { makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
+import { TtlCache } from './ttl-cache'
 
 /**
  * Module-level lock used to atomically serialize the idempotency
@@ -27,6 +28,30 @@ export type InboundClaim = {
 	key?: string
 }
 
+/** the caches made here, only their keys can be shortened: an app can fill its own cache, or share it */
+const ownCaches = new WeakSet<CacheStore>()
+
+/**
+ * A cache for the messages one socket handled, which takes less memory for each than others do.
+ *
+ * @param stdTTL - how long a message is remembered, in seconds
+ */
+export const makeHandledMessageCache = (stdTTL: number): CacheStore => {
+	const cache = new TtlCache<boolean>({ stdTTL, shareFlags: true })
+	ownCaches.add(cache)
+	return cache
+}
+
+/**
+ * A sender can reuse one message id in more than one chat, so the chat is part of the key. In a cache of the socket,
+ * the sender is left out if it is the chat, and the lengths tell where the id and the chat end.
+ */
+const makeClaimKey = (cache: CacheStore, { id, remoteJid }: WAMessage['key'], sender: string) =>
+	ownCaches.has(cache)
+		? // not a template, which would keep its parts in memory too
+			[id?.length, remoteJid?.length, id, remoteJid, sender === remoteJid ? '' : sender].join(':')
+		: `${id}:${remoteJid}:${sender}`
+
 /** claim the (msgId, chat, sender) of a message, a CIPHERTEXT stub stays unclaimed so its resent copy goes through */
 export const claimInboundMessage = async (
 	message: WAMessage,
@@ -37,8 +62,7 @@ export const claimInboundMessage = async (
 	if (!processedMessageCache || !message.key?.id) return { duplicate: false }
 
 	const sender = getKeyAuthor(message.key, meId ?? 'me')
-	// a sender can reuse one message id in more than one chat, so the chat is part of the key
-	const key = `${message.key.id}:${message.key.remoteJid}:${sender}`
+	const key = makeClaimKey(processedMessageCache, message.key, sender)
 
 	// Atomic check-and-set under a per-(msgId, chat, sender) lock so two
 	// concurrent duplicates can't both observe an empty cache between

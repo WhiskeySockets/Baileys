@@ -102,6 +102,19 @@ describe('processMessage — idempotency guard (M8)', () => {
 		expect(emittedAll.length).toBe(emitsAfterFirst)
 	})
 
+	it('skips a message that the caller put into the cache, and adds no key', async () => {
+		const chat = '15555550101@s.whatsapp.net'
+		const cache = new NodeCache<boolean>({ stdTTL: 600, useClones: false })
+		cache.set(`x:${chat}:${chat}`, true)
+		const { ctx, emittedAll } = makeContext(cache as unknown as CacheStore)
+		const message = { ...realMessage('x'), key: { id: 'x', remoteJid: chat, fromMe: false } }
+
+		await processMessage(message, ctx as any)
+
+		expect(emittedAll).toEqual([])
+		expect(cache.keys()).toEqual([`x:${chat}:${chat}`])
+	})
+
 	it('different (msgId, sender) pairs are independent', async () => {
 		const cache = new NodeCache<boolean>({ stdTTL: 600, useClones: false }) as unknown as CacheStore
 		const { ctx, emittedAll } = makeContext(cache)

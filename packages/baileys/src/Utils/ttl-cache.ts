@@ -102,9 +102,14 @@ export class TtlCache<V = unknown> implements PossiblyExtendedCacheStore, Expiri
 	private entries: Map<string, Entry<V>> | undefined
 	/** Whether something here can expire. A sweep starts with `false` and finds out again. */
 	private canExpire = false
+	/** The entry of the flag that was set last. Others set in the same moment share it, so it is never changed. */
+	private lastFlag: Entry<V> | undefined
 
-	/** @param options - `stdTTL` in seconds (0 keeps entries until deleted); `updateAgeOnGet` starts the time of an entry again on reads */
-	constructor(private readonly options: { stdTTL: number; updateAgeOnGet?: boolean }) {}
+	/**
+	 * @param options - `stdTTL` in seconds (0 keeps entries until deleted); `updateAgeOnGet` starts the time of an entry
+	 * again on reads; `shareFlags` takes less memory for `true` and `false`, which then stay up to a thousandth longer
+	 */
+	constructor(private readonly options: { stdTTL: number; updateAgeOnGet?: boolean; shareFlags?: boolean }) {}
 
 	get size() {
 		return this.entries?.size ?? 0
@@ -128,17 +133,30 @@ export class TtlCache<V = unknown> implements PossiblyExtendedCacheStore, Expiri
 	/** @param ttl - how long this entry stays, in seconds, instead of `stdTTL` */
 	set<T = V>(key: string, value: T, ttl = this.options.stdTTL) {
 		this.entries ??= new Map()
-		this.entries.set(key, {
-			value: value as unknown as V,
-			expiresAt: ttl > 0 ? performance.now() + ttl * 1000 : Infinity,
-			ttl
-		})
+		const expiresAt = ttl > 0 ? performance.now() + ttl * 1000 : Infinity
+		this.entries.set(key, this.toEntry(value as unknown as V, expiresAt, ttl))
 		if (ttl > 0) {
 			this.canExpire = true
 			startExpiring(this)
 		}
 
 		return true
+	}
+
+	/** With `shareFlags`, flags set one after the other share an entry. One for each would take as much as its key. */
+	private toEntry(value: V, expiresAt: number, ttl: number): Entry<V> {
+		// `updateAgeOnGet` changes entries, so they can't be shared
+		if (!this.options.shareFlags || typeof value !== 'boolean' || this.options.updateAgeOnGet) {
+			return { value, expiresAt, ttl }
+		}
+
+		// Rounded up to a thousandth of the time it stays, so a flag can stay that much longer but never less. With a very
+		// long, very short or fractional time the result can be no number, endless or slightly too low.
+		const rounded = Math.ceil(expiresAt / ttl) * ttl
+		const sharedExpiry = Number.isFinite(rounded) ? Math.max(rounded, expiresAt) : expiresAt
+		const last = this.lastFlag
+		if (last?.value === value && last.expiresAt === sharedExpiry && last.ttl === ttl) return last
+		return (this.lastFlag = { value, expiresAt: sharedExpiry, ttl })
 	}
 
 	del(key: string) {
@@ -217,6 +235,7 @@ export class TtlCache<V = unknown> implements PossiblyExtendedCacheStore, Expiri
 	private releaseIfEmpty() {
 		if (this.entries?.size) return
 		this.entries = undefined
+		this.lastFlag = undefined
 		stopExpiring(this)
 	}
 }

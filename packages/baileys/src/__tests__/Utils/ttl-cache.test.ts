@@ -7,8 +7,8 @@ import { TtlCache } from '../../Utils/ttl-cache'
 
 describe('TtlCache', () => {
 	const caches: TtlCache<unknown>[] = []
-	const makeCache = <V>(stdTTL: number) => {
-		const cache = new TtlCache<V>({ stdTTL })
+	const makeCache = <V>(stdTTL: number, options?: { shareFlags: boolean }) => {
+		const cache = new TtlCache<V>({ stdTTL, ...options })
 		caches.push(cache)
 		return cache
 	}
@@ -49,6 +49,119 @@ describe('TtlCache', () => {
 		jest.advanceTimersByTime(30_000)
 		expect(cache.size).toBe(0)
 		expect(jest.getTimerCount()).toBe(0)
+	})
+
+	it('never expires a flag early, and at most a thousandth of its time late', () => {
+		const cache = makeCache<boolean>(600, { shareFlags: true })
+		const setAt: number[] = []
+		for (let i = 0; i < 200; i++) {
+			cache.set(`${i}`, i % 7 !== 0)
+			setAt.push(performance.now())
+			jest.advanceTimersByTime(97)
+		}
+
+		jest.advanceTimersByTime(600_000 - 200 * 97 - 1)
+		const goneAt: (number | undefined)[] = setAt.map(() => undefined)
+		for (let step = 0; step < 25_000 && goneAt.includes(undefined); step += 10) {
+			for (let i = 0; i < 200; i++) {
+				if (goneAt[i] === undefined && cache.get(`${i}`) === undefined) goneAt[i] = performance.now()
+			}
+
+			jest.advanceTimersByTime(10)
+		}
+
+		for (let i = 0; i < 200; i++) {
+			const stayed = goneAt[i]! - setAt[i]!
+			expect(stayed).toBeGreaterThanOrEqual(600_000)
+			expect(stayed).toBeLessThanOrEqual(600_000 + 600 + 10)
+		}
+	})
+
+	it('gives flags set one after the other the same end, only with shareFlags', () => {
+		jest.advanceTimersByTime(1)
+		const goneTogether = (options?: { shareFlags: boolean }) => {
+			const cache = makeCache<boolean>(600, options)
+			const start = performance.now()
+			cache.set('first', true)
+			jest.advanceTimersByTime(100)
+			cache.set('second', true)
+			// the first one is over by itself, the second one is not
+			jest.advanceTimersByTime(start + 600_000 - performance.now())
+			return [cache.get('first'), cache.get('second')]
+		}
+
+		expect(goneTogether()).toEqual([undefined, true])
+		expect(goneTogether({ shareFlags: true })).toEqual([true, true])
+
+		const cache = makeCache<boolean>(600, { shareFlags: true })
+		for (const key of ['first', 'second']) cache.set(key, true)
+		const entries = (cache as unknown as { entries: Map<string, object> }).entries
+		expect(entries.get('second')).toBe(entries.get('first'))
+	})
+
+	it('changes, renews and deletes one flag without the others set in the same moment', () => {
+		const cache = makeCache<boolean>(10, { shareFlags: true })
+		for (const key of ['changed', 'renewed', 'deleted', 'kept']) cache.set(key, true)
+		cache.set('changed', false)
+		cache.del('deleted')
+		const read = () => ['changed', 'renewed', 'deleted', 'kept'].map(key => cache.get(key))
+		expect(read()).toEqual([false, true, undefined, true])
+
+		jest.advanceTimersByTime(6_000)
+		cache.set('renewed', true)
+		jest.advanceTimersByTime(6_000)
+		expect(read()).toEqual([undefined, true, undefined, undefined])
+	})
+
+	it('renews only the flag that is read with updateAgeOnGet', () => {
+		const cache = new TtlCache<boolean>({ stdTTL: 10, updateAgeOnGet: true, shareFlags: true })
+		caches.push(cache)
+		cache.set('read', true)
+		cache.set('other', true)
+		jest.advanceTimersByTime(6_000)
+		expect(cache.get('read')).toBe(true)
+		jest.advanceTimersByTime(6_000)
+		expect([cache.get('read'), cache.get('other')]).toEqual([true, undefined])
+	})
+
+	it('keeps a flag with a time of its own apart from the others', () => {
+		const cache = makeCache<boolean>(10, { shareFlags: true })
+		cache.set('short', true, 1)
+		cache.set('usual', true)
+		cache.set('forever', true, 0)
+		jest.advanceTimersByTime(2_000)
+		expect([cache.get('short'), cache.get('usual'), cache.get('forever')]).toEqual([undefined, true, true])
+		jest.advanceTimersByTime(20_000)
+		expect([cache.get('usual'), cache.get('forever')]).toEqual([undefined, true])
+	})
+
+	it.each([
+		['a fraction of a second', 0.7, 19.6],
+		['no end', Infinity, 1],
+		['next to nothing', Number.MIN_VALUE, 1]
+	])('keeps a shared flag for its time and no less, with a time of %s', (_, ttl, now) => {
+		const clock = jest.spyOn(performance, 'now').mockReturnValue(now)
+		const [shared, exact] = [makeCache<boolean>(ttl, { shareFlags: true }), makeCache<boolean>(ttl)]
+		for (const cache of [shared, exact]) cache.set('key', true)
+		const end = now + ttl * 1000
+		// the last number before the end
+		const last = end === Infinity ? Number.MAX_VALUE : end - end * Number.EPSILON
+		for (const time of [now, last]) {
+			clock.mockReturnValue(time)
+			expect([time, shared.get('key')]).toEqual([time, exact.get('key')])
+		}
+
+		clock.mockRestore()
+	})
+
+	it('expires a flag at its time if flags are not shared', () => {
+		const cache = makeCache<boolean>(5)
+		jest.advanceTimersByTime(1)
+		cache.set('key', true)
+		jest.advanceTimersByTime(4_999)
+		expect(cache.get('key')).toBe(true)
+		jest.advanceTimersByTime(1)
+		expect(cache.get('key')).toBeUndefined()
 	})
 
 	it('counts the time from the last write, and keeps entries without a TTL', () => {

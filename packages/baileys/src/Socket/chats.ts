@@ -76,7 +76,7 @@ import {
 } from '../Utils/chat-assignment'
 import { decodeSyncActionData, encodeSyncActionData } from '../Utils/group-history-toggle'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
-import { claimInboundMessage } from '../Utils/message-claim'
+import { claimInboundMessage, makeHandledMessageCache } from '../Utils/message-claim'
 import { MessageSecretStore } from '../Utils/message-secret-store'
 import {
 	applyPrivacyExceptionChanges,
@@ -89,7 +89,6 @@ import {
 } from '../Utils/privacy-exceptions'
 import processMessage from '../Utils/process-message'
 import { buildTcTokenFromJid, readTcToken } from '../Utils/tc-token-utils'
-import { TtlCache } from '../Utils/ttl-cache'
 import { normalizeUserJid } from '../Utils/user-jid'
 import {
 	areJidsSameUser,
@@ -262,9 +261,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	 * typical retry and redelivery windows without keeping entries forever.
 	 * The stored value is meaningless: presence alone marks the message as seen.
 	 */
-	const processedMessageCache: CacheStore = new TtlCache<boolean>({
-		stdTTL: 10 * 60
-	})
+	const processedMessageCache = makeHandledMessageCache(10 * 60)
 
 	/**
 	 * Secrets of messages we send, receive and sync, kept in the key store so
