@@ -876,12 +876,17 @@ describe('encryptedStream', () => {
 	it('encrypts a large Buffer in slices', async () => {
 		const media = Crypto.randomBytes(12 * 1024 * 1024 + 5)
 		const cipher = Crypto.createCipheriv('aes-256-cbc', Buffer.alloc(32), Buffer.alloc(16))
-		const update = jest.spyOn(Object.getPrototypeOf(cipher) as Crypto.Cipher, 'update')
-		let sizes: number[]
+		const prototype = Object.getPrototypeOf(cipher) as { update: (data: Buffer) => Buffer }
+		const original = prototype.update
+		// the slices are freed later, so their sizes are taken here
+		const sizes: number[] = []
+		const update = jest.spyOn(prototype, 'update').mockImplementation(function (this: Crypto.Cipher, data) {
+			sizes.push(data.length)
+			return original.call(this, data)
+		})
 		let result: Awaited<ReturnType<typeof encryptedStream>>
 		try {
 			result = await encryptedStream(media, 'video', { saveOriginalFileIfRequired: true })
-			sizes = update.mock.calls.map(([data]) => (data as unknown as Buffer).length)
 		} finally {
 			update.mockRestore()
 		}

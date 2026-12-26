@@ -2,13 +2,15 @@ import { Boom } from '@hapi/boom'
 import { execFile } from 'child_process'
 import * as Crypto from 'crypto'
 import { once } from 'events'
-import { createReadStream, createWriteStream, promises as fs, WriteStream } from 'fs'
+import { createReadStream, createWriteStream, promises as fs, type ReadStream, WriteStream } from 'fs'
+import type { ClientRequest } from 'http'
 import type { Agent } from 'https'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { proto } from 'protococktail'
 import { pipeline, Readable, Transform } from 'stream'
 import { finished } from 'stream/promises'
+import { TLSSocket } from 'tls'
 import { URL } from 'url'
 import {
 	DEFAULT_ORIGIN,
@@ -57,7 +59,7 @@ import {
 import type { ILogger } from './logger'
 import { getImageProcessingLibrary } from './media-image'
 import { createFirstFrameSidecar, createScansSidecar, createStreamingSidecar } from './media-sidecar'
-import { chunkToBuffer } from './media-stream'
+import { chunkToBuffer, releaseBytes } from './media-stream'
 
 const getTmpFilesDirectory = () => tmpdir()
 
@@ -848,15 +850,19 @@ export const encryptedStream = async (
 	const fileFailed = new Promise<never>((_, reject) => files.forEach(file => file.on('error', reject)))
 	fileFailed.catch(() => {})
 
+	/** Tells whether the data is in the file already; a small amount can still wait in the stream. */
 	const writeTo = async (file: WriteStream, data: Uint8Array) => {
 		if (file.errored) {
 			throw file.errored
 		}
 
 		// Handle backpressure: if write returns false, wait for drain
-		if (!file.write(data)) {
-			await once(file, 'drain')
+		if (file.write(data)) {
+			return false
 		}
+
+		await once(file, 'drain')
+		return true
 	}
 
 	let fileLength = 0
@@ -874,7 +880,9 @@ export const encryptedStream = async (
 		hmac.update(buff)
 		firstFrameSidecarBuilder?.feedCipher(buff)
 		streamingSidecarBuilder?.update(buff)
-		await writeTo(encFileWriteStream, buff)
+		if (await writeTo(encFileWriteStream, buff)) {
+			releaseBytes(buff)
+		}
 	}
 
 	// A Buffer comes as one chunk. In slices, a large one doesn't block everything else for as long as its
@@ -894,6 +902,7 @@ export const encryptedStream = async (
 		await onChunk(aes.update(slice))
 	}
 
+	const copies: Buffer[] = []
 	const encryptChunks = async () => {
 		let sliceStart = performance.now()
 		for await (const chunk of stream) {
@@ -912,6 +921,10 @@ export const encryptedStream = async (
 				await encryptSlice(data)
 			} else {
 				const content = isPrivateCopy ? data : Buffer.from(data)
+				if (!isPrivateCopy) {
+					copies.push(content)
+				}
+
 				for (let off = 0; off < data.length; off += ENCRYPT_SLICE_SIZE) {
 					const end = Math.min(off + ENCRYPT_SLICE_SIZE, data.length)
 					await encryptSlice(content.subarray(off, end))
@@ -944,6 +957,7 @@ export const encryptedStream = async (
 		// Wait for write streams to fully flush to disk
 		// This helps reduce memory pressure by allowing OS to release buffers
 		await Promise.all(files.map(file => finished(file)))
+		copies.forEach(releaseBytes)
 
 		const scansDetails = await scansSidecarBuilder?.finalize(fileLength, encFilePath)
 
@@ -1382,6 +1396,25 @@ export type UploadParams = {
 // host kept sendMessage pending forever and the next host was never tried.
 const DEFAULT_UPLOAD_IDLE_TIMEOUT_MS = 60_000
 
+/** `stream.pipe(req)` that frees each chunk once it is sent, if only our own request can hold it. */
+const sendFile = (stream: ReadStream, req: ClientRequest) => {
+	stream.on('data', chunk => {
+		const sent = (error?: Error | null) => {
+			// the socket of a custom agent or of a tool that records requests may keep the chunk
+			const socket = req.socket && Object.getPrototypeOf(req.socket) === TLSSocket.prototype ? req.socket : undefined
+			if (!error && socket && !Object.prototype.hasOwnProperty.call(socket, 'write')) {
+				releaseBytes(chunk as Buffer)
+			}
+		}
+
+		if (!req.write(chunk, sent)) {
+			stream.pause()
+			req.once('drain', () => stream.resume())
+		}
+	})
+	stream.on('end', () => req.end())
+}
+
 /**
  * Uploads a file without loading it into memory. Works on Node.js and Bun.
  *
@@ -1464,7 +1497,7 @@ export const uploadWithNodeHttp = async (
 				stream.destroy()
 			}
 		})
-		stream.pipe(req)
+		sendFile(stream, req)
 		stream.on('error', err => {
 			req.destroy()
 			reject(err)
