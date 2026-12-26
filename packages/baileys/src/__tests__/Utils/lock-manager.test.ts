@@ -9,11 +9,18 @@
  *   - duplicate refs in a withLocks call are coalesced (acquired once);
  *   - throws inside work do not leak lock state.
  */
-import { makeLockManager } from '../../Utils/lock-manager'
+import { type LockManager, makeLockManager } from '../../Utils/lock-manager'
 
 const delay = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 
 describe('makeLockManager', () => {
+	it('accepts a lock manager that only implements the 7.3.0 methods', async () => {
+		const { withLock, withLocks, isLocked } = makeLockManager()
+		const legacy: LockManager = { withLock, withLocks, isLocked }
+		const ref = { namespace: 'session', id: 'alice' }
+		await legacy.withLock(ref, () => expect(legacy.isLocked(ref)).toBe(true))
+	})
+
 	it('serializes work on the same ref', async () => {
 		const locks = makeLockManager()
 		let active = 0
@@ -254,12 +261,12 @@ describe('makeLockManager', () => {
 				order.push('failed')
 				throw new Error('store is down')
 			})
-			expect(refs.map(locks.isFree)).toEqual([false, false, false])
+			expect(refs.map(ref => locks.isFree?.(ref))).toEqual([false, false, false])
 			const singles = refs.map(ref => locks.withLock(ref, async () => order.push(ref.id)))
 			await expect(failing).rejects.toThrow('store is down')
 			await Promise.all(singles)
 			expect(order).toEqual(['failed', 'a', 'b', 'c'])
-			expect(refs.map(locks.isFree)).toEqual([true, true, true])
+			expect(refs.map(ref => locks.isFree?.(ref))).toEqual([true, true, true])
 			expect(refs.map(locks.isLocked)).toEqual([false, false, false])
 		})
 
@@ -289,7 +296,7 @@ describe('makeLockManager', () => {
 					)
 				})
 				await Promise.all(calls)
-				expect(['a', 'b', 'c', 'd', 'e'].every(id => locks.isFree({ namespace: 'session', id }))).toBe(true)
+				expect(['a', 'b', 'c', 'd', 'e'].every(id => locks.isFree?.({ namespace: 'session', id }))).toBe(true)
 			}
 		})
 

@@ -97,7 +97,7 @@ export function makeCacheableSignalKeyStore(
 		for (const id of ids) {
 			const ref = { namespace: type, id }
 			const key = getUniqueId(type, id)
-			if (!_cache && cacheLocks.isFree(ref)) whileFree(id, key)
+			if (!_cache && cacheLocks.isFree?.(ref)) whileFree(id, key)
 			else waiting.push(cacheLocks.withLock(ref, () => whileLocked(id, key)))
 		}
 
