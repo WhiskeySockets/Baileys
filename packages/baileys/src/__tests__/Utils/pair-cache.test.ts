@@ -124,7 +124,8 @@ describe('PairCache', () => {
 		for (let k = 1; k <= 5_000; k += 2) cache.get(`pn:${k}`)
 		const budget = { remaining: 100 }
 		let pauses = 0
-		for (const _ of cache.expire(performance.now() + 15_000, budget)) {
+		const sweep = cache.expire(performance.now() + 15_000, budget)
+		while (!sweep.next().done) {
 			budget.remaining = 100
 			// changes in a pause
 			if (++pauses === 5) cache.set('pn:9999', '7')
