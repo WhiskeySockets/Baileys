@@ -979,6 +979,8 @@ export const makeSocket = (config: SocketConfig) => {
 		// them as "uploaded" prematurely and orphaning them).
 		let pendingNode: BinaryNode | undefined
 		let pendingCommit: Partial<AuthenticationCreds> | undefined
+		/** also true if an earlier upload left keys behind that the server didn't confirm */
+		let mayHaveArrived = creds.nextPreKeyId > creds.firstUnuploadedPreKeyId
 
 		const uploadLogic = async (retryCount: number): Promise<void> => {
 			logger.info({ count, retryCount }, 'uploading pre-keys')
@@ -1048,9 +1050,9 @@ export const makeSocket = (config: SocketConfig) => {
 				// `pendingNode` + `pendingCommit` are preserved so the retry
 				// uses the SAME node (same key range) — the keys are already
 				// in the store; the server just hasn't acknowledged them.
-				// Without an answer it may have them though, so they are read again before the retry: a batch with a missing
-				// key is not sent a second time.
-				if (typeof (uploadError as Boom).data !== 'number') pendingNode = undefined
+				// If this try or an earlier one got no answer, the keys are read again before each retry.
+				if (typeof (uploadError as Boom).data !== 'number') mayHaveArrived = true
+				if (mayHaveArrived) pendingNode = undefined
 				if (retryCount < 3 && isCurrent()) {
 					const backoffDelay = Math.min(1000 * Math.pow(2, retryCount), 10000)
 					logger.info(`Retrying pre-key upload in ${backoffDelay}ms`)
@@ -1125,8 +1127,11 @@ export const makeSocket = (config: SocketConfig) => {
 				const { exists, currentPreKeyId } = await verifyCurrentPreKeyExists()
 				if (exists || currentPreKeyId === 0) {
 					logger.info({ preKeyCount, currentPreKeyId }, 'pre-key validation passed')
-					if (creds.preKeyUploadPending && generation === connectionGeneration) {
-						ev.emit('creds.update', { preKeyUploadPending: false })
+					// an upload that started during the read clears it once the server confirms
+					const isUploading = preKeyUpload?.connection === generation
+					if (creds.preKeyUploadPending && !isUploading && generation === connectionGeneration) {
+						// the server has these keys, so the next upload makes new ones
+						ev.emit('creds.update', { preKeyUploadPending: false, firstUnuploadedPreKeyId: creds.nextPreKeyId })
 					}
 
 					return
