@@ -217,7 +217,8 @@ export const decrypt = async (
 		'receiving',
 		async (snapshot, handle) => {
 			if (type === 'msg') return decryptWhisperWithSnapshot(snapshot, handle, ciphertext)
-			// a peer sends these until our first reply, so most come with a session that is there already
+			// a peer sends these until our first reply, so most come with a session that is there already. A 6.x row that
+			// can't be read is gone from the snapshot when this runs again
 			if (!snapshot.session && !snapshot.legacySession) await options.beforeHandshake?.()
 			try {
 				return await decryptPreKeyWithSnapshot(snapshot, handle, ciphertext)
@@ -230,6 +231,7 @@ export const decrypt = async (
 					{ address: addressToString(address) },
 					'stored session is unreadable, rebuilding from the prekey message'
 				)
+				await options.beforeHandshake?.()
 				return decryptPreKeyWithSnapshot({ ...snapshot, session: undefined }, handle, ciphertext)
 			}
 		},

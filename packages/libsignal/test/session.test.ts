@@ -199,12 +199,27 @@ describe('errors', () => {
 		const bob = new Party('bob')
 		await processPreKeyBundle(alice.store(), bobAddress, bob.bundle(1))
 		bob.sessions.set('alice.1', { _sessions: { broken: { indexInfo: {} } }, version: 'v1' } as never)
-		const warnings: string[] = []
-		const logger = { warn: (_: object, msg: string) => warnings.push(msg) }
+		const calls: string[] = []
+		const logger = { warn: (_: object, msg: string) => calls.push(msg) }
+		const beforeHandshake = () => void calls.push('handshake')
 
 		const opener = await encrypt(alice.store(), bobAddress, text('fresh'))
-		expect(read(await decrypt(bob.store(), aliceAddress, opener, { logger }))).toBe('fresh')
-		expect(warnings).toContain('stored session is unreadable, treating it as absent')
+		expect(read(await decrypt(bob.store(), aliceAddress, opener, { logger, beforeHandshake }))).toBe('fresh')
+		expect(calls).toEqual(['stored session is unreadable, treating it as absent', 'handshake'])
+	})
+
+	it('replaces an unreadable native row with the session of a pkmsg and logs it', async () => {
+		const alice = new Party('alice')
+		const bob = new Party('bob')
+		await processPreKeyBundle(alice.store(), bobAddress, bob.bundle(1))
+		bob.sessions.set('alice.1', new Uint8Array([0xff, 0xff, 0xff]))
+		const calls: string[] = []
+		const logger = { warn: (_: object, msg: string) => calls.push(msg) }
+		const beforeHandshake = () => void calls.push('handshake')
+
+		const opener = await encrypt(alice.store(), bobAddress, text('fresh'))
+		expect(read(await decrypt(bob.store(), aliceAddress, opener, { logger, beforeHandshake }))).toBe('fresh')
+		expect(calls).toEqual(['stored session is unreadable, rebuilding from the prekey message', 'handshake'])
 	})
 
 	it('calls beforeHandshake only when a session starts, and waits for it', async () => {
