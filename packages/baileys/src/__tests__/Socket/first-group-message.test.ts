@@ -339,12 +339,17 @@ describe('the first message to a large group', () => {
 		state.members = others.map(({ jid }) => jid)
 		const first = send('one')
 		await halfway()
-		const change = (tag: string, jid: string, id: string) =>
-			sock.ws.emit('CB:notification', {
+		const change = (tag: string, jid: string, id: string) => {
+			const node = {
 				tag: 'notification',
 				attrs: { id, from: GROUP, type: 'w:gp2', t: '1', participant: others[0]!.jid },
 				content: [{ tag, attrs: {}, content: [{ tag: 'participant', attrs: { jid } }] }]
-			})
+			}
+			// a connection emits both for a stanza
+			sock.ws.emit('CB:notification,type:w:gp2', node)
+			sock.ws.emit('CB:notification', node)
+		}
+
 		const left = others.at(-1)!
 		change('add', late.jid, 'n1')
 		change('remove', left.jid, 'n2')
