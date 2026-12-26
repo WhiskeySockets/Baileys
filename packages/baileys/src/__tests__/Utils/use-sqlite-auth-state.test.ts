@@ -212,6 +212,23 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			return Faulty
 		}
 
+		it('opens a new file that another process is creating', async () => {
+			let refusals = 3
+			// SQLite answers this at once instead of waiting for `busy_timeout`
+			await failOn(sql => (sql.includes('journal_mode') && refusals-- > 0 ? 'database is locked' : undefined))
+			const { saveCreds, close } = await useSqliteAuthState({ dbPath: ':memory:' })
+			await saveCreds()
+			close()
+			expect(refusals).toBeLessThan(0)
+		})
+
+		it('gives any other error at once', async () => {
+			let tries = 0
+			await failOn(sql => (sql.includes('journal_mode') && ++tries ? 'disk I/O error' : undefined))
+			await expect(useSqliteAuthState({ dbPath: ':memory:' })).rejects.toThrow('disk I/O error')
+			expect(tries).toBe(1)
+		})
+
 		// better-sqlite3 runs its own COMMIT and ROLLBACK, which a test can't make fail
 		const itBuiltIn = driver === 'better-sqlite3' ? it.skip : it
 		itBuiltIn.each(['own', 'given'])('never reports a change as saved after one it could not undo (%s)', async kind => {

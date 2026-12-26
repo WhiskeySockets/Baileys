@@ -452,7 +452,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 
 		// WAL mode allows concurrent reads alongside a single writer; matches
 		// what SQLite recommends for read-heavy workloads with sporadic writes.
-		db.exec('PRAGMA journal_mode = WAL')
+		await enableWal(db)
 		db.exec('PRAGMA synchronous = NORMAL')
 
 		db.exec(CREATE_SCHEMA_SQL)
