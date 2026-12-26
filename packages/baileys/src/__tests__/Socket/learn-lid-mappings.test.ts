@@ -5,6 +5,7 @@ import type { LIDMapping, SignalDataSet, SignalDataTypeMap, SignalKeyStore, Sock
 import type { SignalRepositoryWithLIDStore } from '../../Types/Signal'
 import { initAuthCreds, makeCacheableSignalKeyStore } from '../../Utils/auth-utils'
 import { BufferJSON } from '../../Utils/generics'
+import { locksOf } from '../../Utils/lock-manager'
 import { openSqliteAuthStore, useSqliteAuthState } from '../../Utils/use-sqlite-auth-state'
 import fixture from '../fixtures/legacy-session-rc9.json'
 
@@ -157,6 +158,39 @@ describe('saving the pairs of a member list', () => {
 		expect(data.session![`${pnRow(i)}.0`]).toBeUndefined()
 	}
 
+	it.each(['set', 'del'])('evicts both contacts when cache.%s rejects after the commit', async method => {
+		const { keys, data } = await connect(2)
+		const ids = [0, 1].map(i => `${pnRow(i)}.0`)
+		const values = new Map<string, unknown>()
+		let armed = false
+		const rejectOnce = (op: string, key: string) => {
+			if (armed && op === method && key.startsWith('session.')) {
+				armed = false
+				throw new Error('cache unavailable')
+			}
+		}
+
+		const cached = makeCacheableSignalKeyStore(keys, logger, {
+			get: <T>(key: string) => values.get(key) as T | undefined,
+			set: async (key, value) => {
+				rejectOnce('set', key)
+				values.set(key, value)
+			},
+			del: async key => {
+				rejectOnce('del', key)
+				values.delete(key)
+			},
+			flushAll: () => values.clear()
+		})
+		const { sock } = await connect(0, { keys: cached })
+		expect(Object.keys(await cached.get('session', ids))).toHaveLength(2)
+		armed = true
+		await expect(sock.learnLIDMappings([pair(0), pair(1)])).rejects.toThrow('cache unavailable')
+		expectMoved(data, 0)
+		expectMoved(data, 1)
+		expect(await cached.get('session', ids)).toEqual({})
+	})
+
 	it('removes the old pair when another socket on the same store changes one while the list is read', async () => {
 		const { sock, data, hooks, keys } = await connect(0)
 		const { sock: other } = await connect(0, { keys })
@@ -202,6 +236,17 @@ describe('saving the pairs of a member list', () => {
 		await sock.learnLIDMappings([pair(0, 300), pair(1)])
 		expect(data['lid-mapping']).toMatchObject({ [pnRow(0)]: lidRow(300), [`${lidRow(300)}_reverse`]: pnRow(0) })
 		expect(data['lid-mapping']![`${lidRow(0)}_reverse`]).toBeUndefined()
+	})
+
+	it('moves contacts separately when the lock manager cannot tell whether a record is free', async () => {
+		const { sock, data, writes } = await connect(2)
+		const locks = locksOf.get(sock.authState.keys)!
+		Reflect.deleteProperty(locks, 'isFree')
+
+		await sock.learnLIDMappings([pair(0), pair(1)])
+		expectMoved(data, 0)
+		expectMoved(data, 1)
+		expect(writes.filter(write => write.session)).toHaveLength(2)
 	})
 
 	it('moves one contact at a time in a store that may save a part', async () => {

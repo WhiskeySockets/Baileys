@@ -189,37 +189,37 @@ export function makeCacheableSignalKeyStore(
 				// Durable store FIRST. If it throws, nobody knows what was
 				// saved: a connection can be lost after the save. So the
 				// records leave the cache, and the next `get` asks the store.
+				let updated = 0
 				try {
 					await store.set(data)
+					// The store may not have the new values any more, so the next `get` asks it.
+					if (clears !== clearsBefore) {
+						await forget()
+						return
+					}
+
+					for (const type in data) {
+						for (const id in data[type as keyof SignalDataTypeMap]) {
+							const value = data[type as keyof SignalDataTypeMap]![id]
+							// `null` is the delete sentinel — evict rather than
+							// caching `null`. Otherwise the read path (post-
+							// tombstone filter) would treat the slot as a cache
+							// hit and short-circuit the store lookup, masking
+							// any later writes from sibling adapters until TTL.
+							if (value === null || value === undefined) {
+								removals++
+								await cache.del(getUniqueId(type, id))
+							} else {
+								await cache.set(getUniqueId(type, id), value)
+							}
+
+							updated += 1
+						}
+					}
 				} catch (error) {
+					// A custom cache can also fail partway through an already committed batch.
 					await forget()
 					throw error
-				}
-
-				// The store may not have the new values any more, so the next `get` asks it.
-				if (clears !== clearsBefore) {
-					await forget()
-					return
-				}
-
-				let updated = 0
-				for (const type in data) {
-					for (const id in data[type as keyof SignalDataTypeMap]) {
-						const value = data[type as keyof SignalDataTypeMap]![id]
-						// `null` is the delete sentinel — evict rather than
-						// caching `null`. Otherwise the read path (post-
-						// tombstone filter) would treat the slot as a cache
-						// hit and short-circuit the store lookup, masking
-						// any later writes from sibling adapters until TTL.
-						if (value === null || value === undefined) {
-							removals++
-							await cache.del(getUniqueId(type, id))
-						} else {
-							await cache.set(getUniqueId(type, id), value)
-						}
-
-						updated += 1
-					}
 				}
 
 				// a cache that was passed in can take its time

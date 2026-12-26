@@ -285,7 +285,7 @@ export function makeLibSignalRepository(
 	 */
 	const moveSessions: SessionGroupMover = async pairs => {
 		const locks = locksOf.get(auth.keys)
-		if (!locks || !sqliteStores.has(auth.keys) || parsedKeys.isInTransaction()) return pairs
+		if (!locks?.isFree || !sqliteStores.has(auth.keys) || parsedKeys.isInTransaction()) return pairs
 		// an app that replaced how a pair is saved still gets each one
 		if (lidMapping.storeLIDPNMappings !== pairSaves.original) return pairs
 
@@ -312,7 +312,7 @@ export function makeLibSignalRepository(
 
 			// No `await` between here and the transaction: all its locks are free, so it takes them at once.
 			const free = locks.isFree(PAIRS_LOCK)
-				? moves.filter(({ records }) => records.every(({ type, id }) => locks.isFree({ namespace: type, id })))
+				? moves.filter(({ records }) => records.every(({ type, id }) => locks.isFree?.({ namespace: type, id })))
 				: []
 			const done = free.length ? await moveFree(free) : new Set()
 			for (const pair of group) if (!done.has(pair)) alone.add(pair)
