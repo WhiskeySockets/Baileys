@@ -407,8 +407,11 @@ export const addTransactionCapability = (
 	const watch = createStoreWatchdog(logger)
 	const readStore: SignalKeyStore['get'] = async (type, ids) => watch('get', [type], state.get(type, ids))
 	const preKeyManager = new PreKeyManager({ get: readStore, set: data => state.set(data) }, logger)
-	/** the locks of each `transactWith` and plain `set` that waits or runs right now */
-	const inUse = new Set<LockRef[]>()
+	/**
+	 * The locks of each `transactWith` and plain `set` that waits or runs right now. Every message adds and removes some, so
+	 * this is an array and not a Set, and the empty one stays: neither has to make a new table each time.
+	 */
+	const inUse: LockRef[][] = [[]]
 	/** for each session watch: the users whose sessions may have changed since it began */
 	const watches = new Set<Set<string>>()
 	const addUsers = (users: Set<string>, refs: LockRef[]) => {
@@ -418,8 +421,14 @@ export const addTransactionCapability = (
 	}
 
 	const noteUse = (refs: LockRef[]) => {
-		inUse.add(refs)
-		for (const users of watches) addUsers(users, refs)
+		inUse.push(refs)
+		if (watches.size) for (const users of watches) addUsers(users, refs)
+	}
+
+	/** Call it once for all that `noteUse` was called with. */
+	const noteEnd = (refs: LockRef[]) => {
+		const last = inUse.pop()!
+		if (last !== refs) inUse[inUse.indexOf(refs)] = last
 	}
 
 	/**
@@ -432,21 +441,24 @@ export const addTransactionCapability = (
 	/**
 	 * Commit transaction with retries
 	 */
-	async function commitWithRetry(mutations: SignalDataSet): Promise<void> {
-		if (Object.keys(mutations).length === 0) {
+	function commitWithRetry(mutations: SignalDataSet): Promise<void> | undefined {
+		const types = Object.keys(mutations)
+		if (types.length === 0) {
 			logger.trace('no mutations in transaction')
 			return
 		}
 
 		logger.trace('committing transaction')
-		await retryCommit(() => watch('set', Object.keys(mutations), state.set(mutations)))
-		logger.trace({ mutationCount: Object.keys(mutations).length }, 'committed transaction')
+		// Not awaited here, as this runs for every message and one async function around the save is enough.
+		return retryCommit(types.length, () => watch('set', types, state.set(mutations)))
 	}
 
-	async function retryCommit<T>(save: () => Promise<T>): Promise<T | undefined> {
+	async function retryCommit<T>(mutationCount: number, save: () => Promise<T>): Promise<T | undefined> {
 		for (let attempt = 0; attempt < maxCommitRetries; attempt++) {
 			try {
-				return await save()
+				const saved = await save()
+				logger.trace({ mutationCount }, 'committed transaction')
+				return saved
 			} catch (error) {
 				const retriesLeft = maxCommitRetries - attempt - 1
 				logger.warn(`failed to commit mutations, retries left=${retriesLeft}`)
@@ -555,7 +567,7 @@ export const addTransactionCapability = (
 				try {
 					await saving
 				} finally {
-					inUse.delete(sessionRefs)
+					noteEnd(sessionRefs)
 				}
 
 				return
@@ -667,7 +679,7 @@ export const addTransactionCapability = (
 					try {
 						return await work()
 					} finally {
-						inUse.delete(lockRefs)
+						noteEnd(lockRefs)
 						for (const k of newLockKeys) existing.heldLocks.delete(k)
 					}
 				}
@@ -695,7 +707,7 @@ export const addTransactionCapability = (
 					logger.error({ err }, 'transactWith failed, rolling back')
 					throw err
 				} finally {
-					inUse.delete(lockRefs)
+					noteEnd(lockRefs)
 				}
 			})
 		},
@@ -739,7 +751,7 @@ export const addTransactionCapability = (
 		if (isInTransaction()) return
 		return locks().withLock({ namespace: LEGACY_NAMESPACE, id: 'lid-mapping' }, async () => {
 			const insert = memberInsert(state)
-			if (insert) return retryCommit(() => insert(members))
+			if (insert) return retryCommit(1, () => insert(members))
 		})
 	})
 }
