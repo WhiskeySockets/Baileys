@@ -66,9 +66,12 @@ const makeStore = () => {
 		rows,
 		reads,
 		/** fails the calls it returns an error for */
+		/** what every call waits for */
+		wait: undefined as (() => Promise<void>) | undefined,
 		fail: undefined as ((call: { get?: string; set?: SignalDataSet }) => Error | undefined) | undefined,
 		keys: {
 			get: async (type: string, ids: string[]) => {
+				await store.wait?.()
 				const error = store.fail?.({ get: type })
 				if (error) throw error
 				reads.push(...ids.map(id => `${type} ${id}`))
@@ -349,6 +352,110 @@ describe('messages of a contact whose LID is known', () => {
 		await deliver(phoneByNumber, await contact.enc('third'))
 		expect(seen).toEqual(['first', 'second', 'third'])
 		expect(store.rows.has(sessionRow(PN))).toBe(false)
+	})
+
+	it('move a session that appears at the number later for messages of two chats at once', async () => {
+		const { store, start, meet, savePair } = setup({ withCache: false })
+		await savePair()
+		const before = await meet(atLid(''))
+		const { seen, deliver } = start()
+		await deliver(phoneByNumber, await before.enc('first'))
+
+		// as another process does that didn't know the pair yet
+		store.rows.delete(sessionRow(`${LID}_1`))
+		store.rows.delete(`lid-mapping ${PN}`)
+		const contact = await meet(atPn(''))
+		await savePair()
+		const inGroup = senders.at(-1)![2]
+		const messages = [await contact.enc('chat'), await contact.enc('group')]
+		store.wait = () => new Promise(resolve => setTimeout(resolve, 2))
+		await Promise.all([deliver(phoneByNumber, messages[0]!), deliver(inGroup, messages[1]!)])
+		expect(seen.sort()).toEqual(['chat', 'first', 'group'])
+	})
+
+	it('read each row once without a key cache', async () => {
+		const { store, start, meet, savePair } = setup({ withCache: false })
+		await savePair()
+		const contact = await meet(atLid(''))
+		const { seen, deliver } = start()
+		await deliver(phoneByNumber, await contact.enc('first'))
+		for (const attrs of [phoneByNumber, phoneByLid]) {
+			store.reads.length = 0
+			await deliver(attrs, await contact.enc('next'))
+			expect(store.reads.sort()).toEqual([`identity-key ${LID}_1.0`, sessionRow(`${LID}_1`)])
+		}
+
+		expect(seen).toEqual(['first', 'next', 'next'])
+	})
+
+	it('read a missing session row only once more, until there is a session again', async () => {
+		const { store, start, meet, savePair } = setup({ withCache: false })
+		await savePair()
+		const lost = await meet(atLid(''))
+		const { migrate, seen, deliver } = start()
+		await deliver(phoneByNumber, await lost.enc('first'))
+		store.rows.delete(sessionRow(`${LID}_1`))
+
+		const counts: number[] = []
+		for (let i = 0; i < 3; i++) {
+			store.reads.length = 0
+			await deliver(phoneByNumber, await lost.enc('unreadable'))
+			counts.push(store.reads.length)
+		}
+
+		expect(counts).toEqual([counts[1]! + 1, counts[1], counts[1]])
+		expect(migrate).toHaveBeenCalledTimes(4)
+
+		const back = await meet(atLid(''))
+		await deliver(phoneByNumber, await back.enc('second'))
+		expect(migrate).toHaveBeenCalledTimes(5)
+		await deliver(phoneByNumber, await back.enc('third'))
+		expect(migrate).toHaveBeenCalledTimes(5)
+		expect(seen.filter(text => text !== undefined)).toEqual(['first', 'second', 'third'])
+	})
+
+	it('look again when the mapping changed without an event', async () => {
+		const { start, meet, savePair } = setup()
+		await savePair()
+		const contact = await meet(atLid(''))
+		const { repository, migrate, deliver } = start()
+		await deliver(phoneByNumber, await contact.enc('first'))
+		await repository.lidMapping.storeLIDPNMappings([{ lid: `${OTHER_LID}@lid`, pn: PAIR.pn }], { emit: false })
+		await deliver(phoneByNumber, await contact.enc('second'))
+		expect(migrate).toHaveBeenCalledTimes(2)
+	})
+
+	it('leave a session alone that belongs to another LID by now', async () => {
+		const { store, start, meet, savePair } = setup({ withCache: false })
+		await savePair()
+		const contact = await meet(atLid(''))
+		const { repository, deliver } = start()
+		await deliver(phoneByNumber, await contact.enc('first'))
+		await deliver(phoneByNumber, await contact.enc('second'))
+		await repository.lidMapping.storeLIDPNMappings([{ lid: `${OTHER_LID}@lid`, pn: PAIR.pn }], { emit: false })
+
+		// another process saves a session of the number's new owner
+		const session = store.rows.get(sessionRow(`${LID}_1`))!
+		store.rows.delete(sessionRow(`${LID}_1`))
+		store.rows.set(sessionRow(PN), session)
+		await deliver({ from: PAIR.lid }, await contact.enc('third'))
+		expect(store.rows.get(sessionRow(PN))).toBe(session)
+	})
+
+	it('are not looked for with every message in a chat because a status has no session', async () => {
+		const { start, meet, savePair } = setup()
+		await savePair()
+		const contact = await meet(atLid(''))
+		const { migrate, seen, deliver } = start()
+		await deliver(phoneByNumber, await contact.enc('first'))
+		const status = { from: 'status@broadcast', participant: PAIR.pn, participant_lid: PAIR.lid }
+		const meta: BinaryNode = { tag: 'meta', attrs: { session_scope: 'status' } }
+		for (let i = 0; i < 2; i++) await deliver(status, [...(await contact.enc('unreadable')), meta])
+		const { length } = migrate.mock.calls
+		await deliver(phoneByNumber, await contact.enc('second'))
+		await deliver(phoneByNumber, await contact.enc('third'))
+		expect(migrate).toHaveBeenCalledTimes(length)
+		expect(seen.filter(text => text !== undefined)).toEqual(['first', 'second', 'third'])
 	})
 
 	it('look for sessions to move again after a restart', async () => {

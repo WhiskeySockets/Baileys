@@ -65,6 +65,8 @@ describe('sessions that were moved to the LID', () => {
 		expect(hasMoved(pn, `${LID}:5@lid`)).toBe(false)
 		expect(hasMoved(otherPn)).toBe(false)
 		expect(hasMoved(pn, otherLid)).toBe(false)
+		expect(hasMoved(pn, 'not a LID')).toBe(false)
+		expect(hasMoved(pn, pn)).toBe(false)
 	})
 
 	it('are always looked for when an app asks for it', async () => {

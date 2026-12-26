@@ -3586,6 +3586,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				// migration.
 				await lidMigrationLocks.withLock({ namespace: 'lid-migration', id: alt }, async () => {
 					const primaryJid = msg.key.participant || msg.key.remoteJid!
+					const sessionScope = getStatusSessionScope(node, statusSessionMode)
 					// Skip the store + migrate ONLY when the existing mapping
 					// already matches the incoming `primaryJid`. A bare
 					// existence check would freeze a stale mapping forever:
@@ -3598,7 +3599,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					if (isLidUser(alt) || isHostedLidUser(alt)) {
 						const existingPn = await signalRepository.lidMapping.getPNForLID(alt)
 						if (existingPn !== primaryJid) {
-							if (!existingPn || !signalRepository.hasMovedSessions?.(primaryJid, alt)) {
+							if (
+								!areJidsSameUser(existingPn ?? undefined, primaryJid) ||
+								!signalRepository.hasMovedSessions?.(primaryJid, alt, sessionScope)
+							) {
 								await signalRepository.migrateSession(primaryJid, alt)
 							}
 
@@ -3608,7 +3612,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						// a USync lookup would store the mapping itself, and the session would never move
 						const existingLid = await signalRepository.lidMapping.getLIDForPN(alt, { useUSync: false })
 						if (existingLid !== primaryJid) {
-							if (!existingLid || !signalRepository.hasMovedSessions?.(alt, primaryJid)) {
+							if (
+								!areJidsSameUser(existingLid ?? undefined, primaryJid) ||
+								!signalRepository.hasMovedSessions?.(alt, primaryJid, sessionScope)
+							) {
 								await signalRepository.migrateSession(alt, primaryJid)
 							}
 

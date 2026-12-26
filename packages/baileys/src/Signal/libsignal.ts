@@ -52,7 +52,16 @@ import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
 import { generateSignalPubKey } from '../Utils/crypto'
 import { MISSING_KEYS_ERROR_TEXT } from '../Utils/decode-wa-message'
 import type { ILogger } from '../Utils/logger'
-import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser, jidDecode, jidEncode, WAJIDDomains } from '../WABinary'
+import {
+	areJidsSameUser,
+	isHostedLidUser,
+	isHostedPnUser,
+	isLidUser,
+	isPnUser,
+	jidDecode,
+	jidEncode,
+	WAJIDDomains
+} from '../WABinary'
 import { LIDMappingStore } from './lid-mapping'
 
 /** Resolve before locking so PN and LID operations lock the same storage row. */
@@ -131,9 +140,10 @@ export function makeLibSignalRepository(
 
 	/**
 	 * The moves that `migrateSession` has done and saved, by the address of the device at the LID. Only a hint that saves
-	 * reads: whatever could make another move necessary drops it.
+	 * reads: whatever could make another move necessary drops it. `wanted` has the ids of rows that held no open session: every
+	 * message for one looks for sessions to move until a session is saved there.
 	 */
-	const moves = new Map<string, { from: string; state: 'moving' | 'moved' | 'skipped' }>()
+	const moves = new Map<string, { from: string; state: 'moving' | 'moved' | 'skipped'; wanted?: Set<string> }>()
 	const dropMoves = (isAffected: (address: string, from: string) => boolean) => {
 		for (const [address, { from }] of moves) {
 			if (isAffected(address, from)) moves.delete(address)
@@ -239,7 +249,8 @@ export function makeLibSignalRepository(
 
 	const sharedStore = signalStore(auth, parsedKeys, readableRows, id => {
 		const user = /^\d+(?=\.|_128\.)/.exec(id)?.[0]
-		if (user) dropMoves((_, from) => isOfUser(from, user))
+		if (user) return dropMoves((_, from) => isOfUser(from, user))
+		moves.get(id.replace(/_status$/, ''))?.wanted?.delete(id)
 	})
 	const store = scopedSignalStore(sharedStore, 'default')
 	const statusStore = scopedSignalStore(sharedStore, 'status')
@@ -252,11 +263,12 @@ export function makeLibSignalRepository(
 	const wireAddress = async (jid: string): Promise<SignalAddress> =>
 		parseAddress(await resolveLIDSignalAddress(addressId(jid)))
 
+	const lidDevice = (user: string, device: number) => jidEncode(user, device === 99 ? 'hosted.lid' : 'lid', device)
+
 	/** the address at the LID of the device that either JID names */
 	const movedAddress = (pn: string, lid: string) => {
-		const { user = null, device } = jidDecode(lid) ?? {}
-		const id = jidDecode(pn)?.device || device || 0
-		return addressId(jidEncode(user, id === 99 ? 'hosted.lid' : 'lid', id))
+		const { user, device } = jidDecode(lid)!
+		return addressId(lidDevice(user, jidDecode(pn)?.device || device || 0))
 	}
 
 	/**
@@ -329,17 +341,37 @@ export function makeLibSignalRepository(
 
 			const address = await wireAddress(jid)
 			try {
-				// another process can have saved a session at the number since
-				const move = moves.get(addressToString(address))
-				if (move?.state === 'skipped' && !(await repository.validateSession(jid, sessionScope)).exists) {
-					await repository.migrateSession(move.from, jidEncode(address.name.split('_')[0]!, 'lid', address.deviceId))
+				const isStatus = sessionScope === 'status'
+				const sessionStore = isStatus ? statusStore : store
+				const open = () =>
+					isStatus && type === 'pkmsg'
+						? decryptStatusHandshake(address, ciphertext)
+						: decrypt(sessionStore, address, { type, ciphertext }, options)
+
+				const id = addressToString(address)
+				const move = moves.get(id)
+				if (move && move.state !== 'moved') {
+					// Another process can have saved a session at the number since. One transaction, so the row is read once.
+					const opened = await sessionStore.transaction!(
+						[
+							{ type: 'session', id },
+							{ type: 'identity', id }
+						],
+						async () => {
+							const row = await Promise.resolve(sessionStore.loadSession(id)).catch(() => undefined)
+							return hasUsableSession(row) ? { plaintext: await open() } : undefined
+						}
+					)
+					if (opened) return opened.plaintext
+					;(move.wanted ??= new Set()).add(isStatus ? statusSessionId(id) : id)
+					const lid = lidDevice(address.name.split('_')[0]!, address.deviceId)
+					// the pair can have changed without an event
+					if (areJidsSameUser((await lidMapping.getLIDForPN(move.from, { useUSync: false })) ?? undefined, lid)) {
+						await repository.migrateSession(move.from, lid)
+					}
 				}
 
-				if (sessionScope === 'status' && type === 'pkmsg') {
-					return await decryptStatusHandshake(address, ciphertext)
-				}
-
-				return await decrypt(sessionScope === 'status' ? statusStore : store, address, { type, ciphertext }, options)
+				return await open()
 			} catch (error) {
 				throw normalizeDecryptError(error)
 			}
@@ -500,9 +532,12 @@ export function makeLibSignalRepository(
 			return found
 		},
 
-		hasMovedSessions(pn, lid) {
-			const move = moves.get(movedAddress(pn, lid))
+		hasMovedSessions(pn, lid, sessionScope) {
+			if (!isLidUser(lid) && !isHostedLidUser(lid)) return false
+			const id = movedAddress(pn, lid)
+			const move = moves.get(id)
 			if (!move || move.state === 'moving' || move.from !== pn) return false
+			if (move.wanted?.has(sessionScope === 'status' ? statusSessionId(id) : id)) return false
 			move.state = 'skipped'
 			return true
 		},
@@ -516,12 +551,6 @@ export function makeLibSignalRepository(
 
 			const pn = jidDecode(fromJid)!
 			const lid = jidDecode(toJid)!
-			const address = movedAddress(fromJid, toJid)
-			// dropped by now if a session was saved at the number in the meantime
-			const move: { from: string; state: 'moving' | 'moved' } = { from: fromJid, state: 'moving' }
-			moves.delete(address)
-			if (moves.size >= MAX_MOVED_DEVICES) moves.delete(moves.keys().next().value!)
-			moves.set(address, move)
 			const { [pn.user]: userDevices } = await parsedKeys.get('device-list', [pn.user])
 			// No `device-list` (a 6.x store): take the devices from the stored
 			// session ids, or at least the primary device.
@@ -555,7 +584,7 @@ export function makeLibSignalRepository(
 
 			const records: RecordRef[] = sessionIds.map(id => ({ type: 'session', id }))
 			records.push({ type: 'device-list', id: pn.user })
-			const result = await parsedKeys.transactWith({ records }, async () => {
+			const moveRows = async () => {
 				const sessions = await parsedKeys.get('session', sessionIds)
 				const updates: SignalDataSet['session'] = {}
 				// Counted per device, so a chat and a status row of one device count once.
@@ -583,10 +612,26 @@ export function makeLibSignalRepository(
 				const migrated = migratedDevices.size
 				if (migrated) await parsedKeys.set({ session: updates })
 				return { migrated, skipped: total - migrated, total }
-			})
-			// an outer transaction has yet to save it
-			if (!parsedKeys.isInTransaction()) move.state = 'moved'
-			return result
+			}
+
+			const address = movedAddress(fromJid, toJid)
+			// dropped by now if a session was saved at the number in the meantime
+			const move: { from: string; state: 'moving' | 'moved'; wanted?: Set<string> } = {
+				from: fromJid,
+				state: 'moving',
+				wanted: moves.get(address)?.wanted
+			}
+			moves.delete(address)
+			if (moves.size >= MAX_MOVED_DEVICES) moves.delete(moves.keys().next().value!)
+			moves.set(address, move)
+			try {
+				const result = await parsedKeys.transactWith({ records }, moveRows)
+				// an outer transaction has yet to save it
+				if (!parsedKeys.isInTransaction()) move.state = 'moved'
+				return result
+			} finally {
+				if (move.state === 'moving' && moves.get(address) === move) moves.delete(address)
+			}
 		}
 	}
 

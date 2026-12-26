@@ -99,7 +99,7 @@ export type SignalRepository = {
 	 * Whether `migrateSession` has moved the sessions of this device and its contact already, so that a message of a saved
 	 * pair can go without it. Without it, every message tries.
 	 */
-	hasMovedSessions?(pn: string, lid: string): boolean
+	hasMovedSessions?(pn: string, lid: string, sessionScope?: 'status'): boolean
 	validateSession(jid: string, sessionScope?: 'status'): Promise<{ exists: boolean; reason?: string }>
 	/** Omitted scope clears both stores; an explicit scope clears only that store. Implementations must honor it. */
 	deleteSession(jids: string[], sessionScope?: 'default' | 'status'): Promise<void>
