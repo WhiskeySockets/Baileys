@@ -1,7 +1,7 @@
 import type { LIDMapping, SignalKeyStoreWithTransaction } from '../Types'
 import { LiveMap } from '../Utils/live-map'
 import type { ILogger } from '../Utils/logger'
-import { afterCommit, memberInsert } from '../Utils/member-pairs'
+import { afterTransaction, memberInsert } from '../Utils/member-pairs'
 import { TtlCache } from '../Utils/ttl-cache'
 import {
 	isHostedLidUser,
@@ -110,6 +110,8 @@ export class LIDMappingStore {
 		pairs: LIDMapping[],
 		options?: { emit?: boolean; moveSessions?: (pairs: LIDMapping[]) => Promise<boolean>; fresh?: boolean }
 	): Promise<void> {
+		const isInTransaction = !!this.backlog && this.keys.isInTransaction()
+		if (!isInTransaction) this.backlog?.addNewer(pairs)
 		if (this.isSaving) await this.settle!(pairs.flatMap(({ lid, pn }) => [lid, pn]))
 		if (pairs.length === 0) return
 
@@ -149,15 +151,15 @@ export class LIDMappingStore {
 			byLid.set(lidUser, pnUser)
 		}
 
-		if (this.isSaving && this.keys.isInTransaction()) {
+		if (isInTransaction) {
 			const saveAgain = this.backlog!.saveAgain(
 				[...byPn.values()].map(({ source }) => source),
 				err => this.logger.warn({ err }, 'failed to save the LID mappings of a transaction after older ones')
 			)
-			// a store that an app has wrapped doesn't tell when it commits
-			const commit = afterCommit.get(this.keys)?.()
-			if (commit && saveAgain) commit.push(saveAgain)
-			else saveAgain?.()
+			// a store that an app has wrapped doesn't tell when a transaction ends
+			const atEnd = afterTransaction.get(this.keys)?.()
+			if (atEnd && saveAgain) atEnd.push(saveAgain)
+			else saveAgain?.(true)
 		}
 
 		// New pairs need both directions to find stale entries. Each user occurs at most once.
@@ -539,6 +541,7 @@ export class LIDMappingStore {
 		// saving needs locks that a transaction can hold
 		if (this.keys.isInTransaction()) return save(pairs)
 		this.backlog ??= new PairBacklog(save)
+		this.backlog.addNewer(pairs)
 		if (this.isClosed) this.backlog.close()
 		// an app that has replaced a method here still gets all pairs
 		if (this.mappingCache.size && storesMemberPairs(this)) {

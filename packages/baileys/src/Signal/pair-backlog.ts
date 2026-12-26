@@ -50,6 +50,8 @@ export class PairBacklog {
 	/** Who each save is about, and its end. The saves run one after the other, so the last pair of a user wins. */
 	private readonly saving = new Map<Set<string>, Promise<void>>()
 	private lastSave: Promise<void> = Promise.resolve()
+	/** For each transaction that has replaced such pairs and still runs, the lists to save again after it, oldest first. */
+	private readonly toSaveAgain = new Set<LIDMapping[][]>()
 	private isClosed = false
 
 	constructor(private readonly save: (pairs: LIDMapping[]) => Promise<void>) {}
@@ -65,7 +67,7 @@ export class PairBacklog {
 
 	/** who still has a pair to save */
 	private get open() {
-		return [...this.waiting.map(usersIn), ...this.saving.keys()]
+		return [...this.waiting.map(usersIn), ...this.saving.keys(), ...[...this.toSaveAgain].flat().map(usersOf)]
 	}
 
 	/**
@@ -87,11 +89,28 @@ export class PairBacklog {
 	/**
 	 * For pairs that a transaction saves without waiting, as it can hold a lock that saving needs. If something older about
 	 * the same people still has to be saved, the result saves them once more after it, so the last pair of a user wins.
+	 * It has to be called at the end of the transaction, also if that is undone.
 	 */
-	saveAgain(pairs: LIDMapping[], onError: (err: unknown) => void): (() => void) | undefined {
+	saveAgain(pairs: LIDMapping[], onError: (err: unknown) => void): ((isCommitted: boolean) => void) | undefined {
 		if (this.isInSave) return
 		const newer = pairsAbout(this.open, pairs)
-		if (newer.length) return () => void runOutsideContext(() => this.saveNow(newer)).catch(onError)
+		if (!newer.length) return
+		const lists = [newer]
+		this.toSaveAgain.add(lists)
+		return isCommitted => {
+			this.toSaveAgain.delete(lists)
+			if (!isCommitted) return
+			for (const list of lists) void runOutsideContext(() => this.saveNow(list)).catch(onError)
+		}
+	}
+
+	/** Pairs that come in while a transaction runs are newer than its own, although it is written after them. */
+	addNewer(pairs: LIDMapping[]) {
+		if (this.isInSave) return
+		for (const lists of this.toSaveAgain) {
+			const newer = pairsAbout(lists.map(usersOf), pairs)
+			if (newer.length) lists.push(newer)
+		}
 	}
 
 	/** Saves the pairs in turn. Returns when they are saved, and throws if they can't be or if the socket ends before. */

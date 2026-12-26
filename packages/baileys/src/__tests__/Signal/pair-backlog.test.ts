@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import P from 'pino'
 import { LIDMappingStore } from '../../Signal/lid-mapping'
 import type { LIDMapping, SignalDataSet, SignalKeyStore } from '../../Types'
+import { runOutsideContext } from '../../Utils/async-context'
 import { addTransactionCapability } from '../../Utils/auth-utils'
 import { nextPass } from '../../Utils/turns'
 import { keepBusyUntil } from '../TestUtils/busy-process'
@@ -414,6 +415,94 @@ describe('pairs that are saved in turn', () => {
 		expect(await store.getLIDForPN('100@s.whatsapp.net', { useUSync: false })).toBe('901@lid')
 		expect(await store.getPNForLID('902@lid')).toBeNull()
 		expect(rows).toEqual({ 100: '901', '901_reverse': '100' })
+		// nothing about them is left to save
+		await saveNow([pair(100, 901)])
+		expect(saves).toEqual([[pair(100, 901)]])
+	})
+
+	describe('and are replaced by a transaction', () => {
+		let goOn!: () => void
+		let saved: Promise<void>
+		beforeEach(async () => {
+			beforeSave = () => new Promise<void>(resolve => (goOn = resolve))
+			saved = saveNow([pair(100, 901)])
+			await nextPass()
+			beforeSave = undefined
+		})
+
+		const isLast = async (lid: string) => {
+			await saved
+			await store.settle!(['100@s.whatsapp.net'])
+			expect(rows).toEqual({ 100: lid, [`${lid}_reverse`]: '100' })
+			// also after a restart
+			for (const some of [store, new LIDMappingStore(storeKeys, logger)]) {
+				expect(await some.getLIDForPN('100@s.whatsapp.net', { useUSync: false })).toBe(`${lid}@lid`)
+				for (const other of ['901', '902', '903']) {
+					expect(await some.getPNForLID(`${other}@lid`)).toBe(other === lid ? '100:0@s.whatsapp.net' : null)
+				}
+			}
+		}
+
+		const newer: [string, () => Promise<void>][] = [
+			['a list in turn', () => add([pair(100, 903)])],
+			['a list', () => saveNow([pair(100, 903)])],
+			['a pair', () => store.storeLIDPNMappings([pair(100, 903)])]
+		]
+		it.each(
+			newer.flatMap(([what, addNewer]) =>
+				['app', 'lid-mapping'].flatMap(lock =>
+					[true, false].map(isCommitted => ({ what, addNewer, lock, isCommitted }))
+				)
+			)
+		)('$what that comes meanwhile is still the newest, lock $lock, saved: $isCommitted', async test => {
+			let added!: Promise<void>
+			const transaction = storeKeys.transaction(async () => {
+				await store.storeLIDPNMappings([pair(100, 902)])
+				added = runOutsideContext(test.addNewer)
+				goOn()
+				// saving waits for this transaction if it has the lock of the pairs
+				if (test.lock === 'app') await Promise.all([saved, added])
+				else for (let i = 0; i < 5; i++) await nextPass()
+				if (!test.isCommitted) throw new Error('undone')
+			}, test.lock)
+			await (test.isCommitted ? transaction : expect(transaction).rejects.toThrow('undone'))
+			await added
+			await isLast('903')
+		})
+
+		it('the last pair of the same transaction is the newest', async () => {
+			await storeKeys.transaction(async () => {
+				await store.storeLIDPNMappings([pair(100, 902)])
+				goOn()
+				await saved
+				await store.storeLIDPNMappings([pair(100, 903)])
+			}, 'app')
+			await isLast('903')
+		})
+
+		it('the pair of a later transaction is the newest', async () => {
+			let endLater!: () => void
+			let later!: Promise<void>
+			await storeKeys.transaction(async () => {
+				await store.storeLIDPNMappings([pair(100, 902)])
+				goOn()
+				await saved
+				later = runOutsideContext(() =>
+					storeKeys.transaction(async () => {
+						await store.storeLIDPNMappings([pair(100, 903)])
+						await new Promise<void>(resolve => (endLater = resolve))
+					}, 'other')
+				)
+				await nextPass()
+				beforeSave = () => new Promise<void>(resolve => (goOn = resolve))
+			}, 'app')
+			endLater()
+			await later
+			await nextPass()
+			beforeSave = undefined
+			goOn()
+			await isLast('903')
+		})
 	})
 
 	it('are also replaced by a transaction if an app has wrapped the key store', async () => {
