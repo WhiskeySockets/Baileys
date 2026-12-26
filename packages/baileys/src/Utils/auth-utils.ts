@@ -258,7 +258,8 @@ export function makeCacheableSignalKeyStore(
 				}
 			: {})
 	}
-	return canJoinSaves(cached, store)
+	// a cache that was passed in can be slow or fail for one record, which must not hold up or repeat the save of others
+	return _cache ? cached : canJoinSaves(cached, store)
 }
 
 /** How long a key store call may take before it is logged */

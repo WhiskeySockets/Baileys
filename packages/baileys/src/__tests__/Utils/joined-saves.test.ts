@@ -164,6 +164,33 @@ describe('saves of one moment in joinSaves', () => {
 		expect(sets).toEqual([['a', 'b']])
 		expect(await keys.get('session', ['a', 'b'])).toEqual({ a: bytes(1), b: bytes(1) })
 	})
+
+	it('stay apart with a cache that was passed in, so one record it is slow for holds up no other', async () => {
+		const { store, sets } = makeStore()
+		const values = new Map<string, unknown>()
+		let goOn = () => {}
+
+		const slow = new Promise<void>(resolve => (goOn = resolve))
+		const cache = {
+			get: async <T>(key: string) => values.get(key) as T,
+			set: async (key: string, value: unknown) => {
+				if (key === 'session.a') await slow
+				values.set(key, value)
+			},
+			del: async (key: string) => void values.delete(key),
+			flushAll: async () => values.clear()
+		}
+		const keys = withTransactions(makeCacheableSignalKeyStore(canJoinSaves(store), logger, cache))
+		const saved: string[] = []
+		const both = joinSaves(() =>
+			Promise.all(['a', 'b'].map(id => saveSession(keys, id).then(() => void saved.push(id))))
+		)
+		await nextEvent()
+		expect([sets, saved]).toEqual([[['a'], ['b']], ['b']])
+		goOn()
+		await both
+		expect(saved).toEqual(['b', 'a'])
+	})
 })
 
 const driver = process.versions.bun ? 'bun:sqlite' : 'better-sqlite3'
