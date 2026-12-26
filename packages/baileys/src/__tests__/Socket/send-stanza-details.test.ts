@@ -73,7 +73,8 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 		messageSecretStore: {
 			remember,
 			forget: jest.fn(),
-			get: async (key: WAMessageKey) => stored.get(key.id!)
+			get: async (key: WAMessageKey) => stored.get(key.id!),
+			finish: async () => {}
 		}
 	})
 }))
