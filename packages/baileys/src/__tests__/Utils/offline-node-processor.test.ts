@@ -461,6 +461,29 @@ describe('makeOfflineNodeProcessor', () => {
 		})
 	})
 
+	it('starts counting again after a clear, without the node that is being handled', async () => {
+		let processed = 0
+		let releasedAt = 0
+		let finishFirst = () => {}
+
+		const handler = async () => {
+			if (!processed++) await new Promise<void>(resolve => (finishFirst = resolve))
+		}
+
+		const processor = makeOfflineNodeProcessor(new Map([['message', handler]]), {
+			isWsOpen: () => true,
+			onUnexpectedError: mockOnUnexpectedError,
+			yieldToEventLoop: async () => {},
+			releaseEvents: () => void (releasedAt = processed)
+		})
+		processor.enqueue('message', makeNode('old'))
+		processor.clear(() => false)
+		for (let i = 0; i < 250; i++) processor.enqueue('message', makeNode(`new-${i}`))
+		finishFirst()
+		await new Promise(r => setTimeout(r, 10))
+		expect(releasedAt).toBe(1 + 200)
+	})
+
 	it('forgets the nodes of an ended connection, except those to keep', async () => {
 		const processed: string[] = []
 		const processor = createProcessor(new Map([['message', async node => void processed.push(node.attrs.id!)]]))

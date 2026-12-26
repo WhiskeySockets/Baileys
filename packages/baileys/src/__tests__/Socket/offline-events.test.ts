@@ -174,6 +174,56 @@ describe('messages that waited for a reconnect', () => {
 			}
 		}
 	)
+
+	it('all arrive once when the server is done before they are handled', async () => {
+		const { sock, ws, decrypted, receive, teardown } = await setup(1)
+		const seen: string[] = []
+		let unread = 0
+		sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
+		sock.ev.on('chats.update', chats => chats.forEach(chat => (unread += chat.unreadCount || 0)))
+		try {
+			receive(450)
+			await until(() => decrypted.length > 220)
+			ws.emit('CB:ib,,offline', { tag: 'ib', attrs: {}, content: [{ tag: 'offline', attrs: { count: '450' } }] })
+			expect(decrypted.length).toBeLessThan(450)
+			await until(() => seen.length >= 450 && unread >= 450)
+			await new Promise(resolve => setTimeout(resolve, 20))
+			expect(seen).toEqual(Array.from({ length: 450 }, (_, i) => `ID${i}`))
+			expect(unread).toBe(450)
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('keep a channel post that is not handled yet when the connection drops', async () => {
+		const { sock, ws, decrypted, connect, receive, teardown } = await setup(1)
+		const posts: string[] = []
+		sock.ev.on('messages.upsert', ({ messages }) => {
+			for (const { key, message } of messages) if (key.id === 'POST') posts.push(message!.conversation!)
+		})
+		try {
+			receive(100)
+			const attrs = { id: 'POST', server_id: '1', from: '120363000000000001@newsletter', type: 'text', offline: '0' }
+			const content = [
+				{ tag: 'plaintext', attrs: {}, content: proto.Message.encode({ conversation: 'post' }).finish() }
+			]
+			ws.emit('CB:message', { tag: 'message', attrs: { ...attrs, t: '1700000000' }, content } satisfies BinaryNode)
+			await until(() => decrypted.length > 20)
+			ws.drop()
+			await new Promise(resolve => setTimeout(resolve, 20))
+			expect(decrypted.length).toBeLessThan(100)
+			expect(posts).toEqual([])
+			await connect()
+			receive(100)
+			await until(() => decrypted.length >= 100)
+			ws.emit('CB:ib,,offline', { tag: 'ib', attrs: {}, content: [{ tag: 'offline', attrs: { count: '100' } }] })
+			await until(() => posts.length > 0)
+			expect(posts).toEqual(['post'])
+		} finally {
+			await teardown()
+		}
+	})
+
 	it('are handled once when the same socket connects again in the middle of them', async () => {
 		const { sock, ws, decrypted, connect, receive, teardown } = await setup(1)
 		const seen: string[] = []

@@ -120,10 +120,10 @@ type BaileysBufferableEventEmitter = BaileysEventEmitter & {
 	 */
 	flush(): boolean
 	/**
-	 * Sends the events that were held back and goes on holding new ones. Unread counts stay until `flush()`, as reading
-	 * a message on another device can still lower them.
+	 * Sends the held messages and goes on holding everything else, so a change still finds what it belongs to and
+	 * arrives after its message, as with one `flush()`.
 	 *
-	 * @returns `true` if the buffer was on, even when it held no events
+	 * @returns `true` if the buffer was on, even when it held no messages
 	 */
 	release(): boolean
 	/** Whether events are being held back. */
@@ -220,42 +220,13 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			flushPendingTimeout = null
 		}
 
-		unreadMessages.clear()
-		sendHeldEvents(makeBufferData())
-		return true
-	}
-
-	function release() {
-		if (!isBuffering) {
-			return false
-		}
-
-		const newData = makeBufferData()
-		for (const chats of [data.chatUpserts, data.chatUpdates] as Record<string, ChatUpdate>[]) {
-			for (const [id, chat] of Object.entries(chats)) {
-				const { unreadCount, ...rest } = chat
-				const kept: ChatUpdate = unreadCount === undefined ? { id } : { id, unreadCount }
-				// the time of the last timer setting stays too, so an older setting that comes later doesn't win
-				keepTimerWatermark(chat, kept)
-				const settingTime = toNumber(chat.ephemeralSettingTimestamp)
-				if (settingTime) timerWatermarks.set(kept, Math.max(settingTime, timerWatermarks.get(kept) ?? 0))
-				if (unreadCount !== undefined || timerWatermarks.has(kept)) newData.chatUpdates[id] = kept
-				chats[id] = rest
-			}
-		}
-
-		sendHeldEvents(newData)
-		return true
-	}
-
-	/** Sends what is held and goes on with `newData`. */
-	function sendHeldEvents(newData: BufferedEventData) {
 		// Clear history cache if it exceeds the max size
 		if (historyCache.size > MAX_HISTORY_CACHE_SIZE) {
 			logger.debug({ cacheSize: historyCache.size }, 'Clearing history cache')
 			historyCache.clear()
 		}
 
+		const newData = makeBufferData()
 		let conditionalChatUpdatesLeft = 0
 		for (const updates of pendingChatUpdates.values()) {
 			conditionalChatUpdatesLeft += updates.length
@@ -277,6 +248,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		// AFTER the emit, opening a silent lost-event window.
 		data = newData
 		absorbedMessageChanges = new Map()
+		unreadMessages.clear()
 
 		if (Object.keys(consolidatedData).length) {
 			ev.emit('event', consolidatedData)
@@ -285,6 +257,30 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		for (const update of pendingSingleEvents) ev.emit('event', update)
 
 		logger.trace({ conditionalChatUpdatesLeft }, 'released buffered events')
+
+		return true
+	}
+
+	function release() {
+		if (!isBuffering) {
+			return false
+		}
+
+		const released: BufferedEventData['messageUpserts'][string][] = []
+		for (const [key, held] of Object.entries(data.messageUpserts)) {
+			// `flush()` deletes chats before it adds messages, so what came after a held delete isn't deleted with the chat
+			if (data.chatDeletes.has(held.message.key.remoteJid!)) continue
+			released.push(held)
+			delete data.messageUpserts[key]
+		}
+
+		if (released.length) {
+			ev.emit('event', {
+				'messages.upsert': { messages: released.map(({ message }) => message), type: released[0]!.type }
+			})
+		}
+
+		return true
 	}
 
 	return {
@@ -632,7 +628,8 @@ function append<E extends BufferableEvent>(
 				const key = stringifyMessageKey(message.key)
 				const existingMsg = data.historySets.messages[key]
 				// one waiting in messages.upsert goes out there, a second copy would miss its later updates
-				const isSeen = isRecentSnapshot ? !!data.messageUpserts[key] : historyCache.has(key)
+				const isSeen =
+					absorbedMessageChanges.has(key) || (isRecentSnapshot ? !!data.messageUpserts[key] : historyCache.has(key))
 				if (!existingMsg && !isSeen) {
 					data.historySets.messages[key] = message
 					historyCache.add(key)
@@ -1072,8 +1069,7 @@ function consolidateEvents(data: BufferedEventData, separateUpdates: BaileysEven
 		map['chats.upsert'] = chatUpsertList
 	}
 
-	// after `release()` or a read message, an update can be left without anything to tell
-	const chatUpdateList = Object.values(data.chatUpdates).filter(update => Object.keys(update).length > 1)
+	const chatUpdateList = Object.values(data.chatUpdates)
 	if (chatUpdateList.length) {
 		map['chats.update'] = chatUpdateList
 	}

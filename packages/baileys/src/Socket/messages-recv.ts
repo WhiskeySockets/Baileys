@@ -4300,8 +4300,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	registerConnectionEndHandler(error => {
 		const isLoggedOut = (error as Boom | undefined)?.output?.statusCode === DisconnectReason.loggedOut
 		isConnectionOver = true
-		// the app's call handler may have answered a call already, so the server won't send that one again
-		offlineNodeProcessor.clear(node => !!callHandlerAcks.get(node))
+		// The app's call handler may have answered a call already, so the server won't send that one again.
+		// Don't count on it for channel posts either, see `isLeftToServer`.
+		offlineNodeProcessor.clear(node => !!callHandlerAcks.get(node) || !!isJidNewsletter(node.attrs.from))
 		setSentAgain?.(!isLoggedOut)
 		requestedPlaceholderResends.clear()
 		sendActiveReceipts = false

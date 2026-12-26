@@ -17,6 +17,7 @@ const logger = {
 } as unknown as ILogger
 
 const CHAT = '1@lid'
+const ON_DEMAND = proto.HistorySync.HistorySyncType.RECENT_CONVERSATIONS_ON_DEMAND
 const keyOf = (id: string, remoteJid = CHAT): WAMessageKey => ({ remoteJid, id, fromMe: false })
 const text = (id: string, remoteJid = CHAT): WAMessage => ({
 	key: keyOf(id, remoteJid),
@@ -103,34 +104,20 @@ describe('release()', () => {
 		expect(sent[1]!['messages.update']).toEqual([{ key: keyOf('A'), update: { starred: true } }])
 	})
 
-	it('sends unread counts at the end, without messages read in between', () => {
-		const { ev, sent } = setup()
-		receive(ev, text('A'))
-		receive(ev, text('B'))
-		ev.release()
-		expect(sent[0]!['chats.update']).toEqual([{ id: CHAT, conversationTimestamp: 1 }])
-
-		receive(ev, text('C'))
-		ev.emit('messages.update', [{ key: keyOf('A'), update: { status: WAMessageStatus.READ } }])
-		ev.release()
-		expect(sent[1]!['messages.update']).toEqual([{ key: keyOf('A'), update: { status: WAMessageStatus.READ } }])
-
-		// the same read again doesn't count twice
-		ev.emit('messages.update', [{ key: keyOf('A'), update: { status: WAMessageStatus.READ } }])
-		ev.flush()
-		expect(sent[2]!['chats.update']).toEqual([{ id: CHAT, unreadCount: 2 }])
-	})
-
-	it('sends the unread count of a new chat at the end too', () => {
+	it('sends chats at the end, and their unread count without messages read in between', () => {
 		const { ev, sent } = setup()
 		ev.emit('chats.upsert', [{ id: CHAT, name: 'New' }])
 		receive(ev, text('A'))
+		receive(ev, text('B'))
 		ev.release()
-		expect(sent[0]!['chats.upsert']).toEqual([{ id: CHAT, name: 'New', conversationTimestamp: 1 }])
+		expect(sent).toEqual([{ 'messages.upsert': { messages: [text('A'), text('B')], type: 'append' } }])
 
 		ev.emit('messages.update', [{ key: keyOf('A'), update: { status: WAMessageStatus.READ } }])
+		ev.release()
+		expect(sent).toHaveLength(1)
 		ev.flush()
 		expect(sent[1]).toEqual({
+			'chats.upsert': [{ id: CHAT, name: 'New', conversationTimestamp: 1, unreadCount: 1 }],
 			'messages.update': [{ key: keyOf('A'), update: { status: WAMessageStatus.READ } }]
 		})
 	})
@@ -148,27 +135,64 @@ describe('release()', () => {
 		expect(counts.reduce((sum, count) => sum + count, 0)).toBe(1)
 	})
 
-	it('does not bring back an older timer', () => {
+	it('sends a message that came after its chat was deleted after the delete', () => {
 		const { ev, sent } = setup()
-		receive(ev, text('A'), { ephemeralExpiration: 604800, ephemeralSettingTimestamp: 20, unreadCount: undefined })
+		ev.emit('chats.delete', [CHAT])
+		ev.emit('messages.upsert', { messages: [text('A')], type: 'append' })
 		ev.release()
-		receive(ev, text('B'), { ephemeralExpiration: 86400, ephemeralSettingTimestamp: 10, unreadCount: undefined })
-		ev.release()
+		expect(sent).toEqual([])
 		ev.flush()
-		expect(sent.map(events => events['chats.update']?.[0]?.ephemeralExpiration)).toEqual([604800, undefined])
+		expect(Object.keys(sent[0]!)).toEqual(['chats.delete', 'messages.upsert'])
+	})
+
+	const revoke = { message: null, messageStubType: proto.WebMessageInfo.StubType.REVOKE }
+	const edit = { message: { editedMessage: { message: { conversation: 'edited' } } } }
+	it.each([
+		['a revoke before', 'recovered', [revoke], []],
+		['a revoke after', 'recovered', [], [revoke]],
+		['an edit before', 'recovered', [edit], []],
+		['an edit after', 'recovered', [], [edit]],
+		['a revoke before', 'in a history snapshot', [revoke], []],
+		['a revoke after', 'in a history snapshot', [], [revoke]]
+	])('keeps %s the hand-over for a message that comes again %s', (_when, how, before, after) => {
+		const { ev } = setup()
+		const contents: unknown[] = []
+		ev.process(events => {
+			for (const { message } of events['messaging-history.set']?.messages || []) contents.push(message)
+			for (const { message } of events['messages.upsert']?.messages || []) contents.push(message)
+			for (const { update } of events['messages.update'] || []) contents.push(update.message)
+		})
+		const change = (update: Partial<WAMessage>) => ev.emit('messages.update', [{ key: keyOf('A'), update }])
+		receive(ev, text('A'))
+		before.forEach(change)
+		ev.release()
+		after.forEach(change)
+		ev.release()
+		if (how === 'recovered') {
+			ev.emit('messages.upsert', { messages: [text('A')], type: 'notify', requestId: 'REQ' })
+		} else {
+			ev.emit('messaging-history.set', { chats: [], contacts: [], messages: [text('A')], syncType: ON_DEMAND })
+		}
+
+		ev.flush()
+		expect(contents.at(-1)).toEqual([...before, ...after][0]!.message)
 	})
 })
 
 describe('a backlog in several parts', () => {
+	const idOf = ({ remoteJid, id }: WAMessageKey) => `${remoteJid} ${id}`
+	const chatOf = (id: string) => id.split(' ')[0]!
+
 	/** a small app: what is left of the events in the end */
 	const makeApp = (ev: Emitter) => {
 		const chats: Record<string, Partial<Chat>> = {}
 		const messages: Record<string, Partial<WAMessage>> = {}
 		const order: string[] = []
-		const idOf = ({ remoteJid, id }: WAMessageKey) => `${remoteJid} ${id}`
 		// changes of a message that was deleted go nowhere
 		const messageOf = (key: WAMessageKey) => (messages[idOf(key)] ?? {}) as WAMessage
 		ev.process(events => {
+			for (const chat of events['messaging-history.set']?.chats || []) chats[chat.id!] = chat
+			for (const message of events['messaging-history.set']?.messages || []) messages[idOf(message.key)] = message
 			for (const chat of events['chats.upsert'] || []) chats[chat.id!] = { ...chats[chat.id!], ...chat }
 			for (const id of events['chats.delete'] || []) delete chats[id]
 			for (const update of events['chats.update'] || []) {
@@ -199,6 +223,13 @@ describe('a backlog in several parts', () => {
 			for (const { key, receipt } of events['message-receipt.update'] || []) {
 				updateMessageWithReceipt(messageOf(key), receipt)
 			}
+
+			const clear = events['chats.clear']
+			for (const [id, message] of clear ? Object.entries(messages) : []) {
+				const isCovered = Number(message.messageTimestamp) <= Number(clear!.messageRange.lastMessageTimestamp)
+				const isKept = clear!.keepStarred && message.starred
+				if (message.key!.remoteJid === clear!.id && isCovered && !isKept) delete messages[id]
+			}
 		})
 		return { chats, messages, order }
 	}
@@ -212,13 +243,24 @@ describe('a backlog in several parts', () => {
 
 		const ev = makeEventBuffer(logger)
 		const app = makeApp(ev)
-		const seen: { key: WAMessageKey; isGone?: boolean; isEdited?: boolean }[] = []
+		const seen: { key: WAMessageKey; time: number; isGone?: boolean; isEdited?: boolean; isUnreadable?: boolean }[] = []
+		const recovered = new Set<string>()
 		ev.buffer()
 		for (let step = 1; step <= 80; step++) {
 			const old = seen.length ? seen[random(seen.length)] : undefined
-			const kind = old && !old.isGone ? random(18) : 17
+			const kind = old && !old.isGone ? random(26) : 25
 			const person = `${random(3)}@lid`
-			if (kind === 0 || kind === 10) {
+			// a read or a snapshot of a recovered message has a result of its own, also without handing over in parts
+			const wasRecovered = !!old && recovered.has(idOf(old.key))
+			const unreadable = seen.filter(message => message.isUnreadable)
+			if (unreadable.length && !random(6)) {
+				// the phone sends one of them, which may be edited, revoked or deleted by now
+				const message = unreadable[random(unreadable.length)]!
+				message.isUnreadable = false
+				recovered.add(idOf(message.key))
+				const messages = [{ ...text(message.key.id!, message.key.remoteJid!), messageTimestamp: message.time }]
+				ev.emit('messages.upsert', { messages, type: 'notify', requestId: `REQ${step}` })
+			} else if ((kind === 0 || kind === 10) && !wasRecovered) {
 				// the same one can be read several times
 				ev.emit('messages.update', [{ key: old!.key, update: { status: WAMessageStatus.READ } }])
 			} else if (kind === 1 && !old!.isEdited) {
@@ -248,9 +290,26 @@ describe('a backlog in several parts', () => {
 				ev.emit('chats.update', [{ id: old!.key.remoteJid!, unreadCount: random(2) - 1 }])
 			} else if (kind === 11) {
 				ev.emit('chats.upsert', [{ id: `${100 + random(8)}@lid`, name: `Name ${step}` }])
+			} else if (kind === 12) {
+				ev.emit('messages.update', [{ key: old!.key, update: { starred: !random(2) } }])
+			} else if (kind === 13) {
+				const messageRange = { lastMessageTimestamp: random(step + 10) }
+				ev.emit('chats.clear', { id: old!.key.remoteJid!, keepStarred: !random(2), messageRange })
+			} else if (kind === 14) {
+				ev.emit('chats.delete', [old!.key.remoteJid!])
+			} else if (kind === 15 && !old!.isUnreadable && !wasRecovered) {
+				const id = old!.key.remoteJid!
+				const chats = [{ id, ephemeralExpiration: step, ephemeralSettingTimestamp: 1 + random(80) }]
+				const messages = [{ ...text(old!.key.id!, id), messageTimestamp: old!.time }]
+				ev.emit('messaging-history.set', { chats, contacts: [], messages, syncType: ON_DEMAND })
+			} else if (kind === 16 || kind === 17) {
+				const key = keyOf(`M${step}`, `${100 + random(8)}@lid`)
+				seen.push({ key, time: step, isUnreadable: true })
+				const messageStubType = proto.WebMessageInfo.StubType.CIPHERTEXT
+				ev.emit('messages.upsert', { messages: [{ key, messageStubType, messageTimestamp: step }], type: 'append' })
 			} else {
-				const message = text(`M${step}`, `${100 + random(8)}@lid`)
-				seen.push({ key: message.key })
+				const message = { ...text(`M${step}`, `${100 + random(8)}@lid`), messageTimestamp: step }
+				seen.push({ key: message.key, time: step })
 				const timer = random(4) ? {} : { ephemeralExpiration: step, ephemeralSettingTimestamp: 1 + random(80) }
 				receive(ev, message, { conversationTimestamp: step, ...timer })
 			}
@@ -260,8 +319,11 @@ describe('a backlog in several parts', () => {
 
 		ev.flush()
 		ev.destroy()
-		// a message that is deleted before it was handed over never reaches the app
-		const order = app.order.filter(id => app.messages[id])
+		// A message that is deleted before it was handed over never reaches the app. A recovered one goes out at once,
+		// so only a message handed over before that has been in the app at its own place
+		const order = app.order.filter(id => app.messages[id] && !recovered.has(id))
+		// Messages of a deleted chat can wait for the delete while other chats go on, so the order counts within a chat
+		order.sort((a, b) => chatOf(a).localeCompare(chatOf(b)))
 		return JSON.parse(JSON.stringify({ ...app, order })) as typeof app
 	}
 
