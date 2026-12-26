@@ -163,26 +163,56 @@ describe('sending the same file again', () => {
 	it('forgets the files that were not sent for the longest time', async () => {
 		const { upload, paths } = makeUploader()
 		const files = Array.from({ length: 33 }, () => randomBytes(100))
-		for (const document of files) await send({ document, mimetype }, upload)
+		for (const document of files.slice(0, 32)) await send({ document, mimetype }, upload)
+		await send({ document: files[0]!, mimetype }, upload)
 		await send({ document: files[32]!, mimetype }, upload)
 		expect(paths).toHaveLength(33)
 		await send({ document: files[0]!, mimetype }, upload)
+		expect(paths).toHaveLength(33)
+		await send({ document: files[1]!, mimetype }, upload)
 		expect(paths).toHaveLength(34)
 	})
 
 	it.each([
-		['another kind of media', { sticker: Buffer.alloc(500, 1) }, {}],
-		['view-once media', { image: Buffer.alloc(500, 1), jpegThumbnail: 'AAAA', viewOnce: true }, {}],
-		['a bot', { image: Buffer.alloc(500, 1), jpegThumbnail: 'AAAA' }, { jid: '867051314767696@bot' }],
-		['a channel', { image: Buffer.alloc(500, 1), jpegThumbnail: 'AAAA' }, { jid: '120363144038483540@newsletter' }]
-	])('uploads again for %s', async (_, content, options) => {
+		['view-once media', { viewOnce: true }, undefined],
+		['a bot', {}, '867051314767696@bot'],
+		['a hosted business', {}, '5511999999999@hosted'],
+		['a hosted business by LID', {}, '100000000000001@hosted.lid'],
+		['a channel', {}, '120363144038483540@newsletter']
+	])('uploads every time for %s', async (_, fields, jid) => {
 		const { upload, paths } = makeUploader()
 		const image = { image: Buffer.alloc(500, 1), jpegThumbnail: 'AAAA' }
 		await send(image, upload)
-		await send(content, upload, options)
-		expect(paths).toHaveLength(2)
+		await send({ ...image, ...fields }, upload, { jid })
+		await send({ ...image, ...fields }, upload, { jid })
+		expect(paths).toHaveLength(3)
 		await send(image, upload)
+		expect(paths).toHaveLength(3)
+	})
+
+	it('uploads the same bytes once for each kind of media', async () => {
+		const { upload, paths } = makeUploader()
+		for (let i = 0; i < 2; i++) {
+			await send({ image: Buffer.alloc(500, 1), jpegThumbnail: 'AAAA' }, upload)
+			await send({ sticker: Buffer.alloc(500, 1) }, upload)
+		}
+
 		expect(paths).toHaveLength(2)
+	})
+
+	it('gives each message bytes of its own', async () => {
+		const { upload } = makeUploader()
+		const document = randomBytes(5000)
+		const seen: string[][] = []
+		for (let i = 0; i < 3; i++) {
+			const { mediaKey, fileSha256, fileEncSha256 } = (await send({ document, mimetype }, upload)).documentMessage!
+			const fields = [mediaKey!, fileSha256!, fileEncSha256!]
+			seen.push(fields.map(bytes => Buffer.from(bytes).toString('hex')))
+			fields.forEach(bytes => bytes.fill(0))
+		}
+
+		expect(seen[1]).toEqual(seen[0])
+		expect(seen[2]).toEqual(seen[0])
 	})
 
 	it("uploads every time with an app's own upload function", async () => {

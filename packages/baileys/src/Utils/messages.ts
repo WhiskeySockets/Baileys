@@ -37,6 +37,8 @@ import type {
 } from '../Types'
 import { WAMessageStatus, WAProto } from '../Types'
 import {
+	isHostedLidUser,
+	isHostedPnUser,
 	isJidBot,
 	isJidBroadcast,
 	isJidGroup,
@@ -121,6 +123,15 @@ type MediaDetails = {
 	waveform?: Uint8Array
 	isAnimated?: boolean
 }
+
+/** Each message gets bytes of its own, so an app that changes them in one doesn't change a remembered upload */
+const copyBytes = <T extends object>(fields: T) =>
+	Object.fromEntries(
+		Object.entries(fields).map(([name, value]) => [
+			name,
+			ArrayBuffer.isView(value) ? Buffer.from(value as Uint8Array) : value
+		])
+	) as T
 
 /** A larger Buffer is encrypted in slices, so that it blocks nothing else; hashing it at once would */
 const MAX_HASHED_AT_ONCE = 1024 * 1024
@@ -347,7 +358,7 @@ export const prepareWAMessageMedia = async (
 			if (mediaType === 'video') {
 				delete obj.videoMessage
 				delete obj.ptvMessage
-				obj[uploadData.ptv ? 'ptvMessage' : 'videoMessage'] = cached as proto.Message.IVideoMessage
+				obj[uploadData.ptv ? 'ptvMessage' : 'videoMessage'] = cached
 			}
 
 			return obj
@@ -547,12 +558,11 @@ export const prepareWAMessageMedia = async (
 	const needsOriginalFileOnDisk =
 		requiresOriginalForSomeProcessing && (!mediaIsBuffer || (requiresThumbnailComputation && mediaType === 'video'))
 	// Like WA Web, which sends a file it has uploaded to other chats without uploading it again, but not to
-	// bots (WAWebMediaFastForwardUtils). A preview is encrypted with the key of its own message.
+	// bots and hosted businesses (WAWebMediaFastForwardUtils)
+	const needsOwnUpload = [isJidMetaAI, isJidBot, isHostedPnUser, isHostedLidUser].some(is => is(options.jid))
 	const { viewOnce } = message as { viewOnce?: boolean }
-	const sentUploads =
-		documentPreview || viewOnce || isJidMetaAI(options.jid) || isJidBot(options.jid)
-			? undefined
-			: getSentUploads(options.upload)
+	// a preview is encrypted with the key of its own message
+	const sentUploads = documentPreview || viewOnce || needsOwnUpload ? undefined : getSentUploads(options.upload)
 	const hashesFirst =
 		!!sentUploads &&
 		mediaIsBuffer &&
@@ -663,11 +673,11 @@ export const prepareWAMessageMedia = async (
 		finishUpload?.(sent)
 	}
 
-	addMediaDetails(sent.details)
+	addMediaDetails(copyBytes(sent.details))
 	const preview = await previewUpload?.result
 	const obj = WAProto.Message.fromObject({
 		[`${mediaType}Message`]: MessageTypeProto[mediaType as keyof typeof MessageTypeProto].fromObject({
-			...sent.file,
+			...copyBytes(sent.file),
 			...preview,
 			...uploadData,
 			media: undefined
@@ -1943,8 +1953,8 @@ export const updateMessageWithEventResponse = (
 ) => {
 	const authorID = getKeyAuthor(update.eventResponseMessageKey)
 	const existing = (msg.eventResponses || []).find(r => getKeyAuthor(r.eventResponseMessageKey) === authorID)
-	const existingTs = getEventResponseTimestampMs(existing as EventResponseEntry | undefined)
-	const incomingTs = getEventResponseTimestampMs(update as EventResponseEntry)
+	const existingTs = getEventResponseTimestampMs(existing)
+	const incomingTs = getEventResponseTimestampMs(update)
 	// WAWebPrepareEventResponsesToUpsert: ignore an older RSVP arriving after a newer one
 	if (existingTs !== undefined && incomingTs !== undefined && existingTs > incomingTs) {
 		return
