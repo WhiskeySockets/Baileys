@@ -30,6 +30,10 @@ Passe a mensagem mais recente da conversa em `lastMessages` para o WhatsApp reco
 <div className="wa-pictures">
   <Frame caption="Conversas arquivadas">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-archived-chats/android-light.webp" alt="A lista de conversas arquivadas com uma conversa" width="360" height="296" />
+        <img className="hidden dark:block" src="/images/messages/screen-archived-chats/android-dark.webp" alt="A lista de conversas arquivadas com uma conversa" width="360" height="296" />
+      </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/screen-archived-chats/web-light.webp" alt="A lista de conversas arquivadas com uma conversa" width="361" height="400" />
         <img className="hidden dark:block" src="/images/messages/screen-archived-chats/web-dark.webp" alt="A lista de conversas arquivadas com uma conversa" width="361" height="400" />
@@ -130,9 +134,13 @@ await sock.chatModify({
 <div className="wa-pictures">
   <Frame caption="Lista de conversas">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-chat-list/android-light.webp" alt="A lista de conversas com uma conversa fixada no topo, conversas não lidas e uma conversa silenciada" width="360" height="422" />
+        <img className="hidden dark:block" src="/images/messages/screen-chat-list/android-dark.webp" alt="A lista de conversas com uma conversa fixada no topo, conversas não lidas e uma conversa silenciada" width="360" height="422" />
+      </Tab>
       <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/screen-chat-list/web-light.webp" alt="A lista de conversas com uma conversa fixada no topo, conversas não lidas e um grupo silenciado" width="361" height="540" />
-        <img className="hidden dark:block" src="/images/messages/screen-chat-list/web-dark.webp" alt="A lista de conversas com uma conversa fixada no topo, conversas não lidas e um grupo silenciado" width="361" height="540" />
+        <img className="block dark:hidden" src="/images/messages/screen-chat-list/web-light.webp" alt="A lista de conversas com uma conversa fixada no topo, conversas não lidas e uma conversa silenciada" width="361" height="540" />
+        <img className="hidden dark:block" src="/images/messages/screen-chat-list/web-dark.webp" alt="A lista de conversas com uma conversa fixada no topo, conversas não lidas e uma conversa silenciada" width="361" height="540" />
       </Tab>
     </Tabs>
   </Frame>
@@ -192,6 +200,10 @@ Use `star: true` para favoritar e `star: false` para desfavoritar. Você pode in
 <div className="wa-pictures">
   <Frame caption="Mensagens favoritas">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-starred-messages/android-light.webp" alt="A lista de mensagens favoritas" width="360" height="302" />
+        <img className="hidden dark:block" src="/images/messages/screen-starred-messages/android-dark.webp" alt="A lista de mensagens favoritas" width="360" height="302" />
+      </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/screen-starred-messages/web-light.webp" alt="A lista de mensagens favoritas" width="361" height="520" />
         <img className="hidden dark:block" src="/images/messages/screen-starred-messages/web-dark.webp" alt="A lista de mensagens favoritas" width="361" height="520" />
@@ -327,9 +339,13 @@ O segundo argumento é um `proto.SyncActionValue.IContactAction`. Contatos salvo
 <div className="wa-pictures">
   <Frame caption="Perfil">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-profile/android-light.webp" alt="O perfil com a foto, o nome e o recado" width="360" height="430" />
+        <img className="hidden dark:block" src="/images/messages/screen-profile/android-dark.webp" alt="O perfil com a foto, o nome e o recado" width="360" height="430" />
+      </Tab>
       <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/screen-profile/web-light.webp" alt="O perfil com a foto, o recado e o nome" width="361" height="560" />
-        <img className="hidden dark:block" src="/images/messages/screen-profile/web-dark.webp" alt="O perfil com a foto, o recado e o nome" width="361" height="560" />
+        <img className="block dark:hidden" src="/images/messages/screen-profile/web-light.webp" alt="O perfil com a foto, o nome e o recado" width="361" height="560" />
+        <img className="hidden dark:block" src="/images/messages/screen-profile/web-dark.webp" alt="O perfil com a foto, o nome e o recado" width="361" height="560" />
       </Tab>
     </Tabs>
   </Frame>
