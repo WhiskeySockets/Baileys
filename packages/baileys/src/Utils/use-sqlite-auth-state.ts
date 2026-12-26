@@ -596,8 +596,11 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 					failure
 				)
 			}
+		}
 
-			// a listing may still have records of its page
+		/** A listing may still have records of its page, for which the driver has no error. */
+		const assertListable = () => {
+			assertUsable()
 			if (isClosed) throw new Error('This SQLite auth state is closed')
 		}
 
@@ -658,8 +661,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 					list: async function* <T extends keyof SignalDataTypeMap>(
 						type: T
 					): AsyncIterable<readonly [string, SignalDataTypeMap[T]]> {
-						assertUsable()
-						for (const row of readPages<{ id: string; value: string }>(stmts.keyList, [type], assertUsable)) {
+						for (const row of readPages<{ id: string; value: string }>(stmts.keyList, [type], assertListable)) {
 							let value: any = JSON.parse(row.value, BufferJSON.reviver)
 							if (type === 'app-state-sync-key' && value) {
 								value = proto.Message.AppStateSyncKeyData.fromObject(value)
@@ -669,7 +671,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 						}
 					},
 					listIds: async function* <T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string> {
-						for (const { id } of readPages<{ id: string }>(stmts.keyListIds, [type], assertUsable)) yield id
+						for (const { id } of readPages<{ id: string }>(stmts.keyListIds, [type], assertListable)) yield id
 					}
 				}
 			},
