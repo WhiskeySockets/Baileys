@@ -1083,29 +1083,25 @@ export const makeSocket = (config: SocketConfig) => {
 	}
 
 	const uploadPreKeysToServerIfRequired = async () => {
+		const generation = connectionGeneration
 		try {
 			const preKeyCount = await getAvailablePreKeysOnServer()
-			const { exists: currentPreKeyExists, currentPreKeyId } = await verifyCurrentPreKeyExists()
-
-			logger.info(`${preKeyCount} pre-keys found on server`)
-			logger.info(`Current prekey ID: ${currentPreKeyId}, exists in storage: ${currentPreKeyExists}`)
-
+			// A low count already requires a full upload. Only consult the latest local key
+			// when its absence could change that decision.
 			const lowServerCount = preKeyCount <= MIN_PREKEY_COUNT
-			const missingCurrentPreKey = !currentPreKeyExists && currentPreKeyId > 0
+			if (!lowServerCount) {
+				const { exists, currentPreKeyId } = await verifyCurrentPreKeyExists()
+				if (exists || currentPreKeyId === 0) {
+					logger.info({ preKeyCount, currentPreKeyId }, 'pre-key validation passed')
+					return
+				}
 
-			const shouldUpload = lowServerCount || missingCurrentPreKey
-
-			if (shouldUpload) {
-				const reasons = []
-				if (lowServerCount) reasons.push(`server count low (${preKeyCount})`)
-				if (missingCurrentPreKey) reasons.push(`current prekey ${currentPreKeyId} missing from storage`)
-
-				logger.info(`Uploading PreKeys due to: ${reasons.join(', ')}`)
-				// Same batch as WA Web; un-uploaded keys are reused, only the shortfall is generated
-				await uploadPreKeys(INITIAL_PREKEY_COUNT)
-			} else {
-				logger.info(`PreKey validation passed - Server: ${preKeyCount}, Current prekey ${currentPreKeyId} exists`)
+				logger.info({ currentPreKeyId }, 'current pre-key missing from storage')
 			}
+
+			if (generation !== connectionGeneration) return
+			logger.info({ preKeyCount }, 'uploading pre-keys after login check')
+			await uploadPreKeys(INITIAL_PREKEY_COUNT)
 		} catch (error) {
 			logger.error({ error }, 'Failed to check/upload pre-keys during initialization')
 			// Don't throw - allow connection to continue even if pre-key check fails
@@ -1959,25 +1955,17 @@ export const makeSocket = (config: SocketConfig) => {
 		const generation = connectionGeneration
 		try {
 			updateServerTimeOffset(node)
-			await uploadPreKeysToServerIfRequired()
-			await sendPassiveIq('active')
+			// WAWebHandleSuccess refreshes the download host alongside passive tasks. Handle
+			// rejection immediately, even if sending active fails and we never await the host.
+			const mediaHostFetched = refreshMediaConn().catch((err: unknown) =>
+				logger.warn({ err }, 'failed to pre-fetch media_conn after login')
+			)
 
-			// Pre-fetch the media_conn host once the socket is ready so
-			// later downloads (app-state external blobs, history sync,
-			// media messages) hit the CDN shard WhatsApp assigned this
-			// connection instead of the hardcoded `mmg.whatsapp.net`
-			// fallback. The result is cached + TTL-managed inside
-			// `refreshMediaConn` itself, so subsequent calls are no-ops
-			// until the TTL expires. Failure here is non-fatal — uploads
-			// already re-fetch on demand, and downloads fall back to
-			// `DEF_MEDIA_HOST` (so we end up where we were before this
-			// fix), just with a structured warning the operator can
-			// alert on.
-			try {
-				await refreshMediaConn()
-			} catch (err) {
-				logger.warn({ err }, 'failed to pre-fetch media_conn on socket open')
-			}
+			// `active` starts the delivery of messages, which can use up and add pre-keys. The check comes first.
+			await uploadPreKeysToServerIfRequired()
+			if (generation !== connectionGeneration) return
+			await sendPassiveIq('active')
+			await mediaHostFetched
 		} catch (err) {
 			logger.warn({ err }, 'failed to send initial passive iq')
 		}
