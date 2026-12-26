@@ -587,6 +587,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		const handle = db
 		const given = opts.database as { inTransaction?: boolean; isTransaction?: boolean } | undefined
 		let hasFailed = false
+		let isClosed = false
 		let failure: unknown
 		const assertUsable = () => {
 			if (hasFailed) {
@@ -595,6 +596,9 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 					failure
 				)
 			}
+
+			// a listing may still have records of its page
+			if (isClosed) throw new Error('This SQLite auth state is closed')
 		}
 
 		// After a change that can't be undone, its transaction is still open. The next one would become a part of it and
@@ -675,6 +679,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 			close: () => {
 				// our own connection is closed by then
 				if (!hasFailed || !ownsDb) handle.close()
+				isClosed = true
 			}
 		}
 	} catch (err) {

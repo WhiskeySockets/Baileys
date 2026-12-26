@@ -243,6 +243,14 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			close()
 		})
 
+		it('gives no more records after the state was closed', async () => {
+			const { close, rows } = await openWith(allIds)
+			const listing = rows()
+			expect(await listing.next()).toEqual({ done: false, value: '0000' })
+			close()
+			await expect(listing.next()).rejects.toThrow('This SQLite auth state is closed')
+		})
+
 		it('comes to an end with IDs that contain a NUL character', async () => {
 			const { close, rows } = await openWith(allIds.map(id => `same\0${id}`))
 			const listing = rows()
