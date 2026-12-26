@@ -201,6 +201,8 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			const { exec, transaction } = database
 			database.exec = (sql: string) => {
 				if (sql.startsWith('BEGIN')) started++
+				// older versions of Node find out with these two if a transaction is open
+				if (sql === 'ROLLBACK') started--
 				return exec.call(database, sql)
 			}
 
@@ -261,7 +263,8 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			for (const ids of [['a'], ['a', 'b']]) {
 				const session = Object.fromEntries(ids.map(id => [id, sampleSession(1)]))
 				const start = performance.now()
-				await expect(keys.set({ session })).rejects.toThrow(/locked/)
+				// better-sqlite3 keeps the error class of the first test file in this process, which `toThrow` doesn't take for an error
+				await expect(keys.set({ session })).rejects.toMatchObject({ message: expect.stringContaining('locked') })
 				expect(performance.now() - start).toBeGreaterThan(40)
 			}
 
@@ -279,7 +282,7 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			)
 			const circular: any = {}
 			circular.self = circular
-			await expect(keys.set({ session: { bad: sampleSession(1) } })).rejects.toThrow('bad row')
+			await expect(keys.set({ session: { bad: sampleSession(1) } })).rejects.toMatchObject({ message: 'bad row' })
 			await expect(keys.set({ session: { circular } })).rejects.toThrow()
 			// it would have to wait for a transaction that is still open
 			other.exec('BEGIN IMMEDIATE')
