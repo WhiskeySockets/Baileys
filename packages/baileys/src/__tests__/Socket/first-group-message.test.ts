@@ -29,6 +29,7 @@ const { DEFAULT_CONNECTION_CONFIG, NOISE_WA_HEADER } = await import('../../Defau
 const { addTransactionCapability, initAuthCreds, makeCacheableSignalKeyStore } = await import('../../Utils/auth-utils')
 const { Curve } = await import('../../Utils/crypto')
 const { encodeBigEndian, unpadRandomMax16 } = await import('../../Utils/generics')
+const { canJoinSaves } = await import('../../Utils/joined-saves')
 const { xmppPreKey, xmppSignedPreKey } = await import('../../Utils/signal')
 const { makeLibSignalRepository } = await import('../../Signal/libsignal')
 const { decodeBinaryNode, getBinaryNodeChild, getBinaryNodeChildren } = await import('../../WABinary')
@@ -92,7 +93,10 @@ const MEMBERS = 40
 const setup = async (members: Contact[], transactionOpts = { maxCommitRetries: 1, delayBetweenTriesMs: 0 }) => {
 	const { rows, keys } = makeStore()
 	/** what the app does with its store, and how often it is used after the app closed it */
-	const store = { isClosed: false, callsAfterClose: 0 }
+	const store: { isClosed: boolean; callsAfterClose: number; onSaved?: () => void } = {
+		isClosed: false,
+		callsAfterClose: 0
+	}
 	const whenOpen = () => {
 		if (!store.isClosed) return
 		store.callsAfterClose++
@@ -101,11 +105,15 @@ const setup = async (members: Contact[], transactionOpts = { maxCommitRetries: 1
 
 	const appKeys: AuthenticationState['keys'] = {
 		get: async (type, ids) => (whenOpen(), keys.get(type, ids)),
-		set: async data => (whenOpen(), keys.set(data))
+		set: async data => {
+			whenOpen()
+			await keys.set(data)
+			store.onSaved?.()
+		}
 	}
 	const auth = {
 		creds: { ...initAuthCreds(), me: { id: '100000000001:1@s.whatsapp.net', lid: ME, name: 'Me' } },
-		keys: makeCacheableSignalKeyStore(appKeys, logger)
+		keys: makeCacheableSignalKeyStore(canJoinSaves(appKeys), logger)
 	}
 	const friend = makeContact(FRIEND)
 	const contacts = new Map([friend, makeContact(MY_PHONE), ...members].map(contact => [contact.jid, contact]))
@@ -425,6 +433,24 @@ describe('the first message to a large group', () => {
 		for (const member of members.filter(member => member !== broken)) {
 			expect(await readAs(member, message!)).toBe('one')
 		}
+	})
+
+	it('leaves nobody marked as having the key without a session, wherever the process ends', async () => {
+		const { send, messages, sessions, rows, store } = await start()
+		const steps: { withSession: number; withoutSession: string[]; marked: number }[] = []
+		store.onSaved = () => {
+			const memory = (rows.get(`sender-key-memory/${GROUP}`) ?? {}) as Record<string, boolean>
+			const marked = Object.keys(memory).filter(jid => jid.startsWith('2') && memory[jid])
+			const withoutSession = marked.filter(jid => !rows.has(`session/${jid.split(/[:@]/)[0]}_1.0`))
+			steps.push({ withSession: sessions(), withoutSession, marked: marked.length })
+		}
+
+		await send('one')
+		expect(receivers((await messages())[0]!)).toHaveLength(MEMBERS)
+		expect(steps.flatMap(({ withoutSession }) => withoutSession)).toEqual([])
+		expect(steps.at(-1)).toMatchObject({ withSession: MEMBERS, marked: MEMBERS })
+		// the sessions of a few members are saved together
+		expect(steps.filter(({ withSession }) => withSession < MEMBERS).length).toBeLessThanOrEqual(15)
 	})
 
 	it('can be sent in a transaction of the app', async () => {
