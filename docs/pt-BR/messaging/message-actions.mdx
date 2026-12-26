@@ -67,6 +67,21 @@ O Baileys envia a edição como uma `protocolMessage` do tipo `MESSAGE_EDIT`. Pa
 
 `editCaption` muda a legenda de uma foto, um vídeo ou um documento que você enviou. O arquivo não é enviado de novo. Defina `mediaType` como `'image'`, `'video'` ou `'document'`.
 
+<div className="wa-pictures">
+  <Frame caption="Legenda editada">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/edited-video-caption/android-light.webp" alt="Um vídeo com uma nova legenda e a indicação de que foi editada" width="360" height="212" />
+        <img className="hidden dark:block" src="/images/messages/edited-video-caption/android-dark.webp" alt="Um vídeo com uma nova legenda e a indicação de que foi editada" width="360" height="212" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/edited-video-caption/web-light.webp" alt="Um vídeo com uma nova legenda e a indicação de que foi editada" width="440" height="244" />
+        <img className="hidden dark:block" src="/images/messages/edited-video-caption/web-dark.webp" alt="Um vídeo com uma nova legenda e a indicação de que foi editada" width="440" height="244" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 const photo = await sock.sendMessage(jid, { image: { url: './photo.jpg' }, caption: 'Our new shop' })
 

@@ -152,6 +152,14 @@ An offer button shows the name of an offer and copies its code when tapped. Set 
       </Tab>
     </Tabs>
   </Frame>
+  <Frame caption="Offer with a link">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/limited-time-offer-link/android-light.webp" alt="An offer that shows a link instead of a code" width="360" height="169" />
+        <img className="hidden dark:block" src="/images/messages/limited-time-offer-link/android-dark.webp" alt="An offer that shows a link instead of a code" width="360" height="169" />
+      </Tab>
+    </Tabs>
+  </Frame>
 </div>
 
 ```typescript
@@ -203,6 +211,10 @@ The header can carry one image, video or document. Baileys uploads it like any o
   </Frame>
   <Frame caption="Document above the buttons">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/header-document/android-light.webp" alt="A PDF above the text and a link button" width="360" height="148" />
+        <img className="hidden dark:block" src="/images/messages/header-document/android-dark.webp" alt="A PDF above the text and a link button" width="360" height="148" />
+      </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/header-document/web-light.webp" alt="A PDF above the text and a link button" width="440" height="184" />
         <img className="hidden dark:block" src="/images/messages/header-document/web-dark.webp" alt="A PDF above the text and a link button" width="440" height="184" />
@@ -499,6 +511,10 @@ Replies arrive in `messages.upsert` like any other message. `getInteractiveRespo
 <div className="wa-pictures">
   <Frame caption="Answer to quick replies">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/quick-reply-response/android-light.webp" alt="A question with two reply buttons, and the answer that quotes it" width="360" height="302" />
+        <img className="hidden dark:block" src="/images/messages/quick-reply-response/android-dark.webp" alt="A question with two reply buttons, and the answer that quotes it" width="360" height="302" />
+      </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/quick-reply-response/web-light.webp" alt="A question with two reply buttons, and the answer that quotes it" width="440" height="305" />
         <img className="hidden dark:block" src="/images/messages/quick-reply-response/web-dark.webp" alt="A question with two reply buttons, and the answer that quotes it" width="440" height="305" />
@@ -603,7 +619,7 @@ WhatsApp Desktop for Windows runs WhatsApp Web and shares its behavior. WhatsApp
 | Mixed quick replies and CTA buttons | Does not render | Renders | Renders | Renders | Renders |
 | `cta_catalog`, `catalog_message`, order, payment, booking, signup, form and `galaxy_message` flows | Renders when parameters match and flow is enabled | Depends on flow parameters and flags | Depends on flow parameters and flags | Depends on flow parameters and flags | Depends on flow parameters and flags |
 | `template` | Does not render | Does not render | Does not render | Does not render | Does not render |
-| `single_select` | Asks to open the phone | Not verified | Not verified | Hidden | Not verified |
+| `single_select` | Asks to open the phone | Renders | Not verified | Hidden | Not verified |
 | `send_location` | Asks to open the phone | Hidden | Not verified | Hidden | Not verified |
 | Raw `buttonsMessage` | Rejected (400) | Rejected (400) | Rejected (400) | Rejected (400) | Rejected (400) |
 | Replies (all types) | Renders | Renders | Renders | Renders | Renders |

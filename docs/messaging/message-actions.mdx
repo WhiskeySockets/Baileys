@@ -67,6 +67,21 @@ Baileys sends the edit as a `protocolMessage` of type `MESSAGE_EDIT`. To receive
 
 `editCaption` changes the caption of a photo, video or document you sent. The file is not uploaded again. Set `mediaType` to `'image'`, `'video'` or `'document'`.
 
+<div className="wa-pictures">
+  <Frame caption="Edited caption">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/edited-video-caption/android-light.webp" alt="A video with a new caption and the Edited label" width="360" height="212" />
+        <img className="hidden dark:block" src="/images/messages/edited-video-caption/android-dark.webp" alt="A video with a new caption and the Edited label" width="360" height="212" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/edited-video-caption/web-light.webp" alt="A video with a new caption and the Edited label" width="440" height="244" />
+        <img className="hidden dark:block" src="/images/messages/edited-video-caption/web-dark.webp" alt="A video with a new caption and the Edited label" width="440" height="244" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 const photo = await sock.sendMessage(jid, { image: { url: './photo.jpg' }, caption: 'Our new shop' })
 

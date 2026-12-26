@@ -241,6 +241,14 @@ Figurinhas são arquivos `.webp`. O Baileys lê o cabeçalho WebP e define `isAn
       </Tab>
     </Tabs>
   </Frame>
+  <Frame caption="Figurinha animada">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/sticker-animated/android-light.webp" alt="Uma figurinha animada de uma caneca sorrindo que se inclina" width="360" height="166" />
+        <img className="hidden dark:block" src="/images/messages/sticker-animated/android-dark.webp" alt="Uma figurinha animada de uma caneca sorrindo que se inclina" width="360" height="166" />
+      </Tab>
+    </Tabs>
+  </Frame>
 </div>
 
 ```typescript
@@ -479,9 +487,13 @@ Com o pacote opcional `audio-decode` instalado, o Baileys calcula a forma de ond
   </Frame>
   <Frame caption="Vídeo de visualização única">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/view-once-video/android-light.webp" alt="Um vídeo que abre uma vez" width="360" height="78" />
+        <img className="hidden dark:block" src="/images/messages/view-once-video/android-dark.webp" alt="Um vídeo que abre uma vez" width="360" height="78" />
+      </Tab>
       <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/view-once-video/web-light.webp" alt="O aviso de que um vídeo que abre uma vez precisa ser aberto no celular" width="440" height="125" />
-        <img className="hidden dark:block" src="/images/messages/view-once-video/web-dark.webp" alt="O aviso de que um vídeo que abre uma vez precisa ser aberto no celular" width="440" height="125" />
+        <img className="block dark:hidden" src="/images/messages/view-once-video/web-light.webp" alt="Um vídeo que abre uma vez" width="440" height="125" />
+        <img className="hidden dark:block" src="/images/messages/view-once-video/web-dark.webp" alt="Um vídeo que abre uma vez" width="440" height="125" />
       </Tab>
     </Tabs>
   </Frame>

@@ -255,6 +255,17 @@ await sock.sendMessage(groupJid, { react: { text: '\u{1F49A}', key: post.key } }
 
 Uma resposta é uma mensagem de grupo comum que cita o status. Não passe `groupStatus` em respostas.
 
+<div className="wa-pictures">
+  <Frame caption="Resposta a um status de grupo">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/group-status-reply/web-light.webp" alt="Uma mensagem de grupo que cita um status" width="440" height="113" />
+        <img className="hidden dark:block" src="/images/messages/group-status-reply/web-dark.webp" alt="Uma mensagem de grupo que cita um status" width="440" height="113" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(groupJid, { text: 'See you there' }, { quoted: post })
 ```

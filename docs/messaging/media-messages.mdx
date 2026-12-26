@@ -243,6 +243,14 @@ Stickers are `.webp` files. Baileys reads the WebP header and sets `isAnimated` 
       </Tab>
     </Tabs>
   </Frame>
+  <Frame caption="Animated sticker">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/sticker-animated/android-light.webp" alt="An animated sticker of a smiling mug that tilts" width="360" height="166" />
+        <img className="hidden dark:block" src="/images/messages/sticker-animated/android-dark.webp" alt="An animated sticker of a smiling mug that tilts" width="360" height="166" />
+      </Tab>
+    </Tabs>
+  </Frame>
 </div>
 
 ```typescript
@@ -486,9 +494,13 @@ Add `viewOnce: true` to any media content object to make the message self-destru
   </Frame>
   <Frame caption="View-once video">
     <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/view-once-video/android-light.webp" alt="A video that opens once" width="360" height="78" />
+        <img className="hidden dark:block" src="/images/messages/view-once-video/android-dark.webp" alt="A video that opens once" width="360" height="78" />
+      </Tab>
       <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/view-once-video/web-light.webp" alt="The notice that a video that opens once has to be opened on the phone" width="440" height="125" />
-        <img className="hidden dark:block" src="/images/messages/view-once-video/web-dark.webp" alt="The notice that a video that opens once has to be opened on the phone" width="440" height="125" />
+        <img className="block dark:hidden" src="/images/messages/view-once-video/web-light.webp" alt="A video that opens once" width="440" height="125" />
+        <img className="hidden dark:block" src="/images/messages/view-once-video/web-dark.webp" alt="A video that opens once" width="440" height="125" />
       </Tab>
     </Tabs>
   </Frame>
