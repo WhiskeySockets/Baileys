@@ -1,12 +1,10 @@
 import { Boom } from '@hapi/boom'
 import { DisconnectReason, type LIDMapping } from '../Types'
-import { makeTurns, quietTurn } from '../Utils/turns'
+import { takeTurn } from '../Utils/turns'
 import { jidDecode } from '../WABinary'
 
-/** At most this many pairs are saved in one pass of the event loop. */
+/** At most this many pairs are saved at once. */
 const PAIRS_PER_SAVE = 128
-/** For the parts of a longer list that somebody waits for. */
-const turns = makeTurns()
 
 /** `users` holds a phone number, its LID, the next phone number and so on. Thousands of accounts can wait with thousands of pairs. */
 type Part = { users: Float64Array; since: number; saves: Promise<void>[]; end: (saved: Promise<unknown>) => void }
@@ -141,7 +139,7 @@ export class PairBacklog {
 	private async takeTurns() {
 		this.isTakingTurns = true
 		while (this.parts.length) {
-			await quietTurn(this.parts[0]!.since)
+			await takeTurn(this.parts[0]!.since)
 			// small lists share a save
 			let count = 0
 			const end = this.parts.findIndex(({ users }) => (count += users.length) > 2 * PAIRS_PER_SAVE)
@@ -159,7 +157,7 @@ export class PairBacklog {
 		this.saving.add(users)
 		const saved = this.lastSave.then(async () => {
 			for (let at = 0; at < users.length; at += 2 * PAIRS_PER_SAVE) {
-				if (users.length > 2 * PAIRS_PER_SAVE) await turns()
+				if (users.length > 2 * PAIRS_PER_SAVE) await takeTurn()
 				await this.save(toPairs(users.slice(at, at + 2 * PAIRS_PER_SAVE)))
 			}
 		})

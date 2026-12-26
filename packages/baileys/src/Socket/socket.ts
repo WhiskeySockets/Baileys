@@ -792,8 +792,6 @@ export const makeSocket = (config: SocketConfig) => {
 	let stopWatchingPauses: (() => void) | undefined
 	/** how often data has arrived, whether or not it is decoded yet */
 	let arrivals = 0
-	/** Settles when all received frames are handled, which happens in the order they arrived. */
-	let receiving: Promise<void> | undefined
 	let connectionGeneration = 0
 	let qrTimer: NodeJS.Timeout
 	/** re-renders the pairing QR on screen, set while a QR flow is live on this connection */
@@ -1187,11 +1185,8 @@ export const makeSocket = (config: SocketConfig) => {
 
 	const onMessageReceived = async (data: Buffer) => {
 		arrivals++
-		const generation = connectionGeneration
 		try {
 			await noise.decodeFrame(data, frame => {
-				// its connection ended while it waited
-				if (generation !== connectionGeneration) return
 				// A listener that throws on one malformed stanza must not take down the process
 				// (this promise has no other handler) or drop the other frames in this chunk.
 				try {
@@ -1204,7 +1199,6 @@ export const makeSocket = (config: SocketConfig) => {
 				}
 			})
 		} catch (err: any) {
-			if (generation !== connectionGeneration) return
 			// the encrypted stream can't be read past this point
 			logger.error({ err }, 'error in decoding frame')
 			void onConnectionEnd(err, 'transport')
@@ -1822,12 +1816,7 @@ export const makeSocket = (config: SocketConfig) => {
 		})
 	}
 
-	ws.on('message', (data: Buffer) => {
-		const received = onMessageReceived(data).then(() => {
-			if (receiving === received) receiving = undefined
-		})
-		receiving = received
-	})
+	ws.on('message', onMessageReceived)
 
 	ws.on('open', async () => {
 		const generation = connectionGeneration
@@ -1842,16 +1831,17 @@ export const makeSocket = (config: SocketConfig) => {
 			}
 		}
 	})
-	/** What arrived before the connection ended can hold the reason for it. */
-	const onTransportEnd = async (error: Error) => {
-		const generation = connectionGeneration
-		if (receiving) await receiving
-		if (generation === connectionGeneration) void onConnectionEnd(error, 'transport')
-	}
-
-	ws.on('error', mapWebSocketError(onTransportEnd))
-	ws.on('close', () =>
-		onTransportEnd(new Boom('Connection Terminated', { statusCode: DisconnectReason.connectionClosed }))
+	ws.on(
+		'error',
+		mapWebSocketError(err => void onConnectionEnd(err, 'transport'))
+	)
+	ws.on(
+		'close',
+		() =>
+			void onConnectionEnd(
+				new Boom('Connection Terminated', { statusCode: DisconnectReason.connectionClosed }),
+				'transport'
+			)
 	)
 	// the server terminated the connection
 	ws.on(

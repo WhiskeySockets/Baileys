@@ -1,31 +1,18 @@
-import { isAnyWaiting, makeTurns, nextPass } from '../../Utils/turns'
+import { nextPass } from '../../Utils/turns'
 
 /**
- * Goes through passes of the event loop in which received frames always wait, 5 ms each, and something else takes `otherMs`,
- * until `isDone`. `clock.now` is the time in ms, which `performance.now` has to return.
+ * Goes through passes of the event loop in which received data, or anything else, takes `busyMs`, until `isDone`.
+ * `clock.now` is the time in ms, which `performance.now` has to return.
  */
-export const receiveUntil = async (clock: { now: number }, otherMs: number, isDone: () => boolean) => {
-	const turns = makeTurns(isAnyWaiting)
+export const keepBusyUntil = async (clock: { now: number }, busyMs: number, isDone: () => boolean) => {
 	const startedAt = clock.now
-	const used = { frames: 0, longestPass: 0 }
-	const receive = async () => {
-		while (!isDone()) {
-			const turn = turns()
-			if (turn) await turn
-			clock.now += 5
-			used.frames += 5
-		}
-	}
-
-	const frames = Array.from({ length: 50 }, receive)
+	let longestPass = 0
 	for (let passes = 0; !isDone() && passes < 10_000; passes++) {
 		const before = clock.now
-		clock.now += otherMs
+		clock.now += busyMs
 		await nextPass()
-		used.longestPass = Math.max(used.longestPass, clock.now - before)
+		longestPass = Math.max(longestPass, clock.now - before)
 	}
 
-	const tookMs = clock.now - startedAt
-	await Promise.all(frames)
-	return { ...used, tookMs }
+	return { tookMs: clock.now - startedAt, longestPass }
 }

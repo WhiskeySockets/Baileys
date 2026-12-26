@@ -4,7 +4,7 @@ import { LIDMappingStore } from '../../Signal/lid-mapping'
 import type { LIDMapping, SignalDataSet, SignalKeyStore } from '../../Types'
 import { addTransactionCapability } from '../../Utils/auth-utils'
 import { nextPass } from '../../Utils/turns'
-import { receiveUntil } from '../TestUtils/busy-process'
+import { keepBusyUntil } from '../TestUtils/busy-process'
 
 const logger = P({ level: 'silent' })
 const pair = (pn: number | string, lid: number | string): LIDMapping => ({
@@ -156,7 +156,7 @@ describe('pairs that are saved in turn', () => {
 			let isSaved = false
 			const list = store.savePairs(pairs(100, 64_000), async () => void (clock.now += 3), true)
 			const saved = list.then(() => (isSaved = true))
-			const { tookMs } = await receiveUntil(clock, 0, () => isSaved)
+			const { tookMs } = await keepBusyUntil(clock, 20, () => isSaved)
 			await saved
 			expect(tookMs).toBeLessThan(6_000)
 		} finally {

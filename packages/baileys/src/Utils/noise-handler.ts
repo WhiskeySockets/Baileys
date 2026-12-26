@@ -9,12 +9,8 @@ import { decodeBinaryNode } from '../WABinary'
 import { Curve } from './crypto'
 import type { ILogger } from './logger'
 import { asBytes, FrameCodec, NodeNoiseTransport, shouldUseNodeNoiseTransport } from './noise-transport'
-import { isAnyWaiting, makeTurns } from './turns'
 
 const IV_LENGTH = 12
-
-/** For the received frames of all sockets. They only take turns while member lists wait to be saved. */
-const turns = makeTurns(isAnyWaiting)
 
 /**
  * Kept for people who used it in tests.
@@ -199,8 +195,6 @@ export const makeNoiseHandler = ({
 	const drainFrames = async (onFrame: OnNoiseFrame) => {
 		let rawFrame = nextFrame()
 		while (rawFrame) {
-			const turn = turns()
-			if (turn) await turn
 			const frame = isFinished ? await decodeBinaryNode(asBuffer(rawFrame)) : rawFrame
 			if (logger.level === 'trace') {
 				logger.trace({ msg: frame instanceof Uint8Array ? undefined : frame.attrs.id }, 'recv frame')

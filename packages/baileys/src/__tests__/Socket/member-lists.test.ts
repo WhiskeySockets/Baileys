@@ -42,9 +42,6 @@ class FakeSocketClient extends AbstractSocketClient {
 	}
 }
 
-/** what received frames wait for, like for a turn in a busy process */
-let beforeFrames: Promise<unknown> | undefined
-
 jest.unstable_mockModule('../../Utils/noise-handler', () => ({
 	verifyNoiseCertificateChain: () => {},
 	makeNoiseHandler: () => ({
@@ -54,7 +51,6 @@ jest.unstable_mockModule('../../Utils/noise-handler', () => ({
 		finishInit: async () => {},
 		decodeFrame: async (data: Uint8Array, onFrame: (frame: BinaryNode) => void) => {
 			const frame = await decodeBinaryNode(Buffer.from(data))
-			await beforeFrames
 			onFrame(frame)
 		}
 	})
@@ -171,7 +167,6 @@ describe('member lists of many accounts at once', () => {
 
 	afterEach(async () => {
 		jest.restoreAllMocks()
-		beforeFrames = undefined
 		await Promise.all(clients.splice(0).map(sock => sock.destroy()))
 	})
 
@@ -553,54 +548,5 @@ describe('member lists of many accounts at once', () => {
 		await expect(sock.learnLIDMappings([pair(111, 902)])).rejects.toThrow('store is down')
 		await until(() => sent.some(({ attrs }) => attrs.xmlns === 'urn:xmpp:whatsapp:dirty'))
 		expect(lidOf(pair(111, 0).pn)).toBe('901')
-	})
-})
-
-describe('frames that wait when the connection ends', () => {
-	const connect = async () => {
-		const sock = makeWASocket({
-			...DEFAULT_CONNECTION_CONFIG,
-			auth: { creds: initAuthCreds(), keys: { get: async () => ({}), set: async () => {} } },
-			logger: P({ level: 'silent' }),
-			fireInitQueries: false
-		})
-		const closed = new Promise<unknown>(resolve =>
-			sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
-				if (connection === 'close') resolve(lastDisconnect?.error)
-			})
-		)
-		await nextPass()
-		const waiting = gate()
-		beforeFrames = waiting.opened
-		const receive = async (node: BinaryNode) => void sock.ws.emit('message', await encodeBinaryNode(node))
-		return { sock, closed, receive, waiting }
-	}
-
-	const loggedOut: BinaryNode = {
-		tag: 'stream:error',
-		attrs: { code: '401' },
-		content: [{ tag: 'conflict', attrs: { type: 'device_removed' } }]
-	}
-
-	afterEach(() => (beforeFrames = undefined))
-
-	it.each(['close', 'error'])('still tell why, before the %s of the transport is reported', async event => {
-		const { sock, closed, receive, waiting } = await connect()
-		await receive(loggedOut)
-		sock.ws.emit(event, new Error('reset'))
-		for (let i = 0; i < 10; i++) await nextPass()
-		waiting.open()
-		expect(await closed).toMatchObject({ output: { statusCode: 401 } })
-	})
-
-	it('are dropped if we ended it', async () => {
-		const { sock, receive, waiting } = await connect()
-		const frames: unknown[] = []
-		sock.ws.on('frame', frame => frames.push(frame))
-		await receive({ tag: 'presence', attrs: { from: '1@lid' } })
-		await sock.end(undefined)
-		waiting.open()
-		for (let i = 0; i < 10; i++) await nextPass()
-		expect(frames).toEqual([])
 	})
 })
