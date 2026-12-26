@@ -7,10 +7,13 @@ import { isHostedLidUser, isLidUser, jidDecode } from '../WABinary'
 /** At most this many pairs are saved at once. */
 const PAIRS_PER_SAVE = 1_024
 
-type List = {
+type Pairs = {
 	pairs: LIDMapping[]
 	/** Who the pairs are about, once somebody has asked. Without it, each lookup would go through all pairs. */
 	users?: Set<string>
+}
+
+type List = Pairs & {
 	since: number
 	/** of pairs that somebody has asked for */
 	saves: Promise<void>[]
@@ -22,7 +25,7 @@ const toPlain = (jid: string) =>
 	isPlain(jid) ? jid : `${jidDecode(jid)?.user}@${isLidUser(jid) || isHostedLidUser(jid) ? 'lid' : 's.whatsapp.net'}`
 
 const usersOf = (pairs: LIDMapping[]) => new Set(pairs.flatMap(({ pn, lid }) => [toPlain(pn), toPlain(lid)]))
-const usersIn = (list: List) => (list.users ??= usersOf(list.pairs))
+const usersIn = (list: Pairs) => (list.users ??= usersOf(list.pairs))
 const haveCommon = (a: Set<string>, b: Set<string>) => {
 	const [small, large] = a.size < b.size ? [a, b] : [b, a]
 	for (const user of small) if (large.has(user)) return true
@@ -42,8 +45,8 @@ const inSave = new AsyncLocalStorage<{ backlog: PairBacklog; isDone: boolean }>(
 export class PairBacklog {
 	private waiting: List[] = []
 	private isTakingTurns = false
-	/** Who each save is about, and its end. The saves run one after the other, so the last pair of a user wins. */
-	private readonly saving = new Map<Set<string>, Promise<void>>()
+	/** What is being saved, with its end. The saves run one after the other, so the last pair of a user wins. */
+	private readonly saving = new Map<Pairs, Promise<void>>()
 	private lastSave: Promise<void> = Promise.resolve()
 	private isClosed = false
 
@@ -53,6 +56,11 @@ export class PairBacklog {
 		return !this.waiting.length && !this.saving.size
 	}
 
+	private get isInSave() {
+		const save = inSave.getStore()
+		return save?.backlog === this && !save.isDone
+	}
+
 	/**
 	 * Leaves out what is saved already, so that nobody waits for it. Such a pair stays if something else about the same
 	 * people still has to be saved, as the last one wins.
@@ -60,7 +68,7 @@ export class PairBacklog {
 	withoutSaved(pairs: LIDMapping[], isSaved: (pair: LIDMapping) => boolean) {
 		const others = pairs.filter(pair => !isSaved(pair))
 		if (others.length === pairs.length) return pairs
-		const open = [usersOf(others), ...this.waiting.map(usersIn), ...this.saving.keys()]
+		const open = [usersOf(others), ...[...this.waiting, ...this.saving.keys()].map(usersIn)]
 		return pairs.filter(({ pn, lid }) => open.some(users => users.has(toPlain(pn)) || users.has(toPlain(lid))))
 	}
 
@@ -87,10 +95,24 @@ export class PairBacklog {
 		return Promise.all(saved).then(() => {})
 	}
 
+	/**
+	 * For pairs that are saved without waiting, in a transaction: what is older and about the same users saves them once
+	 * more after its own, so the last pair of a user wins here too.
+	 */
+	saveAgain(pairs: LIDMapping[]) {
+		if (this.isInSave) return
+		const newer = pairs.map(({ pn, lid }) => ({ pn: toPlain(pn), lid: toPlain(lid) }))
+		const users = usersOf(newer)
+		for (const older of [...this.waiting, ...this.saving.keys()]) {
+			if (!haveCommon(usersIn(older), users)) continue
+			older.pairs = [...older.pairs, ...newer]
+			older.users = undefined
+		}
+	}
+
 	/** Waits until the pairs of these users are saved. */
 	settle(jids: string[]): Promise<void> | undefined {
-		const save = inSave.getStore()
-		if (this.isEmpty || (save?.backlog === this && !save.isDone)) return
+		if (this.isEmpty || this.isInSave) return
 		const wanted = new Set(jids.map(toPlain))
 		const isWanted = ({ pn, lid }: LIDMapping) => wanted.has(pn) || wanted.has(lid)
 		const hasWanted = (list: List) => haveCommon(usersIn(list), wanted)
@@ -117,7 +139,7 @@ export class PairBacklog {
 		}
 
 		let last: Promise<void> | undefined
-		for (const [users, end] of this.saving) if (haveCommon(users, wanted)) last = end
+		for (const [list, end] of this.saving) if (haveCommon(usersIn(list), wanted)) last = end
 		return last
 	}
 
@@ -131,10 +153,10 @@ export class PairBacklog {
 		this.isTakingTurns = true
 		while (this.waiting.length) {
 			await takeTurn(this.waiting[0]!.since)
-			// as many lists as fit in one save
+			// as many lists as fit in one save, or one that `saveAgain` has made longer than that
 			let size = 0
 			const end = this.waiting.findIndex(({ pairs }) => (size += pairs.length) > PAIRS_PER_SAVE)
-			const lists = this.waiting.splice(0, end < 0 ? this.waiting.length : end)
+			const lists = this.waiting.splice(0, end < 0 ? this.waiting.length : Math.max(end, 1))
 			const saved = this.saveAll(lists.flatMap(({ pairs }) => pairs))
 			for (const { saves, end } of lists) end(Promise.all([...saves, saved]))
 			await this.lastSave
@@ -144,25 +166,26 @@ export class PairBacklog {
 	}
 
 	private saveAll(pairs: LIDMapping[]) {
-		const users = usersOf(pairs)
+		const list: Pairs = { pairs }
 		const save = { backlog: this as PairBacklog, isDone: false }
 		const saved = this.lastSave
 			.then(async () => {
 				const errors: unknown[] = []
-				for (let at = 0; at < pairs.length; at += PAIRS_PER_SAVE) {
+				// `saveAgain` can add pairs meanwhile
+				for (let at = 0; at < list.pairs.length; ) {
 					if (at) await takeTurn()
+					const part = list.pairs.slice(at, at + PAIRS_PER_SAVE)
+					at += part.length
 					// one session that can't be moved doesn't keep the other parts from being saved
-					await inSave
-						.run(save, () => this.save(pairs.slice(at, at + PAIRS_PER_SAVE)))
-						.catch((err: unknown) => errors.push(err))
+					await inSave.run(save, () => this.save(part)).catch((err: unknown) => errors.push(err))
 				}
 
 				if (errors.length) throw errors[0]
 			})
 			.finally(() => (save.isDone = true))
 		// whoever added the pairs gets the error
-		this.lastSave = saved.catch(() => {}).then(() => void this.saving.delete(users))
-		this.saving.set(users, this.lastSave)
+		this.lastSave = saved.catch(() => {}).then(() => void this.saving.delete(list))
+		this.saving.set(list, this.lastSave)
 		return saved
 	}
 }

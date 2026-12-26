@@ -500,6 +500,19 @@ describe('onWhatsApp with LIDs and PN-LID resolution (#1522)', () => {
 		expect(Object.keys(data['lid-mapping']!)).toHaveLength(256)
 	})
 
+	it('keeps a newer pair that is saved in a transaction while an older list waits', async () => {
+		const { sock, data } = makeTestSocket(phoneReply)
+		const older = sock.learnLIDMappings(members)
+		const newer = { pn: members[0]!.pn, lid: '300000000000001@lid' }
+		await sock.authState.keys.transaction(() => sock.learnLIDMappings([newer]), 'app')
+		await older
+		expect(data['lid-mapping']).toMatchObject({
+			'15550000000': '300000000000001',
+			'300000000000001_reverse': '15550000000'
+		})
+		expect(await sock.signalRepository.lidMapping.getPNForLID(members[0]!.lid)).toBeNull()
+	})
+
 	/** the keys that another device gives to start a session with it */
 	const newSession = () => {
 		const { registrationId, signedIdentityKey, signedPreKey } = initAuthCreds()

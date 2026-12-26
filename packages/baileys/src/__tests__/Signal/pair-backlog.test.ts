@@ -331,6 +331,45 @@ describe('pairs that are saved in turn', () => {
 		expect(rows).toEqual({ 100: '903', '903_reverse': '100', 101: '902', '902_reverse': '101' })
 	})
 
+	it.each(['wait for their turn', 'wait for another save', 'are being saved'])(
+		'never replace newer pairs that a transaction saves while they %s',
+		async state => {
+			let goOn = () => {}
+
+			const waits = new Promise<void>(resolve => (goOn = resolve))
+			beforeSave = () => waits
+			if (state === 'wait for their turn') keepBusy()
+			if (state === 'wait for another save') void saveNow([pair(5, 6)])
+			const older = [pair(100, 901), pair(101, 902), pair(102, 903)]
+			const saved = state === 'wait for their turn' ? add(older) : saveNow(older)
+			if (state === 'are being saved') await nextPass()
+			// two numbers swap their LIDs
+			const newer = [pair('100:3', 902), pair(101, 901)]
+			await storeKeys.transaction(() => store.storeLIDPNMappings(newer), 'lid-mapping')
+			goOn()
+			await saved
+			expect(rows).toMatchObject({ 100: '902', '902_reverse': '100', 101: '901', '901_reverse': '101', 102: '903' })
+		}
+	)
+
+	it('are all saved if a newer pair makes a list longer than one save', async () => {
+		keepBusy()
+		const added = add(pairs(100, 1_024))
+		await storeKeys.transaction(() => store.storeLIDPNMappings([pair(100, 5)]), 'app')
+		await added
+		expect(saves.map(({ length }) => length)).toEqual([1_024, 1])
+		expect(rows[100]).toBe('5')
+		expect(Object.keys(rows)).toHaveLength(2_048)
+	})
+
+	it('are saved once if the app does it in a transaction', async () => {
+		const inTransaction = jest.fn((some: LIDMapping[]) =>
+			storeKeys.transaction(() => store.storeLIDPNMappings(some), 'app')
+		)
+		await store.savePairs!(pairs(100, 3), inTransaction, true)
+		expect(inTransaction).toHaveBeenCalledTimes(1)
+	})
+
 	it('are also waited for by what an earlier save has started and left running', async () => {
 		let ask!: () => void
 		let isSaved!: () => void
