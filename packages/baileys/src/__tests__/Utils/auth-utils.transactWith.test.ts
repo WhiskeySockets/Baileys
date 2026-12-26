@@ -346,6 +346,7 @@ describe('reads inside transactions', () => {
 		await store.set({ session: { 'a.0': Buffer.from('a'), 'b.0': Buffer.from('b') } })
 		const waiting: string[] = []
 		let letGo = () => {}
+
 		const bothAsked = new Promise<void>(resolve => (letGo = resolve))
 		const slow: SignalKeyStore = {
 			...store,
