@@ -11,6 +11,7 @@ import type { ChatMutation, LTHashState, SignalKeyStore, WAPatchName } from '../
 import { type ChatMutationMap, downloadExternalPatch, LTHashMismatchError } from './chat-utils'
 import { toNumber } from './generics'
 import { decodeSyncActionData } from './group-history-toggle'
+import { nextTurn } from './map-yielding'
 
 type FetchKeys = (ids: string[]) => Promise<Record<string, proto.Message.IAppStateSyncKeyData>>
 
@@ -107,17 +108,57 @@ export const registerAppStateKeyRequester = (ev: object, requester: AppStateKeyR
 
 export const requestAppStateKeys = async (ev: object, keyIds: string[]) => keyRequesters.get(ev)?.(keyIds)
 
-const reconcileBatch = (batch: AppStateBatch, indexValueMap: LTHashState['indexValueMap']) => {
-	for (const indexMac of batch.removedMacs()) {
+/** From about this many records on, a snapshot takes long enough to hold up timers and other connections */
+const LONG_SNAPSHOT = 1000
+
+/** Copies everything out of a batch and frees it: WASM memory never shrinks, so no two may exist at once */
+const takeBatch = (batch: AppStateBatch, hasActions: (version: number) => boolean) => {
+	try {
+		const version = Number(batch.version)
+		return {
+			version,
+			hash: Buffer.from(batch.hash),
+			removedMacs: batch.removedMacs(),
+			addedMacs: batch.addedMacs() as Map<string, Uint8Array>,
+			actions: hasActions(version) ? (batch.actions() as (Uint8Array | undefined)[]) : undefined
+		}
+	} finally {
+		batch.free()
+	}
+}
+
+type TakenBatch = ReturnType<typeof takeBatch>
+
+let lastSnapshot = Promise.resolve()
+
+/**
+ * Reads a long snapshot in two steps, and lets the event loop go on before each. Accounts that log in together wait
+ * for each other here: otherwise their steps would share one turn, and their batches would be in memory together
+ */
+const readInSteps = (process: () => TakenBatch, read: (batch: TakenBatch) => void) => {
+	const result = lastSnapshot.then(async () => {
+		await nextTurn()
+		const batch = process()
+		await nextTurn()
+		read(batch)
+	})
+	lastSnapshot = result.catch(() => {})
+	return result
+}
+
+const reconcileBatch = (
+	{ version, hash, removedMacs, addedMacs }: TakenBatch,
+	indexValueMap: LTHashState['indexValueMap']
+) => {
+	for (const indexMac of removedMacs) {
 		delete indexValueMap[Buffer.from(indexMac).toString('base64')]
 	}
 
-	const addedMacs: Map<string, Uint8Array> = batch.addedMacs()
 	for (const [index, valueMac] of addedMacs) {
 		indexValueMap[index] = { valueMac }
 	}
 
-	return { version: Number(batch.version), hash: Buffer.from(batch.hash), indexValueMap }
+	return { version, hash, indexValueMap }
 }
 
 /**
@@ -227,9 +268,8 @@ export const applyAppStatePage = async (
 	const assignments: ChatMutation[] = []
 	let state = { ...initial, indexValueMap: { ...initial.indexValueMap } }
 	let historicalAssignments = 0
-	const readActions = (batch: AppStateBatch, fresh: boolean, records?: proto.ISyncdMutation[]) => {
-		if (!fresh && name !== 'regular') return
-		const actions: (Uint8Array | undefined)[] = batch.actions()
+	const isFresh = (version: number) => version > minimumVersion
+	const readActions = (actions: (Uint8Array | undefined)[], fresh: boolean, records?: proto.ISyncdMutation[]) => {
 		// WASM returns the ordered actions without their operation, so the
 		// patch records are the only source. If the counts ever diverge the
 		// position mapping is ambiguous and a SET could be read as a REMOVE.
@@ -253,17 +293,15 @@ export const applyAppStatePage = async (
 		}
 	}
 
-	const readBatch = (version: number, process: () => AppStateBatch, records?: proto.ISyncdMutation[]) => {
-		try {
-			const batch = process()
-			try {
-				const next = reconcileBatch(batch, records ? state.indexValueMap : {})
-				readActions(batch, next.version > minimumVersion, records)
+	const readBatch = (batch: TakenBatch, records?: proto.ISyncdMutation[]) => {
+		const next = reconcileBatch(batch, records ? state.indexValueMap : {})
+		if (batch.actions) readActions(batch.actions, isFresh(batch.version), records)
+		state = next
+	}
 
-				state = next
-			} finally {
-				batch.free()
-			}
+	const processBatch = (version: number, process: () => AppStateBatch) => {
+		try {
+			return takeBatch(process(), version => name === 'regular' || isFresh(version))
 		} catch (error) {
 			if (error instanceof Error && error.name === 'AppStateKeyNotFound') {
 				const missingKeyIds = ids.filter(id => !candidates.has(id))
@@ -287,9 +325,19 @@ export const applyAppStatePage = async (
 
 	if (page.snapshot) {
 		const { version } = page.snapshot
-		const { keys, bytes } = encodeSnapshot(page.snapshot)
+		const isLong = (page.snapshot.records?.length ?? 0) >= LONG_SNAPSHOT
+		let encoded: ReturnType<typeof encodeSnapshot> | undefined = encodeSnapshot(page.snapshot)
 		if (releaseSnapshot) page.snapshot = { version }
-		readBatch(toNumber(version?.version), () => processAppStateSnapshot(name, bytes, keys, verification.snapshot))
+		const process = () => {
+			const { keys, bytes } = encoded!
+			encoded = undefined
+			return processBatch(toNumber(version?.version), () =>
+				processAppStateSnapshot(name, bytes, keys, verification.snapshot)
+			)
+		}
+
+		if (isLong) await readInSteps(process, readBatch)
+		else readBatch(process())
 	}
 
 	for (const patch of patches) {
@@ -304,21 +352,19 @@ export const applyAppStatePage = async (
 		}
 
 		const keys = keysFor(patch.mutations)
-		readBatch(
-			toNumber(patch.version?.version),
-			() =>
-				processAppStatePatch(
-					name,
-					proto.SyncdPatch.encode(patch).finish(),
-					BigInt(state.version),
-					state.hash,
-					keys,
-					previousMacs,
-					verification.patch
-				),
-			// the processor skips mutations without a record, so it returns no action for them
-			patch.mutations?.filter(({ record }) => record) ?? []
+		const batch = processBatch(toNumber(patch.version?.version), () =>
+			processAppStatePatch(
+				name,
+				proto.SyncdPatch.encode(patch).finish(),
+				BigInt(state.version),
+				state.hash,
+				keys,
+				previousMacs,
+				verification.patch
+			)
 		)
+		// the processor skips mutations without a record, so it returns no action for them
+		readBatch(batch, patch.mutations?.filter(({ record }) => record) ?? [])
 	}
 
 	return { state, mutations, assignments, historicalAssignments }
