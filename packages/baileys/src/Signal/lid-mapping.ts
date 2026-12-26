@@ -16,7 +16,10 @@ const isLid = (jid: string) => isLidUser(jid) || isHostedLidUser(jid)
 const isPn = (jid: string) => isPnUser(jid) || isHostedPnUser(jid)
 
 export class LIDMappingStore {
-	private readonly mappingCache = new PairCache(3 * 24 * 60 * 60) // 3 days
+	private readonly mappingCache = new PairCache({
+		stdTTL: 3 * 24 * 60 * 60, // 3 days
+		updateAgeOnGet: true
+	})
 	private readonly keys: SignalKeyStoreWithTransaction
 	private readonly logger: ILogger
 

@@ -1,4 +1,5 @@
 import type { KeyPair, SignalDataTypeMap } from '../Types'
+import { PairCache } from './pair-cache'
 import { startExpiring, stopExpiring, type SweepBudget, TtlCache } from './ttl-cache'
 
 type SignalRecord = SignalDataTypeMap[keyof SignalDataTypeMap]
@@ -23,6 +24,16 @@ const toPreKeyId = (key: string) => {
 	return Number.isSafeInteger(id) && id >= 0 && key === PRE_KEY + id ? id : undefined
 }
 
+const LID_MAPPING = 'lid-mapping.'
+const REVERSE = '_reverse'
+
+/** The key that a pair of phone number and LID has in a `PairCache`, if this is the key of one */
+const toPairKey = (key: string) => {
+	if (!key.startsWith(LID_MAPPING)) return
+	const user = key.slice(LID_MAPPING.length)
+	return user.endsWith(REVERSE) ? `lid:${user.slice(0, -REVERSE.length)}` : `pn:${user}`
+}
+
 const isRawPair = (value: unknown): value is KeyPair => {
 	const pair = value as Partial<KeyPair> | undefined
 	return pair?.public?.length === 32 && pair.private?.length === 32
@@ -31,16 +42,18 @@ const isRawPair = (value: unknown): value is KeyPair => {
 /**
  * The cache in front of a key store. A login has hundreds of pre-keys, which as single entries take about ten times
  * the memory of their bytes, so it keeps those together in pages. Only this cache does that: the store
- * still has one record per key.
+ * still has one record per key. Pairs of phone number and LID go in a `PairCache`.
  */
 export class SignalKeyCache {
 	private readonly records: TtlCache<SignalRecord>
+	private readonly lidPairs: PairCache
 	private readonly ttlMs: number
 	private pages: Map<number, Page> | undefined
 
 	/** @param ttl - how long records stay, in seconds */
 	constructor(ttl: number) {
 		this.records = new TtlCache({ stdTTL: ttl })
+		this.lidPairs = new PairCache({ stdTTL: ttl })
 		this.ttlMs = ttl * 1000
 	}
 
@@ -56,10 +69,17 @@ export class SignalKeyCache {
 			return pair as T
 		}
 
-		return this.records.get<T>(key)
+		const pairKey = toPairKey(key)
+		return pairKey === undefined ? this.records.get<T>(key) : (this.lidPairs.get(pairKey) as T | undefined)
 	}
 
 	set<T>(key: string, value: T) {
+		const pairKey = toPairKey(key)
+		if (pairKey !== undefined) {
+			this.lidPairs.set(pairKey, value as string)
+			return
+		}
+
 		const id = toPreKeyId(key)
 		if (id === undefined || !isRawPair(value)) {
 			this.del(key)
@@ -85,6 +105,12 @@ export class SignalKeyCache {
 	}
 
 	del(key: string) {
+		const pairKey = toPairKey(key)
+		if (pairKey !== undefined) {
+			this.lidPairs.del(pairKey)
+			return
+		}
+
 		this.records.del(key)
 		const id = toPreKeyId(key)
 		if (id !== undefined) this.dropPreKey(Math.floor(id / PAGE_SIZE), id % PAGE_SIZE)
@@ -92,6 +118,7 @@ export class SignalKeyCache {
 
 	flushAll() {
 		this.records.flushAll()
+		this.lidPairs.close()
 		this.pages = undefined
 		stopExpiring(this)
 	}

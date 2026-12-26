@@ -14,7 +14,7 @@ const compactKey = (key: string) => {
 
 /**
  * Remembers the LID of a phone number (`pn:<user>`) and the phone number of a LID (`lid:<user>`). It does the same as a
- * `TtlCache<string>` with `updateAgeOnGet`, but an account has two of these entries for every member of its groups, so
+ * `TtlCache<string>`, but an account has two of these entries for every member of its groups, so
  * plain numbers are kept as numbers and there is no object for each entry.
  */
 export class PairCache {
@@ -26,9 +26,9 @@ export class PairCache {
 	private free: number[] = []
 	private readonly ttlMs: number
 
-	/** @param ttl - how long an entry stays after its last use, in seconds */
-	constructor(ttl: number) {
-		this.ttlMs = ttl * 1000
+	/** @param options - `stdTTL` in seconds; `updateAgeOnGet` starts the time of an entry again on reads */
+	constructor(private readonly options: { stdTTL: number; updateAgeOnGet?: boolean }) {
+		this.ttlMs = options.stdTTL * 1000
 	}
 
 	get size() {
@@ -45,7 +45,7 @@ export class PairCache {
 			return
 		}
 
-		this.expiresAt[place] = now + this.ttlMs
+		if (this.options.updateAgeOnGet) this.expiresAt[place] = now + this.ttlMs
 		return String(this.users[place])
 	}
 

@@ -8,8 +8,8 @@ const makeRandom = (seed: number) => (max: number) => (seed = (seed * 48_271) % 
 
 describe('PairCache', () => {
 	const caches: PairCache[] = []
-	const makeCache = (ttl = 3 * 24 * 60 * 60) => {
-		const cache = new PairCache(ttl)
+	const makeCache = (stdTTL = 3 * 24 * 60 * 60, updateAgeOnGet = true) => {
+		const cache = new PairCache({ stdTTL, updateAgeOnGet })
 		caches.push(cache)
 		return cache
 	}
@@ -89,10 +89,10 @@ describe('PairCache', () => {
 		}
 	})
 
-	it('forgets an entry exactly when a TtlCache does', () => {
+	it.each([true, false])('forgets an entry exactly when a TtlCache does (updateAgeOnGet: %s)', updateAgeOnGet => {
 		const random = makeRandom(11)
-		const cache = makeCache()
-		const reference = new TtlCache<string>({ stdTTL: 3 * 24 * 60 * 60, updateAgeOnGet: true })
+		const cache = makeCache(undefined, updateAgeOnGet)
+		const reference = new TtlCache<string>({ stdTTL: 3 * 24 * 60 * 60, updateAgeOnGet })
 		for (let k = 0; k < 3_000; k++) {
 			const key = `${['pn', 'lid', 'failed'][random(3)]}:${random(60)}`
 			if (random(3) === 0) {
