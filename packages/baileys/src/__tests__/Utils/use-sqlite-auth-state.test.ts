@@ -358,6 +358,78 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 		})
 	})
 
+	describe('the index on the type that files of earlier versions have', () => {
+		const path = tempDbPath('type-index')
+		afterEach(() => removeDb(path))
+
+		const connect = async () =>
+			new ((await sqliteDriverLoaders[driver]()) as unknown as new (path: string) => NodeSqliteDatabase)(path)
+		const inFile = async (sql: string) => {
+			const db = await connect()
+			try {
+				return db.prepare(sql).get()
+			} finally {
+				db.close()
+			}
+		}
+
+		const indexes = () =>
+			inFile("SELECT count(*) AS n FROM sqlite_master WHERE type = 'index' AND name = 'signal_keys_type_idx'")
+		const makeOldFile = async () => {
+			const { state, saveCreds, close } = await useSqliteAuthState({ dbPath: path })
+			state.creds.advSecretKey = 'old'
+			await saveCreds()
+			await state.keys.set({ session: { b: sampleSession(2), a: sampleSession(1) }, 'lid-mapping': { x: '1', y: '2' } })
+			close()
+			const db = await connect()
+			db.exec('CREATE INDEX IF NOT EXISTS signal_keys_type_idx ON signal_keys(type)')
+			db.close()
+		}
+
+		it('is not made in a new file', async () => {
+			;(await useSqliteAuthState({ dbPath: path })).close()
+			expect(await indexes()).toEqual({ n: 0 })
+			expect(await inFile('EXPLAIN QUERY PLAN SELECT id, value FROM signal_keys WHERE type = 1')).toMatchObject({
+				detail: 'SEARCH signal_keys USING INDEX sqlite_autoindex_signal_keys_1 (type=?)'
+			})
+		})
+
+		it('is removed from an existing file, which keeps everything else', async () => {
+			await makeOldFile()
+			const { state, close } = await useSqliteAuthState({ dbPath: path })
+			expect(await indexes()).toEqual({ n: 0 })
+			expect(state.creds.advSecretKey).toBe('old')
+			await state.keys.set({ session: { a: null, c: sampleSession(3) } })
+			const ids: string[] = []
+			for await (const id of state.keys.listIds!('session')) ids.push(id)
+			expect(ids.sort()).toEqual(['b', 'c'])
+			expect(await state.keys.get('lid-mapping', ['x', 'y'])).toEqual({ x: '1', y: '2' })
+			close()
+			expect(await inFile('PRAGMA integrity_check')).toEqual({ integrity_check: 'ok' })
+		})
+
+		it('stays while another connection has the file locked, without a wait', async () => {
+			await makeOldFile()
+			const database = await connect()
+			database.exec('PRAGMA busy_timeout = 4321')
+			const other = await connect()
+			other.exec('BEGIN IMMEDIATE')
+			const startedAt = performance.now()
+			const { state, close } = await useSqliteAuthState({ dbPath: path, database })
+			expect(performance.now() - startedAt).toBeLessThan(2_000)
+			expect(database.prepare('PRAGMA busy_timeout').get()).toEqual({ timeout: 4321 })
+			other.exec('ROLLBACK')
+			other.close()
+
+			await state.keys.set({ session: { c: sampleSession(3) } })
+			expect(Object.keys(await state.keys.get('session', ['a', 'b', 'c']))).toHaveLength(3)
+			close()
+			expect(await indexes()).toEqual({ n: 1 })
+			;(await useSqliteAuthState({ dbPath: path })).close()
+			expect(await indexes()).toEqual({ n: 0 })
+		})
+	})
+
 	it('clear() empties signal_keys but keeps creds', async () => {
 		const { state, saveCreds, close } = await useSqliteAuthState({ dbPath: ':memory:' })
 		state.creds.advSecretKey = 'still-here'

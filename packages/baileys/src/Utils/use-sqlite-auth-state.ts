@@ -392,7 +392,6 @@ CREATE TABLE IF NOT EXISTS signal_keys (
   value TEXT NOT NULL,
   PRIMARY KEY (type, id)
 );
-CREATE INDEX IF NOT EXISTS signal_keys_type_idx ON signal_keys(type);
 `
 
 /** One size, so that one prepared statement serves lists of any length. */
@@ -502,6 +501,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		db.exec('PRAGMA synchronous = NORMAL')
 
 		db.exec(CREATE_SCHEMA_SQL)
+		dropTypeIndex(db)
 
 		const stmts = {
 			credsSelect: db.prepare('SELECT value FROM creds WHERE key = ?'),
@@ -730,6 +730,25 @@ const enableWal = async (db: SqliteConnection): Promise<void> => {
 			if (performance.now() >= deadline || !/locked|busy/i.test(errorMessage(err))) throw err
 			await delay(WAL_RETRY_MS)
 		}
+	}
+}
+
+/**
+ * Files of earlier versions also have an index on the type. SQLite writes to it for every new key, and the primary key finds
+ * the keys of a type as well. Removing it changes a few pages, however large the file is. An earlier version that opens
+ * the file makes it again.
+ */
+const dropTypeIndex = (db: SqliteConnection): void => {
+	if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'signal_keys_type_idx'").get()) return
+	const { timeout } = db.prepare('PRAGMA busy_timeout').get() as { timeout: number }
+	try {
+		// the wait for another process would block this one, and the next start can do it too
+		db.exec('PRAGMA busy_timeout = 0')
+		db.exec('DROP INDEX IF EXISTS signal_keys_type_idx')
+	} catch {
+		// Locked, read-only or no space left: with the index, everything works as before.
+	} finally {
+		db.exec(`PRAGMA busy_timeout = ${timeout}`)
 	}
 }
 
