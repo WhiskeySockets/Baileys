@@ -4,7 +4,7 @@ import type BetterSqlite3Module from 'better-sqlite3'
 import { createHash } from 'crypto'
 import { statSync } from 'fs'
 import { proto } from 'protococktail'
-import type { AuthenticationCreds, AuthenticationState, SignalDataSet, SignalDataTypeMap } from '../Types'
+import type { AuthenticationCreds, AuthenticationState, SignalDataTypeMap } from '../Types'
 import { initAuthCreds } from './auth-utils'
 import { BufferJSON, delay } from './generics'
 
@@ -530,25 +530,21 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 
 		const creds = loadCreds()
 
+		const applySet = (writes: [type: string, id: string, value: unknown][]) => {
+			for (const [type, id, value] of writes) {
+				if (value === null) {
+					stmts.keyDelete.run(type, id)
+				} else {
+					stmts.keyUpsert.run(type, id, JSON.stringify(value, BufferJSON.replacer))
+				}
+			}
+		}
+
 		// One BEGIN IMMEDIATE transaction per `set` call covers every type +
 		// every id at once. The write lock is taken up front, so the whole
 		// call either gets the lock or fails fast, without leaving the
 		// caller mid-write.
-		const applySetTx = db.immediateTransaction((data: SignalDataSet) => {
-			for (const category in data) {
-				const type = category as keyof SignalDataTypeMap
-				const bucket = data[type]
-				if (!bucket) continue
-				for (const id in bucket) {
-					const value = bucket[id]
-					if (value === null) {
-						stmts.keyDelete.run(type, id)
-					} else {
-						stmts.keyUpsert.run(type, id, JSON.stringify(value, BufferJSON.replacer))
-					}
-				}
-			}
-		})
+		const applySetTx = db.immediateTransaction(applySet)
 
 		// `db` is captured by `close` below; the non-null narrowing inside this
 		// successful-init branch is local.
@@ -614,7 +610,14 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 						return out
 					},
 					set: async data => {
-						change(() => applySetTx(data))
+						const writes: [string, string, unknown][] = []
+						for (const type in data) {
+							const records = data[type as keyof SignalDataTypeMap]
+							for (const id in records) writes.push([type, id, records[id]])
+						}
+
+						// one statement is a transaction of its own, with the same lock and the same wait for it
+						change(() => (writes.length > 1 ? applySetTx : applySet)(writes))
 					},
 					clear: async () => {
 						change(() => stmts.clearKeys.run())
@@ -1003,17 +1006,17 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 		}
 	}
 
-	const applySet = db.immediateTransaction(
-		([accountId, writes]: [string, [type: string, id: string, value: string | null][]]) => {
-			for (const [type, id, value] of writes) {
-				if (value === null) {
-					statements.delete.run(accountId, type, id)
-				} else {
-					statements.set.run(accountId, type, id, value)
-				}
+	const applySet = ([accountId, writes]: [string, [type: string, id: string, value: string | null][]]) => {
+		for (const [type, id, value] of writes) {
+			if (value === null) {
+				statements.delete.run(accountId, type, id)
+			} else {
+				statements.set.run(accountId, type, id, value)
 			}
 		}
-	)
+	}
+
+	const applySetTx = db.immediateTransaction(applySet)
 
 	const removeAccount = db.immediateTransaction((accountId: string) => {
 		statements.deleteCreds.run(accountId)
@@ -1112,7 +1115,8 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 
 							return all
 						})
-						if (writes.length > 0) changeAccount(() => applySet([accountId, writes]))
+						// one statement is a transaction of its own, with the same lock and the same wait for it
+						if (writes.length > 0) changeAccount(() => (writes.length > 1 ? applySetTx : applySet)([accountId, writes]))
 					},
 					clear: async () => {
 						assertOpen()
