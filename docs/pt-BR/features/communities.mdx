@@ -54,6 +54,17 @@ for (const group of linkedGroups) {
 
 `communitySubgroups` lista os grupos que você pode ver, inclusive os de que ainda não participa. O grupo de avisos vem primeiro e tem `defaultSubgroup: true`. `communitySubgroupCounts` retorna quantas pessoas há em cada grupo, sem dizer quem são.
 
+<div className="wa-pictures">
+  <Frame caption="Comunidade">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-community-info/web-light.webp" alt="Uma comunidade com os avisos e dois grupos" width="361" height="440" />
+        <img className="hidden dark:block" src="/images/messages/screen-community-info/web-dark.webp" alt="Uma comunidade com os avisos e dois grupos" width="361" height="440" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 const groups = await sock.communitySubgroups(communityJid)
 const counts = await sock.communitySubgroupCounts(communityJid)

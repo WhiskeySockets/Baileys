@@ -309,6 +309,17 @@ Personal and group Status updates can arrive as top-level `<status>` stanzas. Ba
 
 Each received publication sets `WAMessage.statusKind` to `personal`, `group` or `channel`. A Status mention or a quoted Status inside an ordinary chat message does not set it.
 
+<div className="wa-pictures">
+  <Frame caption="Status list">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-status-list/web-light.webp" alt="The list of statuses with one from Blue Shop" width="361" height="390" />
+        <img className="hidden dark:block" src="/images/messages/screen-status-list/web-dark.webp" alt="The list of statuses with one from Blue Shop" width="361" height="390" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 sock.ev.on('messages.upsert', ({ messages }) => {
     for (const msg of messages) {

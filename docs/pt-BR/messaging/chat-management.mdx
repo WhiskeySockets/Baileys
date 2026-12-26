@@ -116,6 +116,17 @@ await sock.chatModify({
 
 ## Fixar / desfixar conversa
 
+<div className="wa-pictures">
+  <Frame caption="Lista de conversas">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-chat-list/web-light.webp" alt="A lista de conversas com uma conversa fixada no topo, conversas não lidas e um grupo silenciado" width="361" height="540" />
+        <img className="hidden dark:block" src="/images/messages/screen-chat-list/web-dark.webp" alt="A lista de conversas com uma conversa fixada no topo, conversas não lidas e um grupo silenciado" width="361" height="540" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.chatModify({
         pin: true // ou `false` para desfixar
@@ -290,6 +301,17 @@ O segundo argumento é um `proto.SyncActionValue.IContactAction`. Contatos salvo
 ## Atualizar seu perfil
 
 ### Alterar status do perfil
+
+<div className="wa-pictures">
+  <Frame caption="Perfil">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-profile/web-light.webp" alt="O perfil com a foto, o recado e o nome" width="361" height="560" />
+        <img className="hidden dark:block" src="/images/messages/screen-profile/web-dark.webp" alt="O perfil com a foto, o recado e o nome" width="361" height="560" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.updateProfileStatus('Hello World!')

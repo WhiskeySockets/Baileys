@@ -18,6 +18,17 @@ Você pode passar um LID ou um JID de número de telefone. O LID basta, mesmo qu
 
 O Baileys guarda o resultado até o socket desconectar. Passe `true` para buscar de novo.
 
+<div className="wa-pictures">
+  <Frame caption="Configurações de privacidade">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-privacy-settings/web-light.webp" alt="As configurações de privacidade, como visto por último, foto do perfil, confirmações de leitura e grupos" width="361" height="755" />
+        <img className="hidden dark:block" src="/images/messages/screen-privacy-settings/web-dark.webp" alt="As configurações de privacidade, como visto por último, foto do perfil, confirmações de leitura e grupos" width="361" height="755" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 const privacySettings = await sock.fetchPrivacySettings(true)
 console.log(privacySettings.last, privacySettings.online, privacySettings.readreceipts)
@@ -26,6 +37,17 @@ console.log(privacySettings.last, privacySettings.online, privacySettings.readre
 ## Buscar lista de bloqueados
 
 Retorna um array com os JIDs que você bloqueou.
+
+<div className="wa-pictures">
+  <Frame caption="Contatos bloqueados">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-privacy-blocked/web-light.webp" alt="A lista de contatos bloqueados com uma pessoa" width="361" height="340" />
+        <img className="hidden dark:block" src="/images/messages/screen-privacy-blocked/web-dark.webp" alt="A lista de contatos bloqueados com uma pessoa" width="361" height="340" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 const response = await sock.fetchBlocklist()

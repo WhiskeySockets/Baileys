@@ -18,6 +18,17 @@ You can pass a LID or a phone number JID. A LID is enough, even when you don't k
 
 Baileys keeps the result until the socket disconnects. Pass `true` to fetch it again.
 
+<div className="wa-pictures">
+  <Frame caption="Privacy settings">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-privacy-settings/web-light.webp" alt="The privacy settings, such as last seen, profile picture, read receipts and groups" width="361" height="755" />
+        <img className="hidden dark:block" src="/images/messages/screen-privacy-settings/web-dark.webp" alt="The privacy settings, such as last seen, profile picture, read receipts and groups" width="361" height="755" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 const privacySettings = await sock.fetchPrivacySettings(true)
 console.log(privacySettings.last, privacySettings.online, privacySettings.readreceipts)
@@ -26,6 +37,17 @@ console.log(privacySettings.last, privacySettings.online, privacySettings.readre
 ## Fetch your block list
 
 Returns an array of JIDs you have blocked.
+
+<div className="wa-pictures">
+  <Frame caption="Blocked contacts">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-privacy-blocked/web-light.webp" alt="The list of blocked contacts with one person in it" width="361" height="340" />
+        <img className="hidden dark:block" src="/images/messages/screen-privacy-blocked/web-dark.webp" alt="The list of blocked contacts with one person in it" width="361" height="340" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 const response = await sock.fetchBlocklist()

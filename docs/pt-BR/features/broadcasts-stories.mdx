@@ -309,6 +309,17 @@ Atualizações de Status pessoais e de grupo podem chegar como stanzas `<status>
 
 Cada publicação recebida define `WAMessage.statusKind` como `personal`, `group` ou `channel`. Uma menção de Status ou um Status citado dentro de uma mensagem comum de chat não o define.
 
+<div className="wa-pictures">
+  <Frame caption="Lista de status">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-status-list/web-light.webp" alt="A lista de status com um de Blue Shop" width="361" height="390" />
+        <img className="hidden dark:block" src="/images/messages/screen-status-list/web-dark.webp" alt="A lista de status com um de Blue Shop" width="361" height="390" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 sock.ev.on('messages.upsert', ({ messages }) => {
     for (const msg of messages) {

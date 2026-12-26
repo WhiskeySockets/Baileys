@@ -47,6 +47,17 @@ O método retorna um resultado por participante com `status` (`'200'` ou o códi
 
 <CodeGroup>
 
+<div className="wa-pictures">
+  <Frame caption="Dados do grupo">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-group-info/web-light.webp" alt="Os dados do grupo com o nome e a descrição" width="478" height="820" />
+        <img className="hidden dark:block" src="/images/messages/screen-group-info/web-dark.webp" alt="Os dados do grupo com o nome e a descrição" width="478" height="820" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript Mudar nome
 await sock.groupUpdateSubject(jid, 'New Subject!')
 ```
@@ -71,6 +82,17 @@ await sock.removeProfilePicture(groupJid)
 
 ## Mudar configurações do grupo
 
+<div className="wa-pictures">
+  <Frame caption="Permissões do grupo">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-group-permissions/web-light.webp" alt="As permissões do grupo, com opções para editar as configurações, enviar mensagens, adicionar membros e aprovar novos membros" width="478" height="580" />
+        <img className="hidden dark:block" src="/images/messages/screen-group-permissions/web-dark.webp" alt="As permissões do grupo, com opções para editar as configurações, enviar mensagens, adicionar membros e aprovar novos membros" width="478" height="580" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.groupSettingUpdate(jid, 'announcement')
 await sock.groupSettingUpdate(jid, 'not_announcement')
@@ -94,6 +116,17 @@ await sock.groupLeave(jid)
 ## Links de convite
 
 ### Pegar o código
+
+<div className="wa-pictures">
+  <Frame caption="Link de convite">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-group-invite/web-light.webp" alt="O link de convite de um grupo, com opções para enviar, copiar ou redefinir" width="478" height="480" />
+        <img className="hidden dark:block" src="/images/messages/screen-group-invite/web-dark.webp" alt="O link de convite de um grupo, com opções para enviar, copiar ou redefinir" width="478" height="480" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 const code = await sock.groupInviteCode(jid)
