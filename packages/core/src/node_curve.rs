@@ -1,8 +1,8 @@
 //! Synchronous curve operations for the Signal engine. Everything else,
 //! including randomness, the transcript and the ratchet, stays in Rust.
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-
 use js_sys::{Object, Reflect, Uint8Array};
+use rand::{Rng, rngs::StdRng};
 use subtle::ConstantTimeEq;
 use wacore_libsignal::crypto::ProviderCrypto;
 use wacore_libsignal::engine::{self, CryptoProvider, Error, RandomSource, RustCrypto};
@@ -134,6 +134,15 @@ fn checked(shared: [u8; 32]) -> engine::Result<[u8; 32]> {
         Err(Error::Crypto)
     } else {
         Ok(shared)
+    }
+}
+
+pub(super) struct SessionRandom<'a>(pub &'a mut StdRng);
+
+impl RandomSource for SessionRandom<'_> {
+    fn fill(&mut self, out: &mut [u8]) -> engine::Result<()> {
+        self.0.fill_bytes(out);
+        Ok(())
     }
 }
 

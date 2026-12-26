@@ -2,9 +2,9 @@
 //! Return only changed fields. The caller owns the lock and commits the
 //! updated row before releasing the payload.
 
+use crate::node_curve::{NodeCurve, SessionRandom};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use js_sys::{Array, Uint8Array};
-use rand::{Rng, rngs::StdRng};
 use wacore_libsignal::crypto::ProviderCrypto;
 use wacore_libsignal::engine::{
     self, Chain, Engine, RandomSource, SessionMetadata, SessionRecord, SessionState,
@@ -137,14 +137,6 @@ pub fn advance_session_chain(
     Some(Array::of2(&output, &encoded_key(&next.key)))
 }
 
-struct ReplyRandom(StdRng);
-impl RandomSource for ReplyRandom {
-    fn fill(&mut self, out: &mut [u8]) -> engine::Result<()> {
-        self.0.fill_bytes(out);
-        Ok(())
-    }
-}
-
 /// Internal to libsignal. Open message zero on a previously unseen ratchet.
 /// The engine authenticates before generating a fresh reply key. Existing
 /// receivers are unchanged except for eviction, handled by the v1 projector.
@@ -174,26 +166,15 @@ pub fn receive_session_ratchet(
     ) else {
         return Ok(None);
     };
-    let mut random = ReplyRandom(rand::make_rng());
+    let mut rng = rand::make_rng();
+    let mut random = SessionRandom(&mut rng);
     let plaintext = Engine::new(&provider, &mut random)
         .decrypt(&mut record, payload)
         .map_err(|err| {
             // Once the engine has attempted the ratchet, failure is terminal.
             // In particular, never retry a rejected shared secret in a snapshot.
-            use wacore_libsignal::protocol::{
-                CiphertextMessageType::Whisper, error::SignalProtocolError as P,
-            };
-            let error = match err {
-                engine::Error::Authentication => P::BadMac(Whisper),
-                engine::Error::Crypto => {
-                    P::Crypto(wacore_libsignal::crypto::CryptoProviderError::BackendFailed)
-                }
-                engine::Error::InvalidCiphertext => {
-                    P::InvalidMessage(Whisper, "invalid ciphertext padding")
-                }
-                engine::Error::Version => P::UnrecognizedMessageVersion(3),
-                other => other.into(),
-            };
+            use wacore_libsignal::protocol::CiphertextMessageType;
+            let error = crate::snapshot_api::receive_error(err, CiphertextMessageType::Whisper, 0);
             crate::snapshot_api::signal_error("decryptWhisper failed", error)
         })?;
     let plaintext = Zeroizing::new(plaintext);
@@ -210,7 +191,7 @@ fn prepare_ratchet(
     sender_index: u32,
     root: &str,
     payload: &[u8],
-) -> Option<(SessionRecord, JsValue, crate::node_curve::NodeCurve)> {
+) -> Option<(SessionRecord, JsValue, NodeCurve)> {
     let message = SignalMessageView::decode(payload).ok()?;
     let remote = JsValue::from_str(&STANDARD.encode(tagged_key(&message.ratchet)));
     // Omitting the old receivers is safe only when none matches the frame.
@@ -229,8 +210,7 @@ fn prepare_ratchet(
         ..Default::default()
     };
     record.reservation.waive();
-    let provider =
-        crate::node_curve::NodeCurve::for_ratchet(message.ciphertext.len(), message.ratchet);
+    let provider = NodeCurve::for_ratchet(message.ciphertext.len(), message.ratchet);
     Some((record, remote, provider))
 }
 

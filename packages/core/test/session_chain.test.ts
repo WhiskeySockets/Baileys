@@ -1,7 +1,7 @@
 import { expect, it } from "@jest/globals";
 import { createHash } from "node:crypto";
 import { wasmContains, wasmStack } from "./helpers/wasm_stack.js";
-import { advanceSessionChain, calculateAgreement, hkdf, receiveSessionRatchet } from "../dist/index.js";
+import { advanceSessionChain, calculateAgreement, hkdf, receiveSessionRatchet, setLogger } from "../dist/index.js";
 
 const bytes = (label: string) => createHash("sha256").update(label).digest();
 const base64 = (input: Uint8Array) => Buffer.from(input).toString("base64");
@@ -69,4 +69,13 @@ it("restores the WASM stack if the ratchet binding traps", () => {
   });
   expect(() => turn(frame, trap)).toThrow(/^the core failed: /);
   expect(wasmStack()).toBe(stack);
+});
+
+it("logs a failed MAC on a new ratchet, as the snapshot operation does", () => {
+  const warnings: (string | undefined)[] = [];
+  const quiet = () => {};
+  setLogger({ level: "warn", trace: quiet, debug: quiet, info: quiet, warn: (_, message) => warnings.push(message), error: quiet });
+  const [frame] = seal(base64(bytes("another chain")));
+  expect(() => turn(frame)).toThrow("decryptWhisper failed: BadMac");
+  expect(warnings).toEqual(["MAC verification failed"]);
 });

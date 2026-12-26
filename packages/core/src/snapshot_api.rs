@@ -41,6 +41,31 @@ fn err(context: &str, detail: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&format!("{context}: {detail}"))
 }
 
+// The upstream protocol keeps message_error private. Both engine paths start
+// on a new receiving chain, so its initial counter is always zero.
+pub(super) fn receive_error(
+    error: wacore_libsignal::engine::Error,
+    kind: CiphertextMessageType,
+    counter: u32,
+) -> SignalProtocolError {
+    use SignalProtocolError as P;
+    use wacore_libsignal::engine::Error as E;
+    match error {
+        E::Authentication => {
+            log::warn!("MAC verification failed");
+            P::BadMac(kind)
+        }
+        E::Duplicate => P::DuplicatedMessage(0, counter),
+        E::ClosedChain => P::InvalidSessionStructure("receiver chain is closed".into()),
+        E::FutureMessage => P::InvalidMessage(kind, "message counter exceeds future limit"),
+        E::InvalidCiphertext => P::InvalidMessage(kind, "invalid ciphertext padding"),
+        E::Crypto => P::Crypto(wacore_libsignal::crypto::CryptoProviderError::BackendFailed),
+        E::Encoding(_) => P::InvalidProtobufEncoding,
+        E::Version => P::UnrecognizedMessageVersion(3),
+        other => other.into(),
+    }
+}
+
 pub(super) fn signal_error(context: &str, error: SignalProtocolError) -> JsValue {
     match error {
         SignalProtocolError::SessionNotFound(_) => err(context, "SessionNotFound"),
@@ -388,28 +413,32 @@ async fn decrypt_prekey(
     address: &ProtocolAddress,
     ciphertext: impl TryInto<PreKeySignalMessage, Error = SignalProtocolError>,
 ) -> Result<DecryptOutput, JsValue> {
-    let (store, skipped_key_limit) = build_store(snapshot)?;
+    let native = crate::fresh_session::enabled(&snapshot);
+    let (mut store, skipped_key_limit) = build_store(snapshot)?;
     let message = ciphertext
         .try_into()
         .map_err(|e| err("decryptPreKey: invalid message", e))?;
 
-    let mut sessions = store.clone();
-    let mut identities = store.clone();
-    let mut pre_keys = store.clone();
-    let signed_pre_keys = store.clone();
-
-    let result = message_decrypt_prekey_with_provider(
-        payload_provider(message.message().body().len()),
-        &message,
-        &address.0,
-        &mut sessions,
-        &mut identities,
-        &mut pre_keys,
-        &signed_pre_keys,
-        &mut rand::make_rng::<StdRng>(),
-        UsePQRatchet::No,
-    )
-    .await
+    let mut rng = rand::make_rng::<StdRng>();
+    let (plaintext, consumed_prekey_id) = if native {
+        crate::fresh_session::receive(&mut store, &address.0, &message, &mut rng)
+            .await
+            .map(|plaintext| (plaintext, message.pre_key_id()))
+    } else {
+        message_decrypt_prekey_with_provider(
+            payload_provider(message.message().body().len()),
+            &message,
+            &address.0,
+            &mut store.clone(),
+            &mut store.clone(),
+            &mut store.clone(),
+            &store,
+            &mut rng,
+            UsePQRatchet::No,
+        )
+        .await
+        .map(|result| (result.plaintext, result.consumed_prekey_id))
+    }
     .map_err(|e| signal_error("decryptPreKey failed", e))?;
 
     // The core reports the consumed pre-key instead of deleting it, so the
@@ -417,12 +446,12 @@ async fn decrypt_prekey(
     // overwrite when it names one: the store records the same effect if the
     // core ever removes the key itself, and that must not be dropped here.
     let mut changes = take_changes(&store, skipped_key_limit)?;
-    if let Some(id) = result.consumed_prekey_id {
+    if let Some(id) = consumed_prekey_id {
         changes.removed_pre_key_id = Some(u32::from(id));
     }
 
     Ok(DecryptOutput {
-        plaintext: serde_bytes::ByteBuf::from(result.plaintext),
+        plaintext: serde_bytes::ByteBuf::from(plaintext),
         changes,
     })
 }
@@ -528,7 +557,8 @@ pub async fn process_bundle_with_snapshot(
     address: &ProtocolAddress,
     bundle: SnapshotBundle,
 ) -> Result<BundleOutput, JsValue> {
-    let (store, skipped_key_limit) = build_store(snapshot)?;
+    let native = crate::fresh_session::enabled(&snapshot);
+    let (mut store, skipped_key_limit) = build_store(snapshot)?;
 
     let pre_key = bundle
         .pre_key
@@ -555,18 +585,21 @@ pub async fn process_bundle_with_snapshot(
     )
     .map_err(|e| err("bundle", e))?;
 
-    let mut sessions = store.clone();
-    let mut identities = store.clone();
-
-    process_prekey_bundle(
-        &address.0,
-        &mut sessions,
-        &mut identities,
-        &core_bundle,
-        &mut rand::make_rng::<StdRng>(),
-        UsePQRatchet::No,
-    )
-    .await
+    let mut rng = rand::make_rng::<StdRng>();
+    if native {
+        crate::fresh_session::open(&mut store, &address.0, &core_bundle, &mut rng).await
+    } else {
+        process_prekey_bundle(
+            &address.0,
+            &mut store.clone(),
+            &mut store.clone(),
+            &core_bundle,
+            &mut rng,
+            UsePQRatchet::No,
+        )
+        .await
+        .map(|_| ())
+    }
     .map_err(|e| err("processBundle failed", format!("{e:?}")))?;
 
     Ok(BundleOutput {
