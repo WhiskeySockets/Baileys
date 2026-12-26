@@ -1,0 +1,161 @@
+---
+title: "Custom session store"
+description: "Keep sessions in Postgres, MySQL or any database that several machines share."
+---
+
+Write your own store when several machines share the sessions, or when they have to live in the database you already run. If a number stays on one machine, [`useSqliteAuthState`](/authentication/session-management#sqlite-sessions) already does all of this.
+
+A session has two parts, and both must be saved and restored together. Losing either one breaks it:
+
+```typescript
+type AuthenticationState = {
+  creds: AuthenticationCreds // your account identity and registration info
+  keys: SignalKeyStore // Signal Protocol session keys
+}
+```
+
+## Example
+
+This store works with any database that has transactions:
+
+```typescript
+import {
+  BufferJSON,
+  initAuthCreds,
+  proto,
+  type AuthenticationCreds,
+  type AuthenticationState,
+  type SignalDataTypeMap,
+} from 'baileys'
+
+/** the calls your database client has to offer */
+interface Db {
+  /** resolves with undefined when there is no such row */
+  read(type: string, id: string): Promise<string | undefined>
+  /** writes every row in one transaction, and deletes the rows whose value is null */
+  write(rows: { type: string; id: string; value: string | null }[]): Promise<void>
+  ids(type: string): Promise<string[]>
+}
+
+export async function useDbAuthState(db: Db) {
+  const saved = await db.read('creds', 'creds')
+  const creds: AuthenticationCreds = saved ? JSON.parse(saved, BufferJSON.reviver) : initAuthCreds()
+
+  const state: AuthenticationState = {
+    creds,
+    keys: {
+      async get(type, ids) {
+        const found: { [id: string]: SignalDataTypeMap[typeof type] } = {}
+        await Promise.all(
+          ids.map(async id => {
+            const raw = await db.read(type, id)
+            if (!raw) return
+            let value = JSON.parse(raw, BufferJSON.reviver)
+            if (type === 'app-state-sync-key') {
+              value = proto.Message.AppStateSyncKeyData.fromObject(value)
+            }
+            found[id] = value
+          })
+        )
+        return found
+      },
+      async set(data) {
+        const rows: { type: string; id: string; value: string | null }[] = []
+        for (const [type, entries] of Object.entries(data)) {
+          for (const [id, value] of Object.entries(entries ?? {})) {
+            rows.push({ type, id, value: value ? JSON.stringify(value, BufferJSON.replacer) : null })
+          }
+        }
+        await db.write(rows)
+      },
+      async *listIds(type) {
+        yield* await db.ids(type)
+      },
+    },
+  }
+
+  const saveCreds = () =>
+    db.write([{ type: 'creds', id: 'creds', value: JSON.stringify(creds, BufferJSON.replacer) }])
+
+  return { state, saveCreds }
+}
+```
+
+Use it like the bundled stores. The cache saves database reads:
+
+```typescript
+import makeWASocket, { makeCacheableSignalKeyStore } from 'baileys'
+
+const { state, saveCreds } = await useDbAuthState(db)
+
+const sock = makeWASocket({
+  auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys) },
+  autoConnect: false,
+})
+
+sock.ev.on('creds.update', saveCreds)
+await sock.connect()
+```
+
+## What your store must do
+
+- **Start with `initAuthCreds()`** when nothing is saved yet.
+- **Use `BufferJSON`.** Plain JSON damages binary keys. Pass `BufferJSON.replacer` to `JSON.stringify` and `BufferJSON.reviver` to `JSON.parse`.
+- **Convert `app-state-sync-key` values** with `proto.Message.AppStateSyncKeyData.fromObject`, or app state can't be decrypted.
+- **Write each `set` call in one transaction.** Delete the entries that are `null`, and resolve only when everything is saved. Otherwise messages fail to send or decrypt after a restart.
+- **Accept every key type** in the table below, including `message-secret`. A store that rejects a type makes Baileys log a warning and lose that data.
+- **Implement `listIds`.** Baileys needs it to delete the message secrets of a chat you clear or delete.
+
+## Store interface
+
+```typescript
+type SignalKeyStore = {
+  get<T extends keyof SignalDataTypeMap>(
+    type: T,
+    ids: string[]
+  ): Awaitable<{ [id: string]: SignalDataTypeMap[T] }>
+  set(data: SignalDataSet): Awaitable<void>
+  clear?(): Awaitable<void>
+  list?<T extends keyof SignalDataTypeMap>(
+    type: T
+  ): AsyncIterable<readonly [id: string, value: SignalDataTypeMap[T]]>
+  listIds?<T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string>
+}
+```
+
+`Awaitable<T>` means a value or a promise. `list` is only needed to [move sessions](/authentication/session-management#move-a-session-to-another-store) out of the store.
+
+## Key types
+
+If you use one table or collection per type, you need one for each:
+
+| Key type | What it holds |
+|---|---|
+| `pre-key`, `session`, `identity-key` | Signal keys and sessions of direct chats |
+| `sender-key`, `sender-key-memory` | Signal keys of groups, and who already has yours |
+| `app-state-sync-key`, `app-state-sync-version` | Keys and progress of [app state](/concepts/app-state) |
+| `lid-mapping` | Which phone number belongs to which LID |
+| `device-list` | The devices of your contacts |
+| `tctoken` | Privacy tokens of your contacts |
+| `message-secret` | Secrets that decrypt poll votes, edits and other add-ons. See [Message secrets](/concepts/message-delivery#message-secrets). |
+
+## Change keys yourself
+
+Baileys adds transactions on top of your store. If you read and write keys through `sock.authState.keys`, use `transactWith` and name the records you touch, so Baileys doesn't change them at the same time:
+
+```typescript
+// `address` is the id of the session record
+await sock.authState.keys.transactWith?.({ records: [{ type: 'session', id: address }] }, async () => {
+  const { [address]: session } = await sock.authState.keys.get('session', [address])
+  if (session) {
+    await sock.authState.keys.set({ session: { [address]: null } })
+  }
+})
+```
+
+The older `transaction(work, key)` is deprecated.
+
+## Related
+
+- [Session management](/authentication/session-management): the bundled stores and how to move a session
+- [Run Baileys in production](/production#keep-one-active-socket-per-number): one active socket per number

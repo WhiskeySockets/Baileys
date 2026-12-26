@@ -3,7 +3,7 @@ title: "Atender e fazer chamadas"
 description: "Use o gerenciador de chamadas para atender, recusar, fazer e desligar chamadas 1:1."
 ---
 
-Tudo começa com um gerenciador de chamadas. `createCallManager(sock)` recebe um socket da Baileys, carrega o engine de chamadas e começa a ler os stanzas de chamada do socket.
+Tudo começa com um gerenciador de chamadas. `createCallManager(sock)` recebe um socket do Baileys, carrega o engine de chamadas e começa a ler os stanzas de chamada do socket.
 
 ```typescript
 import { createCallManager } from 'baileys-voip'
@@ -107,7 +107,7 @@ Quando uma chamada está em `Ended`, `call.state.endReason` diz quem a encerrou:
 | `{ by: 'local' }` | Você desligou |
 | `{ by: 'peer', reason }` | O outro lado encerrou ou recusou. `reason` é o motivo de término do WhatsApp, `declined` para uma chamada recusada, ou `group_call_ended` |
 | `{ by: 'media', reason, detail }` | A conexão de mídia falhou |
-| `{ by: 'connection' }` | O socket da Baileys fechou |
+| `{ by: 'connection' }` | O socket do Baileys fechou |
 
 ```typescript
 call.once(CallStatus.Ended, (_, { endReason }) => console.log('ended', endReason))

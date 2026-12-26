@@ -1,0 +1,12 @@
+/* The tabs need the full header below 2000px, so the labels next to them shrink to icons. Screen readers still get every name. */
+@media (max-width: 1999px) {
+  .topbar-right-container a[href="https://github.com/WhiskeySockets/Baileys"] span.truncate { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  #search-bar-entry div.truncate, #search-bar-entry > span, #assistant-entry > span { display: none; }
+}
+@media (max-width: 1599px) {
+  nav[aria-label="Main"] a.link { padding-inline: 0.625rem; }
+}
+@media (max-width: 1439px) {
+  .topbar-right-container a[href="https://github.com/sponsors/WhiskeySockets"] span.truncate { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .topbar-right-container a[title="WhiskeySockets/Baileys"] .shrink-0:has(> span) { display: none; }
+}

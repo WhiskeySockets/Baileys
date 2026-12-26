@@ -3,7 +3,7 @@ title: "Visão geral das chamadas"
 description: "O que é o baileys-voip, o que ele suporta e como instalar."
 ---
 
-O `baileys-voip` adiciona chamadas de voz e vídeo à Baileys. Ele se conecta a um socket que você já tem: a Baileys continua cuidando da conexão com o WhatsApp e do Signal, e o pacote cuida de tudo que diz respeito à chamada em si.
+O `baileys-voip` adiciona chamadas de voz e vídeo ao Baileys. Ele se conecta a um socket que você já tem: o Baileys continua cuidando da conexão com o WhatsApp e do Signal, e o pacote cuida de tudo que diz respeito à chamada em si.
 
 A pilha de chamadas é a do [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust), compilada para WebAssembly. A sinalização da chamada, a máquina de estados da chamada, os rosters e a rotação de chaves de grupo, SRTP, RTP e RTCP, STUN, os codecs MLow e Opus, o mixer de grupo e a paquetização H.264 rodam todos em Rust. O lado TypeScript te dá players, recursos e um receptor para colocar mídia na chamada e tirar mídia dela.
 

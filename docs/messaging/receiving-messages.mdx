@@ -1,0 +1,134 @@
+---
+title: "Receive messages"
+description: "Read new messages, find their text or media, and notice when a message changes."
+---
+
+New messages arrive in `messages.upsert`. This handler prints the text of each one:
+
+```typescript
+import { normalizeMessageContent } from 'baileys'
+
+sock.ev.on('messages.upsert', ({ messages, type }) => {
+  if (type !== 'notify') return
+
+  for (const msg of messages) {
+    // removes wrappers, such as the one in chats with disappearing messages
+    const content = normalizeMessageContent(msg.message)
+    const text = content?.conversation ?? content?.extendedTextMessage?.text
+    if (text) {
+      console.log(`[${msg.key.remoteJid}] ${text}`)
+    }
+  }
+})
+```
+
+Always go through the whole `messages` array. One event can hold several messages, especially after a reconnect.
+
+## What `type` tells you
+
+```typescript
+type MessagesUpsert = {
+  messages: WAMessage[]
+  type: 'notify' | 'append'
+  requestId?: string
+}
+```
+
+- `type: 'notify'`: messages that arrived while the socket was online. Answer or notify on these. Scheduled messages usually come here too when they are posted, yours included, so check `msg.key.fromMe` to skip your own. So do messages Baileys asked your phone for again because they could not be read; those can be older, so check `msg.messageTimestamp` if that matters.
+- `type: 'append'`: messages this socket sent, messages that waited while you were offline, messages about a group change, and channel posts that come as a notification. Old chats from the phone don't come here but in [`messaging-history.set`](/concepts/history-sync).
+- `requestId` is set when your phone sent the messages because Baileys asked for them, for example after a message arrived as a placeholder. These messages come in their own event.
+
+## Find the content
+
+The content is in `msg.message`, under a field for its type, such as `conversation`, `extendedTextMessage` or `imageMessage`. WhatsApp puts some messages inside another one: disappearing messages, view-once media, documents with a caption, group statuses and others. For those, `getContentType(msg.message)` returns the wrapper, such as `ephemeralMessage`. Unwrap the message before you read it:
+
+- `normalizeMessageContent(msg.message)` removes the wrappers.
+- `extractMessageContent(msg.message)` also takes the media or text out of template and buttons messages, and the image, video or document out of the header of an interactive message. It does not extract the text of an interactive message: read that from `interactiveMessage.body.text`.
+
+To save a photo or another file, see [Download media](/messaging/downloading-media). For taps on buttons and lists, see [Read the reply](/messaging/interactive-messages#read-the-reply).
+
+## Skip what isn't a chat message
+
+Not every message in `messages.upsert` belongs in a chat list. `isRealMessage` returns `false` for reactions, poll votes, deletes and other protocol messages. `getChatId` returns the chat a key belongs to, and `getPollCreationMessage` finds the poll in any of the poll message versions:
+
+```typescript
+import { getChatId, getPollCreationMessage, isRealMessage } from 'baileys'
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+  for (const msg of messages) {
+    if (!isRealMessage(msg)) continue
+    console.log(getChatId(msg.key), getPollCreationMessage(msg.message)?.name)
+  }
+})
+```
+
+## Know who sent it
+
+`msg.key` names the chat and the sender:
+
+| Field | Meaning |
+|---|---|
+| `remoteJid` | The chat: a person, a group, a channel or `status@broadcast` |
+| `participant` | Who wrote it, in groups and for Status |
+| `fromMe` | `true` when your account sent it, from this socket or another device |
+| `id` | The ID of the message. It is unique only together with the chat, the sender and `fromMe` |
+| `remoteJidAlt`, `participantAlt` | The same chat or person with the other kind of ID, phone number or LID, if WhatsApp sent it |
+
+`msg.pushName` is the name the sender chose for themselves. See [JIDs and LIDs](/concepts/jids) to match the two kinds of ID.
+
+## When a message changes
+
+Edits, deletions, poll votes and receipts don't come as a finished message. Baileys decrypts them and tells you the result in `messages.update`. The key is always the key of the message that changed:
+
+```typescript
+sock.ev.on('messages.update', (updates) => {
+  for (const { key, update } of updates) {
+    if (update.status) {
+      // 2 = server ack, 3 = delivered, 4 = read, 5 = played (proto.WebMessageInfo.Status)
+      console.log(`Message ${key.id} status: ${update.status}`)
+    }
+
+    const edited = update.message?.editedMessage?.message
+    if (edited) {
+      console.log(`Message ${key.id} edited:`, edited.conversation ?? edited.extendedTextMessage?.text)
+    }
+
+    if (update.pollUpdates) {
+      // already decrypted: one vote per update, see "Edits, votes and other addons"
+      console.log(`Poll ${key.id} got a vote`, update.pollUpdates)
+    }
+  }
+})
+```
+
+| What happened | Where you see it | More |
+|---|---|---|
+| Sent, delivered, read or played | `update.status`, and `message-receipt.update` | [Receipts](/messaging/receipts) |
+| Edited | `update.message.editedMessage` | [When someone edits](/messaging/message-actions#when-someone-edits) |
+| Deleted for everyone | `update.messageStubType` is `REVOKE` and `update.message` is `null` | [Delete a message](/messaging/message-actions#delete-a-message-for-everyone) |
+| Poll vote or added option | `update.pollUpdates`, `update.pollAddOption` | [Count the votes](/messaging/polls-and-events#count-the-votes) |
+| Answer to an event | `update.eventResponses` | [Read the answers](/messaging/polls-and-events#read-the-answers) |
+| Reaction | `messages.reaction` | [Read reactions](/messaging/message-actions#read-reactions) |
+| Pin or keep | A new message in `messages.upsert` | [Track pins and kept messages](/messaging/message-actions#track-pins-and-kept-messages) |
+
+Edits, votes, answers and some reactions also show up in `messages.upsert` first, still encrypted. Skip those: `getMessageAddonKind(msg.message)` returns their kind, and `undefined` for a normal message. [Encrypted add-ons](/advanced/encrypted-addons) explains how they work, and what to check when a vote or an edit never arrives.
+
+## Scheduled messages from others
+
+A message someone scheduled in WhatsApp reaches you early, encrypted, as a `conditionalRevealMessage`. Its key arrives at the scheduled time. Baileys then emits the message again in `messages.upsert` with the same key, its real content and the scheduled time as `messageTimestamp`. Replace the stored copy when you see the same key. If the key came first, the message arrives already revealed.
+
+Messages you scheduled from your phone work the same way: they show up once WhatsApp posts them. If posting fails, `messages.update` sets their `status` to `ERROR`.
+
+Baileys keeps waiting messages in [`scheduledMessageCache`](/concepts/socket-config#scheduledmessagecache). If you store messages yourself, `decryptConditionalRevealMessage` decrypts one with its key.
+
+## Good to know
+
+- **"Waiting for this message".** If Baileys can't decrypt a message, you first get it without content, and again once a readable copy arrives. See [When you can't read a message](/concepts/message-delivery#when-you-cant-read-a-message).
+- **View-once media.** WhatsApp withholds it from linked devices. You get a placeholder with `key.isViewOnce`.
+- **Your own messages** arrive here too. Check `msg.key.fromMe`, or a bot can end up answering itself.
+
+## Related
+
+- [Mark messages as read](/messaging/receipts#mark-messages-as-read)
+- [Store chats and messages](/concepts/data-store)
+- [History sync](/concepts/history-sync): messages from before you linked

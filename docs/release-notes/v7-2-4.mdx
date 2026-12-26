@@ -57,7 +57,7 @@ Waiting messages and early keys live in the new `scheduledMessageCache` option, 
 
 ### Sending and unscheduling
 
-Pass `scheduledTimestamp` to `sendMessage`, as a `Date` or unix seconds. `unscheduleMessage` cancels a message this socket scheduled. See [Sending messages](/messaging/sending-messages). ([#3165](https://github.com/WhiskeySockets/Baileys/pull/3165))
+Pass `scheduledTimestamp` to `sendMessage`, as a `Date` or unix seconds. `unscheduleMessage` cancels a message this socket scheduled. See [Sending messages](/messaging/sending-messages#schedule-a-message). ([#3165](https://github.com/WhiskeySockets/Baileys/pull/3165))
 
 ```ts
 const sent = await sock.sendMessage(
@@ -76,7 +76,7 @@ await sock.unscheduleMessage(jid, sent!.key)
 
 ## Sticker packs
 
-`sendMessage` sends a whole sticker pack with `stickerPack`. Recipients get a pack they can open and save, as if it came from the WhatsApp app. See [Media messages](/messaging/media-messages). ([#3180](https://github.com/WhiskeySockets/Baileys/pull/3180))
+`sendMessage` sends a whole sticker pack with `stickerPack`. Recipients get a pack they can open and save, as if it came from the WhatsApp app. See [Media messages](/messaging/media-messages#sticker-pack). ([#3180](https://github.com/WhiskeySockets/Baileys/pull/3180))
 
 ```ts
 await sock.sendMessage(jid, {

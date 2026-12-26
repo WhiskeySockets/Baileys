@@ -14,10 +14,10 @@ import ts from 'typescript'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const docs = path.resolve(root, '../../docs')
 const filter = process.argv[2] ?? ''
-const skipDirs = ['api-reference', 'voip-reference', 'node_modules', 'pt-BR', 'migration', 'release-notes', 'calls']
+const skipDirs = ['api-reference', 'voip-reference', 'node_modules', 'pt-BR', 'migration', 'release-notes']
 
-/** the pages that need no Portuguese version */
-const ENGLISH_ONLY = new Set(['index.mdx'])
+/** the pages about baileys-voip, whose types are not in this package */
+const isVoipPage = page => page.startsWith('calls/') && page !== 'calls/call-events.mdx'
 
 const PRELUDE = {
 	makeWASocket: "typeof import('baileys').default",
@@ -83,7 +83,7 @@ for (const page of pages(docs)) {
 	const blocks = blocksOf(page)
 	const mirror = path.join(docs, 'pt-BR', name)
 	if (!existsSync(mirror)) {
-		if (!ENGLISH_ONLY.has(name)) problems.push(`${name} has no page in docs/pt-BR`)
+		problems.push(`${name} has no page in docs/pt-BR`)
 	} else {
 		const [en, pt] = [blocks, blocksOf(mirror)].map(list => list.map(b => codeOf(b.lines.join('\n'))))
 		if (en.length !== pt.length) {
@@ -95,6 +95,7 @@ for (const page of pages(docs)) {
 		}
 	}
 
+	if (isVoipPage(name)) continue
 	for (const block of blocks) {
 		count++
 		const source = block.lines.join('\n')

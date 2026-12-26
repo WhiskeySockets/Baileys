@@ -61,7 +61,7 @@ Reações ao status de um contato agora chegam até ele. O Baileys as enviava co
 await sock.sendMessage('status@broadcast', { react: { text: '💚', key: msg.key } })
 ```
 
-O `statusJidList` não é mais necessário. Se a chave não tiver `participant` e não for de um status seu, o `sendMessage` lança um erro em vez de enviar para ninguém. Veja [Reagir a uma atualização de Status](/pt-BR/features/broadcasts-stories#reagir-a-uma-atualização-de-status). ([#3150](https://github.com/WhiskeySockets/Baileys/pull/3150), [#2790](https://github.com/WhiskeySockets/Baileys/issues/2790))
+O `statusJidList` não é mais necessário. Se a chave não tiver `participant` e não for de um status seu, o `sendMessage` lança um erro em vez de enviar para ninguém. Veja [Reagir a uma atualização de Status](/pt-BR/features/broadcasts-stories#reagir-a-um-status). ([#3150](https://github.com/WhiskeySockets/Baileys/pull/3150), [#2790](https://github.com/WhiskeySockets/Baileys/issues/2790))
 
 ### Recado
 
@@ -104,8 +104,8 @@ Os downloads de mídia agora usam o `fetchAgent`. Com um proxy SOCKS, o envio de
 ## Documentação
 
 - O [guia de configuração do socket](/pt-BR/concepts/socket-config) explica proxies, o que o keep-alive faz quando os pings falham, o `shouldIgnoreJid` para as suas próprias mensagens e como parar reenvios pelo `msgRetryCounterCache`.
-- O [guia de Status](/pt-BR/features/broadcasts-stories#reagir-a-uma-atualização-de-status) mostra como reagir a um status.
-- O [guia de eventos](/pt-BR/concepts/events#messages-upsert) explica o `requestId`, e o [guia de gerenciamento de conversas](/pt-BR/messaging/chat-management) explica por quanto tempo o seu Recado fica.
+- O [guia de Status](/pt-BR/features/broadcasts-stories#reagir-a-um-status) mostra como reagir a um status.
+- O [guia de eventos](/pt-BR/concepts/message-delivery#pedir-ao-celular-uma-mensagem-que-falta) explica o `requestId`, e o [guia de gerenciamento de conversas](/pt-BR/features/profile#recado) explica por quanto tempo o seu Recado fica.
 
 ## Como as mudanças foram verificadas
 

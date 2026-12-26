@@ -1,0 +1,63 @@
+---
+title: "Set up the project"
+description: "Clone the repository, build it, run the example bot, and use your copy in your own app."
+---
+
+You need Node.js 20 or later and Git. You don't need Rust, unless you change [the core](/contribute/protobufs-and-core#change-the-core).
+
+[Fork the repository](https://github.com/WhiskeySockets/Baileys/fork), then:
+
+```bash
+git clone https://github.com/<you>/Baileys
+cd Baileys
+corepack enable
+pnpm install
+pnpm build
+```
+
+Corepack picks the right version of pnpm. `pnpm install` also downloads the compiled core, so nothing has to be built in Rust. Run all commands from the root of the repository.
+
+Check that everything works before you change something:
+
+```bash
+pnpm lint
+pnpm test
+```
+
+[`AGENTS.md`](https://github.com/WhiskeySockets/Baileys/blob/master/AGENTS.md#daily-commands) lists all commands.
+
+## Run the example
+
+[`packages/baileys/Example/example.ts`](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/Example/example.ts) is a small bot that runs straight from the source, without a build:
+
+```bash
+pnpm example                         # scan the QR code
+pnpm example --use-pairing-code      # link with a code instead
+pnpm example --do-reply              # also answer messages
+```
+
+Use a test number. The session is saved in `packages/baileys/baileys_auth_info`. Git ignores it. Never commit or share it, because it gives full access to the account.
+
+## Use your copy in your own app
+
+Pack the library as npm would, and install the file:
+
+```bash
+pnpm --filter libsignal build
+pnpm --filter baileys pack
+
+# in your own project
+npm install /path/to/Baileys/packages/baileys/baileys-*.tgz
+```
+
+This also works for someone else's pull request, once you have checked out its branch.
+
+## Create a branch
+
+Start from an up-to-date `master` and give the branch a name that says what it does:
+
+```bash
+git remote add upstream https://github.com/WhiskeySockets/Baileys   # only the first time
+git fetch upstream
+git switch -c fix/retry-after-restart upstream/master
+```

@@ -1,0 +1,38 @@
+---
+title: "Check WhatsApp Web"
+description: "Find out what WhatsApp Web really sends and reads before you change the protocol code."
+---
+
+WhatsApp doesn't document its protocol. Baileys follows what WhatsApp Web does, so a change to the protocol needs proof from there. A guessed attribute can look fine, and then messages get lost or accounts get logged out.
+
+Use at least one of these, and say in the pull request what you found and where.
+
+## Look up the schema
+
+[`packages/proto/WAProto.proto`](https://github.com/WhiskeySockets/Baileys/blob/master/packages/proto/WAProto.proto) is WhatsApp's own protobuf schema, taken from WhatsApp Web. The field names and numbers in it are real. `packages/proto/data` has the other tables: GraphQL operations, server settings (AB props), binary tokens, metrics and media key types.
+
+The [Sentinel Protocol Browser](https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message) shows the same definitions for many revisions of WhatsApp Web, without a login. Use it to see when a field appeared or changed.
+
+## Read the code of WhatsApp Web
+
+Open [web.whatsapp.com](https://web.whatsapp.com), open the developer tools of your browser and search in all loaded scripts for a tag, an attribute or a field name. The code is minified, but the names of its modules and stanza fields are not.
+
+Comments in Baileys name the modules they follow, such as `WAWebHandleMsgSendAck` in `Utils/stanza-ack.ts`. Search for one of them to find the place in WhatsApp Web.
+
+Some modules load only when they are needed. Open the feature in WhatsApp Web first if you can't find its code.
+
+## Watch real traffic
+
+Run the [example](/contribute/setup#run-the-example) with a test number and the [`trace` logger](/troubleshooting#see-every-frame). Then do the action on your phone or in WhatsApp Web, and read what arrives. This shows what others send. It doesn't show what WhatsApp Web sends itself.
+
+Remove phone numbers, message content and session data before you share a log.
+
+## Compare the apps
+
+WhatsApp Web, Android and iPhone don't always behave the same. When a message type is accepted but looks different or is not shown, write that in the docs. Say which apps you checked.
+
+## Write it down
+
+- In the code, a short comment that names the module or field you followed. The next person needs it when WhatsApp changes.
+- In the pull request, what triggers the behavior, the revision of WhatsApp Web you looked at, and what happens without your change.
+- In a [test](/contribute/tests), the stanza as you saw it, with invented numbers and IDs.

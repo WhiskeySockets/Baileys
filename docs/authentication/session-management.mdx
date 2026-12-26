@@ -1,6 +1,6 @@
 ---
 title: "Session management"
-description: "Persist auth state so you don't re-scan the QR every restart."
+description: "Keep the account linked after a restart, with SQLite, many accounts or a folder."
 ---
 
 The auth state holds the credentials and encryption keys of one linked device. Save it, and Baileys reconnects after a restart without a new QR code or pairing code. Lose it, or part of it, and you have to pair again.
@@ -8,8 +8,8 @@ The auth state holds the credentials and encryption keys of one linked device. S
 | Store | Use it for |
 |---|---|
 | [`useSqliteAuthState`](#sqlite-sessions) | Most apps, also in production, when a number stays on one machine |
-| [Your own database](#building-a-database-backed-auth-store) | Several machines that share the sessions |
-| [`useMultiFileAuthState`](#usemultifileauthstate) | Development and first tests |
+| [Your own database](/authentication/custom-auth-store) | Several machines that share the sessions |
+| [`useMultiFileAuthState`](#a-folder-of-files) | Development and first tests |
 
 ## SQLite sessions
 
@@ -41,6 +41,8 @@ process.once('SIGTERM', async () => {
 
 It uses `better-sqlite3` when that is installed, Node's built-in `node:sqlite` otherwise, and `bun:sqlite` on Bun. See [SQLite sessions](/installation#sqlite-sessions) for the versions.
 
+`makeCacheableSignalKeyStore` keeps the keys Baileys used in the last 5 minutes in memory, so most messages need no read from the file. Writes still go to the file first. The second argument is a logger, the third a `CacheStore` that replaces the built-in cache.
+
 | Option | Meaning |
 |---|---|
 | `dbPath` | Path of the database file, created when missing. `':memory:'` keeps it in memory, which is handy in tests. |
@@ -49,7 +51,7 @@ It uses `better-sqlite3` when that is installed, Node's built-in `node:sqlite` o
 
 Use one file per account. For hundreds of accounts, see [Many accounts in one file](#many-accounts-in-one-file).
 
-### Many accounts in one file
+## Many accounts in one file
 
 With one file per account, every account has its own connection and three open files. If you run hundreds of accounts, open one file with `openSqliteAuthStore()` and get every account from it. They share one connection, and each account sees only its own records:
 
@@ -124,7 +126,7 @@ await own.saveCreds()
 ```
 </Warning>
 
-## useMultiFileAuthState
+## A folder of files
 
 `useMultiFileAuthState` writes the credentials and every key as a JSON file in a folder, which it creates when needed.
 
@@ -179,261 +181,13 @@ console.log({ counts, verified, warnings })
 
 It never changes the source. `verified` is `true` when both stores hold records with the same IDs, and `warnings` lists what differs. It does not compare the values, so migrate into an empty store. Records the new store already has are kept when its `listIds` method works, unless you pass `skipExisting: false`. If a custom store has no `listIds`, they are overwritten. The source needs a `list` method, which both bundled stores have.
 
-## How the auth state is structured
+## Keep the session safe
 
-The `state` object returned by `useMultiFileAuthState` conforms to the `AuthenticationState` type:
+- **Treat it like a private key.** Anyone who has it can read and send messages as the account. Never commit it, and never put it in the same database table as your messages.
+- **Use it in one place at a time.** Two sockets with the same session disconnect each other and can damage the keys.
+- **Save the keys as well as the credentials.** Baileys updates the Signal keys on every message and saves them through the store. `creds.update` covers only the credentials, so you still need `saveCreds`.
 
-```typescript
-type AuthenticationState = {
-  creds: AuthenticationCreds  // your account identity and registration info
-  keys: SignalKeyStore         // Signal Protocol session keys
-}
-```
+## Related
 
-Both parts must be saved and restored together. Losing either one breaks the session.
-
-## Saving Signal keys
-
-<Warning>
-  Baileys updates the Signal keys every time it sends or receives a message, and saves them through `keys.set`. If they aren't stored, messages fail to send or decrypt after a restart. `creds.update` covers only the credentials, so save those with `saveCreds`.
-</Warning>
-
-The bundled stores do this for you. In your own store, `keys.set` must not resolve before the data is saved.
-
-## Improving performance with makeCacheableSignalKeyStore
-
-In production, every message triggers Signal key lookups that hit disk. Wrapping your key store with `makeCacheableSignalKeyStore` adds an in-memory cache layer that significantly reduces I/O.
-
-```typescript
-import makeWASocket, {
-  useMultiFileAuthState,
-  makeCacheableSignalKeyStore,
-} from 'baileys'
-import P from 'pino'
-
-const logger = P({ level: 'silent' })
-const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
-
-const sock = makeWASocket({
-  auth: {
-    creds: state.creds,
-    keys: makeCacheableSignalKeyStore(state.keys, logger),
-  },
-})
-
-sock.ev.on('creds.update', saveCreds)
-```
-
-Entries stay in memory for 5 minutes. Writes go to your store first and then to the cache. The logger is optional, and a `CacheStore` as the third argument replaces the built-in cache.
-
-## Full reconnect example
-
-With `autoConnect: false`, Baileys does all of this for you. See [Two ways to run a socket](/concepts/connection#two-ways-to-run-a-socket). Use the pattern below when you keep the default `autoConnect: true`, where every reconnect needs a new socket.
-
-```typescript
-import makeWASocket, {
-  DisconnectReason,
-  useMultiFileAuthState,
-  makeCacheableSignalKeyStore,
-} from 'baileys'
-import { Boom } from '@hapi/boom'
-import P from 'pino'
-
-const logger = P({ level: 'silent' })
-
-async function connectToWhatsApp() {
-  const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
-
-  const sock = makeWASocket({
-    auth: {
-      creds: state.creds,
-      keys: makeCacheableSignalKeyStore(state.keys, logger),
-    },
-  })
-
-  sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
-    if (connection === 'close') {
-      const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode
-
-      if (statusCode === DisconnectReason.loggedOut) {
-        console.log('Logged out. Delete the auth folder and re-scan to reconnect.')
-      } else if (statusCode === DisconnectReason.connectionReplaced) {
-        console.log('Another client took over the session. Not reconnecting.')
-      } else if (
-        statusCode === DisconnectReason.forbidden ||
-        statusCode === DisconnectReason.multideviceMismatch
-      ) {
-        console.log('WhatsApp refused the session. Not reconnecting.', statusCode)
-      } else {
-        // 515 (restartRequired) after pairing is expected: reconnect at once.
-        // Wait a little after anything else, so a server error does not cause a reconnect loop.
-        const delay = statusCode === DisconnectReason.restartRequired ? 0 : 3_000
-        setTimeout(connectToWhatsApp, delay)
-      }
-    } else if (connection === 'open') {
-      console.log('Connected to WhatsApp')
-    }
-  })
-
-  sock.ev.on('creds.update', saveCreds)
-}
-
-connectToWhatsApp()
-```
-
-### Stream error status codes
-
-When WhatsApp ends the connection with a `<stream:error>`, Baileys reports a status code that follows what WhatsApp Web does with the same error. Like WhatsApp Web, Baileys checks for a `<conflict>` child first (in any position), then the `code` attribute. The raw child node (or the whole stream error if it has no child) is in `lastDisconnect.error.data`.
-
-| Stream error | Status code | What to do |
-|---|---|---|
-| `<conflict type="replaced">`, with or without a `code` | `440` (`connectionReplaced`) | Another client took over the session. Do not reconnect automatically. |
-| `<conflict>` of any other type, such as `device_removed`, with or without a `code` | `401` (`loggedOut`) | The device was removed. Delete the auth state and pair again. |
-| `code="516"` | `401` (`loggedOut`) | WhatsApp Web logs out on this code. Pair again. |
-| `code="515"` | `515` (`restartRequired`) | Reconnect right away. This is normal after pairing. |
-| `code` of `401`, `403`, `411` or `440` without a `<conflict>` child | The same code | Do not reconnect. `defaultReconnectPolicy` stops on these codes. After `401` (`loggedOut`), delete the auth state and pair again. |
-| Any other `code` without a `<conflict>` child, such as `500` or `503` | The same code | `500` (`badSession`) is a server-side error, not a broken session. Reconnect with backoff. |
-| No `code` and no `<conflict>` child, with another child such as `<ack>` or `<xml-not-well-formed>`, or with no child at all | `408` (`connectionLost`) | The credentials are fine. Reconnect. |
-
-Before 7.2.0, stream errors without a `code` and without a `<conflict>` child were reported as `500` (`badSession`), a `<conflict type="device_removed">` without a `code` was reported as `440`, a `<conflict>` with a `code` was reported with that code, and `code="516"` was passed through as `516`.
-
-## Reliable JSON serialization with BufferJSON
-
-The `useMultiFileAuthState` implementation serializes credentials using `BufferJSON`, a Baileys utility that correctly handles `Buffer` and `Uint8Array` values during `JSON.stringify` / `JSON.parse`. If you build a custom store and serialize auth data to JSON yourself, use `BufferJSON.replacer` when stringifying and `BufferJSON.reviver` when parsing to avoid data corruption.
-
-```typescript
-import { BufferJSON } from 'baileys'
-
-// Writing
-const serialized = JSON.stringify(creds, BufferJSON.replacer)
-
-// Reading
-const restored = JSON.parse(serialized, BufferJSON.reviver)
-```
-
-## Building a database-backed auth store
-
-To share sessions between machines, implement an `AuthenticationState` on your own database. This one works with any database that has transactions:
-
-```typescript
-import {
-  BufferJSON,
-  initAuthCreds,
-  proto,
-  type AuthenticationCreds,
-  type AuthenticationState,
-  type SignalDataTypeMap,
-} from 'baileys'
-
-/** the calls your database client has to offer */
-interface Db {
-  /** resolves with undefined when there is no such row */
-  read(type: string, id: string): Promise<string | undefined>
-  /** writes every row in one transaction, and deletes the rows whose value is null */
-  write(rows: { type: string; id: string; value: string | null }[]): Promise<void>
-  ids(type: string): Promise<string[]>
-}
-
-export async function useDbAuthState(db: Db) {
-  const saved = await db.read('creds', 'creds')
-  const creds: AuthenticationCreds = saved ? JSON.parse(saved, BufferJSON.reviver) : initAuthCreds()
-
-  const state: AuthenticationState = {
-    creds,
-    keys: {
-      async get(type, ids) {
-        const found: { [id: string]: SignalDataTypeMap[typeof type] } = {}
-        await Promise.all(
-          ids.map(async id => {
-            const raw = await db.read(type, id)
-            if (!raw) return
-            let value = JSON.parse(raw, BufferJSON.reviver)
-            if (type === 'app-state-sync-key') {
-              value = proto.Message.AppStateSyncKeyData.fromObject(value)
-            }
-            found[id] = value
-          })
-        )
-        return found
-      },
-      async set(data) {
-        const rows: { type: string; id: string; value: string | null }[] = []
-        for (const [type, entries] of Object.entries(data)) {
-          for (const [id, value] of Object.entries(entries ?? {})) {
-            rows.push({ type, id, value: value ? JSON.stringify(value, BufferJSON.replacer) : null })
-          }
-        }
-        await db.write(rows)
-      },
-      async *listIds(type) {
-        yield* await db.ids(type)
-      },
-    },
-  }
-
-  const saveCreds = () =>
-    db.write([{ type: 'creds', id: 'creds', value: JSON.stringify(creds, BufferJSON.replacer) }])
-
-  return { state, saveCreds }
-}
-```
-
-Four things are easy to miss:
-
-- Start with `initAuthCreds()` when nothing is saved yet.
-- Run every value through `BufferJSON`, or the binary keys are damaged.
-- Pass `app-state-sync-key` values through `proto.Message.AppStateSyncKeyData.fromObject`, or app state can't be decrypted.
-- Write everything one `set` call receives in a single transaction, delete the entries that are `null`, and resolve only when it is saved.
-
-Wrap the keys in [`makeCacheableSignalKeyStore`](#improving-performance-with-makecacheablesignalkeystore) to save database reads.
-
-### The store interface
-
-```typescript
-type SignalKeyStore = {
-  get<T extends keyof SignalDataTypeMap>(
-    type: T,
-    ids: string[]
-  ): Awaitable<{ [id: string]: SignalDataTypeMap[T] }>
-  set(data: SignalDataSet): Awaitable<void>
-  clear?(): Awaitable<void>
-  list?<T extends keyof SignalDataTypeMap>(
-    type: T
-  ): AsyncIterable<readonly [id: string, value: SignalDataTypeMap[T]]>
-  listIds?<T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string>
-}
-```
-
-`Awaitable<T>` means a value or a promise. `listIds` and `list` are optional, but implement `listIds`: Baileys needs it to find the message secrets of a chat you clear or delete. `list` is only needed to [move sessions](#move-a-session-to-another-store) out of the store.
-
-The store has to accept every key type. If you use one table or collection per type, you need one for each:
-
-| Key type | What it holds |
-|---|---|
-| `pre-key`, `session`, `identity-key` | Signal keys and sessions of direct chats |
-| `sender-key`, `sender-key-memory` | Signal keys of groups, and who already has yours |
-| `app-state-sync-key`, `app-state-sync-version` | Keys and progress of [app state](/concepts/app-state) |
-| `lid-mapping` | Which phone number belongs to which LID |
-| `device-list` | The devices of your contacts |
-| `tctoken` | Privacy tokens of your contacts |
-| `message-secret` | Secrets that decrypt poll votes, edits and other addons. See [Message secrets](/concepts/socket-config#message-secrets). |
-
-### Change keys yourself
-
-Baileys adds transactions on top of your store. If you read and write keys through `sock.authState.keys`, use `transactWith` and name the records you touch, so Baileys doesn't change them at the same time:
-
-```typescript
-// `address` is the id of the session record
-await sock.authState.keys.transactWith?.({ records: [{ type: 'session', id: address }] }, async () => {
-  const { [address]: session } = await sock.authState.keys.get('session', [address])
-  if (session) {
-    await sock.authState.keys.set({ session: { [address]: null } })
-  }
-})
-```
-
-The older `transaction(work, key)` is deprecated.
-
-<Warning>
-  Never commit your auth folder or database credentials to version control. Anyone who has them can read and send messages as your account.
-</Warning>
+- [Custom session store](/authentication/custom-auth-store): keep sessions in your own database
+- [Run Baileys in production](/production): locks, backups and updates

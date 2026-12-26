@@ -1,0 +1,50 @@
+---
+title: "How releases work"
+description: "How a merged change reaches npm, which packages are published, and what runs by itself."
+---
+
+A merged change is on `master` at once, and on npm with the next release. To see what is planned, look at the [milestones](https://github.com/WhiskeySockets/Baileys/milestones). To use a change before its release, [build it yourself](/installation#try-unreleased-changes).
+
+## Which version
+
+Baileys counts its versions as `major.minor.patch`:
+
+- A **patch** fixes things.
+- A **minor** version adds things.
+- A **major** version may break existing code, and comes with a [migration guide](/migration/v7).
+
+The [API gate](/contribute/tests#keep-the-public-api) makes sure that patch and minor versions keep the public API.
+
+## How a release is published
+
+Maintainers do this:
+
+1. A pull request raises the version and adds the release notes, in both languages.
+2. After the merge, a tag such as `v7.3.1` goes on that commit of `master`.
+3. The tag starts the release. It checks that the tag is on `master` and matches the version, builds the package and runs the API gate once more.
+4. It publishes `baileys` and `@whiskeysockets/baileys` with the same code, and creates the GitHub release.
+
+Nobody publishes from their own computer. The packages on npm have a provenance record, which shows the commit and the job they came from.
+
+## The other packages
+
+They have their own versions and tags:
+
+| Package | Tag |
+|---|---|
+| `protococktail` | `protococktail@<version>`, set by itself when an update is merged |
+| `libsignal` | `libsignal@<version>` |
+| `baileys-core` | `baileys-core@<version>` |
+| `baileys-voip` | `baileys-voip@<version>` |
+
+A Baileys release stops if it needs a version of the core, `libsignal` or `protococktail` that is not on npm yet.
+
+## What runs by itself
+
+| When | What |
+|---|---|
+| Every day | Reads the protobuf schema of WhatsApp Web and opens a pull request if it changed |
+| Every Sunday | Opens a pull request with the new WhatsApp Web version |
+| After changes to public code | Opens a pull request with the new API reference |
+
+A maintainer reviews and merges each of them. Don't edit `Defaults/baileys-version.json` or the generated pages by hand.

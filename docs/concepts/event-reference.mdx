@@ -1,0 +1,134 @@
+---
+title: "Event reference"
+description: "Every event Baileys emits, with its payload and when it fires."
+---
+
+Every event you can listen to with [`sock.ev`](/concepts/events). The [`BaileysEventMap` reference](/api-reference/type-aliases/BaileysEventMap) has the full types.
+
+## Connection and account
+
+| Event | Payload | When |
+|---|---|---|
+| `connection.update` | `Partial<ConnectionState>` | The connection opens or closes, or there is a new QR code. See [Watch the connection](/concepts/connection#watch-the-connection). |
+| `creds.update` | `Partial<AuthenticationCreds>` | The credentials changed. Save them at once with `saveCreds`, or you lose the session. |
+| `message-capping.update` | `NewChatMessageCapInfo` | The quota of messages to new chats changed. See [Account limits](/features/account-limits). |
+| `blocklist.update` | `{ blocklist, type }` | You blocked (`add`) or unblocked (`remove`) someone. `fetchBlocklist` emits the full list as `blocklist.set`, including the call Baileys makes when the connection opens. |
+| `blocklist.set` | `{ blocklist }` | The full list of blocked people, also when the connection opens. |
+| `settings.update` | `{ setting, value }` | An account setting changed on another device: `locale`, `disableLinkPreviews`, `timeFormat`, `privacySettingRelayAllCalls`, `statusPrivacy`, `notificationActivitySetting` or `channelsPersonalisedRecommendation`. A change to `unarchiveChats` arrives as `creds.update` with `{ accountSettings: { unarchiveChats } }` instead. |
+| `account.notice` | `AccountNotice[]` | The state of a notice from WhatsApp, such as new terms, changed on another device. See [Read notices from WhatsApp](/features/privacy#read-notices-from-whatsapp). |
+
+## Messages
+
+| Event | Payload | When |
+|---|---|---|
+| `messages.upsert` | `{ messages, type, requestId? }` | Messages arrived or were sent. See [Receive messages](/messaging/receiving-messages). |
+| `messages.update` | `{ key, update }[]` | A message changed: its status, an edit, a deletion for everyone, a poll vote or an event answer. See [When a message changes](/messaging/receiving-messages#when-a-message-changes). |
+| `messages.reaction` | `{ key, reaction }[]` | Someone reacted to a message, or removed a reaction (empty `reaction.text`). `key` is the message reacted to. |
+| `message-receipt.update` | `{ key, receipt }[]` | A delivery, read or played receipt with its time. In groups and statuses, one per member. |
+| `messages.delete` | `{ keys }` | Messages were deleted for me, on another device or with `chatModify({ deleteForMe })` on this socket (the local one only when `emitOwnEvents` is `true`, the default). The `{ jid, all: true }` form is declared but not emitted. |
+| `messages.distribution-mismatch` | `{ key }` | A group message was sent with an out-of-date member list. Needs [`detectGroupDistributionMismatch`](/concepts/message-delivery#detectgroupdistributionmismatch). |
+| `messages.media-update` | `{ key, media?, error? }[]` | The answer to a media re-upload request. `sock.updateMediaMessage` uses it. |
+| `event.notification` | `SharableEventNotification` | A sharable event server notification arrived (`invite`, `update`, `rsvp`, `reminder`, `delete`, or `invite-remove`). See [Event notifications](/messaging/polls-and-events#events-with-a-link). |
+
+## Chat history
+
+| Event | Payload | When |
+|---|---|---|
+| `messaging-history.set` | `{ chats, contacts, messages, … }` | The phone sent a chunk of old chats and messages. See [History sync](/concepts/history-sync). |
+| `messaging-history.status` | `{ syncType, status, explicit }` | A history sync phase is `complete` or `paused`. `explicit` is `false` when Baileys inferred the end because no more chunks arrived. |
+| `messaging-history.error` | `{ syncType?, chunkOrder?, peerDataRequestSessionId?, retriable, attempts }` | A part of the history could not be downloaded or read. See [When a part is missing](/concepts/history-sync#when-a-part-is-missing). |
+
+## Chats
+
+| Event | Payload | When |
+|---|---|---|
+| `chats.upsert` | `Chat[]` | New chats appeared. |
+| `chats.update` | `ChatUpdate[]` | Something about a chat changed, such as its unread count, or whether it is archived, muted or pinned. Only the changed fields are set. |
+| `chats.delete` | `string[]` | These chats were deleted. |
+| `chats.clear` | `{ id, keepStarred, messageRange }` | A chat was cleared on another device, or with `chatModify({ clear: true, lastMessages }, jid)` on this socket when `emitOwnEvents` is `true` (the default). Remove its messages up to `messageRange.lastMessageTimestamp`, or `messageRange.lastSystemMessageTimestamp` when that is not set. Keep the starred ones if `keepStarred` is `true`. |
+| `chats.lock` | `{ id, locked }` | A chat was locked or unlocked on another device. |
+| `chats.lock-settings` | `{ hideLockedChats, hasSecretCode }` | The settings of the locked chats folder changed on another device. The secret code itself is not included. |
+| `favorites.update` | `{ ids }` | The list of favorite chats changed. `ids` is the whole list, in order. |
+| `chat-theme.update` | `{ id, theme, timestamp, author?, authorAlt? }` | Someone set or removed the shared theme of a chat. See [Chat themes](/messaging/chat-themes#when-someone-changes-it). |
+| `presence.update` | `{ id, presences, groupOnlineCount? }` | Someone in a chat you subscribed to came online, left, types or records. See [Presence](/features/presence). |
+| `status-mute.update` | `{ id, idAlt?, muted }` | You muted or unmuted the Status updates of a person or group. See [Mute someone's Status updates](/features/broadcasts-stories#mute-someones-status-updates). |
+| `stickers.favorite` | `{ fileSha256, isFavorite, sticker }` | A sticker was added to your favorites or removed from them. |
+| `stickers.remove-recent` | `{ fileSha256, lastStickerSentTs? }` | A sticker was removed from the recent ones. Keep it if you sent it again after `lastStickerSentTs`. |
+
+## Contacts
+
+| Event | Payload | When |
+|---|---|---|
+| `contacts.upsert` | `Contact[]` | Contacts were added. |
+| `contacts.update` | `Partial<Contact>[]` | A name, username or profile picture changed. See [Profile pictures](/features/contacts#profile-picture). |
+| `contacts.number-change`, `contacts.lid-change` | `{ oldJid, newJid, … }`, `{ oldLid, newLid }` | A contact has a new phone number or LID. See [When someone changes their number](/features/contacts#when-someone-changes-their-number). |
+| `contacts.sync-request` | `{ after? }` | WhatsApp asks you to look your contacts up again because some changed. `after` is when to do it, in Unix seconds. |
+| `lid-mapping.update` | `{ lid, pn }` | Baileys learned a new or changed pair of LID and phone number. The pair may still be on its way to your auth store when the event fires, and the same pair can come more than once. Pairs from history sync are in `messaging-history.set` instead. |
+
+## Groups and communities
+
+| Event | Payload | When |
+|---|---|---|
+| `groups.upsert` | `GroupMetadata[]` | You joined or were added to these groups. |
+| `groups.update` | `Partial<GroupMetadata>[]` | The name, description or settings of a group changed. |
+| `group-participants.update` | `{ id, author, participants, action }` | Members joined, left, or were promoted or demoted. See [When members change](/features/groups#when-members-change). |
+| `group.member-tag.update` | `{ groupId, participant, label, showAdminBadge? }` | A member set or removed their tag. See [Member tags](/features/groups#member-tags). |
+| `group.join-request` | `{ id, author, authorPn?, authorUsername?, participant, participantPn?, action, method }` | A join request was created, revoked or rejected. |
+| `group.membership-request` | `{ id, method?, parentGroupJid?, timestamp }` | Your account asked to join a group and waits for approval. |
+| `group.invite-revoked` | `{ id, participant, expiration, author? }` | An admin canceled a private invite. |
+| `group.admin-report` | `{ id, timestamp }` | A member reported a message to the admins. |
+| `groups.delete` | `{ id, reason?, author?, timestamp }` | WhatsApp deleted a group or community. |
+| `groups.dirty` | `string[]` | These groups changed, but WhatsApp did not say how. See [Query several groups at once](/features/groups#query-several-groups-at-once). |
+| `community.groups.update` | `{ id, action, direction, groups, reason?, author?, timestamp }` | Groups were linked to or unlinked from a community. `direction` says what `groups` are to `id`: `sub_group`, `parent_group` or `sibling_group`. |
+| `community-participants.update` | `{ id, linkedGroupJid?, author?, action, participants }` | Someone was promoted or demoted in a linked group. |
+| `community.owner.update` | `{ id, oldOwner?, newOwner, timestamp }` | A community has a new owner. See [Transfer ownership](/features/communities#transfer-ownership). |
+
+## Channels
+
+| Event | Payload | When |
+|---|---|---|
+| `newsletter.reaction` | `{ id, server_id, reaction }` | A reaction to a channel post. |
+| `newsletter.view` | `{ id, server_id, count }` | The view count of a channel post changed. |
+| `newsletter-participants.update` | `{ id, author, user, new_role, action }` | A channel admin was promoted or demoted. |
+| `newsletter-settings.update` | `{ id, update }` | A channel's name, description or settings changed. |
+
+## Business
+
+| Event | Payload | When |
+|---|---|---|
+| `labels.edit` | `Label` | A label was created, changed or deleted. |
+| `labels.association` | `{ association, type }` | A label was added to or removed from a chat or message. |
+| `labels.reorder` | `{ sortedLabelIds }` | The order of the labels changed. See [Change the order](/features/labels#change-the-order). |
+| `labels.sublist` | `{ type, predefinedId, chatId, subListId? }` | A chat joined (`set`) or left (`remove`) a sublist of a default label. |
+| `quick-replies.update` | `{ id, deleted, action }` | A quick reply was saved or deleted. See [Quick replies](/features/business#quick-replies). |
+| `chat-notes.update` | `{ id, deleted, chatJid?, type?, content?, createdAt?, modifiedAt? }` | A note about a customer was saved or removed. See [Notes about a customer](/features/business#notes-about-a-customer). |
+| `chat-assignment.update` | `{ jid, agentId, ... }` | A chat was assigned to an agent. See [Chat assignment](/features/chat-assignment). |
+| `agent.update` | agent fields and `removed` | An agent was added, changed or removed. See [Chat assignment](/features/chat-assignment). |
+
+## Calls
+
+| Event | Payload | When |
+|---|---|---|
+| `call` | `WACallEvent[]` | A call comes in, or a call changes. See [Detect and reject calls](/calls/call-events). |
+| `call-log.sync` | `{ record }` | An entry of the call log, also for old calls during the first sync. Calls happening now arrive in `call`. |
+
+## Events with more than one shape
+
+`messages.delete` and `settings.update` have more than one shape. Check which one you got, and TypeScript knows the rest:
+
+```typescript
+sock.ev.on('messages.delete', event => {
+  if (!('keys' in event)) return
+  for (const key of event.keys) {
+    console.log('deleted for me:', key.remoteJid, key.id)
+  }
+})
+
+sock.ev.on('settings.update', event => {
+  if (event.setting === 'locale') {
+    console.log('language:', event.value) // a string
+  } else if (event.setting === 'timeFormat') {
+    console.log('24-hour clock:', event.value.isTwentyFourHourFormatEnabled)
+  }
+})
+```

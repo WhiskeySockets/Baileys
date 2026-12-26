@@ -61,7 +61,7 @@ Reactions to a contact's status now reach them. Baileys used to send them like a
 await sock.sendMessage('status@broadcast', { react: { text: '💚', key: msg.key } })
 ```
 
-`statusJidList` is no longer needed. If the key has no `participant` and isn't one of your own statuses, `sendMessage` throws instead of sending to nobody. See [React to a Status update](/features/broadcasts-stories#react-to-a-status-update). ([#3150](https://github.com/WhiskeySockets/Baileys/pull/3150), [#2790](https://github.com/WhiskeySockets/Baileys/issues/2790))
+`statusJidList` is no longer needed. If the key has no `participant` and isn't one of your own statuses, `sendMessage` throws instead of sending to nobody. See [React to a Status update](/features/broadcasts-stories#react-to-a-status). ([#3150](https://github.com/WhiskeySockets/Baileys/pull/3150), [#2790](https://github.com/WhiskeySockets/Baileys/issues/2790))
 
 ### About
 
@@ -104,8 +104,8 @@ Media downloads now use `fetchAgent`. With a SOCKS proxy, sending media worked b
 ## Docs
 
 - The [socket config guide](/concepts/socket-config) covers proxies, what keep-alive does when pings fail, `shouldIgnoreJid` for your own messages, and stopping retries from `msgRetryCounterCache`.
-- The [Status guide](/features/broadcasts-stories#react-to-a-status-update) shows how to react to a status.
-- The [events guide](/concepts/events#messages-upsert) explains `requestId`, and the [chat management guide](/messaging/chat-management) explains how long your About stays.
+- The [Status guide](/features/broadcasts-stories#react-to-a-status) shows how to react to a status.
+- The [events guide](/concepts/message-delivery#ask-your-phone-for-a-missing-message) explains `requestId`, and the [chat management guide](/features/profile#about) explains how long your About stays.
 
 ## How these changes were checked
 

@@ -50,69 +50,96 @@
             "tab": "Documentation",
             "groups": [
               {
-                "group": "Get Started",
+                "group": "Get started",
                 "pages": [
                   "introduction",
                   "installation",
-                  "quickstart",
-                  "production",
-                  "status",
-                  "faq"
+                  "quickstart"
                 ]
               },
               {
-                "group": "Authentication",
+                "group": "Connect",
                 "pages": [
                   "authentication/qr-code",
                   "authentication/pairing-code",
-                  "authentication/session-management"
-                ]
-              },
-              {
-                "group": "Core Concepts",
-                "pages": [
-                  "concepts/socket-config",
                   "concepts/connection",
-                  "concepts/events",
-                  "concepts/app-state",
-                  "concepts/jids",
-                  "concepts/data-store"
+                  "authentication/session-management",
+                  "authentication/custom-auth-store",
+                  "concepts/socket-config"
                 ]
               },
               {
-                "group": "Messaging",
+                "group": "Core concepts",
+                "pages": [
+                  "concepts/how-it-works",
+                  "concepts/events",
+                  "concepts/event-reference",
+                  "concepts/jids",
+                  "concepts/message-delivery",
+                  "concepts/data-store",
+                  "concepts/history-sync",
+                  "concepts/app-state"
+                ]
+              },
+              {
+                "group": "Messages",
                 "pages": [
                   "messaging/sending-messages",
+                  "messaging/receiving-messages",
                   "messaging/media-messages",
+                  "messaging/downloading-media",
+                  "messaging/polls-and-events",
+                  "messaging/message-actions",
+                  "messaging/disappearing-messages",
                   "messaging/interactive-messages",
                   "messaging/forms",
                   "messaging/payment-buttons",
-                  "messaging/message-actions",
-                  "messaging/message-addons",
                   "messaging/receipts",
+                  "messaging/meta-ai"
+                ]
+              },
+              {
+                "group": "Chats and contacts",
+                "pages": [
                   "messaging/chat-management",
+                  "features/contacts",
+                  "features/presence",
                   "messaging/chat-themes"
                 ]
               },
               {
-                "group": "Features",
+                "group": "Groups, channels and Status",
                 "pages": [
                   "features/groups",
+                  "features/group-invites",
+                  "features/group-history",
                   "features/communities",
                   "features/newsletters",
-                  "features/business",
-                  "features/chat-assignment",
-                  "features/labels",
-                  "features/privacy",
-                  "features/presence",
-                  "features/usernames",
                   "features/broadcasts-stories"
+                ]
+              },
+              {
+                "group": "Your account",
+                "pages": [
+                  "features/profile",
+                  "features/usernames",
+                  "features/privacy",
+                  "features/account-limits"
+                ]
+              },
+              {
+                "group": "Business",
+                "pages": [
+                  "features/business",
+                  "features/labels",
+                  "features/chat-assignment"
                 ]
               },
               {
                 "group": "Calls",
                 "pages": [
                   "calls/overview",
+                  "calls/call-events",
                   "calls/answering-and-placing",
                   "calls/audio",
                   "calls/video",
@@ -121,21 +148,27 @@
                 ]
               },
               {
-                "group": "Advanced",
+                "group": "Production",
                 "pages": [
-                  "advanced/history-sync",
-                  "advanced/usync",
-                  "advanced/calls",
-                  "advanced/custom-functionality",
-                  "advanced/troubleshooting"
+                  "production",
+                  "troubleshooting",
+                  "faq"
                 ]
               },
               {
-                "group": "Migration",
+                "group": "Advanced",
                 "pages": [
-                  "migration/v7",
-                  "migration/v7-1-0",
-                  "migration/v7-2-0"
+                  "advanced/custom-functionality",
+                  "advanced/usync",
+                  "advanced/interactive-internals",
+                  "advanced/encrypted-addons"
+                ]
+              },
+              {
+                "group": "Upgrade guides",
+                "pages": [
+                  "migration/v7-2-0",
+                  "migration/v7"
                 ]
               },
               {
@@ -148,14 +181,35 @@
                   "release-notes/v7-2-2",
                   "release-notes/v7-2-1",
                   "release-notes/v7-2-0",
-                  "release-notes/v7-1-1"
+                  "release-notes/v7-1-1",
+                  "release-notes/v7-1-0"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "Contribute",
+            "groups": [
+              {
+                "group": "Contribute",
+                "pages": [
+                  "contribute/overview",
+                  "contribute/setup",
+                  "contribute/codebase",
+                  "contribute/whatsapp-web",
+                  "contribute/message-option",
+                  "contribute/tests",
+                  "contribute/pull-requests",
+                  "contribute/documentation",
+                  "contribute/protobufs-and-core",
+                  "contribute/releases",
+                  "contribute/agents"
                 ]
               },
               {
-                "group": "Community",
+                "group": "Project",
                 "pages": [
-                  "community/contributing",
-                  "community/translations",
+                  "status",
                   "community/sponsor"
                 ]
               }
@@ -974,65 +1028,92 @@
                 "pages": [
                   "pt-BR/introduction",
                   "pt-BR/installation",
-                  "pt-BR/quickstart",
-                  "pt-BR/production",
-                  "pt-BR/status",
-                  "pt-BR/faq"
+                  "pt-BR/quickstart"
                 ]
               },
               {
-                "group": "Autenticação",
+                "group": "Conexão",
                 "pages": [
                   "pt-BR/authentication/qr-code",
                   "pt-BR/authentication/pairing-code",
-                  "pt-BR/authentication/session-management"
+                  "pt-BR/concepts/connection",
+                  "pt-BR/authentication/session-management",
+                  "pt-BR/authentication/custom-auth-store",
+                  "pt-BR/concepts/socket-config"
                 ]
               },
               {
-                "group": "Conceitos principais",
+                "group": "Conceitos",
                 "pages": [
-                  "pt-BR/concepts/socket-config",
-                  "pt-BR/concepts/connection",
+                  "pt-BR/concepts/how-it-works",
                   "pt-BR/concepts/events",
-                  "pt-BR/concepts/app-state",
+                  "pt-BR/concepts/event-reference",
                   "pt-BR/concepts/jids",
-                  "pt-BR/concepts/data-store"
+                  "pt-BR/concepts/message-delivery",
+                  "pt-BR/concepts/data-store",
+                  "pt-BR/concepts/history-sync",
+                  "pt-BR/concepts/app-state"
                 ]
               },
               {
                 "group": "Mensagens",
                 "pages": [
                   "pt-BR/messaging/sending-messages",
+                  "pt-BR/messaging/receiving-messages",
                   "pt-BR/messaging/media-messages",
+                  "pt-BR/messaging/downloading-media",
+                  "pt-BR/messaging/polls-and-events",
+                  "pt-BR/messaging/message-actions",
+                  "pt-BR/messaging/disappearing-messages",
                   "pt-BR/messaging/interactive-messages",
                   "pt-BR/messaging/forms",
                   "pt-BR/messaging/payment-buttons",
-                  "pt-BR/messaging/message-actions",
-                  "pt-BR/messaging/message-addons",
                   "pt-BR/messaging/receipts",
+                  "pt-BR/messaging/meta-ai"
+                ]
+              },
+              {
+                "group": "Conversas e contatos",
+                "pages": [
                   "pt-BR/messaging/chat-management",
+                  "pt-BR/features/contacts",
+                  "pt-BR/features/presence",
                   "pt-BR/messaging/chat-themes"
                 ]
               },
               {
-                "group": "Funcionalidades",
+                "group": "Grupos, canais e Status",
                 "pages": [
                   "pt-BR/features/groups",
+                  "pt-BR/features/group-invites",
+                  "pt-BR/features/group-history",
                   "pt-BR/features/communities",
                   "pt-BR/features/newsletters",
-                  "pt-BR/features/business",
-                  "pt-BR/features/chat-assignment",
-                  "pt-BR/features/labels",
-                  "pt-BR/features/privacy",
-                  "pt-BR/features/presence",
-                  "pt-BR/features/usernames",
                   "pt-BR/features/broadcasts-stories"
+                ]
+              },
+              {
+                "group": "Sua conta",
+                "pages": [
+                  "pt-BR/features/profile",
+                  "pt-BR/features/usernames",
+                  "pt-BR/features/privacy",
+                  "pt-BR/features/account-limits"
+                ]
+              },
+              {
+                "group": "Empresas",
+                "pages": [
+                  "pt-BR/features/business",
+                  "pt-BR/features/labels",
+                  "pt-BR/features/chat-assignment"
                 ]
               },
               {
                 "group": "Chamadas",
                 "pages": [
                   "pt-BR/calls/overview",
+                  "pt-BR/calls/call-events",
                   "pt-BR/calls/answering-and-placing",
                   "pt-BR/calls/audio",
                   "pt-BR/calls/video",
@@ -1041,21 +1122,27 @@
                 ]
               },
               {
-                "group": "Avançado",
+                "group": "Produção",
                 "pages": [
-                  "pt-BR/advanced/history-sync",
-                  "pt-BR/advanced/usync",
-                  "pt-BR/advanced/calls",
-                  "pt-BR/advanced/custom-functionality",
-                  "pt-BR/advanced/troubleshooting"
+                  "pt-BR/production",
+                  "pt-BR/troubleshooting",
+                  "pt-BR/faq"
                 ]
               },
               {
-                "group": "Migração",
+                "group": "Avançado",
                 "pages": [
-                  "pt-BR/migration/v7",
-                  "pt-BR/migration/v7-1-0",
-                  "pt-BR/migration/v7-2-0"
+                  "pt-BR/advanced/custom-functionality",
+                  "pt-BR/advanced/usync",
+                  "pt-BR/advanced/interactive-internals",
+                  "pt-BR/advanced/encrypted-addons"
+                ]
+              },
+              {
+                "group": "Guias de atualização",
+                "pages": [
+                  "pt-BR/migration/v7-2-0",
+                  "pt-BR/migration/v7"
                 ]
               },
               {
@@ -1068,14 +1155,35 @@
                   "pt-BR/release-notes/v7-2-2",
                   "pt-BR/release-notes/v7-2-1",
                   "pt-BR/release-notes/v7-2-0",
-                  "pt-BR/release-notes/v7-1-1"
+                  "pt-BR/release-notes/v7-1-1",
+                  "pt-BR/release-notes/v7-1-0"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "Contribua",
+            "groups": [
+              {
+                "group": "Contribua",
+                "pages": [
+                  "pt-BR/contribute/overview",
+                  "pt-BR/contribute/setup",
+                  "pt-BR/contribute/codebase",
+                  "pt-BR/contribute/whatsapp-web",
+                  "pt-BR/contribute/message-option",
+                  "pt-BR/contribute/tests",
+                  "pt-BR/contribute/pull-requests",
+                  "pt-BR/contribute/documentation",
+                  "pt-BR/contribute/protobufs-and-core",
+                  "pt-BR/contribute/releases",
+                  "pt-BR/contribute/agents"
                 ]
               },
               {
-                "group": "Comunidade",
+                "group": "Projeto",
                 "pages": [
-                  "pt-BR/community/contributing",
-                  "pt-BR/community/translations",
+                  "pt-BR/status",
                   "pt-BR/community/sponsor"
                 ]
               }
@@ -1125,7 +1233,7 @@
     },
     {
       "source": "/docs",
-      "destination": "/"
+      "destination": "/introduction"
     },
     {
       "source": "/docs/intro",
@@ -1161,7 +1269,7 @@
     },
     {
       "source": "/docs/socket/history-sync",
-      "destination": "/advanced/history-sync"
+      "destination": "/concepts/history-sync"
     },
     {
       "source": "/docs/core/whatsapp-ids",
@@ -1198,6 +1306,62 @@
     {
       "source": "/docs/api/variables/:slug",
       "destination": "/api-reference/variables/:slug"
+    },
+    {
+      "source": "/advanced/calls",
+      "destination": "/calls/call-events"
+    },
+    {
+      "source": "/pt-BR/advanced/calls",
+      "destination": "/pt-BR/calls/call-events"
+    },
+    {
+      "source": "/advanced/history-sync",
+      "destination": "/concepts/history-sync"
+    },
+    {
+      "source": "/pt-BR/advanced/history-sync",
+      "destination": "/pt-BR/concepts/history-sync"
+    },
+    {
+      "source": "/advanced/troubleshooting",
+      "destination": "/troubleshooting"
+    },
+    {
+      "source": "/pt-BR/advanced/troubleshooting",
+      "destination": "/pt-BR/troubleshooting"
+    },
+    {
+      "source": "/community/contributing",
+      "destination": "/contribute/overview"
+    },
+    {
+      "source": "/pt-BR/community/contributing",
+      "destination": "/pt-BR/contribute/overview"
+    },
+    {
+      "source": "/community/translations",
+      "destination": "/contribute/documentation"
+    },
+    {
+      "source": "/pt-BR/community/translations",
+      "destination": "/pt-BR/contribute/documentation"
+    },
+    {
+      "source": "/messaging/message-addons",
+      "destination": "/advanced/encrypted-addons"
+    },
+    {
+      "source": "/pt-BR/messaging/message-addons",
+      "destination": "/pt-BR/advanced/encrypted-addons"
+    },
+    {
+      "source": "/migration/v7-1-0",
+      "destination": "/release-notes/v7-1-0"
+    },
+    {
+      "source": "/pt-BR/migration/v7-1-0",
+      "destination": "/pt-BR/release-notes/v7-1-0"
     }
   ]
 }

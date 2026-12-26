@@ -1,128 +1,79 @@
 ---
-title: "JIDs"
-description: "Como o WhatsApp identifica usuários, grupos e transmissões — incluindo PN/LID."
+title: "JIDs e LIDs"
+description: "Os IDs de pessoas, grupos e canais, e por que uma pessoa tem dois."
 ---
 
-O WhatsApp identifica todo participante — usuários, grupos, listas de transmissão e feeds de status — com um **JID** (Jabber ID). JIDs vêm do protocolo XMPP e seguem o formato `local@server`. Você os encontra o tempo todo no Baileys: como destino de `sock.sendMessage`, no `key.remoteJid` de cada mensagem recebida e como parâmetro de consultas a grupos e contatos.
+O WhatsApp dá a cada conversa e pessoa um ID no formato `user@server`. Ele se chama **JID**. Você passa um para `sock.sendMessage` e encontra um no `key.remoteJid` de cada mensagem.
 
-O WhatsApp moderno identifica a mesma pessoa de duas formas, dependendo do contexto. Ambas são JIDs:
+Uma pessoa tem dois JIDs:
 
-- **PNJID — Phone Number Jabber Identifier.** Vive em `@s.whatsapp.net` e é derivado do número de telefone do usuário. É o identificador legado e o que você usa para procurar alguém pelo número.
-- **LIDJID — Linked Identity Jabber Identifier.** Vive em `@lid` e é um identificador opaco por usuário que o WhatsApp atribui para anonimizar números em grupos, comunidades e outras superfícies compartilhadas. É o identificador padrão no Baileys 7.x e posteriores.
+- **O JID de número de telefone (PN)**, como `5511999999999@s.whatsapp.net`. Você o monta a partir de um número de telefone para falar com alguém pela primeira vez.
+- **O LID**, como `123456789012345@lid`. O WhatsApp atribui um a cada conta. Ele esconde o número de telefone em grupos, comunidades e canais, e é o que o WhatsApp usa por padrão agora.
 
-As duas formas se referem à mesma conta. O WhatsApp resolve um PNJID para o seu LIDJID. O contrário só funciona às vezes — veja [Resolução PNJID ↔ LIDJID](#resolução-pnjid--lidjid).
+## Qual ID salvar
 
-## Formatos de JID
+Salve o LID como o ID de uma pessoa e guarde o número de telefone ao lado, se você o souber. Você sempre encontra o LID de um número de telefone, mas nem sempre o contrário. Não tente transformar tudo de volta em números de telefone: o WhatsApp trata o LID como o ID verdadeiro daqui em diante.
 
-<CardGroup cols={2}>
-  <Card title="Usuário (PNJID)" icon="user">
-    `[ddi][numero]@s.whatsapp.net`
+A maioria das coisas que trazem um ID também traz o outro:
 
-    Exemplo: `5511999999999@s.whatsapp.net`
-  </Card>
-  <Card title="Usuário (LIDJID)" icon="user-shield">
-    `[lid]@lid`
+| Onde | Primeiro ID | Segundo ID |
+|---|---|---|
+| Mensagem em uma conversa privada | `key.remoteJid` | `key.remoteJidAlt` |
+| Mensagem em um grupo, Status ou canal | `key.participant` | `key.participantAlt` |
+| `Contact` | `id` | `phoneNumber` quando `id` é um LID, `lid` quando é um número de telefone |
 
-    Exemplo: `123456789012345@lid`
-  </Card>
-  <Card title="Grupo" icon="users">
-    `[timestamp]-[random]@g.us`
-
-    Exemplo: `123456789-123345@g.us`
-  </Card>
-  <Card title="Lista de transmissão" icon="megaphone">
-    `[timestamp]@broadcast`
-
-    Exemplo: `1234567890@broadcast`
-  </Card>
-  <Card title="Stories / Status" icon="circle-play">
-    `status@broadcast`
-
-    Constante fixa — todas as atualizações de status vão para este JID.
-  </Card>
-  <Card title="Newsletter" icon="newspaper">
-    `[id]@newsletter`
-
-    Exemplo: `12345@newsletter`
-  </Card>
-</CardGroup>
-
-Domínios menos comuns que você pode encontrar:
-
-| Servidor | Significado |
-| --- | --- |
-| `@hosted` | PN hospedado — usuário PN roteado pelo Meta hosting |
-| `@hosted.lid` | LID hospedado — usuário LID roteado pelo Meta hosting |
-| `@bot` | Conta de bot Meta AI / first-party |
-| `@c.us` | Domínio legado do WhatsApp (ainda usado para `0@c.us`, JID oficial business e PSAs) |
-| `@call` | Sinalização de chamadas de voz/vídeo |
-
-### Regras do número de telefone
-
-Ao construir um PNJID a partir de um número:
-
-- Inclua o código do país (ex.: `1` para EUA, `55` para Brasil).
-- Não inclua `+`, `-`, espaços ou parênteses.
-- `5511999999999@s.whatsapp.net` está correto; `+55 (11) 99999-9999@s.whatsapp.net` não está.
+Esta função devolve o ID para salvar:
 
 ```typescript
-// Correto: ddi + dígitos, sem símbolos
-const jid = '5511999999999@s.whatsapp.net'
+import { isLidUser } from 'baileys'
 
-// Verifique se o número existe no WhatsApp antes de mandar mensagem
-const [result] = (await sock.onWhatsApp(jid)) ?? []
-if (result?.exists) {
-  await sock.sendMessage(result.jid, { text: 'Olá!' })
+async function canonicalLid(jid: string): Promise<string> {
+  if (isLidUser(jid)) return jid
+  const lid = await sock.signalRepository.lidMapping.getLIDForPN(jid)
+  return lid ?? jid // fall back to the original if no mapping exists yet
 }
 ```
 
-<Tip>
-  Sempre use o JID retornado por `sock.onWhatsApp` em vez do que você construiu. O WhatsApp pode normalizar o número para um JID canônico.
-</Tip>
+## Montar um JID a partir de um número
 
----
-
-## PN ↔ LID: o modelo de identidade dupla
-
-Desde 2024, o WhatsApp vem migrando de identificadores de número de telefone para LIDs (Linked Identity JIDs). Um LID é opaco e por usuário — esconde o número de telefone subjacente para que sua conta apareça em grupos grandes, comunidades e canais sem vazar o número.
-
-No Baileys 7.x e posteriores:
-
-- Novas sessões Signal são criadas em formato LID por padrão.
-- Um único usuário tem tanto um PNJID (`...@s.whatsapp.net`) quanto um LIDJID (`...@lid`). Eles se referem à mesma pessoa.
-- Os campos `participant` em grupos costumam ser LIDs; `participantAlt` carrega o PN correspondente, e vice-versa.
-- `MessageKey.remoteJidAlt` e `MessageKey.participantAlt` dão a você o identificador alternativo para mensagens diretas e mensagens de grupo/transmissão/canal respectivamente.
-- O tipo `Contact` agora expõe um único `id` mais campos `phoneNumber` (quando `id` é LID) e `lid` (quando `id` é PN).
-
-<Info>
-  Não tente "restaurar" PN JIDs no seu app. Migre seu armazenamento, indexação e roteamento para LIDs — o WhatsApp trata LIDs como o identificador canônico daqui pra frente.
-</Info>
-
-### Resolução PNJID ↔ LIDJID
-
-O WhatsApp permite resolver um número para o seu LID. O caminho inverso — de LID para número — só está disponível quando o usuário compartilha o número ou quando o Baileys já tem o mapeamento em cache. `onWhatsApp` aceita tanto números de telefone quanto LIDs (retornando `{ jid, exists, lid }` quando o servidor informa o LID), e o store `lidMapping` em `sock.signalRepository` faz conversões diretas:
+Use o código do país e só dígitos, sem `+`, `-`, espaços ou parênteses. Depois pergunte ao WhatsApp se o número existe e use o JID que ele retorna. Ele pode ser diferente do que você montou:
 
 ```typescript
-// PN → LID (único)
+// Correct: country code + digits only, no symbols
+const jid = '19999999999@s.whatsapp.net'
+
+// Verify the number exists on WhatsApp before messaging
+const [result] = (await sock.onWhatsApp(jid)) ?? []
+if (result?.exists) {
+  await sock.sendMessage(result.jid, { text: 'Hello!' })
+}
+```
+
+## Converter entre LID e número
+
+`sock.signalRepository.lidMapping` guarda os pares que o Baileys conhece e pergunta ao WhatsApp o LID de um número quando necessário. O número de telefone de um LID só está disponível quando a pessoa o compartilhou ou o Baileys já viu o par antes:
+
+```typescript
+// PN → LID (single)
 const lid = await sock.signalRepository.lidMapping.getLIDForPN(
-  '5511999999999@s.whatsapp.net'
+  '19999999999@s.whatsapp.net'
 )
 
-// PN → LID (em lote — preferido para volumes)
+// PN → LID, for many numbers at once
 const mappings = await sock.signalRepository.lidMapping.getLIDsForPNs([
-  '5511999999999@s.whatsapp.net',
+  '19999999999@s.whatsapp.net',
   '447911123456@s.whatsapp.net',
 ])
-// [{ pn: '5511999999999@s.whatsapp.net', lid: '...@lid' }, ...]
+// [{ pn: '19999999999@s.whatsapp.net', lid: '...@lid' }, ...]
 
-// LID → PN (apenas se o Baileys já tiver visto o mapeamento antes)
-// Retorna um JID com sufixo de aparelho como '5511999999999:0@s.whatsapp.net';
-// passe por jidNormalizedUser() quando quiser o JID base ('5511999999999@s.whatsapp.net').
+// LID → PN (only if Baileys has previously seen the mapping)
+// Returns a device JID such as '19999999999:0@s.whatsapp.net'; pass it through
+// jidNormalizedUser() when you want the bare user JID ('19999999999@s.whatsapp.net').
 const rawPn = await sock.signalRepository.lidMapping.getPNForLID('123456789012345@lid')
 const pn = rawPn ? jidNormalizedUser(rawPn) : null
 ```
 
-Outras formas de usar o store:
+Outras formas de usar:
 
 ```typescript
 const { lidMapping } = sock.signalRepository
@@ -137,54 +88,71 @@ const pairs = await lidMapping.getPNsForLIDs(['123456789012345@lid', '5432109876
 await lidMapping.storeLIDPNMappings([{ lid: '123456789012345@lid', pn: '19999999999@s.whatsapp.net' }])
 ```
 
-Um evento `lid-mapping.update` dispara quando o Baileys salva um par PN ↔ LID novo ou alterado, por exemplo a partir de uma mensagem recebida, do `onWhatsApp` ou de uma mudança em um contato. O mesmo par pode chegar mais de uma vez. Os pares da sincronização de histórico não disparam o evento. Leia-os em `lidPnMappings` no evento `messaging-history.set`. Para consultas de diretório mais avançadas, veja [Protocolo USync](/pt-BR/advanced/usync).
+`onWhatsApp` também aceita um LID, e o resultado tem um `lid` quando o servidor o envia.
 
-### Compartilhamento de número entre contas
+`lid-mapping.update` dispara quando o Baileys salva um par novo ou alterado, por exemplo a partir de uma mensagem, do `onWhatsApp` ou de uma mudança em um contato. O mesmo par pode chegar mais de uma vez. Os pares da sincronização de histórico não o disparam: leia-os de `lidPnMappings` em [`messaging-history.set`](/pt-BR/concepts/history-sync).
 
-Como LIDs escondem números por padrão, o WhatsApp fornece flags explícitas de opt-in para trocá-los quando ambos os lados concordam:
+Para pedir o número de telefone de alguém, ou compartilhar o seu, envie um [pedido de número](/pt-BR/messaging/sending-messages#pedir-um-número-de-telefone).
 
-- Empresas podem solicitar o número do destinatário com `{ requestPhoneNumber: true }` em uma mensagem enviada.
-- Usuários podem compartilhar seu número com `{ sharePhoneNumber: true }`.
+## Todos os tipos de JID
 
-Empresas usam LIDs desde 2023; usuários foram incluídos ao longo de 2024.
+| JID | O que é |
+|---|---|
+| `5511999999999@s.whatsapp.net` | Uma pessoa, pelo número de telefone |
+| `123456789012345@lid` | Uma pessoa, pelo LID |
+| `123456789-123345@g.us` | Um grupo ou uma comunidade |
+| `12345@newsletter` | Um canal |
+| `status@broadcast` | Atualizações de Status. Sempre este JID. |
+| `1234567890@broadcast` | Uma lista de transmissão |
+| `…@bot` | A Meta AI e os bots do próprio WhatsApp |
+| `…@hosted`, `…@hosted.lid` | Um número ou LID cuja conta é hospedada pela Meta |
+| `…@c.us` | O nome antigo do servidor do WhatsApp, ainda usado em `0@c.us` e na conta comercial oficial |
+| `…@call` | Sinalização de chamadas |
 
----
+### Dispositivos em um JID
 
-## JIDs multi-aparelho
+Uma conta tem vários dispositivos, e alguns JIDs indicam um deles: `5511999999999:2@s.whatsapp.net` ou `123456789012345:3@lid`. A parte antes do `:` é a pessoa, o número depois é o dispositivo.
 
-No protocolo multi-aparelho do WhatsApp, uma única conta pode ter múltiplos aparelhos conectados. Cada aparelho recebe um sufixo: `5511999999999:2@s.whatsapp.net` ou `123456789012345:3@lid`. A parte antes do `:` é o usuário, e o número depois é o ID do aparelho.
+## Comparar e ler JIDs
 
-É por isso que você nunca deve comparar ou dividir JIDs com operações de string — uma mensagem do aparelho `:0` e uma do `:2` pertencem ao mesmo usuário.
+<Warning>
+  Nunca divida um JID com `.split('@')` nem compare dois com `===`. Um número de dispositivo ou a outra forma da mesma pessoa deixa o resultado errado sem aviso. Use os helpers.
+</Warning>
 
----
+```typescript
+import { areJidsSameUser, jidDecode } from 'baileys'
 
-## Helpers de JID
+// the same person on another device
+areJidsSameUser(msg.key.participant ?? undefined, sock.user?.id)
 
-O Baileys exporta um conjunto de helpers em `baileys`. Sempre use eles em vez de manipulação manual de string.
+jidDecode('19999999999:2@s.whatsapp.net')?.user // '19999999999'
+```
+
+`areJidsSameUser` não sabe que um número de telefone e um LID são da mesma pessoa. Converta os dois para a mesma forma antes.
 
 ### Parsing e codificação
 
 ```typescript
 import { jidDecode, jidEncode, jidNormalizedUser, transferDevice } from 'baileys'
 
-// Decodifica um JID em seus componentes
-const decoded = jidDecode('5511999999999:2@s.whatsapp.net')
-// { user: '5511999999999', server: 's.whatsapp.net', device: 2, domainType: 0 }
+// Decode a JID into its components
+const decoded = jidDecode('19999999999:2@s.whatsapp.net')
+// { user: '19999999999', server: 's.whatsapp.net', device: 2, domainType: 0 }
 
-// Decodifica um LIDJID
+// Decode a LIDJID
 const lidDecoded = jidDecode('123456789012345:3@lid')
 // { user: '123456789012345', server: 'lid', device: 3, domainType: 1 }
 
-// Normaliza um JID: remove o sufixo de aparelho/agente e troca @c.us por @s.whatsapp.net
-const normalized = jidNormalizedUser('5511999999999:2@s.whatsapp.net')
-// '5511999999999@s.whatsapp.net'
+// Normalize a JID: strips the device/agent suffix and turns @c.us into @s.whatsapp.net
+const normalized = jidNormalizedUser('19999999999:2@s.whatsapp.net')
+// '19999999999@s.whatsapp.net'
 
-// Codifica componentes de volta em uma string JID
-const encoded = jidEncode('5511999999999', 's.whatsapp.net')
-// '5511999999999@s.whatsapp.net'
+// Encode components back into a JID string
+const encoded = jidEncode('19999999999', 's.whatsapp.net')
+// '19999999999@s.whatsapp.net'
 
-// Copia o aparelho de um JID para outro
-const moved = transferDevice('5511999999999:2@s.whatsapp.net', '123456789012345@lid')
+// Put the device of one JID on another
+const moved = transferDevice('19999999999:2@s.whatsapp.net', '123456789012345@lid')
 // '123456789012345:2@lid'
 ```
 
@@ -218,26 +186,21 @@ isJidGroup('123456789-123345@g.us')          // true
 isJidBroadcast('1234567890@broadcast')        // true
 isJidStatusBroadcast('status@broadcast')      // true
 isJidNewsletter('12345@newsletter')           // true
-isPnUser('5511999999999@s.whatsapp.net')      // true   (PNJID)
+isPnUser('19999999999@s.whatsapp.net')        // true   (PNJID)
 isLidUser('123456789012345@lid')              // true   (LIDJID)
-isHostedPnUser('5511999999999@hosted')        // true
+isHostedPnUser('19999999999@hosted')          // true
 isHostedLidUser('123456789012345@hosted.lid') // true
 isJidMetaAI('13135550002@bot')                // true
-isJidBot('13135550002@c.us')                  // true   (números de bot antigos)
+isJidBot('13135550002@c.us')                  // true   (older bot numbers)
 
+// Compare the user portion of two JIDs, ignoring device suffix
 areJidsSameUser(
-  '5511999999999:0@s.whatsapp.net',
-  '5511999999999:3@s.whatsapp.net'
+  '19999999999:0@s.whatsapp.net',
+  '19999999999:3@s.whatsapp.net'
 )  // true
 ```
 
-<Warning>
-  `areJidsSameUser` compara somente a parte do usuário — não cruza fronteiras PN/LID. Para verificar se um PNJID e um LIDJID se referem à mesma conta, resolva ambos para a mesma forma antes via `getLIDForPN`.
-</Warning>
-
-<Note>
-  `isJidUser` de versões anteriores foi removido. Use `isPnUser` ou `isLidUser` dependendo da forma desejada.
-</Note>
+`isJidUser`, de versões anteriores, não existe mais. Use `isPnUser` ou `isLidUser`, porque as duas formas são usuários.
 
 ### Constantes comuns
 
@@ -265,78 +228,8 @@ META_AI_BOT_JID  // '867051314767696@bot'
   `META_AI_BOT_JID` é o JID em `@bot` usado em conversas diretas com a Meta AI e em menções inline `@Meta AI`, e `isJidMetaAI(META_AI_BOT_JID)` retorna `true`. `META_AI_JID` é o JID legado em `@c.us` da conta antiga da Meta AI; `isJidMetaAI(META_AI_JID)` retorna `false`, então compare contra `META_AI_JID` diretamente quando precisar identificar essa conta legada.
 </Note>
 
----
+## Relacionado
 
-## Padrões práticos
-
-### Roteamento de mensagens por tipo
-
-```typescript
-import { isJidGroup, isJidBroadcast } from 'baileys'
-
-sock.ev.on('messages.upsert', ({ messages, type }) => {
-  if (type !== 'notify') return
-  for (const msg of messages) {
-    const jid = msg.key.remoteJid!
-    if (isJidGroup(jid)) {
-      handleGroupMessage(msg)
-    } else if (isJidBroadcast(jid)) {
-      // ignora mensagens de transmissão
-    } else {
-      handleDirectMessage(msg)
-    }
-  }
-})
-```
-
-### Filtrando eventos com `shouldIgnoreJid`
-
-```typescript
-import { isJidBroadcast, isJidNewsletter } from 'baileys'
-
-const sock = makeWASocket({
-  auth: state,
-  shouldIgnoreJid: (jid) => !!(isJidBroadcast(jid) || isJidNewsletter(jid)),
-})
-```
-
-### Verificar se dois JIDs são do mesmo usuário
-
-```typescript
-import { areJidsSameUser } from 'baileys'
-
-const isSameUser = areJidsSameUser(
-  msg.key.participant ?? undefined,
-  sock.user?.id
-)
-```
-
-### Deduplicar PN e LID do mesmo usuário
-
-```typescript
-import { isLidUser } from 'baileys'
-
-async function canonicalLid(jid: string): Promise<string> {
-  if (isLidUser(jid)) return jid
-  const lid = await sock.signalRepository.lidMapping.getLIDForPN(jid)
-  return lid ?? jid
-}
-```
-
----
-
-## O que não fazer
-
-<Warning>
-  Nunca divida uma string JID com `.split('@')` ou compare JIDs com `===`. JIDs podem ter sufixos de aparelho (`:2`), campos de agente, domínios alternativos (`@lid`, `@hosted.lid`) ou dualidade PN/LID que fazem comparações de string falharem silenciosamente.
-
-  ```typescript
-  // Errado — perde variantes de aparelho e ignora dualidade PN/LID
-  jid.split('@')[0]
-  jid1 === jid2
-
-  // Certo — use os helpers fornecidos
-  jidDecode(jid)?.user
-  areJidsSameUser(jid1, jid2)
-  ```
-</Warning>
+- [Nomes de usuário](/pt-BR/features/usernames): uma terceira forma de encontrar uma pessoa
+- [Consultar contatos](/pt-BR/features/contacts): nomes, fotos e mudanças de número
+- [USync](/pt-BR/advanced/usync): peça LIDs e dispositivos em lote

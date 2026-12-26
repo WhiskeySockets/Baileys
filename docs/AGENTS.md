@@ -3,8 +3,18 @@
 This is the Mintlify source for [baileys.wiki](https://baileys.wiki/), under `docs/` in the [Baileys monorepo](../AGENTS.md). Submit site changes to WhiskeySockets/Baileys. The standalone Mintlify repository and the old Docusaurus site are historical sources.
 
 - Write pages in MDX with YAML frontmatter. Site config and navigation are in `docs/docs.json`.
-- From `docs/`, run `mint dev` for local preview, `mint validate` to check the build and `mint broken-links` to check links. Use a Node LTS version supported by the Mintlify CLI.
+- From `docs/`, run `mint dev` for local preview, `mint validate` to check the build and `mint broken-links --check-anchors` to check links. Use a Node LTS version supported by the Mintlify CLI.
 - For the Mintlify cutover, configure the monorepo's `master` branch with `/docs` as the content directory. Verify a successful deployment and check the live site before archiving the former Mintlify source repository.
+
+## Where a page goes
+
+The site has a tab for each reader. **Documentation** is for people who use Baileys, with the upgrade guides and release notes at the end. **Contribute** is for people and agents who change it. The header has no room for more tabs.
+
+- Explain each thing on one page and link to it from the others. Before you write, search for a page that already covers it.
+- A guide starts with what it does and the smallest example that works. Options and limits follow, then "Good to know" and "Related" if there is something to say. Internals go to the end of the page or to **Advanced**.
+- Rules for contributors live in the `AGENTS.md` files, `CODE_OF_CONDUCT.md` and `SECURITY.md`. The Contribute pages explain how to do things and link there.
+- When you move or rename a page, add a redirect for both languages to `redirects` in `docs.json`, and point older redirects to the new page. Links from the generated pages depend on them.
+- Pictures (`<div className="wa-pictures">`) stand directly above the code they show. Move them together with their section.
 
 ## Translation parity (English ↔ pt-BR) — load-bearing rule
 
@@ -34,7 +44,7 @@ If you only know one language well enough to write idiomatic prose, still update
 
 ## Examples
 
-`pnpm --filter baileys docs:examples` type-checks the TypeScript blocks of the English guides against the library, and checks that the pt-BR page has the same code. Only comments and the text inside strings may differ. Names an example doesn't declare, such as `db`, are left alone. Write a type's shape as `type Name = { … }`, so that it parses.
+`pnpm --filter baileys docs:examples` type-checks the TypeScript blocks of the English guides against the library, and checks that the pt-BR page has the same code. The pages about `baileys-voip` are only compared, not type-checked. Only comments and the text inside strings may differ. Names an example doesn't declare, such as `db`, are left alone. Write a type's shape as `type Name = { … }`, so that it parses.
 
 ## Generated API reference
 

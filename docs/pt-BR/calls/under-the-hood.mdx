@@ -1,17 +1,17 @@
 ---
 title: "Por dentro"
-description: "Como o baileys-voip se integra à Baileys, conecta ao relay de mídia e conversa com o engine WASM."
+description: "Como o baileys-voip se integra ao Baileys, conecta ao relay de mídia e conversa com o engine WASM."
 ---
 
 Esta página é para autores de bibliotecas e para quem estiver depurando o pacote. Você não precisa dela para fazer chamadas.
 
 ## Como as peças se encaixam
 
-O `baileys-voip` nunca abre a própria conexão com o WhatsApp. O engine WASM roda o código de chamadas do whatsapp-rust, e um objeto host construído sobre o socket da Baileys faz o trabalho que depende da conexão:
+O `baileys-voip` nunca abre a própria conexão com o WhatsApp. O engine WASM roda o código de chamadas do whatsapp-rust, e um objeto host construído sobre o socket do Baileys faz o trabalho que depende da conexão:
 
 - Enviar nodes pelo socket e esperar os acks deles
 - Listar os dispositivos de um usuário com usync e os membros de um grupo
-- Signal: garantir as sessões e criptografar a chave da chamada para cada dispositivo, e descriptografar chaves de chamada
+- Signal: garantir as sessões e criptografar a chave da chamada para cada dispositivo, e decifrar chaves de chamada
 - O armazenamento de mapeamentos entre LID e PN, e os tokens de contato confiável
 - Conectar ao relay de mídia
 
@@ -21,9 +21,9 @@ O host é interno; `createCallManager(sock)` cria o host para você. A única pe
 
 ## O hook de stanzas de chamada
 
-A Baileys 7.2 adiciona `sock.setCallStanzaHandler(handler)`. Ele permite que um plugin de chamadas veja cada stanza `<call>` e assuma o ack dele.
+O Baileys 7.2 adiciona `sock.setCallStanzaHandler(handler)`. Ele permite que um plugin de chamadas veja cada stanza `<call>` e assuma o ack dele.
 
-Alguns stanzas de chamada precisam de um ack tipado, ou de um ack enviado cedo, antes de um trabalho demorado como a distribuição de chaves de uma chamada em grupo. O ack genérico da Baileys está errado para esses casos, então o engine envia o próprio ack.
+Alguns stanzas de chamada precisam de um ack tipado, ou de um ack enviado cedo, antes de um trabalho demorado como a distribuição de chaves de uma chamada em grupo. O ack genérico do Baileys está errado para esses casos, então o engine envia o próprio ack.
 
 ```typescript
 import type { CallStanzaHandler } from 'baileys'
@@ -39,14 +39,14 @@ sock.setCallStanzaHandler(handler)
 
 O contrato:
 
-- A Baileys chama o handler de forma síncrona, na ordem de chegada, para stanzas ao vivo e offline, antes do próprio processamento.
-- A Baileys não espera o handler para fazer o parse. Ela continua emitindo o evento `call` para cada stanza.
-- Antes de enviar o ack, a Baileys espera a promise do handler. `{ ack: 'handled' }` significa que o handler envia o ack e a Baileys não envia nenhum. `{ ack: 'baileys' }`, `undefined`, um throw ou uma rejeição significam que a Baileys envia o ack genérico, como faz sem handler.
+- O Baileys chama o handler de forma síncrona, na ordem de chegada, para stanzas ao vivo e offline, antes do próprio processamento.
+- O Baileys não espera o handler para fazer o parse. Ela continua emitindo o evento `call` para cada stanza.
+- Antes de enviar o ack, o Baileys espera a promise do handler. `{ ack: 'handled' }` significa que o handler envia o ack e o Baileys não envia nenhum. `{ ack: 'baileys' }`, `undefined`, um throw ou uma rejeição significam que o Baileys envia o ack genérico, como faz sem handler.
 - A promise precisa terminar. O servidor segura os stanzas seguintes até receber o ack.
 - Stanzas de JIDs descartados por `shouldIgnoreJid` recebem ack sem chegar ao handler.
 - Existe um handler por socket. Definir um novo substitui o anterior.
 
-O gerenciador de chamadas se registra por esse hook, entrega cada stanza ao engine um de cada vez e em ordem, e responde `handled` só quando o engine assumiu o ack. Uma falha volta para o ack da Baileys. Em uma Baileys sem o hook, o pacote escuta `CB:call` no lugar. Nesse caso a Baileys envia ack para tudo, e os acks tipados continuam saindo do engine.
+O gerenciador de chamadas se registra por esse hook, entrega cada stanza ao engine um de cada vez e em ordem, e responde `handled` só quando o engine assumiu o ack. Uma falha volta para o ack do Baileys. Em um Baileys sem o hook, o pacote escuta `CB:call` no lugar. Nesse caso o Baileys envia ack para tudo, e os acks tipados continuam saindo do engine.
 
 ## O discador de relay
 

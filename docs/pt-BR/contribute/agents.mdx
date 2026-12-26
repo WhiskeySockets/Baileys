@@ -1,0 +1,41 @@
+---
+title: "Checklist para agentes"
+description: "Passos que um agente de programação pode seguir para entregar uma mudança no Baileys, com uma prova para cada um."
+---
+
+Esta página é para agentes de programação e para as pessoas que os usam. Quem abre o pull request responde por ele.
+
+Esta documentação é fácil de ler para um agente: o [`llms.txt`](https://baileys.wiki/llms.txt) lista todas as páginas, cada página está disponível em Markdown quando você adiciona `.md` ao endereço, e o [servidor MCP](https://baileys.wiki/mcp) pesquisa nelas.
+
+## Leia primeiro
+
+1. [`AGENTS.md`](https://github.com/WhiskeySockets/Baileys/blob/master/AGENTS.md): comandos, padrões e limites.
+2. A [política de IA](https://github.com/WhiskeySockets/Baileys/blob/master/CODE_OF_CONDUCT.md#ai-policy) e o [`SECURITY.md`](https://github.com/WhiskeySockets/Baileys/blob/master/SECURITY.md).
+3. [`docs/AGENTS.md`](https://github.com/WhiskeySockets/Baileys/blob/master/docs/AGENTS.md) se você mexe em `docs/`, e [`packages/core/AGENTS.md`](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/AGENTS.md) se mexe no core.
+
+Leia-os no checkout, porque este site pode ser mais antigo ou mais novo que o seu branch.
+
+## Faça nesta ordem
+
+| Passo | Está pronto quando |
+|---|---|
+| Procure uma issue ou um pull request aberto sobre o mesmo assunto | Você pode apontar para ele, ou dizer que não existe |
+| [Configure o projeto](/pt-BR/contribute/setup) | `pnpm lint` e `pnpm test` passam antes da sua mudança |
+| [Encontre o código](/pt-BR/contribute/codebase), e leia a função inteira e os testes dela | Você sabe dizer o arquivo, a função e o arquivo de teste |
+| [Confira o WhatsApp Web](/pt-BR/contribute/whatsapp-web) em tudo que é do protocolo | Você sabe dizer o módulo, o campo do esquema ou o trace. Se não sabe, pare e pergunte. |
+| Escreva um teste que mostra o problema | Ele falha pelo motivo certo |
+| Faça a menor mudança que resolve | O teste novo passa, e os outros também |
+| Escreva o comentário de cada coisa pública, e mencione-a em um guia nas [duas línguas](/pt-BR/contribute/documentation) | `docs:coverage`, `docs:guides` e `docs:examples` passam |
+| Leia o seu próprio diff | Cada linha mudada pertence ao assunto |
+| [Abra o pull request](/pt-BR/contribute/pull-requests) | Ele diz o que mudou, como você conferiu e que houve uso de IA |
+| Acompanhe as verificações e a revisão | Todas estão verdes, e cada comentário tem uma correção ou uma resposta |
+
+Deixe o merge para um mantenedor.
+
+## Pare e pergunte a uma pessoa
+
+- Você teria que adivinhar o que o WhatsApp envia ou espera.
+- A mudança quebra a API pública, ou o que é salvo em uma sessão.
+- Ela mexe em criptografia, no estado das sessões ou em algo listado em [What not to touch](https://github.com/WhiskeySockets/Baileys/blob/master/AGENTS.md#what-not-to-touch-without-coordination).
+- Parece um problema de segurança. Não o descreva em público.
+- Você precisaria de uma conta real, de arquivos de sessão ou de mensagens de alguém.

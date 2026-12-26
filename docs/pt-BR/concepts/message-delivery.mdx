@@ -1,0 +1,254 @@
+---
+title: "Entrega e reenvios"
+description: "O que acontece depois do envio e como evitar o aviso \"Aguardando mensagem\"."
+---
+
+Uma mensagem pode sair do seu processo e mesmo assim não ser legível do outro lado. Esta página explica o caminho de uma mensagem e as poucas coisas que o Baileys precisa de você para consertá-la quando um dispositivo não consegue decifrá-la.
+
+Para a maioria das aplicações, dois callbacks bastam:
+
+```typescript
+const sock = makeWASocket({
+  auth: state,
+  autoConnect: false,
+  getMessage: async key => loadMessage(key), // a message you stored
+  cachedGroupMetadata: async jid => groupCache.get(jid), // the members of a group
+})
+```
+
+## O que acontece quando você envia
+
+1. O Baileys procura os dispositivos do destinatário e os seus outros dispositivos, e criptografa a mensagem para cada um. Em um grupo, ele criptografa a mensagem uma vez com a sua sender key e envia essa chave junto para os dispositivos que ainda não a têm.
+2. `sendMessage` resolve assim que a mensagem está a caminho. Isso não significa que o WhatsApp a aceitou.
+3. O WhatsApp aceita a mensagem e, depois, os dispositivos dos destinatários informam que a receberam e que ela foi lida. Cada etapa chega como um `status` em `messages.update`. Veja [Confirmações](/pt-BR/messaging/receipts).
+4. Um dispositivo que não consegue decifrar a mensagem a pede de novo. Até ter uma cópia legível, a pessoa vê "Aguardando mensagem".
+
+## Reenviar as suas mensagens
+
+O Baileys responde a esses pedidos sozinho enquanto a mensagem está na memória dele. Depois de um reinício, ou para mensagens mais antigas, ele chama o seu `getMessage`. Sem ele, essa pessoa pode ficar presa em "Aguardando mensagem".
+
+### `getMessage`
+
+Ele recebe um `WAMessageKey` e retorna a `proto.IMessage` salva, ou `undefined` quando você não a tem:
+
+```typescript
+import type { proto, WAMessageKey } from 'baileys'
+
+// Minimal implementation backed by a Map (replace with your DB)
+const messageStore = new Map<string, proto.IMessage>()
+const storeKey = (key: WAMessageKey) => `${key.remoteJid}:${key.id}:${key.fromMe ? 'me' : 'them'}`
+
+const sock = makeWASocket({
+  auth: state,
+  getMessage: async (key) => messageStore.get(storeKey(key)),
+})
+
+// Populate the store when messages arrive
+sock.ev.on('messages.upsert', ({ messages }) => {
+  for (const msg of messages) {
+    if (msg.key.id && msg.message) {
+      messageStore.set(storeKey(msg.key), msg.message)
+    }
+  }
+})
+```
+
+Retorne uma mensagem só quando o `fromMe` dela for igual ao da chave. Com `fromMe` na chave do seu store, como aqui, isso funciona sozinho. Troque o `Map` pelo seu banco: veja [Guardar conversas e mensagens](/pt-BR/concepts/data-store).
+
+O Baileys o chama para duas coisas:
+
+1. **Reenvios.** Essas chaves sempre têm `fromMe: true`.
+2. **Segredos das mensagens, como alternativa.** Votos em enquetes, respostas a eventos, edições e similares são criptografados com o segredo da mensagem a que se referem. O Baileys [guarda esses segredos por conta própria](#segredos-das-mensagens) e só pergunta a você quando não tem nenhum, por exemplo para mensagens anteriores à 7.2.0. Essas chaves podem ter `fromMe: false`, como em uma enquete criada por outra pessoa, então não as ignore.
+
+Nos reenvios em grupos e Status, `key.participant` é o dispositivo que está pedindo. A partir da 7.3.1, o Baileys só reenvia mensagens de grupo para membros, e Status para quem os recebeu. Depois de um reinício, ele não sabe mais quem recebeu um Status. Se você envia Status para pessoas selecionadas, guarde essa lista e retorne `undefined` para quem não estiver nela.
+
+### `recentMessageCache`
+
+**Padrão:** `{ maxMessages: 256 }`, sem limite de tempo
+
+Define o tamanho do cache em memória de mensagens enviadas que o Baileys usa para responder a pedidos de reenvio. Só tem efeito enquanto `enableRecentMessageCache` for `true`, que é o padrão.
+
+| Campo | Padrão | Descrição |
+|---|---|---|
+| `maxMessages` | `256` | Número máximo de mensagens no cache. Quando ele enche, a mensagem usada há mais tempo sai. |
+| `ttlMs` | nenhum | Por quanto tempo uma mensagem fica no cache, em milissegundos. Deixe sem definir, ou passe `0` ou `Infinity`, para manter as mensagens até que mensagens mais novas as empurrem para fora. |
+| `groupReconnectScope` | nenhum | Objeto opcional reutilizado entre reconexões de uma mesma conta vinculada para que mensagens de grupo recentes e marcadores de status de grupo sobrevivam à recriação do socket. Crie um objeto por conta e descarte-o ao sair ou parear novamente. |
+
+```typescript
+const groupReconnectScope = {}
+
+const sock = makeWASocket({
+  auth: state,
+  recentMessageCache: { maxMessages: 1024, ttlMs: 24 * 60 * 60 * 1000, groupReconnectScope },
+})
+```
+
+Cada entrada guarda a mensagem inteira que você enviou. Uma mensagem de texto ocupa algumas centenas de bytes; uma mensagem de mídia guarda chaves, hashes e miniatura, normalmente de alguns KB a dezenas de KB. Com o padrão de 256 mensagens, o cache costuma ficar em poucos MB. Sem `groupReconnectScope`, o cache é por socket. Com um escopo, `maxMessages` vale separadamente para as mensagens de grupo compartilhadas e para as mensagens diretas. Mesmo assim, mensagens diretas e contadores de reenvio ficam no socket e o cache se perde ao reiniciar o processo; a partir daí quem responde é o `getMessage`.
+
+### Limitar as tentativas
+
+`maxMsgRetryCount` (padrão `5`) é quantas vezes o Baileys reenvia uma mensagem a um dispositivo, e quantas vezes pede uma que ele mesmo não consegue ler.
+
+Os contadores ficam em `msgRetryCounterCache`. Passe o seu próprio `CacheStore`, como um `NodeCache`, e crie-o fora da função que cria o socket. Assim as contagens sobrevivem a um socket novo, e uma mensagem com defeito não causa um loop infinito:
+
+```typescript
+import NodeCache from '@cacheable/node-cache'
+import type { CacheStore } from 'baileys'
+
+const msgRetryCounterCache = new NodeCache() as CacheStore
+
+const sock = makeWASocket({
+  auth: state,
+  msgRetryCounterCache,
+})
+```
+
+O Baileys para de pedir uma mensagem quando o cache retorna `maxMsgRetryCount` ou mais para ela. Um cache próprio pode retornar esse número para parar as tentativas de mensagens de que você não precisa.
+
+## Enviar para grupos
+
+Para criptografar para um grupo, o Baileys precisa da lista de membros.
+
+### `cachedGroupMetadata`
+
+Retorne o `GroupMetadata` que você guardou em cache, ou `undefined` para o Baileys buscá-lo. Sem cache, cada mensagem para um grupo o busca no WhatsApp. Isso é lento e leva a limites de requisições:
+
+```typescript
+import NodeCache from '@cacheable/node-cache'
+import type { GroupMetadata } from 'baileys'
+
+const groupCache = new NodeCache<GroupMetadata>({ stdTTL: 5 * 60, useClones: false })
+
+const sock = makeWASocket({
+    auth: state,
+    cachedGroupMetadata: async (jid) => groupCache.get(jid)
+})
+
+const refreshGroup = async (id: string) => {
+    // without an entry, Baileys fetches the group itself
+    groupCache.del(id)
+    try {
+        groupCache.set(id, await sock.groupMetadata(id))
+    } catch (error) {
+        console.error('could not refresh group', id, error)
+    }
+}
+
+sock.ev.on('groups.update', async (updates) => {
+    for (const update of updates) {
+        if (!update.id) continue
+        // groupFetchAllParticipating sends whole groups, other updates only what changed
+        if (!update.participants) await refreshGroup(update.id)
+        // a whole group can be older than a refresh, so it only fills an empty entry
+        else if (!groupCache.has(update.id)) groupCache.set(update.id, update as GroupMetadata)
+    }
+})
+
+sock.ev.on('group-participants.update', ({ id }) => refreshGroup(id))
+```
+
+Mantenha o cache atualizado com os dois eventos, como acima. `groupFetchAllParticipating` dispara `groups.update` com grupos inteiros, por isso o exemplo os trata à parte. Com uma lista antiga, os membros novos não conseguem ler as suas mensagens. `useClones: false` evita copiar um objeto grande a cada mensagem.
+
+### `detectGroupDistributionMismatch`
+
+**Padrão:** `false`
+
+Quando você envia para um grupo, o WhatsApp pode avisar que os dispositivos para os quais você cifrou não são os que ele tem para aquele grupo. Isso acontece quando uma lista de membros em cache está desatualizada. Com esta opção ativada, o Baileys compara as duas listas e emite `messages.distribution-mismatch` com a key da mensagem.
+
+A próxima mensagem para esse grupo busca de novo os membros e os dispositivos deles em vez de usar os seus caches, no máximo uma vez por minuto por grupo. O Baileys não reenvia a primeira mensagem, então ela pode faltar para alguns membros.
+
+```typescript
+const sock = makeWASocket({
+  auth: state,
+  detectGroupDistributionMismatch: true,
+})
+
+sock.ev.on('messages.distribution-mismatch', ({ key }) => {
+  console.log('the member list was out of date for', key.remoteJid, key.id)
+})
+```
+
+## Quando você não consegue ler uma mensagem
+
+Também acontece no sentido contrário. Quando o Baileys não consegue decifrar uma mensagem, ele pede ao dispositivo do remetente que a envie de novo. Primeiro você recebe um marcador em `messages.upsert`: uma mensagem sem conteúdo, com o stub type `CIPHERTEXT`. Quando uma cópia legível chega, `messages.upsert` dispara de novo com a mesma chave.
+
+### Pedir ao celular uma mensagem que falta
+
+Algumas mensagens chegam ao Baileys sem o conteúdo, porque o WhatsApp só as entregou ao celular. Elas também chegam como marcadores. O Baileys pede a mensagem ao seu celular, e ele a envia de volta em um novo `messages.upsert` com a mesma key.
+
+Em um iPhone, cada pedido pode mostrar uma notificação de sincronização concluída. Para escolher você mesmo quais mensagens pedir, desative isso e chame `requestPlaceholderResend`:
+
+```typescript
+import makeWASocket, { WAMessageStubType } from 'baileys'
+
+const sock = makeWASocket({
+  auth: state,
+  enableAutoPlaceholderResend: false,
+})
+
+sock.ev.on('messages.upsert', async ({ messages, requestId }) => {
+  if (requestId) {
+    console.log('the phone sent', messages.length, 'message(s) for request', requestId)
+    return
+  }
+
+  for (const msg of messages) {
+    const [text, reason] = msg.messageStubParameters ?? []
+    const onlyOnPhone =
+      msg.messageStubType === WAMessageStubType.CIPHERTEXT && text === 'Message absent from node' && !reason
+    if (!onlyOnPhone) continue
+
+    try {
+      await sock.requestPlaceholderResend(msg.key, msg)
+    } catch (error) {
+      console.error('could not ask the phone for', msg.key.id, error)
+    }
+  }
+})
+```
+
+Passe o placeholder como segundo argumento, para o Baileys completar o que o celular deixar de fora. A chamada espera 2 segundos, caso a mensagem ainda chegue, e resolve com:
+
+- o ID do pedido, que volta como `requestId` em `messages.upsert`
+- `'RESOLVED'` quando a mensagem chegou durante a espera
+- `undefined` quando ela já foi pedida, ou a key não tem `id`
+
+O celular precisa estar online. Ele não envia mensagens que não pode compartilhar, como mídia de visualização única.
+
+### Mensagens que o WhatsApp retém
+
+O WhatsApp retém algumas mensagens dos dispositivos vinculados. O Baileys então emite um placeholder em `messages.upsert` e não pede a mensagem ao celular, porque o celular não a envia. Ele tem o stub type `CIPHERTEXT`, e `messageStubParameters` é `['Message absent from node', reason]`:
+
+| `reason` | Mensagem retida |
+|---|---|
+| `view_once_unavailable_fanout`, `view_once` | Mídia de visualização única. O placeholder também tem `key.isViewOnce = true`. |
+| `sender_drop`, `acp_unavailable_fanout` | Uma mensagem de uma conversa restrita |
+| `hosted`, `hosted_unavailable_fanout` | Uma mensagem de uma conta comercial hospedada |
+| `bot_unavailable_fanout` | Uma mensagem de um bot |
+
+Sem um `reason`, a mensagem ainda pode chegar, como descrito acima.
+
+## Segredos das mensagens
+
+O Baileys guarda o `messageSecret` de toda mensagem que envia, recebe ou obtém pela sincronização de histórico e que tenha um, exceto mensagens de canais (newsletters), no key store da sua autenticação, no tipo de chave `message-secret`. Cada registro guarda o segredo de 32 bytes e, quando conhecido, o horário de envio da mensagem. O id do registro combina o chat, o remetente e o id da mensagem, e pode ser usado com segurança como nome de arquivo. O tipo do registro é `MessageSecretRecord`. Desde a 7.2.0, `message-secret` é um dos tipos de chave de `SignalDataTypeMap`, então todo key store precisa aceitá-lo. O `migrateAuthState` copia esses registros.
+
+O Baileys apaga um registro quando o WhatsApp Web perderia o segredo. O WhatsApp Web guarda o segredo na própria mensagem e não tem limite de idade para ele, então o segredo vai embora junto com a mensagem:
+
+- quando a mensagem é apagada para todos, por você ou por outra pessoa
+- quando a mensagem é apagada para mim, neste dispositivo ou pela sincronização de app state
+- quando o chat é limpo ou apagado, até a última mensagem que a ação cobre
+- quando uma mensagem temporária ou um status teria expirado. Esses registros têm `expiresAtS` e são apagados na próxima vez que o Baileys os consulta depois desse horário.
+
+Os demais registros ficam enquanto existir o estado de autenticação. O whatsmeow os mantém até o dispositivo ser removido. Cada registro ocupa cerca de 100 bytes num store baseado em JSON. Com o `useMultiFileAuthState`, cada registro é um arquivo pequeno separado, mais um motivo para usar um store com banco de dados em produção.
+
+Apagar os registros de um chat limpo ou apagado exige `listIds` no seu key store, como nos stores incluídos. Sem ele o Baileys só consegue descartar os registros que ainda tem em memória. Quando um chat é limpo mas as mensagens favoritas ficam, o Baileys mantém todos os segredos desse chat, porque não sabe quais mensagens são favoritas.
+
+<Warning>
+  Key stores customizados precisam aceitar `message-secret`. Se o seu só aceita uma lista fixa de tipos de chave, adicione esse tipo. Se o store recusar o tipo, o Baileys registra um aviso no log e recorre ao `getMessage`.
+</Warning>
+
+## Relacionado
+
+- [Confirmações](/pt-BR/messaging/receipts): quem recebeu e leu uma mensagem
+- [Guardar conversas e mensagens](/pt-BR/concepts/data-store): um store para `getMessage`
+- [Complementos criptografados](/pt-BR/advanced/encrypted-addons): como votos, edições e respostas usam os segredos das mensagens

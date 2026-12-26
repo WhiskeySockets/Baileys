@@ -1,0 +1,63 @@
+---
+title: "Configure o projeto"
+description: "Clone o repositório, compile, rode o bot de exemplo e use a sua cópia no seu próprio app."
+---
+
+Você precisa do Node.js 20 ou superior e do Git. Você não precisa do Rust, a menos que mude [o core](/pt-BR/contribute/protobufs-and-core#mude-o-core).
+
+[Faça um fork do repositório](https://github.com/WhiskeySockets/Baileys/fork) e depois:
+
+```bash
+git clone https://github.com/<you>/Baileys
+cd Baileys
+corepack enable
+pnpm install
+pnpm build
+```
+
+O Corepack escolhe a versão certa do pnpm. O `pnpm install` também baixa o core compilado, então nada precisa ser compilado em Rust. Rode todos os comandos na raiz do repositório.
+
+Confira se tudo funciona antes de mudar algo:
+
+```bash
+pnpm lint
+pnpm test
+```
+
+O [`AGENTS.md`](https://github.com/WhiskeySockets/Baileys/blob/master/AGENTS.md#daily-commands) lista todos os comandos.
+
+## Rode o exemplo
+
+[`packages/baileys/Example/example.ts`](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/Example/example.ts) é um bot pequeno que roda direto do código-fonte, sem compilar:
+
+```bash
+pnpm example                         # scan the QR code
+pnpm example --use-pairing-code      # link with a code instead
+pnpm example --do-reply              # also answer messages
+```
+
+Use um número de teste. A sessão é salva em `packages/baileys/baileys_auth_info`. O Git a ignora. Nunca faça commit dela nem a compartilhe, porque ela dá acesso total à conta.
+
+## Use a sua cópia no seu próprio app
+
+Empacote a biblioteca como o npm faria e instale o arquivo:
+
+```bash
+pnpm --filter libsignal build
+pnpm --filter baileys pack
+
+# in your own project
+npm install /path/to/Baileys/packages/baileys/baileys-*.tgz
+```
+
+Isso também funciona para o pull request de outra pessoa, depois que você faz checkout do branch dele.
+
+## Crie um branch
+
+Comece de um `master` atualizado e dê ao branch um nome que diz o que ele faz:
+
+```bash
+git remote add upstream https://github.com/WhiskeySockets/Baileys   # only the first time
+git fetch upstream
+git switch -c fix/retry-after-restart upstream/master
+```

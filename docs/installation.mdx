@@ -1,23 +1,9 @@
 ---
 title: "Installation"
-description: "Install Baileys from npm, test unreleased changes, and add optional peer dependencies."
+description: "Install Baileys from npm, and add the optional packages for thumbnails, link previews and SQLite sessions."
 ---
 
-Baileys is published to npm as `baileys`. You can install it with npm, yarn, pnpm, or any other Node.js package manager. This page covers the stable release, how to test changes that are not released yet, and the optional peer dependencies that unlock additional features.
-
-## Requirements
-
-You need **Node.js 20.0.0 or later**, or **Bun 1.4.4 or later** from Baileys 7.3.0 on (see [Use Baileys on Bun](#use-baileys-on-bun)). On Node.js, Baileys enforces this through a `preinstall` check — installation will fail with a clear error message if your Node.js version is too old.
-
-Verify your version before installing:
-
-```bash
-node --version
-```
-
-## Install the stable release
-
-The stable release is the recommended starting point for new projects.
+Baileys is on npm as `baileys`:
 
 <CodeGroup>
 
@@ -39,83 +25,39 @@ bun add baileys
 
 </CodeGroup>
 
+You need **Node.js 20 or later**, or **Bun 1.4.4 or later** (see [Use Baileys on Bun](#use-baileys-on-bun)). On an older Node.js, the installation stops with an error. Check your version with `node --version`.
+
 <Note>
   Every release is also published as `@whiskeysockets/baileys`, with the same code and version. Projects that already use that name can keep it. Install only one of the two. The examples in this documentation import from `baileys`, so change the import if you installed the other one.
 </Note>
 
-## Test unreleased changes
+## Import Baileys
 
-Do not install Baileys from a GitHub URL. Since 7.1.0 the repository is a pnpm monorepo, and its root is not the `baileys` package. To try a fix before it is released, build it from source:
-
-```bash
-git clone https://github.com/WhiskeySockets/Baileys
-cd Baileys
-corepack enable
-pnpm install
-pnpm build
-```
-
-Then run your script against `packages/baileys` in that checkout. The `master` branch carries no stability guarantee, so use a released version in production.
-
-<Note>
-  Only contributors to the Baileys repository need pnpm. Use any package manager in your own project.
-</Note>
-
-## Import Baileys in your project
-
-After installing, import the default export in your TypeScript or JavaScript file:
-
-```typescript
-import makeWASocket from 'baileys'
-```
-
-You can also import named exports alongside the default:
+`makeWASocket` is the default export. Everything else is a named export:
 
 ```typescript
 import makeWASocket, { useMultiFileAuthState, DisconnectReason } from 'baileys'
 ```
 
-## Use Baileys on Bun
+Baileys is an ES module. Set `"type": "module"` in your `package.json`, or [load it from CommonJS](/migration/v7#esm-only) with `await import('baileys')`.
 
-Baileys 7.3.0 and later runs on Bun 1.4.4 or newer. The unit tests run on Bun for every change, and the published package is installed and loaded there.
+## Optional packages
 
-Install it with `bun add baileys` and run your TypeScript file directly:
+Baileys works without these. Install the ones you need:
 
-```bash
-bun run index.ts
-```
+| Package | What it adds |
+|---|---|
+| `sharp` or `jimp` | Image thumbnails, large link preview images, and updates to profile and channel pictures |
+| `link-preview-js` | [Link previews](/messaging/sending-messages#link-previews) in text messages |
+| `better-sqlite3` | [SQLite sessions](#sqlite-sessions) on a Node.js without `node:sqlite` |
+| `audio-decode` | The waveform of the voice notes you send |
+| `ffmpeg` | Thumbnails for videos, and [voice notes](/messaging/media-messages#voice-note) sent with `convertAudio`. It is a program on your system, not an npm package. |
 
-Three things differ from Node.js:
+### Image thumbnails
 
-- **Proxies.** Pass a Node agent such as `HttpsProxyAgent` or `SocksProxyAgent` as `agent` and `fetchAgent`. Bun replaces the `undici` package with its own version, which ignores proxies, so Baileys throws an error if you pass a `ProxyAgent` from it. See [`agent` and `fetchAgent`](/concepts/socket-config#agent-and-fetchagent).
-- **SQLite sessions.** `useSqliteAuthState` uses Bun's built-in `bun:sqlite`. `better-sqlite3` does not run on Bun.
-- **Older versions.** Before 1.4.4, Bun ignores some WebSocket agents and would connect without your proxy. Baileys refuses to connect with an `agent` there.
+`sharp` is generally faster. `jimp` is written in JavaScript only, which makes it easier to install in restricted environments. The default `jimp` package can't read WebP, so use `sharp` if you have WebP pictures.
 
-## Optional peer dependencies
-
-Baileys has several optional peer dependencies that enable additional functionality. Install only the ones you need.
-
-### Image and sticker thumbnails
-
-Install `jimp` or `sharp` to generate thumbnails automatically when sending images and to update profile pictures with `updateProfilePicture`.
-
-Updating a newsletter's picture with `newsletterUpdatePicture` also requires `jimp` or `sharp`.
-
-<CodeGroup>
-
-```bash jimp
-npm install jimp
-```
-
-```bash sharp
-npm install sharp
-```
-
-</CodeGroup>
-
-`sharp` is generally faster for production workloads. `jimp` is a pure JavaScript implementation with no native bindings, which makes it easier to install in restricted environments.
-
-The default `jimp` package does not decode WebP. Use `sharp` to generate thumbnails or update profile and newsletter pictures from WebP input.
+You need one of the two for `updateProfilePicture` and `newsletterUpdatePicture`. Without them, link previews are sent without an image.
 
 ### SQLite sessions
 
@@ -131,21 +73,11 @@ To pick one yourself, pass `driver: 'better-sqlite3'`, `driver: 'node:sqlite'` o
   On Termux (Android), `better-sqlite3` usually fails to build. Skip it and use `node:sqlite` on a recent Node.js.
 </Note>
 
-See [Run Baileys in production](/production#store-the-session-in-a-database) for when to use it.
+See [Save and restore sessions](/authentication/session-management#sqlite-sessions) for how to use it.
 
-### Link previews
+### ffmpeg
 
-To generate rich link previews when sending URLs, install `link-preview-js`:
-
-```bash
-npm install link-preview-js
-```
-
-Install `sharp` or `jimp` too, or previews are sent without an image. For large images, turn on [`generateHighQualityLinkPreview`](/concepts/socket-config#generatehighqualitylinkpreview).
-
-### Video thumbnails
-
-Thumbnail generation for video messages requires `ffmpeg` to be installed as a system dependency. Install it through your operating system's package manager:
+Install it with your system's package manager:
 
 <CodeGroup>
 
@@ -163,36 +95,39 @@ winget install ffmpeg
 
 </CodeGroup>
 
-### Audio decode
+## Use Baileys on Bun
 
-Install `audio-decode` to have Baileys draw the waveform of the voice notes you send:
+Baileys runs on Bun 1.4.4 or newer from 7.3.0 on. The unit tests run on Bun for every change, and the published package is installed and loaded there.
+
+Install it with `bun add baileys` and run your TypeScript file directly:
 
 ```bash
-npm install audio-decode
+bun run index.ts
 ```
 
-## Summary of peer dependencies
+Three things differ from Node.js:
 
-| Package | Purpose | Required |
-|---|---|---|
-| `jimp` | Automatic image thumbnails, large link preview images, and updates to profile and newsletter pictures | No |
-| `sharp` | Automatic image thumbnails, large link preview images, and updates to profile and newsletter pictures, including WebP input | No |
-| `better-sqlite3` | Session storage with `useSqliteAuthState`. Optional on Node 22.13+, which has the built-in `node:sqlite` | No |
-| `link-preview-js` | Rich link previews in text messages | No |
-| `ffmpeg` | Thumbnails for video messages, and voice notes sent with `convertAudio` | No |
-| `audio-decode` | Waveforms for the voice notes you send | No |
+- **Proxies.** Pass a Node agent such as `HttpsProxyAgent` or `SocksProxyAgent` as `agent` and `fetchAgent`. Bun replaces the `undici` package with its own version, which ignores proxies, so Baileys throws an error if you pass a `ProxyAgent` from it. See [`agent` and `fetchAgent`](/concepts/socket-config#agent-and-fetchagent).
+- **SQLite sessions.** `useSqliteAuthState` uses Bun's built-in `bun:sqlite`. `better-sqlite3` does not run on Bun.
+- **Older versions.** Before 1.4.4, Bun ignores some WebSocket agents and would connect without your proxy. Baileys refuses to connect with an `agent` there.
 
-<Tip>
-  For most projects, start without any peer dependencies. Add `jimp` or `sharp` when you need image thumbnails or profile-picture updates, `link-preview-js` when you want URL previews, and `better-sqlite3` when you store sessions in SQLite on a Node.js version without `node:sqlite`.
-</Tip>
+## Try unreleased changes
 
-## Next steps
+Don't install Baileys from a GitHub URL. The repository is a monorepo since 7.1.0, and its root is not the `baileys` package. To try a fix before it is released, build it from source:
 
-<CardGroup cols={2}>
-  <Card title="Quick start" icon="bolt" href="/quickstart">
-    Connect to WhatsApp and send your first message.
-  </Card>
-  <Card title="Authentication" icon="key" href="/authentication/qr-code">
-    Link your WhatsApp account with a QR code or pairing code.
-  </Card>
-</CardGroup>
+```bash
+git clone https://github.com/WhiskeySockets/Baileys
+cd Baileys
+corepack enable
+pnpm install
+pnpm build
+```
+
+Then run your script against `packages/baileys` in that checkout. Only the repository needs pnpm, your own project can use any package manager.
+
+The `master` branch carries no stability guarantee. Use a released version in production.
+
+## Related
+
+- [Quickstart](/quickstart): connect and send your first message
+- [Run Baileys in production](/production)

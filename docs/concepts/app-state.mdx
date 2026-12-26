@@ -1,5 +1,5 @@
 ---
-title: "App state sync"
+title: "App state"
 description: "How chat settings, contacts, labels and other account data sync between your devices, and what Baileys emits for them."
 ---
 
@@ -7,23 +7,13 @@ App state is the account data your devices share: archived, muted, pinned and re
 
 Baileys keeps a copy of each collection in your auth key store, under the `app-state-sync-version` key type, and turns incoming changes into events.
 
-## Collections
-
-| Collection | What Baileys writes to it |
-|---|---|
-| `critical_block` | Your push name |
-| `critical_unblock_low` | Saved contacts |
-| `regular_high` | Mute, star, clear chat, delete chat, delete for me |
-| `regular_low` | Archive, pin, mark read or unread, group history default |
-| `regular` | Labels, quick replies, link preview setting, chat assignment |
-
-The names are in `ALL_WA_PATCH_NAMES`.
+Most apps never touch it directly: [Manage chats](/messaging/chat-management), [Labels](/features/labels) and similar pages have a method for each change. Read this page when a change fails or doesn't arrive.
 
 ## The first sync
 
 On the first connection after you link the account, Baileys buffers events and waits up to 20 seconds for the first history sync notification. When it arrives, Baileys syncs all five collections, then releases the buffered events in one batch. On later connections it does not wait and releases the buffer right away.
 
-When you [skip the history](/advanced/history-sync#getting-less-history), or none arrives in those 20 seconds, Baileys releases the buffer and syncs the collections in the background. New messages don't wait for it.
+When you [skip the history](/concepts/history-sync#get-less-history), or none arrives in those 20 seconds, Baileys releases the buffer and syncs the collections in the background. New messages don't wait for it.
 
 During this first sync, Baileys emits what the collections contain: `chats.update` for archived and muted chats, `contacts.upsert` for saved contacts, `labels.edit` and `labels.association` for labels, and so on. Store them as they arrive; Baileys does not emit them again on the next connection. When the history sync already holds the chat, Baileys merges its archive, mute and pin state into that chat, so it arrives in `messaging-history.set` or `chats.upsert` instead of `chats.update`. Read those fields from all three events.
 
@@ -65,10 +55,6 @@ A write throws a `Boom` error when:
 - the connection closed during the write (status 428)
 - another device kept changing the same collection. Baileys syncs and tries up to three times. If there is still a conflict, `error.data` is `409`, and you can repeat the change later.
 
-## App state keys
-
-Patches are encrypted with app state sync keys. Your phone shares them with each linked device, and Baileys stores them in the key store under `app-state-sync-key`. When a patch uses a key Baileys does not have yet, it marks the collection as blocked, asks your phone for the key and syncs the collection again when the key arrives.
-
 ## Sync on demand
 
 `resyncAppState(collections, isInitialSync)` downloads and applies the latest patches. You rarely need it; Baileys syncs on its own. It always continues from the collection version Baileys saved, so it does not replay data you already received. `isInitialSync` only changes how the changes are applied: with `true`, read markers do not touch unread counts and chat deletions are not emitted, as in the first sync. Pass `false`.
@@ -77,4 +63,25 @@ Patches are encrypted with app state sync keys. Your phone shares them with each
 await sock.resyncAppState(['regular_low', 'regular_high'], false)
 ```
 
-`appStateMacVerification` (default `{ patch: false, snapshot: false }`) makes Baileys verify the MAC of each patch and snapshot. See [All other options](/concepts/socket-config#all-other-options).
+`appStateMacVerification` (default `{ patch: false, snapshot: false }`) makes Baileys verify the MAC of each patch and snapshot. See [All other options](/concepts/socket-config).
+
+## Collections
+
+| Collection | What Baileys writes to it |
+|---|---|
+| `critical_block` | Your push name |
+| `critical_unblock_low` | Saved contacts |
+| `regular_high` | Mute, star, clear chat, delete chat, delete for me |
+| `regular_low` | Archive, pin, mark read or unread, group history default |
+| `regular` | Labels, quick replies, link preview setting, chat assignment |
+
+The names are in `ALL_WA_PATCH_NAMES`.
+
+## App state keys
+
+Patches are encrypted with app state sync keys. Your phone shares them with each linked device, and Baileys stores them in the key store under `app-state-sync-key`. When a patch uses a key Baileys does not have yet, it marks the collection as blocked, asks your phone for the key and syncs the collection again when the key arrives.
+
+## Related
+
+- [History sync](/concepts/history-sync): old chats and messages come this way
+- [Low-level socket methods](/advanced/custom-functionality#low-level-socket-methods): `appPatch` and others

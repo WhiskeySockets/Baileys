@@ -1,0 +1,207 @@
+---
+title: "Convites de grupo"
+description: "Compartilhe links de convite, convide quem você não consegue adicionar, entre em grupos e aprove pedidos."
+---
+
+## Pegar o código de convite
+
+Um administrador pode pegar o código do grupo. Coloque `https://chat.whatsapp.com/` na frente para formar um link:
+
+<div className="wa-pictures">
+  <Frame caption="Link de convite">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-group-invite/web-light.webp" alt="O link de convite de um grupo, com opções para enviar, copiar ou redefinir" width="478" height="480" />
+        <img className="hidden dark:block" src="/images/messages/screen-group-invite/web-dark.webp" alt="O link de convite de um grupo, com opções para enviar, copiar ou redefinir" width="478" height="480" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+const code = await sock.groupInviteCode(jid)
+console.log('group code: ' + code)
+// shareable link:
+const link = 'https://chat.whatsapp.com/' + code
+```
+
+### Revogar o código de convite
+
+Isto cria um código novo, e os links com o antigo deixam de funcionar:
+
+```typescript
+const code = await sock.groupRevokeInvite(jid)
+console.log('New group code: ' + code)
+```
+
+## Entrar com um código
+
+Passe só o código, sem `https://chat.whatsapp.com/`. Se quiser, veja o grupo antes:
+
+```typescript
+const response = await sock.groupGetInviteInfo(code)
+console.log(response.subject, response.size)
+```
+
+Depois entre. `outcome` é `'pending'` quando um administrador precisa aprovar você antes:
+
+```typescript
+const { jid, outcome } = await sock.groupJoinByCode(code)
+if (outcome === 'pending') console.log('an admin of', jid, 'has to approve you first')
+```
+
+`groupAcceptInvite(code)` também entra e retorna o JID do grupo, mas não diz se você já entrou ou ainda espera. `groupInvitePicture` retorna o link da foto do grupo:
+
+```typescript
+const info = await sock.groupGetInviteInfo(code)
+const url = await sock.groupInvitePicture({ jid: info.id, code }) // or 'image' as the second argument
+```
+
+## Convidar quem você não consegue adicionar
+
+Algumas pessoas não deixam que outras as adicionem a grupos. `groupParticipantsUpdate` então responde com `status: '403'` e com um `add_request` que traz um código de convite pessoal. Envie-o para a pessoa como um cartão de convite:
+
+<div className="wa-pictures">
+  <Frame caption="Convite para grupo">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/group-invite/web-light.webp" alt="Um convite com o nome do grupo e um botão para entrar" width="440" height="169" />
+        <img className="hidden dark:block" src="/images/messages/group-invite/web-dark.webp" alt="Um convite com o nome do grupo e um botão para entrar" width="440" height="169" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+import { getBinaryNodeChild } from 'baileys'
+
+const results = await sock.groupParticipantsUpdate(groupJid, [userJid], 'add')
+const { subject } = await sock.groupMetadata(groupJid)
+
+for (const result of results) {
+    if (result.status !== '403' || !result.jid) {
+        continue
+    }
+
+    const addRequest = getBinaryNodeChild(result.content, 'add_request')
+    const inviteCode = addRequest?.attrs.code
+    const inviteExpiration = Number(addRequest?.attrs.expiration)
+
+    if (!inviteCode || !inviteExpiration) {
+        continue
+    }
+
+    await sock.sendMessage(result.jid, {
+        groupInvite: {
+            jid: groupJid,
+            subject,
+            inviteCode,
+            inviteExpiration,
+            text: 'Join my WhatsApp group'
+        }
+    })
+}
+```
+
+O payload `groupInvite` (`GroupInviteInfo`) aceita estes campos:
+
+| Campo | Tipo | Descrição |
+| --- | --- | --- |
+| `jid` | `string` | JID do grupo (`groupInviteMessage.groupJid`) |
+| `subject` | `string` | Nome do grupo (`groupInviteMessage.groupName`) |
+| `inviteCode` | `string` | Código vindo de `<add_request code="..." />` |
+| `inviteExpiration` | `number` | Prazo de expiração em segundos Unix vindo de `<add_request expiration="..." />` |
+| `text` | `string` | Legenda exibida no cartão de convite (`groupInviteMessage.caption`) |
+| `jpegThumbnail` | `Buffer \| Uint8Array \| string` | Opcional. Imagem do cartão, em bytes JPEG ou string base64 |
+| `groupType` | `GroupType` | Opcional. Use `proto.Message.GroupInviteMessage.GroupType.PARENT` ao convidar para uma comunidade |
+
+Sem `jpegThumbnail`, o Baileys busca a imagem de prévia do grupo com `profilePictureUrl(jid, 'preview')`. Se o grupo não tiver foto, o convite é enviado sem imagem.
+
+Sem um `add_request` na resposta, o WhatsApp não deu um código para essa pessoa. Para cancelar um convite enviado, chame `groupRevokeInviteV4(groupJid, invitedJid)`.
+
+## Responder a um cartão de convite
+
+Quando alguém envia um cartão de convite para você, veja o grupo e decida:
+
+```typescript
+sock.ev.on('messages.upsert', async ({ messages }) => {
+    for (const msg of messages) {
+        const invite = msg.message?.groupInviteMessage
+        const inviter = msg.key.remoteJid
+        if (!invite || !inviter || msg.key.fromMe) continue
+
+        const info = await sock.groupGetInviteInfoV4(invite, inviter)
+        const picture = await sock.groupInvitePicture({ invite, inviter })
+        console.log(info.subject, info.size, picture)
+
+        // decide here whether you want to join
+        const { outcome } = await sock.groupJoinByInvite(invite, msg.key)
+        console.log(outcome) // 'joined' or 'pending'
+    }
+})
+```
+
+- Passe a key completa da mensagem, como aqui, e o Baileys também emite um `messages.update` que marca o convite como usado. O JID de quem enviou também funciona.
+- Com um convite expirado ou cancelado, essas chamadas lançam um `Boom` com o código de status do WhatsApp, como `410`. `group.invite-revoked` dispara quando um administrador cancela um convite.
+- `groupAcceptInviteV4(key, invite)` é a chamada mais antiga. Ela adiciona à conversa a mensagem de que você foi adicionado mesmo enquanto você espera a aprovação. `groupJoinByInvite` só a adiciona quando você já entrou.
+
+## Aprovar quem entra
+
+Com a aprovação de entrada ativa, um administrador precisa aceitar os membros novos.
+
+### Ativar ou desativar a aprovação de entrada
+
+```typescript
+await sock.groupJoinApprovalMode(jid, 'on') // or 'off'
+```
+
+Pedidos novos e retirados chegam no evento `group.join-request`. `action` é `created`, `revoked` ou `rejected`, e `method` diz como a pessoa pediu para entrar: `invite_link`, `linked_group_join` ou `non_admin_add`. Em `revoked` e `rejected`, `method` é `undefined`.
+
+```typescript
+sock.ev.on('group.join-request', ({ id, participant, action, method }) => {
+  console.log(`${participant} ${action} a request to join ${id} via ${method}`)
+})
+```
+
+### Listar pedidos pendentes
+
+```typescript
+const response = await sock.groupRequestParticipantsList(jid)
+console.log(response)
+```
+
+`groupMembershipRequests` retorna os mesmos pedidos como objetos com campos fixos. `addedBy` é quem enviou o pedido, que pode ser outro membro.
+
+```typescript
+const requests = await sock.groupMembershipRequests(jid)
+for (const { jid: member, addedBy, method, requestTime } of requests) {
+    console.log(member, method, addedBy, new Date(requestTime * 1000))
+}
+```
+
+### Retirar um pedido
+
+`groupCancelMembershipRequests` retira pedidos que você enviou, para você ou para alguém que você indicou. `group.membership-request` dispara quando a sua conta pede para entrar em um grupo.
+
+```typescript
+const results = await sock.groupCancelMembershipRequests(jid, [sock.user!.lid!])
+console.log(results[0]?.status) // '200' when it worked
+```
+
+Quem não aparece em `results` ficou sem resposta do WhatsApp. Confira a lista de pedidos pendentes antes de tentar de novo.
+
+### Aprovar ou rejeitar
+
+Passe os JIDs da lista de pedidos pendentes. O resultado traz um `status` por pessoa.
+
+```typescript
+const pending = await sock.groupRequestParticipantsList(jid)
+const results = await sock.groupRequestParticipantsUpdate(
+    jid,
+    pending.map(request => request.jid!),
+    'approve' // or 'reject'
+)
+for (const { jid: member, status } of results) {
+    console.log(member, status) // '200' when it worked
+}
+```

@@ -1,17 +1,17 @@
 ---
 title: "Gerenciar conversas"
-description: "Arquive, silencie, marque, fixe, favorite ou delete conversas e mensagens."
+description: "Arquive, silencie, fixe, limpe e apague conversas, favorite mensagens e defina as suas favoritas."
 ---
 
-`sock.chatModify(modification, jid)` envia atualizações criptografadas de app-state para o WhatsApp em uma conversa específica. Cada modificação é um objeto descrevendo a operação — arquivar, silenciar, marcar como lida, deletar, fixar ou favoritar.
+`sock.chatModify(change, jid)` muda como uma conversa aparece na sua conta: arquivada, silenciada, fixada, lida ou apagada. A mudança é sincronizada com o seu celular e os seus outros dispositivos. As outras pessoas da conversa não percebem.
 
 <Warning>
-  Se você enviar um `chatModify` malformado ou inconsistente, o WhatsApp pode te deslogar de todos os aparelhos e exigir um novo login. Sempre passe o `lastMessages` correto quando a API exigir.
+Se você enviar uma mudança malformada, o WhatsApp pode desconectar você de todos os dispositivos. Passe o `lastMessages` certo onde ele for necessário.
 </Warning>
 
-## O campo `lastMessages`
+## A última mensagem da conversa
 
-Arquivar, marcar como lida, limpar e deletar uma conversa recebem `lastMessages`. Ele diz aos seus outros dispositivos até qual mensagem a mudança vale. Passe a mensagem mais recente da conversa, vinda do seu [store](/pt-BR/concepts/data-store):
+Arquivar, marcar como lida, limpar e apagar precisam de `lastMessages`. Ele diz aos seus outros dispositivos até qual mensagem a mudança vale. Passe a mensagem mais recente da conversa, vinda do seu [store](/pt-BR/concepts/data-store):
 
 ```typescript
 import type { WAMessage } from 'baileys'
@@ -25,7 +25,7 @@ O Baileys lança um erro 400 quando a mensagem não tem `key.id`, `key.remoteJid
 
 ## Arquivar uma conversa
 
-Passe a mensagem mais recente da conversa em `lastMessages` para o WhatsApp reconciliar o estado. Use `archive: false` para desarquivar.
+Use `archive: false` para desarquivar.
 
 <div className="wa-pictures">
   <Frame caption="Conversas arquivadas">
@@ -43,13 +43,13 @@ Passe a mensagem mais recente da conversa em `lastMessages` para o WhatsApp reco
 </div>
 
 ```typescript
-const lastMsgInChat = await getLastMessageInChat(jid) // implemente do seu lado
+const lastMsgInChat = await getLastMessageInChat(jid) // implement this on your end
 await sock.chatModify({ archive: true, lastMessages: [lastMsgInChat] }, jid)
 ```
 
 Arquivar uma conversa fixada também a desafixa, como no WhatsApp.
 
-## Silenciar / dessilenciar
+## Silenciar uma conversa
 
 `mute` é o horário em que o silenciamento termina, em milissegundos Unix. Use `-1` para silenciar sem prazo e `null` para dessilenciar.
 
@@ -62,74 +62,7 @@ await sock.chatModify({ mute: -1 }, jid)
 await sock.chatModify({ mute: null }, jid)
 ```
 
-## Marcar como lida ou não lida
-
-```typescript
-const lastMsgInChat = await getLastMessageInChat(jid) // implemente do seu lado
-// marcar como não lida
-await sock.chatModify({ markRead: false, lastMessages: [lastMsgInChat] }, jid)
-```
-
-## Deletar mensagem só para você
-
-Remove a mensagem dos seus próprios dispositivos. As outras pessoas da conversa continuam vendo. Passe a key completa: para a mensagem de outra pessoa em um grupo, ela precisa ter `participant`. `deleteMedia` também remove o arquivo baixado dos seus dispositivos.
-
-```typescript
-await sock.chatModify(
-    {
-        deleteForMe: {
-            deleteMedia: true,
-            key: message.key,
-            timestamp: Number(message.messageTimestamp)
-        }
-    },
-    jid
-)
-```
-
-## Limpar uma conversa
-
-Limpar uma conversa remove as mensagens mantendo a conversa na sua lista. Passe `keepStarred: true` para manter as mensagens favoritadas (padrão `false`).
-
-```typescript
-const lastMsgInChat = await getLastMessageInChat(jid) // implemente do seu lado
-await sock.chatModify(
-    {
-        clear: true,
-        keepStarred: true,
-        lastMessages: [
-            {
-                key: lastMsgInChat.key,
-                messageTimestamp: lastMsgInChat.messageTimestamp
-            }
-        ]
-    },
-    jid
-)
-```
-
-Quando você limpa uma conversa em outro dispositivo, o Baileys emite [`chats.clear`](/pt-BR/concepts/events#outros-eventos). Veja [Aplicar a limpeza de uma conversa](/pt-BR/concepts/data-store#aplicar-a-limpeza-de-uma-conversa) para atualizar o seu store.
-
-## Deletar uma conversa
-
-Remove a conversa da sua lista. Passe a última mensagem para o WhatsApp sincronizar a deleção corretamente.
-
-```typescript
-const lastMsgInChat = await getLastMessageInChat(jid) // implemente do seu lado
-await sock.chatModify({
-        delete: true,
-        lastMessages: [
-            {
-                key: lastMsgInChat.key,
-                messageTimestamp: lastMsgInChat.messageTimestamp
-            }
-        ]
-    },
-    jid
-)
-```
-
-## Fixar / desfixar conversa
+## Fixar uma conversa
 
 <div className="wa-pictures">
   <Frame caption="Lista de conversas">
@@ -148,7 +81,7 @@ await sock.chatModify({
 
 ```typescript
 await sock.chatModify({
-        pin: true // ou `false` para desfixar
+        pin: true // or `false` to unpin
     },
     jid
 )
@@ -161,6 +94,16 @@ await sock.chatModify({ pin: true, lastMessages: [lastMsgInChat] }, jid)
 ```
 
 Se outro dispositivo arquivar ou fixar a mesma conversa nesse momento, a chamada pode falhar com o status 409 e não mudar nada. Confira a conversa antes de tentar de novo.
+
+## Marcar como lida ou não lida
+
+Isto muda a marca de não lida da conversa nos seus dispositivos. Para enviar os tiques azuis, [marque mensagens como lidas](/pt-BR/messaging/receipts#marcar-mensagens-como-lidas).
+
+```typescript
+const lastMsgInChat = await getLastMessageInChat(jid) // implement this on your end
+// mark it unread
+await sock.chatModify({ markRead: false, lastMessages: [lastMsgInChat] }, jid)
+```
 
 ## Conversas favoritas
 
@@ -193,7 +136,66 @@ Se outro dispositivo mudar a lista no mesmo momento, a chamada lança um `Boom` 
 
 O Baileys não envia `favorites.update` de novo depois de um reinício, então salve-o. Com um banco de dados, grave as mudanças na ordem em que chegam. Se você nunca recebeu um, ou se o seu app pode ter caído antes de salvar o último, mude os favoritos no celular uma vez: cada mudança envia a lista completa. Os favoritos precisam de um celular cuja versão do WhatsApp tenha suporte a eles.
 
-## Favoritar / desfavoritar mensagem
+## Limpar uma conversa
+
+Limpar uma conversa remove as mensagens mantendo a conversa na sua lista. Passe `keepStarred: true` para manter as mensagens favoritadas (padrão `false`).
+
+```typescript
+const lastMsgInChat = await getLastMessageInChat(jid) // implement this on your end
+await sock.chatModify(
+    {
+        clear: true,
+        keepStarred: true,
+        lastMessages: [
+            {
+                key: lastMsgInChat.key,
+                messageTimestamp: lastMsgInChat.messageTimestamp
+            }
+        ]
+    },
+    jid
+)
+```
+
+Quando você limpa uma conversa em outro dispositivo, o Baileys emite [`chats.clear`](/pt-BR/concepts/event-reference#conversas). Veja [Aplicar a limpeza de uma conversa](/pt-BR/concepts/data-store#aplicar-a-limpeza-de-uma-conversa) para atualizar o seu store.
+
+## Apagar uma conversa
+
+Isto remove a conversa da sua lista:
+
+```typescript
+const lastMsgInChat = await getLastMessageInChat(jid) // implement this on your end
+await sock.chatModify({
+        delete: true,
+        lastMessages: [
+            {
+                key: lastMsgInChat.key,
+                messageTimestamp: lastMsgInChat.messageTimestamp
+            }
+        ]
+    },
+    jid
+)
+```
+
+## Apagar uma mensagem só para você
+
+Remove a mensagem dos seus próprios dispositivos. As outras pessoas da conversa continuam vendo. Passe a key completa: para a mensagem de outra pessoa em um grupo, ela precisa ter `participant`. `deleteMedia` também remove o arquivo baixado dos seus dispositivos.
+
+```typescript
+await sock.chatModify(
+    {
+        deleteForMe: {
+            deleteMedia: true,
+            key: message.key,
+            timestamp: Number(message.messageTimestamp)
+        }
+    },
+    jid
+)
+```
+
+## Favoritar uma mensagem
 
 Use `star: true` para favoritar e `star: false` para desfavoritar. Você pode incluir várias mensagens na mesma chamada. Para a mensagem de outra pessoa em um grupo, passe também o `participant` da chave da mensagem.
 
@@ -218,10 +220,10 @@ await sock.chatModify({
             messages: [
                 {
                     id: 'messageID',
-                    fromMe: true // ou `false`
+                    fromMe: true // or `false`
                 }
             ],
-            star: true // - true: favoritar; false: desfavoritar
+            star: true // - true: Star Message; false: Unstar Message
         }
     },
     jid
@@ -234,152 +236,8 @@ await sock.chatModify({
 await sock.star(jid, [{ id: message.key.id!, fromMe: !!message.key.fromMe, participant: message.key.participant }], true)
 ```
 
----
+## Relacionado
 
-## Consultas de usuário
-
-### Verificar se um JID existe no WhatsApp
-
-Passe um ou mais números de telefone, JIDs de número de telefone ou LIDs.
-
-```typescript
-const results = await sock.onWhatsApp('15551234567', '15557654321@s.whatsapp.net')
-for (const { jid, lid } of results ?? []) {
-    console.log(jid, lid)
-}
-```
-
-Números que não estão no WhatsApp ficam fora do resultado, então um array vazio significa que nenhum foi encontrado. `jid` é o JID de número de telefone quando ele é conhecido, e o LID caso contrário. O Baileys salva cada par de LID e número de telefone que descobre aqui.
-
-### Consultar histórico
-
-Você precisa da mensagem mais antiga atualmente na conversa para paginar para trás. O histórico chega no evento `messaging-history.set` — não como retorno direto.
-
-```typescript
-const msg = await getOldestMessageInChat(jid) // implemente do seu lado
-await sock.fetchMessageHistory(
-    50, // quantidade (máx. 50 por consulta)
-    msg.key,
-    Number(msg.messageTimestamp) * 1000 // milissegundos
-)
-```
-
-<Note>
-  As mensagens chegam pelo evento `messaging-history.set`, e não são retornadas diretamente por `fetchMessageHistory`.
-</Note>
-
-### Buscar texto de status
-
-```typescript
-const [user] = (await sock.fetchStatus(jid)) ?? []
-console.log(user?.status) // { status: 'Hello World!', setAt: 2026-12-22T10:00:00.000Z }
-```
-
-Você pode passar vários JIDs. Em cada resultado, `status` traz o texto do Recado (`null` quando não há ou quando você não pode vê-lo), a data em `setAt` e, se o usuário escolheu, um `emoji` e uma `duration` em segundos.
-
-### Buscar foto de perfil
-
-Passe `'image'` como segundo argumento para obter a foto em alta resolução em vez do thumbnail.
-
-```typescript
-// foto em baixa resolução
-const ppLowRes = await sock.profilePictureUrl(jid)
-console.log(ppLowRes)
-
-// foto em alta resolução
-const ppHighRes = await sock.profilePictureUrl(jid, 'image')
-```
-
-### Buscar perfil business
-
-```typescript
-const profile = await sock.getBusinessProfile(jid)
-if (profile) {
-    console.log(profile.description, profile.category, profile.website, profile.business_hours)
-}
-```
-
-O resultado é `undefined` quando a conta não tem perfil business.
-
-### Buscar o temporizador de mensagens temporárias
-
-`fetchDisappearingDuration` lê o temporizador padrão de mensagens temporárias de um ou mais usuários. Cada item tem o `id` do usuário e `disappearing_mode`, com `duration` em segundos e `setAt`.
-
-```typescript
-const list = await sock.fetchDisappearingDuration('1234@s.whatsapp.net', '5678@s.whatsapp.net')
-for (const entry of list ?? []) {
-  console.log(entry.id, entry.disappearing_mode)
-}
-```
-
----
-
-## Salvar contatos
-
-`addOrEditContact` salva um contato na sua agenda por app state, então os seus outros dispositivos também o recebem. `removeContact` o apaga.
-
-```typescript
-await sock.addOrEditContact('1234@s.whatsapp.net', {
-  fullName: 'Ana Souza',
-  firstName: 'Ana',
-  saveOnPrimaryAddressbook: true
-})
-
-await sock.removeContact('1234@s.whatsapp.net')
-```
-
-O segundo argumento é um `proto.SyncActionValue.IContactAction`. Contatos salvos em qualquer dispositivo chegam como `contacts.upsert`, com `name`, `lid` e `phoneNumber` quando conhecidos. Um contato salvo por este socket só emite o evento quando `emitOwnEvents` é `true`, que é o padrão.
-
----
-
-## Atualizar seu perfil
-
-### Alterar status do perfil
-
-<div className="wa-pictures">
-  <Frame caption="Perfil">
-    <Tabs>
-      <Tab title="Android">
-        <img className="block dark:hidden" src="/images/messages/screen-profile/android-light.webp" alt="O perfil com a foto, o nome e o recado" width="360" height="430" />
-        <img className="hidden dark:block" src="/images/messages/screen-profile/android-dark.webp" alt="O perfil com a foto, o nome e o recado" width="360" height="430" />
-      </Tab>
-      <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/screen-profile/web-light.webp" alt="O perfil com a foto, o nome e o recado" width="361" height="560" />
-        <img className="hidden dark:block" src="/images/messages/screen-profile/web-dark.webp" alt="O perfil com a foto, o nome e o recado" width="361" height="560" />
-      </Tab>
-    </Tabs>
-  </Frame>
-</div>
-
-```typescript
-await sock.updateProfileStatus('Hello World!')
-
-// com um emoji, some depois de um dia
-await sock.updateProfileStatus('At the beach', { emoji: '🏖️', duration: 86400 })
-```
-
-Define o seu Recado (About). Ele fica até você mudar, a menos que você passe uma `duration` em segundos. Passe uma string vazia para apagá-lo.
-
-### Alterar nome do perfil
-
-```typescript
-await sock.updateProfileName('My name')
-```
-
-### Alterar foto de perfil
-
-Instale `jimp` ou `sharp` antes de chamar `updateProfilePicture`. Para imagens WebP, use `sharp`.
-
-Aceita os mesmos tipos `WAMediaUpload` das mensagens de mídia (`Buffer`, `{ url }` ou `{ stream }`).
-
-```typescript
-await sock.updateProfilePicture(sock.user!.id, { url: './new-profile-picture.jpeg' })
-```
-
-Passe o JID de um grupo para mudar [a foto do grupo](/pt-BR/features/groups#mudar-a-foto-do-grupo).
-
-### Remover foto de perfil
-
-```typescript
-await sock.removeProfilePicture(sock.user!.id)
-```
+- [Estado do app](/pt-BR/concepts/app-state): como essas mudanças são sincronizadas entre dispositivos
+- [Mensagens temporárias](/pt-BR/messaging/disappearing-messages)
+- [Etiquetas](/pt-BR/features/labels) para contas comerciais

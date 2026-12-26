@@ -1,49 +1,58 @@
 ---
 title: "Introdução"
-description: "O que é o Baileys, o que dá para construir, e o que o runtime exige."
+description: "O que é o Baileys, o que dá para criar com ele e onde encontrar cada tarefa."
 ---
 
-Baileys é uma biblioteca TypeScript baseada em WebSocket que permite interagir com a API do WhatsApp Web diretamente — sem navegador, sem Selenium, sem Chromium. Ela fala o mesmo protocolo binário Noise/protobuf do WhatsApp Web, então você pode autenticar, enviar e receber mensagens, gerenciar grupos e reagir a eventos em tempo real a partir de um processo Node.js leve.
+O Baileys é uma biblioteca TypeScript que se conecta ao WhatsApp como um dispositivo vinculado, do mesmo jeito que o WhatsApp Web. Ele fala o próprio protocolo do WhatsApp por um WebSocket, então você não precisa de navegador, Selenium nem Chromium. O seu bot ou a sua integração é um único processo Node.js leve.
 
-## O que você pode construir
+<CardGroup cols={2}>
+  <Card title="Crie com o Baileys" icon="bolt" href="/pt-BR/quickstart">
+    Vincule uma conta e responda à primeira mensagem em poucos minutos.
+  </Card>
+  <Card title="Trabalhe no Baileys" icon="code-pull-request" href="/pt-BR/contribute/overview">
+    Prepare o repositório, encontre-se no código e entregue uma mudança.
+  </Card>
+</CardGroup>
 
-Com o Baileys, você pode criar bots de atendimento, sistemas de notificação, ferramentas de gerenciamento de grupos, automações de conversa e qualquer integração que precise enviar ou receber mensagens do WhatsApp programaticamente. A biblioteca expõe toda a superfície do protocolo do WhatsApp Web, então você não fica limitado a um conjunto fixo de ações.
+## O que você pode criar
 
-## Principais capacidades
+Bots de atendimento, notificações, gestão de grupos, automação de conversas e qualquer outra integração que envie ou receba mensagens do WhatsApp:
 
-- **Envio e recebimento de mensagens** — texto, imagens, vídeo, áudio, documentos, figurinhas, enquetes, reações, localizações e contatos
-- **Manipulação de mídia** — upload e download em streaming sem carregar arquivos inteiros na memória; geração automática de miniaturas com dependências opcionais
-- **Grupos** — criar grupos, gerenciar participantes, atualizar metadados, processar pedidos de entrada e configurar mensagens efêmeras
-- **Controles de privacidade** — ler e atualizar visto por último, foto de perfil, status, recibos de leitura e privacidade de adição em grupos
-- **Presença** — assinar e transmitir indicadores de digitação e status online
-- **Eventos em tempo real** — interface de EventEmitter tipada cobrindo mensagens, estado de conexão, contatos, conversas e mudanças de grupo
-- **Persistência de sessão** — salvar e restaurar o estado de autenticação para que você só precise escanear o QR code uma vez
-- **TypeScript primeiro** — todos os tipos públicos são exportados; suporte completo de IntelliSense no VS Code e editores compatíveis
+- **Mensagens**: texto, fotos, vídeos, áudio, documentos, figurinhas, enquetes, reações, localizações, contatos, botões e formulários
+- **Mídia**: uploads e downloads em stream, sem carregar arquivos inteiros na memória
+- **Grupos, comunidades e canais**: crie, gerencie membros e altere configurações
+- **Sua conta**: perfil, nome de usuário, configurações de privacidade e Status
+- **Business**: catálogo, etiquetas, respostas rápidas e atribuição de conversas
+- **Chamadas**: chamadas de voz e vídeo com o pacote `baileys-voip`
+- **Eventos**: tudo o que acontece na conta, como eventos tipados
 
-## Requisitos
+Você vincula a conta uma vez. Depois disso, a sessão salva reconecta sozinha. Todos os tipos públicos são exportados, então o seu editor completa e confere cada opção.
 
-- Node.js >=20.0.0 — verificado no momento da instalação pelo campo `engines` em `package.json`
-- TypeScript é suportado de fábrica; o pacote já vem com arquivos de declaração `.d.ts`
+## O que você precisa
+
+- **Node.js 20 ou posterior**, ou **Bun 1.4.4 ou posterior**
+- Uma conta do WhatsApp em um celular, para vincular o Baileys como dispositivo
+
+TypeScript é opcional. O pacote inclui as declarações de tipos.
+
+## Encontre a sua tarefa
+
+| Você quer | Leia |
+|---|---|
+| Vincular uma conta | [QR code](/pt-BR/authentication/qr-code) ou [Código de pareamento](/pt-BR/authentication/pairing-code) |
+| Continuar vinculado depois de reiniciar | [Sessões](/pt-BR/authentication/session-management) |
+| Entender sessões, chaves, IDs e eventos | [Como o Baileys funciona](/pt-BR/concepts/how-it-works) |
+| Enviar uma mensagem | [Enviar mensagens](/pt-BR/messaging/sending-messages) |
+| Ler o que as pessoas enviam | [Receber mensagens](/pt-BR/messaging/receiving-messages) |
+| Enviar botões, listas ou formulários | [Mensagens interativas](/pt-BR/messaging/interactive-messages) e [Formulários](/pt-BR/messaging/forms) |
+| Gerenciar um grupo | [Grupos](/pt-BR/features/groups) |
+| Rodar um bot para usuários reais | [Baileys em produção](/pt-BR/production) |
+| Resolver um problema | [Solução de problemas](/pt-BR/troubleshooting) |
+
+Agentes de IA podem ler o índice das páginas em [baileys.wiki/llms.txt](https://baileys.wiki/llms.txt) ou pesquisar na documentação com o servidor MCP em `https://baileys.wiki/mcp`.
 
 ## Aviso legal
 
 <Warning>
-  Baileys não é afiliado, endossado ou oficialmente conectado ao WhatsApp ou Meta. "WhatsApp" e marcas relacionadas são marcas registradas dos respectivos donos. O uso desta biblioteca é por sua conta e risco. Os mantenedores não compactuam com spam, mensagens em massa, stalkerware ou qualquer uso que viole os Termos de Serviço do WhatsApp.
+  O Baileys não é afiliado, endossado nem oficialmente ligado ao WhatsApp ou à Meta. "WhatsApp" e as marcas relacionadas são marcas registradas dos respectivos donos. O uso desta biblioteca é por sua conta. Os mantenedores não apoiam spam, mensagens em massa, stalkerware nem qualquer uso que viole os Termos de Serviço do WhatsApp.
 </Warning>
-
-## Próximos passos
-
-<CardGroup cols={2}>
-  <Card title="Instalação" icon="download" href="/pt-BR/installation">
-    Adicione o Baileys ao seu projeto Node.js com npm ou yarn, incluindo dependências opcionais.
-  </Card>
-  <Card title="Início rápido" icon="bolt" href="/pt-BR/quickstart">
-    Conecte ao WhatsApp, processe eventos e envie sua primeira mensagem em minutos.
-  </Card>
-  <Card title="Autenticação" icon="key" href="/pt-BR/authentication/qr-code">
-    Vincule sua conta do WhatsApp usando QR code ou código de pareamento.
-  </Card>
-  <Card title="Eventos" icon="bell" href="/pt-BR/concepts/events">
-    Aprenda como o Baileys expõe estado de conexão, mensagens e mudanças de grupo como eventos tipados.
-  </Card>
-</CardGroup>

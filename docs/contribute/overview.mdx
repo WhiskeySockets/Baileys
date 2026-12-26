@@ -1,0 +1,48 @@
+---
+title: "Contribute to Baileys"
+description: "Ways to help, where to start, and the path of a change from idea to release."
+---
+
+Baileys is maintained by [a small team](/status) and by people like you. Code, bug reports, docs, translations and answers to other users all help.
+
+## Pick something
+
+- **Report a bug.** [Open an issue](https://github.com/WhiskeySockets/Baileys/issues/new/choose) with your version, the smallest code that shows the problem, and a [trace log](/troubleshooting#see-every-frame) without private data.
+- **Fix a bug or add a feature.** Look through the [open issues](https://github.com/WhiskeySockets/Baileys/issues). For a larger change, first open a [discussion](https://github.com/WhiskeySockets/Baileys/discussions) or ask on [Discord](https://discord.gg/WeJM5FP9GG), so that you don't build something that can't be merged.
+- **Try someone's pull request.** Install it as the first comment in the pull request explains, and report what you saw.
+- **Improve the docs.** Every page is in the repository, in English and Brazilian Portuguese. See [Write docs](/contribute/documentation).
+
+<Warning>
+Found a security problem? Don't open an issue, a pull request or a Discord post. Follow the [security policy](https://github.com/WhiskeySockets/Baileys/blob/master/SECURITY.md).
+</Warning>
+
+## The path of a change
+
+1. [Set up the project](/contribute/setup), which takes three commands.
+2. [Find the code](/contribute/codebase) you need to change.
+3. [Check what WhatsApp Web does](/contribute/whatsapp-web), if your change touches the protocol. Never guess it.
+4. Write the change, with [tests](/contribute/tests) and [docs](/contribute/documentation).
+5. [Open a pull request](/contribute/pull-requests) and get its checks green.
+6. A maintainer reviews and merges it, and it goes out with the [next release](/contribute/releases).
+
+[Add a message option](/contribute/message-option) goes through all of this with a real example.
+
+## What fits
+
+Baileys aims to do what WhatsApp's own apps do. Changes whose main purpose is abuse are not accepted: mass messaging, getting around the anti-spam of WhatsApp, or collecting data about people without their consent.
+
+Breaking changes to the public API need a very good reason, because thousands of projects depend on it. An added option or method is almost always the better way.
+
+## The rules
+
+Each rule has one place. These pages explain how to get things done and link there:
+
+| File | What it covers |
+|---|---|
+| [`AGENTS.md`](https://github.com/WhiskeySockets/Baileys/blob/master/AGENTS.md) | Commands, code style, patterns, commits and what not to touch. For people and agents alike. |
+| [`docs/AGENTS.md`](https://github.com/WhiskeySockets/Baileys/blob/master/docs/AGENTS.md) | How the docs are written and translated |
+| [`packages/core/AGENTS.md`](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/AGENTS.md) | The Rust core |
+| [`CODE_OF_CONDUCT.md`](https://github.com/WhiskeySockets/Baileys/blob/master/CODE_OF_CONDUCT.md) | How we treat each other, and the rules for work done with AI |
+| [`SECURITY.md`](https://github.com/WhiskeySockets/Baileys/blob/master/SECURITY.md) | How to report a vulnerability |
+
+Working with a coding agent? Give it the [checklist for agents](/contribute/agents).

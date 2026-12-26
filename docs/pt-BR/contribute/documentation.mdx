@@ -1,0 +1,52 @@
+---
+title: "Escreva documentação"
+description: "Veja uma prévia deste site, escreva uma página nas duas línguas e adicione uma nova tradução."
+---
+
+Este site é a pasta [`docs`](https://github.com/WhiskeySockets/Baileys/tree/master/docs) do repositório. As páginas são arquivos MDX, e o `docs.json` tem a navegação. Uma mudança na biblioteca e a documentação dela entram no mesmo pull request.
+
+Para uma correção pequena, edite o arquivo no GitHub. Para mais que isso, inicie uma prévia:
+
+```bash
+npm i -g mint
+cd docs
+mint dev
+```
+
+O [`docs/AGENTS.md`](https://github.com/WhiskeySockets/Baileys/blob/master/docs/AGENTS.md) tem as regras: o estilo, os títulos e descrições, e o que as duas línguas precisam ter em comum.
+
+## Onde vai cada texto
+
+| Você escreve sobre | Coloque em |
+|---|---|
+| Como fazer algo | O guia em que as pessoas procurariam primeiro |
+| Como algo funciona por dentro | [Conceitos](/pt-BR/concepts/how-it-works), ou no fim do guia |
+| O que é um método, uma opção ou um tipo | O comentário no código. A [referência da API](/pt-BR/api-reference/overview) é feita a partir dele. |
+| O que mudou em uma versão | As notas de release, que os mantenedores escrevem |
+
+Explique cada coisa uma vez só, e aponte para ela de todos os outros lugares. Comece pela tarefa e pelo menor exemplo que funciona. Opções, limites e detalhes internos vêm depois.
+
+Nunca edite as páginas em `api-reference/` e `voip-reference/`. Elas são geradas de novo depois de cada mudança no código.
+
+## Duas línguas
+
+Toda página existe em inglês e em português do Brasil (`docs/pt-BR/`), com as mesmas seções e o mesmo código. Mude as duas no mesmo pull request. Se você só conhece bem uma delas, escreva a outra do melhor jeito que puder e avise. Um revisor ajuda.
+
+## Confira as suas páginas
+
+```bash
+pnpm --filter baileys docs:guides     # every method, option and event is in a guide
+pnpm --filter baileys docs:examples   # the examples compile, and are the same in both languages
+
+cd docs
+mint validate
+mint broken-links --check-anchors
+```
+
+Se você move ou renomeia uma página, adicione um redirecionamento ao `docs.json` para as duas línguas.
+
+## Outro idioma
+
+Mais idiomas são bem-vindos. Espanhol, indonésio ou malaio, russo e chinês simplificado são os que mais gostaríamos de ter.
+
+Um idioma precisa acompanhar cada mudança, então precisa de alguém que cuide dele. [Abra uma issue](https://github.com/WhiskeySockets/Baileys/issues) antes de começar, para que um mantenedor combine o escopo e prepare a pasta. Depois envie as páginas uma a uma. Traduza o texto e os títulos, e deixe o código como está.

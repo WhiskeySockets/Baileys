@@ -1,0 +1,52 @@
+---
+title: "Write docs"
+description: "Preview this site, write a page in both languages, and add a new translation."
+---
+
+This site is the [`docs`](https://github.com/WhiskeySockets/Baileys/tree/master/docs) folder of the repository. Pages are MDX files, and `docs.json` has the navigation. A change to the library and its docs go into the same pull request.
+
+For a small correction, edit the file on GitHub. For more, start a preview:
+
+```bash
+npm i -g mint
+cd docs
+mint dev
+```
+
+[`docs/AGENTS.md`](https://github.com/WhiskeySockets/Baileys/blob/master/docs/AGENTS.md) has the rules: the style, titles and descriptions, and what the two languages must have in common.
+
+## Where a text goes
+
+| You write about | Put it in |
+|---|---|
+| How to do something | The guide where people would look for it first |
+| How something works inside | [Core concepts](/concepts/how-it-works), or the end of the guide |
+| What a method, option or type is | Its comment in the code. The [API reference](/api-reference/overview) is made from it. |
+| What changed in a version | The release notes, which the maintainers write |
+
+Explain a thing once, and link to it from everywhere else. Start with the task and the smallest example that works. Options, limits and internals come after it.
+
+Never edit the pages in `api-reference/` and `voip-reference/`. They are generated again after every change to the code.
+
+## Two languages
+
+Every page exists in English and in Brazilian Portuguese (`docs/pt-BR/`), with the same sections and the same code. Change both in the same pull request. If you know only one of them well, still write the other as best you can and say so. A reviewer helps.
+
+## Check your pages
+
+```bash
+pnpm --filter baileys docs:guides     # every method, option and event is in a guide
+pnpm --filter baileys docs:examples   # the examples compile, and are the same in both languages
+
+cd docs
+mint validate
+mint broken-links --check-anchors
+```
+
+If you move or rename a page, add a redirect to `docs.json` for both languages.
+
+## Another language
+
+More languages are welcome. Spanish, Indonesian or Malay, Russian and Simplified Chinese are the ones we would like most.
+
+A language has to stay up to date with every change, so it needs someone who takes care of it. [Open an issue](https://github.com/WhiskeySockets/Baileys/issues) before you start, so that a maintainer can agree on the scope and set up the folder. Then send the pages one by one. Translate the text and the headings, and leave the code as it is.
