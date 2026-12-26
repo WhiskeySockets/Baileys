@@ -27,7 +27,7 @@ O terceiro argumento traz as opções só desta mensagem:
 | `scheduledTimestamp` | Pede que o WhatsApp publique a mensagem mais tarde. Veja [Mensagem programada](#mensagem-programada). |
 | `messageId` | Usa o seu próprio ID de mensagem, para você salvá-lo antes do envio. Crie-o com `generateMessageIDV2`. |
 | `timestamp` | A `Date` da mensagem retornada. O padrão é agora. |
-| `useCachedGroupMetadata` | Use `false` para buscar os membros do grupo no WhatsApp em vez de usar o seu [`cachedGroupMetadata`](/pt-BR/concepts/socket-config#cachedgroupmetadata). |
+| `useCachedGroupMetadata` | Use `false` para buscar os membros do grupo no WhatsApp em vez de usar o seu [`cachedGroupMetadata`](/pt-BR/concepts/socket-config#cachedgroupmetadata) ou a lista que o Baileys guarda. |
 | `mediaUploadTimeoutMs` | Veja [Tempo limite de upload](/pt-BR/messaging/media-messages#tempo-limite-de-upload). |
 | `groupStatus`, `statusJidList`, `statusMentions`, `statusAudience`, `backgroundColor`, `font` | Opções de Status. Veja [Transmissões e status](/pt-BR/features/broadcasts-stories). |
 

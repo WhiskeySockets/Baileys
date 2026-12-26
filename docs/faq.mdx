@@ -60,7 +60,7 @@ A **LIDJID** (Linked Identity Jabber Identifier, on `@lid`) is a per-user, anony
 
 ## Why am I getting rate-limited or banned when sending to groups?
 
-Every `sendMessage` call to a group fetches the group participant list to encrypt to each member. Without caching, this hits the rate limit fast. Provide a `cachedGroupMetadata` callback in the socket config:
+Baileys needs the participant list of a group to encrypt to each member. It keeps the list in memory while the connection is open, but fetches it again after a reconnect and after each change in the group. With many groups, this can hit the rate limit. Provide a `cachedGroupMetadata` callback in the socket config:
 
 ```ts
 import NodeCache from '@cacheable/node-cache'
