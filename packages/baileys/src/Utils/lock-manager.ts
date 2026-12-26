@@ -1,3 +1,4 @@
+import { LiveMap } from './live-map'
 import { makeMultiKeyMutex } from './make-mutex'
 
 /**
@@ -29,7 +30,7 @@ export type LockManager = {
 	 */
 	withLocks<T>(refs: readonly LockRef[], work: () => Promise<T> | T, options?: { later?: boolean }): Promise<T>
 	/**
-	 * For diagnostics / tests: true if any work is holding or waiting for the lock on
+	 * For diagnostics / tests: true if any work is currently holding a lock on
 	 * the given ref. Not for production decision-making — it races with the lock
 	 * acquisition path itself.
 	 */
@@ -50,8 +51,28 @@ export type LockManager = {
 export const makeLockManager = (): LockManager => {
 	const km = makeMultiKeyMutex()
 
+	// Track in-flight keys for `isLocked` (a thin counter, not load-bearing).
+	const heldCounts = new LiveMap<string, number>()
+	const noteHeld = (key: string) => heldCounts.set(key, (heldCounts.get(key) ?? 0) + 1)
+	const noteReleased = (key: string) => {
+		const next = (heldCounts.get(key) ?? 1) - 1
+		if (next <= 0) heldCounts.delete(key)
+		else heldCounts.set(key, next)
+	}
+
+	const withSingleLock = <T>(key: string, work: () => Promise<T> | T): Promise<T> => {
+		return km.mutex(key, async () => {
+			noteHeld(key)
+			try {
+				return await work()
+			} finally {
+				noteReleased(key)
+			}
+		})
+	}
+
 	return {
-		withLock: (ref, work) => km.mutex(refKey(ref), work),
+		withLock: (ref, work) => withSingleLock(refKey(ref), work),
 		withLocks<T>(refs: readonly LockRef[], work: () => Promise<T> | T, { later = false } = {}): Promise<T> {
 			if (refs.length === 0) return Promise.resolve().then(work)
 
@@ -63,7 +84,14 @@ export const makeLockManager = (): LockManager => {
 			// One lock inside the other takes several promises for each. When nobody holds or waits for any of them,
 			// taking all at once has the same result.
 			if (!later && keys.length > 1 && keys.every(km.isFree)) {
-				return km.withFreeKeys(keys, work)
+				return km.withFreeKeys(keys, async () => {
+					keys.forEach(noteHeld)
+					try {
+						return await work()
+					} finally {
+						keys.forEach(noteReleased)
+					}
+				})
 			}
 
 			// Acquire by recursive nesting — each level holds its own lock for the
@@ -71,12 +99,14 @@ export const makeLockManager = (): LockManager => {
 			// is the natural shape over `runExclusive`-style mutexes.
 			const acquire = (i: number): Promise<T> => {
 				const key = keys[i]!
-				return km.mutex(key, i === keys.length - 1 ? work : () => acquire(i + 1))
+				return withSingleLock(key, i === keys.length - 1 ? work : () => acquire(i + 1))
 			}
 
 			return acquire(0)
 		},
-		isLocked: ref => !km.isFree(refKey(ref)),
+		isLocked(ref: LockRef): boolean {
+			return heldCounts.has(refKey(ref))
+		},
 		isFree: ref => km.isFree(refKey(ref))
 	}
 }
