@@ -91,6 +91,10 @@ const LOGIN_MEDIA_CONN_TIMEOUT_MS = 10_000
 /** How long each step of a login may take. WAWebPassiveModeManager goes on after this time too, even if a task still runs. */
 const LOGIN_STEP_TIMEOUT_MS = 60_000
 
+/** How many batches of new keys can go without a confirmation in this time, so a bad connection doesn't fill the store. */
+const MAX_UNCONFIRMED_UPLOADS = 4
+const UNCONFIRMED_UPLOADS_WINDOW_SECONDS = 6 * 60 * 60
+
 /**
  * Connects to WA servers and performs:
  * - simple queries (no retry mechanism, wait for connection establishment)
@@ -928,30 +932,23 @@ export const makeSocket = (config: SocketConfig) => {
 	/** a number that differs for each connection, or `undefined` while there is none */
 	const currentConnection = () => (closed || destroying ? undefined : connectionGeneration)
 
-	// WAWeb has no time throttle here; the server drives uploads via PreKeyLow notifications.
 	/** The upload that runs now. It stops when its connection ends or another upload starts. */
 	let preKeyUpload: { connection: number | undefined; promise: Promise<void>; timedOut: boolean } | undefined
-	/** how many uploads have started, so that a login check notices one that started and ended while it ran */
-	let preKeyUploadsStarted = 0
+
+	/** the upload that others can wait for, so not one of an earlier connection */
+	const joinablePreKeyUpload = () =>
+		preKeyUpload?.connection === currentConnection() && !preKeyUpload?.timedOut ? preKeyUpload : undefined
 
 	/**
 	 * Generates and uploads a batch of one-time pre-keys to the server.
-	 * Keys generated earlier but not yet uploaded are reused, so only the
+	 * Keys that were generated earlier but not sent are included, so only the
 	 * shortfall up to `count` is generated. Defaults to the WA Web batch
 	 * size (`INITIAL_PREKEY_COUNT`, WAWebUploadPreKeysJob UPLOAD_KEYS_COUNT).
 	 * Only one upload runs at a time: a call made while one is in flight
 	 * waits for it instead of starting another.
 	 */
 	const uploadPreKeys = async (count = INITIAL_PREKEY_COUNT) => {
-		// WAWebHandlePreKeyLow remembers it too: when this upload is interrupted, the next login has to repeat it
-		if (!creds.preKeyUploadPending) ev.emit('creds.update', { preKeyUploadPending: true })
-		await joinOrStartPreKeyUpload(count)
-	}
-
-	const joinOrStartPreKeyUpload = (count: number) => {
-		const running = preKeyUpload
-		const canJoin = running && !running.timedOut && running.connection === currentConnection()
-		return canJoin ? running.promise : startPreKeyUpload(count)
+		await (joinablePreKeyUpload()?.promise ?? startPreKeyUpload(count))
 	}
 
 	/**
@@ -959,10 +956,28 @@ export const makeSocket = (config: SocketConfig) => {
 	 * A repair is tried again only while its connection and the signed key it sent are current.
 	 */
 	const startPreKeyUpload = async (count: number, isRepair = false) => {
+		if (destroying) throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
+
+		const now = unixTimestampSeconds()
+		let { sent, since } = creds.pendingPreKeyUpload || { sent: 0, since: now }
+		if (since > now || now - since >= UNCONFIRMED_UPLOADS_WINDOW_SECONDS) {
+			sent = 0
+			since = now
+		}
+
+		if (sent >= MAX_UNCONFIRMED_UPLOADS) {
+			throw new Boom('too many pre-key uploads without a confirmation', { statusCode: 429 })
+		}
+
+		// WAWebHandlePreKeyLow remembers it too: when this upload is interrupted, the next login has to repeat it.
+		// Keys that an earlier release left unconfirmed count as uploaded, like in WAWebUploadPreKeysJob.
+		if (!creds.pendingPreKeyUpload) {
+			ev.emit('creds.update', { pendingPreKeyUpload: { sent, since }, firstUnuploadedPreKeyId: creds.nextPreKeyId })
+		}
+
 		const connection = currentConnection()
 		const upload = { connection, promise: Promise.resolve(), timedOut: false }
 		preKeyUpload = upload
-		preKeyUploadsStarted++
 		const isCurrent = () => preKeyUpload === upload && connection !== undefined && connection === currentConnection()
 		// the store can take longer than the connection lasts, and the next login makes its own check
 		const assertCurrent = () => {
@@ -973,109 +988,86 @@ export const makeSocket = (config: SocketConfig) => {
 			}
 		}
 
-		// Generate ONCE (outside the retry loop): pre-keys are persisted to
-		// the store, and `nextPreKeyId` advances so a parallel call doesn't
-		// reuse the id range. `firstUnuploadedPreKeyId` is HELD BACK in
-		// `commitUpdate` and only emitted after the server confirms — so a
-		// permanent upload failure leaves the local store carrying the
-		// generated keys ready for the next attempt (instead of marking
-		// them as "uploaded" prematurely and orphaning them).
-		let pendingNode: BinaryNode | undefined
-		let pendingCommit: Partial<AuthenticationCreds> | undefined
-		/** also true if an earlier upload left keys behind that the server didn't confirm */
-		let mayHaveArrived = creds.nextPreKeyId > creds.firstUnuploadedPreKeyId
-
-		const uploadLogic = async (retryCount: number): Promise<void> => {
-			logger.info({ count, retryCount }, 'uploading pre-keys')
-
-			if (!pendingNode) {
-				const generated = await keys.transaction(async () => {
-					logger.debug({ requestedCount: count }, 'generating pre-keys with requested count')
-					// In this transaction, so no other allocation can put `nextPreKeyId` back. The node is made from the live
-					// `creds`, as the signed key can change while the keys are made.
+		const makeNode = () =>
+			keys.transaction(async () => {
+				logger.debug({ requestedCount: count }, 'generating pre-keys with requested count')
+				// In this transaction, so no other allocation can put `nextPreKeyId` back. The node is made from the live
+				// `creds`, as the signed key can change while the keys are made.
+				assertCurrent()
+				if (isRepair) {
+					const { nextPreKeyId, firstUnuploadedPreKeyId: first } = creds
+					const waiting = nextPreKeyId - first >= count ? await getPreKeys(keys, first, first + count) : {}
 					assertCurrent()
-					if (isRepair) {
-						const { nextPreKeyId, firstUnuploadedPreKeyId: first } = creds
-						const waiting = nextPreKeyId - first >= count ? await getPreKeys(keys, first, first + count) : {}
-						assertCurrent()
-						// a batch with a missing key can't be sent again, so the repair starts at a random ID like the others
-						const firstUnuploadedPreKeyId = Object.keys(waiting).length === count ? first : nextPreKeyId
-						ev.emit('creds.update', reserveRepairPreKeyIds({ ...creds, firstUnuploadedPreKeyId }, count))
-					}
-
-					const { allocUpdate, commitUpdate, node } = await getNextPreKeysNode({ creds, keys }, count)
-					assertCurrent()
-					// Allocation half: commit immediately so parallel generation
-					// never collides on the same id range.
-					ev.emit('creds.update', allocUpdate)
-					return { node, commitUpdate }
-				}, creds?.me?.id || 'upload-pre-keys')
-				pendingNode = generated.node
-				pendingCommit = generated.commitUpdate
-			}
-
-			// Bail out before the network call if the socket is gone — the
-			// next reconnect will run uploadPreKeysToServerIfRequired and
-			// retry naturally.
-			if (!ws.isOpen) {
-				throw new Boom('socket closed mid-upload, deferring to reconnect', {
-					statusCode: DisconnectReason.connectionClosed
-				})
-			}
-
-			assertCurrent()
-			// the signed key can have changed since the node was made, while the keys were saved or before a retry
-			const { signedPreKey } = creds
-			const isSentKeyCurrent = () => isCurrent() && creds.signedPreKey === signedPreKey
-			try {
-				const content = (pendingNode.content as BinaryNode[]).map(child =>
-					child.tag === 'skey' ? xmppSignedPreKey(signedPreKey) : child
-				)
-				await query({ ...pendingNode, content })
-				logger.info({ count }, 'uploaded pre-keys successfully')
-				// Commit half: advance firstUnuploadedPreKeyId NOW that the
-				// server has the keys.
-				// A retry receipt can have moved it further in the meantime.
-				const firstUnuploadedPreKeyId = Math.max(
-					creds.firstUnuploadedPreKeyId,
-					pendingCommit?.firstUnuploadedPreKeyId ?? 0
-				)
-				// the request of a newer upload stays until that one is confirmed;
-				// a repair is done only if the server confirmed the keys that are current now
-				ev.emit('creds.update', {
-					firstUnuploadedPreKeyId,
-					...(preKeyUpload === upload && creds.preKeyUploadPending && { preKeyUploadPending: false }),
-					...(isRepair && isSentKeyCurrent() && { lastPreKeyRepairTimestamp: unixTimestampSeconds() })
-				})
-			} catch (uploadError) {
-				logger.error({ uploadError: (uploadError as Error).toString(), count }, 'Failed to upload pre-keys to server')
-
-				// Recurse into uploadLogic; calling uploadPreKeys would await its own in-flight promise.
-				// `pendingNode` + `pendingCommit` are preserved so the retry
-				// uses the SAME node (same key range) — the keys are already
-				// in the store; the server just hasn't acknowledged them.
-				// If this try or an earlier one got no answer, the keys are read again before each retry.
-				if (typeof (uploadError as Boom).data !== 'number') mayHaveArrived = true
-				if (mayHaveArrived) pendingNode = undefined
-				if (retryCount < 3 && isCurrent()) {
-					const backoffDelay = Math.min(1000 * Math.pow(2, retryCount), 10000)
-					logger.info(`Retrying pre-key upload in ${backoffDelay}ms`)
-					await new Promise(resolve => setTimeout(resolve, backoffDelay))
-					// a repair of an earlier connection or signed key would send an old bundle
-					if (!isRepair || isSentKeyCurrent()) return uploadLogic(retryCount + 1)
+					// a batch with a missing key can't be sent again, so the repair starts at a random ID like the others
+					const firstUnuploadedPreKeyId = Object.keys(waiting).length === count ? first : nextPreKeyId
+					ev.emit('creds.update', reserveRepairPreKeyIds({ ...creds, firstUnuploadedPreKeyId }, count))
 				}
 
-				// Permanent failure: leave `firstUnuploadedPreKeyId` UNCHANGED so
-				// the next uploadPreKeysToServerIfRequired call re-attempts
-				// these same keys instead of skipping past them.
-				throw uploadError
+				const generated = await getNextPreKeysNode({ creds, keys }, count)
+				assertCurrent()
+				// right away, so another allocation never gets the same IDs
+				ev.emit('creds.update', generated.allocUpdate)
+				return generated
+			}, creds?.me?.id || 'upload-pre-keys')
+
+		const makeAndSend = async () => {
+			const { node, commitUpdate } = await makeNode()
+			for (let retryCount = 0; ; retryCount++) {
+				// the next login makes its own check
+				if (!ws.isOpen) {
+					throw new Boom('socket closed mid-upload, deferring to reconnect', {
+						statusCode: DisconnectReason.connectionClosed
+					})
+				}
+
+				assertCurrent()
+				logger.info({ count, retryCount }, 'uploading pre-keys')
+				// the signed key can have changed since the node was made, while the keys were saved or before a retry
+				const { signedPreKey, firstUnuploadedPreKeyId } = creds
+				const isSentKeyCurrent = () => isCurrent() && creds.signedPreKey === signedPreKey
+				// WAWebUploadPreKeysJob counts the keys as uploaded before it sends them too, so without an answer the next
+				// upload makes new ones. A retry receipt can have moved the ID further in the meantime.
+				const sentUpdate = {
+					firstUnuploadedPreKeyId: Math.max(firstUnuploadedPreKeyId, commitUpdate.firstUnuploadedPreKeyId!),
+					pendingPreKeyUpload: { sent: sent + 1, since }
+				}
+				ev.emit('creds.update', sentUpdate)
+				try {
+					const content = (node.content as BinaryNode[]).map(child =>
+						child.tag === 'skey' ? xmppSignedPreKey(signedPreKey) : child
+					)
+					await query({ ...node, content })
+					logger.info({ count }, 'uploaded pre-keys successfully')
+					ev.emit('creds.update', {
+						// a newer upload is still waiting for its own confirmation
+						...(preKeyUpload === upload && { pendingPreKeyUpload: false }),
+						// a repair is done only if the server confirmed the keys that are current now
+						...(isRepair && isSentKeyCurrent() && { lastPreKeyRepairTimestamp: unixTimestampSeconds() })
+					})
+					return
+				} catch (uploadError) {
+					logger.error({ uploadError: (uploadError as Error).toString(), count }, 'Failed to upload pre-keys to server')
+					// only an error from the server says that it didn't take the keys
+					if (typeof (uploadError as Boom).data !== 'number' || !isCurrent()) throw uploadError
+					if (creds.firstUnuploadedPreKeyId === sentUpdate.firstUnuploadedPreKeyId) {
+						ev.emit('creds.update', { firstUnuploadedPreKeyId, pendingPreKeyUpload: { sent, since } })
+					}
+
+					if (retryCount >= 3 || upload.timedOut) throw uploadError
+					const backoffDelay = 1000 * Math.pow(2, retryCount)
+					logger.info(`Retrying pre-key upload in ${backoffDelay}ms`)
+					await new Promise(resolve => setTimeout(resolve, backoffDelay))
+					// a repair of an earlier signed key would send an old bundle
+					if (upload.timedOut || (isRepair && !isSentKeyCurrent())) throw uploadError
+				}
 			}
 		}
 
-		// Add timeout protection. It only ends the wait: when the store is slow, the keys are still uploaded once it is done.
+		// Add timeout protection. It ends the wait and the retries, but when the store is slow, the keys are still sent
+		// once it is done.
 		let uploadTimer: ReturnType<typeof setTimeout> | undefined
-		const work = uploadLogic(0).finally(() => {
-			// the timer shares this scope, so while it runs it keeps `pendingNode` and all its keys in memory
+		const work = makeAndSend().finally(() => {
+			// the timer shares this scope, so while it runs it keeps all the keys in memory
 			clearTimeout(uploadTimer)
 			if (preKeyUpload === upload) preKeyUpload = undefined
 		})
@@ -1091,7 +1083,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 	/** uploads a batch of its own: one that is already on its way was made before the mismatch was known */
 	const repairPreKeys = async (isStillNeeded: () => boolean) => {
-		while (preKeyUpload && !preKeyUpload.timedOut) await preKeyUpload.promise.catch(() => {})
+		for (let running; (running = joinablePreKeyUpload()); ) await running.promise.catch(() => {})
 		if (isStillNeeded()) await startPreKeyUpload(INITIAL_PREKEY_COUNT, true)
 	}
 
@@ -1119,24 +1111,20 @@ export const makeSocket = (config: SocketConfig) => {
 
 	const uploadPreKeysToServerIfRequired = async () => {
 		const generation = connectionGeneration
-		// the count says nothing of an upload that runs now or starts later: that one clears the request itself
-		const uploadsBefore = preKeyUpload?.connection === generation ? undefined : preKeyUploadsStarted
 		try {
 			const preKeyCount = await getAvailablePreKeysOnServer()
 			// A low count already requires a full upload. Only consult the latest local key
 			// when its absence could change that decision.
 			const lowServerCount = preKeyCount <= MIN_PREKEY_COUNT
 			// The server can ask for keys while it has more than that, so an upload it didn't confirm is repeated. If it has at
-			// least half a batch, only the confirmation got lost and the keys are not sent again.
-			const isUploadMissing = creds.preKeyUploadPending && preKeyCount < INITIAL_PREKEY_COUNT / 2
+			// least half a batch, only the confirmation got lost.
+			const isUploadMissing = creds.pendingPreKeyUpload && preKeyCount < INITIAL_PREKEY_COUNT / 2
 			if (!lowServerCount && !isUploadMissing) {
 				const { exists, currentPreKeyId } = await verifyCurrentPreKeyExists()
 				if (exists || currentPreKeyId === 0) {
 					logger.info({ preKeyCount, currentPreKeyId }, 'pre-key validation passed')
-					const isCountCurrent = uploadsBefore === preKeyUploadsStarted && generation === connectionGeneration
-					if (creds.preKeyUploadPending && isCountCurrent) {
-						// the server has these keys, so the next upload makes new ones
-						ev.emit('creds.update', { preKeyUploadPending: false, firstUnuploadedPreKeyId: creds.nextPreKeyId })
+					if (creds.pendingPreKeyUpload && generation === connectionGeneration) {
+						ev.emit('creds.update', { pendingPreKeyUpload: false })
 					}
 
 					return
@@ -1147,7 +1135,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 			if (generation !== connectionGeneration) return
 			logger.info({ preKeyCount }, 'uploading pre-keys after login check')
-			await joinOrStartPreKeyUpload(INITIAL_PREKEY_COUNT)
+			await uploadPreKeys(INITIAL_PREKEY_COUNT)
 		} catch (error) {
 			logger.error({ error }, 'Failed to check/upload pre-keys during initialization')
 			// Don't throw - allow connection to continue even if pre-key check fails

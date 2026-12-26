@@ -1,5 +1,6 @@
 import { jest } from '@jest/globals'
 import { AbstractSocketClient } from '../../Socket/Client/types'
+import type { AuthenticationCreds } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 /** In-memory socket client: never connects, records every frame the socket sends */
@@ -36,6 +37,7 @@ const { DEFAULT_CONNECTION_CONFIG, INITIAL_PREKEY_COUNT } = await import('../../
 const { default: makeWASocket } = await import('../../Socket')
 const { decodeBinaryNode, getBinaryNodeChild, getBinaryNodeChildren, S_WHATSAPP_NET } = await import('../../WABinary')
 const { Curve, signedKeyPair } = await import('../../Utils/crypto')
+const { unixTimestampSeconds } = await import('../../Utils/generics')
 const { makeSession } = await import('../TestUtils/session')
 
 /** The Noise handshake never runs, so outgoing frames are unencrypted: [intro][3-byte length][node] */
@@ -161,9 +163,9 @@ describe('encrypt notification from the server', () => {
 		}
 
 		/** the upload runs detached from the notification, so wait for its result to land in the creds */
-		const uploadDone = async (state: { creds: { firstUnuploadedPreKeyId: number } }, firstUnuploaded: number) => {
+		const uploadDone = async ({ creds }: { creds: AuthenticationCreds }, firstUnuploaded: number) => {
 			for (const deadline = Date.now() + 10_000; Date.now() < deadline; ) {
-				if (state.creds.firstUnuploadedPreKeyId === firstUnuploaded) return
+				if (creds.firstUnuploadedPreKeyId === firstUnuploaded && !creds.pendingPreKeyUpload) return
 				await new Promise(resolve => setTimeout(resolve, 5))
 			}
 
@@ -204,8 +206,9 @@ describe('encrypt notification from the server', () => {
 			}
 
 			await state.keys.set({ 'pre-key': pending })
-			state.creds.firstUnuploadedPreKeyId = 1
-			state.creds.nextPreKeyId = 101
+			// an upload the server refused
+			const pendingPreKeyUpload = { sent: 0, since: unixTimestampSeconds() }
+			Object.assign(state.creds, { firstUnuploadedPreKeyId: 1, nextPreKeyId: 101, pendingPreKeyUpload })
 
 			const handled = handle(encryptNotification('reuse-1', [{ tag: 'count', attrs: { value: '0' } }]))
 			const upload = await answerNext(sock, ws, isPreKeyUpload)
@@ -428,7 +431,13 @@ describe('encrypt notification from the server', () => {
 			const waiting = Object.fromEntries(idsFrom(1, INITIAL_PREKEY_COUNT).map(id => [id, state.creds.noiseKey]))
 			delete waiting[5]
 			await state.keys.set({ 'pre-key': waiting })
-			Object.assign(state.creds, { nextPreKeyId: INITIAL_PREKEY_COUNT + 1, firstUnuploadedPreKeyId: 1 })
+			// an upload the server refused
+			const pendingPreKeyUpload = { sent: 0, since: unixTimestampSeconds() }
+			Object.assign(state.creds, {
+				nextPreKeyId: INITIAL_PREKEY_COUNT + 1,
+				firstUnuploadedPreKeyId: 1,
+				pendingPreKeyUpload
+			})
 
 			const repairing = sock.digestKeyBundle()
 			await answerNext(sock, ws, isDigestQuery, notFound)
