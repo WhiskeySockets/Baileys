@@ -681,7 +681,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 // a way that puts what one message changes next to each other: by account, then by contact. `WITHOUT ROWID` makes the
 // sorted table the only one. Otherwise each new key changes a page of the table and one of its index.
 const CREATE_STORE_SCHEMA_SQL = `
-CREATE TABLE IF NOT EXISTS baileys_accounts (
+CREATE TABLE IF NOT EXISTS baileys_creds (
   account_id TEXT PRIMARY KEY,
   value TEXT NOT NULL,
   source TEXT
@@ -699,15 +699,6 @@ CREATE TABLE IF NOT EXISTS baileys_keys (
   PRIMARY KEY (account, area, id, type)
 ) WITHOUT ROWID;
 `
-
-/** The key table of revisions between 7.3.1 and this one, with everything as JSON. No release had it. */
-const OLD_KEY_TABLE = 'baileys_account_keys'
-
-/**
- * Stands in for the old table. Without it, such a revision would create the table again and run accounts that are logged
- * in but have no keys. With it, its first query fails.
- */
-const CREATE_OLD_TABLE_STAND_IN_SQL = `CREATE VIEW ${OLD_KEY_TABLE} AS SELECT 'The keys are in baileys_keys' AS note`
 
 /**
  * Where the keys of a type are. The types that belong to a contact share an area, because their IDs start with the
@@ -728,6 +719,29 @@ const PLACES = new Map<string, readonly [area: number, type: string]>([
 const OTHER_AREA = 4
 
 const placeOf = (type: string): readonly [area: number, type: string] => PLACES.get(type) ?? [OTHER_AREA, type]
+
+/** Picks a value for each type in {@link PLACES}, in SQL. */
+const caseOfType = (pick: (place: readonly [area: number, type: string]) => string, other: string) =>
+	`CASE type ${[...PLACES].map(([type, place]) => `WHEN '${type}' THEN ${pick(place)}`).join(' ')} ELSE ${other} END`
+
+/**
+ * The tables of the first revisions with `openSqliteAuthStore()`, and how to copy them. No release had them. The keys
+ * stay JSON until they are saved again. Bytes were never valid there, and as text they are refused as before.
+ */
+const OLD_TABLES = new Map([
+	[
+		'baileys_accounts',
+		'INSERT INTO baileys_creds (account_id, value, source) SELECT account_id, value, source FROM baileys_accounts'
+	],
+	[
+		'baileys_account_keys',
+		`INSERT OR IGNORE INTO baileys_account_numbers (account_id) SELECT DISTINCT account_id FROM baileys_account_keys;
+		INSERT INTO baileys_keys (account, area, id, type, value)
+			SELECT number, ${caseOfType(([area]) => `${area}`, `${OTHER_AREA}`)}, id, ${caseOfType(([, type]) => `'${type}'`, 'type')},
+				CAST(value AS TEXT)
+			FROM baileys_account_keys JOIN baileys_account_numbers USING (account_id) ORDER BY 1, 2, 3, 4`
+	]
+])
 
 /**
  * A checkpoint copies pages of every account and stops all of them meanwhile.
@@ -804,13 +818,13 @@ const isInTransaction = (db: SqliteConnection): boolean | 'ours' => {
 }
 
 const prepareStoreStatements = (db: SqliteConnection) => ({
-	loadAccount: db.prepare('SELECT value, source FROM baileys_accounts WHERE account_id = ?'),
+	loadAccount: db.prepare('SELECT value, source FROM baileys_creds WHERE account_id = ?'),
 	saveCreds: db.prepare(
-		'INSERT INTO baileys_accounts (account_id, value) VALUES (?, ?) ON CONFLICT(account_id) DO UPDATE SET value = excluded.value'
+		'INSERT INTO baileys_creds (account_id, value) VALUES (?, ?) ON CONFLICT(account_id) DO UPDATE SET value = excluded.value'
 	),
-	importCreds: db.prepare('INSERT INTO baileys_accounts (account_id, value, source) VALUES (?, ?, ?)'),
-	deleteCreds: db.prepare('DELETE FROM baileys_accounts WHERE account_id = ?'),
-	listAccounts: db.prepare('SELECT account_id FROM baileys_accounts ORDER BY account_id'),
+	importCreds: db.prepare('INSERT INTO baileys_creds (account_id, value, source) VALUES (?, ?, ?)'),
+	deleteCreds: db.prepare('DELETE FROM baileys_creds WHERE account_id = ?'),
+	listAccounts: db.prepare('SELECT account_id FROM baileys_creds ORDER BY account_id'),
 	get: db.prepare('SELECT value FROM baileys_keys WHERE account = ? AND area = ? AND type = ? AND id = ?'),
 	getMany: db.prepare(
 		`SELECT id, value FROM baileys_keys WHERE account = ? AND area = ? AND type = ? AND id IN (${ID_PLACEHOLDERS})`
@@ -828,21 +842,6 @@ const prepareStoreStatements = (db: SqliteConnection) => ({
 		`SELECT id FROM baileys_keys WHERE account = ? AND area = ? AND type = ? AND id >= ? ORDER BY id LIMIT ${LIST_PAGE_SIZE}`
 	)
 })
-
-/** Reads page by page, because better-sqlite3 refuses changes by any account while a query is still open. */
-function* readPages<Row extends { id: string }>(readFrom: (id: string) => Iterable<unknown>): Generator<Row> {
-	let last: string | undefined
-	while (true) {
-		const rows = [...readFrom(last ?? '')] as Row[]
-		for (const row of rows) {
-			// a page starts with the last record of the one before
-			if (row.id !== last) yield row
-		}
-
-		if (rows.length < LIST_PAGE_SIZE) return
-		last = rows[rows.length - 1]!.id
-	}
-}
 
 /**
  * The number that stands for an account in the key table, if it has one. It is never deleted, not even with the account:
@@ -863,52 +862,50 @@ const takeNumber = (db: SqliteConnection, accountId: string): number => {
 	return findNumber(db, accountId)!
 }
 
-/** Copies the keys out of the table of an earlier revision and drops it. */
-const moveOldKeys = (db: SqliteConnection): void => {
-	const from = db
-		.prepare(`SELECT DISTINCT account_id, type FROM ${OLD_KEY_TABLE} ORDER BY account_id, type`)
-		.iterate() as Iterable<{ account_id: string; type: string }>
-	// bytes in the old table were never valid, and as text they are refused as before
-	const page = db.prepare(
-		`SELECT id, CAST(value AS TEXT) AS value FROM ${OLD_KEY_TABLE} WHERE account_id = ? AND type = ? AND id >= ? ORDER BY id LIMIT ${LIST_PAGE_SIZE}`
-	)
-	const { set } = prepareStoreStatements(db)
-	const count = (table: string) => (db.prepare(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n
-	const expected = count('baileys_keys') + count(OLD_KEY_TABLE)
-	for (const { account_id: accountId, type } of [...from]) {
-		const number = takeNumber(db, accountId)
-		const rows = readPages<{ id: string; value: string }>(id => page.iterate(accountId, type, id))
-		for (const { id, value } of rows) set.run(number, ...placeOf(type), id, toStored(type, value))
+/**
+ * Creates the tables, and moves what an earlier revision saved into them. All of it happens or nothing. A process that
+ * still runs such a revision fails from then on, also when it saves credentials: it would go on with a login whose keys
+ * change elsewhere. A view in place of each old table keeps it from creating them again.
+ */
+const prepareStoreSchema = async (db: SqliteConnection, dbPath: string): Promise<void> => {
+	const names = ['baileys_keys', ...OLD_TABLES.keys()].map(name => `'${name}'`).join()
+	const select = db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (${names})`)
+	/** The old tables that are left, none for a new file, or `undefined` when the file is ready. */
+	const findOld = (): string[] | undefined => {
+		const found = ([...select.iterate()] as { name: string }[]).map(({ name }) => name)
+		const old = found.filter(name => OLD_TABLES.has(name))
+		// the new tables are created together, so one of them stands for all
+		return old.length === 0 && found.length > 0 ? undefined : old
 	}
 
-	// such as two broken IDs that are the same text for JavaScript
-	if (count('baileys_keys') !== expected) {
-		throw new Error(`Not all keys could be moved out of ${OLD_KEY_TABLE}, so nothing was changed`)
-	}
-
-	db.exec(`DROP TABLE ${OLD_KEY_TABLE}`)
-}
-
-/** Creates the tables, and moves the keys of an earlier revision into them. All of it happens or nothing. */
-const prepareStoreSchema = async (db: SqliteConnection): Promise<void> => {
-	const oldTable = () =>
-		db.prepare('SELECT type FROM sqlite_master WHERE name = ?').get(OLD_KEY_TABLE) as { type: string } | undefined
 	const prepare = db.immediateTransaction(() => {
 		// another process may have been faster
-		const old = oldTable()
-		if (old?.type === 'view') return
+		const old = findOld()
+		if (!old) return
 		db.exec(CREATE_STORE_SCHEMA_SQL)
-		if (old) moveOldKeys(db)
-		db.exec(CREATE_OLD_TABLE_STAND_IN_SQL)
+		for (const name of old) {
+			db.exec(OLD_TABLES.get(name)!)
+			db.exec(`DROP TABLE ${name}`)
+			db.exec(`CREATE VIEW ${name} AS SELECT 'This was moved to the other baileys_ tables' AS note`)
+		}
 	})
 	const deadline = performance.now() + MOVE_MAX_WAIT_MS
-	// it is created last, so then the file is ready, and opening it doesn't have to wait for other processes
-	while (oldTable()?.type !== 'view') {
+	// finding out doesn't have to wait for other processes
+	for (let old = findOld(); old; old = findOld()) {
 		try {
 			prepare(undefined)
 		} catch (err) {
+			if (old.length === 0) throw err
 			// each try waits for `busy_timeout`, which is too short when another process moves the keys of many accounts
-			if (!isLocked(err) || !oldTable() || performance.now() >= deadline) throw err
+			if (!isLocked(err) || performance.now() >= deadline) {
+				throw withCause(
+					`${dbPath} was made by an earlier revision of Baileys. It has to be converted once, and that failed: ` +
+						`${errorMessage(err)}. Nothing was changed. The file, the -wal and -shm files next to it and their folder ` +
+						'have to be writable, and the disk needs free space for three more copies of the file.',
+					err
+				)
+			}
+
 			await delay(LOCK_RETRY_MS)
 		}
 	}
@@ -1110,7 +1107,7 @@ export async function openSqliteAuthStore(opts: {
 		await enableWal(db)
 		db.exec('PRAGMA synchronous = NORMAL')
 		db.exec(`PRAGMA wal_autocheckpoint = ${STORE_CHECKPOINT_PAGES}`)
-		await prepareStoreSchema(db)
+		await prepareStoreSchema(db, dbPath)
 		return makeSqliteAuthStore(db, dbPath)
 	} catch (err) {
 		db.close()
@@ -1225,17 +1222,24 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 			return encoded
 		}
 
+		/** Reads page by page, because better-sqlite3 refuses changes by any account while a query is still open. */
 		function* pages<Row extends { id: string }>(statement: SqliteStatement, type: string): Generator<Row> {
 			assertOpen()
 			const number = numberOf(account, accountId)
 			if (number === undefined) return
-			const rows = readPages<Row>(id => {
+			const place = placeOf(type)
+			let last: string | undefined
+			while (true) {
 				assertOpen()
-				return statement.iterate(number, ...placeOf(type), id)
-			})
-			for (const row of rows) {
-				assertOpen()
-				yield row
+				const rows = [...statement.iterate(number, ...place, last ?? '')] as Row[]
+				for (const row of rows) {
+					assertOpen()
+					// a page starts with the last record of the one before
+					if (row.id !== last) yield row
+				}
+
+				if (rows.length < LIST_PAGE_SIZE) return
+				last = rows[rows.length - 1]!.id
 			}
 		}
 

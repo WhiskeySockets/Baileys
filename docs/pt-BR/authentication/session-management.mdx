@@ -71,7 +71,7 @@ sock.ev.on('creds.update', saveCreds)
 | --- | --- |
 | `account(id)` | Abre uma conta, ou começa uma nova que precisa ser pareada. |
 | `listAccounts()` | Retorna os IDs das contas com credenciais salvas. |
-| `deleteAccount(id)` | Exclui uma conta e todas as chaves dela. Estados que este store tem abertos recusam qualquer chamada a partir daí. Outro store ou processo com a mesma conta não percebe. |
+| `deleteAccount(id)` | Exclui uma conta e todas as chaves dela. Só o ID dela fica no arquivo. Estados que este store tem abertos recusam qualquer chamada a partir daí. Outro store ou processo com a mesma conta não percebe. |
 | `importAccount({ dbPath, accountId })` | Copia uma conta do arquivo próprio dela. Veja [Mover uma conta para um store](#mover-uma-conta-para-um-store). |
 | `close()` | Fecha o arquivo para todas as contas. |
 
@@ -88,6 +88,15 @@ As contas também compartilham os problemas: um arquivo danificado afeta todas. 
 </Warning>
 
 Se uma alteração falhar e o SQLite não conseguir desfazê-la, o store recusa todas as chamadas seguintes. Feche-o, abra um novo e reconecte as suas contas.
+
+`state.keys.list()` e `listIds()` ficam mais lentos quanto mais mensagens uma conta tem, porque os segredos das mensagens são salvos ao lado das sessões dela.
+
+Se um commit anterior do `master` criou o arquivo, `openSqliteAuthStore()` o converte uma vez. Nenhuma versão publicada criou arquivos assim. Antes, pare todos os processos que usam o arquivo e faça um backup dele:
+
+- O commit anterior não consegue mais usar as contas do arquivo depois disso. Um processo que ainda tem o arquivo aberto falha em toda leitura e gravação.
+- O arquivo e a pasta dele precisam permitir gravação. O disco precisa de espaço livre para mais três cópias do arquivo.
+- Nada mais roda no seu processo durante a conversão. Se ela falhar, o arquivo fica como estava.
+- No começo o arquivo fica maior. O espaço liberado é reutilizado, e as chaves ocupam menos espaço depois de salvas de novo.
 
 ### Mover uma conta para um store
 

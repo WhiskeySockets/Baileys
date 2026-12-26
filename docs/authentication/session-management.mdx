@@ -71,7 +71,7 @@ sock.ev.on('creds.update', saveCreds)
 | --- | --- |
 | `account(id)` | Opens an account, or starts a new one that has to be paired. |
 | `listAccounts()` | Returns the IDs of the accounts with saved credentials. |
-| `deleteAccount(id)` | Deletes an account and all its keys. States that this store has open refuse every call from then on. Another store or process with the same account doesn't notice. |
+| `deleteAccount(id)` | Deletes an account and all its keys. Only its ID stays in the file. States that this store has open refuse every call from then on. Another store or process with the same account doesn't notice. |
 | `importAccount({ dbPath, accountId })` | Copies an account from its own file. See [Move an account into a store](#move-an-account-into-a-store). |
 | `close()` | Closes the file for all accounts. |
 
@@ -88,6 +88,15 @@ The accounts also share their problems: a damaged file affects all of them. Keep
 </Warning>
 
 If a change fails and SQLite can't undo it, the store refuses every call after it. Close it, open a new one, and reconnect your accounts.
+
+`state.keys.list()` and `listIds()` get slower the more messages an account has, because the secrets of its messages are saved next to its sessions.
+
+If an earlier commit from `master` made the file, `openSqliteAuthStore()` converts it once. No release made such files. Stop every process that uses the file first, and back it up:
+
+- The earlier commit can't use the accounts in the file afterwards. A process that still has the file open fails with every read and save.
+- The file and its folder have to be writable. The disk needs free space for three more copies of the file.
+- Nothing else in your process runs during the conversion. If it fails, the file stays as it was.
+- The file is larger at first. The freed space is used again, and the keys take less of it once they have been saved again.
 
 ### Move an account into a store
 

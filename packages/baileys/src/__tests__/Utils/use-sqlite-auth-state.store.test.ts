@@ -43,6 +43,8 @@ const openRaw = async (driver: SqliteAuthStateDriver, path: string) => {
 	}
 }
 
+type Raw = Awaited<ReturnType<typeof openRaw>>
+
 const bytes = (fill: number, length = 32) => Buffer.alloc(length, fill)
 
 /** One record of every type Baileys stores. */
@@ -176,7 +178,7 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 
 	it('lists and deletes accounts', async () => {
 		const store = await openStore()
-		const ids = ["x' OR '1'='1", '"; DROP TABLE baileys_accounts; --', '%', 'A', 'a', 'konto-ü-😀']
+		const ids = ["x' OR '1'='1", '"; DROP TABLE baileys_creds; --', '%', 'A', 'a', 'konto-ü-😀']
 		const accounts = await Promise.all(ids.map(id => store.account(id)))
 		expect(await store.listAccounts()).toEqual([])
 		for (const account of accounts) {
@@ -570,7 +572,7 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 			await a.saveCreds()
 			a.close()
 			const raw = await openRaw(driver, shared())
-			raw.db.exec("UPDATE baileys_accounts SET value = '{broken'")
+			raw.db.exec("UPDATE baileys_creds SET value = '{broken'")
 			raw.close()
 			await expect(store.account('a')).rejects.toThrow()
 			await b.saveCreds()
@@ -638,17 +640,28 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 		})
 	})
 
-	describe('a file of a revision between 7.3.1 and this one', () => {
-		// both as that revision had them
+	describe('a file of the first revisions with this store', () => {
+		// both as those revisions had them
 		const OLD_SCHEMA = `
 			CREATE TABLE IF NOT EXISTS baileys_accounts (account_id TEXT PRIMARY KEY, value TEXT NOT NULL, source TEXT);
 			CREATE TABLE IF NOT EXISTS baileys_account_keys (
 				account_id TEXT NOT NULL, type TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL,
 				PRIMARY KEY (account_id, type, id)
 			);`
-		const OLD_QUERY = 'SELECT value FROM baileys_account_keys WHERE account_id = ? AND type = ? AND id = ?'
-		const count = (raw: Awaited<ReturnType<typeof openRaw>>, table: string) =>
-			raw.row(`SELECT count(*) AS n FROM ${table}`).n
+		const prepareOld = ({ db }: Raw) => ({
+			loadCreds: db.prepare('SELECT value FROM baileys_accounts WHERE account_id = ?'),
+			saveCreds: db.prepare(
+				'INSERT INTO baileys_accounts (account_id, value) VALUES (?, ?) ON CONFLICT(account_id) DO UPDATE SET value = excluded.value'
+			),
+			get: db.prepare('SELECT value FROM baileys_account_keys WHERE account_id = ? AND type = ? AND id = ?'),
+			set: db.prepare(
+				'INSERT INTO baileys_account_keys (account_id, type, id, value) VALUES (?, ?, ?, ?) ON CONFLICT(account_id, type, id) DO UPDATE SET value = excluded.value'
+			)
+		})
+		const count = (raw: Raw, table: string) => raw.row(`SELECT count(*) AS n FROM ${table}`).n
+		/** Everything in the file except for indexes. */
+		const tablesOf = (raw: Raw) =>
+			raw.row("SELECT group_concat(name) AS names FROM (SELECT name FROM sqlite_master WHERE type <> 'index')").names
 
 		const makeOldFile = async (more: [type: string, id: string, value: unknown][] = []) => {
 			const raw = await openRaw(driver, shared())
@@ -700,17 +713,16 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 			await makeOldFile()
 			class Stopped extends (await loadDriver(driver)) {
 				override exec(sql: string) {
-					if (sql.startsWith('DROP TABLE')) throw new Error('stopped')
+					// the last step
+					if (sql.startsWith('CREATE VIEW baileys_account_keys')) throw new Error('stopped')
 					return super.exec(sql)
 				}
 			}
 			useDatabase(Stopped)
-			await expect(openStore()).rejects.toThrow('stopped')
+			await expect(openStore()).rejects.toThrow(/converted once, and that failed: stopped. Nothing was changed/)
 			Object.assign(sqliteDriverLoaders, { [driver]: load })
 			const raw = await openRaw(driver, shared())
-			expect(raw.row("SELECT group_concat(name) AS names FROM sqlite_master WHERE type <> 'index'").names).toBe(
-				'baileys_accounts,baileys_account_keys'
-			)
+			expect(tablesOf(raw)).toBe('baileys_accounts,baileys_account_keys')
 			expect(count(raw, 'baileys_account_keys')).toBe(1211)
 			raw.close()
 			const store = await openStore()
@@ -718,17 +730,65 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 			store.close()
 		})
 
-		it('is not taken over when keys would be lost', async () => {
+		it('keeps each record as it was, until it is saved again', async () => {
+			// the IDs are broken Unicode, and the same text for JavaScript
 			await makeOldFile()
 			const raw = await openRaw(driver, shared())
-			// broken Unicode, so both have the same ID for JavaScript
 			for (const id of ['80', '81']) {
-				raw.db.exec(`INSERT INTO baileys_account_keys VALUES ('a', 'session', CAST(X'${id}' AS TEXT), '1')`)
+				raw.db.exec(`INSERT INTO baileys_account_keys VALUES ('a', 'session', CAST(X'${id}' AS TEXT), '${id}')`)
 			}
 
-			await expect(openStore()).rejects.toThrow(/Not all keys could be moved.*nothing was changed/)
-			expect(count(raw, 'baileys_account_keys')).toBe(1213)
+			const store = await openStore()
+			const stored = (id: string) =>
+				raw.row(
+					`SELECT group_concat(typeof(value) || ' ' || hex(CAST(id AS BLOB)), ',') AS found FROM baileys_keys
+						WHERE type = 's' AND CAST(id AS BLOB) IN (${id})`
+				).found
+			expect(count(raw, 'baileys_keys')).toBe(1213)
+			expect(stored("X'80', X'81'")).toBe('text 80,text 81')
+			expect(stored("CAST('peer_1.0' AS BLOB)")).toMatch(/^text /)
+			await saveSession(await store.account('a'), 'peer_1.0', 1)
+			expect(stored("CAST('peer_1.0' AS BLOB)")).toMatch(/^blob /)
 			raw.close()
+			store.close()
+		})
+
+		it('is refused when an account is in the new tables too, as only one of the logins can be right', async () => {
+			const store = await openStore()
+			const a = await store.account('a')
+			a.state.creds.advSecretKey = 'new login'
+			await a.saveCreds()
+			await saveSession(a, 'p', 1)
+			store.close()
+			await makeOldFile()
+			await expect(openStore()).rejects.toThrow(
+				/UNIQUE constraint failed: baileys_creds.account_id. Nothing was changed/
+			)
+			const raw = await openRaw(driver, shared())
+			expect([count(raw, 'baileys_account_keys'), count(raw, 'baileys_keys')]).toEqual([1211, 1])
+			// without that login, both are put together
+			raw.db.exec('DELETE FROM baileys_accounts')
+			raw.close()
+			const again = await openStore()
+			const [a2, b] = [await again.account('a'), await again.account('b')]
+			expect(a2.state.creds.advSecretKey).toBe('new login')
+			expect(await firstByteOf(a2, 'p')).toBe(1)
+			await expectEveryType(a2)
+			expect(await collect(b.state.keys.listIds!('lid-mapping'))).toHaveLength(600)
+			again.close()
+		})
+
+		// root may write to it anyway
+		const itReadOnly = isWindows || process.getuid?.() === 0 ? it.skip : it
+		itReadOnly('gives an error that says what to do when it is read-only', async () => {
+			await makeOldFile()
+			await fs.chmod(shared(), 0o444)
+			await expect(openStore()).rejects.toThrow(/converted once.*readonly database.*have to be writable/)
+			// SQLite made some of them just now, with the same permissions
+			for (const name of readdirSync(dir)) await fs.chmod(file(name), 0o644)
+			const store = await openStore()
+			await expectEveryType(await store.account('a'))
+			store.close()
 		})
 
 		it('waits for another process that is moving many keys', async () => {
@@ -752,12 +812,43 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 			store.close()
 		})
 
-		it('is refused by that revision from then on, as a login without its keys would break', async () => {
+		it('is refused by those revisions from then on, also by a process that has it open', async () => {
 			await makeOldFile()
+			const raw = await openRaw(driver, shared())
+			const old = prepareOld(raw)
+			expect(old.loadCreds.get('a')).toBeDefined()
+			const store = await openStore()
+			// a login without its keys would break, and so would one that two processes change
+			expect(() => old.get.get('a', 'session', 'peer_1.0')).toThrow(/no such column/)
+			expect(() => old.set.run('a', 'session', 'peer_1.0', '1')).toThrow(/view/)
+			expect(() => old.loadCreds.get('a')).toThrow(/no such column/)
+			for (const id of ['a', 'new']) expect(() => old.saveCreds.run(id, '{}')).toThrow(/view/)
+			// opening it again
+			raw.db.exec(OLD_SCHEMA)
+			expect(() => prepareOld(raw)).toThrow(/no such column/)
+			raw.close()
+			expect((await store.account('a')).state.creds.advSecretKey).toBe('login')
+			await expectEveryType(await store.account('a'))
+			store.close()
+		})
+
+		it('only has something in place of the old tables if it had them', async () => {
 			;(await openStore()).close()
 			const raw = await openRaw(driver, shared())
-			raw.db.exec(OLD_SCHEMA)
-			expect(() => raw.db.prepare(OLD_QUERY).get('a', 'session', 'peer_1.0')).toThrow(/no such column/)
+			expect(tablesOf(raw)).toBe('baileys_creds,baileys_account_numbers,baileys_keys')
+			raw.close()
+		})
+
+		it.each(['new', 'converted'])('is opened while another process writes to it, once it is %s', async kind => {
+			if (kind === 'converted') await makeOldFile()
+			;(await openStore()).close()
+			const raw = await openRaw(driver, shared())
+			raw.db.exec('BEGIN IMMEDIATE')
+			const started = performance.now()
+			;(await openStore()).close()
+			// it would wait for 5 seconds
+			expect(performance.now() - started).toBeLessThan(4000)
+			raw.db.exec('COMMIT')
 			raw.close()
 		})
 	})
