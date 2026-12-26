@@ -242,6 +242,56 @@ describe('socket waiters and close lifecycle', () => {
 		}
 	})
 
+	describe.each(['disconnect', 'destroy'] as const)('%s()', how => {
+		it.each(['before the first connection', 'after a connection ended'])('ends a wait that started %s', async start => {
+			const { state, clear } = await makeSession()
+			const sock = makeSocket({
+				...DEFAULT_CONNECTION_CONFIG,
+				auth: state,
+				autoConnect: false,
+				defaultQueryTimeoutMs: undefined
+			})
+			try {
+				if (start === 'after a connection ended') {
+					sock.connect().catch(() => {})
+					await sock.disconnect()
+				}
+
+				const waiting = sock.waitForMessage('early-tag')
+				const reason = new Error('stopped by the app')
+				void sock[how](reason)
+				await expect(raceTimeout(waiting)).rejects.toBe(reason)
+				expect(sock.ws.listenerCount('TAG:early-tag')).toBe(0)
+			} finally {
+				await sock.destroy()
+				await clear()
+			}
+		})
+	})
+
+	it('gives an error, not the close code, to a wait that started while the connection closes', async () => {
+		const { state, clear } = await makeSession()
+		const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false })
+		const ws = sock.ws as unknown as FakeSocketClient
+		ws.close = async () => {
+			await new Promise(resolve => setTimeout(resolve, 10))
+			ws.state = 'closed'
+			ws.emit('close', 1005)
+		}
+
+		try {
+			sock.connect().catch(() => {})
+			void sock.disconnect()
+			await expect(raceTimeout(sock.waitForMessage('late-tag'))).rejects.toMatchObject({
+				message: 'Connection Closed',
+				output: { statusCode: DisconnectReason.connectionClosed }
+			})
+		} finally {
+			await sock.destroy()
+			await clear()
+		}
+	})
+
 	it('does not let a stale CB:success mark a destroyed or newer connection open', async () => {
 		const { state, clear } = await makeSession()
 		state.creds.me = { id: '15550000001:1@s.whatsapp.net', name: 'Test' }
