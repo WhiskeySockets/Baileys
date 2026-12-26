@@ -172,7 +172,7 @@ The socket also exposes the pieces the high-level methods are built on. Most app
 | Member | What it does |
 |---|---|
 | `createParticipantNodes(jids, message, ...)` | Encrypts a message for each device and returns the nodes that carry it. `relayMessage` uses it. |
-| `learnLIDMappings(pairs, options?)` | Saves which phone numbers and LIDs belong together, and moves the encryption sessions to the LID. With `{ inTurn: true }`, all sockets of the process take turns to save them after more urgent work. Use it for long lists that many sockets get at once. It fails if the socket ends before the pairs are saved. |
+| `learnLIDMappings(pairs, options?)` | Saves which phone numbers and LIDs belong together, and moves the encryption sessions to the LID. With `{ inTurn: true }`, all sockets of the process take turns to save them after more urgent work. Use it for long lists that many sockets get at once. If the socket ends, lists that still wait for their turn are not saved and the call fails. A save that has started goes on. |
 | `issuePrivacyTokens(jids, timestamp?)` | Sends the privacy tokens that let people see your profile and answer you. Baileys sends them when they are due. |
 | `sendPeerDataOperationMessage(request)` | Sends your phone a request. `fetchMessageHistory` and `requestPlaceholderResend` are built on it. |
 | `groupSenderKeys` | Tracks which devices have your group keys, and replaces the keys when members leave. |

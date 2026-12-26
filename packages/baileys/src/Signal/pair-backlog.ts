@@ -29,6 +29,9 @@ const haveCommon = (a: Set<string>, b: Set<string>) => {
 	return false
 }
 
+const closedError = () =>
+	new Boom('Socket ended before the pairs were saved', { statusCode: DisconnectReason.connectionClosed })
+
 /** What runs for a save, like the move of a session, must not wait for that save. */
 const inSave = new AsyncLocalStorage<{ backlog: PairBacklog; isDone: boolean }>()
 
@@ -69,6 +72,7 @@ export class PairBacklog {
 
 	/** Saves the pairs in turn. Returns when they are saved, and throws if they can't be or if the socket ends before. */
 	add(pairs: LIDMapping[]): Promise<void> {
+		if (this.isClosed) return Promise.reject(closedError())
 		// `settle` would not find a device
 		if (!pairs.every(({ pn, lid }) => isPlain(pn) && isPlain(lid))) return this.saveNow(pairs)
 
@@ -79,8 +83,7 @@ export class PairBacklog {
 			saved.push(new Promise(end => this.waiting.push({ pairs: part, since, saves: [], end })))
 		}
 
-		if (this.isClosed) this.close()
-		else if (!this.isTakingTurns) void this.takeTurns()
+		if (!this.isTakingTurns) void this.takeTurns()
 		return Promise.all(saved).then(() => {})
 	}
 
@@ -121,10 +124,7 @@ export class PairBacklog {
 	/** Forgets what waits for a turn. */
 	close() {
 		this.isClosed = true
-		const error = new Boom('Socket ended before the pairs were saved', {
-			statusCode: DisconnectReason.connectionClosed
-		})
-		for (const { end } of this.waiting.splice(0)) end(Promise.reject(error))
+		for (const { end } of this.waiting.splice(0)) end(Promise.reject(closedError()))
 	}
 
 	private async takeTurns() {

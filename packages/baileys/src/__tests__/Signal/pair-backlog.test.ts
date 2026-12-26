@@ -390,9 +390,12 @@ describe('pairs that are saved in turn', () => {
 		await older
 	})
 
-	it('are neither saved nor waited for if they come after the store has closed', async () => {
+	it.each([
+		['a list', pairs(1_000, 300)],
+		['a list with a device', [pair('100:3', 900), pair(101, 901)]]
+	])('are neither saved nor waited for if they come after the store has closed: %s', async (_name, some) => {
 		store.close()
-		await expect(add(pairs(1_000, 300))).rejects.toThrow('Socket ended before the pairs were saved')
+		await expect(add(some)).rejects.toThrow('Socket ended before the pairs were saved')
 		for (let i = 0; i < 5; i++) await nextPass()
 		expect(saves).toEqual([])
 	})
