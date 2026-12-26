@@ -401,6 +401,24 @@ describe('socket waiters and close lifecycle', () => {
 		})
 	})
 
+	it.each([
+		['destroy', 'Socket destroyed'],
+		['disconnect', 'Disconnected'],
+		['end', 'Connection Closed']
+	] as const)('ends a waitForMessage from before connect() with %s()', async (method, message) => {
+		const { state, clear } = await makeSession()
+		const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false })
+		try {
+			const failure = raceTimeout(sock.waitForMessage('early-tag')).catch(err => err)
+			await sock[method](undefined)
+			expect(await failure).toMatchObject({ message, output: { statusCode: 428 } })
+			expect(sock.ws.listenerCount('TAG:early-tag')).toBe(0)
+		} finally {
+			await sock.destroy()
+			await clear()
+		}
+	})
+
 	it('lets waitForMessage start before a manual connect()', async () => {
 		const { state, clear } = await makeSession()
 		const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false })

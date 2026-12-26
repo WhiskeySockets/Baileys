@@ -1264,6 +1264,8 @@ export const makeSocket = (config: SocketConfig) => {
 	const closeConnection = async (error: Error | undefined, initiatedBy: DisconnectInitiator) => {
 		if (closed) {
 			logger.trace({ trace: error?.stack }, 'connection already closed')
+			// a wait can start before connect(), or while there is no connection
+			failWaits(responseWaits, error)
 			return false
 		}
 
@@ -1351,8 +1353,6 @@ export const makeSocket = (config: SocketConfig) => {
 	 * With `autoConnect` (the default) this destroys the socket, as in every release so far.
 	 */
 	const onConnectionEnd = async (error: Error | undefined, initiatedBy: DisconnectInitiator) => {
-		// here too, as a wait can start before connect(), when there is no connection to close yet
-		failWaits(responseWaits, error)
 		if (autoConnect) {
 			return end(error)
 		}
