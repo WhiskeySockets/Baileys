@@ -21,7 +21,12 @@ import {
 } from 'baileys'
 import type { DeviceKeyPolicy, HostCallKeys, HostDeviceKey, RelayDialer, VoipHost } from './host.js'
 
-export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost {
+export function createVoipHost(
+	sock: WASocket,
+	dialRelay: RelayDialer,
+	/** Edits a stanza the engine built, before it is sent. */
+	rewrite?: (node: BinaryNode) => void
+): VoipHost {
 	const { authState, signalRepository, ws } = sock
 	const { lidMapping } = signalRepository
 
@@ -164,7 +169,9 @@ export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost
 		issueToken: jid => issueTcTokenIfNeeded(sock, jid),
 
 		async sendNode(bytes) {
-			await sock.sendNode(await decodeBinaryNode(Buffer.from(bytes)))
+			const node = await decodeBinaryNode(Buffer.from(bytes))
+			rewrite?.(node)
+			await sock.sendNode(node)
 		},
 
 		watchAck(id) {
@@ -209,6 +216,21 @@ export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost
 	}
 }
 
+/** The two offers of a voice chat, which share one call id. */
+export type VoiceChatStage = 'wave' | 'invite'
+
+/**
+ * A voice chat is a lightweight group call, offered twice under one call id: first to every member
+ * as a `wave`, then, once someone in the chat rings you, as an `invite` marked joinable. WhatsApp
+ * answers an accept of the wave with error 403.
+ */
+export function voiceChatOffer(node: BinaryNode): { callId: string; stage: VoiceChatStage } | undefined {
+	const offer = Array.isArray(node.content) ? node.content.find(child => child.tag === 'offer') : undefined
+	const callId = offer?.attrs['call-id']
+	if (!offer || !callId || offer.attrs.lightweight !== '1') return undefined
+	return { callId, stage: offer.attrs.joinable === '1' ? 'invite' : 'wave' }
+}
+
 /** Who sends the `<ack>` for a call stanza: Baileys' generic one, or the engine's typed one. */
 export type CallStanzaAck = 'baileys' | 'handled'
 
@@ -234,7 +256,7 @@ const installedHandlers = new WeakMap<WASocket, CallStanzaHook>()
  */
 export function tapCallStanzas(
 	sock: WASocket,
-	onNode: (encoded: Uint8Array) => CallStanzaAck | void | Promise<CallStanzaAck | void>
+	onNode: (encoded: Uint8Array, node: BinaryNode) => CallStanzaAck | void | Promise<CallStanzaAck | void>
 ): () => void {
 	const report = (err: unknown) =>
 		sock.onUnexpectedError(err instanceof Error ? err : new Error(String(err)), 'forwarding a call stanza')
@@ -243,7 +265,7 @@ export function tapCallStanzas(
 	if (hookable.setCallStanzaHandler) {
 		const handler: CallStanzaHook = async node => {
 			try {
-				return { ack: (await onNode(encodeBinaryNode(node))) === 'handled' ? 'handled' : 'baileys' }
+				return { ack: (await onNode(encodeBinaryNode(node), node)) === 'handled' ? 'handled' : 'baileys' }
 			} catch (err) {
 				report(err)
 				return { ack: 'baileys' }
@@ -260,7 +282,7 @@ export function tapCallStanzas(
 
 	const listener = (node: BinaryNode) => {
 		try {
-			const result = onNode(encodeBinaryNode(node))
+			const result = onNode(encodeBinaryNode(node), node)
 			if (result instanceof Promise) result.catch(report)
 		} catch (err) {
 			report(err)

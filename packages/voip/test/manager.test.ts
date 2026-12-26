@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { test } from 'node:test'
-import type { BinaryNode, WASocket } from 'baileys'
+import { type BinaryNode, encodeBinaryNode, type WASocket } from 'baileys'
 import { CallStatus } from '../src/call.js'
-import { CallManager, type IncomingCall } from '../src/manager.js'
+import type { VoipHost } from '../src/host.js'
+import { CallManager, type IncomingCall, type VoiceChat } from '../src/manager.js'
 import type { VoipEngine } from '../src/wasm.js'
 import type { WireCall, WireIngested } from '../src/wire.js'
 import { FakeWasmCall, flush } from './fake-wasm.js'
@@ -14,6 +15,7 @@ class FakeEngine {
 	readonly results: WireIngested[] = []
 	readonly calls: unknown[][] = []
 	readonly created: FakeWasmCall[] = []
+	host: VoipHost | undefined
 
 	private created_(id: string): FakeWasmCall {
 		const call = new FakeWasmCall()
@@ -35,6 +37,16 @@ class FakeEngine {
 
 	async groupCall(targets: string[], group: string | undefined, video: boolean, fps?: number) {
 		this.calls.push(['groupCall', targets, group, video, fps])
+		// Like the real engine, the offer leaves through the host.
+		if (group) {
+			const offer: BinaryNode = {
+				tag: 'call',
+				attrs: { id: 'offer-1', to: group },
+				content: [{ tag: 'offer', attrs: { 'call-id': 'group-1', 'group-jid': group } }]
+			}
+			await this.host?.sendNode(encodeBinaryNode(offer))
+		}
+
 		return this.created_('group-1')
 	}
 
@@ -80,8 +92,12 @@ function setup() {
 	const ws = Object.assign(new EventEmitter(), { isOpen: true })
 	const ev = new EventEmitter()
 	const hook: { handler?: Hook } = {}
+	const sent: BinaryNode[] = []
 	const sock = {
 		ws,
+		async sendNode(node: BinaryNode) {
+			sent.push(node)
+		},
 		ev,
 		authState: { creds: {} },
 		signalRepository: { lidMapping: {} },
@@ -99,18 +115,21 @@ function setup() {
 				throw new Error('no relay')
 			}
 		},
-		() => engine as unknown as VoipEngine
+		host => {
+			engine.host = host
+			return engine as unknown as VoipEngine
+		}
 	)
 	const errors: unknown[] = []
 	manager.on('error', error => errors.push(error))
 	/** Feeds one stanza through Baileys' hook, the engine answering with `result`. */
-	const feed = (result: Partial<WireIngested>) => {
+	const feed = (result: Partial<WireIngested>, node: BinaryNode = { tag: 'call', attrs: { id: 'stanza' } }) => {
 		engine.results.push({ ack: 'host', notices: [], controls: [], ...result })
 		assert.ok(hook.handler, 'the manager registered a call stanza handler')
-		return hook.handler({ tag: 'call', attrs: { id: 'stanza' } })
+		return hook.handler(node)
 	}
 
-	return { manager, engine, feed, ev, errors }
+	return { manager, engine, feed, ev, errors, sent }
 }
 
 const offer = (callId: string, extra: Partial<WireCall['action']> = {}, wire: Partial<WireCall> = {}): WireCall => ({
@@ -399,4 +418,166 @@ test('answering a voice offer with video keeps it ringing; an engine failure end
 	}
 	await assert.rejects(incoming!.accept(), /answer setup/)
 	assert.equal(manager.ringing.size, 0)
+})
+
+const chatGroup = '120363@g.us'
+
+/** The `<call>` stanza of a voice chat offer: a lightweight group offer, joinable once it invites us. */
+const voiceChatNode = (callId: string, joinable: boolean): BinaryNode => ({
+	tag: 'call',
+	attrs: { id: 'stanza' },
+	content: [
+		{
+			tag: 'offer',
+			attrs: { 'call-id': callId, lightweight: '1', ...(joinable ? { joinable: '1' } : {}) }
+		}
+	]
+})
+
+const voiceChatWire = (callId: string): WireCall => offer(callId, { group_jid: chatGroup })
+
+test('a voice chat wave is announced as voiceChat, does not ring, and is not reported missed when it ends', async () => {
+	const { manager, feed } = setup()
+	const log: unknown[] = []
+	manager.on('incoming', () => log.push('incoming'))
+	manager.on('missed', () => log.push('missed'))
+	manager.on('endedElsewhere', () => log.push('endedElsewhere'))
+	manager.on('voiceChat', (chat: VoiceChat) => log.push(['voiceChat', chat.callId, chat.groupJid, chat.creator]))
+	await feed({ call: voiceChatWire('vc-1') }, voiceChatNode('vc-1', false))
+	await feed({ call: voiceChatWire('vc-1') }, voiceChatNode('vc-1', false))
+	assert.equal(manager.ringing.size, 0)
+	await feed({
+		notices: [{ type: 'missed', from: '1234:1@lid', call_id: 'vc-1', timestamp: 1, reason: 'remote' }]
+	})
+	assert.deepEqual(log, [['voiceChat', 'vc-1', chatGroup, '1234@lid']])
+})
+
+test('the invite of a voice chat rings as an IncomingCall with isVoiceChat', async () => {
+	const { manager, feed } = setup()
+	const ringing: IncomingCall[] = []
+	manager.on('incoming', call => ringing.push(call))
+	await feed({ call: voiceChatWire('vc-1') }, voiceChatNode('vc-1', false))
+	await feed({ call: voiceChatWire('vc-1') }, voiceChatNode('vc-1', true))
+	await feed({ call: offer('plain', { group_jid: chatGroup }) })
+	assert.deepEqual(
+		ringing.map(call => [call.id, call.isVoiceChat]),
+		[
+			['vc-1', true],
+			['plain', false]
+		]
+	)
+})
+
+test('acceptVoiceChatRing waits for the ring, joins, and leaveVoiceChat hangs up', async () => {
+	const { manager, engine, feed } = setup()
+	const joining = manager.acceptVoiceChatRing(chatGroup, { timeoutMs: 1000 })
+	await feed({ call: voiceChatWire('vc-1') }, voiceChatNode('vc-1', true))
+	const call = await joining
+	assert.deepEqual(engine.calls.at(-1), ['accept', 'vc-1', false, undefined])
+	assert.equal(manager.getVoiceChat(chatGroup), call)
+	await assert.rejects(manager.acceptVoiceChatRing(chatGroup), /Already in the voice chat/)
+	assert.equal(await manager.leaveVoiceChat(chatGroup), true)
+	assert.equal(engine.created[0]!.terminateCalls, 1)
+	assert.equal(manager.getVoiceChat(chatGroup), undefined)
+	assert.equal(await manager.leaveVoiceChat(chatGroup), false)
+})
+
+test('acceptVoiceChatRing takes a ring that already came, and ignores rings of other groups', async () => {
+	const { manager, engine, feed } = setup()
+	await feed({ call: offer('other', { group_jid: '999@g.us' }) }, voiceChatNode('other', true))
+	await feed({ call: voiceChatWire('vc-1') }, voiceChatNode('vc-1', true))
+	const call = await manager.acceptVoiceChatRing(chatGroup)
+	assert.equal(call.id, 'vc-1')
+	assert.deepEqual(engine.calls.at(-1), ['accept', 'vc-1', false, undefined])
+	assert.equal(manager.ringing.has('other'), true)
+})
+
+test('acceptVoiceChatRing times out, and an abort signal stops the wait', async () => {
+	const { manager } = setup()
+	await assert.rejects(manager.acceptVoiceChatRing(chatGroup, { timeoutMs: 10 }), /Nobody rang/)
+	assert.equal(manager.listenerCount('incoming'), 0)
+
+	const controller = new AbortController()
+	const waiting = manager.acceptVoiceChatRing(chatGroup, { signal: controller.signal })
+	controller.abort(new Error('changed my mind'))
+	await assert.rejects(waiting, /changed my mind/)
+	assert.equal(manager.listenerCount('incoming'), 0)
+
+	const aborted = AbortSignal.abort(new Error('already aborted'))
+	await assert.rejects(manager.acceptVoiceChatRing(chatGroup, { signal: aborted }), /already aborted/)
+})
+
+test('destroy() and a closed socket cancel a pending acceptVoiceChatRing', async () => {
+	const first = setup()
+	const closing = first.manager.acceptVoiceChatRing(chatGroup)
+	first.ev.emit('connection.update', { connection: 'close' })
+	await assert.rejects(closing, /Connection closed/)
+
+	const second = setup()
+	const destroying = second.manager.acceptVoiceChatRing(chatGroup)
+	await second.manager.destroy()
+	await assert.rejects(destroying, /destroyed/)
+	await assert.rejects(second.manager.acceptVoiceChatRing(chatGroup), /destroyed/)
+})
+
+test('startVoiceChat marks only its own group offer lightweight', async () => {
+	const { manager, engine, sent } = setup()
+	const chat = await manager.startVoiceChat(chatGroup, ['1234@lid'])
+	assert.deepEqual(engine.calls.at(-1), ['groupCall', ['1234@lid'], chatGroup, false, undefined])
+	assert.equal(manager.getVoiceChat(chatGroup), chat)
+	const [started] = sent
+	const lightweight = (node: BinaryNode | undefined) =>
+		Array.isArray(node?.content) ? node.content.find(child => child.tag === 'offer')?.attrs.lightweight : undefined
+	assert.equal(lightweight(started), '1')
+	await chat.hangup()
+	await manager.placeGroupCall(['1234@lid'], { group: chatGroup })
+	assert.equal(lightweight(sent[1]), undefined)
+})
+
+test('startVoiceChat refuses a second chat in the same group', async () => {
+	const { manager } = setup()
+	const chat = await manager.startVoiceChat(chatGroup, ['1234@lid'])
+	await assert.rejects(manager.startVoiceChat(chatGroup, ['1234@lid']), /already running/)
+	await chat.hangup()
+	assert.equal(manager.getVoiceChat(chatGroup), undefined)
+	await manager.startVoiceChat(chatGroup, ['1234@lid'])
+})
+
+test('startVoiceChat with timeoutMs resolves once someone joins', async () => {
+	const { manager, engine } = setup()
+	const starting = manager.startVoiceChat(chatGroup, ['1234@lid'], { timeoutMs: 1000 })
+	await flush()
+	const wasm = engine.created[0]!
+	wasm.currentPhase = 'active'
+	manager.get('group-1')!.refresh()
+	const call = await starting
+	assert.equal(call.status, CallStatus.Active)
+	assert.equal(wasm.terminateCalls, 0)
+})
+
+test('startVoiceChat with timeoutMs hangs up and rejects when nobody joins', async () => {
+	const { manager, engine } = setup()
+	await assert.rejects(manager.startVoiceChat(chatGroup, ['1234@lid'], { timeoutMs: 10 }), /Nobody joined/)
+	assert.equal(engine.created[0]!.terminateCalls, 1)
+	assert.equal(manager.getVoiceChat(chatGroup), undefined)
+})
+
+test('startVoiceChat with a signal hangs up and rejects with its reason when aborted', async () => {
+	const { manager, engine } = setup()
+	const controller = new AbortController()
+	const starting = manager.startVoiceChat(chatGroup, ['1234@lid'], { signal: controller.signal })
+	await flush()
+	controller.abort(new Error('cancelled'))
+	await assert.rejects(starting, /cancelled/)
+	assert.equal(engine.created[0]!.terminateCalls, 1)
+})
+
+test('a failed startVoiceChat does not leave the group blocked', async () => {
+	const { manager, engine } = setup()
+	engine.groupCall = async () => {
+		throw new Error('group offer rejected with error 412')
+	}
+	await assert.rejects(manager.startVoiceChat(chatGroup, ['1234@lid']), /412/)
+	assert.equal(manager.getVoiceChat(chatGroup), undefined)
+	await assert.rejects(manager.startVoiceChat(chatGroup, ['1234@lid']), /412/)
 })

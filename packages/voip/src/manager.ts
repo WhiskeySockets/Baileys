@@ -1,7 +1,7 @@
-import { EventEmitter } from 'node:events'
+import { EventEmitter, once } from 'node:events'
 import type { WASocket } from 'baileys'
-import { type CallStanzaAck, createVoipHost, tapCallStanzas } from './baileys-host.js'
-import { Call, type CallKind } from './call.js'
+import { type CallStanzaAck, createVoipHost, tapCallStanzas, type VoiceChatStage, voiceChatOffer } from './baileys-host.js'
+import { Call, type CallKind, CallStatus } from './call.js'
 import type { RelayDialer, VoipHost } from './host.js'
 import { createNodeDatachannelDialer } from './relay/node.js'
 import { forwardEngineLogs, loadEngine, type VoipEngine, type WasmCall } from './wasm.js'
@@ -40,6 +40,35 @@ export interface JoinCallLinkOptions extends CallMediaOptions {
 	media?: CallMedia
 }
 
+export interface VoiceChatRingOptions {
+	/** How long to wait for someone to ring you from the voice chat. Defaults to 60 seconds. */
+	timeoutMs?: number
+	/** Stops waiting when aborted; the promise rejects with the signal's reason. */
+	signal?: AbortSignal
+}
+
+export interface StartVoiceChatOptions {
+	/**
+	 * Waits for someone to join: resolves once the call is `Active`, and hangs up and rejects when
+	 * nobody joined within this many milliseconds. Without `timeoutMs` or `signal` it resolves in
+	 * `Offering`, as soon as the offer is sent.
+	 */
+	timeoutMs?: number
+	/** Hangs up and rejects with the signal's reason when aborted before anyone joined. */
+	signal?: AbortSignal
+}
+
+/** A voice chat that is open in one of your groups. */
+export interface VoiceChat {
+	callId: string
+	/** Who started it. */
+	creator: string
+	from: string
+	groupJid: string | undefined
+	/** Who was in it when it was announced. */
+	participants: GroupCallParticipant[]
+}
+
 /** Why a call stopped ringing here without being answered. */
 export type MissedCallReason = 'offline' | 'remote' | 'unknown' | (string & {})
 
@@ -54,7 +83,9 @@ export class IncomingCall {
 	/** @internal */
 	constructor(
 		private readonly manager: CallManager,
-		private readonly wire: WireCall
+		private readonly wire: WireCall,
+		/** True when this rings you into a voice chat. `accept()` joins it. */
+		readonly isVoiceChat = false
 	) {}
 
 	get id(): string {
@@ -156,6 +187,8 @@ function linkMedia(link: string): CallMedia | undefined {
  * - `endedElsewhere(callId, outcome, info)` when another of your devices answered (`accepted`)
  *   or declined (`rejected`) it
  * - `groupCallNotice(notice: GroupCallNotice)` when a group call started in one of your groups
+ * - `voiceChat(chat: VoiceChat)` when a voice chat is open in one of your groups. It cannot be
+ *   joined from this; being rung from inside the chat emits `incoming` with `isVoiceChat`
  * - `error(error)`
  */
 export class CallManager extends EventEmitter {
@@ -164,6 +197,14 @@ export class CallManager extends EventEmitter {
 	private readonly pending = new Map<string, IncomingCall>()
 	/** Ringing calls an `accept()` is in flight for. */
 	private readonly accepting = new Set<string>()
+	/** Voice chats announced to the group that have not rung this device. */
+	private readonly waves = new Set<string>()
+	/** Cancels the `acceptVoiceChatRing()` calls still waiting to be rung. */
+	private readonly joining = new Set<(error: unknown) => void>()
+	/** Groups a voice chat is being started in: their offers go out marked lightweight. */
+	private readonly starting = new Set<string>()
+	/** The voice chat this device is in, by group jid. */
+	private readonly chats = new Map<string, Call>()
 	private destroyed = false
 	private readonly untap: () => void
 	private readonly onConnection: (update: { connection?: string }) => void
@@ -180,7 +221,11 @@ export class CallManager extends EventEmitter {
 		createEngine?: (host: VoipHost) => VoipEngine
 	) {
 		super()
-		const host = createVoipHost(sock, options.dialRelay ?? createNodeDatachannelDialer())
+		const host = createVoipHost(sock, options.dialRelay ?? createNodeDatachannelDialer(), node => {
+			const offer = Array.isArray(node.content) ? node.content.find(child => child.tag === 'offer') : undefined
+			const group = offer?.attrs['group-jid']
+			if (offer && group && this.starting.has(group)) offer.attrs.lightweight = '1'
+		})
 		const engine = createEngine
 			? Promise.resolve().then(() => createEngine(host))
 			: loadEngine().then(wasm => {
@@ -191,10 +236,11 @@ export class CallManager extends EventEmitter {
 		this.ready.catch(error => this.reportError(error))
 		// Stanzas are ingested one at a time and in order, like the native client does. The engine's
 		// decision on who acks each stanza goes back to Baileys.
-		this.untap = tapCallStanzas(sock, stanza => {
+		this.untap = tapCallStanzas(sock, (stanza, node) => {
+			const voiceChat = voiceChatOffer(node)
 			const decision = this.queue.then(
-				() => this.ingest(stanza),
-				() => this.ingest(stanza)
+				() => this.ingest(stanza, voiceChat),
+				() => this.ingest(stanza, voiceChat)
 			)
 			// A failure is reported, falls back to Baileys' ack and never blocks the stanzas after it.
 			const settled = decision.catch(error => {
@@ -208,6 +254,8 @@ export class CallManager extends EventEmitter {
 			if (update.connection !== 'close') return
 			for (const call of this.calls.values()) call.connectionLost()
 			this.pending.clear()
+			this.waves.clear()
+			for (const cancel of this.joining) cancel(new Error('Connection closed'))
 			this.engine?.disconnect()
 		}
 
@@ -280,6 +328,68 @@ export class CallManager extends EventEmitter {
 		return (await engine.previewCallLink(link, linkMedia(link) ?? media ?? 'audio')) as CallLinkPreview
 	}
 
+	/**
+	 * Starts a voice chat in a group: a lightweight group call that shows as a banner members tap to
+	 * join, without ringing them. `targets` are the member jids offered the call, never your own.
+	 * WhatsApp rejects this with error 412 in large groups.
+	 *
+	 * Resolves with the call in `Offering` once the offer is sent. With `options.timeoutMs` or
+	 * `options.signal` it instead waits for a target to join, and hangs up when that does not happen.
+	 */
+	async startVoiceChat(groupJid: string, targets: string[], options: StartVoiceChatOptions = {}): Promise<Call> {
+		if (this.starting.has(groupJid) || this.chats.has(groupJid)) {
+			throw new Error(`A voice chat is already running in ${groupJid}`)
+		}
+
+		this.starting.add(groupJid)
+		let call: Call
+		try {
+			call = await this.placeGroupCall(targets, { group: groupJid })
+		} finally {
+			this.starting.delete(groupJid)
+		}
+
+		this.enterVoiceChat(groupJid, call)
+		if (options.timeoutMs === undefined && !options.signal) return call
+		try {
+			await this.untilActive(call, options)
+		} catch (error) {
+			await call.hangup().catch(() => {})
+			throw error
+		}
+
+		return call
+	}
+
+	/**
+	 * Joins the voice chat of a group. WhatsApp only lets you in after someone in the chat rings you,
+	 * so this resolves once that happens (or already did) and the ring is accepted. Do not also
+	 * `accept()` the same ring from an `incoming` listener.
+	 */
+	async acceptVoiceChatRing(
+		groupJid: string,
+		{ timeoutMs = 60_000, signal }: VoiceChatRingOptions = {}
+	): Promise<Call> {
+		if (this.chats.has(groupJid)) throw new Error(`Already in the voice chat of ${groupJid}`)
+		const ring = await this.voiceChatRing(groupJid, timeoutMs, signal)
+		const call = await ring.accept()
+		this.enterVoiceChat(groupJid, call)
+		return call
+	}
+
+	/** The voice chat this device started or joined in `groupJid`, while it lasts. */
+	getVoiceChat(groupJid: string): Call | undefined {
+		return this.chats.get(groupJid)
+	}
+
+	/** Leaves the voice chat of a group. Resolves `false` when this device is not in one. */
+	async leaveVoiceChat(groupJid: string): Promise<boolean> {
+		const call = this.chats.get(groupJid)
+		if (!call) return false
+		await call.hangup()
+		return true
+	}
+
 	/** @internal */
 	async accept(incoming: IncomingCall, options: CallMediaOptions): Promise<Call> {
 		const engine = await this.ready
@@ -330,6 +440,8 @@ export class CallManager extends EventEmitter {
 		this.untap()
 		this.sock.ev.off('connection.update', this.onConnection)
 		this.sock.ev.off('call', this.onCallEvent)
+		this.waves.clear()
+		for (const cancel of this.joining) cancel(new Error('CallManager was destroyed'))
 		await Promise.allSettled([...this.calls.values()].map(call => call.hangup()))
 		this.pending.clear()
 		this.engine?.disconnect()
@@ -339,6 +451,75 @@ export class CallManager extends EventEmitter {
 	private reportError(error: unknown): void {
 		if (this.listenerCount('error')) this.emit('error', error)
 		else this.sock.logger?.error({ err: error }, 'baileys-voip: call handling failed')
+	}
+
+	private enterVoiceChat(groupJid: string, call: Call): void {
+		this.chats.set(groupJid, call)
+		call.once(CallStatus.Ended, () => {
+			if (this.chats.get(groupJid) === call) this.chats.delete(groupJid)
+		})
+	}
+
+	/** Resolves with the voice chat ring for `groupJid`, now or when someone rings from the chat. */
+	private voiceChatRing(groupJid: string, timeoutMs: number, signal?: AbortSignal): Promise<IncomingCall> {
+		const matches = (call: IncomingCall) => call.isVoiceChat && call.groupJid === groupJid
+		const rung = [...this.pending.values()].find(matches)
+		if (rung) return Promise.resolve(rung)
+		return new Promise((resolve, reject) => {
+			if (this.destroyed) return reject(new Error('CallManager was destroyed'))
+			if (signal?.aborted) return reject(signal.reason)
+			const cleanup = () => {
+				clearTimeout(timer)
+				signal?.removeEventListener('abort', onAbort)
+				this.off('incoming', onIncoming)
+				this.joining.delete(cancel)
+			}
+			const cancel = (error: unknown) => {
+				cleanup()
+				reject(error)
+			}
+			const onAbort = () => cancel(signal?.reason)
+			const onIncoming = (call: IncomingCall) => {
+				if (!matches(call)) return
+				cleanup()
+				resolve(call)
+			}
+			const timer = setTimeout(() => cancel(new Error(`Nobody rang from the voice chat of ${groupJid}`)), timeoutMs)
+			this.on('incoming', onIncoming)
+			this.joining.add(cancel)
+			signal?.addEventListener('abort', onAbort, { once: true })
+		})
+	}
+
+	/** Waits for `call` to become `Active`, within `timeoutMs` and until `signal` aborts. */
+	private async untilActive(call: Call, { timeoutMs, signal }: StartVoiceChatOptions): Promise<void> {
+		if (call.status === CallStatus.Active) return
+		signal?.throwIfAborted()
+		const controller = new AbortController()
+		const onAbort = () => controller.abort(signal?.reason)
+		signal?.addEventListener('abort', onAbort, { once: true })
+		const timer =
+			timeoutMs === undefined
+				? undefined
+				: setTimeout(
+						() => controller.abort(new DOMException('Nobody joined the voice chat', 'TimeoutError')),
+						timeoutMs
+					)
+		try {
+			await Promise.race([
+				once(call, CallStatus.Active, { signal: controller.signal }),
+				once(call, CallStatus.Ended, { signal: controller.signal }).then(() => {
+					throw new Error('The voice chat ended before anyone joined')
+				})
+			])
+		} catch (error) {
+			if (controller.signal.aborted) throw controller.signal.reason
+			throw error
+		} finally {
+			clearTimeout(timer)
+			signal?.removeEventListener('abort', onAbort)
+			controller.abort()
+		}
 	}
 
 	private async track(
@@ -361,7 +542,10 @@ export class CallManager extends EventEmitter {
 		return call
 	}
 
-	private async ingest(stanza: Uint8Array): Promise<CallStanzaAck> {
+	private async ingest(
+		stanza: Uint8Array,
+		voiceChat?: { callId: string; stage: VoiceChatStage }
+	): Promise<CallStanzaAck> {
 		const engine = await this.ready
 		const ingested = (await engine.ingest(stanza)) as WireIngested
 		const ack = ingested.ack === 'engine' ? 'handled' : 'baileys'
@@ -375,7 +559,10 @@ export class CallManager extends EventEmitter {
 		}
 
 		const { call } = ingested
-		if (call) this.announce(() => this.dispatch(call, noticed))
+		if (call) {
+			const stage = call.action.call_id === voiceChat?.callId ? voiceChat.stage : undefined
+			this.announce(() => this.dispatch(call, noticed, stage))
+		}
 		for (const control of ingested.controls) this.announce(() => this.dispatch(control, noticed))
 		return ack
 	}
@@ -389,13 +576,15 @@ export class CallManager extends EventEmitter {
 	}
 
 	private notice(notice: WireNotice): void {
-		this.pending.delete(notice.call_id)
+		const waved = this.waves.delete(notice.call_id)
+		// A voice chat that never rang here was neither missed nor answered elsewhere.
+		if (!this.pending.delete(notice.call_id) && waved) return
 		const info: MissedCallInfo = { from: notice.from, timestamp: notice.timestamp }
 		if (notice.type === 'missed') this.emit('missed', notice.call_id, notice.reason, info)
 		else this.emit('endedElsewhere', notice.call_id, notice.outcome, info)
 	}
 
-	private dispatch(wire: WireCall, noticed: ReadonlySet<string>): void {
+	private dispatch(wire: WireCall, noticed: ReadonlySet<string>, voiceChat?: VoiceChatStage): void {
 		const action: WireAction = wire.action
 		const call = this.calls.get(action.call_id)
 		if (call) {
@@ -406,7 +595,21 @@ export class CallManager extends EventEmitter {
 		switch (action.type) {
 			case 'offer': {
 				if (wire.offline) return
-				const incoming = new IncomingCall(this, wire)
+				if (voiceChat === 'wave') {
+					if (this.waves.has(action.call_id)) return
+					this.waves.add(action.call_id)
+					this.emit('voiceChat', {
+						callId: action.call_id,
+						creator: action.call_creator,
+						from: wire.from,
+						groupJid: action.group_jid ?? wire.group?.groupJid,
+						participants: wire.group?.participants ?? []
+					} satisfies VoiceChat)
+					return
+				}
+
+				this.waves.delete(action.call_id)
+				const incoming = new IncomingCall(this, wire, voiceChat === 'invite')
 				this.pending.set(action.call_id, incoming)
 				this.emit('incoming', incoming)
 				return
@@ -423,6 +626,7 @@ export class CallManager extends EventEmitter {
 				return
 			case 'terminate':
 			case 'reject':
+				this.waves.delete(action.call_id)
 				// The engine reports unanswered calls as notices; this covers anything it did not.
 				if (this.pending.delete(action.call_id) && !noticed.has(action.call_id)) {
 					this.emit('missed', action.call_id, action.reason ?? 'remote', { from: wire.from, timestamp: wire.timestamp })
