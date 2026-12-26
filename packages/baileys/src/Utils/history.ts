@@ -128,28 +128,6 @@ const extractPnFromMessages = (messages: proto.IHistorySyncMsg[]): string | unde
 	return undefined
 }
 
-const downloadHistoryBytes = async (
-	msg: proto.Message.IHistorySyncNotification,
-	options: RequestInit,
-	host: string | undefined,
-	maxInflatedBytes: number
-) => {
-	const stream = await downloadContentFromMessage(msg, 'md-msg-hist', { options, host })
-	// Pipe decrypted stream directly through zlib inflate
-	// This avoids allocating an intermediate buffer for the compressed data
-	const inflater = createInflate()
-	const chunks: Buffer[] = []
-	let size = 0
-	inflater.on('data', (chunk: Buffer) => {
-		size += chunk.length
-		if (size > maxInflatedBytes) inflater.destroy(tooLarge())
-		else chunks.push(chunk)
-	})
-	await pipeline(stream, inflater)
-
-	return Buffer.concat(chunks)
-}
-
 /**
  * Downloads a part of the chat history.
  *
@@ -165,7 +143,24 @@ export const downloadHistory = async (
 	options: RequestInit,
 	host?: string,
 	maxInflatedBytes = HISTORY_MAX_INFLATED_BYTES
-) => proto.HistorySync.decode(await downloadHistoryBytes(msg, options, host, maxInflatedBytes))
+) => {
+	const stream = await downloadContentFromMessage(msg, 'md-msg-hist', { options, host })
+	// Pipe decrypted stream directly through zlib inflate
+	// This avoids allocating an intermediate buffer for the compressed data
+	const inflater = createInflate()
+	const chunks: Buffer[] = []
+	let size = 0
+	inflater.on('data', (chunk: Buffer) => {
+		size += chunk.length
+		if (size > maxInflatedBytes) inflater.destroy(tooLarge())
+		else chunks.push(chunk)
+	})
+	await pipeline(stream, inflater)
+
+	const buffer = Buffer.concat(chunks)
+	const syncData = proto.HistorySync.decode(buffer)
+	return syncData
+}
 
 const personalStatuses = (posts: proto.IWebMessageInfo[]) => {
 	const cutoff = unixTimestampSeconds() - STATUS_EXPIRY_SECONDS
@@ -324,7 +319,6 @@ export const processHistoryMessage = (item: proto.IHistorySync, logger?: ILogger
  * @param logger - gets the progress
  * @param host - the server to download from, `sock.getMediaHost()`
  * @param maxInflatedBytes - the most bytes to unpack, {@link HISTORY_MAX_INFLATED_BYTES} by default
- * @param onDecoded - awaited between decoding the part and sorting it, which both take long. Gets the time when decoding began
  * @returns what `messaging-history.set` emits
  * @throws `Boom` 413 if the part unpacks beyond the limit
  */
@@ -333,16 +327,15 @@ export const downloadAndProcessHistorySyncNotification = async (
 	options: RequestInit,
 	logger?: ILogger,
 	host?: string,
-	maxInflatedBytes = HISTORY_MAX_INFLATED_BYTES,
-	onDecoded?: (startedAt: number) => Promise<void>
+	maxInflatedBytes = HISTORY_MAX_INFLATED_BYTES
 ) => {
-	const bytes = msg.initialHistBootstrapInlinePayload
-		? await inflateInline(msg.initialHistBootstrapInlinePayload, maxInflatedBytes)
-		: await downloadHistoryBytes(msg, options, host, maxInflatedBytes)
+	let historyMsg: proto.HistorySync
+	if (msg.initialHistBootstrapInlinePayload) {
+		historyMsg = proto.HistorySync.decode(await inflateInline(msg.initialHistBootstrapInlinePayload, maxInflatedBytes))
+	} else {
+		historyMsg = await downloadHistory(msg, options, host, maxInflatedBytes)
+	}
 
-	const startedAt = performance.now()
-	const historyMsg = proto.HistorySync.decode(bytes)
-	await onDecoded?.(startedAt)
 	return processHistoryMessage(historyMsg, logger)
 }
 

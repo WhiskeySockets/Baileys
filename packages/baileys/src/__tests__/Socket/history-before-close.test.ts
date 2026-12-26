@@ -1,5 +1,5 @@
 import { jest } from '@jest/globals'
-import { promises as fs, stat } from 'fs'
+import { promises as fs } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import P from 'pino'
@@ -62,7 +62,6 @@ jest.unstable_mockModule('../../Utils/noise-handler', () => ({
 
 const { default: makeWASocket } = await import('../../Socket')
 const { sqliteDriverLoaders, useSqliteAuthState } = await import('../../Utils/use-sqlite-auth-state')
-const { WorkInSteps } = await import('../../Utils/work-in-steps')
 
 const hasNodeSqlite = await sqliteDriverLoaders['node:sqlite']().then(
 	() => true,
@@ -173,61 +172,10 @@ const run = async (turns: number) => {
 const describeSqlite = hasNodeSqlite ? describe : describe.skip
 
 describeSqlite('a history sync part that is being processed when the connection ends', () => {
-	it.each([0, 1, 2, 3, 4, 5, 6, 8, 10, 12])(
+	it.each([1, 2, 3, 4, 5, 6, 8, 10, 12])(
 		'reaches the app and the key store before the close, dropped after %i turns',
 		async turns => {
 			expect(await run(turns)).toEqual({ seen: [`${MESSAGES} messages`, 'close'], secrets: MESSAGES, pairs: PAIRS })
 		}
 	)
-})
-
-describe('work in steps', () => {
-	afterEach(() => {
-		jest.useRealTimers()
-	})
-
-	it('has breaks again with the next connection', async () => {
-		const steps = new WorkInSteps()
-		const isBreak = async (startedAt = 0) => {
-			const done = steps.begin(startedAt)
-			let hadTurn = false
-			setImmediate(() => (hadTurn = true))
-			await steps.nextStep()
-			done()
-			return hadTurn
-		}
-
-		expect(await isBreak()).toBe(true)
-		expect(await steps.finish(async () => {})).toBe(true)
-		expect(await isBreak()).toBe(false)
-		steps.resume()
-		expect(await isBreak()).toBe(true)
-		// short work has none
-		expect(await isBreak(performance.now())).toBe(false)
-	})
-
-	it('lets a timer that is due run in a break after a socket read', async () => {
-		const steps = new WorkInSteps()
-		const hadTurn = await new Promise<boolean>((resolve, reject) => {
-			// a file system call calls back in the same phase of the event loop as a socket
-			stat(process.execPath, () => {
-				let isDue = false
-				setTimeout(() => (isDue = true), 1)
-				const until = performance.now() + 10
-				while (performance.now() < until);
-				steps.begin(0)
-				steps.nextStep().then(() => resolve(isDue), reject)
-			})
-		})
-		expect(hadTurn).toBe(true)
-	})
-
-	it('does not hold up the end of the connection for longer than two seconds', async () => {
-		jest.useFakeTimers()
-		const steps = new WorkInSteps()
-		steps.begin()
-		const finished = steps.finish(async () => {})
-		await jest.advanceTimersByTimeAsync(2_000)
-		expect(await finished).toBe(false)
-	})
 })

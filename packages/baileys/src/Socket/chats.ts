@@ -91,7 +91,6 @@ import processMessage from '../Utils/process-message'
 import { buildTcTokenFromJid, readTcToken } from '../Utils/tc-token-utils'
 import { TtlCache } from '../Utils/ttl-cache'
 import { normalizeUserJid } from '../Utils/user-jid'
-import { WorkInSteps } from '../Utils/work-in-steps'
 import {
 	areJidsSameUser,
 	assertNodeErrorFree,
@@ -267,8 +266,6 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		stdTTL: 10 * 60
 	})
 
-	const historySteps = new WorkInSteps()
-
 	/**
 	 * Secrets of messages we send, receive and sync, kept in the key store so
 	 * addons to them decrypt without `getMessage`.
@@ -278,7 +275,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		() => authState.creds.me?.id,
 		logger,
 		signalRepository.lidMapping,
-		historySteps
+		() => ws.isOpen
 	)
 
 	/** helper function to fetch the given app state sync key */
@@ -2346,7 +2343,6 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				processedMessageCache,
 				claimedKey: claim?.key,
 				messageSecretStore,
-				steps: historySteps,
 				ev,
 				creds: authState.creds,
 				keyStore: authState.keys,
@@ -2437,8 +2433,6 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			clearTimeout(historySyncPausedTimeout)
 			historySyncPausedTimeout = undefined
 		}
-
-		if (connection === 'connecting') historySteps.resume()
 
 		if (connection === 'open') {
 			if (fireInitQueries) {
@@ -2537,13 +2531,6 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 		syncState = SyncState.Connecting
 		forgetPrivacySettings()
-	})
-
-	// before the app gets `connection: 'close'` and may close its key store
-	registerConnectionEndHandler(async () => {
-		if (!(await historySteps.finish(() => messageSecretStore.flush()))) {
-			logger.warn({}, 'saving a history sync part took too long to wait for it before the connection closed')
-		}
 	})
 
 	registerSocketEndHandler(() => {

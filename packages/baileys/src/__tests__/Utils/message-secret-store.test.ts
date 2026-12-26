@@ -22,7 +22,6 @@ import { migrateAuthState } from '../../Utils/migrate-auth-state'
 import processMessage from '../../Utils/process-message'
 import { useMultiFileAuthState } from '../../Utils/use-multi-file-auth-state'
 import { useSqliteAuthState } from '../../Utils/use-sqlite-auth-state'
-import { WorkInSteps } from '../../Utils/work-in-steps'
 
 type AddonVector = { name: string; secret: string; iv: string; ciphertext: string }
 
@@ -285,10 +284,11 @@ describe('MessageSecretStore', () => {
 		await settle()
 	})
 
-	it('lets the event loop go on between the writes of a history sync', async () => {
+	it('lets the event loop go on between the writes of a history sync, until the connection ends', async () => {
 		const { store, data } = memoryKeys()
 		const set = store.set
 		let turn = 0
+		let isOpen = true
 		const turnOfWrite: number[] = []
 		store.set = async d => {
 			turnOfWrite.push(turn)
@@ -298,27 +298,50 @@ describe('MessageSecretStore', () => {
 		// every write is long enough for a break
 		let now = 0
 		const clock = jest.spyOn(performance, 'now').mockImplementation(() => (now += 10))
-		const steps = new WorkInSteps()
-		const s = new MessageSecretStore(store, () => ME_ID, silent, undefined, steps)
-		const messages = Array.from({ length: 1_200 }, (_, i) => ({
-			key: { ...parentKey, id: `ID${i}` },
-			message: pollMessage(Buffer.alloc(32, `secret ${i} `))
-		}))
-		s.rememberMessages(messages)
-		for (; turn < 20; turn++) await settle()
-		expect(turnOfWrite).toHaveLength(3)
-		expect(new Set(turnOfWrite).size).toBe(3)
-		expect(Object.keys(data['message-secret']!)).toHaveLength(1_200)
+		const s = new MessageSecretStore(
+			store,
+			() => ME_ID,
+			silent,
+			undefined,
+			() => isOpen
+		)
+		const remember = (part: string) =>
+			s.rememberMessages(
+				Array.from({ length: 1_200 }, (_, i) => ({
+					key: { ...parentKey, id: `${part}${i}` },
+					message: pollMessage(Buffer.alloc(32, `secret ${i} `))
+				}))
+			)
+		try {
+			remember('A')
+			for (; turn < 20; turn++) await settle()
+			expect(turnOfWrite).toHaveLength(3)
+			expect(new Set(turnOfWrite).size).toBe(3)
 
-		// the end of the connection waits for all of them, without a break
-		turnOfWrite.length = 0
-		s.rememberMessages(messages.map(({ key, message }) => ({ key: { ...key, id: `${key.id}-2` }, message })))
-		turn = 0
-		await steps.finish(() => s.flush())
-		clock.mockRestore()
-		expect(turnOfWrite).toHaveLength(3)
-		expect(new Set(turnOfWrite).size).toBe(1)
-		expect(Object.keys(data['message-secret']!)).toHaveLength(2_400)
+			// the connection ends in the first break
+			turnOfWrite.length = 0
+			remember('B')
+			while (!turnOfWrite.length) await settle()
+			isOpen = false
+			turn++
+			await s.finish()
+			expect(turnOfWrite).toEqual([turn - 1, turn, turn])
+			expect(Object.keys(data['message-secret']!)).toHaveLength(2_400)
+		} finally {
+			clock.mockRestore()
+		}
+	})
+
+	it('does not hold up the end of the connection for a slow key store', async () => {
+		const { store } = memoryKeys()
+		let finishWrite = () => {}
+
+		store.set = () => new Promise<void>(resolve => (finishWrite = resolve))
+		const s = new MessageSecretStore(store, () => ME_ID, silent)
+		s.rememberMessages([{ key: parentKey, message: pollMessage(Buffer.alloc(32, 'secret')) }])
+		await s.finish()
+		finishWrite()
+		await s.flush()
 	})
 
 	it('loses no secret that comes while earlier ones are being written, also when a write fails', async () => {

@@ -7,7 +7,6 @@ import type { AuthenticationCreds, BaileysEventEmitter, BaileysEventMap, WAMessa
 import { initAuthCreds } from '../../Utils/auth-utils'
 import { makeEventBuffer } from '../../Utils/event-buffer'
 import processMessage from '../../Utils/process-message'
-import { WorkInSteps } from '../../Utils/work-in-steps'
 
 const logger = P({ level: 'silent' })
 
@@ -82,45 +81,6 @@ describe('processMessage history sync isLatest (#2005)', () => {
 
 		return { ctx, creds, historyEvents }
 	}
-
-	it('lets the event loop go on between decoding, saving secrets and telling the app', async () => {
-		const { ctx, historyEvents } = makeCtx()
-		let turn = 0
-		let isDone = false
-		const turns: Record<string, number> = {}
-		const decode = proto.HistorySync.decode
-		const spy = jest.spyOn(proto.HistorySync, 'decode').mockImplementation((...args) => {
-			turns.decode = turn
-			return decode(...args)
-		})
-		// every step is long enough for a break
-		let now = 0
-		const clock = jest.spyOn(performance, 'now').mockImplementation(() => (now += 10))
-		const messageSecretStore = { rememberMessages: () => (turns.secrets = turn) }
-		ctx.ev.on('messaging-history.set', () => (turns.event = turn))
-		const count = () => {
-			turn++
-			if (!isDone) setImmediate(count)
-		}
-
-		setImmediate(count)
-		try {
-			await processMessage(makeHistoryNotificationMsg('TURNS', proto.HistorySync.HistorySyncType.RECENT), {
-				...ctx,
-				messageSecretStore: messageSecretStore as any,
-				steps: new WorkInSteps()
-			})
-		} finally {
-			isDone = true
-			spy.mockRestore()
-			clock.mockRestore()
-		}
-
-		expect(historyEvents).toHaveLength(1)
-		// decoded, sorted, secrets saved, event
-		expect(turns.secrets! - turns.decode!).toBeGreaterThanOrEqual(2)
-		expect(turns.event).toBeGreaterThan(turns.secrets!)
-	})
 
 	it('orders snapshots, edits, clears and removals by the label edit time across addresses', async () => {
 		const { ctx } = makeCtx()
