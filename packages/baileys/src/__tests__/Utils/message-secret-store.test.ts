@@ -161,6 +161,31 @@ describe('MessageSecretStore', () => {
 		expect(saved.buffer.byteLength).toBe(32)
 	})
 
+	it('keeps no Buffer for each secret in memory, and saves the same record as before', async () => {
+		const { store: keys, data } = memoryKeys()
+		const store = new MessageSecretStore(keys, () => ME_ID, silent)
+		// every value that a byte can have
+		const secrets = Array.from({ length: 8 }, (_, k) => Uint8Array.from({ length: 32 }, (_, i) => k * 32 + i))
+		const keyOf = (k: number): WAMessageKey => ({ remoteJid: CREATOR_PN, id: `ID${k}`, fromMe: false })
+		secrets.forEach((secret, k) =>
+			store.remember(keyOf(k), { messageContextInfo: { messageSecret: secret } }, 1_700_000_000 + k)
+		)
+		await store.flush()
+
+		const { recent } = store as unknown as { recent: Map<string, { secret: unknown }> }
+		const id = getMessageSecretKeyId(keyOf(0), ME_ID)!
+		expect(typeof recent.get(id)!.secret).toBe('string')
+		expect(data['message-secret']![id]).toEqual({ secret: Buffer.from(secrets[0]!), timestampS: 1_700_000_000 })
+		const restarted = new MessageSecretStore(keys, () => ME_ID, silent)
+		for (const from of [store, restarted, restarted]) {
+			for (let k = 0; k < secrets.length; k++) {
+				const parent = (await from.get(keyOf(k)))!
+				expect(Buffer.from(parent.messageSecret as Uint8Array)).toEqual(Buffer.from(secrets[k]!))
+				expect(parent.timestampS).toBe(1_700_000_000 + k)
+			}
+		}
+	})
+
 	it('knows a secret it read from the key store when the message passes again', async () => {
 		const { store, data } = memoryKeys()
 		const id = getMessageSecretKeyId(parentKey, ME_ID)!

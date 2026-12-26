@@ -41,6 +41,12 @@ const copySecret = (bytes: Uint8Array): Buffer => {
 	return copy
 }
 
+/**
+ * A record that stays in memory. Its secret is a text with one character for each byte: as a Buffer of its own, those 32
+ * bytes take about 250 in Node.
+ */
+type RecentSecret = Omit<MessageSecretRecord, 'secret'> & { secret: string }
+
 const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => {
 	if (a.length !== b.length) return false
 	for (let i = 0; i < a.length; i++) {
@@ -131,7 +137,7 @@ export const getMessageSecretKeyId = (key: WAMessageKey, meId: string | undefine
  * secrets until the device is removed.
  */
 export class MessageSecretStore {
-	private readonly recent = makeBoundedLRU<string, MessageSecretRecord>(RECENT_SECRETS_SIZE)
+	private readonly recent = makeBoundedLRU<string, RecentSecret>(RECENT_SECRETS_SIZE)
 	private pending = new LiveMap<string, MessageSecretRecord>()
 	/** records taken from `pending` by the running flush, readable until their write is done */
 	private inFlight = new LiveMap<string, MessageSecretRecord>()
@@ -159,6 +165,16 @@ export class MessageSecretStore {
 		private readonly lidMapping?: Pick<LIDMappingStore, 'getLIDForPN' | 'getPNForLID'>
 	) {}
 
+	private getRecent(id: string): MessageSecretRecord | undefined {
+		const recent = this.recent.get(id)
+		return recent && { ...recent, secret: Buffer.from(recent.secret, 'latin1') }
+	}
+
+	private setRecent(id: string, { secret, timestampS, expiresAtS }: MessageSecretRecord) {
+		const bytes = Buffer.isBuffer(secret) ? secret : Buffer.from(secret)
+		this.recent.set(id, { secret: bytes.toString('latin1'), timestampS, expiresAtS })
+	}
+
 	/** Store the secret of one message, if it carries one. Never throws. */
 	remember(
 		key: WAMessageKey,
@@ -173,7 +189,7 @@ export class MessageSecretStore {
 			const id = getMessageSecretKeyId(key, this.getMeId())
 			if (!id) return
 
-			const existing = this.recent.get(id) ?? this.pending.get(id) ?? this.inFlight.get(id)
+			const existing = this.getRecent(id) ?? this.pending.get(id) ?? this.inFlight.get(id)
 			const sameSecret = !!existing && sameBytes(existing.secret, secret)
 			const record: MessageSecretRecord = { secret: sameSecret ? existing.secret : copySecret(secret) }
 			// a later pass of the same message may add the send time or expiry the first one lacked
@@ -186,7 +202,7 @@ export class MessageSecretStore {
 
 			// a newer record replaces a delete that is still waiting for a retry
 			this.failedDeletes.delete(id)
-			this.recent.set(id, record)
+			this.setRecent(id, record)
 			this.pending.set(id, record)
 			if (this.reads.size) for (const read of this.reads) if (read.id === id) read.latest = record
 			this.scheduleFlush()
@@ -209,7 +225,7 @@ export class MessageSecretStore {
 			const id = getMessageSecretKeyId(key, this.getMeId())
 			if (!id) return undefined
 			if (this.failedDeletes.has(id)) return undefined
-			let record = this.recent.get(id) ?? this.pending.get(id) ?? this.inFlight.get(id)
+			let record = this.getRecent(id) ?? this.pending.get(id) ?? this.inFlight.get(id)
 			if (!record) {
 				const read: { id: string; latest?: MessageSecretRecord | null } = { id }
 				this.reads.add(read)
@@ -225,13 +241,13 @@ export class MessageSecretStore {
 				// a record saved, deleted or cached meanwhile wins over the store snapshot
 				record =
 					read.latest === undefined
-						? (this.recent.get(id) ?? this.pending.get(id) ?? this.inFlight.get(id))
+						? (this.getRecent(id) ?? this.pending.get(id) ?? this.inFlight.get(id))
 						: (read.latest ?? undefined)
 				if (read.latest === undefined && !record && stored) {
 					const secret = toMessageSecretBytes(stored.secret)
 					if (secret?.length !== 32) return undefined
 					record = { ...stored, secret: copySecret(secret) }
-					this.recent.set(id, record)
+					this.setRecent(id, record)
 				}
 
 				if (!record) return undefined
@@ -494,7 +510,7 @@ export class MessageSecretStore {
 		for (let i = 0; i < ids.length; i += WRITE_CHUNK_SIZE) {
 			const chunk = ids.slice(i, i + WRITE_CHUNK_SIZE)
 			const stored = await this.keys.get('message-secret', chunk)
-			for (const id of chunk) out[id] = this.pending.get(id) ?? stored[id] ?? this.recent.get(id)
+			for (const id of chunk) out[id] = this.pending.get(id) ?? stored[id] ?? this.getRecent(id)
 		}
 
 		return out
