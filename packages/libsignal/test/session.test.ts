@@ -199,11 +199,93 @@ describe('errors', () => {
 		const bob = new Party('bob')
 		await processPreKeyBundle(alice.store(), bobAddress, bob.bundle(1))
 		bob.sessions.set('alice.1', { _sessions: { broken: { indexInfo: {} } }, version: 'v1' } as never)
-		const warnings: string[] = []
-		const logger = { warn: (_: object, msg: string) => warnings.push(msg) }
+		const calls: string[] = []
+		const logger = { warn: (_: object, msg: string) => calls.push(msg) }
+		const beforeHandshake = () => void calls.push('handshake')
 
 		const opener = await encrypt(alice.store(), bobAddress, text('fresh'))
-		expect(read(await decrypt(bob.store(), aliceAddress, opener, { logger }))).toBe('fresh')
-		expect(warnings).toContain('stored session is unreadable, treating it as absent')
+		expect(read(await decrypt(bob.store(), aliceAddress, opener, { logger, beforeHandshake }))).toBe('fresh')
+		expect(calls).toEqual(['stored session is unreadable, treating it as absent', 'handshake'])
+	})
+
+	it('treats a 6.x row as absent that turns out to be unreadable only after beforeHandshake', async () => {
+		const { alice, bob } = await pair()
+		const row = JSON.parse(JSON.stringify(alice.sessions.get('bob.2')))
+		for (const session of Object.values<any>(row._sessions)) session.currentRatchet.rootKey = 'AAAA'
+		alice.sessions.set('bob.2', row)
+		const calls: string[] = []
+		const logger = { warn: (_: object, msg: string) => calls.push(msg) }
+		const beforeHandshake = () => void calls.push('handshake')
+
+		await processPreKeyBundle(alice.store(), bobAddress, bob.bundle(3), { logger, beforeHandshake })
+		expect(calls).toEqual(['handshake', 'stored session is unreadable, treating it as absent', 'handshake'])
+		const opener = await encrypt(alice.store(), bobAddress, text('fresh'))
+		expect(read(await decrypt(bob.store(), aliceAddress, opener))).toBe('fresh')
+	})
+
+	it('replaces an unreadable native row with the session of a pkmsg and logs it', async () => {
+		const alice = new Party('alice')
+		const bob = new Party('bob')
+		await processPreKeyBundle(alice.store(), bobAddress, bob.bundle(1))
+		bob.sessions.set('alice.1', new Uint8Array([0xff, 0xff, 0xff]))
+		const calls: string[] = []
+		const logger = { warn: (_: object, msg: string) => calls.push(msg) }
+		const beforeHandshake = () => void calls.push('handshake')
+
+		const opener = await encrypt(alice.store(), bobAddress, text('fresh'))
+		expect(read(await decrypt(bob.store(), aliceAddress, opener, { logger, beforeHandshake }))).toBe('fresh')
+		expect(calls).toEqual(['stored session is unreadable, rebuilding from the prekey message', 'handshake'])
+	})
+
+	it('calls beforeHandshake only when a session starts, and waits for it', async () => {
+		const alice = new Party('alice')
+		const bob = new Party('bob')
+		const calls: string[] = []
+		const options = (name: string) => ({
+			beforeHandshake: async () => {
+				await new Promise(resolve => setImmediate(resolve))
+				// nothing has been calculated or saved yet
+				calls.push(`${name} ${alice.sessions.size}${bob.sessions.size}`)
+			}
+		})
+		await processPreKeyBundle(alice.store(), bobAddress, bob.bundle(1), options('bundle'))
+		const first = await encrypt(alice.store(), bobAddress, text('one'), options('encrypt'))
+		const second = await encrypt(alice.store(), bobAddress, text('two'), options('encrypt'))
+		expect(second.type).toBe('pkmsg')
+		await decrypt(bob.store(), aliceAddress, first, options('first'))
+		await decrypt(bob.store(), aliceAddress, second, options('second'))
+		const reply = await encrypt(bob.store(), aliceAddress, text('three'), options('encrypt'))
+		expect(read(await decrypt(alice.store(), bobAddress, reply, options('reply')))).toBe('three')
+		expect(calls).toEqual(['bundle 00', 'first 10'])
+	})
+
+	it('saves nothing when beforeHandshake fails', async () => {
+		const alice = new Party('alice')
+		const bob = new Party('bob')
+		const beforeHandshake = () => {
+			throw new Error('closed')
+		}
+
+		await expect(processPreKeyBundle(alice.store(), bobAddress, bob.bundle(1), { beforeHandshake })).rejects.toThrow(
+			'closed'
+		)
+		expect(alice.commits).toEqual([])
+	})
+
+	it('does not take an error of beforeHandshake for an unreadable 6.x row', async () => {
+		const { alice, bob } = await pair()
+		const before = JSON.stringify(alice.sessions.get('bob.2'))
+		alice.commits = []
+		let calls = 0
+		const beforeHandshake = () => {
+			if (++calls === 1) throw new Error('snapshot.legacySession: closed')
+		}
+
+		await expect(processPreKeyBundle(alice.store(), bobAddress, bob.bundle(1), { beforeHandshake })).rejects.toThrow(
+			'closed'
+		)
+		expect(calls).toBe(1)
+		expect(alice.commits).toEqual([])
+		expect(JSON.stringify(alice.sessions.get('bob.2'))).toBe(before)
 	})
 })

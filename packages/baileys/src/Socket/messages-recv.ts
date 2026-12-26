@@ -83,6 +83,7 @@ import {
 	isGroupHistoryReceiver,
 	processGroupHistoryBundle
 } from '../Utils/group-history'
+import { endHandshakeTurns, resumeHandshakeTurns } from '../Utils/handshake-turns'
 import { getBizNodeForMessage } from '../Utils/interactive-messages'
 import { makeLockManager } from '../Utils/lock-manager'
 import { makeKeyedMutex } from '../Utils/make-mutex'
@@ -3341,6 +3342,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	let setSentAgain: ((isSentAgain: boolean) => void) | undefined
 	ws.on('open', () => {
 		isConnectionOver = false
+		resumeHandshakeTurns(authState.keys)
 		isSentAgain = new Promise(resolve => (setSentAgain = resolve))
 	})
 	/** the connection a message came from: the socket may have connected again by the time it is needed */
@@ -4294,6 +4296,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		sendActiveReceipts = false
 		passkeyRequiredNotified = false
 		lastReachoutTimelockRefreshTs = undefined
+		endHandshakeTurns(authState.keys)
 		if (openMessages.size) return finishOpenMessages()
 	})
 

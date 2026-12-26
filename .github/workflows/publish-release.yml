@@ -113,6 +113,22 @@ jobs:
             echo "::error::libsignal@${libsignal_version} is not published on npm. Publish it first (tag libsignal@${libsignal_version})." >&2
             exit 1
           fi
+          # An older libsignal ignores options it does not know, so nothing would tell that a change is missing.
+          libsignal_commit="$(npm view "libsignal@${libsignal_version}" gitHead)"
+          if ! git cat-file -e "${libsignal_commit:-none}^{commit}" 2>/dev/null; then
+            echo "::error::Cannot compare packages/libsignal with libsignal@${libsignal_version}: npm names no commit of this repository for it (it says '${libsignal_commit}')." >&2
+            exit 1
+          fi
+          # Only what an install gets: scripts and dev dependencies need no release.
+          libsignal_manifest() {
+            git show "$1:packages/libsignal/package.json" |
+              node -p "const { scripts, devDependencies, ...rest } = JSON.parse(require('fs').readFileSync(0, 'utf8')); JSON.stringify(rest)"
+          }
+          if ! git diff --quiet "$libsignal_commit" HEAD -- ../libsignal/src ||
+            [ "$(libsignal_manifest "$libsignal_commit")" != "$(libsignal_manifest HEAD)" ]; then
+            echo "::error::packages/libsignal is not what was published as libsignal@${libsignal_version}. Raise its version and publish it first." >&2
+            exit 1
+          fi
           npx json -I -f package.json -e "this.dependencies['libsignal']='^${libsignal_version}'"
           echo "Pinned libsignal -> ^${libsignal_version}"
 

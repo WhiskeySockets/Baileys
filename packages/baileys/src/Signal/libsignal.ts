@@ -51,6 +51,7 @@ import type {
 import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
 import { generateSignalPubKey } from '../Utils/crypto'
 import { MISSING_KEYS_ERROR_TEXT } from '../Utils/decode-wa-message'
+import { beginHandshake, takeHandshakeTurn, withHandshakeRoom } from '../Utils/handshake-turns'
 import type { ILogger } from '../Utils/logger'
 import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser, jidDecode, jidEncode, WAJIDDomains } from '../WABinary'
 import { LIDMappingStore } from './lid-mapping'
@@ -224,7 +225,7 @@ export function makeLibSignalRepository(
 	const sharedStore = signalStore(auth, parsedKeys, readableRows)
 	const store = scopedSignalStore(sharedStore, 'default')
 	const statusStore = scopedSignalStore(sharedStore, 'status')
-	const options: SignalOptions = { logger }
+	const options: SignalOptions = { logger, beforeHandshake: () => beginHandshake(auth.keys) }
 
 	/**
 	 * The address the session rows live under: a PN address resolves to its
@@ -301,16 +302,20 @@ export function makeLibSignalRepository(
 				throw new Error('Unsupported session scope')
 			}
 
-			const address = await wireAddress(jid)
-			try {
-				if (sessionScope === 'status' && type === 'pkmsg') {
-					return await decryptStatusHandshake(address, ciphertext)
-				}
+			const open = async () => {
+				const address = await wireAddress(jid)
+				try {
+					if (sessionScope === 'status' && type === 'pkmsg') {
+						return await decryptStatusHandshake(address, ciphertext)
+					}
 
-				return await decrypt(sessionScope === 'status' ? statusStore : store, address, { type, ciphertext }, options)
-			} catch (error) {
-				throw normalizeDecryptError(error)
+					return await decrypt(sessionScope === 'status' ? statusStore : store, address, { type, ciphertext }, options)
+				} catch (error) {
+					throw normalizeDecryptError(error)
+				}
 			}
+
+			return type === 'pkmsg' ? withHandshakeRoom(auth.keys, open) : open()
 		},
 
 		async encryptMessage({ jid, data }) {
@@ -355,6 +360,9 @@ export function makeLibSignalRepository(
 		},
 
 		async injectE2ESession({ jid, session, onlyIfMissing }) {
+			// before the locks and the reads, so that nothing is held or kept in memory while this waits. Before the
+			// address too: the LID of a phone number can become known meanwhile, and its sessions move there
+			await takeHandshakeTurn(auth.keys)
 			const address = await wireAddress(jid)
 			const setUp = (sessionStore: SignalStore = store) => {
 				logger.trace({ jid }, 'injecting E2EE session')

@@ -3,7 +3,7 @@ import { readFileSync } from 'fs'
 import P from 'pino'
 import { proto } from '../../../WAProto/index.js'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { UserFacingSocketConfig } from '../../Types'
+import type { SignalDataSet, SignalKeyStore, UserFacingSocketConfig } from '../../Types'
 import { type BinaryNode, decodeBinaryNode } from '../../WABinary'
 
 /** a server that accepts every connection and answers nothing after the handshake */
@@ -63,7 +63,11 @@ jest.unstable_mockModule('../../Utils/noise-handler', () => ({
 }))
 
 const { default: makeWASocket } = await import('../../Socket')
+const { makeLibSignalRepository } = await import('../../Signal/libsignal')
+const { addTransactionCapability, initAuthCreds } = await import('../../Utils/auth-utils')
+const { Curve, generateSignalPubKey } = await import('../../Utils/crypto')
 const { encodeWAMessage } = await import('../../Utils/generics')
+const { takeHandshakeTurn } = await import('../../Utils/handshake-turns')
 const { makeSession } = await import('../TestUtils/session')
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
@@ -115,6 +119,7 @@ const setup = async (config: Partial<UserFacingSocketConfig> = {}) => {
 	let finishDecryption!: () => void
 	const saved = new Promise<void>(resolve => (finishDecryption = resolve))
 	const decrypted: string[] = []
+	const { decryptMessage } = sock.signalRepository
 	sock.signalRepository.decryptMessage = async ({ ciphertext }) => {
 		decrypted.push(Buffer.from(ciphertext).toString())
 		await saved
@@ -133,6 +138,7 @@ const setup = async (config: Partial<UserFacingSocketConfig> = {}) => {
 		storeCalls,
 		warnings,
 		finishDecryption,
+		decryptForReal: () => (sock.signalRepository.decryptMessage = decryptMessage),
 		/** hands over a message and waits until its decryption runs */
 		startMessage: async (node: BinaryNode) => {
 			ws.emit(`CB:${node.tag}`, node)
@@ -149,6 +155,110 @@ const setup = async (config: Partial<UserFacingSocketConfig> = {}) => {
 }
 
 type Setup = Awaited<ReturnType<typeof setup>>
+
+/** the first message of each of `count` new contacts */
+const firstMessages = async ({ sock }: Setup, count: number) => {
+	const logger = P({ level: 'silent' })
+	const { creds, keys } = sock.authState
+	const { signedIdentityKey, signedPreKey, registrationId } = creds
+	const nodes: BinaryNode[] = []
+	for (let i = 0; i < count; i++) {
+		const sessions: Record<string, unknown> = {}
+		const store = {
+			get: async (type: string) => (type === 'session' ? sessions : {}),
+			set: async ({ session }: SignalDataSet) => void Object.assign(sessions, session)
+		} as SignalKeyStore
+		const contact = makeLibSignalRepository(
+			{
+				creds: initAuthCreds(),
+				keys: addTransactionCapability(store, logger, { maxCommitRetries: 1, delayBetweenTriesMs: 0 })
+			},
+			logger
+		)
+		const preKey = Curve.generateKeyPair()
+		await keys.set({ 'pre-key': { [500 + i]: preKey } })
+		await contact.injectE2ESession({
+			jid: creds.me!.lid!,
+			session: {
+				registrationId,
+				identityKey: generateSignalPubKey(signedIdentityKey.public),
+				preKey: { keyId: 500 + i, publicKey: generateSignalPubKey(preKey.public) },
+				signedPreKey: {
+					keyId: signedPreKey.keyId,
+					publicKey: generateSignalPubKey(signedPreKey.keyPair.public),
+					signature: signedPreKey.signature
+				}
+			}
+		})
+		const data = encodeWAMessage({ conversation: `hello ${i}` })
+		const { type, ciphertext } = await contact.encryptMessage({ jid: creds.me!.lid!, data })
+		nodes.push({
+			...textMessage(`NEW-${i}`, { from: `${8880000 + i}@lid` }),
+			content: [{ tag: 'enc', attrs: { v: '2', type }, content: ciphertext }]
+		})
+	}
+
+	return nodes
+}
+
+/** other accounts that set up sessions as well, 8 ms each */
+const keepOthersBusy = (count: number) => {
+	let isOver = false
+	let started = 0
+	const all = Promise.all(
+		Array.from({ length: count }, async () => {
+			await takeHandshakeTurn({})
+			started++
+			const until = performance.now() + (isOver ? 0 : 8)
+			while (performance.now() < until);
+		})
+	)
+	const stop = async () => {
+		isOver = true
+		await all
+	}
+
+	return { stop, started: () => started }
+}
+
+describe('many first messages at once', () => {
+	it('do not all keep their records in memory while they wait for their turn', async () => {
+		const test = await setup()
+		const { sock, ws, seen, decryptForReal, teardown } = test
+		decryptForReal()
+		const { decryptMessage } = sock.signalRepository
+		const messages = await firstMessages(test, 150)
+		/** the one-time keys that were read for a message that isn't decrypted yet */
+		const inMemory = new Set<string>()
+		let most = 0
+		const { keys } = sock.authState
+		const { get } = keys
+		keys.get = async (type, ids) => {
+			if (type === 'pre-key') for (const id of ids) inMemory.add(id)
+			most = Math.max(most, inMemory.size)
+			return get(type, ids)
+		}
+
+		sock.signalRepository.decryptMessage = async message => {
+			try {
+				return await decryptMessage(message)
+			} finally {
+				inMemory.delete(String(500 + parseInt(message.jid) - 8880000))
+			}
+		}
+
+		try {
+			for (const node of messages) ws.emit('CB:message', node)
+			await until(() => seen.length === 150)
+			expect(seen.sort()).toEqual(messages.map(({ attrs }) => attrs.id!).sort())
+			expect(inMemory.size).toBe(0)
+			expect(most).toBeGreaterThan(4)
+			expect(most).toBeLessThanOrEqual(64 + 4)
+		} finally {
+			await teardown()
+		}
+	})
+})
 
 describe('a message that is being processed when the connection ends', () => {
 	it.each<[string, Partial<UserFacingSocketConfig>, (test: Setup) => unknown]>([
@@ -224,6 +334,65 @@ describe('a message that is being processed when the connection ends', () => {
 			expect(seen).toEqual(['FIRST', 'SECOND', 'close'])
 		} finally {
 			for (const release of finish.values()) release()
+			await teardown()
+		}
+	})
+
+	it('reaches the app before the close when it starts a session and many other accounts are ahead', async () => {
+		const test = await setup()
+		const { sock, ws, seen, warnings, decryptForReal, closed, teardown } = test
+		decryptForReal()
+		const messages = await firstMessages(test, 6)
+		const { stop, started } = keepOthersBusy(500)
+		let aheadAtClose = Infinity
+		sock.ev.on('connection.update', ({ connection }) => {
+			if (connection === 'close') aheadAtClose = started()
+		})
+		try {
+			for (const node of messages) ws.emit('CB:message', node)
+			await sleep(20)
+			expect(seen).toEqual([])
+			void sock.end(undefined)
+			await closed()
+			// they are from different chats, which don't wait for each other
+			expect(seen.slice(0, -1).sort()).toEqual(messages.map(({ attrs }) => attrs.id))
+			expect(seen.at(-1)).toBe('close')
+			expect(warnings).toEqual([])
+			// they did not wait until all the others were done
+			expect(aheadAtClose).toBeLessThan(100)
+		} finally {
+			await stop()
+			await teardown()
+		}
+	})
+
+	it('waits for its turn again on the next connection', async () => {
+		const test = await setup({ autoConnect: false })
+		const { sock, ws, seen, decryptForReal, teardown } = test
+		decryptForReal()
+		const [message] = await firstMessages(test, 1)
+		await sock.disconnect()
+		sock.connect().catch(() => {})
+		await until(() => ws.frames >= 2)
+		expect(seen).toEqual(['close'])
+		const { stop, started } = keepOthersBusy(60)
+		const { keys } = sock.authState
+		const { get } = keys
+		let aheadAtRead = Infinity
+		keys.get = async (type, ids) => {
+			const records = await get(type, ids)
+			if (type === 'pre-key') aheadAtRead = started()
+			return records
+		}
+
+		try {
+			ws.emit('CB:message', message!)
+			await until(() => seen.includes('NEW-0'))
+			// its records were there early, and yet all the others were ahead of it
+			expect(aheadAtRead).toBeLessThan(60)
+			expect(started()).toBe(60)
+		} finally {
+			await stop()
 			await teardown()
 		}
 	})
