@@ -83,6 +83,7 @@ describe('LIDMappingStore', () => {
 	describe('getLIDsForPNs without USync', () => {
 		// getUSyncDevices relies on this to tell new mappings from known ones before storing
 		it('returns only locally stored mappings and never calls USync', async () => {
+			const trace = jest.spyOn(logger, 'trace')
 			// @ts-ignore
 			mockKeys.get.mockResolvedValue({ '111': '900' })
 
@@ -91,6 +92,8 @@ describe('LIDMappingStore', () => {
 			})
 			expect(result).toEqual([{ pn: '111@s.whatsapp.net', lid: '900@lid' }])
 			expect(mockPnToLIDFunc).not.toHaveBeenCalled()
+			expect(trace).not.toHaveBeenCalledWith(expect.stringContaining('batch getting from USync'))
+			trace.mockRestore()
 		})
 	})
 

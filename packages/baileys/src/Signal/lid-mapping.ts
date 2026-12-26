@@ -289,7 +289,7 @@ export class LIDMappingStore {
 						this.logger.warn(`Invalid entry for ${pn} (pair not resolved)`)
 						continue
 					}
-				} else {
+				} else if (useUSync) {
 					this.logger.trace(`No LID mapping found for PN user ${pnUser}; batch getting from USync`)
 					const device = decoded!.device || 0
 					let normalizedPn = jidNormalizedUser(pn)

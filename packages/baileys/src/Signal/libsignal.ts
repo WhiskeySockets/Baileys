@@ -157,9 +157,9 @@ export function makeLibSignalRepository(
 	// the only record of which devices we talk to. Built once, on the first
 	// migration that needs it, from stores that can list ids.
 	let legacyPnDevices: Promise<Map<string, string[]>> | undefined
-	const devicesFromSessionIds = (user: string): Promise<string[] | undefined> => {
+	const devicesFromSessionIds = () => {
 		const listIds = auth.keys.listIds?.bind(auth.keys)
-		if (!listIds) return Promise.resolve(undefined)
+		if (!listIds) return undefined
 		legacyPnDevices ??= (async () => {
 			const index = new Map<string, string[]>()
 			for await (const id of listIds('session')) {
@@ -176,7 +176,7 @@ export function makeLibSignalRepository(
 			legacyPnDevices = undefined
 			throw error
 		})
-		return legacyPnDevices.then(index => index.get(user))
+		return legacyPnDevices
 	}
 
 	const isReadableOpenRow = (row: LegacySessionRecord): boolean => {
@@ -441,22 +441,35 @@ export function makeLibSignalRepository(
 		},
 
 		async pnsWithSession(pns) {
-			const candidates = pns.flatMap(pn => {
+			const candidates: { pn: string; user: string; sessionIds: string[] }[] = []
+			const users = new Set<string>()
+			const ids = new Set<string>()
+			for (const pn of pns) {
 				const { user, device = 0 } = jidDecode(pn) ?? {}
-				if (!user) return []
-				// like migrateSession: the primary device and the one the JID names
-				const rows = [`${user}.0`, `${user}.${device}`]
+				if (!user) continue
+				// Like migrateSession, check the primary device and the named device, including status.
+				const rows = [`${user}.0`]
+				if (device !== 0) rows.push(`${user}.${device}`)
 				if (device === 99) rows.push(`${user}_${WAJIDDomains.HOSTED}.99`)
-				return [{ pn, user, sessionIds: [...rows, ...rows.map(statusSessionId)] }]
-			})
+				const sessionIds = rows.concat(rows.map(statusSessionId))
+				candidates.push({ pn, user, sessionIds })
+				users.add(user)
+				for (const id of sessionIds) ids.add(id)
+			}
+
 			const [deviceLists, sessions] = await Promise.all([
-				parsedKeys.get('device-list', [...new Set(candidates.map(({ user }) => user))]),
-				parsedKeys.get('session', [...new Set(candidates.flatMap(({ sessionIds }) => sessionIds))])
+				parsedKeys.get('device-list', [...users]),
+				parsedKeys.get('session', [...ids])
 			])
 			const found: string[] = []
+			let legacy: Map<string, string[]> | undefined
 			for (const { pn, user, sessionIds } of candidates) {
-				if (deviceLists[user] || sessionIds.some(id => sessions[id]) || (await devicesFromSessionIds(user))) {
+				if (deviceLists[user] || sessionIds.some(id => sessions[id])) {
 					found.push(pn)
+				} else {
+					// Every member consults the same index. Await it once for the whole list.
+					legacy ??= (await devicesFromSessionIds()) ?? new Map()
+					if (legacy.has(user)) found.push(pn)
 				}
 			}
 
@@ -480,7 +493,7 @@ export function makeLibSignalRepository(
 			const devices = new Set(
 				userDevices?.includes('0')
 					? userDevices
-					: [...(userDevices ?? []), ...((await devicesFromSessionIds(pn.user)) ?? ['0'])]
+					: [...(userDevices ?? []), ...((await devicesFromSessionIds())?.get(pn.user) ?? ['0'])]
 			)
 			devices.add(String(pn.device ?? 0))
 			const sessionIds: string[] = []
