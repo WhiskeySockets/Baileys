@@ -311,7 +311,9 @@ describe('a message that is being processed when the connection ends', () => {
 			expect(seen).toEqual([])
 			void sock.end(undefined)
 			await closed()
-			expect(seen).toEqual([...messages.map(({ attrs }) => attrs.id), 'close'])
+			// they are from different chats, which don't wait for each other
+			expect(seen.slice(0, -1).sort()).toEqual(messages.map(({ attrs }) => attrs.id))
+			expect(seen.at(-1)).toBe('close')
 			expect(warnings).toEqual([])
 		} finally {
 			await stop()
