@@ -9,6 +9,7 @@ import type {
 	SocketConfig
 } from '../../Types'
 import { initAuthCreds } from '../../Utils/auth-utils'
+import { generateSignalPubKey } from '../../Utils/crypto'
 import { withMemberInsert } from '../../Utils/member-pairs'
 import {
 	type BinaryNode,
@@ -497,6 +498,119 @@ describe('onWhatsApp with LIDs and PN-LID resolution (#1522)', () => {
 		goOn()
 		await Promise.all([holding, waiting])
 		expect(Object.keys(data['lid-mapping']!)).toHaveLength(256)
+	})
+
+	/** the keys that another device gives to start a session with it */
+	const newSession = () => {
+		const { registrationId, signedIdentityKey, signedPreKey } = initAuthCreds()
+		return {
+			registrationId,
+			identityKey: generateSignalPubKey(signedIdentityKey.public),
+			signedPreKey: {
+				keyId: signedPreKey.keyId,
+				publicKey: generateSignalPubKey(signedPreKey.keyPair.public),
+				signature: signedPreKey.signature
+			}
+		}
+	}
+
+	const noReply = (iq: BinaryNode) => usyncResult(iq.attrs.id!, [])
+
+	it.each(['before the list is checked', 'after the list was checked'])(
+		'moves a session that is saved during a list, begun %s',
+		async begun => {
+			const { sock, keys, data } = makeTestSocket(noReply)
+			data['device-list'] = { '15550000000': ['0'] }
+			const { set } = keys
+			const early = begun === 'before the list is checked'
+			let goOn = () => {}
+
+			const waits = new Promise<void>(resolve => (goOn = resolve))
+			let firstBegins = () => {}
+
+			const begins = new Promise<void>(resolve => (firstBegins = resolve))
+			keys.set = async update => {
+				if (update[early ? 'session' : 'lid-mapping']) {
+					firstBegins()
+					await waits
+				}
+
+				await set(update)
+			}
+
+			const { pn, lid } = members[0]!
+			const setUp = () => sock.signalRepository.injectE2ESession({ jid: pn, session: newSession() })
+			const saveList = () => sock.learnLIDMappings(members)
+			const first = early ? setUp() : saveList()
+			await begins
+			const second = early ? saveList() : setUp()
+			// long enough for the second one to do all it can meanwhile
+			setTimeout(goOn, 50)
+			await Promise.all([first, second])
+			expect(Object.keys(data.session!)).toEqual(['200000000000000_1.0'])
+			expect(await sock.signalRepository.validateSession(lid)).toEqual({ exists: true })
+		}
+	)
+
+	it.each([false, true])(
+		'moves a session from before the list once (saved in another transaction: %s)',
+		async nested => {
+			const { sock, data } = makeTestSocket(noReply)
+			const { signalRepository, authState } = sock
+			const keys = authState.keys as SignalKeyStoreWithRecordTransaction
+			const { pn, lid } = members[0]!
+			const setUp = () => signalRepository.injectE2ESession({ jid: pn, session: newSession() })
+			await (nested ? keys.transaction(setUp, 'test') : setUp())
+			const migrate = jest.spyOn(signalRepository, 'migrateSession')
+			await sock.learnLIDMappings(members)
+			expect(migrate.mock.calls).toEqual([[pn, lid]])
+			expect(Object.keys(data.session!)).toEqual(['200000000000000_1.0'])
+		}
+	)
+
+	it('moves a session with the next list when the move failed', async () => {
+		const { sock, keys, data } = makeTestSocket(noReply)
+		const { set } = keys
+		let pairsSaved = () => {}
+
+		const saved = new Promise<void>(resolve => (pairsSaved = resolve))
+		keys.set = async changes => {
+			if (changes.session) await saved
+			await set(changes)
+			if (changes['lid-mapping']) pairsSaved()
+		}
+
+		const migrate = jest
+			.spyOn(sock.signalRepository, 'migrateSession')
+			.mockResolvedValue({ migrated: 1, skipped: 0, total: 1 })
+			.mockRejectedValueOnce(new Error('disk full'))
+		const [first, second] = members.map(({ pn, lid }) => [pn, lid])
+		// an app can save sessions itself, without a transaction
+		const session = { '15550000000.0': Buffer.of(1), '15550000001.0': Buffer.of(2) }
+		const list = sock.learnLIDMappings(members)
+		const results = await Promise.allSettled([list, sock.authState.keys.set({ session })])
+		expect(results).toMatchObject([{ reason: { message: 'disk full' } }, { status: 'fulfilled' }])
+		expect(Object.keys(data['lid-mapping']!)).toHaveLength(256)
+		expect(migrate.mock.calls).toEqual([first])
+		await sock.learnLIDMappings(members.slice(2))
+		expect(migrate.mock.calls).toEqual([first])
+		await sock.learnLIDMappings(members)
+		expect(migrate.mock.calls).toEqual([first, first, second])
+		await sock.learnLIDMappings(members)
+		expect(migrate).toHaveBeenCalledTimes(3)
+	})
+
+	it('does not ask the server about a changed session whose pair the list dropped', async () => {
+		const { sock, sentIqs } = makeTestSocket(noReply)
+		const keys = sock.authState.keys as SignalKeyStoreWithRecordTransaction
+		const migrate = jest.spyOn(sock.signalRepository, 'migrateSession')
+		const dropped = { pn: '15559999999@s.whatsapp.net', lid: members[0]!.lid }
+		await Promise.all([
+			sock.learnLIDMappings([dropped, ...members]),
+			keys.transactWith({ records: [{ type: 'session', id: '15559999999.0' }] }, async () => {})
+		])
+		expect(sentIqs).toEqual([])
+		expect(migrate).not.toHaveBeenCalled()
 	})
 
 	it.each([undefined, 'makeSignalRepository', 'pnsWithSession', 'migrateSession'] as const)(
