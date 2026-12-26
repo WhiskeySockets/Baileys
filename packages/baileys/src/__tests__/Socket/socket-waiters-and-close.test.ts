@@ -366,6 +366,39 @@ describe('socket waiters and close lifecycle', () => {
 				await teardown()
 			}
 		})
+
+		it('has the ID already while a hook of the bot runs', async () => {
+			const { sock, ws, teardown } = await makeOpenSocket()
+			try {
+				let second: Promise<unknown> | undefined
+				ws.once('newListener', () => {
+					second = sock.waitForMessage('hooked').catch(err => err.output.statusCode)
+				})
+				const first = sock.waitForMessage('hooked')
+				const answer = get('hooked')
+				ws.emit('TAG:hooked', answer)
+				await expect(raceTimeout(first)).resolves.toBe(answer)
+				await expect(raceTimeout(second!)).resolves.toBe(409)
+			} finally {
+				await teardown()
+			}
+		})
+
+		it.each([false, true])('ends when a hook of the bot ends the socket (and throws: %s)', async throws => {
+			const { sock, ws, teardown } = await makeOpenSocket()
+			try {
+				let ended: Promise<void> | undefined
+				ws.once('newListener', () => {
+					ended = sock.end(undefined)
+					if (throws) throw new Error('hook failed')
+				})
+				await expect(raceTimeout(sock.waitForMessage('hooked'))).rejects.toThrow('Connection Closed')
+				await ended
+				expect(ws.listenerCount('TAG:hooked')).toBe(0)
+			} finally {
+				await teardown()
+			}
+		})
 	})
 
 	it('lets waitForMessage start before a manual connect()', async () => {

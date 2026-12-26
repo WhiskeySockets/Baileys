@@ -178,6 +178,22 @@ describe('keep-alive ping handling', () => {
 		}
 	})
 
+	it('closes the connection when a hook of the bot stops the ping from starting', async () => {
+		const { ws, updates, openConnection, teardown } = await setup({ keepAliveIntervalMs: 200 })
+		try {
+			await openConnection()
+			ws.on('newListener', event => {
+				if (String(event).startsWith('TAG:')) throw new Error('hook failed')
+			})
+			const closeUpdate = await waitForClose(updates, 3000)
+			expect((closeUpdate?.lastDisconnect?.error as { output?: { statusCode?: number } })?.output?.statusCode).toBe(
+				DisconnectReason.connectionLost
+			)
+		} finally {
+			await teardown()
+		}
+	})
+
 	it('closes the connection when pings go unanswered while other frames still arrive', async () => {
 		const { ws, updates, deliver, openConnection, teardown } = await setup({
 			keepAliveIntervalMs: 60,

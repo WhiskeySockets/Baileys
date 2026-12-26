@@ -319,9 +319,13 @@ export const makeSocket = (config: SocketConfig) => {
 				resolve(data)
 			}
 		})
-		// first, as a `newListener` hook of a bot may throw, and the tag would stay taken
-		ws.on(`TAG:${msgId}`, onRecv)
 		responseWaits.set(msgId, cancel)
+		try {
+			ws.on(`TAG:${msgId}`, onRecv)
+		} catch (err) {
+			// thrown by a `newListener` hook of the bot; only this wait may fail from it
+			cancel(err)
+		}
 
 		const waitForResponse = async () => {
 			let isTimedOut = false
@@ -1143,16 +1147,19 @@ export const makeSocket = (config: SocketConfig) => {
 
 			// Most attributes interest no listener, and making three names for each costs more than all the rest here.
 			// A bot that replaced `ws.emit` may look for any name there, or hold frames back, so it still gets every one.
-			const watched = ws.emit === ownEmit ? getWatchedAttributes(l0) : undefined
+			// The same goes for a tag with a comma, as a listener's name doesn't tell where that ends.
+			let watched = ws.emit === ownEmit && !l0.includes(',') ? getWatchedAttributes(l0) : undefined
 			for (const key of watched?.size === 0 ? [] : Object.keys(l1)) {
-				// with a colon in it, a listener's name doesn't tell where the attribute ends
-				if (watched && !watched.has(key) && !key.includes(':')) continue
+				// a listener for the last name can have replaced it
+				if (ws.emit !== ownEmit) watched = undefined
+				// with one of these in it, a listener's name doesn't tell where the attribute ends
+				if (watched && !watched.has(key) && !key.includes(':') && !key.includes(',')) continue
 				anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0},${key}:${l1[key]},${l2}`, frame) || anyTriggered
 				anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0},${key}:${l1[key]}`, frame) || anyTriggered
 				anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0},${key}`, frame) || anyTriggered
 			}
 
-			if (!watched || watched.has('')) {
+			if (!watched || watched.has('') || ws.emit !== ownEmit) {
 				anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0},,${l2}`, frame) || anyTriggered
 			}
 

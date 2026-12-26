@@ -189,6 +189,19 @@ describe('received frame dispatch', () => {
 			}
 		})
 
+		it('may have a comma in the tag or the attribute', async () => {
+			const { ws, receive, teardown } = await setup()
+			try {
+				const reached: string[] = []
+				const listened = ['CB:comma,a,b:1', 'CB:comma,a,b', 'CB:comma,tag,c:2', 'CB:comma,tag,c']
+				for (const name of listened) ws.on(name, () => reached.push(name))
+				await receive({ tag: 'comma', attrs: { 'a,b': '1' } }, { tag: 'comma,tag', attrs: { c: '2' } })
+				expect(reached).toEqual(listened)
+			} finally {
+				await teardown()
+			}
+		})
+
 		// a tag of its own for each: the socket remembers which attributes anyone listened to
 		it.each(['on', 'addListener', 'once', 'prependListener', 'prependOnceListener'] as const)(
 			'reach a listener added with %s',
@@ -287,6 +300,49 @@ describe('received frame dispatch', () => {
 					'CB:filtered'
 				])
 				expect(reached).not.toHaveBeenCalled()
+			} finally {
+				await teardown()
+			}
+		})
+
+		it('all pass through an emit that a listener for the same frame replaces', async () => {
+			const { ws, receive, teardown } = await setup()
+			try {
+				const seen: string[] = []
+				ws.on('CB:replaced,type:a', () => {
+					const emit = ws.emit.bind(ws)
+					ws.emit = (event: string | symbol, ...args: unknown[]) => {
+						seen.push(String(event))
+						return emit(event, ...args)
+					}
+				})
+				await receive({ tag: 'replaced', attrs: { type: 'a', extra: 'b' }, content: [{ tag: 'x', attrs: {} }] })
+				expect(seen.filter(event => event.startsWith('CB:'))).toEqual([
+					'CB:replaced,type',
+					'CB:replaced,extra:b,x',
+					'CB:replaced,extra:b',
+					'CB:replaced,extra',
+					'CB:replaced,,x',
+					'CB:replaced'
+				])
+			} finally {
+				await teardown()
+			}
+		})
+
+		it('has the name of the first child when a listener for its last attribute replaces the emit', async () => {
+			const { ws, receive, teardown } = await setup()
+			try {
+				const seen: string[] = []
+				ws.on('CB:late,type:a', () => {
+					const emit = ws.emit.bind(ws)
+					ws.emit = (event: string | symbol, ...args: unknown[]) => {
+						seen.push(String(event))
+						return emit(event, ...args)
+					}
+				})
+				await receive({ tag: 'late', attrs: { type: 'a' }, content: [{ tag: 'x', attrs: {} }] })
+				expect(seen).toEqual(['CB:late,type', 'CB:late,,x', 'CB:late'])
 			} finally {
 				await teardown()
 			}
