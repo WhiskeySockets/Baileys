@@ -253,8 +253,8 @@ export const makeGroupSenderKeys = ({
 		}
 	}
 
-	/** The devices that have our key, read to send a message to the group */
-	const getMemoryForSend = async (groupJid: string): Promise<SenderKeyMemory> => {
+	/** The devices that have our key, read to send a message to the group. This is the stored object: do not change it */
+	const getMemoryForSend = async (groupJid: string): Promise<Readonly<SenderKeyMemory>> => {
 		await resolveUnmappedUsers()
 		await resolveUnmappedDepartures(groupJid)
 		// changes that come in from here on are checked by the next send
@@ -280,7 +280,7 @@ export const makeGroupSenderKeys = ({
 		const memory = await readMemory(groupJid)
 		checkedChanges.set(groupJid, count)
 		onMemoryRead(groupJid, memory)
-		return { ...memory }
+		return memory ?? {}
 	}
 
 	/** call when devices got our key but that could not be saved: nobody would know to replace it when they leave */

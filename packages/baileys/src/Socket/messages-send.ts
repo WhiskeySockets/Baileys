@@ -2091,10 +2091,11 @@ export const makeMessagesSocket = (
 					})
 
 					const senderKeyRecipients: string[] = []
+					const newRecipients = new Set<string>()
 					const anyDeviceHasKey = devices.some(device => !!senderKeyMap[device.jid])
 					for (const device of devices) {
 						const deviceJid = device.jid
-						const hasKey = !!senderKeyMap[deviceJid]
+						const hasKey = !!senderKeyMap[deviceJid] || newRecipients.has(deviceJid)
 						if (
 							(!hasKey || !!participant) &&
 							!isJidMetaAI(deviceJid) &&
@@ -2106,7 +2107,7 @@ export const makeMessagesSocket = (
 							//todo: revamp all this logic
 							// the goal is to follow with what I said above for each group, and instead of a true false map of ids, we can set an array full of those the app has already sent pkmsgs
 							senderKeyRecipients.push(deviceJid)
-							senderKeyMap[deviceJid] = true
+							newRecipients.add(deviceJid)
 						}
 					}
 
