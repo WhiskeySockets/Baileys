@@ -2236,10 +2236,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			case 'subject':
 				if (child.attrs.s_o || child.attrs.s_t)
 					update({
-						subjectOwner: child.attrs.s_o,
-						subjectOwnerPn: child.attrs.s_o_pn,
-						subjectOwnerUsername: child.attrs.s_o_username,
-						subjectTime: child.attrs.s_t ? Number(child.attrs.s_t) : undefined
+						// WhatsApp can leave the owner out (WASmaxGroupsSubjectChangeNotificationRPC). An empty field would
+						// erase the one the app has. A new owner does clear the former one's number and username.
+						...(child.attrs.s_o
+							? {
+									subjectOwner: child.attrs.s_o,
+									subjectOwnerPn: child.attrs.s_o_pn,
+									subjectOwnerUsername: child.attrs.s_o_username
+								}
+							: {}),
+						...(child.attrs.s_t ? { subjectTime: Number(child.attrs.s_t) } : {})
 					})
 				msg.messageStubType = WAMessageStubType.GROUP_CHANGE_SUBJECT
 				msg.messageStubParameters = [child.attrs.subject!]
