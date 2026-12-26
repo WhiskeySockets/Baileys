@@ -70,13 +70,11 @@ const countCalls = async (work, file) => {
 	return Object.fromEntries(Object.entries(after).map(([name, value]) => [name, value - before[name]]))
 }
 
-/** The time of the processor, and how long the event loop was kept busy without a break, in milliseconds. */
-const time = async work => {
+/** How long the event loop was kept busy without a break. Looking for that takes the whole processor. */
+const watchLoop = async work => {
 	let running = true
 	let block = 0
-	const cpuBefore = process.cpuUsage()
-	const start = performance.now()
-	let last = start
+	let last = performance.now()
 	const turn = () => {
 		const now = performance.now()
 		block = Math.max(block, now - last)
@@ -86,12 +84,21 @@ const time = async work => {
 
 	setImmediate(turn)
 	await work()
-	const duration = performance.now() - start
 	// the turn that ended the work counts too
 	await new Promise(resolve => setImmediate(resolve))
 	running = false
-	const { user, system } = process.cpuUsage(cpuBefore)
-	return { block, duration, cpu: (user + system) / 1000 }
+	return block
+}
+
+/** Every second round tells the longest block, and the others the time until the work is done and that of the processor. */
+const time = async (work, _, round) => {
+	if (round % 2) return { block: await watchLoop(work), duration: 0, cpu: 0 }
+	const before = process.cpuUsage()
+	const start = performance.now()
+	await work()
+	const duration = performance.now() - start
+	const { user, system } = process.cpuUsage(before)
+	return { block: 0, duration, cpu: (user + system) / 1000 }
 }
 
 const measureCases = async (baileys, server, measure) => {
@@ -103,7 +110,7 @@ const measureCases = async (baileys, server, measure) => {
 			for (let round = 0; round < Number(rounds); round++) {
 				const input = await prepare?.(round)
 				collectGarbage()
-				results[name].push(await measure(() => run(input), file))
+				results[name].push(await measure(() => run(input), file, round))
 				await check?.(input)
 			}
 

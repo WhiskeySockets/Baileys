@@ -30,6 +30,9 @@ const receiving = (client, server, count, prepare) => {
 	}
 }
 
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+const countSecrets = async ({ keys }) => (await Array.fromAsync(keys.listIds('message-secret'))).length
+
 const receiveMessages = async (baileys, server, count, { store, group, secrets } = {}) => {
 	const client = await signIn(baileys, server, { store })
 	await befriend(client, server)
@@ -38,7 +41,19 @@ const receiveMessages = async (baileys, server, count, { store, group, secrets }
 		await client.sock.signalRepository.processSenderKeyDistributionMessage({ item, authorJid: lid })
 	}
 
-	return receiving(client, server, count, options => server.call('prepare', { ...options, group, secrets }))
+	const receiver = receiving(client, server, count, options => server.call('prepare', { ...options, group, secrets }))
+	let expectedSecrets = 0
+	return {
+		...receiver,
+		check: async texts => {
+			receiver.check(texts)
+			if (!secrets) return
+			expectedSecrets += count
+			// they are saved after the app has got the message
+			for (let i = 0; i < 100 && (await countSecrets(client)) < expectedSecrets; i++) await sleep(10)
+			assert.equal(await countSecrets(client), expectedSecrets)
+		}
+	}
 }
 
 /** Everyone writes for the first time, so each message starts a session. */
@@ -121,7 +136,11 @@ export const socketCases = {
 	'socket: send to a new group of 200': async (baileys, server) => {
 		const members = times(200, index => makePerson(baileys, 1000 + index))
 		const participants = members.map(({ lid, pn }) => ({ id: lid, phoneNumber: pn, admin: null }))
-		const { sock, close } = await signIn(baileys, server, {
+		const {
+			sock,
+			index: account,
+			close
+		} = await signIn(baileys, server, {
 			cachedGroupMetadata: async id => ({ id, addressingMode: 'lid', participants }),
 			// everyone has only their phone
 			userDevicesCache: {
@@ -135,6 +154,7 @@ export const socketCases = {
 		return {
 			prepare: round => groupOf(200, round),
 			run: group => sock.sendMessage(group, { text: 'hello' }),
+			check: async () => assert.deepEqual(await server.call('recipients', { account, count: 1 }), [200]),
 			close
 		}
 	},
@@ -174,7 +194,12 @@ export const socketCases = {
 					messages: 20
 				}),
 			run: async () => {
-				const synced = new Promise(resolve => sock.ev.on('messaging-history.set', resolve))
+				const synced = new Promise(resolve => {
+					sock.ev.on('messaging-history.set', function listen(history) {
+						sock.ev.off('messaging-history.set', listen)
+						resolve(history)
+					})
+				})
 				await server.call('burst', { account })
 				found = await synced
 			},

@@ -123,12 +123,12 @@ const countCalls = async (runtime, side) => {
 
 const measureTime = async (runtime, side) => {
 	// Bun still compiles code in the 7th round
-	const [rounds, warmUp] = [14, 8]
+	const [rounds, warmUp] = [18, 8]
 	const fields = ['block', 'duration', 'cpu']
 	const measured = await measure(runtime, 'time', side, { rounds })
 	addCases(side, measured, names, { rounds, warmUp, fields }, (found, first) => ({
-		// whatever else the machine does only ever makes a time longer
-		...Object.fromEntries(fields.map(field => [field, Math.min(...found.map(round => round[field]))])),
+		// whatever else the machine does only ever makes a time longer. A round has only some of them, and 0 for the others
+		...Object.fromEntries(fields.map(field => [field, Math.min(...found.map(round => round[field]).filter(Boolean))])),
 		warmUp: first.reduce((sum, { cpu }) => sum + cpu, 0)
 	}))
 }

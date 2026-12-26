@@ -146,6 +146,14 @@ test('a package that was renamed is shown as new and as removed', () => {
 	assert.equal(isBroken, false)
 })
 
+test('a package that is missing in the second run of the base is not a new one', () => {
+	const again = side()
+	again.results.size = {}
+	const { text, isBroken } = report({ again })
+	assert.equal(isBroken, true)
+	assert.match(text, /- baileys: ❌/)
+})
+
 test('the size of a package is always shown', () => {
 	assert.match(report({ head: side(['a'], { baileys: [1025] }) }).text, /- baileys: 1\.0 KB → 1\.0 KB \(\+0\.10?%\)/)
 	assert.match(report().text, /- baileys: 1\.0 KB \(no change\)/)

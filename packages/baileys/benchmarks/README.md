@@ -30,7 +30,7 @@ A worse result never fails the job. It fails if a case breaks with the change or
 | SQL reads, writes, other  | Statements of `useSqliteAuthState`. _Other_ are those that begin and end transactions, and settings |
 | Commits and pages written | What reached the database, read from SQLite's write-ahead log                                       |
 | CPU time                  | Time of the processor, with the compiler of the runtime at work as in an app                        |
-| CPU time, warm-up         | What the first 8 runs take together, until the compiler has settled                                 |
+| CPU time, warm-up         | What the first runs take together, until the compiler has settled                                   |
 | Duration                  | Time until the work is done, for example until the app has all messages                             |
 | Longest block             | The longest time that the event loop could do nothing else                                          |
 | Process memory            | What the operating system gives to a process with 200 connections                                   |
@@ -40,7 +40,7 @@ A worse result never fails the job. It fails if a case breaks with the change or
 - **Instructions and allocated bytes** repeat well, but the engines don't optimize the JavaScript while they are counted. A change that only helps the compiler shows in the CPU time instead.
 - **Instructions are not everything.** They leave out the work of the operating system. SQLite locks its file for every statement outside a transaction, so look at the system calls and the CPU time next to them.
 - **Where the engine puts things in memory** also changes the instructions a little, and anything moves them, even the name of a folder. So each sample has another seed for V8, and this luck is a part of the noise.
-- **Times** depend on what else the machine does, so they have the most noise. The versions take turns, and the fastest of 6 runs after the warm-up counts. A change can make the warm-up longer and every later run shorter, or the other way round, so both are shown.
+- **Times** depend on what else the machine does, so they have the most noise. The versions take turns, and the fastest of 5 runs after the warm-up counts. A change can make the warm-up longer and every later run shorter, or the other way round, so both are shown.
 - **SQLite cases** use a file on the disk, as an app does. Those that load keys open the file again before each run. SQLite's checkpoints are off while calls are counted, so that no page is missed.
 - **Process memory** is measured without asking for a garbage collection, as in an app. The peak is taken while 4000 messages arrive at 200 connections. Only _in use_ collects garbage first, from the benchmark and not from the library.
 - **Bun** runs the same cases. Its instructions are counted without its compiler, which would do other work in every run. That is slow, so it leaves out the cases with a whole connection.

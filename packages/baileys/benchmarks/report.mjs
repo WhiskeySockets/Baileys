@@ -111,7 +111,7 @@ export const compareResult = (metric, base, again, head) => {
 
 	const isChange =
 		isExact && noise === 0
-			? head.some(value => value !== before)
+			? after !== before
 			: Math.max(agree(1), agree(-1)) >= AGREEMENT && Math.abs(change) > Math.abs(relative(middle(base), middle(again)))
 	return { before, after, change, noise, verdict: isChange ? (after > before ? 'worse' : 'better') : undefined }
 }
@@ -170,7 +170,7 @@ const compareRun = (runtime, { names, metrics, samples, sides }) => {
 
 		for (const name of rows) {
 			// a package can be on one side only
-			const isPart = side => metric !== 'size' || side.results.size?.[name] !== undefined
+			const isPart = side => metric !== 'size' || (side === head ? head : base).results.size?.[name] !== undefined
 			const missing = [
 				[head, 'with this change'],
 				[base, 'on the base'],
@@ -193,7 +193,7 @@ const compareRun = (runtime, { names, metrics, samples, sides }) => {
 				isComplete(side, metric, name) ? side.results[metric][name] : undefined
 			)
 			if (values.every(Boolean)) Object.assign(result, compareResult(metric, ...values))
-			else if (values[2]) result.after = median(values[2])
+			else if (values[2] && (metric !== 'size' || !isPart(base))) result.after = median(values[2])
 			else if (values[0] && !isPart(head)) result.before = median(values[0])
 			else result.isMissing = true
 		}
@@ -307,11 +307,9 @@ export const makeReport = ({ runs, commits, expected = runs.length }) => {
 	return { text, worse, better, isBroken }
 }
 
-const formatSize = ({ before, after, change }) =>
-	change === undefined
-		? before === undefined
-			? `${inBytes(after)} (new)`
-			: `${inBytes(before)} (removed)`
-		: change
-			? `${inBytes(before)} → ${inBytes(after)} (${percent(change)})`
-			: `${inBytes(after)} (no change)`
+const formatSize = ({ before, after, change, isMissing }) => {
+	if (isMissing) return '❌'
+	if (before === undefined) return `${inBytes(after)} (new)`
+	if (after === undefined) return `${inBytes(before)} (removed)`
+	return change ? `${inBytes(before)} → ${inBytes(after)} (${percent(change)})` : `${inBytes(after)} (no change)`
+}

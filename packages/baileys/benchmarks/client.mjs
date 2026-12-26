@@ -14,7 +14,12 @@ export const startServer = async () => {
 		serialization: 'advanced',
 		execArgv: []
 	})
-	const [{ url, root }] = await once(server, 'message')
+	const failure = once(server, 'exit').then(() => {
+		throw new Error('the server did not start. It needs openssl.')
+	})
+	const [{ url, root }] = await Promise.race([once(server, 'message'), failure])
+	// from here on it ends with the benchmark
+	failure.catch(() => {})
 	let lastId = 0
 	const waiting = new Map()
 	server.on('message', ({ id, result, error }) => {

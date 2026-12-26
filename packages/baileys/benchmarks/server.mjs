@@ -182,11 +182,24 @@ const textOf = data => {
 	return message.deviceSentMessage?.message ?? message
 }
 
+/** Everyone who got a message, or a new key for its group, of their own. */
+const recipientsOf = ({ content }) => childOf({ content }, 'participants')?.content ?? []
+
 /** What the recipient of a message reads. In a group that is the first member. */
-const read = async ({ attrs: { to }, content }, from) => {
+const read = async (node, from) => {
+	const {
+		attrs: { to },
+		content
+	} = node
 	const reader = to.endsWith('@g.us') ? membersOf(to)[0] : indexOf(to)
 	const { signal } = personOf(reader)
-	const own = childOf({ content }, 'participants')?.content.find(({ attrs }) => indexOf(attrs.jid) === reader)
+	const recipients = recipientsOf(node)
+	const own = recipients.find(({ attrs }) => indexOf(attrs.jid) === reader)
+	if (own && to.endsWith('@g.us')) {
+		const missing = membersOf(to).length - recipients.length
+		if (missing > 0) throw new Error(`${missing} members didn't get the key of the group`)
+	}
+
 	let message
 	for (const { attrs, content: ciphertext } of own?.content ?? []) {
 		message = textOf(await signal.decryptMessage({ jid: from, type: attrs.type, ciphertext }))
@@ -197,6 +210,13 @@ const read = async ({ attrs: { to }, content }, from) => {
 	const group = content.find(({ attrs }) => attrs.type === 'skmsg')
 	if (group) message = textOf(await signal.decryptGroupMessage({ group: to, authorJid: from, msg: group.content }))
 	return message.conversation || message.extendedTextMessage?.text
+}
+
+/** The next `count` messages that the account sends, or has sent. */
+const takeSent = async (account, count) => {
+	const { sent } = accountOf(account)
+	for (let i = 0; sent.length < count && i < 1000; i++) await new Promise(resolve => setTimeout(resolve, 10))
+	return sent.splice(0)
 }
 
 const commands = {
@@ -307,12 +327,12 @@ const commands = {
 	},
 	/** The texts that the others got from the account, once there are `count`. */
 	read: async ({ account, count, from }) => {
-		const { sent } = accountOf(account)
-		for (let i = 0; sent.length < count && i < 1000; i++) await new Promise(resolve => setTimeout(resolve, 10))
 		const texts = []
-		for (const node of sent.splice(0)) texts.push(await read(node, from))
+		for (const node of await takeSent(account, count)) texts.push(await read(node, from))
 		return texts
-	}
+	},
+	/** How many people got something of their own with each message. */
+	recipients: async ({ account, count }) => (await takeSent(account, count)).map(node => recipientsOf(node).length)
 }
 
 process.on('message', async ({ id, command, ...options }) => {
