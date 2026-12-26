@@ -217,6 +217,11 @@ await sock.addOrEditQuickReply({
 })
 
 await sock.removeQuickReply(timestamp)
+
+// lista as respostas rápidas salvas na conta
+const replies = await sock.getQuickReplies()
+// [{ shortcut: 'hours', message: 'We are open...', timestamp, keywords: [], count: 0, associatedLabelIds: [], deleted: false }]
+const withDeleted = await sock.getQuickReplies({ includeDeleted: true })
 ```
 
 O `timestamp` identifica a resposta rápida. Guarde-o para editá-la ou removê-la depois. Quando você o omite, o Baileys usa o horário atual. Você também pode passar `keywords` e `count`; vínculos com etiquetas não são enviados.

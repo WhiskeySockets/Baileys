@@ -288,6 +288,14 @@ export type WASocketBusiness = {
 	removeQuickReply: (timestamp: string) => Promise<void>
 
 	/**
+	 * Lists the quick replies saved on the account.
+	 *
+	 * @param options - pass `includeDeleted: true` to also get deleted replies
+	 * @returns the quick replies
+	 */
+	getQuickReplies: (options?: { includeDeleted?: boolean }) => Promise<QuickReply[]>
+
+	/**
 	 * Lists the devices that chats can be assigned to.
 	 *
 	 * @returns the devices

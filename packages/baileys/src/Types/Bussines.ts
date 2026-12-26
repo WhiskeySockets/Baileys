@@ -58,6 +58,24 @@ export type UpdateBussinesProfileProps = {
 
 export type QuickReplyAction = proto.SyncActionValue.IQuickReplyAction & { timestamp?: string }
 
+/** A quick reply saved on the account, as `getQuickReplies()` returns it. */
+export type QuickReply = {
+	/** The shortcut typed after `/` to insert the reply. */
+	shortcut: string
+	/** The saved message text. */
+	message: string
+	/** The ID of the quick reply, used to edit or remove it. */
+	timestamp: string
+	/** Words that suggest this reply while typing. */
+	keywords: string[]
+	/** How many times the reply was used. */
+	count: number
+	/** The labels linked to this reply. */
+	associatedLabelIds: string[]
+	/** Whether the reply was deleted. Only returned with `includeDeleted`. */
+	deleted: boolean
+}
+
 /** A private text note for one business chat. */
 export type ChatNoteInput = {
 	/** The note text, up to 5,000 characters. */
