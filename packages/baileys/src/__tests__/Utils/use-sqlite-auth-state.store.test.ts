@@ -753,28 +753,53 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 			store.close()
 		})
 
-		it('is refused when an account is in the new tables too, as only one of the logins can be right', async () => {
+		it.each([
+			['both logins', '', ''],
+			['the earlier login without credentials', 'DELETE FROM baileys_accounts', ''],
+			['the earlier login without keys', "DELETE FROM baileys_account_keys WHERE account_id = 'a'", ''],
+			['the new login without credentials', '', 'DELETE FROM baileys_creds'],
+			['the new login without keys', '', 'DELETE FROM baileys_keys'],
+			['only the keys of both', 'DELETE FROM baileys_accounts', 'DELETE FROM baileys_creds']
+		])('is refused when an account is in the new tables too (%s)', async (_, changeOld, changeNew) => {
 			const store = await openStore()
-			const a = await store.account('a')
-			a.state.creds.advSecretKey = 'new login'
-			await a.saveCreds()
-			await saveSession(a, 'p', 1)
+			const [a, c] = [await store.account('a'), await store.account('c')]
+			for (const account of [a, c]) {
+				account.state.creds.advSecretKey = 'new login'
+				await account.saveCreds()
+				await saveSession(account, 'p', 1)
+			}
+
 			store.close()
 			await makeOldFile()
-			await expect(openStore()).rejects.toThrow(
-				/UNIQUE constraint failed: baileys_creds.account_id. Nothing was changed/
-			)
 			const raw = await openRaw(driver, shared())
-			expect([count(raw, 'baileys_account_keys'), count(raw, 'baileys_keys')]).toEqual([1211, 1])
-			// without that login, both are put together
-			raw.db.exec('DELETE FROM baileys_accounts')
+			for (const sql of [changeOld, changeNew]) if (sql) raw.db.exec(sql)
+			const counts = () =>
+				['baileys_accounts', 'baileys_account_keys', 'baileys_creds', 'baileys_keys'].map(name => count(raw, name))
+			const before = counts()
+			await expect(openStore()).rejects.toThrow(/the account "a" was also used with this revision.*Nothing was changed/)
+			expect(counts()).toEqual(before)
+			// as `deleteAccount()` of that revision does it
+			for (const name of ['baileys_accounts', 'baileys_account_keys']) {
+				raw.db.exec(`DELETE FROM ${name} WHERE account_id = 'a'`)
+			}
+
 			raw.close()
 			const again = await openStore()
-			const [a2, b] = [await again.account('a'), await again.account('b')]
-			expect(a2.state.creds.advSecretKey).toBe('new login')
-			expect(await firstByteOf(a2, 'p')).toBe(1)
-			await expectEveryType(a2)
+			const [a2, b, c2] = [await again.account('a'), await again.account('b'), await again.account('c')]
+			expect(await collect(a2.state.keys.listIds!('lid-mapping'))).toEqual([])
 			expect(await collect(b.state.keys.listIds!('lid-mapping'))).toHaveLength(600)
+			expect(await firstByteOf(c2, 'p')).toBe(changeNew.endsWith('keys') ? undefined : 1)
+			again.close()
+		})
+
+		it('is taken over when the account was deleted from the new tables', async () => {
+			const store = await openStore()
+			await saveSession(await store.account('a'), 'p', 1)
+			await store.deleteAccount('a')
+			store.close()
+			await makeOldFile()
+			const again = await openStore()
+			await expectEveryType(await again.account('a'))
 			again.close()
 		})
 

@@ -865,6 +865,27 @@ const takeNumber = (db: SqliteConnection, accountId: string): number => {
 }
 
 /**
+ * An earlier revision finds none of the accounts in the new tables, so it can have started another login under the same
+ * ID. The keys of two logins must not be mixed, not even when one of them has no credentials.
+ */
+const assertNotInBoth = (db: SqliteConnection, oldTable: string): void => {
+	const found = db
+		.prepare(
+			`SELECT account_id FROM (
+				SELECT account_id FROM baileys_creds
+				UNION ALL SELECT account_id FROM baileys_account_numbers WHERE EXISTS (SELECT 1 FROM baileys_keys WHERE account = number)
+			) AS saved WHERE EXISTS (SELECT 1 FROM ${oldTable} WHERE account_id = saved.account_id) LIMIT 1`
+		)
+		.get() as { account_id: string } | undefined
+	if (found) {
+		throw new Error(
+			`the account "${found.account_id}" was also used with this revision, and two logins can't be put together. To ` +
+				'keep the one of this revision, delete the account with the earlier one'
+		)
+	}
+}
+
+/**
  * Creates the tables, and moves what an earlier revision saved into them. All of it happens or nothing. A process that
  * still runs such a revision fails from then on, also when it saves credentials: it would go on with a login whose keys
  * change elsewhere. A view in place of each old table keeps it from creating them again.
@@ -885,6 +906,7 @@ const prepareStoreSchema = async (db: SqliteConnection, dbPath: string): Promise
 		const old = findOld()
 		if (!old) return
 		db.exec(CREATE_STORE_SCHEMA_SQL)
+		for (const name of old) assertNotInBoth(db, name)
 		for (const name of old) {
 			db.exec(OLD_TABLES.get(name)!)
 			db.exec(`DROP TABLE ${name}`)
