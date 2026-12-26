@@ -387,6 +387,76 @@ describe('messages that can start a session', () => {
 		expect(seen.most).toBeLessThanOrEqual(64 + 4)
 	})
 
+	/** starts `count` messages, whose store hangs until `answer` */
+	const hang = (connection: object, count: number) => {
+		let answer!: () => void
+		const store = new Promise<void>(resolve => (answer = resolve))
+		const state = { started: 0, answer, done: Promise.resolve([] as void[]) }
+		state.done = Promise.all(
+			Array.from({ length: count }, () =>
+				withHandshakeRoom(connection, () => {
+					state.started++
+					return store
+				})
+			)
+		)
+		return state
+	}
+
+	it('go on when other connections are done, also while the store of their own hangs', async () => {
+		const busy = hang({}, 64)
+		const connection = {}
+		const hanging = hang(connection, 4)
+		const next = hang(connection, 10)
+		await idle()
+		expect([busy.started, hanging.started, next.started]).toEqual([64, 4, 0])
+		busy.answer()
+		await busy.done
+		await idle()
+		expect(next.started).toBe(10)
+		hanging.answer()
+		next.answer()
+		await Promise.all([hanging.done, next.done])
+	})
+
+	it('do not wait for those of a connection that is over', async () => {
+		const connection = {}
+		const old = hang(connection, 100)
+		await idle()
+		endHandshakeTurns(connection)
+		resumeHandshakeTurns(connection)
+		const next = hang(connection, 64)
+		expect(next.started).toBe(64)
+		// the old ones took nothing with them
+		old.answer()
+		await old.done
+		const others = hang(connection, 10)
+		await idle()
+		expect(others.started).toBe(0)
+		next.answer()
+		others.answer()
+		await Promise.all([next.done, others.done])
+	})
+
+	it('wait no longer than three seconds for a store that hangs', async () => {
+		const busy = hang({}, 64)
+		const connection = {}
+		const hanging = hang(connection, 4)
+		await idle()
+		const next = hang(connection, 100)
+		await new Promise(resolve => setTimeout(resolve, 2_000))
+		expect(next.started).toBe(0)
+		await new Promise(resolve => setTimeout(resolve, 1_500))
+		// neither the 64 nor the four count any more
+		expect(next.started).toBe(64)
+		for (const { answer } of [busy, hanging, next]) answer()
+		await Promise.all([busy.done, hanging.done, next.done])
+		const seen = { reading: 0, most: 0 }
+		const all = messages(64, seen)
+		expect(seen.reading).toBe(64)
+		await Promise.all(all)
+	}, 10_000)
+
 	it('do not wait for other connections whose store hangs', async () => {
 		let answer!: () => void
 		const store = new Promise<void>(resolve => (answer = resolve))
