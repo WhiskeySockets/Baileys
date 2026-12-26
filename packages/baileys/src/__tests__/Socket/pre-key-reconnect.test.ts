@@ -457,7 +457,10 @@ describe('pre-key uploads across connections', () => {
 		expect(a.creds.preKeyUploadPending).toBe(true)
 	})
 
-	it('repeats a newer upload that failed after the late confirmation of an older one', async () => {
+	it.each([
+		['the same keys', false],
+		['new keys, as one was used', true]
+	])('repeats a newer upload of %s that failed after the late confirmation of an older one', async (_, isKeyUsed) => {
 		const pass = useFakeClock()
 		const a = account({ autoConnect: false, count: () => 8, onUpload: () => 'no answer' })
 		void a.sock.connect().catch(() => {})
@@ -465,14 +468,14 @@ describe('pre-key uploads across connections', () => {
 		await settle()
 		await pass(defaults.UPLOAD_TIMEOUT)
 		await older
-		a.disk.delete('3')
+		if (isKeyUsed) a.disk.delete('3')
 		const newer = a.sock.uploadPreKeys().catch(() => {})
 		await settle()
-		expect(a.server.uploads).toEqual([idsFrom(1), idsFrom(1 + BATCH)])
+		expect(a.server.uploads).toEqual([idsFrom(1), idsFrom(isKeyUsed ? 1 + BATCH : 1)])
 
 		a.lateAnswers[0]!()
 		await settle()
-		// the older keys count as uploaded, the newer ones don't
+		// the older keys count as uploaded, but the newer request stays
 		expect(a.creds).toMatchObject({ firstUnuploadedPreKeyId: 1 + BATCH, preKeyUploadPending: true })
 
 		await a.sock.disconnect()
