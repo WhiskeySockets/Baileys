@@ -397,33 +397,43 @@ CREATE INDEX IF NOT EXISTS signal_keys_type_idx ON signal_keys(type);
 
 const LIST_PAGE_SIZE = 256
 
-/**
- * One page of a listing, from an ID on. The ID goes in and out as bytes: `node:sqlite` cuts a text at a NUL character, so
- * a page that starts at such a text could be the same one again and again.
- */
+/** One page of a listing, from an ID on. */
 const listPage = (columns: string, table: string, where: string) =>
-	`SELECT ${columns}, CAST(id AS BLOB) AS position FROM ${table}
-		WHERE ${where} AND id >= CAST(? AS TEXT) ORDER BY id LIMIT ${LIST_PAGE_SIZE}`
+	`SELECT ${columns} FROM ${table} WHERE ${where} AND id >= CAST(? AS TEXT) ORDER BY id LIMIT ${LIST_PAGE_SIZE}`
+
+/**
+ * The lowest ID that can come after a full page. It is read as bytes, because some drivers cut a text at a NUL character
+ * or replace broken Unicode. The next page could then be the same one again and again.
+ */
+const listNext = (table: string, where: string) =>
+	`SELECT CAST(id || char(0) AS BLOB) AS start FROM ${table}
+		WHERE ${where} AND id >= CAST(? AS TEXT) ORDER BY id LIMIT 1 OFFSET ${LIST_PAGE_SIZE - 1}`
 
 /** Reads page by page, because better-sqlite3 refuses every change on a connection that has a query open. */
 function* readPages<Row extends { id: string }>(
-	statement: SqliteStatement,
+	page: SqliteStatement,
+	next: SqliteStatement,
 	params: string[],
 	assertUsable: () => void
 ): Generator<Row> {
-	let last: Uint8Array | undefined
-	while (true) {
+	let start: string | Uint8Array | undefined = ''
+	while (start !== undefined) {
 		assertUsable()
-		const rows = [...statement.iterate(...params, last ?? '')] as (Row & { position: Uint8Array })[]
+		const rows: Row[] = []
+		let nextStart: Uint8Array | undefined
+		for (const row of page.iterate(...params, start)) {
+			// asked before the page is read to its end, so another process can't change the records in between
+			if (rows.push(row as Row) === LIST_PAGE_SIZE) {
+				nextStart = (next.get(...params, start) as { start: Uint8Array }).start
+			}
+		}
+
+		start = nextStart
 		for (const row of rows) {
 			// a change made since the last row may have failed
 			assertUsable()
-			// a page starts with the last record of the one before, unless that was deleted
-			if (row !== rows[0] || !last || Buffer.compare(row.position, last) !== 0) yield row
+			yield row
 		}
-
-		if (rows.length < LIST_PAGE_SIZE) return
-		last = rows[rows.length - 1]!.position
 	}
 }
 
@@ -547,6 +557,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 			keyDelete: db.prepare('DELETE FROM signal_keys WHERE type = ? AND id = ?'),
 			keyListIds: db.prepare(listPage('id', 'signal_keys', 'type = ?')),
 			keyList: db.prepare(listPage('id, value', 'signal_keys', 'type = ?')),
+			keyListNext: db.prepare(listNext('signal_keys', 'type = ?')),
 			clearKeys: db.prepare('DELETE FROM signal_keys')
 		}
 
@@ -603,6 +614,9 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 			assertUsable()
 			if (isClosed) throw new Error('This SQLite auth state is closed')
 		}
+
+		const pages = <Row extends { id: string }>(statement: SqliteStatement, type: string) =>
+			readPages<Row>(statement, stmts.keyListNext, [type], assertListable)
 
 		// After a change that can't be undone, its transaction is still open. The next one would become a part of it and
 		// look saved, and all of them would be lost when the file is closed.
@@ -661,7 +675,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 					list: async function* <T extends keyof SignalDataTypeMap>(
 						type: T
 					): AsyncIterable<readonly [string, SignalDataTypeMap[T]]> {
-						for (const row of readPages<{ id: string; value: string }>(stmts.keyList, [type], assertListable)) {
+						for (const row of pages<{ id: string; value: string }>(stmts.keyList, type)) {
 							let value: any = JSON.parse(row.value, BufferJSON.reviver)
 							if (type === 'app-state-sync-key' && value) {
 								value = proto.Message.AppStateSyncKeyData.fromObject(value)
@@ -671,7 +685,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 						}
 					},
 					listIds: async function* <T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string> {
-						for (const { id } of readPages<{ id: string }>(stmts.keyListIds, [type], assertListable)) yield id
+						for (const { id } of pages(stmts.keyListIds, type)) yield id
 					}
 				}
 			},
@@ -803,7 +817,8 @@ const prepareStoreStatements = (db: SqliteConnection) => ({
 	hasKeys: db.prepare('SELECT 1 FROM baileys_account_keys WHERE account_id = ? LIMIT 1'),
 	clear: db.prepare('DELETE FROM baileys_account_keys WHERE account_id = ?'),
 	list: db.prepare(listPage('id, value', 'baileys_account_keys', 'account_id = ? AND type = ?')),
-	listIds: db.prepare(listPage('id', 'baileys_account_keys', 'account_id = ? AND type = ?'))
+	listIds: db.prepare(listPage('id', 'baileys_account_keys', 'account_id = ? AND type = ?')),
+	listNext: db.prepare(listNext('baileys_account_keys', 'account_id = ? AND type = ?'))
 })
 
 type AccountRows = { creds: string; keys: { type: string; id: string; value: string }[] }
@@ -1094,7 +1109,7 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 		}
 
 		const pages = <Row extends { id: string }>(statement: SqliteStatement, type: string) =>
-			readPages<Row>(statement, [accountId, type], assertOpen)
+			readPages<Row>(statement, statements.listNext, [accountId, type], assertOpen)
 
 		return {
 			state: {
