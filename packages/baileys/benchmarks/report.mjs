@@ -10,7 +10,7 @@ const inBytes = value => (value < MB ? `${(value / 1024).toFixed(1)} KB` : `${(v
 const inMs = value => `${value.toFixed(value < 10 ? 2 : 1)} ms`
 const inCalls = value => String(Math.round(value * 10) / 10)
 
-/** `isExact` is a count that is the same in every run, so any other number is a change. */
+/** `isExact` is a count that is the same in nearly every run, so its mean shows also a single call. */
 export const METRICS = {
 	instructions: { title: 'Instructions', format: inMillions },
 	firstInstructions: { title: 'Instructions, first run', format: inMillions },
@@ -102,11 +102,7 @@ export const compareResult = (metric, base, again, head) => {
 	const change = relative(before, after)
 	const noise = Math.max(...same.map(value => Math.abs(relative(before, value))))
 	const isApart = Math.min(...head) > Math.max(...same) || Math.max(...head) < Math.min(...same)
-
-	const isChange =
-		isExact && noise === 0
-			? after !== before
-			: isApart && Math.abs(change) > Math.abs(relative(middle(base), middle(again)))
+	const isChange = isApart && Math.abs(change) > Math.abs(relative(middle(base), middle(again)))
 	return { before, after, change, noise, verdict: isChange ? (after > before ? 'worse' : 'better') : undefined }
 }
 

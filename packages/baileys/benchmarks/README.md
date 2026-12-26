@@ -14,7 +14,7 @@ If the base has moved on, measure again: use _Re-run all jobs_ on the run of the
 
 The base is measured twice as often as the pull request. How far its own runs are apart is the **noise**, shown as `±`. Every change beyond it is listed under _Worse_ or _Better_, however small. So one report can have both, and a gain never hides a loss. The sizes of the npm packages have a list of their own.
 
-A change is beyond the noise if every run of the pull request is above all runs of the base, or every one below, and if it is larger than the difference between the two halves of the runs of the base. For calls that are the same in every run of the base, any other number is a change.
+A change is beyond the noise if every run of the pull request is above all runs of the base, or every one below, and if it is larger than the difference between the two halves of the runs of the base. Calls repeat exactly, so a single one more or less is listed. If only some runs have it, a timer was the reason, and only the full table shows it.
 
 No entry doesn't mean that nothing changed, only that it could not be told from the noise. `±` in the full table is the largest distance of a run of the base from the middle of them all. A change much smaller than that can't be found. Numbers that differ by more than 10% between runs of the same code are marked as _noisy_.
 

@@ -44,13 +44,15 @@ test('the median of an even number of values is between the two in the middle', 
 	assert.equal(median([3, 1, 2]), 2)
 })
 
-test('any other number of exact calls is a change, also a single one', () => {
+test('a single call more or less is a change if every run has it', () => {
 	const verdict = (before, after) => compareResult('sqlReads', [before, before], [before, before], after).verdict
 	assert.equal(verdict(200, [201, 201]), 'worse')
 	assert.equal(verdict(200, [199, 199]), 'better')
-	assert.equal(verdict(200, [200, 201]), 'worse')
 	assert.equal(verdict(0, [1, 1]), 'worse')
 	assert.equal(verdict(0, [0, 0]), undefined)
+	// a timer can add a call to one of the runs. The table still shows it
+	assert.equal(verdict(200, [200, 201]), undefined)
+	assert.equal(compareResult('sqlReads', [200, 200], [200, 200], [200, 201]).after, 200.5)
 })
 
 test('calls that differ between runs of the base are not exact', () => {
