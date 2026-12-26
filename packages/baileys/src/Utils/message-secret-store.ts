@@ -137,8 +137,8 @@ export class MessageSecretStore {
 	private inFlight = new LiveMap<string, MessageSecretRecord>()
 	/** ids whose key store delete failed; retried with the next flush unless a newer record replaced them */
 	private failedDeletes = new Set<string>()
-	/** key store reads going on; a delete of the same record makes what they find neither cached nor returned */
-	private readonly reads = new Set<{ id: string; deleted: boolean }>()
+	/** key store reads going on, with the record saved meanwhile, or `null` if it was deleted */
+	private readonly reads = new Set<{ id: string; latest?: MessageSecretRecord | null }>()
 	private flushScheduled = false
 	private retryTimer: ReturnType<typeof setTimeout> | undefined
 	private retryDelayMs = RETRY_MIN_MS
@@ -188,6 +188,7 @@ export class MessageSecretStore {
 			this.failedDeletes.delete(id)
 			this.recent.set(id, record)
 			this.pending.set(id, record)
+			if (this.reads.size) for (const read of this.reads) if (read.id === id) read.latest = record
 			this.scheduleFlush()
 		} catch (err) {
 			this.logger?.warn({ err, key }, 'failed to queue message secret')
@@ -210,7 +211,7 @@ export class MessageSecretStore {
 			if (this.failedDeletes.has(id)) return undefined
 			let record = this.recent.get(id) ?? this.pending.get(id) ?? this.inFlight.get(id)
 			if (!record) {
-				const read = { id, deleted: false }
+				const read: { id: string; latest?: MessageSecretRecord | null } = { id }
 				this.reads.add(read)
 				let stored: MessageSecretRecord | undefined
 				try {
@@ -219,9 +220,9 @@ export class MessageSecretStore {
 					this.reads.delete(read)
 				}
 
-				// a record stored meanwhile wins; after a delete during the read, the read may be stale
-				record = this.recent.get(id) ?? this.pending.get(id) ?? this.inFlight.get(id)
-				if (!record && !read.deleted && stored) {
+				// a record saved or deleted meanwhile wins over the store snapshot
+				record = read.latest ?? undefined
+				if (read.latest === undefined && stored) {
 					const secret = toMessageSecretBytes(stored.secret)
 					if (secret?.length !== 32) return undefined
 					record = { ...stored, secret: copySecret(secret) }
@@ -524,7 +525,7 @@ export class MessageSecretStore {
 			this.recent.delete(id)
 			this.pending.delete(id)
 			this.inFlight.delete(id)
-			for (const read of this.reads) if (read.id === id) read.deleted = true
+			if (this.reads.size) for (const read of this.reads) if (read.id === id) read.latest = null
 		}
 	}
 

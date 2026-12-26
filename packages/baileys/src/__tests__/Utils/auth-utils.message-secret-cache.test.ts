@@ -208,6 +208,116 @@ describe('makeCacheableSignalKeyStore message-secret bypass', () => {
 		secrets.close()
 	})
 
+	it('preserves a secret saved, evicted, and flushed during a slow lookup (absent and older stored)', async () => {
+		for (const hadOlder of [false, true]) {
+			const { db, store } = makeBackingStore()
+			const target = secretKey(1)
+			const targetId = getMessageSecretKeyId(target, meId)!
+			const olderSecret = makeSecret(0x11)
+			const newerSecret = makeSecret(0x77)
+			if (hadOlder) db.set(`message-secret:${targetId}`, olderSecret)
+
+			let releaseRead!: () => void
+			let readEntered!: () => void
+			const entered = new Promise<void>(resolve => {
+				readEntered = resolve
+			})
+			let holdNextGet = true
+			const gatedStore: SignalKeyStore = {
+				get: async (type, ids) => {
+					const snap = await store.get(type, ids)
+					if (type === 'message-secret' && holdNextGet) {
+						holdNextGet = false
+						readEntered()
+						await new Promise<void>(resolve => {
+							releaseRead = resolve
+						})
+					}
+
+					return snap
+				},
+				set: store.set
+			}
+
+			const keys = addTransactionCapability(makeCacheableSignalKeyStore(gatedStore, logger), logger, {
+				maxCommitRetries: 2,
+				delayBetweenTriesMs: 0
+			})
+			const secrets = new MessageSecretStore(keys, () => meId, logger)
+
+			const lookup = secrets.get(target)
+			await entered
+
+			// Save newer secret, evict it from recent with 1,024 other records, and flush to the store
+			secrets.remember(target, { messageContextInfo: { messageSecret: newerSecret.secret } }, 1_700_000_000)
+			secrets.rememberMessages(secretMessages(2, 1_024))
+			await secrets.flush()
+
+			releaseRead()
+			expect((await lookup)?.messageSecret).toEqual(newerSecret.secret)
+			// Confirm the stale older snapshot was not cached into recent
+			expect((await secrets.get(target))?.messageSecret).toEqual(newerSecret.secret)
+			await secrets.close()
+		}
+	})
+
+	it('handles save-then-delete and delete-then-save during one slow lookup', async () => {
+		for (const order of ['save-then-delete', 'delete-then-save'] as const) {
+			const { db, store } = makeBackingStore()
+			const target = secretKey(1)
+			const targetId = getMessageSecretKeyId(target, meId)!
+			const olderSecret = makeSecret(0x12)
+			const newerSecret = makeSecret(0x88)
+			db.set(`message-secret:${targetId}`, olderSecret)
+
+			let releaseRead!: () => void
+			let readEntered!: () => void
+			const entered = new Promise<void>(resolve => {
+				readEntered = resolve
+			})
+			let holdNextGet = true
+			const gatedStore: SignalKeyStore = {
+				get: async (type, ids) => {
+					const snap = await store.get(type, ids)
+					if (type === 'message-secret' && holdNextGet) {
+						holdNextGet = false
+						readEntered()
+						await new Promise<void>(resolve => {
+							releaseRead = resolve
+						})
+					}
+
+					return snap
+				},
+				set: store.set
+			}
+
+			const keys = addTransactionCapability(makeCacheableSignalKeyStore(gatedStore, logger), logger, {
+				maxCommitRetries: 2,
+				delayBetweenTriesMs: 0
+			})
+			const secrets = new MessageSecretStore(keys, () => meId, logger)
+
+			const lookup = secrets.get(target)
+			await entered
+
+			if (order === 'save-then-delete') {
+				secrets.remember(target, { messageContextInfo: { messageSecret: newerSecret.secret } }, 1_700_000_000)
+				await secrets.forget([target])
+				releaseRead()
+				expect(await lookup).toBeUndefined()
+			} else {
+				await secrets.forget([target])
+				secrets.remember(target, { messageContextInfo: { messageSecret: newerSecret.secret } }, 1_700_000_000)
+				await secrets.flush()
+				releaseRead()
+				expect((await lookup)?.messageSecret).toEqual(newerSecret.secret)
+			}
+
+			await secrets.close()
+		}
+	})
+
 	it('sees pending writes inside a transaction, on reconnect, and across two sockets on one store', async () => {
 		const { store } = makeBackingStore()
 		const cachedKeys = makeCacheableSignalKeyStore(store, logger)
