@@ -67,25 +67,38 @@ describe('pairs that are saved in turn', () => {
 
 	afterEach(() => store.close())
 
-	it('are found by whoever asks before their turn, and only the wanted ones are saved then', async () => {
+	it('are found by whoever asks before their turn, and saved then together with the oldest ones', async () => {
 		keepBusy()
 		let isAdded = false
-		const added = add(pairs(100, 3)).then(() => (isAdded = true))
+		const list = pairs(1_000, 300)
+		const added = add(list).then(() => (isAdded = true))
 		expect(rows).toEqual({})
-		expect(await store.getPNForLID('900101:7@lid')).toBe('101:7@s.whatsapp.net')
-		expect(await store.getLIDForPN('102@s.whatsapp.net', { useUSync: false })).toBe('900102@lid')
-		expect(saves).toEqual([[pair(101, 900_101)], [pair(102, 900_102)]])
+		expect(await store.getPNForLID('901250:7@lid')).toBe('1250:7@s.whatsapp.net')
+		expect(await store.getLIDForPN('1299@s.whatsapp.net', { useUSync: false })).toBe('901299@lid')
+		expect(saves).toEqual([
+			[...list.slice(0, 127), list[250]],
+			[...list.slice(127, 250), ...list.slice(251, 255), list[299]]
+		])
 		expect(isAdded).toBe(false)
 		// their turn saves the rest
 		await added
-		expect(saves).toEqual([[pair(101, 900_101)], [pair(102, 900_102)], [pair(100, 900_100)]])
+		expect(saves.slice(2)).toEqual([list.slice(255, 299)])
+	})
+
+	it('do not cost a save for each one who asks', async () => {
+		keepBusy()
+		const list = pairs(1_000, 256)
+		void add(list)
+		const found = await Promise.all(list.map(({ pn }) => store.getLIDForPN(pn, { useUSync: false })))
+		expect(found).toEqual(list.map(({ lid }) => lid))
+		expect(saves).toHaveLength(2)
 	})
 
 	it('of small lists are saved together, and each list is told', async () => {
 		keepBusy()
 		const lists = [pairs(100, 60), pairs(200, 60), pairs(300, 60)]
 		await Promise.all(lists.map(add))
-		expect(saves).toEqual([[...lists[0]!, ...lists[1]!], lists[2]])
+		expect(saves).toEqual([[...lists[0]!, ...lists[1]!, ...lists[2]!.slice(0, 8)], lists[2]!.slice(8)])
 	})
 
 	it('are not told as saved while one that was asked for is still being saved, or could not be', async () => {
@@ -96,13 +109,13 @@ describe('pairs that are saved in turn', () => {
 			throw new Error('store is down')
 		}
 
-		const added = add(pairs(100, 3)).catch((err: Error) => err.message)
-		expect(await store.getPNForLID('900101@lid')).toBeNull()
+		const added = add(pairs(1_000, 200)).catch((err: Error) => err.message)
+		expect(await store.getPNForLID('901150@lid')).toBeNull()
 		expect(await added).toBe('store is down')
 		// the others still get their turn
-		for (let i = 0; i < 5_000 && !rows[102]; i++) await nextPass()
-		expect(rows).toMatchObject({ 100: '900100', 102: '900102' })
-		expect(rows).not.toHaveProperty('101')
+		for (let i = 0; i < 5_000 && !rows[1199]; i++) await nextPass()
+		expect(rows).toMatchObject({ 1149: '901149', 1151: '901151' })
+		expect(rows).not.toHaveProperty('1150')
 	})
 
 	it('do not hold up who asks for someone else', async () => {

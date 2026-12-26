@@ -62,7 +62,6 @@ describe('takeTurn', () => {
 			}
 
 			const { tookMs, longestPass } = await keepBusyUntil(clock, busyMs, () => !left)
-			console.log(busyMs, tookMs, longestPass)
 			expect(tookMs).toBeLessThan(mostMs)
 			// the other work still gets at least half of the time
 			expect(tookMs).toBeGreaterThan(9_000)

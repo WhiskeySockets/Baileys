@@ -82,32 +82,23 @@ export class PairBacklog {
 		return Promise.all(saved).then(() => {})
 	}
 
-	/** Waits until the pairs of these users are saved. The rest keeps waiting for its turn. */
+	/** Waits until the pairs of these users are saved. */
 	settle(jids: string[]): Promise<unknown> | undefined {
 		if (this.isEmpty) return
 		const wanted = new Set(jids.map(numberOf))
+		let count = 0
 		// what shares a user with a wanted pair is saved with it, so the last pair of a user wins
 		for (let size = 0; size < wanted.size; ) {
 			size = wanted.size
+			count = 0
 			this.forEachPair((pn, lid) => {
-				if (wanted.has(pn) || wanted.has(lid)) wanted.add(pn).add(lid)
+				if (!wanted.has(pn) && !wanted.has(lid)) return
+				wanted.add(pn).add(lid)
+				count++
 			})
 		}
 
-		const users: number[] = []
-		const from = new Set<Part>()
-		this.forEachPair((pn, lid, part, at) => {
-			if (!wanted.has(pn)) return
-			users.push(pn, lid)
-			from.add(part)
-			part.users.fill(SAVED, at, at + 2)
-		})
-		if (users.length) {
-			const saved = this.saveUsers(users)
-			for (const part of from) part.saves.push(saved)
-			this.end(part => part.users.every(user => user === SAVED))
-		}
-
+		if (count) this.saveSome(PAIRS_PER_SAVE - count, wanted)
 		if ([...this.saving].some(some => some.some(user => wanted.has(user)))) return this.lastSave
 	}
 
@@ -120,18 +111,30 @@ export class PairBacklog {
 		for (const { end } of this.parts.splice(0)) end(Promise.reject(error))
 	}
 
-	/** What has nothing left to wait for a turn ends with its saves. */
-	private end(isDone: (part: Part) => boolean) {
-		const done = this.parts.filter(isDone)
-		this.parts = this.parts.filter(part => !done.includes(part))
-		for (const { saves, end } of done) end(Promise.all(saves))
+	/** Saves the pairs of the wanted users, and with them the oldest ones, so that many who ask don't cost a save each. */
+	private saveSome(oldest: number, wanted?: Set<number>) {
+		const users: number[] = []
+		const from = new Set<Part>()
+		this.forEachPair((pn, lid, part, at) => {
+			if (!wanted?.has(pn) && --oldest < 0) return !!wanted
+			users.push(pn, lid)
+			from.add(part)
+			part.users.fill(SAVED, at, at + 2)
+		})
+		const saved = this.saveUsers(users)
+		for (const { saves } of from) saves.push(saved)
+		// what has nothing left to wait for a turn ends with its saves
+		const isDone = ({ users }: Part) => users.every(user => user === SAVED)
+		for (const { saves, end } of this.parts.filter(isDone)) end(Promise.all(saves))
+		this.parts = this.parts.filter(part => !isDone(part))
 	}
 
-	private forEachPair(visit: (pn: number, lid: number, part: Part, at: number) => void) {
+	/** Goes on until `visit` returns `false`. */
+	private forEachPair(visit: (pn: number, lid: number, part: Part, at: number) => unknown) {
 		for (const part of this.parts) {
 			const { users } = part
 			for (let at = 0; at < users.length; at += 2) {
-				if (users[at] !== SAVED) visit(users[at]!, users[at + 1]!, part, at)
+				if (users[at] !== SAVED && visit(users[at]!, users[at + 1]!, part, at) === false) return
 			}
 		}
 	}
@@ -140,13 +143,7 @@ export class PairBacklog {
 		this.isTakingTurns = true
 		while (this.parts.length) {
 			await takeTurn(this.parts[0]!.since)
-			// small lists share a save
-			let count = 0
-			const end = this.parts.findIndex(({ users }) => (count += users.length) > 2 * PAIRS_PER_SAVE)
-			const parts = this.parts.slice(0, end < 0 ? undefined : end)
-			const saved = this.saveUsers(parts.flatMap(({ users }) => [...users]).filter(user => user !== SAVED))
-			for (const { saves } of parts) saves.push(saved)
-			this.end(part => parts.includes(part))
+			this.saveSome(PAIRS_PER_SAVE)
 			await this.lastSave
 		}
 
