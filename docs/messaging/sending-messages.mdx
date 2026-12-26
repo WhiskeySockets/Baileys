@@ -430,6 +430,8 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 
 Create a poll with a name, an array of option strings, and the number of options a voter can select. Set `toAnnouncementGroup` to `true` when posting to a community announcement group. Set `allowAddOption` to let other participants add options after the poll is created, or `hideParticipantName` to ask WhatsApp apps to hide voter names in poll results (Baileys still gives you the voters, so hide them yourself if you show the results); either option emits `pollCreationMessageV6` (except in community announcement groups, which keep `pollCreationMessageV2`).
 
+WhatsApp is still rolling out both options. In an account that doesn't have them yet, WhatsApp Web says that the message couldn't load instead of showing the poll. If everyone has to see it, leave both options out.
+
 <div className="wa-pictures">
   <Frame caption="Poll">
     <Tabs>

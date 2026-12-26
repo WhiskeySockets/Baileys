@@ -418,6 +418,8 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 
 Crie uma enquete com um nome, uma lista de opções e quantas opções cada pessoa pode escolher. Defina `toAnnouncementGroup` como `true` ao publicar em um grupo de avisos de comunidade. Defina `allowAddOption` para deixar outros participantes adicionarem opções depois que a enquete for criada, ou `hideParticipantName` para pedir que os aplicativos do WhatsApp ocultem os nomes dos votantes nos resultados (o Baileys continua informando quem votou, então oculte os nomes você mesmo ao mostrar os resultados); qualquer uma das duas opções envia `pollCreationMessageV6` (exceto em grupos de avisos de comunidade, que mantêm `pollCreationMessageV2`).
 
+O WhatsApp ainda está liberando essas duas opções aos poucos. Em uma conta que ainda não as tem, o WhatsApp Web diz que não foi possível carregar a mensagem em vez de mostrar a enquete. Se todos precisam vê-la, não use nenhuma das duas.
+
 <div className="wa-pictures">
   <Frame caption="Enquete">
     <Tabs>
