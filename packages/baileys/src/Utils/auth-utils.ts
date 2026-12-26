@@ -632,12 +632,12 @@ export const addTransactionCapability = (
 					const result = await txStorage.run(ctx, work)
 					ctx.sealed = true
 					await commitWithRetry(ctx.mutations)
-					for (const run of ctx.afterTransaction ?? []) run(true)
+					ctx.afterTransaction?.forEach(run => run(true))
 					logger.trace({ dbQueries: ctx.dbQueries }, 'transaction completed')
 					return result
 				} catch (err) {
 					ctx.sealed = true
-					for (const run of ctx.afterTransaction ?? []) run(false)
+					ctx.afterTransaction?.forEach(run => run(false))
 					logger.error({ err }, 'transaction failed, rolling back')
 					throw err
 				}
@@ -686,12 +686,12 @@ export const addTransactionCapability = (
 					const result = await txStorage.run(ctx, work)
 					ctx.sealed = true
 					await commitWithRetry(ctx.mutations)
-					for (const run of ctx.afterTransaction ?? []) run(true)
+					ctx.afterTransaction?.forEach(run => run(true))
 					logger.trace({ dbQueries: ctx.dbQueries }, 'transactWith completed')
 					return result
 				} catch (err) {
 					ctx.sealed = true
-					for (const run of ctx.afterTransaction ?? []) run(false)
+					ctx.afterTransaction?.forEach(run => run(false))
 					logger.error({ err }, 'transactWith failed, rolling back')
 					throw err
 				} finally {
