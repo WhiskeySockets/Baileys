@@ -267,6 +267,22 @@ describe('pairs that are saved in turn', () => {
 		await added
 	})
 
+	it('are saved in all parts if one of them fails, and whoever added them hears of the first error', async () => {
+		const list = pairs(10_000, 3_000)
+		const saved = store.savePairs!(
+			list,
+			async some => {
+				await save(some)
+				// like a session that can't be moved
+				if (some[0] !== list[2_048]) throw new Error(`cannot move ${some[0]!.pn}`)
+			},
+			false
+		)
+		await expect(saved).rejects.toThrow('cannot move 10000@s.whatsapp.net')
+		expect(saves.flat()).toEqual(list)
+		expect(await store.getLIDForPN('12999@s.whatsapp.net', { useUSync: false })).toBe('912999@lid')
+	})
+
 	it('wait behind the ones that somebody needs now', async () => {
 		keepBusy()
 		const inTurn = add(pairs(1_000, 10))

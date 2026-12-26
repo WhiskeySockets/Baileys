@@ -148,10 +148,16 @@ export class PairBacklog {
 		const save = { backlog: this as PairBacklog, isDone: false }
 		const saved = this.lastSave
 			.then(async () => {
+				const errors: unknown[] = []
 				for (let at = 0; at < pairs.length; at += PAIRS_PER_SAVE) {
 					if (at) await takeTurn()
-					await inSave.run(save, () => this.save(pairs.slice(at, at + PAIRS_PER_SAVE)))
+					// one session that can't be moved doesn't keep the other parts from being saved
+					await inSave
+						.run(save, () => this.save(pairs.slice(at, at + PAIRS_PER_SAVE)))
+						.catch((err: unknown) => errors.push(err))
 				}
+
+				if (errors.length) throw errors[0]
 			})
 			.finally(() => (save.isDone = true))
 		// whoever added the pairs gets the error
