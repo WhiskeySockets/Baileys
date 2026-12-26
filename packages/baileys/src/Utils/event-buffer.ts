@@ -105,6 +105,9 @@ const SINGLE_EVENTS = new Set<BaileysEvent>(['agent.update', 'chat-assignment.up
 
 const BUFFERABLE_EVENT_SET = new Set<BaileysEvent>(BUFFERABLE_EVENT)
 
+/** What `process` listens to: it gets the events that happened together in one object. Bots listen to it as well. */
+const TOGETHER = 'event'
+
 type BaileysBufferableEventEmitter = BaileysEventEmitter & {
 	/** Calls your handler with all events that happened together, in one object. */
 	process(handler: (events: BaileysEventData) => void | Promise<void>): () => void
@@ -133,9 +136,12 @@ type BaileysBufferableEventEmitter = BaileysEventEmitter & {
  */
 export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter => {
 	const ev = new EventEmitter()
+	// if a bot has set this, a failed handler has to reach its `error` listener, and only `emit` itself does that
+	const { captureRejections } = EventEmitter
 	const historyCache = new Set<string>()
 
-	let data = makeBufferData()
+	// only made once there is something to merge: many buffers stay empty
+	let data: BufferedEventData | undefined
 	// Initial-sync app state updates (pin, mute, archive, read) for chats history sync hasn't delivered yet.
 	// Kept per chat in arrival order and across flushes, and applied on top of the chat once it arrives.
 	const pendingChatUpdates: PendingChatUpdates = new Map()
@@ -157,6 +163,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	let lastUpsertType: MessageUpsertType | undefined
 	// whether `singleEvents` has a cleared chat
 	let isClearHeld = false
+	let isDestroyed = false
 	let isBuffering = false
 	let bufferTimeout: NodeJS.Timeout | null = null
 	let flushPendingTimeout: NodeJS.Timeout | null = null // Add a specific timer for the debounced flush to prevent leak
@@ -164,12 +171,38 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	const MAX_HISTORY_CACHE_SIZE = 10000 // Limit the history cache size to prevent memory bloat
 	const BUFFER_TIMEOUT_MS = 30000 // 30 seconds
 
-	// take the generic event and fire it as a baileys event
-	ev.on('event', (map: BaileysEventData) => {
-		for (const event in map) {
-			ev.emit(event, map[event as keyof BaileysEventMap])
+	/** Gives events that happened together to their listeners, and then to those who get them in one object. */
+	const deliverTogether = (map: BaileysEventData) => {
+		const deliverEach = () => {
+			// a bot can add listeners again after `destroy()`, and those of single events get nothing then
+			if (isDestroyed) return
+			for (const event in map) {
+				const evData = map[event as keyof BaileysEventMap]
+				// a bot can also send such an object itself
+				if (event === TOGETHER) deliverTogether(evData as BaileysEventData)
+				else ev.emit(event, evData)
+			}
 		}
-	})
+
+		if (captureRejections) {
+			ev.prependOnceListener(TOGETHER, deliverEach)
+			ev.emit(TOGETHER, map)
+			return
+		}
+
+		// what a listener of these events adds or removes only counts for the next ones
+		const listeners = ev.rawListeners(TOGETHER)
+		deliverEach()
+		for (const listener of listeners) listener.call(ev, map)
+	}
+
+	/** The same for one event. The object for it is only made when somebody gets it. */
+	const deliver = (event: BaileysEvent, evData: unknown) => {
+		if (isDestroyed || ev.listenerCount(TOGETHER) || (event as string) === TOGETHER)
+			deliverTogether({ [event]: evData })
+		else ev.emit(event, evData)
+		return true
+	}
 
 	function buffer() {
 		if (!isBuffering) {
@@ -219,7 +252,6 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			historyCache.clear()
 		}
 
-		const newData = makeBufferData()
 		let conditionalChatUpdatesLeft = 0
 		for (const updates of pendingChatUpdates.values()) {
 			conditionalChatUpdatesLeft += updates.length
@@ -231,23 +263,21 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		const pendingSeparateUpdates = separateUpdates
 		separateUpdates = []
 
-		const consolidatedData = consolidateEvents(data, pendingSeparateUpdates)
+		// Let go of the held events BEFORE delivering: listeners run synchronously, and
+		// what one of them emits after `buffer()` must land in a new buffer.
+		const current = data
+		data = undefined
+		if (absorbedMessageChanges.size) absorbedMessageChanges = new Map()
+		if (recoveredMessages.size) recoveredMessages = new Map()
 
-		// Swap `data` to the new (empty) buffer BEFORE invoking the
-		// synchronous `ev.emit`. EventEmitter listeners run synchronously
-		// inside `emit`; if a listener re-enters `buffer() + emit(...)`, the
-		// re-entrant event must land in the NEW buffer instead of the
-		// about-to-be-overwritten old one. Previously this swap happened
-		// AFTER the emit, opening a silent lost-event window.
-		data = newData
-		absorbedMessageChanges = new Map()
-		recoveredMessages = new Map()
-
-		if (Object.keys(consolidatedData).length) {
-			ev.emit('event', consolidatedData)
+		if (current) {
+			const consolidatedData = consolidateEvents(current, pendingSeparateUpdates)
+			if (Object.keys(consolidatedData).length) {
+				deliverTogether(consolidatedData)
+			}
 		}
 
-		for (const update of pendingSingleEvents) ev.emit('event', update)
+		for (const update of pendingSingleEvents) deliverTogether(update)
 
 		logger.trace({ conditionalChatUpdatesLeft }, 'released buffered events')
 
@@ -256,20 +286,31 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 
 	return {
 		process(handler) {
-			const listener = async (map: BaileysEventData) => {
-				await handler(map)
+			const listener = (map: BaileysEventData) => {
+				try {
+					// starts what only runs once somebody waits for it, such as the queries of some database libraries
+					return Promise.resolve(handler(map))
+				} catch (err) {
+					// reported like the error of an async handler; it must not reach the code that emitted the event
+					return Promise.reject(err)
+				}
 			}
 
-			ev.on('event', listener)
+			ev.on(TOGETHER, listener)
 			return () => {
-				ev.off('event', listener)
+				ev.off(TOGETHER, listener)
 			}
 		},
 		emit<T extends BaileysEvent>(event: BaileysEvent, evData: BaileysEventMap[T]) {
+			// nothing is held, so there is nothing to merge with or to send first
+			if (!isBuffering) return deliver(event, evData)
+
 			// Messages the phone sent back for a request (placeholder resend) carry its requestId. They go out
 			// at once as their own event, so they keep the requestId and never mix with buffered messages.
 			// They never added to the unread count, so nothing buffered needs them later.
 			if (event === 'messages.upsert' && (evData as BaileysEventMap['messages.upsert']).requestId) {
+				if (!data) return deliver(event, evData)
+
 				for (const message of (evData as BaileysEventMap['messages.upsert']).messages) {
 					const key = stringifyMessageKey(message.key)
 					// keep what reached the buffered placeholder after it, but not its own content
@@ -298,31 +339,29 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					delete data.historySets.messages[key]
 				}
 
-				return ev.emit('event', { [event]: evData })
+				return deliver(event, evData)
 			}
 
 			// Check if this is a messages.upsert with a different type than what's buffered
 			// If so, flush the buffered messages first to avoid type overshadowing
 			if (event === 'messages.upsert') {
 				const { type } = evData as BaileysEventMap['messages.upsert']
-				if (type !== lastUpsertType) {
-					const existingUpserts = Object.values(data.messageUpserts)
-					if (existingUpserts.length > 0) {
-						const bufferedType = existingUpserts[0]!.type
-						logger.debug({ bufferedType, newType: type }, 'messages.upsert type mismatch, emitting buffered messages')
-						// Emit the buffered messages with their correct type
-						ev.emit('event', {
-							'messages.upsert': {
-								messages: existingUpserts.map(m => m.message),
-								type: bufferedType
-							}
-						})
-						// Clear the message upserts from the buffer
-						data.messageUpserts = {}
-					}
+				const held = type !== lastUpsertType && takeUpserts(data)
+				if (held) {
+					logger.debug(
+						{ bufferedType: held.type, newType: type },
+						'messages.upsert type mismatch, emitting buffered messages'
+					)
+					deliver('messages.upsert', held)
+					if (!isBuffering) return deliver(event, evData)
 
-					lastUpsertType = type
+					// What a listener emitted meanwhile goes out after the buffered events. Sending it here too
+					// would never end when each message makes a listener emit another one.
+					const added = type !== lastUpsertType && takeUpserts(data)
+					if (added) singleEvents.push({ 'messages.upsert': added })
 				}
+
+				lastUpsertType = type
 			}
 
 			// A clear can keep starred messages, so a star changed after it must not be delivered before it.
@@ -330,19 +369,28 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 				event === 'messages.update' &&
 				isClearHeld &&
 				(evData as BaileysEventMap['messages.update']).some(({ update }) => typeof update.starred === 'boolean')
-			if (isBuffering && (SINGLE_EVENTS.has(event) || isStarAfterClear)) {
+			if (SINGLE_EVENTS.has(event) || isStarAfterClear) {
 				singleEvents.push({ [event]: evData })
 				isClearHeld ||= event === 'chats.clear'
 				return true
 			}
 
-			if (isBuffering && event === 'messages.delete' && 'keys' in (evData as BaileysEventMap['messages.delete'])) {
+			if (event === 'messages.delete' && 'keys' in (evData as BaileysEventMap['messages.delete'])) {
 				const { keys } = evData as { keys: WAMessageKey[] }
 				const deleted = new Set(keys.map(stringifyMessageKey))
 				separateUpdates = separateUpdates.filter(({ key }) => !deleted.has(stringifyMessageKey(key)))
+				// those that a listener emitted, as they go out after the deletion
+				singleEvents = singleEvents.filter(({ 'messages.upsert': upsert }) => {
+					if (!upsert) return true
+					upsert.messages = upsert.messages.filter(({ key }) => !deleted.has(stringifyMessageKey(key)))
+					return upsert.messages.length > 0
+				})
 			}
 
-			if (isBuffering && event === 'messages.update') {
+			if (!BUFFERABLE_EVENT_SET.has(event)) return deliver(event, evData)
+
+			data ??= makeBufferData()
+			if (event === 'messages.update') {
 				// split out poll add-options and edits (see separateUpdates); the rest of
 				// the update batch still coalesces as usual
 				const updates = evData as BaileysEventMap['messages.update']
@@ -384,21 +432,17 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 				return true
 			}
 
-			if (isBuffering && BUFFERABLE_EVENT_SET.has(event)) {
-				append(
-					data,
-					historyCache,
-					pendingChatUpdates,
-					absorbedMessageChanges,
-					recoveredMessages,
-					event as BufferableEvent,
-					evData,
-					logger
-				)
-				return true
-			}
-
-			return ev.emit('event', { [event]: evData })
+			append(
+				data,
+				historyCache,
+				pendingChatUpdates,
+				absorbedMessageChanges,
+				recoveredMessages,
+				event as BufferableEvent,
+				evData,
+				logger
+			)
+			return true
 		},
 		isBuffering() {
 			return isBuffering
@@ -454,11 +498,12 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			singleEvents = []
 			isClearHeld = false
 			// Reset buffer data
-			data = makeBufferData()
+			data = undefined
 			separateUpdates = []
 			absorbedMessageChanges = new Map()
 			recoveredMessages = new Map()
 			isBuffering = false
+			isDestroyed = true
 			bufferCount = 0
 			// Remove all listeners
 			ev.removeAllListeners()
@@ -528,6 +573,15 @@ const makeBufferData = (): BufferedEventData => {
 		messageReceipts: {},
 		groupUpdates: {}
 	}
+}
+
+/** Takes the held messages out of the buffer. They all have the same type. */
+const takeUpserts = (data: BufferedEventData | undefined): BaileysEventMap['messages.upsert'] | undefined => {
+	const held = data && Object.values(data.messageUpserts)
+	if (!data || !held?.length) return
+
+	data.messageUpserts = {}
+	return { messages: held.map(({ message }) => message), type: held[0]!.type }
 }
 
 function append<E extends BufferableEvent>(
