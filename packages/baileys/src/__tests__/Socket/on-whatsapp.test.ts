@@ -506,6 +506,7 @@ describe('onWhatsApp with LIDs and PN-LID resolution (#1522)', () => {
 		const newer = { pn: members[0]!.pn, lid: '300000000000001@lid' }
 		await sock.authState.keys.transaction(() => sock.learnLIDMappings([newer]), 'app')
 		await older
+		expect(await sock.signalRepository.lidMapping.getLIDForPN(newer.pn)).toBe(newer.lid)
 		expect(data['lid-mapping']).toMatchObject({
 			'15550000000': '300000000000001',
 			'300000000000001_reverse': '15550000000'

@@ -149,9 +149,10 @@ export class LIDMappingStore {
 			byLid.set(lidUser, pnUser)
 		}
 
-		// A transaction can't wait for older pairs that still have to be saved, so they must not replace these later.
 		if (this.isSaving && this.keys.isInTransaction()) {
-			this.backlog!.saveAgain([...byPn.values()].map(({ source }) => source))
+			void this.backlog!.saveAgain([...byPn.values()].map(({ source }) => source))?.catch(err =>
+				this.logger.warn({ err }, 'failed to save the LID mappings of a transaction after older ones')
+			)
 		}
 
 		// New pairs need both directions to find stale entries. Each user occurs at most once.

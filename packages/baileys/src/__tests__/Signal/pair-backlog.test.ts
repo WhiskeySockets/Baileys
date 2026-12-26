@@ -348,6 +348,7 @@ describe('pairs that are saved in turn', () => {
 			await storeKeys.transaction(() => store.storeLIDPNMappings(newer), 'lid-mapping')
 			goOn()
 			await saved
+			await store.settle!(['100@s.whatsapp.net', '101@s.whatsapp.net'])
 			expect(rows).toMatchObject({ 100: '902', '902_reverse': '100', 101: '901', '901_reverse': '101', 102: '903' })
 		}
 	)
@@ -376,14 +377,20 @@ describe('pairs that are saved in turn', () => {
 		await saved
 	})
 
-	it('are all saved if a newer pair makes a list longer than one save', async () => {
-		keepBusy()
-		const added = add(pairs(100, 1_024))
-		await storeKeys.transaction(() => store.storeLIDPNMappings([pair(100, 5)]), 'app')
-		await added
-		expect(saves.map(({ length }) => length)).toEqual([1_024, 1])
-		expect(rows[100]).toBe('5')
-		expect(Object.keys(rows)).toHaveLength(2_048)
+	it('do not hold up who asks for others that the same transaction saves', async () => {
+		let goOn = () => {}
+
+		beforeSave = () => new Promise<void>(resolve => (goOn = resolve))
+		const saved = saveNow([pair(100, 901), pair(101, 902)])
+		await nextPass()
+		beforeSave = undefined
+		await storeKeys.transaction(() => store.storeLIDPNMappings([pair(100, 903), pair(5, 6)]), 'app')
+		expect(await store.getLIDForPN('5@s.whatsapp.net', { useUSync: false })).toBe('6@lid')
+		expect(saves).toEqual([])
+		goOn()
+		await saved
+		expect(await store.getLIDForPN('100@s.whatsapp.net', { useUSync: false })).toBe('903@lid')
+		expect(saves).toEqual([[pair(100, 901), pair(101, 902)], [pair(100, 903)]])
 	})
 
 	it('are saved once if the app does it in a transaction', async () => {
