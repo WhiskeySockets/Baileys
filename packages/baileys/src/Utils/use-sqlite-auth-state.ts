@@ -680,17 +680,19 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 // SQLite writes whole pages of 4 KB, and nearly all that a save costs is the number of pages. So the keys are sorted in
 // a way that puts what one message changes next to each other: by account, then by contact. `WITHOUT ROWID` makes the
 // sorted table the only one. Otherwise each new key changes a page of the table and one of its index.
+//
+// Without `IF NOT EXISTS`, so that old tables are never copied into new ones that already have accounts.
 const CREATE_STORE_SCHEMA_SQL = `
-CREATE TABLE IF NOT EXISTS baileys_creds (
+CREATE TABLE baileys_creds (
   account_id TEXT PRIMARY KEY,
   value TEXT NOT NULL,
   source TEXT
 );
-CREATE TABLE IF NOT EXISTS baileys_account_numbers (
+CREATE TABLE baileys_account_numbers (
   number INTEGER PRIMARY KEY,
   account_id TEXT NOT NULL UNIQUE
 );
-CREATE TABLE IF NOT EXISTS baileys_keys (
+CREATE TABLE baileys_keys (
   account INTEGER NOT NULL,
   area INTEGER NOT NULL,
   id TEXT NOT NULL,
@@ -737,7 +739,7 @@ const OLD_TABLES = new Map([
 	],
 	[
 		'baileys_account_keys',
-		`INSERT OR IGNORE INTO baileys_account_numbers (account_id) SELECT DISTINCT account_id FROM baileys_account_keys;
+		`INSERT INTO baileys_account_numbers (account_id) SELECT DISTINCT account_id FROM baileys_account_keys;
 		INSERT INTO baileys_keys (account, area, id, type, value)
 			SELECT number, ${caseOfType(([area]) => `${area}`, `${OTHER_AREA}`)}, id, ${caseOfType(([, type]) => `'${type}'`, 'type')},
 				CAST(value AS TEXT)
@@ -864,34 +866,13 @@ const takeNumber = (db: SqliteConnection, accountId: string): number => {
 	return findNumber(db, accountId)!
 }
 
-/** Its message has the ID of an account, which can look like the one of a locked file. */
-class AccountInBothError extends Error {}
-
-/**
- * An earlier revision finds none of the accounts in the new tables, so it can have started another login under the same
- * ID. The keys of two logins must not be mixed, not even when one of them has no credentials.
- */
-const assertNotInBoth = (db: SqliteConnection, oldTable: string): void => {
-	const found = db
-		.prepare(
-			`SELECT account_id FROM (
-				SELECT account_id FROM baileys_creds
-				UNION ALL SELECT account_id FROM baileys_account_numbers WHERE EXISTS (SELECT 1 FROM baileys_keys WHERE account = number)
-			) AS saved WHERE EXISTS (SELECT 1 FROM ${oldTable} WHERE account_id = saved.account_id) LIMIT 1`
-		)
-		.get() as { account_id: string } | undefined
-	if (found) {
-		throw new AccountInBothError(
-			`the account "${found.account_id}" was also used with this revision, and two logins can't be put together. To ` +
-				'keep the one of this revision, delete the account with the earlier one'
-		)
-	}
-}
-
 /**
  * Creates the tables, and moves what an earlier revision saved into them. All of it happens or nothing. A process that
  * still runs such a revision fails from then on, also when it saves credentials: it would go on with a login whose keys
- * change elsewhere. A view in place of each old table keeps it from creating them again.
+ * change elsewhere.
+ *
+ * A view in place of each old table keeps such a revision from creating it, also in a new file. It would find none of the
+ * accounts and pair them again, and the keys of two logins can't be put together.
  */
 const prepareStoreSchema = async (db: SqliteConnection, dbPath: string): Promise<void> => {
 	const names = ['baileys_keys', ...OLD_TABLES.keys()].map(name => `'${name}'`).join()
@@ -909,11 +890,13 @@ const prepareStoreSchema = async (db: SqliteConnection, dbPath: string): Promise
 		const old = findOld()
 		if (!old) return
 		db.exec(CREATE_STORE_SCHEMA_SQL)
-		for (const name of old) assertNotInBoth(db, name)
-		for (const name of old) {
-			db.exec(OLD_TABLES.get(name)!)
-			db.exec(`DROP TABLE ${name}`)
-			db.exec(`CREATE VIEW ${name} AS SELECT 'This was moved to the other baileys_ tables' AS note`)
+		for (const [name, copy] of OLD_TABLES) {
+			if (old.includes(name)) {
+				db.exec(copy)
+				db.exec(`DROP TABLE ${name}`)
+			}
+
+			db.exec(`CREATE VIEW ${name} AS SELECT 'The accounts are in the other baileys_ tables' AS note`)
 		}
 	})
 	const deadline = performance.now() + MOVE_MAX_WAIT_MS
@@ -924,7 +907,7 @@ const prepareStoreSchema = async (db: SqliteConnection, dbPath: string): Promise
 		} catch (err) {
 			if (old.length === 0) throw err
 			// each try waits for `busy_timeout`, which is too short when another process moves the keys of many accounts
-			if (err instanceof AccountInBothError || !isLocked(err) || performance.now() >= deadline) {
+			if (!isLocked(err) || performance.now() >= deadline) {
 				throw withCause(
 					`${dbPath} was made by an earlier revision of Baileys. It has to be converted once, and that failed: ` +
 						`${errorMessage(err)}. Nothing was changed. The file, the -wal and -shm files next to it and their folder ` +
@@ -1028,15 +1011,11 @@ const fingerprintOf = ({ creds, keys }: AccountRows): string => {
 	return hash.digest('hex')
 }
 
-/** What to save for the JSON of a record. A damaged one is kept as it is, so that reading it fails as before. */
+/** What to save for the JSON of a record that `readOneAccount()` could decode. */
 const toStored = (type: string, json: string): string | Uint8Array => {
-	try {
-		// `BufferJSON.reviver` takes most of the time. A session that has something for it to change stays JSON anyway.
-		const reviver = type === 'session' ? undefined : BufferJSON.reviver
-		return toStoredBytes(type, JSON.parse(json, reviver)) ?? json
-	} catch {
-		return json
-	}
+	// `BufferJSON.reviver` takes most of the time. A session that has something for it to change stays JSON anyway.
+	const reviver = type === 'session' ? undefined : BufferJSON.reviver
+	return toStoredBytes(type, JSON.parse(json, reviver)) ?? json
 }
 
 /** The accounts of one SQLite file, see {@link openSqliteAuthStore}. */

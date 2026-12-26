@@ -753,65 +753,18 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 			store.close()
 		})
 
-		it.each([
-			['both logins', '', ''],
-			['the earlier login without credentials', 'DELETE FROM baileys_accounts', ''],
-			['the earlier login without keys', "DELETE FROM baileys_account_keys WHERE account_id = 'a'", ''],
-			['the new login without credentials', '', 'DELETE FROM baileys_creds'],
-			['the new login without keys', '', 'DELETE FROM baileys_keys'],
-			['only the keys of both', 'DELETE FROM baileys_accounts', 'DELETE FROM baileys_creds']
-		])('is refused when an account is in the new tables too (%s)', async (_, changeOld, changeNew) => {
+		it('is refused when it has new tables too, as two logins of an account must not be mixed', async () => {
 			const store = await openStore()
-			const [a, c] = [await store.account('a'), await store.account('c')]
-			for (const account of [a, c]) {
-				account.state.creds.advSecretKey = 'new login'
-				await account.saveCreds()
-				await saveSession(account, 'p', 1)
-			}
-
+			await saveSession(await store.account('b'), 'p', 1)
 			store.close()
-			await makeOldFile()
 			const raw = await openRaw(driver, shared())
-			for (const sql of [changeOld, changeNew]) if (sql) raw.db.exec(sql)
-			const counts = () =>
-				['baileys_accounts', 'baileys_account_keys', 'baileys_creds', 'baileys_keys'].map(name => count(raw, name))
-			const before = counts()
-			await expect(openStore()).rejects.toThrow(/the account "a" was also used with this revision.*Nothing was changed/)
-			expect(counts()).toEqual(before)
-			// as `deleteAccount()` of that revision does it
-			for (const name of ['baileys_accounts', 'baileys_account_keys']) {
-				raw.db.exec(`DELETE FROM ${name} WHERE account_id = 'a'`)
-			}
-
+			for (const name of ['baileys_accounts', 'baileys_account_keys']) raw.db.exec(`DROP VIEW ${name}`)
 			raw.close()
-			const again = await openStore()
-			const [a2, b, c2] = [await again.account('a'), await again.account('b'), await again.account('c')]
-			expect(await collect(a2.state.keys.listIds!('lid-mapping'))).toEqual([])
-			expect(await collect(b.state.keys.listIds!('lid-mapping'))).toHaveLength(600)
-			expect(await firstByteOf(c2, 'p')).toBe(changeNew.endsWith('keys') ? undefined : 1)
-			again.close()
-		})
-
-		it('is refused at once when the ID of that account looks like the error of a locked file', async () => {
-			const store = await openStore()
-			await saveSession(await store.account('busy'), 'p', 1)
-			store.close()
 			await makeOldFile()
-			const raw = await openRaw(driver, shared())
-			raw.db.exec("INSERT INTO baileys_accounts VALUES ('busy', '{}', NULL)")
-			raw.close()
-			await expect(openStore()).rejects.toThrow(/the account "busy" was also used with this revision/)
-		})
-
-		it('is taken over when the account was deleted from the new tables', async () => {
-			const store = await openStore()
-			await saveSession(await store.account('a'), 'p', 1)
-			await store.deleteAccount('a')
-			store.close()
-			await makeOldFile()
-			const again = await openStore()
-			await expectEveryType(await again.account('a'))
-			again.close()
+			await expect(openStore()).rejects.toThrow(/already exists. Nothing was changed/)
+			const after = await openRaw(driver, shared())
+			expect([count(after, 'baileys_account_keys'), count(after, 'baileys_keys')]).toEqual([1211, 1])
+			after.close()
 		})
 
 		// root may write to it anyway
@@ -868,11 +821,17 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 			store.close()
 		})
 
-		it('only has something in place of the old tables if it had them', async () => {
-			;(await openStore()).close()
+		it('is refused by those revisions when it is new too, as they would pair its accounts again', async () => {
+			const store = await openStore()
+			await saveSession(await store.account('a'), 'p', 1)
 			const raw = await openRaw(driver, shared())
-			expect(tablesOf(raw)).toBe('baileys_creds,baileys_account_numbers,baileys_keys')
+			raw.db.exec(OLD_SCHEMA)
+			expect(() => prepareOld(raw)).toThrow(/no such column/)
 			raw.close()
+			store.close()
+			const again = await openStore()
+			expect(await firstByteOf(await again.account('a'), 'p')).toBe(1)
+			again.close()
 		})
 
 		it.each(['new', 'converted'])('is opened while another process writes to it, once it is %s', async kind => {
@@ -887,6 +846,34 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 			raw.db.exec('COMMIT')
 			raw.close()
 		})
+	})
+
+	it('finds every type where files of users have it', async () => {
+		const store = await openStore()
+		const a = await store.account('a')
+		await saveSession(a, 'p', 1)
+		const raw = await openRaw(driver, shared())
+		// not computed, so that a change of the places is noticed: the keys of every user would be missing after it
+		const places: [area: number, letter: string, type: string][] = [
+			[0, 's', 'session'],
+			[0, 'i', 'identity-key'],
+			[0, 'd', 'device-list'],
+			[0, 't', 'tctoken'],
+			[0, 'm', 'message-secret'],
+			[1, 'l', 'lid-mapping'],
+			[2, 'k', 'sender-key'],
+			[2, 'm', 'sender-key-memory'],
+			[3, 'p', 'pre-key'],
+			[4, 'app-state-sync-version', 'app-state-sync-version'],
+			[4, 'of the app', 'of the app']
+		]
+		for (const [area, letter, type] of places) {
+			raw.db.exec(`INSERT INTO baileys_keys VALUES (1, ${area}, 'x', '${letter}', '"${type}"')`)
+		}
+
+		raw.close()
+		for (const [, , type] of places) expect(await a.state.keys.get(type as 'session', ['x'])).toEqual({ x: type })
+		store.close()
 	})
 
 	it('leaves rows of a kind it does not know alone until the keys of the account are deleted', async () => {
@@ -1029,6 +1016,20 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 				'fullfsync = 0',
 				'synchronous = NORMAL'
 			])
+			store.close()
+		})
+
+		it('refuses an ID that has keys but no credentials, as they are of another login', async () => {
+			await seed('own.db', 'login')
+			const store = await openStore()
+			const a = await store.account('a')
+			await saveSession(a, 'p', 1)
+			a.close()
+			const source = { dbPath: file('own.db'), accountId: 'a' }
+			await expect(store.importAccount(source)).rejects.toThrow(/already in this store/)
+			await store.deleteAccount('a')
+			expect(await store.importAccount(source)).toMatchObject({ migrated: true })
+			expect(await firstByteOf(await store.account('a'), 'p')).toBeUndefined()
 			store.close()
 		})
 
