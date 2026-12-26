@@ -387,6 +387,33 @@ describe('makeCacheableSignalKeyStore message-secret bypass', () => {
 		await secrets.close()
 	})
 
+	it.each(['finds a secret', 'finds nothing', 'fails'])(
+		'forgets about a lookup that %s once it is over',
+		async outcome => {
+			const { db, store } = makeBackingStore()
+			if (outcome === 'finds a secret') {
+				db.set(`message-secret:${getMessageSecretKeyId(secretKey(1), meId)}`, makeSecret(0x51))
+			}
+
+			const backing: SignalKeyStore = {
+				get: async (type, ids) => {
+					if (outcome === 'fails') throw new Error('store read failed')
+					return store.get(type, ids)
+				},
+				set: store.set
+			}
+			const secrets = new MessageSecretStore(backing, () => meId, logger)
+			// one that stays has no effect on later lookups, it only takes memory, so this looks at the set itself
+			const { reads } = secrets as unknown as { reads: Set<unknown> }
+
+			const lookup = secrets.get(secretKey(1))
+			expect(reads.size).toBe(1)
+			expect(!!(await lookup)).toBe(outcome === 'finds a secret')
+			expect(reads.size).toBe(0)
+			secrets.close()
+		}
+	)
+
 	it('sees pending writes inside a transaction, on reconnect, and across two sockets on one store', async () => {
 		const { store } = makeBackingStore()
 		const cachedKeys = makeCacheableSignalKeyStore(store, logger)
