@@ -150,7 +150,7 @@ await sock.sendMessage(jid, {
 
 O nome vem do primeiro botão, então coloque o botão de pagamento primeiro. `sendMessage` lança um erro `Boom` com status 400 se o primeiro botão não tiver um flow conhecido, ou se os botões não puderem ficar na mesma mensagem. Com um flow nomeado, o Baileys desliga os ajustes automáticos por dispositivo dos [botões de copiar código](#botões-de-copiar-código). Um `copyButtonFormat` explícito continua valendo. `'offer'` transforma o botão de copiar em um cartão, então `sendMessage` também lança o erro se esse botão vier primeiro, porque ele daria nome ao flow. O WhatsApp pode recusar um flow nomeado que a conta não pode usar, então mantenha o padrão, a menos que você envie pedidos ou pagamentos de uma empresa.
 
-A própria mensagem não diz qual `bizMode` você escolheu. O Baileys se lembra dele enquanto a mensagem enviada está no cache de reenvios. Um reenvio que pega a mensagem do seu `getMessage` usa `mixed`.
+A própria mensagem não diz qual `bizMode` você escolheu. O Baileys se lembra dele enquanto a mensagem enviada está no cache de reenvios. Um reenvio que pega a mensagem do seu `getMessage` usa `mixed`, ou o nome do formulário se for um formulário.
 
 ## Carrosséis
 
@@ -179,6 +179,87 @@ await sock.sendMessage(jid, {
 ```
 
 Carrosséis aparecem no Android, no iPhone e no WhatsApp Web, inclusive com botões `cta_copy` nos cartões. O WhatsApp para Mac mostra um aviso de indisponibilidade ("Esta mensagem não pode ser exibida aqui") porque sua flag de carrossel está desativada. O Baileys sempre envia carrosséis sem envelope; envolver um carrossel quebra a exibição dos cartões no iPhone.
+
+## Formulários
+
+Um formulário faz até três etapas de perguntas na própria conversa. A pessoa toca num botão, responde uma etapa de cada vez e envia tudo numa mensagem só. O formulário inteiro vai na mensagem, então você não precisa de uma conta comercial na Meta nem de um ID de formulário.
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'How was your order?',
+		form: {
+			button: 'Give feedback',
+			steps: [
+				{
+					type: 'choice',
+					id: 'rating',
+					label: 'How do you rate us?',
+					options: [
+						{ id: 'great', title: 'Great' },
+						{ id: 'okay', title: 'Okay' },
+						{ id: 'bad', title: 'Not so good' }
+					]
+				},
+				{
+					type: 'choice',
+					id: 'topics',
+					label: 'What should we improve?',
+					multiple: true,
+					allowCustomAnswer: true,
+					options: [
+						{ id: 'delivery', title: 'Delivery' },
+						{ id: 'price', title: 'Prices' }
+					]
+				},
+				{
+					type: 'text',
+					label: 'About you',
+					fields: [
+						{ id: 'name', label: 'Your name', required: true },
+						{ id: 'city', label: 'Your city' }
+					]
+				}
+			]
+		}
+	}
+})
+```
+
+| Etapa | O que a pessoa faz | Limites |
+|---|---|---|
+| `choice` | Escolhe uma resposta, ou várias com `multiple` | 1 a 100 opções |
+| `text` | Preenche campos de texto | 1 a 5 campos |
+
+Cada pergunta e cada campo de texto precisa de um `id` próprio. As respostas voltam com esses IDs. O ID `response` é reservado, porque os celulares o usam para envolver as respostas. Use `default` para deixar algo preenchido desde o início e `button` para mudar o texto do botão que sai de uma etapa. `sendMessage` lança um erro `Boom` com status 400 se o formulário passar de um limite, porque o WhatsApp não mostraria formulário nenhum.
+
+`getInteractiveResponse` entrega as respostas em `answers`:
+
+```typescript
+import { getInteractiveResponse } from 'baileys'
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+	for (const msg of messages) {
+		const response = getInteractiveResponse(msg)
+		if (response?.type !== 'native_flow' || !response.answers) continue
+
+		const { rating, topics, name } = response.answers
+		console.log(rating, [topics ?? []].flat(), name)
+		// great [ 'delivery' ] Ana
+	}
+})
+```
+
+- Uma pergunta que pode ser pulada não aparece em `answers` se a pessoa a deixou vazia.
+- Uma pergunta com `multiple` traz uma lista. Alguns clientes enviam um texto só quando a pessoa apenas escreveu uma resposta própria, então leia com `[topics ?? []].flat()`.
+- Com `allowCustomAnswer`, você recebe o que a pessoa escreveu em vez do ID de uma opção. Confira as respostas antes de usá-las, como em qualquer outra mensagem.
+- Alguns clientes não citam o formulário na resposta, então `quotedId` pode faltar. Se você envia vários formulários para a mesma pessoa, coloque algo seu nos IDs, por exemplo `rating_1042`.
+
+No WhatsApp Web, quem enviou o formulário não vê o botão na própria cópia.
+
+<Note>
+Um formulário não é um WhatsApp Flow. Os Flows são o botão `galaxy_message`. Eles ficam guardados na Meta, que os procura quando alguém toca no botão. Se você copiar o `flow_id` de outra empresa, o botão aparece, mas a pessoa recebe "Algo deu errado".
+</Note>
 
 ## Listas
 
@@ -279,7 +360,7 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 | Linha de lista | `listResponseMessage` | `list` |
 | Flow, formulário ou `single_select` no celular | `interactiveResponseMessage` | `native_flow` |
 
-Nas respostas `native_flow`, `params` traz o `paramsJson` já interpretado e `id` traz `params.id` quando ele é uma string.
+Nas respostas `native_flow`, `params` traz o `paramsJson` já interpretado e `id` traz `params.id` quando ele é uma string. Respostas de um [formulário](#formulários) também têm `answers`.
 
 ## Envie uma resposta
 
@@ -343,11 +424,11 @@ O WhatsApp Desktop para Windows roda o WhatsApp Web e tem o mesmo comportamento.
 `sendMessage` adiciona o nó `<biz>` que o WhatsApp espera junto dessas mensagens e decide qual é num lugar só, `getBizNodeForMessage`. Sem ele, o WhatsApp Web descarta listas e ignora botões de native flow:
 
 - native flow, carrossel e `replyButtons`: `<biz><interactive type="native_flow" v="1"><native_flow v="9" name="mixed"/></interactive></biz>`
-- native flow com `bizMode: 'interactive'`: os mesmos nós aninhados, com o nome do flow e sem `v` em `<native_flow>`
+- um [formulário](#formulários), e native flow com `bizMode: 'interactive'`: os mesmos nós aninhados, com o nome do flow e sem `v` em `<native_flow>`
 - native flow com `bizMode: 'merchant'`: só `<biz native_flow_name="…"/>`
 - lista: `<biz><list type="product_list" v="2"/></biz>`, também para listas de seleção única. O servidor não entrega uma lista enviada com `type="single_select"` (e devolve erro 405 em contas Business).
 
-O nome em `<native_flow>` numa `interactiveMessage` é `mixed`, a não ser que você defina [`bizMode`](#pedidos-e-pagamentos). O WhatsApp Web aceita `mixed` para qualquer conjunto de botões e continua conferindo cada flow a partir dos próprios botões, e o servidor aceita `mixed` tanto para contas normais quanto para contas Business. Com o nome `mixed`, o nó `<native_flow>` também leva `v="9"`, sem o qual os destinatários aceitam a mensagem e não mostram os botões.
+O nome em `<native_flow>` numa `interactiveMessage` é `mixed`, a não ser que o primeiro botão seja um formulário ou que você defina [`bizMode`](#pedidos-e-pagamentos). O WhatsApp Web aceita `mixed` para qualquer conjunto de botões e continua conferindo cada flow a partir dos próprios botões, e o servidor aceita `mixed` tanto para contas normais quanto para contas Business. Com o nome `mixed`, o nó `<native_flow>` também leva `v="9"`, sem o qual os destinatários aceitam a mensagem e não mostram os botões.
 
 No modo padrão `'auto'`, envios 1:1 e reenvios de retry 1:1 executam `patchInteractiveMessageForDevice` por dispositivo sob a mesma stanza `<native_flow v="9" name="mixed"/>`: celulares principais (`device === 0`) recebem um `cta_copy` só de texto como botão de oferta (`limited_time_offer`, ou envolvido em `documentWithCaptionMessage` quando há mídia no cabeçalho), enquanto dispositivos conectados (`device > 0`, como o WhatsApp Web, que não renderiza botões de oferta nativamente nas conversas) recebem a `interactiveMessage` sem envelope com um botão `cta_copy` ou `cta_url` nativo. Sempre que a cópia de dispositivo conectado leva um botão `cta_copy`, o Baileys remove `limited_time_offer` de `messageParamsJson` (preservando quaisquer outras chaves) para não misturar cartão de oferta com `cta_copy`; ofertas só com link e ofertas combinadas com `quick_reply` mantêm o cartão de oferta e usam `cta_url` ou fallback no texto do corpo para não perder o código nem a URL. Quando `copyCode` e `url` são definidos juntos em `limitedTimeOffer`, `url` é ignorado (celulares e dispositivos conectados priorizam `copyCode`). Hooks `patchMessageBeforeSending` personalizados que retornam um array por destinatário substituem esse ajuste automático.
 

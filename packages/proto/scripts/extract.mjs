@@ -163,6 +163,9 @@ const rename = unspecName
 // find aliases of cross references between the wanted modules
 const modulesInfo = {}
 const moduleIndentationMap = {}
+/** Types that protobuf never packs */
+const NEVER_PACKED = new Set(['message', 'string', 'bytes', 'map'])
+
 for (const mod of modules) {
 	const name = moduleName(mod)
 	modulesInfo[name] = { crossRefs: [] }
@@ -312,6 +315,12 @@ for (const mod of modules) {
 				}
 
 				// determine cross reference name from alias if this member has type "message" or "enum"
+				// proto3 packs repeated numbers unless told otherwise. WhatsApp Web rejects the whole message when
+				// a field it doesn't mark as packed arrives packed, so the choice is always written out.
+				if (flags.includes('repeated') && !flags.includes('packed') && !NEVER_PACKED.has(type)) {
+					flags.push('unpacked')
+				}
+
 				if (type === 'message' || type === 'enum') {
 					const currLoc = ` from member '${name}' of message ${targetIdent.name}'`
 					if (elements[2].type === 'Identifier') {
@@ -410,6 +419,9 @@ for (const mod of modules) {
 		if (flags.includes('packed')) {
 			flags = flags.filter(f => f !== 'packed')
 			packed = ' [packed=true]'
+		} else if (flags.includes('unpacked')) {
+			flags = flags.filter(f => f !== 'unpacked')
+			packed = ' [packed=false]'
 		}
 
 		// proto3 has no `required`. Such fields are written without a label (implicit presence),

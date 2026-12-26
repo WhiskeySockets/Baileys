@@ -312,6 +312,41 @@ describe('index.js against protobufjs-cli output', () => {
 	forEveryType('converts and encodes random objects alike', (type, seed) => checkObject(type, seed, false))
 	forEveryType('treats values of the wrong type alike', (type, seed) => checkObject(type, seed, true))
 
+	// WhatsApp Web drops a whole message when a list arrives packed that it does not mark as packed.
+	it('writes every list of numbers packed or unpacked as the schema says, and reads both', () => {
+		state = Number(process.env.PARITY_SEED ?? 1)
+		const forms = new Set()
+		for (const type of types) {
+			for (const field of type.fieldsArray) {
+				if (!field.repeated || isMessage(field) || WIRE[field.type] === 2) continue
+				const write = field.resolvedType ? 'int32' : field.type
+				const wire = WIRE[field.type] ?? 0
+				for (let round = 0; round < 10 * rounds; round++) {
+					const values = Array.from({ length: 1 + int(5) }, () => randomValue(field, 0, false))
+					const input = () => ({ [field.name]: values })
+					same(type, `encode ${field.name}`, cls => cls.encode(input()).finish(), input)
+					const bytes = at(proto, type).encode(input()).finish()
+					assert.equal(minimal.Reader.create(bytes).uint32() & 7, field.packed ? 2 : wire, `${pathOf(type)}.${field.name}`)
+					forms.add(field.packed)
+
+					const unpacked = (writer, list) => list.reduce((w, value) => w.uint32(field.id * 8 + wire)[write](value), writer)
+					const packed = (writer, list) => list.reduce((w, value) => w[write](value), writer.uint32(field.id * 8 + 2).fork()).ldelim()
+					const split = int(values.length + 1)
+					const inputs = [
+						unpacked(minimal.Writer.create(), values),
+						packed(minimal.Writer.create(), values),
+						packed(unpacked(minimal.Writer.create(), values.slice(0, split)), values.slice(split))
+					].map(writer => writer.finish())
+					for (const bytes of inputs) {
+						same(type, `decode ${field.name}`, cls => cls.decode(bytes), () => bytes)
+						assert.equal(show(at(proto, type).decode(bytes)), show(at(proto, type).decode(inputs[0])), `${pathOf(type)}.${field.name}`)
+					}
+				}
+			}
+		}
+		assert.deepEqual([...forms].sort(), [false, true], 'the schema has lists of both kinds')
+	})
+
 	forEveryType('reads hidden fields, and leaves unknown properties alone', (type, seed) => {
 		const make = () => {
 			state = seed

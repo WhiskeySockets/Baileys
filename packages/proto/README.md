@@ -64,7 +64,7 @@ Baileys re-exports `proto` from this package, both from its root and from `baile
 Versions are `<major>.<revision>.<patch>`:
 
 - `<revision>` is the WhatsApp Web client revision the schema was extracted from (the third number of the WA Web version `2.3000.<revision>`).
-- `<patch>` counts changes to protococktail itself on the same revision, such as a field number corrected by hand or a packaging change. A patch never changes what Baileys or its users see.
+- `<patch>` counts changes to protococktail itself on the same revision, such as a field number corrected by hand or a packaging change. A patch keeps the types and the fields it can read. It may correct how a field is written, so that WhatsApp accepts it: `3.1060740457.1` writes `ImageMessage.scanLengths` and seven other number lists unpacked, because WhatsApp Web drops a message where they are packed.
 - `<major>` goes up only when WhatsApp removes, renames or rewrites something and Baileys no longer type-checks against the new schema. Additions never raise it: Baileys must not keep its own copy of a WhatsApp enum that has to list every value. A major release may drop types and change things drastically.
 
 Within a major, nothing is dropped: a top-level message or enum that is missing from a new revision keeps its last known definition, marked `/// Not in WhatsApp Web since revision <n>.`. The live client leaves lazy-loaded modules out, and WhatsApp deletes types that published Baileys releases still decode, so dropping them would break existing users on a caret update. A major bump removes those kept types.
