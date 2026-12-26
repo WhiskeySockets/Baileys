@@ -145,7 +145,11 @@ const account = (options: {
 	sock.ev.on('connection.update', ({ connection }) => {
 		if (connection === 'open') log.push('open')
 	})
+	let frames = 0
 	;(sock.ws as unknown as FakeSocketClient).onSend = data => {
+		// decoding takes a moment, so each frame keeps its place in the log from when it was sent
+		const place = `frame ${++frames}`
+		log.push(place)
 		void (async () => {
 			const node = await decodeSentFrame(data)
 			if (node.tag !== 'iq') return
@@ -156,7 +160,8 @@ const account = (options: {
 					attrs: { id: node.attrs.id!, type: 'result', from: S_WHATSAPP_NET },
 					content
 				})
-			log.push(request)
+			const index = log.indexOf(place)
+			if (index >= 0) log[index] = request
 			if (request === 'registration') {
 				const ids: string[] = []
 				server.uploads.push(ids)
