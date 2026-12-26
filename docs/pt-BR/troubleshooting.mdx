@@ -1,0 +1,92 @@
+---
+title: "Solução de problemas"
+description: "Encontre o seu sintoma: conexões que caem, QR codes, mensagens que faltam, erros de mídia e logouts."
+---
+
+Encontre o sintoma e siga o link para os detalhes. Se nada servir, [ative os logs de trace](#veja-cada-frame).
+
+## Conexão
+
+### A conexão fica caindo
+
+Um socket criado com as opções padrão não volta depois de fechar. Defina [`autoConnect: false`](/pt-BR/concepts/connection#duas-formas-de-usar-um-socket) e o Baileys reconecta sozinho, com pausas maiores a cada falha.
+
+Se ainda cair, veja o código de status em `lastDisconnect`. **440** significa que outro cliente usa a mesma sessão. **401** significa que o dispositivo foi removido, e você precisa parear de novo. [Códigos de desconexão](/pt-BR/concepts/connection#códigos-de-desconexão) traz todos.
+
+### Desconecta logo depois de parear
+
+Isso é normal. O WhatsApp fecha a conexão com o código **515** depois que você escaneia o QR code ou digita o código de pareamento, e o socket precisa conectar de novo. Com `autoConnect: false`, o Baileys faz isso por você. Senão, [crie um socket novo](/pt-BR/concepts/connection#reconectar-com-o-seu-próprio-código).
+
+### Nenhum QR code aparece
+
+O mais provável é que o seu estado de autenticação já tenha credenciais válidas. O Baileys então faz login sem QR code. Para parear de novo, apague o estado de autenticação (por exemplo, a pasta `auth_info_baileys/`) e reinicie.
+
+Para ver o que acontece, registre a atualização inteira:
+
+```typescript
+sock.ev.on('connection.update', (update) => {
+    console.log('connection update:', update)
+})
+```
+
+O Baileys não mostra o QR code sozinho. `printQRInTerminal` não tem efeito, então [mostre o código você mesmo](/pt-BR/authentication/qr-code#mostrar-o-código).
+
+### A sessão expirou
+
+O Baileys informa `loggedOut` (**401**) quando o WhatsApp removeu o dispositivo. A sessão acabou:
+
+1. Apague o estado de autenticação, por exemplo com `rm -rf auth_info_baileys/`.
+2. Reinicie e escaneie o novo QR code.
+3. Confirme que você salva as credenciais a cada `creds.update`, não só na primeira conexão. Perder uma atualização é o motivo mais comum de sessões que terminam sem aviso.
+
+### Você foi desconectado de todos os dispositivos
+
+O WhatsApp pode desconectar todos os seus dispositivos vinculados quando recebe uma mudança de conversa malformada. Em geral, isso vem de um `chatModify` com dados errados ou faltando, como um `lastMessages` vazio. Passe [a última mensagem real da conversa](/pt-BR/messaging/chat-management#a-última-mensagem-da-conversa). Se você não a tem, pule a mudança em vez de adivinhar.
+
+## Mensagens
+
+### "Aguardando mensagem"
+
+O dispositivo do destinatário não conseguiu decifrar a sua mensagem e pede que ela seja enviada de novo, e o Baileys não tem o que enviar. Implemente [`getMessage`](/pt-BR/concepts/message-delivery#getmessage), para que ele possa cifrar a mensagem de novo.
+
+### Mensagens em grupos falham ou demoram
+
+Sem um cache, o Baileys busca a lista de membros no WhatsApp a cada mensagem de grupo. Isso é lento e leva a limites de requisições. Com uma lista desatualizada, os membros novos não conseguem ler a sua mensagem. Defina [`cachedGroupMetadata`](/pt-BR/concepts/message-delivery#cachedgroupmetadata) e mantenha o cache atualizado.
+
+### Edições, votos ou reações não chegam
+
+Eles são cifrados com um segredo da mensagem para a qual apontam. Quando o Baileys não encontra o segredo, você só vê a mensagem bruta em `messages.upsert`, por exemplo uma `secretEncryptedMessage`.
+
+Coloque o logger em `debug` e procure `could not decrypt message addon`. Um `reason` igual a `parent-missing` ou `secret-missing` significa que o Baileys não tem o segredo da mensagem original e que o `getMessage` não a retornou. Guarde a `message` completa de cada `messages.upsert`, incluindo `messageContextInfo`. [Add-ons cifrados](/pt-BR/advanced/encrypted-addons#quando-um-não-é-decifrado) lista todos os motivos.
+
+## Mídia
+
+### Um download falha com 404
+
+O WhatsApp apaga a mídia dos servidores depois de um tempo. Outro dispositivo que ainda tem o arquivo pode enviá-lo de novo. Passe `reuploadRequest` ao baixar, e o Baileys faz o pedido sozinho. Veja [Arquivos que expiraram](/pt-BR/messaging/downloading-media#arquivos-que-expiraram).
+
+### O áudio não toca em alguns dispositivos
+
+Para mensagens de voz, defina [`convertAudio: true`](/pt-BR/messaging/media-messages#mensagem-de-voz). Para outros áudios, Ogg Opus é o formato mais seguro. [Arquivo de áudio](/pt-BR/messaging/media-messages#arquivo-de-áudio) mostra como converter.
+
+## Veja cada frame
+
+Coloque o logger em `trace` para ver tudo o que o Baileys envia e recebe:
+
+```typescript
+import makeWASocket from 'baileys'
+import P from 'pino'
+
+const sock = makeWASocket({
+    auth: state,
+    logger: P({ level: 'trace' }),
+})
+```
+
+Cada frame é registrado como XML no campo `xml`, com `xml send` ou `recv xml` como mensagem. Procure tags de erro como `failure` ou `stream:error`, que dizem do que o WhatsApp está reclamando. Esses logs contêm números de telefone, dados de mensagens e detalhes da sessão, então remova tudo isso antes de compartilhar um log. Se os seus logs vão para um coletor compartilhado, grave estes em um arquivo local e desative o `trace` quando terminar. `debug` registra menos: o que o Baileys está fazendo e os frames recebidos que nada trata.
+
+[Estender o Baileys](/pt-BR/advanced/custom-functionality) explica como ler esses frames.
+
+## Peça ajuda
+
+Pergunte no [Discord do Baileys](https://discord.gg/WeJM5FP9GG), em `#baileys-help`. Diga qual versão do Baileys você usa, o que esperava e o que vê, e inclua o menor código que mostra o problema. Se parece um bug, [abra uma issue](https://github.com/WhiskeySockets/Baileys/issues).

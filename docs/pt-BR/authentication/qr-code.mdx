@@ -1,92 +1,57 @@
 ---
 title: "QR code"
-description: "Autentique escaneando um QR code no app do WhatsApp."
+description: "Vincule uma conta escaneando um QR code com o WhatsApp do celular."
 ---
 
-A autenticação por QR code é a forma padrão de vincular o Baileys à sua conta do WhatsApp. O Baileys emite uma string de QR pelo evento `connection.update`, que você pode renderizar como quiser — no terminal, em uma imagem ou no seu frontend. Abra o WhatsApp no celular, vá em **Aparelhos conectados** e escaneie o código para concluir a vinculação.
+O QR code é a forma padrão de vincular o Baileys a uma conta do WhatsApp. O Baileys entrega o texto do código, e você o mostra como quiser: no terminal, como imagem ou no seu próprio aplicativo.
 
-<Warning>
-  A opção `printQRInTerminal` não imprime mais nada. Escute o campo `qr` em `connection.update` e renderize o código você mesmo.
-</Warning>
-
-## Configuração básica
-
-<Steps>
-  <Step title="Instale o Baileys">
-    Se ainda não fez isso, adicione o Baileys ao seu projeto. Se você já o tem como `@whiskeysockets/baileys`, mantenha esse nome e use-o nos imports abaixo.
-
-    ```bash
-    npm install baileys qrcode-terminal
-    ```
-  </Step>
-
-  <Step title="Crie o socket e escute a string de QR">
-    A string de QR é entregue pelo evento `connection.update`. Use [`qrcode-terminal`](https://www.npmjs.com/package/qrcode-terminal) (ou [`qrcode`](https://www.npmjs.com/package/qrcode) para imagem/canvas).
-
-    ```typescript
-    import makeWASocket, { useMultiFileAuthState } from 'baileys'
-    import qrcode from 'qrcode-terminal'
-
-    const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
-    const sock = makeWASocket({ auth: state, autoConnect: false })
-
-    sock.ev.on('creds.update', saveCreds)
-
-    sock.ev.on('connection.update', ({ connection, qr }) => {
-      if (qr) {
-        qrcode.generate(qr, { small: true })
-      }
-
-      if (connection === 'open') {
-        console.log('Connected to WhatsApp')
-      }
-    })
-
-    await sock.connect()
-    ```
-
-    Em produção, envie a string `qr` para o seu frontend e renderize lá em vez do terminal.
-  </Step>
-
-  <Step title="Escaneie o QR code">
-    No seu celular, abra o WhatsApp e vá em **Configurações → Aparelhos conectados → Conectar um aparelho**. Aponte a câmera para o QR renderizado.
-
-    Após escanear, o WhatsApp **fecha a conexão** com `DisconnectReason.restartRequired` (515) para que o Baileys volte com as credenciais completas. Isso é esperado. Com `autoConnect: false`, o Baileys reconecta sozinho e `sock.connect()` resolve depois disso.
-
-    Se ninguém escanear a tempo, os QR codes acabam e `sock.connect()` é rejeitado. Chame-o de novo para receber novos.
-  </Step>
-</Steps>
-
-## Personalizar a identidade do navegador e receber o histórico completo
-
-A identidade de navegador que o Baileys apresenta ao WhatsApp afeta como seu cliente aparece em **Aparelhos conectados** e quanto histórico de mensagens é entregue na primeira sincronização. Ambas são configuradas pelo socket — veja [Configurar a conexão do Baileys](/pt-BR/concepts/socket-config) para os presets `Browsers` e a flag `syncFullHistory`.
-
-## Mantendo a conexão ativa
-
-Um socket criado com `autoConnect: false` reconecta sozinho depois de erros de rede e do servidor. Ele para quando reconectar não adianta, então observe estes códigos:
+## Mostrar o código
 
 ```typescript
-import { DisconnectReason } from 'baileys'
-import { Boom } from '@hapi/boom'
+import makeWASocket, { useMultiFileAuthState } from 'baileys'
+import qrcode from 'qrcode-terminal'
 
-sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
-  if (connection !== 'close') return
-  const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode
+const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
+const sock = makeWASocket({ auth: state, autoConnect: false })
 
-  if (statusCode === DisconnectReason.loggedOut) {
-    console.log('Logged out. Delete the auth state and scan a new QR code.')
-  } else if (statusCode === DisconnectReason.connectionReplaced) {
-    console.log('Another client is using this session.')
+sock.ev.on('creds.update', saveCreds)
+
+sock.ev.on('connection.update', ({ connection, qr }) => {
+  if (qr) {
+    qrcode.generate(qr, { small: true })
+  }
+
+  if (connection === 'open') {
+    console.log('Connected to WhatsApp')
   }
 })
+
+await sock.connect()
 ```
 
-Com `autoConnect: true`, o padrão, um socket fechado não volta e você cria outro. Veja [Ciclo de vida da conexão](/pt-BR/concepts/connection) e o [exemplo completo de reconexão](/pt-BR/authentication/session-management#exemplo-completo-de-reconexão).
+O código chega como `qr` em `connection.update`. Cada código vale por pouco tempo, depois chega um novo, então mostre sempre o mais recente. Este exemplo precisa do [`qrcode-terminal`](https://www.npmjs.com/package/qrcode-terminal). Para gerar uma imagem, use o [`qrcode`](https://www.npmjs.com/package/qrcode). Em produção, envie o texto de `qr` ao seu frontend e desenhe o código lá.
 
 <Note>
-  O WhatsApp pede que algumas contas confirmem a vinculação com uma passkey. Quando isso acontece, o Baileys emite `connection.update` com `passkeyRequired: true` e registra um aviso. O Baileys ainda não consegue concluir o handshake de passkey, então a vinculação não pode ser finalizada nessa conexão.
+  A antiga opção `printQRInTerminal` não imprime mais nada.
 </Note>
 
-<Tip>
-  Guarde o estado de autenticação entre reinícios para escanear só uma vez. O `useMultiFileAuthState` serve durante o desenvolvimento. Para produção, veja [Sessões](/pt-BR/authentication/session-management).
-</Tip>
+## Escanear o código
+
+1. No celular, abra o WhatsApp e vá em **Configurações → Dispositivos conectados → Conectar dispositivo**.
+2. Aponte a câmera para o código.
+
+O WhatsApp então fecha a conexão com `DisconnectReason.restartRequired` (515), para o Baileys voltar com as novas credenciais. Isso é esperado. Com `autoConnect: false`, o Baileys reconecta sozinho, e `sock.connect()` resolve depois disso. Com `autoConnect: true`, você [cria um novo socket](/pt-BR/concepts/connection#reconectar-com-o-seu-próprio-código).
+
+Se ninguém escanear a tempo, os códigos acabam e `sock.connect()` rejeita. Chame-o de novo para receber novos.
+
+## Bom saber
+
+- **Salve a sessão**, para escanear só uma vez. Veja [Sessões](/pt-BR/authentication/session-management).
+- **Nenhum código aparece** quando a sessão salva já está vinculada.
+- **O nome em Dispositivos conectados** e a quantidade de histórico que o celular envia dependem da opção [`browser`](/pt-BR/concepts/socket-config#browser). Defina-a antes de vincular.
+- **Passkeys**: o WhatsApp pede a algumas contas que confirmem a vinculação com uma passkey, o que o Baileys ainda não consegue fazer. Veja [Pedidos de passkey](/pt-BR/concepts/connection#pedidos-de-passkey).
+
+## Relacionado
+
+- [Código de pareamento](/pt-BR/authentication/pairing-code): vincule sem escanear
+- [Ciclo de vida da conexão](/pt-BR/concepts/connection): o que acontece depois de vincular e todos os códigos de fechamento

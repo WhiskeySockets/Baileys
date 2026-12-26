@@ -1,0 +1,48 @@
+---
+title: "Contribua com o Baileys"
+description: "Formas de ajudar, por onde começar e o caminho de uma mudança, da ideia à release."
+---
+
+O Baileys é mantido por [uma equipe pequena](/pt-BR/status) e por pessoas como você. Código, relatos de bugs, documentação, traduções e respostas para outros usuários: tudo isso ajuda.
+
+## Escolha algo
+
+- **Relate um bug.** [Abra uma issue](https://github.com/WhiskeySockets/Baileys/issues/new/choose) com a sua versão, o menor código que mostra o problema e um [log de trace](/pt-BR/troubleshooting#veja-cada-frame) sem dados privados.
+- **Corrija um bug ou adicione um recurso.** Veja as [issues abertas](https://github.com/WhiskeySockets/Baileys/issues). Para uma mudança maior, abra antes uma [discussão](https://github.com/WhiskeySockets/Baileys/discussions) ou pergunte no [Discord](https://discord.gg/WeJM5FP9GG), para não construir algo que não pode ser mesclado.
+- **Teste o pull request de alguém.** Instale-o como o primeiro comentário do pull request explica e conte o que você viu.
+- **Melhore a documentação.** Todas as páginas estão no repositório, em inglês e português do Brasil. Veja [Escreva documentação](/pt-BR/contribute/documentation).
+
+<Warning>
+Encontrou um problema de segurança? Não abra uma issue, um pull request nem um post no Discord. Siga a [política de segurança](https://github.com/WhiskeySockets/Baileys/blob/master/SECURITY.md).
+</Warning>
+
+## O caminho de uma mudança
+
+1. [Configure o projeto](/pt-BR/contribute/setup), o que leva três comandos.
+2. [Encontre o código](/pt-BR/contribute/codebase) que você precisa mudar.
+3. [Confira o que o WhatsApp Web faz](/pt-BR/contribute/whatsapp-web), se a sua mudança mexe no protocolo. Nunca adivinhe.
+4. Escreva a mudança, com [testes](/pt-BR/contribute/tests) e [documentação](/pt-BR/contribute/documentation).
+5. [Abra um pull request](/pt-BR/contribute/pull-requests) e deixe as verificações dele verdes.
+6. Um mantenedor revisa e mescla, e a mudança sai na [próxima release](/pt-BR/contribute/releases).
+
+[Adicione uma opção de mensagem](/pt-BR/contribute/message-option) passa por tudo isso com um exemplo real.
+
+## O que cabe aqui
+
+O Baileys procura fazer o que os próprios apps do WhatsApp fazem. Mudanças cujo objetivo principal é o abuso não são aceitas: envio em massa, contornar o anti-spam do WhatsApp ou coletar dados de pessoas sem o consentimento delas.
+
+Mudanças incompatíveis na API pública precisam de um motivo muito bom, porque milhares de projetos dependem dela. Uma opção ou um método a mais é quase sempre o melhor caminho.
+
+## As regras
+
+Cada regra fica em um só lugar. Estas páginas explicam como fazer as coisas e apontam para lá:
+
+| Arquivo | O que cobre |
+|---|---|
+| [`AGENTS.md`](https://github.com/WhiskeySockets/Baileys/blob/master/AGENTS.md) | Comandos, estilo de código, padrões, commits e o que não tocar. Vale para pessoas e agentes. |
+| [`docs/AGENTS.md`](https://github.com/WhiskeySockets/Baileys/blob/master/docs/AGENTS.md) | Como a documentação é escrita e traduzida |
+| [`packages/core/AGENTS.md`](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/AGENTS.md) | O core em Rust |
+| [`CODE_OF_CONDUCT.md`](https://github.com/WhiskeySockets/Baileys/blob/master/CODE_OF_CONDUCT.md) | Como nos tratamos, e as regras para trabalho feito com IA |
+| [`SECURITY.md`](https://github.com/WhiskeySockets/Baileys/blob/master/SECURITY.md) | Como relatar uma vulnerabilidade |
+
+Trabalha com um agente de programação? Dê a ele o [checklist para agentes](/pt-BR/contribute/agents).

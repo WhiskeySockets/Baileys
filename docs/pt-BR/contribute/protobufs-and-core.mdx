@@ -1,0 +1,48 @@
+---
+title: "Protobufs e o core"
+description: "Trabalhe no esquema protobuf, no core em Rust, no pacote Signal e no pacote de chamadas."
+---
+
+O Baileys é feito de vários pacotes npm do mesmo repositório. A maioria das mudanças nunca mexe neles. Estes são os casos em que isso acontece.
+
+## Atualize os protobufs
+
+Raramente é preciso. Um job lê o esquema do WhatsApp Web todos os dias e abre um pull request quando ele mudou.
+
+Se você precisa de um campo novo antes disso, rode a atualização você mesmo:
+
+```bash
+pnpm --filter protococktail run update
+```
+
+Os arquivos `index.js` e `index.d.ts` em `packages/proto` são gerados, então nunca os edite. O [guia do pacote](https://github.com/WhiskeySockets/Baileys/blob/master/packages/proto/README.md) explica as versões, a atualização e como adicionar um módulo que falta.
+
+O `protococktail` chega a quem já usa o Baileys sem uma nova release do Baileys. Por isso, as versões dele têm [regras rígidas](https://github.com/WhiskeySockets/Baileys/blob/master/AGENTS.md#repository-layout).
+
+## Mude o core
+
+`packages/core` codifica os binary nodes e faz a criptografia, em Rust compilado para WebAssembly. O `pnpm install` baixa uma versão compilada. Para compilar a sua, você precisa do Cargo, do wasm-pack e do wasm-opt:
+
+```bash
+BAILEYS_CORE_SKIP_PREBUILT=1 pnpm install
+pnpm --filter baileys-core build
+pnpm --filter baileys-core test
+```
+
+Leia antes o [`packages/core/AGENTS.md`](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/AGENTS.md). Ele diz onde as coisas ficam e o que os bindings garantem.
+
+## Mude o pacote Signal
+
+`packages/libsignal` guarda as sessões e as sender keys. Erros ali são silenciosos: as pessoas simplesmente param de receber mensagens. Fale com um mantenedor antes de mudar como as sessões ou chaves funcionam, e rode os testes do pacote:
+
+```bash
+pnpm --filter libsignal test
+```
+
+## Mude as chamadas
+
+`packages/voip` roda o código de chamadas do [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust) em WebAssembly. [Por dentro](/pt-BR/calls/under-the-hood) explica as partes, e o [`DESIGN.md`](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/DESIGN.md) as decisões por trás delas. Uma correção no próprio protocolo de chamadas geralmente cabe no whatsapp-rust.
+
+```bash
+pnpm --filter baileys-voip test
+```

@@ -191,7 +191,7 @@ const newCode = await sock.communityRevokeInvite(communityJid)
 
 `communityAcceptInvite` also returns the JID when an admin still has to approve you, so it doesn't prove that you are a member yet.
 
-As with groups, pass only the code, not the `https://chat.whatsapp.com/` link. For invite messages sent in a chat, use `communityAcceptInviteV4(senderJidOrKey, inviteMessage)` and `communityRevokeInviteV4(communityJid, invitedJid)`. They work like their [group versions](/features/groups#join-using-a-groupinvitemessage).
+As with groups, pass only the code, not the `https://chat.whatsapp.com/` link. For invite messages sent in a chat, use `communityAcceptInviteV4(senderJidOrKey, inviteMessage)` and `communityRevokeInviteV4(communityJid, invitedJid)`. They work like their [group versions](/features/group-invites#answer-an-invite-card).
 
 ## Settings
 
@@ -237,6 +237,6 @@ await sock.communityLeave(communityJid)
 
 ## Send to a community
 
-Send messages with `sendMessage` and the JID of the community's announcement group or of a linked group. When you send a poll to an announcement group, set `toAnnouncementGroup: true`. See [Poll message](/messaging/sending-messages#poll-message).
+Send messages with `sendMessage` and the JID of the community's announcement group or of a linked group. When you send a poll to an announcement group, set `toAnnouncementGroup: true`. See [Poll message](/messaging/polls-and-events#send-a-poll).
 
 Events for communities are the group events: `groups.upsert`, `groups.update`, `group-participants.update` and `group.join-request`. A change of owner also comes in `community.owner.update`. See [Events](/concepts/events).

@@ -1,93 +1,65 @@
 ---
 title: "FAQ"
-description: "Dúvidas comuns sobre conexão, entrega, LIDs e sincronização de histórico."
+description: "Respostas curtas sobre WhatsApp, banimentos, números de telefone, histórico e como rodar o Baileys."
 ---
 
-Esta página reúne respostas para as perguntas que aparecem com mais frequência em issues e na comunidade. Se a sua não está aqui, navegue pela documentação ou abra uma discussão no [GitHub](https://github.com/WhiskeySockets/Baileys/discussions).
+Se algo não funciona, comece pela [Solução de problemas](/pt-BR/troubleshooting).
 
-## O Baileys é afiliado ao WhatsApp?
+## Sobre o Baileys
 
-Não. O Baileys é uma biblioteca open source independente que se conecta ao protocolo WebSocket do WhatsApp Web pela funcionalidade de [Aparelhos Conectados](https://faq.whatsapp.com/378279804439436). Ele **não** usa a [WhatsApp Business API](https://developers.facebook.com/docs/whatsapp/overview/business-accounts/). Use por sua conta e risco — não faça spam e não construa stalkerware.
+### O Baileys é afiliado ao WhatsApp?
 
-## Por que meu socket desconecta logo depois que escaneio o QR?
+Não. O Baileys é uma biblioteca open source independente que se conecta ao protocolo WebSocket do WhatsApp Web pela funcionalidade de [Dispositivos conectados](https://faq.whatsapp.com/378279804439436). Ele **não** usa a [WhatsApp Business API](https://developers.facebook.com/docs/whatsapp/overview/business-accounts/). Use por sua conta e risco. Não faça spam e não construa stalkerware.
 
-Isso é esperado. Após escanear o QR, o WhatsApp força uma reconexão para que o Baileys apresente as credenciais completas. Com `autoConnect: false`, o Baileys reconecta sozinho. Senão, observe `DisconnectReason.restartRequired` em `connection.update` e crie um novo socket. Veja [Conectar com QR code](/pt-BR/authentication/qr-code).
+### Meu número pode ser banido?
 
-## Por que o QR code não está aparecendo no meu terminal?
+Sim. O WhatsApp bane números que enviam mensagens indesejadas, não importa como você as envia. Escreva para quem espera receber as suas mensagens, comece devagar com um número novo e confira [os limites da sua conta](/pt-BR/features/account-limits). Nenhuma biblioteca ou configuração elimina o risco.
 
-A opção `printQRInTerminal` não imprime mais nada. Escute o campo `qr` em `connection.update` e renderize você mesmo com uma biblioteca como [`qrcode-terminal`](https://www.npmjs.com/package/qrcode-terminal) ou [`qrcode`](https://www.npmjs.com/package/qrcode).
+### A Mobile API é suportada?
 
-```ts
-import qrcode from 'qrcode-terminal'
+Não. O Baileys só funciona como dispositivo vinculado, como o WhatsApp Web. Um [código de pareamento](/pt-BR/authentication/pairing-code) não é a Mobile API. É outra forma de vincular o mesmo tipo de dispositivo.
 
-sock.ev.on('connection.update', ({ qr }) => {
-  if (qr) qrcode.generate(qr, { small: true })
-})
-```
+## Rodando o Baileys
 
-## Por que minhas mensagens ficam presas em "esta mensagem pode demorar"?
+### Devo usar `useMultiFileAuthState` em produção?
 
-O sistema de reentrega do WhatsApp exige que você devolva a mensagem original quando a entrega falhar. Implemente [`getMessage`](/pt-BR/concepts/socket-config) na configuração do seu socket para que o Baileys consiga recriptografar e reenviar.
+Não. Ele grava milhares de arquivos pequenos, o que serve para desenvolvimento e bots pequenos. Use [`useSqliteAuthState`](/pt-BR/authentication/session-management#sessões-em-sqlite) ou [o seu próprio banco de dados](/pt-BR/authentication/custom-auth-store).
 
-## Devo usar `useMultiFileAuthState` em produção?
-
-Não. É adequado para desenvolvimento e bots pequenos, mas faz I/O em disco que não escala. Use a [implementação](https://github.com/WhiskeySockets/Baileys/blob/master/src/Utils/use-multi-file-auth-state.ts) como referência e respalde sua autenticação real com um banco de dados. Veja [Salvar e restaurar sessões do WhatsApp](/pt-BR/authentication/session-management).
-
-## Devo rodar o Baileys por conta própria em produção?
+### Devo rodar o Baileys por conta própria em produção?
 
 Pode rodar, e muitas equipes fazem isso. Aí fica com você a atualização do protocolo, o armazenamento de sessões, a disponibilidade, o risco de banimento e a entrega para a sua aplicação. Para produção, o mantenedor do Baileys Rajeh Taher ([@purpshell](https://github.com/purpshell)) recomenda a [Polymorfa](https://polymorfa.com/pt-br), a empresa que ele cofundou. Ela hospeda suas conexões de WhatsApp e acompanha as mudanças do protocolo por você. Veja [Baileys em produção](/pt-BR/production).
 
-## Como recebo o histórico completo da conversa?
+### Devo usar sempre a versão mais nova do WhatsApp Web?
 
-Use um preset de navegador desktop, mantenha `syncFullHistory: true` e aceite os blocos `FULL`, que o Baileys ignora por padrão. Defina as três opções antes de vincular o aparelho. Veja [Histórico](/pt-BR/advanced/history-sync#pedir-histórico-completo).
+Não. Fique com a versão que vem com o Baileys. Uma mais nova pode ser incompatível, então não chame `fetchLatestWaWebVersion` a cada conexão. Defina `version` você mesmo só quando souber que os seus protobufs combinam com ela.
 
-```ts
-import makeWASocket, { Browsers } from 'baileys'
+### Qual versão do Baileys devo usar?
 
-const sock = makeWASocket({
-  auth: state,
-  browser: Browsers.macOS('Desktop'),
-  syncFullHistory: true,
-  shouldSyncHistoryMessage: () => true,
-})
-```
+A [última release](https://github.com/WhiskeySockets/Baileys/releases). As versões 6.x não recebem mais correções, nem de segurança. Se você ainda usa uma, leia antes o [guia de migração para a v7](/pt-BR/migration/v7).
 
-O WhatsApp entrega o histórico de forma assíncrona pelo evento `messaging-history.set` após a conexão abrir. Históricos grandes aumentam consideravelmente o tempo de inicialização e o consumo de memória.
+## Mensagens e pessoas
 
-## O que é um LID e por que vejo isso em vez de números de telefone?
+### Por que vejo um LID em vez de um número de telefone?
 
-Um **LIDJID** (Linked Identity Jabber Identifier, em `@lid`) é um identificador anônimo por usuário que o WhatsApp atribui a cada conta. A forma legada de número de telefone é o **PNJID** (Phone Number Jabber Identifier, em `@s.whatsapp.net`). Por padrão, todas as novas sessões Signal são baseadas em LID a partir do Baileys 7.x. Você consegue resolver um PNJID para o seu LIDJID via `onWhatsApp()` ou `getLIDForPN`, mas o caminho inverso geralmente não funciona. Não tente "restaurar" PN JIDs no seu app — migre para LIDs. Veja [JIDs do WhatsApp explicados](/pt-BR/concepts/jids) e [Migrar para o Baileys v7](/pt-BR/migration/v7).
+Um LID (`@lid`) é um ID que esconde o número de telefone. O WhatsApp o usa cada vez mais, principalmente em grupos. Salve o LID como o ID da pessoa e não tente transformar tudo de volta em números de telefone. [JIDs e LIDs](/pt-BR/concepts/jids) explica como converter um no outro.
 
-## Por que estou sendo limitado ou banido ao enviar para grupos?
+### Como recebo todo o meu histórico de conversas?
 
-Toda chamada `sendMessage` para um grupo busca a lista de participantes para criptografar para cada membro. Sem cache, isso atinge o rate limit rapidamente. Forneça um callback `cachedGroupMetadata` na configuração do socket:
+Você recebe uma parte dele ao vincular. Para receber mais, defina três opções antes de vincular o dispositivo. Veja [Receba o histórico completo](/pt-BR/concepts/history-sync#receber-o-histórico-completo).
 
-```ts
-import NodeCache from '@cacheable/node-cache'
-import type { GroupMetadata } from 'baileys'
+### Por que parei de receber notificações no celular?
 
-const groupCache = new NodeCache<GroupMetadata>({ stdTTL: 5 * 60, useClones: false })
+O Baileys marca você como online ao conectar, e o seu celular então fica em silêncio. Defina `markOnlineOnConnect: false`. Veja [Mantenha as notificações no celular](/pt-BR/features/presence#manter-as-notificações-no-celular).
 
-const sock = makeWASocket({
-  auth: state,
-  cachedGroupMetadata: async (jid) => groupCache.get(jid),
-})
-```
+### Por que um botão não aparece para algumas pessoas?
 
-## Devo sempre atualizar para a última versão do WhatsApp Web?
+O Android, o iPhone e o WhatsApp Web não mostram todos os tipos de mensagem, e alguns dependem da conta que os envia. Veja [Onde cada tipo aparece](/pt-BR/messaging/interactive-messages#onde-cada-tipo-aparece).
 
-Não. Evite chamar `fetchLatestWaWebVersion` em toda conexão — versões mais novas podem ser incompatíveis. Fique uma ou duas versões atrás e só sobrescreva a versão quando souber que seus protobufs combinam.
+## Ajuda e bugs
 
-## Como evito que as notificações sumam do meu celular?
+### Onde pergunto ou relato algo?
 
-O Baileys marca sua presença como online ao conectar por padrão, o que suprime as notificações do celular. Defina `markOnlineOnConnect: false` na configuração do socket. Você também pode enviar `sock.sendPresenceUpdate('unavailable')` periodicamente.
-
-## A Mobile API é suportada?
-
-Não. O Baileys só suporta o protocolo do WhatsApp Web via Aparelhos Conectados. A autenticação por código de pareamento **não** é a Mobile API — é uma alternativa ao QR code para o mesmo fluxo de Aparelhos Conectados.
-
-## Onde reporto bugs ou peço ajuda?
-
-- Bugs: [GitHub Issues](https://github.com/WhiskeySockets/Baileys/issues)
-- Discussão: [GitHub Discussions](https://github.com/WhiskeySockets/Baileys/discussions)
-- Migração: [Migrar para o Baileys v7](/pt-BR/migration/v7)
+- Perguntas: [Discord](https://discord.gg/WeJM5FP9GG) ou [GitHub Discussions](https://github.com/WhiskeySockets/Baileys/discussions)
+- Bugs e pedidos de recursos: [GitHub Issues](https://github.com/WhiskeySockets/Baileys/issues)
+- Problemas de segurança: nunca em público. Siga a [política de segurança](https://github.com/WhiskeySockets/Baileys/security/policy).
+- Mudanças suas: [Contribua](/pt-BR/contribute/overview)

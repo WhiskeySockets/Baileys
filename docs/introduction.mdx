@@ -1,49 +1,58 @@
 ---
 title: "Introduction"
-description: "What Baileys is, what you can build with it, and what the runtime needs."
+description: "What Baileys is, what you can build with it, and where to find each task."
 ---
 
-Baileys is a WebSocket-based TypeScript library that lets you interact with the WhatsApp Web API directly — no browser, no Selenium, no Chromium required. It speaks the same binary Noise/protobuf protocol as WhatsApp Web, so you can authenticate, send and receive messages, manage groups, and react to real-time events from a lightweight Node.js process.
+Baileys is a TypeScript library that connects to WhatsApp as a linked device, the way WhatsApp Web does. It speaks WhatsApp's own protocol over a WebSocket, so you need no browser, no Selenium and no Chromium. Your bot or integration is one small Node.js process.
+
+<CardGroup cols={2}>
+  <Card title="Build with Baileys" icon="bolt" href="/quickstart">
+    Link an account and answer your first message in a few minutes.
+  </Card>
+  <Card title="Work on Baileys" icon="code-pull-request" href="/contribute/overview">
+    Set up the repository, find your way in the code and ship a change.
+  </Card>
+</CardGroup>
 
 ## What you can build
 
-With Baileys you can build customer support bots, notification systems, group management tools, chat automations, and any integration that needs to send or receive WhatsApp messages programmatically. The library exposes the full surface of the WhatsApp Web protocol, so you are not limited to a fixed set of actions.
+Support bots, notifications, group management, chat automation, and any other integration that sends or receives WhatsApp messages:
 
-## Key capabilities
+- **Messages**: text, photos, videos, audio, documents, stickers, polls, reactions, locations, contacts, buttons and forms
+- **Media**: uploads and downloads as streams, without loading whole files into memory
+- **Groups, communities and channels**: create them, manage members and change settings
+- **Your account**: profile, username, privacy settings and Status updates
+- **Business**: catalog, labels, quick replies and chat assignment
+- **Calls**: voice and video calls with the `baileys-voip` package
+- **Events**: everything that happens in the account, as typed events
 
-- **Send and receive messages** — text, images, video, audio, documents, stickers, polls, reactions, locations, and contacts
-- **Media handling** — stream uploads and downloads without loading entire files into memory; automatic thumbnail generation with optional dependencies
-- **Groups** — create groups, manage participants, update metadata, handle join requests, and configure ephemeral messages
-- **Privacy controls** — read and update last-seen, profile picture, status, read receipts, and groups-add privacy
-- **Presence** — subscribe to and broadcast typing indicators and online status
-- **Real-time events** — typed EventEmitter interface covering messages, connection state, contacts, chats, and group changes
-- **Session persistence** — save and restore authentication state so you only scan the QR code once
-- **TypeScript-first** — all public types are exported; full IntelliSense support in VS Code and compatible editors
+You link the account once. After that, the saved session reconnects by itself. All public types are exported, so your editor completes and checks every option.
 
-## Requirements
+## What you need
 
-- **Node.js >=20.0.0** — enforced at install time via the `engines` field in `package.json`
-- **TypeScript** is supported out of the box; the package ships with `.d.ts` declaration files
+- **Node.js 20 or later**, or **Bun 1.4.4 or later**
+- A WhatsApp account on a phone, to link Baileys as a device
+
+TypeScript is optional. The package includes its type declarations.
+
+## Find your task
+
+| You want to | Read |
+|---|---|
+| Link an account | [QR code](/authentication/qr-code) or [Pairing code](/authentication/pairing-code) |
+| Stay linked after a restart | [Session management](/authentication/session-management) |
+| Understand sessions, keys, IDs and events | [How Baileys works](/concepts/how-it-works) |
+| Send a message | [Send messages](/messaging/sending-messages) |
+| Read what people send you | [Receive messages](/messaging/receiving-messages) |
+| Send buttons, lists or forms | [Interactive messages](/messaging/interactive-messages) and [Forms](/messaging/forms) |
+| Manage a group | [Groups](/features/groups) |
+| Run a bot for real users | [Run Baileys in production](/production) |
+| Fix a problem | [Troubleshooting](/troubleshooting) |
+
+AI agents can read the page index at [baileys.wiki/llms.txt](https://baileys.wiki/llms.txt) or search the docs with the MCP server at `https://baileys.wiki/mcp`.
 
 ## Disclaimer
 
 <Warning>
   Baileys is not affiliated with, endorsed by, or in any way officially connected to WhatsApp or Meta. "WhatsApp" and related marks are registered trademarks of their respective owners. Use of this library is at your own discretion. The maintainers do not condone spam, bulk messaging, stalkerware, or any usage that violates WhatsApp's Terms of Service.
 </Warning>
-
-## Next steps
-
-<CardGroup cols={2}>
-  <Card title="Installation" icon="download" href="/installation">
-    Add Baileys to your Node.js project with npm or yarn, including optional dependencies.
-  </Card>
-  <Card title="Quick start" icon="bolt" href="/quickstart">
-    Connect to WhatsApp, handle events, and send your first message in minutes.
-  </Card>
-  <Card title="Authentication" icon="key" href="/authentication/qr-code">
-    Link your WhatsApp account using a QR code or pairing code.
-  </Card>
-  <Card title="Events" icon="bell" href="/concepts/events">
-    Learn how Baileys surfaces connection state, messages, and group changes as typed events.
-  </Card>
-</CardGroup>

@@ -1,17 +1,15 @@
 ---
 title: "Groups"
-description: "Create groups, manage participants and invites, and toggle ephemeral messages."
+description: "Create groups, manage members and settings, read group info, and follow what changes."
 ---
 
-Baileys exposes a full set of group management methods on the `sock` object. Most operations that modify a group — changing its name, description, settings, or participants — require your account to be an admin of that group.
+A group has a JID that ends in `@g.us`. You send messages to it like to a person. To change the group or its members you usually have to be an admin. Otherwise the call throws an error.
 
-<Warning>
-  You must be a group admin to perform most of the operations on this page. Attempting them as a regular member will throw an error.
-</Warning>
+Invite links and join requests have [their own page](/features/group-invites).
 
 ## Create a group
 
-Pass a subject (the group name) and an array of participant JIDs. The result is the new group's metadata, with its JID in `id`.
+Pass the name and the people to add. You get the new group's metadata, with its JID in `id`:
 
 ```typescript
 // title & participants
@@ -20,7 +18,7 @@ console.log('created group with id: ' + group.id)
 await sock.sendMessage(group.id, { text: 'hello there' }) // say hello to everyone on the group
 ```
 
-Pass settings as the third argument, so the group has them from the start:
+You can pass settings as the third argument:
 
 ```typescript
 await sock.groupCreate('Announcements', participants, {
@@ -37,8 +35,6 @@ await sock.groupCreate('Announcements', participants, {
 If someone couldn't be added, their entry in `participants` has an `error` code.
 
 ## Add, remove, promote, or demote participants
-
-`groupParticipantsUpdate` handles all four participant actions in a single method. Pass the group JID, an array of participant JIDs, and one of the four action strings.
 
 <div className="wa-pictures">
   <Frame caption="Member list">
@@ -60,254 +56,21 @@ await sock.groupParticipantsUpdate(
 )
 ```
 
-The `action` parameter accepts `'add' | 'remove' | 'demote' | 'promote'`.
+You get one result per person:
 
-It returns one result per participant with `status` (`'200'` or the server's error code), `jid` and the raw `content` node. In LID groups `jid` is the participant's LID, and `phoneNumber` holds their phone number JID when the server sends it. If `action` is `'add'` and a participant's privacy settings block direct adds, their entry comes back with `status: '403'` and an `add_request` child you can turn into an in-chat invite. See [Send a group invite message](#send-a-group-invite-message). For adds, `addOutcome` says it directly: `invite_required` when you need to send an invite, or `pending` when an admin has to approve the person.
+- `status` is `'200'` when it worked, or WhatsApp's error code.
+- `jid` is the person. In groups that use LIDs it is their LID, and `phoneNumber` is their number if WhatsApp sends it.
+- `addOutcome` tells more when you add someone. With `invite_required`, their privacy settings don't let you add them directly: [send them an invite](/features/group-invites#invite-someone-you-cant-add). With `pending`, an admin has to approve them.
+- `content` is WhatsApp's raw answer.
 
-## Update the group subject and description
-
-<CodeGroup>
-
-<div className="wa-pictures">
-  <Frame caption="Group info">
-    <Tabs>
-      <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/screen-group-info/web-light.webp" alt="The group info with the name of the group and its description" width="478" height="820" />
-        <img className="hidden dark:block" src="/images/messages/screen-group-info/web-dark.webp" alt="The group info with the name of the group and its description" width="478" height="820" />
-      </Tab>
-    </Tabs>
-  </Frame>
-</div>
-
-```typescript Change subject
-await sock.groupUpdateSubject(jid, 'New Subject!')
-```
-
-```typescript Change description
-await sock.groupUpdateDescription(jid, 'New Description!')
-```
-
-</CodeGroup>
-
-Call `groupUpdateDescription(jid)` without a description to remove it.
-
-## Change the group picture
-
-The methods for your own profile picture also take a group JID. `updateProfilePicture` needs `sharp` or `jimp`.
-
-```typescript
-await sock.updateProfilePicture(groupJid, { url: './group.jpg' })
-
-await sock.removeProfilePicture(groupJid)
-```
-
-## Change group settings
-
-`groupSettingUpdate` controls two independent aspects: who can send messages, and who can change group settings.
-
-<div className="wa-pictures">
-  <Frame caption="Group permissions">
-    <Tabs>
-      <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/screen-group-permissions/web-light.webp" alt="The group permissions, with switches for editing settings, sending messages, adding members and approving new members" width="478" height="580" />
-        <img className="hidden dark:block" src="/images/messages/screen-group-permissions/web-dark.webp" alt="The group permissions, with switches for editing settings, sending messages, adding members and approving new members" width="478" height="580" />
-      </Tab>
-    </Tabs>
-  </Frame>
-</div>
-
-```typescript
-// only allow admins to send messages
-await sock.groupSettingUpdate(jid, 'announcement')
-// allow everyone to send messages
-await sock.groupSettingUpdate(jid, 'not_announcement')
-// allow everyone to modify the group's settings -- like display picture etc.
-await sock.groupSettingUpdate(jid, 'unlocked')
-// only allow admins to modify the group's settings
-await sock.groupSettingUpdate(jid, 'locked')
-```
-
-| Setting value      | Effect                                        |
-| ------------------ | --------------------------------------------- |
-| `announcement`     | Only admins can send messages                 |
-| `not_announcement` | All members can send messages                 |
-| `locked`           | Only admins can change group settings         |
-| `unlocked`         | All members can change group settings         |
-
-## Leave a group
-
-```typescript
-// will throw error if it fails
-await sock.groupLeave(jid)
-```
-
-## Invite links
-
-### Get the invite code
-
-The raw `code` value is just the token. Prepend `'https://chat.whatsapp.com/'` to build a shareable link.
-
-<div className="wa-pictures">
-  <Frame caption="Invite link">
-    <Tabs>
-      <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/screen-group-invite/web-light.webp" alt="The invite link of a group, with options to send, copy or reset it" width="478" height="480" />
-        <img className="hidden dark:block" src="/images/messages/screen-group-invite/web-dark.webp" alt="The invite link of a group, with options to send, copy or reset it" width="478" height="480" />
-      </Tab>
-    </Tabs>
-  </Frame>
-</div>
-
-```typescript
-const code = await sock.groupInviteCode(jid)
-console.log('group code: ' + code)
-// shareable link:
-const link = 'https://chat.whatsapp.com/' + code
-```
-
-### Revoke the invite code
-
-Revoking generates a new code and invalidates all previously shared links.
-
-```typescript
-const code = await sock.groupRevokeInvite(jid)
-console.log('New group code: ' + code)
-```
-
-### Join using an invite code
-
-Pass only the raw code, not the full URL.
-
-```typescript
-const response = await sock.groupAcceptInvite(code)
-console.log('joined to: ' + response)
-```
-
-If the group has join approval on, this returns the group JID as well, but you only become a member once an admin approves you. Use `groupJoinByCode` to tell the two apart:
-
-```typescript
-const { jid, outcome } = await sock.groupJoinByCode(code)
-if (outcome === 'pending') console.log('an admin of', jid, 'has to approve you first')
-```
-
-<Note>
-  The `code` must not include the `https://chat.whatsapp.com/` prefix — pass only the token portion.
-</Note>
-
-### Get group info from an invite code
-
-You can inspect a group before joining it.
-
-```typescript
-const response = await sock.groupGetInviteInfo(code)
-console.log(response.subject, response.size)
-```
-
-`groupInvitePicture` returns the URL of the group's picture:
-
-```typescript
-const info = await sock.groupGetInviteInfo(code)
-const url = await sock.groupInvitePicture({ jid: info.id, code }) // or 'image' as the second argument
-```
-
-### Send a group invite message
-
-When a user's privacy settings prevent you from adding them directly, `groupParticipantsUpdate(groupJid, participants, 'add')` returns a result with `status: '403'`. When WhatsApp allows a direct invite for that user, the result's `content` binary node contains an `<add_request code="..." expiration="..." />` child.
-
-Read that child with `getBinaryNodeChild` and send a `groupInvite` message to the user's JID:
-
-```typescript
-import { getBinaryNodeChild } from 'baileys'
-
-const results = await sock.groupParticipantsUpdate(groupJid, [userJid], 'add')
-const { subject } = await sock.groupMetadata(groupJid)
-
-for (const result of results) {
-    if (result.status !== '403' || !result.jid) {
-        continue
-    }
-
-    const addRequest = getBinaryNodeChild(result.content, 'add_request')
-    const inviteCode = addRequest?.attrs.code
-    const inviteExpiration = Number(addRequest?.attrs.expiration)
-
-    if (!inviteCode || !inviteExpiration) {
-        continue
-    }
-
-    await sock.sendMessage(result.jid, {
-        groupInvite: {
-            jid: groupJid,
-            subject,
-            inviteCode,
-            inviteExpiration,
-            text: 'Join my WhatsApp group'
-        }
-    })
-}
-```
-
-The `groupInvite` payload (`GroupInviteInfo`) takes these fields:
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `jid` | `string` | Group JID (`groupInviteMessage.groupJid`) |
-| `subject` | `string` | Group name (`groupInviteMessage.groupName`) |
-| `inviteCode` | `string` | Code from `<add_request code="..." />` |
-| `inviteExpiration` | `number` | Expiration time in Unix seconds from `<add_request expiration="..." />` |
-| `text` | `string` | Caption shown on the invite card (`groupInviteMessage.caption`) |
-| `jpegThumbnail` | `Buffer \| Uint8Array \| string` | Optional picture for the card, as JPEG bytes or a base64 string |
-| `groupType` | `GroupType` | Optional. Use `proto.Message.GroupInviteMessage.GroupType.PARENT` when inviting to a community |
-
-Without a `jpegThumbnail`, Baileys looks up the group's preview picture with `profilePictureUrl(jid, 'preview')`. If the group has no picture, the invite is sent without one.
-
-<Note>
-  A `403` result without an `add_request` child (or without `code` and `expiration` attributes) means WhatsApp did not issue a direct invite code for that user. Use `groupRevokeInviteV4(groupJid, invitedJid)` if you need to cancel an invite message after sending it.
-</Note>
-
-### Join using a `groupInviteMessage`
-
-When you receive an in-chat group invite message, you can accept it directly.
-
-```typescript
-const response = await sock.groupAcceptInviteV4(jid, groupInviteMessage)
-console.log('joined to: ' + response)
-```
-
-The first argument is the sender's JID, or the full key of the invite message. With the full key, Baileys also emits a `messages.update` that marks the invite as used. To cancel an invite message you sent, call `groupRevokeInviteV4(groupJid, invitedJid)`.
-
-To look at the group first and to know whether you got in, use `groupGetInviteInfoV4`, `groupInvitePicture` and `groupJoinByInvite`:
-
-```typescript
-sock.ev.on('messages.upsert', async ({ messages }) => {
-    for (const msg of messages) {
-        const invite = msg.message?.groupInviteMessage
-        const inviter = msg.key.remoteJid
-        if (!invite || !inviter || msg.key.fromMe) continue
-
-        const info = await sock.groupGetInviteInfoV4(invite, inviter)
-        const picture = await sock.groupInvitePicture({ invite, inviter })
-        console.log(info.subject, info.size, picture)
-
-        // decide here whether you want to join
-        const { outcome } = await sock.groupJoinByInvite(invite, msg.key)
-        console.log(outcome) // 'joined' or 'pending'
-    }
-})
-```
-
-An expired or canceled invite makes these calls throw a `Boom` with WhatsApp's status code, such as `410`. `groupAcceptInviteV4` adds a "you were added" message to the chat even while you wait for approval. `groupJoinByInvite` adds it only when you are in. `group.invite-revoked` fires when an admin cancels an invite.
-
-## Query group metadata
-
-Fetch the current participants, name, description, and other properties for any group you belong to.
+## Read group info
 
 ```typescript
 const metadata = await sock.groupMetadata(jid)
 console.log(metadata.id + ', title: ' + metadata.subject + ', description: ' + metadata.desc)
 ```
 
-The `GroupMetadata` object includes:
+`GroupMetadata` includes:
 
 | Field               | Type                  | Description                                  |
 | ------------------- | --------------------- | -------------------------------------------- |
@@ -323,17 +86,14 @@ The `GroupMetadata` object includes:
 | `joinApprovalMode`  | `boolean \| undefined`| `true` when join requests need approval      |
 | `suspended`         | `boolean \| undefined`| `true` when WhatsApp has suspended the group |
 
-When WhatsApp suspends a group or lifts the suspension, Baileys emits `groups.update` with `suspended` set to `true` or `false`. WhatsApp Web adds no message to the chat for this, so no message stub is emitted.
+### List all your groups
+
+Returns a map of group JIDs to their `GroupMetadata`. It also fires `groups.update` with them. WhatsApp leaves the participants of very large groups out of the first answer, so Baileys asks for those groups again. If that fails, it logs a warning and leaves them out of the map.
 
 ```typescript
-sock.ev.on('groups.update', updates => {
-    for (const { id, suspended } of updates) {
-        if (suspended !== undefined) console.log(id, suspended ? 'suspended' : 'no longer suspended')
-    }
-})
+const response = await sock.groupFetchAllParticipating()
+console.log(response)
 ```
-
-Changes to these fields arrive in `groups.update`, except `participants`: members who join, leave or change role arrive in `group-participants.update`. `groups.delete` fires when WhatsApp deletes a group.
 
 ### Query several groups at once
 
@@ -358,98 +118,64 @@ sock.ev.on('groups.dirty', async jids => {
 })
 ```
 
-## Get all participating groups
+## Update the group subject and description
 
-Returns a map of group JIDs to their `GroupMetadata`. Also emits a `groups.update` event internally. WhatsApp leaves the participants of very large groups out of the first answer, so Baileys asks for those groups again. If that fails, it logs a warning and leaves them out of the map.
-
-```typescript
-const response = await sock.groupFetchAllParticipating()
-console.log(response)
-```
-
-## Join request management
-
-When `joinApprovalMode` is enabled on a group, new members must be approved before they can participate.
-
-### Turn join approval on or off
+<div className="wa-pictures">
+  <Frame caption="Group info">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-group-info/web-light.webp" alt="The group info with the name of the group and its description" width="478" height="820" />
+        <img className="hidden dark:block" src="/images/messages/screen-group-info/web-dark.webp" alt="The group info with the name of the group and its description" width="478" height="820" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
-await sock.groupJoinApprovalMode(jid, 'on') // or 'off'
+await sock.groupUpdateSubject(jid, 'New Subject!')
+
+await sock.groupUpdateDescription(jid, 'New Description!')
 ```
 
-New and withdrawn requests arrive on the `group.join-request` event. `action` is `created`, `revoked` or `rejected`, and `method` says how the person asked to join: `invite_link`, `linked_group_join` or `non_admin_add`. For `revoked` and `rejected`, `method` is `undefined`.
+Leave out the description to remove it.
+
+## Change the group picture
+
+The methods for your own picture also take the JID of a group. `updateProfilePicture` needs the optional package `sharp` or `jimp`:
 
 ```typescript
-sock.ev.on('group.join-request', ({ id, participant, action, method }) => {
-  console.log(`${participant} ${action} a request to join ${id} via ${method}`)
-})
+await sock.updateProfilePicture(groupJid, { url: './group.jpg' })
+
+await sock.removeProfilePicture(groupJid)
 ```
 
-### List pending join requests
+## Change group settings
+
+Choose who can write, and who can change the group's name, picture and settings:
+
+<div className="wa-pictures">
+  <Frame caption="Group permissions">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-group-permissions/web-light.webp" alt="The group permissions, with switches for editing settings, sending messages, adding members and approving new members" width="478" height="580" />
+        <img className="hidden dark:block" src="/images/messages/screen-group-permissions/web-dark.webp" alt="The group permissions, with switches for editing settings, sending messages, adding members and approving new members" width="478" height="580" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
-const response = await sock.groupRequestParticipantsList(jid)
-console.log(response)
+// only allow admins to send messages
+await sock.groupSettingUpdate(jid, 'announcement')
+// allow everyone to send messages
+await sock.groupSettingUpdate(jid, 'not_announcement')
+// allow everyone to modify the group's settings -- like display picture etc.
+await sock.groupSettingUpdate(jid, 'unlocked')
+// only allow admins to modify the group's settings
+await sock.groupSettingUpdate(jid, 'locked')
 ```
 
-`groupMembershipRequests` returns the same requests as objects with fixed fields. `addedBy` is the person who sent the request, which can be another member.
-
-```typescript
-const requests = await sock.groupMembershipRequests(jid)
-for (const { jid: member, addedBy, method, requestTime } of requests) {
-    console.log(member, method, addedBy, new Date(requestTime * 1000))
-}
-```
-
-### Withdraw a request
-
-`groupCancelMembershipRequests` takes back requests you sent, for yourself or for someone you suggested. `group.membership-request` fires when your account asks to join a group.
-
-```typescript
-const results = await sock.groupCancelMembershipRequests(jid, [sock.user!.lid!])
-console.log(results[0]?.status) // '200' when it worked
-```
-
-Someone missing from `results` got no answer from WhatsApp. Check the pending list before you try again.
-
-### Approve or reject requests
-
-Pass the JIDs from the pending list. The result has one `status` per person.
-
-```typescript
-const pending = await sock.groupRequestParticipantsList(jid)
-const results = await sock.groupRequestParticipantsUpdate(
-    jid,
-    pending.map(request => request.jid!),
-    'approve' // or 'reject'
-)
-for (const { jid: member, status } of results) {
-    console.log(member, status) // '200' when it worked
-}
-```
-
-## Toggle ephemeral (disappearing) messages
-
-Pass `0` to disable disappearing messages, or one of the durations below to enable them.
-
-```typescript
-await sock.groupToggleEphemeral(jid, 86400)
-```
-
-| Duration | Seconds     |
-| -------- | ----------- |
-| Off      | `0`         |
-| 24 hours | `86400`     |
-| 7 days   | `604800`    |
-| 90 days  | `7776000`   |
-
-## Change the group theme
-
-Set the colors and wallpaper everyone in the group sees with `sendMessage(jid, { chatTheme })`. See [Chat themes](/messaging/chat-themes).
-
-## Change who can add members
-
-Control whether all members or only admins can add new participants to the group.
+### Change who can add members
 
 ```typescript
 await sock.groupMemberAddMode(
@@ -458,12 +184,7 @@ await sock.groupMemberAddMode(
 )
 ```
 
-| Mode             | Effect                            |
-| ---------------- | --------------------------------- |
-| `all_member_add` | Any member can add participants   |
-| `admin_add`      | Only admins can add participants  |
-
-## Change who can share the invite link
+### Change who can share the invite link
 
 `groupMemberLinkMode` decides whether all members or only admins can share the invite link. `groupRestrictForwarded` stops members from sending messages that were forwarded many times.
 
@@ -474,7 +195,7 @@ await sock.groupRestrictForwarded(jid, true) // or false
 
 Group metadata has the current values in `memberLinkMode` and `noFrequentlyForwarded`.
 
-## Allow reports to group admins
+### Allow reports to group admins
 
 Control whether members may report messages to the group admins. Group metadata exposes the current setting as `allowAdminReports`, and changes emit `groups.update` with the new value.
 
@@ -492,6 +213,47 @@ const reports = await sock.groupFetchAdminReports(jid)
 ```
 
 `group.admin-report` fires when a member reports a message. Reporter JIDs can be LIDs or phone number JIDs.
+
+### Timer and theme
+
+- To make messages disappear, see [Disappearing messages](/messaging/disappearing-messages#in-a-group).
+- To set the colors and wallpaper everyone in the group sees, see [Chat themes](/messaging/chat-themes).
+
+## When members change
+
+`group-participants.update` tells you who joined, left or changed role, and `groups.update` what changed about the group:
+
+```typescript
+sock.ev.on('groups.upsert', (groups) => {
+  // array of GroupMetadata: you were added to these groups
+})
+
+sock.ev.on('groups.update', (updates) => {
+  // partial GroupMetadata: subject, description, or settings changed
+})
+
+sock.ev.on('group-participants.update', ({ id, author, participants, action }) => {
+  // action is 'add' | 'remove' | 'promote' | 'demote' | 'modify'
+  console.log(`Group ${id}: ${action} by ${author}`)
+  for (const p of participants) {
+    console.log(` - ${p.id}`)
+  }
+})
+```
+
+`modify` fires when a group member changes their phone number. Each entry in `participants` has the member's `id`, plus `phoneNumber` when `id` is a LID, or `lid` when `id` is a phone number JID, if WhatsApp sends them.
+
+---
+
+`groups.delete` fires when WhatsApp deletes a group. When WhatsApp suspends one or lifts the suspension, `groups.update` has `suspended`, and no message is added to the chat, as in WhatsApp Web:
+
+```typescript
+sock.ev.on('groups.update', updates => {
+    for (const { id, suspended } of updates) {
+        if (suspended !== undefined) console.log(id, suspended ? 'suspended' : 'no longer suspended')
+    }
+})
+```
 
 ## Member tags
 
@@ -536,160 +298,16 @@ sock.ev.on('group.member-tag.update', ({ groupId, participant, label }) => {
 
 `participantAlt` is the member's other JID (phone number or LID), when WhatsApp includes it. `showAdminBadge` is `true` when the member turned on the badge.
 
-## Send message history to new members
-
-When someone joins a group, WhatsApp can offer to send them the recent messages they missed ("Send message history"). Baileys supports both sides of this feature.
-
-### Who can share history
-
-The group setting `memberShareGroupHistoryMode` decides who may send history. Admins always can. Other members can only when the mode is `all_member_share`. Group metadata includes the mode when the server sends it.
+## Leave a group
 
 ```typescript
-// set it when you create the group (WhatsApp Web uses 'all_member_share' by default)
-await sock.groupCreate('My Group', participants, { memberShareGroupHistoryMode: 'all_member_share' })
-
-// change it later
-await sock.groupMemberShareHistoryMode(jid, 'admin_share') // or 'all_member_share'
-
-// changes made by other admins arrive as groups.update
-sock.ev.on('groups.update', updates => {
-    for (const { id, memberShareGroupHistoryMode } of updates) {
-        if (memberShareGroupHistoryMode) console.log(id, memberShareGroupHistoryMode)
-    }
-})
+// will throw error if it fails
+await sock.groupLeave(jid)
 ```
 
-| Mode               | Effect                                 |
-| ------------------ | -------------------------------------- |
-| `all_member_share` | Any member can send history            |
-| `admin_share`      | Only admins can send history           |
+## Related
 
-### Send history
-
-Baileys keeps no message store, so you pass the messages you have for the group. Baileys picks the ones WhatsApp would share: the last 30 days, at most 100, and only supported types (text, media, contacts, locations, documents, stickers, polls, events, group invites and albums). It packs them into an encrypted bundle, uploads it, and sends it only to the receivers and to your other devices. After the server acknowledges the bundle, Baileys sends a hidden notice to the whole group so other members know who the history was sent to.
-
-```typescript
-const { bundle, notice, sharedMessageKeys } = await sock.sendGroupHistory(
-    groupJid,
-    ['1234@lid'],          // the new members
-    messagesFromYourStore  // WAMessage[] of this group
-)
-```
-
-Receivers that are not participants of the group are ignored. Pass `{ sendNotice: false }` to skip the notice, or `limit` and `timeLimitSeconds` to share less (`limit` is capped at 100 and `timeLimitSeconds` at 30 days). If a receiver leaves the group during the send, or the bundle cannot be encrypted for any device of a receiver, the call throws and sends nothing, so the bundle never names a receiver it was not addressed to. The notice is sent only after the server acknowledges the bundle. That ack means the server accepted it, not that every receiver has it yet: an offline receiver gets it later, and Baileys does not wait for receipts. If the bundle was accepted but relaying the notice failed, the call still returns the bundle and `sharedMessageKeys`, with the error in `noticeError` and no `notice`. `noticeError` covers errors seen while relaying the notice; Baileys does not wait for the notice's own ack. Read receipts, other local state and group statuses are never included in the bundle. The bundle carries a reporting token for each shared message that has reportable content, as WhatsApp's own clients send. Other messages are listed by ID only.
-
-`sendGroupHistory` throws a 400 error when none of the messages can be shared. To check first, or to show the user what will be sent, use `selectGroupHistoryMessages`, which applies the same rules:
-
-```typescript
-import { selectGroupHistoryMessages } from 'baileys'
-
-const shareable = selectGroupHistoryMessages(groupJid, messagesFromYourStore)
-if (shareable.length) {
-    await sock.sendGroupHistory(groupJid, ['1234@lid'], shareable)
-}
-```
-
-### Extra content in a bundle
-
-You can add more than plain messages:
-
-```typescript
-await sock.sendGroupHistory(groupJid, [newMember], messages, {
-    pinnedMessages,        // messages pinned in the group, most recently pinned first
-    commentMessages,       // comments on the shared messages
-    themeMessage,          // the chat theme message
-    pollAddOptionMessages  // options added to shared polls (msg.pollAddOption)
-})
-```
-
-- A pinned message older than the time window goes in as an out-of-window pin, like WhatsApp Web does. Only the most recent pin is considered, and only if it is not media.
-- Comments and the theme message fill bundle fields WhatsApp defines but WhatsApp Web does not fill yet.
-- Poll add-option messages go into one list per shared poll.
-
-### Who already has the history
-
-Baileys does not remember who already received a group's history. `sendGroupHistory` sends to every receiver you pass that is a group participant, every time you call it; the others are dropped and the call can still succeed. If you do not want to send the history twice to the same member, keep track of it in your app and record the receivers in `bundle.message.messageHistoryBundle.messageHistoryMetadata.historyReceivers`, not the list you passed. A received bundle (`message.messageHistoryBundle`) or notice (`message.messageHistoryNotice`) lists its receivers in `messageHistoryMetadata.historyReceivers`, so you can record history that other members sent too.
-
-### Receive history
-
-A bundle arrives as a normal `messages.upsert` message with `message.messageHistoryBundle`. Import it with `importGroupHistoryBundle`. Baileys downloads and decrypts the bundle and emits the messages through `messaging-history.set`, with keys rewritten for your account. Each imported message has `groupHistoryIndividualMessageInfo.bundleMessageKey` set to the key of the bundle it came from.
-
-```typescript
-sock.ev.on('messages.upsert', async ({ messages }) => {
-    for (const msg of messages) {
-        if (msg.message?.messageHistoryBundle && !msg.key.fromMe) {
-            try {
-                const imported = await sock.importGroupHistoryBundle(msg)
-                console.log(`imported ${imported.length} messages`)
-            } catch (err) {
-                // expired, not addressed to you, or the download failed
-                console.warn('could not import group history', err)
-            }
-        }
-    }
-})
-```
-
-Set `autoImportGroupHistory: true` in the socket config to import every bundle addressed to your account automatically. Bundles are accepted only from other members, only when your account is one of the receivers, and only within 14 days of being sent. A socket skips a bundle it has already imported, even if the server delivers it again. This is best effort: it remembers the last 256 bundles in memory, keeps nothing across restarts, and lets a bundle whose import failed be imported again if the server delivers it again. It does not retry on its own: to recover without a redelivery, call `importGroupHistoryBundle` with the bundle message yourself. Baileys does not stop it from importing more than one bundle for the same group. Bundles larger than 16 MiB to download or 64 MiB once inflated are refused. Calling `importGroupHistoryBundle` yourself skips only this deduplication. The receiver, age and bundle checks still apply, so the call can throw or return no messages.
-
-Imported messages include out-of-window pins, comments and the theme message. Options added to a poll come with `msg.pollAddOption` set and their association pointing at the poll.
-
-### Share history by default
-
-WhatsApp keeps a per-group preference, synced between your devices, for sharing recent messages when you add members. Baileys emits it as `chats.update` with `groupHistoryToggle`, and you can set it with `chatModify`:
-
-```typescript
-sock.ev.on('chats.update', updates => {
-    for (const { id, groupHistoryToggle } of updates) {
-        if (groupHistoryToggle !== undefined) console.log(id, groupHistoryToggle)
-    }
-})
-
-await sock.chatModify({ groupHistoryToggle: true }, groupJid)
-```
-
-<Note>
-  The hidden notice arrives as a `messageHistoryNotice` message. It records who a bundle accepted by the server was sent to, not that their devices have it yet: an offline receiver may get the bundle after the notice. There is nothing to download.
-</Note>
-
-## Caching group metadata
-
-If you use groups heavily, Baileys recommends setting up a `cachedGroupMetadata` function on your socket config to avoid redundant network requests.
-
-```typescript
-import NodeCache from '@cacheable/node-cache'
-import type { GroupMetadata } from 'baileys'
-
-const groupCache = new NodeCache<GroupMetadata>({ stdTTL: 5 * 60, useClones: false })
-
-const sock = makeWASocket({
-    auth: state,
-    cachedGroupMetadata: async (jid) => groupCache.get(jid)
-})
-
-const refreshGroup = async (id: string) => {
-    // without an entry, Baileys fetches the group itself
-    groupCache.del(id)
-    try {
-        groupCache.set(id, await sock.groupMetadata(id))
-    } catch (error) {
-        console.error('could not refresh group', id, error)
-    }
-}
-
-sock.ev.on('groups.update', async (updates) => {
-    for (const update of updates) {
-        if (!update.id) continue
-        // groupFetchAllParticipating sends whole groups, other updates only what changed
-        if (!update.participants) await refreshGroup(update.id)
-        // a whole group can be older than a refresh, so it only fills an empty entry
-        else if (!groupCache.has(update.id)) groupCache.set(update.id, update as GroupMetadata)
-    }
-})
-
-sock.ev.on('group-participants.update', ({ id }) => refreshGroup(id))
-```
-
-<Tip>
-  Caching group metadata significantly reduces latency and the number of IQ queries sent to WhatsApp's servers, especially in bots that handle many groups simultaneously.
-</Tip>
+- [Group invites](/features/group-invites): links, invite messages and join requests
+- [Group message history](/features/group-history): share older messages with new members
+- [Mention everyone in a group](/messaging/sending-messages#mention-everyone-in-a-group)
+- [`cachedGroupMetadata`](/concepts/message-delivery#cachedgroupmetadata): set this if you send to groups often

@@ -1,0 +1,134 @@
+---
+title: "Referência de eventos"
+description: "Todos os eventos que o Baileys emite, com o payload e quando disparam."
+---
+
+Todos os eventos que você pode escutar com [`sock.ev`](/pt-BR/concepts/events). A [referência de `BaileysEventMap`](/api-reference/type-aliases/BaileysEventMap) tem os tipos completos.
+
+## Conexão e conta
+
+| Evento | Payload | Quando |
+|---|---|---|
+| `connection.update` | `Partial<ConnectionState>` | A conexão abre ou fecha, ou há um novo QR code. Veja [Acompanhar a conexão](/pt-BR/concepts/connection#acompanhar-a-conexão). |
+| `creds.update` | `Partial<AuthenticationCreds>` | As credenciais mudaram. Salve-as na hora com `saveCreds`, ou você perde a sessão. |
+| `message-capping.update` | `NewChatMessageCapInfo` | A cota de mensagens para novas conversas mudou. Veja [Limites da conta](/pt-BR/features/account-limits). |
+| `blocklist.update` | `{ blocklist, type }` | Você bloqueou (`add`) ou desbloqueou (`remove`) alguém. O `fetchBlocklist` emite a lista completa como `blocklist.set`, inclusive na chamada que o Baileys faz quando a conexão abre. |
+| `blocklist.set` | `{ blocklist }` | A lista completa de pessoas bloqueadas, também quando a conexão abre. |
+| `settings.update` | `{ setting, value }` | Uma configuração da conta mudou em outro dispositivo: `locale`, `disableLinkPreviews`, `timeFormat`, `privacySettingRelayAllCalls`, `statusPrivacy`, `notificationActivitySetting` ou `channelsPersonalisedRecommendation`. Uma mudança em `unarchiveChats` chega como `creds.update` com `{ accountSettings: { unarchiveChats } }`. |
+| `account.notice` | `AccountNotice[]` | O estado de um aviso do WhatsApp, como novos termos, mudou em outro dispositivo. Veja [Ler avisos do WhatsApp](/pt-BR/features/privacy#ler-avisos-do-whatsapp). |
+
+## Mensagens
+
+| Evento | Payload | Quando |
+|---|---|---|
+| `messages.upsert` | `{ messages, type, requestId? }` | Mensagens chegaram ou foram enviadas. Veja [Receber mensagens](/pt-BR/messaging/receiving-messages). |
+| `messages.update` | `{ key, update }[]` | Uma mensagem mudou: o status, uma edição, uma exclusão para todos, um voto em enquete ou uma resposta a evento. Veja [Quando uma mensagem muda](/pt-BR/messaging/receiving-messages#quando-uma-mensagem-muda). |
+| `messages.reaction` | `{ key, reaction }[]` | Alguém reagiu a uma mensagem ou removeu uma reação (`reaction.text` vazio). `key` é a mensagem que recebeu a reação. |
+| `message-receipt.update` | `{ key, receipt }[]` | Uma confirmação de entrega, leitura ou reprodução com o horário. Em grupos e status, um por membro. |
+| `messages.delete` | `{ keys }` | Mensagens foram apagadas só para você, em outro dispositivo ou com `chatModify({ deleteForMe })` neste socket (a local só quando `emitOwnEvents` é `true`, o padrão). A forma `{ jid, all: true }` está declarada, mas não é emitida. |
+| `messages.distribution-mismatch` | `{ key }` | Uma mensagem de grupo foi enviada com uma lista de membros desatualizada. Exige [`detectGroupDistributionMismatch`](/pt-BR/concepts/message-delivery#detectgroupdistributionmismatch). |
+| `messages.media-update` | `{ key, media?, error? }[]` | A resposta a um pedido de reenvio de mídia. `sock.updateMediaMessage` usa este evento. |
+| `event.notification` | `SharableEventNotification` | Uma notificação de evento compartilhável chegou do servidor (`invite`, `update`, `rsvp`, `reminder`, `delete` ou `invite-remove`). Veja [Notificações de eventos](/pt-BR/messaging/polls-and-events#eventos-com-link). |
+
+## Histórico de conversas
+
+| Evento | Payload | Quando |
+|---|---|---|
+| `messaging-history.set` | `{ chats, contacts, messages, … }` | O celular enviou um bloco de conversas e mensagens antigas. Veja [Sincronização de histórico](/pt-BR/concepts/history-sync). |
+| `messaging-history.status` | `{ syncType, status, explicit }` | Uma fase da sincronização de histórico está `complete` ou `paused`. `explicit` é `false` quando o Baileys deduziu o fim porque não chegaram mais blocos. |
+| `messaging-history.error` | `{ syncType?, chunkOrder?, peerDataRequestSessionId?, retriable, attempts }` | Uma parte do histórico não pôde ser baixada ou lida. Veja [Quando falta uma parte](/pt-BR/concepts/history-sync#quando-falta-uma-parte). |
+
+## Conversas
+
+| Evento | Payload | Quando |
+|---|---|---|
+| `chats.upsert` | `Chat[]` | Novas conversas apareceram. |
+| `chats.update` | `ChatUpdate[]` | Algo mudou em uma conversa, como a contagem de não lidas, ou se ela está arquivada, silenciada ou fixada. Só os campos alterados vêm preenchidos. |
+| `chats.delete` | `string[]` | Estas conversas foram apagadas. |
+| `chats.clear` | `{ id, keepStarred, messageRange }` | Uma conversa foi limpa em outro dispositivo, ou com `chatModify({ clear: true, lastMessages }, jid)` neste socket quando `emitOwnEvents` é `true` (o padrão). Remova as mensagens até `messageRange.lastMessageTimestamp`, ou até `messageRange.lastSystemMessageTimestamp` quando ele não vier. Mantenha as favoritadas se `keepStarred` for `true`. |
+| `chats.lock` | `{ id, locked }` | Uma conversa foi trancada ou destrancada em outro dispositivo. |
+| `chats.lock-settings` | `{ hideLockedChats, hasSecretCode }` | As configurações da pasta de conversas trancadas mudaram em outro dispositivo. O código secreto em si não é incluído. |
+| `favorites.update` | `{ ids }` | A lista de conversas favoritas mudou. `ids` é a lista completa, em ordem. |
+| `chat-theme.update` | `{ id, theme, timestamp, author?, authorAlt? }` | Alguém definiu ou removeu o tema compartilhado de uma conversa. Veja [Temas de conversa](/pt-BR/messaging/chat-themes#quando-alguém-o-altera). |
+| `presence.update` | `{ id, presences }` | Alguém em uma conversa que você assinou ficou online, saiu, está digitando ou gravando. Veja [Presença](/pt-BR/features/presence). |
+| `status-mute.update` | `{ id, idAlt?, muted }` | Você silenciou ou reativou os status de uma pessoa ou de um grupo. Veja [Silenciar os status de alguém](/pt-BR/features/broadcasts-stories#silenciar-os-status-de-alguém). |
+| `stickers.favorite` | `{ fileSha256, isFavorite, sticker }` | Uma figurinha entrou nas suas favoritas ou saiu delas. |
+| `stickers.remove-recent` | `{ fileSha256, lastStickerSentTs? }` | Uma figurinha foi removida das recentes. Mantenha-a se você a enviou de novo depois de `lastStickerSentTs`. |
+
+## Contatos
+
+| Evento | Payload | Quando |
+|---|---|---|
+| `contacts.upsert` | `Contact[]` | Contatos foram adicionados. |
+| `contacts.update` | `Partial<Contact>[]` | Um nome, nome de usuário ou foto de perfil mudou. Veja [Foto de perfil](/pt-BR/features/contacts#foto-de-perfil). |
+| `contacts.number-change`, `contacts.lid-change` | `{ oldJid, newJid, … }`, `{ oldLid, newLid }` | Um contato tem um novo número de telefone ou LID. Veja [Quando alguém muda de número](/pt-BR/features/contacts#quando-alguém-muda-de-número). |
+| `contacts.sync-request` | `{ after? }` | O WhatsApp pede que você busque os seus contatos de novo porque alguns mudaram. `after` é quando fazer isso, em segundos Unix. |
+| `lid-mapping.update` | `{ lid, pn }` | O Baileys descobriu um par novo ou alterado de LID e número de telefone. O par pode ainda não estar gravado no seu store de autenticação quando o evento dispara, e o mesmo par pode vir mais de uma vez. Os pares da sincronização de histórico vêm em `messaging-history.set`. |
+
+## Grupos e comunidades
+
+| Evento | Payload | Quando |
+|---|---|---|
+| `groups.upsert` | `GroupMetadata[]` | Você entrou ou foi adicionado a estes grupos. |
+| `groups.update` | `Partial<GroupMetadata>[]` | O nome, a descrição ou as configurações de um grupo mudaram. |
+| `group-participants.update` | `{ id, author, participants, action }` | Membros entraram, saíram, ou foram promovidos ou rebaixados. Veja [Quando os membros mudam](/pt-BR/features/groups#quando-os-membros-mudam). |
+| `group.member-tag.update` | `{ groupId, participant, label, showAdminBadge? }` | Um membro definiu ou removeu a sua etiqueta. Veja [Etiquetas de membro](/pt-BR/features/groups#etiquetas-de-membro). |
+| `group.join-request` | `{ id, author, authorPn?, authorUsername?, participant, participantPn?, action, method }` | Um pedido de entrada foi criado, retirado ou rejeitado. |
+| `group.membership-request` | `{ id, method?, parentGroupJid?, timestamp }` | A sua conta pediu para entrar em um grupo e espera aprovação. |
+| `group.invite-revoked` | `{ id, participant, expiration, author? }` | Um administrador cancelou um convite privado. |
+| `group.admin-report` | `{ id, timestamp }` | Um membro denunciou uma mensagem aos administradores. |
+| `groups.delete` | `{ id, reason?, author?, timestamp }` | O WhatsApp excluiu um grupo ou uma comunidade. |
+| `groups.dirty` | `string[]` | Estes grupos mudaram, mas o WhatsApp não disse como. Veja [Consultar vários grupos de uma vez](/pt-BR/features/groups#consultar-vários-grupos-de-uma-vez). |
+| `community.groups.update` | `{ id, action, direction, groups, reason?, author?, timestamp }` | Grupos foram vinculados a uma comunidade ou desvinculados dela. `direction` diz o que `groups` são para `id`: `sub_group`, `parent_group` ou `sibling_group`. |
+| `community-participants.update` | `{ id, linkedGroupJid?, author?, action, participants }` | Alguém foi promovido ou rebaixado em um grupo vinculado. |
+| `community.owner.update` | `{ id, oldOwner?, newOwner, timestamp }` | Uma comunidade tem um novo dono. Veja [Transferir a propriedade](/pt-BR/features/communities#transferir-a-propriedade). |
+
+## Canais
+
+| Evento | Payload | Quando |
+|---|---|---|
+| `newsletter.reaction` | `{ id, server_id, reaction }` | Uma reação a uma publicação de canal. |
+| `newsletter.view` | `{ id, server_id, count }` | A contagem de visualizações de uma publicação de canal mudou. |
+| `newsletter-participants.update` | `{ id, author, user, new_role, action }` | Um administrador de canal foi promovido ou rebaixado. |
+| `newsletter-settings.update` | `{ id, update }` | O nome, a descrição ou as configurações de um canal mudaram. |
+
+## Business
+
+| Evento | Payload | Quando |
+|---|---|---|
+| `labels.edit` | `Label` | Uma etiqueta foi criada, alterada ou apagada. |
+| `labels.association` | `{ association, type }` | Uma etiqueta foi adicionada ou removida de uma conversa ou mensagem. |
+| `labels.reorder` | `{ sortedLabelIds }` | A ordem das etiquetas mudou. Veja [Mudar a ordem](/pt-BR/features/labels#mudar-a-ordem). |
+| `labels.sublist` | `{ type, predefinedId, chatId, subListId? }` | Uma conversa entrou (`set`) ou saiu (`remove`) de uma sublista de uma etiqueta padrão. |
+| `quick-replies.update` | `{ id, deleted, action }` | Uma resposta rápida foi salva ou apagada. Veja [Respostas rápidas](/pt-BR/features/business#respostas-rápidas). |
+| `chat-notes.update` | `{ id, deleted, chatJid?, type?, content?, createdAt?, modifiedAt? }` | Uma nota sobre um cliente foi salva ou removida. Veja [Notas sobre um cliente](/pt-BR/features/business#notas-sobre-um-cliente). |
+| `chat-assignment.update` | `{ jid, agentId, ... }` | Uma conversa foi atribuída a um agente. Veja [Atribuição de conversas](/pt-BR/features/chat-assignment). |
+| `agent.update` | campos do agente e `removed` | Um agente foi adicionado, alterado ou removido. Veja [Atribuição de conversas](/pt-BR/features/chat-assignment). |
+
+## Chamadas
+
+| Evento | Payload | Quando |
+|---|---|---|
+| `call` | `WACallEvent[]` | Uma chamada chega, ou uma chamada muda. Veja [Detectar e recusar chamadas](/pt-BR/calls/call-events). |
+| `call-log.sync` | `{ record }` | Um item do registro de chamadas, também de chamadas antigas durante a primeira sincronização. As chamadas em andamento chegam em `call`. |
+
+## Eventos com mais de um formato
+
+`messages.delete` e `settings.update` têm mais de um formato. Verifique qual deles chegou, e o TypeScript sabe o resto:
+
+```typescript
+sock.ev.on('messages.delete', event => {
+  if (!('keys' in event)) return
+  for (const key of event.keys) {
+    console.log('deleted for me:', key.remoteJid, key.id)
+  }
+})
+
+sock.ev.on('settings.update', event => {
+  if (event.setting === 'locale') {
+    console.log('language:', event.value) // a string
+  } else if (event.setting === 'timeFormat') {
+    console.log('24-hour clock:', event.value.isTwentyFourHourFormatEnabled)
+  }
+})
+```

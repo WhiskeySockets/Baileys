@@ -1,0 +1,38 @@
+---
+title: "Confira o WhatsApp Web"
+description: "Descubra o que o WhatsApp Web realmente envia e lê antes de mudar o código de protocolo."
+---
+
+O WhatsApp não documenta o protocolo dele. O Baileys segue o que o WhatsApp Web faz, então uma mudança no protocolo precisa de uma prova vinda de lá. Um atributo adivinhado pode parecer certo, e depois mensagens se perdem ou contas são desconectadas.
+
+Use pelo menos uma destas formas, e diga no pull request o que você encontrou e onde.
+
+## Consulte o esquema
+
+[`packages/proto/WAProto.proto`](https://github.com/WhiskeySockets/Baileys/blob/master/packages/proto/WAProto.proto) é o esquema protobuf do próprio WhatsApp, tirado do WhatsApp Web. Os nomes e números dos campos ali são reais. `packages/proto/data` tem as outras tabelas: operações GraphQL, configurações do servidor (AB props), tokens binários, métricas e tipos de chave de mídia.
+
+O [Navegador de protocolos Sentinel](https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message) mostra as mesmas definições em muitas revisões do WhatsApp Web, sem login. Use-o para ver quando um campo apareceu ou mudou.
+
+## Leia o código do WhatsApp Web
+
+Abra o [web.whatsapp.com](https://web.whatsapp.com), abra as ferramentas de desenvolvedor do navegador e procure uma tag, um atributo ou o nome de um campo em todos os scripts carregados. O código é minificado, mas os nomes dos módulos e dos campos das stanzas não são.
+
+Comentários no Baileys citam os módulos que eles seguem, como `WAWebHandleMsgSendAck` em `Utils/stanza-ack.ts`. Procure um deles para achar o lugar no WhatsApp Web.
+
+Alguns módulos só carregam quando são necessários. Se você não encontra o código de um recurso, abra-o antes no WhatsApp Web.
+
+## Observe o tráfego real
+
+Rode o [exemplo](/pt-BR/contribute/setup#rode-o-exemplo) com um número de teste e o [logger em `trace`](/pt-BR/troubleshooting#veja-cada-frame). Depois faça a ação no celular ou no WhatsApp Web e leia o que chega. Isso mostra o que os outros enviam. Não mostra o que o próprio WhatsApp Web envia.
+
+Remova números de telefone, conteúdo de mensagens e dados da sessão antes de compartilhar um log.
+
+## Compare os apps
+
+O WhatsApp Web, o Android e o iPhone nem sempre se comportam igual. Quando um tipo de mensagem é aceito, mas aparece diferente ou não aparece, escreva isso na documentação. Diga quais apps você conferiu.
+
+## Registre o que encontrou
+
+- No código, um comentário curto que cita o módulo ou o campo que você seguiu. A próxima pessoa precisa dele quando o WhatsApp mudar.
+- No pull request, o que dispara o comportamento, a revisão do WhatsApp Web que você olhou e o que acontece sem a sua mudança.
+- Em um [teste](/pt-BR/contribute/tests), a stanza como você a viu, com números e IDs inventados.

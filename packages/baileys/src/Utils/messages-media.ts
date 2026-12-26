@@ -1095,7 +1095,7 @@ const parseTrustedMediaUrl = (url: string | null | undefined, trustedHost?: stri
  * @param opts - which part to download, and how
  * @returns the file as a stream
  * @throws `Boom` if there is no media key or link
- * @see https://baileys.wiki/messaging/media-messages
+ * @see https://baileys.wiki/messaging/downloading-media
  */
 export const downloadContentFromMessage = async (
 	{ mediaKey, directPath, url, fileSha256 }: DownloadableMessage,

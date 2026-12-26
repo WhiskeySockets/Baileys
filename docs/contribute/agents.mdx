@@ -1,0 +1,41 @@
+---
+title: "Checklist for agents"
+description: "Steps a coding agent can follow to ship a change to Baileys, with a proof for each one."
+---
+
+This page is for coding agents and for the people who run them. The person who opens the pull request answers for it.
+
+These docs are easy to read for an agent: [`llms.txt`](https://baileys.wiki/llms.txt) lists every page, each page is available as Markdown when you add `.md` to its address, and the [MCP server](https://baileys.wiki/mcp) searches them.
+
+## Read first
+
+1. [`AGENTS.md`](https://github.com/WhiskeySockets/Baileys/blob/master/AGENTS.md): commands, patterns and limits.
+2. The [AI policy](https://github.com/WhiskeySockets/Baileys/blob/master/CODE_OF_CONDUCT.md#ai-policy) and [`SECURITY.md`](https://github.com/WhiskeySockets/Baileys/blob/master/SECURITY.md).
+3. [`docs/AGENTS.md`](https://github.com/WhiskeySockets/Baileys/blob/master/docs/AGENTS.md) if you touch `docs/`, and [`packages/core/AGENTS.md`](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/AGENTS.md) if you touch the core.
+
+Read them from the checkout, because this site can be older or newer than your branch.
+
+## Do it in this order
+
+| Step | You are done when |
+|---|---|
+| Look for an open issue or pull request on the same subject | You can link it, or say that there is none |
+| [Set up the project](/contribute/setup) | `pnpm lint` and `pnpm test` pass before your change |
+| [Find the code](/contribute/codebase), and read the whole function and its tests | You can name the file, the function and the test file |
+| [Check WhatsApp Web](/contribute/whatsapp-web) for anything about the protocol | You can name the module, the schema field or the trace. If you can't, stop and ask. |
+| Write a test that shows the problem | It fails for the right reason |
+| Make the smallest change that fixes it | The new test passes, and so do the others |
+| Write the comment of each public thing, and mention it in a guide in [both languages](/contribute/documentation) | `docs:coverage`, `docs:guides` and `docs:examples` pass |
+| Read your own diff | Every changed line belongs to the subject |
+| [Open the pull request](/contribute/pull-requests) | It says what changed, how you checked it, and that AI was used |
+| Follow the checks and the review | All checks are green and every comment has a fix or an answer |
+
+Leave the merge to a maintainer.
+
+## Stop and ask a person
+
+- You would have to guess what WhatsApp sends or expects.
+- The change breaks the public API, or what is saved in a session.
+- It touches encryption, session state or anything listed in [What not to touch](https://github.com/WhiskeySockets/Baileys/blob/master/AGENTS.md#what-not-to-touch-without-coordination).
+- It looks like a security problem. Don't describe it in public.
+- You would need a real account, session files or somebody's messages.

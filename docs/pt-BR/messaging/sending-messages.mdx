@@ -1,53 +1,31 @@
 ---
 title: "Enviar mensagens"
-description: "Texto, links, contatos, localização, reações, enquetes e pins via `sock.sendMessage`."
+description: "Envie texto, respostas, menções, localizações e contatos, programe uma mensagem e controle a prévia de links."
 ---
 
-Toda mensagem no Baileys passa por um único método: `sock.sendMessage(jid, content, options?)`.
+Você envia tudo com um método só. `jid` é a conversa, `content` diz o que enviar, e `options` traz as opções só desta mensagem:
 
 ```typescript
 await sock.sendMessage(jid, content, options)
 ```
 
-<Info>
-  Veja a lista completa de tipos no [type alias `AnyMessageContent`](https://baileys.wiki/docs/api/type-aliases/AnyMessageContent/) e todas as opções em [`MiscMessageGenerationOptions`](https://baileys.wiki/docs/api/type-aliases/MiscMessageGenerationOptions/).
-</Info>
+Esta página trata de texto e de outras mensagens simples. Cada um dos assuntos maiores tem a sua página:
 
-## Opções de envio e valor de retorno
-
-`sendMessage` retorna a `WAMessage` enviada. Guarde-a como qualquer outra mensagem: você precisa da `key` para editar, deletar, fixar ou citar, e o [`getMessage`](/pt-BR/concepts/data-store) precisa do conteúdo quando um destinatário pede o reenvio. A única chamada que retorna `undefined` é a que muda o temporizador de mensagens temporárias de um grupo.
-
-O terceiro argumento traz as opções só desta mensagem:
-
-| Opção | O que faz |
+| Você quer enviar | Veja |
 |---|---|
-| `quoted` | A mensagem que você está respondendo. |
-| `ephemeralExpiration` | Faz a mensagem desaparecer depois desta quantidade de segundos. Veja [Mensagens que desaparecem](#mensagens-que-desaparecem). |
-| `ephemeralSettingTimestamp`, `disappearingMode` | Quando o temporizador da conversa foi definido e por quem. Veja [Copiar o temporizador da conversa](#copiar-o-temporizador-da-conversa). |
-| `scheduledTimestamp` | Pede que o WhatsApp publique a mensagem mais tarde. Veja [Mensagem programada](#mensagem-programada). |
-| `messageId` | Usa o seu próprio ID de mensagem, para você salvá-lo antes do envio. Crie-o com `generateMessageIDV2`. |
-| `timestamp` | A `Date` da mensagem retornada. O padrão é agora. |
-| `useCachedGroupMetadata` | Use `false` para buscar os membros do grupo no WhatsApp em vez de usar o seu [`cachedGroupMetadata`](/pt-BR/concepts/socket-config#cachedgroupmetadata). |
-| `mediaUploadTimeoutMs` | Veja [Tempo limite de upload](/pt-BR/messaging/media-messages#tempo-limite-de-upload). |
-| `groupStatus`, `statusJidList`, `statusMentions`, `statusAudience`, `backgroundColor`, `font` | Opções de Status. Veja [Transmissões e status](/pt-BR/features/broadcasts-stories). |
+| Fotos, vídeos, áudio, documentos, figurinhas | [Enviar mídia](/pt-BR/messaging/media-messages) |
+| Enquetes e eventos | [Enquetes e eventos](/pt-BR/messaging/polls-and-events) |
+| Botões, listas, carrosséis | [Botões e listas](/pt-BR/messaging/interactive-messages) |
+| Perguntas com respostas | [Formulários](/pt-BR/messaging/forms) |
+| Uma chave Pix, um boleto, um pedido | [Botões de pagamento](/pt-BR/messaging/payment-buttons) |
+| Uma edição, uma exclusão, uma reação, uma mensagem fixada | [Editar, apagar, reagir e fixar](/pt-BR/messaging/message-actions) |
+| Um Status ou uma publicação de canal | [Status](/pt-BR/features/broadcasts-stories), [Canais](/pt-BR/features/newsletters) |
 
-```typescript
-import { generateMessageIDV2 } from 'baileys'
+Se você ainda não sabe o `jid` de um número de telefone, consulte-o com [`onWhatsApp`](/pt-BR/features/contacts#verificar-se-um-número-está-no-whatsapp). [JIDs e LIDs](/pt-BR/concepts/jids) explica o formato.
 
-const sent = await sock.sendMessage(
-    jid,
-    { text: 'Your order has shipped' },
-    { messageId: generateMessageIDV2(sock.user?.id) }
-)
+## Texto
 
-console.log(sent?.key.id)
-```
-
-Para definir campos do `contextInfo`, coloque `contextInfo` no conteúdo, ao lado de `text` ou da mídia. O Baileys o combina com os campos que ele escreve para `mentions` e `quoted`.
-
-## Mensagens não-mídia
-
-### Mensagem de texto
+Coloque a mensagem em `text`. A formatação do próprio WhatsApp funciona, como `*negrito*` e `_itálico_`.
 
 <div className="wa-pictures">
   <Frame caption="Texto">
@@ -80,9 +58,9 @@ Para definir campos do `contextInfo`, coloque `contextInfo` no conteúdo, ao lad
 await sock.sendMessage(jid, { text: 'hello world' })
 ```
 
-### Citação / resposta
+## Responder a uma mensagem
 
-Passe o `WAMessage` original como `quoted` nas opções para responder a ele. Funciona com qualquer tipo de mensagem. Uma publicação de canal só pode citar uma publicação do mesmo canal, então o Baileys deixa de fora uma citação de outra conversa.
+Passe a mensagem que você responde em `quoted`. Funciona com qualquer tipo de mensagem:
 
 <div className="wa-pictures">
   <Frame caption="Resposta">
@@ -107,6 +85,8 @@ await sock.sendMessage(jid, { text: 'hello world' }, { quoted: message })
 
 A citação leva o que o WhatsApp Web coloca em uma. Por exemplo, uma enquete citada leva só a pergunta, e uma mensagem citada não leva a citação que ela tinha.
 
+Uma publicação de canal só pode citar uma publicação do mesmo canal, então o Baileys deixa de fora uma citação de outra conversa.
+
 Para citar a mensagem que alguém respondeu, monte-a a partir do `contextInfo` da resposta:
 
 ```typescript
@@ -125,7 +105,9 @@ if (context?.quotedMessage) {
 }
 ```
 
-### Mencionar um usuário
+## Mencionar pessoas
+
+Escreva `@` e o número no texto e liste os JIDs completos em `mentions`:
 
 <div className="wa-pictures">
   <Frame caption="Menção">
@@ -148,11 +130,13 @@ await sock.sendMessage(
 )
 ```
 
-O Baileys copia `mentions` para o `contextInfo.mentionedJid` da mensagem exatamente como você os passa. Ele não converte entre JIDs de número de telefone e LIDs, então você pode listar os IDs de participantes que recebe de `groupMetadata`, seja qual for o formato. Veja [JIDs](/pt-BR/concepts/jids) para entender a diferença.
+Quem está em `mentions` é quem recebe a menção. Sem o `@número` no texto, o WhatsApp não destaca a menção.
+
+O Baileys envia `mentions` exatamente como você os passa e não converte entre números de telefone e LIDs. Você pode usar os IDs de participantes de `groupMetadata`, seja qual for o formato.
 
 ### Mencionar todos em um grupo
 
-Defina `mentionAll: true` para mencionar todos os membros de um grupo sem listar os JIDs deles. O Baileys marca a mensagem com `contextInfo.nonJidMentions` em vez de adicionar JIDs em `mentionedJid`. Adicione `@all` ao texto para que as pessoas vejam a menção, como no exemplo abaixo.
+`mentionAll: true` menciona todos os membros sem uma lista de JIDs. Adicione `@all` ao texto para que as pessoas vejam a menção:
 
 <div className="wa-pictures">
   <Frame caption="Menção a todos">
@@ -179,6 +163,8 @@ await sock.sendMessage(
 )
 ```
 
+Na mensagem recebida, isso é `contextInfo.nonJidMentions`. Nenhum JID é adicionado a `mentionedJid`.
+
 ### Mencionar um grupo
 
 Liste o grupo em `groupMentions` e escreva `@` e o JID dele no texto. As pessoas veem o nome que você informa em `groupSubject` e podem abrir o grupo. Use isso para outros grupos da mesma comunidade.
@@ -192,28 +178,7 @@ await sock.sendMessage(jid, {
 
 `groupMentions` também funciona com legendas e edições.
 
-### Enviar mensagem para a Meta AI
-
-Envie um prompt direto para a Meta AI passando `META_AI_BOT_JID` (`'867051314767696@bot'`) como destinatário, ou invoque o bot inline dentro de uma conversa 1:1 ou de um grupo listando `META_AI_BOT_JID` em `mentions`.
-
-```typescript
-import { META_AI_BOT_JID } from 'baileys'
-
-// Conversa direta com a Meta AI
-await sock.sendMessage(META_AI_BOT_JID, {
-    text: 'Explain Noise Protocol in two sentences'
-})
-
-// Menção inline em uma conversa 1:1 ou grupo
-await sock.sendMessage(chatOrGroupJid, {
-    text: '@867051314767696 qual é a capital do Japão?',
-    mentions: [META_AI_BOT_JID]
-})
-```
-
-O Baileys gera o `messageSecret` de 32 bytes, guarda o valor para decifrar a resposta e anexa os metadados `<bot>` automaticamente. Em menções inline, o bot recebe uma cópia separada com cifra par-a-par levando um `botMessageSecret` derivado em vez do secret bruto da conversa, o contexto citado de mensagens que não são do bot é removido para não compartilhar histórico privado com o bot, e as sender keys do grupo nunca são enviadas ao bot. Veja [Respostas da Meta AI](/pt-BR/messaging/message-addons#respostas-da-meta-ai) para saber como chegam as respostas e atualizações em streaming.
-
-### Encaminhar uma mensagem
+## Encaminhar uma mensagem
 
 Passe uma `WAMessage` guardada em `forward`. Mensagens de outras pessoas recebem a etiqueta "Encaminhada".
 
@@ -233,8 +198,8 @@ Passe uma `WAMessage` guardada em `forward`. Mensagens de outras pessoas recebem
 </div>
 
 ```typescript
-const msg = getMessageFromStore()
-await sock.sendMessage(jid, { forward: msg })
+const msg = getMessageFromStore() // implement this on your end
+await sock.sendMessage(jid, { forward: msg }) // WA forward the message!
 ```
 
 Encaminhar uma mensagem sua não adiciona a etiqueta, mas uma mensagem que já a tem continua com ela. Use `force: true` para adicionar a etiqueta:
@@ -258,7 +223,9 @@ if (info.canForward) {
 
 `isFrequentlyForwarded` é `true` para uma mensagem que foi encaminhada muitas vezes. `nextScore` é a pontuação de encaminhamento que a sua cópia recebe.
 
-### Localização
+## Localização
+
+Passe a latitude e a longitude para enviar um ponto no mapa:
 
 <div className="wa-pictures">
   <Frame caption="Localização">
@@ -287,13 +254,15 @@ await sock.sendMessage(
 )
 ```
 
-Para pedir a localização de quem recebe a mensagem, envie `requestLocation`. Nem todo aplicativo do WhatsApp mostra esse pedido: o WhatsApp Web não mostra, e alguns celulares dizem que a mensagem não é compatível. Peça também em uma mensagem de texto comum.
+Para pedir a localização de alguém, envie `requestLocation`. Nem todo aplicativo do WhatsApp mostra esse pedido: o WhatsApp Web não mostra, e alguns celulares dizem que a mensagem não é compatível. Peça também em uma mensagem de texto comum.
 
 ```typescript
 await sock.sendMessage(jid, { requestLocation: true })
 ```
 
-### Contato (vCard)
+## Cartões de contato
+
+Escreva o contato como vCard e passe-o com um `displayName`. `waid` é o número no WhatsApp, que permite abrir a conversa:
 
 <div className="wa-pictures">
   <Frame caption="Contato">
@@ -323,11 +292,11 @@ await sock.sendMessage(jid, { requestLocation: true })
 </div>
 
 ```typescript
-const vcard = 'BEGIN:VCARD\n'
+const vcard = 'BEGIN:VCARD\n' // metadata of the contact card
             + 'VERSION:3.0\n'
-            + 'FN:Jeff Singh\n'
-            + 'ORG:Ashoka Uni;\n'
-            + 'TEL;type=CELL;type=VOICE;waid=911234567890:+91 12345 67890\n'
+            + 'FN:Jeff Singh\n' // full name
+            + 'ORG:Ashoka Uni;\n' // the organization of the contact
+            + 'TEL;type=CELL;type=VOICE;waid=911234567890:+91 12345 67890\n' // WhatsApp ID + phone number
             + 'END:VCARD'
 
 await sock.sendMessage(
@@ -340,7 +309,7 @@ await sock.sendMessage(
 )
 ```
 
-Para enviar vários contatos em uma mensagem, adicione-os ao array. O `displayName` de fora é o título do conjunto:
+Para enviar vários contatos em uma mensagem, adicione-os ao array. O `displayName` de fora é o título da mensagem:
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -354,468 +323,7 @@ await sock.sendMessage(jid, {
 })
 ```
 
-### Reação
-
-<div className="wa-pictures">
-  <Frame caption="Reação">
-    <Tabs>
-      <Tab title="Android">
-        <img className="block dark:hidden" src="/images/messages/reaction/android-light.webp" alt="Uma mensagem com um coração azul abaixo dela" width="360" height="70" />
-        <img className="hidden dark:block" src="/images/messages/reaction/android-dark.webp" alt="Uma mensagem com um coração azul abaixo dela" width="360" height="70" />
-      </Tab>
-      <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/reaction/web-light.webp" alt="Uma mensagem com um coração azul abaixo dela" width="440" height="79" />
-        <img className="hidden dark:block" src="/images/messages/reaction/web-dark.webp" alt="Uma mensagem com um coração azul abaixo dela" width="440" height="79" />
-      </Tab>
-    </Tabs>
-  </Frame>
-</div>
-
-```typescript
-await sock.sendMessage(
-    jid,
-    {
-        react: {
-            text: '💖',
-            key: message.key
-        }
-    }
-)
-```
-
-Para reagir a uma publicação de canal, a key precisa ter o `server_id` da publicação. Veja [Publicar em um canal](/pt-BR/features/newsletters#publicar-em-um-canal).
-
-#### Reagir com uma figurinha
-
-`stickerReaction` reage com uma figurinha em vez de um emoji. A figurinha é um arquivo WebP, como em uma [mensagem de figurinha](/pt-BR/messaging/media-messages#figurinha). Defina `isAnimated: true` se ela se mexer. Para remover a reação, apague a mensagem que você enviou:
-
-```typescript
-const sent = await sock.sendMessage(jid, {
-    stickerReaction: {
-        key: message.key,
-        sticker: { url: './heart.webp' }
-    }
-})
-
-// remove it again
-if (sent) await sock.sendMessage(jid, { delete: sent.key })
-```
-
-Funciona em conversas individuais e grupos. Em um grupo, a key precisa do `participant` que escreveu a mensagem, como em toda key de `messages.upsert`. O WhatsApp Web mostra um aviso no lugar da figurinha. Onde as reações com figurinha ainda não estão ativas, ele mostra uma figurinha comum na conversa.
-
-Para ler as que você recebe, veja [Reações com figurinha](/pt-BR/messaging/message-addons#reações-com-figurinha).
-
-### Fixar mensagem
-
-Passe a key da mensagem em `pin` e defina em `type` se quer fixar ou desafixar. `time` define por quanto tempo ela fica fixada, 24 horas por padrão.
-
-| Duração | Segundos |
-| --- | --- |
-| 24 horas | `86400` |
-| 7 dias | `604800` |
-| 30 dias | `2592000` |
-
-<div className="wa-pictures">
-  <Frame caption="Mensagem fixada">
-    <Tabs>
-      <Tab title="Android">
-        <img className="block dark:hidden" src="/images/messages/pin/android-light.webp" alt="Uma mensagem com um alfinete ao lado da hora e um aviso de que ela foi fixada" width="360" height="65" />
-        <img className="hidden dark:block" src="/images/messages/pin/android-dark.webp" alt="Uma mensagem com um alfinete ao lado da hora e um aviso de que ela foi fixada" width="360" height="65" />
-      </Tab>
-      <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/pin/web-light.webp" alt="Uma mensagem com um alfinete ao lado da hora e um aviso de que ela foi fixada" width="440" height="99" />
-        <img className="hidden dark:block" src="/images/messages/pin/web-dark.webp" alt="Uma mensagem com um alfinete ao lado da hora e um aviso de que ela foi fixada" width="440" height="99" />
-      </Tab>
-    </Tabs>
-  </Frame>
-</div>
-
-```typescript
-import { proto } from 'baileys'
-
-await sock.sendMessage(jid, {
-    pin: message.key,
-    type: proto.PinInChat.Type.PIN_FOR_ALL,
-    time: 86400
-})
-
-await sock.sendMessage(jid, {
-    pin: message.key,
-    type: proto.PinInChat.Type.UNPIN_FOR_ALL
-})
-```
-
-### Manter uma mensagem
-
-Em uma conversa com mensagens temporárias, `keep` mantém uma mensagem para todos e `unkeep` deixa que ela desapareça de novo.
-
-<div className="wa-pictures">
-  <Frame caption="Mensagem salva">
-    <Tabs>
-      <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/keep/web-light.webp" alt="Uma mensagem com um marcador ao lado da hora, em uma conversa com mensagens temporárias" width="440" height="141" />
-        <img className="hidden dark:block" src="/images/messages/keep/web-dark.webp" alt="Uma mensagem com um marcador ao lado da hora, em uma conversa com mensagens temporárias" width="440" height="141" />
-      </Tab>
-    </Tabs>
-  </Frame>
-</div>
-
-```typescript
-await sock.sendMessage(jid, { keep: message.key })
-
-await sock.sendMessage(jid, { unkeep: message.key })
-```
-
-### Acompanhar mensagens fixadas e mantidas
-
-Quando outra pessoa fixa ou mantém uma mensagem, isso chega como uma mensagem própria. `getPinUpdate` e `getKeepUpdate` dizem de qual mensagem se trata e o que mudou. Passe a última mudança que você guardou dessa mensagem, e as funções retornam `undefined` para uma mais antiga.
-
-```typescript
-import { getKeepUpdate, getPinUpdate, normalizeMessageContent, type KeepUpdate, type PinUpdate } from 'baileys'
-
-const keeps = new Map<string, KeepUpdate>()
-const pins = new Map<string, PinUpdate>()
-
-sock.ev.on('messages.upsert', ({ messages }) => {
-    const me = sock.user
-    if (!me) return
-
-    for (const msg of messages) {
-        const content = normalizeMessageContent(msg.message)
-        const target = content?.keepInChatMessage?.key?.id ?? content?.pinInChatMessage?.key?.id
-        if (!target) continue
-
-        const id = `${msg.key.remoteJid}:${target}`
-        const keep = getKeepUpdate(msg, me, keeps.get(id))
-        if (keep) keeps.set(id, keep) // keep.action is 'keep' or 'undo'
-
-        const pin = getPinUpdate(msg, me, pins.get(id))
-        if (pin) pins.set(id, pin) // pin.expiresAt is in Unix seconds
-    }
-})
-```
-
-- Quem envia a mudança também diz quem escreveu a mensagem. Antes de guardar um resultado, procure a mensagem no seu armazenamento e confira se ela tem o mesmo autor que `keep.key` ou `pin.key`: o mesmo `fromMe` e, nas mensagens de outras pessoas em um grupo, o mesmo `participant`. Caso contrário, um membro do grupo poderia impedir que a mensagem fosse mantida em nome de outra pessoa.
-- Uma mensagem deixa de estar fixada em `expiresAt`. O WhatsApp não envia nenhuma mensagem nesse momento, então confira o horário você mesmo.
-- Quando o autor de uma mensagem desfaz a ação de mantê-la, `authorVeto` é `true`. Depois disso, só o autor pode manter a mensagem de novo.
-- `WEB_PIN_DURATION` são os 7 dias que o WhatsApp Web usa por padrão. Passe-o em `time` ao fixar.
-
-### Enquete
-
-Crie uma enquete com um nome, uma lista de opções e quantas opções cada pessoa pode escolher. Defina `toAnnouncementGroup` como `true` ao publicar em um grupo de avisos de comunidade. Defina `allowAddOption` para deixar outros participantes adicionarem opções depois que a enquete for criada, ou `hideParticipantName` para pedir que os aplicativos do WhatsApp ocultem os nomes dos votantes nos resultados (o Baileys continua informando quem votou, então oculte os nomes você mesmo ao mostrar os resultados); qualquer uma das duas opções envia `pollCreationMessageV6` (exceto em grupos de avisos de comunidade, que mantêm `pollCreationMessageV2`).
-
-O WhatsApp ainda está liberando essas duas opções aos poucos. Em uma conta que ainda não as tem, o WhatsApp Web diz que não foi possível carregar a mensagem em vez de mostrar a enquete. Se todos precisam vê-la, não use nenhuma das duas.
-
-<div className="wa-pictures">
-  <Frame caption="Enquete">
-    <Tabs>
-      <Tab title="Android">
-        <img className="block dark:hidden" src="/images/messages/poll/android-light.webp" alt="Uma enquete com três opções em que se escolhe uma" width="360" height="326" />
-        <img className="hidden dark:block" src="/images/messages/poll/android-dark.webp" alt="Uma enquete com três opções em que se escolhe uma" width="360" height="326" />
-      </Tab>
-      <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/poll/web-light.webp" alt="Uma enquete com três opções em que se escolhe uma" width="440" height="319" />
-        <img className="hidden dark:block" src="/images/messages/poll/web-dark.webp" alt="Uma enquete com três opções em que se escolhe uma" width="440" height="319" />
-      </Tab>
-    </Tabs>
-  </Frame>
-  <Frame caption="Enquete com várias respostas">
-    <Tabs>
-      <Tab title="Android">
-        <img className="block dark:hidden" src="/images/messages/poll-multiple/android-light.webp" alt="Uma enquete com três opções em que se escolhe uma ou mais" width="360" height="326" />
-        <img className="hidden dark:block" src="/images/messages/poll-multiple/android-dark.webp" alt="Uma enquete com três opções em que se escolhe uma ou mais" width="360" height="326" />
-      </Tab>
-      <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/poll-multiple/web-light.webp" alt="Uma enquete com três opções em que se escolhe uma ou mais" width="440" height="319" />
-        <img className="hidden dark:block" src="/images/messages/poll-multiple/web-dark.webp" alt="Uma enquete com três opções em que se escolhe uma ou mais" width="440" height="319" />
-      </Tab>
-    </Tabs>
-  </Frame>
-  <Frame caption="Nomes ocultos">
-    <Tabs>
-      <Tab title="Android">
-        <img className="block dark:hidden" src="/images/messages/poll-anonymous/android-light.webp" alt="Uma enquete que diz que os nomes de quem vota ficam ocultos" width="360" height="343" />
-        <img className="hidden dark:block" src="/images/messages/poll-anonymous/android-dark.webp" alt="Uma enquete que diz que os nomes de quem vota ficam ocultos" width="360" height="343" />
-      </Tab>
-      <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/poll-anonymous/web-light.webp" alt="Uma enquete que diz que os nomes de quem vota ficam ocultos" width="440" height="320" />
-        <img className="hidden dark:block" src="/images/messages/poll-anonymous/web-dark.webp" alt="Uma enquete que diz que os nomes de quem vota ficam ocultos" width="440" height="320" />
-      </Tab>
-    </Tabs>
-  </Frame>
-</div>
-
-```typescript
-await sock.sendMessage(
-    jid,
-    {
-        poll: {
-            name: 'My Poll',
-            values: ['Option 1', 'Option 2'],
-            selectableCount: 1,
-            toAnnouncementGroup: false, // or true
-            allowAddOption: true,
-            hideParticipantName: false
-        }
-    }
-)
-```
-
-Para criar uma enquete com imagens, defina `contentType: 'IMAGE'`, informe os hashes das imagens em `optionImageHashes` e envie cada imagem com uma associação `MEDIA_POLL`. Veja o [exemplo de enquete com imagens](/pt-BR/messaging/media-messages#enquete-com-imagens).
-
-<Tip>
-  Votos são cifrados com o message secret da enquete. O Baileys decifra os votos e os emite em `messages.update`. Veja [Votos em enquetes](/pt-BR/messaging/message-addons#votos-em-enquetes) para contá-los.
-</Tip>
-
-Os apps do WhatsApp podem não mostrar uma enquete fora dos limites deles: de 2 a 12 opções diferentes de até 100 caracteres, e um nome de até 255. O Baileys registra um aviso no log e envia a enquete mesmo assim. `sendMessage` lança um erro `Boom` com status 400 se uma enquete com imagens não tiver um hash válido para cada opção, se um quiz for inválido, ou se `selectableCount` estiver fora do intervalo. Chame `validatePoll` para conferir a enquete antes:
-
-```typescript
-import { validatePoll } from 'baileys'
-
-const poll = { name: 'My Poll', values: ['Option 1', 'Option 2'], selectableCount: 1 }
-const problems = validatePoll(poll)
-if (problems.length) {
-    // with a single option: [{ field: 'values', problem: 'needs 2 to 12 options' }]
-    console.log(problems)
-} else {
-    await sock.sendMessage(jid, { poll })
-}
-```
-
-### Quiz
-
-Um quiz é uma enquete com uma única resposta certa. Defina `correctAnswer` com a opção certa, escrita exatamente como em `values`. O WhatsApp oferece quizzes em canais, então envie para o JID de um canal.
-
-```typescript
-await sock.sendMessage(channelJid, {
-    poll: {
-        name: 'What is the capital of France?',
-        values: ['Lyon', 'Paris', 'Nice'],
-        correctAnswer: 'Paris'
-    }
-})
-```
-
-Em um quiz, cada pessoa escolhe uma opção, então omita `selectableCount` ou use `1`. `allowAddOption` não funciona com quizzes. O Baileys lança um erro `Boom` com status 400 se a resposta não for uma das opções.
-
-Para ler um quiz recebido, obtenha a enquete da mensagem e confira o tipo:
-
-```typescript
-import { getPollCreationMessage, proto } from 'baileys'
-
-const poll = getPollCreationMessage(message.message)
-if (poll?.pollType === proto.Message.PollType.QUIZ) {
-    console.log(poll.name, poll.correctAnswer?.optionName)
-}
-```
-
-### Votar em uma enquete
-
-Informe a key da mensagem da enquete e os nomes das opções escolhidas, exatamente como aparecem na enquete. Um voto novo substitui o anterior, e `selectedOptions` vazio remove o voto.
-
-<div className="wa-pictures">
-  <Frame caption="Voto em uma enquete">
-    <Tabs>
-      <Tab title="Android">
-        <img className="block dark:hidden" src="/images/messages/poll-vote/android-light.webp" alt="Uma enquete com uma opção marcada, que tem um voto" width="360" height="326" />
-        <img className="hidden dark:block" src="/images/messages/poll-vote/android-dark.webp" alt="Uma enquete com uma opção marcada, que tem um voto" width="360" height="326" />
-      </Tab>
-      <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/poll-vote/web-light.webp" alt="Uma enquete com uma opção marcada, que tem um voto" width="440" height="319" />
-        <img className="hidden dark:block" src="/images/messages/poll-vote/web-dark.webp" alt="Uma enquete com uma opção marcada, que tem um voto" width="440" height="319" />
-      </Tab>
-    </Tabs>
-  </Frame>
-</div>
-
-```typescript
-await sock.sendMessage(jid, {
-    pollVote: {
-        key: message.key,
-        selectedOptions: ['Option 1']
-    }
-})
-```
-
-O Baileys cifra o voto com o message secret da enquete, que ele guarda quando a enquete chega. Informe `messageSecret` você mesmo para uma enquete que ele não viu. Funciona em conversas individuais e grupos. Em uma enquete com imagens, passe os bytes `optionHash` das opções no lugar dos nomes.
-
-### Mensagem de evento
-
-Crie um evento com um nome e uma data de início. Os outros campos são opcionais. Defina `call` como `'audio'` ou `'video'` para anexar um link de chamada; o Baileys cria o link com `sock.createCallLink`.
-
-<div className="wa-pictures">
-  <Frame caption="Evento">
-    <Tabs>
-      <Tab title="Android">
-        <img className="block dark:hidden" src="/images/messages/event/android-light.webp" alt="Um cartão de evento com a data, o lugar e um botão para responder" width="360" height="186" />
-        <img className="hidden dark:block" src="/images/messages/event/android-dark.webp" alt="Um cartão de evento com a data, o lugar e um botão para responder" width="360" height="186" />
-      </Tab>
-      <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/event/web-light.webp" alt="Um cartão de evento com a data, o lugar e um botão para responder" width="440" height="192" />
-        <img className="hidden dark:block" src="/images/messages/event/web-dark.webp" alt="Um cartão de evento com a data, o lugar e um botão para responder" width="440" height="192" />
-      </Tab>
-    </Tabs>
-  </Frame>
-  <Frame caption="Detalhes do evento">
-    <Tabs>
-      <Tab title="Android">
-        <img className="block dark:hidden" src="/images/messages/event/android-light-open.webp" alt="O evento aberto com a descrição, a data, o lugar e os convidados" width="360" height="755" />
-        <img className="hidden dark:block" src="/images/messages/event/android-dark-open.webp" alt="O evento aberto com a descrição, a data, o lugar e os convidados" width="360" height="755" />
-      </Tab>
-      <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/event/web-light-open.webp" alt="O evento aberto com a descrição, a data, o lugar e os convidados" width="615" height="532" />
-        <img className="hidden dark:block" src="/images/messages/event/web-dark-open.webp" alt="O evento aberto com a descrição, a data, o lugar e os convidados" width="615" height="532" />
-      </Tab>
-    </Tabs>
-  </Frame>
-</div>
-
-```typescript
-const eventMsg = await sock.sendMessage(
-    jid,
-    {
-        event: {
-            name: 'Team sync',
-            description: 'Weekly planning',
-            startDate: new Date('2027-01-10T15:00:00Z'),
-            endDate: new Date('2027-01-10T16:00:00Z'),
-            location: { degreesLatitude: 0, degreesLongitude: 0, name: 'Office' },
-            call: 'video',
-            extraGuestsAllowed: true,
-            reminderOffsetSec: 15 * 60
-        }
-    }
-)
-```
-
-`reminderOffsetSec` pede que o celular dos convidados os lembre essa quantidade de segundos antes do início do evento.
-
-`validateEvent` confere um evento como `validatePoll` confere uma enquete. Os apps aceitam um nome de até 100 caracteres, e até 2048 para a descrição e para o nome e o endereço do local. `sendMessage` lança um erro se `reminderOffsetSec` não for um número inteiro a partir de 0. Se o WhatsApp não retornar um link de chamada, o Baileys registra um aviso no log e envia o evento sem o link.
-
-As respostas são cifradas como os votos em enquetes. Veja [Respostas a eventos](/pt-BR/messaging/message-addons#respostas-a-eventos).
-
-### Responder a um evento
-
-Informe a key da mensagem do evento e a sua resposta. `extraGuestCount` é opcional e diz quantas pessoas você vai levar. Envie outra resposta para mudar a sua.
-
-<div className="wa-pictures">
-  <Frame caption="Evento respondido">
-    <Tabs>
-      <Tab title="Android">
-        <img className="block dark:hidden" src="/images/messages/event-going/android-light.webp" alt="Um cartão de evento com dois convidados, em que o botão mostra a resposta de que a pessoa vai" width="360" height="186" />
-        <img className="hidden dark:block" src="/images/messages/event-going/android-dark.webp" alt="Um cartão de evento com dois convidados, em que o botão mostra a resposta de que a pessoa vai" width="360" height="186" />
-      </Tab>
-      <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/event-going/web-light.webp" alt="Um cartão de evento com dois convidados, em que o botão mostra a resposta de que a pessoa vai" width="440" height="193" />
-        <img className="hidden dark:block" src="/images/messages/event-going/web-dark.webp" alt="Um cartão de evento com dois convidados, em que o botão mostra a resposta de que a pessoa vai" width="440" height="193" />
-      </Tab>
-    </Tabs>
-  </Frame>
-</div>
-
-```typescript
-await sock.sendMessage(jid, {
-    eventResponse: {
-        key: message.key,
-        response: 'going', // or 'notGoing', 'maybe'
-        extraGuestCount: 1
-    }
-})
-```
-
-O Baileys cifra a resposta com o message secret do evento, que ele guarda quando o evento chega. Informe `messageSecret` você mesmo para um evento que ele não viu.
-
-### Editar ou cancelar um evento
-
-Informe a key de um evento que você criou e todos os dados dele, alterados ou não. A edição substitui o evento inteiro, então um campo que você omitir é removido. Defina `isCancelled: true` para cancelá-lo.
-
-<div className="wa-pictures">
-  <Frame caption="Evento editado">
-    <Tabs>
-      <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/event-edited/web-light.webp" alt="Um cartão de evento com um novo nome, a indicação de que foi editado e um aviso da atualização" width="440" height="236" />
-        <img className="hidden dark:block" src="/images/messages/event-edited/web-dark.webp" alt="Um cartão de evento com um novo nome, a indicação de que foi editado e um aviso da atualização" width="440" height="236" />
-      </Tab>
-    </Tabs>
-  </Frame>
-  <Frame caption="Evento cancelado">
-    <Tabs>
-      <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/event-cancelled/web-light.webp" alt="Um cartão que diz que o evento foi cancelado e um aviso sobre isso" width="440" height="236" />
-        <img className="hidden dark:block" src="/images/messages/event-cancelled/web-dark.webp" alt="Um cartão que diz que o evento foi cancelado e um aviso sobre isso" width="440" height="236" />
-      </Tab>
-    </Tabs>
-  </Frame>
-</div>
-
-```typescript
-const details = {
-    name: 'Team sync (moved)',
-    description: 'Weekly planning',
-    startDate: new Date('2027-01-10T16:00:00Z'),
-    endDate: new Date('2027-01-10T17:00:00Z'),
-    location: { degreesLatitude: 0, degreesLongitude: 0, name: 'Office' },
-    joinLink: eventMsg?.message?.eventMessage?.joinLink ?? undefined,
-    extraGuestsAllowed: true,
-    reminderOffsetSec: 15 * 60
-}
-
-await sock.sendMessage(jid, { eventEdit: { key: eventMsg!.key, ...details } })
-
-// cancelar o evento
-await sock.sendMessage(jid, { eventEdit: { key: eventMsg!.key, ...details, isCancelled: true } })
-```
-
-O Baileys cifra a edição com o message secret do evento. Apenas quem criou o evento pode editá-lo ou cancelá-lo. Informe `messageSecret` você mesmo se o evento não estiver no armazenamento de segredos do Baileys nem em `getMessage`.
-
-### Mensagem programada
-
-Passe `scheduledTimestamp` para o WhatsApp publicar a mensagem mais tarde. Ele aceita um `Date` ou um horário em segundos unix, e precisa estar no futuro.
-
-```typescript
-const sent = await sock.sendMessage(
-    jid,
-    { text: 'Feliz aniversário!' },
-    { scheduledTimestamp: new Date('2027-01-01T09:00:00Z') }
-)
-
-// mudou de ideia
-await sock.unscheduleMessage(jid, sent!.key)
-```
-
-Dá para programar texto, ou uma imagem ou um vídeo que não seja de visualização única, em conversas individuais e grupos. Qualquer outra coisa é rejeitada antes do envio, com um erro 400. Se a conversa já tiver o máximo de mensagens programadas que o WhatsApp permite, o servidor recusa a mensagem e `sendMessage` lança um erro com código 419.
-
-Os destinatários só conseguem ler a mensagem quando chega a hora. A sua cópia fica em [`scheduledMessageCache`](/pt-BR/concepts/socket-config#scheduledmessagecache), e quando o WhatsApp publica a mensagem, o Baileys a emite em `messages.upsert`. `unscheduleMessage` só funciona para mensagens enviadas por este socket enquanto esse cache ainda as guarda. Veja [mensagens programadas](/pt-BR/concepts/events#mensagens-programadas) para o lado de quem recebe.
-
-### Adicionar uma opção à enquete
-
-Adicionar uma opção só é suportado em enquetes de grupo; enviar para uma conversa individual lança um erro 400. Opções adicionadas por outros participantes só aparecem quando a enquete foi criada com `allowAddOption: true` (quem criou a enquete sempre pode adicionar opções). Adicione uma opção a uma enquete de grupo existente informando a chave da mensagem da enquete. O Baileys cifra a opção com o segredo da mensagem da enquete, buscando-o na enquete armazenada; informe `messageSecret` você mesmo quando a enquete não estiver no armazenamento. Veja [Opções adicionadas a enquetes](/pt-BR/messaging/message-addons#opções-adicionadas-a-enquetes) para receber opções adicionadas e contar votos nelas.
-
-<div className="wa-pictures">
-  <Frame caption="Opção adicionada">
-    <Tabs>
-      <Tab title="Android">
-        <img className="block dark:hidden" src="/images/messages/poll-add-option/android-light.webp" alt="Uma enquete com uma quarta opção e a indicação de que foi editada" width="360" height="427" />
-        <img className="hidden dark:block" src="/images/messages/poll-add-option/android-dark.webp" alt="Uma enquete com uma quarta opção e a indicação de que foi editada" width="360" height="427" />
-      </Tab>
-      <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/poll-add-option/web-light.webp" alt="Uma enquete com uma quarta opção e a indicação de que foi editada" width="440" height="442" />
-        <img className="hidden dark:block" src="/images/messages/poll-add-option/web-dark.webp" alt="Uma enquete com uma quarta opção e a indicação de que foi editada" width="440" height="442" />
-      </Tab>
-    </Tabs>
-  </Frame>
-</div>
-
-```typescript
-await sock.sendMessage(jid, {
-    addPollOption: {
-        key: message.key,
-        optionName: 'New option'
-    }
-})
-```
-
-### Pedido de número de telefone
+## Pedir um número de telefone
 
 Em uma conversa em que você só conhece o [LID](/pt-BR/concepts/jids) da outra pessoa, você pode pedir o número dela ou compartilhar o seu. O WhatsApp oferece o pedido para contas business.
 
@@ -846,40 +354,34 @@ await sock.sendMessage(lidJid, { requestPhoneNumber: true })
 await sock.sendMessage(lidJid, { sharePhoneNumber: true })
 ```
 
-### Mensagem de convite de grupo
+## Programar uma mensagem
 
-Envie um cartão de convite de grupo na conversa com `groupInvite`, usando `inviteCode` e `inviteExpiration` (segundos Unix) retornados no resultado `403` com `add_request` de `groupParticipantsUpdate`.
-
-<div className="wa-pictures">
-  <Frame caption="Convite para grupo">
-    <Tabs>
-      <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/group-invite/web-light.webp" alt="Um convite com o nome do grupo e um botão para entrar" width="440" height="169" />
-        <img className="hidden dark:block" src="/images/messages/group-invite/web-dark.webp" alt="Um convite com o nome do grupo e um botão para entrar" width="440" height="169" />
-      </Tab>
-    </Tabs>
-  </Frame>
-</div>
+Passe `scheduledTimestamp` para o WhatsApp publicar a mensagem mais tarde. Ele aceita um `Date` ou um horário em segundos unix, e precisa estar no futuro.
 
 ```typescript
-await sock.sendMessage(userJid, {
-    groupInvite: {
-        jid: groupJid,
-        subject: 'My Group',
-        inviteCode,
-        inviteExpiration,
-        text: 'Join my WhatsApp group'
-    }
-})
+const sent = await sock.sendMessage(
+    jid,
+    { text: 'Happy birthday!' },
+    { scheduledTimestamp: new Date('2027-01-01T09:00:00Z') }
+)
+
+// changed your mind
+await sock.unscheduleMessage(jid, sent!.key)
 ```
 
-Veja [Enviar uma mensagem de convite de grupo](/pt-BR/features/groups#enviar-uma-mensagem-de-convite-de-grupo) para ler `inviteCode` e `inviteExpiration` a partir de `groupParticipantsUpdate`.
+Dá para programar texto, ou uma imagem ou um vídeo que não seja de visualização única, em conversas individuais e grupos. Qualquer outra coisa é rejeitada antes do envio, com um erro 400. Se a conversa já tiver o máximo de mensagens programadas que o WhatsApp permite, o servidor recusa a mensagem e `sendMessage` lança um erro com código 419.
 
-## Pré-visualização de links
+Até lá, os destinatários só têm uma cópia criptografada. A sua cópia fica em [`scheduledMessageCache`](/pt-BR/concepts/socket-config#scheduledmessagecache), e quando o WhatsApp publica a mensagem, o Baileys a emite em `messages.upsert`. `unscheduleMessage` só funciona para mensagens enviadas por este socket enquanto esse cache ainda as guarda. Veja [mensagens programadas](/pt-BR/messaging/receiving-messages#mensagens-programadas-de-outras-pessoas) para o lado de quem recebe.
+
+## Prévias de links
+
+Para mostrar uma prévia dos links nas suas mensagens, instale o `link-preview-js`:
 
 ```bash
 yarn add link-preview-js
 ```
+
+O Baileys então encontra o primeiro link em `text`, lê a página e adiciona a prévia:
 
 <div className="wa-pictures">
   <Frame caption="Pré-visualização de link">
@@ -917,7 +419,7 @@ await sock.sendMessage(
 )
 ```
 
-Defina `linkPreview` como `null` para enviar uma mensagem sem pré-visualização:
+Defina `linkPreview` como `null` para enviar uma mensagem sem prévia:
 
 <div className="wa-pictures">
   <Frame caption="Sem pré-visualização">
@@ -941,7 +443,7 @@ await sock.sendMessage(jid, {
 })
 ```
 
-Ou escreva a pré-visualização você mesmo. Isso não precisa de dependência extra, e `matched-text` deve ser a URL como aparece em `text`:
+Ou escreva a prévia você mesmo. Isso não precisa de pacote extra. `matched-text` deve ser o link como aparece em `text`:
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -956,95 +458,46 @@ await sock.sendMessage(jid, {
 })
 ```
 
-`getUrlInfo(url)` retorna o mesmo objeto para uma URL, então você pode buscá-lo uma vez e reutilizá-lo. Ele só acessa endereços públicos e rejeita os locais e privados. Para uma imagem grande na pré-visualização, veja [`generateHighQualityLinkPreview`](/pt-BR/concepts/socket-config#generatehighqualitylinkpreview).
+`getUrlInfo(url)` retorna o mesmo objeto para um link, então você pode buscá-lo uma vez e reutilizá-lo. Ele só abre endereços públicos e rejeita os locais e privados. Para uma imagem grande na prévia, passe `generateHighQualityLinkPreview: true` para `makeWASocket`.
 
-## Mensagens que desaparecem
+## Opções de envio
 
-| Duração | Segundos |
-| --- | --- |
-| Remover | `0` |
-| 24 horas | `86400` |
-| 7 dias | `604800` |
-| 90 dias | `7776000` |
+O terceiro argumento traz as opções só desta mensagem:
 
-<Steps>
-  <Step title="Habilitar mensagens que desaparecem na conversa">
-<div className="wa-pictures">
-  <Frame caption="Ativadas">
-    <Tabs>
-      <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/disappearing-on/web-light.webp" alt="O aviso de que as mensagens temporárias foram ativadas" width="440" height="95" />
-        <img className="hidden dark:block" src="/images/messages/disappearing-on/web-dark.webp" alt="O aviso de que as mensagens temporárias foram ativadas" width="440" height="95" />
-      </Tab>
-    </Tabs>
-  </Frame>
-  <Frame caption="Configuração">
-    <Tabs>
-      <Tab title="Android">
-        <img className="block dark:hidden" src="/images/messages/screen-chat-disappearing/android-light.webp" alt="A configuração de mensagens temporárias de uma conversa, com 24 horas, 7 dias, 90 dias e desativadas" width="360" height="597" />
-        <img className="hidden dark:block" src="/images/messages/screen-chat-disappearing/android-dark.webp" alt="A configuração de mensagens temporárias de uma conversa, com 24 horas, 7 dias, 90 dias e desativadas" width="360" height="597" />
-      </Tab>
-      <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/screen-chat-disappearing/web-light.webp" alt="A configuração de mensagens temporárias de uma conversa, com 24 horas, 7 dias, 90 dias e desativadas" width="478" height="640" />
-        <img className="hidden dark:block" src="/images/messages/screen-chat-disappearing/web-dark.webp" alt="A configuração de mensagens temporárias de uma conversa, com 24 horas, 7 dias, 90 dias e desativadas" width="478" height="640" />
-      </Tab>
-    </Tabs>
-  </Frame>
-</div>
-
-    ```typescript
-    await sock.sendMessage(
-        jid,
-        { disappearingMessagesInChat: WA_DEFAULT_EPHEMERAL }
-    )
-    ```
-  </Step>
-  <Step title="Enviar uma única mensagem efêmera">
-    ```typescript
-    await sock.sendMessage(jid, { text: 'hello' }, { ephemeralExpiration: WA_DEFAULT_EPHEMERAL })
-    ```
-  </Step>
-  <Step title="Desabilitar mensagens que desaparecem na conversa">
-<div className="wa-pictures">
-  <Frame caption="Desativadas">
-    <Tabs>
-      <Tab title="Android">
-        <img className="block dark:hidden" src="/images/messages/disappearing-off/android-light.webp" alt="Os avisos de que as mensagens temporárias foram ativadas e depois desativadas" width="360" height="144" />
-        <img className="hidden dark:block" src="/images/messages/disappearing-off/android-dark.webp" alt="Os avisos de que as mensagens temporárias foram ativadas e depois desativadas" width="360" height="144" />
-      </Tab>
-      <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/disappearing-off/web-light.webp" alt="Os avisos de que as mensagens temporárias foram ativadas e depois desativadas" width="440" height="140" />
-        <img className="hidden dark:block" src="/images/messages/disappearing-off/web-dark.webp" alt="Os avisos de que as mensagens temporárias foram ativadas e depois desativadas" width="440" height="140" />
-      </Tab>
-    </Tabs>
-  </Frame>
-</div>
-
-    ```typescript
-    await sock.sendMessage(
-        jid,
-        { disappearingMessagesInChat: false }
-    )
-    ```
-  </Step>
-</Steps>
-
-<Note>
-  `sock.fetchDisappearingDuration(jid)` consulta o timer padrão de mensagens temporárias da conta de um contato para novas conversas, e não o timer ativo de uma conversa já existente. Em uma conversa individual existente, leia `ephemeralExpiration` das conversas em `messaging-history.set` e `chats.upsert`, atualize com `chats.update` e passe esse valor em `ephemeralExpiration` ao enviar. Em um grupo, leia `ephemeralDuration` em `sock.groupMetadata(jid)`.
-</Note>
-
-### Copiar o temporizador da conversa
-
-Os aplicativos do WhatsApp também enviam quando o temporizador foi definido e quem o definiu. Assim o aplicativo do destinatário sabe qual configuração é a mais nova. Se você guarda as suas conversas, passe os três valores:
+| Opção | O que faz |
+|---|---|
+| `quoted` | A mensagem que você está respondendo. |
+| `ephemeralExpiration` | Faz a mensagem desaparecer depois desta quantidade de segundos. Veja [Mensagens temporárias](/pt-BR/messaging/disappearing-messages). |
+| `ephemeralSettingTimestamp`, `disappearingMode` | Quando o temporizador da conversa foi definido e por quem. Veja [Copiar o temporizador da conversa](/pt-BR/messaging/disappearing-messages#copiar-o-temporizador-da-conversa). |
+| `scheduledTimestamp` | Pede que o WhatsApp publique a mensagem mais tarde. Veja [Programar uma mensagem](#programar-uma-mensagem). |
+| `messageId` | Usa o seu próprio ID de mensagem, para você salvá-lo antes do envio. Crie-o com `generateMessageIDV2`. |
+| `timestamp` | A `Date` da mensagem retornada. O padrão é agora. |
+| `useCachedGroupMetadata` | Use `false` para buscar os membros do grupo no WhatsApp em vez de usar o seu [`cachedGroupMetadata`](/pt-BR/concepts/message-delivery#cachedgroupmetadata). |
+| `mediaUploadTimeoutMs` | Veja [Tempo limite de upload](/pt-BR/messaging/media-messages#tempo-limite-de-upload). |
+| `groupStatus`, `statusJidList`, `statusMentions`, `statusAudience`, `backgroundColor`, `font` | Opções de Status. Veja [Status](/pt-BR/features/broadcasts-stories). |
 
 ```typescript
-import { toNumber } from 'baileys'
+import { generateMessageIDV2 } from 'baileys'
 
-await sock.sendMessage(jid, { text: 'hello' }, {
-    ephemeralExpiration: chat.ephemeralExpiration ?? 0,
-    ephemeralSettingTimestamp: chat.ephemeralSettingTimestamp ? toNumber(chat.ephemeralSettingTimestamp) : undefined,
-    disappearingMode: chat.disappearingMode ?? undefined
-})
+const sent = await sock.sendMessage(
+    jid,
+    { text: 'Your order has shipped' },
+    { messageId: generateMessageIDV2(sock.user?.id) }
+)
+
+console.log(sent?.key.id)
 ```
 
-Um temporizador `0` com um horário diz que o temporizador foi desativado naquele momento.
+Para definir campos do `contextInfo`, coloque `contextInfo` no conteúdo, ao lado de `text` ou da mídia. O Baileys o combina com os campos que escreve para `mentions` e `quoted`.
+
+## Bom saber
+
+- `sendMessage` retorna a `WAMessage` enviada. Salve-a como qualquer outra mensagem. Você precisa da `key` para editar, apagar, fixar ou citar, e o [`getMessage`](/pt-BR/concepts/message-delivery#getmessage) precisa do conteúdo quando um dispositivo a pede de novo. A única chamada que retorna `undefined` é a que muda o temporizador de mensagens temporárias de um grupo.
+- A promise se resolve quando a mensagem está a caminho, não quando chegou. Para saber mais, veja [Confirmações](/pt-BR/messaging/receipts).
+- Os tipos completos são [`AnyMessageContent`](/api-reference/type-aliases/AnyMessageContent) e [`MiscMessageGenerationOptions`](/api-reference/type-aliases/MiscMessageGenerationOptions).
+
+## Relacionado
+
+- [Receber mensagens](/pt-BR/messaging/receiving-messages)
+- [Entrega e reenvios](/pt-BR/concepts/message-delivery): o que acontece depois do envio
+- [Limites da conta](/pt-BR/features/account-limits): quantas conversas novas você pode iniciar

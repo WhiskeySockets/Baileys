@@ -1,0 +1,48 @@
+---
+title: "Protobufs and the core"
+description: "Work on the protobuf schema, the Rust core, the Signal package and the calling package."
+---
+
+Baileys is made of several npm packages from the same repository. Most changes never touch them. These are the cases that do.
+
+## Update the protobufs
+
+You rarely have to. A job reads the schema from WhatsApp Web every day and opens a pull request when it has changed.
+
+If you need a new field before that, run the update yourself:
+
+```bash
+pnpm --filter protococktail run update
+```
+
+The files `index.js` and `index.d.ts` in `packages/proto` are generated, so never edit them. The [guide of the package](https://github.com/WhiskeySockets/Baileys/blob/master/packages/proto/README.md) explains the versions, the update and how to add a module that is missing.
+
+`protococktail` reaches people who already use Baileys without a new Baileys release. That is why its versions have [strict rules](https://github.com/WhiskeySockets/Baileys/blob/master/AGENTS.md#repository-layout).
+
+## Change the core
+
+`packages/core` encodes the binary nodes and does the encryption, in Rust compiled to WebAssembly. `pnpm install` downloads a compiled version. To build your own, you need Cargo, wasm-pack and wasm-opt:
+
+```bash
+BAILEYS_CORE_SKIP_PREBUILT=1 pnpm install
+pnpm --filter baileys-core build
+pnpm --filter baileys-core test
+```
+
+Read [`packages/core/AGENTS.md`](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/AGENTS.md) first. It says where things are and what the bindings promise.
+
+## Change the Signal package
+
+`packages/libsignal` keeps sessions and sender keys. Mistakes there are silent: people just stop getting messages. Talk to a maintainer before you change how sessions or keys work, and run its tests:
+
+```bash
+pnpm --filter libsignal test
+```
+
+## Change calls
+
+`packages/voip` runs the calling code of [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust) in WebAssembly. [Under the hood](/calls/under-the-hood) explains the parts, and [`DESIGN.md`](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/DESIGN.md) the decisions behind them. A fix to the call protocol itself usually belongs in whatsapp-rust.
+
+```bash
+pnpm --filter baileys-voip test
+```

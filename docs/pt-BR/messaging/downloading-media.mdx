@@ -1,0 +1,111 @@
+---
+title: "Baixar mídia"
+description: "Salve fotos, vídeos e outros arquivos recebidos, também de citações, canais e pacotes de figurinhas."
+---
+
+Uma mensagem traz só um link e uma chave do arquivo. `downloadMediaMessage` busca o arquivo e o decifra. Este handler salva todas as fotos:
+
+```typescript
+import { createWriteStream } from 'fs'
+import { pipeline } from 'stream/promises'
+import { downloadMediaMessage, extractMessageContent, getContentType } from 'baileys'
+
+sock.ev.on('messages.upsert', async ({ messages }) => {
+    for (const m of messages) {
+        if (!m.message) continue
+        // finds the media inside disappearing, view-once and other wrapped messages
+        const content = extractMessageContent(m.message)
+        const messageType = getContentType(content) // 'imageMessage', 'videoMessage', etc.
+
+        if (messageType === 'imageMessage') {
+            const stream = await downloadMediaMessage(
+                m,
+                'stream', // can be 'buffer' too
+                { },
+                {
+                    logger,
+                    // pass this so that Baileys can request a re-upload of expired media
+                    reuploadRequest: sock.updateMediaMessage
+                }
+            )
+            // waits for the whole file and throws if the download fails or the file is corrupt
+            await pipeline(stream, createWriteStream('./my-download.jpeg'))
+        }
+    }
+})
+```
+
+O segundo argumento é `'stream'` ou `'buffer'`. Use um stream para arquivos grandes. Um `Buffer` mantém o arquivo inteiro na memória.
+
+Em um socket conectado, chame o método em `sock`. Ele recebe os mesmos argumentos e usa o host de mídia que o WhatsApp atribuiu a você e as configurações de proxy do socket:
+
+```typescript
+const buffer = await sock.downloadMediaMessage(
+    m,
+    'buffer',
+    {},
+    { logger, reuploadRequest: sock.updateMediaMessage }
+)
+```
+
+## Arquivos que expiraram
+
+O WhatsApp apaga os arquivos dos servidores depois de um tempo. O download então falha com `404` ou `410`. Com `reuploadRequest: sock.updateMediaMessage`, como acima, o Baileys pede ao seu celular que envie o arquivo de novo e tenta outra vez. Isso funciona se um dispositivo ainda tiver o arquivo.
+
+Você também pode pedir por conta própria:
+
+```typescript
+await sock.updateMediaMessage(msg)
+```
+
+## Baixar mídia citada
+
+`downloadContentFromMessage` recebe o próprio objeto de mídia, então também funciona para uma mensagem citada. O segundo argumento é o tipo de mídia: `'image'`, `'video'`, `'audio'`, `'document'`, `'sticker'` e assim por diante.
+
+```typescript
+import { extractMessageContent } from 'baileys'
+
+const quoted = m.message?.extendedTextMessage?.contextInfo?.quotedMessage
+const image = extractMessageContent(quoted)?.imageMessage
+if (image) {
+    const stream = await sock.downloadContentFromMessage(image, 'image')
+}
+```
+
+Passe `{ startByte, endByte }` como terceiro argumento para baixar parte de um arquivo. O Baileys verifica se o arquivo está íntegro no fim de um download completo, então o stream lança um erro se não estiver. Ele não consegue verificar um download parcial.
+
+## Arquivos de canais
+
+Publicações de canais funcionam da mesma forma. O WhatsApp guarda a mídia delas sem criptografia, então o Baileys baixa o arquivo como está e o confere com `fileSha256`. Um arquivo de canal que expirou não pode ser enviado de novo, então o download lança o erro `404` ou `410`. Se você mesmo chamar `downloadContentFromMessage` para uma publicação de canal, passe `allowUnencrypted: true`.
+
+## Ler um pacote de figurinhas
+
+Um pacote de figurinhas chega como um único arquivo compactado. Baixe-o e passe-o para `readStickerPack` para obter as figurinhas:
+
+```typescript
+import { normalizeMessageContent, readStickerPack } from 'baileys'
+
+sock.ev.on('messages.upsert', async ({ messages }) => {
+    for (const msg of messages) {
+        const received = normalizeMessageContent(msg.message)?.stickerPackMessage
+        if (!received) continue
+
+        const archive = await sock.downloadMediaMessage(msg, 'buffer', {})
+        const pack = await readStickerPack(archive, received)
+        for (const sticker of pack.stickers) {
+            console.log(pack.name, sticker.mimetype, sticker.emojis, sticker.data.length)
+        }
+    }
+})
+```
+
+O pacote traz `name`, `publisher`, `packId`, `description` e `cover` do original. Cada figurinha traz a imagem em `data`, os `emojis`, o `accessibilityLabel`, e informa se é animada (`isAnimated`) ou Lottie (`isLottie`).
+
+O Baileys descompacta o arquivo na memória, com os mesmos limites do WhatsApp Web, e retorna no máximo 60 figurinhas. Um arquivo que não pode ser descompactado, não tem figurinhas ou está acima de um limite lança um erro `Boom` com status 400. Os limites valem para o arquivo já baixado: o download em si não tem limite de tamanho, e `'buffer'` mantém tudo na memória.
+
+Para enviar o resultado de novo como `stickerPack`, ele precisa ter `name`, `publisher`, `cover` e nenhuma figurinha Lottie. O `packId` precisa ser válido, ou ficar de fora. Os outros limites para [enviar um pacote](/pt-BR/messaging/media-messages#pacote-de-figurinhas) também valem, então nem todo pacote que você consegue ler pode ser enviado.
+
+## Relacionado
+
+- [Receber mensagens](/pt-BR/messaging/receiving-messages): encontre a mídia em uma mensagem
+- [Enviar mídia](/pt-BR/messaging/media-messages)

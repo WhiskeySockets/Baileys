@@ -1,0 +1,61 @@
+---
+title: "Account limits"
+description: "See whether WhatsApp limits the account, and how many new chats you can still start."
+---
+
+WhatsApp can limit how many people an account may write to first, or block outgoing messages for a while. Three queries tell you where the account stands:
+
+## Check for a time lock
+
+```typescript
+const lock = await sock.fetchAccountReachoutTimelock()
+if (lock.isActive) {
+  console.log('time lock active until', lock.timeEnforcementEnds)
+}
+```
+
+`fetchAccountReachoutTimelock()` returns `{ isActive, timeEnforcementEnds, enforcementType }`. While `isActive` is `true`, WhatsApp blocks outgoing messages and calls until `timeEnforcementEnds`.
+
+Baileys also emits the result as `connection.update` with `reachoutTimeLock`, and refreshes it automatically (once per burst) when a message ack returns error `463`.
+
+## Check the quota of new chats
+
+```typescript
+import { getNewChatQuota } from 'baileys'
+
+const quota = getNewChatQuota(await sock.fetchNewChatMessageCap())
+if (quota.state === 'limited') {
+  console.log(`${quota.remaining} of ${quota.total} messages to new chats left until`, quota.cycleEndsAt)
+}
+```
+
+- `fetchNewChatMessageCap()` returns the quota of messages to new chats: `total_quota`, `used_quota`, the cycle start and end, and `capping_status`.
+- `fetchNewChatThreadCap()` returns the quota of new chats, with the same fields and an optional `subscription_status`. WhatsApp doesn't apply this limit to every account, and can refuse the query.
+
+`getNewChatQuota` turns either result into a `state`:
+
+| `state` | Meaning |
+|---|---|
+| `unlimited` | The account has no limit now. WhatsApp sends `-1` as the quota and `NONE` as `capping_status`. |
+| `limited` | The account has a limit. `total`, `used` and `remaining` tell how much is left. |
+| `expired` | The cycle is over. Fetch the limit again. |
+| `unknown` | WhatsApp did not send enough to tell. |
+
+`total_quota` and `used_quota` hold the numbers as WhatsApp sent them, so they can be negative.
+
+## Watch for changes
+
+When WhatsApp changes the message quota, it arrives as `message-capping.update` with the same fields, so `getNewChatQuota` reads it too:
+
+```typescript
+import { getNewChatQuota } from 'baileys'
+
+sock.ev.on('message-capping.update', info => {
+  console.log(getNewChatQuota(info))
+})
+```
+
+## Related
+
+- [Queue what you send](/production#queue-what-you-send): pace a number so it doesn't get there
+- [Login failures](/concepts/connection#login-failures): temporary and permanent bans

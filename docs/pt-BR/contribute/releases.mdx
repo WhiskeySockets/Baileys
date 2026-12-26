@@ -1,0 +1,50 @@
+---
+title: "Como funcionam as releases"
+description: "Como uma mudança mesclada chega ao npm, quais pacotes são publicados e o que roda sozinho."
+---
+
+Uma mudança mesclada está no `master` na hora, e no npm com a próxima release. Para ver o que está planejado, olhe os [milestones](https://github.com/WhiskeySockets/Baileys/milestones). Para usar uma mudança antes da release, [compile você mesmo](/pt-BR/installation#experimente-mudanças-ainda-não-lançadas).
+
+## Qual versão
+
+O Baileys conta as versões como `major.minor.patch`:
+
+- Uma versão **patch** corrige coisas.
+- Uma versão **minor** adiciona coisas.
+- Uma versão **major** pode quebrar código existente, e vem com um [guia de migração](/pt-BR/migration/v7).
+
+O [API gate](/pt-BR/contribute/tests#preserve-a-api-pública) garante que versões patch e minor preservam a API pública.
+
+## Como uma release é publicada
+
+Os mantenedores fazem isto:
+
+1. Um pull request aumenta a versão e adiciona as notas de release, nas duas línguas.
+2. Depois do merge, uma tag como `v7.3.1` vai para aquele commit do `master`.
+3. A tag inicia a release. Ela confere se a tag está no `master` e combina com a versão, compila o pacote e roda o API gate mais uma vez.
+4. Ela publica `baileys` e `@whiskeysockets/baileys` com o mesmo código, e cria a release no GitHub.
+
+Ninguém publica do próprio computador. Os pacotes no npm têm um registro de proveniência, que mostra o commit e o job de onde vieram.
+
+## Os outros pacotes
+
+Eles têm as suas próprias versões e tags:
+
+| Pacote | Tag |
+|---|---|
+| `protococktail` | `protococktail@<version>`, criada automaticamente quando uma atualização é mesclada |
+| `libsignal` | `libsignal@<version>` |
+| `baileys-core` | `baileys-core@<version>` |
+| `baileys-voip` | `baileys-voip@<version>` |
+
+Uma release do Baileys para se precisa de uma versão do core, do `libsignal` ou do `protococktail` que ainda não está no npm.
+
+## O que roda sozinho
+
+| Quando | O quê |
+|---|---|
+| Todo dia | Lê o esquema protobuf do WhatsApp Web e abre um pull request se ele mudou |
+| Todo domingo | Abre um pull request com a nova versão do WhatsApp Web |
+| Depois de mudanças no código público | Abre um pull request com a nova referência da API |
+
+Um mantenedor revisa e mescla cada um deles. Não edite `Defaults/baileys-version.json` nem as páginas geradas à mão.
