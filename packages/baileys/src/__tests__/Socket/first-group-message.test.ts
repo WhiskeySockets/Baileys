@@ -263,6 +263,7 @@ describe('the first message to a large group', () => {
 			transport.isOpen = false
 			for (let i = 0; i < 5; i++) await pass()
 		}
+
 		await sock.end(undefined)
 		expect(sessions()).toBe(ready)
 		expect(ready).toBeGreaterThan(0)
