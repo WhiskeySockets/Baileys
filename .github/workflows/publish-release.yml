@@ -113,6 +113,12 @@ jobs:
             echo "::error::libsignal@${libsignal_version} is not published on npm. Publish it first (tag libsignal@${libsignal_version})." >&2
             exit 1
           fi
+          # An older libsignal ignores options it does not know, so nothing would tell that a change is missing.
+          libsignal_commit="$(npm view "libsignal@${libsignal_version}" gitHead)"
+          if ! git diff --quiet "${libsignal_commit:-unknown}" HEAD -- ../libsignal/src; then
+            echo "::error::packages/libsignal/src is not what was published as libsignal@${libsignal_version}. Raise its version and publish it first." >&2
+            exit 1
+          fi
           npx json -I -f package.json -e "this.dependencies['libsignal']='^${libsignal_version}'"
           echo "Pinned libsignal -> ^${libsignal_version}"
 
