@@ -49,8 +49,8 @@ const LEGACY_NAMESPACE = '__legacy__'
  * (e.g. `{namespace:'session', id:'a b'}` and `{namespace:'session a', id:'b'}`
  * both produce `'session a b'`), letting the inner-scope re-entry check in
  * `transactWith` bypass acquisition for a record that isn't really held.
- * NUL cannot appear in a valid `SignalDataType` or in any of the synthetic
- * `__legacy__` / `__type__` namespaces, so the encoding is one-to-one.
+ * NUL cannot appear in a valid `SignalDataType` or in the synthetic
+ * `__legacy__` namespace, so the encoding is one-to-one.
  */
 const lockKeyForRef = (namespace: string, id: string): string => `${namespace}\0${id}`
 const lockKeyForRecord = (r: RecordRef): string => lockKeyForRef(r.type, r.id)
@@ -396,9 +396,8 @@ export const addTransactionCapability = (
 				ctx.dbQueries++
 				logger.trace({ type, count: missing.length }, 'fetching missing keys in transaction')
 
-				// Per-type read serialization, same semantic as before but routed
-				// through the canonical LockManager instead of a private PQueue.
-				const fetched = await locks.withLock({ namespace: '__type__', id: type }, () => readStore(type, missing))
+				// The records are locked by the transaction, so reads of other chats don't have to wait for this one
+				const fetched = await readStore(type, missing)
 
 				// Update cache
 				ctx.cache[type] = ctx.cache[type] || ({} as any)
