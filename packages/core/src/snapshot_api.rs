@@ -253,9 +253,11 @@ fn build_store(snapshot: SignalSnapshot) -> Result<(SnapshotStore, Option<u32>),
         (None, None)
     };
 
-    let store = SnapshotStore::new(
+    let store = SnapshotStore::with_key_capacity(
         IdentityKeyPair::new(identity_key, identity_private),
         snapshot.registration_id,
+        snapshot.pre_keys.len(),
+        snapshot.signed_pre_keys.len(),
     );
     store.project_legacy_session(snapshot.project_legacy_session);
     if let Some(record) = session {
