@@ -103,13 +103,31 @@ export class PreKeyManager {
 		const mutationsBucket = mutations[keyType] as Bucket | undefined
 
 		if (isInTransaction) {
-			// In transaction, only allow deletion if key exists in cache
+			// Check the transaction cache first; fall back to the backing store for
+			// keys that were not read earlier in this transaction.
+			const uncachedIds: string[] = []
 			for (const keyId of ids) {
-				if (cacheBucket?.[keyId]) {
-					cacheBucket[keyId] = null
-					if (mutationsBucket) mutationsBucket[keyId] = null
+				if (cacheBucket && Object.prototype.hasOwnProperty.call(cacheBucket, keyId)) {
+					if (cacheBucket[keyId]) {
+						cacheBucket[keyId] = null
+						if (mutationsBucket) mutationsBucket[keyId] = null
+					} else {
+						this.logger.warn({ keyType, keyId }, 'skipping deletion of non-existent record (in transaction)')
+					}
 				} else {
-					this.logger.warn({ keyType, keyId }, 'skipping deletion of non-existent record (in transaction)')
+					uncachedIds.push(keyId)
+				}
+			}
+
+			if (uncachedIds.length > 0) {
+				const existingKeys = await this.store.get(keyType, uncachedIds)
+				for (const keyId of uncachedIds) {
+					if (existingKeys[keyId]) {
+						if (cacheBucket) cacheBucket[keyId] = null
+						if (mutationsBucket) mutationsBucket[keyId] = null
+					} else {
+						this.logger.warn({ keyType, keyId }, 'skipping deletion of non-existent record (in transaction)')
+					}
 				}
 			}
 		} else {
