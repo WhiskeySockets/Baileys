@@ -35,8 +35,8 @@ import type {
 	WAPrivacyValue,
 	WAReadReceiptsValue
 } from '../Types'
-import type { ResolvedUsername, UsernameAvailability, UsernameInfo, UsernameUpdate } from '../Types'
 import { ALL_WA_PATCH_NAMES, DisconnectReason, QueryIds } from '../Types'
+import type { ResolvedUsername, UsernameAvailability, UsernameInfo, UsernameUpdate } from '../Types'
 import type { QuickReplyAction } from '../Types/Bussines.js'
 import type { LabelActionBody } from '../Types/Label'
 import { SyncState } from '../Types/State'
@@ -2228,6 +2228,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			if (!page.hasMorePatches) break
 			version = String(state.version)
 		}
+
 		return parseQuickReplies(Object.values(mutations), options.includeDeleted)
 	}
 
