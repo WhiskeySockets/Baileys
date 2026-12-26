@@ -182,7 +182,7 @@ await sock.sendMessage(jid, {
 - `copyCode` is the code to copy. You can pass `url` instead, to open a page. If you set both, `copyCode` wins.
 - `expirationTime` is optional and takes a `Date` or Unix milliseconds.
 
-WhatsApp Web doesn't show offers. In individual chats, Baileys sends it a normal copy button with the name and the code instead, so the offer works there too.
+WhatsApp Web doesn't show offers. In individual chats, Baileys sends it a normal button instead: a copy button for a code, or a link button for a link. If the message has quick replies or already has three buttons, Baileys puts the code or the link in the text.
 
 ### Header media
 

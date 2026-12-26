@@ -182,7 +182,7 @@ await sock.sendMessage(jid, {
 - `copyCode` é o código a copiar. Você pode passar `url` no lugar dele, para abrir uma página. Se você definir os dois, vale o `copyCode`.
 - `expirationTime` é opcional e aceita uma `Date` ou milissegundos Unix.
 
-O WhatsApp Web não mostra ofertas. Em conversas individuais, o Baileys envia a ele um botão de copiar comum com o nome e o código, para que a oferta funcione lá também.
+O WhatsApp Web não mostra ofertas. Em conversas individuais, o Baileys envia a ele um botão comum: de copiar para um código, ou de link para um link. Se a mensagem tiver respostas rápidas ou já tiver três botões, o Baileys coloca o código ou o link no texto.
 
 ### Mídia no cabeçalho
 
