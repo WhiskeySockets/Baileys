@@ -100,7 +100,8 @@ export const buildNativeFlowButton = (
 				buttonParamsJson: JSON.stringify({
 					display_text: button.text,
 					url: button.url,
-					...(button.merchantUrl ? { merchant_url: button.merchantUrl } : {})
+					...(button.merchantUrl ? { merchant_url: button.merchantUrl } : {}),
+					...(button.webview ? { webview_interaction: true } : {})
 				})
 			}
 		case 'cta_call':
