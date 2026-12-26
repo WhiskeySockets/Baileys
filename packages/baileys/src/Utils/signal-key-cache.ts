@@ -70,7 +70,8 @@ export class SignalKeyCache {
 		}
 
 		const pairKey = toPairKey(key)
-		return (pairKey && (this.lidPairs.get(pairKey) as T | undefined)) ?? this.records.get<T>(key)
+		const pairUser = pairKey ? this.lidPairs.get(pairKey) : undefined
+		return (pairUser as T | undefined) ?? this.records.get<T>(key)
 	}
 
 	set<T>(key: string, value: T) {
