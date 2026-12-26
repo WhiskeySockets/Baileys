@@ -343,7 +343,11 @@ describe('a message that is being processed when the connection ends', () => {
 		const { sock, ws, seen, warnings, decryptForReal, closed, teardown } = test
 		decryptForReal()
 		const messages = await firstMessages(test, 6)
-		const { stop } = keepOthersBusy(500)
+		const { stop, started } = keepOthersBusy(500)
+		let aheadAtClose = Infinity
+		sock.ev.on('connection.update', ({ connection }) => {
+			if (connection === 'close') aheadAtClose = started()
+		})
 		try {
 			for (const node of messages) ws.emit('CB:message', node)
 			await sleep(20)
@@ -354,6 +358,8 @@ describe('a message that is being processed when the connection ends', () => {
 			expect(seen.slice(0, -1).sort()).toEqual(messages.map(({ attrs }) => attrs.id))
 			expect(seen.at(-1)).toBe('close')
 			expect(warnings).toEqual([])
+			// they did not wait until all the others were done
+			expect(aheadAtClose).toBeLessThan(100)
 		} finally {
 			await stop()
 			await teardown()
@@ -370,10 +376,20 @@ describe('a message that is being processed when the connection ends', () => {
 		await until(() => ws.frames >= 2)
 		expect(seen).toEqual(['close'])
 		const { stop, started } = keepOthersBusy(60)
+		const { keys } = sock.authState
+		const { get } = keys
+		let aheadAtRead = Infinity
+		keys.get = async (type, ids) => {
+			const records = await get(type, ids)
+			if (type === 'pre-key') aheadAtRead = started()
+			return records
+		}
+
 		try {
 			ws.emit('CB:message', message!)
 			await until(() => seen.includes('NEW-0'))
-			// all the others were ahead of it
+			// its records were there early, and yet all the others were ahead of it
+			expect(aheadAtRead).toBeLessThan(60)
 			expect(started()).toBe(60)
 		} finally {
 			await stop()

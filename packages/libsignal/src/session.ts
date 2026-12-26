@@ -117,14 +117,15 @@ const toWrites = (id: string, changes: SignalChanges, options: SignalOptions): S
 
 /**
  * The shared lock → snapshot → core → commit sequence. `run` may throw core
- * errors; they come out as {@link SignalError}s.
+ * errors; they come out as {@link SignalError}s. It gets `beforeHandshake`
+ * from here, because an error of the app says nothing about the stored row.
  */
 const runSession = <T extends { changes: SignalChanges }>(
 	store: SessionStore,
 	address: SignalAddress,
 	options: SignalOptions,
 	direction: Direction,
-	run: (snapshot: SignalSnapshot, handle: ProtocolAddress) => Promise<T>,
+	run: (snapshot: SignalSnapshot, handle: ProtocolAddress, beforeHandshake: () => Promise<void>) => Promise<T>,
 	prekeyMessage?: Uint8Array
 ): Promise<T> => {
 	const id = addressToString(address)
@@ -136,15 +137,23 @@ const runSession = <T extends { changes: SignalChanges }>(
 		],
 		async () => {
 			const snapshot = await prepare(store, id, options, prekeyMessage)
+			let isInApp = false
+			const beforeHandshake = async () => {
+				isInApp = true
+				await options.beforeHandshake?.()
+				isInApp = false
+			}
+
 			const result = await withCoreAddress(address, async handle => {
 				try {
-					return await run(snapshot, handle)
+					return await run(snapshot, handle, beforeHandshake)
 				} catch (error) {
 					const failure = fromCoreError(error)
 					// A 6.x row the core cannot import is treated as absent, as a
 					// missing row would be. Too large a backlog is not: dropping
 					// it would lose messages the peer already sent.
 					if (
+						isInApp ||
 						!snapshot.legacySession ||
 						failure.code !== 'INVALID_SESSION' ||
 						!failure.message.startsWith('snapshot.legacySession:')
@@ -155,7 +164,7 @@ const runSession = <T extends { changes: SignalChanges }>(
 					options.logger?.warn({ address: id, err: failure }, 'stored session is unreadable, treating it as absent')
 					delete snapshot.legacySession
 					try {
-						return await run(snapshot, handle)
+						return await run(snapshot, handle, beforeHandshake)
 					} catch (retryError) {
 						throw fromCoreError(retryError)
 					}
@@ -215,11 +224,11 @@ export const decrypt = async (
 		address,
 		options,
 		'receiving',
-		async (snapshot, handle) => {
+		async (snapshot, handle, beforeHandshake) => {
 			if (type === 'msg') return decryptWhisperWithSnapshot(snapshot, handle, ciphertext)
 			// a peer sends these until our first reply, so most come with a session that is there already. A 6.x row that
 			// can't be read is gone from the snapshot when this runs again
-			if (!snapshot.session && !snapshot.legacySession) await options.beforeHandshake?.()
+			if (!snapshot.session && !snapshot.legacySession) await beforeHandshake()
 			try {
 				return await decryptPreKeyWithSnapshot(snapshot, handle, ciphertext)
 			} catch (error) {
@@ -231,7 +240,7 @@ export const decrypt = async (
 					{ address: addressToString(address) },
 					'stored session is unreadable, rebuilding from the prekey message'
 				)
-				await options.beforeHandshake?.()
+				await beforeHandshake()
 				return decryptPreKeyWithSnapshot({ ...snapshot, session: undefined }, handle, ciphertext)
 			}
 		},
@@ -250,8 +259,8 @@ export const processPreKeyBundle = async (
 	bundle: PreKeyBundle,
 	options: SignalOptions = {}
 ): Promise<void> => {
-	await runSession(store, address, options, 'sending', async (snapshot, handle) => {
-		await options.beforeHandshake?.()
+	await runSession(store, address, options, 'sending', async (snapshot, handle, beforeHandshake) => {
+		await beforeHandshake()
 		return processBundleWithSnapshot(snapshot, handle, {
 			registrationId: bundle.registrationId,
 			identityKey: bundle.identityKey,

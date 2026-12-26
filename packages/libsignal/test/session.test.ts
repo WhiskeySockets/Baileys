@@ -256,4 +256,21 @@ describe('errors', () => {
 		)
 		expect(alice.commits).toEqual([])
 	})
+
+	it('does not take an error of beforeHandshake for an unreadable 6.x row', async () => {
+		const { alice, bob } = await pair()
+		const before = JSON.stringify(alice.sessions.get('bob.2'))
+		alice.commits = []
+		let calls = 0
+		const beforeHandshake = () => {
+			if (++calls === 1) throw new Error('snapshot.legacySession: closed')
+		}
+
+		await expect(processPreKeyBundle(alice.store(), bobAddress, bob.bundle(1), { beforeHandshake })).rejects.toThrow(
+			'closed'
+		)
+		expect(calls).toBe(1)
+		expect(alice.commits).toEqual([])
+		expect(JSON.stringify(alice.sessions.get('bob.2'))).toBe(before)
+	})
 })

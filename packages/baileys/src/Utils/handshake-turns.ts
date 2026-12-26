@@ -156,12 +156,13 @@ const letOthersIn = () => {
 }
 
 /**
- * For a message that can start a session. Whether it does is only known once its records are read, so it waits for its
- * turn with them in memory. While {@link MAX_OPEN} are in work, a connection has no more in work than what fits into one
- * turn, and each takes a turn before it reads its records.
+ * For a message that can start a session. Whether it does is only known once its records are read, so one whose session
+ * is there already waits here like the others. It only doesn't wait for {@link beginHandshake} after that, which the
+ * others do with their records in memory. While {@link MAX_OPEN} are in work, a connection has no more in work than what
+ * fits into one turn, and each takes a turn before it reads its records.
  *
  * This keeps the memory low, but it is no strict limit: a message counts for {@link MAX_HOLD_MS} at most, so others go on
- * when a store hangs.
+ * when a store hangs. The wait for its turn is part of that time.
  *
  * A lookup on the server belongs before this, as a message that waits for the network must not take a place.
  *
@@ -177,8 +178,6 @@ export const withHandshakeRoom = async <T>(connection: object, decrypt: () => Pr
 		// the one that lets it in counts it
 		await new Promise<void>(start => room.waiting.push(start))
 	}
-
-	if (open > MAX_OPEN) await takeHandshakeTurn(connection)
 
 	let counts = true
 	const leave = () => {
@@ -201,6 +200,7 @@ export const withHandshakeRoom = async <T>(connection: object, decrypt: () => Pr
 	const timer = runOutsideContext(() => setTimeout(giveUp, MAX_HOLD_MS))
 	timer.unref?.()
 	try {
+		if (open > MAX_OPEN) await takeHandshakeTurn(connection)
 		return await decrypt()
 	} finally {
 		leave()

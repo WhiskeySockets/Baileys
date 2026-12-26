@@ -458,6 +458,26 @@ describe('messages that can start a session', () => {
 		expect(seen.most).toBeLessThanOrEqual(64 + 4)
 	}, 10_000)
 
+	it('count for three seconds at most, however late their turn comes', async () => {
+		const busy = hang({}, 64)
+		// two others are ahead, and take a second each
+		const others = Array.from({ length: 2 }, async () => {
+			await takeHandshakeTurn({})
+			const until = Date.now() + 1_000
+			while (Date.now() < until);
+		})
+		const late = Array.from({ length: 17 }, () => hang({}, 4))
+		const own = hang({}, 5)
+		await Promise.all(others)
+		await idle()
+		expect(own.started).toBe(4)
+		await new Promise(resolve => setTimeout(resolve, 1_300))
+		expect(own.started).toBe(5)
+		const all = [busy, ...late, own]
+		for (const { answer } of all) answer()
+		await Promise.all(all.map(({ done }) => done))
+	}, 10_000)
+
 	it('count only once when their connection ends while its store hangs', async () => {
 		const connection = {}
 		const old = hang(connection, 100)
