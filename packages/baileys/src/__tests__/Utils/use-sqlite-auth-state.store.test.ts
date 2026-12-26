@@ -266,17 +266,18 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 	})
 
 	describe('a file of a version before the first release', () => {
+		const OLD_SCHEMA = `
+			CREATE TABLE IF NOT EXISTS baileys_accounts (account_id TEXT PRIMARY KEY, value TEXT NOT NULL, source TEXT);
+			CREATE TABLE IF NOT EXISTS baileys_account_keys (
+				account_id TEXT NOT NULL, type TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL,
+				PRIMARY KEY (account_id, type, id)
+			);
+		`
 		const OLD_SAVE = "INSERT INTO baileys_account_keys (account_id, type, id, value) VALUES (?, 'session', ?, ?)"
 		const records = { a: everyType(), b: { session: { 'peer_1.0': bytes(99) }, 'lid-mapping': { '123': '789' } } }
 		const makeOld = async () => {
 			const raw = await openRaw(driver, shared())
-			raw.db.exec(`
-				CREATE TABLE baileys_accounts (account_id TEXT PRIMARY KEY, value TEXT NOT NULL, source TEXT);
-				CREATE TABLE baileys_account_keys (
-					account_id TEXT NOT NULL, type TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL,
-					PRIMARY KEY (account_id, type, id)
-				);
-			`)
+			raw.db.exec(OLD_SCHEMA)
 			const insert = raw.db.prepare('INSERT INTO baileys_account_keys VALUES (?, ?, ?, ?)')
 			for (const [account, data] of Object.entries(records)) {
 				for (const [type, values] of Object.entries(data)) {
@@ -308,17 +309,20 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 			}
 
 			expect(() => oldSave.run('c', 'after', '1')).toThrow()
+			raw.db.exec(OLD_SCHEMA)
+			expect(() => raw.db.prepare(OLD_SAVE).run('c', 'after', '1')).toThrow()
 			raw.close()
 		})
 
 		it('stays as it was when it cannot be converted', async () => {
 			const raw = await makeOld()
-			raw.db.exec(
-				'CREATE TABLE baileys_small_keys_other (x); CREATE INDEX baileys_keys ON baileys_small_keys_other (x)'
-			)
-			await expect(openStore()).rejects.toMatchObject({ message: expect.stringContaining('baileys_keys') })
+			// it only fails once the new tables are there
+			raw.db.exec('ALTER TABLE baileys_account_keys ADD COLUMN another')
+			await expect(openStore()).rejects.toMatchObject({
+				message: expect.stringContaining('baileys_keys has 4 columns')
+			})
 			expect(raw.row('SELECT count(*) AS count FROM baileys_account_keys').count).toBe(13)
-			raw.db.exec('DROP TABLE baileys_small_keys_other')
+			raw.db.exec('ALTER TABLE baileys_account_keys DROP COLUMN another')
 			const store = await openStore()
 			await expectAllRecords(store)
 			store.close()
@@ -328,6 +332,7 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 		it('cannot be mistaken for a new file by the old version', async () => {
 			;(await openStore()).close()
 			const raw = await openRaw(driver, shared())
+			raw.db.exec(OLD_SCHEMA)
 			expect(() => raw.db.prepare(OLD_SAVE).run('a', 'p', '1')).toThrow()
 			raw.close()
 		})
