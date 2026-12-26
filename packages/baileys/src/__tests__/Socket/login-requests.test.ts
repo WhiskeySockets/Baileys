@@ -260,6 +260,7 @@ describe('the requests after a login', () => {
 			sent.push(data)
 			onSend(data)
 		}
+
 		let answer: Promise<BinaryNode> | undefined
 		sock.ev.on('connection.update', ({ connection }) => {
 			if (connection !== 'open') return
@@ -304,6 +305,7 @@ describe('the requests after a login', () => {
 			attempts.push(attempt)
 			return 1
 		}
+
 		const { sock, login, hold, log, opened } = setup({ config: { autoConnect: false, reconnect } })
 		if (unanswered) hold('active')
 		const ws = sock.ws as unknown as FakeSocketClient
