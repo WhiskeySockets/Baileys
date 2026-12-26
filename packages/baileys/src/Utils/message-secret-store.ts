@@ -137,8 +137,8 @@ export class MessageSecretStore {
 	private inFlight = new LiveMap<string, MessageSecretRecord>()
 	/** ids whose key store delete failed; retried with the next flush unless a newer record replaced them */
 	private failedDeletes = new Set<string>()
-	/** bumped on every delete, so a key store read that raced one is neither cached nor returned */
-	private deletes = 0
+	/** key store reads going on, with the record saved meanwhile, or `null` if it was deleted */
+	private readonly reads = new Set<{ id: string; latest?: MessageSecretRecord | null }>()
 	private flushScheduled = false
 	private retryTimer: ReturnType<typeof setTimeout> | undefined
 	private retryDelayMs = RETRY_MIN_MS
@@ -188,6 +188,7 @@ export class MessageSecretStore {
 			this.failedDeletes.delete(id)
 			this.recent.set(id, record)
 			this.pending.set(id, record)
+			if (this.reads.size) for (const read of this.reads) if (read.id === id) read.latest = record
 			this.scheduleFlush()
 		} catch (err) {
 			this.logger?.warn({ err, key }, 'failed to queue message secret')
@@ -210,11 +211,23 @@ export class MessageSecretStore {
 			if (this.failedDeletes.has(id)) return undefined
 			let record = this.recent.get(id) ?? this.pending.get(id) ?? this.inFlight.get(id)
 			if (!record) {
-				const deletes = this.deletes
-				const { [id]: stored } = await this.keys.get('message-secret', [id])
-				// a record stored meanwhile wins; after a delete during the read, the read may be stale
-				record = this.recent.get(id) ?? this.pending.get(id)
-				if (!record && deletes === this.deletes && stored) {
+				const read: { id: string; latest?: MessageSecretRecord | null } = { id }
+				this.reads.add(read)
+				let stored: MessageSecretRecord | undefined
+				try {
+					stored = (await this.keys.get('message-secret', [id]))[id]
+				} catch (err) {
+					if (!read.latest) throw err
+				} finally {
+					this.reads.delete(read)
+				}
+
+				// a record saved, deleted or cached meanwhile wins over the store snapshot
+				record =
+					read.latest === undefined
+						? (this.recent.get(id) ?? this.pending.get(id) ?? this.inFlight.get(id))
+						: (read.latest ?? undefined)
+				if (read.latest === undefined && !record && stored) {
 					const secret = toMessageSecretBytes(stored.secret)
 					if (secret?.length !== 32) return undefined
 					record = { ...stored, secret: copySecret(secret) }
@@ -490,13 +503,8 @@ export class MessageSecretStore {
 	/** Delete records now. Ids whose delete failed or was not attempted are kept for a retry */
 	private async deleteNow(ids: string[]) {
 		if (!ids.length) return
-		this.deletes++
-		for (const id of ids) {
-			this.recent.delete(id)
-			this.pending.delete(id)
-			this.inFlight.delete(id)
-			this.failedDeletes.delete(id)
-		}
+		this.forgetNow(ids)
+		for (const id of ids) this.failedDeletes.delete(id)
 
 		for (let i = 0; i < ids.length; i += WRITE_CHUNK_SIZE) {
 			const chunk = Object.fromEntries(ids.slice(i, i + WRITE_CHUNK_SIZE).map(id => [id, null]))
@@ -516,14 +524,19 @@ export class MessageSecretStore {
 		this.logger?.debug({ count: ids.length }, 'deleted message secrets')
 	}
 
-	/** Delete records in the background. Never throws */
-	private drop(ids: string[]) {
-		this.deletes++
+	/** Takes records out of memory, and out of the key store reads that are going on */
+	private forgetNow(ids: string[]) {
 		for (const id of ids) {
 			this.recent.delete(id)
 			this.pending.delete(id)
 			this.inFlight.delete(id)
+			if (this.reads.size) for (const read of this.reads) if (read.id === id) read.latest = null
 		}
+	}
+
+	/** Delete records in the background. Never throws */
+	private drop(ids: string[]) {
+		this.forgetNow(ids)
 
 		void this.runDetached(() =>
 			this.serial(() =>
