@@ -52,6 +52,14 @@ describe('sticker reactions', () => {
 		await expect(react(jid, { id: 'PARENT', participant: peer })).rejects.toThrow('individual chats and groups')
 	})
 
+	it('rejects a message from another chat', async () => {
+		const parent = { id: 'PARENT', participant: peer }
+		await expect(react(peer, { ...parent, remoteJid: group })).rejects.toThrow('must go to the chat')
+		await expect(react(group, { ...parent, remoteJid: peer })).rejects.toThrow('must go to the chat')
+		await expect(react(group, { ...parent, remoteJid: '999@g.us' })).rejects.toThrow('must go to the chat')
+		await expect(react(peer, { id: 'PARENT', remoteJid: '55555@lid' })).resolves.toBeDefined()
+	})
+
 	it('rejects a key without an ID, and a group key without its author', async () => {
 		await expect(react(peer, {})).rejects.toThrow('needs the key')
 		await expect(react(group, { id: 'PARENT' })).rejects.toThrow('needs the participant')

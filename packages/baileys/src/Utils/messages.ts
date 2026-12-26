@@ -1362,6 +1362,11 @@ const prepareStickerReaction = async (
 	}
 
 	const remoteJid = key.remoteJid || jid
+	// A private chat can go by a LID or a phone number, so only a group tells us the chats differ.
+	if (jid && remoteJid !== jid && (isJidGroup(jid) || isJidGroup(remoteJid!))) {
+		throw new Boom('A sticker reaction must go to the chat of the message it reacts to', { statusCode: 400 })
+	}
+
 	if (jid && isJidGroup(jid) && !key.fromMe && !key.participant) {
 		throw new Boom('A sticker reaction in a group needs the participant in the key', { statusCode: 400 })
 	}
