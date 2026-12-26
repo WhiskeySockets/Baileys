@@ -240,7 +240,7 @@ await sock.sendMessage(
 )
 ```
 
-To ask the recipient for their location instead, send `requestLocation`:
+To ask the recipient for their location instead, send `requestLocation`. Not every WhatsApp app shows it: WhatsApp Web can't, and some phones say that the message isn't supported. Ask in a normal text message too.
 
 ```typescript
 await sock.sendMessage(jid, { requestLocation: true })
@@ -514,8 +514,8 @@ Create an event with a name and a start date. Other fields are optional. Set `ca
   <Frame caption="Event">
     <Tabs>
       <Tab title="Android">
-        <img className="block dark:hidden" src="/images/messages/event/android-light.webp" alt="An event card with the date, the place and a Respond button" width="360" height="174" />
-        <img className="hidden dark:block" src="/images/messages/event/android-dark.webp" alt="An event card with the date, the place and a Respond button" width="360" height="174" />
+        <img className="block dark:hidden" src="/images/messages/event/android-light.webp" alt="An event card with the date, the place and a Respond button" width="360" height="186" />
+        <img className="hidden dark:block" src="/images/messages/event/android-dark.webp" alt="An event card with the date, the place and a Respond button" width="360" height="186" />
       </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/event/web-light.webp" alt="An event card with the date, the place and a Respond button" width="440" height="192" />

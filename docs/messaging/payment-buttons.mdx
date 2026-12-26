@@ -284,6 +284,17 @@ With a payment provider such as Razorpay, PayU or Cashfree, create a payment pag
 
 `order_status` changes an order you sent with `review_and_pay`. Use the same `referenceId`.
 
+<div className="wa-pictures">
+  <Frame caption="Order update">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/order-status/android-light.webp" alt="An order marked as paid, and below it a reply that says it was shipped" width="360" height="417" />
+        <img className="hidden dark:block" src="/images/messages/order-status/android-dark.webp" alt="An order marked as paid, and below it a reply that says it was shipped" width="360" height="417" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
 	interactive: {
@@ -316,8 +327,8 @@ The payment is `pending`, `captured` (paid) or `failed`. Write the news in `body
   <Frame caption="Payment reminder">
     <Tabs>
       <Tab title="Android">
-        <img className="block dark:hidden" src="/images/messages/payment-reminder/android-light.webp" alt="A reminder with a Pay now button" width="360" height="97" />
-        <img className="hidden dark:block" src="/images/messages/payment-reminder/android-dark.webp" alt="A reminder with a Pay now button" width="360" height="97" />
+        <img className="block dark:hidden" src="/images/messages/payment-reminder/android-light.webp" alt="A reminder with a Pay now button" width="360" height="116" />
+        <img className="hidden dark:block" src="/images/messages/payment-reminder/android-dark.webp" alt="A reminder with a Pay now button" width="360" height="116" />
       </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/payment-reminder/web-light.webp" alt="A reminder with a Pay now button" width="440" height="111" />

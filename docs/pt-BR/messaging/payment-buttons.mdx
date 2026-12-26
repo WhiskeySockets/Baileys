@@ -284,6 +284,17 @@ Com um provedor de pagamento como Razorpay, PayU ou Cashfree, crie uma página d
 
 `order_status` muda um pedido que você enviou com `review_and_pay`. Use o mesmo `referenceId`.
 
+<div className="wa-pictures">
+  <Frame caption="Atualização do pedido">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/order-status/android-light.webp" alt="Um pedido marcado como pago e, abaixo, uma resposta que diz que ele foi enviado" width="360" height="417" />
+        <img className="hidden dark:block" src="/images/messages/order-status/android-dark.webp" alt="Um pedido marcado como pago e, abaixo, uma resposta que diz que ele foi enviado" width="360" height="417" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
 	interactive: {
@@ -316,8 +327,8 @@ O pagamento fica `pending` (pendente), `captured` (pago) ou `failed` (falhou). E
   <Frame caption="Lembrete de pagamento">
     <Tabs>
       <Tab title="Android">
-        <img className="block dark:hidden" src="/images/messages/payment-reminder/android-light.webp" alt="Um lembrete com um botão para pagar" width="360" height="97" />
-        <img className="hidden dark:block" src="/images/messages/payment-reminder/android-dark.webp" alt="Um lembrete com um botão para pagar" width="360" height="97" />
+        <img className="block dark:hidden" src="/images/messages/payment-reminder/android-light.webp" alt="Um lembrete com um botão para pagar" width="360" height="116" />
+        <img className="hidden dark:block" src="/images/messages/payment-reminder/android-dark.webp" alt="Um lembrete com um botão para pagar" width="360" height="116" />
       </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/payment-reminder/web-light.webp" alt="Um lembrete com um botão para pagar" width="440" height="111" />

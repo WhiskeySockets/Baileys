@@ -211,7 +211,7 @@ const button = { name: 'review_and_pay', buttonParamsJson: JSON.stringify(params
 const sameButton = { name: 'review_and_pay', params }
 ```
 
-Os botões tipados `single_select` e `send_location` continuam funcionando, mas o iPhone e o WhatsApp Web não os mostram. Prefira [Listas](#listas) para um menu e `requestLocation` para pedir a localização.
+Os botões tipados `single_select` e `send_location` continuam funcionando, mas o iPhone e o WhatsApp Web não os mostram. Prefira [Listas](#listas) para um menu. Para pedir a localização, escreva em uma mensagem de texto: o [`requestLocation`](/pt-BR/messaging/sending-messages#localização) também não aparece em todos os aplicativos.
 
 ### Pedidos e pagamentos
 
@@ -462,7 +462,7 @@ Os toques nesses botões chegam como `templateButtonReplyMessage`, como qualquer
 O Baileys ainda envia estes tipos, mas alguns ou todos os aplicativos não os mostram quando vêm de um dispositivo conectado:
 
 - **`template` (`templateMessage`)**: o WhatsApp só mostra templates que o servidor marca com um nó `<hsm>`, adicionado para remetentes da API oficial do WhatsApp Business. Prefira `interactive` ou `replyButtons`.
-- **Botões `single_select` e `send_location`**: o WhatsApp Web pede para abrir o celular, e o iPhone os oculta. Prefira `list` para menus e `requestLocation` para uma localização.
+- **Botões `single_select` e `send_location`**: o WhatsApp Web pede para abrir o celular, e o iPhone os oculta. Prefira `list` para menus e peça a localização em uma mensagem de texto.
 
 Conteúdo `buttonsMessage` cru é recusado com erro 400, como na 7.2.4, e as funções obsoletas `buildButtonsMessage` e `buildReplyButtons` sempre lançam erro. Use `replyButtons` ou `interactive`.
 

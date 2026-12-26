@@ -232,7 +232,7 @@ await sock.sendMessage(
 )
 ```
 
-Para pedir a localização de quem recebe a mensagem, envie `requestLocation`:
+Para pedir a localização de quem recebe a mensagem, envie `requestLocation`. Nem todo aplicativo do WhatsApp mostra esse pedido: o WhatsApp Web não mostra, e alguns celulares dizem que a mensagem não é compatível. Peça também em uma mensagem de texto comum.
 
 ```typescript
 await sock.sendMessage(jid, { requestLocation: true })
@@ -502,8 +502,8 @@ Crie um evento com um nome e uma data de início. Os outros campos são opcionai
   <Frame caption="Evento">
     <Tabs>
       <Tab title="Android">
-        <img className="block dark:hidden" src="/images/messages/event/android-light.webp" alt="Um cartão de evento com a data, o lugar e um botão para responder" width="360" height="174" />
-        <img className="hidden dark:block" src="/images/messages/event/android-dark.webp" alt="Um cartão de evento com a data, o lugar e um botão para responder" width="360" height="174" />
+        <img className="block dark:hidden" src="/images/messages/event/android-light.webp" alt="Um cartão de evento com a data, o lugar e um botão para responder" width="360" height="186" />
+        <img className="hidden dark:block" src="/images/messages/event/android-dark.webp" alt="Um cartão de evento com a data, o lugar e um botão para responder" width="360" height="186" />
       </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/event/web-light.webp" alt="Um cartão de evento com a data, o lugar e um botão para responder" width="440" height="192" />
