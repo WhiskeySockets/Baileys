@@ -133,7 +133,7 @@ import {
 	jidNormalizedUser,
 	S_WHATSAPP_NET
 } from '../WABinary'
-import { deviceCacheKey, matchesDeviceRoster } from './device-cache'
+import { contactHash, deviceCacheKey, matchesDeviceRoster } from './device-cache'
 import { addLIDMapping, collectGroupMetadataLidMappings, extractGroupMetadata, isLidJid, isPnJid } from './groups'
 import { makeMessagesSocket, messageAckKey, type PendingNewsletterAck, rememberGroupStatusId } from './messages-send'
 import { aggregateReceipts, receiptTimestampField } from './receipt'
@@ -2383,7 +2383,25 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		if (!devices.length) {
-			logger.debug({ from, tag }, 'no devices in notification, skipping')
+			if (tag !== 'update') {
+				logger.debug({ from, tag }, 'no devices in notification, skipping')
+				return
+			}
+
+			// Says only whose list changed. WhatsApp Web looks it up at once, here the next message does.
+			const users = await groupSenderKeys.resolveUsers(node.attrs.lid ? [from, node.attrs.lid] : [from])
+			const changed = new Set([...users].map(user => deviceCacheKey(jidDecode(user)!)))
+			const { hash } = child.attrs
+			if (hash && 'keys' in userDevicesCache && typeof userDevicesCache.keys === 'function') {
+				for (const key of userDevicesCache.keys()) {
+					if (contactHash(jidDecode(key)?.user ?? '') === hash) changed.add(key)
+				}
+			}
+
+			await devicesMutex.mutex(async () => {
+				for (const key of changed) await userDevicesCache.del(key)
+			})
+			logger.debug({ from }, 'device list updated, dropped the cached devices')
 			return
 		}
 

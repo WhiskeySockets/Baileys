@@ -387,6 +387,8 @@ const associateMessage = (
 
 export type PendingNewsletterAck = {
 	distributionHash?: string
+	/** Runs when WhatsApp answers a direct message with a hash, which it does when its device lists are not ours. */
+	onOtherDevices?: () => void
 	mutation: boolean
 	result: Promise<BinaryNode | Boom>
 	finish: (ack?: BinaryNode | Boom) => void
@@ -473,6 +475,8 @@ export const makeMessagesSocket = (
 	const devicesMutex = makeMutex()
 	// Created only after a mismatch. A group stays stale until a refresh succeeds, with one attempt a minute.
 	let groupRefresh: LRUCache<string, { stale: boolean; notBefore: number }> | undefined
+	/** The last device lookup of each direct chat after such an answer */
+	const deviceRefreshes = makeBoundedLRU<string, { done: Promise<unknown>; notBefore: number }>(1024)
 
 	/** scheduled messages waiting to be revealed or posted, and reveal keys that came before their message */
 	const scheduledMessageCache: CacheStore =
@@ -1417,6 +1421,42 @@ export const makeMessagesSocket = (
 		})
 	}
 
+	/**
+	 * WAWebSendUserMsgJob and WAWebResendUserMsg: WhatsApp has other devices for this chat than we sent to. Looks both
+	 * sides up again and sends the message to the devices that did not get it.
+	 */
+	const sendToMissedDevices = async (
+		jid: string,
+		users: string[],
+		sentTo: Set<string>,
+		resend: (devices: DeviceWithJid[]) => Promise<unknown>
+	) => {
+		let refresh = deviceRefreshes.get(jid)
+		if (!refresh || performance.now() >= refresh.notBefore) {
+			refresh = { done: lookUpDevices(users, false, false, new Map()), notBefore: Infinity }
+			deviceRefreshes.set(jid, refresh)
+		}
+
+		try {
+			await refresh.done
+		} catch (err) {
+			if (deviceRefreshes.get(jid) === refresh) deviceRefreshes.delete(jid)
+			throw err
+		}
+
+		// messages sent at the same time share the lookup, but each one has its own missed devices
+		const current = await lookUpDevices(users, true, false, new Map())
+		// in the chat with yourself both sides have the same devices
+		const missed = [...new Map(current.map(device => [device.jid, device])).values()].filter(
+			device => !sentTo.has(device.jid)
+		)
+		// a lookup that found nothing new is not repeated for each message
+		if (refresh.notBefore === Infinity) refresh.notBefore = performance.now() + (missed.length ? 0 : 60_000)
+		if (!missed.length) return
+		logger.debug({ jid, devices: missed.map(device => device.jid) }, 'sending the message to devices it missed')
+		await resend(missed)
+	}
+
 	const relayMessageInternal = async (
 		jid: string,
 		message: proto.IMessage,
@@ -1438,7 +1478,8 @@ export const makeMessagesSocket = (
 			awaitServerAck,
 			encMediaType,
 			onGroupMetadata,
-			commentContent
+			commentContent,
+			missedDevices
 		}: MessageRelayOptions & {
 			newsletterMutation?: 'edit' | 'revoke'
 			newsletterMessage?: WAMessage
@@ -1461,6 +1502,8 @@ export const makeMessagesSocket = (
 			onGroupMetadata?: (metadata: GroupMetadata) => void
 			/** the comment inside an encrypted comment: its secret is stored, and it is what a report is about */
 			commentContent?: proto.IMessage
+			/** sends an earlier direct message once more, only to these devices */
+			missedDevices?: DeviceWithJid[]
 		}
 	) => {
 		const meId = assertMeId(authState.creds)
@@ -1482,6 +1525,7 @@ export const makeMessagesSocket = (
 		const isInlineBotEligible =
 			!isBot &&
 			!isRetryResend &&
+			!missedDevices &&
 			!isStatus &&
 			!isNewsletter &&
 			!groupDirectReceivers?.length &&
@@ -1512,7 +1556,7 @@ export const makeMessagesSocket = (
 		const encodedProtoCache = new Map<proto.IMessage, Uint8Array>()
 
 		// stored before the send so a fast addon reply (vote, bot answer) already finds it
-		if (!isRetryResend) {
+		if (!isRetryResend && !missedDevices) {
 			messageSecretStore.remember(
 				{ remoteJid: destinationJid, fromMe: true, id: msgId },
 				commentContent ?? message,
@@ -1624,7 +1668,8 @@ export const makeMessagesSocket = (
 			const associationType = message.messageContextInfo?.messageAssociation?.associationType
 			let distributionHash: string | undefined
 			let refreshing: { stale: boolean } | undefined
-			const trackParentAck = !isRetryResend && !additionalAttributes?.edit && !newsletterMutation
+			const trackParentAck = !isRetryResend && !missedDevices && !additionalAttributes?.edit && !newsletterMutation
+			let onOtherDevices: (() => void) | undefined
 			if (isNewsletter) {
 				const originalPayload = getNewsletterMediaPayload(normalizeMessageContent(message) ?? message)
 				const patched =
@@ -2242,7 +2287,10 @@ export const makeMessagesSocket = (
 						: patchInteractiveMessageForDevice(patchedForReporting, jid)
 				}
 
-				if (!isRetryResend) {
+				if (missedDevices) {
+					devices.push(...missedDevices)
+					additionalAttributes = { ...additionalAttributes, device_fanout: 'false' }
+				} else if (!isRetryResend) {
 					const targetUserServer = isBot ? 'bot' : isLid ? 'lid' : 's.whatsapp.net'
 					devices.push({
 						user,
@@ -2271,8 +2319,22 @@ export const makeMessagesSocket = (
 							: jidEncode(jidDecode(meId)?.user!, 's.whatsapp.net', undefined)
 
 						// Enumerate devices for sender and target with consistent addressing
-						const sessionDevices = await lookUpDevices([senderIdentity, jid], true, false, joinedLids)
+						const users = [senderIdentity, jid]
+						const sessionDevices = await lookUpDevices(users, true, false, joinedLids)
 						devices.push(...sessionDevices)
+						if (trackParentAck && !isBot) {
+							const sentTo = new Set(sessionDevices.map(device => device.jid))
+							const options = { messageId: msgId, additionalAttributes, additionalNodes, encMediaType, commentContent }
+							onOtherDevices = () =>
+								runDetached(
+									() =>
+										sendToMissedDevices(jid, users, sentTo, missed =>
+											relayMessageInternal(jid, message, { ...options, missedDevices: missed })
+										),
+									logger,
+									{ op: 'sendToMissedDevices', msgId }
+								)
+						}
 
 						logger.debug(
 							{
@@ -2676,7 +2738,7 @@ export const makeMessagesSocket = (
 			logger.debug({ msgId }, `sending message to ${participants.length} devices`)
 
 			if (trackParentAck) {
-				await sendWithAckTracking(stanza, !!awaitServerAck, true, distributionHash)
+				await sendWithAckTracking(stanza, !!awaitServerAck, true, distributionHash, onOtherDevices)
 			} else {
 				await sendNode(stanza)
 			}
@@ -2716,7 +2778,7 @@ export const makeMessagesSocket = (
 			}
 
 			// Add message to retry cache if enabled
-			if (messageRetryManager && !participant) {
+			if (messageRetryManager && !participant && !missedDevices) {
 				// addons are not wrapped, so keep the flag for retries (WAWebAddonRetryRequestUtils)
 				messageRetryManager.addRecentMessage(destinationJid, msgId, message, { groupStatus: isGroupStatusSend })
 			}
@@ -2909,7 +2971,8 @@ export const makeMessagesSocket = (
 		stanza: BinaryNode,
 		mutation: boolean,
 		trackParentAck: boolean,
-		distributionHash?: string
+		distributionHash?: string,
+		onOtherDevices?: () => void
 	) => {
 		// Both channels and caller-supplied message IDs can reuse an ID across destinations.
 		const jid = stanza.attrs.to!
@@ -2967,6 +3030,17 @@ export const makeMessagesSocket = (
 				)
 
 				if (
+					entry.onOtherDevices &&
+					ack &&
+					!(ack instanceof Boom) &&
+					!ack.attrs.error &&
+					!getBinaryNodeChild(ack, 'error') &&
+					ack.attrs.phash
+				) {
+					entry.onOtherDevices()
+				}
+
+				if (
 					entry.distributionHash &&
 					ack &&
 					!(ack instanceof Boom) &&
@@ -2999,6 +3073,7 @@ export const makeMessagesSocket = (
 		expiry?.unref()
 		const entry: PendingNewsletterAck = { mutation, result, finish, cancelExpiry: () => clearTimeout(expiry) }
 		if (distributionHash) entry.distributionHash = distributionHash
+		if (onOtherDevices) entry.onOtherDevices = onOtherDevices
 		pendingMessageAcks.set(key, entry)
 
 		try {
