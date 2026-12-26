@@ -45,6 +45,7 @@ import type {
 	SignalDataSet,
 	SignalDataType,
 	SignalDataTypeMap,
+	SignalKeyStore,
 	SignalKeyStoreWithRecordTransaction,
 	SignalKeyStoreWithTransaction
 } from '../Types'
@@ -72,6 +73,16 @@ async function resolveSignalAddressId(id: string, lidMapping: LIDMappingStore): 
 	}
 
 	return id
+}
+
+/** Whether a device has an open session at its LID, so that none is left to move there. If in doubt, `false`. */
+export const hasLidSession = async (keys: Pick<SignalKeyStore, 'get'>, lid: string, sessionScope?: 'status') => {
+	try {
+		const id = sessionScope === 'status' ? statusSessionId(addressId(lid)) : addressId(lid)
+		return hasOpenSession((await keys.get('session', [id]))[id])
+	} catch {
+		return false
+	}
 }
 
 /** group (`123-456@g.us`, `120363...@g.us`) and broadcast (`status@broadcast`, `123@broadcast`) JIDs */

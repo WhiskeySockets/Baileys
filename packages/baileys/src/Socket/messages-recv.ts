@@ -9,6 +9,7 @@ import {
 	PLACEHOLDER_MAX_AGE_SECONDS,
 	STATUS_EXPIRY_SECONDS
 } from '../Defaults'
+import { hasLidSession } from '../Signal/libsignal'
 import type {
 	AuthenticationCreds,
 	CallStanzaHandler,
@@ -131,7 +132,8 @@ import {
 	isPnUser,
 	jidDecode,
 	jidNormalizedUser,
-	S_WHATSAPP_NET
+	S_WHATSAPP_NET,
+	transferDevice
 } from '../WABinary'
 import { deviceCacheKey, matchesDeviceRoster } from './device-cache'
 import { addLIDMapping, collectGroupMetadataLidMappings, extractGroupMetadata, isLidJid, isPnJid } from './groups'
@@ -3586,29 +3588,34 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				// migration.
 				await lidMigrationLocks.withLock({ namespace: 'lid-migration', id: alt }, async () => {
 					const primaryJid = msg.key.participant || msg.key.remoteJid!
-					// Skip the store + migrate ONLY when the existing mapping
-					// already matches the incoming `primaryJid`. A bare
-					// existence check would freeze a stale mapping forever:
-					// if a PN previously mapped to one LID and a new message
-					// arrives announcing a different LID, we must reconcile
-					// rather than silently ignore the update. Equality with
-					// the incoming side is the correct idempotency guard.
+					const isAltLid = isLidUser(alt) || isHostedLidUser(alt)
+					// a USync lookup would store the mapping itself, and the session would never move
+					const existing = isAltLid
+						? await signalRepository.lidMapping.getPNForLID(alt)
+						: await signalRepository.lidMapping.getLIDForPN(alt, { useUSync: false })
+					if (existing === primaryJid) return
+
+					const lid = isAltLid ? alt : primaryJid
+					const pn = isAltLid ? primaryJid : alt
+					// The lookup leaves out the sender's device and writes device 0 as `:0`, so a pair we know can look
+					// different. The pair may also have been stored without moving the session, so skip only when
+					// the LID has one. With another user the mapping has changed, and we must reconcile.
+					if (
+						existing &&
+						areJidsSameUser(existing, primaryJid) &&
+						(await hasLidSession(
+							authState.keys,
+							transferDevice(primaryJid, lid),
+							getStatusSessionScope(node, statusSessionMode)
+						))
+					) {
+						return
+					}
+
 					// Store after migrating: a mapping stored first would make
 					// a redelivery skip a migration that was interrupted.
-					if (isLidUser(alt) || isHostedLidUser(alt)) {
-						const existingPn = await signalRepository.lidMapping.getPNForLID(alt)
-						if (existingPn !== primaryJid) {
-							await signalRepository.migrateSession(primaryJid, alt)
-							await signalRepository.lidMapping.storeLIDPNMappings([{ lid: alt, pn: primaryJid }])
-						}
-					} else {
-						// a USync lookup would store the mapping itself, and the session would never move
-						const existingLid = await signalRepository.lidMapping.getLIDForPN(alt, { useUSync: false })
-						if (existingLid !== primaryJid) {
-							await signalRepository.migrateSession(alt, primaryJid)
-							await signalRepository.lidMapping.storeLIDPNMappings([{ lid: primaryJid, pn: alt }])
-						}
-					}
+					await signalRepository.migrateSession(pn, lid)
+					await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }])
 				})
 			}
 
