@@ -1,12 +1,26 @@
-import { Mutex as AsyncMutex } from 'async-mutex'
 import { LiveMap } from './live-map'
 
 export const makeMutex = () => {
-	const mutex = new AsyncMutex()
+	/** done when the latest call is; unset while nobody holds or waits for the lock */
+	let tail: Promise<void> | undefined
 
 	return {
-		mutex<T>(code: () => Promise<T> | T): Promise<T> {
-			return mutex.runExclusive(code)
+		async mutex<T>(code: () => Promise<T> | T): Promise<T> {
+			const previous = tail
+			let release!: () => void
+			const own = new Promise<void>(resolve => {
+				release = resolve
+			})
+			// taken before `code` starts, so a call from inside it waits too
+			tail = own
+
+			try {
+				await previous
+				return await code()
+			} finally {
+				if (tail === own) tail = undefined
+				release()
+			}
 		}
 	}
 }
