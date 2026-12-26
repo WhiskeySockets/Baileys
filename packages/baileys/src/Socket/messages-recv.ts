@@ -4089,7 +4089,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		{
 			isWsOpen: () => ws.isOpen,
 			onUnexpectedError,
-			yieldToEventLoop: () => new Promise(resolve => setImmediate(resolve))
+			yieldToEventLoop: () => new Promise(resolve => setImmediate(resolve)),
+			// socket.ts asks for the next batch when few enough wait
+			onBacklogChange: size => ws.emit('offline-backlog', size)
 		}
 	)
 

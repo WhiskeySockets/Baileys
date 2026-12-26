@@ -11,6 +11,8 @@ export type OfflineNodeProcessorDeps = {
 	isWsOpen: () => boolean
 	onUnexpectedError: (error: Error, msg: string) => void
 	yieldToEventLoop: () => Promise<void>
+	/** told how many nodes wait, whenever one is added or handled */
+	onBacklogChange?: (size: number) => void
 }
 
 /**
@@ -29,6 +31,7 @@ export function makeOfflineNodeProcessor(
 
 	const enqueue = (type: MessageType, node: BinaryNode) => {
 		nodes.push({ type, node })
+		deps.onBacklogChange?.(nodes.length)
 
 		if (isProcessing) {
 			return
@@ -55,6 +58,8 @@ export function makeOfflineNodeProcessor(
 					} catch (err) {
 						deps.onUnexpectedError(err as Error, `processing offline ${type}`)
 					}
+
+					deps.onBacklogChange?.(nodes.length)
 
 					processedInBatch++
 
