@@ -1,6 +1,14 @@
 import type { SignalDataSet, SignalDataTypeMap, SignalKeyStore } from '../Types'
 import type { ILogger } from './logger'
 
+// Only allocations belong to a connection. A session commit can include a
+// pre-key deletion and must finish even when the connection has ended.
+export const checkPreKeySave = Symbol('checkPreKeySave')
+
+/** Carries the connection check through the transaction to the actual store write. */
+export const preKeyAllocation = <T>(check: () => void, work: () => Promise<T>) =>
+	Object.assign(work, { [checkPreKeySave]: check })
+
 /**
  * Pre-key validation + transactional-cache projection.
  *
@@ -16,6 +24,18 @@ export class PreKeyManager {
 		private readonly store: SignalKeyStore,
 		private readonly logger: ILogger
 	) {}
+
+	/** A second live socket may have saved these IDs during backoff. Bypass the failed transaction's read cache. */
+	async hasConflictingKeys({ 'pre-key': batch }: SignalDataSet): Promise<boolean> {
+		if (!batch) return false
+		const ids = Object.keys(batch)
+		const saved = await this.store.get('pre-key', ids)
+		return ids.some(id => {
+			const key = saved[id]
+			const pending = batch[id]
+			return key && pending && Buffer.compare(key.public, pending.public) !== 0
+		})
+	}
 
 	/**
 	 * In-transaction processing: apply updates to the in-memory cache &

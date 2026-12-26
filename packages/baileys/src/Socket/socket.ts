@@ -58,6 +58,7 @@ import {
 import { LiveMap } from '../Utils/live-map'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
+import { preKeyAllocation } from '../Utils/pre-key-manager'
 import { makePreKeyDigestCheck, reserveRepairPreKeyIds } from '../Utils/prekey-digest'
 import {
 	assertNodeErrorFree,
@@ -963,7 +964,15 @@ export const makeSocket = (config: SocketConfig) => {
 			logger.info({ count, retryCount }, 'uploading pre-keys')
 
 			if (!pendingNode) {
-				const generated = await keys.transaction(async () => {
+				const assertCurrent = () => {
+					if (connection !== connectionGeneration) {
+						throw new Boom('connection changed before saving pre-keys', {
+							statusCode: DisconnectReason.connectionClosed
+						})
+					}
+				}
+
+				const allocate = async () => {
 					logger.debug({ requestedCount: count }, 'generating pre-keys with requested count')
 					// In this transaction, so no other allocation can put `nextPreKeyId` back. The node is made from the live
 					// `creds`, as the signed key can change while the keys are made.
@@ -980,7 +989,12 @@ export const makeSocket = (config: SocketConfig) => {
 					// never collides on the same id range.
 					ev.emit('creds.update', allocUpdate)
 					return { node, commitUpdate }
-				}, creds?.me?.id || 'upload-pre-keys')
+				}
+
+				const generated = await keys.transaction(
+					preKeyAllocation(assertCurrent, allocate),
+					creds.me?.id || 'upload-pre-keys'
+				)
 				pendingNode = generated.node
 				pendingCommit = generated.commitUpdate
 			}

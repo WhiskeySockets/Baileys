@@ -162,6 +162,22 @@ const setup = async (
 }
 
 describe('the pre-key of a retry receipt', () => {
+	it('does not retry a failed save after the receipt connection ends', async () => {
+		let attempts = 0
+		const { sock, steps, teardown } = await setup(async ws => {
+			if (++attempts !== 1) return
+			await reconnect(ws)
+			throw new Error('store busy')
+		})
+		try {
+			await expect(sock.sendRetryRequest(undecryptable, true)).rejects.toMatchObject(NOT_CONNECTED)
+			expect(attempts).toBe(1)
+			expect(steps).toEqual([])
+		} finally {
+			await teardown()
+		}
+	})
+
 	it('is saved before the receipt is sent', async () => {
 		const saving = signal()
 		const save = signal()
