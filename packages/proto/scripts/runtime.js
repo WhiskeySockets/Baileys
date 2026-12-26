@@ -10,6 +10,7 @@ if (!$protobuf.util.Long) {
 	$protobuf.configure();
 }
 
+const $Long = $protobuf.util.Long;
 const $util = $protobuf.util;
 const $root = $protobuf.roots["default"] || ($protobuf.roots["default"] = {});
 const hasOwn = Object.prototype.hasOwnProperty;
@@ -23,17 +24,20 @@ const _te = new TextEncoder();
 const _td = new TextDecoder();
 
 // Single-pass scratch buffer (8 KB, replacing protobufjs Writer's 8 KB slab pool).
+// Allocated with allocUnsafeSlow so its ArrayBuffer is never shared with Node's Buffer pool.
 // Grows temporarily for large messages and resets to 8 KB after finish so retained memory stays bounded.
 const _BASE_CAP = 8192;
 const _hasBuf = typeof Buffer !== "undefined";
+const _allocScratch = _hasBuf ? (n => Buffer.allocUnsafeSlow(n)) : (n => new Uint8Array(n));
 const _allocBuf = _hasBuf ? (n => Buffer.allocUnsafe(n)) : (n => new Uint8Array(n));
-let _eb = _allocBuf(_BASE_CAP);
+const _emptyBuf = _hasBuf ? Buffer.alloc(0) : new Uint8Array(0);
+let _eb = _allocScratch(_BASE_CAP);
 let _ep = 0;
 
 function _grow(need) {
 	let cap = _eb.length;
 	while (cap < need) cap <<= 1;
-	const next = _allocBuf(cap);
+	const next = _allocScratch(cap);
 	if (_ep > 0) {
 		if (_hasBuf) _eb.copy(next, 0, 0, _ep);
 		else next.set(_eb.subarray(0, _ep));
@@ -186,7 +190,7 @@ function _toBits(v) {
 		return;
 	}
 	if (typeof v === "string") {
-		const l = Long.fromString(v);
+		const l = $Long.fromString(v);
 		_tLo = l.low >>> 0;
 		_tHi = l.high >>> 0;
 		return;
@@ -486,7 +490,7 @@ function _finishEncode(savedEp, w) {
 		out = _eb.slice(savedEp, _ep);
 	}
 	_ep = savedEp;
-	if (savedEp === 0 && _eb.length > _BASE_CAP) _eb = _allocBuf(_BASE_CAP);
+	if (savedEp === 0 && _eb.length > _BASE_CAP) _eb = _allocScratch(_BASE_CAP);
 	if (w !== undefined) {
 		if (len) {
 			if (w.raw) w.raw(out);
@@ -571,21 +575,21 @@ function _rV32Slow(b, p, end) {
 function _rV64(b, p, end, unsigned, zz) {
 	if (!zz && p + 5 <= end) {
 		let c = b[p];
-		if (c < 128) { _rPos = p + 1; return new Long(c, 0, unsigned); }
+		if (c < 128) { _rPos = p + 1; return new $Long(c, 0, unsigned); }
 		let lo = c & 127;
 		c = b[p + 1];
 		lo |= (c & 127) << 7;
-		if (c < 128) { _rPos = p + 2; return new Long(lo, 0, unsigned); }
+		if (c < 128) { _rPos = p + 2; return new $Long(lo, 0, unsigned); }
 		c = b[p + 2];
 		lo |= (c & 127) << 14;
-		if (c < 128) { _rPos = p + 3; return new Long(lo, 0, unsigned); }
+		if (c < 128) { _rPos = p + 3; return new $Long(lo, 0, unsigned); }
 		c = b[p + 3];
 		lo |= (c & 127) << 21;
-		if (c < 128) { _rPos = p + 4; return new Long(lo, 0, unsigned); }
+		if (c < 128) { _rPos = p + 4; return new $Long(lo, 0, unsigned); }
 		c = b[p + 4];
 		lo = (lo | ((c & 127) << 28)) | 0;
 		const hi = (c & 127) >> 4;
-		if (c < 128) { _rPos = p + 5; return new Long(lo, hi, unsigned); }
+		if (c < 128) { _rPos = p + 5; return new $Long(lo, hi, unsigned); }
 	}
 	let lo = 0, hi = 0, i = 0;
 	for (; i < 4; i++) {
@@ -599,7 +603,7 @@ function _rV64(b, p, end, unsigned, zz) {
 				lo = ((lo >>> 1) ^ m) >>> 0;
 				hi = m >>> 0;
 			}
-			return new Long(lo | 0, hi | 0, unsigned);
+			return new $Long(lo | 0, hi | 0, unsigned);
 		}
 	}
 	if (p >= end) throw _oob(p, 1, end);
@@ -613,7 +617,7 @@ function _rV64(b, p, end, unsigned, zz) {
 			lo = (((lo >>> 1) | (hi << 31)) ^ m) >>> 0;
 			hi = ((hi >>> 1) ^ m) >>> 0;
 		}
-		return new Long(lo | 0, hi | 0, unsigned);
+		return new $Long(lo | 0, hi | 0, unsigned);
 	}
 	for (i = 0; i < 5; i++) {
 		if (p >= end) throw _oob(p, 1, end);
@@ -626,7 +630,7 @@ function _rV64(b, p, end, unsigned, zz) {
 				lo = (((lo >>> 1) | (hi << 31)) ^ m) >>> 0;
 				hi = ((hi >>> 1) ^ m) >>> 0;
 			}
-			return new Long(lo | 0, hi | 0, unsigned);
+			return new $Long(lo | 0, hi | 0, unsigned);
 		}
 	}
 	throw new Error("invalid varint encoding");
@@ -643,7 +647,7 @@ function _rF64L(b, p, end, unsigned) {
 	const lo = (b[p] | (b[p + 1] << 8) | (b[p + 2] << 16) | (b[p + 3] << 24)) | 0;
 	const hi = (b[p + 4] | (b[p + 5] << 8) | (b[p + 6] << 16) | (b[p + 7] << 24)) | 0;
 	_rPos = p + 8;
-	return new Long(lo, hi, unsigned);
+	return new $Long(lo, hi, unsigned);
 }
 
 function _rFloat(b, p, end) {
@@ -766,7 +770,7 @@ function _rScalar(tc, b, p, end) {
 			const e = p + len;
 			if (e > end) throw _oob(p, len, end);
 			_rPos = e;
-			return len === 0 ? (b.subarray ? b.subarray(p, p) : emptyBytes) : b.subarray(p, e);
+			return len === 0 ? _emptyBuf : b.subarray(p, e);
 		}
 	}
 }
@@ -838,8 +842,28 @@ function $lazy(target, name, factory) {
 				configurable: true
 			});
 			return val;
+		},
+		set(val) {
+			Object.defineProperty(target, name, {
+				value: val,
+				enumerable: true,
+				writable: true,
+				configurable: true
+			});
 		}
 	});
+}
+
+function _optGetter(name) {
+	return function () {
+		return hasOwn.call(this, name) && this[name] !== undefined && this[name] !== null ? name : undefined;
+	};
+}
+
+function _optSetter(name) {
+	return function (v) {
+		if (v !== name) delete this[name];
+	};
 }
 
 function _resolve(path) {
@@ -1014,7 +1038,7 @@ function _encSparse(m, byName, depth) {
 	}
 }
 
-function _convertFromObj(f, v, depth) {
+function _convertFromObj(f, v, depth, fullName) {
 	const tc = f.tc;
 	switch (tc) {
 		case 0: case 1: return Number(v);
@@ -1022,9 +1046,9 @@ function _convertFromObj(f, v, depth) {
 		case 3: case 8: return v >>> 0;
 		case 4: case 9: return v | 0;
 		case 5: case 7: case 11:
-			return typeof v === "string" ? Long.fromString(v, false) : typeof v === "number" ? Long.fromNumber(v, false) : Long.fromValue(v, false);
+			return typeof v === "string" ? $Long.fromString(v, false) : typeof v === "number" ? $Long.fromNumber(v, false) : $Long.fromValue(v, false);
 		case 6: case 10:
-			return typeof v === "string" ? Long.fromString(v, true) : typeof v === "number" ? Long.fromNumber(v, true) : Long.fromValue(v, true);
+			return typeof v === "string" ? $Long.fromString(v, true) : typeof v === "number" ? $Long.fromNumber(v, true) : $Long.fromValue(v, true);
 		case 12: return Boolean(v);
 		case 13: return String(v);
 		case 14:
@@ -1042,7 +1066,7 @@ function _convertFromObj(f, v, depth) {
 			return v | 0;
 		}
 		case 16: {
-			if (!$util.isObject(v)) throw TypeError("." + f.ref + ": object expected");
+			if (!$util.isObject(v)) throw TypeError("." + fullName + "." + f.name + ": object expected");
 			return _getCls(f).fromObject(v, depth + 1);
 		}
 	}
@@ -1074,8 +1098,8 @@ function _defaultFor(f) {
 	if (f.flags & 4) return null;
 	switch (f.tc) {
 		case 0: case 1: case 2: case 3: case 4: case 8: case 9: return 0;
-		case 5: case 7: case 11: return Long.ZERO;
-		case 6: case 10: return Long.UZERO;
+		case 5: case 7: case 11: return $Long.ZERO;
+		case 6: case 10: return $Long.UZERO;
 		case 12: return false;
 		case 13: return "";
 		case 14: return emptyBytes;
@@ -1110,6 +1134,9 @@ function $M(fullName, rawFields, oneofs, nestedFn, specialized) {
 	const hasMap = maps.length > 0;
 	const sparse = fields.length > 8;
 
+	const lastDot = fullName.lastIndexOf(".");
+	const shortName = lastDot === -1 ? fullName : fullName.slice(lastDot + 1);
+
 	function Msg(p) {
 		if (hasRep) for (let i = 0; i < repeated.length; i++) this[repeated[i]] = [];
 		if (hasMap) for (let i = 0; i < maps.length; i++) this[maps[i]] = {};
@@ -1120,18 +1147,23 @@ function $M(fullName, rawFields, oneofs, nestedFn, specialized) {
 			}
 		}
 	}
+	Object.defineProperty(Msg, "name", { value: shortName, configurable: true });
 
-	function RawMsg() {}
+	function RawMsg() {
+		if (hasRep) for (let i = 0; i < repeated.length; i++) this[repeated[i]] = [];
+		if (hasMap) for (let i = 0; i < maps.length; i++) this[maps[i]] = {};
+	}
 	RawMsg.prototype = Msg.prototype;
 
 	for (let i = 0; i < fields.length; i++) {
 		const f = fields[i];
-		Object.defineProperty(Msg.prototype, f.name, {
-			value: _defaultFor(f),
-			writable: true,
-			configurable: true,
-			enumerable: false
-		});
+		Msg.prototype[f.name] = _defaultFor(f);
+		if (f.flags & 4) {
+			Object.defineProperty(Msg.prototype, "_" + f.name, {
+				get: _optGetter(f.name),
+				set: _optSetter(f.name)
+			});
+		}
 	}
 
 	if (oneofs) {
@@ -1149,15 +1181,20 @@ function $M(fullName, rawFields, oneofs, nestedFn, specialized) {
 		return new Msg(properties);
 	};
 
-	Msg._enc = function _enc(m, depth) {
-		if (depth > 100) throw Error("max depth exceeded");
-		if (sparse) { _encSparse(m, byName, depth); return; }
-		for (let i = 0; i < fields.length; i++) {
-			const f = fields[i];
-			const v = m[f.name];
-			if (v != null && hasOwn.call(m, f.name)) _encField(f, v, depth);
-		}
-	};
+	Object.defineProperty(Msg, "_enc", {
+		value: function _enc(m, depth) {
+			if (depth > 100) throw Error("max depth exceeded");
+			if (sparse) { _encSparse(m, byName, depth); return; }
+			for (let i = 0; i < fields.length; i++) {
+				const f = fields[i];
+				const v = m[f.name];
+				if (v != null && hasOwn.call(m, f.name)) _encField(f, v, depth);
+			}
+		},
+		writable: true,
+		configurable: true,
+		enumerable: false
+	});
 
 	Msg.encode = function encode(m, w, q) {
 		const depth = q === undefined ? 0 : q;
@@ -1168,63 +1205,68 @@ function $M(fullName, rawFields, oneofs, nestedFn, specialized) {
 			return _finishEncode(savedEp, w);
 		} catch (err) {
 			_ep = savedEp;
-			if (savedEp === 0 && _eb.length > _BASE_CAP) _eb = new Uint8Array(_BASE_CAP);
+			if (savedEp === 0 && _eb.length > _BASE_CAP) _eb = _allocScratch(_BASE_CAP);
 			throw err;
 		}
 	};
 
-	Msg._decode = function _decode(b, p, end, depth) {
-		if (depth > 100) throw Error("maximum nesting depth exceeded");
-		const m = new RawMsg();
-		while (p < end) {
-			let tag;
-			if (b[p] < 128) tag = b[p++];
-			else { tag = _rV32Slow(b, p, end); p = _rPos; }
-			const f = byId[tag >>> 3];
-			if (f === undefined) {
-				p = _skip(b, p, end, tag & 7, depth);
-				continue;
-			}
-			const tc = f.tc;
-			if (tc === 17) {
-				let map = m[f.name];
-				if (map === emptyObject) map = m[f.name] = {};
-				let elen;
-				if (p < end && b[p] < 128) elen = b[p++];
-				else { elen = _rV32Slow(b, p, end); p = _rPos; }
-				const ee = p + elen;
-				if (ee > end) throw _oob(p, elen, end);
-				const vtc = f.kt >> 8;
-				const ktc = f.kt & 255;
-				let mk = ktc === 13 ? "" : 0;
-				let mv = vtc === 13 ? "" : vtc === 16 ? null : 0;
-				while (p < ee) {
-					let et;
-					if (b[p] < 128) et = b[p++];
-					else { et = _rV32Slow(b, p, ee); p = _rPos; }
-					const eid = et >>> 3;
-					if (eid === 1) { mk = _rScalar(ktc, b, p, ee); p = _rPos; }
-					else if (eid === 2) {
-						if (vtc === 16) {
-							let vlen;
-							if (p < ee && b[p] < 128) vlen = b[p++];
-							else { vlen = _rV32Slow(b, p, ee); p = _rPos; }
-							const ve = p + vlen;
-							if (ve > ee) throw _oob(p, vlen, ee);
-							mv = _getCls(f)._decode(b, p, ve, depth + 1);
-							p = ve;
-						} else { mv = _rScalar(vtc, b, p, ee); p = _rPos; }
-					} else p = _skip(b, p, ee, et & 7, depth + 1);
+	Object.defineProperty(Msg, "_decode", {
+		value: function _decode(b, p, end, depth) {
+			if (depth > 100) throw Error("maximum nesting depth exceeded");
+			const m = new RawMsg();
+			while (p < end) {
+				let tag;
+				if (b[p] < 128) tag = b[p++];
+				else { tag = _rV32Slow(b, p, end); p = _rPos; }
+				const f = byId[tag >>> 3];
+				if (f === undefined) {
+					p = _skip(b, p, end, tag & 7, depth);
+					continue;
 				}
-				if (mk !== "__proto__") map[mk] = mv;
-				p = ee;
-			} else {
-				p = _decOther(m, byId, tag, b, p, end, depth);
+				const tc = f.tc;
+				if (tc === 17) {
+					let map = m[f.name];
+					if (map === emptyObject) map = m[f.name] = {};
+					let elen;
+					if (p < end && b[p] < 128) elen = b[p++];
+					else { elen = _rV32Slow(b, p, end); p = _rPos; }
+					const ee = p + elen;
+					if (ee > end) throw _oob(p, elen, end);
+					const vtc = f.kt >> 8;
+					const ktc = f.kt & 255;
+					let mk = ktc === 13 ? "" : 0;
+					let mv = vtc === 13 ? "" : vtc === 16 ? null : 0;
+					while (p < ee) {
+						let et;
+						if (b[p] < 128) et = b[p++];
+						else { et = _rV32Slow(b, p, ee); p = _rPos; }
+						const eid = et >>> 3;
+						if (eid === 1) { mk = _rScalar(ktc, b, p, ee); p = _rPos; }
+						else if (eid === 2) {
+							if (vtc === 16) {
+								let vlen;
+								if (p < ee && b[p] < 128) vlen = b[p++];
+								else { vlen = _rV32Slow(b, p, ee); p = _rPos; }
+								const ve = p + vlen;
+								if (ve > ee) throw _oob(p, vlen, ee);
+								mv = _getCls(f)._decode(b, p, ve, depth + 1);
+								p = ve;
+							} else { mv = _rScalar(vtc, b, p, ee); p = _rPos; }
+						} else p = _skip(b, p, ee, et & 7, depth + 1);
+					}
+					if (mk !== "__proto__") map[mk] = mv;
+					p = ee;
+				} else {
+					p = _decOther(m, byId, tag, b, p, end, depth);
+				}
 			}
-		}
-		if (p !== end) throw _oob(p, 0, end);
-		return m;
-	};
+			if (p !== end) throw _oob(p, 0, end);
+			return m;
+		},
+		writable: true,
+		configurable: true,
+		enumerable: false
+	});
 
 	Msg.decode = function decode(r, l, e, n) {
 		const depth = n === undefined ? 0 : n;
@@ -1251,17 +1293,17 @@ function $M(fullName, rawFields, oneofs, nestedFn, specialized) {
 			if (f.flags & 1) {
 				if (!Array.isArray(v)) throw TypeError("." + fullName + "." + k + ": array expected");
 				const arr = (m[k] = new Array(v.length));
-				for (let i = 0; i < v.length; i++) arr[i] = _convertFromObj(f, v[i], depth);
+				for (let i = 0; i < v.length; i++) arr[i] = _convertFromObj(f, v[i], depth, fullName);
 			} else if (f.tc === 17) {
 				if (!$util.isObject(v)) throw TypeError("." + fullName + "." + k + ": object expected");
 				const map = (m[k] = {});
 				const vtc = f.kt >> 8;
-				const vf = { tc: vtc, ref: f.ref, _cls: f._cls };
+				const vf = { tc: vtc, name: k, ref: f.ref, _cls: f._cls };
 				for (const mk in v) {
-					if (mk !== "__proto__" && hasOwn.call(v, mk)) map[mk] = _convertFromObj(vf, v[mk], depth);
+					if (mk !== "__proto__" && hasOwn.call(v, mk)) map[mk] = _convertFromObj(vf, v[mk], depth, fullName);
 				}
 			} else {
-				m[k] = _convertFromObj(f, v, depth);
+				m[k] = _convertFromObj(f, v, depth, fullName);
 			}
 		}
 		return m;
@@ -1281,20 +1323,21 @@ function $M(fullName, rawFields, oneofs, nestedFn, specialized) {
 		if (o.defaults) {
 			for (let i = 0; i < fields.length; i++) {
 				const f = fields[i];
-				if ((f.flags & 1) || f.tc === 17 || (f.flags & 4)) continue;
-				d[f.name] = _convertToObj(f, _defaultFor(f), o, depth);
+				if ((f.flags & 1) || f.tc === 17 || (f.flags & 4) || (f.flags & 8)) continue;
+				d[f.name] = f.tc === 16 ? null : _convertToObj(f, _defaultFor(f), o, depth);
 			}
 		}
 		if (m) {
-			for (const k in m) {
-				const f = byName[k];
-				if (f === undefined || !hasOwn.call(m, k)) continue;
+			for (let i = 0; i < fields.length; i++) {
+				const f = fields[i];
+				const k = f.name;
+				if (!hasOwn.call(m, k)) continue;
 				const v = m[k];
 				if (v == null) continue;
 				if (f.flags & 1) {
 					if (v.length) {
 						const arr = new Array(v.length);
-						for (let i = 0; i < v.length; i++) arr[i] = _convertToObj(f, v[i], o, depth);
+						for (let j = 0; j < v.length; j++) arr[j] = _convertToObj(f, v[j], o, depth);
 						d[k] = arr;
 					}
 				} else if (f.tc === 17) {
@@ -1303,14 +1346,15 @@ function $M(fullName, rawFields, oneofs, nestedFn, specialized) {
 						const map = {};
 						const vtc = f.kt >> 8;
 						const vf = { tc: vtc, ref: f.ref, _cls: f._cls };
-						for (let i = 0; i < ks.length; i++) {
-							const mk = ks[i];
+						for (let j = 0; j < ks.length; j++) {
+							const mk = ks[j];
 							map[mk] = _convertToObj(vf, v[mk], o, depth);
 						}
 						d[k] = map;
 					}
 				} else {
 					d[k] = _convertToObj(f, v, o, depth);
+					if (o.oneofs && (f.flags & 4)) d["_" + k] = k;
 				}
 			}
 		}
@@ -1318,7 +1362,7 @@ function $M(fullName, rawFields, oneofs, nestedFn, specialized) {
 			for (let i = 0; i < oneofs.length; i += 2) {
 				const oname = oneofs[i];
 				const ofields = oneofs[i + 1];
-				for (let j = 0; j < ofields.length; j++) {
+				for (let j = ofields.length - 1; j >= 0; j--) {
 					if (d[ofields[j]] !== undefined) { d[oname] = ofields[j]; break; }
 				}
 			}
@@ -1335,7 +1379,6 @@ function $M(fullName, rawFields, oneofs, nestedFn, specialized) {
 		return typeUrlPrefix + "/" + fullName;
 	};
 
-	Msg._Raw = RawMsg;
 	if (specialized) specialized(Msg, RawMsg, byId, byName);
 
 	if (nestedFn) nestedFn(Msg);

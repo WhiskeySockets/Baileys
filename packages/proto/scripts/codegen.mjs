@@ -224,7 +224,7 @@ function emitSpecialized(type, sortedFields, hotFields) {
 			case 11: return `${target}=_rF64L(b,p,${endVar},false);p=_rPos;`
 			case 12: return `if(p<${endVar}&&b[p]<128)${target}=b[p++]!==0;else{${target}=_rV32Slow(b,p,${endVar})!==0;p=_rPos;}`
 			case 13: return `{let ln;if(p<${endVar}&&b[p]<128)ln=b[p++];else{ln=_rV32Slow(b,p,${endVar});p=_rPos;}const e=p+ln;if(e>${endVar})throw _oob(p,ln,${endVar});${target}=_rUtf8(b,p,e);p=e;}`
-			case 14: return `{let ln;if(p<${endVar}&&b[p]<128)ln=b[p++];else{ln=_rV32Slow(b,p,${endVar});p=_rPos;}const e=p+ln;if(e>${endVar})throw _oob(p,ln,${endVar});${target}=ln===0?(b.subarray?b.subarray(p,p):emptyBytes):b.subarray(p,e);p=e;}`
+			case 14: return `{let ln;if(p<${endVar}&&b[p]<128)ln=b[p++];else{ln=_rV32Slow(b,p,${endVar});p=_rPos;}const e=p+ln;if(e>${endVar})throw _oob(p,ln,${endVar});${target}=ln===0?_emptyBuf:b.subarray(p,e);p=e;}`
 			default: return `${target}=_rScalar(${tc},b,p,${endVar});p=_rPos;`
 		}
 	}
@@ -256,20 +256,34 @@ function emitSpecialized(type, sortedFields, hotFields) {
 	let encodeFn
 	if (fullPath(type) === 'proto.Message') {
 		// Ultra-fast 1-pass direct path for single-key { conversation: "..." } returning Buffer (consistent with _finishEncode)
-		encodeFn = `Msg.encode=function encode(m,w,q){if(w===undefined){const conv=m.conversation;if(conv!=null){const ks=Object.keys(m);if(ks.length===1){const n=conv.length;if(n<128){const out=_allocBuf(2+n);out[0]=10;out[1]=n;let i=0;for(;i<n;i++){const c=conv.charCodeAt(i);if(c>=128)break;out[2+i]=c;}if(i===n)return new Encoded(out);}}}}const depth=q===undefined?0:q;if(depth>100)throw Error("max depth exceeded");const sp=_ep;try{_enc(m,depth);return _finishEncode(sp,w);}catch(err){_ep=sp;if(sp===0&&_eb.length>_BASE_CAP)_eb=_allocBuf(_BASE_CAP);throw err;}};`
+		encodeFn = `Msg.encode=function encode(m,w,q){if(w===undefined){const conv=m.conversation;if(conv!=null){const ks=Object.keys(m);if(ks.length===1){const n=conv.length;if(n<128){const out=_allocBuf(2+n);out[0]=10;out[1]=n;let i=0;for(;i<n;i++){const c=conv.charCodeAt(i);if(c>=128)break;out[2+i]=c;}if(i===n)return new Encoded(out);}}}}const depth=q===undefined?0:q;if(depth>100)throw Error("max depth exceeded");const sp=_ep;try{_enc(m,depth);return _finishEncode(sp,w);}catch(err){_ep=sp;if(sp===0&&_eb.length>_BASE_CAP)_eb=_allocScratch(_BASE_CAP);throw err;}};`
 	} else {
-		encodeFn = `Msg.encode=function encode(m,w,q){const depth=q===undefined?0:q;if(depth>100)throw Error("max depth exceeded");const sp=_ep;try{_enc(m,depth);return _finishEncode(sp,w);}catch(err){_ep=sp;if(sp===0&&_eb.length>_BASE_CAP)_eb=_allocBuf(_BASE_CAP);throw err;}};`
+		encodeFn = `Msg.encode=function encode(m,w,q){const depth=q===undefined?0:q;if(depth>100)throw Error("max depth exceeded");const sp=_ep;try{_enc(m,depth);return _finishEncode(sp,w);}catch(err){_ep=sp;if(sp===0&&_eb.length>_BASE_CAP)_eb=_allocScratch(_BASE_CAP);throw err;}};`
 	}
 
 	const decodeFn = `Msg.decode=function decode(r,l,e,n){const depth=n===undefined?0:n;if(r instanceof Uint8Array){const end=l===undefined?r.length:l;if(end>r.length)throw _oob(0,end,r.length);return _decode(r,0,end,depth);}return _decodeSlow(_decode,r,l,depth);};`
 	const refDecls = [...refMap.entries()].map(([, v]) => v).join(',')
 
-	return `(Msg,RawMsg,byId,byName)=>{${refDecls ? `let ${refDecls};` : ''}function _enc(m,depth){${encBody}}function _decode(b,p,end,depth){${decodeBody}}Msg._enc=_enc;Msg._decode=_decode;${encodeFn}${decodeFn}}`
+	// Inlined per-type RawMsg constructor (avoids loop over repeated[] in hot decoders while still giving fresh mutable arrays!)
+	const repInits = fieldInfos.filter(fi => fi.isRep).map(fi => `this.${fi.name}=[];`).join('')
+	const rawCtor = `function FastRaw(){${repInits}}FastRaw.prototype=Msg.prototype;`
+	const fastDecodeBody = decodeBody.replace('new RawMsg()', 'new FastRaw()')
+
+	return `(Msg,RawMsg,byId,byName)=>{${refDecls ? `let ${refDecls};` : ''}${rawCtor}function _enc(m,depth){${encBody}}function _decode(b,p,end,depth){${fastDecodeBody}}Msg._enc=_enc;Msg._decode=_decode;${encodeFn}${decodeFn}}`
 }
 
 function emitMessage(type) {
 	const name = fullPath(type)
 	const sortedFields = [...type.fieldsArray].sort((a, b) => a.id - b.id)
+	const realOneofFields = new Set()
+	const realOneofs = []
+	for (const o of type.oneofsArray) {
+		if (o.oneof.every(fname => type.fields[fname]?.options?.proto3_optional)) continue
+		realOneofs.push(JSON.stringify(o.name), JSON.stringify(o.oneof))
+		for (const fname of o.oneof) realOneofFields.add(fname)
+	}
+	const oneofArg = realOneofs.length ? `[${realOneofs.join(',')}]` : '0'
+
 	const fieldDescs = sortedFields.map(f => {
 		const tc = getTypeCode(f)
 		let flags = 0
@@ -279,6 +293,7 @@ function emitMessage(type) {
 		} else if (f.options?.proto3_optional) {
 			flags |= 4
 		}
+		if (realOneofFields.has(f.name)) flags |= 8
 		const parts = [String(f.id), JSON.stringify(f.name), String(tc), String(flags)]
 		if (tc === 15 || tc === 16) {
 			parts.push(JSON.stringify(fullPath(f.resolvedType)))
@@ -288,13 +303,6 @@ function emitMessage(type) {
 		}
 		return `[${parts.join(',')}]`
 	})
-
-	const realOneofs = []
-	for (const o of type.oneofsArray) {
-		if (o.oneof.every(fname => type.fields[fname]?.options?.proto3_optional)) continue
-		realOneofs.push(JSON.stringify(o.name), JSON.stringify(o.oneof))
-	}
-	const oneofArg = realOneofs.length ? `[${realOneofs.join(',')}]` : '0'
 
 	const nestedEntries = []
 	for (const n of type.nestedArray) {
@@ -332,6 +340,7 @@ export function generateIndexJs(protoPath, outputPath) {
 			lines.push(`$lazy(proto,${JSON.stringify(n.name)},()=>${emitMessage(n)});`)
 		}
 	}
+	lines.push('export { $root as default };')
 
 	writeFileSync(outputPath, lines.join('\n') + '\n', 'utf8')
 }

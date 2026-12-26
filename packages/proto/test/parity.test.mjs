@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
 import Long from 'long'
 import protobuf from 'protobufjs/minimal.js'
-import { proto, revision, waVersion } from '../index.js'
+import defaultExport, { proto, revision, waVersion } from '../index.js'
 
 const GOLDEN_SHA256 = {
 	'Message: short conversation': '543aa6f6b9a533c8',
@@ -555,6 +555,7 @@ describe('deterministic random round-trips', () => {
 
 describe('public API surface', () => {
 	it('exports revision, waVersion, create, fromObject, toObject, toJSON, getTypeUrl, enums', () => {
+		assert.equal(defaultExport.proto, proto)
 		assert.equal(typeof revision, 'number')
 		assert.ok(Array.isArray(waVersion) && waVersion.length === 3)
 		const m = proto.Message.create({ conversation: 'hi' })
@@ -603,5 +604,85 @@ describe('public API surface', () => {
 		assert.equal(decNeg.mediaKeyTimestamp.toString(), '-42')
 		assert.equal(decNeg.fileLength.toString(), '18446744073709551615')
 		assert.equal(decNeg.jpegThumbnail.length, 0)
+	})
+
+	it('gives every decoded message fresh, own, mutable repeated arrays and virtual oneof accessors', () => {
+		const a = proto.HistorySync.decode(proto.HistorySync.encode({ syncType: 3 }).finish())
+		const b = proto.HistorySync.decode(proto.HistorySync.encode({ syncType: 3 }).finish())
+		assert.ok(Object.hasOwn(a, 'conversations'))
+		assert.ok(Array.isArray(a.conversations))
+		assert.notEqual(a.conversations, b.conversations)
+		a.conversations.push({ id: 'test@s.whatsapp.net' })
+		assert.equal(a.conversations.length, 1)
+		assert.equal(b.conversations.length, 0)
+
+		const m = proto.Message.decode(proto.Message.encode({ conversation: 'hi' }).finish())
+		assert.equal(m._conversation, 'conversation')
+		assert.equal(m._imageMessage, undefined)
+		m._conversation = undefined
+		assert.equal(m._conversation, undefined)
+		assert.equal(Object.hasOwn(m, 'conversation'), false)
+		assert.equal(proto.Message.name, 'Message')
+		assert.equal(proto.Message.ImageMessage.name, 'ImageMessage')
+	})
+
+	it('isolates returned buffers from each other and from the internal scratch buffer', () => {
+		const b1 = proto.Message.encode({ conversation: 'aaaaaaaaaa' }).finish()
+		const b2 = proto.Message.encode({ conversation: 'bbbbbbbbbb' }).finish()
+		const b3 = proto.Message.encode({
+			senderKeyDistributionMessage: { groupId: '123@g.us', axolotlSenderKeyDistributionMessage: new Uint8Array(68).fill(1) }
+		}).finish()
+		const b4 = proto.Message.encode({
+			senderKeyDistributionMessage: { groupId: '456@g.us', axolotlSenderKeyDistributionMessage: new Uint8Array(68).fill(2) }
+		}).finish()
+		assert.equal(Buffer.isBuffer(b1), true)
+		assert.equal(Buffer.isBuffer(b3), true)
+		const c1 = Buffer.from(b1)
+		const c3 = Buffer.from(b3)
+		b2.fill(0)
+		b4.fill(0)
+		assert.deepEqual(b1, c1)
+		assert.deepEqual(b3, c3)
+	})
+
+	it('handles re-entrant encode inside a getter, throwing getters, and interleaved encodes', () => {
+		let innerBytes = null
+		const outer = {
+			get conversation() {
+				innerBytes = proto.Message.encode({
+					senderKeyDistributionMessage: {
+						groupId: 'inner@g.us',
+						axolotlSenderKeyDistributionMessage: new Uint8Array(20).fill(7)
+					}
+				}).finish()
+				return 'outer-text'
+			}
+		}
+		const outerBytes = proto.Message.encode(outer).finish()
+		assert.equal(proto.Message.decode(outerBytes).conversation, 'outer-text')
+		assert.equal(proto.Message.decode(innerBytes).senderKeyDistributionMessage.groupId, 'inner@g.us')
+
+		const bad = {
+			extendedTextMessage: {
+				get text() {
+					throw new Error('boom getter')
+				}
+			}
+		}
+		assert.throws(() => proto.Message.encode(bad).finish(), /boom getter/)
+		const afterThrow = proto.Message.encode({ conversation: 'recovered' }).finish()
+		assert.equal(proto.Message.decode(afterThrow).conversation, 'recovered')
+
+		const w1 = proto.Message.encode({ conversation: 'first' })
+		const w2 = proto.Message.encode({ conversation: 'second' })
+		assert.equal(proto.Message.decode(w1.finish()).conversation, 'first')
+		assert.equal(proto.Message.decode(w2.finish()).conversation, 'second')
+	})
+
+	it('allows assigning to and patching classes on proto', () => {
+		const orig = proto.ACP2Setting
+		proto.ACP2Setting = { custom: true }
+		assert.deepEqual(proto.ACP2Setting, { custom: true })
+		proto.ACP2Setting = orig
 	})
 })
