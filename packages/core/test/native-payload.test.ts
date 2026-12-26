@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, jest } from "@jest/globals";
+import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import nodeCrypto from "node:crypto";
 import { createRequire } from "node:module";
 import type { SignalSnapshot } from "../dist/index.js";
@@ -100,6 +100,70 @@ async function seal(plaintext: Uint8Array) {
 
 afterEach(() => {
   jest.restoreAllMocks();
+});
+
+describe("Signal CBC provider", () => {
+  it("keeps short frames in WASM and uses runtime encryption for longer text", async () => {
+    const cipher = jest.spyOn(nodeCrypto, "createCipheriv");
+    const decipher = jest.spyOn(nodeCrypto, "createDecipheriv");
+    const hmac = jest.spyOn(nodeCrypto, "createHmac");
+    for (const length of [127, 128, 180]) {
+      const input = Buffer.alloc(length, length);
+      const { open } = await seal(input);
+      expect(Buffer.from((await open()).plaintext)).toEqual(input);
+      expect(cipher).toHaveBeenCalledTimes(length === 127 ? 0 : 1);
+      expect(decipher).not.toHaveBeenCalled();
+      expect(hmac).not.toHaveBeenCalled();
+      jest.clearAllMocks();
+    }
+  });
+
+  it("falls back to WASM for text when the runtime cipher is unavailable", async () => {
+    const input = Buffer.alloc(180, 7);
+    const native = await seal(input);
+    refuseNodeCrypto();
+    expect(Buffer.from((await native.open()).plaintext)).toEqual(input);
+    const wasm = await seal(input);
+    jest.restoreAllMocks();
+    expect(Buffer.from((await wasm.open()).plaintext)).toEqual(input);
+  });
+});
+
+describe("Signal key agreement", () => {
+  // Bun opens a first message with the runtime's X25519; its global selects that path here.
+  const runtime = globalThis as { Bun?: object };
+  beforeEach(() => {
+    runtime.Bun = {};
+  });
+  afterEach(() => {
+    delete runtime.Bun;
+  });
+
+  it.each([
+    ["nothing", undefined],
+    ["null", null],
+    ["text", "x".repeat(32)],
+    ["an object", {}],
+    ["too few bytes", Buffer.alloc(31)],
+  ])("falls back to WASM when the runtime returns %s", async (_, value) => {
+    const input = Buffer.from("first message");
+    const agree = jest.spyOn(nodeCrypto, "diffieHellman").mockReturnValue(value as never);
+    const { open } = await seal(input);
+    expect(Buffer.from((await open()).plaintext)).toEqual(input);
+    expect(agree).toHaveBeenCalled();
+  });
+
+  it("falls back to WASM when an exported public key is not bytes", async () => {
+    const createPublicKey = nodeCrypto.createPublicKey;
+    const spy = jest.spyOn(nodeCrypto, "createPublicKey").mockImplementation(((input: never) => {
+      const key = createPublicKey(input);
+      return Object.defineProperty(key, "export", { value: () => undefined });
+    }) as typeof createPublicKey);
+    const input = Buffer.from("first message");
+    const { open } = await seal(input);
+    expect(Buffer.from((await open()).plaintext)).toEqual(input);
+    expect(spy).toHaveBeenCalled();
+  });
 });
 
 describe("large Signal payloads", () => {

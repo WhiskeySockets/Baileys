@@ -2,6 +2,9 @@ use js_sys::{Reflect, Uint8Array};
 use wacore_libsignal::crypto::{CryptoProviderError, RustCryptoProvider, SymmetricCryptoProvider};
 use wasm_bindgen::prelude::*;
 
+// CBC encryption is serial. On receive the WASM cipher processes blocks
+// together and still beats the runtime round trip for ordinary texts.
+const NATIVE_CBC_ENCRYPT_MIN_BYTES: usize = 128;
 const NATIVE_CBC_MIN_BYTES: usize = 16 * 1024;
 const NATIVE_HMAC_MIN_BYTES: usize = 16 * 1024;
 const AES_256_CBC: &str = "aes-256-cbc";
@@ -33,8 +36,16 @@ extern "C" {
     fn digest(this: &NodeHmac) -> Result<Uint8Array, JsValue>;
 }
 
+pub(crate) fn encryption_provider(plaintext_len: usize) -> &'static dyn SymmetricCryptoProvider {
+    provider(plaintext_len, NATIVE_CBC_ENCRYPT_MIN_BYTES)
+}
+
 pub(crate) fn payload_provider(payload_len: usize) -> &'static dyn SymmetricCryptoProvider {
-    if cfg!(target_arch = "wasm32") && payload_len >= NATIVE_CBC_MIN_BYTES {
+    provider(payload_len, NATIVE_CBC_MIN_BYTES)
+}
+
+fn provider(len: usize, min: usize) -> &'static dyn SymmetricCryptoProvider {
+    if cfg!(target_arch = "wasm32") && len >= min {
         &NodePayloadCrypto
     } else {
         &RustCryptoProvider
@@ -70,6 +81,14 @@ impl SymmetricCryptoProvider for NodePayloadCrypto {
         or_wasm(node_cbc_decrypt(key, iv, ciphertext, out), || {
             RustCryptoProvider.aes_256_cbc_decrypt(key, iv, ciphertext, out)
         })
+    }
+
+    fn hmac_sha256_chain_step(
+        &self,
+        key: &[u8; 32],
+    ) -> Result<([u8; 32], [u8; 32]), CryptoProviderError> {
+        // Keep the keyed SHA-256 state shared between the two one-byte inputs.
+        RustCryptoProvider.hmac_sha256_chain_step(key)
     }
 
     fn hmac_sha256(&self, key: &[u8], parts: &[&[u8]]) -> Result<[u8; 32], CryptoProviderError> {

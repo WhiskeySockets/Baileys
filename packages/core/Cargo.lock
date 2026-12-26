@@ -104,6 +104,7 @@ dependencies = [
  "serde_bytes",
  "serde_json",
  "sha2",
+ "subtle",
  "symphonia",
  "tsify",
  "uuid",
@@ -116,6 +117,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
  "web-sys",
+ "zeroize",
 ]
 
 [[package]]

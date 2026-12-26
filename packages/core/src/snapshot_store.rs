@@ -16,7 +16,6 @@
 
 use async_trait::async_trait;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use wacore_libsignal::protocol::error::{Result as SignalResult, SignalProtocolError};
@@ -43,8 +42,10 @@ struct Inner {
     registration_id: u32,
     session: Option<SessionRecord>,
     peer_identity: Option<Vec<u8>>,
-    pre_keys: HashMap<u32, PreKeyRecord>,
-    signed_pre_keys: HashMap<u32, SignedPreKeyRecord>,
+    // One header selects at most one key of each kind. Usually each list
+    // contains just that key, and each is looked up only once.
+    pre_keys: Vec<(u32, PreKeyRecord)>,
+    signed_pre_keys: Vec<(u32, SignedPreKeyRecord)>,
     changes: SnapshotChanges,
     project_legacy_session: bool,
     session_needs_projection: bool,
@@ -57,14 +58,23 @@ pub struct SnapshotStore {
 
 impl SnapshotStore {
     pub fn new(identity_key_pair: IdentityKeyPair, registration_id: u32) -> Self {
+        Self::with_key_capacity(identity_key_pair, registration_id, 0, 0)
+    }
+
+    pub(crate) fn with_key_capacity(
+        identity_key_pair: IdentityKeyPair,
+        registration_id: u32,
+        pre_keys: usize,
+        signed_pre_keys: usize,
+    ) -> Self {
         Self {
             inner: Rc::new(RefCell::new(Inner {
                 identity_key_pair,
                 registration_id,
                 session: None,
                 peer_identity: None,
-                pre_keys: HashMap::new(),
-                signed_pre_keys: HashMap::new(),
+                pre_keys: Vec::with_capacity(pre_keys),
+                signed_pre_keys: Vec::with_capacity(signed_pre_keys),
                 changes: SnapshotChanges::default(),
                 project_legacy_session: false,
                 session_needs_projection: false,
@@ -93,11 +103,11 @@ impl SnapshotStore {
     }
 
     pub fn with_pre_key(&self, id: u32, record: PreKeyRecord) {
-        self.inner.borrow_mut().pre_keys.insert(id, record);
+        self.inner.borrow_mut().pre_keys.push((id, record));
     }
 
     pub fn with_signed_pre_key(&self, id: u32, record: SignedPreKeyRecord) {
-        self.inner.borrow_mut().signed_pre_keys.insert(id, record);
+        self.inner.borrow_mut().signed_pre_keys.push((id, record));
     }
 
     pub fn take_changes(&self) -> SnapshotChanges {
@@ -202,14 +212,17 @@ impl IdentityKeyStore for SnapshotStore {
     }
 }
 
+// Like inserting into the previous map, the last entry for an id wins.
+fn lookup_key<T: Clone>(keys: &[(u32, T)], id: u32) -> Option<T> {
+    keys.iter()
+        .rfind(|(key, _)| *key == id)
+        .map(|(_, record)| record.clone())
+}
+
 #[async_trait(?Send)]
 impl PreKeyStore for SnapshotStore {
     async fn get_pre_key(&self, prekey_id: PreKeyId) -> SignalResult<PreKeyRecord> {
-        self.inner
-            .borrow()
-            .pre_keys
-            .get(&u32::from(prekey_id))
-            .cloned()
+        lookup_key(&self.inner.borrow().pre_keys, prekey_id.into())
             .ok_or(SignalProtocolError::InvalidPreKeyId)
     }
 
@@ -232,7 +245,7 @@ impl PreKeyStore for SnapshotStore {
     async fn remove_pre_key(&mut self, prekey_id: PreKeyId) -> SignalResult<()> {
         let id = u32::from(prekey_id);
         let mut inner = self.inner.borrow_mut();
-        inner.pre_keys.remove(&id);
+        inner.pre_keys.retain(|(key, _)| *key != id);
         // Reported, not applied: the caller deletes it alongside the session
         // write so a crash cannot strip the pre-key while the session is still
         // volatile (see the core's `consumed_prekey_id` note).
@@ -244,11 +257,7 @@ impl PreKeyStore for SnapshotStore {
 #[async_trait(?Send)]
 impl SignedPreKeyStore for SnapshotStore {
     async fn get_signed_pre_key(&self, id: SignedPreKeyId) -> SignalResult<SignedPreKeyRecord> {
-        self.inner
-            .borrow()
-            .signed_pre_keys
-            .get(&u32::from(id))
-            .cloned()
+        lookup_key(&self.inner.borrow().signed_pre_keys, id.into())
             .ok_or(SignalProtocolError::InvalidSignedPreKeyId)
     }
 
@@ -348,6 +357,27 @@ mod tests {
             changes.identity.as_deref(),
             Some(replacement.serialize().as_ref())
         );
+    }
+
+    #[test]
+    async fn a_duplicate_id_replaces_the_key_and_removal_leaves_no_older_copy() {
+        let mut store = store();
+        let mut rng = rand::make_rng::<rand::rngs::StdRng>();
+        let mut key = |id| PreKeyRecord::new(PreKeyId::from(id), &KeyPair::generate(&mut rng));
+        let replacement = key(7u32);
+        store.with_pre_key(7, key(7));
+        store.with_pre_key(7, replacement.clone());
+        store.with_pre_key(8, key(8));
+
+        let id = PreKeyId::from(7u32);
+        let selected = store.get_pre_key(id).await.unwrap();
+        assert_eq!(
+            selected.public_key().unwrap(),
+            replacement.public_key().unwrap()
+        );
+        store.remove_pre_key(id).await.unwrap();
+        assert!(store.get_pre_key(id).await.is_err());
+        assert!(store.get_pre_key(PreKeyId::from(8u32)).await.is_ok());
     }
 
     #[test]

@@ -67,6 +67,8 @@ const copyOf = (bytes: Uint8Array): Uint8Array => {
 /** Encrypts and decrypts with one sender's key for a group. */
 export interface GroupCipher {
 	encrypt(plaintext: Uint8Array): Promise<Uint8Array>;
+	/** Ciphertext and its pre-encryption distribution from the same sender record. */
+	encryptWithDistribution?(plaintext: Uint8Array): Promise<[Uint8Array, Uint8Array]>;
 	decrypt(ciphertext: Uint8Array): Promise<Uint8Array>;
 	free(): void;
 	[Symbol.dispose](): void;
@@ -92,6 +94,11 @@ export const GroupCipher: {
 	async encrypt(plaintext: Uint8Array): Promise<Uint8Array> {
 		const bytes = copyOf(plaintext);
 		return this.#storage.run(() => this.#id, () => this.#cipher.encrypt(bytes));
+	}
+
+	async encryptWithDistribution(plaintext: Uint8Array): Promise<[Uint8Array, Uint8Array]> {
+		const bytes = copyOf(plaintext);
+		return this.#storage.run(() => this.#id, () => this.#cipher.encryptWithDistribution(bytes));
 	}
 
 	async decrypt(ciphertext: Uint8Array): Promise<Uint8Array> {
