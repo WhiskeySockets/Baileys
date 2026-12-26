@@ -224,6 +224,23 @@ describe('repository on a pre-WASM auth state', () => {
 		])
 	})
 
+	it('adds older companions to a device list that lacks the main device', async () => {
+		const session = { '5511900000001.3': rotatedLegacyRecord(), '5511900000002.5': rotatedLegacyRecord() }
+		const lists = { '5511900000001': ['5'], '5511900000002': ['5'], '5511900000003': ['5'] }
+		const { store } = makeMemoryKeyStore({ session, 'device-list': lists })
+		store.listIds = async function* () {
+			yield* Object.keys(session)
+		}
+
+		const keys = addTransactionCapability(store, logger, { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
+		const repository = makeLibSignalRepository({ creds: initAuthCreds(), keys }, logger)
+		const jid = (n: number) => `551190000000${n}@s.whatsapp.net`
+		await expect(repository.pnsWithSession!([1, 2, 3].map(jid), { confirmDevices: true })).resolves.toEqual([
+			jid(1),
+			jid(2)
+		])
+	})
+
 	it.each([
 		['5511900000001:3@s.whatsapp.net', '5511900000001.3'],
 		['5511900000001:99@hosted', '5511900000001_128.99']

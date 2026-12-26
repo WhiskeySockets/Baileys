@@ -1,8 +1,15 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals'
 import P from 'pino'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { SignalDataSet, SignalDataTypeMap, SignalKeyStore } from '../../Types'
+import type {
+	SignalDataSet,
+	SignalDataTypeMap,
+	SignalKeyStore,
+	SignalKeyStoreWithRecordTransaction,
+	SocketConfig
+} from '../../Types'
 import { initAuthCreds } from '../../Utils/auth-utils'
+import { withMemberInsert } from '../../Utils/member-pairs'
 import {
 	type BinaryNode,
 	decodeBinaryNode,
@@ -44,6 +51,7 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 }))
 
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
+const { makeLibSignalRepository } = await import('../../Signal/libsignal')
 const { makeSocket } = await import('../../Socket/socket')
 const { USyncContactProtocol } = await import('../../WAUSync')
 
@@ -113,8 +121,13 @@ describe('onWhatsApp with LIDs and PN-LID resolution (#1522)', () => {
 		}
 	})
 
-	const makeTestSocket = (responder: (iq: BinaryNode) => BinaryNode) => {
+	const makeTestSocket = (
+		responder: (iq: BinaryNode) => BinaryNode,
+		config: Partial<SocketConfig> = {},
+		insert?: Parameters<typeof withMemberInsert>[1]
+	) => {
 		const { keys, data } = makeMemoryKeys()
+		if (insert) withMemberInsert(keys, insert)
 		const creds = initAuthCreds()
 		creds.me = { id: '5511999999999:1@s.whatsapp.net', name: 'Me' }
 		const sock = makeSocket({
@@ -123,7 +136,8 @@ describe('onWhatsApp with LIDs and PN-LID resolution (#1522)', () => {
 			logger,
 			autoConnect: false,
 			defaultQueryTimeoutMs: 500,
-			transactionOpts: { maxCommitRetries: 1, delayBetweenTriesMs: 1 }
+			transactionOpts: { maxCommitRetries: 1, delayBetweenTriesMs: 1 },
+			...config
 		})
 		sockets.push(sock)
 
@@ -452,6 +466,56 @@ describe('onWhatsApp with LIDs and PN-LID resolution (#1522)', () => {
 		expect(data['lid-mapping']?.['200000000000000_reverse']).toBeUndefined()
 		expect(await sock.signalRepository.lidMapping.getPNForLID(members[0]!.lid)).toBeNull()
 	})
+
+	it('saves a list after one that failed', async () => {
+		const { sock, keys, data } = makeTestSocket(phoneReply)
+		jest.spyOn(keys, 'set').mockImplementationOnce(async () => {
+			throw new Error('disk full')
+		})
+		const results = await Promise.allSettled([
+			sock.learnLIDMappings(members.slice(0, 64)),
+			sock.learnLIDMappings(members.slice(64))
+		])
+		expect(results.map(({ status }) => status)).toEqual(['rejected', 'fulfilled'])
+		expect(Object.keys(data['lid-mapping']!)).toHaveLength(128)
+	})
+
+	it('saves a list in a transaction that has a session another list waits for', async () => {
+		const { sock, data } = makeTestSocket(phoneReply)
+		data.session = { '15550000000.0': Buffer.of(1) }
+		const keys = sock.authState.keys as SignalKeyStoreWithRecordTransaction
+		let goOn = () => {}
+
+		const waits = new Promise<void>(resolve => (goOn = resolve))
+		const holding = keys.transactWith({ records: [{ type: 'session', id: '15550000000.0' }] }, async () => {
+			await waits
+			await sock.learnLIDMappings(members.slice(64))
+		})
+		const waiting = sock.learnLIDMappings(members.slice(0, 64))
+		await new Promise(resolve => setTimeout(resolve, 20))
+		expect(data['lid-mapping']).toBeUndefined()
+		goOn()
+		await Promise.all([holding, waiting])
+		expect(Object.keys(data['lid-mapping']!)).toHaveLength(256)
+	})
+
+	it.each([undefined, 'makeSignalRepository', 'pnsWithSession', 'migrateSession'] as const)(
+		'saves new members in one step unless the app replaces what moves sessions (%s)',
+		async replaced => {
+			const insert = jest.fn(async (): Promise<Set<string> | undefined> => new Set())
+			const config: Partial<SocketConfig> =
+				replaced === 'makeSignalRepository'
+					? { makeSignalRepository: (...args) => makeLibSignalRepository(...args) }
+					: {}
+			const { sock } = makeTestSocket(phoneReply, config, insert)
+			const { signalRepository } = sock
+			const { pnsWithSession, migrateSession } = signalRepository
+			if (replaced === 'pnsWithSession') signalRepository.pnsWithSession = (...args) => pnsWithSession!(...args)
+			if (replaced === 'migrateSession') signalRepository.migrateSession = (...args) => migrateSession(...args)
+			await sock.learnLIDMappings(members)
+			expect(insert).toHaveBeenCalledTimes(replaced ? 0 : 1)
+		}
+	)
 
 	it('does not publish a failed list or let a partial write hide the retry', async () => {
 		const { sock, keys, data } = makeTestSocket(phoneReply)

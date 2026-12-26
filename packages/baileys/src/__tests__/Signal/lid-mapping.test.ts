@@ -269,6 +269,47 @@ describe('LIDMappingStore', () => {
 			expect(await store.getPNForLID('900@lid')).toBeNull()
 		})
 
+		it('keeps the new LID of a number when its old one goes to somebody else in the same batch', async () => {
+			const { store, data } = makeStatefulStore()
+			await store.storeLIDPNMappings([
+				{ lid: '900@lid', pn: '111@s.whatsapp.net' },
+				{ lid: '901@lid', pn: '111@s.whatsapp.net' },
+				{ lid: '900@lid', pn: '112@s.whatsapp.net' }
+			])
+			expect(data).toEqual({ '111': '901', '901_reverse': '111', '112': '900', '900_reverse': '112' })
+		})
+
+		it('reports a pair whose save failed after it was stored, once', async () => {
+			const { keys, data } = makeStatefulStore()
+			const updates = jest.fn()
+			const store = makeStore(keys as unknown as SignalKeyStoreWithTransaction, logger, undefined, updates)
+			jest.spyOn(keys, 'set').mockImplementationOnce(async () => {
+				Object.assign(data, { '111': '900', '900_reverse': '111' })
+				throw new Error('connection lost')
+			})
+			const pair = { lid: '900@lid', pn: '111@s.whatsapp.net' }
+			await expect(store.storeLIDPNMappings([pair])).rejects.toThrow('connection lost')
+			expect(updates).not.toHaveBeenCalled()
+			await store.storeLIDPNMappings([pair])
+			await store.storeLIDPNMappings([pair])
+			expect(updates.mock.calls).toEqual([[pair]])
+		})
+
+		it('asks the key store again when the cache only has one direction left', async () => {
+			jest.useFakeTimers({ doNotFake: ['setImmediate'] })
+			const { store, data } = makeStatefulStore()
+			const pair = { lid: '900@lid', pn: '111@s.whatsapp.net' }
+			await store.storeLIDPNMappings([pair])
+			const twoDays = 2 * 24 * 60 * 60 * 1000
+			jest.advanceTimersByTime(twoDays)
+			// a direction that is used stays longer
+			expect(await store.getLIDForPN(pair.pn)).toBe(pair.lid)
+			jest.advanceTimersByTime(twoDays)
+			delete data['900_reverse']
+			await store.storeLIDPNMappings([pair])
+			expect(data['900_reverse']).toBe('111')
+		})
+
 		it('invokes onMappingUpdate only for new or changed pairs and preserves hosted domains', async () => {
 			const received: LIDMapping[] = []
 			const data: Record<string, string> = {}

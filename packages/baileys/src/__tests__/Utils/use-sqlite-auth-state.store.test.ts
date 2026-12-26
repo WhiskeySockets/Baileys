@@ -158,6 +158,17 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 		await expect(insert([other])).rejects.toBeDefined()
 	})
 
+	it('refuses new members of an account that was closed while the store is open', async () => {
+		const store = await openStore()
+		const account = await store.account('a')
+		account.close()
+		await expect(memberInsert(account.state.keys)!([{ pnUser: '111', lidUser: '222' }])).rejects.toThrow(
+			/auth state is closed/
+		)
+		expect(await (await store.account('a')).state.keys.get('lid-mapping', ['111'])).toEqual({})
+		store.close()
+	})
+
 	it('falls back to get and set on SQLite builds without JSON or with a wrapped store', async () => {
 		const Database = await loadDriver(driver)
 		useDatabase(
@@ -457,6 +468,9 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 			await expect(during(async () => a.state.keys.clear!())).rejects.toThrow(refusal)
 			expect(await firstByteOf(a, 'p')).toBeUndefined()
 
+			const insert = memberInsert(a.state.keys)!
+			await expect(during(() => insert([{ pnUser: '111', lidUser: '222' }]))).rejects.toThrow(refusal)
+
 			// another account, or a change that failed, is no reason to refuse
 			await during(() => saveSession(b, 'p', 3))
 			expect(await firstByteOf(a, 'p')).toBe(1)
@@ -742,41 +756,48 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 
 		// better-sqlite3 runs its own COMMIT and ROLLBACK, which a test can't make fail
 		const itBuiltIn = driver === 'better-sqlite3' ? it.skip : it
-		itBuiltIn('end the store when a change could not be undone, and a new store works', async () => {
-			let failsNow = false
-			class Faulty extends (await loadDriver(driver)) {
-				override exec(sql: string) {
-					if (failsNow && sql === 'COMMIT') throw new Error('disk I/O error')
-					if (failsNow && sql === 'ROLLBACK') throw new Error('no rollback')
-					return super.exec(sql)
+		itBuiltIn.each(['a record', 'new members'])(
+			'end the store when %s could not be undone, and a new store works',
+			async kind => {
+				let failsNow = false
+				class Faulty extends (await loadDriver(driver)) {
+					override exec(sql: string) {
+						if (failsNow && sql === 'COMMIT') throw new Error('disk I/O error')
+						if (failsNow && sql === 'ROLLBACK') throw new Error('no rollback')
+						return super.exec(sql)
+					}
 				}
-			}
-			useDatabase(Faulty)
-			const store = await openStore()
-			const [a, b] = [await store.account('a'), await store.account('b')]
-			await saveSession(b, 'p', 1)
-			failsNow = true
-			await expect(saveSession(a, 'p', 2)).rejects.toThrow('disk I/O error')
-			failsNow = false
-			const refusal = /could not be undone.*openSqliteAuthStore\(\)/
-			await expect(saveSession(b, 'p', 3)).rejects.toThrow(refusal)
-			await expect(b.saveCreds()).rejects.toThrow(refusal)
-			await expect(store.account('c')).rejects.toThrow(refusal)
+				useDatabase(Faulty)
+				const store = await openStore()
+				const [a, b] = [await store.account('a'), await store.account('b')]
+				await saveSession(b, 'p', 1)
+				failsNow = true
+				const saving =
+					kind === 'a record'
+						? saveSession(a, 'p', 2)
+						: memberInsert(a.state.keys)!([{ pnUser: '111', lidUser: '222' }])
+				await expect(saving).rejects.toThrow('disk I/O error')
+				failsNow = false
+				const refusal = /could not be undone.*openSqliteAuthStore\(\)/
+				await expect(saveSession(b, 'p', 3)).rejects.toThrow(refusal)
+				await expect(b.saveCreds()).rejects.toThrow(refusal)
+				await expect(store.account('c')).rejects.toThrow(refusal)
 
-			// the file is free at once, also before the old store is closed
-			const again = await openStore()
-			const fresh = await again.account('b')
-			expect(await firstByteOf(fresh, 'p')).toBe(1)
-			await saveSession(fresh, 'p', 4)
-			b.close()
-			store.close()
-			store.close()
-			again.close()
-			const last = await openStore()
-			expect(await firstByteOf(await last.account('b'), 'p')).toBe(4)
-			expect(await firstByteOf(await last.account('a'), 'p')).toBeUndefined()
-			last.close()
-		})
+				// the file is free at once, also before the old store is closed
+				const again = await openStore()
+				const fresh = await again.account('b')
+				expect(await firstByteOf(fresh, 'p')).toBe(1)
+				await saveSession(fresh, 'p', 4)
+				b.close()
+				store.close()
+				store.close()
+				again.close()
+				const last = await openStore()
+				expect(await firstByteOf(await last.account('b'), 'p')).toBe(4)
+				expect(await firstByteOf(await last.account('a'), 'p')).toBeUndefined()
+				last.close()
+			}
+		)
 	})
 
 	describe('importAccount()', () => {
