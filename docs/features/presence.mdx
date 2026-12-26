@@ -24,7 +24,7 @@ sock.ev.on('presence.update', ({ id, presences }) => {
 })
 ```
 
-`id` is the chat. `presences` has only the people who changed, by JID. In a group, add each update to what you already know instead of replacing it.
+`id` is the chat. `presences` has only the people who changed, by JID. In a group, add each update to what you already know instead of replacing it. Each entry has these fields:
 
 | Field | Meaning |
 |---|---|
