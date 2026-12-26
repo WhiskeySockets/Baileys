@@ -61,7 +61,6 @@ import {
 import { parseAccountDisclosures, parseDisappearingMode, withDisappearingMode } from '../Utils/account-notifications'
 import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import { applyAppStatePage, requestAppStateKeys } from '../Utils/app-state'
-import { parseQuickReplies } from '../Utils/quick-replies'
 import { isBotJid } from '../Utils/bot-message'
 import { makeBoundedLRU } from '../Utils/bounded-lru'
 import {
@@ -89,6 +88,7 @@ import {
 	refusalCode
 } from '../Utils/privacy-exceptions'
 import processMessage from '../Utils/process-message'
+import { parseQuickReplies } from '../Utils/quick-replies'
 import { buildTcTokenFromJid, readTcToken } from '../Utils/tc-token-utils'
 import { TtlCache } from '../Utils/ttl-cache'
 import { normalizeUserJid } from '../Utils/user-jid'
