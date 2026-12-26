@@ -1,13 +1,13 @@
 {
 	"abprops": {
-		"revision": 1060740457,
+		"revision": 1060799209,
 		"source": "live",
-		"fullRevision": 1060740457
+		"fullRevision": 1060799209
 	},
 	"binary": {
-		"revision": 1060740457,
+		"revision": 1060799209,
 		"source": "live",
-		"fullRevision": 1060740457
+		"fullRevision": 1060799209
 	},
 	"media": {
 		"revision": 1057172481,
@@ -15,12 +15,12 @@
 		"fullRevision": 1057172481
 	},
 	"mex": {
-		"revision": 1060740457,
+		"revision": 1060799209,
 		"source": "live",
 		"fullRevision": 1057172481
 	},
 	"wam": {
-		"revision": 1060740457,
+		"revision": 1060799209,
 		"source": "live",
 		"fullRevision": 1057172481
 	}
