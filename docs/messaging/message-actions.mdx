@@ -9,6 +9,21 @@ Beyond sending new messages, Baileys gives you methods to manage the lifecycle o
 
 Pass the `key` of the message you want to remove inside a `delete` content object. This removes the message for all participants in the chat.
 
+<div className="wa-pictures">
+  <Frame caption="Deleted message">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/deleted/android-light.webp" alt="The notice that a message was deleted" width="360" height="68" />
+        <img className="hidden dark:block" src="/images/messages/deleted/android-dark.webp" alt="The notice that a message was deleted" width="360" height="68" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/deleted/web-light.webp" alt="The notice that a message was deleted" width="440" height="59" />
+        <img className="hidden dark:block" src="/images/messages/deleted/web-dark.webp" alt="The notice that a message was deleted" width="440" height="59" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 const msg = await sock.sendMessage(jid, { text: 'hello world' })
 await sock.sendMessage(jid, { delete: msg!.key })
@@ -21,6 +36,21 @@ To delete a message only for yourself (not for other participants), use `sock.ch
 ## Edit a message
 
 Pass the updated content along with the `edit` field set to the key of the original message. You can include any editable content type in the same call.
+
+<div className="wa-pictures">
+  <Frame caption="Edited message">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/edited/android-light.webp" alt="A message with the Edited label" width="360" height="65" />
+        <img className="hidden dark:block" src="/images/messages/edited/android-dark.webp" alt="A message with the Edited label" width="360" height="65" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/edited/web-light.webp" alt="A message with the Edited label" width="440" height="56" />
+        <img className="hidden dark:block" src="/images/messages/edited/web-dark.webp" alt="A message with the Edited label" width="440" height="56" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 const sent = await sock.sendMessage(jid, { text: 'hello world' })
@@ -36,6 +66,21 @@ Baileys sends the edit as a `protocolMessage` of type `MESSAGE_EDIT`. To receive
 ### Edit only a caption
 
 `editCaption` changes the caption of a photo, video or document you sent. The file is not uploaded again. Set `mediaType` to `'image'`, `'video'` or `'document'`.
+
+<div className="wa-pictures">
+  <Frame caption="Edited caption">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/edited-video-caption/android-light.webp" alt="A video with a new caption and the Edited label" width="360" height="212" />
+        <img className="hidden dark:block" src="/images/messages/edited-video-caption/android-dark.webp" alt="A video with a new caption and the Edited label" width="360" height="212" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/edited-video-caption/web-light.webp" alt="A video with a new caption and the Edited label" width="440" height="244" />
+        <img className="hidden dark:block" src="/images/messages/edited-video-caption/web-dark.webp" alt="A video with a new caption and the Edited label" width="440" height="244" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 const photo = await sock.sendMessage(jid, { image: { url: './photo.jpg' }, caption: 'Our new shop' })

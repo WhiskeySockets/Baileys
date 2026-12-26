@@ -138,6 +138,21 @@ O WhatsApp analisa as coleções antes que os clientes as vejam; `reviewStatus` 
 
 Envie um produto de um catálogo como mensagem com `product`. `productId` é o ID dele no catálogo, `businessOwnerJid` é a conta dona do catálogo e `priceAmount1000` é o preço vezes 1000.
 
+<div className="wa-pictures">
+  <Frame caption="Produto">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/product/android-light.webp" alt="Um produto com a foto, o nome, o preço, um texto e um botão para ver" width="360" height="336" />
+        <img className="hidden dark:block" src="/images/messages/product/android-dark.webp" alt="Um produto com a foto, o nome, o preço, um texto e um botão para ver" width="360" height="336" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/product/web-light.webp" alt="Um produto com a foto, o nome, o preço, um texto e um botão para ver" width="440" height="399" />
+        <img className="hidden dark:block" src="/images/messages/product/web-dark.webp" alt="Um produto com a foto, o nome, o preço, um texto e um botão para ver" width="440" height="399" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
   product: {

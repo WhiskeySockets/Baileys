@@ -154,6 +154,21 @@ await sock.sendMessage(jid, {
 
 `pix_key` mostra o nome e a chave, com um botão que copia a chave. É o que o WhatsApp envia quando alguém compartilha a própria chave Pix. O Android mostra a chave em conversas e grupos, mas deixa o `body` de fora.
 
+<div className="wa-pictures">
+  <Frame caption="Chave Pix">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/pix-key/android-light.webp" alt="Uma chave Pix com o nome da loja e um botão que a copia" width="360" height="159" />
+        <img className="hidden dark:block" src="/images/messages/pix-key/android-dark.webp" alt="Uma chave Pix com o nome da loja e um botão que a copia" width="360" height="159" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/pix-key/web-light.webp" alt="Uma chave Pix com o nome da loja e um botão que a copia" width="440" height="186" />
+        <img className="hidden dark:block" src="/images/messages/pix-key/web-dark.webp" alt="Uma chave Pix com o nome da loja e um botão que a copia" width="440" height="186" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
 	interactive: {
@@ -175,6 +190,33 @@ await sock.sendMessage(jid, {
 ## Enviar um pedido
 
 `review_and_pay` mostra um pedido. O Baileys soma os itens, o imposto e o frete, e tira o desconto. O total aqui é R$ 49,90.
+
+<div className="wa-pictures">
+  <Frame caption="Pedido">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/review-and-pay/android-light.webp" alt="Um pedido com os itens, o total e um botão que o abre" width="360" height="319" />
+        <img className="hidden dark:block" src="/images/messages/review-and-pay/android-dark.webp" alt="Um pedido com os itens, o total e um botão que o abre" width="360" height="319" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/review-and-pay/web-light.webp" alt="Um pedido com os itens, o total e um botão que o abre" width="440" height="241" />
+        <img className="hidden dark:block" src="/images/messages/review-and-pay/web-dark.webp" alt="Um pedido com os itens, o total e um botão que o abre" width="440" height="241" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Só o valor">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/review-and-pay-total/android-light.webp" alt="Uma cobrança só com o total e um botão que a abre" width="360" height="279" />
+        <img className="hidden dark:block" src="/images/messages/review-and-pay-total/android-dark.webp" alt="Uma cobrança só com o total e um botão que a abre" width="360" height="279" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/review-and-pay-total/web-light.webp" alt="Uma cobrança só com o total e um botão que a abre" width="440" height="240" />
+        <img className="hidden dark:block" src="/images/messages/review-and-pay-total/web-dark.webp" alt="Uma cobrança só com o total e um botão que a abre" width="440" height="240" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -242,6 +284,21 @@ Com um provedor de pagamento como Razorpay, PayU ou Cashfree, crie uma página d
 
 `order_status` muda um pedido que você enviou com `review_and_pay`. Use o mesmo `referenceId`.
 
+<div className="wa-pictures">
+  <Frame caption="Atualização do pedido">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/order-status/android-light.webp" alt="Um pedido e, abaixo, uma resposta que diz que ele foi pago e enviado" width="360" height="417" />
+        <img className="hidden dark:block" src="/images/messages/order-status/android-dark.webp" alt="Um pedido e, abaixo, uma resposta que diz que ele foi pago e enviado" width="360" height="417" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/order-status/web-light.webp" alt="Um pedido e, abaixo, uma resposta que diz que ele foi pago e enviado" width="440" height="383" />
+        <img className="hidden dark:block" src="/images/messages/order-status/web-dark.webp" alt="Um pedido e, abaixo, uma resposta que diz que ele foi pago e enviado" width="440" height="383" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
 	interactive: {
@@ -269,6 +326,21 @@ O pagamento fica `pending` (pendente), `captured` (pago) ou `failed` (falhou). S
 ## Lembrar alguém de um pagamento
 
 `payment_reminder` mostra um botão que abre a sua página. As contas que já têm o cartão de lembrete do WhatsApp também veem o título, o valor e a data como você escrever. As outras veem só o `body` e o botão, então escreva o valor e a data ali também.
+
+<div className="wa-pictures">
+  <Frame caption="Lembrete de pagamento">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/payment-reminder/android-light.webp" alt="Um lembrete com um botão para pagar" width="360" height="116" />
+        <img className="hidden dark:block" src="/images/messages/payment-reminder/android-dark.webp" alt="Um lembrete com um botão para pagar" width="360" height="116" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/payment-reminder/web-light.webp" alt="Um lembrete com um botão para pagar" width="440" height="112" />
+        <img className="hidden dark:block" src="/images/messages/payment-reminder/web-dark.webp" alt="Um lembrete com um botão para pagar" width="440" height="112" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, {

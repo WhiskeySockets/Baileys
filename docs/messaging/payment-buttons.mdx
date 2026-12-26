@@ -154,6 +154,21 @@ await sock.sendMessage(jid, {
 
 `pix_key` shows the name and the key, with a button that copies the key. It is what WhatsApp sends when someone shares their Pix key. Android shows it in chats and groups, but leaves out `body`.
 
+<div className="wa-pictures">
+  <Frame caption="Pix key">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/pix-key/android-light.webp" alt="A Pix key with the name of the shop and a button that copies it" width="360" height="159" />
+        <img className="hidden dark:block" src="/images/messages/pix-key/android-dark.webp" alt="A Pix key with the name of the shop and a button that copies it" width="360" height="159" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/pix-key/web-light.webp" alt="A Pix key with the name of the shop and a button that copies it" width="440" height="186" />
+        <img className="hidden dark:block" src="/images/messages/pix-key/web-dark.webp" alt="A Pix key with the name of the shop and a button that copies it" width="440" height="186" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
 	interactive: {
@@ -175,6 +190,33 @@ await sock.sendMessage(jid, {
 ## Send an order
 
 `review_and_pay` shows an order. Baileys adds up the items, the tax and the shipping, and takes off the discount. The total here is R$ 49.90.
+
+<div className="wa-pictures">
+  <Frame caption="Order">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/review-and-pay/android-light.webp" alt="An order with its items, the total and a button that opens it" width="360" height="319" />
+        <img className="hidden dark:block" src="/images/messages/review-and-pay/android-dark.webp" alt="An order with its items, the total and a button that opens it" width="360" height="319" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/review-and-pay/web-light.webp" alt="An order with its items, the total and a button that opens it" width="440" height="241" />
+        <img className="hidden dark:block" src="/images/messages/review-and-pay/web-dark.webp" alt="An order with its items, the total and a button that opens it" width="440" height="241" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Amount only">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/review-and-pay-total/android-light.webp" alt="A payment request with only a total and a button that opens it" width="360" height="279" />
+        <img className="hidden dark:block" src="/images/messages/review-and-pay-total/android-dark.webp" alt="A payment request with only a total and a button that opens it" width="360" height="279" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/review-and-pay-total/web-light.webp" alt="A payment request with only a total and a button that opens it" width="440" height="240" />
+        <img className="hidden dark:block" src="/images/messages/review-and-pay-total/web-dark.webp" alt="A payment request with only a total and a button that opens it" width="440" height="240" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -242,6 +284,21 @@ With a payment provider such as Razorpay, PayU or Cashfree, create a payment pag
 
 `order_status` changes an order you sent with `review_and_pay`. Use the same `referenceId`.
 
+<div className="wa-pictures">
+  <Frame caption="Order update">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/order-status/android-light.webp" alt="An order, and below it a reply that says it was paid and shipped" width="360" height="417" />
+        <img className="hidden dark:block" src="/images/messages/order-status/android-dark.webp" alt="An order, and below it a reply that says it was paid and shipped" width="360" height="417" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/order-status/web-light.webp" alt="An order, and below it a reply that says it was paid and shipped" width="440" height="383" />
+        <img className="hidden dark:block" src="/images/messages/order-status/web-dark.webp" alt="An order, and below it a reply that says it was paid and shipped" width="440" height="383" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
 	interactive: {
@@ -269,6 +326,21 @@ The payment is `pending`, `captured` (paid) or `failed`. If the order is in the 
 ## Remind someone of a payment
 
 `payment_reminder` shows a button that opens your page. Accounts that have WhatsApp's reminder card also see the title, the amount and the date as you write them. Everyone else sees only `body` and the button, so write the amount and the date there too.
+
+<div className="wa-pictures">
+  <Frame caption="Payment reminder">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/payment-reminder/android-light.webp" alt="A reminder with a Pay now button" width="360" height="116" />
+        <img className="hidden dark:block" src="/images/messages/payment-reminder/android-dark.webp" alt="A reminder with a Pay now button" width="360" height="116" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/payment-reminder/web-light.webp" alt="A reminder with a Pay now button" width="440" height="112" />
+        <img className="hidden dark:block" src="/images/messages/payment-reminder/web-dark.webp" alt="A reminder with a Pay now button" width="440" height="112" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, {

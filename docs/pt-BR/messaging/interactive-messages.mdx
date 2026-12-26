@@ -13,6 +13,21 @@ O WhatsApp criou mensagens interativas para contas comerciais, e cada cliente ap
 
 `interactive` com `nativeFlow` envia uma `interactiveMessage`. É o formato que o WhatsApp usa nas mensagens comerciais atuais.
 
+<div className="wa-pictures">
+  <Frame caption="Respostas rápidas">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/quick-replies/android-light.webp" alt="Uma pergunta com dois botões de resposta" width="360" height="195" />
+        <img className="hidden dark:block" src="/images/messages/quick-replies/android-dark.webp" alt="Uma pergunta com dois botões de resposta" width="360" height="195" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/quick-replies/web-light.webp" alt="Uma pergunta com dois botões de resposta" width="440" height="192" />
+        <img className="hidden dark:block" src="/images/messages/quick-replies/web-dark.webp" alt="Uma pergunta com dois botões de resposta" width="440" height="192" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
 	interactive: {
@@ -30,6 +45,33 @@ await sock.sendMessage(jid, {
 ```
 
 Botões de ação abrem um link, iniciam uma ligação ou copiam um código. Eles não enviam resposta.
+
+<div className="wa-pictures">
+  <Frame caption="Botão de link">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/cta-url/android-light.webp" alt="Uma mensagem com um botão que abre um link" width="360" height="109" />
+        <img className="hidden dark:block" src="/images/messages/cta-url/android-dark.webp" alt="Uma mensagem com um botão que abre um link" width="360" height="109" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/cta-url/web-light.webp" alt="Uma mensagem com um botão que abre um link" width="440" height="115" />
+        <img className="hidden dark:block" src="/images/messages/cta-url/web-dark.webp" alt="Uma mensagem com um botão que abre um link" width="440" height="115" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Botão de ligação">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/cta-call/android-light.webp" alt="Uma mensagem com um botão que inicia uma ligação" width="360" height="109" />
+        <img className="hidden dark:block" src="/images/messages/cta-call/android-dark.webp" alt="Uma mensagem com um botão que inicia uma ligação" width="360" height="109" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/cta-call/web-light.webp" alt="Uma mensagem com um botão que inicia uma ligação" width="440" height="115" />
+        <img className="hidden dark:block" src="/images/messages/cta-call/web-dark.webp" alt="Uma mensagem com um botão que inicia uma ligação" width="440" height="115" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -56,6 +98,21 @@ Por padrão (`copyButtonFormat: 'auto'`), o Baileys resolve isso automaticamente
 - **Celulares principais** (do destinatário e o seu próprio celular principal): uma mensagem `cta_copy` só de texto sai como um cartão nativo `limited_time_offer` de cópia (sem precisar de mídia no cabeçalho — aparece e copia nativamente no Android comum, no Android Business e no iPhone); uma mensagem `cta_copy` com mídia no cabeçalho (`image`, `video` ou `document`) sai envolvida em `documentWithCaptionMessage`.
 - **Dispositivos conectados** (como WhatsApp Web e Windows): recebem a `interactiveMessage` sem envelope com `cta_copy`, então a cópia em um clique funciona tanto para contas normais quanto para contas Business.
 
+<div className="wa-pictures">
+  <Frame caption="Botão de copiar código">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/copy-code-auto/android-light.webp" alt="Um código de desconto com um botão que o copia" width="360" height="146" />
+        <img className="hidden dark:block" src="/images/messages/copy-code-auto/android-dark.webp" alt="Um código de desconto com um botão que o copia" width="360" height="146" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/copy-code-auto/web-light.webp" alt="Um código de desconto com um botão que o copia" width="440" height="143" />
+        <img className="hidden dark:block" src="/images/messages/copy-code-auto/web-dark.webp" alt="Um código de desconto com um botão que o copia" width="440" height="143" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
 	interactive: {
@@ -69,9 +126,41 @@ await sock.sendMessage(jid, {
 })
 ```
 
-Inclua o código também no texto da mensagem (por exemplo, `Your code: SAVE10`) para que o destinatário sempre consiga ler e copiar manualmente em qualquer cliente. Você também pode enviar um cartão `limited_time_offer` diretamente (com contagem regressiva ou URL opcional) via `nativeFlow.limitedTimeOffer`.
+Inclua o código também no texto da mensagem (por exemplo, `Your code: SAVE10`) para que o destinatário sempre consiga ler e copiar manualmente em qualquer cliente. Para dar um título e uma data de término ao código, envie um [botão de oferta](#botões-de-oferta).
 
-Um cartão de oferta tem o título `text` e, ao ser tocado, copia `copyCode` ou abre `url`. Se você definir os dois, vale o `copyCode`. `expirationTime` é opcional e aceita uma `Date` ou milissegundos Unix:
+Você pode trocar a estratégia automática por dispositivo usando `nativeFlow.copyButtonFormat`:
+
+- `'auto'` (padrão): ajuste por dispositivo em conversas 1:1 (`limited_time_offer` em celulares para só texto, `documentWithCaptionMessage` para cabeçalho com mídia, `cta_copy` sem envelope no Web); `interactiveMessage` sem envelope em grupos.
+- `'offer'`: envia `cta_copy` só de texto como cartão `limited_time_offer` para todos os dispositivos (aparece e copia no Android comum, Android Business, iPhone e Mac; o WhatsApp Web não exibe cartões de oferta).
+- `'wrapped'`: envolve a `interactiveMessage` em `documentWithCaptionMessage` para todos os dispositivos. Aparece e copia no iPhone, no WhatsApp para Mac, no Android Business e (com mídia no cabeçalho) no Android comum, mas o WhatsApp Web não consegue carregar mensagens de native flow com envelope.
+- `'interactive'`: envia a `interactiveMessage` sem envelope e sem alterações para todos os dispositivos (para contas Enterprise verificadas ou públicos que usam apenas Web).
+
+### Botões de oferta
+
+Um botão de oferta mostra o nome de uma oferta e copia o código dela quando alguém toca nele. Defina-o com `limitedTimeOffer`, ao lado de `buttons`. Você pode combiná-lo com botões de link, como "Shop now" aqui:
+
+<div className="wa-pictures">
+  <Frame caption="Botão de oferta">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/limited-time-offer/android-light.webp" alt="Uma oferta com um botão de link e um botão que copia o código" width="360" height="165" />
+        <img className="hidden dark:block" src="/images/messages/limited-time-offer/android-dark.webp" alt="Uma oferta com um botão de link e um botão que copia o código" width="360" height="165" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/limited-time-offer/web-light.webp" alt="Uma oferta com um botão de link e um botão que copia o código" width="440" height="164" />
+        <img className="hidden dark:block" src="/images/messages/limited-time-offer/web-dark.webp" alt="Uma oferta com um botão de link e um botão que copia o código" width="440" height="164" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Oferta com link">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/limited-time-offer-link/android-light.webp" alt="Uma oferta que mostra um link em vez de um código" width="360" height="169" />
+        <img className="hidden dark:block" src="/images/messages/limited-time-offer-link/android-dark.webp" alt="Uma oferta que mostra um link em vez de um código" width="360" height="169" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -89,16 +178,50 @@ await sock.sendMessage(jid, {
 })
 ```
 
-Você pode trocar a estratégia automática por dispositivo usando `nativeFlow.copyButtonFormat`:
+- `text` é o nome da oferta.
+- `copyCode` é o código a copiar. Você pode passar `url` no lugar dele, para abrir uma página. Se você definir os dois, vale o `copyCode`.
+- `expirationTime` é opcional e aceita uma `Date` ou milissegundos Unix.
 
-- `'auto'` (padrão): ajuste por dispositivo em conversas 1:1 (`limited_time_offer` em celulares para só texto, `documentWithCaptionMessage` para cabeçalho com mídia, `cta_copy` sem envelope no Web); `interactiveMessage` sem envelope em grupos.
-- `'offer'`: envia `cta_copy` só de texto como cartão `limited_time_offer` para todos os dispositivos (aparece e copia no Android comum, Android Business, iPhone e Mac; o WhatsApp Web não exibe cartões de oferta).
-- `'wrapped'`: envolve a `interactiveMessage` em `documentWithCaptionMessage` para todos os dispositivos. Aparece e copia no iPhone, no WhatsApp para Mac, no Android Business e (com mídia no cabeçalho) no Android comum, mas o WhatsApp Web não consegue carregar mensagens de native flow com envelope.
-- `'interactive'`: envia a `interactiveMessage` sem envelope e sem alterações para todos os dispositivos (para contas Enterprise verificadas ou públicos que usam apenas Web).
+O WhatsApp Web não mostra ofertas. Em conversas individuais, o Baileys envia a ele um botão comum: de copiar para um código, ou de link para um link. Se a mensagem tiver respostas rápidas ou já tiver três botões, o Baileys coloca o código ou o link no texto.
 
 ### Mídia no cabeçalho
 
 O cabeçalho pode levar uma imagem, um vídeo ou um documento. O Baileys faz o upload como qualquer outra mídia.
+
+<div className="wa-pictures">
+  <Frame caption="Imagem acima dos botões">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/header-image/android-light.webp" alt="Uma foto acima do texto e de um botão de link" width="360" height="303" />
+        <img className="hidden dark:block" src="/images/messages/header-image/android-dark.webp" alt="Uma foto acima do texto e de um botão de link" width="360" height="303" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/header-image/web-light.webp" alt="Uma foto acima do texto e de um botão de link" width="440" height="366" />
+        <img className="hidden dark:block" src="/images/messages/header-image/web-dark.webp" alt="Uma foto acima do texto e de um botão de link" width="440" height="366" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Vídeo acima dos botões">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/header-video/web-light.webp" alt="Um vídeo acima do texto e de um botão de link" width="440" height="304" />
+        <img className="hidden dark:block" src="/images/messages/header-video/web-dark.webp" alt="Um vídeo acima do texto e de um botão de link" width="440" height="304" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Documento acima dos botões">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/header-document/android-light.webp" alt="Um PDF acima do texto e de um botão de link" width="360" height="148" />
+        <img className="hidden dark:block" src="/images/messages/header-document/android-dark.webp" alt="Um PDF acima do texto e de um botão de link" width="360" height="148" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/header-document/web-light.webp" alt="Um PDF acima do texto e de um botão de link" width="440" height="184" />
+        <img className="hidden dark:block" src="/images/messages/header-document/web-dark.webp" alt="Um PDF acima do texto e de um botão de link" width="440" height="184" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -124,7 +247,7 @@ const button = { name: 'review_and_pay', buttonParamsJson: JSON.stringify(params
 const sameButton = { name: 'review_and_pay', params }
 ```
 
-Os botões tipados `single_select` e `send_location` continuam funcionando, mas o iPhone e o WhatsApp Web não os mostram. Prefira [Listas](#listas) para um menu e `requestLocation` para pedir a localização.
+Os botões tipados `single_select` e `send_location` continuam funcionando, mas o iPhone e o WhatsApp Web não os mostram. Prefira [Listas](#listas) para um menu. Para pedir a localização, escreva em uma mensagem de texto: o [`requestLocation`](/pt-BR/messaging/sending-messages#localização) também não aparece em todos os aplicativos.
 
 ### Pedidos e pagamentos
 
@@ -158,6 +281,21 @@ A própria mensagem não diz qual `bizMode` você escolheu. O Baileys se lembra 
 
 Um carrossel é uma fileira horizontal de cartões. Cada cartão precisa de um cabeçalho com imagem ou vídeo e de botões próprios (incluindo `quick_reply`, `cta_url` ou `cta_copy`).
 
+<div className="wa-pictures">
+  <Frame caption="Carrossel">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/carousel/android-light.webp" alt="Uma fileira de cartões, cada um com uma foto e um botão" width="360" height="311" />
+        <img className="hidden dark:block" src="/images/messages/carousel/android-dark.webp" alt="Uma fileira de cartões, cada um com uma foto e um botão" width="360" height="311" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/carousel/web-light.webp" alt="Uma fileira de cartões, cada um com uma foto e um botão" width="440" height="300" />
+        <img className="hidden dark:block" src="/images/messages/carousel/web-dark.webp" alt="Uma fileira de cartões, cada um com uma foto e um botão" width="440" height="300" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
 	interactive: {
@@ -185,6 +323,33 @@ Carrosséis aparecem no Android, no iPhone e no WhatsApp Web, inclusive com bot�
 ## Formulários
 
 Um formulário faz até três etapas de perguntas na própria conversa. A pessoa toca num botão, responde uma etapa de cada vez e envia tudo numa mensagem só. O formulário inteiro vai na mensagem, então você não precisa de uma conta comercial na Meta nem de um ID de formulário.
+
+<div className="wa-pictures">
+  <Frame caption="Formulário">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/form/android-light.webp" alt="Uma pergunta com um botão para dar uma opinião" width="360" height="97" />
+        <img className="hidden dark:block" src="/images/messages/form/android-dark.webp" alt="Uma pergunta com um botão para dar uma opinião" width="360" height="97" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/form/web-light.webp" alt="Uma pergunta com um botão para dar uma opinião" width="440" height="112" />
+        <img className="hidden dark:block" src="/images/messages/form/web-dark.webp" alt="Uma pergunta com um botão para dar uma opinião" width="440" height="112" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Formulário aberto">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/form/android-light-open.webp" alt="A primeira de três etapas, uma pergunta com três respostas para escolher" width="360" height="349" />
+        <img className="hidden dark:block" src="/images/messages/form/android-dark-open.webp" alt="A primeira de três etapas, uma pergunta com três respostas para escolher" width="360" height="349" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/form/web-light-open.webp" alt="A primeira de três etapas, uma pergunta com três respostas para escolher" width="454" height="264" />
+        <img className="hidden dark:block" src="/images/messages/form/web-dark-open.webp" alt="A primeira de três etapas, uma pergunta com três respostas para escolher" width="454" height="264" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -271,6 +436,33 @@ Um formulário não é um WhatsApp Flow. Os Flows são o botão `galaxy_message`
 No Baileys 7.2.4, o WhatsApp não entregava listas enviadas com `type="single_select"`. O Baileys agora envia toda lista com `type="product_list"` e sem atributos de hospedagem, o que aparece no Android comum, Android Business, iPhone, WhatsApp Web e WhatsApp para Mac. Use `list` para menus em vez de um native flow `single_select`.
 </Warning>
 
+<div className="wa-pictures">
+  <Frame caption="Lista">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/list/android-light.webp" alt="Uma pergunta com um botão que abre a lista" width="360" height="146" />
+        <img className="hidden dark:block" src="/images/messages/list/android-dark.webp" alt="Uma pergunta com um botão que abre a lista" width="360" height="146" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/list/web-light.webp" alt="Uma pergunta com um botão que abre a lista" width="440" height="127" />
+        <img className="hidden dark:block" src="/images/messages/list/web-dark.webp" alt="Uma pergunta com um botão que abre a lista" width="440" height="127" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Lista aberta">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/list/android-light-open.webp" alt="A lista aberta com três linhas para escolher" width="360" height="405" />
+        <img className="hidden dark:block" src="/images/messages/list/android-dark-open.webp" alt="A lista aberta com três linhas para escolher" width="360" height="405" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/list/web-light-open.webp" alt="A lista aberta com três linhas para escolher" width="440" height="341" />
+        <img className="hidden dark:block" src="/images/messages/list/web-dark-open.webp" alt="A lista aberta com três linhas para escolher" width="440" height="341" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
 	list: {
@@ -295,6 +487,21 @@ await sock.sendMessage(jid, {
 
 `replyButtons` é um atalho para respostas rápidas de native flow. O Baileys envia como uma `interactiveMessage`, então aparece em todos os clientes.
 
+<div className="wa-pictures">
+  <Frame caption="Botões de resposta">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/reply-buttons/android-light.webp" alt="Uma pergunta com rodapé e dois botões de resposta" width="360" height="169" />
+        <img className="hidden dark:block" src="/images/messages/reply-buttons/android-dark.webp" alt="Uma pergunta com rodapé e dois botões de resposta" width="360" height="169" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/reply-buttons/web-light.webp" alt="Uma pergunta com rodapé e dois botões de resposta" width="440" height="187" />
+        <img className="hidden dark:block" src="/images/messages/reply-buttons/web-dark.webp" alt="Uma pergunta com rodapé e dois botões de resposta" width="440" height="187" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
 	replyButtons: {
@@ -318,7 +525,7 @@ Os toques nesses botões chegam como `templateButtonReplyMessage`, como qualquer
 O Baileys ainda envia estes tipos, mas alguns ou todos os aplicativos não os mostram quando vêm de um dispositivo conectado:
 
 - **`template` (`templateMessage`)**: o WhatsApp só mostra templates que o servidor marca com um nó `<hsm>`, adicionado para remetentes da API oficial do WhatsApp Business. Prefira `interactive` ou `replyButtons`.
-- **Botões `single_select` e `send_location`**: o WhatsApp Web pede para abrir o celular, e o iPhone os oculta. Prefira `list` para menus e `requestLocation` para uma localização.
+- **Botões `single_select` e `send_location`**: o WhatsApp Web pede para abrir o celular, e o iPhone os oculta. Prefira `list` para menus e peça a localização em uma mensagem de texto.
 
 Conteúdo `buttonsMessage` cru é recusado com erro 400, como na 7.2.4, e as funções obsoletas `buildButtonsMessage` e `buildReplyButtons` sempre lançam erro. Use `replyButtons` ou `interactive`.
 
@@ -327,6 +534,29 @@ O recebimento e a leitura de respostas de todos esses tipos continuam funcionand
 ## Leia a resposta
 
 As respostas chegam em `messages.upsert` como qualquer outra mensagem. `getInteractiveResponse` converte todos os tipos de resposta para um formato só.
+
+<div className="wa-pictures">
+  <Frame caption="Resposta às respostas rápidas">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/quick-reply-response/android-light.webp" alt="Uma pergunta com dois botões de resposta e a resposta que a cita" width="360" height="297" />
+        <img className="hidden dark:block" src="/images/messages/quick-reply-response/android-dark.webp" alt="Uma pergunta com dois botões de resposta e a resposta que a cita" width="360" height="297" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/quick-reply-response/web-light.webp" alt="Uma pergunta com dois botões de resposta e a resposta que a cita" width="440" height="305" />
+        <img className="hidden dark:block" src="/images/messages/quick-reply-response/web-dark.webp" alt="Uma pergunta com dois botões de resposta e a resposta que a cita" width="440" height="305" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Resposta a uma lista">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/list-response/web-light.webp" alt="Uma pergunta com um botão de lista e a linha escolhida, que a cita" width="440" height="259" />
+        <img className="hidden dark:block" src="/images/messages/list-response/web-dark.webp" alt="Uma pergunta com um botão de lista e a linha escolhida, que a cita" width="440" height="259" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 import { getInteractiveResponse } from 'baileys'
@@ -406,7 +636,7 @@ O WhatsApp Desktop para Windows roda o WhatsApp Web e tem o mesmo comportamento.
 |---|---|---|---|---|---|
 | Respostas rápidas (`quick_reply`, `replyButtons`) | Aparece | Aparece | Aparece | Aparece | Aparece |
 | `cta_url` | Aparece | Aparece | Aparece | Aparece | Aparece |
-| `cta_call` | Aparece (clicar não faz nada no navegador) | Aparece | Aparece | Aparece | Aparece |
+| `cta_call` | Aparece (o clique abre uma janela em vez de ligar) | Aparece | Aparece | Aparece | Aparece |
 | `cta_copy` (padrão `'auto'`, só texto, 1:1) | Aparece e copia | Aparece e copia (botão de oferta) | Aparece e copia (botão de oferta) | Aparece e copia (botão de oferta) | Oculto (use um botão `cta_copy` com `copyButtonFormat: 'offer'` para Mac) |
 | `cta_copy` (padrão `'auto'`, com mídia no cabeçalho, 1:1) | Aparece e copia | Aparece e copia | Aparece e copia | Aparece e copia | Oculto (use um botão `cta_copy` com `copyButtonFormat: 'wrapped'` para Mac) |
 | `cta_copy` (`copyButtonFormat: 'offer'`, só texto) | Não exibe cartão | Aparece e copia | Aparece e copia | Aparece e copia | Aparece e copia |
@@ -416,7 +646,7 @@ O WhatsApp Desktop para Windows roda o WhatsApp Web e tem o mesmo comportamento.
 | Mistura de respostas rápidas e botões CTA | Não aparece | Aparece | Aparece | Aparece | Aparece |
 | Flows `cta_catalog`, `catalog_message`, pedido, pagamento, reserva, cadastro, formulário e `galaxy_message` | Aparece quando os parâmetros batem e o flow está ativado | Depende dos parâmetros e flags do flow | Depende dos parâmetros e flags do flow | Depende dos parâmetros e flags do flow | Depende dos parâmetros e flags do flow |
 | `template` | Não aparece | Não aparece | Não aparece | Não aparece | Não aparece |
-| `single_select` | Pede para abrir o celular | Não verificado | Não verificado | Oculto | Não verificado |
+| `single_select` | Pede para abrir o celular | Aparece | Não verificado | Oculto | Não verificado |
 | `send_location` | Pede para abrir o celular | Oculto | Não verificado | Oculto | Não verificado |
 | `buttonsMessage` cru | Recusado (400) | Recusado (400) | Recusado (400) | Recusado (400) | Recusado (400) |
 | Respostas (todos os tipos) | Aparece | Aparece | Aparece | Aparece | Aparece |
