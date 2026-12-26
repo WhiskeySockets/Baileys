@@ -352,6 +352,30 @@ describe('pairs that are saved in turn', () => {
 		}
 	)
 
+	it('are found with the newer pair of a transaction by whoever asks before their turn', async () => {
+		keepBusy()
+		const added = add([pair(100, 901), pair(101, 902)])
+		await storeKeys.transaction(() => store.storeLIDPNMappings([pair('100:3', 903)]), 'app')
+		expect(await store.getLIDForPN('100@s.whatsapp.net', { useUSync: false })).toBe('903@lid')
+		expect(rows).not.toHaveProperty('101')
+		await added
+	})
+
+	it('are waited for by whoever asks for the newer pair of a transaction before it is saved again', async () => {
+		const goOn: (() => void)[] = []
+		beforeSave = () => new Promise(resolve => goOn.push(resolve))
+		const saved = saveNow([pair(100, 901)])
+		await nextPass()
+		await storeKeys.transaction(() => store.storeLIDPNMappings([pair(100, 902)]), 'app')
+		goOn[0]!()
+		while (goOn.length < 2) await nextPass()
+		const found = store.getPNForLID('902@lid')
+		for (let i = 0; i < 3; i++) await nextPass()
+		goOn[1]!()
+		expect(await found).toBe('100:0@s.whatsapp.net')
+		await saved
+	})
+
 	it('are all saved if a newer pair makes a list longer than one save', async () => {
 		keepBusy()
 		const added = add(pairs(100, 1_024))
