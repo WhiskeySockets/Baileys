@@ -70,6 +70,7 @@ export function makeCacheableSignalKeyStore(
 	_cache?: CacheStore
 ): SignalKeyStore {
 	const cache: CacheStore = _cache ?? new SignalKeyCache(DEFAULT_CACHE_TTLS.SIGNAL_STORE)
+	const localCache = cache instanceof SignalKeyCache && !_cache ? cache : undefined
 
 	const cacheLocks = makeLockManager()
 	/** goes up when records leave the cache, so a read that began before doesn't put an old value back */
@@ -79,64 +80,57 @@ export function makeCacheableSignalKeyStore(
 		return `${type}.${id}`
 	}
 
+	// Count queued writes too. A read that starts just after set() must wait for that write.
+	let pendingWrites = 0
+
+	const visitCache = async <T extends keyof SignalDataTypeMap>(
+		type: T,
+		ids: string[],
+		visit: (id: string, item: SignalDataTypeMap[T] | null | undefined) => ReturnType<CacheStore['set']>
+	) => {
+		// An upload checks hundreds of IDs twice. In the built-in cache both the lookup
+		// and the visitor's cache update are synchronous. No writer can start between them.
+		if (localCache && type === 'pre-key' && ids.length > 1 && pendingWrites === 0) {
+			for (const id of ids) void visit(id, localCache.get<SignalDataTypeMap[T]>(getUniqueId(type, id)))
+			return
+		}
+
+		await Promise.all(
+			ids.map(id =>
+				cacheLocks.withLock({ namespace: type, id }, async () =>
+					visit(id, await cache.get<SignalDataTypeMap[T]>(getUniqueId(type, id)))
+				)
+			)
+		)
+	}
+
 	return {
 		async get(type, ids) {
 			const data: { [_: string]: SignalDataTypeMap[typeof type] } = {}
 			const idsToFetch: string[] = []
-
-			// Per-record locking for the read path. The lock scope is just the
-			// cache `get` — point reads on distinct records proceed in parallel.
-			await Promise.all(
-				ids.map(id =>
-					cacheLocks.withLock({ namespace: type, id }, async () => {
-						const item = (await cache.get<SignalDataTypeMap[typeof type]>(getUniqueId(type, id))) as any
-						// `null` is the SignalDataSet delete sentinel. A cached
-						// `null` (from a previous `set({ type: { id: null } })`)
-						// must be treated as a miss for the read API, which
-						// returns "absent" by omitting the id — not "present
-						// with value null". Without this filter `get` would
-						// surface tombstones to libsignal.
-						if (typeof item !== 'undefined' && item !== null) {
-							data[id] = item
-						} else {
-							idsToFetch.push(id)
-						}
-					})
-				)
-			)
+			await visitCache(type, ids, (id, item) => {
+				// null is the store's delete sentinel and counts as a cache miss.
+				if (item === undefined || item === null) idsToFetch.push(id)
+				else data[id] = item
+			})
 
 			if (idsToFetch.length) {
 				logger?.trace({ items: idsToFetch.length }, 'loading from store')
 				const removalsBefore = removals
 				const fetched = await store.get(type, idsToFetch)
-				// Populate cache + result under per-record locks so a concurrent
-				// `set` cannot race with this fetched value being written back.
-				await Promise.all(
-					idsToFetch.map(id =>
-						cacheLocks.withLock({ namespace: type, id }, async () => {
-							// Re-check the cache after reacquiring the lock. A
-							// concurrent `set()` may have committed a newer
-							// value while we were outside the lock running
-							// `store.get()`. Without this we'd overwrite the
-							// fresh write with the older fetched value and
-							// return stale data.
-							const current = (await cache.get<SignalDataTypeMap[typeof type]>(getUniqueId(type, id))) as any
-							if (typeof current !== 'undefined') {
-								if (current !== null) data[id] = current
-								return
-							}
+				// The store read may have overlapped a write. Recheck both the locks and
+				// the cache so a stale result never replaces a newer cached value.
+				await visitCache(type, idsToFetch, (id, current) => {
+					if (current !== undefined) {
+						if (current !== null) data[id] = current
+						return
+					}
 
-							const item = fetched[id]
-							if (item !== null && item !== undefined) {
-								data[id] = item
-								// what left the cache in the meantime can be newer than this, or deleted
-								if (removals !== removalsBefore) return
-								// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-								await cache.set(getUniqueId(type, id), item as SignalDataTypeMap[keyof SignalDataTypeMap])
-							}
-						})
-					)
-				)
+					const item = fetched[id]
+					if (item === undefined || item === null) return
+					data[id] = item
+					if (removals === removalsBefore) return cache.set(getUniqueId(type, id), item)
+				})
 			}
 
 			return data
@@ -153,7 +147,7 @@ export function makeCacheableSignalKeyStore(
 				}
 			}
 
-			await cacheLocks.withLocks(refs, async () => {
+			const write = cacheLocks.withLocks(refs, async () => {
 				// Durable store FIRST. If it throws, nobody knows what was
 				// saved: a connection can be lost after the save. So the
 				// records leave the cache, and the next `get` asks the store.
@@ -187,6 +181,13 @@ export function makeCacheableSignalKeyStore(
 
 				logger?.trace({ keys: updated }, 'updated cache after durable write')
 			})
+
+			pendingWrites++
+			try {
+				await write
+			} finally {
+				pendingWrites--
+			}
 		},
 		async clear() {
 			// when this fails, nothing is deleted
