@@ -151,7 +151,9 @@ const describeVerdict = ({ worse, better, total, problems, isBroken }, { parts, 
 		.filter(Boolean)
 		.join(', ')
 	if (!isBroken && conclusion === 'success') {
-		return better.length + worse.length ? numbers : `No measurable change in ${count(total, 'result')}`
+		return better.length + worse.length
+			? `Benchmarks: ${numbers}`
+			: `Benchmarks: no measurable change in ${count(total, 'result')}`
 	}
 
 	const failed = new Set(problems.filter(({ side }) => side === 'head').map(({ name }) => name)).size
@@ -163,7 +165,7 @@ const describeVerdict = ({ worse, better, total, problems, isBroken }, { parts, 
 				: failed
 					? `${count(failed, 'case')} failed`
 					: 'the run failed'
-	return `Incomplete: ${reason}.${total ? ` The others: ${numbers}` : ' Nothing was compared'}`
+	return `Benchmarks incomplete: ${reason}.${total ? ` The others: ${numbers}` : ' Nothing was compared'}`
 }
 
 /**
@@ -194,7 +196,7 @@ export const makeComment = ({ parts, byPart, commits, run }) => {
 
 	return [
 		MARKER,
-		`**Benchmarks: ${describeVerdict(compared, { parts, missing, conclusion: run.conclusion })}**`,
+		`**${describeVerdict(compared, { parts, missing, conclusion: run.conclusion })}**`,
 		'',
 		...(missing.length ? [`Failed: ${missing.join('; ')}.`, ''] : []),
 		...listProblems('Failed or without all numbers', 'head'),

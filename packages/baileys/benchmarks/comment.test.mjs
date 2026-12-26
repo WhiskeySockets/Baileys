@@ -99,7 +99,7 @@ const withPart = file => [file, ...parts.slice(1).map(() => zip(JSON.stringify(n
 test('a run without changes says so, and names the commits and the run', async () => {
 	const { method, path, lines, body } = await post()
 	assert.deepEqual([method, path], ['POST', '/repos/owner/name/issues/12/comments'])
-	assert.deepEqual(lines.slice(0, 2), [MARKER, `**Benchmarks: No measurable change in ${parts.length} results**`])
+	assert.deepEqual(lines.slice(0, 2), [MARKER, `**Benchmarks: no measurable change in ${parts.length} results**`])
 	assert.match(body, /at \[`a{10}`\][^\n]*into \[`b{10}`\]/)
 	assert.match(body, /\[Full report\]\(https:\/\/github\.com\/WhiskeySockets\/Baileys\/actions\/runs\/7\)/)
 	assert.doesNotMatch(body, /1\.2\.3|\| What/)
@@ -135,19 +135,19 @@ test('a measurement that is missing is never "no change"', async () => {
 	const { lines, body } = await post({ run: { conclusion: 'failure' }, files: withPart(Buffer.from('')) })
 	assert.equal(
 		lines[1],
-		`**Benchmarks: Incomplete: 1 of ${parts.length} measurements failed. The others: ${parts.length - 1} unchanged**`
+		`**Benchmarks incomplete: 1 of ${parts.length} measurements failed. The others: ${parts.length - 1} unchanged**`
 	)
 	assert.match(body, new RegExp(`Failed: ${parts[0].name}\\.`))
-	assert.doesNotMatch(body, /No measurable change/)
+	assert.doesNotMatch(body, /no measurable change/)
 })
 
 test('a run that failed or was cancelled is incomplete, also with all numbers or with none', async () => {
 	const verdict = async options => (await post(options)).lines[1]
-	assert.match(await verdict({ run: { conclusion: 'failure' } }), /Incomplete: the run failed\. The others/)
-	assert.match(await verdict({ run: { conclusion: 'cancelled' } }), /Incomplete: the run was cancelled\./)
+	assert.match(await verdict({ run: { conclusion: 'failure' } }), /incomplete: the run failed\. The others/)
+	assert.match(await verdict({ run: { conclusion: 'cancelled' } }), /incomplete: the run was cancelled\./)
 	assert.match(
 		await verdict({ run: { conclusion: 'failure' }, files: [] }),
-		new RegExp(`Incomplete: ${parts.length} of ${parts.length} measurements failed\\. Nothing was compared`)
+		new RegExp(`incomplete: ${parts.length} of ${parts.length} measurements failed\\. Nothing was compared`)
 	)
 })
 
@@ -157,7 +157,7 @@ test('a case that fails is named, without its message', async () => {
 		run: { conclusion: 'failure' },
 		files: withPart(zip(JSON.stringify(numbers({ head }))))
 	})
-	assert.match(lines[1], /Incomplete: 1 case failed\./)
+	assert.match(lines[1], /incomplete: 1 case failed\./)
 	assert.match(body, /Failed or without all numbers: `socket: receive 100 messages \(SQLite\)` \(Node\)\./)
 	assert.doesNotMatch(body, /everyone|<img|evil/)
 })
@@ -167,19 +167,19 @@ test('a case that only fails on the base is no failure', async () => {
 	const failing = { results: {}, errors: { [NAME]: 'not a function' } }
 	Object.assign(broken.runtimes.node.sides, { base: failing, again: failing })
 	const { lines, body } = await post({ files: withPart(zip(JSON.stringify(broken))) })
-	assert.match(lines[1], /No measurable change/)
+	assert.match(lines[1], /no measurable change/)
 	assert.match(body, /Not compared, because the base has no numbers: `socket/)
 })
 
 test('numbers of an earlier attempt with another base are missing', async () => {
 	const files = withPart(zip(JSON.stringify(numbers({ commits: `${OLD}..${HEAD}` }))))
-	assert.match((await post({ files })).lines[1], /Incomplete: 1 of/)
+	assert.match((await post({ files })).lines[1], /incomplete: 1 of/)
 })
 
 test('numbers of another commit are not used', async () => {
 	const files = withPart(zip(JSON.stringify(numbers({ commits: `${BASE}..${OLD}` }))))
 	const { lines, body } = await post({ files })
-	assert.match(lines[1], /Incomplete: 1 of/)
+	assert.match(lines[1], /incomplete: 1 of/)
 	assert.doesNotMatch(body, /cccc/)
 })
 
@@ -278,7 +278,7 @@ test('an artifact that announces too much is not downloaded', async () => {
 		size_in_bytes: index ? 1 : 1e9
 	}))
 	const { log, lines } = await post({ files, artifacts })
-	assert.match(lines[1], /Incomplete: 1 of/)
+	assert.match(lines[1], /incomplete: 1 of/)
 	assert.match(log[0], /too large/)
 })
 

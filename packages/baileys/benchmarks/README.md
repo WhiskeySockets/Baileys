@@ -9,8 +9,8 @@ The **Benchmarks** workflow measures each pull request and writes the result int
 The first line is the result:
 
 - **3 better, 1 worse, 62 unchanged** counts single results: one number, for one case, on Node or Bun. _Unchanged_ means that no change could be told from the noise.
-- **No measurable change** means that all of them are unchanged.
-- **Incomplete** means that a job or a case failed. The comment names it. What is missing can be better or worse.
+- **no measurable change** means that all of them are unchanged.
+- **incomplete** means that a job or a case failed. The comment names it. What is missing can be better or worse.
 
 The table has only what changed, worse first and the largest change on top. Below it are the two commits that were compared. While a new run is going, the comment still shows the last one, so look at the commit. _Full report_ opens the run with all numbers, the noise and the messages of cases that failed.
 
