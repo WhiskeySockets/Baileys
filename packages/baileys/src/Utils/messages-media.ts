@@ -1382,6 +1382,16 @@ export type UploadParams = {
 // host kept sendMessage pending forever and the next host was never tried.
 const DEFAULT_UPLOAD_IDLE_TIMEOUT_MS = 60_000
 
+/** Where a redirect leads. Throws if the address is broken or goes from https to http, which browsers refuse too. */
+const getUploadRedirect = (location: string, from: string) => {
+	const to = new URL(location, from)
+	if (new URL(from).protocol === 'https:' && to.protocol !== 'https:') {
+		throw new Error('Upload redirect is not allowed')
+	}
+
+	return to.toString()
+}
+
 /**
  * Uploads a file without loading it into memory. Works on Node.js and Bun.
  *
@@ -1424,10 +1434,11 @@ export const uploadWithNodeHttp = async (
 					res.resume() // Consume response to free resources
 					let newUrl: string
 					try {
-						newUrl = new URL(res.headers.location, url).toString()
+						newUrl = getUploadRedirect(res.headers.location, url)
 					} catch (error) {
 						// nothing catches what this callback throws
 						reject(error)
+						req.destroy()
 						return
 					}
 
@@ -1503,7 +1514,7 @@ const uploadWithDispatcher = async (
 		const { location } = response.headers
 		if (response.status >= 300 && response.status < 400 && typeof location === 'string') {
 			response.body.resume()
-			const newUrl = new URL(location, url).toString()
+			const newUrl = getUploadRedirect(location, url)
 			return await uploadWithDispatcher(
 				{
 					url: newUrl,
