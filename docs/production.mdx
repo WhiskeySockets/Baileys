@@ -70,7 +70,7 @@ Alert on `401`, `403`, `411` and `440`. They all need a person to look. See [Str
 ### Give Baileys your messages and group metadata
 
 - **`getMessage`** returns a message you stored. Baileys uses it when a recipient asks for a retry and the message is no longer in memory, for example after a restart. Without it, that recipient can stay on "Waiting for this message".
-- **`cachedGroupMetadata`** returns the participants of a group. Without it, every group send fetches them from WhatsApp, which leads to rate limits.
+- **`cachedGroupMetadata`** returns the participants of a group. Without it, Baileys keeps them in memory itself, but has to ask WhatsApp again after every reconnect. With many groups, that leads to rate limits.
 
 Both are covered in [Socket configuration](/concepts/socket-config#message-reliability).
 

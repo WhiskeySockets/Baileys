@@ -60,7 +60,7 @@ Um **LIDJID** (Linked Identity Jabber Identifier, em `@lid`) é um identificador
 
 ## Por que estou sendo limitado ou banido ao enviar para grupos?
 
-Toda chamada `sendMessage` para um grupo busca a lista de participantes para criptografar para cada membro. Sem cache, isso atinge o rate limit rapidamente. Forneça um callback `cachedGroupMetadata` na configuração do socket:
+O Baileys precisa da lista de participantes de um grupo para criptografar para cada membro. Ele guarda a lista em memória enquanto a conexão está aberta, mas a busca de novo depois de uma reconexão e depois de cada mudança no grupo. Com muitos grupos, isso pode atingir o rate limit. Forneça um callback `cachedGroupMetadata` na configuração do socket:
 
 ```ts
 import NodeCache from '@cacheable/node-cache'

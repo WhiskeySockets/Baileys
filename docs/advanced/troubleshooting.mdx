@@ -114,7 +114,7 @@ Most Baileys problems fall into a small set of categories: connection handling, 
   </Accordion>
 
   <Accordion title="Group messages failing or being slow">
-    Sending to a group requires Baileys to fetch the group's participant list to build the encryption envelope. If you do not cache this metadata, Baileys makes a live request to WhatsApp for every message — which is slow and can trigger rate limits.
+    Sending to a group requires Baileys to fetch the group's participant list to build the encryption envelope. Baileys keeps the list in memory, but makes a live request to WhatsApp for the first message after a reconnect or a change in the group. With many groups, that is slow and can trigger rate limits.
 
     Set `cachedGroupMetadata` in your `SocketConfig` and keep the cache warm by listening to group events:
 

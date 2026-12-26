@@ -160,6 +160,7 @@ import { USyncQuery, USyncUser } from '../WAUSync'
 import { deviceCacheKey, matchesDeviceRoster, refusedCompanionRosters } from './device-cache'
 import { groupDistributionHash } from './group-distribution'
 import { makeGroupSenderKeys } from './group-sender-keys'
+import { makeKnownGroups } from './known-groups'
 import { makeNewsletterSocket } from './newsletter'
 
 const { AssociationType } = proto.MessageAssociation
@@ -471,6 +472,7 @@ export const makeMessagesSocket = (
 		})
 	/** Serializes writes to userDevicesCache across USync refresh and device-notification handling. */
 	const devicesMutex = makeMutex()
+	const knownGroups = makeKnownGroups(sock)
 	// Created only after a mismatch. A group stays stale until a refresh succeeds, with one attempt a minute.
 	let groupRefresh: LRUCache<string, { stale: boolean; notBefore: number }> | undefined
 
@@ -1623,6 +1625,7 @@ export const makeMessagesSocket = (
 		await (async () => {
 			const associationType = message.messageContextInfo?.messageAssociation?.associationType
 			let distributionHash: string | undefined
+			let usedKnownGroup = false
 			let refreshing: { stale: boolean } | undefined
 			const trackParentAck = !isRetryResend && !additionalAttributes?.edit && !newsletterMutation
 			if (isNewsletter) {
@@ -1808,6 +1811,15 @@ export const makeMessagesSocket = (
 					useUserDevicesCache = false
 				}
 
+				const canCompareDevices =
+					isGroup &&
+					!!meLid &&
+					trackParentAck &&
+					!additionalAttributes?.phash &&
+					!groupStatus &&
+					!invokedBotJid &&
+					!hasGroupStatusWrapper(message)
+
 				// both finish before a failure ends our turn, as the second one can replace the sender key
 				const [groupResult, memoryResult] = await Promise.allSettled([
 					(async () => {
@@ -1819,7 +1831,11 @@ export const makeMessagesSocket = (
 						if (groupData && Array.isArray(groupData?.participants)) {
 							logger.trace({ jid, participants: groupData.participants.length }, 'using cached group metadata')
 						} else if (!isStatus) {
-							groupData = await groupMetadata(jid) // TODO: start storing group participant list + addr mode in Signal & stop relying on this
+							// a list from an earlier message is used only when the ack can tell that it is out of date
+							const fresh = !!groupDirectReceivers || !useCachedGroupMetadata || !canCompareDevices
+							const { metadata, shared } = await knownGroups.get(jid, fresh)
+							groupData = metadata
+							usedKnownGroup = shared
 						}
 
 						return groupData
@@ -2091,14 +2107,9 @@ export const makeMessagesSocket = (
 
 					const groupAddressingMode = additionalAttributes?.['addressing_mode'] || groupData?.addressingMode || 'lid'
 					if (
-						config.detectGroupDistributionMismatch &&
-						isGroup &&
+						(config.detectGroupDistributionMismatch || usedKnownGroup) &&
+						canCompareDevices &&
 						meLid &&
-						trackParentAck &&
-						!additionalAttributes?.phash &&
-						!groupStatus &&
-						!invokedBotJid &&
-						!hasGroupStatusWrapper(message) &&
 						!participantsList.some(jid => isJidMetaAI(jid) || isJidBot(jid))
 					) {
 						distributionHash = groupDistributionHash(devices, meLid)
@@ -2980,7 +2991,10 @@ export const makeMessagesSocket = (
 				) {
 					groupRefresh ??= makeBoundedLRU(1024)
 					groupRefresh.set(jid, { stale: true, notBefore: groupRefresh.get(jid)?.notBefore ?? 0 })
-					ev.emit('messages.distribution-mismatch', { key: { remoteJid: jid, id, fromMe: true } })
+					knownGroups.forget(jid)
+					if (config.detectGroupDistributionMismatch) {
+						ev.emit('messages.distribution-mismatch', { key: { remoteJid: jid, id, fromMe: true } })
+					}
 				}
 			}
 		})

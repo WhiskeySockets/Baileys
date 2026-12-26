@@ -329,6 +329,10 @@ Um `CacheStore` para [mensagens programadas](/pt-BR/concepts/events#mensagens-pr
 
 ### `cachedGroupMetadata`
 
+Um callback que retorna o `GroupMetadata` em cache para um JID, ou `undefined` quando você não o tem. O Baileys precisa da lista de participantes de um grupo para cada mensagem que envia nele.
+
+Sem esse callback, o Baileys busca a lista na sua primeira mensagem para o grupo. Ele guarda a lista em memória e a busca de novo depois de qualquer mudança no grupo, depois de uma reconexão e depois de uma hora. Edições, status de grupo, grupos com um bot e o grupo de avisos de uma comunidade ainda fazem uma requisição por mensagem. Com o seu próprio cache você também evita essas requisições e a que vem depois de uma reconexão, mas precisa mantê-lo atualizado.
+
 ```typescript
 import NodeCache from '@cacheable/node-cache'
 import type { GroupMetadata } from 'baileys'
