@@ -1,3 +1,4 @@
+import { md5 } from '../Utils/crypto'
 import {
 	type BinaryNode,
 	type FullJid,
@@ -17,6 +18,12 @@ export const deviceCacheKey = ({ user, server }: FullJid) =>
 
 export const matchesDeviceRoster = (key: string, devices: FullJid[]) =>
 	Array.isArray(devices) && devices.every(device => device && deviceCacheKey(device) === key)
+
+/** The hash that stands for a contact in some notifications (WAWebApiContact.getContactHash) */
+export const contactHash = (user: string) =>
+	Buffer.from(md5(Buffer.from(`${user}WA_ADD_NOTIF`)))
+		.subarray(0, 3)
+		.toString('base64')
 
 /** An IQ-wide 406 identifies removed devices only for an all-companion request (WAWebManageE2ESessionsJob). */
 export function refusedCompanionRosters(
