@@ -120,11 +120,12 @@ describe('PairCache', () => {
 	it('finds all others after a sweep that pauses in between', () => {
 		const cache = makeCache(60)
 		for (let k = 1; k <= 5_000; k++) cache.set(`pn:${k}`, String(k))
-		jest.advanceTimersByTime(50_000)
+		// before the shared timer sweeps, which would have to pause too
+		jest.advanceTimersByTime(20_000)
 		for (let k = 1; k <= 5_000; k += 2) cache.get(`pn:${k}`)
 		const budget = { remaining: 100 }
 		let pauses = 0
-		const sweep = cache.expire(performance.now() + 15_000, budget)
+		const sweep = cache.expire(performance.now() + 45_000, budget)
 		while (!sweep.next().done) {
 			budget.remaining = 100
 			// changes in a pause
