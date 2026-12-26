@@ -318,6 +318,25 @@ describe('member lists of many accounts at once', () => {
 		}
 	)
 
+	it('that are slow to save do not hold up a message from a member who was known before', async () => {
+		const list = members(1, 100)
+		const member = list[7]!
+		const { sock, store, receive, acked, messages } = makeClient()
+		const peer = await makePeer(member.lid, sock)
+		await sock.learnLIDMappings([member])
+		store.saving = false
+		const saving = gate()
+		store.beforeSave = () => saving.opened
+		await nextPass()
+		await receive(added(list))
+		await until(() => store.saving)
+		await receive(await peer.write('hello', { participant: member.lid, addressing_mode: 'lid' }))
+		await until(() => messages().some(({ message }) => message?.conversation === 'hello'))
+		expect(acked()).toBe(false)
+		saving.open()
+		await until(acked)
+	})
+
 	it('are saved if the app moves sessions itself and looks up the pairs that are being saved', async () => {
 		const list = members(1, 256)
 		const { sock, receive, acked, saved } = makeClient()

@@ -460,7 +460,20 @@ export class LIDMappingStore {
 		// saving needs locks that a transaction can hold
 		if (this.keys.isInTransaction()) return save(pairs)
 		this.backlog ??= new PairBacklog(save)
+		if (this.mappingCache.size) pairs = this.backlog.withoutSaved(pairs, this.isSaved)
+		if (!pairs.length) return Promise.resolve()
 		return inTurn ? this.backlog.add(pairs) : this.backlog.saveNow(pairs)
+	}
+
+	private readonly isSaved = ({ pn, lid }: LIDMapping) => {
+		const pnUser = jidDecode(pn)?.user
+		const lidUser = this.mappingCache.get(`pn:${pnUser}`)
+		return (
+			!!lidUser &&
+			lidUser === jidDecode(lid)?.user &&
+			this.mappingCache.get(`lid:${lidUser}`) === pnUser &&
+			this.mappingCache.get(`failed:${pnUser}`) !== lidUser
+		)
 	}
 
 	private get isSaving() {

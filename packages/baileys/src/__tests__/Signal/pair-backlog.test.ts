@@ -144,7 +144,78 @@ describe('pairs that are saved in turn', () => {
 		// the rest is not touched for one that waits
 		expect(await store.getPNForLID('901250@lid')).toBe('1250:0@s.whatsapp.net')
 		expect(reads).toBeLessThan(2 * list.length)
+		// it is gone from its list, so that is gone through once more at most
+		reads = 0
+		await store.getPNForLID('901250@lid')
+		expect(reads).toBeLessThan(2 * 1_024)
 		await added
+	})
+
+	it.each([true, false])('do not hold up who asks for one that was saved before, in turn: %s', async inTurn => {
+		await store.storeLIDPNMappings([pair(100, 900)])
+		let end!: () => void
+		beforeSave = () => new Promise(resolve => (end = resolve))
+		const learn = inTurn ? add : saveNow
+		const first = learn([pair(100, 900), pair(101, 901)])
+		for (let i = 0; i < 5; i++) await nextPass()
+		const second = learn([pair(100, 900), pair(102, 902)])
+		expect(await store.getPNForLID('900@lid')).toBe('100:0@s.whatsapp.net')
+		// nothing is left to save here
+		await learn([pair(100, 900)])
+		end()
+		await first
+		for (let i = 0; i < 5; i++) await nextPass()
+		end()
+		await second
+		expect(saves).toEqual([[pair(101, 901)], [pair(102, 902)]])
+	})
+
+	it('that were saved before still replace a pair that waits or comes before them in the list', async () => {
+		await store.storeLIDPNMappings([pair(100, 900), pair(200, 800)])
+		keepBusy()
+		const older = add([pair(100, 901)])
+		const newer = add([pair(100, 900), pair('200:3', 801), pair(200, 800)])
+		expect(await store.getLIDForPN('100@s.whatsapp.net', { useUSync: false })).toBe('900@lid')
+		await Promise.all([older, newer])
+		expect(rows).toMatchObject({ 100: '900', '900_reverse': '100', 200: '800', '800_reverse': '200' })
+	})
+
+	it('that were saved before still replace a pair that is being saved', async () => {
+		await store.storeLIDPNMappings([pair(100, 900)])
+		let end!: () => void
+		beforeSave = () => new Promise(resolve => (end = resolve))
+		const older = saveNow([pair(100, 901)])
+		for (let i = 0; i < 5; i++) await nextPass()
+		beforeSave = undefined
+		const newer = saveNow([pair(100, 900)])
+		end()
+		await Promise.all([older, newer])
+		expect(rows).toEqual({ 100: '900', '900_reverse': '100' })
+	})
+
+	it('are saved again after a save that may have gone through only in part', async () => {
+		await store.storeLIDPNMappings([pair(100, 900)])
+		jest.spyOn(storeKeys, 'transaction').mockRejectedValueOnce(new Error('connection lost'))
+		await expect(saveNow([pair(100, 901)])).rejects.toThrow('connection lost')
+		rows['901_reverse'] = '100'
+		expect(await store.getPNForLID('901@lid')).toBe('100:0@s.whatsapp.net')
+		await saveNow([pair(100, 901)])
+		expect(rows[100]).toBe('901')
+	})
+
+	it('are waited for by who asks for them, but not the saves after that', async () => {
+		const ends: (() => void)[] = []
+		beforeSave = () => new Promise(resolve => ends.push(resolve))
+		const first = saveNow([pair(101, 901)])
+		const second = saveNow([pair(102, 902)])
+		const found = store.getPNForLID('901@lid')
+		for (let i = 0; i < 5; i++) await nextPass()
+		ends[0]!()
+		expect(await found).toBe('101:0@s.whatsapp.net')
+		expect(rows).not.toHaveProperty('102')
+		for (let i = 0; i < 5; i++) await nextPass()
+		ends[1]!()
+		await Promise.all([first, second])
 	})
 
 	it('are saved in parts, with a pass of the event loop between them, also for who asks for all of them', async () => {

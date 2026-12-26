@@ -19,9 +19,10 @@ type List = {
 
 const isPlain = (jid: string) => /^\d+@(?:s\.whatsapp\.net|lid)$/.test(jid)
 const toPlain = (jid: string) =>
-	`${jidDecode(jid)?.user}@${isLidUser(jid) || isHostedLidUser(jid) ? 'lid' : 's.whatsapp.net'}`
+	isPlain(jid) ? jid : `${jidDecode(jid)?.user}@${isLidUser(jid) || isHostedLidUser(jid) ? 'lid' : 's.whatsapp.net'}`
 
-const usersOf = (pairs: LIDMapping[]) => new Set(pairs.flatMap(({ pn, lid }) => [pn, lid]))
+const usersOf = (pairs: LIDMapping[]) => new Set(pairs.flatMap(({ pn, lid }) => [toPlain(pn), toPlain(lid)]))
+const usersIn = (list: List) => (list.users ??= usersOf(list.pairs))
 const haveCommon = (a: Set<string>, b: Set<string>) => {
 	const [small, large] = a.size < b.size ? [a, b] : [b, a]
 	for (const user of small) if (large.has(user)) return true
@@ -38,8 +39,8 @@ const inSave = new AsyncLocalStorage<{ backlog: PairBacklog; isDone: boolean }>(
 export class PairBacklog {
 	private waiting: List[] = []
 	private isTakingTurns = false
-	/** Who the pairs that are being saved are about. The saves run one after the other, so the last pair of a user wins. */
-	private readonly saving = new Set<Set<string>>()
+	/** Who each save is about, and its end. The saves run one after the other, so the last pair of a user wins. */
+	private readonly saving = new Map<Set<string>, Promise<void>>()
 	private lastSave: Promise<void> = Promise.resolve()
 	private isClosed = false
 
@@ -47,6 +48,17 @@ export class PairBacklog {
 
 	get isEmpty() {
 		return !this.waiting.length && !this.saving.size
+	}
+
+	/**
+	 * Leaves out what is saved already, so that nobody waits for it. Such a pair stays if something else about the same
+	 * people still has to be saved, as the last one wins.
+	 */
+	withoutSaved(pairs: LIDMapping[], isSaved: (pair: LIDMapping) => boolean) {
+		const others = pairs.filter(pair => !isSaved(pair))
+		if (others.length === pairs.length) return pairs
+		const open = [usersOf(others), ...this.waiting.map(usersIn), ...this.saving.keys()]
+		return pairs.filter(({ pn, lid }) => open.some(users => users.has(toPlain(pn)) || users.has(toPlain(lid))))
 	}
 
 	/** Saves the pairs now, and before them what waits for the same users. */
@@ -78,7 +90,7 @@ export class PairBacklog {
 		if (this.isEmpty || (save?.backlog === this && !save.isDone)) return
 		const wanted = new Set(jids.map(toPlain))
 		const isWanted = ({ pn, lid }: LIDMapping) => wanted.has(pn) || wanted.has(lid)
-		const hasWanted = (list: List) => haveCommon((list.users ??= usersOf(list.pairs)), wanted)
+		const hasWanted = (list: List) => haveCommon(usersIn(list), wanted)
 		// what shares a user with a wanted pair is saved with it, so the last pair of a user wins
 		for (let size = 0; size < wanted.size; ) {
 			size = wanted.size
@@ -101,7 +113,9 @@ export class PairBacklog {
 			this.waiting = this.waiting.filter(({ pairs }) => pairs.length)
 		}
 
-		if ([...this.saving].some(users => haveCommon(users, wanted))) return this.lastSave
+		let last: Promise<void> | undefined
+		for (const [users, end] of this.saving) if (haveCommon(users, wanted)) last = end
+		return last
 	}
 
 	/** Forgets what waits for a turn. */
@@ -131,7 +145,6 @@ export class PairBacklog {
 
 	private saveAll(pairs: LIDMapping[]) {
 		const users = usersOf(pairs)
-		this.saving.add(users)
 		const save = { backlog: this as PairBacklog, isDone: false }
 		const saved = this.lastSave
 			.then(async () => {
@@ -143,6 +156,7 @@ export class PairBacklog {
 			.finally(() => (save.isDone = true))
 		// whoever added the pairs gets the error
 		this.lastSave = saved.catch(() => {}).then(() => void this.saving.delete(users))
+		this.saving.set(users, this.lastSave)
 		return saved
 	}
 }
