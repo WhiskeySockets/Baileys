@@ -420,9 +420,16 @@ describe('downloadContentFromMessage ranges', () => {
 		}
 	})
 
-	it('rejects a file with a damaged end', async () => {
-		// a changed byte changes the same byte of the next block, here the length of the padding
-		const damage = (file: Buffer) => void (file[95]! ^= 0x80)
+	// 100 bytes have 12 bytes of padding. A changed byte changes the same byte of the next block, here one of them.
+	it.each(Array.from({ length: 12 }, (_, i) => i))('rejects a file with byte %i of its padding damaged', async i => {
+		const damage = (file: Buffer) => void (file[84 + i]! ^= 1)
+		for (const range of [{ endByte: 1000 }, { endByte: 100 }, { startByte: 90, endByte: 1000 }]) {
+			await expect(downloadRange(range, 1000, plain, damage)).rejects.toThrow('Media file is truncated or malformed')
+		}
+	})
+
+	it.each([0, 17, 255])('rejects a file with a padding length of %i', async length => {
+		const damage = (file: Buffer) => void (file[95]! ^= 12 ^ length)
 		await expect(downloadRange({ endByte: 1000 }, 1000, plain, damage)).rejects.toThrow(
 			'Media file is truncated or malformed'
 		)

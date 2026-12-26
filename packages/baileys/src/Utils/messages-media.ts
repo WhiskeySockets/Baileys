@@ -1323,7 +1323,8 @@ export const downloadEncryptedContent = async (
 
 				if (lastBlock.length && remainingBytes.length === MEDIA_MAC_LENGTH) {
 					const padding = lastBlock[AES_CHUNK_SIZE - 1]!
-					if (padding < 1 || padding > AES_CHUNK_SIZE) {
+					const isValid = padding >= 1 && padding <= AES_CHUNK_SIZE
+					if (!isValid || lastBlock.subarray(-padding).some(byte => byte !== padding)) {
 						throw new Boom('Media file is truncated or malformed', { statusCode: 400 })
 					}
 
