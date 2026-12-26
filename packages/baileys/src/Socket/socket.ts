@@ -775,7 +775,7 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 	})
 
-	let lastDateRecv: Date | undefined
+	let lastReceivedAt: number | undefined
 	let epoch = 1
 	let keepAliveReq: NodeJS.Timeout
 	let keepAliveGeneration = 0
@@ -1133,8 +1133,7 @@ export const makeSocket = (config: SocketConfig) => {
 	}
 
 	const handleFrame = (frame: Uint8Array | BinaryNode) => {
-		// reset ping timeout
-		lastDateRecv = new Date()
+		lastReceivedAt = Date.now()
 
 		if (!(frame instanceof Uint8Array)) {
 			noteOfflineStanza(frame)
@@ -1174,6 +1173,8 @@ export const makeSocket = (config: SocketConfig) => {
 	}
 
 	const onMessageReceived = async (data: Buffer) => {
+		// A frame can still be waiting for decoding when the keep-alive runs.
+		lastReceivedAt = Date.now()
 		arrivals++
 		try {
 			await noise.decodeFrame(data, frame => {
@@ -1240,7 +1241,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 		closed = false
 		status = 'connecting'
-		lastDateRecv = undefined
+		lastReceivedAt = undefined
 		const generation = ++connectionGeneration
 		ws.connect()
 
@@ -1611,7 +1612,7 @@ export const makeSocket = (config: SocketConfig) => {
 			const { answer, written } = sendPing(0)
 			answer.then(
 				() => {
-					if (isCurrent()) startKeepAliveRequest()
+					if (isCurrent()) startKeepAliveRequest(true)
 				},
 				() => {}
 			)
@@ -1621,26 +1622,40 @@ export const makeSocket = (config: SocketConfig) => {
 		}, Math.random() * 1_000)
 	}
 
-	const startKeepAliveRequest = () => {
+	const startKeepAliveRequest = (afterPause = false) => {
 		clearInterval(keepAliveReq)
 		const generation = ++keepAliveGeneration
 		stopWatchingPauses ??= watchPauses()
-		keepAliveReq = setInterval(() => {
-			if (!lastDateRecv) {
-				lastDateRecv = new Date()
-			}
+		// Spread simultaneous logins over the second half of the first interval (15–30 s by default).
+		// A successful post-pause probe already has a random phase.
+		const firstDelay = afterPause
+			? keepAliveIntervalMs
+			: keepAliveIntervalMs - Math.floor((Math.random() * keepAliveIntervalMs) / 2)
+		let due = Date.now() + firstDelay
+		const tick = () => {
+			const now = Date.now()
+			const overdue = now - due > 1_000
+			due = now + keepAliveIntervalMs
+			lastReceivedAt ??= now
+			if (now - lastReceivedAt > keepAliveIntervalMs + 5_000) {
+				if (hasPausedSince(lastReceivedAt)) return checkAfterPause()
 
-			const diff = Date.now() - lastDateRecv.getTime()
-			/*
-				check if it's been a suspicious amount of time since the server responded with our last seen
-				it could be that the network is down
-			*/
-			if (diff > keepAliveIntervalMs + 5000) {
-				if (hasPausedSince(lastDateRecv.getTime())) checkAfterPause()
-				else endLostConnection()
+				// Even a short stall can leave a reply queued behind this timer. Give I/O a turn.
+				const before = arrivals
+				setImmediate(() =>
+					setTimeout(() => {
+						if (generation !== keepAliveGeneration) return
+						if (arrivals !== before) tick()
+						else if (hasPausedSince(now)) checkAfterPause()
+						else endLostConnection()
+					}, 1)
+				)
+			} else if (overdue) {
+				// A pause can bunch up otherwise healthy sockets before the silence limit.
+				clearInterval(keepAliveReq)
+				keepAliveReq = setTimeout(start, Math.random() * 1_000)
 			} else if (ws.isOpen) {
-				// if its all good, send a keep alive request
-				const sentAt = Date.now()
+				const sentAt = now
 				const controller = new AbortController()
 				const { answer, written } = sendPing(keepAliveIntervalMs + 5000, controller.signal)
 				Promise.all([answer, written]).catch(err => {
@@ -1653,7 +1668,14 @@ export const makeSocket = (config: SocketConfig) => {
 			} else {
 				logger.warn('keep alive called when WS not open')
 			}
-		}, keepAliveIntervalMs)
+		}
+
+		const start = () => {
+			keepAliveReq = setInterval(tick, keepAliveIntervalMs)
+			tick()
+		}
+
+		keepAliveReq = setTimeout(start, firstDelay)
 	}
 
 	/** i have no idea why this exists. pls enlighten me */

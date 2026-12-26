@@ -412,7 +412,7 @@ const waitForLogins = async (clock: ReturnType<typeof useClock>, count: number) 
 
 describe('keep-alive by the clock', () => {
 	/** Opens a connection at 0 ms. The pings that `answers` says no to are only collected, as is the write callback */
-	const start = async (config: Parameters<typeof setup>[0], answers: (ping: number) => boolean) => {
+	const start = async (config: Parameters<typeof setup>[0], answers: (ping: number) => boolean, phase = 0) => {
 		const { ws, updates, deliver, teardown, sock } = await setup(config)
 		const loginsBefore = logins
 		const clock = useClock()
@@ -434,17 +434,22 @@ describe('keep-alive by the clock', () => {
 			return true
 		}
 
+		// Use the full first interval for comparisons with the fixed schedule in 7.3.0.
+		const random = jest.spyOn(Math, 'random').mockReturnValue(phase)
 		ws.emit('open')
 		// the login takes real time but none by the clock
-		await waitForLogins(clock, loginsBefore + 1).catch(async err => {
-			clock.restore()
-			await teardown()
-			throw err
-		})
+		await waitForLogins(clock, loginsBefore + 1)
+			.finally(() => random.mockRestore())
+			.catch(async err => {
+				clock.restore()
+				await teardown()
+				throw err
+			})
 		talk()
 		await clock.run(0)
 		return {
 			clock,
+			sock,
 			pings,
 			answer,
 			talk,
@@ -461,10 +466,10 @@ describe('keep-alive by the clock', () => {
 	const interval = 30_000
 
 	const run = async (
-		[config, answers]: Parameters<typeof start>,
+		[config, answers, phase]: Parameters<typeof start>,
 		test: (connection: Awaited<ReturnType<typeof start>>) => Promise<void>
 	) => {
-		const connection = await start(config, answers)
+		const connection = await start(config, answers, phase)
 		// the pings after a pause start at a random time within a second
 		const random = jest.spyOn(Math, 'random').mockReturnValue(0.5)
 		try {
@@ -475,10 +480,110 @@ describe('keep-alive by the clock', () => {
 		}
 	}
 
+	it.each([
+		[0, 30_000],
+		[0.5, 22_500],
+		[0.99999, 15_001]
+	])('spreads the first ping across sockets and keeps the interval afterwards (random %s)', (phase, first) =>
+		run([{ keepAliveIntervalMs: interval }, ping => ping === 1, phase], async ({ clock, pings, getClosedAt }) => {
+			await clock.run(100_000)
+			expect(pings.map(ping => ping.sentAt)).toEqual([first, first + interval])
+			expect(getClosedAt()).toBe(first + 2 * interval + 1)
+		})
+	)
+
+	it('notices silence sooner when the first ping goes out early', () =>
+		run([{ keepAliveIntervalMs: interval }, () => false, 0.5], async ({ clock, getClosedAt }) => {
+			await clock.run(60_000)
+			expect(getClosedAt()).toBe(52_501)
+		}))
+
+	it.each([5_000, 30_000, 3_600_000])('reads the queued answer after a %i ms pause', paused =>
+		run([{ keepAliveIntervalMs: interval }, ping => ping > 1, 0.5], async ({ clock, answer, getClosedAt }) => {
+			await clock.run(52_000)
+			clock.arrive(400, () => answer(1))
+			clock.pause(paused)
+			await clock.run(90_000)
+			expect(getClosedAt()).toBeUndefined()
+		})
+	)
+
+	it('spreads overdue pings again after a block shorter than the silence limit', () =>
+		run([{ keepAliveIntervalMs: interval }, () => true, 0.5], async ({ clock, pings, getClosedAt }) => {
+			clock.pause(30_000)
+			await clock.run(31_000)
+			expect(pings.map(ping => ping.sentAt)).toEqual([30_500, 60_500])
+			expect(getClosedAt()).toBeUndefined()
+		}))
+
+	it('keeps a slow server on an idle connection and resumes the configured interval after sleep', () =>
+		run([{ keepAliveIntervalMs: interval }, ping => ping > 1, 0.5], async ({ clock, pings, answer, getClosedAt }) => {
+			clock.pause(40_000)
+			clock.arrive(9_500, () => answer(1))
+			await clock.run(40_000)
+			expect(pings.map(ping => ping.sentAt)).toEqual([40_500, 79_500])
+			expect(getClosedAt()).toBeUndefined()
+		}))
+
+	it('accepts a slow reply waiting to be read when the silence check runs', () =>
+		run([{ keepAliveIntervalMs: interval }, ping => ping > 1, 0.5], async ({ clock, answer, getClosedAt }) => {
+			await clock.run(52_000)
+			clock.arrive(200, () => answer(1))
+			clock.pause(600)
+			await clock.run(90_000)
+			expect(getClosedAt()).toBeUndefined()
+		}))
+
+	it('probes again if the process sleeps between the silence check and the close', () =>
+		run([{ keepAliveIntervalMs: interval }, ping => ping > 1], async ({ clock, getClosedAt, pings }) => {
+			await clock.run(60_000)
+			clock.pause(30_000)
+			await clock.run(5_000)
+			expect(pings).toHaveLength(2)
+			expect(getClosedAt()).toBeUndefined()
+		}))
+
+	it('does not restart a probe after close while the silence check waits for I/O', () =>
+		run([{ keepAliveIntervalMs: interval }, () => false], async ({ clock, sock }) => {
+			await clock.run(60_000)
+			await sock.destroy()
+			clock.pause(30_000)
+			await clock.run(1_000)
+			expect(clock.hasTimerWithin(1_000)).toBe(false)
+		}))
+
+	it('counts raw data while the reply is being decoded', () =>
+		run([{ keepAliveIntervalMs: interval }, ping => ping > 1, 0.5], async ({ clock, answer, getClosedAt }) => {
+			await clock.run(52_000)
+			let finish!: () => void
+			decoding = new Promise(resolve => (finish = resolve))
+			answer(1)
+			clock.arrive(2_000, finish)
+			await clock.run(90_000)
+			expect(getClosedAt()).toBeUndefined()
+		}))
+
+	it('keeps the ping deadline when other traffic continues', () =>
+		run([{ keepAliveIntervalMs: interval }, () => false, 0.5], async ({ clock, talk, getClosedAt }) => {
+			for (let i = 1; i <= 60; i++) clock.arrive(i * 1_000, talk)
+			await clock.run(60_000)
+			expect(getClosedAt()).toBe(57_500)
+		}))
+
+	it('stops pinging when closed during a ping', () =>
+		run([{ keepAliveIntervalMs: interval }, () => false, 0.5], async ({ clock, sock, pings, getClosedAt }) => {
+			await clock.run(23_000)
+			await sock.destroy()
+			await clock.run(120_000)
+			expect(getClosedAt()).toBe(23_000)
+			expect(pings).toHaveLength(1)
+			expect(sock.ws.listenerCount(`TAG:${pings[0]?.id}`)).toBe(0)
+		}))
+
 	it('ends a silent connection at the second ping when nothing stood still', () =>
 		run([{ keepAliveIntervalMs: interval }, () => false], async ({ clock, getClosedAt, getError }) => {
 			await clock.run(120_000)
-			expect(getClosedAt()).toBe(60_000)
+			expect(getClosedAt()).toBe(60_001)
 			expect(getError()).toMatchObject({
 				message: 'Connection was lost',
 				output: { statusCode: DisconnectReason.connectionLost }
@@ -958,7 +1063,8 @@ describe('pauses of the process', () => {
 			reconnect: false,
 			keepAliveIntervalMs: 12_345
 		})
-		const setTimer = jest.spyOn(globalThis, 'setInterval')
+		const random = jest.spyOn(Math, 'random').mockReturnValue(0)
+		const setTimer = jest.spyOn(globalThis, 'setTimeout')
 		const countStarts = () => setTimer.mock.calls.filter(([, ms]) => ms === 12_345).length
 		let finishFirst!: () => void
 		onLogin = () => new Promise(resolve => (finishFirst = resolve))
@@ -979,6 +1085,7 @@ describe('pauses of the process', () => {
 			expect(countStarts()).toBe(1)
 		} finally {
 			onLogin = undefined
+			random.mockRestore()
 			setTimer.mockRestore()
 			await teardown()
 		}
