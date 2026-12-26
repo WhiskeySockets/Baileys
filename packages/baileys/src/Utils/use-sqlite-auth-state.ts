@@ -475,8 +475,6 @@ const putMappings = (db: SqliteConnection, single: SqliteStatement, rows: string
 			upsert.run(...args)
 		}
 	}
-
-	rows.length = 0
 }
 
 // JSON carries strings, including leading zeroes and IDs wider than a JS number.
@@ -631,7 +629,6 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 				for (const id in bucket) {
 					const value = bucket[id]
 					if (value === null) {
-						if (rows?.length) putMappings(handle, stmts.keyUpsert, rows)
 						stmts.keyDelete.run(type, id)
 					} else if (type === 'lid-mapping' && typeof value === 'string') {
 						rows ??= []
@@ -1111,7 +1108,6 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 					continue
 				}
 
-				if (rows?.length) putMappings(db, statements.set, rows, accountId)
 				if (value === null) {
 					statements.delete.run(accountId, type, id)
 				} else {
