@@ -365,6 +365,37 @@ describe('index.js against protobufjs-cli output', () => {
 		same(type, 'toObject', cls => cls.toObject(make()), input)
 	})
 
+	forEveryType('treats inherited values alike', (type, seed) => {
+		const make = () => {
+			state = seed
+			return Object.create(randomObject(type))
+		}
+		const input = () => Object.getPrototypeOf(make())
+		same(type, 'encode', cls => cls.encode(make()).finish(), input)
+		same(type, 'fromObject', cls => cls.fromObject(make()), input)
+		same(type, 'toObject', cls => cls.toObject(make()), input)
+	})
+
+	forEveryType('converts nested messages with the functions their classes have at that time', (type, seed) => {
+		const make = () => {
+			state = seed
+			return randomObject(type)
+		}
+		const nested = new Set(type.fieldsArray.filter(isMessage).map(field => field.resolvedType))
+		nested.delete(type)
+		const originals = [proto, reference].flatMap(root => [...nested].map(child => [at(root, child), { ...at(root, child) }]))
+		try {
+			for (const [cls] of originals) {
+				cls.fromObject = (object, depth) => cls.create({ replaced: `fromObject ${depth}` })
+				cls.toObject = (message, options, depth) => ({ replaced: `toObject ${depth}` })
+			}
+			same(type, 'fromObject', cls => cls.fromObject(make()), make)
+			same(type, 'toObject', cls => cls.toObject(make()), make)
+		} finally {
+			for (const [cls, { fromObject, toObject }] of originals) Object.assign(cls, { fromObject, toObject })
+		}
+	})
+
 	forEveryType('decodes valid, damaged and hostile bytes alike', (type, seed) => {
 		state = seed
 		for (let i = 0; i < 12; i++) {

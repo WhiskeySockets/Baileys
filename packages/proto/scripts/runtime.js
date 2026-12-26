@@ -743,7 +743,8 @@ function _fromPlain(f, tc, v, depth, owner) {
 		}
 		case 16:
 			if (!$util.isObject(v)) throw _expected(owner, f, "object");
-			return _codec(f).fromObject(v, depth + 1);
+			// By way of the class, where a program may have put a function of its own.
+			return _codec(f).Message.fromObject(v, depth + 1);
 	}
 }
 
@@ -759,7 +760,7 @@ function _toPlain(f, tc, v, o, depth) {
 		}
 		case 14: return o.bytes === String ? $util.base64.encode(v, 0, v.length) : o.bytes === Array ? Array.prototype.slice.call(v) : v;
 		case 15: return o.enums === String ? _enum(f)[v] ?? v : v;
-		case 16: return _codec(f).toObject(v, o, depth + 1);
+		case 16: return _codec(f).Message.toObject(v, o, depth + 1);
 	}
 	return v;
 }
@@ -947,16 +948,25 @@ function _buildCodec(Message, fullName, parsed, oneofs, specialized) {
 	const lists = fields.filter(f => f.flags & REPEATED).map(f => f.name);
 	const maps = fields.filter(f => f.tc === 17).map(f => f.name);
 
+	// Whether `m` inherits nothing but the defaults of its class.
+	const isPlain = m => {
+		const proto = Object.getPrototypeOf(m);
+		return proto === Message.prototype || proto === Object.prototype;
+	};
+
 	const codec = {
+		Message,
+		isPlain,
 		containers: fields.filter(f => f.flags & REPEATED || f.tc === 17),
 		make: () => new Message(),
 		// Writes the fields of `m` into the scratch buffer.
 		enc(m, depth) {
 			if (depth > $util.recursionLimit) throw Error("max depth exceeded");
-			const own = _fieldsOf(m, byName);
-			for (let i = 0; i < own.length; i++) {
-				const v = m[own[i].name];
-				if (v != null) _encField(own[i], v, depth);
+			// Lists are also written when `m` inherits them, other fields only when they are its own.
+			const given = lists.length === 0 || isPlain(m) ? _fieldsOf(m, byName) : ordered;
+			for (let i = 0; i < given.length; i++) {
+				const f = given[i], v = m[f.name];
+				if (v != null && (given !== ordered || f.flags & REPEATED || hasOwn.call(m, f.name))) _encField(f, v, depth);
 			}
 		},
 		// Reads a message from b[p..end].
@@ -990,8 +1000,7 @@ function _buildCodec(Message, fullName, parsed, oneofs, specialized) {
 		},
 		// Sets the keys of the plain object `d` from the message `m`, in field-number order.
 		to(d, m, o, depth) {
-			const proto = Object.getPrototypeOf(m);
-			const given = proto === Message.prototype || proto === Object.prototype ? _fieldsOf(m, byName) : ordered;
+			const given = isPlain(m) ? _fieldsOf(m, byName) : ordered;
 			for (let i = 0; i < given.length; i++) {
 				const f = given[i], v = m[f.name];
 				if (v == null) continue;

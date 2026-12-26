@@ -157,12 +157,18 @@ function emitSpecialized(type, fields, hotFields) {
 	}
 
 	// Where a message has one or two of very many fields, going by its keys (as _fieldsOf does) is cheaper
-	// than asking for every field.
+	// than asking for every field. Keys in another order than the field numbers are left to `generic`. That
+	// has to be known before anything is written: starting over after a nested message would write that one
+	// twice, and with it everything nested in it, twice on each level.
 	const byKeys = ordered.length > 100
 	let enc
 	if (byKeys) {
-		const cases = hot.map(f => `case ${str(f.name)}:if((v=m.${f.name})==null)break;if(${f.id}<last)break sorted;last=${f.id};${encode(f)}break;`)
-		enc = `const keys=Object.getOwnPropertyNames(m),start=_ep;let last=0,v;sorted:{for(let i=0;i<keys.length;i++)switch(keys[i]){${cases.join('')}default:if(byName[keys[i]]!==undefined)break sorted;}return;}_ep=start;generic(m,depth);`
+		const cases = hot.map(f => `case ${str(f.name)}:if((v=m.${f.name})!=null){${encode(f)}}break;`)
+		const sorted = 'if(keys.length>1)for(let i=0,last=0;i<keys.length;i++){const f=byName[keys[i]];if(f===undefined)continue;if(f.id<last)return generic(m,depth);last=f.id;}'
+		const cold = 'const f=byName[keys[i]];if(f!==undefined&&(v=m[f.name])!=null)_encField(f,v,depth);'
+		// Lists count when they are inherited, too, and the keys do not show those.
+		const inherits = ordered.some(f => f.flags & REPEATED) ? 'if(!codec.isPlain(m))return generic(m,depth);' : ''
+		enc = `${inherits}const keys=Object.getOwnPropertyNames(m);let v;${sorted}for(let i=0;i<keys.length;i++)switch(keys[i]){${cases.join('')}default:{${cold}}}`
 	} else {
 		const own = f => (f.flags & REPEATED ? '' : `&&hasOwn.call(m,${str(f.name)})`)
 		enc = `let v;${ordered.map(f => `if((v=m.${f.name})!=null${own(f)}){${encode(f)}}`).join('')}`

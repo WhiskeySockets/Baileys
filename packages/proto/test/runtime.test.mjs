@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import protobuf from 'protobufjs/minimal.js'
 import { proto } from '../index.js'
@@ -41,18 +41,25 @@ describe('generated file', () => {
 
 describe('generator', () => {
 	// Next to protobufjs, so that the generated file can import it.
-	const generate = async (name, body) => {
+	const generate = async (name, body, message = 'Sample') => {
 		const directory = file('../node_modules/.cache')
 		mkdirSync(directory, { recursive: true })
 		const [schema, output] = [join(directory, `${name}.proto`), join(directory, `${name}.mjs`)]
-		writeFileSync(schema, `syntax = "proto3";\npackage proto;\nmessage Sample { ${body} }\n`)
+		writeFileSync(schema, `syntax = "proto3";\npackage proto;\nmessage ${message} { ${body} }\n`)
 		generateIndexJs(schema, output)
-		return (await import(output)).proto
+		return (await import(pathToFileURL(output))).proto
 	}
 
 	it('keeps the schema order of lists and maps, which no message of the current schema mixes', async () => {
 		const { Sample } = await generate('order', 'repeated int32 a = 3; map<string, int32> b = 2; repeated string c = 1;')
 		assert.deepEqual(Object.keys(Sample.create()), ['a', 'b', 'c'])
+	})
+
+	it('writes inherited lists of a type with very many fields', async () => {
+		const others = Array.from({ length: 101 }, (_, i) => `optional int32 f${i} = ${i + 2};`).join(' ')
+		const { Message } = await generate('many-fields', `repeated string list = 1; ${others}`, 'Message')
+		assert.equal(hex(Message.encode(Object.create({ list: ['a'], f0: 1 })).finish()), '0a0161')
+		assert.equal(hex(Message.encode({ f0: 1, list: ['a'] }).finish()), '0a01611001')
 	})
 
 	it('stops at a schema it has no code for', async () => {
@@ -85,6 +92,29 @@ describe('encode() without a writer', () => {
 		const second = writer.finish()
 		first.fill(0)
 		assert.equal(hex(second), '0a0178')
+	})
+})
+
+describe('encode() of nested messages', () => {
+	it('writes each of them once, whatever the fields around them', () => {
+		const around = [{}, { contactMessage: null }, { contactMessage: { displayName: 'a' } }, { conversation: 'a' }, { conversation: null }, { unknown: 1 }]
+		for (const fields of around) {
+			for (const nestedFirst of [true, false]) {
+				let reads = 0
+				let message = {
+					get conversation() {
+						reads++
+						return 'x'
+					}
+				}
+				for (let i = 0; i < 16; i++) {
+					const nested = { ephemeralMessage: { message } }
+					message = nestedFirst ? { ...nested, ...fields } : { ...fields, ...nested }
+				}
+				encode(message)
+				assert.equal(reads, 1, `${JSON.stringify(fields)}, ${nestedFirst ? 'after' : 'before'} the nested message`)
+			}
+		}
 	})
 })
 
