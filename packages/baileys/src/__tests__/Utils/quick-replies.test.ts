@@ -2,7 +2,11 @@ import { proto } from 'protococktail'
 import type { ChatMutation } from '../../Types'
 import { parseQuickReplies } from '../../Utils/quick-replies'
 
-const mutation = (index: string[], action: object, operation = proto.SyncdMutation.SyncdOperation.SET): ChatMutation => ({
+const mutation = (
+	index: string[],
+	action: object,
+	operation = proto.SyncdMutation.SyncdOperation.SET
+): ChatMutation => ({
 	index,
 	operation,
 	syncAction: { value: { quickReplyAction: action } }
