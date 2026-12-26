@@ -1,5 +1,8 @@
-/** Waits until timers, socket reads and other connections had their turn on the event loop */
-export const nextTurn = () => new Promise<void>(resolve => setImmediate(resolve))
+/**
+ * Waits until timers, socket reads and other connections had their turn on the event loop. After a socket read, a
+ * single `setImmediate` runs before any of them, so this waits for a second one
+ */
+export const nextTurn = () => new Promise<void>(resolve => setImmediate(() => setImmediate(resolve)))
 
 /** Workers already started share a turn, so this bounds how far a slice can overrun */
 const DEFAULT_CONCURRENCY = 25

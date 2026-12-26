@@ -1,4 +1,5 @@
 import { jest } from '@jest/globals'
+import { AppStateBatch } from 'baileys-core'
 import { createCipheriv } from 'crypto'
 import { EventEmitter } from 'events'
 import { deflateSync } from 'node:zlib'
@@ -310,20 +311,38 @@ describe('app-state snapshot recovery and 409 conflict retry', () => {
 	describe('while the event loop goes on between the steps of a snapshot', () => {
 		const PINNED = '15555550101@s.whatsapp.net'
 		const OTHER = '15555550102@s.whatsapp.net'
-		const pin = (jid: string): WAPatchCreate => ({
+		const pin = (jid: string, pinned = true): WAPatchCreate => ({
 			type: 'regular_low',
 			apiVersion: 5,
 			operation: proto.SyncdMutation.SyncdOperation.SET,
 			index: ['pin_v1', jid],
-			syncAction: { pinAction: { pinned: true }, timestamp: 1_700_000_000_000 }
+			syncAction: { pinAction: { pinned }, timestamp: 1_700_000_000_000 }
 		})
 
+		/** One pinned chat, and others that are not */
+		const makeSnapshot = async (records: number) => {
+			const others = Array.from({ length: records - 1 }, (_, i) => pin(`${15556000000 + i}@s.whatsapp.net`, false))
+			const { patch, state } = await encodeSyncdPatch(
+				[pin(PINNED), ...others],
+				keyId,
+				newLTHashState(),
+				async () => key
+			)
+			return { state, patch: { ...patch, version: { version: state.version } } }
+		}
+
+		let long: ReturnType<typeof makeSnapshot> | undefined
+
 		/** A server with a snapshot. Runs `action` in one of the pauses, and closes the store with the connection */
-		const start = async (pause: number, action: (test: Awaited<ReturnType<typeof setup>>) => unknown) => {
+		const start = async (
+			pause: number,
+			action: (test: Awaited<ReturnType<typeof setup>>) => unknown,
+			snapshot = (long ??= makeSnapshot(1000))
+		) => {
 			const test = await setup()
 			const { state, ev, responses } = test
-			const { patch, state: synced } = await encodeSyncdPatch(pin(PINNED), keyId, newLTHashState(), async () => key)
-			const content = await makeEncryptedSnapshot([{ ...patch, version: { version: synced.version } }])
+			const { patch, state: synced } = await snapshot
+			const content = await makeEncryptedSnapshot([patch])
 			const answer = ({ attrs }: BinaryNode): BinaryNode => ({
 				tag: 'collection',
 				attrs: { name: 'regular_low', has_more_patches: 'false' },
@@ -346,7 +365,7 @@ describe('app-state snapshot recovery and 409 conflict retry', () => {
 			}
 
 			const pinned: (string | null | undefined)[] = []
-			ev.on('chats.update', chats => pinned.push(...chats.map(({ id }) => id)))
+			ev.on('chats.update', chats => pinned.push(...chats.filter(chat => chat.pinned).map(({ id }) => id)))
 			onTurn = () => (++pauses === pause ? action(test) : undefined)
 			const connection = (isOpen: boolean) => {
 				isStoreOpen = isOpen
@@ -366,18 +385,63 @@ describe('app-state snapshot recovery and 409 conflict retry', () => {
 			}
 		}
 
-		it('pauses three times for a snapshot and not at all without one', async () => {
+		it('pauses twice for a long snapshot and not at all without one', async () => {
 			const { sync, saved, synced, pauses, pinned, ev } = await start(0, () => {})
 			await sync()
 			ev.flush()
-			expect(pauses()).toBe(3)
+			expect(pauses()).toBe(2)
 			expect(await saved()).toEqual(synced)
 			expect(pinned).toEqual([PINNED])
 			await sync()
-			expect(pauses()).toBe(3)
+			expect(pauses()).toBe(2)
 		})
 
-		describe.each([1, 2, 3])('in pause %d', pause => {
+		it('reads a shorter snapshot in one go', async () => {
+			const { sync, saved, synced, pauses, pinned, ev } = await start(0, () => {}, makeSnapshot(999))
+			await sync()
+			ev.flush()
+			expect(pauses()).toBe(0)
+			expect(await saved()).toEqual(synced)
+			expect(pinned).toEqual([PINNED])
+		})
+
+		it('keeps nothing in WASM memory during a pause', async () => {
+			const taken = jest.spyOn(AppStateBatch.prototype, 'addedMacs')
+			const freed = jest.spyOn(AppStateBatch.prototype, 'free')
+			cleanup.push(() => (taken.mockRestore(), freed.mockRestore()))
+			const { sync } = await start(0, () => {})
+			const batches: number[][] = []
+			onTurn = () => batches.push([taken.mock.calls.length, freed.mock.calls.length])
+			await sync()
+			expect(batches).toEqual([
+				[0, 0],
+				[1, 1]
+			])
+		})
+
+		it('reads the snapshots of accounts that log in together one after another', async () => {
+			const accounts = [await start(0, () => {}), await start(0, () => {}), await start(0, () => {})]
+			const taken = jest.spyOn(AppStateBatch.prototype, 'addedMacs')
+			cleanup.push(() => taken.mockRestore())
+			const batches: number[] = []
+			onTurn = () => batches.push(taken.mock.calls.length)
+
+			await Promise.all(accounts.map(({ sync }) => sync()))
+			// a turn before and one after each snapshot
+			expect(batches).toEqual([0, 1, 1, 2, 2, 3])
+			for (const { saved, synced } of accounts) expect(await saved()).toEqual(synced)
+		})
+
+		it('goes on with the next account when a snapshot can not be read', async () => {
+			const [failed, next] = [await start(0, () => {}), await start(0, () => {})]
+			await failed.state.keys.set({ 'app-state-sync-key': { [keyId]: null } })
+			await failed.sync()
+			expect(await failed.saved()).toBeUndefined()
+			await next.sync()
+			expect(await next.saved()).toEqual(next.synced)
+		})
+
+		describe.each([1, 2])('in pause %d', pause => {
 			it('saves and tells nothing when the connection closes, and everything after the next one', async () => {
 				const test = await start(pause, () => test.connection(false))
 				await test.sync()
@@ -439,7 +503,7 @@ describe('app-state snapshot recovery and 409 conflict retry', () => {
 				expect(test.requests.map(({ attrs }) => attrs.version)).toEqual(['0', '1', '1'])
 				expect(await test.saved()).toMatchObject({ version: 2 })
 				// pinning a chat also takes it out of the archive
-				expect(Object.keys((await test.saved())!.indexValueMap)).toHaveLength(3)
+				expect(Object.keys((await test.saved())!.indexValueMap)).toHaveLength(1002)
 				expect(test.pinned).toEqual([PINNED, OTHER])
 			})
 		})
