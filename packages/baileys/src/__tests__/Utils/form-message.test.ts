@@ -93,11 +93,7 @@ describe('form message', () => {
 	it('keeps its own IDs apart from the IDs of the questions', async () => {
 		const { interactiveMessage } = await generate({
 			button: 'Open form',
-			steps: [
-				{ ...rating, id: 'form' },
-				{ ...rating, id: 'step_3' },
-				contact
-			]
+			steps: [{ ...rating, id: 'form' }, { ...rating, id: 'step_3' }, contact]
 		})
 		const { root, components } = JSON.parse(interactiveMessage!.nativeFlowMessage!.messageParamsJson!).payload.data
 		expect(root).toBe('form_')
