@@ -83,6 +83,8 @@ export function makeCacheableSignalKeyStore(
 	let removals = 0
 	/** goes up before and after the store is cleared, as nobody knows if a save in between came before or after it */
 	let clears = 0
+	/** the pairs of each save that is running or waits for its turn, while the built-in cache is used */
+	const pairSaves: NonNullable<SignalDataSet['lid-mapping']>[] = []
 
 	function getUniqueId(type: string, id: string) {
 		return `${type}.${id}`
@@ -104,8 +106,10 @@ export function makeCacheableSignalKeyStore(
 				for (const id of ids) whileFree(id, getUniqueId(type, id))
 			}
 
-			if (!cacheLocks || cacheLocks.isFree?.(MAPPING_LOCK)) read()
-			else await cacheLocks.withLock(MAPPING_LOCK, read)
+			// The pairs share one lock, and a save has it for as long as the store takes. So only a read of a pair that is
+			// being saved waits for it, not the messages of everybody else.
+			if (ids.some(id => pairSaves.some(pairs => id in pairs))) await locks().withLock(MAPPING_LOCK, read)
+			else read()
 			return
 		}
 
@@ -201,7 +205,7 @@ export function makeCacheableSignalKeyStore(
 				}
 			}
 
-			await locks().withLocks(refs, async () => {
+			const save = async () => {
 				const clearsBefore = clears
 				const forget = () => {
 					removals++
@@ -255,7 +259,17 @@ export function makeCacheableSignalKeyStore(
 				if (clears !== clearsBefore) await forget()
 
 				logger?.trace({ keys: updated }, 'updated cache after durable write')
-			})
+			}
+
+			const pairs = _cache ? undefined : data['lid-mapping']
+			if (!pairs) return locks().withLocks(refs, save)
+
+			pairSaves.push(pairs)
+			try {
+				await locks().withLocks(refs, save)
+			} finally {
+				pairSaves.splice(pairSaves.indexOf(pairs), 1)
+			}
 		},
 		async clear() {
 			// when this fails, nothing is deleted

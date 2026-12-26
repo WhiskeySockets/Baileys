@@ -151,6 +151,38 @@ describe('reading records that nobody has locked', () => {
 		expect(readBeforeSave).toBe(false)
 	})
 
+	it('looks up other pairs at once while a slow store saves a list, and waits for those in the list', async () => {
+		const saved: Record<string, string> = { '1': '10', '10_reverse': '1', '2': '20' }
+		const finish: Array<() => void> = []
+		const store = {
+			get: async (_type: string, ids: string[]) =>
+				Object.fromEntries(ids.filter(id => saved[id]).map(id => [id, saved[id]])),
+			set: async (data: SignalDataSet) => {
+				await new Promise<void>(resolve => finish.push(resolve))
+				Object.assign(saved, data['lid-mapping'])
+			}
+		} as unknown as SignalKeyStore
+		const keys = makeCacheableSignalKeyStore(store)
+		const saving = [keys.set({ 'lid-mapping': { '2': '21' } }), keys.set({ 'lid-mapping': { '3': '30' } })]
+		await nextPass()
+
+		const answers: Record<string, unknown> = {}
+		const look = async (id: string) => {
+			answers[id] = (await keys.get('lid-mapping', [id]))[id]
+		}
+
+		const reading = ['1', '10_reverse', '2', '3', '4'].map(look)
+		await nextPass()
+		// 3 is saved by the second one, which waits for the first
+		expect(answers).toEqual({ '1': '10', '10_reverse': '1', '4': undefined })
+
+		finish[0]!()
+		await nextPass()
+		finish[1]!()
+		await Promise.all([...saving, ...reading])
+		expect(answers).toMatchObject({ '2': '21', '3': '30' })
+	})
+
 	// a value is known by its first byte
 	const valueOf = (session: Uint8Array | null | undefined) => session?.[0]
 
