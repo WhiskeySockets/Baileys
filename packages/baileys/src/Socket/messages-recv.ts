@@ -4296,6 +4296,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		lastReachoutTimelockRefreshTs = undefined
 		if (openMessages.size) return finishOpenMessages()
 	})
+	// last, so that everything above knows of the end before anything waits
+	registerConnectionEndHandler(() => messageSecretStore.finish())
 
 	async function pruneExpiredTcTokens() {
 		try {

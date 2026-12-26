@@ -274,7 +274,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		authState.keys,
 		() => authState.creds.me?.id,
 		logger,
-		signalRepository.lidMapping
+		signalRepository.lidMapping,
+		() => ws.isOpen
 	)
 
 	/** helper function to fetch the given app state sync key */

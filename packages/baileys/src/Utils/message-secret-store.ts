@@ -18,11 +18,15 @@ import { makeBoundedLRU } from './bounded-lru'
 import { toNumber, unixTimestampSeconds } from './generics'
 import { LiveMap } from './live-map'
 import type { ILogger } from './logger'
+import { nextTurn } from './map-yielding'
 import { getMessageSecret, type MessageAddonParent, toMessageSecretBytes } from './message-addon'
 import { getContentType, normalizeMessageContent } from './messages'
 
 /** Records written to the key store in one `set` call */
 const WRITE_CHUNK_SIZE = 500
+
+/** Writes that take longer than this together let the event loop go on before the next one */
+const MAX_TURN_MS = 5
 
 /** Secrets kept in memory so recent parents resolve without a key store read */
 const RECENT_SECRETS_SIZE = 1024
@@ -156,7 +160,9 @@ export class MessageSecretStore {
 		private readonly getMeId: () => string | undefined,
 		private readonly logger?: ILogger,
 		/** resolves LID/PN alternates, so deletes also reach records stored under the other form */
-		private readonly lidMapping?: Pick<LIDMappingStore, 'getLIDForPN' | 'getPNForLID'>
+		private readonly lidMapping?: Pick<LIDMappingStore, 'getLIDForPN' | 'getPNForLID'>,
+		/** whether writes may be spread over several turns of the event loop, as nothing waits for them */
+		private readonly mayPause: () => boolean = () => false
 	) {}
 
 	/** Store the secret of one message, if it carries one. Never throws. */
@@ -255,6 +261,7 @@ export class MessageSecretStore {
 			const failed = new Map<string, MessageSecretRecord>()
 			/** the last record written for each id, so a failed older write is not retried over a newer one */
 			const attempted = new Map<string, MessageSecretRecord>()
+			let turnStartedAt = performance.now()
 			try {
 				while (this.pending.size) {
 					const entries = [...this.pending]
@@ -265,6 +272,13 @@ export class MessageSecretStore {
 					}
 
 					for (let i = 0; i < entries.length; i += WRITE_CHUNK_SIZE) {
+						// a history sync brings thousands of secrets, and a synchronous key store such as SQLite would hold up
+						// the event loop until all are written
+						if (i && this.mayPause() && performance.now() - turnStartedAt >= MAX_TURN_MS) {
+							await nextTurn()
+							turnStartedAt = performance.now()
+						}
+
 						const slice = entries.slice(i, i + WRITE_CHUNK_SIZE)
 						if (!(await this.write(slice))) slice.forEach(([id, record]) => failed.set(id, record))
 					}
@@ -286,6 +300,14 @@ export class MessageSecretStore {
 				this.retryDelayMs = RETRY_MIN_MS
 			}
 		})
+	}
+
+	/**
+	 * Writes what is queued when the connection ends, before the app may close its key store. A synchronous key store
+	 * gets everything; a slower one goes on in the background
+	 */
+	async finish() {
+		await Promise.race([this.flush(), nextTurn()])
 	}
 
 	/** One key store write. Returns false when it failed */
