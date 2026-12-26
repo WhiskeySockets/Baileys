@@ -136,6 +136,8 @@ type BaileysBufferableEventEmitter = BaileysEventEmitter & {
  */
 export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter => {
 	const ev = new EventEmitter()
+	// if a bot has set this, a failed handler has to reach its `error` listener, and only `emit` itself does that
+	const { captureRejections } = EventEmitter
 	const historyCache = new Set<string>()
 
 	// only made once there is something to merge: many buffers stay empty
@@ -170,15 +172,24 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 
 	/** Gives events that happened together to their listeners, and then to those who get them in one object. */
 	const deliverTogether = (map: BaileysEventData) => {
-		// what a listener of these events adds or removes only counts for the next ones
-		const listeners = ev.rawListeners(TOGETHER)
-		for (const event in map) {
-			const evData = map[event as keyof BaileysEventMap]
-			// a bot can also send such an object itself
-			if (event === TOGETHER) deliverTogether(evData as BaileysEventData)
-			else ev.emit(event, evData)
+		const deliverEach = () => {
+			for (const event in map) {
+				const evData = map[event as keyof BaileysEventMap]
+				// a bot can also send such an object itself
+				if (event === TOGETHER) deliverTogether(evData as BaileysEventData)
+				else ev.emit(event, evData)
+			}
 		}
 
+		if (captureRejections) {
+			ev.prependOnceListener(TOGETHER, deliverEach)
+			ev.emit(TOGETHER, map)
+			return
+		}
+
+		// what a listener of these events adds or removes only counts for the next ones
+		const listeners = ev.rawListeners(TOGETHER)
+		deliverEach()
 		for (const listener of listeners) listener.call(ev, map)
 	}
 
@@ -274,10 +285,10 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			const listener = (map: BaileysEventData) => {
 				try {
 					// starts what only runs once somebody waits for it, such as the queries of some database libraries
-					void Promise.resolve(handler(map))
+					return Promise.resolve(handler(map))
 				} catch (err) {
 					// reported like the error of an async handler; it must not reach the code that emitted the event
-					void Promise.reject(err)
+					return Promise.reject(err)
 				}
 			}
 

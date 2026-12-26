@@ -159,6 +159,33 @@ describe('event delivery', () => {
 		}
 	})
 
+	it("hands failed handlers to the 'error' listener if the bot has turned that on", async () => {
+		EventEmitter.captureRejections = true
+		try {
+			const { ev, log, note } = setup()
+			const channel = ev as unknown as BaileysEventEmitter<{ event: Partial<BaileysEventMap>; error: Error }>
+			const fail = (text: string) => async () => {
+				throw new Error(text)
+			}
+
+			channel.on('error', ({ message }) => void log.push(message))
+			ev.process(fail('process failed'))
+			channel.on('event', fail('channel failed'))
+			ev.on('messages.upsert', note('listener'))
+			for (const isBuffered of [false, true]) {
+				if (isBuffered) ev.buffer()
+				ev.emit('messages.upsert', upsert('a'))
+				ev.flush()
+				await new Promise(resolve => setImmediate(resolve))
+				const [first, ...failures] = log.splice(0)
+				expect(first).toBe('listener')
+				expect(failures.sort()).toEqual(['channel failed', 'process failed'])
+			}
+		} finally {
+			EventEmitter.captureRejections = false
+		}
+	})
+
 	it('starts a query that a process handler returns, even if it only runs once somebody waits for it', async () => {
 		const { ev, log } = setup()
 		const query = {
