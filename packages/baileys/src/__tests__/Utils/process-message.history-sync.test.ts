@@ -399,6 +399,39 @@ describe('processMessage history sync isLatest (#2005)', () => {
 		expect(historyEvents.map(e => e.isLatest)).toEqual([true])
 	})
 
+	it('stores the newer tokens of a chunk together with their index, in one write', async () => {
+		const { ctx } = makeCtx()
+		const jid = (i: number) => `1555555010${i}@s.whatsapp.net`
+		const stored: Record<string, unknown> = {
+			[jid(0)]: { token: Buffer.from([9]), timestamp: '1700000900' },
+			[jid(1)]: { token: Buffer.from([8]), timestamp: '1600000000', senderTimestamp: 5 },
+			__index: { token: Buffer.from(JSON.stringify([jid(7)])) }
+		}
+		const writes: any[] = []
+		ctx.keyStore.get = async (type: string, ids: string[]) =>
+			type === 'tctoken' ? Object.fromEntries(ids.filter(id => stored[id]).map(id => [id, stored[id]])) : {}
+		ctx.keyStore.set = async (data: any) => {
+			if (data.tctoken) writes.push(data.tctoken)
+		}
+
+		const conversations = [0, 1, 2].map(i => ({
+			id: jid(i),
+			tcToken: Buffer.from([i]),
+			tcTokenTimestamp: 1_700_000_000
+		}))
+		const syncType = proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP
+		const payload = deflateSync(proto.HistorySync.encode({ syncType, conversations }).finish())
+		await processMessage(makeHistoryNotificationMsg('h1', syncType, payload), ctx)
+
+		expect(writes).toHaveLength(1)
+		const { __index: index, ...tokens } = writes[0]
+		expect(tokens).toEqual({
+			[jid(1)]: { token: Buffer.from([1]), timestamp: '1700000000', senderTimestamp: 5 },
+			[jid(2)]: { token: Buffer.from([2]), timestamp: '1700000000' }
+		})
+		expect(JSON.parse(Buffer.from(index.token).toString()).sort()).toEqual([jid(1), jid(2), jid(7)])
+	})
+
 	it('emits isLatest undefined for ON_DEMAND without touching processedHistoryMessages', async () => {
 		const { ctx, creds, historyEvents } = makeCtx()
 

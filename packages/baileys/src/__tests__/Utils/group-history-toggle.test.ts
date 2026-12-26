@@ -82,6 +82,15 @@ describe('group_history_toggle app state', () => {
 		expect(updates).toEqual([{ id: GROUP, groupHistoryToggle: toggle }])
 	})
 
+	it('decodes bytes to a plain Uint8Array, whose JSON form differs from that of a Buffer', () => {
+		const bytes = Uint8Array.from(
+			encodeSyncActionData({ index: Buffer.from('["contact"]'), value: { timestamp: 1 }, version: 1 })
+		)
+		const { index } = decodeSyncActionData(bytes)
+		expect(Buffer.isBuffer(index)).toBe(false)
+		expect(JSON.stringify(index)).toBe(JSON.stringify(Uint8Array.from(Buffer.from('["contact"]'))))
+	})
+
 	it('keeps a negative version', () => {
 		const bytes = encodeSyncActionData({
 			value: { groupHistoryToggleAction: { groupHistoryToggleMode: 1 } } as SyncActionValueWithGroupHistoryToggle,
