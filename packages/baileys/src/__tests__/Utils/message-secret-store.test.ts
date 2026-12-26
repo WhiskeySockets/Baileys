@@ -284,6 +284,37 @@ describe('MessageSecretStore', () => {
 		await settle()
 	})
 
+	it('lets the event loop go on between the writes of a history sync', async () => {
+		const { store, data } = memoryKeys()
+		const set = store.set
+		let turn = 0
+		const turnOfWrite: number[] = []
+		store.set = async d => {
+			turnOfWrite.push(turn)
+			return set(d)
+		}
+
+		const s = new MessageSecretStore(store, () => ME_ID, silent)
+		const messages = Array.from({ length: 1_200 }, (_, i) => ({
+			key: { ...parentKey, id: `ID${i}` },
+			message: pollMessage(Buffer.alloc(32, `secret ${i} `))
+		}))
+		s.rememberMessages(messages)
+		for (; turn < 10; turn++) await settle()
+		expect(turnOfWrite).toHaveLength(3)
+		expect(new Set(turnOfWrite).size).toBe(3)
+		expect(Object.keys(data['message-secret']!)).toHaveLength(1_200)
+
+		// once the socket has closed, the rest is written without a pause
+		turnOfWrite.length = 0
+		s.rememberMessages(messages.map(({ key, message }) => ({ key: { ...key, id: `${key.id}-2` }, message })))
+		s.close()
+		for (turn = 0; turn < 10; turn++) await settle()
+		expect(turnOfWrite).toHaveLength(3)
+		expect(new Set(turnOfWrite).size).toBe(1)
+		expect(Object.keys(data['message-secret']!)).toHaveLength(2_400)
+	})
+
 	it('loses no secret that comes while earlier ones are being written, also when a write fails', async () => {
 		const { store, data } = memoryKeys()
 		const set = store.set
