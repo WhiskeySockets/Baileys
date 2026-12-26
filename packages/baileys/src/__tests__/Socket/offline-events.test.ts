@@ -77,7 +77,9 @@ const setup = async (accountSyncCounter: number) => {
 		auth: state,
 		logger: P({ level: 'silent' }),
 		markOnlineOnConnect: false,
-		fireInitQueries: false
+		fireInitQueries: false,
+		autoConnect: false,
+		reconnect: false
 	})
 	const ws = sock.ws as unknown as FakeSocketClient
 	const decrypted: string[] = []
@@ -86,14 +88,23 @@ const setup = async (accountSyncCounter: number) => {
 		return encodeWAMessage({ conversation: 'text' })
 	}
 
-	await until(() => ws.frames >= 2)
-	sock.ev.emit('connection.update', { connection: 'open' })
+	const connect = async () => {
+		sock.connect().catch(() => {})
+		await until(() => ws.frames >= 2)
+		sock.ev.emit('connection.update', { connection: 'open' })
+	}
+
+	await connect()
 	return {
 		sock,
+		connect,
 		ws,
 		decrypted,
+		/** the server sends all that were not decrypted yet */
 		receive: (count: number) => {
+			const isDone = new Set(decrypted)
 			for (let i = 0; i < count; i++) {
+				if (isDone.has(`ID${i}`)) continue
 				const attrs = { id: `ID${i}`, from: `999000${i % 3}2@lid`, type: 'text', t: '1700000000', offline: '0' }
 				const content = [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: Buffer.from(attrs.id) }]
 				ws.emit('CB:message', { tag: 'message', attrs, content } satisfies BinaryNode)
@@ -163,4 +174,29 @@ describe('messages that waited for a reconnect', () => {
 			}
 		}
 	)
+	it('are handled once when the same socket connects again in the middle of them', async () => {
+		const { sock, ws, decrypted, connect, receive, teardown } = await setup(1)
+		const seen: string[] = []
+		let isClosed = false
+		sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
+		sock.ev.on('connection.update', ({ connection }) => (isClosed ||= connection === 'close'))
+		try {
+			receive(450)
+			await until(() => decrypted.length > 20)
+			ws.drop()
+			await until(() => isClosed)
+			expect(decrypted.length).toBeLessThan(450)
+			await connect()
+			receive(450)
+			await until(() => decrypted.length >= 450)
+			ws.emit('CB:ib,,offline', { tag: 'ib', attrs: {}, content: [{ tag: 'offline', attrs: { count: '450' } }] })
+			await until(() => seen.length >= 450)
+			await new Promise(resolve => setTimeout(resolve, 20))
+			const all = Array.from({ length: 450 }, (_, i) => `ID${i}`)
+			expect(decrypted).toEqual(all)
+			expect(seen).toEqual(all)
+		} finally {
+			await teardown()
+		}
+	})
 })

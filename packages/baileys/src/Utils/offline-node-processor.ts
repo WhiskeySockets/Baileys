@@ -32,7 +32,7 @@ export function makeOfflineNodeProcessor(
 	deps: OfflineNodeProcessorDeps,
 	batchSize = 10
 ) {
-	const nodes: OfflineNode[] = []
+	let nodes: OfflineNode[] = []
 	let isProcessing = false
 	let processedSinceRelease = 0
 
@@ -93,5 +93,11 @@ export function makeOfflineNodeProcessor(
 		promise().catch(error => deps.onUnexpectedError(error, 'processing offline nodes'))
 	}
 
-	return { enqueue }
+	/** Forgets the nodes of a connection that ended, except those to keep. The server sends them again, as nothing answered them */
+	const clear = (isKept: (node: BinaryNode) => boolean) => {
+		nodes = nodes.filter(({ node }) => isKept(node))
+		processedSinceRelease = 0
+	}
+
+	return { enqueue, clear }
 }

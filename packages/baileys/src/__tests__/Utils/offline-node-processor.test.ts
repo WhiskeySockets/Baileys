@@ -460,4 +460,16 @@ describe('makeOfflineNodeProcessor', () => {
 			expect(mockOnUnexpectedError).toHaveBeenCalledTimes(2)
 		})
 	})
+
+	it('forgets the nodes of an ended connection, except those to keep', async () => {
+		const processed: string[] = []
+		const processor = createProcessor(new Map([['message', async node => void processed.push(node.attrs.id!)]]))
+		isWsOpen = false
+		for (const id of ['old-1', 'kept', 'old-2']) processor.enqueue('message', makeNode(id))
+		processor.clear(node => node.attrs.id === 'kept')
+		isWsOpen = true
+		processor.enqueue('message', makeNode('new'))
+		await new Promise(r => setTimeout(r, 10))
+		expect(processed).toEqual(['kept', 'new'])
+	})
 })
