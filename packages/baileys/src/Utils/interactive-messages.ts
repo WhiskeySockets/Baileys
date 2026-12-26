@@ -18,6 +18,7 @@ import type {
 	WAMessageContent
 } from '../Types'
 import { type BinaryNode, jidDecode } from '../WABinary'
+import { buildFormNativeFlow, FORM_NATIVE_FLOW, parseFormAnswers } from './form-message'
 import { getFutureProofMessage } from './future-proof-message'
 import type { ILogger } from './logger'
 
@@ -196,7 +197,14 @@ const nativeFlowButtonsBreakGrouping = (
 type NamedBizMode = 'merchant' | 'interactive'
 
 /** Kept beside the message, so the choice also applies when a retry sends the same message again */
-const namedBizModes = new WeakMap<proto.Message.IInteractiveMessage, NamedBizMode>()
+const bizModes = new WeakMap<proto.Message.IInteractiveMessage, NamedBizMode | 'compat'>()
+
+const firstNativeFlow = (message: proto.Message.IInteractiveMessage) =>
+	knownNativeFlow(message.nativeFlowMessage?.buttons?.[0]?.name)
+
+/** The caller's choice, or else what the first button needs. It depends on the message only, so retries agree. */
+const getBizMode = (message: proto.Message.IInteractiveMessage): NamedBizMode | 'compat' =>
+	bizModes.get(message) ?? (firstNativeFlow(message) === FORM_NATIVE_FLOW ? 'interactive' : 'compat')
 
 /** Interactive messages whose caller opted out of automatic per-device `cta_copy` patching */
 const noHybridInteractivePatch = new WeakSet<proto.Message.IInteractiveMessage>()
@@ -309,15 +317,17 @@ const mergeLimitedTimeOfferParams = (
  * @param prepareMedia - uploads a file
  * @param logger - gets warnings
  * @returns the message
- * @throws `Boom` 400 if there isn't exactly one of `nativeFlow` and `carousel`, or a button is invalid
+ * @throws `Boom` 400 if there isn't exactly one of `nativeFlow`, `form` and `carousel`, or a button or the form is invalid
  */
 export const buildInteractiveMessage = async (
 	options: InteractiveMessageOptions,
 	prepareMedia: InteractiveMediaPreparer,
 	logger?: ILogger
 ): Promise<proto.Message.IInteractiveMessage> => {
-	if (!!options.nativeFlow === !!options.carousel) {
-		throw new Boom('Set exactly one of interactive.nativeFlow or interactive.carousel', { statusCode: 400 })
+	if ([options.nativeFlow, options.form, options.carousel].filter(Boolean).length !== 1) {
+		throw new Boom('Set exactly one of interactive.nativeFlow, interactive.form or interactive.carousel', {
+			statusCode: 400
+		})
 	}
 
 	const message: proto.Message.IInteractiveMessage = {}
@@ -335,12 +345,15 @@ export const buildInteractiveMessage = async (
 
 	if (options.nativeFlow) {
 		const buttons = options.nativeFlow.buttons.map(buildNativeFlowButton)
-		const bizMode = options.nativeFlow.bizMode ?? 'compat'
-		if (bizMode === 'compat') {
+		const { bizMode } = options.nativeFlow
+		if (bizMode) {
+			bizModes.set(message, bizMode)
+		}
+
+		if (!bizMode || bizMode === 'compat') {
 			checkNativeFlowButtonGrouping(buttons, logger)
 		} else {
 			assertNamedBizFlow(bizMode, buttons)
-			namedBizModes.set(message, bizMode)
 			// the name belongs to the first button, and the patch for phones moves or drops a copy button
 			noHybridInteractivePatch.add(message)
 		}
@@ -354,6 +367,8 @@ export const buildInteractiveMessage = async (
 			// WA Web shows a placeholder unless messageVersion is set and <= 1
 			messageVersion: options.nativeFlow.messageVersion ?? 1
 		}
+	} else if (options.form) {
+		message.nativeFlowMessage = buildFormNativeFlow(options.form)
 	} else if (options.carousel) {
 		const { cards } = options.carousel
 		if (!cards.length) {
@@ -797,9 +812,13 @@ export const buildInteractiveContent = async (
 		if (format === 'offer') {
 			const asOffer = toCopyOfferMessage(interactiveMessage)
 			if (asOffer) {
-				const bizMode = namedBizModes.get(interactiveMessage)
+				const bizMode = bizModes.get(interactiveMessage)
 				// the offer card takes the copy button out, so it can't be the button that names the flow
-				if (bizMode && interactiveMessage.nativeFlowMessage?.buttons?.[0]?.name === COPY_NATIVE_FLOW) {
+				if (
+					bizMode &&
+					bizMode !== 'compat' &&
+					interactiveMessage.nativeFlowMessage?.buttons?.[0]?.name === COPY_NATIVE_FLOW
+				) {
 					throw new Boom(
 						`bizMode "${bizMode}" can't name a copy button that copyButtonFormat "offer" turns into a card`,
 						{
@@ -809,7 +828,7 @@ export const buildInteractiveContent = async (
 				}
 
 				if (bizMode) {
-					namedBizModes.set(asOffer, bizMode)
+					bizModes.set(asOffer, bizMode)
 				}
 
 				noHybridInteractivePatch.add(asOffer)
@@ -1056,8 +1075,8 @@ const unwrap = (content: WAMessageContent | null | undefined) => {
  *
  * - interactive message: `<biz><interactive type="native_flow" v="1"><native_flow v="9" name="mixed"/></interactive></biz>`,
  *   named by {@link getNativeFlowName}. WA Web omits `v` on `<native_flow>`, but receivers show no buttons
- *   without `v="9"`. With `nativeFlow.bizMode`, the node names the flow of the first button instead, in one of
- *   the two shapes of WAWebSendMsgCreateFanoutStanza.
+ *   without `v="9"`. With `nativeFlow.bizMode`, and for a form, the node names the flow of the first button
+ *   instead, in one of the two shapes of WAWebSendMsgCreateFanoutStanza.
  * - list: `<biz><list type="product_list" v="2"/></biz>`, for every list type. Receivers drop a list without the
  *   node, and the server does not deliver one sent with `type="single_select"` (it can answer with error 405).
  *
@@ -1078,8 +1097,8 @@ export const getBizNodeForMessage = (message: WAMessageContent | null | undefine
 	}
 
 	const { interactiveMessage } = content
-	const bizMode = interactiveMessage && namedBizModes.get(interactiveMessage)
-	const namedFlow = bizMode && knownNativeFlow(interactiveMessage.nativeFlowMessage?.buttons?.[0]?.name)
+	const bizMode = interactiveMessage ? getBizMode(interactiveMessage) : 'compat'
+	const namedFlow = interactiveMessage && bizMode !== 'compat' ? firstNativeFlow(interactiveMessage) : undefined
 	if (namedFlow && bizMode === 'merchant') {
 		return { tag: 'biz', attrs: { native_flow_name: namedFlow } }
 	}
@@ -1195,6 +1214,7 @@ export const getInteractiveResponse = (
 			version: flow?.version ?? undefined,
 			paramsJson: flow?.paramsJson ?? undefined,
 			params,
+			...(flow?.name === FORM_NATIVE_FLOW ? { answers: parseFormAnswers(params) } : {}),
 			id,
 			text: res.body?.text ?? '',
 			...quoted(res.contextInfo)
