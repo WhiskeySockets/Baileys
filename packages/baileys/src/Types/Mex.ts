@@ -43,7 +43,13 @@ export enum XWAPaths {
 	/** Give a channel to another owner. */
 	xwa2_newsletter_change_owner = 'xwa2_newsletter_change_owner',
 	/** Remove an admin from a channel. */
-	xwa2_newsletter_demote = 'xwa2_newsletter_admin_demote',
+	xwa2_newsletter_admin_demote = 'xwa2_newsletter_admin_demote',
+	/**
+	 * Remove an admin from a channel.
+	 *
+	 * @deprecated Use `xwa2_newsletter_admin_demote`, the request WhatsApp Web sends today.
+	 */
+	xwa2_newsletter_demote = 'xwa2_newsletter_demote',
 	/** Delete a channel. */
 	xwa2_newsletter_delete_v2 = 'xwa2_newsletter_delete_v2',
 	/** Read whether the account may message new people. */
@@ -71,7 +77,13 @@ export enum QueryIds {
 	/** Count members in each subgroup. */
 	COMMUNITY_SUBGROUP_COUNTS = '24079399904996141',
 	/** Create a channel. */
-	CREATE = '25149874324715067',
+	NEWSLETTER_CREATE = '25149874324715067',
+	/**
+	 * Create a channel.
+	 *
+	 * @deprecated Use `NEWSLETTER_CREATE`, the request WhatsApp Web sends today.
+	 */
+	CREATE = '8823471724422422',
 	/** Change a channel's name, description or picture. */
 	UPDATE_METADATA = '24250201037901610',
 	/** Read a channel. */
@@ -101,13 +113,31 @@ export enum QueryIds {
 	 */
 	UNMUTE = '9864994326891137',
 	/** Count a channel's admins. */
-	ADMIN_COUNT = '26278439461859188',
+	NEWSLETTER_ADMIN_INFO = '26278439461859188',
+	/**
+	 * Count a channel's admins.
+	 *
+	 * @deprecated Use `NEWSLETTER_ADMIN_INFO`, the request WhatsApp Web sends today.
+	 */
+	ADMIN_COUNT = '7130823597031706',
 	/** Read what you may do as an admin, for all your channels. */
 	NEWSLETTERS_ADMIN_CAPABILITIES = '29854140540934001',
 	/** Give a channel to another owner. */
-	CHANGE_OWNER = '9546742745432473',
+	NEWSLETTER_CHANGE_OWNER = '9546742745432473',
+	/**
+	 * Give a channel to another owner.
+	 *
+	 * @deprecated Use `NEWSLETTER_CHANGE_OWNER`, the request WhatsApp Web sends today.
+	 */
+	CHANGE_OWNER = '7341777602580933',
 	/** Remove an admin from a channel. */
-	DEMOTE = '9880997548630971',
+	NEWSLETTER_DEMOTE = '9880997548630971',
+	/**
+	 * Remove an admin from a channel.
+	 *
+	 * @deprecated Use `NEWSLETTER_DEMOTE`, the request WhatsApp Web sends today.
+	 */
+	DEMOTE = '6551828931592903',
 	/** Delete a channel. */
 	DELETE = '30062808666639665',
 	/** Read whether the account may message new people. */

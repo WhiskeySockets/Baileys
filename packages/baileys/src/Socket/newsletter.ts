@@ -132,7 +132,7 @@ export const makeNewsletterSocket = (config: SocketConfig) => {
 			}
 			const rawResponse = await executeWMexQuery<NewsletterCreateResponse | null>(
 				variables,
-				QueryIds.CREATE,
+				QueryIds.NEWSLETTER_CREATE,
 				XWAPaths.xwa2_newsletter_create
 			)
 			return parseNewsletterCreateResponse(rawResponse)
@@ -275,7 +275,7 @@ export const makeNewsletterSocket = (config: SocketConfig) => {
 		newsletterAdminCount: async (jid: string): Promise<number> => {
 			const response = await executeWMexQuery<{ admin_count: number }>(
 				{ newsletter_id: jid },
-				QueryIds.ADMIN_COUNT,
+				QueryIds.NEWSLETTER_ADMIN_INFO,
 				XWAPaths.xwa2_newsletter_admin_count
 			)
 			return response.admin_count
@@ -300,13 +300,17 @@ export const makeNewsletterSocket = (config: SocketConfig) => {
 		newsletterChangeOwner: async (jid: string, newOwnerJid: string) => {
 			await executeWMexQuery(
 				{ newsletter_id: jid, user_id: newOwnerJid },
-				QueryIds.CHANGE_OWNER,
+				QueryIds.NEWSLETTER_CHANGE_OWNER,
 				XWAPaths.xwa2_newsletter_change_owner
 			)
 		},
 
 		newsletterDemote: async (jid: string, userJid: string) => {
-			await executeWMexQuery({ newsletter_id: jid, user_id: userJid }, QueryIds.DEMOTE, XWAPaths.xwa2_newsletter_demote)
+			await executeWMexQuery(
+				{ newsletter_id: jid, user_id: userJid },
+				QueryIds.NEWSLETTER_DEMOTE,
+				XWAPaths.xwa2_newsletter_admin_demote
+			)
 		},
 
 		newsletterDelete: async (jid: string) => {
