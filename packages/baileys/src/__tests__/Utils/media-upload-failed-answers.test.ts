@@ -119,18 +119,39 @@ describe('an upload when a host fails while it answers', () => {
 		})
 	})
 
-	it('stops sending the file to a host that redirects to a broken address', async () => {
+	describe('when a host answers before it has the whole file', () => {
 		const bigFile = filePath + '-big'
-		await fs.writeFile(bigFile, Buffer.alloc(8_000_000))
-		answerEarly = socket =>
-			void socket.write('HTTP/1.1 307 Temporary Redirect\r\nLocation: https://[\r\nContent-Length: 0\r\n\r\n')
-		try {
+		beforeAll(() => fs.writeFile(bigFile, Buffer.alloc(8_000_000)))
+		afterAll(() => fs.unlink(bigFile))
+
+		it.each([
+			['an error', '500 Internal Server Error\r\n'],
+			['a redirect', '307 Temporary Redirect\r\nLocation: https://two.example.com/a\r\n'],
+			['a redirect to a broken address', '307 Temporary Redirect\r\nLocation: https://[\r\n']
+		])('stops sending after %s', async (_, answer) => {
+			answerEarly = socket => void socket.write(`HTTP/1.1 ${answer}Content-Length: 0\r\n\r\n`)
 			await expect(upload(false, bigFile)).resolves.toMatchObject({ directPath: '/a' })
 			expect(connections).toHaveLength(2)
 			expect(connections[0]!.destroyed).toBe(true)
-		} finally {
-			await fs.unlink(bigFile)
-		}
+		})
+
+		it('still reads the whole answer', async () => {
+			answerEarly = socket => {
+				socket.write('HTTP/1.1 200 OK\r\nContent-Length: 24\r\n\r\n{"direct_path"')
+				setTimeout(() => socket.write(':"/early"}'), 50)
+			}
+
+			await expect(upload(false, bigFile)).resolves.toMatchObject({ directPath: '/early' })
+			expect(received).toEqual([])
+		})
+	})
+
+	it('uses the connection of a host again after a complete upload that it refused', async () => {
+		answers = { 'one.example.com': res => res.writeHead(307, { location: 'https://[' }).end() }
+		await upload()
+		await upload()
+		expect(received).toHaveLength(4)
+		expect(connections).toHaveLength(2)
 	})
 
 	it('does not follow a redirect from https to http through an undici dispatcher', async () => {
@@ -147,5 +168,24 @@ describe('an upload when a host fails while it answers', () => {
 		}
 		await expect(upload(false, filePath, dispatcher)).resolves.toMatchObject({ directPath: '/a' })
 		expect(origins).toEqual(['https://one.example.com', 'https://two.example.com'])
+	})
+
+	it('survives a redirect that breaks off through an undici dispatcher, and closes the file first', async () => {
+		const files: Readable[] = []
+		const dispatcher = {
+			dispatch: () => true,
+			request: async ({ body }: { body: Readable }) => {
+				files.push(body)
+				if (files.length > 1) {
+					expect(files[0]!.destroyed).toBe(true)
+					return { statusCode: 200, headers: {}, body: Readable.from([Buffer.from('{"direct_path":"/a"}')]) }
+				}
+
+				const answer = new Readable({ read: () => void setImmediate(() => answer.destroy(new Error('broken off'))) })
+				return { statusCode: 307, headers: { location: 'https://two.example.com/a' }, body: answer }
+			}
+		}
+		await expect(upload(false, filePath, dispatcher)).resolves.toMatchObject({ directPath: '/a' })
+		expect(files).toHaveLength(2)
 	})
 })

@@ -1429,6 +1429,17 @@ export const uploadWithNodeHttp = async (
 				timeout: timeoutMs
 			},
 			res => {
+				// an answer that breaks off has no end
+				res.on('error', reject)
+				res.on('end', () => {
+					// a host can answer before it has the whole file, and then nobody needs the rest. After the last
+					// byte the connection can be used again, but its answer can come before `req.writableFinished` is set
+					const hasSentAll = stream.bytesRead >= fileSize && !stream.readableLength && !req.writableLength
+					if (!hasSentAll) {
+						req.destroy()
+					}
+				})
+
 				// Handle redirects (3xx)
 				if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
 					res.resume() // Consume response to free resources
@@ -1438,7 +1449,6 @@ export const uploadWithNodeHttp = async (
 					} catch (error) {
 						// nothing catches what this callback throws
 						reject(error)
-						req.destroy()
 						return
 					}
 
@@ -1458,8 +1468,6 @@ export const uploadWithNodeHttp = async (
 				}
 
 				let body = ''
-				// an answer that breaks off has no end
-				res.on('error', reject)
 				res.on('data', chunk => (body += chunk))
 				res.on('end', () => {
 					try {
@@ -1513,7 +1521,10 @@ const uploadWithDispatcher = async (
 		})
 		const { location } = response.headers
 		if (response.status >= 300 && response.status < 400 && typeof location === 'string') {
+			// nobody reads this answer, so nothing else would catch it breaking off
+			response.body.on('error', () => {})
 			response.body.resume()
+			body.destroy()
 			const newUrl = getUploadRedirect(location, url)
 			return await uploadWithDispatcher(
 				{
