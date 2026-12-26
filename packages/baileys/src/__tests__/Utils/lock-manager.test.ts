@@ -9,7 +9,7 @@
  *   - duplicate refs in a withLocks call are coalesced (acquired once);
  *   - throws inside work do not leak lock state.
  */
-import { type LockManager, makeLockManager } from '../../Utils/lock-manager'
+import { type LockManager, type LockRef, makeLockManager } from '../../Utils/lock-manager'
 
 const delay = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 
@@ -83,6 +83,22 @@ describe('makeLockManager', () => {
 		// held.
 		await locks.withLock(ref, async () => {})
 		expect(locks.isLocked(ref)).toBe(false)
+	})
+
+	it('says that a record is locked while work holds or waits for it', async () => {
+		const locks = makeLockManager()
+		const [a, b, other] = ['a', 'b', 'other'].map(id => ({ namespace: 'session', id })) as [LockRef, LockRef, LockRef]
+		const isLocked = () => [a, b, other].map(ref => locks.isLocked(ref))
+		let release!: () => void
+		const gate = new Promise<void>(resolve => {
+			release = resolve
+		})
+		const first = locks.withLock(a, () => gate)
+		const second = locks.withLocks([a, b], () => expect(isLocked()).toEqual([true, true, false]))
+		expect(isLocked()).toEqual([true, false, false])
+		release()
+		await Promise.all([first, second])
+		expect(isLocked()).toEqual([false, false, false])
 	})
 
 	it('cleans up entries after release so the internal map does not grow unboundedly', async () => {
