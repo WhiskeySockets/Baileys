@@ -84,7 +84,7 @@ type HarnessOptions = {
 	slots?: number[]
 	includeMapping?: boolean
 	lidByUserJid?: Record<string, string>
-	sessionExists?: (jid: string) => boolean
+	sessionExists?: (jid: string) => boolean | Promise<boolean>
 }
 
 /**
@@ -114,7 +114,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
 		auth: { creds, keys },
 		makeSignalRepository: (auth, repoLogger, pnFromLIDUSync) => ({
 			...DEFAULT_CONNECTION_CONFIG.makeSignalRepository(auth, repoLogger, pnFromLIDUSync),
-			validateSession: async jid => ({ exists: options.sessionExists ? options.sessionExists(jid) : true })
+			validateSession: async jid => ({ exists: options.sessionExists ? await options.sessionExists(jid) : true })
 		})
 	})
 	const ws = sock.ws as unknown as FakeSocketClient
@@ -391,6 +391,69 @@ describe('assertSessions', () => {
 		try {
 			await sock.assertSessions([CONTACT_PN.replace('@', ':3@')])
 			expect(keyFetches.map(users => users.map(({ jid }) => jid))).toEqual([[CONTACT_LID.replace('@', ':3@')]])
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+})
+
+describe('assertSessions', () => {
+	const devices = Array.from({ length: 60 }, (_, id) => CONTACT_LID.replace('@', `:${id + 1}@`))
+
+	it('looks for the sessions of several devices at the same time, but not for all of a long list', async () => {
+		let running = 0
+		let most = 0
+		const { sock, keyFetches } = makeHarness({
+			sessionExists: async () => {
+				most = Math.max(most, ++running)
+				await new Promise(resolve => setImmediate(resolve))
+				running--
+				return true
+			}
+		})
+		try {
+			expect(await sock.assertSessions(devices.slice(0, 3))).toBe(false)
+			expect(most).toBe(3)
+
+			expect(await sock.assertSessions(devices)).toBe(false)
+			expect(most).toBe(25)
+			expect(keyFetches).toEqual([])
+
+			most = 0
+			await sock.authState.keys.transaction(() => sock.assertSessions(devices.slice(0, 3)), 'test')
+			expect(most).toBe(1)
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it('asks once for the keys of the devices without a session, in the order they were given', async () => {
+		const missing = [devices[0]!, devices[2]!, devices[3]!]
+		const { sock, keyFetches } = makeHarness({
+			// the later a device comes, the sooner its answer is there
+			sessionExists: async jid => {
+				for (let turns = 5 - devices.indexOf(jid); turns > 0; turns--) {
+					await new Promise(resolve => setImmediate(resolve))
+				}
+
+				return !missing.includes(jid)
+			}
+		})
+		try {
+			await sock.assertSessions([...devices.slice(0, 5), devices[0]!]).catch(() => {})
+			expect(keyFetches.map(users => users.map(({ jid }) => jid))).toEqual([missing])
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it('does not look for sessions when new ones are forced', async () => {
+		const sessionExists = jest.fn(() => true)
+		const { sock, keyFetches } = makeHarness({ sessionExists })
+		try {
+			await sock.assertSessions(devices.slice(0, 2), true).catch(() => {})
+			expect(sessionExists).not.toHaveBeenCalled()
+			expect(keyFetches.map(users => users.map(({ jid }) => jid))).toEqual([devices.slice(0, 2)])
 		} finally {
 			await sock.end(undefined)
 		}
