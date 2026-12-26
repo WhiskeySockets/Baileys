@@ -280,10 +280,11 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 				event === 'messages.upsert' &&
 				(isSendingHeldMessages || (evData as BaileysEventMap['messages.upsert']).requestId)
 			) {
-				for (const message of (evData as BaileysEventMap['messages.upsert']).messages) {
+				const { messages, requestId } = evData as BaileysEventMap['messages.upsert']
+				for (const message of messages) {
 					const key = stringifyMessageKey(message.key)
 					// keep what reached the buffered placeholder after it, but not its own content
-					const absorbed = absorbedMessageChanges.get(key)
+					const absorbed = requestId && absorbedMessageChanges.get(key)
 					if (absorbed) {
 						applyMessageUpdate(message, absorbed.update)
 						for (const reaction of absorbed.reactions) updateMessageWithReaction(message, reaction)
@@ -311,7 +312,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 				try {
 					return ev.emit('event', { [event]: evData })
 				} catch (err) {
-					if (!isSendingHeldMessages || (evData as BaileysEventMap['messages.upsert']).requestId) throw err
+					if (!isSendingHeldMessages || requestId) throw err
 					// neither the held messages nor the one after them may be lost for it
 					logger.error({ err }, 'a listener failed on a message that another listener emitted')
 					return true

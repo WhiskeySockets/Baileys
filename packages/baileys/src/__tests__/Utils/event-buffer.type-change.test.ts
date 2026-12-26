@@ -83,6 +83,18 @@ describe('held messages that go out because a message of another type comes', ()
 		expect(log).toEqual(['first/notify', 'placeholder/notify', 'recovered/notify', 'second/append'])
 	})
 
+	it('do not put their status on the same message when a listener emits it again', () => {
+		const again = upsert('first', 'notify', 'again')
+		again.messages[0]!.status = 4
+		const { ev, log } = setup((ev, delivery) => {
+			if (delivery === 1) ev.emit('messages.upsert', again)
+		})
+		ev.emit('messages.update', [{ key: keyOf('first'), update: { status: 3 } }])
+		ev.emit('messages.upsert', upsert('second', 'append'))
+		expect(log).toEqual(['first/notify', 'again/notify'])
+		expect(again.messages[0]!.status).toBe(4)
+	})
+
 	it('lose nothing when a listener throws on a message that another one emitted', () => {
 		const { ev, log } = setup(ev => ev.emit('messages.upsert', upsert('inner')))
 		const seenByOther: unknown[] = []
