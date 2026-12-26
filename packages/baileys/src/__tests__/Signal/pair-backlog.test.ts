@@ -29,15 +29,15 @@ describe('pairs that are saved in turn', () => {
 		saves.push(some)
 	}
 
-	const add = (some: LIDMapping[]) => store.savePairs(some, save, true)
-	const saveNow = (some: LIDMapping[]) => store.savePairs(some, save, false)
+	const add = (some: LIDMapping[]) => store.savePairs!(some, save, true)
+	const saveNow = (some: LIDMapping[]) => store.savePairs!(some, save, false)
 	/** keeps the process busy, like a slow disk does */
 	const block = async (ms: number) => {
 		for (const end = performance.now() + ms; performance.now() < end; );
 	}
 
 	/** takes the turn of this pass */
-	const keepBusy = () => void new LIDMappingStore(keys(), logger).savePairs([pair(1, 2)], () => block(5), true)
+	const keepBusy = () => void new LIDMappingStore(keys(), logger).savePairs!([pair(1, 2)], () => block(5), true)
 
 	const keys = (data: Record<string, string> = {}) =>
 		addTransactionCapability(
@@ -166,7 +166,7 @@ describe('pairs that are saved in turn', () => {
 		try {
 			// 500 parts of 3 ms
 			let isSaved = false
-			const list = store.savePairs(pairs(100, 500 * 1_024), async () => void (clock.now += 3), true)
+			const list = store.savePairs!(pairs(100, 500 * 1_024), async () => void (clock.now += 3), true)
 			const saved = list.then(() => (isSaved = true))
 			const { tookMs } = await keepBusyUntil(clock, 20, () => isSaved)
 			await saved
@@ -211,6 +211,18 @@ describe('pairs that are saved in turn', () => {
 		isSaved()
 		expect(await found).toBe('1100:0@s.whatsapp.net')
 		await added
+	})
+
+	it('are also waited for by what runs while another account saves its own', async () => {
+		keepBusy()
+		const other = new LIDMappingStore(keys(), logger)
+		const added = other.savePairs!(pairs(100, 3), some => other.storeLIDPNMappings(some), true)
+		let found: string | null | undefined
+		beforeSave = async () => void (found = await other.getPNForLID('900101@lid'))
+		await saveNow([pair(5, 6)])
+		expect(found).toBe('101:0@s.whatsapp.net')
+		await added
+		other.close()
 	})
 
 	it('wait for nobody in a transaction, which can hold a lock that saving needs', async () => {
