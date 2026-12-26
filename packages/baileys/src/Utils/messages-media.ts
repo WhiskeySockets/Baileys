@@ -59,7 +59,8 @@ import {
 import type { ILogger } from './logger'
 import { getImageProcessingLibrary } from './media-image'
 import { createFirstFrameSidecar, createScansSidecar, createStreamingSidecar } from './media-sidecar'
-import { chunkToBuffer, releaseBytes } from './media-stream'
+import { chunkToBuffer, freeBytes, releaseBytes } from './media-stream'
+import { type FileInMemory, setUploadFromMemory } from './upload-memory'
 
 const getTmpFilesDirectory = () => tmpdir()
 
@@ -811,6 +812,8 @@ type EncryptedStreamOptions = {
 	mediaKey?: Buffer<ArrayBuffer>
 	/** nobody else can change the Buffer in `media`, so no copy of it is needed */
 	isPrivateCopy?: boolean
+	/** give the encrypted file as `encrypted` instead of writing it to a file; for a Buffer only */
+	inMemory?: boolean
 }
 
 /**
@@ -824,7 +827,14 @@ type EncryptedStreamOptions = {
 export const encryptedStream = async (
 	media: WAMediaUpload,
 	mediaType: MediaType,
-	{ logger, saveOriginalFileIfRequired, opts, mediaKey: givenMediaKey, isPrivateCopy }: EncryptedStreamOptions = {}
+	{
+		logger,
+		saveOriginalFileIfRequired,
+		opts,
+		mediaKey: givenMediaKey,
+		isPrivateCopy,
+		inMemory
+	}: EncryptedStreamOptions = {}
 ) => {
 	const { stream, type } = await getStream(media, opts)
 
@@ -833,8 +843,12 @@ export const encryptedStream = async (
 	const mediaKey = givenMediaKey ?? Crypto.randomBytes(32)
 	const { cipherKey, iv, macKey } = await getMediaKeys(mediaKey, mediaType)
 
-	const encFilePath = join(getTmpFilesDirectory(), mediaType + generateMessageIDV2() + '-enc')
-	const encFileWriteStream = createWriteStream(encFilePath)
+	// the padding fills up the last block, or adds one, and the MAC takes 10 bytes
+	const encrypted =
+		inMemory && Buffer.isBuffer(media) ? Buffer.allocUnsafeSlow(media.length - (media.length % 16) + 26) : undefined
+	let encryptedLength = 0
+	const encFilePath = encrypted ? '' : join(getTmpFilesDirectory(), mediaType + generateMessageIDV2() + '-enc')
+	const encFileWriteStream = encrypted ? undefined : createWriteStream(encFilePath)
 
 	let originalFileStream: WriteStream | undefined
 	let originalFilePath: string | undefined
@@ -845,7 +859,7 @@ export const encryptedStream = async (
 		originalFileStream = createWriteStream(originalFilePath, { mode: 0o600 })
 	}
 
-	const files = [encFileWriteStream, ...(originalFileStream ? [originalFileStream] : [])]
+	const files = [encFileWriteStream, originalFileStream].filter(file => file !== undefined)
 	// a write can fail while we wait for the next chunk, and the source may not give one for a long time
 	const fileFailed = new Promise<never>((_, reject) => files.forEach(file => file.on('error', reject)))
 	fileFailed.catch(() => {})
@@ -880,7 +894,10 @@ export const encryptedStream = async (
 		hmac.update(buff)
 		firstFrameSidecarBuilder?.feedCipher(buff)
 		streamingSidecarBuilder?.update(buff)
-		if (await writeTo(encFileWriteStream, buff)) {
+		if (encrypted) {
+			encryptedLength += buff.copy(encrypted, encryptedLength)
+			freeBytes(buff)
+		} else if (await writeTo(encFileWriteStream!, buff)) {
 			releaseBytes(buff)
 		}
 	}
@@ -952,7 +969,11 @@ export const encryptedStream = async (
 		const fileSha256 = sha256Plain.digest()
 		const fileEncSha256 = sha256Enc.digest()
 
-		encFileWriteStream.write(mac)
+		encFileWriteStream?.write(mac)
+		if (encrypted && encryptedLength + mac.copy(encrypted, encryptedLength) !== encrypted.length) {
+			throw new Boom('the encrypted file has an unexpected size', { data: { encryptedLength } })
+		}
+
 		files.forEach(file => file.end())
 		stream.destroy()
 
@@ -961,7 +982,7 @@ export const encryptedStream = async (
 		await Promise.all(files.map(file => finished(file)))
 		copies.forEach(releaseBytes)
 
-		const scansDetails = await scansSidecarBuilder?.finalize(fileLength, encFilePath)
+		const scansDetails = await scansSidecarBuilder?.finalize(fileLength, encrypted ?? encFilePath)
 
 		logger?.debug('encrypted data successfully')
 
@@ -969,6 +990,7 @@ export const encryptedStream = async (
 			mediaKey,
 			originalFilePath,
 			encFilePath,
+			encrypted,
 			mac,
 			fileEncSha256,
 			fileSha256,
@@ -1385,6 +1407,8 @@ export type UploadParams = {
 	url: string
 	/** The file. */
 	filePath: string
+	/** The file, if it is in memory. `filePath` is not used then. */
+	memory?: FileInMemory
 	/** The headers of the request. */
 	headers: Record<string, string>
 	/** How long nothing may happen before the upload fails, in milliseconds. 60 seconds by default. */
@@ -1401,9 +1425,11 @@ const DEFAULT_UPLOAD_IDLE_TIMEOUT_MS = 60_000
 /** Whether only Node itself sees what is written. A custom agent, or a tool that records requests, may keep the bytes. */
 const isPlainRequest = (req: ClientRequest) =>
 	req.write === OutgoingMessage.prototype.write &&
-	!!req.socket &&
-	Object.getPrototypeOf(req.socket) === TLSSocket.prototype &&
-	req.socket.write === Writable.prototype.write
+	// Bun sends requests without a socket of Node's kind
+	(!!process.versions.bun ||
+		(!!req.socket &&
+			Object.getPrototypeOf(req.socket) === TLSSocket.prototype &&
+			req.socket.write === Writable.prototype.write))
 
 /** `stream.pipe(req)` that frees each chunk once it is sent, if only our own request can hold it. */
 const sendFile = (stream: ReadStream, req: ClientRequest) => {
@@ -1423,6 +1449,32 @@ const sendFile = (stream: ReadStream, req: ClientRequest) => {
 }
 
 /**
+ * Sends a file from memory. In parts, so that a slow connection still counts as an active one.
+ *
+ * @returns what to call after the answer: the request holds the bytes no longer, if all parts were sent
+ */
+const sendFromMemory = (file: FileInMemory, req: ClientRequest) => {
+	const PART_SIZE = 64 * 1024
+	file.holders++
+	let waiting = 0
+	for (let start = 0; start < file.bytes.length; start += PART_SIZE) {
+		waiting++
+		req.write(file.bytes.subarray(start, start + PART_SIZE), error => {
+			if (!error && isPlainRequest(req)) {
+				waiting--
+			}
+		})
+	}
+
+	req.end()
+	return () => {
+		if (!waiting) {
+			file.holders--
+		}
+	}
+}
+
+/**
  * Uploads a file without loading it into memory. Works on Node.js and Bun.
  *
  * @param params - the file, and where to upload it
@@ -1430,7 +1482,7 @@ const sendFile = (stream: ReadStream, req: ClientRequest) => {
  * @returns WhatsApp's answer
  */
 export const uploadWithNodeHttp = async (
-	{ url, filePath, headers, timeoutMs = DEFAULT_UPLOAD_IDLE_TIMEOUT_MS, agent }: UploadParams,
+	{ url, filePath, memory, headers, timeoutMs = DEFAULT_UPLOAD_IDLE_TIMEOUT_MS, agent }: UploadParams,
 	redirectCount = 0
 ): Promise<MediaUploadResult | undefined> => {
 	if (redirectCount > 5) {
@@ -1441,10 +1493,10 @@ export const uploadWithNodeHttp = async (
 	const httpModule = parsedUrl.protocol === 'https:' ? await import('https') : await import('http')
 
 	// Get file size for Content-Length header (required for Node.js streaming)
-	const fileStats = await fs.stat(filePath)
-	const fileSize = fileStats.size
+	const fileSize = memory ? memory.bytes.length : (await fs.stat(filePath)).size
 
 	return new Promise((resolve, reject) => {
+		let afterAnswer: (() => void) | undefined
 		const req = httpModule.request(
 			{
 				hostname: parsedUrl.hostname,
@@ -1468,6 +1520,7 @@ export const uploadWithNodeHttp = async (
 							{
 								url: newUrl,
 								filePath,
+								memory,
 								headers: toHeaderRecord(headersForRedirect(headers, url, newUrl)),
 								timeoutMs,
 								agent
@@ -1481,6 +1534,7 @@ export const uploadWithNodeHttp = async (
 				let body = ''
 				res.on('data', chunk => (body += chunk))
 				res.on('end', () => {
+					afterAnswer?.()
 					try {
 						resolve(JSON.parse(body))
 					} catch {
@@ -1495,6 +1549,11 @@ export const uploadWithNodeHttp = async (
 			req.destroy()
 			reject(new Error('Upload timeout'))
 		})
+
+		if (memory) {
+			afterAnswer = sendFromMemory(memory, req)
+			return
+		}
 
 		const stream = createReadStream(filePath)
 		// pipe() leaves the source open when the request closes early (timeout, error), so a
@@ -1629,7 +1688,10 @@ export const getWAUploadToServer = (
 	{ customUploadHosts, fetchAgent, logger, options }: SocketConfig,
 	refreshMediaConn: (force: boolean) => Promise<MediaConnInfo>
 ): WAMediaUploadFunction => {
-	return async (filePath, { mediaType, fileEncSha256B64, timeoutMs, newsletter }) => {
+	const send = async (
+		file: string | FileInMemory,
+		{ mediaType, fileEncSha256B64, timeoutMs, newsletter }: Parameters<WAMediaUploadFunction>[1]
+	): ReturnType<WAMediaUploadFunction> => {
 		const agent = fetchAgent ?? options?.agent
 		assertUsableAgent(agent)
 		// send a query JSON to obtain the url & auth token to upload our media
@@ -1664,7 +1726,7 @@ export const getWAUploadToServer = (
 				result = await uploadMedia(
 					{
 						url,
-						filePath,
+						...(typeof file === 'string' ? { filePath: file } : { filePath: '', memory: file }),
 						headers,
 						timeoutMs,
 						agent
@@ -1714,6 +1776,13 @@ export const getWAUploadToServer = (
 
 		return urls
 	}
+
+	const upload: WAMediaUploadFunction = send
+	// undici's dispatchers and fetch send a file from disk
+	setUploadFromMemory(upload, () =>
+		hasNodeHttpClient() && !isFetchDispatcher(fetchAgent ?? options?.agent) ? send : undefined
+	)
+	return upload
 }
 
 const getMediaRetryKey = (mediaKey: Uint8Array | string) => {

@@ -4,12 +4,14 @@ import nodeFs, { promises as fs } from 'fs'
 import * as http from 'http'
 import * as https from 'https'
 import * as net from 'net'
+import { join } from 'path'
 import { getDefaultHighWaterMark, Readable, setDefaultHighWaterMark } from 'stream'
 import * as tls from 'tls'
 import type { SocketConfig } from '../../Types'
-import { canReleaseBytes, releaseBytes } from '../../Utils/media-stream'
+import { canFreeBytes, canReleaseBytes, releaseBytes } from '../../Utils/media-stream'
 import { prepareWAMessageMedia } from '../../Utils/messages'
 import { encryptedStream, getWAUploadToServer } from '../../Utils/messages-media'
+import { MAX_FILE_IN_MEMORY, MAX_FILES_IN_MEMORY, takeUploadMemory } from '../../Utils/upload-memory'
 
 const logger = {
 	level: 'silent',
@@ -89,17 +91,20 @@ describe('uploads', () => {
 		await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
 	}
 
-	const send = async (document: Buffer) => {
+	const makeUpload = (hosts = 1) => {
 		const { port } = server.address() as net.AddressInfo
-		const upload = getWAUploadToServer(
+		return getWAUploadToServer(
 			{ customUploadHosts: [], fetchAgent: agent, logger, options: {} } as unknown as SocketConfig,
 			async () => ({
 				auth: 'auth',
 				ttl: 60,
 				fetchDate: new Date(),
-				hosts: [{ hostname: `127.0.0.1:${port}`, maxContentLengthBytes: 1e9 }]
+				hosts: Array.from({ length: hosts }, () => ({ hostname: `127.0.0.1:${port}`, maxContentLengthBytes: 1e9 }))
 			})
 		)
+	}
+
+	const send = async (document: Buffer, upload = makeUpload()) => {
 		const { documentMessage } = await prepareWAMessageMedia({ document, mimetype: 'a/b' }, { upload, logger })
 		expect(received.map(sha256)).toEqual([documentMessage!.fileEncSha256])
 		return documentMessage!
@@ -158,7 +163,7 @@ describe('uploads', () => {
 				Object.assign(agent, {
 					createConnection: (...args: unknown[]) => {
 						const socket = createConnection.apply(agent, args)
-						record(socket as { write: Write }, seen)
+						record(socket, seen)
 						return socket
 					}
 				})
@@ -217,11 +222,112 @@ describe('uploads', () => {
 		}
 	)
 
-	it('leaves them alone when the agent opens connections of its own', async () => {
-		await listen(http.createServer(answer))
+	const listenWithoutTls = async (handler = answer) => {
+		await listen(http.createServer(handler))
 		agent = new https.Agent()
 		const { port } = server.address() as net.AddressInfo
 		Object.assign(agent, { createConnection: () => net.connect(port, '127.0.0.1') })
+	}
+
+	/** Whether the upload that `work` starts goes through a temporary file. Checks that none is left. */
+	const usesDisk = async (work: () => Promise<unknown>) => {
+		const paths: string[] = []
+		const { open } = nodeFs
+		const spy = jest.spyOn(nodeFs, 'open').mockImplementation((...args: Parameters<typeof open>) => {
+			if ((args[1] as unknown) === 'w') paths.push(String(args[0]))
+			return open(...args)
+		})
+		try {
+			await work()
+		} finally {
+			spy.mockRestore()
+		}
+
+		expect(paths.filter(path => nodeFs.existsSync(path))).toEqual([])
+		return paths.length > 0
+	}
+
+	itOnNode('sends a small Buffer from memory and frees it after the answer', async () => {
+		await listenWithTls()
+		const document = randomBytes(300_000)
+		const hash = sha256(document)
+		const released = await countReleased(async () => {
+			expect(await usesDisk(() => send(document))).toBe(!canFreeBytes)
+		})
+		expect(sha256(document)).toEqual(hash)
+		// the encrypted part and the file made of it
+		expectReleased(released, 600_000, 601_000)
+	})
+
+	it('sends a file from memory again when the first server fails, and only then frees it', async () => {
+		let requests = 0
+		await listenWithoutTls((req, res) => {
+			if (++requests === 1) {
+				// answers before it has read the file
+				res.statusCode = 500
+				res.end('{}')
+				req.resume()
+			} else {
+				answer(req, res)
+			}
+		})
+		await send(randomBytes(MAX_FILE_IN_MEMORY), makeUpload(2))
+		expect(requests).toBe(2)
+	})
+
+	it('sends a file from memory to where a redirect points', async () => {
+		await listenWithoutTls((req, res) => {
+			if (req.url!.startsWith('/moved')) {
+				answer(req, res)
+			} else {
+				req.resume()
+				req.on('end', () => res.writeHead(307, { location: '/moved' }).end())
+			}
+		})
+		await send(randomBytes(200_000))
+	})
+
+	it('gives the memory back when all servers fail', async () => {
+		await listenWithoutTls((req, res) => {
+			req.resume()
+			req.on('end', () => res.end('{}'))
+		})
+		for (let sent = 0; sent <= MAX_FILES_IN_MEMORY; sent += MAX_FILE_IN_MEMORY) {
+			await expect(send(randomBytes(MAX_FILE_IN_MEMORY))).rejects.toThrow('Media upload failed on all hosts')
+		}
+
+		if (canFreeBytes) {
+			takeUploadMemory(MAX_FILE_IN_MEMORY)!()
+		}
+	})
+
+	it('uses the disk for a large file, and for a small one while too much is in memory', async () => {
+		await listenWithoutTls()
+		expect(await usesDisk(() => send(randomBytes(MAX_FILE_IN_MEMORY + 1)))).toBe(true)
+
+		const taken = Array.from({ length: MAX_FILES_IN_MEMORY / MAX_FILE_IN_MEMORY }, () =>
+			takeUploadMemory(MAX_FILE_IN_MEMORY)
+		)
+		received = []
+		expect(await usesDisk(() => send(randomBytes(1000)))).toBe(true)
+		taken.forEach(giveBack => giveBack?.())
+		received = []
+		expect(await usesDisk(() => send(randomBytes(1000)))).toBe(!canFreeBytes)
+	})
+
+	it("gives an app's own upload function the path of a file", async () => {
+		await listenWithoutTls()
+		const upload = makeUpload()
+		let size: number | undefined
+		await send(randomBytes(1000), async (path, options) => {
+			size = (await fs.stat(path)).size
+			return upload(path, options)
+		})
+		expect(size).toBe(1018)
+	})
+
+	it('leaves them alone when the agent opens connections of its own', async () => {
+		await listenWithoutTls()
 		const released = await countReleased(() => send(randomBytes(3 * MB)))
 		expectReleased(released, 6 * MB, 6.1 * MB)
 	})
@@ -250,10 +356,10 @@ itOnNode.each([
 	const media = Buffer.concat(parts)
 	const { write } = nodeFs
 	let slowWrites = 0
-	const spy = jest.spyOn(nodeFs, 'write').mockImplementation(((...args: Parameters<typeof write>) => {
+	const spy = jest.spyOn(nodeFs, 'write').mockImplementation((...args: Parameters<typeof write>) => {
 		slowWrites++
 		setTimeout(() => write(...args), 5)
-	}) as typeof write)
+	})
 	let result: Awaited<ReturnType<typeof encryptedStream>>
 	try {
 		result = await encryptedStream(sizes.length === 1 ? media : { stream: Readable.from(parts) }, 'document', {
@@ -328,4 +434,48 @@ it('keeps the start of a sticker until it knows whether it is animated', async (
 	} finally {
 		setDefaultHighWaterMark(false, size)
 	}
+})
+
+describe('a file that is encrypted in memory', () => {
+	const mediaKey = randomBytes(32)
+	const segment = (marker: number, payload: number[]) => Buffer.from([0xff, marker, 0, payload.length + 2, ...payload])
+	const progressiveJpeg = Buffer.concat([
+		Buffer.from([0xff, 0xd8]),
+		segment(0xc2, [8, 0, 1, 0, 1, 3, 1, 0x11, 0, 2, 0x11, 1, 3, 0x11, 1]),
+		segment(0xda, [3, 1, 0, 2, 0x11, 3, 0x11, 0, 0, 0]),
+		Buffer.alloc(40, 0x11),
+		segment(0xda, [1, 1, 0x11, 1, 5, 0]),
+		Buffer.alloc(40, 0x22),
+		segment(0xda, [1, 1, 0x11, 6, 63, 0]),
+		Buffer.alloc(40, 0x33),
+		Buffer.from([0xff, 0xd9])
+	])
+
+	it.each([
+		['document', async () => Buffer.alloc(0)],
+		['document', async () => randomBytes(15)],
+		['document', async () => randomBytes(16)],
+		['video', async () => randomBytes(200_000)],
+		['audio', async () => randomBytes(65_536)],
+		['image', async () => progressiveJpeg],
+		['sticker', () => fs.readFile(join(process.cwd(), 'Media/octopus.webp'))]
+	] as const)('is the same as one on disk: %s', async (type, read) => {
+		const file = await read()
+		const { encFilePath, encrypted: none, ...onDisk } = await encryptedStream(file, type, { mediaKey })
+		const {
+			encFilePath: path,
+			encrypted,
+			...inMemory
+		} = await encryptedStream(file, type, { mediaKey, inMemory: true })
+		try {
+			expect(none).toBeUndefined()
+			expect(path).toBe('')
+			expect(sha256(encrypted!)).toEqual(onDisk.fileEncSha256)
+			expect(encrypted!.equals(await fs.readFile(encFilePath))).toBe(true)
+			expect(inMemory).toEqual(onDisk)
+			expect(!!inMemory.scansSidecar).toBe(type === 'image')
+		} finally {
+			await fs.unlink(encFilePath)
+		}
+	})
 })

@@ -13,8 +13,19 @@ export const chunkToBuffer = (chunk: Buffer | ArrayBufferView | Uint8Array | str
 
 type Releasable = ArrayBuffer & { transfer?(byteLength: number): ArrayBuffer }
 
+export const canFreeBytes = 'transfer' in ArrayBuffer.prototype
+
 /** Bun has no reason to: its garbage collector doesn't count this memory. */
-export const canReleaseBytes = !process.versions.bun && 'transfer' in ArrayBuffer.prototype
+export const canReleaseBytes = !process.versions.bun && canFreeBytes
+
+/** Frees bytes that nothing else can hold any more. */
+export const freeBytes = (bytes: Uint8Array) => {
+	const buffer = bytes.buffer as Releasable
+	// a part of a larger buffer, such as the pool for small ones, belongs to others too
+	if (canFreeBytes && buffer.byteLength === bytes.byteLength) {
+		buffer.transfer!(0)
+	}
+}
 
 /**
  * Frees bytes that nothing else can hold any more. Otherwise their memory stays until the next garbage collection, and
@@ -22,10 +33,8 @@ export const canReleaseBytes = !process.versions.bun && 'transfer' in ArrayBuffe
  * of a busy process.
  */
 export const releaseBytes = (bytes: Uint8Array) => {
-	const buffer = bytes.buffer as Releasable
-	// a part of a larger buffer, such as the pool for small ones, belongs to others too
-	if (canReleaseBytes && buffer.byteLength === bytes.byteLength) {
-		buffer.transfer!(0)
+	if (canReleaseBytes) {
+		freeBytes(bytes)
 	}
 }
 
