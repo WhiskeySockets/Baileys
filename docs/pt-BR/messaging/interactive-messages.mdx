@@ -324,6 +324,25 @@ Carrosséis aparecem no Android, no iPhone e no WhatsApp Web, inclusive com bot�
 
 Um formulário faz até três etapas de perguntas na própria conversa. A pessoa toca num botão, responde uma etapa de cada vez e envia tudo numa mensagem só. O formulário inteiro vai na mensagem, então você não precisa de uma conta comercial na Meta nem de um ID de formulário.
 
+<div className="wa-pictures">
+  <Frame caption="Formulário">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/form/web-light.webp" alt="Uma pergunta com um botão para dar uma opinião" width="440" height="112" />
+        <img className="hidden dark:block" src="/images/messages/form/web-dark.webp" alt="Uma pergunta com um botão para dar uma opinião" width="440" height="112" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Formulário aberto">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/form/web-light-open.webp" alt="A primeira de três etapas, uma pergunta com três respostas para escolher" width="454" height="264" />
+        <img className="hidden dark:block" src="/images/messages/form/web-dark-open.webp" alt="A primeira de três etapas, uma pergunta com três respostas para escolher" width="454" height="264" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
 	interactive: {
@@ -512,8 +531,8 @@ As respostas chegam em `messages.upsert` como qualquer outra mensagem. `getInter
   <Frame caption="Resposta às respostas rápidas">
     <Tabs>
       <Tab title="Android">
-        <img className="block dark:hidden" src="/images/messages/quick-reply-response/android-light.webp" alt="Uma pergunta com dois botões de resposta e a resposta que a cita" width="360" height="302" />
-        <img className="hidden dark:block" src="/images/messages/quick-reply-response/android-dark.webp" alt="Uma pergunta com dois botões de resposta e a resposta que a cita" width="360" height="302" />
+        <img className="block dark:hidden" src="/images/messages/quick-reply-response/android-light.webp" alt="Uma pergunta com dois botões de resposta e a resposta que a cita" width="360" height="297" />
+        <img className="hidden dark:block" src="/images/messages/quick-reply-response/android-dark.webp" alt="Uma pergunta com dois botões de resposta e a resposta que a cita" width="360" height="297" />
       </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/quick-reply-response/web-light.webp" alt="Uma pergunta com dois botões de resposta e a resposta que a cita" width="440" height="305" />

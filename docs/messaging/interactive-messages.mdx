@@ -324,6 +324,25 @@ Carousels render on Android, iPhone and WhatsApp Web, including `cta_copy` butto
 
 A form asks up to three steps of questions in the chat. People tap a button, answer one step after the other, and send everything back as one message. The whole form is in the message, so you don't need a business account at Meta or a form ID.
 
+<div className="wa-pictures">
+  <Frame caption="Form">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/form/web-light.webp" alt="A question with a Give feedback button" width="440" height="112" />
+        <img className="hidden dark:block" src="/images/messages/form/web-dark.webp" alt="A question with a Give feedback button" width="440" height="112" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Open form">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/form/web-light-open.webp" alt="The first of three steps, a question with three answers to pick from" width="454" height="264" />
+        <img className="hidden dark:block" src="/images/messages/form/web-dark-open.webp" alt="The first of three steps, a question with three answers to pick from" width="454" height="264" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, {
 	interactive: {
@@ -512,8 +531,8 @@ Replies arrive in `messages.upsert` like any other message. `getInteractiveRespo
   <Frame caption="Answer to quick replies">
     <Tabs>
       <Tab title="Android">
-        <img className="block dark:hidden" src="/images/messages/quick-reply-response/android-light.webp" alt="A question with two reply buttons, and the answer that quotes it" width="360" height="302" />
-        <img className="hidden dark:block" src="/images/messages/quick-reply-response/android-dark.webp" alt="A question with two reply buttons, and the answer that quotes it" width="360" height="302" />
+        <img className="block dark:hidden" src="/images/messages/quick-reply-response/android-light.webp" alt="A question with two reply buttons, and the answer that quotes it" width="360" height="297" />
+        <img className="hidden dark:block" src="/images/messages/quick-reply-response/android-dark.webp" alt="A question with two reply buttons, and the answer that quotes it" width="360" height="297" />
       </Tab>
       <Tab title="Web">
         <img className="block dark:hidden" src="/images/messages/quick-reply-response/web-light.webp" alt="A question with two reply buttons, and the answer that quotes it" width="440" height="305" />
