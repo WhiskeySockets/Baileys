@@ -11,9 +11,17 @@ export type OfflineNodeProcessorDeps = {
 	isWsOpen: () => boolean
 	onUnexpectedError: (error: Error, msg: string) => void
 	yieldToEventLoop: () => Promise<void>
+	/** Hands the messages of the nodes handled so far to the app. Called after every {@link EVENTS_BATCH_SIZE} nodes. */
+	releaseEvents?: () => void
 	/** told how many nodes wait, whenever one is added or handled */
 	onBacklogChange?: (size: number) => void
 }
+
+/** WhatsApp Web also asks for 200 at a time, and saves and shows them without waiting for the rest. */
+const EVENTS_BATCH_SIZE = 200
+
+/** The first nodes after a connect take much longer than later ones, so a turn of the event loop has a time limit too */
+const MAX_TURN_MS = 10
 
 /**
  * Creates a processor for offline stanza nodes that:
@@ -26,14 +34,19 @@ export function makeOfflineNodeProcessor(
 	deps: OfflineNodeProcessorDeps,
 	batchSize = 10
 ) {
-	const nodes: OfflineNode[] = []
+	let nodes: OfflineNode[] = []
 	let isProcessing = false
+	let processedSinceRelease = 0
 
 	const enqueue = (type: MessageType, node: BinaryNode) => {
 		nodes.push({ type, node })
 		deps.onBacklogChange?.(nodes.length)
+		start()
+	}
 
-		if (isProcessing) {
+	/** Handles the nodes that wait. Does nothing if that is going on already. */
+	const start = () => {
+		if (isProcessing || !nodes.length) {
 			return
 		}
 
@@ -41,6 +54,7 @@ export function makeOfflineNodeProcessor(
 
 		const promise = async () => {
 			let processedInBatch = 0
+			let turnStartedAt = performance.now()
 
 			try {
 				while (nodes.length && deps.isWsOpen()) {
@@ -53,10 +67,21 @@ export function makeOfflineNodeProcessor(
 						continue
 					}
 
+					// before the handler, so `clear()` also takes back the node that is being handled
+					processedSinceRelease++
 					try {
 						await nodeProcessor(node)
 					} catch (err) {
 						deps.onUnexpectedError(err as Error, `processing offline ${type}`)
+					}
+
+					if (processedSinceRelease >= EVENTS_BATCH_SIZE) {
+						processedSinceRelease = 0
+						try {
+							deps.releaseEvents?.()
+						} catch (err) {
+							deps.onUnexpectedError(err as Error, 'handing over offline events')
+						}
 					}
 
 					deps.onBacklogChange?.(nodes.length)
@@ -65,9 +90,10 @@ export function makeOfflineNodeProcessor(
 
 					// Yield to event loop after processing a batch
 					// This prevents blocking the event loop for too long when there are many offline nodes
-					if (processedInBatch >= batchSize) {
+					if (processedInBatch >= batchSize || performance.now() - turnStartedAt >= MAX_TURN_MS) {
 						processedInBatch = 0
 						await deps.yieldToEventLoop()
+						turnStartedAt = performance.now()
 					}
 				}
 			} finally {
@@ -78,5 +104,11 @@ export function makeOfflineNodeProcessor(
 		promise().catch(error => deps.onUnexpectedError(error, 'processing offline nodes'))
 	}
 
-	return { enqueue }
+	/** Forgets the nodes of a connection that ended, except those to keep. The server sends them again, as nothing answered them */
+	const clear = (isKept: (node: BinaryNode) => boolean) => {
+		nodes = nodes.filter(({ node }) => isKept(node))
+		processedSinceRelease = 0
+	}
+
+	return { enqueue, start, clear }
 }
