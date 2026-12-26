@@ -3,12 +3,12 @@ import { execFile } from 'child_process'
 import * as Crypto from 'crypto'
 import { once } from 'events'
 import { createReadStream, createWriteStream, promises as fs, type ReadStream, WriteStream } from 'fs'
-import type { ClientRequest } from 'http'
+import { type ClientRequest, OutgoingMessage } from 'http'
 import type { Agent } from 'https'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { proto } from 'protococktail'
-import { pipeline, Readable, Transform } from 'stream'
+import { pipeline, Readable, Transform, Writable } from 'stream'
 import { finished } from 'stream/promises'
 import { TLSSocket } from 'tls'
 import { URL } from 'url'
@@ -891,9 +891,12 @@ export const encryptedStream = async (
 	const ENCRYPT_SLICE_SIZE = 1024 * 1024
 	const ENCRYPT_YIELD_MS = 4
 
+	/** Copies that are encrypted, of which the end may still wait in the stream of the original file. */
+	const copies: Buffer[] = []
+
 	const encryptSlice = async (slice: Buffer) => {
-		if (originalFileStream) {
-			await writeTo(originalFileStream, slice)
+		if (!originalFileStream || (await writeTo(originalFileStream, slice))) {
+			copies.splice(0).forEach(releaseBytes)
 		}
 
 		sha256Plain.update(slice)
@@ -902,7 +905,6 @@ export const encryptedStream = async (
 		await onChunk(aes.update(slice))
 	}
 
-	const copies: Buffer[] = []
 	const encryptChunks = async () => {
 		let sliceStart = performance.now()
 		for await (const chunk of stream) {
@@ -921,10 +923,6 @@ export const encryptedStream = async (
 				await encryptSlice(data)
 			} else {
 				const content = isPrivateCopy ? data : Buffer.from(data)
-				if (!isPrivateCopy) {
-					copies.push(content)
-				}
-
 				for (let off = 0; off < data.length; off += ENCRYPT_SLICE_SIZE) {
 					const end = Math.min(off + ENCRYPT_SLICE_SIZE, data.length)
 					await encryptSlice(content.subarray(off, end))
@@ -932,6 +930,10 @@ export const encryptedStream = async (
 						await new Promise<void>(resolve => setImmediate(resolve))
 						sliceStart = performance.now()
 					}
+				}
+
+				if (!isPrivateCopy) {
+					copies.push(content)
 				}
 			}
 		}
@@ -1396,13 +1398,18 @@ export type UploadParams = {
 // host kept sendMessage pending forever and the next host was never tried.
 const DEFAULT_UPLOAD_IDLE_TIMEOUT_MS = 60_000
 
+/** Whether only Node itself sees what is written. A custom agent, or a tool that records requests, may keep the bytes. */
+const isPlainRequest = (req: ClientRequest) =>
+	req.write === OutgoingMessage.prototype.write &&
+	!!req.socket &&
+	Object.getPrototypeOf(req.socket) === TLSSocket.prototype &&
+	req.socket.write === Writable.prototype.write
+
 /** `stream.pipe(req)` that frees each chunk once it is sent, if only our own request can hold it. */
 const sendFile = (stream: ReadStream, req: ClientRequest) => {
 	stream.on('data', chunk => {
 		const sent = (error?: Error | null) => {
-			// the socket of a custom agent or of a tool that records requests may keep the chunk
-			const socket = req.socket && Object.getPrototypeOf(req.socket) === TLSSocket.prototype ? req.socket : undefined
-			if (!error && socket && !Object.prototype.hasOwnProperty.call(socket, 'write')) {
+			if (!error && isPlainRequest(req)) {
 				releaseBytes(chunk as Buffer)
 			}
 		}

@@ -111,7 +111,8 @@ export const createFirstFrameSidecar = (macKey: Uint8Array, iv: Uint8Array) => {
 
 		if (!animated) {
 			// Animation is decided within the first 30 plaintext bytes, so at most one AES block can queue here.
-			pendingCipher.push(buff)
+			// The caller may free its bytes once they are written, so this one is kept as a copy.
+			pendingCipher.push(Buffer.from(buff))
 			return
 		}
 
