@@ -78,6 +78,17 @@ await sock.sendMessage(jid, { text: 'hello world' })
 
 ### Citação / resposta
 
+<div className="wa-pictures">
+  <Frame caption="Resposta">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/reply/web-light.webp" alt="Uma mensagem que cita aquela a que responde" width="440" height="167" />
+        <img className="hidden dark:block" src="/images/messages/reply/web-dark.webp" alt="Uma mensagem que cita aquela a que responde" width="440" height="167" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, { text: 'hello world' }, { quoted: message })
 ```
@@ -720,6 +731,17 @@ await sock.sendMessage(lidJid, { sharePhoneNumber: true })
 ### Mensagem de convite de grupo
 
 Envie um cartão de convite de grupo na conversa com `groupInvite`, usando `inviteCode` e `inviteExpiration` (segundos Unix) retornados no resultado `403` com `add_request` de `groupParticipantsUpdate`.
+
+<div className="wa-pictures">
+  <Frame caption="Convite para grupo">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/group-invite/web-light.webp" alt="Um convite com o nome do grupo e um botão para entrar" width="440" height="169" />
+        <img className="hidden dark:block" src="/images/messages/group-invite/web-dark.webp" alt="Um convite com o nome do grupo e um botão para entrar" width="440" height="169" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(userJid, {

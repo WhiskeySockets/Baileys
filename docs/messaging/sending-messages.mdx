@@ -82,6 +82,17 @@ await sock.sendMessage(jid, { text: 'hello world' })
 
 Pass the original `WAMessage` object as `quoted` in the options to thread a reply beneath it. This works with all message types.
 
+<div className="wa-pictures">
+  <Frame caption="Reply">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/reply/web-light.webp" alt="A message that quotes the one it answers" width="440" height="167" />
+        <img className="hidden dark:block" src="/images/messages/reply/web-dark.webp" alt="A message that quotes the one it answers" width="440" height="167" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(jid, { text: 'hello world' }, { quoted: message })
 ```
@@ -732,6 +743,17 @@ await sock.sendMessage(lidJid, { sharePhoneNumber: true })
 ### Group invite message
 
 Send an in-chat group invite card with `groupInvite`, using the `inviteCode` and `inviteExpiration` (Unix seconds) returned in a `403` `add_request` result from `groupParticipantsUpdate`.
+
+<div className="wa-pictures">
+  <Frame caption="Group invite">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/group-invite/web-light.webp" alt="An invitation with the name of the group and a button to join" width="440" height="169" />
+        <img className="hidden dark:block" src="/images/messages/group-invite/web-dark.webp" alt="An invitation with the name of the group and a button to join" width="440" height="169" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(userJid, {
