@@ -243,7 +243,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const newsletterServerIds = makeBoundedLRU<string, string>(1024)
 	/** Normalized recipient user JIDs per sent group/status/reaction message, used to authorize retry receipts. */
 	const sentMessageRecipients = makeBoundedLRU<string, Set<string>>(1024)
-	const sock = makeMessagesSocket(config, pendingMessageAcks, newsletterServerIds, sentMessageRecipients)
+	/** Direct messages that were sent again to devices they missed */
+	const sentToMissedDevices = makeBoundedLRU<string, true>(1024)
+	const sock = makeMessagesSocket(
+		config,
+		pendingMessageAcks,
+		newsletterServerIds,
+		sentMessageRecipients,
+		sentToMissedDevices
+	)
 	const {
 		userDevicesCache,
 		devicesMutex,
@@ -2391,16 +2399,23 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			// Says only whose list changed. WhatsApp Web looks it up at once, here the next message does.
 			const users = await groupSenderKeys.resolveUsers(node.attrs.lid ? [from, node.attrs.lid] : [from])
 			const changed = new Set([...users].map(user => deviceCacheKey(jidDecode(user)!)))
+			const drop = (keys: Iterable<string>) =>
+				devicesMutex.mutex(async () => {
+					for (const key of keys) await userDevicesCache.del(key)
+				})
+			await drop(changed)
+
 			const { hash } = child.attrs
 			if (hash && 'keys' in userDevicesCache && typeof userDevicesCache.keys === 'function') {
-				for (const key of userDevicesCache.keys()) {
-					if (contactHash(jidDecode(key)?.user ?? '') === hash) changed.add(key)
+				try {
+					// a cache of the app can answer with a promise, like in its other methods
+					const keys: Iterable<string> = await userDevicesCache.keys()
+					await drop([...keys].filter(key => contactHash(jidDecode(key)?.user ?? '') === hash))
+				} catch (err) {
+					logger.warn({ err }, 'could not search the cached devices for the hash in a notification')
 				}
 			}
 
-			await devicesMutex.mutex(async () => {
-				for (const key of changed) await userDevicesCache.del(key)
-			})
 			logger.debug({ from }, 'device list updated, dropped the cached devices')
 			return
 		}
@@ -4049,6 +4064,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			} else {
 				logger.warn({ attrs }, 'received error in ack')
 			}
+
+			// WhatsApp accepted the message before it was sent again, so the other devices have it
+			if (ackKey && sentToMissedDevices.has(ackKey)) return
 
 			ev.emit('messages.update', [
 				{

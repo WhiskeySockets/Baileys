@@ -210,6 +210,53 @@ describe('devices of a contact that a message missed', () => {
 		expect(lookups()).toBe(2)
 	})
 
+	it('looks again within the minute when the hash changes', async () => {
+		const { state, send, ack, sentTo, lookups } = await start()
+		await send('a')
+		await ack('a', { phash: HASH })
+		state.devices[ALICE] = [0, 7]
+		await send('b')
+		await ack('b', { phash: '2:BBBBBBBB' })
+		expect(sentTo('b')[1]).toEqual([NEW_DEVICE])
+		expect(lookups()).toBe(3)
+	})
+
+	it('does not send a message again that was deleted meanwhile', async () => {
+		const { sock, state, send, ack, sentTo, settle } = await start()
+		await send('a')
+		const key = { remoteJid: ALICE, fromMe: true, id: 'a' }
+		await sock.sendMessage(ALICE, { delete: key })
+		state.devices[ALICE] = [0, 7]
+		await ack('a', { phash: HASH })
+		expect(sentTo('a')).toHaveLength(1)
+		// deleted while the devices are looked up
+		state.devices[ALICE] = [0]
+		await send('b')
+		state.devices[ALICE] = [0, 8]
+		const acked = ack('b', { phash: '2:BBBBBBBB' })
+		await sock.sendMessage(ALICE, { delete: { ...key, id: 'b' } })
+		await acked
+		await settle()
+		expect(sentTo('b')).toHaveLength(1)
+	})
+
+	it('does not report the message as failed when only the new device could not get it', async () => {
+		const { sock, state, send, ack, sentTo } = await start()
+		const updates: unknown[] = []
+		sock.ev.on('messages.update', update => updates.push(...update))
+		await send('a')
+		state.devices[ALICE] = [0, 7]
+		await ack('a', { phash: HASH })
+		expect(sentTo('a')).toHaveLength(2)
+		await ack('a', { error: '479' })
+		sock.ev.flush()
+		expect(updates).toEqual([])
+		await send('b')
+		await ack('b', { error: '479' })
+		sock.ev.flush()
+		expect(updates).toHaveLength(1)
+	})
+
 	it('reaches the new device with every message that missed it, with one lookup', async () => {
 		const { state, send, ack, sentTo, lookups } = await start()
 		await send('a')
@@ -279,18 +326,35 @@ describe('devices of a contact that a message missed', () => {
 		expect(sentTo('c')).toEqual([[MY_PHONE, ALICE, NEW_DEVICE]])
 	})
 
-	it('drops the list from a cache of the app too', async () => {
+	const appCache = (keys?: (all: string[]) => unknown) => {
 		const rows = new Map<string, unknown>()
-		const userDevicesCache: CacheStore = {
+		const cache: CacheStore = {
 			get: <T>(key: string) => rows.get(key) as T | undefined,
 			set: (key, value) => void rows.set(key, value),
 			del: key => void rows.delete(key),
 			flushAll: () => rows.clear()
 		}
+		return keys ? Object.assign(cache, { keys: () => keys([...rows.keys()]) }) : cache
+	}
+
+	it('finds the contact by its hash in a cache of the app that answers with a promise', async () => {
+		const { state, send, notify, sentTo } = await start({ userDevicesCache: appCache(async all => all) })
+		await send('a')
+		state.devices[ALICE] = [0, 7]
+		await notify({ from: '300000000009@lid' }, update(contactHash('200000000002')))
+		await send('b')
+		expect(sentTo('b')).toEqual([[MY_PHONE, ALICE, NEW_DEVICE]])
+	})
+
+	it.each([
+		['has no keys()', undefined],
+		['fails to list its keys', () => Promise.reject(new Error('offline'))]
+	])('drops the list of the named contact from a cache of the app that %s', async (_, keys) => {
+		const userDevicesCache = appCache(keys)
 		const { state, send, notify, sentTo } = await start({ userDevicesCache })
 		await send('a')
 		state.devices[ALICE] = [0, 7]
-		await notify({ from: ALICE }, update())
+		await notify({ from: ALICE }, update('AAAA'))
 		await send('b')
 		expect(sentTo('b')).toEqual([[MY_PHONE, ALICE, NEW_DEVICE]])
 	})

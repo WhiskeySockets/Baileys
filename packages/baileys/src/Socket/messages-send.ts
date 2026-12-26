@@ -388,7 +388,7 @@ const associateMessage = (
 export type PendingNewsletterAck = {
 	distributionHash?: string
 	/** Runs when WhatsApp answers a direct message with a hash, which it does when its device lists are not ours. */
-	onOtherDevices?: () => void
+	onOtherDevices?: (hash: string) => void
 	mutation: boolean
 	result: Promise<BinaryNode | Boom>
 	finish: (ack?: BinaryNode | Boom) => void
@@ -429,7 +429,8 @@ export const makeMessagesSocket = (
 	config: SocketConfig,
 	pendingMessageAcks = new Map<string, PendingNewsletterAck>(),
 	newsletterServerIds?: LRUCache<string, string>,
-	sentMessageRecipients?: LRUCache<string, Set<string>>
+	sentMessageRecipients?: LRUCache<string, Set<string>>,
+	sentToMissedDevices?: LRUCache<string, true>
 ) => {
 	const {
 		logger,
@@ -475,8 +476,10 @@ export const makeMessagesSocket = (
 	const devicesMutex = makeMutex()
 	// Created only after a mismatch. A group stays stale until a refresh succeeds, with one attempt a minute.
 	let groupRefresh: LRUCache<string, { stale: boolean; notBefore: number }> | undefined
-	/** The last device lookup of each direct chat after such an answer */
-	const deviceRefreshes = makeBoundedLRU<string, { done: Promise<unknown>; notBefore: number }>(1024)
+	/** The last device lookup of each direct chat after such an answer, and the hash that caused it */
+	const deviceRefreshes = makeBoundedLRU<string, { hash: string; done: Promise<unknown>; expiresAt: number }>(1024)
+	/** IDs of messages we revoked, which must not be sent again */
+	const revokedMessages = makeBoundedLRU<string, true>(1024)
 
 	/** scheduled messages waiting to be revealed or posted, and reveal keys that came before their message */
 	const scheduledMessageCache: CacheStore =
@@ -1426,14 +1429,17 @@ export const makeMessagesSocket = (
 	 * sides up again and sends the message to the devices that did not get it.
 	 */
 	const sendToMissedDevices = async (
-		jid: string,
+		{ jid, id, hash }: { jid: string; id: string; hash: string },
 		users: string[],
 		sentTo: Set<string>,
 		resend: (devices: DeviceWithJid[]) => Promise<unknown>
 	) => {
 		let refresh = deviceRefreshes.get(jid)
-		if (!refresh || performance.now() >= refresh.notBefore) {
-			refresh = { done: lookUpDevices(users, false, false, new Map()), notBefore: Infinity }
+		// The same hash means the same devices. Messages that get it share a lookup, and it is not repeated for each one
+		// when the lists still differ after it. A device linked since then changes the hash.
+		if (refresh?.hash !== hash || performance.now() >= refresh.expiresAt) {
+			const done = lookUpDevices(users, false, false, new Map())
+			refresh = { hash, done, expiresAt: performance.now() + 60_000 }
 			deviceRefreshes.set(jid, refresh)
 		}
 
@@ -1444,16 +1450,15 @@ export const makeMessagesSocket = (
 			throw err
 		}
 
-		// messages sent at the same time share the lookup, but each one has its own missed devices
+		// each message has its own missed devices
 		const current = await lookUpDevices(users, true, false, new Map())
 		// in the chat with yourself both sides have the same devices
 		const missed = [...new Map(current.map(device => [device.jid, device])).values()].filter(
 			device => !sentTo.has(device.jid)
 		)
-		// a lookup that found nothing new is not repeated for each message
-		if (refresh.notBefore === Infinity) refresh.notBefore = performance.now() + (missed.length ? 0 : 60_000)
-		if (!missed.length) return
+		if (!missed.length || revokedMessages.has(id)) return
 		logger.debug({ jid, devices: missed.map(device => device.jid) }, 'sending the message to devices it missed')
+		sentToMissedDevices?.set(messageAckKey(jid, id), true)
 		await resend(missed)
 	}
 
@@ -1575,6 +1580,7 @@ export const makeMessagesSocket = (
 			!isRetryResend && protocolMsg?.type === proto.Message.ProtocolMessage.Type.REVOKE && protocolMsg.key?.id
 				? protocolMsg.key
 				: undefined
+		if (revokedKey?.id) revokedMessages.set(revokedKey.id, true)
 
 		const meMsg: proto.IMessage = {
 			deviceSentMessage: {
@@ -1669,7 +1675,7 @@ export const makeMessagesSocket = (
 			let distributionHash: string | undefined
 			let refreshing: { stale: boolean } | undefined
 			const trackParentAck = !isRetryResend && !missedDevices && !additionalAttributes?.edit && !newsletterMutation
-			let onOtherDevices: (() => void) | undefined
+			let onOtherDevices: PendingNewsletterAck['onOtherDevices']
 			if (isNewsletter) {
 				const originalPayload = getNewsletterMediaPayload(normalizeMessageContent(message) ?? message)
 				const patched =
@@ -2325,10 +2331,10 @@ export const makeMessagesSocket = (
 						if (trackParentAck && !isBot) {
 							const sentTo = new Set(sessionDevices.map(device => device.jid))
 							const options = { messageId: msgId, additionalAttributes, additionalNodes, encMediaType, commentContent }
-							onOtherDevices = () =>
+							onOtherDevices = hash =>
 								runDetached(
 									() =>
-										sendToMissedDevices(jid, users, sentTo, missed =>
+										sendToMissedDevices({ jid, id: msgId, hash }, users, sentTo, missed =>
 											relayMessageInternal(jid, message, { ...options, missedDevices: missed })
 										),
 									logger,
@@ -2800,7 +2806,10 @@ export const makeMessagesSocket = (
 				messageRetryManager?.deleteRecentMessage(destinationJid, revokedKey.id)
 				sentMessageRecipients?.delete(`${destinationJid}\u0000${revokedKey.id}`)
 			}
-		})()
+		})().catch(err => {
+			if (revokedKey?.id) revokedMessages.delete(revokedKey.id)
+			throw err
+		})
 
 		return msgId
 	}
@@ -2972,7 +2981,7 @@ export const makeMessagesSocket = (
 		mutation: boolean,
 		trackParentAck: boolean,
 		distributionHash?: string,
-		onOtherDevices?: () => void
+		onOtherDevices?: PendingNewsletterAck['onOtherDevices']
 	) => {
 		// Both channels and caller-supplied message IDs can reuse an ID across destinations.
 		const jid = stanza.attrs.to!
@@ -3037,7 +3046,7 @@ export const makeMessagesSocket = (
 					!getBinaryNodeChild(ack, 'error') &&
 					ack.attrs.phash
 				) {
-					entry.onOtherDevices()
+					entry.onOtherDevices(ack.attrs.phash)
 				}
 
 				if (
