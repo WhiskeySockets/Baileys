@@ -1,21 +1,27 @@
 ---
 title: "makeLtHashGenerator"
-description: "Function makeLtHashGenerator in the Baileys API."
+description: "Works out the new hash of a collection from the changes made to it."
 ---
 
-> **makeLtHashGenerator**(`__namedParameters`): `object`
+> **makeLtHashGenerator**(`state`): `object`
 
-Defined in: [baileys/src/Utils/chat-utils.ts:114](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L114)
+Defined in: [baileys/src/Utils/chat-utils.ts:134](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L134)
+
+Works out the new hash of a collection from the changes made to it.
 
 ## Parameters
 
-### \_\_namedParameters
+### state
 
 `Pick`\<[`LTHashState`](/api-reference/type-aliases/LTHashState), `"hash"` \| `"indexValueMap"`\>
+
+the collection's state before the changes
 
 ## Returns
 
 `object`
+
+`mix()` to add a change, and `finish()` to get the new hash and index
 
 ### finish()
 

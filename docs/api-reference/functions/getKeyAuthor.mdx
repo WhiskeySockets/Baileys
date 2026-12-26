@@ -1,15 +1,19 @@
 ---
 title: "getKeyAuthor"
-description: "Function getKeyAuthor in the Baileys API."
+description: "Tells who sent a message."
 ---
 
 > **getKeyAuthor**(`key`, `meId`): `string`
 
-Defined in: [baileys/src/Utils/generics.ts:57](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L57)
+Defined in: [baileys/src/Utils/generics.ts:71](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L71)
+
+Tells who sent a message.
 
 ## Parameters
 
 ### key
+
+the message's key
 
 `undefined` | `null` | [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
 
@@ -17,6 +21,10 @@ Defined in: [baileys/src/Utils/generics.ts:57](https://github.com/WhiskeySockets
 
 `string` = `'me'`
 
+what to return for your own messages
+
 ## Returns
 
 `string`
+
+the sender's JID, or an empty string if there is no key

@@ -1,11 +1,13 @@
 ---
 title: "BufferedEventData"
-description: "Type Alias BufferedEventData in the Baileys API."
+description: "Events that are waiting to be sent together."
 ---
 
 > **BufferedEventData**: `object`
 
-Defined in: [baileys/src/Types/Events.ts:153](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L153)
+Defined in: [baileys/src/Types/Events.ts:620](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L620)
+
+Events that are waiting to be sent together.
 
 ## Type declaration
 
@@ -13,9 +15,13 @@ Defined in: [baileys/src/Types/Events.ts:153](https://github.com/WhiskeySockets/
 
 > **chatDeletes**: `Set`\<`string`\>
 
+Deleted chats.
+
 ### chatUpdates
 
 > **chatUpdates**: `object`
+
+Changes to chats, by JID.
 
 #### Index Signature
 
@@ -25,6 +31,8 @@ Defined in: [baileys/src/Types/Events.ts:153](https://github.com/WhiskeySockets/
 
 > **chatUpserts**: `object`
 
+New chats, by JID.
+
 #### Index Signature
 
 \[`jid`: `string`\]: [`Chat`](/api-reference/type-aliases/Chat)
@@ -32,6 +40,8 @@ Defined in: [baileys/src/Types/Events.ts:153](https://github.com/WhiskeySockets/
 ### contactUpdates
 
 > **contactUpdates**: `object`
+
+Changes to contacts, by JID.
 
 #### Index Signature
 
@@ -41,6 +51,8 @@ Defined in: [baileys/src/Types/Events.ts:153](https://github.com/WhiskeySockets/
 
 > **contactUpserts**: `object`
 
+New contacts, by JID.
+
 #### Index Signature
 
 \[`jid`: `string`\]: [`Contact`](/api-reference/interfaces/Contact)
@@ -48,6 +60,8 @@ Defined in: [baileys/src/Types/Events.ts:153](https://github.com/WhiskeySockets/
 ### groupUpdates
 
 > **groupUpdates**: `object`
+
+Changes to groups, by JID.
 
 #### Index Signature
 
@@ -57,9 +71,13 @@ Defined in: [baileys/src/Types/Events.ts:153](https://github.com/WhiskeySockets/
 
 > **historySets**: `object`
 
+The history that arrived.
+
 #### historySets.chats
 
 > **chats**: `object`
+
+The chats, by JID.
 
 ##### Index Signature
 
@@ -69,9 +87,13 @@ Defined in: [baileys/src/Types/Events.ts:153](https://github.com/WhiskeySockets/
 
 > `optional` **chunkOrder**: `number` \| `null`
 
+The number of the last chunk.
+
 #### historySets.contacts
 
 > **contacts**: `object`
+
+The contacts, by JID.
 
 ##### Index Signature
 
@@ -81,13 +103,25 @@ Defined in: [baileys/src/Types/Events.ts:153](https://github.com/WhiskeySockets/
 
 > **empty**: `boolean`
 
+Whether no history is waiting.
+
 #### historySets.isLatest
 
 > **isLatest**: `boolean`
 
+Whether one of the chunks was the latest.
+
+#### historySets.lidPnMappings?
+
+> `optional` **lidPnMappings**: `Map`\<`string`, [`LIDMapping`](/api-reference/type-aliases/LIDMapping)\>
+
+Which LIDs and phone numbers belong together.
+
 #### historySets.messages
 
 > **messages**: `object`
+
+The messages, by key.
 
 ##### Index Signature
 
@@ -97,21 +131,37 @@ Defined in: [baileys/src/Types/Events.ts:153](https://github.com/WhiskeySockets/
 
 > `optional` **pastParticipants**: `proto.IPastParticipants`[]
 
+People who left your groups.
+
 #### historySets.peerDataRequestSessionId?
 
 > `optional` **peerDataRequestSessionId**: `string`
+
+The request this history answers.
 
 #### historySets.progress?
 
 > `optional` **progress**: `number` \| `null`
 
+How far the sync is, from 0 to 100.
+
+#### historySets.statuses?
+
+> `optional` **statuses**: [`WAMessage`](/api-reference/type-aliases/WAMessage)[]
+
+Personal statuses from the phone.
+
 #### historySets.syncType?
 
 > `optional` **syncType**: `proto.HistorySync.HistorySyncType`
 
+The kind of sync.
+
 ### messageDeletes
 
 > **messageDeletes**: `object`
+
+Deleted messages, by key.
 
 #### Index Signature
 
@@ -121,6 +171,8 @@ Defined in: [baileys/src/Types/Events.ts:153](https://github.com/WhiskeySockets/
 
 > **messageReactions**: `object`
 
+Reactions, by the message they are on.
+
 #### Index Signature
 
 \[`key`: `string`\]: `object`
@@ -128,6 +180,8 @@ Defined in: [baileys/src/Types/Events.ts:153](https://github.com/WhiskeySockets/
 ### messageReceipts
 
 > **messageReceipts**: `object`
+
+Receipts, by the message they are about.
 
 #### Index Signature
 
@@ -137,6 +191,8 @@ Defined in: [baileys/src/Types/Events.ts:153](https://github.com/WhiskeySockets/
 
 > **messageUpdates**: `object`
 
+Changes to messages, by key.
+
 #### Index Signature
 
 \[`key`: `string`\]: [`WAMessageUpdate`](/api-reference/type-aliases/WAMessageUpdate)
@@ -144,6 +200,8 @@ Defined in: [baileys/src/Types/Events.ts:153](https://github.com/WhiskeySockets/
 ### messageUpserts
 
 > **messageUpserts**: `object`
+
+New messages, by key.
 
 #### Index Signature
 

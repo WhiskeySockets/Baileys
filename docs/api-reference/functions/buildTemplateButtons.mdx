@@ -1,13 +1,13 @@
 ---
 title: "buildTemplateButtons"
-description: "Builds hydratedButtons from template buttons"
+description: "Builds the buttons of a template."
 ---
 
 > **buildTemplateButtons**(`buttons`): `IHydratedTemplateButton`[]
 
-Defined in: [baileys/src/Utils/interactive-messages.ts:422](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L422)
+Defined in: [baileys/src/Utils/interactive-messages.ts:1010](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L1010)
 
-Builds `hydratedButtons` from template buttons
+Builds the buttons of a template.
 
 ## Parameters
 
@@ -15,6 +15,14 @@ Builds `hydratedButtons` from template buttons
 
 [`TemplateButton`](/api-reference/type-aliases/TemplateButton)[]
 
+the buttons
+
 ## Returns
 
 `IHydratedTemplateButton`[]
+
+the buttons in WhatsApp's format
+
+## Throws
+
+`Boom` 400 if there are none

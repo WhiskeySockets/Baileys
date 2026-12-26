@@ -1,18 +1,24 @@
 ---
 title: "jidNormalizedUser"
-description: "Function jidNormalizedUser in the Baileys API."
+description: "Removes the device from a JID, and turns @c.us into @s.whatsapp.net."
 ---
 
 > **jidNormalizedUser**(`jid`): `string`
 
-Defined in: [baileys/src/WABinary/jid-utils.ts:113](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L113)
+Defined in: [baileys/src/WABinary/jid-utils.ts:222](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L222)
+
+Removes the device from a JID, and turns `@c.us` into `@s.whatsapp.net`.
 
 ## Parameters
 
 ### jid
+
+the JID
 
 `undefined` | `string`
 
 ## Returns
 
 `string`
+
+the JID, or an empty string if it isn't one

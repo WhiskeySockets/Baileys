@@ -1,11 +1,13 @@
 ---
 title: "JidWithDevice"
-description: "Type Alias JidWithDevice in the Baileys API."
+description: "Whose device it is."
 ---
 
 > **JidWithDevice**: `object`
 
-Defined in: [baileys/src/WABinary/jid-utils.ts:27](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L27)
+Defined in: [baileys/src/WABinary/jid-utils.ts:45](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L45)
+
+Whose device it is.
 
 ## Type declaration
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/WABinary/jid-utils.ts:27](https://github.com/WhiskeySoc
 
 > `optional` **device**: `number`
 
+The device's number. The phone is `0` or missing.
+
 ### user
 
 > **user**: `string`
+
+The part of the JID before the `@`, without the device.

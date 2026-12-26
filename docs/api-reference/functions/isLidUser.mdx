@@ -1,20 +1,24 @@
 ---
 title: "isLidUser"
-description: "is the jid a LID"
+description: "Tells whether a JID is a person by LID, the ID that hides the phone number."
 ---
 
 > **isLidUser**(`jid`): `undefined` \| `boolean`
 
-Defined in: [baileys/src/WABinary/jid-utils.ts:95](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L95)
+Defined in: [baileys/src/WABinary/jid-utils.ts:162](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L162)
 
-is the jid a LID
+Tells whether a JID is a person by LID, the ID that hides the phone number.
 
 ## Parameters
 
 ### jid
+
+the JID
 
 `undefined` | `string`
 
 ## Returns
 
 `undefined` \| `boolean`
+
+whether it ends in `@lid`

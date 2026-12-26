@@ -1,11 +1,13 @@
 ---
 title: "getCompanionPlatformId"
-description: "Function getCompanionPlatformId in the Baileys API."
+description: "Like getCompanionWebClientType, but gives text, as stanzas need it."
 ---
 
 > **getCompanionPlatformId**(`browser`): `string`
 
-Defined in: [baileys/src/Utils/companion-reg-client-utils.ts:33](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/companion-reg-client-utils.ts#L33)
+Defined in: [baileys/src/Utils/companion-reg-client-utils.ts:56](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/companion-reg-client-utils.ts#L56)
+
+Like [getCompanionWebClientType](/api-reference/functions/getCompanionWebClientType), but gives text, as stanzas need it.
 
 ## Parameters
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/Utils/companion-reg-client-utils.ts:33](https://github.
 
 [`WABrowserDescription`](/api-reference/type-aliases/WABrowserDescription)
 
+the `browser` option
+
 ## Returns
 
 `string`
+
+the number as text

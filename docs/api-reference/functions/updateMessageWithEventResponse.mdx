@@ -1,13 +1,13 @@
 ---
 title: "updateMessageWithEventResponse"
-description: "Update the message with a new event response"
+description: "Adds an answer to an event in place of the same person's earlier one."
 ---
 
 > **updateMessageWithEventResponse**(`msg`, `update`): `void`
 
-Defined in: [baileys/src/Utils/messages.ts:1133](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1133)
+Defined in: [baileys/src/Utils/messages.ts:1861](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1861)
 
-Update the message with a new event response
+Adds an answer to an event in place of the same person's earlier one. Changes the message itself.
 
 ## Parameters
 
@@ -15,9 +15,13 @@ Update the message with a new event response
 
 `Pick`\<[`WAMessage`](/api-reference/type-aliases/WAMessage), `"eventResponses"`\>
 
+the event message
+
 ### update
 
 `IEventResponse`
+
+the answer
 
 ## Returns
 

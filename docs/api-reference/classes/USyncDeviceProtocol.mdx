@@ -1,9 +1,11 @@
 ---
 title: "USyncDeviceProtocol"
-description: "Class USyncDeviceProtocol in the Baileys API."
+description: "Asks WhatsApp for users' devices."
 ---
 
-Defined in: [baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts:22](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts#L22)
+Defined in: [baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts:34](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts#L34)
+
+Asks WhatsApp for users' devices. Add it with `withDeviceProtocol()`.
 
 ## Implements
 
@@ -25,7 +27,7 @@ Defined in: [baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts:22](https://gi
 
 > **name**: `string` = `'devices'`
 
-Defined in: [baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts:23](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts#L23)
+Defined in: [baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts:35](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts#L35)
 
 The name of the protocol
 
@@ -39,7 +41,7 @@ The name of the protocol
 
 > **getQueryElement**(): [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
 
-Defined in: [baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts:25](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts#L25)
+Defined in: [baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts:37](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts#L37)
 
 Defines what goes inside the query part of a USyncQuery
 
@@ -57,7 +59,7 @@ Defines what goes inside the query part of a USyncQuery
 
 > **getUserElement**(): `null` \| [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
 
-Defined in: [baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts:34](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts#L34)
+Defined in: [baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts:46](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts#L46)
 
 Defines what goes inside the user part of a USyncQuery
 
@@ -75,7 +77,7 @@ Defines what goes inside the user part of a USyncQuery
 
 > **parser**(`node`): [`ParsedDeviceInfo`](/api-reference/type-aliases/ParsedDeviceInfo)
 
-Defined in: [baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts:41](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts#L41)
+Defined in: [baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts:53](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts#L53)
 
 Parse the result of the query
 

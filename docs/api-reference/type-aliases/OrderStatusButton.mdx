@@ -1,0 +1,52 @@
+---
+title: "OrderStatusButton"
+description: "Updates an order you sent with reviewandpay."
+---
+
+> **OrderStatusButton**: `object`
+
+Defined in: [baileys/src/Types/Payment.ts:173](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Payment.ts#L173)
+
+Updates an order you sent with `review_and_pay`.
+
+## Type declaration
+
+### description?
+
+> `optional` **description**: `string`
+
+What changed, in a few words.
+
+### payment?
+
+> `optional` **payment**: `object`
+
+The state of the payment.
+
+#### payment.status
+
+> **status**: [`OrderPaymentStatus`](/api-reference/type-aliases/OrderPaymentStatus)
+
+The new state.
+
+#### payment.timestamp?
+
+> `optional` **timestamp**: `Date`
+
+When it changed. Defaults to now.
+
+### referenceId
+
+> **referenceId**: `string`
+
+The `referenceId` of the order.
+
+### status
+
+> **status**: [`OrderStatus`](/api-reference/type-aliases/OrderStatus)
+
+The new state of the order.
+
+### type
+
+> **type**: `"order_status"`

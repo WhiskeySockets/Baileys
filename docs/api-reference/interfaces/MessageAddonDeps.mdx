@@ -1,9 +1,11 @@
 ---
 title: "MessageAddonDeps"
-description: "Interface MessageAddonDeps in the Baileys API."
+description: "What decryptMessageAddon needs from you."
 ---
 
-Defined in: [baileys/src/Utils/message-addon.ts:168](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L168)
+Defined in: [baileys/src/Utils/message-addon.ts:209](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L209)
+
+What [decryptMessageAddon](/api-reference/functions/decryptMessageAddon) needs from you.
 
 ## Properties
 
@@ -11,9 +13,9 @@ Defined in: [baileys/src/Utils/message-addon.ts:168](https://github.com/WhiskeyS
 
 > **getParent**: (`key`) => `Promise`\<`undefined` \| [`MessageAddonParent`](/api-reference/interfaces/MessageAddonParent)\>
 
-Defined in: [baileys/src/Utils/message-addon.ts:172](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L172)
+Defined in: [baileys/src/Utils/message-addon.ts:218](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L218)
 
-called with the parent key as received and, on a miss, with its LID/PN alternate
+Called with the parent key as received and, on a miss, with its LID/PN alternate.
 
 #### Parameters
 
@@ -31,7 +33,7 @@ called with the parent key as received and, on a miss, with its LID/PN alternate
 
 > `optional` **getStoredParent**: (`key`) => `Promise`\<`undefined` \| [`MessageAddonParent`](/api-reference/interfaces/MessageAddonParent)\>
 
-Defined in: [baileys/src/Utils/message-addon.ts:177](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L177)
+Defined in: [baileys/src/Utils/message-addon.ts:223](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L223)
 
 Parents Baileys stored itself (see `MessageSecretStore`). Tried with the key and
 its LID/PN alternate before `getParent`, which stays the fallback.
@@ -52,7 +54,9 @@ its LID/PN alternate before `getParent`, which stays the fallback.
 
 > `optional` **lidMapping**: `Pick`\<`LIDMappingStore`, `"getLIDForPN"` \| `"getPNForLID"`\>
 
-Defined in: [baileys/src/Utils/message-addon.ts:178](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L178)
+Defined in: [baileys/src/Utils/message-addon.ts:225](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L225)
+
+Finds the LID of a phone number and back. Pass `sock.signalRepository.lidMapping`.
 
 ***
 
@@ -60,7 +64,9 @@ Defined in: [baileys/src/Utils/message-addon.ts:178](https://github.com/WhiskeyS
 
 > `optional` **logger**: `ILogger`
 
-Defined in: [baileys/src/Utils/message-addon.ts:179](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L179)
+Defined in: [baileys/src/Utils/message-addon.ts:227](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L227)
+
+Gets debug messages.
 
 ***
 
@@ -68,14 +74,18 @@ Defined in: [baileys/src/Utils/message-addon.ts:179](https://github.com/WhiskeyS
 
 > **me**: `object`
 
-Defined in: [baileys/src/Utils/message-addon.ts:170](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L170)
+Defined in: [baileys/src/Utils/message-addon.ts:211](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L211)
 
-our account, as in `creds.me`
+Our account, as in `creds.me`.
 
 #### id
 
 > **id**: `string`
 
+Our phone number JID.
+
 #### lid?
 
 > `optional` **lid**: `null` \| `string`
+
+Our LID.

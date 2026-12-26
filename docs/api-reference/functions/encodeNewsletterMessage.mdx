@@ -1,11 +1,13 @@
 ---
 title: "encodeNewsletterMessage"
-description: "Function encodeNewsletterMessage in the Baileys API."
+description: "Encodes a channel post."
 ---
 
 > **encodeNewsletterMessage**(`message`): `Uint8Array`
 
-Defined in: [baileys/src/Utils/generics.ts:507](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L507)
+Defined in: [baileys/src/Utils/generics.ts:717](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L717)
+
+Encodes a channel post. Channels aren't encrypted, so it gets no padding.
 
 ## Parameters
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/Utils/generics.ts:507](https://github.com/WhiskeySocket
 
 `IMessage`
 
+the post
+
 ## Returns
 
 `Uint8Array`
+
+the bytes

@@ -5,7 +5,7 @@ description: "Decrypt an addon that uses a message secret."
 
 > **decryptMessageAddon**(`input`, `deps`): `Promise`\<[`MessageAddonResult`](/api-reference/type-aliases/MessageAddonResult)\>
 
-Defined in: [baileys/src/Utils/message-addon.ts:443](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L443)
+Defined in: [baileys/src/Utils/message-addon.ts:540](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L540)
 
 Decrypt an addon that uses a message secret.
 
@@ -19,10 +19,16 @@ and Meta AI `msmsg` replies. Returned failures include a reason.
 
 [`DecryptMessageAddonInput`](/api-reference/interfaces/DecryptMessageAddonInput)
 
+the addon
+
 ### deps
 
 [`MessageAddonDeps`](/api-reference/interfaces/MessageAddonDeps)
 
+your account, and how to find the message it belongs to
+
 ## Returns
 
 `Promise`\<[`MessageAddonResult`](/api-reference/type-aliases/MessageAddonResult)\>
+
+the decrypted addon, or the reason it failed

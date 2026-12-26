@@ -1,11 +1,13 @@
 ---
 title: "generateOrGetPreKeys"
-description: "Function generateOrGetPreKeys in the Baileys API."
+description: "Works out which pre-keys to upload and makes the missing ones."
 ---
 
 > **generateOrGetPreKeys**(`creds`, `range`): `object`
 
-Defined in: [baileys/src/Utils/signal.ts:53](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/signal.ts#L53)
+Defined in: [baileys/src/Utils/signal.ts:76](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/signal.ts#L76)
+
+Works out which pre-keys to upload and makes the missing ones. Doesn't save them.
 
 ## Parameters
 
@@ -13,13 +15,19 @@ Defined in: [baileys/src/Utils/signal.ts:53](https://github.com/WhiskeySockets/B
 
 [`AuthenticationCreds`](/api-reference/type-aliases/AuthenticationCreds)
 
+your credentials
+
 ### range
 
 `number`
 
+how many keys you need
+
 ## Returns
 
 `object`
+
+the new keys, the last ID, and the first ID and number of keys to upload
 
 ### lastPreKeyId
 

@@ -1,0 +1,139 @@
+---
+title: "SqliteAuthStore"
+description: "The accounts of one SQLite file, see openSqliteAuthStore."
+---
+
+Defined in: [baileys/src/Utils/use-sqlite-auth-state.ts:873](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L873)
+
+The accounts of one SQLite file, see [openSqliteAuthStore](/api-reference/functions/openSqliteAuthStore).
+
+## Methods
+
+### account()
+
+> **account**(`accountId`): `Promise`\<\{ `close`: () => `void`; `saveCreds`: () => `Promise`\<`void`\>; `state`: [`AuthenticationState`](/api-reference/type-aliases/AuthenticationState); \}\>
+
+Defined in: [baileys/src/Utils/use-sqlite-auth-state.ts:885](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L885)
+
+Opens an account, or starts a new one that has to be paired.
+
+Opening it again while it is open, for example to reconnect, gives a state with the same `creds` object. Each
+state has its own `close()`, so a late `close()` for the old socket doesn't affect the new one. Stop the old
+socket first, as it would go on changing the same credentials.
+
+#### Parameters
+
+##### accountId
+
+`string`
+
+your name for the account
+
+#### Returns
+
+`Promise`\<\{ `close`: () => `void`; `saveCreds`: () => `Promise`\<`void`\>; `state`: [`AuthenticationState`](/api-reference/type-aliases/AuthenticationState); \}\>
+
+the same as [useSqliteAuthState](/api-reference/functions/useSqliteAuthState). `close()` closes only this state, not the file. After it, the
+state refuses every call.
+
+***
+
+### close()
+
+> **close**(): `void`
+
+Defined in: [baileys/src/Utils/use-sqlite-auth-state.ts:923](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L923)
+
+Closes the file. All states of its accounts refuse every call from then on.
+
+#### Returns
+
+`void`
+
+***
+
+### deleteAccount()
+
+> **deleteAccount**(`accountId`): `Promise`\<`boolean`\>
+
+Defined in: [baileys/src/Utils/use-sqlite-auth-state.ts:899](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L899)
+
+Deletes the credentials and all keys of an account. States of it that this store has open refuse every call from
+then on. Another store or process that has the account open doesn't notice. The account has to be paired again.
+
+#### Parameters
+
+##### accountId
+
+`string`
+
+the account to delete
+
+#### Returns
+
+`Promise`\<`boolean`\>
+
+whether there was anything to delete
+
+***
+
+### importAccount()
+
+> **importAccount**(`opts`): `Promise`\<\{ `keys`: `number`; `migrated`: `boolean`; \}\>
+
+Defined in: [baileys/src/Utils/use-sqlite-auth-state.ts:916](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L916)
+
+Copies an account from its own `useSqliteAuthState()` file into this store, all of it or nothing. Disconnect and
+close the account first: a change made during or after the copy is only in the old file. Keep the old file until
+the account works from the store, then delete it, and never connect from both. If the account is in the store's own
+file, keep that file.
+
+Nothing else in the process runs during the copy, so import before you open sockets.
+
+Running it again does nothing once the account was copied. If the old file changed since then, it throws, because
+only you know which of the two was used last. If it was the old file, call `deleteAccount()` and import again.
+Otherwise go on with the account in the store.
+
+#### Parameters
+
+##### opts
+
+the account's own file, and its ID in the store
+
+###### accountId
+
+`string`
+
+The account's ID in the store.
+
+###### dbPath
+
+`string`
+
+Path of the account's own file.
+
+#### Returns
+
+`Promise`\<\{ `keys`: `number`; `migrated`: `boolean`; \}\>
+
+whether the account was copied by this call, and how many keys
+
+#### Throws
+
+`Error` if the file has no credentials or a record that can't be decoded, or if the ID is in use already
+
+***
+
+### listAccounts()
+
+> **listAccounts**(): `Promise`\<`string`[]\>
+
+Defined in: [baileys/src/Utils/use-sqlite-auth-state.ts:891](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L891)
+
+Lists the accounts with saved credentials.
+
+#### Returns
+
+`Promise`\<`string`[]\>
+
+their IDs, sorted

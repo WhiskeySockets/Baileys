@@ -1,15 +1,19 @@
 ---
 title: "getHttpStream"
-description: "Function getHttpStream in the Baileys API."
+description: "Downloads a link as a stream."
 ---
 
 > **getHttpStream**(`url`, `options`): `Promise`\<`Readable`\>
 
-Defined in: [baileys/src/Utils/messages-media.ts:636](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L636)
+Defined in: [baileys/src/Utils/messages-media.ts:746](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L746)
+
+Downloads a link as a stream.
 
 ## Parameters
 
 ### url
+
+the link
 
 `string` | `URL`
 
@@ -17,6 +21,14 @@ Defined in: [baileys/src/Utils/messages-media.ts:636](https://github.com/Whiskey
 
 `RequestInit` & `object` = `{}`
 
+options for the request. `maxContentLength` isn't checked here
+
 ## Returns
 
 `Promise`\<`Readable`\>
+
+the stream
+
+## Throws
+
+`Boom` with the status code if the server answers with an error

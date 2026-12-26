@@ -1,11 +1,13 @@
 ---
 title: "LTHashState"
-description: "Type Alias LTHashState in the Baileys API."
+description: "The version of one collection of synced settings, and the hash that checks it."
 ---
 
 > **LTHashState**: `object`
 
-Defined in: [baileys/src/Types/Auth.ts:28](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L28)
+Defined in: [baileys/src/Types/Auth.ts:49](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L49)
+
+The version of one collection of synced settings, and the hash that checks it.
 
 ## Type declaration
 
@@ -19,21 +21,31 @@ Only present on regular. Older stores can omit this and rebuild it on demand.
 
 > **agents**: `Omit`\<[`BusinessAgent`](/api-reference/interfaces/BusinessAgent), `"isMe"`\>[]
 
+The agents of the business.
+
 #### chatAssignments.chats
 
 > **chats**: `Record`\<`string`, `string`\>
+
+The ID of each chat's agent, by the chat's JID.
 
 #### chatAssignments.complete
 
 > **complete**: `boolean`
 
+Whether the lists below hold everything, so nothing has to be fetched again.
+
 ### hash
 
 > **hash**: `Buffer`
 
+The hash of everything in the collection.
+
 ### indexValueMap
 
 > **indexValueMap**: `object`
+
+The MAC of each value in the collection, by the MAC of its index.
 
 #### Index Signature
 
@@ -42,3 +54,5 @@ Only present on regular. Older stores can omit this and rebuild it on demand.
 ### version
 
 > **version**: `number`
+
+The version of the collection.

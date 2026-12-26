@@ -1,18 +1,24 @@
 ---
 title: "hkdfInfoKey"
-description: "Function hkdfInfoKey in the Baileys API."
+description: "Gives the text WhatsApp uses to make a file's keys."
 ---
 
 > **hkdfInfoKey**(`type`): `string`
 
-Defined in: [baileys/src/Utils/messages-media.ts:51](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L51)
+Defined in: [baileys/src/Utils/messages-media.ts:70](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L70)
+
+Gives the text WhatsApp uses to make a file's keys.
 
 ## Parameters
 
 ### type
 
-`"ppic"` | `"product"` | `"image"` | `"video"` | `"sticker"` | `"thumbnail-document"` | `"audio"` | `"thumbnail-image"` | `"biz-cover-photo"` | `"thumbnail-video"` | `"thumbnail-link"` | `"gif"` | `"md-app-state"` | `"md-msg-hist"` | `"document"` | `"ptt"` | `"product-catalog-image"` | `"payment-bg-image"` | `"ptv"` | `"group-history"` | `"sticker-pack"` | `"thumbnail-sticker-pack"`
+the kind of media
+
+`"ppic"` | `"product"` | `"image"` | `"video"` | `"sticker"` | `"thumbnail-document"` | `"audio"` | `"thumbnail-image"` | `"biz-cover-photo"` | `"thumbnail-video"` | `"thumbnail-link"` | `"gif"` | `"md-app-state"` | `"md-msg-hist"` | `"document"` | `"ptt"` | `"product-catalog-image"` | `"payment-bg-image"` | `"ptv"` | `"group-history"` | `"sticker-pack"` | `"thumbnail-sticker-pack"` | `"chat-wallpaper-image"`
 
 ## Returns
 
 `string`
+
+the text, for example `'WhatsApp Image Keys'`

@@ -1,11 +1,13 @@
 ---
 title: "ensureLTHashStateVersion"
-description: "Function ensureLTHashStateVersion in the Baileys API."
+description: "Sets the version of a stored state to 0 if it isn't a number."
 ---
 
 > **ensureLTHashStateVersion**(`state`): [`LTHashState`](/api-reference/type-aliases/LTHashState)
 
-Defined in: [baileys/src/Utils/chat-utils.ts:172](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L172)
+Defined in: [baileys/src/Utils/chat-utils.ts:203](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L203)
+
+Sets the version of a stored state to 0 if it isn't a number. Changes the state itself.
 
 ## Parameters
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/Utils/chat-utils.ts:172](https://github.com/WhiskeySock
 
 [`LTHashState`](/api-reference/type-aliases/LTHashState)
 
+the state
+
 ## Returns
 
 [`LTHashState`](/api-reference/type-aliases/LTHashState)
+
+the same state

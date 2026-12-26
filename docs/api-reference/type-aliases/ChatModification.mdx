@@ -1,11 +1,13 @@
 ---
 title: "ChatModification"
-description: "Type Alias ChatModification in the Baileys API."
+description: "A change to a chat or setting, for chatModify()."
 ---
 
-> **ChatModification**: \{ `archive`: `boolean`; `lastMessages`: [`LastMessageList`](/api-reference/type-aliases/LastMessageList); \} \| \{ `pushNameSetting`: `string`; \} \| \{ `pin`: `boolean`; \} \| \{ `mute`: `number` \| `null`; \} \| \{ `clear`: `boolean`; `lastMessages`: [`LastMessageList`](/api-reference/type-aliases/LastMessageList); \} \| \{ `deleteForMe`: \{ `deleteMedia`: `boolean`; `key`: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey); `timestamp`: `number`; \}; \} \| \{ `star`: \{ `messages`: `object`[]; `star`: `boolean`; \}; \} \| \{ `lastMessages`: [`LastMessageList`](/api-reference/type-aliases/LastMessageList); `markRead`: `boolean`; \} \| \{ `delete`: `true`; `lastMessages`: [`LastMessageList`](/api-reference/type-aliases/LastMessageList); \} \| \{ `contact`: `proto.SyncActionValue.IContactAction` \| `null`; \} \| \{ `disableLinkPreviews`: `proto.SyncActionValue.IPrivacySettingDisableLinkPreviewsAction`; \} \| \{ `chatAssignment`: \{ `agentId`: `string`; \}; \} \| \{ `addLabel`: [`LabelActionBody`](/api-reference/interfaces/LabelActionBody); \} \| \{ `addChatLabel`: [`ChatLabelAssociationActionBody`](/api-reference/interfaces/ChatLabelAssociationActionBody); \} \| \{ `removeChatLabel`: [`ChatLabelAssociationActionBody`](/api-reference/interfaces/ChatLabelAssociationActionBody); \} \| \{ `addMessageLabel`: [`MessageLabelAssociationActionBody`](/api-reference/interfaces/MessageLabelAssociationActionBody); \} \| \{ `removeMessageLabel`: [`MessageLabelAssociationActionBody`](/api-reference/interfaces/MessageLabelAssociationActionBody); \} \| \{ `quickReply`: `QuickReplyAction`; \} \| \{ `groupHistoryToggle`: `boolean`; \}
+> **ChatModification**: \{ `archive`: `boolean`; `lastMessages`: [`LastMessageList`](/api-reference/type-aliases/LastMessageList); \} \| \{ `pushNameSetting`: `string`; \} \| \{ `lastMessages?`: [`LastMessageList`](/api-reference/type-aliases/LastMessageList); `pin`: `boolean`; \} \| \{ `mute`: `number` \| `null`; \} \| \{ `clear`: `boolean`; `keepStarred?`: `boolean`; `lastMessages`: [`LastMessageList`](/api-reference/type-aliases/LastMessageList); \} \| \{ `deleteForMe`: \{ `deleteMedia`: `boolean`; `key`: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey); `timestamp`: `number`; \}; \} \| \{ `star`: \{ `messages`: `object`[]; `star`: `boolean`; \}; \} \| \{ `lastMessages`: [`LastMessageList`](/api-reference/type-aliases/LastMessageList); `markRead`: `boolean`; \} \| \{ `delete`: `true`; `lastMessages`: [`LastMessageList`](/api-reference/type-aliases/LastMessageList); \} \| \{ `contact`: `proto.SyncActionValue.IContactAction` \| `null`; \} \| \{ `disableLinkPreviews`: `proto.SyncActionValue.IPrivacySettingDisableLinkPreviewsAction`; \} \| \{ `statusMute`: `boolean`; \} \| \{ `statusAudience`: `proto.SyncActionValue.IStatusPrivacyAction`; \} \| \{ `chatAssignment`: \{ `agentId`: `string`; \}; \} \| \{ `addLabel`: [`LabelActionBody`](/api-reference/interfaces/LabelActionBody); \} \| \{ `addChatLabel`: [`ChatLabelAssociationActionBody`](/api-reference/interfaces/ChatLabelAssociationActionBody); \} \| \{ `removeChatLabel`: [`ChatLabelAssociationActionBody`](/api-reference/interfaces/ChatLabelAssociationActionBody); \} \| \{ `addMessageLabel`: [`MessageLabelAssociationActionBody`](/api-reference/interfaces/MessageLabelAssociationActionBody); \} \| \{ `removeMessageLabel`: [`MessageLabelAssociationActionBody`](/api-reference/interfaces/MessageLabelAssociationActionBody); \} \| \{ `quickReply`: `QuickReplyAction`; \} \| \{ `groupHistoryToggle`: `boolean`; \}
 
-Defined in: [baileys/src/Types/Chat.ts:94](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L94)
+Defined in: [baileys/src/Types/Chat.ts:156](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L156)
+
+A change to a chat or setting, for `chatModify()`. Use one form at a time.
 
 ## Type declaration
 
@@ -15,9 +17,13 @@ Defined in: [baileys/src/Types/Chat.ts:94](https://github.com/WhiskeySockets/Bai
 
 > **archive**: `boolean`
 
+`true` archives the chat and unpins it, `false` unarchives it.
+
 ### lastMessages
 
 > **lastMessages**: [`LastMessageList`](/api-reference/type-aliases/LastMessageList)
+
+The chat's last messages, newest first.
 
 \{ `pushNameSetting`: `string`; \}
 
@@ -25,11 +31,21 @@ Defined in: [baileys/src/Types/Chat.ts:94](https://github.com/WhiskeySockets/Bai
 
 > **pushNameSetting**: `string`
 
-\{ `pin`: `boolean`; \}
+Your new name, as people who don't have you in their contacts see it.
+
+\{ `lastMessages?`: [`LastMessageList`](/api-reference/type-aliases/LastMessageList); `pin`: `boolean`; \}
+
+### lastMessages?
+
+> `optional` **lastMessages**: [`LastMessageList`](/api-reference/type-aliases/LastMessageList)
+
+The chat's last messages, newest first. They tell your other devices up to where the unarchive applies.
 
 ### pin
 
 > **pin**: `boolean`
+
+`true` pins the chat and unarchives it, `false` unpins it.
 
 \{ `mute`: `number` \| `null`; \}
 
@@ -37,17 +53,27 @@ Defined in: [baileys/src/Types/Chat.ts:94](https://github.com/WhiskeySockets/Bai
 
 > **mute**: `number` \| `null`
 
-mute for duration, or provide timestamp of mute to remove
+When the mute ends, in Unix milliseconds. `-1` mutes with no end, `null` unmutes.
 
-\{ `clear`: `boolean`; `lastMessages`: [`LastMessageList`](/api-reference/type-aliases/LastMessageList); \}
+\{ `clear`: `boolean`; `keepStarred?`: `boolean`; `lastMessages`: [`LastMessageList`](/api-reference/type-aliases/LastMessageList); \}
 
 ### clear
 
 > **clear**: `boolean`
 
+Removes the chat's messages and keeps the chat.
+
+### keepStarred?
+
+> `optional` **keepStarred**: `boolean`
+
+Keep starred messages when clearing the chat (default: false).
+
 ### lastMessages
 
 > **lastMessages**: [`LastMessageList`](/api-reference/type-aliases/LastMessageList)
+
+The chat's last messages, newest first.
 
 \{ `deleteForMe`: \{ `deleteMedia`: `boolean`; `key`: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey); `timestamp`: `number`; \}; \}
 
@@ -55,17 +81,26 @@ mute for duration, or provide timestamp of mute to remove
 
 > **deleteForMe**: `object`
 
+Deletes one message on your devices only. `timestamp` is the message's, and `deleteMedia` also deletes the
+downloaded file.
+
 #### deleteForMe.deleteMedia
 
 > **deleteMedia**: `boolean`
+
+Also delete the downloaded file.
 
 #### deleteForMe.key
 
 > **key**: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
 
+The message.
+
 #### deleteForMe.timestamp
 
 > **timestamp**: `number`
+
+When the message was sent, in Unix seconds.
 
 \{ `star`: \{ `messages`: `object`[]; `star`: `boolean`; \}; \}
 
@@ -73,13 +108,19 @@ mute for duration, or provide timestamp of mute to remove
 
 > **star**: `object`
 
+Stars or unstars messages.
+
 #### star.messages
 
 > **messages**: `object`[]
 
+`participant` is needed for someone else's message in a group.
+
 #### star.star
 
 > **star**: `boolean`
+
+`true` stars the messages, `false` removes the star.
 
 \{ `lastMessages`: [`LastMessageList`](/api-reference/type-aliases/LastMessageList); `markRead`: `boolean`; \}
 
@@ -87,9 +128,13 @@ mute for duration, or provide timestamp of mute to remove
 
 > **lastMessages**: [`LastMessageList`](/api-reference/type-aliases/LastMessageList)
 
+The chat's last messages, newest first.
+
 ### markRead
 
 > **markRead**: `boolean`
+
+`true` marks the chat as read, `false` as unread.
 
 \{ `delete`: `true`; `lastMessages`: [`LastMessageList`](/api-reference/type-aliases/LastMessageList); \}
 
@@ -97,9 +142,13 @@ mute for duration, or provide timestamp of mute to remove
 
 > **delete**: `true`
 
+Deletes the chat.
+
 ### lastMessages
 
 > **lastMessages**: [`LastMessageList`](/api-reference/type-aliases/LastMessageList)
+
+The chat's last messages, newest first.
 
 \{ `contact`: `proto.SyncActionValue.IContactAction` \| `null`; \}
 
@@ -107,11 +156,31 @@ mute for duration, or provide timestamp of mute to remove
 
 > **contact**: `proto.SyncActionValue.IContactAction` \| `null`
 
+Saves the contact, or removes it with `null`.
+
 \{ `disableLinkPreviews`: `proto.SyncActionValue.IPrivacySettingDisableLinkPreviewsAction`; \}
 
 ### disableLinkPreviews
 
 > **disableLinkPreviews**: `proto.SyncActionValue.IPrivacySettingDisableLinkPreviewsAction`
+
+Turns link previews off or on for the account.
+
+\{ `statusMute`: `boolean`; \}
+
+### statusMute
+
+> **statusMute**: `boolean`
+
+Mutes or unmutes the statuses of this person or group on all devices.
+
+\{ `statusAudience`: `proto.SyncActionValue.IStatusPrivacyAction`; \}
+
+### statusAudience
+
+> **statusAudience**: `proto.SyncActionValue.IStatusPrivacyAction`
+
+Replaces who sees the statuses you post, and your custom lists.
 
 \{ `chatAssignment`: \{ `agentId`: `string`; \}; \}
 
@@ -119,9 +188,13 @@ mute for duration, or provide timestamp of mute to remove
 
 > **chatAssignment**: `object`
 
+Assigns the chat to an agent of the business. An empty `agentId` removes the assignment.
+
 #### chatAssignment.agentId
 
 > **agentId**: `string`
+
+The agent's ID, or an empty string for no agent.
 
 \{ `addLabel`: [`LabelActionBody`](/api-reference/interfaces/LabelActionBody); \}
 
@@ -129,11 +202,15 @@ mute for duration, or provide timestamp of mute to remove
 
 > **addLabel**: [`LabelActionBody`](/api-reference/interfaces/LabelActionBody)
 
+Creates, changes or deletes a label.
+
 \{ `addChatLabel`: [`ChatLabelAssociationActionBody`](/api-reference/interfaces/ChatLabelAssociationActionBody); \}
 
 ### addChatLabel
 
 > **addChatLabel**: [`ChatLabelAssociationActionBody`](/api-reference/interfaces/ChatLabelAssociationActionBody)
+
+Puts a label on the chat.
 
 \{ `removeChatLabel`: [`ChatLabelAssociationActionBody`](/api-reference/interfaces/ChatLabelAssociationActionBody); \}
 
@@ -141,11 +218,15 @@ mute for duration, or provide timestamp of mute to remove
 
 > **removeChatLabel**: [`ChatLabelAssociationActionBody`](/api-reference/interfaces/ChatLabelAssociationActionBody)
 
+Takes a label off the chat.
+
 \{ `addMessageLabel`: [`MessageLabelAssociationActionBody`](/api-reference/interfaces/MessageLabelAssociationActionBody); \}
 
 ### addMessageLabel
 
 > **addMessageLabel**: [`MessageLabelAssociationActionBody`](/api-reference/interfaces/MessageLabelAssociationActionBody)
+
+Puts a label on a message.
 
 \{ `removeMessageLabel`: [`MessageLabelAssociationActionBody`](/api-reference/interfaces/MessageLabelAssociationActionBody); \}
 
@@ -153,14 +234,24 @@ mute for duration, or provide timestamp of mute to remove
 
 > **removeMessageLabel**: [`MessageLabelAssociationActionBody`](/api-reference/interfaces/MessageLabelAssociationActionBody)
 
+Takes a label off a message.
+
 \{ `quickReply`: `QuickReplyAction`; \}
 
 ### quickReply
 
 > **quickReply**: `QuickReplyAction`
 
+Creates, changes or deletes a quick reply.
+
 \{ `groupHistoryToggle`: `boolean`; \}
 
 ### groupHistoryToggle
 
 > **groupHistoryToggle**: `boolean`
+
+Whether to share recent messages by default when you add members. Groups only.
+
+## See
+
+https://baileys.wiki/messaging/chat-management

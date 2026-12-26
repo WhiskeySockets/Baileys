@@ -1,18 +1,24 @@
 ---
 title: "isJidBot"
-description: "Function isJidBot in the Baileys API."
+description: "Tells whether a JID is one of the phone numbers WhatsApp uses for bots."
 ---
 
 > **isJidBot**(`jid`): `undefined` \| `boolean` \| `""`
 
-Defined in: [baileys/src/WABinary/jid-utils.ts:111](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L111)
+Defined in: [baileys/src/WABinary/jid-utils.ts:214](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L214)
+
+Tells whether a JID is one of the phone numbers WhatsApp uses for bots.
 
 ## Parameters
 
 ### jid
+
+the JID, ending in `@c.us`
 
 `undefined` | `string`
 
 ## Returns
 
 `undefined` \| `boolean` \| `""`
+
+whether it is

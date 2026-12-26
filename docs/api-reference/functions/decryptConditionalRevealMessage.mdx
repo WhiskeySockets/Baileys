@@ -5,7 +5,7 @@ description: "Decrypts a scheduled message (conditionalRevealMessage) with its 3
 
 > **decryptConditionalRevealMessage**(`message`, `revealKey`, `outerMessageSecret`?): `IMessage`
 
-Defined in: [baileys/src/Utils/scheduled-messages.ts:67](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L67)
+Defined in: [baileys/src/Utils/scheduled-messages.ts:82](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L82)
 
 Decrypts a scheduled message (`conditionalRevealMessage`) with its 32-byte reveal key.
 
@@ -14,23 +14,34 @@ The decrypted message is unwrapped from `associatedChildMessage` keeping its `me
 (WAWebScheduledMsgDecryptInnerProto), and gets the outer message's `messageSecret` when it has none
 (WAWebConditionalRevealPreProcessor), so reactions, poll votes and edits on it can be decrypted.
 
+`conditionalRevealMessage`
+
 ## Parameters
 
 ### message
 
 `IConditionalRevealMessage`
 
+the encrypted message
+
 ### revealKey
 
 `Uint8Array`
 
+the key
+
 ### outerMessageSecret?
 
-`messageContextInfo.messageSecret` of the message that carried the
-`conditionalRevealMessage`
+`messageContextInfo.messageSecret` of the message that carried it
 
 `null` | `Uint8Array`\<`ArrayBufferLike`\>
 
 ## Returns
 
 `IMessage`
+
+the message
+
+## Throws
+
+`Error` if something is missing or the key is wrong

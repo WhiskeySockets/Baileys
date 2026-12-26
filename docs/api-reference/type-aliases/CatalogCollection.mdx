@@ -1,11 +1,13 @@
 ---
 title: "CatalogCollection"
-description: "Type Alias CatalogCollection in the Baileys API."
+description: "A group of products in a catalog."
 ---
 
 > **CatalogCollection**: `object`
 
-Defined in: [baileys/src/Types/Product.ts:20](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L20)
+Defined in: [baileys/src/Types/Product.ts:42](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L42)
+
+A group of products in a catalog.
 
 ## Type declaration
 
@@ -13,14 +15,22 @@ Defined in: [baileys/src/Types/Product.ts:20](https://github.com/WhiskeySockets/
 
 > **id**: `string`
 
+The collection's ID.
+
 ### name
 
 > **name**: `string`
+
+The collection's name.
 
 ### products
 
 > **products**: [`Product`](/api-reference/type-aliases/Product)[]
 
+The products in it.
+
 ### status
 
 > **status**: [`CatalogStatus`](/api-reference/type-aliases/CatalogStatus)
+
+The result of WhatsApp's review.

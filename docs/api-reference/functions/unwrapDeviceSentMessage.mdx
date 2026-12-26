@@ -1,14 +1,14 @@
 ---
 title: "unwrapDeviceSentMessage"
-description: "The sending device can put message-level context beside deviceSentMessage."
+description: "Takes a message out of the wrapper that your other devices put around what they send."
 ---
 
 > **unwrapDeviceSentMessage**(`msg`): `IMessage`
 
-Defined in: [baileys/src/Utils/decode-wa-message.ts:145](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L145)
+Defined in: [baileys/src/Utils/decode-wa-message.ts:172](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L172)
 
-The sending device can put message-level context beside `deviceSentMessage`.
-Keep it on the unwrapped message so linked devices can resolve associations and message secrets.
+Takes a message out of the wrapper that your other devices put around what they send. Keeps the context of the
+wrapper, which has the message's secret.
 
 ## Parameters
 
@@ -16,6 +16,10 @@ Keep it on the unwrapped message so linked devices can resolve associations and 
 
 `IMessage`
 
+the content
+
 ## Returns
 
 `IMessage`
+
+the message inside, or the same content if it has no wrapper

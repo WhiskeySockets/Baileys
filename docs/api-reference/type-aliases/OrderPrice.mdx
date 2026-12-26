@@ -1,11 +1,13 @@
 ---
 title: "OrderPrice"
-description: "Type Alias OrderPrice in the Baileys API."
+description: "What an order costs."
 ---
 
 > **OrderPrice**: `object`
 
-Defined in: [baileys/src/Types/Product.ts:56](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L56)
+Defined in: [baileys/src/Types/Product.ts:99](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L99)
+
+What an order costs.
 
 ## Type declaration
 
@@ -13,6 +15,16 @@ Defined in: [baileys/src/Types/Product.ts:56](https://github.com/WhiskeySockets/
 
 > **currency**: `string`
 
+The currency's code, for example `'EUR'`.
+
+### subtotal?
+
+> `optional` **subtotal**: `number`
+
+The subtotal times 1000 when supplied by the catalog.
+
 ### total
 
 > **total**: `number`
+
+The total times 1000: `6500` is 6.50.

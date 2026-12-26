@@ -1,15 +1,19 @@
 ---
 title: "getBinaryNodeChildren"
-description: "Function getBinaryNodeChildren in the Baileys API."
+description: "Finds the children of a node with a certain tag."
 ---
 
 > **getBinaryNodeChildren**(`node`, `childTag`): [`BinaryNode`](/api-reference/type-aliases/BinaryNode)[]
 
-Defined in: [baileys/src/WABinary/generic-utils.ts:9](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/generic-utils.ts#L9)
+Defined in: [baileys/src/WABinary/generic-utils.ts:16](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/generic-utils.ts#L16)
+
+Finds the children of a node with a certain tag.
 
 ## Parameters
 
 ### node
+
+the node
 
 `undefined` | [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
 
@@ -17,6 +21,10 @@ Defined in: [baileys/src/WABinary/generic-utils.ts:9](https://github.com/Whiskey
 
 `string`
 
+the tag
+
 ## Returns
 
 [`BinaryNode`](/api-reference/type-aliases/BinaryNode)[]
+
+the children. Empty if there are none

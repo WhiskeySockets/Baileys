@@ -1,0 +1,30 @@
+---
+title: "PinUpdate"
+description: "A change to the pin on a message."
+---
+
+> **PinUpdate**: `ParentUpdate` & `object`
+
+Defined in: [baileys/src/Utils/message-state.ts:114](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-state.ts#L114)
+
+A change to the pin on a message. Keep the latest change even after a pin expires.
+
+## Type declaration
+
+### action
+
+> **action**: `"pin"` \| `"unpin"`
+
+Whether this pins or unpins the original message.
+
+### duration
+
+> **duration**: `number`
+
+The duration sent with the pin, in seconds. Zero for an unpin.
+
+### expiresAt?
+
+> `optional` **expiresAt**: `number`
+
+When the pin expires, in Unix seconds. Absent for unpins.

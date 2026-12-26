@@ -1,11 +1,13 @@
 ---
 title: "~~buildButtonsMessage()~~"
-description: "Function ~~buildButtonsMessage()~~ in the Baileys API."
+description: "Built the old kind of reply buttons."
 ---
 
 > **buildButtonsMessage**(`options`, `prepareMedia`): `Promise`\<`IButtonsMessage`\>
 
-Defined in: [baileys/src/Utils/interactive-messages.ts:375](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L375)
+Defined in: [baileys/src/Utils/interactive-messages.ts:939](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L939)
+
+Built the old kind of reply buttons.
 
 ## Parameters
 
@@ -13,15 +15,24 @@ Defined in: [baileys/src/Utils/interactive-messages.ts:375](https://github.com/W
 
 [`ReplyButtonsOptions`](/api-reference/type-aliases/ReplyButtonsOptions)
 
+the reply buttons
+
 ### prepareMedia
 
 [`InteractiveMediaPreparer`](/api-reference/type-aliases/InteractiveMediaPreparer)
+
+uploads a file
 
 ## Returns
 
 `Promise`\<`IButtonsMessage`\>
 
+nothing: it always throws
+
+## Throws
+
+`Boom` 400, always
+
 ## Deprecated
 
-Baileys no longer builds a `buttonsMessage`: WA Web drops it and the phone apps do not render it.
-Always throws. Send `replyButtons`, which goes out as native flow quick replies ([replyButtonsToInteractive](/api-reference/functions/replyButtonsToInteractive)).
+WhatsApp no longer shows them. Send `replyButtons` instead, see [replyButtonsToInteractive](/api-reference/functions/replyButtonsToInteractive).

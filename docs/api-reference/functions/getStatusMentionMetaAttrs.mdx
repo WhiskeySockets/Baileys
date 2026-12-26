@@ -1,13 +1,13 @@
 ---
 title: "getStatusMentionMetaAttrs"
-description: "Function getStatusMentionMetaAttrs in the Baileys API."
+description: "Gives the <meta> attributes to send with a status mention."
 ---
 
 > **getStatusMentionMetaAttrs**(`target`): `Record`\<`string`, `string`\>
 
-Defined in: [baileys/src/Utils/group-status.ts:163](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-status.ts#L163)
+Defined in: [baileys/src/Utils/group-status.ts:195](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-status.ts#L195)
 
-`<meta>` attributes for a status mention notice (WASmaxMessageDeliverRegularRPC, WASmaxMessagePublishIndividualRPC)
+Gives the `<meta>` attributes to send with a status mention.
 
 ## Parameters
 
@@ -15,6 +15,10 @@ Defined in: [baileys/src/Utils/group-status.ts:163](https://github.com/WhiskeySo
 
 `string`
 
+who is mentioned
+
 ## Returns
 
 `Record`\<`string`, `string`\>
+
+the attributes

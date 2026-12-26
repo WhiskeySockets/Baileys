@@ -1,0 +1,58 @@
+---
+title: "ReviewAndPayButton"
+description: "Asks for a payment, with or without the items it is for."
+---
+
+> **ReviewAndPayButton**: `object`
+
+Defined in: [baileys/src/Types/Payment.ts:154](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Payment.ts#L154)
+
+Asks for a payment, with or without the items it is for.
+
+## Type declaration
+
+### currency
+
+> **currency**: `string`
+
+The currency, for example `BRL`. Pix and boleto take only `BRL`.
+
+### goods?
+
+> `optional` **goods**: `"physical-goods"` \| `"digital-goods"`
+
+Defaults to `physical-goods`.
+
+### methods
+
+> **methods**: [`PaymentMethod`](/api-reference/type-aliases/PaymentMethod)[]
+
+The ways to pay. WhatsApp picks which to show first.
+
+### note?
+
+> `optional` **note**: `string`
+
+A note to show with the request.
+
+### order?
+
+> `optional` **order**: [`PaymentOrder`](/api-reference/type-aliases/PaymentOrder)
+
+What the payment is for. Leave it out to ask for an amount only.
+
+### referenceId?
+
+> `optional` **referenceId**: `string`
+
+Your ID for the order. Use the same one in `order_status`. Baileys makes one if you leave it out.
+
+### total?
+
+> `optional` **total**: [`PaymentAmount`](/api-reference/type-aliases/PaymentAmount)
+
+The amount to pay. Needed without `order`; with it, Baileys works it out if you leave it out.
+
+### type
+
+> **type**: `"review_and_pay"`

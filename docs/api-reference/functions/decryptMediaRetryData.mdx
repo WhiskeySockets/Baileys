@@ -1,15 +1,19 @@
 ---
 title: "decryptMediaRetryData"
-description: "Function decryptMediaRetryData in the Baileys API."
+description: "Decrypts the phone's answer to a request to upload a file again."
 ---
 
-> **decryptMediaRetryData**(`__namedParameters`, `mediaKey`, `msgId`): `MediaRetryNotification`
+> **decryptMediaRetryData**(`media`, `mediaKey`, `msgId`): `MediaRetryNotification`
 
-Defined in: [baileys/src/Utils/messages-media.ts:1505](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1505)
+Defined in: [baileys/src/Utils/messages-media.ts:1785](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1785)
+
+Decrypts the phone's answer to a request to upload a file again.
 
 ## Parameters
 
-### \_\_namedParameters
+### media
+
+the encrypted answer
 
 #### ciphertext
 
@@ -21,12 +25,18 @@ Defined in: [baileys/src/Utils/messages-media.ts:1505](https://github.com/Whiske
 
 ### mediaKey
 
+the media key
+
 `string` | `Uint8Array`\<`ArrayBufferLike`\>
 
 ### msgId
 
 `string`
 
+the message's ID
+
 ## Returns
 
 `MediaRetryNotification`
+
+the answer, with the file's new path

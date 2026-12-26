@@ -1,11 +1,13 @@
 ---
 title: "WAInitResponse"
-description: "Type Alias WAInitResponse in the Baileys API."
+description: "The answer to WhatsApp's old pairing request."
 ---
 
 > **WAInitResponse**: `object`
 
-Defined in: [baileys/src/Types/index.ts:71](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L71)
+Defined in: [baileys/src/Types/index.ts:104](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L104)
+
+The answer to WhatsApp's old pairing request. Baileys doesn't use it.
 
 ## Type declaration
 
@@ -13,10 +15,16 @@ Defined in: [baileys/src/Types/index.ts:71](https://github.com/WhiskeySockets/Ba
 
 > **ref**: `string`
 
+The reference that goes into the QR code.
+
 ### status
 
 > **status**: `200`
 
+The status code.
+
 ### ttl
 
 > **ttl**: `number`
+
+How long the reference works.

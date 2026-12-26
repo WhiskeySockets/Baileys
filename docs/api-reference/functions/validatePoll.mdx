@@ -1,0 +1,27 @@
+---
+title: "validatePoll"
+description: "Checks a poll against the limits of the WhatsApp apps, before you send it."
+---
+
+> **validatePoll**(`poll`): [`ContentProblem`](/api-reference/type-aliases/ContentProblem)[]
+
+Defined in: [baileys/src/Utils/content-checks.ts:26](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/content-checks.ts#L26)
+
+Checks a poll against the limits of the WhatsApp apps, before you send it.
+An app may not show a poll that breaks them. `sendMessage` still sends it, and writes the problems to the logger.
+It throws if the image hashes or the quiz are invalid, or if `selectableCount` is out of range.
+This function names those problems too.
+
+## Parameters
+
+### poll
+
+[`PollMessageOptions`](/api-reference/type-aliases/PollMessageOptions)
+
+what you would pass as `poll` to `sendMessage()`
+
+## Returns
+
+[`ContentProblem`](/api-reference/type-aliases/ContentProblem)[]
+
+the problems, or an empty list if there are none

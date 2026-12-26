@@ -1,11 +1,13 @@
 ---
 title: "WABusinessProfile"
-description: "Type Alias WABusinessProfile in the Baileys API."
+description: "A business's profile, from getBusinessProfile()."
 ---
 
 > **WABusinessProfile**: `object`
 
-Defined in: [baileys/src/Types/index.ts:84](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L84)
+Defined in: [baileys/src/Types/index.ts:126](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L126)
+
+A business's profile, from `getBusinessProfile()`.
 
 ## Type declaration
 
@@ -13,38 +15,100 @@ Defined in: [baileys/src/Types/index.ts:84](https://github.com/WhiskeySockets/Ba
 
 > `optional` **address**: `string`
 
+The business's address.
+
 ### business\_hours
 
 > **business\_hours**: `object`
+
+The opening hours by day, and their time zone. Baileys fills `business_config`.
 
 #### business\_hours.business\_config?
 
 > `optional` **business\_config**: [`WABusinessHoursConfig`](/api-reference/type-aliases/WABusinessHoursConfig)[]
 
+The hours of each day.
+
 #### business\_hours.config?
 
 > `optional` **config**: [`WABusinessHoursConfig`](/api-reference/type-aliases/WABusinessHoursConfig)[]
+
+The hours of each day. Not filled by Baileys; read `business_config`.
+
+#### business\_hours.note?
+
+> `optional` **note**: `string`
+
+Extra information about opening hours, if supplied.
 
 #### business\_hours.timezone?
 
 > `optional` **timezone**: `string`
 
+The time zone, for example `'America/Sao_Paulo'`.
+
+### cartEnabled?
+
+> `optional` **cartEnabled**: `boolean`
+
+Whether the business accepts shopping carts.
+
+### categories?
+
+> `optional` **categories**: `object`[]
+
+All returned category IDs and display names.
+
 ### category?
 
 > `optional` **category**: `string`
+
+The kind of business.
 
 ### description
 
 > **description**: `string`
 
+What the business does.
+
 ### email
 
 > **email**: `string` \| `undefined`
+
+The business's email address.
+
+### latitude?
+
+> `optional` **latitude**: `number`
+
+Business latitude in degrees.
+
+### longitude?
+
+> `optional` **longitude**: `number`
+
+Business longitude in degrees.
+
+### priceTier?
+
+> `optional` **priceTier**: `string`
+
+Price tier ID, if provided.
+
+### serviceAreas?
+
+> `optional` **serviceAreas**: [`BusinessServiceArea`](/api-reference/type-aliases/BusinessServiceArea)[]
+
+Areas served by the business.
 
 ### website
 
 > **website**: `string`[]
 
+The business's websites.
+
 ### wid?
 
 > `optional` **wid**: `string`
+
+The business's JID.

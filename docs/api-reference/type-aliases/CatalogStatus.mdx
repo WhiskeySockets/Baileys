@@ -1,11 +1,13 @@
 ---
 title: "CatalogStatus"
-description: "Type Alias CatalogStatus in the Baileys API."
+description: "The result of WhatsApp's review of a collection."
 ---
 
 > **CatalogStatus**: `object`
 
-Defined in: [baileys/src/Types/Product.ts:15](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L15)
+Defined in: [baileys/src/Types/Product.ts:34](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L34)
+
+The result of WhatsApp's review of a collection.
 
 ## Type declaration
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/Types/Product.ts:15](https://github.com/WhiskeySockets/
 
 > **canAppeal**: `boolean`
 
+Whether you can ask for another review.
+
 ### status
 
 > **status**: `string`
+
+The result, for example `'APPROVED'`.

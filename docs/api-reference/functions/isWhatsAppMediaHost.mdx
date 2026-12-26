@@ -1,13 +1,13 @@
 ---
 title: "isWhatsAppMediaHost"
-description: "Whether a host may serve WhatsApp media."
+description: "Tells whether a server belongs to WhatsApp, so files may be downloaded from it."
 ---
 
 > **isWhatsAppMediaHost**(`host`): `boolean`
 
-Defined in: [baileys/src/Utils/messages-media.ts:913](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L913)
+Defined in: [baileys/src/Utils/messages-media.ts:1060](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1060)
 
-Whether a host may serve WhatsApp media. Only WhatsApp's own domain is accepted.
+Tells whether a server belongs to WhatsApp, so files may be downloaded from it.
 
 ## Parameters
 
@@ -15,6 +15,10 @@ Whether a host may serve WhatsApp media. Only WhatsApp's own domain is accepted.
 
 `string`
 
+the server's name
+
 ## Returns
 
 `boolean`
+
+whether it is WhatsApp's

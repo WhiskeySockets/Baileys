@@ -1,11 +1,13 @@
 ---
 title: "ConnectionState"
-description: "Type Alias ConnectionState in the Baileys API."
+description: "The state of the connection."
 ---
 
 > **ConnectionState**: `object`
 
-Defined in: [baileys/src/Types/State.ts:32](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L32)
+Defined in: [baileys/src/Types/State.ts:36](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L36)
+
+The state of the connection. `connection.update` carries the parts that changed.
 
 ## Type declaration
 
@@ -13,34 +15,37 @@ Defined in: [baileys/src/Types/State.ts:32](https://github.com/WhiskeySockets/Ba
 
 > **connection**: [`WAConnectionState`](/api-reference/type-aliases/WAConnectionState)
 
-connection is now open, connecting or closed
+Whether the connection is open, connecting or closed.
 
 ### isNewLogin?
 
 > `optional` **isNewLogin**: `boolean`
 
-is this a new login
+`true` right after the device was paired. WhatsApp then closes the connection, and you connect again.
 
 ### isOnline?
 
 > `optional` **isOnline**: `boolean`
 
-if the client is shown as an active, online client.
-If this is false, the primary phone and other devices will receive notifs
+Whether this device shows you as online. While it does, the phone gets no notifications.
 
 ### lastDisconnect?
 
 > `optional` **lastDisconnect**: `object`
 
-the error that caused the connection to close
+The error that caused the connection to close.
 
 #### lastDisconnect.date
 
 > **date**: `Date`
 
+When it closed.
+
 #### lastDisconnect.error
 
 > **error**: `Boom` \| `Error` \| `undefined`
+
+Why it closed. A `Boom` has the code in `output.statusCode`; compare it with `DisconnectReason`.
 
 #### lastDisconnect.initiatedBy?
 
@@ -52,21 +57,39 @@ Who ended the connection. Set by sockets created with `autoConnect: false` and b
 
 > `optional` **legacy**: `object`
 
-legacy connection options
+State of the old, single-device protocol. Not used anymore.
 
 #### legacy.phoneConnected
 
 > **phoneConnected**: `boolean`
 
+Whether the phone was connected.
+
 #### legacy.user?
 
 > `optional` **user**: [`Contact`](/api-reference/interfaces/Contact)
+
+The account.
+
+### loginFailure?
+
+> `optional` **loginFailure**: [`LoginFailure`](/api-reference/type-aliases/LoginFailure)
+
+Set when WhatsApp refuses the login, in an update of its own right before the one that says the connection closed.
+It explains the numeric code of `lastDisconnect.error`.
+
+### passkeyRequired?
+
+> `optional` **passkeyRequired**: `boolean`
+
+Set to `true` when WhatsApp asks for passkey verification during pairing
+(`passkey_prologue_request`). Baileys cannot complete the passkey handshake yet.
 
 ### qr?
 
 > `optional` **qr**: `string`
 
-the current QR code
+A new QR code to scan. Each one replaces the last.
 
 ### reachoutTimeLock?
 
@@ -78,4 +101,4 @@ When you are in this state, WhatsApp prevents outgoing messages and calls.
 
 > `optional` **receivedPendingNotifications**: `boolean`
 
-has the device received all pending notifications while it was offline
+`true` once everything that happened while you were offline has arrived.

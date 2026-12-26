@@ -5,7 +5,7 @@ description: "The plaintext of a group history bundle, GroupHistory in WAWebProt
 
 > **GroupHistory**: `object`
 
-Defined in: [baileys/src/Utils/group-history.ts:63](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L63)
+Defined in: [baileys/src/Utils/group-history.ts:83](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L83)
 
 The plaintext of a group history bundle, `GroupHistory` in WAWebProtobufsGroupHistory.pb.
 protococktail does not ship this message yet, so it is coded by hand here.
@@ -16,22 +16,28 @@ protococktail does not ship this message yet, so it is coded by hand here.
 
 > `optional` **commentMessages**: `proto.IWebMessageInfo`[]
 
+Comments on messages.
+
 ### messages
 
 > **messages**: `proto.IWebMessageInfo`[]
 
-messages in the time window, newest first
+Messages in the time window, newest first.
 
 ### outOfWindowPinnedMessages?
 
 > `optional` **outOfWindowPinnedMessages**: `proto.IWebMessageInfo`[]
 
-pinned messages older than the window
+Pinned messages older than the window.
 
 ### themeMessage?
 
 > `optional` **themeMessage**: `proto.IWebMessageInfo`
 
+The message that set the chat's theme.
+
 ### uncountedAssociatedMessageLists?
 
 > `optional` **uncountedAssociatedMessageLists**: [`GroupHistoryAssociatedMessageList`](/api-reference/type-aliases/GroupHistoryAssociatedMessageList)[]
+
+Messages that belong to others, such as added poll options.

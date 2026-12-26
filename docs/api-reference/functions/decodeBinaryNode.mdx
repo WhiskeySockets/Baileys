@@ -1,11 +1,13 @@
 ---
 title: "decodeBinaryNode"
-description: "Function decodeBinaryNode in the Baileys API."
+description: "Turns a frame from WhatsApp into a node."
 ---
 
 > **decodeBinaryNode**(`buff`): `Promise`\<[`BinaryNode`](/api-reference/type-aliases/BinaryNode)\>
 
-Defined in: [baileys/src/WABinary/decode.ts:305](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/decode.ts#L305)
+Defined in: [baileys/src/WABinary/decode.ts:326](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/decode.ts#L326)
+
+Turns a frame from WhatsApp into a node.
 
 ## Parameters
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/WABinary/decode.ts:305](https://github.com/WhiskeySocke
 
 `Buffer`
 
+the frame, decrypted
+
 ## Returns
 
 `Promise`\<[`BinaryNode`](/api-reference/type-aliases/BinaryNode)\>
+
+the node

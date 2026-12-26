@@ -1,22 +1,30 @@
 ---
 title: "generateRegistrationNode"
-description: "Function generateRegistrationNode in the Baileys API."
+description: "Builds what is sent to connect before a phone is linked."
 ---
 
-> **generateRegistrationNode**(`__namedParameters`, `config`): `ClientPayload`
+> **generateRegistrationNode**(`creds`, `config`): `ClientPayload`
 
-Defined in: [baileys/src/Utils/validate-connection.ts:101](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/validate-connection.ts#L101)
+Defined in: [baileys/src/Utils/validate-connection.ts:115](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/validate-connection.ts#L115)
+
+Builds what is sent to connect before a phone is linked.
 
 ## Parameters
 
-### \_\_namedParameters
+### creds
 
 [`SignalCreds`](/api-reference/type-aliases/SignalCreds)
+
+your credentials
 
 ### config
 
 [`SocketConfig`](/api-reference/type-aliases/SocketConfig)
 
+the socket's config
+
 ## Returns
 
 `ClientPayload`
+
+the registration data

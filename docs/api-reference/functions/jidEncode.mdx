@@ -1,15 +1,19 @@
 ---
 title: "jidEncode"
-description: "Function jidEncode in the Baileys API."
+description: "Puts a JID together."
 ---
 
 > **jidEncode**(`user`, `server`, `device`?, `agent`?): `string`
 
-Defined in: [baileys/src/WABinary/jid-utils.ts:51](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L51)
+Defined in: [baileys/src/WABinary/jid-utils.ts:90](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L90)
+
+Puts a JID together.
 
 ## Parameters
 
 ### user
+
+the phone number, LID or group ID
 
 `null` | `string` | `number`
 
@@ -17,14 +21,22 @@ Defined in: [baileys/src/WABinary/jid-utils.ts:51](https://github.com/WhiskeySoc
 
 [`JidServer`](/api-reference/type-aliases/JidServer)
 
+what kind of JID it is
+
 ### device?
 
 `number`
+
+the device's number
 
 ### agent?
 
 `number`
 
+the kind of address, in the old format
+
 ## Returns
 
 `string`
+
+the JID, for example `15551234567@s.whatsapp.net`

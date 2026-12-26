@@ -1,13 +1,13 @@
 ---
 title: "getDevice"
-description: "Returns the device predicted by message ID"
+description: "Guesses which app sent a message from how its ID looks."
 ---
 
 > **getDevice**(`id`): `"web"` \| `"unknown"` \| `"android"` \| `"ios"` \| `"desktop"`
 
-Defined in: [baileys/src/Utils/messages.ts:1088](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1088)
+Defined in: [baileys/src/Utils/messages.ts:1726](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1726)
 
-Returns the device predicted by message ID
+Guesses which app sent a message from how its ID looks.
 
 ## Parameters
 
@@ -15,6 +15,10 @@ Returns the device predicted by message ID
 
 `string`
 
+the message's ID
+
 ## Returns
 
 `"web"` \| `"unknown"` \| `"android"` \| `"ios"` \| `"desktop"`
+
+the app

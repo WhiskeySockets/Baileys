@@ -1,0 +1,38 @@
+---
+title: "getKeepUpdate"
+description: "Reads a keep or undo without changing the original message."
+---
+
+> **getKeepUpdate**(`message`, `me`, `previous`?): `undefined` \| [`KeepUpdate`](/api-reference/type-aliases/KeepUpdate)
+
+Defined in: [baileys/src/Utils/message-state.ts:82](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-state.ts#L82)
+
+Reads a keep or undo without changing the original message.
+The sender of the change says who wrote that message. Compare `key` with the message you stored before you save the
+result, or another member could make it look like the author undid a keep.
+
+## Parameters
+
+### message
+
+[`WAMessage`](/api-reference/type-aliases/WAMessage)
+
+the message carrying the change
+
+### me
+
+`Pick`\<[`Contact`](/api-reference/interfaces/Contact), `"id"` \| `"lid"`\>
+
+your account, including its LID when available
+
+### previous?
+
+[`KeepUpdate`](/api-reference/type-aliases/KeepUpdate)
+
+the last change for this message, to ignore older changes and respect an author's veto
+
+## Returns
+
+`undefined` \| [`KeepUpdate`](/api-reference/type-aliases/KeepUpdate)
+
+the change to apply, or `undefined` for unrelated, invalid or superseded messages

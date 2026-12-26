@@ -1,11 +1,13 @@
 ---
 title: "decodeMediaRetryNode"
-description: "Function decodeMediaRetryNode in the Baileys API."
+description: "Reads the phone's answer to a request to upload a file again."
 ---
 
 > **decodeMediaRetryNode**(`node`): `object`
 
-Defined in: [baileys/src/Utils/messages-media.ts:1472](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1472)
+Defined in: [baileys/src/Utils/messages-media.ts:1744](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1744)
+
+Reads the phone's answer to a request to upload a file again.
 
 ## Parameters
 
@@ -13,26 +15,40 @@ Defined in: [baileys/src/Utils/messages-media.ts:1472](https://github.com/Whiske
 
 [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
 
+the stanza
+
 ## Returns
 
 `object`
+
+the message, with the encrypted answer or an error
 
 ### error?
 
 > `optional` **error**: `Boom`\<`any`\>
 
+Why the phone couldn't upload the file again.
+
 ### key
 
 > **key**: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
+
+The message the file belongs to.
 
 ### media?
 
 > `optional` **media**: `object`
 
+The phone's encrypted answer, with the file's new location. `updateMediaMessage()` reads it for you.
+
 #### media.ciphertext
 
 > **ciphertext**: `Uint8Array`
 
+The encrypted answer.
+
 #### media.iv
 
 > **iv**: `Uint8Array`
+
+The initialization vector it was encrypted with.

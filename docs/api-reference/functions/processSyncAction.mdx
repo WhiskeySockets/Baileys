@@ -1,11 +1,13 @@
 ---
 title: "processSyncAction"
-description: "Function processSyncAction in the Baileys API."
+description: "Emits the events for a decrypted change, such as chats.update or contacts.upsert."
 ---
 
-> **processSyncAction**(`syncAction`, `ev`, `me`, `initialSyncOpts`?, `logger`?): `void`
+> **processSyncAction**(`syncAction`, `ev`, `me`, `initialSyncOpts`?, `logger`?, `statusAliases`?): `void`
 
-Defined in: [baileys/src/Utils/chat-utils.ts:924](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L924)
+Defined in: [baileys/src/Utils/chat-utils.ts:1114](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L1114)
+
+Emits the events for a decrypted change, such as `chats.update` or `contacts.upsert`.
 
 ## Parameters
 
@@ -13,21 +15,37 @@ Defined in: [baileys/src/Utils/chat-utils.ts:924](https://github.com/WhiskeySock
 
 [`ChatMutation`](/api-reference/type-aliases/ChatMutation)
 
+the change
+
 ### ev
 
 [`CoreEventSink`](/api-reference/type-aliases/CoreEventSink)
+
+the event emitter
 
 ### me
 
 [`Contact`](/api-reference/interfaces/Contact)
 
+your own account
+
 ### initialSyncOpts?
 
 [`InitialAppStateSyncOptions`](/api-reference/type-aliases/InitialAppStateSyncOptions)
 
+set during the first sync
+
 ### logger?
 
 `ILogger`
+
+gets each change
+
+### statusAliases?
+
+`ReadonlyMap`\<`string`, `string`\>
+
+alternate identities known for status posters in this batch
 
 ## Returns
 

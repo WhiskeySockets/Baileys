@@ -3,7 +3,7 @@ title: "NodeSqliteDatabase"
 description: "The parts of a node:sqlite DatabaseSync handle this adapter uses."
 ---
 
-Defined in: [baileys/src/Utils/use-sqlite-auth-state.ts:22](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L22)
+Defined in: [baileys/src/Utils/use-sqlite-auth-state.ts:24](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L24)
 
 The parts of a `node:sqlite` `DatabaseSync` handle this adapter uses.
 Declared here because the package's `@types/node` baseline (Node 20)
@@ -15,9 +15,9 @@ has no `node:sqlite` types; a real `DatabaseSync` fits this shape.
 
 > `readonly` `optional` **isTransaction**: `boolean`
 
-Defined in: [baileys/src/Utils/use-sqlite-auth-state.ts:24](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L24)
+Defined in: [baileys/src/Utils/use-sqlite-auth-state.ts:26](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L26)
 
-whether a transaction is open; present from Node 22.16
+Whether a transaction is open; present from Node 22.16.
 
 ## Methods
 
@@ -25,7 +25,9 @@ whether a transaction is open; present from Node 22.16
 
 > **close**(): `void`
 
-Defined in: [baileys/src/Utils/use-sqlite-auth-state.ts:27](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L27)
+Defined in: [baileys/src/Utils/use-sqlite-auth-state.ts:32](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L32)
+
+Closes the database.
 
 #### Returns
 
@@ -37,7 +39,9 @@ Defined in: [baileys/src/Utils/use-sqlite-auth-state.ts:27](https://github.com/W
 
 > **exec**(`sql`): `void`
 
-Defined in: [baileys/src/Utils/use-sqlite-auth-state.ts:25](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L25)
+Defined in: [baileys/src/Utils/use-sqlite-auth-state.ts:28](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L28)
+
+Runs SQL without returning rows.
 
 #### Parameters
 
@@ -55,7 +59,9 @@ Defined in: [baileys/src/Utils/use-sqlite-auth-state.ts:25](https://github.com/W
 
 > **prepare**(`sql`): `NodeSqliteStatement`
 
-Defined in: [baileys/src/Utils/use-sqlite-auth-state.ts:26](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L26)
+Defined in: [baileys/src/Utils/use-sqlite-auth-state.ts:30](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L30)
+
+Prepares a statement.
 
 #### Parameters
 

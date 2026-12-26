@@ -1,11 +1,13 @@
 ---
 title: "generateWAMessageFromContent"
-description: "Function generateWAMessageFromContent in the Baileys API."
+description: "Builds a full message from content that is already in WhatsApp's format: adds the key, the time and the quote."
 ---
 
 > **generateWAMessageFromContent**(`jid`, `message`, `options`): [`WAMessage`](/api-reference/type-aliases/WAMessage)
 
-Defined in: [baileys/src/Utils/messages.ts:844](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L844)
+Defined in: [baileys/src/Utils/messages.ts:1459](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1459)
+
+Builds a full message from content that is already in WhatsApp's format: adds the key, the time and the quote.
 
 ## Parameters
 
@@ -13,14 +15,22 @@ Defined in: [baileys/src/Utils/messages.ts:844](https://github.com/WhiskeySocket
 
 `string`
 
+the chat
+
 ### message
 
 `IMessage`
+
+the content. Quotes and timers are written into this object
 
 ### options
 
 [`MessageGenerationOptionsFromContent`](/api-reference/type-aliases/MessageGenerationOptionsFromContent)
 
+your JID, the quote and other settings
+
 ## Returns
 
 [`WAMessage`](/api-reference/type-aliases/WAMessage)
+
+the message, ready for `relayMessage()`

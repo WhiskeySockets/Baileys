@@ -1,0 +1,36 @@
+---
+title: "getPinUpdate"
+description: "Reads a pin or unpin."
+---
+
+> **getPinUpdate**(`message`, `me`, `previous`?): `undefined` \| [`PinUpdate`](/api-reference/type-aliases/PinUpdate)
+
+Defined in: [baileys/src/Utils/message-state.ts:131](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-state.ts#L131)
+
+Reads a pin or unpin. As with keeps, compare `key` with the message you stored. A timed pin expires after `expiresAt`, even when no unpin arrives.
+
+## Parameters
+
+### message
+
+[`WAMessage`](/api-reference/type-aliases/WAMessage)
+
+the message carrying the change
+
+### me
+
+`Pick`\<[`Contact`](/api-reference/interfaces/Contact), `"id"` \| `"lid"`\>
+
+your account, including its LID when available
+
+### previous?
+
+[`PinUpdate`](/api-reference/type-aliases/PinUpdate)
+
+the last change for the same message, to ignore older changes
+
+## Returns
+
+`undefined` \| [`PinUpdate`](/api-reference/type-aliases/PinUpdate)
+
+the change to apply, or `undefined` for unrelated, invalid or superseded messages

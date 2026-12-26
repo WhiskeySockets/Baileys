@@ -1,11 +1,13 @@
 ---
 title: "signedKeyPair"
-description: "Function signedKeyPair in the Baileys API."
+description: "Makes a key pair and signs its public key."
 ---
 
 > **signedKeyPair**(`identityKeyPair`, `keyId`): `object`
 
-Defined in: [baileys/src/Utils/crypto.ts:39](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L39)
+Defined in: [baileys/src/Utils/crypto.ts:52](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L52)
+
+Makes a key pair and signs its public key.
 
 ## Parameters
 
@@ -13,13 +15,19 @@ Defined in: [baileys/src/Utils/crypto.ts:39](https://github.com/WhiskeySockets/B
 
 [`KeyPair`](/api-reference/type-aliases/KeyPair)
 
+the key that signs
+
 ### keyId
 
 `number`
 
+the ID of the new key
+
 ## Returns
 
 `object`
+
+the signed key pair
 
 ### keyId
 

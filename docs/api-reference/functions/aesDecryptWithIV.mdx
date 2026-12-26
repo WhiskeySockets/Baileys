@@ -1,13 +1,13 @@
 ---
 title: "aesDecryptWithIV"
-description: "decrypt AES 256 CBC"
+description: "Function aesDecryptWithIV in the Baileys API."
 ---
 
 > **aesDecryptWithIV**(`buffer`, `key`, `IV`): `Buffer`\<`ArrayBuffer`\>
 
-Defined in: [baileys/src/Utils/crypto.ts:96](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L96)
+Defined in: [baileys/src/Utils/crypto.ts:149](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L149)
 
-decrypt AES 256 CBC
+Decrypts AES-256-CBC.
 
 ## Parameters
 
@@ -15,14 +15,22 @@ decrypt AES 256 CBC
 
 `Uint8Array`
 
+the encrypted data
+
 ### key
 
 `Uint8Array`
+
+the 32-byte key
 
 ### IV
 
 `Uint8Array`
 
+the initialization vector
+
 ## Returns
 
 `Buffer`\<`ArrayBuffer`\>
+
+the data

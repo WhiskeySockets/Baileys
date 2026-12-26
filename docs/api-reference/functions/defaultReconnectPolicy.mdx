@@ -3,9 +3,9 @@ title: "defaultReconnectPolicy"
 description: "The reconnect policy sockets created with autoConnect: false use by default."
 ---
 
-> **defaultReconnectPolicy**(`__namedParameters`): `number` \| `false`
+> **defaultReconnectPolicy**(`context`): `number` \| `false`
 
-Defined in: [baileys/src/Utils/reconnect.ts:22](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/reconnect.ts#L22)
+Defined in: [baileys/src/Utils/reconnect.ts:25](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/reconnect.ts#L25)
 
 The reconnect policy sockets created with `autoConnect: false` use by default.
 - restart required (515, sent after pairing): reconnect at once
@@ -16,10 +16,14 @@ The reconnect policy sockets created with `autoConnect: false` use by default.
 
 ## Parameters
 
-### \_\_namedParameters
+### context
 
 [`ReconnectContext`](/api-reference/type-aliases/ReconnectContext)
+
+why the connection closed, and how often it was tried
 
 ## Returns
 
 `number` \| `false`
+
+how long to wait in milliseconds, or `false` to stop

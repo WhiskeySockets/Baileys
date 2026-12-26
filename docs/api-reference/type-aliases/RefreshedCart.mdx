@@ -1,0 +1,48 @@
+---
+title: "RefreshedCart"
+description: "Current cart values from WhatsApp."
+---
+
+> **RefreshedCart**: `object`
+
+Defined in: [baileys/src/Types/Product.ts:190](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L190)
+
+Current cart values from WhatsApp. Amounts retain the server's precision.
+
+## Type declaration
+
+### price
+
+> **price**: `object`
+
+Totals as returned by WhatsApp, when available.
+
+#### price.currency?
+
+> `optional` **currency**: `string`
+
+Currency code.
+
+#### price.status?
+
+> `optional` **status**: `string`
+
+Whether a price could be calculated.
+
+#### price.subtotal?
+
+> `optional` **subtotal**: `string`
+
+Subtotal before adjustments.
+
+#### price.total?
+
+> `optional` **total**: `string`
+
+Total amount.
+
+### products
+
+> **products**: `object`[]
+
+Current prices and availability for the requested products.

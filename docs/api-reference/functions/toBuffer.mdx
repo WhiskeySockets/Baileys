@@ -1,11 +1,13 @@
 ---
 title: "toBuffer"
-description: "Function toBuffer in the Baileys API."
+description: "Reads a stream to the end."
 ---
 
 > **toBuffer**(`stream`): `Promise`\<`Buffer`\<`ArrayBuffer`\>\>
 
-Defined in: [baileys/src/Utils/messages-media.ts:384](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L384)
+Defined in: [baileys/src/Utils/messages-media.ts:503](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L503)
+
+Reads a stream to the end.
 
 ## Parameters
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/Utils/messages-media.ts:384](https://github.com/Whiskey
 
 `Readable`
 
+the stream
+
 ## Returns
 
 `Promise`\<`Buffer`\<`ArrayBuffer`\>\>
+
+all of its bytes

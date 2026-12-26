@@ -1,11 +1,13 @@
 ---
 title: "CacheStore"
-description: "Type Alias CacheStore in the Baileys API."
+description: "A cache Baileys can use."
 ---
 
 > **CacheStore**: `object`
 
-Defined in: [baileys/src/Types/Socket.ts:14](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L14)
+Defined in: [baileys/src/Types/Socket.ts:20](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L20)
+
+A cache Baileys can use. `NodeCache` from `@cacheable/node-cache` fits, and so does a wrapper around Redis.
 
 ## Type declaration
 
@@ -13,13 +15,15 @@ Defined in: [baileys/src/Types/Socket.ts:14](https://github.com/WhiskeySockets/B
 
 > `optional` **close**: () => `void`
 
+Stops the cache's timers and connections.
+
 #### Returns
 
 `void`
 
 ### del()
 
-delete a key from the cache
+Delete a key from the cache.
 
 #### Parameters
 
@@ -33,7 +37,7 @@ delete a key from the cache
 
 ### flushAll()
 
-flush all data
+Flush all data.
 
 #### Returns
 
@@ -41,7 +45,7 @@ flush all data
 
 ### get()
 
-get a cached key and change the stats
+Get a cached key and change the stats.
 
 #### Type Parameters
 
@@ -59,7 +63,7 @@ get a cached key and change the stats
 
 ### set()
 
-set a key in the cache
+Set a key in the cache.
 
 #### Type Parameters
 

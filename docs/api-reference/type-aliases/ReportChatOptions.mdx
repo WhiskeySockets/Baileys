@@ -1,0 +1,26 @@
+---
+title: "ReportChatOptions"
+description: "What a report of a chat contains."
+---
+
+> **ReportChatOptions**: `object`
+
+Defined in: [baileys/src/Types/Chat.ts:300](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L300)
+
+What a report of a chat contains.
+
+## Type declaration
+
+### messages
+
+> **messages**: [`WAMessage`](/api-reference/type-aliases/WAMessage)[]
+
+The messages to show WhatsApp, up to 210. They must be from the chat, and not your own. WhatsApp can read them
+then and open their media, so ask the person who uses your app first. Pass an empty list to report the chat
+without any message.
+
+### subject?
+
+> `optional` **subject**: `string`
+
+The name of the group. Baileys looks it up if you leave it out.

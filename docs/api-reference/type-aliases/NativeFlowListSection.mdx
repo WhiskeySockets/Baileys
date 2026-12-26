@@ -1,11 +1,13 @@
 ---
 title: "NativeFlowListSection"
-description: "Type Alias NativeFlowListSection in the Baileys API."
+description: "A group of rows in a singleselect button."
 ---
 
 > **NativeFlowListSection**: `object`
 
-Defined in: [baileys/src/Types/Interactive.ts:32](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L32)
+Defined in: [baileys/src/Types/Interactive.ts:43](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L43)
+
+A group of rows in a `single_select` button.
 
 ## Type declaration
 
@@ -13,10 +15,16 @@ Defined in: [baileys/src/Types/Interactive.ts:32](https://github.com/WhiskeySock
 
 > `optional` **highlightLabel**: `string`
 
+A badge next to the heading.
+
 ### rows
 
 > **rows**: [`NativeFlowListRow`](/api-reference/type-aliases/NativeFlowListRow)[]
 
+The rows.
+
 ### title?
 
 > `optional` **title**: `string`
+
+The heading of the group.

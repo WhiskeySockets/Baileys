@@ -1,11 +1,13 @@
 ---
 title: "encodeBase64EncodedStringForUpload"
-description: "Function encodeBase64EncodedStringForUpload in the Baileys API."
+description: "Makes base64 safe to use in a link."
 ---
 
 > **encodeBase64EncodedStringForUpload**(`b64`): `string`
 
-Defined in: [baileys/src/Utils/messages-media.ts:219](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L219)
+Defined in: [baileys/src/Utils/messages-media.ts:287](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L287)
+
+Makes base64 safe to use in a link.
 
 ## Parameters
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/Utils/messages-media.ts:219](https://github.com/Whiskey
 
 `string`
 
+the base64
+
 ## Returns
 
 `string`
+
+the text for the link

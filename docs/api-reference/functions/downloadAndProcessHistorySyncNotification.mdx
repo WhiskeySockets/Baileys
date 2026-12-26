@@ -1,11 +1,14 @@
 ---
 title: "downloadAndProcessHistorySyncNotification"
-description: "Function downloadAndProcessHistorySyncNotification in the Baileys API."
+description: "Downloads a part of the chat history, unless the notification already has it, and sorts it into chats, contacts"
 ---
 
-> **downloadAndProcessHistorySyncNotification**(`msg`, `options`, `logger`?, `host`?): `Promise`\<\{ `chats`: [`Chat`](/api-reference/type-aliases/Chat)[]; `contacts`: [`Contact`](/api-reference/interfaces/Contact)[]; `lidPnMappings`: [`LIDMapping`](/api-reference/type-aliases/LIDMapping)[]; `messages`: [`WAMessage`](/api-reference/type-aliases/WAMessage)[]; `pastParticipants`: `undefined` \| `null` \| `IPastParticipants`[]; `progress`: `undefined` \| `null` \| `number`; `syncType`: `undefined` \| `null` \| `HistorySyncType`; \}\>
+> **downloadAndProcessHistorySyncNotification**(`msg`, `options`, `logger`?, `host`?, `maxInflatedBytes`?): `Promise`\<\{ `chats`: [`Chat`](/api-reference/type-aliases/Chat)[]; `contacts`: [`Contact`](/api-reference/interfaces/Contact)[]; `lidPnMappings`: [`LIDMapping`](/api-reference/type-aliases/LIDMapping)[]; `messages`: [`WAMessage`](/api-reference/type-aliases/WAMessage)[]; `pastParticipants`: `undefined` \| `null` \| `IPastParticipants`[]; `progress`: `undefined` \| `null` \| `number`; `statuses?`: [`WAMessage`](/api-reference/type-aliases/WAMessage)[]; `syncType`: `undefined` \| `null` \| `HistorySyncType`; \}\>
 
-Defined in: [baileys/src/Utils/history.ts:146](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/history.ts#L146)
+Defined in: [baileys/src/Utils/history.ts:325](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/history.ts#L325)
+
+Downloads a part of the chat history, unless the notification already has it, and sorts it into chats, contacts
+and messages.
 
 ## Parameters
 
@@ -13,18 +16,38 @@ Defined in: [baileys/src/Utils/history.ts:146](https://github.com/WhiskeySockets
 
 `IHistorySyncNotification`
 
+the notification from the phone
+
 ### options
 
 `RequestInit`
+
+options for the download
 
 ### logger?
 
 `ILogger`
 
+gets the progress
+
 ### host?
 
 `string`
 
+the server to download from, `sock.getMediaHost()`
+
+### maxInflatedBytes?
+
+`number` = `HISTORY_MAX_INFLATED_BYTES`
+
+the most bytes to unpack, [HISTORY\_MAX\_INFLATED\_BYTES](/api-reference/variables/HISTORY_MAX_INFLATED_BYTES) by default
+
 ## Returns
 
-`Promise`\<\{ `chats`: [`Chat`](/api-reference/type-aliases/Chat)[]; `contacts`: [`Contact`](/api-reference/interfaces/Contact)[]; `lidPnMappings`: [`LIDMapping`](/api-reference/type-aliases/LIDMapping)[]; `messages`: [`WAMessage`](/api-reference/type-aliases/WAMessage)[]; `pastParticipants`: `undefined` \| `null` \| `IPastParticipants`[]; `progress`: `undefined` \| `null` \| `number`; `syncType`: `undefined` \| `null` \| `HistorySyncType`; \}\>
+`Promise`\<\{ `chats`: [`Chat`](/api-reference/type-aliases/Chat)[]; `contacts`: [`Contact`](/api-reference/interfaces/Contact)[]; `lidPnMappings`: [`LIDMapping`](/api-reference/type-aliases/LIDMapping)[]; `messages`: [`WAMessage`](/api-reference/type-aliases/WAMessage)[]; `pastParticipants`: `undefined` \| `null` \| `IPastParticipants`[]; `progress`: `undefined` \| `null` \| `number`; `statuses?`: [`WAMessage`](/api-reference/type-aliases/WAMessage)[]; `syncType`: `undefined` \| `null` \| `HistorySyncType`; \}\>
+
+what `messaging-history.set` emits
+
+## Throws
+
+`Boom` 413 if the part unpacks beyond the limit

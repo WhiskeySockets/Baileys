@@ -1,0 +1,26 @@
+---
+title: "validateEvent"
+description: "Checks an event against the limits of the WhatsApp apps, before you send it."
+---
+
+> **validateEvent**(`event`): [`ContentProblem`](/api-reference/type-aliases/ContentProblem)[]
+
+Defined in: [baileys/src/Utils/content-checks.ts:90](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/content-checks.ts#L90)
+
+Checks an event against the limits of the WhatsApp apps, before you send it.
+An app may not show an event that breaks them. `sendMessage` still sends it, and writes the problems to the logger.
+It throws if `reminderOffsetSec` is invalid. This function names that problem too.
+
+## Parameters
+
+### event
+
+[`EventMessageOptions`](/api-reference/type-aliases/EventMessageOptions)
+
+what you would pass as `event` to `sendMessage()`
+
+## Returns
+
+[`ContentProblem`](/api-reference/type-aliases/ContentProblem)[]
+
+the problems, or an empty list if there are none

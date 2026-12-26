@@ -5,7 +5,7 @@ description: "Determines if an app state sync error is unrecoverable."
 
 > **isAppStateSyncIrrecoverable**(`error`, `attempts`): `boolean`
 
-Defined in: [baileys/src/Utils/chat-utils.ts:196](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L196)
+Defined in: [baileys/src/Utils/chat-utils.ts:235](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L235)
 
 Determines if an app state sync error is unrecoverable.
 TypeError indicates a WASM crash; otherwise we give up after MAX_SYNC_ATTEMPTS.
@@ -17,10 +17,16 @@ Missing keys are NOT checked here — they are handled separately as "Blocked".
 
 `any`
 
+the error
+
 ### attempts
 
 `number`
 
+how many times it was tried
+
 ## Returns
 
 `boolean`
+
+whether to give up

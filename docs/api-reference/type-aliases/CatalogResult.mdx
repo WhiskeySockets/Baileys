@@ -1,11 +1,13 @@
 ---
 title: "CatalogResult"
-description: "Type Alias CatalogResult in the Baileys API."
+description: "WhatsApp's raw catalog answer."
 ---
 
 > **CatalogResult**: `object`
 
-Defined in: [baileys/src/Types/Product.ts:3](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L3)
+Defined in: [baileys/src/Types/Product.ts:4](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L4)
+
+WhatsApp's raw catalog answer. `getCatalog()` returns parsed products instead.
 
 ## Type declaration
 
@@ -13,22 +15,34 @@ Defined in: [baileys/src/Types/Product.ts:3](https://github.com/WhiskeySockets/B
 
 > **data**: `object`
 
+The products, and the cursors of the pages around them.
+
 #### data.data
 
 > **data**: `any`[]
+
+The products.
 
 #### data.paging
 
 > **paging**: `object`
 
+Where this page is in the catalog.
+
 #### data.paging.cursors
 
 > **cursors**: `object`
+
+The cursors of the pages around it.
 
 #### data.paging.cursors.after
 
 > **after**: `string`
 
+The cursor of the page after.
+
 #### data.paging.cursors.before
 
 > **before**: `string`
+
+The cursor of the page before.

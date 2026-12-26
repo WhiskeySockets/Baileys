@@ -1,22 +1,30 @@
 ---
 title: "uploadWithNodeHttp"
-description: "Function uploadWithNodeHttp in the Baileys API."
+description: "Uploads a file without loading it into memory."
 ---
 
-> **uploadWithNodeHttp**(`__namedParameters`, `redirectCount`): `Promise`\<`undefined` \| `MediaUploadResult`\>
+> **uploadWithNodeHttp**(`params`, `redirectCount`): `Promise`\<`undefined` \| `MediaUploadResult`\>
 
-Defined in: [baileys/src/Utils/messages-media.ts:1175](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1175)
+Defined in: [baileys/src/Utils/messages-media.ts:1392](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1392)
+
+Uploads a file without loading it into memory. Works on Node.js and Bun.
 
 ## Parameters
 
-### \_\_namedParameters
+### params
 
 [`UploadParams`](/api-reference/type-aliases/UploadParams)
+
+the file, and where to upload it
 
 ### redirectCount
 
 `number` = `0`
 
+how many redirects were already followed
+
 ## Returns
 
 `Promise`\<`undefined` \| `MediaUploadResult`\>
+
+WhatsApp's answer

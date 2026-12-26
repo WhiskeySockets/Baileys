@@ -1,11 +1,13 @@
 ---
 title: "WACallEvent"
-description: "Type Alias WACallEvent in the Baileys API."
+description: "A change to a call, from the call event."
 ---
 
 > **WACallEvent**: `object`
 
-Defined in: [baileys/src/Types/Call.ts:14](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Call.ts#L14)
+Defined in: [baileys/src/Types/Call.ts:19](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Call.ts#L19)
+
+A change to a call, from the `call` event.
 
 ## Type declaration
 
@@ -13,42 +15,64 @@ Defined in: [baileys/src/Types/Call.ts:14](https://github.com/WhiskeySockets/Bai
 
 > `optional` **callerPn**: `string`
 
+The caller's phone number JID, if it is known.
+
 ### chatId
 
 > **chatId**: `string`
+
+Where the call comes from: a person or a group.
 
 ### date
 
 > **date**: `Date`
 
+When it happened.
+
 ### from
 
 > **from**: `string`
+
+The JID of the caller. Pass it to `rejectCall()`.
 
 ### groupJid?
 
 > `optional` **groupJid**: `string`
 
+The group that is called.
+
 ### id
 
 > **id**: `string`
+
+The call's ID. Pass it to `rejectCall()`.
 
 ### isGroup?
 
 > `optional` **isGroup**: `boolean`
 
+Whether it is a group call.
+
 ### isVideo?
 
 > `optional` **isVideo**: `boolean`
+
+Whether it is a video call.
 
 ### latencyMs?
 
 > `optional` **latencyMs**: `number`
 
+The delay to WhatsApp's call server, in milliseconds. Only with `'relaylatency'`.
+
 ### offline
 
 > **offline**: `boolean`
 
+Whether it happened while this device was offline.
+
 ### status
 
 > **status**: [`WACallUpdateType`](/api-reference/type-aliases/WACallUpdateType)
+
+What happened.

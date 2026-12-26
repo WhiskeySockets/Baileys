@@ -1,0 +1,18 @@
+---
+title: "LoginFailureKind"
+description: "Why WhatsApp refused a login:"
+---
+
+> **LoginFailureKind**: `"logged-out"` \| `"temporarily-banned"` \| `"locked"` \| `"banned"` \| `"client-outdated"` \| `"bad-client"` \| `"server-error"` \| `"unknown"`
+
+Defined in: [baileys/src/Types/LoginFailure.ts:12](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/LoginFailure.ts#L12)
+
+Why WhatsApp refused a login:
+- `'logged-out'`: the device was unlinked. Pair it again
+- `'temporarily-banned'`: the account can't log in until `expiresAt`
+- `'locked'`: WhatsApp locked the account. Its owner has to unlock it in WhatsApp on the phone
+- `'banned'`: WhatsApp banned the account
+- `'client-outdated'`: the WhatsApp Web version of the socket is too old. Update Baileys or the `version` option
+- `'bad-client'`: WhatsApp doesn't accept how the client describes itself
+- `'server-error'`: a problem at WhatsApp. Trying again later can work
+- `'unknown'`: a reason Baileys doesn't know

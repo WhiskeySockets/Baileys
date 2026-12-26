@@ -1,11 +1,13 @@
 ---
 title: "Product"
-description: "Type Alias Product in the Baileys API."
+description: "A product in a catalog."
 ---
 
 > **Product**: [`ProductBase`](/api-reference/type-aliases/ProductBase) & `object`
 
-Defined in: [baileys/src/Types/Product.ts:49](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L49)
+Defined in: [baileys/src/Types/Product.ts:87](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L87)
+
+A product in a catalog.
 
 ## Type declaration
 
@@ -13,13 +15,19 @@ Defined in: [baileys/src/Types/Product.ts:49](https://github.com/WhiskeySockets/
 
 > **availability**: [`ProductAvailability`](/api-reference/type-aliases/ProductAvailability)
 
+Whether the product can be bought.
+
 ### id
 
 > **id**: `string`
 
+The product's ID.
+
 ### imageUrls
 
 > **imageUrls**: `object`
+
+Links to the product's first image: `requested` is scaled down, `original` isn't.
 
 #### Index Signature
 
@@ -28,6 +36,8 @@ Defined in: [baileys/src/Types/Product.ts:49](https://github.com/WhiskeySockets/
 ### reviewStatus
 
 > **reviewStatus**: `object`
+
+The result of WhatsApp's review, in `whatsapp`.
 
 #### Index Signature
 

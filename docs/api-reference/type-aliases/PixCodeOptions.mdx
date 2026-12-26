@@ -1,0 +1,24 @@
+---
+title: "PixCodeOptions"
+description: "What a static Pix code holds."
+---
+
+> **PixCodeOptions**: `Pick`\<[`PixKey`](/api-reference/type-aliases/PixKey), `"name"` \| `"key"`\> & `object`
+
+Defined in: [baileys/src/Types/Payment.ts:207](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Payment.ts#L207)
+
+What a static Pix code holds.
+
+## Type declaration
+
+### referenceId?
+
+> `optional` **referenceId**: `string`
+
+Your ID for the payment: up to 25 letters and digits. Your bank may show it with the payment.
+
+### total?
+
+> `optional` **total**: [`PaymentAmount`](/api-reference/type-aliases/PaymentAmount)
+
+The amount. Without it, people type the amount themselves.

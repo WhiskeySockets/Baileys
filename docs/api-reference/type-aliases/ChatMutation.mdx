@@ -1,11 +1,13 @@
 ---
 title: "ChatMutation"
-description: "Type Alias ChatMutation in the Baileys API."
+description: "One change to the account's synced settings, decrypted."
 ---
 
 > **ChatMutation**: `object`
 
-Defined in: [baileys/src/Types/Chat.ts:47](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L47)
+Defined in: [baileys/src/Types/Chat.ts:96](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L96)
+
+One change to the account's synced settings, decrypted.
 
 ## Type declaration
 
@@ -13,10 +15,16 @@ Defined in: [baileys/src/Types/Chat.ts:47](https://github.com/WhiskeySockets/Bai
 
 > **index**: `string`[]
 
+What changed: the name of the action, followed by the chat or message it is about.
+
 ### operation?
 
 > `optional` **operation**: `proto.SyncdMutation.SyncdOperation`
 
+Whether the setting was set or removed.
+
 ### syncAction
 
 > **syncAction**: `proto.ISyncActionData`
+
+The new value.

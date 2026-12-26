@@ -1,0 +1,41 @@
+---
+title: "buildEventResponseMessage"
+description: "Builds an encrypted answer to an event."
+---
+
+> **buildEventResponseMessage**(`answer`, `messageSecret`, `jids`): `IMessage`
+
+Defined in: [baileys/src/Utils/message-addon-send.ts:101](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon-send.ts#L101)
+
+Builds an encrypted answer to an event. `sendMessage()` with `eventResponse` does this for you, and finds the
+secret and the JIDs.
+
+## Parameters
+
+### answer
+
+`Pick`\<[`EventResponseOptions`](/api-reference/type-aliases/EventResponseOptions), `"key"` \| `"response"` \| `"extraGuestCount"`\>
+
+the event and your answer
+
+### messageSecret
+
+`Uint8Array`
+
+the event's `messageContextInfo.messageSecret`
+
+### jids
+
+[`AddonJidPair`](/api-reference/type-aliases/AddonJidPair)
+
+who made the event, and who answers
+
+## Returns
+
+`IMessage`
+
+the message content
+
+## Throws
+
+`Boom` 400 if the answer is invalid

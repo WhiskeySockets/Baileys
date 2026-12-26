@@ -1,21 +1,28 @@
 ---
 title: "getChatId"
-description: "Get the ID of the chat from the given key."
+description: "Finds the chat a message belongs to: remoteJid, or the sender if they sent it through a broadcast list."
 ---
 
-> **getChatId**(`__namedParameters`): `string`
+> **getChatId**(`key`): `string`
 
-Defined in: [baileys/src/Utils/process-message.ts:269](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/process-message.ts#L269)
+Defined in: [baileys/src/Utils/process-message.ts:292](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/process-message.ts#L292)
 
-Get the ID of the chat from the given key.
-Typically -- that'll be the remoteJid, but for broadcasts, it'll be the participant
+Finds the chat a message belongs to: `remoteJid`, or the sender if they sent it through a broadcast list.
 
 ## Parameters
 
-### \_\_namedParameters
+### key
 
 [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
+
+the message's key
 
 ## Returns
 
 `string`
+
+the chat's JID
+
+## Throws
+
+`Boom` if the key is incomplete

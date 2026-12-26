@@ -1,18 +1,24 @@
 ---
 title: "getBinaryNodeMessages"
-description: "Function getBinaryNodeMessages in the Baileys API."
+description: "Decodes the <message> children of a node."
 ---
 
-> **getBinaryNodeMessages**(`__namedParameters`): `WebMessageInfo`[]
+> **getBinaryNodeMessages**(`node`): `WebMessageInfo`[]
 
-Defined in: [baileys/src/WABinary/generic-utils.ts:90](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/generic-utils.ts#L90)
+Defined in: [baileys/src/WABinary/generic-utils.ts:165](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/generic-utils.ts#L165)
+
+Decodes the `<message>` children of a node.
 
 ## Parameters
 
-### \_\_namedParameters
+### node
 
 [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
+
+the node
 
 ## Returns
 
 `WebMessageInfo`[]
+
+the messages

@@ -1,13 +1,13 @@
 ---
 title: "getMessageKeyUsernames"
-description: "Usernames a message key carries, keyed by the LID when the key has one"
+description: "Reads the usernames in a message key."
 ---
 
 > **getMessageKeyUsernames**(`key`): [`UsernameUpdate`](/api-reference/type-aliases/UsernameUpdate)[]
 
-Defined in: [baileys/src/Utils/username.ts:78](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/username.ts#L78)
+Defined in: [baileys/src/Utils/username.ts:99](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/username.ts#L99)
 
-Usernames a message key carries, keyed by the LID when the key has one
+Reads the usernames in a message key.
 
 ## Parameters
 
@@ -15,6 +15,10 @@ Usernames a message key carries, keyed by the LID when the key has one
 
 [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
 
+the key
+
 ## Returns
 
 [`UsernameUpdate`](/api-reference/type-aliases/UsernameUpdate)[]
+
+each username with its LID, or with its phone number JID if the key has no LID

@@ -1,11 +1,13 @@
 ---
 title: "configureSuccessfulPairing"
-description: "Function configureSuccessfulPairing in the Baileys API."
+description: "Checks the phone's answer after linking, and signs it."
 ---
 
-> **configureSuccessfulPairing**(`stanza`, `__namedParameters`): `object`
+> **configureSuccessfulPairing**(`stanza`, `creds`): `object`
 
-Defined in: [baileys/src/Utils/validate-connection.ts:160](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/validate-connection.ts#L160)
+Defined in: [baileys/src/Utils/validate-connection.ts:182](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/validate-connection.ts#L182)
+
+Checks the phone's answer after linking, and signs it.
 
 ## Parameters
 
@@ -13,13 +15,19 @@ Defined in: [baileys/src/Utils/validate-connection.ts:160](https://github.com/Wh
 
 [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
 
-### \_\_namedParameters
+the `pair-success` stanza
+
+### creds
 
 `Pick`\<[`AuthenticationCreds`](/api-reference/type-aliases/AuthenticationCreds), `"signedIdentityKey"` \| `"advSecretKey"` \| `"signalIdentities"`\>
+
+your credentials
 
 ## Returns
 
 `object`
+
+the change to save in the credentials, and the stanza to answer with
 
 ### creds
 
@@ -28,3 +36,7 @@ Defined in: [baileys/src/Utils/validate-connection.ts:160](https://github.com/Wh
 ### reply
 
 > **reply**: [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
+
+## Throws
+
+`Boom` if a signature is wrong or something is missing

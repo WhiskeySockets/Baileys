@@ -1,11 +1,13 @@
 ---
 title: "ListOptions"
-description: "Type Alias ListOptions in the Baileys API."
+description: "A message with a button that opens a list."
 ---
 
 > **ListOptions**: `object`
 
-Defined in: [baileys/src/Types/Interactive.ts:130](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L130)
+Defined in: [baileys/src/Types/Interactive.ts:361](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L361)
+
+A message with a button that opens a list.
 
 ## Type declaration
 
@@ -13,22 +15,28 @@ Defined in: [baileys/src/Types/Interactive.ts:130](https://github.com/WhiskeySoc
 
 > **body**: `string`
 
-Main text
+Main text.
 
 ### buttonText
 
 > **buttonText**: `string`
 
-Label of the button that opens the list
+Label of the button that opens the list.
 
 ### footer?
 
 > `optional` **footer**: `string`
 
+Small text under the main text.
+
 ### sections
 
 > **sections**: [`ListSection`](/api-reference/type-aliases/ListSection)[]
 
+The rows to pick from, in groups.
+
 ### title?
 
 > `optional` **title**: `string`
+
+A title above the main text.

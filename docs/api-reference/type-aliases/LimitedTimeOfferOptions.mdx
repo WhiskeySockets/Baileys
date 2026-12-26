@@ -1,0 +1,38 @@
+---
+title: "LimitedTimeOfferOptions"
+description: "A limited-time offer card rendered at the top of an interactive message on mobile clients"
+---
+
+> **LimitedTimeOfferOptions**: `object`
+
+Defined in: [baileys/src/Types/Interactive.ts:123](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L123)
+
+A limited-time offer card rendered at the top of an interactive message on mobile clients
+(Android, Business Android, iPhone and Mac). Tapping the card copies `copyCode` to the clipboard
+when set, or opens `url` otherwise.
+
+## Type declaration
+
+### copyCode?
+
+> `optional` **copyCode**: `string`
+
+Code copied to the clipboard when the user taps the card.
+
+### expirationTime?
+
+> `optional` **expirationTime**: `number` \| `Date`
+
+Optional expiration timestamp in Unix milliseconds (or a `Date`).
+
+### text
+
+> **text**: `string`
+
+Bold title shown on the offer card.
+
+### url?
+
+> `optional` **url**: `string`
+
+Optional URL opened on tap when `copyCode` is omitted. Ignored when `copyCode` is set. Defaults to `''`.

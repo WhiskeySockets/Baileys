@@ -1,0 +1,24 @@
+---
+title: "ChatTheme"
+description: "A theme someone set in a chat."
+---
+
+> **ChatTheme**: `object`
+
+Defined in: [baileys/src/Types/ChatTheme.ts:125](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/ChatTheme.ts#L125)
+
+A theme someone set in a chat. Whichever of the two is missing was not changed.
+
+## Type declaration
+
+### colorScheme?
+
+> `optional` **colorScheme**: [`ChatThemeColorScheme`](/api-reference/type-aliases/ChatThemeColorScheme)
+
+The colors of the message bubbles and buttons.
+
+### wallpaper?
+
+> `optional` **wallpaper**: [`ChatThemeDefaultWallpaper`](/api-reference/type-aliases/ChatThemeDefaultWallpaper) \| `Omit`\<[`ChatThemeSolidWallpaper`](/api-reference/type-aliases/ChatThemeSolidWallpaper), `"color"` \| `"doodleColor"`\> & `object` \| [`ChatThemeStockWallpaper`](/api-reference/type-aliases/ChatThemeStockWallpaper) \| [`ChatThemeAnimatedWallpaper`](/api-reference/type-aliases/ChatThemeAnimatedWallpaper) \| [`ChatThemeCustomWallpaper`](/api-reference/type-aliases/ChatThemeCustomWallpaper)
+
+What to show behind the messages.

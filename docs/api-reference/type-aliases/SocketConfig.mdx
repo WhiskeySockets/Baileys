@@ -1,11 +1,13 @@
 ---
 title: "SocketConfig"
-description: "Type Alias SocketConfig in the Baileys API."
+description: "Every option of makeWASocket()."
 ---
 
 > **SocketConfig**: `object`
 
-Defined in: [baileys/src/Types/Socket.ts:59](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L59)
+Defined in: [baileys/src/Types/Socket.ts:97](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L97)
+
+Every option of `makeWASocket()`. All of them have a default except `auth`.
 
 ## Type declaration
 
@@ -13,27 +15,52 @@ Defined in: [baileys/src/Types/Socket.ts:59](https://github.com/WhiskeySockets/B
 
 > `optional` **agent**: `Agent`
 
-proxy agent
+A proxy for the WebSocket connection, for example a `SocksProxyAgent`.
+
+#### See
+
+https://baileys.wiki/concepts/socket-config#agent-and-fetchagent
 
 ### appStateMacVerification
 
 > **appStateMacVerification**: `object`
 
-verify app state MACs
+Whether to check that synced settings weren't tampered with.
 
 #### appStateMacVerification.patch
 
 > **patch**: `boolean`
 
+Check each patch, a set of changes.
+
+##### Default
+
+```ts
+false
+```
+
 #### appStateMacVerification.snapshot
 
 > **snapshot**: `boolean`
+
+Check each snapshot, the full state.
+
+##### Default
+
+```ts
+false
+```
 
 ### auth
 
 > **auth**: [`AuthenticationState`](/api-reference/type-aliases/AuthenticationState)
 
-provide an auth state object to maintain the auth state
+The credentials and keys of the linked device, from `useSqliteAuthState()`, `useMultiFileAuthState()` or your own
+store. The only required option.
+
+#### See
+
+https://baileys.wiki/authentication/session-management
 
 ### autoConnect?
 
@@ -52,21 +79,34 @@ closed socket is destroyed and a new one must be created, as before.
 
 > `optional` **autoImportGroupHistory**: `boolean`
 
-download group message history bundles sent to this account (when it joins a group)
-and emit their messages with `messaging-history.set`. Off by default;
-`sock.importGroupHistoryBundle(msg)` does the same on demand.
+Download the message history an admin shares when you join a group, and emit it as `messaging-history.set`.
+`sock.importGroupHistoryBundle(msg)` does it for one group.
+
+#### Default
+
+```ts
+false
+```
 
 ### browser
 
 > **browser**: [`WABrowserDescription`](/api-reference/type-aliases/WABrowserDescription)
 
-override browser config
+The system and browser WhatsApp shows in the list of linked devices, made with [Browsers](/api-reference/variables/Browsers). A desktop app gets
+more history than a browser.
+
+#### Default
+
+```ts
+Browsers.macOS('Chrome')
+```
 
 ### cachedGroupMetadata()
 
 > **cachedGroupMetadata**: (`jid`) => `Promise`\<[`GroupMetadata`](/api-reference/interfaces/GroupMetadata) \| `undefined`\>
 
-cached group metadata, use to prevent redundant requests to WA & speed up msg sending
+Returns a group's metadata from your cache, so Baileys doesn't have to ask WhatsApp each time you send to the group.
+Return `undefined` when you don't have it, which is the default.
 
 #### Parameters
 
@@ -78,72 +118,172 @@ cached group metadata, use to prevent redundant requests to WA & speed up msg se
 
 `Promise`\<[`GroupMetadata`](/api-reference/interfaces/GroupMetadata) \| `undefined`\>
 
+#### See
+
+https://baileys.wiki/concepts/socket-config#cachedgroupmetadata
+
 ### callOfferCache?
 
 > `optional` **callOfferCache**: [`CacheStore`](/api-reference/type-aliases/CacheStore)
 
-cache to store call offers
+Remembers incoming calls until they end. In memory for 5 minutes by default.
 
 ### connectTimeoutMs
 
 > **connectTimeoutMs**: `number`
 
-Fails the connection if the socket times out in this interval
+How long to wait for the WebSocket to open before the connection fails, in milliseconds.
+
+#### Default
+
+```ts
+20000
+```
 
 ### countryCode
 
 > **countryCode**: `string`
 
-alphanumeric country code (USA -> US) for the number used
+Your country as two letters, for example `'BR'`. Sent to WhatsApp as part of the locale.
+
+#### Default
+
+```ts
+'US'
+```
 
 ### customUploadHosts
 
 > **customUploadHosts**: [`MediaConnInfo`](/api-reference/type-aliases/MediaConnInfo)\[`"hosts"`\]
 
-custom upload hosts to upload media to
+Media servers to try before the ones WhatsApp assigns.
+
+#### Default
+
+```ts
+[]
+```
 
 ### defaultQueryTimeoutMs
 
 > **defaultQueryTimeoutMs**: `number` \| `undefined`
 
-Default timeout for queries, undefined for no timeout
+How long to wait for the answer to a query, in milliseconds. `undefined` waits forever.
+
+#### Default
+
+```ts
+60000
+```
+
+### detectGroupDistributionMismatch?
+
+> `optional` **detectGroupDistributionMismatch**: `boolean`
+
+Check the device list on ordinary group sends with a local LID. A mismatch emits
+`messages.distribution-mismatch` and bypasses cached membership and devices on the next group send.
+Baileys never resends the message automatically. Off by default.
+
+### dropNonAdminMessages?
+
+> `optional` **dropNonAdminMessages**: `boolean`
+
+Drop messages from members who aren't admins in groups where only admins can send messages.
+
+The group setting and the admins come from `cachedGroupMetadata`, and Baileys never asks WhatsApp for them,
+so keep that cache up to date. A message stays when the group isn't in the cache.
+Reactions, votes, event responses and deletions stay too.
+
+#### Default
+
+```ts
+false
+```
 
 ### emitOwnEvents
 
 > **emitOwnEvents**: `boolean`
 
-should events be emitted for actions done by this socket connection
+Emit events for what this socket does itself, such as `messages.upsert` for a message you send.
+
+#### Default
+
+```ts
+true
+```
+
+### enableAutoPlaceholderResend?
+
+> `optional` **enableAutoPlaceholderResend**: `boolean`
+
+Ask the phone for messages that can't be decrypted or that the server says are only on the phone.
+
+An iPhone can show a "Finished syncing" notification for each request. With `false`, senders are still
+asked to send again, and `sock.requestPlaceholderResend(key, { key })` asks the phone for one message.
+
+#### Default
+
+```ts
+true
+```
 
 ### enableAutoSessionRecreation
 
 > **enableAutoSessionRecreation**: `boolean`
 
-Enable automatic session recreation for failed messages
+Make a new encryption session with someone whose messages keep failing to decrypt.
+
+#### Default
+
+```ts
+true
+```
 
 ### enableRecentMessageCache
 
 > **enableRecentMessageCache**: `boolean`
 
-Enable recent message caching for retry handling
+Keep the messages you sent in memory, to send them again when someone can't decrypt one. See `recentMessageCache`.
+
+#### Default
+
+```ts
+true
+```
 
 ### fetchAgent?
 
 > `optional` **fetchAgent**: `Agent`
 
-agent used for fetch requests -- uploading/downloading media
+A proxy for media uploads and downloads, history sync and app state downloads.
+
+#### See
+
+https://baileys.wiki/concepts/socket-config#agent-and-fetchagent
 
 ### fireInitQueries
 
 > **fireInitQueries**: `boolean`
 
-Should baileys fire init queries automatically, default true
+Fetch the server settings, block list and privacy settings on connect.
+
+#### Default
+
+```ts
+true
+```
 
 ### generateHighQualityLinkPreview
 
 > **generateHighQualityLinkPreview**: `boolean`
 
-generate a high quality link preview,
-entails uploading the jpegThumbnail to WA
+Upload the image of a link preview, so WhatsApp shows it large.
+
+#### Default
+
+```ts
+false
+```
 
 ### getMessage()
 
@@ -184,8 +324,8 @@ messages from before 7.2.0 will not decrypt.
 
 > `optional` **getStatusSessionMode**: () => `0` \| `1` \| `2` \| `3`
 
-Served status_infra_1_1_session_split: disabled, receiver, sender, forced.
-Without a callback, only explicit status session metadata is honored.
+Which encryption sessions statuses use: 0 disabled, 1 receiver, 2 sender, 3 forced. It is the value of WhatsApp's
+`status_infra_1_1_session_split` setting. Without it, Baileys only follows the mode a status says it uses.
 
 #### Returns
 
@@ -195,23 +335,39 @@ Without a callback, only explicit status session metadata is honored.
 
 > **keepAliveIntervalMs**: `number`
 
-ping-pong interval for WS connection
+How often to ping WhatsApp, in milliseconds. The connection closes when nothing arrives within this time plus 5
+seconds. If the process was blocked or asleep in between for more than about 2 seconds, it sends another ping first
+and waits about 10 seconds more.
+
+#### Default
+
+```ts
+30000
+```
 
 ### linkPreviewImageThumbnailWidth
 
 > **linkPreviewImageThumbnailWidth**: `number`
 
-width for link preview images
+The width of link preview images, in pixels.
+
+#### Default
+
+```ts
+192
+```
 
 ### logger
 
 > **logger**: `ILogger`
 
-logger
+Where to log. Any logger with the methods of pino works. `trace` logs every stanza, with private data in it.
 
 ### makeSignalRepository()
 
-> **makeSignalRepository**: (`auth`, `logger`, `pnToLIDFunc`?) => [`SignalRepositoryWithLIDStore`](/api-reference/interfaces/SignalRepositoryWithLIDStore)
+> **makeSignalRepository**: (`auth`, `logger`, `pnToLIDFunc`?, `onMappingUpdate`?) => [`SignalRepositoryWithLIDStore`](/api-reference/interfaces/SignalRepositoryWithLIDStore)
+
+Makes the part that encrypts and decrypts messages. Replace it only if you write your own Signal code.
 
 #### Parameters
 
@@ -227,6 +383,10 @@ logger
 
 (`jids`) => `Promise`\<[`LIDMapping`](/api-reference/type-aliases/LIDMapping)[] \| `undefined`\>
 
+##### onMappingUpdate?
+
+(`mapping`) => `void`
+
 #### Returns
 
 [`SignalRepositoryWithLIDStore`](/api-reference/interfaces/SignalRepositoryWithLIDStore)
@@ -235,36 +395,49 @@ logger
 
 > **markOnlineOnConnect**: `boolean`
 
-marks the client as online whenever the socket successfully connects
+Show you as online when the socket connects. The phone gets no notifications while you are online; set it to `false`
+to keep them.
+
+#### Default
+
+```ts
+true
+```
 
 ### maxMsgRetryCount
 
 > **maxMsgRetryCount**: `number`
 
-max retry count
+How many times to ask for a message that can't be decrypted.
+
+#### Default
+
+```ts
+5
+```
 
 ### mediaCache?
 
 > `optional` **mediaCache**: [`CacheStore`](/api-reference/type-aliases/CacheStore)
 
-provide a cache to store media, so does not have to be re-uploaded
+Remembers uploaded files, so sending the same `{ url }` again skips the upload. The values are binary. None by default.
 
 ### ~~mobile?~~
 
 > `optional` **mobile**: `boolean`
 
-should baileys use the mobile api instead of the multi device api
+Used the mobile API instead of WhatsApp Web's.
 
 #### Deprecated
 
-This feature has been removed
+This feature has been removed.
 
 ### msgRetryCounterCache?
 
 > `optional` **msgRetryCounterCache**: [`CacheStore`](/api-reference/type-aliases/CacheStore)
 
-map to store the retry counts for failed messages;
-used to determine whether to retry a message or not
+Counts how often each message was retried. Pass your own to keep the counts when you create a new socket. In memory by
+default.
 
 ### noiseCertificateRoot?
 
@@ -275,15 +448,22 @@ Leave unset to trust only WhatsApp's own root. Set it only for a mock or test se
 
 ### options
 
-> **options**: `RequestInit`
+> **options**: [`HttpRequestOptions`](/api-reference/type-aliases/HttpRequestOptions)
 
-options for HTTP fetch requests
+Options for HTTP requests. `options.agent` is a Node http(s) Agent for every request, including link previews, media
+sent by URL and group invite pictures. `fetchAgent` wins where both apply.
+
+#### Default
+
+```ts
+{}
+```
 
 ### patchMessageBeforeSending()
 
 > **patchMessageBeforeSending**: (`msg`, `recipientJids`?) => `Promise`\<[`PatchedMessageWithRecipientJID`](/api-reference/type-aliases/PatchedMessageWithRecipientJID)[] \| [`PatchedMessageWithRecipientJID`](/api-reference/type-aliases/PatchedMessageWithRecipientJID)\> \| [`PatchedMessageWithRecipientJID`](/api-reference/type-aliases/PatchedMessageWithRecipientJID)[] \| [`PatchedMessageWithRecipientJID`](/api-reference/type-aliases/PatchedMessageWithRecipientJID)
 
-Optionally patch the message before sending out
+Changes a message before it is encrypted, for everyone or for each recipient. By default nothing changes.
 
 #### Parameters
 
@@ -299,40 +479,44 @@ Optionally patch the message before sending out
 
 `Promise`\<[`PatchedMessageWithRecipientJID`](/api-reference/type-aliases/PatchedMessageWithRecipientJID)[] \| [`PatchedMessageWithRecipientJID`](/api-reference/type-aliases/PatchedMessageWithRecipientJID)\> \| [`PatchedMessageWithRecipientJID`](/api-reference/type-aliases/PatchedMessageWithRecipientJID)[] \| [`PatchedMessageWithRecipientJID`](/api-reference/type-aliases/PatchedMessageWithRecipientJID)
 
+#### See
+
+https://baileys.wiki/concepts/socket-config#patchmessagebeforesending
+
 ### placeholderResendCache?
 
 > `optional` **placeholderResendCache**: [`CacheStore`](/api-reference/type-aliases/CacheStore)
 
-cache to track placeholder resends
+Remembers which messages the phone was asked for. In memory for 1 hour by default.
 
 ### ~~printQRInTerminal?~~
 
 > `optional` **printQRInTerminal**: `boolean`
 
-should the QR be printed in the terminal
+Printed the QR code in the terminal.
 
 #### Deprecated
 
-This feature has been removed
+This feature has been removed. Read `qr` from the `connection.update` event and show it yourself.
 
 ### pushName?
 
 > `optional` **pushName**: `string`
 
-Initial pushName carried in the registration ClientPayload (used by mock servers for deterministic phone assignment).
+A display name to send when registering a new device. Mock servers use it to pick a phone number.
 
 ### qrTimeout?
 
 > `optional` **qrTimeout**: `number`
 
-time to wait for the generation of the next QR in ms
+How long each QR code is valid, in milliseconds. By default the first lasts 60 seconds and the others 20.
 
 ### recentMessageCache?
 
 > `optional` **recentMessageCache**: [`RecentMessageCacheOptions`](/api-reference/type-aliases/RecentMessageCacheOptions)
 
-Size of the in-memory cache of sent messages that answers retry receipts.
-Used only while `enableRecentMessageCache` is `true`.
+Size and reconnect retention of the in-memory cache of sent messages that
+answers retry receipts. Used only while `enableRecentMessageCache` is `true`.
 
 When a recipient cannot decrypt a message you sent, Baileys resends it
 from this cache and asks `getMessage` only on a miss.
@@ -342,11 +526,17 @@ from this cache and asks `getMessage` only on a miss.
 - `ttlMs`: how long a message stays, in milliseconds. Defaults to no time
   limit: `0`, `Infinity` or unset keeps messages until newer ones push
   them out.
+- `groupReconnectScope`: optional object reused across reconnects of one
+  linked account so recent group messages and group-status markers stay
+  available after recreating the socket. Use one object per account and
+  discard it on logout or re-pairing. Direct messages and retry counters
+  stay per socket. `maxMessages` then applies to the shared group
+  messages and to the direct messages separately.
 
 Memory cost: each entry holds the full `proto.IMessage` you sent. Text
 messages take a few hundred bytes; media messages hold their keys, hashes
 and thumbnails, usually a few KB to tens of KB. 256 entries normally stay
-within a few MB. The cache is per socket and is not persisted.
+within a few MB. The cache is in memory and is not persisted.
 
 ### reconnect?
 
@@ -361,13 +551,19 @@ Reconnect policy for sockets created with `autoConnect: false`. Ignored otherwis
 
 > **retryRequestDelayMs**: `number`
 
-time to wait between sending new retry requests
+How long to wait before asking a sender to send a message again, in milliseconds.
+
+#### Default
+
+```ts
+250
+```
 
 ### scheduledMessageCache?
 
 > `optional` **scheduledMessageCache**: [`CacheStore`](/api-reference/type-aliases/CacheStore)
 
-cache for scheduled messages that arrived before their reveal key, and for reveal keys that
+Cache for scheduled messages that arrived before their reveal key, and for reveal keys that
 arrived before their message. Entries are kept for 30 days by default, like WA Web.
 Use a persistent store to reveal scheduled messages across restarts
 
@@ -375,9 +571,7 @@ Use a persistent store to reveal scheduled messages across restarts
 
 > **shouldIgnoreJid**: (`jid`) => `boolean` \| `undefined`
 
-Returns if a jid should be ignored,
-no event for that jid will be triggered.
-Messages from that jid will also not be decrypted
+Says whether to ignore a chat. Its messages aren't decrypted and cause no events. By default nothing is ignored.
 
 #### Parameters
 
@@ -393,7 +587,7 @@ Messages from that jid will also not be decrypted
 
 > **shouldSyncHistoryMessage**: (`msg`) => `boolean`
 
-manage history processing with this control; by default will sync up everything
+Says whether to download a part of the chat history. By default everything except the `FULL` parts.
 
 #### Parameters
 
@@ -405,17 +599,38 @@ manage history processing with this control; by default will sync up everything
 
 `boolean`
 
+#### See
+
+https://baileys.wiki/advanced/history-sync
+
 ### syncFullHistory
 
 > **syncFullHistory**: `boolean`
 
-Should Baileys ask the phone for full history, will be received async
+Ask the phone for the full chat history when you link the device. To receive all of it, `browser` and
+`shouldSyncHistoryMessage` have to change too.
+
+#### Default
+
+```ts
+true
+```
+
+#### See
+
+https://baileys.wiki/concepts/socket-config#receiving-full-message-history
 
 ### transactionOpts
 
 > **transactionOpts**: [`TransactionCapabilityOptions`](/api-reference/type-aliases/TransactionCapabilityOptions)
 
-transaction capability options for SignalKeyStore
+How saving to the key store is retried when it fails.
+
+#### Default
+
+```ts
+{ maxCommitRetries: 10, delayBetweenTriesMs: 3000 }
+```
 
 ### userDevicesCache?
 
@@ -427,10 +642,20 @@ Device lists keyed by account JID without a device suffix. Hosted devices use th
 
 > **version**: [`WAVersion`](/api-reference/type-aliases/WAVersion)
 
-version to connect with
+The WhatsApp Web version to connect as. Keep the default: it was tested with this version of Baileys.
 
 ### waWebSocketUrl
 
 > **waWebSocketUrl**: `string` \| `URL`
 
-the WS url to connect to WA
+The WebSocket URL to connect to. Change it only for a mock server.
+
+#### Default
+
+```ts
+'wss://web.whatsapp.com/ws/chat'
+```
+
+## See
+
+https://baileys.wiki/concepts/socket-config

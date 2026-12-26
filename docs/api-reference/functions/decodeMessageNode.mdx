@@ -1,13 +1,13 @@
 ---
 title: "decodeMessageNode"
-description: "Decode the received node as a message."
+description: "Reads who sent a message, where, and when."
 ---
 
 > **decodeMessageNode**(`stanza`, `meId`, `meLid`): `object`
 
-Defined in: [baileys/src/Utils/decode-wa-message.ts:177](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L177)
+Defined in: [baileys/src/Utils/decode-wa-message.ts:209](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L209)
 
-Decode the received node as a message.
+Reads who sent a message, where, and when. Doesn't decrypt it.
 
 ## Parameters
 
@@ -15,17 +15,25 @@ Decode the received node as a message.
 
 [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
 
+the message stanza
+
 ### meId
 
 `string`
+
+your own JID
 
 ### meLid
 
 `string`
 
+your own LID
+
 ## Returns
 
 `object`
+
+the message without content, its author, its sender and its type
 
 ### author
 
@@ -43,6 +51,6 @@ Decode the received node as a message.
 
 > **sender**: `string`
 
-## Note
+## Throws
 
-this will only parse the message, not decrypt it
+`Boom` if the stanza isn't a valid message

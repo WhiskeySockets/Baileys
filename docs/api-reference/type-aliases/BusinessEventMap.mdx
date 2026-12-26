@@ -1,18 +1,72 @@
 ---
 title: "BusinessEventMap"
-description: "Type Alias BusinessEventMap in the Baileys API."
+description: "Events of WhatsApp Business accounts."
 ---
 
-> **BusinessEventMap**: `object`
+> **BusinessEventMap**: [`AssignmentEventMap`](/api-reference/type-aliases/AssignmentEventMap) & `object`
 
-Defined in: [baileys/src/Types/Events.ts:20](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L20)
+Defined in: [baileys/src/Types/Events.ts:32](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L32)
+
+Events of WhatsApp Business accounts.
 
 ## Type declaration
 
-#### agent.update
+#### chat-notes.update
 
-> **update**: [`BusinessAgentUpdate`](/api-reference/interfaces/BusinessAgentUpdate)
+> **update**: \{ `deleted`: `true`; `id`: `string`; \} \| \{ `chatJid`: `string`; `content`: `string`; `createdAt?`: `number`; `deleted`: `false`; `id`: `string`; `modifiedAt?`: `number`; `type`: `"unstructured"` \| `"structured"`; \}
 
-#### chat-assignment.update
+A private business note changed. A deletion only identifies the note.
 
-> **update**: [`ChatAssignmentUpdate`](/api-reference/interfaces/ChatAssignmentUpdate)
+##### Type declaration
+
+\{ `deleted`: `true`; `id`: `string`; \}
+
+\{ `chatJid`: `string`; `content`: `string`; `createdAt?`: `number`; `deleted`: `false`; `id`: `string`; `modifiedAt?`: `number`; `type`: `"unstructured"` \| `"structured"`; \}
+
+#### labels.reorder
+
+> **reorder**: `object`
+
+The label IDs in their new display order.
+
+#### labels.reorder.sortedLabelIds
+
+> **sortedLabelIds**: `number`[]
+
+Label IDs from first to last.
+
+#### labels.sublist
+
+> **sublist**: \{ `chatId`: `string`; `predefinedId`: `number`; `subListId`: `number`; `type`: `"set"`; \} \| \{ `chatId`: `string`; `predefinedId`: `number`; `type`: `"remove"`; \}
+
+A chat joined or left a sublist of a predefined business label.
+
+##### Type declaration
+
+\{ `chatId`: `string`; `predefinedId`: `number`; `subListId`: `number`; `type`: `"set"`; \}
+
+\{ `chatId`: `string`; `predefinedId`: `number`; `type`: `"remove"`; \}
+
+#### quick-replies.update
+
+> **update**: `object`
+
+A quick reply was saved or deleted. Upsert by ID even during initial sync.
+
+#### quick-replies.update.action
+
+> **action**: `proto.SyncActionValue.IQuickReplyAction`
+
+The synced fields, including any associated label IDs.
+
+#### quick-replies.update.deleted
+
+> **deleted**: `boolean`
+
+True when the reply was removed.
+
+#### quick-replies.update.id
+
+> **id**: `string`
+
+Pass this as the timestamp when editing or removing the reply.

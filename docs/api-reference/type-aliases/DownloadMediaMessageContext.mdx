@@ -1,0 +1,34 @@
+---
+title: "DownloadMediaMessageContext"
+description: "What downloadMediaMessage needs to recover media that has expired on WhatsApp's servers."
+---
+
+> **DownloadMediaMessageContext**: `object`
+
+Defined in: [baileys/src/Utils/messages.ts:2020](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L2020)
+
+What [downloadMediaMessage](/api-reference/functions/downloadMediaMessage) needs to recover media that has expired on WhatsApp's servers.
+
+## Type declaration
+
+### logger
+
+> **logger**: `ILogger`
+
+Gets a message when the file has to be uploaded again.
+
+### reuploadRequest()
+
+> **reuploadRequest**: (`msg`) => `Promise`\<[`WAMessage`](/api-reference/type-aliases/WAMessage)\>
+
+Asks the phone to upload the file again. Pass `sock.updateMediaMessage`.
+
+#### Parameters
+
+##### msg
+
+[`WAMessage`](/api-reference/type-aliases/WAMessage)
+
+#### Returns
+
+`Promise`\<[`WAMessage`](/api-reference/type-aliases/WAMessage)\>

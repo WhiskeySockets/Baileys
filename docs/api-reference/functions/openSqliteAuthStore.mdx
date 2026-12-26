@@ -1,0 +1,47 @@
+---
+title: "openSqliteAuthStore"
+description: "Keeps many accounts in one SQLite file, with one connection."
+---
+
+> **openSqliteAuthStore**(`opts`): `Promise`\<[`SqliteAuthStore`](/api-reference/interfaces/SqliteAuthStore)\>
+
+Defined in: [baileys/src/Utils/use-sqlite-auth-state.ts:952](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L952)
+
+Keeps many accounts in one SQLite file, with one connection. Open the file once, and get every account from the
+returned store. For a file with one account use [useSqliteAuthState](/api-reference/functions/useSqliteAuthState).
+
+Everything that opens the file has to use the same SQLite driver. Don't move, replace or delete the file while it is
+open.
+
+## Parameters
+
+### opts
+
+where the file is, and which SQLite driver to use
+
+#### dbPath
+
+`string`
+
+Path of the file, created when missing. `':memory:'` keeps nothing after `close()`, which is handy in tests.
+
+#### driver?
+
+[`SqliteAuthStateDriver`](/api-reference/type-aliases/SqliteAuthStateDriver)
+
+Which SQLite driver to use, chosen as in [useSqliteAuthState](/api-reference/functions/useSqliteAuthState) by default.
+
+## Returns
+
+`Promise`\<[`SqliteAuthStore`](/api-reference/interfaces/SqliteAuthStore)\>
+
+the store
+
+## Example
+
+```ts
+const store = await openSqliteAuthStore({ dbPath: './sessions.db' })
+const { state, saveCreds } = await store.account('alice')
+const sock = makeWASocket({ auth: state })
+sock.ev.on('creds.update', saveCreds)
+```

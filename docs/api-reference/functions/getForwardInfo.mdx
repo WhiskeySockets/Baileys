@@ -1,0 +1,31 @@
+---
+title: "getForwardInfo"
+description: "Tells whether the WhatsApp apps let people forward a message, and how a copy is shown."
+---
+
+> **getForwardInfo**(`message`, `forceForward`?): [`ForwardInfo`](/api-reference/type-aliases/ForwardInfo)
+
+Defined in: [baileys/src/Utils/messages.ts:758](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L758)
+
+Tells whether the WhatsApp apps let people forward a message, and how a copy is shown.
+`sendMessage` with `forward` does not check this. Call it first if you want to follow the same rules.
+
+## Parameters
+
+### message
+
+[`WAMessage`](/api-reference/type-aliases/WAMessage)
+
+the message to forward
+
+### forceForward?
+
+`boolean`
+
+show it as forwarded even if you wrote it
+
+## Returns
+
+[`ForwardInfo`](/api-reference/type-aliases/ForwardInfo)
+
+whether it can be forwarded, and its forwarding score

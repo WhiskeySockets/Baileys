@@ -1,13 +1,13 @@
 ---
 title: "aesDecrypt"
-description: "decrypt AES 256 CBC; where the IV is prefixed to the buffer"
+description: "Decrypts AES-256-CBC with the initialization vector in front of the data."
 ---
 
 > **aesDecrypt**(`buffer`, `key`): `Buffer`\<`ArrayBuffer`\>
 
-Defined in: [baileys/src/Utils/crypto.ts:91](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L91)
+Defined in: [baileys/src/Utils/crypto.ts:137](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L137)
 
-decrypt AES 256 CBC; where the IV is prefixed to the buffer
+Decrypts AES-256-CBC with the initialization vector in front of the data.
 
 ## Parameters
 
@@ -15,10 +15,16 @@ decrypt AES 256 CBC; where the IV is prefixed to the buffer
 
 `Uint8Array`
 
+the initialization vector and the encrypted data
+
 ### key
 
 `Uint8Array`
 
+the 32-byte key
+
 ## Returns
 
 `Buffer`\<`ArrayBuffer`\>
+
+the data

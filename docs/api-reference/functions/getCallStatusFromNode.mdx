@@ -1,18 +1,24 @@
 ---
 title: "getCallStatusFromNode"
-description: "Function getCallStatusFromNode in the Baileys API."
+description: "Turns the node inside a <call> stanza into what happened to the call."
 ---
 
-> **getCallStatusFromNode**(`__namedParameters`): [`WACallUpdateType`](/api-reference/type-aliases/WACallUpdateType)
+> **getCallStatusFromNode**(`node`): [`WACallUpdateType`](/api-reference/type-aliases/WACallUpdateType)
 
-Defined in: [baileys/src/Utils/generics.ts:404](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L404)
+Defined in: [baileys/src/Utils/generics.ts:588](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L588)
+
+Turns the node inside a `<call>` stanza into what happened to the call.
 
 ## Parameters
 
-### \_\_namedParameters
+### node
 
 [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
+
+the node
 
 ## Returns
 
 [`WACallUpdateType`](/api-reference/type-aliases/WACallUpdateType)
+
+what happened

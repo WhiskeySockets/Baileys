@@ -1,0 +1,31 @@
+---
+title: "getChatThemeChange"
+description: "Reads the theme change in a message, with the checks Android makes before it applies one."
+---
+
+> **getChatThemeChange**(`message`, `meId`?): `undefined` \| [`ChatThemeChange`](/api-reference/type-aliases/ChatThemeChange)
+
+Defined in: [baileys/src/Utils/chat-theme.ts:215](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-theme.ts#L215)
+
+Reads the theme change in a message, with the checks Android makes before it applies one. Whether the author may
+change the group's info is not checked, as that needs the group's metadata.
+
+## Parameters
+
+### message
+
+`Pick`\<[`WAMessage`](/api-reference/type-aliases/WAMessage), `"message"` \| `"key"`\>
+
+the message
+
+### meId?
+
+`string`
+
+your JID, the author of messages you sent
+
+## Returns
+
+`undefined` \| [`ChatThemeChange`](/api-reference/type-aliases/ChatThemeChange)
+
+the change, or `undefined` if the message has none that phones would apply

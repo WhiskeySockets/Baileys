@@ -1,13 +1,13 @@
 ---
 title: "buildTemplateMessage"
-description: "Builds a templateMessage with a hydrated four-row template"
+description: "Builds a template message."
 ---
 
 > **buildTemplateMessage**(`options`, `prepareMedia`): `Promise`\<`ITemplateMessage`\>
 
-Defined in: [baileys/src/Utils/interactive-messages.ts:390](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L390)
+Defined in: [baileys/src/Utils/interactive-messages.ts:966](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L966)
 
-Builds a `templateMessage` with a hydrated four-row template
+Builds a template message.
 
 ## Parameters
 
@@ -15,10 +15,20 @@ Builds a `templateMessage` with a hydrated four-row template
 
 [`TemplateOptions`](/api-reference/type-aliases/TemplateOptions)
 
+the text, header and buttons
+
 ### prepareMedia
 
 [`InteractiveMediaPreparer`](/api-reference/type-aliases/InteractiveMediaPreparer)
 
+uploads a file
+
 ## Returns
 
 `Promise`\<`ITemplateMessage`\>
+
+the message
+
+## Throws
+
+`Boom` 400 if there are no buttons

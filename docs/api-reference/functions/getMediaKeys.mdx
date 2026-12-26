@@ -1,24 +1,34 @@
 ---
 title: "getMediaKeys"
-description: "generates all the keys required to encrypt/decrypt & sign a media message"
+description: "Makes the keys that encrypt a file from its mediaKey."
 ---
 
 > **getMediaKeys**(`buffer`, `mediaType`): `Promise`\<[`MediaDecryptionKeyInfo`](/api-reference/type-aliases/MediaDecryptionKeyInfo)\>
 
-Defined in: [baileys/src/Utils/messages-media.ts:103](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L103)
+Defined in: [baileys/src/Utils/messages-media.ts:137](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L137)
 
-generates all the keys required to encrypt/decrypt & sign a media message
+Makes the keys that encrypt a file from its `mediaKey`.
 
 ## Parameters
 
 ### buffer
 
+the media key, as bytes or base64
+
 `undefined` | `null` | `string` | `Uint8Array`\<`ArrayBufferLike`\>
 
 ### mediaType
 
-`"ppic"` | `"product"` | `"image"` | `"video"` | `"sticker"` | `"thumbnail-document"` | `"audio"` | `"thumbnail-image"` | `"biz-cover-photo"` | `"thumbnail-video"` | `"thumbnail-link"` | `"gif"` | `"md-app-state"` | `"md-msg-hist"` | `"document"` | `"ptt"` | `"product-catalog-image"` | `"payment-bg-image"` | `"ptv"` | `"group-history"` | `"sticker-pack"` | `"thumbnail-sticker-pack"`
+the kind of media
+
+`"ppic"` | `"product"` | `"image"` | `"video"` | `"sticker"` | `"thumbnail-document"` | `"audio"` | `"thumbnail-image"` | `"biz-cover-photo"` | `"thumbnail-video"` | `"thumbnail-link"` | `"gif"` | `"md-app-state"` | `"md-msg-hist"` | `"document"` | `"ptt"` | `"product-catalog-image"` | `"payment-bg-image"` | `"ptv"` | `"group-history"` | `"sticker-pack"` | `"thumbnail-sticker-pack"` | `"chat-wallpaper-image"`
 
 ## Returns
 
 `Promise`\<[`MediaDecryptionKeyInfo`](/api-reference/type-aliases/MediaDecryptionKeyInfo)\>
+
+the keys
+
+## Throws
+
+`Boom` if there is no media key

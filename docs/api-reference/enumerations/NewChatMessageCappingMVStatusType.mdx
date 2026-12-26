@@ -1,9 +1,11 @@
 ---
 title: "NewChatMessageCappingMVStatusType"
-description: "Enumeration NewChatMessageCappingMVStatusType in the Baileys API."
+description: "The status of what WhatsApp calls the MV upgrade, which can raise the limit."
 ---
 
-Defined in: [baileys/src/Types/State.ts:102](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L102)
+Defined in: [baileys/src/Types/State.ts:149](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L149)
+
+The status of what WhatsApp calls the `MV` upgrade, which can raise the limit.
 
 ## Enumeration Members
 
@@ -11,7 +13,9 @@ Defined in: [baileys/src/Types/State.ts:102](https://github.com/WhiskeySockets/B
 
 > **ACTIVE**: `"ACTIVE"`
 
-Defined in: [baileys/src/Types/State.ts:105](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L105)
+Defined in: [baileys/src/Types/State.ts:155](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L155)
+
+The account has the upgrade.
 
 ***
 
@@ -19,7 +23,9 @@ Defined in: [baileys/src/Types/State.ts:105](https://github.com/WhiskeySockets/B
 
 > **ACTIVE\_UPGRADE\_AVAILABLE**: `"ACTIVE_UPGRADE_AVAILABLE"`
 
-Defined in: [baileys/src/Types/State.ts:106](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L106)
+Defined in: [baileys/src/Types/State.ts:157](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L157)
+
+The account has the upgrade, and a higher one is available.
 
 ***
 
@@ -27,7 +33,9 @@ Defined in: [baileys/src/Types/State.ts:106](https://github.com/WhiskeySockets/B
 
 > **NOT\_ACTIVE**: `"NOT_ACTIVE"`
 
-Defined in: [baileys/src/Types/State.ts:104](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L104)
+Defined in: [baileys/src/Types/State.ts:153](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L153)
+
+The account doesn't have the upgrade.
 
 ***
 
@@ -35,4 +43,6 @@ Defined in: [baileys/src/Types/State.ts:104](https://github.com/WhiskeySockets/B
 
 > **NOT\_ELIGIBLE**: `"NOT_ELIGIBLE"`
 
-Defined in: [baileys/src/Types/State.ts:103](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L103)
+Defined in: [baileys/src/Types/State.ts:151](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L151)
+
+The account can't get the upgrade.

@@ -1,14 +1,13 @@
 ---
 title: "aesEncryptGCM"
-description: "encrypt AES 256 GCM;"
+description: "Encrypts with AES-256-GCM."
 ---
 
 > **aesEncryptGCM**(`plaintext`, `key`, `iv`, `additionalData`): `Buffer`\<`ArrayBuffer`\>
 
-Defined in: [baileys/src/Utils/crypto.ts:54](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L54)
+Defined in: [baileys/src/Utils/crypto.ts:72](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L72)
 
-encrypt AES 256 GCM;
-where the tag tag is suffixed to the ciphertext
+Encrypts with AES-256-GCM.
 
 ## Parameters
 
@@ -16,18 +15,28 @@ where the tag tag is suffixed to the ciphertext
 
 `Uint8Array`
 
+the data
+
 ### key
 
 `Uint8Array`
+
+the 32-byte key
 
 ### iv
 
 `Uint8Array`
 
+the initialization vector
+
 ### additionalData
 
 `Uint8Array`
 
+data that is checked but not encrypted
+
 ## Returns
 
 `Buffer`\<`ArrayBuffer`\>
+
+the encrypted data, followed by the authentication tag

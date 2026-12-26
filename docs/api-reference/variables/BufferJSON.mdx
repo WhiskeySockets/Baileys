@@ -1,11 +1,14 @@
 ---
 title: "BufferJSON"
-description: "Variable BufferJSON in the Baileys API."
+description: "Saves binary data in JSON and reads it back."
 ---
 
 > `const` **BufferJSON**: `object`
 
-Defined in: [baileys/src/Utils/generics.ts:20](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L20)
+Defined in: [baileys/src/Utils/generics.ts:27](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L27)
+
+Saves binary data in JSON and reads it back. Pass `replacer` to `JSON.stringify()` and `reviver` to
+`JSON.parse()` when you store credentials or keys as JSON.
 
 ## Type declaration
 

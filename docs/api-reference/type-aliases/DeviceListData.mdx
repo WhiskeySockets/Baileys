@@ -5,7 +5,9 @@ description: "Type Alias DeviceListData in the Baileys API."
 
 > **DeviceListData**: `object`
 
-Defined in: [baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts:11](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts#L11)
+Defined in: [baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts:16](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts#L16)
+
+One device.
 
 ## Type declaration
 
@@ -13,10 +15,16 @@ Defined in: [baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts:11](https://gi
 
 > **id**: `number`
 
+Its number. The phone is `0`.
+
 ### isHosted?
 
 > `optional` **isHosted**: `boolean`
 
+Whether it runs on Meta's servers.
+
 ### keyIndex?
 
 > `optional` **keyIndex**: `number`
+
+The number of its key in the signed list.

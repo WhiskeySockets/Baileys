@@ -1,8 +1,10 @@
 ---
 title: "MessageReceiptType"
-description: "Type Alias MessageReceiptType in the Baileys API."
+description: "What a receipt says about a message."
 ---
 
-> **MessageReceiptType**: `"read"` \| `"read-self"` \| `"hist_sync"` \| `"peer_msg"` \| `"sender"` \| `"inactive"` \| `"played"` \| `undefined`
+> **MessageReceiptType**: `"read"` \| `"read-self"` \| `"hist_sync"` \| `"peer_msg"` \| `"sender"` \| `"inactive"` \| `"played"` \| `"played-self"` \| `undefined`
 
-Defined in: [baileys/src/Types/Message.ts:119](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L119)
+Defined in: [baileys/src/Types/Message.ts:193](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L193)
+
+What a receipt says about a message. `undefined` means it was delivered.

@@ -1,11 +1,13 @@
 ---
 title: "ReplyButtonsOptions"
-description: "Type Alias ReplyButtonsOptions in the Baileys API."
+description: "A message with reply buttons."
 ---
 
 > **ReplyButtonsOptions**: `object`
 
-Defined in: [baileys/src/Types/Interactive.ts:113](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L113)
+Defined in: [baileys/src/Types/Interactive.ts:335](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L335)
+
+A message with reply buttons.
 
 ## Type declaration
 
@@ -13,16 +15,22 @@ Defined in: [baileys/src/Types/Interactive.ts:113](https://github.com/WhiskeySoc
 
 > **body**: `string`
 
-Main text, or the caption of the header media
+Main text, or the caption of the header media.
 
 ### buttons
 
 > **buttons**: [`ReplyButton`](/api-reference/type-aliases/ReplyButton)[]
 
+The buttons.
+
 ### footer?
 
 > `optional` **footer**: `string`
 
+Small text under the main text.
+
 ### header?
 
 > `optional` **header**: [`ButtonsHeader`](/api-reference/type-aliases/ButtonsHeader)
+
+A title, or an image, video, file or location above the text.

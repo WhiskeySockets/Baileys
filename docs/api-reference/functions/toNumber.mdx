@@ -1,18 +1,24 @@
 ---
 title: "toNumber"
-description: "Function toNumber in the Baileys API."
+description: "Turns a number from a protobuf, which may be a Long, into a plain number."
 ---
 
 > **toNumber**(`t`): `number`
 
-Defined in: [baileys/src/Utils/generics.ts:110](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L110)
+Defined in: [baileys/src/Utils/generics.ts:173](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L173)
+
+Turns a number from a protobuf, which may be a `Long`, into a plain number.
 
 ## Parameters
 
 ### t
+
+the number
 
 `undefined` | `null` | `number` | `Long`
 
 ## Returns
 
 `number`
+
+the plain number, or `0` if it is missing

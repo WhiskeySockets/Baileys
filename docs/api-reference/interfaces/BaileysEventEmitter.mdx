@@ -1,9 +1,11 @@
 ---
 title: "BaileysEventEmitter<EventMap>"
-description: "Interface BaileysEventEmitter<EventMap> in the Baileys API."
+description: "Sends events to listeners."
 ---
 
-Defined in: [baileys/src/Types/Events.ts:181](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L181)
+Defined in: [baileys/src/Types/Events.ts:687](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L687)
+
+Sends events to listeners. `sock.ev` is one.
 
 ## Type Parameters
 
@@ -15,7 +17,9 @@ Defined in: [baileys/src/Types/Events.ts:181](https://github.com/WhiskeySockets/
 
 > **emit**\<`T`\>(`event`, `arg`): `boolean`
 
-Defined in: [baileys/src/Types/Events.ts:185](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L185)
+Defined in: [baileys/src/Types/Events.ts:715](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L715)
+
+Sends an event.
 
 #### Type Parameters
 
@@ -27,13 +31,19 @@ Defined in: [baileys/src/Types/Events.ts:185](https://github.com/WhiskeySockets/
 
 `T`
 
+the event's name
+
 ##### arg
 
 `EventMap`\[`T`\]
 
+the event's data
+
 #### Returns
 
 `boolean`
+
+whether it was sent
 
 ***
 
@@ -41,7 +51,9 @@ Defined in: [baileys/src/Types/Events.ts:185](https://github.com/WhiskeySockets/
 
 > **off**\<`T`\>(`event`, `listener`): `void`
 
-Defined in: [baileys/src/Types/Events.ts:183](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L183)
+Defined in: [baileys/src/Types/Events.ts:701](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L701)
+
+Stops calling the listener.
 
 #### Type Parameters
 
@@ -53,9 +65,13 @@ Defined in: [baileys/src/Types/Events.ts:183](https://github.com/WhiskeySockets/
 
 `T`
 
+the event's name
+
 ##### listener
 
 (`arg`) => `void`
+
+the same function you gave to `on()`
 
 #### Returns
 
@@ -67,7 +83,9 @@ Defined in: [baileys/src/Types/Events.ts:183](https://github.com/WhiskeySockets/
 
 > **on**\<`T`\>(`event`, `listener`): `void`
 
-Defined in: [baileys/src/Types/Events.ts:182](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L182)
+Defined in: [baileys/src/Types/Events.ts:694](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L694)
+
+Calls the listener on every event.
 
 #### Type Parameters
 
@@ -79,9 +97,13 @@ Defined in: [baileys/src/Types/Events.ts:182](https://github.com/WhiskeySockets/
 
 `T`
 
+the event's name
+
 ##### listener
 
 (`arg`) => `void`
+
+gets the event's data
 
 #### Returns
 
@@ -93,7 +115,9 @@ Defined in: [baileys/src/Types/Events.ts:182](https://github.com/WhiskeySockets/
 
 > **removeAllListeners**\<`T`\>(`event`): `void`
 
-Defined in: [baileys/src/Types/Events.ts:184](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L184)
+Defined in: [baileys/src/Types/Events.ts:707](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L707)
+
+Removes every listener of an event.
 
 #### Type Parameters
 
@@ -104,6 +128,8 @@ Defined in: [baileys/src/Types/Events.ts:184](https://github.com/WhiskeySockets/
 ##### event
 
 `T`
+
+the event's name
 
 #### Returns
 

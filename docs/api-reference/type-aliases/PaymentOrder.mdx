@@ -1,0 +1,48 @@
+---
+title: "PaymentOrder"
+description: "What someone pays for."
+---
+
+> **PaymentOrder**: `object`
+
+Defined in: [baileys/src/Types/Payment.ts:129](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Payment.ts#L129)
+
+What someone pays for.
+
+## Type declaration
+
+### discount?
+
+> `optional` **discount**: [`PaymentAmount`](/api-reference/type-aliases/PaymentAmount)
+
+What to take off the price.
+
+### items
+
+> **items**: [`PaymentOrderItem`](/api-reference/type-aliases/PaymentOrderItem)[]
+
+The items.
+
+### shipping?
+
+> `optional` **shipping**: [`PaymentAmount`](/api-reference/type-aliases/PaymentAmount)
+
+Shipping.
+
+### status?
+
+> `optional` **status**: [`OrderStatus`](/api-reference/type-aliases/OrderStatus)
+
+Defaults to `pending`.
+
+### subtotal?
+
+> `optional` **subtotal**: [`PaymentAmount`](/api-reference/type-aliases/PaymentAmount)
+
+The price of all items. By default, Baileys adds them up.
+
+### tax?
+
+> `optional` **tax**: [`PaymentAmount`](/api-reference/type-aliases/PaymentAmount)
+
+Tax.

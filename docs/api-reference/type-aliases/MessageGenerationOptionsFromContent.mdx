@@ -5,10 +5,26 @@ description: "Type Alias MessageGenerationOptionsFromContent in the Baileys API.
 
 > **MessageGenerationOptionsFromContent**: [`MiscMessageGenerationOptions`](/api-reference/type-aliases/MiscMessageGenerationOptions) & `object`
 
-Defined in: [baileys/src/Types/Message.ts:582](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L582)
+Defined in: [baileys/src/Types/Message.ts:1040](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1040)
+
+Options for `generateWAMessageFromContent()`.
 
 ## Type declaration
+
+### logger?
+
+> `optional` **logger**: `ILogger`
+
+Gets a warning when the quote is left out.
 
 ### userJid
 
 > **userJid**: `string`
+
+Your own JID.
+
+### userLid?
+
+> `optional` **userLid**: `string`
+
+Your own LID. Names you when you reply to your own message in a chat that uses LIDs.

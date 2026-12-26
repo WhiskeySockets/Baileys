@@ -1,11 +1,13 @@
 ---
 title: "KeyIndexData"
-description: "Type Alias KeyIndexData in the Baileys API."
+description: "The signed list of a user's devices."
 ---
 
 > **KeyIndexData**: `object`
 
-Defined in: [baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts:5](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts#L5)
+Defined in: [baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts:6](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts#L6)
+
+The signed list of a user's devices.
 
 ## Type declaration
 
@@ -13,10 +15,16 @@ Defined in: [baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts:5](https://git
 
 > `optional` **expectedTimestamp**: `number`
 
+When a newer list is expected, in Unix seconds.
+
 ### signedKeyIndex?
 
 > `optional` **signedKeyIndex**: `Uint8Array`
 
+The list, signed by their phone.
+
 ### timestamp
 
 > **timestamp**: `number`
+
+When it was made, in Unix seconds.

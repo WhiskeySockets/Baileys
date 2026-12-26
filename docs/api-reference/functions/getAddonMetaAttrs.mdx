@@ -1,0 +1,25 @@
+---
+title: "getAddonMetaAttrs"
+description: "The <meta> attributes of a vote, comment, event, event answer, event edit, poll edit or event invite."
+---
+
+> **getAddonMetaAttrs**(`message`): `undefined` \| \{\}
+
+Defined in: [baileys/src/Utils/message-addon-send.ts:257](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon-send.ts#L257)
+
+The `<meta>` attributes of a vote, comment, event, event answer, event edit, poll edit or event invite. Read from the message
+itself, so a retry that resends the stored message is marked like the first send.
+
+## Parameters
+
+### message
+
+the message
+
+`undefined` | `null` | `IMessage`
+
+## Returns
+
+`undefined` \| \{\}
+
+the attributes, or `undefined` if the message needs none

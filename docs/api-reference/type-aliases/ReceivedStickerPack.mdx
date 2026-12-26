@@ -1,0 +1,48 @@
+---
+title: "ReceivedStickerPack"
+description: "A sticker pack you received, unpacked."
+---
+
+> **ReceivedStickerPack**: `object`
+
+Defined in: [baileys/src/Utils/read-sticker-pack.ts:35](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/read-sticker-pack.ts#L35)
+
+A sticker pack you received, unpacked.
+
+## Type declaration
+
+### cover?
+
+> `optional` **cover**: `Buffer`
+
+The pack's tray icon, if the archive has it.
+
+### description?
+
+> `optional` **description**: `string`
+
+The pack's description.
+
+### name
+
+> **name**: `string`
+
+The pack's name.
+
+### packId?
+
+> `optional` **packId**: `string`
+
+The ID of the pack.
+
+### publisher
+
+> **publisher**: `string`
+
+Who made the pack.
+
+### stickers
+
+> **stickers**: [`ReceivedStickerPackSticker`](/api-reference/type-aliases/ReceivedStickerPackSticker)[]
+
+The stickers, in the order of the pack.

@@ -1,11 +1,13 @@
 ---
 title: "prepareDisappearingMessageSettingContent"
-description: "Function prepareDisappearingMessageSettingContent in the Baileys API."
+description: "Builds the message that turns disappearing messages on or off in a chat."
 ---
 
 > **prepareDisappearingMessageSettingContent**(`ephemeralExpiration`?): `Message`
 
-Defined in: [baileys/src/Utils/messages.ts:408](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L408)
+Defined in: [baileys/src/Utils/messages.ts:622](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L622)
+
+Builds the message that turns disappearing messages on or off in a chat.
 
 ## Parameters
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/Utils/messages.ts:408](https://github.com/WhiskeySocket
 
 `number`
 
+how long messages last, in seconds; `0` turns it off
+
 ## Returns
 
 `Message`
+
+the message content

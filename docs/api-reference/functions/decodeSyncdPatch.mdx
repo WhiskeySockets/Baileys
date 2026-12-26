@@ -1,11 +1,13 @@
 ---
 title: "decodeSyncdPatch"
-description: "Function decodeSyncdPatch in the Baileys API."
+description: "Decrypts a patch, which is one version of a collection."
 ---
 
 > **decodeSyncdPatch**(`msg`, `name`, `initialState`, `getAppStateSyncKey`, `onMutation`, `validateMacs`): `Promise`\<\{ `hash`: `Buffer`\<`ArrayBuffer`\>; `indexValueMap`: \{\}; \}\>
 
-Defined in: [baileys/src/Utils/chat-utils.ts:374](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L374)
+Defined in: [baileys/src/Utils/chat-utils.ts:456](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L456)
+
+Decrypts a patch, which is one version of a collection.
 
 ## Parameters
 
@@ -13,7 +15,11 @@ Defined in: [baileys/src/Utils/chat-utils.ts:374](https://github.com/WhiskeySock
 
 `ISyncdPatch`
 
+the patch
+
 ### name
+
+the collection
 
 `"critical_unblock_low"` | `"regular_high"` | `"regular_low"` | `"critical_block"` | `"regular"`
 
@@ -21,18 +27,32 @@ Defined in: [baileys/src/Utils/chat-utils.ts:374](https://github.com/WhiskeySock
 
 [`LTHashState`](/api-reference/type-aliases/LTHashState)
 
+the collection's state before it
+
 ### getAppStateSyncKey
 
 `FetchAppStateSyncKey`
+
+finds a key by its ID
 
 ### onMutation
 
 (`mutation`) => `void`
 
+gets each decrypted change
+
 ### validateMacs
 
 `boolean`
 
+check the signatures
+
 ## Returns
 
 `Promise`\<\{ `hash`: `Buffer`\<`ArrayBuffer`\>; `indexValueMap`: \{\}; \}\>
+
+the new hash and index
+
+## Throws
+
+`Boom` if a key is missing or the signature is wrong

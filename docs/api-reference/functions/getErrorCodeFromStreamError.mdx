@@ -5,7 +5,7 @@ description: "Maps a <stream:error> node to a Baileys DisconnectReason, followin
 
 > **getErrorCodeFromStreamError**(`node`): `object`
 
-Defined in: [baileys/src/Utils/generics.ts:375](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L375)
+Defined in: [baileys/src/Utils/generics.ts:553](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L553)
 
 Maps a `<stream:error>` node to a Baileys `DisconnectReason`, following WhatsApp Web
 (`WAWebHandleStreamError`). The checks run in this order:
@@ -28,6 +28,8 @@ the `<stream:error>` node
 ## Returns
 
 `object`
+
+the `reason` and the `statusCode`
 
 ### reason
 

@@ -1,9 +1,11 @@
 ---
 title: "PresenceData"
-description: "Interface PresenceData in the Baileys API."
+description: "What someone is doing in a chat."
 ---
 
-Defined in: [baileys/src/Types/Chat.ts:36](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L36)
+Defined in: [baileys/src/Types/Chat.ts:78](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L78)
+
+What someone is doing in a chat.
 
 ## Properties
 
@@ -11,7 +13,9 @@ Defined in: [baileys/src/Types/Chat.ts:36](https://github.com/WhiskeySockets/Bai
 
 > `optional` **groupOnlineCount**: `number`
 
-Defined in: [baileys/src/Types/Chat.ts:39](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L39)
+Defined in: [baileys/src/Types/Chat.ts:84](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L84)
+
+How many members of the group are online.
 
 ***
 
@@ -19,7 +23,9 @@ Defined in: [baileys/src/Types/Chat.ts:39](https://github.com/WhiskeySockets/Bai
 
 > **lastKnownPresence**: [`WAPresence`](/api-reference/type-aliases/WAPresence)
 
-Defined in: [baileys/src/Types/Chat.ts:37](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L37)
+Defined in: [baileys/src/Types/Chat.ts:80](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L80)
+
+Whether the person is online, offline, typing or recording.
 
 ***
 
@@ -27,4 +33,6 @@ Defined in: [baileys/src/Types/Chat.ts:37](https://github.com/WhiskeySockets/Bai
 
 > `optional` **lastSeen**: `number`
 
-Defined in: [baileys/src/Types/Chat.ts:38](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L38)
+Defined in: [baileys/src/Types/Chat.ts:82](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L82)
+
+When the person was last online, in Unix seconds, if they share it.

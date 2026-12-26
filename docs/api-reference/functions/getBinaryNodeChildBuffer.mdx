@@ -1,15 +1,19 @@
 ---
 title: "getBinaryNodeChildBuffer"
-description: "Function getBinaryNodeChildBuffer in the Baileys API."
+description: "Reads the bytes in a child."
 ---
 
 > **getBinaryNodeChildBuffer**(`node`, `childTag`): `undefined` \| `Uint8Array`\<`ArrayBufferLike`\> \| `Buffer`\<`ArrayBufferLike`\>
 
-Defined in: [baileys/src/WABinary/generic-utils.ts:43](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/generic-utils.ts#L43)
+Defined in: [baileys/src/WABinary/generic-utils.ts:70](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/generic-utils.ts#L70)
+
+Reads the bytes in a child.
 
 ## Parameters
 
 ### node
+
+the node
 
 `undefined` | [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
 
@@ -17,6 +21,10 @@ Defined in: [baileys/src/WABinary/generic-utils.ts:43](https://github.com/Whiske
 
 `string`
 
+the child's tag
+
 ## Returns
 
 `undefined` \| `Uint8Array`\<`ArrayBufferLike`\> \| `Buffer`\<`ArrayBufferLike`\>
+
+the bytes, or `undefined`

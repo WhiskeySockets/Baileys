@@ -3,9 +3,9 @@ title: "getAggregateVotesInPollMessage"
 description: "Aggregates all poll updates in a poll."
 ---
 
-> **getAggregateVotesInPollMessage**(`msg`, `meId`?): `VoteAggregation`[]
+> **getAggregateVotesInPollMessage**(`msg`, `meId`?, `addedOptionNames`?): `VoteAggregation`[]
 
-Defined in: [baileys/src/Utils/messages.ts:1156](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1156)
+Defined in: [baileys/src/Utils/messages.ts:1892](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1892)
 
 Aggregates all poll updates in a poll.
 
@@ -22,6 +22,12 @@ the poll creation message
 `string`
 
 your jid
+
+### addedOptionNames?
+
+`string`[] = `[]`
+
+names of options added after creation, if not already merged onto `msg.message`
 
 ## Returns
 

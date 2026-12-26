@@ -1,11 +1,13 @@
 ---
 title: "decodeDecompressedBinaryNode"
-description: "Function decodeDecompressedBinaryNode in the Baileys API."
+description: "Turns bytes that aren't compressed into a node."
 ---
 
 > **decodeDecompressedBinaryNode**(`buffer`, `opts`, `indexRef`): [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
 
-Defined in: [baileys/src/WABinary/decode.ts:20](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/decode.ts#L20)
+Defined in: [baileys/src/WABinary/decode.ts:35](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/decode.ts#L35)
+
+Turns bytes that aren't compressed into a node.
 
 ## Parameters
 
@@ -13,11 +15,17 @@ Defined in: [baileys/src/WABinary/decode.ts:20](https://github.com/WhiskeySocket
 
 `Buffer`
 
+the bytes
+
 ### opts
 
 `Pick`\<`__module`, `"TAGS"` \| `"DOUBLE_BYTE_TOKENS"` \| `"SINGLE_BYTE_TOKENS"`\>
 
+the tables to use
+
 ### indexRef
+
+where to start. Moves to the end of the node
 
 #### index
 
@@ -26,3 +34,9 @@ Defined in: [baileys/src/WABinary/decode.ts:20](https://github.com/WhiskeySocket
 ## Returns
 
 [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
+
+the node
+
+## Throws
+
+`Error` if the bytes end too early or are invalid

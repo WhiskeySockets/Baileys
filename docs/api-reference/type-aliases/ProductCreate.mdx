@@ -1,11 +1,13 @@
 ---
 title: "ProductCreate"
-description: "Type Alias ProductCreate in the Baileys API."
+description: "A new product for productCreate()."
 ---
 
 > **ProductCreate**: [`ProductBase`](/api-reference/type-aliases/ProductBase) & `object`
 
-Defined in: [baileys/src/Types/Product.ts:40](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L40)
+Defined in: [baileys/src/Types/Product.ts:76](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L76)
+
+A new product for `productCreate()`.
 
 ## Type declaration
 
@@ -13,10 +15,10 @@ Defined in: [baileys/src/Types/Product.ts:40](https://github.com/WhiskeySockets/
 
 > **images**: [`WAMediaUpload`](/api-reference/type-aliases/WAMediaUpload)[]
 
-images of the product
+The product's pictures.
 
 ### originCountryCode
 
 > **originCountryCode**: `string` \| `undefined`
 
-ISO country code for product origin. Set to undefined for no country
+The country the product comes from, as two letters. `undefined` for none.

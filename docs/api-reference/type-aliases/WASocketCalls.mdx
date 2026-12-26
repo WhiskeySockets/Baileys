@@ -1,0 +1,111 @@
+---
+title: "WASocketCalls"
+description: "Call links and incoming calls."
+---
+
+> **WASocketCalls**: `object`
+
+Defined in: [baileys/src/Types/WASocket/calls.ts:8](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/calls.ts#L8)
+
+Call links and incoming calls. Making and answering calls needs the `baileys-voip` package.
+
+## Type declaration
+
+### createCallLink()
+
+> **createCallLink**: (`type`, `event`?, `timeoutMs`?) => `Promise`\<`string` \| `undefined`\>
+
+Creates a link anyone can open to join a call.
+
+#### Parameters
+
+##### type
+
+the kind of call
+
+`"audio"` | `"video"`
+
+##### event?
+
+when the call starts, in Unix seconds, for a planned call
+
+###### startTime
+
+`number`
+
+##### timeoutMs?
+
+`number`
+
+how long to wait for the answer
+
+#### Returns
+
+`Promise`\<`string` \| `undefined`\>
+
+the link's token, or `undefined` if WhatsApp didn't make one. Put it after `CALL_VIDEO_PREFIX` or
+`CALL_AUDIO_PREFIX`
+
+#### Example
+
+```ts
+const token = await sock.createCallLink('video')
+const link = `${CALL_VIDEO_PREFIX}${token}`
+```
+
+### rejectCall()
+
+> **rejectCall**: (`callId`, `callFrom`) => `Promise`\<`void`\>
+
+Declines an incoming call.
+
+#### Parameters
+
+##### callId
+
+`string`
+
+the `id` from the `call` event
+
+##### callFrom
+
+`string`
+
+the `from` from the `call` event
+
+#### Returns
+
+`Promise`\<`void`\>
+
+#### Example
+
+```ts
+sock.ev.on('call', async calls => {
+	for (const { id, from, status } of calls) {
+		if (status === 'offer') await sock.rejectCall(id, from)
+	}
+})
+```
+
+### setCallStanzaHandler()
+
+> **setCallStanzaHandler**: (`handler`) => `void`
+
+Lets a calling plugin such as `baileys-voip` see every call stanza first, and answer it itself.
+There is one handler at a time.
+
+#### Parameters
+
+##### handler
+
+the handler, or `undefined` to remove it
+
+[`CallStanzaHandler`](/api-reference/type-aliases/CallStanzaHandler) | `undefined`
+
+#### Returns
+
+`void`
+
+## See
+
+https://baileys.wiki/advanced/calls

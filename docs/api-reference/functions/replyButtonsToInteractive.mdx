@@ -1,15 +1,13 @@
 ---
 title: "replyButtonsToInteractive"
-description: "Reply buttons as an interactive message with native flow quick replies, the one form every"
+description: "Turns reply buttons into an interactive message with quick replies, which every app can show."
 ---
 
-> **replyButtonsToInteractive**(`options`): [`InteractiveMessageOptions`](/api-reference/type-aliases/InteractiveMessageOptions)
+> **replyButtonsToInteractive**(`options`): `Omit`\<[`InteractiveMessageOptions`](/api-reference/type-aliases/InteractiveMessageOptions), `"nativeFlow"` \| `"carousel"`\> & `object`
 
-Defined in: [baileys/src/Utils/interactive-messages.ts:355](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L355)
+Defined in: [baileys/src/Utils/interactive-messages.ts:910](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L910)
 
-Reply buttons as an interactive message with native flow quick replies, the one form every
-client renders. Baileys never sends a `buttonsMessage`: WA Web drops it and the phone apps
-do not render it.
+Turns reply buttons into an interactive message with quick replies, which every app can show.
 
 ## Parameters
 
@@ -17,6 +15,14 @@ do not render it.
 
 [`ReplyButtonsOptions`](/api-reference/type-aliases/ReplyButtonsOptions)
 
+the reply buttons
+
 ## Returns
 
-[`InteractiveMessageOptions`](/api-reference/type-aliases/InteractiveMessageOptions)
+`Omit`\<[`InteractiveMessageOptions`](/api-reference/type-aliases/InteractiveMessageOptions), `"nativeFlow"` \| `"carousel"`\> & `object`
+
+the options for [buildInteractiveMessage](/api-reference/functions/buildInteractiveMessage)
+
+## Throws
+
+`Boom` 400 if there are no buttons

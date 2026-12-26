@@ -3,7 +3,7 @@ title: "GroupAdminReport"
 description: "A message reported to group admins, with the members who reported it."
 ---
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:78](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L78)
+Defined in: [baileys/src/Types/GroupMetadata.ts:163](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L163)
 
 A message reported to group admins, with the members who reported it.
 
@@ -13,7 +13,9 @@ A message reported to group admins, with the members who reported it.
 
 > **messageId**: `string`
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:79](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L79)
+Defined in: [baileys/src/Types/GroupMetadata.ts:165](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L165)
+
+The ID of the message.
 
 ***
 
@@ -21,12 +23,18 @@ Defined in: [baileys/src/Types/GroupMetadata.ts:79](https://github.com/WhiskeySo
 
 > **reporters**: `object`[]
 
-Defined in: [baileys/src/Types/GroupMetadata.ts:80](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L80)
+Defined in: [baileys/src/Types/GroupMetadata.ts:167](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L167)
+
+Who reported it, and when, in Unix seconds.
 
 #### jid
 
 > **jid**: `string`
 
+Who reported it.
+
 #### timestamp
 
 > **timestamp**: `number`
+
+When, in Unix seconds.

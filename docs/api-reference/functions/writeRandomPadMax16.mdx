@@ -1,11 +1,13 @@
 ---
 title: "writeRandomPadMax16"
-description: "Function writeRandomPadMax16 in the Baileys API."
+description: "Adds 1 to 16 random bytes to a message, as WhatsApp does before encrypting it."
 ---
 
 > **writeRandomPadMax16**(`msg`): `Buffer`\<`ArrayBuffer`\>
 
-Defined in: [baileys/src/Utils/generics.ts:64](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L64)
+Defined in: [baileys/src/Utils/generics.ts:90](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L90)
+
+Adds 1 to 16 random bytes to a message, as WhatsApp does before encrypting it.
 
 ## Parameters
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/Utils/generics.ts:64](https://github.com/WhiskeySockets
 
 `Uint8Array`
 
+the encoded message
+
 ## Returns
 
 `Buffer`\<`ArrayBuffer`\>
+
+the message with padding

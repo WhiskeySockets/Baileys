@@ -1,11 +1,13 @@
 ---
 title: "bindWaitForConnectionUpdate"
-description: "Function bindWaitForConnectionUpdate in the Baileys API."
+description: "Makes a function that waits until connection.update passes a check."
 ---
 
 > **bindWaitForConnectionUpdate**(`ev`): `WaitForUpdate`\<`Partial`\<[`ConnectionState`](/api-reference/type-aliases/ConnectionState)\>\>
 
-Defined in: [baileys/src/Utils/generics.ts:256](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L256)
+Defined in: [baileys/src/Utils/generics.ts:417](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L417)
+
+Makes a function that waits until `connection.update` passes a check.
 
 ## Parameters
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/Utils/generics.ts:256](https://github.com/WhiskeySocket
 
 `Pick`\<[`BaileysEventEmitter`](/api-reference/interfaces/BaileysEventEmitter)\<[`CoreEventMap`](/api-reference/type-aliases/CoreEventMap)\>, `"on"` \| `"off"`\>
 
+the event emitter, such as `sock.ev`
+
 ## Returns
 
 `WaitForUpdate`\<`Partial`\<[`ConnectionState`](/api-reference/type-aliases/ConnectionState)\>\>
+
+the function. Give it the check and, if you like, a time limit in milliseconds

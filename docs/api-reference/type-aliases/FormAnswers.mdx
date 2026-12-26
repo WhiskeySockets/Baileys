@@ -1,0 +1,12 @@
+---
+title: "FormAnswers"
+description: "The answers of a form, by the ID of the question or field."
+---
+
+> **FormAnswers**: `Record`\<`string`, `string` \| `string`[]\>
+
+Defined in: [baileys/src/Types/Interactive.ts:292](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L292)
+
+The answers of a form, by the ID of the question or field. Something left empty is missing.
+A question with `multiple` gives a list, but some clients send a single text if someone only wrote
+an answer of their own. `[answers.topics ?? []].flat()` reads both.

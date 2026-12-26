@@ -1,11 +1,11 @@
 ---
 title: "BotMessageInput"
-description: "Parsed <message> children for a <enc type=\"msmsg\"> bot reply"
+description: "Parsed <message> children for a <enc type=\"msmsg\"> bot reply."
 ---
 
-Defined in: [baileys/src/Utils/message-addon.ts:191](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L191)
+Defined in: [baileys/src/Utils/message-addon.ts:244](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L244)
 
-Parsed `<message>` children for a `<enc type="msmsg">` bot reply
+Parsed `<message>` children for a `<enc type="msmsg">` bot reply.
 
 ## Properties
 
@@ -13,9 +13,9 @@ Parsed `<message>` children for a `<enc type="msmsg">` bot reply
 
 > **author**: `string`
 
-Defined in: [baileys/src/Utils/message-addon.ts:195](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L195)
+Defined in: [baileys/src/Utils/message-addon.ts:248](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L248)
 
-the bot that wrote the reply (stanza `participant` or `from`)
+The bot that wrote the reply (stanza `participant` or `from`).
 
 ***
 
@@ -23,9 +23,9 @@ the bot that wrote the reply (stanza `participant` or `from`)
 
 > **ciphertext**: `Uint8Array`
 
-Defined in: [baileys/src/Utils/message-addon.ts:193](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L193)
+Defined in: [baileys/src/Utils/message-addon.ts:246](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L246)
 
-content of `<enc type="msmsg">`: a `MessageSecretMessage` protobuf
+Content of `<enc type="msmsg">`: a `MessageSecretMessage` protobuf.
 
 ***
 
@@ -33,9 +33,9 @@ content of `<enc type="msmsg">`: a `MessageSecretMessage` protobuf
 
 > `optional` **editTargetId**: `string`
 
-Defined in: [baileys/src/Utils/message-addon.ts:203](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L203)
+Defined in: [baileys/src/Utils/message-addon.ts:258](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L258)
 
-`<bot edit_target_id>`
+`<bot edit_target_id>`.
 
 ***
 
@@ -43,9 +43,9 @@ Defined in: [baileys/src/Utils/message-addon.ts:203](https://github.com/WhiskeyS
 
 > `optional` **editType**: `string`
 
-Defined in: [baileys/src/Utils/message-addon.ts:205](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L205)
+Defined in: [baileys/src/Utils/message-addon.ts:260](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L260)
 
-`<bot edit>`: first, full, inner or last
+`<bot edit>`: first, full, inner or last.
 
 ***
 
@@ -53,9 +53,19 @@ Defined in: [baileys/src/Utils/message-addon.ts:205](https://github.com/WhiskeyS
 
 > `optional` **targetChatJid**: `string`
 
-Defined in: [baileys/src/Utils/message-addon.ts:201](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L201)
+Defined in: [baileys/src/Utils/message-addon.ts:254](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L254)
 
-`<meta target_chat_jid>`
+`<meta target_chat_jid>`.
+
+***
+
+### targetChatLid?
+
+> `optional` **targetChatLid**: `string`
+
+Defined in: [baileys/src/Utils/message-addon.ts:256](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L256)
+
+`<meta target_chat_jid_lid>`: the same chat by LID.
 
 ***
 
@@ -63,9 +73,9 @@ Defined in: [baileys/src/Utils/message-addon.ts:201](https://github.com/WhiskeyS
 
 > **targetId**: `string`
 
-Defined in: [baileys/src/Utils/message-addon.ts:197](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L197)
+Defined in: [baileys/src/Utils/message-addon.ts:250](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L250)
 
-`<meta target_id>`: our message the bot is answering
+`<meta target_id>`: our message the bot is answering.
 
 ***
 
@@ -73,6 +83,6 @@ Defined in: [baileys/src/Utils/message-addon.ts:197](https://github.com/WhiskeyS
 
 > `optional` **targetSenderJid**: `string`
 
-Defined in: [baileys/src/Utils/message-addon.ts:199](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L199)
+Defined in: [baileys/src/Utils/message-addon.ts:252](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L252)
 
-`<meta target_sender_jid>`
+`<meta target_sender_jid>`.

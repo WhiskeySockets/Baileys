@@ -5,7 +5,7 @@ description: "Header of an interactive message or carousel card."
 
 > **InteractiveHeader**: `object`
 
-Defined in: [baileys/src/Types/Interactive.ts:8](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L8)
+Defined in: [baileys/src/Types/Interactive.ts:9](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L9)
 
 Header of an interactive message or carousel card.
 Set at most one of `image`, `video`, `document` or `location`.
@@ -16,42 +16,52 @@ Set at most one of `image`, `video`, `document` or `location`.
 
 > `optional` **document**: [`WAMediaUpload`](/api-reference/type-aliases/WAMediaUpload)
 
+A file. Set `mimetype` too.
+
 ### fileName?
 
 > `optional` **fileName**: `string`
 
-File name of `document`
+File name of `document`.
 
 ### image?
 
 > `optional` **image**: [`WAMediaUpload`](/api-reference/type-aliases/WAMediaUpload)
 
+An image.
+
 ### jpegThumbnail?
 
 > `optional` **jpegThumbnail**: `Uint8Array`
 
-JPEG thumbnail shown when the header has no media
+JPEG thumbnail shown when the header has no media.
 
 ### location?
 
 > `optional` **location**: [`WALocationMessage`](/api-reference/type-aliases/WALocationMessage)
 
-WA Web ignores location headers; the phone apps show them
+WA Web ignores location headers; the phone apps show them.
 
 ### mimetype?
 
 > `optional` **mimetype**: `string`
 
-MIME type of `document`
+MIME type of `document`. Required with `document`: sending fails with a 400 error without it.
 
 ### subtitle?
 
 > `optional` **subtitle**: `string`
 
+A second line under the title.
+
 ### title?
 
 > `optional` **title**: `string`
 
+The title, in bold above the text.
+
 ### video?
 
 > `optional` **video**: [`WAMediaUpload`](/api-reference/type-aliases/WAMediaUpload)
+
+A video.

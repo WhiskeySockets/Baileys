@@ -1,0 +1,824 @@
+---
+title: "WASocketAdvanced"
+description: "The low-level parts Baileys is built from: raw stanzas, encryption sessions, app state and caches."
+---
+
+> **WASocketAdvanced**: `object`
+
+Defined in: [baileys/src/Types/WASocket/advanced.ts:59](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/advanced.ts#L59)
+
+The low-level parts Baileys is built from: raw stanzas, encryption sessions, app state and caches. Most
+apps never need them, and wrong use can log the account out.
+
+## Type declaration
+
+### applySyncedOwnUsername()
+
+> **applySyncedOwnUsername**: (`username`) => `Promise`\<`void`\>
+
+Applies a change to your own username made on another device.
+
+#### Parameters
+
+##### username
+
+the username, or `null` if it was removed
+
+`string` | `null`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### appPatch()
+
+> **appPatch**: (`patchCreate`) => `Promise`\<`void`\>
+
+Sends a change to the account's synced settings. Prefer `chatModify()`, which builds the change for you.
+
+#### Parameters
+
+##### patchCreate
+
+[`WAPatchCreate`](/api-reference/type-aliases/WAPatchCreate)
+
+the change
+
+#### Returns
+
+`Promise`\<`void`\>
+
+#### Throws
+
+`Boom` 400 if the phone hasn't shared its app state key yet
+
+#### See
+
+https://baileys.wiki/concepts/app-state
+
+### appStatePatchMutex
+
+> **appStatePatchMutex**: `KeyedMutex`
+
+Handles changes to one group of synced settings in order.
+
+### assertSessions()
+
+> **assertSessions**: (`jids`, `force`?) => `Promise`\<`boolean`\>
+
+Makes sure there is an encryption session with each device, fetching keys for the ones without.
+
+#### Parameters
+
+##### jids
+
+`string`[]
+
+the devices
+
+##### force?
+
+`boolean`
+
+fetch keys even for devices that have a session
+
+#### Returns
+
+`Promise`\<`boolean`\>
+
+whether any session was fetched
+
+### cleanDirtyBits()
+
+> **cleanDirtyBits**: (`type`, `fromTimestamp`?) => `Promise`\<`void`\>
+
+Tells WhatsApp that changes it warned about were fetched.
+
+#### Parameters
+
+##### type
+
+what was fetched
+
+`"account_sync"` | `"groups"`
+
+##### fromTimestamp?
+
+when it changed, from the warning
+
+`number` | `string`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### createParticipantNodes()
+
+> **createParticipantNodes**: (`recipientJids`, `message`, `extraAttrs`?, `dsmMessage`?, `optional`?, `patchInteractive`?) => `Promise`\<[`ParticipantNodes`](/api-reference/type-aliases/ParticipantNodes)\>
+
+Encrypts a message for each device and builds the stanza nodes that carry it.
+
+#### Parameters
+
+##### recipientJids
+
+`string`[]
+
+the devices
+
+##### message
+
+`proto.IMessage`
+
+the message
+
+##### extraAttrs?
+
+[`BinaryNode`](/api-reference/type-aliases/BinaryNode)\[`"attrs"`\]
+
+attributes to add to each `<enc>` node
+
+##### dsmMessage?
+
+`proto.IMessage`
+
+what your own other devices get instead
+
+##### optional?
+
+`boolean`
+
+return no nodes, instead of throwing, when it can't be encrypted for anyone
+
+##### patchInteractive?
+
+`boolean`
+
+adapt buttons and lists to each device
+
+#### Returns
+
+`Promise`\<[`ParticipantNodes`](/api-reference/type-aliases/ParticipantNodes)\>
+
+the nodes, and the devices that failed
+
+### devicesMutex
+
+> **devicesMutex**: `Mutex`
+
+Keeps updates of `userDevicesCache` in order.
+
+### digestKeyBundle()
+
+> **digestKeyBundle**: () => `Promise`\<`void`\>
+
+Compares the keys the server has for this device with the local ones, and uploads new ones if they differ. It
+waits 6 hours after such an upload before the next one, also after a restart. Baileys calls it after each login, once the connection is
+open. A call during a check waits for that check.
+
+#### Returns
+
+`Promise`\<`void`\>
+
+#### Throws
+
+`Boom` with status 502 if the reply is incomplete. Nothing is uploaded then.
+
+### executeUSyncQuery()
+
+> **executeUSyncQuery**: (`usyncQuery`) => `Promise`\<[`USyncQueryResult`](/api-reference/type-aliases/USyncQueryResult) \| `undefined`\>
+
+Runs a USync query, WhatsApp's way of asking several things about several people at once.
+
+#### Parameters
+
+##### usyncQuery
+
+[`USyncQuery`](/api-reference/classes/USyncQuery)
+
+who to ask about, and what
+
+#### Returns
+
+`Promise`\<[`USyncQueryResult`](/api-reference/type-aliases/USyncQueryResult) \| `undefined`\>
+
+the answers, or `undefined` if WhatsApp's answer wasn't a result
+
+#### Throws
+
+`Boom` if the query asks for nothing
+
+#### Example
+
+```ts
+const query = new USyncQuery()
+	.withDeviceProtocol()
+	.withUser(new USyncUser().withId(jid))
+const result = await sock.executeUSyncQuery(query)
+```
+
+#### See
+
+https://baileys.wiki/advanced/usync
+
+### forgetGroupSenderKey()
+
+> **forgetGroupSenderKey**: (`groupJid`, `deviceJid`) => `Promise`\<`void`\>
+
+Forgets that one device has this device's group key, so the next message sends it again.
+
+#### Parameters
+
+##### groupJid
+
+`string`
+
+the group
+
+##### deviceJid
+
+`string`
+
+the device
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### generateMessageTag()
+
+> **generateMessageTag**: () => `string`
+
+Makes a new ID for a stanza. For message IDs, use `generateMessageIDV2()`.
+
+#### Returns
+
+`string`
+
+an ID that is unique on this connection
+
+### getUSyncDevices()
+
+> **getUSyncDevices**: (`jids`, `useCache`, `ignoreZeroDevices`) => `Promise`\<[`DeviceWithJid`](/api-reference/type-aliases/DeviceWithJid)[]\>
+
+Lists every device of some people.
+
+#### Parameters
+
+##### jids
+
+`string`[]
+
+the people
+
+##### useCache
+
+`boolean`
+
+use device lists fetched in the last minutes
+
+##### ignoreZeroDevices
+
+`boolean`
+
+leave out the phones, keeping only linked devices
+
+#### Returns
+
+`Promise`\<[`DeviceWithJid`](/api-reference/type-aliases/DeviceWithJid)[]\>
+
+the devices
+
+### groupSenderKeys
+
+> **groupSenderKeys**: `ReturnType`\<*typeof* `makeGroupSenderKeys`\>
+
+Tracks which devices have this device's group keys, and replaces the keys when members leave.
+
+### issuePrivacyTokens()
+
+> **issuePrivacyTokens**: (`jids`, `timestamp`?) => `Promise`\<[`BinaryNode`](/api-reference/type-aliases/BinaryNode)\>
+
+Sends privacy tokens, which let people see your profile and answer you.
+
+#### Parameters
+
+##### jids
+
+`string`[]
+
+who to send them to
+
+##### timestamp?
+
+`number`
+
+when they were issued, in Unix seconds; now by default
+
+#### Returns
+
+`Promise`\<[`BinaryNode`](/api-reference/type-aliases/BinaryNode)\>
+
+WhatsApp's raw answer
+
+### learnLIDMappings()
+
+> **learnLIDMappings**: (`pairs`) => `Promise`\<`void`\>
+
+Saves which phone numbers and LIDs belong together, and moves encryption sessions to the LID.
+
+#### Parameters
+
+##### pairs
+
+[`LIDMapping`](/api-reference/type-aliases/LIDMapping)[]
+
+the pairs
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### learnUsernames()
+
+> **learnUsernames**: (`updates`) => `void`
+
+Emits `contacts.update` for usernames that are new to this socket.
+
+#### Parameters
+
+##### updates
+
+[`UsernameUpdate`](/api-reference/type-aliases/UsernameUpdate)[]
+
+the usernames
+
+#### Returns
+
+`void`
+
+### logger
+
+> **logger**: `ILogger`
+
+The logger from the socket's config.
+
+### messageMutex
+
+> **messageMutex**: `KeyedMutex`
+
+Handles messages of one chat in order.
+
+### messageRetryManager
+
+> **messageRetryManager**: [`MessageRetryManager`](/api-reference/classes/MessageRetryManager) \| `null`
+
+Recent messages and retry counts, or `null` when `enableRecentMessageCache` is off.
+
+### messageSecretStore
+
+> **messageSecretStore**: [`MessageSecretStore`](/api-reference/classes/MessageSecretStore)
+
+The secrets of messages, needed to read their poll votes, edits, reactions and comments.
+
+### notificationMutex
+
+> **notificationMutex**: `Mutex`
+
+Handles notifications in order.
+
+### placeholderResendCache
+
+> **placeholderResendCache**: [`CacheStore`](/api-reference/type-aliases/CacheStore)
+
+Messages asked from the phone: `placeholderResendCache` from the config, or a cache of its own.
+
+### query()
+
+> **query**: (`node`, `timeoutMs`?) => `Promise`\<[`BinaryNode`](/api-reference/type-aliases/BinaryNode)\>
+
+Sends a stanza and waits for its answer. Adds an `id` if the stanza has none.
+
+#### Parameters
+
+##### node
+
+[`BinaryNode`](/api-reference/type-aliases/BinaryNode)
+
+the stanza
+
+##### timeoutMs?
+
+`number`
+
+how long to wait; `defaultQueryTimeoutMs` from the config by default
+
+#### Returns
+
+`Promise`\<[`BinaryNode`](/api-reference/type-aliases/BinaryNode)\>
+
+the answer
+
+#### Throws
+
+`Boom` with WhatsApp's error code if the answer is an error, 408 on a timeout, or the error that
+closed the connection
+
+#### Example
+
+```ts
+const answer = await sock.query({
+	tag: 'iq',
+	attrs: { to: S_WHATSAPP_NET, type: 'get', xmlns: 'blocklist' }
+})
+```
+
+### receiptMutex
+
+> **receiptMutex**: `KeyedMutex`
+
+Handles receipts of one chat in order.
+
+### resetGroupSenderKeyMemory()
+
+> **resetGroupSenderKeyMemory**: (`jid`) => `Promise`\<`void`\>
+
+Forgets who has this device's group key, so the next message in the group sends it to everyone again.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the group
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### resyncAppState()
+
+> **resyncAppState**: (`collections`, `isInitialSync`) => `Promise`\<`void`\>
+
+Fetches changes to the account's synced settings. Baileys does this on its own.
+
+#### Parameters
+
+##### collections
+
+readonly [`WAPatchName`](/api-reference/type-aliases/WAPatchName)[]
+
+which groups of settings to fetch
+
+##### isInitialSync
+
+`boolean`
+
+pass `false`; `true` applies the changes like a first sync, without touching unread
+counts or reporting deleted chats
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### rotateSignedPreKey()
+
+> **rotateSignedPreKey**: () => `Promise`\<`void`\>
+
+Replaces this device's signed key. Saves the new one through `creds.update`.
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### scheduledMessageCache
+
+> **scheduledMessageCache**: [`CacheStore`](/api-reference/type-aliases/CacheStore)
+
+Scheduled messages that weren't posted yet: `scheduledMessageCache` from the config, or a cache of its own.
+
+### sendMessageAck()
+
+> **sendMessageAck**: (`node`, `errorCode`?) => `Promise`\<`void`\>
+
+Acknowledges a stanza. Baileys acknowledges every stanza it handles.
+
+#### Parameters
+
+##### node
+
+[`BinaryNode`](/api-reference/type-aliases/BinaryNode)
+
+the stanza
+
+##### errorCode?
+
+`number`
+
+why it couldn't be handled, if it couldn't
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### sendNode()
+
+> **sendNode**: (`frame`) => `Promise`\<`void`\>
+
+Sends a stanza without waiting for an answer.
+
+#### Parameters
+
+##### frame
+
+[`BinaryNode`](/api-reference/type-aliases/BinaryNode)
+
+the stanza
+
+#### Returns
+
+`Promise`\<`void`\>
+
+#### Throws
+
+`Boom` 428 if the connection isn't open
+
+### sendPeerDataOperationMessage()
+
+> **sendPeerDataOperationMessage**: (`pdoMessage`) => `Promise`\<`string`\>
+
+Sends your phone a request, for example for history or a missing message.
+
+#### Parameters
+
+##### pdoMessage
+
+`proto.Message.IPeerDataOperationRequestMessage`
+
+the request
+
+#### Returns
+
+`Promise`\<`string`\>
+
+the ID of the request
+
+#### Throws
+
+`Boom` if you aren't logged in
+
+### sendRawMessage()
+
+> **sendRawMessage**: (`data`) => `Promise`\<`void`\>
+
+Encrypts bytes and sends them as one frame. Use [sendNode()](/api-reference/type-aliases/WASocketAdvanced#sendnode) for stanzas.
+
+#### Parameters
+
+##### data
+
+the encoded bytes
+
+`Uint8Array` | `Buffer`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+#### Throws
+
+`Boom` 428 if the connection isn't open
+
+### sendRetryRequest()
+
+> **sendRetryRequest**: (`node`, `forceIncludeKeys`?, `statusSessionMode`?, `decodedStatusKind`?) => `Promise`\<`void`\>
+
+Asks the sender to encrypt a message again. Baileys does this when a message can't be decrypted.
+
+#### Parameters
+
+##### node
+
+[`BinaryNode`](/api-reference/type-aliases/BinaryNode)
+
+the stanza of the message
+
+##### forceIncludeKeys?
+
+`boolean`
+
+send new keys along even on the first try
+
+##### statusSessionMode?
+
+the status privacy mode to report; from `getStatusSessionMode` in the config by
+default
+
+`0` | `1` | `2` | `3`
+
+##### decodedStatusKind?
+
+[`WAMessage`](/api-reference/type-aliases/WAMessage)\[`"statusKind"`\]
+
+what kind of status it is, if it is one
+
+#### Returns
+
+`Promise`\<`void`\>
+
+#### Throws
+
+`Boom` 428 if there is no connection when the request is ready to be sent, or if a connection
+ended in the meantime. At the retry limit there is no request to send, so that is not an error then
+
+### sendUnifiedSession()
+
+> **sendUnifiedSession**: () => `Promise`\<`void`\>
+
+Sends the session ID WhatsApp Web sends when it comes online. Errors are logged, not thrown.
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### sendWAMBuffer()
+
+> **sendWAMBuffer**: (`wamBuffer`) => `Promise`\<[`BinaryNode`](/api-reference/type-aliases/BinaryNode)\>
+
+Sends usage statistics.
+
+#### Parameters
+
+##### wamBuffer
+
+`Buffer`
+
+the encoded statistics
+
+#### Returns
+
+`Promise`\<[`BinaryNode`](/api-reference/type-aliases/BinaryNode)\>
+
+WhatsApp's raw answer
+
+### serverProps
+
+> **serverProps**: [`ServerProps`](/api-reference/type-aliases/ServerProps)
+
+Settings the server sent, or WhatsApp Web's defaults until it does.
+
+### signalRepository
+
+> **signalRepository**: [`SignalRepositoryWithLIDStore`](/api-reference/interfaces/SignalRepositoryWithLIDStore)
+
+Encrypts and decrypts messages, and holds the map between phone numbers and LIDs.
+
+### updateServerTimeOffset()
+
+> **updateServerTimeOffset**: (`node`) => `void`
+
+Works out the difference between this computer's clock and WhatsApp's.
+
+#### Parameters
+
+##### node
+
+[`BinaryNode`](/api-reference/type-aliases/BinaryNode)
+
+a stanza with the server's time in `t`
+
+#### Returns
+
+`void`
+
+### uploadPreKeys()
+
+> **uploadPreKeys**: (`count`?) => `Promise`\<`void`\>
+
+Uploads one-time keys, which let people start encrypted chats with you. Baileys does this when
+WhatsApp runs low.
+
+#### Parameters
+
+##### count?
+
+`number`
+
+how many keys the upload should hold; WhatsApp Web's batch size by default
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### uploadPreKeysToServerIfRequired()
+
+> **uploadPreKeysToServerIfRequired**: () => `Promise`\<`void`\>
+
+Uploads one-time keys if the server is running low. Errors are logged, not thrown.
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### upsertInboundMessage()
+
+> **upsertInboundMessage**: (`msg`, `type`) => `Promise`\<`void`\>
+
+Works like [upsertMessage()](/api-reference/type-aliases/WASocketAdvanced#upsertmessage), but skips a message this
+socket handled in the last minutes. If you store messages, check for repeats
+yourself by chat, sender and message ID. A message with the `messageStubType`
+`CIPHERTEXT` couldn't be decrypted fully. When it comes again without it, put the
+new content and stub type on your stored copy and keep the rest, such as its status.
+
+#### Parameters
+
+##### msg
+
+[`WAMessage`](/api-reference/type-aliases/WAMessage)
+
+the message
+
+##### type
+
+[`MessageUpsertType`](/api-reference/type-aliases/MessageUpsertType)
+
+`'notify'` for a new message, `'append'` for an older one
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### upsertMessage()
+
+> **upsertMessage**: (`msg`, `type`) => `Promise`\<`void`\>
+
+Puts a message through Baileys as if it had just arrived, and emits the events it causes.
+
+#### Parameters
+
+##### msg
+
+[`WAMessage`](/api-reference/type-aliases/WAMessage)
+
+the message
+
+##### type
+
+[`MessageUpsertType`](/api-reference/type-aliases/MessageUpsertType)
+
+`'notify'` for a new message, `'append'` for an older one
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### userDevicesCache
+
+> **userDevicesCache**: [`PossiblyExtendedCacheStore`](/api-reference/type-aliases/PossiblyExtendedCacheStore) \| `NodeCache`\<[`FullJid`](/api-reference/type-aliases/FullJid)[]\>
+
+People's device lists: `userDevicesCache` from the config, or a cache of its own.
+
+### waitForMessage()
+
+> **waitForMessage**: \<`T`\>(`msgId`, `timeoutMs`?) => `Promise`\<`T`\>
+
+Waits for the stanza that answers one you sent.
+
+#### Type Parameters
+
+• **T**
+
+#### Parameters
+
+##### msgId
+
+`string`
+
+the `id` of the stanza you sent
+
+##### timeoutMs?
+
+`number`
+
+how long to wait; `defaultQueryTimeoutMs` from the config by default
+
+#### Returns
+
+`Promise`\<`T`\>
+
+the answer
+
+#### Throws
+
+`Boom` 408 on a timeout, or the error that closed the connection
+
+### wamBuffer
+
+> **wamBuffer**: [`BinaryInfo`](/api-reference/classes/BinaryInfo)
+
+A buffer for the usage statistics WhatsApp Web sends. Baileys sends none by itself.
+
+## See
+
+https://baileys.wiki/advanced/custom-functionality

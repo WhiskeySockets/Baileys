@@ -1,9 +1,11 @@
 ---
 title: "LabelActionBody"
-description: "Interface LabelActionBody in the Baileys API."
+description: "A label to create or change with addLabel()."
 ---
 
-Defined in: [baileys/src/Types/Label.ts:14](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Label.ts#L14)
+Defined in: [baileys/src/Types/Label.ts:26](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Label.ts#L26)
+
+A label to create or change with `addLabel()`.
 
 ## Properties
 
@@ -11,9 +13,9 @@ Defined in: [baileys/src/Types/Label.ts:14](https://github.com/WhiskeySockets/Ba
 
 > `optional` **color**: `number`
 
-Defined in: [baileys/src/Types/Label.ts:19](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Label.ts#L19)
+Defined in: [baileys/src/Types/Label.ts:32](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Label.ts#L32)
 
-Label color ID
+The label's color, from [LabelColor](/api-reference/enumerations/LabelColor).
 
 ***
 
@@ -21,9 +23,9 @@ Label color ID
 
 > `optional` **deleted**: `boolean`
 
-Defined in: [baileys/src/Types/Label.ts:21](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Label.ts#L21)
+Defined in: [baileys/src/Types/Label.ts:34](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Label.ts#L34)
 
-Is label has been deleted
+`true` deletes the label.
 
 ***
 
@@ -31,7 +33,19 @@ Is label has been deleted
 
 > **id**: `string`
 
-Defined in: [baileys/src/Types/Label.ts:15](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Label.ts#L15)
+Defined in: [baileys/src/Types/Label.ts:28](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Label.ts#L28)
+
+The label's ID. A new ID makes a new label.
+
+***
+
+### isActive?
+
+> `optional` **isActive**: `boolean`
+
+Defined in: [baileys/src/Types/Label.ts:40](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Label.ts#L40)
+
+Whether the list is active. Omitted on deletion.
 
 ***
 
@@ -39,9 +53,9 @@ Defined in: [baileys/src/Types/Label.ts:15](https://github.com/WhiskeySockets/Ba
 
 > `optional` **name**: `string`
 
-Defined in: [baileys/src/Types/Label.ts:17](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Label.ts#L17)
+Defined in: [baileys/src/Types/Label.ts:30](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Label.ts#L30)
 
-Label name
+The label's name.
 
 ***
 
@@ -49,6 +63,16 @@ Label name
 
 > `optional` **predefinedId**: `number`
 
-Defined in: [baileys/src/Types/Label.ts:23](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Label.ts#L23)
+Defined in: [baileys/src/Types/Label.ts:36](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Label.ts#L36)
 
-WhatsApp has 5 predefined labels (New customer, New order & etc)
+The number of one of WhatsApp's five ready-made labels, such as "New customer" and "New order".
+
+***
+
+### type?
+
+> `optional` **type**: `ListType`
+
+Defined in: [baileys/src/Types/Label.ts:38](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Label.ts#L38)
+
+The kind of list to preserve on edits. Omitted on deletion.

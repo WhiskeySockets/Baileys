@@ -1,21 +1,24 @@
 ---
 title: "fetchLatestWaWebVersion"
-description: "A utility that fetches the latest web version of whatsapp."
+description: "Reads the newest version from WhatsApp Web itself."
 ---
 
 > **fetchLatestWaWebVersion**(`options`): `Promise`\<\{ `error?`: `undefined`; `isLatest`: `boolean`; `version`: [`WAVersion`](/api-reference/type-aliases/WAVersion); \} \| \{ `error`: `unknown`; `isLatest`: `boolean`; `version`: [`WAVersion`](/api-reference/type-aliases/WAVersion); \}\>
 
-Defined in: [baileys/src/Utils/generics.ts:304](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L304)
+Defined in: [baileys/src/Utils/generics.ts:472](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L472)
 
-A utility that fetches the latest web version of whatsapp.
-Use to ensure your WA connection is always on the latest version
+Reads the newest version from WhatsApp Web itself. It may be too new for this release of Baileys.
 
 ## Parameters
 
 ### options
 
-`RequestInit` = `{}`
+[`HttpRequestOptions`](/api-reference/type-aliases/HttpRequestOptions) = `{}`
+
+options for the request
 
 ## Returns
 
 `Promise`\<\{ `error?`: `undefined`; `isLatest`: `boolean`; `version`: [`WAVersion`](/api-reference/type-aliases/WAVersion); \} \| \{ `error`: `unknown`; `isLatest`: `boolean`; `version`: [`WAVersion`](/api-reference/type-aliases/WAVersion); \}\>
+
+the version. If the request fails, the one of this release with `isLatest: false` and the `error`

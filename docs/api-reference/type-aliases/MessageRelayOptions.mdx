@@ -5,7 +5,9 @@ description: "Type Alias MessageRelayOptions in the Baileys API."
 
 > **MessageRelayOptions**: `MinimalRelayOptions` & `object`
 
-Defined in: [baileys/src/Types/Message.ts:479](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L479)
+Defined in: [baileys/src/Types/Message.ts:905](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L905)
+
+Options for `relayMessage()`.
 
 ## Type declaration
 
@@ -13,7 +15,7 @@ Defined in: [baileys/src/Types/Message.ts:479](https://github.com/WhiskeySockets
 
 > `optional` **additionalAttributes**: `object`
 
-additional attributes to add to the WA binary node
+More attributes for the message's stanza.
 
 #### Index Signature
 
@@ -23,34 +25,40 @@ additional attributes to add to the WA binary node
 
 > `optional` **additionalNodes**: [`BinaryNode`](/api-reference/type-aliases/BinaryNode)[]
 
+More nodes to add to the message's stanza.
+
 ### groupStatus?
 
 > `optional` **groupStatus**: `boolean`
 
-mark the stanza as a group status (`<meta is_group_status="true">`); the jid must be a group
+Mark the stanza as a group status (`<meta is_group_status="true">`); the jid must be a group.
 
 ### participant?
 
 > `optional` **participant**: `object`
 
-only send to a specific participant; used when a message decryption fails for a single user
+Send to this device only. Baileys uses it when one device couldn't decrypt a message.
 
 #### participant.count
 
 > **count**: `number`
 
+Which retry this is, starting at 1.
+
 #### participant.jid
 
 > **jid**: `string`
+
+The device to send to.
 
 ### statusJidList?
 
 > `optional` **statusJidList**: `string`[]
 
-jid list of participants for status@broadcast
+The people who can see a status sent to `status@broadcast`.
 
 ### useUserDevicesCache?
 
 > `optional` **useUserDevicesCache**: `boolean`
 
-should we use the devices cache, or fetch afresh from the server; default assumed to be "true"
+Use the cached device lists of the recipients. `false` asks WhatsApp for them. Defaults to `true`.

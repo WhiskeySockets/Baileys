@@ -1,13 +1,13 @@
 ---
 title: "updateMessageWithReceipt"
-description: "Upserts a receipt in the message"
+description: "Adds a receipt to a message, or updates the one of the same person."
 ---
 
 > **updateMessageWithReceipt**(`msg`, `receipt`): `void`
 
-Defined in: [baileys/src/Utils/messages.ts:1100](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1100)
+Defined in: [baileys/src/Utils/messages.ts:1743](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1743)
 
-Upserts a receipt in the message
+Adds a receipt to a message, or updates the one of the same person. Changes the message itself.
 
 ## Parameters
 
@@ -15,9 +15,13 @@ Upserts a receipt in the message
 
 `Pick`\<[`WAMessage`](/api-reference/type-aliases/WAMessage), `"userReceipt"`\>
 
+the message
+
 ### receipt
 
 `IUserReceipt`
+
+the receipt
 
 ## Returns
 

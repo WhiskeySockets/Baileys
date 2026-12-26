@@ -1,11 +1,13 @@
 ---
 title: "encryptedStream"
-description: "Function encryptedStream in the Baileys API."
+description: "Encrypts a file and saves the result to a temporary folder."
 ---
 
-> **encryptedStream**(`media`, `mediaType`, `__namedParameters`): `Promise`\<\{ `encFilePath`: `string`; `fileEncSha256`: `NonSharedBuffer`; `fileLength`: `number`; `fileSha256`: `NonSharedBuffer`; `mac`: `Buffer`\<`ArrayBuffer`\>; `mediaKey`: `Buffer`\<`ArrayBuffer`\>; `originalFilePath`: `undefined` \| `string`; `streamingSidecar`: `undefined` \| `Buffer`\<`ArrayBuffer`\>; \}\>
+> **encryptedStream**(`media`, `mediaType`, `options`): `Promise`\<\{ `encFilePath`: `string`; `fileEncSha256`: `NonSharedBuffer`; `fileLength`: `number`; `fileSha256`: `NonSharedBuffer`; `firstFrameLength`: `undefined` \| `number`; `firstFrameSidecar`: `undefined` \| `Buffer`\<`ArrayBufferLike`\>; `mac`: `Buffer`\<`ArrayBuffer`\>; `mediaKey`: `Buffer`\<`ArrayBuffer`\>; `originalFilePath`: `undefined` \| `string`; `scanLengths`: `undefined` \| `number`[]; `scansSidecar`: `undefined` \| `Buffer`\<`ArrayBufferLike`\>; `streamingSidecar`: `undefined` \| `Buffer`\<`ArrayBuffer`\>; \}\>
 
-Defined in: [baileys/src/Utils/messages-media.ts:702](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L702)
+Defined in: [baileys/src/Utils/messages-media.ts:822](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L822)
+
+Encrypts a file and saves the result to a temporary folder.
 
 ## Parameters
 
@@ -13,14 +15,22 @@ Defined in: [baileys/src/Utils/messages-media.ts:702](https://github.com/Whiskey
 
 [`WAMediaUpload`](/api-reference/type-aliases/WAMediaUpload)
 
+the file
+
 ### mediaType
 
-`"ppic"` | `"product"` | `"image"` | `"video"` | `"sticker"` | `"thumbnail-document"` | `"audio"` | `"thumbnail-image"` | `"biz-cover-photo"` | `"thumbnail-video"` | `"thumbnail-link"` | `"gif"` | `"md-app-state"` | `"md-msg-hist"` | `"document"` | `"ptt"` | `"product-catalog-image"` | `"payment-bg-image"` | `"ptv"` | `"group-history"` | `"sticker-pack"` | `"thumbnail-sticker-pack"`
+the kind of media
 
-### \_\_namedParameters
+`"ppic"` | `"product"` | `"image"` | `"video"` | `"sticker"` | `"thumbnail-document"` | `"audio"` | `"thumbnail-image"` | `"biz-cover-photo"` | `"thumbnail-video"` | `"thumbnail-link"` | `"gif"` | `"md-app-state"` | `"md-msg-hist"` | `"document"` | `"ptt"` | `"product-catalog-image"` | `"payment-bg-image"` | `"ptv"` | `"group-history"` | `"sticker-pack"` | `"thumbnail-sticker-pack"` | `"chat-wallpaper-image"`
+
+### options
 
 `EncryptedStreamOptions` = `{}`
 
+a logger, a media key to use, and whether to keep the original file
+
 ## Returns
 
-`Promise`\<\{ `encFilePath`: `string`; `fileEncSha256`: `NonSharedBuffer`; `fileLength`: `number`; `fileSha256`: `NonSharedBuffer`; `mac`: `Buffer`\<`ArrayBuffer`\>; `mediaKey`: `Buffer`\<`ArrayBuffer`\>; `originalFilePath`: `undefined` \| `string`; `streamingSidecar`: `undefined` \| `Buffer`\<`ArrayBuffer`\>; \}\>
+`Promise`\<\{ `encFilePath`: `string`; `fileEncSha256`: `NonSharedBuffer`; `fileLength`: `number`; `fileSha256`: `NonSharedBuffer`; `firstFrameLength`: `undefined` \| `number`; `firstFrameSidecar`: `undefined` \| `Buffer`\<`ArrayBufferLike`\>; `mac`: `Buffer`\<`ArrayBuffer`\>; `mediaKey`: `Buffer`\<`ArrayBuffer`\>; `originalFilePath`: `undefined` \| `string`; `scanLengths`: `undefined` \| `number`[]; `scansSidecar`: `undefined` \| `Buffer`\<`ArrayBufferLike`\>; `streamingSidecar`: `undefined` \| `Buffer`\<`ArrayBuffer`\>; \}\>
+
+the path of the encrypted file, its keys, hashes and size. Delete the file when you are done

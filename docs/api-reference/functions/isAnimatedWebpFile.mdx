@@ -1,13 +1,13 @@
 ---
 title: "isAnimatedWebpFile"
-description: "Reads the WebP header of a file on disk and checks it with isAnimatedWebp"
+description: "Tells whether a WebP file moves."
 ---
 
 > **isAnimatedWebpFile**(`filePath`): `Promise`\<`boolean`\>
 
-Defined in: [baileys/src/Utils/messages-media.ts:170](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L170)
+Defined in: [baileys/src/Utils/messages-media.ts:225](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L225)
 
-Reads the WebP header of a file on disk and checks it with [isAnimatedWebp](/api-reference/functions/isAnimatedWebp)
+Tells whether a WebP file moves. Reads only its start.
 
 ## Parameters
 
@@ -15,6 +15,10 @@ Reads the WebP header of a file on disk and checks it with [isAnimatedWebp](/api
 
 `string`
 
+the file
+
 ## Returns
 
 `Promise`\<`boolean`\>
+
+whether it is an animated WebP

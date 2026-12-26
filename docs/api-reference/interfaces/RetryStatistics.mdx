@@ -1,9 +1,11 @@
 ---
 title: "RetryStatistics"
-description: "Interface RetryStatistics in the Baileys API."
+description: "How many retries there were."
 ---
 
-Defined in: [baileys/src/Utils/message-retry-manager.ts:40](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L40)
+Defined in: [baileys/src/Utils/message-retry-manager.ts:51](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L51)
+
+How many retries there were.
 
 ## Properties
 
@@ -11,7 +13,9 @@ Defined in: [baileys/src/Utils/message-retry-manager.ts:40](https://github.com/W
 
 > **failedRetries**: `number`
 
-Defined in: [baileys/src/Utils/message-retry-manager.ts:43](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L43)
+Defined in: [baileys/src/Utils/message-retry-manager.ts:57](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L57)
+
+The ones that failed.
 
 ***
 
@@ -19,7 +23,9 @@ Defined in: [baileys/src/Utils/message-retry-manager.ts:43](https://github.com/W
 
 > **mediaRetries**: `number`
 
-Defined in: [baileys/src/Utils/message-retry-manager.ts:44](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L44)
+Defined in: [baileys/src/Utils/message-retry-manager.ts:59](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L59)
+
+The ones for files.
 
 ***
 
@@ -27,7 +33,9 @@ Defined in: [baileys/src/Utils/message-retry-manager.ts:44](https://github.com/W
 
 > **phoneRequests**: `number`
 
-Defined in: [baileys/src/Utils/message-retry-manager.ts:46](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L46)
+Defined in: [baileys/src/Utils/message-retry-manager.ts:63](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L63)
+
+How often your phone was asked for a message.
 
 ***
 
@@ -35,7 +43,9 @@ Defined in: [baileys/src/Utils/message-retry-manager.ts:46](https://github.com/W
 
 > **sessionRecreations**: `number`
 
-Defined in: [baileys/src/Utils/message-retry-manager.ts:45](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L45)
+Defined in: [baileys/src/Utils/message-retry-manager.ts:61](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L61)
+
+How often a session was made anew.
 
 ***
 
@@ -43,7 +53,9 @@ Defined in: [baileys/src/Utils/message-retry-manager.ts:45](https://github.com/W
 
 > **successfulRetries**: `number`
 
-Defined in: [baileys/src/Utils/message-retry-manager.ts:42](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L42)
+Defined in: [baileys/src/Utils/message-retry-manager.ts:55](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L55)
+
+The ones that worked.
 
 ***
 
@@ -51,4 +63,6 @@ Defined in: [baileys/src/Utils/message-retry-manager.ts:42](https://github.com/W
 
 > **totalRetries**: `number`
 
-Defined in: [baileys/src/Utils/message-retry-manager.ts:41](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L41)
+Defined in: [baileys/src/Utils/message-retry-manager.ts:53](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L53)
+
+All of them.

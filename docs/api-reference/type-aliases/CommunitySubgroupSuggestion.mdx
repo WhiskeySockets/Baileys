@@ -1,0 +1,66 @@
+---
+title: "CommunitySubgroupSuggestion"
+description: "A pending suggestion and the member who proposed it."
+---
+
+> **CommunitySubgroupSuggestion**: `object`
+
+Defined in: [baileys/src/Types/WASocket/communities.ts:73](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/communities.ts#L73)
+
+A pending suggestion and the member who proposed it.
+
+## Type declaration
+
+### creation
+
+> **creation**: `number`
+
+When the suggestion was made, in Unix seconds.
+
+### desc?
+
+> `optional` **desc**: `string`
+
+The description, if accepted by WhatsApp.
+
+### hiddenSubgroup?
+
+> `optional` **hiddenSubgroup**: `boolean`
+
+Whether the group is hidden, if supplied.
+
+### id
+
+> **id**: `string`
+
+The suggested group's JID.
+
+### isExistingGroup
+
+> **isExistingGroup**: `boolean`
+
+Whether the group already exists.
+
+### owner
+
+> **owner**: `string`
+
+The proposer's JID.
+
+### parentGroupId
+
+> **parentGroupId**: `string`
+
+The community's JID.
+
+### participantCount?
+
+> `optional` **participantCount**: `number`
+
+Current membership, if supplied.
+
+### subject
+
+> **subject**: `string`
+
+The proposed name.

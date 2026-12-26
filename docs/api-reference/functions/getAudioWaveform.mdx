@@ -1,17 +1,20 @@
 ---
 title: "getAudioWaveform"
-description: "referenced from and modifying https://github.com/wppconnect-team/wa-js/blob/main/src/chat/functions/prepareAudioWaveform.ts"
+description: "Makes the waveform that voice notes show."
 ---
 
 > **getAudioWaveform**(`buffer`, `logger`?): `Promise`\<`undefined` \| `Uint8Array`\<`ArrayBuffer`\>\>
 
-Defined in: [baileys/src/Utils/messages-media.ts:325](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L325)
+Defined in: [baileys/src/Utils/messages-media.ts:432](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L432)
 
-referenced from and modifying https://github.com/wppconnect-team/wa-js/blob/main/src/chat/functions/prepareAudioWaveform.ts
+Makes the waveform that voice notes show. Needs `audio-decode`.
+Based on https://github.com/wppconnect-team/wa-js/blob/main/src/chat/functions/prepareAudioWaveform.ts
 
 ## Parameters
 
 ### buffer
+
+the audio: its bytes, its path or a stream
 
 `string` | `Buffer`\<`ArrayBufferLike`\> | `Readable`
 
@@ -19,6 +22,10 @@ referenced from and modifying https://github.com/wppconnect-team/wa-js/blob/main
 
 `ILogger`
 
+gets a debug message when it fails
+
 ## Returns
 
 `Promise`\<`undefined` \| `Uint8Array`\<`ArrayBuffer`\>\>
+
+64 values from 0 to 100, or `undefined` if it failed

@@ -1,11 +1,13 @@
 ---
 title: "encodeWAMessage"
-description: "Function encodeWAMessage in the Baileys API."
+description: "Encodes a message and adds padding, ready to encrypt."
 ---
 
 > **encodeWAMessage**(`message`): `Buffer`\<`ArrayBuffer`\>
 
-Defined in: [baileys/src/Utils/generics.ts:92](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L92)
+Defined in: [baileys/src/Utils/generics.ts:137](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L137)
+
+Encodes a message and adds padding, ready to encrypt.
 
 ## Parameters
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/Utils/generics.ts:92](https://github.com/WhiskeySockets
 
 `IMessage`
 
+the message
+
 ## Returns
 
 `Buffer`\<`ArrayBuffer`\>
+
+the bytes

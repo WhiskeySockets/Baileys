@@ -1,0 +1,30 @@
+---
+title: "getVoiceNoteIssues"
+description: "Tells how a file differs from the voice notes of WhatsApp's phone apps."
+---
+
+> **getVoiceNoteIssues**(`audio`): `Promise`\<[`VoiceNoteIssue`](/api-reference/type-aliases/VoiceNoteIssue)[]\>
+
+Defined in: [baileys/src/Utils/voice-note.ts:185](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/voice-note.ts#L185)
+
+Tells how a file differs from the voice notes of WhatsApp's phone apps. Reads it only up to the first audio.
+
+## Parameters
+
+### audio
+
+the bytes of the file, or its path
+
+`string` | `Buffer`\<`ArrayBufferLike`\>
+
+## Returns
+
+`Promise`\<[`VoiceNoteIssue`](/api-reference/type-aliases/VoiceNoteIssue)[]\>
+
+the differences. Empty if none were found, which doesn't prove that the rest of the file is intact
+
+## Example
+
+```ts
+const issues = await getVoiceNoteIssues('./hello.mp3') // ['not-ogg-opus']
+```

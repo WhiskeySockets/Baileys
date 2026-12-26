@@ -1,9 +1,11 @@
 ---
 title: "NewsletterCreateResponse"
-description: "Interface NewsletterCreateResponse in the Baileys API."
+description: "WhatsApp's raw answer to a new channel."
 ---
 
-Defined in: [baileys/src/Types/Mex.ts:64](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L64)
+Defined in: [baileys/src/Types/Mex.ts:208](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L208)
+
+WhatsApp's raw answer to a new channel.
 
 ## Properties
 
@@ -11,7 +13,9 @@ Defined in: [baileys/src/Types/Mex.ts:64](https://github.com/WhiskeySockets/Bail
 
 > **id**: `string`
 
-Defined in: [baileys/src/Types/Mex.ts:65](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L65)
+Defined in: [baileys/src/Types/Mex.ts:210](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L210)
+
+The channel's JID.
 
 ***
 
@@ -19,11 +23,15 @@ Defined in: [baileys/src/Types/Mex.ts:65](https://github.com/WhiskeySockets/Bail
 
 > **state**: `object`
 
-Defined in: [baileys/src/Types/Mex.ts:66](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L66)
+Defined in: [baileys/src/Types/Mex.ts:212](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L212)
+
+Whether the channel is active.
 
 #### type
 
 > **type**: `string`
+
+The state, for example `'ACTIVE'`.
 
 ***
 
@@ -31,55 +39,99 @@ Defined in: [baileys/src/Types/Mex.ts:66](https://github.com/WhiskeySockets/Bail
 
 > **thread\_metadata**: `object`
 
-Defined in: [baileys/src/Types/Mex.ts:67](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L67)
+Defined in: [baileys/src/Types/Mex.ts:217](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L217)
+
+The channel's name, description, picture and invite code.
 
 #### creation\_time
 
 > **creation\_time**: `string`
 
+When the channel was created, in Unix seconds.
+
 #### description
 
 > **description**: `null` \| \{ `id`: `string`; `text`: `string`; `update_time`: `string`; \}
+
+The description.
+
+##### Type declaration
+
+`null`
+
+\{ `id`: `string`; `text`: `string`; `update_time`: `string`; \}
 
 #### handle
 
 > **handle**: `null` \| `string`
 
+The channel's handle, if it has one.
+
 #### invite
 
 > **invite**: `string`
+
+The code of the invite link.
 
 #### name
 
 > **name**: `object`
 
+The name.
+
 ##### name.id
 
 > **id**: `string`
+
+The ID of this version of the name.
 
 ##### name.text
 
 > **text**: `string`
 
+The text.
+
 ##### name.update\_time
 
 > **update\_time**: `string`
+
+When it was last changed.
 
 #### picture
 
 > **picture**: `null` \| \{ `direct_path`: `string`; `id`: `string`; `type`: `string`; \}
 
+The picture in full size.
+
+##### Type declaration
+
+`null`
+
+\{ `direct_path`: `string`; `id`: `string`; `type`: `string`; \}
+
 #### preview
 
 > **preview**: `null` \| \{ `direct_path`: `string`; `id`: `string`; `type`: `string`; \}
+
+The small picture.
+
+##### Type declaration
+
+`null`
+
+\{ `direct_path`: `string`; `id`: `string`; `type`: `string`; \}
 
 #### subscribers\_count
 
 > **subscribers\_count**: `string`
 
+How many people follow the channel, as a string.
+
 #### verification
 
 > **verification**: `"VERIFIED"` \| `"UNVERIFIED"`
+
+Whether WhatsApp verified the channel.
 
 ***
 
@@ -87,12 +139,18 @@ Defined in: [baileys/src/Types/Mex.ts:67](https://github.com/WhiskeySockets/Bail
 
 > **viewer\_metadata**: `object`
 
-Defined in: [baileys/src/Types/Mex.ts:78](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L78)
+Defined in: [baileys/src/Types/Mex.ts:274](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L274)
+
+Your role in the channel, and whether you muted it.
 
 #### mute?
 
 > `optional` **mute**: `"ON"` \| `"OFF"`
 
+Whether you muted the channel.
+
 #### role
 
 > **role**: [`NewsletterViewRole`](/api-reference/type-aliases/NewsletterViewRole)
+
+Your role in the channel.

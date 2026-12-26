@@ -1,0 +1,40 @@
+---
+title: "applyMessageEdit"
+description: "Applies an edit from messages.update to the message it changes, by the rules of WhatsApp Web."
+---
+
+> **applyMessageEdit**(`original`, `change`): [`WAMessage`](/api-reference/type-aliases/WAMessage)
+
+Defined in: [baileys/src/Utils/message-edit.ts:157](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-edit.ts#L157)
+
+Applies an edit from `messages.update` to the message it changes, by the rules of WhatsApp Web.
+
+- An edit that is older than the last one is ignored, so edits can arrive in any order.
+- An edited caption keeps the photo, video or file. An edited text keeps its quote.
+- A cancelled event stays cancelled.
+- The edit must name the ID, the chat and the author of the message. If they can't be matched, it is ignored.
+  In a group, that includes a phone number and a LID that no key connects.
+- An edit to another kind of content, and an edit of a forwarded message, are ignored.
+
+It returns a new message and does not change the ones you pass. The time of the message stays the time
+it was sent, and `editTimestampMs` tells when it was edited.
+
+## Parameters
+
+### original
+
+[`WAMessage`](/api-reference/type-aliases/WAMessage)
+
+the message as you stored it
+
+### change
+
+[`WAMessageUpdate`](/api-reference/type-aliases/WAMessageUpdate)
+
+one item of `messages.update`
+
+## Returns
+
+[`WAMessage`](/api-reference/type-aliases/WAMessage)
+
+the edited message, or `original` itself if nothing changed

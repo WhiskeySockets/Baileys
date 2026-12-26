@@ -1,0 +1,47 @@
+---
+title: "buildCommentMessage"
+description: "Builds an encrypted comment on a post of an announcement group."
+---
+
+> **buildCommentMessage**(`comment`, `messageSecret`, `jids`, `content`): `IMessage`
+
+Defined in: [baileys/src/Utils/message-addon-send.ts:225](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon-send.ts#L225)
+
+Builds an encrypted comment on a post of an announcement group. `sendMessage()` with `comment` does this for you,
+and finds the secret and the JIDs.
+
+## Parameters
+
+### comment
+
+[`CommentOptions`](/api-reference/type-aliases/CommentOptions)
+
+the post and the text of the comment
+
+### messageSecret
+
+`Uint8Array`
+
+the post's `messageContextInfo.messageSecret`
+
+### jids
+
+[`AddonJidPair`](/api-reference/type-aliases/AddonJidPair)
+
+the LIDs of who wrote the post, and of who comments
+
+### content
+
+`IMessage` = `...`
+
+what gets encrypted. By default the text, with a new secret for reactions to the comment
+
+## Returns
+
+`IMessage`
+
+the message content
+
+## Throws
+
+`Boom` 400 if the comment has no text, or the author of the post has no LID

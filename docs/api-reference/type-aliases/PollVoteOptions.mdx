@@ -1,0 +1,31 @@
+---
+title: "PollVoteOptions"
+description: "Your vote in a poll."
+---
+
+> **PollVoteOptions**: `object`
+
+Defined in: [baileys/src/Types/Message.ts:336](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L336)
+
+Your vote in a poll.
+
+## Type declaration
+
+### key
+
+> **key**: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
+
+Key of the poll creation message.
+
+### messageSecret?
+
+> `optional` **messageSecret**: `Uint8Array`
+
+32 byte poll message secret; looked up from the stored poll when omitted.
+
+### selectedOptions
+
+> **selectedOptions**: (`string` \| `Uint8Array`)[]
+
+Names of the chosen options, exactly as in the poll. This replaces your earlier vote; an empty
+array removes it. Image poll options go by the `optionHash` bytes from the poll instead.

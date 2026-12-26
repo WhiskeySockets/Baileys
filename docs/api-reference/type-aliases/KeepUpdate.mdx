@@ -1,0 +1,24 @@
+---
+title: "KeepUpdate"
+description: "A change to whether a disappearing message stays in the chat."
+---
+
+> **KeepUpdate**: `ParentUpdate` & `object`
+
+Defined in: [baileys/src/Utils/message-state.ts:19](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-state.ts#L19)
+
+A change to whether a disappearing message stays in the chat.
+
+## Type declaration
+
+### action
+
+> **action**: `"keep"` \| `"undo"`
+
+Whether the actor kept the message or undid a keep.
+
+### authorVeto
+
+> **authorVeto**: `boolean`
+
+The original author undid a keep. Only the author can keep the message again.

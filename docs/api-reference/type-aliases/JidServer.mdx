@@ -1,8 +1,11 @@
 ---
 title: "JidServer"
-description: "Type Alias JidServer in the Baileys API."
+description: "The part of a JID after the @."
 ---
 
 > **JidServer**: `"c.us"` \| `"g.us"` \| `"broadcast"` \| `"s.whatsapp.net"` \| `"call"` \| `"lid"` \| `"newsletter"` \| `"bot"` \| `"hosted"` \| `"hosted.lid"`
 
-Defined in: [baileys/src/WABinary/jid-utils.ts:8](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L8)
+Defined in: [baileys/src/WABinary/jid-utils.ts:20](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L20)
+
+The part of a JID after the `@`. It tells what the JID is: `s.whatsapp.net` and `lid` are people, `g.us` groups,
+`newsletter` channels.

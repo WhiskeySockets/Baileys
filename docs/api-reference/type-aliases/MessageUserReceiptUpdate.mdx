@@ -1,11 +1,13 @@
 ---
 title: "MessageUserReceiptUpdate"
-description: "Type Alias MessageUserReceiptUpdate in the Baileys API."
+description: "News about who received, read or played a message."
 ---
 
 > **MessageUserReceiptUpdate**: `object`
 
-Defined in: [baileys/src/Types/Message.ts:638](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L638)
+Defined in: [baileys/src/Types/Message.ts:1138](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L1138)
+
+News about who received, read or played a message.
 
 ## Type declaration
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/Types/Message.ts:638](https://github.com/WhiskeySockets
 
 > **key**: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
 
+The message.
+
 ### receipt
 
 > **receipt**: [`MessageUserReceipt`](/api-reference/type-aliases/MessageUserReceipt)
+
+The person, and when they received, read or played it.

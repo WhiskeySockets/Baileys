@@ -1,11 +1,16 @@
 ---
 title: "isGroupHistoryShareableMessage"
-description: "Function isGroupHistoryShareableMessage in the Baileys API."
+description: "Whether a message type can go into a bundle."
 ---
 
 > **isGroupHistoryShareableMessage**(`msg`): `boolean`
 
-Defined in: [baileys/src/Utils/group-history.ts:387](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L387)
+Defined in: [baileys/src/Utils/group-history.ts:449](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L449)
+
+Whether a message type can go into a bundle.
+Mirrors WAWebGroupHistorySupportedMessageTypesUtil: chat, image, audio, ptt, ptv, video,
+vcard, location, document, multi_vcard, revoked, sticker, groups_v4_invite, poll creation,
+poll update, event creation, event response and album.
 
 ## Parameters
 
@@ -13,6 +18,10 @@ Defined in: [baileys/src/Utils/group-history.ts:387](https://github.com/WhiskeyS
 
 `Pick`\<[`WAMessage`](/api-reference/type-aliases/WAMessage), `"message"` \| `"messageStubType"`\> & `Partial`\<`Pick`\<[`WAMessage`](/api-reference/type-aliases/WAMessage), `"statusKind"` \| `"isGroupStatus"`\>\>
 
+the message
+
 ## Returns
 
 `boolean`
+
+whether it can be shared. `false` for view-once media and group statuses

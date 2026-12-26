@@ -1,11 +1,14 @@
 ---
 title: "AuthenticationCreds"
-description: "Type Alias AuthenticationCreds in the Baileys API."
+description: "The credentials of a linked device."
 ---
 
 > **AuthenticationCreds**: [`SignalCreds`](/api-reference/type-aliases/SignalCreds) & `object`
 
-Defined in: [baileys/src/Types/Auth.ts:55](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L55)
+Defined in: [baileys/src/Types/Auth.ts:93](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L93)
+
+The credentials of a linked device. Save them on every `creds.update`: with them you stay logged in, and anyone
+who has them can use the account.
 
 ## Type declaration
 
@@ -13,76 +16,118 @@ Defined in: [baileys/src/Types/Auth.ts:55](https://github.com/WhiskeySockets/Bai
 
 > `optional` **account**: `proto.IADVSignedDeviceIdentity`
 
+The proof, signed by the phone, that this device belongs to the account.
+
 ### accountSettings
 
 > **accountSettings**: [`AccountSettings`](/api-reference/type-aliases/AccountSettings)
+
+Settings of the account that affect new messages and chats.
 
 ### accountSyncCounter
 
 > **accountSyncCounter**: `number`
 
-number of times history & app state has been synced
+How many times the history and synced settings were synced.
 
 ### additionalData?
 
 > `optional` **additionalData**: `any`
 
+A place for your own data. Baileys doesn't read it.
+
 ### advSecretKey
 
 > **advSecretKey**: `string`
+
+The secret in the QR code that proves who links the device, in base64.
 
 ### firstUnuploadedPreKeyId
 
 > **firstUnuploadedPreKeyId**: `number`
 
+The first one-time key that isn't on the server yet.
+
 ### lastAccountSyncTimestamp?
 
 > `optional` **lastAccountSyncTimestamp**: `number`
+
+When account settings were last synced, in Unix seconds.
+
+### lastPreKeyRepairTimestamp?
+
+> `optional` **lastPreKeyRepairTimestamp**: `number`
+
+When Baileys last replaced this device's keys on the server because they didn't match, in Unix seconds.
 
 ### lastPropHash
 
 > **lastPropHash**: `string` \| `undefined`
 
+The hash of the server settings this device already has.
+
 ### me?
 
 > `optional` **me**: [`Contact`](/api-reference/interfaces/Contact)
+
+Your own account. Missing until the device is paired.
 
 ### myAppStateKeyId?
 
 > `optional` **myAppStateKeyId**: `string`
 
+The ID of the newest key for synced settings.
+
 ### nextPreKeyId
 
 > **nextPreKeyId**: `number`
+
+The ID the next one-time key gets.
 
 ### noiseKey
 
 > `readonly` **noiseKey**: [`KeyPair`](/api-reference/type-aliases/KeyPair)
 
+The key pair that encrypts the connection.
+
 ### pairingCode
 
 > **pairingCode**: `string` \| `undefined`
+
+The pairing code that was last requested.
 
 ### pairingEphemeralKeyPair
 
 > `readonly` **pairingEphemeralKeyPair**: [`KeyPair`](/api-reference/type-aliases/KeyPair)
 
+The key pair used while pairing with a code.
+
 ### platform?
 
 > `optional` **platform**: `string`
+
+The app on the phone, for example `'android'`, `'iphone'` or `'smba'` (WhatsApp Business on Android).
 
 ### processedHistoryMessages
 
 > **processedHistoryMessages**: [`MinimalMessage`](/api-reference/type-aliases/MinimalMessage)[]
 
+The history chunks that were already handled.
+
 ### registered
 
 > **registered**: `boolean`
+
+Whether the device was paired with a pairing code.
 
 ### routingInfo
 
 > **routingInfo**: `Buffer` \| `undefined`
 
+Tells WhatsApp which server to connect this device to.
+
 ### signalIdentities?
 
 > `optional` **signalIdentities**: [`SignalIdentity`](/api-reference/type-aliases/SignalIdentity)[]
+
+The identity keys of the account.

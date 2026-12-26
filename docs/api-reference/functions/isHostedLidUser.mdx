@@ -1,20 +1,24 @@
 ---
 title: "isHostedLidUser"
-description: "is the jid a hosted LID"
+description: "Tells whether a JID is a business hosted by Meta, by LID."
 ---
 
 > **isHostedLidUser**(`jid`): `undefined` \| `boolean`
 
-Defined in: [baileys/src/WABinary/jid-utils.ts:107](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L107)
+Defined in: [baileys/src/WABinary/jid-utils.ts:204](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L204)
 
-is the jid a hosted LID
+Tells whether a JID is a business hosted by Meta, by LID.
 
 ## Parameters
 
 ### jid
+
+the JID
 
 `undefined` | `string`
 
 ## Returns
 
 `undefined` \| `boolean`
+
+whether it ends in `@hosted.lid`

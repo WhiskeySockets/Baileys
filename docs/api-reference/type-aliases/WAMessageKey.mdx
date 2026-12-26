@@ -1,11 +1,14 @@
 ---
 title: "WAMessageKey"
-description: "Type Alias WAMessageKey in the Baileys API."
+description: "Identifies a message: its chat, its ID and who sent it."
 ---
 
 > **WAMessageKey**: `proto.IMessageKey` & `object`
 
-Defined in: [baileys/src/Types/Message.ts:51](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L51)
+Defined in: [baileys/src/Types/Message.ts:85](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L85)
+
+Identifies a message: its chat, its ID and who sent it. Keep keys to reply to, react to, edit or delete messages
+later.
 
 ## Type declaration
 
@@ -13,26 +16,41 @@ Defined in: [baileys/src/Types/Message.ts:51](https://github.com/WhiskeySockets/
 
 > `optional` **addressingMode**: `string`
 
+Whether the chat uses phone numbers (`'pn'`) or LIDs (`'lid'`).
+
 ### isViewOnce?
 
 > `optional` **isViewOnce**: `boolean`
+
+Whether it is a view-once message that only the phone can open.
 
 ### participantAlt?
 
 > `optional` **participantAlt**: `string`
 
+The other JID of the sender in a group: the phone number if `participant` is a LID, or the LID if it is a phone
+number.
+
 ### participantUsername?
 
 > `optional` **participantUsername**: `string`
+
+The username of the sender in a group.
 
 ### remoteJidAlt?
 
 > `optional` **remoteJidAlt**: `string`
 
+The other JID of the chat: the phone number if `remoteJid` is a LID, or the LID if it is a phone number.
+
 ### remoteJidUsername?
 
 > `optional` **remoteJidUsername**: `string`
 
+The username of the person in the chat.
+
 ### server\_id?
 
 > `optional` **server\_id**: `string`
+
+The number of a channel post. Channel methods such as `newsletterReactMessage()` need it.

@@ -1,11 +1,13 @@
 ---
 title: "shouldIncrementChatUnread"
-description: "Function shouldIncrementChatUnread in the Baileys API."
+description: "Tells whether a message counts as unread."
 ---
 
 > **shouldIncrementChatUnread**(`message`): `boolean`
 
-Defined in: [baileys/src/Utils/process-message.ts:263](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/process-message.ts#L263)
+Defined in: [baileys/src/Utils/process-message.ts:283](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/process-message.ts#L283)
+
+Tells whether a message counts as unread.
 
 ## Parameters
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/Utils/process-message.ts:263](https://github.com/Whiske
 
 [`WAMessage`](/api-reference/type-aliases/WAMessage)
 
+the message
+
 ## Returns
 
 `boolean`
+
+`true` for other people's messages, except notices such as "joined the group"

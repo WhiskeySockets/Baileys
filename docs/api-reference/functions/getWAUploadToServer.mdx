@@ -1,22 +1,30 @@
 ---
 title: "getWAUploadToServer"
-description: "Function getWAUploadToServer in the Baileys API."
+description: "Makes the function that uploads files to WhatsApp."
 ---
 
-> **getWAUploadToServer**(`__namedParameters`, `refreshMediaConn`): [`WAMediaUploadFunction`](/api-reference/type-aliases/WAMediaUploadFunction)
+> **getWAUploadToServer**(`config`, `refreshMediaConn`): [`WAMediaUploadFunction`](/api-reference/type-aliases/WAMediaUploadFunction)
 
-Defined in: [baileys/src/Utils/messages-media.ts:1331](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1331)
+Defined in: [baileys/src/Utils/messages-media.ts:1588](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1588)
+
+Makes the function that uploads files to WhatsApp.
 
 ## Parameters
 
-### \_\_namedParameters
+### config
 
 [`SocketConfig`](/api-reference/type-aliases/SocketConfig)
+
+the socket's config
 
 ### refreshMediaConn
 
 (`force`) => `Promise`\<[`MediaConnInfo`](/api-reference/type-aliases/MediaConnInfo)\>
 
+gets permission to upload, again if asked to
+
 ## Returns
 
 [`WAMediaUploadFunction`](/api-reference/type-aliases/WAMediaUploadFunction)
+
+the function

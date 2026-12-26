@@ -1,9 +1,15 @@
 ---
 title: "NewsletterMetadata"
-description: "Interface NewsletterMetadata in the Baileys API."
+description: "Everything about a channel."
 ---
 
-Defined in: [baileys/src/Types/Mex.ts:84](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L84)
+Defined in: [baileys/src/Types/Mex.ts:289](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L289)
+
+Everything about a channel.
+
+## See
+
+https://baileys.wiki/features/newsletters
 
 ## Properties
 
@@ -11,7 +17,9 @@ Defined in: [baileys/src/Types/Mex.ts:84](https://github.com/WhiskeySockets/Bail
 
 > `optional` **creation\_time**: `number`
 
-Defined in: [baileys/src/Types/Mex.ts:90](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L90)
+Defined in: [baileys/src/Types/Mex.ts:301](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L301)
+
+When the channel was created, in Unix seconds.
 
 ***
 
@@ -19,7 +27,9 @@ Defined in: [baileys/src/Types/Mex.ts:90](https://github.com/WhiskeySockets/Bail
 
 > `optional` **description**: `string`
 
-Defined in: [baileys/src/Types/Mex.ts:88](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L88)
+Defined in: [baileys/src/Types/Mex.ts:297](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L297)
+
+The channel's description.
 
 ***
 
@@ -27,7 +37,9 @@ Defined in: [baileys/src/Types/Mex.ts:88](https://github.com/WhiskeySockets/Bail
 
 > **id**: `string`
 
-Defined in: [baileys/src/Types/Mex.ts:85](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L85)
+Defined in: [baileys/src/Types/Mex.ts:291](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L291)
+
+The channel's JID.
 
 ***
 
@@ -35,7 +47,9 @@ Defined in: [baileys/src/Types/Mex.ts:85](https://github.com/WhiskeySockets/Bail
 
 > `optional` **invite**: `string`
 
-Defined in: [baileys/src/Types/Mex.ts:89](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L89)
+Defined in: [baileys/src/Types/Mex.ts:299](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L299)
+
+The code of the channel's invite link.
 
 ***
 
@@ -43,7 +57,9 @@ Defined in: [baileys/src/Types/Mex.ts:89](https://github.com/WhiskeySockets/Bail
 
 > `optional` **mute\_state**: `"ON"` \| `"OFF"`
 
-Defined in: [baileys/src/Types/Mex.ts:103](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L103)
+Defined in: [baileys/src/Types/Mex.ts:329](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L329)
+
+Whether you muted the channel.
 
 ***
 
@@ -51,7 +67,9 @@ Defined in: [baileys/src/Types/Mex.ts:103](https://github.com/WhiskeySockets/Bai
 
 > **name**: `string`
 
-Defined in: [baileys/src/Types/Mex.ts:87](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L87)
+Defined in: [baileys/src/Types/Mex.ts:295](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L295)
+
+The channel's name.
 
 ***
 
@@ -59,7 +77,9 @@ Defined in: [baileys/src/Types/Mex.ts:87](https://github.com/WhiskeySockets/Bail
 
 > `optional` **owner**: `string`
 
-Defined in: [baileys/src/Types/Mex.ts:86](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L86)
+Defined in: [baileys/src/Types/Mex.ts:293](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L293)
+
+The channel's owner, when WhatsApp gives it.
 
 ***
 
@@ -67,23 +87,33 @@ Defined in: [baileys/src/Types/Mex.ts:86](https://github.com/WhiskeySockets/Bail
 
 > `optional` **picture**: `object`
 
-Defined in: [baileys/src/Types/Mex.ts:92](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L92)
+Defined in: [baileys/src/Types/Mex.ts:305](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L305)
+
+The channel's picture.
 
 #### directPath?
 
 > `optional` **directPath**: `string`
 
+Where the picture is on the media server.
+
 #### id?
 
 > `optional` **id**: `string`
+
+The picture's ID.
 
 #### mediaKey?
 
 > `optional` **mediaKey**: `string`
 
+The key that decrypts it, when it is encrypted.
+
 #### url?
 
 > `optional` **url**: `string`
+
+A link to the picture.
 
 ***
 
@@ -91,15 +121,21 @@ Defined in: [baileys/src/Types/Mex.ts:92](https://github.com/WhiskeySockets/Bail
 
 > `optional` **reaction\_codes**: `object`[]
 
-Defined in: [baileys/src/Types/Mex.ts:99](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L99)
+Defined in: [baileys/src/Types/Mex.ts:321](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L321)
+
+The reactions to a post, and how many people used each.
 
 #### code
 
 > **code**: `string`
 
+The emoji.
+
 #### count
 
 > **count**: `number`
+
+How many people used it.
 
 ***
 
@@ -107,11 +143,15 @@ Defined in: [baileys/src/Types/Mex.ts:99](https://github.com/WhiskeySockets/Bail
 
 > `optional` **state**: `object`
 
-Defined in: [baileys/src/Types/Mex.ts:104](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L104)
+Defined in: [baileys/src/Types/Mex.ts:331](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L331)
+
+Whether the channel is active.
 
 #### type
 
 > **type**: `string`
+
+The state, for example `'ACTIVE'`.
 
 ***
 
@@ -119,7 +159,9 @@ Defined in: [baileys/src/Types/Mex.ts:104](https://github.com/WhiskeySockets/Bai
 
 > `optional` **subscribers**: `number`
 
-Defined in: [baileys/src/Types/Mex.ts:91](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L91)
+Defined in: [baileys/src/Types/Mex.ts:303](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L303)
+
+How many people follow it.
 
 ***
 
@@ -127,55 +169,94 @@ Defined in: [baileys/src/Types/Mex.ts:91](https://github.com/WhiskeySockets/Bail
 
 > `optional` **thread\_metadata**: `object`
 
-Defined in: [baileys/src/Types/Mex.ts:107](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L107)
+Defined in: [baileys/src/Types/Mex.ts:339](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L339)
+
+WhatsApp's raw reply. `name` and `description` arrive as `{ id, text, update_time }` and
+`creation_time` as a string, so read the top-level fields instead.
 
 #### creation\_time?
 
 > `optional` **creation\_time**: `number`
 
+When the channel was created, in Unix seconds.
+
 #### description?
 
 > `optional` **description**: `string`
+
+The description.
 
 #### handle?
 
 > `optional` **handle**: `null` \| `string`
 
+The channel's handle, if it has one.
+
 #### invite?
 
 > `optional` **invite**: `string`
+
+The code of the invite link.
 
 #### name?
 
 > `optional` **name**: `string`
 
+The name.
+
 #### picture?
 
 > `optional` **picture**: `null` \| \{ `direct_path`: `string`; `id`: `string`; `type`: `string`; \}
+
+The picture in full size.
+
+##### Type declaration
+
+`null`
+
+\{ `direct_path`: `string`; `id`: `string`; `type`: `string`; \}
 
 #### preview?
 
 > `optional` **preview**: `null` \| \{ `direct_path`: `string`; `id`: `string`; `type`: `string`; \}
 
+The small picture.
+
+##### Type declaration
+
+`null`
+
+\{ `direct_path`: `string`; `id`: `string`; `type`: `string`; \}
+
 #### settings?
 
 > `optional` **settings**: `object`
+
+The channel's settings.
 
 ##### settings.reaction\_codes?
 
 > `optional` **reaction\_codes**: `object`
 
+Which reactions followers can use.
+
 ##### settings.reaction\_codes.value
 
 > **value**: `string`
+
+The setting, for example `'ALL'` or `'BASIC'`.
 
 #### subscribers\_count?
 
 > `optional` **subscribers\_count**: `string`
 
+How many people follow the channel, as a string.
+
 #### verification?
 
 > `optional` **verification**: `"VERIFIED"` \| `"UNVERIFIED"`
+
+Whether WhatsApp verified the channel.
 
 ***
 
@@ -183,7 +264,9 @@ Defined in: [baileys/src/Types/Mex.ts:107](https://github.com/WhiskeySockets/Bai
 
 > `optional` **verification**: `"VERIFIED"` \| `"UNVERIFIED"`
 
-Defined in: [baileys/src/Types/Mex.ts:98](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L98)
+Defined in: [baileys/src/Types/Mex.ts:319](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L319)
+
+Whether WhatsApp verified the channel.
 
 ***
 
@@ -191,4 +274,30 @@ Defined in: [baileys/src/Types/Mex.ts:98](https://github.com/WhiskeySockets/Bail
 
 > `optional` **viewer\_metadata**: `null` \| \{ `mute?`: `"ON"` \| `"OFF"`; `role?`: [`NewsletterViewRole`](/api-reference/type-aliases/NewsletterViewRole); `settings?`: `object`[]; \}
 
-Defined in: [baileys/src/Types/Mex.ts:131](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L131)
+Defined in: [baileys/src/Types/Mex.ts:395](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L395)
+
+Your role in the channel, and whether you muted it.
+
+#### Type declaration
+
+`null`
+
+\{ `mute?`: `"ON"` \| `"OFF"`; `role?`: [`NewsletterViewRole`](/api-reference/type-aliases/NewsletterViewRole); `settings?`: `object`[]; \}
+
+#### mute?
+
+> `optional` **mute**: `"ON"` \| `"OFF"`
+
+Whether you muted the channel.
+
+#### role?
+
+> `optional` **role**: [`NewsletterViewRole`](/api-reference/type-aliases/NewsletterViewRole)
+
+Your role in the channel.
+
+#### settings?
+
+> `optional` **settings**: `object`[]
+
+Your settings for the channel.

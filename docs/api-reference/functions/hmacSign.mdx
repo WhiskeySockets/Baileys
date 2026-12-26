@@ -1,26 +1,36 @@
 ---
 title: "hmacSign"
-description: "Function hmacSign in the Baileys API."
+description: "Signs data with HMAC."
 ---
 
 > **hmacSign**(`buffer`, `key`, `variant`): `NonSharedBuffer`
 
-Defined in: [baileys/src/Utils/crypto.ts:115](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L115)
+Defined in: [baileys/src/Utils/crypto.ts:191](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L191)
+
+Signs data with HMAC.
 
 ## Parameters
 
 ### buffer
 
+the data
+
 `Uint8Array`\<`ArrayBufferLike`\> | `Buffer`\<`ArrayBufferLike`\>
 
 ### key
 
+the key
+
 `Uint8Array`\<`ArrayBufferLike`\> | `Buffer`\<`ArrayBufferLike`\>
 
 ### variant
+
+the hash to use
 
 `"sha256"` | `"sha512"`
 
 ## Returns
 
 `NonSharedBuffer`
+
+the signature

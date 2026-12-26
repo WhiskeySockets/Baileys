@@ -1,0 +1,40 @@
+---
+title: "GroupInvitePictureSource"
+description: "Credentials for previewing a group's picture before joining."
+---
+
+> **GroupInvitePictureSource**: \{ `code`: `string`; `jid`: `string`; \} \| \{ `invite`: `proto.Message.IGroupInviteMessage`; `inviter`: `string`; \}
+
+Defined in: [baileys/src/Types/GroupMetadata.ts:284](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L284)
+
+Credentials for previewing a group's picture before joining.
+
+## Type declaration
+
+\{ `code`: `string`; `jid`: `string`; \}
+
+### code
+
+> **code**: `string`
+
+Code at the end of the shared link.
+
+### jid
+
+> **jid**: `string`
+
+Group JID from the link preview.
+
+\{ `invite`: `proto.Message.IGroupInviteMessage`; `inviter`: `string`; \}
+
+### invite
+
+> **invite**: `proto.Message.IGroupInviteMessage`
+
+The private invitation message.
+
+### inviter
+
+> **inviter**: `string`
+
+JID of the person who sent the invitation.

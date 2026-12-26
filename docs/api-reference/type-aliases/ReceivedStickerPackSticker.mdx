@@ -1,0 +1,48 @@
+---
+title: "ReceivedStickerPackSticker"
+description: "One sticker of a pack you received."
+---
+
+> **ReceivedStickerPackSticker**: `object`
+
+Defined in: [baileys/src/Utils/read-sticker-pack.ts:19](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/read-sticker-pack.ts#L19)
+
+One sticker of a pack you received.
+
+## Type declaration
+
+### accessibilityLabel?
+
+> `optional` **accessibilityLabel**: `string`
+
+What the sticker shows, for screen readers.
+
+### data
+
+> **data**: `Buffer`
+
+The image. WebP, unless `isLottie` is set.
+
+### emojis
+
+> **emojis**: `string`[]
+
+The emojis the sticker stands for.
+
+### isAnimated
+
+> **isAnimated**: `boolean`
+
+Whether the sticker moves.
+
+### isLottie
+
+> **isLottie**: `boolean`
+
+Whether the sticker is a Lottie animation. Such a sticker can't be sent in a pack of your own.
+
+### mimetype
+
+> **mimetype**: `string`
+
+What kind of file `data` is, for example `'image/webp'`.

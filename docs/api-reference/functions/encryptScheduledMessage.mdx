@@ -1,16 +1,14 @@
 ---
 title: "encryptScheduledMessage"
-description: "Wraps a message for scheduling, as WAWebScheduledMsgSenderJob.prepareScheduledMessage does:"
+description: "Encrypts a message for scheduling, like WhatsApp Web (WAWebScheduledMsgSenderJob)."
 ---
 
 > **encryptScheduledMessage**(`message`): `object`
 
-Defined in: [baileys/src/Utils/scheduled-messages.ts:162](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L162)
+Defined in: [baileys/src/Utils/scheduled-messages.ts:203](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L203)
 
-Wraps a message for scheduling, as WAWebScheduledMsgSenderJob.prepareScheduledMessage does:
-a random 32-byte reveal key and a UUID reveal key ID, the message (with a `messageSecret`, made
-if it has none) encrypted with AES-256-GCM, and an outer `conditionalRevealMessage` carrying the
-same `messageSecret`
+Encrypts a message for scheduling, like WhatsApp Web (`WAWebScheduledMsgSenderJob`). Adds a `messageSecret` if
+it has none.
 
 ## Parameters
 
@@ -18,9 +16,13 @@ same `messageSecret`
 
 `IMessage`
 
+the content
+
 ## Returns
 
 `object`
+
+the message to send in `wrapped`, and the key and its ID
 
 ### encIv
 

@@ -1,9 +1,11 @@
 ---
 title: "Contact"
-description: "Interface Contact in the Baileys API."
+description: "Someone you know on WhatsApp, or a member of a group."
 ---
 
-Defined in: [baileys/src/Types/Contact.ts:1](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Contact.ts#L1)
+Defined in: [baileys/src/Types/Contact.ts:2](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Contact.ts#L2)
+
+Someone you know on WhatsApp, or a member of a group.
 
 ## Properties
 
@@ -11,9 +13,9 @@ Defined in: [baileys/src/Types/Contact.ts:1](https://github.com/WhiskeySockets/B
 
 > **id**: `string`
 
-Defined in: [baileys/src/Types/Contact.ts:3](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Contact.ts#L3)
+Defined in: [baileys/src/Types/Contact.ts:4](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Contact.ts#L4)
 
-ID either in lid or jid format (preferred) *
+The person's JID or LID. Use this one to send messages.
 
 ***
 
@@ -21,13 +23,9 @@ ID either in lid or jid format (preferred) *
 
 > `optional` **imgUrl**: `null` \| `string`
 
-Defined in: [baileys/src/Types/Contact.ts:27](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Contact.ts#L27)
+Defined in: [baileys/src/Types/Contact.ts:23](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Contact.ts#L23)
 
-Url of the profile picture of the contact
-
-'changed' => if the profile picture has changed
-null => if the profile picture has not been set (default profile picture)
-any other string => url of the profile picture
+The person's profile picture: a link, `'changed'` when there is a new one, or `null` when there is none.
 
 ***
 
@@ -35,9 +33,9 @@ any other string => url of the profile picture
 
 > `optional` **lid**: `string`
 
-Defined in: [baileys/src/Types/Contact.ts:5](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Contact.ts#L5)
+Defined in: [baileys/src/Types/Contact.ts:6](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Contact.ts#L6)
 
-ID in LID format (@lid) *
+The person's LID, ending in `@lid`.
 
 ***
 
@@ -45,9 +43,9 @@ ID in LID format (@lid) *
 
 > `optional` **name**: `string`
 
-Defined in: [baileys/src/Types/Contact.ts:9](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Contact.ts#L9)
+Defined in: [baileys/src/Types/Contact.ts:10](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Contact.ts#L10)
 
-name of the contact, you have saved on your WA
+The name you saved for them.
 
 ***
 
@@ -55,9 +53,9 @@ name of the contact, you have saved on your WA
 
 > `optional` **notify**: `string`
 
-Defined in: [baileys/src/Types/Contact.ts:11](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Contact.ts#L11)
+Defined in: [baileys/src/Types/Contact.ts:12](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Contact.ts#L12)
 
-name of the contact, the contact has set on their own on WA
+The name they chose for themselves.
 
 ***
 
@@ -65,9 +63,9 @@ name of the contact, the contact has set on their own on WA
 
 > `optional` **phoneNumber**: `string`
 
-Defined in: [baileys/src/Types/Contact.ts:7](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Contact.ts#L7)
+Defined in: [baileys/src/Types/Contact.ts:8](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Contact.ts#L8)
 
-ID in PN format (@s.whatsapp.net)  *
+The person's phone number JID, ending in `@s.whatsapp.net`.
 
 ***
 
@@ -75,7 +73,9 @@ ID in PN format (@s.whatsapp.net)  *
 
 > `optional` **status**: `string`
 
-Defined in: [baileys/src/Types/Contact.ts:28](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Contact.ts#L28)
+Defined in: [baileys/src/Types/Contact.ts:25](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Contact.ts#L25)
+
+The contact's About text.
 
 ***
 
@@ -83,9 +83,9 @@ Defined in: [baileys/src/Types/Contact.ts:28](https://github.com/WhiskeySockets/
 
 > `optional` **username**: `string`
 
-Defined in: [baileys/src/Types/Contact.ts:16](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Contact.ts#L16)
+Defined in: [baileys/src/Types/Contact.ts:17](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Contact.ts#L17)
 
-username associated with this contact, when provided by WA. When the contact removes it,
+Username associated with this contact, when provided by WA. When the contact removes it,
 `contacts.update` carries `username` as an explicit `undefined` property
 
 ***
@@ -94,6 +94,6 @@ username associated with this contact, when provided by WA. When the contact rem
 
 > `optional` **verifiedName**: `string`
 
-Defined in: [baileys/src/Types/Contact.ts:18](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Contact.ts#L18)
+Defined in: [baileys/src/Types/Contact.ts:19](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Contact.ts#L19)
 
-I have no idea
+The name WhatsApp verified, for a business.

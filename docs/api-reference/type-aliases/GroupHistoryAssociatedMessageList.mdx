@@ -1,11 +1,14 @@
 ---
 title: "GroupHistoryAssociatedMessageList"
-description: "Type Alias GroupHistoryAssociatedMessageList in the Baileys API."
+description: "Messages that belong to another message, such as the options people added to a poll."
 ---
 
 > **GroupHistoryAssociatedMessageList**: `object`
 
-Defined in: [baileys/src/Utils/group-history.ts:53](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L53)
+Defined in: [baileys/src/Utils/group-history.ts:70](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L70)
+
+Messages that belong to another message, such as the options people added to a poll.
+`UnCountedAssociatedMessageList` in WhatsApp's protobufs.
 
 ## Type declaration
 
@@ -13,10 +16,16 @@ Defined in: [baileys/src/Utils/group-history.ts:53](https://github.com/WhiskeySo
 
 > `optional` **associationType**: `proto.MessageAssociation.AssociationType`
 
+How they belong to it.
+
 ### messages
 
 > **messages**: [`GroupHistoryMessage`](/api-reference/type-aliases/GroupHistoryMessage)[]
 
+The messages.
+
 ### parentMessage?
 
 > `optional` **parentMessage**: `proto.IMessageKey`
+
+The message they belong to.

@@ -1,11 +1,13 @@
 ---
 title: "SignedKeyPair"
-description: "Type Alias SignedKeyPair in the Baileys API."
+description: "A key pair whose public key is signed with the identity key."
 ---
 
 > **SignedKeyPair**: `object`
 
-Defined in: [baileys/src/Types/Auth.ts:7](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L7)
+Defined in: [baileys/src/Types/Auth.ts:14](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L14)
+
+A key pair whose public key is signed with the identity key.
 
 ## Type declaration
 
@@ -13,14 +15,22 @@ Defined in: [baileys/src/Types/Auth.ts:7](https://github.com/WhiskeySockets/Bail
 
 > **keyId**: `number`
 
+The key's ID.
+
 ### keyPair
 
 > **keyPair**: [`KeyPair`](/api-reference/type-aliases/KeyPair)
+
+The key pair.
 
 ### signature
 
 > **signature**: `Uint8Array`
 
+The signature of the public key.
+
 ### timestampS?
 
 > `optional` **timestampS**: `number`
+
+When the key was made, in Unix seconds.

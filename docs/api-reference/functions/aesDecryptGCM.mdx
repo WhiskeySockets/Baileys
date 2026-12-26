@@ -1,14 +1,13 @@
 ---
 title: "aesDecryptGCM"
-description: "decrypt AES 256 GCM;"
+description: "Function aesDecryptGCM in the Baileys API."
 ---
 
 > **aesDecryptGCM**(`ciphertext`, `key`, `iv`, `additionalData`): `Buffer`\<`ArrayBuffer`\>
 
-Defined in: [baileys/src/Utils/crypto.ts:64](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L64)
+Defined in: [baileys/src/Utils/crypto.ts:88](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L88)
 
-decrypt AES 256 GCM;
-where the auth tag is suffixed to the ciphertext
+Decrypts AES-256-GCM.
 
 ## Parameters
 
@@ -16,18 +15,32 @@ where the auth tag is suffixed to the ciphertext
 
 `Uint8Array`
 
+the encrypted data, followed by the authentication tag
+
 ### key
 
 `Uint8Array`
+
+the 32-byte key
 
 ### iv
 
 `Uint8Array`
 
+the initialization vector
+
 ### additionalData
 
 `Uint8Array`
 
+the data that was checked but not encrypted
+
 ## Returns
 
 `Buffer`\<`ArrayBuffer`\>
+
+the data
+
+## Throws
+
+`Error` if the data was changed or the key is wrong

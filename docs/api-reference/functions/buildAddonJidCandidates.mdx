@@ -5,7 +5,7 @@ description: "JID pairs to try, in WA Web's order (WAWebAddonEncryption.decryptA
 
 > **buildAddonJidCandidates**(`original`, `addon`): [`AddonJidPair`](/api-reference/type-aliases/AddonJidPair)[]
 
-Defined in: [baileys/src/Utils/message-addon.ts:254](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L254)
+Defined in: [baileys/src/Utils/message-addon.ts:347](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L347)
 
 JID pairs to try, in WA Web's order (`WAWebAddonEncryption.decryptAddOn`):
 LID/LID, PN/PN, the forms as stored, then the mixed pairs WA logs as
@@ -18,10 +18,16 @@ hosted JIDs still get a chance.
 
 [`AddonJidForms`](/api-reference/type-aliases/AddonJidForms)
 
+who wrote the message the addon belongs to
+
 ### addon
 
 [`AddonJidForms`](/api-reference/type-aliases/AddonJidForms)
 
+who wrote the addon
+
 ## Returns
 
 [`AddonJidPair`](/api-reference/type-aliases/AddonJidPair)[]
+
+the pairs, without duplicates

@@ -1,8 +1,11 @@
 ---
 title: "WACallUpdateType"
-description: "Type Alias WACallUpdateType in the Baileys API."
+description: "What happened to a call."
 ---
 
 > **WACallUpdateType**: `"offer"` \| `"ringing"` \| `"preaccept"` \| `"transport"` \| `"relaylatency"` \| `"timeout"` \| `"reject"` \| `"accept"` \| `"terminate"`
 
-Defined in: [baileys/src/Types/Call.ts:3](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Call.ts#L3)
+Defined in: [baileys/src/Types/Call.ts:7](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Call.ts#L7)
+
+What happened to a call. A call starts with `'offer'` and ends with `'accept'`, `'reject'`, `'timeout'` or
+`'terminate'`. The rest are steps in between.

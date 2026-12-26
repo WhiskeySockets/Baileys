@@ -1,11 +1,13 @@
 ---
 title: "ProductBase"
-description: "Type Alias ProductBase in the Baileys API."
+description: "What new and existing products have in common."
 ---
 
 > **ProductBase**: `object`
 
-Defined in: [baileys/src/Types/Product.ts:30](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L30)
+Defined in: [baileys/src/Types/Product.ts:58](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L58)
+
+What new and existing products have in common.
 
 ## Type declaration
 
@@ -13,26 +15,40 @@ Defined in: [baileys/src/Types/Product.ts:30](https://github.com/WhiskeySockets/
 
 > **currency**: `string`
 
+The currency's code, for example `'EUR'`.
+
 ### description
 
 > **description**: `string`
+
+The product's description.
 
 ### isHidden?
 
 > `optional` **isHidden**: `boolean`
 
+Whether customers can't see the product.
+
 ### name
 
 > **name**: `string`
+
+The product's name.
 
 ### price
 
 > **price**: `number`
 
+The price times 1000: `6500` is 6.50.
+
 ### retailerId?
 
 > `optional` **retailerId**: `string`
 
+Your own ID for the product, such as an SKU.
+
 ### url?
 
 > `optional` **url**: `string`
+
+A link to the product on your site.

@@ -1,0 +1,633 @@
+---
+title: "WASocketMessages"
+description: "Sending messages, receipts and media, and asking the phone for messages."
+---
+
+> **WASocketMessages**: `object`
+
+Defined in: [baileys/src/Types/WASocket/messages.ts:36](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/messages.ts#L36)
+
+Sending messages, receipts and media, and asking the phone for messages.
+
+## Type declaration
+
+### downloadContentFromMessage()
+
+> **downloadContentFromMessage**: (`message`, `type`, `opts`?) => `Promise`\<`Transform`\>
+
+Downloads and decrypts media from its keys, for example those of a quoted message.
+
+#### Parameters
+
+##### message
+
+[`DownloadableMessage`](/api-reference/type-aliases/DownloadableMessage)
+
+the media key and where to download from
+
+##### type
+
+[`MediaType`](/api-reference/type-aliases/MediaType)
+
+the kind of media, which decides how it is decrypted
+
+##### opts?
+
+[`MediaDownloadOptions`](/api-reference/type-aliases/MediaDownloadOptions)
+
+a byte range, and request options
+
+#### Returns
+
+`Promise`\<`Transform`\>
+
+a stream of the file
+
+### downloadMediaMessage()
+
+> **downloadMediaMessage**: \<`Type`\>(`message`, `type`, `options`, `ctx`?) => `Promise`\<`Type` *extends* `"buffer"` ? `Buffer` : `Transform`\>
+
+Downloads and decrypts the media of a message, using the media server WhatsApp picked for this
+connection.
+
+#### Type Parameters
+
+• **Type** *extends* `"buffer"` \| `"stream"`
+
+#### Parameters
+
+##### message
+
+[`WAMessage`](/api-reference/type-aliases/WAMessage)
+
+the message with the media
+
+##### type
+
+`Type`
+
+`'buffer'` for the whole file in memory, `'stream'` for large files
+
+##### options
+
+[`MediaDownloadOptions`](/api-reference/type-aliases/MediaDownloadOptions)
+
+a byte range, and request options
+
+##### ctx?
+
+[`DownloadMediaMessageContext`](/api-reference/type-aliases/DownloadMediaMessageContext)
+
+pass a `reuploadRequest` to have the phone upload expired media again
+
+#### Returns
+
+`Promise`\<`Type` *extends* `"buffer"` ? `Buffer` : `Transform`\>
+
+the file, as a `Buffer` or a readable stream
+
+#### Example
+
+```ts
+const image = await sock.downloadMediaMessage(message, 'buffer', {})
+```
+
+#### See
+
+https://baileys.wiki/messaging/media-messages
+
+### fetchMessageHistory()
+
+> **fetchMessageHistory**: (`count`, `oldestMsgKey`, `oldestMsgTimestamp`) => `Promise`\<`string`\>
+
+Asks the phone for older messages of a chat. They arrive later in `messaging-history.set`, with
+the sync type `ON_DEMAND`.
+
+#### Parameters
+
+##### count
+
+`number`
+
+how many messages to ask for; WhatsApp Web asks for 50
+
+##### oldestMsgKey
+
+[`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
+
+the key of the oldest message you have in the chat
+
+##### oldestMsgTimestamp
+
+when that message was sent, in **milliseconds**
+
+`number` | `Long`
+
+#### Returns
+
+`Promise`\<`string`\>
+
+the ID of the request
+
+#### See
+
+https://baileys.wiki/advanced/history-sync
+
+### fetchRecentConversations()
+
+> **fetchRecentConversations**: (`conversationCount`?, `messagesPerConversation`?) => `Promise`\<`string`\>
+
+Asks the phone for its most recent chats and their latest messages. They arrive later in
+`messaging-history.set`, with the sync type `RECENT_CONVERSATIONS_ON_DEMAND`.
+
+#### Parameters
+
+##### conversationCount?
+
+`number`
+
+how many chats; 10 by default
+
+##### messagesPerConversation?
+
+`number`
+
+how many messages of each chat; 10 by default
+
+#### Returns
+
+`Promise`\<`string`\>
+
+the ID of the request
+
+#### Throws
+
+`Boom` 400 if a count isn't above 0
+
+### getMediaHost()
+
+> **getMediaHost**: () => `string`
+
+The media server WhatsApp picked for this connection.
+
+#### Returns
+
+`string`
+
+the host name
+
+### getMediaUrl()
+
+> **getMediaUrl**: (`directPath`) => `string`
+
+Builds a download URL on this connection's media server.
+
+#### Parameters
+
+##### directPath
+
+`string`
+
+the `directPath` of a media message
+
+#### Returns
+
+`string`
+
+the full URL; the file behind it is still encrypted
+
+### importGroupHistoryBundle()
+
+> **importGroupHistoryBundle**: (`message`) => `Promise`\<[`WAMessage`](/api-reference/type-aliases/WAMessage)[]\>
+
+Downloads a group history someone sent you and emits its messages in `messaging-history.set`.
+Needed only when `autoImportGroupHistory` is off.
+
+#### Parameters
+
+##### message
+
+[`WAMessage`](/api-reference/type-aliases/WAMessage)
+
+the message with the `messageHistoryBundle`
+
+#### Returns
+
+`Promise`\<[`WAMessage`](/api-reference/type-aliases/WAMessage)[]\>
+
+the imported messages
+
+#### Throws
+
+`Boom` 400 if it isn't a bundle someone else sent to a group, 403 if it isn't for you, and
+410 if it is older than 14 days
+
+### markPlayed()
+
+> **markPlayed**: (`key`) => `Promise`\<`void`\>
+
+Marks a received message as played. Groups see playback, channels never do, and other chats follow your read receipt setting.
+
+#### Parameters
+
+##### key
+
+[`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
+
+the received message, including the author for groups and statuses
+
+#### Returns
+
+`Promise`\<`void`\>
+
+#### See
+
+https://baileys.wiki/messaging/receipts
+
+### readMessages()
+
+> **readMessages**: (`keys`, `options`?) => `Promise`\<`void`\>
+
+Marks messages as read. By default all chats follow your read receipt setting.
+
+#### Parameters
+
+##### keys
+
+[`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)[]
+
+the keys of the messages; they can come from different chats
+
+##### options?
+
+set `perChat` for trusted chats to share group reads even with receipts off and keep channel and announcement reads private
+
+###### perChat?
+
+`boolean`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+#### Example
+
+```ts
+await sock.readMessages([message.key])
+```
+
+#### See
+
+https://baileys.wiki/messaging/receipts
+
+### refreshMediaConn()
+
+> **refreshMediaConn**: (`forceGet`?) => `Promise`\<[`MediaConnInfo`](/api-reference/type-aliases/MediaConnInfo)\>
+
+Gets the media servers and the token to upload with. The answer is reused until it expires.
+
+#### Parameters
+
+##### forceGet?
+
+`boolean`
+
+ask WhatsApp again even if the last answer is still valid
+
+#### Returns
+
+`Promise`\<[`MediaConnInfo`](/api-reference/type-aliases/MediaConnInfo)\>
+
+the servers, the token and how long both last
+
+### relayMessage()
+
+> **relayMessage**: (`jid`, `message`, `options`) => `Promise`\<`string`\>
+
+Sends a message you built as protobuf. Unlike [sendMessage()](/api-reference/type-aliases/WASocketMessages#sendmessage),
+it does not build the content, and does not emit the message in `messages.upsert`.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the chat to send to
+
+##### message
+
+`proto.IMessage`
+
+the message content
+
+##### options
+
+[`MessageRelayOptions`](/api-reference/type-aliases/MessageRelayOptions)
+
+the message ID, extra stanza attributes and nodes, and device options
+
+#### Returns
+
+`Promise`\<`string`\>
+
+the ID of the sent message
+
+### requestPlaceholderResend()
+
+> **requestPlaceholderResend**: (`messageKey`, `msgData`?) => `Promise`\<`string` \| `undefined`\>
+
+Asks the phone to send a message this device couldn't decrypt. Baileys does this on its own
+unless `enableAutoPlaceholderResend` is off. The message arrives in `messages.upsert`, with the
+request's ID as `requestId`.
+
+#### Parameters
+
+##### messageKey
+
+[`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
+
+the key of the missing message
+
+##### msgData?
+
+`Partial`\<[`WAMessage`](/api-reference/type-aliases/WAMessage)\>
+
+what is already known about the message, merged into the answer
+
+#### Returns
+
+`Promise`\<`string` \| `undefined`\>
+
+the ID of the request, `'RESOLVED'` if the message arrived before it was sent, or `undefined`
+if one is already pending
+
+### sendGroupHistory()
+
+> **sendGroupHistory**: (`groupJid`, `receivers`, `messages`, `options`?) => `Promise`\<[`SendGroupHistoryResult`](/api-reference/type-aliases/SendGroupHistoryResult)\>
+
+Sends recent group messages to new members, like "Send message history" in WhatsApp. Pass the
+messages you have: Baileys keeps none. It picks the ones WhatsApp shares (at most 100, from the
+last 30 days) and tells the group.
+
+Only admins can send history, unless the group allows every member to
+(`memberShareGroupHistoryMode`). Baileys doesn't remember who already got it.
+
+#### Parameters
+
+##### groupJid
+
+`string`
+
+the group
+
+##### receivers
+
+`string`[]
+
+the members to send the history to
+
+##### messages
+
+[`WAMessage`](/api-reference/type-aliases/WAMessage)[]
+
+the group's messages
+
+##### options?
+
+[`SendGroupHistoryOptions`](/api-reference/type-aliases/SendGroupHistoryOptions)
+
+limits, pinned messages and whether to tell the group
+
+#### Returns
+
+`Promise`\<[`SendGroupHistoryResult`](/api-reference/type-aliases/SendGroupHistoryResult)\>
+
+the messages sent for the history and the notice
+
+### sendMessage()
+
+> **sendMessage**: (`jid`, `content`, `options`?) => `Promise`\<[`WAMessage`](/api-reference/type-aliases/WAMessage) \| `undefined`\>
+
+Sends any kind of message: text, media, polls, reactions, edits, deletes and more. See
+[AnyMessageContent](/api-reference/type-aliases/AnyMessageContent) for every kind.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the chat to send to: a user, group, channel or `status@broadcast`
+
+##### content
+
+[`AnyMessageContent`](/api-reference/type-aliases/AnyMessageContent)
+
+what to send
+
+##### options?
+
+[`MiscMessageGenerationOptions`](/api-reference/type-aliases/MiscMessageGenerationOptions)
+
+quoting, disappearing messages, scheduling and other send options
+
+#### Returns
+
+`Promise`\<[`WAMessage`](/api-reference/type-aliases/WAMessage) \| `undefined`\>
+
+the sent message, or `undefined` when `content` only changes the chat's disappearing messages.
+Keep it if you want to quote, edit or delete it later
+
+#### Throws
+
+`Boom` 400 for content that can't be sent to this chat
+
+#### Example
+
+```ts
+await sock.sendMessage(jid, { text: 'Hello!' })
+await sock.sendMessage(jid, { text: 'A reply' }, { quoted: message })
+await sock.sendMessage(jid, { image: { url: './photo.jpg' }, caption: 'A photo' })
+```
+
+#### See
+
+https://baileys.wiki/messaging/sending-messages
+
+### sendReceipt()
+
+> **sendReceipt**: (`jid`, `participant`, `messageIds`, `type`, `receiptClass`?) => `Promise`\<`void`\>
+
+Sends one receipt. Prefer [sendReceipts()](/api-reference/type-aliases/WASocketMessages#sendreceipts), which works
+out the arguments from the message keys.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the chat the messages are in
+
+##### participant
+
+who sent the messages, in groups and statuses
+
+`string` | `undefined`
+
+##### messageIds
+
+`string`[]
+
+the IDs of the messages
+
+##### type
+
+[`MessageReceiptType`](/api-reference/type-aliases/MessageReceiptType)
+
+the kind of receipt; `undefined` means delivered
+
+##### receiptClass?
+
+`"status"`
+
+`'status'` for receipts of statuses
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### sendReceipts()
+
+> **sendReceipts**: (`keys`, `type`) => `Promise`\<`void`\>
+
+Sends receipts for messages in any number of chats, grouped the way WhatsApp expects. Your own
+messages are skipped.
+
+#### Parameters
+
+##### keys
+
+[`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)[]
+
+the keys of the messages
+
+##### type
+
+[`MessageReceiptType`](/api-reference/type-aliases/MessageReceiptType)
+
+the kind of receipt; `undefined` means delivered
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### star()
+
+> **star**: (`jid`, `messages`, `star`) => `Promise`\<`void`\>
+
+Stars or unstars messages.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the chat the messages are in
+
+##### messages
+
+[`StarredMessageKey`](/api-reference/type-aliases/StarredMessageKey)[]
+
+the messages to change
+
+##### star
+
+`boolean`
+
+`true` to star them, `false` to remove the star
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### unscheduleMessage()
+
+> **unscheduleMessage**: (`jid`, `key`) => `Promise`\<`void`\>
+
+Cancels a message you scheduled with this socket, before it is posted.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the chat the message was scheduled in
+
+##### key
+
+[`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
+
+the key `sendMessage()` returned for it
+
+#### Returns
+
+`Promise`\<`void`\>
+
+#### Throws
+
+`Boom` 404 if this socket didn't schedule the message, or it was already posted or cancelled
+
+### updateMediaMessage()
+
+> **updateMediaMessage**: (`message`) => `Promise`\<[`WAMessage`](/api-reference/type-aliases/WAMessage)\>
+
+Asks the phone to upload expired media again. Changes the message's media URL in place and
+emits it in `messages.update`.
+
+#### Parameters
+
+##### message
+
+[`WAMessage`](/api-reference/type-aliases/WAMessage)
+
+the message whose media can't be downloaded any more
+
+#### Returns
+
+`Promise`\<[`WAMessage`](/api-reference/type-aliases/WAMessage)\>
+
+the same message, with the new URL
+
+#### Throws
+
+`Boom` if the phone no longer has the media
+
+### waUploadToServer
+
+> **waUploadToServer**: [`WAMediaUploadFunction`](/api-reference/type-aliases/WAMediaUploadFunction)
+
+Uploads an encrypted file to WhatsApp's media servers. `sendMessage()` does this for you.
+
+#### Param
+
+the path of the encrypted file
+
+#### Param
+
+its base64 SHA-256, the kind of media and a timeout
+
+#### Returns
+
+where the file can be downloaded from
+
+#### Throws
+
+`Boom` 500 when no server accepts the upload
+
+## See
+
+https://baileys.wiki/messaging/sending-messages

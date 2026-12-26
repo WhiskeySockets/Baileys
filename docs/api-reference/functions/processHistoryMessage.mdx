@@ -1,11 +1,13 @@
 ---
 title: "processHistoryMessage"
-description: "Function processHistoryMessage in the Baileys API."
+description: "Sorts a part of the chat history into chats, contacts and messages."
 ---
 
 > **processHistoryMessage**(`item`, `logger`?): `object`
 
-Defined in: [baileys/src/Utils/history.ts:51](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/history.ts#L51)
+Defined in: [baileys/src/Utils/history.ts:211](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/history.ts#L211)
+
+Sorts a part of the chat history into chats, contacts and messages.
 
 ## Parameters
 
@@ -13,13 +15,19 @@ Defined in: [baileys/src/Utils/history.ts:51](https://github.com/WhiskeySockets/
 
 `IHistorySync`
 
+the history
+
 ### logger?
 
 `ILogger`
 
+gets the progress
+
 ## Returns
 
 `object`
+
+what `messaging-history.set` emits
 
 ### chats
 
@@ -44,6 +52,10 @@ Defined in: [baileys/src/Utils/history.ts:51](https://github.com/WhiskeySockets/
 ### progress
 
 > **progress**: `undefined` \| `null` \| `number` = `item.progress`
+
+### statuses?
+
+> `optional` **statuses**: [`WAMessage`](/api-reference/type-aliases/WAMessage)[]
 
 ### syncType
 

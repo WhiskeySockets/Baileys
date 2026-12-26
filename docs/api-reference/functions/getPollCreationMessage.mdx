@@ -1,0 +1,24 @@
+---
+title: "getPollCreationMessage"
+description: "Finds the poll in a message, in any of WhatsApp's poll versions."
+---
+
+> **getPollCreationMessage**(`message`): `undefined` \| `IPollCreationMessage`
+
+Defined in: [baileys/src/Utils/messages.ts:1785](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1785)
+
+Finds the poll in a message, in any of WhatsApp's poll versions.
+
+## Parameters
+
+### message
+
+the content
+
+`undefined` | `null` | `IMessage`
+
+## Returns
+
+`undefined` \| `IPollCreationMessage`
+
+the poll, or `undefined` if there is none

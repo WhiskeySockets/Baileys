@@ -1,13 +1,13 @@
 ---
 title: "validateUsername"
-description: "Checks a username the way WhatsApp Web does before it is sent."
+description: "Checks a username like WhatsApp Web does before sending it."
 ---
 
 > **validateUsername**(`username`): `undefined` \| [`UsernameValidationError`](/api-reference/type-aliases/UsernameValidationError)
 
-Defined in: [baileys/src/Utils/username.ts:37](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/username.ts#L37)
+Defined in: [baileys/src/Utils/username.ts:43](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/username.ts#L43)
 
-Checks a username the way WhatsApp Web does before it is sent. Returns the first rule it breaks, if any
+Checks a username like WhatsApp Web does before sending it.
 
 ## Parameters
 
@@ -15,6 +15,10 @@ Checks a username the way WhatsApp Web does before it is sent. Returns the first
 
 `string`
 
+the username, without `@`
+
 ## Returns
 
 `undefined` \| [`UsernameValidationError`](/api-reference/type-aliases/UsernameValidationError)
+
+the first rule it breaks, or `undefined` if it is fine

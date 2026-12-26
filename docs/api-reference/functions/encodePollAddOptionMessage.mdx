@@ -1,18 +1,24 @@
 ---
 title: "encodePollAddOptionMessage"
-description: "Function encodePollAddOptionMessage in the Baileys API."
+description: "Encodes an option added to a poll as a protobuf."
 ---
 
-> **encodePollAddOptionMessage**(`__namedParameters`): `Buffer`\<`ArrayBuffer`\>
+> **encodePollAddOptionMessage**(`message`): `Buffer`\<`ArrayBuffer`\>
 
-Defined in: [baileys/src/Utils/group-history.ts:79](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L79)
+Defined in: [baileys/src/Utils/group-history.ts:108](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L108)
+
+Encodes an option added to a poll as a protobuf.
 
 ## Parameters
 
-### \_\_namedParameters
+### message
 
 [`PollAddOptionMessage`](/api-reference/type-aliases/PollAddOptionMessage)
+
+the added option
 
 ## Returns
 
 `Buffer`\<`ArrayBuffer`\>
+
+the bytes

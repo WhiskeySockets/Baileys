@@ -5,7 +5,7 @@ description: "A username learned for a user."
 
 > **UsernameUpdate**: `object`
 
-Defined in: [baileys/src/Types/Username.ts:32](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Username.ts#L32)
+Defined in: [baileys/src/Types/Username.ts:43](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Username.ts#L43)
 
 A username learned for a user. `username: null` means the user removed it;
 `undefined` or an empty `id` means there is nothing to learn
@@ -16,6 +16,10 @@ A username learned for a user. `username: null` means the user removed it;
 
 > **id**: `string` \| `null` \| `undefined`
 
+The JID of the person.
+
 ### username
 
 > **username**: `string` \| `null` \| `undefined`
+
+The username without `@`.

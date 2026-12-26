@@ -1,0 +1,24 @@
+---
+title: "FormOptions"
+description: "A form that opens in the chat."
+---
+
+> **FormOptions**: `object`
+
+Defined in: [baileys/src/Types/Interactive.ts:280](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L280)
+
+A form that opens in the chat. The whole form is in the message, so it needs no setup at Meta.
+
+## Type declaration
+
+### button
+
+> **button**: `string`
+
+The text on the button that opens the form.
+
+### steps
+
+> **steps**: ([`FormChoiceStep`](/api-reference/type-aliases/FormChoiceStep) \| [`FormPillStep`](/api-reference/type-aliases/FormPillStep) \| [`FormTextStep`](/api-reference/type-aliases/FormTextStep))[]
+
+The steps, 1 to 3. People see one at a time.

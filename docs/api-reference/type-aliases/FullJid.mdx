@@ -1,11 +1,13 @@
 ---
 title: "FullJid"
-description: "Type Alias FullJid in the Baileys API."
+description: "A JID in parts."
 ---
 
 > **FullJid**: [`JidWithDevice`](/api-reference/type-aliases/JidWithDevice) & `object`
 
-Defined in: [baileys/src/WABinary/jid-utils.ts:32](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L32)
+Defined in: [baileys/src/WABinary/jid-utils.ts:53](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L53)
+
+A JID in parts. See [jidDecode](/api-reference/functions/jidDecode).
 
 ## Type declaration
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/WABinary/jid-utils.ts:32](https://github.com/WhiskeySoc
 
 > `optional` **domainType**: `number`
 
+What kind of address it is. See [WAJIDDomains](/api-reference/enumerations/WAJIDDomains).
+
 ### server
 
 > **server**: [`JidServer`](/api-reference/type-aliases/JidServer)
+
+The part after the `@`.

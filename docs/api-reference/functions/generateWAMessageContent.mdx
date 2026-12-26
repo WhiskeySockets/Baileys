@@ -1,11 +1,13 @@
 ---
 title: "generateWAMessageContent"
-description: "Function generateWAMessageContent in the Baileys API."
+description: "Turns what you pass to sendMessage() into WhatsApp's own format."
 ---
 
 > **generateWAMessageContent**(`message`, `options`): `Promise`\<`Message`\>
 
-Defined in: [baileys/src/Utils/messages.ts:476](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L476)
+Defined in: [baileys/src/Utils/messages.ts:893](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L893)
+
+Turns what you pass to `sendMessage()` into WhatsApp's own format. Uploads media on the way.
 
 ## Parameters
 
@@ -13,10 +15,16 @@ Defined in: [baileys/src/Utils/messages.ts:476](https://github.com/WhiskeySocket
 
 [`AnyMessageContent`](/api-reference/type-aliases/AnyMessageContent)
 
+the content
+
 ### options
 
 [`MessageContentGenerationOptions`](/api-reference/type-aliases/MessageContentGenerationOptions)
 
+how to upload media, make link previews, and more
+
 ## Returns
 
 `Promise`\<`Message`\>
+
+the message content

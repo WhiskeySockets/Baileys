@@ -1,11 +1,13 @@
 ---
 title: "NoiseCertificateRoot"
-description: "Type Alias NoiseCertificateRoot in the Baileys API."
+description: "A key that certificates of WhatsApp's servers must be signed with."
 ---
 
 > **NoiseCertificateRoot**: `object`
 
-Defined in: [baileys/src/Types/Socket.ts:34](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L34)
+Defined in: [baileys/src/Types/Socket.ts:53](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L53)
+
+A key that certificates of WhatsApp's servers must be signed with.
 
 ## Type declaration
 
@@ -13,10 +15,10 @@ Defined in: [baileys/src/Types/Socket.ts:34](https://github.com/WhiskeySockets/B
 
 > **publicKey**: `Uint8Array`
 
-32-byte Curve25519 public key that signs the intermediate certificate
+32-byte Curve25519 public key that signs the intermediate certificate.
 
 ### serial?
 
 > `optional` **serial**: `number`
 
-serial of the root, which the intermediate names as its issuer. Defaults to 0
+Serial of the root, which the intermediate names as its issuer. Defaults to 0.

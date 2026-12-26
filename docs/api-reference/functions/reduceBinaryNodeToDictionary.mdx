@@ -1,11 +1,13 @@
 ---
 title: "reduceBinaryNodeToDictionary"
-description: "Function reduceBinaryNodeToDictionary in the Baileys API."
+description: "Turns children that each have a name and a value into an object."
 ---
 
 > **reduceBinaryNodeToDictionary**(`node`, `tag`): `object`
 
-Defined in: [baileys/src/WABinary/generic-utils.ts:73](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/generic-utils.ts#L73)
+Defined in: [baileys/src/WABinary/generic-utils.ts:142](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/generic-utils.ts#L142)
+
+Turns children that each have a name and a value into an object.
 
 ## Parameters
 
@@ -13,10 +15,16 @@ Defined in: [baileys/src/WABinary/generic-utils.ts:73](https://github.com/Whiske
 
 [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
 
+the node
+
 ### tag
 
 `string`
 
+the children's tag
+
 ## Returns
 
 `object`
+
+the values by name

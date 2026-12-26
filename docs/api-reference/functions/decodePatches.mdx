@@ -1,15 +1,19 @@
 ---
 title: "decodePatches"
-description: "Function decodePatches in the Baileys API."
+description: "Decrypts the patches of a collection in order."
 ---
 
 > **decodePatches**(`name`, `syncds`, `initial`, `getAppStateSyncKey`, `options`, `minimumVersionNumber`?, `logger`?, `validateMacs`?, `host`?): `Promise`\<\{ `mutationMap`: [`ChatMutationMap`](/api-reference/type-aliases/ChatMutationMap); `state`: [`LTHashState`](/api-reference/type-aliases/LTHashState); \}\>
 
-Defined in: [baileys/src/Utils/chat-utils.ts:553](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L553)
+Defined in: [baileys/src/Utils/chat-utils.ts:671](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L671)
+
+Decrypts the patches of a collection in order. A patch that can't be read is skipped.
 
 ## Parameters
 
 ### name
+
+the collection
 
 `"critical_unblock_low"` | `"regular_high"` | `"regular_low"` | `"critical_block"` | `"regular"`
 
@@ -17,34 +21,56 @@ Defined in: [baileys/src/Utils/chat-utils.ts:553](https://github.com/WhiskeySock
 
 `ISyncdPatch`[]
 
+the patches
+
 ### initial
 
 [`LTHashState`](/api-reference/type-aliases/LTHashState)
+
+the collection's state before them
 
 ### getAppStateSyncKey
 
 `FetchAppStateSyncKey`
 
+finds a key by its ID
+
 ### options
 
 `RequestInit`
+
+options for the downloads
 
 ### minimumVersionNumber?
 
 `number`
 
+return only the changes newer than this version
+
 ### logger?
 
 `ILogger`
+
+gets a warning for a patch that is skipped
 
 ### validateMacs?
 
 `boolean` = `true`
 
+check the signatures
+
 ### host?
 
 `string`
 
+the server to download from
+
 ## Returns
 
 `Promise`\<\{ `mutationMap`: [`ChatMutationMap`](/api-reference/type-aliases/ChatMutationMap); `state`: [`LTHashState`](/api-reference/type-aliases/LTHashState); \}\>
+
+the new state and the changes
+
+## Throws
+
+[LTHashMismatchError](/api-reference/classes/LTHashMismatchError) if the hash is wrong, or `Boom` if a key is missing

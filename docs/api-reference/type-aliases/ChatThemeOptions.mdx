@@ -1,0 +1,29 @@
+---
+title: "ChatThemeOptions"
+description: "The theme to set with sendMessage(jid, { chatTheme })."
+---
+
+> **ChatThemeOptions**: `object`
+
+Defined in: [baileys/src/Types/ChatTheme.ts:112](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/ChatTheme.ts#L112)
+
+The theme to set with `sendMessage(jid, { chatTheme })`. Give at least one of the two. The one you leave out stays
+as it is in the chat.
+
+## Type declaration
+
+### colorScheme?
+
+> `optional` **colorScheme**: [`ChatThemeColorScheme`](/api-reference/type-aliases/ChatThemeColorScheme)
+
+The colors of the message bubbles and buttons.
+
+### wallpaper?
+
+> `optional` **wallpaper**: [`ChatThemeDefaultWallpaper`](/api-reference/type-aliases/ChatThemeDefaultWallpaper) \| [`ChatThemeSolidWallpaper`](/api-reference/type-aliases/ChatThemeSolidWallpaper) \| [`ChatThemeStockWallpaper`](/api-reference/type-aliases/ChatThemeStockWallpaper) \| [`ChatThemeAnimatedWallpaper`](/api-reference/type-aliases/ChatThemeAnimatedWallpaper) \| [`ChatThemeCustomWallpaperUpload`](/api-reference/type-aliases/ChatThemeCustomWallpaperUpload)
+
+What to show behind the messages.
+
+## See
+
+https://baileys.wiki/messaging/chat-themes

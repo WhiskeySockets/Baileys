@@ -1,11 +1,13 @@
 ---
 title: "getRawMediaUploadData"
-description: "Function getRawMediaUploadData in the Baileys API."
+description: "Saves a file to a temporary folder without encrypting it, as channels need."
 ---
 
 > **getRawMediaUploadData**(`media`, `mediaType`, `logger`?): `Promise`\<\{ `fileLength`: `number`; `filePath`: `string`; `fileSha256`: `NonSharedBuffer`; \}\>
 
-Defined in: [baileys/src/Utils/messages-media.ts:61](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L61)
+Defined in: [baileys/src/Utils/messages-media.ts:88](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L88)
+
+Saves a file to a temporary folder without encrypting it, as channels need.
 
 ## Parameters
 
@@ -13,14 +15,22 @@ Defined in: [baileys/src/Utils/messages-media.ts:61](https://github.com/WhiskeyS
 
 [`WAMediaUpload`](/api-reference/type-aliases/WAMediaUpload)
 
+the file
+
 ### mediaType
 
-`"ppic"` | `"product"` | `"image"` | `"video"` | `"sticker"` | `"thumbnail-document"` | `"audio"` | `"thumbnail-image"` | `"biz-cover-photo"` | `"thumbnail-video"` | `"thumbnail-link"` | `"gif"` | `"md-app-state"` | `"md-msg-hist"` | `"document"` | `"ptt"` | `"product-catalog-image"` | `"payment-bg-image"` | `"ptv"` | `"group-history"` | `"sticker-pack"` | `"thumbnail-sticker-pack"`
+the kind of media
+
+`"ppic"` | `"product"` | `"image"` | `"video"` | `"sticker"` | `"thumbnail-document"` | `"audio"` | `"thumbnail-image"` | `"biz-cover-photo"` | `"thumbnail-video"` | `"thumbnail-link"` | `"gif"` | `"md-app-state"` | `"md-msg-hist"` | `"document"` | `"ptt"` | `"product-catalog-image"` | `"payment-bg-image"` | `"ptv"` | `"group-history"` | `"sticker-pack"` | `"thumbnail-sticker-pack"` | `"chat-wallpaper-image"`
 
 ### logger?
 
 `ILogger`
 
+gets debug messages
+
 ## Returns
 
 `Promise`\<\{ `fileLength`: `number`; `filePath`: `string`; `fileSha256`: `NonSharedBuffer`; \}\>
+
+the path, hash and size. Delete the file when you are done

@@ -1,0 +1,44 @@
+---
+title: "buildInteractiveContent"
+description: "Builds the message content for interactive."
+---
+
+> **buildInteractiveContent**(`options`, `prepareMedia`, `logger`?): `Promise`\<`IMessage`\>
+
+Defined in: [baileys/src/Utils/interactive-messages.ts:829](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L829)
+
+Builds the message content for `interactive`.
+
+With the default `copyButtonFormat: 'auto'`, this returns `{ interactiveMessage }` and 1:1 sends apply
+[patchInteractiveMessageForDevice](/api-reference/functions/patchInteractiveMessageForDevice) per device. Explicit `'offer'`, `'wrapped'` and `'interactive'`
+modes send one uniform payload to every device instead.
+
+## Parameters
+
+### options
+
+[`InteractiveMessageOptions`](/api-reference/type-aliases/InteractiveMessageOptions)
+
+what you would pass as `interactive` to `sendMessage()`
+
+### prepareMedia
+
+[`InteractiveMediaPreparer`](/api-reference/type-aliases/InteractiveMediaPreparer)
+
+uploads a file
+
+### logger?
+
+`ILogger`
+
+gets warnings
+
+## Returns
+
+`Promise`\<`IMessage`\>
+
+the message content
+
+## Throws
+
+`Boom` 400 if the options are invalid, or a named `bizMode` meets a copy button that becomes an offer card

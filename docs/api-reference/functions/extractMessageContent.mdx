@@ -1,21 +1,25 @@
 ---
 title: "extractMessageContent"
-description: "Extract the true message content from a message"
+description: "Finds the actual content of a message."
 ---
 
 > **extractMessageContent**(`content`): `undefined` \| `IMessage`
 
-Defined in: [baileys/src/Utils/messages.ts:1034](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1034)
+Defined in: [baileys/src/Utils/messages.ts:1669](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1669)
 
-Extract the true message content from a message
-Eg. extracts the inner message from a disappearing message/view once message
+Finds the actual content of a message. Takes it out of its wrappers, and turns buttons and templates with media
+into that media, and ones without into text.
 
 ## Parameters
 
 ### content
+
+the content
 
 `undefined` | `null` | `IMessage`
 
 ## Returns
 
 `undefined` \| `IMessage`
+
+the content inside

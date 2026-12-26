@@ -1,21 +1,24 @@
 ---
 title: "normalizeMessageContent"
-description: "Normalizes ephemeral, view once messages to regular message content"
+description: "Takes a message out of its wrappers, such as those of disappearing and view-once messages."
 ---
 
 > **normalizeMessageContent**(`content`): `undefined` \| `IMessage`
 
-Defined in: [baileys/src/Utils/messages.ts:995](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L995)
+Defined in: [baileys/src/Utils/messages.ts:1644](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1644)
 
-Normalizes ephemeral, view once messages to regular message content
-Eg. image messages in ephemeral messages, in view once messages etc.
+Takes a message out of its wrappers, such as those of disappearing and view-once messages.
 
 ## Parameters
 
 ### content
+
+the content
 
 `undefined` | `null` | `IMessage`
 
 ## Returns
 
 `undefined` \| `IMessage`
+
+the content inside

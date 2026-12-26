@@ -1,11 +1,13 @@
 ---
 title: "SignalRepository"
-description: "Type Alias SignalRepository in the Baileys API."
+description: "Encrypts and decrypts messages with the Signal protocol."
 ---
 
 > **SignalRepository**: `object`
 
-Defined in: [baileys/src/Types/Signal.ts:60](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L60)
+Defined in: [baileys/src/Types/Signal.ts:63](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L63)
+
+Encrypts and decrypts messages with the Signal protocol.
 
 ## Type declaration
 
@@ -16,6 +18,8 @@ Defined in: [baileys/src/Types/Signal.ts:60](https://github.com/WhiskeySockets/B
 Declare only when scoped decrypt and the full status-session lifecycle are supported.
 
 ### decryptGroupMessage()
+
+Decrypts a group message.
 
 #### Parameters
 
@@ -28,6 +32,8 @@ Declare only when scoped decrypt and the full status-session lifecycle are suppo
 `Promise`\<`Uint8Array`\<`ArrayBufferLike`\>\>
 
 ### decryptMessage()
+
+Decrypts a message sent to this device alone.
 
 #### Parameters
 
@@ -59,6 +65,8 @@ Omitted scope clears both stores; an explicit scope clears only that store. Impl
 
 ### encryptGroupMessage()
 
+Encrypts a message for a group, and returns the group key that devices without it need.
+
 #### Parameters
 
 ##### opts
@@ -70,6 +78,8 @@ Omitted scope clears both stores; an explicit scope clears only that store. Impl
 `Promise`\<\{ `ciphertext`: `Uint8Array`; `senderKeyDistributionMessage`: `Uint8Array`; \}\>
 
 ### encryptMessage()
+
+Encrypts a message for one device. `type` is `'pkmsg'` when the message starts the session.
 
 #### Parameters
 
@@ -83,6 +93,8 @@ Omitted scope clears both stores; an explicit scope clears only that store. Impl
 
 ### getSenderKeyDistributionMessage()
 
+Makes the message that carries this device's key for a group.
+
 #### Parameters
 
 ##### opts
@@ -94,6 +106,8 @@ Omitted scope clears both stores; an explicit scope clears only that store. Impl
 `Promise`\<`Uint8Array`\<`ArrayBufferLike`\>\>
 
 ### getSessionInfo()
+
+Reads the base key and registration ID of a session, or `null` if there is no session.
 
 #### Parameters
 
@@ -107,6 +121,8 @@ Omitted scope clears both stores; an explicit scope clears only that store. Impl
 
 ### hasSenderKey()
 
+Tells whether there is a key for a sender in a group.
+
 #### Parameters
 
 ##### opts
@@ -118,6 +134,8 @@ Omitted scope clears both stores; an explicit scope clears only that store. Impl
 `Promise`\<`boolean`\>
 
 ### injectE2ESession()
+
+Starts a session from the keys of another device.
 
 #### Parameters
 
@@ -131,6 +149,8 @@ Omitted scope clears both stores; an explicit scope clears only that store. Impl
 
 ### jidToSignalProtocolAddress()
 
+Turns a device's JID into its Signal address.
+
 #### Parameters
 
 ##### jid
@@ -142,6 +162,8 @@ Omitted scope clears both stores; an explicit scope clears only that store. Impl
 `string`
 
 ### migrateSession()
+
+Moves sessions from a phone number to the LID of the same person.
 
 #### Parameters
 
@@ -157,7 +179,23 @@ Omitted scope clears both stores; an explicit scope clears only that store. Impl
 
 `Promise`\<\{ `migrated`: `number`; `skipped`: `number`; `total`: `number`; \}\>
 
+### pnsWithSession()?
+
+Which of these phone numbers may have a session `migrateSession` can move. Without it, every new pair is tried.
+
+#### Parameters
+
+##### pns
+
+`string`[]
+
+#### Returns
+
+`Promise`\<`string`[]\>
+
 ### processSenderKeyDistributionMessage()
+
+Saves the group key another device sent.
 
 #### Parameters
 
@@ -172,6 +210,8 @@ Omitted scope clears both stores; an explicit scope clears only that store. Impl
 ### validateSession()
 
 #### Call Signature
+
+Tells whether there is a session that works, and why not if there isn't.
 
 ##### Parameters
 

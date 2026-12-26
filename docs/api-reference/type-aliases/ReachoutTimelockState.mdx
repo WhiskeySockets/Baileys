@@ -1,11 +1,13 @@
 ---
 title: "ReachoutTimelockState"
-description: "Type Alias ReachoutTimelockState in the Baileys API."
+description: "A restriction that stops the account from messaging people it hasn't chatted with."
 ---
 
 > **ReachoutTimelockState**: `object`
 
-Defined in: [baileys/src/Types/State.ts:67](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L67)
+Defined in: [baileys/src/Types/State.ts:87](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L87)
+
+A restriction that stops the account from messaging people it hasn't chatted with.
 
 ## Type declaration
 
@@ -13,10 +15,16 @@ Defined in: [baileys/src/Types/State.ts:67](https://github.com/WhiskeySockets/Ba
 
 > `optional` **enforcementType**: [`ReachoutTimelockEnforcementType`](/api-reference/enumerations/ReachoutTimelockEnforcementType)
 
+Why the account was restricted.
+
 ### isActive?
 
 > `optional` **isActive**: `boolean`
 
+Whether the restriction is on.
+
 ### timeEnforcementEnds?
 
 > `optional` **timeEnforcementEnds**: `Date`
+
+When the restriction ends.

@@ -1,11 +1,13 @@
 ---
 title: "downloadHistory"
-description: "Function downloadHistory in the Baileys API."
+description: "Downloads a part of the chat history."
 ---
 
-> **downloadHistory**(`msg`, `options`, `host`?): `Promise`\<`HistorySync`\>
+> **downloadHistory**(`msg`, `options`, `host`?, `maxInflatedBytes`?): `Promise`\<`HistorySync`\>
 
-Defined in: [baileys/src/Utils/history.ts:33](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/history.ts#L33)
+Defined in: [baileys/src/Utils/history.ts:141](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/history.ts#L141)
+
+Downloads a part of the chat history.
 
 ## Parameters
 
@@ -13,14 +15,32 @@ Defined in: [baileys/src/Utils/history.ts:33](https://github.com/WhiskeySockets/
 
 `IHistorySyncNotification`
 
+the notification from the phone
+
 ### options
 
 `RequestInit`
+
+options for the download
 
 ### host?
 
 `string`
 
+the server to download from, `sock.getMediaHost()`
+
+### maxInflatedBytes?
+
+`number` = `HISTORY_MAX_INFLATED_BYTES`
+
+the most bytes to unpack, [HISTORY\_MAX\_INFLATED\_BYTES](/api-reference/variables/HISTORY_MAX_INFLATED_BYTES) by default
+
 ## Returns
 
 `Promise`\<`HistorySync`\>
+
+the history, decrypted and decoded
+
+## Throws
+
+`Boom` 413 if the part unpacks beyond the limit

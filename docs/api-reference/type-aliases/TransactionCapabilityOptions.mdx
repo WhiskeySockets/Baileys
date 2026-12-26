@@ -1,11 +1,13 @@
 ---
 title: "TransactionCapabilityOptions"
-description: "Type Alias TransactionCapabilityOptions in the Baileys API."
+description: "How often a transaction is saved again when the store fails."
 ---
 
 > **TransactionCapabilityOptions**: `object`
 
-Defined in: [baileys/src/Types/Auth.ts:217](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L217)
+Defined in: [baileys/src/Types/Auth.ts:316](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L316)
+
+How often a transaction is saved again when the store fails.
 
 ## Type declaration
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/Types/Auth.ts:217](https://github.com/WhiskeySockets/Ba
 
 > **delayBetweenTriesMs**: `number`
 
+How long to wait between tries, in milliseconds.
+
 ### maxCommitRetries
 
 > **maxCommitRetries**: `number`
+
+How many times to try saving.

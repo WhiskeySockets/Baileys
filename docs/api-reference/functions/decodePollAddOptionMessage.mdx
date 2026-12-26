@@ -1,11 +1,13 @@
 ---
 title: "decodePollAddOptionMessage"
-description: "Function decodePollAddOptionMessage in the Baileys API."
+description: "Decodes an option added to a poll."
 ---
 
 > **decodePollAddOptionMessage**(`bytes`): [`PollAddOptionMessage`](/api-reference/type-aliases/PollAddOptionMessage)
 
-Defined in: [baileys/src/Utils/group-history.ts:173](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L173)
+Defined in: [baileys/src/Utils/group-history.ts:219](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L219)
+
+Decodes an option added to a poll.
 
 ## Parameters
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/Utils/group-history.ts:173](https://github.com/WhiskeyS
 
 `Uint8Array`
 
+the protobuf
+
 ## Returns
 
 [`PollAddOptionMessage`](/api-reference/type-aliases/PollAddOptionMessage)
+
+the added option

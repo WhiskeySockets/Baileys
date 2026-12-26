@@ -1,0 +1,594 @@
+---
+title: "WASocketAccount"
+description: "Your own profile, username and privacy settings."
+---
+
+> **WASocketAccount**: `object`
+
+Defined in: [baileys/src/Types/WASocket/account.ts:21](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/account.ts#L21)
+
+Your own profile, username and privacy settings.
+
+## Type declaration
+
+### checkUsernameAvailability()
+
+> **checkUsernameAvailability**: (`username`) => `Promise`\<[`UsernameAvailability`](/api-reference/type-aliases/UsernameAvailability)\>
+
+Checks whether you can take a username.
+
+#### Parameters
+
+##### username
+
+`string`
+
+the username, with or without `@`
+
+#### Returns
+
+`Promise`\<[`UsernameAvailability`](/api-reference/type-aliases/UsernameAvailability)\>
+
+whether it is free, and suggestions if it isn't
+
+#### Throws
+
+`Boom` 400 if it isn't a valid username
+
+### fetchAccountDisclosures()
+
+> **fetchAccountDisclosures**: () => `Promise`\<[`AccountDisclosure`](/api-reference/type-aliases/AccountDisclosure)[]\>
+
+Lists WhatsApp's own notices that apply to the account, such as new terms, and how far each got. It only reads
+them: it doesn't accept or dismiss anything.
+
+#### Returns
+
+`Promise`\<[`AccountDisclosure`](/api-reference/type-aliases/AccountDisclosure)[]\>
+
+the notices
+
+### fetchDefaultDisappearingMode()
+
+> **fetchDefaultDisappearingMode**: () => `Promise`\<\{ `duration`: `number`; `timestamp`: `number`; \}\>
+
+Asks WhatsApp how long messages last in new chats. Also saves the answer in the credentials, as
+`accountSettings.defaultDisappearingMode`. Baileys does this on its own when another device changes it.
+
+#### Returns
+
+`Promise`\<\{ `duration`: `number`; `timestamp`: `number`; \}\>
+
+the timer in seconds, `0` for off, and when it was set, in Unix seconds
+
+### fetchPrivacyExceptions()
+
+> **fetchPrivacyExceptions**: (`category`) => `Promise`\<[`PrivacyExceptions`](/api-reference/type-aliases/PrivacyExceptions)\>
+
+Lists the people a privacy setting leaves out with "My contacts except…". The list exists even while the
+setting has another value.
+
+#### Parameters
+
+##### category
+
+[`WAPrivacyExceptionCategory`](/api-reference/type-aliases/WAPrivacyExceptionCategory)
+
+the setting: `'last'` for last seen, `'profile'` for your picture, `'status'` for your About,
+`'groupadd'` for who can add you to groups
+
+#### Returns
+
+`Promise`\<[`PrivacyExceptions`](/api-reference/type-aliases/PrivacyExceptions)\>
+
+the list. Pass it to `updatePrivacyExceptions()` to change it
+
+#### Example
+
+```ts
+const { users } = await sock.fetchPrivacyExceptions('last')
+console.log(users.map(user => user.id))
+```
+
+### fetchPrivacySettings()
+
+> **fetchPrivacySettings**: (`force`?) => `Promise`\<\{\}\>
+
+Reads all your privacy settings. The answer is reused until you ask again with `force`.
+
+#### Parameters
+
+##### force?
+
+`boolean`
+
+ask WhatsApp even if the settings were read before
+
+#### Returns
+
+`Promise`\<\{\}\>
+
+the settings by WhatsApp's names: `last`, `online`, `profile`, `status`, `readreceipts`, `groupadd`,
+`calladd`, `messages` and others
+
+### getUsername()
+
+> **getUsername**: () => `Promise`\<[`UsernameInfo`](/api-reference/type-aliases/UsernameInfo)\>
+
+Reads your own username.
+
+#### Returns
+
+`Promise`\<[`UsernameInfo`](/api-reference/type-aliases/UsernameInfo)\>
+
+the username, whether it is active or only reserved, and its key; all `null` if you have none
+
+#### See
+
+https://baileys.wiki/features/usernames
+
+### removeProfilePicture()
+
+> **removeProfilePicture**: (`jid`) => `Promise`\<`void`\>
+
+Removes your profile picture, or a group's.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+your own JID, or the group
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### removeUsername()
+
+> **removeUsername**: () => `Promise`\<`void`\>
+
+Removes your username.
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### removeUsernameKey()
+
+> **removeUsernameKey**: () => `Promise`\<`void`\>
+
+Removes the username key, so anyone with your username can start a chat with you.
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### setUsername()
+
+> **setUsername**: (`username`) => `Promise`\<`void`\>
+
+Sets or changes your username.
+
+#### Parameters
+
+##### username
+
+`string`
+
+the username, with or without `@`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+#### Throws
+
+`Boom` 400 if it isn't a valid username, or with a [UsernameErrorCode](/api-reference/enumerations/UsernameErrorCode) when WhatsApp refuses it
+
+### setUsernameKey()
+
+> **setUsernameKey**: (`key`) => `Promise`\<`void`\>
+
+Sets the key people must enter to start a chat with you by username.
+
+#### Parameters
+
+##### key
+
+`string`
+
+4 digits, or 6 uppercase letters and digits
+
+#### Returns
+
+`Promise`\<`void`\>
+
+#### Throws
+
+`Boom` 400 if the key has another format
+
+### updateCallPrivacy()
+
+> **updateCallPrivacy**: (`value`) => `Promise`\<`void`\>
+
+Sets who can call you.
+
+#### Parameters
+
+##### value
+
+[`WAPrivacyCallValue`](/api-reference/type-aliases/WAPrivacyCallValue)
+
+`'all'` for everyone, `'known'` to silence unknown callers
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### updateDefaultDisappearingMode()
+
+> **updateDefaultDisappearingMode**: (`duration`) => `Promise`\<`void`\>
+
+Sets how long messages last in new chats.
+
+#### Parameters
+
+##### duration
+
+`number`
+
+in seconds, for example `604800` for 7 days; `0` turns it off
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### updateDisableLinkPreviewsPrivacy()
+
+> **updateDisableLinkPreviewsPrivacy**: (`isPreviewsDisabled`) => `Promise`\<`void`\>
+
+Turns WhatsApp's link previews setting off or on for the account. It doesn't change the previews
+Baileys makes when you send a link.
+
+#### Parameters
+
+##### isPreviewsDisabled
+
+`boolean`
+
+`true` to turn previews off
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### updateGroupsAddPrivacy()
+
+> **updateGroupsAddPrivacy**: (`value`) => `Promise`\<`void`\>
+
+Sets who can add you to groups.
+
+#### Parameters
+
+##### value
+
+[`WAPrivacyGroupAddValue`](/api-reference/type-aliases/WAPrivacyGroupAddValue)
+
+who can add you; `'contact_blacklist'` means your contacts except the ones you excluded
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### updateLastSeenPrivacy()
+
+> **updateLastSeenPrivacy**: (`value`) => `Promise`\<`void`\>
+
+Sets who sees when you were last online.
+
+#### Parameters
+
+##### value
+
+[`WAPrivacyValue`](/api-reference/type-aliases/WAPrivacyValue)
+
+who can see it; `'contact_blacklist'` means your contacts except the ones you excluded
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### updateMessagesPrivacy()
+
+> **updateMessagesPrivacy**: (`value`) => `Promise`\<`void`\>
+
+Sets who can start a chat with you.
+
+#### Parameters
+
+##### value
+
+[`WAPrivacyMessagesValue`](/api-reference/type-aliases/WAPrivacyMessagesValue)
+
+`'all'` for everyone, `'contacts'` for your contacts only
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### updateOnlinePrivacy()
+
+> **updateOnlinePrivacy**: (`value`) => `Promise`\<`void`\>
+
+Sets who sees when you are online.
+
+#### Parameters
+
+##### value
+
+[`WAPrivacyOnlineValue`](/api-reference/type-aliases/WAPrivacyOnlineValue)
+
+`'all'` for everyone, `'match_last_seen'` for the people who see your last seen
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### updatePrivacyExceptions()
+
+> **updatePrivacyExceptions**: (`current`, `changes`) => `Promise`\<[`PrivacyExceptions`](/api-reference/type-aliases/PrivacyExceptions)\>
+
+Adds or removes people a privacy setting leaves out, and sets it to "My contacts except…". Nobody else on the
+list changes. WhatsApp refuses the change if another device changed the list after you read it.
+
+#### Parameters
+
+##### current
+
+[`PrivacyExceptions`](/api-reference/type-aliases/PrivacyExceptions)
+
+the list from `fetchPrivacyExceptions()`, or from the last change
+
+##### changes
+
+the people to add and to remove, by LID or phone number JID
+
+###### add?
+
+`string`[]
+
+###### remove?
+
+`string`[]
+
+#### Returns
+
+`Promise`\<[`PrivacyExceptions`](/api-reference/type-aliases/PrivacyExceptions)\>
+
+the new list. Pass it to the next change
+
+#### Throws
+
+`Boom` 409 if the list changed on another device. Nothing was saved: read it again and retry
+
+#### Throws
+
+`Boom` 400 if a JID isn't a person's, or if someone is both added and removed
+
+#### Example
+
+```ts
+const current = await sock.fetchPrivacyExceptions('profile')
+await sock.updatePrivacyExceptions(current, { add: ['12345678901@s.whatsapp.net'] })
+```
+
+### updateProfileName()
+
+> **updateProfileName**: (`name`) => `Promise`\<`void`\>
+
+Changes the name people see when you aren't in their contacts.
+
+#### Parameters
+
+##### name
+
+`string`
+
+the new name
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### updateProfilePicture()
+
+> **updateProfilePicture**: (`jid`, `content`, `dimensions`?) => `Promise`\<`void`\>
+
+Changes your profile picture, or a group's. Needs `sharp` or `jimp` installed.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+your own JID, or the group
+
+##### content
+
+[`WAMediaUpload`](/api-reference/type-aliases/WAMediaUpload)
+
+the image
+
+##### dimensions?
+
+the size to scale it to; 640×640 by default
+
+###### height
+
+`number`
+
+###### width
+
+`number`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+#### Example
+
+```ts
+await sock.updateProfilePicture(sock.user!.id, { url: './me.jpg' })
+```
+
+### updateProfilePicturePrivacy()
+
+> **updateProfilePicturePrivacy**: (`value`) => `Promise`\<`void`\>
+
+Sets who sees your profile picture.
+
+#### Parameters
+
+##### value
+
+[`WAPrivacyValue`](/api-reference/type-aliases/WAPrivacyValue)
+
+who can see it; `'contact_blacklist'` means your contacts except the ones you excluded
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### updateProfileStatus()
+
+> **updateProfileStatus**: (`status`, `options`?) => `Promise`\<`void`\>
+
+Changes your About.
+
+#### Parameters
+
+##### status
+
+`string`
+
+the text; an empty string clears it
+
+##### options?
+
+an emoji, and how many seconds until it disappears (never, by default)
+
+###### duration?
+
+`number`
+
+###### emoji?
+
+`string`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+#### Throws
+
+`Boom` 400 for an invalid duration, or if WhatsApp refuses the change
+
+### updateReadReceiptsPrivacy()
+
+> **updateReadReceiptsPrivacy**: (`value`) => `Promise`\<`void`\>
+
+Turns blue ticks on or off. Without them you don't see other people's either.
+
+#### Parameters
+
+##### value
+
+[`WAReadReceiptsValue`](/api-reference/type-aliases/WAReadReceiptsValue)
+
+`'all'` for on, `'none'` for off
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### updateStatusAudience()
+
+> **updateStatusAudience**: (`setting`) => `Promise`\<`void`\>
+
+Replaces the account's status audience: who sees the statuses you post from your phone, and your custom lists.
+Lists you leave out are deleted, so change the last value `settings.update` gave you with
+`setting: 'statusPrivacy'` and pass all of it back.
+
+#### Parameters
+
+##### setting
+
+`proto.SyncActionValue.IStatusPrivacyAction`
+
+the whole setting
+
+#### Returns
+
+`Promise`\<`void`\>
+
+#### Throws
+
+`Boom` 400 if `mode` is missing, a list has no `listId`, or no list is selected for a list mode
+
+#### Throws
+
+`Boom` 409 if another device just changed the setting, or if the settings could not be synced first.
+Nothing is saved: apply your change to the last `settings.update` value and try again
+
+#### See
+
+https://baileys.wiki/features/broadcasts-stories
+
+### updateStatusMute()
+
+> **updateStatusMute**: (`jid`, `muted`) => `Promise`\<`void`\>
+
+Mutes or unmutes the statuses of a person or group on all your devices. Notifications of the chat don't change.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the person's phone number JID or LID, or the group's JID
+
+##### muted
+
+`boolean`
+
+true to mute or false to unmute
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### updateStatusPrivacy()
+
+> **updateStatusPrivacy**: (`value`) => `Promise`\<`void`\>
+
+Sets who sees your About. It doesn't change who sees the statuses you post.
+
+#### Parameters
+
+##### value
+
+[`WAPrivacyValue`](/api-reference/type-aliases/WAPrivacyValue)
+
+who can see it; `'contact_blacklist'` means your contacts except the ones you excluded
+
+#### Returns
+
+`Promise`\<`void`\>
+
+## See
+
+https://baileys.wiki/features/privacy

@@ -5,12 +5,20 @@ description: "Sizing for the in-memory cache of sent messages that answers retry
 
 > **RecentMessageCacheOptions**: `object`
 
-Defined in: [baileys/src/Types/Socket.ts:45](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L45)
+Defined in: [baileys/src/Types/Socket.ts:64](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L64)
 
 Sizing for the in-memory cache of sent messages that answers retry receipts.
 See `SocketConfig.recentMessageCache`.
 
 ## Type declaration
+
+### groupReconnectScope?
+
+> `optional` **groupReconnectScope**: `object`
+
+Optional object reused across reconnects of one linked account to retain
+recent group messages and group-status markers. Use a separate object per
+account and discard it on logout or re-pairing.
 
 ### maxMessages?
 

@@ -1,0 +1,17 @@
+---
+title: "VoiceNoteIssue"
+description: "How a file differs from the voice notes of WhatsApp's phone apps:"
+---
+
+> **VoiceNoteIssue**: `"not-ogg-opus"` \| `"not-mono"` \| `"not-16khz"` \| `"single-frame-packets"` \| `"damaged"`
+
+Defined in: [baileys/src/Utils/voice-note.ts:34](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/voice-note.ts#L34)
+
+How a file differs from the voice notes of WhatsApp's phone apps:
+
+- `not-ogg-opus`: it is another kind of audio, such as MP3, M4A or WebM.
+- `not-mono`: it has more than one channel.
+- `not-16khz`: its audio is encoded for a sample rate above 16 kHz. WhatsApp records at 16 kHz.
+- `single-frame-packets`: its first Opus packet holds one frame, as `ffmpeg` and WhatsApp Web write them. The phone
+  apps put several in a packet, and iPhones were reported to refuse files from `ffmpeg` for this.
+- `damaged`: it is Ogg Opus, but no intact audio was found in it.

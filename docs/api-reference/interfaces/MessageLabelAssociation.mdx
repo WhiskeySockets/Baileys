@@ -1,11 +1,11 @@
 ---
 title: "MessageLabelAssociation"
-description: "Association for message"
+description: "A label on a message."
 ---
 
-Defined in: [baileys/src/Types/LabelAssociation.ts:17](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/LabelAssociation.ts#L17)
+Defined in: [baileys/src/Types/LabelAssociation.ts:23](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/LabelAssociation.ts#L23)
 
-Association for message
+A label on a message.
 
 ## Properties
 
@@ -13,7 +13,9 @@ Association for message
 
 > **chatId**: `string`
 
-Defined in: [baileys/src/Types/LabelAssociation.ts:19](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/LabelAssociation.ts#L19)
+Defined in: [baileys/src/Types/LabelAssociation.ts:27](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/LabelAssociation.ts#L27)
+
+The chat the message is in.
 
 ***
 
@@ -21,7 +23,9 @@ Defined in: [baileys/src/Types/LabelAssociation.ts:19](https://github.com/Whiske
 
 > **labelId**: `string`
 
-Defined in: [baileys/src/Types/LabelAssociation.ts:21](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/LabelAssociation.ts#L21)
+Defined in: [baileys/src/Types/LabelAssociation.ts:31](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/LabelAssociation.ts#L31)
+
+The label.
 
 ***
 
@@ -29,7 +33,9 @@ Defined in: [baileys/src/Types/LabelAssociation.ts:21](https://github.com/Whiske
 
 > **messageId**: `string`
 
-Defined in: [baileys/src/Types/LabelAssociation.ts:20](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/LabelAssociation.ts#L20)
+Defined in: [baileys/src/Types/LabelAssociation.ts:29](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/LabelAssociation.ts#L29)
+
+The message.
 
 ***
 
@@ -37,4 +43,6 @@ Defined in: [baileys/src/Types/LabelAssociation.ts:20](https://github.com/Whiske
 
 > **type**: [`Message`](/api-reference/enumerations/LabelAssociationType#message)
 
-Defined in: [baileys/src/Types/LabelAssociation.ts:18](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/LabelAssociation.ts#L18)
+Defined in: [baileys/src/Types/LabelAssociation.ts:25](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/LabelAssociation.ts#L25)
+
+Always [LabelAssociationType.Message](/api-reference/enumerations/LabelAssociationType#message).

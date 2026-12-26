@@ -19,18 +19,28 @@ and destination.
 
 > **counts**: `Partial`\<`Record`\<keyof [`SignalDataTypeMap`](/api-reference/type-aliases/SignalDataTypeMap), `number`\>\>
 
+How many records of each type were copied.
+
 ### creds
 
 > **creds**: `object`
+
+Whether the credentials were copied.
 
 #### creds.copied
 
 > **copied**: `boolean`
 
+Whether they were copied.
+
 ### verified
 
 > **verified**: `boolean`
 
+Whether both stores have records with the same IDs. Their values aren't compared.
+
 ### warnings
 
 > **warnings**: `string`[]
+
+What went wrong, if anything.

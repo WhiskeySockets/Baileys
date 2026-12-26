@@ -1,0 +1,30 @@
+---
+title: "ChatNoteInput"
+description: "A private text note for one business chat."
+---
+
+> **ChatNoteInput**: `object`
+
+Defined in: [baileys/src/Types/Bussines.ts:62](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Bussines.ts#L62)
+
+A private text note for one business chat.
+
+## Type declaration
+
+### content
+
+> **content**: `string`
+
+The note text, up to 5,000 characters.
+
+### createdAt?
+
+> `optional` **createdAt**: `number`
+
+Original creation time in milliseconds. Defaults to now.
+
+### id?
+
+> `optional` **id**: `string`
+
+The synced ID for an edit. New notes use an ID derived from the chat.

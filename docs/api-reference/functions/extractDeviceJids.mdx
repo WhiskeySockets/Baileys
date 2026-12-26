@@ -1,11 +1,13 @@
 ---
 title: "extractDeviceJids"
-description: "Function extractDeviceJids in the Baileys API."
+description: "Lists the devices in the result of a device query, except your own."
 ---
 
 > **extractDeviceJids**(`result`, `myJid`, `myLid`, `excludeZeroDevices`): [`FullJid`](/api-reference/type-aliases/FullJid)[]
 
-Defined in: [baileys/src/Utils/signal.ts:193](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/signal.ts#L193)
+Defined in: [baileys/src/Utils/signal.ts:275](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/signal.ts#L275)
+
+Lists the devices in the result of a device query, except your own.
 
 ## Parameters
 
@@ -13,18 +15,28 @@ Defined in: [baileys/src/Utils/signal.ts:193](https://github.com/WhiskeySockets/
 
 [`USyncQueryResultList`](/api-reference/type-aliases/USyncQueryResultList)[]
 
+the users in the result
+
 ### myJid
 
 `string`
+
+your own JID, with your device
 
 ### myLid
 
 `string`
 
+your own LID
+
 ### excludeZeroDevices
 
 `boolean`
 
+leave out phones
+
 ## Returns
 
 [`FullJid`](/api-reference/type-aliases/FullJid)[]
+
+the devices

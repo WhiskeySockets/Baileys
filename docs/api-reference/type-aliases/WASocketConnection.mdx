@@ -1,0 +1,394 @@
+---
+title: "WASocketConnection"
+description: "Connecting, logging in and out, and listening for events."
+---
+
+> **WASocketConnection**: `object`
+
+Defined in: [baileys/src/Types/WASocket/connection.ts:28](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/connection.ts#L28)
+
+Connecting, logging in and out, and listening for events.
+
+## Type declaration
+
+### authState
+
+> **authState**: `object`
+
+The credentials and Signal keys in use. Save `creds` whenever `creds.update` fires.
+
+#### authState.creds
+
+> **creds**: [`AuthenticationCreds`](/api-reference/type-aliases/AuthenticationCreds)
+
+The account's credentials.
+
+#### authState.keys
+
+> **keys**: [`SignalKeyStoreWithRecordTransaction`](/api-reference/type-aliases/SignalKeyStoreWithRecordTransaction)
+
+The Signal key store, with transactions.
+
+### connect()
+
+> **connect**: () => `Promise`\<`void`\>
+
+Connects to WhatsApp. Sockets connect on their own unless you create them with
+`autoConnect: false`.
+
+Calling it while connecting returns the same promise, and while open it resolves at once.
+
+#### Returns
+
+`Promise`\<`void`\>
+
+a promise that resolves once the connection is open and logged in
+
+#### Throws
+
+the error that closed the connection, if it closes first and no reconnect follows
+
+#### Throws
+
+`Boom` 428 if the socket was destroyed
+
+### destroy()
+
+> **destroy**: (`error`?) => `Promise`\<`void`\>
+
+Closes the connection and releases the caches and listeners for good. The device stays linked,
+but this socket can't connect again.
+
+#### Parameters
+
+##### error?
+
+`Error`
+
+reported in `lastDisconnect`; defaults to a `Boom` 428 "Socket destroyed"
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### disconnect()
+
+> **disconnect**: (`error`?) => `Promise`\<`void`\>
+
+Closes the connection but keeps the socket, so [connect()](/api-reference/type-aliases/WASocketConnection#connect)
+can open it again. Nothing reconnects until then.
+
+#### Parameters
+
+##### error?
+
+`Error`
+
+reported in `lastDisconnect`; defaults to a `Boom` 428 "Disconnected"
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### end()
+
+> **end**: (`error`) => `Promise`\<`void`\>
+
+Ends the connection and destroys the socket, as in earlier releases. Prefer
+[disconnect()](/api-reference/type-aliases/WASocketConnection#disconnect) to keep the socket, or
+[destroy()](/api-reference/type-aliases/WASocketConnection#destroy) to release it.
+
+#### Parameters
+
+##### error
+
+reported in `lastDisconnect`; pass `undefined` for an intentional close
+
+`Error` | `undefined`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### ev
+
+> **ev**: [`SocketEventEmitter`](/api-reference/type-aliases/SocketEventEmitter)
+
+Everything that happens on the account: messages, connection changes, group updates and more.
+See [BaileysEventMap](/api-reference/type-aliases/BaileysEventMap) for the events and their payloads.
+
+#### Example
+
+```ts
+sock.ev.on('messages.upsert', ({ messages, type }) => {
+	if (type !== 'notify') return
+	for (const message of messages) console.log(message.key, message.message)
+})
+```
+
+#### See
+
+https://baileys.wiki/concepts/events
+
+### fetchAccountReachoutTimelock()
+
+> **fetchAccountReachoutTimelock**: () => `Promise`\<[`ReachoutTimelockState`](/api-reference/type-aliases/ReachoutTimelockState)\>
+
+Asks WhatsApp whether the account is restricted from starting new chats. Also emits the answer
+as `reachoutTimeLock` in `connection.update`.
+
+#### Returns
+
+`Promise`\<[`ReachoutTimelockState`](/api-reference/type-aliases/ReachoutTimelockState)\>
+
+whether a restriction is active, its kind, and when it ends
+
+### fetchNewChatMessageCap()
+
+> **fetchNewChatMessageCap**: () => `Promise`\<[`NewChatMessageCapInfo`](/api-reference/type-aliases/NewChatMessageCapInfo)\>
+
+Asks WhatsApp how many new chats the account may start in the current cycle.
+
+#### Returns
+
+`Promise`\<[`NewChatMessageCapInfo`](/api-reference/type-aliases/NewChatMessageCapInfo)\>
+
+the quota, how much of it is used, and when the cycle ends
+
+### fetchNewChatThreadCap()
+
+> **fetchNewChatThreadCap**: () => `Promise`\<[`NewChatThreadCapInfo`](/api-reference/type-aliases/NewChatThreadCapInfo)\>
+
+Asks WhatsApp how many new chats the account may start in this cycle, the way current versions of WhatsApp Web
+do. Use it to show the limit. WhatsApp doesn't apply this limit to every account, and can refuse the question.
+
+#### Returns
+
+`Promise`\<[`NewChatThreadCapInfo`](/api-reference/type-aliases/NewChatThreadCapInfo)\>
+
+the quota, how much of it is used, when the cycle ends, and the state of a subscription that raises it.
+What WhatsApp leaves empty is missing
+
+#### Throws
+
+`Boom` 502 if the answer is empty
+
+### getStatus()
+
+> **getStatus**: () => [`SocketStatus`](/api-reference/type-aliases/SocketStatus)
+
+Reads the same value as [status](/api-reference/type-aliases/WASocketConnection#status).
+
+#### Returns
+
+[`SocketStatus`](/api-reference/type-aliases/SocketStatus)
+
+the current status
+
+### logout()
+
+> **logout**: (`msg`?) => `Promise`\<`void`\>
+
+Unlinks this device from the account and closes the connection with
+`DisconnectReason.loggedOut`. The saved credentials stop working, so delete them afterwards.
+
+#### Parameters
+
+##### msg?
+
+`string`
+
+the message of the error in `lastDisconnect`; defaults to "Intentional Logout"
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### onUnexpectedError()
+
+> **onUnexpectedError**: (`err`, `msg`) => `void`
+
+Logs an error with the place it came from. Baileys calls it for errors nobody is waiting for.
+
+#### Parameters
+
+##### err
+
+the error
+
+`Error` | `Boom`
+
+##### msg
+
+`string`
+
+what was being done
+
+#### Returns
+
+`void`
+
+### registerConnectionEndHandler()
+
+> **registerConnectionEndHandler**: (`handler`) => `void`
+
+Runs a handler every time a connection ends, before `connection: 'close'` is emitted.
+
+#### Parameters
+
+##### handler
+
+[`SocketEndHandler`](/api-reference/type-aliases/SocketEndHandler)
+
+the clean-up to run
+
+#### Returns
+
+`void`
+
+### registerSocketEndHandler()
+
+> **registerSocketEndHandler**: (`handler`) => `void`
+
+Runs a handler once, when the socket is released: on `end()`, `destroy()`, or any close of a
+socket that connects on its own.
+
+#### Parameters
+
+##### handler
+
+[`SocketEndHandler`](/api-reference/type-aliases/SocketEndHandler)
+
+the clean-up to run
+
+#### Returns
+
+`void`
+
+### requestPairingCode()
+
+> **requestPairingCode**: (`phoneNumber`, `customPairingCode`?) => `Promise`\<`string`\>
+
+Links this device with a code typed on the phone instead of a QR code. Wait for the first `qr` in
+`connection.update` before calling it; until then the socket isn't ready.
+
+#### Parameters
+
+##### phoneNumber
+
+`string`
+
+the account's number in international format, digits only
+
+##### customPairingCode?
+
+`string`
+
+your own code, exactly 8 characters; a random one is used by default
+
+#### Returns
+
+`Promise`\<`string`\>
+
+the 8-character code to enter under Linked devices on the phone
+
+#### Throws
+
+`Boom` when WhatsApp refuses the request, for example after too many attempts
+
+#### Example
+
+```ts
+let requested = false
+sock.ev.on('connection.update', async ({ qr }) => {
+	if (!qr || requested) return
+	requested = true
+	console.log('Pairing code:', await sock.requestPairingCode('15551234567'))
+})
+```
+
+#### See
+
+https://baileys.wiki/authentication/pairing-code
+
+### status
+
+> `readonly` **status**: [`SocketStatus`](/api-reference/type-aliases/SocketStatus)
+
+Where the socket is in its life. See [SocketStatus](/api-reference/type-aliases/SocketStatus).
+
+### type
+
+> **type**: `"md"`
+
+Always `'md'`, for multi-device.
+
+### user
+
+> **user**: [`Contact`](/api-reference/interfaces/Contact) \| `undefined`
+
+The logged-in account, or `undefined` until this device is linked.
+
+### waitForConnectionUpdate()
+
+> **waitForConnectionUpdate**: (`check`, `timeoutMs`?) => `Promise`\<`void`\>
+
+Waits for a `connection.update` that passes a check.
+
+#### Parameters
+
+##### check
+
+(`update`) => `Promise`\<`boolean` \| `undefined`\>
+
+called with each update; return `true` to stop waiting
+
+##### timeoutMs?
+
+`number`
+
+how long to wait; no limit by default
+
+#### Returns
+
+`Promise`\<`void`\>
+
+#### Throws
+
+`Boom` 408 on a timeout, or the error that closed the connection
+
+#### Example
+
+```ts
+await sock.waitForConnectionUpdate(async ({ connection }) => connection === 'open')
+```
+
+### waitForSocketOpen()
+
+> **waitForSocketOpen**: () => `Promise`\<`void`\>
+
+Waits until the WebSocket is open. This is earlier than being logged in: use
+[waitForConnectionUpdate()](/api-reference/type-aliases/WASocketConnection#waitforconnectionupdate) for that.
+
+#### Returns
+
+`Promise`\<`void`\>
+
+#### Throws
+
+`Boom` 428 if the WebSocket is closed or closes while waiting
+
+### ws
+
+> **ws**: `WebSocketClient`
+
+The WebSocket to WhatsApp. It emits every incoming stanza under names such as `CB:iq` or
+`CB:notification,type:picture`, for handling stanzas Baileys has no event for.
+
+#### See
+
+https://baileys.wiki/advanced/custom-functionality
+
+## See
+
+https://baileys.wiki/concepts/connection

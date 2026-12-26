@@ -1,0 +1,41 @@
+---
+title: "buildEventEditMessage"
+description: "Builds an encrypted change to an event, or cancels it."
+---
+
+> **buildEventEditMessage**(`options`, `messageSecret`, `jids`): `IMessage`
+
+Defined in: [baileys/src/Utils/message-addon-send.ts:137](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon-send.ts#L137)
+
+Builds an encrypted change to an event, or cancels it. `sendMessage()` with `eventEdit` does this for you, and
+finds the secret and the JIDs.
+
+## Parameters
+
+### options
+
+`Pick`\<[`EventEditOptions`](/api-reference/type-aliases/EventEditOptions), `"location"` \| `"name"` \| `"key"` \| `"description"` \| `"startDate"` \| `"endDate"` \| `"reminderOffsetSec"` \| `"joinLink"` \| `"extraGuestsAllowed"` \| `"isScheduleCall"` \| `"isCancelled"`\>
+
+the event and what to change
+
+### messageSecret
+
+`Uint8Array`
+
+the event's `messageContextInfo.messageSecret`
+
+### jids
+
+[`AddonJidPair`](/api-reference/type-aliases/AddonJidPair)
+
+who made the event, and who changes it
+
+## Returns
+
+`IMessage`
+
+the message content
+
+## Throws
+
+`Boom` 400 if a value is invalid

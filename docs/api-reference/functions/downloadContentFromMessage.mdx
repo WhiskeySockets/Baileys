@@ -1,26 +1,44 @@
 ---
 title: "downloadContentFromMessage"
-description: "Function downloadContentFromMessage in the Baileys API."
+description: "Downloads and decrypts a file from its keys."
 ---
 
-> **downloadContentFromMessage**(`__namedParameters`, `type`, `opts`): `Promise`\<`Transform`\>
+> **downloadContentFromMessage**(`content`, `type`, `opts`): `Promise`\<`Transform`\>
 
-Defined in: [baileys/src/Utils/messages-media.ts:943](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L943)
+Defined in: [baileys/src/Utils/messages-media.ts:1100](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L1100)
+
+Downloads and decrypts a file from its keys.
 
 ## Parameters
 
-### \_\_namedParameters
+### content
 
 [`DownloadableMessage`](/api-reference/type-aliases/DownloadableMessage)
 
+the media, for example `imageMessage` of a message
+
 ### type
 
-`"ppic"` | `"product"` | `"image"` | `"video"` | `"sticker"` | `"thumbnail-document"` | `"audio"` | `"thumbnail-image"` | `"biz-cover-photo"` | `"thumbnail-video"` | `"thumbnail-link"` | `"gif"` | `"md-app-state"` | `"md-msg-hist"` | `"document"` | `"ptt"` | `"product-catalog-image"` | `"payment-bg-image"` | `"ptv"` | `"group-history"` | `"sticker-pack"` | `"thumbnail-sticker-pack"`
+the kind of media
+
+`"ppic"` | `"product"` | `"image"` | `"video"` | `"sticker"` | `"thumbnail-document"` | `"audio"` | `"thumbnail-image"` | `"biz-cover-photo"` | `"thumbnail-video"` | `"thumbnail-link"` | `"gif"` | `"md-app-state"` | `"md-msg-hist"` | `"document"` | `"ptt"` | `"product-catalog-image"` | `"payment-bg-image"` | `"ptv"` | `"group-history"` | `"sticker-pack"` | `"thumbnail-sticker-pack"` | `"chat-wallpaper-image"`
 
 ### opts
 
 [`MediaDownloadOptions`](/api-reference/type-aliases/MediaDownloadOptions) = `{}`
 
+which part to download, and how
+
 ## Returns
 
 `Promise`\<`Transform`\>
+
+the file as a stream
+
+## Throws
+
+`Boom` if there is no media key or link
+
+## See
+
+https://baileys.wiki/messaging/media-messages

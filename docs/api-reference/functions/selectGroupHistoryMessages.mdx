@@ -3,9 +3,9 @@ title: "selectGroupHistoryMessages"
 description: "Picks the messages WA Web would put in a bundle (WAWebRetrieveMessagesForBundle):"
 ---
 
-> **selectGroupHistoryMessages**(`groupJid`, `messages`, `__namedParameters`): [`WAMessage`](/api-reference/type-aliases/WAMessage)[]
+> **selectGroupHistoryMessages**(`groupJid`, `messages`, `options`): [`WAMessage`](/api-reference/type-aliases/WAMessage)[]
 
-Defined in: [baileys/src/Utils/group-history.ts:448](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L448)
+Defined in: [baileys/src/Utils/group-history.ts:516](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L516)
 
 Picks the messages WA Web would put in a bundle (WAWebRetrieveMessagesForBundle):
 same group, a shareable type, not older than the time window, not failed, not an
@@ -17,14 +17,22 @@ expired disappearing message. Returns them newest first, at most `limit` (capped
 
 `string`
 
+the group
+
 ### messages
 
 [`WAMessage`](/api-reference/type-aliases/WAMessage)[]
 
-### \_\_namedParameters
+your stored messages
+
+### options
 
 [`SelectGroupHistoryOptions`](/api-reference/type-aliases/SelectGroupHistoryOptions) = `{}`
+
+how many messages, and how old they may be
 
 ## Returns
 
 [`WAMessage`](/api-reference/type-aliases/WAMessage)[]
+
+the messages

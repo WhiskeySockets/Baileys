@@ -1,24 +1,31 @@
 ---
 title: "areJidsSameUser"
-description: "is the jid a user"
+description: "Tells whether two JIDs are the same user, on any device."
 ---
 
 > **areJidsSameUser**(`jid1`, `jid2`): `boolean`
 
-Defined in: [baileys/src/WABinary/jid-utils.ts:88](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L88)
+Defined in: [baileys/src/WABinary/jid-utils.ts:140](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L140)
 
-is the jid a user
+Tells whether two JIDs are the same user, on any device. It compares the part before the `@` only, so it doesn't know
+that a phone number and a LID belong to the same person.
 
 ## Parameters
 
 ### jid1
 
+one JID
+
 `undefined` | `string`
 
 ### jid2
+
+the other JID
 
 `undefined` | `string`
 
 ## Returns
 
 `boolean`
+
+whether the part before the `@` is the same

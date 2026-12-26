@@ -1,0 +1,96 @@
+---
+title: "UpdateBusinessProfileProps"
+description: "Fields to change on your own business profile."
+---
+
+> **UpdateBusinessProfileProps**: `object`
+
+Defined in: [baileys/src/Types/Bussines.ts:22](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Bussines.ts#L22)
+
+Fields to change on your own business profile.
+
+## Type declaration
+
+### address?
+
+> `optional` **address**: `string`
+
+Business address.
+
+### categories?
+
+> `optional` **categories**: readonly `string`[]
+
+Category IDs. An empty list clears them.
+
+### description?
+
+> `optional` **description**: `string`
+
+Business description.
+
+### email?
+
+> `optional` **email**: `string`
+
+Business email address.
+
+### hours?
+
+> `optional` **hours**: `object`
+
+Opening hours and time zone.
+
+#### hours.days
+
+> **days**: `HoursDay`[]
+
+Opening hours for each day.
+
+#### hours.note?
+
+> `optional` **note**: `string`
+
+Note displayed alongside the hours.
+
+#### hours.timezone
+
+> **timezone**: `string`
+
+Time zone of the business.
+
+### latitude?
+
+> `optional` **latitude**: `number`
+
+Business latitude in degrees.
+
+### longitude?
+
+> `optional` **longitude**: `number`
+
+Business longitude in degrees.
+
+### priceTier?
+
+> `optional` **priceTier**: \{ `description`: `string`; `id`: `string`; `symbol`: `string`; \} \| `null`
+
+An eligible account's price tier. Pass null to clear it.
+
+#### Type declaration
+
+\{ `description`: `string`; `id`: `string`; `symbol`: `string`; \}
+
+`null`
+
+### serviceAreas?
+
+> `optional` **serviceAreas**: readonly [`BusinessServiceArea`](/api-reference/type-aliases/BusinessServiceArea)[]
+
+Service areas. An empty list clears them.
+
+### websites?
+
+> `optional` **websites**: `string`[]
+
+Website URLs. An empty list clears them.

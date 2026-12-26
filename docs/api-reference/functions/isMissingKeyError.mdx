@@ -5,7 +5,7 @@ description: "Check if an error is a missing app state sync key."
 
 > **isMissingKeyError**(`error`): `boolean`
 
-Defined in: [baileys/src/Utils/chat-utils.ts:187](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L187)
+Defined in: [baileys/src/Utils/chat-utils.ts:222](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L222)
 
 Check if an error is a missing app state sync key.
 WA Web treats these as "Blocked" (waits for key arrival), not fatal.
@@ -17,6 +17,10 @@ In Baileys we retry with a snapshot which may use a different key.
 
 `any`
 
+the error
+
 ## Returns
 
 `boolean`
+
+whether a key is missing

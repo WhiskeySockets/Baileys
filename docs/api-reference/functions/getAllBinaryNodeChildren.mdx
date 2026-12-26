@@ -1,18 +1,24 @@
 ---
 title: "getAllBinaryNodeChildren"
-description: "Function getAllBinaryNodeChildren in the Baileys API."
+description: "Gives all children of a node."
 ---
 
-> **getAllBinaryNodeChildren**(`__namedParameters`): [`BinaryNode`](/api-reference/type-aliases/BinaryNode)[]
+> **getAllBinaryNodeChildren**(`node`): [`BinaryNode`](/api-reference/type-aliases/BinaryNode)[]
 
-Defined in: [baileys/src/WABinary/generic-utils.ts:35](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/generic-utils.ts#L35)
+Defined in: [baileys/src/WABinary/generic-utils.ts:55](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/generic-utils.ts#L55)
+
+Gives all children of a node.
 
 ## Parameters
 
-### \_\_namedParameters
+### node
 
 [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
+
+the node
 
 ## Returns
 
 [`BinaryNode`](/api-reference/type-aliases/BinaryNode)[]
+
+the children. Empty if its content isn't a list

@@ -1,0 +1,72 @@
+---
+title: "GroupBatchMetadataResult"
+description: "Results of one group metadata query, separated by what WhatsApp returned."
+---
+
+Defined in: [baileys/src/Types/GroupMetadata.ts:259](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L259)
+
+Results of one group metadata query, separated by what WhatsApp returned.
+
+## Properties
+
+### errors
+
+> **errors**: `object`[]
+
+Defined in: [baileys/src/Types/GroupMetadata.ts:263](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L263)
+
+Groups that returned an error.
+
+#### jid
+
+> **jid**: `string`
+
+Group JID.
+
+#### status
+
+> **status**: `string`
+
+Server error code.
+
+***
+
+### groups
+
+> **groups**: `Record`\<`string`, [`GroupMetadata`](/api-reference/interfaces/GroupMetadata)\>
+
+Defined in: [baileys/src/Types/GroupMetadata.ts:261](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L261)
+
+Complete metadata by group JID.
+
+***
+
+### missing
+
+> **missing**: `string`[]
+
+Defined in: [baileys/src/Types/GroupMetadata.ts:277](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L277)
+
+Requested JIDs missing from the response.
+
+***
+
+### truncated
+
+> **truncated**: `object`[]
+
+Defined in: [baileys/src/Types/GroupMetadata.ts:270](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L270)
+
+Groups returned without the full participant list.
+
+#### jid
+
+> **jid**: `string`
+
+Group JID.
+
+#### size
+
+> **size**: `number`
+
+Reported participant count.

@@ -1,13 +1,13 @@
 ---
 title: "updateMessageWithPollUpdate"
-description: "Update the message with a new poll update"
+description: "Adds a vote to a poll in place of the same person's earlier one."
 ---
 
 > **updateMessageWithPollUpdate**(`msg`, `update`): `void`
 
-Defined in: [baileys/src/Utils/messages.ts:1121](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1121)
+Defined in: [baileys/src/Utils/messages.ts:1837](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1837)
 
-Update the message with a new poll update
+Adds a vote to a poll in place of the same person's earlier one. Changes the message itself.
 
 ## Parameters
 
@@ -15,9 +15,13 @@ Update the message with a new poll update
 
 `Pick`\<[`WAMessage`](/api-reference/type-aliases/WAMessage), `"pollUpdates"`\>
 
+the poll message
+
 ### update
 
 `IPollUpdate`
+
+the vote
 
 ## Returns
 

@@ -1,20 +1,24 @@
 ---
 title: "getEphemeralExpiration"
-description: "Disappearing-message timer of a message in seconds, from its context info"
+description: "Reads the disappearing messages timer a message was sent with."
 ---
 
 > **getEphemeralExpiration**(`message`): `undefined` \| `number`
 
-Defined in: [baileys/src/Utils/message-secret-store.ts:54](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L54)
+Defined in: [baileys/src/Utils/message-secret-store.ts:76](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-secret-store.ts#L76)
 
-Disappearing-message timer of a message in seconds, from its context info
+Reads the disappearing messages timer a message was sent with.
 
 ## Parameters
 
 ### message
+
+the content
 
 `undefined` | `null` | `IMessage`
 
 ## Returns
 
 `undefined` \| `number`
+
+the seconds, or `undefined` if the message carries no timer. A status carries none, though it ends too

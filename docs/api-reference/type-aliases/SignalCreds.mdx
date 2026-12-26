@@ -1,11 +1,13 @@
 ---
 title: "SignalCreds"
-description: "Type Alias SignalCreds in the Baileys API."
+description: "This device's keys for the Signal protocol."
 ---
 
 > **SignalCreds**: `object`
 
-Defined in: [baileys/src/Types/Auth.ts:42](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L42)
+Defined in: [baileys/src/Types/Auth.ts:72](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L72)
+
+This device's keys for the Signal protocol.
 
 ## Type declaration
 
@@ -13,10 +15,16 @@ Defined in: [baileys/src/Types/Auth.ts:42](https://github.com/WhiskeySockets/Bai
 
 > `readonly` **registrationId**: `number`
 
+The random number this device registered with.
+
 ### signedIdentityKey
 
 > `readonly` **signedIdentityKey**: [`KeyPair`](/api-reference/type-aliases/KeyPair)
 
+The key that identifies this device.
+
 ### signedPreKey
 
 > `readonly` **signedPreKey**: [`SignedKeyPair`](/api-reference/type-aliases/SignedKeyPair)
+
+The signed key other people use to start a chat with this device.

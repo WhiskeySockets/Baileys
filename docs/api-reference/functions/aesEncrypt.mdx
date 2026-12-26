@@ -1,11 +1,13 @@
 ---
 title: "aesEncrypt"
-description: "Function aesEncrypt in the Baileys API."
+description: "Encrypts with AES-256-CBC and a random initialization vector."
 ---
 
 > **aesEncrypt**(`buffer`, `key`): `Buffer`\<`ArrayBuffer`\>
 
-Defined in: [baileys/src/Utils/crypto.ts:102](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L102)
+Defined in: [baileys/src/Utils/crypto.ts:162](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L162)
+
+Encrypts with AES-256-CBC and a random initialization vector.
 
 ## Parameters
 
@@ -13,10 +15,16 @@ Defined in: [baileys/src/Utils/crypto.ts:102](https://github.com/WhiskeySockets/
 
 `Uint8Array`
 
+the data
+
 ### key
 
 `Uint8Array`
 
+the 32-byte key
+
 ## Returns
 
 `Buffer`\<`ArrayBuffer`\>
+
+the initialization vector and the encrypted data

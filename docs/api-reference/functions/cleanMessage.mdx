@@ -1,13 +1,14 @@
 ---
 title: "cleanMessage"
-description: "Cleans a received message to further processing"
+description: "Makes the JIDs in a received message uniform: removes device numbers, and corrects the keys in reactions and"
 ---
 
 > **cleanMessage**(`message`, `meId`, `meLid`): `void`
 
-Defined in: [baileys/src/Utils/process-message.ts:187](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/process-message.ts#L187)
+Defined in: [baileys/src/Utils/process-message.ts:189](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/process-message.ts#L189)
 
-Cleans a received message to further processing
+Makes the JIDs in a received message uniform: removes device numbers, and corrects the keys in reactions and
+votes to your point of view. Changes the message itself.
 
 ## Parameters
 
@@ -15,13 +16,19 @@ Cleans a received message to further processing
 
 [`WAMessage`](/api-reference/type-aliases/WAMessage)
 
+the message
+
 ### meId
 
 `string`
 
+your own JID
+
 ### meLid
 
 `string`
+
+your own LID
 
 ## Returns
 

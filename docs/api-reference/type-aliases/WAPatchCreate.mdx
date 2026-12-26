@@ -1,11 +1,13 @@
 ---
 title: "WAPatchCreate"
-description: "Type Alias WAPatchCreate in the Baileys API."
+description: "A change to send to the account's synced settings with appPatch()."
 ---
 
 > **WAPatchCreate**: `object`
 
-Defined in: [baileys/src/Types/Chat.ts:53](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L53)
+Defined in: [baileys/src/Types/Chat.ts:106](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L106)
+
+A change to send to the account's synced settings with `appPatch()`. `chatModify()` builds it for you.
 
 ## Type declaration
 
@@ -13,18 +15,28 @@ Defined in: [baileys/src/Types/Chat.ts:53](https://github.com/WhiskeySockets/Bai
 
 > **apiVersion**: `number`
 
+The version of the action.
+
 ### index
 
 > **index**: `string`[]
+
+What changes: the name of the action, followed by the chat or message it is about.
 
 ### operation
 
 > **operation**: `proto.SyncdMutation.SyncdOperation`
 
+Whether to set or remove the setting.
+
 ### syncAction
 
 > **syncAction**: `proto.ISyncActionValue`
 
+The new value.
+
 ### type
 
 > **type**: [`WAPatchName`](/api-reference/type-aliases/WAPatchName)
+
+The collection the setting is in.

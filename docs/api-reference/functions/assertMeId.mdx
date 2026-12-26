@@ -1,14 +1,13 @@
 ---
 title: "assertMeId"
-description: "Returns the authenticated user's JID, or throws a Boom-401 if creds are not yet authenticated."
+description: "Gives your own JID."
 ---
 
 > **assertMeId**(`creds`): `string`
 
-Defined in: [baileys/src/Utils/auth-utils.ts:527](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/auth-utils.ts#L527)
+Defined in: [baileys/src/Utils/auth-utils.ts:629](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/auth-utils.ts#L629)
 
-Returns the authenticated user's JID, or throws a Boom-401 if creds are not yet authenticated.
-Use this anywhere we'd otherwise reach for `creds.me!.id` to fail fast with a descriptive error.
+Gives your own JID.
 
 ## Parameters
 
@@ -16,6 +15,14 @@ Use this anywhere we'd otherwise reach for `creds.me!.id` to fail fast with a de
 
 [`AuthenticationCreds`](/api-reference/type-aliases/AuthenticationCreds)
 
+your credentials
+
 ## Returns
 
 `string`
+
+the JID
+
+## Throws
+
+`Boom` 401 if no phone is linked yet

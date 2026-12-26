@@ -1,11 +1,13 @@
 ---
 title: "generateLinkPreviewIfRequired"
-description: "Function generateLinkPreviewIfRequired in the Baileys API."
+description: "Makes a preview for the first link in a text."
 ---
 
 > **generateLinkPreviewIfRequired**(`text`, `getUrlInfo`, `logger`): `Promise`\<`undefined` \| [`WAUrlInfo`](/api-reference/interfaces/WAUrlInfo)\>
 
-Defined in: [baileys/src/Utils/messages.ts:109](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L109)
+Defined in: [baileys/src/Utils/messages.ts:161](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L161)
+
+Makes a preview for the first link in a text.
 
 ## Parameters
 
@@ -13,14 +15,22 @@ Defined in: [baileys/src/Utils/messages.ts:109](https://github.com/WhiskeySocket
 
 `string`
 
+the text
+
 ### getUrlInfo
+
+makes the preview
 
 `undefined` | (`text`) => `Promise`\<`undefined` \| [`WAUrlInfo`](/api-reference/interfaces/WAUrlInfo)\>
 
 ### logger
+
+gets a warning when it fails
 
 `undefined` | `ILogger`
 
 ## Returns
 
 `Promise`\<`undefined` \| [`WAUrlInfo`](/api-reference/interfaces/WAUrlInfo)\>
+
+the preview, or `undefined` if there is no link or it failed

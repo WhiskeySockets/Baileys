@@ -1,11 +1,13 @@
 ---
 title: "DisappearingModeData"
-description: "Type Alias DisappearingModeData in the Baileys API."
+description: "A user's default timer for new chats."
 ---
 
 > **DisappearingModeData**: `object`
 
-Defined in: [baileys/src/WAUSync/Protocols/USyncDisappearingModeProtocol.ts:4](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncDisappearingModeProtocol.ts#L4)
+Defined in: [baileys/src/WAUSync/Protocols/USyncDisappearingModeProtocol.ts:5](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncDisappearingModeProtocol.ts#L5)
+
+A user's default timer for new chats.
 
 ## Type declaration
 
@@ -13,6 +15,10 @@ Defined in: [baileys/src/WAUSync/Protocols/USyncDisappearingModeProtocol.ts:4](h
 
 > **duration**: `number`
 
+How long messages last, in seconds. `0` means forever.
+
 ### setAt?
 
 > `optional` **setAt**: `Date`
+
+When they set it.

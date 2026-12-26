@@ -1,11 +1,13 @@
 ---
 title: "TemplateOptions"
-description: "Type Alias TemplateOptions in the Baileys API."
+description: "A message built like a WhatsApp Business template."
 ---
 
 > **TemplateOptions**: `object`
 
-Defined in: [baileys/src/Types/Interactive.ts:121](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L121)
+Defined in: [baileys/src/Types/Interactive.ts:347](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L347)
+
+A message built like a WhatsApp Business template.
 
 ## Type declaration
 
@@ -13,20 +15,28 @@ Defined in: [baileys/src/Types/Interactive.ts:121](https://github.com/WhiskeySoc
 
 > **body**: `string`
 
-Main text, or the caption of the header media
+Main text, or the caption of the header media.
 
 ### buttons
 
 > **buttons**: [`TemplateButton`](/api-reference/type-aliases/TemplateButton)[]
 
+The buttons.
+
 ### footer?
 
 > `optional` **footer**: `string`
+
+Small text under the main text.
 
 ### header?
 
 > `optional` **header**: [`ButtonsHeader`](/api-reference/type-aliases/ButtonsHeader)
 
+A title, or an image, video, file or location above the text.
+
 ### templateId?
 
 > `optional` **templateId**: `string`
+
+The template's ID.

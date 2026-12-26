@@ -1,0 +1,31 @@
+---
+title: "patchInteractiveMessageForDevice"
+description: "Changes an interactive message so that the device it goes to can show its buttons."
+---
+
+> **patchInteractiveMessageForDevice**(`message`, `recipientJid`): `IMessage`
+
+Defined in: [baileys/src/Utils/interactive-messages.ts:764](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L764)
+
+Changes an interactive message so that the device it goes to can show its buttons. Phones and linked devices
+need different forms of copy buttons and offers.
+
+## Parameters
+
+### message
+
+`IMessage`
+
+the content
+
+### recipientJid
+
+`string`
+
+the device
+
+## Returns
+
+`IMessage`
+
+the changed content, or the same object if nothing has to change

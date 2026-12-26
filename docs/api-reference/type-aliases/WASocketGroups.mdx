@@ -1,0 +1,819 @@
+---
+title: "WASocketGroups"
+description: "Creating and managing groups."
+---
+
+> **WASocketGroups**: `object`
+
+Defined in: [baileys/src/Types/WASocket/groups.ts:57](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/groups.ts#L57)
+
+Creating and managing groups.
+
+Every method throws a `Boom` with WhatsApp's error code when it refuses the request, for example 403
+when you aren't an admin.
+
+## Type declaration
+
+### groupAcceptInvite()
+
+> **groupAcceptInvite**: (`code`) => `Promise`\<`string` \| `undefined`\>
+
+Joins a group with an invite link.
+
+#### Parameters
+
+##### code
+
+`string`
+
+the code at the end of the link, not the whole link
+
+#### Returns
+
+`Promise`\<`string` \| `undefined`\>
+
+the group's JID. If the group approves new members, you aren't in it until an admin accepts
+
+### groupAcceptInviteV4()
+
+> **groupAcceptInviteV4**: (`key`, `inviteMessage`) => `Promise`\<`string` \| `undefined`\>
+
+Joins a group with an invite message someone sent you. Updates that message so it shows as used.
+
+#### Parameters
+
+##### key
+
+the key of the invite message, or the JID of the person who sent it
+
+`string` | [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
+
+##### inviteMessage
+
+`proto.Message.IGroupInviteMessage`
+
+the `groupInviteMessage` in it
+
+#### Returns
+
+`Promise`\<`string` \| `undefined`\>
+
+the group's JID
+
+### groupAllowAdminReports()
+
+> **groupAllowAdminReports**: (`jid`, `allow`) => `Promise`\<`void`\>
+
+Sets whether members can report messages to the admins.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the group
+
+##### allow
+
+`boolean`
+
+`true` to let them
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### groupCancelMembershipRequests()
+
+> **groupCancelMembershipRequests**: (`jid`, `participants`) => `Promise`\<`object`[]\>
+
+Withdraw applications and return the status of each applicant in WhatsApp's answer.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the group
+
+##### participants
+
+`string`[]
+
+the applicants to withdraw
+
+#### Returns
+
+`Promise`\<`object`[]\>
+
+the server status of each applicant; one that is missing got no answer, so read the pending list again
+
+### groupCreate()
+
+> **groupCreate**: (`subject`, `participants`, `options`?) => `Promise`\<[`GroupMetadata`](/api-reference/interfaces/GroupMetadata)\>
+
+Creates a group. You become its owner.
+
+#### Parameters
+
+##### subject
+
+`string`
+
+the group's name
+
+##### participants
+
+`string`[]
+
+the people to add
+
+##### options?
+
+[`GroupCreateOptions`](/api-reference/type-aliases/GroupCreateOptions)
+
+initial description, permissions and disappearing message duration
+
+#### Returns
+
+`Promise`\<[`GroupMetadata`](/api-reference/interfaces/GroupMetadata)\>
+
+the new group
+
+#### Example
+
+```ts
+const group = await sock.groupCreate('Book club', ['15551234567@s.whatsapp.net'])
+await sock.sendMessage(group.id, { text: 'Welcome!' })
+```
+
+### groupFetchAdminReports()
+
+> **groupFetchAdminReports**: (`jid`) => `Promise`\<[`GroupAdminReport`](/api-reference/interfaces/GroupAdminReport)[]\>
+
+Lists the messages members reported to the admins.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the group
+
+#### Returns
+
+`Promise`\<[`GroupAdminReport`](/api-reference/interfaces/GroupAdminReport)[]\>
+
+the reported messages and who reported them
+
+### groupFetchAllParticipating()
+
+> **groupFetchAllParticipating**: () => `Promise`\<\{\}\>
+
+Fetches every group you are in. Also emits them in `groups.update`.
+
+#### Returns
+
+`Promise`\<\{\}\>
+
+the groups, by JID
+
+### groupGetInviteInfo()
+
+> **groupGetInviteInfo**: (`code`) => `Promise`\<[`GroupMetadata`](/api-reference/interfaces/GroupMetadata)\>
+
+Looks up a group from its invite link, without joining.
+
+#### Parameters
+
+##### code
+
+`string`
+
+the code at the end of the link
+
+#### Returns
+
+`Promise`\<[`GroupMetadata`](/api-reference/interfaces/GroupMetadata)\>
+
+the group's info; WhatsApp may leave out some members
+
+### groupGetInviteInfoV4()
+
+> **groupGetInviteInfoV4**: (`invite`, `inviter`) => `Promise`\<[`GroupMetadata`](/api-reference/interfaces/GroupMetadata)\>
+
+Preview a private invitation without joining. An expired invitation can return status 410.
+
+#### Parameters
+
+##### invite
+
+`proto.Message.IGroupInviteMessage`
+
+the private group invitation
+
+##### inviter
+
+`string`
+
+the JID of the person who sent it
+
+#### Returns
+
+`Promise`\<[`GroupMetadata`](/api-reference/interfaces/GroupMetadata)\>
+
+the group metadata
+
+### groupInviteCode()
+
+> **groupInviteCode**: (`jid`) => `Promise`\<`string` \| `undefined`\>
+
+Gets the code of the group's invite link. The link is `https://chat.whatsapp.com/` plus the code.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the group
+
+#### Returns
+
+`Promise`\<`string` \| `undefined`\>
+
+the code
+
+### groupInvitePicture()
+
+> **groupInvitePicture**: (`source`, `type`?) => `Promise`\<`string` \| `undefined`\>
+
+Look up a group picture using a link or a private invitation without joining.
+
+#### Parameters
+
+##### source
+
+[`GroupInvitePictureSource`](/api-reference/type-aliases/GroupInvitePictureSource)
+
+the invitation and its group or sender
+
+##### type?
+
+preview or full image
+
+`"preview"` | `"image"`
+
+#### Returns
+
+`Promise`\<`string` \| `undefined`\>
+
+the picture URL when available
+
+### groupJoinApprovalMode()
+
+> **groupJoinApprovalMode**: (`jid`, `mode`) => `Promise`\<`void`\>
+
+Sets whether an admin must accept new members.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the group
+
+##### mode
+
+`'on'` to require it
+
+`"on"` | `"off"`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### groupJoinByCode()
+
+> **groupJoinByCode**: (`code`) => `Promise`\<[`GroupJoinResult`](/api-reference/type-aliases/GroupJoinResult)\>
+
+Join by link and distinguish admission from a pending request.
+
+#### Parameters
+
+##### code
+
+`string`
+
+the code at the end of the invitation link
+
+#### Returns
+
+`Promise`\<[`GroupJoinResult`](/api-reference/type-aliases/GroupJoinResult)\>
+
+the group JID and admission outcome
+
+### groupJoinByInvite()
+
+> **groupJoinByInvite**: (`invite`, `key`) => `Promise`\<[`GroupJoinResult`](/api-reference/type-aliases/GroupJoinResult)\>
+
+Accept a private invitation. Only confirmed admission produces a local add message.
+
+#### Parameters
+
+##### invite
+
+`proto.Message.IGroupInviteMessage`
+
+the private group invitation
+
+##### key
+
+the message key or the inviter’s JID
+
+`string` | [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
+
+#### Returns
+
+`Promise`\<[`GroupJoinResult`](/api-reference/type-aliases/GroupJoinResult)\>
+
+the group JID and admission outcome
+
+### groupLeave()
+
+> **groupLeave**: (`id`) => `Promise`\<`void`\>
+
+Leaves a group.
+
+#### Parameters
+
+##### id
+
+`string`
+
+the group
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### groupMemberAddMode()
+
+> **groupMemberAddMode**: (`jid`, `mode`) => `Promise`\<`void`\>
+
+Sets who can add members.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the group
+
+##### mode
+
+`'admin_add'` for admins only, `'all_member_add'` for everyone
+
+`"admin_add"` | `"all_member_add"`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### groupMemberLinkMode()
+
+> **groupMemberLinkMode**: (`jid`, `mode`) => `Promise`\<`void`\>
+
+Choose who can share the invite link, independently of adding members.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the group
+
+##### mode
+
+[`GroupMemberLinkMode`](/api-reference/type-aliases/GroupMemberLinkMode)
+
+allow every member or only admins to share links
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### groupMemberShareHistoryMode()
+
+> **groupMemberShareHistoryMode**: (`jid`, `mode`) => `Promise`\<`void`\>
+
+Sets who can send the message history to new members.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the group
+
+##### mode
+
+`'admin_share'` for admins only, `'all_member_share'` for everyone
+
+`"admin_share"` | `"all_member_share"`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### groupMembershipRequests()
+
+> **groupMembershipRequests**: (`jid`) => `Promise`\<[`GroupMembershipRequest`](/api-reference/interfaces/GroupMembershipRequest)[]\>
+
+List pending applications with the applicant and the person who submitted each one.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the group
+
+#### Returns
+
+`Promise`\<[`GroupMembershipRequest`](/api-reference/interfaces/GroupMembershipRequest)[]\>
+
+the pending applications
+
+### groupMetadata()
+
+> **groupMetadata**: (`jid`) => `Promise`\<[`GroupMetadata`](/api-reference/interfaces/GroupMetadata)\>
+
+Fetches a group's info and members from WhatsApp. Cache the answer: asking before every message
+is slow and can get you rate-limited.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the group
+
+#### Returns
+
+`Promise`\<[`GroupMetadata`](/api-reference/interfaces/GroupMetadata)\>
+
+the group's name, settings and members
+
+#### Example
+
+```ts
+const { subject, participants } = await sock.groupMetadata('120363000000000000@g.us')
+```
+
+### groupMetadataBatch()
+
+> **groupMetadataBatch**: (`jids`) => `Promise`\<[`GroupBatchMetadataResult`](/api-reference/interfaces/GroupBatchMetadataResult)\>
+
+Fetch selected groups together. Reports omitted, failed and truncated groups separately.
+
+#### Parameters
+
+##### jids
+
+`string`[]
+
+up to 10,000 group JIDs
+
+#### Returns
+
+`Promise`\<[`GroupBatchMetadataResult`](/api-reference/interfaces/GroupBatchMetadataResult)\>
+
+complete metadata and separate lists of failed, truncated and missing groups
+
+### groupParticipantsUpdate()
+
+> **groupParticipantsUpdate**: (`jid`, `participants`, `action`) => `Promise`\<[`ParticipantUpdateResult`](/api-reference/type-aliases/ParticipantUpdateResult)[]\>
+
+Adds, removes, promotes or demotes members.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the group
+
+##### participants
+
+`string`[]
+
+the people to change
+
+##### action
+
+[`ParticipantAction`](/api-reference/type-aliases/ParticipantAction)
+
+what to do with them
+
+#### Returns
+
+`Promise`\<[`ParticipantUpdateResult`](/api-reference/type-aliases/ParticipantUpdateResult)[]\>
+
+one result per person. Check each `status`: the call succeeds even if some people fail, for
+example `'403'` for someone whose privacy settings don't let you add them
+
+#### Example
+
+```ts
+const results = await sock.groupParticipantsUpdate(groupJid, [userJid], 'add')
+const failed = results.filter(({ status }) => status !== '200')
+```
+
+### groupReportMessageToAdmins()
+
+> **groupReportMessageToAdmins**: (`jid`, `messageId`) => `Promise`\<`void`\>
+
+Reports a message to the group's admins.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the group
+
+##### messageId
+
+`string`
+
+the ID of the message
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### groupRequestParticipantsList()
+
+> **groupRequestParticipantsList**: (`jid`) => `Promise`\<[`JoinRequest`](/api-reference/type-aliases/JoinRequest)[]\>
+
+Lists the people waiting for an admin to let them in.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the group
+
+#### Returns
+
+`Promise`\<[`JoinRequest`](/api-reference/type-aliases/JoinRequest)[]\>
+
+the pending requests
+
+### groupRequestParticipantsUpdate()
+
+> **groupRequestParticipantsUpdate**: (`jid`, `participants`, `action`) => `Promise`\<[`JoinRequestResult`](/api-reference/type-aliases/JoinRequestResult)[]\>
+
+Accepts or refuses people waiting to join.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the group
+
+##### participants
+
+`string`[]
+
+the people to answer
+
+##### action
+
+`'approve'` or `'reject'`
+
+`"approve"` | `"reject"`
+
+#### Returns
+
+`Promise`\<[`JoinRequestResult`](/api-reference/type-aliases/JoinRequestResult)[]\>
+
+one result per person
+
+### groupRestrictForwarded()
+
+> **groupRestrictForwarded**: (`jid`, `enabled`) => `Promise`\<`void`\>
+
+Block or allow frequently forwarded messages.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the group
+
+##### enabled
+
+`boolean`
+
+block frequently forwarded messages when true
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### groupRevokeInvite()
+
+> **groupRevokeInvite**: (`jid`) => `Promise`\<`string` \| `undefined`\>
+
+Replaces the group's invite link. The old link stops working.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the group
+
+#### Returns
+
+`Promise`\<`string` \| `undefined`\>
+
+the new code
+
+### groupRevokeInviteV4()
+
+> **groupRevokeInviteV4**: (`groupJid`, `invitedJid`) => `Promise`\<`boolean`\>
+
+Cancels an invite message you sent to someone.
+
+#### Parameters
+
+##### groupJid
+
+`string`
+
+the group
+
+##### invitedJid
+
+`string`
+
+the person you invited
+
+#### Returns
+
+`Promise`\<`boolean`\>
+
+whether it was cancelled
+
+### groupSettingUpdate()
+
+> **groupSettingUpdate**: (`jid`, `setting`) => `Promise`\<`void`\>
+
+Sets who can send messages or edit the group info.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the group
+
+##### setting
+
+[`GroupSetting`](/api-reference/type-aliases/GroupSetting)
+
+the setting to turn on; see [GroupSetting](/api-reference/type-aliases/GroupSetting)
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### groupToggleEphemeral()
+
+> **groupToggleEphemeral**: (`jid`, `ephemeralExpiration`) => `Promise`\<`void`\>
+
+Sets how long messages stay in the group.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the group
+
+##### ephemeralExpiration
+
+`number`
+
+in seconds, for example `86400` for a day; `0` turns it off
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### groupUpdateDescription()
+
+> **groupUpdateDescription**: (`jid`, `description`?) => `Promise`\<`void`\>
+
+Changes a group's description.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the group
+
+##### description?
+
+`string`
+
+the new description; leave it out to remove the current one
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### groupUpdateSubject()
+
+> **groupUpdateSubject**: (`jid`, `subject`) => `Promise`\<`void`\>
+
+Renames a group.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the group
+
+##### subject
+
+`string`
+
+the new name
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### updateMemberLabel()
+
+> **updateMemberLabel**: (`jid`, `memberLabel`, `options`?) => `Promise`\<`string`\>
+
+Sets your own label in a group, the short text shown next to your name.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+the group
+
+##### memberLabel
+
+`string`
+
+the label, cut to 30 characters; an empty string removes it
+
+##### options?
+
+[`MemberLabelOptions`](/api-reference/type-aliases/MemberLabelOptions)
+
+`showAdminBadge` shows the "Admin" badge next to your name
+
+#### Returns
+
+`Promise`\<`string`\>
+
+the ID of the message that announced it
+
+## See
+
+https://baileys.wiki/features/groups
