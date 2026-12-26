@@ -260,7 +260,7 @@ await sock.sendMessage(jid, {
 })
 ```
 
-The payment is `pending`, `captured` (paid) or `failed`. Write the news in `body` too. If the order is in the same chat, Android shows the update as a reply to it. After `captured`, the order itself says "Paid".
+The payment is `pending`, `captured` (paid) or `failed`. If the order is in the same chat, the update shows as a reply to it. After `captured`, the order itself says "Paid" on Android. WhatsApp Web doesn't mark it and keeps the button that copies the Pix code, so always write in `body` that you received the payment.
 
 <Warning>
 "Paid" on an order is only what the sender wrote. If someone sends you an order or an update that says so, check with your bank before you hand anything over.
