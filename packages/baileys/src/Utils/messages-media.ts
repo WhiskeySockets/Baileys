@@ -238,7 +238,7 @@ export const isAnimatedWebpFile = async (filePath: string) => {
  *
  * @param bufferOrFilePath - the image
  * @param width - its new width, in pixels
- * @returns the JPEG, and the size of the original
+ * @returns the JPEG, and the size of the original as it is seen, so after turning it as its EXIF orientation says
  */
 export const extractImageThumb = async (bufferOrFilePath: Readable | Buffer | string, width = 32) => {
 	// TODO: Move entirely to sharp, removing jimp as it supports readable streams
@@ -545,7 +545,8 @@ export const getStream = async (item: WAMediaUpload, opts?: RequestInit & { maxC
  * @param file - the path of the image or video
  * @param mediaType - which of them it is
  * @param options - a logger
- * @returns the JPEG as base64, and the size of the original image. For a video that failed, without a thumbnail
+ * @returns the JPEG as base64, and the size of the original image as it is seen, so after turning it as its EXIF
+ * orientation says. For a video that failed, without a thumbnail
  * @throws if the image can't be read
  */
 export async function generateThumbnail(

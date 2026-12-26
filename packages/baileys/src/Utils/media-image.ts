@@ -16,7 +16,8 @@ export const getImageProcessingLibrary = async () => {
 }
 
 /**
- * Turns an image the way its EXIF orientation says, as WhatsApp Web (WAWebImageUtils.rotateAndResize) and jimp do.
+ * Turns an image the way its EXIF orientation says. WhatsApp Web makes its thumbnails from the upright image too
+ * (WAWebMediaDataUtils.processRawImage), and jimp does for a JPEG.
  * Phones store an upright photo lying on its side, and sharp keeps it like that unless asked.
  */
 export const turnUpright = (image: Sharp) => image.rotate()
