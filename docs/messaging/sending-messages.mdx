@@ -112,6 +112,17 @@ if (context?.quotedMessage) {
 
 Include the `@number` mention in the text and list the full JIDs in `mentions`. The `@` prefix in the text is optional but recommended so WhatsApp highlights the mention in the UI.
 
+<div className="wa-pictures">
+  <Frame caption="Mention">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/mention/web-light.webp" alt="A group message in which the name of a person is highlighted" width="440" height="78" />
+        <img className="hidden dark:block" src="/images/messages/mention/web-dark.webp" alt="A group message in which the name of a person is highlighted" width="440" height="78" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(
     jid,
@@ -127,6 +138,17 @@ Baileys copies `mentions` into the message's `contextInfo.mentionedJid` exactly 
 ### Mention everyone in a group
 
 Set `mentionAll: true` to mention every member of a group without listing their JIDs. Baileys marks the message with `contextInfo.nonJidMentions` instead of adding JIDs to `mentionedJid`. Add `@all` to the text so readers can see the mention, as in the example below.
+
+<div className="wa-pictures">
+  <Frame caption="Mention of everyone">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/mention-all/web-light.webp" alt="A group message in which @all is highlighted" width="440" height="97" />
+        <img className="hidden dark:block" src="/images/messages/mention-all/web-dark.webp" alt="A group message in which @all is highlighted" width="440" height="97" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(
@@ -680,6 +702,25 @@ await sock.sendMessage(jid, {
 
 In a chat where you only know the other person's [LID](/concepts/jids), you can ask for their phone number or share yours. WhatsApp offers the request to business accounts.
 
+<div className="wa-pictures">
+  <Frame caption="Request">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/request-phone-number/web-light.webp" alt="A request to share your phone number, with a button to do it" width="440" height="135" />
+        <img className="hidden dark:block" src="/images/messages/request-phone-number/web-dark.webp" alt="A request to share your phone number, with a button to do it" width="440" height="135" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Shared number">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/share-phone-number/web-light.webp" alt="The notice that someone shared their phone number" width="440" height="53" />
+        <img className="hidden dark:block" src="/images/messages/share-phone-number/web-dark.webp" alt="The notice that someone shared their phone number" width="440" height="53" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 // ask for their number
 await sock.sendMessage(lidJid, { requestPhoneNumber: true })
@@ -710,6 +751,12 @@ See [Send a group invite message](/features/groups#send-a-group-invite-message) 
 
 By default, WhatsApp Web does not generate link previews. Baileys can generate them for you, but you must first install the optional dependency:
 
+```bash
+yarn add link-preview-js
+```
+
+Once installed, send a message with a URL in the `text` field — Baileys detects the URL automatically and fetches preview metadata.
+
 <div className="wa-pictures">
   <Frame caption="Link preview">
     <Tabs>
@@ -723,13 +770,15 @@ By default, WhatsApp Web does not generate link previews. Baileys can generate t
       </Tab>
     </Tabs>
   </Frame>
+  <Frame caption="Large link preview">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/link-preview-large/web-light.webp" alt="A link with a large picture, a title and a description" width="440" height="398" />
+        <img className="hidden dark:block" src="/images/messages/link-preview-large/web-dark.webp" alt="A link with a large picture, a title and a description" width="440" height="398" />
+      </Tab>
+    </Tabs>
+  </Frame>
 </div>
-
-```bash
-yarn add link-preview-js
-```
-
-Once installed, send a message with a URL in the `text` field — Baileys detects the URL automatically and fetches preview metadata.
 
 ```typescript
 await sock.sendMessage(
@@ -741,6 +790,17 @@ await sock.sendMessage(
 ```
 
 Set `linkPreview` to `null` to send one message without a preview:
+
+<div className="wa-pictures">
+  <Frame caption="No preview">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/link/web-light.webp" alt="A message with only the link" width="440" height="55" />
+        <img className="hidden dark:block" src="/images/messages/link/web-dark.webp" alt="A message with only the link" width="440" height="55" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, {

@@ -106,6 +106,17 @@ if (context?.quotedMessage) {
 
 ### Mencionar um usuário
 
+<div className="wa-pictures">
+  <Frame caption="Menção">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/mention/web-light.webp" alt="Uma mensagem de grupo em que o nome de uma pessoa está destacado" width="440" height="78" />
+        <img className="hidden dark:block" src="/images/messages/mention/web-dark.webp" alt="Uma mensagem de grupo em que o nome de uma pessoa está destacado" width="440" height="78" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 await sock.sendMessage(
     jid,
@@ -121,6 +132,17 @@ O Baileys copia `mentions` para o `contextInfo.mentionedJid` da mensagem exatame
 ### Mencionar todos em um grupo
 
 Defina `mentionAll: true` para mencionar todos os membros de um grupo sem listar os JIDs deles. O Baileys marca a mensagem com `contextInfo.nonJidMentions` em vez de adicionar JIDs em `mentionedJid`. Adicione `@all` ao texto para que as pessoas vejam a menção, como no exemplo abaixo.
+
+<div className="wa-pictures">
+  <Frame caption="Menção a todos">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/mention-all/web-light.webp" alt="Uma mensagem de grupo em que @all está destacado" width="440" height="97" />
+        <img className="hidden dark:block" src="/images/messages/mention-all/web-dark.webp" alt="Uma mensagem de grupo em que @all está destacado" width="440" height="97" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(
@@ -668,6 +690,25 @@ await sock.sendMessage(jid, {
 
 Em uma conversa em que você só conhece o [LID](/pt-BR/concepts/jids) da outra pessoa, você pode pedir o número dela ou compartilhar o seu. O WhatsApp oferece o pedido para contas business.
 
+<div className="wa-pictures">
+  <Frame caption="Pedido">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/request-phone-number/web-light.webp" alt="Um pedido para compartilhar seu número de telefone, com um botão para isso" width="440" height="135" />
+        <img className="hidden dark:block" src="/images/messages/request-phone-number/web-dark.webp" alt="Um pedido para compartilhar seu número de telefone, com um botão para isso" width="440" height="135" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Número compartilhado">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/share-phone-number/web-light.webp" alt="O aviso de que alguém compartilhou o número de telefone" width="440" height="53" />
+        <img className="hidden dark:block" src="/images/messages/share-phone-number/web-dark.webp" alt="O aviso de que alguém compartilhou o número de telefone" width="440" height="53" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 // ask for their number
 await sock.sendMessage(lidJid, { requestPhoneNumber: true })
@@ -696,6 +737,10 @@ Veja [Enviar uma mensagem de convite de grupo](/pt-BR/features/groups#enviar-uma
 
 ## Pré-visualização de links
 
+```bash
+yarn add link-preview-js
+```
+
 <div className="wa-pictures">
   <Frame caption="Pré-visualização de link">
     <Tabs>
@@ -709,11 +754,15 @@ Veja [Enviar uma mensagem de convite de grupo](/pt-BR/features/groups#enviar-uma
       </Tab>
     </Tabs>
   </Frame>
+  <Frame caption="Pré-visualização grande">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/link-preview-large/web-light.webp" alt="Um link com uma imagem grande, um título e uma descrição" width="440" height="398" />
+        <img className="hidden dark:block" src="/images/messages/link-preview-large/web-dark.webp" alt="Um link com uma imagem grande, um título e uma descrição" width="440" height="398" />
+      </Tab>
+    </Tabs>
+  </Frame>
 </div>
-
-```bash
-yarn add link-preview-js
-```
 
 ```typescript
 await sock.sendMessage(
@@ -725,6 +774,17 @@ await sock.sendMessage(
 ```
 
 Defina `linkPreview` como `null` para enviar uma mensagem sem pré-visualização:
+
+<div className="wa-pictures">
+  <Frame caption="Sem pré-visualização">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/link/web-light.webp" alt="Uma mensagem só com o link" width="440" height="55" />
+        <img className="hidden dark:block" src="/images/messages/link/web-dark.webp" alt="Uma mensagem só com o link" width="440" height="55" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
 
 ```typescript
 await sock.sendMessage(jid, {
