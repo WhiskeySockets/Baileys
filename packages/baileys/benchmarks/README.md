@@ -12,7 +12,7 @@ The first line is the result:
 - **no measurable change** means that all of them are unchanged.
 - **incomplete** means that a job or a case failed. The comment names it. What is missing can be better or worse.
 
-The table has only what changed, worse first and the largest change on top. Below it are the two commits that were compared. While a new run is going, the comment still shows the last one, so look at the commit. _Full report_ opens the run with all numbers, the noise and the messages of cases that failed.
+The table has only what changed, worse first and the largest change on top. It shows each case once, with its largest change. The others are folded. Below it are the two commits that were compared. While a new run is going, the comment still shows the last one, so look at the commit. _Full report_ opens the run with all numbers, the noise and the messages of cases that failed.
 
 A pull request runs its own code in these jobs, so one with bad intentions can fake its own numbers.
 
@@ -24,7 +24,7 @@ If the base has moved on, measure again: use _Re-run all jobs_ on the run of the
 
 ## Read the full report
 
-The base is measured twice as often as the pull request. How far its own runs are apart is the **noise**, shown as `±`. Every change beyond it is listed under _Worse_ or _Better_, however small. So one report can have both, and a gain never hides a loss. The sizes of the npm packages have a list of their own.
+The base is measured twice as often as the pull request. How far its own runs are apart is the **noise**, shown as `±`. Every change beyond it is listed under _Worse_ or _Better_, from 0.1% on. So one report can have both, and a gain never hides a loss. The sizes of the npm packages have a list of their own.
 
 A change is beyond the noise if every run of the pull request is above all runs of the base, or every one below, and if it is larger than the difference between the two halves of the runs of the base. Calls repeat exactly, so a single one more or less is listed. If only some runs have it, a timer was the reason, and only the full table shows it.
 

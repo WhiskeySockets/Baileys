@@ -70,6 +70,11 @@ test('a change below 3% is one if the base repeats well enough', () => {
 	}
 })
 
+test('a tiny change is only listed if it is a call', () => {
+	const verdict = metric => compareResult(metric, repeat(10_000), repeat(10_000), repeat(10_001)).verdict
+	assert.deepEqual([verdict('allocated'), verdict('sqlReads')], [undefined, 'worse'])
+})
+
 test('a change inside the noise of the base is none', () => {
 	const base = [90, 110, 95, 105, 92, 108, 98, 102]
 	const { verdict, noise } = compareResult(

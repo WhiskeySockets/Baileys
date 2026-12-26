@@ -86,6 +86,9 @@ const escapeMarkdown = text => text.replace(/\s+/g, ' ').replace(/[\\|<>`*_[\]]/
 
 const relative = (before, after) => (after === before ? 0 : after / before - 1)
 
+/** Less than this is not worth reading, also if it repeats. A call more or less always is. */
+const SMALLEST = 0.001
+
 /**
  * Compares the runs of the pull request with all runs of the base. A change is one that every run shows. With 5 runs on
  * each side, the same code does that about once in 1500 comparisons, with 6 about once in 9000.
@@ -102,7 +105,8 @@ export const compareResult = (metric, base, again, head) => {
 	const change = relative(before, after)
 	const noise = Math.max(...same.map(value => Math.abs(relative(before, value))))
 	const isApart = Math.min(...head) > Math.max(...same) || Math.max(...head) < Math.min(...same)
-	const isChange = isApart && Math.abs(after - before) > Math.abs(middle(base) - middle(again))
+	const isLarge = isExact || Math.abs(change) >= SMALLEST
+	const isChange = isApart && isLarge && Math.abs(after - before) > Math.abs(middle(base) - middle(again))
 	return { before, after, change, noise, verdict: isChange ? (after > before ? 'worse' : 'better') : undefined }
 }
 

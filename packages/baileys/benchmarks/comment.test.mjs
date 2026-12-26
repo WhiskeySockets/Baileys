@@ -105,6 +105,12 @@ test('a run without changes says so, and names the commits and the run', async (
 	assert.doesNotMatch(body, /1\.2\.3|\| What/)
 })
 
+test('each case is visible once, with its largest change', async () => {
+	const files = [2e6, 3e6].map(head => zip(JSON.stringify(numbers({ head }))))
+	const { body } = await post({ files: [...files, ...withPart().slice(2)] })
+	assert.match(body, /\+200\.0% 🔺 \|\n\n<details>\n<summary>1 more change<\/summary>[^]*\+100\.0% 🔺/)
+})
+
 test('changes are in one table, worse first', async () => {
 	const files = [2e6, 5e5].map(head => zip(JSON.stringify(numbers({ head }))))
 	const { lines, body } = await post({ files: [...files, ...withPart().slice(2)] })
@@ -128,7 +134,7 @@ test('many changes are folded, and the comment stays below the limit of GitHub',
 	const { body, lines } = await post({ files: parts.map(() => zip(JSON.stringify(many))) })
 	assert(body.length < 60_000, `${body.length} characters`)
 	assert.equal(lines.filter(line => line.startsWith('| `')).length, 160)
-	assert.match(body, /smaller changes, the first 150/)
+	assert.match(body, /more changes, the first 150/)
 })
 
 test('a measurement that is missing is never "no change"', async () => {

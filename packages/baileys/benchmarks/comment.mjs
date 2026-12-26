@@ -127,7 +127,7 @@ export const readNumbers = text => {
 /** The comment of an earlier run is found by this. */
 export const MARKER = '<!-- baileys-benchmarks -->'
 
-/** So many changes of each kind are always visible. The others are folded, up to the second number. */
+/** So many cases that are worse, and that are better, are always visible. Other changes are folded, up to the second number. */
 const MOST_VISIBLE = 10
 const MOST_FOLDED = 150
 
@@ -179,8 +179,11 @@ export const makeComment = ({ parts, byPart, commits, run }) => {
 	const { sizes, problems, removed } = compared
 	const bySize = (a, b) => Math.abs(b.change) - Math.abs(a.change) || 0
 	const [worse, better] = [compared.worse.toSorted(bySize), compared.better.toSorted(bySize)]
-	const visible = [...worse.slice(0, MOST_VISIBLE), ...better.slice(0, MOST_VISIBLE)]
-	const others = [...worse.slice(MOST_VISIBLE), ...better.slice(MOST_VISIBLE)]
+	// one case can change in many ways, so only the largest of them is visible
+	const visible = [worse, better].flatMap(changes =>
+		[...Map.groupBy(changes, ({ name }) => name).values()].map(([largest]) => largest).slice(0, MOST_VISIBLE)
+	)
+	const others = [...worse, ...better].filter(result => !visible.includes(result))
 	const folded = others.slice(0, MOST_FOLDED)
 	const changedSizes = sizes.filter(
 		({ change, isMissing }) => !isMissing && (change === undefined || Math.abs(change) >= 0.001)
@@ -205,7 +208,7 @@ export const makeComment = ({ parts, byPart, commits, run }) => {
 		...(folded.length
 			? [
 					'<details>',
-					`<summary>${count(others.length, 'smaller change')}${others.length > folded.length ? `, the first ${folded.length}` : ''}</summary>`,
+					`<summary>${count(others.length, 'more change')}${others.length > folded.length ? `, the first ${folded.length}` : ''}</summary>`,
 					'',
 					...makeTable(folded),
 					'</details>',
