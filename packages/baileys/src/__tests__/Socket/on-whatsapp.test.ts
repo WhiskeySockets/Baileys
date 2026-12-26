@@ -552,6 +552,28 @@ describe('onWhatsApp with LIDs and PN-LID resolution (#1522)', () => {
 		}
 	)
 
+	it('moves a session that is being saved while the pair is saved on its own', async () => {
+		const { sock, keys, data } = makeTestSocket(noReply)
+		const { set } = keys
+		const [member] = members
+		let begun = () => {}
+
+		const begins = new Promise<void>(resolve => (begun = resolve))
+		keys.set = async update => {
+			if (update.session) {
+				begun()
+				await new Promise(resolve => setTimeout(resolve, 50))
+			}
+
+			await set(update)
+		}
+
+		const setUp = sock.signalRepository.injectE2ESession({ jid: member!.pn, session: newSession() })
+		await begins
+		await Promise.all([setUp, sock.learnLIDMappings([member!])])
+		expect(Object.keys(data.session!)).toEqual(['200000000000000_1.0'])
+	})
+
 	it.each([false, true])(
 		'moves a session from before the list once (saved in another transaction: %s)',
 		async nested => {

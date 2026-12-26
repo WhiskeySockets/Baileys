@@ -516,21 +516,29 @@ export class LIDMappingStore {
 
 	/**
 	 * Saves pairs with `save`, in parts if they are many: now, or `inTurn` after more urgent work of all sockets. Returns
-	 * when they are saved. Until then, every method that is asked for one of them waits for it. Optional like `settle`, as
-	 * an app's own store may not have them.
+	 * when they are saved. Until then, every method that is asked for one of them waits for it. Pairs that are saved
+	 * already are left out, unless they are `unfinished`. Optional like `settle`, as an app's own store may not have them.
 	 */
-	savePairs?(pairs: LIDMapping[], save: (pairs: LIDMapping[]) => Promise<void>, inTurn: boolean): Promise<void> {
+	savePairs?(
+		pairs: LIDMapping[],
+		save: (pairs: LIDMapping[]) => Promise<void>,
+		inTurn: boolean,
+		unfinished?: (pair: LIDMapping) => boolean
+	): Promise<void> {
 		// saving needs locks that a transaction can hold
 		if (this.keys.isInTransaction()) return save(pairs)
 		this.backlog ??= new PairBacklog(save)
 		if (this.isClosed) this.backlog.close()
 		// an app that has replaced a method here still gets all pairs
-		if (this.mappingCache.size && storesMemberPairs(this)) pairs = this.backlog.withoutSaved(pairs, this.isSaved)
+		if (this.mappingCache.size && storesMemberPairs(this)) {
+			pairs = this.backlog.withoutSaved(pairs, pair => this.isSaved(pair) && !unfinished?.(pair))
+		}
+
 		if (!pairs.length) return Promise.resolve()
 		return inTurn ? this.backlog.add(pairs) : this.backlog.saveNow(pairs)
 	}
 
-	private readonly isSaved = ({ pn, lid }: LIDMapping) => {
+	private isSaved({ pn, lid }: LIDMapping) {
 		const pnUser = jidDecode(pn)?.user
 		const lidUser = this.mappingCache.get(`pn:${pnUser}`)
 		return (
