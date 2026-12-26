@@ -89,11 +89,11 @@ The accounts also share their problems: a damaged file affects all of them. Keep
 
 If a change fails and SQLite can't undo it, the store refuses every call after it. Close it, open a new one, and reconnect your accounts.
 
-`state.keys.list()` and `listIds()` get slower the more messages an account has, because the secrets of its messages are saved next to its sessions.
+`state.keys.list()` and `listIds()` get slower the more messages and groups an account has. They also read past the message secrets, which are next to the sessions, and past the sender keys of groups, which are next to `sender-key-memory`.
 
 If an earlier commit from `master` made the file, `openSqliteAuthStore()` converts it once. No release made such files. Stop every process that uses the file first, and back it up:
 
-- The earlier commit can't use the accounts in the file afterwards. A process that still has the file open fails with every read and save.
+- An earlier commit can't open the file with `openSqliteAuthStore()` afterwards, or any file that was created after the update. A process that still has the file open fails with every read and save.
 - The file and its folder have to be writable. The disk needs free space for three more copies of the file.
 - Nothing else in your process runs during the conversion. If it fails, the file stays as it was.
 - The file is larger at first. The freed space is used again, and the keys take less of it once they have been saved again.

@@ -171,7 +171,12 @@ describe('stored keys', () => {
 			{ secret, expiresAtS: 5 },
 			{ secret: new Uint8Array(secret), timestampS: undefined, expiresAtS: undefined }
 		]) {
-			expect(expectExact('message-secret', value)).toHaveLength(41)
+			const stored = expectExact('message-secret', value)
+			expect(stored).toHaveLength(41)
+			// it doesn't keep the row
+			const read = fromStoredBytes(stored) as { secret: Buffer }
+			stored.fill(9)
+			expect(read.secret).toEqual(secret)
 		}
 	})
 
@@ -209,7 +214,13 @@ describe('stored keys', () => {
 			Object.assign(Buffer.alloc(2), own),
 			Object.assign(new Uint8Array(2), { data: [1] })
 		)
-		for (const value of values) expect(toStoredBytes('pre-key', value)).toBeUndefined()
+		for (const type of ['pre-key', 'session', 'message-secret']) {
+			for (const value of type === 'message-secret' ? values.slice(0, 7) : values) {
+				expect(toStoredBytes(type, value)).toBeUndefined()
+			}
+		}
+
+		expect(toStoredBytes('pre-key', record(entry(1)))).toBeUndefined()
 		// reading gives a class to whatever its JSON has
 		expect(toStoredBytes('app-state-sync-key', Buffer.alloc(2))).toBeUndefined()
 	})
@@ -254,6 +265,10 @@ describe('stored keys', () => {
 		const unknown = Buffer.concat([session.subarray(0, numbersEnd), session.subarray(numbersEnd + 33)])
 		unknown[4] = 2
 		expect(() => fromStoredBytes(unknown)).toThrow(damaged)
+		// one number more than the record has
+		const more = Buffer.concat([session.subarray(0, numbersEnd), Buffer.alloc(1), session.subarray(numbersEnd)])
+		more.writeUInt16BE(numbersEnd - 2, 1)
+		expect(() => fromStoredBytes(more)).toThrow(damaged)
 		// so many sessions, or message keys in the only chain of a session, that reading them would not end
 		const many = [254, 255, 255, 255, 255, 255, 31]
 		const upToTheKeys = [2, 0, 0, 2, 2, 0, 2, 0, 0, 0, 0, 2, 2, 2, 0, 0, 0]

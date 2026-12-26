@@ -89,11 +89,11 @@ As contas também compartilham os problemas: um arquivo danificado afeta todas. 
 
 Se uma alteração falhar e o SQLite não conseguir desfazê-la, o store recusa todas as chamadas seguintes. Feche-o, abra um novo e reconecte as suas contas.
 
-`state.keys.list()` e `listIds()` ficam mais lentos quanto mais mensagens uma conta tem, porque os segredos das mensagens são salvos ao lado das sessões dela.
+`state.keys.list()` e `listIds()` ficam mais lentos quanto mais mensagens e grupos uma conta tem. Eles também passam pelos segredos das mensagens, que ficam ao lado das sessões, e pelas sender keys dos grupos, que ficam ao lado de `sender-key-memory`.
 
 Se um commit anterior do `master` criou o arquivo, `openSqliteAuthStore()` o converte uma vez. Nenhuma versão publicada criou arquivos assim. Antes, pare todos os processos que usam o arquivo e faça um backup dele:
 
-- O commit anterior não consegue mais usar as contas do arquivo depois disso. Um processo que ainda tem o arquivo aberto falha em toda leitura e gravação.
+- Depois disso, um commit anterior não consegue mais abrir o arquivo com `openSqliteAuthStore()`, nem os arquivos criados depois da atualização. Um processo que ainda tem o arquivo aberto falha em toda leitura e gravação.
 - O arquivo e a pasta dele precisam permitir gravação. O disco precisa de espaço livre para mais três cópias do arquivo.
 - Nada mais roda no seu processo durante a conversão. Se ela falhar, o arquivo fica como estava.
 - No começo o arquivo fica maior. O espaço liberado é reutilizado, e as chaves ocupam menos espaço depois de salvas de novo.
