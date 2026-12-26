@@ -270,7 +270,8 @@ describe('member lists of many accounts at once', () => {
 		}
 
 		expect(waiting.size).toBe(0)
-		expect(most).toBe(1)
+		// what takes 5 ms each fits into 50 ms
+		expect(most).toBeLessThanOrEqual(11)
 	})
 
 	it('with thousands of members are saved in parts', async () => {
@@ -360,7 +361,7 @@ describe('member lists of many accounts at once', () => {
 
 	it('that a call asked for are saved when it returns, also if the socket ends meanwhile', async () => {
 		const { sock, store, receive, sent, saves, saved } = makeClient()
-		store.beforeSave = () => block(11)
+		store.beforeSave = () => block(51)
 		await nextPass()
 		await keepBusy()
 		const metadata = sock.groupMetadata(GROUP)

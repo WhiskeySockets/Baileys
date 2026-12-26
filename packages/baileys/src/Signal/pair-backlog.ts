@@ -6,7 +6,7 @@ import { jidDecode } from '../WABinary'
 /** At most this many pairs are saved in one pass of the event loop. */
 const PAIRS_PER_SAVE = 128
 /** For the parts of a longer list that somebody waits for. */
-const turns = makeTurns(10)
+const turns = makeTurns()
 
 /** `users` holds a phone number, its LID, the next phone number and so on. Thousands of accounts can wait with thousands of pairs. */
 type Part = { users: Float64Array; since: number; saves: Promise<void>[]; end: (saved: Promise<unknown>) => void }

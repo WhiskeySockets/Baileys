@@ -9,12 +9,12 @@ import { decodeBinaryNode } from '../WABinary'
 import { Curve } from './crypto'
 import type { ILogger } from './logger'
 import { asBytes, FrameCodec, NodeNoiseTransport, shouldUseNodeNoiseTransport } from './noise-transport'
-import { makeTurns } from './turns'
+import { isAnyWaiting, makeTurns } from './turns'
 
 const IV_LENGTH = 12
 
-/** For the received frames of all sockets. A few in one pass of the event loop never wait. */
-const turns = makeTurns(20)
+/** For the received frames of all sockets. They only take turns while member lists wait to be saved. */
+const turns = makeTurns(isAnyWaiting)
 
 /**
  * Kept for people who used it in tests.

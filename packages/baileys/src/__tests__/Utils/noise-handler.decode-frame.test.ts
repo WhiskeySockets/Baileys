@@ -15,6 +15,7 @@ import { jest } from '@jest/globals'
 import { NOISE_WA_HEADER } from '../../Defaults'
 import { Curve } from '../../Utils/crypto'
 import { __testOnly_ivForCounter, makeNoiseHandler } from '../../Utils/noise-handler'
+import { nextPass, quietTurn } from '../../Utils/turns'
 import type { BinaryNode } from '../../WABinary/types'
 
 const createMockLogger = () => ({
@@ -128,5 +129,44 @@ describe('Noise transport — per-call IV allocation (M10)', () => {
 		// onto the same buffer would also fail this).
 		a[0] = 0xff
 		expect(b[0]).toBe(0)
+	})
+})
+
+describe('frames that reach many sockets at once', () => {
+	afterEach(() => {
+		jest.restoreAllMocks()
+	})
+
+	it('are handled without a pause, and only take turns while other work waits for a quiet moment', async () => {
+		let now = performance.now()
+		jest.spyOn(performance, 'now').mockImplementation(() => now)
+		const handlers = Array.from({ length: 30 }, () =>
+			makeNoiseHandler({
+				keyPair: Curve.generateKeyPair(),
+				NOISE_HEADER: NOISE_WA_HEADER,
+				logger: createMockLogger() as any
+			})
+		)
+		let handled = 0
+		const receive = () => {
+			for (const handler of handlers) {
+				void handler.decodeFrame(createFrame(Buffer.from('message')), () => {
+					handled++
+					now += 5
+				})
+			}
+		}
+
+		receive()
+		await nextPass()
+		expect(handled).toBe(30)
+
+		void quietTurn(now)
+		receive()
+		await nextPass()
+		expect(handled).toBeGreaterThan(30)
+		expect(handled).toBeLessThan(60)
+		for (let i = 0; i < 5; i++) await nextPass()
+		expect(handled).toBe(60)
 	})
 })

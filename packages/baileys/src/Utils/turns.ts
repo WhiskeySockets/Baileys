@@ -3,17 +3,15 @@ import { setImmediate } from 'node:timers'
 /** Goes on in the next pass of the event loop. The function of `node:timers` stays real when an app fakes its timers. */
 export const nextPass = () => new Promise<void>(resolve => setImmediate(resolve))
 
-type Waiting = { start: () => void; since: number }
-
-/** No kind of work keeps starting pieces for longer than this in one pass. */
-const MOST_MS = 100
+/** For so long, each kind of work starts new pieces in one pass of the event loop. */
+const PASS_MS = 50
 
 /** what `makeTurns` has started or lets wait, in the whole process */
 let started = 0
 let waiting = 0
 
 /** Starts the first in the queue, and the next ones while there is time. */
-const startNext = (queue: Waiting[], hasTime: () => boolean, onEnd?: () => void) => {
+const startNext = (queue: { start: () => void }[], hasTime: () => boolean, onEnd?: () => void) => {
 	queue.shift()!.start()
 	// runs after everything that this piece does without waiting for I/O
 	queueMicrotask(() =>
@@ -26,20 +24,20 @@ const startNext = (queue: Waiting[], hasTime: () => boolean, onEnd?: () => void)
 
 /**
  * Lets the same kind of work of all sockets in the process take turns, so that what reaches many of them at the same
- * time doesn't block the event loop. In one pass of the event loop, work starts while less than `ms` have passed since
- * the first piece, and at least one piece starts. The rest waits for the next passes, in the order it came. The longer it
- * has waited, the more time it gets in a pass, up to `MOST_MS`, so other work in long passes can't crowd it out.
+ * time doesn't block the event loop. In one pass of the event loop, work starts while less than 50 ms have passed since
+ * the first piece, and at least one piece starts. The rest waits for the next passes, in the order it came.
+ *
+ * @param isNeeded - while this returns false, everything starts at once
  */
-export const makeTurns = (ms: number) => {
-	const queue: Waiting[] = []
+export const makeTurns = (isNeeded = () => true) => {
+	const queue: { start: () => void }[] = []
 	let endsAt: number | undefined
-	const hasTime = () => endsAt === undefined || performance.now() < endsAt
+	const hasTime = () => endsAt === undefined || performance.now() < endsAt || !isNeeded()
 
-	const begin = (since?: number) => {
+	const begin = () => {
 		started++
 		if (endsAt !== undefined) return
-		const now = performance.now()
-		endsAt = now + Math.max(ms, Math.min((now - (since ?? now)) / 2, MOST_MS))
+		endsAt = performance.now() + PASS_MS
 		setImmediate(() => {
 			endsAt = undefined
 			if (queue.length) startNext(queue, hasTime)
@@ -50,15 +48,14 @@ export const makeTurns = (ms: number) => {
 	return (): Promise<void> | undefined => {
 		if (queue.length || !hasTime()) {
 			waiting++
-			const since = performance.now()
 			return new Promise(resolve => {
 				const start = () => {
-					begin(since)
 					waiting--
+					begin()
 					resolve()
 				}
 
-				queue.push({ start, since })
+				queue.push({ start })
 			})
 		}
 
@@ -67,9 +64,9 @@ export const makeTurns = (ms: number) => {
 	}
 }
 
-/** Quiet work gets no pass of a busy process for less than this. */
+/** In a busy process, quiet work goes on once its share has added up to this. */
 const LEAST_MS = 5
-const quiet: Waiting[] = []
+const quiet: { start: () => void; since: number }[] = []
 let isWatching = false
 let quietEndedAt = 0
 
@@ -92,7 +89,7 @@ const watch = () => {
 		const now = performance.now()
 		const oldest = quiet.reduce((oldest, { since }) => Math.min(oldest, since), now)
 		const share = Math.min(0.1 + (now - oldest) / 5_000, 1)
-		const ms = Math.min((now - Math.max(oldest, quietEndedAt)) * share, MOST_MS)
+		const ms = Math.min((now - Math.max(oldest, quietEndedAt)) * share, PASS_MS)
 		const end = () => {
 			isWatching = false
 			watch()
@@ -109,3 +106,6 @@ const watch = () => {
 		)
 	})
 }
+
+/** Whether work waits for a turn anywhere in the process. */
+export const isAnyWaiting = () => waiting > 0 || quiet.length > 0

@@ -116,7 +116,7 @@ describe('pairs that are saved in turn', () => {
 
 	it('are saved in parts, with a pass of the event loop between them, also for who asks for all of them', async () => {
 		keepBusy()
-		beforeSave = () => block(11)
+		beforeSave = () => block(51)
 		void add(pairs(1_000, 600))
 		let passes = 0
 		let isDone = false
