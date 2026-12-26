@@ -1,4 +1,5 @@
 import { setImmediate } from 'node:timers'
+import { runOutsideContext } from './async-context'
 
 // these two stay real when an app fakes its timers
 const { nextTick } = process
@@ -18,12 +19,15 @@ let turnOf: object | undefined
 
 const startPass = () => {
 	passStart = performance.now()
-	setImmediate(() => {
-		passStart = undefined
-		if (!waiting.size) return
-		startPass()
-		startNextTurn()
-	})
+	// or the transaction of the first handshake would stay in memory for as long as others keep coming
+	runOutsideContext(() =>
+		setImmediate(() => {
+			passStart = undefined
+			if (!waiting.size) return
+			startPass()
+			startNextTurn()
+		})
+	)
 }
 
 const hasTimeLeft = () => passStart !== undefined && performance.now() - passStart < PASS_MS
