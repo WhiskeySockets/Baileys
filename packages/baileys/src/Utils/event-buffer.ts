@@ -311,7 +311,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 				try {
 					return ev.emit('event', { [event]: evData })
 				} catch (err) {
-					if (!isSendingHeldMessages) throw err
+					if (!isSendingHeldMessages || (evData as BaileysEventMap['messages.upsert']).requestId) throw err
 					// neither the held messages nor the one after them may be lost for it
 					logger.error({ err }, 'a listener failed on a message that another listener emitted')
 					return true

@@ -98,10 +98,24 @@ describe('held messages that go out because a message of another type comes', ()
 	})
 
 	it('do not change that an error for a recovered message reaches whoever emits it', () => {
-		const { ev } = setup(() => {
-			throw new Error('listener failed')
+		const recovered = { ...upsert('recovered'), requestId: 'request' }
+		const errors: unknown[] = []
+		const emitRecovered = (ev: Emitter) => {
+			try {
+				ev.emit('messages.upsert', recovered)
+			} catch (error) {
+				errors.push(error)
+			}
+		}
+
+		const { ev } = setup(emitRecovered)
+		const failure = new Error('listener failed')
+		ev.on('messages.upsert', ({ requestId }) => {
+			if (requestId) throw failure
 		})
-		expect(() => ev.emit('messages.upsert', { ...upsert('first'), requestId: 'request' })).toThrow('listener failed')
+		emitRecovered(ev)
+		ev.emit('messages.upsert', upsert('second', 'append'))
+		expect(errors).toEqual([failure, failure])
 	})
 
 	it('reach the other listeners with the next flush when one throws', () => {
