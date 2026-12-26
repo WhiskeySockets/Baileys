@@ -12,11 +12,11 @@ If the base has moved on, measure again: use _Re-run all jobs_ on the run of the
 
 ## Read the report
 
-The base is measured twice as often as the pull request. How far its own runs are apart is the **noise**, shown as `±`. Every change beyond it is listed under _Worse_ or _Better_, however small. So one report can have both, and a gain never hides a loss.
+The base is measured twice as often as the pull request. How far its own runs are apart is the **noise**, shown as `±`. Every change beyond it is listed under _Worse_ or _Better_, however small. So one report can have both, and a gain never hides a loss. The sizes of the npm packages have a list of their own.
 
 A change is beyond the noise if every run of the pull request is above all runs of the base, or every one below, and if it is larger than the difference between the two halves of the runs of the base. For calls that are the same in every run of the base, any other number is a change.
 
-No entry doesn't mean that nothing changed, only that it could not be told from the noise. Look at `±` in the full table to see how small a change the measurement could have found. Numbers that differ by more than 10% between runs of the same code are marked as _noisy_.
+No entry doesn't mean that nothing changed, only that it could not be told from the noise. `±` in the full table is the largest distance of a run of the base from the middle of them all. A change much smaller than that can't be found. Numbers that differ by more than 10% between runs of the same code are marked as _noisy_.
 
 A worse result never fails the job. It fails if a case breaks with the change or if numbers are missing. A case that can't run on the base, for example because it needs something new, is named but not compared.
 
@@ -30,7 +30,7 @@ A worse result never fails the job. It fails if a case breaks with the change or
 | SQL reads, writes, other  | Statements of `useSqliteAuthState`. _Other_ are those that begin and end transactions, and settings |
 | Commits and pages written | What reached the database, read from SQLite's write-ahead log                                       |
 | CPU time                  | Time of the processor, with the compiler of the runtime at work as in an app                        |
-| CPU time, warm-up         | What the first runs take together, until the compiler has settled                                   |
+| CPU time, warm-up         | What the first 8 runs take together, until the compiler has settled                                 |
 | Duration                  | Time until the work is done, for example until the app has all messages                             |
 | Longest block             | The longest time that the event loop could do nothing else                                          |
 | Process memory            | What the operating system gives to a process with 200 connections                                   |

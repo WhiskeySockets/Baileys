@@ -10,7 +10,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
 import { cases } from './cases.mjs'
-import { OWN_PACKAGE } from './library.mjs'
+import { OWN_PACKAGE, WARM_UP } from './library.mjs'
 import { addCases, median, MEMORY, METRICS } from './report.mjs'
 import { print } from './summary.mjs'
 
@@ -123,11 +123,10 @@ const countCalls = async (runtime, side) => {
 }
 
 const measureTime = async (runtime, side) => {
-	// Bun still compiles code in the 7th round
-	const [rounds, warmUp] = [16, 8]
+	const rounds = WARM_UP + 8
 	const fields = ['block', 'duration', 'cpu']
 	const measured = await measure(runtime, 'time', side, { rounds })
-	addCases(side, measured, names, { rounds, warmUp, fields }, (found, first) => ({
+	addCases(side, measured, names, { rounds, warmUp: WARM_UP, fields }, (found, first) => ({
 		// whatever else the machine does only ever makes a time longer. A round has only some of them, and 0 for the others
 		...Object.fromEntries(fields.map(field => [field, Math.min(...found.map(round => round[field]).filter(Boolean))])),
 		warmUp: first.reduce((sum, { cpu }) => sum + cpu, 0)

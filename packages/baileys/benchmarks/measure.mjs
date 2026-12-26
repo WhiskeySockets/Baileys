@@ -6,7 +6,7 @@ import { getPriority } from 'node:os'
 import v8 from 'node:v8'
 import { cases } from './cases.mjs'
 import { befriend, receive, signIn, startServer } from './client.mjs'
-import { loadLibrary } from './library.mjs'
+import { loadLibrary, WARM_UP } from './library.mjs'
 import { inOrder, store, times } from './people.mjs'
 import { countStatements, sql, written } from './sqlite.mjs'
 
@@ -90,9 +90,9 @@ const watchLoop = async work => {
 	return block
 }
 
-/** Every second round tells the longest block, and the others the time until the work is done and that of the processor. */
+/** After the warm-up every second round tells the longest block. The others tell how long the work and the processor take. */
 const time = async (work, _, round) => {
-	if (round % 2) return { block: await watchLoop(work), duration: 0, cpu: 0 }
+	if (round >= WARM_UP && round % 2) return { block: await watchLoop(work), duration: 0, cpu: 0 }
 	const before = process.cpuUsage()
 	const start = performance.now()
 	await work()
