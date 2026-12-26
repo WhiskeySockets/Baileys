@@ -104,8 +104,42 @@ export function makeCacheableSignalKeyStore(
 		if (waiting.length) await Promise.all(waiting)
 	}
 
+	/** for each running read of pairs: the ones saved since it began, with `null` for a deleted one */
+	const pairReads = new Set<Map<string, string | null>>()
+
+	/** `LIDMappingStore` keeps the pairs of phone number and LID in memory itself, so the built-in cache leaves them out. */
+	const getPairs = async (ids: string[]) => {
+		const waitForSaves = () =>
+			forEachRecord(
+				'lid-mapping',
+				ids,
+				() => {},
+				async () => {}
+			)
+		const savedSince = new Map<string, string | null>()
+		pairReads.add(savedSince)
+		try {
+			await waitForSaves()
+			const pairs = { ...(await store.get('lid-mapping', ids)) }
+			await waitForSaves()
+			for (const id of ids) {
+				const saved = savedSince.get(id)
+				if (saved) pairs[id] = saved
+				else if (saved === null) delete pairs[id]
+			}
+
+			return pairs
+		} finally {
+			pairReads.delete(savedSince)
+		}
+	}
+
 	return {
 		async get(type, ids) {
+			if (!_cache && type === 'lid-mapping') {
+				return (await getPairs(ids)) as { [_: string]: SignalDataTypeMap[typeof type] }
+			}
+
 			const data: { [_: string]: SignalDataTypeMap[typeof type] } = {}
 			const idsToFetch: string[] = []
 
@@ -205,6 +239,14 @@ export function makeCacheableSignalKeyStore(
 
 				let updated = 0
 				for (const type in data) {
+					if (!_cache && type === 'lid-mapping') {
+						for (const savedSince of pairReads) {
+							for (const id in data[type]) savedSince.set(id, data[type][id] ?? null)
+						}
+
+						continue
+					}
+
 					for (const id in data[type as keyof SignalDataTypeMap]) {
 						const value = data[type as keyof SignalDataTypeMap]![id]
 						// `null` is the delete sentinel — evict rather than

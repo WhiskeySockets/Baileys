@@ -1,7 +1,7 @@
 import type { LIDMapping, SignalKeyStoreWithTransaction } from '../Types'
 import { LiveMap } from '../Utils/live-map'
 import type { ILogger } from '../Utils/logger'
-import { TtlCache } from '../Utils/ttl-cache'
+import { PairCache } from '../Utils/pair-cache'
 import {
 	isHostedLidUser,
 	isHostedPnUser,
@@ -16,10 +16,7 @@ const isLid = (jid: string) => isLidUser(jid) || isHostedLidUser(jid)
 const isPn = (jid: string) => isPnUser(jid) || isHostedPnUser(jid)
 
 export class LIDMappingStore {
-	private readonly mappingCache = new TtlCache<string>({
-		stdTTL: 3 * 24 * 60 * 60, // 3 days
-		updateAgeOnGet: true
-	})
+	private readonly mappingCache = new PairCache(3 * 24 * 60 * 60) // 3 days
 	private readonly keys: SignalKeyStoreWithTransaction
 	private readonly logger: ILogger
 
