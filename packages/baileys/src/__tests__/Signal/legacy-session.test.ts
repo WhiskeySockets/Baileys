@@ -188,6 +188,23 @@ describe('repository on a pre-WASM auth state', () => {
 		expect(scans).toBe(1)
 	})
 
+	it('checks the actual status and hosted rows of older companions before a group migration', async () => {
+		const session = { '5511900000001.4_status': rotatedLegacyRecord(), '5511900000002_128.99': rotatedLegacyRecord() }
+		const { store } = makeMemoryKeyStore({ session })
+		store.listIds = async function* () {
+			yield* Object.keys(session)
+			yield '5511900000003.4'
+		}
+
+		const keys = addTransactionCapability(store, logger, { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
+		const repository = makeLibSignalRepository({ creds: initAuthCreds(), keys }, logger)
+		const jid = (n: number) => `551190000000${n}@s.whatsapp.net`
+		await expect(repository.pnsWithSession!([1, 2, 3].map(jid), { confirmDevices: true })).resolves.toEqual([
+			jid(1),
+			jid(2)
+		])
+	})
+
 	it.each([
 		['5511900000001:3@s.whatsapp.net', '5511900000001.3'],
 		['5511900000001:99@hosted', '5511900000001_128.99']

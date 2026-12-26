@@ -94,7 +94,7 @@ export type SignalRepository = {
 	/** Moves sessions from a phone number to the LID of the same person. */
 	migrateSession(fromJid: string, toJid: string): Promise<{ migrated: number; skipped: number; total: number }>
 	/** Which of these phone numbers may have a session `migrateSession` can move. Without it, every new pair is tried. */
-	pnsWithSession?(pns: string[]): Promise<string[]>
+	pnsWithSession?(pns: string[], options?: { confirmDevices?: boolean }): Promise<string[]>
 	validateSession(jid: string, sessionScope?: 'status'): Promise<{ exists: boolean; reason?: string }>
 	/** Omitted scope clears both stores; an explicit scope clears only that store. Implementations must honor it. */
 	deleteSession(jids: string[], sessionScope?: 'default' | 'status'): Promise<void>

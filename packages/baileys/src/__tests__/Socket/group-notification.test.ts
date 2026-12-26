@@ -608,6 +608,16 @@ it('keeps both directions of a new group roster across a restart before the firs
 				'200000000001000@lid'
 			)
 			expect(await lidMapping.getPNForLID('200000000001500@lid')).toBe('15550001500:0@s.whatsapp.net')
+			const updates = jest.fn()
+			again.sock.ev.on('lid-mapping.update', updates)
+			const members = Array.from({ length: 502 }, (_, i) => ({
+				lid: `20000000000${1000 + i}@lid`,
+				pn: `1555000${1000 + i}@s.whatsapp.net`
+			}))
+			await again.sock.learnLIDMappings(members)
+			expect(updates.mock.calls).toEqual([[members[501]]])
+			await again.sock.learnLIDMappings(members)
+			expect(updates).toHaveBeenCalledTimes(1)
 		})
 	} finally {
 		await fs.rm(dir, { recursive: true, force: true })

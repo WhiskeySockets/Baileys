@@ -126,6 +126,31 @@ describe('clearing the keys during a save', () => {
 })
 
 describe('reading records that nobody has locked', () => {
+	it.each([
+		['built-in', undefined],
+		['asynchronous', asyncCache]
+	])('waits for both directions of a member mapping during a mixed write (%s cache)', async (_, makeCache) => {
+		let finish!: () => void
+		const pending = new Promise<void>(resolve => {
+			finish = resolve
+		})
+		const store: SignalKeyStore = { get: async () => ({}), set: () => pending }
+		const keys = makeCacheableSignalKeyStore(store, undefined, makeCache?.())
+		const mappings = { '111': '222', '222_reverse': '111' }
+		const save = keys.set({ 'lid-mapping': mappings, session: { '111.0': Buffer.of(1) } })
+		let read = false
+		const result = Promise.resolve(keys.get('lid-mapping', Object.keys(mappings))).then(rows => {
+			read = true
+			return rows
+		})
+		await nextPass()
+		const readBeforeSave = read
+		finish()
+		await save
+		expect(await result).toEqual(mappings)
+		expect(readBeforeSave).toBe(false)
+	})
+
 	// a value is known by its first byte
 	const valueOf = (session: Uint8Array | null | undefined) => session?.[0]
 

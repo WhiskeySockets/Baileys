@@ -7,6 +7,7 @@ import { proto } from 'protococktail'
 import type { SignalDataSet, SignalDataTypeMap } from '../../Types'
 import { addTransactionCapability } from '../../Utils/auth-utils'
 import { BufferJSON } from '../../Utils/generics'
+import { memberInsert } from '../../Utils/member-pairs'
 import { migrateAuthState } from '../../Utils/migrate-auth-state'
 import {
 	type BunSqliteDatabase,
@@ -109,6 +110,81 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 	/** Replaces the driver by one that misbehaves. */
 	const useDatabase = (Database: DatabaseClass) =>
 		Object.assign(sqliteDriverLoaders, { [driver]: async () => Database })
+
+	it.each(['own', 'shared'])('only inserts fresh pairs together in the %s file', async kind => {
+		const store = await openStore()
+		const path = kind === 'own' ? file('own.db') : shared()
+		const account = kind === 'own' ? await openOwn(path) : await store.account('a')
+		const { keys } = account.state
+		const insert = memberInsert(keys)!
+		const pnUser = '00123456789'
+		const lidUser = '98765432109876543210'
+		const pair = { pnUser, lidUser }
+		const other = { pnUser: '5555', lidUser: '2222' }
+		try {
+			await saveSession(await store.account('b'), pnUser + '.0', 3)
+			for (const id of [pnUser + '.4_status', pnUser + '_128.99']) {
+				await saveSession(account, id, 2)
+				expect(await insert([other, pair])).toBeUndefined()
+				expect(await keys.get('lid-mapping', [other.pnUser])).toEqual({})
+				await keys.set({ session: { [id]: null } })
+			}
+
+			// A prefix alone is not a match for a phone number.
+			await saveSession(account, pnUser + '1.0', 1)
+			expect(await insert([pair])).toEqual(new Set())
+			expect(await insert([pair, { pnUser: '1234', lidUser: '4321' }])).toEqual(new Set([pnUser]))
+			expect(await keys.get('lid-mapping', ['4321_reverse'])).toEqual({ '4321_reverse': '1234' })
+			expect(await insert([pair])).toEqual(new Set([pnUser]))
+			expect(await keys.get('lid-mapping', [pnUser, lidUser + '_reverse'])).toEqual({
+				[pnUser]: lidUser,
+				[lidUser + '_reverse']: pnUser
+			})
+			expect(await insert([{ pnUser, lidUser: other.lidUser }])).toBeUndefined()
+			expect(await insert([{ pnUser: other.pnUser, lidUser }])).toBeUndefined()
+			expect(await keys.get('lid-mapping', [other.pnUser, other.lidUser + '_reverse'])).toEqual({})
+
+			const raw = await openRaw(driver, path)
+			raw.db.exec(`CREATE TRIGGER fail BEFORE INSERT ON ${kind === 'own' ? 'signal_keys' : 'baileys_account_keys'}
+				WHEN NEW.id = '2222_reverse' BEGIN SELECT RAISE(ABORT, 'bad reverse'); END`)
+			raw.close()
+			await expect(insert([other])).rejects.toMatchObject({ message: expect.stringContaining('bad reverse') })
+			expect(await keys.get('lid-mapping', [other.pnUser, other.lidUser + '_reverse'])).toEqual({})
+		} finally {
+			account.close()
+			store.close()
+		}
+
+		await expect(insert([other])).rejects.toBeDefined()
+	})
+
+	it('falls back to get and set on SQLite builds without JSON or with a wrapped store', async () => {
+		const Database = await loadDriver(driver)
+		useDatabase(
+			class extends Database {
+				override prepare(sql: string) {
+					if (sql.includes('json_each')) throw new Error('no such table: json_each')
+					return super.prepare(sql)
+				}
+			}
+		)
+		const account = await openOwn(file('own.db'))
+		const { keys } = account.state
+		try {
+			expect(await memberInsert(keys)!([{ pnUser: '111', lidUser: '222' }])).toBeUndefined()
+			await keys.set({ 'lid-mapping': { '111': '222' } })
+			expect(await keys.get('lid-mapping', ['111'])).toEqual({ '111': '222' })
+			expect(memberInsert({ ...keys })).toBeUndefined()
+			const { get, set } = keys
+			keys.get = get.bind(keys)
+			expect(memberInsert(keys)).toBeUndefined()
+			keys.get = get
+			keys.set = set.bind(keys)
+			expect(memberInsert(keys)).toBeUndefined()
+		} finally {
+			account.close()
+		}
+	})
 
 	it.each(['own', 'shared'])(
 		'saves many pairs with few statements in the %s file without crossing accounts or types',

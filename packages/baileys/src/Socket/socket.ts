@@ -14,6 +14,8 @@ import {
 	TimeMs,
 	UPLOAD_TIMEOUT
 } from '../Defaults'
+import { makeLibSignalRepository } from '../Signal/libsignal'
+import { storesMemberPairs } from '../Signal/lid-mapping'
 import {
 	type AuthenticationCreds,
 	type DisconnectInitiator,
@@ -569,26 +571,22 @@ export const makeSocket = (config: SocketConfig) => {
 		return parsed
 	}
 
-	/** saves the pairs a reply or notification carried, moving each new contact's session to its LID first */
-	const learnLIDMappings = async (pairs: LIDMapping[]) => {
-		if (!pairs.length) return
+	// Moving a session needs its own commit before exposing the new alias.
+	const moveSessions = async (newPairs: LIDMapping[], confirmDevices = true) => {
 		const { lidMapping } = signalRepository
-		const known = await lidMapping.getLIDsForPNs(
-			pairs.map(({ pn }) => pn),
-			{ useUSync: false }
-		)
-		const lidUsers = new Map(known?.map(({ pn, lid }) => [jidDecode(pn)?.user, jidDecode(lid)?.user]))
-		// received messages only migrate the session of a pair that isn't saved yet
-		const newPairs = pairs.filter(({ lid, pn }) => lidUsers.get(jidDecode(pn)?.user) !== jidDecode(lid)?.user)
+		let moved = false
 		const newPns = newPairs.map(({ pn }) => pn)
 		// a group can have thousands of members, few of them with a session
-		const toMigrate = new Set(newPns.length ? ((await signalRepository.pnsWithSession?.(newPns)) ?? newPns) : [])
+		const toMigrate = new Set(
+			newPns.length ? ((await signalRepository.pnsWithSession?.(newPns, { confirmDevices })) ?? newPns) : []
+		)
 		for (const { lid, pn } of newPairs) {
 			if (!toMigrate.has(pn)) continue
 			const { migrated } = await signalRepository.migrateSession(pn, lid)
 			// Saved right after the move, as the moved session is only found through its pair. An outer
 			// transaction would let a concurrent decrypt overwrite the session (see relayMessage).
 			if (migrated) {
+				moved = true
 				await lidMapping.storeLIDPNMappings([{ lid, pn }]).catch(err => {
 					// the store after the loop tries this pair again
 					logger.warn({ err, lid, pn }, 'failed to store the LID mapping of a migrated session')
@@ -596,8 +594,49 @@ export const makeSocket = (config: SocketConfig) => {
 			}
 		}
 
+		return moved
+	}
+
+	const savePairsNow = async (pairs: LIDMapping[]) => {
+		const { lidMapping } = signalRepository
+		if (pairs.length > 2 && storesMemberPairs(lidMapping)) {
+			const fresh =
+				makeSignalRepository === makeLibSignalRepository &&
+				signalRepository.pnsWithSession === preflight &&
+				signalRepository.migrateSession === migrate
+			return lidMapping.storeLIDPNMappings(pairs, { moveSessions, fresh })
+		}
+
+		// A custom repository may implement neither batching nor a session preflight.
+		const known = await lidMapping.getLIDsForPNs(
+			pairs.map(({ pn }) => pn),
+			{ useUSync: false }
+		)
+		const lidUsers = new Map(known?.map(({ pn, lid }) => [jidDecode(pn)?.user, jidDecode(lid)?.user]))
+		// received messages only migrate the session of a pair that isn't saved yet
+		const newPairs = pairs.filter(({ lid, pn }) => lidUsers.get(jidDecode(pn)?.user) !== jidDecode(lid)?.user)
+		await moveSessions(newPairs, false)
 		await lidMapping.storeLIDPNMappings(pairs)
 	}
+
+	// A later list must see the aliases committed by the previous list. Never put
+	// session migration inside the mapping transaction.
+	let savingPairs: Promise<void> | undefined
+	const savePairs = async (pairs: LIDMapping[]) => {
+		if (!pairs.length) return
+		// A caller already in a transaction may hold a lock an earlier save needs.
+		if (keys.isInTransaction()) return savePairsNow(pairs)
+		const save = () => savePairsNow(pairs)
+		const pending = savingPairs ? savingPairs.then(save, save) : save()
+		savingPairs = pending
+		try {
+			await pending
+		} finally {
+			if (savingPairs === pending) savingPairs = undefined
+		}
+	}
+
+	const learnLIDMappings = savePairs
 
 	const onWhatsApp = async (...phoneNumber: string[]) => {
 		const phoneQuery = new USyncQuery()
@@ -773,14 +812,19 @@ export const makeSocket = (config: SocketConfig) => {
 
 	const signalRepository = makeSignalRepository({ creds, keys }, logger, pnFromLIDUSync, onLidMappingUpdate)
 
-	ev.on('lid-mapping.update', async mapping => {
-		if (savedLidMappings.delete(mapping)) return
-		const { lid, pn } = mapping
+	const { pnsWithSession: preflight, migrateSession: migrate } = signalRepository
+
+	const storeExternalMapping = async (lid: string, pn: string) => {
 		try {
 			await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }], { emit: false })
 		} catch (err) {
-			logger.warn({ lid, pn, err }, 'Failed to store LID-PN mapping')
+			logger.warn({ err, lid, pn }, 'Failed to store LID-PN mapping')
 		}
+	}
+
+	ev.on('lid-mapping.update', mapping => {
+		if (savedLidMappings.delete(mapping)) return
+		void storeExternalMapping(mapping.lid, mapping.pn)
 	})
 
 	let lastDateRecv: Date | undefined

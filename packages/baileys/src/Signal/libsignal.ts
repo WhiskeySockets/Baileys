@@ -163,12 +163,12 @@ export function makeLibSignalRepository(
 		legacyPnDevices ??= (async () => {
 			const index = new Map<string, string[]>()
 			for await (const id of listIds('session')) {
-				const match = /^(\d+)\.(\d+)$/.exec(id)
+				const match = /^(\d+)(?:_128)?\.(\d+)(?:_status)?$/.exec(id)
 				if (!match) continue
 				const [, pnUser, device] = match
 				const devices = index.get(pnUser!)
-				if (devices) devices.push(device!)
-				else index.set(pnUser!, [device!])
+				if (!devices) index.set(pnUser!, [device!])
+				else if (!devices.includes(device!)) devices.push(device!)
 			}
 
 			return index
@@ -440,34 +440,58 @@ export function makeLibSignalRepository(
 			lidMapping.close()
 		},
 
-		async pnsWithSession(pns) {
-			const candidates: { pn: string; user: string; sessionIds: string[] }[] = []
+		async pnsWithSession(pns, { confirmDevices = false } = {}) {
+			const candidates: { pn: string; user: string; device: number; end: number }[] = []
 			const users = new Set<string>()
-			const ids = new Set<string>()
 			for (const pn of pns) {
 				const { user, device = 0 } = jidDecode(pn) ?? {}
 				if (!user) continue
-				// Like migrateSession, check the primary device and the named device, including status.
-				const rows = [`${user}.0`]
-				if (device !== 0) rows.push(`${user}.${device}`)
-				if (device === 99) rows.push(`${user}_${WAJIDDomains.HOSTED}.99`)
-				const sessionIds = rows.concat(rows.map(statusSessionId))
-				candidates.push({ pn, user, sessionIds })
+				candidates.push({ pn, user, device, end: 0 })
 				users.add(user)
-				for (const id of sessionIds) ids.add(id)
 			}
 
-			const [deviceLists, sessions] = await Promise.all([
-				parsedKeys.get('device-list', [...users]),
-				parsedKeys.get('session', [...ids])
-			])
-			const found: string[] = []
+			// A known device need not have a session. Check every possible row
+			// together, then take migration locks only for contacts with a row.
+			const deviceLists = await parsedKeys.get('device-list', [...users])
 			let legacy: Map<string, string[]> | undefined
-			for (const { pn, user, sessionIds } of candidates) {
-				if (deviceLists[user] || sessionIds.some(id => sessions[id])) {
+			const ids: string[] = []
+			const add = (id: string) => ids.push(id, statusSessionId(id))
+			for (const candidate of candidates) {
+				const { user, device } = candidate
+				const list = deviceLists[user]
+				add(`${user}.0`)
+				if (device !== 0) add(`${user}.${device}`)
+				if (device === 99) add(`${user}_${WAJIDDomains.HOSTED}.99`)
+				if (confirmDevices) {
+					let devices = list
+					if (!list?.includes('0')) {
+						legacy ??= (await devicesFromSessionIds()) ?? new Map()
+						const older = legacy.get(user)
+						if (older) devices = list ? [...list, ...older] : older
+					}
+
+					for (const other of devices ?? []) {
+						if (other === '0' || other === String(device)) continue
+						add(`${user}.${other}`)
+						if (+other === 99) add(`${user}_${WAJIDDomains.HOSTED}.99`)
+					}
+				}
+
+				candidate.end = ids.length
+			}
+
+			const sessions = await parsedKeys.get('session', ids)
+			const found: string[] = []
+			let at = 0
+			for (const { pn, user, end } of candidates) {
+				let hasSession = false
+				for (; at < end; at++) {
+					if (sessions[ids[at]!]) hasSession = true
+				}
+
+				if (hasSession || (!confirmDevices && deviceLists[user])) {
 					found.push(pn)
-				} else {
-					// Every member consults the same index. Await it once for the whole list.
+				} else if (!confirmDevices) {
 					legacy ??= (await devicesFromSessionIds()) ?? new Map()
 					if (legacy.has(user)) found.push(pn)
 				}
