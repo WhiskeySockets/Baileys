@@ -703,7 +703,9 @@ CREATE TABLE IF NOT EXISTS baileys_keys (
 /**
  * Where the keys of a type are. The types that belong to a contact share an area, because their IDs start with the
  * contact. Pairs have their own, as a group brings many at once and they are small. Files of users have these numbers
- * and letters, so they can't change, and a type can't be added without moving the rows it has in `OTHER_AREA`.
+ * and letters, so they can't change, and a type can't be added without moving the rows it has in `OTHER_AREA`. A new
+ * kind of row for the types that are here only needs a new letter: rows with an unknown one are left alone until all
+ * keys of the account are deleted.
  */
 const PLACES = new Map<string, readonly [area: number, type: string]>([
 	['session', [0, 's']],

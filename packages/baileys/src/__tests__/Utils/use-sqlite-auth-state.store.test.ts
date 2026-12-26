@@ -853,6 +853,39 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 		})
 	})
 
+	it('leaves rows of a kind it does not know alone until the keys of the account are deleted', async () => {
+		const store = await openStore()
+		const [a, b] = [await store.account('a'), await store.account('b')]
+		await Promise.all([a.state.keys.set(everyType()), saveSession(b, 'peer_1.0', 1)])
+		const raw = await openRaw(driver, shared())
+		const unknown =
+			"SELECT group_concat(account || area || id || hex(value)) AS found FROM baileys_keys WHERE type = 'z'"
+		for (const account of [1, 2]) {
+			for (const area of [0, 1, 2, 3]) {
+				raw.db.exec(`INSERT INTO baileys_keys VALUES (${account}, ${area}, 'peer_1.0', 'z', X'FF')`)
+			}
+		}
+
+		await expectEveryType(a)
+		for (const [type, records] of Object.entries(everyType())) {
+			expect(await collect(a.state.keys.listIds!(type as 'session'))).toEqual(Object.keys(records))
+			const listed = (await collect(a.state.keys.list!(type as 'session'))) as [string, unknown][]
+			expect(comparable(Object.fromEntries(listed))).toEqual(comparable(records))
+		}
+
+		await saveSession(a, 'peer_1.0', 2)
+		await a.state.keys.set({ session: { 'peer_1.0': null } })
+		expect(raw.row(unknown).found).toBe(
+			[1, 2].flatMap(account => [0, 1, 2, 3].map(area => `${account}${area}peer_1.0FF`)).join()
+		)
+		await a.state.keys.clear!()
+		expect(raw.row(unknown).found).toBe([0, 1, 2, 3].map(area => `2${area}peer_1.0FF`).join())
+		await store.deleteAccount('b')
+		expect(raw.row(unknown).found).toBeNull()
+		raw.close()
+		store.close()
+	})
+
 	describe('the number of an account', () => {
 		it('does not go to another one after a deletion', async () => {
 			const [store, other] = [await openStore(), await openStore()]
