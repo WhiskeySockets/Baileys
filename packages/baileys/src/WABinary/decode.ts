@@ -154,8 +154,8 @@ export const decodeDecompressedBinaryNode = (
 	}
 
 	const readJidPair = () => {
-		const i = readString(readByte()!)
-		const j = readString(readByte()!)
+		const i = readString(readByte()!, false)
+		const j = readString(readByte()!, false)
 		if (j) {
 			return (i || '') + '@' + j
 		}
@@ -168,7 +168,7 @@ export const decodeDecompressedBinaryNode = (
 		const domainType = Number(rawDomainType)
 
 		const device = readByte()
-		const user = readString(readByte()!)
+		const user = readString(readByte()!, false)
 
 		let server: JidServer = 's.whatsapp.net' // default whatsapp server
 		if (domainType === WAJIDDomains.LID) {
@@ -183,21 +183,21 @@ export const decodeDecompressedBinaryNode = (
 	}
 
 	const readFbJid = () => {
-		const user = readString(readByte()!)
+		const user = readString(readByte()!, false)
 		const device = readInt(2)
-		const server = readString(readByte()!)
+		const server = readString(readByte()!, false)
 		return `${user}:${device}@${server}`
 	}
 
 	const readInteropJid = () => {
-		const user = readString(readByte()!)
+		const user = readString(readByte()!, false)
 		const device = readInt(2)
 		const integrator = readInt(2)
 
 		let server = 'interop'
 		const beforeServer = indexRef.index
 		try {
-			server = readString(readByte()!)
+			server = readString(readByte()!, false)
 		} catch (err) {
 			indexRef.index = beforeServer
 		}
@@ -205,7 +205,7 @@ export const decodeDecompressedBinaryNode = (
 		return `${integrator}-${user}:${device}@${server}`
 	}
 
-	const readString = (tag: number): string => {
+	const readString = (tag: number, allowJid = true): string => {
 		if (tag >= 1 && tag < SINGLE_BYTE_TOKENS.length) {
 			return SINGLE_BYTE_TOKENS[tag] || ''
 		}
@@ -225,12 +225,25 @@ export const decodeDecompressedBinaryNode = (
 			case TAGS.BINARY_32:
 				return readStringFromChars(readInt(4))
 			case TAGS.JID_PAIR:
-				return readJidPair()
 			case TAGS.FB_JID:
-				return readFbJid()
 			case TAGS.INTEROP_JID:
-				return readInteropJid()
 			case TAGS.AD_JID:
+				if (!allowJid) {
+					throw new Error('unexpected nested jid tag: ' + tag)
+				}
+
+				if (tag === TAGS.JID_PAIR) {
+					return readJidPair()
+				}
+
+				if (tag === TAGS.FB_JID) {
+					return readFbJid()
+				}
+
+				if (tag === TAGS.INTEROP_JID) {
+					return readInteropJid()
+				}
+
 				return readAdJid()
 			case TAGS.HEX_8:
 			case TAGS.NIBBLE_8:
