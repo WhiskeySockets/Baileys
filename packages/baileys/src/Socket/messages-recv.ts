@@ -137,6 +137,7 @@ import { contactHash, deviceCacheKey, matchesDeviceRoster } from './device-cache
 import { addLIDMapping, collectGroupMetadataLidMappings, extractGroupMetadata, isLidJid, isPnJid } from './groups'
 import { makeMessagesSocket, messageAckKey, type PendingNewsletterAck, rememberGroupStatusId } from './messages-send'
 import { aggregateReceipts, receiptTimestampField } from './receipt'
+import { makeStoredDevices } from './stored-devices'
 
 type MexGqlData = Record<string, unknown>
 
@@ -245,12 +246,18 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const sentMessageRecipients = makeBoundedLRU<string, Set<string>>(1024)
 	/** Direct messages that were sent again to devices they missed */
 	const sentToMissedDevices = makeBoundedLRU<string, true>(1024)
+	const storedDevices = makeStoredDevices(config.logger)
+	/** Notifications that can change a device list, from their arrival until they are handled */
+	const deviceChanges = new WeakMap<BinaryNode, () => void>()
+	/** Those whose change could not be saved yet */
+	const unsavedChanges = new WeakMap<BinaryNode, Promise<void>>()
 	const sock = makeMessagesSocket(
 		config,
 		pendingMessageAcks,
 		newsletterServerIds,
 		sentMessageRecipients,
-		sentToMissedDevices
+		sentToMissedDevices,
+		storedDevices
 	)
 	const {
 		userDevicesCache,
@@ -1993,6 +2000,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				{ op: 'preKeyLow.uploadPreKeys', stanzaId }
 			)
 		} else {
+			// also for changes that are not handled below, like our own
+			if (getBinaryNodeChild(node, 'identity')) {
+				await forgetStoredDevices(node, await deviceListKeys([from, node.attrs.lid]))
+			}
+
 			const result = await handleIdentityChange(node, {
 				meId: authState.creds.me?.id,
 				meLid: authState.creds.me?.lid,
@@ -2360,6 +2372,17 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			logger.warn({ err }, 'failed to store LID-PN mappings from group notification')
 		)
 
+	/** the keys of these users' device lists, by phone number and by LID */
+	const deviceListKeys = async (jids: (string | undefined)[]) => {
+		const users = await groupSenderKeys.resolveUsers(jids.filter(jid => !!jidDecode(jid)) as string[])
+		return new Set([...users].map(user => deviceCacheKey(jidDecode(user)!)))
+	}
+
+	const forgetStoredDevices = async (node: BinaryNode, keys: Set<string>, hash?: string) => {
+		const failed = await storedDevices.forget(keys, hash)
+		if (failed) unsavedChanges.set(node, failed.deleted)
+	}
+
 	const handleDevicesNotification = async (node: BinaryNode) => {
 		const [child] = getAllBinaryNodeChildren(node)
 		const from = jidNormalizedUser(node.attrs.from)
@@ -2375,6 +2398,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await learnLIDMappings(lidMappings).catch(err =>
 			logger.warn({ err }, 'failed to store LID-PN mapping from devices notification')
 		)
+
+		const changed = await deviceListKeys([
+			from,
+			node.attrs.lid,
+			...(child ? getBinaryNodeChildren(child, 'device') : []).map(({ attrs }) => attrs.jid)
+		])
+		const contact = child?.attrs.hash
+		const isKnown = !contact || [...changed].some(key => contactHash(jidDecode(key)!.user) === contact)
+		await forgetStoredDevices(node, changed, isKnown ? undefined : contact)
 
 		if (!child) {
 			logger.debug({ from }, 'devices notification missing child, skipping')
@@ -2397,8 +2429,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 
 			// Says only whose list changed. WhatsApp Web looks it up at once, here the next message does.
-			const users = await groupSenderKeys.resolveUsers(node.attrs.lid ? [from, node.attrs.lid] : [from])
-			const changed = new Set([...users].map(user => deviceCacheKey(jidDecode(user)!)))
 			const drop = (keys: Iterable<string>) =>
 				devicesMutex.mutex(async () => {
 					for (const key of keys) await userDevicesCache.del(key)
@@ -2491,6 +2521,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						await userDevicesCache?.set(user, updatedDevices)
 					}
 				}
+
+				// the change names one address of the user, but the other one has a list too
+				for (const key of changed) if (!byUser.has(key)) await userDevicesCache?.del(key)
 			})
 		} finally {
 			// also when the device cache fails
@@ -3360,7 +3393,17 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				if (msg) await appendNotification(node, msg)
 			})
 		} finally {
-			await sendMessageAck(node, ackErrorCode).catch(ackErr => logger.error({ ackErr }, 'failed to ack notification'))
+			deviceChanges.get(node)?.()
+			const ack = () =>
+				sendMessageAck(node, ackErrorCode).catch(ackErr => logger.error({ ackErr }, 'failed to ack notification'))
+			const unsaved = unsavedChanges.get(node)
+			if (unsaved) {
+				// WhatsApp Web does not ack a change either before it is saved. The server sends it again after a restart.
+				const connection = endedConnections
+				void unsaved.then(() => (connection === endedConnections ? ack() : undefined))
+			} else {
+				await ack()
+			}
 		}
 	}
 
@@ -4169,6 +4212,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		if (type === 'call') {
 			callHandlerAcks.set(node, runCallStanzaHandler(node))
+		}
+
+		if (type === 'notification' && (node.attrs.type === 'devices' || node.attrs.type === 'encrypt')) {
+			deviceChanges.set(node, storedDevices.holdForChange())
 		}
 
 		const isOffline = !!node.attrs.offline

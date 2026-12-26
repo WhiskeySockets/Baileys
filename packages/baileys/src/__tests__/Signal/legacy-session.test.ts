@@ -148,7 +148,8 @@ describe('repository on a pre-WASM auth state', () => {
 	it('carries a legacy session across the PN → LID migration instead of dropping it', async () => {
 		const lidJid = '18000000000001@lid'
 		const { repository, data } = makeRepository({
-			'device-list': { '5511900000001': ['0'] },
+			// our own list also has a mark that says whether the other lists are valid
+			'device-list': { '5511900000001': ['0', 'mark:1a2b3c4d:5e6f7a8b', 'hash:AbC/:1798300000'] },
 			session: { [addr]: rotatedLegacyRecord() }
 		})
 

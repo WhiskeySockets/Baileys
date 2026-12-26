@@ -160,6 +160,7 @@ import { deviceCacheKey, type DeviceWithJid, refusedCompanionRosters, resolveCac
 import { groupDistributionHash } from './group-distribution'
 import { makeGroupSenderKeys } from './group-sender-keys'
 import { makeNewsletterSocket } from './newsletter'
+import { makeStoredDevices } from './stored-devices'
 
 const { AssociationType } = proto.MessageAssociation
 
@@ -435,7 +436,8 @@ export const makeMessagesSocket = (
 	pendingMessageAcks = new Map<string, PendingNewsletterAck>(),
 	newsletterServerIds?: LRUCache<string, string>,
 	sentMessageRecipients?: LRUCache<string, Set<string>>,
-	sentToMissedDevices?: LRUCache<string, true>
+	sentToMissedDevices?: LRUCache<string, true>,
+	storedDevices = makeStoredDevices(config.logger)
 ) => {
 	const {
 		logger,
@@ -479,6 +481,10 @@ export const makeMessagesSocket = (
 		})
 	/** Serializes writes to userDevicesCache across USync refresh and device-notification handling. */
 	const devicesMutex = makeMutex()
+	storedDevices.attach(authState)
+	ev.on('connection.update', ({ receivedPendingNotifications }) => {
+		if (receivedPendingNotifications) storedDevices.caughtUp()
+	})
 	// Created only after a mismatch. A group stays stale until a refresh succeeds, with one attempt a minute.
 	let groupRefresh: LRUCache<string, { stale: boolean; notBefore: number }> | undefined
 	/** The last device lookup of each direct chat after such an answer, and the hash that caused it */
@@ -739,18 +745,41 @@ export const makeMessagesSocket = (
 	 * Fetch all the devices we've to send a message to
 	 * @param joinedLids - leaves the missing sessions of the main devices to the send, which asks for the keys of every
 	 * device without a session in one query (WAWebManageE2ESessionsJob). The LIDs that were looked up are added to it.
+	 * @param isDirect - uses the lists in the store, and saves there what was looked up. Not for groups, which would need a
+	 * record for each member.
 	 */
 	const lookUpDevices = async (
 		jids: string[],
 		useCache: boolean,
 		ignoreZeroDevices: boolean,
-		joinedLids?: JoinedLids
+		joinedLids?: JoinedLids,
+		isDirect = false
 	): Promise<DeviceWithJid[]> => {
 		if (!useCache) {
 			logger.debug('not using cache for devices')
 		}
 
-		const { deviceResults, toFetch } = await resolveCachedDevices(jids, useCache, userDevicesCache, logger)
+		const resolved = await resolveCachedDevices(jids, useCache, userDevicesCache, logger)
+		const { deviceResults } = resolved
+		let { toFetch } = resolved
+		const since = storedDevices.getVersion()
+
+		if (toFetch.length && useCache && isDirect) {
+			let stored = await storedDevices.read([...new Set(toFetch.map(jid => deviceCacheKey(jidDecode(jid)!)))])
+			await devicesMutex.mutex(async () => {
+				// something has changed since they were read
+				if (!storedDevices.isCurrent(since)) stored = {}
+				for (const key in stored) await userDevicesCache.set(key, stored[key]!)
+			})
+			toFetch = toFetch.filter(jid => {
+				const devices = stored[deviceCacheKey(jidDecode(jid)!)]
+				for (const item of devices ?? []) {
+					deviceResults.push({ ...item, jid: jidEncode(item.user, item.server, item.device) })
+				}
+
+				return !devices
+			})
+		}
 
 		if (!toFetch.length) {
 			return deviceResults
@@ -879,12 +908,21 @@ export const makeMessagesSocket = (
 				}
 			})
 
+			if (isDirect) storedDevices.save(deviceMap, since)
+
 			const userDeviceUpdates: { [userId: string]: string[] } = {}
 			// Migration looks up device-list by phone number only. A LID
 			// roster cannot authoritatively replace that inventory.
 			for (const [key, devices] of Object.entries(deviceMap)) {
 				const first = devices[0]
 				if (first && isPnUser(key)) userDeviceUpdates[first.user] = devices.map(d => String(d.device ?? 0))
+			}
+
+			const ownUser = jidDecode(authState.creds.me!.id)!.user
+			const ownDevices = userDeviceUpdates[ownUser]
+			if (ownDevices) {
+				delete userDeviceUpdates[ownUser]
+				runDetached(() => storedDevices.saveOwn(ownDevices), logger, { op: 'saveOwnDevices' })
 			}
 
 			if (Object.keys(userDeviceUpdates).length > 0) {
@@ -978,6 +1016,7 @@ export const makeMessagesSocket = (
 	const forgetRefusedRosters = async (wireJids: string[], mapped: LIDMapping[], response?: BinaryNode) => {
 		const keys = refusedCompanionRosters(wireJids, mapped, response)
 		if (!keys.length) return
+		void storedDevices.forget(keys)
 		await devicesMutex
 			.mutex(async () => {
 				for (const key of keys) await userDevicesCache.del(key)
@@ -1379,7 +1418,8 @@ export const makeMessagesSocket = (
 		// The same hash means the same devices. Messages that get it share a lookup, and it is not repeated for each one
 		// when the lists still differ after it. A device linked since then changes the hash.
 		if (refresh?.hash !== hash || performance.now() >= refresh.expiresAt) {
-			const done = lookUpDevices(users, false, false, new Map())
+			void storedDevices.forget(users.map(user => deviceCacheKey(jidDecode(user)!)))
+			const done = lookUpDevices(users, false, false, new Map(), true)
 			refresh = { hash, done, expiresAt: performance.now() + 60_000 }
 			deviceRefreshes.set(jid, refresh)
 		}
@@ -2267,7 +2307,7 @@ export const makeMessagesSocket = (
 
 						// Enumerate devices for sender and target with consistent addressing
 						const users = [senderIdentity, jid]
-						const sessionDevices = await lookUpDevices(users, true, false, joinedLids)
+						const sessionDevices = await lookUpDevices(users, true, false, joinedLids, true)
 						devices.push(...sessionDevices)
 						if (trackParentAck && !isBot) {
 							const sentTo = new Set(sessionDevices.map(device => device.jid))
@@ -3148,8 +3188,10 @@ export const makeMessagesSocket = (
 	}
 
 	registerConnectionEndHandler(clearMessageAcks)
+	registerConnectionEndHandler(storedDevices.connectionEnded)
 	registerSocketEndHandler(() => {
 		clearMessageAcks()
+		storedDevices.close()
 		if (!config.userDevicesCache && userDevicesCache.close) {
 			userDevicesCache.close()
 		}
@@ -3543,7 +3585,7 @@ export const makeMessagesSocket = (
 		}
 
 		const chat = jidNormalizedUser(jid)
-		const parentChats = [key.remoteJid, key.remoteJidAlt].filter(Boolean).map(parent => jidNormalizedUser(parent!))
+		const parentChats = [key.remoteJid, key.remoteJidAlt].filter(Boolean).map(parent => jidNormalizedUser(parent))
 		if (parentChats.includes(chat)) {
 			return
 		}
