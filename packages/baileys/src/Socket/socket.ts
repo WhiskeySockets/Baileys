@@ -940,6 +940,9 @@ export const makeSocket = (config: SocketConfig) => {
 	 * nothing to wait for, but the next try should not follow at once.
 	 */
 	const checkPreKeysLater = () => {
+		// the next login looks at the pause again, and a timer would keep the process alive
+		if (currentConnection() === undefined) return
+
 		const wait = getPreKeyUploadWait(creds) || MIN_PREKEY_UPLOAD_PAUSE_SECONDS
 		clearTimeout(preKeyCheckTimer)
 		preKeyCheckTimer = setTimeout(() => {

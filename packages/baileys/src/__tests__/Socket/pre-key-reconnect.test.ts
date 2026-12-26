@@ -774,6 +774,20 @@ describe('pre-key uploads across connections', () => {
 		expect(stopped).toHaveBeenCalledWith(timers[0]!.value)
 	})
 
+	it.each(['disconnect', 'end', 'destroy'] as const)('starts no later check if the app asks after %s', async close => {
+		useFakeClock()
+		const pendingPreKeyUpload = { sentAt: Math.floor(Date.now() / 1000) }
+		const a = account({ creds: Object.assign(initAuthCreds(), { pendingPreKeyUpload }), autoConnect: false })
+		a.login()
+		await settle()
+		await a.sock[close](undefined)
+
+		const started = jest.spyOn(globalThis, 'setTimeout')
+		void a.sock.uploadPreKeysToServerIfRequired()
+		await settle()
+		expect(started.mock.calls.filter(([, ms]) => ms === PAUSE_MS)).toEqual([])
+	})
+
 	it('looks again after the pause, also if the login check itself failed', async () => {
 		const pass = useFakeClock()
 		const pendingPreKeyUpload = { sentAt: Math.floor(Date.now() / 1000) }
