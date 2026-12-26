@@ -107,6 +107,7 @@ import {
 	toGroupHistoryWebMessageInfo
 } from '../Utils/group-history'
 import { getBizNodeForMessage, patchInteractiveMessageForDevice } from '../Utils/interactive-messages'
+import { joinSaves } from '../Utils/joined-saves'
 import { getUrlInfo } from '../Utils/link-preview'
 import type { ILogger } from '../Utils/logger'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
@@ -1620,7 +1621,10 @@ export const makeMessagesSocket = (
 		// in `signalRepository.encryptMessage` is the correct serialization
 		// scope: it commits atomically per encrypt and naturally serializes
 		// against inbound decrypts on the same wireJid.
-		await (async () => {
+		//
+		// `joinSaves` leaves all of that as it is. It only puts commits that are due at the same moment into one save,
+		// and each `transactWith` still holds its locks until its own change is saved.
+		await joinSaves(async () => {
 			const associationType = message.messageContextInfo?.messageAssociation?.associationType
 			let distributionHash: string | undefined
 			let refreshing: { stale: boolean } | undefined
@@ -2738,7 +2742,7 @@ export const makeMessagesSocket = (
 				messageRetryManager?.deleteRecentMessage(destinationJid, revokedKey.id)
 				sentMessageRecipients?.delete(`${destinationJid}\u0000${revokedKey.id}`)
 			}
-		})()
+		})
 
 		return msgId
 	}
