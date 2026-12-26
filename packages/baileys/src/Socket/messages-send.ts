@@ -1078,9 +1078,12 @@ export const makeMessagesSocket = (
 
 		logger.debug({ jids }, 'assertSessions call with jids')
 
-		// at the same time, because a session that is not in memory can take the key store a while
 		const checked = force ? [] : uniqueJids.filter(jid => joinedLids?.get(jid) !== 'fetch')
-		const validations = await mapYielding(checked, jid => signalRepository.validateSession(jid))
+		// At the same time, because a session that is not in memory can take the key store a while. In a transaction the
+		// reads take turns anyway.
+		const validations = await mapYielding(checked, jid => signalRepository.validateSession(jid), {
+			concurrency: authState.keys.isInTransaction?.() ? 1 : undefined
+		})
 		const withSession = new Set(checked.filter((_, i) => validations[i]!.exists))
 		const jidsRequiringFetch = uniqueJids.filter(jid => !withSession.has(jid))
 

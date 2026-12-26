@@ -418,6 +418,10 @@ describe('assertSessions', () => {
 			expect(await sock.assertSessions(devices)).toBe(false)
 			expect(most).toBe(25)
 			expect(keyFetches).toEqual([])
+
+			most = 0
+			await sock.authState.keys.transaction(() => sock.assertSessions(devices.slice(0, 3)), 'test')
+			expect(most).toBe(1)
 		} finally {
 			await sock.end(undefined)
 		}
