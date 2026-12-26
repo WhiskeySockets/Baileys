@@ -85,6 +85,41 @@ describe('SignalKeyCache', () => {
 		expect(cache.get('pre-key.128')).toEqual(pair)
 	})
 
+	it('does not hold on to memory that other bytes share', () => {
+		const block = Buffer.alloc(8_192, 7)
+		const small = () => block.subarray(100, 132)
+		const records = {
+			'identity-key.1': small(),
+			'sender-key.1': new Uint8Array(block.buffer, 64, 32),
+			'tctoken.1': { token: small(), timestamp: '5', senderTimestamp: 6 },
+			'app-state-sync-version.regular': { version: 3, hash: small(), indexValueMap: {} }
+		}
+		const bytesOf = (value: unknown) => {
+			const { token, hash } = value as { token?: Uint8Array; hash?: Uint8Array }
+			return token ?? hash ?? (value as Uint8Array)
+		}
+
+		for (const [key, value] of Object.entries(records)) {
+			cache.set(key, value)
+			const read = cache.get(key)
+			expect(read).toEqual(value)
+			expect(Buffer.isBuffer(bytesOf(read))).toBe(Buffer.isBuffer(bytesOf(value)))
+			expect(bytesOf(read).buffer.byteLength).toBe(32)
+			// what the caller has is left alone
+			expect(bytesOf(value).buffer).toBe(block.buffer)
+		}
+	})
+
+	it('does not copy bytes that have their own memory', () => {
+		const bytes = new Uint8Array(100)
+		cache.set('identity-key.1', bytes)
+		cache.set('tctoken.1', { token: bytes })
+		cache.set('session.1', { version: 'v1' })
+		expect(cache.get('identity-key.1')).toBe(bytes)
+		expect(cache.get<{ token: Uint8Array }>('tctoken.1')!.token).toBe(bytes)
+		expect(cache.get('session.1')).toEqual({ version: 'v1' })
+	})
+
 	it('drops pre-keys nobody reads, and then its timer', () => {
 		for (let id = 1; id <= 812; id++) cache.set(`pre-key.${id}`, makePair())
 		cache.set('session.1', randomBytes(8))
