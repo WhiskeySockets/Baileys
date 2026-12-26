@@ -21,7 +21,7 @@ import type {
 	WAMessageKey
 } from '../Types'
 import { WAMessageStubType } from '../Types'
-import { getContentType, getPollCreationMessage, normalizeMessageContent } from '../Utils/messages'
+import { getContentType, getPollCreationMessage, getStickerReaction, normalizeMessageContent } from '../Utils/messages'
 import {
 	areJidsSameUser,
 	isHostedLidUser,
@@ -224,6 +224,11 @@ export const cleanMessage = (message: WAMessage, meId: string, meLid: string) =>
 		content?.secretEncryptedMessage?.targetMessageKey
 	if (addonTargetKey) {
 		normaliseKey(addonTargetKey)
+	}
+
+	const stickerReaction = getStickerReaction(message.message)
+	if (stickerReaction) {
+		normaliseKey(stickerReaction.key)
 	}
 
 	function normaliseKey(msgKey: WAMessageKey) {

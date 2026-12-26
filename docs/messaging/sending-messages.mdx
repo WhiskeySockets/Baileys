@@ -395,6 +395,26 @@ await sock.sendMessage(
 
 To react to a channel post, the key needs the post's `server_id`. See [Post to a channel](/features/newsletters#post-to-a-channel).
 
+#### React with a sticker
+
+`stickerReaction` reacts with a sticker instead of an emoji. The sticker is a WebP file, as in a [sticker message](/messaging/media-messages#sticker-message). Set `isAnimated: true` if it moves. To remove the reaction, delete the message you sent:
+
+```typescript
+const sent = await sock.sendMessage(jid, {
+    stickerReaction: {
+        key: message.key,
+        sticker: { url: './heart.webp' }
+    }
+})
+
+// remove it again
+if (sent) await sock.sendMessage(jid, { delete: sent.key })
+```
+
+This works in individual chats and groups. In a group, the key needs the `participant` who wrote the message, as in every key from `messages.upsert`. WhatsApp Web shows a note in place of the sticker. Where sticker reactions aren't turned on yet, it shows a normal sticker in the chat.
+
+To read the ones you receive, see [Sticker reactions](/messaging/message-addons#sticker-reactions).
+
 ### Pin message
 
 Pass the key of the message as `pin`, and set `type` to pin or unpin it. `time` sets how long the pin lasts, 24 hours by default.

@@ -26,6 +26,8 @@ import type {
 	MessageGenerationOptionsFromContent,
 	MessageUserReceipt,
 	PollAddOptionMessage,
+	StickerReaction,
+	StickerReactionContent,
 	WAMediaUpload,
 	WAMediaUploadFunction,
 	WAMessage,
@@ -34,7 +36,14 @@ import type {
 	WATextMessage
 } from '../Types'
 import { WAMessageStatus, WAProto } from '../Types'
-import { isJidGroup, isJidNewsletter, isJidStatusBroadcast, isLidUser, jidNormalizedUser } from '../WABinary'
+import {
+	isJidBroadcast,
+	isJidGroup,
+	isJidNewsletter,
+	isJidStatusBroadcast,
+	isLidUser,
+	jidNormalizedUser
+} from '../WABinary'
 import { prepareChatThemeMessage } from './chat-theme'
 import { validateEvent, validatePoll } from './content-checks'
 import { sha256 } from './crypto'
@@ -975,6 +984,8 @@ export const generateWAMessageContent = async (
 				: message.react
 
 		m.reactionMessage = WAProto.Message.ReactionMessage.create(react)
+	} else if (hasNonNullishProperty(message, 'stickerReaction')) {
+		m = await prepareStickerReaction(message.stickerReaction, options)
 	} else if (hasNonNullishProperty(message, 'delete')) {
 		const deleteKey = {
 			...message.delete,
@@ -1334,6 +1345,63 @@ export const generateWAMessageContent = async (
 	}
 
 	return WAProto.Message.create(m)
+}
+
+/** A sticker linked to the message it reacts to. The parent can be from anyone, as WA Web's WAWebAssociationProtoUtils allows */
+const prepareStickerReaction = async (
+	{ key, ...sticker }: StickerReactionContent,
+	options: MessageContentGenerationOptions
+): Promise<proto.IMessage> => {
+	const { jid } = options
+	if (jid && (isJidNewsletter(jid) || isJidBroadcast(jid))) {
+		throw new Boom('Sticker reactions can only be sent in individual chats and groups', { statusCode: 400 })
+	}
+
+	if (!key?.id) {
+		throw new Boom('A sticker reaction needs the key of the message to react to', { statusCode: 400 })
+	}
+
+	const remoteJid = key.remoteJid || jid
+	if (jid && isJidGroup(jid) && !key.fromMe && !key.participant) {
+		throw new Boom('A sticker reaction in a group needs the participant in the key', { statusCode: 400 })
+	}
+
+	const content = await prepareWAMessageMedia(sticker, options)
+	return {
+		...content,
+		messageContextInfo: {
+			messageAssociation: {
+				associationType: WAProto.MessageAssociation.AssociationType.STICKER_ANNOTATION,
+				parentMessageKey: {
+					remoteJid,
+					fromMe: !!key.fromMe,
+					id: key.id,
+					...(key.participant ? { participant: jidNormalizedUser(key.participant) } : {})
+				}
+			}
+		}
+	}
+}
+
+/**
+ * Reads a sticker someone reacted with. It arrives in `messages.upsert`, like any other sticker.
+ *
+ * @param message - the content of a message
+ * @returns the sticker and the key of the message it reacts to, or `undefined` for anything else
+ */
+export const getStickerReaction = (message: WAMessageContent | null | undefined): StickerReaction | undefined => {
+	const content = normalizeMessageContent(message)
+	const association = content?.messageContextInfo?.messageAssociation ?? message?.messageContextInfo?.messageAssociation
+	const sticker = content?.stickerMessage ?? content?.lottieStickerMessage?.message?.stickerMessage
+	if (
+		!sticker ||
+		!association?.parentMessageKey ||
+		association.associationType !== WAProto.MessageAssociation.AssociationType.STICKER_ANNOTATION
+	) {
+		return undefined
+	}
+
+	return { key: association.parentMessageKey, sticker }
 }
 
 /** Your JID in the addressing of the chat the quoted message is from (WAWebMsgModelUtils.getQuotedParticipantForContextInfo) */

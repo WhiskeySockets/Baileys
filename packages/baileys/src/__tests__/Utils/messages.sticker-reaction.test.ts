@@ -1,0 +1,76 @@
+import { jest } from '@jest/globals'
+import P from 'pino'
+import { proto } from '../../../WAProto/index.js'
+import type { AnyMessageContent, WAMessage, WAMessageKey } from '../../Types'
+import { generateWAMessage, getStickerReaction } from '../../Utils/messages'
+import { cleanMessage } from '../../Utils/process-message'
+
+const me = '11111@s.whatsapp.net'
+const meLid = '99999@lid'
+const peer = '22222@s.whatsapp.net'
+const group = '33333@g.us'
+const { AssociationType } = proto.MessageAssociation
+const upload = jest.fn(async () => ({ mediaUrl: 'https://mmg.whatsapp.net/x', directPath: '/x' }))
+
+const react = (jid: string, key: WAMessageKey) =>
+	generateWAMessage(
+		jid,
+		{ stickerReaction: { key, sticker: Buffer.from('webp'), isAnimated: true } } satisfies AnyMessageContent,
+		{ userJid: me, upload: upload as never, logger: P({ level: 'silent' }) }
+	)
+
+const received = (jid: string, sender: string | undefined, key: WAMessageKey): WAMessage => ({
+	key: { remoteJid: jid, id: 'CHILD', fromMe: false, participant: sender },
+	message: proto.Message.fromObject({
+		stickerMessage: { mimetype: 'image/webp' },
+		messageContextInfo: {
+			messageAssociation: { associationType: AssociationType.STICKER_ANNOTATION, parentMessageKey: key }
+		}
+	})
+})
+
+describe('sticker reactions', () => {
+	it('sends a sticker linked to the message', async () => {
+		const { message } = await react(peer, { remoteJid: peer, id: 'PARENT', fromMe: false })
+		const sent = proto.Message.decode(proto.Message.encode(message!).finish())
+		expect(sent.stickerMessage?.isAnimated).toBe(true)
+		expect(sent.reactionMessage).toBeFalsy()
+		expect(sent.messageContextInfo?.messageAssociation?.associationType).toBe(AssociationType.STICKER_ANNOTATION)
+		expect(sent.messageContextInfo?.messageAssociation?.parentMessageKey).toMatchObject({
+			remoteJid: peer,
+			id: 'PARENT',
+			fromMe: false
+		})
+	})
+
+	it('fills in the chat and drops the device of the author', async () => {
+		const { message } = await react(group, { id: 'PARENT', participant: '22222:4@s.whatsapp.net' })
+		expect(getStickerReaction(message)?.key).toMatchObject({ remoteJid: group, participant: peer, fromMe: false })
+	})
+
+	it.each(['123@newsletter', 'status@broadcast', '123@broadcast'])('rejects %s', async jid => {
+		await expect(react(jid, { id: 'PARENT', participant: peer })).rejects.toThrow('individual chats and groups')
+	})
+
+	it('rejects a key without an ID, and a group key without its author', async () => {
+		await expect(react(peer, {})).rejects.toThrow('needs the key')
+		await expect(react(group, { id: 'PARENT' })).rejects.toThrow('needs the participant')
+	})
+
+	it('reads the key from our side', () => {
+		const toMine = received(peer, undefined, { remoteJid: me, id: 'PARENT', fromMe: false })
+		cleanMessage(toMine, me, meLid)
+		expect(getStickerReaction(toMine.message)?.key).toMatchObject({ remoteJid: peer, fromMe: true })
+
+		const toOwn = received(group, peer, { remoteJid: group, id: 'PARENT', fromMe: true })
+		cleanMessage(toOwn, me, meLid)
+		expect(getStickerReaction(toOwn.message)?.key).toMatchObject({ remoteJid: group, participant: peer, fromMe: false })
+	})
+
+	it('reads one from a disappearing chat, and ignores other stickers', () => {
+		const { message } = received(peer, undefined, { remoteJid: me, id: 'PARENT' })
+		expect(getStickerReaction({ ephemeralMessage: { message } })?.key.id).toBe('PARENT')
+		expect(getStickerReaction({ stickerMessage: {} })).toBeUndefined()
+		expect(getStickerReaction(undefined)).toBeUndefined()
+	})
+})
