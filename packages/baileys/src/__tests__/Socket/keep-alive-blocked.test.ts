@@ -143,7 +143,7 @@ describe('keep-alive after the process stood still', () => {
 			await block(5_600)
 			const resumedAt = performance.now()
 			// it keeps stopping while the connections are checked
-			for (let i = 0; i < 25 && !(talking.closedAt && silent.closedAt); i++) {
+			for (let i = 0; i < 25 && !silent.closedAt; i++) {
 				await sleep(20)
 				await block(1_100)
 			}
@@ -154,9 +154,9 @@ describe('keep-alive after the process stood still', () => {
 				message: 'Connection was lost',
 				output: { statusCode: DisconnectReason.connectionLost }
 			})
-			expect(talking.lastDisconnect?.error).toMatchObject({ message: 'Connection was lost' })
-			// the server gets ten runs of a timer of a second, and a block counts as one of them however long it is
-			expect(silent.closedAt! - resumedAt).toBeGreaterThan(9_000)
+			expect(talking.closedAt).toBeUndefined()
+			// A fresh ping gets the full five seconds for this short custom interval.
+			expect(silent.closedAt! - resumedAt).toBeGreaterThanOrEqual(5_000)
 			// a cut connection is noticed without waiting for an answer
 			expect(closing.closedAt).toBeLessThan(silent.closedAt!)
 		} finally {

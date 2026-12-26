@@ -71,6 +71,46 @@ describe('WebSocketClient', () => {
 		expect(client.isConnecting).toBe(false)
 	})
 
+	it('counts the bytes of a message that is still arriving, where the runtime tells', async () => {
+		server = http.createServer()
+		let peer!: Duplex
+		server.on('upgrade', (req, socket) => {
+			socket.on('error', () => {})
+			const accept = createHash('sha1')
+				.update(req.headers['sec-websocket-key'] + WS_GUID)
+				.digest('base64')
+			socket.write(
+				`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`
+			)
+			peer = socket
+		})
+		await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve))
+		const { port } = server.address() as AddressInfo
+		const client = new WebSocketClient(new URL(`ws://127.0.0.1:${port}/ws/chat`), {
+			connectTimeoutMs: 20_000
+		} as SocketConfig)
+		const onMessage = jest.fn()
+		client.on('message', onMessage)
+		expect(client.bytesReceived).toBeUndefined()
+		client.connect()
+		await new Promise(resolve => client.once('open', resolve))
+		const before = client.bytesReceived
+		// a frame of 1000 bytes, of which half arrives for now
+		peer.write(Buffer.concat([Buffer.from([0x82, 126, 1_000 >> 8, 1_000 & 255]), Buffer.alloc(500)]))
+		await new Promise(resolve => setTimeout(resolve, 100))
+		expect(onMessage).not.toHaveBeenCalled()
+		if (process.versions.bun) expect(client.bytesReceived).toBeUndefined()
+		else expect(client.bytesReceived! - before!).toBe(504)
+
+		const received = new Promise(resolve => client.once('message', resolve))
+		peer.write(Buffer.alloc(500))
+		await received
+		;(client as unknown as { socket: { terminate(): void } }).socket.terminate()
+		await client.close()
+		peer.destroy()
+		expect(client.bytesReceived).toBeUndefined()
+	})
+
 	it('terminates and resolves close() promptly when a peer stops answering close frames', async () => {
 		const peerSockets: Duplex[] = []
 		server = http.createServer()
