@@ -81,7 +81,11 @@ describe.each(DRIVERS)('listing with %s', driver => {
 			other = new ((await load()) as DatabaseClass)(path)
 			other.exec('BEGIN')
 			const insert = other.prepare(store.insert)
-			for (const [index, id] of ids.entries()) insert.run(id, JSON.stringify(session(index), BufferJSON.replacer))
+			for (const [index, id] of ids.entries()) {
+				// `node:sqlite` can turn empty bytes into NULL
+				insert.run(id.length ? id : '', JSON.stringify(session(index), BufferJSON.replacer))
+			}
+
 			other.exec('COMMIT')
 			// what the driver makes of the IDs
 			const rows = other.prepare(`SELECT id FROM ${store.rows} ORDER BY id`).iterate() as IterableIterator<{
