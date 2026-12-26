@@ -1,9 +1,7 @@
 import { jest } from '@jest/globals'
-import { proto } from 'protococktail'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import { type BinaryNode, decodeBinaryNode } from '../../WABinary'
-
-let sent: BinaryNode[] = []
+import type { SignalDataSet, SignalKeyStore } from '../../Types'
+import type { BinaryNode } from '../../WABinary'
 
 class FakeSocketClient extends AbstractSocketClient {
 	get isOpen() {
@@ -20,15 +18,8 @@ class FakeSocketClient extends AbstractSocketClient {
 	}
 	connect() {}
 	close() {}
-	send(data: Uint8Array | string, cb?: (err?: Error) => void) {
-		if (typeof data === 'string') cb?.()
-		else
-			void decodeBinaryNode(Buffer.from(data))
-				.then(node => {
-					sent.push(node)
-					cb?.()
-				})
-				.catch(error => cb?.(error))
+	send(_: Uint8Array | string, cb?: (err?: Error) => void) {
+		cb?.()
 		return true
 	}
 }
@@ -44,248 +35,420 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
-const { unixTimestampSeconds } = await import('../../Utils')
-const { makeSession } = await import('../TestUtils/session')
+const { makeLibSignalRepository } = await import('../../Signal/libsignal')
+const {
+	addTransactionCapability,
+	Curve,
+	encodeWAMessage,
+	generateSignalPubKey,
+	initAuthCreds,
+	makeCacheableSignalKeyStore,
+	unixTimestampSeconds
+} = await import('../../Utils')
 
 const PN = '15550000002'
 const LID = '200000000000001'
+const OTHER_LID = '200000000000009'
+const PAIR = { lid: `${LID}@lid`, pn: `${PN}@s.whatsapp.net` }
+const ME = '100000000000001:1@lid'
+const MY_PHONE = '100000000000001@lid'
 const GROUP = '120363000000000000@g.us'
 
-/** a stored session as 7.3.0 writes it, reduced to what tells that it is open */
-const openSession = () => ({
-	_sessions: { base: { registrationId: 1, currentRatchet: {}, indexInfo: { closed: -1 } } },
-	version: 'v1'
+const logger = DEFAULT_CONNECTION_CONFIG.logger.child({})
+logger.level = 'silent'
+const transactionOpts = { maxCommitRetries: 1, delayBetweenTriesMs: 1 }
+
+/** a store of an app that has only `get` and `set`; `reads` lists the rows it was asked for */
+const makeStore = () => {
+	const rows = new Map<string, unknown>()
+	const reads: string[] = []
+	const store = {
+		rows,
+		reads,
+		/** fails the calls it returns an error for */
+		fail: undefined as ((call: { get?: string; set?: SignalDataSet }) => Error | undefined) | undefined,
+		keys: {
+			get: async (type: string, ids: string[]) => {
+				const error = store.fail?.({ get: type })
+				if (error) throw error
+				reads.push(...ids.map(id => `${type} ${id}`))
+				return Object.fromEntries(
+					ids.filter(id => rows.has(`${type} ${id}`)).map(id => [id, rows.get(`${type} ${id}`)])
+				)
+			},
+			set: async (data: SignalDataSet) => {
+				const error = store.fail?.({ set: data })
+				if (error) throw error
+				for (const [type, records] of Object.entries(data)) {
+					for (const [id, value] of Object.entries(records)) {
+						if (value === null) rows.delete(`${type} ${id}`)
+						else rows.set(`${type} ${id}`, value)
+					}
+				}
+			}
+		} as SignalKeyStore
+	}
+	return store
+}
+
+type Store = ReturnType<typeof makeStore>
+type Attrs = Record<string, string>
+
+const makeMe = () => ({
+	...initAuthCreds(),
+	me: { id: '15550000001:1@s.whatsapp.net', lid: ME, name: 'Test User' }
 })
 
-/** every way a contact with a phone number and a LID can be the sender of a message */
-const senders: [string, string, Record<string, string>][] = [
-	['a chat by LID, from the phone', '', { from: `${LID}@lid`, sender_pn: `${PN}@s.whatsapp.net` }],
-	['a chat by LID, from a linked device', ':5', { from: `${LID}:5@lid`, sender_pn: `${PN}@s.whatsapp.net` }],
-	['a chat by number, from the phone', '', { from: `${PN}@s.whatsapp.net`, sender_lid: `${LID}@lid` }],
-	['a chat by number, from a linked device', ':5', { from: `${PN}:5@s.whatsapp.net`, sender_lid: `${LID}@lid` }],
+/** a session bundle of `creds`, with a one-time key that is saved in `store` */
+const makeBundle = async (creds: ReturnType<typeof initAuthCreds>, store: Store, id: number) => {
+	const preKey = Curve.generateKeyPair()
+	await store.keys.set({ 'pre-key': { [id]: preKey } })
+	const { keyId, keyPair, signature } = creds.signedPreKey
+	return {
+		registrationId: creds.registrationId,
+		identityKey: generateSignalPubKey(creds.signedIdentityKey.public),
+		preKey: { keyId: id, publicKey: generateSignalPubKey(preKey.public) },
+		signedPreKey: { keyId, publicKey: generateSignalPubKey(keyPair.public), signature }
+	}
+}
+
+const cleanups: (() => Promise<void>)[] = []
+afterEach(async () => {
+	jest.restoreAllMocks()
+	while (cleanups.length) await cleanups.pop()!()
+})
+
+const setup = ({ withCache = true } = {}) => {
+	const creds = makeMe()
+	const store = makeStore()
+	let count = 0
+
+	/** connects with what is stored; again for a restart */
+	const start = () => {
+		const sock = makeWASocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			logger,
+			auth: { creds, keys: withCache ? makeCacheableSignalKeyStore(store.keys, logger) : store.keys },
+			// nobody answers here, so nobody is asked for a LID
+			makeSignalRepository: (auth, log, _, onUpdate) => makeLibSignalRepository(auth, log, undefined, onUpdate),
+			markOnlineOnConnect: false,
+			defaultQueryTimeoutMs: 200,
+			transactionOpts
+		})
+		cleanups.push(() => sock.end(undefined))
+		const seen: (string | null | undefined)[] = []
+		sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ message }) => message?.conversation)))
+		const migrate = jest.spyOn(sock.signalRepository, 'migrateSession')
+		const deliver = async (attrs: Attrs, content: BinaryNode[]) => {
+			const [handle] = sock.ws.listeners('CB:message')
+			if (!handle) throw new Error('Missing message handler')
+			const id = `KNOWN-PAIR-${count++}`
+			await handle({
+				tag: 'message',
+				attrs: { id, type: 'text', t: String(unixTimestampSeconds()), ...attrs },
+				content
+			})
+			sock.ev.flush()
+		}
+
+		return { sock, repository: sock.signalRepository, seen, migrate, deliver }
+	}
+
+	/** another device, which has a session with us that both sides have used */
+	const meet = async (jid: string, scope?: 'status', answered = !scope) => {
+		const theirCreds = initAuthCreds()
+		const theirs = makeLibSignalRepository(
+			{ creds: theirCreds, keys: addTransactionCapability(makeStore().keys, logger, transactionOpts) },
+			logger
+		)
+		// like a session from before the pair was known: this repository knows only what is stored now
+		const before = makeLibSignalRepository(
+			{ creds, keys: addTransactionCapability(store.keys, logger, transactionOpts) },
+			logger
+		)
+		await theirs.injectE2ESession({ jid: ME, session: await makeBundle(creds, store, ++count) })
+		const hello = await theirs.encryptMessage({ jid: ME, data: encodeWAMessage({ conversation: 'hello' }) })
+		await before.decryptMessage({ jid, sessionScope: scope, ...hello })
+		if (answered)
+			await theirs.decryptMessage({ jid: ME, ...(await before.encryptMessage({ jid, data: Buffer.from('hi') })) })
+		theirs.close?.()
+		before.close?.()
+		return {
+			enc: async (text: string, message = {}): Promise<BinaryNode[]> => {
+				const data = encodeWAMessage({ conversation: text, ...message })
+				const { type, ciphertext } = await theirs.encryptMessage({ jid: ME, data })
+				return [{ tag: 'enc', attrs: { v: '2', type }, content: ciphertext }]
+			},
+			groupEnc: async (text: string) => {
+				const data = encodeWAMessage({ conversation: text })
+				const { ciphertext, senderKeyDistributionMessage } = await theirs.encryptGroupMessage({
+					group: GROUP,
+					meId: jid,
+					data
+				})
+				const node: BinaryNode = { tag: 'enc', attrs: { v: '2', type: 'skmsg' }, content: ciphertext }
+				return {
+					node,
+					senderKey: {
+						senderKeyDistributionMessage: {
+							groupId: GROUP,
+							axolotlSenderKeyDistributionMessage: senderKeyDistributionMessage
+						}
+					}
+				}
+			},
+			read: async (message: { type: 'pkmsg' | 'msg'; ciphertext: Uint8Array }) =>
+				Buffer.from(await theirs.decryptMessage({ jid: ME, ...message })).toString()
+		}
+	}
+
+	const savePair = async () => store.keys.set({ 'lid-mapping': { [PN]: LID, [`${LID}_reverse`]: PN } })
+	return { creds, store, start, meet, savePair }
+}
+
+/** every way a contact with a phone number and a LID can be the sender of a message, but for the phone by LID */
+const senders: [string, string, Attrs][] = [
+	['a chat by LID, from a linked device', ':5', { from: `${LID}:5@lid`, sender_pn: PAIR.pn }],
+	['a chat by number, from the phone', '', { from: PAIR.pn, sender_lid: PAIR.lid }],
+	['a chat by number, from a linked device', ':5', { from: `${PN}:5@s.whatsapp.net`, sender_lid: PAIR.lid }],
 	[
 		'a group by LID, from a linked device',
 		':5',
-		{
-			from: GROUP,
-			participant: `${LID}:5@lid`,
-			participant_pn: `${PN}@s.whatsapp.net`,
-			addressing_mode: 'lid'
-		}
+		{ from: GROUP, participant: `${LID}:5@lid`, participant_pn: PAIR.pn, addressing_mode: 'lid' }
 	],
 	[
 		'a group by number, from the phone',
 		'',
-		{ from: GROUP, participant: `${PN}@s.whatsapp.net`, participant_lid: `${LID}@lid`, addressing_mode: 'pn' }
+		{ from: GROUP, participant: PAIR.pn, participant_lid: PAIR.lid, addressing_mode: 'pn' }
 	]
 ]
-
-const setup = async () => {
-	sent = []
-	const { state, clear } = await makeSession()
-	state.creds.me = { id: '15550000001:1@s.whatsapp.net', lid: '100000000000001:1@lid', name: 'Test User' }
-	const sock = makeWASocket({
-		...DEFAULT_CONNECTION_CONFIG,
-		logger: DEFAULT_CONNECTION_CONFIG.logger.child({}),
-		auth: state,
-		markOnlineOnConnect: false,
-		defaultQueryTimeoutMs: 200,
-		transactionOpts: { maxCommitRetries: 1, delayBetweenTriesMs: 1 }
-	})
-	const { keys } = sock.authState
-	const migrate = jest.spyOn(sock.signalRepository, 'migrateSession')
-	let count = 0
-	return {
-		sock,
-		keys,
-		savedKeys: state.keys,
-		migrate,
-		deliver: async (attrs: Record<string, string>, more: BinaryNode[] = []) => {
-			const [handle] = sock.ws.listeners('CB:message')
-			if (!handle) throw new Error('Missing message handler')
-			await handle({
-				tag: 'message',
-				attrs: { id: `KNOWN-PAIR-${count++}`, type: 'text', t: String(unixTimestampSeconds()), ...attrs },
-				content: [
-					{ tag: 'plaintext', attrs: {}, content: proto.Message.encode({ conversation: 'hello' }).finish() },
-					...more
-				]
-			})
-		},
-		teardown: async () => {
-			jest.restoreAllMocks()
-			await sock.end(undefined)
-			await clear()
-		}
-	}
-}
+const phoneByLid: Attrs = { from: PAIR.lid, sender_pn: PAIR.pn }
+const deviceByLid = senders[0]![2]
+const phoneByNumber = senders[1]![2]
+const linkedByNumber = senders[2]![2]
+const atPn = (device: string) => `${PN}${device}@s.whatsapp.net`
+const atLid = (device: string) => `${LID}${device}@lid`
+const sessionRow = (user: string, device = '') => `session ${user}.${device.slice(1) || '0'}`
 
 describe('messages of a contact whose LID is known', () => {
-	it.each(senders)('do not look for sessions to move again: %s', async (_, device, attrs) => {
-		const { sock, keys, savedKeys, migrate, deliver, teardown } = await setup()
-		try {
-			await sock.signalRepository.lidMapping.storeLIDPNMappings([{ lid: `${LID}@lid`, pn: `${PN}@s.whatsapp.net` }])
-			await keys.set({ session: { [`${LID}_1.${device.slice(1) || '0'}`]: openSession() as never } })
-			const get = jest.spyOn(savedKeys, 'get')
-			const set = jest.spyOn(savedKeys, 'set')
-			await deliver(attrs)
-			await deliver(attrs)
-			expect(migrate).not.toHaveBeenCalled()
-			expect(get.mock.calls.filter(([type]) => type === 'lid-mapping')).toEqual([])
-			expect(set.mock.calls.filter(([data]) => 'lid-mapping' in data)).toEqual([])
-		} finally {
-			await teardown()
-		}
+	it.each(senders)('look for sessions to move only once: %s', async (_, device, attrs) => {
+		const { store, start, meet, savePair } = setup()
+		await savePair()
+		const contact = await meet(atLid(device))
+		const { seen, migrate, deliver } = start()
+		await deliver(attrs, await contact.enc('first'))
+		expect(migrate).toHaveBeenCalledTimes(1)
+
+		store.reads.length = 0
+		await deliver(attrs, await contact.enc('second'))
+		await deliver(attrs, await contact.enc('third'))
+		expect(seen).toEqual(['first', 'second', 'third'])
+		expect(store.reads).toEqual([])
+		expect(migrate).toHaveBeenCalledTimes(1)
 	})
 
-	it.each(senders.filter(([name]) => name !== 'a chat by LID, from the phone'))(
-		'still move a session that was left at the phone number: %s',
+	it.each(senders.filter(([, , { from }]) => from === GROUP))(
+		'read nothing when only the group key is used: %s',
 		async (_, device, attrs) => {
-			const { sock, keys, deliver, teardown } = await setup()
-			try {
-				await sock.signalRepository.lidMapping.storeLIDPNMappings([{ lid: `${LID}@lid`, pn: `${PN}@s.whatsapp.net` }])
-				const number = device.slice(1) || '0'
-				await keys.set({
-					session: {
-						[`${PN}.${number}`]: openSession() as never,
-						// another device's session doesn't count
-						[`${LID}_1.${number === '0' ? 7 : 0}`]: openSession() as never
-					}
-				})
-				await deliver(attrs)
-				const rows = await keys.get('session', [`${PN}.${number}`, `${LID}_1.${number}`])
-				expect(rows[`${PN}.${number}`]).toBeFalsy()
-				expect(rows[`${LID}_1.${number}`]).toBeTruthy()
-			} finally {
-				await teardown()
-			}
+			const { store, start, meet, savePair } = setup({ withCache: false })
+			await savePair()
+			const contact = await meet(atLid(device))
+			const { seen, migrate, deliver } = start()
+			const { node, senderKey } = await contact.groupEnc('first')
+			await deliver(attrs, [...(await contact.enc('', senderKey)), node])
+
+			store.reads.length = 0
+			await deliver(attrs, [(await contact.groupEnc('second')).node])
+			expect(seen.at(-1)).toBe('second')
+			expect(store.reads.filter(row => !row.startsWith('sender-key'))).toEqual([])
+			expect(migrate).toHaveBeenCalledTimes(1)
 		}
 	)
 
-	it.each(senders.filter(([, device]) => device))(
-		"also move the phone's session, which its own messages by LID leave alone: %s",
-		async (_, device, attrs) => {
-			const { sock, keys, migrate, deliver, teardown } = await setup()
-			try {
-				await sock.signalRepository.lidMapping.storeLIDPNMappings([{ lid: `${LID}@lid`, pn: `${PN}@s.whatsapp.net` }])
-				await keys.set({
-					session: {
-						[`${LID}_1.${device.slice(1)}`]: openSession() as never,
-						[`${PN}.0`]: openSession() as never
-					}
-				})
-				await deliver(attrs)
-				const rows = await keys.get('session', [`${PN}.0`, `${LID}_1.0`])
-				expect(rows[`${PN}.0`]).toBeFalsy()
-				expect(rows[`${LID}_1.0`]).toBeTruthy()
+	it('read nothing of the recipient for what our phone sends them', async () => {
+		const { store, start, meet, savePair } = setup({ withCache: false })
+		await savePair()
+		const phone = await meet(MY_PHONE)
+		const { migrate, deliver } = start()
+		const attrs = { from: MY_PHONE, recipient: PAIR.pn, peer_recipient_lid: PAIR.lid }
+		const message = { deviceSentMessage: { destinationJid: PAIR.pn, message: { conversation: 'from me' } } }
+		await deliver(attrs, await phone.enc('', message))
+		const moves = migrate.mock.calls.length
 
-				await deliver(attrs)
-				expect(migrate).toHaveBeenCalledTimes(1)
-			} finally {
-				await teardown()
-			}
-		}
-	)
+		store.reads.length = 0
+		await deliver(attrs, await phone.enc('', message))
+		expect(store.reads.filter(row => row.includes(PN) || row.includes(LID))).toEqual([])
+		expect(migrate).toHaveBeenCalledTimes(moves)
+	})
 
-	it('complete a pair of which only one direction was saved', async () => {
-		const { sock, keys, savedKeys, migrate, deliver, teardown } = await setup()
-		try {
-			await keys.set({ session: { [`${LID}_1.5`]: openSession() as never } })
-			const updates: unknown[] = []
-			sock.ev.on('lid-mapping.update', pair => updates.push(pair))
-			const set = savedKeys.set.bind(savedKeys)
-			const spy = jest.spyOn(savedKeys, 'set').mockImplementation(async data => {
-				if (!('lid-mapping' in data)) return set(data)
-				await set({ 'lid-mapping': { [PN]: LID } })
-				throw new Error('disk full')
-			})
-			const attrs = { from: `${LID}:5@lid`, sender_pn: `${PN}@s.whatsapp.net` }
-			await deliver(attrs)
-			expect(migrate).toHaveBeenCalledTimes(1)
-			expect(updates).toEqual([])
+	it.each(senders)("move the sessions of all the contact's devices with the first: %s", async (_, device, attrs) => {
+		const { store, start, meet, savePair } = setup()
+		const other = device ? '' : ':5'
+		const [sender, otherDevice] = [await meet(atPn(device)), await meet(atPn(other))]
+		await store.keys.set({ 'device-list': { [PN]: ['0', '5'] } })
+		await savePair()
+		const { repository, seen, deliver } = start()
+		await deliver(attrs, await sender.enc('first'))
+		expect(seen).toEqual(['first'])
+		expect(store.rows.has(sessionRow(PN))).toBe(false)
+		expect(store.rows.has(sessionRow(PN, ':5'))).toBe(false)
 
-			spy.mockRestore()
-			await deliver(attrs)
-			const reverse = `${LID}_reverse`
-			expect((await savedKeys.get('lid-mapping', [reverse]))[reverse]).toBe(PN)
-			expect(updates).toHaveLength(1)
-			expect(migrate).toHaveBeenCalledTimes(1)
-		} finally {
-			await teardown()
+		// a send goes on with the session of the other device, without asking for new keys
+		expect(await repository.validateSession(atLid(other))).toEqual({ exists: true })
+		const reply = await repository.encryptMessage({ jid: atLid(other), data: Buffer.from('reply') })
+		expect(await otherDevice.read(reply)).toBe('reply')
+	})
+
+	it('from a linked device move the session of the phone, which then writes by LID', async () => {
+		const { start, meet, savePair } = setup()
+		const [phone, linked] = [await meet(atPn('')), await meet(atLid(':5'))]
+		await savePair()
+		const { seen, deliver } = start()
+		await deliver(deviceByLid, await linked.enc('linked'))
+		await deliver(phoneByLid, await phone.enc('phone'))
+		expect(seen).toEqual(['linked', 'phone'])
+	})
+
+	it.each([true, false])('move a session that appears at the number later (key cache: %s)', async withCache => {
+		const { store, start, meet, savePair } = setup({ withCache })
+		await savePair()
+		const phone = await meet(atLid(''))
+		const { seen, migrate, deliver } = start()
+		await deliver(linkedByNumber, await (await meet(atLid(':5'))).enc('first'))
+		await deliver(phoneByNumber, await phone.enc('second'))
+		expect(migrate).toHaveBeenCalledTimes(2)
+
+		// as another process does that didn't know the pair yet
+		store.rows.delete(`lid-mapping ${PN}`)
+		const linked = await meet(atPn(':7'))
+		await savePair()
+		store.rows.set(`device-list ${PN}`, ['0', '7'])
+		expect(store.rows.has(sessionRow(PN, ':7'))).toBe(true)
+		const attrs = { from: atLid(':7'), sender_pn: PAIR.pn }
+		await deliver(attrs, await linked.enc('third'))
+		await deliver(attrs, await linked.enc('fourth'))
+		expect(seen).toEqual(['first', 'second', 'third', 'fourth'])
+		expect(migrate).toHaveBeenCalledTimes(3)
+		expect(store.rows.has(sessionRow(PN, ':7'))).toBe(false)
+	})
+
+	it('move a session that appears at the number later and was never answered', async () => {
+		const { store, start, meet, savePair } = setup({ withCache: false })
+		await savePair()
+		const before = await meet(atLid(''))
+		const { seen, deliver } = start()
+		await deliver(phoneByNumber, await before.enc('first'))
+
+		// as another process does that didn't know the pair yet
+		store.rows.delete(sessionRow(`${LID}_1`))
+		store.rows.delete(`identity-key ${LID}_1.0`)
+		store.rows.delete(`lid-mapping ${PN}`)
+		const contact = await meet(atPn(''), undefined, false)
+		await savePair()
+		await deliver(phoneByNumber, await contact.enc('second'))
+		await deliver(phoneByNumber, await contact.enc('third'))
+		expect(seen).toEqual(['first', 'second', 'third'])
+		expect(store.rows.has(sessionRow(PN))).toBe(false)
+	})
+
+	it('look for sessions to move again after a restart', async () => {
+		const { store, start, meet, savePair } = setup()
+		const contact = await meet(atPn(''))
+		await savePair()
+		const first = start()
+		first.migrate.mockRejectedValueOnce(new Error('stopped'))
+		await first.deliver(phoneByNumber, await contact.enc('first'))
+		expect(store.rows.has(sessionRow(PN))).toBe(true)
+
+		const { seen, migrate, deliver } = start()
+		await deliver(phoneByNumber, await contact.enc('second'))
+		await deliver(phoneByNumber, await contact.enc('third'))
+		expect(seen).toEqual(['second', 'third'])
+		expect(migrate).toHaveBeenCalledTimes(1)
+	})
+
+	it.each(['session', 'lid-mapping'] as const)('look again when saving the %s failed', async type => {
+		const { store, start, meet, savePair } = setup()
+		const contact = await meet(atPn(''))
+		if (type === 'session') await savePair()
+		const { seen, migrate, deliver } = start()
+		store.fail = ({ set }) => (set?.[type] ? new Error('disk full') : undefined)
+		await deliver(phoneByNumber, await contact.enc('first'))
+		store.fail = undefined
+		await deliver(phoneByNumber, await contact.enc('second'))
+		expect(store.rows.has(sessionRow(PN))).toBe(false)
+		const moves = migrate.mock.calls.length
+		await deliver(phoneByNumber, await contact.enc('third'))
+		expect(seen).toEqual(['second', 'third'])
+		expect(migrate).toHaveBeenCalledTimes(moves)
+		expect(store.rows.get(`lid-mapping ${LID}_reverse`)).toBe(PN)
+	})
+
+	it('look again when the store cannot tell whether the LID has a session', async () => {
+		const { store, start, meet, savePair } = setup({ withCache: false })
+		await savePair()
+		const contact = await meet(atLid(''))
+		const { seen, migrate, deliver } = start()
+		await deliver(phoneByNumber, await contact.enc('first'))
+		let failures = 1
+		store.fail = ({ get }) => (get === 'session' && failures-- > 0 ? new Error('busy') : undefined)
+		await deliver(phoneByNumber, await contact.enc('second'))
+		expect(seen).toEqual(['first', 'second'])
+		expect(migrate).toHaveBeenCalledTimes(2)
+	})
+
+	it('look for sessions to move once when several arrive together', async () => {
+		const { start, meet, savePair } = setup()
+		const contact = await meet(atPn(''))
+		await savePair()
+		const { seen, migrate, deliver } = start()
+		const messages = [await contact.enc('first'), await contact.enc('second'), await contact.enc('third')]
+		await Promise.all(messages.map(enc => deliver(phoneByNumber, enc)))
+		expect(seen).toEqual(['first', 'second', 'third'])
+		expect(migrate).toHaveBeenCalledTimes(1)
+	})
+
+	it('look again when the mapping changes, and when it changes back', async () => {
+		const { start, meet, savePair } = setup()
+		await savePair()
+		const lids = [PAIR.lid, `${OTHER_LID}@lid`]
+		const contacts = [await meet(lids[0]!), await meet(lids[1]!)]
+		const { repository, migrate, deliver } = start()
+		for (const i of [0, 1, 2]) {
+			const [lid, contact] = [lids[i % 2]!, contacts[i % 2]!]
+			const attrs = { from: PAIR.pn, sender_lid: lid }
+			await deliver(attrs, await contact.enc('first'))
+			await deliver(attrs, await contact.enc('second'))
+			expect(migrate.mock.calls.filter(call => call[1] === lid)).toHaveLength(i === 2 ? 2 : 1)
+			expect(await repository.lidMapping.getLIDForPN(PAIR.pn)).toBe(lid)
 		}
 	})
 
-	it.each(senders)('update a mapping that changed: %s', async (_, device, attrs) => {
-		const { sock, keys, migrate, deliver, teardown } = await setup()
-		const { lidMapping } = sock.signalRepository
-		try {
-			await lidMapping.storeLIDPNMappings([
-				{ lid: `${LID}@lid`, pn: '15550000003@s.whatsapp.net' },
-				{ lid: '200000000000009@lid', pn: `${PN}@s.whatsapp.net` }
-			])
-			await keys.set({ session: { [`${LID}_1.${device.slice(1) || '0'}`]: openSession() as never } })
-			await deliver(attrs)
-			expect(migrate).toHaveBeenCalledTimes(1)
-			expect(await lidMapping.getLIDForPN(`${PN}@s.whatsapp.net`)).toBe(`${LID}@lid`)
-		} finally {
-			await teardown()
-		}
-	})
+	describe('in a status', () => {
+		const attrs = { from: 'status@broadcast', participant: atPn(':5'), participant_lid: PAIR.lid }
+		const meta: BinaryNode = { tag: 'meta', attrs: { session_scope: 'status' } }
 
-	it('move a status session that was left behind, although the chat has one at the LID', async () => {
-		const { sock, keys, deliver, teardown } = await setup()
-		try {
-			await sock.signalRepository.lidMapping.storeLIDPNMappings([{ lid: `${LID}@lid`, pn: `${PN}@s.whatsapp.net` }])
-			await keys.set({
-				session: { [`${LID}_1.5`]: openSession() as never, [`${PN}.5_status`]: openSession() as never }
-			})
-			await deliver(
-				{ from: 'status@broadcast', participant: `${PN}:5@s.whatsapp.net`, participant_lid: `${LID}@lid` },
-				[{ tag: 'meta', attrs: { session_scope: 'status' } }]
-			)
-			const rows = await keys.get('session', [`${PN}.5_status`, `${LID}_1.5_status`])
-			expect(rows[`${PN}.5_status`]).toBeFalsy()
-			expect(rows[`${LID}_1.5_status`]).toBeTruthy()
-		} finally {
-			await teardown()
-		}
-	})
+		it('move the status session', async () => {
+			const { store, start, meet, savePair } = setup()
+			const contact = await meet(atPn(':5'), 'status')
+			await savePair()
+			const { seen, deliver } = start()
+			await deliver(attrs, [...(await contact.enc('status')), meta])
+			expect(seen).toEqual(['status'])
+			expect(store.rows.has(`${sessionRow(PN, ':5')}_status`)).toBe(false)
+			expect(store.rows.has(`${sessionRow(`${LID}_1`, ':5')}_status`)).toBe(true)
+		})
 
-	it('move again when the store cannot tell whether the LID has a session', async () => {
-		const { sock, keys, migrate, deliver, teardown } = await setup()
-		try {
-			await sock.signalRepository.lidMapping.storeLIDPNMappings([{ lid: `${LID}@lid`, pn: `${PN}@s.whatsapp.net` }])
-			await keys.set({ session: { [`${LID}_1.0`]: openSession() as never } })
-			const seen: string[] = []
-			sock.ev.on('messages.upsert', ({ messages }) =>
-				seen.push(...messages.map(({ message }) => message!.conversation!))
-			)
-			jest.spyOn(keys, 'get').mockRejectedValueOnce(new Error('the store is busy'))
-			await deliver({ from: `${PN}@s.whatsapp.net`, sender_lid: `${LID}@lid` })
-			sock.ev.flush()
+		it('look again when only the chat has a session at the LID', async () => {
+			const { start, meet, savePair } = setup()
+			await savePair()
+			const contact = await meet(atLid(':5'))
+			const { migrate, deliver } = start()
+			await deliver(linkedByNumber, await contact.enc('chat'))
+			await deliver(attrs, await contact.enc('with the chat session'))
 			expect(migrate).toHaveBeenCalledTimes(1)
-			expect(seen).toEqual(['hello'])
-		} finally {
-			await teardown()
-		}
-	})
-
-	it('move again when the session at the LID is closed', async () => {
-		const { sock, keys, migrate, deliver, teardown } = await setup()
-		try {
-			await sock.signalRepository.lidMapping.storeLIDPNMappings([{ lid: `${LID}@lid`, pn: `${PN}@s.whatsapp.net` }])
-			const closed = openSession()
-			closed._sessions.base.indexInfo.closed = 1
-			await keys.set({ session: { [`${LID}_1.0`]: closed as never } })
-			const attrs = { from: `${PN}@s.whatsapp.net`, sender_lid: `${LID}@lid` }
-			await deliver(attrs)
-			expect(migrate).toHaveBeenCalledTimes(1)
-
-			await keys.set({ session: { [`${LID}_1.0`]: openSession() as never } })
-			await deliver(attrs)
-			expect(migrate).toHaveBeenCalledTimes(1)
-		} finally {
-			await teardown()
-		}
+			await deliver(attrs, [...(await contact.enc('with a status session')), meta])
+			expect(migrate).toHaveBeenCalledTimes(2)
+		})
 	})
 })

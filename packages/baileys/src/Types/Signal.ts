@@ -95,6 +95,11 @@ export type SignalRepository = {
 	migrateSession(fromJid: string, toJid: string): Promise<{ migrated: number; skipped: number; total: number }>
 	/** Which of these phone numbers may have a session `migrateSession` can move. Without it, every new pair is tried. */
 	pnsWithSession?(pns: string[]): Promise<string[]>
+	/**
+	 * Whether `migrateSession` has moved the sessions of this device and its contact already, so that a message of a saved
+	 * pair can go without it. Without it, every message tries.
+	 */
+	hasMovedSessions?(pn: string, lid: string): boolean
 	validateSession(jid: string, sessionScope?: 'status'): Promise<{ exists: boolean; reason?: string }>
 	/** Omitted scope clears both stores; an explicit scope clears only that store. Implementations must honor it. */
 	deleteSession(jids: string[], sessionScope?: 'default' | 'status'): Promise<void>
