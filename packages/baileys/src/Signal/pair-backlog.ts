@@ -86,12 +86,12 @@ export class PairBacklog {
 
 	/**
 	 * For pairs that a transaction saves without waiting, as it can hold a lock that saving needs. If something older about
-	 * the same people still has to be saved, they are saved once more after it, so the last pair of a user wins.
+	 * the same people still has to be saved, the result saves them once more after it, so the last pair of a user wins.
 	 */
-	saveAgain(pairs: LIDMapping[]): Promise<void> | undefined {
+	saveAgain(pairs: LIDMapping[], onError: (err: unknown) => void): (() => void) | undefined {
 		if (this.isInSave) return
 		const newer = pairsAbout(this.open, pairs)
-		return newer.length ? runOutsideContext(() => this.saveNow(newer)) : undefined
+		if (newer.length) return () => void runOutsideContext(() => this.saveNow(newer)).catch(onError)
 	}
 
 	/** Saves the pairs in turn. Returns when they are saved, and throws if they can't be or if the socket ends before. */

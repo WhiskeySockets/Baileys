@@ -20,6 +20,7 @@ describe('pairs that are saved in turn', () => {
 	/** the pairs of each save, in order */
 	let saves: LIDMapping[][]
 	let beforeSave: (() => Promise<void>) | undefined
+	let isDown = false
 
 	const save = async (some: LIDMapping[]) => {
 		await beforeSave?.()
@@ -44,6 +45,7 @@ describe('pairs that are saved in turn', () => {
 			{
 				get: async (_type, ids) => Object.fromEntries(ids.filter(id => id in data).map(id => [id, data[id]])),
 				set: async (update: SignalDataSet) => {
+					if (isDown) throw new Error('store is down')
 					for (const [id, value] of Object.entries(update['lid-mapping'] ?? {})) {
 						if (value === null) delete data[id]
 						else data[id] = value
@@ -61,6 +63,7 @@ describe('pairs that are saved in turn', () => {
 		rows = {}
 		saves = []
 		beforeSave = undefined
+		isDown = false
 		storeKeys = keys(rows)
 		store = new LIDMappingStore(storeKeys, logger)
 	})
@@ -356,7 +359,7 @@ describe('pairs that are saved in turn', () => {
 	it('are found with the newer pair of a transaction by whoever asks before their turn', async () => {
 		keepBusy()
 		const added = add([pair(100, 901), pair(101, 902)])
-		await storeKeys.transaction(() => store.storeLIDPNMappings([pair('100:3', 903)]), 'app')
+		await storeKeys.transactWith({ records: [] }, () => store.storeLIDPNMappings([pair('100:3', 903)]))
 		expect(await store.getLIDForPN('100@s.whatsapp.net', { useUSync: false })).toBe('903@lid')
 		expect(rows).not.toHaveProperty('101')
 		await added
@@ -391,6 +394,36 @@ describe('pairs that are saved in turn', () => {
 		await saved
 		expect(await store.getLIDForPN('100@s.whatsapp.net', { useUSync: false })).toBe('903@lid')
 		expect(saves).toEqual([[pair(100, 901), pair(101, 902)], [pair(100, 903)]])
+	})
+
+	it.each(['undone', 'store is down'])('are not replaced by a transaction that fails, %s', async error => {
+		let goOn!: () => void
+		beforeSave = () => new Promise<void>(resolve => (goOn = resolve))
+		const saved = saveNow([pair(100, 901)])
+		await nextPass()
+		beforeSave = undefined
+		const failed = storeKeys.transaction(async () => {
+			await storeKeys.transactWith({ records: [] }, () => store.storeLIDPNMappings([pair(100, 902)]))
+			if (error === 'undone') throw new Error(error)
+			isDown = true
+		}, 'app')
+		await expect(failed).rejects.toThrow(error)
+		isDown = false
+		goOn()
+		await saved
+		expect(await store.getLIDForPN('100@s.whatsapp.net', { useUSync: false })).toBe('901@lid')
+		expect(await store.getPNForLID('902@lid')).toBeNull()
+		expect(rows).toEqual({ 100: '901', '901_reverse': '100' })
+	})
+
+	it('are also replaced by a transaction if an app has wrapped the key store', async () => {
+		store = new LIDMappingStore({ ...storeKeys }, logger)
+		keepBusy()
+		const added = add([pair(100, 901)])
+		await storeKeys.transaction(() => store.storeLIDPNMappings([pair(100, 902)]), 'app')
+		await added
+		expect(await store.getLIDForPN('100@s.whatsapp.net', { useUSync: false })).toBe('902@lid')
+		expect(rows).toEqual({ 100: '902', '902_reverse': '100' })
 	})
 
 	it('are saved once if the app does it in a transaction', async () => {

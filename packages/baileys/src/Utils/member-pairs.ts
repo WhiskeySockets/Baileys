@@ -31,3 +31,6 @@ export const withSessionWatch = (keys: SignalKeyStore, watch: SessionWatch) => v
 
 /** Only for a store that `addTransactionCapability` made. */
 export const watchSessions = (keys: SignalKeyStore, work: () => Promise<void>) => sessionWatches.get(keys)!(work)
+
+/** Gives the list of what runs once the current outermost transaction is saved. If it is undone, nothing of it runs. */
+export const afterCommit = new WeakMap<SignalKeyStore, () => (() => void)[]>()

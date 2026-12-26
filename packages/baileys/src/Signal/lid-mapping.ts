@@ -1,7 +1,7 @@
 import type { LIDMapping, SignalKeyStoreWithTransaction } from '../Types'
 import { LiveMap } from '../Utils/live-map'
 import type { ILogger } from '../Utils/logger'
-import { memberInsert } from '../Utils/member-pairs'
+import { afterCommit, memberInsert } from '../Utils/member-pairs'
 import { TtlCache } from '../Utils/ttl-cache'
 import {
 	isHostedLidUser,
@@ -150,9 +150,14 @@ export class LIDMappingStore {
 		}
 
 		if (this.isSaving && this.keys.isInTransaction()) {
-			void this.backlog!.saveAgain([...byPn.values()].map(({ source }) => source))?.catch(err =>
-				this.logger.warn({ err }, 'failed to save the LID mappings of a transaction after older ones')
+			const saveAgain = this.backlog!.saveAgain(
+				[...byPn.values()].map(({ source }) => source),
+				err => this.logger.warn({ err }, 'failed to save the LID mappings of a transaction after older ones')
 			)
+			// a store that an app has wrapped doesn't tell when it commits
+			const commit = afterCommit.get(this.keys)?.()
+			if (commit && saveAgain) commit.push(saveAgain)
+			else saveAgain?.()
 		}
 
 		// New pairs need both directions to find stale entries. Each user occurs at most once.
