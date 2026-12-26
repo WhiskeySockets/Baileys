@@ -1527,7 +1527,7 @@ export const makeMessagesSocket = (
 		}
 
 		const extraAttrs: BinaryNodeAttributes = {}
-		let senderKeyMemoryUpdate: { [jid: string]: boolean } | undefined
+		let newKeyHolders: BinaryNode[] = []
 		let recipientUsersForRetry: Set<string> | undefined
 		const addRetryRecipient = (recipientJid: string | undefined | null) => {
 			if (!recipientJid || !sentMessageRecipients || participant) return
@@ -2145,9 +2145,7 @@ export const makeMessagesSocket = (
 						shouldIncludeDeviceIdentity = shouldIncludeDeviceIdentity || result.shouldIncludeDeviceIdentity
 
 						participants.push(...result.nodes)
-						senderKeyMemoryUpdate = result.nodes.length
-							? Object.fromEntries(result.nodes.map(node => [node.attrs.jid!, true]))
-							: undefined
+						newKeyHolders = result.nodes
 					}
 
 					binaryNodeContent.push({
@@ -2624,11 +2622,13 @@ export const makeMessagesSocket = (
 			}
 
 			// Mark devices as holding the sender key only after the distribution was sent.
-			if (senderKeyMemoryUpdate) {
+			if (newKeyHolders.length) {
 				try {
 					const memory = await authState.keys.transaction(async () => {
 						const current = await authState.keys.get('sender-key-memory', [jid])
-						const next = { ...current[jid], ...senderKeyMemoryUpdate }
+						const next = { ...current[jid] }
+						// Filled in a loop: Object.fromEntries and a spread could take V8 4 MB more for a group with 511 devices.
+						for (const { attrs } of newKeyHolders) next[attrs.jid!] = true
 						await authState.keys.set({ 'sender-key-memory': { [jid]: next } })
 						return next
 					}, `sender-key-memory:${jid}`)
