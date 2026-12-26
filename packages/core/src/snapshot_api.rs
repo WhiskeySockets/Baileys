@@ -32,7 +32,7 @@ use crate::legacy_session::{
     LegacySessionProjectionV1, LegacySnapshotSession, import_legacy_snapshot,
     project_legacy_session, retained_key_limit,
 };
-use crate::node_crypto::payload_provider;
+use crate::node_crypto::{encryption_provider, payload_provider};
 use crate::protocol_address::ProtocolAddress;
 use crate::snapshot_store::{SnapshotChanges, SnapshotStore};
 use bytes::Bytes;
@@ -446,7 +446,7 @@ pub async fn encrypt_with_snapshot(
     let mut identities = store.clone();
 
     let message = message_encrypt_serialized_with_provider(
-        payload_provider(plaintext.len()),
+        encryption_provider(plaintext.len()),
         plaintext,
         &address.0,
         &mut sessions,

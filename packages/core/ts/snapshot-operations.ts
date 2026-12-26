@@ -47,3 +47,7 @@ export async function processBundleWithSnapshot(
 ): Promise<BundleOutput> {
 	return guarded(() => core.processBundleWithSnapshot(snapshot, address, bundle));
 }
+
+/** Synchronous, like the binding. The store commits before publishing the result. */
+export const advanceSessionChain: typeof core.advanceSessionChain = (...args) =>
+	guarded(() => core.advanceSessionChain(...args));

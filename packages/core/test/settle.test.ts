@@ -179,6 +179,39 @@ describe("sender key calls", () => {
     };
   };
 
+  it("commits a combined group send before returning its distribution and ciphertext", async () => {
+    const store = storage();
+    const failure = new Error("could not save");
+    const failing = {
+      ...store,
+      storeSenderKey: async () => {
+        throw failure;
+      },
+    };
+    const rejected = new core.GroupCipher(failing, "group", sender);
+    await expect(rejected.encryptWithDistribution!(bytes)).rejects.toBe(failure);
+    rejected.free();
+
+    const cipher = new core.GroupCipher(store, "group", sender);
+    const input = Buffer.from(bytes);
+    const pending = cipher.encryptWithDistribution!(input);
+    input.fill(0);
+    const [ciphertext, distribution] = await pending;
+    expect(store.rows.size).toBe(1);
+    const receiver = storage();
+    const message = core.SenderKeyDistributionMessage.deserialize(distribution);
+    const name = new core.SenderKeyName("group", sender);
+    const builder = new core.GroupSessionBuilder(receiver);
+    await builder.process(name, message);
+    builder.free();
+    const reader = new core.GroupCipher(receiver, "group", sender);
+    expect(await reader.decrypt(ciphertext)).toEqual(bytes);
+    cipher.free();
+    reader.free();
+    name.free();
+    message.free();
+  });
+
   it("uses a new message key for each of two calls made at once", async () => {
     const store = storage();
     const name = new core.SenderKeyName("group", sender);

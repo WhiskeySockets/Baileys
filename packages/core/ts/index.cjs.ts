@@ -15,6 +15,7 @@ export * from "../pkg/baileys_core.js";
 // These replace the bindings of the same name.
 export { GroupCipher, GroupSessionBuilder } from "./sender-keys.js";
 export {
+	advanceSessionChain,
 	decryptPreKeyWithSnapshot,
 	decryptWhisperWithSnapshot,
 	encryptWithSnapshot,

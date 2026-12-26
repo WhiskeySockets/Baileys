@@ -102,6 +102,33 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
+describe("Signal CBC provider", () => {
+  it("keeps short frames in WASM and uses runtime encryption for longer text", async () => {
+    const cipher = jest.spyOn(nodeCrypto, "createCipheriv");
+    const decipher = jest.spyOn(nodeCrypto, "createDecipheriv");
+    const hmac = jest.spyOn(nodeCrypto, "createHmac");
+    for (const length of [127, 128, 180]) {
+      const input = Buffer.alloc(length, length);
+      const { open } = await seal(input);
+      expect(Buffer.from((await open()).plaintext)).toEqual(input);
+      expect(cipher).toHaveBeenCalledTimes(length === 127 ? 0 : 1);
+      expect(decipher).not.toHaveBeenCalled();
+      expect(hmac).not.toHaveBeenCalled();
+      jest.clearAllMocks();
+    }
+  });
+
+  it("falls back to WASM for text when the runtime cipher is unavailable", async () => {
+    const input = Buffer.alloc(180, 7);
+    const native = await seal(input);
+    refuseNodeCrypto();
+    expect(Buffer.from((await native.open()).plaintext)).toEqual(input);
+    const wasm = await seal(input);
+    jest.restoreAllMocks();
+    expect(Buffer.from((await wasm.open()).plaintext)).toEqual(input);
+  });
+});
+
 describe("large Signal payloads", () => {
   const large = new Uint8Array(20_000).map((_, i) => i);
 
