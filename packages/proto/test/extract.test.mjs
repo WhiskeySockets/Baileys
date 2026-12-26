@@ -22,6 +22,16 @@ const FIXTURES = {
 	};
 	l.HelloSpec = s;
 }), 98);`,
+	'Lists.pb': `__d("Lists.pb", ["$InternalEnum", "WAProtoConst"], (function(t, n, r, o, a, i, l) {
+	var e, s = n("$InternalEnum")({ NONE: 0, SOME: 1 }), u = {};
+	u.name = "Lists", u.internalSpec = {
+		plain: [1, (e = o("WAProtoConst")).FLAGS.REPEATED | e.TYPES.UINT32],
+		packed: [2, e.FLAGS.REPEATED | e.FLAGS.PACKED | e.TYPES.UINT32],
+		kinds: [3, e.FLAGS.REPEATED | e.TYPES.ENUM, s],
+		names: [4, e.FLAGS.REPEATED | e.TYPES.STRING]
+	};
+	l.Lists$Kind = s, l.ListsSpec = u;
+}), 98);`,
 	'NewHello.pb': `__d("NewHello.pb", ["WAProtoConst"], (function(t, n, r, o, a, i, l) {
 	var e, s = {};
 	s.name = "Hello", s.internalSpec = { key: [1, (e = o("WAProtoConst")).TYPES.BYTES] };
@@ -51,6 +61,14 @@ describe('extract.mjs', () => {
 
 	it('resolves an enum that a field names in another module', () => {
 		assert.match(extract(['Cert.pb', 'Hello.pb']), /optional Cert\.Profile profile = 2;/)
+	})
+
+	it('writes out whether a repeated number is packed', () => {
+		const proto = extract(['Lists.pb'])
+		assert.match(proto, /repeated uint32 plain = 1 \[packed=false\];/)
+		assert.match(proto, /repeated uint32 packed = 2 \[packed=true\];/)
+		assert.match(proto, /repeated (Lists\.)?Kind kinds = 3 \[packed=false\];/)
+		assert.match(proto, /repeated string names = 4;/)
 	})
 
 	it('fails with the module name when that module is not listed', () => {
