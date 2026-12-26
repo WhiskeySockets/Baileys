@@ -1,6 +1,6 @@
 import { jest } from '@jest/globals'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { KeyPair, SignalDataSet, SignalKeyStore } from '../../Types'
+import type { KeyPair, ReconnectContext, SignalDataSet, SignalKeyStore, UserFacingSocketConfig } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 /** In-memory socket client: never connects, passes on every frame the socket sends */
@@ -85,6 +85,19 @@ const waitFor = async (condition: () => boolean) => {
 	}
 }
 
+const quietLogger = () => {
+	const logger = {
+		level: 'silent',
+		child: () => logger,
+		trace: jest.fn(),
+		debug: jest.fn(),
+		info: jest.fn(),
+		warn: jest.fn<(obj: unknown, msg?: string) => void>(),
+		error: jest.fn()
+	}
+	return logger
+}
+
 describe('the requests after a login', () => {
 	let teardown: (() => Promise<void>) | undefined
 
@@ -100,7 +113,8 @@ describe('the requests after a login', () => {
 		answers = {},
 		defaultQueryTimeoutMs = 300,
 		beforeRead,
-		onActive
+		onActive,
+		config
 	}: {
 		uploaded?: boolean
 		keySaved?: boolean
@@ -109,6 +123,7 @@ describe('the requests after a login', () => {
 		beforeRead?: () => Promise<void>
 		/** Runs when the socket sends `active`, which is when the server starts to deliver messages */
 		onActive?: (sock: ReturnType<typeof makeWASocket>) => Promise<unknown>
+		config?: Partial<UserFacingSocketConfig>
 	} = {}) => {
 		const creds = initAuthCreds()
 		creds.me = { id: '1234567890:1@s.whatsapp.net', name: 'Test User' }
@@ -134,7 +149,8 @@ describe('the requests after a login', () => {
 			...DEFAULT_CONNECTION_CONFIG,
 			auth: { creds, keys },
 			markOnlineOnConnect: false,
-			defaultQueryTimeoutMs: defaultQueryTimeoutMs ?? undefined
+			defaultQueryTimeoutMs: defaultQueryTimeoutMs ?? undefined,
+			...config
 		})
 		teardown = () => sock.end(undefined)
 
@@ -211,7 +227,108 @@ describe('the requests after a login', () => {
 		expect(steps()).toEqual(expected)
 		const [stepBefore] = expected.slice(-2)
 		expect(log.indexOf(`${stepBefore} answered`)).toBeLessThan(log.indexOf('active'))
-		expect(log.at(-1)).toBe('open')
+		expect(log.indexOf(`${stepBefore} answered`)).toBeLessThan(log.indexOf('open'))
+	})
+
+	it.each([
+		['on', 60_000],
+		['off', null]
+	])(
+		'open the connection before `active` is answered (time limit of requests %s)',
+		async (_, defaultQueryTimeoutMs) => {
+			const { login, hold, log, opened } = setup({ defaultQueryTimeoutMs })
+			const release = hold('active')
+
+			login()
+			await opened()
+			await waitFor(() => log.includes('active'))
+			expect(log).not.toContain('active answered')
+
+			release()
+			await pause()
+			expect(log.filter(entry => entry === 'open')).toHaveLength(1)
+		}
+	)
+
+	it('send `active` before anything an app sends once the connection is open', async () => {
+		const { sock, login, hold } = setup()
+		hold('active')
+		const ws = sock.ws as unknown as FakeSocketClient
+		const { onSend } = ws
+		const sent: Uint8Array[] = []
+		ws.onSend = data => {
+			sent.push(data)
+			onSend(data)
+		}
+
+		let answer: Promise<BinaryNode> | undefined
+		sock.ev.on('connection.update', ({ connection }) => {
+			if (connection !== 'open') return
+			answer = sock.query({
+				tag: 'iq',
+				attrs: { id: 'APP1', to: S_WHATSAPP_NET, type: 'get', xmlns: 'app' },
+				content: [{ tag: 'app', attrs: {} }]
+			})
+		})
+
+		login()
+		await waitFor(() => answer !== undefined)
+		sock.ws.emit('TAG:APP1', { tag: 'iq', attrs: { id: 'APP1', from: S_WHATSAPP_NET, type: 'result' } })
+
+		// the answer to the app doesn't depend on the one to `active`
+		await expect(answer).resolves.toMatchObject({ attrs: { id: 'APP1' } })
+		const nodes = await Promise.all(sent.map(decodeSentFrame))
+		const tags = nodes.map(node => getAllBinaryNodeChildren(node)[0]?.tag)
+		expect(tags).toContain('active')
+		expect(tags.indexOf('active')).toBeLessThan(tags.indexOf('app'))
+	})
+
+	it.each(['error', 'none'] as const)('still warn if `active` gets the answer: %s', async answer => {
+		const logger = quietLogger()
+		const { login, opened } = setup({ answers: { active: answer }, config: { logger } })
+
+		login()
+		await opened()
+
+		const warnings = () => logger.warn.mock.calls.filter(([, text]) => text === 'failed to send initial passive iq')
+		await waitFor(() => warnings().length > 0)
+		await pause()
+		expect(warnings()).toHaveLength(1)
+	})
+
+	it.each([
+		['before `active` is answered', true, [1, 2, 3], false],
+		['after `active` is answered', false, [1, 1, 1], false],
+		['after `active` is answered, with a listener that throws', false, [1, 1, 1], true]
+	])('count the reconnects if each connection ends %s', async (_, unanswered, expected, throws) => {
+		const attempts: number[] = []
+		const reconnect = ({ attempt }: ReconnectContext) => {
+			attempts.push(attempt)
+			return 1
+		}
+
+		const { sock, login, hold, log, opened } = setup({ config: { autoConnect: false, reconnect } })
+		if (unanswered) hold('active')
+		sock.ev.on('connection.update', ({ connection }) => {
+			if (throws && connection === 'open') throw new Error('from the app')
+		})
+		const ws = sock.ws as unknown as FakeSocketClient
+		const connect = jest.spyOn(ws, 'connect')
+		void sock.connect().catch(() => {})
+
+		for (const [round] of expected.entries()) {
+			await waitFor(() => connect.mock.calls.length === round + 1)
+			log.length = 0
+			login()
+			await opened()
+			await waitFor(() => log.includes(unanswered ? 'active' : 'active answered'))
+			await pause()
+			ws.close()
+			ws.emit('close')
+			await waitFor(() => attempts.length === round + 1)
+		}
+
+		expect(attempts).toEqual(expected)
 	})
 
 	it('reads only the upload range when the server already needs more keys', async () => {
