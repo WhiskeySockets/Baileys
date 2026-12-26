@@ -60,9 +60,8 @@ const STORES = {
 			await other.state.keys.set({ session: { a1000: session(0), c: session(0) } })
 			return { ...(await store.account('mine')), close: () => store.close() }
 		},
-		rows: "baileys_account_keys WHERE account_id = 'mine' AND type = 'session'",
-		insert:
-			"INSERT INTO baileys_account_keys (account_id, type, id, value) VALUES ('mine', 'session', CAST(? AS TEXT), ?)"
+		rows: "baileys_keys WHERE account_id = 'mine' AND type = 'session'",
+		insert: "INSERT INTO baileys_keys (account_id, type, id, value) VALUES ('mine', 'session', CAST(? AS TEXT), ?)"
 	}
 }
 

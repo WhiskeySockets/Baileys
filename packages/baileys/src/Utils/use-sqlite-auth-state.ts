@@ -749,13 +749,6 @@ CREATE TABLE IF NOT EXISTS baileys_accounts (
   value TEXT NOT NULL,
   source TEXT
 );
-CREATE TABLE IF NOT EXISTS baileys_account_keys (
-  account_id TEXT NOT NULL,
-  type TEXT NOT NULL,
-  id TEXT NOT NULL,
-  value TEXT NOT NULL,
-  PRIMARY KEY (account_id, type, id)
-);
 `
 
 /**
@@ -776,18 +769,24 @@ const SMALL_TYPES: ReadonlySet<string> = new Set<keyof SignalDataTypeMap>([
 
 const SMALL_TYPES_SQL = [...SMALL_TYPES].map(type => `'${type}'`).join(', ')
 
-// The first files had all types in one table. Of two processes that move them at once, the second one finds none.
-const CREATE_SMALL_KEYS_SQL = `
-CREATE TABLE IF NOT EXISTS baileys_account_small_keys (
+const KEY_COLUMNS = `(
   account_id TEXT NOT NULL,
   type TEXT NOT NULL,
   id TEXT NOT NULL,
   value TEXT NOT NULL,
   PRIMARY KEY (account_id, type, id)
-) WITHOUT ROWID;
-INSERT INTO baileys_account_small_keys (account_id, type, id, value)
-  SELECT account_id, type, id, value FROM baileys_account_keys WHERE type IN (${SMALL_TYPES_SQL}) ORDER BY 1, 2, 3;
-DELETE FROM baileys_account_keys WHERE type IN (${SMALL_TYPES_SQL});
+)`
+
+// Versions before the first release had all keys in `baileys_account_keys`. The view makes them fail, as they would not
+// find the keys and would lose the login.
+const CREATE_KEYS_SQL = `
+CREATE TABLE baileys_keys ${KEY_COLUMNS};
+CREATE TABLE baileys_small_keys ${KEY_COLUMNS} WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS baileys_account_keys ${KEY_COLUMNS};
+INSERT INTO baileys_keys SELECT * FROM baileys_account_keys WHERE type NOT IN (${SMALL_TYPES_SQL});
+INSERT INTO baileys_small_keys SELECT * FROM baileys_account_keys WHERE type IN (${SMALL_TYPES_SQL});
+DROP TABLE baileys_account_keys;
+CREATE VIEW baileys_account_keys AS SELECT 'this file needs a newer version of Baileys' AS error;
 `
 
 /**
@@ -875,11 +874,11 @@ const prepareStoreStatements = (db: SqliteConnection) => ({
 	deleteCreds: db.prepare('DELETE FROM baileys_accounts WHERE account_id = ?'),
 	listAccounts: db.prepare('SELECT account_id FROM baileys_accounts ORDER BY account_id'),
 	hasKeys: db.prepare(
-		`SELECT 1 FROM baileys_account_keys WHERE account_id = ?
-			UNION ALL SELECT 1 FROM baileys_account_small_keys WHERE account_id = ? LIMIT 1`
+		`SELECT 1 FROM baileys_keys WHERE account_id = ?
+			UNION ALL SELECT 1 FROM baileys_small_keys WHERE account_id = ? LIMIT 1`
 	),
-	keys: prepareKeyStatements(db, 'baileys_account_keys'),
-	smallKeys: prepareKeyStatements(db, 'baileys_account_small_keys')
+	keys: prepareKeyStatements(db, 'baileys_keys'),
+	smallKeys: prepareKeyStatements(db, 'baileys_small_keys')
 })
 
 type AccountRows = { creds: string; keys: { type: string; id: string; value: string }[] }
@@ -1066,8 +1065,10 @@ export async function openSqliteAuthStore(opts: {
 		db.exec('PRAGMA synchronous = NORMAL')
 		db.exec(`PRAGMA wal_autocheckpoint = ${STORE_CHECKPOINT_PAGES}`)
 		db.exec(CREATE_STORE_SCHEMA_SQL)
-		if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'baileys_account_small_keys'").get()) {
-			db.immediateTransaction(() => db.exec(CREATE_SMALL_KEYS_SQL))(undefined)
+		const hasKeyTables = () => db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'baileys_small_keys'").get()
+		if (!hasKeyTables()) {
+			// asked again, because another process may have made them while this one waited
+			db.immediateTransaction(() => hasKeyTables() || db.exec(CREATE_KEYS_SQL))(undefined)
 		}
 
 		return makeSqliteAuthStore(db, dbPath)

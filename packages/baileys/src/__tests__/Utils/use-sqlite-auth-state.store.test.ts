@@ -138,7 +138,7 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 		circular.self = circular
 		const raw = await openRaw(driver, shared())
 		raw.db.exec(
-			"CREATE TRIGGER fail BEFORE INSERT ON baileys_account_keys WHEN NEW.id = 'bad' BEGIN SELECT RAISE(ABORT, 'bad row'); END"
+			"CREATE TRIGGER fail BEFORE INSERT ON baileys_keys WHEN NEW.id = 'bad' BEGIN SELECT RAISE(ABORT, 'bad row'); END"
 		)
 		raw.close()
 
@@ -178,7 +178,7 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 		const store = await openStore()
 		const [a, b] = [await store.account('a'), await store.account('b')]
 		const raw = await openRaw(driver, shared())
-		const saved = () => raw.row('SELECT count(*) AS count FROM baileys_account_keys').count
+		const saved = () => raw.row('SELECT count(*) AS count FROM baileys_keys').count
 		started = 0
 		await saveSession(a, 'p', 1)
 		await saveSession(b, 'p', 2)
@@ -195,10 +195,10 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 	it('undoes one record when a trigger of the app fails after its row was saved', async () => {
 		;(await openStore()).close()
 		const raw = await openRaw(driver, shared())
-		raw.db.exec("CREATE TRIGGER fail AFTER INSERT ON baileys_account_keys BEGIN SELECT RAISE(FAIL, 'bad row'); END")
+		raw.db.exec("CREATE TRIGGER fail AFTER INSERT ON baileys_keys BEGIN SELECT RAISE(FAIL, 'bad row'); END")
 		const store = await openStore()
 		await expect(saveSession(await store.account('a'), 'p', 1)).rejects.toMatchObject({ message: 'bad row' })
-		expect(raw.row('SELECT count(*) AS count FROM baileys_account_keys').count).toBe(0)
+		expect(raw.row('SELECT count(*) AS count FROM baileys_keys').count).toBe(0)
 		raw.close()
 		store.close()
 	})
@@ -252,7 +252,7 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 		const a = await store.account('a')
 		await a.state.keys.set(everyType())
 		const raw = await openRaw(driver, shared())
-		for (const table of ['baileys_account_keys', 'baileys_account_small_keys']) {
+		for (const table of ['baileys_keys', 'baileys_small_keys']) {
 			raw.db.exec(`CREATE TRIGGER fail BEFORE DELETE ON ${table} BEGIN SELECT RAISE(ABORT, 'not deleted'); END`)
 			await expect(a.state.keys.clear!()).rejects.toMatchObject({ message: 'not deleted' })
 			await expectEveryType(a)
@@ -265,14 +265,9 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 		store.close()
 	})
 
-	describe('a file that has all types in one table', () => {
-		const counts = (raw: Awaited<ReturnType<typeof openRaw>>) =>
-			['baileys_account_keys', 'baileys_account_small_keys'].map(table =>
-				raw.row('SELECT count(*) AS count FROM sqlite_master WHERE name = ?', table).count
-					? raw.row(`SELECT count(*) AS count FROM ${table}`).count
-					: undefined
-			)
-		/** Writes it like the first version did. */
+	describe('a file of a version before the first release', () => {
+		const OLD_SAVE = "INSERT INTO baileys_account_keys (account_id, type, id, value) VALUES (?, 'session', ?, ?)"
+		const records = { a: everyType(), b: { session: { 'peer_1.0': bytes(99) }, 'lid-mapping': { '123': '789' } } }
 		const makeOld = async () => {
 			const raw = await openRaw(driver, shared())
 			raw.db.exec(`
@@ -283,9 +278,9 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 				);
 			`)
 			const insert = raw.db.prepare('INSERT INTO baileys_account_keys VALUES (?, ?, ?, ?)')
-			for (const account of ['a', 'b']) {
-				for (const [type, records] of Object.entries(everyType())) {
-					for (const [id, value] of Object.entries(records)) {
+			for (const [account, data] of Object.entries(records)) {
+				for (const [type, values] of Object.entries(data)) {
+					for (const [id, value] of Object.entries(values)) {
 						insert.run(account, type, id, JSON.stringify(value, BufferJSON.replacer))
 					}
 				}
@@ -294,30 +289,46 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 			return raw
 		}
 
-		it('keeps every record', async () => {
+		const expectAllRecords = async (store: Awaited<ReturnType<typeof openStore>>) => {
+			await expectEveryType(await store.account('a'))
+			const b = await store.account('b')
+			expect(await collect(b.state.keys.list!('session'))).toEqual([['peer_1.0', bytes(99)]])
+			expect(await collect(b.state.keys.list!('lid-mapping'))).toEqual([['123', '789']])
+		}
+
+		it('keeps every record, and the old version cannot go on with it', async () => {
 			const raw = await makeOld()
-			expect(counts(raw)).toEqual([22, undefined])
+			const oldSave = raw.db.prepare(OLD_SAVE)
+			oldSave.run('c', 'before', '1')
 			for (let i = 0; i < 2; i++) {
 				const store = await openStore()
-				for (const id of ['a', 'b']) await expectEveryType(await store.account(id))
-				expect(counts(raw)).toEqual([10, 12])
+				await expectAllRecords(store)
+				expect(await collect((await store.account('c')).state.keys.listIds!('session'))).toEqual(['before'])
 				store.close()
 			}
 
+			expect(() => oldSave.run('c', 'after', '1')).toThrow()
 			raw.close()
 		})
 
-		it('stays as it was when its records cannot be moved', async () => {
+		it('stays as it was when it cannot be converted', async () => {
 			const raw = await makeOld()
 			raw.db.exec(
-				"CREATE TRIGGER fail BEFORE DELETE ON baileys_account_keys BEGIN SELECT RAISE(FAIL, 'not deleted'); END"
+				'CREATE TABLE baileys_small_keys_other (x); CREATE INDEX baileys_keys ON baileys_small_keys_other (x)'
 			)
-			await expect(openStore()).rejects.toMatchObject({ message: 'not deleted' })
-			expect(counts(raw)).toEqual([22, undefined])
-			raw.db.exec('DROP TRIGGER fail')
+			await expect(openStore()).rejects.toMatchObject({ message: expect.stringContaining('baileys_keys') })
+			expect(raw.row('SELECT count(*) AS count FROM baileys_account_keys').count).toBe(13)
+			raw.db.exec('DROP TABLE baileys_small_keys_other')
 			const store = await openStore()
-			await expectEveryType(await store.account('a'))
+			await expectAllRecords(store)
 			store.close()
+			raw.close()
+		})
+
+		it('cannot be mistaken for a new file by the old version', async () => {
+			;(await openStore()).close()
+			const raw = await openRaw(driver, shared())
+			expect(() => raw.db.prepare(OLD_SAVE).run('a', 'p', '1')).toThrow()
 			raw.close()
 		})
 	})
@@ -560,7 +571,7 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 			await keys.transaction(async () => {
 				await keys.set({ 'lid-mapping': { [ids[1]!]: 'mine' } })
 				await b.state.keys.set({ 'lid-mapping': all('b') })
-				raw.db.exec('BEGIN IMMEDIATE; UPDATE baileys_account_small_keys SET value = \'"other"\'')
+				raw.db.exec('BEGIN IMMEDIATE; UPDATE baileys_small_keys SET value = \'"other"\'')
 				expect(await keys.get('lid-mapping', ids)).toEqual({ ...all('a'), [ids[1]!]: 'mine' })
 				expect(await a.state.keys.get('lid-mapping', ids)).toEqual(all('a'))
 				expect(await b.state.keys.get('lid-mapping', ids)).toEqual(all('b'))
