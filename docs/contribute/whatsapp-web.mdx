@@ -11,11 +11,47 @@ Use at least one of these, and say in the pull request what you found and where.
 
 [`packages/proto/WAProto.proto`](https://github.com/WhiskeySockets/Baileys/blob/master/packages/proto/WAProto.proto) is WhatsApp's own protobuf schema, taken from WhatsApp Web. The field names and numbers in it are real. `packages/proto/data` has the other tables: GraphQL operations, server settings (AB props), binary tokens, metrics and media key types.
 
-The [Sentinel Protocol Browser](https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message) shows the same definitions for many revisions of WhatsApp Web, without a login. Use it to see when a field appeared or changed.
+## See when it changed with Sentinel
 
-## Read the code of WhatsApp Web
+[Sentinel](https://sentinel.polymorfa.com) keeps track of WhatsApp Web's revisions. Its [Protocol Browser](https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message) shows the protobuf messages and GraphQL operations of many revisions, free and without a login. Search for a message or a field to see its definition, and when it appeared or changed.
 
-Open [web.whatsapp.com](https://web.whatsapp.com), open the developer tools of your browser and search in all loaded scripts for a tag, an attribute or a field name. The code is minified, but the names of its modules and stanza fields are not.
+## Search the code with Cellar
+
+[Cellar](https://github.com/polymorfa/cellar) downloads a revision of WhatsApp Web and saves every module as its own readable file. You can search the code, read a module, see what uses it and compare two revisions, all on your computer.
+
+You need Rust 1.95 or later, [`just`](https://github.com/casey/just) and about 1.3 GB of disk space for each revision:
+
+```bash
+git clone https://github.com/polymorfa/cellar
+cd cellar
+just install
+cellar bundle add --rev latest
+```
+
+The download takes a few minutes. Then ask it what you want to know:
+
+```bash
+# Find modules by name, then read one
+cellar module search --name 'Passkey' --filter protocol
+cellar module show WAWebHandleMsgSendAck
+
+# Find a tag or a field in the code
+cellar grep 'disappearing_mode' --filter protocol -C 1
+
+# See which modules use this one
+cellar graph WAWebHandleMsgSendAck --direction dependents --depth 2
+
+# Compare the two newest revisions you downloaded
+cellar diff --filter protocol --no-hunks
+```
+
+The `protocol` filter leaves out the many modules that never talk to WhatsApp's servers. The [Cellar docs](https://cellar.mintlify.site) have more, with [a real example](https://cellar.mintlify.site/walkthrough) that found a feature before it was announced.
+
+Cellar also has an MCP server, so a coding agent can do this research for you. `just install-agents` adds it to Claude Code and Codex.
+
+## Read the code in your browser
+
+For a quick look, you don't need to install anything. Open [web.whatsapp.com](https://web.whatsapp.com), open the developer tools of your browser and search in all loaded scripts for a tag, an attribute or a field name. The code is minified, but the names of its modules and stanza fields are not.
 
 Comments in Baileys name the modules they follow, such as `WAWebHandleMsgSendAck` in `Utils/stanza-ack.ts`. Search for one of them to find the place in WhatsApp Web.
 

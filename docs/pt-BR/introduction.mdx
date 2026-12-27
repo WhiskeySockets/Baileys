@@ -3,14 +3,21 @@ title: "Introdução"
 description: "O que é o Baileys, o que dá para criar com ele e onde encontrar cada tarefa."
 ---
 
-O Baileys é uma biblioteca TypeScript que se conecta ao WhatsApp como um dispositivo vinculado, do mesmo jeito que o WhatsApp Web. Ele fala o próprio protocolo do WhatsApp por um WebSocket, então você não precisa de navegador, Selenium nem Chromium. O seu bot ou a sua integração é um único processo Node.js leve.
+O Baileys é uma biblioteca TypeScript de código aberto que permite ao seu código usar uma conta do WhatsApp. Ele se conecta como um dispositivo vinculado, do mesmo jeito que o WhatsApp Web, e fala o próprio protocolo do WhatsApp por um WebSocket. Você não precisa de navegador, Selenium nem Chromium.
 
-<CardGroup cols={2}>
+Você vincula uma conta uma vez, com um QR code ou um código de pareamento. Depois disso, tudo o que acontece na conta chega ao seu código como um evento, e o seu código chama métodos para enviar mensagens, gerenciar grupos ou fazer chamadas. [Como o Baileys funciona](/pt-BR/concepts/how-it-works) explica cada parte.
+
+O Baileys é uma biblioteca, não um serviço hospedado. Ele roda no seu próprio processo e fala direto com o WhatsApp, e é você quem guarda a sessão e as mensagens. Ele funciona com uma conta comum do WhatsApp ou do WhatsApp Business. Não é um cliente da Cloud API da Meta.
+
+<CardGroup cols={3}>
   <Card title="Crie com o Baileys" icon="bolt" href="/pt-BR/quickstart">
     Vincule uma conta e responda à primeira mensagem em poucos minutos.
   </Card>
   <Card title="Trabalhe no Baileys" icon="code-pull-request" href="/pt-BR/contribute/overview">
     Prepare o repositório, encontre-se no código e entregue uma mudança.
+  </Card>
+  <Card title="Melhore a documentação" icon="pen" href="/pt-BR/contribute/documentation">
+    Corrija uma página, adicione uma imagem ou traduza a documentação para o seu idioma.
   </Card>
 </CardGroup>
 
@@ -22,60 +29,6 @@ O Baileys é uma biblioteca TypeScript que se conecta ao WhatsApp como um dispos
   ```
 </Card>
 
-## Uma linha de cada vez
-
-[Vincule uma conta](/pt-BR/quickstart) uma vez. A partir daí, quase tudo cabe em uma linha:
-
-```typescript
-// Send text, a photo, a voice note or a poll
-await sock.sendMessage(jid, { text: 'Your order is ready!' })
-await sock.sendMessage(jid, { image: { url: './mug.jpg' }, caption: 'Back in stock' })
-await sock.sendMessage(jid, { audio: { url: './hello.ogg' }, ptt: true })
-await sock.sendMessage(jid, { poll: { name: 'Lunch?', values: ['Pizza', 'Sushi'], selectableCount: 1 } })
-
-// Answer a message, or react to it
-await sock.sendMessage(jid, { text: 'On my way' }, { quoted: message })
-await sock.sendMessage(jid, { react: { text: '❤️', key: message.key } })
-
-// Start a group and get its invite code
-const group = await sock.groupCreate('Book club', [jid])
-const code = await sock.groupInviteCode(group.id)
-
-// See everything that arrives
-sock.ev.on('messages.upsert', ({ messages }) => console.log(messages))
-```
-
-[Enviar mensagens](/pt-BR/messaging/sending-messages) mostra como cada tipo aparece no WhatsApp. A [referência da API](/pt-BR/api-reference/overview) tem todos os métodos.
-
-## Chamadas de voz e vídeo
-
-O Baileys também faz chamadas. Adicione o pacote [`baileys-voip`](/pt-BR/calls/overview) ao socket que você já tem e atenda ou faça chamadas pelo Node.js: individuais, em grupo e com links de chamada. Este bot atende todas as chamadas e toca um arquivo:
-
-```typescript
-import { createAudioPlayer, createAudioResource, createCallManager } from 'baileys-voip'
-
-const calls = createCallManager(sock)
-
-calls.on('incoming', async offer => {
-	const call = await offer.accept()
-	const player = createAudioPlayer()
-	call.subscribe(player)
-	player.play(createAudioResource('./hello.mp3'))
-})
-```
-
-<CardGroup cols={3}>
-  <Card title="Sua primeira chamada" icon="phone" href="/pt-BR/calls/overview">
-    O que o pacote suporta, como instalá-lo e um exemplo completo.
-  </Card>
-  <Card title="Áudio e vídeo" icon="video" href="/pt-BR/calls/audio">
-    Toque arquivos e streams e grave o que os outros dizem.
-  </Card>
-  <Card title="Chamadas em grupo e links" icon="users" href="/pt-BR/calls/group-calls">
-    Ligue para um grupo ou deixe as pessoas entrarem por um link.
-  </Card>
-</CardGroup>
-
 ## O que você pode criar
 
 Bots de atendimento, notificações, gestão de grupos, automação de conversas e qualquer outra integração que envie ou receba mensagens do WhatsApp:
@@ -84,6 +37,7 @@ Bots de atendimento, notificações, gestão de grupos, automação de conversas
 - **Mídia**: uploads e downloads em stream, sem carregar arquivos inteiros na memória
 - **Grupos, comunidades e canais**: crie, gerencie membros e altere configurações
 - **Sua conta**: perfil, nome de usuário, configurações de privacidade e Status
+- **Chamadas**: de voz e vídeo, individuais ou em grupo, com o [`baileys-voip`](/pt-BR/calls/overview)
 - **Business**: catálogo, etiquetas, respostas rápidas e atribuição de conversas
 - **Eventos**: tudo o que acontece na conta, como eventos tipados
 
@@ -111,6 +65,7 @@ TypeScript é opcional. O pacote inclui as declarações de tipos.
 | Rodar um bot para usuários reais | [Baileys em produção](/pt-BR/production) |
 | Consultar um método, opção ou evento | [Referência da API](/pt-BR/api-reference/overview) |
 | Resolver um problema | [Solução de problemas](/pt-BR/troubleshooting) |
+| Corrigir ou traduzir esta documentação | [Escreva documentação](/pt-BR/contribute/documentation) |
 | Ver o que mudou | [Versões](/pt-BR/release-notes/overview) |
 
 ## Aviso legal
