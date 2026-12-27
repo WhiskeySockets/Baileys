@@ -212,6 +212,33 @@ describe('messages that waited for a reconnect', () => {
 		}
 	})
 
+	it('do not stop the login when a listener throws on events that came before it was done', async () => {
+		const { sock, ws, connect, decrypted, receive, teardown } = await setup(1)
+		let isClosed = false
+		let isOpen = false
+		sock.ev.on('connection.update', ({ connection }) => (isClosed ||= connection === 'close'))
+		try {
+			ws.drop()
+			await until(() => isClosed)
+			sock.ev.on('connection.update', ({ connection }) => {
+				if (connection === 'connecting') sock.ev.emit('chats.update', [{ id: 'early' }])
+				if (connection === 'open') isOpen = true
+			})
+			const listener = jest.fn(() => {
+				throw new Error('listener failed')
+			})
+			sock.ev.on('chats.update', listener)
+			await connect()
+			expect(listener).toHaveBeenCalledTimes(1)
+			expect(isOpen).toBe(true)
+			sock.ev.off('chats.update', listener)
+			receive(3)
+			await until(() => decrypted.length === 3)
+		} finally {
+			await teardown()
+		}
+	})
+
 	it('reach the app also when the server never says that this was all', async () => {
 		const { sock, receive, teardown } = await setup(1)
 		const seen: string[] = []
