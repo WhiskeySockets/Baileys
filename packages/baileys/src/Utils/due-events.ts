@@ -8,5 +8,5 @@ export const registerDueEvents = (ev: object, send: () => void) => {
 	dueEvents.set(ev, send)
 }
 
-/** Sends the held events now if they only wait for that delay. Does nothing while a `buffer()` still holds them back. */
+/** Sends the held events now if they only wait for that delay. Does nothing while anything still holds them back. */
 export const sendDueEvents = (ev: object) => dueEvents.get(ev)?.()

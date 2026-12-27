@@ -197,17 +197,6 @@ describe('the delay after a buffered function', () => {
 		expect(Math.max(...waiting)).toBeLessThanOrEqual(3)
 	})
 
-	it('ends also while a function runs that takes long', async () => {
-		const { seen, start, work } = setup()
-		start('long')
-		await work('first')
-		jest.advanceTimersByTime(1)
-		expect(seen).toEqual(['long', 'first'])
-		await work('second')
-		jest.advanceTimersByTime(100)
-		expect(seen).toEqual(['long', 'first', 'second'])
-	})
-
 	it('ends at once with sendDueEvents(), also for what just missed the events before', async () => {
 		const { ev, seen, work } = setup()
 		await work('first')
@@ -222,26 +211,23 @@ describe('the delay after a buffered function', () => {
 		expect(seen).toEqual(['first', 'second', 'last'])
 	})
 
-	it('ends with sendDueEvents() also while a function runs that takes long', async () => {
+	it('is not cut short by sendDueEvents() while something still holds the events back', async () => {
 		const { ev, seen, start, work } = setup()
-		start('long')
-		sendDueEvents(ev)
-		expect(seen).toEqual([])
+		const endOther = start('other')
 		await work('first')
 		sendDueEvents(ev)
-		expect(seen).toEqual(['long', 'first'])
-	})
-
-	it('is not cut short by sendDueEvents() while a buffer holds the events back', async () => {
-		const { ev, seen, work } = setup()
+		expect(seen).toEqual([])
+		await endOther()
+		sendDueEvents(ev)
+		expect(seen).toEqual(['other', 'first'])
 
 		ev.buffer()
 		await work('held')
 		sendDueEvents(ev)
 		jest.advanceTimersByTime(1_000)
-		expect(seen).toEqual([])
+		expect(seen).toEqual(['other', 'first'])
 		ev.flush()
-		expect(seen).toEqual(['held'])
+		expect(seen).toEqual(['other', 'first', 'held'])
 	})
 
 	it.each([
