@@ -265,7 +265,7 @@ export type SignalKeyStore = {
 	 */
 	claim?(onReplaced: (error: Error) => void): SignalKeyStore
 	/**
-	 * Set by {@link openAuthStore}. It makes Baileys keep the records of a contact under one name: the LID once
+	 * Set by {@link openSqliteAuthStore} and {@link openPostgresAuthStore}. It makes Baileys keep the records of a contact under one name: the LID once
 	 * it is known, also for sender keys and identity keys. Messages and sessions can't be handled inside a transaction of
 	 * the key store then.
 	 */

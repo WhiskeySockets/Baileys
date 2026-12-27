@@ -28,6 +28,7 @@ import {
 	saveDevice,
 	snapshotCreds
 } from './device'
+import { readAll, withoutLidConflicts } from './import'
 import { clearKeys, encodeKeys, type KeyOwner, listKeyIds, readKeys } from './keys'
 import { moveAllToLid } from './lid-rows'
 import { isOnlyOurs, prepareSchema } from './schema'
@@ -62,6 +63,8 @@ type Handle = {
 	closed?: Error
 	/** Credentials that are being saved, also while that waits for the database to come back. */
 	credsSaves: Set<Promise<void>>
+	/** The last ones to save, so that a later try saves neither older ones nor what changed after closing. */
+	latestCreds?: SavedCreds
 	/** Why it could not be made ready for whatsmeow when the store closed. */
 	failure?: unknown
 	/** Runs after everything that was started before. */
@@ -281,6 +284,22 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		return { id: row.id, order: ++order, creds, jid, owner: jid ? ownerOf(jid, creds, layout) : undefined, layout }
 	}
 
+	/** All accounts that are open here learn what one of them saved. */
+	const tellLids = (lids: SignalDataSet['lid-mapping']) => {
+		for (const [pn, lid] of Object.entries(lids ?? {})) {
+			if (!lid || pn.endsWith('_reverse')) continue
+			for (const { layout } of open.values()) layout.onLid?.(pn, lid)
+		}
+	}
+
+	/** Ends what is open of an account whose row was changed by the store itself. */
+	const replaceWith = (change: { id: string; order: number }, reason: string) => {
+		const handle = open.get(change.id)
+		if (!isLatest(change) || !handle) return
+		refuse(handle, replacedError(reason))
+		open.delete(handle.id)
+	}
+
 	const keysOf = (handle: Handle, claim?: Claim): SignalKeyStore => {
 		/** Throws unless this socket may use the account. */
 		const assertUsable = () => {
@@ -330,7 +349,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			let account: SavedCreds | undefined
 			try {
 				save = work(owner)
-				if (save && handle.jid !== jid) account = snapshotCreds(creds)
+				if (save && handle.jid !== jid) handle.latestCreds = account = snapshotCreds(creds)
 			} catch (error) {
 				handle.hasLostChanges = true
 				throw error
@@ -353,10 +372,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 				handle.jid = jid
 				handle.owner = owner
 			})
-			for (const [pn, lid] of Object.entries(lids ?? {})) {
-				if (!lid || pn.endsWith('_reverse')) continue
-				for (const { layout } of open.values()) layout.onLid?.(pn, lid)
-			}
+			tellLids(lids)
 		}
 
 		async function* pages(type: SignalDataType) {
@@ -430,6 +446,8 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		}
 
 		if (handle.isReadOnly) throw readOnlyError()
+		// before anything else can change them
+		if (!handle.claim.error) handle.latestCreds = snapshotCreds(handle.creds)
 		const saving = trySaveCreds(handle, 0)
 		handle.credsSaves.add(saving)
 		try {
@@ -443,7 +461,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		const { creds } = handle
 		try {
 			if (handle.claim.error) throw handle.claim.error
-			const account = snapshotCreds(creds)
+			const account = handle.latestCreds!
 			const jid = account.device?.jid
 			await handle.inOrder(async () => {
 				await change(handle, (sql, row) => saveAccount(sql, row.id, row.next_pre_key_id, account))
@@ -458,7 +476,6 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			if (pause === undefined || !db.isTemporary?.(error)) throw error
 			logger.warn({ err: error }, 'could not save the credentials, trying again')
 			await delay(pause)
-			// with what they are by then, as a later save can have worked meanwhile
 			return trySaveCreds(handle, attempt + 1)
 		}
 	}
@@ -535,7 +552,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		for (const result of left) if (result.status === 'rejected') throw result.reason
 	}
 
-	return {
+	const store: AuthStore = {
 		account: async (id, { readOnly = false } = {}): Promise<AuthStoreState> => {
 			assertAccountId(id)
 			assertStoreOpen()
@@ -594,6 +611,58 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 				})
 			)
 		},
+		importAccount: async (id, { creds, keys }) => {
+			assertAccountId(id)
+			assertStoreOpen()
+			const account = snapshotCreds(creds)
+			const jid = account.device?.jid
+			if (!jid) throw new Error('This account is not paired yet, so there is nothing to copy')
+			const data = await readAll(keys)
+			assertStoreOpen()
+			const imported = await track(
+				opening.withLock({ namespace: 'account', id }, () =>
+					db.transaction(async sql => {
+						const row = await findRow(sql, id)
+						// nothing here may be replaced, unlike when the phone links a device anew
+						if (row?.jid || (await readDevice(sql, id))) {
+							throw new Error('This store already has an account with this ID. Delete it there to copy it again.')
+						}
+
+						if (await readDevice(sql, jid)) {
+							throw new Error('This store already has an account with this JID. Delete it there to copy it again.')
+						}
+
+						if (!row) {
+							await sql.insert(
+								'baileys_sql_accounts',
+								['id', 'jid', 'owner', 'next_pre_key_id', 'creds'],
+								[[id, null, RELEASED, 1, account.text]],
+								''
+							)
+						}
+
+						await saveAccount(sql, id, row?.next_pre_key_id ?? 1, account)
+						const { kept, conflicts } = await withoutLidConflicts(sql, data)
+						const owner = ownerOf(jid, creds, { sessions: new Map(), senderKeys: new Set() })
+						await encodeKeys(owner, kept)?.(sql)
+						// nobody knows whether a member left since the last message
+						await forgetOwnSenderKeys(sql, owner)
+						await moveAllToLid(sql, owner, logger)
+						// someone can still be waiting for a phone to link this ID
+						await sql.run('UPDATE baileys_sql_accounts SET owner = ? WHERE id = ?', [RELEASED, id])
+						return { id, order: ++order, lids: kept['lid-mapping'], conflicts }
+					})
+				)
+			)
+			replaceWith(imported, 'This account was copied from another auth state')
+			tellLids(imported.lids)
+			if (imported.conflicts) {
+				logger.warn(
+					{ contacts: imported.conflicts },
+					'some contacts have another LID in this store, so their sessions were not copied and are made anew'
+				)
+			}
+		},
 		listAccounts: async () => {
 			assertStoreOpen()
 			const rows = await track(
@@ -618,12 +687,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 					return row || jid ? { id: row?.id ?? id, order: ++order } : undefined
 				})
 			)
-			const handle = deleted && open.get(deleted.id)
-			if (deleted && isLatest(deleted) && handle) {
-				refuse(handle, replacedError('This account was deleted from the database'))
-				open.delete(handle.id)
-			}
-
+			if (deleted) replaceWith(deleted, 'This account was deleted from the database')
 			return deleted !== undefined
 		},
 		close: async () => {
@@ -631,4 +695,5 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			await (closing ??= closeAll())
 		}
 	}
+	return store
 }

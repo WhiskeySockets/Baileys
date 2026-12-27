@@ -153,7 +153,7 @@ describe.each(ALL_DATABASES)('the tables in %s', (_, makeDatabase) => {
 		it.each(['signal_keys', 'baileys_accounts'])('when it is a file of another store, with %s', async table => {
 			if (isPostgres()) return
 			await run(`CREATE TABLE ${table} (id TEXT)`)
-			await expect(database.openStore()).rejects.toThrow('migrateAuthState()')
+			await expect(database.openStore()).rejects.toThrow('importAccount()')
 			expect(await database.query("SELECT name FROM sqlite_master WHERE type = 'table'")).toEqual([{ name: table }])
 		})
 

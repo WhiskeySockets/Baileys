@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
+import { randomBytes } from 'crypto'
 import { join } from 'path'
 import { proto } from 'protococktail'
 import { decodePatches, ensureLTHashStateVersion } from '../../../Utils/chat-utils'
@@ -7,8 +8,8 @@ import type { AuthStore } from '../../../Utils/open-auth-store'
 import { useMultiFileAuthState } from '../../../Utils/use-multi-file-auth-state'
 import { useSqliteAuthState } from '../../../Utils/use-sqlite-auth-state'
 import { FIXTURES_ROOT, loadManifests } from '../../Migration/fixtures'
-import { DATABASES, silent, type TestDatabase } from '../../TestUtils/auth-database'
-import { baileysSide, openInMemory, pair } from '../../TestUtils/signal-side'
+import { DATABASES, dump, silent, type TestDatabase } from '../../TestUtils/auth-database'
+import { baileysSide, base64, openInMemory, pair } from '../../TestUtils/signal-side'
 
 const releases = loadManifests().filter(({ version }) => ['6.7.24', '6.17.16', '7.0.2'].includes(version))
 
@@ -24,29 +25,92 @@ describe.each(DATABASES)('moving a bot to %s and back', (_, makeDatabase) => {
 		await database.drop()
 	})
 
-	it('refuses an ID that has another account, and changes nothing', async () => {
-		const target = await store.account('bob')
-		pair(target.state.creds, '222:7@s.whatsapp.net', '9222:7@lid')
-		await target.saveCreds()
+	const LIDS = { '444': '9444', '9444_reverse': '444' }
+	const identity = () => Buffer.concat([Buffer.from([5]), randomBytes(32)])
+
+	/** A bot in the store that came before. */
+	const makeOld = async (user = '222', lids: Record<string, string> = LIDS) => {
 		const old = await useSqliteAuthState({ dbPath: ':memory:' })
-		pair(old.state.creds, '333:7@s.whatsapp.net', '9333:7@lid')
-		await expect(migrateAuthState({ from: old.state, to: target.state })).rejects.toThrow('another paired account')
-		expect(target.state.creds.me?.id).toBe('222:7@s.whatsapp.net')
-		await old.close()
+		pair(old.state.creds, `${user}:7@s.whatsapp.net`, `9${user}:7@lid`)
+		await old.state.keys.set({ 'lid-mapping': lids })
+		return old
+	}
+
+	it('copies nothing over another account', async () => {
+		const bob = await store.account('bob')
+		pair(bob.state.creds, '222:7@s.whatsapp.net', '9222:7@lid')
+		await bob.saveCreds()
+		await bob.state.keys.set({ 'device-list': { '1': ['0'] } })
+		const before = await dump(database)
+		const [same, other] = [await makeOld('222'), await makeOld('333')]
+		await expect(store.importAccount('bob', other.state)).rejects.toThrow('an account with this ID')
+		await expect(store.importAccount('222:7@s.whatsapp.net', other.state)).rejects.toThrow('an account with this ID')
+		// the same device with another login, which would delete the first one if the phone had just linked it
+		await expect(store.importAccount('new', same.state)).rejects.toThrow('an account with this JID')
+		await expect(migrateAuthState({ from: other.state, to: bob.state })).rejects.toThrow('importAccount()')
+		expect(await dump(database)).toEqual(before)
+		await bob.state.keys.set({ 'device-list': { '1': ['0', '1'] } })
 	})
 
-	it('is verified although the accounts of the store share their LIDs', async () => {
-		for (const [name, user, contact] of [
-			['bob', '222', '444'],
-			['carol', '333', '555']
-		] as const) {
-			const old = await useSqliteAuthState({ dbPath: ':memory:' })
-			pair(old.state.creds, `${user}:7@s.whatsapp.net`, `9${user}:7@lid`)
-			await old.state.keys.set({ 'lid-mapping': { [contact]: `9${contact}`, [`9${contact}_reverse`]: contact } })
-			const { state } = await store.account(name)
-			expect(await migrateAuthState({ from: old.state, to: state })).toMatchObject({ verified: true, warnings: [] })
-			await old.close()
+	it('copies all of an account, or nothing', async () => {
+		const [old, unpaired] = [await makeOld(), await useSqliteAuthState({ dbPath: ':memory:' })]
+		const before = await dump(database)
+		await expect(store.importAccount('bob', unpaired.state)).rejects.toThrow('not paired')
+		await expect(store.importAccount('a\0b', old.state)).rejects.toThrow('account ID must be')
+		const keys = { ...old.state.keys, list: undefined }
+		await expect(store.importAccount('bob', { ...old.state, keys })).rejects.toThrow('`list()`')
+		await old.state.keys.set({ 'device-list': { 'a\0b': ['0'] } })
+		await expect(store.importAccount('bob', old.state)).rejects.toThrow('NUL character')
+		expect(await dump(database)).toEqual(before)
+		expect(await store.listAccounts()).toEqual([])
+	})
+
+	it('takes the place of an account that waits for a phone', async () => {
+		const waiting = await store.account('bob')
+		await store.importAccount('bob', (await makeOld()).state)
+		pair(waiting.state.creds, '555:7@s.whatsapp.net', '9555:7@lid')
+		await expect(waiting.saveCreds()).rejects.toThrow('copied from another auth state')
+		expect(await store.listAccounts()).toEqual([{ id: 'bob', jid: '222:7@s.whatsapp.net' }])
+	})
+
+	it('makes our own keys for groups anew, and keeps those of the members', async () => {
+		const old = await makeOld()
+		const group = '120363000000000001@g.us'
+		const [own, member] = [baileysSide(old.state.creds, old.state.keys), openInMemory()]
+		await own.encryptGroup(group, 'before')
+		await own.decryptGroup(group, '9111:5@lid', await member.encryptGroup(group, 'hello'))
+		await old.state.keys.set({ 'sender-key-memory': { [group]: { '9111:5@lid': true } } })
+		await store.importAccount('bob', old.state)
+		const { keys } = (await store.account('bob', { readOnly: true })).state
+		const ids: string[] = []
+		for (const type of ['sender-key', 'sender-key-memory'] as const) {
+			for await (const id of keys.listIds!(type)) ids.push(id)
 		}
+
+		expect(ids).toEqual([`${group}::9111_1::5`])
+		for (const side of [own, member]) side.repository.close?.()
+	})
+
+	it.each([
+		['another LID for a number', { '444': '8444' }],
+		['another number for a LID', { '777': '9444' }]
+	])('leaves %s to the accounts that are here', async (_, known) => {
+		const bob = await store.account('bob')
+		pair(bob.state.creds, '333:7@s.whatsapp.net', '9333:7@lid')
+		await bob.state.keys.set({ 'lid-mapping': known })
+		const old = await makeOld('222', { ...LIDS, '666': '9666', '9666_reverse': '666' })
+		await old.state.keys.set({
+			'identity-key': { '444.1': identity(), '9444_1.2': identity(), '666.1': identity(), '888.1': identity() }
+		})
+		await store.importAccount('carol', old.state)
+
+		const ids: string[] = []
+		const { keys } = (await store.account('carol')).state
+		for await (const id of keys.listIds!('identity-key')) ids.push(id)
+		// 444.1 would have gone to the LID of someone else
+		expect(ids.sort()).toEqual(['888.1', '9444_1.2', '9666_1.1'])
+		const [[pn, lid]] = Object.entries(known) as [[string, string]]
+		expect(await keys.get('lid-mapping', ['444', pn, '666'])).toEqual({ [pn]: lid, '666': '9666' })
 	})
 
 	it('keeps a late group message across two sender keys from the single-account store', async () => {
@@ -64,11 +128,7 @@ describe.each(DATABASES)('moving a bot to %s and back', (_, makeDatabase) => {
 			const rotated = await second.encryptGroup(group, 'rotated')
 			await receiver.decryptGroup(group, author, rotated)
 
-			const target = await store.account('bob')
-			const result = await migrateAuthState({ from: old.state, to: target.state })
-			expect(result).toMatchObject({ verified: true, warnings: [] })
-			await target.saveCreds()
-			await target.close()
+			await store.importAccount('bob', old.state)
 			const { state } = await store.account('bob')
 			const id = `${group}::9111_1::5`
 			const record = (await state.keys.get('sender-key', [id]))[id]
@@ -98,10 +158,7 @@ describe.each(DATABASES)('moving a bot to %s and back', (_, makeDatabase) => {
 			const { state } = await useMultiFileAuthState(join(FIXTURES_ROOT, manifest.version, party.dir))
 			// The fixture has both sides of every chat, but no phone to sign the device.
 			state.creds.account = pair({ ...state.creds }, party.pnJid, party.lidJid).account
-			const target = await store.account(name)
-			const result = await migrateAuthState({ from: state, to: target.state })
-			expect(result).toMatchObject({ verified: true, warnings: [] })
-			await target.saveCreds()
+			await store.importAccount(name, state)
 		}
 
 		await store.close()
@@ -142,11 +199,13 @@ describe.each(DATABASES)('moving a bot to %s and back', (_, makeDatabase) => {
 			const direct = await a.encrypt(parties.bob.jid, 'from the new store')
 			expect(direct.type).toBe('msg')
 			expect(await b.decrypt(parties.alice.jid, direct)).toBe('from the new store')
-			const { ciphertext } = await a.repository.encryptGroupMessage({
+			const { ciphertext, senderKeyDistributionMessage } = await a.repository.encryptGroupMessage({
 				group,
 				meId: parties.alice.jid,
 				data: Buffer.from('sent before moving back')
 			})
+			// moving here made her a new key
+			await b.decryptGroup(group, parties.alice.jid, { distribution: base64(senderKeyDistributionMessage) })
 			await bob.close()
 			const source = await store.account('bob', { readOnly: true })
 			const result = await migrateAuthState({ from: source.state, to: rollback.state })

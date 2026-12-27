@@ -1,4 +1,5 @@
 import type { AuthenticationState, SignalDataSet, SignalDataTypeMap } from '../Types'
+import { KEY_TYPES } from './key-types'
 import type { ILogger } from './logger'
 
 /**
@@ -48,27 +49,10 @@ export type MigrateAuthStateOptions = {
 	verify?: boolean
 }
 
-/** Every record type that `migrateAuthState` will iterate. */
-const ALL_TYPES = [
-	'pre-key',
-	'session',
-	'sender-key',
-	'sender-key-memory',
-	'app-state-sync-key',
-	'app-state-sync-version',
-	'lid-mapping',
-	'device-list',
-	'tctoken',
-	'identity-key',
-	'message-secret'
-] as const satisfies ReadonlyArray<keyof SignalDataTypeMap>
-
-/** Fails to compile when a key type Baileys stores is missing from `ALL_TYPES` */
-type UnmigratedTypes = Exclude<keyof SignalDataTypeMap, (typeof ALL_TYPES)[number]>
-const allTypesCovered: [UnmigratedTypes] extends [never] ? true : UnmigratedTypes = true
-void allTypesCovered
-
 /**
+ * To copy an account to `openSqliteAuthStore()` or `openPostgresAuthStore()`, use
+ * its `importAccount()` instead.
+ *
  * Copy Signal records to the destination and credentials in memory only.
  * Await the destination adapter’s `saveCreds()` before reopening the store.
  * Otherwise, you may need to pair the device again.
@@ -107,8 +91,14 @@ export async function migrateAuthState({
 		)
 	}
 
+	// its accounts share tables, so only the store can tell whether something would be replaced
+	if (to.keys.lidLayout) {
+		throw new Error('migrateAuthState: use `store.importAccount()` to copy an account to this store')
+	}
+
 	const [source, destination] = [from, to].map(({ creds }) => creds.signedIdentityKey?.public)
-	if (to.creds.me?.id && source && destination && Buffer.compare(source, destination)) {
+	// `me` alone only says that a pairing code was requested
+	if (to.creds.me?.id && to.creds.account && source && destination && Buffer.compare(source, destination)) {
 		throw new Error('migrateAuthState: the destination already has another paired account. Copy to an empty one.')
 	}
 
@@ -149,7 +139,7 @@ export async function migrateAuthState({
 	}
 
 	// 2. Per-type record migration.
-	for (const type of ALL_TYPES) {
+	for (const type of KEY_TYPES) {
 		let batch: { [id: string]: SignalDataTypeMap[typeof type] | null } = {}
 		let batchCount = 0
 		let total = 0
@@ -232,7 +222,7 @@ async function verifyMigration(
 	if (!to.keys.listIds && !to.keys.list) return false
 
 	let ok = true
-	for (const type of ALL_TYPES) {
+	for (const type of KEY_TYPES) {
 		const fromIds = await collectIds(from, type)
 		const toIds = await collectIds(to, type)
 		// A null from `collectIds` means we couldn't enumerate that side at
@@ -255,8 +245,6 @@ async function verifyMigration(
 		// doesn't. An extra id in `to` means either a stale leftover from a
 		// prior partial run or an unrelated write to the destination during
 		// migration — both are signal worth surfacing.
-		// Accounts of a store with a LID layout share the LIDs, so there others can have saved more.
-		if (type === 'lid-mapping' && to.keys.lidLayout) continue
 		for (const id of toIds) {
 			if (!fromIds.has(id)) {
 				warnings.push(`destination has unexpected ${type}:${id}`)

@@ -319,7 +319,7 @@ export const prepareSchema = (db: SqlDatabase): Promise<{ hasKyberState: boolean
 		// it would look like a store without accounts
 		if (sql.dialect === 'sqlite' && !exists(OWN_TABLES) && OLDER_STORES.some(table => names.has(table))) {
 			throw refuse(
-				'This file is from another store of Baileys. Open a new file here, and copy each account with `migrateAuthState()`.'
+				'This file is from another store of Baileys. Open a new file here, and copy each account with `importAccount()`.'
 			)
 		}
 

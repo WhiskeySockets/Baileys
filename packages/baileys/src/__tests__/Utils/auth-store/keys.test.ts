@@ -231,6 +231,32 @@ describe.each(ALL_DATABASES)('keys in %s', (_, makeDatabase) => {
 		expect((await listAll(keys, 'pre-key')).ids).toHaveLength(2_002)
 	})
 
+	it('are listed once each while they change', async () => {
+		const bob = await store.account('bob')
+		pair(bob.state.creds, '222:7@s.whatsapp.net', '9222:7@lid')
+		const ids = Array.from({ length: 2100 }, (_, i) => `id-${1000 + i}`)
+		const all = Object.fromEntries(ids.map(id => [id, ['0']]))
+		await keys.set({ 'device-list': all })
+		await bob.state.keys.set({ 'device-list': all })
+		const listed: string[] = []
+		for await (const id of keys.listIds!('device-list')) {
+			listed.push(id)
+			// also the last one of a page, where the next page starts
+			if (listed.length % 100 === 0) await keys.set({ 'device-list': { [id]: null } })
+		}
+
+		expect(listed).toEqual(ids)
+		expect((await listAll(bob.state.keys, 'device-list')).ids).toEqual(ids)
+		expect((await listAll(keys, 'device-list')).ids).toHaveLength(2079)
+	})
+
+	it('are found among many, also with an ID like __proto__, but not with one that no database can have', async () => {
+		const ids = [...Array.from({ length: 200 }, (_, i) => `user${i}`), '__proto__']
+		await keys.set({ 'device-list': Object.fromEntries(ids.map(id => [id, [id]])) })
+		const found = await keys.get('device-list', [...ids, 'user1', 'user1\0', 'user2\ud800', 'missing'])
+		expect(Object.entries(found).sort()).toEqual(ids.map(id => [id, [id]]).sort())
+	})
+
 	it('cannot be saved before there is a device they belong to', async () => {
 		const { state } = await store.account('new')
 		await expect(state.keys.set({ 'device-list': { '222': ['0'] } })).rejects.toThrow('after the account was paired')
@@ -464,26 +490,36 @@ describe.each(ALL_DATABASES)('keys in %s', (_, makeDatabase) => {
 		expect(account.state.creds.nextPreKeyId).toBe(42)
 	})
 
-	describe('copied with migrateAuthState', () => {
+	describe('are all there when copied', () => {
 		const ALL: SignalDataSet = everyType()
-		// both stores make up their own
+		// each store makes up its own
 		delete ALL['sender-key-memory']
 
-		it.each(['from', 'to'] as const)('are all there when copied %s this store', async direction => {
-			const other = await useSqliteAuthState({ dbPath: ':memory:' })
-			const own = direction === 'to' ? await store.account('empty') : account
-			const [from, to] = direction === 'to' ? [other.state, own.state] : [own.state, other.state]
-			if (direction === 'to') pair(other.state.creds, JID, LID)
-			await from.keys.set(ALL)
-			const result = await migrateAuthState({ from, to })
-			expect(result).toMatchObject({ creds: { copied: true }, verified: true, warnings: [] })
-			await (direction === 'to' ? own : other).saveCreds()
+		const expectAll = async (copy: SignalKeyStore) => {
 			for (const type of TYPES) {
 				const ids = Object.keys(ALL[type] ?? {})
-				expect(plain(await to.keys.get(type, ids))).toEqual(plain(ALL[type] ?? {}))
+				expect(plain(await copy.get(type, ids))).toEqual(plain(ALL[type] ?? {}))
 			}
+		}
 
-			expect(to.creds.me).toEqual(from.creds.me)
+		it('to this store', async () => {
+			const other = await useSqliteAuthState({ dbPath: ':memory:' })
+			pair(other.state.creds, '555:5@s.whatsapp.net', '9555:5@lid')
+			await other.state.keys.set(ALL)
+			await store.importAccount('copy', other.state)
+			const { state } = await store.account('copy')
+			await expectAll(state.keys)
+			expect(state.creds.me).toEqual(other.state.creds.me)
+			await other.close()
+		})
+
+		it('from this store', async () => {
+			const other = await useSqliteAuthState({ dbPath: ':memory:' })
+			await keys.set(ALL)
+			const result = await migrateAuthState({ from: account.state, to: other.state })
+			expect(result).toMatchObject({ creds: { copied: true }, verified: true, warnings: [] })
+			await expectAll(other.state.keys)
+			expect(other.state.creds.me).toEqual(account.state.creds.me)
 			await other.close()
 		})
 	})

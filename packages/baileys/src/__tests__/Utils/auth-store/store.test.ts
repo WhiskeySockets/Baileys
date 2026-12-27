@@ -6,7 +6,7 @@ import { DisconnectReason, type SignalDataSet, type SignalKeyStore } from '../..
 import { senderKeyFromGo, sessionFromGo } from '../../../Utils/auth-store/records'
 import { addTransactionCapability, makeCacheableSignalKeyStore } from '../../../Utils/auth-utils'
 import { Curve } from '../../../Utils/crypto'
-import { type AuthStore, openAuthStore } from '../../../Utils/open-auth-store'
+import { type AuthStore, openPostgresAuthStore } from '../../../Utils/open-auth-store'
 import {
 	ALL_DATABASES,
 	DATABASES,
@@ -365,7 +365,7 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 			options: '-c default_transaction_read_only=on'
 		})
 		try {
-			const reader = await openAuthStore({ postgres: pool, logger: silent })
+			const reader = await openPostgresAuthStore({ pool, logger: silent })
 			try {
 				const copy = await reader.account('alice', { readOnly: true })
 				expect(copy.state.creds.me?.id).toBe(JID)
@@ -706,6 +706,25 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		})
 	})
 
+	it('are not harmed by the damaged credentials of another one', async () => {
+		const store = await open()
+		await (await store.account('new')).close()
+		await openPaired(store)
+		await current.database.query("UPDATE baileys_sql_accounts SET creds = '{broken' WHERE id = 'new'")
+		await expect(store.account('new')).rejects.toThrow()
+		const alice = await store.account('alice')
+		await alice.saveCreds()
+		expect(await store.deleteAccount('new')).toBe(true)
+		expect((await store.account('new')).state.creds.me).toBeUndefined()
+	})
+
+	it.each(['', 'x\ud800', '\udc00', 'a\0b'])('cannot have the ID %j', async id => {
+		const store = await open()
+		for (const call of [store.account(id), store.deleteAccount(id)]) {
+			await expect(call).rejects.toThrow('account ID must be')
+		}
+	})
+
 	it('save in the order they were asked to', async () => {
 		const store = await open()
 		const { state } = await openPaired(store)
@@ -903,7 +922,7 @@ describe.each(DATABASES)('a failure in %s', (_, makeDatabase) => {
 		try {
 			let logs = ''
 			const logger = P({}, { write: line => void (logs += line) })
-			const store = await openAuthStore({ postgres: pool, logger })
+			const store = await openPostgresAuthStore({ pool, logger })
 			// as `pg` does it
 			pool.emit('error', Object.assign(new Error('cut'), { client: { password: 'secret' } }), {} as never)
 			expect(logs).toContain('"message":"cut"')
@@ -930,7 +949,11 @@ describe.each(DATABASES)('a failure in %s', (_, makeDatabase) => {
 			failures = 1
 			state.creds.accountSyncCounter = 7
 			const saved = saveCreds()
-			await (closing === 'the store' ? store : { close }).close()
+			const closed = (closing === 'the store' ? store : { close }).close()
+			// too late, also for the next try of the save above
+			state.creds.accountSyncCounter = 99
+			state.creds.signedIdentityKey.private.fill(1)
+			await closed
 			await expect(saved).resolves.toBeUndefined()
 			expect(failures).toBe(0)
 			// a socket that goes on gets no error that would end the process
@@ -951,9 +974,10 @@ describe.each(DATABASES)('a failure in %s', (_, makeDatabase) => {
 		})
 		const { state, saveCreds } = await store.account(FIXTURE.jid)
 		failures = 1
+		state.creds.accountSyncCounter = 6
 		const saved = saveCreds()
 		state.creds.accountSyncCounter = 7
-		await saved
+		await Promise.all([saved, saveCreds()])
 		expect(failures).toBe(0)
 		const copy = await store.account(FIXTURE.jid, { readOnly: true })
 		expect(copy.state.creds.accountSyncCounter).toBe(7)

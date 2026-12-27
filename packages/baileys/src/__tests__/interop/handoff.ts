@@ -1,7 +1,7 @@
 /** Leave whatsmeow only what was committed by the time the last operation returned. */
 import { writeSync } from 'fs'
 import { Pool } from 'pg'
-import { openAuthStore } from '../../Utils/open-auth-store'
+import { openPostgresAuthStore, openSqliteAuthStore } from '../../Utils/open-auth-store'
 import { silent } from '../TestUtils/auth-database'
 import { baileysSide, type Message } from '../TestUtils/signal-side'
 
@@ -11,10 +11,9 @@ export type Handoff =
 
 const [, , dialect, address, id, input] = process.argv as [string, string, string, string, string, string]
 const request: Handoff = JSON.parse(input)
-const store = await openAuthStore({
-	...(dialect === 'postgres' ? { postgres: new Pool({ connectionString: address }) } : { dbPath: address }),
-	logger: silent
-})
+const store = await (dialect === 'postgres'
+	? openPostgresAuthStore({ pool: new Pool({ connectionString: address }), logger: silent })
+	: openSqliteAuthStore({ dbPath: address, logger: silent }))
 const { state } = await store.account(id)
 const side = baileysSide(
 	state.creds,

@@ -6,7 +6,12 @@ import P from 'pino'
 import { openSqliteDatabase } from '../../Utils/auth-store/database'
 import { makeAuthStore } from '../../Utils/auth-store/store'
 import type { ILogger } from '../../Utils/logger'
-import { type AuthStore, openAuthStore, type PostgresPool } from '../../Utils/open-auth-store'
+import {
+	type AuthStore,
+	openPostgresAuthStore,
+	openSqliteAuthStore,
+	type PostgresPool
+} from '../../Utils/open-auth-store'
 import {
 	openSqlite,
 	type SqliteAuthStateDriver,
@@ -70,8 +75,8 @@ const openSqliteWithHook = async (
 }
 
 const openPostgresWithHook = (pool: PostgresPool, onStatement: StatementHook, logger: ILogger = silent) =>
-	openAuthStore({
-		postgres: {
+	openPostgresAuthStore({
+		pool: {
 			connect: async () => {
 				const client = await pool.connect()
 				return {
@@ -104,7 +109,7 @@ const makeSqliteDatabase = async (driver?: SqliteAuthStateDriver): Promise<TestD
 		dialect: 'sqlite',
 		address: dbPath,
 		go: { dialect: 'sqlite3', address: `file:${dbPath}?_foreign_keys=on&_busy_timeout=5000` },
-		openStore: (logger = silent) => openAuthStore({ dbPath, driver, logger }),
+		openStore: (logger = silent) => openSqliteAuthStore({ dbPath, driver, logger }),
 		openWithHook: (onStatement, logger) => openSqliteWithHook(dbPath, onStatement, logger, driver),
 		query: async <T extends object>(sql: string, params: unknown[] = []) => {
 			const db = await openSqlite(dbPath, driver)
@@ -142,7 +147,7 @@ const makePostgresDatabase = async (): Promise<TestDatabase> => {
 		dialect: 'postgres',
 		address: url.href,
 		go: { dialect: 'postgres', address: url.href },
-		openStore: (logger = silent) => openAuthStore({ postgres: pool, logger }),
+		openStore: (logger = silent) => openPostgresAuthStore({ pool, logger }),
 		openWithHook: (onStatement, logger) => openPostgresWithHook(pool, onStatement, logger),
 		query: async (sql, params) => (await pool.query(sql, params)).rows,
 		drop: async () => {

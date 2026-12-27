@@ -5,17 +5,16 @@
  * tsx sender.ts <'sqlite' | 'postgres'> <path or URL> <account ID> <contact>
  */
 import { Pool } from 'pg'
-import { openAuthStore } from '../../Utils/open-auth-store'
+import { openPostgresAuthStore, openSqliteAuthStore } from '../../Utils/open-auth-store'
 import { silent } from '../TestUtils/auth-database'
 import { baileysSide } from '../TestUtils/signal-side'
 
 const [, , dialect, address, id, contact] = process.argv as [string, string, string, string, string, string]
 const print = (line: object) => process.stdout.write(`${JSON.stringify(line)}\n`)
 
-const store = await openAuthStore({
-	...(dialect === 'postgres' ? { postgres: new Pool({ connectionString: address }) } : { dbPath: address }),
-	logger: silent
-})
+const store = await (dialect === 'postgres'
+	? openPostgresAuthStore({ pool: new Pool({ connectionString: address }), logger: silent })
+	: openSqliteAuthStore({ dbPath: address, logger: silent }))
 const { state } = await store.account(id)
 let isReplaced = false
 const { encrypt } = baileysSide(

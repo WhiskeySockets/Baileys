@@ -21,9 +21,7 @@ export * from './use-multi-file-auth-state'
 export {
 	type BunSqliteDatabase,
 	type NodeSqliteDatabase,
-	openSqliteAuthStore,
 	type SqliteAuthStateDriver,
-	type SqliteAuthStore,
 	sqliteDriverLoaders,
 	useSqliteAuthState
 } from './use-sqlite-auth-state'

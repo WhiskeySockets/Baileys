@@ -1,9 +1,11 @@
 import type { AuthenticationState } from '../Types'
-import type { PostgresClient, PostgresPool } from './auth-store/database'
+import type { PostgresClient, PostgresPool, SqlDatabase } from './auth-store/database'
 import defaultLogger, { type ILogger } from './logger'
 import { assertFilePath, enableWal, openSqlite, type SqliteAuthStateDriver } from './use-sqlite-auth-state'
 
 export type { PostgresClient, PostgresPool }
+
+const makeLogger = () => defaultLogger.child({ class: 'baileys' })
 
 /** An account of a {@link AuthStore} that is open. */
 export interface AuthStoreState {
@@ -17,9 +19,10 @@ export interface AuthStoreState {
 	 */
 	saveCreds(): Promise<void>
 	/**
-	 * Closes this state, not the database. Close its socket first with `sock.end()`. From then on it refuses every call. The promise resolves once every save that
-	 * has started is done, even if one failed: its error goes to whoever asked for it. Before that, it moves what is
-	 * still under a phone number to the LID, where whatsmeow looks for it. Wait for it before whatsmeow opens the account.
+	 * Closes this state, not the database. Close its socket first with `sock.end()`. From then on it refuses every call.
+	 * The promise resolves once every save that has started is done, even if one failed: its error goes to whoever asked
+	 * for it. Before that, it moves what is still under a phone number to the LID, where whatsmeow looks for it. Wait for
+	 * it before whatsmeow opens the account.
 	 *
 	 * @throws an error of the database if nothing could be moved. You can call it again, unless the store is closed
 	 */
@@ -34,7 +37,7 @@ export interface AuthStoreAccount {
 	jid?: string
 }
 
-/** The accounts of a database in the format of whatsmeow, see {@link openAuthStore}. */
+/** The accounts of a database in the format of whatsmeow, see {@link openSqliteAuthStore} and {@link openPostgresAuthStore}. */
 export interface AuthStore {
 	/**
 	 * Opens an account, or starts a new one that has to be paired.
@@ -49,6 +52,18 @@ export interface AuthStore {
 	 * @throws `Error` if the ID is a JID that isn't in the database, or with `readOnly` if there is no such account
 	 */
 	account(id: string, opts?: { readOnly?: boolean }): Promise<AuthStoreState>
+	/**
+	 * Copies an account from another auth state of Baileys, such as `useMultiFileAuthState()` or `useSqliteAuthState()`.
+	 * Either all of it is saved, or nothing. Stop its socket first, and never connect from both. Keep the old files until
+	 * the account works from here.
+	 *
+	 * Our own keys for groups are not copied. The next message to each group makes a new one.
+	 *
+	 * @param id - your name for the account in this store
+	 * @param from - the `state` to copy from. Nothing in it is changed. Its key store needs `list()`
+	 * @throws `Error` if the account isn't paired, or if this store already has the ID or the device
+	 */
+	importAccount(id: string, from: AuthenticationState): Promise<void>
 	/**
 	 * Lists the accounts, also those that only whatsmeow has used.
 	 *
@@ -73,75 +88,94 @@ export interface AuthStore {
 	close(): Promise<void>
 }
 
-/** Where a {@link AuthStore} keeps its data: in a SQLite file or in a Postgres database. */
-export type AuthStoreOptions = {
+/** Where the SQLite file of a store is, see {@link openSqliteAuthStore}. */
+export interface SqliteAuthStoreOptions {
+	/** Path of the file, created when missing. `':memory:'` keeps nothing after `close()`, which is handy in tests. */
+	dbPath: string
+	/** Which SQLite driver to use, chosen as in {@link useSqliteAuthState} by default. */
+	driver?: SqliteAuthStateDriver
 	/** Gets warnings about records that can't be read. By default the one Baileys uses. */
 	logger?: ILogger
-} & (
-	| {
-			/** Path of the SQLite file, created when missing. `':memory:'` keeps nothing after `close()`. */
-			dbPath: string
-			/** Which SQLite driver to use, chosen as in {@link useSqliteAuthState} by default. */
-			driver?: SqliteAuthStateDriver
-	  }
-	| {
-			/** A `Pool` of the `pg` package, connected to the database. You close it, after the store. */
-			postgres: PostgresPool
-	  }
-)
+}
+
+/** Which Postgres database a store uses, see {@link openPostgresAuthStore}. */
+export interface PostgresAuthStoreOptions {
+	/** A `Pool` of the `pg` package, connected to the database. You close it, after the store. */
+	pool: PostgresPool
+	/** Gets warnings about records that can't be read and lost connections. By default the one Baileys uses. */
+	logger?: ILogger
+}
+
+const openStore = async (open: () => Promise<SqlDatabase>, logger: ILogger) => {
+	const [database, { makeAuthStore }] = await Promise.all([open(), import('./auth-store/store')])
+	try {
+		return await makeAuthStore(database, logger)
+	} catch (error) {
+		await database.close()
+		throw error
+	}
+}
 
 /**
- * Keeps accounts in a SQLite or Postgres database with the tables of whatsmeow's `store/sqlstore`. whatsmeow, and forks
- * with the same tables, can open an account that Baileys used, and Baileys can open theirs, without linking it again.
+ * Keeps many accounts in one SQLite file. Open the file once, and get every account from the returned store. For a file
+ * with one account there is also {@link useSqliteAuthState}.
  *
- * Creates the tables in an empty database. It never changes the tables of an existing one, and refuses versions it
- * doesn't know.
+ * The tables are those of whatsmeow, so you can go on with an account in whatsmeow, or in a fork with the same tables,
+ * without linking it again, and come back. Only one of them may use an account at a time: close it in one before you open
+ * it in the other. A file that whatsmeow made works too. Its tables are never changed, and a version that Baileys doesn't
+ * know is refused.
  *
- * Only one library may use an account at a time. Close it in one before you open it in the other.
- *
- * @param opts - the database
+ * @param opts - where the file is, and which SQLite driver to use
  * @returns the store
- * @throws `Error` if the database has tables of a version that this version of Baileys doesn't know
- * @see https://baileys.wiki/authentication/auth-database
+ * @throws `Error` if the file is from another store, or from a version of whatsmeow that this one doesn't know
+ * @see https://baileys.wiki/authentication/sql-auth-store
  * @example
  * ```ts
- * const store = await openAuthStore({ dbPath: './whatsmeow.db' })
+ * const store = await openSqliteAuthStore({ dbPath: './baileys.db' })
  * const { state, saveCreds } = await store.account('alice')
  * const sock = makeWASocket({ auth: state })
  * sock.ev.on('creds.update', saveCreds)
  * ```
  */
-export async function openAuthStore(opts: AuthStoreOptions): Promise<AuthStore> {
-	// loaded here, so that those who use another store don't pay for this one
-	const [{ openPostgresDatabase, openSqliteDatabase }, { makeAuthStore }] = await Promise.all([
-		import('./auth-store/database'),
-		import('./auth-store/store')
-	])
-	const logger = opts.logger ?? defaultLogger.child({ class: 'baileys' })
-	if ('postgres' in opts) {
-		const database = openPostgresDatabase(opts.postgres, logger)
+export async function openSqliteAuthStore(opts: SqliteAuthStoreOptions): Promise<AuthStore> {
+	const { dbPath, driver, logger = makeLogger() } = opts
+	if (dbPath !== ':memory:') assertFilePath(dbPath)
+	return openStore(async () => {
+		// loaded here, so that those who use another store don't pay for this one
+		const { openSqliteDatabase } = await import('./auth-store/database')
+		const db = await openSqlite(dbPath, driver)
 		try {
-			return await makeAuthStore(database, logger)
+			// whatsmeow relies on it when it deletes a device, and so does this store
+			db.exec('PRAGMA foreign_keys = ON')
+			const { count } = db.prepare('SELECT count(*) AS count FROM sqlite_master').get() as { count: number }
+			// how an existing file is written is the choice of whoever made it
+			if (count === 0) await enableWal(db)
+			const { journal_mode: mode } = db.prepare('PRAGMA journal_mode').get() as { journal_mode: string }
+			if (mode === 'wal') db.exec('PRAGMA synchronous = NORMAL')
+			return openSqliteDatabase(db)
 		} catch (error) {
-			await database.close()
+			db.close()
 			throw error
 		}
-	}
+	}, logger)
+}
 
-	const { dbPath, driver } = opts
-	if (dbPath !== ':memory:') assertFilePath(dbPath)
-	const db = await openSqlite(dbPath, driver)
-	try {
-		// whatsmeow relies on it when it deletes a device, and so does this store
-		db.exec('PRAGMA foreign_keys = ON')
-		const { count } = db.prepare('SELECT count(*) AS count FROM sqlite_master').get() as { count: number }
-		// how an existing file is written is the choice of whoever made it
-		if (count === 0) await enableWal(db)
-		const { journal_mode: mode } = db.prepare('PRAGMA journal_mode').get() as { journal_mode: string }
-		if (mode === 'wal') db.exec('PRAGMA synchronous = NORMAL')
-		return await makeAuthStore(openSqliteDatabase(db), logger)
-	} catch (error) {
-		db.close()
-		throw error
-	}
+/**
+ * Keeps many accounts in a Postgres database, also for several processes. It works like {@link openSqliteAuthStore}, with
+ * the same tables.
+ *
+ * @param opts - the connections to the database
+ * @returns the store
+ * @throws `Error` if the database has tables of a version of whatsmeow that this one doesn't know
+ * @see https://baileys.wiki/authentication/sql-auth-store
+ * @example
+ * ```ts
+ * const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+ * const store = await openPostgresAuthStore({ pool })
+ * const { state, saveCreds } = await store.account('alice')
+ * ```
+ */
+export async function openPostgresAuthStore(opts: PostgresAuthStoreOptions): Promise<AuthStore> {
+	const { pool, logger = makeLogger() } = opts
+	return openStore(async () => (await import('./auth-store/database')).openPostgresDatabase(pool, logger), logger)
 }
