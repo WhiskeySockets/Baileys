@@ -2149,9 +2149,10 @@ export const makeSocket = (config: SocketConfig) => {
 	}
 
 	ws.on('offline-backlog', (size: number) => {
-		const hasShrunk = size < offlineBacklog
+		// Only a stanza that arrives makes it larger. It stays the same when one arrived while another was handled
+		const hasProgress = size <= offlineBacklog
 		offlineBacklog = size
-		if (hasShrunk) isOfflineBacklogStuck = false
+		if (hasProgress) isOfflineBacklogStuck = false
 		if (offlineEndTimer && !size) reportOfflineEnd()
 		if (!offlineBacklogTimer) {
 			return
@@ -2159,7 +2160,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 		if (size <= MAX_OFFLINE_BACKLOG) {
 			void requestOfflineBatch()
-		} else if (hasShrunk) {
+		} else if (hasProgress) {
 			offlineBacklogTimer.refresh()
 		}
 	})
@@ -2200,6 +2201,9 @@ export const makeSocket = (config: SocketConfig) => {
 			onUnexpectedError(error as Error, 'handing over the last waiting events')
 		}
 
+		// a listener can end the connection on these events
+		if (closed) return
+
 		try {
 			ev.emit('connection.update', { receivedPendingNotifications: true })
 		} catch (error) {
@@ -2219,6 +2223,8 @@ export const makeSocket = (config: SocketConfig) => {
 		if (offlineBacklog && creds.accountSyncCounter) {
 			// what has been handled goes to the app now, and the rest as soon as it is handled
 			if (didStartBuffer) releaseBufferedEvents()
+			// a listener can end the connection on these events, and nothing would stop the timer then
+			if (closed) return
 			offlineEndTimer = setTimeout(reportOfflineEnd, OFFLINE_BACKLOG_STALL_MS)
 		} else {
 			reportOfflineEnd()

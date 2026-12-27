@@ -65,6 +65,7 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { makeSocket } = await import('../../Socket/socket')
+const { makeOfflineNodeProcessor } = await import('../../Utils/offline-node-processor')
 const { makeSession } = await import('../TestUtils/session')
 
 /** What WhatsApp Web asks for at a time */
@@ -273,6 +274,57 @@ describe('offline catch-up batches', () => {
 		}
 	})
 
+	it('keeps the limit when a slow store gets stuck once and more arrives while each stanza is handled', async () => {
+		const { ws, teardown } = await setup()
+		let mostWaiting = 0
+		let handled = 0
+		const processor = makeOfflineNodeProcessor(
+			new Map([
+				[
+					'notification',
+					async () => {
+						await new Promise(resolve => setTimeout(resolve, handled ? 150 : 10_500))
+						handled++
+					}
+				]
+			]),
+			{
+				isWsOpen: () => true,
+				onUnexpectedError: () => {},
+				yieldToEventLoop: async () => {},
+				onBacklogChange: size => {
+					mostWaiting = Math.max(mostWaiting, size)
+					ws.emit('offline-backlog', size)
+				}
+			}
+		)
+		ws.on('CB:notification', (node: BinaryNode) => processor.enqueue('notification', node))
+
+		try {
+			jest.useFakeTimers()
+			nextFrames = [offlinePreview]
+			ws.emit('message', Buffer.alloc(0))
+			await advance(0)
+			// the server has 10,000 and answers each request with the next 200
+			let answered = 0
+			for (let waited = 0; waited < 20_000; waited += 50) {
+				if (answered < 50 && ws.sent.filter(looksLikeBatchRequest).length > answered) {
+					nextFrames = offlineBatch(BATCH_SIZE, BATCH_SIZE * answered++)
+					ws.emit('message', Buffer.alloc(0))
+				}
+
+				await advance(50)
+			}
+
+			expect(handled).toBeGreaterThan(50)
+			// two batches, and what came in the half second between the ten seconds and the end of the first handler
+			expect(mostWaiting).toBeLessThanOrEqual(1_400)
+		} finally {
+			jest.useRealTimers()
+			await teardown()
+		}
+	})
+
 	it('does not ask after the end of the catch-up when the backlog gets smaller', async () => {
 		const { ws, receive, batchRequests, teardown } = await setup()
 		try {
@@ -423,6 +475,32 @@ describe('offline catch-up batches', () => {
 				ws.emit('offline-backlog', 0)
 				jest.advanceTimersByTime(20_000)
 				expect(reports).toEqual([false])
+			} finally {
+				await teardown()
+			}
+		})
+
+		it.each([
+			['stanzas wait', 3],
+			['nothing waits', 0]
+		])('is not reported when the app ends the connection on the last events while %s', async (_name, backlog) => {
+			const { sock, ws, reports, connect, end, teardown } = await setupEnd()
+			try {
+				let disconnected: Promise<void> | undefined
+				sock.ev.on('messages.upsert', () => (disconnected = sock.disconnect()))
+				sock.ev.emit('messages.upsert', { messages: [{ key: { id: 'A' } }], type: 'append' })
+				ws.emit('offline-backlog', backlog)
+				end()
+				expect(disconnected).toBeDefined()
+				await disconnected
+				expect(reports).toEqual([false])
+
+				// nor on the next connection before its own end
+				await connect()
+				ws.emit('offline-backlog', 0)
+				expect(reports).toEqual([false, false])
+				end()
+				expect(reports).toEqual([false, false, true])
 			} finally {
 				await teardown()
 			}
