@@ -648,6 +648,42 @@ describe('makeOfflineNodeProcessor', () => {
 			}
 		})
 
+		it.each(['handlers', 'breaks'])('keeps the order when long %s put the older ones off', async slow => {
+			jest.useFakeTimers()
+			try {
+				const done: string[] = []
+				const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
+				const processor = makeOfflineNodeProcessor(
+					new Map([
+						[
+							'message',
+							async ({ attrs }) => {
+								if (slow === 'handlers') await sleep(4_000)
+								done.push(attrs.chat!)
+							}
+						]
+					]),
+					{
+						isWsOpen: () => true,
+						onUnexpectedError: mockOnUnexpectedError,
+						yieldToEventLoop: () => sleep(slow === 'breaks' ? 12_000 : 0)
+					},
+					1
+				)
+				for (let i = 0; i < 6; i++) processor.enqueue('message', node('A'))
+				processor.enqueueBehind(isIn('A'), 'message', node('A'), async () => void done.push('live'))
+				for (let i = 0; i < 100; i++) {
+					jest.advanceTimersByTime(1_000)
+					for (let j = 0; j < 10; j++) await Promise.resolve()
+				}
+
+				expect(done).toEqual([...Array(6).fill('A'), 'live'])
+				expect(jest.getTimerCount()).toBe(0)
+			} finally {
+				jest.useRealTimers()
+			}
+		})
+
 		it('waits only once for a handler that never ends', () => {
 			jest.useFakeTimers()
 			try {

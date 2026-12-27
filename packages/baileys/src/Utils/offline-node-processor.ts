@@ -27,7 +27,7 @@ const EVENTS_BATCH_SIZE = 200
 /** The first nodes after a connect take much longer than later ones, so a turn of the event loop has a time limit too */
 const MAX_TURN_MS = 10
 
-/** How long a live node waits at most, as the handler of an older one may never end */
+/** How long a live node waits for the handler of an older one, which may never end */
 const MAX_WAIT_MS = 10_000
 
 /**
@@ -45,8 +45,7 @@ export function makeOfflineNodeProcessor(
 	let isProcessing = false
 	/** the node that is being handled */
 	let current: OfflineNode | undefined
-	/** how many nodes were handled, to see whether the queue moves */
-	let handled = 0
+	let currentSince = 0
 	/** true once a live node has waited for the same handler all the time, until that one ends */
 	let isStuck = false
 	let processedSinceRelease = 0
@@ -93,13 +92,13 @@ export function makeOfflineNodeProcessor(
 					// before the handler, so `clear()` also takes back the node that is being handled
 					processedSinceRelease++
 					current = next
+					currentSince = startedAt
 					try {
 						await nodeProcessor(node)
 					} catch (err) {
 						deps.onUnexpectedError(err as Error, `processing offline ${type}`)
 					} finally {
 						current = undefined
-						handled++
 						isStuck = false
 					}
 
@@ -159,8 +158,8 @@ export function makeOfflineNodeProcessor(
 
 	/**
 	 * Puts a live node at the end of the queue if an older one is not handled yet, so it holds up none that waited. It
-	 * waits {@link MAX_WAIT_MS} at the latest, and not after the end of the connection. If the same handler was running
-	 * all that time, no live node waits any more until that one ends.
+	 * waits as long as older ones are being handled, but not after the end of the connection. Once the same handler has
+	 * been running for {@link MAX_WAIT_MS}, no live node waits any more until that one ends.
 	 *
 	 * @returns `false` if there is nothing to wait for, then nothing happens
 	 */
@@ -174,16 +173,19 @@ export function makeOfflineNodeProcessor(
 		if (![current, ...nodes].some(other => other && isOlder(other.type, other.node))) return false
 
 		const live: OfflineNode = { type, node, work }
-		const handledBefore = handled
-		live.timer = setTimeout(() => {
-			if (handled === handledBefore) {
-				isStuck = true
-				return releaseLive()
+		const giveUp = () => {
+			// nothing runs while the queue takes a break, which can be long when many connections catch up
+			const left = current ? MAX_WAIT_MS - (performance.now() - currentSince) : MAX_WAIT_MS
+			if (left > 0) {
+				live.timer = setTimeout(giveUp, left)
+				return
 			}
 
-			nodes = nodes.filter(other => other !== live)
-			runNow(live)
-		}, MAX_WAIT_MS)
+			isStuck = true
+			releaseLive()
+		}
+
+		live.timer = setTimeout(giveUp, MAX_WAIT_MS)
 		nodes.push(live)
 		return true
 	}
