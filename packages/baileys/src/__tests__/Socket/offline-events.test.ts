@@ -571,6 +571,50 @@ describe('messages that waited for a reconnect', () => {
 		}
 	)
 
+	it('and live ones behind them are left to the server also when the socket has connected again', async () => {
+		const { sock, ws, state, connect, decrypted, receiveLive, receive, teardown } = await setup(1)
+		const seen: string[] = []
+		let isClosed = false
+		sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
+		sock.ev.on('connection.update', ({ connection }) => (isClosed ||= connection === 'close'))
+		// The first message can't be read, and its retry receipt takes until the next connection is open. The end of the
+		// connection doesn't wait for that, but the messages behind it in the chat do
+		let letGo = () => {}
+		let isHeld = false
+		const isOpenAgain = new Promise<void>(resolve => (letGo = resolve))
+		const { decryptMessage } = sock.signalRepository
+		sock.signalRepository.decryptMessage = async args => {
+			if (Buffer.from(args.ciphertext).toString() !== 'ID0' || decrypted.length) return decryptMessage(args)
+			isHeld = true
+			throw new Error('Bad MAC')
+		}
+
+		const { get } = state.keys
+		state.keys.get = async (...args) => {
+			if (isHeld) await isOpenAgain
+			return get(...args)
+		}
+
+		try {
+			receive(1)
+			receiveLive(3)
+			await until(() => isHeld)
+			await new Promise(resolve => setTimeout(resolve, 20))
+			ws.drop()
+			await until(() => isClosed)
+			isHeld = false
+			await connect()
+			letGo()
+			// a new one in the same chat, which has its turn after them
+			receiveLive(6)
+			await until(() => seen.includes('ID6'))
+			expect(decrypted).toEqual(['ID6'])
+		} finally {
+			letGo()
+			await teardown()
+		}
+	})
+
 	it('that were dropped with the last connection do not put off the next batch', async () => {
 		const ignored = '120363000000000009@g.us'
 		const { ws, decrypted, connect, receive, teardown } = await setup(1, ignored)

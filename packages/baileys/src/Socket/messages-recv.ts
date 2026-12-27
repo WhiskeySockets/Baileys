@@ -1664,8 +1664,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	registerConnectionEndHandler(() => {
 		endedConnections += 1
 	})
-	/** the connection that delivered a message which waits in the offline queue, for its retry receipt */
-	const offlineConnections = new WeakMap<BinaryNode, number>()
 
 	/**
 	 * Resolves to false when the retry limit was reached and no receipt was sent.
@@ -3345,8 +3343,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		isConnectionOver = false
 		isSentAgain = new Promise(resolve => (setSentAgain = resolve))
 	})
-	/** the connection a message came from: the socket may have connected again by the time it is needed */
-	const getArrival = () => ({ connection: endedConnections, isSentAgain })
+	const getCurrentArrival = () => ({ connection: endedConnections, isSentAgain })
+	const arrivals = new WeakMap<BinaryNode, ReturnType<typeof getCurrentArrival>>()
+	/** the connection a message came from: the socket may have connected again by the time it is handled */
+	const getArrival = (node: BinaryNode) => arrivals.get(node) ?? getCurrentArrival()
 
 	/** Whether a message whose connection has ended is left alone, for the server to send it again */
 	const isLeftToServer = async (chat: string | null | undefined, arrival: ReturnType<typeof getArrival>) => {
@@ -3439,7 +3439,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const handleBotMessage = async (node: BinaryNode, encNode: BinaryNode) => {
 		const metaNode = getBinaryNodeChild(node, 'meta')
 		const botNode = getBinaryNodeChild(node, 'bot')
-		const arrival = getArrival()
+		const arrival = getArrival(node)
 		let acked = false
 		const nack = async (reason: string, extra?: object) => {
 			logger.debug({ msgId: node.attrs.id, from: node.attrs.from, reason, ...extra }, 'could not decrypt msmsg')
@@ -3555,9 +3555,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return handleBotMessage(node, encNode)
 		}
 
-		const arrival = getArrival()
+		const arrival = getArrival(node)
 		// a retry receipt, or the ack in its place, belongs to the connection that delivered the message
-		const connection = offlineConnections.get(node) ?? endedConnections
+		const { connection } = arrival
 		let acked = false
 
 		try {
@@ -4140,10 +4140,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			callHandlerAcks.set(node, runCallStanzaHandler(node))
 		}
 
+		// it can wait in the queue, or for its chat
+		arrivals.set(node, getCurrentArrival())
 		const isOffline = !!node.attrs.offline
 
 		if (isOffline) {
-			offlineConnections.set(node, endedConnections)
 			offlineNodeProcessor.enqueue(type, node)
 			return
 		}
