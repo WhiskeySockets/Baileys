@@ -3357,6 +3357,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		return config.autoConnect !== false || (await arrival.isSentAgain) !== false
 	}
 
+	const isConnectionOverFor = (arrival: ReturnType<typeof getArrival>) =>
+		isConnectionOver || arrival.connection !== endedConnections
+
 	/**
 	 * Processes a message when it's the turn of its chat. If its connection has ended by then, it is left alone, and
 	 * the server sends it again: it was neither decrypted nor answered. WA Web does the same when another tab takes
@@ -3370,8 +3373,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	) =>
 		messageMutex.mutex(chat ?? '__no-chat__', async () => {
 			// nothing is awaited while the connection is open: its end must see this message in `openMessages`
-			const isOver = isConnectionOver || arrival.connection !== endedConnections
-			if (isOver && (await isLeftToServer(chat, arrival))) {
+			if (isConnectionOverFor(arrival) && (await isLeftToServer(chat, arrival))) {
 				logger.debug({ msgId: node.attrs.id }, 'connection ended before the message was processed')
 				return
 			}
@@ -4098,7 +4100,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			yieldToEventLoop: sharedTurn,
 			waitForStart: firstSharedTurn,
 			// socket.ts asks for the next batch when few enough wait
-			onBacklogChange: size => ws.emit('offline-backlog', size)
+			onBacklogChange: (size, hasHandled) => ws.emit('offline-backlog', size, hasHandled)
 		}
 	)
 
@@ -4167,7 +4169,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const isOlder = (olderType: MessageType, older: BinaryNode) =>
 			isMessage(olderType) && chatOf(older) === chatOf(node)
 		const run = () => processNodeWithBuffer(node, identifier, exec)
-		if (!isMessage(type) || !offlineNodeProcessor.enqueueBehind(isOlder, type, node, run)) {
+		const runLater = async () => {
+			// when it waited until the end of its connection, the app can be closing its store by now
+			const arrival = getArrival(node)
+			if (isConnectionOverFor(arrival) && (await isLeftToServer(from, arrival))) return
+			await run()
+		}
+
+		if (!isMessage(type) || !offlineNodeProcessor.enqueueBehind(isOlder, type, node, runLater)) {
 			await run()
 		}
 	}

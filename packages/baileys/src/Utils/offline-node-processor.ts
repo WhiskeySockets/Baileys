@@ -17,8 +17,11 @@ export type OfflineNodeProcessorDeps = {
 	yieldToEventLoop: () => Promise<void>
 	/** Waited for before the first node, if other connections are handling theirs */
 	waitForStart?: () => Promise<void> | undefined
-	/** told how many nodes wait, without live ones, whenever that changes. 0 comes after the last one was handled. */
-	onBacklogChange?: (size: number) => void
+	/**
+	 * told how many nodes wait, without live ones, whenever that changes, and whether a handler has just ended. 0 comes
+	 * after the last one was handled.
+	 */
+	onBacklogChange?: (size: number, hasHandled: boolean) => void
 }
 
 /** The first nodes after a connect take much longer than later ones, so a turn of the event loop has a time limit too */
@@ -54,9 +57,12 @@ export function makeOfflineNodeProcessor(
 	let processedInTurn = 0
 	let workedMs = 0
 
+	/** lets the queue go on while the handler of a live node still runs */
+	let leaveLive: (() => void) | undefined
+
 	/** how many nodes wait, without live ones. Counted, as a slow handler can let very many wait */
 	let waiting = 0
-	const tellBacklog = () => deps.onBacklogChange?.(waiting)
+	const tellBacklog = (hasHandled = false) => deps.onBacklogChange?.(waiting, hasHandled)
 
 	const enqueue = (type: MessageType, node: BinaryNode) => {
 		nodes.push({ type, node })
@@ -100,7 +106,7 @@ export function makeOfflineNodeProcessor(
 					current = next
 					runningSince = startedAt
 					try {
-						await nodeProcessor(node)
+						await (next.work ? runLive(next) : nodeProcessor(node))
 					} catch (err) {
 						deps.onUnexpectedError(err as Error, `processing offline ${type}`)
 					} finally {
@@ -109,7 +115,7 @@ export function makeOfflineNodeProcessor(
 						isStuck = false
 					}
 
-					tellBacklog()
+					tellBacklog(true)
 
 					processedInTurn++
 					workedMs += performance.now() - startedAt
@@ -130,10 +136,35 @@ export function makeOfflineNodeProcessor(
 		promise().catch(error => deps.onUnexpectedError(error, 'processing offline nodes'))
 	}
 
+	/**
+	 * Handles a live node in its turn. If that takes {@link MAX_WAIT_MS}, or the connection ends, the queue goes on
+	 * without it: a live node that didn't have to wait can't hold up the queue either.
+	 */
+	const runLive = async ({ type, work }: OfflineNode) => {
+		let timer: NodeJS.Timeout | undefined
+		const isLeft = new Promise<void>(resolve => {
+			leaveLive = resolve
+			timer = setTimeout(() => {
+				// the next ones can wait for the same handler, and would take as long again, one after the other
+				releaseLive()
+				resolve()
+			}, MAX_WAIT_MS)
+		})
+		// it can still fail after the queue has gone on
+		const isDone = work!().catch(error => deps.onUnexpectedError(error, `processing ${type}`))
+		try {
+			await Promise.race([isDone, isLeft])
+		} finally {
+			clearTimeout(timer)
+			leaveLive = undefined
+		}
+	}
+
 	/** Forgets the nodes of a connection that ended, except those to keep. The server sends them again, as nothing answered them */
 	const clear = (isKept: (node: BinaryNode) => boolean) => {
 		// a handler that still runs belongs to the last connection
 		current = undefined
+		leaveLive?.()
 		releaseLive()
 		nodes = nodes.filter(({ node }) => isKept(node))
 		waiting = nodes.length

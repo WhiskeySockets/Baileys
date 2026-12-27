@@ -54,7 +54,6 @@ import {
 	unixTimestampSeconds,
 	xmppSignedPreKey
 } from '../Utils'
-import { sendDueEvents } from '../Utils/due-events'
 import { LiveMap } from '../Utils/live-map'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
@@ -2148,10 +2147,11 @@ export const makeSocket = (config: SocketConfig) => {
 		)
 	}
 
-	ws.on('offline-backlog', (size: number) => {
-		const hasShrunk = size < offlineBacklog
+	ws.on('offline-backlog', (size: number, hasHandled = false) => {
+		// the size alone doesn't tell: it stays the same when one arrived while another was handled
+		const hasProgress = hasHandled || size < offlineBacklog
 		offlineBacklog = size
-		if (hasShrunk) isOfflineBacklogStuck = false
+		if (hasProgress) isOfflineBacklogStuck = false
 		if (offlineEndTimer && !size) reportOfflineEnd()
 		if (!offlineBacklogTimer) {
 			return
@@ -2159,7 +2159,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 		if (size <= MAX_OFFLINE_BACKLOG) {
 			void requestOfflineBatch()
-		} else if (hasShrunk) {
+		} else if (hasProgress) {
 			offlineBacklogTimer.refresh()
 		}
 	})
@@ -2191,14 +2191,10 @@ export const makeSocket = (config: SocketConfig) => {
 		offlineEndTimer = undefined
 		if (hasReportedOfflineEnd) return
 		hasReportedOfflineEnd = true
-		if (didStartBuffer) releaseBufferedEvents()
-
-		try {
-			// what was handled since the end marker, unless something else holds events back
-			sendDueEvents(ev)
-		} catch (error) {
-			onUnexpectedError(error as Error, 'handing over the last waiting events')
-		}
+		// What was handled since the end marker goes first, also while a live stanza is being handled
+		releaseBufferedEvents()
+		// a listener can end the connection on these events
+		if (closed) return
 
 		try {
 			ev.emit('connection.update', { receivedPendingNotifications: true })
@@ -2219,6 +2215,8 @@ export const makeSocket = (config: SocketConfig) => {
 		if (offlineBacklog && creds.accountSyncCounter) {
 			// what has been handled goes to the app now, and the rest as soon as it is handled
 			if (didStartBuffer) releaseBufferedEvents()
+			// a listener can end the connection on these events, and nothing would stop the timer then
+			if (closed) return
 			offlineEndTimer = setTimeout(reportOfflineEnd, OFFLINE_BACKLOG_STALL_MS)
 		} else {
 			reportOfflineEnd()

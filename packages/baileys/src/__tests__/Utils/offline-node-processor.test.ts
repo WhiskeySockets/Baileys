@@ -841,6 +841,99 @@ describe('makeOfflineNodeProcessor', () => {
 			}
 		})
 
+		it.each(['the end of its connection', 'ten seconds'])(
+			'is not held up by a live handler that never ends after %s',
+			async until => {
+				jest.useFakeTimers()
+				const settle = async () => {
+					for (let i = 0; i < 20; i++) await Promise.resolve()
+				}
+
+				try {
+					const done: string[] = []
+					const processor = makeOfflineNodeProcessor(
+						new Map([['message', async ({ attrs }: BinaryNode) => void done.push(attrs.chat!)]]),
+						{ isWsOpen: () => true, onUnexpectedError: mockOnUnexpectedError, yieldToEventLoop: async () => {} }
+					)
+					processor.enqueue('message', node('A'))
+					const work = jest.fn(() => new Promise<void>(() => {}))
+					expect(processor.enqueueBehind(isIn('A'), 'message', node('A'), work)).toBe(true)
+					await settle()
+					expect(work).toHaveBeenCalledTimes(1)
+
+					if (until === 'ten seconds') {
+						processor.enqueue('message', node('B'))
+						jest.advanceTimersByTime(9_999)
+						await settle()
+						expect(done).toEqual(['A'])
+						jest.advanceTimersByTime(1)
+					} else {
+						processor.clear(() => false)
+						processor.enqueue('message', node('B'))
+					}
+
+					await settle()
+					expect(done).toEqual(['A', 'B'])
+					expect(jest.getTimerCount()).toBe(0)
+				} finally {
+					jest.useRealTimers()
+				}
+			}
+		)
+
+		it('is held up by a live handler that never ends for ten seconds in all, also when more of its chat wait', async () => {
+			jest.useFakeTimers()
+			const settle = async () => {
+				for (let i = 0; i < 20; i++) await Promise.resolve()
+			}
+
+			try {
+				const done: string[] = []
+				const processor = makeOfflineNodeProcessor(
+					new Map([['message', async ({ attrs }: BinaryNode) => void done.push(attrs.chat!)]]),
+					{ isWsOpen: () => true, onUnexpectedError: mockOnUnexpectedError, yieldToEventLoop: async () => {} }
+				)
+				// all of the chat wait for the first one
+				const work = jest.fn(() => new Promise<void>(() => {}))
+				processor.enqueue('message', node('A'))
+				processor.enqueueBehind(isIn('A'), 'message', node('A'), work)
+				await settle()
+				jest.advanceTimersByTime(1_000)
+				processor.enqueueBehind(isIn('A'), 'message', node('A'), work)
+				processor.enqueueBehind(isIn('A'), 'message', node('A'), work)
+				processor.enqueue('message', node('B'))
+				jest.advanceTimersByTime(9_000)
+				await settle()
+				expect(work).toHaveBeenCalledTimes(3)
+				expect(done).toEqual(['A', 'B'])
+				expect(jest.getTimerCount()).toBe(0)
+			} finally {
+				jest.useRealTimers()
+			}
+		})
+
+		it('reports the error of a live handler also when the queue has gone on without it', async () => {
+			const onUnexpectedError = jest.fn()
+			const processor = makeOfflineNodeProcessor(new Map([['message', async () => {}]]), {
+				isWsOpen: () => true,
+				onUnexpectedError,
+				yieldToEventLoop: async () => {}
+			})
+			let fail: (error: Error) => void = () => {}
+
+			const work = jest.fn(() => new Promise<void>((_, reject) => (fail = reject)))
+			processor.enqueue('message', node('A'))
+			processor.enqueueBehind(isIn('A'), 'message', node('A'), work)
+			await new Promise(resolve => setImmediate(resolve))
+			expect(work).toHaveBeenCalledTimes(1)
+			processor.clear(() => false)
+			await new Promise(resolve => setImmediate(resolve))
+			const error = new Error('from a listener')
+			fail(error)
+			await new Promise(resolve => setImmediate(resolve))
+			expect(onUnexpectedError).toHaveBeenCalledWith(error, expect.any(String))
+		})
+
 		it('stops waiting when the connection ends, and handles each live node once', () => {
 			jest.useFakeTimers()
 			try {

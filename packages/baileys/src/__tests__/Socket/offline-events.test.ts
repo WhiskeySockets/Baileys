@@ -141,6 +141,10 @@ afterEach(() => {
 	jest.restoreAllMocks()
 })
 
+/** how many messages are in the events of a kind, see {@link receiveBacklog} */
+const totalOf = (events: string[], kind: string) =>
+	events.filter(event => event.endsWith(kind)).reduce((sum, event) => sum + parseInt(event), 0)
+
 /** Receives waiting messages after a reconnect and lists what the app gets */
 const receiveBacklog = async (count: number, accountSyncCounter: number) => {
 	const { sock, ws, decrypted, receive, teardown } = await setup(accountSyncCounter)
@@ -153,10 +157,17 @@ const receiveBacklog = async (count: number, accountSyncCounter: number) => {
 	sock.ev.on('connection.update', update => update.receivedPendingNotifications && seen.push('all received'))
 
 	try {
+		let waiting = count
+		ws.on('offline-backlog', (size: number) => (waiting = size))
 		receive(count)
-		await until(() => decrypted.length === count)
-		// longer than the 100 ms after which events go out if nothing else holds them
-		await new Promise(resolve => setTimeout(resolve, 150))
+		await until(() => decrypted.length === count && !waiting)
+		if (accountSyncCounter) {
+			await until(() => totalOf(seen, 'append') === count && totalOf(seen, 'unread') === count)
+		} else {
+			// held on purpose, for longer than the 100 ms after which events go out if nothing holds them
+			await new Promise(resolve => setTimeout(resolve, 150))
+		}
+
 		const early = [...seen]
 		ws.emit('CB:ib,,offline', { tag: 'ib', attrs: {}, content: [{ tag: 'offline', attrs: { count: `${count}` } }] })
 		await until(() => seen.includes('all received'))
@@ -170,10 +181,8 @@ describe('messages that waited for a reconnect', () => {
 	it('reach the app while they are handled, before the server has sent all of them', async () => {
 		const { early, seen } = await receiveBacklog(450, 1)
 		expect(seen).toEqual([...early, 'all received'])
-		const total = (kind: string) =>
-			early.filter(event => event.endsWith(kind)).reduce((sum, event) => sum + parseInt(event), 0)
-		expect(total('append')).toBe(450)
-		expect(total('unread')).toBe(450)
+		expect(totalOf(early, 'append')).toBe(450)
+		expect(totalOf(early, 'unread')).toBe(450)
 		// the first ones don't wait for the others, and most of them still come together
 		expect(early.length).toBeGreaterThan(2)
 		expect(early.length).toBeLessThan(45)
@@ -596,6 +605,111 @@ describe('messages that waited for a reconnect', () => {
 			ws.emit('CB:ib,,offline', { tag: 'ib', attrs: {}, content: [{ tag: 'offline', attrs: { count: '300' } }] })
 			expect(decrypted.length).toBeLessThan(300)
 			void sock.ev.createBufferedFunction(() => new Promise(() => {}))()
+			await until(() => seen.includes('all received'))
+			expect(seen).toEqual([...Array.from({ length: 300 }, (_, i) => `ID${i}`), 'all received'])
+		} finally {
+			await teardown()
+		}
+	})
+
+	it.each([
+		['leaves it to the server and writes nothing', 503, ['ID0'], []],
+		[
+			'handles it after a logout, as the server does not send it again',
+			401,
+			['ID0', 'LIVE'],
+			['15550000002@s.whatsapp.net']
+		]
+	])('hold up a live one, and the end of the connection %s', async (_name, reason, expected, mappings) => {
+		const { sock, ws, receive, teardown } = await setup(1)
+		const seen: string[] = []
+		const written: string[] = []
+		let isClosed = false
+		sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
+		sock.ev.on('connection.update', ({ connection }) => (isClosed ||= connection === 'close'))
+		let letGo = () => {}
+
+		const isOver = new Promise<void>(resolve => (letGo = resolve))
+		let isHeld = false
+		const { decryptMessage, lidMapping } = sock.signalRepository
+		sock.signalRepository.decryptMessage = async args => {
+			isHeld = true
+			await isOver
+			return decryptMessage(args)
+		}
+
+		sock.signalRepository.migrateSession = async () => ({ migrated: 0, skipped: 0, total: 0 })
+		lidMapping.storeLIDPNMappings = async pairs => void written.push(...pairs.map(({ pn }) => pn))
+		try {
+			receive(1)
+			await until(() => isHeld)
+			const attrs = { id: 'LIVE', from: '99900002@lid', sender_pn: '15550000002@s.whatsapp.net', type: 'text' }
+			const content = [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: Buffer.from('LIVE') }]
+			ws.emit('CB:message', { tag: 'message', attrs: { ...attrs, t: '1700000000' }, content } satisfies BinaryNode)
+			ws.emit('CB:failure', { tag: 'failure', attrs: { reason: String(reason) } } satisfies BinaryNode)
+			await new Promise(resolve => setTimeout(resolve, 20))
+			letGo()
+			await until(() => isClosed)
+			await new Promise(resolve => setTimeout(resolve, 20))
+			expect(seen).toEqual(expected)
+			expect(written).toEqual(mappings)
+		} finally {
+			letGo()
+			await teardown()
+		}
+	})
+
+	it('reach the app on the next connection of the socket also when a live one of another chat never ends', async () => {
+		const { sock, ws, connect, receive, receiveLive, teardown } = await setup(1)
+		const seen: string[] = []
+		let isClosed = false
+		sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
+		sock.ev.on('connection.update', ({ connection }) => (isClosed ||= connection === 'close'))
+		let isHung = false
+		const { decryptMessage } = sock.signalRepository
+		sock.signalRepository.decryptMessage = async args => {
+			if (Buffer.from(args.ciphertext).toString() === 'ID3') {
+				isHung = true
+				await new Promise(() => {})
+			}
+
+			return decryptMessage(args)
+		}
+
+		try {
+			receive(1)
+			// in the chat of ID0
+			receiveLive(3)
+			await until(() => isHung)
+			ws.drop()
+			await until(() => isClosed)
+			await connect()
+			receive(3)
+			await until(() => seen.length >= 3)
+			expect(seen).toEqual(['ID0', 'ID1', 'ID2'])
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('are all there before the app hears that it is up to date, also while a live one of another chat is handled', async () => {
+		const { sock, ws, decrypted, receive, teardown } = await setup(1)
+		const seen: string[] = []
+		sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
+		sock.ev.on('connection.update', update => update.receivedPendingNotifications && seen.push('all received'))
+		const { decryptMessage } = sock.signalRepository
+		sock.signalRepository.decryptMessage = args =>
+			Buffer.from(args.ciphertext).equals(Buffer.from('LIVE')) ? new Promise(() => {}) : decryptMessage(args)
+		try {
+			receive(300)
+			await until(() => decrypted.length > 20)
+			ws.emit('CB:ib,,offline', { tag: 'ib', attrs: {}, content: [{ tag: 'offline', attrs: { count: '300' } }] })
+			expect(decrypted.length).toBeLessThan(300)
+			ws.emit('CB:message', {
+				tag: 'message',
+				attrs: { id: 'LIVE', from: '99900092@lid', type: 'text', t: '1700000000' },
+				content: [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: Buffer.from('LIVE') }]
+			} satisfies BinaryNode)
 			await until(() => seen.includes('all received'))
 			expect(seen).toEqual([...Array.from({ length: 300 }, (_, i) => `ID${i}`), 'all received'])
 		} finally {
