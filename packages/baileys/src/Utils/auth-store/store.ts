@@ -284,7 +284,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			})
 		}
 
-		/** With `lids`, all accounts that are open here move their sessions with these contacts, as whatsmeow would look there. */
+		/** With `lids`, all accounts that are open here learn what was saved. */
 		const write = async (
 			work: (owner: KeyOwner) => ((sql: Sql) => Promise<void>) | undefined,
 			lids?: SignalDataSet['lid-mapping']
@@ -330,7 +330,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			})
 			for (const [pn, lid] of Object.entries(lids ?? {})) {
 				if (!lid || pn.endsWith('_reverse')) continue
-				for (const { layout } of open.values()) if (layout.sessions.has(pn)) layout.onLid?.(pn, lid)
+				for (const { layout } of open.values()) layout.onLid?.(pn, lid)
 			}
 		}
 
@@ -355,6 +355,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			get,
 			set: (data: SignalDataSet) => write(owner => encodeKeys(owner, data), data['lid-mapping']),
 			clear: async () => {
+				assertUsable()
 				// before pairing there are none
 				if (isPaired(handle.creds))
 					await write(

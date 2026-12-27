@@ -45,22 +45,24 @@ const findAddresses = async (sql: Sql, device: OwnDevice, { name, column }: Tabl
 
 const readLids = async (sql: Sql, pns: string[]) => {
 	const { condition, param } = sql.among('pn', pns)
-	const rows = await sql.all(`SELECT lid, pn FROM whatsmeow_lid_map WHERE ${condition}`, [param])
+	// nobody may give a number another LID before its rows have moved
+	const lock = sql.dialect === 'postgres' ? ' ORDER BY lid FOR SHARE' : ''
+	const rows = await sql.all(`SELECT lid, pn FROM whatsmeow_lid_map WHERE ${condition}${lock}`, [param])
 	return new Map((rows as { lid: string; pn: string }[]).map(({ lid, pn }) => [pn, lid]))
 }
 
 /** Two rows of one member as one, as each can have keys that are still needed. */
 const mergeRows = (byLid: SqlRow, byPn: SqlRow, logger: ILogger) => {
-	try {
-		const [lidKey, pnKey] = [byLid, byPn].map(row => senderKeyFromGo(row.sender_key as Uint8Array))
-		return senderKeyToGo(mergeSenderKeys(lidKey!, pnKey!))
-	} catch {
-		logger.warn(
-			{ group: byLid.chat_id },
-			'could not read one of two sender keys of a member, keeping the one of the LID'
-		)
-		return byLid.sender_key
-	}
+	const [lidKey, pnKey] = [byLid, byPn].map(row => {
+		try {
+			return senderKeyFromGo(row.sender_key as Uint8Array)
+		} catch {
+			return undefined
+		}
+	})
+	if (lidKey && pnKey) return senderKeyToGo(mergeSenderKeys(lidKey, pnKey))
+	logger.warn({ group: byLid.chat_id }, 'could not read one of two sender keys of a member, keeping the other one')
+	return pnKey ? byPn.sender_key : byLid.sender_key
 }
 
 /** How many addresses are moved at once, as their rows are in memory meanwhile. */

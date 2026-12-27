@@ -402,6 +402,10 @@ describe.each(ALL_DATABASES)('keys in %s', (_, makeDatabase) => {
 			const [byPn, byLid] = [{ secret: randomBytes(32) }, { secret: randomBytes(32) }]
 			await keys.set({ 'message-secret': { [`${GROUP}_${PN}_M`]: byPn } })
 			expect(await getOne(keys, 'message-secret', `${GROUP}_9222@lid_M`)).toEqual(byPn)
+			const dated = { secret: byPn.secret, timestampS: 5, expiresAtS: 9 }
+			await keys.set({ 'message-secret': { [`${GROUP}_${PN}_M`]: dated } })
+			expect(await getOne(keys, 'message-secret', `${GROUP}_9222@lid_M`)).toEqual(dated)
+			await keys.set({ 'message-secret': { [`${GROUP}_${PN}_M`]: byPn } })
 			await keys.set({ 'message-secret': { [`${GROUP}_9222@lid_M`]: byLid } })
 			expect(await keys.get('message-secret', [`${GROUP}_9222@lid_M`, `${GROUP}_${PN}_M`])).toEqual({
 				[`${GROUP}_9222@lid_M`]: byLid,

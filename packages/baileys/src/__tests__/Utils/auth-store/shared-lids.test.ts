@@ -479,6 +479,37 @@ describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 		expect(await alice.repository.lidMapping.getPNForLID(BOB.lid)).toBe(BOB.pn)
 	})
 
+	it('are forgotten by all accounts that are open when one of them saves another', async () => {
+		const [alice, dave] = [await openAccount(store, '111'), await openAccount(store, '444')]
+		await alice.repository.lidMapping.storeLIDPNMappings([BOB])
+		await dave.repository.lidMapping.storeLIDPNMappings([{ pn: BOB.pn, lid: '8222:7@lid' }])
+		expect(await alice.repository.lidMapping.getLIDForPN(BOB.pn)).toBe('8222:7@lid')
+		expect(await alice.repository.lidMapping.getPNForLID(BOB.lid)).toBeNull()
+		await dave.repository.lidMapping.storeLIDPNMappings([{ pn: '333:7@s.whatsapp.net', lid: '8222:7@lid' }])
+		expect(await alice.repository.lidMapping.getPNForLID('8222:7@lid')).toBe('333:7@s.whatsapp.net')
+	})
+
+	it.each([
+		['the LID', '9222_1:7'],
+		['the phone number', '222:7']
+	])('keep the sender key that can be read when the one of %s cannot', async (_, damaged) => {
+		const alice = await openAccount(store, '111')
+		const { toGroup } = await startChat(alice)
+		await alice.close()
+		const copy = (from: string, to: string) =>
+			database.query(
+				`INSERT INTO whatsmeow_sender_keys SELECT our_jid, chat_id, '${to}', sender_key FROM whatsmeow_sender_keys WHERE sender_id = '${from}'`
+			)
+		await copy('222:7', '9222_1:7')
+		await database.query('UPDATE whatsmeow_sender_keys SET sender_key = $1 WHERE sender_id = $2', [
+			Buffer.from('damaged'),
+			damaged
+		])
+		await database.query("INSERT INTO whatsmeow_lid_map (lid, pn) VALUES ('9222', '222')")
+		const again = await openAccount(store, '111')
+		expect(await again.decryptGroup(group, BOB.lid, await toGroup('two'))).toBe('two')
+	})
+
 	it('make one sender key of two', async () => {
 		const alice = await openAccount(store, '111')
 		const { toGroup } = await startChat(alice)
@@ -619,7 +650,9 @@ if (postgres.length) {
 
 			// has the first row and waits for the second
 			const saving = keys.set({ 'lid-mapping': { '222': '8222', '9222_reverse': null, '333': '9333' } })
-			await new Promise(resolve => setTimeout(resolve, 300))
+			const waiting =
+				"SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%whatsmeow_lid_map%'"
+			while (!(await pool.query(waiting)).rows.length) await new Promise(resolve => setTimeout(resolve, 10))
 			// waits for the first, and Postgres ends the transaction that has been waiting for longer
 			await lock('9222')
 			await go.query('COMMIT')

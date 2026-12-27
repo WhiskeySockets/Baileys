@@ -445,3 +445,16 @@ export class LIDMappingStore {
 export const forgetLidPair = (store: LIDMappingStore, pnUser: string, lidUser: string): void => {
 	for (const key of [`pn:${pnUser}`, `lid:${lidUser}`, `failed:${pnUser}`]) store['mappingCache'].del(key)
 }
+
+/**
+ * Drops what the cache of a mapping store says against a pair that was saved, maybe by another account.
+ *
+ * @internal
+ */
+export const keepOnlyLidPair = (store: LIDMappingStore, pnUser: string, lidUser: string): void => {
+	const cache = store['mappingCache']
+	const lid = cache.get(`pn:${pnUser}`)
+	const pn = cache.get(`lid:${lidUser}`)
+	if (lid !== undefined && lid !== lidUser) forgetLidPair(store, pnUser, lid)
+	if (pn !== undefined && pn !== pnUser) forgetLidPair(store, pn, lidUser)
+}

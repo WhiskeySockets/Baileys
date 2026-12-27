@@ -57,7 +57,7 @@ import type { ILogger } from '../Utils/logger'
 import { bytesField, readFields, varintField } from '../Utils/proto-wire'
 import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser, jidDecode, jidEncode, WAJIDDomains } from '../WABinary'
 import { listDevice, mergeSenderKeys } from './lid-layout'
-import { forgetLidPair, LIDMappingStore } from './lid-mapping'
+import { forgetLidPair, keepOnlyLidPair, LIDMappingStore } from './lid-mapping'
 
 /** Resolve before locking so PN and LID operations lock the same storage row. */
 async function resolveSignalAddressId(
@@ -398,7 +398,9 @@ export function makeLibSignalRepository(
 
 	if (layout) {
 		layout.onLid = (pnUser, lidUser) => {
+			keepOnlyLidPair(lidMapping, pnUser, lidUser)
 			const devices = [...(layout.sessions.get(pnUser) ?? [])]
+			if (!devices.length) return
 			// What saved the LID can hold the locks that this waits for. Nobody has used the pair yet, and it can still turn
 			// out to be wrong, so it replaces no session that works.
 			outsideTransactions(auth.keys, () => moveSessions(pnUser, lidUser, devices, true)).catch(error =>

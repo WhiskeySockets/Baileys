@@ -220,6 +220,11 @@ const readNames = async (sql: Sql): Promise<Set<string>> => {
 	return new Set(rows.flatMap(({ name, col }) => [String(name), `${String(name)}.${String(col)}`]))
 }
 
+const missingColumns = (names: Set<string>, tables: Record<string, string>) =>
+	Object.entries(tables).flatMap(([table, definition]) =>
+		columnsOf(definition).flatMap(column => (names.has(`${table}.${column}`) ? [] : [`${table}.${column}`]))
+	)
+
 const refuse = (reason: string) => new Error(`${reason} Baileys has not changed anything in it.`)
 
 /** Throws unless the version, the columns and the upgrades are those of a version known here. */
@@ -249,9 +254,7 @@ const assertKnownSchema = async (sql: Sql, names: Set<string>) => {
 		)
 	}
 
-	const missing = Object.entries(TABLES).flatMap(([table, definition]) =>
-		columnsOf(definition).flatMap(column => (names.has(`${table}.${column}`) ? [] : [`${table}.${column}`]))
-	)
+	const missing = missingColumns(names, TABLES)
 	if (missing.length) {
 		throw refuse(`This database says version ${version} of the whatsmeow schema but lacks ${missing.join(', ')}.`)
 	}
@@ -304,6 +307,9 @@ export const prepareSchema = (db: SqlDatabase): Promise<{ hasKyberState: boolean
 			if (rows.length !== 1 || Number(rows[0]!.version) !== OWN_VERSION) {
 				throw refuse('The Baileys tables in this database are from another version of Baileys. Update Baileys.')
 			}
+
+			const missing = missingColumns(names, OWN_TABLES)
+			if (missing.length) throw refuse(`This database lacks ${missing.join(', ')}, which Baileys had made.`)
 		}
 
 		const hasWhatsmeowTables = exists(TABLES)

@@ -1,4 +1,4 @@
-import { expect } from '@jest/globals'
+import { strictEqual } from 'assert'
 import { type ChildProcess, spawn, spawnSync } from 'child_process'
 import { randomBytes } from 'crypto'
 import { mkdtempSync, rmSync } from 'fs'
@@ -133,7 +133,7 @@ export const runReceiver = async (
 	const lines: { statement?: string }[] = []
 	output.on('line', line => lines.push(JSON.parse(line)))
 	await exited
-	expect(lines).toHaveLength(1)
+	strictEqual(lines.length, 1)
 	return lines[0]!.statement
 }
 

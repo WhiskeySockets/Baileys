@@ -157,6 +157,12 @@ describe.each(ALL_DATABASES)('the tables in %s', (_, makeDatabase) => {
 			await run('DROP TABLE baileys_sql_version')
 			await expect(database.openStore()).rejects.toThrow('from another version of Baileys')
 		})
+
+		it('when a backup brought back only some of its own', async () => {
+			await open()
+			await run('DROP TABLE baileys_sql_keys')
+			await expect(database.openStore()).rejects.toThrow('lacks baileys_sql_keys.our_jid')
+		})
 	})
 
 	it('of a file that exists keep the journal mode it has', async () => {

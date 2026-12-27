@@ -285,8 +285,9 @@ export type LidLayout = {
 	/** The devices with sender keys there, as `<phone number>.<device>`. Some may have none any more. */
 	readonly senderKeys: Set<string>
 	/**
-	 * Set by the socket. The store calls it when the LID of a phone number in `sessions` was saved, by any account. The
-	 * socket then moves these sessions at once, so that another library finds them even if this process stops.
+	 * Set by the socket. The store calls it when the LID of a phone number was saved, by any account that is open. The
+	 * socket then forgets an earlier LID, and moves the sessions in `sessions` at once, so that another library finds
+	 * them even if this process stops.
 	 */
 	onLid?: (pnUser: string, lidUser: string) => void
 }

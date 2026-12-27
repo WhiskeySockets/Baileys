@@ -213,6 +213,13 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		})
 	})
 
+	it('that are not paired refuse to be cleared once they are closed', async () => {
+		const { state, close } = await (await open()).account('new')
+		await expect(state.keys.clear!()).resolves.toBeUndefined()
+		await close()
+		await expect(state.keys.clear!()).rejects.toThrow('closed')
+	})
+
 	it('open by their name and by their JID', async () => {
 		const store = await open()
 		const { state } = await openPaired(store)

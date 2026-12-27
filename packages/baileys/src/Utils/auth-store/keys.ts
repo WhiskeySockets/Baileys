@@ -726,11 +726,12 @@ const messageSecret: KeyTable<'message-secret'> = {
 			const withOthers = (jids: string[]) => [...new Set(jids.flatMap(jid => [jid, others.get(jid) ?? jid]))]
 			if (others.size) {
 				const secrets = await select(withOthers(chats), withOthers(senders), messages)
+				const extras = await readOwn<SecretExtras>(sql, owner.jid, 'message-secret', [...secrets.keys()])
 				for (const [id, [chat, sender, message]] of missing) {
-					const secret = withOthers([chat])
-						.flatMap(chat => withOthers([sender]).map(sender => secrets.get(secretId([chat, sender, message]))))
-						.find(Boolean)
-					if (secret) found.set(id, { ...stored.get(id), secret })
+					const savedAs = withOthers([chat])
+						.flatMap(chat => withOthers([sender]).map(sender => secretId([chat, sender, message])))
+						.find(other => secrets.has(other))
+					if (savedAs) found.set(id, { ...extras.get(savedAs), secret: secrets.get(savedAs)! })
 				}
 			}
 		}
