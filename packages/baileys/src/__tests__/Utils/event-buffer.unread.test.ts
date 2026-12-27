@@ -13,8 +13,9 @@ const run = (steps: Step[], isBuffered: boolean) => {
 	const updates: (number | null | undefined)[] = []
 	let appCount = 7
 	ev.on('chats.update', chats => {
-		for (const { id, unreadCount } of chats) {
-			expect(id).toBe(CHAT)
+		// apps can write all entries of an event at once, so a chat must not be in it twice
+		expect(chats).toHaveLength(1)
+		for (const { unreadCount } of chats) {
 			updates.push(unreadCount)
 			if (typeof unreadCount !== 'number') continue
 			appCount = unreadCount > 0 ? Math.max(appCount, 0) + unreadCount : unreadCount
@@ -72,27 +73,72 @@ describe('the unread count of a chat in one flush', () => {
 		expect(run(['message', { receiptFor: 0 }], true).updates).toEqual([undefined])
 	})
 
-	it('keeps the other changes of the chat with the last entry', () => {
-		const ev = makeEventBuffer(P({ level: 'silent' }))
-		const seen: BaileysEventMap['chats.update'][] = []
-		ev.on('chats.update', chats => seen.push(chats))
-		ev.buffer()
-		ev.emit('chats.update', [{ id: CHAT, unreadCount: 2, archived: true }])
-		ev.emit('chats.update', [{ id: CHAT, unreadCount: 0 }])
-		ev.emit('chats.update', [{ id: CHAT, unreadCount: 1, conversationTimestamp: 5 }])
-		ev.flush()
-		expect(seen).toEqual([
-			[
-				{ id: CHAT, unreadCount: 0 },
-				{ id: CHAT, unreadCount: 1, archived: true, conversationTimestamp: 5 }
-			]
-		])
+	describe('with a read and messages after it', () => {
+		const OTHER = '456@s.whatsapp.net'
+		const message = (id: string) => ({ key: keyOf(id), message: { conversation: id }, messageTimestamp: 1 })
+		const fill = (ev: ReturnType<typeof makeEventBuffer>) => {
+			ev.buffer()
+			ev.emit('messages.upsert', { messages: [message('M1')], type: 'notify' })
+			ev.emit('chats.update', [{ id: CHAT, unreadCount: 1, archived: true }])
+			ev.emit('chats.update', [{ id: CHAT, unreadCount: 0 }])
+			ev.emit('messages.upsert', { messages: [message('M2')], type: 'notify' })
+			ev.emit('chats.update', [{ id: CHAT, unreadCount: 1, conversationTimestamp: 5 }])
+			ev.emit('chats.update', [{ id: OTHER, unreadCount: 0 }])
+		}
 
-		// the next flush starts anew
-		ev.buffer()
-		ev.emit('chats.update', [{ id: CHAT, unreadCount: 1 }])
-		ev.flush()
-		expect(seen[1]).toEqual([{ id: CHAT, unreadCount: 1 }])
+		const read = [{ id: CHAT, unreadCount: 0 }]
+		const changes = [
+			{ id: CHAT, unreadCount: 1, archived: true, conversationTimestamp: 5 },
+			{ id: OTHER, unreadCount: 0 }
+		]
+		const messages = { messages: [message('M1'), message('M2')], type: 'notify' }
+
+		it('goes to ev.process as an event with the read, then one with everything else', () => {
+			const ev = makeEventBuffer(P({ level: 'silent' }))
+			const events: Partial<BaileysEventMap>[] = []
+			ev.process(event => void events.push(event))
+			fill(ev)
+			ev.flush()
+			expect(events).toEqual([{ 'chats.update': read }, { 'chats.update': changes, 'messages.upsert': messages }])
+		})
+
+		it('goes to ev.on in the same order', () => {
+			const ev = makeEventBuffer(P({ level: 'silent' }))
+			const events: unknown[] = []
+			ev.on('messages.upsert', upsert => events.push(upsert))
+			ev.on('chats.update', chats => events.push(chats))
+			fill(ev)
+			ev.flush()
+			expect(events).toEqual([read, changes, messages])
+		})
+
+		it('loses nothing when a listener of the read buffers and flushes', () => {
+			const ev = makeEventBuffer(P({ level: 'silent' }))
+			const events: unknown[] = []
+			ev.on('messages.upsert', upsert => events.push(upsert))
+			ev.on('chats.update', chats => {
+				events.push(chats)
+				if (events.length > 1) return
+				ev.buffer()
+				ev.emit('chats.update', [{ id: OTHER, unreadCount: 1 }])
+				ev.flush()
+			})
+			fill(ev)
+			ev.flush()
+			expect(events).toEqual([read, [{ id: OTHER, unreadCount: 1 }], changes, messages])
+		})
+
+		it('starts anew with the next flush', () => {
+			const ev = makeEventBuffer(P({ level: 'silent' }))
+			const seen: BaileysEventMap['chats.update'][] = []
+			fill(ev)
+			ev.flush()
+			ev.on('chats.update', chats => seen.push(chats))
+			ev.buffer()
+			ev.emit('chats.update', [{ id: CHAT, unreadCount: 1 }])
+			ev.flush()
+			expect(seen).toEqual([[{ id: CHAT, unreadCount: 1 }]])
+		})
 	})
 
 	it.each([

@@ -235,7 +235,13 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		const pendingSeparateUpdates = separateUpdates
 		separateUpdates = []
 
-		const consolidatedData = consolidateEvents(data, readChats, pendingSeparateUpdates)
+		// A count above 0 adds to the one the app has, so a read goes out before the messages that came after it
+		const reads: ChatUpdate[] = []
+		for (const id of readChats.keys()) {
+			if ((data.chatUpdates[id]?.unreadCount ?? 0) > 0) reads.push({ id, unreadCount: 0 })
+		}
+
+		const consolidatedData = consolidateEvents(data, pendingSeparateUpdates)
 
 		// Swap `data` to the new (empty) buffer BEFORE invoking the
 		// synchronous `ev.emit`. EventEmitter listeners run synchronously
@@ -247,6 +253,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		absorbedMessageChanges = new Map()
 		readChats = new Map()
 		recoveredMessages = new Map()
+
+		if (reads.length) ev.emit('event', { 'chats.update': reads })
 
 		if (Object.keys(consolidatedData).length) {
 			ev.emit('event', consolidatedData)
@@ -1057,11 +1065,7 @@ function append<E extends BufferableEvent>(
 	}
 }
 
-function consolidateEvents(
-	data: BufferedEventData,
-	readChats: ReadChats,
-	separateUpdates: BaileysEventMap['messages.update'] = []
-) {
+function consolidateEvents(data: BufferedEventData, separateUpdates: BaileysEventMap['messages.update'] = []) {
 	const map: BaileysEventData = {}
 
 	if (!data.historySets.empty) {
@@ -1092,14 +1096,7 @@ function consolidateEvents(
 		map['chats.upsert'] = chatUpsertList
 	}
 
-	let chatUpdateList = Object.values(data.chatUpdates)
-	if (readChats.size) {
-		// A count above 0 adds to the one the app has, so the read goes out before the messages that came after it
-		chatUpdateList = chatUpdateList.flatMap(update =>
-			update.unreadCount! > 0 && readChats.has(update.id!) ? [{ id: update.id, unreadCount: 0 }, update] : [update]
-		)
-	}
-
+	const chatUpdateList = Object.values(data.chatUpdates)
 	if (chatUpdateList.length) {
 		map['chats.update'] = chatUpdateList
 	}
