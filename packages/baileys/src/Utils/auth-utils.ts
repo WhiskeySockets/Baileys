@@ -366,7 +366,7 @@ export const addTransactionCapability = (
 
 		for (let attempt = 0; attempt < maxCommitRetries; attempt++) {
 			try {
-				await watch('set', Object.keys(mutations), save(state, mutations))
+				await watch('set', Object.keys(mutations), save(state, mutations, attempt > 0))
 				logger.trace({ mutationCount: Object.keys(mutations).length }, 'committed transaction')
 				return
 			} catch (error) {

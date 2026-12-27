@@ -109,6 +109,53 @@ describe('saves of one moment in joinSaves', () => {
 		expect([...rows.keys()]).toEqual(['session/a', 'session/c'])
 	})
 
+	it('wait for a locked database once, and are tried again together', async () => {
+		const { store, sets, control, rows } = makeStore()
+		control.save = async () => {
+			if (sets.length < 2) throw new Error('database is locked')
+		}
+
+		const keys = withTransactions(canJoinSaves(store))
+		await joinSaves(() => Promise.all(['a', 'b', 'c'].map(id => saveSession(keys, id))))
+		expect(sets).toEqual([
+			['a', 'b', 'c'],
+			['a', 'b', 'c']
+		])
+		expect([...rows.keys()]).toEqual(['session/a', 'session/b', 'session/c'])
+	})
+
+	it('fail together if the database stays locked', async () => {
+		const { store, sets, control } = makeStore()
+		control.save = async () => {
+			throw new Error('database is locked')
+		}
+
+		const keys = withTransactions(canJoinSaves(store))
+		const results = await joinSaves(() => Promise.allSettled(['a', 'b'].map(id => saveSession(keys, id))))
+		expect(results.map(({ status }) => status)).toEqual(['rejected', 'rejected'])
+		expect(sets).toEqual([
+			['a', 'b'],
+			['a', 'b']
+		])
+	})
+
+	it('wait only once, too, if the database gets locked while they are made one by one', async () => {
+		const { store, sets, control, rows } = makeStore()
+		control.save = async data => {
+			const ids = idsOf(data)
+			if (sets.length === 3) throw new Error('database is locked')
+			if (ids.length > 1 && ids.includes('bad')) throw new Error('refused')
+		}
+
+		const keys = withTransactions(canJoinSaves(store))
+		await joinSaves(() => Promise.all(['a', 'b', 'c', 'bad'].map(id => saveSession(keys, id)))).catch(() => {})
+		expect(sets.slice(0, 3)).toEqual([['a', 'b', 'c', 'bad'], ['a'], ['b']])
+		// the others were not tried while it was locked
+		expect(sets[3]).toEqual(['b', 'c', 'bad'])
+		await nextEvent()
+		expect([...rows.keys()].sort()).toEqual(['session/a', 'session/b', 'session/bad', 'session/c'])
+	})
+
 	it('have as many tries each as without joining if every one fails', async () => {
 		const attempts = async (mark: boolean) => {
 			const { store, sets, control } = makeStore()
