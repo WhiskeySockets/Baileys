@@ -108,7 +108,7 @@ With `autoConnect: false`, the `reconnect` option decides what happens after a d
 - `loggedOut` (401), `forbidden` (403), `multideviceMismatch` (411) and `connectionReplaced` (440): stop
 - a close from `disconnect()` or `logout()`: stop
 - the account is not paired yet, for example the QR codes ran out: stop
-- anything else: wait 1 s, 2 s, 4 s and so on, up to 30 s, plus up to 250 ms of jitter
+- anything else: wait 1 s, 2 s, 4 s and so on, up to 30 s, plus up to 250 ms of jitter. If the connection is lost (408 or 428) after it was open for 10 s or longer, the first attempt does not wait that 1 s
 
 A custom policy gets a `ReconnectContext`:
 
@@ -120,7 +120,7 @@ const sock = makeWASocket({
   autoConnect: false,
   reconnect: ctx => {
     // ctx.error, ctx.statusCode, ctx.initiatedBy ('local' | 'server' | 'transport'),
-    // ctx.attempt (1 for the first retry), ctx.isLoggedIn
+    // ctx.attempt (1 for the first retry), ctx.isLoggedIn, ctx.openForMs
     if (ctx.statusCode === DisconnectReason.unavailableService) return 60_000
     return defaultReconnectPolicy(ctx)
   }

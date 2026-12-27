@@ -434,6 +434,8 @@ export type ReconnectContext = {
 	attempt: number
 	/** Whether the account is paired (`creds.me` is set). */
 	isLoggedIn: boolean
+	/** How long the connection was open in ms. Not set if it closed before it opened. */
+	openForMs?: number
 }
 
 /** Returns the delay in ms before reconnecting, or `false` to stay disconnected. */

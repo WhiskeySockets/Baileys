@@ -270,6 +270,57 @@ describe('autoConnect: false', () => {
 		}
 	})
 
+	describe('after a connection that was open for 10 seconds', () => {
+		afterEach(() => {
+			jest.restoreAllMocks()
+		})
+
+		/** opens a connection and lets `openForMs` pass on the clock */
+		const openFor = async (openForMs: number) => {
+			jest.spyOn(Math, 'random').mockReturnValue(0)
+			const context = await setup({ autoConnect: false })
+			const opened = context.sock.connect()
+			context.loginSucceeds()
+			await opened
+			const now = Date.now()
+			jest.spyOn(Date, 'now').mockReturnValue(now + openForMs)
+			return context
+		}
+
+		it('reconnects at once when it is lost, but waits if that fails', async () => {
+			const { sock, ws, teardown } = await openFor(10_000)
+			try {
+				ws.drop()
+				await tick(50)
+				expect(ws.connects).toBe(2)
+
+				// this one never opened
+				ws.drop()
+				await tick(50)
+				expect(ws.connects).toBe(2)
+				expect(sock.status).toBe('reconnecting')
+			} finally {
+				await teardown()
+			}
+		})
+
+		it.each([
+			['the server ended it with an error', 10_000, '503'],
+			['it was lost earlier', 9_000, undefined]
+		])('waits as before when %s', async (_name, openForMs, code) => {
+			const { sock, ws, teardown } = await openFor(openForMs)
+			try {
+				if (code) ws.emit('CB:stream:error', { tag: 'stream:error', attrs: { code } })
+				else ws.drop()
+				await tick(50)
+				expect(ws.connects).toBe(1)
+				expect(sock.status).toBe('reconnecting')
+			} finally {
+				await teardown()
+			}
+		})
+	})
+
 	it('says why the login was refused before it says that the connection closed', async () => {
 		const { sock, ws, updates, teardown } = await setup({ autoConnect: false })
 		try {
@@ -499,6 +550,23 @@ describe('defaultReconnectPolicy', () => {
 	it('stops after a local close and before pairing', () => {
 		expect(defaultReconnectPolicy({ ...base, statusCode: 428, initiatedBy: 'local' })).toBe(false)
 		expect(defaultReconnectPolicy({ ...base, statusCode: 408, isLoggedIn: false })).toBe(false)
+	})
+
+	it.each([408, 428])('skips only the first wait when a connection is lost (%s) that was open for 10 s', statusCode => {
+		const delay = (attempt: number, openForMs?: number) =>
+			defaultReconnectPolicy({ ...base, statusCode, attempt, openForMs }) as number
+		expect(delay(1, 10_000)).toBeLessThan(250)
+		expect(delay(1, 9_999)).toBeGreaterThanOrEqual(1000)
+		expect(delay(1)).toBeGreaterThanOrEqual(1000)
+		expect(delay(2, 10_000)).toBeGreaterThanOrEqual(2000)
+	})
+
+	it('waits after any other error, however long the connection was open', () => {
+		for (const statusCode of [undefined, 500, 503]) {
+			expect(defaultReconnectPolicy({ ...base, statusCode, openForMs: 60_000 })).toBeGreaterThanOrEqual(1000)
+		}
+
+		expect(defaultReconnectPolicy({ ...base, statusCode: DisconnectReason.loggedOut, openForMs: 60_000 })).toBe(false)
 	})
 
 	it('backs off exponentially up to 30 s', () => {
