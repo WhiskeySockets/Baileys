@@ -242,7 +242,7 @@ describe('messages that waited for a reconnect', () => {
 
 	describe('that are still being handled when the server is done', () => {
 		/** Lets the messages finish after the server is done, and lists what the app got a few turns of the event loop later */
-		const finishLate = async (count: number, accountSyncCounter: number, prepare = (_: Setup) => {}) => {
+		const finishLate = async (count: number, accountSyncCounter: number, prepare?: (setup: Setup) => void) => {
 			const test = await setup(accountSyncCounter)
 			const { sock, ws, receive, teardown } = test
 			const seen: string[][] = []
@@ -261,7 +261,7 @@ describe('messages that waited for a reconnect', () => {
 				ws.emit('CB:ib,,offline', { tag: 'ib', attrs: {}, content: [{ tag: 'offline', attrs: { count: `${count}` } }] })
 				// past the flush that belongs to the end of the catch-up
 				await new Promise(resolve => setTimeout(resolve, 20))
-				prepare(test)
+				prepare?.(test)
 				letGo()
 				await until(() => test.decrypted.length === count)
 				for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve))
