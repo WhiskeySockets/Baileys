@@ -1,4 +1,3 @@
-import { SenderKeyRecord } from 'baileys-core'
 import { isLegacySessionRecord } from 'libsignal/session-format'
 import { proto } from 'protococktail'
 import { importOpenLegacyRow, normalizeStoredSenderKey } from '../../Signal/libsignal'
@@ -357,6 +356,25 @@ const preKey = sharedTable('pre-key', {
 
 const SENDER_KEY_ID = /^(.+)::([^:]+)::(0|[1-9]\d*)$/s
 
+/** Older stores keep the same states as JSON, newest last. The core's standalone decoder accepts only protobuf. */
+const legacySenderKey = (stored: Uint8Array) => {
+	try {
+		const states: unknown = JSON.parse(Buffer.from(stored).toString(), (key, value) => {
+			// Plain JSON.stringify (including bare arrays from 6.x) uses byte arrays, BufferJSON uses base64.
+			if (value?.type === 'Buffer' && Array.isArray(value.data)) return Buffer.from(value.data)
+			return BufferJSON.reviver(key, value)
+		})
+		if (Array.isArray(states)) {
+			const record = proto.SenderKeyRecordStructure.fromObject({ senderKeyStates: states.reverse() })
+			return proto.SenderKeyRecordStructure.encode(record).finish()
+		}
+	} catch {
+		// A JSON parser's error can quote the record.
+	}
+
+	throw new Error('Could not read a legacy sender key')
+}
+
 const senderKey = sharedTable('sender-key', {
 	table: 'whatsmeow_sender_keys',
 	account: 'our_jid',
@@ -373,14 +391,7 @@ const senderKey = sharedTable('sender-key', {
 	decode: row => senderKeyFromGo(bytesOf(row.sender_key)),
 	encode: value => {
 		const stored = normalizeStoredSenderKey(value)
-		// The native record starts with the tag of its first field, the JSON of 6.x with a bracket.
-		if (stored[0] !== 0x5b && stored[0] !== 0x7b) return [senderKeyToGo(stored)]
-		const record = SenderKeyRecord.deserialize(stored)
-		try {
-			return [senderKeyToGo(record.serialize())]
-		} finally {
-			record.free()
-		}
+		return [senderKeyToGo(stored[0] === 0x5b ? legacySenderKey(stored) : stored)]
 	},
 	listedIn: 'senderKeys'
 })
