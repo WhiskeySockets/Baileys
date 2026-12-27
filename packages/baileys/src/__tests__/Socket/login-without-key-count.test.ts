@@ -86,9 +86,14 @@ const makeServer = () => ({
 	backlog: [] as BinaryNode[],
 	/** requests that get no answer */
 	silent: new Set<string>(),
+	/** requests that are refused, with the code */
+	fails: new Map<string, string>(),
+	/** 32 for a server that also covers post-quantum keys */
+	hashLength: 20,
 	/** drops the connection right after `success` */
 	drops: false,
-	refusesUploads: false
+	/** how long it takes to answer a request, in ms */
+	delay: 0
 })
 
 type Disk = Map<string, KeyPair>
@@ -104,7 +109,9 @@ const start = (
 	server: ReturnType<typeof makeServer>,
 	stored: AuthenticationCreds,
 	disk: Disk,
-	config: Partial<Parameters<typeof makeWASocket>[0]> = {}
+	config: Partial<Parameters<typeof makeWASocket>[0]> = {},
+	/** adds the listeners of the app */
+	listen: (sock: ReturnType<typeof makeWASocket>) => void = sock => sock.ev.on('messages.upsert', () => {})
 ) => {
 	const creds = { ...stored }
 	const keys = {
@@ -126,6 +133,7 @@ const start = (
 		transactionOpts: { maxCommitRetries: 1, delayBetweenTriesMs: 1 },
 		...config
 	})
+	listen(sock)
 	const ws = sock.ws as unknown as FakeSocketClient
 	/** what the server got and what the app saw, in order */
 	const log: string[] = []
@@ -154,7 +162,7 @@ const start = (
 				{ tag: 'identity', attrs: {}, content: creds.signedIdentityKey.public },
 				xmppSignedPreKey(creds.signedPreKey),
 				{ tag: 'list', attrs: {}, content: list },
-				{ tag: 'hash', attrs: {}, content: hash.digest() }
+				{ tag: 'hash', attrs: {}, content: Buffer.concat([hash.digest()], server.hashLength) }
 			]
 		}
 	}
@@ -167,8 +175,9 @@ const start = (
 		const answer = (type: string, ...content: BinaryNode[]) =>
 			deliver({ tag: 'iq', attrs: { id: node.attrs.id!, type, from: S_WHATSAPP_NET }, content })
 		const refuse = (code: string) => answer('error', { tag: 'error', attrs: { code, text: 'no' } })
+		const code = server.fails.get(request)
+		if (code) return refuse(code)
 		if (request === 'registration') {
-			if (server.refusesUploads) return refuse('500')
 			server.keys ??= new Map()
 			for (const key of getBinaryNodeChildren(getBinaryNodeChild(node, 'list'), 'key')) {
 				server.keys.set(readId(getBinaryNodeChild(key, 'id')!), getBinaryNodeChild(key, 'value')!.content as Uint8Array)
@@ -207,7 +216,7 @@ const start = (
 			const { payload } = proto.HandshakeMessage.decode(data).clientFinish!
 			setTimeout(() => onLogin(proto.ClientPayload.decode(payload!)), 2)
 		} else {
-			void decodeBinaryNode(Buffer.from(data)).then(node => setImmediate(onNode, node))
+			void decodeBinaryNode(Buffer.from(data)).then(node => setTimeout(onNode, server.delay, node))
 		}
 	}
 
@@ -272,6 +281,19 @@ describe('a login after the server confirmed the keys', () => {
 
 		const next = await login(server, asking.creds, disk)
 		expect(next.logins).toEqual([false])
+		expect(keyRequests(next.log)).toEqual([])
+	})
+
+	it('does not ask again after an earlier release made keys that were not confirmed, if the server has enough', async () => {
+		const { server, disk, creds } = await usedAccount()
+		creds.nextPreKeyId += 5
+		disk.set(String(creds.nextPreKeyId - 1), creds.noiseKey)
+
+		const asking = await login(server, creds, disk)
+		expect(keyRequests(asking.log)).toEqual(['count', 'active'])
+		await asking.stop()
+
+		const next = await login(server, asking.creds, disk)
 		expect(keyRequests(next.log)).toEqual([])
 	})
 
@@ -352,6 +374,57 @@ describe('a login that has something to do first', () => {
 	})
 })
 
+describe('a login before the app listens for messages', () => {
+	const post = (id: string) => ({
+		tag: 'message',
+		attrs: {
+			from: '120363000000000001@newsletter',
+			id,
+			t: '1700000000',
+			type: 'text',
+			server_id: `10${id}`,
+			offline: '0'
+		},
+		content: [{ tag: 'plaintext', attrs: {}, content: proto.Message.encode({ conversation: id }).finish() }]
+	})
+	const backlog = [post('1'), post('2'), { tag: 'ib', attrs: {}, content: [{ tag: 'offline', attrs: { count: '2' } }] }]
+	type Sock = ReturnType<typeof start>['sock']
+	const later: [string, (sock: Sock, add: () => void) => void][] = [
+		['while the login runs', (_, add) => setTimeout(add, 50)],
+		[
+			'in the turn after `open`',
+			(sock, add) => sock.ev.on('connection.update', ({ connection }) => connection === 'open' && setImmediate(add))
+		],
+		['after `connect()`', (sock, add) => void sock.connect().then(add)]
+	]
+
+	it.each(later)('is passive, so a listener added %s misses nothing', async (when, addLater) => {
+		const { server, disk, creds } = await usedAccount()
+		server.backlog = backlog
+		server.delay = 40
+		// the first login after pairing holds the events back until the history is there
+		creds.accountSyncCounter = 1
+		const got: string[] = []
+		const add = (sock: Sock) => () =>
+			sock.ev.on('messages.upsert', ({ messages }) => got.push(...messages.map(({ key }) => key.id!)))
+		const config = when.includes('connect') ? { autoConnect: false, reconnect: false as const } : {}
+		const next = start(server, creds, disk, config, sock => addLater(sock, add(sock)))
+		await waitFor(next.isOpen)
+		// events can be held back for 100 ms
+		await pause(150)
+
+		expect(got).toEqual(['1', '2'])
+		expect(next.logins).toEqual([true])
+	})
+
+	it('is not passive if the app takes all events with `process()`', async () => {
+		const { server, disk, creds } = await usedAccount()
+		const next = start(server, creds, disk, {}, sock => sock.ev.process(() => {}))
+		await waitFor(next.isOpen)
+		expect(next.logins).toEqual([false])
+	})
+})
+
 describe('the keys on the server, without asking for their number', () => {
 	it.each([
 		['has no keys', (server: ReturnType<typeof makeServer>) => server.keys!.clear()],
@@ -409,17 +482,46 @@ describe('the keys on the server, without asking for their number', () => {
 		expect(keyRequests(last.log)).toEqual([])
 	})
 
+	it.each([
+		['the comparison fails', { fails: '500' }],
+		['the comparison is refused for now', { fails: '429' }],
+		['the comparison gets no answer', { silent: true }],
+		['the keys were repaired an hour ago and differ again', { repaired: true, foreign: true }],
+		['the keys were repaired an hour ago and the device is unknown', { repaired: true, unknown: true }],
+		['the hash also covers post-quantum keys', { hashLength: 32 }]
+	] as [string, { [what: string]: string | number | boolean }][])(
+		'are uploaded after the login if %s',
+		async (_, what) => {
+			const { server, disk, creds } = await usedAccount()
+			server.keys!.clear()
+			if (what.fails) server.fails.set('digest', String(what.fails))
+			if (what.silent) server.silent.add('digest')
+			if (what.hashLength) server.hashLength = Number(what.hashLength)
+			if (what.foreign) server.keys!.set(500, creds.signedPreKey.keyPair.public)
+			if (what.unknown) server.keys = undefined
+			if (what.repaired) creds.lastPreKeyRepairTimestamp = Math.floor(Date.now() / 1000) - 3600
+
+			const next = await login(server, creds, disk, { defaultQueryTimeoutMs: 100 })
+			await waitFor(() => next.log.includes('registration'))
+			await pause(20)
+
+			expect(next.logins).toEqual([false])
+			expect(keyRequests(next.log)).toEqual(['count', 'registration'])
+			expect(server.keys!.size).toBeGreaterThanOrEqual(BATCH)
+		}
+	)
+
 	it('are asked for again by the next login if an upload after `open` fails', async () => {
 		const { server, disk, creds } = await usedAccount()
 		server.keys!.clear()
-		server.refusesUploads = true
+		server.fails.set('registration', '500')
 		const failing = await login(server, creds, disk)
 		await waitFor(() => failing.log.includes('registration'))
 		await failing.stop()
 		// ten minutes later
 		failing.creds.pendingPreKeyUpload = { sentAt: 0 }
 
-		server.refusesUploads = false
+		server.fails.clear()
 		const next = await login(server, failing.creds, disk)
 		expect(next.logins).toEqual([true])
 		expect(server.keys!.size).toBe(BATCH)

@@ -16,6 +16,7 @@ import type {
 import { WAMessageStatus } from '../Types'
 import { getKeyAuthor, toNumber, trimUndefined, unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
+import { innerEmitters } from './message-listeners'
 import {
 	updateMessageWithEventResponse,
 	updateMessageWithPollUpdate,
@@ -254,7 +255,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		return true
 	}
 
-	return {
+	const buffered: BaileysBufferableEventEmitter = {
 		process(handler) {
 			const listener = async (map: BaileysEventData) => {
 				await handler(map)
@@ -465,6 +466,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			logger.debug('Event buffer destroyed')
 		}
 	}
+	innerEmitters.set(buffered, ev)
+	return buffered
 }
 
 const pastParticipantKey = (p: proto.IPastParticipant) => `${p.userJid || ''}:${p.leaveTs || ''}:${p.leaveReason || ''}`

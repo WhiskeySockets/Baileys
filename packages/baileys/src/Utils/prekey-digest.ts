@@ -164,43 +164,34 @@ export const makePreKeyDigestCheck = ({
 	const check = async (connection: number | undefined): Promise<void> => {
 		const { signedPreKey } = creds
 		const isCurrent = () => connection === getConnection() && creds.signedPreKey === signedPreKey
-		/** whether there is something to repair, now that `compare` has returned */
-		const needsRepair = (result: Awaited<ReturnType<typeof compare>>) => {
+		// Most logins don't ask for the number of keys, so this does if the comparison can't tell or may not repair now. A
+		// request of the server for more can have been missed, and an old copy of the credentials can say that it has keys.
+		const refill = async () => {
+			if (connection === getConnection()) await refillPreKeys()
+		}
+
+		/** what has to be repaired now, if anything */
+		const findDifference = async () => {
+			const result = await compare().catch(async err => {
+				await refill()
+				throw err
+			})
 			if (result === 'ok' || result === 'unsupported') {
 				logger.debug({ result }, 'checked the keys on the server')
-				return false
-			}
-
-			if (!isCurrent()) {
-				logger.debug({ result }, 'the connection or the signed key changed during the check of the keys')
-				return false
+				return
 			}
 
 			const elapsed = cooldown()
-			if (elapsed !== undefined) {
-				logger.warn({ result, elapsed }, 'keys on the server do not match again, waiting before the next upload')
-				return false
-			}
+			if (result !== 'few' && isCurrent() && elapsed === undefined) return result
 
-			return true
+			logger.warn({ result, elapsed }, 'keys on the server are few or do not match, but are not repaired now')
+			await refill()
 		}
 
-		let result = await compare()
-		// Most logins don't ask for the number of keys. This finds out if a request of the server for more was missed, or if
-		// the credentials are an old copy that says the server has keys.
-		if (result === 'few') {
-			logger.info('the server has few keys left, uploading more')
-			if (connection === getConnection()) await refillPreKeys()
-			return
-		}
-
-		if (!needsRepair(result)) return
-
-		if (result !== 'not-found') {
-			// a message can use up a listed key before we read it, so only a second difference counts
-			result = await compare()
-			if (!needsRepair(result)) return
-		}
+		let result = await findDifference()
+		// a message can use up a listed key before we read it, so only a second difference counts
+		if (result && result !== 'not-found') result = await findDifference()
+		if (!result) return
 
 		logger.warn({ result }, 'keys on the server do not match, uploading new ones')
 		await repairPreKeys(() => isCurrent() && cooldown() === undefined)

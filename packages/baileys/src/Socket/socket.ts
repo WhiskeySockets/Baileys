@@ -57,6 +57,7 @@ import {
 import { LiveMap } from '../Utils/live-map'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
+import { hasMessageListener } from '../Utils/message-listeners'
 import {
 	getPreKeyUploadWait,
 	makePreKeyDigestCheck,
@@ -912,8 +913,9 @@ export const makeSocket = (config: SocketConfig) => {
 			logger.info({ node }, 'not logged in, attempting registration...')
 		} else {
 			node = generateLoginNode(creds.me.id, config)
-			// WAWebRegisterPassiveTasks: only a login that has keys to upload is passive, and it goes by what was stored
-			isPassiveLogin = node.passive = !isPreKeyUploadConfirmed()
+			// WAWebRegisterPassiveTasks: a login that has keys to upload is passive, and it goes by what was stored.
+			// It also is if nothing listens for messages yet: one that comes before its listener is lost to the app.
+			isPassiveLogin = node.passive = !isPreKeyUploadConfirmed() || !hasMessageListener(ev)
 			logger.info({ node }, 'logging in...')
 		}
 
@@ -1138,7 +1140,10 @@ export const makeSocket = (config: SocketConfig) => {
 		logger,
 		query,
 		repairPreKeys,
-		refillPreKeys: () => uploadPreKeysToServerIfRequired(),
+		// a passive login has just asked for the count
+		refillPreKeys: async () => {
+			if (!isPassiveLogin) await uploadPreKeysToServerIfRequired()
+		},
 		getConnection: currentConnection
 	})
 

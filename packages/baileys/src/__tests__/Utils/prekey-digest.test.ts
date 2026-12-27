@@ -144,6 +144,17 @@ describe('pre-key digest check', () => {
 		expect(refillPreKeys).not.toHaveBeenCalled()
 	})
 
+	it('asks for the number of keys if the second comparison fails', async () => {
+		const { make, answer, digest, query, replace, repairPreKeys, refillPreKeys } = setup()
+		answer(replace(digest(), 'hash', Buffer.alloc(20)))
+		query.mockRejectedValueOnce(new Boom('no', { data: 503 }))
+
+		await expect(make()()).rejects.toMatchObject({ data: 503 })
+
+		expect(refillPreKeys).toHaveBeenCalledTimes(1)
+		expect(repairPreKeys).not.toHaveBeenCalled()
+	})
+
 	it('finds a key that was lost after an earlier match', async () => {
 		const { make, answer, digest, preKeys, repairPreKeys } = setup()
 		const check = make()

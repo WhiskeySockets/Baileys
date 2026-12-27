@@ -456,10 +456,14 @@ describe('pre-key uploads across connections', () => {
 		expect(a.server.uploads).toEqual([idsFrom(1), idsFrom(1 + BATCH), idsFrom(1 + 2 * BATCH)])
 	})
 
-	it('changes nothing when a login check ends after its connection, as another socket may use the store by now', async () => {
+	it.each([
+		['a request', {}],
+		['nothing stored', undefined]
+	])('changes nothing when a login check ends after its connection, with %s', async (_, pendingPreKeyUpload) => {
+		// another socket may use the store by now
 		const read = gate()
 		let isReading = false
-		const range = { nextPreKeyId: 1 + BATCH, firstUnuploadedPreKeyId: 1, pendingPreKeyUpload: {} }
+		const range = { nextPreKeyId: 1 + BATCH, firstUnuploadedPreKeyId: 1, pendingPreKeyUpload }
 		const creds = Object.assign(initAuthCreds(), range)
 		const disk: Disk = new Map([[String(BATCH), creds.noiseKey]])
 		const store = makeStore(disk, () => {
