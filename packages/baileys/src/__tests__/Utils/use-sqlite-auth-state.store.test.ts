@@ -154,7 +154,7 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 		store.close()
 	})
 
-	it('saves one record without a transaction around it, and several in one', async () => {
+	it('saves one record without a transaction around it, except with Bun on macOS, and several in one', async () => {
 		let started = 0
 		class Counting extends (await loadDriver(driver)) {
 			override exec(sql: string) {
@@ -179,14 +179,16 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 		const [a, b] = [await store.account('a'), await store.account('b')]
 		const raw = await openRaw(driver, shared())
 		const saved = () => raw.row('SELECT count(*) AS count FROM baileys_account_keys').count
+		// Bun on macOS keeps the transaction, so that the system can take back memory of the page cache
+		const one = driver === 'bun:sqlite' && process.platform === 'darwin' ? 1 : 0
 		started = 0
 		await saveSession(a, 'p', 1)
 		await saveSession(b, 'p', 2)
-		expect([saved(), started]).toEqual([2, 0])
+		expect([saved(), started]).toEqual([2, 2 * one])
 		await a.state.keys.set({ session: { p: null } })
-		expect([saved(), started]).toEqual([1, 0])
+		expect([saved(), started]).toEqual([1, 3 * one])
 		await a.state.keys.set({ session: { p: bytes(3) }, 'identity-key': { p: bytes(4) } })
-		expect([saved(), started]).toEqual([3, 1])
+		expect([saved(), started]).toEqual([3, 3 * one + 1])
 		expect([await firstByteOf(a, 'p'), await firstByteOf(b, 'p')]).toEqual([3, 2])
 		raw.close()
 		store.close()

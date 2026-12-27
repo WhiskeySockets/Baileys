@@ -269,6 +269,12 @@ const hasOneRecord = (data: SignalDataSet) => {
 	return ids.length === 1
 }
 
+/**
+ * On macOS, Bun uses the SQLite of the system. After a save in a transaction, the system can take back the memory of
+ * its page cache. After a single statement that saved something, it often can't.
+ */
+const keepsPageCache = (db: SqliteConnection) => db.driver === 'bun:sqlite' && process.platform === 'darwin'
+
 /** A trigger that the app added can make a statement fail and still keep its row. Only a transaction undoes that. */
 const hasTriggers = (db: SqliteConnection) =>
 	Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'trigger' LIMIT 1").get())
@@ -568,7 +574,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		// caller mid-write.
 		const applySetTx = db.immediateTransaction(applySet)
 		// On the app's connection a single statement is only committed once a statement of the app that still runs has ended.
-		const needsTransaction = !ownsDb || hasTriggers(db)
+		const needsTransaction = !ownsDb || hasTriggers(db) || keepsPageCache(db)
 
 		// `db` is captured by `close` below; the non-null narrowing inside this
 		// successful-init branch is local.
@@ -1035,7 +1041,7 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 	}
 
 	const applySetTx = db.immediateTransaction(applySet)
-	const needsTransaction = hasTriggers(db)
+	const needsTransaction = hasTriggers(db) || keepsPageCache(db)
 
 	const removeAccount = db.immediateTransaction((accountId: string) => {
 		statements.deleteCreds.run(accountId)

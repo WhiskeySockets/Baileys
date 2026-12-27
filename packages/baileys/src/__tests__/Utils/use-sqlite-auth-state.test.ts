@@ -250,16 +250,18 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 		})
 		afterEach(() => removeDb(path))
 
-		it('is saved without a transaction around it, and others see it at once', async () => {
+		it('is saved without a transaction around it, except with Bun on macOS, and others see it at once', async () => {
+			// Bun on macOS keeps the transaction, so that the system can take back memory of the page cache
+			const one = driver === 'bun:sqlite' && process.platform === 'darwin' ? 1 : 0
 			const { keys, saved, started, closeBoth } = await openTwice(path)
 			await keys.set({ session: { a: sampleSession(1) } })
-			expect([saved(), started()]).toEqual([1, 0])
+			expect([saved(), started()]).toEqual([1, one])
 			await keys.set({ session: { a: null }, 'identity-key': {} })
-			expect([saved(), started()]).toEqual([0, 0])
+			expect([saved(), started()]).toEqual([0, 2 * one])
 			await keys.set({ session: { a: sampleSession(1), b: sampleSession(2) } })
-			expect([saved(), started()]).toEqual([2, 1])
+			expect([saved(), started()]).toEqual([2, 2 * one + 1])
 			await keys.set({ session: { a: null }, 'identity-key': { a: sampleSession(3) } })
-			expect([saved(), started()]).toEqual([1, 2])
+			expect([saved(), started()]).toEqual([1, 2 * one + 2])
 			closeBoth()
 		})
 
