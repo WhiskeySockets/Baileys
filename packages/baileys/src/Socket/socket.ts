@@ -762,8 +762,10 @@ export const makeSocket = (config: SocketConfig) => {
 	const ev = makeEventBuffer(logger)
 
 	const { creds } = authState
+	// some stores can tell when another socket or process has opened the account
+	const ownKeys = authState.keys.claim?.(error => void end(error)) ?? authState.keys
 	// add transaction capability
-	const keys = addTransactionCapability(authState.keys, logger, transactionOpts)
+	const keys = addTransactionCapability(ownKeys, logger, transactionOpts)
 	// tells the pairs the store reports as saved from the ones others emit, which still have to be saved
 	const savedLidMappings = new WeakSet<LIDMapping>()
 	const onLidMappingUpdate = (mapping: LIDMapping) => {

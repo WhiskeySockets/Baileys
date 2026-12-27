@@ -70,14 +70,14 @@ type BunSqliteConstructor = new (path: string) => BunSqliteDatabase
 type SqliteDatabaseHandle = BetterSqliteDatabase | NodeSqliteDatabase | BunSqliteDatabase
 
 /** One statement API for every driver. */
-interface SqliteStatement {
+export interface SqliteStatement {
 	get(...params: unknown[]): unknown
 	run(...params: unknown[]): unknown
 	iterate(...params: unknown[]): Iterable<unknown>
 }
 
 /** One connection API for every driver. */
-interface SqliteConnection {
+export interface SqliteConnection {
 	readonly driver: SqliteAuthStateDriver
 	exec(sql: string): void
 	prepare(sql: string): SqliteStatement
@@ -266,7 +266,7 @@ const withCause = (message: string, cause: unknown): Error => Object.assign(new 
  * where better-sqlite3 cannot run; elsewhere better-sqlite3 if it imports,
  * else `node:sqlite`; else throw an error naming the options.
  */
-async function openSqlite(dbPath: string, driver: SqliteAuthStateDriver | undefined): Promise<SqliteConnection> {
+export async function openSqlite(dbPath: string, driver: SqliteAuthStateDriver | undefined): Promise<SqliteConnection> {
 	const openBuiltinSqlite = (
 		Database: NodeSqliteConstructor | BunSqliteConstructor,
 		builtinDriver: 'node:sqlite' | 'bun:sqlite'
@@ -404,7 +404,7 @@ const MIN_IDS_FOR_SELECT_MANY = 16
 const ID_PLACEHOLDERS = Array(IDS_PER_SELECT).fill('?').join(', ')
 
 /** SQLite cuts text off at a NUL, or replaces broken Unicode, so two IDs could become the same. */
-const isStorable = (id: string) => !id.includes('\0') && !/\p{Surrogate}/u.test(id)
+export const isStorable = (id: string) => !id.includes('\0') && !/\p{Surrogate}/u.test(id)
 
 /**
  * Reads the stored values, in the order of `ids`. Many are read with one statement, which finds out whose value a row
@@ -720,7 +720,7 @@ const decodeValue = <T extends keyof SignalDataTypeMap>(type: T, text: string): 
  * Switches a file to WAL. While another process does the same to a new file,
  * SQLite reports it as locked at once, without waiting for `busy_timeout`.
  */
-const enableWal = async (db: SqliteConnection): Promise<void> => {
+export const enableWal = async (db: SqliteConnection): Promise<void> => {
 	const deadline = performance.now() + WAL_MAX_WAIT_MS
 	while (true) {
 		try {
@@ -737,7 +737,7 @@ const enableWal = async (db: SqliteConnection): Promise<void> => {
  * Whether a transaction is open. After a failed change, later ones would then look saved without being so. Gives `ours`
  * if it is the one opened here to find out, because SQLite could not undo it.
  */
-const isInTransaction = (db: SqliteConnection): boolean | 'ours' => {
+export const isInTransaction = (db: SqliteConnection): boolean | 'ours' => {
 	try {
 		db.exec('BEGIN')
 	} catch (err) {
@@ -782,7 +782,7 @@ const prepareStoreStatements = (db: SqliteConnection) => ({
 type AccountRows = { creds: string; keys: { type: string; id: string; value: string }[] }
 
 /** The drivers disagree about any other path: one opens a file, another a temporary database that is lost on close. */
-const assertFilePath = (dbPath: string): void => {
+export const assertFilePath = (dbPath: string): void => {
 	if (
 		typeof dbPath !== 'string' ||
 		dbPath === '' ||

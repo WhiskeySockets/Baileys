@@ -1,0 +1,195 @@
+import { isInTransaction, type SqliteConnection, type SqliteStatement } from '../use-sqlite-auth-state'
+
+export type SqlValue = string | number | boolean | Uint8Array | null
+/** Numbers of 64 bits come back as text from Postgres, so read them with `Number()`. */
+export type SqlRow = Record<string, unknown>
+
+/** Runs statements inside one transaction. They have `?` where a value goes, never the value itself. */
+export interface Sql {
+	readonly dialect: 'sqlite' | 'postgres'
+	all(text: string, params?: SqlValue[]): Promise<SqlRow[]>
+	run(text: string, params?: SqlValue[]): Promise<void>
+	/** Inserts rows, with `onConflict` as the end of the statement. No two rows may have the same key. */
+	insert(table: string, columns: readonly string[], rows: SqlValue[][], onConflict: string): Promise<void>
+	/** A condition for a column whose value is in a list, and the one parameter it takes. */
+	among(column: string, values: readonly SqlValue[]): { condition: string; param: SqlValue }
+}
+
+export interface SqlDatabase {
+	readonly dialect: Sql['dialect']
+	/** Reads. Statements may see changes that others commit in between. */
+	read<T>(work: (sql: Sql) => Promise<T>): Promise<T>
+	/** Saves everything `work` does, or nothing if it throws. */
+	transaction<T>(work: (sql: Sql) => Promise<T>): Promise<T>
+	close(): Promise<void>
+}
+
+/** The parts of a `pg` connection that the store uses. */
+export interface PostgresClient {
+	/** Runs one statement. */
+	query(text: string, values?: unknown[]): Promise<{ rows: SqlRow[] }>
+	/** Gives the connection back to the pool, or closes it when there is an error. */
+	release(error?: Error): void
+	/** Listens for a lost connection. Without a listener, `pg` lets it end the process. */
+	on?(event: 'error', listener: (error: Error) => void): unknown
+	/** Stops listening. */
+	removeListener?(event: 'error', listener: (error: Error) => void): unknown
+}
+
+/** The parts of a `pg` `Pool` that the store uses. */
+export interface PostgresPool {
+	/** Takes a connection out of the pool. */
+	connect(): Promise<PostgresClient>
+}
+
+const insertInto = (table: string, columns: readonly string[]) => `INSERT INTO ${table} (${columns.join(', ')}) VALUES `
+
+const placeholders = (columns: readonly string[]) => `(${columns.map(() => '?').join(', ')})`
+
+/**
+ * Runs one piece of work at a time, on all SQLite databases of the process. The accounts of a store share a connection,
+ * so nothing else may run while a transaction is open on it. A second store on the same file would wait for the first
+ * one's transaction by blocking the thread, and the transaction could never end. The drivers do everything on that
+ * thread, so nothing gets slower by this.
+ */
+let lastWork: Promise<unknown> = Promise.resolve()
+const inOrder = <T>(work: () => Promise<T>): Promise<T> => {
+	const result = lastWork.then(work)
+	lastWork = result.catch(() => {})
+	return result
+}
+
+export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
+	const statements = new Map<string, SqliteStatement>()
+	const prepare = (text: string) => {
+		let statement = statements.get(text)
+		if (!statement) statements.set(text, (statement = db.prepare(text)))
+		return statement
+	}
+
+	// SQLite has no booleans, and the drivers refuse them
+	const bind = (params: SqlValue[]) => params.map(value => (typeof value === 'boolean' ? Number(value) : value))
+	const sql: Sql = {
+		dialect: 'sqlite',
+		all: async (text, params = []) => [...prepare(text).iterate(...bind(params))] as SqlRow[],
+		run: async (text, params = []) => {
+			prepare(text).run(...bind(params))
+		},
+		insert: async (table, columns, rows, onConflict) => {
+			const statement = prepare(`${insertInto(table, columns)}${placeholders(columns)} ${onConflict}`)
+			for (const row of rows) statement.run(...bind(row))
+		},
+		// JSON has no bytes. Comparing them as text can't use an index, but all lists of bytes are short.
+		among: (column, values) => ({
+			condition: `${values[0] instanceof Uint8Array ? `hex(${column})` : column} IN (SELECT value FROM json_each(?))`,
+			param: JSON.stringify(
+				values.map(value => (value instanceof Uint8Array ? Buffer.from(value).toString('hex').toUpperCase() : value))
+			)
+		})
+	}
+
+	return {
+		dialect: 'sqlite',
+		read: work => inOrder(() => work(sql)),
+		transaction: work =>
+			inOrder(async () => {
+				db.exec('BEGIN IMMEDIATE')
+				try {
+					const result = await work(sql)
+					db.exec('COMMIT')
+					return result
+				} catch (error) {
+					try {
+						db.exec('ROLLBACK')
+					} catch {
+						// SQLite may have rolled back already
+					}
+
+					// If not, later changes would look saved without being so. Closing the connection undoes them all.
+					if (isInTransaction(db)) db.close()
+					throw error
+				}
+			}),
+		close: () => inOrder(async () => db.close())
+	}
+}
+
+/** Postgres quotes the values of a row in the details of an error, and here they are keys. */
+const withoutValues = (error: unknown): unknown => {
+	const { severity, code, table, constraint } = error as Record<string, unknown>
+	if (!severity) return error
+	const place = [table, constraint].filter(Boolean).join(', ')
+	return Object.assign(new Error(`Postgres refused a statement (${String(code)}${place && `, ${place}`})`), { code })
+}
+
+/** Postgres takes at most 65535 parameters in a statement. */
+const MAX_ROWS_PER_INSERT = 1000
+
+export const openPostgresDatabase = (pool: PostgresPool): SqlDatabase => {
+	const texts = new Map<string, string>()
+	const numbered = (text: string) => {
+		let count = 0
+		return text.replace(/\?/g, () => `$${++count}`)
+	}
+
+	const sqlOn = (client: PostgresClient): Sql => {
+		const query = async (text: string, params: SqlValue[] = []) => {
+			let converted = texts.get(text)
+			if (!converted) texts.set(text, (converted = numbered(text)))
+			return (await client.query(converted, params)).rows
+		}
+
+		return {
+			dialect: 'postgres',
+			all: query,
+			run: async (text, params) => {
+				await query(text, params)
+			},
+			insert: async (table, columns, rows, onConflict) => {
+				const row = placeholders(columns)
+				for (let start = 0; start < rows.length; start += MAX_ROWS_PER_INSERT) {
+					const some = rows.slice(start, start + MAX_ROWS_PER_INSERT)
+					const text = `${insertInto(table, columns)}${some.map(() => row).join(', ')} ${onConflict}`
+					// not kept, as there is one for each number of rows
+					await client.query(numbered(text), some.flat())
+				}
+			},
+			// `pg` sends an array as one parameter
+			among: (column, values) => ({ condition: `${column} = ANY(?)`, param: values as unknown as SqlValue })
+		}
+	}
+
+	const withClient = async <T>(work: (client: PostgresClient) => Promise<T>): Promise<T> => {
+		const client = await pool.connect()
+		let broken: Error | undefined
+		const onLost = (error: Error) => {
+			broken = error
+		}
+
+		client.on?.('error', onLost)
+		try {
+			return await work(client)
+		} catch (error) {
+			// Gives up what a failed statement left open. A connection that can't do that must not be used again.
+			await client.query('ROLLBACK').catch(onLost)
+			throw withoutValues(error)
+		} finally {
+			client.removeListener?.('error', onLost)
+			client.release(broken)
+		}
+	}
+
+	return {
+		dialect: 'postgres',
+		read: work => withClient(client => work(sqlOn(client))),
+		transaction: work =>
+			withClient(async client => {
+				await client.query('BEGIN ISOLATION LEVEL READ COMMITTED')
+				const result = await work(sqlOn(client))
+				await client.query('COMMIT')
+				return result
+			}),
+		// the app made the pool and closes it
+		close: async () => {}
+	}
+}

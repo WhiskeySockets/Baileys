@@ -2,16 +2,17 @@ import { Boom } from '@hapi/boom'
 import { AsyncLocalStorage } from 'async_hooks'
 import { randomBytes } from 'crypto'
 import { DEFAULT_CACHE_TTLS } from '../Defaults'
-import type {
-	AuthenticationCreds,
-	CacheStore,
-	RecordRef,
-	SignalDataSet,
-	SignalDataTypeMap,
-	SignalKeyStore,
-	SignalKeyStoreWithRecordTransaction,
-	TransactionCapabilityOptions,
-	TransactionScope
+import {
+	type AuthenticationCreds,
+	type CacheStore,
+	DisconnectReason,
+	type RecordRef,
+	type SignalDataSet,
+	type SignalDataTypeMap,
+	type SignalKeyStore,
+	type SignalKeyStoreWithRecordTransaction,
+	type TransactionCapabilityOptions,
+	type TransactionScope
 } from '../Types'
 import { runOutsideContext } from './async-context'
 import { Curve, signedKeyPair } from './crypto'
@@ -69,6 +70,16 @@ export function makeCacheableSignalKeyStore(
 	logger?: ILogger,
 	_cache?: CacheStore
 ): SignalKeyStore {
+	return cacheKeys(store, logger, _cache)
+}
+
+/** @param ready - what has to finish before the cache is used */
+function cacheKeys(
+	store: SignalKeyStore,
+	logger?: ILogger,
+	_cache?: CacheStore,
+	ready?: Promise<void>
+): SignalKeyStore {
 	const builtIn = new SignalKeyCache(DEFAULT_CACHE_TTLS.SIGNAL_STORE)
 	const cache: CacheStore = _cache ?? builtIn
 
@@ -106,6 +117,7 @@ export function makeCacheableSignalKeyStore(
 
 	return {
 		async get(type, ids) {
+			if (ready) await ready
 			const data: { [_: string]: SignalDataTypeMap[typeof type] } = {}
 			const idsToFetch: string[] = []
 
@@ -169,6 +181,7 @@ export function makeCacheableSignalKeyStore(
 			return data
 		},
 		async set(data) {
+			if (ready) await ready
 			// Collect every (type, id) touched by this write so we can hold the
 			// full set of per-record locks across the durable write AND the
 			// cache update. Using `withLocks` (sorted, dedup'd) prevents
@@ -243,6 +256,18 @@ export function makeCacheableSignalKeyStore(
 				await cache.flushAll()
 			}
 		},
+		...(store.whatsmeowLayout ? { whatsmeowLayout: true } : {}),
+		...(store.claim
+			? {
+					claim: (onReplaced: (error: Error) => void) => {
+						// Someone else can have changed the records since this cache was filled.
+						const emptied = _cache && Promise.resolve(_cache.flushAll())
+						// it is awaited later, by the first read
+						emptied?.catch(() => {})
+						return cacheKeys(store.claim!(onReplaced), logger, _cache, emptied)
+					}
+				}
+			: {}),
 		// Enumeration cannot be satisfied from the sparse in-memory cache — pass through.
 		// A long-running enumeration must not block point reads/writes for the
 		// duration of a full-store walk.
@@ -350,6 +375,9 @@ export const addTransactionCapability = (
 		return !!txStorage.getStore()
 	}
 
+	/** The store belongs to another socket or process now, so trying again can only fail. */
+	const isReplaced = (error: unknown) => (error as Boom)?.output?.statusCode === DisconnectReason.connectionReplaced
+
 	/**
 	 * Commit transaction with retries
 	 */
@@ -367,6 +395,7 @@ export const addTransactionCapability = (
 				logger.trace({ mutationCount: Object.keys(mutations).length }, 'committed transaction')
 				return
 			} catch (error) {
+				if (isReplaced(error)) throw error
 				const retriesLeft = maxCommitRetries - attempt - 1
 				logger.warn(`failed to commit mutations, retries left=${retriesLeft}`)
 
@@ -601,6 +630,7 @@ export const addTransactionCapability = (
 			})
 		},
 
+		...(state.whatsmeowLayout ? { whatsmeowLayout: true } : {}),
 		// Enumeration pass-throughs. Transactions over `list`
 		// would require a holistic snapshot the cache layer can't provide — these
 		// reads bypass the per-key tx cache by design. The built-in adapters

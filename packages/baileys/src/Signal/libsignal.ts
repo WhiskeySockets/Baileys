@@ -224,7 +224,12 @@ export function makeLibSignalRepository(
 	const sharedStore = signalStore(auth, parsedKeys, readableRows)
 	const store = scopedSignalStore(sharedStore, 'default')
 	const statusStore = scopedSignalStore(sharedStore, 'status')
-	const options: SignalOptions = { logger }
+	const hasWhatsmeowLayout = !!auth.keys.whatsmeowLayout
+	const options: SignalOptions = {
+		logger,
+		// such a store converts the core's own records itself
+		...(hasWhatsmeowLayout ? { sessionFormat: 'native', senderKeyFormat: 'native' } : {})
+	}
 
 	/**
 	 * The address the session rows live under: a PN address resolves to its
@@ -232,6 +237,16 @@ export function makeLibSignalRepository(
 	 */
 	const wireAddress = async (jid: string): Promise<SignalAddress> =>
 		parseAddress(await resolveLIDSignalAddress(addressId(jid)))
+
+	/**
+	 * The address the sender key of a group member lives under: the one the message came from, except in the layout of
+	 * whatsmeow, which looks under the LID if it knows it.
+	 */
+	const memberAddress = async (jid: string): Promise<SignalAddress> => {
+		const isPn = isPnUser(jid) || isHostedPnUser(jid)
+		const lid = hasWhatsmeowLayout && isPn ? await lidMapping.getLIDForPN(jid, { useUSync: false }) : null
+		return jidToSignalProtocolAddress(lid ?? jid)
+	}
 
 	/**
 	 * A sender may mark a status as status-scoped yet build it on the chat session it
@@ -273,7 +288,7 @@ export function makeLibSignalRepository(
 		supportsStatusSessions: true,
 		async decryptGroupMessage({ group, authorJid, msg }) {
 			try {
-				return await groupDecrypt(store, group, jidToSignalProtocolAddress(authorJid), msg, options)
+				return await groupDecrypt(store, group, await memberAddress(authorJid), msg, options)
 			} catch (error) {
 				throw normalizeDecryptError(error)
 			}
@@ -294,7 +309,7 @@ export function makeLibSignalRepository(
 				throw new Error('Sender key distribution message is required')
 			}
 
-			return processSenderKeyDistribution(store, groupId, jidToSignalProtocolAddress(authorJid), distribution, options)
+			return processSenderKeyDistribution(store, groupId, await memberAddress(authorJid), distribution, options)
 		},
 		async decryptMessage({ jid, type, ciphertext, sessionScope }) {
 			if (sessionScope !== undefined && sessionScope !== 'status') {
@@ -505,9 +520,14 @@ export function makeLibSignalRepository(
 
 			const records: RecordRef[] = sessionIds.map(id => ({ type: 'session', id }))
 			records.push({ type: 'device-list', id: pn.user })
+			// whatsmeow keeps identities under the same address as sessions, Baileys finds them again without that
+			const identityIds = hasWhatsmeowLayout ? sessionIds.filter(id => !id.endsWith(statusSessionId(''))) : []
+			for (const id of identityIds) records.push({ type: 'identity-key', id })
 			return parsedKeys.transactWith({ records }, async () => {
 				const sessions = await parsedKeys.get('session', sessionIds)
-				const updates: SignalDataSet['session'] = {}
+				const identities = identityIds.length ? await parsedKeys.get('identity-key', identityIds) : {}
+				const updates: NonNullable<SignalDataSet['session']> = {}
+				const identityUpdates: NonNullable<SignalDataSet['identity-key']> = {}
 				// Counted per device, so a chat and a status row of one device count once.
 				const seenDevices = new Set<string>()
 				const migratedDevices = new Set<string>()
@@ -524,14 +544,33 @@ export function makeLibSignalRepository(
 					const session = sessions[source]
 					if (!session || (source === plain && !hasOpenSession(session))) continue
 
-					updates[target] = isLegacySessionRecord(session) ? session : projectSessionForMigration(session, logger)
+					const isKept = hasWhatsmeowLayout || isLegacySessionRecord(session)
+					updates[target] = isKept ? session : projectSessionForMigration(session, logger)
 					updates[source] = null
+					if (identities[source]) identityUpdates[target] = identities[source]
 					migratedDevices.add(device)
+				}
+
+				// whatsmeow replaces the rows of a LID by those that are still under the phone number, however old they are
+				if (hasWhatsmeowLayout) {
+					for (const { plain, hosted, target } of routes) {
+						if (!updates[target] && !hasOpenSession(sessions[target])) continue
+						for (const alias of hosted ? [plain, hosted] : [plain]) {
+							if (sessions[alias]) updates[alias] = null
+							if (identities[alias]) identityUpdates[alias] = null
+						}
+					}
 				}
 
 				const total = seenDevices.size
 				const migrated = migratedDevices.size
-				if (migrated) await parsedKeys.set({ session: updates })
+				if (Object.keys(updates).length) {
+					await parsedKeys.set({
+						session: updates,
+						...(Object.keys(identityUpdates).length ? { 'identity-key': identityUpdates } : {})
+					})
+				}
+
 				return { migrated, skipped: total - migrated, total }
 			})
 		}
@@ -569,7 +608,7 @@ const addressId = (jid: string): string => addressToString(jidToSignalProtocolAd
  * keys without a seed (written as `{}` by those releases) cannot decrypt
  * anything and are dropped.
  */
-const normalizeStoredSenderKey = (stored: unknown): Uint8Array => {
+export const normalizeStoredSenderKey = (stored: unknown): Uint8Array => {
 	if (!Array.isArray(stored)) return stored as Uint8Array
 	const states = stored.map(state =>
 		state && Array.isArray(state.senderMessageKeys)
@@ -792,7 +831,7 @@ function sessionRowLoader({ keys }: SignalAuthState, lidMapping: LIDMappingStore
 }
 
 /** A 6.x row as the core's native bytes, or `null` when it has no open session. Throws when the core can't read it. */
-function importOpenLegacyRow(row: LegacySessionRecord, creds: SignalAuthState['creds']): Uint8Array | null {
+export function importOpenLegacyRow(row: LegacySessionRecord, creds: SignalAuthState['creds']): Uint8Array | null {
 	if (!hasOpenLegacySession(row)) return null
 
 	return importLegacySessionRecordV1(

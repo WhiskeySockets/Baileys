@@ -1,0 +1,94 @@
+/** A socket whose account another socket or process has opened. */
+import { jest } from '@jest/globals'
+import { AbstractSocketClient } from '../../Socket/Client/types'
+import type { ConnectionState } from '../../Types'
+
+/** Connects to nothing. */
+class FakeSocketClient extends AbstractSocketClient {
+	isClosed = false
+	isOpen = false
+	isClosing = false
+	isConnecting = true
+	connect() {}
+	async close() {
+		this.isClosed = true
+	}
+	send() {
+		return true
+	}
+}
+
+jest.unstable_mockModule('../../Socket/Client/index', () => ({
+	AbstractSocketClient,
+	WebSocketClient: FakeSocketClient
+}))
+
+const { default: makeWASocket } = await import('../../Socket')
+const { DisconnectReason } = await import('../../Types')
+const { makeCacheableSignalKeyStore } = await import('../../Utils')
+const { pair } = await import('../TestUtils/signal-side')
+const { DATABASES, silent } = await import('../TestUtils/whatsmeow-database')
+
+const [, makeDatabase] = DATABASES[0]!
+
+const connect = (auth: Parameters<typeof makeWASocket>[0]['auth']) => {
+	const sock = makeWASocket({ auth, logger: silent })
+	const closed = new Promise<ConnectionState['lastDisconnect']>(resolve =>
+		sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
+			if (connection === 'close') resolve(lastDisconnect)
+		})
+	)
+	return { sock, closed }
+}
+
+const withStore = async (
+	work: (store: Awaited<ReturnType<Awaited<ReturnType<typeof makeDatabase>>['openStore']>>) => Promise<void>
+) => {
+	const database = await makeDatabase()
+	const store = await database.openStore()
+	const { state, saveCreds, close } = await store.account('alice')
+	pair(state.creds, '111:5@s.whatsapp.net', '9111:5@lid')
+	await saveCreds()
+	await close()
+	try {
+		await work(store)
+	} finally {
+		await store.close()
+		await database.drop()
+	}
+}
+
+const REPLACED = { error: { output: { statusCode: DisconnectReason.connectionReplaced } } }
+
+it.each(['as it is', 'in a cache'])('closes as replaced when it saves something, with the store %s', cache =>
+	withStore(async store => {
+		const { state, saveCreds } = await store.account('alice')
+		const keys = cache === 'in a cache' ? makeCacheableSignalKeyStore(state.keys, silent) : state.keys
+		const { sock, closed } = connect({ creds: state.creds, keys })
+		sock.ev.on('creds.update', saveCreds)
+		const second = await store.account('alice')
+		const other = connect(second.state)
+		expect(await closed).toMatchObject(REPLACED)
+		// an app that saves the credentials once more gets no error that it doesn't expect
+		await expect(saveCreds()).resolves.toBeUndefined()
+		expect(other.sock.ws.isClosed).toBe(false)
+		await other.sock.end(undefined)
+	})
+)
+
+it('closes the first of two sockets with the same state', () =>
+	withStore(async store => {
+		const { state } = await store.account('alice')
+		const first = connect(state)
+		const second = connect(state)
+		expect(await first.closed).toMatchObject(REPLACED)
+		expect(second.sock.ws.isClosed).toBe(false)
+		await second.sock.end(undefined)
+	}))
+
+it('closes at once with a state that was closed', () =>
+	withStore(async store => {
+		const { state, close } = await store.account('alice')
+		await close()
+		expect(await connect(state).closed).toMatchObject({ error: { message: 'This auth state is closed' } })
+	}))

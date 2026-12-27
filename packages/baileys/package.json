@@ -59,6 +59,7 @@
     "test:bun": "bun test --isolate --timeout 30000 src",
     "test:bun-e2e": "NODE_TLS_REJECT_UNAUTHORIZED=0 bun test --isolate --timeout 60000 ./src/__tests__/e2e/*.test-e2e.ts",
     "test:bun-smoke": "bun scripts/bun/smoke.mjs",
+    "test:interop": "node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand --testMatch '**/*.test-interop.ts'",
     "test:e2e": "NODE_TLS_REJECT_UNAUTHORIZED=0 node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand --forceExit --testMatch '**/*.test-e2e.ts'",
     "update:version": "tsx ./scripts/update-version.ts"
   },
@@ -81,6 +82,7 @@
     "@types/better-sqlite3": "^7.6.13",
     "@types/jest": "^30.0.0",
     "@types/node": "^20.9.0",
+    "@types/pg": "^8.23.1",
     "@types/ws": "^8.0.0",
     "@typescript-eslint/eslint-plugin": "^8.74.0",
     "@typescript-eslint/parser": "^8.74.0",
@@ -100,6 +102,7 @@
     "link-preview-js": "^4.0.4",
     "lru-cache": "^11.1.0",
     "open": "^8.4.2",
+    "pg": "^8.23.1",
     "pino-pretty": "^13.1.1",
     "prettier": "^3.5.3",
     "release-it": "^20.0.1",

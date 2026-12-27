@@ -1,0 +1,573 @@
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals'
+import { randomBytes } from 'crypto'
+import P from 'pino'
+import { DisconnectReason, type SignalDataSet, type SignalKeyStore } from '../../../Types'
+import { addTransactionCapability, makeCacheableSignalKeyStore } from '../../../Utils/auth-utils'
+import { Curve } from '../../../Utils/crypto'
+import type { WhatsmeowAuthStore } from '../../../Utils/use-whatsmeow-auth-store'
+import { senderKeyFromGo, sessionFromGo } from '../../../Utils/whatsmeow-store/records'
+import { baileysSide, openInBaileys, pair, type Side } from '../../TestUtils/signal-side'
+import {
+	ALL_DATABASES,
+	DATABASES,
+	dump,
+	FIXTURE,
+	fixtureRows,
+	insertFixture,
+	silent,
+	type TestDatabase
+} from '../../TestUtils/whatsmeow-database'
+
+const JID = '444:5@s.whatsapp.net'
+const LID = '9444:5@lid'
+const REPLACED = { output: { statusCode: DisconnectReason.connectionReplaced } }
+
+const devices = async (keys: SignalKeyStore, id = '1') => keys.set({ 'device-list': { [id]: ['0'] } })
+
+/** A database of one test. */
+const useDatabase = (makeDatabase: () => Promise<TestDatabase>) => {
+	const current = {} as { database: TestDatabase }
+	const stores: WhatsmeowAuthStore[] = []
+	beforeEach(async () => {
+		current.database = await makeDatabase()
+	})
+	afterEach(async () => {
+		await Promise.all(stores.splice(0).map(store => store.close()))
+		await current.database.drop()
+	})
+	return {
+		current,
+		open: async (...args: Parameters<TestDatabase['openStore']>) => {
+			const store = await current.database.openStore(...args)
+			stores.push(store)
+			return store
+		},
+		openWithHook: async (...args: Parameters<TestDatabase['openWithHook']>) => {
+			const store = await current.database.openWithHook(...args)
+			stores.push(store)
+			return store
+		}
+	}
+}
+
+describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
+	const { current, open } = useDatabase(makeDatabase)
+
+	const openPaired = async (store: WhatsmeowAuthStore, id = 'alice', jid = JID, lid = LID) => {
+		const account = await store.account(id)
+		pair(account.state.creds, jid, lid)
+		await account.saveCreds()
+		return account
+	}
+
+	describe('that whatsmeow made', () => {
+		beforeEach(() => insertFixture(current.database))
+
+		it('go on with their chats and groups', async () => {
+			const { messages, bob, carol, group } = FIXTURE
+			const alice = await openInBaileys(current.database, FIXTURE.jid)
+			expect(await alice.decrypt(bob.lid, messages.archived as Parameters<Side['decrypt']>[1])).toBe(
+				'on the archived session'
+			)
+			expect(await alice.decrypt(bob.jid, messages.next as Parameters<Side['decrypt']>[1])).toBe('next')
+			expect(await alice.decrypt(bob.lid, messages.skipped as Parameters<Side['decrypt']>[1])).toBe('skipped')
+			for (const message of [messages.archived, messages.next, messages.skipped]) {
+				await expect(alice.decrypt(bob.lid, message as Parameters<Side['decrypt']>[1])).rejects.toThrow()
+			}
+
+			expect((await alice.encrypt(carol.jid, 'again')).type).toBe('pkmsg')
+			expect(await alice.decryptGroup(group, bob.lid, { data: messages.groupNext })).toBe('group next')
+			expect(await alice.decryptGroup(group, bob.jid, { data: messages.groupSkipped })).toBe('group one')
+			expect(await alice.decryptGroup(group, carol.jid, { data: messages.groupCarol })).toBe('group Carol')
+			await alice.close()
+		})
+
+		it('have complete credentials', async () => {
+			const store = await open()
+			expect(await store.listAccounts()).toEqual([{ id: FIXTURE.jid, jid: FIXTURE.jid }])
+			const { creds } = (await store.account(FIXTURE.jid)).state
+			const [device] = fixtureRows('whatsmeow_device')
+			expect(creds).toMatchObject({
+				me: { id: FIXTURE.jid, lid: FIXTURE.lid, name: 'Name of 111' },
+				registrationId: device!.registration_id,
+				registered: true,
+				nextPreKeyId: 4,
+				firstUnuploadedPreKeyId: 4,
+				accountSyncCounter: 1,
+				myAppStateKeyId: 'AAAAAAAB',
+				advSecretKey: device!.adv_key.toString('base64')
+			})
+			expect(creds.signalIdentities).toHaveLength(1)
+			const message = randomBytes(8)
+			const signature = Curve.sign(creds.signedIdentityKey.private, message)
+			expect(Curve.verify(creds.signedIdentityKey.public, message, signature)).toBe(true)
+		})
+
+		it('are listed under the name that they get', async () => {
+			const store = await open()
+			await store.account(FIXTURE.jid)
+			await openPaired(store)
+			await store.account('new')
+			expect(await store.listAccounts()).toEqual([
+				{ id: FIXTURE.jid, jid: FIXTURE.jid },
+				{ id: 'alice', jid: JID },
+				{ id: 'new' }
+			])
+		})
+
+		it('forget our own group keys, as nobody knows who has them', async () => {
+			const alice = await openInBaileys(current.database, FIXTURE.jid)
+			expect(await alice.repository.hasSenderKey({ group: FIXTURE.group, meId: FIXTURE.lid })).toBe(false)
+			await alice.close()
+			const senders = await current.database.query('SELECT sender_id FROM whatsmeow_sender_keys ORDER BY sender_id')
+			expect(senders.map(row => row.sender_id).sort()).toEqual(['333:2', '9222_1:7'])
+		})
+
+		it('can be read without taking them over', async () => {
+			const store = await open()
+			const before = await dump(current.database)
+			const { state, saveCreds } = await store.account(FIXTURE.jid, { readOnly: true })
+			expect(state.creds.me?.id).toBe(FIXTURE.jid)
+			expect(Object.keys(await state.keys.get('session', ['9222_1.7', '333.2']))).toHaveLength(2)
+			await expect(devices(state.keys)).rejects.toThrow('readOnly')
+			await expect(saveCreds()).rejects.toThrow('readOnly')
+			expect(await dump(current.database)).toEqual(before)
+
+			const owner = await store.account(FIXTURE.jid)
+			await store.account(FIXTURE.jid, { readOnly: true })
+			await expect(owner.saveCreds()).resolves.toBeUndefined()
+		})
+	})
+
+	it('open by their name and by their JID', async () => {
+		const store = await open()
+		const { state } = await openPaired(store)
+		const identity = Buffer.from(state.creds.signedIdentityKey.private)
+		await store.close()
+		for (const id of ['alice', JID]) {
+			const again = await open()
+			const { creds } = (await again.account(id)).state
+			expect(Buffer.from(creds.signedIdentityKey.private)).toEqual(identity)
+			expect(await again.listAccounts()).toEqual([{ id: 'alice', jid: JID }])
+			await again.close()
+		}
+	})
+
+	it('keep what whatsmeow has no column for', async () => {
+		const store = await open()
+		const account = await openPaired(store)
+		Object.assign(account.state.creds, {
+			accountSettings: { unarchiveChats: true },
+			lastAccountSyncTimestamp: 1_700_000_000,
+			routingInfo: Buffer.from('route'),
+			processedHistoryMessages: [{ key: { id: 'M' }, messageTimestamp: 5 }]
+		})
+		account.state.creds.signedPreKey.timestampS = 1_700_000_001
+		const expected = structuredClone(account.state.creds)
+		await account.saveCreds()
+		await store.close()
+		const { creds } = (await (await open()).account('alice')).state
+		expect(creds.accountSettings).toEqual(expected.accountSettings)
+		expect(creds.lastAccountSyncTimestamp).toBe(1_700_000_000)
+		expect(creds.routingInfo).toEqual(Buffer.from('route'))
+		expect(creds.processedHistoryMessages).toEqual(expected.processedHistoryMessages)
+		expect(creds.signedPreKey.timestampS).toBe(1_700_000_001)
+		expect(Buffer.from(creds.noiseKey.public)).toEqual(Buffer.from(expected.noiseKey.public))
+	})
+
+	it('keep unpaired credentials until the pairing is done', async () => {
+		const store = await open()
+		const { state, saveCreds } = await store.account('new')
+		// what asking for a pairing code leaves
+		state.creds.me = { id: JID, name: '~' }
+		state.creds.pairingCode = 'ABCDEFGH'
+		await saveCreds()
+		await store.close()
+		const again = await (await open()).account('new')
+		expect(again.state.creds.pairingCode).toBe('ABCDEFGH')
+		expect(again.state.creds.noiseKey).toEqual(state.creds.noiseKey)
+		expect(await current.database.query('SELECT jid FROM whatsmeow_device')).toEqual([])
+	})
+
+	it('have to exist when they are opened by JID', async () => {
+		const store = await open()
+		await expect(store.account(JID)).rejects.toThrow('no such device')
+		for (const id of ['', 'with \0', 'broken \ud800', undefined as unknown as string]) {
+			await expect(store.account(id)).rejects.toThrow('account ID')
+			await expect(store.deleteAccount(id)).rejects.toThrow('account ID')
+		}
+
+		expect(await store.listAccounts()).toEqual([])
+	})
+
+	it('start from nothing when the phone links the same number anew', async () => {
+		const store = await open()
+		const account = await openPaired(store)
+		await account.state.keys.set({ 'device-list': { '1': ['0'] }, 'pre-key': { '9': Curve.generateKeyPair() } })
+		await account.close()
+		await store.deleteAccount('alice')
+		const other = await openPaired(store, 'other')
+		await devices(other.state.keys)
+		// the same JID with a new identity takes the device over from the account that had it
+		const again = await openPaired(store, 'again')
+		expect(await again.state.keys.get('device-list', ['1'])).toEqual({})
+		expect(await store.listAccounts()).toEqual([{ id: 'again', jid: JID }])
+		await expect(devices(other.state.keys)).rejects.toMatchObject(REPLACED)
+	})
+
+	it('are one device only once', async () => {
+		const store = await open()
+		const { state } = await openPaired(store)
+		const copy = await store.account('copy')
+		Object.assign(copy.state.creds, state.creds)
+		await expect(copy.saveCreds()).rejects.toThrow('already in the database, under another account ID')
+	})
+
+	it('are refused with incomplete credentials, before whatsmeow finds them', async () => {
+		const store = await open()
+		const { state, saveCreds } = await store.account('alice')
+		pair(state.creds, JID, LID)
+		state.creds.account!.deviceSignature = null
+		await expect(saveCreds()).rejects.toThrow('incomplete')
+		await expect(devices(state.keys)).rejects.toThrow('incomplete')
+		expect(await store.listAccounts()).toEqual([{ id: 'alice' }])
+	})
+
+	it('save the device with the first keys, even if the credentials are not saved yet', async () => {
+		const store = await open()
+		const { state } = await store.account('alice')
+		pair(state.creds, JID, LID)
+		await devices(state.keys)
+		await store.close()
+		const again = await (await open()).account('alice')
+		expect(again.state.creds.me).toMatchObject({ id: JID, lid: LID })
+		expect(await again.state.keys.get('device-list', ['1'])).toEqual({ '1': ['0'] })
+	})
+
+	describe('are used by one at a time:', () => {
+		it('opening one again keeps the credentials that are in use', async () => {
+			const store = await open()
+			const first = await openPaired(store)
+			// a change that is not saved yet
+			first.state.creds.nextPreKeyId = 70
+			const second = await store.account('alice')
+			expect(second.state.creds).toBe(first.state.creds)
+			await expect(devices(first.state.keys)).rejects.toMatchObject(REPLACED)
+			await expect(first.saveCreds()).rejects.toMatchObject(REPLACED)
+			await devices(second.state.keys)
+		})
+
+		it('another process takes one over, and the socket of the first is told once', async () => {
+			const [store, other] = [await open(), await open()]
+			const first = await openPaired(store)
+			const onReplaced = jest.fn()
+			const keys = first.state.keys.claim!(onReplaced)
+			await devices(keys)
+			const second = await other.account('alice')
+			expect(onReplaced).not.toHaveBeenCalled()
+			await expect(devices(keys)).rejects.toMatchObject(REPLACED)
+			expect(onReplaced).toHaveBeenCalledTimes(1)
+			expect(onReplaced.mock.calls[0]![0]).toMatchObject(REPLACED)
+			// from then on nothing is read either, and the app has no error to handle
+			await expect(keys.get('session', ['1.0'])).rejects.toMatchObject(REPLACED)
+			await expect(first.saveCreds()).resolves.toBeUndefined()
+			expect(onReplaced).toHaveBeenCalledTimes(1)
+			await devices(second.state.keys, '2')
+			expect(await second.state.keys.get('device-list', ['1', '2'])).toEqual({ '1': ['0'], '2': ['0'] })
+		})
+
+		it('a second socket replaces the first, and makes new group keys', async () => {
+			const store = await open()
+			const { state } = await openPaired(store)
+			const onReplaced = jest.fn()
+			const first = baileysSide(state.creds, state.keys.claim!(onReplaced))
+			await first.encryptGroup(FIXTURE.group, 'one')
+			expect(await first.repository.hasSenderKey({ group: FIXTURE.group, meId: LID })).toBe(true)
+			const second = baileysSide(state.creds, state.keys.claim!(jest.fn()))
+			expect(onReplaced).toHaveBeenCalledTimes(1)
+			await expect(first.encryptGroup(FIXTURE.group, 'two')).rejects.toThrow('Another socket')
+			expect(await second.repository.hasSenderKey({ group: FIXTURE.group, meId: LID })).toBe(false)
+			await second.encryptGroup(FIXTURE.group, 'three')
+			expect(await second.repository.hasSenderKey({ group: FIXTURE.group, meId: LID })).toBe(true)
+		})
+
+		it('a closed one refuses everything, and tells a new socket', async () => {
+			const store = await open()
+			const { state, saveCreds, close } = await openPaired(store)
+			const saving = devices(state.keys)
+			await close()
+			await saving
+			await expect(devices(state.keys)).rejects.toThrow('closed')
+			await expect(saveCreds()).rejects.toThrow('closed')
+			const onReplaced = jest.fn()
+			const keys = state.keys.claim!(onReplaced)
+			await expect(devices(keys)).rejects.toThrow('closed')
+			expect(onReplaced).toHaveBeenCalledTimes(1)
+			await close()
+			const again = await store.account('alice')
+			expect(await again.state.keys.get('device-list', ['1'])).toEqual({ '1': ['0'] })
+		})
+
+		it('a deleted one refuses everything, in every process', async () => {
+			const [store, other] = [await open(), await open()]
+			const { state } = await openPaired(store)
+			await devices(state.keys)
+			const onReplaced = jest.fn()
+			const keys = state.keys.claim!(onReplaced)
+			expect(await other.deleteAccount('alice')).toBe(true)
+			expect(await other.deleteAccount('alice')).toBe(false)
+			await expect(devices(keys)).rejects.toMatchObject(REPLACED)
+			expect(onReplaced).toHaveBeenCalledTimes(1)
+			const contents = await dump(current.database)
+			for (const [table, rows] of Object.entries(contents)) {
+				if (!table.endsWith('_version') || table.includes('app_state')) expect([table, rows]).toEqual([table, []])
+			}
+		})
+
+		it('a closed store refuses everything, after it has saved what it was given', async () => {
+			const store = await open()
+			const { state, saveCreds } = await openPaired(store)
+			const saving = devices(state.keys)
+			await store.close()
+			await saving
+			await store.close()
+			for (const call of [
+				() => state.keys.get('session', ['1.0']),
+				() => devices(state.keys),
+				saveCreds,
+				() => store.account('alice'),
+				() => store.listAccounts(),
+				() => store.deleteAccount('alice')
+			]) {
+				await expect(call()).rejects.toThrow('closed')
+			}
+
+			expect(await current.database.query('SELECT id FROM baileys_sql_keys')).toEqual([{ id: '1' }])
+		})
+
+		it('a replaced one is not retried, and its cache is not used', async () => {
+			const [store, other] = [await open(), await open()]
+			const { state } = await openPaired(store)
+			const cached = makeCacheableSignalKeyStore(state.keys, silent)
+			const onReplaced = jest.fn()
+			const keys = addTransactionCapability(cached.claim!(onReplaced), silent, {
+				maxCommitRetries: 5,
+				delayBetweenTriesMs: 60_000
+			})
+			await keys.transaction(() => devices(keys), 'test')
+			await other.account('alice')
+			// would take minutes with retries
+			await expect(keys.transaction(() => devices(keys, '2'), 'test')).rejects.toMatchObject(REPLACED)
+			expect(onReplaced).toHaveBeenCalledTimes(1)
+			await expect(cached.get('device-list', ['1'])).rejects.toMatchObject(REPLACED)
+		})
+	})
+
+	it('save in the order they were asked to', async () => {
+		const store = await open()
+		const { state } = await openPaired(store)
+		await Promise.all(
+			Array.from({ length: 30 }, (_, i) => state.keys.set({ 'device-list': { '1': [String(i)], [`n${i}`]: [] } }))
+		)
+		expect(await state.keys.get('device-list', ['1'])).toEqual({ '1': ['29'] })
+	})
+
+	it('work side by side in one database', async () => {
+		const store = await open()
+		const accounts = await Promise.all(
+			Array.from({ length: 8 }, (_, i) => openPaired(store, `account ${i}`, `55${i}:1@s.whatsapp.net`, `955${i}:1@lid`))
+		)
+		const mappings = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`${600 + i}`, `${9600 + i}`]))
+		const reversed = Object.fromEntries(Object.entries(mappings).reverse())
+		// all of them write to the table that they share, in opposite orders
+		await Promise.all(
+			accounts.flatMap(({ state, saveCreds }, i) => [
+				state.keys.set({ 'lid-mapping': i % 2 ? mappings : reversed, 'device-list': { '1': [String(i)] } }),
+				saveCreds()
+			])
+		)
+		for (const [i, { state }] of accounts.entries()) {
+			expect(await state.keys.get('device-list', ['1'])).toEqual({ '1': [String(i)] })
+		}
+
+		expect(await accounts[0]!.state.keys.get('lid-mapping', Object.keys(mappings))).toEqual(mappings)
+	})
+})
+
+/** One change of every kind, each to a database with the account of the fixture. */
+const CHANGES: [name: string, change: (store: WhatsmeowAuthStore) => Promise<() => Promise<unknown>>][] = [
+	['opening an account', async store => () => store.account(FIXTURE.jid)],
+	[
+		'saving keys',
+		async store => {
+			const { state } = await store.account(FIXTURE.jid)
+			const [sessions, senderKeys] = [fixtureRows('whatsmeow_sessions'), fixtureRows('whatsmeow_sender_keys')]
+			const data: SignalDataSet = {
+				'pre-key': { '1': null, '50': Curve.generateKeyPair() },
+				session: {
+					'9222_1.7': sessionFromGo(sessions[1]!.session),
+					'333.2': null,
+					'444.0': sessionFromGo(sessions[0]!.session)
+				},
+				'identity-key': { '444.0': randomBytes(32), '333.2': randomBytes(32) },
+				'sender-key': { [`${FIXTURE.group}::333::2`]: senderKeyFromGo(senderKeys[0]!.sender_key) },
+				'sender-key-memory': { [FIXTURE.group]: { '9222:7@lid': true } },
+				'app-state-sync-version': {
+					regular_low: {
+						version: 3,
+						hash: randomBytes(128),
+						indexValueMap: { [randomBytes(32).toString('base64')]: { valueMac: randomBytes(32) } }
+					}
+				},
+				'lid-mapping': { '333': '9333' },
+				'device-list': { '333': ['2'] },
+				tctoken: { '222@s.whatsapp.net': null, '333@s.whatsapp.net': { token: randomBytes(9), timestamp: '5' } },
+				'message-secret': {
+					[`${FIXTURE.group}_9222@lid_M1`]: null,
+					[`${FIXTURE.group}_9222@lid_M2`]: { secret: randomBytes(32) }
+				}
+			}
+			return async () => state.keys.set(data)
+		}
+	],
+	[
+		'saving credentials',
+		async store => {
+			const { state, saveCreds } = await store.account(FIXTURE.jid)
+			state.creds.nextPreKeyId = 99
+			state.creds.me!.name = 'New name'
+			return saveCreds
+		}
+	],
+	[
+		'linking the number again',
+		async store => {
+			const { state, saveCreds } = await store.account('again')
+			pair(state.creds, FIXTURE.jid, FIXTURE.lid)
+			return saveCreds
+		}
+	],
+	['deleting an account', async store => () => store.deleteAccount(FIXTURE.jid)],
+	[
+		'clearing the keys',
+		async store => {
+			const { state } = await store.account(FIXTURE.jid)
+			return async () => state.keys.clear!()
+		}
+	]
+]
+
+describe.each(DATABASES)('a failure in %s', (_, makeDatabase) => {
+	const { current, openWithHook } = useDatabase(makeDatabase)
+	beforeEach(() => insertFixture(current.database))
+
+	it.each(CHANGES)('at any statement while %s changes nothing, and the next try works', async (_, prepare) => {
+		let failAt = Infinity
+		let count = 0
+		const store = await openWithHook((_, when) => {
+			if (when === 'before' && ++count === failAt) throw new Error('lost power')
+		})
+		const change = await prepare(store)
+		const before = await dump(current.database)
+		let statements = 0
+		for (; ; statements++) {
+			count = 0
+			failAt = statements + 1
+			const isDone = await change().then(
+				() => true,
+				error => {
+					expect(error).toMatchObject({ message: 'lost power' })
+					return false
+				}
+			)
+			if (isDone) break
+			expect(await dump(current.database)).toEqual(before)
+		}
+
+		// at least the transaction, the check of the owner and one change
+		expect(statements).toBeGreaterThanOrEqual(4)
+		expect(await dump(current.database)).not.toEqual(before)
+	})
+
+	it.each(CHANGES)('to hear that %s was saved does no harm when it is done again', async (_, prepare) => {
+		let isLost = false
+		const store = await openWithHook((sql, when) => {
+			if (isLost && sql === 'COMMIT' && when === 'after') throw new Error('no answer')
+		})
+		const change = await prepare(store)
+		isLost = true
+		await expect(change()).rejects.toThrow('no answer')
+		const saved = await dump(current.database)
+		isLost = false
+		await change()
+		const again = await dump(current.database)
+		// opening an account puts another random token there each time
+		const withoutOwner = ({ baileys_sql_accounts: accounts, ...tables }: Record<string, string[]>) => ({
+			...tables,
+			accounts: accounts!.map(row => ({ ...JSON.parse(row), owner: '' }))
+		})
+		expect(withoutOwner(again)).toEqual(withoutOwner(saved))
+	})
+
+	it('gives an error without a word of the row', async () => {
+		let logs = ''
+		const store = await openWithHook(() => {}, P({ level: 'trace' }, { write: line => void (logs += line) }))
+		const { state, saveCreds } = await store.account(FIXTURE.jid)
+		// a column refuses it, and Postgres would quote the whole row
+		state.creds.signedPreKey.keyId = 0x1000000
+		const error = await saveCreds().then(
+			() => undefined,
+			(err: Error) => err
+		)
+		// not `toBeInstanceOf`, as the error of a native driver comes from outside the test's context
+		expect(error?.stack).toBeDefined()
+		const text = [
+			logs,
+			error!.stack,
+			...Object.getOwnPropertyNames(error).map(name => JSON.stringify(error![name as keyof Error]))
+		]
+			.join('\n')
+			.toLowerCase()
+		const { noiseKey, signedIdentityKey, signedPreKey, advSecretKey } = state.creds
+		const secrets = [
+			noiseKey.private,
+			signedIdentityKey.private,
+			signedPreKey.keyPair.private,
+			Buffer.from(advSecretKey, 'base64')
+		]
+		for (const secret of secrets) {
+			for (const encoding of ['hex', 'base64'] as const) {
+				expect(text).not.toContain(Buffer.from(secret).toString(encoding).slice(0, 12).toLowerCase())
+			}
+		}
+
+		for (const word of [FIXTURE.jid, FIXTURE.lid, 'name of 111']) expect(text).not.toContain(word)
+	})
+
+	it('of the connection does not end the process, and the next call gets a new one', async () => {
+		if (current.database.dialect === 'sqlite') return
+		let isCut = false
+		const store = await openWithHook(() => {})
+		const { state } = await store.account(FIXTURE.jid)
+		const cut = () =>
+			current.database.query(
+				'SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()'
+			)
+		const saving = Promise.allSettled(Array.from({ length: 200 }, (_, i) => devices(state.keys, String(i))))
+		for (let i = 0; i < 5; i++) {
+			await new Promise(resolve => setTimeout(resolve, 10))
+			await cut().then(
+				() => (isCut = true),
+				() => {}
+			)
+		}
+
+		const results = await saving
+		expect(isCut).toBe(true)
+		await devices(state.keys, 'last')
+		const saved = await state.keys.get('device-list', [...results.keys(), 'last'].map(String))
+		expect(saved.last).toEqual(['0'])
+		// what was reported as saved is there
+		for (const [i, { status }] of results.entries()) if (status === 'fulfilled') expect(saved[i]).toEqual(['0'])
+	})
+})

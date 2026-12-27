@@ -1,0 +1,441 @@
+import { Boom } from '@hapi/boom'
+import { randomUUID } from 'crypto'
+import {
+	type AuthenticationCreds,
+	DisconnectReason,
+	type SignalDataSet,
+	type SignalDataType,
+	type SignalDataTypeMap,
+	type SignalKeyStore
+} from '../../Types'
+import { initAuthCreds } from '../auth-utils'
+import { makeLockManager } from '../lock-manager'
+import type { ILogger } from '../logger'
+import { isStorable } from '../use-sqlite-auth-state'
+import type { WhatsmeowAuthState, WhatsmeowAuthStore } from '../use-whatsmeow-auth-store'
+import type { Sql, SqlDatabase, SqlValue } from './database'
+import {
+	addressOf,
+	catchUp,
+	credsFromDevice,
+	decodeCreds,
+	deleteDevice,
+	encodeCreds,
+	isPaired,
+	saveDevice
+} from './device'
+import { clearKeys, encodeKeys, type KeyOwner, listKeyIds, readKeys } from './keys'
+import { moveAllToLid, readPhoneNumberDevices } from './lid-rows'
+import { prepareSchema } from './schema'
+
+type LockedRow = { id: string; jid: string | null; owner: string; next_pre_key_id: number }
+type AccountRow = LockedRow & { creds: string }
+
+/** One socket's right to write. Only the last one of a state has it. */
+type Claim = {
+	onReplaced?: (error: Error) => void
+	/** Set once another socket or process has the account. */
+	error?: Error
+	/** Whether what the socket before this one knew about its groups still has to go. */
+	mustReset: boolean
+}
+
+/** What `account()` opened. */
+type Handle = {
+	/** The account's row, and the JID of its device once it is saved. */
+	id: string
+	jid?: string
+	/** In the row while this handle has the account. Everyone who opens the account puts their own there. */
+	token: string
+	creds: AuthenticationCreds
+	owner?: KeyOwner
+	isReadOnly: boolean
+	claim: Claim
+	closed?: Error
+	/** Runs after everything that was started before. */
+	inOrder<T>(work: () => Promise<T>): Promise<T>
+	settled(): Promise<unknown>
+}
+
+const replacedError = (reason: string) => new Boom(reason, { statusCode: DisconnectReason.connectionReplaced })
+
+const readOnlyError = () => new Error('This account was opened with `readOnly`, so nothing can be saved')
+
+const assertAccountId = (id: string) => {
+	if (typeof id !== 'string' || id === '' || !isStorable(id)) {
+		throw new Error('The account ID must be a non-empty string of valid Unicode without NUL characters')
+	}
+}
+
+const forUpdate = (sql: Sql) => (sql.dialect === 'postgres' ? ' FOR UPDATE' : '')
+
+/** The row of an account, by its name or by the JID of its device. On Postgres nobody else can change it meanwhile. */
+const findRow = async (sql: Sql, id: string): Promise<AccountRow | undefined> => {
+	const rows = await sql.all(
+		'SELECT id, jid, owner, next_pre_key_id, creds FROM baileys_sql_accounts WHERE id = ? OR jid = ? ORDER BY id' +
+			forUpdate(sql),
+		[id, id]
+	)
+	return (rows.find(row => row.id === id) ?? rows[0]) as AccountRow | undefined
+}
+
+const readDevice = async (sql: Sql, jid: string) =>
+	(await sql.all('SELECT * FROM whatsmeow_device WHERE jid = ?', [jid]))[0]
+
+const makeQueue = () => {
+	let last: Promise<unknown> = Promise.resolve()
+	return {
+		inOrder: <T>(work: () => Promise<T>): Promise<T> => {
+			const result = last.then(work)
+			last = result.catch(() => {})
+			return result
+		},
+		settled: () => last
+	}
+}
+
+/**
+ * Forgets our own keys for group messages, and who has them. Baileys sends a key once and remembers that. Go sends it
+ * with every message and remembers nothing, so after it used the account nobody knows who has which key.
+ */
+const forgetOwnSenderKeys = async (sql: Sql, { jid, lid }: Pick<KeyOwner, 'jid' | 'lid'>) => {
+	const { condition, param } = sql.among('sender_id', [jid, ...(lid ? [lid] : [])].map(addressOf))
+	await sql.run(`DELETE FROM whatsmeow_sender_keys WHERE our_jid = ? AND ${condition}`, [jid, param])
+	await sql.run("DELETE FROM baileys_sql_keys WHERE our_jid = ? AND type = 'sender-key-memory'", [jid])
+}
+
+/** Go keeps no lists of devices. Baileys moves the sessions of a contact to the LID by them, so they have to be complete. */
+const completeDeviceLists = async (sql: Sql, owner: KeyOwner) => {
+	const devices = await readPhoneNumberDevices(sql, owner)
+	const lists = await readKeys(sql, owner, 'device-list', [...devices.keys()])
+	const changed: Record<string, string[]> = {}
+	for (const [pn, found] of devices) {
+		const known = lists.get(pn) ?? []
+		const all = new Set([...known, ...found])
+		if (all.size > known.length) changed[pn] = [...all]
+	}
+
+	await encodeKeys(owner, { 'device-list': changed })?.(sql)
+}
+
+export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<WhatsmeowAuthStore> => {
+	const { hasKyberState } = await prepareSchema(db)
+	const opening = makeLockManager()
+	/** The handles that can write, by the ID of the row. */
+	const open = new Map<string, Handle>()
+	const handles = new Set<Handle>()
+	let isStoreClosed = false
+
+	const assertStoreOpen = () => {
+		if (isStoreClosed) throw new Error('This auth store is closed')
+	}
+
+	/** Tells the socket that it must not go on, once. */
+	const refuse = ({ claim }: Handle, error: Error) => {
+		if (claim.error) return
+		claim.error = error
+		try {
+			claim.onReplaced?.(error)
+		} catch (err) {
+			logger.warn({ err }, 'a listener for a replaced account failed')
+		}
+	}
+
+	const ownerOf = (jid: string, creds: AuthenticationCreds): KeyOwner => ({
+		jid,
+		address: addressOf(jid),
+		creds,
+		lid: creds.me?.lid,
+		pnSenders: new Set(),
+		logger
+	})
+
+	/** Runs a change of an account, unless someone else has it by now. */
+	const change = async (handle: Handle, work: (sql: Sql, row: LockedRow) => Promise<void>) => {
+		try {
+			await db.transaction(async sql => {
+				const [row] = (await sql.all(
+					`SELECT id, jid, owner, next_pre_key_id FROM baileys_sql_accounts WHERE id = ?${forUpdate(sql)}`,
+					[handle.id]
+				)) as LockedRow[]
+				if (row?.owner !== handle.token) {
+					throw replacedError(
+						row ? 'Another process or socket has opened this account' : 'This account was deleted from the database'
+					)
+				}
+
+				await work(sql, row)
+			})
+		} catch (error) {
+			if ((error as Boom).output?.statusCode === DisconnectReason.connectionReplaced) refuse(handle, error as Boom)
+			throw error
+		}
+	}
+
+	/** Saves the credentials, and the device of whatsmeow once there is one. */
+	const saveAccount = async (sql: Sql, id: string, nextPreKeyId: number, creds: AuthenticationCreds, text: string) => {
+		let jid: string | null = null
+		if (isPaired(creds)) {
+			jid = creds.me!.id
+			const [other] = await sql.all(
+				'SELECT d.identity_key FROM baileys_sql_accounts a JOIN whatsmeow_device d ON d.jid = a.jid WHERE a.jid = ? AND a.id <> ?',
+				[jid, id]
+			)
+			if (other && Buffer.from(other.identity_key as Uint8Array).equals(creds.signedIdentityKey.private)) {
+				throw new Error('This device is already in the database, under another account ID')
+			}
+
+			await saveDevice(sql, creds, id)
+		}
+
+		await sql.run('UPDATE baileys_sql_accounts SET jid = ?, creds = ?, next_pre_key_id = ? WHERE id = ?', [
+			jid,
+			text,
+			Math.max(nextPreKeyId, creds.nextPreKeyId),
+			id
+		])
+	}
+
+	/** Reads an account. With a token, it is taken over from whoever had it, and made ready for Baileys. */
+	const load = async (sql: Sql, id: string, token: string | undefined) => {
+		let row = await findRow(sql, id)
+		const device = await readDevice(sql, row?.jid ?? id)
+		if (!row && !device && id.includes('@')) {
+			throw new Error('There is no such device in the database. To pair a new one, choose an ID without `@`.')
+		}
+
+		if (!row) {
+			const creds = device ? credsFromDevice(device, undefined) : initAuthCreds()
+			row = { id, jid: device ? id : null, owner: '', next_pre_key_id: 1, creds: encodeCreds(creds) }
+			if (token) {
+				await sql.insert(
+					'baileys_sql_accounts',
+					['id', 'jid', 'owner', 'next_pre_key_id', 'creds'],
+					[[row.id, row.jid, row.owner, row.next_pre_key_id, row.creds]],
+					'ON CONFLICT DO NOTHING'
+				)
+				// another process can have been faster
+				row = (await findRow(sql, id))!
+			}
+		}
+
+		const live = token ? open.get(row.id) : undefined
+		const isLive = !!live && live.token === row.owner && !live.claim.error
+		const creds = isLive ? live.creds : device ? credsFromDevice(device, row.creds) : decodeCreds(row.creds)
+		const jid = isPaired(creds) && (isLive || device) ? creds.me!.id : undefined
+		const owner = jid ? ownerOf(jid, creds) : undefined
+		if (owner && !isLive) await catchUp(sql, creds, owner.jid, row.next_pre_key_id)
+		if (token) {
+			await sql.run('UPDATE baileys_sql_accounts SET owner = ? WHERE id = ?', [token, row.id])
+			await saveAccount(sql, row.id, row.next_pre_key_id, creds, encodeCreds(creds))
+			if (owner) {
+				await forgetOwnSenderKeys(sql, owner)
+				const remaining = await moveAllToLid(sql, owner, logger)
+				owner.pnSenders = remaining.senderKeys
+				if (remaining.sessions.size) await completeDeviceLists(sql, owner)
+				// A fork looks for sessions to turn into post-quantum ones only until this says that it is done.
+				if (hasKyberState)
+					await sql.run('UPDATE whatsmeow_kyber_state SET migrated = ? WHERE jid = ?', [false, owner.jid])
+			}
+		}
+
+		return { id: row.id, creds, jid, owner }
+	}
+
+	const keysOf = (handle: Handle, claim?: Claim): SignalKeyStore => {
+		/** Throws unless this socket may use the account. */
+		const assertUsable = () => {
+			assertStoreOpen()
+			if (handle.closed) throw handle.closed
+			const error = claim?.error ?? handle.claim.error
+			if (error) throw error
+		}
+
+		const reset = async (sql: Sql) => {
+			if (claim?.mustReset && handle.owner) await forgetOwnSenderKeys(sql, handle.owner)
+		}
+
+		const read = <T>(work: (sql: Sql, owner: KeyOwner) => Promise<T>, none: T): Promise<T> => {
+			assertUsable()
+			return handle.inOrder(async () => {
+				const { owner } = handle
+				if (!owner) return none
+				if (claim?.mustReset) {
+					await change(handle, reset)
+					claim.mustReset = false
+				}
+
+				return db.read(sql => work(sql, owner))
+			})
+		}
+
+		const write = async (work: (owner: KeyOwner) => ((sql: Sql) => Promise<void>) | undefined) => {
+			assertUsable()
+			if (handle.isReadOnly) throw readOnlyError()
+			const { creds } = handle
+			if (!isPaired(creds)) throw new Error('Keys can only be saved after the account was paired')
+			const jid = creds.me!.id
+			const owner = handle.owner?.jid === jid ? handle.owner : ownerOf(jid, creds)
+			owner.lid = creds.me!.lid
+			const save = work(owner)
+			if (!save) return
+			// The credentials may not have been saved since pairing, and every key belongs to a saved device.
+			const text = handle.jid === jid ? undefined : encodeCreds(creds)
+			await handle.inOrder(async () => {
+				await change(handle, async (sql, row) => {
+					if (text !== undefined && row.jid !== jid) await saveAccount(sql, row.id, row.next_pre_key_id, creds, text)
+					await reset(sql)
+					await save(sql)
+				})
+				if (claim) claim.mustReset = false
+				handle.jid = jid
+				handle.owner = owner
+			})
+		}
+
+		async function* pages(type: SignalDataType) {
+			let after: SqlValue[] | undefined
+			do {
+				const position = after
+				const page = await read((sql, owner) => listKeyIds(sql, owner, type, position), { ids: [] })
+				if (page.ids.length) yield page.ids
+				after = page.next
+			} while (after)
+		}
+
+		const get = async <T extends SignalDataType>(type: T, ids: string[]) =>
+			// unlike an assignment, this also works for the ID `__proto__`
+			Object.fromEntries(
+				await read((sql, owner) => readKeys(sql, owner, type, ids), new Map<string, SignalDataTypeMap[T]>())
+			)
+
+		return {
+			whatsmeowLayout: true,
+			get,
+			set: (data: SignalDataSet) => write(owner => encodeKeys(owner, data)),
+			clear: async () => {
+				// before pairing there are none
+				if (isPaired(handle.creds))
+					await write(
+						({ jid }) =>
+							sql =>
+								clearKeys(sql, jid)
+					)
+			},
+			list: async function* <T extends SignalDataType>(type: T) {
+				for await (const ids of pages(type)) {
+					for (const [id, value] of Object.entries(await get(type, ids))) yield [id, value] as const
+				}
+			},
+			listIds: async function* (type: SignalDataType) {
+				for await (const ids of pages(type)) yield* ids
+			},
+			claim: onReplaced => {
+				const before = handle.claim
+				const error = handle.closed ?? before.error
+				if (error) {
+					// the socket is still being made, so it can't close yet
+					queueMicrotask(() => onReplaced(error))
+					return keysOf(handle, { error, mustReset: false })
+				}
+
+				const next: Claim = { onReplaced, mustReset: !!before.onReplaced || before.mustReset }
+				if (before.onReplaced) refuse(handle, replacedError('Another socket was opened with this auth state'))
+				handle.claim = next
+				return keysOf(handle, next)
+			}
+		}
+	}
+
+	const saveCreds = async (handle: Handle) => {
+		assertStoreOpen()
+		if (handle.closed) throw handle.closed
+		if (handle.isReadOnly) throw readOnlyError()
+		const { creds } = handle
+		try {
+			if (handle.claim.error) throw handle.claim.error
+			const text = encodeCreds(creds)
+			const jid = isPaired(creds) ? creds.me!.id : undefined
+			await handle.inOrder(async () => {
+				await change(handle, (sql, row) => saveAccount(sql, row.id, row.next_pre_key_id, creds, text))
+				if (jid !== handle.jid) handle.owner = jid ? ownerOf(jid, creds) : undefined
+				handle.jid = jid
+			})
+		} catch (error) {
+			// Apps pass this function to an event and handle no errors there, so a rejection would end the process. The
+			// socket has the error already, and closes with it.
+			if (error === handle.claim.error && handle.claim.onReplaced) return
+			throw error
+		}
+	}
+
+	return {
+		account: async (id, { readOnly = false } = {}): Promise<WhatsmeowAuthState> => {
+			assertAccountId(id)
+			assertStoreOpen()
+			return opening.withLock({ namespace: 'account', id }, async () => {
+				const token = readOnly ? undefined : randomUUID()
+				const loaded = await db[readOnly ? 'read' : 'transaction'](sql => load(sql, id, token))
+				assertStoreOpen()
+				const handle: Handle = {
+					...loaded,
+					...makeQueue(),
+					token: token ?? '',
+					isReadOnly: readOnly,
+					claim: { mustReset: false }
+				}
+				handles.add(handle)
+				if (!readOnly) {
+					const before = open.get(handle.id)
+					if (before) refuse(before, replacedError('This account was opened again'))
+					open.set(handle.id, handle)
+				}
+
+				return {
+					state: { creds: handle.creds, keys: keysOf(handle) },
+					saveCreds: () => saveCreds(handle),
+					close: async () => {
+						handle.closed ??= new Error('This auth state is closed')
+						handles.delete(handle)
+						if (open.get(handle.id) === handle) open.delete(handle.id)
+						await handle.settled()
+					}
+				}
+			})
+		},
+		listAccounts: async () => {
+			assertStoreOpen()
+			const rows = await db.read(sql =>
+				sql.all(
+					'SELECT COALESCE(a.id, d.jid) AS id, d.jid AS jid FROM whatsmeow_device d LEFT JOIN baileys_sql_accounts a ON a.jid = d.jid ' +
+						'UNION ALL SELECT id, NULL FROM baileys_sql_accounts WHERE jid IS NULL ORDER BY id'
+				)
+			)
+			return (rows as { id: string; jid: string | null }[]).map(({ id, jid }) => (jid === null ? { id } : { id, jid }))
+		},
+		deleteAccount: async id => {
+			assertAccountId(id)
+			assertStoreOpen()
+			const deleted = await db.transaction(async sql => {
+				const row = await findRow(sql, id)
+				const jid = row?.jid ?? ((await readDevice(sql, id)) ? id : undefined)
+				if (jid) await deleteDevice(sql, jid)
+				if (row) await sql.run('DELETE FROM baileys_sql_accounts WHERE id = ?', [row.id])
+				return row || jid ? (row?.id ?? id) : undefined
+			})
+			const handle = deleted === undefined ? undefined : open.get(deleted)
+			if (handle) {
+				refuse(handle, replacedError('This account was deleted from the database'))
+				open.delete(handle.id)
+			}
+
+			return deleted !== undefined
+		},
+		close: async () => {
+			if (isStoreClosed) return
+			isStoreClosed = true
+			await Promise.all([...handles].map(handle => handle.settled()))
+			await db.close()
+		}
+	}
+}

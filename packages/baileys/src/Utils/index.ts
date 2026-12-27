@@ -18,7 +18,16 @@ export * from './chat-utils'
 export * from './lt-hash'
 export * from './auth-utils'
 export * from './use-multi-file-auth-state'
-export * from './use-sqlite-auth-state'
+export {
+	type BunSqliteDatabase,
+	type NodeSqliteDatabase,
+	openSqliteAuthStore,
+	type SqliteAuthStateDriver,
+	type SqliteAuthStore,
+	sqliteDriverLoaders,
+	useSqliteAuthState
+} from './use-sqlite-auth-state'
+export * from './use-whatsmeow-auth-store'
 export * from './migrate-auth-state'
 export { readStickerPack, type ReceivedStickerPack, type ReceivedStickerPackSticker } from './read-sticker-pack'
 export * from './link-preview'
@@ -28,7 +37,7 @@ export * from './process-message'
 export * from './message-addon'
 export * from './message-addon-send'
 export * from './message-secret-crypto'
-export * from './message-secret-store'
+export { getEphemeralExpiration, getMessageSecretKeyId, MessageSecretStore } from './message-secret-store'
 export * from './message-retry-manager'
 export * from './browser-utils'
 export * from './companion-reg-client-utils'
