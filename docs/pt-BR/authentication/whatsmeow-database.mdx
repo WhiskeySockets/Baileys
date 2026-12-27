@@ -87,7 +87,7 @@ O usuário do banco precisa ter permissão para criar tabelas. Em um banco vazio
 | `deleteAccount(id)` | Apaga uma conta e todas as chaves dela, para as duas bibliotecas. Não desconecta o aparelho no celular. |
 | `close()` | Fecha todas as contas e o arquivo SQLite. |
 
-`account()` retorna `state`, `saveCreds()` e `close()`. Esse `close()` retorna uma promise que resolve quando tudo está salvo.
+`account()` retorna `state`, `saveCreds()` e `close()`. Esse `close()` espera terminar tudo o que já começou a ser salvo, mesmo que algo falhe. O erro de uma gravação que falhou vai para quem a pediu, então trate-o onde você chama `saveCreds()`.
 
 ### Um usuário por vez
 
@@ -119,7 +119,7 @@ Se o Baileys recusar o banco porque o schema é mais antigo que a versão 15, ab
 
 ## Mudar do Baileys para o whatsmeow
 
-1. Pare o socket, depois aguarde o `saveCreds()` e o `close()` da conta.
+1. Pare o socket, depois aguarde o `saveCreds()` e o `close()` da conta. Se o `saveCreds()` lançar um erro, o banco ainda não tem suas credenciais mais recentes, então resolva isso primeiro.
 2. Descubra o JID da conta com `listAccounts()`.
 3. Carregue o aparelho em Go. Faça isso toda vez que voltar do Baileys: um aparelho que o Go carregou antes tem chaves desatualizadas em memória.
 
@@ -131,6 +131,9 @@ if err != nil {
 device, err := container.GetDevice(ctx, jid)
 if err != nil {
 	return err
+}
+if device == nil {
+	return errors.New("no such device in the database")
 }
 client := whatsmeow.NewClient(device, nil)
 ```
@@ -151,7 +154,7 @@ await to.saveCreds()
 console.log({ counts, warnings })
 ```
 
-Aqui `verified` pode ser `false` mesmo que tudo tenha sido copiado. Este store compartilha os mapeamentos de LID entre as contas, move chaves de grupo para o LID e completa listas de aparelhos, então ele pode ter mais que a origem, ou o mesmo com outro ID. Veja em `warnings` o que difere. Não conecte de novo pelo store antigo.
+Aqui `verified` pode ser `false` mesmo que tudo tenha sido copiado. Este store compartilha os mapeamentos de LID entre as contas e guarda um número de telefone para cada LID, então ele pode ter mais mapeamentos que a origem, ou menos. Veja em `warnings` o que difere. Não conecte de novo pelo store antigo.
 
 ## O que as duas bibliotecas compartilham
 
@@ -175,7 +178,7 @@ O Baileys guarda aquilo para o que o whatsmeow não tem coluna, como as configur
 - **Mensagens enviadas logo antes de uma troca não podem ser reenviadas** se um destinatário pedir, a menos que o [`getMessage`](/pt-BR/concepts/socket-config#getmessage) da sua aplicação as conheça.
 - **Sessões pós-quânticas** que um fork do whatsmeow guarda não são usadas. O Baileys continua com as sessões comuns, e o fork cria as dele de novo.
 - **Versões desconhecidas do schema são recusadas.** Depois de uma versão do whatsmeow com um schema novo, o `openWhatsmeowAuthStore()` lança um erro até você atualizar o Baileys. Ele não altera nada no banco.
-- **Outras mudanças nas tabelas também são recusadas**, por exemplo quando dois forks com atualizações diferentes alteraram o mesmo banco.
+- **Um banco que dois forks atualizaram é recusado**, porque as tabelas não correspondem a nenhuma versão que o Baileys conhece. O Baileys confere a versão do schema, as colunas que usa e as atualizações que conhece. Ele não percebe outras mudanças que você faz nas tabelas.
 - **Nunca restaure um backup antigo de uma conta que foi usada depois dele.** Isso reutilizaria chaves de mensagens, e os contatos não conseguem ler essas mensagens. Pareie a conta de novo.
 
 ## Créditos

@@ -87,7 +87,7 @@ The database user has to be allowed to create tables. In an empty database the s
 | `deleteAccount(id)` | Deletes an account and all its keys, for both libraries. It doesn't log the device out on the phone. |
 | `close()` | Closes all accounts and the SQLite file. |
 
-`account()` returns `state`, `saveCreds()` and `close()`. Its `close()` returns a promise that resolves once everything is saved.
+`account()` returns `state`, `saveCreds()` and `close()`. Its `close()` waits until every save that has started is done, even if one fails. The error of a failed save goes to whoever asked for it, so handle it where you call `saveCreds()`.
 
 ### One user at a time
 
@@ -119,7 +119,7 @@ If Baileys refuses the database because its schema is older than version 15, ope
 
 ## Move from Baileys to whatsmeow
 
-1. Stop the socket, then wait for `saveCreds()` and for the `close()` of the account.
+1. Stop the socket, then wait for `saveCreds()` and for the `close()` of the account. If `saveCreds()` throws, the database doesn't have your latest credentials yet, so solve that first.
 2. Find the JID of the account with `listAccounts()`.
 3. Load the device in Go. Do this every time you come back from Baileys: a device that Go loaded before has outdated keys in memory.
 
@@ -131,6 +131,9 @@ if err != nil {
 device, err := container.GetDevice(ctx, jid)
 if err != nil {
 	return err
+}
+if device == nil {
+	return errors.New("no such device in the database")
 }
 client := whatsmeow.NewClient(device, nil)
 ```
@@ -151,7 +154,7 @@ await to.saveCreds()
 console.log({ counts, warnings })
 ```
 
-`verified` can be `false` here although everything was copied. This store shares LID mappings between its accounts, moves group keys to the LID and completes device lists, so it can hold more than the source, or the same under another ID. Look at `warnings` for what differs. Don't connect from the old store again.
+`verified` can be `false` here although everything was copied. This store shares LID mappings between its accounts and keeps one phone number for each LID, so it can hold more mappings than the source, or fewer. Look at `warnings` for what differs. Don't connect from the old store again.
 
 ## What both libraries share
 
@@ -175,7 +178,7 @@ Baileys keeps what whatsmeow has no column for, such as your account settings an
 - **Messages sent just before a switch can't be sent again** if a recipient asks for them, unless your app's [`getMessage`](/concepts/socket-config#getmessage) knows them.
 - **Post-quantum sessions** that a fork of whatsmeow stores are not used. Baileys goes on with the ordinary sessions, and the fork sets its own up again.
 - **Unknown schema versions are refused.** After a whatsmeow release with a new schema, `openWhatsmeowAuthStore()` throws until you update Baileys. It changes nothing in the database.
-- **Other changes to the tables are refused too**, for example when two forks with different upgrades have both changed one database.
+- **A database that two forks have both upgraded is refused**, because its tables fit no version that Baileys knows. Baileys checks the schema version, the columns it uses and the upgrades it knows. It doesn't notice other changes you make to the tables.
 - **Never restore an old backup of an account that was used since.** It would reuse message keys, and contacts can't read those messages. Pair the account again.
 
 ## Credits
