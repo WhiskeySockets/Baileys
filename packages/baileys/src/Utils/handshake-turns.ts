@@ -45,8 +45,9 @@ const startPass = () => {
  * All connections in the process share the turns.
  *
  * Whoever has the least left to do goes first, and of those the first that came. So a small group doesn't wait for big
- * ones. And when hundreds of connections write to a new group at once, begun messages are finished before others begin.
- * Everything a message has read and prepared stays in memory until it is out.
+ * ones. And when hundreds of connections write to a new group at once, messages that have their keys are finished one
+ * after the other, as everything they have read and prepared stays in memory until they are out. How many wait for an
+ * answer of the server isn't limited.
  *
  * A turn is only the permission to start and nothing has to give it back, so a failure, a slow store or a server that
  * doesn't answer doesn't hold up the others.
