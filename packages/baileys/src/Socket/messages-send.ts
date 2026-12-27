@@ -1089,39 +1089,51 @@ export const makeMessagesSocket = (
 
 	const isPhoneNumber = (jid: string) => !!isPnUser(jid) || !!isHostedPnUser(jid)
 
-	const deviceOf = (jid: string) => {
-		const { user, device = 0 } = jidDecode(jid)!
-		return `${user}:${device}`
-	}
-
 	const lookUpLids = async (jids: string[], options?: { useUSync?: boolean }) =>
 		(await signalRepository.lidMapping.getLIDsForPNs(jids.filter(isPhoneNumber), options)) || []
 
-	const lidsByDevice = (mapped: LIDMapping[]) => new Map(mapped.map(({ pn, lid }) => [deviceOf(pn), lid]))
+	/**
+	 * Gives the LID of a phone number's device, or the number itself when it has none. A later mapping of the same user
+	 * counts. Only the user is taken from it: a fresh one names a hosted device other than 99 like a normal device.
+	 */
+	const addressBook = (mapped: LIDMapping[]) => {
+		const lidUsers = new Map(mapped.map(({ pn, lid }) => [jidDecode(pn)!.user, jidDecode(lid)!.user]))
+		return (pn: string) => {
+			const { user, device } = jidDecode(pn)!
+			const lidUser = lidUsers.get(user)
+			return lidUser ? jidEncode(lidUser, isHostedPnUser(pn) ? 'hosted.lid' : 'lid', device) : pn
+		}
+	}
+
+	/** An app may check sessions before it connects, so this only notices a connection that ends from now on. */
+	const watchOpenConnection = () => (sock.ws.isOpen ? watchConnection() : () => {})
 
 	/**
 	 * The JID that each phone number's session is stored under: its LID, or the number itself when it has none. It is
 	 * missing where the key store can't read the LIDs together, because of one row or because it takes fewer at once.
 	 */
-	const findAddresses = async (pns: string[]) => {
+	const findAddresses = async (pns: string[], checkConnection: () => void) => {
 		const addresses = new Map<string, string>()
 		const mapped: LIDMapping[] = []
 		for (const part of partsToRead(pns)) {
+			checkConnection()
 			let found: LIDMapping[]
 			try {
 				found = await lookUpLids(part)
 			} catch {
+				checkConnection()
 				const canRead = await lookUpLids(part, { useUSync: false }).then(
 					() => true,
 					() => false
 				)
 				if (!canRead) continue
+				checkConnection()
 				// it was WhatsApp that failed. Without an answer to this one, keys can't be asked for either
 				found = await lookUpLids(part)
 			}
 
-			const lids = lidsByDevice(found)
-			for (const pn of part) addresses.set(pn, lids.get(deviceOf(pn)) ?? pn)
+			const addressOf = addressBook(found)
+			for (const pn of part) addresses.set(pn, addressOf(pn))
 			mapped.push(...found)
 		}
 
@@ -1139,23 +1151,26 @@ export const makeMessagesSocket = (
 	 *
 	 * @param addresses - the JIDs that the sessions of phone numbers are stored under
 	 */
-	const findSessions = async (jids: string[], addresses?: Map<string, string>) => {
+	const findSessions = async (
+		jids: string[],
+		addresses?: Map<string, string>,
+		checkConnection = watchOpenConnection()
+	) => {
 		const found = new Set<string>()
 		const readSessions = getSessionReader()
-		const checkConnection = watchConnection()
 		// The others are phone numbers whose LID could not be read, and bots, which have neither a number nor a LID
 		const together = readSessions
 			? jids.filter(jid => !!isLidUser(jid) || !!isHostedLidUser(jid) || addresses?.has(jid))
 			: []
 		for (const part of partsToRead(together)) {
-			const turn = await takeSessionReadTurn(part.length)
+			const done = await takeSessionReadTurn(part.length)
 			try {
 				// the app can have closed its key store by now
-				if (turn.waited) checkConnection()
+				checkConnection()
 				const exists = await readSessions!(part.map(jid => addresses?.get(jid) ?? jid))
 				part.forEach((jid, index) => exists[index] && found.add(jid))
 			} finally {
-				turn.done()
+				done()
 			}
 		}
 
@@ -1184,18 +1199,25 @@ export const makeMessagesSocket = (
 		const checked = force ? [] : uniqueJids.filter(jid => joinedLids?.get(jid) !== 'fetch')
 		// without a reader, each check looks up its own LID
 		const isTogether = checked.length > 0 && !!getSessionReader()
-		const known = await findAddresses(isTogether ? uniqueJids.filter(isPhoneNumber) : [])
-		const withSession = await findSessions(checked, known.addresses)
+		const checkConnection = watchOpenConnection()
+		const known = await findAddresses(isTogether ? uniqueJids.filter(isPhoneNumber) : [], checkConnection)
+		const withSession = await findSessions(checked, known.addresses, checkConnection)
 		const jidsRequiringFetch = uniqueJids.filter(jid => !withSession.has(jid))
 
 		if (jidsRequiringFetch.length) {
+			checkConnection()
 			// LID if mapped, otherwise original
 			const pns = jidsRequiringFetch.filter(isPhoneNumber)
 			const mapped = [...known.mapped, ...(await lookUpLids(pns.filter(pn => !known.addresses.has(pn))))]
-			const lidByPnDevice = lidsByDevice(mapped)
+			// Uses the current mapping, which is in memory for everyone who has a LID
+			for (const part of partsToRead(pns.filter(pn => known.addresses.has(pn)))) {
+				mapped.push(...(await lookUpLids(part, { useUSync: false }).catch(() => [])))
+			}
+
+			const addressOf = addressBook(mapped)
 			const wireJids = [
 				...jidsRequiringFetch.filter(jid => !!isLidUser(jid) || !!isHostedLidUser(jid) || !!isJidMetaAI(jid)),
-				...pns.map(pn => lidByPnDevice.get(deviceOf(pn)) ?? pn)
+				...pns.map(addressOf)
 			]
 
 			logger.debug({ jidsRequiringFetch, wireJids }, 'fetching sessions')

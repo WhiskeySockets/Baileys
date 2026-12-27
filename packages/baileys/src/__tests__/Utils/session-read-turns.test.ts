@@ -12,7 +12,7 @@ describe('turns to read sessions', () => {
 	it('lets those that wait start in the order they came', async () => {
 		const order: number[] = []
 		const take = async (index: number) => {
-			const { done } = await takeSessionReadTurn(250)
+			const done = await takeSessionReadTurn(250)
 			order.push(index)
 			await pass(1)
 			done()
@@ -36,9 +36,9 @@ describe('turns to read sessions', () => {
 				const large = await takeSessionReadTurn(249)
 				const others = [1, 2, 3].map(() => takeSessionReadTurn(250))
 				// done at once, unlike the large ones, so it looks at those that wait from here
-				small.done()
-				large.done()
-				for (const other of others) (await other).done()
+				small()
+				large()
+				for (const other of others) (await other)()
 			})
 			expect(seen.length).toBeGreaterThan(1)
 			expect(seen.filter(store => store !== undefined)).toEqual([])

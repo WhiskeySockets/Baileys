@@ -255,6 +255,49 @@ describe('the check for sessions before a message', () => {
 		expect(keysAskedFor).toEqual([])
 	})
 
+	it('tells a hosted device from a normal one with the same number', async () => {
+		const hosted = pnOf(0, 5).replace('s.whatsapp.net', 'hosted')
+		// the server knows person 1, the LID of person 0 is stored already
+		const { sock, reads, keysAskedFor } = await start({ sessions: [`${lidUserOf(0)}_129.5`] })
+		await sock.signalRepository.lidMapping.storeLIDPNMappings([{ lid: lidOf(0), pn: pnOf(0) }])
+		await sock.assertSessions([pnOf(0, 5), hosted, pnOf(1, 5), pnOf(1, 99).replace('s.whatsapp.net', 'hosted')])
+		expect(reads).toEqual([[rowOf(0, 5), `${lidUserOf(0)}_129.5`, rowOf(1, 5), `${lidUserOf(1)}_129.99`]])
+		expect(keysAskedFor).toEqual([[lidOf(0, 5), lidOf(1, 5), lidOf(1, 99).replace('lid', 'hosted.lid')]])
+	})
+
+	it('uses the current mapping when it asks for keys', async () => {
+		const mapTo = (person: number, lid: number) =>
+			sock.signalRepository.lidMapping.storeLIDPNMappings([{ lid: lidOf(lid), pn: pnOf(person) }])
+		let changed: Promise<unknown> | undefined
+		const { sock, lidReads, keysAskedFor } = await start({
+			hasLid: person => person !== 1,
+			onRead: () => (changed ??= Promise.all([mapTo(0, 7), mapTo(1, 8)]))
+		})
+		await mapTo(0, 0)
+		await mapTo(2, 2)
+		// the session store answers after the change is saved
+		const { keys } = sock.authState
+		const get = keys.get.bind(keys)
+		jest.spyOn(keys, 'get').mockImplementation(async (type, ids) => {
+			const found = await get(type, ids)
+			if (type === 'session') await changed
+			return found
+		})
+		lidReads.length = 0
+		await sock.assertSessions([pnOf(0, 3), pnOf(1), pnOf(2)])
+		expect(keysAskedFor).toEqual([[lidOf(7, 3), lidOf(8), lidOf(2)]])
+	})
+
+	it('does not read the LIDs of known people from the key store again to ask for keys', async () => {
+		const { sock, lidReads, lookups, keysAskedFor } = await start()
+		await sock.signalRepository.lidMapping.storeLIDPNMappings(range(3).map(i => ({ lid: lidOf(i), pn: pnOf(i) })))
+		lidReads.length = 0
+		await sock.assertSessions(devices(3))
+		expect(keysAskedFor[0]).toHaveLength(9)
+		expect(lidReads).toEqual([])
+		expect(lookups).toEqual([])
+	})
+
 	it('finds the sessions of known people when WhatsApp refuses the lookup of others', async () => {
 		const { sock, lookups, keysAskedFor } = await start({ sessions: [rowOf(0)], refusedLookups: 1 })
 		await sock.signalRepository.lidMapping.storeLIDPNMappings([{ lid: lidOf(0), pn: pnOf(0) }])
@@ -390,6 +433,48 @@ describe('the check for sessions before a message', () => {
 		await pass(20)
 		expect(reads).toHaveLength(1)
 		expect(saves.filter(type => type === 'session' || type === 'device-list')).toEqual([])
+	})
+
+	it.each(['LID', 'session'])('stops when the connection ends during a slow read of a %s', async kind => {
+		const { sock, reads, lidReads } = await start({ sessions: range(600).map(person => rowOf(person)) })
+		const { keys } = sock.authState
+		const get = keys.get.bind(keys)
+		let ended: Promise<unknown> | undefined
+		jest.spyOn(keys, 'get').mockImplementation(async (type, ids) => {
+			const found = await get(type, ids)
+			if (type === (kind === 'LID' ? 'lid-mapping' : 'session')) {
+				ended ??= sock.end(undefined)
+				// longer than a read counts for the limit, so the next one doesn't have to wait
+				await new Promise(resolve => setTimeout(resolve, 150))
+			}
+
+			return found
+		})
+		const jids = range(600).map(person => (kind === 'LID' ? pnOf(person) : lidOf(person)))
+		await expect(sock.assertSessions(jids)).rejects.toThrow('Connection Closed')
+		await ended
+		expect(reads).toHaveLength(kind === 'LID' ? 0 : 1)
+		expect(lidReads.length).toBeLessThanOrEqual(1)
+	})
+
+	it('does not look up LIDs again when the connection ends during the last read', async () => {
+		let ended: Promise<unknown> | undefined
+		const { sock, lidReads } = await start({
+			hasLid: () => false,
+			onRead: () => (ended = sock.end(undefined))
+		})
+		await expect(sock.assertSessions([pnOf(0)])).rejects.toThrow('Connection Closed')
+		await ended
+		expect(lidReads).toHaveLength(1)
+	})
+
+	it('finds the sessions before the app has connected', async () => {
+		const { sock, reads } = await start({ sessions: range(300).map(person => rowOf(person)) })
+		const ws = sock.ws as unknown as FakeSocketClient
+		ws.isOpen = false
+		expect(await sock.assertSessions(range(300).map(person => lidOf(person)))).toBe(false)
+		expect(reads).toHaveLength(2)
+		ws.isOpen = true
 	})
 
 	it('reads each session as late as possible in a transaction of the app', async () => {

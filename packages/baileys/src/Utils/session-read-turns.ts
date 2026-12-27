@@ -48,12 +48,11 @@ export const partsToRead = <T>(items: T[]) =>
  * Wait for this before reading several sessions at once. If many connections send to large groups at the same moment,
  * their sessions would otherwise all be in memory together, and checking them would hold up everything else.
  *
- * @returns whether it had to wait, and what to call when the sessions are read and checked
+ * @returns what to call when the sessions are read and checked
  */
 export const takeSessionReadTurn = async (sessions: number) => {
 	const read: Read = { sessions, startedAt: performance.now() }
-	const waited = waiting.length > 0 || !hasRoom(sessions)
-	if (waited) {
+	if (waiting.length || !hasRoom(sessions)) {
 		await new Promise<void>(resolve => {
 			// counted here and not after the `await`, so that the next one that waits sees it
 			const start = () => {
@@ -74,12 +73,10 @@ export const takeSessionReadTurn = async (sessions: number) => {
 		if (waiting.length) startWaiting()
 	}
 
-	const done = () => {
+	return () => {
 		if (sessions <= FEW) return release()
 		// Other work goes first. Twice, because after a socket read a single `setImmediate` runs before timers and other
 		// sockets. Outside the context, or a key store transaction could stay in memory for as long as others follow.
 		runOutsideContext(() => setImmediate(() => setImmediate(release)))
 	}
-
-	return { waited, done }
 }
