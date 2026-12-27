@@ -628,6 +628,64 @@ describe('makeOfflineNodeProcessor', () => {
 			}
 		})
 
+		it('waits only once for a handler that never ends', () => {
+			jest.useFakeTimers()
+			try {
+				const startedAt = Date.now()
+				const done: string[] = []
+				const processor = makeProcessor(() => new Promise(() => {}))
+				const live = (name: string) => {
+					const work = async () => void done.push(`${name} ${(Date.now() - startedAt) / 1000}`)
+					if (!processor.enqueueBehind(isIn('A'), 'message', node('A'), work)) void work()
+				}
+
+				processor.enqueue('message', node('A'))
+				processor.enqueue('message', node('A'))
+				live('at 0')
+				jest.advanceTimersByTime(5_000)
+				live('at 5')
+				jest.advanceTimersByTime(15_000)
+				live('at 20')
+				jest.advanceTimersByTime(40_000)
+				live('at 60')
+				// a reconnect of the same socket, with an older one in the queue again
+				processor.clear(() => false)
+				processor.enqueue('message', node('A'))
+				live('after it')
+				// the second one goes with the first, or a later one would overtake it
+				expect(done).toEqual(['at 0 10', 'at 5 10', 'at 20 20', 'at 60 60', 'after it 60'])
+			} finally {
+				jest.useRealTimers()
+			}
+		})
+
+		it('does not wait for a handler of the last connection', () => {
+			const processor = makeProcessor(() => new Promise(() => {}))
+			processor.enqueue('message', node('A'))
+			processor.clear(() => false)
+			expect(processor.enqueueBehind(isIn('A'), 'message', node('A'), async () => {})).toBe(false)
+		})
+
+		it('waits again once a slow handler has ended', async () => {
+			jest.useFakeTimers()
+			try {
+				const ends: (() => void)[] = []
+				const processor = makeProcessor(() => new Promise(resolve => ends.push(resolve)))
+				const live = () => processor.enqueueBehind(isIn('A'), 'message', node('A'), async () => {})
+				processor.enqueue('message', node('A'))
+				processor.enqueue('message', node('A'))
+				expect(live()).toBe(true)
+				jest.advanceTimersByTime(10_000)
+				expect(live()).toBe(false)
+				ends[0]!()
+				for (let i = 0; i < 10; i++) await Promise.resolve()
+				expect(live()).toBe(true)
+				processor.clear(() => false)
+			} finally {
+				jest.useRealTimers()
+			}
+		})
+
 		it('stops waiting when the connection ends, and handles each live node once', () => {
 			jest.useFakeTimers()
 			try {

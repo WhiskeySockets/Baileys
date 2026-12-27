@@ -45,6 +45,10 @@ export function makeOfflineNodeProcessor(
 	let isProcessing = false
 	/** the node that is being handled */
 	let current: OfflineNode | undefined
+	/** how many nodes were handled, to see whether the queue moves */
+	let handled = 0
+	/** true once a live node has waited for the same handler all the time, until that one ends */
+	let isStuck = false
 	let processedSinceRelease = 0
 	// Since the last break. They outlast the loop below: Bun handles each stanza of a socket read to its end before it
 	// passes on the next one, so the loop can end after every node and would never take a break
@@ -91,6 +95,8 @@ export function makeOfflineNodeProcessor(
 						deps.onUnexpectedError(err as Error, `processing offline ${type}`)
 					} finally {
 						current = undefined
+						handled++
+						isStuck = false
 					}
 
 					if (processedSinceRelease >= EVENTS_BATCH_SIZE) {
@@ -125,11 +131,19 @@ export function makeOfflineNodeProcessor(
 
 	/** Forgets the nodes of a connection that ended, except those to keep. The server sends them again, as nothing answered them */
 	const clear = (isKept: (node: BinaryNode) => boolean) => {
-		const live = nodes.filter(({ work }) => work)
-		nodes = nodes.filter(({ node, work }) => !work && isKept(node))
+		// a handler that still runs belongs to the last connection
+		current = undefined
 		processedSinceRelease = 0
-		live.forEach(runNow)
+		releaseLive()
+		nodes = nodes.filter(({ node }) => isKept(node))
 		tellBacklog()
+	}
+
+	/** Handles all live nodes that wait, in their order */
+	const releaseLive = () => {
+		const live = nodes.filter(({ work }) => work)
+		nodes = nodes.filter(({ work }) => !work)
+		live.forEach(runNow)
 	}
 
 	/** Handles a live node without its turn */
@@ -140,9 +154,10 @@ export function makeOfflineNodeProcessor(
 
 	/**
 	 * Puts a live node at the end of the queue if an older one is not handled yet, so it holds up none that waited. It
-	 * waits {@link MAX_WAIT_MS} at the latest, and not after the end of the connection.
+	 * waits {@link MAX_WAIT_MS} at the latest, and not after the end of the connection. If the same handler was running
+	 * all that time, no live node waits any more until that one ends.
 	 *
-	 * @returns `false` if there is no older one, then nothing happens
+	 * @returns `false` if there is nothing to wait for, then nothing happens
 	 */
 	const enqueueBehind = (
 		isOlder: (type: MessageType, node: BinaryNode) => boolean,
@@ -150,11 +165,17 @@ export function makeOfflineNodeProcessor(
 		node: BinaryNode,
 		work: () => Promise<void>
 	) => {
-		if (!isProcessing && !nodes.length) return false
+		if (isStuck || (!isProcessing && !nodes.length)) return false
 		if (![current, ...nodes].some(other => other && isOlder(other.type, other.node))) return false
 
 		const live: OfflineNode = { type, node, work }
+		const handledBefore = handled
 		live.timer = setTimeout(() => {
+			if (handled === handledBefore) {
+				isStuck = true
+				return releaseLive()
+			}
+
 			nodes = nodes.filter(other => other !== live)
 			runNow(live)
 		}, MAX_WAIT_MS)
