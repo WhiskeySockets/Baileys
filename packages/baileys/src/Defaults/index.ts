@@ -53,10 +53,11 @@ export const KEY_BUNDLE_TYPE = Buffer.from([5])
 /** The first bytes of every connection: `WA`, and the versions of the protocol and its dictionary. */
 export const NOISE_WA_HEADER = Buffer.from([87, 65, 6, DICT_VERSION]) // last is "DICT_VERSION"
 /**
- * Finds `https` links in text. From
- * https://stackoverflow.com/questions/3809401/what-is-a-good-regular-expression-to-match-a-url
+ * Finds `http` and `https` links in text, ignoring scheme case.
+ * WhatsApp Web's linkify (`WALinkify`) accepts both schemes and matches them case-insensitively.
+ * From https://stackoverflow.com/questions/3809401/what-is-a-good-regular-expression-to-match-a-url
  */
-export const URL_REGEX = /https:\/\/(?![^:@\/\s]+:[^:@\/\s]+@)[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(:\d+)?(\/[^\s]*)?/g
+export const URL_REGEX = /https?:\/\/(?![^:@\/\s]+:[^:@\/\s]+@)[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(:\d+)?(\/[^\s]*)?/gi
 
 /** The certificate that proves a server is WhatsApp's. */
 export const WA_CERT_DETAILS = {
