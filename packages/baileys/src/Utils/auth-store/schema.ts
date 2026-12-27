@@ -281,7 +281,11 @@ export const isOnlyOurs = async (sql: Sql): Promise<boolean> =>
 	).length > 0
 
 const createTables = async (sql: Sql, tables: Record<string, string>) => {
-	for (const [table, definition] of Object.entries(tables)) await sql.run(`CREATE TABLE ${table} (${definition}\n)`)
+	for (const [table, definition] of Object.entries(tables)) {
+		// Each message adds a row here. Keep it in the primary key tree instead of writing a second tree as well.
+		const storage = sql.dialect === 'sqlite' && table === 'baileys_sql_keys' ? ' WITHOUT ROWID' : ''
+		await sql.run(`CREATE TABLE ${table} (${definition}\n)${storage}`)
+	}
 }
 
 /** Any number works, as long as every process takes the same lock. */
