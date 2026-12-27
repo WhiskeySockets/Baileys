@@ -292,9 +292,9 @@ describe('offline catch-up batches', () => {
 				isWsOpen: () => true,
 				onUnexpectedError: () => {},
 				yieldToEventLoop: async () => {},
-				onBacklogChange: size => {
+				onBacklogChange: (size, hasHandled) => {
 					mostWaiting = Math.max(mostWaiting, size)
-					ws.emit('offline-backlog', size)
+					ws.emit('offline-backlog', size, hasHandled)
 				}
 			}
 		)
@@ -319,6 +319,52 @@ describe('offline catch-up batches', () => {
 			expect(handled).toBeGreaterThan(50)
 			// two batches, and what came in the half second between the ten seconds and the end of the first handler
 			expect(mostWaiting).toBeLessThanOrEqual(1_400)
+		} finally {
+			jest.useRealTimers()
+			await teardown()
+		}
+	})
+
+	it('does not wait again for a stuck handler when the first stanza since it began arrives', async () => {
+		const { ws, teardown } = await setup()
+		let handled = 0
+		// both batches are here before the 150th
+		const handle = async () => {
+			await new Promise<void>(resolve => handled < 149 && setTimeout(resolve, 2))
+			handled++
+		}
+
+		const processor = makeOfflineNodeProcessor(new Map([['notification', handle]]), {
+			isWsOpen: () => true,
+			onUnexpectedError: () => {},
+			yieldToEventLoop: async () => {},
+			onBacklogChange: (size, hasHandled) => ws.emit('offline-backlog', size, hasHandled)
+		})
+		ws.on('CB:notification', (node: BinaryNode) => processor.enqueue('notification', node))
+		const requests = () => ws.sent.filter(looksLikeBatchRequest).length
+		let answered = 0
+		const answer = async (wait: number) => {
+			nextFrames = offlineBatch(BATCH_SIZE, BATCH_SIZE * answered++)
+			ws.emit('message', Buffer.alloc(0))
+			await advance(wait)
+		}
+
+		try {
+			jest.useFakeTimers()
+			nextFrames = [offlinePreview]
+			ws.emit('message', Buffer.alloc(0))
+			await advance(0)
+			await answer(110)
+			expect(requests()).toBe(2)
+			await answer(5_000)
+			expect(handled).toBe(149)
+			expect(requests()).toBe(2)
+			await advance(7_000)
+			expect(requests()).toBe(3)
+			await answer(110)
+			expect(requests()).toBe(4)
+			await answer(110)
+			expect(requests()).toBe(5)
 		} finally {
 			jest.useRealTimers()
 			await teardown()

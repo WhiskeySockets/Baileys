@@ -54,7 +54,6 @@ import {
 	unixTimestampSeconds,
 	xmppSignedPreKey
 } from '../Utils'
-import { sendDueEvents } from '../Utils/due-events'
 import { LiveMap } from '../Utils/live-map'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
@@ -2148,9 +2147,9 @@ export const makeSocket = (config: SocketConfig) => {
 		)
 	}
 
-	ws.on('offline-backlog', (size: number) => {
-		// Only a stanza that arrives makes it larger. It stays the same when one arrived while another was handled
-		const hasProgress = size <= offlineBacklog
+	ws.on('offline-backlog', (size: number, hasHandled = false) => {
+		// the size alone doesn't tell: it stays the same when one arrived while another was handled
+		const hasProgress = hasHandled || size < offlineBacklog
 		offlineBacklog = size
 		if (hasProgress) isOfflineBacklogStuck = false
 		if (offlineEndTimer && !size) reportOfflineEnd()
@@ -2192,15 +2191,8 @@ export const makeSocket = (config: SocketConfig) => {
 		offlineEndTimer = undefined
 		if (hasReportedOfflineEnd) return
 		hasReportedOfflineEnd = true
-		if (didStartBuffer) releaseBufferedEvents()
-
-		try {
-			// what was handled since the end marker, unless something else holds events back
-			sendDueEvents(ev)
-		} catch (error) {
-			onUnexpectedError(error as Error, 'handing over the last waiting events')
-		}
-
+		// What was handled since the end marker goes first, also while a live stanza is being handled
+		releaseBufferedEvents()
 		// a listener can end the connection on these events
 		if (closed) return
 

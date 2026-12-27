@@ -1,6 +1,5 @@
 import { jest } from '@jest/globals'
 import P from 'pino'
-import { sendDueEvents } from '../../Utils/due-events'
 import { makeEventBuffer } from '../../Utils/event-buffer'
 
 const setup = () => {
@@ -195,38 +194,6 @@ describe('the delay after a buffered function', () => {
 		}
 
 		expect(Math.max(...waiting)).toBeLessThanOrEqual(3)
-	})
-
-	it('ends at once with sendDueEvents(), also for what just missed the events before', async () => {
-		const { ev, seen, work } = setup()
-		await work('first')
-		jest.advanceTimersByTime(1)
-		jest.advanceTimersByTime(30)
-		await work('second')
-		jest.advanceTimersByTime(80)
-		expect(seen).toEqual(['first', 'second'])
-
-		await work('last')
-		sendDueEvents(ev)
-		expect(seen).toEqual(['first', 'second', 'last'])
-	})
-
-	it('ends with sendDueEvents() while a function runs, but not while a buffer holds the events back', async () => {
-		const { ev, seen, start, work } = setup()
-		start('other')
-		await work('first')
-		jest.advanceTimersByTime(1_000)
-		expect(seen).toEqual([])
-		sendDueEvents(ev)
-		expect(seen).toEqual(['other', 'first'])
-
-		ev.buffer()
-		await work('held')
-		sendDueEvents(ev)
-		jest.advanceTimersByTime(1_000)
-		expect(seen).toEqual(['other', 'first'])
-		ev.flush()
-		expect(seen).toEqual(['other', 'first', 'held'])
 	})
 
 	it.each([

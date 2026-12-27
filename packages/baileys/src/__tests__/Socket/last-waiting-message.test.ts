@@ -149,8 +149,27 @@ describe('the last message that waited for a reconnect', () => {
 		expect(await finishLate(3, 0)).toEqual([])
 	})
 
-	it('waits as before while something else holds the events back', async () => {
-		expect(await finishLate(3, 1, true)).toEqual([])
+	it('goes out before the app hears that it is up to date, also if the app holds events back by then', async () => {
+		expect((await finishLate(3, 1, true)).flat()).toEqual(idsOf(3))
+	})
+
+	it('comes before a hold that the app starts when it hears that it is up to date, and the hold lasts', async () => {
+		const { sock, seen, receive, endCatchUp, teardown } = await setup(1)
+		sock.ev.on('connection.update', update => update.receivedPendingNotifications && sock.ev.buffer())
+		const send = (id: string) => sock.ev.emit('messages.upsert', { messages: [{ key: { id } }], type: 'append' })
+		try {
+			receive('ID0')
+			endCatchUp()
+			await until(() => seen.length > 0)
+			await new Promise(resolve => setTimeout(resolve, 20))
+			send('HELD')
+			await new Promise(resolve => setTimeout(resolve, 150))
+			expect(seen).toEqual([['ID0']])
+			sock.ev.flush()
+			expect(seen).toEqual([['ID0'], ['HELD']])
+		} finally {
+			await teardown()
+		}
 	})
 
 	it('is the only one that does not wait when they come one by one, with a live message among them', async () => {

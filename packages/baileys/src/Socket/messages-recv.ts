@@ -4099,7 +4099,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			onUnexpectedError,
 			yieldToEventLoop: nextTurn,
 			// socket.ts asks for the next batch when few enough wait
-			onBacklogChange: size => ws.emit('offline-backlog', size)
+			onBacklogChange: (size, hasHandled) => ws.emit('offline-backlog', size, hasHandled)
 		}
 	)
 

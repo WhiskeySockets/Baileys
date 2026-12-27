@@ -692,6 +692,31 @@ describe('messages that waited for a reconnect', () => {
 		}
 	})
 
+	it('are all there before the app hears that it is up to date, also while a live one of another chat is handled', async () => {
+		const { sock, ws, decrypted, receive, teardown } = await setup(1)
+		const seen: string[] = []
+		sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
+		sock.ev.on('connection.update', update => update.receivedPendingNotifications && seen.push('all received'))
+		const { decryptMessage } = sock.signalRepository
+		sock.signalRepository.decryptMessage = args =>
+			Buffer.from(args.ciphertext).equals(Buffer.from('LIVE')) ? new Promise(() => {}) : decryptMessage(args)
+		try {
+			receive(300)
+			await until(() => decrypted.length > 20)
+			ws.emit('CB:ib,,offline', { tag: 'ib', attrs: {}, content: [{ tag: 'offline', attrs: { count: '300' } }] })
+			expect(decrypted.length).toBeLessThan(300)
+			ws.emit('CB:message', {
+				tag: 'message',
+				attrs: { id: 'LIVE', from: '99900092@lid', type: 'text', t: '1700000000' },
+				content: [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: Buffer.from('LIVE') }]
+			} satisfies BinaryNode)
+			await until(() => seen.includes('all received'))
+			expect(seen).toEqual([...Array.from({ length: 300 }, (_, i) => `ID${i}`), 'all received'])
+		} finally {
+			await teardown()
+		}
+	})
+
 	it.each([true, false])(
 		'do not make a live channel post get lost with the connection, behind one: %s',
 		async isBehind => {

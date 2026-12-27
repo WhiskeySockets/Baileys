@@ -14,7 +14,6 @@ import type {
 	WAMessageKey
 } from '../Types'
 import { WAMessageStatus } from '../Types'
-import { registerDueEvents } from './due-events'
 import { getKeyAuthor, toNumber, trimUndefined, unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
 import {
@@ -487,9 +486,6 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		}
 	}
 
-	registerDueEvents(emitter, () => {
-		if (isBuffering && !isHeld) flush()
-	})
 	return emitter
 }
 
