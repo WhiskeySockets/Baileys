@@ -3343,7 +3343,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		isConnectionOver = false
 		isSentAgain = new Promise(resolve => (setSentAgain = resolve))
 	})
-	const getCurrentArrival = () => ({ connection: endedConnections, isSentAgain })
+	const getCurrentArrival = () => ({
+		connection: endedConnections,
+		isSentAgain,
+		/** set if the end of the connection waits for it already, see `holdConnectionEnd` */
+		release: undefined as (() => void) | undefined
+	})
 	const arrivals = new WeakMap<BinaryNode, ReturnType<typeof getCurrentArrival>>()
 	/** the connection a message came from: the socket may have connected again by the time it is handled */
 	const getArrival = (node: BinaryNode) => arrivals.get(node) ?? getCurrentArrival()
@@ -3387,7 +3392,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				return
 			}
 
-			const release = holdConnectionEnd()
+			const release = arrival.release ?? holdConnectionEnd()
 			try {
 				await work(release)
 			} finally {
@@ -4176,7 +4181,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			const arrival = getArrival(node)
 			if (!isConnectionOverFor(arrival)) return run()
 			// it waited until the end of its connection, and the app can close its store once it hears of that
-			const release = holdConnectionEnd()
+			const release = (arrival.release = holdConnectionEnd())
 			try {
 				if (!(await isLeftToServer(from, arrival))) await run()
 			} finally {
