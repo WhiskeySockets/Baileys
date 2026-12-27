@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events'
 import { deflateSync } from 'node:zlib'
 import P from 'pino'
 import { proto } from 'protococktail'
-import type { WAMessage } from '../../Types'
+import type { Chat, WAMessage } from '../../Types'
 import { initAuthCreds } from '../../Utils/auth-utils'
 import { encodeSyncdPatch, newLTHashState } from '../../Utils/chat-utils'
 import { makeEventBuffer } from '../../Utils/event-buffer'
@@ -278,6 +278,67 @@ describe('initial app-state sync when history sync is disabled or skipped (#1957
 		await sock.resyncAppState(['regular_high'], false)
 		await new Promise(resolve => setTimeout(resolve, 150))
 		expect(events).toEqual(['contacts.upsert', 'counter', 'chats.delete', 'chats.clear'])
+	})
+
+	it('delivers the settings of a chat that another stanza sent during the sync', async () => {
+		store['app-state-sync-key'] = { [SYNC_KEY_ID]: syncKey }
+		const { sock } = setup({ accountSyncCounter: 0, shouldSyncHistoryMessage: () => true })
+		creds.myAppStateKeyId = SYNC_KEY_ID
+		const chat: Partial<Chat> = {}
+		ev.on('messaging-history.set', ({ chats }) => Object.assign(chat, ...chats))
+		ev.on('chats.update', updates => Object.assign(chat, ...updates))
+
+		const { patch, state } = await encodeSyncdPatch(
+			{
+				type: 'regular_low',
+				apiVersion: 5,
+				operation: proto.SyncdMutation.SyncdOperation.SET,
+				index: ['pin_v1', PEER],
+				syncAction: { pinAction: { pinned: true }, timestamp: 1700000000 }
+			},
+			SYNC_KEY_ID,
+			newLTHashState(),
+			async () => syncKey
+		)
+		const content = proto.SyncdPatch.encode({ ...patch, version: { version: state.version } }).finish()
+		let isSent = false
+		query.mockImplementation(async node => {
+			const reply = emptyCollectionReply(node)
+			const collection = getBinaryNodeChild(getBinaryNodeChild(reply, 'sync'), 'collection')!
+			// time for the history to be read, then another stanza as in `processNodeWithBuffer`
+			await new Promise(resolve => setTimeout(resolve, 30))
+			ev.buffer()
+			ev.flush()
+			isSent ||= chat.id === PEER
+			if (collection.attrs.name === 'regular_low') collection.content = [{ tag: 'patch', attrs: {}, content }]
+			return reply
+		})
+
+		const payload = proto.HistorySync.encode({
+			syncType: proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP,
+			conversations: [{ id: PEER, conversationTimestamp: 1700000000 }]
+		}).finish()
+		ev.emit('connection.update', { receivedPendingNotifications: true })
+		await sock.upsertMessage(
+			{
+				...skippedFullHistory,
+				message: {
+					protocolMessage: {
+						type: proto.Message.ProtocolMessage.Type.HISTORY_SYNC_NOTIFICATION,
+						historySyncNotification: {
+							syncType: proto.Message.HistorySyncType.INITIAL_BOOTSTRAP,
+							initialHistBootstrapInlinePayload: deflateSync(payload)
+						}
+					}
+				}
+			},
+			'append'
+		)
+		await new Promise(resolve => setTimeout(resolve, 150))
+
+		expect(isSent).toBe(true)
+		expect(creds.accountSyncCounter).toBe(1)
+		expect(chat).toMatchObject({ id: PEER, pinned: 1700000000 })
 	})
 
 	it('stars every message of the list', async () => {
