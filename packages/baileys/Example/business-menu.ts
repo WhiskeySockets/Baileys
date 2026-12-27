@@ -1,5 +1,9 @@
 import {
 	getInteractiveOptions,
+	isHostedLidUser,
+	isHostedPnUser,
+	isLidUser,
+	isPnUser,
 	jidNormalizedUser,
 	normalizeMessageContent,
 	proto,
@@ -43,14 +47,23 @@ export function selectMenuOption(sock: Pick<WASocket, 'sendMessage'>, menu: WAMe
 	return sock.sendMessage(jid, selection(option), { quoted: menu })
 }
 
-/** For a business that confirms the choice by quoting the selection in a text reply. */
+function directChatIds({ key }: WAMessage) {
+	const primary = jidNormalizedUser(key.remoteJid ?? undefined)
+	const alternate = jidNormalizedUser(key.remoteJidAlt)
+	const isDirect = (jid: string) =>
+		!jid.startsWith('@') && (isPnUser(jid) || isLidUser(jid) || isHostedPnUser(jid) || isHostedLidUser(jid))
+
+	if (!isDirect(primary)) return []
+	return isDirect(alternate) ? [primary, alternate] : [primary]
+}
+
+/** Only verify direct chats. In a group, any participant could quote the selection. */
 export function confirmsSelection(sent: WAMessage, incoming: WAMessage, expectedText: string) {
-	const chat = jidNormalizedUser(sent.key.remoteJid ?? undefined)
+	const chat = directChatIds(sent)
 	const reply = normalizeMessageContent(incoming.message)?.extendedTextMessage
 	return (
-		!!chat &&
 		!incoming.key.fromMe &&
-		jidNormalizedUser(incoming.key.remoteJid ?? undefined) === chat &&
+		directChatIds(incoming).some(jid => chat.includes(jid)) &&
 		!!sent.key.id &&
 		reply?.contextInfo?.stanzaId === sent.key.id &&
 		reply.text === expectedText

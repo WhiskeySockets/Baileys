@@ -1205,8 +1205,9 @@ export type InteractiveOption = OptionSource & {
  *
  * @example
  * ```ts
- * const choice = getInteractiveOptions(menu).find(row => row.id === selectedId)
- * if (choice?.type === 'single_select' && menu.key.remoteJid) {
+ * const matches = getInteractiveOptions(menu).filter(row => row.id === selectedId)
+ * const [choice] = matches
+ * if (matches.length === 1 && choice?.type === 'single_select' && menu.key.remoteJid) {
  *     await sock.sendMessage(menu.key.remoteJid, {
  *         nativeFlowResponse: { name: choice.type, params: { id: choice.id }, body: choice.label }
  *     }, { quoted: menu })
