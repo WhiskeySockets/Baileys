@@ -123,6 +123,9 @@ describe('encrypt notification from the server', () => {
 								else rows.delete(`${type}/${id}`)
 							}
 						}
+					},
+					listIds: async function* (type) {
+						for (const key of rows.keys()) if (key.startsWith(`${type}/`)) yield key.slice(type.length + 1)
 					}
 				}
 			}
