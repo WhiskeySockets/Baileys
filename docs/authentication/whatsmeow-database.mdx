@@ -1,0 +1,183 @@
+---
+title: "whatsmeow database"
+description: "Keep sessions in SQLite or Postgres, in tables that Baileys and whatsmeow can both open."
+---
+
+`openWhatsmeowAuthStore()` keeps accounts in the same tables as the `store/sqlstore` package of [whatsmeow](https://github.com/tulir/whatsmeow), the WhatsApp library for Go. An account you linked with one library opens in the other, in both directions, without a new QR code and without a conversion step. Forks of whatsmeow with the same schema work too.
+
+Use it when:
+
+- you move from whatsmeow to Baileys, or back, and want to keep your accounts linked
+- you run services in Go and in Node.js on one database
+- you want your sessions in Postgres and don't want to write a store for it
+
+If a number stays on one machine and you only use Baileys, [`useSqliteAuthState`](/authentication/session-management#sqlite-sessions) is simpler.
+
+<Warning>
+  Only one library may use an account at a time. Two clients that send with the same keys break the account's sessions, and Baileys can't notice that whatsmeow is still connected. Close the account in one library before you open it in the other.
+</Warning>
+
+## Open the database
+
+### SQLite
+
+```typescript
+import makeWASocket, { makeCacheableSignalKeyStore, openWhatsmeowAuthStore } from 'baileys'
+
+const store = await openWhatsmeowAuthStore({ dbPath: './whatsmeow.db' })
+const { state, saveCreds, close } = await store.account('alice')
+
+const sock = makeWASocket({
+  auth: {
+    creds: state.creds,
+    keys: makeCacheableSignalKeyStore(state.keys),
+  },
+  autoConnect: false,
+})
+
+sock.ev.on('creds.update', saveCreds)
+await sock.connect()
+
+// when your process shuts down
+process.once('SIGTERM', async () => {
+  await sock.destroy()
+  await saveCreds()
+  await close()
+  await store.close()
+})
+```
+
+It uses the same drivers as `useSqliteAuthState`, and you can pass `driver` to pick one. See [SQLite sessions](/installation#sqlite-sessions).
+
+### Postgres
+
+Install the `pg` package and pass a pool. Everything after that is the same as with SQLite:
+
+```bash
+npm install pg
+```
+
+```typescript
+import { openWhatsmeowAuthStore } from 'baileys'
+import { Pool } from 'pg'
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+const store = await openWhatsmeowAuthStore({ postgres: pool })
+
+const { state, saveCreds, close } = await store.account('alice')
+
+// when your process shuts down, after you closed the account
+await store.close()
+await pool.end()
+```
+
+The pool stays yours: `store.close()` doesn't end it. All accounts share its connections, so raise `max` if you run many.
+
+The database user has to be allowed to create tables. In an empty database the store creates the whatsmeow tables at schema version 15, which whatsmeow upgrades when it opens them. In a database that whatsmeow made, it adds only three small tables whose names start with `baileys_sql_`, and never changes the others.
+
+## Accounts
+
+`store.account('alice')` opens an account by a name you choose. If there is none, it starts a new one that has to be paired. An account that whatsmeow linked has no name, so open it by the JID of its device.
+
+| Method | What it does |
+|---|---|
+| `account(id)` | Opens an account by its name or by the JID of its device. A JID that isn't in the database throws. |
+| `account(id, { readOnly: true })` | Reads an account without taking it over, for example to copy it. Nothing can be saved. |
+| `listAccounts()` | Returns the `id` of every account, and the `jid` of those that are paired. |
+| `deleteAccount(id)` | Deletes an account and all its keys, for both libraries. It doesn't log the device out on the phone. |
+| `close()` | Closes all accounts and the SQLite file. |
+
+`account()` returns `state`, `saveCreds()` and `close()`. Its `close()` returns a promise that resolves once everything is saved.
+
+### One user at a time
+
+Whoever opened an account last has it. If another process or another socket opens it, the one before can't save anything any more: its next change is refused, and its socket closes with `DisconnectReason.connectionReplaced` (`440`). Don't reconnect after that. A message is sent only after its keys are saved, so two Baileys processes never send with the same key.
+
+The first process keeps its connection until it tries to save something. Stop it before you start the second one, as you would with any other store.
+
+## Move from whatsmeow to Baileys
+
+1. Disconnect the client in Go and close its container.
+2. Back up the database.
+3. Open it with Baileys and connect with the JID of the device:
+
+```typescript
+import makeWASocket, { openWhatsmeowAuthStore } from 'baileys'
+
+const store = await openWhatsmeowAuthStore({ dbPath: './whatsmeow.db' })
+
+for (const { id, jid } of await store.listAccounts()) {
+  console.log(id, jid)
+}
+
+const { state, saveCreds } = await store.account('15551234567:12@s.whatsapp.net')
+const sock = makeWASocket({ auth: state })
+sock.ev.on('creds.update', saveCreds)
+```
+
+If Baileys refuses the database because its schema is older than version 15, open it once with a current whatsmeow, which upgrades it.
+
+## Move from Baileys to whatsmeow
+
+1. Stop the socket, then wait for `saveCreds()` and for the `close()` of the account.
+2. Find the JID of the account with `listAccounts()`.
+3. Load the device in Go. Do this every time you come back from Baileys: a device that Go loaded before has outdated keys in memory.
+
+```go
+container, err := sqlstore.New(ctx, "sqlite3", "file:whatsmeow.db?_foreign_keys=on", nil)
+if err != nil {
+	return err
+}
+device, err := container.GetDevice(ctx, jid)
+if err != nil {
+	return err
+}
+client := whatsmeow.NewClient(device, nil)
+```
+
+### Move an existing Baileys session
+
+To use an account from another Baileys store in whatsmeow, copy it with `migrateAuthState` first. Stop its socket before:
+
+```typescript
+import { migrateAuthState, openWhatsmeowAuthStore, useSqliteAuthState } from 'baileys'
+
+const from = await useSqliteAuthState({ dbPath: './session.db' })
+const store = await openWhatsmeowAuthStore({ dbPath: './whatsmeow.db' })
+const to = await store.account('alice')
+
+const { counts, warnings } = await migrateAuthState({ from: from.state, to: to.state })
+await to.saveCreds()
+console.log({ counts, warnings })
+```
+
+`verified` can be `false` here although everything was copied. This store shares LID mappings between its accounts, moves group keys to the LID and completes device lists, so it can hold more than the source, or the same under another ID. Look at `warnings` for what differs. Don't connect from the old store again.
+
+## What both libraries share
+
+| Data | After a switch |
+|---|---|
+| Credentials, identity keys and pre-keys | The same in both libraries. |
+| Sessions of direct chats | Continue, including keys for messages that arrive late. |
+| Group keys of other members | Continue. |
+| Your own group keys | Baileys makes new ones and sends them with your first message to each group. |
+| App state keys and versions | Continue from the version the other library reached. |
+| LID mappings, message secrets and privacy tokens | Shared. |
+| Contact names and chat settings | Only whatsmeow stores them. Baileys gives them to your app in events and leaves the tables alone. |
+| Messages kept to send again | Each library keeps its own. |
+
+Baileys keeps what whatsmeow has no column for, such as your account settings and device lists, in the `baileys_sql_` tables. whatsmeow ignores them, and deletes them with the device.
+
+## Limits
+
+- **Contact names, mutes, pins and archived chats that change while Baileys is connected** are missing in whatsmeow's tables afterwards. Call `client.FetchAppState(ctx, name, true, false)` in Go for each name in `appstate.AllPatchNames` to load them again.
+- **Your first message to each group after a start costs more.** Baileys sends your group key to all members again, because whatsmeow doesn't record who has it.
+- **Messages sent just before a switch can't be sent again** if a recipient asks for them, unless your app's [`getMessage`](/concepts/socket-config#getmessage) knows them.
+- **Post-quantum sessions** that a fork of whatsmeow stores are not used. Baileys goes on with the ordinary sessions, and the fork sets its own up again.
+- **Unknown schema versions are refused.** After a whatsmeow release with a new schema, `openWhatsmeowAuthStore()` throws until you update Baileys. It changes nothing in the database.
+- **Other changes to the tables are refused too**, for example when two forks with different upgrades have both changed one database.
+- **Never restore an old backup of an account that was used since.** It would reuse message keys, and contacts can't read those messages. Pair the account again.
+
+## Credits
+
+The tables and the format of their records come from [whatsmeow](https://github.com/tulir/whatsmeow) by Tulir Asokan and its contributors. [wa-store-migrate](https://github.com/vinikjkkj/wa-store-migrate) by vinikjkkj, which moves accounts between zapo, Baileys and whatsmeow, helped to map how each library stores them.

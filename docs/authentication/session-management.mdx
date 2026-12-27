@@ -8,7 +8,8 @@ The auth state holds the credentials and encryption keys of one linked device. S
 | Store | Use it for |
 |---|---|
 | [`useSqliteAuthState`](#sqlite-sessions) | Most apps, also in production, when a number stays on one machine |
-| [Your own database](#building-a-database-backed-auth-store) | Several machines that share the sessions |
+| [`openWhatsmeowAuthStore`](/authentication/whatsmeow-database) | Postgres, or accounts that whatsmeow opens too |
+| [Your own database](#building-a-database-backed-auth-store) | Another database, or tables of your own |
 | [`useMultiFileAuthState`](#usemultifileauthstate) | Development and first tests |
 
 ## SQLite sessions
@@ -313,7 +314,7 @@ const restored = JSON.parse(serialized, BufferJSON.reviver)
 
 ## Building a database-backed auth store
 
-To share sessions between machines, implement an `AuthenticationState` on your own database. This one works with any database that has transactions:
+To share sessions between machines, use [`openWhatsmeowAuthStore`](/authentication/whatsmeow-database) with Postgres, or implement an `AuthenticationState` on your own database. This one works with any database that has transactions:
 
 ```typescript
 import {

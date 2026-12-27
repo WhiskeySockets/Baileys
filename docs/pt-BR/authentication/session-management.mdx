@@ -8,7 +8,8 @@ O estado de autenticação guarda as credenciais e as chaves de criptografia de 
 | Store | Use para |
 |---|---|
 | [`useSqliteAuthState`](#sessões-em-sqlite) | A maioria das aplicações, também em produção, quando um número fica em uma máquina só |
-| [Seu próprio banco de dados](#construindo-um-auth-store-em-banco-de-dados) | Várias máquinas que compartilham as sessões |
+| [`openWhatsmeowAuthStore`](/pt-BR/authentication/whatsmeow-database) | Postgres, ou contas que o whatsmeow também abre |
+| [Seu próprio banco de dados](#construindo-um-auth-store-em-banco-de-dados) | Outro banco, ou tabelas próprias |
 | [`useMultiFileAuthState`](#usemultifileauthstate) | Desenvolvimento e primeiros testes |
 
 ## Sessões em SQLite
@@ -313,7 +314,7 @@ const restored = JSON.parse(serialized, BufferJSON.reviver)
 
 ## Construindo um auth store em banco de dados
 
-Para compartilhar sessões entre máquinas, implemente um `AuthenticationState` no seu próprio banco. Este funciona com qualquer banco que tenha transações:
+Para compartilhar sessões entre máquinas, use o [`openWhatsmeowAuthStore`](/pt-BR/authentication/whatsmeow-database) com Postgres, ou implemente um `AuthenticationState` no seu próprio banco. Este funciona com qualquer banco que tenha transações:
 
 ```typescript
 import {

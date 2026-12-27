@@ -131,7 +131,7 @@ To pick one yourself, pass `driver: 'better-sqlite3'`, `driver: 'node:sqlite'` o
   On Termux (Android), `better-sqlite3` usually fails to build. Skip it and use `node:sqlite` on a recent Node.js.
 </Note>
 
-See [Run Baileys in production](/production#store-the-session-in-a-database) for when to use it.
+See [Run Baileys in production](/production#store-the-session-in-a-database) for when to use it. For sessions in Postgres, install `pg` and see [whatsmeow database](/authentication/whatsmeow-database).
 
 ### Link previews
 
@@ -178,6 +178,7 @@ npm install audio-decode
 | `jimp` | Automatic image thumbnails, large link preview images, and updates to profile and newsletter pictures | No |
 | `sharp` | Automatic image thumbnails, large link preview images, and updates to profile and newsletter pictures, including WebP input | No |
 | `better-sqlite3` | Session storage with `useSqliteAuthState`. Optional on Node 22.13+, which has the built-in `node:sqlite` | No |
+| `pg` | Session storage in Postgres with `openWhatsmeowAuthStore` | No |
 | `link-preview-js` | Rich link previews in text messages | No |
 | `ffmpeg` | Thumbnails for video messages, and voice notes sent with `convertAudio` | No |
 | `audio-decode` | Waveforms for the voice notes you send | No |

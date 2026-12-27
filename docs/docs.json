@@ -65,7 +65,8 @@
                 "pages": [
                   "authentication/qr-code",
                   "authentication/pairing-code",
-                  "authentication/session-management"
+                  "authentication/session-management",
+                  "authentication/whatsmeow-database"
                 ]
               },
               {
@@ -985,7 +986,8 @@
                 "pages": [
                   "pt-BR/authentication/qr-code",
                   "pt-BR/authentication/pairing-code",
-                  "pt-BR/authentication/session-management"
+                  "pt-BR/authentication/session-management",
+                  "pt-BR/authentication/whatsmeow-database"
                 ]
               },
               {

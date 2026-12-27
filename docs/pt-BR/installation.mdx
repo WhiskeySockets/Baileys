@@ -131,7 +131,7 @@ Para escolher você mesmo, passe `driver: 'better-sqlite3'`, `driver: 'node:sqli
   No Termux (Android), o `better-sqlite3` geralmente não compila. Pule ele e use o `node:sqlite` em um Node.js recente.
 </Note>
 
-Veja [Baileys em produção](/pt-BR/production#guarde-a-sessão-em-um-banco-de-dados) para saber quando usá-lo.
+Veja [Baileys em produção](/pt-BR/production#guarde-a-sessão-em-um-banco-de-dados) para saber quando usá-lo. Para sessões em Postgres, instale o `pg` e veja [Banco do whatsmeow](/pt-BR/authentication/whatsmeow-database).
 
 ### Pré-visualização de links
 
@@ -178,6 +178,7 @@ npm install audio-decode
 | `jimp` | Miniaturas automáticas de imagens, imagens grandes em pré-visualizações de links e atualização de fotos de perfil e de canais | Não |
 | `sharp` | Miniaturas automáticas de imagens, imagens grandes em pré-visualizações de links e atualização de fotos de perfil e de canais, com suporte a imagens WebP | Não |
 | `better-sqlite3` | Armazenamento de sessões com `useSqliteAuthState`. Opcional no Node 22.13+, que tem o `node:sqlite` embutido | Não |
+| `pg` | Armazenamento de sessões em Postgres com `openWhatsmeowAuthStore` | Não |
 | `link-preview-js` | Pré-visualizações ricas de links em mensagens | Não |
 | `ffmpeg` | Miniaturas de mensagens de vídeo e mensagens de voz enviadas com `convertAudio` | Não |
 | `audio-decode` | Forma de onda das mensagens de voz enviadas | Não |
