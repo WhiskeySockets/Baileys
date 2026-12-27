@@ -254,14 +254,6 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		let jid: string | null = null
 		if (isPaired(creds)) {
 			jid = creds.me!.id
-			const [other] = await sql.all(
-				'SELECT d.identity_key FROM baileys_sql_accounts a JOIN whatsmeow_device d ON d.jid = a.jid WHERE a.jid = ? AND a.id <> ?',
-				[jid, id]
-			)
-			if (other && Buffer.from(other.identity_key as Uint8Array).equals(creds.signedIdentityKey.private)) {
-				throw new Error('This device is already in the database, under another account ID')
-			}
-
 			await saveDevice(sql, creds, id)
 		}
 

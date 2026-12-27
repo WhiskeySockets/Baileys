@@ -249,6 +249,32 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		expect(Buffer.from(creds.noiseKey.public)).toEqual(Buffer.from(expected.noiseKey.public))
 	})
 
+	it('updates the device only when one of its columns changes', async () => {
+		const account = await openPaired(await open())
+		const version = async () => {
+			if (current.database.dialect === 'postgres') {
+				return current.database.query('SELECT xmin::text AS version FROM whatsmeow_device')
+			}
+
+			return current.database.query('SELECT COUNT(*) AS version FROM updates')
+		}
+
+		if (current.database.dialect === 'sqlite') {
+			await current.database.query('CREATE TABLE updates (jid TEXT)')
+			await current.database.query(
+				'CREATE TRIGGER device_update AFTER UPDATE ON whatsmeow_device BEGIN INSERT INTO updates VALUES (NEW.jid); END'
+			)
+		}
+
+		const before = await version()
+		account.state.creds.accountSyncCounter = 3
+		await account.saveCreds()
+		expect(await version()).toEqual(before)
+		account.state.creds.me!.name = 'New name'
+		await account.saveCreds()
+		expect(await version()).not.toEqual(before)
+	})
+
 	it('keep unpaired credentials until the pairing is done', async () => {
 		const store = await open()
 		const { state, saveCreds } = await store.account('new')

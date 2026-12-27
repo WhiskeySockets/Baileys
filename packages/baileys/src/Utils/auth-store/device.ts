@@ -25,6 +25,10 @@ const COLUMNS = [
 	'push_name'
 ] as const
 
+const UPDATE_DEVICE =
+	`ON CONFLICT (jid) DO UPDATE SET ${COLUMNS.map(name => `${name} = excluded.${name}`).join(', ')} ` +
+	`WHERE ${COLUMNS.map(name => `whatsmeow_device.${name} IS DISTINCT FROM excluded.${name}`).join(' OR ')}`
+
 /** Credentials with a linked phone. After a pairing code was requested, `me` alone says nothing. */
 export const isPaired = (creds: AuthenticationCreds) => !!creds.me?.id && !!creds.account
 
@@ -137,11 +141,18 @@ export const saveDevice = async (sql: Sql, creds: AuthenticationCreds, accountId
 	const { signedPreKey, account } = creds
 	const jid = creds.me!.id
 	const identity = requireBytes(creds.signedIdentityKey.private, 32)
-	const [before] = await sql.all('SELECT identity_key FROM whatsmeow_device WHERE jid = ?', [jid])
-	if (before && !bytesOf(before.identity_key).equals(identity)) {
-		// or the account would go with the device
-		await sql.run('UPDATE baileys_sql_accounts SET jid = NULL WHERE id = ?', [accountId])
-		await deleteDevice(sql, jid)
+	const [before] = await sql.all(
+		'SELECT d.identity_key, a.id FROM whatsmeow_device d LEFT JOIN baileys_sql_accounts a ON a.jid = d.jid WHERE d.jid = ?',
+		[jid]
+	)
+	if (before) {
+		if (!bytesOf(before.identity_key).equals(identity)) {
+			// or the account would go with the device
+			await sql.run('UPDATE baileys_sql_accounts SET jid = NULL WHERE id = ?', [accountId])
+			await deleteDevice(sql, jid)
+		} else if (before.id !== null && before.id !== accountId) {
+			throw new Error('This device is already in the database, under another account ID')
+		}
 	}
 
 	const values: SqlValue[] = [
@@ -160,12 +171,7 @@ export const saveDevice = async (sql: Sql, creds: AuthenticationCreds, accountId
 		creds.platform ?? '',
 		creds.me!.name ?? ''
 	]
-	await sql.insert(
-		'whatsmeow_device',
-		['jid', ...COLUMNS],
-		[[jid, ...values]],
-		`ON CONFLICT (jid) DO UPDATE SET ${COLUMNS.map(name => `${name} = excluded.${name}`).join(', ')}`
-	)
+	await sql.insert('whatsmeow_device', ['jid', ...COLUMNS], [[jid, ...values]], UPDATE_DEVICE)
 }
 
 /** Deletes a device with all its keys, and the account in Baileys' own table. */
