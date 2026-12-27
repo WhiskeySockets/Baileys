@@ -1,0 +1,143 @@
+import type { BufferedEventData, Chat, ChatUpdate, CoreEventSink } from '../Types'
+import { toNumber } from './generics'
+
+/** Chats beyond this many are not remembered. */
+const MAX_CHATS = 10_000
+
+type MessageTimes = { lastReceived: number; lastLive: number }
+type KnownChat = MessageTimes & { state: 'expected' | 'there' | 'deleted' }
+type FirstSync = {
+	/** Call after chats were emitted. What waited for them goes out. */
+	addChats(chats: Chat[]): void
+	/** Call for a live message or setting. */
+	addLive(update: ChatUpdate): void
+	/** Call when all settings have come. The ones that wait stay until their chat is there. */
+	finish(): void
+	/** Call when the socket ends. */
+	stop(): void
+	/** Takes the events of app state changes in place of the socket's emitter. */
+	sink: CoreEventSink
+}
+
+const firstSyncs = new WeakMap<CoreEventSink, FirstSync>()
+
+export const getFirstSync = (ev: CoreEventSink) => firstSyncs.get(ev)
+
+/** Whether a setting is at least as new as the last messages of its chat. */
+const isDue = (setting: ChatUpdate, { lastReceived, lastLive }: MessageTimes) => {
+	// every new message takes a chat out of the archive, but only a received one makes it unread
+	const lastMessageRecvTimestamp = setting.archived ? Math.max(lastReceived, lastLive) : lastReceived
+	const chats = { [setting.id!]: { id: setting.id!, lastMessageRecvTimestamp } }
+	return setting.conditional?.({ historySets: { chats } } as BufferedEventData) !== false
+}
+
+const omit = (update: ChatUpdate, ...fields: (keyof ChatUpdate)[]) => {
+	const rest = { ...update }
+	for (const field of fields) delete rest[field]
+	return rest
+}
+
+/**
+ * Keeps the chat settings of an account's first sync until their chat was emitted, as WhatsApp Web does with orphan
+ * mutations (WAWebSyncdOrphan). Chats come in several history parts, before and after the settings.
+ *
+ * Settings come in the order they were made, live ones too, because a collection is synced and changed one at a time.
+ * Only messages can be newer than a setting that comes after them.
+ */
+export const startFirstSync = (ev: CoreEventSink): FirstSync => {
+	const waiting = new Map<string, ChatUpdate[]>()
+	// only needed while settings still come
+	let chats: Map<string, KnownChat> | undefined = new Map()
+
+	const remember = (id: string, state: KnownChat['state'], lastReceived = 0, lastLive = 0) => {
+		const known = chats?.get(id)
+		if (!chats || (!known && chats.size >= MAX_CHATS)) return
+		chats.set(id, {
+			state: known && state === 'expected' ? known.state : state,
+			lastReceived: Math.max(known?.lastReceived || 0, lastReceived),
+			lastLive: Math.max(known?.lastLive || 0, lastLive)
+		})
+	}
+
+	const send = (update: ChatUpdate) => ev.emit('chats.update', [omit(update, 'conditional')])
+
+	const addSetting = (setting: ChatUpdate) => {
+		const known = chats?.get(setting.id!)
+		if (known?.state === 'deleted' || (known && !isDue(setting, known))) return
+		if (known?.state === 'there') send(setting)
+		else waiting.set(setting.id!, [...(waiting.get(setting.id!) ?? []), setting])
+	}
+
+	const addChats = (added: Chat[]) => {
+		const updates: ChatUpdate[] = []
+		for (const { id, lastMessageRecvTimestamp } of added) {
+			// the buffer doesn't send a chat again that was deleted
+			if (chats?.get(id!)?.state === 'deleted') continue
+			const lastReceived = lastMessageRecvTimestamp || 0
+			remember(id!, 'there', lastReceived)
+			const settings = waiting.get(id!)?.filter(setting => isDue(setting, { lastReceived, lastLive: 0 }))
+			waiting.delete(id!)
+			if (settings?.length) updates.push(omit(Object.assign({}, ...settings), 'conditional'))
+		}
+
+		if (updates.length) ev.emit('chats.update', updates)
+	}
+
+	const addLive = (update: ChatUpdate) => {
+		const { id, unreadCount, conversationTimestamp } = update
+		const lastLive = toNumber(conversationTimestamp)
+		const lastReceived = unreadCount ? lastLive : 0
+		if (lastLive) remember(id!, 'expected', lastReceived, lastLive)
+		if (!waiting.has(id!)) return
+
+		const isRead = !lastLive && 'unreadCount' in update
+		const settings = waiting
+			.get(id!)!
+			.filter(old => isDue(old, { lastReceived, lastLive }) && !(isRead && 'unreadCount' in old))
+		// the chat brings older values, so the live ones go out after it too, as one entry
+		const values = omit(update, 'id', 'unreadCount', 'messages', 'conversationTimestamp')
+		if (Object.keys(values).length) {
+			const live = settings.at(-1)?.conditional ? undefined : settings.pop()
+			settings.push({ ...live, ...values, id })
+		}
+
+		waiting.set(id!, settings)
+	}
+
+	const emit = (event: string, data: unknown) => {
+		if (event === 'chats.update') {
+			for (const update of data as ChatUpdate[]) {
+				if (update.conditional) {
+					addSetting(update)
+				} else {
+					send(update)
+					addLive(update)
+				}
+			}
+
+			return true
+		}
+
+		if (event === 'chats.delete') {
+			for (const id of data as string[]) {
+				remember(id, 'deleted')
+				waiting.delete(id)
+			}
+		}
+
+		return ev.emit(event as 'chats.delete', data as string[])
+	}
+
+	const finish = () => {
+		chats = undefined
+	}
+
+	const stop = () => {
+		finish()
+		waiting.clear()
+	}
+
+	const sync = { addChats, addLive, finish, stop, sink: { emit } }
+	firstSyncs.set(ev, sync)
+	return sync
+}

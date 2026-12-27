@@ -88,9 +88,6 @@ type BaileysEventData = Partial<BaileysEventMap>
 /** conditional chat updates waiting for their chat, per chat ID in arrival order */
 type PendingChatUpdates = Map<string, ChatUpdate[]>
 
-/** What is known of a chat during the first sync: whether the app has it or gets it, and the times of its messages. */
-type FirstSyncChat = { isThere: boolean; lastReceived: number; lastLive: number }
-
 /** updates, reactions and receipts merged into a buffered message, so a recovered copy of it can keep them */
 type AbsorbedMessageChanges = Map<
 	string,
@@ -142,9 +139,6 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	// Initial-sync app state updates (pin, mute, archive, read) for chats history sync hasn't delivered yet.
 	// Kept per chat in arrival order and across flushes, and applied on top of the chat once it arrives.
 	const pendingChatUpdates: PendingChatUpdates = new Map()
-	// The chats of the first sync, from its first history until it is done. A setting can come after its chat was
-	// sent, so it can't be checked against the buffer alone.
-	let firstSyncChats: Map<string, FirstSyncChat> | undefined = new Map()
 	let absorbedMessageChanges: AbsorbedMessageChanges = new Map()
 	// recovered messages that replaced a buffered one, by key, until the buffer is flushed
 	let recoveredMessages = new Map<string, WAMessage>()
@@ -176,43 +170,6 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			ev.emit(event, map[event as keyof BaileysEventMap])
 		}
 	})
-
-	function rememberFirstSyncChats(event: BaileysEvent, evData: BaileysEventMap[BaileysEvent]) {
-		if (event === 'creds.update' && (evData as BaileysEventMap['creds.update']).accountSyncCounter) {
-			firstSyncChats = undefined
-		} else if (event === 'chats.delete') {
-			for (const id of evData as BaileysEventMap['chats.delete']) firstSyncChats?.delete(id)
-		}
-
-		// a connection without history has no first sync, so it keeps nothing here
-		if (!firstSyncChats || !(firstSyncChats.size || event === 'messaging-history.set')) return
-
-		const isUpdate = event === 'chats.update'
-		for (const chat of getChatsOfEvent(event, evData)) {
-			const { id, lastMessageRecvTimestamp, conversationTimestamp, unreadCount } = chat
-			const known = firstSyncChats.get(id!)
-			const live = isUpdate ? toNumber(conversationTimestamp) : 0
-			if ((isUpdate && !live) || (!known && firstSyncChats.size >= MAX_HISTORY_CACHE_SIZE)) continue
-			firstSyncChats.set(id!, {
-				isThere: !isUpdate || !!known?.isThere,
-				lastReceived: Math.max(known?.lastReceived || 0, lastMessageRecvTimestamp || 0, unreadCount ? live : 0),
-				lastLive: Math.max(known?.lastLive || 0, live)
-			})
-		}
-	}
-
-	/** Whether a chat update still counts. A setting only goes on to wait for its chat if that chat isn't there yet. */
-	function isChatUpdateDue(update: ChatUpdate) {
-		const chat = update.conditional && firstSyncChats?.get(update.id!)
-		if (!chat) return true
-
-		// every new message takes a chat out of the archive, but only a received one makes it unread
-		const lastMessageRecvTimestamp = update.archived ? Math.max(chat.lastReceived, chat.lastLive) : chat.lastReceived
-		const chatUpserts = { [update.id!]: { id: update.id!, lastMessageRecvTimestamp } }
-		const isDue = update.conditional!({ ...makeBufferData(), chatUpserts })
-		if (chat.isThere) delete update.conditional
-		return isDue
-	}
 
 	function buffer() {
 		if (!isBuffering) {
@@ -309,13 +266,6 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			}
 		},
 		emit<T extends BaileysEvent>(event: BaileysEvent, evData: BaileysEventMap[T]) {
-			rememberFirstSyncChats(event, evData)
-			if (event === 'chats.update' && firstSyncChats?.size) {
-				const updates = (evData as ChatUpdate[]).filter(isChatUpdateDue)
-				if (!updates.length) return true
-				evData = updates as BaileysEventMap[T]
-			}
-
 			// Messages the phone sent back for a request (placeholder resend) carry its requestId. They go out
 			// at once as their own event, so they keep the requestId and never mix with buffered messages.
 			// They never added to the unread count, so nothing buffered needs them later.
@@ -434,12 +384,6 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 				return true
 			}
 
-			// a setting waits for its chat and joins it only in the buffer, so what concerns both has to go through it
-			const isForWaitingSettings =
-				!isBuffering &&
-				getChatsOfEvent(event, evData).some(({ id, conditional }) => conditional || pendingChatUpdates.has(id!))
-			if (isForWaitingSettings) buffer()
-
 			if (isBuffering && BUFFERABLE_EVENT_SET.has(event)) {
 				append(
 					data,
@@ -451,7 +395,6 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					evData,
 					logger
 				)
-				if (isForWaitingSettings) flush()
 				return true
 			}
 
@@ -508,7 +451,6 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			// Clear history cache
 			historyCache.clear()
 			pendingChatUpdates.clear()
-			firstSyncChats = undefined
 			singleEvents = []
 			isClearHeld = false
 			// Reset buffer data
@@ -523,12 +465,6 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			logger.debug('Event buffer destroyed')
 		}
 	}
-}
-
-/** The chats an event brings or changes, none for other events. */
-function getChatsOfEvent(event: BaileysEvent, evData: BaileysEventMap[BaileysEvent]): ChatUpdate[] {
-	if (event === 'messaging-history.set') return (evData as BaileysEventMap['messaging-history.set']).chats
-	return event === 'chats.upsert' || event === 'chats.update' ? (evData as ChatUpdate[]) : []
 }
 
 const pastParticipantKey = (p: proto.IPastParticipant) => `${p.userJid || ''}:${p.leaveTs || ''}:${p.leaveReason || ''}`
