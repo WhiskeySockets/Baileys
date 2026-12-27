@@ -1,0 +1,143 @@
+---
+title: "Disappearing messages"
+description: "Turn disappearing messages on or off for a chat, a group or all new chats, and respect a chat's timer."
+---
+
+WhatsApp deletes a disappearing message on every device after its timer. The timer belongs to the chat, but each message carries its own copy. So you do two things: set the timer of a chat, and send your messages with it.
+
+The apps offer these timers:
+
+| Duration | Seconds   |
+| -------- | --------- |
+| Off      | `0`       |
+| 24 hours | `86400`   |
+| 7 days   | `604800`  |
+| 90 days  | `7776000` |
+
+`WA_DEFAULT_EPHEMERAL` is 7 days.
+
+## Turn them on for a chat
+
+<div className="wa-pictures">
+  <Frame caption="Turned on">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/disappearing-on/web-light.webp" alt="The notice that disappearing messages were turned on" width="440" height="95" />
+        <img className="hidden dark:block" src="/images/messages/disappearing-on/web-dark.webp" alt="The notice that disappearing messages were turned on" width="440" height="95" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Setting">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-chat-disappearing/android-light.webp" alt="The setting for disappearing messages in a chat, with 24 hours, 7 days, 90 days and off" width="360" height="597" />
+        <img className="hidden dark:block" src="/images/messages/screen-chat-disappearing/android-dark.webp" alt="The setting for disappearing messages in a chat, with 24 hours, 7 days, 90 days and off" width="360" height="597" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-chat-disappearing/web-light.webp" alt="The setting for disappearing messages in a chat, with 24 hours, 7 days, 90 days and off" width="478" height="640" />
+        <img className="hidden dark:block" src="/images/messages/screen-chat-disappearing/web-dark.webp" alt="The setting for disappearing messages in a chat, with 24 hours, 7 days, 90 days and off" width="478" height="640" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+import { WA_DEFAULT_EPHEMERAL } from 'baileys'
+
+// turn on disappearing messages, for 7 days
+await sock.sendMessage(jid, { disappearingMessagesInChat: WA_DEFAULT_EPHEMERAL })
+```
+
+Pass `false` or `0` to turn them off:
+
+<div className="wa-pictures">
+  <Frame caption="Turned off">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/disappearing-off/android-light.webp" alt="The notices that disappearing messages were turned on and then off" width="360" height="144" />
+        <img className="hidden dark:block" src="/images/messages/disappearing-off/android-dark.webp" alt="The notices that disappearing messages were turned on and then off" width="360" height="144" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/disappearing-off/web-light.webp" alt="The notices that disappearing messages were turned on and then off" width="440" height="140" />
+        <img className="hidden dark:block" src="/images/messages/disappearing-off/web-dark.webp" alt="The notices that disappearing messages were turned on and then off" width="440" height="140" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(jid, { disappearingMessagesInChat: false })
+```
+
+### In a group
+
+In a group you can also use `groupToggleEphemeral`. `0` turns the timer off:
+
+```typescript
+await sock.groupToggleEphemeral(jid, 86400)
+```
+
+## Send a disappearing message
+
+Baileys doesn't add the timer of a chat to your messages. Pass it as `ephemeralExpiration`:
+
+```typescript
+await sock.sendMessage(jid, { text: 'hello' }, { ephemeralExpiration: WA_DEFAULT_EPHEMERAL })
+```
+
+In a chat without a timer, only that message disappears.
+
+This is where you find the timer of a chat:
+
+- **Individual chat:** `ephemeralExpiration` on the chats in `messaging-history.set` and `chats.upsert`. Keep it current with `chats.update`.
+- **Group:** `ephemeralDuration` from `sock.groupMetadata(jid)`.
+
+### Copy the chat's timer
+
+WhatsApp's apps also send when the timer was set and who set it. The recipient's app can then tell which setting is newer. If you store your chats, pass all three values:
+
+```typescript
+import { toNumber } from 'baileys'
+
+await sock.sendMessage(jid, { text: 'hello' }, {
+    ephemeralExpiration: chat.ephemeralExpiration ?? 0,
+    ephemeralSettingTimestamp: chat.ephemeralSettingTimestamp ? toNumber(chat.ephemeralSettingTimestamp) : undefined,
+    disappearingMode: chat.disappearingMode ?? undefined
+})
+```
+
+A timer of `0` with a timestamp says that the timer was turned off at that time.
+
+## Set the default for new chats
+
+This timer applies to new chats you start. It doesn't change existing ones. `0` turns it off:
+
+```typescript
+const ephemeral = 86400
+await sock.updateDefaultDisappearingMode(ephemeral)
+```
+
+Read the current default with `fetchDefaultDisappearingMode`. A `duration` of `0` means off:
+
+```typescript
+const { duration, timestamp } = await sock.fetchDefaultDisappearingMode()
+console.log('timer in seconds:', duration, 'set at:', timestamp)
+```
+
+Baileys saves the answer in the credentials as `accountSettings.defaultDisappearingMode`. It also does this when you change the timer on another device.
+
+## Look up someone's default
+
+`fetchDisappearingDuration` reads the default other people chose for their new chats, not the timer of your chat with them. Each entry has the user's `id` and `disappearing_mode`, with `duration` in seconds and `setAt`.
+
+```typescript
+const list = await sock.fetchDisappearingDuration('1234@s.whatsapp.net', '5678@s.whatsapp.net')
+for (const entry of list ?? []) {
+  console.log(entry.id, entry.disappearing_mode)
+}
+```
+
+## Related
+
+- [Keep a message](/messaging/message-actions#keep-a-message) so that it doesn't disappear
+- [View-once media](/messaging/media-messages#view-once-media)

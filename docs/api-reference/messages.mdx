@@ -1,0 +1,665 @@
+---
+title: "Message methods"
+sidebarTitle: "Messages"
+description: "Send, download, read and star messages, and ask for older ones."
+---
+
+Guides: [Send messages](/messaging/sending-messages), [Receipts and read status](/messaging/receipts), [Download media](/messaging/downloading-media), [History sync](/concepts/history-sync)
+
+## Methods
+
+<div className="ref-index">
+
+| Method | What it does |
+| --- | --- |
+| [`sendMessage()`](#sendmessage) | Sends any kind of message: text, media, polls, reactions, edits, deletes and more. |
+| [`readMessages()`](#readmessages) | Marks messages as read. |
+| [`downloadMediaMessage()`](#downloadmediamessage) | Downloads and decrypts the media of a message, using the media server WhatsApp picked for this connection. |
+| [`updateMediaMessage()`](#updatemediamessage) | Asks the phone to upload expired media again. |
+| [`star()`](#star) | Stars or unstars messages. |
+| [`fetchMessageHistory()`](#fetchmessagehistory) | Asks the phone for older messages of a chat. |
+| [`relayMessage()`](#relaymessage) | Sends a message you built as protobuf. |
+| [`unscheduleMessage()`](#unschedulemessage) | Cancels a message you scheduled with this socket, before it is posted. |
+| [`markPlayed()`](#markplayed) | Marks a received message as played. |
+| [`sendReceipts()`](#sendreceipts) | Sends receipts for messages in any number of chats, grouped the way WhatsApp expects. |
+| [`sendReceipt()`](#sendreceipt) | Sends one receipt. |
+| [`downloadContentFromMessage()`](#downloadcontentfrommessage) | Downloads and decrypts media from its keys, for example those of a quoted message. |
+| [`refreshMediaConn()`](#refreshmediaconn) | Gets the media servers and the token to upload with. |
+| [`getMediaHost()`](#getmediahost) | The media server WhatsApp picked for this connection. |
+| [`getMediaUrl()`](#getmediaurl) | Builds a download URL on this connection's media server. |
+| [`fetchRecentConversations()`](#fetchrecentconversations) | Asks the phone for its most recent chats and their latest messages. |
+| [`requestPlaceholderResend()`](#requestplaceholderresend) | Asks the phone to send a message this device couldn't decrypt. |
+| [`sendGroupHistory()`](#sendgrouphistory) | Sends recent group messages to new members, like "Send message history" in WhatsApp. |
+| [`importGroupHistoryBundle()`](#importgrouphistorybundle) | Downloads a group history someone sent you and emits its messages in `messaging-history.set`. |
+
+</div>
+
+### sendMessage
+
+Sends any kind of message: text, media, polls, reactions, edits, deletes and more. See
+[`AnyMessageContent`](/api-reference/message-content#anymessagecontent) for every kind.
+
+```ts
+sock.sendMessage(
+  jid: string,
+  content: AnyMessageContent,
+  options?: MiscMessageGenerationOptions
+): Promise<WAMessage | undefined>
+```
+
+<ResponseField name="jid" type="string" required>
+  The chat to send to: a user, group, channel or `status@broadcast`
+</ResponseField>
+
+<ResponseField name="content" type="AnyMessageContent" required>
+  What to send
+</ResponseField>
+
+<ResponseField name="options" type="MiscMessageGenerationOptions">
+  Quoting, disappearing messages, scheduling and other send options
+</ResponseField>
+
+**Returns** the sent message, or `undefined` when `content` only changes the chat's disappearing messages.
+Keep it if you want to quote, edit or delete it later
+
+**Throws** `Boom` 400 for content that can't be sent to this chat
+
+```ts Example
+await sock.sendMessage(jid, { text: 'Hello!' })
+await sock.sendMessage(jid, { text: 'A reply' }, { quoted: message })
+await sock.sendMessage(jid, { image: { url: './photo.jpg' }, caption: 'A photo' })
+```
+
+<div className="ref-links">[Send messages](/messaging/sending-messages) [Send a disappearing message](/messaging/disappearing-messages#send-a-disappearing-message) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/messages.ts#L56)</div>
+
+### readMessages
+
+Marks messages as read. By default all chats follow your read receipt setting.
+
+```ts
+sock.readMessages(
+  keys: WAMessageKey[],
+  options?: { perChat?: boolean }
+): Promise<void>
+```
+
+<ResponseField name="keys" type="WAMessageKey[]" required>
+  The keys of the messages; they can come from different chats
+</ResponseField>
+
+<ResponseField name="options" type="object">
+  Set `perChat` for trusted chats to share group reads even with receipts off and keep channel and announcement reads private
+
+  <Expandable title="fields">
+    <ResponseField name="perChat" type="boolean">
+
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+```ts Example
+await sock.readMessages([message.key])
+```
+
+<div className="ref-links">[Receipts and read status](/messaging/receipts) [Mark messages as read](/messaging/receipts#mark-messages-as-read) [Mark a group status as seen](/features/broadcasts-stories#mark-a-group-status-as-seen) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/messages.ts#L103)</div>
+
+### downloadMediaMessage
+
+Downloads and decrypts the media of a message, using the media server WhatsApp picked for this
+connection.
+
+```ts
+sock.downloadMediaMessage<Type extends 'buffer' | 'stream'>(
+  message: WAMessage,
+  type: Type,
+  options: MediaDownloadOptions,
+  ctx?: DownloadMediaMessageContext
+): Promise<Type extends 'buffer' ? Buffer : Transform>
+```
+
+<ResponseField name="message" type="WAMessage" required>
+  The message with the media
+</ResponseField>
+
+<ResponseField name="type" type="Type" required>
+  `'buffer'` for the whole file in memory, `'stream'` for large files
+</ResponseField>
+
+<ResponseField name="options" type="MediaDownloadOptions" required>
+  A byte range, and request options
+</ResponseField>
+
+<ResponseField name="ctx" type="DownloadMediaMessageContext">
+  Pass a `reuploadRequest` to have the phone upload expired media again
+</ResponseField>
+
+**Returns** the file, as a `Buffer` or a readable stream
+
+```ts Example
+const image = await sock.downloadMediaMessage(message, 'buffer', {})
+```
+
+<div className="ref-links">[Download media](/messaging/downloading-media) [Read a sticker pack](/messaging/downloading-media#read-a-sticker-pack) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/messages.ts#L156)</div>
+
+### updateMediaMessage
+
+Asks the phone to upload expired media again. Changes the message's media URL in place and
+emits it in `messages.update`.
+
+```ts
+sock.updateMediaMessage(message: WAMessage): Promise<WAMessage>
+```
+
+<ResponseField name="message" type="WAMessage" required>
+  The message whose media can't be downloaded any more
+</ResponseField>
+
+**Returns** the same message, with the new URL
+
+**Throws** `Boom` if the phone no longer has the media
+
+```ts Example
+await sock.updateMediaMessage(msg)
+```
+
+<div className="ref-links">[Files that have expired](/messaging/downloading-media#files-that-have-expired) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/messages.ts#L185)</div>
+
+### star
+
+Stars or unstars messages.
+
+```ts
+sock.star(jid: string, messages: StarredMessageKey[], star: boolean): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The chat the messages are in
+</ResponseField>
+
+<ResponseField name="messages" type="StarredMessageKey[]" required>
+  The messages to change
+</ResponseField>
+
+<ResponseField name="star" type="boolean" required>
+  `true` to star them, `false` to remove the star
+</ResponseField>
+
+```ts Example
+await sock.star(jid, [{ id: message.key.id!, fromMe: !!message.key.fromMe, participant: message.key.participant }], true)
+```
+
+<div className="ref-links">[Star a message](/messaging/chat-management#star-a-message) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/messages.ts#L89)</div>
+
+### fetchMessageHistory
+
+Asks the phone for older messages of a chat. They arrive later in `messaging-history.set`, with
+the sync type `ON_DEMAND`.
+
+```ts
+sock.fetchMessageHistory(
+  count: number,
+  oldestMsgKey: WAMessageKey,
+  oldestMsgTimestamp: number | Long
+): Promise<string>
+```
+
+<ResponseField name="count" type="number" required>
+  How many messages to ask for; WhatsApp Web asks for 50
+</ResponseField>
+
+<ResponseField name="oldestMsgKey" type="WAMessageKey" required>
+  The key of the oldest message you have in the chat
+</ResponseField>
+
+<ResponseField name="oldestMsgTimestamp" type="number | Long" required>
+  When that message was sent, in **milliseconds**
+</ResponseField>
+
+**Returns** the ID of the request
+
+```ts Example
+const requestId = await sock.fetchMessageHistory(
+  50,
+  oldest.key,
+  toNumber(oldest.messageTimestamp) * 1000 // in milliseconds
+)
+```
+
+<div className="ref-links">[History sync](/concepts/history-sync) [Ask for older messages](/concepts/history-sync#ask-for-older-messages) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/messages.ts#L230)</div>
+
+### relayMessage
+
+Sends a message you built as protobuf. Unlike [`sendMessage()`](/api-reference/messages#sendmessage),
+it does not build the content, and does not emit the message in `messages.upsert`.
+
+```ts
+sock.relayMessage(
+  jid: string,
+  message: proto.IMessage,
+  options: MessageRelayOptions
+): Promise<string>
+```
+
+<ResponseField name="jid" type="string" required>
+  The chat to send to
+</ResponseField>
+
+<ResponseField name="message" type="proto.IMessage" required>
+  The message content
+</ResponseField>
+
+<ResponseField name="options" type="MessageRelayOptions" required>
+  The message ID, extra stanza attributes and nodes, and device options
+</ResponseField>
+
+**Returns** the ID of the sent message
+
+```ts Example
+await sock.relayMessage(jid, content, {
+	additionalNodes: bizNode ? [bizNode] : []
+})
+```
+
+<div className="ref-links">[Build and send a message yourself](/advanced/custom-functionality#build-and-send-a-message-yourself) [Wire details](/advanced/interactive-internals#wire-details) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/messages.ts#L71)</div>
+
+### unscheduleMessage
+
+Cancels a message you scheduled with this socket, before it is posted.
+
+```ts
+sock.unscheduleMessage(jid: string, key: WAMessageKey): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The chat the message was scheduled in
+</ResponseField>
+
+<ResponseField name="key" type="WAMessageKey" required>
+  The key `sendMessage()` returned for it
+</ResponseField>
+
+**Throws** `Boom` 404 if this socket didn't schedule the message, or it was already posted or cancelled
+
+```ts Example
+await sock.unscheduleMessage(jid, sent!.key)
+```
+
+<div className="ref-links">[Schedule a message](/messaging/sending-messages#schedule-a-message) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/messages.ts#L80)</div>
+
+### markPlayed
+
+Marks a received message as played. Groups see playback, channels never do, and other chats follow your read receipt setting.
+
+```ts
+sock.markPlayed(key: WAMessageKey): Promise<void>
+```
+
+<ResponseField name="key" type="WAMessageKey" required>
+  The received message, including the author for groups and statuses
+</ResponseField>
+
+```ts Example
+await sock.markPlayed(voiceNote.key)
+```
+
+<div className="ref-links">[Receipts and read status](/messaging/receipts) [Mark a voice note as played](/messaging/receipts#mark-a-voice-note-as-played) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/messages.ts#L111)</div>
+
+### sendReceipts
+
+Sends receipts for messages in any number of chats, grouped the way WhatsApp expects. Your own
+messages are skipped.
+
+```ts
+sock.sendReceipts(keys: WAMessageKey[], type: MessageReceiptType): Promise<void>
+```
+
+<ResponseField name="keys" type="WAMessageKey[]" required>
+  The keys of the messages
+</ResponseField>
+
+<ResponseField name="type" type="MessageReceiptType" required>
+  The kind of receipt; `undefined` means delivered
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/messages.ts#L120)</div>
+
+### sendReceipt
+
+Sends one receipt. Prefer [`sendReceipts()`](/api-reference/messages#sendreceipts), which works
+out the arguments from the message keys.
+
+```ts
+sock.sendReceipt(
+  jid: string,
+  participant: string | undefined,
+  messageIds: string[],
+  type: MessageReceiptType,
+  receiptClass?: 'status'
+): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The chat the messages are in
+</ResponseField>
+
+<ResponseField name="participant" type="string | undefined" required>
+  Who sent the messages, in groups and statuses
+</ResponseField>
+
+<ResponseField name="messageIds" type="string[]" required>
+  The IDs of the messages
+</ResponseField>
+
+<ResponseField name="type" type="MessageReceiptType" required>
+  The kind of receipt; `undefined` means delivered
+</ResponseField>
+
+<ResponseField name="receiptClass" type="'status'">
+  `'status'` for receipts of statuses
+</ResponseField>
+
+```ts Example
+// one receipt for several messages from the same sender in a group
+await sock.sendReceipt(groupJid, senderJid, [id1, id2], 'read')
+```
+
+<div className="ref-links">[Send other receipt types](/messaging/receipts#send-other-receipt-types) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/messages.ts#L132)</div>
+
+### downloadContentFromMessage
+
+Downloads and decrypts media from its keys, for example those of a quoted message.
+
+```ts
+sock.downloadContentFromMessage(
+  message: DownloadableMessage,
+  type: MediaType,
+  opts?: MediaDownloadOptions
+): Promise<Transform>
+```
+
+<ResponseField name="message" type="DownloadableMessage" required>
+  The media key and where to download from
+</ResponseField>
+
+<ResponseField name="type" type="MediaType" required>
+  The kind of media, which decides how it is decrypted
+</ResponseField>
+
+<ResponseField name="opts" type="MediaDownloadOptions">
+  A byte range, and request options
+</ResponseField>
+
+**Returns** a stream of the file
+
+```ts Example
+const stream = await sock.downloadContentFromMessage(image, 'image')
+```
+
+<div className="ref-links">[Download quoted media](/messaging/downloading-media#download-quoted-media) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/messages.ts#L171)</div>
+
+### refreshMediaConn
+
+Gets the media servers and the token to upload with. The answer is reused until it expires.
+
+```ts
+sock.refreshMediaConn(forceGet?: boolean): Promise<MediaConnInfo>
+```
+
+<ResponseField name="forceGet" type="boolean">
+  Ask WhatsApp again even if the last answer is still valid
+</ResponseField>
+
+**Returns** the servers, the token and how long both last
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/messages.ts#L203)</div>
+
+### getMediaHost
+
+The media server WhatsApp picked for this connection.
+
+```ts
+sock.getMediaHost(): string
+```
+
+**Returns** the host name
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/messages.ts#L210)</div>
+
+### getMediaUrl
+
+Builds a download URL on this connection's media server.
+
+```ts
+sock.getMediaUrl(directPath: string): string
+```
+
+<ResponseField name="directPath" type="string" required>
+  The `directPath` of a media message
+</ResponseField>
+
+**Returns** the full URL; the file behind it is still encrypted
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/messages.ts#L218)</div>
+
+### fetchRecentConversations
+
+Asks the phone for its most recent chats and their latest messages. They arrive later in
+`messaging-history.set`, with the sync type `RECENT_CONVERSATIONS_ON_DEMAND`.
+
+```ts
+sock.fetchRecentConversations(
+  conversationCount?: number,
+  messagesPerConversation?: number
+): Promise<string>
+```
+
+<ResponseField name="conversationCount" type="number">
+  How many chats; 10 by default
+</ResponseField>
+
+<ResponseField name="messagesPerConversation" type="number">
+  How many messages of each chat; 10 by default
+</ResponseField>
+
+**Returns** the ID of the request
+
+**Throws** `Boom` 400 if a count isn't above 0
+
+```ts Example
+// 10 chats with 10 messages each, which is also the default
+await sock.fetchRecentConversations(10, 10)
+```
+
+<div className="ref-links">[Ask for older messages](/concepts/history-sync#ask-for-older-messages) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/messages.ts#L241)</div>
+
+### requestPlaceholderResend
+
+Asks the phone to send a message this device couldn't decrypt. Baileys does this on its own
+unless `enableAutoPlaceholderResend` is off. The message arrives in `messages.upsert`, with the
+request's ID as `requestId`.
+
+```ts
+sock.requestPlaceholderResend(
+  messageKey: WAMessageKey,
+  msgData?: Partial<WAMessage>
+): Promise<string | undefined>
+```
+
+<ResponseField name="messageKey" type="WAMessageKey" required>
+  The key of the missing message
+</ResponseField>
+
+<ResponseField name="msgData" type="Partial<WAMessage>">
+  What is already known about the message, merged into the answer
+</ResponseField>
+
+**Returns** the ID of the request, `'RESOLVED'` if the message arrived before it was sent, or `undefined`
+if one is already pending
+
+```ts Example
+await sock.requestPlaceholderResend(msg.key, msg)
+```
+
+<div className="ref-links">[Ask your phone for a missing message](/concepts/message-delivery#ask-your-phone-for-a-missing-message) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/messages.ts#L253)</div>
+
+### sendGroupHistory
+
+Sends recent group messages to new members, like "Send message history" in WhatsApp. Pass the
+messages you have: Baileys keeps none. It picks the ones WhatsApp shares (at most 100, from the
+last 30 days) and tells the group.
+
+Only admins can send history, unless the group allows every member to
+(`memberShareGroupHistoryMode`). Baileys doesn't remember who already got it.
+
+```ts
+sock.sendGroupHistory(
+  groupJid: string,
+  receivers: string[],
+  messages: WAMessage[],
+  options?: SendGroupHistoryOptions
+): Promise<SendGroupHistoryResult>
+```
+
+<ResponseField name="groupJid" type="string" required>
+  The group
+</ResponseField>
+
+<ResponseField name="receivers" type="string[]" required>
+  The members to send the history to
+</ResponseField>
+
+<ResponseField name="messages" type="WAMessage[]" required>
+  The group's messages
+</ResponseField>
+
+<ResponseField name="options" type="SendGroupHistoryOptions">
+  Limits, pinned messages and whether to tell the group
+</ResponseField>
+
+**Returns** the messages sent for the history and the notice
+
+```ts Example
+const { bundle, notice, sharedMessageKeys } = await sock.sendGroupHistory(
+    groupJid,
+    ['1234@lid'],          // the new members
+    messagesFromYourStore  // WAMessage[] of this group
+)
+```
+
+<div className="ref-links">[Send history](/features/group-history#send-history) [Extra content in a bundle](/features/group-history#extra-content-in-a-bundle) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/messages.ts#L269)</div>
+
+### importGroupHistoryBundle
+
+Downloads a group history someone sent you and emits its messages in `messaging-history.set`.
+Needed only when `autoImportGroupHistory` is off.
+
+```ts
+sock.importGroupHistoryBundle(message: WAMessage): Promise<WAMessage[]>
+```
+
+<ResponseField name="message" type="WAMessage" required>
+  The message with the `messageHistoryBundle`
+</ResponseField>
+
+**Returns** the imported messages
+
+**Throws** `Boom` 400 if it isn't a bundle someone else sent to a group, 403 if it isn't for you, and 410 if it is older than 14 days
+
+```ts Example
+const imported = await sock.importGroupHistoryBundle(msg)
+```
+
+<div className="ref-links">[Receive history](/features/group-history#receive-history) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/messages.ts#L285)</div>
+
+## Properties
+
+<ResponseField name="waUploadToServer" type="WAMediaUploadFunction">
+  Uploads an encrypted file to WhatsApp's media servers. `sendMessage()` does this for you.
+</ResponseField>
+
+## Types
+
+### StarredMessageKey
+
+A message to star or unstar.
+
+<ResponseField name="id" type="string" required>
+  The message ID.
+</ResponseField>
+
+<ResponseField name="fromMe" type="boolean">
+  Whether you sent the message.
+</ResponseField>
+
+<ResponseField name="participant" type="string | null">
+  Who sent the message, in groups.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/messages.ts#L22)</div>
+
+### SendGroupHistoryOptions
+
+Options for `sock.sendGroupHistory`.
+
+<ResponseField name="sendNotice" type="boolean">
+  Send the MessageHistoryNotice to the whole group after the bundle is acknowledged,
+  so other members know these receivers already got the history (default true, as WA Web)
+</ResponseField>
+
+<ResponseField name="limit" type="number">
+  Maximum number of messages in the bundle (default and WA Web limit: 100; larger values are capped).
+</ResponseField>
+
+<ResponseField name="timeLimitSeconds" type="number">
+  Only share messages newer than this many seconds (default and WA Web limit: 30 days; larger values are capped).
+</ResponseField>
+
+<ResponseField name="mediaUploadTimeoutMs" type="number">
+  Timeout for the bundle upload.
+</ResponseField>
+
+<ResponseField name="pinnedMessages" type="WAMessage[]">
+  Messages currently pinned in the group, most recently pinned first. A pin older than the
+  time window goes in as an out-of-window pin, as WA Web does (text-like messages only).
+</ResponseField>
+
+<ResponseField name="commentMessages" type="WAMessage[]">
+  Comments on the shared messages, sent in the bundle's `commentMessages` (WA Web does not fill this yet).
+  Comments whose `commentMetadata.commentParentKey` is not a bundled message are left out.
+</ResponseField>
+
+<ResponseField name="themeMessage" type="WAMessage">
+  The chat theme message, sent as the bundle's `themeMessage` (WA Web does not fill this yet).
+</ResponseField>
+
+<ResponseField name="pollAddOptionMessages" type="WAMessage[]">
+  Options added to shared polls: messages with `pollAddOption` and a
+  `messageContextInfo.messageAssociation.parentMessageKey` pointing at the poll.
+  They go into the bundle's poll add-option lists.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L926)</div>
+
+### SendGroupHistoryResult
+
+Result of `sock.sendGroupHistory`.
+
+<ResponseField name="bundle" type="WAMessage" required>
+  The MessageHistoryBundle message, sent only to the receivers and my other devices.
+</ResponseField>
+
+<ResponseField name="notice" type="WAMessage">
+  The MessageHistoryNotice message sent to the group, unless `sendNotice` was false or it failed.
+</ResponseField>
+
+<ResponseField name="noticeError" type="Error">
+  Set when the server accepted the bundle but relaying the notice failed. Only errors seen
+  while relaying are reported; the notice's own server ack is not awaited
+</ResponseField>
+
+<ResponseField name="sharedMessageKeys" type="WAMessageKey[]" required>
+  Keys of the in-window messages that went into the bundle, newest first. Out-of-window pins,
+  comments, the theme and poll add-option messages are not listed.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L959)</div>
