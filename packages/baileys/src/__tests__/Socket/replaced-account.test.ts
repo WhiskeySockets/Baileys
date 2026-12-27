@@ -121,3 +121,45 @@ it('closes at once with a state that was closed', () =>
 		await close()
 		expect(await connect(state).closed).toMatchObject({ error: { message: 'This auth state is closed' } })
 	}))
+
+const postgres = DATABASES.find(([name]) => name === 'Postgres')
+if (postgres) {
+	it('keeps the socket after losing a Postgres commit reply and retrying the same keys', async () => {
+		const database = await postgres[1]()
+		let loseReply = false
+		const store = await database.openWithHook(async (sql, when) => {
+			if (loseReply && sql === 'COMMIT' && when === 'after') {
+				loseReply = false
+				await database.query(
+					'SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()'
+				)
+				throw new Error('Lost the commit reply')
+			}
+		})
+		try {
+			const { state, saveCreds } = await store.account('alice')
+			pair(state.creds, '111:5@s.whatsapp.net', '9111:5@lid')
+			await saveCreds()
+			const sock = makeWASocket({
+				auth: state,
+				logger: silent,
+				transactionOpts: { maxCommitRetries: 2, delayBetweenTriesMs: 5 }
+			})
+			try {
+				const { keys } = sock.authState
+				loseReply = true
+				await keys.transaction(async () => keys.set({ 'device-list': { '1': ['0'] } }), 'devices')
+				expect(loseReply).toBe(false)
+				await keys.set({ 'device-list': { '2': ['0'] } })
+				expect(await keys.get('device-list', ['1', '2'])).toEqual({ '1': ['0'], '2': ['0'] })
+				expect(sock.ws.isClosed).toBe(false)
+				await saveCreds()
+			} finally {
+				await sock.end(undefined)
+			}
+		} finally {
+			await store.close()
+			await database.drop()
+		}
+	})
+}
