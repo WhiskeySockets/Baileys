@@ -85,6 +85,9 @@ type BufferableEvent = (typeof BUFFERABLE_EVENT)[number]
  */
 type BaileysEventData = Partial<BaileysEventMap>
 
+/** The chats that were read while the buffer is on, with the keys of the messages that came after the read */
+type ReadChats = Map<string, Set<string>>
+
 /** conditional chat updates waiting for their chat, per chat ID in arrival order */
 type PendingChatUpdates = Map<string, ChatUpdate[]>
 
@@ -140,6 +143,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	// Kept per chat in arrival order and across flushes, and applied on top of the chat once it arrives.
 	const pendingChatUpdates: PendingChatUpdates = new Map()
 	let absorbedMessageChanges: AbsorbedMessageChanges = new Map()
+	let readChats: ReadChats = new Map()
 	// recovered messages that replaced a buffered one, by key, until the buffer is flushed
 	let recoveredMessages = new Map<string, WAMessage>()
 	// These are single updates, delivered in order after the buffered ones: every transfer counts,
@@ -231,7 +235,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		const pendingSeparateUpdates = separateUpdates
 		separateUpdates = []
 
-		const consolidatedData = consolidateEvents(data, pendingSeparateUpdates)
+		const consolidatedData = consolidateEvents(data, readChats, pendingSeparateUpdates)
 
 		// Swap `data` to the new (empty) buffer BEFORE invoking the
 		// synchronous `ev.emit`. EventEmitter listeners run synchronously
@@ -241,6 +245,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		// AFTER the emit, opening a silent lost-event window.
 		data = newData
 		absorbedMessageChanges = new Map()
+		readChats = new Map()
 		recoveredMessages = new Map()
 
 		if (Object.keys(consolidatedData).length) {
@@ -376,6 +381,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					historyCache,
 					pendingChatUpdates,
 					absorbedMessageChanges,
+					readChats,
 					recoveredMessages,
 					'messages.update',
 					rest,
@@ -390,6 +396,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					historyCache,
 					pendingChatUpdates,
 					absorbedMessageChanges,
+					readChats,
 					recoveredMessages,
 					event as BufferableEvent,
 					evData,
@@ -457,6 +464,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			data = makeBufferData()
 			separateUpdates = []
 			absorbedMessageChanges = new Map()
+			readChats = new Map()
 			recoveredMessages = new Map()
 			isBuffering = false
 			bufferCount = 0
@@ -535,6 +543,7 @@ function append<E extends BufferableEvent>(
 	historyCache: Set<string>,
 	pendingChatUpdates: PendingChatUpdates,
 	absorbedMessageChanges: AbsorbedMessageChanges,
+	readChats: ReadChats,
 	recoveredMessages: Map<string, WAMessage>,
 	event: E,
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -681,11 +690,11 @@ function append<E extends BufferableEvent>(
 					// if there is an existing upsert, merge the update into it
 					const upsert = data.historySets.chats[chatId] || data.chatUpserts[chatId]
 					if (upsert) {
-						concatChats(upsert, update)
+						applyChatUpdate(chatId, upsert, update)
 					} else {
 						// merge the update into the existing update
 						const chatUpdate = data.chatUpdates[chatId] || {}
-						data.chatUpdates[chatId] = concatChats(chatUpdate, update)
+						data.chatUpdates[chatId] = applyChatUpdate(chatId, chatUpdate, update)
 					}
 				} else if (conditionMatches === undefined) {
 					// condition yet to be fulfilled, queue it so later updates for the same chat don't replace it
@@ -718,6 +727,7 @@ function append<E extends BufferableEvent>(
 				}
 
 				pendingChatUpdates.delete(chatId)
+				readChats.delete(chatId)
 
 				if (data.chatUpserts[chatId]) {
 					delete data.chatUpserts[chatId]
@@ -810,6 +820,8 @@ function append<E extends BufferableEvent>(
 					mergePendingMessageUpdate(absorbedChanges(key).update, data.messageUpdates[key].update)
 					delete data.messageUpdates[key]
 				}
+
+				if (readChats.size) readChats.get(message.key.remoteJid!)?.add(key)
 
 				if (data.historySets.messages[key]) {
 					data.historySets.messages[key] = message
@@ -969,6 +981,7 @@ function append<E extends BufferableEvent>(
 		const update = data.chatUpdates[chatId]
 		if (update) {
 			logger.debug({ chatId }, 'absorbed chat update in existing chat')
+			if (readChats.has(chatId)) existing.unreadCount = 0
 			// history may already have a newer last message than the buffered one
 			const olderMessage =
 				!!update.conversationTimestamp &&
@@ -1006,11 +1019,25 @@ function append<E extends BufferableEvent>(
 		}
 	}
 
+	/** Messages add to the unread count of a chat, but a read (0) starts it again */
+	function applyChatUpdate<C extends Partial<Chat>>(chatId: string, chat: C, update: ChatUpdate) {
+		if (update.unreadCount === 0) {
+			chat.unreadCount = 0
+			readChats.set(chatId, new Set())
+		}
+
+		return concatChats(chat, update)
+	}
+
 	function decrementChatReadCounterIfMsgDidUnread(message: WAMessage): boolean {
 		// decrement chat unread counter
 		// if the message has already been marked read by us
 		const chatId = message.key.remoteJid!
 		const chat = data.chatUpdates[chatId] || data.chatUpserts[chatId]
+		const sinceRead = readChats.get(chatId)
+		// the read of the chat already took this message off the count
+		if (sinceRead && !sinceRead.has(stringifyMessageKey(message.key))) return false
+
 		if (
 			isRealMessage(message) &&
 			shouldIncrementChatUnread(message) &&
@@ -1019,7 +1046,7 @@ function append<E extends BufferableEvent>(
 		) {
 			logger.debug({ chatId: chat.id }, 'decrementing chat counter')
 			chat.unreadCount -= 1
-			if (chat.unreadCount === 0) {
+			if (chat.unreadCount === 0 && !sinceRead) {
 				delete chat.unreadCount
 			}
 
@@ -1030,7 +1057,11 @@ function append<E extends BufferableEvent>(
 	}
 }
 
-function consolidateEvents(data: BufferedEventData, separateUpdates: BaileysEventMap['messages.update'] = []) {
+function consolidateEvents(
+	data: BufferedEventData,
+	readChats: ReadChats,
+	separateUpdates: BaileysEventMap['messages.update'] = []
+) {
 	const map: BaileysEventData = {}
 
 	if (!data.historySets.empty) {
@@ -1061,7 +1092,14 @@ function consolidateEvents(data: BufferedEventData, separateUpdates: BaileysEven
 		map['chats.upsert'] = chatUpsertList
 	}
 
-	const chatUpdateList = Object.values(data.chatUpdates)
+	let chatUpdateList = Object.values(data.chatUpdates)
+	if (readChats.size) {
+		// A count above 0 adds to the one the app has, so the read goes out before the messages that came after it
+		chatUpdateList = chatUpdateList.flatMap(update =>
+			update.unreadCount! > 0 && readChats.has(update.id!) ? [{ id: update.id, unreadCount: 0 }, update] : [update]
+		)
+	}
+
 	if (chatUpdateList.length) {
 		map['chats.update'] = chatUpdateList
 	}
