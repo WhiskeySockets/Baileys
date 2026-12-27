@@ -539,11 +539,12 @@ await sock.sendMessage(
 
 ## Thumbnail generation
 
-Baileys generates thumbnails automatically when optional peer dependencies are present:
+Baileys generates thumbnails automatically. Most kinds of media need an optional dependency for it:
 
 | Media type       | Dependency      | Install command      |
 |------------------|-----------------|----------------------|
-| Images           | `jimp` or `sharp` | `yarn add jimp` or `yarn add sharp` |
+| JPEG images      | None            | -                    |
+| Other images     | `jimp` or `sharp` | `yarn add jimp` or `yarn add sharp` |
 | Sticker pack previews | `sharp` | `yarn add sharp` |
 | Document previews | `sharp` or `jimp` | `yarn add sharp` or `yarn add jimp` |
 | Videos           | `ffmpeg` (system) | Install via your package manager |

@@ -1,6 +1,5 @@
 import { Boom } from '@hapi/boom'
 import { promises as fs } from 'fs'
-import { createRequire } from 'module'
 
 /** What `thumbnail/src/lib.rs` exports. */
 type ThumbnailModule = {
@@ -55,15 +54,6 @@ const load = () =>
 
 /** Such a file must not go to `jimp` either: it decodes every pixel, which takes several times as long and more memory. */
 const refuse = (reason: string) => new Boom(`This JPEG ${reason} for a thumbnail`)
-
-const isInstalled = (name: string) => {
-	try {
-		createRequire(import.meta.url).resolve(name)
-		return true
-	} catch {
-		return false
-	}
-}
 
 const isJpeg = (start: Uint8Array) => start[0] === 0xff && start[1] === 0xd8 && start[2] === 0xff
 
@@ -121,7 +111,7 @@ export const makeJpegThumbnail = async (image: Uint8Array | string, width: numbe
 		() => true,
 		() => false
 	)
-	if ((await hasSharp) || !isInstalled('jimp')) {
+	if (await hasSharp) {
 		return
 	}
 

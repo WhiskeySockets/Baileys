@@ -235,8 +235,8 @@ export const isAnimatedWebpFile = async (filePath: string) => {
 }
 
 /**
- * Makes a small JPEG of an image. Needs `sharp` or `jimp`. Without `sharp`, a module that comes with Baileys reads
- * JPEGs, and `jimp` reads the other formats.
+ * Makes a small JPEG of an image. Without `sharp`, a module that comes with Baileys reads JPEGs. Other formats need
+ * `sharp` or `jimp`.
  *
  * @param bufferOrFilePath - the image
  * @param width - its new width, in pixels

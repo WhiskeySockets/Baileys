@@ -97,7 +97,7 @@ O Baileys tem várias peer dependencies opcionais que habilitam funcionalidades 
 
 ### Miniaturas de imagens e figurinhas
 
-Instale `jimp` ou `sharp` para gerar miniaturas automaticamente ao enviar imagens e para atualizar fotos de perfil com `updateProfilePicture`.
+O Baileys gera miniaturas de JPEGs sozinho. Instale `jimp` ou `sharp` para miniaturas de outros formatos de imagem e para atualizar fotos de perfil com `updateProfilePicture`.
 
 Para atualizar a foto de um canal com `newsletterUpdatePicture`, você também precisa de `jimp` ou `sharp`.
 
@@ -113,7 +113,7 @@ npm install sharp
 
 </CodeGroup>
 
-`sharp` é geralmente mais rápido para cargas de produção. `jimp` é uma implementação pura em JavaScript sem dependências nativas, o que facilita a instalação em ambientes restritos. Junto com o `jimp`, um pequeno módulo WebAssembly que vem com o Baileys gera as miniaturas de JPEGs, porque é muito mais rápido. O `jimp` continua cuidando dos outros formatos e de todas as fotos de perfil.
+`sharp` é geralmente mais rápido para cargas de produção. `jimp` é uma implementação pura em JavaScript sem dependências nativas, o que facilita a instalação em ambientes restritos. Sem o `sharp`, um pequeno módulo WebAssembly que vem com o Baileys gera as miniaturas de JPEGs, porque é muito mais rápido que o `jimp`. O `jimp` cuida dos outros formatos e de todas as fotos de perfil.
 
 O módulo tem limites, para que uma única imagem não bloqueie seu bot por muito tempo. Um JPEG é enviado sem miniatura, largura e altura se:
 
@@ -153,7 +153,7 @@ Para gerar pré-visualizações ricas ao enviar URLs, instale `link-preview-js`:
 npm install link-preview-js
 ```
 
-Instale também `sharp` ou `jimp`, senão as pré-visualizações são enviadas sem imagem. JPEGs acima dos [limites](#miniaturas-de-imagens-e-figurinhas) também ficam de fora. Para imagens grandes, ative [`generateHighQualityLinkPreview`](/pt-BR/concepts/socket-config#generatehighqualitylinkpreview).
+Se a imagem de uma página não for JPEG, você também precisa de `sharp` ou `jimp`, senão a pré-visualização é enviada sem ela. JPEGs acima dos [limites](#miniaturas-de-imagens-e-figurinhas) também ficam de fora. Para imagens grandes, ative [`generateHighQualityLinkPreview`](/pt-BR/concepts/socket-config#generatehighqualitylinkpreview).
 
 ### Miniaturas de vídeo
 
@@ -195,7 +195,7 @@ npm install audio-decode
 | `audio-decode` | Forma de onda das mensagens de voz enviadas | Não |
 
 <Tip>
-  Para a maioria dos projetos, comece sem nenhuma peer dependency. Adicione `jimp` ou `sharp` quando precisar de miniaturas de imagem ou atualizar fotos de perfil, `link-preview-js` quando quiser pré-visualizações de URL e `better-sqlite3` quando guardar sessões em SQLite em uma versão do Node.js sem `node:sqlite`.
+  Para a maioria dos projetos, comece sem nenhuma peer dependency. Adicione `jimp` ou `sharp` quando precisar de miniaturas de imagens que não são JPEG ou atualizar fotos de perfil, `link-preview-js` quando quiser pré-visualizações de URL e `better-sqlite3` quando guardar sessões em SQLite em uma versão do Node.js sem `node:sqlite`.
 </Tip>
 
 ## Próximos passos

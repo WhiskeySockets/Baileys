@@ -97,7 +97,7 @@ Baileys has several optional peer dependencies that enable additional functional
 
 ### Image and sticker thumbnails
 
-Install `jimp` or `sharp` to generate thumbnails automatically when sending images and to update profile pictures with `updateProfilePicture`.
+Baileys generates thumbnails of JPEGs by itself. Install `jimp` or `sharp` for thumbnails of other image formats and to update profile pictures with `updateProfilePicture`.
 
 Updating a newsletter's picture with `newsletterUpdatePicture` also requires `jimp` or `sharp`.
 
@@ -113,7 +113,7 @@ npm install sharp
 
 </CodeGroup>
 
-`sharp` is generally faster for production workloads. `jimp` is a pure JavaScript implementation with no native bindings, which makes it easier to install in restricted environments. Next to `jimp`, a small WebAssembly module that comes with Baileys makes the thumbnails of JPEGs, because it is much faster. `jimp` still handles the other formats and all profile pictures.
+`sharp` is generally faster for production workloads. `jimp` is a pure JavaScript implementation with no native bindings, which makes it easier to install in restricted environments. Without `sharp`, a small WebAssembly module that comes with Baileys makes the thumbnails of JPEGs, because it is much faster than `jimp`. `jimp` handles the other formats and all profile pictures.
 
 The module has limits, so that a single picture can't block your bot for long. A JPEG is sent without a thumbnail, width and height if:
 
@@ -153,7 +153,7 @@ To generate rich link previews when sending URLs, install `link-preview-js`:
 npm install link-preview-js
 ```
 
-Install `sharp` or `jimp` too, or previews are sent without an image. JPEGs over the [limits](#image-and-sticker-thumbnails) are left out too. For large images, turn on [`generateHighQualityLinkPreview`](/concepts/socket-config#generatehighqualitylinkpreview).
+If the image of a page is not a JPEG, you also need `sharp` or `jimp`, or the preview is sent without it. JPEGs over the [limits](#image-and-sticker-thumbnails) are left out too. For large images, turn on [`generateHighQualityLinkPreview`](/concepts/socket-config#generatehighqualitylinkpreview).
 
 ### Video thumbnails
 
@@ -195,7 +195,7 @@ npm install audio-decode
 | `audio-decode` | Waveforms for the voice notes you send | No |
 
 <Tip>
-  For most projects, start without any peer dependencies. Add `jimp` or `sharp` when you need image thumbnails or profile-picture updates, `link-preview-js` when you want URL previews, and `better-sqlite3` when you store sessions in SQLite on a Node.js version without `node:sqlite`.
+  For most projects, start without any peer dependencies. Add `jimp` or `sharp` when you need thumbnails of images other than JPEGs or profile-picture updates, `link-preview-js` when you want URL previews, and `better-sqlite3` when you store sessions in SQLite on a Node.js version without `node:sqlite`.
 </Tip>
 
 ## Next steps
