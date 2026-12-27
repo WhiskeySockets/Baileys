@@ -3,7 +3,7 @@ title: "Banco do whatsmeow"
 description: "Guarde sessões em SQLite ou Postgres, em tabelas que o Baileys e o whatsmeow conseguem abrir."
 ---
 
-O `openWhatsmeowAuthStore()` guarda contas nas mesmas tabelas do pacote `store/sqlstore` do [whatsmeow](https://github.com/tulir/whatsmeow), a biblioteca de WhatsApp para Go. Uma conta que você conectou com uma biblioteca abre na outra, nos dois sentidos, sem novo QR code e sem etapa de conversão. Forks do whatsmeow com o mesmo schema também funcionam.
+O `openWhatsmeowAuthStore()` guarda contas nas mesmas tabelas do pacote `store/sqlstore` do [whatsmeow](https://github.com/tulir/whatsmeow), a biblioteca de WhatsApp para Go. Uma conta que você conectou com uma biblioteca abre na outra, nos dois sentidos, sem novo QR code e sem etapa de conversão. Forks também funcionam, desde que mantenham as tabelas do whatsmeow e o formato dos registros dele.
 
 Use quando:
 
@@ -87,7 +87,7 @@ O usuário do banco precisa ter permissão para criar tabelas. Em um banco vazio
 | `deleteAccount(id)` | Apaga uma conta e todas as chaves dela, para as duas bibliotecas. Não desconecta o aparelho no celular. |
 | `close()` | Fecha todas as contas e o arquivo SQLite. |
 
-`account()` retorna `state`, `saveCreds()` e `close()`. Esse `close()` espera terminar tudo o que já começou a ser salvo, mesmo que algo falhe. O erro de uma gravação que falhou vai para quem a pediu, então trate-o onde você chama `saveCreds()`.
+`account()` retorna `state`, `saveCreds()` e `close()`. Esse `close()` espera terminar tudo o que já começou a ser salvo, mesmo que algo falhe. O erro de uma gravação que falhou vai para quem a pediu, então trate-o onde você chama `saveCreds()`. Depois, o `close()` deixa a conta pronta para o whatsmeow: ele move sessões e chaves de grupo dos números de telefone para os LIDs que já são conhecidos. Se isso falhar, ele lança um erro, e você pode chamá-lo de novo.
 
 ### Um usuário por vez
 
@@ -119,7 +119,7 @@ Se o Baileys recusar o banco porque o schema é mais antigo que a versão 15, ab
 
 ## Mudar do Baileys para o whatsmeow
 
-1. Pare o socket, depois aguarde o `saveCreds()` e o `close()` da conta. Se o `saveCreds()` lançar um erro, o banco ainda não tem suas credenciais mais recentes, então resolva isso primeiro.
+1. Pare o socket, depois aguarde o `saveCreds()` e o `close()` da conta. Se um deles lançar um erro, não dá para saber se o banco tem as últimas mudanças. Resolva o problema e chame-o de novo antes de continuar.
 2. Descubra o JID da conta com `listAccounts()`.
 3. Carregue o aparelho em Go. Faça isso toda vez que voltar do Baileys: um aparelho que o Go carregou antes tem chaves desatualizadas em memória.
 
@@ -161,8 +161,8 @@ Aqui `verified` pode ser `false` mesmo que tudo tenha sido copiado. Este store c
 | Dados | Depois de uma troca |
 |---|---|
 | Credenciais, chaves de identidade e pre-keys | Iguais nas duas bibliotecas. |
-| Sessões de conversas diretas | Continuam, incluindo as chaves de mensagens que chegam atrasadas. |
-| Chaves de grupo de outros membros | Continuam. |
+| Sessões de conversas diretas | Continuam, incluindo as chaves de mensagens que chegam atrasadas. Depois de uma falha, veja [Limites](#limites). |
+| Chaves de grupo de outros membros | Continuam. Depois de uma falha, veja [Limites](#limites). |
 | Suas próprias chaves de grupo | O Baileys cria novas e as envia com a sua primeira mensagem para cada grupo. |
 | Chaves e versões do app state | Continuam da versão a que a outra biblioteca chegou. |
 | Mapeamentos de LID, segredos de mensagens e tokens de privacidade | Compartilhados. |
@@ -173,6 +173,7 @@ O Baileys guarda aquilo para o que o whatsmeow não tem coluna, como as configur
 
 ## Limites
 
+- **Se o Baileys parar de repente, abra a conta mais uma vez no Baileys e feche-a** antes de usá-la no whatsmeow. Quando o LID de um contato fica conhecido, sessões e chaves de grupo precisam passar do número de telefone para o LID. O Baileys faz isso quando as usa e, para todas as outras, quando uma conta abre ou fecha. O whatsmeow só faz isso quando chega uma mensagem do número de telefone, e até lá não consegue ler mensagens do LID. O mesmo ajuda quando outra conta no banco descobriu o LID enquanto esta estava fechada.
 - **Nomes de contatos, silenciados, fixados e conversas arquivadas que mudam enquanto o Baileys está conectado** ficam faltando nas tabelas do whatsmeow. Chame `client.FetchAppState(ctx, name, true, false)` em Go para cada nome em `appstate.AllPatchNames` para carregá-los de novo.
 - **Sua primeira mensagem para cada grupo depois de um início custa mais.** O Baileys envia sua chave de grupo para todos os membros de novo, porque o whatsmeow não registra quem a tem.
 - **Mensagens enviadas logo antes de uma troca não podem ser reenviadas** se um destinatário pedir, a menos que o [`getMessage`](/pt-BR/concepts/socket-config#getmessage) da sua aplicação as conheça.

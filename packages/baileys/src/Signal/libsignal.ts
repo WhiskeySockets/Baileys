@@ -56,6 +56,7 @@ import type { ILogger } from '../Utils/logger'
 import { bytesField, readFields, varintField } from '../Utils/proto-wire'
 import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser, jidDecode, jidEncode, WAJIDDomains } from '../WABinary'
 import { LIDMappingStore } from './lid-mapping'
+import { listDevice, mergeSenderKeys } from './whatsmeow-layout'
 
 /** Resolve before locking so PN and LID operations lock the same storage row. */
 async function resolveSignalAddressId(
@@ -163,6 +164,16 @@ export function makeLibSignalRepository(
 	// implemented; narrow to the record-transaction variant so the internal
 	// call sites don't have to null-check the (publicly optional) method.
 	const parsedKeys = auth.keys as SignalKeyStoreWithRecordTransaction
+
+	/**
+	 * In a transaction of someone else, everything would be saved at its end, but the locks would be free before. Then
+	 * another operation could move the records in between, and what is saved last would be out of date.
+	 */
+	const assertOwnTransaction = () => {
+		if (layout && parsedKeys.isInTransaction()) {
+			throw new Error('With this auth store, messages and sessions cannot be handled inside a key store transaction')
+		}
+	}
 
 	// 6.x never wrote `device-list`, so for its contacts the session ids are
 	// the only record of which devices we talk to. Built once, on the first
@@ -288,7 +299,8 @@ export function makeLibSignalRepository(
 		}
 
 		const records: RecordRef[] = sessionIds.map(id => ({ type: 'session', id }))
-		records.push({ type: 'device-list', id: pnUser })
+		// the layout has a list of its own
+		if (!layout) records.push({ type: 'device-list', id: pnUser })
 		// whatsmeow keeps identities under the same address as sessions, Baileys finds them again without that
 		const identityIds = layout ? sessionIds.filter(id => !id.endsWith(statusSessionId(''))) : []
 		for (const id of identityIds) records.push({ type: 'identity-key', id })
@@ -350,6 +362,7 @@ export function makeLibSignalRepository(
 
 	/** Runs an operation that changes the session with a device, under the address its rows live under. */
 	const withSession = async <T>(jid: string, work: (address: SignalAddress) => Promise<T>): Promise<T> => {
+		assertOwnTransaction()
 		for (;;) {
 			const address = await wireAddress(jid)
 			const id = addressToString(address)
@@ -360,6 +373,8 @@ export function makeLibSignalRepository(
 					{ type: 'identity', id }
 				],
 				async () => {
+					// from here on, an operation under the LID waits for this one
+					listDevice(layout, 'sessions', userOf(address), String(address.deviceId))
 					// while this waited for the lock, the session can have moved
 					const isCurrent = (await resolveSignalAddressId(id, lidMapping, { useUSync: false })) === id
 					return isCurrent ? { result: await work(address) } : undefined
@@ -378,6 +393,7 @@ export function makeLibSignalRepository(
 		jid: string,
 		work: (address: SignalAddress) => Promise<T>
 	): Promise<T> => {
+		assertOwnTransaction()
 		const isPn = isPnUser(jid) || isHostedPnUser(jid)
 		if (!layout || !(isPn || isLidUser(jid) || isHostedLidUser(jid))) return work(jidToSignalProtocolAddress(jid))
 		for (;;) {
@@ -393,9 +409,11 @@ export function makeLibSignalRepository(
 			const done = await store.transaction!(
 				[...new Set([id, pnId])].map(id => ({ type: 'sender-key', id })),
 				async () => {
-					// while this waited for the lock, another message can have brought the LID
-					if (!lid && (await findLid())) return undefined
-					if (lid) {
+					if (!lid) {
+						listDevice(layout, 'senderKeys', userOf(address), String(address.deviceId))
+						// while this waited for the lock, another message can have brought the LID
+						if (await findLid()) return undefined
+					} else {
 						const { [id]: byLid, [pnId]: byPn } = await parsedKeys.get('sender-key', [id, pnId])
 						if (byPn) {
 							const merged = byLid ? mergeSenderKeys(byLid, byPn) : byPn
@@ -499,10 +517,12 @@ export function makeLibSignalRepository(
 		},
 
 		async encryptGroupMessage({ group, meId, data }) {
+			assertOwnTransaction()
 			return groupEncrypt(store, group, jidToSignalProtocolAddress(meId), data, options)
 		},
 
 		async getSenderKeyDistributionMessage({ group, meId }) {
+			assertOwnTransaction()
 			return createSenderKeyDistribution(store, group, jidToSignalProtocolAddress(meId), options)
 		},
 
@@ -513,6 +533,7 @@ export function makeLibSignalRepository(
 		},
 
 		async getSessionInfo(jid) {
+			assertOwnTransaction()
 			const addr = addressId(jid)
 			const serialized = await loadSession(addr)
 			if (!serialized) {
@@ -589,6 +610,7 @@ export function makeLibSignalRepository(
 		lidMapping,
 
 		async validateSession(jid: string, sessionScope?: 'status') {
+			assertOwnTransaction()
 			try {
 				const row = await loadRow(addressId(jid), sessionScope === 'status').catch(() => undefined)
 
@@ -663,6 +685,7 @@ export function makeLibSignalRepository(
 
 			const pn = jidDecode(fromJid)!
 			const lid = jidDecode(toJid)!
+			assertOwnTransaction()
 			if (layout) {
 				// The other way round, nobody would find the sessions until the pair is saved.
 				await lidMapping.storeLIDPNMappings([{ lid: toJid, pn: fromJid }])
@@ -732,30 +755,6 @@ export const normalizeStoredSenderKey = (stored: unknown): Uint8Array => {
 			: state
 	)
 	return Buffer.from(JSON.stringify(states))
-}
-
-/** How many keys of one sender the core keeps, and whatsmeow too. */
-const MAX_SENDER_KEY_STATES = 5
-
-/**
- * Two records of the same sender as one, in the core's own format. Each can have keys that the other lacks. Where both
- * have a key, the one that got further counts, or messages could be read again.
- */
-export const mergeSenderKeys = (record: Uint8Array, other: Uint8Array): Uint8Array => {
-	const states = new Map<number, { bytes: Uint8Array; iteration: number; skipped: number }>()
-	for (const { field, value } of [...readFields(record), ...readFields(other)]) {
-		if (field !== 1 || typeof value === 'number') continue
-		const { senderKeyId: id, senderChainKey, senderMessageKeys } = proto.SenderKeyStateStructure.decode(value)
-		const state = { bytes: value, iteration: senderChainKey?.iteration ?? 0, skipped: senderMessageKeys.length }
-		const known = states.get(id ?? 0)
-		const isFurther =
-			!known ||
-			state.iteration > known.iteration ||
-			(state.iteration === known.iteration && state.skipped < known.skipped)
-		if (isFurther) states.set(id ?? 0, state)
-	}
-
-	return Buffer.concat([...states.values()].slice(0, MAX_SENDER_KEY_STATES).map(({ bytes }) => bytesField(1, bytes)))
 }
 
 /** libsignal's lock names for the Baileys key-store types they correspond to. */

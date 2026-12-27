@@ -56,7 +56,6 @@ type Handle = {
 	closed?: Error
 	/** Runs after everything that was started before. */
 	inOrder<T>(work: () => Promise<T>): Promise<T>
-	settled(): Promise<unknown>
 }
 
 const replacedError = (reason: string) => new Boom(reason, { statusCode: DisconnectReason.connectionReplaced })
@@ -91,8 +90,7 @@ const makeQueue = () => {
 			const result = last.then(work)
 			last = result.catch(() => {})
 			return result
-		},
-		settled: () => last
+		}
 	}
 }
 
@@ -364,6 +362,28 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 		}
 	}
 
+	/**
+	 * Waits for everything that was started, and leaves the account ready for whatsmeow. That one looks under the LID and
+	 * moves older rows only when a message comes from the phone number, so what Baileys didn't use since it learned a LID
+	 * would be lost for it.
+	 */
+	const leave = (handle: Handle) =>
+		handle.inOrder(async () => {
+			const { layout, owner, isReadOnly, claim } = handle
+			if (isReadOnly || claim.error || !owner || !(layout.sessions.size || layout.senderKeys.size)) return
+			try {
+				await change(handle, async sql => {
+					await moveAllToLid(sql, owner, logger)
+				})
+			} catch (error) {
+				// whoever has the account now did this when they opened it
+				if (error !== handle.claim.error) throw error
+			}
+
+			layout.sessions.clear()
+			layout.senderKeys.clear()
+		})
+
 	return {
 		account: async (id, { readOnly = false } = {}): Promise<WhatsmeowAuthState> => {
 			assertAccountId(id)
@@ -393,7 +413,7 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 						handle.closed ??= new Error('This auth state is closed')
 						handles.delete(handle)
 						if (open.get(handle.id) === handle) open.delete(handle.id)
-						await handle.settled()
+						await leave(handle)
 					}
 				}
 			})
@@ -429,8 +449,9 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 		close: async () => {
 			if (isStoreClosed) return
 			isStoreClosed = true
-			await Promise.all([...handles].map(handle => handle.settled()))
+			const left = await Promise.allSettled([...handles].map(leave))
 			await db.close()
+			for (const result of left) if (result.status === 'rejected') throw result.reason
 		}
 	}
 }

@@ -266,7 +266,8 @@ export type SignalKeyStore = {
 	claim?(onReplaced: (error: Error) => void): SignalKeyStore
 	/**
 	 * Set by {@link openWhatsmeowAuthStore}. It makes Baileys name the records of a contact like whatsmeow: by LID once
-	 * it is known, also for sender keys and identity keys.
+	 * it is known, also for sender keys and identity keys. Messages and sessions can't be handled inside a transaction of
+	 * the key store then.
 	 */
 	readonly whatsmeowLayout?: WhatsmeowLayout
 }
@@ -278,7 +279,7 @@ export type SignalKeyStore = {
 export type WhatsmeowLayout = {
 	/**
 	 * The devices with sessions or an identity key there, by phone number. The store adds each one before it saves
-	 * something for it, and Baileys removes those that it moved.
+	 * something for it, and Baileys before it starts to use one. It removes those that it moved, so some may have nothing.
 	 */
 	readonly sessions: Map<string, Set<string>>
 	/** The devices with sender keys there, as `<phone number>.<device>`. Some may have none any more. */

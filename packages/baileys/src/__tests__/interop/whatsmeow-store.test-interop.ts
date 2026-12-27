@@ -434,6 +434,22 @@ describe.each(DATABASES)('one %s database in both libraries', (_, makeDatabase) 
 			expect(rows).toEqual([{ their_id: '9222_1:7' }])
 		})
 
+		it('goes on in whatsmeow when Baileys learned a LID and did nothing with it', async () => {
+			const bob = whatsmeowSide(bobs, BOB)
+			const alice = await pairInBaileys()
+			await bob.decrypt(ALICE_LID, await alice.encrypt(BOB, 'one', await bob.bundle()))
+			expect(await alice.decrypt(BOB, await bob.encrypt(ALICE_LID, 'two'))).toBe('two')
+			const late = await bob.encryptGroup(GROUP, 'group one')
+			await alice.decryptGroup(GROUP, BOB, { distribution: late.distribution })
+			await alice.repository.lidMapping.storeLIDPNMappings([{ pn: BOB, lid: BOB_LID }], { emit: false })
+			await alice.close()
+
+			const inWhatsmeow = await openWhatsmeow()
+			expect(await inWhatsmeow.decrypt(BOB_LID, await bob.encrypt(ALICE_LID, 'three'))).toBe('three')
+			expect(await bob.decrypt(ALICE_LID, await inWhatsmeow.encrypt(BOB_LID, 'four'))).toBe('four')
+			expect(await inWhatsmeow.decryptGroup(GROUP, BOB_LID, { data: late.data })).toBe('group one')
+		})
+
 		it('leaves nothing behind when Baileys learns the LID', async () => {
 			const bob = whatsmeowSide(bobs, BOB)
 			const alice = await openWhatsmeow()

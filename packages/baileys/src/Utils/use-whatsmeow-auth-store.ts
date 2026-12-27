@@ -13,8 +13,10 @@ export interface WhatsmeowAuthState {
 	saveCreds(): Promise<void>
 	/**
 	 * Closes this state, not the database. From then on it refuses every call. The promise resolves once every save that
-	 * has started is done, even if one failed: its error goes to whoever asked for it. Wait for it before whatsmeow opens
-	 * the account.
+	 * has started is done, even if one failed: its error goes to whoever asked for it. Before that, it moves what is
+	 * still under a phone number to the LID, where whatsmeow looks for it. Wait for it before whatsmeow opens the account.
+	 *
+	 * @throws an error of the database if nothing could be moved. You can call it again
 	 */
 	close(): Promise<void>
 }
@@ -56,7 +58,10 @@ export interface WhatsmeowAuthStore {
 	 * @returns whether there was anything to delete
 	 */
 	deleteAccount(id: string): Promise<boolean>
-	/** Closes all accounts, and the SQLite file. A Postgres pool stays open, as it is yours. */
+	/**
+	 * Closes all accounts, and the SQLite file. A Postgres pool stays open, as it is yours. To hear which account could not
+	 * be closed properly, close each one before.
+	 */
 	close(): Promise<void>
 }
 

@@ -859,6 +859,15 @@ const lidMapping: KeyTable<'lid-mapping'> = {
 
 		const paired = new Set(pairs.values())
 		const onlyReverse = [...pnOf].filter(([lid, pn]) => !pairs.has(lid) && !paired.has(pn))
+		/**
+		 * Whether a stored row has to go. Another account can have given the LID to someone else since the caller read it, so
+		 * next to new pairs, only a row whose both halves are in the changes goes.
+		 */
+		const isOutdated = ({ lid, pn }: { lid: string; pn: string }) => {
+			if (pairs.has(lid) || paired.has(pn)) return pairs.get(lid) !== pn
+			return !pairs.size || (removedLids.includes(lid) && removedPns.includes(pn))
+		}
+
 		const byLid = ([a]: [string, string], [b]: [string, string]) => (a < b ? -1 : 1)
 		return async sql => {
 			// All accounts write here, whatsmeow too. The fixed order keeps two of them from waiting for each other.
@@ -867,18 +876,18 @@ const lidMapping: KeyTable<'lid-mapping'> = {
 				sql.among('pn', [...removedPns, ...paired])
 			]
 			for (let round = 1; ; round++) {
-				const stored = await sql.all(
+				const stored = (await sql.all(
 					`SELECT lid, pn FROM whatsmeow_lid_map WHERE ${lids.condition} OR ${pns.condition} ORDER BY lid` +
 						(sql.dialect === 'postgres' ? ' FOR UPDATE' : ''),
 					[lids.param, pns.param]
-				)
-				const outdated = stored.filter(({ lid, pn }) => pairs.get(lid as string) !== pn)
-				if (!outdated.length && stored.length === pairs.size) break
+				)) as { lid: string; pn: string }[]
+				const outdated = stored.filter(isOutdated)
+				if (!outdated.length && stored.filter(({ lid, pn }) => pairs.get(lid) === pn).length === pairs.size) break
 				if (round > MAX_LID_ROUNDS) throw new Error('The database did not keep the LIDs it was given')
 				if (outdated.length) {
 					const { condition, param } = sql.among(
 						'lid',
-						outdated.map(({ lid }) => lid as string)
+						outdated.map(({ lid }) => lid)
 					)
 					await sql.run(`DELETE FROM whatsmeow_lid_map WHERE ${condition}`, [param])
 				}

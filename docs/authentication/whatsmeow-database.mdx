@@ -3,7 +3,7 @@ title: "whatsmeow database"
 description: "Keep sessions in SQLite or Postgres, in tables that Baileys and whatsmeow can both open."
 ---
 
-`openWhatsmeowAuthStore()` keeps accounts in the same tables as the `store/sqlstore` package of [whatsmeow](https://github.com/tulir/whatsmeow), the WhatsApp library for Go. An account you linked with one library opens in the other, in both directions, without a new QR code and without a conversion step. Forks of whatsmeow with the same schema work too.
+`openWhatsmeowAuthStore()` keeps accounts in the same tables as the `store/sqlstore` package of [whatsmeow](https://github.com/tulir/whatsmeow), the WhatsApp library for Go. An account you linked with one library opens in the other, in both directions, without a new QR code and without a conversion step. Forks work too if they keep whatsmeow's tables and the format of its records.
 
 Use it when:
 
@@ -87,7 +87,7 @@ The database user has to be allowed to create tables. In an empty database the s
 | `deleteAccount(id)` | Deletes an account and all its keys, for both libraries. It doesn't log the device out on the phone. |
 | `close()` | Closes all accounts and the SQLite file. |
 
-`account()` returns `state`, `saveCreds()` and `close()`. Its `close()` waits until every save that has started is done, even if one fails. The error of a failed save goes to whoever asked for it, so handle it where you call `saveCreds()`.
+`account()` returns `state`, `saveCreds()` and `close()`. Its `close()` waits until every save that has started is done, even if one fails. The error of a failed save goes to whoever asked for it, so handle it where you call `saveCreds()`. Then `close()` gets the account ready for whatsmeow: it moves sessions and group keys from phone numbers to the LIDs that are known by now. If that fails, it throws, and you can call it again.
 
 ### One user at a time
 
@@ -119,7 +119,7 @@ If Baileys refuses the database because its schema is older than version 15, ope
 
 ## Move from Baileys to whatsmeow
 
-1. Stop the socket, then wait for `saveCreds()` and for the `close()` of the account. If `saveCreds()` throws, the database doesn't have your latest credentials yet, so solve that first.
+1. Stop the socket, then wait for `saveCreds()` and for the `close()` of the account. If one of them throws, you can't know whether the database has the latest changes. Solve the problem and call it again before you go on.
 2. Find the JID of the account with `listAccounts()`.
 3. Load the device in Go. Do this every time you come back from Baileys: a device that Go loaded before has outdated keys in memory.
 
@@ -161,8 +161,8 @@ console.log({ counts, warnings })
 | Data | After a switch |
 |---|---|
 | Credentials, identity keys and pre-keys | The same in both libraries. |
-| Sessions of direct chats | Continue, including keys for messages that arrive late. |
-| Group keys of other members | Continue. |
+| Sessions of direct chats | Continue, including keys for messages that arrive late. After a crash, see [Limits](#limits). |
+| Group keys of other members | Continue. After a crash, see [Limits](#limits). |
 | Your own group keys | Baileys makes new ones and sends them with your first message to each group. |
 | App state keys and versions | Continue from the version the other library reached. |
 | LID mappings, message secrets and privacy tokens | Shared. |
@@ -173,6 +173,7 @@ Baileys keeps what whatsmeow has no column for, such as your account settings an
 
 ## Limits
 
+- **After a crash of Baileys, open the account in Baileys once more and close it** before you use it in whatsmeow. When a contact's LID becomes known, sessions and group keys have to move from the phone number to the LID. Baileys does it when it uses them, and for all others when an account opens or closes. whatsmeow does it only when a message from the phone number arrives, and until then it can't read messages from the LID. The same helps when another account in the database learned the LID while this one was closed.
 - **Contact names, mutes, pins and archived chats that change while Baileys is connected** are missing in whatsmeow's tables afterwards. Call `client.FetchAppState(ctx, name, true, false)` in Go for each name in `appstate.AllPatchNames` to load them again.
 - **Your first message to each group after a start costs more.** Baileys sends your group key to all members again, because whatsmeow doesn't record who has it.
 - **Messages sent just before a switch can't be sent again** if a recipient asks for them, unless your app's [`getMessage`](/concepts/socket-config#getmessage) knows them.

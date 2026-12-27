@@ -75,10 +75,10 @@ export function makeCacheableSignalKeyStore(
 }
 
 /**
- * What a store with the layout of whatsmeow can find under two names, so that a copy under one of them would get
- * outdated.
+ * What can change in a store with the layout of whatsmeow without a save under the same name, so that a copy would get
+ * outdated: records that have two names, and the LIDs, which other accounts save too.
  */
-const WITH_TWO_NAMES: readonly string[] = ['message-secret', 'tctoken'] satisfies SignalDataType[]
+const CHANGED_BY_OTHERS: readonly string[] = ['message-secret', 'tctoken', 'lid-mapping'] satisfies SignalDataType[]
 
 /** @param prefix - comes before the names of all records in the cache */
 function cacheKeys(store: SignalKeyStore, logger?: ILogger, _cache?: CacheStore, prefix = ''): SignalKeyStore {
@@ -95,7 +95,7 @@ function cacheKeys(store: SignalKeyStore, logger?: ILogger, _cache?: CacheStore,
 		return `${prefix}${type}.${id}`
 	}
 
-	const isCached = (type: string) => !store.whatsmeowLayout || !WITH_TWO_NAMES.includes(type)
+	const isCached = (type: string) => !store.whatsmeowLayout || !CHANGED_BY_OTHERS.includes(type)
 
 	/**
 	 * Runs one of the two for each record. A `set` holds the lock of a record from before it writes to the store until the

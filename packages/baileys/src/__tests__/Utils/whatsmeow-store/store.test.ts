@@ -477,6 +477,14 @@ const CHANGES: [name: string, change: (store: WhatsmeowAuthStore) => Promise<() 
 	],
 	['deleting an account', async store => () => store.deleteAccount(FIXTURE.jid)],
 	[
+		'closing an account that learned a LID',
+		async store => {
+			const { state, close } = await store.account(FIXTURE.jid)
+			await state.keys.set({ 'lid-mapping': { '333': '9333' } })
+			return close
+		}
+	],
+	[
 		'clearing the keys',
 		async store => {
 			const { state } = await store.account(FIXTURE.jid)
@@ -512,6 +520,7 @@ describe.each(DATABASES)('a failure in %s', (_, makeDatabase) => {
 			expect(await dump(current.database)).toEqual(before)
 		}
 
+		failAt = Infinity
 		// at least the transaction, the check of the owner and one change
 		expect(statements).toBeGreaterThanOrEqual(4)
 		expect(await dump(current.database)).not.toEqual(before)

@@ -19,7 +19,7 @@ export interface SqlDatabase {
 	readonly dialect: Sql['dialect']
 	/** Reads. Statements may see changes that others commit in between. */
 	read<T>(work: (sql: Sql) => Promise<T>): Promise<T>
-	/** Saves everything `work` does, or nothing if it throws. */
+	/** Saves everything `work` does, or nothing if it throws. After a deadlock, `work` runs again. */
 	transaction<T>(work: (sql: Sql) => Promise<T>): Promise<T>
 	close(): Promise<void>
 }
@@ -122,6 +122,12 @@ const withoutValues = (error: unknown): unknown => {
 	return Object.assign(new Error(`Postgres refused a statement (${String(code)}${place && `, ${place}`})`), { code })
 }
 
+/** What Postgres answers to one of two transactions that wait for each other. */
+const DEADLOCK = '40P01'
+
+/** How often to run a transaction that Postgres ends because of that. */
+const MAX_ATTEMPTS = 5
+
 /** Postgres takes at most 65535 parameters in a statement. */
 const MAX_ROWS_PER_INSERT = 1000
 
@@ -182,13 +188,22 @@ export const openPostgresDatabase = (pool: PostgresPool): SqlDatabase => {
 	return {
 		dialect: 'postgres',
 		read: work => withClient(client => work(sqlOn(client))),
-		transaction: work =>
-			withClient(async client => {
-				await client.query('BEGIN ISOLATION LEVEL READ COMMITTED')
-				const result = await work(sqlOn(client))
-				await client.query('COMMIT')
-				return result
-			}),
+		transaction: async work => {
+			for (let attempt = 1; ; attempt++) {
+				try {
+					return await withClient(async client => {
+						await client.query('BEGIN ISOLATION LEVEL READ COMMITTED')
+						const result = await work(sqlOn(client))
+						await client.query('COMMIT')
+						return result
+					})
+				} catch (error) {
+					// Whatsmeow saves LIDs in any order, so it and Baileys can each have a row that the other one waits for.
+					// Postgres undid everything, and nothing is in the way of a new attempt.
+					if ((error as { code?: unknown }).code !== DEADLOCK || attempt === MAX_ATTEMPTS) throw error
+				}
+			}
+		},
 		// the app made the pool and closes it
 		close: async () => {}
 	}

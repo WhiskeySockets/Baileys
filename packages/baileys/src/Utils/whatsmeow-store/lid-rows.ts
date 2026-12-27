@@ -1,4 +1,4 @@
-import { mergeSenderKeys } from '../../Signal/libsignal'
+import { listDevice, mergeSenderKeys } from '../../Signal/whatsmeow-layout'
 import type { WhatsmeowLayout } from '../../Types'
 import type { ILogger } from '../logger'
 import type { Sql, SqlRow } from './database'
@@ -24,15 +24,7 @@ const PN_ADDRESS = /^(\d+)(_128)?(:(\d+).*)$/s
 /** Notes that a device has a session, an identity key or a sender key, unless the address has a LID. */
 export const notePhoneNumber = (layout: WhatsmeowLayout, type: keyof WhatsmeowLayout, address: string) => {
 	const [, pn, , , device] = PN_ADDRESS.exec(address) ?? []
-	if (!pn || !device) return
-	if (type === 'senderKeys') {
-		layout.senderKeys.add(`${pn}.${device}`)
-		return
-	}
-
-	const devices = layout.sessions.get(pn)
-	if (devices) devices.add(device)
-	else layout.sessions.set(pn, new Set([device]))
+	if (pn && device) listDevice(layout, type, pn, device)
 }
 
 /** The addresses with a phone number that a table has rows under, by phone number. */

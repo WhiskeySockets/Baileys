@@ -16,12 +16,12 @@ const SESSION = sessionFromGo(fixtureRows('whatsmeow_sessions')[0]!.session)
 type Side = Awaited<ReturnType<typeof openAccount>>
 
 const openAccount = async (store: WhatsmeowAuthStore, user: string, wrap = (keys: SignalKeyStore) => keys) => {
-	const { state, saveCreds } = await store.account(user)
+	const { state, saveCreds, close } = await store.account(user)
 	pair(state.creds, `${user}:5@s.whatsapp.net`, `9${user}:5@lid`)
 	await saveCreds()
 	// everything that a socket puts around its keys
 	const keys = wrap(makeCacheableSignalKeyStore(state.keys, silent).claim!(jest.fn()))
-	return { ...baileysSide(state.creds, keys), raw: state.keys }
+	return { ...baileysSide(state.creds, keys), raw: state.keys, close }
 }
 
 /** Someone who has a chat and a group with the account, which only knows the phone number. */
@@ -93,6 +93,120 @@ describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 			expect(await alice.repository.validateSession(BOB.lid)).toMatchObject({ exists: false })
 			expect(await database.query('SELECT their_id FROM whatsmeow_sessions')).toEqual([])
 		})
+	})
+
+	it.each([
+		['the account', 'this account'],
+		['the account', 'another account'],
+		['the store', 'this account']
+	])('are in place for whatsmeow once %s is closed, also when %s saved them', async (closed, learner) => {
+		const alice = await openAccount(store, '111')
+		await startChat(alice)
+		const { repository } = learner === 'this account' ? alice : await openAccount(store, '444')
+		await repository.lidMapping.storeLIDPNMappings([BOB], { emit: false })
+		expect(await underPhoneNumbers(database)).toHaveLength(3)
+		await (closed === 'the store' ? store : alice).close()
+		expect(await underPhoneNumbers(database)).toEqual([])
+		for (const [table, column] of [
+			['whatsmeow_sessions', 'their_id'],
+			['whatsmeow_identity_keys', 'their_id'],
+			['whatsmeow_sender_keys', 'sender_id']
+		]) {
+			expect(await database.query(`SELECT ${column} AS id FROM ${table}`)).toEqual([{ id: '9222_1:7' }])
+		}
+
+		await alice.close()
+	})
+
+	it('are left to whoever has the account when an earlier one closes', async () => {
+		const alice = await openAccount(store, '111')
+		await startChat(alice)
+		const other = await database.openStore()
+		await openAccount(other, '111')
+		await (await openAccount(other, '444')).keys.set({ 'lid-mapping': { '222': '9222' } })
+		await alice.close()
+		expect(await underPhoneNumbers(database)).toHaveLength(3)
+		await other.close()
+		expect(await underPhoneNumbers(database)).toEqual([])
+	})
+
+	it('make closing fail when nothing could be moved, and the next try works', async () => {
+		let isBroken = false
+		const failing = await database.openWithHook(sql => {
+			if (isBroken && sql.startsWith('DELETE')) throw new Error('disk full')
+		})
+		const alice = await openAccount(failing, '111')
+		await startChat(alice)
+		await alice.keys.set({ 'lid-mapping': { '222': '9222' } })
+		isBroken = true
+		await expect(alice.close()).rejects.toThrow('disk full')
+		expect(await underPhoneNumbers(database)).toHaveLength(3)
+		isBroken = false
+		await alice.close()
+		expect(await underPhoneNumbers(database)).toEqual([])
+
+		const again = await openAccount(failing, '111')
+		await again.keys.set({ session: { '333.0': SESSION }, 'lid-mapping': { '333': '9333' } })
+		isBroken = true
+		await expect(failing.close()).rejects.toThrow('disk full')
+	})
+
+	it('make the first message from the LID wait for the first one from the phone number', async () => {
+		let gate: Promise<void> | undefined
+		const alice = await openAccount(store, '111', keys => ({
+			...keys,
+			set: async data => {
+				if (!data['lid-mapping']) await gate
+				await keys.set(data)
+			}
+		}))
+		const bob = openInMemory(false, BOB.pn, BOB.lid)
+		const direct = [await bob.encrypt(ALICE, 'one', await alice.bundle()), await bob.encrypt(ALICE, 'two')]
+		const toAll = [await bob.encryptGroup(group, 'one'), { data: (await bob.encryptGroup(group, 'two')).data }]
+		let open = () => {}
+
+		gate = new Promise(resolve => (open = resolve))
+		const early = [
+			alice.decrypt(BOB.pn, direct[0]!),
+			alice.decryptGroup(group, BOB.pn, { ...toAll[0], data: undefined })
+		]
+		await new Promise(resolve => setTimeout(resolve, 20))
+		await alice.repository.lidMapping.storeLIDPNMappings([BOB])
+		const late = [alice.decrypt(BOB.lid, direct[1]!), alice.decryptGroup(group, BOB.lid, toAll[1]!)]
+		await new Promise(resolve => setTimeout(resolve, 20))
+		open()
+		gate = undefined
+		expect(await Promise.all([...early, ...late])).toEqual(['one', '', 'two', 'two'])
+		// a session of its own for the LID could read them again
+		for (const message of direct) await expect(alice.decrypt(BOB.pn, message)).rejects.toThrow()
+		expect(await bob.decrypt(ALICE, await alice.encrypt(BOB.pn, 'three'))).toBe('three')
+		expect(await underPhoneNumbers(database)).toEqual([])
+	})
+
+	it('stay when another account gave them to someone else', async () => {
+		const [alice, dave] = [await openAccount(store, '111'), await openAccount(store, '444')]
+		const pairs = async () =>
+			(await database.query<{ lid: string; pn: string }>('SELECT lid, pn FROM whatsmeow_lid_map ORDER BY lid')).map(
+				({ lid, pn }) => [lid, pn]
+			)
+		await alice.repository.lidMapping.storeLIDPNMappings([BOB])
+		await dave.repository.lidMapping.storeLIDPNMappings([{ pn: '333@s.whatsapp.net', lid: '9222@lid' }])
+		expect(await alice.keys.get('lid-mapping', ['222', '9222_reverse'])).toEqual({ '9222_reverse': '333' })
+		await alice.repository.lidMapping.storeLIDPNMappings([{ pn: '222@s.whatsapp.net', lid: '8222@lid' }])
+		expect(await pairs()).toEqual([
+			['8222', '222'],
+			['9222', '333']
+		])
+		// what a caller that read them earlier would still ask for
+		await alice.raw.claim!(jest.fn()).set({
+			'lid-mapping': { '9222_reverse': null, '222': '7222', '7222_reverse': '222', '8222_reverse': null }
+		})
+		expect(await pairs()).toEqual([
+			['7222', '222'],
+			['9222', '333']
+		])
+		await dave.keys.set({ 'lid-mapping': { '333': null, '9222_reverse': null } })
+		expect(await pairs()).toEqual([['7222', '222']])
 	})
 
 	it.each(['this account', 'another account'])(
@@ -294,6 +408,36 @@ if (postgres.length) {
 				expect(await alice.decryptGroup(group, BOB.lid, await toGroup('four'))).toBe('four')
 				expect(await underPhoneNumbers(database, jid)).toEqual([])
 			}
+		})
+
+		it('are saved in a new attempt when whatsmeow locks the same rows in another order', async () => {
+			const { keys } = await openAccount(store, '111')
+			await keys.set({ 'lid-mapping': { '222': '9222', '333': '9333' } })
+			const { Pool } = (await import('pg')).default
+			const pool = new Pool({ connectionString: database.address })
+			const go = await pool.connect()
+			const lock = (lid: string) => go.query('UPDATE whatsmeow_lid_map SET pn = pn WHERE lid = $1', [lid])
+			await go.query('BEGIN')
+			await lock('9333')
+			let attempts = 0
+			onStatement = async sql => {
+				if (sql.includes('FROM whatsmeow_lid_map') && sql.includes('FOR UPDATE')) attempts++
+			}
+
+			// has the first row and waits for the second
+			const saving = keys.set({ 'lid-mapping': { '222': '8222', '9222_reverse': null, '333': '9333' } })
+			await new Promise(resolve => setTimeout(resolve, 300))
+			// waits for the first, and Postgres ends the transaction that has been waiting for longer
+			await lock('9222')
+			await go.query('COMMIT')
+			await saving
+			expect(attempts).toBeGreaterThan(2)
+			go.release()
+			await pool.end()
+			expect(await database.query('SELECT lid, pn FROM whatsmeow_lid_map ORDER BY lid')).toEqual([
+				{ lid: '8222', pn: '222' },
+				{ lid: '9333', pn: '333' }
+			])
 		})
 
 		it('are replaced when they differ from the ones that are saved last', async () => {

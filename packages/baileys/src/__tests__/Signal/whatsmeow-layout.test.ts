@@ -2,7 +2,7 @@
 import { describe, expect, it } from '@jest/globals'
 import { randomBytes } from 'crypto'
 import { proto } from 'protococktail'
-import { mergeSenderKeys } from '../../Signal/libsignal'
+import { mergeSenderKeys } from '../../Signal/whatsmeow-layout'
 import { bytesField, readFields } from '../../Utils/proto-wire'
 import { senderKeyFromGo, sessionFromGo } from '../../Utils/whatsmeow-store/records'
 import { bytes, openInMemory } from '../TestUtils/signal-side'
@@ -84,35 +84,36 @@ it('a session that is archived and an identity without a session move too, and c
 
 describe('two sender keys of one member', () => {
 	const [state] = parseSenderKey(fixtureRows('whatsmeow_sender_keys')[0]!.sender_key).SenderKeyStates
-	type State = [id: number, iteration: number, skipped?: number]
-	const record = (...states: State[]) =>
+	const OTHER_KEY = Buffer.concat([Buffer.from([5]), randomBytes(32)]).toString('base64')
+	/** A key and the next message, with earlier ones that can still be read. */
+	type State = [id: number, iteration: number, open?: number[], signingKey?: string]
+	const record = (states: State[]) =>
 		senderKeyFromGo(
 			Buffer.from(
 				JSON.stringify({
-					SenderKeyStates: states.map(([KeyID, Iteration, skipped = 0]) => ({
+					SenderKeyStates: states.map(([KeyID, Iteration, open = [], SigningKeyPublic = state.SigningKeyPublic]) => ({
 						...state,
 						KeyID,
+						SigningKeyPublic,
 						SenderChainKey: { ...state.SenderChainKey, Iteration },
-						Keys: Array.from({ length: skipped }, (_, i) => ({ Iteration: i, Seed: state.SenderChainKey.ChainKey }))
+						Keys: open.map(iteration => ({ Iteration: iteration, Seed: state.SenderChainKey.ChainKey }))
 					}))
 				})
 			)
 		)
+	const newKeys = (...ids: number[]) => ids.map((id): State => [id, 0])
 
 	it.each<[string, State[], State[], State[]]>([
+		['with different keys become one', newKeys(3, 2), newKeys(4), newKeys(3, 4, 2)],
 		[
-			'with different keys become one',
-			[
-				[3, 0],
-				[2, 0]
-			],
-			[[4, 0]],
-			[
-				[3, 0],
-				[2, 0],
-				[4, 0]
-			]
+			'lose the oldest keys of both when there are too many',
+			newKeys(1, 2, 3),
+			newKeys(4, 5, 6),
+			newKeys(1, 4, 2, 5, 3)
 		],
+		['keep a new key next to five others', newKeys(1, 2, 3, 4, 5), newKeys(6), newKeys(1, 6, 2, 3, 4)],
+		['keep five others next to an old key', newKeys(6), newKeys(1, 2, 3, 4, 5), newKeys(6, 1, 2, 3, 4)],
+		['keep a key once', newKeys(1, 2, 3), newKeys(3, 4), newKeys(1, 3, 2, 4)],
 		[
 			'keep the key that got further',
 			[
@@ -128,30 +129,52 @@ describe('two sender keys of one member', () => {
 				[2, 7]
 			]
 		],
-		['keep the key with fewer messages open', [[1, 5, 2]], [[1, 5, 1]], [[1, 5, 1]]],
+		['read no message again that one of them has read', [[1, 5, [1, 3]]], [[1, 5, [2, 3]]], [[1, 5, [3]]]],
+		['read no message again when one got further', [[1, 6, [2, 4]]], [[1, 9, [2, 3, 6, 8]]], [[1, 9, [2, 6, 8]]]],
+		['keep the first of two keys with one ID', [[1, 5, [2]]], [[1, 9, [3], OTHER_KEY]], [[1, 5, [2]]]],
 		[
-			'keep five',
+			'use what libraries find first of a key that whatsmeow added again',
 			[
-				[1, 0],
-				[2, 0],
-				[3, 0]
+				[1, 7, [2]],
+				[1, 3]
 			],
-			[
-				[4, 0],
-				[5, 0],
-				[6, 0]
-			],
-			[
-				[1, 0],
-				[2, 0],
-				[3, 0],
-				[4, 0],
-				[5, 0]
-			]
+			[[1, 6, [2, 5]]],
+			[[1, 7, [2]]]
 		]
 	])('%s', (_, byLid, byPn, merged) => {
-		expect(Buffer.from(mergeSenderKeys(record(...byLid), record(...byPn)))).toEqual(Buffer.from(record(...merged)))
+		expect(Buffer.from(mergeSenderKeys(record(byLid), record(byPn)))).toEqual(Buffer.from(record(merged)))
 	})
+})
+
+it('nothing is done inside a transaction of someone else, which would be saved after the locks are free', async () => {
+	const alice = openInMemory(true)
+	const bob = openInMemory(false, '222:7@s.whatsapp.net', '9222:7@lid')
+	const [jid, meId, group] = ['222:7@s.whatsapp.net', '9111:5@lid', FIXTURE.group]
+	const [first, toGroup] = [
+		await bob.encrypt('111:5@s.whatsapp.net', 'hello', await alice.bundle()),
+		await bob.encryptGroup(group, 'to all')
+	]
+	const before = structuredClone(alice.records)
+	const { repository, keys } = alice
+	const operations: (() => Promise<unknown>)[] = [
+		() => alice.decrypt(jid, first),
+		() => alice.decryptGroup(group, jid, { distribution: toGroup.distribution }),
+		() => alice.decryptGroup(group, jid, { data: toGroup.data }),
+		() => repository.encryptMessage({ jid, data: randomBytes(9) }),
+		() => repository.encryptGroupMessage({ group, meId, data: randomBytes(9) }),
+		() => repository.getSenderKeyDistributionMessage({ group, meId }),
+		() => repository.deleteSession([jid]),
+		() => repository.migrateSession(PN, LID),
+		() => repository.validateSession(jid),
+		() => repository.getSessionInfo(jid)
+	]
+	for (const operation of operations) {
+		await expect(keys.transaction(operation, 'any')).rejects.toThrow('inside a key store transaction')
+	}
+
+	expect(alice.records).toEqual(before)
+	expect(await alice.decrypt(jid, first)).toBe('hello')
+	expect(await alice.decryptGroup(group, jid, toGroup)).toBe('to all')
 })
 
 describe('a status that was built on a chat session and comes late', () => {
