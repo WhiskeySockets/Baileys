@@ -241,6 +241,39 @@ describe('messages that waited for a reconnect', () => {
 		}
 	})
 
+	it('do not keep the next live one from being handled and answered when a listener throws on them', async () => {
+		const { sock, ws, decrypted, receive, teardown } = await setup(1)
+		const seen: string[] = []
+		sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
+		const sent = jest.spyOn(ws, 'send')
+		try {
+			receive(1)
+			await until(() => seen.length === 1)
+			// its events wait, as others went out just before
+			receive(2)
+			await until(() => decrypted.length === 2)
+			await new Promise(resolve => setImmediate(resolve))
+			expect(seen).toEqual(['ID0'])
+			const listener = jest.fn(() => {
+				sock.ev.off('messages.upsert', listener)
+				throw new Error('listener failed')
+			})
+			sock.ev.on('messages.upsert', listener)
+			ws.emit('CB:message', {
+				tag: 'message',
+				attrs: { id: 'LIVE', from: '99900092@lid', type: 'text', t: '1700000000' },
+				content: [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: Buffer.from('LIVE') }]
+			} satisfies BinaryNode)
+			// the live one doesn't wait for the time after which those before it go out
+			expect(listener).toHaveBeenCalledTimes(1)
+			await until(() => seen.includes('LIVE'))
+			expect(seen).toEqual(['ID0', 'ID1', 'LIVE'])
+			await until(() => sent.mock.calls.some(([data]) => Buffer.from(data).includes('LIVE')))
+		} finally {
+			await teardown()
+		}
+	})
+
 	it('do not stop the login when a listener throws on events that came before it was done', async () => {
 		const { sock, ws, connect, decrypted, receive, teardown } = await setup(1)
 		let isClosed = false

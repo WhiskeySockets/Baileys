@@ -1,0 +1,162 @@
+---
+title: "Add-ons cifrados"
+description: "Como votos, edições, reações e respostas são cifrados e o que fazer quando um não é decifrado."
+---
+
+Um add-on é uma mensagem que aponta para outra mensagem, a mensagem-pai. Edições, votos em enquetes, reações, respostas a eventos e comentários são add-ons. Muitos deles são cifrados uma segunda vez com o `messageSecret` da mensagem-pai, um valor aleatório de 32 bytes que ela carrega em `messageContextInfo`. Só quem tem a mensagem-pai consegue lê-los.
+
+O Baileys decifra os add-ons por você. Para usar os resultados, veja [Editar, apagar, reagir e fixar](/pt-BR/messaging/message-actions) e [Enquetes e eventos](/pt-BR/messaging/polls-and-events). Esta página explica o que acontece por baixo.
+
+## Como um add-on chega
+
+Toda mensagem recebida, incluindo add-ons, é emitida primeiro do jeito que chegou em `messages.upsert`. Depois o Baileys a processa. Para um add-on, processar significa encontrar o segredo da mensagem-pai, decifrar o conteúdo e emitir um segundo evento:
+
+1. `messages.upsert` com o add-on bruto, por exemplo uma mensagem cujo conteúdo é `secretEncryptedMessage` ou `pollUpdateMessage`. O conteúdo ainda está cifrado.
+2. Se a decifragem funcionar: `messages.update`, `messages.reaction` ou outro `messages.upsert`, com a key da mensagem-pai.
+3. Se falhar: nenhum segundo evento. O Baileys registra `could not decrypt message addon` no log com um `reason`.
+
+Então ignore o add-on bruto no seu handler de `messages.upsert` e leia o resultado no evento da tabela abaixo.
+
+| Add-on | Conteúdo bruto em `messages.upsert` | Evento após a decifragem |
+|---|---|---|
+| Edição de mensagem | `secretEncryptedMessage` (`secretEncType` 2) ou `protocolMessage` do tipo `MESSAGE_EDIT` | `messages.update` com `update.message.editedMessage` |
+| Edição de evento | `secretEncryptedMessage` (`secretEncType` 1) | `messages.update` com `update.message.editedMessage` |
+| Edição de enquete | `secretEncryptedMessage` (`secretEncType` 4) | `messages.update` com `update.message.editedMessage` |
+| Opção adicionada à enquete | `secretEncryptedMessage` (`secretEncType` 5) | `messages.update` com `update.pollAddOption` |
+| Voto em enquete | `pollUpdateMessage` | `messages.update` com `update.pollUpdates` |
+| Resposta a evento | `encEventResponseMessage` | `messages.update` com `update.eventResponses` |
+| Reação | `reactionMessage` (não cifrada) ou `encReactionMessage` | `messages.reaction` |
+| Comentário | `encCommentMessage` | `messages.upsert` com o comentário decifrado |
+| Apagar para todos | `protocolMessage` do tipo `REVOKE` (não cifrada) | `messages.update` com `update.messageStubType` igual a `REVOKE` e `update.message` igual a `null` |
+
+Edições simples (`protocolMessage`), reações simples e exclusões não usam o segredo. O Baileys as transforma nos mesmos eventos, então um handler cobre as duas formas.
+
+<Note>
+Enquanto o Baileys acumula eventos em buffer, por exemplo na sincronização offline logo após conectar, uma mensagem-pai e seus add-ons podem cair no mesmo lote. O Baileys então aplica a atualização na mensagem-pai antes de emiti-la. Você recebe a mensagem-pai em `messages.upsert` já com `pollUpdates` ou `reactions` preenchidos, e nenhum `messages.update` ou `messages.reaction` separado para ela. A exceção são as edições e as opções adicionadas a enquetes: cada uma sempre chega em `messages.update`. Veja [Eventos](/pt-BR/concepts/events).
+</Note>
+
+Você identifica um add-on com `getMessageAddonKind`, que retorna `'messageEdit'`, `'pollVote'`, `'encReaction'` e assim por diante, ou `undefined` para qualquer outra coisa:
+
+```typescript
+import { getMessageAddonKind } from 'baileys'
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+  for (const msg of messages) {
+    if (getMessageAddonKind(msg.message)) {
+      // encrypted addon: wait for the decrypted event instead
+      continue
+    }
+    // handle a normal message
+  }
+})
+```
+
+## De onde vem o segredo
+
+Para decifrar um add-on, o Baileys precisa do `messageSecret` da mensagem-pai. Ele procura em dois lugares, nesta ordem:
+
+1. **No próprio armazenamento.** Desde a 7.2.0 o Baileys guarda o segredo de toda mensagem que envia, recebe ou obtém pela sincronização de histórico no seu key store de autenticação, no tipo de key `message-secret`. Com um key store persistente, isso sobrevive a reinícios. Veja [Segredos das mensagens](/pt-BR/concepts/message-delivery#segredos-das-mensagens) para saber o que é guardado e quando é apagado.
+2. **No seu `getMessage`.** Quando o armazenamento não tem nada para a mensagem-pai, o Baileys chama [`getMessage`](/pt-BR/concepts/message-delivery#getmessage) com a key da mensagem-pai e lê `messageContextInfo.messageSecret` da mensagem que você retornar.
+
+As duas buscas também tentam a key da mensagem-pai com a outra forma de endereço, LID ou número de telefone. Veja [LID e PN](/pt-BR/concepts/jids).
+
+O segredo falta quando o Baileys nunca viu a mensagem-pai e o seu `getMessage` não consegue retorná-la. Casos comuns:
+
+- a mensagem-pai foi enviada antes de esta conta ser vinculada e não veio na sincronização de histórico
+- a mensagem-pai foi enviada antes de você atualizar para a 7.2.0, e `getMessage` não está definido
+- o key store foi apagado ou trocado, e `getMessage` não está definido
+- o seu `getMessage` guarda mensagens sem `messageContextInfo`, ou retorna outra mensagem
+- o seu armazenamento trocou o `message` da mensagem-pai por uma edição, que não tem `messageContextInfo`. Mantenha o original
+
+## Edições que o Baileys descarta
+
+O Baileys descarta uma edição cifrada quando:
+
+- quem editou não é o autor da mensagem-pai (`reason: 'sender-mismatch'`)
+- uma edição de mensagem foi enviada 20 minutos ou mais depois da mensagem-pai (`reason: 'outside-edit-window'`). O Baileys só consegue verificar isso quando guardou o horário de envio da mensagem-pai.
+- a edição aponta para uma mensagem diferente daquela a que está anexada (`reason: 'invalid-payload'`)
+
+## Quando um não é decifrado
+
+Quando um add-on não pode ser decifrado, o Baileys registra `could not decrypt message addon` com a key do add-on, o seu `kind`, a `targetKey` da mensagem-pai e um `reason`. Os motivos `parent-missing` e `secret-missing` são registrados no nível `debug`, os outros em `warn`. Configure o logger em `debug` para ver todos:
+
+```typescript
+import P from 'pino'
+
+const sock = makeWASocket({
+  auth: state,
+  logger: P({ level: 'debug' }),
+  getMessage: async key => loadMessageFromDb(key),
+})
+```
+
+| `reason` | Significado | O que fazer |
+|---|---|---|
+| `parent-missing` | Nem o armazenamento de segredos nem `getMessage` retornaram a mensagem-pai. | Implemente `getMessage` e garanta que ele encontra mensagens por `remoteJid`, `id` e `fromMe`. |
+| `secret-missing` | A mensagem-pai foi encontrada, mas não tem `messageContextInfo.messageSecret`. | Guarde a `message` completa de `messages.upsert`, incluindo `messageContextInfo`. |
+| `secret-bad-length` | O segredo guardado não tem 32 bytes. | Verifique como o seu armazenamento serializa bytes. O Baileys aceita `Uint8Array`, string base64 ou um `Buffer` serializado em JSON. |
+| `decrypt-failed` | Nenhuma combinação de endereços de remetente decifrou o conteúdo. O segredo pode ser de outra mensagem. | Verifique se `getMessage` retorna a mensagem dessa key exata. |
+| `decode-failed` | O conteúdo foi decifrado, mas não é o protobuf esperado. | Reporte com um log em `debug`. |
+| `invalid-envelope` | O add-on não tem key da mensagem-pai, ou o IV ou o conteúdo estão malformados. | Nada a corrigir do seu lado. |
+| `invalid-payload` | O conteúdo quebra uma regra do WhatsApp, como uma reação sem timestamp ou uma edição para outra mensagem. | Nada a corrigir do seu lado. |
+| `sender-mismatch` | Alguém que não é o autor da mensagem-pai enviou uma edição. | Nada a corrigir. O Baileys a descarta de propósito. |
+| `outside-edit-window` | Uma edição de mensagem chegou 20 minutos ou mais depois da mensagem-pai. | Nada a corrigir. O Baileys a descarta de propósito. |
+
+Se você encontrar a mensagem-pai depois, por exemplo na sincronização de histórico, pode decifrar de novo um add-on guardado. `getMessage` é a função que você passa ao socket:
+
+```typescript
+import { decryptMessageAddon, makeAddonParentLookup } from 'baileys'
+
+const result = await decryptMessageAddon(
+  { key: msg.key, message: msg.message, messageTimestamp: msg.messageTimestamp },
+  {
+    me: sock.user!,
+    getParent: makeAddonParentLookup(getMessage),
+    lidMapping: sock.signalRepository.lidMapping
+  }
+)
+
+if (result.ok) {
+  console.log(result.kind, result.targetKey, result.message)
+} else {
+  console.log('failed:', result.reason)
+}
+```
+
+## Mensagens associadas
+
+Algumas mensagens pertencem a outra sem serem cifradas com o segredo dela, como as fotos de um [álbum](/pt-BR/messaging/media-messages#álbum) ou a cópia em HD de uma foto. Use `association: { type, parent }` em `sock.sendMessage` para vinculá-las. Passe a mensagem inteira ou sua chave em `parent`. Se o mesmo socket ainda estiver aguardando a confirmação do servidor para a mensagem original, o Baileys espera antes de enviar a mensagem associada. Você pode enviar os arquivos de um álbum enquanto a confirmação do álbum ainda está pendente. A opção `defaultQueryTimeoutMs` define o tempo de espera. Defina `defaultQueryTimeoutMs: undefined` na configuração do socket para desativar o tempo limite padrão de todas as consultas desse socket. Nesse caso, a mensagem associada aguarda a confirmação ou o encerramento da conexão.
+
+O atalho `'HD'` escolhe `HD_IMAGE_DUAL_UPLOAD` para imagens e `HD_VIDEO_DUAL_UPLOAD` para vídeos.
+
+O Baileys grava o tipo escolhido na mensagem. Para os tipos que o Baileys apenas repassa, o cliente que recebe a mensagem decide como tratá-la. A coluna WhatsApp Web descreve o suporte do cliente Web na revisão 1057172481. “Só recebe” indica que o cliente reconhece o tipo na entrada, mas não o envia.
+
+| Tipo | Mensagem associada | WhatsApp Web |
+| --- | --- | --- |
+| `UNKNOWN` | Relação não especificada | Só recebe |
+| `MEDIA_ALBUM` | Imagem ou vídeo de um álbum | Envia |
+| `BOT_PLUGIN` | Mensagem de plugin vinculada a uma mensagem de bot | Envia |
+| `EVENT_COVER_IMAGE` | Imagem de capa de um evento | Ausente |
+| `STATUS_POLL` | Enquete vinculada a um status | Ausente |
+| `HD_VIDEO_DUAL_UPLOAD` | Cópia em HD de um vídeo | Só recebe |
+| `STATUS_EXTERNAL_RESHARE` | Compartilhamento externo vinculado a um status | Ausente |
+| `MEDIA_POLL` | Imagem de uma opção de enquete | Envia |
+| `STATUS_ADD_YOURS` | Convite Sua vez vinculado a um status | Ausente |
+| `STATUS_NOTIFICATION` | Notificação vinculada a um status | Ausente |
+| `HD_IMAGE_DUAL_UPLOAD` | Cópia em HD de uma imagem | Envia |
+| `STICKER_ANNOTATION` | Anotação ou reação com figurinha em uma mensagem | Só recebe |
+| `MOTION_PHOTO` | Parte animada de uma foto | Ausente |
+| `STATUS_LINK_ACTION` | Ação de link vinculada a um status | Ausente |
+| `VIEW_ALL_REPLIES` | Mensagem vinculada à original para ver todas as respostas | Ausente |
+| `STATUS_ADD_YOURS_AI_IMAGINE` | Convite Sua vez com IA Imagine vinculado a um status | Ausente |
+| `STATUS_QUESTION` | Pergunta vinculada a um status | Ausente |
+| `STATUS_ADD_YOURS_DIWALI` | Convite Sua vez de Diwali vinculado a um status | Ausente |
+| `STATUS_REACTION` | Reação a um status | Ausente |
+| `HEVC_VIDEO_DUAL_UPLOAD` | Cópia de um vídeo codificada em HEVC | Só recebe |
+| `POLL_ADD_OPTION` | Nova opção para uma enquete existente | Só recebe |
+| `AV1_VIDEO_DUAL_UPLOAD` | Cópia de um vídeo codificada em AV1 | Só recebe |
+| `STREAMED_HD_VIDEO_DUAL_UPLOAD` | Cópia em HD de um vídeo preparada para streaming | Só recebe |
+| `ORIGINAL_VIDEO_DUAL_UPLOAD` | Cópia de um vídeo na qualidade original | Só recebe |
+| `ORIGINAL_IMAGE_DUAL_UPLOAD` | Cópia de uma imagem na qualidade original | Só recebe |
+| `STREAMED_HEVC_VIDEO_DUAL_UPLOAD` | Cópia em HEVC de um vídeo preparada para streaming | Só recebe |
+| `AVIF_IMAGE_DUAL_UPLOAD` | Cópia de uma imagem codificada em AVIF | Só recebe |

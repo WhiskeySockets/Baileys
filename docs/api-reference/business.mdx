@@ -1,0 +1,1810 @@
+---
+title: "Business methods"
+sidebarTitle: "Business"
+description: "Business profile, catalog, orders, labels, quick replies and chat assignment."
+---
+
+Guides: [Business accounts](/features/business), [Labels](/features/labels), [Assign business chats](/features/chat-assignment)
+
+## Methods
+
+<div className="ref-index">
+
+| Method | What it does |
+| --- | --- |
+| [`upsertChatNote()`](#upsertchatnote) | Saves a private text note for an individual business chat. |
+| [`getBusinessProfile()`](#getbusinessprofile) | Fetches the profile of a business. |
+| [`updateBussinesProfile()`](#updatebussinesprofile) | Changes your business profile. |
+| [`updateBusinessProfile()`](#updatebusinessprofile) | Changes only the supplied business profile fields. |
+| [`updateCoverPhoto()`](#updatecoverphoto) | Changes your business cover photo. |
+| [`removeCoverPhoto()`](#removecoverphoto) | Removes your business cover photo. |
+| [`getCatalogProduct()`](#getcatalogproduct) | Reads a product from your catalog or another business. |
+| [`getCollection()`](#getcollection) | Reads one collection and a page of its products. |
+| [`createCollection()`](#createcollection) | Creates a named collection of products in your catalog. |
+| [`updateCollection()`](#updatecollection) | Renames a collection or changes which products it contains. |
+| [`deleteCollections()`](#deletecollections) | Removes collections from your catalog. |
+| [`reorderCollections()`](#reordercollections) | Moves collections from their current positions to new positions. |
+| [`setProductVisibility()`](#setproductvisibility) | Shows a product to customers when visible is true. |
+| [`setCartEnabled()`](#setcartenabled) | Enables or disables your shopping cart. |
+| [`refreshCart()`](#refreshcart) | Checks prices and availability for product IDs in a seller's cart without placing an order. |
+| [`getCatalog()`](#getcatalog) | Fetches the products in a catalog, one page at a time. |
+| [`getCollections()`](#getcollections) | Fetches the collections in a catalog. |
+| [`getOrderDetails()`](#getorderdetails) | Fetches what someone ordered, from the order message they sent. |
+| [`productCreate()`](#productcreate) | Adds a product to your catalog. |
+| [`productUpdate()`](#productupdate) | Changes a product in your catalog. |
+| [`productDelete()`](#productdelete) | Deletes products from your catalog. |
+| [`addLabel()`](#addlabel) | Creates, changes or deletes a label. |
+| [`reorderLabels()`](#reorderlabels) | Replaces the display order of business labels. |
+| [`addChatLabel()`](#addchatlabel) | Puts a label on a chat. |
+| [`removeChatLabel()`](#removechatlabel) | Takes a label off a chat. |
+| [`addMessageLabel()`](#addmessagelabel) | Puts a label on a message. |
+| [`removeMessageLabel()`](#removemessagelabel) | Takes a label off a message. |
+| [`addOrEditQuickReply()`](#addoreditquickreply) | Adds a quick reply, or changes one. |
+| [`removeQuickReply()`](#removequickreply) | Deletes a quick reply. |
+| [`getAgents()`](#getagents) | Lists the devices that chats can be assigned to. |
+| [`getChatAssignment()`](#getchatassignment) | Finds who a chat is assigned to. |
+| [`getAssignedChats()`](#getassignedchats) | Lists the chats assigned to a device. |
+| [`assignChat()`](#assignchat) | Assigns a chat to a device. |
+| [`unassignChat()`](#unassignchat) | Removes a chat's assignment. |
+
+</div>
+
+### upsertChatNote
+
+Saves a private text note for an individual business chat.
+
+```ts
+sock.upsertChatNote(jid: string, note: ChatNoteInput): Promise<string>
+```
+
+<ResponseField name="jid" type="string" required>
+  The chat LID or a phone address with a known local LID.
+</ResponseField>
+
+<ResponseField name="note" type="ChatNoteInput" required>
+  Pass the existing ID and creation time when editing.
+</ResponseField>
+
+**Returns** The ID of the saved note.
+
+```ts Example
+const noteId = await sock.upsertChatNote(customerLid, { content: 'Prefers morning deliveries' })
+```
+
+<div className="ref-links">[Notes about a customer](/features/business#notes-about-a-customer) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L33)</div>
+
+### getBusinessProfile
+
+Fetches the profile of a business.
+
+```ts
+sock.getBusinessProfile(jid: string): Promise<WABusinessProfile | void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The business
+</ResponseField>
+
+**Returns** its address, description, websites, email, category and hours, or `undefined` if the account isn't
+a business
+
+```ts Example
+const profile = await sock.getBusinessProfile(jid)
+if (profile) {
+    console.log(profile.description, profile.category, profile.website, profile.business_hours)
+}
+```
+
+<div className="ref-links">[Business profile](/features/contacts#business-profile) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L42)</div>
+
+### updateBussinesProfile
+
+Changes your business profile. Fields you leave out stay as they are.
+
+```ts
+sock.updateBussinesProfile(args: UpdateBussinesProfileProps): Promise<BinaryNode>
+```
+
+<ResponseField name="args" type="UpdateBussinesProfileProps" required>
+  The fields to change; an empty `websites` list removes the websites
+</ResponseField>
+
+**Returns** WhatsApp's raw answer
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L50)</div>
+
+### updateBusinessProfile
+
+Changes only the supplied business profile fields. Alias of updateBussinesProfile.
+
+```ts
+sock.updateBusinessProfile(args: UpdateBussinesProfileProps): Promise<BinaryNode>
+```
+
+<ResponseField name="args" type="UpdateBussinesProfileProps" required>
+  Fields to change.
+</ResponseField>
+
+**Returns** The raw reply from WhatsApp.
+
+```ts Example
+await sock.updateBusinessProfile({
+  description: 'Fresh bread every morning',
+  address: '1 Main Street',
+  email: 'hello@example.com',
+  websites: ['https://example.com'],
+  hours: {
+    timezone: 'Europe/Lisbon',
+    days: [
+      { day: 'mon', mode: 'specific_hours', openTimeInMinutes: '480', closeTimeInMinutes: '1080' },
+      { day: 'sat', mode: 'appointment_only' },
+      { day: 'sun', mode: 'open_24h' }
+    ]
+  }
+})
+```
+
+<div className="ref-links">[Update the business profile](/features/business#update-the-business-profile) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L58)</div>
+
+### updateCoverPhoto
+
+Changes your business cover photo.
+
+```ts
+sock.updateCoverPhoto(photo: WAMediaUpload): Promise<number>
+```
+
+<ResponseField name="photo" type="WAMediaUpload" required>
+  The image
+</ResponseField>
+
+**Returns** the photo's ID; keep it to remove the photo later
+
+**Throws** `Boom` 500 if WhatsApp doesn't accept the upload
+
+```ts Example
+const coverId = await sock.updateCoverPhoto({ url: './cover.jpg' })
+await sock.removeCoverPhoto(String(coverId))
+```
+
+<div className="ref-links">[Cover photo](/features/business#cover-photo) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L67)</div>
+
+### removeCoverPhoto
+
+Removes your business cover photo.
+
+```ts
+sock.removeCoverPhoto(id: string): Promise<BinaryNode>
+```
+
+<ResponseField name="id" type="string" required>
+  The ID [`updateCoverPhoto()`](/api-reference/business#updatecoverphoto) returned, as a string
+</ResponseField>
+
+**Returns** WhatsApp's raw answer
+
+```ts Example
+const coverId = await sock.updateCoverPhoto({ url: './cover.jpg' })
+await sock.removeCoverPhoto(String(coverId))
+```
+
+<div className="ref-links">[Cover photo](/features/business#cover-photo) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L75)</div>
+
+### getCatalogProduct
+
+Reads a product from your catalog or another business.
+
+```ts
+sock.getCatalogProduct(
+  productId: string,
+  jid?: string
+): Promise<Product | undefined>
+```
+
+<ResponseField name="productId" type="string" required>
+  Product ID.
+</ResponseField>
+
+<ResponseField name="jid" type="string">
+  Catalog owner. Defaults to your account.
+</ResponseField>
+
+**Returns** The product, or undefined if WhatsApp reports it missing.
+
+```ts Example
+const loaf = await sock.getCatalogProduct(productId, businessJid) // undefined when it doesn't exist
+
+const { collection, nextPageCursor: next } = await sock.getCollection(collectionId, { jid: businessJid, limit: 10 })
+console.log(collection.name, collection.products.length, next)
+```
+
+<div className="ref-links">[Read a catalog](/features/business#read-a-catalog) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L84)</div>
+
+### getCollection
+
+Reads one collection and a page of its products. Defaults to your catalog and 10 products.
+
+```ts
+sock.getCollection(
+  id: string,
+  options?: GetCatalogOptions
+): Promise<{ collection: CatalogCollection; nextPageCursor: string | undefined }>
+```
+
+<ResponseField name="id" type="string" required>
+  Collection ID.
+</ResponseField>
+
+<ResponseField name="options" type="GetCatalogOptions">
+  Owner, limit and cursor from the previous page.
+</ResponseField>
+
+**Returns** The collection and the next cursor, if any.
+
+```ts Example
+const loaf = await sock.getCatalogProduct(productId, businessJid) // undefined when it doesn't exist
+
+const { collection, nextPageCursor: next } = await sock.getCollection(collectionId, { jid: businessJid, limit: 10 })
+console.log(collection.name, collection.products.length, next)
+```
+
+<div className="ref-links">[Read a catalog](/features/business#read-a-catalog) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L93)</div>
+
+### createCollection
+
+Creates a named collection of products in your catalog.
+
+```ts
+sock.createCollection(
+  name: string,
+  productIds: readonly string[],
+  catalogSessionId?: string
+): Promise<CollectionResult>
+```
+
+<ResponseField name="name" type="string" required>
+  Collection name.
+</ResponseField>
+
+<ResponseField name="productIds" type="readonly string[]" required>
+  Distinct product IDs to include.
+</ResponseField>
+
+<ResponseField name="catalogSessionId" type="string">
+  Catalog session ID, if available.
+</ResponseField>
+
+**Returns** The new ID and review status.
+
+```ts Example
+const { id, reviewStatus } = await sock.createCollection('Breads', [product.id])
+```
+
+<div className="ref-links">[Manage your collections](/features/business#manage-your-collections) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L106)</div>
+
+### updateCollection
+
+Renames a collection or changes which products it contains.
+
+```ts
+sock.updateCollection(
+  id: string,
+  changes: CollectionUpdate,
+  catalogSessionId?: string
+): Promise<CollectionResult>
+```
+
+<ResponseField name="id" type="string" required>
+  Collection ID.
+</ResponseField>
+
+<ResponseField name="changes" type="CollectionUpdate" required>
+  New name or products to add and remove.
+</ResponseField>
+
+<ResponseField name="catalogSessionId" type="string">
+  Catalog session ID, if available.
+</ResponseField>
+
+**Returns** The saved ID and review status.
+
+```ts Example
+await sock.updateCollection(id, { name: 'Fresh breads', add: [otherProductId], remove: [product.id] })
+```
+
+<div className="ref-links">[Manage your collections](/features/business#manage-your-collections) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L120)</div>
+
+### deleteCollections
+
+Removes collections from your catalog. The products remain in the catalog.
+
+```ts
+sock.deleteCollections(
+  ids: readonly string[],
+  catalogSessionId?: string
+): Promise<void>
+```
+
+<ResponseField name="ids" type="readonly string[]" required>
+  Collection IDs to delete.
+</ResponseField>
+
+<ResponseField name="catalogSessionId" type="string">
+  Catalog session ID, if available.
+</ResponseField>
+
+```ts Example
+await sock.deleteCollections([id])
+```
+
+<div className="ref-links">[Manage your collections](/features/business#manage-your-collections) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L128)</div>
+
+### reorderCollections
+
+Moves collections from their current positions to new positions.
+
+```ts
+sock.reorderCollections(moves: readonly CollectionMove[]): Promise<void>
+```
+
+<ResponseField name="moves" type="readonly CollectionMove[]" required>
+  Collection IDs with their old and new positions.
+</ResponseField>
+
+```ts Example
+await sock.reorderCollections([{ id, fromIndex: 2, toIndex: 0 }])
+```
+
+<div className="ref-links">[Manage your collections](/features/business#manage-your-collections) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L135)</div>
+
+### setProductVisibility
+
+Shows a product to customers when visible is true. Pass false to hide it.
+
+```ts
+sock.setProductVisibility(productId: string, visible: boolean): Promise<void>
+```
+
+<ResponseField name="productId" type="string" required>
+  Product ID.
+</ResponseField>
+
+<ResponseField name="visible" type="boolean" required>
+  True to show the product.
+</ResponseField>
+
+```ts Example
+await sock.setProductVisibility(product.id, false) // hide it
+await sock.setCartEnabled(false) // customers can't use the cart
+```
+
+<div className="ref-links">[Manage your products](/features/business#manage-your-products) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L143)</div>
+
+### setCartEnabled
+
+Enables or disables your shopping cart.
+
+```ts
+sock.setCartEnabled(enabled: boolean): Promise<boolean>
+```
+
+<ResponseField name="enabled" type="boolean" required>
+  Whether customers can use the cart.
+</ResponseField>
+
+**Returns** The setting reported by WhatsApp.
+
+```ts Example
+await sock.setProductVisibility(product.id, false) // hide it
+await sock.setCartEnabled(false) // customers can't use the cart
+```
+
+<div className="ref-links">[Manage your products](/features/business#manage-your-products) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L151)</div>
+
+### refreshCart
+
+Checks prices and availability for product IDs in a seller's cart without placing an order.
+
+```ts
+sock.refreshCart(
+  sellerJid: string,
+  productIds: readonly string[]
+): Promise<RefreshedCart>
+```
+
+<ResponseField name="sellerJid" type="string" required>
+  The seller.
+</ResponseField>
+
+<ResponseField name="productIds" type="readonly string[]" required>
+  Distinct product IDs in the cart.
+</ResponseField>
+
+**Returns** Prices, availability and any totals returned by WhatsApp.
+
+```ts Example
+const { products: current, price } = await sock.refreshCart(sellerJid, [productId])
+for (const item of current) {
+  console.log(item.name, item.price, item.currency, item.status, item.maxAvailable)
+}
+```
+
+<div className="ref-links">[Check the cart before an order](/features/business#check-the-cart-before-an-order) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L160)</div>
+
+### getCatalog
+
+Fetches the products in a catalog, one page at a time.
+
+```ts
+sock.getCatalog(
+  options: GetCatalogOptions
+): Promise<{ nextPageCursor: string | undefined; products: Product[] }>
+```
+
+<ResponseField name="options" type="GetCatalogOptions" required>
+  Whose catalog (yours by default), how many products (10 by default) and the page
+</ResponseField>
+
+**Returns** the products, and the cursor of the next page if there is one
+
+```ts Example
+const { products, nextPageCursor } = await sock.getCatalog({ jid, limit: 20 })
+const next = await sock.getCatalog({ jid, limit: 20, cursor: nextPageCursor })
+```
+
+<div className="ref-links">[Read a catalog](/features/business#read-a-catalog) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L174)</div>
+
+### getCollections
+
+Fetches the collections in a catalog.
+
+```ts
+sock.getCollections(
+  jid?: string,
+  limit?: number
+): Promise<{ collections: CatalogCollection[] }>
+```
+
+<ResponseField name="jid" type="string">
+  Whose catalog; yours by default
+</ResponseField>
+
+<ResponseField name="limit" type="number">
+  How many collections, and products in each; 51 by default
+</ResponseField>
+
+**Returns** the collections, empty if there are none
+
+```ts Example
+const { collections } = await sock.getCollections(businessJid)
+```
+
+<div className="ref-links">[Read a catalog](/features/business#read-a-catalog) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L183)</div>
+
+### getOrderDetails
+
+Fetches what someone ordered, from the order message they sent.
+
+```ts
+sock.getOrderDetails(
+  orderId: string,
+  tokenBase64: string,
+  sellerJid?: string
+): Promise<OrderDetails>
+```
+
+<ResponseField name="orderId" type="string" required>
+  The `orderId` of the order message
+</ResponseField>
+
+<ResponseField name="tokenBase64" type="string" required>
+  Its `token`
+</ResponseField>
+
+<ResponseField name="sellerJid" type="string">
+  Its `sellerJid`; pass it to look the order up the way WhatsApp Web does now
+</ResponseField>
+
+**Returns** the products and the total
+
+```ts Example
+const { price, products } = await sock.getOrderDetails(order.orderId, order.token, order.sellerJid ?? undefined)
+```
+
+<div className="ref-links">[Read an order](/features/business#read-an-order) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L193)</div>
+
+### productCreate
+
+Adds a product to your catalog.
+
+```ts
+sock.productCreate(create: ProductCreate): Promise<Product>
+```
+
+<ResponseField name="create" type="ProductCreate" required>
+  The product; its images are uploaded for you
+</ResponseField>
+
+**Returns** the new product
+
+```ts Example
+const product = await sock.productCreate({
+  name: 'Sourdough loaf',
+  description: '800 g, baked daily',
+  price: 6500, // 6.50 EUR
+  currency: 'EUR',
+  originCountryCode: 'PT',
+  images: [{ url: './loaf.jpg' }],
+  retailerId: 'SKU-001',
+  url: 'https://example.com/loaf'
+})
+```
+
+<div className="ref-links">[Manage your products](/features/business#manage-your-products) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L201)</div>
+
+### productUpdate
+
+Changes a product in your catalog.
+
+```ts
+sock.productUpdate(productId: string, update: ProductUpdate): Promise<Product>
+```
+
+<ResponseField name="productId" type="string" required>
+  The product
+</ResponseField>
+
+<ResponseField name="update" type="ProductUpdate" required>
+  Its new details
+</ResponseField>
+
+**Returns** the changed product
+
+```ts Example
+await sock.productUpdate(product.id, {
+  name: 'Sourdough loaf',
+  description: '800 g, baked twice a day',
+  price: 7000,
+  currency: 'EUR',
+  images: [{ url: './loaf.jpg' }]
+})
+```
+
+<div className="ref-links">[Manage your products](/features/business#manage-your-products) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L210)</div>
+
+### productDelete
+
+Deletes products from your catalog.
+
+```ts
+sock.productDelete(productIds: string[]): Promise<{ deleted: number }>
+```
+
+<ResponseField name="productIds" type="string[]" required>
+  The products
+</ResponseField>
+
+**Returns** how many were deleted
+
+```ts Example
+const { deleted } = await sock.productDelete([product.id])
+```
+
+<div className="ref-links">[Manage your products](/features/business#manage-your-products) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L218)</div>
+
+### addLabel
+
+Creates, changes or deletes a label.
+
+```ts
+sock.addLabel(jid: string, labels: LabelActionBody): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  Not used by WhatsApp for labels; pass an empty string
+</ResponseField>
+
+<ResponseField name="labels" type="LabelActionBody" required>
+  The label. Reuse an `id` to change that label, and set `deleted` to delete it
+</ResponseField>
+
+```ts Example
+await sock.addLabel('', { id: '12', name: 'Paid', color: 4 })
+```
+
+<div className="ref-links">[Labels](/features/labels) [Create or edit a label](/features/labels#create-or-edit-a-label) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L227)</div>
+
+### reorderLabels
+
+Replaces the display order of business labels. The device-local Meta AI list is skipped.
+Save the last `labels.reorder` event next to your session and build the list from it. The event is not
+sent again after a restart, and whatever you leave out is removed. If you never received one, change the
+order in the app once: every change sends the full list. This call overwrites
+changes already synced before it began without reporting a conflict.
+
+```ts
+sock.reorderLabels(orderedIds: readonly number[]): Promise<void>
+```
+
+<ResponseField name="orderedIds" type="readonly number[]" required>
+  The complete list of distinct numeric label IDs in display order.
+</ResponseField>
+
+**Throws** Boom 409 if another device changed the order during sync.
+
+```ts Example
+if (order) await sock.reorderLabels([3, ...order.filter(id => id !== 3)])
+```
+
+<div className="ref-links">[Change the order](/features/labels#change-the-order) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L239)</div>
+
+### addChatLabel
+
+Puts a label on a chat.
+
+```ts
+sock.addChatLabel(jid: string, labelId: string): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The chat
+</ResponseField>
+
+<ResponseField name="labelId" type="string" required>
+  The label
+</ResponseField>
+
+```ts Example
+await sock.addChatLabel(chatJid, '12')
+await sock.removeChatLabel(chatJid, '12')
+
+await sock.addMessageLabel(chatJid, messageId, '12')
+await sock.removeMessageLabel(chatJid, messageId, '12')
+```
+
+<div className="ref-links">[Label chats and messages](/features/labels#label-chats-and-messages) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L247)</div>
+
+### removeChatLabel
+
+Takes a label off a chat.
+
+```ts
+sock.removeChatLabel(jid: string, labelId: string): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The chat
+</ResponseField>
+
+<ResponseField name="labelId" type="string" required>
+  The label
+</ResponseField>
+
+```ts Example
+await sock.addChatLabel(chatJid, '12')
+await sock.removeChatLabel(chatJid, '12')
+
+await sock.addMessageLabel(chatJid, messageId, '12')
+await sock.removeMessageLabel(chatJid, messageId, '12')
+```
+
+<div className="ref-links">[Label chats and messages](/features/labels#label-chats-and-messages) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L255)</div>
+
+### addMessageLabel
+
+Puts a label on a message.
+
+```ts
+sock.addMessageLabel(jid: string, messageId: string, labelId: string): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The chat the message is in
+</ResponseField>
+
+<ResponseField name="messageId" type="string" required>
+  The message
+</ResponseField>
+
+<ResponseField name="labelId" type="string" required>
+  The label
+</ResponseField>
+
+```ts Example
+await sock.addChatLabel(chatJid, '12')
+await sock.removeChatLabel(chatJid, '12')
+
+await sock.addMessageLabel(chatJid, messageId, '12')
+await sock.removeMessageLabel(chatJid, messageId, '12')
+```
+
+<div className="ref-links">[Label chats and messages](/features/labels#label-chats-and-messages) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L264)</div>
+
+### removeMessageLabel
+
+Takes a label off a message.
+
+```ts
+sock.removeMessageLabel(
+  jid: string,
+  messageId: string,
+  labelId: string
+): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The chat the message is in
+</ResponseField>
+
+<ResponseField name="messageId" type="string" required>
+  The message
+</ResponseField>
+
+<ResponseField name="labelId" type="string" required>
+  The label
+</ResponseField>
+
+```ts Example
+await sock.addChatLabel(chatJid, '12')
+await sock.removeChatLabel(chatJid, '12')
+
+await sock.addMessageLabel(chatJid, messageId, '12')
+await sock.removeMessageLabel(chatJid, messageId, '12')
+```
+
+<div className="ref-links">[Label chats and messages](/features/labels#label-chats-and-messages) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L273)</div>
+
+### addOrEditQuickReply
+
+Adds a quick reply, or changes one.
+
+```ts
+sock.addOrEditQuickReply(quickReply: QuickReplyAction): Promise<void>
+```
+
+<ResponseField name="quickReply" type="QuickReplyAction" required>
+  The shortcut and its message. Pass the `timestamp` of a quick reply to change it;
+  without one, a new quick reply is made
+</ResponseField>
+
+```ts Example
+await sock.addOrEditQuickReply({
+  timestamp,
+  shortcut: 'hours',
+  message: 'We are open from 8:00 to 18:00, Monday to Friday.'
+})
+```
+
+<div className="ref-links">[Quick replies](/features/business#quick-replies) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L281)</div>
+
+### removeQuickReply
+
+Deletes a quick reply.
+
+```ts
+sock.removeQuickReply(timestamp: string): Promise<void>
+```
+
+<ResponseField name="timestamp" type="string" required>
+  The quick reply's `timestamp`, which is also its ID
+</ResponseField>
+
+```ts Example
+await sock.removeQuickReply(timestamp)
+```
+
+<div className="ref-links">[Quick replies](/features/business#quick-replies) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L288)</div>
+
+### getAgents
+
+Lists the devices that chats can be assigned to.
+
+```ts
+sock.getAgents(): Promise<BusinessAgent[]>
+```
+
+**Returns** the devices
+
+```ts Example
+const agents = await sock.getAgents()
+const available = agents.filter(agent => !agent.deleted)
+const assigned = await sock.getChatAssignment(jid)
+```
+
+<div className="ref-links">[Assign business chats](/features/chat-assignment) [Find an agent](/features/chat-assignment#find-an-agent) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L296)</div>
+
+### getChatAssignment
+
+Finds who a chat is assigned to.
+
+```ts
+sock.getChatAssignment(jid: string): Promise<BusinessAgent | undefined>
+```
+
+<ResponseField name="jid" type="string" required>
+  The chat
+</ResponseField>
+
+**Returns** the device, or `undefined` if the chat isn't assigned
+
+```ts Example
+const agents = await sock.getAgents()
+const available = agents.filter(agent => !agent.deleted)
+const assigned = await sock.getChatAssignment(jid)
+```
+
+<div className="ref-links">[Find an agent](/features/chat-assignment#find-an-agent) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L304)</div>
+
+### getAssignedChats
+
+Lists the chats assigned to a device.
+
+```ts
+sock.getAssignedChats(agent: string | BusinessAgent): Promise<string[]>
+```
+
+<ResponseField name="agent" type="string | BusinessAgent" required>
+  The device, or its ID
+</ResponseField>
+
+**Returns** the chats' JIDs; empty if the device isn't known
+
+```ts Example
+const agent = available.find(item => item.id === selectedAgentId)
+if (agent) {
+  await sock.assignChat(jid, agent)
+  const chats = await sock.getAssignedChats(agent.id)
+}
+```
+
+<div className="ref-links">[Assign or transfer a chat](/features/chat-assignment#assign-or-transfer-a-chat) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L312)</div>
+
+### assignChat
+
+Assigns a chat to a device.
+
+```ts
+sock.assignChat(jid: string, agent: string | BusinessAgent): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The chat
+</ResponseField>
+
+<ResponseField name="agent" type="string | BusinessAgent" required>
+  The device, or its ID
+</ResponseField>
+
+```ts Example
+const agent = available.find(item => item.id === selectedAgentId)
+if (agent) {
+  await sock.assignChat(jid, agent)
+  const chats = await sock.getAssignedChats(agent.id)
+}
+```
+
+<div className="ref-links">[Assign or transfer a chat](/features/chat-assignment#assign-or-transfer-a-chat) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L320)</div>
+
+### unassignChat
+
+Removes a chat's assignment.
+
+```ts
+sock.unassignChat(jid: string): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The chat
+</ResponseField>
+
+```ts Example
+await sock.unassignChat(jid)
+```
+
+<div className="ref-links">[Assign or transfer a chat](/features/chat-assignment#assign-or-transfer-a-chat) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/business.ts#L327)</div>
+
+## Types
+
+### WABusinessProfile
+
+A business's profile, from `getBusinessProfile()`.
+
+<ResponseField name="categories" type="object[]">
+  All returned category IDs and display names.
+
+  <Expandable title="fields">
+    <ResponseField name="id" type="string" required>
+      Category ID.
+    </ResponseField>
+
+    <ResponseField name="name" type="string" required>
+      Localized display name.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="latitude" type="number">
+  Business latitude in degrees.
+</ResponseField>
+
+<ResponseField name="longitude" type="number">
+  Business longitude in degrees.
+</ResponseField>
+
+<ResponseField name="serviceAreas" type="BusinessServiceArea[]">
+  Areas served by the business.
+</ResponseField>
+
+<ResponseField name="priceTier" type="string">
+  Price tier ID, if provided.
+</ResponseField>
+
+<ResponseField name="cartEnabled" type="boolean">
+  Whether the business accepts shopping carts.
+</ResponseField>
+
+<ResponseField name="description" type="string" required>
+  What the business does.
+</ResponseField>
+
+<ResponseField name="email" type="string | undefined" required>
+  The business's email address.
+</ResponseField>
+
+<ResponseField name="business_hours" type="object" required>
+  The opening hours by day, and their time zone. Baileys fills `business_config`.
+
+  <Expandable title="fields">
+    <ResponseField name="business_config" type="WABusinessHoursConfig[]">
+      The hours of each day.
+    </ResponseField>
+
+    <ResponseField name="config" type="WABusinessHoursConfig[]">
+      The hours of each day. Not filled by Baileys; read `business_config`.
+    </ResponseField>
+
+    <ResponseField name="note" type="string">
+      Extra information about opening hours, if supplied.
+    </ResponseField>
+
+    <ResponseField name="timezone" type="string">
+      The time zone, for example `'America/Sao_Paulo'`.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="website" type="string[]" required>
+  The business's websites.
+</ResponseField>
+
+<ResponseField name="category" type="string">
+  The kind of business.
+</ResponseField>
+
+<ResponseField name="wid" type="string">
+  The business's JID.
+</ResponseField>
+
+<ResponseField name="address" type="string">
+  The business's address.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L126)</div>
+
+### WABusinessHoursConfig
+
+The opening hours of a business on one day.
+
+<ResponseField name="day_of_week" type="string" required>
+  The day, for example `'mon'`.
+</ResponseField>
+
+<ResponseField name="mode" type="string" required>
+  `'specific_hours'`, `'open_24h'` or `'appointment_only'`.
+</ResponseField>
+
+<ResponseField name="open_time" type="number">
+  When it opens, in minutes after midnight.
+</ResponseField>
+
+<ResponseField name="close_time" type="number">
+  When it closes, in minutes after midnight.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L114)</div>
+
+### BusinessServiceArea
+
+An area served by a business, measured from a geographic center.
+
+<ResponseField name="areaDescription" type="string" required>
+  Description shown to customers.
+</ResponseField>
+
+<ResponseField name="radius" type="number" required>
+  Radius in meters.
+</ResponseField>
+
+<ResponseField name="latitude" type="number" required>
+  Latitude of the center in degrees.
+</ResponseField>
+
+<ResponseField name="longitude" type="number" required>
+  Longitude of the center in degrees.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Bussines.ts#L10)</div>
+
+### UpdateBusinessProfileProps
+
+Fields to change on your own business profile.
+
+<ResponseField name="categories" type="readonly string[]">
+  Category IDs. An empty list clears them.
+</ResponseField>
+
+<ResponseField name="latitude" type="number">
+  Business latitude in degrees.
+</ResponseField>
+
+<ResponseField name="longitude" type="number">
+  Business longitude in degrees.
+</ResponseField>
+
+<ResponseField name="serviceAreas" type="readonly BusinessServiceArea[]">
+  Service areas. An empty list clears them.
+</ResponseField>
+
+<ResponseField name="priceTier" type="{ description: string; id: string; symbol: string } | null">
+  An eligible account's price tier. Pass null to clear it.
+</ResponseField>
+
+<ResponseField name="address" type="string">
+  Business address.
+</ResponseField>
+
+<ResponseField name="websites" type="string[]">
+  Website URLs. An empty list clears them.
+</ResponseField>
+
+<ResponseField name="email" type="string">
+  Business email address.
+</ResponseField>
+
+<ResponseField name="description" type="string">
+  Business description.
+</ResponseField>
+
+<ResponseField name="hours" type="object">
+  Opening hours and time zone.
+
+  <Expandable title="fields">
+    <ResponseField name="days" type="HoursDay[]" required>
+      Opening hours for each day.
+    </ResponseField>
+
+    <ResponseField name="note" type="string">
+      Note displayed alongside the hours.
+    </ResponseField>
+
+    <ResponseField name="timezone" type="string" required>
+      Time zone of the business.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Bussines.ts#L22)</div>
+
+### ChatNoteInput
+
+A private text note for one business chat.
+
+<ResponseField name="content" type="string" required>
+  The note text, up to 5,000 characters.
+</ResponseField>
+
+<ResponseField name="id" type="string">
+  The synced ID for an edit. New notes use an ID derived from the chat.
+</ResponseField>
+
+<ResponseField name="createdAt" type="number">
+  Original creation time in milliseconds. Defaults to now.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Bussines.ts#L62)</div>
+
+### CatalogResult
+
+WhatsApp's raw catalog answer. `getCatalog()` returns parsed products instead.
+
+<ResponseField name="data" type="object" required>
+  The products, and the cursors of the pages around them.
+
+  <Expandable title="fields">
+    <ResponseField name="data" type="any[]" required>
+      The products.
+    </ResponseField>
+
+    <ResponseField name="paging" type="object" required>
+      Where this page is in the catalog.
+
+      <Expandable title="fields">
+        <ResponseField name="cursors" type="object" required>
+          The cursors of the pages around it.
+
+          <Expandable title="fields">
+            <ResponseField name="after" type="string" required>
+              The cursor of the page after.
+            </ResponseField>
+
+            <ResponseField name="before" type="string" required>
+              The cursor of the page before.
+            </ResponseField>
+          </Expandable>
+        </ResponseField>
+      </Expandable>
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L4)</div>
+
+### ProductCreateResult
+
+WhatsApp's raw answer to a new product. `productCreate()` returns a [`Product`](/api-reference/business#product) instead.
+
+<ResponseField name="data" type="object" required>
+  The product.
+
+  <Expandable title="fields">
+    <ResponseField name="product" type="{}" required>
+      The new product.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L25)</div>
+
+### CatalogStatus
+
+The result of WhatsApp's review of a collection.
+
+<ResponseField name="status" type="string" required>
+  The result, for example `'APPROVED'`.
+</ResponseField>
+
+<ResponseField name="canAppeal" type="boolean" required>
+  Whether you can ask for another review.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L34)</div>
+
+### CatalogCollection
+
+A group of products in a catalog.
+
+<ResponseField name="id" type="string" required>
+  The collection's ID.
+</ResponseField>
+
+<ResponseField name="name" type="string" required>
+  The collection's name.
+</ResponseField>
+
+<ResponseField name="products" type="Product[]" required>
+  The products in it.
+</ResponseField>
+
+<ResponseField name="status" type="CatalogStatus" required>
+  The result of WhatsApp's review.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L42)</div>
+
+### ProductAvailability
+
+Whether a product can be bought. Baileys always reports `'in stock'`.
+
+```ts
+type ProductAvailability = 'in stock'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L55)</div>
+
+### ProductBase
+
+What new and existing products have in common.
+
+<ResponseField name="name" type="string" required>
+  The product's name.
+</ResponseField>
+
+<ResponseField name="retailerId" type="string">
+  Your own ID for the product, such as an SKU.
+</ResponseField>
+
+<ResponseField name="url" type="string">
+  A link to the product on your site.
+</ResponseField>
+
+<ResponseField name="description" type="string" required>
+  The product's description.
+</ResponseField>
+
+<ResponseField name="price" type="number" required>
+  The price times 1000: `6500` is 6.50.
+</ResponseField>
+
+<ResponseField name="currency" type="string" required>
+  The currency's code, for example `'EUR'`.
+</ResponseField>
+
+<ResponseField name="isHidden" type="boolean">
+  Whether customers can't see the product.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L58)</div>
+
+### ProductCreate
+
+A new product for `productCreate()`.
+
+```ts
+type ProductCreate = ProductBase & {
+  images: WAMediaUpload[]
+  originCountryCode: string | undefined
+}
+```
+
+<ResponseField name="images" type="WAMediaUpload[]" required>
+  The product's pictures.
+</ResponseField>
+
+<ResponseField name="originCountryCode" type="string | undefined" required>
+  The country the product comes from, as two letters. `undefined` for none.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L76)</div>
+
+### ProductUpdate
+
+The new version of a product for `productUpdate()`.
+
+```ts
+type ProductUpdate = Omit<ProductCreate, 'originCountryCode'>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L84)</div>
+
+### Product
+
+A product in a catalog.
+
+```ts
+type Product = ProductBase & {
+  availability: ProductAvailability
+  id: string
+  imageUrls: { [_: string]: string }
+  reviewStatus: { [_: string]: string }
+}
+```
+
+<ResponseField name="availability" type="ProductAvailability" required>
+  Whether the product can be bought.
+</ResponseField>
+
+<ResponseField name="id" type="string" required>
+  The product's ID.
+</ResponseField>
+
+<ResponseField name="imageUrls" type="{ [_: string]: string }" required>
+  Links to the product's first image: `requested` is scaled down, `original` isn't.
+</ResponseField>
+
+<ResponseField name="reviewStatus" type="{ [_: string]: string }" required>
+  The result of WhatsApp's review, in `whatsapp`.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L87)</div>
+
+### OrderPrice
+
+What an order costs.
+
+<ResponseField name="currency" type="string" required>
+  The currency's code, for example `'EUR'`.
+</ResponseField>
+
+<ResponseField name="subtotal" type="number">
+  The subtotal times 1000 when supplied by the catalog.
+</ResponseField>
+
+<ResponseField name="total" type="number" required>
+  The total times 1000: `6500` is 6.50.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L99)</div>
+
+### OrderProduct
+
+A product in an order.
+
+<ResponseField name="id" type="string" required>
+  The product's ID.
+</ResponseField>
+
+<ResponseField name="properties" type="ProductVariantProperty[]">
+  Selected variant options, if present.
+</ResponseField>
+
+<ResponseField name="thumbnailId" type="string">
+  ID of the first product image.
+</ResponseField>
+
+<ResponseField name="imageUrl" type="string" required>
+  A link to the product's image.
+</ResponseField>
+
+<ResponseField name="name" type="string" required>
+  The product's name.
+</ResponseField>
+
+<ResponseField name="quantity" type="number" required>
+  How many were ordered.
+</ResponseField>
+
+<ResponseField name="currency" type="string" required>
+  The currency's code, for example `'EUR'`.
+</ResponseField>
+
+<ResponseField name="price" type="number" required>
+  The price of one, times 1000: `6500` is 6.50.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L109)</div>
+
+### OrderDetails
+
+What a customer ordered, from `getOrderDetails()`.
+
+<ResponseField name="createdAt" type="number">
+  Creation timestamp returned by the seller-aware order query.
+</ResponseField>
+
+<ResponseField name="price" type="OrderPrice" required>
+  What the order costs.
+</ResponseField>
+
+<ResponseField name="products" type="OrderProduct[]" required>
+  The products in it.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L130)</div>
+
+### CatalogCursor
+
+Marks where the next page of a catalog starts.
+
+```ts
+type CatalogCursor = string
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L140)</div>
+
+### GetCatalogOptions
+
+Which part of a catalog `getCatalog()` reads.
+
+<ResponseField name="cursor" type="CatalogCursor">
+  Where to start: `nextPageCursor` of the page before.
+</ResponseField>
+
+<ResponseField name="limit" type="number">
+  How many products to get.
+</ResponseField>
+
+<ResponseField name="jid" type="string">
+  The business. Your own catalog by default.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L143)</div>
+
+### CollectionUpdate
+
+Edits to the name or product membership of a collection.
+
+<ResponseField name="name" type="string">
+  New name.
+</ResponseField>
+
+<ResponseField name="add" type="readonly string[]">
+  Product IDs to include.
+</ResponseField>
+
+<ResponseField name="remove" type="readonly string[]">
+  Product IDs to take out.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L154)</div>
+
+### CollectionMove
+
+A collection's old and new positions in the list.
+
+<ResponseField name="id" type="string" required>
+  Collection ID.
+</ResponseField>
+
+<ResponseField name="fromIndex" type="number" required>
+  Current index.
+</ResponseField>
+
+<ResponseField name="toIndex" type="number" required>
+  Destination index.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L164)</div>
+
+### CollectionResult
+
+The collection ID and review status after a save.
+
+<ResponseField name="id" type="string" required>
+  Saved collection ID.
+</ResponseField>
+
+<ResponseField name="reviewStatus" type="string" required>
+  WhatsApp's review status.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L174)</div>
+
+### ProductVariantProperty
+
+A product option selected by a customer.
+
+<ResponseField name="name" type="string" required>
+  The option, such as size.
+</ResponseField>
+
+<ResponseField name="value" type="string" required>
+  The selected value.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L182)</div>
+
+### RefreshedCart
+
+Current cart values from WhatsApp. Amounts retain the server's precision.
+
+<ResponseField name="price" type="object" required>
+  Totals as returned by WhatsApp, when available.
+
+  <Expandable title="fields">
+    <ResponseField name="currency" type="string">
+      Currency code.
+    </ResponseField>
+
+    <ResponseField name="status" type="string">
+      Whether a price could be calculated.
+    </ResponseField>
+
+    <ResponseField name="subtotal" type="string">
+      Subtotal before adjustments.
+    </ResponseField>
+
+    <ResponseField name="total" type="string">
+      Total amount.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="products" type="object[]" required>
+  Current prices and availability for the requested products.
+
+  <Expandable title="fields">
+    <ResponseField name="currency" type="string">
+      Currency code.
+    </ResponseField>
+
+    <ResponseField name="id" type="string" required>
+      Product ID.
+    </ResponseField>
+
+    <ResponseField name="imageUrl" type="string">
+      First image, if supplied.
+    </ResponseField>
+
+    <ResponseField name="maxAvailable" type="number">
+      Maximum quantity available.
+    </ResponseField>
+
+    <ResponseField name="name" type="string">
+      Product name.
+    </ResponseField>
+
+    <ResponseField name="price" type="string">
+      Unit price.
+    </ResponseField>
+
+    <ResponseField name="properties" type="ProductVariantProperty[]" required>
+      Selected variant options.
+    </ResponseField>
+
+    <ResponseField name="salePrice" type="object">
+      Promotional price and dates.
+
+      <Expandable title="fields">
+        <ResponseField name="endDate" type="string">
+          End date of the promotion.
+        </ResponseField>
+
+        <ResponseField name="price" type="string">
+          Discounted unit price.
+        </ResponseField>
+
+        <ResponseField name="startDate" type="string">
+          Start date of the promotion.
+        </ResponseField>
+      </Expandable>
+    </ResponseField>
+
+    <ResponseField name="status" type="string">
+      Current availability.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Product.ts#L190)</div>
+
+### Label
+
+A label or list for sorting chats.
+
+<ResponseField name="id" type="string" required>
+  The label's ID.
+</ResponseField>
+
+<ResponseField name="name" type="string" required>
+  The label's name.
+</ResponseField>
+
+<ResponseField name="color" type="number" required>
+  The label's color, from [`LabelColor`](/api-reference/business#labelcolor).
+</ResponseField>
+
+<ResponseField name="deleted" type="boolean" required>
+  Whether the label was deleted.
+</ResponseField>
+
+<ResponseField name="predefinedId" type="string">
+  The number of one of WhatsApp's five ready-made labels, such as "New customer" and "New order".
+</ResponseField>
+
+<ResponseField name="type" type="proto.SyncActionValue.LabelEditAction.ListType">
+  The kind of list, such as a custom label, favorites or unread.
+</ResponseField>
+
+<ResponseField name="isActive" type="boolean">
+  Whether the list is turned on.
+</ResponseField>
+
+<ResponseField name="isImmutable" type="boolean">
+  Whether WhatsApp manages the label, so you can't edit it.
+</ResponseField>
+
+<ResponseField name="orderIndex" type="number">
+  The label's place among the others.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Label.ts#L4)</div>
+
+### LabelActionBody
+
+A label to create or change with `addLabel()`.
+
+<ResponseField name="id" type="string" required>
+  The label's ID. A new ID makes a new label.
+</ResponseField>
+
+<ResponseField name="name" type="string">
+  The label's name.
+</ResponseField>
+
+<ResponseField name="color" type="number">
+  The label's color, from [`LabelColor`](/api-reference/business#labelcolor).
+</ResponseField>
+
+<ResponseField name="deleted" type="boolean">
+  `true` deletes the label.
+</ResponseField>
+
+<ResponseField name="predefinedId" type="number">
+  The number of one of WhatsApp's five ready-made labels, such as "New customer" and "New order".
+</ResponseField>
+
+<ResponseField name="type" type="proto.SyncActionValue.LabelEditAction.ListType">
+  The kind of list to preserve on edits. Omitted on deletion.
+</ResponseField>
+
+<ResponseField name="isActive" type="boolean">
+  Whether the list is active. Omitted on deletion.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Label.ts#L26)</div>
+
+### LabelColor
+
+The 20 colors a label can have.
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `Color1` | `0` | Color 1 of 20. |
+| `Color2` | `1` | Color 2 of 20. |
+| `Color3` | `2` | Color 3 of 20. |
+| `Color4` | `3` | Color 4 of 20. |
+| `Color5` | `4` | Color 5 of 20. |
+| `Color6` | `5` | Color 6 of 20. |
+| `Color7` | `6` | Color 7 of 20. |
+| `Color8` | `7` | Color 8 of 20. |
+| `Color9` | `8` | Color 9 of 20. |
+| `Color10` | `9` | Color 10 of 20. |
+| `Color11` | `10` | Color 11 of 20. |
+| `Color12` | `11` | Color 12 of 20. |
+| `Color13` | `12` | Color 13 of 20. |
+| `Color14` | `13` | Color 14 of 20. |
+| `Color15` | `14` | Color 15 of 20. |
+| `Color16` | `15` | Color 16 of 20. |
+| `Color17` | `16` | Color 17 of 20. |
+| `Color18` | `17` | Color 18 of 20. |
+| `Color19` | `18` | Color 19 of 20. |
+| `Color20` | `19` | Color 20 of 20. |
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Label.ts#L44)</div>
+
+### LabelAssociationType
+
+What a label is on.
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `Chat` | `'label_jid'` | The label is on a chat. |
+| `Message` | `'label_message'` | The label is on a message. |
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/LabelAssociation.ts#L2)</div>
+
+### LabelAssociationTypes
+
+The values of [`LabelAssociationType`](/api-reference/business#labelassociationtype) as strings.
+
+```ts
+type LabelAssociationTypes = `${LabelAssociationType}`
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/LabelAssociation.ts#L10)</div>
+
+### ChatLabelAssociation
+
+A label on a chat.
+
+<ResponseField name="type" type="Chat" required>
+  Always `LabelAssociationType.Chat`.
+</ResponseField>
+
+<ResponseField name="chatId" type="string" required>
+  The chat.
+</ResponseField>
+
+<ResponseField name="labelId" type="string" required>
+  The label.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/LabelAssociation.ts#L13)</div>
+
+### MessageLabelAssociation
+
+A label on a message.
+
+<ResponseField name="type" type="Message" required>
+  Always `LabelAssociationType.Message`.
+</ResponseField>
+
+<ResponseField name="chatId" type="string" required>
+  The chat the message is in.
+</ResponseField>
+
+<ResponseField name="messageId" type="string" required>
+  The message.
+</ResponseField>
+
+<ResponseField name="labelId" type="string" required>
+  The label.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/LabelAssociation.ts#L23)</div>
+
+### LabelAssociation
+
+A label on a chat or on a message.
+
+```ts
+type LabelAssociation = ChatLabelAssociation | MessageLabelAssociation
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/LabelAssociation.ts#L35)</div>
+
+### ChatLabelAssociationActionBody
+
+Which label to put on a chat, or take off.
+
+<ResponseField name="labelId" type="string" required>
+  The label.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/LabelAssociation.ts#L38)</div>
+
+### MessageLabelAssociationActionBody
+
+Which label to put on a message, or take off.
+
+<ResponseField name="labelId" type="string" required>
+  The label.
+</ResponseField>
+
+<ResponseField name="messageId" type="string" required>
+  The message.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/LabelAssociation.ts#L44)</div>
+
+### BusinessAgent
+
+A device that can take responsibility for WhatsApp Business chats.
+
+<ResponseField name="id" type="string" required>
+  The agent's ID.
+</ResponseField>
+
+<ResponseField name="name" type="string" required>
+  The agent's name.
+</ResponseField>
+
+<ResponseField name="deviceId" type="number" required>
+  Zero is the primary device. -1 means the device is unknown.
+</ResponseField>
+
+<ResponseField name="deleted" type="boolean" required>
+  Whether the agent was removed.
+</ResponseField>
+
+<ResponseField name="isMe" type="boolean" required>
+  Whether this device is the agent.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/BusinessAgent.ts#L2)</div>
+
+### ChatAssignmentUpdate
+
+A chat that was assigned to an agent, or lost its agent.
+
+<ResponseField name="jid" type="string" required>
+  The chat.
+</ResponseField>
+
+<ResponseField name="agentId" type="string" required>
+  An empty string clears the assignment.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/BusinessAgent.ts#L16)</div>
+
+### BusinessAgentUpdate
+
+A change to an agent, from the `agent.update` event.
+
+Has everything in [`BusinessAgent`](/api-reference/business#businessagent), and:
+
+<ResponseField name="removed" type="boolean" required>
+  A hard removal drops the agent from getAgents().
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/BusinessAgent.ts#L24)</div>
