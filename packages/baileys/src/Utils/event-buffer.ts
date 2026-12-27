@@ -190,7 +190,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			bufferTimeout = setTimeout(() => {
 				if (isBuffering) {
 					logger.warn('Buffer timeout reached, auto-flushing')
-					flushFromTimer()
+					flushAndLog()
 				}
 			}, BUFFER_TIMEOUT_MS)
 		}
@@ -264,8 +264,11 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		return true
 	}
 
-	/** Nothing catches an error from a timer, so a listener that throws would end the process. For a live message it doesn't */
-	const flushFromTimer = () => {
+	/**
+	 * For a flush that nobody asked for: a listener that throws must not stop what comes after it. From a timer, where
+	 * nothing catches the error, it would even end the process
+	 */
+	const flushAndLog = () => {
 		try {
 			flush()
 		} catch (err) {
@@ -424,7 +427,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		},
 		buffer() {
 			// what only waits for the delay after a function goes out now, or its timer would end this buffer too
-			if (flushPendingTimeout) flush()
+			if (flushPendingTimeout) flushAndLog()
 			buffer()
 			isHeld = true
 		},
@@ -446,7 +449,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 						// at once after a quiet time, or together with what else comes when events were sent just before
 						const wait = lastSent + FLUSH_INTERVAL_MS - Date.now()
 						// the clock can be set back
-						flushPendingTimeout = setTimeout(flushFromTimer, Math.min(Math.max(wait, 0), FLUSH_INTERVAL_MS))
+						flushPendingTimeout = setTimeout(flushAndLog, Math.min(Math.max(wait, 0), FLUSH_INTERVAL_MS))
 					}
 				}
 			}

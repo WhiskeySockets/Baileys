@@ -1,0 +1,152 @@
+---
+title: "Noise session"
+description: "The encrypted connection to WhatsApp: handshake and frames."
+---
+
+Guides: [Use the core](/core/usage)
+
+## Classes
+
+### NoiseSession
+
+NoiseSession implements the Noise_XX_25519_AESGCM_SHA256 protocol pattern
+with combined binary encoding/decoding operations for reduced WASM boundary crossings.
+
+```ts
+new NoiseSession(
+  publicKey: Uint8Array,
+  noiseHeader: Uint8Array,
+  routingInfo?: Uint8Array | null
+): NoiseSession
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/noise_session.rs#L17)</div>
+
+<ResponseField name="bufferedBytes" type="number">
+  Bytes received that do not make a whole frame yet
+</ResponseField>
+
+<ResponseField name="isFinished" type="boolean">
+  Whether the handshake is over and the transport keys are in use
+</ResponseField>
+
+#### NoiseSession.authenticate
+
+Updates the session hash with the given data (no-op after handshake).
+
+```ts
+.authenticate(data: Uint8Array): void
+```
+
+#### NoiseSession.clearBuffer
+
+Drops the bytes that wait in the buffer.
+
+```ts
+.clearBuffer(): void
+```
+
+#### NoiseSession.decodeFrame
+
+Takes the bytes of one WebSocket message and returns every whole frame: bytes during the handshake, nodes after it.
+
+```ts
+.decodeFrame(newData: Uint8Array): any[]
+```
+
+#### NoiseSession.decrypt
+
+Decrypts bytes with the key in use now.
+
+```ts
+.decrypt(ciphertext: Uint8Array): Uint8Array
+```
+
+#### NoiseSession.encodeFrame
+
+Encodes a node as a frame, ready to send. After the handshake it is also encrypted. The first frame starts with the connection header.
+
+```ts
+.encodeFrame(node: EncodingNode): Uint8Array
+```
+
+#### NoiseSession.encodeFrameRaw
+
+The same as `encodeFrame()`, for bytes you already have.
+
+```ts
+.encodeFrameRaw(data: Uint8Array): Uint8Array
+```
+
+#### NoiseSession.encrypt
+
+Encrypts bytes with the key in use now: the handshake key, then the transport key.
+
+```ts
+.encrypt(plaintext: Uint8Array): Uint8Array
+```
+
+#### NoiseSession.feedFrames
+
+Adds received bytes to the buffer, to read with `nextFrameRaw()`.
+
+```ts
+.feedFrames(data: Uint8Array): void
+```
+
+#### NoiseSession.finishInit
+
+Ends the handshake and switches to the transport keys. Call it after you sent the last handshake message.
+
+```ts
+.finishInit(): void
+```
+
+#### NoiseSession.getHash
+
+The handshake hash, empty after the handshake.
+
+```ts
+.getHash(): Uint8Array
+```
+
+#### NoiseSession.mixIntoKey
+
+Mixes a shared secret into the handshake key. Fails after the handshake.
+
+```ts
+.mixIntoKey(data: Uint8Array): void
+```
+
+#### NoiseSession.nextFrameRaw
+
+The next whole frame as bytes, decrypted after the handshake. `undefined` when none is complete.
+
+```ts
+.nextFrameRaw(): Uint8Array | undefined
+```
+
+#### NoiseSession.processHandshakeFinish
+
+Encrypts your static public key for the last handshake message and mixes in the shared secret.
+
+```ts
+.processHandshakeFinish(
+  noisePublicKey: Uint8Array,
+  noisePrivateKey: Uint8Array,
+  serverEphemeral: Uint8Array
+): Uint8Array
+```
+
+#### NoiseSession.processHandshakeInit
+
+Reads the server's answer to the first message: its ephemeral key, its encrypted static key and its encrypted payload. Returns the decrypted certificate, which you have to check.
+
+```ts
+.processHandshakeInit(
+  serverEphemeral: Uint8Array,
+  serverStaticEncrypted: Uint8Array,
+  serverPayloadEncrypted: Uint8Array,
+  privateKey: Uint8Array
+): Uint8Array
+```

@@ -151,7 +151,7 @@ export type WASocketMessages = {
 	 * ```ts
 	 * const image = await sock.downloadMediaMessage(message, 'buffer', {})
 	 * ```
-	 * @see https://baileys.wiki/messaging/media-messages
+	 * @see https://baileys.wiki/messaging/downloading-media
 	 */
 	downloadMediaMessage: <Type extends 'buffer' | 'stream'>(
 		message: WAMessage,
@@ -225,7 +225,7 @@ export type WASocketMessages = {
 	 * @param oldestMsgKey - the key of the oldest message you have in the chat
 	 * @param oldestMsgTimestamp - when that message was sent, in **milliseconds**
 	 * @returns the ID of the request
-	 * @see https://baileys.wiki/advanced/history-sync
+	 * @see https://baileys.wiki/concepts/history-sync
 	 */
 	fetchMessageHistory: (count: number, oldestMsgKey: WAMessageKey, oldestMsgTimestamp: number | Long) => Promise<string>
 
