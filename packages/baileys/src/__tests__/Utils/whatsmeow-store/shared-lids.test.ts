@@ -307,6 +307,20 @@ describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 		expect(await underPhoneNumbers(database)).toEqual([])
 	})
 
+	it('give each account its own error when the store cannot move their keys', async () => {
+		let isBroken = false
+		const failing = await database.openWithHook(sql => {
+			if (isBroken && sql.startsWith('DELETE')) throw new Error(sql.includes('sender_keys') ? 'groups' : 'chats')
+		})
+		const [alice, dave] = [await openAccount(failing, '111'), await openAccount(failing, '444')]
+		await alice.keys.set({ session: { '222.7': SESSION } })
+		await dave.keys.set({ 'sender-key': { [`${group}::222::7`]: SENDER_KEY }, 'lid-mapping': { '222': '9222' } })
+		isBroken = true
+		const closings = [failing.close(), alice.close(), dave.close()]
+		const errors = (await Promise.allSettled(closings)).map(result => (result as PromiseRejectedResult).reason.message)
+		expect(errors).toEqual(['chats', 'chats', 'groups'])
+	})
+
 	it('stay when another account saved them while this one was saving its own', async () => {
 		const other: { save?: () => Promise<void> } = {}
 		const alice = await openAccount(store, '111', keys => ({

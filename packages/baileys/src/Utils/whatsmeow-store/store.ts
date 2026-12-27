@@ -54,6 +54,8 @@ type Handle = {
 	isReadOnly: boolean
 	claim: Claim
 	closed?: Error
+	/** Why it could not be made ready for whatsmeow when the store closed. */
+	failure?: unknown
 	/** Runs after everything that was started before. */
 	inOrder<T>(work: () => Promise<T>): Promise<T>
 }
@@ -413,8 +415,13 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 		await allSaved()
 		const left = await Promise.allSettled(
 			[...handles].map(async handle => {
-				await leave(handle)
-				handles.delete(handle)
+				try {
+					await leave(handle)
+					handles.delete(handle)
+				} catch (error) {
+					handle.failure = error
+					throw error
+				}
 			})
 		)
 		await db.close()
@@ -467,7 +474,7 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 							else
 								await closing.catch(error => {
 									// it can be the error of another account
-									if (handles.has(handle)) throw error
+									if (handles.has(handle)) throw handle.failure ?? error
 								})
 						}
 					}

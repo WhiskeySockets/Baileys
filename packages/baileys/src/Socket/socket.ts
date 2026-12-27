@@ -49,7 +49,6 @@ import {
 	getPairingCodePlatform,
 	getPreKeys,
 	makeEventBuffer,
-	makeEventBufferWith,
 	makeNoiseHandler,
 	promiseTimeout,
 	signedKeyPair,
@@ -57,6 +56,7 @@ import {
 	xmppSignedPreKey
 } from '../Utils'
 import { outsideTransactions } from '../Utils/async-context'
+import { makeEventBufferWith } from '../Utils/event-buffer'
 import { LiveMap } from '../Utils/live-map'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
