@@ -317,6 +317,19 @@ describe('the first message to a large group', () => {
 		expect(await messages()).toEqual([])
 	})
 
+	it('does not send on a new connection when the last session write finishes late', async () => {
+		const { sock, send, messages } = await start([makeContact(memberJid(0))])
+		const inject = sock.signalRepository.injectE2ESession
+		jest.spyOn(sock.signalRepository, 'injectE2ESession').mockImplementationOnce(async bundle => {
+			await inject(bundle)
+			await sock.disconnect()
+			;(sock.ws as unknown as SyntheticSocket).isOpen = true
+		})
+
+		await expect(send('one')).rejects.toThrow('Connection Closed')
+		expect(await messages()).toEqual([])
+	})
+
 	it('leaves the store alone, too, when only the second query for keys gets them', async () => {
 		const { sock, state, send, messages, halfway, store, keysAskedFor } = await start()
 		sock.ev.on('connection.update', ({ connection }) => {
@@ -359,16 +372,17 @@ describe('the first message to a large group', () => {
 
 	describe('while others with less left to do take all turns', () => {
 		let isBusy = false
-		const keepBusy = () => {
+		const keepBusy = (left: number) => {
 			isBusy = true
 			for (let i = 0; i < 16; i++) {
 				void (async () => {
-					while (isBusy) await takeHandshakeTurn(20)
+					while (isBusy) await takeHandshakeTurn(left)
 				})()
 			}
 		}
 
-		beforeEach(keepBusy)
+		// With the same number of devices, a message with keys goes before one still asking for them.
+		beforeEach(() => keepBusy(MEMBERS))
 		afterEach(async () => {
 			isBusy = false
 			await passes(10)
@@ -376,10 +390,12 @@ describe('the first message to a large group', () => {
 		const passes = async (count: number) => {
 			for (let i = 0; i < count; i++) await pass()
 		}
+
 		/** the server sends the keys of the first message only when `answer` is called */
-		const startLate = async () => {
+		const startLate = async (refuseKeysOnce = false) => {
 			isBusy = false
 			const all = await start()
+			all.state.refuseKeysOnce = refuseKeysOnce
 			let answer!: () => void
 			all.state.keysCanGo = new Promise(resolve => (answer = resolve))
 			const first = all.send('one').then(
@@ -387,7 +403,7 @@ describe('the first message to a large group', () => {
 				(error: Error) => error.message
 			)
 			while (!all.keysAskedFor().length) await pass()
-			keepBusy()
+			keepBusy(refuseKeysOnce ? MEMBERS : MEMBERS - 1)
 			return { ...all, first, answer }
 		}
 
@@ -400,6 +416,15 @@ describe('the first message to a large group', () => {
 			expect(await first).toBe('sent')
 			const [message] = await messages()
 			for (const member of all) expect(await readAs(member, message!)).toBe('one')
+		})
+
+		it('waits for a turn before asking again for refused keys', async () => {
+			const { first, answer, keysAskedFor, sock } = await startLate(true)
+			answer()
+			await passes(30)
+			await sock.disconnect()
+			expect(await first).toBe('Connection Closed')
+			expect(keysAskedFor()).toHaveLength(MEMBERS)
 		})
 
 		it('lets others send while the server does not answer', async () => {

@@ -1088,6 +1088,7 @@ export const makeMessagesSocket = (
 		if (!mainJids.length) return
 		logger.warn({ err: refusal, count: mainJids.length }, 'asking once more for the keys of the main devices')
 		try {
+			await nextTurn(mainJids.length + 1)
 			const result = await fetchSessions(mainJids)
 			// the main devices were answered, so the refusal was about the companions
 			if (refusal?.data === 406) await forgetRefusedRosters(companions, mapped)
@@ -1171,6 +1172,8 @@ export const makeMessagesSocket = (
 				error ??= again
 			}
 
+			// The last session write can finish on a later connection, with no next turn to check it.
+			checkConnection()
 			if (error) throw error
 			didFetchNewSession = true
 		}
