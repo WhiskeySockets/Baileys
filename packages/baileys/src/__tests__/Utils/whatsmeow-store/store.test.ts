@@ -276,7 +276,7 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 			const keys = state.keys.claim!(jest.fn())
 			await devices(keys, '2')
 			await expect(devices(state.keys, '3')).rejects.toMatchObject(REPLACED)
-			await expect(async () => state.keys.clear!()).rejects.toMatchObject(REPLACED)
+			await expect(Promise.resolve(state.keys.clear!())).rejects.toMatchObject(REPLACED)
 			expect(await state.keys.get('device-list', ['1', '2', '3'])).toEqual({ '1': ['0'], '2': ['0'] })
 			await saveCreds()
 			// the state can be used for the next socket, also through the keys of the last one

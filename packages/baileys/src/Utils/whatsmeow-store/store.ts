@@ -6,7 +6,8 @@ import {
 	type SignalDataSet,
 	type SignalDataType,
 	type SignalDataTypeMap,
-	type SignalKeyStore
+	type SignalKeyStore,
+	type WhatsmeowLayout
 } from '../../Types'
 import { initAuthCreds } from '../auth-utils'
 import { makeLockManager } from '../lock-manager'
@@ -49,6 +50,7 @@ type Handle = {
 	token: string
 	creds: AuthenticationCreds
 	owner?: KeyOwner
+	layout: WhatsmeowLayout
 	isReadOnly: boolean
 	claim: Claim
 	closed?: Error
@@ -127,14 +129,12 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 		}
 	}
 
-	const ownerOf = (jid: string, creds: AuthenticationCreds): KeyOwner => ({
+	const ownerOf = (jid: string, creds: AuthenticationCreds, layout: WhatsmeowLayout): KeyOwner => ({
 		jid,
 		address: addressOf(jid),
 		creds,
 		lid: creds.me?.lid,
-		unmapped: new Set(),
-		moved: new Set(),
-		onSaved: [],
+		layout,
 		logger
 	})
 
@@ -211,8 +211,8 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 		const isLive = !!live && live.token === row.owner && !live.claim.error
 		const creds = isLive ? live.creds : device ? credsFromDevice(device, row.creds) : decodeCreds(row.creds)
 		const jid = isPaired(creds) && (isLive || device) ? creds.me!.id : undefined
-		const owner = jid ? ownerOf(jid, creds) : undefined
-		if (owner && !isLive) await catchUp(sql, creds, owner.jid, row.next_pre_key_id)
+		let layout: WhatsmeowLayout = { sessions: new Map(), senderKeys: new Set() }
+		if (jid && !isLive) await catchUp(sql, creds, jid, row.next_pre_key_id)
 		// keys can have been saved, and even used up, before the credentials say so
 		if (isLive && row.next_pre_key_id > creds.nextPreKeyId) {
 			creds.nextPreKeyId = creds.firstUnuploadedPreKeyId = row.next_pre_key_id
@@ -221,16 +221,15 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 		if (token) {
 			await sql.run('UPDATE baileys_sql_accounts SET owner = ? WHERE id = ?', [token, row.id])
 			await saveAccount(sql, row.id, row.next_pre_key_id, creds, encodeCreds(creds))
-			if (owner) {
-				await forgetOwnSenderKeys(sql, owner)
-				owner.unmapped = await moveAllToLid(sql, owner, logger)
+			if (jid) {
+				await forgetOwnSenderKeys(sql, { jid, lid: creds.me!.lid })
+				layout = await moveAllToLid(sql, { jid, address: addressOf(jid) }, logger)
 				// A fork looks for sessions to turn into post-quantum ones only until this says that it is done.
-				if (hasKyberState)
-					await sql.run('UPDATE whatsmeow_kyber_state SET migrated = ? WHERE jid = ?', [false, owner.jid])
+				if (hasKyberState) await sql.run('UPDATE whatsmeow_kyber_state SET migrated = ? WHERE jid = ?', [false, jid])
 			}
 		}
 
-		return { id: row.id, creds, jid, owner }
+		return { id: row.id, creds, jid, owner: jid ? ownerOf(jid, creds, layout) : undefined, layout }
 	}
 
 	const keysOf = (handle: Handle, claim?: Claim): SignalKeyStore => {
@@ -271,20 +270,18 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 			const { creds } = handle
 			if (!isPaired(creds)) throw new Error('Keys can only be saved after the account was paired')
 			const jid = creds.me!.id
-			const owner = handle.owner?.jid === jid ? handle.owner : ownerOf(jid, creds)
+			const owner = handle.owner?.jid === jid ? handle.owner : ownerOf(jid, creds, handle.layout)
 			owner.lid = creds.me!.lid
 			const save = work(owner)
 			if (!save) return
 			// The credentials may not have been saved since pairing, and every key belongs to a saved device.
 			const text = handle.jid === jid ? undefined : encodeCreds(creds)
 			await handle.inOrder(async () => {
-				owner.onSaved = []
 				await change(handle, async (sql, row) => {
 					if (text !== undefined && row.jid !== jid) await saveAccount(sql, row.id, row.next_pre_key_id, creds, text)
 					await reset(sql)
 					await save(sql)
 				})
-				for (const apply of owner.onSaved) apply()
 				if (claim) claim.mustReset = false
 				handle.jid = jid
 				handle.owner = owner
@@ -308,7 +305,7 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 			)
 
 		return {
-			whatsmeowLayout: true,
+			whatsmeowLayout: handle.layout,
 			get,
 			set: (data: SignalDataSet) => write(owner => encodeKeys(owner, data)),
 			clear: async () => {
@@ -356,7 +353,7 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 			const jid = isPaired(creds) ? creds.me!.id : undefined
 			await handle.inOrder(async () => {
 				await change(handle, (sql, row) => saveAccount(sql, row.id, row.next_pre_key_id, creds, text))
-				if (jid !== handle.jid) handle.owner = jid ? ownerOf(jid, creds) : undefined
+				if (jid !== handle.jid) handle.owner = jid ? ownerOf(jid, creds, handle.layout) : undefined
 				handle.jid = jid
 			})
 		} catch (error) {

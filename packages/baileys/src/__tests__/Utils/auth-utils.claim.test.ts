@@ -116,7 +116,8 @@ it('stores without claim() and with other layouts stay as they are', () => {
 		expect(wrapped).not.toHaveProperty('whatsmeowLayout')
 	}
 
-	const layout = { ...store, whatsmeowLayout: true as const }
-	expect(makeCacheableSignalKeyStore(layout, silent).whatsmeowLayout).toBe(true)
-	expect(openTransactions(layout).whatsmeowLayout).toBe(true)
+	const whatsmeowLayout = { sessions: new Map(), senderKeys: new Set<string>() }
+	for (const wrap of [(store: SignalKeyStore) => makeCacheableSignalKeyStore(store, silent), openTransactions]) {
+		expect(wrap({ ...store, whatsmeowLayout }).whatsmeowLayout).toBe(whatsmeowLayout)
+	}
 })

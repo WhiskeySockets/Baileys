@@ -12,8 +12,9 @@ export interface WhatsmeowAuthState {
 	/** Saves the credentials. Call it on every `creds.update`. */
 	saveCreds(): Promise<void>
 	/**
-	 * Closes this state, not the database. From then on it refuses every call. The promise resolves once everything that
-	 * was being saved is saved. Wait for it before whatsmeow opens the account.
+	 * Closes this state, not the database. From then on it refuses every call. The promise resolves once every save that
+	 * has started is done, even if one failed: its error goes to whoever asked for it. Wait for it before whatsmeow opens
+	 * the account.
 	 */
 	close(): Promise<void>
 }

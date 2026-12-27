@@ -5,7 +5,7 @@ import type { LTHashState, WAPatchName } from '../../Types'
 import { DisconnectReason } from '../../Types'
 import { chatModificationToAppPatch, decodePatches, encodeSyncdPatch, newLTHashState } from '../../Utils/chat-utils'
 import { getMessageSecretKeyId } from '../../Utils/message-secret-store'
-import { baileysSide, type Message, openInBaileys, pair, type Side } from '../TestUtils/signal-side'
+import { baileysSide, type Message, openInBaileys, openInMemory, pair, type Side } from '../TestUtils/signal-side'
 import { DATABASES, type TestDatabase } from '../TestUtils/whatsmeow-database'
 import {
 	buildWhatsmeow,
@@ -559,22 +559,31 @@ describe.each(DATABASES)('one %s database in both libraries', (_, makeDatabase) 
 		})
 
 		it('that die after any statement leave a message read or unread, and nothing in between', async () => {
-			const bob = whatsmeowSide(bobs, BOB)
 			await (await pairInBaileys()).close()
+			const stops: string[] = []
 			for (let statements = 1; ; statements++) {
 				const alice = await openInBaileys(database, 'alice')
 				const bundle = await alice.bundle()
 				await alice.close()
-				// saves a session and an identity, and removes a pre-key
+				// someone new each time, so that it saves a session and an identity, and removes a pre-key
+				const contact = `9222${statements}:7@lid`
+				const bob = openInMemory(false, `222${statements}:7@s.whatsapp.net`, contact)
 				const message = await bob.encrypt(ALICE_LID, 'hello', bundle)
-				const last = await runReceiver(database, 'alice', BOB_LID, message, statements)
-				const reading = (await openWhatsmeow()).decrypt(BOB_LID, message)
+				const last = await runReceiver(database, 'alice', contact, message, statements)
+				const reading = (await openWhatsmeow()).decrypt(contact, message)
 				if (last === undefined || last === 'COMMIT') await expect(reading).rejects.toThrow()
 				else expect([last, await reading]).toEqual([last, 'hello'])
 				await whatsmeow.call('close')
-				if (last !== undefined) continue
-				expect(statements).toBeGreaterThan(6)
-				break
+				if (last === undefined) break
+				stops.push(last)
+			}
+
+			for (const change of [
+				'DELETE FROM whatsmeow_pre_keys',
+				'INSERT INTO whatsmeow_identity_keys',
+				'INSERT INTO whatsmeow_sessions'
+			]) {
+				expect(stops).toContainEqual(expect.stringContaining(change))
 			}
 		})
 

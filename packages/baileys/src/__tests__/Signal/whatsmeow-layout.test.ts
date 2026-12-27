@@ -2,7 +2,9 @@
 import { describe, expect, it } from '@jest/globals'
 import { randomBytes } from 'crypto'
 import { proto } from 'protococktail'
-import { sessionFromGo } from '../../Utils/whatsmeow-store/records'
+import { mergeSenderKeys } from '../../Signal/libsignal'
+import { bytesField, readFields } from '../../Utils/proto-wire'
+import { senderKeyFromGo, sessionFromGo } from '../../Utils/whatsmeow-store/records'
 import { bytes, openInMemory } from '../TestUtils/signal-side'
 import { FIXTURE, fixtureRows } from '../TestUtils/whatsmeow-database'
 
@@ -11,6 +13,8 @@ const [ANSWERED, UNANSWERED] = fixtureRows('whatsmeow_sessions').map(row => sess
 	Uint8Array,
 	Uint8Array
 ]
+
+const parseSenderKey = (row: Uint8Array) => JSON.parse(Buffer.from(row).toString())
 
 const idsOf = (records: Record<string, Record<string, unknown>>, type: string) =>
 	Object.keys(records[type] ?? {}).sort()
@@ -57,6 +61,96 @@ describe.each([
 		for (const type of ['session', 'identity-key']) {
 			expect(idsOf(records, type)).toEqual(hasLayout ? ['9222_1.7'] : ['222.7', '9222_1.7'])
 		}
+	})
+})
+
+it('a session that is archived and an identity without a session move too, and come after those of the LID', async () => {
+	const { records, repository, store } = openInMemory(true)
+	const [identity, other] = [randomBytes(33), randomBytes(33)]
+	const [, ...archived] = [...readFields(sessionFromGo(fixtureRows('whatsmeow_sessions')[0]!.session))]
+	const closed = Buffer.concat([
+		...archived.map(({ field, value }) => bytesField(field, value as Uint8Array)),
+		bytesField(2, [...readFields(ANSWERED)][0]!.value as Uint8Array)
+	])
+	await store.set({
+		session: { '222.1': closed, '222.2': closed, '9222_1.2': ANSWERED },
+		'identity-key': { '222.1': identity, '222.2': identity, '9222_1.2': other, '222.3': identity }
+	})
+	expect(await repository.migrateSession(PN, LID)).toEqual({ migrated: 1, skipped: 1, total: 2 })
+	expect(records.session).toEqual({ '9222_1.1': closed, '9222_1.2': ANSWERED })
+	expect(records['identity-key']).toEqual({ '9222_1.1': identity, '9222_1.2': other, '9222_1.3': identity })
+	expect(store.whatsmeowLayout!.sessions.size).toBe(0)
+})
+
+describe('two sender keys of one member', () => {
+	const [state] = parseSenderKey(fixtureRows('whatsmeow_sender_keys')[0]!.sender_key).SenderKeyStates
+	type State = [id: number, iteration: number, skipped?: number]
+	const record = (...states: State[]) =>
+		senderKeyFromGo(
+			Buffer.from(
+				JSON.stringify({
+					SenderKeyStates: states.map(([KeyID, Iteration, skipped = 0]) => ({
+						...state,
+						KeyID,
+						SenderChainKey: { ...state.SenderChainKey, Iteration },
+						Keys: Array.from({ length: skipped }, (_, i) => ({ Iteration: i, Seed: state.SenderChainKey.ChainKey }))
+					}))
+				})
+			)
+		)
+
+	it.each<[string, State[], State[], State[]]>([
+		[
+			'with different keys become one',
+			[
+				[3, 0],
+				[2, 0]
+			],
+			[[4, 0]],
+			[
+				[3, 0],
+				[2, 0],
+				[4, 0]
+			]
+		],
+		[
+			'keep the key that got further',
+			[
+				[1, 5],
+				[2, 7]
+			],
+			[
+				[2, 6],
+				[1, 9]
+			],
+			[
+				[1, 9],
+				[2, 7]
+			]
+		],
+		['keep the key with fewer messages open', [[1, 5, 2]], [[1, 5, 1]], [[1, 5, 1]]],
+		[
+			'keep five',
+			[
+				[1, 0],
+				[2, 0],
+				[3, 0]
+			],
+			[
+				[4, 0],
+				[5, 0],
+				[6, 0]
+			],
+			[
+				[1, 0],
+				[2, 0],
+				[3, 0],
+				[4, 0],
+				[5, 0]
+			]
+		]
+	])('%s', (_, byLid, byPn, merged) => {
+		expect(Buffer.from(mergeSenderKeys(record(...byLid), record(...byPn)))).toEqual(Buffer.from(record(...merged)))
 	})
 })
 

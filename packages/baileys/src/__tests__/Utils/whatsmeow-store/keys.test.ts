@@ -365,43 +365,20 @@ describe.each(ALL_DATABASES)('keys in %s', (_, makeDatabase) => {
 			expect(await database.query('SELECT lid, pn FROM whatsmeow_lid_map')).toEqual([{ lid: '9333', pn: '333' }])
 		})
 
+		it('fail when the database does not keep them', async () => {
+			if (database.dialect === 'postgres') return
+			await database.query(
+				'CREATE TRIGGER ignore_lids BEFORE INSERT ON whatsmeow_lid_map BEGIN SELECT RAISE(IGNORE); END'
+			)
+			await expect(keys.set({ 'lid-mapping': { '222': '9222' } })).rejects.toThrow('did not keep')
+		})
+
 		it('take the number that the LID points back at when several have it', async () => {
 			await keys.set({ 'lid-mapping': { '222': '9222', '333': '9222', '444': '9222', '9222_reverse': '333' } })
 			expect(await database.query('SELECT lid, pn FROM whatsmeow_lid_map')).toEqual([{ lid: '9222', pn: '333' }])
 			// one direction alone replaces nothing that is known
 			await keys.set({ 'lid-mapping': { '9222_reverse': '444', '9555_reverse': '555' } })
 			expect(await keys.get('lid-mapping', ['9222_reverse', '555'])).toEqual({ '9222_reverse': '333', '555': '9555' })
-		})
-	})
-
-	describe('of group members', () => {
-		const rowsOf = async () =>
-			(
-				await database.query<{ sender_id: string; sender_key: Buffer }>(
-					'SELECT sender_id, sender_key FROM whatsmeow_sender_keys'
-				)
-			).map(row => [row.sender_id, JSON.parse(Buffer.from(row.sender_key).toString()).SenderKeyStates.length])
-		const other = senderKeyFromGo(fixtureRows('whatsmeow_sender_keys')[1]!.sender_key)
-
-		it('move to the LID when it becomes known', async () => {
-			await keys.set({ 'sender-key': { [`${GROUP}::222::7`]: SENDER_KEY } })
-			expect(await rowsOf()).toEqual([['222:7', 1]])
-			await keys.set({ 'lid-mapping': { '222': '9222' } })
-			expect(await rowsOf()).toEqual([['9222_1:7', 1]])
-			// and those that come later
-			await keys.set({ 'sender-key': { [`${GROUP}::222::8`]: SENDER_KEY } })
-			expect((await rowsOf()).sort()).toEqual([
-				['9222_1:7', 1],
-				['9222_1:8', 1]
-			])
-		})
-
-		it('become one row with the keys of both', async () => {
-			await keys.set({
-				'sender-key': { [`${GROUP}::222::7`]: SENDER_KEY, [`${GROUP}::9222_1::7`]: other },
-				'lid-mapping': { '222': '9222' }
-			})
-			expect(await rowsOf()).toEqual([['9222_1:7', 2]])
 		})
 	})
 

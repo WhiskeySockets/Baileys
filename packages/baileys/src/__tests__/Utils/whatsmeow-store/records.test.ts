@@ -2,13 +2,7 @@ import { describe, expect, it } from '@jest/globals'
 import { SessionRecord } from 'baileys-core'
 import { createHmac, hkdfSync } from 'crypto'
 import { bytesField, readFields, varintField } from '../../../Utils/proto-wire'
-import {
-	mergeSenderKeys,
-	senderKeyFromGo,
-	senderKeyToGo,
-	sessionFromGo,
-	sessionToGo
-} from '../../../Utils/whatsmeow-store/records'
+import { senderKeyFromGo, senderKeyToGo, sessionFromGo, sessionToGo } from '../../../Utils/whatsmeow-store/records'
 import { fixtureRows } from '../../TestUtils/whatsmeow-database'
 
 const sessionRow = (address: string) => fixtureRows('whatsmeow_sessions').find(row => row.their_id === address)!.session
@@ -249,13 +243,5 @@ describe('sender keys', () => {
 		expect(() => senderKeyToGo(Buffer.concat([senderKeyFromGo(row), varintField(100, Iteration + 2001)]))).toThrow(
 			'reserved'
 		)
-	})
-
-	it('of one member become one, the later ones first and at most five', () => {
-		const states = (...ids: number[]) => encode({ SenderKeyStates: ids.map(KeyID => ({ KeyID })) })
-		const idsOf = (row: Buffer) => parseSenderKey(row).SenderKeyStates.map(({ KeyID }) => KeyID)
-		expect(idsOf(mergeSenderKeys(states(3, 2), states(4, 2, 1)))).toEqual([4, 1, 3, 2])
-		expect(idsOf(mergeSenderKeys(states(1, 2, 3), states(4, 5, 6)))).toEqual([4, 5, 6, 1, 2])
-		expect(idsOf(mergeSenderKeys(encode({ SenderKeyStates: null }), states(1)))).toEqual([1])
 	})
 })

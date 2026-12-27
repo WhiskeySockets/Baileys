@@ -76,15 +76,18 @@ it.each(['as it is', 'in a cache'])('closes as replaced when it saves something,
 	})
 )
 
-it('closes the first of two sockets with the same state', () =>
+it.each(['the same state', 'the state of the first'])('closes the first of two sockets with %s', from =>
 	withStore(async store => {
 		const { state } = await store.account('alice')
 		const first = connect(state)
-		const second = connect(state)
+		const second = connect(from === 'the same state' ? state : first.sock.authState)
 		expect(await first.closed).toMatchObject(REPLACED)
+		await expect(first.sock.authState.keys.set({ 'device-list': { '1': ['0'] } })).rejects.toMatchObject(REPLACED.error)
+		await second.sock.authState.keys.set({ 'device-list': { '1': ['0'] } })
 		expect(second.sock.ws.isClosed).toBe(false)
 		await second.sock.end(undefined)
-	}))
+	})
+)
 
 it('closes at once with a state that was closed', () =>
 	withStore(async store => {

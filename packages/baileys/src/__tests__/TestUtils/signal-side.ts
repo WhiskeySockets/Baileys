@@ -1,8 +1,9 @@
 import { randomBytes } from 'crypto'
 import { makeLibSignalRepository } from '../../Signal/libsignal'
-import type { AuthenticationCreds, SignalDataSet, SignalKeyStore } from '../../Types'
+import type { AuthenticationCreds, SignalDataSet, SignalKeyStore, WhatsmeowLayout } from '../../Types'
 import { addTransactionCapability, initAuthCreds } from '../../Utils/auth-utils'
 import { getNextPreKeys } from '../../Utils/signal'
+import { notePhoneNumber } from '../../Utils/whatsmeow-store/lid-rows'
 import { jidDecode } from '../../WABinary'
 import { silent, type TestDatabase } from './whatsmeow-database'
 
@@ -118,8 +119,9 @@ export const pair = (creds: AuthenticationCreds, jid: string, lid: string) =>
 /** An account whose records are in memory. */
 export const openInMemory = (whatsmeowLayout = false, jid = '111:5@s.whatsapp.net', lid = '9111:5@lid') => {
 	const records: Record<string, Record<string, unknown>> = {}
+	const layout: WhatsmeowLayout = { sessions: new Map(), senderKeys: new Set() }
 	const store: SignalKeyStore = {
-		...(whatsmeowLayout ? { whatsmeowLayout } : {}),
+		...(whatsmeowLayout ? { whatsmeowLayout: layout } : {}),
 		get: async (type, ids) =>
 			Object.fromEntries(ids.flatMap(id => (records[type]?.[id] ? [[id, records[type][id]]] : []))) as never,
 		set: async (data: SignalDataSet) => {
@@ -128,6 +130,9 @@ export const openInMemory = (whatsmeowLayout = false, jid = '111:5@s.whatsapp.ne
 				for (const [id, value] of Object.entries(changes)) {
 					if (value) of[id] = value
 					else delete of[id]
+					if (!value) continue
+					if (type === 'session' || type === 'identity-key') notePhoneNumber(layout, 'sessions', id.replace('.', ':'))
+					if (type === 'sender-key') notePhoneNumber(layout, 'senderKeys', id.split('::').slice(1).join(':'))
 				}
 			}
 		}

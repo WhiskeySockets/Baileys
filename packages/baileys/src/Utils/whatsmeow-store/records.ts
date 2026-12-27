@@ -425,14 +425,3 @@ export const senderKeyToGo = (record: Uint8Array): Buffer => {
 	})
 	return Buffer.from(JSON.stringify({ SenderKeyStates } satisfies GoSenderKey))
 }
-
-/** How many keys of one sender both libraries keep. */
-const MAX_SENDER_KEY_STATES = 5
-
-/** Two whatsmeow rows of the same sender as one, with the keys only `other` has in front, as they arrived later. */
-export const mergeSenderKeys = (row: Uint8Array, other: Uint8Array): Buffer => {
-	const states = parse<GoSenderKey>(row).SenderKeyStates ?? []
-	const known = new Set(states.map(state => state.KeyID))
-	const added = (parse<GoSenderKey>(other).SenderKeyStates ?? []).filter(state => !known.has(state.KeyID))
-	return Buffer.from(JSON.stringify({ SenderKeyStates: [...added, ...states].slice(0, MAX_SENDER_KEY_STATES) }))
-}

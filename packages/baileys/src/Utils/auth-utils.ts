@@ -74,8 +74,11 @@ export function makeCacheableSignalKeyStore(
 	return cacheKeys(store, logger, _cache)
 }
 
-/** What a store with the layout of whatsmeow moves or completes by itself, so that a copy of it would get outdated. */
-const CHANGED_BY_STORE: readonly string[] = ['sender-key', 'device-list', 'message-secret'] satisfies SignalDataType[]
+/**
+ * What a store with the layout of whatsmeow can find under two names, so that a copy under one of them would get
+ * outdated.
+ */
+const WITH_TWO_NAMES: readonly string[] = ['message-secret', 'tctoken'] satisfies SignalDataType[]
 
 /** @param prefix - comes before the names of all records in the cache */
 function cacheKeys(store: SignalKeyStore, logger?: ILogger, _cache?: CacheStore, prefix = ''): SignalKeyStore {
@@ -92,7 +95,7 @@ function cacheKeys(store: SignalKeyStore, logger?: ILogger, _cache?: CacheStore,
 		return `${prefix}${type}.${id}`
 	}
 
-	const isCached = (type: string) => !store.whatsmeowLayout || !CHANGED_BY_STORE.includes(type)
+	const isCached = (type: string) => !store.whatsmeowLayout || !WITH_TWO_NAMES.includes(type)
 
 	/**
 	 * Runs one of the two for each record. A `set` holds the lock of a record from before it writes to the store until the
@@ -257,7 +260,7 @@ function cacheKeys(store: SignalKeyStore, logger?: ILogger, _cache?: CacheStore,
 				await cache.flushAll()
 			}
 		},
-		...(store.whatsmeowLayout ? { whatsmeowLayout: true } : {}),
+		...(store.whatsmeowLayout ? { whatsmeowLayout: store.whatsmeowLayout } : {}),
 		...(store.claim
 			? {
 					claim: (onReplaced: (error: Error) => void) => {
@@ -633,7 +636,9 @@ export const addTransactionCapability = (
 			})
 		},
 
-		...(state.whatsmeowLayout ? { whatsmeowLayout: true } : {}),
+		...(state.whatsmeowLayout ? { whatsmeowLayout: state.whatsmeowLayout } : {}),
+		// The auth state of a socket can be used for the next one. That one adds transactions itself.
+		...(state.claim ? { claim: (onReplaced: (error: Error) => void) => state.claim!(onReplaced) } : {}),
 		// Enumeration pass-throughs. Transactions over `list`
 		// would require a holistic snapshot the cache layer can't provide — these
 		// reads bypass the per-key tx cache by design. The built-in adapters

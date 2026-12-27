@@ -1,6 +1,6 @@
 /** Accounts of one database share what they know about LIDs, but each has its own sessions and keys to move. */
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals'
-import type { SignalDataSet, SignalKeyStore } from '../../../Types'
+import type { SignalKeyStore } from '../../../Types'
 import { makeCacheableSignalKeyStore } from '../../../Utils/auth-utils'
 import type { WhatsmeowAuthStore } from '../../../Utils/use-whatsmeow-auth-store'
 import { senderKeyFromGo, sessionFromGo } from '../../../Utils/whatsmeow-store/records'
@@ -10,39 +10,45 @@ import { DATABASES, FIXTURE, fixtureRows, silent, type TestDatabase } from '../.
 const { group } = FIXTURE
 const ALICE = '111:5@s.whatsapp.net'
 const BOB = { pn: '222:7@s.whatsapp.net', lid: '9222:7@lid' }
-const [SENDER_KEY, OTHER_SENDER_KEY] = fixtureRows('whatsmeow_sender_keys').map(row =>
-	senderKeyFromGo(row.sender_key)
-) as [Uint8Array, Uint8Array]
+const SENDER_KEY = senderKeyFromGo(fixtureRows('whatsmeow_sender_keys')[0]!.sender_key)
 const SESSION = sessionFromGo(fixtureRows('whatsmeow_sessions')[0]!.session)
+
+type Side = Awaited<ReturnType<typeof openAccount>>
+
+const openAccount = async (store: WhatsmeowAuthStore, user: string, wrap = (keys: SignalKeyStore) => keys) => {
+	const { state, saveCreds } = await store.account(user)
+	pair(state.creds, `${user}:5@s.whatsapp.net`, `9${user}:5@lid`)
+	await saveCreds()
+	// everything that a socket puts around its keys
+	const keys = wrap(makeCacheableSignalKeyStore(state.keys, silent).claim!(jest.fn()))
+	return { ...baileysSide(state.creds, keys), raw: state.keys }
+}
+
+/** Someone who has a chat and a group with the account, which only knows the phone number. */
+const startChat = async (alice: Side, jid = ALICE) => {
+	const bob = openInMemory(false, BOB.pn, BOB.lid)
+	const toGroup = async (text: string) => ({ data: (await bob.encryptGroup(group, text)).data })
+	expect(await bob.decrypt(jid, await alice.encrypt(BOB.pn, 'one', await bob.bundle()))).toBe('one')
+	expect(await alice.decrypt(BOB.pn, await bob.encrypt(jid, 'two'))).toBe('two')
+	expect(await alice.decryptGroup(group, BOB.pn, await bob.encryptGroup(group, 'to all'))).toBe('to all')
+	return { bob, toGroup }
+}
+
+const underPhoneNumbers = async (database: TestDatabase, jid = ALICE) =>
+	(
+		await database.query<{ id: string }>(
+			'SELECT their_id AS id FROM whatsmeow_sessions WHERE our_jid = $1 UNION ALL ' +
+				'SELECT their_id FROM whatsmeow_identity_keys WHERE our_jid = $2 UNION ALL ' +
+				'SELECT sender_id FROM whatsmeow_sender_keys WHERE our_jid = $3',
+			[jid, jid, jid]
+		)
+	)
+		.map(({ id }) => id)
+		.filter(id => !id.includes('_1:'))
 
 describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 	let database: TestDatabase
 	let store: WhatsmeowAuthStore
-
-	const openAccount = async (user: string, from = store) => {
-		const { state, saveCreds } = await from.account(user)
-		pair(state.creds, `${user}:5@s.whatsapp.net`, `9${user}:5@lid`)
-		await saveCreds()
-		return { creds: state.creds, raw: state.keys }
-	}
-
-	/** An account with everything that a socket puts around its keys. */
-	const openSide = async (user: string) => {
-		const { creds, raw } = await openAccount(user)
-		return baileysSide(creds, makeCacheableSignalKeyStore(raw, silent).claim!(jest.fn()))
-	}
-
-	const underPhoneNumbers = async (jid = ALICE) =>
-		(
-			await database.query<{ id: string }>(
-				'SELECT their_id AS id FROM whatsmeow_sessions WHERE our_jid = $1 UNION ALL ' +
-					'SELECT their_id FROM whatsmeow_identity_keys WHERE our_jid = $2 UNION ALL ' +
-					'SELECT sender_id FROM whatsmeow_sender_keys WHERE our_jid = $3',
-				[jid, jid, jid]
-			)
-		)
-			.map(({ id }) => id)
-			.filter(id => !id.includes('_1:'))
 
 	beforeEach(async () => {
 		database = await makeDatabase()
@@ -54,95 +60,181 @@ describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 		await database.drop()
 	})
 
-	it('that another account learns break no chats and groups, and are used after the move', async () => {
-		const [alice, dave] = [await openSide('111'), await openSide('444')]
-		const bob = openInMemory(false, BOB.pn, BOB.lid)
-		expect(await bob.decrypt(ALICE, await alice.encrypt(BOB.pn, 'one', await bob.bundle()))).toBe('one')
-		expect(await alice.decrypt(BOB.pn, await bob.encrypt(ALICE, 'two'))).toBe('two')
-		const { distribution, data } = await bob.encryptGroup(group, 'to all')
-		expect(await alice.decryptGroup(group, BOB.pn, { distribution, data })).toBe('to all')
+	// history sync, device queries and `lid-mapping.update` save them without moving anything
+	describe.each(['this account', 'another account'])('that %s saves', learner => {
+		it.each([
+			['the phone number', BOB.pn],
+			['the LID', BOB.lid]
+		])('break no chats and groups when messages come from %s', async (_, from) => {
+			const alice = await openAccount(store, '111')
+			const { bob, toGroup } = await startChat(alice)
+			const { repository } = learner === 'this account' ? alice : await openAccount(store, '444')
+			await repository.lidMapping.storeLIDPNMappings([BOB], { emit: false })
 
-		await dave.repository.lidMapping.storeLIDPNMappings([BOB])
-		expect(await dave.repository.lidMapping.getLIDForPN(BOB.pn)).toBe(BOB.lid)
-		const next = await alice.encrypt(BOB.pn, 'three')
-		expect(next.type).toBe('msg')
-		expect(await bob.decrypt(ALICE, next)).toBe('three')
-		expect(await alice.decryptGroup(group, BOB.pn, { data: (await bob.encryptGroup(group, 'again')).data })).toBe(
-			'again'
-		)
+			expect(await alice.decrypt(from, await bob.encrypt(ALICE, 'three'))).toBe('three')
+			const answer = await alice.encrypt(from, 'four')
+			expect(answer.type).toBe('msg')
+			expect(await bob.decrypt(ALICE, answer)).toBe('four')
+			expect(await alice.decryptGroup(group, from, await toGroup('again'))).toBe('again')
+			expect(await underPhoneNumbers(database)).toEqual([])
+			// what a received message with both addresses does
+			expect(await alice.repository.migrateSession(BOB.pn, BOB.lid)).toEqual({ migrated: 0, skipped: 0, total: 0 })
+			expect((await alice.repository.validateSession(BOB.pn)).exists).toBe(true)
+		})
 
-		// what a received message with both addresses does
-		await alice.repository.lidMapping.storeLIDPNMappings([BOB])
-		expect(await alice.repository.migrateSession(BOB.pn, BOB.lid)).toMatchObject({ migrated: 1 })
-		expect(await alice.decrypt(BOB.lid, await bob.encrypt(ALICE, 'four'))).toBe('four')
-		expect(await alice.decryptGroup(group, BOB.lid, { data: (await bob.encryptGroup(group, 'more')).data })).toBe(
-			'more'
-		)
-		const last = await alice.encrypt(BOB.pn, 'five')
-		expect(last.type).toBe('msg')
-		expect(await bob.decrypt(ALICE, last)).toBe('five')
-		expect(await underPhoneNumbers()).toEqual([])
+		it('are found by the first question about a session, and by its deletion', async () => {
+			const alice = await openAccount(store, '111')
+			await startChat(alice)
+			const { repository } = learner === 'this account' ? alice : await openAccount(store, '444')
+			await repository.lidMapping.storeLIDPNMappings([BOB])
+			expect(await alice.repository.validateSession(BOB.lid)).toEqual({ exists: true })
+			expect(await alice.repository.getSessionInfo(BOB.pn)).not.toBeNull()
+			await alice.repository.deleteSession([BOB.pn])
+			expect(await alice.repository.validateSession(BOB.lid)).toMatchObject({ exists: false })
+			expect(await database.query('SELECT their_id FROM whatsmeow_sessions')).toEqual([])
+		})
+	})
+
+	it.each(['this account', 'another account'])(
+		'that %s saves while messages are handled lose no progress',
+		async learner => {
+			let gate: Promise<void> | undefined
+			const alice = await openAccount(store, '111', keys => ({
+				...keys,
+				set: async data => {
+					if (!data['lid-mapping']) await gate
+					await keys.set(data)
+				}
+			}))
+			const { bob, toGroup } = await startChat(alice)
+			const { repository } = learner === 'this account' ? alice : await openAccount(store, '444')
+			const direct = [await bob.encrypt(ALICE, 'three'), await bob.encrypt(ALICE, 'four')]
+			const toAll = [await toGroup('three'), await toGroup('four')]
+
+			let open = () => {}
+
+			gate = new Promise(resolve => (open = resolve))
+			// The first of each has read its keys, and can't save them yet. The second waits for it.
+			const early = [
+				alice.decrypt(BOB.pn, direct[0]!),
+				alice.encrypt(BOB.pn, 'five'),
+				alice.encrypt(BOB.pn, 'six'),
+				alice.decryptGroup(group, BOB.pn, toAll[0]!)
+			] as const
+			await new Promise(resolve => setTimeout(resolve, 20))
+			await repository.lidMapping.storeLIDPNMappings([BOB])
+			const late = [
+				alice.decrypt(BOB.lid, direct[1]!),
+				alice.encrypt(BOB.lid, 'seven'),
+				alice.decryptGroup(group, BOB.lid, toAll[1]!)
+			] as const
+			await new Promise(resolve => setTimeout(resolve, 20))
+			open()
+			gate = undefined
+
+			expect([await early[0], await late[0], await early[3], await late[2]]).toEqual(['three', 'four', 'three', 'four'])
+			// with a key that was used twice, the second message could not be read
+			const sent = [await early[1], await early[2], await late[1]]
+			expect(await Promise.all(sent.map(message => bob.decrypt(ALICE, message)))).toEqual(['five', 'six', 'seven'])
+			for (const from of [BOB.pn, BOB.lid]) {
+				for (const message of direct) await expect(alice.decrypt(from, message)).rejects.toThrow()
+				for (const message of toAll) await expect(alice.decryptGroup(group, from, message)).rejects.toThrow()
+			}
+
+			expect(await underPhoneNumbers(database)).toEqual([])
+		}
+	)
+
+	it('are noticed when they come between the search for them and the lock', async () => {
+		const alice = await openAccount(store, '111')
+		const { bob, toGroup } = await startChat(alice)
+		const { lidMapping } = alice.repository
+		await lidMapping.storeLIDPNMappings([BOB])
+		expect(await alice.decrypt(BOB.lid, await bob.encrypt(ALICE, 'three'))).toBe('three')
+		expect(await alice.decryptGroup(group, BOB.lid, await toGroup('three'))).toBe('three')
+
+		// both looked before the pair was saved, and everything has moved since
+		const search = jest.spyOn(lidMapping, 'getLIDForPN')
+		search.mockResolvedValueOnce(null)
+		expect(await bob.decrypt(ALICE, await alice.encrypt(BOB.pn, 'four'))).toBe('four')
+		search.mockResolvedValueOnce(null)
+		expect(await alice.decryptGroup(group, BOB.pn, await toGroup('four'))).toBe('four')
+		expect(await underPhoneNumbers(database)).toEqual([])
 	})
 
 	it('move the sessions of devices that no list has', async () => {
-		const alice = await openSide('111')
-		const bob = openInMemory(false, BOB.pn, BOB.lid)
+		const alice = await openAccount(store, '111')
 		await alice.keys.set({ 'device-list': { '222': ['0'] } })
-		// fills a cache, if there was one
-		await alice.keys.get('device-list', ['222'])
-		await bob.decrypt(ALICE, await alice.encrypt(BOB.pn, 'one', await bob.bundle()))
-		await alice.repository.lidMapping.storeLIDPNMappings([{ pn: '222@s.whatsapp.net', lid: '9222@lid' }])
+		const { bob } = await startChat(alice)
 		expect(await alice.repository.migrateSession('222@s.whatsapp.net', '9222@lid')).toMatchObject({ migrated: 1 })
-		expect(await bob.decrypt(ALICE, await alice.encrypt(BOB.pn, 'two'))).toBe('two')
-		expect(await underPhoneNumbers()).toEqual([])
+		// the pair is saved with the move, or nobody would find the session
+		expect(await bob.decrypt(ALICE, await alice.encrypt(BOB.pn, 'three'))).toBe('three')
+		expect(await alice.repository.lidMapping.getPNForLID(BOB.lid)).toBe(BOB.pn)
 	})
 
-	it('leave no outdated sender key in a cache', async () => {
-		const { keys } = await openSide('111')
-		const [byPn, byLid] = [`${group}::222::7`, `${group}::9222_1::7`]
-		await keys.set({ 'sender-key': { [byPn]: OTHER_SENDER_KEY, [byLid]: SENDER_KEY } })
-		await keys.get('sender-key', [byPn, byLid])
-		await keys.set({ 'lid-mapping': { '222': '9222', '9222_reverse': '222' } })
-		const { [byLid]: merged } = await keys.get('sender-key', [byLid])
-		expect(Buffer.from(merged!)).toEqual(Buffer.concat([OTHER_SENDER_KEY, SENDER_KEY]))
-		expect(await keys.get('sender-key', [byPn])).toEqual({})
+	it('make one sender key of two', async () => {
+		const alice = await openAccount(store, '111')
+		const { toGroup } = await startChat(alice)
+		// from messages that had only the LID, with a new key
+		const again = openInMemory(false, BOB.pn, BOB.lid)
+		expect(await alice.decryptGroup(group, BOB.lid, await again.encryptGroup(group, 'new key'))).toBe('new key')
+		const late = await toGroup('late')
+		await alice.repository.lidMapping.storeLIDPNMappings([BOB])
+		expect(await alice.decryptGroup(group, BOB.pn, late)).toBe('late')
+		const { data } = await again.encryptGroup(group, 'next')
+		expect(await alice.decryptGroup(group, BOB.lid, { data })).toBe('next')
 	})
 
-	it('can come while a message is decrypted, whose sender key then replaces nothing', async () => {
-		const { raw } = await openAccount('111')
-		const [byPn, byLid] = [`${group}::222::7`, `${group}::9222_1::7`]
-		await raw.set({ 'sender-key': { [byPn]: OTHER_SENDER_KEY, [byLid]: SENDER_KEY } })
-		const { [byLid]: before } = await raw.get('sender-key', [byLid])
-		await raw.set({ 'lid-mapping': { '222': '9222' } })
-		await raw.set({ 'sender-key': { [byLid]: before! } })
-		const { [byLid]: merged } = await raw.get('sender-key', [byLid])
-		expect(Buffer.from(merged!)).toEqual(Buffer.concat([OTHER_SENDER_KEY, SENDER_KEY]))
-		// the next message started with both, so what it saves is all there is
-		await raw.set({ 'sender-key': { [byLid]: SENDER_KEY } })
-		expect(Buffer.from((await raw.get('sender-key', [byLid]))[byLid]!)).toEqual(Buffer.from(SENDER_KEY))
+	it('are used by an account that has just been paired, for all it saved at once', async () => {
+		const { state } = await store.account('new')
+		pair(state.creds, ALICE, '9111:5@lid')
+		await Promise.all([
+			state.keys.set({ session: { '222.7': SESSION } }),
+			state.keys.set({ session: { '333.7': SESSION } })
+		])
+		const { repository } = baileysSide(state.creds, state.keys.claim!(jest.fn()))
+		await repository.lidMapping.storeLIDPNMappings([BOB, { pn: '333@s.whatsapp.net', lid: '9333@lid' }])
+		expect(await repository.validateSession(BOB.lid)).toEqual({ exists: true })
+		expect(await repository.validateSession('9333:7@lid')).toEqual({ exists: true })
+	})
+
+	it('show the newer of two tokens, also behind a cache', async () => {
+		const { keys } = await openAccount(store, '111')
+		const token = (timestamp: string) => ({ token: Buffer.from(timestamp), timestamp })
+		await keys.set({ 'lid-mapping': { '222': '9222' }, tctoken: { '9222@lid': token('10') } })
+		expect(await keys.get('tctoken', ['9222@lid'])).toEqual({ '9222@lid': token('10') })
+		await keys.set({ tctoken: { '222@s.whatsapp.net': token('20') } })
+		expect(await keys.get('tctoken', ['9222@lid'])).toEqual({ '9222@lid': token('20') })
 	})
 
 	it('are read when an account opens, and its rows are moved then', async () => {
-		const { raw } = await openAccount('111')
+		const { raw } = await openAccount(store, '111')
+		// the socket is gone, and a script goes on with the state
+		const { state: before } = await store.account('111')
 		const session = { '222.0': SESSION, '222.7_status': SESSION, '222_128.99': SESSION, '333.0': SESSION }
-		await raw.set({ session, 'sender-key': { [`${group}::222::7`]: SENDER_KEY, [`${group}::333::7`]: SENDER_KEY } })
-		const { raw: dave } = await openAccount('444')
-		await dave.set({ 'lid-mapping': { '222': '9222', '333': '9333' } })
-		expect(await raw.get('lid-mapping', ['222', '9222_reverse'])).toEqual({})
-		expect((await underPhoneNumbers()).sort()).toEqual([
+		await before.keys.set({
+			session,
+			'sender-key': {
+				[`${group}::222::7`]: SENDER_KEY,
+				[`${group}::333::7`]: SENDER_KEY,
+				[`${group}::444::7`]: SENDER_KEY
+			}
+		})
+		await expect(raw.set({ session })).rejects.toThrow()
+		const dave = await openAccount(store, '555')
+		await dave.keys.set({ 'lid-mapping': { '222': '9222', '333': '9333' } })
+		expect((await underPhoneNumbers(database)).sort()).toEqual([
 			'222:0',
 			'222:7',
 			'222:7_status',
 			'222_128:99',
 			'333:0',
-			'333:7'
+			'333:7',
+			'444:7'
 		])
 		const { state } = await store.account('111')
-		expect(await underPhoneNumbers()).toEqual(['9222_129:99'])
-		expect(await state.keys.get('lid-mapping', ['222', '9222_reverse'])).toEqual({
-			'222': '9222',
-			'9222_reverse': '222'
-		})
+		expect((await underPhoneNumbers(database)).sort()).toEqual(['444:7', '9222_129:99'])
+		expect(state.keys.whatsmeowLayout).toEqual({ sessions: new Map(), senderKeys: new Set(['444.7']) })
 		expect(
 			Object.keys(await state.keys.get('session', ['9222_1.0', '9222_1.7_status', '9222_129.99', '9333_1.0']))
 		).toHaveLength(4)
@@ -153,55 +245,71 @@ const postgres = DATABASES.filter(([name]) => name === 'Postgres')
 // on SQLite nobody can save anything during a transaction
 if (postgres.length) {
 	describe.each(postgres)('LIDs in %s, saved by another account at any moment', (_, makeDatabase) => {
-		const SAVES: [string, SignalDataSet][] = [
-			['a sender key', { 'sender-key': { [`${group}::222::7`]: SENDER_KEY } }],
-			['a session', { session: { '222.7': SESSION } }]
-		]
-		it.each(SAVES)('while %s is saved, never hide it', async (_, data) => {
-			const database = await makeDatabase()
-			const other = await database.openStore()
-			const { state: dave } = await other.account('dave')
-			pair(dave.creds, '444:5@s.whatsapp.net', '9444:5@lid')
-			await dave.keys.set({ 'device-list': { '1': ['0'] } })
-			let countdown = Infinity
-			const statements: string[] = []
-			const store = await database.openWithHook(async (sql, when) => {
-				if (when === 'before') return
-				statements.push(sql.split(' ')[0]!)
-				if (--countdown === 0) await dave.keys.set({ 'lid-mapping': { '222': '9222' } })
+		let database: TestDatabase
+		let other: WhatsmeowAuthStore
+		let store: WhatsmeowAuthStore
+		let dave: Side
+		let onStatement: ((sql: string) => Promise<void>) | undefined
+
+		beforeEach(async () => {
+			database = await makeDatabase()
+			other = await database.openStore()
+			dave = await openAccount(other, '444')
+			store = await database.openWithHook(async (sql, when) => {
+				if (when === 'before') await onStatement?.(sql)
 			})
-			const { state: alice } = await store.account('alice')
-			pair(alice.creds, ALICE, '9111:5@lid')
-			await alice.keys.set({ 'device-list': { '1': ['0'] } })
+		})
 
-			/** Looks where Baileys would: under the LID if it is known. */
-			const find = async (keys: SignalKeyStore) => {
-				const { '222': lid } = await keys.get('lid-mapping', ['222'])
-				const user = lid ? `${lid}_1` : '222'
-				const { [`${group}::${user}::7`]: senderKey } = await keys.get('sender-key', [`${group}::${user}::7`])
-				const { [`${user}.7`]: session } = await keys.get('session', [`${user}.7`])
-				return senderKey ?? session
-			}
-
-			for (let position = 1; ; position++) {
-				await database.query('DELETE FROM whatsmeow_lid_map')
-				await alice.keys.clear!()
-				countdown = position
-				statements.length = 0
-				await alice.keys.set(data)
-				const isDone = countdown > 0
-				countdown = Infinity
-				const saved = [...statements]
-				expect([position, !!(await find(alice.keys))]).toEqual([position, true])
-				if (!isDone) continue
-				expect(saved).toEqual(expect.arrayContaining(['BEGIN', 'INSERT', 'COMMIT']))
-				expect(position).toBe(saved.length + 1)
-				break
-			}
-
+		afterEach(async () => {
+			onStatement = undefined
 			await store.close()
 			await other.close()
 			await database.drop()
+		})
+
+		it('hide nothing from an account that is saving messages meanwhile', async () => {
+			for (let position = 1; ; position++) {
+				await database.query('DELETE FROM whatsmeow_lid_map')
+				const user = `111${position}`
+				const jid = `${user}:5@s.whatsapp.net`
+				const alice = await openAccount(store, user)
+				const { bob, toGroup } = await startChat(alice, jid)
+				let count = 0
+				onStatement = async () => {
+					if (++count === position) await dave.keys.set({ 'lid-mapping': { '222': '9222' } })
+				}
+
+				const read = await Promise.all([
+					alice.decrypt(BOB.pn, await bob.encrypt(jid, 'three')),
+					alice.decryptGroup(group, BOB.pn, await toGroup('three'))
+				])
+				onStatement = undefined
+				expect([position, ...read]).toEqual([position, 'three', 'three'])
+				if (count < position) {
+					expect(position).toBeGreaterThan(8)
+					break
+				}
+
+				expect(await alice.decrypt(BOB.lid, await bob.encrypt(jid, 'four'))).toBe('four')
+				expect(await alice.decryptGroup(group, BOB.lid, await toGroup('four'))).toBe('four')
+				expect(await underPhoneNumbers(database, jid)).toEqual([])
+			}
+		})
+
+		it('are replaced when they differ from the ones that are saved last', async () => {
+			const { keys } = await openAccount(store, '111')
+			const seen: string[] = []
+			onStatement = async sql => {
+				seen.push(sql)
+				// the row does not exist when the first statement looks for it
+				if (sql.startsWith('INSERT INTO whatsmeow_lid_map') && seen.filter(one => one === sql).length === 1) {
+					await dave.keys.set({ 'lid-mapping': { '222': '8222', '333': '9222' } })
+				}
+			}
+
+			await keys.set({ 'lid-mapping': { '222': '9222', '9222_reverse': '222' } })
+			onStatement = undefined
+			expect(await database.query('SELECT lid, pn FROM whatsmeow_lid_map')).toEqual([{ lid: '9222', pn: '222' }])
 		})
 	})
 }

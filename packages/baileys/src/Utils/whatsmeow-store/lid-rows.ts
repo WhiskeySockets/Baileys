@@ -1,6 +1,8 @@
+import { mergeSenderKeys } from '../../Signal/libsignal'
+import type { WhatsmeowLayout } from '../../Types'
 import type { ILogger } from '../logger'
 import type { Sql, SqlRow } from './database'
-import { mergeSenderKeys } from './records'
+import { senderKeyFromGo, senderKeyToGo } from './records'
 
 /** The device whose rows a statement may touch. */
 export type OwnDevice = {
@@ -19,8 +21,19 @@ const SENDER_KEYS: Table = { name: 'whatsmeow_sender_keys', column: 'sender_id',
 /** The phone number of an address, whether Meta hosts the device, and the rest with the device in it. */
 const PN_ADDRESS = /^(\d+)(_128)?(:(\d+).*)$/s
 
-/** The phone number in an address, or undefined for a LID. */
-export const phoneNumberOf = (address: string) => PN_ADDRESS.exec(address)?.[1]
+/** Notes that a device has a session, an identity key or a sender key, unless the address has a LID. */
+export const notePhoneNumber = (layout: WhatsmeowLayout, type: keyof WhatsmeowLayout, address: string) => {
+	const [, pn, , , device] = PN_ADDRESS.exec(address) ?? []
+	if (!pn || !device) return
+	if (type === 'senderKeys') {
+		layout.senderKeys.add(`${pn}.${device}`)
+		return
+	}
+
+	const devices = layout.sessions.get(pn)
+	if (devices) devices.add(device)
+	else layout.sessions.set(pn, new Set([device]))
+}
 
 /** The addresses with a phone number that a table has rows under, by phone number. */
 const findAddresses = async (sql: Sql, device: OwnDevice, { name, column }: Table) => {
@@ -31,7 +44,7 @@ const findAddresses = async (sql: Sql, device: OwnDevice, { name, column }: Tabl
 	)
 	const found = new Map<string, string[]>()
 	for (const { address } of rows as { address: string }[]) {
-		const pn = phoneNumberOf(address)
+		const pn = PN_ADDRESS.exec(address)?.[1]
 		if (pn) found.set(pn, [...(found.get(pn) ?? []), address])
 	}
 
@@ -44,14 +57,26 @@ const readLids = async (sql: Sql, pns: string[]) => {
 	return new Map((rows as { lid: string; pn: string }[]).map(({ lid, pn }) => [pn, lid]))
 }
 
+/** Two rows of one member as one, as each can have keys that are still needed. */
+const mergeRows = (byLid: SqlRow, byPn: SqlRow, logger: ILogger) => {
+	try {
+		const [lidKey, pnKey] = [byLid, byPn].map(row => senderKeyFromGo(row.sender_key as Uint8Array))
+		return senderKeyToGo(mergeSenderKeys(lidKey!, pnKey!))
+	} catch {
+		logger.warn(
+			{ group: byLid.chat_id },
+			'could not read one of two sender keys of a member, keeping the one of the LID'
+		)
+		return byLid.sender_key
+	}
+}
+
 /** How many addresses are moved at once, as their rows are in memory meanwhile. */
 const MOVES = 500
 
 /**
  * Moves the rows of some addresses to the LID. Other accounts can save LIDs at any time, so the ones to use are read
  * once, by the caller: only what was copied may be deleted.
- *
- * @returns the rows that are under the LID now
  */
 const moveRows = async (
 	sql: Sql,
@@ -71,7 +96,6 @@ const moveRows = async (
 		}
 	}
 
-	const moved: SqlRow[] = []
 	const all = [...targets.keys()]
 	for (let start = 0; start < all.length; start += MOVES) {
 		const some = all.slice(start, start + MOVES)
@@ -89,16 +113,7 @@ const moveRows = async (
 			const kept = new Map((await select(some.map(address => targets.get(address)!))).map(row => [keyOf(row), row]))
 			for (const row of rows) {
 				const other = kept.get(keyOf(row))
-				if (!other) continue
-				try {
-					row.sender_key = mergeSenderKeys(other.sender_key as Uint8Array, row.sender_key as Uint8Array)
-				} catch {
-					logger.warn(
-						{ group: row.chat_id },
-						'could not read one of two sender keys of a member, keeping the one of the LID'
-					)
-					row.sender_key = other.sender_key
-				}
+				if (other) row.sender_key = mergeRows(other, row, logger)
 			}
 		}
 
@@ -114,63 +129,31 @@ const moveRows = async (
 		)
 		const { condition, param } = sql.among(column, some)
 		await sql.run(`DELETE FROM ${name} WHERE our_jid = ? AND ${condition}`, [device.jid, param])
-		moved.push(...rows)
-	}
-
-	return moved
-}
-
-/**
- * Moves sender keys from the phone number of group members to the LID, where both libraries look first once they know
- * it. Two rows of one member become one, as each can have keys that are still needed.
- *
- * @returns the phone numbers whose LID is known, and the group and address of each row that is under the LID now
- */
-export const moveSenderKeysToLid = async (sql: Sql, device: OwnDevice, pns: string[], logger: ILogger) => {
-	const lids = await readLids(sql, pns)
-	const moved = lids.size
-		? await moveRows(sql, device, SENDER_KEYS, await findAddresses(sql, device, SENDER_KEYS), lids, logger)
-		: []
-	return {
-		known: new Set(lids.keys()),
-		moved: moved.map(row => [row.chat_id, row.sender_id] as [chat: string, sender: string])
 	}
 }
-
-/** The phone numbers that sessions and sender keys are under. */
-export const readPhoneNumbers = async (sql: Sql, device: OwnDevice) =>
-	new Set([
-		...(await findAddresses(sql, device, SESSIONS)).keys(),
-		...(await findAddresses(sql, device, SENDER_KEYS)).keys()
-	])
 
 /**
  * Moves everything that is still under a phone number although the LID is known. Go does it when it learns of the LID,
- * but only for the account that is connected.
+ * but only for the account that is connected. Baileys would do it too, but only for the devices it uses.
  *
- * @returns the phone numbers that sessions and sender keys remain under
+ * @returns what remains under phone numbers
  */
-export const moveAllToLid = async (sql: Sql, device: OwnDevice, logger: ILogger) => {
-	const sessions = await findAddresses(sql, device, SESSIONS)
-	const senderKeys = await findAddresses(sql, device, SENDER_KEYS)
-	const identities = await findAddresses(sql, device, IDENTITIES)
-	const pns = [...new Set([sessions, senderKeys, identities].flatMap(found => [...found.keys()]))]
+export const moveAllToLid = async (sql: Sql, device: OwnDevice, logger: ILogger): Promise<WhatsmeowLayout> => {
+	const remaining: WhatsmeowLayout = { sessions: new Map(), senderKeys: new Set() }
+	const tables = [SESSIONS, IDENTITIES, SENDER_KEYS]
+	const found: Map<string, string[]>[] = []
+	for (const table of tables) found.push(await findAddresses(sql, device, table))
+	const pns = [...new Set(found.flatMap(addresses => [...addresses.keys()]))]
 	const lids = pns.length ? await readLids(sql, pns) : new Map<string, string>()
-	if (lids.size) {
-		await moveRows(sql, device, SESSIONS, sessions, lids, logger)
-		await moveRows(sql, device, SENDER_KEYS, senderKeys, lids, logger)
-		await moveRows(sql, device, IDENTITIES, identities, lids, logger)
+	for (const [i, table] of tables.entries()) {
+		await moveRows(sql, device, table, found[i]!, lids, logger)
+		for (const [pn, addresses] of found[i]!) {
+			if (lids.has(pn)) continue
+			for (const address of addresses) {
+				notePhoneNumber(remaining, table === SENDER_KEYS ? 'senderKeys' : 'sessions', address)
+			}
+		}
 	}
 
-	return new Set([...sessions.keys(), ...senderKeys.keys()].filter(pn => !lids.has(pn)))
-}
-
-/** The devices that have a session under their phone number, by phone number. */
-export const readPhoneNumberDevices = async (sql: Sql, device: OwnDevice) => {
-	const devices = new Map<string, Set<string>>()
-	for (const [pn, addresses] of await findAddresses(sql, device, SESSIONS)) {
-		devices.set(pn, new Set(addresses.map(address => PN_ADDRESS.exec(address)![4]!)))
-	}
-
-	return devices
+	return remaining
 }

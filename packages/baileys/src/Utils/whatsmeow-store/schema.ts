@@ -223,7 +223,7 @@ const readNames = async (sql: Sql): Promise<Set<string>> => {
 
 const refuse = (reason: string) => new Error(`${reason} Baileys has not changed anything in it.`)
 
-/** Throws unless the whatsmeow tables are exactly those of a version known here. */
+/** Throws unless the version, the columns and the upgrades are those of a version known here. */
 const assertKnownSchema = async (sql: Sql, names: Set<string>) => {
 	if (!names.has('whatsmeow_version.compat')) {
 		throw refuse('This database has whatsmeow tables but no whatsmeow schema version.')
