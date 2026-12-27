@@ -271,7 +271,7 @@ describe('makeOfflineNodeProcessor', () => {
 			const handler = async () => {
 				processed++
 				// the first ones are slow
-				now += processed <= 4 ? 6 : 0.5
+				now += processed <= 4 ? 6 : 0.1
 			}
 
 			try {
@@ -476,6 +476,37 @@ describe('makeOfflineNodeProcessor', () => {
 			expect(releasedAt).toEqual([200, 400])
 			expect(mockOnUnexpectedError).toHaveBeenCalledTimes(2)
 		})
+	})
+
+	it('hands over the events every 100 ms when the nodes take long', async () => {
+		let now = 0
+		const clock = jest.spyOn(performance, 'now').mockImplementation(() => now)
+		const releasedAt: number[] = []
+		const processor = makeOfflineNodeProcessor(new Map([['message', async () => void (now += 15)]]), {
+			isWsOpen: () => true,
+			onUnexpectedError: mockOnUnexpectedError,
+			yieldToEventLoop: async () => {},
+			releaseEvents: () => releasedAt.push(now)
+		})
+		const receive = async (count: number) => {
+			for (let i = 0; i < count; i++) processor.enqueue('message', makeNode(`msg-${i}`))
+			await new Promise(r => setTimeout(r, 10))
+		}
+
+		try {
+			await receive(15)
+			expect(releasedAt).toEqual([105, 210])
+			// 15 ms of the last part, and a pause of the server counts too
+			now = 1_000
+			await receive(1)
+			expect(releasedAt).toEqual([105, 210, 1_015])
+			// nothing is held, so the time starts with the next node
+			now = 2_000
+			await receive(8)
+			expect(releasedAt).toEqual([105, 210, 1_015, 2_105])
+		} finally {
+			clock.mockRestore()
+		}
 	})
 
 	it('starts counting again after a clear, without the node that is being handled', async () => {

@@ -134,9 +134,17 @@ const setup = async (accountSyncCounter: number, ignoredChat?: string) => {
 	}
 }
 
+/** 200 at a time also when the computer is slow: a part also ends after 100 ms */
+const stopClock = () => jest.spyOn(performance, 'now').mockReturnValue(performance.now())
+
+afterEach(() => {
+	jest.restoreAllMocks()
+})
+
 /** Receives waiting messages after a reconnect and lists what the app gets */
 const receiveBacklog = async (count: number, accountSyncCounter: number) => {
 	const { sock, ws, decrypted, receive, teardown } = await setup(accountSyncCounter)
+	stopClock()
 	const seen: string[] = []
 	sock.ev.on('messages.upsert', ({ messages, type }) => seen.push(`${messages.length} ${type}`))
 	sock.ev.on('chats.update', chats =>
@@ -193,6 +201,7 @@ describe('messages that waited for a reconnect', () => {
 
 	it('are still held together after a listener threw', async () => {
 		const { sock, decrypted, receive, teardown } = await setup(1)
+		stopClock()
 		const seen: number[] = []
 		sock.ev.on('messages.upsert', ({ messages }) => {
 			seen.push(messages.length)
@@ -210,6 +219,7 @@ describe('messages that waited for a reconnect', () => {
 
 	it('are still held together when a buffered function ends that started in an earlier part', async () => {
 		const { sock, decrypted, receive, teardown } = await setup(1)
+		stopClock()
 		const seen: number[] = []
 		sock.ev.on('messages.upsert', ({ messages }) => seen.push(messages.length))
 		let finish = () => {}

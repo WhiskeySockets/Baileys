@@ -15,7 +15,10 @@ export type OfflineNodeProcessorDeps = {
 	isWsOpen: () => boolean
 	onUnexpectedError: (error: Error, msg: string) => void
 	yieldToEventLoop: () => Promise<void>
-	/** Hands the events of the nodes handled so far to the app. Called after every {@link EVENTS_BATCH_SIZE} nodes. */
+	/**
+	 * Hands the events of the nodes handled so far to the app. Called after every {@link EVENTS_BATCH_SIZE} nodes, or
+	 * after {@link EVENTS_INTERVAL_MS} if that comes first.
+	 */
 	releaseEvents?: () => void
 	/** told how many nodes wait, without live ones, whenever that changes. 0 comes after the last one was handled. */
 	onBacklogChange?: (size: number) => void
@@ -23,6 +26,9 @@ export type OfflineNodeProcessorDeps = {
 
 /** WhatsApp Web also asks for 200 at a time, and saves and shows them without waiting for the rest. */
 const EVENTS_BATCH_SIZE = 200
+
+/** With a slow key store 200 can take seconds. The event buffer sends its events as often as this, too */
+const EVENTS_INTERVAL_MS = 100
 
 /** The first nodes after a connect take much longer than later ones, so a turn of the event loop has a time limit too */
 const MAX_TURN_MS = 10
@@ -49,6 +55,8 @@ export function makeOfflineNodeProcessor(
 	/** true once a live node has waited for the same handler all the time, until that one ends */
 	let isStuck = false
 	let processedSinceRelease = 0
+	/** when the first of them came to its turn */
+	let countingSince = 0
 	// Since the last break. They outlast the loop below: Bun handles each stanza of a socket read to its end before it
 	// passes on the next one, so the loop can end after every node and would never take a break
 	let processedInTurn = 0
@@ -90,7 +98,7 @@ export function makeOfflineNodeProcessor(
 
 					const startedAt = performance.now()
 					// before the handler, so `clear()` also takes back the node that is being handled
-					processedSinceRelease++
+					if (!processedSinceRelease++) countingSince = startedAt
 					current = next
 					currentSince = startedAt
 					try {
@@ -102,7 +110,7 @@ export function makeOfflineNodeProcessor(
 						isStuck = false
 					}
 
-					if (processedSinceRelease >= EVENTS_BATCH_SIZE) {
+					if (processedSinceRelease >= EVENTS_BATCH_SIZE || performance.now() - countingSince >= EVENTS_INTERVAL_MS) {
 						processedSinceRelease = 0
 						try {
 							deps.releaseEvents?.()
