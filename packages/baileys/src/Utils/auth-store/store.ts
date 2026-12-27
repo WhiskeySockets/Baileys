@@ -50,6 +50,7 @@ type Handle = {
 	jid?: string
 	/** In the row while this handle has the account. Everyone who opens the account puts their own there. */
 	token: string
+	order: number
 	/** Whether something could not be saved, such as that a group needs a new key because a member left. */
 	hasLostChanges?: boolean
 	creds: AuthenticationCreds
@@ -133,6 +134,9 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 	const opening = makeLockManager()
 	/** The handles that can write, by the ID of the row. */
 	const open = new Map<string, Handle>()
+	// An open by JID and one by name take different local locks. Record their order while the row is still
+	// locked, as two Postgres connections may deliver COMMIT replies in the opposite order.
+	let order = 0
 	/** Those that may still have to be made ready for whatsmeow. */
 	const handles = new Set<Handle>()
 	/** What was started for the whole store, not for one handle. */
@@ -259,7 +263,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			}
 		}
 
-		return { id: row.id, creds, jid, owner: jid ? ownerOf(jid, creds, layout) : undefined, layout }
+		return { id: row.id, order: ++order, creds, jid, owner: jid ? ownerOf(jid, creds, layout) : undefined, layout }
 	}
 
 	const keysOf = (handle: Handle, claim?: Claim): SignalKeyStore => {
@@ -515,8 +519,12 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 					handles.add(handle)
 					if (!readOnly) {
 						const before = open.get(handle.id)
-						if (before) refuse(before, replacedError('This account was opened again'))
-						open.set(handle.id, handle)
+						if (before && before.order > handle.order) {
+							refuse(handle, replacedError('This account was opened again'))
+						} else {
+							if (before) refuse(before, replacedError('This account was opened again'))
+							open.set(handle.id, handle)
+						}
 					}
 
 					return {
@@ -566,11 +574,11 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 					const jid = row?.jid ?? ((await readDevice(sql, id)) ? id : undefined)
 					if (jid) await deleteDevice(sql, jid)
 					if (row) await sql.run('DELETE FROM baileys_sql_accounts WHERE id = ?', [row.id])
-					return row || jid ? (row?.id ?? id) : undefined
+					return row || jid ? { id: row?.id ?? id, order: ++order } : undefined
 				})
 			)
-			const handle = deleted === undefined ? undefined : open.get(deleted)
-			if (handle) {
+			const handle = deleted && open.get(deleted.id)
+			if (deleted && handle && handle.order < deleted.order) {
 				refuse(handle, replacedError('This account was deleted from the database'))
 				open.delete(handle.id)
 			}

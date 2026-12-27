@@ -53,7 +53,7 @@ const useDatabase = (makeDatabase: () => Promise<TestDatabase>) => {
 }
 
 describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
-	const { current, open } = useDatabase(makeDatabase)
+	const { current, open, openWithHook } = useDatabase(makeDatabase)
 
 	const openPaired = async (store: AuthStore, id = 'alice', jid = JID, lid = LID) => {
 		const account = await store.account(id)
@@ -437,6 +437,34 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 	})
 
 	describe('are used by one at a time:', () => {
+		it.each(['open', 'delete'])('a late reply to an earlier %s leaves the latest owner in place', async operation => {
+			if (current.database.dialect !== 'postgres') return
+			let pause: (() => Promise<void>) | undefined
+			const store = await openWithHook((sql, when) => {
+				if (when === 'after' && sql === 'COMMIT') return pause?.()
+			})
+			await (await openPaired(store)).close()
+
+			// Two connections can receive their replies in the opposite order to the commits.
+			let resume = () => {}
+
+			const gate = new Promise<void>(resolve => (resume = resolve))
+			const committed = new Promise<void>(resolve => {
+				pause = () => {
+					pause = undefined
+					resolve()
+					return gate
+				}
+			})
+			const earlier = operation === 'open' ? store.account(JID) : store.deleteAccount(JID)
+			await committed
+			const latest = await store.account('alice').finally(resume)
+			const previous = await earlier
+			if (typeof previous === 'boolean') expect(previous).toBe(true)
+			else await expect(previous.saveCreds()).rejects.toMatchObject(REPLACED)
+			await expect(latest.saveCreds()).resolves.toBeUndefined()
+		})
+
 		it('opening one again keeps the credentials that are in use', async () => {
 			const store = await open()
 			const first = await openPaired(store)
