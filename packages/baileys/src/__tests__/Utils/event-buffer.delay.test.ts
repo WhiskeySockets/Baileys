@@ -63,6 +63,36 @@ describe('the delay after a buffered function', () => {
 		expect(batches).toEqual([1, 3])
 	})
 
+	it.each([
+		['a function', ({ ev }: ReturnType<typeof setup>) => ev.createBufferedFunction(async () => {})()],
+		[
+			'a buffer',
+			async ({ ev }: ReturnType<typeof setup>) => {
+				ev.buffer()
+				ev.flush()
+			}
+		]
+	])('does not count from %s without events', async (_name, runEmpty) => {
+		const test = setup()
+		await runEmpty(test)
+		jest.advanceTimersByTime(1)
+		await test.work('first')
+		jest.advanceTimersByTime(1)
+		expect(test.seen).toEqual(['first'])
+	})
+
+	it('counts from an event that is never merged with others too', async () => {
+		const { ev, seen, work } = setup()
+		ev.buffer()
+		ev.emit('chats.clear', { id: '1@s.whatsapp.net', keepStarred: false, messageRange: {} })
+		ev.flush()
+		await work('first')
+		jest.advanceTimersByTime(99)
+		expect(seen).toEqual([])
+		jest.advanceTimersByTime(1)
+		expect(seen).toEqual(['first'])
+	})
+
 	it('is not longer when the clock is set back', async () => {
 		const { seen, work } = setup()
 		await work('first')
@@ -165,9 +195,21 @@ describe('the delay after a buffered function', () => {
 		expect(Math.max(...waiting)).toBeLessThanOrEqual(3)
 	})
 
-	it('leaves no timer behind after destroy()', async () => {
+	it('is over with destroy()', async () => {
+		const { ev, seen, work } = setup()
+		// the logger has a timer of its own
+		const before = jest.getTimerCount()
+		await work('first')
+		// the delay and the time limit
+		expect(jest.getTimerCount()).toBe(before + 2)
+		ev.destroy()
+		expect(jest.getTimerCount()).toBe(before)
+		jest.advanceTimersByTime(1_000)
+		expect(seen).toEqual([])
+	})
+
+	it('does not start when a function ends after destroy()', async () => {
 		const { ev, start, work } = setup()
-		// the logger has one of its own
 		const before = jest.getTimerCount()
 		const end = start('first')
 		await work('second')
