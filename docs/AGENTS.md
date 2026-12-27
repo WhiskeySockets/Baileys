@@ -8,7 +8,7 @@ This is the Mintlify source for [baileys.wiki](https://baileys.wiki/), under `do
 
 ## Where a page goes
 
-The site has a tab for each reader. **Documentation** is for people who use Baileys, with the upgrade guides and release notes at the end. **Contribute** is for people and agents who change it. The header has no room for more tabs.
+The header has a menu for the package (`products` in `docs.json`) and shows its version. Each package has a **Documentation** tab with the written pages and a tab with its generated reference. In `baileys`, the groups for people who use the library come first. **Contribute** and **Project**, further down, are for people and agents who change it. The guides about `baileys-voip` belong to that package.
 
 - Explain each thing on one page and link to it from the others. Before you write, search for a page that already covers it.
 - A guide starts with what it does and the smallest example that works. Options and limits follow, then "Good to know" and "Related" if there is something to say. Internals go to the end of the page or to **Advanced**.
@@ -50,7 +50,7 @@ If you only know one language well enough to write idiomatic prose, still update
 
 `api-reference/` contains generated pages for the Baileys API, and `voip-reference/` for `baileys-voip` (`packages/voip`). The next sync overwrites those pages. TypeDoc excludes the protobuf declarations and the WAProto re-exports through `scripts/typedoc.baileys.json`. `scripts/typedoc.voip.json` holds the `baileys-voip` options.
 
-The sync script runs TypeDoc with `typedoc-plugin-markdown` against `packages/baileys` and `packages/voip` in this workspace by default. It converts the output to MDX and updates the API Reference and VoIP Reference tabs in `docs.json`. Install and build the workspace from the repository root, then run these commands from `docs/`.
+The sync script runs TypeDoc with `typedoc-plugin-markdown` against `packages/baileys` and `packages/voip` in this workspace by default. It converts the output to MDX and updates the API Reference and VoIP Reference tabs and the package versions in `docs.json`. Install and build the workspace from the repository root, then run these commands from `docs/`.
 
 ```bash
 node scripts/sync-api-reference.mjs              # sync from this checkout (install and build the workspace first)

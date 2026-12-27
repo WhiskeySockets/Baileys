@@ -10,7 +10,7 @@
 // TypeDoc reads the library's TypeScript and emits one markdown file per
 // exported symbol. This script converts that output into Mintlify MDX —
 // rewriting the relative links TypeDoc emits into site routes, so readers can
-// click from one type to another — and rewrites the API tabs in docs.json.
+// click from one type to another — and rewrites the API tabs and package versions in docs.json.
 //
 //   node scripts/sync-api-reference.mjs                 # sync from this checkout
 //   node scripts/sync-api-reference.mjs --ref v7.0.0    # sync from a tag or branch on GitHub
@@ -34,7 +34,8 @@ const DEFAULT_REF = 'master'
 const WORKSPACE_PACKAGES = resolve(REPO_ROOT, '..', 'packages')
 const DOCS_JSON = join(REPO_ROOT, 'docs.json')
 
-// One generated tab per documented package. Only `baileys` is required: the other
+// One generated tab per documented package, in the docs.json product with the name
+// of the package. Only `baileys` is required: the other
 // packages are skipped, and their generated pages and tab removed, when the source
 // tree does not have them (older tags, or before the package lands on master).
 const SECTIONS = [
@@ -286,32 +287,37 @@ function sectionTab(section, routes) {
   }
 }
 
-// `results` holds the generated routes of each section whose package exists, in
-// SECTIONS order. Sections without a package get no tab.
+// `results` holds the version and the generated routes of each section whose package
+// exists. Sections without a package get no tab.
 function renderDocsJson(results) {
   const docs = JSON.parse(readFileSync(DOCS_JSON, 'utf8'))
   const languages = docs.navigation?.languages
   if (!Array.isArray(languages)) fail('docs.json has no navigation.languages array')
 
-  const generatedLabels = new Set(SECTIONS.flatMap((section) => Object.values(section.labels)))
-  const handWritten = (tabs) => (tabs || []).filter((tab) => !generatedLabels.has(tab.tab))
-
-  const en = languages.find((entry) => entry.language === 'en')
-  if (!en) fail('docs.json has no "en" language block')
-  en.tabs = [...handWritten(en.tabs), ...results.map(({ section, routes }) => sectionTab(section, routes))]
-
   // Only the hand-written overview is translated. Link to English for any
   // language without its own overview.
-  for (const language of languages) {
-    if (language.language === 'en') continue
-    const references = results.map(({ section }) => {
-      const overview = `${language.language}/${overviewOf(section)}`
-      const tab = section.labels[language.language] || section.labels.en
-      return existsSync(join(REPO_ROOT, `${overview}.mdx`))
-        ? { tab, pages: [overview] }
-        : { tab, href: `/${overviewOf(section)}` }
-    })
-    language.tabs = [...handWritten(language.tabs), ...references]
+  const referenceTab = (section, language, routes) => {
+    if (language === 'en') return sectionTab(section, routes)
+    const overview = `${language}/${overviewOf(section)}`
+    const tab = section.labels[language] || section.labels.en
+    return existsSync(join(REPO_ROOT, `${overview}.mdx`))
+      ? { tab, pages: [overview] }
+      : { tab, href: `/${overviewOf(section)}` }
+  }
+
+  for (const { language, products } of languages) {
+    for (const section of SECTIONS) {
+      const current = products?.find((entry) => entry.product === section.packageName)?.versions?.[0]
+      if (!current) fail(`docs.json has no ${section.packageName} product with a version for "${language}"`)
+
+      const generatedLabels = Object.values(section.labels)
+      current.tabs = (current.tabs || []).filter((tab) => !generatedLabels.includes(tab.tab))
+
+      const result = results.find((entry) => entry.section === section)
+      if (!result) continue
+      current.version = `v${result.version}`
+      current.tabs.push(referenceTab(section, language, result.routes))
+    }
   }
 
   return `${JSON.stringify(docs, null, 2)}\n`
@@ -455,7 +461,7 @@ try {
       }
       pages = generate(section, checkout, toolchain)
       if (section.packageDir === 'baileys') baileysPages = pages
-      results.push({ section, routes: [...pages.keys()] })
+      results.push({ section, version, routes: [...pages.keys()] })
 
       metadata = `${JSON.stringify(
         {

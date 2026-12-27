@@ -10,6 +10,7 @@ on:
     branches: [master]
     paths:
       - 'packages/baileys/src/**'
+      - 'packages/baileys/package.json'
       # Protobuf declarations can still affect inferred Baileys signatures.
       - 'packages/proto/WAProto.proto'
       - 'packages/voip/src/**'
