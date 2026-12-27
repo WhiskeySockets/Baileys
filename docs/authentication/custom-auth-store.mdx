@@ -3,7 +3,7 @@ title: "Custom session store"
 description: "Keep sessions in Postgres, MySQL or any database that several machines share."
 ---
 
-Write your own store when several machines share the sessions, or when they have to live in the database you already run. If a number stays on one machine, [`useSqliteAuthState`](/authentication/session-management#sqlite-sessions) already does all of this. For Postgres, [`openWhatsmeowAuthStore`](/authentication/whatsmeow-database) does it in tables of its own.
+Write your own store when several machines share the sessions, or when they have to live in the database you already run. If a number stays on one machine, [`useSqliteAuthState`](/authentication/session-management#sqlite-sessions) already does all of this. For Postgres, use [`openPostgresAuthStore`](/authentication/sql-auth-store), which makes its own tables.
 
 A session has two parts, and both must be saved and restored together. Losing either one breaks it:
 

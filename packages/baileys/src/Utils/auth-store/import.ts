@@ -27,42 +27,44 @@ const phoneNumberOf = (type: string, id: string) => {
 }
 
 /**
- * Leaves out what the store knows better. All accounts share the LIDs, so where the imported ones say something else,
- * the others keep theirs. What is saved under such a phone number would then move to the LID of someone else, so it is
- * left out too. The next message of that contact makes a new session.
+ * Saves the LIDs that the store doesn't know yet, and leaves out what it knows better. All accounts share the LIDs, so
+ * where the imported ones say something else, the store keeps its own. What is saved under such a phone number would
+ * then move to the LID of someone else, so it is left out too. The next message of that contact makes a new session.
  *
- * @returns what to save, and how many contacts have another LID here
+ * @returns the other records to save, the LIDs that hold now, and how many contacts have another LID here
  */
-export const withoutLidConflicts = async (sql: Sql, data: SignalDataSet) => {
-	const pairs = Object.entries(data['lid-mapping'] ?? {}).flatMap(([id, value]) => {
+export const importLids = async (sql: Sql, { 'lid-mapping': mapping, ...data }: SignalDataSet) => {
+	const pairs = Object.entries(mapping ?? {}).flatMap(([id, value]) => {
 		if (!value) return []
-		const [pn, lid] = id.endsWith(REVERSE) ? [value, id.slice(0, -REVERSE.length)] : [id, value]
-		return [{ id, value, pn, lid }]
+		return [id.endsWith(REVERSE) ? { pn: value, lid: id.slice(0, -REVERSE.length) } : { pn: id, lid: value }]
 	})
-	if (!pairs.length) return { kept: data, conflicts: 0 }
+	const lids: Record<string, string> = {}
+	if (!pairs.length) return { data, lids, conflicts: 0 }
 
-	const lids = sql.among('lid', [...new Set(pairs.map(({ lid }) => lid))])
-	const pns = sql.among('pn', [...new Set(pairs.map(({ pn }) => pn))])
+	// Another process can save LIDs at the same time. So this first adds what is missing, and then reads what holds. The
+	// order keeps two of them from waiting for each other.
+	const missing = pairs.map(({ lid, pn }) => [lid, pn]).sort(([a], [b]) => (a! < b! ? -1 : a === b ? 0 : 1))
+	await sql.insert('whatsmeow_lid_map', ['lid', 'pn'], missing, 'ON CONFLICT DO NOTHING')
+	const { condition, param } = sql.among('pn', [...new Set(pairs.map(({ pn }) => pn))])
 	const stored = (await sql.all(
-		`SELECT lid, pn FROM whatsmeow_lid_map WHERE ${lids.condition} OR ${pns.condition} ORDER BY lid` +
+		`SELECT lid, pn FROM whatsmeow_lid_map WHERE ${condition} ORDER BY lid` +
 			(sql.dialect === 'postgres' ? ' FOR UPDATE' : ''),
-		[lids.param, pns.param]
+		[param]
 	)) as { lid: string; pn: string }[]
 	const lidOf = new Map(stored.map(({ lid, pn }) => [pn, lid]))
-	const pnOf = new Map(stored.map(({ lid, pn }) => [lid, pn]))
-	const others = new Set(
-		pairs.filter(({ pn, lid }) => (lidOf.get(pn) ?? lid) !== lid || (pnOf.get(lid) ?? pn) !== pn).map(({ pn }) => pn)
-	)
-	if (!others.size) return { kept: data, conflicts: 0 }
-
-	const kept: SignalDataSet = {
-		...data,
-		'lid-mapping': Object.fromEntries(pairs.filter(({ pn }) => !others.has(pn)).map(({ id, value }) => [id, value]))
+	const others = new Set<string>()
+	for (const { pn, lid } of pairs) {
+		const known = lidOf.get(pn)
+		if (known === lid) lids[pn] = lid
+		// without a LID here, everything stays under the phone number until Baileys learns it
+		else if (known !== undefined) others.add(pn)
 	}
+
 	for (const type of ['session', 'identity-key', 'sender-key'] as const) {
+		if (!others.size) break
 		const records = Object.entries(data[type] ?? {}).filter(([id]) => !others.has(phoneNumberOf(type, id) ?? ''))
-		Object.assign(kept, { [type]: Object.fromEntries(records) })
+		Object.assign(data, { [type]: Object.fromEntries(records) })
 	}
 
-	return { kept, conflicts: others.size }
+	return { data, lids, conflicts: others.size }
 }

@@ -3,7 +3,7 @@ title: "Store de sessão próprio"
 description: "Guarde sessões em Postgres, MySQL ou em qualquer banco que várias máquinas compartilham."
 ---
 
-Escreva o seu próprio store quando várias máquinas compartilham as sessões, ou quando elas precisam ficar no banco que você já usa. Se um número fica em uma máquina só, o [`useSqliteAuthState`](/pt-BR/authentication/session-management#sessões-em-sqlite) já faz tudo isto. Para Postgres, o [`openWhatsmeowAuthStore`](/pt-BR/authentication/whatsmeow-database) faz o mesmo em tabelas dele.
+Escreva o seu próprio store quando várias máquinas compartilham as sessões, ou quando elas precisam ficar no banco que você já usa. Se um número fica em uma máquina só, o [`useSqliteAuthState`](/pt-BR/authentication/session-management#sessões-em-sqlite) já faz tudo isto. Para Postgres, use o [`openPostgresAuthStore`](/pt-BR/authentication/sql-auth-store), que cria as próprias tabelas.
 
 Uma sessão tem duas partes, e as duas precisam ser salvas e restauradas juntas. Perder qualquer uma quebra a sessão:
 

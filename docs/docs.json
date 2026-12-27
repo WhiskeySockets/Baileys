@@ -84,7 +84,7 @@
                           "authentication/pairing-code",
                           "concepts/connection",
                           "authentication/session-management",
-                          "authentication/whatsmeow-database",
+                          "authentication/sql-auth-store",
                           "authentication/custom-auth-store",
                           "concepts/socket-config"
                         ]
@@ -501,7 +501,7 @@
                           "pt-BR/authentication/pairing-code",
                           "pt-BR/concepts/connection",
                           "pt-BR/authentication/session-management",
-                          "pt-BR/authentication/whatsmeow-database",
+                          "pt-BR/authentication/sql-auth-store",
                           "pt-BR/authentication/custom-auth-store",
                           "pt-BR/concepts/socket-config"
                         ]

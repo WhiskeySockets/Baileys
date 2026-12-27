@@ -43,10 +43,10 @@ describe.each(DATABASES)('moving a bot to %s and back', (_, makeDatabase) => {
 		await bob.state.keys.set({ 'device-list': { '1': ['0'] } })
 		const before = await dump(database)
 		const [same, other] = [await makeOld('222'), await makeOld('333')]
-		await expect(store.importAccount('bob', other.state)).rejects.toThrow('an account with this ID')
-		await expect(store.importAccount('222:7@s.whatsapp.net', other.state)).rejects.toThrow('an account with this ID')
+		await expect(store.importAccount('bob', other.state)).rejects.toThrow('already has an account')
+		await expect(store.importAccount('222:7@s.whatsapp.net', other.state)).rejects.toThrow('already has an account')
 		// the same device with another login, which would delete the first one if the phone had just linked it
-		await expect(store.importAccount('new', same.state)).rejects.toThrow('an account with this JID')
+		await expect(store.importAccount('new', same.state)).rejects.toThrow('already has an account')
 		await expect(migrateAuthState({ from: other.state, to: bob.state })).rejects.toThrow('importAccount()')
 		expect(await dump(database)).toEqual(before)
 		await bob.state.keys.set({ 'device-list': { '1': ['0', '1'] } })
@@ -92,25 +92,78 @@ describe.each(DATABASES)('moving a bot to %s and back', (_, makeDatabase) => {
 	})
 
 	it.each([
-		['another LID for a number', { '444': '8444' }],
-		['another number for a LID', { '777': '9444' }]
-	])('leaves %s to the accounts that are here', async (_, known) => {
+		// 444.1 would have gone to the LID of someone else
+		['another LID for a number', { '444': '8444' }, ['888.1', '9444_1.2', '9666_1.1']],
+		['another number for a LID', { '777': '9444' }, ['444.1', '888.1', '9444_1.2', '9666_1.1']]
+	])('leaves %s to the accounts that are here', async (_, known, identities) => {
 		const bob = await store.account('bob')
 		pair(bob.state.creds, '333:7@s.whatsapp.net', '9333:7@lid')
 		await bob.state.keys.set({ 'lid-mapping': known })
+		await store.importAccount('carol', (await makeConflicting()).state)
+		await expectLids(known, identities)
+	})
+
+	const makeConflicting = async () => {
 		const old = await makeOld('222', { ...LIDS, '666': '9666', '9666_reverse': '666' })
 		await old.state.keys.set({
 			'identity-key': { '444.1': identity(), '9444_1.2': identity(), '666.1': identity(), '888.1': identity() }
 		})
-		await store.importAccount('carol', old.state)
+		return old
+	}
 
+	const expectLids = async (known: Record<string, string>, identities: string[]) => {
 		const ids: string[] = []
 		const { keys } = (await store.account('carol')).state
 		for await (const id of keys.listIds!('identity-key')) ids.push(id)
-		// 444.1 would have gone to the LID of someone else
-		expect(ids.sort()).toEqual(['888.1', '9444_1.2', '9666_1.1'])
-		const [[pn, lid]] = Object.entries(known) as [[string, string]]
-		expect(await keys.get('lid-mapping', ['444', pn, '666'])).toEqual({ [pn]: lid, '666': '9666' })
+		expect(ids.sort()).toEqual(identities)
+		const pns = ['444', '777', '666']
+		expect(await keys.get('lid-mapping', pns)).toEqual({ ...known, '666': '9666' })
+	}
+
+	describe('while another process saves', () => {
+		/** Runs something in another process just before the import does a statement. */
+		const importWith = async (
+			statement: string,
+			other: () => Promise<unknown>,
+			old: Awaited<ReturnType<typeof makeOld>>
+		) => {
+			let run: (() => Promise<unknown>) | undefined = other
+			const slow = await database.openWithHook(async (sql, when) => {
+				if (when !== 'before' || !run || !sql.startsWith(statement)) return
+				const now = run
+				run = undefined
+				await now()
+			})
+			try {
+				await slow.importAccount('carol', old.state)
+			} finally {
+				expect(run).toBeUndefined()
+				await slow.close()
+			}
+		}
+
+		it('the same device, keeps what was first', async () => {
+			if (database.dialect === 'sqlite') return
+			const [first, second] = [await makeOld(), await makeOld()]
+			await first.state.keys.set({ 'device-list': { '1': ['0'] } })
+			await expect(
+				importWith('INSERT INTO whatsmeow_device', () => store.importAccount('bob', first.state), second)
+			).rejects.toThrow('already has an account')
+			expect(await store.listAccounts()).toEqual([{ id: 'bob', jid: '222:7@s.whatsapp.net' }])
+			const { state } = await store.account('bob')
+			expect(await state.keys.get('device-list', ['1'])).toEqual({ '1': ['0'] })
+		})
+
+		it('another LID, keeps that one', async () => {
+			if (database.dialect === 'sqlite') return
+			const bob = await store.account('bob')
+			pair(bob.state.creds, '333:7@s.whatsapp.net', '9333:7@lid')
+			await bob.saveCreds()
+			const known = { '444': '8444' }
+			const save = async () => bob.state.keys.set({ 'lid-mapping': known })
+			await importWith('INSERT INTO whatsmeow_lid_map', save, await makeConflicting())
+			await expectLids(known, ['888.1', '9444_1.2', '9666_1.1'])
+		})
 	})
 
 	it('keeps a late group message across two sender keys from the single-account store', async () => {

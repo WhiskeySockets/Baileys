@@ -175,6 +175,10 @@ const deviceRow = (creds: AuthenticationCreds): DeviceRow => {
 	return { jid: creds.me!.id, identity, values }
 }
 
+/** Adds a device. Unlike `saveDevice` this fails if there is one with the JID, also if another process was faster. */
+export const addDevice = (sql: Sql, { jid, values }: DeviceRow) =>
+	sql.insert('whatsmeow_device', ['jid', ...COLUMNS], [[jid, ...values]], '')
+
 /** Saves the device of paired credentials. If the phone linked the same JID anew, everything of the old device goes. */
 export const saveDevice = async (sql: Sql, { jid, identity, values }: DeviceRow, accountId: string) => {
 	const [before] = await sql.all(

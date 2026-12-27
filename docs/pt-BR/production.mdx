@@ -14,7 +14,7 @@ Transparência: os mantenedores do Baileys Rajeh Taher ([@purpshell](https://git
 Uma pasta de arquivos (`useMultiFileAuthState`) é para desenvolvimento. Em produção, use uma destas opções:
 
 - **[`useSqliteAuthState`](/pt-BR/authentication/session-management#sessões-em-sqlite)**, para números que ficam em uma única máquina. Ele já vem com o Baileys e grava cada mudança em uma transação.
-- **[`openWhatsmeowAuthStore`](/pt-BR/authentication/whatsmeow-database)** com Postgres, quando várias máquinas compartilham as sessões. Ele recebe um pool do pacote `pg`, e o whatsmeow consegue abrir as mesmas contas.
+- **[`openSqliteAuthStore`](/pt-BR/authentication/sql-auth-store)**, para mais do que algumas contas em uma máquina, ou **[`openPostgresAuthStore`](/pt-BR/authentication/sql-auth-store#postgres)**, quando várias máquinas compartilham as sessões. Só um socket por vez pode usar uma conta, e o whatsmeow pode assumir como reserva.
 - **[Seu próprio store](/pt-BR/authentication/custom-auth-store)** em MySQL ou outro banco transacional, ou em tabelas próprias.
 
 Para sair da pasta sem parear de novo, [mova a sessão](/pt-BR/authentication/session-management#mover-uma-sessão-para-outro-store).

@@ -17,6 +17,7 @@ import type { AuthStore, AuthStoreState } from '../open-auth-store'
 import { isStorable } from '../use-sqlite-auth-state'
 import type { Sql, SqlDatabase, SqlValue } from './database'
 import {
+	addDevice,
 	addressOf,
 	catchUp,
 	credsFromDevice,
@@ -28,7 +29,7 @@ import {
 	saveDevice,
 	snapshotCreds
 } from './device'
-import { readAll, withoutLidConflicts } from './import'
+import { importLids, readAll } from './import'
 import { clearKeys, encodeKeys, type KeyOwner, listKeyIds, readKeys, type Save } from './keys'
 import { moveAllToLid } from './lid-rows'
 import { isOnlyOurs, prepareSchema } from './schema'
@@ -80,6 +81,9 @@ const RELEASED = ''
 const CREDS_RETRIES_MS = [250, 1000, 3000]
 
 const replacedError = (reason: string) => new Boom(reason, { statusCode: DisconnectReason.connectionReplaced })
+
+const takenError = () =>
+	new Error('This store already has an account with this ID, or this device. Delete it there to copy it again.')
 
 const storeClosedError = () => new Error('This auth store is closed')
 
@@ -693,45 +697,39 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			assertAccountId(id)
 			assertStoreOpen()
 			const account = snapshotCreds(creds)
-			const jid = account.device?.jid
-			if (!jid) throw new Error('This account is not paired yet, so there is nothing to copy')
-			const data = await readAll(keys)
+			const { device } = account
+			if (!device) throw new Error('This account is not paired yet, so there is nothing to copy')
+			const all = await readAll(keys)
 			assertStoreOpen()
-			const imported = await track(
-				opening.withLock({ namespace: 'account', id }, () =>
-					db.transaction(async sql => {
-						const row = await findRow(sql, id)
-						// nothing here may be replaced, unlike when the phone links a device anew
-						if (row?.jid || (await readDevice(sql, id))) {
-							throw new Error('This store already has an account with this ID. Delete it there to copy it again.')
-						}
+			const importing = db.transaction(async sql => {
+				const row = await findRow(sql, id)
+				// nothing here may be replaced, unlike when the phone links a device anew
+				if (row?.jid || (await readDevice(sql, id)) || (await readDevice(sql, device.jid))) throw takenError()
+				if (!row) {
+					await sql.insert(
+						'baileys_sql_accounts',
+						['id', 'jid', 'owner', 'next_pre_key_id', 'creds'],
+						[[id, null, RELEASED, 1, account.text]],
+						''
+					)
+				}
 
-						if (await readDevice(sql, jid)) {
-							throw new Error('This store already has an account with this JID. Delete it there to copy it again.')
-						}
-
-						if (!row) {
-							await sql.insert(
-								'baileys_sql_accounts',
-								['id', 'jid', 'owner', 'next_pre_key_id', 'creds'],
-								[[id, null, RELEASED, 1, account.text]],
-								''
-							)
-						}
-
-						await saveAccount(sql, id, row?.next_pre_key_id ?? 1, account)
-						const { kept, conflicts } = await withoutLidConflicts(sql, data)
-						const owner = ownerOf(jid, creds, { sessions: new Map(), senderKeys: new Set() })
-						await encodeKeys(owner, kept)?.(sql)
-						// nobody knows whether a member left since the last message
-						await forgetOwnSenderKeys(sql, owner)
-						await moveAllToLid(sql, owner, logger)
-						// someone can still be waiting for a phone to link this ID
-						await sql.run('UPDATE baileys_sql_accounts SET owner = ? WHERE id = ?', [RELEASED, id])
-						return { id, order: ++order, lids: kept['lid-mapping'], conflicts }
-					})
-				)
-			)
+				await addDevice(sql, device)
+				await saveAccount(sql, id, row?.next_pre_key_id ?? 1, account)
+				const { data, lids, conflicts } = await importLids(sql, all)
+				const owner = ownerOf(device.jid, creds, { sessions: new Map(), senderKeys: new Set() })
+				await encodeKeys(owner, data)?.(sql)
+				// nobody knows whether a member left since the last message
+				await forgetOwnSenderKeys(sql, owner)
+				await moveAllToLid(sql, owner, logger)
+				// someone can still be waiting for a phone to link this ID
+				await sql.run('UPDATE baileys_sql_accounts SET owner = ? WHERE id = ?', [RELEASED, id])
+				return { id, order: ++order, lids, conflicts }
+			})
+			const imported = await track(importing).catch(error => {
+				// Postgres noticed that another process was faster
+				throw (error as { code?: string }).code === '23505' ? takenError() : error
+			})
 			replaceWith(imported, 'This account was copied from another auth state')
 			tellLids(imported.lids)
 			if (imported.conflicts) {
