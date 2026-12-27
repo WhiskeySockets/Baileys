@@ -1,0 +1,52 @@
+---
+title: "Detectar e recusar chamadas"
+description: "Perceba chamadas recebidas, recuse-as e crie links de chamada, sem nenhum pacote extra."
+---
+
+O Baileys avisa sobre chamadas e pode recusá-las. Para atender ou fazer chamadas, use o pacote [`baileys-voip`](/pt-BR/calls/overview).
+
+## Recusar chamadas recebidas
+
+As chamadas chegam no evento `call`. Este handler recusa cada uma quando ela começa a tocar e diz a quem ligou por quê:
+
+```typescript
+sock.ev.on('call', async (calls) => {
+  for (const call of calls) {
+    if (call.status !== 'offer') continue
+
+    await sock.rejectCall(call.id, call.from)
+    await sock.sendMessage(call.from, { text: "I can't take calls here. Please write to me." })
+  }
+})
+```
+
+## Acompanhar uma chamada
+
+Cada mudança em uma chamada dispara o evento de novo com o mesmo `id`. Uma chamada começa com o status `offer` e termina com `accept`, `reject`, `timeout` ou `terminate`. Os outros valores são etapas intermediárias.
+
+| Campo | Significado |
+|---|---|
+| `id` | O ID da chamada |
+| `from` | Quem está ligando |
+| `callerPn` | O JID de número de telefone de quem liga, se for conhecido |
+| `chatId`, `isGroup`, `groupJid` | A que conversa a chamada pertence |
+| `isVideo` | Se é uma chamada de vídeo |
+| `date` | Quando aconteceu |
+| `offline` | `true` quando aconteceu enquanto este dispositivo estava offline |
+
+Os itens do seu registro de chamadas chegam à parte, em `call-log.sync`.
+
+## Criar um link de chamada
+
+`createCallLink` cria um link que qualquer pessoa pode abrir para entrar em uma chamada. Ele retorna o token do link, que vai depois de `CALL_VIDEO_PREFIX` ou `CALL_AUDIO_PREFIX`:
+
+```typescript
+import { CALL_VIDEO_PREFIX } from 'baileys'
+
+const token = await sock.createCallLink('video')
+if (!token) throw new Error('WhatsApp did not return a call link')
+
+await sock.sendMessage(jid, { text: `Join the call: ${CALL_VIDEO_PREFIX}${token}` })
+```
+
+Para marcar a chamada para mais tarde, passe o horário de início em segundos Unix no segundo argumento: `createCallLink('audio', { startTime })`. Para enviar um convite com link de chamada, use uma [mensagem de evento](/pt-BR/messaging/polls-and-events#enviar-um-evento).
