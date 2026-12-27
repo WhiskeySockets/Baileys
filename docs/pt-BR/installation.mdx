@@ -113,7 +113,19 @@ npm install sharp
 
 </CodeGroup>
 
-`sharp` é geralmente mais rápido para cargas de produção. `jimp` é uma implementação pura em JavaScript sem dependências nativas, o que facilita a instalação em ambientes restritos.
+`sharp` é geralmente mais rápido para cargas de produção. `jimp` é uma implementação pura em JavaScript sem dependências nativas, o que facilita a instalação em ambientes restritos. Junto com o `jimp`, um pequeno módulo WebAssembly que vem com o Baileys gera as miniaturas de JPEGs, porque é muito mais rápido. O `jimp` continua cuidando dos outros formatos e de todas as fotos de perfil.
+
+O módulo tem limites, para que uma única imagem não bloqueie seu bot por muito tempo. Um JPEG é enviado sem miniatura, largura e altura se:
+
+- ele tiver mais de 32 MB ou 100 megapixels. Para JPEGs progressivos, o limite é de cerca de 22 megapixels.
+- ele for extremamente comprido e estreito
+- a leitura dele levar mais de um segundo
+
+Esses limites não valem com o `sharp`. O `jimp` não os remove, porque o módulo continua lendo os JPEGs.
+
+O módulo gera miniaturas de até 320 pixels de largura. Se você definir `linkPreviewImageThumbnailWidth` com um valor maior, os JPEGs também precisam de `sharp` ou `jimp`.
+
+Se você empacota seu app com um bundler, deixe o `baileys` fora do pacote, marcando-o como externo. Senão o módulo não é encontrado, e os JPEGs também precisam de `sharp` ou `jimp`.
 
 O pacote padrão do `jimp` não decodifica WebP. Para gerar miniaturas ou atualizar fotos de perfil e de canais a partir de imagens WebP, use `sharp`.
 
@@ -141,7 +153,7 @@ Para gerar pré-visualizações ricas ao enviar URLs, instale `link-preview-js`:
 npm install link-preview-js
 ```
 
-Instale também `sharp` ou `jimp`, senão as pré-visualizações são enviadas sem imagem. Para imagens grandes, ative [`generateHighQualityLinkPreview`](/pt-BR/concepts/socket-config#generatehighqualitylinkpreview).
+Instale também `sharp` ou `jimp`, senão as pré-visualizações são enviadas sem imagem. JPEGs acima dos [limites](#miniaturas-de-imagens-e-figurinhas) também ficam de fora. Para imagens grandes, ative [`generateHighQualityLinkPreview`](/pt-BR/concepts/socket-config#generatehighqualitylinkpreview).
 
 ### Miniaturas de vídeo
 

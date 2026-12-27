@@ -54,6 +54,7 @@ import {
 	requestWithAgent,
 	requestWithDispatcher
 } from './http-request'
+import { makeJpegThumbnail } from './jpeg-thumbnail'
 import type { ILogger } from './logger'
 import { getImageProcessingLibrary } from './media-image'
 import { createFirstFrameSidecar, createScansSidecar, createStreamingSidecar } from './media-sidecar'
@@ -234,7 +235,8 @@ export const isAnimatedWebpFile = async (filePath: string) => {
 }
 
 /**
- * Makes a small JPEG of an image. Needs `sharp` or `jimp`.
+ * Makes a small JPEG of an image. Needs `sharp` or `jimp`. Without `sharp`, a module that comes with Baileys reads
+ * JPEGs, and `jimp` reads the other formats.
  *
  * @param bufferOrFilePath - the image
  * @param width - its new width, in pixels
@@ -245,6 +247,11 @@ export const extractImageThumb = async (bufferOrFilePath: Readable | Buffer | st
 	// This will have positive speed and performance impacts as well as minimizing RAM usage.
 	if (bufferOrFilePath instanceof Readable) {
 		bufferOrFilePath = await toBuffer(bufferOrFilePath)
+	}
+
+	const thumbnail = await makeJpegThumbnail(bufferOrFilePath, width)
+	if (thumbnail) {
+		return thumbnail
 	}
 
 	const lib = await getImageProcessingLibrary()

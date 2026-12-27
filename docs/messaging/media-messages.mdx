@@ -548,7 +548,7 @@ Baileys generates thumbnails automatically when optional peer dependencies are p
 | Document previews | `sharp` or `jimp` | `yarn add sharp` or `yarn add jimp` |
 | Videos           | `ffmpeg` (system) | Install via your package manager |
 
-Without these dependencies, thumbnails are omitted and messages still send successfully. Sticker packs are the exception: converting a sticker that is not WebP needs `sharp`.
+Without these dependencies, thumbnails are omitted and messages still send successfully. The same goes for very large JPEGs if `sharp` is not installed, see [the limits](/installation#image-and-sticker-thumbnails). Sticker packs are the exception: converting a sticker that is not WebP needs `sharp`.
 
 ## Downloading received media
 

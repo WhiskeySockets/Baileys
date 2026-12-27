@@ -113,7 +113,19 @@ npm install sharp
 
 </CodeGroup>
 
-`sharp` is generally faster for production workloads. `jimp` is a pure JavaScript implementation with no native bindings, which makes it easier to install in restricted environments.
+`sharp` is generally faster for production workloads. `jimp` is a pure JavaScript implementation with no native bindings, which makes it easier to install in restricted environments. Next to `jimp`, a small WebAssembly module that comes with Baileys makes the thumbnails of JPEGs, because it is much faster. `jimp` still handles the other formats and all profile pictures.
+
+The module has limits, so that a single picture can't block your bot for long. A JPEG is sent without a thumbnail, width and height if:
+
+- it is larger than 32 MB or 100 megapixels. For progressive JPEGs, the limit is about 22 megapixels.
+- it is extremely long and narrow
+- reading it takes longer than a second
+
+These limits don't apply with `sharp`. `jimp` doesn't lift them, because the module still reads the JPEGs.
+
+The module makes thumbnails up to 320 pixels wide. If you set `linkPreviewImageThumbnailWidth` higher, JPEGs need `sharp` or `jimp` too.
+
+If you bundle your app, keep `baileys` out of the bundle by marking it as external. Otherwise the module isn't found, and JPEGs need `sharp` or `jimp` too.
 
 The default `jimp` package does not decode WebP. Use `sharp` to generate thumbnails or update profile and newsletter pictures from WebP input.
 
@@ -141,7 +153,7 @@ To generate rich link previews when sending URLs, install `link-preview-js`:
 npm install link-preview-js
 ```
 
-Install `sharp` or `jimp` too, or previews are sent without an image. For large images, turn on [`generateHighQualityLinkPreview`](/concepts/socket-config#generatehighqualitylinkpreview).
+Install `sharp` or `jimp` too, or previews are sent without an image. JPEGs over the [limits](#image-and-sticker-thumbnails) are left out too. For large images, turn on [`generateHighQualityLinkPreview`](/concepts/socket-config#generatehighqualitylinkpreview).
 
 ### Video thumbnails
 

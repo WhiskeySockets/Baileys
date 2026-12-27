@@ -18,7 +18,16 @@ permissions:
   id-token: write
 
 jobs:
+  # The package contains a compiled file. It must be the one that its source gives.
+  thumbnail-module:
+    uses: ./.github/workflows/thumbnail-build.yml
+    permissions:
+      contents: read
+    with:
+      ref: refs/tags/${{ inputs.tag || github.ref_name }}
+
   publish-release:
+    needs: thumbnail-module
     runs-on: ubuntu-latest
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}

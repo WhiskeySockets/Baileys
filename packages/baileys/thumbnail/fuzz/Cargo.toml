@@ -1,0 +1,24 @@
+[package]
+name = "jpeg-thumbnail-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+# the same as in ../Cargo.toml
+jpeg-encoder = { version = "=0.7.1", default-features = false, features = ["std"] }
+libfuzzer-sys = "=0.4.13"
+zune-core = { version = "=0.5.6", features = ["std"] }
+zune-jpeg = { version = "=0.5.19", default-features = false, features = ["std", "scaled"] }
+
+[[bin]]
+name = "thumbnail"
+path = "fuzz_targets/thumbnail.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

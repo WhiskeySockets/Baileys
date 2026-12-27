@@ -1,0 +1,78 @@
+name: JPEG Thumbnail Module Build
+
+# packages/baileys/thumbnail/jpeg-thumbnail.wasm is committed, so that nobody
+# needs Rust to work on Baileys. This job builds it from source and fails if
+# the committed file differs by a single byte.
+#
+# After a change to the source, download the file this job built from its
+# artifacts and commit it. A build on another kind of machine works too, but
+# cargo puts its parts into another order there, so the bytes differ.
+
+on:
+  push:
+    branches:
+      - master
+      - develop
+    paths:
+      - 'packages/baileys/thumbnail/**'
+      - '.github/workflows/thumbnail-build.yml'
+  pull_request:
+    paths:
+      - 'packages/baileys/thumbnail/**'
+      - '.github/workflows/thumbnail-build.yml'
+
+  # publish-release.yml runs this for the tag before it publishes
+  workflow_call:
+    inputs:
+      ref:
+        description: 'What to check out, e.g. refs/tags/v7.2.1'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    defaults:
+      run:
+        working-directory: packages/baileys/thumbnail
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # empty for a push or a pull request, which stands for the commit that started it
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      # a tag from before this module has nothing to compare, and its release may still need to be finished
+      - name: Install Rust toolchain (pinned via rust-toolchain.toml)
+        if: hashFiles('packages/baileys/thumbnail/Cargo.toml') != ''
+        run: rustup show
+
+      - name: Check Rust formatting
+        if: hashFiles('packages/baileys/thumbnail/Cargo.toml') != ''
+        run: cargo fmt --check
+
+      - name: Lint Rust
+        if: hashFiles('packages/baileys/thumbnail/Cargo.toml') != ''
+        run: cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
+
+      - name: Build
+        if: hashFiles('packages/baileys/thumbnail/Cargo.toml') != ''
+        run: node build.mjs "$RUNNER_TEMP/jpeg-thumbnail.wasm"
+
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('packages/baileys/thumbnail/Cargo.toml') != ''
+        with:
+          name: jpeg-thumbnail
+          path: ${{ runner.temp }}/jpeg-thumbnail.wasm
+
+      - name: Compare with the committed file
+        if: hashFiles('packages/baileys/thumbnail/Cargo.toml') != ''
+        run: |
+          sha256sum jpeg-thumbnail.wasm "$RUNNER_TEMP/jpeg-thumbnail.wasm"
+          cmp jpeg-thumbnail.wasm "$RUNNER_TEMP/jpeg-thumbnail.wasm"

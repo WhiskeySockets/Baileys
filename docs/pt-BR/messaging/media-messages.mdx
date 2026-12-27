@@ -534,6 +534,8 @@ await sock.sendMessage(
 
 ## Geração de miniaturas
 
+O Baileys gera miniaturas automaticamente. A maioria dos tipos de mídia precisa de uma dependência opcional para isso:
+
 | Tipo de mídia | Dependência | Comando |
 | --- | --- | --- |
 | Imagens | `jimp` ou `sharp` | `yarn add jimp` / `yarn add sharp` |
@@ -541,7 +543,7 @@ await sock.sendMessage(
 | Prévias de documentos | `sharp` ou `jimp` | `yarn add sharp` / `yarn add jimp` |
 | Vídeos | `ffmpeg` (sistema) | Gerenciador de pacotes do SO |
 
-Sem essas dependências, as miniaturas ficam de fora e as mensagens continuam sendo enviadas. A exceção são os pacotes de figurinhas: converter uma figurinha que não é WebP precisa do `sharp`.
+Sem essas dependências, as miniaturas ficam de fora e as mensagens continuam sendo enviadas. O mesmo vale para JPEGs muito grandes se o `sharp` não estiver instalado, veja [os limites](/pt-BR/installation#miniaturas-de-imagens-e-figurinhas). A exceção são os pacotes de figurinhas: converter uma figurinha que não é WebP precisa do `sharp`.
 
 ## Baixando mídia recebida
 

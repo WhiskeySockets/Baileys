@@ -1,0 +1,24 @@
+[package]
+name = "jpeg-thumbnail"
+version = "0.0.0"
+description = "Makes a small JPEG of a JPEG. Baileys uses it as WebAssembly when sharp is not installed."
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# exact versions: the committed WebAssembly was tested with these
+[dependencies]
+jpeg-encoder = { version = "=0.7.1", default-features = false, features = ["std"] }
+zune-core = { version = "=0.5.6", features = ["std"] }
+zune-jpeg = { version = "=0.5.19", default-features = false, features = ["std", "scaled"] }
+
+[workspace]
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

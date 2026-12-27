@@ -31,6 +31,8 @@
     "lib/**/*.d.ts",
     "WAProto/index.js",
     "WAProto/index.d.ts",
+    "thumbnail/jpeg-thumbnail.wasm",
+    "thumbnail/THIRD_PARTY_LICENSES.md",
     "engine-requirements.js"
   ],
   "scripts": {
