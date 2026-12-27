@@ -614,6 +614,47 @@ describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 		expect(identities.map(({ identity }) => Buffer.from(identity))).toEqual([later])
 	})
 
+	it('leave a device only sessions of one identity when an account opens', async () => {
+		const alice = await openAccount(store, '111')
+		await alice.close()
+		const { session } = fixtureRows('whatsmeow_sessions')[0]!
+		// a chat and status messages, each the other way round, and only status messages under the phone number
+		for (const address of ['222:1', '9222_1:1_status', '222:2_status', '9222_1:2', '222:3_status']) {
+			await database.query('INSERT INTO whatsmeow_sessions (our_jid, their_id, session) VALUES ($1, $2, $3)', [
+				ALICE,
+				address,
+				session
+			])
+		}
+
+		const [byPn, byLid] = [Buffer.alloc(32, 1), Buffer.alloc(32, 2)]
+		for (const device of [1, 2, 3]) {
+			for (const [address, identity] of [
+				[`222:${device}`, byPn],
+				[`9222_1:${device}`, byLid]
+			]) {
+				await database.query('INSERT INTO whatsmeow_identity_keys (our_jid, their_id, identity) VALUES ($1, $2, $3)', [
+					ALICE,
+					address,
+					identity
+				])
+			}
+		}
+
+		await database.query("INSERT INTO whatsmeow_lid_map (lid, pn) VALUES ('9222', '222')")
+		await store.account('111')
+		const sessions = await database.query<{ id: string }>('SELECT their_id AS id FROM whatsmeow_sessions')
+		expect(sessions.map(({ id }) => id).sort()).toEqual(['9222_1:1', '9222_1:2', '9222_1:3_status'])
+		const identities = await database.query<{ id: string; identity: Uint8Array }>(
+			'SELECT their_id AS id, identity FROM whatsmeow_identity_keys ORDER BY their_id'
+		)
+		expect(identities.map(({ id, identity }) => [id, Buffer.from(identity)])).toEqual([
+			['9222_1:1', byPn],
+			['9222_1:2', byLid],
+			['9222_1:3', byPn]
+		])
+	})
+
 	it.each([
 		['alone', ['222:99'], '222:99'],
 		['next to one with it', ['222:99', '222_128:99'], '222_128:99']

@@ -120,7 +120,7 @@ await store.importAccount('alice', folder.state)
 const { state, saveCreds } = await store.account('alice')
 ```
 
-The account is copied completely or not at all, and the old one stays as it was. It throws if the store already has the name or the device. Keep the old files until the account works from the store, but never connect from them again: their encryption sessions are out of date.
+The account is copied completely or not at all, and the old one stays as it was. It throws if the store already has the name or the device. If the name is only waiting for a phone to link it, the copy takes its place and ends the socket that waits. Keep the old files until the account works from the store, but never connect from them again: their encryption sessions are out of date.
 
 All accounts share what is known about which phone number belongs to which LID. If the store has another LID for a contact, it keeps its own and doesn't copy the sessions under that phone number. It logs a warning with the number of those contacts, and their next message makes a new session.
 
@@ -141,6 +141,8 @@ await file.saveCreds()
 ```
 
 Open the copy with Baileys 7.3 or later. Older versions can't read its chats.
+
+The copy also has the pairs of phone numbers and LIDs that other accounts in the store have learned. Keep that in mind before you give it to someone else.
 
 ## Use whatsmeow as a fallback
 

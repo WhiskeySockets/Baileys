@@ -353,6 +353,28 @@ export function makeLibSignalRepository(
 			}
 
 			const taken = new Set(onlyNew ? routes.filter(isTaken).map(({ device }) => device) : [])
+			// Sessions only work with the identity they were made with. So of two different ones, only one goes on here,
+			// with all its sessions. Chats matter more than status messages, and otherwise the LID wins.
+			for (const { plain, hosted, target, device } of routes) {
+				if (taken.has(device)) continue
+				for (const alias of hosted ? [hosted, plain] : [plain]) {
+					const [identity, other] = [identities[alias], identities[target]]
+					if (!identity || !other || sameBytes(identity, other)) continue
+					const isLidKept = sessions[target]
+						? hasOpenSession(sessions[target]) || !hasOpenSession(sessions[alias])
+						: !!sessions[statusSessionId(target)] && !sessions[alias]
+					const dropped = isLidKept ? alias : target
+					if (sessions[alias] || sessions[statusSessionId(alias)]) seenDevices.add(device)
+					for (const id of [dropped, statusSessionId(dropped)]) {
+						if (sessions[id]) updates[id] = null
+						delete sessions[id]
+					}
+
+					delete identities[dropped]
+					if (isLidKept) identityUpdates[alias] = null
+				}
+			}
+
 			for (const { plain, hosted, target, device } of routes) {
 				if (taken.has(device)) continue
 				const plainSession = sessions[plain]

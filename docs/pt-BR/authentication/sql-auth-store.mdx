@@ -120,7 +120,7 @@ await store.importAccount('alice', folder.state)
 const { state, saveCreds } = await store.account('alice')
 ```
 
-A conta é copiada por inteiro ou não é copiada, e a antiga fica como estava. Se o store já tem o nome ou o aparelho, ele lança um erro. Guarde os arquivos antigos até a conta funcionar pelo store, mas nunca mais conecte por eles: as sessões de criptografia deles estão desatualizadas.
+A conta é copiada por inteiro ou não é copiada, e a antiga fica como estava. Se o store já tem o nome ou o aparelho, ele lança um erro. Se o nome só está esperando um telefone vinculá-lo, a cópia toma o lugar dele e encerra o socket que espera. Guarde os arquivos antigos até a conta funcionar pelo store, mas nunca mais conecte por eles: as sessões de criptografia deles estão desatualizadas.
 
 Todas as contas compartilham o que se sabe sobre qual número de telefone pertence a qual LID. Se o store tem outro LID para um contato, ele mantém o próprio e não copia as sessões desse número de telefone. Ele registra um aviso com a quantidade desses contatos, e a próxima mensagem deles cria uma sessão nova.
 
@@ -141,6 +141,8 @@ await file.saveCreds()
 ```
 
 Abra a cópia com o Baileys 7.3 ou mais recente. Versões mais antigas não conseguem ler as conversas dela.
+
+A cópia também tem os pares de números de telefone e LIDs que outras contas do store descobriram. Leve isso em conta antes de entregá-la a outra pessoa.
 
 ## Usar o whatsmeow como reserva
 

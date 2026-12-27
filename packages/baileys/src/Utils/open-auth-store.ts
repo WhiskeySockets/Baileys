@@ -57,6 +57,8 @@ export interface AuthStore {
 	 * Either all of it is saved, or nothing. Stop its socket first, and never connect from both. Keep the old files until
 	 * the account works from here.
 	 *
+	 * If the ID is only waiting for a phone to link it, the copy takes its place and the socket that waits is ended.
+	 *
 	 * Our own keys for groups are not copied. The next message to each group makes a new one.
 	 *
 	 * @param id - your name for the account in this store

@@ -82,6 +82,32 @@ it('a session that is archived and an identity without a session move too, and c
 	expect(store.lidLayout!.sessions.size).toBe(0)
 })
 
+it('only one of two identities goes on under the LID, with all its sessions', async () => {
+	const { records, repository, store } = openInMemory(true)
+	const [identity, other] = [randomBytes(33), randomBytes(33)]
+	await store.set({
+		session: {
+			// a chat under the phone number, and only status messages under the LID
+			'222.1': ANSWERED,
+			'9222_1.1_status': UNANSWERED,
+			// the other way round
+			'222.2_status': UNANSWERED,
+			'9222_1.2': ANSWERED,
+			// only status messages, only under the phone number
+			'222.3_status': UNANSWERED
+		},
+		'identity-key': Object.fromEntries(
+			['1', '2', '3'].flatMap(device => [
+				[`222.${device}`, identity],
+				[`9222_1.${device}`, other]
+			])
+		)
+	})
+	expect(await repository.migrateSession(PN, LID)).toEqual({ migrated: 2, skipped: 1, total: 3 })
+	expect(records.session).toEqual({ '9222_1.1': ANSWERED, '9222_1.2': ANSWERED, '9222_1.3_status': UNANSWERED })
+	expect(records['identity-key']).toEqual({ '9222_1.1': identity, '9222_1.2': other, '9222_1.3': identity })
+})
+
 describe('two sender keys of one member', () => {
 	const [state] = parseSenderKey(fixtureRows('whatsmeow_sender_keys')[0]!.sender_key).SenderKeyStates
 	const OTHER_KEY = Buffer.concat([Buffer.from([5]), randomBytes(32)]).toString('base64')
