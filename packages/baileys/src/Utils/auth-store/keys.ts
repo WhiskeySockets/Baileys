@@ -24,6 +24,7 @@ import { senderKeyFromGo, senderKeyToGo, sessionFromGo, sessionToGo } from './re
 
 /** The account whose keys are read or written. */
 export type KeyOwner = OwnDevice & {
+	dialect: Sql['dialect']
 	creds: SignalCreds
 	/** Its LID as in `creds.me`. */
 	lid?: string
@@ -35,7 +36,10 @@ export type KeyOwner = OwnDevice & {
 type KeyType = keyof SignalDataTypeMap
 type Found<T extends KeyType> = Map<string, SignalDataTypeMap[T]>
 type Changes<T extends KeyType> = [id: string, value: SignalDataTypeMap[T] | null][]
-type Save = (sql: Sql) => Promise<void>
+export type Save = ((sql: Sql) => Promise<void>) & {
+	/** Saves it in one statement, which also checks that the account still has this token. */
+	owned?: (sql: Sql, id: string, token: string) => Promise<boolean>
+}
 /** One page of IDs, and where the next one starts. */
 type Page = { ids: string[]; next?: SqlValue[] }
 
@@ -173,7 +177,11 @@ type Layout<T extends KeyType> = {
 const sharedTable = <T extends KeyType>(type: T, layout: Layout<T>): KeyTable<T> => {
 	const { table, account, keys, columns } = layout
 	const own = ownTable(type)
+	const names = [account, ...keys, ...columns]
 	const onConflict = `ON CONFLICT (${[account, ...keys].join(', ')}) DO UPDATE SET ${columns.map(name => `${name} = excluded.${name}`).join(', ')}`
+	const insert =
+		`INSERT INTO ${table} (${names.join(', ')}) SELECT ${names.map(() => '?').join(', ')} ` +
+		'FROM baileys_sql_accounts WHERE id = ? AND owner = ?'
 	return {
 		read: async (sql, owner, ids) => {
 			const wanted = new Map<string, SqlValue[]>()
@@ -228,7 +236,7 @@ const sharedTable = <T extends KeyType>(type: T, layout: Layout<T>): KeyTable<T>
 			}
 
 			const saveOthers = others.length ? own.encode(owner, others) : undefined
-			return async sql => {
+			const save: Save = async sql => {
 				await saveOthers?.(sql)
 				await layout.before?.(sql, owner, saved, removed)
 				if (keys.length === 1 && removed.length) {
@@ -245,12 +253,23 @@ const sharedTable = <T extends KeyType>(type: T, layout: Layout<T>): KeyTable<T>
 
 				await sql.insert(
 					table,
-					[account, ...keys, ...columns],
+					names,
 					saved.map(row => [owner.jid, ...row]),
 					onConflict
 				)
 				await layout.after?.(sql, owner, saved)
 			}
+
+			if (saved.length === 1 && !removed.length && !saveOthers && !layout.before && !layout.after) {
+				// A takeover must wait for the insert to finish. SQLite already holds the write lock.
+				save.owned = async (sql, id, token) => {
+					const lock = sql.dialect === 'postgres' ? ' FOR UPDATE' : ''
+					const rows = await sql.all(`${insert}${lock} ${onConflict} RETURNING 1`, [owner.jid, ...saved[0]!, id, token])
+					return rows.length === 1
+				}
+			}
+
+			return save
 		},
 		listIds: listBoth(
 			async (sql, { jid }, after) => {
@@ -695,6 +714,16 @@ const secretId = (parts: string[]) => parts.map(escapeIdPart).join('_')
 
 type SecretExtras = Omit<MessageSecretRecord, 'secret'>
 
+const secretConflict = 'ON CONFLICT (our_jid, chat_jid, sender_jid, message_id) DO UPDATE SET key = excluded.key'
+const saveSecretWithExtras =
+	'WITH saved AS (INSERT INTO whatsmeow_message_secrets (our_jid, chat_jid, sender_jid, message_id, key) ' +
+	'SELECT ?, ?, ?, ?, ? FROM baileys_sql_accounts WHERE id = ? AND owner = ? FOR UPDATE ' +
+	secretConflict +
+	' RETURNING our_jid) ' +
+	'INSERT INTO baileys_sql_keys (our_jid, type, id, value) ' +
+	"SELECT our_jid, 'message-secret', ?, ? FROM saved " +
+	'ON CONFLICT (our_jid, type, id) DO UPDATE SET value = excluded.value RETURNING 1'
+
 const messageSecret: KeyTable<'message-secret'> = {
 	read: async (sql, owner, ids) => {
 		const found: Found<'message-secret'> = new Map()
@@ -773,7 +802,7 @@ const messageSecret: KeyTable<'message-secret'> = {
 		}
 
 		const saveOwn = encodeOwn('message-secret', own)
-		return async sql => {
+		const save: Save = async sql => {
 			if (removed.length) {
 				// what is deleted must not be found under the other JID later
 				const others = await otherJids(
@@ -805,10 +834,23 @@ const messageSecret: KeyTable<'message-secret'> = {
 				'whatsmeow_message_secrets',
 				['our_jid', 'chat_jid', 'sender_jid', 'message_id', 'key'],
 				saved,
-				'ON CONFLICT (our_jid, chat_jid, sender_jid, message_id) DO UPDATE SET key = excluded.key'
+				secretConflict
 			)
 			await saveOwn(sql, jid)
 		}
+
+		// Postgres can feed the JID returned by the first insert straight into the second one.
+		// A lost account returns no JID, so neither half of the record is written.
+		if (owner.dialect === 'postgres' && saved.length === 1 && own.length === 1 && own[0]![1]) {
+			const [messageId, extras] = own[0]!
+			const text = JSON.stringify(extras, BufferJSON.replacer)
+			save.owned = async (sql, id, token) => {
+				const rows = await sql.all(saveSecretWithExtras, [...saved[0]!, id, token, messageId, text])
+				return rows.length === 1
+			}
+		}
+
+		return save
 	},
 	listIds: listBoth(
 		async (sql, { jid }, after) => {
@@ -950,7 +992,9 @@ export const encodeKeys = (owner: KeyOwner, data: SignalDataSet): Save | undefin
 	const saves: Save[] = []
 	for (const type of Object.keys(TABLES) as KeyType[]) {
 		// a missing value has always been skipped by the JSON-based stores
-		const changes = Object.entries(data[type] ?? {}).filter(([, value]) => value !== undefined)
+		const records = data[type]
+		if (!records) continue
+		const changes = Object.entries(records).filter(([, value]) => value !== undefined)
 		if (!changes.length) continue
 		if (!changes.every(([id]) => isStorable(id))) {
 			throw new Error(`The ID of a ${type} record has a NUL character or broken Unicode`)
@@ -959,7 +1003,7 @@ export const encodeKeys = (owner: KeyOwner, data: SignalDataSet): Save | undefin
 		saves.push((TABLES[type] as KeyTable<KeyType>).encode(owner, changes as Changes<KeyType>))
 	}
 
-	if (!saves.length) return undefined
+	if (saves.length < 2) return saves[0]
 	return async sql => {
 		for (const save of saves) await save(sql)
 	}

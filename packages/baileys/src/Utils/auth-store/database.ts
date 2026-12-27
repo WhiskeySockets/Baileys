@@ -18,8 +18,8 @@ export interface Sql {
 
 export interface SqlDatabase {
 	readonly dialect: Sql['dialect']
-	/** Reads. Statements may see changes that others commit in between. */
-	read<T>(work: (sql: Sql) => Promise<T>): Promise<T>
+	/** Each statement is a transaction of its own. They may see changes that others commit in between. */
+	autocommit<T>(work: (sql: Sql) => Promise<T>): Promise<T>
 	/** Reads everything as it was at one moment. This also works in a database that can only be read. */
 	snapshot<T>(work: (sql: Sql) => Promise<T>): Promise<T>
 	/** Saves everything `work` does, or nothing if it throws. After a deadlock, `work` runs again. */
@@ -85,8 +85,17 @@ export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 			prepare(text).run(...bind(params))
 		},
 		insert: async (table, columns, rows, onConflict) => {
-			const statement = prepare(`${insertInto(table, columns)}${placeholders(columns)} ${onConflict}`)
-			for (const row of rows) statement.run(...bind(row))
+			if (!rows.length) return
+			const prefix = insertInto(table, columns)
+			const row = placeholders(columns)
+			// Powers of two bound the statement cache. Even SQLite builds with a limit of 999 parameters fit a batch.
+			for (let start = 0; start < rows.length; ) {
+				const size = 2 ** Math.floor(Math.log2(Math.min(rows.length - start, 999 / columns.length)))
+				const values = size === 1 ? row : Array(size).fill(row).join(', ')
+				const params = size === 1 ? rows[start]! : rows.slice(start, start + size).flat()
+				prepare(`${prefix}${values} ${onConflict}`).run(...bind(params))
+				start += size
+			}
 		},
 		// JSON has no bytes. Comparing them as text can't use an index, but all lists of bytes are short.
 		among: (column, values) => ({
@@ -119,7 +128,7 @@ export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 
 	return {
 		dialect: 'sqlite',
-		read: work => inOrder(() => work(sql)),
+		autocommit: work => inOrder(() => work(sql)),
 		snapshot: work => runBetween('BEGIN', work),
 		transaction: work => runBetween('BEGIN IMMEDIATE', work),
 		close: () => inOrder(async () => db.close())
@@ -222,7 +231,7 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger): SqlDa
 
 	return {
 		dialect: 'postgres',
-		read: work => withClient(client => work(sqlOn(client))),
+		autocommit: work => withClient(client => work(sqlOn(client))),
 		snapshot: work => runBetween('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', work),
 		transaction: async work => {
 			for (let attempt = 1; ; attempt++) {

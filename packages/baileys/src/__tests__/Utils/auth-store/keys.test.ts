@@ -257,6 +257,14 @@ describe.each(ALL_DATABASES)('keys in %s', (_, makeDatabase) => {
 		expect(Object.entries(found).sort()).toEqual(ids.map(id => [id, [id]]).sort())
 	})
 
+	it('rolls back earlier batches when the last pre-key is invalid', async () => {
+		const key = Curve.generateKeyPair()
+		const preKeys = Object.fromEntries(Array.from({ length: 1_001 }, (_, i) => [String(i + 1), key]))
+		preKeys['1001'] = { ...key, private: Buffer.alloc(31) }
+		await expect(keys.set({ 'pre-key': preKeys })).rejects.toMatchObject({ message: expect.any(String) })
+		expect(await database.query('SELECT key_id FROM whatsmeow_pre_keys')).toEqual([])
+	})
+
 	it('cannot be saved before there is a device they belong to', async () => {
 		const { state } = await store.account('new')
 		await expect(state.keys.set({ 'device-list': { '222': ['0'] } })).rejects.toThrow('after the account was paired')

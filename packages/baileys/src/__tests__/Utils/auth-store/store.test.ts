@@ -458,6 +458,32 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		expect([state.creds.me!.name || undefined, state.creds.accountSyncCounter]).toEqual(before)
 	})
 
+	it('updates the device only when one of its columns changes', async () => {
+		const account = await openPaired(await open())
+		const version = async () => {
+			if (current.database.dialect === 'postgres') {
+				return current.database.query('SELECT xmin::text AS version FROM whatsmeow_device')
+			}
+
+			return current.database.query('SELECT COUNT(*) AS version FROM updates')
+		}
+
+		if (current.database.dialect === 'sqlite') {
+			await current.database.query('CREATE TABLE updates (jid TEXT)')
+			await current.database.query(
+				'CREATE TRIGGER device_update AFTER UPDATE ON whatsmeow_device BEGIN INSERT INTO updates VALUES (NEW.jid); END'
+			)
+		}
+
+		const before = await version()
+		account.state.creds.accountSyncCounter = 3
+		await account.saveCreds()
+		expect(await version()).toEqual(before)
+		account.state.creds.me!.name = 'New name'
+		await account.saveCreds()
+		expect(await version()).not.toEqual(before)
+	})
+
 	it('keep unpaired credentials until the pairing is done', async () => {
 		const store = await open()
 		const { state, saveCreds } = await store.account('new')
@@ -615,6 +641,33 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 			expect(await second.state.keys.get('device-list', ['1', '2'])).toEqual({ '1': ['0'], '2': ['0'] })
 		})
 
+		it('a session upsert checks the owner in the same statement, even after another process takes over', async () => {
+			const [store, other] = [await open(), await open()]
+			const { state } = await openPaired(store)
+			const first = sessionFromGo(fixtureRows('whatsmeow_sessions')[0]!.session)
+			const later = sessionFromGo(fixtureRows('whatsmeow_sessions')[1]!.session)
+			const save = (value: typeof first) => state.keys.set({ session: { '9222_1.7': value } })
+			await save(first)
+			await other.account('alice')
+			const before = await dump(current.database)
+			await expect(save(later)).rejects.toMatchObject(REPLACED)
+			expect(await dump(current.database)).toEqual(before)
+		})
+
+		it('saves a message secret and its timestamps together only for the current owner', async () => {
+			const [store, other] = [await open(), await open()]
+			const { state } = await openPaired(store)
+			const id = 'group@g.us_9222@lid_M1'
+			const first = { secret: randomBytes(32), timestampS: 100, expiresAtS: 200 }
+			const next = { secret: randomBytes(32), timestampS: 300, expiresAtS: 400 }
+			await state.keys.set({ 'message-secret': { [id]: first } })
+			const current = await other.account('alice')
+			await expect(state.keys.set({ 'message-secret': { [id]: next } })).rejects.toMatchObject(REPLACED)
+			expect(await current.state.keys.get('message-secret', [id])).toEqual({ [id]: first })
+			await current.state.keys.set({ 'message-secret': { [id]: next } })
+			expect(await current.state.keys.get('message-secret', [id])).toEqual({ [id]: next })
+		})
+
 		it('a second socket replaces the first, and makes new group keys', async () => {
 			const store = await open()
 			const { state } = await openPaired(store)
@@ -723,6 +776,105 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		for (const call of [store.account(id), store.deleteAccount(id)]) {
 			await expect(call).rejects.toThrow('account ID must be')
 		}
+	})
+
+	it('keeps a read between two session saves in order', async () => {
+		const { state } = await openPaired(await open())
+		const id = '9222_1.7'
+		const [one, two] = fixtureRows('whatsmeow_sessions').map(row => sessionFromGo(row.session))
+		const first = state.keys.set({ session: { [id]: one! } })
+		const reading = state.keys.get('session', [id])
+		const second = state.keys.set({ session: { [id]: two! } })
+		await Promise.all([first, second])
+		expect((await reading)[id]).toEqual(one)
+		expect((await state.keys.get('session', [id]))[id]).toEqual(two)
+	})
+
+	it('saves concurrent sessions together and reports success only after commit', async () => {
+		const order: string[] = []
+		const store = await openWithHook((sql, when) => {
+			if (when === 'after' && sql === 'COMMIT') order.push('commit')
+		})
+		const { state } = await openPaired(store)
+		const record = sessionFromGo(fixtureRows('whatsmeow_sessions')[0]!.session)
+		order.length = 0
+		await Promise.all(
+			['9222_1.7', '9333_1.8'].map(async id => {
+				await state.keys.set({ session: { [id]: record } })
+				order.push('saved')
+			})
+		)
+		expect(order).toEqual(['commit', 'saved', 'saved'])
+	})
+
+	it('keeps the other account’s session when one owner in a SQLite commit was replaced', async () => {
+		if (current.database.dialect !== 'sqlite') return
+		let commits = 0
+		const store = await openWithHook((sql, when) => {
+			if (when === 'after' && sql === 'COMMIT') commits++
+		})
+		const alice = await openPaired(store)
+		const bob = await openPaired(store, 'bob', '555:1@s.whatsapp.net', '9555:1@lid')
+		await (await open()).account('alice')
+		const record = sessionFromGo(fixtureRows('whatsmeow_sessions')[0]!.session)
+		commits = 0
+		const [first, second] = await Promise.allSettled([
+			alice.state.keys.set({ session: { '9222_1.7': record } }),
+			bob.state.keys.set({ session: { '9333_1.8': record } })
+		])
+		expect(first).toMatchObject({ status: 'rejected', reason: REPLACED })
+		expect(second.status).toBe('fulfilled')
+		expect(commits).toBe(1)
+		expect(await current.database.query('SELECT their_id FROM whatsmeow_sessions')).toEqual([{ their_id: '9333_1:8' }])
+	})
+
+	it('isolates a failed session save from others queued with it', async () => {
+		let inserts = 0
+		const store = await openWithHook((sql, when) => {
+			if (when === 'before' && sql.startsWith('INSERT INTO whatsmeow_sessions') && ++inserts === 2) {
+				throw new Error('second session failed')
+			}
+		})
+		const { state } = await openPaired(store)
+		const record = sessionFromGo(fixtureRows('whatsmeow_sessions')[0]!.session)
+		const ids = ['9222_1.7', '9333_1.8', '9444_1.9']
+		const results = await Promise.allSettled(ids.map(id => state.keys.set({ session: { [id]: record } })))
+		expect(results.map(result => result.status)).toEqual(['fulfilled', 'rejected', 'fulfilled'])
+		expect(Object.keys(await state.keys.get('session', ids)).sort()).toEqual([ids[0], ids[2]])
+	})
+
+	it('makes new group keys after a session could not be saved, even if it closes at once', async () => {
+		let isFailing = false
+		const store = await openWithHook((sql, when) => {
+			if (isFailing && when === 'before' && sql.startsWith('INSERT INTO whatsmeow_sessions')) throw new Error('full')
+		})
+		const { state, close } = await openPaired(store)
+		await state.keys.set({ 'sender-key-memory': { 'group@g.us': { '9222:7@lid': true } } })
+		isFailing = true
+		const record = sessionFromGo(fixtureRows('whatsmeow_sessions')[0]!.session)
+		const saving = state.keys.set({ session: { '9222_1.7': record } })
+		const [saved, closed] = await Promise.allSettled([saving, close()])
+		expect([saved.status, closed.status]).toEqual(['rejected', 'fulfilled'])
+		expect(await current.database.query("SELECT id FROM baileys_sql_keys WHERE type = 'sender-key-memory'")).toEqual([])
+	})
+
+	it('never retries a group of session saves after losing the commit reply', async () => {
+		let lost = false
+		let inserts = 0
+		const store = await openWithHook((sql, when) => {
+			if (when !== 'after') return
+			if (sql.startsWith('INSERT INTO whatsmeow_sessions')) inserts++
+			if (lost && sql === 'COMMIT') throw new Error('no answer')
+		})
+		const { state } = await openPaired(store)
+		const record = sessionFromGo(fixtureRows('whatsmeow_sessions')[0]!.session)
+		lost = true
+		const ids = ['9222_1.7', '9333_1.8']
+		const results = await Promise.allSettled(ids.map(id => state.keys.set({ session: { [id]: record } })))
+		lost = false
+		expect(results.map(result => result.status)).toEqual(['rejected', 'rejected'])
+		expect(inserts).toBe(2)
+		expect(Object.keys(await state.keys.get('session', ids)).sort()).toEqual(ids)
 	})
 
 	it('save in the order they were asked to', async () => {

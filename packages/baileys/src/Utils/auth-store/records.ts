@@ -209,16 +209,26 @@ class Fields {
 	}
 
 	all(field: number) {
-		return this.fields.flatMap(({ field: id, value }) => (id === field && typeof value !== 'number' ? [value] : []))
+		const values: Uint8Array[] = []
+		for (const { field: id, value } of this.fields) {
+			if (id === field && typeof value !== 'number') values.push(value)
+		}
+
+		return values
 	}
 
 	bytes(field: number) {
-		return this.all(field).pop()
+		for (let i = this.fields.length - 1; i >= 0; i--) {
+			const { field: id, value } = this.fields[i]!
+			if (id === field && typeof value !== 'number') return value
+		}
 	}
 
 	number(field: number) {
-		const found = this.fields.filter(({ field: id, value }) => id === field && typeof value === 'number').pop()
-		return found?.value as number | undefined
+		for (let i = this.fields.length - 1; i >= 0; i--) {
+			const { field: id, value } = this.fields[i]!
+			if (id === field && typeof value === 'number') return value
+		}
 	}
 
 	key(field: number, length = 32) {

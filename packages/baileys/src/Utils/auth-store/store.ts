@@ -29,7 +29,7 @@ import {
 	snapshotCreds
 } from './device'
 import { readAll, withoutLidConflicts } from './import'
-import { clearKeys, encodeKeys, type KeyOwner, listKeyIds, readKeys } from './keys'
+import { clearKeys, encodeKeys, type KeyOwner, listKeyIds, readKeys, type Save } from './keys'
 import { moveAllToLid } from './lid-rows'
 import { isOnlyOurs, prepareSchema } from './schema'
 
@@ -69,6 +69,8 @@ type Handle = {
 	failure?: unknown
 	/** Runs after everything that was started before. */
 	inOrder<T>(work: () => Promise<T>): Promise<T>
+	/** The same for a key that one statement can save. Those that are started together share a transaction. */
+	upsert(write: Upsert['write'], onFailure: Upsert['onFailure']): Promise<boolean>
 }
 
 /** In the row instead of a token when an account was closed with everything saved, or never opened. */
@@ -104,13 +106,84 @@ const findRow = async (sql: Sql, id: string, lock = true): Promise<AccountRow | 
 const readDevice = async (sql: Sql, jid: string) =>
 	(await sql.all('SELECT * FROM whatsmeow_device WHERE jid = ?', [jid]))[0]
 
-const makeQueue = () => {
+/** One key that is saved by one statement. */
+type Upsert = {
+	/** Gives false if someone else has the account by now, and saves nothing then. */
+	write: (sql: Sql) => Promise<boolean>
+	/** Runs before anything that was started later. */
+	onFailure: () => void
+	saved?: boolean
+	failure?: { error: unknown }
+}
+
+/** Saves some keys in one transaction. If one of them fails, the others are saved without it. */
+const saveTogether = async (db: SqlDatabase, changes: Upsert[]) => {
+	const first = changes[0]!
+	if (changes.length === 1) {
+		first.saved = await db.autocommit(first.write)
+		return
+	}
+
+	let executing: Upsert | undefined
+	try {
+		await db.transaction(async sql => {
+			for (const change of changes) {
+				executing = change
+				change.saved = await change.write(sql)
+				executing = undefined
+			}
+		})
+	} catch (error) {
+		// after a statement failed nothing is saved, but after a COMMIT without an answer nobody knows
+		if (!executing) throw error
+		executing.failure = { error }
+		for (const change of changes) {
+			if (change === executing) continue
+			try {
+				change.saved = await db.autocommit(change.write)
+			} catch (error) {
+				change.failure = { error }
+			}
+		}
+	}
+}
+
+const makeQueue = (db: SqlDatabase) => {
 	let last: Promise<unknown> = Promise.resolve()
+	let pending: { changes: Upsert[]; done: Promise<void> } | undefined
+	const inOrder = <T>(work: () => Promise<T>): Promise<T> => {
+		pending = undefined
+		const result = last.then(work)
+		last = result.catch(() => {})
+		return result
+	}
+
 	return {
-		inOrder: <T>(work: () => Promise<T>): Promise<T> => {
-			const result = last.then(work)
-			last = result.catch(() => {})
-			return result
+		inOrder,
+		// The sessions of all devices that get a message change at almost the same time, but each in its own call. So
+		// this waits until no promise callback is left to run. Whatever else is started in between ends the group.
+		upsert: async (write: Upsert['write'], onFailure: Upsert['onFailure']) => {
+			if (!pending) {
+				const changes: Upsert[] = []
+				const done = inOrder(async () => {
+					await new Promise<void>(resolve => process.nextTick(resolve))
+					if (pending?.changes === changes) pending = undefined
+					try {
+						await saveTogether(db, changes)
+					} catch (error) {
+						for (const change of changes) change.failure = { error }
+					}
+
+					for (const { failure, onFailure } of changes) if (failure) onFailure()
+				})
+				pending = { changes, done }
+			}
+
+			const change: Upsert = { write, onFailure }
+			pending.changes.push(change)
+			await pending.done
+			if (change.failure) throw change.failure.error
+			return change.saved === true
 		}
 	}
 }
@@ -141,6 +214,8 @@ const forgetOwnSenderKeys = async (sql: Sql, { jid, lid }: Pick<KeyOwner, 'jid' 
 export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<AuthStore> => {
 	const { hasKyberState } = await prepareSchema(db)
 	const opening = makeLockManager()
+	// a file has one writer anyway, so all accounts can share its transactions
+	const sqliteQueue = db.dialect === 'sqlite' ? makeQueue(db) : undefined
 	/** The handles that can write, by the ID of the row. */
 	const open = new Map<string, Handle>()
 	// An open by JID and one by name take different local locks. Record their order while the row is still
@@ -176,6 +251,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 	}
 
 	const ownerOf = (jid: string, creds: AuthenticationCreds, layout: LidLayout): KeyOwner => ({
+		dialect: db.dialect,
 		jid,
 		address: addressOf(jid),
 		creds,
@@ -213,17 +289,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		storedNextId: number,
 		{ text, nextPreKeyId, device }: SavedCreds
 	) => {
-		if (device) {
-			const [other] = await sql.all(
-				'SELECT d.identity_key FROM baileys_sql_accounts a JOIN whatsmeow_device d ON d.jid = a.jid WHERE a.jid = ? AND a.id <> ?',
-				[device.jid, id]
-			)
-			if (other && Buffer.from(other.identity_key as Uint8Array).equals(device.identity)) {
-				throw new Error('This device is already in the database, under another account ID')
-			}
-
-			await saveDevice(sql, device, id)
-		}
+		if (device) await saveDevice(sql, device, id)
 
 		await sql.run('UPDATE baileys_sql_accounts SET jid = ?, creds = ?, next_pre_key_id = ? WHERE id = ?', [
 			device?.jid ?? null,
@@ -323,15 +389,12 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 					claim.mustReset = false
 				}
 
-				return db.read(sql => work(sql, owner))
+				return db.autocommit(sql => work(sql, owner))
 			})
 		}
 
 		/** With `lids`, all accounts that are open here learn what was saved. */
-		const write = async (
-			work: (owner: KeyOwner) => ((sql: Sql) => Promise<void>) | undefined,
-			lids?: SignalDataSet['lid-mapping']
-		) => {
+		const write = async (work: (owner: KeyOwner) => Save | undefined, lids?: SignalDataSet['lid-mapping']) => {
 			assertUsable()
 			if (handle.isReadOnly) throw readOnlyError()
 			// or a socket behind a wrapper without `claim` could go on next to the one that has the account
@@ -356,22 +419,37 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			}
 
 			if (!save) return
-			await handle.inOrder(async () => {
-				try {
-					await change(handle, async (sql, row) => {
-						if (account && row.jid !== jid) await saveAccount(sql, row.id, row.next_pre_key_id, account)
-						await reset(sql)
-						await save(sql)
-					})
-				} catch (error) {
-					handle.hasLostChanges = true
+			const { owned } = save
+			if (owned && !account && !claim?.mustReset) {
+				const isSaved = await handle.upsert(
+					sql => owned(sql, handle.id, handle.token),
+					() => (handle.hasLostChanges = true)
+				)
+				if (!isSaved) {
+					const error =
+						handle.claim.error ?? replacedError('Another process or socket has this account, or it was deleted')
+					refuse(handle, error)
 					throw error
 				}
+			} else {
+				await handle.inOrder(async () => {
+					try {
+						await change(handle, async (sql, row) => {
+							if (account && row.jid !== jid) await saveAccount(sql, row.id, row.next_pre_key_id, account)
+							await reset(sql)
+							await save(sql)
+						})
+					} catch (error) {
+						handle.hasLostChanges = true
+						throw error
+					}
 
-				if (claim) claim.mustReset = false
-				handle.jid = jid
-				handle.owner = owner
-			})
+					if (claim) claim.mustReset = false
+					handle.jid = jid
+					handle.owner = owner
+				})
+			}
+
 			tellLids(lids)
 		}
 
@@ -567,7 +645,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 					})
 					const handle: Handle = {
 						...loaded,
-						...makeQueue(),
+						...(sqliteQueue ?? makeQueue(db)),
 						token: token ?? '',
 						isReadOnly: readOnly,
 						credsSaves: new Set(),
@@ -666,7 +744,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		listAccounts: async () => {
 			assertStoreOpen()
 			const rows = await track(
-				db.read(sql =>
+				db.autocommit(sql =>
 					sql.all(
 						'SELECT COALESCE(a.id, d.jid) AS id, d.jid AS jid FROM whatsmeow_device d LEFT JOIN baileys_sql_accounts a ON a.jid = d.jid ' +
 							'UNION ALL SELECT id, NULL FROM baileys_sql_accounts WHERE jid IS NULL ORDER BY id'
