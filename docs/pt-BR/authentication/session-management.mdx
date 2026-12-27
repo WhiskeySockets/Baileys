@@ -269,7 +269,7 @@ async function connectToWhatsApp() {
       } else {
         // Reconnect at once after pairing (515, restartRequired) and when a connection drops that was open for 10 seconds.
         // Wait longer each time after anything else, so a server error does not cause a reconnect loop.
-        const wasOpen = Date.now() - openedAt > 10_000
+        const wasOpen = Date.now() - openedAt >= 10_000
         failures = wasOpen || statusCode === DisconnectReason.restartRequired ? 0 : failures + 1
         setTimeout(connectToWhatsApp, failures && Math.min(500 * 2 ** failures, 30_000))
       }
