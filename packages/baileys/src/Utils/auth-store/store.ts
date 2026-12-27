@@ -82,11 +82,11 @@ const assertAccountId = (id: string) => {
 
 const forUpdate = (sql: Sql) => (sql.dialect === 'postgres' ? ' FOR UPDATE' : '')
 
-/** The row of an account, by its name or by the JID of its device. On Postgres nobody else can change it meanwhile. */
-const findRow = async (sql: Sql, id: string): Promise<AccountRow | undefined> => {
+/** The row of an account, by its name or by the JID of its device. Writers lock it until commit. */
+const findRow = async (sql: Sql, id: string, lock = true): Promise<AccountRow | undefined> => {
 	const rows = await sql.all(
 		'SELECT id, jid, owner, next_pre_key_id, creds FROM baileys_sql_accounts WHERE id = ? OR jid = ? ORDER BY id' +
-			forUpdate(sql),
+			(lock ? forUpdate(sql) : ''),
 		[id, id]
 	)
 	return (rows.find(row => row.id === id) ?? rows[0]) as AccountRow | undefined
@@ -219,7 +219,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 
 	/** Reads an account. With a token, it is taken over from whoever had it, and made ready for Baileys. */
 	const load = async (sql: Sql, id: string, token: string | undefined) => {
-		let row = await findRow(sql, id)
+		let row = await findRow(sql, id, !!token)
 		const device = await readDevice(sql, row?.jid ?? id)
 		if (!row && !device && id.includes('@')) {
 			throw new Error('There is no such device in the database. To pair a new one, choose an ID without `@`.')

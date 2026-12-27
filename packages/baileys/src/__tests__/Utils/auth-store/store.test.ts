@@ -6,7 +6,7 @@ import { DisconnectReason, type SignalDataSet, type SignalKeyStore } from '../..
 import { senderKeyFromGo, sessionFromGo } from '../../../Utils/auth-store/records'
 import { addTransactionCapability, makeCacheableSignalKeyStore } from '../../../Utils/auth-utils'
 import { Curve } from '../../../Utils/crypto'
-import type { AuthStore } from '../../../Utils/open-auth-store'
+import { type AuthStore, openAuthStore } from '../../../Utils/open-auth-store'
 import {
 	ALL_DATABASES,
 	DATABASES,
@@ -329,6 +329,33 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 			expect(await again.listAccounts()).toEqual([{ id: 'alice', jid: JID }])
 			await again.close()
 		}
+	})
+
+	it('can be copied from a read-only Postgres database', async () => {
+		if (current.database.dialect !== 'postgres') return
+		const store = await open()
+		const owner = await openPaired(store)
+		await devices(owner.state.keys)
+		const { Pool } = (await import('pg')).default
+		const pool = new Pool({
+			connectionString: current.database.address,
+			options: '-c default_transaction_read_only=on'
+		})
+		try {
+			const reader = await openAuthStore({ postgres: pool, logger: silent })
+			try {
+				const copy = await reader.account('alice', { readOnly: true })
+				expect(copy.state.creds.me?.id).toBe(JID)
+				expect(await copy.state.keys.get('device-list', ['1'])).toEqual({ '1': ['0'] })
+				await expect(reader.account('alice')).rejects.toMatchObject({ code: '25006' })
+			} finally {
+				await reader.close()
+			}
+		} finally {
+			await pool.end()
+		}
+
+		await owner.saveCreds()
 	})
 
 	it('keep what whatsmeow has no column for', async () => {
