@@ -196,6 +196,45 @@ describe('messages that waited for a reconnect', () => {
 		}
 	})
 
+	it('are still held together when a buffered function ends that started in an earlier part', async () => {
+		const { sock, decrypted, receive, teardown } = await setup(1)
+		const seen: number[] = []
+		sock.ev.on('messages.upsert', ({ messages }) => seen.push(messages.length))
+		let finish = () => {}
+
+		const running = sock.ev.createBufferedFunction(() => new Promise<void>(resolve => (finish = resolve)))()
+		try {
+			receive(250)
+			await until(() => decrypted.length === 250)
+			expect(seen).toEqual([200])
+			finish()
+			await running
+			await new Promise(resolve => setTimeout(resolve, 150))
+			expect(seen).toEqual([200])
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('do not start a buffer when the app ended it', async () => {
+		const { sock, ws, teardown } = await setup(1)
+		let receipts = 0
+		sock.ev.on('messages.update', updates => (receipts += updates.length))
+		try {
+			sock.ev.flush()
+			for (let i = 0; i < 200; i++) {
+				const attrs = { id: `ID${i}`, from: '99900012@lid', t: '1700000000', offline: '0' }
+				ws.emit('CB:receipt', { tag: 'receipt', attrs } satisfies BinaryNode)
+			}
+
+			await until(() => receipts === 200)
+			await new Promise(resolve => setTimeout(resolve, 20))
+			expect(sock.ev.isBuffering()).toBe(false)
+		} finally {
+			await teardown()
+		}
+	})
+
 	it.each([1, 2, 3, 5, 10, 22, 30, 45, 60])(
 		'reach the app before the close when the connection drops after %i turns of the event loop',
 		async turns => {
