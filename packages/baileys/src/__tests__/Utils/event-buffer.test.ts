@@ -342,6 +342,57 @@ describe('event-buffer', () => {
 
 			expect(history[0]!.chats[0]!.pinned).toBeUndefined()
 		})
+
+		describe('after their chat was deleted', () => {
+			const collectChats = () => {
+				const { ev, ...events } = collect()
+				const deletes: string[][] = []
+				ev.on('chats.delete', ids => deletes.push(ids))
+				ev.buffer()
+				ev.emit('chats.delete', [CHAT])
+				return { ev, ...events, deletes }
+			}
+
+			it('do not cancel the deletion while they wait', () => {
+				const { ev, history, updates, deletes } = collectChats()
+				ev.emit('chats.update', [waitForChat({ id: CHAT, muteEndTime: 7 })])
+				ev.flush()
+				expect(deletes).toEqual([[CHAT]])
+				expect(updates).toEqual([])
+
+				ev.buffer()
+				ev.emit('messaging-history.set', historyChat({}))
+				ev.flush()
+				expect(history[0]!.chats[0]!.muteEndTime).toBe(7)
+				expect(deletes).toHaveLength(1)
+			})
+
+			it('do not cancel the deletion when they are outdated', () => {
+				const { ev, updates, deletes } = collectChats()
+				ev.emit('chats.update', [{ id: CHAT, archived: true, conditional: () => false }])
+				ev.flush()
+				expect(deletes).toEqual([[CHAT]])
+				expect(updates).toEqual([])
+			})
+
+			it.each(['before', 'after'])('keep a chat that comes again %s them', when => {
+				const { ev, history, deletes } = collectChats()
+				if (when === 'before') ev.emit('messaging-history.set', historyChat({}))
+				ev.emit('chats.update', [waitForChat({ id: CHAT, muteEndTime: 7 })])
+				if (when === 'after') ev.emit('messaging-history.set', historyChat({}))
+				ev.flush()
+				expect(history[0]!.chats[0]!.muteEndTime).toBe(7)
+				expect(deletes).toEqual([])
+			})
+
+			it('still give way to a live update', () => {
+				const { ev, updates, deletes } = collectChats()
+				ev.emit('chats.update', [{ id: CHAT, conversationTimestamp: 10 }])
+				ev.flush()
+				expect(updates).toEqual([[{ id: CHAT, conversationTimestamp: 10 }]])
+				expect(deletes).toEqual([])
+			})
+		})
 	})
 
 	describe('messaging-history.set pastParticipants buffering', () => {
