@@ -603,46 +603,50 @@ describe('messages that waited for a reconnect', () => {
 		}
 	})
 
-	it.each([true, false])('do not make a live channel post get lost with the connection, behind one: %s', async isBehind => {
-		const { sock, ws, connect, receive, teardown } = await setup(1)
-		const seen: string[] = []
-		let isClosed = false
-		sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
-		sock.ev.on('connection.update', ({ connection }) => (isClosed ||= connection === 'close'))
-		let letGo = () => {}
-		const isOver = new Promise<void>(resolve => (letGo = resolve))
-		let isHeld = false
-		const { decryptMessage } = sock.signalRepository
-		sock.signalRepository.decryptMessage = async args => {
-			isHeld = true
-			await isOver
-			return decryptMessage(args)
-		}
+	it.each([true, false])(
+		'do not make a live channel post get lost with the connection, behind one: %s',
+		async isBehind => {
+			const { sock, ws, connect, receive, teardown } = await setup(1)
+			const seen: string[] = []
+			let isClosed = false
+			sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
+			sock.ev.on('connection.update', ({ connection }) => (isClosed ||= connection === 'close'))
+			let letGo = () => {}
 
-		const receivePost = (id: string, attrs: BinaryNode['attrs']) =>
-			ws.emit('CB:message', {
-				tag: 'message',
-				attrs: { id, server_id: '1', from: '120363000000000001@newsletter', type: 'text', t: '1700000000', ...attrs },
-				content: [{ tag: 'plaintext', attrs: {}, content: proto.Message.encode({ conversation: id }).finish() }]
-			} satisfies BinaryNode)
+			const isOver = new Promise<void>(resolve => (letGo = resolve))
+			let isHeld = false
+			const { decryptMessage } = sock.signalRepository
+			sock.signalRepository.decryptMessage = async args => {
+				isHeld = true
+				await isOver
+				return decryptMessage(args)
+			}
 
-		try {
-			receive(1)
-			await until(() => isHeld)
-			if (isBehind) receivePost('OLDER', { offline: '0' })
-			receivePost('LIVE', {})
-			ws.drop()
-			letGo()
-			await until(() => isClosed)
-			await connect()
-			const posts = () => seen.filter(id => !id.startsWith('ID')).sort()
-			await until(() => posts().length === (isBehind ? 2 : 1))
-			expect(posts()).toEqual(isBehind ? ['LIVE', 'OLDER'] : ['LIVE'])
-		} finally {
-			letGo()
-			await teardown()
+			const receivePost = (id: string, attrs: BinaryNode['attrs']) =>
+				ws.emit('CB:message', {
+					tag: 'message',
+					attrs: { id, server_id: '1', from: '120363000000000001@newsletter', type: 'text', t: '1700000000', ...attrs },
+					content: [{ tag: 'plaintext', attrs: {}, content: proto.Message.encode({ conversation: id }).finish() }]
+				} satisfies BinaryNode)
+
+			try {
+				receive(1)
+				await until(() => isHeld)
+				if (isBehind) receivePost('OLDER', { offline: '0' })
+				receivePost('LIVE', {})
+				ws.drop()
+				letGo()
+				await until(() => isClosed)
+				await connect()
+				const posts = () => seen.filter(id => !id.startsWith('ID')).sort()
+				await until(() => posts().length === (isBehind ? 2 : 1))
+				expect(posts()).toEqual(isBehind ? ['LIVE', 'OLDER'] : ['LIVE'])
+			} finally {
+				letGo()
+				await teardown()
+			}
 		}
-	})
+	)
 
 	it.each(['drops', 'is ended'])(
 		'and live ones behind them are left to the server when the connection %s',
@@ -682,6 +686,7 @@ describe('messages that waited for a reconnect', () => {
 		// The first message can't be read, and its retry receipt takes until the next connection is open. The end of the
 		// connection doesn't wait for that, but the messages behind it in the chat do
 		let letGo = () => {}
+
 		let isHeld = false
 		const isOpenAgain = new Promise<void>(resolve => (letGo = resolve))
 		const { decryptMessage } = sock.signalRepository
