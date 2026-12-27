@@ -11,6 +11,7 @@ import {
 	STATUS_EXPIRY_SECONDS,
 	WA_DEFAULT_EPHEMERAL
 } from '../Defaults'
+import { sessionReaderOf } from '../Signal/libsignal'
 import type {
 	AnyMessageContent,
 	AuthenticationCreds,
@@ -125,6 +126,7 @@ import {
 	SCHEDULED_MESSAGE_RETENTION_SECONDS,
 	sentScheduledMessageCacheKey
 } from '../Utils/scheduled-messages'
+import { SESSIONS_PER_READ, takeSessionReadTurn } from '../Utils/session-read-turns'
 import {
 	isRegularUser,
 	issueTcTokenIfNeeded,
@@ -878,8 +880,9 @@ export const makeMessagesSocket = (
 				if (newLids.length) {
 					try {
 						const lidsToRefresh: string[] = []
+						const withSession = joinedLids && (await findSessions(newLids.map(({ lid }) => lid)))
 						for (const { lid, pn } of newLids) {
-							if (!joinedLids || (await signalRepository.validateSession(lid)).exists) {
+							if (!joinedLids || withSession?.has(lid)) {
 								lidsToRefresh.push(lid)
 							} else {
 								// Skip only the duplicate preflight. The send resolves the current mapping
@@ -891,6 +894,7 @@ export const makeMessagesSocket = (
 
 						if (lidsToRefresh.length) await assertSessions(lidsToRefresh, true)
 					} catch (err) {
+						if (isConnectionClosed(err)) throw err
 						logger.warn({ err, count: newLids.length }, 'failed to assert sessions for newly mapped LIDs')
 					}
 				}
@@ -902,6 +906,7 @@ export const makeMessagesSocket = (
 					try {
 						await assertSessions(knownLids)
 					} catch (err) {
+						if (isConnectionClosed(err)) throw err
 						logger.warn({ err, count: knownLids.length }, 'failed to assert sessions for known LIDs')
 					}
 				}
@@ -1026,6 +1031,24 @@ export const makeMessagesSocket = (
 			]
 		})
 
+	let endedConnections = 0
+	registerConnectionEndHandler(() => void endedConnections++)
+
+	/**
+	 * Setting up sessions pauses in between, and the app can close or clear its key store when the connection ends. The
+	 * check this returns throws from then on, also when there is a new connection already.
+	 */
+	const watchConnection = () => {
+		const ended = endedConnections
+		return () => {
+			if (endedConnections === ended && sock.ws.isOpen) return
+			throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
+		}
+	}
+
+	const isConnectionClosed = (err: unknown) =>
+		err instanceof Boom && err.output.statusCode === DisconnectReason.connectionClosed
+
 	/** Lets the next send refresh the rosters of refused companions in its normal batched USync query. */
 	const forgetRefusedRosters = async (wireJids: string[], mapped: LIDMapping[], response?: BinaryNode) => {
 		const keys = refusedCompanionRosters(wireJids, mapped, response)
@@ -1064,6 +1087,56 @@ export const makeMessagesSocket = (
 		}
 	}
 
+	const isPhoneNumber = (jid: string) => !!isPnUser(jid) || !!isHostedPnUser(jid)
+
+	const deviceOf = (jid: string) => {
+		const { user, device = 0 } = jidDecode(jid)!
+		return `${user}:${device}`
+	}
+
+	const lookUpLids = async (jids: string[], options?: { useUSync?: boolean }) =>
+		(await signalRepository.lidMapping.getLIDsForPNs(jids.filter(isPhoneNumber), options)) || []
+
+	const lidsByDevice = (mapped: LIDMapping[]) => new Map(mapped.map(({ pn, lid }) => [deviceOf(pn), lid]))
+
+	/**
+	 * `undefined` where each device must be checked on its own: by an app's own `validateSession`, and in a transaction,
+	 * which keeps what it has read, so there every session is read as late as possible.
+	 */
+	const getSessionReader = () => (authState.keys.isInTransaction?.() ? undefined : sessionReaderOf(signalRepository))
+
+	/**
+	 * Which of these devices have a session. WAWebManageE2ESessionsJob reads them together too.
+	 *
+	 * @param addressOf - the JID a session is stored under, or `undefined` when that can't be told now
+	 */
+	const findSessions = async (jids: string[], addressOf: (jid: string) => string | undefined = jid => jid) => {
+		const found = new Set<string>()
+		const readSessions = getSessionReader()
+		// a bot has neither a phone number nor a LID
+		const isRead = (jid: string) => !!readSessions && (isPhoneNumber(jid) || !!isLidUser(jid) || !!isHostedLidUser(jid))
+		const checkConnection = watchConnection()
+		const read = jids.filter(isRead)
+		for (let i = 0; i < read.length; i += SESSIONS_PER_READ) {
+			const part = read.slice(i, i + SESSIONS_PER_READ).filter(addressOf)
+			const turn = await takeSessionReadTurn(part.length)
+			try {
+				// the app can have closed its key store by now
+				if (turn.waited) checkConnection()
+				const exists = await readSessions!(part.map(jid => addressOf(jid)!))
+				part.forEach((jid, index) => exists[index] && found.add(jid))
+			} finally {
+				turn.done()
+			}
+		}
+
+		for (const jid of jids) {
+			if (!isRead(jid) && (await signalRepository.validateSession(jid)).exists) found.add(jid)
+		}
+
+		return found
+	}
+
 	const assertSessions = (jids: string[], force?: boolean) => ensureSessions(jids, force)
 
 	/**
@@ -1079,24 +1152,24 @@ export const makeMessagesSocket = (
 		logger.debug({ jids }, 'assertSessions call with jids')
 
 		const checked = force ? [] : uniqueJids.filter(jid => joinedLids?.get(jid) !== 'fetch')
-		// At the same time, because a session that is not in memory can take the key store a while. In a transaction the
-		// reads take turns anyway.
-		const validations = await mapYielding(checked, jid => signalRepository.validateSession(jid), {
-			concurrency: authState.keys.isInTransaction?.() ? 1 : undefined
-		})
-		const withSession = new Set(checked.filter((_, i) => validations[i]!.exists))
+		let mapped: LIDMapping[] | undefined
+		let known = new Map<string, string>()
+		// without a reader, each check looks up its own LID
+		if (checked.length && getSessionReader()) {
+			mapped = await lookUpLids(uniqueJids).catch(() => undefined)
+			known = lidsByDevice(mapped ?? (await lookUpLids(checked, { useUSync: false }).catch(() => [])))
+		}
+
+		const withSession = await findSessions(checked, jid =>
+			isPhoneNumber(jid) ? (known.get(deviceOf(jid)) ?? (mapped && jid)) : jid
+		)
 		const jidsRequiringFetch = uniqueJids.filter(jid => !withSession.has(jid))
 
 		if (jidsRequiringFetch.length) {
 			// LID if mapped, otherwise original
-			const pns = jidsRequiringFetch.filter(jid => !!isPnUser(jid) || !!isHostedPnUser(jid))
-			const deviceOf = (jid: string) => {
-				const { user, device = 0 } = jidDecode(jid)!
-				return `${user}:${device}`
-			}
-
-			const mapped = (await signalRepository.lidMapping.getLIDsForPNs(pns)) || []
-			const lidByPnDevice = new Map(mapped.map(({ pn, lid }) => [deviceOf(pn), lid]))
+			const pns = jidsRequiringFetch.filter(isPhoneNumber)
+			mapped ??= await lookUpLids(pns)
+			const lidByPnDevice = lidsByDevice(mapped)
 			const wireJids = [
 				...jidsRequiringFetch.filter(jid => !!isLidUser(jid) || !!isHostedLidUser(jid) || !!isJidMetaAI(jid)),
 				...pns.map(pn => lidByPnDevice.get(deviceOf(pn)) ?? pn)
@@ -1138,13 +1211,14 @@ export const makeMessagesSocket = (
 	 * some devices (a removed companion still in the device cache gets an <error> in its <user>). Like
 	 * WAWebSendMsgCreateFanoutStanza, which logs a failed ensureE2ESessions and goes on, devices left without a
 	 * session fail to encrypt and are dropped from the fan-out. Returns the fetch error, so a send that then
-	 * reaches no device fails with it.
+	 * reaches no device fails with it. When the connection has ended, the send can't go out and fails right away.
 	 */
 	const assertSessionsForSend = async (jids: string[], joinedLids: JoinedLids = new Map()) => {
 		try {
 			await ensureSessions(jids, false, joinedLids)
 			return undefined
 		} catch (err) {
+			if (isConnectionClosed(err) || !sock.ws.isOpen) throw err
 			logger.warn({ err, count: jids.length }, 'could not fetch every session, sending to the devices that have one')
 			return err
 		}
@@ -3514,7 +3588,7 @@ export const makeMessagesSocket = (
 		}
 
 		const chat = jidNormalizedUser(jid)
-		const parentChats = [key.remoteJid, key.remoteJidAlt].filter(Boolean).map(parent => jidNormalizedUser(parent!))
+		const parentChats = [key.remoteJid, key.remoteJidAlt].filter(Boolean).map(parent => jidNormalizedUser(parent))
 		if (parentChats.includes(chat)) {
 			return
 		}

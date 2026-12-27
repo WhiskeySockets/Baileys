@@ -337,16 +337,20 @@ describe('key query of the first message to a contact', () => {
 		}
 	})
 
-	it.each([NEW_PN, NEW_LID])('reads each session once per step when sending to %s', async contact => {
+	it.each([
+		// the lookup tells us its LID, which is checked for a session first
+		[NEW_PN, 10],
+		[NEW_LID, 9]
+	])('reads each session once per step when sending to %s', async (contact, reads) => {
 		const { sock, send, sessionReads } = makeHarness()
 		try {
 			const devices = await send(contact)
 			const first = sessionReads()
 			await send(contact)
-			// Check availability, set up under lock, then encrypt. Repeat sends skip setup.
+			// Check availability of all together, set up each under lock, then encrypt. Repeat sends skip setup.
 			expect(devices).toHaveLength(4)
-			expect(sessionReads() - first).toBe(8)
-			expect(first).toBe(12)
+			expect(sessionReads() - first).toBe(5)
+			expect(first).toBe(reads)
 		} finally {
 			await sock.end(undefined)
 		}
