@@ -266,8 +266,8 @@ function cacheKeys(store: SignalKeyStore, logger?: ILogger, _cache?: CacheStore,
 						const claimed = store.claim!(onReplaced)
 						if (!_cache) return cacheKeys(claimed, logger)
 						// Someone else can have changed the records since this cache was filled, and the socket before this one can
-						// still be writing to it. So this one uses names of its own, and what is there now only takes up space.
-						void (async () => _cache.flushAll())().catch(err => logger?.debug({ err }, 'could not empty the cache'))
+						// still be writing to it. So this one uses names of its own. The others stay, as to empty the cache now could
+						// also remove what this one saves meanwhile, and what other accounts have in it.
 						return cacheKeys(claimed, logger, _cache, `${randomUUID()}.`)
 					}
 				}

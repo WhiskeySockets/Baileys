@@ -152,8 +152,8 @@ Se uma biblioteca tiver um problema, pare-a e inicie a outra com o mesmo banco. 
 
 ### Do Baileys para o whatsmeow
 
-1. Feche o socket, a conta e o store. Se o processo caiu, confira se ele não está mais rodando.
-2. Descubra o JID da conta com `listAccounts()`.
+1. Descubra o JID da conta com `listAccounts()`.
+2. Feche o socket, a conta e o store. Se o processo caiu, confira se ele não está mais rodando.
 3. Carregue o aparelho em Go. Faça isso toda vez que voltar do Baileys: um aparelho que o Go carregou antes tem chaves desatualizadas em memória.
 
 ```go

@@ -573,6 +573,79 @@ describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 		expect(await keys.get('tctoken', ['9222@lid'])).toEqual({ '9222@lid': token('20') })
 	})
 
+	it('move a session together with its identity when an account opens', async () => {
+		const alice = await openAccount(store, '111')
+		const { bob } = await startChat(alice)
+		await alice.close()
+		const readIdentities = () =>
+			database.query<{ id: string; identity: Uint8Array }>(
+				'SELECT their_id AS id, identity FROM whatsmeow_identity_keys ORDER BY their_id'
+			)
+		const { identity } = (await readIdentities())[0]!
+		await database.query('INSERT INTO whatsmeow_identity_keys (our_jid, their_id, identity) VALUES ($1, $2, $3)', [
+			ALICE,
+			'9222_1:7',
+			Buffer.alloc(32, 7)
+		])
+		await database.query("INSERT INTO whatsmeow_lid_map (lid, pn) VALUES ('9222', '222')")
+		const again = await openAccount(store, '111')
+		const [moved, ...others] = await readIdentities()
+		expect(others).toEqual([])
+		expect([moved!.id, Buffer.from(moved!.identity)]).toEqual(['9222_1:7', Buffer.from(identity)])
+		expect(await again.decrypt(BOB.lid, await bob.encrypt(ALICE, 'three'))).toBe('three')
+	})
+
+	it('keep the session under the LID with its identity when an account opens', async () => {
+		const alice = await openAccount(store, '111')
+		await startChat(alice)
+		await alice.close()
+		const later = Buffer.alloc(32, 7)
+		await database.query(
+			"INSERT INTO whatsmeow_sessions (our_jid, their_id, session) SELECT our_jid, '9222_1:7', session FROM whatsmeow_sessions"
+		)
+		await database.query('INSERT INTO whatsmeow_identity_keys (our_jid, their_id, identity) VALUES ($1, $2, $3)', [
+			ALICE,
+			'9222_1:7',
+			later
+		])
+		await database.query("INSERT INTO whatsmeow_lid_map (lid, pn) VALUES ('9222', '222')")
+		await openAccount(store, '111')
+		const identities = await database.query<{ identity: Uint8Array }>('SELECT identity FROM whatsmeow_identity_keys')
+		expect(identities.map(({ identity }) => Buffer.from(identity))).toEqual([later])
+	})
+
+	it.each([
+		['alone', ['222:99'], '222:99'],
+		['next to one with it', ['222:99', '222_128:99'], '222_128:99']
+	])('find device 99 without the mark of a hosted one, %s', async (_, addresses, expected) => {
+		const alice = await openAccount(store, '111')
+		await alice.close()
+		const identities = new Map(addresses.map((address, i) => [address, Buffer.alloc(32, i + 1)]))
+		const { session } = fixtureRows('whatsmeow_sessions')[0]!
+		for (const [address, identity] of identities) {
+			await database.query('INSERT INTO whatsmeow_sessions (our_jid, their_id, session) VALUES ($1, $2, $3)', [
+				ALICE,
+				address,
+				session
+			])
+			await database.query('INSERT INTO whatsmeow_identity_keys (our_jid, their_id, identity) VALUES ($1, $2, $3)', [
+				ALICE,
+				address,
+				identity
+			])
+		}
+
+		await database.query("INSERT INTO whatsmeow_lid_map (lid, pn) VALUES ('9222', '222')")
+		const { state } = await store.account('111')
+		expect(Object.keys(await state.keys.get('session', ['9222_129.99']))).toHaveLength(1)
+		const rows = await database.query<{ id: string; identity: Uint8Array }>(
+			'SELECT their_id AS id, identity FROM whatsmeow_identity_keys'
+		)
+		expect(rows.map(({ id, identity }) => [id, Buffer.from(identity)])).toEqual([
+			['9222_129:99', identities.get(expected)]
+		])
+	})
+
 	it('are read when an account opens, and its rows are moved then', async () => {
 		const { raw } = await openAccount(store, '111')
 		// the socket is gone, and a script goes on with the state

@@ -394,7 +394,8 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 					claim.mustReset = false
 				}
 
-				return db.autocommit(sql => work(sql, owner))
+				// Some records are in several tables. Only a reader without the account can see the owner change them meanwhile.
+				return handle.isReadOnly ? db.snapshot(sql => work(sql, owner)) : db.autocommit(sql => work(sql, owner))
 			})
 		}
 

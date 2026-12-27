@@ -381,6 +381,38 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		await owner.saveCreds()
 	})
 
+	it('are read as they were at one moment, also while their owner goes on', async () => {
+		// on SQLite one process does all of this in order
+		if (current.database.dialect !== 'postgres') return
+		const { state } = await openPaired(await open())
+		const save = (version: number) =>
+			state.keys.set({
+				'app-state-sync-version': {
+					regular: {
+						version,
+						hash: Buffer.alloc(128, version),
+						indexValueMap: { [Buffer.alloc(32).toString('base64')]: { valueMac: Buffer.alloc(32, version) } }
+					}
+				}
+			})
+		await save(1)
+		let saves = 0
+		const reader = await current.database.openWithHook(async (sql, when) => {
+			if (when !== 'before' || saves || !sql.includes('FROM whatsmeow_app_state_mutation_macs')) return
+			saves++
+			await save(2)
+		})
+		try {
+			const copy = await reader.account('alice', { readOnly: true })
+			const { regular } = await copy.state.keys.get('app-state-sync-version', ['regular'])
+			expect(saves).toBe(1)
+			expect(regular!.version).toBe(1)
+			expect(Object.values(regular!.indexValueMap)).toEqual([{ valueMac: Buffer.alloc(32, 1) }])
+		} finally {
+			await reader.close()
+		}
+	})
+
 	it('keep what whatsmeow has no column for', async () => {
 		const store = await open()
 		const account = await openPaired(store)

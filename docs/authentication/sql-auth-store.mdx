@@ -152,8 +152,8 @@ If one library has a problem, stop it and start the other one with the same data
 
 ### From Baileys to whatsmeow
 
-1. Close the socket, the account and the store. If the process crashed, make sure that it is gone.
-2. Find the JID of the account with `listAccounts()`.
+1. Find the JID of the account with `listAccounts()`.
+2. Close the socket, the account and the store. If the process crashed, make sure that it is gone.
 3. Load the device in Go. Do this every time you come back from Baileys: a device that Go loaded before has outdated keys in memory.
 
 ```go

@@ -39,17 +39,14 @@ describe('a store with claim()', () => {
 		expect(await own.get('lid-mapping', ['1'])).toEqual({ '1': 'after' })
 	})
 
-	it.each(['get', 'set'] as const)('empties a cache of the app before the first %s', async first => {
+	it.each(['get', 'set'] as const)('ignores what a cache of the app has at the first %s, but keeps it', async first => {
 		const { store, records } = makeStore()
 		const entries = new Map<string, unknown>()
 		const cache: CacheStore = {
 			get: <T>(key: string) => entries.get(key) as T,
 			set: (key, value) => void entries.set(key, value),
 			del: key => void entries.delete(key),
-			flushAll: async () => {
-				await new Promise(resolve => setTimeout(resolve, 5))
-				entries.clear()
-			}
+			flushAll: () => entries.clear()
 		}
 		const cached = makeCacheableSignalKeyStore({ ...store, claim: () => store }, silent, cache)
 		await cached.set({ 'lid-mapping': { '1': 'before' } })
@@ -61,6 +58,8 @@ describe('a store with claim()', () => {
 			'1': 'after',
 			'2': first === 'set' ? 'other' : undefined
 		})
+		// another account can use the same cache
+		expect([...entries.values()]).toContain('before')
 	})
 
 	it('does not see what the socket before it still writes to a cache of the app', async () => {
@@ -84,7 +83,6 @@ describe('a store with claim()', () => {
 		records.clear()
 		write()
 		await saving
-		expect(entries.size).toBe(1)
 		expect(await next.get('sender-key-memory', ['group'])).toEqual({})
 	})
 

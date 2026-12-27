@@ -71,6 +71,9 @@ const MOVES = 500
 /**
  * Moves the rows of some addresses to the LID. Other accounts can save LIDs at any time, so the ones to use are read
  * once, by the caller: only what was copied may be deleted.
+ *
+ * @param movedSessions - gets the addresses whose session is now the one under the LID. Identity keys follow it, as a
+ * session only works with the identity it was made with.
  */
 const moveRows = async (
 	sql: Sql,
@@ -78,14 +81,22 @@ const moveRows = async (
 	{ name, column, others }: Table,
 	found: Map<string, string[]>,
 	lids: Map<string, string>,
+	movedSessions: Set<string>,
 	logger: ILogger
 ) => {
+	const isSenderKeys = name === SENDER_KEYS.name
 	const targets = new Map<string, string>()
 	for (const [pn, lid] of lids) {
-		for (const address of found.get(pn) ?? []) {
+		// device 99 can have a row as a hosted device and one without that, and then the first one counts
+		const isHosted = (address: string) => Number(address.startsWith(`${pn}_128:`))
+		for (const address of [...(found.get(pn) ?? [])].sort((a, b) => isHosted(b) - isHosted(a))) {
 			targets.set(
 				address,
-				address.replace(PN_ADDRESS, (_, _pn, hosted, rest) => `${lid}${hosted ? '_129' : '_1'}${rest}`)
+				address.replace(PN_ADDRESS, (_, _pn, hosted, rest, device) => {
+					// Baileys looks for the session of device 99 only as that of a hosted device
+					const kind = hosted || (device === '99' && !isSenderKeys) ? '_129' : '_1'
+					return `${lid}${kind}${rest}`
+				})
 			)
 		}
 	}
@@ -101,26 +112,49 @@ const moveRows = async (
 			])
 		}
 
-		const rows = (await select(some)).map(row => ({ ...row, [column]: targets.get(row[column] as string)! }))
-		if (name === SENDER_KEYS.name) {
-			const keyOf = (row: SqlRow) => `${String(row.chat_id)} ${String(row.sender_id)}`
-			const kept = new Map((await select(some.map(address => targets.get(address)!))).map(row => [keyOf(row), row]))
+		const rows = await select(some)
+		const kept = await select(some.map(address => targets.get(address)!))
+		const insert = (rows: SqlRow[], onConflict: string) =>
+			sql.insert(
+				name,
+				['our_jid', column, ...others],
+				rows.map(row => [
+					device.jid,
+					targets.get(row[column] as string)!,
+					...others.map(other => row[other] as string | Uint8Array | null)
+				]),
+				onConflict
+			)
+		if (isSenderKeys) {
+			const keyOf = (chat: unknown, sender: unknown) => `${String(chat)} ${String(sender)}`
+			const byKey = new Map(kept.map(row => [keyOf(row.chat_id, row.sender_id), row]))
 			for (const row of rows) {
-				const other = kept.get(keyOf(row))
+				const other = byKey.get(keyOf(row.chat_id, targets.get(row.sender_id as string)))
 				if (other) row.sender_key = mergeRows(other, row, logger)
 			}
+
+			await insert(rows, 'ON CONFLICT (our_jid, chat_id, sender_id) DO UPDATE SET sender_key = excluded.sender_key')
+		} else {
+			const byAddress = new Map(rows.map(row => [row[column] as string, row]))
+			const taken = new Set(kept.map(row => row[column] as string))
+			const added: SqlRow[] = []
+			const replaced: SqlRow[] = []
+			for (const address of some) {
+				const row = byAddress.get(address)
+				if (!row) continue
+				const target = targets.get(address)!
+				if (name === IDENTITIES.name && movedSessions.has(address)) replaced.push(row)
+				// of two sessions the one under the LID wins
+				else if (!taken.has(target)) added.push(row)
+				else continue
+				taken.add(target)
+				if (name === SESSIONS.name) movedSessions.add(address)
+			}
+
+			await insert(added, 'ON CONFLICT DO NOTHING')
+			await insert(replaced, 'ON CONFLICT (our_jid, their_id) DO UPDATE SET identity = excluded.identity')
 		}
 
-		const columns = ['our_jid', column, ...others]
-		await sql.insert(
-			name,
-			columns,
-			rows.map(row => [device.jid, ...[column, ...others].map(other => row[other] as string | Uint8Array | null)]),
-			// of two sessions the one under the LID wins
-			name === SENDER_KEYS.name
-				? 'ON CONFLICT (our_jid, chat_id, sender_id) DO UPDATE SET sender_key = excluded.sender_key'
-				: 'ON CONFLICT DO NOTHING'
-		)
 		const { condition, param } = sql.among(column, some)
 		await sql.run(`DELETE FROM ${name} WHERE our_jid = ? AND ${condition}`, [device.jid, param])
 	}
@@ -139,8 +173,9 @@ export const moveAllToLid = async (sql: Sql, device: OwnDevice, logger: ILogger)
 	for (const table of tables) found.push(await findAddresses(sql, device, table))
 	const pns = [...new Set(found.flatMap(addresses => [...addresses.keys()]))]
 	const lids = pns.length ? await readLids(sql, pns) : new Map<string, string>()
+	const movedSessions = new Set<string>()
 	for (const [i, table] of tables.entries()) {
-		await moveRows(sql, device, table, found[i]!, lids, logger)
+		await moveRows(sql, device, table, found[i]!, lids, movedSessions, logger)
 		for (const [pn, addresses] of found[i]!) {
 			if (lids.has(pn)) continue
 			for (const address of addresses) {
