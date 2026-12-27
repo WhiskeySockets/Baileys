@@ -14,7 +14,7 @@ import {
 	type TransactionCapabilityOptions,
 	type TransactionScope
 } from '../Types'
-import { runOutsideContext, sharedTxStorage } from './async-context'
+import { runOutsideContext, sharedTxStorage, transactionOwners } from './async-context'
 import { Curve, signedKeyPair } from './crypto'
 import { delay, generateRegistrationId } from './generics'
 import { type LockRef, makeLockManager } from './lock-manager'
@@ -404,7 +404,7 @@ export const addTransactionCapability = (
 		}
 	}
 
-	return {
+	const keys: SignalKeyStoreWithRecordTransaction = {
 		get: async (type, ids) => {
 			const ctx = txStorage.getStore()
 
@@ -645,6 +645,8 @@ export const addTransactionCapability = (
 				}
 			: {})
 	}
+	transactionOwners.set(keys, owner)
+	return keys
 }
 
 /**

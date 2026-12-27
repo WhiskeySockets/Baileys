@@ -55,7 +55,7 @@ import { MISSING_KEYS_ERROR_TEXT } from '../Utils/decode-wa-message'
 import type { ILogger } from '../Utils/logger'
 import { bytesField, readFields, varintField } from '../Utils/proto-wire'
 import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser, jidDecode, jidEncode, WAJIDDomains } from '../WABinary'
-import { LIDMappingStore } from './lid-mapping'
+import { forgetLidPair, LIDMappingStore } from './lid-mapping'
 import { listDevice, mergeSenderKeys } from './whatsmeow-layout'
 
 /** Resolve before locking so PN and LID operations lock the same storage row. */
@@ -139,9 +139,10 @@ export function makeLibSignalRepository(
 	const layout = auth.keys.whatsmeowLayout
 	// Bound delegate so repository methods can pre-resolve before acquiring locks.
 	const resolveLIDSignalAddress = async (id: string) => {
-		const resolved = await resolveSignalAddressId(id, lidMapping)
-		if (layout?.sessions.size) await moveToLid(layout, id, resolved)
-		return resolved
+		for (;;) {
+			const resolved = await resolveSignalAddressId(id, lidMapping)
+			if (!layout?.sessions.size || (await moveToLid(layout, id, resolved))) return resolved
+		}
 	}
 
 	const loadRow = sessionRowLoader(auth, resolveLIDSignalAddress)
@@ -262,21 +263,38 @@ export function makeLibSignalRepository(
 	/**
 	 * Moves the session of a device that is still under the phone number, before anything looks for it under the LID.
 	 * This takes the locks of both, so a message that is being handled under the phone number is done first.
+	 *
+	 * @returns false if the phone number has another LID by now
 	 */
 	const moveToLid = async ({ sessions }: WhatsmeowLayout, id: string, resolved: string) => {
 		const address = parseAddress(resolved)
 		const lidUser = lidUserOf(address)
-		if (!lidUser) return
+		if (!lidUser) return true
 		// the LID of someone who only writes with it can have come from another account
 		const pn =
 			id === resolved
 				? jidDecode((await lidMapping.getPNForLID(`${lidUser}@lid`)) ?? undefined)?.user
 				: userOf(parseAddress(id))
 		const device = String(address.deviceId)
-		if (pn && sessions.get(pn)?.has(device)) await moveSessions(pn, lidUser, [device])
+		return !pn || !sessions.get(pn)?.has(device) || !!(await moveSessions(pn, lidUser, [device]))
 	}
 
-	/** Moves the sessions of devices to the LID, under the locks of all names they can have. */
+	/**
+	 * Whether a pair is still what all accounts of the database share. Another one can have replaced it since it was
+	 * cached here, and to move keys to the LID of someone else would delete them.
+	 */
+	const isCurrentPair = async (pnUser: string, lidUser: string) => {
+		const { [pnUser]: current } = await parsedKeys.get('lid-mapping', [pnUser])
+		if (current === lidUser) return true
+		forgetLidPair(lidMapping, pnUser, lidUser)
+		return false
+	}
+
+	/**
+	 * Moves the sessions of devices to the LID, under the locks of all names they can have.
+	 *
+	 * @returns undefined if the phone number has another LID by now
+	 */
 	const moveSessions = async (pnUser: string, lidUser: string, devices: Iterable<string>) => {
 		const sessionIds: string[] = []
 		const routes: { plain: string; hosted?: string; target: string; device: string }[] = []
@@ -305,6 +323,7 @@ export function makeLibSignalRepository(
 		const identityIds = layout ? sessionIds.filter(id => !id.endsWith(statusSessionId(''))) : []
 		for (const id of identityIds) records.push({ type: 'identity-key', id })
 		const result = await parsedKeys.transactWith({ records }, async () => {
+			if (layout && !(await isCurrentPair(pnUser, lidUser))) return undefined
 			const sessions = await parsedKeys.get('session', sessionIds)
 			const identities = identityIds.length ? await parsedKeys.get('identity-key', identityIds) : {}
 			const updates: NonNullable<SignalDataSet['session']> = {}
@@ -354,6 +373,7 @@ export function makeLibSignalRepository(
 
 			return { migrated, skipped: total - migrated, total }
 		})
+		if (!result) return undefined
 		const left = layout?.sessions.get(pnUser)
 		for (const device of devices) left?.delete(device)
 		if (!left?.size) layout?.sessions.delete(pnUser)
@@ -416,6 +436,7 @@ export function makeLibSignalRepository(
 					} else {
 						const { [id]: byLid, [pnId]: byPn } = await parsedKeys.get('sender-key', [id, pnId])
 						if (byPn) {
+							if (!(await isCurrentPair(userOf(pnAddress!), userOf(address)))) return undefined
 							const merged = byLid ? mergeSenderKeys(byLid, byPn) : byPn
 							await parsedKeys.set({ 'sender-key': { [id]: merged, [pnId]: null } })
 						}
@@ -687,9 +708,14 @@ export function makeLibSignalRepository(
 			const lid = jidDecode(toJid)!
 			assertOwnTransaction()
 			if (layout) {
-				// The other way round, nobody would find the sessions until the pair is saved.
-				await lidMapping.storeLIDPNMappings([{ lid: toJid, pn: fromJid }])
-				return moveSessions(pn.user, lid.user, [...(layout.sessions.get(pn.user) ?? [])])
+				for (;;) {
+					// The other way round, nobody would find the sessions until the pair is saved.
+					await lidMapping.storeLIDPNMappings([{ lid: toJid, pn: fromJid }])
+					const devices = [...(layout.sessions.get(pn.user) ?? [])]
+					if (!devices.length) return { migrated: 0, skipped: 0, total: 0 }
+					const moved = await moveSessions(pn.user, lid.user, devices)
+					if (moved) return moved
+				}
 			}
 
 			const { [pn.user]: userDevices } = await parsedKeys.get('device-list', [pn.user])
@@ -703,7 +729,7 @@ export function makeLibSignalRepository(
 					: [...(userDevices ?? []), ...((await devicesFromSessionIds(pn.user)) ?? ['0'])]
 			)
 			devices.add(String(pn.device ?? 0))
-			return moveSessions(pn.user, lid.user, devices)
+			return (await moveSessions(pn.user, lid.user, devices))!
 		}
 	}
 

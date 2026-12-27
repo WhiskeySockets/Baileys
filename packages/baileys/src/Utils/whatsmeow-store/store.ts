@@ -113,7 +113,8 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 	const open = new Map<string, Handle>()
 	/** Those that may still have to be made ready for whatsmeow. */
 	const handles = new Set<Handle>()
-	const openings = new Set<Promise<unknown>>()
+	/** What was started for the whole store, not for one handle. */
+	const calls = new Set<Promise<unknown>>()
 	let isStoreClosed = false
 	let closing: Promise<void> | undefined
 
@@ -377,21 +378,34 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 			const { layout, owner, isReadOnly, claim } = handle
 			if (isReadOnly || claim.error || !owner || !(layout.sessions.size || layout.senderKeys.size)) return
 			try {
+				let remaining: WhatsmeowLayout | undefined
 				await change(handle, async sql => {
-					await moveAllToLid(sql, owner, logger)
+					remaining = await moveAllToLid(sql, owner, logger)
 				})
+				layout.sessions.clear()
+				layout.senderKeys.clear()
+				// if the whole store is closing, another account can still bring the LIDs of these
+				for (const [pn, devices] of remaining!.sessions) layout.sessions.set(pn, devices)
+				for (const sender of remaining!.senderKeys) layout.senderKeys.add(sender)
 			} catch (error) {
 				// whoever has the account now did this when they opened it
 				if (error !== handle.claim.error) throw error
 			}
-
-			layout.sessions.clear()
-			layout.senderKeys.clear()
 		})
+
+	/** Lets the store close only after a call is done. */
+	const track = async <T>(call: Promise<T>): Promise<T> => {
+		calls.add(call)
+		try {
+			return await call
+		} finally {
+			calls.delete(call)
+		}
+	}
 
 	const closeAll = async () => {
 		// Whoever takes over an account has to hear of it, so what has begun is finished.
-		await Promise.allSettled(openings)
+		await Promise.allSettled(calls)
 		// Any account can still be saving a LID that all others need.
 		await Promise.all([...handles].map(handle => handle.inOrder(async () => {})))
 		const left = await Promise.allSettled([...handles].map(leave))
@@ -403,52 +417,52 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 		account: async (id, { readOnly = false } = {}): Promise<WhatsmeowAuthState> => {
 			assertAccountId(id)
 			assertStoreOpen()
-			const opened = opening.withLock({ namespace: 'account', id }, async () => {
-				const token = readOnly ? undefined : randomUUID()
-				const loaded = await db[readOnly ? 'read' : 'transaction'](async sql => {
-					const result = await load(sql, id, token)
-					// takes nothing from anyone if the store was closed meanwhile
-					assertStoreOpen()
-					return result
-				})
-				const handle: Handle = {
-					...loaded,
-					...makeQueue(),
-					token: token ?? '',
-					isReadOnly: readOnly,
-					claim: { mustReset: false }
-				}
-				handles.add(handle)
-				if (!readOnly) {
-					const before = open.get(handle.id)
-					if (before) refuse(before, replacedError('This account was opened again'))
-					open.set(handle.id, handle)
-				}
-
-				return {
-					state: { creds: handle.creds, keys: keysOf(handle) },
-					saveCreds: () => saveCreds(handle),
-					close: async () => {
-						handle.closed ??= new Error('This auth state is closed')
-						if (open.get(handle.id) === handle) open.delete(handle.id)
-						await leave(handle)
-						handles.delete(handle)
+			return track(
+				opening.withLock({ namespace: 'account', id }, async () => {
+					const token = readOnly ? undefined : randomUUID()
+					const loaded = await db[readOnly ? 'read' : 'transaction'](async sql => {
+						const result = await load(sql, id, token)
+						// takes nothing from anyone if the store was closed meanwhile
+						assertStoreOpen()
+						return result
+					})
+					const handle: Handle = {
+						...loaded,
+						...makeQueue(),
+						token: token ?? '',
+						isReadOnly: readOnly,
+						claim: { mustReset: false }
 					}
-				}
-			})
-			openings.add(opened)
-			try {
-				return await opened
-			} finally {
-				openings.delete(opened)
-			}
+					handles.add(handle)
+					if (!readOnly) {
+						const before = open.get(handle.id)
+						if (before) refuse(before, replacedError('This account was opened again'))
+						open.set(handle.id, handle)
+					}
+
+					return {
+						state: { creds: handle.creds, keys: keysOf(handle) },
+						saveCreds: () => saveCreds(handle),
+						close: async () => {
+							handle.closed ??= new Error('This auth state is closed')
+							if (open.get(handle.id) === handle) open.delete(handle.id)
+							if (!closing) await leave(handle)
+							// the store does it again, after what all accounts were still saving
+							if (closing) await closing
+							else handles.delete(handle)
+						}
+					}
+				})
+			)
 		},
 		listAccounts: async () => {
 			assertStoreOpen()
-			const rows = await db.read(sql =>
-				sql.all(
-					'SELECT COALESCE(a.id, d.jid) AS id, d.jid AS jid FROM whatsmeow_device d LEFT JOIN baileys_sql_accounts a ON a.jid = d.jid ' +
-						'UNION ALL SELECT id, NULL FROM baileys_sql_accounts WHERE jid IS NULL ORDER BY id'
+			const rows = await track(
+				db.read(sql =>
+					sql.all(
+						'SELECT COALESCE(a.id, d.jid) AS id, d.jid AS jid FROM whatsmeow_device d LEFT JOIN baileys_sql_accounts a ON a.jid = d.jid ' +
+							'UNION ALL SELECT id, NULL FROM baileys_sql_accounts WHERE jid IS NULL ORDER BY id'
+					)
 				)
 			)
 			return (rows as { id: string; jid: string | null }[]).map(({ id, jid }) => (jid === null ? { id } : { id, jid }))
@@ -456,13 +470,15 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 		deleteAccount: async id => {
 			assertAccountId(id)
 			assertStoreOpen()
-			const deleted = await db.transaction(async sql => {
-				const row = await findRow(sql, id)
-				const jid = row?.jid ?? ((await readDevice(sql, id)) ? id : undefined)
-				if (jid) await deleteDevice(sql, jid)
-				if (row) await sql.run('DELETE FROM baileys_sql_accounts WHERE id = ?', [row.id])
-				return row || jid ? (row?.id ?? id) : undefined
-			})
+			const deleted = await track(
+				db.transaction(async sql => {
+					const row = await findRow(sql, id)
+					const jid = row?.jid ?? ((await readDevice(sql, id)) ? id : undefined)
+					if (jid) await deleteDevice(sql, jid)
+					if (row) await sql.run('DELETE FROM baileys_sql_accounts WHERE id = ?', [row.id])
+					return row || jid ? (row?.id ?? id) : undefined
+				})
+			)
 			const handle = deleted === undefined ? undefined : open.get(deleted)
 			if (handle) {
 				refuse(handle, replacedError('This account was deleted from the database'))

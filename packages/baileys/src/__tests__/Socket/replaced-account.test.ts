@@ -26,7 +26,7 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 const { default: makeWASocket } = await import('../../Socket')
 const { DisconnectReason } = await import('../../Types')
 const { makeCacheableSignalKeyStore } = await import('../../Utils')
-const { pair } = await import('../TestUtils/signal-side')
+const { openInMemory, pair } = await import('../TestUtils/signal-side')
 const { DATABASES, silent } = await import('../TestUtils/whatsmeow-database')
 
 const [, makeDatabase] = DATABASES[0]!
@@ -88,6 +88,32 @@ it.each(['the same state', 'the state of the first'])('closes the first of two s
 		await second.sock.end(undefined)
 	})
 )
+
+it('runs listeners outside its transactions, and with other stores inside as before', () =>
+	withStore(async store => {
+		const { state } = await store.account('alice')
+		for (const [auth, isInside] of [
+			[state, false],
+			[{ creds: state.creds, keys: openInMemory().store }, true]
+		] as const) {
+			const { sock } = connect(auth)
+			const { keys } = sock.authState
+			const seen: boolean[] = []
+			sock.ev.on('creds.update', () => {
+				seen.push(keys.isInTransaction())
+				void keys.set({ 'device-list': { '1': ['0'] } })
+			})
+			const failing = keys.transaction(async () => {
+				sock.ev.emit('creds.update', {})
+				throw new Error('abort')
+			}, 'app')
+			await expect(failing).rejects.toThrow('abort')
+			expect(seen).toEqual([isInside])
+			// a part of the transaction that failed, or not
+			expect(await keys.get('device-list', ['1'])).toEqual(isInside ? {} : { '1': ['0'] })
+			await sock.end(undefined)
+		}
+	}))
 
 it('closes at once with a state that was closed', () =>
 	withStore(async store => {

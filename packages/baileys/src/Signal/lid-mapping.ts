@@ -434,3 +434,14 @@ export class LIDMappingStore {
 		this.mappingCache.close()
 	}
 }
+
+/**
+ * Drops a pair from the cache of a mapping store, so that the key store is asked for it again.
+ *
+ * Not a method: apps can make a signal repository of their own, and its mapping store would lack it.
+ *
+ * @internal
+ */
+export const forgetLidPair = (store: LIDMappingStore, pnUser: string, lidUser: string): void => {
+	for (const key of [`pn:${pnUser}`, `lid:${lidUser}`, `failed:${pnUser}`]) store['mappingCache'].del(key)
+}

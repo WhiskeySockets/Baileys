@@ -103,7 +103,10 @@ describe.each(ALL_DATABASES)('keys in %s', (_, makeDatabase) => {
 	let logs: string
 
 	const open = async () => {
-		store = await database.openStore(P({ level: 'trace' }, { write: line => void (logs += line) }))
+		// without the time and the process ID, which can have any digits in them
+		store = await database.openStore(
+			P({ level: 'trace', base: null, timestamp: false }, { write: line => void (logs += line) })
+		)
 		account = await store.account('alice')
 		keys = account.state.keys
 	}

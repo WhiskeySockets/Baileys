@@ -55,6 +55,7 @@ import {
 	unixTimestampSeconds,
 	xmppSignedPreKey
 } from '../Utils'
+import { outsideTransactions } from '../Utils/async-context'
 import { LiveMap } from '../Utils/live-map'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
@@ -759,7 +760,9 @@ export const makeSocket = (config: SocketConfig) => {
 		return []
 	}
 
-	const ev = makeEventBuffer(logger)
+	// This store refuses messages inside its transactions. An event can come from one, and the listener of an app goes on
+	// after it is over. With other stores, what a listener changes at once has always been a part of the transaction.
+	const ev = makeEventBuffer(logger, authState.keys.whatsmeowLayout ? run => outsideTransactions(keys, run) : undefined)
 
 	const { creds } = authState
 	// some stores can tell when another socket or process has opened the account

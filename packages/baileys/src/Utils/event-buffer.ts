@@ -14,7 +14,6 @@ import type {
 	WAMessageKey
 } from '../Types'
 import { WAMessageStatus } from '../Types'
-import { outsideTransactions } from './async-context'
 import { getKeyAuthor, toNumber, trimUndefined, unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
 import {
@@ -130,11 +129,15 @@ type BaileysBufferableEventEmitter = BaileysEventEmitter & {
  * Makes an event emitter that can hold back events and merge them, so your app gets fewer, larger ones.
  *
  * @param logger - gets debug messages
+ * @param runListeners - calls the function it gets, which runs the listeners of an event. By default at once
  * @returns the event emitter
  */
-export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter => {
+export const makeEventBuffer = (
+	logger: ILogger,
+	runListeners: (run: () => boolean) => boolean = run => run()
+): BaileysBufferableEventEmitter => {
 	const ev = new EventEmitter()
-	const emitNow = (map: Record<string, unknown>) => outsideTransactions(() => ev.emit('event', map))
+	const emitNow = (map: Record<string, unknown>) => runListeners(() => ev.emit('event', map))
 	const historyCache = new Set<string>()
 
 	let data = makeBufferData()

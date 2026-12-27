@@ -209,6 +209,50 @@ describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 		expect(await pairs()).toEqual([['7222', '222']])
 	})
 
+	it.each(['known from a message to the number', 'known from a message from the LID'])(
+		'that another account replaced delete nothing of others, %s',
+		async source => {
+			const [alice, dave] = [await openAccount(store, '111'), await openAccount(store, '444')]
+			const { bob, toGroup } = await startChat(alice)
+			const carol = openInMemory(false, '333:7@s.whatsapp.net', BOB.lid)
+			expect(await alice.decrypt(BOB.lid, await carol.encrypt(ALICE, 'hi', await alice.bundle()))).toBe('hi')
+			expect(await alice.decryptGroup(group, BOB.lid, await carol.encryptGroup(group, 'hi'))).toBe('hi')
+			const late = await bob.encrypt(ALICE, 'late')
+
+			await dave.repository.lidMapping.storeLIDPNMappings([BOB])
+			const { lidMapping } = alice.repository
+			if (source.endsWith('number')) await lidMapping.getLIDForPN(BOB.pn)
+			else await lidMapping.getPNForLID(BOB.lid)
+			const corrected = { pn: BOB.pn, lid: '8222:7@lid' }
+			await dave.repository.lidMapping.storeLIDPNMappings([corrected])
+
+			const { data } = await carol.encryptGroup(group, 'again')
+			const messages = [
+				async () => alice.decrypt(BOB.lid, await carol.encrypt(ALICE, 'again')),
+				() => alice.decryptGroup(group, BOB.lid, { data })
+			]
+			// the first one notices, for the other one too
+			if (source.endsWith('LID')) messages.reverse()
+			for (const read of messages) expect(await read()).toBe('again')
+			expect((await underPhoneNumbers(database)).sort()).toEqual(['222:7', '222:7', '222:7'])
+			expect(await alice.repository.migrateSession(corrected.pn, corrected.lid)).toMatchObject({ migrated: 1 })
+			expect(await alice.decrypt(corrected.lid, late)).toBe('late')
+			expect(await alice.decryptGroup(group, corrected.lid, await toGroup('late'))).toBe('late')
+			expect(await alice.decrypt(BOB.lid, await carol.encrypt(ALICE, 'end'))).toBe('end')
+			expect(await underPhoneNumbers(database)).toEqual([])
+		}
+	)
+
+	it('are saved again by a move when another account replaced them', async () => {
+		const [alice, dave] = [await openAccount(store, '111'), await openAccount(store, '444')]
+		const { bob } = await startChat(alice)
+		await alice.repository.lidMapping.storeLIDPNMappings([BOB])
+		await dave.repository.lidMapping.storeLIDPNMappings([{ pn: BOB.pn, lid: '8222@lid' }])
+		expect(await alice.repository.migrateSession(BOB.pn, BOB.lid)).toMatchObject({ migrated: 1 })
+		expect(await alice.decrypt(BOB.lid, await bob.encrypt(ALICE, 'three'))).toBe('three')
+		expect(await dave.keys.get('lid-mapping', ['222'])).toEqual({ '222': '9222' })
+	})
+
 	it('stay when another account saved them while this one was saving its own', async () => {
 		const other: { save?: () => Promise<void> } = {}
 		const alice = await openAccount(store, '111', keys => ({
@@ -247,6 +291,17 @@ describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 		const { state, saveCreds } = await store.account('444')
 		pair(state.creds, '444:5@s.whatsapp.net', '9444:5@lid')
 		await Promise.all([saveCreds(), state.keys.set({ 'lid-mapping': { '222': '9222' } }), store.close()])
+		expect(await underPhoneNumbers(database)).toEqual([])
+	})
+
+	it.each(['first', 'last'])('of one account are in place when another closes %s, with the store', async position => {
+		const alice = await openAccount(store, '111')
+		await startChat(alice)
+		const { state, saveCreds } = await store.account('444')
+		pair(state.creds, '444:5@s.whatsapp.net', '9444:5@lid')
+		const early = position === 'first' ? alice.close() : undefined
+		const saving = [saveCreds(), state.keys.set({ 'lid-mapping': { '222': '9222' } }), store.close()]
+		await Promise.all([early, ...saving, alice.close()])
 		expect(await underPhoneNumbers(database)).toEqual([])
 	})
 
@@ -513,6 +568,45 @@ if (postgres.length) {
 			release()
 			await Promise.all([saving, closing])
 			expect(await underPhoneNumbers(database)).toEqual([])
+		})
+
+		it('are in place when an account looks for them just before, while the store closes', async () => {
+			const alice = await openAccount(store, '111')
+			await startChat(alice)
+			const { keys } = await openAccount(store, '555')
+			let release = () => {}
+
+			const gate = new Promise<void>(open => (release = open))
+			const paused = new Promise<void>(resolve => {
+				onStatement = async sql => {
+					if (sql !== 'COMMIT') return
+					onStatement = async next => {
+						if (!next.startsWith('SELECT lid, pn')) return
+						onStatement = undefined
+						// Alice reads the pairs right after this, and they are saved before she is done
+						setTimeout(release, 30)
+					}
+
+					resolve()
+					await gate
+				}
+			})
+			const saving = keys.set({ 'lid-mapping': { '222': '9222' } })
+			await paused
+			await Promise.all([alice.close(), store.close(), saving])
+			expect(await underPhoneNumbers(database)).toEqual([])
+		})
+
+		it('and accounts are gone when the store has closed while it deletes one', async () => {
+			await (await openAccount(store, '111')).close()
+			onStatement = async sql => {
+				if (sql.startsWith('DELETE')) await new Promise(resolve => setTimeout(resolve, 50))
+			}
+
+			const deleting = store.deleteAccount('111')
+			await store.close()
+			expect(await database.query("SELECT jid FROM whatsmeow_device WHERE jid LIKE '111%'")).toEqual([])
+			expect(await deleting).toBe(true)
 		})
 
 		it('and accounts are left alone by a store that closes while it opens one', async () => {

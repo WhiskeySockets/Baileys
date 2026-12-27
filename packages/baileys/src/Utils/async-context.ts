@@ -13,11 +13,21 @@ export const runOutsideContext = AsyncLocalStorage.snapshot()
  * the process, so creating one per socket made every later async operation
  * pay for every socket ever created.
  */
-export const sharedTxStorage = new AsyncLocalStorage<Map<object, unknown> | undefined>()
+export const sharedTxStorage = new AsyncLocalStorage<Map<object, unknown>>()
+
+/** What the transactions of a key store are under in the shared storage. */
+export const transactionOwners = new WeakMap<object, object>()
 
 /**
- * Runs a function outside of any key store transaction, but with everything else the caller has in its context. The
- * code of an app goes on after the transaction is over, and what it changed would be ignored then.
+ * Runs a function outside of the transactions of one key store, but with everything else the caller has in its context.
+ *
+ * @param keys - what `addTransactionCapability()` returned
  */
-export const outsideTransactions = <T>(work: () => T): T =>
-	sharedTxStorage.getStore() ? sharedTxStorage.run(undefined, work) : work()
+export const outsideTransactions = <T>(keys: object, work: () => T): T => {
+	const owner = transactionOwners.get(keys)
+	const contexts = sharedTxStorage.getStore()
+	if (!owner || !contexts?.has(owner)) return work()
+	const others = new Map(contexts)
+	others.delete(owner)
+	return sharedTxStorage.run(others, work)
+}
