@@ -392,8 +392,8 @@ describe('a login before the app listens for messages', () => {
 	const later: [string, (sock: Sock, add: () => void) => void][] = [
 		['while the login runs', (_, add) => setTimeout(add, 50)],
 		[
-			'in the turn after `open`',
-			(sock, add) => sock.ev.on('connection.update', ({ connection }) => connection === 'open' && setImmediate(add))
+			'in the handler of `open`',
+			(sock, add) => sock.ev.on('connection.update', ({ connection }) => connection === 'open' && add())
 		],
 		['after `connect()`', (sock, add) => void sock.connect().then(add)]
 	]
