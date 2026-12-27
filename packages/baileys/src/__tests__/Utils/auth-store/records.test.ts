@@ -48,6 +48,20 @@ const statesIn = (record: Uint8Array) => [...readFields(record)].filter(({ field
 const zeros = Buffer.alloc(32).toString('base64')
 
 describe('sessions', () => {
+	it('takes the last value of the right wire type for a scalar field', () => {
+		const [current] = statesIn(sessionFromGo(BOB))
+		const root = Buffer.alloc(32, 17)
+		const state = Buffer.concat([
+			current!.value as Uint8Array,
+			bytesField(4, root),
+			varintField(4, 2),
+			varintField(5, 123),
+			bytesField(5, root)
+		])
+		const { row } = sessionToGo(bytesField(1, state))
+		expect(parse(row!).SessionState).toMatchObject({ RootKey: root.toString('base64'), PreviousCounter: 123 })
+	})
+
 	it.each([
 		['with an archived session', BOB],
 		['with a pending handshake', CAROL]
