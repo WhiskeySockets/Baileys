@@ -618,8 +618,17 @@ describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 		const alice = await openAccount(store, '111')
 		await alice.close()
 		const { session } = fixtureRows('whatsmeow_sessions')[0]!
-		// a chat and status messages, each the other way round, and only status messages under the phone number
-		for (const address of ['222:1', '9222_1:1_status', '222:2_status', '9222_1:2', '222:3_status']) {
+		const addresses = [
+			// a chat under the phone number, and only status messages under the LID
+			...['222:1', '9222_1:1_status'],
+			// the other way round
+			...['222:2_status', '9222_1:2'],
+			// only status messages, only under the phone number
+			'222:3_status',
+			// a chat under both
+			...['222:4', '222:4_status', '9222_1:4']
+		]
+		for (const address of addresses) {
 			await database.query('INSERT INTO whatsmeow_sessions (our_jid, their_id, session) VALUES ($1, $2, $3)', [
 				ALICE,
 				address,
@@ -628,7 +637,7 @@ describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 		}
 
 		const [byPn, byLid] = [Buffer.alloc(32, 1), Buffer.alloc(32, 2)]
-		for (const device of [1, 2, 3]) {
+		for (const device of [1, 2, 3, 4]) {
 			for (const [address, identity] of [
 				[`222:${device}`, byPn],
 				[`9222_1:${device}`, byLid]
@@ -644,14 +653,15 @@ describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 		await database.query("INSERT INTO whatsmeow_lid_map (lid, pn) VALUES ('9222', '222')")
 		await store.account('111')
 		const sessions = await database.query<{ id: string }>('SELECT their_id AS id FROM whatsmeow_sessions')
-		expect(sessions.map(({ id }) => id).sort()).toEqual(['9222_1:1', '9222_1:2', '9222_1:3_status'])
+		expect(sessions.map(({ id }) => id).sort()).toEqual(['9222_1:1', '9222_1:2', '9222_1:3_status', '9222_1:4'])
 		const identities = await database.query<{ id: string; identity: Uint8Array }>(
 			'SELECT their_id AS id, identity FROM whatsmeow_identity_keys ORDER BY their_id'
 		)
 		expect(identities.map(({ id, identity }) => [id, Buffer.from(identity)])).toEqual([
 			['9222_1:1', byPn],
 			['9222_1:2', byLid],
-			['9222_1:3', byPn]
+			['9222_1:3', byPn],
+			['9222_1:4', byLid]
 		])
 	})
 

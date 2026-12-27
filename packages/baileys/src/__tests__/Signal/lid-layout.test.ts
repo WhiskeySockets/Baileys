@@ -94,18 +94,32 @@ it('only one of two identities goes on under the LID, with all its sessions', as
 			'222.2_status': UNANSWERED,
 			'9222_1.2': ANSWERED,
 			// only status messages, only under the phone number
-			'222.3_status': UNANSWERED
+			'222.3_status': UNANSWERED,
+			// a chat under both
+			'222.4': UNANSWERED,
+			'222.4_status': UNANSWERED,
+			'9222_1.4': ANSWERED
 		},
 		'identity-key': Object.fromEntries(
-			['1', '2', '3'].flatMap(device => [
+			['1', '2', '3', '4'].flatMap(device => [
 				[`222.${device}`, identity],
 				[`9222_1.${device}`, other]
 			])
 		)
 	})
-	expect(await repository.migrateSession(PN, LID)).toEqual({ migrated: 2, skipped: 1, total: 3 })
-	expect(records.session).toEqual({ '9222_1.1': ANSWERED, '9222_1.2': ANSWERED, '9222_1.3_status': UNANSWERED })
-	expect(records['identity-key']).toEqual({ '9222_1.1': identity, '9222_1.2': other, '9222_1.3': identity })
+	expect(await repository.migrateSession(PN, LID)).toEqual({ migrated: 2, skipped: 2, total: 4 })
+	expect(records.session).toEqual({
+		'9222_1.1': ANSWERED,
+		'9222_1.2': ANSWERED,
+		'9222_1.3_status': UNANSWERED,
+		'9222_1.4': ANSWERED
+	})
+	expect(records['identity-key']).toEqual({
+		'9222_1.1': identity,
+		'9222_1.2': other,
+		'9222_1.3': identity,
+		'9222_1.4': other
+	})
 })
 
 it('device 99 goes on with one of the identities of its two addresses', async () => {
