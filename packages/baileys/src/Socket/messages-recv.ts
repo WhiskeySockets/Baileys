@@ -4095,9 +4095,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			isWsOpen: () => ws.isOpen,
 			onUnexpectedError,
 			yieldToEventLoop: nextTurn,
-			// The first sync builds chats out of history and settings, so its events stay together
+			// An ordinary flush, as at the time limit of the buffer, then the holding goes on. The first sync builds
+			// chats out of history and settings, so its events stay together
 			releaseEvents: () => {
-				if (isOpen && isCatchingUp && authState.creds.accountSyncCounter) ev.release()
+				if (!isOpen || !isCatchingUp || !authState.creds.accountSyncCounter) return
+				try {
+					ev.flush()
+				} finally {
+					ev.buffer()
+				}
 			},
 			// socket.ts asks for the next batch when few enough wait
 			onBacklogChange: size => ws.emit('offline-backlog', size)

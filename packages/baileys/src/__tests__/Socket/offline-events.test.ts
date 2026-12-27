@@ -2,6 +2,7 @@ import { jest } from '@jest/globals'
 import P from 'pino'
 import { proto } from '../../../WAProto/index.js'
 import { AbstractSocketClient } from '../../Socket/Client/types'
+import type { WAMessageContent } from '../../Types'
 import { type BinaryNode, encodeBinaryNode } from '../../WABinary'
 
 /** a server that accepts the connection and answers nothing after the handshake */
@@ -89,9 +90,12 @@ const setup = async (accountSyncCounter: number, ignoredChat?: string) => {
 	})
 	const ws = sock.ws as unknown as FakeSocketClient
 	const decrypted: string[] = []
+	/** what is in a message, if it isn't a text */
+	const contents = new Map<string, WAMessageContent>()
 	sock.signalRepository.decryptMessage = async ({ ciphertext }) => {
-		decrypted.push(Buffer.from(ciphertext).toString())
-		return encodeWAMessage({ conversation: 'text' })
+		const id = Buffer.from(ciphertext).toString()
+		decrypted.push(id)
+		return encodeWAMessage(contents.get(id) ?? { conversation: 'text' })
 	}
 
 	const connect = async () => {
@@ -107,6 +111,7 @@ const setup = async (accountSyncCounter: number, ignoredChat?: string) => {
 		connect,
 		ws,
 		decrypted,
+		contents,
 		/** the server sends all that were not decrypted yet */
 		receive: (count: number) => {
 			const isDone = new Set(decrypted)
@@ -133,19 +138,21 @@ const setup = async (accountSyncCounter: number, ignoredChat?: string) => {
 const receiveBacklog = async (count: number, accountSyncCounter: number) => {
 	const { sock, ws, decrypted, receive, teardown } = await setup(accountSyncCounter)
 	const seen: string[] = []
-	let unread = 0
 	sock.ev.on('messages.upsert', ({ messages, type }) => seen.push(`${messages.length} ${type}`))
-	sock.ev.on('chats.update', chats => chats.forEach(chat => (unread += chat.unreadCount || 0)))
+	sock.ev.on('chats.update', chats =>
+		seen.push(`${chats.reduce((unread, chat) => unread + (chat.unreadCount || 0), 0)} unread`)
+	)
 	sock.ev.on('connection.update', update => update.receivedPendingNotifications && seen.push('all received'))
 
 	try {
 		receive(count)
 		await until(() => decrypted.length === count)
-		await new Promise(resolve => setTimeout(resolve, 20))
+		// longer than the 100 ms after which a held event goes out if nothing but its own handler holds it
+		await new Promise(resolve => setTimeout(resolve, 150))
 		const early = [...seen]
 		ws.emit('CB:ib,,offline', { tag: 'ib', attrs: {}, content: [{ tag: 'offline', attrs: { count: `${count}` } }] })
 		await until(() => seen.includes('all received'))
-		return { early, seen, unread }
+		return { early, seen }
 	} finally {
 		await teardown()
 	}
@@ -154,14 +161,51 @@ const receiveBacklog = async (count: number, accountSyncCounter: number) => {
 describe('messages that waited for a reconnect', () => {
 	it('reach the app after every 200, before the server has sent all of them', async () => {
 		expect(await receiveBacklog(450, 1)).toEqual({
-			early: ['200 append', '200 append'],
-			seen: ['200 append', '200 append', '50 append', 'all received'],
-			unread: 450
+			early: ['200 unread', '200 append', '200 unread', '200 append'],
+			seen: ['200 unread', '200 append', '200 unread', '200 append', '50 unread', '50 append', 'all received']
 		})
 	})
 
 	it('stay together during the first sync of a new login', async () => {
-		expect(await receiveBacklog(450, 0)).toEqual({ early: [], seen: ['450 append', 'all received'], unread: 450 })
+		expect(await receiveBacklog(450, 0)).toEqual({ early: [], seen: ['450 unread', '450 append', 'all received'] })
+	})
+
+	it('come before their deletion when it waits in a later part', async () => {
+		const { sock, contents, receive, teardown } = await setup(1)
+		const seen: string[] = []
+		const { REVOKE } = proto.Message.ProtocolMessage.Type
+		// ID5 and ID251 are from the same person
+		contents.set('ID251', { protocolMessage: { type: REVOKE, key: { id: 'ID5', fromMe: false } } })
+		sock.ev.on('messages.upsert', ({ messages }) => {
+			for (const { key, message } of messages) if (key.id === 'ID5') seen.push(`message ${message!.conversation}`)
+		})
+		sock.ev.on('messages.update', updates => {
+			for (const { key, update } of updates) seen.push(`${key.id} ${update.message === null ? 'deleted' : 'changed'}`)
+		})
+		try {
+			receive(400)
+			await until(() => seen.length >= 2)
+			expect(seen).toEqual(['message text', 'ID5 deleted'])
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('are still held together after a listener threw', async () => {
+		const { sock, decrypted, receive, teardown } = await setup(1)
+		const seen: number[] = []
+		sock.ev.on('messages.upsert', ({ messages }) => {
+			seen.push(messages.length)
+			if (seen.length === 1) throw new Error('listener failed')
+		})
+		try {
+			receive(250)
+			await until(() => decrypted.length === 250)
+			await new Promise(resolve => setTimeout(resolve, 150))
+			expect(seen).toEqual([200])
+		} finally {
+			await teardown()
+		}
 	})
 
 	it.each([1, 2, 3, 5, 10, 22, 30, 45, 60])(
