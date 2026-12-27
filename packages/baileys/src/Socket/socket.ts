@@ -1181,6 +1181,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 	const onMessageReceived = async (data: Buffer) => {
 		arrivals++
+		const generation = connectionGeneration
 		try {
 			await noise.decodeFrame(data, frame => {
 				// A listener that throws on one malformed stanza must not take down the process
@@ -1197,7 +1198,8 @@ export const makeSocket = (config: SocketConfig) => {
 		} catch (err: any) {
 			// the encrypted stream can't be read past this point
 			logger.error({ err }, 'error in decoding frame')
-			void onConnectionEnd(err, 'transport')
+			// the frame can be from a connection that has ended meanwhile, which says nothing about the current one
+			if (generation === connectionGeneration) void onConnectionEnd(err, 'transport')
 		}
 	}
 

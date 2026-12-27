@@ -47,6 +47,19 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 	WebSocketClient: FakeSocketClient
 }))
 
+// a copy, as Bun puts the mock into the imported module itself
+const noiseHandler = { ...(await import('../../Utils/noise-handler')) }
+/** set by a test to decide how the next frames are decoded */
+let decoding: Promise<void> | undefined
+jest.unstable_mockModule('../../Utils/noise-handler', () => ({
+	...noiseHandler,
+	makeNoiseHandler: (...args: Parameters<typeof noiseHandler.makeNoiseHandler>) => {
+		const handler = noiseHandler.makeNoiseHandler(...args)
+		const decodeFrame: typeof handler.decodeFrame = (...frame) => decoding ?? handler.decodeFrame(...frame)
+		return { ...handler, decodeFrame }
+	}
+}))
+
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
 const { DisconnectReason } = await import('../../Types')
@@ -266,6 +279,35 @@ describe('autoConnect: false', () => {
 			// the count starts again after a connection opens
 			expect(seen[2]?.attempt).toBe(1)
 		} finally {
+			await teardown()
+		}
+	})
+
+	it('keeps the new connection when a frame of the last one turns out to be broken', async () => {
+		const { sock, ws, loginSucceeds, teardown } = await setup({ autoConnect: false, reconnect: () => 0 })
+		try {
+			const opened = sock.connect()
+			loginSucceeds()
+			await opened
+
+			let fail!: (err: Error) => void
+			decoding = new Promise((_, reject) => (fail = reject))
+			ws.emit('message', Buffer.alloc(1))
+			ws.drop()
+			await tick()
+			expect(ws.connects).toBe(2)
+
+			fail(new Error('broken frame'))
+			await tick()
+			expect(ws.connects).toBe(2)
+			expect(sock.status).toBe('connecting')
+
+			// a broken frame of the current connection still ends it
+			ws.emit('message', Buffer.alloc(1))
+			await tick()
+			expect(ws.connects).toBe(3)
+		} finally {
+			decoding = undefined
 			await teardown()
 		}
 	})
