@@ -1,7 +1,7 @@
 import { randomBytes } from 'crypto'
 import { makeLibSignalRepository } from '../../Signal/libsignal'
-import type { AuthenticationCreds, SignalKeyStore } from '../../Types'
-import { addTransactionCapability } from '../../Utils/auth-utils'
+import type { AuthenticationCreds, SignalDataSet, SignalKeyStore } from '../../Types'
+import { addTransactionCapability, initAuthCreds } from '../../Utils/auth-utils'
 import { getNextPreKeys } from '../../Utils/signal'
 import { jidDecode } from '../../WABinary'
 import { silent, type TestDatabase } from './whatsmeow-database'
@@ -114,6 +114,27 @@ export const pair = (creds: AuthenticationCreds, jid: string, lid: string) =>
 		},
 		platform: 'smba'
 	} satisfies Partial<AuthenticationCreds>)
+
+/** An account whose records are in memory. */
+export const openInMemory = (whatsmeowLayout = false, jid = '111:5@s.whatsapp.net', lid = '9111:5@lid') => {
+	const records: Record<string, Record<string, unknown>> = {}
+	const store: SignalKeyStore = {
+		...(whatsmeowLayout ? { whatsmeowLayout } : {}),
+		get: async (type, ids) =>
+			Object.fromEntries(ids.flatMap(id => (records[type]?.[id] ? [[id, records[type][id]]] : []))) as never,
+		set: async (data: SignalDataSet) => {
+			for (const [type, changes] of Object.entries(data)) {
+				const of = (records[type] ??= {})
+				for (const [id, value] of Object.entries(changes)) {
+					if (value) of[id] = value
+					else delete of[id]
+				}
+			}
+		}
+	}
+	const creds = pair(initAuthCreds(), jid, lid)
+	return { ...baileysSide(creds, store), records, store }
+}
 
 /** Opens an account in Baileys the way a socket does. */
 export const openInBaileys = async (database: Pick<TestDatabase, 'openStore'>, id: string) => {

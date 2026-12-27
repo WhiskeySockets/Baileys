@@ -257,6 +257,34 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 			await devices(second.state.keys)
 		})
 
+		it('opening one again hands out no pre-key ID twice', async () => {
+			const store = await open()
+			const first = await openPaired(store)
+			// saved, used up and deleted, before the credentials are
+			await first.state.keys.set({ 'pre-key': { '41': Curve.generateKeyPair() } })
+			await first.state.keys.set({ 'pre-key': { '41': null } })
+			const { state } = await store.account('alice')
+			expect(state.creds).toMatchObject({ nextPreKeyId: 42, firstUnuploadedPreKeyId: 42 })
+			state.creds.nextPreKeyId = 50
+			expect((await store.account('alice')).state.creds.nextPreKeyId).toBe(50)
+		})
+
+		it('nothing but the socket saves keys once there is one', async () => {
+			const store = await open()
+			const { state, saveCreds } = await openPaired(store)
+			await devices(state.keys)
+			const keys = state.keys.claim!(jest.fn())
+			await devices(keys, '2')
+			await expect(devices(state.keys, '3')).rejects.toMatchObject(REPLACED)
+			await expect(async () => state.keys.clear!()).rejects.toMatchObject(REPLACED)
+			expect(await state.keys.get('device-list', ['1', '2', '3'])).toEqual({ '1': ['0'], '2': ['0'] })
+			await saveCreds()
+			// the state can be used for the next socket, also through the keys of the last one
+			const next = keys.claim!(jest.fn())
+			await expect(devices(keys)).rejects.toMatchObject(REPLACED)
+			await devices(next)
+		})
+
 		it('another process takes one over, and the socket of the first is told once', async () => {
 			const [store, other] = [await open(), await open()]
 			const first = await openPaired(store)

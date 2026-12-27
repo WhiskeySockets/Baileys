@@ -1,10 +1,9 @@
 /** Where records are named in stores with `whatsmeowLayout`, and that nothing changes for others. */
 import { describe, expect, it } from '@jest/globals'
 import { randomBytes } from 'crypto'
-import type { SignalDataSet, SignalKeyStore } from '../../Types'
-import { initAuthCreds } from '../../Utils/auth-utils'
+import { proto } from 'protococktail'
 import { sessionFromGo } from '../../Utils/whatsmeow-store/records'
-import { baileysSide, pair } from '../TestUtils/signal-side'
+import { bytes, openInMemory } from '../TestUtils/signal-side'
 import { FIXTURE, fixtureRows } from '../TestUtils/whatsmeow-database'
 
 const [PN, LID] = ['222@s.whatsapp.net', '9222@lid']
@@ -12,26 +11,6 @@ const [ANSWERED, UNANSWERED] = fixtureRows('whatsmeow_sessions').map(row => sess
 	Uint8Array,
 	Uint8Array
 ]
-
-const openMemory = (whatsmeowLayout: boolean) => {
-	const records: Record<string, Record<string, unknown>> = {}
-	const store: SignalKeyStore = {
-		...(whatsmeowLayout ? { whatsmeowLayout } : {}),
-		get: async (type, ids) =>
-			Object.fromEntries(ids.flatMap(id => (records[type]?.[id] ? [[id, records[type][id]]] : []))) as never,
-		set: async (data: SignalDataSet) => {
-			for (const [type, changes] of Object.entries(data)) {
-				const of = (records[type] ??= {})
-				for (const [id, value] of Object.entries(changes)) {
-					if (value) of[id] = value
-					else delete of[id]
-				}
-			}
-		}
-	}
-	const creds = pair(initAuthCreds(), '111:5@s.whatsapp.net', '9111:5@lid')
-	return { ...baileysSide(creds, store), records, store }
-}
 
 const idsOf = (records: Record<string, Record<string, unknown>>, type: string) =>
 	Object.keys(records[type] ?? {}).sort()
@@ -41,9 +20,9 @@ describe.each([
 	['in other stores', false]
 ])('%s', (_, hasLayout) => {
 	it(`the sender key of a member is under ${hasLayout ? 'the LID once it is known' : 'the address of the message'}`, async () => {
-		const bob = openMemory(false)
+		const bob = openInMemory(false)
 		const message = await bob.encryptGroup(FIXTURE.group, 'hello')
-		const { records, ...alice } = openMemory(hasLayout)
+		const { records, ...alice } = openInMemory(hasLayout)
 		await alice.repository.lidMapping.storeLIDPNMappings([{ pn: PN, lid: LID }])
 		expect(await alice.decryptGroup(FIXTURE.group, '222:7@s.whatsapp.net', message)).toBe('hello')
 		await alice.decryptGroup(FIXTURE.group, '333:7@s.whatsapp.net', { distribution: message.distribution })
@@ -53,7 +32,7 @@ describe.each([
 	})
 
 	it(`an identity ${hasLayout ? 'moves with its session' : 'stays when its session moves'}`, async () => {
-		const { records, repository, store } = openMemory(hasLayout)
+		const { records, repository, store } = openInMemory(hasLayout)
 		await store.set({
 			session: { '222.0': ANSWERED, '222.7': ANSWERED },
 			'identity-key': { '222.0': randomBytes(33), '222.7': randomBytes(33) },
@@ -65,7 +44,7 @@ describe.each([
 	})
 
 	it(`an older session under the phone number ${hasLayout ? 'goes when' : 'stays although'} the LID has one`, async () => {
-		const { records, repository, store } = openMemory(hasLayout)
+		const { records, repository, store } = openInMemory(hasLayout)
 		const identity = randomBytes(33)
 		await store.set({
 			session: { '222.7': UNANSWERED, '9222_1.7': ANSWERED },
@@ -78,5 +57,64 @@ describe.each([
 		for (const type of ['session', 'identity-key']) {
 			expect(idsOf(records, type)).toEqual(hasLayout ? ['9222_1.7'] : ['222.7', '9222_1.7'])
 		}
+	})
+})
+
+describe('a status that was built on a chat session and comes late', () => {
+	const [ALICE, BOB] = ['111:5@s.whatsapp.net', '222:7@lid']
+	const open = async () => {
+		const alice = openInMemory(true)
+		const bob = openInMemory(false, '222:7@s.whatsapp.net', BOB)
+		expect(await alice.decrypt(BOB, await bob.encrypt(ALICE, 'chat', await alice.bundle()))).toBe('chat')
+		const late = [await bob.encrypt(ALICE, 'late status'), await bob.encrypt(ALICE, 'later status')]
+		expect(late[0]!.type).toBe('pkmsg')
+		// two new sessions, so that the first is one of several archived ones
+		for (const text of ['new', 'newer']) {
+			expect(await alice.decrypt(BOB, await bob.encrypt(ALICE, text, await alice.bundle()))).toBe(text)
+		}
+
+		const [id] = idsOf(alice.records, 'session') as [string]
+		const readStatus = (i: number) =>
+			alice.repository.decryptMessage({
+				jid: BOB,
+				type: 'pkmsg',
+				ciphertext: bytes(late[i]!.data),
+				sessionScope: 'status'
+			})
+		const states = () => {
+			const { currentSession, previousSessions } = proto.RecordStructure.decode(
+				alice.records.session![id] as Uint8Array
+			)
+			return [currentSession!, ...previousSessions].map(state => proto.SessionStructure.encode(state).finish())
+		}
+
+		return { alice, bob, id, readStatus, states }
+	}
+
+	it('is read with that session, and the chat goes on with its own', async () => {
+		const { alice, bob, id, readStatus, states } = await open()
+		const before = states()
+		expect(before).toHaveLength(3)
+		expect(Buffer.from(await readStatus(1)).toString()).toContain('later status')
+		const after = states()
+		// only the oldest one has moved on
+		expect(after.slice(0, 2)).toEqual(before.slice(0, 2))
+		expect(after[2]).not.toEqual(before[2])
+		expect(after).toHaveLength(3)
+		// the message that was skipped can still be read, and each only once
+		expect(Buffer.from(await readStatus(0)).toString()).toContain('late status')
+		await expect(readStatus(0)).rejects.toThrow()
+		await expect(readStatus(1)).rejects.toThrow()
+		expect(idsOf(alice.records, 'session')).toEqual([id])
+		expect(await bob.decrypt(ALICE, await alice.encrypt(BOB, 'reply'))).toBe('reply')
+		expect(await alice.decrypt(BOB, await bob.encrypt(ALICE, 'next'))).toBe('next')
+	})
+
+	it('is refused once the contact has another identity', async () => {
+		const { alice, id, readStatus, states } = await open()
+		alice.records['identity-key']![id] = randomBytes(33)
+		const before = states()
+		await expect(readStatus(0)).rejects.toThrow()
+		expect(states()).toEqual(before)
 	})
 })

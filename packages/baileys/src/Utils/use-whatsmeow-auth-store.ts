@@ -7,7 +7,7 @@ export type { PostgresClient, PostgresPool }
 
 /** An account of a {@link WhatsmeowAuthStore} that is open. */
 export interface WhatsmeowAuthState {
-	/** Pass this to `makeWASocket()` as `auth`. */
+	/** Pass this to `makeWASocket()` as `auth`. After that, only change keys through `sock.authState.keys`. */
 	state: AuthenticationState
 	/** Saves the credentials. Call it on every `creds.update`. */
 	saveCreds(): Promise<void>

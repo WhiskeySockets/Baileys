@@ -52,6 +52,7 @@ import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
 import { generateSignalPubKey } from '../Utils/crypto'
 import { MISSING_KEYS_ERROR_TEXT } from '../Utils/decode-wa-message'
 import type { ILogger } from '../Utils/logger'
+import { bytesField, readFields, varintField } from '../Utils/proto-wire'
 import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser, jidDecode, jidEncode, WAJIDDomains } from '../WABinary'
 import { LIDMappingStore } from './lid-mapping'
 
@@ -705,10 +706,36 @@ async function decryptArchivedStatus(
 	const { baseKey, identityKey } = proto.PreKeySignalMessage.decode(ciphertext.subarray(1))
 	const identity = await store.loadIdentity(id)
 	// the handshake must come from the identity we trust now, not the one the session was archived under
-	if (!isLegacySessionRecord(row) || !baseKey || !identityKey || !identity || !sameBytes(identity, identityKey)) {
+	if (!baseKey || !identityKey || !identity || !sameBytes(identity, identityKey)) {
 		throw missingPreKey
 	}
 
+	const replaceEntry = isLegacySessionRecord(row)
+		? findArchivedEntry(row, baseKey, identity)
+		: row && findArchivedState(row, baseKey, identity)
+	if (!replaceEntry) throw missingPreKey
+
+	const archivedStore: SignalStore = {
+		...store,
+		async commit({ sessions, preKeys }) {
+			const session = sessions?.[id]
+			// anything but this entry reopened means the core opened a session of its own: write nothing
+			const updated = preKeys || !session ? undefined : replaceEntry(session)
+			if (!updated) throw missingPreKey
+			await store.commit({ sessions: { [id]: updated } })
+		}
+	}
+	return decrypt(archivedStore, address, { type: 'pkmsg', ciphertext }, options)
+}
+
+/** Gives the row with its archived session as it is in `opened`, where the core reopened it, or undefined if it didn't. */
+type ReplaceEntry = (opened: StoredSession) => StoredSession | undefined
+
+function findArchivedEntry(
+	row: LegacySessionRecord,
+	baseKey: Uint8Array,
+	identity: Uint8Array
+): ReplaceEntry | undefined {
 	const entryId = Buffer.from(baseKey).toString('base64')
 	const trustedIdentity = Buffer.from(identity).toString('base64')
 	/** When the entry was closed (-1 while open), or undefined when it is not the session of this handshake */
@@ -719,33 +746,48 @@ async function decryptArchivedStatus(
 	}
 
 	const closed = closedAt(row)
-	if (closed === undefined || !(closed >= 0)) {
-		throw missingPreKey
-	}
+	if (closed === undefined || !(closed >= 0)) return undefined
 
-	const archivedStore: SignalStore = {
-		...store,
-		async commit({ sessions, preKeys }) {
-			const session = sessions?.[id]
-			// anything but this entry reopened means the core opened a session of its own: write nothing
-			if (preKeys || !isLegacySessionRecord(session) || closedAt(session) !== -1) {
-				throw missingPreKey
-			}
-
-			const entry = session._sessions![entryId]!
-			const { skippedMessageKeyLimit = row.skippedMessageKeyLimit } = session
-			await store.commit({
-				sessions: {
-					[id]: {
-						...row,
-						...(skippedMessageKeyLimit === undefined ? {} : { skippedMessageKeyLimit }),
-						_sessions: { ...row._sessions, [entryId]: { ...entry, indexInfo: { ...entry.indexInfo, closed } } }
-					}
-				}
-			})
+	return opened => {
+		if (!isLegacySessionRecord(opened) || closedAt(opened) !== -1) return undefined
+		const entry = opened._sessions![entryId]!
+		const { skippedMessageKeyLimit = row.skippedMessageKeyLimit } = opened
+		return {
+			...row,
+			...(skippedMessageKeyLimit === undefined ? {} : { skippedMessageKeyLimit }),
+			_sessions: { ...row._sessions, [entryId]: { ...entry, indexInfo: { ...entry.indexInfo, closed } } }
 		}
 	}
-	return decrypt(archivedStore, address, { type: 'pkmsg', ciphertext }, options)
+}
+
+/** The same for the core's own records, where the first field is the open session and the second ones are archived. */
+function findArchivedState(row: Uint8Array, baseKey: Uint8Array, identity: Uint8Array): ReplaceEntry | undefined {
+	const isEntry = (state: unknown) => {
+		if (!(state instanceof Uint8Array)) return false
+		const { aliceBaseKey, remoteIdentityPublic } = proto.SessionStructure.decode(state)
+		return (
+			!!aliceBaseKey?.length &&
+			!!remoteIdentityPublic?.length &&
+			sameBytes(withoutKeyType(aliceBaseKey), withoutKeyType(baseKey)) &&
+			sameBytes(withoutKeyType(remoteIdentityPublic), withoutKeyType(identity))
+		)
+	}
+
+	const fields = [...readFields(row)]
+	const position = fields.findIndex(({ field, value }) => field === 2 && isEntry(value))
+	if (position < 0) return undefined
+
+	return opened => {
+		if (isLegacySessionRecord(opened)) return undefined
+		const current = [...readFields(opened)].find(({ field }) => field === 1)?.value
+		if (!isEntry(current)) return undefined
+		return Buffer.concat(
+			fields.map(({ field, value }, i) => {
+				if (typeof value === 'number') return varintField(field, value)
+				return bytesField(field, i === position ? (current as Uint8Array) : value)
+			})
+		)
+	}
 }
 
 /** The base key of the session a chat row would decrypt with, or undefined when it has none. */

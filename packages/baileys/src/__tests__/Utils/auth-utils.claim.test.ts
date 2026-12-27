@@ -63,9 +63,34 @@ describe('a store with claim()', () => {
 		})
 	})
 
-	it('that was replaced is not asked again', async () => {
+	it('does not see what the socket before it still writes to a cache of the app', async () => {
+		const { store, records } = makeStore()
+		const entries = new Map<string, unknown>()
+		let write = () => {}
+
+		const cache: CacheStore = {
+			get: <T>(key: string) => entries.get(key) as T,
+			set: async (key, value) => {
+				await new Promise<void>(resolve => (write = resolve))
+				entries.set(key, value)
+			},
+			del: key => void entries.delete(key),
+			flushAll: () => entries.clear()
+		}
+		const cached = makeCacheableSignalKeyStore({ ...store, claim: () => store }, silent, cache)
+		const saving = cached.claim!(() => {}).set({ 'sender-key-memory': { group: { member: true } } })
+		await new Promise(resolve => setTimeout(resolve, 5))
+		const next = cached.claim!(() => {})
+		records.clear()
+		write()
+		await saving
+		expect(entries.size).toBe(1)
+		expect(await next.get('sender-key-memory', ['group'])).toEqual({})
+	})
+
+	it('that was replaced is not asked again, but others are', async () => {
 		const { store, set } = makeStore()
-		const keys = openTransactions(store)
+		const keys = openTransactions({ ...store, claim: () => store })
 		set.mockRejectedValue(replaced())
 		await expect(keys.transaction(async () => keys.set({ 'lid-mapping': { '1': '2' } }), 'test')).rejects.toThrow(
 			'replaced'
@@ -74,6 +99,12 @@ describe('a store with claim()', () => {
 		set.mockReset()
 		set.mockRejectedValueOnce(new Error('busy')).mockResolvedValue(undefined)
 		await keys.transaction(async () => keys.set({ 'lid-mapping': { '1': '2' } }), 'test')
+		expect(set).toHaveBeenCalledTimes(2)
+		// a store without claim() can mean anything by this status
+		set.mockReset()
+		set.mockRejectedValueOnce(replaced()).mockResolvedValue(undefined)
+		const others = openTransactions(store)
+		await others.transaction(async () => others.set({ 'lid-mapping': { '1': '2' } }), 'test')
 		expect(set).toHaveBeenCalledTimes(2)
 	})
 })
@@ -85,7 +116,7 @@ it('stores without claim() and with other layouts stay as they are', () => {
 		expect(wrapped).not.toHaveProperty('whatsmeowLayout')
 	}
 
-	const layout = { ...store, whatsmeowLayout: true }
+	const layout = { ...store, whatsmeowLayout: true as const }
 	expect(makeCacheableSignalKeyStore(layout, silent).whatsmeowLayout).toBe(true)
 	expect(openTransactions(layout).whatsmeowLayout).toBe(true)
 })

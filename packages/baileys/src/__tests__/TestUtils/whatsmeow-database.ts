@@ -18,7 +18,7 @@ import account from '../fixtures/whatsmeow-account.json'
 export const silent = P({ level: 'silent' })
 
 type Row = Record<string, unknown>
-type StatementHook = (sql: string, when: 'before' | 'after') => void
+type StatementHook = (sql: string, when: 'before' | 'after') => void | Promise<void>
 
 /** A database with the tables of whatsmeow, empty at first. */
 export type TestDatabase = {
@@ -29,7 +29,10 @@ export type TestDatabase = {
 	address: string
 	/** Opens it as an app does. Another call is like another process. */
 	openStore(logger?: ILogger): Promise<WhatsmeowAuthStore>
-	/** Opens it with a hook around each statement of the driver, also `BEGIN` and `COMMIT`. An error from it fails them. */
+	/**
+	 * Opens it with a hook around each statement of the driver, also `BEGIN` and `COMMIT`. An error from it fails them.
+	 * Only Postgres waits for a promise from it.
+	 */
 	openWithHook(onStatement: StatementHook, logger?: ILogger): Promise<WhatsmeowAuthStore>
 	/** Runs a statement next to the store. */
 	query<T extends object = Row>(sql: string, params?: unknown[]): Promise<T[]>
@@ -48,9 +51,9 @@ const makeSqliteDatabase = async (driver?: SqliteAuthStateDriver): Promise<TestD
 			const db = await openSqlite(dbPath, driver)
 			db.exec('PRAGMA foreign_keys = ON')
 			const run = <T>(sql: string, work: () => T): T => {
-				onStatement(sql, 'before')
+				void onStatement(sql, 'before')
 				const result = work()
-				onStatement(sql, 'after')
+				void onStatement(sql, 'after')
 				return result
 			}
 
@@ -112,9 +115,9 @@ const makePostgresDatabase = async (): Promise<TestDatabase> => {
 						const client = await pool.connect()
 						return {
 							query: async (sql, values) => {
-								onStatement(sql, 'before')
+								await onStatement(sql, 'before')
 								const result = await client.query(sql, values)
-								onStatement(sql, 'after')
+								await onStatement(sql, 'after')
 								return result
 							},
 							release: error => client.release(error),

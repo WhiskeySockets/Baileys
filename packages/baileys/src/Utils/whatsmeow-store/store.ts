@@ -25,7 +25,7 @@ import {
 	saveDevice
 } from './device'
 import { clearKeys, encodeKeys, type KeyOwner, listKeyIds, readKeys } from './keys'
-import { moveAllToLid, readPhoneNumberDevices } from './lid-rows'
+import { moveAllToLid } from './lid-rows'
 import { prepareSchema } from './schema'
 
 type LockedRow = { id: string; jid: string | null; owner: string; next_pre_key_id: number }
@@ -104,20 +104,6 @@ const forgetOwnSenderKeys = async (sql: Sql, { jid, lid }: Pick<KeyOwner, 'jid' 
 	await sql.run("DELETE FROM baileys_sql_keys WHERE our_jid = ? AND type = 'sender-key-memory'", [jid])
 }
 
-/** Go keeps no lists of devices. Baileys moves the sessions of a contact to the LID by them, so they have to be complete. */
-const completeDeviceLists = async (sql: Sql, owner: KeyOwner) => {
-	const devices = await readPhoneNumberDevices(sql, owner)
-	const lists = await readKeys(sql, owner, 'device-list', [...devices.keys()])
-	const changed: Record<string, string[]> = {}
-	for (const [pn, found] of devices) {
-		const known = lists.get(pn) ?? []
-		const all = new Set([...known, ...found])
-		if (all.size > known.length) changed[pn] = [...all]
-	}
-
-	await encodeKeys(owner, { 'device-list': changed })?.(sql)
-}
-
 export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<WhatsmeowAuthStore> => {
 	const { hasKyberState } = await prepareSchema(db)
 	const opening = makeLockManager()
@@ -146,7 +132,9 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 		address: addressOf(jid),
 		creds,
 		lid: creds.me?.lid,
-		pnSenders: new Set(),
+		unmapped: new Set(),
+		moved: new Set(),
+		onSaved: [],
 		logger
 	})
 
@@ -225,14 +213,17 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 		const jid = isPaired(creds) && (isLive || device) ? creds.me!.id : undefined
 		const owner = jid ? ownerOf(jid, creds) : undefined
 		if (owner && !isLive) await catchUp(sql, creds, owner.jid, row.next_pre_key_id)
+		// keys can have been saved, and even used up, before the credentials say so
+		if (isLive && row.next_pre_key_id > creds.nextPreKeyId) {
+			creds.nextPreKeyId = creds.firstUnuploadedPreKeyId = row.next_pre_key_id
+		}
+
 		if (token) {
 			await sql.run('UPDATE baileys_sql_accounts SET owner = ? WHERE id = ?', [token, row.id])
 			await saveAccount(sql, row.id, row.next_pre_key_id, creds, encodeCreds(creds))
 			if (owner) {
 				await forgetOwnSenderKeys(sql, owner)
-				const remaining = await moveAllToLid(sql, owner, logger)
-				owner.pnSenders = remaining.senderKeys
-				if (remaining.sessions.size) await completeDeviceLists(sql, owner)
+				owner.unmapped = await moveAllToLid(sql, owner, logger)
 				// A fork looks for sessions to turn into post-quantum ones only until this says that it is done.
 				if (hasKyberState)
 					await sql.run('UPDATE whatsmeow_kyber_state SET migrated = ? WHERE jid = ?', [false, owner.jid])
@@ -272,6 +263,11 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 		const write = async (work: (owner: KeyOwner) => ((sql: Sql) => Promise<void>) | undefined) => {
 			assertUsable()
 			if (handle.isReadOnly) throw readOnlyError()
+			// or a socket behind a wrapper without `claim` could go on next to the one that has the account
+			if (!claim && handle.claim.onReplaced) {
+				throw replacedError('A socket has this account. To change its keys, use `sock.authState.keys`')
+			}
+
 			const { creds } = handle
 			if (!isPaired(creds)) throw new Error('Keys can only be saved after the account was paired')
 			const jid = creds.me!.id
@@ -282,11 +278,13 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 			// The credentials may not have been saved since pairing, and every key belongs to a saved device.
 			const text = handle.jid === jid ? undefined : encodeCreds(creds)
 			await handle.inOrder(async () => {
+				owner.onSaved = []
 				await change(handle, async (sql, row) => {
 					if (text !== undefined && row.jid !== jid) await saveAccount(sql, row.id, row.next_pre_key_id, creds, text)
 					await reset(sql)
 					await save(sql)
 				})
+				for (const apply of owner.onSaved) apply()
 				if (claim) claim.mustReset = false
 				handle.jid = jid
 				handle.owner = owner

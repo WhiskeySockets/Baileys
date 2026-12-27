@@ -255,9 +255,10 @@ export type SignalKeyStore = {
 	listIds?<T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string>
 	/**
 	 * Takes the store over for one socket, which calls this once when it is made. For stores that several sockets or
-	 * processes can open: two that use the same sessions break them. After the call only the returned store may save, and
-	 * a store that was returned earlier must reject every later `set()` with a `Boom` of the status
-	 * `DisconnectReason.connectionReplaced`, which isn't tried again.
+	 * processes can open: two that use the same sessions break them. After the call only the returned store may save. The
+	 * one it was called on, and any that was returned earlier, must reject every later `set()` with a `Boom` of the status
+	 * `DisconnectReason.connectionReplaced`, which isn't tried again. All of them can still be claimed for the next
+	 * socket, and the last call counts.
 	 *
 	 * @param onReplaced - call it once when the returned store can't save any more, with the error. It closes the socket
 	 * @returns the store for this socket
@@ -265,7 +266,7 @@ export type SignalKeyStore = {
 	claim?(onReplaced: (error: Error) => void): SignalKeyStore
 	/**
 	 * Set by {@link openWhatsmeowAuthStore}. It makes Baileys name the records of a contact like whatsmeow: by LID once
-	 * it is known, also for sender keys and identity keys.
+	 * it is known, also for sender keys and identity keys. The store moves some of them itself, so not all are cached.
 	 */
 	readonly whatsmeowLayout?: boolean
 }

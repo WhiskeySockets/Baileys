@@ -19,16 +19,33 @@ import { TC_TOKEN_INDEX_KEY } from '../tc-token-utils'
 import { isStorable } from '../use-sqlite-auth-state'
 import type { Sql, SqlRow, SqlValue } from './database'
 import { keyPairOf } from './device'
-import { moveSenderKeysToLid, type OwnDevice } from './lid-rows'
-import { senderKeyFromGo, senderKeyToGo, sessionFromGo, sessionToGo } from './records'
+import {
+	moveSenderKeysToLid,
+	type OwnDevice,
+	phoneNumberOf,
+	readPhoneNumberDevices,
+	readPhoneNumbers
+} from './lid-rows'
+import { mergeSenderKeys, senderKeyFromGo, senderKeyToGo, sessionFromGo, sessionToGo } from './records'
 
 /** The account whose keys are read or written. */
 export type KeyOwner = OwnDevice & {
 	creds: SignalCreds
 	/** Its LID as in `creds.me`. */
 	lid?: string
-	/** The phone numbers that sender keys are stored under, because their LID was not known. */
-	pnSenders: Set<string>
+	/**
+	 * Phone numbers that sessions or sender keys were saved under. All accounts share the LIDs, so another one can learn
+	 * the LID first. This one must not see it until it learns it too, which is when Baileys moves the session. Otherwise
+	 * it would look under the LID and find nothing.
+	 */
+	unmapped: Set<string>
+	/**
+	 * Sender keys that were moved to a LID, as `group address`. A message that is being decrypted meanwhile saves what
+	 * was there before, so the next save must not replace the row.
+	 */
+	moved: Set<string>
+	/** What to change here once the running transaction is saved. */
+	onSaved: (() => void)[]
 	logger: ILogger
 }
 
@@ -285,6 +302,12 @@ const session = whatsmeowTable('session', {
 		const { row, dropped } = sessionToGo(record)
 		if (dropped) logger.warn({ dropped }, 'left out archived sessions that whatsmeow could not read')
 		return row && [row]
+	},
+	after: async (_, { unmapped }, saved) => {
+		for (const [address] of saved) {
+			const pn = phoneNumberOf(address as string)
+			if (pn) unmapped.add(pn)
+		}
 	}
 })
 
@@ -347,6 +370,12 @@ const preKey = whatsmeowTable('pre-key', {
 
 const SENDER_KEY_ID = /^(.+)::([^:]+)::(0|[1-9]\d*)$/s
 
+const moveSenderKeys = async (sql: Sql, owner: KeyOwner, pns: string[]) => {
+	const { known, moved } = await moveSenderKeysToLid(sql, owner, pns, owner.logger)
+	for (const [chat, sender] of moved) owner.moved.add(`${chat} ${sender}`)
+	return known
+}
+
 const senderKey = whatsmeowTable('sender-key', {
 	table: 'whatsmeow_sender_keys',
 	account: 'our_jid',
@@ -372,14 +401,34 @@ const senderKey = whatsmeowTable('sender-key', {
 			record.free()
 		}
 	},
+	before: async (sql, owner, saved) => {
+		for (const row of saved) {
+			const [chat, sender, value] = row
+			const name = `${String(chat)} ${String(sender)}`
+			if (!owner.moved.has(name)) continue
+			const [stored] = await sql.all(
+				'SELECT sender_key FROM whatsmeow_sender_keys WHERE our_jid = ? AND chat_id = ? AND sender_id = ?',
+				[owner.jid, chat!, sender!]
+			)
+			try {
+				if (stored) row[2] = mergeSenderKeys(value as Uint8Array, bytesOf(stored.sender_key))
+			} catch {
+				// what is stored can't be read, so nothing gets lost
+			}
+
+			// from now on every message starts with this row
+			owner.onSaved.push(() => owner.moved.delete(name))
+		}
+	},
 	// Another message can have brought the LID while this one was being decrypted.
 	after: async (sql, owner, saved) => {
-		const pns = saved.flatMap(([, sender]) =>
-			sender === owner.address ? [] : (/^(\d+)(?:_128)?:/.exec(sender as string)?.[1] ?? [])
-		)
+		const pns = saved.flatMap(([, sender]) => {
+			const pn = sender === owner.address ? undefined : phoneNumberOf(sender as string)
+			return pn && !owner.unmapped.has(pn) ? [pn] : []
+		})
 		if (!pns.length) return
-		for (const pn of pns) owner.pnSenders.add(pn)
-		await moveSenderKeysToLid(sql, owner, pns, owner.logger)
+		const known = await moveSenderKeys(sql, owner, pns)
+		for (const pn of pns) if (!known.has(pn)) owner.unmapped.add(pn)
 	}
 })
 
@@ -542,7 +591,7 @@ const saveMacs = async (sql: Sql, jid: string, name: string, version: number, ma
 }
 
 /** The other JID of people who are known by phone number and by LID. Both libraries store some records under either. */
-const otherJids = async (sql: Sql, { jid, lid }: KeyOwner, jids: Iterable<string>): Promise<Map<string, string>> => {
+const otherJids = async (sql: Sql, { jid, lid }: KeyOwner, jids: string[]): Promise<Map<string, string>> => {
 	const usersOn = (server: string) =>
 		[...new Set(jids)].flatMap(jid => (jid.endsWith(`@${server}`) ? [jid.slice(0, -server.length - 1)] : []))
 	const others = new Map<string, string>()
@@ -707,11 +756,11 @@ const messageSecret: KeyTable<'message-secret'> = {
 			)
 		}
 
-		const columnsOf = (some: Iterable<[string, string, string]>) =>
-			[0, 1, 2].map(i => [...new Set([...some].map(parts => parts[i]!))]) as [string[], string[], string[]]
+		const columnsOf = (some: [string, string, string][]) =>
+			[0, 1, 2].map(i => [...new Set(some.map(parts => parts[i]!))]) as [string[], string[], string[]]
 
 		if (wanted.size) {
-			for (const [id, secret] of await select(...columnsOf(wanted.values()))) {
+			for (const [id, secret] of await select(...columnsOf([...wanted.values()]))) {
 				if (wanted.has(id)) found.set(id, { ...stored.get(id), secret })
 			}
 		}
@@ -814,8 +863,9 @@ const REVERSE = '_reverse'
 
 /** Shared by all accounts of the database, as in whatsmeow. */
 const lidMapping: KeyTable<'lid-mapping'> = {
-	read: async (sql, _, ids) => {
+	read: async (sql, owner, ids) => {
 		const found: Found<'lid-mapping'> = new Map()
+		let withRows: Set<string> | undefined
 		const lids = ids.flatMap(id => (id.endsWith(REVERSE) ? [id.slice(0, -REVERSE.length)] : []))
 		const pns = ids.filter(id => !id.endsWith(REVERSE))
 		for (const [column, users] of [
@@ -825,6 +875,12 @@ const lidMapping: KeyTable<'lid-mapping'> = {
 			if (!users.length) continue
 			const { condition, param } = sql.among(column, users)
 			for (const { lid, pn } of await sql.all(`SELECT lid, pn FROM whatsmeow_lid_map WHERE ${condition}`, [param])) {
+				if (owner.unmapped.has(pn as string)) {
+					withRows ??= await readPhoneNumbers(sql, owner)
+					if (withRows.has(pn as string)) continue
+					owner.unmapped.delete(pn as string)
+				}
+
 				if (column === 'lid') found.set(`${String(lid)}${REVERSE}`, pn as string)
 				else found.set(pn as string, lid as string)
 			}
@@ -877,13 +933,38 @@ const lidMapping: KeyTable<'lid-mapping'> = {
 
 			// what is there now was saved by another account a moment ago, or is not replaced by one direction alone
 			await sql.insert('whatsmeow_lid_map', ['lid', 'pn'], rows, 'ON CONFLICT DO NOTHING')
-			const moved = [...pairs.values(), ...onlyReverse.map(([, pn]) => pn)].filter(pn => owner.pnSenders.has(pn))
-			if (moved.length) await moveSenderKeysToLid(sql, owner, moved, owner.logger)
+			const learned = rows.flatMap(([, pn]) => (owner.unmapped.has(pn) ? [pn] : []))
+			if (!learned.length) return
+			await moveSenderKeys(sql, owner, learned)
+			owner.onSaved.push(() => {
+				for (const pn of learned) owner.unmapped.delete(pn)
+			})
 		}
 	},
 	listIds: async (sql, _, after) => {
 		const { rows, next } = await listRows(sql, 'whatsmeow_lid_map', '1 = 1', [], ['lid', 'pn'], after)
 		return { ids: rows.flatMap(({ lid, pn }) => [pn as string, `${String(lid)}${REVERSE}`]), next }
+	}
+}
+
+const ownDeviceList = ownTable('device-list')
+
+const deviceList: KeyTable<'device-list'> = {
+	...ownDeviceList,
+	/**
+	 * Baileys moves the sessions of a contact to the LID by this list, so it has to have every device with a session. Go
+	 * keeps no lists, and a session can be newer than the list.
+	 */
+	read: async (sql, owner, ids) => {
+		const found = await ownDeviceList.read(sql, owner, ids)
+		const devices = await readPhoneNumberDevices(sql, owner)
+		for (const pn of ids) {
+			const withSession = devices.get(pn)
+			// everyone has device 0, their phone
+			if (withSession) found.set(pn, [...new Set(['0', ...(found.get(pn) ?? []), ...withSession])])
+		}
+
+		return found
 	}
 }
 
@@ -895,7 +976,7 @@ const TABLES: { [T in KeyType]: KeyTable<T> } = {
 	'app-state-sync-key': appStateSyncKey,
 	'app-state-sync-version': appStateVersion,
 	'lid-mapping': lidMapping,
-	'device-list': ownTable('device-list'),
+	'device-list': deviceList,
 	tctoken: tcToken,
 	'identity-key': identity,
 	'message-secret': messageSecret

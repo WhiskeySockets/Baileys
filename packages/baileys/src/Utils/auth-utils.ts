@@ -1,6 +1,6 @@
 import { Boom } from '@hapi/boom'
 import { AsyncLocalStorage } from 'async_hooks'
-import { randomBytes } from 'crypto'
+import { randomBytes, randomUUID } from 'crypto'
 import { DEFAULT_CACHE_TTLS } from '../Defaults'
 import {
 	type AuthenticationCreds,
@@ -8,6 +8,7 @@ import {
 	DisconnectReason,
 	type RecordRef,
 	type SignalDataSet,
+	type SignalDataType,
 	type SignalDataTypeMap,
 	type SignalKeyStore,
 	type SignalKeyStoreWithRecordTransaction,
@@ -73,13 +74,11 @@ export function makeCacheableSignalKeyStore(
 	return cacheKeys(store, logger, _cache)
 }
 
-/** @param ready - what has to finish before the cache is used */
-function cacheKeys(
-	store: SignalKeyStore,
-	logger?: ILogger,
-	_cache?: CacheStore,
-	ready?: Promise<void>
-): SignalKeyStore {
+/** What a store with the layout of whatsmeow moves or completes by itself, so that a copy of it would get outdated. */
+const CHANGED_BY_STORE: readonly string[] = ['sender-key', 'device-list', 'message-secret'] satisfies SignalDataType[]
+
+/** @param prefix - comes before the names of all records in the cache */
+function cacheKeys(store: SignalKeyStore, logger?: ILogger, _cache?: CacheStore, prefix = ''): SignalKeyStore {
 	const builtIn = new SignalKeyCache(DEFAULT_CACHE_TTLS.SIGNAL_STORE)
 	const cache: CacheStore = _cache ?? builtIn
 
@@ -90,8 +89,10 @@ function cacheKeys(
 	let clears = 0
 
 	function getUniqueId(type: string, id: string) {
-		return `${type}.${id}`
+		return `${prefix}${type}.${id}`
 	}
+
+	const isCached = (type: string) => !store.whatsmeowLayout || !CHANGED_BY_STORE.includes(type)
 
 	/**
 	 * Runs one of the two for each record. A `set` holds the lock of a record from before it writes to the store until the
@@ -117,7 +118,7 @@ function cacheKeys(
 
 	return {
 		async get(type, ids) {
-			if (ready) await ready
+			if (!isCached(type)) return store.get(type, ids)
 			const data: { [_: string]: SignalDataTypeMap[typeof type] } = {}
 			const idsToFetch: string[] = []
 
@@ -181,7 +182,6 @@ function cacheKeys(
 			return data
 		},
 		async set(data) {
-			if (ready) await ready
 			// Collect every (type, id) touched by this write so we can hold the
 			// full set of per-record locks across the durable write AND the
 			// cache update. Using `withLocks` (sorted, dedup'd) prevents
@@ -218,6 +218,7 @@ function cacheKeys(
 
 				let updated = 0
 				for (const type in data) {
+					if (!isCached(type)) continue
 					for (const id in data[type as keyof SignalDataTypeMap]) {
 						const value = data[type as keyof SignalDataTypeMap]![id]
 						// `null` is the delete sentinel — evict rather than
@@ -260,11 +261,12 @@ function cacheKeys(
 		...(store.claim
 			? {
 					claim: (onReplaced: (error: Error) => void) => {
-						// Someone else can have changed the records since this cache was filled.
-						const emptied = _cache && Promise.resolve(_cache.flushAll())
-						// it is awaited later, by the first read
-						emptied?.catch(() => {})
-						return cacheKeys(store.claim!(onReplaced), logger, _cache, emptied)
+						const claimed = store.claim!(onReplaced)
+						if (!_cache) return cacheKeys(claimed, logger)
+						// Someone else can have changed the records since this cache was filled, and the socket before this one can
+						// still be writing to it. So this one uses names of its own, and what is there now only takes up space.
+						void (async () => _cache.flushAll())().catch(err => logger?.debug({ err }, 'could not empty the cache'))
+						return cacheKeys(claimed, logger, _cache, `${randomUUID()}.`)
 					}
 				}
 			: {}),
@@ -376,7 +378,8 @@ export const addTransactionCapability = (
 	}
 
 	/** The store belongs to another socket or process now, so trying again can only fail. */
-	const isReplaced = (error: unknown) => (error as Boom)?.output?.statusCode === DisconnectReason.connectionReplaced
+	const isReplaced = (error: unknown) =>
+		!!state.claim && (error as Boom)?.output?.statusCode === DisconnectReason.connectionReplaced
 
 	/**
 	 * Commit transaction with retries

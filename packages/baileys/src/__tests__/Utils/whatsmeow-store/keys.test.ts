@@ -248,7 +248,10 @@ describe.each(ALL_DATABASES)('keys in %s', (_, makeDatabase) => {
 			// the database refuses this one, after it has taken others
 			{ 'pre-key': { '5': { private: Buffer.alloc(31), public: Buffer.alloc(32) } } }
 		] as SignalDataSet[]) {
-			await expect(keys.set({ 'device-list': { '222': null }, tctoken: everyType().tctoken, ...bad })).rejects.toThrow()
+			// an error of SQLite's own is no `Error` of this Jest environment
+			await expect(
+				keys.set({ 'device-list': { '222': null }, tctoken: everyType().tctoken, ...bad })
+			).rejects.toMatchObject({ message: expect.any(String) })
 			expect(await dump(database)).toEqual(before)
 		}
 	})
@@ -429,6 +432,15 @@ describe.each(ALL_DATABASES)('keys in %s', (_, makeDatabase) => {
 			await keys.set({ 'message-secret': { [`${GROUP}_${PN}_M`]: null } })
 			expect((await listAll(keys, 'message-secret')).ids).toEqual([])
 		})
+	})
+
+	it('are found for secrets when no other JID is known, not even our own', async () => {
+		const other = await store.account('without a LID')
+		pair(other.state.creds, '777:1@s.whatsapp.net', '')
+		const id = `${GROUP}_888@s.whatsapp.net_M`
+		const record = { secret: randomBytes(32) }
+		await other.state.keys.set({ 'message-secret': { [id]: record } })
+		expect(await getOne(other.state.keys, 'message-secret', id)).toEqual(record)
 	})
 
 	it('lists the tokens that whatsmeow added in the index', async () => {
