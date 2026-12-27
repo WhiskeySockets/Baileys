@@ -1,0 +1,134 @@
+---
+title: "Receber mensagens"
+description: "Leia mensagens novas, encontre o texto ou a mídia e perceba quando uma mensagem muda."
+---
+
+Mensagens novas chegam em `messages.upsert`. Este handler mostra o texto de cada uma:
+
+```typescript
+import { normalizeMessageContent } from 'baileys'
+
+sock.ev.on('messages.upsert', ({ messages, type }) => {
+  if (type !== 'notify') return
+
+  for (const msg of messages) {
+    // removes wrappers, such as the one in chats with disappearing messages
+    const content = normalizeMessageContent(msg.message)
+    const text = content?.conversation ?? content?.extendedTextMessage?.text
+    if (text) {
+      console.log(`[${msg.key.remoteJid}] ${text}`)
+    }
+  }
+})
+```
+
+Percorra sempre todo o array `messages`. Um evento pode trazer várias mensagens, principalmente depois de uma reconexão.
+
+## O que `type` diz
+
+```typescript
+type MessagesUpsert = {
+  messages: WAMessage[]
+  type: 'notify' | 'append'
+  requestId?: string
+}
+```
+
+- `type: 'notify'`: mensagens que chegaram com o socket online. Responda ou avise só sobre estas. Mensagens programadas geralmente também chegam aqui quando são publicadas, inclusive as suas, então confira `msg.key.fromMe` para pular as suas. O mesmo vale para mensagens que o Baileys pediu de novo ao seu celular porque não pôde lê-las; elas podem ser mais antigas, então confira `msg.messageTimestamp` se isso importar.
+- `type: 'append'`: mensagens que este socket enviou, mensagens que esperaram enquanto você estava offline, mensagens sobre uma mudança no grupo e publicações de canais que chegam como notificação. As conversas antigas do celular não vêm aqui, e sim em [`messaging-history.set`](/pt-BR/concepts/history-sync).
+- `requestId` vem preenchido quando o celular enviou as mensagens porque o Baileys pediu, por exemplo depois de uma mensagem chegar como placeholder. Essas mensagens vêm em um evento próprio.
+
+## Encontrar o conteúdo
+
+O conteúdo está em `msg.message`, em um campo para cada tipo, como `conversation`, `extendedTextMessage` ou `imageMessage`. O WhatsApp coloca algumas mensagens dentro de outra: mensagens temporárias, mídia de visualização única, documentos com legenda, status de grupo e outras. Nesses casos, `getContentType(msg.message)` retorna o envelope, como `ephemeralMessage`. Desembrulhe a mensagem antes de lê-la:
+
+- `normalizeMessageContent(msg.message)` remove os envelopes.
+- `extractMessageContent(msg.message)` também tira a mídia ou o texto de mensagens de template e de botões, e a imagem, o vídeo ou o documento do cabeçalho de uma mensagem interativa. Ele não extrai o texto de uma mensagem interativa: leia-o em `interactiveMessage.body.text`.
+
+Para salvar uma foto ou outro arquivo, veja [Baixar mídia](/pt-BR/messaging/downloading-media). Para toques em botões e listas, veja [Ler a resposta](/pt-BR/messaging/interactive-messages#ler-a-resposta).
+
+## Pular o que não é mensagem de conversa
+
+Nem toda mensagem em `messages.upsert` pertence a uma lista de conversa. `isRealMessage` retorna `false` para reações, votos de enquete, exclusões e outras mensagens de protocolo. `getChatId` retorna a conversa de uma key, e `getPollCreationMessage` encontra a enquete em qualquer versão da mensagem de enquete:
+
+```typescript
+import { getChatId, getPollCreationMessage, isRealMessage } from 'baileys'
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+  for (const msg of messages) {
+    if (!isRealMessage(msg)) continue
+    console.log(getChatId(msg.key), getPollCreationMessage(msg.message)?.name)
+  }
+})
+```
+
+## Saber quem enviou
+
+`msg.key` identifica a conversa e quem enviou:
+
+| Campo | Significado |
+|---|---|
+| `remoteJid` | A conversa: uma pessoa, um grupo, um canal ou `status@broadcast` |
+| `participant` | Quem escreveu, em grupos e em Status |
+| `fromMe` | `true` quando a sua conta enviou, por este socket ou por outro dispositivo |
+| `id` | O ID da mensagem. Ele só é único junto com a conversa, o remetente e `fromMe` |
+| `remoteJidAlt`, `participantAlt` | A mesma conversa ou pessoa com o outro tipo de ID, número de telefone ou LID, se o WhatsApp o enviou |
+
+`msg.pushName` é o nome que a pessoa escolheu para si. Veja [JIDs e LIDs](/pt-BR/concepts/jids) para associar os dois tipos de ID.
+
+## Quando uma mensagem muda
+
+Edições, exclusões, votos em enquetes e confirmações não vêm como uma mensagem pronta. O Baileys os decifra e informa o resultado em `messages.update`. A key é sempre a da mensagem que mudou:
+
+```typescript
+sock.ev.on('messages.update', (updates) => {
+  for (const { key, update } of updates) {
+    if (update.status) {
+      // 2 = server ack, 3 = delivered, 4 = read, 5 = played (proto.WebMessageInfo.Status)
+      console.log(`Message ${key.id} status: ${update.status}`)
+    }
+
+    const edited = update.message?.editedMessage?.message
+    if (edited) {
+      console.log(`Message ${key.id} edited:`, edited.conversation ?? edited.extendedTextMessage?.text)
+    }
+
+    if (update.pollUpdates) {
+      // already decrypted: one vote per update, see "Edits, votes and other addons"
+      console.log(`Poll ${key.id} got a vote`, update.pollUpdates)
+    }
+  }
+})
+```
+
+| O que aconteceu | Onde você vê | Mais |
+|---|---|---|
+| Enviada, entregue, lida ou reproduzida | `update.status` e `message-receipt.update` | [Confirmações](/pt-BR/messaging/receipts) |
+| Editada | `update.message.editedMessage` | [Quando alguém edita](/pt-BR/messaging/message-actions#quando-alguém-edita) |
+| Apagada para todos | `update.messageStubType` é `REVOKE` e `update.message` é `null` | [Apagar uma mensagem](/pt-BR/messaging/message-actions#apagar-uma-mensagem-para-todos) |
+| Voto em enquete ou opção adicionada | `update.pollUpdates`, `update.pollAddOption` | [Contar os votos](/pt-BR/messaging/polls-and-events#contar-os-votos) |
+| Resposta a um evento | `update.eventResponses` | [Ler as respostas](/pt-BR/messaging/polls-and-events#ler-as-respostas) |
+| Reação | `messages.reaction` | [Ler reações](/pt-BR/messaging/message-actions#ler-reações) |
+| Fixada ou mantida | Uma mensagem nova em `messages.upsert` | [Acompanhar mensagens fixadas e mantidas](/pt-BR/messaging/message-actions#acompanhar-mensagens-fixadas-e-mantidas) |
+
+Edições, votos, respostas e algumas reações também aparecem antes em `messages.upsert`, ainda cifradas. Pule-as: `getMessageAddonKind(msg.message)` retorna o tipo delas, e `undefined` para uma mensagem comum. [Add-ons cifrados](/pt-BR/advanced/encrypted-addons) explica como funcionam e o que verificar quando um voto ou uma edição nunca chega.
+
+## Mensagens programadas de outras pessoas
+
+Uma mensagem que alguém programou no WhatsApp chega antes, criptografada, como `conditionalRevealMessage`. A chave dela chega no horário programado. Aí o Baileys emite a mensagem de novo no `messages.upsert`, com a mesma key, o conteúdo real e o horário programado como `messageTimestamp`. Substitua a cópia salva quando vier a mesma key. Se a chave chegou primeiro, a mensagem já chega revelada.
+
+Mensagens que você programou pelo celular funcionam do mesmo jeito: aparecem quando o WhatsApp as publica. Se a publicação falhar, o `messages.update` define o `status` delas como `ERROR`.
+
+O Baileys guarda as mensagens que estão esperando no [`scheduledMessageCache`](/pt-BR/concepts/socket-config#scheduledmessagecache). Se você salva as mensagens por conta própria, o `decryptConditionalRevealMessage` decifra uma com a chave dela.
+
+## Bom saber
+
+- **"Aguardando mensagem".** Se o Baileys não consegue decifrar uma mensagem, você a recebe primeiro sem conteúdo, e de novo quando chega uma cópia legível. Veja [Quando você não consegue ler uma mensagem](/pt-BR/concepts/message-delivery#quando-você-não-consegue-ler-uma-mensagem).
+- **Mídia de visualização única.** O WhatsApp não a entrega a dispositivos vinculados. Você recebe um placeholder com `key.isViewOnce`.
+- **As suas próprias mensagens** também chegam aqui. Confira `msg.key.fromMe`, ou um bot pode acabar respondendo a si mesmo.
+
+## Relacionado
+
+- [Marcar mensagens como lidas](/pt-BR/messaging/receipts#marcar-mensagens-como-lidas)
+- [Guardar conversas e mensagens](/pt-BR/concepts/data-store)
+- [Sincronização de histórico](/pt-BR/concepts/history-sync): mensagens de antes da vinculação

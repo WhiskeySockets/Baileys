@@ -1,0 +1,106 @@
+---
+title: "libsignal"
+sidebarTitle: "Overview"
+description: "Signal Protocol sessions and groups for Node.js, over a store you provide."
+---
+
+`libsignal` encrypts messages between devices with the Signal Protocol. It starts sessions, encrypts and decrypts, and handles group keys. The cryptography runs in [`baileys-core`](/core/overview), in Rust and WebAssembly. You decide where the keys are stored.
+
+<Note>
+**Building a bot? You don't need this page.** `baileys` installs this package and uses it for you. Start with the [quickstart](/quickstart).
+</Note>
+
+Version 7 replaces libsignal-node, which was `libsignal` on npm up to 6.0.1. The API is new, and it reads the sessions that 6.x stored. See [Migrate from 6.x](/libsignal/migrate).
+
+## Install
+
+<CodeGroup>
+
+```bash npm
+npm install libsignal
+```
+
+```bash yarn
+yarn add libsignal
+```
+
+```bash pnpm
+pnpm add libsignal
+```
+
+</CodeGroup>
+
+It needs Node.js 20 or later, and works from ESM and CommonJS. Types are included.
+
+## A first conversation
+
+Every function takes a store first. `aliceStore` and `bobStore` are two of them; [Write a store](/libsignal/store) has one that you can copy.
+
+```typescript
+import { createAddress, decrypt, encrypt, processPreKeyBundle } from 'libsignal'
+
+const alice = createAddress('alice', 1)
+const bob = createAddress('bob', 1)
+
+// Alice starts a session from the keys Bob published.
+await processPreKeyBundle(aliceStore, bob, bobBundle)
+const message = await encrypt(aliceStore, bob, new TextEncoder().encode('Hello Bob'))
+message.type // 'pkmsg'
+
+// Bob decrypts it. That starts the session on his side.
+const plaintext = await decrypt(bobStore, alice, message)
+new TextDecoder().decode(plaintext) // 'Hello Bob'
+
+// His answer has the type 'msg', and so have Alice's next messages.
+const answer = await encrypt(bobStore, alice, new TextEncoder().encode('Hi Alice'))
+```
+
+Send `type` and `ciphertext` together: the receiver needs both. An address is a name and a device number, because each device of a person has its own session.
+
+## The keys Bob publishes
+
+A bundle lets others write to you while you are offline. Create the keys once, store the pairs, and publish the public parts.
+
+```typescript
+import { generateIdentityKeyPair, generatePreKey, generateRegistrationId, generateSignedPreKey } from 'libsignal'
+
+const identityKeyPair = generateIdentityKeyPair()
+const registrationId = generateRegistrationId()
+const signedPreKey = generateSignedPreKey(identityKeyPair, 1)
+const preKey = generatePreKey(1)
+
+const bobBundle = {
+	registrationId,
+	identityKey: identityKeyPair.public,
+	signedPreKey: { keyId: 1, publicKey: signedPreKey.keyPair.public, signature: signedPreKey.signature },
+	preKey: { keyId: 1, publicKey: preKey.keyPair.public }
+}
+```
+
+Give each one-time pre-key to one person only. `decrypt()` deletes it from your store when it is used, so keep a stock of them on your server.
+
+## What each call does
+
+1. It locks the rows it needs, through your store's `transaction()` if it has one.
+2. It reads them.
+3. It runs the protocol in the core. Nothing is written yet.
+4. It passes everything that changed to your store's `commit()`, in one call.
+
+If a step fails, nothing is written.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Write a store" icon="database" href="/libsignal/store">
+    What your storage has to do, with a full example.
+  </Card>
+  <Card title="Groups" icon="users" href="/libsignal/groups">
+    Encrypt once for many people.
+  </Card>
+  <Card title="Handle errors" icon="triangle-exclamation" href="/libsignal/errors">
+    The error codes and what to do about them.
+  </Card>
+  <Card title="Reference" icon="book" href="/libsignal-reference/overview">
+    Every function and type.
+  </Card>
+</CardGroup>
