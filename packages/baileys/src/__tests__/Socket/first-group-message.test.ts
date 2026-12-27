@@ -30,6 +30,7 @@ const { addTransactionCapability, initAuthCreds, makeCacheableSignalKeyStore } =
 const { Curve } = await import('../../Utils/crypto')
 const { encodeBigEndian, unpadRandomMax16 } = await import('../../Utils/generics')
 const { xmppPreKey, xmppSignedPreKey } = await import('../../Utils/signal')
+const { joinLargeSends } = await import('../../Utils/message-turns')
 const { makeLibSignalRepository } = await import('../../Signal/libsignal')
 const { decodeBinaryNode, getBinaryNodeChild, getBinaryNodeChildren } = await import('../../WABinary')
 const { proto } = await import('../../../WAProto/index.js')
@@ -216,6 +217,7 @@ const readAs = async (member: Contact, message: BinaryNode) => {
 }
 
 describe('the first message to a large group', () => {
+	const ways = ['end', 'destroy', 'disconnect', 'logout'] as const
 	const everyone = () => Array.from({ length: MEMBERS }, (_, i) => makeContact(memberJid(i)))
 	const open: Array<{ end: (error: undefined) => unknown }> = []
 	const start = async (members = everyone(), transactionOpts?: Parameters<typeof setup>[1]) => {
@@ -291,7 +293,6 @@ describe('the first message to a large group', () => {
 		for (const member of all) expect(await readAs(member, message!)).toBe('two')
 	})
 
-	const ways = ['end', 'destroy', 'disconnect', 'logout'] as const
 	it.each(ways)('fails at once and leaves a store alone that the app closes after %s()', async way => {
 		// the default: a failed write is tried again for half a minute
 		const { sock, send, messages, halfway, store } = await start(everyone(), DEFAULT_CONNECTION_CONFIG.transactionOpts)
@@ -348,6 +349,71 @@ describe('the first message to a large group', () => {
 		for (let i = 0; i < MEMBERS; i++) await pass()
 		expect(sessions()).toBe(ready)
 		expect(store).toEqual({ isClosed: true, callsAfterClose: 0 })
+	})
+
+	describe('while other large sends have all places', () => {
+		const others: Array<{ end: () => void }> = []
+		beforeEach(() => {
+			// they hang, so their time runs out after a while. Twice as many as there are places, so ours waits for longer
+			for (let i = 0; i < 32; i++) others.push(joinLargeSends())
+		})
+		afterEach(() => {
+			for (const other of others.splice(0)) other.end()
+		})
+		const passes = async (count: number) => {
+			for (let i = 0; i < count; i++) await pass()
+		}
+
+		it('waits before it asks for the keys, does not hold up other chats and reaches everyone', async () => {
+			const { send, messages, keysAskedFor, all } = await start()
+			const first = send('one')
+			await passes(30)
+			expect(keysAskedFor()).toEqual([])
+			await send('hello', FRIEND)
+			expect((await messages()).map(({ attrs }) => attrs.id)).toEqual(['hello'])
+			for (const other of others) other.end()
+			await first
+			const message = (await messages()).at(-1)!
+			for (const member of all) expect(await readAs(member, message)).toBe('one')
+		})
+
+		it('does not go out with the next connection of the same socket', async () => {
+			const { sock, send, messages, keysAskedFor } = await start()
+			const first = send('one').catch(() => 'failed')
+			await passes(30)
+			await sock.disconnect()
+			;(sock.ws as unknown as SyntheticSocket).isOpen = true
+			expect(await first).toBe('failed')
+			expect(keysAskedFor()).toEqual([])
+			expect(await messages()).toEqual([])
+		})
+
+		it.each(ways)('fails at once after %s() and does not use the store any more', async way => {
+			const { sock, send, messages, keysAskedFor, store, connect } = await start()
+			sock.ev.on('connection.update', ({ connection }) => {
+				if (connection === 'close') store.isClosed = true
+			})
+			const first = send('one').then(
+				() => 'sent',
+				(error: Error) => error.message
+			)
+			await passes(30)
+			const before = performance.now()
+			await sock[way](undefined)
+			expect(await first).toBe('Connection Closed')
+			expect(performance.now() - before).toBeLessThan(400)
+			for (const other of others) other.end()
+			await passes(MEMBERS)
+			expect(store).toEqual({ isClosed: true, callsAfterClose: 0 })
+			expect(keysAskedFor()).toEqual([])
+			expect(await messages()).toEqual([])
+
+			store.isClosed = false
+			const again = await connect()
+			open.push(again.sock)
+			await again.send('two')
+			expect(receivers((await again.messages())[0]!)).toHaveLength(MEMBERS)
+		})
 	})
 
 	it('puts nothing back into a store that the app clears after a logout', async () => {

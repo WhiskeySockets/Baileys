@@ -112,6 +112,7 @@ import type { ILogger } from '../Utils/logger'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
 import { mapYielding } from '../Utils/map-yielding'
 import { rememberMemberLabel } from '../Utils/member-label'
+import { joinLargeSends, LARGE_SEND_DEVICES } from '../Utils/message-turns'
 import { encryptedStream } from '../Utils/messages-media'
 import { isSameNewsletterUpload, newsletterMediaHandles } from '../Utils/newsletter-media'
 import { getMessageReportingToken, shouldIncludeReportingToken } from '../Utils/reporting-utils'
@@ -1029,7 +1030,12 @@ export const makeMessagesSocket = (
 		})
 
 	let endedConnections = 0
-	registerConnectionEndHandler(() => void endedConnections++)
+	/** large sends of this connection that wait for their place or have one */
+	const largeSends = new Set<ReturnType<typeof joinLargeSends>>()
+	registerConnectionEndHandler(() => {
+		endedConnections++
+		for (const send of largeSends) send.end()
+	})
 
 	/**
 	 * Setting up sessions pauses in between, and the app can close or clear its key store when the connection ends. The
@@ -1134,10 +1140,19 @@ export const makeMessagesSocket = (
 			)
 			let result: BinaryNode | undefined
 			let error: unknown
+			const largeSend = wireJids.length >= LARGE_SEND_DEVICES ? joinLargeSends() : undefined
+			if (largeSend) largeSends.add(largeSend)
 			try {
-				result = await fetchSessions(wireJids, force)
-				// another send can have asked for the same device and set up its session first
-				await parseAndInjectE2ESessions(result, signalRepository, !force, withoutKeys, checkConnection)
+				try {
+					await largeSend?.place
+					if (largeSend) checkConnection()
+					result = await fetchSessions(wireJids, force)
+					// another send can have asked for the same device and set up its session first
+					await parseAndInjectE2ESessions(result, signalRepository, !force, withoutKeys, checkConnection)
+				} finally {
+					largeSend?.end()
+					if (largeSend) largeSends.delete(largeSend)
+				}
 			} catch (err) {
 				if (isConnectionClosed(err)) throw err
 				error = err
@@ -3543,7 +3558,7 @@ export const makeMessagesSocket = (
 		}
 
 		const chat = jidNormalizedUser(jid)
-		const parentChats = [key.remoteJid, key.remoteJidAlt].filter(Boolean).map(parent => jidNormalizedUser(parent!))
+		const parentChats = [key.remoteJid, key.remoteJidAlt].filter(Boolean).map(parent => jidNormalizedUser(parent))
 		if (parentChats.includes(chat)) {
 			return
 		}
