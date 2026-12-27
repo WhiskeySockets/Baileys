@@ -353,6 +353,20 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		expect(Buffer.from(creds.noiseKey.public)).toEqual(Buffer.from(expected.noiseKey.public))
 	})
 
+	it('save the credentials as they were when it was asked for', async () => {
+		const { state, saveCreds } = await openPaired(await open())
+		const { creds } = state
+		const { keyId } = creds.signedPreKey
+		const before = creds.accountSyncCounter
+		const saved = saveCreds()
+		creds.accountSyncCounter = before + 1
+		// what a socket does with an update
+		Object.assign(creds, { signedPreKey: { ...creds.signedPreKey, keyId: keyId + 1 } })
+		await saved
+		const { state: found } = await (await open()).account('alice', { readOnly: true })
+		expect([found.creds.accountSyncCounter, found.creds.signedPreKey.keyId]).toEqual([before, keyId])
+	})
+
 	it('keep unpaired credentials until the pairing is done', async () => {
 		const store = await open()
 		const { state, saveCreds } = await store.account('new')

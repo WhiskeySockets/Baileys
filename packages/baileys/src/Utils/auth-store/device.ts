@@ -132,18 +132,25 @@ const requireBytes = (value: Uint8Array | null | undefined, length?: number) => 
 	return value
 }
 
-/** Saves the device of paired credentials. If the phone linked the same JID anew, everything of the old device goes. */
-export const saveDevice = async (sql: Sql, creds: AuthenticationCreds, accountId: string) => {
-	const { signedPreKey, account } = creds
-	const jid = creds.me!.id
-	const identity = requireBytes(creds.signedIdentityKey.private, 32)
-	const [before] = await sql.all('SELECT identity_key FROM whatsmeow_device WHERE jid = ?', [jid])
-	if (before && !bytesOf(before.identity_key).equals(identity)) {
-		// or the account would go with the device
-		await sql.run('UPDATE baileys_sql_accounts SET jid = NULL WHERE id = ?', [accountId])
-		await deleteDevice(sql, jid)
-	}
+export type DeviceRow = { jid: string; identity: Uint8Array; values: SqlValue[] }
 
+/** Credentials as they were at one moment. They can change while a save waits for its turn. */
+export type SavedCreds = {
+	text: string
+	nextPreKeyId: number
+	/** Once they are paired. */
+	device?: DeviceRow
+}
+
+export const snapshotCreds = (creds: AuthenticationCreds): SavedCreds => ({
+	text: encodeCreds(creds),
+	nextPreKeyId: creds.nextPreKeyId,
+	device: isPaired(creds) ? deviceRow(creds) : undefined
+})
+
+const deviceRow = (creds: AuthenticationCreds): DeviceRow => {
+	const { signedPreKey, account } = creds
+	const identity = requireBytes(creds.signedIdentityKey.private, 32)
 	const values: SqlValue[] = [
 		creds.me!.lid || null,
 		creds.registrationId,
@@ -160,6 +167,18 @@ export const saveDevice = async (sql: Sql, creds: AuthenticationCreds, accountId
 		creds.platform ?? '',
 		creds.me!.name ?? ''
 	]
+	return { jid: creds.me!.id, identity, values }
+}
+
+/** Saves the device of paired credentials. If the phone linked the same JID anew, everything of the old device goes. */
+export const saveDevice = async (sql: Sql, { jid, identity, values }: DeviceRow, accountId: string) => {
+	const [before] = await sql.all('SELECT identity_key FROM whatsmeow_device WHERE jid = ?', [jid])
+	if (before && !bytesOf(before.identity_key).equals(identity)) {
+		// or the account would go with the device
+		await sql.run('UPDATE baileys_sql_accounts SET jid = NULL WHERE id = ?', [accountId])
+		await deleteDevice(sql, jid)
+	}
+
 	await sql.insert(
 		'whatsmeow_device',
 		['jid', ...COLUMNS],

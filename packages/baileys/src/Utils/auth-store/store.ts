@@ -23,7 +23,9 @@ import {
 	deleteDevice,
 	encodeCreds,
 	isPaired,
-	saveDevice
+	type SavedCreds,
+	saveDevice,
+	snapshotCreds
 } from './device'
 import { clearKeys, encodeKeys, type KeyOwner, listKeyIds, readKeys } from './keys'
 import { moveAllToLid } from './lid-rows'
@@ -185,25 +187,28 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 	}
 
 	/** Saves the credentials, and the device of whatsmeow once there is one. */
-	const saveAccount = async (sql: Sql, id: string, nextPreKeyId: number, creds: AuthenticationCreds, text: string) => {
-		let jid: string | null = null
-		if (isPaired(creds)) {
-			jid = creds.me!.id
+	const saveAccount = async (
+		sql: Sql,
+		id: string,
+		storedNextId: number,
+		{ text, nextPreKeyId, device }: SavedCreds
+	) => {
+		if (device) {
 			const [other] = await sql.all(
 				'SELECT d.identity_key FROM baileys_sql_accounts a JOIN whatsmeow_device d ON d.jid = a.jid WHERE a.jid = ? AND a.id <> ?',
-				[jid, id]
+				[device.jid, id]
 			)
-			if (other && Buffer.from(other.identity_key as Uint8Array).equals(creds.signedIdentityKey.private)) {
+			if (other && Buffer.from(other.identity_key as Uint8Array).equals(device.identity)) {
 				throw new Error('This device is already in the database, under another account ID')
 			}
 
-			await saveDevice(sql, creds, id)
+			await saveDevice(sql, device, id)
 		}
 
 		await sql.run('UPDATE baileys_sql_accounts SET jid = ?, creds = ?, next_pre_key_id = ? WHERE id = ?', [
-			jid,
+			device?.jid ?? null,
 			text,
-			Math.max(nextPreKeyId, creds.nextPreKeyId),
+			Math.max(storedNextId, nextPreKeyId),
 			id
 		])
 	}
@@ -244,7 +249,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 
 		if (token) {
 			await sql.run('UPDATE baileys_sql_accounts SET owner = ? WHERE id = ?', [token, row.id])
-			await saveAccount(sql, row.id, row.next_pre_key_id, creds, encodeCreds(creds))
+			await saveAccount(sql, row.id, row.next_pre_key_id, snapshotCreds(creds))
 			if (jid) {
 				const own = { jid, lid: creds.me!.lid }
 				if (!(await canKeepOwnSenderKeys(sql, row.owner, own))) await forgetOwnSenderKeys(sql, own)
@@ -302,20 +307,21 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			const owner = handle.owner?.jid === jid ? handle.owner : ownerOf(jid, creds, handle.layout)
 			owner.lid = creds.me!.lid
 			let save: ReturnType<typeof work>
+			// The credentials may not have been saved since pairing, and every key belongs to a saved device.
+			let account: SavedCreds | undefined
 			try {
 				save = work(owner)
+				if (save && handle.jid !== jid) account = snapshotCreds(creds)
 			} catch (error) {
 				handle.hasLostChanges = true
 				throw error
 			}
 
 			if (!save) return
-			// The credentials may not have been saved since pairing, and every key belongs to a saved device.
-			const text = handle.jid === jid ? undefined : encodeCreds(creds)
 			await handle.inOrder(async () => {
 				try {
 					await change(handle, async (sql, row) => {
-						if (text !== undefined && row.jid !== jid) await saveAccount(sql, row.id, row.next_pre_key_id, creds, text)
+						if (account && row.jid !== jid) await saveAccount(sql, row.id, row.next_pre_key_id, account)
 						await reset(sql)
 						await save(sql)
 					})
@@ -400,10 +406,10 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		const { creds } = handle
 		try {
 			if (handle.claim.error) throw handle.claim.error
-			const text = encodeCreds(creds)
-			const jid = isPaired(creds) ? creds.me!.id : undefined
+			const account = snapshotCreds(creds)
+			const jid = account.device?.jid
 			await handle.inOrder(async () => {
-				await change(handle, (sql, row) => saveAccount(sql, row.id, row.next_pre_key_id, creds, text))
+				await change(handle, (sql, row) => saveAccount(sql, row.id, row.next_pre_key_id, account))
 				if (jid !== handle.jid) handle.owner = jid ? ownerOf(jid, creds, handle.layout) : undefined
 				handle.jid = jid
 			})
