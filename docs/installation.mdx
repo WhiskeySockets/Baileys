@@ -67,7 +67,7 @@ Without `sharp`, a small WebAssembly module that comes with Baileys makes the th
 
 The module has limits, so that a single picture can't block your bot for long. A JPEG is sent without a thumbnail, width and height if:
 
-- it is larger than 32 MB or 100 megapixels. For progressive JPEGs, the limit is about 22 megapixels.
+- it is larger than 32 MB or 100 megapixels. For progressive JPEGs, the limit is about 44 megapixels, or 22 if they have the colors at full resolution (4:4:4).
 - it is extremely long and narrow
 - reading it takes longer than a second
 

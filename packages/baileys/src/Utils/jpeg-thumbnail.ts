@@ -28,13 +28,17 @@ let hasSharp: Promise<boolean> | undefined
 let compiled: Promise<WebAssembly.Module | undefined> | undefined
 let instance: ThumbnailModule | undefined
 let deadline = 0
-let previous = Promise.resolve()
+let previous: Promise<unknown> = Promise.resolve()
 
 /** The module asks this while it works. */
 const imports = { baileys: { is_late: () => (performance.now() > deadline ? 1 : 0) } }
 
 /** Pictures wait for each other, and messages and timers get their turn between two of them. */
-const waitForTurn = () => (previous = previous.then(() => new Promise<void>(resolve => setImmediate(resolve))))
+const inTurn = <T>(work: () => T | Promise<T>) => {
+	const result = previous.then(() => new Promise(resolve => setImmediate(resolve))).then(work)
+	previous = result.catch(() => {})
+	return result
+}
 
 const compile = async () => {
 	const file = new URL('../../thumbnail/jpeg-thumbnail.wasm', import.meta.url)
@@ -53,11 +57,12 @@ const load = () =>
 	}))
 
 /** Such a file must not go to `jimp` either: it decodes every pixel, which takes several times as long and more memory. */
-const refuse = (reason: string) => new Boom(`This JPEG ${reason} for a thumbnail`)
+const refuse = (reason: string, error?: unknown) => new Boom(`This JPEG ${reason} for a thumbnail`, { data: error })
 
 const isJpeg = (start: Uint8Array) => start[0] === 0xff && start[1] === 0xd8 && start[2] === 0xff
 
-const readJpeg = async (path: string) => {
+/** The size of the file at this path, or `undefined` if it is not a JPEG. */
+const jpegSize = async (path: string) => {
 	const stats = await fs.stat(path)
 	if (!stats.isFile()) {
 		return
@@ -66,17 +71,13 @@ const readJpeg = async (path: string) => {
 	const file = await fs.open(path)
 	try {
 		const { buffer } = await file.read(Buffer.alloc(3), 0, 3, 0)
-		if (!isJpeg(buffer)) {
-			return
-		}
-
-		return stats.size > MAX_FILE_BYTES ? 'too large' : await file.readFile()
+		return isJpeg(buffer) ? stats.size : undefined
 	} finally {
 		await file.close()
 	}
 }
 
-/** Runs without a break, so there is never more than one picture in memory however many are sent at once. */
+/** Runs without a break, so the module never holds more than one picture, however many are sent at once. */
 const make = (current: ThumbnailModule, jpeg: Uint8Array, width: number) => {
 	const at = current.open(jpeg.length)
 	new Uint8Array(current.memory.buffer).set(jpeg, at)
@@ -91,6 +92,36 @@ const make = (current: ThumbnailModule, jpeg: Uint8Array, width: number) => {
 	}
 
 	return { refused, result }
+}
+
+/** Takes the instance that is there, or a new one. */
+const run = (module: WebAssembly.Module, jpeg: Uint8Array, width: number) => {
+	let current: ThumbnailModule
+	try {
+		current = instance ?? (new WebAssembly.Instance(module, imports).exports as ThumbnailModule)
+	} catch {
+		// the system gives no memory for it
+		return
+	}
+
+	// `make` puts it back. After an error its memory may be in any state
+	instance = undefined
+	let made: ReturnType<typeof make>
+	try {
+		made = make(current, jpeg, width)
+	} catch (error) {
+		throw refuse('needs too much memory', error)
+	}
+
+	if (made.refused === TOO_LARGE) {
+		throw refuse('is too large')
+	}
+
+	if (made.refused === TOO_MUCH_WORK) {
+		throw refuse('takes too much work')
+	}
+
+	return made.refused ? undefined : made.result
 }
 
 /**
@@ -116,41 +147,19 @@ export const makeJpegThumbnail = async (image: Uint8Array | string, width: numbe
 	}
 
 	// a link, or a path that cannot be read, is up to the other library
-	const jpeg = typeof image === 'string' ? await readJpeg(image).catch(() => undefined) : image
-	const module = jpeg && (await load())
+	const size = typeof image === 'string' ? await jpegSize(image).catch(() => undefined) : image.length
+	const module = size && (await load())
 	if (!module) {
 		return
 	}
 
-	if (jpeg === 'too large' || jpeg.length > MAX_FILE_BYTES) {
+	if (size > MAX_FILE_BYTES) {
 		throw refuse('is too large')
 	}
 
-	await waitForTurn()
-	let current: ThumbnailModule
-	try {
-		current = instance ?? (new WebAssembly.Instance(module, imports).exports as ThumbnailModule)
-	} catch {
-		// the system gives no memory for it
-		return
-	}
-
-	// `make` puts it back. After an error its memory may be in any state
-	instance = undefined
-	let made: ReturnType<typeof make>
-	try {
-		made = make(current, jpeg, width)
-	} catch {
-		throw refuse('needs too much memory')
-	}
-
-	if (made.refused === TOO_LARGE) {
-		throw refuse('is too large')
-	}
-
-	if (made.refused === TOO_MUCH_WORK) {
-		throw refuse('takes too much work')
-	}
-
-	return made.refused ? undefined : made.result
+	return inTurn(async () => {
+		// a file is read only now, so that those of waiting pictures take no memory
+		const jpeg = typeof image === 'string' ? await fs.readFile(image).catch(() => undefined) : image
+		return jpeg && run(module, jpeg, width)
+	})
 }

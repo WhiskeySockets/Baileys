@@ -548,8 +548,8 @@ export const getStream = async (item: WAMediaUpload, opts?: RequestInit & { maxC
 }
 
 /**
- * Makes the small image that shows before an image or video is downloaded. Videos need `ffmpeg`, images `sharp` or
- * `jimp`.
+ * Makes the small image that shows before an image or video is downloaded. Videos need `ffmpeg`, images other than JPEGs
+ * need `sharp` or `jimp`.
  *
  * @param file - the path of the image or video
  * @param mediaType - which of them it is

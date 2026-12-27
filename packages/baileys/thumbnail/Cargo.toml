@@ -9,7 +9,9 @@ publish = false
 [lib]
 crate-type = ["cdylib", "rlib"]
 
-# exact versions: the committed WebAssembly was tested with these
+# Exact versions: the committed WebAssembly was tested with these. After an update of zune-jpeg, run the tests with slow
+# files (`jpeg-thumbnail.test.ts`) and the fuzzing (`cargo fuzz run thumbnail`) again. The limits in `src/thumbnail.rs`
+# rest on how much work and memory this version needs for a file.
 [dependencies]
 jpeg-encoder = { version = "=0.7.1", default-features = false, features = ["std"] }
 zune-core = { version = "=0.5.6", features = ["std"] }

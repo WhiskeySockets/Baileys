@@ -67,7 +67,7 @@ Sem o `sharp`, um pequeno módulo WebAssembly que vem com o Baileys gera as mini
 
 O módulo tem limites, para que uma única imagem não bloqueie seu bot por muito tempo. Um JPEG é enviado sem miniatura, largura e altura se:
 
-- ele tiver mais de 32 MB ou 100 megapixels. Para JPEGs progressivos, o limite é de cerca de 22 megapixels.
+- ele tiver mais de 32 MB ou 100 megapixels. Para JPEGs progressivos, o limite é de cerca de 44 megapixels, ou 22 se as cores estiverem em resolução total (4:4:4).
 - ele for extremamente comprido e estreito
 - a leitura dele levar mais de um segundo
 

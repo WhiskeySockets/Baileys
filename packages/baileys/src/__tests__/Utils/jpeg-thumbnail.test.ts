@@ -77,6 +77,21 @@ const withScans = (scans: number, size = 1024, isEmpty = false) => {
 	])
 }
 
+/** A gray picture that is not progressive, with a scan for each of its three colours */
+const withSplitColours = (size: number) => {
+	const none = Array<number>(15).fill(0)
+	return Buffer.concat([
+		Buffer.from([0xff, 0xd8]),
+		segment(0xdb, [0, ...Array<number>(64).fill(1)]),
+		segment(0xc0, [8, size >> 8, size & 0xff, size >> 8, size & 0xff, 3, 1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0]),
+		segment(0xc4, [0x00, 1, ...none, 0]),
+		segment(0xc4, [0x10, 1, ...none, 0]),
+		// two bits for each block: no difference to the one before, and no details
+		...[1, 2, 3].flatMap(id => [segment(0xda, [1, id, 0, 0, 63, 0]), Buffer.alloc((size / 8) ** 2 / 4)]),
+		Buffer.from([0xff, 0xd9])
+	])
+}
+
 /** A small picture behind 30 MB of tables that it does not need */
 const withTables = async (tables: number) => {
 	const table = [0x10, 1, ...Array<number>(15).fill(0), 0]
@@ -184,6 +199,72 @@ describe('extractImageThumb without sharp', () => {
 		const jpeg = await fields(20, 60).resize(width, 65500, { fit: 'fill' }).jpeg().toBuffer()
 		await expect(extractImageThumb(jpeg, newWidth)).rejects.toThrow('too large')
 		expect(readWithJimp).not.toHaveBeenCalled()
+	})
+
+	// the decoder keeps all samples of a progressive picture, two bytes for each, and may use 128 MB for them
+	it('counts the colours of a progressive picture at the size they have', async () => {
+		const photo = fields(90, 60).resize(6000, 4000)
+		const usual = await photo.clone().jpeg({ progressive: true }).toBuffer()
+		expect((await extractImageThumb(usual)).original).toEqual({ width: 6000, height: 4000 })
+		const full = await photo.jpeg({ progressive: true, chromaSubsampling: '4:4:4' }).toBuffer()
+		await expect(extractImageThumb(full)).rejects.toThrow('too large')
+		expect(readWithJimp).not.toHaveBeenCalled()
+	})
+
+	it('reads a progressive picture up to the limit for its memory, and none over it', async () => {
+		expect((await extractImageThumb(withScans(1, 8192, true))).original).toEqual({ width: 8192, height: 8192 })
+		await expect(extractImageThumb(withScans(1, 8200, true))).rejects.toThrow('too large')
+		expect(readWithJimp).not.toHaveBeenCalled()
+	})
+
+	it('reads a picture with a scan for each colour, and none that needs too much memory', async () => {
+		expect((await extractImageThumb(withSplitColours(4000))).original).toEqual({ width: 4000, height: 4000 })
+		await expect(extractImageThumb(withSplitColours(4600))).rejects.toThrow('too large')
+		expect(readWithJimp).not.toHaveBeenCalled()
+	})
+
+	it('leaves a progressive picture to jimp that lacks the first scan of a colour', async () => {
+		const jpeg = await fields(90, 50).jpeg({ progressive: true }).toBuffer()
+		const scan = jpeg.indexOf(Buffer.from([0xff, 0xda]))
+		// the first scan has all three colours. Now it says that it has only the brightness
+		const length = jpeg.readUInt16BE(scan + 2)
+		const only = Buffer.concat([
+			jpeg.subarray(0, scan),
+			segment(0xda, [1, ...jpeg.subarray(scan + 5, scan + 7), 0, 0, jpeg[scan + 1 + length]!]),
+			jpeg.subarray(scan + 2 + length)
+		])
+		expect(await extractImageThumb(only)).toEqual(fromJimp)
+		const next = jpeg.indexOf(Buffer.from([0xff, 0xc4]), scan)
+		expect(await extractImageThumb(Buffer.concat([jpeg.subarray(0, scan), jpeg.subarray(next)]))).toEqual(fromJimp)
+	})
+
+	it('cannot use more than 256 MB of memory', async () => {
+		const file = await fs.readFile(new URL('../../../thumbnail/jpeg-thumbnail.wasm', import.meta.url))
+		const { instance } = await WebAssembly.instantiate(file, { baileys: { is_late: () => 0 } })
+		const memory = instance.exports.memory as WebAssembly.Memory
+		const pages = memory.buffer.byteLength / 65536
+		expect(() => memory.grow(4097 - pages)).toThrow()
+		memory.grow(4096 - pages)
+		expect(memory.buffer.byteLength).toBe(256 << 20)
+	})
+
+	it('reads a file only when it is its turn', async () => {
+		const small = await fields(90, 50).jpeg().toBuffer()
+		const path = join(tmpdir(), 'baileys-turn-' + randomBytes(6).toString('hex'))
+		await fs.writeFile(path, small)
+		const read = jest.spyOn(fs, 'readFile')
+		try {
+			await extractImageThumb(small)
+			read.mockClear()
+			const seen: number[] = []
+			await Promise.all(
+				Array.from({ length: 5 }, () => extractImageThumb(path).then(() => seen.push(read.mock.calls.length)))
+			)
+			expect(seen).toEqual([1, 2, 3, 4, 5])
+		} finally {
+			read.mockRestore()
+			await fs.unlink(path)
+		}
 	})
 
 	it('gives up on a file over 32 MB, without reading it', async () => {
@@ -308,13 +389,17 @@ describe('extractImageThumb without sharp', () => {
 		const small = await fields(90, 50).jpeg().toBuffer()
 		await extractImageThumb(await makeBig())
 		const memory = new WebAssembly.Memory({ initial: 16 })
+		const error = new WebAssembly.RuntimeError('unreachable')
 		const make = () => {
-			throw new WebAssembly.RuntimeError('unreachable')
+			throw error
 		}
 
 		const instances = jest.spyOn(WebAssembly, 'Instance')
 		instances.mockReturnValueOnce({ exports: { memory, open: () => 0, make } })
-		await expect(extractImageThumb(small)).rejects.toThrow('too much memory')
+		await expect(extractImageThumb(small)).rejects.toMatchObject({
+			message: 'This JPEG needs too much memory for a thumbnail',
+			data: error
+		})
 		instances.mockRestore()
 		expect(readWithJimp).not.toHaveBeenCalled()
 		expect((await extractImageThumb(small)).original).toEqual({ width: 90, height: 50 })

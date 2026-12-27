@@ -10,8 +10,12 @@ use zune_jpeg::{JpegDecoder, JpegScale, errors::DecodeErrors};
 
 /// Larger pictures are refused. It is the limit of the decoder in jimp too.
 const MAX_PIXELS: usize = 100_000_000;
-/// A progressive picture stays in memory as coefficients, two bytes for each sample, until its last scan is read.
+/// A progressive picture stays in memory as coefficients, two bytes for each sample, until its last scan is read. This is
+/// enough for 67 megapixels in gray, 44 with the usual 4:2:0 colours and 22 with colours at full size.
 const MAX_COEFFICIENT_BYTES: usize = 128 << 20;
+/// Other pictures with a scan for each colour are rare. The decoder keeps their coefficients and also all samples, together
+/// four bytes for each. With the file itself this must stay under the 256 MB that the module can have.
+const MAX_SPLIT_BYTES: usize = 192 << 20;
 /// How often the decoder may report progress. It does so for every `WORK_STEP` blocks, every scan and every part of the
 /// headers. A few bytes in the file can make it go over the whole picture again, so the size of the file says little about
 /// the work.
@@ -19,8 +23,9 @@ const MAX_WORK: usize = 2048;
 const WORK_STEP: usize = 4096;
 /// How many blocks the scans for details may go over, together and counted as if each had all 63 details. When the data
 /// of such a scan ends early, the decoder fills in zeros and can find every detail of every block in them. That takes
-/// about 20 times as long as `MAX_WORK` expects, for a few bytes. The usual scans of a photo go over it seven times.
-const MAX_DETAIL_BLOCKS: usize = 3_000_000;
+/// about 20 times as long as `MAX_WORK` expects, for a few bytes. The usual scans of a photo go over the brightness three
+/// times and over each colour twice, so this is more than `MAX_COEFFICIENT_BYTES` lets a usual photo reach.
+const MAX_DETAIL_BLOCKS: u64 = 3_000_000;
 /// The original is decoded with at most four times the width and height of the thumbnail, or at 1/8. So this bounds the
 /// work and memory for every shape, also for a narrow original that is 65535 pixels high.
 const MAX_NEW_PIXELS: usize = 500_000;
@@ -65,15 +70,41 @@ fn scans(data: &[u8]) -> impl Iterator<Item = &[u8]> {
     data.windows(2).enumerate().filter(|(_, bytes)| bytes == b"\xff\xda").map(|(at, _)| &data[at + 2..])
 }
 
-/// How many details of each block all scans read together. Such a scan is for one component: its length, 1, the component,
-/// its tables, the first and the last detail.
-fn details(data: &[u8]) -> usize {
-    scans(data)
-        .map(|scan| match scan {
-            [_, _, 1, _, _, first, last, ..] if *first > 0 => usize::from(last.saturating_sub(*first)) + 1,
-            _ => 0,
-        })
-        .sum()
+/// What the scans of a picture say they hold, by the number that the file gives to each component.
+struct Contents {
+    has_first_scan: [bool; 256],
+    /// How many details of each block all scans read together.
+    details: [u64; 256],
+}
+
+/// A scan starts with its length (two bytes), how many components it has, the number and the tables of each, and the first
+/// and the last detail. Detail 0 is the average colour of a block. Scans for the others have only one component.
+fn contents(data: &[u8]) -> Contents {
+    let mut contents = Contents { has_first_scan: [false; 256], details: [0; 256] };
+    for scan in scans(data) {
+        let count = scan.get(2).map_or(0, |count| usize::from(*count));
+        let (Some(components), Some([first, last])) =
+            (scan.get(3..3 + count * 2), scan.get(3 + count * 2..5 + count * 2))
+        else {
+            continue;
+        };
+        for component in components.iter().step_by(2).map(|component| usize::from(*component)) {
+            if *first == 0 {
+                contents.has_first_scan[component] = true;
+            } else {
+                contents.details[component] += u64::from(last.saturating_sub(*first)) + 1;
+            }
+        }
+    }
+    contents
+}
+
+/// How many details the scans read in all blocks together. The largest component counts with the most details, and so on:
+/// that is never too few, whichever number belongs to which component.
+fn all_details(mut details: [u64; 256], mut blocks: [u64; 4]) -> u64 {
+    details.sort_unstable_by(|a, b| b.cmp(a));
+    blocks.sort_unstable_by(|a, b| b.cmp(a));
+    details.iter().zip(blocks).map(|(details, blocks)| details * blocks).sum()
 }
 
 fn refuse(error: DecodeErrors) -> Refused {
@@ -104,13 +135,26 @@ fn read(data: &[u8], width: usize, is_late: impl Fn() -> bool + Send + Sync + 's
         return Err(Refused::Unreadable);
     }
     let pixels = stored.0 * stored.1;
-    let keeps_all = decoder.buffers_all_coefficients() != Some(false);
-    if pixels > MAX_PIXELS || keeps_all && pixels * usize::from(info.components) * 2 > MAX_COEFFICIENT_BYTES {
+    if pixels > MAX_PIXELS {
         return Err(Refused::TooLarge);
     }
-    let blocks = stored.0.div_ceil(8) * stored.1.div_ceil(8);
-    if keeps_all && details(data) > MAX_DETAIL_BLOCKS * 63 / blocks {
-        return Err(Refused::TooMuchWork);
+    if decoder.buffers_all_coefficients() != Some(false) {
+        // colours usually have fewer samples than the brightness
+        let planes = decoder.raw_output().layout().ok_or(Refused::TooLarge)?;
+        let samples: usize = planes.iter().map(|plane| plane.byte_size).sum();
+        let is_too_large =
+            if info.sof.is_progressive() { samples * 2 > MAX_COEFFICIENT_BYTES } else { samples * 4 > MAX_SPLIT_BYTES };
+        if is_too_large {
+            return Err(Refused::TooLarge);
+        }
+        let contents = contents(data);
+        // the decoder would leave a component gray that never comes, and the thumbnail would have the wrong colours
+        if contents.has_first_scan.iter().filter(|has| **has).count() < usize::from(info.components) {
+            return Err(Refused::Unreadable);
+        }
+        if all_details(contents.details, planes.map(|plane| plane.byte_size as u64 / 64)) > MAX_DETAIL_BLOCKS * 63 {
+            return Err(Refused::TooMuchWork);
+        }
     }
 
     let turn = info.exif_data.as_deref().and_then(orientation).unwrap_or(1);
