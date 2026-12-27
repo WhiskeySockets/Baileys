@@ -94,7 +94,13 @@ type PendingChatUpdates = Map<string, ChatUpdate[]>
 /** updates, reactions and receipts merged into a buffered message, so a recovered copy of it can keep them */
 type AbsorbedMessageChanges = Map<
 	string,
-	{ update: Partial<WAMessage>; reactions: proto.IReaction[]; receipts: proto.IUserReceipt[] }
+	{
+		update: Partial<WAMessage>
+		reactions: proto.IReaction[]
+		receipts: proto.IUserReceipt[]
+		/** a read receipt took the message off the unread count, which must happen only once */
+		isOffCount?: boolean
+	}
 >
 
 /** past participants held for one group, and the keys of those people once the group came a second time */
@@ -829,7 +835,8 @@ function append<E extends BufferableEvent>(
 					delete data.messageUpdates[key]
 				}
 
-				if (readChats.size) readChats.get(message.key.remoteJid!)?.add(key)
+				// a revealed message was counted when its placeholder came
+				if (readChats.size && !isScheduledReveal) readChats.get(message.key.remoteJid!)?.add(key)
 
 				if (data.historySets.messages[key]) {
 					data.historySets.messages[key] = message
@@ -849,12 +856,13 @@ function append<E extends BufferableEvent>(
 				const existing = data.historySets.messages[keyStr] || data.messageUpserts[keyStr]?.message
 				if (existing) {
 					applyMessageUpdate(existing, update)
-					mergePendingMessageUpdate(absorbedChanges(keyStr).update, update)
+					const changes = absorbedChanges(keyStr)
+					mergePendingMessageUpdate(changes.update, update)
 					// if the message was received & read by us
 					// the chat counter must have been incremented
 					// so we need to decrement it
-					if (update.status === WAMessageStatus.READ && !key.fromMe) {
-						decrementChatReadCounterIfMsgDidUnread(existing)
+					if (update.status === WAMessageStatus.READ && !key.fromMe && !changes.isOffCount) {
+						changes.isOffCount = decrementChatReadCounterIfMsgDidUnread(existing)
 					}
 				} else {
 					const recovered = recoveredMessages.get(keyStr)

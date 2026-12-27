@@ -1,5 +1,5 @@
 import P from 'pino'
-import { type BaileysEventMap, type WAMessageKey, WAMessageStatus } from '../../Types'
+import { type BaileysEventMap, type WAMessage, type WAMessageKey, WAMessageStatus } from '../../Types'
 import { makeEventBuffer } from '../../Utils/event-buffer'
 
 const CHAT = '123@s.whatsapp.net'
@@ -72,6 +72,37 @@ describe('the unread count of a chat in one flush', () => {
 		expect(run(['message', 'message', { receiptFor: 0 }], true).updates).toEqual([1])
 		expect(run(['message', { receiptFor: 0 }], true).updates).toEqual([undefined])
 	})
+
+	it('is lowered once by two receipts for the same message', () => {
+		const twice: Step[] = [{ receiptFor: 0 }, { receiptFor: 0 }]
+		expect(run(['message', 'message', ...twice], true).updates).toEqual([1])
+		expect(run(['read', 'message', 'message', ...twice], true).updates).toEqual([0, 1])
+	})
+
+	it.each(['before', 'after'] as const)(
+		'is lowered by the receipt for a revealed message only if its placeholder came after the read, here %s it',
+		order => {
+			const ev = makeEventBuffer(P({ level: 'silent' }))
+			const updates: unknown[] = []
+			ev.on('chats.update', chats => updates.push(...chats.map(({ unreadCount }) => unreadCount)))
+			const upsert = (id: string, message: WAMessage['message']) =>
+				ev.emit('messages.upsert', { messages: [{ key: keyOf(id), message, messageTimestamp: 1 }], type: 'notify' })
+			const read = () => ev.emit('chats.update', [{ id: CHAT, unreadCount: 0 }])
+			ev.buffer()
+			if (order === 'after') read()
+			upsert('scheduled', { conditionalRevealMessage: { encPayload: new Uint8Array(1) } })
+			ev.emit('chats.update', [{ id: CHAT, unreadCount: 1 }])
+			if (order === 'before') read()
+			upsert('other', { conversation: 'other' })
+			ev.emit('chats.update', [{ id: CHAT, unreadCount: 1 }])
+			upsert('scheduled', { conversation: 'revealed' })
+			ev.emit('messages.update', [{ key: keyOf('scheduled'), update: { status: WAMessageStatus.READ } }])
+			ev.flush()
+			// one message is left either way: the other one
+			expect(updates).toEqual([0, 1])
+			ev.destroy()
+		}
+	)
 
 	describe('with a read and messages after it', () => {
 		const OTHER = '456@s.whatsapp.net'
