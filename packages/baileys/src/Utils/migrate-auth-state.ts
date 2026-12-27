@@ -91,7 +91,7 @@ void allTypesCovered
  *
  * @param options - what to copy, and where
  * @returns how much was copied, and what went wrong
- * @throws `Error` if the source can't list its records
+ * @throws `Error` if the source can't list its records, or if the destination has another paired account
  */
 export async function migrateAuthState({
 	from,
@@ -105,6 +105,11 @@ export async function migrateAuthState({
 		throw new Error(
 			'migrateAuthState: source store does not implement `list(type)`. Upgrade the source adapter or supply the records manually.'
 		)
+	}
+
+	const [source, destination] = [from, to].map(({ creds }) => creds.signedIdentityKey?.public)
+	if (to.creds.me?.id && source && destination && Buffer.compare(source, destination)) {
+		throw new Error('migrateAuthState: the destination already has another paired account. Copy to an empty one.')
 	}
 
 	const result: MigrateAuthStateResult = {
@@ -250,6 +255,8 @@ async function verifyMigration(
 		// doesn't. An extra id in `to` means either a stale leftover from a
 		// prior partial run or an unrelated write to the destination during
 		// migration — both are signal worth surfacing.
+		// Accounts of a store with a LID layout share the LIDs, so there others can have saved more.
+		if (type === 'lid-mapping' && to.keys.lidLayout) continue
 		for (const id of toIds) {
 			if (!fromIds.has(id)) {
 				warnings.push(`destination has unexpected ${type}:${id}`)

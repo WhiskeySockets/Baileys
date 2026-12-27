@@ -471,12 +471,13 @@ describe.each(ALL_DATABASES)('keys in %s', (_, makeDatabase) => {
 
 		it.each(['from', 'to'] as const)('are all there when copied %s this store', async direction => {
 			const other = await useSqliteAuthState({ dbPath: ':memory:' })
-			const [from, to] = direction === 'to' ? [other.state, account.state] : [account.state, other.state]
+			const own = direction === 'to' ? await store.account('empty') : account
+			const [from, to] = direction === 'to' ? [other.state, own.state] : [own.state, other.state]
 			if (direction === 'to') pair(other.state.creds, JID, LID)
 			await from.keys.set(ALL)
 			const result = await migrateAuthState({ from, to })
 			expect(result).toMatchObject({ creds: { copied: true }, verified: true, warnings: [] })
-			await (direction === 'to' ? account.saveCreds() : other.saveCreds())
+			await (direction === 'to' ? own : other).saveCreds()
 			for (const type of TYPES) {
 				const ids = Object.keys(ALL[type] ?? {})
 				expect(plain(await to.keys.get(type, ids))).toEqual(plain(ALL[type] ?? {}))

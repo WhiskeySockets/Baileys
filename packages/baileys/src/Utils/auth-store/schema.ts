@@ -159,6 +159,9 @@ const OWN_TABLES: Record<string, string> = {
 
 const OWN_VERSION = 1
 
+/** Tables of the other SQLite stores of Baileys. */
+const OLDER_STORES = ['signal_keys', 'baileys_accounts']
+
 type Upgrade = { adds: string[]; onlyPostgres?: boolean }
 
 const COMMON: Record<number, Upgrade> = {
@@ -202,7 +205,8 @@ const readNames = async (sql: Sql): Promise<Set<string>> => {
 	const wanted = [
 		...Object.keys(TABLES),
 		...Object.keys(OWN_TABLES),
-		...MARKERS.filter(marker => !marker.includes('.'))
+		...MARKERS.filter(marker => !marker.includes('.')),
+		...OLDER_STORES
 	]
 	const { condition, param } = sql.among('name', wanted)
 	const rows =
@@ -310,6 +314,13 @@ export const prepareSchema = (db: SqlDatabase): Promise<{ hasKyberState: boolean
 
 			const missing = missingColumns(names, OWN_TABLES)
 			if (missing.length) throw refuse(`This database lacks ${missing.join(', ')}, which Baileys had made.`)
+		}
+
+		// it would look like a store without accounts
+		if (sql.dialect === 'sqlite' && !exists(OWN_TABLES) && OLDER_STORES.some(table => names.has(table))) {
+			throw refuse(
+				'This file is from another store of Baileys. Open a new file here, and copy each account with `migrateAuthState()`.'
+			)
 		}
 
 		const hasWhatsmeowTables = exists(TABLES) || MARKERS.some(marker => names.has(marker))

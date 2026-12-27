@@ -24,6 +24,31 @@ describe.each(DATABASES)('moving a bot to %s and back', (_, makeDatabase) => {
 		await database.drop()
 	})
 
+	it('refuses an ID that has another account, and changes nothing', async () => {
+		const target = await store.account('bob')
+		pair(target.state.creds, '222:7@s.whatsapp.net', '9222:7@lid')
+		await target.saveCreds()
+		const old = await useSqliteAuthState({ dbPath: ':memory:' })
+		pair(old.state.creds, '333:7@s.whatsapp.net', '9333:7@lid')
+		await expect(migrateAuthState({ from: old.state, to: target.state })).rejects.toThrow('another paired account')
+		expect(target.state.creds.me?.id).toBe('222:7@s.whatsapp.net')
+		await old.close()
+	})
+
+	it('is verified although the accounts of the store share their LIDs', async () => {
+		for (const [name, user, contact] of [
+			['bob', '222', '444'],
+			['carol', '333', '555']
+		] as const) {
+			const old = await useSqliteAuthState({ dbPath: ':memory:' })
+			pair(old.state.creds, `${user}:7@s.whatsapp.net`, `9${user}:7@lid`)
+			await old.state.keys.set({ 'lid-mapping': { [contact]: `9${contact}`, [`9${contact}_reverse`]: contact } })
+			const { state } = await store.account(name)
+			expect(await migrateAuthState({ from: old.state, to: state })).toMatchObject({ verified: true, warnings: [] })
+			await old.close()
+		}
+	})
+
 	it('keeps a late group message across two sender keys from the single-account store', async () => {
 		const group = '120363000000000001@g.us'
 		const author = '9111:5@lid'

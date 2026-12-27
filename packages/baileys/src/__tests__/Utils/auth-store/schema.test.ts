@@ -150,6 +150,13 @@ describe.each(ALL_DATABASES)('the tables in %s', (_, makeDatabase) => {
 		it('when there is no table with the version', () =>
 			expectRefused(/no whatsmeow schema version/, 'DROP TABLE whatsmeow_version'))
 
+		it.each(['signal_keys', 'baileys_accounts'])('when it is a file of another store, with %s', async table => {
+			if (isPostgres()) return
+			await run(`CREATE TABLE ${table} (id TEXT)`)
+			await expect(database.openStore()).rejects.toThrow('migrateAuthState()')
+			expect(await database.query("SELECT name FROM sqlite_master WHERE type = 'table'")).toEqual([{ name: table }])
+		})
+
 		it('when only the table of an upgrade is there', async () => {
 			await run(
 				'CREATE TABLE whatsmeow_nct_salt (our_jid TEXT PRIMARY KEY, salt BLOB)'.replace(
