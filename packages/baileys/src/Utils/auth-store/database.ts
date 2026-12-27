@@ -20,6 +20,8 @@ export interface SqlDatabase {
 	readonly dialect: Sql['dialect']
 	/** Reads. Statements may see changes that others commit in between. */
 	read<T>(work: (sql: Sql) => Promise<T>): Promise<T>
+	/** Reads everything as it was at one moment. This also works in a database that can only be read. */
+	snapshot<T>(work: (sql: Sql) => Promise<T>): Promise<T>
 	/** Saves everything `work` does, or nothing if it throws. After a deadlock, `work` runs again. */
 	transaction<T>(work: (sql: Sql) => Promise<T>): Promise<T>
 	/** Whether the same work can succeed a moment after this error. Never, if it's missing. */
@@ -95,28 +97,31 @@ export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 		})
 	}
 
+	const runBetween = <T>(begin: string, work: (sql: Sql) => Promise<T>) =>
+		inOrder(async () => {
+			db.exec(begin)
+			try {
+				const result = await work(sql)
+				db.exec('COMMIT')
+				return result
+			} catch (error) {
+				try {
+					db.exec('ROLLBACK')
+				} catch {
+					// SQLite may have rolled back already
+				}
+
+				// If not, later changes would look saved without being so. Closing the connection undoes them all.
+				if (isInTransaction(db)) db.close()
+				throw error
+			}
+		})
+
 	return {
 		dialect: 'sqlite',
 		read: work => inOrder(() => work(sql)),
-		transaction: work =>
-			inOrder(async () => {
-				db.exec('BEGIN IMMEDIATE')
-				try {
-					const result = await work(sql)
-					db.exec('COMMIT')
-					return result
-				} catch (error) {
-					try {
-						db.exec('ROLLBACK')
-					} catch {
-						// SQLite may have rolled back already
-					}
-
-					// If not, later changes would look saved without being so. Closing the connection undoes them all.
-					if (isInTransaction(db)) db.close()
-					throw error
-				}
-			}),
+		snapshot: work => runBetween('BEGIN', work),
+		transaction: work => runBetween('BEGIN IMMEDIATE', work),
 		close: () => inOrder(async () => db.close())
 	}
 }
@@ -207,18 +212,22 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger): SqlDa
 		}
 	}
 
+	const runBetween = <T>(begin: string, work: (sql: Sql) => Promise<T>) =>
+		withClient(async client => {
+			await client.query(begin)
+			const result = await work(sqlOn(client))
+			await client.query('COMMIT')
+			return result
+		})
+
 	return {
 		dialect: 'postgres',
 		read: work => withClient(client => work(sqlOn(client))),
+		snapshot: work => runBetween('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', work),
 		transaction: async work => {
 			for (let attempt = 1; ; attempt++) {
 				try {
-					return await withClient(async client => {
-						await client.query('BEGIN ISOLATION LEVEL READ COMMITTED')
-						const result = await work(sqlOn(client))
-						await client.query('COMMIT')
-						return result
-					})
+					return await runBetween('BEGIN ISOLATION LEVEL READ COMMITTED', work)
 				} catch (error) {
 					// Whatsmeow saves LIDs in any order, so it and Baileys can each have a row that the other one waits for.
 					// Postgres undid everything, and nothing is in the way of a new attempt.

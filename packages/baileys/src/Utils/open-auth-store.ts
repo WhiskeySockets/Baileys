@@ -17,7 +17,7 @@ export interface AuthStoreState {
 	 */
 	saveCreds(): Promise<void>
 	/**
-	 * Closes this state, not the database. From then on it refuses every call. The promise resolves once every save that
+	 * Closes this state, not the database. Close its socket first with `sock.end()`. From then on it refuses every call. The promise resolves once every save that
 	 * has started is done, even if one failed: its error goes to whoever asked for it. Before that, it moves what is
 	 * still under a phone number to the LID, where whatsmeow looks for it. Wait for it before whatsmeow opens the account.
 	 *
@@ -46,7 +46,7 @@ export interface AuthStore {
 	 * @param id - your name for the account, or the JID of a device that is in the database
 	 * @param opts - `readOnly` reads an account without taking it over, for example to copy it. Nothing can be saved then
 	 * @returns the state to pass as `auth`, `saveCreds()` to call on `creds.update`, and `close()`
-	 * @throws `Error` if the ID is a JID that isn't in the database
+	 * @throws `Error` if the ID is a JID that isn't in the database, or with `readOnly` if there is no such account
 	 */
 	account(id: string, opts?: { readOnly?: boolean }): Promise<AuthStoreState>
 	/**

@@ -129,7 +129,8 @@ const requireBytes = (value: Uint8Array | null | undefined, length?: number) => 
 		throw new Error('The credentials are incomplete, so whatsmeow could not use this account')
 	}
 
-	return value
+	// a copy, as this can be saved later
+	return Buffer.from(value)
 }
 
 export type DeviceRow = { jid: string; identity: Uint8Array; values: SqlValue[] }

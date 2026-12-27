@@ -300,6 +300,17 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 				expect(await reopen()).toEqual(FORGOTTEN)
 			})
 
+			it('replace the key of a device that changed before its LID was known here', async () => {
+				const { account, groupKeys, side } = await startSocket()
+				await side.repository.lidMapping.storeLIDPNMappings([{ pn: '222@s.whatsapp.net', lid: '8222@lid' }])
+				const other = await openPaired(await open(), 'dave', '555:5@s.whatsapp.net', '9555:5@lid')
+				await other.state.keys.set({ 'lid-mapping': { '777': '8222', '8222_reverse': '777' } })
+				await groupKeys.rotateForUser(['222@s.whatsapp.net'], 7)
+				await other.state.keys.set({ 'lid-mapping': { '222': '9222', '9222_reverse': '222' } })
+				expect(await groupKeys.getMemoryForSend(GROUP)).toEqual({})
+				await account.close()
+			})
+
 			it('do nothing, unlike here', async () => {
 				const { account, groupKeys, side } = await startSocket()
 				groupKeys.startDelivery(GROUP)
@@ -404,6 +415,47 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		await saved
 		const { state: found } = await (await open()).account('alice', { readOnly: true })
 		expect([found.creds.accountSyncCounter, found.creds.signedPreKey.keyId]).toEqual([before, keyId])
+	})
+
+	it('save the bytes of credentials as they were, too', async () => {
+		const { state, saveCreds } = await openPaired(await open())
+		await devices(state.keys)
+		const before = Buffer.from(state.creds.signedIdentityKey.private)
+		const saved = saveCreds()
+		state.creds.signedIdentityKey.private.fill(1)
+		await saved
+		const { state: found } = await (await open()).account('alice', { readOnly: true })
+		expect(Buffer.from(found.creds.signedIdentityKey.private)).toEqual(before)
+		expect(await found.keys.get('device-list', ['1'])).toEqual({ '1': ['0'] })
+	})
+
+	it('can only be read if they exist', async () => {
+		const store = await open()
+		await expect(store.account('nobody', { readOnly: true })).rejects.toThrow('no such account')
+		expect(await store.listAccounts()).toEqual([])
+	})
+
+	it('are read as they were at one moment', async () => {
+		if (current.database.dialect !== 'postgres') return
+		const owner = await openPaired(await open())
+		const { creds } = owner.state
+		const before = [creds.me!.name, creds.accountSyncCounter]
+		let change: (() => Promise<void>) | undefined
+		const store = await openWithHook(async (sql, when) => {
+			if (when !== 'after' || !sql.includes('FROM baileys_sql_accounts')) return
+			const run = change
+			change = undefined
+			await run?.()
+		})
+		change = async () => {
+			creds.accountSyncCounter++
+			creds.me = { ...creds.me!, name: 'new' }
+			await owner.saveCreds()
+		}
+
+		const { state } = await store.account('alice', { readOnly: true })
+		expect(change).toBeUndefined()
+		expect([state.creds.me!.name || undefined, state.creds.accountSyncCounter]).toEqual(before)
 	})
 
 	it('keep unpaired credentials until the pairing is done', async () => {
@@ -862,6 +914,32 @@ describe.each(DATABASES)('a failure in %s', (_, makeDatabase) => {
 			await pool.end()
 		}
 	})
+
+	it.each(['the account', 'the store'])(
+		'of a connection does not keep %s from saving before it closes',
+		async closing => {
+			if (current.database.dialect === 'sqlite') return
+			let failures = 0
+			const store = await openWithHook((sql, when) => {
+				if (!failures || when !== 'before' || !sql.startsWith('UPDATE baileys_sql_accounts SET jid')) return
+				failures--
+				throw new Error('Connection terminated unexpectedly')
+			})
+			const { state, saveCreds, close } = await store.account(FIXTURE.jid)
+			state.keys.claim!(() => {})
+			failures = 1
+			state.creds.accountSyncCounter = 7
+			const saved = saveCreds()
+			await (closing === 'the store' ? store : { close }).close()
+			await expect(saved).resolves.toBeUndefined()
+			expect(failures).toBe(0)
+			// a socket that goes on gets no error that would end the process
+			await expect(saveCreds()).resolves.toBeUndefined()
+			const other = await openWithHook(() => {})
+			const { state: found } = await other.account(FIXTURE.jid, { readOnly: true })
+			expect(found.creds.accountSyncCounter).toBe(7)
+		}
+	)
 
 	it('of a connection only delays the credentials', async () => {
 		if (current.database.dialect === 'sqlite') return

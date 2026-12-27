@@ -142,12 +142,18 @@ export const makeGroupSenderKeys = ({
 		}))
 
 	/** With a LID layout, other accounts can replace a LID, also in another process. So the store is asked, not a cache. */
-	const readAlternate = async (jid: string) => {
-		const { user } = jidDecode(jid)!
-		const isFromLid = isLid(jid)
-		const id = isFromLid ? `${user}_reverse` : user
-		const { [id]: alternate } = await keys.get('lid-mapping', [id])
-		return alternate && jidEncode(alternate, isFromLid ? 's.whatsapp.net' : 'lid')
+	const readPairs = async (users: string[]) => {
+		const ids = users.map(jid => `${jidDecode(jid)!.user}${isLid(jid) ? '_reverse' : ''}`)
+		const stored = await keys.get('lid-mapping', ids)
+		return users.flatMap((jid, i) => {
+			const alternate = stored[ids[i]!]
+			if (!alternate) return []
+			return [
+				isLid(jid)
+					? { pn: jidEncode(alternate, 's.whatsapp.net'), lid: jid }
+					: { pn: jid, lid: jidEncode(alternate, 'lid') }
+			]
+		})
 	}
 
 	/** every known PN and LID of the given JIDs */
@@ -159,9 +165,13 @@ export const makeGroupSenderKeys = ({
 			if (!user || users.has(user)) continue
 			users.add(user)
 			try {
-				const alternate = keys.lidLayout
-					? await readAlternate(user)
-					: isLidUser(user) || isHostedLidUser(user)
+				if (keys.lidLayout) {
+					for (const { pn, lid } of await readPairs([user])) users.add(pn).add(lid)
+					continue
+				}
+
+				const alternate =
+					isLidUser(user) || isHostedLidUser(user)
 						? await lidMapping.getPNForLID(user)
 						: isPnUser(user)
 							? await lidMapping.getLIDForPN(user, { useUSync: false })
@@ -246,11 +256,13 @@ export const makeGroupSenderKeys = ({
 		const users = [...unmappedUsers.keys()]
 		const { lidMapping } = signalRepository
 		try {
-			const [fromPns, fromLids] = await Promise.all([
-				lidMapping.getLIDsForPNs(users.filter(isPn), { useUSync: false }),
-				lidMapping.getPNsForLIDs(users.filter(isLid))
-			])
-			for (const { pn, lid } of [...(fromPns ?? []), ...(fromLids ?? [])]) {
+			const pairs = keys.lidLayout
+				? [await readPairs(users)]
+				: await Promise.all([
+						lidMapping.getLIDsForPNs(users.filter(isPn), { useUSync: false }),
+						lidMapping.getPNsForLIDs(users.filter(isLid))
+					])
+			for (const { pn, lid } of pairs.flatMap(found => found ?? [])) {
 				const mapped = [jidNormalizedUser(pn), jidNormalizedUser(lid)]
 				const devices = mapped.flatMap(user => [...(unmappedUsers.get(user) ?? [])])
 				if (!devices.length) continue
