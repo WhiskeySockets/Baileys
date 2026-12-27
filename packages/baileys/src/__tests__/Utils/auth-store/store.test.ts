@@ -378,6 +378,19 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 			expect(await second.state.keys.get('device-list', ['1', '2'])).toEqual({ '1': ['0'], '2': ['0'] })
 		})
 
+		it('a session upsert checks the owner in the same statement, even after another process takes over', async () => {
+			const [store, other] = [await open(), await open()]
+			const { state } = await openPaired(store)
+			const first = sessionFromGo(fixtureRows('whatsmeow_sessions')[0]!.session)
+			const later = sessionFromGo(fixtureRows('whatsmeow_sessions')[1]!.session)
+			const save = (value: typeof first) => state.keys.set({ session: { '9222_1.7': value } })
+			await save(first)
+			await other.account('alice')
+			const before = await dump(current.database)
+			await expect(save(later)).rejects.toMatchObject(REPLACED)
+			expect(await dump(current.database)).toEqual(before)
+		})
+
 		it('a second socket replaces the first, and makes new group keys', async () => {
 			const store = await open()
 			const { state } = await openPaired(store)

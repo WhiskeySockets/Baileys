@@ -575,6 +575,7 @@ if (postgres.length) {
 		})
 
 		it('hide nothing from an account that is saving messages meanwhile', async () => {
+			const interrupted = new Set<string>()
 			for (let position = 1; ; position++) {
 				await database.query('DELETE FROM whatsmeow_lid_map')
 				const user = `111${position}`
@@ -582,8 +583,10 @@ if (postgres.length) {
 				const alice = await openAccount(store, user)
 				const { bob, toGroup } = await startChat(alice, jid)
 				let count = 0
-				onStatement = async () => {
-					if (++count === position) await dave.keys.set({ 'lid-mapping': { '222': '9222' } })
+				onStatement = async sql => {
+					if (++count !== position) return
+					interrupted.add(sql)
+					await dave.keys.set({ 'lid-mapping': { '222': '9222' } })
 				}
 
 				const read = await Promise.all([
@@ -592,14 +595,15 @@ if (postgres.length) {
 				])
 				onStatement = undefined
 				expect([position, ...read]).toEqual([position, 'three', 'three'])
-				if (count < position) {
-					expect(position).toBeGreaterThan(8)
-					break
-				}
+				if (count < position) break
 
 				expect(await alice.decrypt(BOB.lid, await bob.encrypt(jid, 'four'))).toBe('four')
 				expect(await alice.decryptGroup(group, BOB.lid, await toGroup('four'))).toBe('four')
 				expect(await underPhoneNumbers(database, jid)).toEqual([])
+			}
+
+			for (const table of ['whatsmeow_sessions', 'whatsmeow_sender_keys']) {
+				expect([...interrupted]).toContainEqual(expect.stringContaining(`INSERT INTO ${table}`))
 			}
 		})
 

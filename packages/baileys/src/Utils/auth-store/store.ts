@@ -25,7 +25,7 @@ import {
 	isPaired,
 	saveDevice
 } from './device'
-import { clearKeys, encodeKeys, type KeyOwner, listKeyIds, readKeys } from './keys'
+import { clearKeys, encodeKeys, type KeyOwner, listKeyIds, readKeys, type Save } from './keys'
 import { moveAllToLid } from './lid-rows'
 import { isOnlyOurs, prepareSchema } from './schema'
 
@@ -280,15 +280,12 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 					claim.mustReset = false
 				}
 
-				return db.read(sql => work(sql, owner))
+				return db.autocommit(sql => work(sql, owner))
 			})
 		}
 
 		/** With `lids`, all accounts that are open here move their sessions with these contacts, as whatsmeow would look there. */
-		const write = async (
-			work: (owner: KeyOwner) => ((sql: Sql) => Promise<void>) | undefined,
-			lids?: SignalDataSet['lid-mapping']
-		) => {
+		const write = async (work: (owner: KeyOwner) => Save | undefined, lids?: SignalDataSet['lid-mapping']) => {
 			assertUsable()
 			if (handle.isReadOnly) throw readOnlyError()
 			// or a socket behind a wrapper without `claim` could go on next to the one that has the account
@@ -314,11 +311,21 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			const text = handle.jid === jid ? undefined : encodeCreds(creds)
 			await handle.inOrder(async () => {
 				try {
-					await change(handle, async (sql, row) => {
-						if (text !== undefined && row.jid !== jid) await saveAccount(sql, row.id, row.next_pre_key_id, creds, text)
-						await reset(sql)
-						await save(sql)
-					})
+					const { owned } = save
+					if (owned && text === undefined && !claim?.mustReset) {
+						if (!(await db.autocommit(sql => owned(sql, handle.id, handle.token)))) {
+							const error = replacedError('This account was opened elsewhere or deleted')
+							refuse(handle, error)
+							throw error
+						}
+					} else {
+						await change(handle, async (sql, row) => {
+							if (text !== undefined && row.jid !== jid)
+								await saveAccount(sql, row.id, row.next_pre_key_id, creds, text)
+							await reset(sql)
+							await save(sql)
+						})
+					}
 				} catch (error) {
 					handle.hasLostChanges = true
 					throw error
@@ -485,7 +492,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			return track(
 				opening.withLock({ namespace: 'account', id }, async () => {
 					const token = readOnly ? undefined : randomUUID()
-					const loaded = await db[readOnly ? 'read' : 'transaction'](async sql => {
+					const loaded = await db[readOnly ? 'autocommit' : 'transaction'](async sql => {
 						const result = await load(sql, id, token)
 						// takes nothing from anyone if the store was closed meanwhile
 						assertStoreOpen()
@@ -534,7 +541,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		listAccounts: async () => {
 			assertStoreOpen()
 			const rows = await track(
-				db.read(sql =>
+				db.autocommit(sql =>
 					sql.all(
 						'SELECT COALESCE(a.id, d.jid) AS id, d.jid AS jid FROM whatsmeow_device d LEFT JOIN baileys_sql_accounts a ON a.jid = d.jid ' +
 							'UNION ALL SELECT id, NULL FROM baileys_sql_accounts WHERE jid IS NULL ORDER BY id'

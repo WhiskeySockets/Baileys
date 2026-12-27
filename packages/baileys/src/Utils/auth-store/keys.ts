@@ -36,7 +36,10 @@ export type KeyOwner = OwnDevice & {
 type KeyType = keyof SignalDataTypeMap
 type Found<T extends KeyType> = Map<string, SignalDataTypeMap[T]>
 type Changes<T extends KeyType> = [id: string, value: SignalDataTypeMap[T] | null][]
-type Save = (sql: Sql) => Promise<void>
+export type Save = ((sql: Sql) => Promise<void>) & {
+	/** A single upsert can check ownership in the statement that saves the key. */
+	owned?: (sql: Sql, id: string, token: string) => Promise<boolean>
+}
 /** One page of IDs, and where the next one starts. */
 type Page = { ids: string[]; next?: SqlValue[] }
 
@@ -174,7 +177,11 @@ type Layout<T extends KeyType> = {
 const sharedTable = <T extends KeyType>(type: T, layout: Layout<T>): KeyTable<T> => {
 	const { table, account, keys, columns } = layout
 	const own = ownTable(type)
+	const names = [account, ...keys, ...columns]
 	const onConflict = `ON CONFLICT (${[account, ...keys].join(', ')}) DO UPDATE SET ${columns.map(name => `${name} = excluded.${name}`).join(', ')}`
+	const insert =
+		`INSERT INTO ${table} (${names.join(', ')}) SELECT ${names.map(() => '?').join(', ')} ` +
+		'FROM baileys_sql_accounts WHERE id = ? AND owner = ?'
 	return {
 		read: async (sql, owner, ids) => {
 			const wanted = new Map<string, SqlValue[]>()
@@ -229,7 +236,7 @@ const sharedTable = <T extends KeyType>(type: T, layout: Layout<T>): KeyTable<T>
 			}
 
 			const saveOthers = others.length ? own.encode(owner, others) : undefined
-			return async sql => {
+			const save: Save = async sql => {
 				await saveOthers?.(sql)
 				await layout.before?.(sql, owner, saved, removed)
 				if (keys.length === 1 && removed.length) {
@@ -246,12 +253,23 @@ const sharedTable = <T extends KeyType>(type: T, layout: Layout<T>): KeyTable<T>
 
 				await sql.insert(
 					table,
-					[account, ...keys, ...columns],
+					names,
 					saved.map(row => [owner.jid, ...row]),
 					onConflict
 				)
 				await layout.after?.(sql, owner, saved)
 			}
+
+			if (saved.length === 1 && !removed.length && !saveOthers && !layout.before && !layout.after) {
+				// A takeover must wait for the insert to finish. SQLite already holds the write lock.
+				save.owned = async (sql, id, token) => {
+					const lock = sql.dialect === 'postgres' ? ' FOR UPDATE' : ''
+					const rows = await sql.all(`${insert}${lock} ${onConflict} RETURNING 1`, [owner.jid, ...saved[0]!, id, token])
+					return rows.length === 1
+				}
+			}
+
+			return save
 		},
 		listIds: listBoth(
 			async (sql, { jid }, after) => {
@@ -938,7 +956,9 @@ export const encodeKeys = (owner: KeyOwner, data: SignalDataSet): Save | undefin
 	const saves: Save[] = []
 	for (const type of Object.keys(TABLES) as KeyType[]) {
 		// a missing value has always been skipped by the JSON-based stores
-		const changes = Object.entries(data[type] ?? {}).filter(([, value]) => value !== undefined)
+		const records = data[type]
+		if (!records) continue
+		const changes = Object.entries(records).filter(([, value]) => value !== undefined)
 		if (!changes.length) continue
 		if (!changes.every(([id]) => isStorable(id))) {
 			throw new Error(`The ID of a ${type} record has a NUL character or broken Unicode`)
@@ -947,7 +967,7 @@ export const encodeKeys = (owner: KeyOwner, data: SignalDataSet): Save | undefin
 		saves.push((TABLES[type] as KeyTable<KeyType>).encode(owner, changes as Changes<KeyType>))
 	}
 
-	if (!saves.length) return undefined
+	if (saves.length < 2) return saves[0]
 	return async sql => {
 		for (const save of saves) await save(sql)
 	}

@@ -17,8 +17,8 @@ export interface Sql {
 
 export interface SqlDatabase {
 	readonly dialect: Sql['dialect']
-	/** Reads. Statements may see changes that others commit in between. */
-	read<T>(work: (sql: Sql) => Promise<T>): Promise<T>
+	/** Each statement runs in its own transaction. */
+	autocommit<T>(work: (sql: Sql) => Promise<T>): Promise<T>
 	/** Saves everything `work` does, or nothing if it throws. After a deadlock, `work` runs again. */
 	transaction<T>(work: (sql: Sql) => Promise<T>): Promise<T>
 	close(): Promise<void>
@@ -99,7 +99,7 @@ export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 
 	return {
 		dialect: 'sqlite',
-		read: work => inOrder(() => work(sql)),
+		autocommit: work => inOrder(() => work(sql)),
 		transaction: work =>
 			inOrder(async () => {
 				db.exec('BEGIN IMMEDIATE')
@@ -196,7 +196,7 @@ export const openPostgresDatabase = (pool: PostgresPool): SqlDatabase => {
 
 	return {
 		dialect: 'postgres',
-		read: work => withClient(client => work(sqlOn(client))),
+		autocommit: work => withClient(client => work(sqlOn(client))),
 		transaction: async work => {
 			for (let attempt = 1; ; attempt++) {
 				try {
