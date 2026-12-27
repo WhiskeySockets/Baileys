@@ -3,20 +3,16 @@ import { existsSync, mkdtempSync, rmdirSync, unlinkSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import P from 'pino'
+import { openSqliteDatabase } from '../../Utils/auth-store/database'
+import { makeAuthStore } from '../../Utils/auth-store/store'
 import type { ILogger } from '../../Utils/logger'
+import { type AuthStore, openAuthStore, type PostgresPool } from '../../Utils/open-auth-store'
 import {
 	openSqlite,
 	type SqliteAuthStateDriver,
 	type SqliteConnection,
 	sqliteDriverLoaders
 } from '../../Utils/use-sqlite-auth-state'
-import {
-	openWhatsmeowAuthStore,
-	type PostgresPool,
-	type WhatsmeowAuthStore
-} from '../../Utils/use-whatsmeow-auth-store'
-import { openSqliteDatabase } from '../../Utils/whatsmeow-store/database'
-import { makeWhatsmeowAuthStore } from '../../Utils/whatsmeow-store/store'
 import account from '../fixtures/whatsmeow-account.json'
 
 export const silent = P({ level: 'silent' })
@@ -32,12 +28,12 @@ export type TestDatabase = {
 	/** Path of the file, or URL of the database. */
 	address: string
 	/** Opens it as an app does. Another call is like another process. */
-	openStore(logger?: ILogger): Promise<WhatsmeowAuthStore>
+	openStore(logger?: ILogger): Promise<AuthStore>
 	/**
 	 * Opens it with a hook around each statement of the driver, also `BEGIN` and `COMMIT`. An error from it fails them.
 	 * Only Postgres waits for a promise from it.
 	 */
-	openWithHook(onStatement: StatementHook, logger?: ILogger): Promise<WhatsmeowAuthStore>
+	openWithHook(onStatement: StatementHook, logger?: ILogger): Promise<AuthStore>
 	/** Runs a statement next to the store. */
 	query<T extends object = Row>(sql: string, params?: unknown[]): Promise<T[]>
 	drop(): Promise<void>
@@ -70,11 +66,11 @@ const openSqliteWithHook = async (
 			}
 		}
 	}
-	return makeWhatsmeowAuthStore(openSqliteDatabase(hooked), logger)
+	return makeAuthStore(openSqliteDatabase(hooked), logger)
 }
 
 const openPostgresWithHook = (pool: PostgresPool, onStatement: StatementHook, logger: ILogger = silent) =>
-	openWhatsmeowAuthStore({
+	openAuthStore({
 		postgres: {
 			connect: async () => {
 				const client = await pool.connect()
@@ -102,13 +98,13 @@ export const openWithHook = async (dialect: string, address: string, onStatement
 }
 
 const makeSqliteDatabase = async (driver?: SqliteAuthStateDriver): Promise<TestDatabase> => {
-	const dir = mkdtempSync(join(tmpdir(), 'whatsmeow-store-'))
+	const dir = mkdtempSync(join(tmpdir(), 'auth-store-'))
 	const dbPath = join(dir, 'store.db')
 	return {
 		dialect: 'sqlite',
 		address: dbPath,
 		go: { dialect: 'sqlite3', address: `file:${dbPath}?_foreign_keys=on&_busy_timeout=5000` },
-		openStore: (logger = silent) => openWhatsmeowAuthStore({ dbPath, driver, logger }),
+		openStore: (logger = silent) => openAuthStore({ dbPath, driver, logger }),
 		openWithHook: (onStatement, logger) => openSqliteWithHook(dbPath, onStatement, logger, driver),
 		query: async <T extends object>(sql: string, params: unknown[] = []) => {
 			const db = await openSqlite(dbPath, driver)
@@ -146,7 +142,7 @@ const makePostgresDatabase = async (): Promise<TestDatabase> => {
 		dialect: 'postgres',
 		address: url.href,
 		go: { dialect: 'postgres', address: url.href },
-		openStore: (logger = silent) => openWhatsmeowAuthStore({ postgres: pool, logger }),
+		openStore: (logger = silent) => openAuthStore({ postgres: pool, logger }),
 		openWithHook: (onStatement, logger) => openPostgresWithHook(pool, onStatement, logger),
 		query: async (sql, params) => (await pool.query(sql, params)).rows,
 		drop: async () => {
@@ -229,9 +225,24 @@ export const fixtureRows = <T extends keyof Rows>(table: T) =>
 		)
 	) as Decoded<Rows[T][number]>[]
 
+/** What whatsmeow does when it opens a database that Baileys made, up to the last version that all its forks share. */
+export const upgradeInWhatsmeow = async ({ query }: TestDatabase) => {
+	const ofDevice = 'FOREIGN KEY (our_jid) REFERENCES whatsmeow_device(jid) ON DELETE CASCADE ON UPDATE CASCADE'
+	for (const statement of [
+		`CREATE TABLE whatsmeow_retry_buffer (our_jid TEXT NOT NULL, chat_jid TEXT NOT NULL, message_id TEXT NOT NULL, format TEXT NOT NULL, plaintext bytea NOT NULL, timestamp BIGINT NOT NULL, PRIMARY KEY (our_jid, chat_jid, message_id), ${ofDevice})`,
+		`CREATE TABLE whatsmeow_nct_salt (our_jid TEXT PRIMARY KEY, salt bytea NOT NULL, ${ofDevice})`,
+		"ALTER TABLE whatsmeow_device ADD COLUMN companion_meta_nonce TEXT NOT NULL DEFAULT ''",
+		'UPDATE whatsmeow_version SET version = 15'
+	]) {
+		await query(statement)
+	}
+}
+
 /** Puts the account of the fixture into a database, as if whatsmeow had been the only one to use it. */
 export const insertFixture = async (database: TestDatabase) => {
 	await (await database.openStore()).close()
+	await upgradeInWhatsmeow(database)
+	await database.query('UPDATE baileys_sql_version SET made_at = 0')
 	for (const table of Object.keys(account.rows) as (keyof Rows)[]) {
 		for (const row of fixtureRows(table)) {
 			const names = Object.keys(row)

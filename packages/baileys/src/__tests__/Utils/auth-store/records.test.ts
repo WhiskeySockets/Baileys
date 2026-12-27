@@ -1,9 +1,9 @@
 import { describe, expect, it } from '@jest/globals'
 import { SessionRecord } from 'baileys-core'
 import { createHmac, hkdfSync } from 'crypto'
+import { senderKeyFromGo, senderKeyToGo, sessionFromGo, sessionToGo } from '../../../Utils/auth-store/records'
 import { bytesField, readFields, varintField } from '../../../Utils/proto-wire'
-import { senderKeyFromGo, senderKeyToGo, sessionFromGo, sessionToGo } from '../../../Utils/whatsmeow-store/records'
-import { fixtureRows } from '../../TestUtils/whatsmeow-database'
+import { fixtureRows } from '../../TestUtils/auth-database'
 
 const sessionRow = (address: string) => fixtureRows('whatsmeow_sessions').find(row => row.their_id === address)!.session
 /** Has a session in use and one in the archive. */

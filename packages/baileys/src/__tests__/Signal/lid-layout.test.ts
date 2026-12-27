@@ -1,12 +1,12 @@
-/** Where records are named in stores with `whatsmeowLayout`, and that nothing changes for others. */
+/** Where records are named in stores with `lidLayout`, and that nothing changes for others. */
 import { describe, expect, it } from '@jest/globals'
 import { randomBytes } from 'crypto'
 import { proto } from 'protococktail'
-import { mergeSenderKeys } from '../../Signal/whatsmeow-layout'
+import { mergeSenderKeys } from '../../Signal/lid-layout'
+import { senderKeyFromGo, sessionFromGo } from '../../Utils/auth-store/records'
 import { bytesField, readFields } from '../../Utils/proto-wire'
-import { senderKeyFromGo, sessionFromGo } from '../../Utils/whatsmeow-store/records'
+import { FIXTURE, fixtureRows } from '../TestUtils/auth-database'
 import { bytes, openInMemory } from '../TestUtils/signal-side'
-import { FIXTURE, fixtureRows } from '../TestUtils/whatsmeow-database'
 
 const [PN, LID] = ['222@s.whatsapp.net', '9222@lid']
 const [ANSWERED, UNANSWERED] = fixtureRows('whatsmeow_sessions').map(row => sessionFromGo(row.session)) as [
@@ -79,7 +79,7 @@ it('a session that is archived and an identity without a session move too, and c
 	expect(await repository.migrateSession(PN, LID)).toEqual({ migrated: 1, skipped: 1, total: 2 })
 	expect(records.session).toEqual({ '9222_1.1': closed, '9222_1.2': ANSWERED })
 	expect(records['identity-key']).toEqual({ '9222_1.1': identity, '9222_1.2': other, '9222_1.3': identity })
-	expect(store.whatsmeowLayout!.sessions.size).toBe(0)
+	expect(store.lidLayout!.sessions.size).toBe(0)
 })
 
 describe('two sender keys of one member', () => {

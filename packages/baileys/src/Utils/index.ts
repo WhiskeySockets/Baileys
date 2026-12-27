@@ -27,7 +27,7 @@ export {
 	sqliteDriverLoaders,
 	useSqliteAuthState
 } from './use-sqlite-auth-state'
-export * from './use-whatsmeow-auth-store'
+export * from './open-auth-store'
 export * from './migrate-auth-state'
 export { readStickerPack, type ReceivedStickerPack, type ReceivedStickerPackSticker } from './read-sticker-pack'
 export * from './link-preview'

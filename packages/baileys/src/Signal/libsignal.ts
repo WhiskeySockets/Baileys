@@ -39,6 +39,7 @@ import {
 } from 'libsignal/session-format'
 import { proto } from 'protococktail'
 import type {
+	LidLayout,
 	LIDMapping,
 	RecordRef,
 	SignalAuthState,
@@ -46,17 +47,17 @@ import type {
 	SignalDataType,
 	SignalDataTypeMap,
 	SignalKeyStoreWithRecordTransaction,
-	SignalKeyStoreWithTransaction,
-	WhatsmeowLayout
+	SignalKeyStoreWithTransaction
 } from '../Types'
 import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
+import { outsideTransactions } from '../Utils/async-context'
 import { generateSignalPubKey } from '../Utils/crypto'
 import { MISSING_KEYS_ERROR_TEXT } from '../Utils/decode-wa-message'
 import type { ILogger } from '../Utils/logger'
 import { bytesField, readFields, varintField } from '../Utils/proto-wire'
 import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser, jidDecode, jidEncode, WAJIDDomains } from '../WABinary'
+import { listDevice, mergeSenderKeys } from './lid-layout'
 import { forgetLidPair, LIDMappingStore } from './lid-mapping'
-import { listDevice, mergeSenderKeys } from './whatsmeow-layout'
 
 /** Resolve before locking so PN and LID operations lock the same storage row. */
 async function resolveSignalAddressId(
@@ -144,7 +145,7 @@ export function makeLibSignalRepository(
 		pnToLIDFunc,
 		onMappingUpdate
 	)
-	const layout = auth.keys.whatsmeowLayout
+	const layout = auth.keys.lidLayout
 	// Bound delegate so repository methods can pre-resolve before acquiring locks.
 	const resolveLIDSignalAddress = async (id: string) => {
 		for (let round = 0; round < MAX_ROUNDS; round++) {
@@ -276,7 +277,7 @@ export function makeLibSignalRepository(
 	 *
 	 * @returns false if the phone number has another LID by now
 	 */
-	const moveToLid = async ({ sessions }: WhatsmeowLayout, id: string, resolved: string) => {
+	const moveToLid = async ({ sessions }: LidLayout, id: string, resolved: string) => {
 		const address = parseAddress(resolved)
 		const lidUser = lidUserOf(address)
 		if (!lidUser) return true
@@ -303,9 +304,10 @@ export function makeLibSignalRepository(
 	/**
 	 * Moves the sessions of devices to the LID, under the locks of all names they can have.
 	 *
+	 * @param onlyNew - leave those alone that have a session under the LID too
 	 * @returns undefined if the phone number has another LID by now
 	 */
-	const moveSessions = async (pnUser: string, lidUser: string, devices: Iterable<string>) => {
+	const moveSessions = async (pnUser: string, lidUser: string, devices: Iterable<string>, onlyNew = false) => {
 		const sessionIds: string[] = []
 		const routes: { plain: string; hosted?: string; target: string; device: string }[] = []
 		for (const device of devices) {
@@ -342,7 +344,9 @@ export function makeLibSignalRepository(
 			const seenDevices = new Set<string>()
 			const migratedDevices = new Set<string>()
 
+			const taken = new Set(onlyNew ? routes.flatMap(route => (sessions[route.target] ? [route.device] : [])) : [])
 			for (const { plain, hosted, target, device } of routes) {
+				if (taken.has(device)) continue
 				const plainSession = sessions[plain]
 				const hostedSession = hosted ? sessions[hosted] : undefined
 				if (!plainSession && !hostedSession) continue
@@ -364,7 +368,8 @@ export function makeLibSignalRepository(
 
 			if (layout) {
 				// whatsmeow replaces the rows of a LID by those that are still under the phone number, however old they are
-				for (const { plain, hosted, target } of routes) {
+				for (const { plain, hosted, target, device } of routes) {
+					if (taken.has(device)) continue
 					for (const alias of hosted ? [hosted, plain] : [plain]) {
 						if (sessions[alias]) updates[alias] = null
 						if (!identities[alias]) continue
@@ -381,13 +386,25 @@ export function makeLibSignalRepository(
 				await parsedKeys.set({ session: updates, ...(hasIdentities ? { 'identity-key': identityUpdates } : {}) })
 			}
 
-			return { migrated, skipped: total - migrated, total }
+			return { migrated, skipped: total - migrated, total, taken }
 		})
 		if (!result) return undefined
+		const { taken, ...counts } = result
 		const left = layout?.sessions.get(pnUser)
-		for (const device of devices) left?.delete(device)
+		for (const device of devices) if (!taken.has(device)) left?.delete(device)
 		if (!left?.size) layout?.sessions.delete(pnUser)
-		return result
+		return counts
+	}
+
+	if (layout) {
+		layout.onLid = (pnUser, lidUser) => {
+			const devices = [...(layout.sessions.get(pnUser) ?? [])]
+			// What saved the LID can hold the locks that this waits for. Nobody has used the pair yet, and it can still turn
+			// out to be wrong, so it replaces no session that works.
+			outsideTransactions(auth.keys, () => moveSessions(pnUser, lidUser, devices, true)).catch(error =>
+				logger.debug({ error }, 'sessions stay under the phone number until they are used')
+			)
+		}
 	}
 
 	/** Runs an operation that changes the session with a device, under the address its rows live under. */

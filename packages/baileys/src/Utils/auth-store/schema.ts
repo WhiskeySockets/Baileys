@@ -1,9 +1,9 @@
 import type { Sql, SqlDatabase } from './database'
 
 /**
- * The tables of whatsmeow's `store/sqlstore` at schema version 15, for new databases. Every version of whatsmeow and
- * of its forks goes on from there with its own upgrades: what comes after 15 differs between them. The names, types
- * and constraints are whatsmeow's (https://github.com/tulir/whatsmeow), so that both sides can use the same rows.
+ * The tables that Baileys keeps accounts in. Their names, types and constraints are those of whatsmeow's `store/sqlstore`
+ * (https://github.com/tulir/whatsmeow) at schema version 12, so that whatsmeow and its forks can use the same rows. They
+ * go on from there with their own upgrades, which only add what Baileys doesn't need.
  */
 const TABLES: Record<string, string> = {
 	whatsmeow_device: `
@@ -24,8 +24,7 @@ const TABLES: Record<string, string> = {
 		platform TEXT NOT NULL DEFAULT '',
 		business_name TEXT NOT NULL DEFAULT '',
 		push_name TEXT NOT NULL DEFAULT '',
-		lid_migration_ts BIGINT NOT NULL DEFAULT 0,
-		companion_meta_nonce TEXT NOT NULL DEFAULT ''`,
+		lid_migration_ts BIGINT NOT NULL DEFAULT 0`,
 	whatsmeow_identity_keys: `
 		our_jid TEXT,
 		their_id TEXT,
@@ -108,10 +107,6 @@ const TABLES: Record<string, string> = {
 		timestamp BIGINT NOT NULL,
 		sender_timestamp BIGINT,
 		PRIMARY KEY (our_jid, their_jid)`,
-	whatsmeow_nct_salt: `
-		our_jid TEXT PRIMARY KEY,
-		salt bytea NOT NULL,
-		FOREIGN KEY (our_jid) REFERENCES whatsmeow_device(jid) ON DELETE CASCADE ON UPDATE CASCADE`,
 	whatsmeow_lid_map: `
 		lid TEXT PRIMARY KEY,
 		pn TEXT UNIQUE NOT NULL`,
@@ -123,33 +118,29 @@ const TABLES: Record<string, string> = {
 		insert_timestamp BIGINT NOT NULL,
 		PRIMARY KEY (our_jid, ciphertext_hash),
 		FOREIGN KEY (our_jid) REFERENCES whatsmeow_device(jid) ON DELETE CASCADE ON UPDATE CASCADE`,
-	whatsmeow_retry_buffer: `
-		our_jid TEXT NOT NULL,
-		chat_jid TEXT NOT NULL,
-		message_id TEXT NOT NULL,
-		format TEXT NOT NULL,
-		plaintext bytea NOT NULL,
-		timestamp BIGINT NOT NULL,
-		PRIMARY KEY (our_jid, chat_jid, message_id),
-		FOREIGN KEY (our_jid) REFERENCES whatsmeow_device(jid) ON DELETE CASCADE ON UPDATE CASCADE`,
 	whatsmeow_version: `
 		version INTEGER,
 		compat INTEGER`
 }
 
 const INDEXES = [
-	'CREATE INDEX idx_whatsmeow_privacy_tokens_our_jid_timestamp ON whatsmeow_privacy_tokens (our_jid, timestamp)',
-	'CREATE INDEX whatsmeow_retry_buffer_timestamp_idx ON whatsmeow_retry_buffer (our_jid, timestamp)'
+	'CREATE INDEX idx_whatsmeow_privacy_tokens_our_jid_timestamp ON whatsmeow_privacy_tokens (our_jid, timestamp)'
 ]
 
-const NEW_VERSION = 15
+/**
+ * The version of new databases, and the oldest that Baileys can use. It is not whatsmeow's newest on purpose: whatsmeow
+ * upgrades the tables as soon as it opens them, which tells Baileys that someone else may have used the accounts.
+ */
+const NEW_VERSION = 12
 /** The oldest version that can still open the database. All versions known here say 8. */
 const COMPAT = 8
 
 /** What Baileys keeps that whatsmeow has no place for. */
 const OWN_TABLES: Record<string, string> = {
+	// `made_at` is the version of the other tables when Baileys made them, or 0 if they were there already
 	baileys_sql_version: `
-		version INTEGER NOT NULL`,
+		version INTEGER NOT NULL,
+		made_at INTEGER NOT NULL`,
 	baileys_sql_accounts: `
 		id TEXT PRIMARY KEY,
 		jid TEXT UNIQUE,
@@ -170,13 +161,21 @@ const OWN_VERSION = 1
 
 type Upgrade = { adds: string[]; onlyPostgres?: boolean }
 
+const COMMON: Record<number, Upgrade> = {
+	13: { adds: ['whatsmeow_retry_buffer'] },
+	14: { adds: ['whatsmeow_nct_salt'] },
+	15: { adds: ['whatsmeow_device.companion_meta_nonce'] }
+}
+
 /**
- * What each version after 15 adds, as `table.column` or the name of a table or index. The same number means something
- * else in each line, so the number alone says nothing: these have to be there too, and nothing from the other line.
+ * What each later version adds, as `table.column` or the name of a table or index. After 15 the same number means
+ * something else in each line, so the number alone says nothing: these have to be there too, and nothing from the other
+ * line.
  */
 const LINES: Record<number, Upgrade>[] = [
-	{ 16: { adds: ['whatsmeow_chat_settings.wasa_root_secret_id'] } },
+	{ ...COMMON, 16: { adds: ['whatsmeow_chat_settings.wasa_root_secret_id'] } },
 	{
+		...COMMON,
 		16: { adds: ['whatsmeow_sender_keys_sender_idx'] },
 		17: {
 			adds: [
@@ -273,6 +272,14 @@ const assertKnownSchema = async (sql: Sql, names: Set<string>) => {
 	}
 }
 
+/** Whether no other library has opened the database since Baileys made it. */
+export const isOnlyOurs = async (sql: Sql): Promise<boolean> =>
+	(
+		await sql.all(
+			'SELECT 1 AS found FROM whatsmeow_version JOIN baileys_sql_version ON made_at = whatsmeow_version.version'
+		)
+	).length > 0
+
 const createTables = async (sql: Sql, tables: Record<string, string>) => {
 	for (const [table, definition] of Object.entries(tables)) await sql.run(`CREATE TABLE ${table} (${definition}\n)`)
 }
@@ -309,7 +316,10 @@ export const prepareSchema = (db: SqlDatabase): Promise<{ hasKyberState: boolean
 
 		if (!exists(OWN_TABLES)) {
 			await createTables(sql, OWN_TABLES)
-			await sql.run('INSERT INTO baileys_sql_version (version) VALUES (?)', [OWN_VERSION])
+			await sql.run('INSERT INTO baileys_sql_version (version, made_at) VALUES (?, ?)', [
+				OWN_VERSION,
+				hasWhatsmeowTables ? 0 : NEW_VERSION
+			])
 		}
 
 		return { hasKyberState: names.has('whatsmeow_kyber_state') }

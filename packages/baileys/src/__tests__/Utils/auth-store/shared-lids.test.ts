@@ -1,11 +1,11 @@
 /** Accounts of one database share what they know about LIDs, but each has its own sessions and keys to move. */
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals'
 import type { SignalKeyStore } from '../../../Types'
+import { senderKeyFromGo, sessionFromGo } from '../../../Utils/auth-store/records'
 import { makeCacheableSignalKeyStore } from '../../../Utils/auth-utils'
-import type { WhatsmeowAuthStore } from '../../../Utils/use-whatsmeow-auth-store'
-import { senderKeyFromGo, sessionFromGo } from '../../../Utils/whatsmeow-store/records'
+import type { AuthStore } from '../../../Utils/open-auth-store'
+import { DATABASES, FIXTURE, fixtureRows, silent, type TestDatabase } from '../../TestUtils/auth-database'
 import { baileysSide, openInMemory, pair } from '../../TestUtils/signal-side'
-import { DATABASES, FIXTURE, fixtureRows, silent, type TestDatabase } from '../../TestUtils/whatsmeow-database'
 
 const { group } = FIXTURE
 const ALICE = '111:5@s.whatsapp.net'
@@ -15,7 +15,7 @@ const SESSION = sessionFromGo(fixtureRows('whatsmeow_sessions')[0]!.session)
 
 type Side = Awaited<ReturnType<typeof openAccount>>
 
-const openAccount = async (store: WhatsmeowAuthStore, user: string, wrap = (keys: SignalKeyStore) => keys) => {
+const openAccount = async (store: AuthStore, user: string, wrap = (keys: SignalKeyStore) => keys) => {
 	const { state, saveCreds, close } = await store.account(user)
 	pair(state.creds, `${user}:5@s.whatsapp.net`, `9${user}:5@lid`)
 	await saveCreds()
@@ -46,9 +46,19 @@ const underPhoneNumbers = async (database: TestDatabase, jid = ALICE) =>
 		.map(({ id }) => id)
 		.filter(id => !id.includes('_1:'))
 
+/** Waits for the sessions, which move as soon as a LID is saved. Group keys follow when they are used. */
+const untilSessionsMoved = async (database: TestDatabase) => {
+	for (let i = 0; i < 100 && (await underPhoneNumbers(database)).length > 1; i++) {
+		await new Promise(resolve => setTimeout(resolve, 10))
+	}
+
+	expect(await underPhoneNumbers(database)).toEqual(['222:7'])
+	expect(await database.query('SELECT their_id AS id FROM whatsmeow_sessions')).toEqual([{ id: '9222_1:7' }])
+}
+
 describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 	let database: TestDatabase
-	let store: WhatsmeowAuthStore
+	let store: AuthStore
 
 	beforeEach(async () => {
 		database = await makeDatabase()
@@ -104,7 +114,8 @@ describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 		await startChat(alice)
 		const { repository } = learner === 'this account' ? alice : await openAccount(store, '444')
 		await repository.lidMapping.storeLIDPNMappings([BOB], { emit: false })
-		expect(await underPhoneNumbers(database)).toHaveLength(3)
+		// also if this process ends here
+		await untilSessionsMoved(database)
 		await (closed === 'the store' ? store : alice).close()
 		expect(await underPhoneNumbers(database)).toEqual([])
 		for (const [table, column] of [
@@ -125,7 +136,7 @@ describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 		await openAccount(other, '111')
 		await (await openAccount(other, '444')).keys.set({ 'lid-mapping': { '222': '9222' } })
 		await alice.close()
-		expect(await underPhoneNumbers(database)).toHaveLength(3)
+		await untilSessionsMoved(database)
 		await other.close()
 		expect(await underPhoneNumbers(database)).toEqual([])
 	})
@@ -245,8 +256,13 @@ describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 			// the first one notices, for the other one too
 			if (source.endsWith('LID')) messages.reverse()
 			for (const read of messages) expect(await read()).toBe('again')
-			expect((await underPhoneNumbers(database)).sort()).toEqual(['222:7', '222:7', '222:7'])
-			expect(await alice.repository.migrateSession(corrected.pn, corrected.lid)).toMatchObject({ migrated: 1 })
+			await alice.repository.migrateSession(corrected.pn, corrected.lid)
+			// what he has moved to his own LID, and she kept hers
+			expect(await underPhoneNumbers(database)).toEqual(['222:7'])
+			expect(await database.query('SELECT their_id AS id FROM whatsmeow_sessions ORDER BY their_id')).toEqual([
+				{ id: '8222_1:7' },
+				{ id: '9222_1:7' }
+			])
 			expect(await alice.decrypt(corrected.lid, late)).toBe('late')
 			expect(await alice.decryptGroup(group, corrected.lid, await toGroup('late'))).toBe('late')
 			expect(await alice.decrypt(BOB.lid, await carol.encrypt(ALICE, 'end'))).toBe('end')
@@ -257,6 +273,8 @@ describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 	it('are saved again by a move when another account replaced them', async () => {
 		const [alice, dave] = [await openAccount(store, '111'), await openAccount(store, '444')]
 		const { bob } = await startChat(alice)
+		// only the move that is asked for
+		alice.raw.lidLayout!.onLid = undefined
 		await alice.repository.lidMapping.storeLIDPNMappings([BOB])
 		await dave.repository.lidMapping.storeLIDPNMappings([{ pn: BOB.pn, lid: '8222@lid' }])
 		expect(await alice.repository.migrateSession(BOB.pn, BOB.lid)).toMatchObject({ migrated: 1 })
@@ -278,6 +296,7 @@ describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 		}))
 		const { bob } = await startChat(alice)
 		other = await openAccount(store, '444')
+		alice.raw.lidLayout!.onLid = undefined
 		expect(await alice.repository.migrateSession(BOB.pn, BOB.lid)).toEqual({ migrated: 0, skipped: 1, total: 1 })
 		expect(rounds).toBe(10)
 		expect(await underPhoneNumbers(database)).toHaveLength(3)
@@ -454,7 +473,7 @@ describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 		const alice = await openAccount(store, '111')
 		await alice.keys.set({ 'device-list': { '222': ['0'] } })
 		const { bob } = await startChat(alice)
-		expect(await alice.repository.migrateSession('222@s.whatsapp.net', '9222@lid')).toMatchObject({ migrated: 1 })
+		await alice.repository.migrateSession('222@s.whatsapp.net', '9222@lid')
 		// the pair is saved with the move, or nobody would find the session
 		expect(await bob.decrypt(ALICE, await alice.encrypt(BOB.pn, 'three'))).toBe('three')
 		expect(await alice.repository.lidMapping.getPNForLID(BOB.lid)).toBe(BOB.pn)
@@ -522,7 +541,7 @@ describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 		])
 		const { state } = await store.account('111')
 		expect((await underPhoneNumbers(database)).sort()).toEqual(['444:7', '9222_129:99'])
-		expect(state.keys.whatsmeowLayout).toEqual({ sessions: new Map(), senderKeys: new Set(['444.7']) })
+		expect(state.keys.lidLayout).toEqual({ sessions: new Map(), senderKeys: new Set(['444.7']) })
 		expect(
 			Object.keys(await state.keys.get('session', ['9222_1.0', '9222_1.7_status', '9222_129.99', '9333_1.0']))
 		).toHaveLength(4)
@@ -534,8 +553,8 @@ const postgres = DATABASES.filter(([name]) => name === 'Postgres')
 if (postgres.length) {
 	describe.each(postgres)('LIDs in %s, saved by another account at any moment', (_, makeDatabase) => {
 		let database: TestDatabase
-		let other: WhatsmeowAuthStore
-		let store: WhatsmeowAuthStore
+		let other: AuthStore
+		let store: AuthStore
 		let dave: Side
 		let onStatement: ((sql: string) => Promise<void>) | undefined
 

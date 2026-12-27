@@ -3,13 +3,13 @@ import { createHash, randomBytes } from 'crypto'
 import P from 'pino'
 import { proto } from 'protococktail'
 import type { LTHashState, SignalDataSet, SignalDataTypeMap, SignalKeyStore } from '../../../Types'
+import { senderKeyFromGo, sessionFromGo } from '../../../Utils/auth-store/records'
 import { Curve } from '../../../Utils/crypto'
 import { migrateAuthState } from '../../../Utils/migrate-auth-state'
+import type { AuthStore, AuthStoreState } from '../../../Utils/open-auth-store'
 import { useSqliteAuthState } from '../../../Utils/use-sqlite-auth-state'
-import type { WhatsmeowAuthState, WhatsmeowAuthStore } from '../../../Utils/use-whatsmeow-auth-store'
-import { senderKeyFromGo, sessionFromGo } from '../../../Utils/whatsmeow-store/records'
+import { ALL_DATABASES, dump, fixtureRows, type TestDatabase } from '../../TestUtils/auth-database'
 import { pair } from '../../TestUtils/signal-side'
-import { ALL_DATABASES, dump, fixtureRows, type TestDatabase } from '../../TestUtils/whatsmeow-database'
 
 const JID = '111:5@s.whatsapp.net'
 const LID = '9111:5@lid'
@@ -97,8 +97,8 @@ const listAll = async (keys: SignalKeyStore, type: keyof SignalDataTypeMap) => {
 
 describe.each(ALL_DATABASES)('keys in %s', (_, makeDatabase) => {
 	let database: TestDatabase
-	let store: WhatsmeowAuthStore
-	let account: WhatsmeowAuthState
+	let store: AuthStore
+	let account: AuthStoreState
 	let keys: SignalKeyStore
 	let logs: string
 
@@ -142,9 +142,7 @@ describe.each(ALL_DATABASES)('keys in %s', (_, makeDatabase) => {
 		await store.close()
 		await open()
 		for (const type of TYPES) {
-			// what we knew about our own group keys is void when the account is opened
-			const expected = type === 'sender-key-memory' ? {} : data[type]
-			expect(plain(await keys.get(type, Object.keys(data[type])))).toEqual(plain(expected))
+			expect(plain(await keys.get(type, Object.keys(data[type])))).toEqual(plain(data[type]))
 		}
 
 		const removed: Record<string, Record<string, null>> = {}

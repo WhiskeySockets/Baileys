@@ -5,8 +5,8 @@
  * tsx receiver.ts <'sqlite' | 'postgres'> <path or URL> <account ID> <contact> <message as JSON> <statements>
  */
 import { writeSync } from 'fs'
+import { openWithHook } from '../TestUtils/auth-database'
 import { baileysSide } from '../TestUtils/signal-side'
-import { openWithHook } from '../TestUtils/whatsmeow-database'
 
 const [, , dialect, address, id, contact, message, statements] = process.argv
 // nothing may be left in a buffer

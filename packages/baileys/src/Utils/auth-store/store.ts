@@ -3,17 +3,17 @@ import { randomUUID } from 'crypto'
 import {
 	type AuthenticationCreds,
 	DisconnectReason,
+	type LidLayout,
 	type SignalDataSet,
 	type SignalDataType,
 	type SignalDataTypeMap,
-	type SignalKeyStore,
-	type WhatsmeowLayout
+	type SignalKeyStore
 } from '../../Types'
 import { initAuthCreds } from '../auth-utils'
 import { makeLockManager } from '../lock-manager'
 import type { ILogger } from '../logger'
+import type { AuthStore, AuthStoreState } from '../open-auth-store'
 import { isStorable } from '../use-sqlite-auth-state'
-import type { WhatsmeowAuthState, WhatsmeowAuthStore } from '../use-whatsmeow-auth-store'
 import type { Sql, SqlDatabase, SqlValue } from './database'
 import {
 	addressOf,
@@ -27,7 +27,7 @@ import {
 } from './device'
 import { clearKeys, encodeKeys, type KeyOwner, listKeyIds, readKeys } from './keys'
 import { moveAllToLid } from './lid-rows'
-import { prepareSchema } from './schema'
+import { isOnlyOurs, prepareSchema } from './schema'
 
 type LockedRow = { id: string; jid: string | null; owner: string; next_pre_key_id: number }
 type AccountRow = LockedRow & { creds: string }
@@ -48,9 +48,11 @@ type Handle = {
 	jid?: string
 	/** In the row while this handle has the account. Everyone who opens the account puts their own there. */
 	token: string
+	/** Whether something could not be saved, such as that a group needs a new key because a member left. */
+	hasLostChanges?: boolean
 	creds: AuthenticationCreds
 	owner?: KeyOwner
-	layout: WhatsmeowLayout
+	layout: LidLayout
 	isReadOnly: boolean
 	claim: Claim
 	closed?: Error
@@ -59,6 +61,9 @@ type Handle = {
 	/** Runs after everything that was started before. */
 	inOrder<T>(work: () => Promise<T>): Promise<T>
 }
+
+/** In the row instead of a token when an account was closed with everything saved, or never opened. */
+const RELEASED = ''
 
 const replacedError = (reason: string) => new Boom(reason, { statusCode: DisconnectReason.connectionReplaced })
 
@@ -99,16 +104,29 @@ const makeQueue = () => {
 }
 
 /**
- * Forgets our own keys for group messages, and who has them. Baileys sends a key once and remembers that. Go sends it
- * with every message and remembers nothing, so after it used the account nobody knows who has which key.
+ * Whether what is saved about our own keys for group messages still holds. If a member leaves a group, it needs a new
+ * key. Whoever is connected hears of that, so nobody else may have been since the account was closed: not whatsmeow,
+ * which doesn't replace keys, and no socket that was replaced or stopped before it had saved the change.
  */
+const canKeepOwnSenderKeys = async (sql: Sql, owner: string, { jid, lid }: Pick<KeyOwner, 'jid' | 'lid'>) => {
+	if (owner !== RELEASED || !(await isOnlyOurs(sql))) return false
+	if (!lid) return true
+	// two keys of a group would become one, and only one of them is known to the members
+	const moved = await sql.all(
+		'SELECT 1 AS found FROM whatsmeow_sender_keys WHERE our_jid = ? AND sender_id = ? LIMIT 1',
+		[jid, addressOf(jid)]
+	)
+	return moved.length === 0
+}
+
+/** Forgets our own keys for group messages, and who has them. The next message to each group makes a new one. */
 const forgetOwnSenderKeys = async (sql: Sql, { jid, lid }: Pick<KeyOwner, 'jid' | 'lid'>) => {
 	const { condition, param } = sql.among('sender_id', [jid, ...(lid ? [lid] : [])].map(addressOf))
 	await sql.run(`DELETE FROM whatsmeow_sender_keys WHERE our_jid = ? AND ${condition}`, [jid, param])
 	await sql.run("DELETE FROM baileys_sql_keys WHERE our_jid = ? AND type = 'sender-key-memory'", [jid])
 }
 
-export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<WhatsmeowAuthStore> => {
+export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<AuthStore> => {
 	const { hasKyberState } = await prepareSchema(db)
 	const opening = makeLockManager()
 	/** The handles that can write, by the ID of the row. */
@@ -135,7 +153,7 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 		}
 	}
 
-	const ownerOf = (jid: string, creds: AuthenticationCreds, layout: WhatsmeowLayout): KeyOwner => ({
+	const ownerOf = (jid: string, creds: AuthenticationCreds, layout: LidLayout): KeyOwner => ({
 		jid,
 		address: addressOf(jid),
 		creds,
@@ -200,7 +218,7 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 
 		if (!row) {
 			const creds = device ? credsFromDevice(device, undefined) : initAuthCreds()
-			row = { id, jid: device ? id : null, owner: '', next_pre_key_id: 1, creds: encodeCreds(creds) }
+			row = { id, jid: device ? id : null, owner: RELEASED, next_pre_key_id: 1, creds: encodeCreds(creds) }
 			if (token) {
 				await sql.insert(
 					'baileys_sql_accounts',
@@ -217,7 +235,7 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 		const isLive = !!live && live.token === row.owner && !live.claim.error
 		const creds = isLive ? live.creds : device ? credsFromDevice(device, row.creds) : decodeCreds(row.creds)
 		const jid = isPaired(creds) && (isLive || device) ? creds.me!.id : undefined
-		let layout: WhatsmeowLayout = { sessions: new Map(), senderKeys: new Set() }
+		let layout: LidLayout = { sessions: new Map(), senderKeys: new Set() }
 		if (jid && !isLive) await catchUp(sql, creds, jid, row.next_pre_key_id)
 		// keys can have been saved, and even used up, before the credentials say so
 		if (isLive && row.next_pre_key_id > creds.nextPreKeyId) {
@@ -228,7 +246,8 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 			await sql.run('UPDATE baileys_sql_accounts SET owner = ? WHERE id = ?', [token, row.id])
 			await saveAccount(sql, row.id, row.next_pre_key_id, creds, encodeCreds(creds))
 			if (jid) {
-				await forgetOwnSenderKeys(sql, { jid, lid: creds.me!.lid })
+				const own = { jid, lid: creds.me!.lid }
+				if (!(await canKeepOwnSenderKeys(sql, row.owner, own))) await forgetOwnSenderKeys(sql, own)
 				layout = await moveAllToLid(sql, { jid, address: addressOf(jid) }, logger)
 				// A fork looks for sessions to turn into post-quantum ones only until this says that it is done.
 				if (hasKyberState) await sql.run('UPDATE whatsmeow_kyber_state SET migrated = ? WHERE jid = ?', [false, jid])
@@ -265,7 +284,11 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 			})
 		}
 
-		const write = async (work: (owner: KeyOwner) => ((sql: Sql) => Promise<void>) | undefined) => {
+		/** With `lids`, all accounts that are open here move their sessions with these contacts, as whatsmeow would look there. */
+		const write = async (
+			work: (owner: KeyOwner) => ((sql: Sql) => Promise<void>) | undefined,
+			lids?: SignalDataSet['lid-mapping']
+		) => {
 			assertUsable()
 			if (handle.isReadOnly) throw readOnlyError()
 			// or a socket behind a wrapper without `claim` could go on next to the one that has the account
@@ -278,20 +301,37 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 			const jid = creds.me!.id
 			const owner = handle.owner?.jid === jid ? handle.owner : ownerOf(jid, creds, handle.layout)
 			owner.lid = creds.me!.lid
-			const save = work(owner)
+			let save: ReturnType<typeof work>
+			try {
+				save = work(owner)
+			} catch (error) {
+				handle.hasLostChanges = true
+				throw error
+			}
+
 			if (!save) return
 			// The credentials may not have been saved since pairing, and every key belongs to a saved device.
 			const text = handle.jid === jid ? undefined : encodeCreds(creds)
 			await handle.inOrder(async () => {
-				await change(handle, async (sql, row) => {
-					if (text !== undefined && row.jid !== jid) await saveAccount(sql, row.id, row.next_pre_key_id, creds, text)
-					await reset(sql)
-					await save(sql)
-				})
+				try {
+					await change(handle, async (sql, row) => {
+						if (text !== undefined && row.jid !== jid) await saveAccount(sql, row.id, row.next_pre_key_id, creds, text)
+						await reset(sql)
+						await save(sql)
+					})
+				} catch (error) {
+					handle.hasLostChanges = true
+					throw error
+				}
+
 				if (claim) claim.mustReset = false
 				handle.jid = jid
 				handle.owner = owner
 			})
+			for (const [pn, lid] of Object.entries(lids ?? {})) {
+				if (!lid || pn.endsWith('_reverse')) continue
+				for (const { layout } of open.values()) if (layout.sessions.has(pn)) layout.onLid?.(pn, lid)
+			}
 		}
 
 		async function* pages(type: SignalDataType) {
@@ -311,9 +351,9 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 			)
 
 		return {
-			whatsmeowLayout: handle.layout,
+			lidLayout: handle.layout,
 			get,
-			set: (data: SignalDataSet) => write(owner => encodeKeys(owner, data)),
+			set: (data: SignalDataSet) => write(owner => encodeKeys(owner, data), data['lid-mapping']),
 			clear: async () => {
 				// before pairing there are none
 				if (isPaired(handle.creds))
@@ -373,25 +413,35 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 	/**
 	 * Waits for everything that was started, and leaves the account ready for whatsmeow. That one looks under the LID and
 	 * moves older rows only when a message comes from the phone number, so what Baileys didn't use since it learned a LID
-	 * would be lost for it.
+	 * would be lost for it. Then it releases the account, so that the next one who opens it can rely on what is saved.
 	 */
 	const leave = (handle: Handle) =>
 		handle.inOrder(async () => {
 			const { layout, owner, isReadOnly, claim } = handle
-			if (isReadOnly || claim.error || !owner || !(layout.sessions.size || layout.senderKeys.size)) return
+			if (isReadOnly || claim.error || !owner) return
+			const mustMove = layout.sessions.size > 0 || layout.senderKeys.size > 0
+			const canRelease = !handle.hasLostChanges && !claim.mustReset
+			if (!mustMove && !canRelease) return
 			try {
-				let remaining: WhatsmeowLayout | undefined
-				await change(handle, async sql => {
-					remaining = await moveAllToLid(sql, owner, logger)
+				let remaining: LidLayout | undefined
+				await change(handle, async (sql, row) => {
+					if (mustMove) remaining = await moveAllToLid(sql, owner, logger)
+					if (canRelease) await sql.run('UPDATE baileys_sql_accounts SET owner = ? WHERE id = ?', [RELEASED, row.id])
 				})
+				// this can run once more, when the whole store closes
+				if (canRelease) handle.token = RELEASED
+				if (!remaining) return
 				layout.sessions.clear()
 				layout.senderKeys.clear()
 				// if the whole store is closing, another account can still bring the LIDs of these
-				for (const [pn, devices] of remaining!.sessions) layout.sessions.set(pn, devices)
-				for (const sender of remaining!.senderKeys) layout.senderKeys.add(sender)
+				for (const [pn, devices] of remaining.sessions) layout.sessions.set(pn, devices)
+				for (const sender of remaining.senderKeys) layout.senderKeys.add(sender)
 			} catch (error) {
 				// whoever has the account now did this when they opened it
-				if (error !== handle.claim.error) throw error
+				if (error === handle.claim.error) return
+				if (mustMove) throw error
+				// only costs new group keys the next time
+				logger.warn({ err: error }, 'could not mark an account as closed')
 			}
 		})
 
@@ -429,7 +479,7 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 	}
 
 	return {
-		account: async (id, { readOnly = false } = {}): Promise<WhatsmeowAuthState> => {
+		account: async (id, { readOnly = false } = {}): Promise<AuthStoreState> => {
 			assertAccountId(id)
 			assertStoreOpen()
 			return track(

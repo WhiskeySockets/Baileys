@@ -1,9 +1,9 @@
 import { proto } from 'protococktail'
-import type { WhatsmeowLayout } from '../Types'
+import type { LidLayout } from '../Types'
 import { bytesField, readFields, varintField } from '../Utils/proto-wire'
 
 /** Lists a device that has, or is about to get, records under its phone number. */
-export const listDevice = (layout: WhatsmeowLayout, type: keyof WhatsmeowLayout, pn: string, device: string) => {
+export const listDevice = (layout: LidLayout, type: keyof LidLayout, pn: string, device: string) => {
 	if (type === 'senderKeys') {
 		layout.senderKeys.add(`${pn}.${device}`)
 		return

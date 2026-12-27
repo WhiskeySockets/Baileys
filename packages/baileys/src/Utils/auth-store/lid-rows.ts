@@ -1,5 +1,5 @@
-import { listDevice, mergeSenderKeys } from '../../Signal/whatsmeow-layout'
-import type { WhatsmeowLayout } from '../../Types'
+import { listDevice, mergeSenderKeys } from '../../Signal/lid-layout'
+import type { LidLayout } from '../../Types'
 import type { ILogger } from '../logger'
 import type { Sql, SqlRow } from './database'
 import { senderKeyFromGo, senderKeyToGo } from './records'
@@ -22,7 +22,7 @@ const SENDER_KEYS: Table = { name: 'whatsmeow_sender_keys', column: 'sender_id',
 const PN_ADDRESS = /^(\d+)(_128)?(:(\d+).*)$/s
 
 /** Notes that a device has a session, an identity key or a sender key, unless the address has a LID. */
-export const notePhoneNumber = (layout: WhatsmeowLayout, type: keyof WhatsmeowLayout, address: string) => {
+export const notePhoneNumber = (layout: LidLayout, type: keyof LidLayout, address: string) => {
 	const [, pn, , , device] = PN_ADDRESS.exec(address) ?? []
 	if (pn && device) listDevice(layout, type, pn, device)
 }
@@ -130,8 +130,8 @@ const moveRows = async (
  *
  * @returns what remains under phone numbers
  */
-export const moveAllToLid = async (sql: Sql, device: OwnDevice, logger: ILogger): Promise<WhatsmeowLayout> => {
-	const remaining: WhatsmeowLayout = { sessions: new Map(), senderKeys: new Set() }
+export const moveAllToLid = async (sql: Sql, device: OwnDevice, logger: ILogger): Promise<LidLayout> => {
+	const remaining: LidLayout = { sessions: new Map(), senderKeys: new Set() }
 	const tables = [SESSIONS, IDENTITIES, SENDER_KEYS]
 	const found: Map<string, string[]>[] = []
 	for (const table of tables) found.push(await findAddresses(sql, device, table))

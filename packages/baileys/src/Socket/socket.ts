@@ -763,7 +763,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 	// This store refuses messages inside its transactions. An event can come from one, and the listener of an app goes on
 	// after it is over. With other stores, what a listener changes at once has always been a part of the transaction.
-	const ev = authState.keys.whatsmeowLayout
+	const ev = authState.keys.lidLayout
 		? makeEventBufferWith(logger, run => outsideTransactions(keys, run))
 		: makeEventBuffer(logger)
 

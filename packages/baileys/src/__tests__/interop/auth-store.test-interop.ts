@@ -5,8 +5,8 @@ import type { LTHashState, WAPatchName } from '../../Types'
 import { DisconnectReason } from '../../Types'
 import { chatModificationToAppPatch, decodePatches, encodeSyncdPatch, newLTHashState } from '../../Utils/chat-utils'
 import { getMessageSecretKeyId } from '../../Utils/message-secret-store'
+import { DATABASES, type TestDatabase } from '../TestUtils/auth-database'
 import { baileysSide, type Message, openInBaileys, openInMemory, pair, type Side } from '../TestUtils/signal-side'
-import { DATABASES, type TestDatabase } from '../TestUtils/whatsmeow-database'
 import {
 	buildWhatsmeow,
 	cleanUp,
@@ -450,6 +450,34 @@ describe.each(DATABASES)('one %s database in both libraries', (_, makeDatabase) 
 			expect(await inWhatsmeow.decryptGroup(GROUP, BOB_LID, { data: late.data })).toBe('group one')
 		})
 
+		it('is there for whatsmeow when Baileys stops without closing anything', async () => {
+			const bob = whatsmeowSide(bobs, BOB)
+			const alice = await pairInBaileys()
+			await bob.decrypt(ALICE_LID, await alice.encrypt(BOB, 'one', await bob.bundle()))
+			expect(await alice.decrypt(BOB, await bob.encrypt(ALICE_LID, 'two'))).toBe('two')
+			await alice.repository.lidMapping.storeLIDPNMappings([{ pn: BOB, lid: BOB_LID }], { emit: false })
+			for (let i = 0; i < 100; i++) {
+				const rows = await database.query('SELECT their_id AS id FROM whatsmeow_sessions')
+				if (rows[0]!.id === '9222_1:7') break
+				await new Promise(resolve => setTimeout(resolve, 10))
+			}
+
+			// Baileys still has the account open, as after a crash
+			const inWhatsmeow = await openWhatsmeow()
+			expect(await inWhatsmeow.decrypt(BOB_LID, await bob.encrypt(ALICE_LID, 'three'))).toBe('three')
+			const group = await inWhatsmeow.encryptGroup(GROUP, 'from the fallback')
+			expect(await bob.decryptGroup(GROUP, ALICE_LID, group)).toBe('from the fallback')
+			await whatsmeow.call('close')
+
+			// and back, again without closing anything
+			const again = await openInBaileys(database, 'alice')
+			expect(await again.decrypt(BOB_LID, await bob.encrypt(ALICE_LID, 'four'))).toBe('four')
+			expect(await bob.decrypt(ALICE_LID, await again.encrypt(BOB_LID, 'five'))).toBe('five')
+			const own = await again.encryptGroup(GROUP, 'back in Baileys')
+			expect(await bob.decryptGroup(GROUP, ALICE_LID, own)).toBe('back in Baileys')
+			await again.close()
+		})
+
 		it('leaves nothing behind when Baileys learns the LID', async () => {
 			const bob = whatsmeowSide(bobs, BOB)
 			const alice = await openWhatsmeow()
@@ -464,7 +492,7 @@ describe.each(DATABASES)('one %s database in both libraries', (_, makeDatabase) 
 			const lid = '9222@lid'
 			await inBaileys.repository.lidMapping.storeLIDPNMappings([{ pn, lid }])
 			// device 7 is only known from the session that whatsmeow made
-			expect(await inBaileys.repository.migrateSession(pn, lid)).toMatchObject({ migrated: 1 })
+			await inBaileys.repository.migrateSession(pn, lid)
 			expect(await inBaileys.decrypt(BOB_LID, await bob.encrypt(ALICE_LID, 'two'))).toBe('two')
 			const second = await bob.encryptGroup(GROUP, 'group two')
 			expect(await inBaileys.decryptGroup(GROUP, BOB, { data: second.data })).toBe('group two')

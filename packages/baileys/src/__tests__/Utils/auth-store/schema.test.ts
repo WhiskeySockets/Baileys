@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
-import { ALL_DATABASES, dump, FIXTURE, insertFixture, type TestDatabase } from '../../TestUtils/whatsmeow-database'
+import { ALL_DATABASES, dump, FIXTURE, insertFixture, type TestDatabase } from '../../TestUtils/auth-database'
 
 describe.each(ALL_DATABASES)('the tables in %s', (_, makeDatabase) => {
 	let database: TestDatabase
@@ -47,12 +47,12 @@ describe.each(ALL_DATABASES)('the tables in %s', (_, makeDatabase) => {
 		]
 	]
 
-	it('are made at version 15 in an empty database, next to those of the app', async () => {
+	it('are made at version 12 in an empty database, next to those of the app', async () => {
 		await run('CREATE TABLE of_the_app (id TEXT)', "INSERT INTO of_the_app VALUES ('mine')")
 		await open()
 		const contents = await dump(database)
-		expect(contents.whatsmeow_version).toEqual([JSON.stringify({ version: '15', compat: '8' })])
-		expect(contents.baileys_sql_version).toEqual([JSON.stringify({ version: '1' })])
+		expect(contents.whatsmeow_version).toEqual([JSON.stringify({ version: '12', compat: '8' })])
+		expect(contents.baileys_sql_version).toEqual([JSON.stringify({ version: '1', made_at: '12' })])
 		expect(contents.of_the_app).toEqual([JSON.stringify({ id: 'mine' })])
 		const schema = await readSchema()
 		await open()
@@ -121,7 +121,7 @@ describe.each(ALL_DATABASES)('the tables in %s', (_, makeDatabase) => {
 			expect([await readSchema(), await dump(database)]).toEqual(before)
 		}
 
-		it('when they are older', () => expectRefused(/version 14 .*Open it once with a current whatsmeow/, versionIs(14)))
+		it('when they are older', () => expectRefused(/version 11 .*Open it once with a current whatsmeow/, versionIs(11)))
 		it('when they are newer', () => expectRefused(/version 23 .*Update Baileys/, versionIs(23)))
 		it('when something newer says that old versions cannot open them', () =>
 			expectRefused(/newer than this version of Baileys knows/, versionIs(15, 16)))
@@ -140,11 +140,10 @@ describe.each(ALL_DATABASES)('the tables in %s', (_, makeDatabase) => {
 		it('when an upgrade is there that the version does not have', () => expectRefused(/fit no version 15/, WASA))
 		it('when a column is missing', () =>
 			expectRefused(
-				/lacks whatsmeow_device\.companion_meta_nonce/,
-				'ALTER TABLE whatsmeow_device DROP COLUMN companion_meta_nonce'
+				/lacks whatsmeow_device\.lid_migration_ts/,
+				'ALTER TABLE whatsmeow_device DROP COLUMN lid_migration_ts'
 			))
-		it('when a table is missing', () =>
-			expectRefused(/lacks .*whatsmeow_nct_salt\.salt/, 'DROP TABLE whatsmeow_nct_salt'))
+		it('when a table is missing', () => expectRefused(/fit no version 15/, 'DROP TABLE whatsmeow_nct_salt'))
 		it('when there is no version', () => expectRefused(/no single/, 'DELETE FROM whatsmeow_version'))
 		it('when there are two versions', () =>
 			expectRefused(/no single/, 'INSERT INTO whatsmeow_version (version, compat) VALUES (15, 8)'))

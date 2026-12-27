@@ -3,7 +3,7 @@ import { Boom } from '@hapi/boom'
 import { describe, expect, it, jest } from '@jest/globals'
 import { type CacheStore, DisconnectReason, type SignalKeyStore } from '../../Types'
 import { addTransactionCapability, makeCacheableSignalKeyStore } from '../../Utils/auth-utils'
-import { silent } from '../TestUtils/whatsmeow-database'
+import { silent } from '../TestUtils/auth-database'
 
 const replaced = () => new Boom('replaced', { statusCode: DisconnectReason.connectionReplaced })
 
@@ -113,11 +113,11 @@ it('stores without claim() and with other layouts stay as they are', () => {
 	const { store } = makeStore()
 	for (const wrapped of [makeCacheableSignalKeyStore(store, silent), openTransactions(store)]) {
 		expect(wrapped).not.toHaveProperty('claim')
-		expect(wrapped).not.toHaveProperty('whatsmeowLayout')
+		expect(wrapped).not.toHaveProperty('lidLayout')
 	}
 
-	const whatsmeowLayout = { sessions: new Map(), senderKeys: new Set<string>() }
+	const lidLayout = { sessions: new Map(), senderKeys: new Set<string>() }
 	for (const wrap of [(store: SignalKeyStore) => makeCacheableSignalKeyStore(store, silent), openTransactions]) {
-		expect(wrap({ ...store, whatsmeowLayout }).whatsmeowLayout).toBe(whatsmeowLayout)
+		expect(wrap({ ...store, lidLayout }).lidLayout).toBe(lidLayout)
 	}
 })

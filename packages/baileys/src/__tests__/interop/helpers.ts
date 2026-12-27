@@ -7,8 +7,8 @@ import { dirname, join } from 'path'
 import { createInterface } from 'readline'
 import { fileURLToPath } from 'url'
 import { jidDecode } from '../../WABinary'
+import type { TestDatabase } from '../TestUtils/auth-database'
 import { base64, type Bundle, bytes, type Message, type Side } from '../TestUtils/signal-side'
-import type { TestDatabase } from '../TestUtils/whatsmeow-database'
 
 /** An answer of the Go program. Bytes are base64. */
 type Answer = {

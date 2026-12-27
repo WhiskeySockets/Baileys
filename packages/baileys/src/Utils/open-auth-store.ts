@@ -1,12 +1,12 @@
 import type { AuthenticationState } from '../Types'
-import type { PostgresClient, PostgresPool } from './whatsmeow-store/database'
+import type { PostgresClient, PostgresPool } from './auth-store/database'
 import defaultLogger, { type ILogger } from './logger'
 import { assertFilePath, enableWal, openSqlite, type SqliteAuthStateDriver } from './use-sqlite-auth-state'
 
 export type { PostgresClient, PostgresPool }
 
-/** An account of a {@link WhatsmeowAuthStore} that is open. */
-export interface WhatsmeowAuthState {
+/** An account of a {@link AuthStore} that is open. */
+export interface AuthStoreState {
 	/** Pass this to `makeWASocket()` as `auth`. After that, only change keys through `sock.authState.keys`. */
 	state: AuthenticationState
 	/** Saves the credentials. Call it on every `creds.update`. */
@@ -21,16 +21,16 @@ export interface WhatsmeowAuthState {
 	close(): Promise<void>
 }
 
-/** An account in a {@link WhatsmeowAuthStore}. */
-export interface WhatsmeowAccount {
+/** An account in a {@link AuthStore}. */
+export interface AuthStoreAccount {
 	/** What to pass to `account()`: the name you gave it, or the device's JID if whatsmeow made it. */
 	id: string
 	/** The device's JID. Missing until the account is paired. */
 	jid?: string
 }
 
-/** The accounts of a database in the format of whatsmeow, see {@link openWhatsmeowAuthStore}. */
-export interface WhatsmeowAuthStore {
+/** The accounts of a database in the format of whatsmeow, see {@link openAuthStore}. */
+export interface AuthStore {
 	/**
 	 * Opens an account, or starts a new one that has to be paired.
 	 *
@@ -43,13 +43,13 @@ export interface WhatsmeowAuthStore {
 	 * @returns the state to pass as `auth`, `saveCreds()` to call on `creds.update`, and `close()`
 	 * @throws `Error` if the ID is a JID that isn't in the database
 	 */
-	account(id: string, opts?: { readOnly?: boolean }): Promise<WhatsmeowAuthState>
+	account(id: string, opts?: { readOnly?: boolean }): Promise<AuthStoreState>
 	/**
 	 * Lists the accounts, also those that only whatsmeow has used.
 	 *
 	 * @returns their IDs, and the JIDs of those that are paired
 	 */
-	listAccounts(): Promise<WhatsmeowAccount[]>
+	listAccounts(): Promise<AuthStoreAccount[]>
 	/**
 	 * Deletes an account with all its keys, also for whatsmeow. LID mappings stay, because all accounts share them. The
 	 * account has to be paired again. This doesn't log it out on the phone.
@@ -68,8 +68,8 @@ export interface WhatsmeowAuthStore {
 	close(): Promise<void>
 }
 
-/** Where a {@link WhatsmeowAuthStore} keeps its data: in a SQLite file or in a Postgres database. */
-export type WhatsmeowAuthStoreOptions = {
+/** Where a {@link AuthStore} keeps its data: in a SQLite file or in a Postgres database. */
+export type AuthStoreOptions = {
 	/** Gets warnings about records that can't be read. By default the one Baileys uses. */
 	logger?: ILogger
 } & (
@@ -97,23 +97,23 @@ export type WhatsmeowAuthStoreOptions = {
  * @param opts - the database
  * @returns the store
  * @throws `Error` if the database has tables of a version that this version of Baileys doesn't know
- * @see https://baileys.wiki/authentication/whatsmeow-database
+ * @see https://baileys.wiki/authentication/auth-database
  * @example
  * ```ts
- * const store = await openWhatsmeowAuthStore({ dbPath: './whatsmeow.db' })
+ * const store = await openAuthStore({ dbPath: './whatsmeow.db' })
  * const { state, saveCreds } = await store.account('alice')
  * const sock = makeWASocket({ auth: state })
  * sock.ev.on('creds.update', saveCreds)
  * ```
  */
-export async function openWhatsmeowAuthStore(opts: WhatsmeowAuthStoreOptions): Promise<WhatsmeowAuthStore> {
+export async function openAuthStore(opts: AuthStoreOptions): Promise<AuthStore> {
 	// loaded here, so that those who use another store don't pay for this one
-	const [{ openPostgresDatabase, openSqliteDatabase }, { makeWhatsmeowAuthStore }] = await Promise.all([
-		import('./whatsmeow-store/database'),
-		import('./whatsmeow-store/store')
+	const [{ openPostgresDatabase, openSqliteDatabase }, { makeAuthStore }] = await Promise.all([
+		import('./auth-store/database'),
+		import('./auth-store/store')
 	])
 	const logger = opts.logger ?? defaultLogger.child({ class: 'baileys' })
-	if ('postgres' in opts) return makeWhatsmeowAuthStore(openPostgresDatabase(opts.postgres), logger)
+	if ('postgres' in opts) return makeAuthStore(openPostgresDatabase(opts.postgres), logger)
 
 	const { dbPath, driver } = opts
 	if (dbPath !== ':memory:') assertFilePath(dbPath)
@@ -126,7 +126,7 @@ export async function openWhatsmeowAuthStore(opts: WhatsmeowAuthStoreOptions): P
 		if (count === 0) await enableWal(db)
 		const { journal_mode: mode } = db.prepare('PRAGMA journal_mode').get() as { journal_mode: string }
 		if (mode === 'wal') db.exec('PRAGMA synchronous = NORMAL')
-		return await makeWhatsmeowAuthStore(openSqliteDatabase(db), logger)
+		return await makeAuthStore(openSqliteDatabase(db), logger)
 	} catch (error) {
 		db.close()
 		throw error

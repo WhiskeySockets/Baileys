@@ -64,14 +64,14 @@ const baileys = [
         slug: 'auth-state',
         title: 'Auth state',
         description: 'Keep the login: the built-in stores, and the types for your own.',
-        guides: ['/authentication/session-management', '/authentication/whatsmeow-database', '/authentication/custom-auth-store'],
+        guides: ['/authentication/session-management', '/authentication/auth-database', '/authentication/custom-auth-store'],
         names: [
           'useSqliteAuthState', 'useMultiFileAuthState', 'migrateAuthState', 'makeCacheableSignalKeyStore', 'initAuthCreds',
-          'openSqliteAuthStore', 'openWhatsmeowAuthStore', 'BufferJSON', 'AuthFileCorruptError', 'AuthenticationState', 'AuthenticationCreds',
+          'openSqliteAuthStore', 'openAuthStore', 'BufferJSON', 'AuthFileCorruptError', 'AuthenticationState', 'AuthenticationCreds',
           'SignalKeyStore', 'SignalDataTypeMap', 'SignalDataSet', 'SignalDataType', 'SignalKeyStoreWithTransaction',
           'SignalKeyStoreWithRecordTransaction', 'TransactionScope', 'RecordRef', 'SignalAuthState', 'SignalCreds',
-          'MigrateAuthStateOptions', 'MigrateAuthStateResult', 'SqliteAuthStore', 'SqliteAuthStateDriver', 'WhatsmeowAuthStoreOptions',
-          'WhatsmeowAuthStore', 'WhatsmeowAccount', 'WhatsmeowAuthState', 'PostgresPool', 'PostgresClient', 'AccountSettings',
+          'MigrateAuthStateOptions', 'MigrateAuthStateResult', 'SqliteAuthStore', 'SqliteAuthStateDriver', 'AuthStoreOptions',
+          'AuthStore', 'AuthStoreAccount', 'AuthStoreState', 'PostgresPool', 'PostgresClient', 'AccountSettings',
           'KeyPair', 'SignedKeyPair', 'CurveKeyPair', 'ProtocolAddress', 'SignalIdentity', 'LTHashState', 'MessageSecretRecord'
         ]
       }

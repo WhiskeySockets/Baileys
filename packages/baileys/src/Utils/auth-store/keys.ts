@@ -4,12 +4,12 @@ import { proto } from 'protococktail'
 import { importOpenLegacyRow, normalizeStoredSenderKey } from '../../Signal/libsignal'
 import type {
 	KeyPair,
+	LidLayout,
 	LTHashState,
 	MessageSecretRecord,
 	SignalCreds,
 	SignalDataSet,
-	SignalDataTypeMap,
-	WhatsmeowLayout
+	SignalDataTypeMap
 } from '../../Types'
 import { jidDecode } from '../../WABinary'
 import { generateSignalPubKey } from '../crypto'
@@ -29,7 +29,7 @@ export type KeyOwner = OwnDevice & {
 	/** Its LID as in `creds.me`. */
 	lid?: string
 	/** Every device that gets a record under its phone number is noted here. */
-	layout: WhatsmeowLayout
+	layout: LidLayout
 	logger: ILogger
 }
 
@@ -164,14 +164,14 @@ type Layout<T extends KeyType> = {
 	decode(row: SqlRow): SignalDataTypeMap[T] | undefined
 	/** The values of the columns, or undefined if there is nothing to keep. */
 	encode(value: SignalDataTypeMap[T], owner: KeyOwner): SqlValue[] | undefined
-	/** Where {@link WhatsmeowLayout} lists the devices with rows under a phone number. Their address is the last key. */
-	listedIn?: keyof WhatsmeowLayout
+	/** Where {@link LidLayout} lists the devices with rows under a phone number. Their address is the last key. */
+	listedIn?: keyof LidLayout
 	/** What else has to change with the rows. It runs before they are saved. */
 	before?(sql: Sql, owner: KeyOwner, saved: SqlValue[][], removed: SqlValue[][]): Promise<void>
 	after?(sql: Sql, owner: KeyOwner, saved: SqlValue[][]): Promise<void>
 }
 
-const whatsmeowTable = <T extends KeyType>(type: T, layout: Layout<T>): KeyTable<T> => {
+const sharedTable = <T extends KeyType>(type: T, layout: Layout<T>): KeyTable<T> => {
 	const { table, account, keys, columns } = layout
 	const own = ownTable(type)
 	const onConflict = `ON CONFLICT (${[account, ...keys].join(', ')}) DO UPDATE SET ${columns.map(name => `${name} = excluded.${name}`).join(', ')}`
@@ -278,7 +278,7 @@ const toAddressKeys = (id: string) => {
 	return address === undefined ? undefined : [address]
 }
 
-const session = whatsmeowTable('session', {
+const session = sharedTable('session', {
 	table: 'whatsmeow_sessions',
 	account: 'our_jid',
 	keys: ['their_id'],
@@ -297,7 +297,7 @@ const session = whatsmeowTable('session', {
 	listedIn: 'sessions'
 })
 
-const identity = whatsmeowTable('identity-key', {
+const identity = sharedTable('identity-key', {
 	table: 'whatsmeow_identity_keys',
 	account: 'our_jid',
 	keys: ['their_id'],
@@ -323,7 +323,7 @@ const identity = whatsmeowTable('identity-key', {
 /** The columns that hold pre-key IDs accept no higher ones. */
 const MAX_PRE_KEY_ID = 0xffffff
 
-const preKey = whatsmeowTable('pre-key', {
+const preKey = sharedTable('pre-key', {
 	table: 'whatsmeow_pre_keys',
 	account: 'jid',
 	keys: ['key_id'],
@@ -357,7 +357,7 @@ const preKey = whatsmeowTable('pre-key', {
 
 const SENDER_KEY_ID = /^(.+)::([^:]+)::(0|[1-9]\d*)$/s
 
-const senderKey = whatsmeowTable('sender-key', {
+const senderKey = sharedTable('sender-key', {
 	table: 'whatsmeow_sender_keys',
 	account: 'our_jid',
 	keys: ['chat_id', 'sender_id'],
@@ -385,7 +385,7 @@ const senderKey = whatsmeowTable('sender-key', {
 	listedIn: 'senderKeys'
 })
 
-const appStateSyncKey = whatsmeowTable('app-state-sync-key', {
+const appStateSyncKey = sharedTable('app-state-sync-key', {
 	table: 'whatsmeow_app_state_sync_keys',
 	account: 'jid',
 	keys: ['key_id'],

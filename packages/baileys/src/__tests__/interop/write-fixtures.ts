@@ -5,7 +5,7 @@
  */
 import { randomBytes } from 'crypto'
 import { writeFileSync } from 'fs'
-import { DATABASES } from '../TestUtils/whatsmeow-database'
+import { DATABASES } from '../TestUtils/auth-database'
 import { cleanUp, pairInWhatsmeow, startWhatsmeow, whatsmeowSide } from './helpers'
 
 const [ALICE, ALICE_LID] = ['111:5@s.whatsapp.net', '9111:5@lid']

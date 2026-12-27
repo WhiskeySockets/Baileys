@@ -27,7 +27,7 @@ const { default: makeWASocket } = await import('../../Socket')
 const { DisconnectReason } = await import('../../Types')
 const { makeCacheableSignalKeyStore } = await import('../../Utils')
 const { openInMemory, pair } = await import('../TestUtils/signal-side')
-const { DATABASES, silent } = await import('../TestUtils/whatsmeow-database')
+const { DATABASES, silent } = await import('../TestUtils/auth-database')
 
 const [, makeDatabase] = DATABASES[0]!
 

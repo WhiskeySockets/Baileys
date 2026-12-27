@@ -5,14 +5,14 @@
  * tsx sender.ts <'sqlite' | 'postgres'> <path or URL> <account ID> <contact>
  */
 import { Pool } from 'pg'
-import { openWhatsmeowAuthStore } from '../../Utils/use-whatsmeow-auth-store'
+import { openAuthStore } from '../../Utils/open-auth-store'
+import { silent } from '../TestUtils/auth-database'
 import { baileysSide } from '../TestUtils/signal-side'
-import { silent } from '../TestUtils/whatsmeow-database'
 
 const [, , dialect, address, id, contact] = process.argv as [string, string, string, string, string, string]
 const print = (line: object) => process.stdout.write(`${JSON.stringify(line)}\n`)
 
-const store = await openWhatsmeowAuthStore({
+const store = await openAuthStore({
 	...(dialect === 'postgres' ? { postgres: new Pool({ connectionString: address }) } : { dbPath: address }),
 	logger: silent
 })

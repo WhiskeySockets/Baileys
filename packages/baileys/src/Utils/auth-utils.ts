@@ -94,7 +94,7 @@ function cacheKeys(store: SignalKeyStore, logger?: ILogger, _cache?: CacheStore,
 		return `${prefix}${type}.${id}`
 	}
 
-	const isCached = (type: string) => !store.whatsmeowLayout || !CHANGED_BY_OTHERS.includes(type)
+	const isCached = (type: string) => !store.lidLayout || !CHANGED_BY_OTHERS.includes(type)
 
 	/**
 	 * Runs one of the two for each record. A `set` holds the lock of a record from before it writes to the store until the
@@ -259,7 +259,7 @@ function cacheKeys(store: SignalKeyStore, logger?: ILogger, _cache?: CacheStore,
 				await cache.flushAll()
 			}
 		},
-		...(store.whatsmeowLayout ? { whatsmeowLayout: store.whatsmeowLayout } : {}),
+		...(store.lidLayout ? { lidLayout: store.lidLayout } : {}),
 		...(store.claim
 			? {
 					claim: (onReplaced: (error: Error) => void) => {
@@ -626,7 +626,7 @@ export const addTransactionCapability = (
 			})
 		},
 
-		...(state.whatsmeowLayout ? { whatsmeowLayout: state.whatsmeowLayout } : {}),
+		...(state.lidLayout ? { lidLayout: state.lidLayout } : {}),
 		// The auth state of a socket can be used for the next one. That one adds transactions itself.
 		...(state.claim ? { claim: (onReplaced: (error: Error) => void) => state.claim!(onReplaced) } : {}),
 		// Enumeration pass-throughs. Transactions over `list`

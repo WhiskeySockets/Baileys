@@ -2,11 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import { randomBytes } from 'crypto'
 import P from 'pino'
 import { DisconnectReason, type SignalDataSet, type SignalKeyStore } from '../../../Types'
+import { senderKeyFromGo, sessionFromGo } from '../../../Utils/auth-store/records'
 import { addTransactionCapability, makeCacheableSignalKeyStore } from '../../../Utils/auth-utils'
 import { Curve } from '../../../Utils/crypto'
-import type { WhatsmeowAuthStore } from '../../../Utils/use-whatsmeow-auth-store'
-import { senderKeyFromGo, sessionFromGo } from '../../../Utils/whatsmeow-store/records'
-import { baileysSide, openInBaileys, pair, type Side } from '../../TestUtils/signal-side'
+import type { AuthStore } from '../../../Utils/open-auth-store'
 import {
 	ALL_DATABASES,
 	DATABASES,
@@ -15,8 +14,10 @@ import {
 	fixtureRows,
 	insertFixture,
 	silent,
-	type TestDatabase
-} from '../../TestUtils/whatsmeow-database'
+	type TestDatabase,
+	upgradeInWhatsmeow
+} from '../../TestUtils/auth-database'
+import { baileysSide, openInBaileys, pair, type Side } from '../../TestUtils/signal-side'
 
 const JID = '444:5@s.whatsapp.net'
 const LID = '9444:5@lid'
@@ -27,7 +28,7 @@ const devices = async (keys: SignalKeyStore, id = '1') => keys.set({ 'device-lis
 /** A database of one test. */
 const useDatabase = (makeDatabase: () => Promise<TestDatabase>) => {
 	const current = {} as { database: TestDatabase }
-	const stores: WhatsmeowAuthStore[] = []
+	const stores: AuthStore[] = []
 	beforeEach(async () => {
 		current.database = await makeDatabase()
 	})
@@ -53,7 +54,7 @@ const useDatabase = (makeDatabase: () => Promise<TestDatabase>) => {
 describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 	const { current, open } = useDatabase(makeDatabase)
 
-	const openPaired = async (store: WhatsmeowAuthStore, id = 'alice', jid = JID, lid = LID) => {
+	const openPaired = async (store: AuthStore, id = 'alice', jid = JID, lid = LID) => {
 		const account = await store.account(id)
 		pair(account.state.creds, jid, lid)
 		await account.saveCreds()
@@ -136,6 +137,79 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 			const owner = await store.account(FIXTURE.jid)
 			await store.account(FIXTURE.jid, { readOnly: true })
 			await expect(owner.saveCreds()).resolves.toBeUndefined()
+		})
+	})
+
+	describe('keep our own group keys', () => {
+		const GROUP = '120363000000000009@g.us'
+		const MEMORY = { [GROUP]: { '9222:7@lid': true } }
+
+		/** Sends to a group, and closes the account unless it is to look like a crash. */
+		const start = async ({ closes = true } = {}) => {
+			const store = await open()
+			const account = await openPaired(store)
+			const keys = account.state.keys.claim!(() => {})
+			const side = baileysSide(account.state.creds, keys)
+			await side.encryptGroup(GROUP, 'one')
+			await keys.set({ 'sender-key-memory': MEMORY })
+			if (closes) await account.close()
+			return { store, account, keys, side }
+		}
+
+		const reopen = async () => {
+			const { state } = await (await open()).account('alice')
+			const side = baileysSide(state.creds, state.keys)
+			return [
+				await side.repository.hasSenderKey({ group: GROUP, meId: LID }),
+				await state.keys.get('sender-key-memory', [GROUP])
+			]
+		}
+
+		const KEPT = [true, MEMORY]
+		const FORGOTTEN = [false, {}]
+
+		it('when the account was closed', async () => {
+			await start()
+			expect(await reopen()).toEqual(KEPT)
+		})
+
+		it('when the whole store was closed', async () => {
+			const { store } = await start({ closes: false })
+			await store.close()
+			expect(await reopen()).toEqual(KEPT)
+		})
+
+		it('but not after a crash, as a member can have left', async () => {
+			await start({ closes: false })
+			expect(await reopen()).toEqual(FORGOTTEN)
+		})
+
+		it('but not once whatsmeow has opened the database', async () => {
+			await start()
+			await upgradeInWhatsmeow(current.database)
+			expect(await reopen()).toEqual(FORGOTTEN)
+		})
+
+		it('but not when a change could not be saved', async () => {
+			const { account, keys } = await start({ closes: false })
+			await expect(keys.set({ session: { '9222_1.7': new Uint8Array([1]) } })).rejects.toThrow()
+			await account.close()
+			expect(await reopen()).toEqual(FORGOTTEN)
+		})
+
+		it('but not when a second socket has replaced the first', async () => {
+			const { account } = await start({ closes: false })
+			account.state.keys.claim!(() => {})
+			await account.close()
+			expect(await reopen()).toEqual(FORGOTTEN)
+		})
+
+		it('but not when one of them is still under our phone number', async () => {
+			await start()
+			await current.database.query(
+				"INSERT INTO whatsmeow_sender_keys SELECT our_jid, 'other@g.us', '444:5', sender_key FROM whatsmeow_sender_keys"
+			)
+			expect(await reopen()).toEqual(FORGOTTEN)
 		})
 	})
 
@@ -427,7 +501,7 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 })
 
 /** One change of every kind, each to a database with the account of the fixture. */
-const CHANGES: [name: string, change: (store: WhatsmeowAuthStore) => Promise<() => Promise<unknown>>][] = [
+const CHANGES: [name: string, change: (store: AuthStore) => Promise<() => Promise<unknown>>][] = [
 	['opening an account', async store => () => store.account(FIXTURE.jid)],
 	[
 		'saving keys',
