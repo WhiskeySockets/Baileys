@@ -53,7 +53,8 @@ export function makeOfflineNodeProcessor(
 	let isProcessing = false
 	/** the node that is being handled */
 	let current: OfflineNode | undefined
-	let currentSince = 0
+	/** when the handler that is running began, also if its connection has ended since */
+	let runningSince: number | undefined
 	/** true once a live node has waited for the same handler all the time, until that one ends */
 	let isStuck = false
 	let processedSinceRelease = 0
@@ -102,13 +103,14 @@ export function makeOfflineNodeProcessor(
 					// before the handler, so `clear()` also takes back the node that is being handled
 					if (!processedSinceRelease++) countingSince = startedAt
 					current = next
-					currentSince = startedAt
+					runningSince = startedAt
 					try {
 						await nodeProcessor(node)
 					} catch (err) {
 						deps.onUnexpectedError(err as Error, `processing offline ${type}`)
 					} finally {
 						current = undefined
+						runningSince = undefined
 						isStuck = false
 					}
 
@@ -187,7 +189,7 @@ export function makeOfflineNodeProcessor(
 		const live: OfflineNode = { type, node, work }
 		const giveUp = () => {
 			// nothing runs while the queue takes a break, which can be long when many connections catch up
-			const left = current ? MAX_WAIT_MS - (performance.now() - currentSince) : MAX_WAIT_MS
+			const left = runningSince === undefined ? MAX_WAIT_MS : runningSince + MAX_WAIT_MS - performance.now()
 			// a queue that has stopped doesn't get to this one
 			if (isProcessing && left > 0) {
 				live.timer = setTimeout(giveUp, left)

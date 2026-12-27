@@ -790,6 +790,26 @@ describe('makeOfflineNodeProcessor', () => {
 			}
 		})
 
+		it('does not wait for good when a handler of the last connection never ends', () => {
+			jest.useFakeTimers()
+			try {
+				const work = jest.fn(async () => {})
+				const processor = makeOfflineNodeProcessor(new Map([['message', () => new Promise<void>(() => {})]]), {
+					isWsOpen: () => true,
+					onUnexpectedError: mockOnUnexpectedError,
+					yieldToEventLoop: async () => {}
+				})
+				processor.enqueue('message', node('B'))
+				processor.clear(() => false)
+				processor.enqueue('message', node('A'))
+				processor.enqueueBehind(isIn('A'), 'message', node('A'), work)
+				jest.advanceTimersByTime(10_000)
+				expect(work).toHaveBeenCalledTimes(1)
+			} finally {
+				jest.useRealTimers()
+			}
+		})
+
 		it('does not wait for a handler of the last connection', () => {
 			const processor = makeProcessor(() => new Promise(() => {}))
 			processor.enqueue('message', node('A'))
