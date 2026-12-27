@@ -253,6 +253,22 @@ describe('the delay after a buffered function', () => {
 		expect(logged).toHaveBeenCalledWith({ err: error }, expect.any(String))
 	})
 
+	it('ends when a buffer starts within it, which also starts when a listener throws', async () => {
+		const { ev, emit, logger, seen, work } = setup()
+		const logged = jest.spyOn(logger, 'error')
+		const error = new Error('listener failed')
+		await work('first')
+		ev.on('chats.update', () => {
+			throw error
+		})
+		expect(() => ev.buffer()).not.toThrow()
+		expect(seen).toEqual(['first'])
+		expect(logged).toHaveBeenCalledWith({ err: error }, expect.any(String))
+		emit('second')
+		jest.advanceTimersByTime(1_000)
+		expect(seen).toEqual(['first'])
+	})
+
 	it('is over with destroy()', async () => {
 		const { ev, seen, work } = setup()
 		// the logger has a timer of its own
