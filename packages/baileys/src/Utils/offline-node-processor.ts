@@ -15,26 +15,18 @@ export type OfflineNodeProcessorDeps = {
 	isWsOpen: () => boolean
 	onUnexpectedError: (error: Error, msg: string) => void
 	yieldToEventLoop: () => Promise<void>
-	/**
-	 * Hands the events of the nodes handled so far to the app. Called after every {@link EVENTS_BATCH_SIZE} nodes, or
-	 * after {@link EVENTS_INTERVAL_MS} if that comes first.
-	 */
-	releaseEvents?: () => void
 	/** told how many nodes wait, without live ones, whenever that changes. 0 comes after the last one was handled. */
 	onBacklogChange?: (size: number) => void
 }
-
-/** WhatsApp Web also asks for 200 at a time, and saves and shows them without waiting for the rest. */
-const EVENTS_BATCH_SIZE = 200
-
-/** With a slow key store 200 can take seconds. The event buffer sends its events as often as this, too */
-const EVENTS_INTERVAL_MS = 100
 
 /** The first nodes after a connect take much longer than later ones, so a turn of the event loop has a time limit too */
 const MAX_TURN_MS = 10
 
 /** How long a live node waits for the handler of an older one, which may never end */
 const MAX_WAIT_MS = 10_000
+
+/** How long a live node waits in all, also while the queue moves. Same as WhatsApp Web. */
+const MAX_TOTAL_WAIT_MS = 5 * 60_000
 
 /**
  * Creates a processor for offline stanza nodes that:
@@ -53,11 +45,8 @@ export function makeOfflineNodeProcessor(
 	let current: OfflineNode | undefined
 	/** when the handler that is running began, also if its connection has ended since */
 	let runningSince: number | undefined
-	/** true once a live node has waited for the same handler all the time, until that one ends */
+	/** true once a live node has waited too long, until the running handler ends */
 	let isStuck = false
-	let processedSinceRelease = 0
-	/** when the first of them came to its turn */
-	let countingSince = 0
 	// Since the last break. They outlast the loop below: Bun handles each stanza of a socket read to its end before it
 	// passes on the next one, so the loop can end after every node and would never take a break
 	let processedInTurn = 0
@@ -98,8 +87,6 @@ export function makeOfflineNodeProcessor(
 					}
 
 					const startedAt = performance.now()
-					// before the handler, so `clear()` also takes back the node that is being handled
-					if (!processedSinceRelease++) countingSince = startedAt
 					current = next
 					runningSince = startedAt
 					try {
@@ -110,15 +97,6 @@ export function makeOfflineNodeProcessor(
 						current = undefined
 						runningSince = undefined
 						isStuck = false
-					}
-
-					if (processedSinceRelease >= EVENTS_BATCH_SIZE || performance.now() - countingSince >= EVENTS_INTERVAL_MS) {
-						processedSinceRelease = 0
-						try {
-							deps.releaseEvents?.()
-						} catch (err) {
-							deps.onUnexpectedError(err as Error, 'handing over offline events')
-						}
 					}
 
 					tellBacklog()
@@ -146,7 +124,6 @@ export function makeOfflineNodeProcessor(
 	const clear = (isKept: (node: BinaryNode) => boolean) => {
 		// a handler that still runs belongs to the last connection
 		current = undefined
-		processedSinceRelease = 0
 		releaseLive()
 		nodes = nodes.filter(({ node }) => isKept(node))
 		waiting = nodes.length
@@ -169,7 +146,8 @@ export function makeOfflineNodeProcessor(
 	/**
 	 * Puts a live node at the end of the queue if an older one is not handled yet, so it holds up none that waited. It
 	 * waits as long as older ones are being handled, but not after the end of the connection. Once the same handler has
-	 * been running for {@link MAX_WAIT_MS}, no live node waits any more until that one ends.
+	 * been running for {@link MAX_WAIT_MS}, or a live node has waited for {@link MAX_TOTAL_WAIT_MS}, none waits any
+	 * more until that handler ends.
 	 *
 	 * @returns `false` if there is nothing to wait for, then nothing happens
 	 */
@@ -183,9 +161,11 @@ export function makeOfflineNodeProcessor(
 		if (![current, ...nodes].some(other => other && isOlder(other.type, other.node))) return false
 
 		const live: OfflineNode = { type, node, work }
+		const waitingSince = performance.now()
 		const giveUp = () => {
+			const now = performance.now()
 			// nothing runs while the queue takes a break, which can be long when many connections catch up
-			const left = runningSince === undefined ? MAX_WAIT_MS : runningSince + MAX_WAIT_MS - performance.now()
+			const left = Math.min((runningSince ?? now) + MAX_WAIT_MS, waitingSince + MAX_TOTAL_WAIT_MS) - now
 			// a queue that has stopped doesn't get to this one
 			if (isProcessing && left > 0) {
 				live.timer = setTimeout(giveUp, left)

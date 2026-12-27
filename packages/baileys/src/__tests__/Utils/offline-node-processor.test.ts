@@ -271,12 +271,11 @@ describe('makeOfflineNodeProcessor', () => {
 			expect(yieldCalls).toBe(0)
 		})
 
-		it('yields before the batch is full when the nodes take long, without other parts of events', async () => {
+		it('yields before the batch is full when the nodes take long', async () => {
 			let now = 0
 			const clock = jest.spyOn(performance, 'now').mockImplementation(() => now)
 			let processed = 0
 			const yieldedAt: number[] = []
-			const releasedAt: number[] = []
 			const handler = async () => {
 				processed++
 				// the first ones are slow
@@ -287,17 +286,15 @@ describe('makeOfflineNodeProcessor', () => {
 				const processor = makeOfflineNodeProcessor(new Map([['message', handler]]), {
 					isWsOpen: () => true,
 					onUnexpectedError: mockOnUnexpectedError,
-					yieldToEventLoop: async () => void yieldedAt.push(processed),
-					releaseEvents: () => releasedAt.push(processed)
+					yieldToEventLoop: async () => void yieldedAt.push(processed)
 				})
-				for (let i = 0; i < 210; i++) processor.enqueue('message', makeNode(`msg-${i}`))
+				for (let i = 0; i < 30; i++) processor.enqueue('message', makeNode(`msg-${i}`))
 				await new Promise(r => setTimeout(r, 10))
 			} finally {
 				clock.mockRestore()
 			}
 
 			expect(yieldedAt.slice(0, 4)).toEqual([2, 4, 14, 24])
-			expect(releasedAt).toEqual([200])
 		})
 
 		it('should yield exactly at batchSize boundary', async () => {
@@ -466,79 +463,6 @@ describe('makeOfflineNodeProcessor', () => {
 			await new Promise(r => setTimeout(r, 10))
 			expect(processed).toEqual(['msg-1', 'msg-2'])
 		})
-
-		it('hands over the events after every 200 nodes, and goes on when that fails', async () => {
-			let processed = 0
-			const releasedAt: number[] = []
-			const processor = makeOfflineNodeProcessor(new Map([['message', async () => void processed++]]), {
-				isWsOpen: () => true,
-				onUnexpectedError: mockOnUnexpectedError,
-				yieldToEventLoop: async () => {},
-				releaseEvents: () => {
-					releasedAt.push(processed)
-					throw new Error('a listener failed')
-				}
-			})
-			for (let i = 0; i < 450; i++) processor.enqueue('message', makeNode(`msg-${i}`))
-			await new Promise(r => setTimeout(r, 10))
-			expect(processed).toBe(450)
-			expect(releasedAt).toEqual([200, 400])
-			expect(mockOnUnexpectedError).toHaveBeenCalledTimes(2)
-		})
-	})
-
-	it('hands over the events every 100 ms when the nodes take long', async () => {
-		let now = 0
-		const clock = jest.spyOn(performance, 'now').mockImplementation(() => now)
-		const releasedAt: number[] = []
-		const processor = makeOfflineNodeProcessor(new Map([['message', async () => void (now += 15)]]), {
-			isWsOpen: () => true,
-			onUnexpectedError: mockOnUnexpectedError,
-			yieldToEventLoop: async () => {},
-			releaseEvents: () => releasedAt.push(now)
-		})
-		const receive = async (count: number) => {
-			for (let i = 0; i < count; i++) processor.enqueue('message', makeNode(`msg-${i}`))
-			await new Promise(r => setTimeout(r, 10))
-		}
-
-		try {
-			await receive(15)
-			expect(releasedAt).toEqual([105, 210])
-			// 15 ms of the last part, and a pause of the server counts too
-			now = 1_000
-			await receive(1)
-			expect(releasedAt).toEqual([105, 210, 1_015])
-			// nothing is held, so the time starts with the next node
-			now = 2_000
-			await receive(8)
-			expect(releasedAt).toEqual([105, 210, 1_015, 2_105])
-		} finally {
-			clock.mockRestore()
-		}
-	})
-
-	it('starts counting again after a clear, without the node that is being handled', async () => {
-		let processed = 0
-		let releasedAt = 0
-		let finishFirst = () => {}
-
-		const handler = async () => {
-			if (!processed++) await new Promise<void>(resolve => (finishFirst = resolve))
-		}
-
-		const processor = makeOfflineNodeProcessor(new Map([['message', handler]]), {
-			isWsOpen: () => true,
-			onUnexpectedError: mockOnUnexpectedError,
-			yieldToEventLoop: async () => {},
-			releaseEvents: () => void (releasedAt = processed)
-		})
-		processor.enqueue('message', makeNode('old'))
-		processor.clear(() => false)
-		for (let i = 0; i < 250; i++) processor.enqueue('message', makeNode(`new-${i}`))
-		finishFirst()
-		await new Promise(r => setTimeout(r, 10))
-		expect(releasedAt).toBe(1 + 200)
 	})
 
 	it('forgets the nodes of an ended connection, except those to keep', async () => {
@@ -793,6 +717,27 @@ describe('makeOfflineNodeProcessor', () => {
 				processor.enqueueBehind(isIn('A'), 'message', node('A'), work)
 				jest.advanceTimersByTime(10_000)
 				expect(work).toHaveBeenCalledTimes(1)
+			} finally {
+				jest.useRealTimers()
+			}
+		})
+
+		it('waits five minutes at most while a long queue moves, and live ones keep their order', async () => {
+			jest.useFakeTimers()
+			try {
+				const processor = makeProcessor(() => new Promise(resolve => setTimeout(resolve, 5_000)))
+				const done: string[] = []
+				for (let i = 0; i < 100; i++) processor.enqueue('message', node('A'))
+				const live = (id: string) =>
+					processor.enqueueBehind(isIn('A'), 'message', node('A'), async () => void done.push(id))
+				live('first')
+				await jest.advanceTimersByTimeAsync(100_000)
+				live('second')
+				await jest.advanceTimersByTimeAsync(199_000)
+				expect(done).toEqual([])
+				await jest.advanceTimersByTimeAsync(1_000)
+				expect(done).toEqual(['first', 'second'])
+				processor.clear(() => false)
 			} finally {
 				jest.useRealTimers()
 			}
