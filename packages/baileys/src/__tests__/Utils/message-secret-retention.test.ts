@@ -11,7 +11,7 @@ import type {
 	WAMessage,
 	WAMessageKey
 } from '../../Types'
-import { initAuthCreds } from '../../Utils/auth-utils'
+import { initAuthCreds, makeCacheableSignalKeyStore } from '../../Utils/auth-utils'
 import { unixTimestampSeconds } from '../../Utils/generics'
 import { getMessageSecretKeyId, MessageSecretStore } from '../../Utils/message-secret-store'
 import processMessage from '../../Utils/process-message'
@@ -232,6 +232,36 @@ describe('MessageSecretStore.forgetChat', () => {
 
 		await secrets.forgetChat(GROUP, 2000)
 		expect(ids()).toEqual([idOf(groupMsg('NEW'))])
+	})
+
+	it('with a range end, deletes what it has in memory when the key store cannot be read', async () => {
+		const { store, ids } = memoryKeys()
+		const secrets = new MessageSecretStore(makeCacheableSignalKeyStore(store), () => ME_ID, silent, lidMapping)
+		secrets.remember(groupMsg('OLD'), withSecret(), 1000)
+		secrets.remember(groupMsg('NEW'), withSecret(), 3000)
+		await settle()
+
+		store.get = async () => {
+			throw new Error('read failed')
+		}
+
+		await secrets.forgetChat(GROUP, 2000)
+		expect(ids()).toEqual([idOf(groupMsg('NEW'))])
+	})
+
+	it('with a range end, keeps a message whose send time cannot be read', async () => {
+		const { store, secrets, ids } = setup()
+		await store.set({ 'message-secret': { [idOf(groupMsg('UNREAD'))]: { secret, timestampS: 3000 } } })
+		secrets.remember(groupMsg('OLD'), withSecret(), 1000)
+		secrets.remember({ ...groupMsg('OTHER'), remoteJid: OTHER_GROUP }, withSecret(), 1000)
+		await settle()
+
+		store.get = async () => {
+			throw new Error('read failed')
+		}
+
+		await Promise.all([secrets.forgetChat(GROUP, 2000), secrets.forgetChat(OTHER_GROUP)])
+		expect(ids()).toEqual([idOf(groupMsg('UNREAD'))])
 	})
 
 	it('scans the key store once for chats deleted together', async () => {

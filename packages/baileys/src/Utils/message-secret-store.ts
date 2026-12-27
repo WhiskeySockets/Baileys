@@ -440,8 +440,10 @@ export class MessageSecretStore {
 			await this.deleteNow(
 				ids.filter(id => {
 					const untilS = queued.get(chatOf(id))
+					if (untilS === undefined) return true
+					if (!(id in records)) return false
 					const ts = records[id]?.timestampS
-					return untilS === undefined || !ts || ts <= untilS
+					return !ts || ts <= untilS
 				})
 			)
 		} catch (err) {
@@ -506,12 +508,22 @@ export class MessageSecretStore {
 		return [...ids]
 	}
 
+	/** Records by id. When the key store can't be read, only those in memory */
 	private async read(ids: string[]) {
 		const out: { [id: string]: MessageSecretRecord | undefined } = {}
 		for (let i = 0; i < ids.length; i += WRITE_CHUNK_SIZE) {
 			const chunk = ids.slice(i, i + WRITE_CHUNK_SIZE)
-			const stored = await this.keys.get('message-secret', chunk)
-			for (const id of chunk) out[id] = this.pending.get(id) ?? stored[id] ?? this.getRecent(id)
+			let stored: typeof out | undefined
+			try {
+				stored = await this.keys.get('message-secret', chunk)
+			} catch (err) {
+				this.logger?.warn({ err, count: chunk.length }, 'failed to read message secrets')
+			}
+
+			for (const id of chunk) {
+				const record = this.pending.get(id) ?? stored?.[id] ?? this.getRecent(id)
+				if (stored || record) out[id] = record
+			}
 		}
 
 		return out
