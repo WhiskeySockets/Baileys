@@ -176,7 +176,8 @@ export function makeOfflineNodeProcessor(
 		const giveUp = () => {
 			// nothing runs while the queue takes a break, which can be long when many connections catch up
 			const left = current ? MAX_WAIT_MS - (performance.now() - currentSince) : MAX_WAIT_MS
-			if (left > 0) {
+			// a queue that has stopped doesn't get to this one
+			if (isProcessing && left > 0) {
 				live.timer = setTimeout(giveUp, left)
 				return
 			}

@@ -591,7 +591,7 @@ describe('makeOfflineNodeProcessor', () => {
 			expect(live('A', 'live 1', 5)).toBe(true)
 			expect(live('A', 'live 2', 0)).toBe(true)
 			expect(live('C', 'live 3', 0)).toBe(false)
-			await new Promise(resolve => setTimeout(resolve, 30))
+			while (done.length < 5) await flush()
 			expect(done).toEqual(['A', 'A', 'B', 'live 1', 'live 2'])
 			expect(live('A', 'live 4', 0)).toBe(false)
 		})
@@ -628,7 +628,7 @@ describe('makeOfflineNodeProcessor', () => {
 			})
 			processor.enqueue('message', node('A'))
 			expect(processor.enqueueBehind(isIn('A'), 'message', node('A'), async () => void done.push('live'))).toBe(true)
-			await new Promise(resolve => setTimeout(resolve, 20))
+			while (done.length < 2) await flush()
 			expect(done).toEqual(['A', 'live'])
 		})
 
@@ -643,6 +643,29 @@ describe('makeOfflineNodeProcessor', () => {
 				expect(work).not.toHaveBeenCalled()
 				jest.advanceTimersByTime(1)
 				expect(work).toHaveBeenCalledTimes(2)
+			} finally {
+				jest.useRealTimers()
+			}
+		})
+
+		it('does not wait for a queue that has stopped', async () => {
+			jest.useFakeTimers()
+			try {
+				const work = jest.fn(async () => {})
+				const processor = makeOfflineNodeProcessor(
+					new Map([['message', async () => {}]]),
+					{
+						isWsOpen: () => true,
+						onUnexpectedError: mockOnUnexpectedError,
+						yieldToEventLoop: () => Promise.reject(new Error('failed'))
+					},
+					1
+				)
+				for (let i = 0; i < 2; i++) processor.enqueue('message', node('A'))
+				processor.enqueueBehind(isIn('A'), 'message', node('A'), work)
+				for (let i = 0; i < 10; i++) await Promise.resolve()
+				jest.advanceTimersByTime(10_000)
+				expect(work).toHaveBeenCalledTimes(1)
 			} finally {
 				jest.useRealTimers()
 			}

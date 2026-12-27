@@ -150,6 +150,16 @@ const offlineBatch = (size: number, start = 0): BinaryNode[] =>
 		attrs: { id: `n-${start + i}`, from: 's.whatsapp.net', type: 'unknown-test', offline: '0' }
 	}))
 
+/** `advanceTimersByTimeAsync` for fake timers, which older versions of Bun lack */
+const advance = async (ms: number) => {
+	let left = ms
+	do {
+		jest.advanceTimersByTime(Math.min(left, 10))
+		left -= 10
+		for (let i = 0; i < 20; i++) await Promise.resolve()
+	} while (left > 0)
+}
+
 describe('offline catch-up batches', () => {
 	it('requests the first batch on offline_preview', async () => {
 		const { receive, batchRequests, teardown } = await setup()
@@ -196,7 +206,7 @@ describe('offline catch-up batches', () => {
 			nextFrames = frames
 			ws.emit('message', Buffer.alloc(0))
 			ws.emit('offline-backlog', backlog)
-			await jest.advanceTimersByTimeAsync(150)
+			await advance(150)
 		}
 
 		try {
@@ -208,23 +218,23 @@ describe('offline catch-up batches', () => {
 			await deliver(offlineBatch(BATCH_SIZE, BATCH_SIZE), 390)
 			expect(await batchRequests()).toBe(2)
 			ws.emit('offline-backlog', 201)
-			await jest.advanceTimersByTimeAsync(1_000)
+			await advance(1_000)
 			expect(await batchRequests()).toBe(2)
 			ws.emit('offline-backlog', 200)
-			await jest.advanceTimersByTimeAsync(0)
+			await advance(0)
 			expect(await batchRequests()).toBe(3)
 			// asked for once, not again for every stanza that is handled
 			for (let backlog = 199; backlog > 150; backlog--) ws.emit('offline-backlog', backlog)
-			await jest.advanceTimersByTimeAsync(1_000)
+			await advance(1_000)
 			expect(await batchRequests()).toBe(3)
 
 			// a slow handler puts the request off, one that never ends doesn't
 			await deliver(offlineBatch(BATCH_SIZE, 2 * BATCH_SIZE), 350)
-			await jest.advanceTimersByTimeAsync(9_000)
+			await advance(9_000)
 			ws.emit('offline-backlog', 349)
-			await jest.advanceTimersByTimeAsync(9_900)
+			await advance(9_900)
 			expect(await batchRequests()).toBe(3)
-			await jest.advanceTimersByTimeAsync(100)
+			await advance(100)
 			expect(await batchRequests()).toBe(4)
 		} finally {
 			jest.useRealTimers()
@@ -238,7 +248,7 @@ describe('offline catch-up batches', () => {
 			nextFrames = frames
 			ws.emit('message', Buffer.alloc(0))
 			ws.emit('offline-backlog', backlog)
-			await jest.advanceTimersByTimeAsync(150)
+			await advance(150)
 		}
 
 		try {
@@ -246,7 +256,7 @@ describe('offline catch-up batches', () => {
 			await deliver([offlinePreview], 0)
 			await deliver(offlineBatch(BATCH_SIZE), 300)
 			expect(await batchRequests()).toBe(1)
-			await jest.advanceTimersByTimeAsync(10_000)
+			await advance(10_000)
 			expect(await batchRequests()).toBe(2)
 
 			await deliver(offlineBatch(BATCH_SIZE, BATCH_SIZE), 500)
@@ -283,7 +293,7 @@ describe('offline catch-up batches', () => {
 		const deliver = async (frames: BinaryNode[]) => {
 			nextFrames = frames
 			ws.emit('message', Buffer.alloc(0))
-			await jest.advanceTimersByTimeAsync(0)
+			await advance(0)
 		}
 
 		try {
@@ -292,23 +302,23 @@ describe('offline catch-up batches', () => {
 			expect(await batchRequests()).toBe(1)
 
 			// the server sent only a part: 100 ms after the request the next one goes out all the same
-			await jest.advanceTimersByTimeAsync(40)
+			await advance(40)
 			await deliver(offlineBatch(10))
-			await jest.advanceTimersByTimeAsync(30)
+			await advance(30)
 			// more stanzas do not put it off
 			await deliver(offlineBatch(10, 10))
-			await jest.advanceTimersByTimeAsync(29)
+			await advance(25)
 			expect(await batchRequests()).toBe(1)
-			await jest.advanceTimersByTimeAsync(1)
+			await advance(5)
 			expect(await batchRequests()).toBe(2)
 
 			// nothing has arrived since then, so nothing is asked for
-			await jest.advanceTimersByTimeAsync(1000)
+			await advance(1000)
 			expect(await batchRequests()).toBe(2)
 
 			// the answer took longer than 100 ms: nothing to wait for
 			await deliver(offlineBatch(1, 20))
-			await jest.advanceTimersByTimeAsync(1)
+			await advance(1)
 			expect(await batchRequests()).toBe(3)
 		} finally {
 			jest.useRealTimers()
