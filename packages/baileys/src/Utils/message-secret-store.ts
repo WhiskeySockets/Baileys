@@ -191,7 +191,7 @@ export class MessageSecretStore {
 
 			const existing = this.getRecent(id) ?? this.pending.get(id) ?? this.inFlight.get(id)
 			const sameSecret = !!existing && sameBytes(existing.secret, secret)
-			const record: MessageSecretRecord = { secret: sameSecret ? existing.secret : copySecret(secret) }
+			const record: MessageSecretRecord = { secret }
 			// a later pass of the same message may add the send time or expiry the first one lacked
 			const ts = timestampS || (sameSecret ? existing.timestampS : undefined)
 			if (ts) record.timestampS = ts
@@ -200,6 +200,7 @@ export class MessageSecretStore {
 			// the same message often passes twice: once when sent and again as our own upsert
 			if (sameSecret && existing.timestampS === record.timestampS && existing.expiresAtS === record.expiresAtS) return
 
+			record.secret = copySecret(secret)
 			// a newer record replaces a delete that is still waiting for a retry
 			this.failedDeletes.delete(id)
 			this.setRecent(id, record)

@@ -161,6 +161,19 @@ describe('MessageSecretStore', () => {
 		expect(saved.buffer.byteLength).toBe(32)
 	})
 
+	it('saves no part of a buffer pool when the message passes again with its send time', async () => {
+		const { store, data } = memoryKeys()
+		const s = new MessageSecretStore(store, () => ME_ID, silent)
+		s.remember(parentKey, pollMessage(secret))
+		await s.flush()
+		s.remember(parentKey, pollMessage(secret), 1700000000)
+		await s.flush()
+
+		const saved = data['message-secret']![getMessageSecretKeyId(parentKey, ME_ID)!]!
+		expect(saved).toEqual({ secret, timestampS: 1700000000 })
+		expect(saved.secret.buffer.byteLength).toBe(32)
+	})
+
 	it('keeps no Buffer for each secret in memory, and saves the same record as before', async () => {
 		const { store: keys, data } = memoryKeys()
 		const store = new MessageSecretStore(keys, () => ME_ID, silent)
