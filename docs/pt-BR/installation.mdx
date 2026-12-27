@@ -1,23 +1,9 @@
 ---
 title: "Instalação"
-description: "Instale o Baileys pelo npm, teste mudanças ainda não lançadas e adicione dependências opcionais."
+description: "Instale o Baileys pelo npm e adicione os pacotes opcionais para miniaturas, prévias de links e sessões em SQLite."
 ---
 
-O Baileys é publicado no npm como `baileys`. Você pode instalá-lo com npm, yarn, pnpm ou qualquer outro gerenciador de pacotes do Node.js. Esta página cobre a versão estável, como testar mudanças que ainda não foram lançadas e as peer dependencies opcionais que liberam funcionalidades extras.
-
-## Requisitos
-
-Você precisa de **Node.js 20.0.0 ou superior**, ou de **Bun 1.4.4 ou superior** a partir do Baileys 7.3.0 (veja [Use o Baileys no Bun](#use-o-baileys-no-bun)). No Node.js, o Baileys impõe isso através de uma checagem `preinstall` — a instalação falha com uma mensagem de erro clara se sua versão do Node.js for muito antiga.
-
-Verifique sua versão antes de instalar:
-
-```bash
-node --version
-```
-
-## Instale a versão estável
-
-A versão estável é o ponto de partida recomendado para projetos novos.
+O Baileys está no npm como `baileys`:
 
 <CodeGroup>
 
@@ -39,83 +25,39 @@ bun add baileys
 
 </CodeGroup>
 
+Você precisa do **Node.js 20 ou superior**, ou do **Bun 1.4.4 ou superior** (veja [Use o Baileys no Bun](#use-o-baileys-no-bun)). Em um Node.js mais antigo, a instalação para com um erro. Confira a sua versão com `node --version`.
+
 <Note>
   Cada release também é publicada como `@whiskeysockets/baileys`, com o mesmo código e a mesma versão. Projetos que já usam esse nome podem mantê-lo. Instale apenas um dos dois. Os exemplos desta documentação importam de `baileys`, então mude o import se você instalou o outro.
 </Note>
 
-## Teste mudanças ainda não lançadas
+## Importe o Baileys
 
-Não instale o Baileys por uma URL do GitHub. Desde a 7.1.0 o repositório é um monorepo pnpm, e a raiz dele não é o pacote `baileys`. Para experimentar uma correção antes do lançamento, compile a partir do código-fonte:
-
-```bash
-git clone https://github.com/WhiskeySockets/Baileys
-cd Baileys
-corepack enable
-pnpm install
-pnpm build
-```
-
-Depois, rode seu script usando `packages/baileys` desse checkout. O branch `master` não tem garantia de estabilidade, então use uma versão lançada em produção.
-
-<Note>
-  Apenas quem contribui para o repositório do Baileys precisa do pnpm. Use qualquer gerenciador de pacotes no seu próprio projeto.
-</Note>
-
-## Importe o Baileys no seu projeto
-
-Após instalar, importe a exportação padrão no seu arquivo TypeScript ou JavaScript:
-
-```typescript
-import makeWASocket from 'baileys'
-```
-
-Você também pode importar exports nomeados junto com o padrão:
+`makeWASocket` é o export padrão. Todo o resto são exports nomeados:
 
 ```typescript
 import makeWASocket, { useMultiFileAuthState, DisconnectReason } from 'baileys'
 ```
 
-## Use o Baileys no Bun
+O Baileys é um módulo ES. Defina `"type": "module"` no seu `package.json`, ou [carregue-o a partir do CommonJS](/pt-BR/migration/v7#só-esm) com `await import('baileys')`.
 
-O Baileys 7.3.0 e superior roda no Bun 1.4.4 ou mais novo. Os testes unitários rodam no Bun a cada mudança, e o pacote publicado é instalado e carregado nele.
+## Pacotes opcionais
 
-Instale com `bun add baileys` e rode seu arquivo TypeScript diretamente:
+O Baileys funciona sem eles. Instale os que você precisar:
 
-```bash
-bun run index.ts
-```
+| Pacote | O que adiciona |
+|---|---|
+| `sharp` ou `jimp` | Miniaturas de imagens, imagens grandes em prévias de links e atualização de fotos de perfil e de canais |
+| `link-preview-js` | [Prévias de links](/pt-BR/messaging/sending-messages#prévias-de-links) em mensagens de texto |
+| `better-sqlite3` | [Sessões em SQLite](#sessões-em-sqlite) em um Node.js sem `node:sqlite` |
+| `audio-decode` | A forma de onda das mensagens de voz que você envia |
+| `ffmpeg` | Miniaturas de vídeos, e [mensagens de voz](/pt-BR/messaging/media-messages#mensagem-de-voz) enviadas com `convertAudio`. É um programa do seu sistema, não um pacote npm. |
 
-Três coisas são diferentes do Node.js:
+### Miniaturas de imagens
 
-- **Proxies.** Passe um agent do Node, como `HttpsProxyAgent` ou `SocksProxyAgent`, em `agent` e `fetchAgent`. O Bun substitui o pacote `undici` por uma versão própria, que ignora proxies, então o Baileys lança um erro se você passar um `ProxyAgent` dela. Veja [`agent` e `fetchAgent`](/pt-BR/concepts/socket-config#agent-e-fetchagent).
-- **Sessões em SQLite.** O `useSqliteAuthState` usa o `bun:sqlite` embutido no Bun. O `better-sqlite3` não roda no Bun.
-- **Versões antigas.** Antes da 1.4.4, o Bun ignora alguns agents de WebSocket e conectaria sem o seu proxy. Nessas versões, o Baileys se recusa a conectar com um `agent`.
+O `sharp` é geralmente mais rápido. O `jimp` é escrito só em JavaScript, o que facilita a instalação em ambientes restritos. O pacote padrão do `jimp` não lê WebP, então use o `sharp` se você tem imagens WebP.
 
-## Peer dependencies opcionais
-
-O Baileys tem várias peer dependencies opcionais que habilitam funcionalidades adicionais. Instale apenas as que você precisar.
-
-### Miniaturas de imagens e figurinhas
-
-Instale `jimp` ou `sharp` para gerar miniaturas automaticamente ao enviar imagens e para atualizar fotos de perfil com `updateProfilePicture`.
-
-Para atualizar a foto de um canal com `newsletterUpdatePicture`, você também precisa de `jimp` ou `sharp`.
-
-<CodeGroup>
-
-```bash jimp
-npm install jimp
-```
-
-```bash sharp
-npm install sharp
-```
-
-</CodeGroup>
-
-`sharp` é geralmente mais rápido para cargas de produção. `jimp` é uma implementação pura em JavaScript sem dependências nativas, o que facilita a instalação em ambientes restritos.
-
-O pacote padrão do `jimp` não decodifica WebP. Para gerar miniaturas ou atualizar fotos de perfil e de canais a partir de imagens WebP, use `sharp`.
+Você precisa de um dos dois para `updateProfilePicture` e `newsletterUpdatePicture`. Sem eles, as prévias de links são enviadas sem imagem.
 
 ### Sessões em SQLite
 
@@ -131,21 +73,11 @@ Para escolher você mesmo, passe `driver: 'better-sqlite3'`, `driver: 'node:sqli
   No Termux (Android), o `better-sqlite3` geralmente não compila. Pule ele e use o `node:sqlite` em um Node.js recente.
 </Note>
 
-Veja [Baileys em produção](/pt-BR/production#guarde-a-sessão-em-um-banco-de-dados) para saber quando usá-lo.
+Veja [Salvar e restaurar sessões](/pt-BR/authentication/session-management#sessões-em-sqlite) para saber como usá-lo.
 
-### Pré-visualização de links
+### ffmpeg
 
-Para gerar pré-visualizações ricas ao enviar URLs, instale `link-preview-js`:
-
-```bash
-npm install link-preview-js
-```
-
-Instale também `sharp` ou `jimp`, senão as pré-visualizações são enviadas sem imagem. Para imagens grandes, ative [`generateHighQualityLinkPreview`](/pt-BR/concepts/socket-config#generatehighqualitylinkpreview).
-
-### Miniaturas de vídeo
-
-A geração de miniaturas para mensagens de vídeo requer `ffmpeg` instalado como dependência do sistema. Instale pelo gerenciador de pacotes do seu sistema operacional:
+Instale pelo gerenciador de pacotes do seu sistema:
 
 <CodeGroup>
 
@@ -153,7 +85,7 @@ A geração de miniaturas para mensagens de vídeo requer `ffmpeg` instalado com
 brew install ffmpeg
 ```
 
-```bash Linux
+```bash Ubuntu/Debian
 sudo apt-get install ffmpeg
 ```
 
@@ -163,36 +95,39 @@ winget install ffmpeg
 
 </CodeGroup>
 
-### Decodificação de áudio
+## Use o Baileys no Bun
 
-Instale o `audio-decode` para o Baileys gerar a forma de onda das mensagens de voz que você envia:
+A partir da 7.3.0, o Baileys roda no Bun 1.4.4 ou mais novo. Os testes unitários rodam no Bun a cada mudança, e o pacote publicado é instalado e carregado nele.
+
+Instale com `bun add baileys` e rode seu arquivo TypeScript diretamente:
 
 ```bash
-npm install audio-decode
+bun run index.ts
 ```
 
-## Resumo das peer dependencies
+Três coisas são diferentes do Node.js:
 
-| Pacote | Finalidade | Obrigatório |
-| --- | --- | --- |
-| `jimp` | Miniaturas automáticas de imagens, imagens grandes em pré-visualizações de links e atualização de fotos de perfil e de canais | Não |
-| `sharp` | Miniaturas automáticas de imagens, imagens grandes em pré-visualizações de links e atualização de fotos de perfil e de canais, com suporte a imagens WebP | Não |
-| `better-sqlite3` | Armazenamento de sessões com `useSqliteAuthState`. Opcional no Node 22.13+, que tem o `node:sqlite` embutido | Não |
-| `link-preview-js` | Pré-visualizações ricas de links em mensagens | Não |
-| `ffmpeg` | Miniaturas de mensagens de vídeo e mensagens de voz enviadas com `convertAudio` | Não |
-| `audio-decode` | Forma de onda das mensagens de voz enviadas | Não |
+- **Proxies.** Passe um agent do Node, como `HttpsProxyAgent` ou `SocksProxyAgent`, em `agent` e `fetchAgent`. O Bun substitui o pacote `undici` por uma versão própria, que ignora proxies, então o Baileys lança um erro se você passar um `ProxyAgent` dela. Veja [`agent` e `fetchAgent`](/pt-BR/concepts/socket-config#agent-e-fetchagent).
+- **Sessões em SQLite.** O `useSqliteAuthState` usa o `bun:sqlite` embutido no Bun. O `better-sqlite3` não roda no Bun.
+- **Versões antigas.** Antes da 1.4.4, o Bun ignora alguns agents de WebSocket e conectaria sem o seu proxy. Nessas versões, o Baileys se recusa a conectar com um `agent`.
 
-<Tip>
-  Para a maioria dos projetos, comece sem nenhuma peer dependency. Adicione `jimp` ou `sharp` quando precisar de miniaturas de imagem ou atualizar fotos de perfil, `link-preview-js` quando quiser pré-visualizações de URL e `better-sqlite3` quando guardar sessões em SQLite em uma versão do Node.js sem `node:sqlite`.
-</Tip>
+## Experimente mudanças ainda não lançadas
 
-## Próximos passos
+Não instale o Baileys por uma URL do GitHub. Desde a 7.1.0 o repositório é um monorepo, e a raiz dele não é o pacote `baileys`. Para experimentar uma correção antes do lançamento, compile a partir do código-fonte:
 
-<CardGroup cols={2}>
-  <Card title="Início rápido" icon="bolt" href="/pt-BR/quickstart">
-    Conecte ao WhatsApp e envie sua primeira mensagem.
-  </Card>
-  <Card title="Autenticação" icon="key" href="/pt-BR/authentication/qr-code">
-    Vincule sua conta do WhatsApp com QR code ou código de pareamento.
-  </Card>
-</CardGroup>
+```bash
+git clone https://github.com/WhiskeySockets/Baileys
+cd Baileys
+corepack enable
+pnpm install
+pnpm build
+```
+
+Depois, rode o seu script usando o `packages/baileys` desse checkout. Só o repositório precisa do pnpm, e o seu projeto pode usar qualquer gerenciador de pacotes.
+
+O branch `master` não tem garantia de estabilidade. Em produção, use uma versão lançada.
+
+## Relacionados
+
+- [Início rápido](/pt-BR/quickstart): conecte e envie a sua primeira mensagem
+- [Baileys em produção](/pt-BR/production)

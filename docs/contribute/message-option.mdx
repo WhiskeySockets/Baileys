@@ -1,0 +1,63 @@
+---
+title: "Add a message option"
+description: "One small feature from the first check to the pull request, with the files it changes."
+---
+
+This is how `webview: true` for link buttons was added in [#3470](https://github.com/WhiskeySockets/Baileys/pull/3470). It changed five files. A new message type takes the same steps, with more code in the second and third one.
+
+<Steps>
+<Step title="Check WhatsApp Web">
+The option sets `webview_interaction` in the parameters of a button. The first question was who reads it. In the revision that was checked, WhatsApp Web never does, and opens the link in the browser. That went into the docs and the pull request.
+
+[Check WhatsApp Web](/contribute/whatsapp-web) shows how to find such things.
+</Step>
+<Step title="Add the type">
+What people pass to `sendMessage` is typed in `Types/Message.ts`, and buttons in `Types/Interactive.ts`. The comment is what editors and the API reference show, so write it for someone who only sees that line:
+
+```diff
+ 			/** The link of the business, if it is different. */
+ 			merchantUrl?: string
++			/** Asks WhatsApp to open the page inside the app instead of the browser. */
++			webview?: boolean
+```
+
+New fields are optional, so existing code still compiles. For a new message type, add a new member to `AnyRegularMessageContent` in `Types/Message.ts`.
+</Step>
+<Step title="Build the message">
+`Utils/interactive-messages.ts` turns the button into the form WhatsApp expects. Without the option, the result stays exactly as it was:
+
+```diff
+-					...(button.merchantUrl ? { merchant_url: button.merchantUrl } : {})
++					...(button.merchantUrl ? { merchant_url: button.merchantUrl } : {}),
++					...(button.webview ? { webview_interaction: true } : {})
+```
+
+For other content, the place is `generateWAMessageContent` in `Utils/messages.ts`. Some types also need something in the stanza around the message. That is in `relayMessage` in `Socket/messages-send.ts`.
+</Step>
+<Step title="Write a test">
+The test file has the same path as the source, under `__tests__`: `__tests__/Utils/interactive-messages.test.ts`. The test builds one button with the option and one without it, and compares the exact parameters of both.
+
+```bash
+pnpm --filter baileys test --testPathPatterns interactive-messages
+```
+</Step>
+<Step title="Write the docs">
+Add an example to the guide where people look for it, in English and in Portuguese. This one went into [Buttons and lists](/messaging/interactive-messages#open-a-page-inside-whatsapp), and says that WhatsApp Web still uses the browser.
+
+```bash
+pnpm --filter baileys docs:guides     # every option is in a guide
+pnpm --filter baileys docs:examples   # the examples compile
+```
+</Step>
+<Step title="Open the pull request">
+Run `pnpm lint` and `pnpm test`, then push. The title was `feat(messages): open a link button inside WhatsApp`. The text shows how to use it, says what it sets, what WhatsApp Web does with it, and that nothing breaks. See [Open a pull request](/contribute/pull-requests).
+</Step>
+</Steps>
+
+## A new socket method
+
+A method needs one more thing: its description in the matching file of `Types/WASocket/`. A type test fails until it is there. Put the method into the [layer](/contribute/codebase#the-socket-is-built-in-layers) it belongs to, and send its request with `query`, which has a timeout and reports errors.
+
+## A new event
+
+Add it to `BaileysEventMap` in `Types/Events.ts` with a comment that says when it fires. Then mention it in the [event reference](/concepts/event-reference). `docs:guides` checks that too.

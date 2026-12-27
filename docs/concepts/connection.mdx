@@ -9,7 +9,7 @@ A socket goes through the same steps every time: it opens a WebSocket, logs in (
 
 `makeWASocket` has two modes, chosen with `autoConnect`.
 
-**`autoConnect: true` (the default).** The socket connects as soon as you create it. When the connection closes for any reason, the socket is destroyed. To reconnect, you create a new socket with the same auth state. This is how releases before 7.1.0 worked, and what the [reconnect example](/authentication/session-management#full-reconnect-example) does.
+**`autoConnect: true` (the default).** The socket connects as soon as you create it. When the connection closes for any reason, the socket is destroyed. To reconnect, you create a new socket with the same auth state. This is how releases before 7.1.0 worked.
 
 **`autoConnect: false`.** The socket is created idle. You call `await sock.connect()` yourself. After a disconnect the socket stays usable: it reconnects by itself following `reconnect`, and you can call `connect()` again. Keep one socket per account for the life of your process.
 
@@ -24,75 +24,6 @@ await sock.connect() // resolves when logged in
 ```
 
 `connect()` resolves when the connection is open and logged in. It rejects with the error that closed the connection when it closes first and no reconnect follows. Calling it while a connect is in progress returns the same promise. Calling it while open resolves at once.
-
-## Socket status
-
-`sock.status` reads where the socket is in its life. `sock.getStatus()` returns the same value.
-
-| Status | Meaning |
-|---|---|
-| `idle` | Created with `autoConnect: false`, `connect()` not called yet |
-| `connecting` | Opening the WebSocket and logging in |
-| `open` | Logged in |
-| `closing` | Closing the connection |
-| `reconnecting` | Waiting to reconnect (`autoConnect: false` only) |
-| `closed` | Closed, can connect again (`autoConnect: false` only) |
-| `destroyed` | Released for good; create a new socket |
-
-## Use the socket's type
-
-`makeWASocket()` returns a `WASocket`. Import the type to pass the socket to your own functions:
-
-```typescript
-import type { WASocket, WASocketGroups } from 'baileys'
-
-// the whole socket
-function register(sock: WASocket) {
-    sock.ev.on('messages.upsert', ({ messages }) => console.log(messages.length))
-}
-
-// only the methods this function uses, so a test can pass a small fake
-async function greet(sock: Pick<WASocket, 'sendMessage'>, jid: string) {
-    await sock.sendMessage(jid, { text: 'Hello!' })
-}
-
-// every group method
-async function rename(groups: WASocketGroups, jid: string) {
-    await groups.groupUpdateSubject(jid, 'New name')
-}
-```
-
-`WASocket` is made of these types. Each method has its description, parameters and errors in your editor.
-
-| Type | What is in it |
-|---|---|
-| `WASocketConnection` | Connecting, logging in and events |
-| `WASocketMessages` | Messages, receipts, media and history |
-| `WASocketChats` | Chat settings, presence and looking people up |
-| `WASocketGroups` | Groups |
-| `WASocketCommunities` | Communities |
-| `WASocketNewsletters` | Channels |
-| `WASocketAccount` | Your profile, username and privacy |
-| `WASocketBusiness` | Catalog, labels, quick replies and chat assignments |
-| `WASocketCalls` | Call links and incoming calls |
-| `WASocketAdvanced` | Raw stanzas, encryption sessions, app state and caches |
-
-## Close a connection
-
-| Method | What it does | Can connect again |
-|---|---|---|
-| `disconnect(error?)` | Closes the connection and stops reconnecting. | Yes, with `connect()`, when created with `autoConnect: false` |
-| `destroy(error?)` | Closes the connection and releases caches and listeners. | No |
-| `end(error)` | Closes and destroys the socket, as in earlier releases. Prefer `disconnect` or `destroy`. | No |
-| `logout(msg?)` | Removes this linked device from the account, then closes with `DisconnectReason.loggedOut`. | Only after pairing again |
-
-After `logout`, the credentials no longer work. Delete the auth state before you pair again.
-
-`registerConnectionEndHandler(handler)` runs `handler` each time a connection ends, before `connection: 'close'` is emitted. `registerSocketEndHandler(handler)` runs once, when the socket is destroyed.
-
-If a message is still being processed when the connection ends, it reaches your listeners before `connection: 'close'`. The close waits up to 2 seconds for it, but not for chat history or for messages that could not be decrypted. With `autoConnect: false`, these messages, and a message that needs more than the 2 seconds, can arrive after the close. A message that is still waiting for its turn, or a bot reply that could not be acknowledged, is sent again by the server on the next connection. After a logout the server sends nothing again, so with `autoConnect: false` such a message can still arrive after the close.
-
-Before you create the next socket for the same account, wait for `connection: 'close'`. If you end the socket yourself, `await sock.end(undefined)` is enough.
 
 ## Reconnect policy
 
@@ -129,6 +60,61 @@ const sock = makeWASocket({
 
 With `autoConnect: true`, `reconnect` is ignored and Baileys logs a warning if you set it.
 
+### Reconnect with your own code
+
+With `autoConnect: false`, Baileys does all of this for you. Use this pattern when you keep the default `autoConnect: true`, where every reconnect needs a new socket:
+
+```typescript
+import makeWASocket, {
+  DisconnectReason,
+  useMultiFileAuthState,
+  makeCacheableSignalKeyStore,
+} from 'baileys'
+import { Boom } from '@hapi/boom'
+import P from 'pino'
+
+const logger = P({ level: 'silent' })
+
+async function connectToWhatsApp() {
+  const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
+
+  const sock = makeWASocket({
+    auth: {
+      creds: state.creds,
+      keys: makeCacheableSignalKeyStore(state.keys, logger),
+    },
+  })
+
+  sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
+    if (connection === 'close') {
+      const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode
+
+      if (statusCode === DisconnectReason.loggedOut) {
+        console.log('Logged out. Delete the auth folder and re-scan to reconnect.')
+      } else if (statusCode === DisconnectReason.connectionReplaced) {
+        console.log('Another client took over the session. Not reconnecting.')
+      } else if (
+        statusCode === DisconnectReason.forbidden ||
+        statusCode === DisconnectReason.multideviceMismatch
+      ) {
+        console.log('WhatsApp refused the session. Not reconnecting.', statusCode)
+      } else {
+        // 515 (restartRequired) after pairing is expected: reconnect at once.
+        // Wait a little after anything else, so a server error does not cause a reconnect loop.
+        const delay = statusCode === DisconnectReason.restartRequired ? 0 : 3_000
+        setTimeout(connectToWhatsApp, delay)
+      }
+    } else if (connection === 'open') {
+      console.log('Connected to WhatsApp')
+    }
+  })
+
+  sock.ev.on('creds.update', saveCreds)
+}
+
+connectToWhatsApp()
+```
+
 ## Watch the connection
 
 `connection.update` reports every change. All fields are optional; each event carries only what changed.
@@ -141,15 +127,15 @@ With `autoConnect: true`, `reconnect` is ignored and Baileys logs a warning if y
 | `lastDisconnect` | `{ error, date, initiatedBy }` for the close that just happened |
 | `receivedPendingNotifications` | `true` once the offline catch-up is done |
 | `isOnline` | Your presence after `sendPresenceUpdate('available')` or `('unavailable')` |
-| `reachoutTimeLock` | The account's reach-out time lock. While it is active, WhatsApp blocks outgoing messages and calls. |
+| `reachoutTimeLock` | The account's reach-out time lock. See [Account limits](/features/account-limits). |
 | `loginFailure` | Why WhatsApp refused the login. See [Login failures](#login-failures). |
-| `passkeyRequired` | `true` when WhatsApp asks for passkey verification during pairing (`passkey_prologue_request`). Baileys cannot complete the passkey handshake yet. |
+| `passkeyRequired` | `true` when WhatsApp asks for a passkey while you link. See [Passkey prompts](#passkey-prompts). |
 
 When the connection opens, Baileys sends `'available'` presence, or `'unavailable'` with `markOnlineOnConnect: false`. It does this on the first connect after pairing too, before your push name has synced: like WhatsApp Web, it sends the presence without a name. See [`markOnlineOnConnect`](/concepts/socket-config#markonlineonconnect).
 
 `lastDisconnect.initiatedBy` is `'local'` (your code), `'server'` (WhatsApp) or `'transport'` (the network). It is set by sockets created with `autoConnect: false` and by `disconnect()`.
 
-When WhatsApp sends a `passkey_prologue_request` notification during QR or pairing-code linking, Baileys emits `connection.update` with `passkeyRequired: true` once and logs a warning. Baileys cannot complete the passkey handshake yet, so pairing cannot finish on that connection. Tell the user instead of waiting for the session to open.
+### Wait for a state
 
 To wait for a specific state, use `waitForConnectionUpdate`. It only sees updates emitted after you call it, so start waiting before the update can happen. It rejects if the connection closes first, or after `timeoutMs`:
 
@@ -160,34 +146,59 @@ await sock.connect()
 await caughtUp
 ```
 
-## Disconnect reasons
+### Passkey prompts
 
-Read the code from `lastDisconnect.error`, which is a `Boom` error:
+WhatsApp asks some accounts to confirm a new linked device with a passkey. It sends a `passkey_prologue_request` notification, and Baileys emits `connection.update` with `passkeyRequired: true` once and logs a warning. Baileys can't complete the passkey handshake yet, so linking can't finish on that connection. Tell the user instead of waiting for the session to open.
+
+## Disconnect codes
+
+Read the code from `lastDisconnect.error`, which is a `Boom` error. A socket created with `autoConnect: false` reconnects by itself where that helps, so you only handle the codes where it stops:
 
 ```typescript
-import type { Boom } from '@hapi/boom'
+import { DisconnectReason } from 'baileys'
+import { Boom } from '@hapi/boom'
 
 sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
-  if (connection === 'close') {
-    const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode
-    console.log('closed with', statusCode)
+  if (connection !== 'close') return
+  const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode
+
+  if (statusCode === DisconnectReason.loggedOut) {
+    console.log('Logged out. Delete the auth state and scan a new QR code.')
+  } else if (statusCode === DisconnectReason.connectionReplaced) {
+    console.log('Another client is using this session.')
   }
 })
 ```
 
-| `DisconnectReason` | Code | Meaning |
-|---|---|---|
-| `connectionClosed` | 428 | The connection was closed, for example by `disconnect()` |
-| `connectionLost` / `timedOut` | 408 | The connection dropped or a keep-alive went unanswered. Reconnect. |
-| `loggedOut` | 401 | This device was removed. Pair again. |
-| `forbidden` | 403 | Do not reconnect. |
-| `multideviceMismatch` | 411 | Do not reconnect. |
-| `connectionReplaced` | 440 | Another client opened a session with the same credentials. Do not reconnect. |
-| `badSession` | 500 | WhatsApp reported an internal error. Reconnect with backoff. |
-| `unavailableService` | 503 | The service is unavailable. The default policy retries with backoff. |
-| `restartRequired` | 515 | Sent after pairing. Reconnect at once. |
+| `DisconnectReason` | Code | What happened | What to do |
+|---|---|---|---|
+| `restartRequired` | 515 | Normal after pairing | Reconnect at once |
+| `connectionClosed` | 428 | The connection was closed, for example by `disconnect()` | Reconnect with backoff, unless you closed it |
+| `connectionLost`, `timedOut` | 408 | The connection dropped, or a keep-alive went unanswered | Reconnect with backoff |
+| `badSession` | 500 | An error at WhatsApp. The session is not broken. | Reconnect with backoff |
+| `unavailableService` | 503 | The service is unavailable | Reconnect with backoff |
+| `connectionReplaced` | 440 | Another client uses the same session | Stop. Find the other client. Reconnecting only makes the two throw each other out. |
+| `loggedOut` | 401 | The device was removed | Stop. Delete the session and pair again. |
+| `forbidden` | 403 | WhatsApp refuses the session | Stop. Reconnecting does not help. |
+| `multideviceMismatch` | 411 | WhatsApp refuses the session | Stop. Reconnecting does not help. |
 
-See [Stream error status codes](/authentication/session-management#stream-error-status-codes) for how Baileys maps WhatsApp's stream errors to these codes.
+Backoff means a longer wait after every failed attempt. The default [reconnect policy](#reconnect-policy) follows this table.
+
+### Stream errors
+
+When WhatsApp ends the connection with a `<stream:error>`, Baileys reports a status code that follows what WhatsApp Web does with the same error. Like WhatsApp Web, Baileys checks for a `<conflict>` child first (in any position), then the `code` attribute. The raw child node (or the whole stream error if it has no child) is in `lastDisconnect.error.data`.
+
+| Stream error | Status code | What to do |
+|---|---|---|
+| `<conflict type="replaced">`, with or without a `code` | `440` (`connectionReplaced`) | Another client took over the session. Do not reconnect automatically. |
+| `<conflict>` of any other type, such as `device_removed`, with or without a `code` | `401` (`loggedOut`) | The device was removed. Delete the auth state and pair again. |
+| `code="516"` | `401` (`loggedOut`) | WhatsApp Web logs out on this code. Pair again. |
+| `code="515"` | `515` (`restartRequired`) | Reconnect right away. This is normal after pairing. |
+| `code` of `401`, `403`, `411` or `440` without a `<conflict>` child | The same code | Do not reconnect. `defaultReconnectPolicy` stops on these codes. After `401` (`loggedOut`), delete the auth state and pair again. |
+| Any other `code` without a `<conflict>` child, such as `500` or `503` | The same code | `500` (`badSession`) is a server-side error, not a broken session. Reconnect with backoff. |
+| No `code` and no `<conflict>` child, with another child such as `<ack>` or `<xml-not-well-formed>`, or with no child at all | `408` (`connectionLost`) | The credentials are fine. Reconnect. |
+
+Before 7.2.0, stream errors without a `code` and without a `<conflict>` child were reported as `500` (`badSession`), a `<conflict type="device_removed">` without a `code` was reported as `440`, a `<conflict>` with a `code` was reported with that code, and `code="516"` was passed through as `516`.
 
 ## Login failures
 
@@ -214,37 +225,39 @@ sock.ev.on('connection.update', ({ loginFailure }) => {
 
 `loginFailure` can also have `code`, `url`, `noticeTitle` and `noticeText`, when WhatsApp sends them. It doesn't change the reconnect policy. To stop retrying after a ban, set your own `reconnect` function or call `disconnect()`.
 
-## Account limits
+## Socket status
 
-Three queries report limits WhatsApp puts on the account:
+`sock.status` reads where the socket is in its life. `sock.getStatus()` returns the same value.
 
-- `fetchAccountReachoutTimelock()` returns `{ isActive, timeEnforcementEnds, enforcementType }`. While `isActive` is `true`, WhatsApp blocks outgoing messages and calls until `timeEnforcementEnds`. Baileys also emits the result as `connection.update` with `reachoutTimeLock`, and refreshes it automatically (once per burst) when a message ack returns error `463`.
-- `fetchNewChatMessageCap()` returns the quota of messages to new chats: `total_quota`, `used_quota`, the cycle start and end, and `capping_status`. Changes pushed by WhatsApp arrive as `message-capping.update` with the same shape.
-- `fetchNewChatThreadCap()` returns the quota of new chats, with the same fields and an optional `subscription_status`. WhatsApp doesn't apply this limit to every account, and can refuse the query.
-
-```typescript
-const lock = await sock.fetchAccountReachoutTimelock()
-if (lock.isActive) {
-  console.log('time lock active until', lock.timeEnforcementEnds)
-}
-```
-
-`getNewChatQuota` turns the result of either quota query into a state you can use:
-
-```typescript
-import { getNewChatQuota } from 'baileys'
-
-const quota = getNewChatQuota(await sock.fetchNewChatMessageCap())
-if (quota.state === 'limited') {
-  console.log(`${quota.remaining} of ${quota.total} messages to new chats left until`, quota.cycleEndsAt)
-}
-```
-
-| `state` | Meaning |
+| Status | Meaning |
 |---|---|
-| `unlimited` | The account has no limit now. WhatsApp sends `-1` as the quota and `NONE` as `capping_status`. |
-| `limited` | The account has a limit. `total`, `used` and `remaining` tell how much is left. |
-| `expired` | The cycle is over. Fetch the limit again. |
-| `unknown` | WhatsApp did not send enough to tell. |
+| `idle` | Created with `autoConnect: false`, `connect()` not called yet |
+| `connecting` | Opening the WebSocket and logging in |
+| `open` | Logged in |
+| `closing` | Closing the connection |
+| `reconnecting` | Waiting to reconnect (`autoConnect: false` only) |
+| `closed` | Closed, can connect again (`autoConnect: false` only) |
+| `destroyed` | Released for good; create a new socket |
 
-`total_quota` and `used_quota` hold the numbers as WhatsApp sent them, so they can be negative. The same function reads a `message-capping.update` event.
+## Close a connection
+
+| Method | What it does | Can connect again |
+|---|---|---|
+| `disconnect(error?)` | Closes the connection and stops reconnecting. | Yes, with `connect()`, when created with `autoConnect: false` |
+| `destroy(error?)` | Closes the connection and releases caches and listeners. | No |
+| `end(error)` | Closes and destroys the socket, as in earlier releases. Prefer `disconnect` or `destroy`. | No |
+| `logout(msg?)` | Removes this linked device from the account, then closes with `DisconnectReason.loggedOut`. | Only after pairing again |
+
+After `logout`, the credentials no longer work. Delete the auth state before you pair again.
+
+`registerConnectionEndHandler(handler)` runs `handler` each time a connection ends, before `connection: 'close'` is emitted. `registerSocketEndHandler(handler)` runs once, when the socket is destroyed.
+
+If a message is still being processed when the connection ends, it reaches your listeners before `connection: 'close'`. The close waits up to 2 seconds for it, but not for chat history or for messages that could not be decrypted. With `autoConnect: false`, these messages, and a message that needs more than the 2 seconds, can arrive after the close. A message that is still waiting for its turn, or a bot reply that could not be acknowledged, is sent again by the server on the next connection. After a logout the server sends nothing again, so with `autoConnect: false` such a message can still arrive after the close.
+
+Before you create the next socket for the same account, wait for `connection: 'close'`. If you end the socket yourself, `await sock.end(undefined)` is enough.
+
+## Related
+
+- [Socket options](/concepts/socket-config): timeouts, proxies and everything else you can set
+- [Session management](/authentication/session-management): where the credentials live
+- [Troubleshooting](/troubleshooting): when it keeps disconnecting
