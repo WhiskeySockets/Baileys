@@ -117,6 +117,8 @@ const setup = async (accountSyncCounter: number) => {
 	}
 }
 
+type Setup = Awaited<ReturnType<typeof setup>>
+
 /** Receives waiting messages after a reconnect and lists what the app gets */
 const receiveBacklog = async (count: number, accountSyncCounter: number) => {
 	const { sock, ws, decrypted, receive, teardown } = await setup(accountSyncCounter)
@@ -236,6 +238,53 @@ describe('messages that waited for a reconnect', () => {
 		} finally {
 			await teardown()
 		}
+	})
+
+	describe('that are still being handled when the server is done', () => {
+		/** Lets the messages finish after the server is done, and lists what the app got a few turns of the event loop later */
+		const finishLate = async (count: number, accountSyncCounter: number, prepare = (_: Setup) => {}) => {
+			const test = await setup(accountSyncCounter)
+			const { sock, ws, receive, teardown } = test
+			const seen: string[][] = []
+			sock.ev.on('messages.upsert', ({ messages }) => seen.push(messages.map(({ key }) => key.id!)))
+			let letGo = () => {}
+
+			const isDone = new Promise<void>(resolve => (letGo = resolve))
+			const { decryptMessage } = sock.signalRepository
+			sock.signalRepository.decryptMessage = async args => {
+				await isDone
+				return decryptMessage(args)
+			}
+
+			try {
+				receive(count)
+				ws.emit('CB:ib,,offline', { tag: 'ib', attrs: {}, content: [{ tag: 'offline', attrs: { count: `${count}` } }] })
+				// past the flush that belongs to the end of the catch-up
+				await new Promise(resolve => setTimeout(resolve, 20))
+				prepare(test)
+				letGo()
+				await until(() => test.decrypted.length === count)
+				for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve))
+				const early = [...seen]
+				await until(() => seen.flat().length === count || sock.ev.isBuffering())
+				return { early, seen }
+			} finally {
+				await teardown()
+			}
+		}
+
+		it.each([1, 9])('reach the app as soon as all %i are done, in one event', async count => {
+			const all = Array.from({ length: count }, (_, i) => `ID${i}`)
+			expect(await finishLate(count, 1)).toEqual({ early: [all], seen: [all] })
+		})
+
+		it('wait as before during the first sync of a new login', async () => {
+			expect((await finishLate(1, 0)).early).toEqual([])
+		})
+
+		it('wait as before while something else holds the events back', async () => {
+			expect((await finishLate(1, 1, ({ sock }) => sock.ev.buffer())).early).toEqual([])
+		})
 	})
 
 	it('are handled once when the same socket connects again in the middle of them', async () => {

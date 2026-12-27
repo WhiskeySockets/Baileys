@@ -13,6 +13,8 @@ export type OfflineNodeProcessorDeps = {
 	yieldToEventLoop: () => Promise<void>
 	/** Hands the messages of the nodes handled so far to the app. Called after every {@link EVENTS_BATCH_SIZE} nodes. */
 	releaseEvents?: () => void
+	/** Called when no node waits any more */
+	onEmpty?: () => void
 }
 
 /** WhatsApp Web also asks for 200 at a time, and saves and shows them without waiting for the rest. */
@@ -94,6 +96,8 @@ export function makeOfflineNodeProcessor(
 			} finally {
 				isProcessing = false
 			}
+
+			if (!nodes.length) deps.onEmpty?.()
 		}
 
 		promise().catch(error => deps.onUnexpectedError(error, 'processing offline nodes'))

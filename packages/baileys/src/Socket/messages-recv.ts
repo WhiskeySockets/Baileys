@@ -4097,6 +4097,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			// The first sync builds chats out of history and settings, so its events stay together
 			releaseEvents: () => {
 				if (isOpen && isCatchingUp && authState.creds.accountSyncCounter) ev.release()
+			},
+			// The end of the catch-up sent what was ready. Nothing follows the nodes that took longer, so no delay for them
+			onEmpty: () => {
+				if (!isCatchingUp) ev.flushIfDue()
 			}
 		}
 	)

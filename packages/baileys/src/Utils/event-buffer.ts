@@ -128,6 +128,11 @@ type BaileysBufferableEventEmitter = BaileysEventEmitter & {
 	 * @returns `true` if the buffer was on, even when it held no messages
 	 */
 	release(): boolean
+	/**
+	 * Sends the held events now if they only wait for the short delay that keeps close events together. Does nothing
+	 * while anything still holds them back.
+	 */
+	flushIfDue(): void
 	/** Whether events are being held back. */
 	isBuffering(): boolean
 	/** Drops the events that are waiting and frees the memory. */
@@ -460,6 +465,9 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		buffer,
 		flush,
 		release,
+		flushIfDue() {
+			if (flushPendingTimeout && bufferCount === 0) flush()
+		},
 		createBufferedFunction(work) {
 			return async (...args) => {
 				buffer()
