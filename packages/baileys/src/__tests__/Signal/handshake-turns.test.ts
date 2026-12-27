@@ -203,6 +203,17 @@ describe('setting up many sessions at once', () => {
 		expect(me.saves.length).toBeLessThanOrEqual(12)
 	})
 
+	it('writes the identity of a new contact first, and the session first when an identity changed', async () => {
+		const me = makeAccount()
+		await setUp(me, strangers(1))
+		// the same address with other keys
+		await setUp(me, strangers(1))
+		expect(me.saves.map(save => Object.keys(save))).toEqual([
+			['identity-key', 'session'],
+			['session', 'identity-key']
+		])
+	})
+
 	it('goes on with the others when the keys of one device cannot be used', async () => {
 		const me = makeAccount()
 		const members = strangers(12)
