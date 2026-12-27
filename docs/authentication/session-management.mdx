@@ -240,9 +240,11 @@ import { Boom } from '@hapi/boom'
 import P from 'pino'
 
 const logger = P({ level: 'silent' })
+let failures = 0
 
 async function connectToWhatsApp() {
   const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
+  let openedAt = Infinity
 
   const sock = makeWASocket({
     auth: {
@@ -265,12 +267,14 @@ async function connectToWhatsApp() {
       ) {
         console.log('WhatsApp refused the session. Not reconnecting.', statusCode)
       } else {
-        // 515 (restartRequired) after pairing is expected: reconnect at once.
-        // Wait a little after anything else, so a server error does not cause a reconnect loop.
-        const delay = statusCode === DisconnectReason.restartRequired ? 0 : 3_000
-        setTimeout(connectToWhatsApp, delay)
+        // Reconnect at once after pairing (515, restartRequired) and when a connection drops that was open for 10 seconds.
+        // Wait longer each time after anything else, so a server error does not cause a reconnect loop.
+        const wasOpen = Date.now() - openedAt > 10_000
+        failures = wasOpen || statusCode === DisconnectReason.restartRequired ? 0 : failures + 1
+        setTimeout(connectToWhatsApp, failures && Math.min(500 * 2 ** failures, 30_000))
       }
     } else if (connection === 'open') {
+      openedAt = Date.now()
       console.log('Connected to WhatsApp')
     }
   })
