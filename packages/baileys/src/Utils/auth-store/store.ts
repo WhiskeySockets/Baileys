@@ -218,6 +218,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 	}
 
 	const ownerOf = (jid: string, creds: AuthenticationCreds, layout: LidLayout): KeyOwner => ({
+		dialect: db.dialect,
 		jid,
 		address: addressOf(jid),
 		creds,
@@ -399,6 +400,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 				handle.hasLostChanges = true
 				throw error
 			}
+
 			for (const [pn, lid] of Object.entries(lids ?? {})) {
 				if (!lid || pn.endsWith('_reverse')) continue
 				for (const { layout } of open.values()) if (layout.sessions.has(pn)) layout.onLid?.(pn, lid)

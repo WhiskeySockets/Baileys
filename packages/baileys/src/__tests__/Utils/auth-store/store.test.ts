@@ -391,6 +391,20 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 			expect(await dump(current.database)).toEqual(before)
 		})
 
+		it('saves a message secret and its timestamps together only for the current owner', async () => {
+			const [store, other] = [await open(), await open()]
+			const { state } = await openPaired(store)
+			const id = 'group@g.us_9222@lid_M1'
+			const first = { secret: randomBytes(32), timestampS: 100, expiresAtS: 200 }
+			const next = { secret: randomBytes(32), timestampS: 300, expiresAtS: 400 }
+			await state.keys.set({ 'message-secret': { [id]: first } })
+			const current = await other.account('alice')
+			await expect(state.keys.set({ 'message-secret': { [id]: next } })).rejects.toMatchObject(REPLACED)
+			expect(await current.state.keys.get('message-secret', [id])).toEqual({ [id]: first })
+			await current.state.keys.set({ 'message-secret': { [id]: next } })
+			expect(await current.state.keys.get('message-secret', [id])).toEqual({ [id]: next })
+		})
+
 		it('a second socket replaces the first, and makes new group keys', async () => {
 			const store = await open()
 			const { state } = await openPaired(store)

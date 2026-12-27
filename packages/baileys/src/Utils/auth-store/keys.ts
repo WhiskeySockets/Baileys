@@ -25,6 +25,7 @@ import { senderKeyFromGo, senderKeyToGo, sessionFromGo, sessionToGo } from './re
 
 /** The account whose keys are read or written. */
 export type KeyOwner = OwnDevice & {
+	dialect: Sql['dialect']
 	creds: SignalCreds
 	/** Its LID as in `creds.me`. */
 	lid?: string
@@ -702,6 +703,16 @@ const secretId = (parts: string[]) => parts.map(escapeIdPart).join('_')
 
 type SecretExtras = Omit<MessageSecretRecord, 'secret'>
 
+const secretConflict = 'ON CONFLICT (our_jid, chat_jid, sender_jid, message_id) DO UPDATE SET key = excluded.key'
+const saveSecretWithExtras =
+	'WITH saved AS (INSERT INTO whatsmeow_message_secrets (our_jid, chat_jid, sender_jid, message_id, key) ' +
+	'SELECT ?, ?, ?, ?, ? FROM baileys_sql_accounts WHERE id = ? AND owner = ? FOR UPDATE ' +
+	secretConflict +
+	' RETURNING our_jid) ' +
+	'INSERT INTO baileys_sql_keys (our_jid, type, id, value) ' +
+	"SELECT our_jid, 'message-secret', ?, ? FROM saved " +
+	'ON CONFLICT (our_jid, type, id) DO UPDATE SET value = excluded.value RETURNING 1'
+
 const messageSecret: KeyTable<'message-secret'> = {
 	read: async (sql, owner, ids) => {
 		const found: Found<'message-secret'> = new Map()
@@ -779,7 +790,7 @@ const messageSecret: KeyTable<'message-secret'> = {
 		}
 
 		const saveOwn = encodeOwn('message-secret', own)
-		return async sql => {
+		const save: Save = async sql => {
 			if (removed.length) {
 				// what is deleted must not be found under the other JID later
 				const others = await otherJids(
@@ -811,10 +822,23 @@ const messageSecret: KeyTable<'message-secret'> = {
 				'whatsmeow_message_secrets',
 				['our_jid', 'chat_jid', 'sender_jid', 'message_id', 'key'],
 				saved,
-				'ON CONFLICT (our_jid, chat_jid, sender_jid, message_id) DO UPDATE SET key = excluded.key'
+				secretConflict
 			)
 			await saveOwn(sql, jid)
 		}
+
+		// Postgres can feed the JID returned by the first insert straight into the second one.
+		// A lost account returns no JID, so neither half of the record is written.
+		if (owner.dialect === 'postgres' && saved.length === 1 && own.length === 1 && own[0]![1]) {
+			const [messageId, extras] = own[0]!
+			const text = JSON.stringify(extras, BufferJSON.replacer)
+			save.owned = async (sql, id, token) => {
+				const rows = await sql.all(saveSecretWithExtras, [...saved[0]!, id, token, messageId, text])
+				return rows.length === 1
+			}
+		}
+
+		return save
 	},
 	listIds: listBoth(
 		async (sql, { jid }, after) => {
