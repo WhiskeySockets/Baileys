@@ -1229,7 +1229,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 	}
 
-	/** delivers a collection as one batch when its sync isn't buffered */
+	/** delivers a collection as one batch */
 	const emitAppStateBatch = ev.createBufferedFunction(emitAppStateMutations)
 
 	const appStateQuery = async (collection: BinaryNode) => {
