@@ -232,6 +232,37 @@ describe('offline catch-up batches', () => {
 		}
 	})
 
+	it('waits only once for a handler that never ends', async () => {
+		const { ws, batchRequests, teardown } = await setup()
+		const deliver = async (frames: BinaryNode[], backlog: number) => {
+			nextFrames = frames
+			ws.emit('message', Buffer.alloc(0))
+			ws.emit('offline-backlog', backlog)
+			await jest.advanceTimersByTimeAsync(150)
+		}
+
+		try {
+			jest.useFakeTimers()
+			await deliver([offlinePreview], 0)
+			await deliver(offlineBatch(BATCH_SIZE), 300)
+			expect(await batchRequests()).toBe(1)
+			await jest.advanceTimersByTimeAsync(10_000)
+			expect(await batchRequests()).toBe(2)
+
+			await deliver(offlineBatch(BATCH_SIZE, BATCH_SIZE), 500)
+			await deliver(offlineBatch(BATCH_SIZE, 2 * BATCH_SIZE), 700)
+			expect(await batchRequests()).toBe(4)
+
+			// it goes on, so the limit counts again
+			ws.emit('offline-backlog', 699)
+			await deliver(offlineBatch(BATCH_SIZE, 3 * BATCH_SIZE), 899)
+			expect(await batchRequests()).toBe(4)
+		} finally {
+			jest.useRealTimers()
+			await teardown()
+		}
+	})
+
 	it('does not ask after the end of the catch-up when the backlog gets smaller', async () => {
 		const { ws, receive, batchRequests, teardown } = await setup()
 		try {

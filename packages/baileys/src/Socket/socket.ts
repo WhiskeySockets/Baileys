@@ -814,6 +814,8 @@ export const makeSocket = (config: SocketConfig) => {
 	let offlineBacklog = 0
 	/** set while the next batch waits for the backlog to get smaller */
 	let offlineBacklogTimer: NodeJS.Timeout | undefined
+	/** true once none of them was handled for {@link OFFLINE_BACKLOG_STALL_MS}, until one is */
+	let isOfflineBacklogStuck = false
 	/** set while the end of the catch-up waits for stanzas that are not handled yet */
 	let offlineEndTimer: NodeJS.Timeout | undefined
 	let hasReportedOfflineEnd = false
@@ -2125,9 +2127,10 @@ export const makeSocket = (config: SocketConfig) => {
 					return
 				}
 
-				if (offlineBacklog > MAX_OFFLINE_BACKLOG) {
+				if (offlineBacklog > MAX_OFFLINE_BACKLOG && !isOfflineBacklogStuck) {
 					offlineBacklogTimer = setTimeout(() => {
 						logger.warn({ waiting: offlineBacklog }, 'offline stanzas take long, requesting next offline batch anyway')
+						isOfflineBacklogStuck = true
 						void requestOfflineBatch()
 					}, OFFLINE_BACKLOG_STALL_MS)
 					return
@@ -2143,6 +2146,7 @@ export const makeSocket = (config: SocketConfig) => {
 	ws.on('offline-backlog', (size: number) => {
 		const hasShrunk = size < offlineBacklog
 		offlineBacklog = size
+		if (hasShrunk) isOfflineBacklogStuck = false
 		if (offlineEndTimer && !size) reportOfflineEnd()
 		if (!offlineBacklogTimer) {
 			return
