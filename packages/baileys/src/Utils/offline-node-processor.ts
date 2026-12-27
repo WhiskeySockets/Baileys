@@ -17,7 +17,7 @@ export type OfflineNodeProcessorDeps = {
 	yieldToEventLoop: () => Promise<void>
 	/** Hands the messages of the nodes handled so far to the app. Called after every {@link EVENTS_BATCH_SIZE} nodes. */
 	releaseEvents?: () => void
-	/** told how many nodes wait, whenever that changes */
+	/** told how many nodes wait, without live ones, whenever that changes. 0 comes after the last one was handled. */
 	onBacklogChange?: (size: number) => void
 }
 
@@ -51,9 +51,11 @@ export function makeOfflineNodeProcessor(
 	let processedInTurn = 0
 	let workedMs = 0
 
+	const tellBacklog = () => deps.onBacklogChange?.(nodes.filter(({ work }) => !work).length)
+
 	const enqueue = (type: MessageType, node: BinaryNode) => {
 		nodes.push({ type, node })
-		deps.onBacklogChange?.(nodes.length)
+		tellBacklog()
 		start()
 	}
 
@@ -100,7 +102,7 @@ export function makeOfflineNodeProcessor(
 						}
 					}
 
-					deps.onBacklogChange?.(nodes.length)
+					tellBacklog()
 
 					processedInTurn++
 					workedMs += performance.now() - startedAt
@@ -127,7 +129,7 @@ export function makeOfflineNodeProcessor(
 		nodes = nodes.filter(({ node, work }) => !work && isKept(node))
 		processedSinceRelease = 0
 		live.forEach(runNow)
-		deps.onBacklogChange?.(nodes.length)
+		tellBacklog()
 	}
 
 	/** Handles a live node without its turn */
@@ -137,8 +139,8 @@ export function makeOfflineNodeProcessor(
 	}
 
 	/**
-	 * Puts a live node behind the last older one that is not handled yet. It waits {@link MAX_WAIT_MS} at the latest, and
-	 * not after the end of the connection.
+	 * Puts a live node at the end of the queue if an older one is not handled yet, so it holds up none that waited. It
+	 * waits {@link MAX_WAIT_MS} at the latest, and not after the end of the connection.
 	 *
 	 * @returns `false` if there is no older one, then nothing happens
 	 */
@@ -149,16 +151,14 @@ export function makeOfflineNodeProcessor(
 		work: () => Promise<void>
 	) => {
 		if (!isProcessing && !nodes.length) return false
-		let place = nodes.length
-		while (place && !isOlder(nodes[place - 1]!.type, nodes[place - 1]!.node)) place--
-		if (!place && !(current && isOlder(current.type, current.node))) return false
+		if (![current, ...nodes].some(other => other && isOlder(other.type, other.node))) return false
 
 		const live: OfflineNode = { type, node, work }
 		live.timer = setTimeout(() => {
 			nodes = nodes.filter(other => other !== live)
 			runNow(live)
 		}, MAX_WAIT_MS)
-		nodes.splice(place, 0, live)
+		nodes.push(live)
 		return true
 	}
 

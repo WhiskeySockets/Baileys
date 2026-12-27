@@ -299,6 +299,35 @@ describe('messages that waited for a reconnect', () => {
 		}
 	)
 
+	it('are all there before the app hears that it is up to date, and live ones do not put that off', async () => {
+		const { sock, ws, decrypted, receive, receiveLive, teardown } = await setup(1)
+		const seen: string[] = []
+		sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
+		sock.ev.on('connection.update', update => update.receivedPendingNotifications && seen.push('all received'))
+		// the live ones are not done before the test is
+		let letGo = () => {}
+
+		const isOver = new Promise<void>(resolve => (letGo = resolve))
+		const { decryptMessage } = sock.signalRepository
+		sock.signalRepository.decryptMessage = async args => {
+			if (Number(Buffer.from(args.ciphertext).toString().slice(2)) >= 300) await isOver
+			return decryptMessage(args)
+		}
+
+		try {
+			receive(300)
+			await until(() => decrypted.length > 20)
+			ws.emit('CB:ib,,offline', { tag: 'ib', attrs: {}, content: [{ tag: 'offline', attrs: { count: '300' } }] })
+			for (let i = 300; i < 310; i++) receiveLive(i)
+			expect(decrypted.length).toBeLessThan(300)
+			await until(() => seen.includes('all received'))
+			expect(seen).toEqual([...Array.from({ length: 300 }, (_, i) => `ID${i}`), 'all received'])
+		} finally {
+			letGo()
+			await teardown()
+		}
+	})
+
 	it.each(['drops', 'is ended'])(
 		'and live ones behind them are left to the server when the connection %s',
 		async how => {

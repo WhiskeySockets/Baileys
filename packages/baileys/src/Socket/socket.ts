@@ -814,6 +814,9 @@ export const makeSocket = (config: SocketConfig) => {
 	let offlineBacklog = 0
 	/** set while the next batch waits for the backlog to get smaller */
 	let offlineBacklogTimer: NodeJS.Timeout | undefined
+	/** set while the end of the catch-up waits for stanzas that are not handled yet */
+	let offlineEndTimer: NodeJS.Timeout | undefined
+	let hasReportedOfflineEnd = false
 	/** true once the current connection has ended (or before the first one starts) */
 	let closed = !autoConnect
 	let status: SocketStatus = 'idle'
@@ -1260,6 +1263,7 @@ export const makeSocket = (config: SocketConfig) => {
 		closed = false
 		status = 'connecting'
 		lastDateRecv = undefined
+		hasReportedOfflineEnd = false
 		const generation = ++connectionGeneration
 		// not when the last connection ended: its remaining downloads still use its host
 		mediaHost = DEF_MEDIA_HOST
@@ -2102,6 +2106,8 @@ export const makeSocket = (config: SocketConfig) => {
 		offlineBatchTimer = undefined
 		clearTimeout(offlineBacklogTimer)
 		offlineBacklogTimer = undefined
+		clearTimeout(offlineEndTimer)
+		offlineEndTimer = undefined
 	}
 
 	/** asks for the next batch once a stanza of the offline catch-up has arrived, see {@link requestOfflineBatch} */
@@ -2137,6 +2143,7 @@ export const makeSocket = (config: SocketConfig) => {
 	ws.on('offline-backlog', (size: number) => {
 		const hasShrunk = size < offlineBacklog
 		offlineBacklog = size
+		if (offlineEndTimer && !size) reportOfflineEnd()
 		if (!offlineBacklogTimer) {
 			return
 		}
@@ -2169,20 +2176,38 @@ export const makeSocket = (config: SocketConfig) => {
 		startConnection()
 	}
 
-	// called when all offline notifs are handled
+	/** tells the app that it is up to date, once per connection */
+	const reportOfflineEnd = () => {
+		clearTimeout(offlineEndTimer)
+		offlineEndTimer = undefined
+		if (hasReportedOfflineEnd) return
+		hasReportedOfflineEnd = true
+		if (didStartBuffer) {
+			releaseBufferedEvents()
+			logger.trace('flushed events for initial buffer')
+		}
+
+		try {
+			ev.emit('connection.update', { receivedPendingNotifications: true })
+		} catch (error) {
+			onUnexpectedError(error as Error, 'reporting the end of the offline catch-up')
+		}
+	}
+
+	// called when the server has sent all offline notifs
 	ws.on('CB:ib,,offline', (node: BinaryNode) => {
 		stopOfflineCatchUp()
 		const child = getBinaryNodeChild(node, 'offline')
 		const offlineNotifs = +(child?.attrs.count || 0)
 
 		logger.info(`handled ${offlineNotifs} offline messages/notifications`)
-		if (didStartBuffer) {
-			didStartBuffer = false
-			ev.flush()
-			logger.trace('flushed events for initial buffer')
+		// Like WA Web, wait until those that are here have been handled, but not for a handler that never ends.
+		// The first sync of a new login has to be ready before its history comes, so it doesn't wait.
+		if (offlineBacklog && creds.accountSyncCounter) {
+			offlineEndTimer = setTimeout(reportOfflineEnd, OFFLINE_BACKLOG_STALL_MS)
+		} else {
+			reportOfflineEnd()
 		}
-
-		ev.emit('connection.update', { receivedPendingNotifications: true })
 	})
 
 	// update credentials when required

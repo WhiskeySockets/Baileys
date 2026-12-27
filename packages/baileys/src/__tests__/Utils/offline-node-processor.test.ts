@@ -554,7 +554,7 @@ describe('makeOfflineNodeProcessor', () => {
 				yieldToEventLoop: flush
 			})
 
-		it('handles live nodes right behind the last older one, one at a time, also when handlers throw', async () => {
+		it('handles live nodes after all older ones, one at a time, also when handlers throw', async () => {
 			const done: string[] = []
 			const processor = makeProcessor(async ({ attrs }) => {
 				await flush()
@@ -572,7 +572,7 @@ describe('makeOfflineNodeProcessor', () => {
 			expect(live('A', 'live 2', 0)).toBe(true)
 			expect(live('C', 'live 3', 0)).toBe(false)
 			await new Promise(resolve => setTimeout(resolve, 30))
-			expect(done).toEqual(['A', 'A', 'live 1', 'live 2', 'B'])
+			expect(done).toEqual(['A', 'A', 'B', 'live 1', 'live 2'])
 			expect(live('A', 'live 4', 0)).toBe(false)
 		})
 

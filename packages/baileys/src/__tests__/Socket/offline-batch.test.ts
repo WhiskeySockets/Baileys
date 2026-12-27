@@ -92,9 +92,14 @@ const encodedBatchRequest = Buffer.from(
 )
 const looksLikeBatchRequest = (data: Uint8Array) => encodedBatchRequest.equals(Buffer.from(data))
 
-const setup = async (logger = DEFAULT_CONNECTION_CONFIG.logger) => {
+const setup = async (
+	logger = DEFAULT_CONNECTION_CONFIG.logger,
+	{ accountSyncCounter = 0, autoConnect = true } = {}
+) => {
 	const { state, clear } = await makeSession()
-	const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, logger })
+	state.creds.accountSyncCounter = accountSyncCounter
+	if (!autoConnect) state.creds.me = { id: '15550000001:1@s.whatsapp.net' }
+	const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, logger, autoConnect })
 	const ws = sock.ws as unknown as FakeSocketClient
 	const receive = async (frames: BinaryNode[], wait?: number) => {
 		nextFrames = frames
@@ -115,6 +120,7 @@ const setup = async (logger = DEFAULT_CONNECTION_CONFIG.logger) => {
 	}
 
 	return {
+		sock,
 		ws,
 		receive,
 		batchRequests,
@@ -277,6 +283,111 @@ describe('offline catch-up batches', () => {
 			jest.useRealTimers()
 			await teardown()
 		}
+	})
+
+	describe('the end of the catch-up', () => {
+		const setupEnd = async (accountSyncCounter = 1) => {
+			const { sock, ws, teardown } = await setup(undefined, { accountSyncCounter, autoConnect: false })
+			const reports: boolean[] = []
+			sock.ev.on('connection.update', ({ receivedPendingNotifications: isDone }) => {
+				if (isDone !== undefined) reports.push(isDone)
+			})
+			const connect = async () => {
+				sock.connect().catch(() => {})
+				await settle(20)
+			}
+
+			await connect()
+			const end = () => ws.emit('CB:ib,,offline', offlineEnd)
+			return { sock, ws, reports, connect, end, teardown: () => (jest.useRealTimers(), teardown()) }
+		}
+
+		it.each([
+			['when nothing waits', 0, 1],
+			['during the first sync of a new login', 5, 0]
+		])('is reported at once %s', async (_name, backlog, accountSyncCounter) => {
+			const { ws, reports, end, teardown } = await setupEnd(accountSyncCounter)
+			try {
+				ws.emit('offline-backlog', backlog)
+				end()
+				expect(reports).toEqual([false, true])
+			} finally {
+				await teardown()
+			}
+		})
+
+		it('is reported once per connection, after the stanzas that wait', async () => {
+			const { sock, ws, reports, connect, end, teardown } = await setupEnd()
+			try {
+				ws.emit('offline-backlog', 2)
+				end()
+				ws.emit('offline-backlog', 1)
+				expect(reports).toEqual([false])
+				ws.emit('offline-backlog', 0)
+				expect(reports).toEqual([false, true])
+				end()
+				ws.emit('offline-backlog', 1)
+				ws.emit('offline-backlog', 0)
+				expect(reports).toEqual([false, true])
+
+				await sock.disconnect()
+				await connect()
+				end()
+				expect(reports).toEqual([false, true, false, true])
+			} finally {
+				await teardown()
+			}
+		})
+
+		it('waits ten seconds at most, also when some stanzas are handled meanwhile', async () => {
+			const { ws, reports, end, teardown } = await setupEnd()
+			try {
+				jest.useFakeTimers()
+				ws.emit('offline-backlog', 3)
+				end()
+				jest.advanceTimersByTime(9_000)
+				ws.emit('offline-backlog', 2)
+				jest.advanceTimersByTime(999)
+				expect(reports).toEqual([false])
+				jest.advanceTimersByTime(1)
+				expect(reports).toEqual([false, true])
+				ws.emit('offline-backlog', 0)
+				expect(reports).toEqual([false, true])
+			} finally {
+				await teardown()
+			}
+		})
+
+		it('is not reported after the connection has ended', async () => {
+			const { ws, reports, end, teardown } = await setupEnd()
+			try {
+				jest.useFakeTimers()
+				ws.emit('offline-backlog', 3)
+				end()
+				ws.emit('close')
+				ws.emit('offline-backlog', 0)
+				jest.advanceTimersByTime(20_000)
+				expect(reports).toEqual([false])
+			} finally {
+				await teardown()
+			}
+		})
+
+		it('is reported also when a listener throws', async () => {
+			const { sock, ws, reports, end, teardown } = await setupEnd()
+			try {
+				sock.ev.on('messages.upsert', () => {
+					throw new Error('from the app')
+				})
+				sock.ev.emit('messages.upsert', { messages: [{ key: { id: 'A' } }], type: 'append' })
+				ws.emit('offline-backlog', 1)
+				end()
+				ws.emit('offline-backlog', 0)
+				expect(reports).toEqual([false, true])
+			} finally {
+				await teardown()
+			}
+		})
 	})
 
 	it('stops requesting batches when the catch-up ends', async () => {
