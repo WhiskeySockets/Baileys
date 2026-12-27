@@ -702,7 +702,7 @@ describe('makeOfflineNodeProcessor', () => {
 			}
 		})
 
-		it('does not wait for good when a handler of the last connection never ends', () => {
+		it.each([1, 2])('does not wait for good when a handler never ends that began %i connections ago', connections => {
 			jest.useFakeTimers()
 			try {
 				const work = jest.fn(async () => {})
@@ -711,9 +711,12 @@ describe('makeOfflineNodeProcessor', () => {
 					onUnexpectedError: mockOnUnexpectedError,
 					yieldToEventLoop: async () => {}
 				})
-				processor.enqueue('message', node('B'))
-				processor.clear(() => false)
 				processor.enqueue('message', node('A'))
+				for (let i = 0; i < connections; i++) {
+					processor.clear(() => false)
+					processor.enqueue('message', node('A'))
+				}
+
 				processor.enqueueBehind(isIn('A'), 'message', node('A'), work)
 				jest.advanceTimersByTime(10_000)
 				expect(work).toHaveBeenCalledTimes(1)
