@@ -9,7 +9,12 @@ export type { PostgresClient, PostgresPool }
 export interface AuthStoreState {
 	/** Pass this to `makeWASocket()` as `auth`. After that, only change keys through `sock.authState.keys`. */
 	state: AuthenticationState
-	/** Saves the credentials. Call it on every `creds.update`. */
+	/**
+	 * Saves the credentials. Call it on every `creds.update`. If Postgres can't be reached, it tries again for a few
+	 * seconds.
+	 *
+	 * @throws an error of the database. Handle it: an event listener that rejects ends the process
+	 */
 	saveCreds(): Promise<void>
 	/**
 	 * Closes this state, not the database. From then on it refuses every call. The promise resolves once every save that
@@ -113,7 +118,15 @@ export async function openAuthStore(opts: AuthStoreOptions): Promise<AuthStore> 
 		import('./auth-store/store')
 	])
 	const logger = opts.logger ?? defaultLogger.child({ class: 'baileys' })
-	if ('postgres' in opts) return makeAuthStore(openPostgresDatabase(opts.postgres), logger)
+	if ('postgres' in opts) {
+		const database = openPostgresDatabase(opts.postgres, logger)
+		try {
+			return await makeAuthStore(database, logger)
+		} catch (error) {
+			await database.close()
+			throw error
+		}
+	}
 
 	const { dbPath, driver } = opts
 	if (dbPath !== ':memory:') assertFilePath(dbPath)

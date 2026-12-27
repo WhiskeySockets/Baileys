@@ -10,6 +10,7 @@ import {
 	type SignalKeyStore
 } from '../../Types'
 import { initAuthCreds } from '../auth-utils'
+import { delay } from '../generics'
 import { makeLockManager } from '../lock-manager'
 import type { ILogger } from '../logger'
 import type { AuthStore, AuthStoreState } from '../open-auth-store'
@@ -67,6 +68,9 @@ type Handle = {
 
 /** In the row instead of a token when an account was closed with everything saved, or never opened. */
 const RELEASED = ''
+
+/** How long to wait before the credentials are saved again when the database could not be reached. */
+const CREDS_RETRIES_MS = [250, 1000, 3000]
 
 const replacedError = (reason: string) => new Boom(reason, { statusCode: DisconnectReason.connectionReplaced })
 
@@ -403,7 +407,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		}
 	}
 
-	const saveCreds = async (handle: Handle) => {
+	const saveCreds = async (handle: Handle, attempt = 0): Promise<void> => {
 		assertStoreOpen()
 		if (handle.closed) throw handle.closed
 		if (handle.isReadOnly) throw readOnlyError()
@@ -421,7 +425,12 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			// Apps pass this function to an event and handle no errors there, so a rejection would end the process. The
 			// socket has the error already, and closes with it.
 			if (error === handle.claim.error && handle.claim.onReplaced) return
-			throw error
+			const pause = CREDS_RETRIES_MS[attempt]
+			if (pause === undefined || !db.isTemporary?.(error)) throw error
+			logger.warn({ err: error }, 'could not save the credentials, trying again')
+			await delay(pause)
+			// with what they are by then, as a later save can have worked meanwhile
+			return saveCreds(handle, attempt + 1)
 		}
 	}
 

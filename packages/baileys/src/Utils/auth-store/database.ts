@@ -1,3 +1,4 @@
+import type { ILogger } from '../logger'
 import { isInTransaction, type SqliteConnection, type SqliteStatement } from '../use-sqlite-auth-state'
 
 export type SqlValue = string | number | boolean | Uint8Array | null
@@ -21,6 +22,8 @@ export interface SqlDatabase {
 	read<T>(work: (sql: Sql) => Promise<T>): Promise<T>
 	/** Saves everything `work` does, or nothing if it throws. After a deadlock, `work` runs again. */
 	transaction<T>(work: (sql: Sql) => Promise<T>): Promise<T>
+	/** Whether the same work can succeed a moment after this error. Never, if it's missing. */
+	isTemporary?(error: unknown): boolean
 	close(): Promise<void>
 }
 
@@ -40,6 +43,10 @@ export interface PostgresClient {
 export interface PostgresPool {
 	/** Takes a connection out of the pool. */
 	connect(): Promise<PostgresClient>
+	/** Listens for the loss of a connection that nobody uses. Without a listener, `pg` lets it end the process. */
+	on?(event: 'error', listener: (error: Error) => void): unknown
+	/** Stops listening. */
+	removeListener?(event: 'error', listener: (error: Error) => void): unknown
 }
 
 const insertInto = (table: string, columns: readonly string[]) => `INSERT INTO ${table} (${columns.join(', ')}) VALUES `
@@ -122,6 +129,16 @@ const withoutValues = (error: unknown): unknown => {
 	return Object.assign(new Error(`Postgres refused a statement (${String(code)}${place && `, ${place}`})`), { code })
 }
 
+/** Classes of errors that say nothing about the statement: connection, resources, a lock timeout, a stopped server. */
+const TEMPORARY = /^(08|40|53|55|57)/
+
+/** Whether the same work can succeed a moment later. `pg` has no code for a connection that is cut or takes too long. */
+const isTemporary = (error: unknown) => {
+	const { code, message } = error as { code?: unknown; message?: unknown }
+	if (typeof code !== 'string') return /connection|timeout/i.test(String(message))
+	return code.startsWith('E') || TEMPORARY.test(code)
+}
+
 /** What Postgres answers to one of two transactions that wait for each other. */
 const DEADLOCK = '40P01'
 
@@ -131,7 +148,12 @@ const MAX_ATTEMPTS = 5
 /** Postgres takes at most 65535 parameters in a statement. */
 const MAX_ROWS_PER_INSERT = 1000
 
-export const openPostgresDatabase = (pool: PostgresPool): SqlDatabase => {
+export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger): SqlDatabase => {
+	// the pool has dropped it by then, and the next call gets a new one
+	const onIdleLost = ({ message, code }: Error & { code?: unknown }) =>
+		// not the error itself: `pg` adds the connection to it, with the password
+		logger.warn({ message, code }, 'lost an idle connection to Postgres')
+	pool.on?.('error', onIdleLost)
 	const texts = new Map<string, string>()
 	const numbered = (text: string) => {
 		let count = 0
@@ -204,7 +226,8 @@ export const openPostgresDatabase = (pool: PostgresPool): SqlDatabase => {
 				}
 			}
 		},
+		isTemporary,
 		// the app made the pool and closes it
-		close: async () => {}
+		close: async () => void pool.removeListener?.('error', onIdleLost)
 	}
 }
