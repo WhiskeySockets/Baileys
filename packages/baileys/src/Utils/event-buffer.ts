@@ -165,7 +165,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	let bufferGeneration = 0
 	// whether `buffer()` was called from outside, so only a flush from outside or the time limit ends the buffer
 	let isHeld = false
-	let lastFlush = 0
+	let lastSent = 0
 	const MAX_HISTORY_CACHE_SIZE = 10000 // Limit the history cache size to prevent memory bloat
 	const BUFFER_TIMEOUT_MS = 30000 // 30 seconds
 	const FLUSH_INTERVAL_MS = 100 // how often buffered functions send their events at most
@@ -209,7 +209,6 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		bufferCount = 0
 		bufferGeneration++
 		isHeld = false
-		lastFlush = Date.now()
 
 		// Clear timeout
 		if (bufferTimeout) {
@@ -252,7 +251,11 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		absorbedMessageChanges = new Map()
 		recoveredMessages = new Map()
 
-		if (Object.keys(consolidatedData).length) {
+		const hasMergedEvents = Object.keys(consolidatedData).length > 0
+		// a flush without events is no reason for the next ones to wait
+		if (hasMergedEvents || pendingSingleEvents.length) lastSent = Date.now()
+
+		if (hasMergedEvents) {
 			ev.emit('event', consolidatedData)
 		}
 
@@ -434,7 +437,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					// Only schedule ONE timeout, not 10,000
 					if (isDue && !flushPendingTimeout) {
 						// at once after a quiet time, or together with what else comes when events were sent just before
-						const wait = lastFlush + FLUSH_INTERVAL_MS - Date.now()
+						const wait = lastSent + FLUSH_INTERVAL_MS - Date.now()
 						// the clock can be set back
 						flushPendingTimeout = setTimeout(flush, Math.min(Math.max(wait, 0), FLUSH_INTERVAL_MS))
 					}
