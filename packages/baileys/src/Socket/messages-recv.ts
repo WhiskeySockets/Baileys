@@ -3360,6 +3360,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const isConnectionOverFor = (arrival: ReturnType<typeof getArrival>) =>
 		isConnectionOver || arrival.connection !== endedConnections
 
+	/** The end of the connection waits for a message until the returned function is called */
+	const holdConnectionEnd = () => {
+		const message = Symbol()
+		openMessages.add(message)
+		return () => {
+			if (openMessages.delete(message) && !openMessages.size) onMessagesDone?.()
+		}
+	}
+
 	/**
 	 * Processes a message when it's the turn of its chat. If its connection has ended by then, it is left alone, and
 	 * the server sends it again: it was neither decrypted nor answered. WA Web does the same when another tab takes
@@ -3378,12 +3387,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				return
 			}
 
-			const message = Symbol()
-			const release = () => {
-				if (openMessages.delete(message) && !openMessages.size) onMessagesDone?.()
-			}
-
-			openMessages.add(message)
+			const release = holdConnectionEnd()
 			try {
 				await work(release)
 			} finally {
@@ -4169,10 +4173,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			isMessage(olderType) && chatOf(older) === chatOf(node)
 		const run = () => processNodeWithBuffer(node, identifier, exec)
 		const runLater = async () => {
-			// when it waited until the end of its connection, the app can be closing its store by now
 			const arrival = getArrival(node)
-			if (isConnectionOverFor(arrival) && (await isLeftToServer(from, arrival))) return
-			await run()
+			if (!isConnectionOverFor(arrival)) return run()
+			// it waited until the end of its connection, and the app can close its store once it hears of that
+			const release = holdConnectionEnd()
+			try {
+				if (!(await isLeftToServer(from, arrival))) await run()
+			} finally {
+				release()
+			}
 		}
 
 		if (!isMessage(type) || !offlineNodeProcessor.enqueueBehind(isOlder, type, node, runLater)) {

@@ -676,12 +676,47 @@ describe('messages that waited for a reconnect', () => {
 			ws.emit('CB:failure', { tag: 'failure', attrs: { reason: String(reason) } } satisfies BinaryNode)
 			await new Promise(resolve => setTimeout(resolve, 20))
 			letGo()
-			await until(() => isClosed)
+			await until(() => isClosed && seen.length >= expected.length && written.length >= mappings.length)
+			// nothing more comes after that
 			await new Promise(resolve => setTimeout(resolve, 20))
 			expect(seen).toEqual(expected)
 			expect(written).toEqual(mappings)
 		} finally {
 			letGo()
+			await teardown()
+		}
+	})
+
+	it('hold up a live one, which reaches the app before it hears of the logout', async () => {
+		const { sock, ws, teardown } = await setup(1)
+		const seen: string[] = []
+		sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
+		sock.ev.on('connection.update', ({ connection }) => connection === 'close' && seen.push('close'))
+		const { decryptMessage, lidMapping } = sock.signalRepository
+		sock.signalRepository.decryptMessage = async args => {
+			await new Promise(resolve => setTimeout(resolve, 20))
+			return decryptMessage(args)
+		}
+
+		// the older one doesn't get to its turn
+		const store = jest.fn(() => new Promise<void>(() => {}))
+		lidMapping.storeLIDPNMappings = store
+		sock.signalRepository.migrateSession = async () => ({ migrated: 0, skipped: 0, total: 0 })
+		const emit = (id: string, attrs: Record<string, string>) => {
+			const content = [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: Buffer.from(id) }]
+			const all = { id, from: '99900002@lid', type: 'text', t: '1700000000', ...attrs }
+			ws.emit('CB:message', { tag: 'message', attrs: all, content } satisfies BinaryNode)
+		}
+
+		try {
+			emit('OLDER', { offline: '0', sender_pn: '15550000002@s.whatsapp.net' })
+			await until(() => store.mock.calls.length > 0)
+			emit('LIVE', {})
+			await new Promise(resolve => setImmediate(resolve))
+			ws.emit('CB:failure', { tag: 'failure', attrs: { reason: '401' } } satisfies BinaryNode)
+			await until(() => seen.length >= 2)
+			expect(seen).toEqual(['LIVE', 'close'])
+		} finally {
 			await teardown()
 		}
 	})
