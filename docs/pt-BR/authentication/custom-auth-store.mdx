@@ -1,0 +1,161 @@
+---
+title: "Store de sessão próprio"
+description: "Guarde sessões em Postgres, MySQL ou em qualquer banco que várias máquinas compartilham."
+---
+
+Escreva o seu próprio store quando várias máquinas compartilham as sessões, ou quando elas precisam ficar no banco que você já usa. Se um número fica em uma máquina só, o [`useSqliteAuthState`](/pt-BR/authentication/session-management#sessões-em-sqlite) já faz tudo isto.
+
+Uma sessão tem duas partes, e as duas precisam ser salvas e restauradas juntas. Perder qualquer uma quebra a sessão:
+
+```typescript
+type AuthenticationState = {
+  creds: AuthenticationCreds // your account identity and registration info
+  keys: SignalKeyStore // Signal Protocol session keys
+}
+```
+
+## Exemplo
+
+Este store funciona com qualquer banco que tenha transações:
+
+```typescript
+import {
+  BufferJSON,
+  initAuthCreds,
+  proto,
+  type AuthenticationCreds,
+  type AuthenticationState,
+  type SignalDataTypeMap,
+} from 'baileys'
+
+/** the calls your database client has to offer */
+interface Db {
+  /** resolves with undefined when there is no such row */
+  read(type: string, id: string): Promise<string | undefined>
+  /** writes every row in one transaction, and deletes the rows whose value is null */
+  write(rows: { type: string; id: string; value: string | null }[]): Promise<void>
+  ids(type: string): Promise<string[]>
+}
+
+export async function useDbAuthState(db: Db) {
+  const saved = await db.read('creds', 'creds')
+  const creds: AuthenticationCreds = saved ? JSON.parse(saved, BufferJSON.reviver) : initAuthCreds()
+
+  const state: AuthenticationState = {
+    creds,
+    keys: {
+      async get(type, ids) {
+        const found: { [id: string]: SignalDataTypeMap[typeof type] } = {}
+        await Promise.all(
+          ids.map(async id => {
+            const raw = await db.read(type, id)
+            if (!raw) return
+            let value = JSON.parse(raw, BufferJSON.reviver)
+            if (type === 'app-state-sync-key') {
+              value = proto.Message.AppStateSyncKeyData.fromObject(value)
+            }
+            found[id] = value
+          })
+        )
+        return found
+      },
+      async set(data) {
+        const rows: { type: string; id: string; value: string | null }[] = []
+        for (const [type, entries] of Object.entries(data)) {
+          for (const [id, value] of Object.entries(entries ?? {})) {
+            rows.push({ type, id, value: value ? JSON.stringify(value, BufferJSON.replacer) : null })
+          }
+        }
+        await db.write(rows)
+      },
+      async *listIds(type) {
+        yield* await db.ids(type)
+      },
+    },
+  }
+
+  const saveCreds = () =>
+    db.write([{ type: 'creds', id: 'creds', value: JSON.stringify(creds, BufferJSON.replacer) }])
+
+  return { state, saveCreds }
+}
+```
+
+Use-o como os stores incluídos. O cache economiza leituras no banco:
+
+```typescript
+import makeWASocket, { makeCacheableSignalKeyStore } from 'baileys'
+
+const { state, saveCreds } = await useDbAuthState(db)
+
+const sock = makeWASocket({
+  auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys) },
+  autoConnect: false,
+})
+
+sock.ev.on('creds.update', saveCreds)
+await sock.connect()
+```
+
+## O que o seu store precisa fazer
+
+- **Comece com `initAuthCreds()`** quando ainda não há nada salvo.
+- **Use `BufferJSON`.** JSON puro danifica as chaves binárias. Passe `BufferJSON.replacer` para `JSON.stringify` e `BufferJSON.reviver` para `JSON.parse`.
+- **Converta os valores de `app-state-sync-key`** com `proto.Message.AppStateSyncKeyData.fromObject`, ou o app state não pode ser decifrado.
+- **Grave cada chamada de `set` em uma transação.** Apague as entradas que são `null` e resolva só quando tudo estiver salvo. Senão, as mensagens falham ao enviar ou decifrar depois de um reinício.
+- **Aceite todos os tipos de chave** da tabela abaixo, inclusive `message-secret`. Um store que rejeita um tipo faz o Baileys registrar um aviso e perder esses dados.
+- **Implemente `listIds`.** O Baileys precisa dele para apagar os segredos das mensagens de uma conversa que você limpa ou apaga.
+
+## Interface do store
+
+```typescript
+type SignalKeyStore = {
+  get<T extends keyof SignalDataTypeMap>(
+    type: T,
+    ids: string[]
+  ): Awaitable<{ [id: string]: SignalDataTypeMap[T] }>
+  set(data: SignalDataSet): Awaitable<void>
+  clear?(): Awaitable<void>
+  list?<T extends keyof SignalDataTypeMap>(
+    type: T
+  ): AsyncIterable<readonly [id: string, value: SignalDataTypeMap[T]]>
+  listIds?<T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string>
+}
+```
+
+`Awaitable<T>` significa um valor ou uma promise. `list` só é necessário para [mover sessões](/pt-BR/authentication/session-management#mover-uma-sessão-para-outro-store) para fora do store.
+
+## Tipos de chave
+
+Se você usa uma tabela ou coleção por tipo, precisa de uma para cada:
+
+| Tipo de chave | O que guarda |
+|---|---|
+| `pre-key`, `session`, `identity-key` | Chaves e sessões Signal de conversas diretas |
+| `sender-key`, `sender-key-memory` | Chaves Signal de grupos, e quem já tem a sua |
+| `app-state-sync-key`, `app-state-sync-version` | Chaves e progresso do [app state](/pt-BR/concepts/app-state) |
+| `lid-mapping` | Qual número de telefone pertence a qual LID |
+| `device-list` | Os dispositivos dos seus contatos |
+| `tctoken` | Tokens de privacidade dos seus contatos |
+| `message-secret` | Segredos que decifram votos em enquetes, edições e outros complementos. Veja [Segredos das mensagens](/pt-BR/concepts/message-delivery#segredos-das-mensagens). |
+
+## Alterar chaves por conta própria
+
+O Baileys adiciona transações em cima do seu store. Se você lê e grava chaves por `sock.authState.keys`, use `transactWith` e informe os registros que vai tocar, para o Baileys não os alterar ao mesmo tempo:
+
+```typescript
+// `address` is the id of the session record
+await sock.authState.keys.transactWith?.({ records: [{ type: 'session', id: address }] }, async () => {
+  const { [address]: session } = await sock.authState.keys.get('session', [address])
+  if (session) {
+    await sock.authState.keys.set({ session: { [address]: null } })
+  }
+})
+```
+
+O antigo `transaction(work, key)` está obsoleto.
+
+## Relacionado
+
+- [Sessões](/pt-BR/authentication/session-management): os stores incluídos e como mover uma sessão
+- [Baileys em produção](/pt-BR/production#mantenha-um-único-socket-ativo-por-número): um socket ativo por número

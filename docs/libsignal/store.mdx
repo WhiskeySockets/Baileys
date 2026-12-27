@@ -1,0 +1,118 @@
+---
+title: "Write a store"
+description: "Keep sessions, keys and identities in your own storage."
+---
+
+A store is an object that reads rows and commits changes. Every method can return a value or a promise.
+
+## A full example
+
+This store keeps everything in memory. It is good for tests, and it shows what a database has to do.
+
+```typescript
+import type { KeyPair, SignalStore, SignedPreKeyPair, StoredSession } from 'libsignal'
+import { generateIdentityKeyPair, generateRegistrationId } from 'libsignal'
+
+function createMemoryStore() {
+	const identity = { identityKeyPair: generateIdentityKeyPair(), registrationId: generateRegistrationId() }
+	const sessions = new Map<string, StoredSession>()
+	const identities = new Map<string, Uint8Array>()
+	const senderKeys = new Map<string, Uint8Array>()
+	const preKeys = new Map<number, KeyPair>()
+	const signedPreKeys = new Map<number, SignedPreKeyPair>()
+
+	const store: SignalStore = {
+		getLocalIdentity: () => identity,
+		loadSession: address => sessions.get(address),
+		loadIdentity: address => identities.get(address),
+		loadPreKey: id => preKeys.get(id),
+		loadSignedPreKey: id => signedPreKeys.get(id),
+		loadSenderKey: id => senderKeys.get(id),
+
+		commit(writes) {
+			for (const [address, session] of Object.entries(writes.sessions ?? {})) {
+				if (session) sessions.set(address, session)
+				else sessions.delete(address)
+			}
+
+			for (const [address, key] of Object.entries(writes.identities ?? {})) identities.set(address, key)
+			for (const id of Object.keys(writes.preKeys ?? {})) preKeys.delete(Number(id))
+			for (const [id, record] of Object.entries(writes.senderKeys ?? {})) senderKeys.set(id, record)
+		}
+	}
+
+	return { store, preKeys, signedPreKeys }
+}
+```
+
+Put the pairs from `generatePreKey()` and `generateSignedPreKey()` in `preKeys` and `signedPreKeys` when you publish them.
+
+If you only use 1:1 sessions, implement [`SessionStore`](/libsignal-reference/store#sessionstore). For groups only, [`SenderKeyStore`](/libsignal-reference/store#senderkeystore) is enough.
+
+## What the rows are
+
+| Row | ID | Value |
+| --- | --- | --- |
+| Session | `name.device`, such as `bob.1` | A JSON object or bytes. See [Storage format](#storage-format). |
+| Identity | `name.device` | The last identity key you saw for this device |
+| Pre-key | Its number | A key pair |
+| Signed pre-key | Its number | A key pair and its signature |
+| Sender key | From [`senderKeyId()`](/libsignal-reference/groups#senderkeyid) | Bytes |
+
+The session JSON has only plain values, so you can save it with `JSON.stringify()`.
+
+## Commit
+
+`commit()` gets everything that one operation changed. Write it all or nothing, for example in one database transaction. A session saved without its identity, or the other way round, breaks later messages.
+
+A `null` means: delete this row. A kind of row that is missing from the object did not change.
+
+If `commit()` throws, the operation throws the same error and returns no message.
+
+## Lock rows
+
+Two operations on the same session must not run at the same time. Inside one process, the package queues them for you. If several processes share the database, add `transaction()`:
+
+```typescript
+import type { SignalStore } from 'libsignal'
+
+const transaction: SignalStore['transaction'] = async (records, work) => {
+	const release = await lockRows(records.map(({ type, id }) => `${type}:${id}`))
+	try {
+		return await work()
+	} finally {
+		await release()
+	}
+}
+```
+
+`records` names the rows, and `work()` does the reading and the commit.
+
+## Decide which keys to trust
+
+The first time you talk to a device, the package trusts its identity key and stores it. When the key changes later, it accepts the new one and starts a new session.
+
+To decide yourself, add `isTrustedIdentity()`. Return `false`, and the operation throws [`UntrustedIdentityError`](/libsignal-reference/errors#untrustedidentityerror) and writes nothing.
+
+```typescript
+import type { SignalStore } from 'libsignal'
+
+const isTrustedIdentity: SignalStore['isTrustedIdentity'] = async (address, identityKey, direction) => {
+	const known = await loadVerifiedKey(address)
+	return !known || Buffer.from(known).equals(identityKey)
+}
+```
+
+It is only called when an operation would store a new or changed key.
+
+## Storage format
+
+Sessions are written as the same JSON that libsignal 6.x wrote, so you can go back to 6.x. The `native` format is the bytes of the core:
+
+```typescript
+import { encrypt } from 'libsignal'
+
+await encrypt(store, bob, plaintext, { sessionFormat: 'native' })
+```
+
+Every operation reads both formats, so a store can hold a mix. `senderKeyFormat` does the same for group keys. Use the same options in every call.

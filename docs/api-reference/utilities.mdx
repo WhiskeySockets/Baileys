@@ -1,0 +1,77 @@
+---
+title: "Utilities"
+description: "Small helpers for time and numbers."
+---
+
+## Functions
+
+### delay()
+
+Waits.
+
+```ts
+function delay(ms: number): Promise<void>
+```
+
+<ResponseField name="ms" type="number" required>
+  How long, in milliseconds
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L221)</div>
+
+### toNumber()
+
+Turns a number from a protobuf, which may be a `Long`, into a plain number.
+
+```ts
+function toNumber(t: number | Long | undefined | null): number
+```
+
+<ResponseField name="t" type="number | Long | undefined | null" required>
+  The number
+</ResponseField>
+
+**Returns** the plain number, or `0` if it is missing
+
+```ts Example
+await sock.sendMessage(jid, { text: 'hello' }, {
+    ephemeralExpiration: chat.ephemeralExpiration ?? 0,
+    ephemeralSettingTimestamp: chat.ephemeralSettingTimestamp ? toNumber(chat.ephemeralSettingTimestamp) : undefined,
+    disappearingMode: chat.disappearingMode ?? undefined
+})
+```
+
+<div className="ref-links">[Copy the chat's timer](/messaging/disappearing-messages#copy-the-chats-timer) [Apply a cleared chat](/concepts/data-store#apply-a-cleared-chat) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L173)</div>
+
+### unixTimestampSeconds()
+
+Gives a date in Unix seconds.
+
+```ts
+function unixTimestampSeconds(date?: Date): number
+```
+
+<ResponseField name="date" type="Date">
+  The date; now by default
+</ResponseField>
+
+**Returns** the seconds since 1970
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L182)</div>
+
+## Constants
+
+### TimeMs
+
+Lengths of time in milliseconds.
+
+```ts
+const TimeMs = {
+  Minute: 60 * 1000,
+  Hour: 60 * 60 * 1000,
+  Day: 24 * 60 * 60 * 1000,
+  Week: 7 * 24 * 60 * 60 * 1000
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Defaults/index.ts#L213)</div>

@@ -1,0 +1,49 @@
+---
+title: "Handle errors"
+description: "The error codes of libsignal, and what to do about each one."
+---
+
+Every operation throws a [`SignalError`](/libsignal-reference/errors#signalerror) with a `code`. Check the code, not the message: messages can change between versions. Errors that your store throws reach you unchanged.
+
+```typescript
+import type { EncryptedMessage, SessionStore, SignalAddress } from 'libsignal'
+import { decrypt, isSignalError } from 'libsignal'
+
+async function receive(store: SessionStore, sender: SignalAddress, message: EncryptedMessage) {
+	try {
+		return await decrypt(store, sender, message)
+	} catch (error) {
+		if (isSignalError(error, 'DUPLICATE_MESSAGE')) return // decrypted before
+		if (isSignalError(error, 'NO_SESSION')) return askToResend(sender)
+		throw error
+	}
+}
+```
+
+## Codes
+
+| Code | What happened | What to do |
+| --- | --- | --- |
+| `NO_SESSION` | There is no session for this device, or no sender key for this group | Start a session with `processPreKeyBundle()`, or ask the sender to resend |
+| `DUPLICATE_MESSAGE` | The message was decrypted before | Ignore it |
+| `INVALID_MESSAGE` | The message is damaged, or too far ahead of the session | Ask the sender to resend |
+| `MISSING_PRE_KEY` | The message names a pre-key that your store does not have | Check that you store every pre-key you publish, then ask the sender to resend |
+| `UNTRUSTED_IDENTITY` | Your `isTrustedIdentity()` refused the key | Ask your user. The error has the `address` and the `identityKey`. |
+| `INVALID_BUNDLE` | The bundle is damaged, or its signature is wrong | Fetch it again. Don't use it. |
+| `INVALID_KEY` | A key or signature has the wrong length or format | Check what you pass |
+| `INVALID_SESSION` | The stored session can't be read | Delete it with `deleteSession()` and start a new one |
+| `LEGACY_SESSION_IMPORT_LIMIT` | A 6.x session holds more skipped message keys than the core takes | Delete it and start a new one. Messages still on the way are lost. |
+| `LEGACY_FORMAT_UNREPRESENTABLE` | The new session does not fit in the 6.x format | Use `sessionFormat: 'native'` |
+| `SENDER_KEY_ERROR` | A group operation failed for another reason | Read the message |
+| `PROTOCOL_ERROR` | Anything else | Read the message |
+
+## Sessions that disappear
+
+When a stored session can't be read, an operation can treat it as missing and go on. Pass a `logger` to hear about it:
+
+```typescript
+import { decrypt } from 'libsignal'
+import pino from 'pino'
+
+await decrypt(store, sender, encrypted, { logger: pino() })
+```

@@ -395,14 +395,9 @@ Error 473 on a `pix_key` or `review_and_pay` button means that WhatsApp refused 
 
 If a `payment_request` arrives without its button, WhatsApp hasn't turned it on for that person. For other buttons, update WhatsApp on the phone first, and check that the payment button is the first one.
 
-## How Baileys names the message
+## Good to know
 
-Phones compare the buttons with a name outside the encrypted message. Android drops a Pix key, an order or a payment reminder that goes out under the general name `mixed`, and shows nothing. Baileys therefore gives these messages their own name when their button comes first. This also applies when you pass the parameters yourself:
+- Put the payment button first. Baileys names the message after its first button, and Android drops a payment button that goes out under the general name.
+- If you write the parameters of an order update yourself, name the button `review_order`. Android can't show one named `order_status`.
 
-```typescript
-const button = { name: 'review_and_pay', params: { reference_id: 'ORDER-1042' } }
-```
-
-To update an order this way, name the button `review_order`. Android can't show one named `order_status`.
-
-Put the payment button first, because the name comes from the first button. You can still choose the name with [`nativeFlow.bizMode`](/messaging/interactive-messages#orders-and-payments).
+[The name of the flow](/advanced/interactive-internals#the-name-of-the-flow) explains this in detail.
