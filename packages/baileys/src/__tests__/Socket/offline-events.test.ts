@@ -67,8 +67,8 @@ const { default: makeWASocket } = await import('../../Socket')
 const { encodeWAMessage } = await import('../../Utils/generics')
 const { makeSession } = await import('../TestUtils/session')
 
-const until = async (isDone: () => boolean) => {
-	const giveUpAt = Date.now() + 4_000
+const until = async (isDone: () => boolean, limitMs = 4_000) => {
+	const giveUpAt = Date.now() + limitMs
 	while (!isDone()) {
 		if (Date.now() > giveUpAt) throw new Error('waited too long')
 		await new Promise(resolve => setTimeout(resolve, 1))
@@ -738,15 +738,15 @@ describe('messages that waited for a reconnect', () => {
 
 		const timer = setInterval(() => (inARow = 0), 1)
 		try {
-			for (const { receive } of accounts) receive(30)
-			await until(() => accounts.every(({ decrypted }) => decrypted.length === 30))
+			for (const { receive } of accounts) receive(60)
+			await until(() => accounts.every(({ decrypted }) => decrypted.length === 60), 20_000)
 			// a turn is 20 ms and the last one in it may handle 10 messages. The timer may miss a turn
 			expect(most).toBeLessThanOrEqual(80)
 		} finally {
 			clearInterval(timer)
 			await Promise.all(accounts.map(({ teardown }) => teardown()))
 		}
-	})
+	}, 30_000)
 
 	it.each([1, 30])('are not overtaken by a live one of their chat while others are in front (%i)', async count => {
 		const accounts = await Promise.all(Array.from({ length: 4 }, () => setup(1)))
