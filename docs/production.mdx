@@ -21,7 +21,7 @@ Your own store has four requirements:
 - `set` writes all the records it receives in one transaction, and resolves only once they are saved.
 - Values go through `BufferJSON.replacer` and `BufferJSON.reviver`, so binary keys survive JSON.
 - Every key type in `SignalDataTypeMap` is accepted, including `message-secret`.
-- `listIds` is implemented. Baileys needs it to delete the message secrets of a cleared chat.
+- `listIds` is implemented. Baileys needs it to delete the message secrets of a cleared chat, and to log in without reading every one-time key.
 
 Wrap either store in `makeCacheableSignalKeyStore` to save database reads. See [Session management](/authentication/session-management) for the store interface.
 

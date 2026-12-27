@@ -21,7 +21,7 @@ Seu próprio store tem quatro requisitos:
 - O `set` grava todos os registros que recebe em uma única transação e só resolve depois que eles foram salvos.
 - Os valores passam por `BufferJSON.replacer` e `BufferJSON.reviver`, para que as chaves binárias sobrevivam ao JSON.
 - Todos os tipos de chave de `SignalDataTypeMap` são aceitos, incluindo `message-secret`.
-- O `listIds` está implementado. O Baileys precisa dele para apagar os message secrets de uma conversa limpa.
+- O `listIds` está implementado. O Baileys precisa dele para apagar os message secrets de uma conversa limpa e para fazer login sem ler todas as chaves de uso único.
 
 Envolva qualquer um dos dois em `makeCacheableSignalKeyStore` para economizar leituras no banco. Veja [Sessões](/pt-BR/authentication/session-management) para conhecer a interface do store.
 

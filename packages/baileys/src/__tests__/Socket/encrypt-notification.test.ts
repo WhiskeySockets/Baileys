@@ -1,4 +1,5 @@
 import { jest } from '@jest/globals'
+import { createHash } from 'crypto'
 import { AbstractSocketClient } from '../../Socket/Client/types'
 import type { BinaryNode } from '../../WABinary'
 
@@ -36,6 +37,7 @@ const { DEFAULT_CONNECTION_CONFIG, INITIAL_PREKEY_COUNT } = await import('../../
 const { default: makeWASocket } = await import('../../Socket')
 const { decodeBinaryNode, getBinaryNodeChild, getBinaryNodeChildren, S_WHATSAPP_NET } = await import('../../WABinary')
 const { Curve, signedKeyPair } = await import('../../Utils/crypto')
+const { encodeBigEndian } = await import('../../Utils/generics')
 const { makeSession } = await import('../TestUtils/session')
 
 /** The Noise handshake never runs, so outgoing frames are unencrypted: [intro][3-byte length][node] */
@@ -397,6 +399,60 @@ describe('encrypt notification from the server', () => {
 
 		const isDigestQuery = (node: BinaryNode) => !!getBinaryNodeChild(node, 'digest')
 		const notFound = [{ tag: 'error', attrs: { code: '404', text: 'item-not-found' } }]
+
+		it('saves that the keys matched, then only lists them, until the next upload', async () => {
+			const { sock, ws, state } = await setup()
+			const saved = jest.fn()
+			sock.ev.on('creds.update', saved)
+			const uploading = sock.uploadPreKeys()
+			const upload = await answerNext(sock, ws, isPreKeyUpload)
+			await uploading
+
+			const { signedIdentityKey, signedPreKey, registrationId } = state.creds
+			const keys = uploadedKeys(upload)
+			const hash = createHash('sha1')
+				.update(signedIdentityKey.public)
+				.update(signedPreKey.keyPair.public)
+				.update(signedPreKey.signature)
+			for (const { value } of keys) hash.update(value)
+			const digest: BinaryNode = {
+				tag: 'digest',
+				attrs: {},
+				content: [
+					{ tag: 'registration', attrs: {}, content: encodeBigEndian(registrationId) },
+					{ tag: 'identity', attrs: {}, content: signedIdentityKey.public },
+					getBinaryNodeChild(upload, 'skey')!,
+					{
+						tag: 'list',
+						attrs: {},
+						content: keys.map(({ id }) => ({ tag: 'id', attrs: {}, content: encodeBigEndian(id, 3) }))
+					},
+					{ tag: 'hash', attrs: {}, content: hash.digest() }
+				]
+			}
+			const get = jest.spyOn(state.keys, 'get')
+			const answered = new Set<string>()
+			const check = async () => {
+				saved.mockClear()
+				get.mockClear()
+				const checking = sock.digestKeyBundle()
+				const { attrs } = await answerNext(sock, ws, node => isDigestQuery(node) && !answered.has(node.attrs.id!), [
+					digest
+				])
+				answered.add(attrs.id!)
+				await checking
+				return { reads: get.mock.calls.length, saves: saved.mock.calls.length }
+			}
+
+			expect(await check()).toEqual({ reads: 1, saves: 1 })
+			expect(state.creds.lastPreKeyMatch).toMatchObject({ newestPreKeyId: INITIAL_PREKEY_COUNT })
+			expect(await check()).toEqual({ reads: 0, saves: 0 })
+
+			const again = sock.uploadPreKeys()
+			await answerNext(sock, ws, node => isPreKeyUpload(node) && node.attrs.id !== upload.attrs.id)
+			await again
+			expect(state.creds.lastPreKeyMatch).toBeUndefined()
+		})
 
 		it('repairs with a batch of its own after an upload that is already on its way', async () => {
 			const { sock, ws, state } = await setup()

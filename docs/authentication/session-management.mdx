@@ -404,7 +404,7 @@ type SignalKeyStore = {
 }
 ```
 
-`Awaitable<T>` means a value or a promise. `listIds` and `list` are optional, but implement `listIds`: Baileys needs it to find the message secrets of a chat you clear or delete. `list` is only needed to [move sessions](#move-a-session-to-another-store) out of the store.
+`Awaitable<T>` means a value or a promise. `listIds` and `list` are optional, but implement `listIds`: Baileys needs it to find the message secrets of a chat you clear or delete, and without it every login reads all your one-time keys. `list` is only needed to [move sessions](#move-a-session-to-another-store) out of the store.
 
 The store has to accept every key type. If you use one table or collection per type, you need one for each:
 
