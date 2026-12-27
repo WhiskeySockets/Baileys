@@ -1036,12 +1036,14 @@ export const makeMessagesSocket = (
 
 	/**
 	 * Setting up sessions pauses in between, and the app can close or clear its key store when the connection ends. The
-	 * check this returns throws from then on, also when there is a new connection already.
+	 * check this returns throws from then on, also when there is a new connection already. An app may check sessions
+	 * before it connects.
 	 */
 	const watchConnection = () => {
 		const ended = endedConnections
+		const wasOpen = sock.ws.isOpen
 		return () => {
-			if (endedConnections === ended && sock.ws.isOpen) return
+			if (endedConnections === ended && (sock.ws.isOpen || !wasOpen)) return
 			throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
 		}
 	}
@@ -1105,9 +1107,6 @@ export const makeMessagesSocket = (
 		}
 	}
 
-	/** An app may check sessions before it connects, so this only notices a connection that ends from now on. */
-	const watchOpenConnection = () => (sock.ws.isOpen ? watchConnection() : () => {})
-
 	/**
 	 * The JID that each phone number's session is stored under: its LID, or the number itself when it has none. It is
 	 * missing where the key store can't read the LIDs together, because of one row or because it takes fewer at once.
@@ -1151,11 +1150,7 @@ export const makeMessagesSocket = (
 	 *
 	 * @param addresses - the JIDs that the sessions of phone numbers are stored under
 	 */
-	const findSessions = async (
-		jids: string[],
-		addresses?: Map<string, string>,
-		checkConnection = watchOpenConnection()
-	) => {
+	const findSessions = async (jids: string[], addresses?: Map<string, string>, checkConnection = watchConnection()) => {
 		const found = new Set<string>()
 		const readSessions = getSessionReader()
 		// The others are phone numbers whose LID could not be read, and bots, which have neither a number nor a LID
@@ -1167,7 +1162,10 @@ export const makeMessagesSocket = (
 			try {
 				// the app can have closed its key store by now
 				checkConnection()
-				const exists = await readSessions!(part.map(jid => addresses?.get(jid) ?? jid))
+				const exists = await readSessions!(
+					part.map(jid => addresses?.get(jid) ?? jid),
+					checkConnection
+				)
 				part.forEach((jid, index) => exists[index] && found.add(jid))
 			} finally {
 				done()
@@ -1199,7 +1197,7 @@ export const makeMessagesSocket = (
 		const checked = force ? [] : uniqueJids.filter(jid => joinedLids?.get(jid) !== 'fetch')
 		// without a reader, each check looks up its own LID
 		const isTogether = checked.length > 0 && !!getSessionReader()
-		const checkConnection = watchOpenConnection()
+		const checkConnection = watchConnection()
 		const known = await findAddresses(isTogether ? uniqueJids.filter(isPhoneNumber) : [], checkConnection)
 		const withSession = await findSessions(checked, known.addresses, checkConnection)
 		const jidsRequiringFetch = uniqueJids.filter(jid => !withSession.has(jid))
@@ -1211,6 +1209,7 @@ export const makeMessagesSocket = (
 			const mapped = [...known.mapped, ...(await lookUpLids(pns.filter(pn => !known.addresses.has(pn))))]
 			// Uses the current mapping, which is in memory for everyone who has a LID
 			for (const part of partsToRead(pns.filter(pn => known.addresses.has(pn)))) {
+				checkConnection()
 				mapped.push(...(await lookUpLids(part, { useUSync: false }).catch(() => [])))
 			}
 

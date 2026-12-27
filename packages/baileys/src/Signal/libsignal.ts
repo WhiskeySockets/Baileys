@@ -114,12 +114,13 @@ function projectSessionForMigration(session: Uint8Array, logger: ILogger): Signa
 }
 
 type CheckSession = SignalRepositoryWithLIDStore['validateSession']
+type ReadSessions = (jids: string[], checkConnection: () => void) => Promise<boolean[]>
 
 /**
  * Found by the `validateSession` it goes with, so an app that replaces that function, or makes its own repository, is
  * still asked for each device.
  */
-const sessionReaders = new WeakMap<CheckSession, (jids: string[]) => Promise<boolean[]>>()
+const sessionReaders = new WeakMap<CheckSession, ReadSessions>()
 
 /**
  * Like `validateSession` for many devices, with one read of the key store. It does not look up LIDs: a phone number
@@ -552,7 +553,7 @@ export function makeLibSignalRepository(
 		}
 	}
 
-	sessionReaders.set(repository.validateSession, async jids => {
+	sessionReaders.set(repository.validateSession, async (jids, checkConnection) => {
 		const ids = jids.map(jid => {
 			try {
 				return addressId(jid)
@@ -565,6 +566,7 @@ export function makeLibSignalRepository(
 		const rows = await read([...new Set(ids.filter(id => id !== undefined))]).catch(() => undefined)
 		const found: boolean[] = []
 		for (const id of ids) {
+			if (!rows) checkConnection()
 			try {
 				found.push(!!id && checkSession((rows ?? (await read([id])))[id]).exists)
 			} catch {

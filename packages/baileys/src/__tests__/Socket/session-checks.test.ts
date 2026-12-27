@@ -468,6 +468,43 @@ describe('the check for sessions before a message', () => {
 		expect(lidReads).toHaveLength(1)
 	})
 
+	it('stops when a connection that opened during the check ends', async () => {
+		const { sock, reads } = await start({
+			sessions: range(300).map(person => rowOf(person)),
+			onRead: () => {
+				ws.isOpen = true
+				void sock.end(undefined)
+			}
+		})
+		const ws = sock.ws as unknown as FakeSocketClient
+		ws.isOpen = false
+		await expect(sock.assertSessions(range(300).map(person => lidOf(person)))).rejects.toThrow('Connection Closed')
+		expect(reads).toHaveLength(1)
+	})
+
+	it('stops when the connection ends while it looks up the current mapping', async () => {
+		const { sock, lidReads } = await start({
+			hasLid: () => false,
+			onLidRead: () => {
+				// two for the check itself, one for each part
+				if (lidReads.length === 3) void sock.end(undefined)
+			}
+		})
+		await expect(sock.assertSessions(range(300).map(person => pnOf(person)))).rejects.toThrow('Connection Closed')
+		expect(lidReads).toHaveLength(3)
+	})
+
+	it('does not read the sessions one by one when the connection ended', async () => {
+		const { sock, reads } = await start({
+			onRead: () => {
+				void sock.end(undefined)
+				throw new Error('the database is closed')
+			}
+		})
+		await expect(sock.assertSessions(range(20).map(person => lidOf(person)))).rejects.toThrow('Connection Closed')
+		expect(reads).toHaveLength(1)
+	})
+
 	it('finds the sessions before the app has connected', async () => {
 		const { sock, reads } = await start({ sessions: range(300).map(person => rowOf(person)) })
 		const ws = sock.ws as unknown as FakeSocketClient
