@@ -1,0 +1,736 @@
+---
+title: "USync"
+description: "The queries behind onWhatsApp(), device lists and usernames."
+boost: 0.3
+---
+
+<Note>
+  Baileys uses these itself. They can change in any release, and most apps never need them.
+</Note>
+
+Guides: [Look up users (USync)](/advanced/usync)
+
+## Types
+
+### USyncAddressingMode
+
+Whether to get phone numbers or LIDs.
+
+```ts
+type USyncAddressingMode = 'pn' | 'lid'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncContactProtocol.ts#L6)</div>
+
+### KeyIndexData
+
+The signed list of a user's devices.
+
+<ResponseField name="timestamp" type="number" required>
+  When it was made, in Unix seconds.
+</ResponseField>
+
+<ResponseField name="signedKeyIndex" type="Uint8Array">
+  The list, signed by their phone.
+</ResponseField>
+
+<ResponseField name="expectedTimestamp" type="number">
+  When a newer list is expected, in Unix seconds.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts#L6)</div>
+
+### DeviceListData
+
+One device.
+
+<ResponseField name="id" type="number" required>
+  Its number. The phone is `0`.
+</ResponseField>
+
+<ResponseField name="keyIndex" type="number">
+  The number of its key in the signed list.
+</ResponseField>
+
+<ResponseField name="isHosted" type="boolean">
+  Whether it runs on Meta's servers.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts#L16)</div>
+
+### ParsedDeviceInfo
+
+A user's devices.
+
+<ResponseField name="deviceList" type="DeviceListData[]">
+  The devices.
+</ResponseField>
+
+<ResponseField name="keyIndex" type="KeyIndexData">
+  The signed list.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts#L26)</div>
+
+### DisappearingModeData
+
+A user's default timer for new chats.
+
+<ResponseField name="duration" type="number" required>
+  How long messages last, in seconds. `0` means forever.
+</ResponseField>
+
+<ResponseField name="setAt" type="Date">
+  When they set it.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncDisappearingModeProtocol.ts#L5)</div>
+
+### StatusData
+
+A user's About text.
+
+<ResponseField name="status" type="string | null">
+  The text. `''` or `null` if there is none or they hide it from you.
+</ResponseField>
+
+<ResponseField name="setAt" type="Date">
+  When they set it.
+</ResponseField>
+
+<ResponseField name="emoji" type="string">
+  Only from `fetchStatus`, when the user picked one.
+</ResponseField>
+
+<ResponseField name="duration" type="number">
+  Seconds the About lasts after `setAt`, missing when it doesn't expire or WhatsApp didn't say.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncStatusProtocol.ts#L5)</div>
+
+### USyncQueryResultList
+
+What WhatsApp says about one user. The data of each protocol is under its name.
+
+```ts
+type USyncQueryResultList = { id: string; pn?: string; [protocol: string]: unknown }
+```
+
+<ResponseField name="id" type="string" required>
+  The user's JID.
+</ResponseField>
+
+<ResponseField name="pn" type="string">
+  Their phone number JID, if WhatsApp sent it.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L16)</div>
+
+### USyncProtocolError
+
+Why the server didn't answer one protocol of a query.
+
+<ResponseField name="code" type="number" required>
+  The error code.
+</ResponseField>
+
+<ResponseField name="text" type="string">
+  WhatsApp's explanation.
+</ResponseField>
+
+<ResponseField name="backoff" type="number">
+  Seconds to wait before asking for this protocol again.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L25)</div>
+
+### USyncQueryResult
+
+WhatsApp's answer to a [`USyncQuery`](/api-reference/internals/usync#usyncquery).
+
+<ResponseField name="list" type="USyncQueryResultList[]" required>
+  One entry per user.
+</ResponseField>
+
+<ResponseField name="sideList" type="USyncQueryResultList[]" required>
+  Not used yet. Always empty.
+</ResponseField>
+
+<ResponseField name="errors" type="{ [protocol: string]: USyncProtocolError }">
+  Protocols the server refused, by name; their data is missing from `list`.
+</ResponseField>
+
+<ResponseField name="refresh" type="{ [protocol: string]: number }">
+  Seconds after which the server wants a protocol's data refreshed, by name.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L35)</div>
+
+## Classes
+
+### USyncContactProtocol
+
+Asks whether users are on WhatsApp. Add it with `withContactProtocol()`.
+
+```ts
+new USyncContactProtocol(
+  addressingMode?: USyncAddressingMode
+): USyncContactProtocol
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncContactProtocol.ts#L9)</div>
+
+<ResponseField name="name" type="string">
+  The name of the protocol
+</ResponseField>
+
+<ResponseField name="addressingMode" type="USyncAddressingMode">
+  Whether to get phone numbers or LIDs.
+</ResponseField>
+
+#### USyncContactProtocol.getQueryElement
+
+Defines what goes inside the query part of a USyncQuery
+
+```ts
+.getQueryElement(): BinaryNode
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncContactProtocol.ts#L18)</div>
+
+#### USyncContactProtocol.getUserElement
+
+Defines what goes inside the user part of a USyncQuery
+
+```ts
+.getUserElement(user: USyncUser): BinaryNode
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncContactProtocol.ts#L25)</div>
+
+#### USyncContactProtocol.parser
+
+Parse the result of the query
+
+```ts
+.parser(node: BinaryNode): boolean
+```
+
+**Returns** Whatever the protocol is supposed to return
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncContactProtocol.ts#L60)</div>
+
+### USyncDeviceProtocol
+
+Asks WhatsApp for users' devices. Add it with `withDeviceProtocol()`.
+
+```ts
+new USyncDeviceProtocol(): USyncDeviceProtocol
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts#L34)</div>
+
+<ResponseField name="name" type="string">
+  The name of the protocol
+</ResponseField>
+
+#### USyncDeviceProtocol.getQueryElement
+
+Defines what goes inside the query part of a USyncQuery
+
+```ts
+.getQueryElement(): BinaryNode
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts#L37)</div>
+
+#### USyncDeviceProtocol.getUserElement
+
+Defines what goes inside the user part of a USyncQuery
+
+```ts
+.getUserElement(): BinaryNode | null
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts#L46)</div>
+
+#### USyncDeviceProtocol.parser
+
+Parse the result of the query
+
+```ts
+.parser(node: BinaryNode): ParsedDeviceInfo
+```
+
+**Returns** Whatever the protocol is supposed to return
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncDeviceProtocol.ts#L53)</div>
+
+### USyncDisappearingModeProtocol
+
+Asks WhatsApp for users' default timer for new chats. Add it with `withDisappearingModeProtocol()`.
+
+```ts
+new USyncDisappearingModeProtocol(): USyncDisappearingModeProtocol
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncDisappearingModeProtocol.ts#L13)</div>
+
+<ResponseField name="name" type="string">
+  The name of the protocol
+</ResponseField>
+
+#### USyncDisappearingModeProtocol.getQueryElement
+
+Defines what goes inside the query part of a USyncQuery
+
+```ts
+.getQueryElement(): BinaryNode
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncDisappearingModeProtocol.ts#L16)</div>
+
+#### USyncDisappearingModeProtocol.getUserElement
+
+Defines what goes inside the user part of a USyncQuery
+
+```ts
+.getUserElement(): null
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncDisappearingModeProtocol.ts#L23)</div>
+
+#### USyncDisappearingModeProtocol.parser
+
+Parse the result of the query
+
+```ts
+.parser(node: BinaryNode): DisappearingModeData | undefined
+```
+
+**Returns** Whatever the protocol is supposed to return
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncDisappearingModeProtocol.ts#L27)</div>
+
+### USyncStatusProtocol
+
+Asks WhatsApp for users' About texts. Add it with `withStatusProtocol()`.
+
+```ts
+new USyncStatusProtocol(): USyncStatusProtocol
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncStatusProtocol.ts#L17)</div>
+
+<ResponseField name="name" type="string">
+  The name of the protocol
+</ResponseField>
+
+#### USyncStatusProtocol.getQueryElement
+
+Defines what goes inside the query part of a USyncQuery
+
+```ts
+.getQueryElement(): BinaryNode
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncStatusProtocol.ts#L20)</div>
+
+#### USyncStatusProtocol.getUserElement
+
+Defines what goes inside the user part of a USyncQuery
+
+```ts
+.getUserElement(): null
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncStatusProtocol.ts#L27)</div>
+
+#### USyncStatusProtocol.parser
+
+Parse the result of the query
+
+```ts
+.parser(node: BinaryNode): StatusData | undefined
+```
+
+**Returns** Whatever the protocol is supposed to return
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncStatusProtocol.ts#L31)</div>
+
+### USyncUsernameProtocol
+
+Asks WhatsApp for users' usernames. Add it with `withUsernameProtocol()`.
+
+```ts
+new USyncUsernameProtocol(): USyncUsernameProtocol
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncUsernameProtocol.ts#L6)</div>
+
+<ResponseField name="name" type="string">
+  The name of the protocol
+</ResponseField>
+
+#### USyncUsernameProtocol.getQueryElement
+
+Defines what goes inside the query part of a USyncQuery
+
+```ts
+.getQueryElement(): BinaryNode
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncUsernameProtocol.ts#L9)</div>
+
+#### USyncUsernameProtocol.getUserElement
+
+Defines what goes inside the user part of a USyncQuery
+
+```ts
+.getUserElement(user: USyncUser): BinaryNode | null
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncUsernameProtocol.ts#L16)</div>
+
+#### USyncUsernameProtocol.parser
+
+Parse the result of the query
+
+```ts
+.parser(node: BinaryNode): string | null
+```
+
+**Returns** Whatever the protocol is supposed to return
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/Protocols/USyncUsernameProtocol.ts#L21)</div>
+
+### USyncQuery
+
+A question to WhatsApp about some users, such as which devices they have. Send it with
+`sock.executeUSyncQuery()`.
+
+```ts
+new USyncQuery(): USyncQuery
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L50)</div>
+
+<ResponseField name="protocols" type="USyncQueryProtocol[]">
+  What to ask.
+</ResponseField>
+
+<ResponseField name="users" type="USyncUser[]">
+  Who to ask about.
+</ResponseField>
+
+<ResponseField name="context" type="string">
+  Why you ask. `'interactive'` by default.
+</ResponseField>
+
+<ResponseField name="mode" type="string">
+  How to ask. `'query'` by default.
+</ResponseField>
+
+#### USyncQuery.withMode
+
+Changes how to ask.
+
+```ts
+.withMode(mode: string): USyncQuery
+```
+
+<ResponseField name="mode" type="string" required>
+  For example `'query'` or `'delta'`
+</ResponseField>
+
+**Returns** the same query
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L73)</div>
+
+#### USyncQuery.withContext
+
+Changes why you ask.
+
+```ts
+.withContext(context: string): USyncQuery
+```
+
+<ResponseField name="context" type="string" required>
+  For example `'interactive'`, `'background'` or `'message'`
+</ResponseField>
+
+**Returns** the same query
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L84)</div>
+
+#### USyncQuery.withUser
+
+Adds someone to ask about.
+
+```ts
+.withUser(user: USyncUser): USyncQuery
+```
+
+<ResponseField name="user" type="USyncUser" required>
+  The user
+</ResponseField>
+
+**Returns** the same query
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L95)</div>
+
+#### USyncQuery.parseUSyncQueryResult
+
+Reads WhatsApp's answer.
+
+```ts
+.parseUSyncQueryResult(
+  result: BinaryNode | undefined
+): USyncQueryResult | undefined
+```
+
+<ResponseField name="result" type="BinaryNode | undefined" required>
+  The answer
+</ResponseField>
+
+**Returns** the data, or `undefined` if the answer isn't a result
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L106)</div>
+
+#### USyncQuery.withDeviceProtocol
+
+Asks for each user's devices, as `devices` in the result.
+
+```ts
+.withDeviceProtocol(): USyncQuery
+```
+
+**Returns** the same query
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L181)</div>
+
+#### USyncQuery.withContactProtocol
+
+Asks whether each user is on WhatsApp, as `contact` in the result.
+
+```ts
+.withContactProtocol(addressingMode?: USyncAddressingMode): USyncQuery
+```
+
+<ResponseField name="addressingMode" type="USyncAddressingMode">
+  `'lid'` to get LIDs
+</ResponseField>
+
+**Returns** the same query
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L192)</div>
+
+#### USyncQuery.withStatusProtocol
+
+Asks for each user's About text, as `status` in the result.
+
+```ts
+.withStatusProtocol(): USyncQuery
+```
+
+**Returns** the same query
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L202)</div>
+
+#### USyncQuery.withDisappearingModeProtocol
+
+Asks for each user's default timer for new chats, as `disappearing_mode` in the result.
+
+```ts
+.withDisappearingModeProtocol(): USyncQuery
+```
+
+**Returns** the same query
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L212)</div>
+
+#### USyncQuery.withBotProfileProtocol
+
+Asks for the profile of each bot, as `bot` in the result.
+
+```ts
+.withBotProfileProtocol(): USyncQuery
+```
+
+**Returns** the same query
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L222)</div>
+
+#### USyncQuery.withLIDProtocol
+
+Asks for each user's LID, as `lid` in the result.
+
+```ts
+.withLIDProtocol(): USyncQuery
+```
+
+**Returns** the same query
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L232)</div>
+
+#### USyncQuery.withUsernameProtocol
+
+Asks for each user's username, as `username` in the result.
+
+```ts
+.withUsernameProtocol(): USyncQuery
+```
+
+**Returns** the same query
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncQuery.ts#L242)</div>
+
+### USyncUser
+
+Someone to ask about in a [`USyncQuery`](/api-reference/internals/usync#usyncquery). Set only what you know about them.
+
+```ts
+new USyncUser(): USyncUser
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncUser.ts#L2)</div>
+
+<ResponseField name="id" type="string">
+  Their JID.
+</ResponseField>
+
+<ResponseField name="lid" type="string">
+  Their LID.
+</ResponseField>
+
+<ResponseField name="phone" type="string">
+  Their phone number, with a `+` in front.
+</ResponseField>
+
+<ResponseField name="username" type="string">
+  Their username, without `@`.
+</ResponseField>
+
+<ResponseField name="usernameKey" type="string">
+  The PIN of their username, if it has one.
+</ResponseField>
+
+<ResponseField name="type" type="string">
+  How they are related to your contacts, for contact queries.
+</ResponseField>
+
+<ResponseField name="personaId" type="string">
+  Which persona of a bot to ask about.
+</ResponseField>
+
+#### USyncUser.withId
+
+Sets their JID.
+
+```ts
+.withId(id: string): USyncUser
+```
+
+<ResponseField name="id" type="string" required>
+  The JID
+</ResponseField>
+
+**Returns** the same user
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncUser.ts#L24)</div>
+
+#### USyncUser.withLid
+
+Sets their LID.
+
+```ts
+.withLid(lid: string): USyncUser
+```
+
+<ResponseField name="lid" type="string" required>
+  The LID
+</ResponseField>
+
+**Returns** the same user
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncUser.ts#L35)</div>
+
+#### USyncUser.withPhone
+
+Sets their phone number.
+
+```ts
+.withPhone(phone: string): USyncUser
+```
+
+<ResponseField name="phone" type="string" required>
+  The number, with a `+` in front
+</ResponseField>
+
+**Returns** the same user
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncUser.ts#L46)</div>
+
+#### USyncUser.withUsername
+
+Sets their username.
+
+```ts
+.withUsername(username: string): USyncUser
+```
+
+<ResponseField name="username" type="string" required>
+  The username, without `@`
+</ResponseField>
+
+**Returns** the same user
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncUser.ts#L57)</div>
+
+#### USyncUser.withUsernameKey
+
+Sets the PIN of their username.
+
+```ts
+.withUsernameKey(usernameKey: string): USyncUser
+```
+
+<ResponseField name="usernameKey" type="string" required>
+  The PIN
+</ResponseField>
+
+**Returns** the same user
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncUser.ts#L68)</div>
+
+#### USyncUser.withType
+
+Sets how they are related to your contacts.
+
+```ts
+.withType(type: string): USyncUser
+```
+
+<ResponseField name="type" type="string" required>
+  The relation
+</ResponseField>
+
+**Returns** the same user
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncUser.ts#L79)</div>
+
+#### USyncUser.withPersonaId
+
+Sets which persona of a bot to ask about.
+
+```ts
+.withPersonaId(personaId: string): USyncUser
+```
+
+<ResponseField name="personaId" type="string" required>
+  The persona's ID
+</ResponseField>
+
+**Returns** the same user
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WAUSync/USyncUser.ts#L90)</div>

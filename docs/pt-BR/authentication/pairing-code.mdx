@@ -1,99 +1,15 @@
 ---
 title: "Código de pareamento"
-description: "Vincule sem QR — digite um código de 8 caracteres no celular."
+description: "Vincule uma conta digitando um código de 8 caracteres no celular."
 ---
 
-A autenticação por código de pareamento permite vincular o Baileys ao WhatsApp usando um código de 8 caracteres em vez de um QR code. Útil em ambientes headless ou quando você quer vincular um aparelho digitando um código no celular.
+Com um código de pareamento você vincula o Baileys digitando 8 caracteres no celular. Use-o quando não puder mostrar um QR code, ou quando a pessoa vincula no mesmo celular em que está lendo.
 
-<Warning>
-  O código de pareamento é um método para conectar ao WhatsApp Web sem escanear um QR code. **Não** é a Mobile API. Você só pode vincular um aparelho por número de telefone com este método. Veja a [FAQ do WhatsApp](https://faq.whatsapp.com/378279804439436).
-</Warning>
+Ele cria o mesmo dispositivo vinculado que um [QR code](/pt-BR/authentication/qr-code). Não é a Mobile API. Você só pode vincular um dispositivo por número de telefone com este método. Veja a [FAQ do WhatsApp](https://faq.whatsapp.com/1324084875126592).
 
-## Configuração
+## Pedir um código
 
-<Steps>
-  <Step title="Crie o socket">
-    Crie o socket com um estado de autenticação, como faria com um QR code. `autoConnect: false` deixa o Baileys reconectar sozinho, o que o pareamento exige.
-
-    ```typescript
-    import makeWASocket, { useMultiFileAuthState } from 'baileys'
-
-    const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
-    const sock = makeWASocket({ auth: state, autoConnect: false })
-
-    sock.ev.on('creds.update', saveCreds)
-    ```
-
-    <Note>
-      Não mostre o QR code enquanto pareia por código. A atualização `qr` só avisa que o WhatsApp está pronto para o pedido.
-    </Note>
-  </Step>
-
-  <Step title="Solicite um código de pareamento">
-    Espere a primeira atualização `qr` e então chame `requestPairingCode`. Antes disso o socket não está pronto. Quando a sessão salva já está vinculada, não há atualização `qr`, então nenhum código é pedido.
-
-    O número de telefone leva o código do país e só dígitos. Deixe de fora `+`, `(`, `)`, `-` e espaços.
-
-    ```typescript
-    let requested = false
-
-    sock.ev.on('connection.update', async ({ qr }) => {
-      if (!qr || requested) return
-      requested = true
-
-      try {
-        const code = await sock.requestPairingCode('15551234567')
-        console.log(`Pairing code: ${code}`)
-      } catch (error) {
-        requested = false // try again with the next qr
-        console.error('Could not request a pairing code:', error)
-      }
-    })
-
-    await sock.connect()
-    ```
-
-    O `code` retornado tem 8 letras e dígitos. Para escolher o código, passe-o como segundo argumento. Ele precisa ter exatamente 8 caracteres:
-
-    ```typescript
-    const code = await sock.requestPairingCode('15551234567', 'ABCD1234')
-    ```
-
-    `requestPairingCode` espera o WhatsApp aceitar o pedido. Se o WhatsApp recusar (por exemplo com `bad-request` ou `rate-overlimit`), a promise é rejeitada com o erro do servidor, em vez de devolver um código que não consegue vincular, e o número de telefone salvo em `creds.me` é apagado de novo. Capture o erro para que ele não vire uma rejeição não tratada.
-  </Step>
-
-  <Step title="Digite o código no celular">
-    No celular, abra o WhatsApp e vá em **Configurações → Aparelhos conectados → Conectar um aparelho**. Selecione **Conectar com número de telefone** e digite o código que apareceu no seu terminal.
-
-    Após confirmar no celular, o WhatsApp fecha a conexão com `DisconnectReason.restartRequired` (515). O Baileys reconecta com as novas credenciais, e então `connection.update` dispara com `connection: 'open'`. Com `autoConnect: true`, você precisa [criar um novo socket](/pt-BR/authentication/session-management#exemplo-completo-de-reconexão) depois do 515.
-  </Step>
-</Steps>
-
-## Formato do número de telefone
-
-O número que você passa para `requestPairingCode` deve seguir estas regras:
-
-- Inclua o código do país (ex.: `1` para EUA, `55` para Brasil)
-- Apenas dígitos — sem `+`, `(`, `)` ou `-`
-- Sem espaços
-
-<CodeGroup>
-
-```typescript Correto
-await sock.requestPairingCode('15551234567')
-await sock.requestPairingCode('5511999999999')
-```
-
-```typescript Incorreto
-await sock.requestPairingCode('+1 (555) 123-4567')
-await sock.requestPairingCode('555-123-4567')
-```
-
-</CodeGroup>
-
-## Exemplo completo
-
-Este script pede o número de telefone na primeira vez, vincula o aparelho e conecta sem código nas execuções seguintes.
+Este script pede o número de telefone na primeira vez, vincula o dispositivo e, depois disso, conecta sem código:
 
 ```typescript
 import makeWASocket, { useMultiFileAuthState } from 'baileys'
@@ -134,10 +50,41 @@ async function main() {
 main().catch(error => console.error('Could not connect:', error))
 ```
 
-<Note>
-  O WhatsApp pede que algumas contas confirmem a vinculação com uma passkey. Quando isso acontece, o Baileys emite `connection.update` com `passkeyRequired: true` e registra um aviso. O Baileys ainda não consegue concluir o handshake de passkey, então a vinculação não pode ser finalizada nessa conexão.
-</Note>
+Espere a primeira atualização com `qr` antes de chamar `requestPairingCode`. Ela avisa que o WhatsApp está pronto para o pedido, então não mostre o QR code em si. Quando a sessão salva já está vinculada, não há atualização com `qr` e nenhum código é pedido.
 
-<Tip>
-  Guarde o estado de autenticação entre reinícios para precisar do código só uma vez. O `useMultiFileAuthState` serve durante o desenvolvimento. Para produção, veja [Sessões](/pt-BR/authentication/session-management).
-</Tip>
+### Formato do número de telefone
+
+Passe o código do país e o número, só dígitos. Deixe de fora `+`, `(`, `)`, `-` e espaços:
+
+```typescript
+await sock.requestPairingCode('15551234567') // US number
+await sock.requestPairingCode('447911123456') // UK number
+
+await sock.requestPairingCode('+1 (555) 123-4567') // fails
+```
+
+### Escolher o código
+
+O código tem 8 letras e dígitos. Para escolhê-lo, passe-o como segundo argumento. Ele precisa ter exatamente 8 caracteres:
+
+```typescript
+const code = await sock.requestPairingCode('15551234567', 'ABCD1234')
+```
+
+## Digitar o código
+
+1. No celular, abra o WhatsApp e vá em **Configurações → Dispositivos conectados → Conectar dispositivo**.
+2. Selecione **Conectar com número de telefone** e digite o código.
+
+O WhatsApp então fecha a conexão com `DisconnectReason.restartRequired` (515). O Baileys reconecta com as novas credenciais, e `connection.update` informa `connection: 'open'`. Com `autoConnect: true`, você [cria um novo socket](/pt-BR/concepts/connection#reconectar-com-o-seu-próprio-código) depois do 515.
+
+## Bom saber
+
+- **Pedidos recusados**: `requestPairingCode` espera até o WhatsApp aceitar o pedido. Se o WhatsApp recusar, por exemplo com `bad-request` ou `rate-overlimit`, a promise rejeita com o erro do servidor, e o número de telefone que ela salvou em `creds.me` é limpo de novo. Capture o erro, ou ele vira uma rejeição não tratada.
+- **Salve a sessão**, para precisar do código só uma vez. Veja [Sessões](/pt-BR/authentication/session-management).
+- **Passkeys**: o WhatsApp pede a algumas contas que confirmem a vinculação com uma passkey, o que o Baileys ainda não consegue fazer. Veja [Pedidos de passkey](/pt-BR/concepts/connection#pedidos-de-passkey).
+
+## Relacionado
+
+- [QR code](/pt-BR/authentication/qr-code): a forma padrão de vincular
+- [Ciclo de vida da conexão](/pt-BR/concepts/connection): o que acontece depois de vincular e todos os códigos de fechamento

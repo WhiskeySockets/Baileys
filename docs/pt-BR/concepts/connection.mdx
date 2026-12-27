@@ -9,7 +9,7 @@ Um socket passa pelos mesmos passos toda vez: abre um WebSocket, faz login (ou m
 
 `makeWASocket` tem dois modos, escolhidos com `autoConnect`.
 
-**`autoConnect: true` (o padrão).** O socket conecta assim que você o cria. Quando a conexão fecha, por qualquer motivo, o socket é destruído. Para reconectar, você cria um novo socket com o mesmo estado de autenticação. É assim que as versões anteriores à 7.1.0 funcionavam, e é o que o [exemplo de reconexão](/pt-BR/authentication/session-management#exemplo-completo-de-reconexão) faz.
+**`autoConnect: true` (o padrão).** O socket conecta assim que você o cria. Quando a conexão fecha, por qualquer motivo, o socket é destruído. Para reconectar, você cria um novo socket com o mesmo estado de autenticação. É assim que as versões anteriores à 7.1.0 funcionavam.
 
 **`autoConnect: false`.** O socket é criado parado. Você mesmo chama `await sock.connect()`. Depois de uma desconexão o socket continua utilizável: ele reconecta sozinho seguindo `reconnect`, e você pode chamar `connect()` de novo. Mantenha um socket por conta durante toda a vida do processo.
 
@@ -24,75 +24,6 @@ await sock.connect() // resolves when logged in
 ```
 
 `connect()` resolve quando a conexão está aberta e logada. Rejeita com o erro que fechou a conexão quando ela fecha antes e nenhuma reconexão vem em seguida. Chamá-lo durante uma conexão em andamento retorna a mesma promise. Chamá-lo com a conexão aberta resolve na hora.
-
-## Status do socket
-
-`sock.status` informa em que ponto da vida o socket está. `sock.getStatus()` retorna o mesmo valor.
-
-| Status | Significado |
-|---|---|
-| `idle` | Criado com `autoConnect: false`, `connect()` ainda não chamado |
-| `connecting` | Abrindo o WebSocket e fazendo login |
-| `open` | Logado |
-| `closing` | Fechando a conexão |
-| `reconnecting` | Esperando para reconectar (só com `autoConnect: false`) |
-| `closed` | Fechado, pode conectar de novo (só com `autoConnect: false`) |
-| `destroyed` | Liberado de vez; crie um novo socket |
-
-## Use o tipo do socket
-
-`makeWASocket()` retorna um `WASocket`. Importe o tipo para passar o socket às suas próprias funções:
-
-```typescript
-import type { WASocket, WASocketGroups } from 'baileys'
-
-// the whole socket
-function register(sock: WASocket) {
-    sock.ev.on('messages.upsert', ({ messages }) => console.log(messages.length))
-}
-
-// only the methods this function uses, so a test can pass a small fake
-async function greet(sock: Pick<WASocket, 'sendMessage'>, jid: string) {
-    await sock.sendMessage(jid, { text: 'Hello!' })
-}
-
-// every group method
-async function rename(groups: WASocketGroups, jid: string) {
-    await groups.groupUpdateSubject(jid, 'New name')
-}
-```
-
-`WASocket` é formado por estes tipos. No seu editor, cada método mostra a descrição, os parâmetros e os erros.
-
-| Tipo | O que contém |
-|---|---|
-| `WASocketConnection` | Conexão, login e eventos |
-| `WASocketMessages` | Mensagens, confirmações, mídia e histórico |
-| `WASocketChats` | Configurações de conversa, presença e busca de pessoas |
-| `WASocketGroups` | Grupos |
-| `WASocketCommunities` | Comunidades |
-| `WASocketNewsletters` | Canais |
-| `WASocketAccount` | Seu perfil, nome de usuário e privacidade |
-| `WASocketBusiness` | Catálogo, etiquetas, respostas rápidas e atribuição de conversas |
-| `WASocketCalls` | Links de chamada e chamadas recebidas |
-| `WASocketAdvanced` | Stanzas brutas, sessões de criptografia, app state e caches |
-
-## Fechar uma conexão
-
-| Método | O que faz | Pode conectar de novo |
-|---|---|---|
-| `disconnect(error?)` | Fecha a conexão e para de reconectar. | Sim, com `connect()`, quando criado com `autoConnect: false` |
-| `destroy(error?)` | Fecha a conexão e libera caches e listeners. | Não |
-| `end(error)` | Fecha e destrói o socket, como nas versões anteriores. Prefira `disconnect` ou `destroy`. | Não |
-| `logout(msg?)` | Remove este dispositivo vinculado da conta e fecha com `DisconnectReason.loggedOut`. | Só depois de parear de novo |
-
-Depois de `logout`, as credenciais não funcionam mais. Apague o estado de autenticação antes de parear de novo.
-
-`registerConnectionEndHandler(handler)` executa `handler` toda vez que uma conexão termina, antes de `connection: 'close'` ser emitido. `registerSocketEndHandler(handler)` executa uma vez, quando o socket é destruído.
-
-Se uma mensagem ainda estiver sendo processada quando a conexão terminar, ela chega aos seus listeners antes de `connection: 'close'`. O fechamento espera por ela no máximo 2 segundos, mas não pelo histórico de conversas nem por mensagens que não puderam ser descriptografadas. Com `autoConnect: false`, essas mensagens, e uma mensagem que precisa de mais do que os 2 segundos, podem chegar depois do fechamento. Uma mensagem que ainda aguarda a sua vez, ou uma resposta de bot que não pôde ser confirmada, é enviada de novo pelo servidor na próxima conexão. Depois de um logout, o servidor não envia nada de novo; por isso, com `autoConnect: false`, essa mensagem ainda pode chegar depois do fechamento.
-
-Antes de criar o próximo socket para a mesma conta, espere por `connection: 'close'`. Se você mesmo encerrar o socket, `await sock.end(undefined)` é suficiente.
 
 ## Política de reconexão
 
@@ -129,6 +60,61 @@ const sock = makeWASocket({
 
 Com `autoConnect: true`, `reconnect` é ignorado e o Baileys registra um aviso se você o definir.
 
+### Reconectar com o seu próprio código
+
+Com `autoConnect: false`, o Baileys faz tudo isto por você. Use este padrão quando mantiver o `autoConnect: true` padrão, em que cada reconexão precisa de um novo socket:
+
+```typescript
+import makeWASocket, {
+  DisconnectReason,
+  useMultiFileAuthState,
+  makeCacheableSignalKeyStore,
+} from 'baileys'
+import { Boom } from '@hapi/boom'
+import P from 'pino'
+
+const logger = P({ level: 'silent' })
+
+async function connectToWhatsApp() {
+  const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
+
+  const sock = makeWASocket({
+    auth: {
+      creds: state.creds,
+      keys: makeCacheableSignalKeyStore(state.keys, logger),
+    },
+  })
+
+  sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
+    if (connection === 'close') {
+      const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode
+
+      if (statusCode === DisconnectReason.loggedOut) {
+        console.log('Logged out. Delete the auth folder and re-scan to reconnect.')
+      } else if (statusCode === DisconnectReason.connectionReplaced) {
+        console.log('Another client took over the session. Not reconnecting.')
+      } else if (
+        statusCode === DisconnectReason.forbidden ||
+        statusCode === DisconnectReason.multideviceMismatch
+      ) {
+        console.log('WhatsApp refused the session. Not reconnecting.', statusCode)
+      } else {
+        // 515 (restartRequired) after pairing is expected: reconnect at once.
+        // Wait a little after anything else, so a server error does not cause a reconnect loop.
+        const delay = statusCode === DisconnectReason.restartRequired ? 0 : 3_000
+        setTimeout(connectToWhatsApp, delay)
+      }
+    } else if (connection === 'open') {
+      console.log('Connected to WhatsApp')
+    }
+  })
+
+  sock.ev.on('creds.update', saveCreds)
+}
+
+connectToWhatsApp()
+```
+
 ## Acompanhar a conexão
 
 `connection.update` informa cada mudança. Todos os campos são opcionais; cada evento traz só o que mudou.
@@ -141,15 +127,15 @@ Com `autoConnect: true`, `reconnect` é ignorado e o Baileys registra um aviso s
 | `lastDisconnect` | `{ error, date, initiatedBy }` do fechamento que acabou de acontecer |
 | `receivedPendingNotifications` | `true` quando a recuperação offline termina |
 | `isOnline` | A sua presença depois de `sendPresenceUpdate('available')` ou `('unavailable')` |
-| `reachoutTimeLock` | A trava de contato da conta. Enquanto ativa, o WhatsApp bloqueia mensagens e chamadas enviadas. |
+| `reachoutTimeLock` | A trava de contato da conta. Veja [Limites da conta](/pt-BR/features/account-limits). |
 | `loginFailure` | Por que o WhatsApp recusou o login. Veja [Falhas de login](#falhas-de-login). |
-| `passkeyRequired` | `true` quando o WhatsApp pede verificação por passkey durante o pareamento (`passkey_prologue_request`). O Baileys ainda não consegue concluir esse handshake. |
+| `passkeyRequired` | `true` quando o WhatsApp pede uma passkey durante a vinculação. Veja [Pedidos de passkey](#pedidos-de-passkey). |
 
 Quando a conexão abre, o Baileys envia a presença `'available'`, ou `'unavailable'` com `markOnlineOnConnect: false`. Ele faz isso também na primeira conexão depois do pareamento, antes de o seu nome de perfil sincronizar: como o WhatsApp Web, envia a presença sem nome. Veja [`markOnlineOnConnect`](/pt-BR/concepts/socket-config#markonlineonconnect).
 
 `lastDisconnect.initiatedBy` é `'local'` (o seu código), `'server'` (o WhatsApp) ou `'transport'` (a rede). É definido por sockets criados com `autoConnect: false` e por `disconnect()`.
 
-Quando o WhatsApp envia uma notificação `passkey_prologue_request` durante o pareamento por QR code ou código de pareamento, o Baileys emite `connection.update` com `passkeyRequired: true` uma vez e registra um aviso. O Baileys ainda não consegue concluir o handshake de passkey, então o pareamento não termina nessa conexão. Informe esse estado ao usuário em vez de esperar a sessão abrir.
+### Esperar um estado
 
 Para esperar um estado específico, use `waitForConnectionUpdate`. Ele só vê atualizações emitidas depois que você o chama, então comece a esperar antes de a atualização acontecer. Ele rejeita se a conexão fechar antes, ou depois de `timeoutMs`:
 
@@ -160,34 +146,59 @@ await sock.connect()
 await caughtUp
 ```
 
-## Motivos de desconexão
+### Pedidos de passkey
 
-Leia o código em `lastDisconnect.error`, que é um erro `Boom`:
+O WhatsApp pede a algumas contas que confirmem um novo dispositivo vinculado com uma passkey. Ele envia uma notificação `passkey_prologue_request`, e o Baileys emite `connection.update` com `passkeyRequired: true` uma vez e registra um aviso. O Baileys ainda não consegue concluir o handshake de passkey, então a vinculação não termina nessa conexão. Avise o usuário em vez de esperar a sessão abrir.
+
+## Códigos de desconexão
+
+Leia o código em `lastDisconnect.error`, que é um erro `Boom`. Um socket criado com `autoConnect: false` reconecta sozinho quando isso ajuda, então você só trata os códigos em que ele para:
 
 ```typescript
-import type { Boom } from '@hapi/boom'
+import { DisconnectReason } from 'baileys'
+import { Boom } from '@hapi/boom'
 
 sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
-  if (connection === 'close') {
-    const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode
-    console.log('closed with', statusCode)
+  if (connection !== 'close') return
+  const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode
+
+  if (statusCode === DisconnectReason.loggedOut) {
+    console.log('Logged out. Delete the auth state and scan a new QR code.')
+  } else if (statusCode === DisconnectReason.connectionReplaced) {
+    console.log('Another client is using this session.')
   }
 })
 ```
 
-| `DisconnectReason` | Código | Significado |
-|---|---|---|
-| `connectionClosed` | 428 | A conexão foi fechada, por exemplo por `disconnect()` |
-| `connectionLost` / `timedOut` | 408 | A conexão caiu ou um keep-alive ficou sem resposta. Reconecte. |
-| `loggedOut` | 401 | Este dispositivo foi removido. Pareie de novo. |
-| `forbidden` | 403 | Não reconecte. |
-| `multideviceMismatch` | 411 | Não reconecte. |
-| `connectionReplaced` | 440 | Outro cliente abriu uma sessão com as mesmas credenciais. Não reconecte. |
-| `badSession` | 500 | O WhatsApp informou um erro interno. Reconecte com backoff. |
-| `unavailableService` | 503 | O serviço está indisponível. A política padrão tenta de novo com backoff. |
-| `restartRequired` | 515 | Enviado depois do pareamento. Reconecte na hora. |
+| `DisconnectReason` | Código | O que aconteceu | O que fazer |
+|---|---|---|---|
+| `restartRequired` | 515 | Normal depois do pareamento | Reconecte na hora |
+| `connectionClosed` | 428 | A conexão foi fechada, por exemplo por `disconnect()` | Reconecte com backoff, a não ser que você a tenha fechado |
+| `connectionLost`, `timedOut` | 408 | A conexão caiu, ou um keep-alive ficou sem resposta | Reconecte com backoff |
+| `badSession` | 500 | Um erro no WhatsApp. A sessão não está corrompida. | Reconecte com backoff |
+| `unavailableService` | 503 | O serviço está indisponível | Reconecte com backoff |
+| `connectionReplaced` | 440 | Outro cliente usa a mesma sessão | Pare. Encontre o outro cliente. Reconectar só faz os dois se derrubarem. |
+| `loggedOut` | 401 | O dispositivo foi removido | Pare. Apague a sessão e pareie de novo. |
+| `forbidden` | 403 | O WhatsApp recusa a sessão | Pare. Reconectar não ajuda. |
+| `multideviceMismatch` | 411 | O WhatsApp recusa a sessão | Pare. Reconectar não ajuda. |
 
-Veja [Códigos de status de erros de stream](/pt-BR/authentication/session-management#códigos-de-status-de-erros-de-stream) para saber como o Baileys converte os erros de stream do WhatsApp nesses códigos.
+Backoff é uma espera maior depois de cada tentativa que falha. A [política de reconexão](#política-de-reconexão) padrão segue esta tabela.
+
+### Erros de stream
+
+Quando o WhatsApp encerra a conexão com um `<stream:error>`, o Baileys informa um código de status que segue o que o WhatsApp Web faz com o mesmo erro. Como o WhatsApp Web, o Baileys verifica primeiro se há um filho `<conflict>` (em qualquer posição) e depois o atributo `code`. O nó filho bruto (ou o erro de stream inteiro, se ele não tiver filho) fica em `lastDisconnect.error.data`.
+
+| Erro de stream | Código de status | O que fazer |
+|---|---|---|
+| `<conflict type="replaced">`, com ou sem `code` | `440` (`connectionReplaced`) | Outro cliente assumiu a sessão. Não reconecte automaticamente. |
+| `<conflict>` de qualquer outro tipo, como `device_removed`, com ou sem `code` | `401` (`loggedOut`) | O dispositivo foi removido. Apague o estado de autenticação e pareie de novo. |
+| `code="516"` | `401` (`loggedOut`) | O WhatsApp Web faz logout com este código. Pareie de novo. |
+| `code="515"` | `515` (`restartRequired`) | Reconecte imediatamente. Isso é normal após o pareamento. |
+| `code` igual a `401`, `403`, `411` ou `440` sem filho `<conflict>` | O mesmo código | Não reconecte. A `defaultReconnectPolicy` para nesses códigos. Depois de `401` (`loggedOut`), apague o estado de autenticação e pareie de novo. |
+| Qualquer outro `code` sem filho `<conflict>`, como `500` ou `503` | O mesmo código | `500` (`badSession`) é um erro do servidor, não uma sessão corrompida. Reconecte com backoff. |
+| Sem `code` e sem filho `<conflict>`, com outro filho como `<ack>` ou `<xml-not-well-formed>`, ou sem nenhum filho | `408` (`connectionLost`) | As credenciais continuam válidas. Reconecte. |
+
+Antes da 7.2.0, erros de stream sem `code` e sem filho `<conflict>` eram informados como `500` (`badSession`), um `<conflict type="device_removed">` sem `code` era informado como `440`, um `<conflict>` com `code` era informado com esse código, e `code="516"` era repassado como `516`.
 
 ## Falhas de login
 
@@ -214,37 +225,39 @@ sock.ev.on('connection.update', ({ loginFailure }) => {
 
 `loginFailure` também pode ter `code`, `url`, `noticeTitle` e `noticeText`, quando o WhatsApp os envia. Ele não muda a política de reconexão. Para parar de tentar depois de um banimento, defina a sua própria função `reconnect` ou chame `disconnect()`.
 
-## Limites da conta
+## Status do socket
 
-Três consultas informam limites que o WhatsApp impõe à conta:
+`sock.status` informa em que ponto da vida o socket está. `sock.getStatus()` retorna o mesmo valor.
 
-- `fetchAccountReachoutTimelock()` retorna `{ isActive, timeEnforcementEnds, enforcementType }`. Enquanto `isActive` é `true`, o WhatsApp bloqueia mensagens e chamadas enviadas até `timeEnforcementEnds`. O Baileys também emite o resultado como `connection.update` com `reachoutTimeLock`, e atualiza esse estado automaticamente (uma vez por rajada) quando um ack de mensagem retorna erro `463`.
-- `fetchNewChatMessageCap()` retorna a cota de mensagens para novas conversas: `total_quota`, `used_quota`, o início e o fim do ciclo, e `capping_status`. As mudanças enviadas pelo WhatsApp chegam como `message-capping.update` com o mesmo formato.
-- `fetchNewChatThreadCap()` retorna a cota de novas conversas, com os mesmos campos e um `subscription_status` opcional. O WhatsApp não aplica esse limite a todas as contas e pode recusar a consulta.
-
-```typescript
-const lock = await sock.fetchAccountReachoutTimelock()
-if (lock.isActive) {
-  console.log('time lock active until', lock.timeEnforcementEnds)
-}
-```
-
-`getNewChatQuota` transforma o resultado de qualquer uma das duas consultas de cota em um estado pronto para usar:
-
-```typescript
-import { getNewChatQuota } from 'baileys'
-
-const quota = getNewChatQuota(await sock.fetchNewChatMessageCap())
-if (quota.state === 'limited') {
-  console.log(`${quota.remaining} of ${quota.total} messages to new chats left until`, quota.cycleEndsAt)
-}
-```
-
-| `state` | Significado |
+| Status | Significado |
 |---|---|
-| `unlimited` | A conta não tem limite no momento. O WhatsApp envia `-1` como cota e `NONE` como `capping_status`. |
-| `limited` | A conta tem um limite. `total`, `used` e `remaining` dizem quanto resta. |
-| `expired` | O ciclo terminou. Consulte o limite de novo. |
-| `unknown` | O WhatsApp não enviou o suficiente para saber. |
+| `idle` | Criado com `autoConnect: false`, `connect()` ainda não chamado |
+| `connecting` | Abrindo o WebSocket e fazendo login |
+| `open` | Logado |
+| `closing` | Fechando a conexão |
+| `reconnecting` | Esperando para reconectar (só com `autoConnect: false`) |
+| `closed` | Fechado, pode conectar de novo (só com `autoConnect: false`) |
+| `destroyed` | Liberado de vez; crie um novo socket |
 
-`total_quota` e `used_quota` trazem os números como o WhatsApp os enviou, então podem ser negativos. A mesma função lê um evento `message-capping.update`.
+## Fechar uma conexão
+
+| Método | O que faz | Pode conectar de novo |
+|---|---|---|
+| `disconnect(error?)` | Fecha a conexão e para de reconectar. | Sim, com `connect()`, quando criado com `autoConnect: false` |
+| `destroy(error?)` | Fecha a conexão e libera caches e listeners. | Não |
+| `end(error)` | Fecha e destrói o socket, como nas versões anteriores. Prefira `disconnect` ou `destroy`. | Não |
+| `logout(msg?)` | Remove este dispositivo vinculado da conta e fecha com `DisconnectReason.loggedOut`. | Só depois de parear de novo |
+
+Depois de `logout`, as credenciais não funcionam mais. Apague o estado de autenticação antes de parear de novo.
+
+`registerConnectionEndHandler(handler)` executa `handler` toda vez que uma conexão termina, antes de `connection: 'close'` ser emitido. `registerSocketEndHandler(handler)` executa uma vez, quando o socket é destruído.
+
+Se uma mensagem ainda estiver sendo processada quando a conexão terminar, ela chega aos seus listeners antes de `connection: 'close'`. O fechamento espera por ela no máximo 2 segundos, mas não pelo histórico de conversas nem por mensagens que não puderam ser decifradas. Com `autoConnect: false`, essas mensagens, e uma mensagem que precisa de mais do que os 2 segundos, podem chegar depois do fechamento. Uma mensagem que ainda aguarda a sua vez, ou uma resposta de bot que não pôde ser confirmada, é enviada de novo pelo servidor na próxima conexão. Depois de um logout, o servidor não envia nada de novo; por isso, com `autoConnect: false`, essa mensagem ainda pode chegar depois do fechamento.
+
+Antes de criar o próximo socket para a mesma conta, espere por `connection: 'close'`. Se você mesmo encerrar o socket, `await sock.end(undefined)` é suficiente.
+
+## Relacionado
+
+- [Opções do socket](/pt-BR/concepts/socket-config): tempos limite, proxies e tudo o mais que você pode definir
+- [Sessões](/pt-BR/authentication/session-management): onde ficam as credenciais
+- [Solução de problemas](/pt-BR/troubleshooting): quando a conexão cai o tempo todo
