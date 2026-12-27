@@ -513,7 +513,9 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 					}
 				}
 
-				const next: Claim = { onReplaced, mustReset: !!before.onReplaced || before.mustReset }
+				// one that only reads has no group keys of its own to forget
+				const mustReset = !handle.isReadOnly && (!!before.onReplaced || before.mustReset)
+				const next: Claim = { onReplaced, mustReset }
 				if (before.onReplaced) refuse(handle, replacedError('Another socket was opened with this auth state'))
 				handle.claim = next
 				return keysOf(handle, next)

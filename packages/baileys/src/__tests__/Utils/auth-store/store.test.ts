@@ -135,6 +135,12 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 			await expect(saveCreds()).rejects.toThrow('readOnly')
 			expect(await dump(current.database)).toEqual(before)
 
+			// not even when a second socket gets the state, which makes an owner forget its group keys
+			state.keys.claim!(() => {})
+			const { get } = state.keys.claim!(() => {})
+			expect(Object.keys(await get('session', ['9222_1.7']))).toHaveLength(1)
+			expect(await dump(current.database)).toEqual(before)
+
 			const owner = await store.account(FIXTURE.jid)
 			await store.account(FIXTURE.jid, { readOnly: true })
 			await expect(owner.saveCreds()).resolves.toBeUndefined()
