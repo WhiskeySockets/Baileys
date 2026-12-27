@@ -33,7 +33,10 @@ let previous: Promise<unknown> = Promise.resolve()
 /** The module asks this while it works. */
 const imports = { baileys: { is_late: () => (performance.now() > deadline ? 1 : 0) } }
 
-/** Pictures wait for each other, and messages and timers get their turn between two of them. */
+/**
+ * Pictures wait for each other, and messages and timers get their turn between two of them. A file is read in its turn
+ * too, so one on a network drive that hangs holds up all later thumbnails.
+ */
 const inTurn = <T>(work: () => T | Promise<T>) => {
 	const result = previous.then(() => new Promise(resolve => setImmediate(resolve))).then(work)
 	previous = result.catch(() => {})
@@ -160,6 +163,11 @@ export const makeJpegThumbnail = async (image: Uint8Array | string, width: numbe
 	return inTurn(async () => {
 		// a file is read only now, so that those of waiting pictures take no memory
 		const jpeg = typeof image === 'string' ? await fs.readFile(image).catch(() => undefined) : image
+		// it may have grown while it waited
+		if (jpeg && jpeg.length > MAX_FILE_BYTES) {
+			throw refuse('is too large')
+		}
+
 		return jpeg && run(module, jpeg, width)
 	})
 }

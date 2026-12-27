@@ -104,8 +104,15 @@ const withTables = async (tables: number) => {
 	])
 }
 
+/** For large pictures that a slow computer cannot read within the second that the module has */
+const stopClock = () => jest.spyOn(performance, 'now').mockReturnValue(0)
+
 beforeEach(() => {
 	readWithJimp.mockClear()
+})
+
+afterEach(() => {
+	jest.restoreAllMocks()
 })
 
 describe('extractImageThumb without sharp', () => {
@@ -203,6 +210,7 @@ describe('extractImageThumb without sharp', () => {
 
 	// the decoder keeps all samples of a progressive picture, two bytes for each, and may use 128 MB for them
 	it('counts the colours of a progressive picture at the size they have', async () => {
+		stopClock()
 		const photo = fields(90, 60).resize(6000, 4000)
 		const usual = await photo.clone().jpeg({ progressive: true }).toBuffer()
 		expect((await extractImageThumb(usual)).original).toEqual({ width: 6000, height: 4000 })
@@ -212,12 +220,14 @@ describe('extractImageThumb without sharp', () => {
 	})
 
 	it('reads a progressive picture up to the limit for its memory, and none over it', async () => {
+		stopClock()
 		expect((await extractImageThumb(withScans(1, 8192, true))).original).toEqual({ width: 8192, height: 8192 })
 		await expect(extractImageThumb(withScans(1, 8200, true))).rejects.toThrow('too large')
 		expect(readWithJimp).not.toHaveBeenCalled()
 	})
 
 	it('reads a picture with a scan for each colour, and none that needs too much memory', async () => {
+		stopClock()
 		expect((await extractImageThumb(withSplitColours(4000))).original).toEqual({ width: 4000, height: 4000 })
 		await expect(extractImageThumb(withSplitColours(4600))).rejects.toThrow('too large')
 		expect(readWithJimp).not.toHaveBeenCalled()
@@ -236,6 +246,22 @@ describe('extractImageThumb without sharp', () => {
 		expect(await extractImageThumb(only)).toEqual(fromJimp)
 		const next = jpeg.indexOf(Buffer.from([0xff, 0xc4]), scan)
 		expect(await extractImageThumb(Buffer.concat([jpeg.subarray(0, scan), jpeg.subarray(next)]))).toEqual(fromJimp)
+	})
+
+	it('does not give jimp a file with too much work because a first scan is missing', async () => {
+		// the picture says that it has two more colours, but all scans are for the first one
+		const oneColour = segment(0xc2, [8, 4000 >> 8, 4000 & 0xff, 4000 >> 8, 4000 & 0xff, 1, 1, 0x11, 0])
+		const threeColours = [...oneColour.subarray(4, 9), 3, 1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0]
+		const missing = (scans: number) => {
+			const file = withScans(scans, 4000, true)
+			const at = file.indexOf(oneColour)
+			return Buffer.concat([file.subarray(0, at), segment(0xc2, threeColours), file.subarray(at + oneColour.length)])
+		}
+
+		expect(await extractImageThumb(missing(1))).toEqual(fromJimp)
+		readWithJimp.mockClear()
+		await expect(extractImageThumb(missing(15))).rejects.toThrow('too much work')
+		expect(readWithJimp).not.toHaveBeenCalled()
 	})
 
 	it('cannot use more than 256 MB of memory', async () => {
@@ -265,6 +291,27 @@ describe('extractImageThumb without sharp', () => {
 			read.mockRestore()
 			await fs.unlink(path)
 		}
+	})
+
+	it('gives up on a file that grows over 32 MB while it waits', async () => {
+		const small = await fields(90, 50).jpeg().toBuffer()
+		await extractImageThumb(small)
+		const path = join(tmpdir(), 'baileys-growing-' + randomBytes(6).toString('hex'))
+		await fs.writeFile(path, small)
+		const { readFile } = fs
+		const read = jest.spyOn(fs, 'readFile').mockImplementationOnce(async file => {
+			await fs.truncate(path, (32 << 20) + 1)
+			return readFile(file as string)
+		})
+		try {
+			await expect(extractImageThumb(path)).rejects.toThrow('too large')
+			expect(read).toHaveBeenCalledTimes(1)
+		} finally {
+			read.mockRestore()
+			await fs.unlink(path)
+		}
+
+		expect(readWithJimp).not.toHaveBeenCalled()
 	})
 
 	it('gives up on a file over 32 MB, without reading it', async () => {

@@ -11,7 +11,7 @@ use zune_jpeg::{JpegDecoder, JpegScale, errors::DecodeErrors};
 /// Larger pictures are refused. It is the limit of the decoder in jimp too.
 const MAX_PIXELS: usize = 100_000_000;
 /// A progressive picture stays in memory as coefficients, two bytes for each sample, until its last scan is read. This is
-/// enough for 67 megapixels in gray, 44 with the usual 4:2:0 colours and 22 with colours at full size.
+/// enough for 67 megapixels in gray (`MAX_DETAIL_BLOCKS` stops usual ones at 64), 44 with the usual 4:2:0 colours and 22 with colours at full size.
 const MAX_COEFFICIENT_BYTES: usize = 128 << 20;
 /// Other pictures with a scan for each colour are rare. The decoder keeps their coefficients and also all samples, together
 /// four bytes for each. With the file itself this must stay under the 256 MB that the module can have.
@@ -24,7 +24,8 @@ const WORK_STEP: usize = 4096;
 /// How many blocks the scans for details may go over, together and counted as if each had all 63 details. When the data
 /// of such a scan ends early, the decoder fills in zeros and can find every detail of every block in them. That takes
 /// about 20 times as long as `MAX_WORK` expects, for a few bytes. The usual scans of a photo go over the brightness three
-/// times and over each colour twice, so this is more than `MAX_COEFFICIENT_BYTES` lets a usual photo reach.
+/// times and over each colour twice. Photos with colours reach `MAX_COEFFICIENT_BYTES` before this, gray ones reach this
+/// first, at 64 megapixels.
 const MAX_DETAIL_BLOCKS: u64 = 3_000_000;
 /// The original is decoded with at most four times the width and height of the thumbnail, or at 1/8. So this bounds the
 /// work and memory for every shape, also for a narrow original that is 65535 pixels high.
@@ -148,12 +149,13 @@ fn read(data: &[u8], width: usize, is_late: impl Fn() -> bool + Send + Sync + 's
             return Err(Refused::TooLarge);
         }
         let contents = contents(data);
+        // first, because an unreadable file may go to another decoder, which has no such limit
+        if all_details(contents.details, planes.map(|plane| plane.byte_size as u64 / 64)) > MAX_DETAIL_BLOCKS * 63 {
+            return Err(Refused::TooMuchWork);
+        }
         // the decoder would leave a component gray that never comes, and the thumbnail would have the wrong colours
         if contents.has_first_scan.iter().filter(|has| **has).count() < usize::from(info.components) {
             return Err(Refused::Unreadable);
-        }
-        if all_details(contents.details, planes.map(|plane| plane.byte_size as u64 / 64)) > MAX_DETAIL_BLOCKS * 63 {
-            return Err(Refused::TooMuchWork);
         }
     }
 
