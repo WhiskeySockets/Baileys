@@ -184,6 +184,11 @@ O Baileys guarda aquilo para o que o whatsmeow não tem coluna, como as configur
 - **Um banco cujas tabelas não correspondem à versão do schema é recusado**, por exemplo quando um fork parou no meio das atualizações. Termine a atualização com a biblioteca que a começou. O Baileys confere a versão do schema, as colunas que usa e as atualizações que conhece. Ele não percebe outras mudanças que você faz nas tabelas.
 - **Nunca restaure um backup antigo de uma conta que foi usada depois dele.** Isso reutilizaria chaves de mensagens, e os contatos não conseguem ler essas mensagens. Pareie a conta de novo.
 
+## Relacionado
+
+- [Sessões](/pt-BR/authentication/session-management): os outros stores incluídos
+- [Baileys em produção](/pt-BR/production#mantenha-um-único-socket-ativo-por-número): um socket ativo por número
+
 ## Créditos
 
 As tabelas e o formato dos registros vêm do [whatsmeow](https://github.com/tulir/whatsmeow), de Tulir Asokan e seus colaboradores. O [wa-store-migrate](https://github.com/vinikjkkj/wa-store-migrate), de vinikjkkj, que move contas entre zapo, Baileys e whatsmeow, ajudou a mapear como cada biblioteca guarda os dados.

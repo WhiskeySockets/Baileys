@@ -75,7 +75,7 @@ await sock.sendMessage(jid, { video: clip, association: { type: 'MEDIA_ALBUM', p
 
 `parent` aceita a mensagem que o `sendMessage` retornou ou a chave dela. Se a confirmação do servidor para a mensagem principal ainda não chegou, o Baileys espera por ela antes de enviar a mensagem ligada.
 
-Todos os 26 tipos de associação que o WhatsApp define são aceitos, inclusive os tipos mais novos de cópia de vídeo e imagem. O [guia de mensagens de mídia](/pt-BR/messaging/media-messages#mensagens-associadas) tem uma tabela com cada tipo e o que o WhatsApp Web faz com ele.
+Todos os 26 tipos de associação que o WhatsApp define são aceitos, inclusive os tipos mais novos de cópia de vídeo e imagem. O [guia de mensagens de mídia](/pt-BR/advanced/encrypted-addons#mensagens-associadas) tem uma tabela com cada tipo e o que o WhatsApp Web faz com ele.
 
 Sem `association`, nada muda. O eco de uma mensagem que você enviou pelo celular agora também mantém o `messageContextInfo`, então dá para diferenciar a cópia HD da sua própria foto da primeira cópia. (Issue [#2981](https://github.com/WhiskeySockets/Baileys/issues/2981))
 

@@ -1,0 +1,238 @@
+---
+title: "Audio"
+description: "Play files and streams into a call."
+---
+
+Guides: [Audio](/calls/audio)
+
+## Functions
+
+### createAudioPlayer()
+
+Creates a player. Subscribe a call to it with `call.subscribe(player)`.
+
+```ts
+function createAudioPlayer(options?: CreateAudioPlayerOptions): AudioPlayer
+```
+
+```ts Example
+import { createAudioPlayer, createAudioResource } from 'baileys-voip'
+
+const player = createAudioPlayer()
+call.subscribe(player)
+player.play(createAudioResource('./hello.mp3'))
+```
+
+<div className="ref-links">[Play audio into a call](/calls/audio#play-audio-into-a-call) [Player controls](/calls/audio#player-controls) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/player.ts#L238)</div>
+
+### createAudioResource()
+
+Creates something an AudioPlayer can play.
+
+`input` is a file path, a URL or a readable stream. Raw input must already be s16le, mono,
+16 kHz; anything else is decoded with FFmpeg.
+
+```ts
+function createAudioResource<T = undefined>(
+  input: string | Readable,
+  options?: CreateAudioResourceOptions<T>
+): AudioResource<T>
+```
+
+```ts Example
+const song = createAudioResource('./song.mp3')
+```
+
+<div className="ref-links">[Audio resources](/calls/audio#audio-resources) [Play audio into a call](/calls/audio#play-audio-into-a-call) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/resource.ts#L154)</div>
+
+## Classes
+
+### AudioPlayer
+
+Plays AudioResources into every call subscribed to it, one 60 ms frame at a time.
+
+Events: `stateChange(oldState, newState)`, one event per status name (`idle`, `playing`, ...)
+with the same arguments, and `error(error)`.
+
+Extends `EventEmitter`.
+
+```ts
+new AudioPlayer(options?: CreateAudioPlayerOptions): AudioPlayer
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/player.ts#L47)</div>
+
+<ResponseField name="state" type="AudioPlayerState">
+  The status now, and what is playing
+</ResponseField>
+
+<ResponseField name="playable" type="number">
+  Calls subscribed to this player that are connected and receiving audio.
+</ResponseField>
+
+#### AudioPlayer.play
+
+Starts `resource`, replacing whatever was playing.
+
+```ts
+.play<T>(resource: AudioResource<T>): void
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/player.ts#L73)</div>
+
+#### AudioPlayer.pause
+
+Pauses. Returns `false` when nothing is playing.
+
+```ts
+.pause(): boolean
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/player.ts#L86)</div>
+
+#### AudioPlayer.unpause
+
+Goes on after a pause. Returns `false` when the player is not paused.
+
+```ts
+.unpause(): boolean
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/player.ts#L95)</div>
+
+#### AudioPlayer.stop
+
+Stops and goes idle. Returns false when already idle.
+
+```ts
+.stop(): boolean
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/player.ts#L106)</div>
+
+### AudioResource
+
+Audio that an AudioPlayer can play: 60 ms PCM frames pulled on demand.
+
+```ts
+new AudioResource<T = unknown>(
+  stream: Readable,
+  options: { inlineVolume?: boolean; metadata: T }
+): AudioResource
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/resource.ts#L22)</div>
+
+<ResponseField name="metadata" type="T">
+  What you passed as `metadata`
+</ResponseField>
+
+<ResponseField name="playbackDuration" type="number">
+  Milliseconds played so far.
+</ResponseField>
+
+<ResponseField name="volume" type="object">
+  Changes the volume while playing. Only there with `inlineVolume`.
+
+  <Expandable title="fields">
+    <ResponseField name="volume" type="number" required>
+
+    </ResponseField>
+
+    <ResponseField name="setVolume" type="(volume: number) => void" required>
+
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="error" type="Error | undefined">
+  Why the input stopped early, when it did (for example FFmpeg missing or a bad file).
+</ResponseField>
+
+<ResponseField name="ended" type="boolean">
+  True once every frame was read.
+</ResponseField>
+
+<ResponseField name="readable" type="boolean">
+  True when at least one frame is ready.
+</ResponseField>
+
+## Types
+
+### AudioPlayerStatus
+
+What an audio player is doing.
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `Idle` | `'idle'` | Nothing to play. |
+| `Buffering` | `'buffering'` | Waiting for the resource's first frames. |
+| `Playing` | `'playing'` | Sending audio to every subscribed call. |
+| `Paused` | `'paused'` | Paused by `pause()`. |
+| `AutoPaused` | `'autopaused'` | Paused because no call is subscribed (see `behaviors.noSubscriber`). |
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/player.ts#L5)</div>
+
+### AudioPlayerState
+
+What `player.state` holds: the status, and the resource unless the player is idle.
+
+```ts
+type AudioPlayerState =
+  | { status: AudioPlayerStatus.Idle }
+  | {
+      resource: AudioResource<unknown>
+      status: Exclude<AudioPlayerStatus, AudioPlayerStatus.Idle>
+    }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/player.ts#L17)</div>
+
+### CreateAudioPlayerOptions
+
+Options of `createAudioPlayer()`.
+
+```ts
+type CreateAudioPlayerOptions = {
+  behaviors?: { noSubscriber?: 'pause' | 'play' | 'stop' }
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/player.ts#L24)</div>
+
+### StreamType
+
+The kind of audio you hand to `createAudioResource()`.
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `Raw` | `'raw'` | s16le, mono, 16 kHz. |
+| `Arbitrary` | `'arbitrary'` | Anything FFmpeg can read (files, URLs, other rates and channel counts). |
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/resource.ts#L6)</div>
+
+### CreateAudioResourceOptions
+
+Options of `createAudioResource()`.
+
+<ResponseField name="inputType" type="StreamType">
+  Defaults to `Arbitrary`, which needs FFmpeg on PATH or at `FFMPEG_PATH`.
+</ResponseField>
+
+<ResponseField name="inlineVolume" type="boolean">
+  Allows `resource.volume.setVolume()`.
+</ResponseField>
+
+<ResponseField name="metadata" type="T">
+  Anything you want to find again in `resource.metadata`
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/resource.ts#L13)</div>
+
+## Constants
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `SAMPLE_RATE` | `16_000` | PCM format at the package boundary: signed 16-bit little-endian, mono, 16 kHz. |
+| `FRAME_SAMPLES` | `960` | One engine frame: 60 ms. |
+| `FRAME_MS` | `60` | Length of one audio frame in milliseconds. |

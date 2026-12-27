@@ -48,6 +48,8 @@ docs/                              Mintlify site for baileys.wiki (English and B
   pt-BR/                           Brazilian Portuguese page mirrors
   api-reference/                   Generated API reference
   voip-reference/                  Generated baileys-voip reference
+  core-reference/                  Generated baileys-core reference
+  libsignal-reference/             Generated libsignal reference
 .github/workflows/                 CI — lint, test, e2e, build, core-build, core-release, release
 ```
 

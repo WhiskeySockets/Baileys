@@ -173,6 +173,9 @@ importers:
       prettier:
         specifier: ^3.5.3
         version: 3.8.3
+      qrcode-terminal:
+        specifier: 0.12.0
+        version: 0.12.0
       release-it:
         specifier: ^20.0.1
         version: 20.0.1(@types/node@20.19.40)

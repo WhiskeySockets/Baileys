@@ -184,6 +184,11 @@ Baileys keeps what whatsmeow has no column for, such as your account settings an
 - **A database whose tables don't match its schema version is refused**, for example when a fork stopped halfway through its upgrades. Finish the upgrade with the library that began it. Baileys checks the schema version, the columns it uses and the upgrades it knows. It doesn't notice other changes you make to the tables.
 - **Never restore an old backup of an account that was used since.** It would reuse message keys, and contacts can't read those messages. Pair the account again.
 
+## Related
+
+- [Session management](/authentication/session-management): the other bundled stores
+- [Run Baileys in production](/production#keep-one-active-socket-per-number): one active socket per number
+
 ## Credits
 
 The tables and the format of their records come from [whatsmeow](https://github.com/tulir/whatsmeow) by Tulir Asokan and its contributors. [wa-store-migrate](https://github.com/vinikjkkj/wa-store-migrate) by vinikjkkj, which moves accounts between zapo, Baileys and whatsmeow, helped to map how each library stores them.

@@ -222,7 +222,7 @@ type Awaitable<T> = T | Promise<T>
 /**
  * Where Baileys keeps encryption keys and sessions. Write one to keep them in your own database.
  *
- * @see https://baileys.wiki/authentication/session-management
+ * @see https://baileys.wiki/authentication/custom-auth-store
  */
 export type SignalKeyStore = {
 	/**

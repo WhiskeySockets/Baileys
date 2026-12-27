@@ -1,0 +1,54 @@
+---
+title: "Releases"
+sidebarTitle: "All releases"
+description: "The latest version of every Baileys package, and what changed in each release."
+---
+
+| Package | Latest | Released | Install |
+| --- | --- | --- | --- |
+| [`baileys`](#baileys) | [7.3.1](/release-notes/v7-3-1) | 2026-12-25 | `npm install baileys` |
+| [`baileys-voip`](#baileys-voip) | 0.1.3 | 2026-12-22 | `npm install baileys-voip node-datachannel` |
+| [`libsignal`](/libsignal/releases) | 7.0.1 | 2026-12-08 | `npm install libsignal` |
+| [`baileys-core`](#baileys-core) | 0.6.1 | 2026-12-08 | `npm install baileys-core` |
+
+`baileys` installs the `libsignal` and `baileys-core` versions it needs. You only add `baileys-voip`, for calls.
+
+<Card title="Upgrading from 6.x?" icon="arrow-up" href="/migration/v7" horizontal>
+  Read the v7 migration guide first.
+</Card>
+
+## baileys
+
+| Version | Date | What is in it |
+| --- | --- | --- |
+| [7.3.1](/release-notes/v7-3-1) | 2026-12-25 | Security release. Update to it. |
+| [7.3.0](/release-notes/v7-3-0) | 2026-12-22 | Offer buttons, poll options, location requests, admin reports, Bun support |
+| [7.2.4](/release-notes/v7-2-4) | 2026-12-17 | Scheduled messages, sticker packs, usernames, `useSqliteAuthState` |
+| [7.2.3](/release-notes/v7-2-3) | 2026-12-15 | Channel reactions and replies, Status reactions, media through a proxy |
+| [7.2.2](/release-notes/v7-2-2) | 2026-12-14 | Chat assignment, stickers with sound, buttons and lists on Android |
+| [7.2.1](/release-notes/v7-2-1) | 2026-12-11 | 20 bug fixes |
+| [7.2.0](/release-notes/v7-2-0) | 2026-12-09 | Voice and video calls, interactive messages, group Status, group history |
+| [7.1.1](/release-notes/v7-1-1) | 2026-12-07 | Channel media, HD media, image polls |
+| [7.1.0](/release-notes/v7-1-0) | 2026-12-05 | The letter from the maintainers |
+| [7.0.2](https://github.com/WhiskeySockets/Baileys/releases/tag/v7.0.2) | 2026-12-04 | On GitHub |
+| [7.0.1](https://github.com/WhiskeySockets/Baileys/releases/tag/v7.0.1) | 2026-12-03 | On GitHub |
+| [7.0.0](https://github.com/WhiskeySockets/Baileys/releases/tag/v7.0.0) | 2026-12-01 | The first stable 7.x. See the [migration guide](/migration/v7). |
+
+Older versions are on [GitHub](https://github.com/WhiskeySockets/Baileys/releases).
+
+## baileys-voip
+
+| Version | Date | What is in it |
+| --- | --- | --- |
+| 0.1.3 | 2026-12-22 | `createUdpDialer()`, which connects calls on [Android sessions](/release-notes/v7-3-0#calls-on-android-sessions) |
+| 0.1.2 | 2026-12-14 | Also tries port 3480 of the media relay, next to the one WhatsApp names |
+| 0.1.1 | 2026-12-09 | Corrected README |
+| 0.1.0 | 2026-12-08 | The first release: 1:1 and group calls, video and call links |
+
+Start with the [calls overview](/calls/overview).
+
+## baileys-core
+
+| Version | Date | What is in it |
+| --- | --- | --- |
+| 0.6.1 | 2026-12-08 | The first release under the name `baileys-core`, on a newer whatsapp-rust |

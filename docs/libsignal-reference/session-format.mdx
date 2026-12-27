@@ -1,0 +1,162 @@
+---
+title: "libsignal/session-format"
+description: "Inspect and convert the sessions in your store."
+---
+
+These come from their own entry point: `import { … } from 'libsignal/session-format'`.
+
+Guides: [Migrate from 6.x](/libsignal/migrate)
+
+## Functions
+
+<div className="ref-index">
+
+| Function | What it does |
+| --- | --- |
+| [`toStoredSession()`](#tostoredsession) | A core legacy projection as the JSON row 6.x reads, keeping the backlog limit. |
+| [`hasOpenSession()`](#hasopensession) | Does a stored row, in either format, hold a session that can send? |
+| [`isLegacySessionRecord()`](#islegacysessionrecord) | Whether a stored row has the JSON format of 6.x. |
+| [`legacySkippedKeyLimit()`](#legacyskippedkeylimit) | The number of skipped message keys the row says to keep, if it is valid. |
+| [`entryRegistrationId()`](#entryregistrationid) | The entry's own id, or the record's for a pre-v1 shape. |
+| [`pickOpenLegacySession()`](#pickopenlegacysession) | The live session state, or undefined when every state is closed (or the record is empty). |
+| [`hasOpenLegacySession()`](#hasopenlegacysession) | Whether a row in the 6.x format holds a session that can send. |
+| [`toTypedRecord()`](#totypedrecord) | Legacy on-disk JSON → the bridge's typed model. |
+| [`fromTypedRecord()`](#fromtypedrecord) | The bridge's typed model → legacy on-disk JSON, byte-for-byte comparable. |
+
+</div>
+
+### toStoredSession()
+
+A core legacy projection as the JSON row 6.x reads, keeping the backlog limit.
+
+```ts
+function toStoredSession(options: LegacySnapshotSession): LegacySessionRecord
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/session-format.ts#L24)</div>
+
+### hasOpenSession()
+
+Does a stored row, in either format, hold a session that can send?
+
+```ts
+function hasOpenSession(stored: StoredSession | undefined | null): boolean
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/session-format.ts#L31)</div>
+
+### isLegacySessionRecord()
+
+Whether a stored row has the JSON format of 6.x.
+
+```ts
+function isLegacySessionRecord(value: unknown): value is LegacySessionRecord
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/legacy-session.ts#L27)</div>
+
+### legacySkippedKeyLimit()
+
+The number of skipped message keys the row says to keep, if it is valid.
+
+```ts
+function legacySkippedKeyLimit(record: LegacySessionRecord): number | undefined
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/legacy-session.ts#L30)</div>
+
+### entryRegistrationId()
+
+The entry's own id, or the record's for a pre-v1 shape.
+
+```ts
+function entryRegistrationId(
+  entry: LegacySessionEntry | undefined,
+  record: LegacySessionRecord
+): number | undefined
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/legacy-session.ts#L36)</div>
+
+### pickOpenLegacySession()
+
+The live session state, or undefined when every state is closed (or the
+record is empty). Mirrors libsignal's `getOpenSession()`.
+
+```ts
+function pickOpenLegacySession(
+  record: LegacySessionRecord
+): LegacySessionEntry | undefined
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/legacy-session.ts#L51)</div>
+
+### hasOpenLegacySession()
+
+Whether a row in the 6.x format holds a session that can send.
+
+```ts
+function hasOpenLegacySession(record: LegacySessionRecord): boolean
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/legacy-session.ts#L61)</div>
+
+### toTypedRecord()
+
+Legacy on-disk JSON → the bridge's typed model.
+
+```ts
+function toTypedRecord(record: LegacySessionRecord): LegacySessionRecordV1
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/legacy-session-codec.ts#L109)</div>
+
+### fromTypedRecord()
+
+The bridge's typed model → legacy on-disk JSON, byte-for-byte comparable.
+
+```ts
+function fromTypedRecord(record: LegacySessionRecordV1): LegacySessionRecord
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/legacy-session-codec.ts#L124)</div>
+
+## Types
+
+### LegacySessionEntry
+
+Session metadata used to decide whether a persisted JS record can send.
+
+```ts
+type LegacySessionEntry = {
+  registrationId?: number
+  currentRatchet?: unknown
+  indexInfo?: { baseKey?: string; closed?: number }
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/legacy-session.ts#L2)</div>
+
+### LegacySessionRecord
+
+A session row in the JSON format of 6.x.
+
+<ResponseField name="_sessions" type="{ [baseKey: string]: LegacySessionEntry | undefined }">
+
+</ResponseField>
+
+<ResponseField name="version" type="string">
+
+</ResponseField>
+
+<ResponseField name="skippedMessageKeyLimit" type="number">
+  Bounded local retention for a backlog imported by the WASM engine.
+</ResponseField>
+
+<ResponseField name="registrationId" type="number">
+  Pre-v1 records carry the id here instead of on each entry. libsignal's
+  deserialize copies it down as a migration, so a record in that shape has
+  live sessions that look unusable until the same thing is done here.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/legacy-session.ts#L11)</div>

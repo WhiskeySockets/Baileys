@@ -1,0 +1,49 @@
+---
+title: "Encrypt for groups"
+description: "Send one encrypted message to many people with sender keys."
+---
+
+In a group, each member has a sender key. You give yours to every member once, over your 1:1 sessions. After that you encrypt each message a single time, whatever the size of the group.
+
+## Send and receive
+
+```typescript
+import { createAddress, groupDecrypt, groupEncrypt, processSenderKeyDistribution } from 'libsignal'
+
+const groupId = 'book-club'
+const alice = createAddress('alice', 1)
+
+// Alice encrypts. Her sender key is created the first time.
+const { ciphertext, senderKeyDistributionMessage } = await groupEncrypt(
+	aliceStore,
+	groupId,
+	alice,
+	new TextEncoder().encode('Hello everyone')
+)
+
+// Each member stores Alice's sender key once, then decrypts her messages.
+await processSenderKeyDistribution(bobStore, groupId, alice, senderKeyDistributionMessage)
+const plaintext = await groupDecrypt(bobStore, groupId, alice, ciphertext)
+```
+
+The address is always the one of the member who sends, on both sides.
+
+## Hand out your key
+
+`groupEncrypt()` returns a distribution message every time. Send it only to members who don't have your key yet, encrypted with [`encrypt()`](/libsignal-reference/sessions#encrypt). Never send it in the open: whoever has it can read your messages in the group.
+
+To prepare the key before the first message, call [`createSenderKeyDistribution()`](/libsignal-reference/groups#createsenderkeydistribution).
+
+A member can read the messages from the distribution message on, not the ones before it. An older message fails with `DUPLICATE_MESSAGE`.
+
+## When someone leaves
+
+A member who left still has your sender key. Delete your own row from the store, and the next `groupEncrypt()` creates a new key that you hand out to those who stayed.
+
+```typescript
+import { senderKeyId } from 'libsignal'
+
+await deleteSenderKeyRow(senderKeyId(groupId, alice))
+```
+
+The package has no function for this, because the rows are yours. Keep a list of who has your key, and clear it at the same time.
