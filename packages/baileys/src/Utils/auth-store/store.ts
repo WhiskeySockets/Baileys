@@ -384,7 +384,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			if (claim?.mustReset && handle.owner) await forgetOwnSenderKeys(sql, handle.owner)
 		}
 
-		const read = <T>(work: (sql: Sql, owner: KeyOwner) => Promise<T>, none: T): Promise<T> => {
+		const read = <T>(work: (sql: Sql, owner: KeyOwner) => Promise<T>, none: T, type?: SignalDataType): Promise<T> => {
 			assertUsable()
 			return handle.inOrder(async () => {
 				const { owner } = handle
@@ -394,8 +394,11 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 					claim.mustReset = false
 				}
 
-				// Some records are in several tables. Only a reader without the account can see the owner change them meanwhile.
-				return handle.isReadOnly ? db.snapshot(sql => work(sql, owner)) : db.autocommit(sql => work(sql, owner))
+				// Some records are in several tables, and someone else can change them meanwhile: the owner if this only reads,
+				// or whoever takes the account over. Then only a version with the hashes of another one would be wrong. It is
+				// seldom read, while a snapshot for each message would cost two more round trips.
+				const needsSnapshot = handle.isReadOnly || type === 'app-state-sync-version'
+				return needsSnapshot ? db.snapshot(sql => work(sql, owner)) : db.autocommit(sql => work(sql, owner))
 			})
 		}
 
@@ -472,7 +475,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		const get = async <T extends SignalDataType>(type: T, ids: string[]) =>
 			// unlike an assignment, this also works for the ID `__proto__`
 			Object.fromEntries(
-				await read((sql, owner) => readKeys(sql, owner, type, ids), new Map<string, SignalDataTypeMap[T]>())
+				await read((sql, owner) => readKeys(sql, owner, type, ids), new Map<string, SignalDataTypeMap[T]>(), type)
 			)
 
 		return {

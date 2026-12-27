@@ -381,10 +381,14 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		await owner.saveCreds()
 	})
 
-	it('are read as they were at one moment, also while their owner goes on', async () => {
+	it.each([
+		['their owner goes on', true],
+		['another process takes them over', false]
+	])('are read as they were at one moment, also while %s', async (_, readOnly) => {
 		// on SQLite one process does all of this in order
 		if (current.database.dialect !== 'postgres') return
-		const { state } = await openPaired(await open())
+		const store = await open()
+		let { state } = await openPaired(store)
 		const save = (version: number) =>
 			state.keys.set({
 				'app-state-sync-version': {
@@ -400,10 +404,11 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		const reader = await current.database.openWithHook(async (sql, when) => {
 			if (when !== 'before' || saves || !sql.includes('FROM whatsmeow_app_state_mutation_macs')) return
 			saves++
+			if (!readOnly) state = (await store.account('alice')).state
 			await save(2)
 		})
 		try {
-			const copy = await reader.account('alice', { readOnly: true })
+			const copy = await reader.account('alice', { readOnly })
 			const { regular } = await copy.state.keys.get('app-state-sync-version', ['regular'])
 			expect(saves).toBe(1)
 			expect(regular!.version).toBe(1)
