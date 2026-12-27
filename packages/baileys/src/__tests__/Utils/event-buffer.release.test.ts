@@ -17,7 +17,8 @@ const logger = {
 } as unknown as ILogger
 
 const CHAT = '1@lid'
-const ON_DEMAND = proto.HistorySync.HistorySyncType.RECENT_CONVERSATIONS_ON_DEMAND
+const SNAPSHOT = proto.HistorySync.HistorySyncType.RECENT_CONVERSATIONS_ON_DEMAND
+const ON_DEMAND = proto.HistorySync.HistorySyncType.ON_DEMAND
 const keyOf = (id: string, remoteJid = CHAT): WAMessageKey => ({ remoteJid, id, fromMe: false })
 const text = (id: string, remoteJid = CHAT): WAMessage => ({
 	key: keyOf(id, remoteJid),
@@ -116,6 +117,90 @@ describe('release()', () => {
 		expect(ids).toEqual(['A', 'B'])
 	})
 
+	it('sends messages to every listener in order when one of them calls it', () => {
+		const { ev } = setup()
+		const ids: string[] = []
+		ev.on('messages.upsert', ({ messages }) => {
+			if (messages[0]!.key.id !== 'A') return
+			ev.emit('messages.upsert', { messages: [text('B')], type: 'append' })
+			ev.release()
+		})
+		ev.on('messages.upsert', ({ messages }) => void ids.push(...messages.map(({ key }) => key.id!)))
+		receive(ev, text('A'))
+		ev.release()
+		ev.release()
+		expect(ids).toEqual(['A', 'B'])
+		ev.destroy()
+	})
+
+	it('loses nothing that still waits when a listener sends everything', () => {
+		const { ev, sent } = setup()
+		ev.on('messages.upsert', ({ messages }) => void (messages[0]!.key.id === 'A' && ev.flush()))
+		receive(ev, text('A'))
+		ev.emit('chats.delete', ['2@lid'])
+		receive(ev, text('B', '2@lid'))
+		ev.release()
+		ev.flush()
+		const ids = sent.flatMap(events => events['messages.upsert']?.messages.map(({ key }) => key.id) || [])
+		expect(ids).toEqual(['A', 'B'])
+	})
+
+	it('goes on after a listener threw', () => {
+		const { ev, sent } = setup()
+		ev.on('messages.upsert', ({ messages }) => {
+			if (messages[0]!.key.id === 'A') throw new Error('listener')
+		})
+		receive(ev, text('A'))
+		expect(() => ev.release()).toThrow('listener')
+		receive(ev, text('B'))
+		ev.release()
+		expect(sent.at(-1)!['messages.upsert']!.messages).toEqual([text('B')])
+		ev.destroy()
+	})
+
+	it('sends changes of messages that were handed over with the next part, once', () => {
+		const { ev, sent } = setup()
+		for (const id of ['A', 'B', 'C']) receive(ev, text(id))
+		ev.release()
+		sent.length = 0
+
+		const edited = { key: keyOf('A'), update: { message: { editedMessage: { message: { conversation: 'new' } } } } }
+		const revoked = { key: keyOf('B'), update: { message: null } }
+		const reaction = { key: keyOf('A'), reaction: { key: keyOf('R'), text: 'a' } }
+		const receipt = { key: keyOf('A'), receipt: { userJid: CHAT, readTimestamp: 1 } }
+		const unknown = { key: keyOf('X'), update: { message: null } }
+		ev.emit('messages.update', [unknown, revoked, edited])
+		ev.emit('messages.reaction', [reaction])
+		ev.emit('message-receipt.update', [receipt])
+		ev.emit('messages.delete', { keys: [keyOf('C')] })
+		receive(ev, text('D'))
+		ev.release()
+		const changes = {
+			'messages.upsert': { messages: [text('D')], type: 'append' },
+			'messages.update': [edited, revoked],
+			'messages.delete': { keys: [keyOf('C')] },
+			'messages.reaction': [reaction],
+			'message-receipt.update': [receipt]
+		}
+		expect(sent).toEqual([changes])
+		ev.release()
+		expect(sent).toHaveLength(1)
+		ev.flush()
+		// the message of this one may still come
+		expect(sent[1]).toEqual({ 'chats.update': expect.anything(), 'messages.update': [unknown] })
+	})
+
+	it('deletes a message that comes again after its delete was handed over', () => {
+		const { ev, sent } = setup()
+		receive(ev, text('A'))
+		ev.release()
+		ev.emit('messages.delete', { keys: [keyOf('A')] })
+		ev.release()
+		ev.emit('messages.upsert', { messages: [text('A')], type: 'notify', requestId: 'REQ' })
+		ev.flush()
+		expect(sent.at(-1)!['messages.delete']).toEqual({ keys: [keyOf('A')] })
+	})
+
 	it('sends chats at the end, and their unread count without messages read in between', () => {
 		const { ev, sent } = setup()
 		ev.emit('chats.upsert', [{ id: CHAT, name: 'New' }])
@@ -126,12 +211,11 @@ describe('release()', () => {
 
 		ev.emit('messages.update', [{ key: keyOf('A'), update: { status: WAMessageStatus.READ } }])
 		ev.release()
-		expect(sent).toHaveLength(1)
 		ev.flush()
-		expect(sent[1]).toEqual({
-			'chats.upsert': [{ id: CHAT, name: 'New', conversationTimestamp: 1, unreadCount: 1 }],
-			'messages.update': [{ key: keyOf('A'), update: { status: WAMessageStatus.READ } }]
-		})
+		expect(sent.slice(1)).toEqual([
+			{ 'messages.update': [{ key: keyOf('A'), update: { status: WAMessageStatus.READ } }] },
+			{ 'chats.upsert': [{ id: CHAT, name: 'New', conversationTimestamp: 1, unreadCount: 1 }] }
+		])
 	})
 
 	it.each([0, 1, 2])('counts a message that is read twice only once, handed over after step %i', releaseAfter => {
@@ -174,29 +258,28 @@ describe('release()', () => {
 		])
 	})
 
-	it('sends a change after a history snapshot on its own when the message was handed over before', () => {
-		const { ev, sent } = setup()
-		receive(ev, text('A'))
-		ev.release()
-		ev.emit('messaging-history.set', { chats: [], contacts: [], messages: [text('A')], syncType: ON_DEMAND })
-		ev.emit('messages.update', [{ key: keyOf('A'), update: { starred: true } }])
-		ev.flush()
-		// an app that knows the message may skip it in the history
-		expect(sent[1]!['messaging-history.set']!.messages).toEqual([])
-		expect(sent[1]!['messages.update']).toEqual([{ key: keyOf('A'), update: { starred: true } }])
-	})
-
-	it('sends a revoke after a history snapshot on its own when a message of another type sent the message out', () => {
-		const { ev, sent } = setup()
-		const update = { message: null, messageStubType: proto.WebMessageInfo.StubType.REVOKE }
-		receive(ev, text('A'))
-		ev.emit('messages.upsert', { messages: [text('B')], type: 'notify' })
-		ev.emit('messaging-history.set', { chats: [], contacts: [], messages: [text('A')], syncType: ON_DEMAND })
-		ev.emit('messages.update', [{ key: keyOf('A'), update }])
-		ev.flush()
-		expect(sent[1]!['messaging-history.set']!.messages).toEqual([])
-		expect(sent[1]!['messages.update']).toEqual([{ key: keyOf('A'), update }])
-	})
+	it.each([SNAPSHOT, ON_DEMAND])(
+		'keeps a message in a history answer that was handed over before, type %i',
+		syncType => {
+			const change = { key: keyOf('A'), update: { starred: true } }
+			const history = { chats: [], contacts: [], messages: [text('A')], syncType }
+			const sendOut = [
+				(ev: Emitter) => void ev.release(),
+				(ev: Emitter) => void ev.emit('messages.upsert', { messages: [text('B')], type: 'notify' })
+			]
+			for (const send of sendOut) {
+				const { ev, sent } = setup()
+				receive(ev, text('A'))
+				send(ev)
+				ev.emit('messaging-history.set', structuredClone(history))
+				ev.emit('messages.update', [structuredClone(change)])
+				ev.flush()
+				expect(sent[1]!['messaging-history.set']!.messages).toEqual([{ ...text('A'), starred: true }])
+				// an app that knows the message may skip it in the history, so the change comes on its own too
+				expect(sent[1]!['messages.update']).toEqual([change])
+			}
+		}
+	)
 
 	it('still holds messages when a listener throws as a message of another type sends them out', () => {
 		const { ev, sent } = setup()
@@ -211,6 +294,16 @@ describe('release()', () => {
 		ev.release()
 		expect(sent).toEqual([{ 'messages.upsert': { messages: [text('A')], type: 'append' } }])
 		ev.destroy()
+	})
+
+	it('sends the text of a message in a history snapshot when it was handed over unreadable', () => {
+		const { ev, sent } = setup()
+		const messageStubType = proto.WebMessageInfo.StubType.CIPHERTEXT
+		ev.emit('messages.upsert', { messages: [{ key: keyOf('A'), messageStubType }], type: 'append' })
+		ev.release()
+		ev.emit('messaging-history.set', { chats: [], contacts: [], messages: [text('A')], syncType: SNAPSHOT })
+		ev.flush()
+		expect(sent[1]!['messaging-history.set']!.messages).toEqual([text('A')])
 	})
 
 	it.each([0, 1])(
@@ -241,7 +334,10 @@ describe('release()', () => {
 		['an edit before', 'recovered', [edit], []],
 		['an edit after', 'recovered', [], [edit]],
 		['a revoke before', 'in a history snapshot', [revoke], []],
-		['a revoke after', 'in a history snapshot', [], [revoke]]
+		['a revoke after', 'in a history snapshot', [], [revoke]],
+		['a revoke before', 'in a history answer', [revoke], []],
+		['a revoke after', 'in a history answer', [], [revoke]],
+		['an edit after', 'in a history answer', [], [edit]]
 	])('keeps %s the hand-over for a message that comes again %s', (_when, how, before, after) => {
 		const { ev } = setup()
 		const contents: unknown[] = []
@@ -259,7 +355,8 @@ describe('release()', () => {
 		if (how === 'recovered') {
 			ev.emit('messages.upsert', { messages: [text('A')], type: 'notify', requestId: 'REQ' })
 		} else {
-			ev.emit('messaging-history.set', { chats: [], contacts: [], messages: [text('A')], syncType: ON_DEMAND })
+			const syncType = how === 'in a history answer' ? ON_DEMAND : SNAPSHOT
+			ev.emit('messaging-history.set', { chats: [], contacts: [], messages: [text('A')], syncType })
 		}
 
 		ev.flush()
@@ -340,7 +437,8 @@ describe('a backlog in several parts', () => {
 			const old = seen.length ? seen[random(seen.length)] : undefined
 			const kind = old && !old.isGone ? random(26) : 25
 			const person = `${random(3)}@lid`
-			// a read or a snapshot of a recovered message has a result of its own, also without handing over in parts
+			// A read or a snapshot of a recovered message has a result of its own, also without handing over in parts.
+			// A snapshot with the text of an unreadable one only helps if that was handed over, see the test above
 			const wasRecovered = !!old && recovered.has(idOf(old.key))
 			const unreadable = seen.filter(message => message.isUnreadable)
 			if (unreadable.length && !random(6)) {
@@ -387,11 +485,11 @@ describe('a backlog in several parts', () => {
 				ev.emit('chats.clear', { id: old!.key.remoteJid!, keepStarred: !random(2), messageRange })
 			} else if (kind === 14) {
 				ev.emit('chats.delete', [old!.key.remoteJid!])
-			} else if (kind === 15 && !wasRecovered) {
+			} else if (kind === 15 && !wasRecovered && !old!.isUnreadable) {
 				const id = old!.key.remoteJid!
 				const chats = [{ id, ephemeralExpiration: step, ephemeralSettingTimestamp: 1 + random(80) }]
 				const messages = [{ ...text(old!.key.id!, id), messageTimestamp: old!.time }]
-				ev.emit('messaging-history.set', { chats, contacts: [], messages, syncType: ON_DEMAND })
+				ev.emit('messaging-history.set', { chats, contacts: [], messages, syncType: SNAPSHOT })
 			} else if (kind === 16 || kind === 17) {
 				const key = keyOf(`M${step}`, `${100 + random(8)}@lid`)
 				seen.push({ key, time: step, isUnreadable: true })
