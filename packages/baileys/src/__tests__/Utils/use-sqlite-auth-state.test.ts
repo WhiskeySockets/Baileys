@@ -192,7 +192,7 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			}
 		)
 
-		it('takes few statements', async () => {
+		it('takes few statements for 24 IDs or more', async () => {
 			const database = new (await sqliteDriverLoaders[driver]())(':memory:') as NodeSqliteDatabase
 			const prepare = database.prepare.bind(database)
 			let runs = 0
@@ -212,9 +212,19 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			const { state, close } = await useSqliteAuthState({ dbPath: ':memory:', database })
 			const ids = numbered(256)
 			await state.keys.set({ 'lid-mapping': Object.fromEntries(ids.map(id => [id, '911'])) })
-			runs = 0
-			expect(Object.keys(await state.keys.get('lid-mapping', ids))).toEqual(ids)
-			expect(runs).toBe(4)
+			for (const [count, statements] of [
+				[23, 23],
+				[24, 1],
+				[64, 1],
+				[65, 2],
+				[256, 4]
+			] as const) {
+				runs = 0
+				const asked = ids.slice(0, count)
+				expect(Object.keys(await state.keys.get('lid-mapping', asked))).toEqual(asked)
+				expect(runs).toBe(statements)
+			}
+
 			close()
 		})
 
@@ -227,6 +237,17 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			for (const id of ids) Object.assign(each, await state.keys.get('lid-mapping', [id]))
 			expect(Object.keys(each).length).toBeGreaterThan(30)
 			expect(await state.keys.get('lid-mapping', ids)).toEqual(each)
+			close()
+		})
+
+		it('reads a set and an iterator from untyped code', async () => {
+			const { state, close } = await useSqliteAuthState({ dbPath: ':memory:' })
+			const ids = numbered(40)
+			await state.keys.set({ 'lid-mapping': Object.fromEntries(ids.map(id => [id, '911'])) })
+			for (const asked of [new Set(ids), ids.values()]) {
+				expect(Object.keys(await state.keys.get('lid-mapping', asked as unknown as string[]))).toEqual(ids)
+			}
+
 			close()
 		})
 

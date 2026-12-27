@@ -508,7 +508,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 
 		const connection = db
 		let selectMany: SqliteStatement | undefined
-		/** only when the first long list is read, as many connections never do */
+		/** when the first long list is read, normally right after the login, and kept until the store is closed */
 		const prepareSelectMany = () =>
 			(selectMany ??= connection.prepare(
 				`SELECT id, value FROM signal_keys WHERE type = ? AND id IN (${ID_PLACEHOLDERS})`
@@ -620,14 +620,15 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 						}
 
 						const selectOne = (id: string) => stmts.keySelect.get(type, id) as { value: string } | undefined
-						if (ids.length < MIN_IDS_FOR_READ_VALUES) {
+						// a set or an iterator from untyped code has no length, and is read one by one too
+						if (ids.length >= MIN_IDS_FOR_READ_VALUES) {
+							const found = readValues(ids, selectOne, some => prepareSelectMany().iterate(type, ...some))
+							for (const [id, stored] of found) add(id, stored)
+						} else {
 							for (const id of ids) {
 								const row = selectOne(id)
 								if (row) add(id, row.value)
 							}
-						} else {
-							const found = readValues(ids, selectOne, some => prepareSelectMany().iterate(type, ...some))
-							for (const [id, stored] of found) add(id, stored)
 						}
 
 						return out
