@@ -224,7 +224,7 @@ const baileys = [
         guides: ['/messaging/interactive-messages', '/messaging/forms'],
         names: [
           'InteractiveMessageContent', 'ButtonsMessageContent', 'ListMessageContent', 'TemplateMessageContent',
-          'getInteractiveResponse', 'InteractiveResponse'
+          'getInteractiveOptions', 'InteractiveOption', 'getInteractiveResponse', 'InteractiveResponse'
         ],
         files: ['Types/Interactive.ts']
       },

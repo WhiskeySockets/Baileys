@@ -471,33 +471,53 @@ For `native_flow` replies, `params` holds the parsed `paramsJson` and `id` holds
 
 ## Send a reply
 
-You can answer interactive messages from Baileys too.
+When a linked account receives a business menu in `messages.upsert`, pass the message or its content to `getInteractiveOptions`. Show the customer each `label` in order and keep its `id`. Two rows can have the same label, and sending the label as text won't select a row.
+
+Once the customer chooses an ID, reply in the same chat and quote the original menu.
 
 ```typescript
-import { proto } from 'baileys'
+import { getInteractiveOptions, proto, type WAMessage } from 'baileys'
 
-// quick reply on an interactive message or template
-await sock.sendMessage(jid, {
-	buttonReply: { id: 'size_l', displayText: 'Large', index: 1 },
-	type: 'template'
-}, { quoted: msg })
+async function selectOption(menu: WAMessage, selectedId: string) {
+	const jid = menu.key.remoteJid
+	if (!jid || !menu.key.id || menu.key.fromMe) return
 
-// reply button
-await sock.sendMessage(jid, {
-	buttonReply: { id: 'yes', displayText: 'Yes', index: 0 },
-	type: 'plain'
-})
+	const matches = getInteractiveOptions(menu).filter(option => option.id === selectedId)
+	const [choice] = matches
+	if (!choice || matches.length !== 1) return
 
-// list row
-await sock.sendMessage(jid, {
-	listReply: {
-		title: 'Tea',
-		listType: proto.Message.ListResponseMessage.ListType.SINGLE_SELECT,
-		singleSelectReply: { selectedRowId: 'tea' }
+	const { id, label } = choice
+	const context = { quoted: menu }
+	switch (choice.type) {
+		case 'list':
+			return sock.sendMessage(jid, {
+				listReply: {
+					title: label,
+					listType: proto.Message.ListResponseMessage.ListType.SINGLE_SELECT,
+					singleSelectReply: { selectedRowId: id }
+				}
+			}, context)
+		case 'buttons':
+		case 'quick_reply':
+			return sock.sendMessage(jid, {
+				buttonReply: { id, displayText: label, index: choice.index },
+				type: choice.type === 'buttons' ? 'plain' : 'template'
+			}, context)
+		case 'single_select':
+			return sock.sendMessage(jid, {
+				nativeFlowResponse: { name: 'single_select', params: { id }, body: label }
+			}, context)
 	}
-})
+}
+```
 
-// native flow
+For buttons, `index` is the original position, starting at zero. `getInteractiveOptions` skips malformed choices, product lists, templates, carousels, forms, links and calls. It returns `[]` for replies and messages without supported choices. If you already know a template button's ID, text and index, you can answer it with `buttonReply` and `type: 'template'`.
+
+To verify the selection, keep the message returned by `selectOption` and check the next incoming `messages.upsert` events for the business's expected response in that chat. If the business quotes your selection, match `contextInfo.stanzaId` against the sent message's `key.id`. The [business menu example](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/Example/business-menu.ts) checks a quoted text confirmation.
+
+For other native flows, send the parameters the flow expects.
+
+```typescript
 await sock.sendMessage(jid, {
 	nativeFlowResponse: { name: 'galaxy_message', params: { flow_token: 'abc' }, body: 'Sent' }
 })

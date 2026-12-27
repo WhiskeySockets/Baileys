@@ -1173,6 +1173,110 @@ export const getBizNodeForMessage = (message: WAMessageContent | null | undefine
 const isWebMessageInfo = (value: proto.IWebMessageInfo | WAMessageContent): value is proto.IWebMessageInfo =>
 	'key' in value || 'message' in value
 
+type OptionSource =
+	| {
+			/** A row in a list message or a native flow menu. */
+			type: 'list' | 'single_select'
+	  }
+	| {
+			/** A plain button or a native quick reply. */
+			type: 'buttons' | 'quick_reply'
+			/** The button's original position, starting at zero. */
+			index: number
+	  }
+
+type MenuSection = { rows?: { id?: unknown; rowId?: unknown; title?: unknown }[] | null }
+
+/** A selectable row or reply button in a business menu. */
+export type InteractiveOption = OptionSource & {
+	/** The value the business expects in a reply. */
+	id: string
+	/** The text the customer sees. */
+	label: string
+}
+
+/**
+ * Reads the choices offered by a business menu in display order.
+ * Skips malformed options, forms and actions such as calls or links.
+ * Use {@link getInteractiveResponse} to read a submitted choice or form.
+ *
+ * @param message - a message from `messages.upsert`, or its content
+ * @returns the available options, or an empty array for replies and unsupported messages
+ *
+ * @example
+ * ```ts
+ * const choice = getInteractiveOptions(menu).find(row => row.id === selectedId)
+ * if (choice?.type === 'single_select' && menu.key.remoteJid) {
+ *     await sock.sendMessage(menu.key.remoteJid, {
+ *         nativeFlowResponse: { name: choice.type, params: { id: choice.id }, body: choice.label }
+ *     }, { quoted: menu })
+ * }
+ * ```
+ */
+export const getInteractiveOptions = (
+	message: proto.IWebMessageInfo | WAMessageContent | null | undefined
+): InteractiveOption[] => {
+	if (!message) {
+		return []
+	}
+
+	const content = unwrap(isWebMessageInfo(message) ? message.message : message)
+	const options: InteractiveOption[] = []
+	const add = (source: OptionSource, id: unknown, label: unknown) => {
+		if (typeof id === 'string' && id.trim() && typeof label === 'string' && label.trim()) {
+			options.push({ ...source, id, label })
+		}
+	}
+
+	const readRows = (type: 'list' | 'single_select', sections?: MenuSection[] | null) => {
+		if (!Array.isArray(sections)) return
+		for (const section of sections) {
+			if (!Array.isArray(section?.rows)) continue
+			for (const row of section.rows) {
+				add({ type }, type === 'list' ? row?.rowId : row?.id, row?.title)
+			}
+		}
+	}
+
+	const readButton = (name: string | null | undefined, json: string | null | undefined, index: number) => {
+		if (!json || (name !== 'quick_reply' && name !== 'single_select')) {
+			return
+		}
+
+		let params: { id?: unknown; display_text?: unknown; sections?: MenuSection[] } | null
+		try {
+			params = JSON.parse(json)
+		} catch {
+			// Each button has independent JSON. A broken one must not hide its siblings.
+			return
+		}
+
+		if (name === 'quick_reply') {
+			add({ type: name, index }, params?.id, params?.display_text)
+		} else {
+			readRows(name, params?.sections)
+		}
+	}
+
+	const list = content?.listMessage
+	if (list && list.listType !== proto.Message.ListMessage.ListType.PRODUCT_LIST) {
+		readRows('list', list.sections)
+	}
+
+	content?.buttonsMessage?.buttons?.forEach((button, index) => {
+		if (button.nativeFlowInfo) {
+			readButton(button.nativeFlowInfo.name, button.nativeFlowInfo.paramsJson, index)
+		} else if (button.type !== proto.Message.ButtonsMessage.Button.Type.NATIVE_FLOW) {
+			add({ type: 'buttons', index }, button.buttonId, button.buttonText?.displayText)
+		}
+	})
+	content?.interactiveMessage?.nativeFlowMessage?.buttons?.forEach((button, index) => {
+		readButton(button.name, button.buttonParamsJson, index)
+	})
+
+	return options
+}
+
 /**
  * Reads what someone chose on buttons, a list, a template, a carousel or a native flow.
  *
