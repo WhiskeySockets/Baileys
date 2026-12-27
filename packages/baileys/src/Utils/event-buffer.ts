@@ -111,7 +111,7 @@ type BaileysBufferableEventEmitter = BaileysEventEmitter & {
 	process(handler: (events: BaileysEventData) => void | Promise<void>): () => void
 	/** Holds events back until `flush()` is called. */
 	buffer(): void
-	/** Wraps a function so its events are sent together when it is done. */
+	/** Wraps a function so its events are sent together when it is done, or in parts when others end before it. */
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	createBufferedFunction<A extends any[], T>(work: (...args: A) => Promise<T>): (...args: A) => Promise<T>
 	/**
@@ -161,9 +161,6 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	let isBuffering = false
 	let bufferTimeout: NodeJS.Timeout | null = null
 	let flushPendingTimeout: NodeJS.Timeout | null = null // Add a specific timer for the debounced flush to prevent leak
-	let bufferCount = 0
-	// changes with every flush, so a function that is still running then doesn't end a buffer that starts after it
-	let bufferGeneration = 0
 	// whether `buffer()` was called from outside, so only a flush from outside or the time limit ends the buffer
 	let isHeld = false
 	let lastSent = 0
@@ -182,7 +179,6 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		if (!isBuffering) {
 			logger.debug('Event buffer activated')
 			isBuffering = true
-			bufferCount = 0
 
 			if (bufferTimeout) {
 				clearTimeout(bufferTimeout)
@@ -191,13 +187,10 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			bufferTimeout = setTimeout(() => {
 				if (isBuffering) {
 					logger.warn('Buffer timeout reached, auto-flushing')
-					flush()
+					flushFromTimer()
 				}
 			}, BUFFER_TIMEOUT_MS)
 		}
-
-		// Always increment count when requested
-		bufferCount++
 	}
 
 	function flush() {
@@ -205,10 +198,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			return false
 		}
 
-		logger.debug({ bufferCount }, 'Flushing event buffer')
+		logger.debug('Flushing event buffer')
 		isBuffering = false
-		bufferCount = 0
-		bufferGeneration++
 		isHeld = false
 
 		// Clear timeout
@@ -269,8 +260,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	const flushFromTimer = () => {
 		try {
 			flush()
-		} catch (error) {
-			logger.error({ error }, 'a listener failed on buffered events')
+		} catch (err) {
+			logger.error({ err }, 'a listener failed on buffered events')
 		}
 	}
 
@@ -433,17 +424,12 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		createBufferedFunction(work) {
 			return async (...args) => {
 				buffer()
-				const generation = bufferGeneration
 				try {
 					return await work(...args)
 				} finally {
-					const isCounted = generation === bufferGeneration
-					if (isCounted) bufferCount = Math.max(0, bufferCount - 1)
-					// A flush came while this function ran, and others are running now. Theirs are due too, or functions
-					// that always overlap would hold the events back until the time limit
-					const isDue = isCounted ? bufferCount === 0 : isBuffering && !isHeld
-					// Only schedule ONE timeout, not 10,000
-					if (isDue && !flushPendingTimeout) {
+					// Also while others are running: one that takes long, or some that always overlap, would hold back the
+					// events of all until the time limit. Only schedule ONE timeout, not 10,000
+					if (isBuffering && !isHeld && !flushPendingTimeout) {
 						// at once after a quiet time, or together with what else comes when events were sent just before
 						const wait = lastSent + FLUSH_INTERVAL_MS - Date.now()
 						// the clock can be set back
@@ -478,8 +464,6 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			absorbedMessageChanges = new Map()
 			recoveredMessages = new Map()
 			isBuffering = false
-			bufferCount = 0
-			bufferGeneration++
 			isHeld = false
 			// Remove all listeners
 			ev.removeAllListeners()
@@ -488,7 +472,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	}
 
 	registerDueEvents(emitter, () => {
-		if (flushPendingTimeout && bufferCount === 0) flush()
+		if (flushPendingTimeout) flush()
 	})
 	return emitter
 }

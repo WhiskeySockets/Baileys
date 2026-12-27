@@ -248,6 +248,26 @@ describe('messages that waited for a reconnect', () => {
 		}
 	})
 
+	it('are not held back by a sync of the app state that the server does not answer', async () => {
+		const { sock, ws, decrypted, receive, teardown } = await setup(1)
+		const seen: string[] = []
+		sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
+		sock.ev.on('connection.update', update => update.receivedPendingNotifications && seen.push('all received'))
+		try {
+			ws.emit('CB:notification', {
+				tag: 'notification',
+				attrs: { id: 'SYNC', from: 's.whatsapp.net', type: 'server_sync', t: '1700000000', offline: '0' },
+				content: [{ tag: 'collection', attrs: { name: 'regular', version: '2' } }]
+			} satisfies BinaryNode)
+			receive(100)
+			await until(() => seen.length === 100)
+			expect(seen).toEqual(decrypted)
+			expect(seen).not.toContain('all received')
+		} finally {
+			await teardown()
+		}
+	})
+
 	it.each([false, true])('bring their receipts in a few events, with the end of the catch-up: %s', async isDone => {
 		const { sock, ws, teardown } = await setup(1)
 		let receipts = 0
