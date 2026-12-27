@@ -30,7 +30,7 @@ const { addTransactionCapability, initAuthCreds, makeCacheableSignalKeyStore } =
 const { Curve } = await import('../../Utils/crypto')
 const { encodeBigEndian, unpadRandomMax16 } = await import('../../Utils/generics')
 const { xmppPreKey, xmppSignedPreKey } = await import('../../Utils/signal')
-const { joinLargeSends } = await import('../../Utils/message-turns')
+const { takeHandshakeTurn } = await import('../../Utils/handshake-turns')
 const { makeLibSignalRepository } = await import('../../Signal/libsignal')
 const { decodeBinaryNode, getBinaryNodeChild, getBinaryNodeChildren } = await import('../../WABinary')
 const { proto } = await import('../../../WAProto/index.js')
@@ -110,7 +110,11 @@ const setup = async (members: Contact[], transactionOpts = { maxCommitRetries: 1
 	}
 	const friend = makeContact(FRIEND)
 	const contacts = new Map([friend, makeContact(MY_PHONE), ...members].map(contact => [contact.jid, contact]))
-	const state = { members: members.map(({ jid }) => jid), refuseKeysOnce: false }
+	const state = {
+		members: members.map(({ jid }) => jid),
+		refuseKeysOnce: false,
+		keysCanGo: undefined as Promise<void> | undefined
+	}
 
 	const connect = async () => {
 		const sock = makeWASocket({
@@ -155,7 +159,9 @@ const setup = async (members: Contact[], transactionOpts = { maxCommitRetries: 1
 				}
 
 				const result = { tag: 'iq', attrs: { type: 'result', id: node.attrs.id!, from: node.attrs.to! }, content }
-				setImmediate(() => transport.emit(`TAG:${node.attrs.id}`, result))
+				const arrive = () => transport.emit(`TAG:${node.attrs.id}`, result)
+				if (state.keysCanGo && node.attrs.xmlns === 'encrypt') void state.keysCanGo.then(arrive)
+				else setImmediate(arrive)
 			}
 		}
 
@@ -351,18 +357,81 @@ describe('the first message to a large group', () => {
 		expect(store).toEqual({ isClosed: true, callsAfterClose: 0 })
 	})
 
-	describe('while other large sends have all places', () => {
-		const others: Array<{ end: () => void }> = []
-		beforeEach(() => {
-			// they hang, so their time runs out after a while. Twice as many as there are places, so ours waits for longer
-			for (let i = 0; i < 32; i++) others.push(joinLargeSends())
-		})
-		afterEach(() => {
-			for (const other of others.splice(0)) other.end()
+	describe('while others with less left to do take all turns', () => {
+		let isBusy = false
+		const keepBusy = () => {
+			isBusy = true
+			for (let i = 0; i < 16; i++) {
+				void (async () => {
+					while (isBusy) await takeHandshakeTurn(20)
+				})()
+			}
+		}
+
+		beforeEach(keepBusy)
+		afterEach(async () => {
+			isBusy = false
+			await passes(10)
 		})
 		const passes = async (count: number) => {
 			for (let i = 0; i < count; i++) await pass()
 		}
+		/** the server sends the keys of the first message only when `answer` is called */
+		const startLate = async () => {
+			isBusy = false
+			const all = await start()
+			let answer!: () => void
+			all.state.keysCanGo = new Promise(resolve => (answer = resolve))
+			const first = all.send('one').then(
+				() => 'sent',
+				(error: Error) => error.message
+			)
+			while (!all.keysAskedFor().length) await pass()
+			keepBusy()
+			return { ...all, first, answer }
+		}
+
+		it('waits when the keys arrive late, and reaches everyone', async () => {
+			const { first, answer, sessions, messages, all } = await startLate()
+			answer()
+			await passes(30)
+			expect(sessions()).toBe(0)
+			isBusy = false
+			expect(await first).toBe('sent')
+			const [message] = await messages()
+			for (const member of all) expect(await readAs(member, message!)).toBe('one')
+		})
+
+		it('lets others send while the server does not answer', async () => {
+			const { messages } = await startLate()
+			isBusy = false
+			const other = await start()
+			await other.send('two')
+			expect(receivers((await other.messages())[0]!)).toHaveLength(MEMBERS)
+			expect(await messages()).toEqual([])
+		})
+
+		it.each(['before the keys arrive', 'after they have arrived'])('fails at once when it ends %s', async when => {
+			const { sock, first, answer, sessions, messages, store } = await startLate()
+			sock.ev.on('connection.update', ({ connection }) => {
+				if (connection === 'close') store.isClosed = true
+			})
+			if (when === 'after they have arrived') {
+				answer()
+				await passes(30)
+			}
+
+			const before = performance.now()
+			await sock.end(undefined)
+			expect(await first).toBe('Connection Closed')
+			expect(performance.now() - before).toBeLessThan(400)
+			answer()
+			isBusy = false
+			await passes(MEMBERS)
+			expect(sessions()).toBe(0)
+			expect(store).toEqual({ isClosed: true, callsAfterClose: 0 })
+			expect(await messages()).toEqual([])
+		})
 
 		it('waits before it asks for the keys, does not hold up other chats and reaches everyone', async () => {
 			const { send, messages, keysAskedFor, all } = await start()
@@ -371,7 +440,7 @@ describe('the first message to a large group', () => {
 			expect(keysAskedFor()).toEqual([])
 			await send('hello', FRIEND)
 			expect((await messages()).map(({ attrs }) => attrs.id)).toEqual(['hello'])
-			for (const other of others) other.end()
+			isBusy = false
 			await first
 			const message = (await messages()).at(-1)!
 			for (const member of all) expect(await readAs(member, message)).toBe('one')
@@ -412,7 +481,7 @@ describe('the first message to a large group', () => {
 			;(sock.ws as unknown as SyntheticSocket).isOpen = true
 			await closing
 			expect(await first).toBe('Connection Closed')
-			for (const other of others) other.end()
+			isBusy = false
 			expect(await second).toBe('Connection Closed')
 			expect(keysAskedFor()).toEqual([])
 			expect(await messages()).toEqual([])
@@ -432,7 +501,7 @@ describe('the first message to a large group', () => {
 			await sock[way](undefined)
 			expect(await first).toBe('Connection Closed')
 			expect(performance.now() - before).toBeLessThan(400)
-			for (const other of others) other.end()
+			isBusy = false
 			await passes(MEMBERS)
 			expect(store).toEqual({ isClosed: true, callsAfterClose: 0 })
 			expect(keysAskedFor()).toEqual([])

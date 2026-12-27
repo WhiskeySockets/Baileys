@@ -5,7 +5,7 @@ import type { SignalDataSet, SignalKeyStore } from '../../Types'
 import { addTransactionCapability, initAuthCreds } from '../../Utils/auth-utils'
 import { Curve } from '../../Utils/crypto'
 import { encodeBigEndian } from '../../Utils/generics'
-import { takeHandshakeTurn } from '../../Utils/handshake-turns'
+import { endHandshakeTurns, takeHandshakeTurn } from '../../Utils/handshake-turns'
 import { parseAndInjectE2ESessions, xmppPreKey, xmppSignedPreKey } from '../../Utils/signal'
 import type { BinaryNode } from '../../WABinary'
 
@@ -118,6 +118,59 @@ describe('setting up many sessions at once', () => {
 		const order: number[] = []
 		await Promise.all(Array.from({ length: 30 }, (_, i) => takeHandshakeTurn().then(() => order.push(i))))
 		expect(order).toEqual(order.map((_, i) => i))
+	})
+
+	it('starts what has the least left to do', async () => {
+		await pass()
+		const order: number[] = []
+		const all = [40, 3, 40, 7, 1, 30].map(left => takeHandshakeTurn(left).then(() => order.push(left)))
+		// the first four begin at once, nobody else is there yet
+		await Promise.all(all)
+		expect(order).toEqual([40, 3, 40, 7, 1, 30])
+
+		await pass()
+		order.length = 0
+		const free = Array.from({ length: 4 }, () => takeHandshakeTurn())
+		await Promise.all([
+			...free,
+			...[40, 3, 41, 7, 1, 30, 3].map((left, i) => takeHandshakeTurn(left).then(() => order.push(left + i / 10)))
+		])
+		expect(order).toEqual([1.4, 3.1, 3.6, 7.3, 30.5, 40, 41.2])
+	})
+
+	it('finishes the messages it has begun before others, and small groups before big ones', async () => {
+		const done: string[] = []
+		const accounts = Array.from({ length: 12 }, makeAccount)
+		const big = accounts.map((account, i) => setUp(account, strangers(40)).then(() => done.push(`big ${i}`)))
+		await pass()
+		const begun = () => accounts.filter(account => sessionsOf(account) > 0 && sessionsOf(account) < 40).length
+		await setUp(makeAccount(), strangers(8, 5_000)).then(() => done.push('small'))
+		expect(done).toEqual(['small'])
+		let most = 0
+		let isDone = false
+		const all = Promise.all(big).then(() => (isDone = true))
+		while (!isDone) {
+			most = Math.max(most, begun())
+			await pass()
+		}
+
+		await all
+		expect(most).toBeLessThanOrEqual(8)
+	})
+
+	it('ends the waiting of one connection only', async () => {
+		await pass()
+		const [mine, other] = [{}, {}]
+		const order: string[] = []
+		const take = (name: string, connection: object) => takeHandshakeTurn(9, connection).then(() => order.push(name))
+		await Promise.all(Array.from({ length: 4 }, () => takeHandshakeTurn()))
+		const all = [take('other', other), take('mine', mine), take('mine', mine)]
+		endHandshakeTurns(mine)
+		await Promise.resolve()
+		await Promise.resolve()
+		expect(order).toEqual(['mine', 'mine'])
+		await Promise.all(all)
+		expect(order).toEqual(['mine', 'mine', 'other'])
 	})
 
 	it('does not hold up chats that have a session already', async () => {

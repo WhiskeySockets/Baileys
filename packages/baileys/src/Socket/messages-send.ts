@@ -106,13 +106,13 @@ import {
 	selectOutOfWindowPinnedMessages,
 	toGroupHistoryWebMessageInfo
 } from '../Utils/group-history'
+import { endHandshakeTurns, takeHandshakeTurn } from '../Utils/handshake-turns'
 import { getBizNodeForMessage, patchInteractiveMessageForDevice } from '../Utils/interactive-messages'
 import { getUrlInfo } from '../Utils/link-preview'
 import type { ILogger } from '../Utils/logger'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
 import { mapYielding } from '../Utils/map-yielding'
 import { rememberMemberLabel } from '../Utils/member-label'
-import { joinLargeSends, LARGE_SEND_DEVICES } from '../Utils/message-turns'
 import { encryptedStream } from '../Utils/messages-media'
 import { isSameNewsletterUpload, newsletterMediaHandles } from '../Utils/newsletter-media'
 import { getMessageReportingToken, shouldIncludeReportingToken } from '../Utils/reporting-utils'
@@ -1030,11 +1030,11 @@ export const makeMessagesSocket = (
 		})
 
 	let endedConnections = 0
-	/** large sends of this connection that wait for their place or have one */
-	const largeSends = new Set<ReturnType<typeof joinLargeSends>>()
+	/** what waits for a handshake of this connection waits under this */
+	const handshakes = {}
 	registerConnectionEndHandler(() => {
 		endedConnections++
-		for (const send of largeSends) send.end()
+		endHandshakeTurns(handshakes)
 	})
 
 	/**
@@ -1047,6 +1047,13 @@ export const makeMessagesSocket = (
 			if (endedConnections === ended && (mode === 'unchanged' || sock.ws.isOpen)) return
 			throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
 		}
+	}
+
+	/** `left` is how many handshakes there are. This throws before and after waiting when the connection has ended. */
+	const makeNextTurn = (checkConnection: () => void) => async (left: number) => {
+		checkConnection()
+		await takeHandshakeTurn(left, handshakes)
+		checkConnection()
 	}
 
 	const isConnectionClosed = (err: unknown) =>
@@ -1071,7 +1078,7 @@ export const makeMessagesSocket = (
 		wireJids: string[],
 		mapped: LIDMapping[],
 		withoutKeys: Set<string>,
-		checkConnection: () => void,
+		nextTurn: (left: number) => Promise<void>,
 		refusal?: Boom
 	) => {
 		const companions = refusal ? wireJids.filter(jid => !!jidDecode(jid)?.device) : []
@@ -1084,7 +1091,7 @@ export const makeMessagesSocket = (
 			const result = await fetchSessions(mainJids)
 			// the main devices were answered, so the refusal was about the companions
 			if (refusal?.data === 406) await forgetRefusedRosters(companions, mapped)
-			await parseAndInjectE2ESessions(result, signalRepository, true, undefined, checkConnection)
+			await parseAndInjectE2ESessions(result, signalRepository, true, undefined, nextTurn)
 		} catch (err) {
 			if (isConnectionClosed(err)) throw err
 			logger.warn({ err, count: mainJids.length }, 'could not fetch every main device session')
@@ -1103,6 +1110,7 @@ export const makeMessagesSocket = (
 	const ensureSessions = async (jids: string[], force?: boolean, joinedLids?: JoinedLids) => {
 		let didFetchNewSession = false
 		const checkConnection = watchConnection()
+		const nextTurn = makeNextTurn(checkConnection)
 		const uniqueJids = [...new Set(jids)]
 		const jidsRequiringFetch: string[] = []
 
@@ -1142,25 +1150,12 @@ export const makeMessagesSocket = (
 			)
 			let result: BinaryNode | undefined
 			let error: unknown
-			let largeSend: ReturnType<typeof joinLargeSends> | undefined
 			try {
-				try {
-					if (wireJids.length >= LARGE_SEND_DEVICES) {
-						// A connection that ended during lookup won't cancel a new waiter.
-						checkConnection()
-						largeSend = joinLargeSends()
-						largeSends.add(largeSend)
-						await largeSend.place
-						checkConnection()
-					}
-
-					result = await fetchSessions(wireJids, force)
-					// another send can have asked for the same device and set up its session first
-					await parseAndInjectE2ESessions(result, signalRepository, !force, withoutKeys, checkConnection)
-				} finally {
-					largeSend?.end()
-					if (largeSend) largeSends.delete(largeSend)
-				}
+				// Asking is one more thing to do, so messages that have their keys already go first.
+				await nextTurn(wireJids.length + 1)
+				result = await fetchSessions(wireJids, force)
+				// another send can have asked for the same device and set up its session first
+				await parseAndInjectE2ESessions(result, signalRepository, !force, withoutKeys, nextTurn)
 			} catch (err) {
 				if (isConnectionClosed(err)) throw err
 				error = err
@@ -1172,7 +1167,7 @@ export const makeMessagesSocket = (
 			// only an <error> the server answered with has its code as data, a timeout or a lost connection doesn't
 			const refusal = !result && error instanceof Boom && typeof error.data === 'number' ? error : undefined
 			if (joinedLids && (result || refusal)) {
-				const again = await fetchMainDeviceSessions(wireJids, mapped, withoutKeys, checkConnection, refusal)
+				const again = await fetchMainDeviceSessions(wireJids, mapped, withoutKeys, nextTurn, refusal)
 				error ??= again
 			}
 
