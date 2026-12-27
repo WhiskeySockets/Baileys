@@ -146,7 +146,7 @@ describe('two sender keys of one member', () => {
 	})
 })
 
-it('nothing is done inside a transaction of someone else, which would be saved after the locks are free', async () => {
+it('nothing is done inside a transaction of someone else', async () => {
 	const alice = openInMemory(true)
 	const bob = openInMemory(false, '222:7@s.whatsapp.net', '9222:7@lid')
 	const [jid, meId, group] = ['222:7@s.whatsapp.net', '9111:5@lid', FIXTURE.group]
