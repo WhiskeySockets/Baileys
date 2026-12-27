@@ -15,6 +15,8 @@ export type OfflineNodeProcessorDeps = {
 	isWsOpen: () => boolean
 	onUnexpectedError: (error: Error, msg: string) => void
 	yieldToEventLoop: () => Promise<void>
+	/** Waited for before the first node, if other connections are handling theirs */
+	waitForStart?: () => Promise<void> | undefined
 	/** told how many nodes wait, without live ones, whenever that changes. 0 comes after the last one was handled. */
 	onBacklogChange?: (size: number) => void
 }
@@ -73,6 +75,14 @@ export function makeOfflineNodeProcessor(
 
 		const promise = async () => {
 			try {
+				// Not awaited when there is nothing to wait for, so the first node is handled right away
+				const start = deps.waitForStart?.()
+				if (start) {
+					await start
+					processedInTurn = 0
+					workedMs = 0
+				}
+
 				while (nodes.length && deps.isWsOpen()) {
 					const next = nodes.shift()!
 					const { type, node } = next

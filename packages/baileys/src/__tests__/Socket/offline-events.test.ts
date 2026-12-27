@@ -722,6 +722,107 @@ describe('messages that waited for a reconnect', () => {
 		}
 	})
 
+	it('of many connections leave the event loop its turns, also when all start at once', async () => {
+		const accounts = await Promise.all(Array.from({ length: 24 }, () => setup(1)))
+		let inARow = 0
+		let most = 0
+		for (const { sock } of accounts) {
+			const decrypt = sock.signalRepository.decryptMessage
+			sock.signalRepository.decryptMessage = opts => {
+				const until = performance.now() + 1
+				while (performance.now() < until);
+				most = Math.max(most, ++inARow)
+				return decrypt(opts)
+			}
+		}
+
+		const timer = setInterval(() => (inARow = 0), 1)
+		try {
+			for (const { receive } of accounts) receive(30)
+			await until(() => accounts.every(({ decrypted }) => decrypted.length === 30))
+			// a turn is 20 ms and the last one in it may handle 10 messages. The timer may miss a turn
+			expect(most).toBeLessThanOrEqual(80)
+		} finally {
+			clearInterval(timer)
+			await Promise.all(accounts.map(({ teardown }) => teardown()))
+		}
+	})
+
+	it.each([1, 30])('are not overtaken by a live one of their chat while others are in front (%i)', async count => {
+		const accounts = await Promise.all(Array.from({ length: 4 }, () => setup(1)))
+		const { sock, ws } = accounts[3]!
+		const seen: string[] = []
+		sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
+		const emit = (id: string, extra: BinaryNode['attrs'] = {}) => {
+			const attrs = { id, from: '99900012@lid', type: 'text', t: '1700000000', ...extra }
+			const content = [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: Buffer.from(id) }]
+			ws.emit('CB:message', { tag: 'message', attrs, content } satisfies BinaryNode)
+		}
+
+		const older = Array.from({ length: count }, (_, i) => `OLDER${i}`)
+		try {
+			for (const { receive } of accounts.slice(0, 3)) receive(100)
+			for (const id of older) emit(id, { offline: '0' })
+			emit('LIVE')
+			await until(() => accounts[3]!.decrypted.length > count)
+			ws.emit('CB:ib,,offline', { tag: 'ib', attrs: {}, content: [{ tag: 'offline', attrs: { count: `${count}` } }] })
+			await until(() => seen.length > count)
+			expect(seen).toEqual([...older, 'LIVE'])
+		} finally {
+			await Promise.all(accounts.map(({ teardown }) => teardown()))
+		}
+	})
+
+	it('do not wait for connections whose handler never ends', async () => {
+		const accounts = await Promise.all(Array.from({ length: 12 }, () => setup(1)))
+		const stuck = accounts.slice(0, 8)
+		for (const { sock } of stuck) {
+			const decrypt = sock.signalRepository.decryptMessage
+			let count = 0
+			sock.signalRepository.decryptMessage = opts => (++count === 5 ? new Promise(() => {}) : decrypt(opts))
+		}
+
+		try {
+			for (const { receive } of accounts) receive(100)
+			await until(() => accounts.slice(8).every(({ decrypted }) => decrypted.length === 100))
+			for (const { decrypted } of stuck) expect(decrypted).toHaveLength(4)
+
+			const late = await setup(1)
+			accounts.push(late)
+			late.receive(100)
+			await until(() => late.decrypted.length === 100)
+		} finally {
+			await Promise.all(accounts.map(({ teardown }) => teardown()))
+		}
+	})
+
+	it.each(['end', 'destroy', 'logout'] as const)(
+		'are not handled any more after %s() while others are in front',
+		async how => {
+			const accounts = await Promise.all(Array.from({ length: 4 }, () => setup(1)))
+			const [ended, ...others] = accounts.reverse()
+			const saves: string[] = []
+			try {
+				for (const { receive } of [...others, ended!]) receive(100)
+				const { sock } = ended!
+				const isOver = how === 'end' ? sock.end(undefined) : how === 'destroy' ? sock.destroy() : sock.logout()
+				await Promise.race([Promise.resolve(isOver).catch(() => {}), until(() => !ended!.ws.open)])
+				const { set } = ended!.state.keys
+				ended!.state.keys.set = data => {
+					saves.push(...Object.keys(data))
+					return set(data)
+				}
+
+				await until(() => others.every(({ decrypted }) => decrypted.length === 100))
+				await new Promise(resolve => setTimeout(resolve, 20))
+				expect({ handled: ended!.decrypted, saves }).toEqual({ handled: [], saves: [] })
+			} finally {
+				await Promise.all(others.map(({ teardown }) => teardown()))
+				await ended!.teardown()
+			}
+		}
+	)
+
 	it('that were dropped with the last connection do not put off the next batch', async () => {
 		const ignored = '120363000000000009@g.us'
 		const { ws, decrypted, connect, receive, teardown } = await setup(1, ignored)
@@ -750,6 +851,25 @@ describe('messages that waited for a reconnect', () => {
 			expect(requests()).toBe(2)
 		} finally {
 			await teardown()
+		}
+	})
+
+	it('are left to the server when the connection drops while others are in front, and the others go on', async () => {
+		const accounts = await Promise.all(Array.from({ length: 4 }, () => setup(1)))
+		const [dropped, ...others] = accounts.reverse()
+		try {
+			for (const { receive } of [...others, dropped!]) receive(100)
+			dropped!.ws.drop()
+			await until(() => others.every(({ decrypted }) => decrypted.length === 100))
+			expect(dropped!.decrypted).toEqual([])
+			await dropped!.connect()
+			dropped!.receive(100)
+			await until(() => dropped!.decrypted.length >= 100)
+			await new Promise(resolve => setTimeout(resolve, 20))
+			const all = Array.from({ length: 100 }, (_, i) => `ID${i}`)
+			for (const { decrypted } of accounts) expect(decrypted).toEqual(all)
+		} finally {
+			await Promise.all(accounts.map(({ teardown }) => teardown()))
 		}
 	})
 })

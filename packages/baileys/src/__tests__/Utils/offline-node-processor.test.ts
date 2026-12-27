@@ -465,6 +465,74 @@ describe('makeOfflineNodeProcessor', () => {
 		})
 	})
 
+	it('waits for its turn before the first node, and handles nothing if the connection ended meanwhile', async () => {
+		const processed: string[] = []
+		let start: () => void = () => {}
+
+		const processor = makeOfflineNodeProcessor(
+			new Map<MessageType, (node: BinaryNode) => Promise<void>>([
+				['message', async node => void processed.push(node.attrs.id!)]
+			]),
+			{
+				isWsOpen: () => isWsOpen,
+				onUnexpectedError: mockOnUnexpectedError,
+				yieldToEventLoop: async () => {},
+				waitForStart: () => new Promise(resolve => (start = resolve))
+			}
+		)
+		processor.enqueue('message', makeNode('msg-1'))
+		processor.enqueue('message', makeNode('msg-2'))
+		await new Promise(r => setTimeout(r, 5))
+		expect(processed).toEqual([])
+		isWsOpen = false
+		start()
+		await new Promise(r => setTimeout(r, 5))
+		expect(processed).toEqual([])
+
+		isWsOpen = true
+		processor.start()
+		start()
+		await new Promise(r => setTimeout(r, 5))
+		expect(processed).toEqual(['msg-1', 'msg-2'])
+		expect(mockOnUnexpectedError).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		['nodes', 0, 6, 10],
+		['time', 3, 3, 4]
+	])('counts the %s of a turn from its start when it had to wait for it', async (_, ms, before, expected) => {
+		let now = 0
+		const clock = jest.spyOn(performance, 'now').mockImplementation(() => now)
+		let processed = 0
+		let waits = false
+		const breaks: number[] = []
+		const handler = async () => {
+			processed++
+			now += ms
+		}
+
+		const processor = makeOfflineNodeProcessor(new Map([['message', handler]]), {
+			isWsOpen: () => true,
+			onUnexpectedError: mockOnUnexpectedError,
+			yieldToEventLoop: async () => void breaks.push(processed),
+			waitForStart: () => (waits ? Promise.resolve() : undefined)
+		})
+		try {
+			for (let i = 0; i < before; i++) processor.enqueue('message', makeNode(`early-${i}`))
+			await new Promise(r => setTimeout(r, 5))
+			expect(processed).toBe(before)
+			expect(breaks).toEqual([])
+
+			waits = true
+			for (let i = 0; i < expected; i++) processor.enqueue('message', makeNode(`late-${i}`))
+			await new Promise(r => setTimeout(r, 5))
+			expect(breaks).toEqual([before + expected])
+			expect(mockOnUnexpectedError).not.toHaveBeenCalled()
+		} finally {
+			clock.mockRestore()
+		}
+	})
+
 	it('forgets the nodes of an ended connection, except those to keep', async () => {
 		const processed: string[] = []
 		const sizes: number[] = []

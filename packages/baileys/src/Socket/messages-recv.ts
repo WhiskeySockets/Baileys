@@ -86,7 +86,6 @@ import {
 import { getBizNodeForMessage } from '../Utils/interactive-messages'
 import { makeLockManager } from '../Utils/lock-manager'
 import { makeKeyedMutex } from '../Utils/make-mutex'
-import { nextTurn } from '../Utils/map-yielding'
 import { getMessageChat } from '../Utils/message-chat'
 import type { RetryReason } from '../Utils/message-retry-manager'
 import { makeOfflineNodeProcessor, type MessageType } from '../Utils/offline-node-processor'
@@ -100,6 +99,7 @@ import {
 	pendingScheduledMessageCacheKey,
 	sentScheduledMessageCacheKey
 } from '../Utils/scheduled-messages'
+import { firstSharedTurn, sharedTurn } from '../Utils/shared-turns'
 import { buildAckStanza } from '../Utils/stanza-ack'
 import {
 	commitTcTokenWithIndex,
@@ -4095,7 +4095,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		{
 			isWsOpen: () => ws.isOpen,
 			onUnexpectedError,
-			yieldToEventLoop: nextTurn,
+			yieldToEventLoop: sharedTurn,
+			waitForStart: firstSharedTurn,
 			// socket.ts asks for the next batch when few enough wait
 			onBacklogChange: size => ws.emit('offline-backlog', size)
 		}
