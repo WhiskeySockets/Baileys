@@ -428,7 +428,7 @@ describe.each(DRIVERS)('openSqliteAuthStore (%s)', driver => {
 			await keys.set({ 'lid-mapping': Object.fromEntries(ids.map(id => [id, '911'])) })
 			runs = 0
 			expect(Object.keys(await keys.get('lid-mapping', ids))).toEqual(ids)
-			expect(runs).toBe(4)
+			expect(runs).toBe(1)
 			store.close()
 		})
 	})

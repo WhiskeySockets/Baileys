@@ -63,7 +63,7 @@ const removeDb = async (path: string) => {
 // `as any` to satisfy `state.keys.set({ session: { ... } })`. Buffer is a
 // Uint8Array at runtime; the cast is purely to widen one to the other for
 // TypeScript's mapped-type machinery.
-const sampleSession = (b: number): SignalDataTypeMap['session'] => Buffer.from([b]) as Uint8Array
+const sampleSession = (b: number): SignalDataTypeMap['session'] => Buffer.from([b])
 
 describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) => {
 	if (!available) {
@@ -216,8 +216,7 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 				[23, 23],
 				[24, 1],
 				[64, 1],
-				[65, 2],
-				[256, 4]
+				[256, 1]
 			] as const) {
 				runs = 0
 				const asked = ids.slice(0, count)
@@ -297,6 +296,37 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 		expect(seen.get('b@s.whatsapp.net')).toBe(0x02)
 		expect(seen.get('c@s.whatsapp.net')).toBe(0x03)
 		close()
+	})
+
+	it('reads two lists of one type at the same time', async () => {
+		const { state, close } = await useSqliteAuthState({ dbPath: ':memory:' })
+		await state.keys.set({ 'lid-mapping': { a: '1', b: '2', c: '3' } })
+		const one = state.keys.listIds!('lid-mapping')[Symbol.asyncIterator]()
+		const two = state.keys.listIds!('lid-mapping')[Symbol.asyncIterator]()
+		const read: unknown[] = []
+		for (let i = 0; i < 4; i++) read.push((await one.next()).value, (await two.next()).value)
+		expect(read).toEqual(['a', 'a', 'b', 'b', 'c', 'c', undefined, undefined])
+		close()
+	})
+
+	it('can be closed after a list that was not read to its end, and opened again', async () => {
+		const path = tempDbPath('half-read')
+		try {
+			for (let run = 0; run < 3; run++) {
+				const { state, saveCreds, close } = await useSqliteAuthState({ dbPath: path })
+				if (run) expect(await state.keys.get('lid-mapping', ['a', 'b'])).toEqual({ a: '1', b: '2' })
+				await state.keys.set({ 'lid-mapping': { a: '1', b: '2' } })
+				await saveCreds()
+				const half = state.keys.listIds!('lid-mapping')[Symbol.asyncIterator]()
+				expect((await half.next()).value).toBe('a')
+				await half.return!()
+				close()
+				await expect(state.keys.get('lid-mapping', ['a'])).rejects.toThrow()
+				await expect(state.keys.clear!()).rejects.toThrow()
+			}
+		} finally {
+			await removeDb(path)
+		}
 	})
 
 	describe('when SQLite fails', () => {
