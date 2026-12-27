@@ -33,8 +33,10 @@ pnpm test
 ```bash
 pnpm example                         # scan the QR code
 pnpm example --use-pairing-code      # link with a code instead
-pnpm example --do-reply              # also answer messages
+pnpm example --do-reply              # also answer other people
 ```
+
+Send `!help` from the linked phone to see its commands. It writes every event to `wa-logs.txt`, which helps when you want to see what WhatsApp sends.
 
 Use a test number. The session is saved in `packages/baileys/baileys_auth_info`. Git ignores it. Never commit or share it, because it gives full access to the account.
 

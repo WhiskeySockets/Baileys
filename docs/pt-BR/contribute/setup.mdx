@@ -33,8 +33,10 @@ O [`AGENTS.md`](https://github.com/WhiskeySockets/Baileys/blob/master/AGENTS.md#
 ```bash
 pnpm example                         # scan the QR code
 pnpm example --use-pairing-code      # link with a code instead
-pnpm example --do-reply              # also answer messages
+pnpm example --do-reply              # also answer other people
 ```
+
+Envie `!help` do celular vinculado para ver os comandos. Ele grava cada evento em `wa-logs.txt`, o que ajuda quando você quer ver o que o WhatsApp envia.
 
 Use um número de teste. A sessão é salva em `packages/baileys/baileys_auth_info`. O Git a ignora. Nunca faça commit dela nem a compartilhe, porque ela dá acesso total à conta.
 

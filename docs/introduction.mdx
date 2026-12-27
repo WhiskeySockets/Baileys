@@ -14,9 +14,42 @@ Baileys is a TypeScript library that connects to WhatsApp as a linked device, th
   </Card>
 </CardGroup>
 
+<Card title="Give your AI agent these docs" icon="plug">
+  Add our MCP server to Claude, Cursor or any other agent, and it can search and read every page here. The page index is at [llms.txt](https://baileys.wiki/llms.txt).
+
+  ```text MCP server
+  https://baileys.wiki/mcp
+  ```
+</Card>
+
+## One line at a time
+
+[Link an account](/quickstart) once. From then on, most things take one line:
+
+```typescript
+// Send text, a photo, a voice note or a poll
+await sock.sendMessage(jid, { text: 'Your order is ready!' })
+await sock.sendMessage(jid, { image: { url: './mug.jpg' }, caption: 'Back in stock' })
+await sock.sendMessage(jid, { audio: { url: './hello.ogg' }, ptt: true })
+await sock.sendMessage(jid, { poll: { name: 'Lunch?', values: ['Pizza', 'Sushi'], selectableCount: 1 } })
+
+// Answer a message, or react to it
+await sock.sendMessage(jid, { text: 'On my way' }, { quoted: message })
+await sock.sendMessage(jid, { react: { text: '❤️', key: message.key } })
+
+// Start a group and get its invite code
+const group = await sock.groupCreate('Book club', [jid])
+const code = await sock.groupInviteCode(group.id)
+
+// See everything that arrives
+sock.ev.on('messages.upsert', ({ messages }) => console.log(messages))
+```
+
+[Send messages](/messaging/sending-messages) shows what each kind looks like in WhatsApp. The [API reference](/api-reference/overview) has every method.
+
 ## Voice and video calls
 
-Baileys can call. Add the [`baileys-voip`](/calls/overview) package to the socket you already have, and answer or place calls from Node.js: one to one, in groups, and with call links. This bot answers every call and plays a file:
+Baileys can call too. Add the [`baileys-voip`](/calls/overview) package to the socket you already have, and answer or place calls from Node.js: one to one, in groups, and with call links. This bot answers every call and plays a file:
 
 ```typescript
 import { createAudioPlayer, createAudioResource, createCallManager } from 'baileys-voip'
@@ -79,8 +112,6 @@ TypeScript is optional. The package includes its type declarations.
 | Look up a method, option or event | [API reference](/api-reference/overview) |
 | Fix a problem | [Troubleshooting](/troubleshooting) |
 | See what changed | [Releases](/release-notes/overview) |
-
-AI agents can read the page index at [baileys.wiki/llms.txt](https://baileys.wiki/llms.txt) or search the docs with the MCP server at `https://baileys.wiki/mcp`.
 
 ## Disclaimer
 

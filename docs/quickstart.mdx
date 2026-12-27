@@ -1,142 +1,128 @@
 ---
 title: "Quickstart"
-description: "Link an account, save the session and answer your first message."
+description: "Build a bot that answers your first message, in one file."
 ---
 
-This guide builds a small bot. It links to your WhatsApp account, saves the session and answers "ping" with "pong".
+In a few minutes you have a bot on your own WhatsApp account that answers "ping" with "pong". You need Node.js 20 or later and a phone with WhatsApp.
 
-## Install
+## Build the bot
 
-You need Node.js 20 or later. `@hapi/boom` reads the codes of closed connections, and `qrcode-terminal` prints the QR code.
+<Steps>
+  <Step title="Install Baileys">
+    In an empty folder, install Baileys and `qrcode-terminal`, which draws the QR code:
 
-<CodeGroup>
+    <CodeGroup>
 
-```bash npm
-npm install baileys @hapi/boom qrcode-terminal
-```
+    ```bash npm
+    npm install baileys qrcode-terminal
+    ```
 
-```bash yarn
-yarn add baileys @hapi/boom qrcode-terminal
-```
+    ```bash yarn
+    yarn add baileys qrcode-terminal
+    ```
 
-```bash pnpm
-pnpm add baileys @hapi/boom qrcode-terminal
-```
+    ```bash pnpm
+    pnpm add baileys qrcode-terminal
+    ```
 
-```bash bun
-bun add baileys @hapi/boom qrcode-terminal
-```
+    ```bash bun
+    bun add baileys qrcode-terminal
+    ```
 
-</CodeGroup>
+    </CodeGroup>
+  </Step>
+  <Step title="Write the bot">
+    Save this as `bot.mts`:
 
-## Write the bot
+    ```typescript bot.mts
+    import makeWASocket, { isLidUser, isPnUser, normalizeMessageContent, useMultiFileAuthState } from 'baileys'
+    import qrcode from 'qrcode-terminal'
 
-Save this as `index.ts`:
-
-```typescript
-import makeWASocket, {
-    DisconnectReason,
-    isLidUser,
-    isPnUser,
-    normalizeMessageContent,
-    useMultiFileAuthState
-} from 'baileys'
-import { Boom } from '@hapi/boom'
-import qrcode from 'qrcode-terminal'
-
-async function main() {
-    const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
-
-    const sock = makeWASocket({
-        auth: state,
-        autoConnect: false
-    })
+    const { state, saveCreds } = await useMultiFileAuthState('auth')
+    const sock = makeWASocket({ auth: state, autoConnect: false })
 
     sock.ev.on('creds.update', saveCreds)
 
-    sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
-        if (qr) {
-            qrcode.generate(qr, { small: true })
-        }
-        if (connection === 'open') {
-            console.log('opened connection')
-        } else if (connection === 'close') {
-            const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode
-            console.log('connection closed:', statusCode, lastDisconnect?.error?.message)
-            if (statusCode === DisconnectReason.loggedOut) {
-                console.log('Logged out. Delete auth_info_baileys and run this again to pair.')
-            }
-        }
+    sock.ev.on('connection.update', ({ qr }) => {
+        if (qr) qrcode.generate(qr, { small: true })
     })
 
     sock.ev.on('messages.upsert', async ({ messages, type }) => {
         if (type !== 'notify') return
-        for (const m of messages) {
-            const jid = m.key.remoteJid
-            const isDirectChat = !!jid && (isPnUser(jid) || isLidUser(jid))
-            if (!isDirectChat || m.key.fromMe) continue
 
-            // removes wrappers, such as the one in chats with disappearing messages
-            const content = normalizeMessageContent(m.message)
+        for (const message of messages) {
+            const jid = message.key.remoteJid!
+            const isDirectChat = isPnUser(jid) || isLidUser(jid)
+            if (!isDirectChat || message.key.fromMe) continue
+
+            const content = normalizeMessageContent(message.message)
             const text = content?.conversation ?? content?.extendedTextMessage?.text
             if (text?.toLowerCase() !== 'ping') continue
 
-            try {
-                await sock.sendMessage(jid, { text: 'pong' })
-            } catch (error) {
-                console.error('could not reply:', error)
-            }
+            await sock.sendMessage(jid, { text: 'pong' }).catch(console.error)
         }
     })
 
     await sock.connect()
-}
+    console.log('Connected as', sock.user?.id)
+    ```
+  </Step>
+  <Step title="Run it and link your phone">
+    ```bash
+    npx tsx bot.mts
+    ```
 
-main().catch(error => console.error('could not connect:', error))
-```
+    A QR code appears. On your phone, open WhatsApp, go to **Settings → Linked devices → Link a device** and scan it. The terminal says `Connected as` and your ID.
+  </Step>
+  <Step title="Say ping">
+    Send "ping" to this account from another phone. The bot answers "pong".
+  </Step>
+</Steps>
 
-## Run it
-
-```bash
-npx tsx index.ts
-```
-
-A QR code appears in your terminal. Open WhatsApp on your phone, go to **Settings → Linked devices → Link a device** and scan it. When the terminal says `opened connection`, send "ping" to this account from another phone.
-
-The next time you run it, the saved session is used and no QR code is shown.
-
-## How it works
-
-### The session
-
-`useMultiFileAuthState` keeps the credentials and encryption keys of the linked device in the folder `auth_info_baileys`. `state` is what the socket reads. `saveCreds` writes the credentials, so register it on `creds.update` before you connect: the login itself already changes them. Without it, you have to scan a new QR code after every restart.
+Stop the bot with `Ctrl+C` and start it again: it connects without a new QR code.
 
 <Warning>
-  Anyone who has this folder can read and send messages as your account. Keep it outside your source tree and add it to `.gitignore`.
+  The folder `auth` now holds your session. Anyone who has it can read and send messages as you. Add it to `.gitignore` and never share it.
 </Warning>
 
-A folder is fine while you develop. For production, see [Session management](/authentication/session-management).
+## What the code does
 
-### The connection
+**It saves the session.** `useMultiFileAuthState` reads and writes the folder `auth`. The keys change while you use the account, so `saveCreds` runs on every `creds.update`. A folder is fine for a first bot. For a real one, use [SQLite](/authentication/session-management#sqlite-sessions).
 
-`autoConnect: false` creates the socket without connecting. Register every listener first and call `sock.connect()` last, so you don't miss events. It resolves once you are logged in, also when you had to scan the QR code first.
+**It keeps one socket.** With `autoConnect: false`, nothing happens until `sock.connect()`, so your listeners are ready before the first event. `connect()` resolves when you are logged in, also when you had to scan a code first. After that, the socket reconnects by itself. It stops only when that can't help, for example because you removed the linked device on the phone. Then delete `auth` and link again. See [Connection lifecycle](/concepts/connection).
 
-After that you need no reconnect code. Baileys reconnects at once after pairing, and waits longer between attempts after a network or server error. It stops when reconnecting can't help: you were logged out, or another client uses the same session. See [Connection lifecycle](/concepts/connection).
+**It picks the messages to answer.** `messages.upsert` brings everything that arrives, so the bot skips:
 
-`DisconnectReason.loggedOut` means that the session was revoked, for example because you removed the linked device in WhatsApp. Delete the folder and scan a new QR code.
+| Check | Skips |
+|---|---|
+| `type !== 'notify'` | Older messages, and the ones this socket sent |
+| `isDirectChat` | Groups, Status and channels |
+| `message.key.fromMe` | Your own messages, so the bot never answers itself |
+| `text` | Everything that isn't text |
 
-### The messages to answer
+`normalizeMessageContent` removes wrappers, such as the one in chats with disappearing messages. [Receive messages](/messaging/receiving-messages) explains the rest.
 
-`messages.upsert` also brings Status updates, group messages, reactions and changes to old messages, so the bot checks what it got:
+**It survives a failed send.** Without the `.catch()`, one failed send would end the process. See [Handle errors in listeners](/concepts/events#handle-errors-in-listeners).
 
-- `type !== 'notify'` skips old messages and the ones this socket sent.
-- `isDirectChat` skips groups, Status and channels.
-- `m.key.fromMe` skips your own messages, so the bot doesn't answer itself.
-- Reading `text` skips everything that isn't text.
+## Change the answer
 
-`m.key.remoteJid` is the ID of the chat. Pass it to `sock.sendMessage` to answer there. [Receive messages](/messaging/receiving-messages) explains the rest.
+Replace the line with `pong`, or add to it:
 
-Keep the `try`/`catch`. A failed send in an async listener is an unhandled rejection, and Node.js exits on those. See [Handle errors in listeners](/concepts/events#handle-errors-in-listeners).
+```typescript
+// answer as a reply to the message
+await sock.sendMessage(jid, { text: 'pong' }, { quoted: message })
+
+// react to it
+await sock.sendMessage(jid, { react: { text: '🏓', key: message.key } })
+
+// show "typing…" first
+await sock.sendPresenceUpdate('composing', jid)
+
+// send a photo
+await sock.sendMessage(jid, { image: { url: './table.jpg' }, caption: 'pong' })
+```
+
+The [example in the repository](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/Example/example.ts) goes further. It has commands, a pairing code, its own reconnect policy and a clean shutdown.
 
 ## Next steps
 

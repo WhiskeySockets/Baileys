@@ -8,7 +8,7 @@ This is the Mintlify source for [baileys.wiki](https://baileys.wiki/), under `do
 
 ## Where a page goes
 
-The header has a menu for `baileys` and `libsignal` (`products` in `docs.json`) and one for the version, which also links to the releases. Both have a **Documentation** tab with the written pages and an **API Reference** tab with the generated ones. `baileys-voip` and `baileys-core` are part of `baileys`: their guides and their references are groups in its tabs. In `baileys`, the groups for people who use the library come first, with calls near the top. **Contribute** and **Project**, further down, are for people and agents who change it.
+The header has, from the left, a menu for `baileys` and `libsignal` (`products` in `docs.json`), one for the version, which also links to the releases, and one for the language. The search box is in the center (`header.css`), and the links to the right of the tabs show only their icons on most screens. Both have a **Documentation** tab with the written pages and an **API Reference** tab with the generated ones. `baileys-voip` and `baileys-core` are part of `baileys`: their guides and their references are groups in its tabs. In `baileys`, the groups for people who use the library come first, with calls near the top. **Contribute** and **Project**, further down, are for people and agents who change it.
 
 - Explain each thing on one page and link to it from the others. Before you write, search for a page that already covers it.
 - A guide starts with what it does and the smallest example that works. Options and limits follow, then "Good to know" and "Related" if there is something to say. Internals go to the end of the page or to **Advanced**.

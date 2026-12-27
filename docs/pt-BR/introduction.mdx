@@ -14,9 +14,42 @@ O Baileys é uma biblioteca TypeScript que se conecta ao WhatsApp como um dispos
   </Card>
 </CardGroup>
 
+<Card title="Dê esta documentação ao seu agente de IA" icon="plug">
+  Adicione o nosso servidor MCP ao Claude, ao Cursor ou a qualquer outro agente, e ele poderá pesquisar e ler todas as páginas daqui. O índice das páginas está em [llms.txt](https://baileys.wiki/llms.txt).
+
+  ```text MCP server
+  https://baileys.wiki/mcp
+  ```
+</Card>
+
+## Uma linha de cada vez
+
+[Vincule uma conta](/pt-BR/quickstart) uma vez. A partir daí, quase tudo cabe em uma linha:
+
+```typescript
+// Send text, a photo, a voice note or a poll
+await sock.sendMessage(jid, { text: 'Your order is ready!' })
+await sock.sendMessage(jid, { image: { url: './mug.jpg' }, caption: 'Back in stock' })
+await sock.sendMessage(jid, { audio: { url: './hello.ogg' }, ptt: true })
+await sock.sendMessage(jid, { poll: { name: 'Lunch?', values: ['Pizza', 'Sushi'], selectableCount: 1 } })
+
+// Answer a message, or react to it
+await sock.sendMessage(jid, { text: 'On my way' }, { quoted: message })
+await sock.sendMessage(jid, { react: { text: '❤️', key: message.key } })
+
+// Start a group and get its invite code
+const group = await sock.groupCreate('Book club', [jid])
+const code = await sock.groupInviteCode(group.id)
+
+// See everything that arrives
+sock.ev.on('messages.upsert', ({ messages }) => console.log(messages))
+```
+
+[Enviar mensagens](/pt-BR/messaging/sending-messages) mostra como cada tipo aparece no WhatsApp. A [referência da API](/pt-BR/api-reference/overview) tem todos os métodos.
+
 ## Chamadas de voz e vídeo
 
-O Baileys faz chamadas. Adicione o pacote [`baileys-voip`](/pt-BR/calls/overview) ao socket que você já tem e atenda ou faça chamadas pelo Node.js: individuais, em grupo e com links de chamada. Este bot atende todas as chamadas e toca um arquivo:
+O Baileys também faz chamadas. Adicione o pacote [`baileys-voip`](/pt-BR/calls/overview) ao socket que você já tem e atenda ou faça chamadas pelo Node.js: individuais, em grupo e com links de chamada. Este bot atende todas as chamadas e toca um arquivo:
 
 ```typescript
 import { createAudioPlayer, createAudioResource, createCallManager } from 'baileys-voip'
@@ -79,8 +112,6 @@ TypeScript é opcional. O pacote inclui as declarações de tipos.
 | Consultar um método, opção ou evento | [Referência da API](/pt-BR/api-reference/overview) |
 | Resolver um problema | [Solução de problemas](/pt-BR/troubleshooting) |
 | Ver o que mudou | [Versões](/pt-BR/release-notes/overview) |
-
-Agentes de IA podem ler o índice das páginas em [baileys.wiki/llms.txt](https://baileys.wiki/llms.txt) ou pesquisar na documentação com o servidor MCP em `https://baileys.wiki/mcp`.
 
 ## Aviso legal
 

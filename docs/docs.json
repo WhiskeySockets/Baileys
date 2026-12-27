@@ -31,6 +31,11 @@
         "icon": "magnifying-glass-chart"
       },
       {
+        "label": "Discord",
+        "href": "https://whiskey.so/discord",
+        "icon": "discord"
+      },
+      {
         "label": "Sponsor",
         "href": "https://github.com/sponsors/WhiskeySockets",
         "icon": "heart"
@@ -449,6 +454,11 @@
               "label": "Navegador de protocolos",
               "href": "https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message",
               "icon": "magnifying-glass-chart"
+            },
+            {
+              "label": "Discord",
+              "href": "https://whiskey.so/discord",
+              "icon": "discord"
             },
             {
               "label": "Patrocinar",
