@@ -1,0 +1,985 @@
+---
+title: "Auth state"
+description: "Keep the login: the built-in stores, and the types for your own."
+---
+
+Guides: [Session management](/authentication/session-management), [Custom session store](/authentication/custom-auth-store)
+
+## Functions
+
+<div className="ref-index">
+
+| Function | What it does |
+| --- | --- |
+| [`useSqliteAuthState()`](#usesqliteauthstate) | Keeps your credentials and keys in one SQLite file. |
+| [`migrateAuthState()`](#migrateauthstate) | Copy Signal records to the destination and credentials in memory only. |
+| [`makeCacheableSignalKeyStore()`](#makecacheablesignalkeystore) | Puts a cache in front of a key store, so keys aren't read from disk or a database every time. |
+| [`initAuthCreds()`](#initauthcreds) | Makes credentials for a bot that isn't linked to a phone yet. |
+| [`openSqliteAuthStore()`](#opensqliteauthstore) | Keeps many accounts in one SQLite file, with one connection. |
+
+</div>
+
+### useSqliteAuthState()
+
+Keeps your credentials and keys in one SQLite file. Safe to use from several processes, and each change is saved
+completely or not at all.
+
+To move an existing `useMultiFileAuthState()` folder here, see [`migrateAuthState`](/api-reference/auth-state#migrateauthstate).
+
+```ts
+function useSqliteAuthState(
+  opts: SqliteAuthStateOptions
+): Promise<{
+  close: () => void
+  saveCreds: () => Promise<void>
+  state: AuthenticationState
+}>
+```
+
+<ResponseField name="opts" type="SqliteAuthStateOptions" required>
+  Where the file is, and which SQLite driver to use
+</ResponseField>
+
+**Returns** the state to pass as `auth`, `saveCreds()` to call on `creds.update`, and `close()` to close the file
+
+```ts Example
+const { state, saveCreds, close } = await useSqliteAuthState({ dbPath: './session.db' })
+```
+
+<div className="ref-links">[SQLite sessions](/authentication/session-management#sqlite-sessions) [Move an account into a store](/authentication/session-management#move-an-account-into-a-store) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L476)</div>
+
+### migrateAuthState()
+
+Copy Signal records to the destination and credentials in memory only.
+Await the destination adapter’s `saveCreds()` before reopening the store.
+Otherwise, you may need to pair the device again.
+
+Requirements:
+- The source store must implement `list(type)` to enumerate records.
+- The destination's `set(data)` must apply each batch atomically. A crash
+  between batches can leave the destination partially populated. On retry,
+  the default `skipExisting: true` skips records the destination enumerates
+  through `listIds`. If enumeration is unavailable or fails for a type, the
+  retry can overwrite existing records of that type.
+
+Operational notes:
+- The source is never mutated.
+- Listing reads bypass the cache layer (see
+  `makeCacheableSignalKeyStore.list`) so we always observe the durable
+  content of the source.
+- When you supply a logger, it reports per-type counts at `info` level.
+  Verification mismatches appear in the returned `warnings` array.
+
+```ts
+function migrateAuthState(
+  options: MigrateAuthStateOptions
+): Promise<MigrateAuthStateResult>
+```
+
+<ResponseField name="options" type="MigrateAuthStateOptions" required>
+  What to copy, and where
+</ResponseField>
+
+**Returns** how much was copied, and what went wrong
+
+**Throws** `Error` if the source can't list its records
+
+```ts Example
+const { counts, verified, warnings } = await migrateAuthState({
+  from: folder.state,
+  to: sqlite.state,
+})
+```
+
+<div className="ref-links">[Move a session to another store](/authentication/session-management#move-a-session-to-another-store) [Move an account into a store](/authentication/session-management#move-an-account-into-a-store) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/migrate-auth-state.ts#L96)</div>
+
+### makeCacheableSignalKeyStore()
+
+Puts a cache in front of a key store, so keys aren't read from disk or a database every time. Changes are
+written to the store first, then to the cache.
+
+```ts
+function makeCacheableSignalKeyStore(
+  store: SignalKeyStore,
+  logger?: ILogger,
+  _cache?: CacheStore
+): SignalKeyStore
+```
+
+<ResponseField name="store" type="SignalKeyStore" required>
+  The key store
+</ResponseField>
+
+<ResponseField name="logger" type="ILogger">
+  Gets cache hits
+</ResponseField>
+
+<ResponseField name="_cache" type="CacheStore">
+  The cache to use; by default one in memory that forgets keys after a while
+</ResponseField>
+
+**Returns** the key store to pass as `auth.keys`
+
+```ts Example
+const sock = makeWASocket({
+  auth: {
+    creds: state.creds,
+    keys: makeCacheableSignalKeyStore(state.keys),
+  },
+  autoConnect: false,
+})
+```
+
+<div className="ref-links">[SQLite sessions](/authentication/session-management#sqlite-sessions) [Reconnect with your own code](/concepts/connection#reconnect-with-your-own-code) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/auth-utils.ts#L67)</div>
+
+### initAuthCreds()
+
+Makes credentials for a bot that isn't linked to a phone yet.
+
+```ts
+function initAuthCreds(): AuthenticationCreds
+```
+
+**Returns** the credentials
+
+```ts Example
+const creds: AuthenticationCreds = saved ? JSON.parse(saved, BufferJSON.reviver) : initAuthCreds()
+```
+
+<div className="ref-links">[Example](/authentication/custom-auth-store#example) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/auth-utils.ts#L643)</div>
+
+### openSqliteAuthStore()
+
+Keeps many accounts in one SQLite file, with one connection. Open the file once, and get every account from the
+returned store. For a file with one account use [`useSqliteAuthState`](/api-reference/auth-state#usesqliteauthstate).
+
+Everything that opens the file has to use the same SQLite driver. Don't move, replace or delete the file while it is
+open.
+
+```ts
+function openSqliteAuthStore(opts: {
+  dbPath: string
+  driver?: SqliteAuthStateDriver
+}): Promise<SqliteAuthStore>
+```
+
+<ResponseField name="opts" type="object" required>
+  Where the file is, and which SQLite driver to use
+
+  <Expandable title="fields">
+    <ResponseField name="dbPath" type="string" required>
+      Path of the file, created when missing. `':memory:'` keeps nothing after `close()`, which is handy in tests.
+    </ResponseField>
+
+    <ResponseField name="driver" type="SqliteAuthStateDriver">
+      Which SQLite driver to use, chosen as in [`useSqliteAuthState`](/api-reference/auth-state#usesqliteauthstate) by default.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+**Returns** the store
+
+```ts Example
+const store = await openSqliteAuthStore({ dbPath: './sessions.db' })
+const { state, saveCreds } = await store.account('alice')
+const sock = makeWASocket({ auth: state })
+sock.ev.on('creds.update', saveCreds)
+```
+
+<div className="ref-links">[Move an account into a store](/authentication/session-management#move-an-account-into-a-store) [Many accounts in one file](/authentication/session-management#many-accounts-in-one-file) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L952)</div>
+
+## Classes
+
+### AuthFileCorruptError
+
+Error thrown by [`useMultiFileAuthState`](/api-reference/auth-state#deprecated) when a JSON file on disk is
+present but cannot be parsed, usually the result of a torn write from a
+crash mid-rewrite. The original parse error is attached via `cause` and the
+offending path is exposed so operators can recover the file.
+
+Extends `Error`.
+
+```ts
+new AuthFileCorruptError(path: string, cause: unknown): AuthFileCorruptError
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-multi-file-auth-state.ts#L15)</div>
+
+<ResponseField name="path" type="string">
+  The file.
+</ResponseField>
+
+<ResponseField name="cause" type="unknown">
+  What went wrong when reading it.
+</ResponseField>
+
+## Types
+
+### AuthenticationState
+
+Everything that keeps a device logged in. Helpers such as `useMultiFileAuthState()` load and save it.
+
+<ResponseField name="creds" type="AuthenticationCreds" required>
+  The device's credentials.
+</ResponseField>
+
+<ResponseField name="keys" type="SignalKeyStore" required>
+  Where the encryption keys and sessions are kept.
+</ResponseField>
+
+<div className="ref-links">[Session management](/authentication/session-management) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L336)</div>
+
+### AuthenticationCreds
+
+The credentials of a linked device. Save them on every `creds.update`: with them you stay logged in, and anyone
+who has them can use the account.
+
+```ts
+type AuthenticationCreds = SignalCreds & {
+  account?: proto.IADVSignedDeviceIdentity
+  accountSettings: AccountSettings
+  accountSyncCounter: number
+  additionalData?: any
+  advSecretKey: string
+  firstUnuploadedPreKeyId: number
+  lastAccountSyncTimestamp?: number
+  lastPreKeyRepairTimestamp?: number
+  lastPropHash: string | undefined
+  me?: Contact
+  myAppStateKeyId?: string
+  nextPreKeyId: number
+  readonly noiseKey: KeyPair
+  pairingCode: string | undefined
+  readonly pairingEphemeralKeyPair: KeyPair
+  platform?: string
+  processedHistoryMessages: MinimalMessage[]
+  registered: boolean
+  routingInfo: Buffer | undefined
+  signalIdentities?: SignalIdentity[]
+}
+```
+
+<ResponseField name="account" type="proto.IADVSignedDeviceIdentity">
+  The proof, signed by the phone, that this device belongs to the account.
+</ResponseField>
+
+<ResponseField name="accountSettings" type="AccountSettings" required>
+  Settings of the account that affect new messages and chats.
+</ResponseField>
+
+<ResponseField name="accountSyncCounter" type="number" required>
+  How many times the history and synced settings were synced.
+</ResponseField>
+
+<ResponseField name="additionalData" type="any">
+  A place for your own data. Baileys doesn't read it.
+</ResponseField>
+
+<ResponseField name="advSecretKey" type="string" required>
+  The secret in the QR code that proves who links the device, in base64.
+</ResponseField>
+
+<ResponseField name="firstUnuploadedPreKeyId" type="number" required>
+  The first one-time key that isn't on the server yet.
+</ResponseField>
+
+<ResponseField name="lastAccountSyncTimestamp" type="number">
+  When account settings were last synced, in Unix seconds.
+</ResponseField>
+
+<ResponseField name="lastPreKeyRepairTimestamp" type="number">
+  When Baileys last replaced this device's keys on the server because they didn't match, in Unix seconds.
+</ResponseField>
+
+<ResponseField name="lastPropHash" type="string | undefined" required>
+  The hash of the server settings this device already has.
+</ResponseField>
+
+<ResponseField name="me" type="Contact">
+  Your own account. Missing until the device is paired.
+</ResponseField>
+
+<ResponseField name="myAppStateKeyId" type="string">
+  The ID of the newest key for synced settings.
+</ResponseField>
+
+<ResponseField name="nextPreKeyId" type="number" required>
+  The ID the next one-time key gets.
+</ResponseField>
+
+<ResponseField name="noiseKey" type="KeyPair" required>
+  The key pair that encrypts the connection.
+</ResponseField>
+
+<ResponseField name="pairingCode" type="string | undefined" required>
+  The pairing code that was last requested.
+</ResponseField>
+
+<ResponseField name="pairingEphemeralKeyPair" type="KeyPair" required>
+  The key pair used while pairing with a code.
+</ResponseField>
+
+<ResponseField name="platform" type="string">
+  The app on the phone, for example `'android'`, `'iphone'` or `'smba'` (WhatsApp Business on Android).
+</ResponseField>
+
+<ResponseField name="processedHistoryMessages" type="MinimalMessage[]" required>
+  The history chunks that were already handled.
+</ResponseField>
+
+<ResponseField name="registered" type="boolean" required>
+  Whether the device was paired with a pairing code.
+</ResponseField>
+
+<ResponseField name="routingInfo" type="Buffer | undefined" required>
+  Tells WhatsApp which server to connect this device to.
+</ResponseField>
+
+<ResponseField name="signalIdentities" type="SignalIdentity[]">
+  The identity keys of the account.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L93)</div>
+
+### SignalKeyStore
+
+Where Baileys keeps encryption keys and sessions. Write one to keep them in your own database.
+
+<ResponseField name="get" type="function" required>
+  Reads records. Leave out the ones that don't exist.
+
+  ```ts
+  <T extends keyof SignalDataTypeMap>(
+    type: T,
+    ids: string[]
+  ) => Awaitable<{ [id: string]: SignalDataTypeMap[T] }>
+  ```
+
+  - `type`: the type of record
+  - `ids`: the records to read
+
+  Returns the records found, by ID
+</ResponseField>
+
+<ResponseField name="set" type="(data: SignalDataSet) => Awaitable<void>" required>
+  Writes records, and deletes the ones that are `null`. The promise must resolve only when the data is saved.
+
+  - `data`: the records, by type and ID
+</ResponseField>
+
+<ResponseField name="clear" type="() => Awaitable<void>">
+  Deletes everything in the store.
+</ResponseField>
+
+<ResponseField name="list" type="function">
+  Enumerate every (id, value) pair for a type. Optional so existing user-implemented
+  stores keep compiling; required by `migrateAuthState` and bulk operations. Adapters
+  should stream rather than buffer the whole result set into memory.
+
+  ```ts
+  <T extends keyof SignalDataTypeMap>(
+    type: T
+  ) => AsyncIterable<readonly [string, SignalDataTypeMap[T]]>
+  ```
+</ResponseField>
+
+<ResponseField name="listIds" type="<T extends keyof SignalDataTypeMap>(type: T) => AsyncIterable<string>">
+  Ids-only fast path for enumeration. Optional. Adapters that can satisfy this
+  without reading values (e.g. SQL `SELECT id`) should implement it; callers that
+  need values can still fall back to `list`.
+</ResponseField>
+
+<div className="ref-links">[Custom session store](/authentication/custom-auth-store) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L227)</div>
+
+### SignalDataTypeMap
+
+What a [`SignalKeyStore`](/api-reference/auth-state#signalkeystore) holds, by type of record.
+
+<ResponseField name="pre-key" type="KeyPair" required>
+  One-time keys that let people start encrypted chats with this device, by key ID.
+</ResponseField>
+
+<ResponseField name="session" type="Uint8Array" required>
+  Encryption sessions, by device.
+</ResponseField>
+
+<ResponseField name="sender-key" type="Uint8Array" required>
+  Group encryption keys, by group and sender.
+</ResponseField>
+
+<ResponseField name="sender-key-memory" type="{ [jid: string]: boolean }" required>
+  Which devices already have this device's key for a group, by group.
+</ResponseField>
+
+<ResponseField name="app-state-sync-key" type="proto.Message.IAppStateSyncKeyData" required>
+  Keys for the account's synced settings, by key ID.
+</ResponseField>
+
+<ResponseField name="app-state-sync-version" type="LTHashState" required>
+  The version of each collection of synced settings, by collection.
+</ResponseField>
+
+<ResponseField name="lid-mapping" type="string" required>
+  LIDs by phone number, and phone numbers by LID.
+</ResponseField>
+
+<ResponseField name="device-list" type="string[]" required>
+  The devices of each user, by user.
+</ResponseField>
+
+<ResponseField name="tctoken" type="object" required>
+  The privacy tokens people sent you, by JID. `timestamp` is when they were issued.
+
+  <Expandable title="fields">
+    <ResponseField name="senderTimestamp" type="number">
+      When you last sent this person your own token, in Unix seconds.
+    </ResponseField>
+
+    <ResponseField name="timestamp" type="string">
+      When it was issued, in Unix seconds.
+    </ResponseField>
+
+    <ResponseField name="token" type="Buffer" required>
+      The token. Empty when only `senderTimestamp` is known.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="identity-key" type="Uint8Array" required>
+  The identity key of each device, by device.
+</ResponseField>
+
+<ResponseField name="message-secret" type="MessageSecretRecord" required>
+  Secrets of sent, received and synced messages, see [`MessageSecretRecord`](/api-reference/auth-state#messagesecretrecord).
+  Since 7.2.0. Custom key stores must accept this type.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L171)</div>
+
+### SignalDataSet
+
+Records to write to a [`SignalKeyStore`](/api-reference/auth-state#signalkeystore). `null` deletes a record.
+
+```ts
+type SignalDataSet = {
+  [T in keyof SignalDataTypeMap]?: { [id: string]: SignalDataTypeMap[T] | null }
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L207)</div>
+
+### SignalDataType
+
+Names of the typed records a [`SignalKeyStore`](/api-reference/auth-state#signalkeystore) holds.
+
+```ts
+type SignalDataType = keyof SignalDataTypeMap
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L210)</div>
+
+### SignalKeyStoreWithTransaction
+
+A key store that can group writes into a transaction. `addTransactionCapability()` makes one from any store.
+
+```ts
+type SignalKeyStoreWithTransaction = SignalKeyStore & {
+  isInTransaction: () => boolean
+  transaction<T>(exec: () => Promise<T>, key: string): Promise<T>
+  transactWith?<T>(scope: TransactionScope, work: () => Promise<T>): Promise<T>
+}
+```
+
+<ResponseField name="isInTransaction" type="() => boolean" required>
+  Tells whether the code that is running is inside a transaction.
+</ResponseField>
+
+<ResponseField name="transaction" type="<T>(exec: () => Promise<T>, key: string) => Promise<T>" required deprecated>
+  Runs work whose writes are saved together, one at a time per key.
+
+  Deprecated: Use `transactWith` of [`SignalKeyStoreWithRecordTransaction`](/api-reference/auth-state#signalkeystorewithrecordtransaction), which stores made by
+  `addTransactionCapability()` have. It locks the records themselves instead of one key you choose. Will be
+  removed in v8.
+
+  - `exec`: the work
+  - `key`: work with the same key waits for each other
+
+  Returns what `exec` returned
+</ResponseField>
+
+<ResponseField name="transactWith" type="<T>(scope: TransactionScope, work: () => Promise<T>) => Promise<T>">
+  Runs work that reads and changes certain records. Another `transactWith` on the same records waits for it, but a
+  plain `get()` or `set()` and `transaction()` don't. Changes are saved in one `set()` at the end. Inside another
+  transaction, the locks this one adds are released when its work returns, before the outer one saves. Stores made with `addTransactionCapability()` always have it, see
+  [`SignalKeyStoreWithRecordTransaction`](/api-reference/auth-state#signalkeystorewithrecordtransaction).
+
+  - `scope`: the records to lock
+  - `work`: the work
+
+  Returns what the work returns
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L272)</div>
+
+### SignalKeyStoreWithRecordTransaction
+
+Variant of [`SignalKeyStoreWithTransaction`](/api-reference/auth-state#signalkeystorewithtransaction) that requires
+`transactWith`. Baileys' own `addTransactionCapability` returns this
+concrete shape, so internal call sites (`libsignal`, `messages-send`,
+etc.) get the precise method signature without needing to null-check the
+optional `transactWith` field on every call.
+
+Third-party stores can opt in by implementing this interface explicitly
+when they're ready for the record-scoped API. Stores that only implement
+the legacy `transaction()` continue to satisfy
+[`SignalKeyStoreWithTransaction`](/api-reference/auth-state#signalkeystorewithtransaction) and stay compatible.
+
+```ts
+type SignalKeyStoreWithRecordTransaction = SignalKeyStoreWithTransaction & {
+  transactWith<T>(scope: TransactionScope, work: () => Promise<T>): Promise<T>
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L311)</div>
+
+### TransactionScope
+
+Scope declaration for `SignalKeyStoreWithTransaction.transactWith`.
+
+The records list names every (type, id) pair the transaction will read or
+write. Locks are acquired in a deterministic sorted order via the
+LockManager, so two transactions with overlapping scope acquired in opposite
+orders cannot deadlock against each other.
+
+<ResponseField name="records" type="readonly RecordRef[]" required>
+  The records the transaction reads or writes.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L266)</div>
+
+### RecordRef
+
+Identifies one (type, id) record in the key store, the unit of locking.
+
+<ResponseField name="type" type="SignalDataType" required>
+  The type of record.
+</ResponseField>
+
+<ResponseField name="id" type="string" required>
+  The ID of the record.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L213)</div>
+
+### SignalAuthState
+
+What the Signal code needs of the auth state.
+
+<ResponseField name="creds" type="SignalCreds" required>
+  This device's keys.
+</ResponseField>
+
+<ResponseField name="keys" type="SignalKeyStore | SignalKeyStoreWithTransaction" required>
+  The key store.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L324)</div>
+
+### SignalCreds
+
+This device's keys for the Signal protocol.
+
+<ResponseField name="signedIdentityKey" type="KeyPair" required>
+  The key that identifies this device.
+</ResponseField>
+
+<ResponseField name="signedPreKey" type="SignedKeyPair" required>
+  The signed key other people use to start a chat with this device.
+</ResponseField>
+
+<ResponseField name="registrationId" type="number" required>
+  The random number this device registered with.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L72)</div>
+
+### MigrateAuthStateOptions
+
+What to copy, and where.
+
+<ResponseField name="from" type="AuthenticationState" required>
+  The state to copy from. Its key store needs `list()`.
+</ResponseField>
+
+<ResponseField name="to" type="AuthenticationState" required>
+  The state to copy to.
+</ResponseField>
+
+<ResponseField name="batchSize" type="number">
+  Maximum records buffered between a `list` pull and a `set` push. Defaults to 100.
+</ResponseField>
+
+<ResponseField name="skipExisting" type="boolean">
+  Skip existing records when the destination can list their IDs. If
+  `listIds` is absent or fails for a type, records of that type may be
+  overwritten. Defaults to true.
+</ResponseField>
+
+<ResponseField name="logger" type="ILogger">
+  Gets how many records of each type were copied.
+</ResponseField>
+
+<ResponseField name="verify" type="boolean">
+  When `true`, after copying every type the migrator enumerates the source
+  AND the destination to verify the id sets match. Adds a full extra pass
+  over the source. Defaults to true. The result's `verified` flag reflects
+  the outcome, set this to `false` for very large stores where the verify
+  pass is too expensive.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/migrate-auth-state.ts#L26)</div>
+
+### MigrateAuthStateResult
+
+Result of a [`migrateAuthState`](/api-reference/auth-state#migrateauthstate) run.
+
+`counts` maps each `SignalDataType` to the number of records copied. The
+`verified` flag is `true` when post-migration id sets match between source
+and destination.
+
+<ResponseField name="creds" type="object" required>
+  Whether the credentials were copied.
+
+  <Expandable title="fields">
+    <ResponseField name="copied" type="boolean" required>
+      Whether they were copied.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="counts" type="Partial<Record<keyof SignalDataTypeMap, number>>" required>
+  How many records of each type were copied.
+</ResponseField>
+
+<ResponseField name="verified" type="boolean" required>
+  Whether both stores have records with the same IDs. Their values aren't compared.
+</ResponseField>
+
+<ResponseField name="warnings" type="string[]" required>
+  What went wrong, if anything.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/migrate-auth-state.ts#L11)</div>
+
+### SqliteAuthStore
+
+The accounts of one SQLite file, see [`openSqliteAuthStore`](/api-reference/auth-state#opensqliteauthstore).
+
+<ResponseField name="account" type="function" required>
+  Opens an account, or starts a new one that has to be paired.
+
+  Opening it again while it is open, for example to reconnect, gives a state with the same `creds` object. Each
+  state has its own `close()`, so a late `close()` for the old socket doesn't affect the new one. Stop the old
+  socket first, as it would go on changing the same credentials.
+
+  ```ts
+  (
+    accountId: string
+  ) => Promise<{
+    close: () => void
+    saveCreds: () => Promise<void>
+    state: AuthenticationState
+  }>
+  ```
+
+  - `accountId`: your name for the account
+
+  Returns the same as [`useSqliteAuthState`](/api-reference/auth-state#usesqliteauthstate). `close()` closes only this state, not the file. After it, the
+  state refuses every call.
+</ResponseField>
+
+<ResponseField name="listAccounts" type="() => Promise<string[]>" required>
+  Lists the accounts with saved credentials.
+
+  Returns their IDs, sorted
+</ResponseField>
+
+<ResponseField name="deleteAccount" type="(accountId: string) => Promise<boolean>" required>
+  Deletes the credentials and all keys of an account. States of it that this store has open refuse every call from
+  then on. Another store or process that has the account open doesn't notice. The account has to be paired again.
+
+  - `accountId`: the account to delete
+
+  Returns whether there was anything to delete
+</ResponseField>
+
+<ResponseField name="importAccount" type="function" required>
+  Copies an account from its own `useSqliteAuthState()` file into this store, all of it or nothing. Disconnect and
+  close the account first: a change made during or after the copy is only in the old file. Keep the old file until
+  the account works from the store, then delete it, and never connect from both. If the account is in the store's own
+  file, keep that file.
+
+  Nothing else in the process runs during the copy, so import before you open sockets.
+
+  Running it again does nothing once the account was copied. If the old file changed since then, it throws, because
+  only you know which of the two was used last. If it was the old file, call `deleteAccount()` and import again.
+  Otherwise go on with the account in the store.
+
+  ```ts
+  (opts: {
+    accountId: string
+    dbPath: string
+  }) => Promise<{ keys: number; migrated: boolean }>
+  ```
+
+  - `opts`: the account's own file, and its ID in the store
+
+  Returns whether the account was copied by this call, and how many keys
+</ResponseField>
+
+<ResponseField name="close" type="() => void" required>
+  Closes the file. All states of its accounts refuse every call from then on.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L873)</div>
+
+### SqliteAuthStateDriver
+
+The SQLite drivers `useSqliteAuthState` can run on.
+
+```ts
+type SqliteAuthStateDriver = 'better-sqlite3' | 'node:sqlite' | 'bun:sqlite'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L17)</div>
+
+### AccountSettings
+
+Settings of the account that affect new messages and chats.
+
+<ResponseField name="unarchiveChats" type="boolean" required>
+  Take a chat out of the archive when a message arrives.
+</ResponseField>
+
+<ResponseField name="defaultDisappearingMode" type="reference">
+  The disappearing messages timer for new chats.
+
+  ```ts
+  Pick<proto.IConversation, 'ephemeralExpiration' | 'ephemeralSettingTimestamp'>
+  ```
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L82)</div>
+
+### KeyPair
+
+A Curve25519 key pair.
+
+<ResponseField name="public" type="Uint8Array" required>
+  The public key.
+</ResponseField>
+
+<ResponseField name="private" type="Uint8Array" required>
+  The private key. Keep it secret.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L7)</div>
+
+### SignedKeyPair
+
+A key pair whose public key is signed with the identity key.
+
+<ResponseField name="keyPair" type="KeyPair" required>
+  The key pair.
+</ResponseField>
+
+<ResponseField name="signature" type="Uint8Array" required>
+  The signature of the public key.
+</ResponseField>
+
+<ResponseField name="keyId" type="number" required>
+  The key's ID.
+</ResponseField>
+
+<ResponseField name="timestampS" type="number">
+  When the key was made, in Unix seconds.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L14)</div>
+
+### CurveKeyPair
+
+A Curve25519 key pair.
+
+<ResponseField name="private" type="Uint8Array" required>
+  The private key.
+</ResponseField>
+
+<ResponseField name="public" type="Uint8Array" required>
+  The public key.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L172)</div>
+
+### ProtocolAddress
+
+The address of one device in the Signal protocol.
+
+<ResponseField name="name" type="string" required>
+  The user's JID.
+</ResponseField>
+
+<ResponseField name="deviceId" type="number" required>
+  The number of the device. `0` is the phone.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L26)</div>
+
+### SignalIdentity
+
+The identity key of a device.
+
+<ResponseField name="identifier" type="ProtocolAddress" required>
+  The device.
+</ResponseField>
+
+<ResponseField name="identifierKey" type="Uint8Array" required>
+  The device's public identity key.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L33)</div>
+
+### LTHashState
+
+The version of one collection of synced settings, and the hash that checks it.
+
+<ResponseField name="chatAssignments" type="object">
+  Only present on regular. Older stores can omit this and rebuild it on demand.
+
+  <Expandable title="fields">
+    <ResponseField name="agents" type="Omit<BusinessAgent, 'isMe'>[]" required>
+      The agents of the business.
+    </ResponseField>
+
+    <ResponseField name="chats" type="Record<string, string>" required>
+      The ID of each chat's agent, by the chat's JID.
+    </ResponseField>
+
+    <ResponseField name="complete" type="boolean" required>
+      Whether the lists below hold everything, so nothing has to be fetched again.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="version" type="number" required>
+  The version of the collection.
+</ResponseField>
+
+<ResponseField name="hash" type="Buffer" required>
+  The hash of everything in the collection.
+</ResponseField>
+
+<ResponseField name="indexValueMap" type="{ [indexMacBase64: string]: { valueMac: Uint8Array | Buffer } }" required>
+  The MAC of each value in the collection, by the MAC of its index.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L49)</div>
+
+### MessageSecretRecord
+
+The `messageContextInfo.messageSecret` of one message. Poll votes, event
+responses, encrypted reactions and comments, edits and bot replies are
+encrypted with the secret of the message they point at.
+
+Baileys writes one record for every message it sends, receives or gets
+through history sync that carries a secret, except newsletter messages,
+under the `message-secret` key type, with an id from `getMessageSecretKeyId`
+(chat, sender and message id).
+Expect about 100 bytes per message in a JSON-based store, or one small file
+per message with `useMultiFileAuthState`.
+
+Retention follows WhatsApp Web, which keeps the secret on the message itself
+and has no age limit for it. A record is deleted when the message is revoked
+or deleted for me, and when its chat is cleared or deleted. Records of
+disappearing messages and statuses carry `expiresAtS` and are deleted on the
+first lookup after that time. Deleting records of a cleared or deleted chat
+needs `listIds` on the key store; without it only records in memory go.
+
+<ResponseField name="secret" type="Uint8Array" required>
+  The 32-byte secret.
+</ResponseField>
+
+<ResponseField name="timestampS" type="number">
+  When the message was sent, in seconds; enables the message edit window check.
+</ResponseField>
+
+<ResponseField name="expiresAtS" type="number">
+  When the message expires, in seconds: send time plus the disappearing
+  timer, or plus 24 hours for a status. Unset for messages that do not expire
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L158)</div>
+
+## Constants
+
+### BufferJSON
+
+Saves binary data in JSON and reads it back. Pass `replacer` to `JSON.stringify()` and `reviver` to
+`JSON.parse()` when you store credentials or keys as JSON.
+
+```ts expandable
+const BufferJSON = {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  replacer: (k: any, value: any) => {
+    if (
+      Buffer.isBuffer(value) ||
+      value instanceof Uint8Array ||
+      value?.type === 'Buffer'
+    ) {
+      return {
+        type: 'Buffer',
+        data: Buffer.from(value?.data || value).toString('base64')
+      }
+    }
+
+    return value
+  },
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  reviver: (_: any, value: any) => {
+    if (
+      typeof value === 'object' &&
+      value !== null &&
+      value.type === 'Buffer' &&
+      typeof value.data === 'string'
+    ) {
+      return Buffer.from(value.data, 'base64')
+    }
+
+    if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+      const keys = Object.keys(value)
+      if (
+        keys.length > 0 &&
+        keys.every((k, i) => {
+          if (k !== String(i)) {
+            return false
+          }
+
+          const v = value[k]
+          return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 255
+        })
+      ) {
+        return Buffer.from(keys.map((k) => value[k]))
+      }
+    }
+
+    return value
+  }
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L27)</div>
+
+## Deprecated
+
+- `useMultiFileAuthState()`: Use [`useSqliteAuthState`](/api-reference/auth-state#usesqliteauthstate) in production: it is faster and safe across processes. Move your data with [`migrateAuthState`](/api-reference/auth-state#migrateauthstate).

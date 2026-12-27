@@ -1,0 +1,261 @@
+---
+title: "Constants"
+description: "Timeouts, limits, query IDs and protocol values."
+boost: 0.3
+---
+
+<Note>
+  Baileys uses these itself. They can change in any release, and most apps never need them.
+</Note>
+
+## Types
+
+### XWAPaths
+
+Where the answer is in the result of each of WhatsApp's GraphQL queries.
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `xwa2_group_update_users_role` | `'xwa2_group_update_users_role'` | Change a community's owner. |
+| `xwa2_newsletter_create` | `'xwa2_newsletter_create'` | Create a channel. |
+| `xwa2_newsletter_subscribers` | `'xwa2_newsletter_subscribers'` | Read a channel's followers. |
+| `xwa2_newsletter_view` | `'xwa2_newsletter_view'` | Read a channel's views. |
+| `xwa2_newsletter_metadata` | `'xwa2_newsletter'` | Read a channel. |
+| `xwa2_newsletter_admin_count` | `'xwa2_newsletter_admin'` | Count a channel's admins. |
+| `xwa2_newsletters_admin_capabilities` | `'xwa2_newsletters_admin_capabilities'` | Read what you may do as an admin, for all your channels. |
+| `xwa2_newsletter_update_user_setting` | `'xwa2_newsletter_update_user_setting'` | Change a notification setting of a channel. |
+| `xwa2_newsletter_mute_v2` | `'xwa2_newsletter_mute_v2'` | Mute a channel. |
+| `xwa2_newsletter_unmute_v2` | `'xwa2_newsletter_unmute_v2'` | Unmute a channel. |
+| `xwa2_newsletter_follow` | `'xwa2_newsletter_follow'` | Follow a channel. Older name. |
+| `xwa2_newsletter_unfollow` | `'xwa2_newsletter_unfollow'` | Stop following a channel. Older name. |
+| `xwa2_newsletter_join_v2` | `'xwa2_newsletter_join_v2'` | Follow a channel. |
+| `xwa2_newsletter_leave_v2` | `'xwa2_newsletter_leave_v2'` | Stop following a channel. |
+| `xwa2_newsletter_change_owner` | `'xwa2_newsletter_change_owner'` | Give a channel to another owner. |
+| `xwa2_newsletter_admin_demote` | `'xwa2_newsletter_admin_demote'` | Remove an admin from a channel. |
+| `xwa2_newsletter_demote` | `'xwa2_newsletter_demote'` | Remove an admin from a channel. |
+| `xwa2_newsletter_delete_v2` | `'xwa2_newsletter_delete_v2'` | Delete a channel. |
+| `xwa2_fetch_account_reachout_timelock` | `'xwa2_fetch_account_reachout_timelock'` | Read whether the account may message new people. |
+| `xwa2_message_capping_info` | `'xwa2_message_capping_info'` | Read the limit of messages to new chats. |
+| `xwa2_group_update_property` | `'xwa2_group_update_property'` | Change a setting of a group. |
+| `xwa2_group_query_by_id` | `'xwa2_group_query_by_id'` | Read a community and its groups. |
+| `xwa_product_catalog_get_product_catalog` | `'xwa_product_catalog_get_product_catalog'` | Read a catalog. |
+| `xwa_product_catalog_get_collections` | `'xwa_product_catalog_get_collections'` | Read a catalog's collections. |
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L2)</div>
+
+### QueryIds
+
+The IDs of WhatsApp's GraphQL queries. WhatsApp can change them in new versions of WhatsApp Web.
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `COMMUNITY_SUBGROUP_SUGGESTIONS` | `'23972005349071865'` | List pending subgroup suggestions. |
+| `COMMUNITY_TRANSFER_OWNERSHIP` | `'29643783178598899'` | Transfer ownership to a community admin. |
+| `COMMUNITY_SUBGROUPS` | `'9935467776504344'` | List a community's groups. |
+| `COMMUNITY_SUBGROUP_COUNTS` | `'24079399904996141'` | Count members in each subgroup. |
+| `NEWSLETTER_CREATE` | `'25149874324715067'` | Create a channel. |
+| `CREATE` | `'8823471724422422'` | Create a channel. |
+| `UPDATE_METADATA` | `'24250201037901610'` | Change a channel's name, description or picture. |
+| `METADATA` | `'6563316087068696'` | Read a channel. |
+| `SUBSCRIBERS` | `'9783111038412085'` | Lists a channel's open admin invitations, not its followers. |
+| `FOLLOW` | `'24404358912487870'` | Follow a channel. |
+| `UNFOLLOW` | `'9767147403369991'` | Stop following a channel. |
+| `NEWSLETTER_USER_SETTING` | `'31938993655691868'` | Change a notification setting of a channel. |
+| `MUTE` | `'29766401636284406'` | Mute a channel. |
+| `UNMUTE` | `'9864994326891137'` | Unmute a channel. |
+| `NEWSLETTER_ADMIN_INFO` | `'26278439461859188'` | Count a channel's admins. |
+| `ADMIN_COUNT` | `'7130823597031706'` | Count a channel's admins. |
+| `NEWSLETTERS_ADMIN_CAPABILITIES` | `'29854140540934001'` | Read what you may do as an admin, for all your channels. |
+| `NEWSLETTER_CHANGE_OWNER` | `'9546742745432473'` | Give a channel to another owner. |
+| `CHANGE_OWNER` | `'7341777602580933'` | Give a channel to another owner. |
+| `NEWSLETTER_DEMOTE` | `'9880997548630971'` | Remove an admin from a channel. |
+| `DEMOTE` | `'6551828931592903'` | Remove an admin from a channel. |
+| `DELETE` | `'30062808666639665'` | Delete a channel. |
+| `REACHOUT_TIMELOCK` | `'23983697327930364'` | Read whether the account may message new people. |
+| `MESSAGE_CAPPING_INFO` | `'24503548349331633'` | Read the limit of messages to new chats. |
+| `THREAD_CAPPING_INFO` | `'27910975521856601'` | Read the limit of new chats. |
+| `GROUP_UPDATE_PROPERTY` | `'9418211574894172'` | WAWebMexUpdateGroupPropertyJobMutation. |
+| `USERNAME_GET` | `'25347099718279209'` | WAWebMexGetUsernameJobQuery. |
+| `USERNAME_SET` | `'25757341163897635'` | WAWebMexSetUsernameJobMutation. |
+| `USERNAME_CHECK` | `'26122779627399568'` | WAWebMexUsernameAvailabilityQuery. |
+| `USERNAME_KEY_SET` | `'9749436995157074'` | WAWebMexSetUsernameKeyJobMutation. |
+| `CATALOG` | `'29516483177936279'` | WAWebQueryCatalogQuery. |
+| `CATALOG_COLLECTIONS` | `'29398139243143451'` | WAWebQueryProductCollectionsQuery. |
+| `CATALOG_FETCH_OWN` | `'9957894520961099'` | WAWebBizCatalogManagementFetchCatalogQuery, sent to Facebook's GraphQL API. |
+| `CATALOG_COLLECTIONS_FETCH_OWN` | `'9687699931342731'` | WAWebBizCatalogManagementFetchCollectionsQuery, sent to Facebook's GraphQL API. |
+| `CATALOG_ADD_PRODUCT` | `'24249359867999500'` | WAWebBizCatalogManagementAddProductMutation, sent to Facebook's GraphQL API. |
+| `CATALOG_EDIT_PRODUCT` | `'9889773371084956'` | WAWebBizCatalogManagementEditProductMutation, sent to Facebook's GraphQL API. |
+| `CATALOG_DELETE_PRODUCT` | `'9376108569185474'` | WAWebBizCatalogManagementDeleteProductMutation, sent to Facebook's GraphQL API. |
+| `CATALOG_PRODUCT` | `'28846496438335971'` | WAWebQueryCatalogProductQuery. |
+| `CATALOG_PRODUCT_FETCH_OWN` | `'24529100180014015'` | WAWebBizCatalogManagementFetchProductQuery. |
+| `CATALOG_COLLECTION` | `'40688642257401415'` | WAWebQueryProductSingleCollectionQuery. |
+| `CATALOG_COLLECTION_FETCH_OWN` | `'9547298772047931'` | WAWebBizCatalogManagementFetchSingleCollectionQuery. |
+| `CATALOG_CREATE_COLLECTION` | `'29361942130088470'` | WAWebBizCatalogManagementCreateCollectionMutation. |
+| `CATALOG_UPDATE_COLLECTION` | `'24486970300891371'` | WAWebBizCatalogManagementUpdateCollectionMutation. |
+| `CATALOG_DELETE_COLLECTIONS` | `'29970196299234260'` | WAWebBizCatalogManagementDeleteCollectionsMutation. |
+| `CATALOG_REORDER_COLLECTIONS` | `'9930298893688430'` | WAWebBizCatalogManagementUpdateCollectionListMutation. |
+| `CATALOG_PRODUCT_VISIBILITY` | `'9665162096898581'` | WAWebBizCatalogManagementUpdateProductVisibilityMutation. |
+| `CATALOG_CART_ENABLED` | `'9797519763673469'` | WAWebBizCatalogManagementUpdateCommerceSettingsMutation. |
+| `CART_REFRESH` | `'26249779981350522'` | WAWebBizGraphQLRefreshCartJobQuery. |
+| `ORDER_GET` | `'40795156080097952'` | WAWebBizQueryOrderJobQuery, sent to WhatsApp's catalog GraphQL API. |
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L70)</div>
+
+## Constants
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `UNAUTHORIZED_CODES` | `[401, 403, 419]` | The status codes that mean you were logged out or blocked. |
+| `DEFAULT_ORIGIN` | `'https://web.whatsapp.com'` | The website the connection says it comes from. |
+| `DEF_CALLBACK_PREFIX` | `'CB:'` | The start of the names of WebSocket events for stanzas. See the `guide`. |
+| `DEF_TAG_PREFIX` | `'TAG:'` | The start of the names of WebSocket events for answers. |
+| `PHONE_CONNECTION_CB` | `'CB:Pong'` | The old event for whether the phone is online. |
+| `WA_ADV_ACCOUNT_SIG_PREFIX` | `Buffer.from([6, 0])` | Put in front of what the phone signs for a linked device. |
+| `WA_ADV_DEVICE_SIG_PREFIX` | `Buffer.from([6, 1])` | Put in front of what a linked device signs. |
+| `WA_ADV_HOSTED_ACCOUNT_SIG_PREFIX` | `Buffer.from([6, 5])` | Like [`WA_ADV_ACCOUNT_SIG_PREFIX`](/api-reference/internals/constants#constants), for businesses hosted by Meta. |
+| `WA_ADV_HOSTED_DEVICE_SIG_PREFIX` | `Buffer.from([6, 6])` | Like [`WA_ADV_DEVICE_SIG_PREFIX`](/api-reference/internals/constants#constants), for businesses hosted by Meta. |
+| `STATUS_EXPIRY_SECONDS` | `24 * 60 * 60` | Status messages older than 24 hours are considered expired |
+| `PLACEHOLDER_MAX_AGE_SECONDS` | `14 * 24 * 60 * 60` | WA Web enforces a 14-day maximum age for placeholder resend requests |
+| `NOISE_MODE` | `'Noise_XX_25519_AESGCM_SHA256\0\0\0\0'` | The encryption of the connection, in the words of the Noise protocol. |
+| `DICT_VERSION` | `dictVersion` | WABinary dictionary version (WAWapDict), from protococktail. |
+| `KEY_BUNDLE_TYPE` | `Buffer.from([5])` | The byte that marks a Curve25519 key. |
+| `NOISE_WA_HEADER` | `Buffer.from([87, 65, 6, DICT_VERSION])` | The first bytes of every connection: `WA`, and the versions of the protocol and its dictionary. |
+| `URL_REGEX` | `RegExp` | Finds `https` links in text. From https://stackoverflow.com/questions/3809401/what-is-a-good-regular-expression-to-match-a-url |
+| `MEDIA_KEYS` | `Object.keys(MEDIA_PATH_MAP)` | Every kind of file that can be uploaded. |
+| `HISTORY_SYNC_PAUSED_TIMEOUT_MS` | `120_000` | 120s timeout for history sync stall detection, same as WA Web's handleChunkProgress / restartPausedTimer (g = 120) |
+| `MIN_PREKEY_COUNT` | `5` | Upload more pre-keys when WhatsApp has fewer than this. |
+| `OFFLINE_BATCH_SIZE` | `100` | How many stanzas each `offline_batch` request asks for during the offline catch-up |
+| `OFFLINE_BATCH_DEBOUNCE_MS` | `100` | How long to wait after the last offline stanza before asking for the next batch, in milliseconds. Same as WhatsApp Web. |
+| `INITIAL_PREKEY_COUNT` | `812` | How many pre-keys to upload the first time. |
+| `UPLOAD_TIMEOUT` | `30000` | How long uploading pre-keys may take, in milliseconds. |
+
+### WA_CERT_DETAILS
+
+The certificate that proves a server is WhatsApp's.
+
+```ts
+const WA_CERT_DETAILS = {
+  SERIAL: 0,
+  ISSUER: 'WhatsAppLongTerm1',
+  PUBLIC_KEY: Buffer.from(
+    '142375574d0a587166aae71ebe516437c4a28b73e3695c6ce1f7f9545da8ee6b',
+    'hex'
+  )
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Defaults/index.ts#L62)</div>
+
+### PROCESSABLE_HISTORY_TYPES
+
+The kinds of chat history Baileys can read.
+
+```ts
+const PROCESSABLE_HISTORY_TYPES = [
+  proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP,
+  proto.HistorySync.HistorySyncType.PUSH_NAME,
+  proto.HistorySync.HistorySyncType.RECENT,
+  proto.HistorySync.HistorySyncType.FULL,
+  proto.HistorySync.HistorySyncType.ON_DEMAND,
+  proto.HistorySync.HistorySyncType.NON_BLOCKING_DATA,
+  proto.HistorySync.HistorySyncType.INITIAL_STATUS_V3,
+  proto.HistorySync.HistorySyncType.RECENT_CONVERSATIONS_ON_DEMAND
+]
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Defaults/index.ts#L69)</div>
+
+### DEFAULT_CACHE_TTLS
+
+How long the built-in caches keep things, in seconds.
+
+```ts
+const DEFAULT_CACHE_TTLS = {
+  SIGNAL_STORE: 5 * 60, // 5 minutes
+  MSG_RETRY: 60 * 60, // 1 hour
+  CALL_OFFER: 5 * 60, // 5 minutes
+  USER_DEVICES: 5 * 60 // 5 minutes
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Defaults/index.ts#L81)</div>
+
+### MEDIA_PATH_MAP
+
+Where each kind of file is on WhatsApp's servers.
+
+```ts
+const MEDIA_PATH_MAP = {
+  image: '/mms/image',
+  video: '/mms/video',
+  document: '/mms/document',
+  audio: '/mms/audio',
+  sticker: '/mms/image',
+  // WA Web: WAWebMmsClientFormatHashUrl
+  'thumbnail-link': '/mms/thumbnail-link',
+  'product-catalog-image': '/product/image',
+  'md-app-state': '',
+  'md-msg-hist': '/mms/md-app-state',
+  'biz-cover-photo': '/pps/biz-cover-photo',
+  'group-history': '/mms/group-history',
+  // WA Web: WAWebMmsClientFormatHashUrl
+  'sticker-pack': '/mms/sticker-pack',
+  'thumbnail-sticker-pack': '/mms/thumbnail-sticker-pack',
+  // from WhatsApp for Android, as WA Web has no such upload
+  'chat-wallpaper-image': '/mms/chat-wallpaper-image',
+  'thumbnail-document': '/mms/thumbnail-document'
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Defaults/index.ts#L128)</div>
+
+### MEDIA_HKDF_KEY_MAPPING
+
+The name of each kind of file, used to make its keys.
+
+```ts
+const MEDIA_HKDF_KEY_MAPPING = {
+  audio: 'Audio',
+  document: 'Document',
+  gif: 'Video',
+  image: 'Image',
+  ppic: '',
+  product: 'Image',
+  ptt: 'Audio',
+  sticker: 'Image',
+  video: 'Video',
+  'thumbnail-document': 'Document Thumbnail',
+  'thumbnail-image': 'Image Thumbnail',
+  'thumbnail-video': 'Video Thumbnail',
+  'thumbnail-link': 'Link Thumbnail',
+  'md-msg-hist': 'History',
+  'md-app-state': 'App State',
+  'product-catalog-image': '',
+  'payment-bg-image': 'Payment Background',
+  ptv: 'Video',
+  'biz-cover-photo': 'Image',
+  /** group message history bundle; its HKDF info is this exact string, see MEDIA_HKDF_INFO_OVERRIDES */
+  'group-history': 'Group History',
+  /** WA Web: WAWebCryptoMediaTypeInfo, "WhatsApp Sticker Pack Keys" */
+  'sticker-pack': 'Sticker Pack',
+  /** encrypted with the pack's media key; WA Web: "WhatsApp Sticker Pack Thumbnail Keys" */
+  'thumbnail-sticker-pack': 'Sticker Pack Thumbnail',
+  /** The picture of a chat theme. Android: "WhatsApp Chat Wallpaper Keys" */
+  'chat-wallpaper-image': 'Chat Wallpaper'
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Defaults/index.ts#L150)</div>
+
+### MEDIA_HKDF_INFO_OVERRIDES
+
+Media types whose HKDF info is not of the form `WhatsApp <name> Keys`.
+WA Web: WAWebCryptoMediaTypeInfo returns "Group History" for MEDIA_TYPES.GROUP_HISTORY.
+
+```ts
+const MEDIA_HKDF_INFO_OVERRIDES = {
+  'group-history': 'Group History'
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Defaults/index.ts#L184)</div>

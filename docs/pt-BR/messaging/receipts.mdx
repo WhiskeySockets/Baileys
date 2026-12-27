@@ -1,22 +1,13 @@
 ---
-title: "Recibos e status de leitura"
-description: "Acompanhe a entrega e a leitura das suas mensagens e envie recibos de leitura."
+title: "Confirmações e status de leitura"
+description: "Veja quem recebeu e leu as suas mensagens e avise aos outros que você leu as deles."
 ---
 
-Um recibo avisa ao remetente que uma mensagem foi entregue, lida ou reproduzida. O Baileys envia os recibos de entrega por você. Os recibos de leitura você envia, e recebe os dois tipos como eventos.
-
-## Recibos de entrega que o Baileys envia
-
-Quando o Baileys decifra uma mensagem recebida, ele envia um recibo de entrega para ela. O tipo do recibo depende da sua presença:
-
-- Depois de `sock.sendPresenceUpdate('available')`, os recibos são recibos de entrega normais, como os de um celular aberto.
-- Caso contrário, são enviados como `inactive`. É o que um dispositivo vinculado faz quando ninguém está olhando para ele.
-
-`markOnlineOnConnect` (padrão `true`) envia `available` quando o socket conecta. Veja [Atualizar presença](/pt-BR/messaging/message-actions#atualizar-presença).
+Uma confirmação diz que uma mensagem foi entregue, lida ou reproduzida. O Baileys envia as confirmações de entrega por você. Você decide quando enviar as de leitura.
 
 ## Marcar mensagens como lidas
 
-`readMessages` envia recibos de leitura para uma lista de keys de mensagens. As keys podem ser de conversas e remetentes diferentes. Keys com `fromMe: true` são ignoradas.
+Passe as keys das mensagens. Elas podem ser de conversas e remetentes diferentes:
 
 ```typescript
 sock.ev.on('messages.upsert', async ({ messages, type }) => {
@@ -26,7 +17,9 @@ sock.ev.on('messages.upsert', async ({ messages, type }) => {
 })
 ```
 
-`readMessages` consulta primeiro a sua configuração de privacidade de recibos de leitura. Quando ela é `all`, o Baileys envia `read`. Caso contrário envia `read-self`: os seus outros dispositivos marcam as mensagens como lidas, e o remetente não vê os tiques azuis. Veja [Recibos de leitura](/pt-BR/features/privacy#recibos-de-leitura).
+Não dá para marcar uma conversa inteira como lida em uma chamada, então guarde as keys das mensagens não lidas. `readMessages` ignora keys com `fromMe: true`. Para mudar a marca de não lida de uma conversa, veja [Marcar como lida ou não lida](/pt-BR/messaging/chat-management#marcar-como-lida-ou-não-lida).
+
+`readMessages` consulta primeiro a sua configuração de privacidade de confirmações de leitura. Quando ela é `all`, o Baileys envia `read`. Caso contrário envia `read-self`: os seus outros dispositivos marcam as mensagens como lidas, e o remetente não vê os tiques azuis. Veja [Confirmações de leitura](/pt-BR/features/privacy#confirmações-de-leitura).
 
 Por padrão, todas as conversas seguem essa configuração. Os aplicativos do WhatsApp decidem por conversa: os membros de um grupo sempre veem que você leu uma mensagem, e em canais e nos avisos do WhatsApp ninguém vê. Passe `perChat` para fazer o mesmo:
 
@@ -35,58 +28,22 @@ await sock.readMessages(unread, { perChat: true })
 ```
 
 <Warning>
-  Com `perChat`, os membros do grupo veem os seus recibos de leitura mesmo que você os tenha desativado.
+  Com `perChat`, os membros do grupo veem as suas confirmações de leitura mesmo que você as tenha desativado.
 </Warning>
 
 ## Marcar uma mensagem de voz como reproduzida
 
-`markPlayed` avisa ao remetente que você reproduziu uma mensagem de voz ou um vídeo. Em grupos, o remetente sempre vê. Em canais, ninguém vê. Nas outras conversas, vale a sua configuração de recibos de leitura.
+`markPlayed` avisa ao remetente que você reproduziu uma mensagem de voz ou um vídeo. Em grupos, o remetente sempre vê. Em canais, ninguém vê. Nas outras conversas, vale a sua configuração de confirmações de leitura.
 
 ```typescript
 await sock.markPlayed(voiceNote.key)
 ```
 
-## Enviar outros tipos de recibo
+## Acompanhar uma mensagem enviada
 
-`sendReceipts(keys, type)` envia um tipo de recibo para uma lista de keys, agrupadas por conversa e remetente. `sendReceipt(jid, participant, messageIds, type)` envia uma única stanza de recibo. Passe `participant` para mensagens de grupo e `undefined` para os outros recibos de leitura ou reprodução. A exceção é um recibo `sender` em conversa direta: o Baileys o envia para `participant`, então passe ali o JID do dispositivo remetente.
+As confirmações das mensagens que você enviou chegam em dois eventos.
 
-`sendReceipts` ignora keys com `fromMe: true`, como o `readMessages`. Para enviar um recibo de uma mensagem de um dos seus próprios dispositivos, como um recibo `sender`, chame `sendReceipt` diretamente.
-
-```typescript
-// one receipt for several messages from the same sender in a group
-await sock.sendReceipt(groupJid, senderJid, [id1, id2], 'read')
-```
-
-Um recibo de um [status de grupo](/pt-BR/features/broadcasts-stories#status-de-grupo) precisa de `'status'` como quinto argumento de `sendReceipt`. O `sendReceipt` não consulta a sua configuração de privacidade, então escolha você mesmo entre `read` e `read-self`:
-
-```typescript
-const { readreceipts } = await sock.fetchPrivacySettings()
-const type = readreceipts === 'all' ? 'read' : 'read-self'
-
-await sock.sendReceipt(groupJid, msg.key.participant!, [msg.key.id!], type, 'status')
-```
-
-Os valores de `MessageReceiptType` são:
-
-| Tipo | Significado |
-|---|---|
-| `undefined` | Entregue |
-| `read` | Lida, visível para o remetente |
-| `read-self` | Lida só nesta conta |
-| `played` | Mensagem de voz ou vídeo reproduzido, visível para o remetente |
-| `played-self` | Mensagem de voz ou vídeo reproduzido, só nesta conta |
-| `inactive` | Entregue a um dispositivo que ninguém está usando |
-| `sender` | Enviada de outro dos seus dispositivos |
-| `hist_sync` | Sincronização de histórico recebida |
-| `peer_msg` | Mensagem entre os seus próprios dispositivos |
-
-`readMessages` é a chamada de que você vai precisar na maioria dos casos. As outras existem para os casos raros em que você precisa de uma stanza específica.
-
-## Acompanhar as mensagens que você enviou
-
-Os recibos das mensagens que você enviou chegam em dois eventos.
-
-Em uma conversa individual, o Baileys emite `messages.update` com o novo `status`, e `message-receipt.update` com o horário do recibo:
+Em uma conversa individual, o Baileys emite `messages.update` com o novo `status`, e `message-receipt.update` com o horário da confirmação:
 
 ```typescript
 import { proto } from 'baileys'
@@ -111,7 +68,7 @@ Os valores de `status` vêm de `proto.WebMessageInfo.Status`:
 | `4` | `READ` | Lida (tiques azuis) |
 | `5` | `PLAYED` | Mensagem de voz ou vídeo reproduzido |
 
-Em grupos e status, cada membro envia o próprio recibo. O Baileys não altera o `status` da mensagem nesses casos. Em vez disso, emite `message-receipt.update` uma vez por membro:
+Em grupos e status, cada membro envia a própria confirmação. O Baileys não altera o `status` da mensagem nesses casos. Em vez disso, emite `message-receipt.update` uma vez por membro:
 
 ```typescript
 sock.ev.on('message-receipt.update', updates => {
@@ -125,6 +82,46 @@ sock.ev.on('message-receipt.update', updates => {
 })
 ```
 
-Para manter os recibos em uma mensagem guardada, chame `updateMessageWithReceipt(storedMessage, receipt)`. Ele mantém uma entrada por `userJid` em `userReceipt`.
+Para manter as confirmações em uma mensagem guardada, chame `updateMessageWithReceipt(storedMessage, receipt)`. Ele mantém uma entrada por `userJid` em `userReceipt`.
 
-Recibos de leitura dos seus outros dispositivos também chegam aqui. Por exemplo, quando você lê uma conversa individual no celular, as mensagens recebidas nela ganham `status: 4` em `messages.update`.
+Confirmações de leitura dos seus outros dispositivos também chegam aqui. Por exemplo, quando você lê uma conversa individual no celular, as mensagens recebidas nela ganham `status: 4` em `messages.update`.
+
+## Confirmações de entrega
+
+Quando o Baileys decifra uma mensagem, ele envia uma confirmação de entrega para ela. O tipo depende da sua [presença](/pt-BR/features/presence): depois de `sock.sendPresenceUpdate('available')`, é uma confirmação normal, como a de um celular aberto. Caso contrário, é `inactive`, que é o que um dispositivo vinculado envia quando ninguém está olhando para ele. `markOnlineOnConnect`, ativo por padrão, envia `available` quando o socket conecta.
+
+## Enviar outros tipos de confirmação
+
+`readMessages` é a chamada de que você precisa na maioria dos casos. As de baixo são para os casos raros em que você precisa de uma confirmação específica.
+
+`sendReceipts(keys, type)` envia um tipo de confirmação para uma lista de keys, agrupadas por conversa e remetente. `sendReceipt(jid, participant, messageIds, type)` envia uma única stanza de confirmação. Passe `participant` para mensagens de grupo e `undefined` para as outras confirmações de leitura ou reprodução. A exceção é uma confirmação `sender` em conversa direta: o Baileys a envia para `participant`, então passe ali o JID do dispositivo remetente.
+
+`sendReceipts` ignora keys com `fromMe: true`, como o `readMessages`. Para enviar uma confirmação de uma mensagem de um dos seus próprios dispositivos, como uma confirmação `sender`, chame `sendReceipt` diretamente.
+
+```typescript
+// one receipt for several messages from the same sender in a group
+await sock.sendReceipt(groupJid, senderJid, [id1, id2], 'read')
+```
+
+Uma confirmação de um [status de grupo](/pt-BR/features/broadcasts-stories#status-de-grupo) precisa de `'status'` como quinto argumento de `sendReceipt`. O `sendReceipt` não consulta a sua configuração de privacidade, então escolha você mesmo entre `read` e `read-self`:
+
+```typescript
+const { readreceipts } = await sock.fetchPrivacySettings()
+const type = readreceipts === 'all' ? 'read' : 'read-self'
+
+await sock.sendReceipt(groupJid, msg.key.participant!, [msg.key.id!], type, 'status')
+```
+
+Os valores de `MessageReceiptType` são:
+
+| Tipo | Significado |
+|---|---|
+| `undefined` | Entregue |
+| `read` | Lida, visível para o remetente |
+| `read-self` | Lida só nesta conta |
+| `played` | Mensagem de voz ou vídeo reproduzido, visível para o remetente |
+| `played-self` | Mensagem de voz ou vídeo reproduzido, só nesta conta |
+| `inactive` | Entregue a um dispositivo que ninguém está usando |
+| `sender` | Enviada de outro dos seus dispositivos |
+| `hist_sync` | Sincronização de histórico recebida |
+| `peer_msg` | Mensagem entre os seus próprios dispositivos |

@@ -1,0 +1,60 @@
+---
+title: "Seu perfil"
+description: "Mude o seu nome, a sua foto e o seu recado."
+---
+
+## Nome
+
+Este é o nome que veem as pessoas que não salvaram o seu número:
+
+```typescript
+await sock.updateProfileName('My name')
+```
+
+## Foto
+
+Passe um link, um caminho, um stream ou um `Buffer`. Você precisa do pacote opcional `sharp` ou `jimp`, e do `sharp` para imagens WebP:
+
+```typescript
+await sock.updateProfilePicture(sock.user!.id, { url: './new-profile-picture.jpeg' })
+```
+
+Para removê-la:
+
+```typescript
+await sock.removeProfilePicture(sock.user!.id)
+```
+
+Com o JID de um grupo, os dois mudam [a foto do grupo](/pt-BR/features/groups#mudar-a-foto-do-grupo).
+
+## Recado
+
+O seu recado fica até você mudá-lo, a menos que você passe uma `duration` em segundos. Uma string vazia o apaga:
+
+<div className="wa-pictures">
+  <Frame caption="Perfil">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-profile/android-light.webp" alt="O perfil com a foto, o nome e o recado" width="360" height="430" />
+        <img className="hidden dark:block" src="/images/messages/screen-profile/android-dark.webp" alt="O perfil com a foto, o nome e o recado" width="360" height="430" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-profile/web-light.webp" alt="O perfil com a foto, o nome e o recado" width="361" height="560" />
+        <img className="hidden dark:block" src="/images/messages/screen-profile/web-dark.webp" alt="O perfil com a foto, o nome e o recado" width="361" height="560" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.updateProfileStatus('Hello World!')
+
+// with an emoji, gone after a day
+await sock.updateProfileStatus('At the beach', { emoji: '🏖️', duration: 86400 })
+```
+
+## Relacionado
+
+- [Nomes de usuário](/pt-BR/features/usernames): deixe que encontrem você sem o seu número
+- [Privacidade](/pt-BR/features/privacy): escolha quem vê a sua foto e o seu recado
+- [Contas comerciais](/pt-BR/features/business): horário, endereço e catálogo
