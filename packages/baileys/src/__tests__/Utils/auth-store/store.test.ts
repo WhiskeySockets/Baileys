@@ -828,6 +828,30 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		expect(await current.database.query('SELECT their_id FROM whatsmeow_sessions')).toEqual([{ their_id: '9333_1:8' }])
 	})
 
+	it('finishes sessions that are saved together before another process gets the account', async () => {
+		if (current.database.dialect === 'sqlite') return
+		const other = await open()
+		let taking: ReturnType<AuthStore['account']> | undefined
+		let isSaving = false
+		const store = await openWithHook(async (sql, when) => {
+			if (!isSaving || taking || when !== 'after' || !sql.startsWith('INSERT INTO whatsmeow_sessions')) return
+			taking = other.account('alice')
+			await new Promise(resolve => setTimeout(resolve, 50))
+		})
+		const { state } = await openPaired(store)
+		const record = sessionFromGo(fixtureRows('whatsmeow_sessions')[0]!.session)
+		const ids = ['9222_1.7', '9333_1.8', '9444_1.9']
+		const save = () => Promise.allSettled(ids.map(id => state.keys.set({ session: { [id]: record } })))
+		isSaving = true
+		expect((await save()).map(({ status }) => status)).toEqual(['fulfilled', 'fulfilled', 'fulfilled'])
+		const { state: taken } = await taking!
+		expect(Object.keys(await taken.keys.get('session', ids)).sort()).toEqual(ids)
+		// from now on, all of a group are refused
+		await taken.keys.set({ session: Object.fromEntries(ids.map(id => [id, null])) })
+		for (const result of await save()) expect(result).toMatchObject({ status: 'rejected', reason: REPLACED })
+		expect(await taken.keys.get('session', ids)).toEqual({})
+	})
+
 	it('isolates a failed session save from others queued with it', async () => {
 		let inserts = 0
 		const store = await openWithHook((sql, when) => {

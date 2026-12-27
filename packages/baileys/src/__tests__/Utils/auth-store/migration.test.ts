@@ -154,6 +154,33 @@ describe.each(DATABASES)('moving a bot to %s and back', (_, makeDatabase) => {
 			expect(await state.keys.get('device-list', ['1'])).toEqual({ '1': ['0'] })
 		})
 
+		it('a new account with the same name, leaves it alone, and works the next time', async () => {
+			if (database.dialect === 'sqlite') return
+			const old = await makeOld()
+			const importing = importWith('INSERT INTO baileys_sql_accounts', () => store.account('carol'), old)
+			await expect(importing).rejects.toThrow('already has an account')
+			expect(await store.listAccounts()).toEqual([{ id: 'carol' }])
+			await store.importAccount('carol', old.state)
+			expect(await store.listAccounts()).toEqual([{ id: 'carol', jid: '222:7@s.whatsapp.net' }])
+		})
+
+		it('nothing yet, but opens the account before the import is done, gets all of it', async () => {
+			if (database.dialect === 'sqlite') return
+			const old = await makeOld()
+			await old.state.keys.set({ 'device-list': { '1': ['0'] } })
+			let opening: ReturnType<AuthStore['account']> | undefined
+			const open = async () => {
+				opening = store.account('carol')
+				// it waits for the import, so the import can't wait for it
+				await new Promise(resolve => setTimeout(resolve, 50))
+			}
+
+			await importWith('INSERT INTO whatsmeow_lid_map', open, old)
+			const { state } = await opening!
+			expect(state.creds.me?.id).toBe('222:7@s.whatsapp.net')
+			expect(await state.keys.get('device-list', ['1'])).toEqual({ '1': ['0'] })
+		})
+
 		it('another LID, keeps that one', async () => {
 			if (database.dialect === 'sqlite') return
 			const bob = await store.account('bob')

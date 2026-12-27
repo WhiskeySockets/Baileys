@@ -306,7 +306,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 	/** Reads an account. With a token, it is taken over from whoever had it, and made ready for Baileys. */
 	const load = async (sql: Sql, id: string, token: string | undefined) => {
 		let row = await findRow(sql, id, !!token)
-		const device = await readDevice(sql, row?.jid ?? id)
+		let device = await readDevice(sql, row?.jid ?? id)
 		if (!row && !device && id.includes('@')) {
 			throw new Error('There is no such device in the database. To pair a new one, choose an ID without `@`.')
 		}
@@ -323,8 +323,9 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 					[[row.id, row.jid, row.owner, row.next_pre_key_id, row.creds]],
 					'ON CONFLICT DO NOTHING'
 				)
-				// another process can have been faster
+				// another process can have been faster, and have saved a device too
 				row = (await findRow(sql, id))!
+				device = await readDevice(sql, row.jid ?? id)
 			}
 		}
 
