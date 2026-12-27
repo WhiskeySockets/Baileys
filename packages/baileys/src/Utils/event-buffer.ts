@@ -14,6 +14,7 @@ import type {
 	WAMessageKey
 } from '../Types'
 import { WAMessageStatus } from '../Types'
+import { registerDueEvents } from './due-events'
 import { getKeyAuthor, toNumber, trimUndefined, unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
 import {
@@ -240,6 +241,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		separateUpdates = []
 
 		const consolidatedData = consolidateEvents(data, pendingSeparateUpdates)
+		// a flush without events is no reason for the next ones to wait
+		if (Object.keys(consolidatedData).length || pendingSingleEvents.length) lastSent = Date.now()
 
 		// Swap `data` to the new (empty) buffer BEFORE invoking the
 		// synchronous `ev.emit`. EventEmitter listeners run synchronously
@@ -251,11 +254,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		absorbedMessageChanges = new Map()
 		recoveredMessages = new Map()
 
-		const hasMergedEvents = Object.keys(consolidatedData).length > 0
-		// a flush without events is no reason for the next ones to wait
-		if (hasMergedEvents || pendingSingleEvents.length) lastSent = Date.now()
-
-		if (hasMergedEvents) {
+		if (Object.keys(consolidatedData).length) {
 			ev.emit('event', consolidatedData)
 		}
 
@@ -266,7 +265,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		return true
 	}
 
-	return {
+	const emitter: BaileysBufferableEventEmitter = {
 		process(handler) {
 			const listener = async (map: BaileysEventData) => {
 				await handler(map)
@@ -478,6 +477,11 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			logger.debug('Event buffer destroyed')
 		}
 	}
+
+	registerDueEvents(emitter, () => {
+		if (flushPendingTimeout && bufferCount === 0) flush()
+	})
+	return emitter
 }
 
 const pastParticipantKey = (p: proto.IPastParticipant) => `${p.userJid || ''}:${p.leaveTs || ''}:${p.leaveReason || ''}`

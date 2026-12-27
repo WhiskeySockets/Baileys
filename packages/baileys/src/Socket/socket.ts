@@ -54,6 +54,7 @@ import {
 	unixTimestampSeconds,
 	xmppSignedPreKey
 } from '../Utils'
+import { sendDueEvents } from '../Utils/due-events'
 import { LiveMap } from '../Utils/live-map'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
@@ -2190,8 +2191,14 @@ export const makeSocket = (config: SocketConfig) => {
 		offlineEndTimer = undefined
 		if (hasReportedOfflineEnd) return
 		hasReportedOfflineEnd = true
-		// also what was handled since the end marker
-		releaseBufferedEvents()
+		if (didStartBuffer) releaseBufferedEvents()
+
+		try {
+			// what was handled since the end marker, unless something else holds events back
+			sendDueEvents(ev)
+		} catch (error) {
+			onUnexpectedError(error as Error, 'handing over the last waiting events')
+		}
 
 		try {
 			ev.emit('connection.update', { receivedPendingNotifications: true })

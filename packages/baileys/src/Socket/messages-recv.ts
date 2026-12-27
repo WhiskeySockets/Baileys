@@ -77,6 +77,7 @@ import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import { isBotJid } from '../Utils/bot-message'
 import { makeBoundedLRU } from '../Utils/bounded-lru'
 import { communityOwnerUpdate } from '../Utils/community'
+import { sendDueEvents } from '../Utils/due-events'
 import {
 	downloadGroupHistoryBundle,
 	GROUP_HISTORY_BUNDLE_TIME_LIMIT_SECONDS,
@@ -4108,7 +4109,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 			},
 			// socket.ts asks for the next batch when few enough wait
-			onBacklogChange: size => ws.emit('offline-backlog', size)
+			onBacklogChange: size => ws.emit('offline-backlog', size),
+			// nothing follows the last waiting node, so its events don't wait for more
+			onEmpty: () => sendDueEvents(ev)
 		}
 	)
 

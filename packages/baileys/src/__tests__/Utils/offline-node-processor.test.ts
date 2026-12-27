@@ -555,6 +555,27 @@ describe('makeOfflineNodeProcessor', () => {
 		expect(processed).toEqual(['kept', 'new'])
 	})
 
+	it('tells when no node waits any more, and takes new ones from there', async () => {
+		const seen: string[] = []
+		const processor = makeOfflineNodeProcessor(
+			new Map([['message', async node => void seen.push(node.attrs.id!)]]),
+			{
+				isWsOpen: () => true,
+				onUnexpectedError: mockOnUnexpectedError,
+				yieldToEventLoop: async () => {},
+				onEmpty: () => {
+					seen.push('empty')
+					if (seen.length < 4) processor.enqueue('message', makeNode('msg-3'))
+				}
+			},
+			1
+		)
+		processor.enqueue('message', makeNode('msg-1'))
+		processor.enqueue('message', makeNode('msg-2'))
+		await new Promise(r => setTimeout(r, 10))
+		expect(seen).toEqual(['msg-1', 'msg-2', 'empty', 'msg-3', 'empty'])
+	})
+
 	it('takes breaks also when each node is handled before the next one comes', async () => {
 		let breaks = 0
 		const processor = makeOfflineNodeProcessor(new Map([['message', async () => {}]]), {
