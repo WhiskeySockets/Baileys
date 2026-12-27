@@ -5,7 +5,7 @@ description: "O que é o Baileys, o que dá para criar com ele e onde encontrar 
 
 O Baileys é uma biblioteca TypeScript de código aberto que permite ao seu código usar uma conta do WhatsApp. Ele se conecta como um dispositivo vinculado, do mesmo jeito que o WhatsApp Web, e fala o próprio protocolo do WhatsApp por um WebSocket. Você não precisa de navegador, Selenium nem Chromium.
 
-Você vincula uma conta uma vez, com um QR code ou um código de pareamento. Depois disso, tudo o que acontece na conta chega ao seu código como um evento, e o seu código chama métodos para enviar mensagens, gerenciar grupos ou fazer chamadas. [Como o Baileys funciona](/pt-BR/concepts/how-it-works) explica cada parte.
+Você vincula uma conta uma vez, com um QR code ou um código de pareamento. Depois disso, novas mensagens, mudanças em grupos e chamadas chegam ao seu código como eventos, e o seu código chama métodos para enviar mensagens, gerenciar grupos ou fazer chamadas. [Como o Baileys funciona](/pt-BR/concepts/how-it-works) explica cada parte.
 
 O Baileys é uma biblioteca, não um serviço hospedado. Ele roda no seu próprio processo e fala direto com o WhatsApp, e é você quem guarda a sessão e as mensagens. Ele funciona com uma conta comum do WhatsApp ou do WhatsApp Business. Não é um cliente da Cloud API da Meta.
 
@@ -39,7 +39,7 @@ Bots de atendimento, notificações, gestão de grupos, automação de conversas
 - **Sua conta**: perfil, nome de usuário, configurações de privacidade e Status
 - **Chamadas**: de voz e vídeo, individuais ou em grupo, com o [`baileys-voip`](/pt-BR/calls/overview)
 - **Business**: catálogo, etiquetas, respostas rápidas e atribuição de conversas
-- **Eventos**: tudo o que acontece na conta, como eventos tipados
+- **Eventos**: mensagens, confirmações, conversas, contatos, grupos e mais, como eventos tipados
 
 Você vincula a conta uma vez. Depois disso, a sessão salva reconecta sozinha. Todos os tipos públicos são exportados, então o seu editor completa e confere cada opção.
 
