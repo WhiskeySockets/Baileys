@@ -377,13 +377,43 @@ describe('the first message to a large group', () => {
 			for (const member of all) expect(await readAs(member, message)).toBe('one')
 		})
 
-		it('does not go out with the next connection of the same socket', async () => {
+		it('stops reading sessions when the connection ends during validation', async () => {
+			const { sock, store, all } = await start()
+			jest.spyOn(sock.signalRepository, 'validateSession').mockImplementationOnce(async () => {
+				await sock.disconnect()
+				store.isClosed = true
+				return { exists: false }
+			})
+			await expect(sock.assertSessions(all.map(member => member.jid))).rejects.toThrow('Connection Closed')
+			expect(store.callsAfterClose).toBe(0)
+		})
+
+		it('does not queue if the connection ended during the device lookup', async () => {
+			const { sock, keysAskedFor, all } = await start()
+			jest.spyOn(sock.signalRepository.lidMapping, 'getLIDsForPNs').mockImplementationOnce(async () => {
+				await sock.disconnect()
+				return []
+			})
+			const lookup = sock.assertSessions(
+				all.map(member => phoneOf(member.jid)),
+				true
+			)
+			await expect(Promise.race([lookup, pass()])).rejects.toThrow('Connection Closed')
+			expect(keysAskedFor()).toEqual([])
+		})
+
+		it('does not ask for keys on the next connection of the same socket', async () => {
 			const { sock, send, messages, keysAskedFor } = await start()
-			const first = send('one').catch(() => 'failed')
+			const first = send('one').catch((error: Error) => error.message)
 			await passes(30)
-			await sock.disconnect()
+			const second = send('two').catch((error: Error) => error.message)
+			// Reopen before the waiting send resumes, or the transport itself will reject the query.
+			const closing = sock.disconnect()
 			;(sock.ws as unknown as SyntheticSocket).isOpen = true
-			expect(await first).toBe('failed')
+			await closing
+			expect(await first).toBe('Connection Closed')
+			for (const other of others) other.end()
+			expect(await second).toBe('Connection Closed')
 			expect(keysAskedFor()).toEqual([])
 			expect(await messages()).toEqual([])
 		})

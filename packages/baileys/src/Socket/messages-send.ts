@@ -1043,8 +1043,8 @@ export const makeMessagesSocket = (
 	 */
 	const watchConnection = () => {
 		const ended = endedConnections
-		return () => {
-			if (endedConnections === ended && sock.ws.isOpen) return
+		return (mode: 'open' | 'unchanged' = 'open') => {
+			if (endedConnections === ended && (mode === 'unchanged' || sock.ws.isOpen)) return
 			throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
 		}
 	}
@@ -1111,6 +1111,8 @@ export const makeMessagesSocket = (
 		for (const jid of uniqueJids) {
 			if (!force && joinedLids?.get(jid) !== 'fetch') {
 				const sessionValidation = await signalRepository.validateSession(jid)
+				// Cached sessions can be checked offline, but the store may close during a read.
+				checkConnection('unchanged')
 				if (sessionValidation.exists) {
 					continue
 				}
@@ -1140,12 +1142,18 @@ export const makeMessagesSocket = (
 			)
 			let result: BinaryNode | undefined
 			let error: unknown
-			const largeSend = wireJids.length >= LARGE_SEND_DEVICES ? joinLargeSends() : undefined
-			if (largeSend) largeSends.add(largeSend)
+			let largeSend: ReturnType<typeof joinLargeSends> | undefined
 			try {
 				try {
-					await largeSend?.place
-					if (largeSend) checkConnection()
+					if (wireJids.length >= LARGE_SEND_DEVICES) {
+						// A connection that ended during lookup won't cancel a new waiter.
+						checkConnection()
+						largeSend = joinLargeSends()
+						largeSends.add(largeSend)
+						await largeSend.place
+						checkConnection()
+					}
+
 					result = await fetchSessions(wireJids, force)
 					// another send can have asked for the same device and set up its session first
 					await parseAndInjectE2ESessions(result, signalRepository, !force, withoutKeys, checkConnection)
@@ -2856,7 +2864,11 @@ export const makeMessagesSocket = (
 	const relayInOrder = (...[jid, message, options]: Parameters<typeof relayMessageInternal>) => {
 		if (isJidGroup(jid) || isJidStatusBroadcast(jid)) {
 			// Keep sender-key chain order and sender-key memory updates in wire order per group.
-			return groupRelayMutex.mutex(jid, () => relayMessageInternal(jid, message, options))
+			const checkConnection = watchConnection()
+			return groupRelayMutex.mutex(jid, () => {
+				checkConnection('unchanged')
+				return relayMessageInternal(jid, message, options)
+			})
 		}
 
 		return relayMessageInternal(jid, message, options)
@@ -3558,7 +3570,7 @@ export const makeMessagesSocket = (
 		}
 
 		const chat = jidNormalizedUser(jid)
-		const parentChats = [key.remoteJid, key.remoteJidAlt].filter(Boolean).map(parent => jidNormalizedUser(parent))
+		const parentChats = [key.remoteJid, key.remoteJidAlt].filter(Boolean).map(parent => jidNormalizedUser(parent!))
 		if (parentChats.includes(chat)) {
 			return
 		}
