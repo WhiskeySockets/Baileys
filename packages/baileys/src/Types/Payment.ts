@@ -93,7 +93,10 @@ export type PaymentMethod =
 	/** An account to pay into. */
 	| ({ type: 'account' } & PaymentAccount)
 
-/** The state of an order. */
+/**
+ * The state of an order. Android drops an update with `confirmed`, `delayed`, `out_for_delivery`, `failed` or
+ * `refunded`; only WhatsApp Web shows those.
+ */
 export type OrderStatus =
 	| 'pending'
 	| 'processing'
