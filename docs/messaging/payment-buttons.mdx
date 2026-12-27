@@ -356,6 +356,21 @@ WhatsApp chooses the button it shows:
 
 WhatsApp opens the UPI app chooser only for orders from businesses that connected a payment provider to the official WhatsApp API. A linked device can't start that checkout. Send a UPI link instead. On Android, a link button hands it to a UPI app:
 
+<div className="wa-pictures wa-more">
+  <Frame caption="UPI link">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/upi-link/android-light.webp" alt="A message with a button that opens a UPI app" width="360" height="109" />
+        <img className="hidden dark:block" src="/images/messages/upi-link/android-dark.webp" alt="A message with a button that opens a UPI app" width="360" height="109" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/upi-link/web-light.webp" alt="A message with a button that opens a UPI app" width="440" height="110" />
+        <img className="hidden dark:block" src="/images/messages/upi-link/web-dark.webp" alt="A message with a button that opens a UPI app" width="440" height="110" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 const params = new URLSearchParams({ pa: 'shop@examplebank', pn: 'Blue Shop', am: '499.00', cu: 'INR', tn: 'Order 1042' })
 const upiLink = `upi://pay?${params.toString().replace(/\+/g, '%20')}`
@@ -414,7 +429,110 @@ await sock.sendMessage(jid, {
 })
 ```
 
+<Accordion title="Variations">
+<div className="wa-pictures">
+  <Frame caption="Pending">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/order-status-pending/android-light.webp" alt="An order update with the status &quot;Pending&quot;" width="360" height="148" />
+        <img className="hidden dark:block" src="/images/messages/order-status-pending/android-dark.webp" alt="An order update with the status &quot;Pending&quot;" width="360" height="148" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/order-status-pending/web-light.webp" alt="An order update with the status &quot;Pending&quot;" width="440" height="155" />
+        <img className="hidden dark:block" src="/images/messages/order-status-pending/web-dark.webp" alt="An order update with the status &quot;Pending&quot;" width="440" height="155" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Processing">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/order-status-processing/android-light.webp" alt="An order update with the status &quot;Processing&quot;" width="360" height="156" />
+        <img className="hidden dark:block" src="/images/messages/order-status-processing/android-dark.webp" alt="An order update with the status &quot;Processing&quot;" width="360" height="156" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/order-status-processing/web-light.webp" alt="An order update with the status &quot;Processing&quot;" width="440" height="155" />
+        <img className="hidden dark:block" src="/images/messages/order-status-processing/web-dark.webp" alt="An order update with the status &quot;Processing&quot;" width="440" height="155" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Payment requested">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/order-status-payment-requested/android-light.webp" alt="An order update with the status &quot;Payment requested&quot;" width="360" height="156" />
+        <img className="hidden dark:block" src="/images/messages/order-status-payment-requested/android-dark.webp" alt="An order update with the status &quot;Payment requested&quot;" width="360" height="156" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/order-status-payment-requested/web-light.webp" alt="An order update with the status &quot;Payment requested&quot;" width="440" height="155" />
+        <img className="hidden dark:block" src="/images/messages/order-status-payment-requested/web-dark.webp" alt="An order update with the status &quot;Payment requested&quot;" width="440" height="155" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Preparing to ship">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/order-status-preparing-to-ship/android-light.webp" alt="An order update with the status &quot;Preparing to ship&quot;" width="360" height="156" />
+        <img className="hidden dark:block" src="/images/messages/order-status-preparing-to-ship/android-dark.webp" alt="An order update with the status &quot;Preparing to ship&quot;" width="360" height="156" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/order-status-preparing-to-ship/web-light.webp" alt="An order update with the status &quot;Preparing to ship&quot;" width="440" height="155" />
+        <img className="hidden dark:block" src="/images/messages/order-status-preparing-to-ship/web-dark.webp" alt="An order update with the status &quot;Preparing to ship&quot;" width="440" height="155" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Partially shipped">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/order-status-partially-shipped/android-light.webp" alt="An order update with the status &quot;Partially shipped&quot;" width="360" height="156" />
+        <img className="hidden dark:block" src="/images/messages/order-status-partially-shipped/android-dark.webp" alt="An order update with the status &quot;Partially shipped&quot;" width="360" height="156" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/order-status-partially-shipped/web-light.webp" alt="An order update with the status &quot;Partially shipped&quot;" width="440" height="155" />
+        <img className="hidden dark:block" src="/images/messages/order-status-partially-shipped/web-dark.webp" alt="An order update with the status &quot;Partially shipped&quot;" width="440" height="155" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Delivered">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/order-status-delivered/android-light.webp" alt="An order update with the status &quot;Delivered&quot;" width="360" height="148" />
+        <img className="hidden dark:block" src="/images/messages/order-status-delivered/android-dark.webp" alt="An order update with the status &quot;Delivered&quot;" width="360" height="148" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/order-status-delivered/web-light.webp" alt="An order update with the status &quot;Delivered&quot;" width="440" height="155" />
+        <img className="hidden dark:block" src="/images/messages/order-status-delivered/web-dark.webp" alt="An order update with the status &quot;Delivered&quot;" width="440" height="155" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Completed">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/order-status-completed/android-light.webp" alt="An order update with the status &quot;Completed&quot;" width="360" height="156" />
+        <img className="hidden dark:block" src="/images/messages/order-status-completed/android-dark.webp" alt="An order update with the status &quot;Completed&quot;" width="360" height="156" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/order-status-completed/web-light.webp" alt="An order update with the status &quot;Completed&quot;" width="440" height="155" />
+        <img className="hidden dark:block" src="/images/messages/order-status-completed/web-dark.webp" alt="An order update with the status &quot;Completed&quot;" width="440" height="155" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Canceled">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/order-status-canceled/android-light.webp" alt="An order update with the status &quot;Canceled&quot;" width="360" height="148" />
+        <img className="hidden dark:block" src="/images/messages/order-status-canceled/android-dark.webp" alt="An order update with the status &quot;Canceled&quot;" width="360" height="148" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/order-status-canceled/web-light.webp" alt="An order update with the status &quot;Canceled&quot;" width="440" height="155" />
+        <img className="hidden dark:block" src="/images/messages/order-status-canceled/web-dark.webp" alt="An order update with the status &quot;Canceled&quot;" width="440" height="155" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+</Accordion>
+
 Android shows an update only with one of these values in `status`: `pending`, `processing`, `payment_requested`, `preparing_to_ship`, `partially_shipped`, `shipped`, `delivered`, `completed` or `canceled`. It drops the message with `confirmed`, `delayed`, `out_for_delivery`, `failed` or `refunded`, which only WhatsApp Web shows. Pick the closest value from the first group and write the rest in `body`.
+
+If you plan to send updates, put at least one item in the order. An update quotes the order with its quantity, and Android writes "Quantity null" for an order that has only a total.
 
 The payment is `pending`, `captured` (paid) or `failed`. If the order is in the same chat, the update shows as a reply to it. After `captured`, the order itself says "Paid" on Android. WhatsApp Web doesn't mark it and keeps the button that copies the Pix code, so always write in `body` that you received the payment.
 
