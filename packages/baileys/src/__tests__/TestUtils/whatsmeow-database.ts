@@ -10,7 +10,11 @@ import {
 	type SqliteConnection,
 	sqliteDriverLoaders
 } from '../../Utils/use-sqlite-auth-state'
-import { openWhatsmeowAuthStore, type WhatsmeowAuthStore } from '../../Utils/use-whatsmeow-auth-store'
+import {
+	openWhatsmeowAuthStore,
+	type PostgresPool,
+	type WhatsmeowAuthStore
+} from '../../Utils/use-whatsmeow-auth-store'
 import { openSqliteDatabase } from '../../Utils/whatsmeow-store/database'
 import { makeWhatsmeowAuthStore } from '../../Utils/whatsmeow-store/store'
 import account from '../fixtures/whatsmeow-account.json'
@@ -39,6 +43,64 @@ export type TestDatabase = {
 	drop(): Promise<void>
 }
 
+const openSqliteWithHook = async (
+	dbPath: string,
+	onStatement: StatementHook,
+	logger: ILogger = silent,
+	driver?: SqliteAuthStateDriver
+) => {
+	const db = await openSqlite(dbPath, driver)
+	db.exec('PRAGMA foreign_keys = ON')
+	const run = <T>(sql: string, work: () => T): T => {
+		void onStatement(sql, 'before')
+		const result = work()
+		void onStatement(sql, 'after')
+		return result
+	}
+
+	const hooked: SqliteConnection = {
+		...db,
+		exec: sql => run(sql, () => db.exec(sql)),
+		prepare: sql => {
+			const statement = db.prepare(sql)
+			return {
+				get: (...params) => run(sql, () => statement.get(...params)),
+				run: (...params) => run(sql, () => statement.run(...params)),
+				iterate: (...params) => run(sql, () => statement.iterate(...params))
+			}
+		}
+	}
+	return makeWhatsmeowAuthStore(openSqliteDatabase(hooked), logger)
+}
+
+const openPostgresWithHook = (pool: PostgresPool, onStatement: StatementHook, logger: ILogger = silent) =>
+	openWhatsmeowAuthStore({
+		postgres: {
+			connect: async () => {
+				const client = await pool.connect()
+				return {
+					query: async (sql, values) => {
+						await onStatement(sql, 'before')
+						const result = await client.query(sql, values)
+						await onStatement(sql, 'after')
+						return result
+					},
+					release: error => client.release(error),
+					on: (event, listener) => client.on?.(event, listener),
+					removeListener: (event, listener) => client.removeListener?.(event, listener)
+				}
+			}
+		},
+		logger
+	})
+
+/** Opens a database that another process made, see `openWithHook`. */
+export const openWithHook = async (dialect: string, address: string, onStatement: StatementHook) => {
+	if (dialect === 'sqlite') return openSqliteWithHook(address, onStatement)
+	const { Pool } = (await import('pg')).default
+	return openPostgresWithHook(new Pool({ connectionString: address }), onStatement)
+}
+
 const makeSqliteDatabase = async (driver?: SqliteAuthStateDriver): Promise<TestDatabase> => {
 	const dir = mkdtempSync(join(tmpdir(), 'whatsmeow-store-'))
 	const dbPath = join(dir, 'store.db')
@@ -47,30 +109,7 @@ const makeSqliteDatabase = async (driver?: SqliteAuthStateDriver): Promise<TestD
 		address: dbPath,
 		go: { dialect: 'sqlite3', address: `file:${dbPath}?_foreign_keys=on&_busy_timeout=5000` },
 		openStore: (logger = silent) => openWhatsmeowAuthStore({ dbPath, driver, logger }),
-		openWithHook: async (onStatement, logger = silent) => {
-			const db = await openSqlite(dbPath, driver)
-			db.exec('PRAGMA foreign_keys = ON')
-			const run = <T>(sql: string, work: () => T): T => {
-				void onStatement(sql, 'before')
-				const result = work()
-				void onStatement(sql, 'after')
-				return result
-			}
-
-			const hooked: SqliteConnection = {
-				...db,
-				exec: sql => run(sql, () => db.exec(sql)),
-				prepare: sql => {
-					const statement = db.prepare(sql)
-					return {
-						get: (...params) => run(sql, () => statement.get(...params)),
-						run: (...params) => run(sql, () => statement.run(...params)),
-						iterate: (...params) => run(sql, () => statement.iterate(...params))
-					}
-				}
-			}
-			return makeWhatsmeowAuthStore(openSqliteDatabase(hooked), logger)
-		},
+		openWithHook: (onStatement, logger) => openSqliteWithHook(dbPath, onStatement, logger, driver),
 		query: async <T extends object>(sql: string, params: unknown[] = []) => {
 			const db = await openSqlite(dbPath, driver)
 			try {
@@ -108,26 +147,7 @@ const makePostgresDatabase = async (): Promise<TestDatabase> => {
 		address: url.href,
 		go: { dialect: 'postgres', address: url.href },
 		openStore: (logger = silent) => openWhatsmeowAuthStore({ postgres: pool, logger }),
-		openWithHook: async (onStatement, logger = silent) =>
-			openWhatsmeowAuthStore({
-				postgres: {
-					connect: async () => {
-						const client = await pool.connect()
-						return {
-							query: async (sql, values) => {
-								await onStatement(sql, 'before')
-								const result = await client.query(sql, values)
-								await onStatement(sql, 'after')
-								return result
-							},
-							release: error => client.release(error),
-							on: (event, listener) => client.on(event, listener),
-							removeListener: (event, listener) => client.removeListener(event, listener)
-						}
-					}
-				},
-				logger
-			}),
+		openWithHook: (onStatement, logger) => openPostgresWithHook(pool, onStatement, logger),
 		query: async (sql, params) => (await pool.query(sql, params)).rows,
 		drop: async () => {
 			await pool.end()

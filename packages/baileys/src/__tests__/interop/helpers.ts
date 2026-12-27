@@ -1,3 +1,4 @@
+import { expect } from '@jest/globals'
 import { type ChildProcess, spawn, spawnSync } from 'child_process'
 import { randomBytes } from 'crypto'
 import { mkdtempSync, rmSync } from 'fs'
@@ -92,22 +93,59 @@ export const startWhatsmeow = (program = buildWhatsmeow()): Whatsmeow => {
 	}
 }
 
-/** Starts `sender.ts`. */
-export const startSender = ({ dialect, address }: TestDatabase, id: string, contact: string) => {
-	const script = join(dirname(fileURLToPath(import.meta.url)), 'sender.ts')
-	const child = spawn(process.execPath, ['--import', 'tsx', script, dialect, address, id, contact], {
+const startScript = (name: string, args: string[]) => {
+	const script = join(dirname(fileURLToPath(import.meta.url)), name)
+	const child = spawn(process.execPath, ['--import', 'tsx', script, ...args], {
 		stdio: ['ignore', 'pipe', 'inherit'],
 		env: { ...process.env, NODE_OPTIONS: '' }
 	})
 	running.add(child)
-	const lines: (Message & { isReplaced?: boolean })[] = []
 	const output = createInterface({ input: child.stdout })
+	const exited = new Promise<void>(resolve =>
+		output.on('close', () => {
+			running.delete(child)
+			resolve()
+		})
+	)
+	return { child, output, exited }
+}
+
+/**
+ * Runs `receiver.ts`, which reads a message and dies after some statement.
+ *
+ * @returns the last statement, or undefined if it was done before
+ */
+export const runReceiver = async (
+	{ dialect, address }: TestDatabase,
+	id: string,
+	contact: string,
+	message: Message,
+	statements: number
+) => {
+	const { output, exited } = startScript('receiver.ts', [
+		dialect,
+		address,
+		id,
+		contact,
+		JSON.stringify(message),
+		String(statements)
+	])
+	const lines: { statement?: string }[] = []
+	output.on('line', line => lines.push(JSON.parse(line)))
+	await exited
+	expect(lines).toHaveLength(1)
+	return lines[0]!.statement
+}
+
+/** Starts `sender.ts`. */
+export const startSender = ({ dialect, address }: TestDatabase, id: string, contact: string) => {
+	const { child, output, exited } = startScript('sender.ts', [dialect, address, id, contact])
+	const lines: (Message & { isReplaced?: boolean })[] = []
 	const waiting = new Set<() => void>()
 	output.on('line', line => {
 		lines.push(JSON.parse(line))
 		for (const check of waiting) check()
 	})
-	const exited = new Promise<void>(resolve => output.on('close', resolve))
 	return {
 		lines,
 		exited,
@@ -125,7 +163,6 @@ export const startSender = ({ dialect, address }: TestDatabase, id: string, cont
 				void exited.then(() => reject(new Error('the sender has stopped')))
 			}),
 		kill: async () => {
-			running.delete(child)
 			child.kill('SIGKILL')
 			await exited
 		}

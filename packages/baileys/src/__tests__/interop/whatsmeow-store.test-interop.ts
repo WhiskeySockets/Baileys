@@ -11,6 +11,7 @@ import {
 	buildWhatsmeow,
 	cleanUp,
 	pairInWhatsmeow,
+	runReceiver,
 	startSender,
 	startWhatsmeow,
 	type Whatsmeow,
@@ -554,6 +555,26 @@ describe.each(DATABASES)('one %s database in both libraries', (_, makeDatabase) 
 				const [first] = (await decryptAll(bob, sender.lines)).map(text => Number(text.split(' ')[1]))
 				expect(first).toBe(0)
 				expect(await bob.decrypt(ALICE_LID, next)).toBe('from whatsmeow')
+			}
+		})
+
+		it('that die after any statement leave a message read or unread, and nothing in between', async () => {
+			const bob = whatsmeowSide(bobs, BOB)
+			await (await pairInBaileys()).close()
+			for (let statements = 1; ; statements++) {
+				const alice = await openInBaileys(database, 'alice')
+				const bundle = await alice.bundle()
+				await alice.close()
+				// saves a session and an identity, and removes a pre-key
+				const message = await bob.encrypt(ALICE_LID, 'hello', bundle)
+				const last = await runReceiver(database, 'alice', BOB_LID, message, statements)
+				const reading = (await openWhatsmeow()).decrypt(BOB_LID, message)
+				if (last === undefined || last === 'COMMIT') await expect(reading).rejects.toThrow()
+				else expect([last, await reading]).toEqual([last, 'hello'])
+				await whatsmeow.call('close')
+				if (last !== undefined) continue
+				expect(statements).toBeGreaterThan(6)
+				break
 			}
 		})
 
