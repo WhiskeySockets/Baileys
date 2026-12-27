@@ -4270,7 +4270,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		if (connection === 'open') {
 			// What waited goes to the app while it is handled. The first sync builds chats out of history and settings, so
 			// its events stay together
-			if (authState.creds.accountSyncCounter) ev.flush()
+			try {
+				if (authState.creds.accountSyncCounter) ev.flush()
+			} catch (err) {
+				// a listener threw; the login still has to go on
+				logger.error({ err }, 'a listener failed on buffered events')
+			}
+
 			// what was kept from the last connection doesn't wait for a new stanza
 			offlineNodeProcessor.start()
 		}
