@@ -2453,18 +2453,18 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		historySyncPausedTimeout = undefined
 
 		syncState = SyncState.AwaitingInitialSync
-		logger.info('Connection is now AwaitingInitialSync, buffering events')
-		ev.buffer()
-
 		// On reconnection (accountSyncCounter > 0), the server does not push
 		// history sync notifications — the device already has its data.
 		// Skip the 20s wait and go online immediately.
 		if (authState.creds.accountSyncCounter > 0) {
 			logger.info('Reconnection with existing sync data, skipping history sync wait. Transitioning to Online.')
 			syncState = SyncState.Online
-			setTimeout(() => ev.flush(), 0)
 			return
 		}
+
+		// Not on a reconnect: the end of the catch-up has sent the events already, and an app can hold later ones back
+		logger.info('Connection is now AwaitingInitialSync, buffering events')
+		ev.buffer()
 
 		const willSyncHistory = shouldSyncHistoryMessage(
 			proto.Message.HistorySyncNotification.create({
