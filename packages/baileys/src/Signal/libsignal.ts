@@ -56,7 +56,7 @@ import { MISSING_KEYS_ERROR_TEXT } from '../Utils/decode-wa-message'
 import type { ILogger } from '../Utils/logger'
 import { bytesField, readFields, varintField } from '../Utils/proto-wire'
 import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser, jidDecode, jidEncode, WAJIDDomains } from '../WABinary'
-import { listDevice, mergeSenderKeys } from './lid-layout'
+import { findOtherIdentities, listDevice, mergeSenderKeys } from './lid-layout'
 import { forgetLidPair, keepOnlyLidPair, LIDMappingStore } from './lid-mapping'
 
 /** Resolve before locking so PN and LID operations lock the same storage row. */
@@ -353,25 +353,28 @@ export function makeLibSignalRepository(
 			}
 
 			const taken = new Set(onlyNew ? routes.filter(isTaken).map(({ device }) => device) : [])
-			// Sessions only work with the identity they were made with. So of two different ones, only one goes on here,
-			// with all its sessions. Chats matter more than status messages, and otherwise the LID wins.
-			for (const { plain, hosted, target, device } of routes) {
-				if (taken.has(device)) continue
-				for (const alias of hosted ? [hosted, plain] : [plain]) {
-					const [identity, other] = [identities[alias], identities[target]]
-					if (!identity || !other || sameBytes(identity, other)) continue
-					const isLidKept = sessions[target]
-						? hasOpenSession(sessions[target]) || !hasOpenSession(sessions[alias])
-						: !!sessions[statusSessionId(target)] && !sessions[alias]
-					const dropped = isLidKept ? alias : target
-					if (sessions[alias] || sessions[statusSessionId(alias)]) seenDevices.add(device)
-					for (const id of [dropped, statusSessionId(dropped)]) {
-						if (sessions[id]) updates[id] = null
-						delete sessions[id]
+			if (layout) {
+				const rate = (id: string) => (hasOpenSession(sessions[id]) ? 2 : sessions[id] ? 1 : 0)
+				for (const { plain, hosted, target, device } of routes) {
+					// the route of a status session has no identity of its own
+					if (taken.has(device) || !identityIds.includes(target)) continue
+					const aliases = hosted ? [hosted, plain] : [plain]
+					if (aliases.some(id => sessions[id] || sessions[statusSessionId(id)])) seenDevices.add(device)
+					const rows = [target, ...aliases].map(address => ({
+						address,
+						identity: identities[address],
+						chat: rate(address),
+						status: rate(statusSessionId(address))
+					}))
+					for (const address of findOtherIdentities(rows)) {
+						const status = statusSessionId(address)
+						if (sessions[address]) updates[address] = null
+						if (sessions[status]) updates[status] = null
+						delete sessions[address]
+						delete sessions[status]
+						identityUpdates[address] = null
+						delete identities[address]
 					}
-
-					delete identities[dropped]
-					if (isLidKept) identityUpdates[alias] = null
 				}
 			}
 
@@ -403,7 +406,7 @@ export function makeLibSignalRepository(
 					for (const alias of hosted ? [hosted, plain] : [plain]) {
 						if (sessions[alias]) updates[alias] = null
 						if (!identities[alias]) continue
-						if (!identities[target]) identityUpdates[target] ??= identities[alias]
+						if (!identities[target]) identityUpdates[target] ||= identities[alias]!
 						identityUpdates[alias] = null
 					}
 				}

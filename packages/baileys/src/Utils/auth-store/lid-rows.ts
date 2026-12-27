@@ -1,4 +1,4 @@
-import { listDevice, mergeSenderKeys } from '../../Signal/lid-layout'
+import { findOtherIdentities, listDevice, mergeSenderKeys } from '../../Signal/lid-layout'
 import type { LidLayout } from '../../Types'
 import type { ILogger } from '../logger'
 import type { Sql, SqlRow } from './database'
@@ -92,46 +92,42 @@ const targetsOf = (found: Map<string, string[]>, lids: Map<string, string>, isSe
 /** The address of the session for status messages. It has the same identity as the one for chats. */
 const statusOf = (address: string) => `${address}_status`
 
-/**
- * Sessions only work with the identity they were made with. So where a device has another identity under the LID, this
- * deletes everything that one of the two has, and the rest can move.
- */
+/** Deletes what belongs to another identity than the one that a device goes on with, so that the rest can move. */
 const dropOtherIdentities = async (sql: Sql, device: OwnDevice, targets: Map<string, string>) => {
-	const all = [...targets.keys()]
+	const aliases = new Map<string, string[]>()
+	for (const [address, target] of targets) aliases.set(target, [...(aliases.get(target) ?? []), address])
+	const all = [...aliases].map(([target, addresses]) => [target, ...addresses])
 	for (let start = 0; start < all.length; start += MOVES) {
-		const some = all.slice(start, start + MOVES)
-		const both = sql.among('their_id', [...new Set(some.flatMap(address => [address, targets.get(address)!]))])
-		const rows = await sql.all(
-			`SELECT their_id, identity FROM whatsmeow_identity_keys WHERE our_jid = ? AND ${both.condition}`,
-			[device.jid, both.param]
-		)
-		const identities = new Map(rows.map(row => [row.their_id as string, Buffer.from(row.identity as Uint8Array)]))
-		const pairs = some.flatMap(address => {
-			const target = targets.get(address)!
-			const [mine, other] = [identities.get(address), identities.get(target)]
-			return mine && other && !mine.equals(other) ? [{ address, target }] : []
-		})
-		if (!pairs.length) continue
+		const devices = all.slice(start, start + MOVES)
+		const select = (table: Table, addresses: string[]) => {
+			const { condition, param } = sql.among(table.column, addresses)
+			// the keys in sessions are large, and only whether there is one counts
+			const columns = table === IDENTITIES ? 'their_id, identity' : 'their_id'
+			return sql.all(`SELECT ${columns} FROM ${table.name} WHERE our_jid = ? AND ${condition}`, [device.jid, param])
+		}
 
-		const { condition, param } = sql.among(
-			'their_id',
-			pairs.flatMap(({ address, target }) => [address, target, statusOf(target)])
+		const identities = new Map(
+			(await select(IDENTITIES, devices.flat())).map(row => [row.their_id as string, row.identity as Uint8Array])
 		)
-		const found = await sql.all(`SELECT their_id FROM whatsmeow_sessions WHERE our_jid = ? AND ${condition}`, [
-			device.jid,
-			param
-		])
-		const sessions = new Set(found.map(row => row.their_id as string))
-		const dropped = pairs.map(({ address, target }) =>
-			// chats matter more than status messages, and otherwise the LID wins
-			sessions.has(target) || (sessions.has(statusOf(target)) && !sessions.has(address)) ? address : target
-		)
-		const lost = sql.among(
-			'their_id',
-			dropped.flatMap(address => [address, statusOf(address)])
-		)
-		for (const table of [SESSIONS, IDENTITIES]) {
-			await sql.run(`DELETE FROM ${table.name} WHERE our_jid = ? AND ${lost.condition}`, [device.jid, lost.param])
+		const find = (sessions: Set<string>) =>
+			devices.flatMap(addresses =>
+				findOtherIdentities(
+					addresses.map(address => ({
+						address,
+						identity: identities.get(address),
+						chat: Number(sessions.has(address)),
+						status: Number(sessions.has(statusOf(address)))
+					}))
+				)
+			)
+		// almost no device has two, and then the sessions don't matter
+		if (!find(new Set()).length) continue
+		const withStatus = (addresses: string[]) => addresses.flatMap(address => [address, statusOf(address)])
+		const sessions = await select(SESSIONS, withStatus(devices.flat()))
+		const dropped = withStatus(find(new Set(sessions.map(row => row.their_id as string))))
+		const { condition, param } = sql.among('their_id', dropped)
+		for (const { name } of [SESSIONS, IDENTITIES]) {
+			await sql.run(`DELETE FROM ${name} WHERE our_jid = ? AND ${condition}`, [device.jid, param])
 		}
 	}
 }

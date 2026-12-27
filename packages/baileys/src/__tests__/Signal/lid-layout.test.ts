@@ -108,6 +108,30 @@ it('only one of two identities goes on under the LID, with all its sessions', as
 	expect(records['identity-key']).toEqual({ '9222_1.1': identity, '9222_1.2': other, '9222_1.3': identity })
 })
 
+it('device 99 goes on with one of the identities of its two addresses', async () => {
+	const [identity, other] = [randomBytes(33), randomBytes(33)]
+	const move = async (session: Record<string, Uint8Array>, identities: Record<string, Uint8Array>) => {
+		const { records, repository, store } = openInMemory(true)
+		await store.set({ session, 'identity-key': identities })
+		await repository.migrateSession(PN, LID)
+		return [records.session, records['identity-key']]
+	}
+
+	expect(
+		await move(
+			{ '222_128.99': ANSWERED, '222.99': UNANSWERED, '222.99_status': UNANSWERED, '9222_129.99_status': ANSWERED },
+			{ '222_128.99': identity, '222.99': other, '9222_129.99': identity }
+		)
+	).toEqual([{ '9222_129.99': ANSWERED, '9222_129.99_status': ANSWERED }, { '9222_129.99': identity }])
+	const byLid: Record<string, Uint8Array>[] = [{}, { '9222_129.99': randomBytes(33) }]
+	for (const others of byLid) {
+		expect(await move({ '222.99': ANSWERED }, { '222_128.99': identity, '222.99': other, ...others })).toEqual([
+			{ '9222_129.99': ANSWERED },
+			{ '9222_129.99': other }
+		])
+	}
+})
+
 describe('two sender keys of one member', () => {
 	const [state] = parseSenderKey(fixtureRows('whatsmeow_sender_keys')[0]!.sender_key).SenderKeyStates
 	const OTHER_KEY = Buffer.concat([Buffer.from([5]), randomBytes(32)]).toString('base64')

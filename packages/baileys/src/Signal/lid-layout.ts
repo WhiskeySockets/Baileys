@@ -14,6 +14,29 @@ export const listDevice = (layout: LidLayout, type: keyof LidLayout, pn: string,
 	else layout.sessions.set(pn, new Set([device]))
 }
 
+/** What one address of a device has. The numbers say how good a session is, and 0 is none. */
+type DeviceRows = { address: string; identity?: Uint8Array; chat: number; status: number }
+
+/**
+ * Sessions only work with the identity they were made with, so a device can only go on with one. Chats matter more than
+ * status messages.
+ *
+ * @param rows - all addresses of one device, and of equal ones the first counts
+ * @returns the addresses with another identity, whose rows have to go
+ */
+export const findOtherIdentities = (rows: DeviceRows[]): string[] => {
+	const known = rows.flatMap(({ identity, ...row }) =>
+		identity ? [{ ...row, id: Buffer.from(identity).toString('hex') }] : []
+	)
+	const ids = [...new Set(known.map(({ id }) => id))]
+	if (ids.length < 2) return []
+	const best = (id: string, kind: 'chat' | 'status') =>
+		Math.max(...known.filter(row => row.id === id).map(row => row[kind]))
+	// keeps the order of equal ones
+	const [kept] = ids.sort((a, b) => best(b, 'chat') - best(a, 'chat') || best(b, 'status') - best(a, 'status'))
+	return known.filter(({ id }) => id !== kept).map(({ address }) => address)
+}
+
 /** How many keys of one sender the core keeps, and whatsmeow too. */
 const MAX_SENDER_KEY_STATES = 5
 

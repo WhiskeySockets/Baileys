@@ -656,6 +656,34 @@ describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 	})
 
 	it.each([
+		['no identity', []],
+		['an identity of its own', ['9222_129:99']]
+	])('use the identity of the address that has the session of device 99, with %s under the LID', async (_, others) => {
+		const alice = await openAccount(store, '111')
+		await alice.close()
+		const { session } = fixtureRows('whatsmeow_sessions')[0]!
+		await database.query("INSERT INTO whatsmeow_sessions (our_jid, their_id, session) VALUES ($1, '222:99', $2)", [
+			ALICE,
+			session
+		])
+		for (const [i, address] of ['222:99', '222_128:99', ...others].entries()) {
+			await database.query('INSERT INTO whatsmeow_identity_keys (our_jid, their_id, identity) VALUES ($1, $2, $3)', [
+				ALICE,
+				address,
+				Buffer.alloc(32, i + 1)
+			])
+		}
+
+		await database.query("INSERT INTO whatsmeow_lid_map (lid, pn) VALUES ('9222', '222')")
+		await store.account('111')
+		expect(await database.query('SELECT their_id AS id FROM whatsmeow_sessions')).toEqual([{ id: '9222_129:99' }])
+		const rows = await database.query<{ id: string; identity: Uint8Array }>(
+			'SELECT their_id AS id, identity FROM whatsmeow_identity_keys'
+		)
+		expect(rows.map(({ id, identity }) => [id, Buffer.from(identity)])).toEqual([['9222_129:99', Buffer.alloc(32, 1)]])
+	})
+
+	it.each([
 		['alone', ['222:99'], '222:99'],
 		['next to one with it', ['222:99', '222_128:99'], '222_128:99']
 	])('find device 99 without the mark of a hosted one, %s', async (_, addresses, expected) => {
