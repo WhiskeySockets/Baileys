@@ -65,11 +65,7 @@ const until = async (isDone: () => boolean) => {
 	}
 }
 
-/**
- * Three messages wait for a reconnect and are still being handled when the server has sent all. The first one is done
- * before the others. Lists what the app got a few turns of the event loop after the last one, and in the end.
- */
-const finishLate = async (accountSyncCounter: number, isHeld = false) => {
+const setup = async (accountSyncCounter: number) => {
 	const { state, clear } = await makeSession()
 	state.creds.me = { id: '15550000001:1@s.whatsapp.net', lid: '9990001:1@lid', name: 'Test' }
 	state.creds.accountSyncCounter = accountSyncCounter
@@ -82,6 +78,38 @@ const finishLate = async (accountSyncCounter: number, isHeld = false) => {
 		reconnect: false
 	})
 	const ws = sock.ws as unknown as FakeSocketClient
+	sock.signalRepository.decryptMessage = async () => encodeWAMessage({ conversation: 'text' })
+	const seen: string[][] = []
+	sock.ev.on('messages.upsert', ({ messages }) => seen.push(messages.map(({ key }) => key.id!)))
+	sock.connect().catch(() => {})
+	await until(() => ws.frames >= 2)
+	sock.ev.emit('connection.update', { connection: 'open' })
+	return {
+		sock,
+		/** what the app got, one list of messages per event */
+		seen,
+		receive: (id: string, isLive = false) => {
+			const attrs = { id, from: '9990002@lid', type: 'text', t: '1700000000', ...(isLive ? {} : { offline: '0' }) }
+			const content = [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: Buffer.from(id) }]
+			ws.emit('CB:message', { tag: 'message', attrs, content } satisfies BinaryNode)
+		},
+		/** the server says that this was all */
+		endCatchUp: () => ws.emit('CB:ib,,offline', { tag: 'ib', attrs: {}, content: [{ tag: 'offline', attrs: {} }] }),
+		teardown: async () => {
+			await sock.end(undefined)
+			await clear()
+		}
+	}
+}
+
+const idsOf = (count: number) => Array.from({ length: count }, (_, i) => `ID${i}`)
+
+/**
+ * Messages wait for a reconnect and are still being handled when the server has sent all. The first one is done before
+ * the others. Lists what the app got a few turns of the event loop after the last one.
+ */
+const finishLate = async (count: number, accountSyncCounter: number, isHeld = false) => {
+	const { sock, seen, receive, endCatchUp, teardown } = await setup(accountSyncCounter)
 	const finish: (() => void)[] = []
 	let decrypted = 0
 	sock.signalRepository.decryptMessage = async () => {
@@ -90,8 +118,6 @@ const finishLate = async (accountSyncCounter: number, isHeld = false) => {
 		return encodeWAMessage({ conversation: 'text' })
 	}
 
-	const seen: string[][] = []
-	sock.ev.on('messages.upsert', ({ messages }) => seen.push(messages.map(({ key }) => key.id!)))
 	const finishNext = async () => {
 		const before = decrypted
 		await until(() => finish.length > before)
@@ -100,42 +126,51 @@ const finishLate = async (accountSyncCounter: number, isHeld = false) => {
 	}
 
 	try {
-		sock.connect().catch(() => {})
-		await until(() => ws.frames >= 2)
-		sock.ev.emit('connection.update', { connection: 'open' })
-		for (const id of ['first', 'second', 'last']) {
-			const attrs = { id, from: '9990002@lid', type: 'text', t: '1700000000', offline: '0' }
-			const content = [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: Buffer.from(id) }]
-			ws.emit('CB:message', { tag: 'message', attrs, content } satisfies BinaryNode)
-		}
-
-		ws.emit('CB:ib,,offline', { tag: 'ib', attrs: {}, content: [{ tag: 'offline', attrs: { count: '3' } }] })
+		for (const id of idsOf(count)) receive(id)
+		endCatchUp()
 		await new Promise(resolve => setTimeout(resolve, 20))
 		if (isHeld) sock.ev.buffer()
 		await finishNext()
 		await new Promise(resolve => setTimeout(resolve, 20))
-		await finishNext()
-		await finishNext()
+		while (decrypted < count) await finishNext()
 		for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve))
 		return [...seen]
 	} finally {
-		await sock.end(undefined)
-		await clear()
+		await teardown()
 	}
 }
 
 describe('the last message that waited for a reconnect', () => {
-	it('does not wait for more, also when others reached the app just before', async () => {
-		const seen = await finishLate(1)
-		expect(seen.flat()).toEqual(['first', 'second', 'last'])
-		expect(seen.length).toBeLessThanOrEqual(2)
+	it.each([1, 5, 50])('does not wait for more, also when others of %i reached the app just before', async count => {
+		expect((await finishLate(count, 1)).flat()).toEqual(idsOf(count))
 	})
 
 	it('waits as before during the first sync of a new login', async () => {
-		expect(await finishLate(0)).toEqual([])
+		expect(await finishLate(3, 0)).toEqual([])
 	})
 
 	it('waits as before while something else holds the events back', async () => {
-		expect(await finishLate(1, true)).toEqual([])
+		expect(await finishLate(3, 1, true)).toEqual([])
+	})
+
+	it('is the only one that does not wait when they come one by one, with a live message among them', async () => {
+		const { seen, receive, endCatchUp, teardown } = await setup(1)
+		try {
+			const startedAt = Date.now()
+			for (const [i, id] of idsOf(200).entries()) {
+				receive(id)
+				// ends the buffer that holds everything until the server is done
+				if (i === 20) receive('LIVE', true)
+				await new Promise(resolve => setTimeout(resolve, 1))
+			}
+
+			endCatchUp()
+			await until(() => seen.flat().length === 201)
+			// one for every 100 ms, and a few more around the live message and the end
+			expect(seen.length).toBeLessThanOrEqual(5 + (Date.now() - startedAt) / 100)
+			expect(seen.flat().filter(id => id !== 'LIVE')).toEqual(idsOf(200))
+		} finally {
+			await teardown()
+		}
 	})
 })

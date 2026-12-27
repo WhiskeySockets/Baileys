@@ -22,8 +22,6 @@ export type OfflineNodeProcessorDeps = {
 	releaseEvents?: () => void
 	/** told how many nodes wait, without live ones, whenever that changes. 0 comes after the last one was handled. */
 	onBacklogChange?: (size: number) => void
-	/** Called when no node waits any more */
-	onEmpty?: () => void
 }
 
 /** WhatsApp Web also asks for 200 at a time, and saves and shows them without waiting for the rest. */
@@ -139,8 +137,6 @@ export function makeOfflineNodeProcessor(
 			} finally {
 				isProcessing = false
 			}
-
-			if (!nodes.length) deps.onEmpty?.()
 		}
 
 		promise().catch(error => deps.onUnexpectedError(error, 'processing offline nodes'))
