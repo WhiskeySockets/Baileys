@@ -241,6 +241,33 @@ describe('messages that waited for a reconnect', () => {
 		}
 	})
 
+	it('do not stop the login when a listener throws on events that came before it was done', async () => {
+		const { sock, ws, connect, decrypted, receive, teardown } = await setup(1)
+		let isClosed = false
+		let isOpen = false
+		sock.ev.on('connection.update', ({ connection }) => (isClosed ||= connection === 'close'))
+		try {
+			ws.drop()
+			await until(() => isClosed)
+			sock.ev.on('connection.update', ({ connection }) => {
+				if (connection === 'connecting') sock.ev.emit('chats.update', [{ id: 'early' }])
+				if (connection === 'open') isOpen = true
+			})
+			const listener = jest.fn(() => {
+				throw new Error('listener failed')
+			})
+			sock.ev.on('chats.update', listener)
+			await connect()
+			expect(listener).toHaveBeenCalledTimes(1)
+			expect(isOpen).toBe(true)
+			sock.ev.off('chats.update', listener)
+			receive(3)
+			await until(() => decrypted.length === 3)
+		} finally {
+			await teardown()
+		}
+	})
+
 	it('reach the app also when the server never says that this was all', async () => {
 		const { sock, receive, teardown } = await setup(1)
 		const seen: string[] = []
@@ -649,12 +676,138 @@ describe('messages that waited for a reconnect', () => {
 			ws.emit('CB:failure', { tag: 'failure', attrs: { reason: String(reason) } } satisfies BinaryNode)
 			await new Promise(resolve => setTimeout(resolve, 20))
 			letGo()
-			await until(() => isClosed)
+			await until(() => isClosed && seen.length >= expected.length && written.length >= mappings.length)
+			// nothing more comes after that
 			await new Promise(resolve => setTimeout(resolve, 20))
 			expect(seen).toEqual(expected)
 			expect(written).toEqual(mappings)
 		} finally {
 			letGo()
+			await teardown()
+		}
+	})
+
+	it('hold up a live one, which reaches the app before it hears of the logout', async () => {
+		const { sock, ws, teardown } = await setup(1)
+		const seen: string[] = []
+		sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
+		sock.ev.on('connection.update', ({ connection }) => connection === 'close' && seen.push('close'))
+		const { decryptMessage, lidMapping } = sock.signalRepository
+		sock.signalRepository.decryptMessage = async args => {
+			await new Promise(resolve => setTimeout(resolve, 20))
+			return decryptMessage(args)
+		}
+
+		// the older one doesn't get to its turn
+		const store = jest.fn(() => new Promise<void>(() => {}))
+		lidMapping.storeLIDPNMappings = store
+		sock.signalRepository.migrateSession = async () => ({ migrated: 0, skipped: 0, total: 0 })
+		const emit = (id: string, attrs: Record<string, string>) => {
+			const content = [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: Buffer.from(id) }]
+			const all = { id, from: '99900002@lid', type: 'text', t: '1700000000', ...attrs }
+			ws.emit('CB:message', { tag: 'message', attrs: all, content } satisfies BinaryNode)
+		}
+
+		try {
+			emit('OLDER', { offline: '0', sender_pn: '15550000002@s.whatsapp.net' })
+			await until(() => store.mock.calls.length > 0)
+			emit('LIVE', {})
+			await new Promise(resolve => setImmediate(resolve))
+			ws.emit('CB:failure', { tag: 'failure', attrs: { reason: '401' } } satisfies BinaryNode)
+			await until(() => seen.length >= 2)
+			expect(seen).toEqual(['LIVE', 'close'])
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('hold up a live chat history, whose download does not hold up the close after a logout', async () => {
+		const { sock, ws, contents, decrypted, teardown } = await setup(1)
+		const download = jest.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise(() => {}))
+		let isClosed = false
+		sock.ev.on('connection.update', ({ connection }) => (isClosed ||= connection === 'close'))
+		let letGo = () => {}
+
+		const isOver = new Promise<void>(resolve => (letGo = resolve))
+		const { decryptMessage } = sock.signalRepository
+		sock.signalRepository.decryptMessage = async args => {
+			const content = decryptMessage(args)
+			await isOver
+			return content
+		}
+
+		contents.set('HISTORY', {
+			protocolMessage: {
+				type: proto.Message.ProtocolMessage.Type.HISTORY_SYNC_NOTIFICATION,
+				historySyncNotification: {
+					syncType: proto.HistorySync.HistorySyncType.RECENT,
+					directPath: '/history',
+					mediaKey: Buffer.alloc(32, 1)
+				}
+			}
+		})
+		const own = '9990001@lid'
+		const emit = (id: string, attrs: Record<string, string>) => {
+			const content = [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: Buffer.from(id) }]
+			const all = { id, from: own, recipient: own, type: 'text', t: '1700000000', ...attrs }
+			ws.emit('CB:message', { tag: 'message', attrs: all, content } satisfies BinaryNode)
+		}
+
+		try {
+			emit('OLDER', { offline: '0' })
+			await until(() => decrypted.length === 1)
+			emit('HISTORY', {})
+			ws.emit('CB:failure', { tag: 'failure', attrs: { reason: '401' } } satisfies BinaryNode)
+			await new Promise(resolve => setTimeout(resolve, 20))
+			const startedAt = Date.now()
+			letGo()
+			await until(() => isClosed)
+			expect(download).toHaveBeenCalled()
+			expect(Date.now() - startedAt).toBeLessThan(1_000)
+		} finally {
+			letGo()
+			download.mockRestore()
+			await teardown()
+		}
+	})
+
+	it('hold up a live channel post, which reaches the app before the close when the socket is ended', async () => {
+		const { sock, ws, teardown } = await setup(1)
+		const seen: string[] = []
+		sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
+		sock.ev.on('connection.update', ({ connection }) => connection === 'close' && seen.push('close'))
+		let isHeld = false
+		sock.signalRepository.migrateSession = async () => ({ migrated: 0, skipped: 0, total: 0 })
+		sock.signalRepository.lidMapping.storeLIDPNMappings = () => {
+			isHeld = true
+			return new Promise(() => {})
+		}
+
+		const receivePost = (id: string, attrs: BinaryNode['attrs']) =>
+			ws.emit('CB:message', {
+				tag: 'message',
+				attrs: { id, server_id: '1', from: '120363000000000001@newsletter', type: 'text', t: '1700000000', ...attrs },
+				content: [{ tag: 'plaintext', attrs: {}, content: proto.Message.encode({ conversation: id }).finish() }]
+			} satisfies BinaryNode)
+
+		try {
+			ws.emit('CB:message', {
+				tag: 'message',
+				attrs: {
+					id: 'HANGS',
+					from: '99900002@lid',
+					sender_pn: '15550000002@s.whatsapp.net',
+					t: '1700000000',
+					offline: '0'
+				},
+				content: [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: Buffer.from('HANGS') }]
+			} satisfies BinaryNode)
+			await until(() => isHeld)
+			receivePost('OLDER', { offline: '0' })
+			receivePost('LIVE', {})
+			await sock.end(undefined)
+			expect(seen).toEqual(['LIVE', 'close'])
+		} finally {
 			await teardown()
 		}
 	})
