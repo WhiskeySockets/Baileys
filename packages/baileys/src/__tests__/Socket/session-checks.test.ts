@@ -109,6 +109,8 @@ type Options = {
 	refusedLookups?: number
 	/** runs for every read of sessions */
 	onRead?: (ids: string[]) => void
+	/** runs for every read of LIDs */
+	onLidRead?: (ids: string[]) => void
 	config?: Partial<SocketConfig>
 }
 
@@ -118,6 +120,7 @@ const makeHarness = async ({
 	hasLid = () => true,
 	refusedLookups = 0,
 	onRead,
+	onLidRead,
 	config
 }: Options = {}) => {
 	const rows: Rows = { session: Object.fromEntries(sessions.map(id => [id, session])) }
@@ -134,7 +137,11 @@ const makeHarness = async ({
 			creds: { ...initAuthCreds(), me: { id: '5511999999999:4@s.whatsapp.net', lid: ME_LID, name: 'Me' } },
 			keys: {
 				get: async (type, ids) => {
-					if (type === 'lid-mapping') lidReads.push([...ids])
+					if (type === 'lid-mapping') {
+						lidReads.push([...ids])
+						onLidRead?.(ids)
+					}
+
 					if (type === 'session') {
 						reads.push([...ids])
 						onRead?.(ids)
@@ -256,6 +263,41 @@ describe('the check for sessions before a message', () => {
 		expect(keysAskedFor).toEqual([[lidOf(1)]])
 	})
 
+	it('uses the session of a phone number when a lookup fails only once', async () => {
+		const { sock, reads, lookups, keysAskedFor } = await start({
+			sessions: ['5511000000000.0'],
+			hasLid: () => false,
+			refusedLookups: 1
+		})
+		expect(await sock.assertSessions([pnOf(0)])).toBe(false)
+		expect(lookups).toEqual([[pnOf(0)], [pnOf(0)]])
+		expect(reads).toEqual([['5511000000000.0']])
+		expect(keysAskedFor).toEqual([])
+	})
+
+	it('finds the sessions in a key store that refuses to read many LIDs or sessions at once', async () => {
+		const refuse = (ids: string[]) => {
+			if (ids.length > 50) throw new Error('too many ids')
+		}
+
+		const { sock, rows, lookups, keysAskedFor } = await start({
+			sessions: range(60).map(person => rowOf(person)),
+			onRead: refuse,
+			onLidRead: refuse
+		})
+		rows['lid-mapping'] = Object.fromEntries(range(60).map(person => [pnOf(person).split('@')[0]!, lidUserOf(person)]))
+		expect(await sock.assertSessions(range(60).map(person => pnOf(person)))).toBe(false)
+		expect(lookups).toEqual([])
+		expect(keysAskedFor).toEqual([])
+	})
+
+	it('never reads an empty list', async () => {
+		const { sock, reads, lidReads } = await start({ refusedLookups: 9 })
+		await sock.assertSessions([pnOf(0)]).catch(() => {})
+		await sock.assertSessions([]).catch(() => {})
+		expect([...reads, ...lidReads].filter(ids => !ids.length)).toEqual([])
+	})
+
 	it('fails like before when WhatsApp refuses every lookup', async () => {
 		const { sock, lookups, keysAskedFor } = await start({ refusedLookups: 9 })
 		await expect(sock.assertSessions([pnOf(0), pnOf(0, 1), pnOf(1)])).rejects.toThrow('internal-server-error')
@@ -288,8 +330,8 @@ describe('the check for sessions before a message', () => {
 		expect(await sock.assertSessions(range(600).map(person => lidOf(person)))).toBe(false)
 		expect(reads.map(ids => ids.length)).toEqual([250, 250, 100])
 		expect(reads.flat()).toEqual(range(600).map(person => rowOf(person)))
-		// before the third read
-		expect(turns[0]).toBe(2)
+		// before the second read
+		expect(turns[0]).toBe(1)
 		expect(keysAskedFor).toEqual([])
 	})
 
@@ -313,8 +355,8 @@ describe('the check for sessions before a message', () => {
 			})
 		)
 		expect(running).toEqual(range(5).map(index => `socket ${index}`))
-		// three fit at once
-		expect(turns[0]).toBe(3)
+		// two don't fit at once
+		expect(turns[0]).toBe(1)
 	})
 
 	it('does not pause when it is quick', async () => {
@@ -340,13 +382,13 @@ describe('the check for sessions before a message', () => {
 			)
 		const checks = [outcome(sock.assertSessions(lids))]
 		await new Promise(resolve => setTimeout(resolve, 0))
-		expect(reads).toHaveLength(2)
+		expect(reads).toHaveLength(1)
 		const ended = sock[way](undefined)
 		saves.length = 0
 		expect(await Promise.all(checks)).toEqual(['Connection Closed'])
 		await ended
 		await pass(20)
-		expect(reads).toHaveLength(2)
+		expect(reads).toHaveLength(1)
 		expect(saves.filter(type => type === 'session' || type === 'device-list')).toEqual([])
 	})
 

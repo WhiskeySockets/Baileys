@@ -2,9 +2,8 @@
 import { setImmediate } from 'node:timers'
 import { runOutsideContext } from './async-context'
 
-export const SESSIONS_PER_READ = 250
-/** For all connections together. Checking them takes about 12 ms on a fast machine. */
-const MAX_AT_ONCE = 500
+/** In one read, and in all reads that run at the same time. Checking them takes about 6 ms on a fast machine. */
+const MAX_AT_ONCE = 250
 /** The devices of a normal chat. Checking them takes too little time to need a pause. */
 const FEW = 16
 /** A read that takes longer than this doesn't hold up others any more */
@@ -26,12 +25,24 @@ const hasRoom = (sessions: number) => {
 	return total <= MAX_AT_ONCE
 }
 
+// outside the context of whoever happens to be waiting
+const setSlowReadTimer = () => {
+	slowReadTimer = runOutsideContext(() => setTimeout(startWaiting, SLOW_READ_MS))
+}
+
 const startWaiting = () => {
 	while (waiting.length && hasRoom(waiting[0]!.sessions)) waiting.shift()!.start()
 
 	clearTimeout(slowReadTimer)
-	slowReadTimer = waiting.length ? setTimeout(startWaiting, SLOW_READ_MS) : undefined
+	slowReadTimer = undefined
+	if (waiting.length) setSlowReadTimer()
 }
+
+/** A longer list is read in parts, so that it is never in memory as a whole. */
+export const partsToRead = <T>(items: T[]) =>
+	Array.from({ length: Math.ceil(items.length / MAX_AT_ONCE) }, (_, i) =>
+		items.slice(i * MAX_AT_ONCE, (i + 1) * MAX_AT_ONCE)
+	)
 
 /**
  * Wait for this before reading several sessions at once. If many connections send to large groups at the same moment,
@@ -52,7 +63,7 @@ export const takeSessionReadTurn = async (sessions: number) => {
 			}
 
 			waiting.push({ sessions, start })
-			slowReadTimer ??= runOutsideContext(() => setTimeout(startWaiting, SLOW_READ_MS))
+			if (!slowReadTimer) setSlowReadTimer()
 		})
 	} else {
 		running.add(read)

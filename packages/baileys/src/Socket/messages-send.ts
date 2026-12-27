@@ -126,7 +126,7 @@ import {
 	SCHEDULED_MESSAGE_RETENTION_SECONDS,
 	sentScheduledMessageCacheKey
 } from '../Utils/scheduled-messages'
-import { SESSIONS_PER_READ, takeSessionReadTurn } from '../Utils/session-read-turns'
+import { partsToRead, takeSessionReadTurn } from '../Utils/session-read-turns'
 import {
 	isRegularUser,
 	issueTcTokenIfNeeded,
@@ -1100,6 +1100,35 @@ export const makeMessagesSocket = (
 	const lidsByDevice = (mapped: LIDMapping[]) => new Map(mapped.map(({ pn, lid }) => [deviceOf(pn), lid]))
 
 	/**
+	 * The JID that each phone number's session is stored under: its LID, or the number itself when it has none. It is
+	 * missing where the key store can't read the LIDs together, because of one row or because it takes fewer at once.
+	 */
+	const findAddresses = async (pns: string[]) => {
+		const addresses = new Map<string, string>()
+		const mapped: LIDMapping[] = []
+		for (const part of partsToRead(pns)) {
+			let found: LIDMapping[]
+			try {
+				found = await lookUpLids(part)
+			} catch {
+				const canRead = await lookUpLids(part, { useUSync: false }).then(
+					() => true,
+					() => false
+				)
+				if (!canRead) continue
+				// it was WhatsApp that failed. Without an answer to this one, keys can't be asked for either
+				found = await lookUpLids(part)
+			}
+
+			const lids = lidsByDevice(found)
+			for (const pn of part) addresses.set(pn, lids.get(deviceOf(pn)) ?? pn)
+			mapped.push(...found)
+		}
+
+		return { addresses, mapped }
+	}
+
+	/**
 	 * `undefined` where each device must be checked on its own: by an app's own `validateSession`, and in a transaction,
 	 * which keeps what it has read, so there every session is read as late as possible.
 	 */
@@ -1108,30 +1137,31 @@ export const makeMessagesSocket = (
 	/**
 	 * Which of these devices have a session. WAWebManageE2ESessionsJob reads them together too.
 	 *
-	 * @param addressOf - the JID a session is stored under, or `undefined` when that can't be told now
+	 * @param addresses - the JIDs that the sessions of phone numbers are stored under
 	 */
-	const findSessions = async (jids: string[], addressOf: (jid: string) => string | undefined = jid => jid) => {
+	const findSessions = async (jids: string[], addresses?: Map<string, string>) => {
 		const found = new Set<string>()
 		const readSessions = getSessionReader()
-		// a bot has neither a phone number nor a LID
-		const isRead = (jid: string) => !!readSessions && (isPhoneNumber(jid) || !!isLidUser(jid) || !!isHostedLidUser(jid))
 		const checkConnection = watchConnection()
-		const read = jids.filter(isRead)
-		for (let i = 0; i < read.length; i += SESSIONS_PER_READ) {
-			const part = read.slice(i, i + SESSIONS_PER_READ).filter(addressOf)
+		// The others are phone numbers whose LID could not be read, and bots, which have neither a number nor a LID
+		const together = readSessions
+			? jids.filter(jid => !!isLidUser(jid) || !!isHostedLidUser(jid) || addresses?.has(jid))
+			: []
+		for (const part of partsToRead(together)) {
 			const turn = await takeSessionReadTurn(part.length)
 			try {
 				// the app can have closed its key store by now
 				if (turn.waited) checkConnection()
-				const exists = await readSessions!(part.map(jid => addressOf(jid)!))
+				const exists = await readSessions!(part.map(jid => addresses?.get(jid) ?? jid))
 				part.forEach((jid, index) => exists[index] && found.add(jid))
 			} finally {
 				turn.done()
 			}
 		}
 
+		const read = new Set(together)
 		for (const jid of jids) {
-			if (!isRead(jid) && (await signalRepository.validateSession(jid)).exists) found.add(jid)
+			if (!read.has(jid) && (await signalRepository.validateSession(jid)).exists) found.add(jid)
 		}
 
 		return found
@@ -1152,23 +1182,16 @@ export const makeMessagesSocket = (
 		logger.debug({ jids }, 'assertSessions call with jids')
 
 		const checked = force ? [] : uniqueJids.filter(jid => joinedLids?.get(jid) !== 'fetch')
-		let mapped: LIDMapping[] | undefined
-		let known = new Map<string, string>()
 		// without a reader, each check looks up its own LID
-		if (checked.length && getSessionReader()) {
-			mapped = await lookUpLids(uniqueJids).catch(() => undefined)
-			known = lidsByDevice(mapped ?? (await lookUpLids(checked, { useUSync: false }).catch(() => [])))
-		}
-
-		const withSession = await findSessions(checked, jid =>
-			isPhoneNumber(jid) ? (known.get(deviceOf(jid)) ?? (mapped && jid)) : jid
-		)
+		const isTogether = checked.length > 0 && !!getSessionReader()
+		const known = await findAddresses(isTogether ? uniqueJids.filter(isPhoneNumber) : [])
+		const withSession = await findSessions(checked, known.addresses)
 		const jidsRequiringFetch = uniqueJids.filter(jid => !withSession.has(jid))
 
 		if (jidsRequiringFetch.length) {
 			// LID if mapped, otherwise original
 			const pns = jidsRequiringFetch.filter(isPhoneNumber)
-			mapped ??= await lookUpLids(pns)
+			const mapped = [...known.mapped, ...(await lookUpLids(pns.filter(pn => !known.addresses.has(pn))))]
 			const lidByPnDevice = lidsByDevice(mapped)
 			const wireJids = [
 				...jidsRequiringFetch.filter(jid => !!isLidUser(jid) || !!isHostedLidUser(jid) || !!isJidMetaAI(jid)),
