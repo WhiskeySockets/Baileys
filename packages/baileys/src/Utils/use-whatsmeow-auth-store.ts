@@ -16,7 +16,7 @@ export interface WhatsmeowAuthState {
 	 * has started is done, even if one failed: its error goes to whoever asked for it. Before that, it moves what is
 	 * still under a phone number to the LID, where whatsmeow looks for it. Wait for it before whatsmeow opens the account.
 	 *
-	 * @throws an error of the database if nothing could be moved. You can call it again
+	 * @throws an error of the database if nothing could be moved. You can call it again, unless the store is closed
 	 */
 	close(): Promise<void>
 }
@@ -61,6 +61,9 @@ export interface WhatsmeowAuthStore {
 	/**
 	 * Closes all accounts, and the SQLite file. A Postgres pool stays open, as it is yours. To hear which account could not
 	 * be closed properly, close each one before.
+	 *
+	 * @throws the first error of an account. Then open the store and its accounts again, and close them, before whatsmeow
+	 * uses them
 	 */
 	close(): Promise<void>
 }

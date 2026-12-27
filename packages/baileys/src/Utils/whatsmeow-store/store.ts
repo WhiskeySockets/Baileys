@@ -403,12 +403,20 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 		}
 	}
 
+	/** Waits for everything that any account has started to save. */
+	const allSaved = () => Promise.all([...handles].map(handle => handle.inOrder(async () => {})))
+
 	const closeAll = async () => {
 		// Whoever takes over an account has to hear of it, so what has begun is finished.
 		await Promise.allSettled(calls)
 		// Any account can still be saving a LID that all others need.
-		await Promise.all([...handles].map(handle => handle.inOrder(async () => {})))
-		const left = await Promise.allSettled([...handles].map(leave))
+		await allSaved()
+		const left = await Promise.allSettled(
+			[...handles].map(async handle => {
+				await leave(handle)
+				handles.delete(handle)
+			})
+		)
 		await db.close()
 		for (const result of left) if (result.status === 'rejected') throw result.reason
 	}
@@ -446,10 +454,21 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 						close: async () => {
 							handle.closed ??= new Error('This auth state is closed')
 							if (open.get(handle.id) === handle) open.delete(handle.id)
-							if (!closing) await leave(handle)
+							// closed already
+							if (!handles.has(handle)) return
+							if (!closing) {
+								// another account can be saving a LID that this one needs
+								await allSaved()
+								await leave(handle)
+							}
+
 							// the store does it again, after what all accounts were still saving
-							if (closing) await closing
-							else handles.delete(handle)
+							if (!closing) handles.delete(handle)
+							else
+								await closing.catch(error => {
+									// it can be the error of another account
+									if (handles.has(handle)) throw error
+								})
 						}
 					}
 				})

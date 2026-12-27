@@ -145,10 +145,21 @@ describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 		await alice.close()
 		expect(await underPhoneNumbers(database)).toEqual([])
 
+		const dave = await openAccount(failing, '444')
+		await dave.close()
 		const again = await openAccount(failing, '111')
 		await again.keys.set({ session: { '333.0': SESSION }, 'lid-mapping': { '333': '9333' } })
+		const carol = await openAccount(failing, '555')
 		isBroken = true
-		await expect(failing.close()).rejects.toThrow('disk full')
+		const closing = failing.close()
+		await Promise.all([expect(closing).rejects.toThrow('disk full'), carol.close()])
+		isBroken = false
+		// only the account that could not be closed says so
+		await dave.close()
+		await expect(again.close()).rejects.toThrow('disk full')
+		// opening it once more is enough
+		await (await openAccount(store, '111')).close()
+		expect(await underPhoneNumbers(database)).toEqual([])
 	})
 
 	it('make the first message from the LID wait for the first one from the phone number', async () => {
@@ -251,6 +262,49 @@ describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 		expect(await alice.repository.migrateSession(BOB.pn, BOB.lid)).toMatchObject({ migrated: 1 })
 		expect(await alice.decrypt(BOB.lid, await bob.encrypt(ALICE, 'three'))).toBe('three')
 		expect(await dave.keys.get('lid-mapping', ['222'])).toEqual({ '222': '9222' })
+	})
+
+	it('that two accounts keep changing end the move, and nothing is lost', async () => {
+		let other: Side | undefined
+		let rounds = 0
+		const alice = await openAccount(store, '111', keys => ({
+			...keys,
+			set: async data => {
+				await keys.set(data)
+				if (!data['lid-mapping'] || !other) return
+				rounds++
+				await other.keys.set({ 'lid-mapping': { '222': '8222', '8222_reverse': '222' } })
+			}
+		}))
+		const { bob } = await startChat(alice)
+		other = await openAccount(store, '444')
+		expect(await alice.repository.migrateSession(BOB.pn, BOB.lid)).toEqual({ migrated: 0, skipped: 1, total: 1 })
+		expect(rounds).toBe(10)
+		expect(await underPhoneNumbers(database)).toHaveLength(3)
+		other = undefined
+		await alice.repository.migrateSession(BOB.pn, BOB.lid)
+		expect(await alice.decrypt(BOB.lid, await bob.encrypt(ALICE, 'three'))).toBe('three')
+	})
+
+	it('that change at every look end a message with an error', async () => {
+		const alice = await openAccount(store, '111')
+		const { bob } = await startChat(alice)
+		const message = await bob.encrypt(ALICE, 'three')
+		// as if the pair was replaced again each time
+		const search = jest.spyOn(alice.repository.lidMapping, 'getLIDForPN').mockResolvedValue(BOB.lid)
+		await expect(alice.decrypt(BOB.pn, message)).rejects.toThrow('keep changing the LID')
+		await expect(alice.decryptGroup(group, BOB.pn, { data: message.data })).rejects.toThrow('keep changing the LID')
+		search.mockRestore()
+		expect(await alice.decrypt(BOB.pn, message)).toBe('three')
+	})
+
+	it('of an account are in place in another that closes before the store', async () => {
+		const alice = await openAccount(store, '111')
+		await startChat(alice)
+		const { state, saveCreds, close } = await store.account('444')
+		pair(state.creds, '444:5@s.whatsapp.net', '9444:5@lid')
+		await Promise.all([saveCreds(), state.keys.set({ 'lid-mapping': { '222': '9222' } }), alice.close(), close()])
+		expect(await underPhoneNumbers(database)).toEqual([])
 	})
 
 	it('stay when another account saved them while this one was saving its own', async () => {
@@ -570,7 +624,7 @@ if (postgres.length) {
 			expect(await underPhoneNumbers(database)).toEqual([])
 		})
 
-		it('are in place when an account looks for them just before, while the store closes', async () => {
+		it.each(['alone', 'with the store'])('are in place when an account closes %s before they are saved', async how => {
 			const alice = await openAccount(store, '111')
 			await startChat(alice)
 			const { keys } = await openAccount(store, '555')
@@ -580,20 +634,17 @@ if (postgres.length) {
 			const paused = new Promise<void>(resolve => {
 				onStatement = async sql => {
 					if (sql !== 'COMMIT') return
-					onStatement = async next => {
-						if (!next.startsWith('SELECT lid, pn')) return
-						onStatement = undefined
-						// Alice reads the pairs right after this, and they are saved before she is done
-						setTimeout(release, 30)
-					}
-
+					onStatement = undefined
 					resolve()
 					await gate
 				}
 			})
 			const saving = keys.set({ 'lid-mapping': { '222': '9222' } })
 			await paused
-			await Promise.all([alice.close(), store.close(), saving])
+			const closing = [alice.close(), how === 'alone' ? undefined : store.close()]
+			await new Promise(resolve => setTimeout(resolve, 50))
+			release()
+			await Promise.all([...closing, saving])
 			expect(await underPhoneNumbers(database)).toEqual([])
 		})
 

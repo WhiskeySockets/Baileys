@@ -87,7 +87,7 @@ O usuário do banco precisa ter permissão para criar tabelas. Em um banco vazio
 | `deleteAccount(id)` | Apaga uma conta e todas as chaves dela, para as duas bibliotecas. Não desconecta o aparelho no celular. |
 | `close()` | Fecha todas as contas e o arquivo SQLite. |
 
-`account()` retorna `state`, `saveCreds()` e `close()`. Esse `close()` espera terminar tudo o que já começou a ser salvo, mesmo que algo falhe. O erro de uma gravação que falhou vai para quem a pediu, então trate-o onde você chama `saveCreds()`. Depois, o `close()` deixa a conta pronta para o whatsmeow: ele move sessões e chaves de grupo dos números de telefone para os LIDs que já são conhecidos. Se isso falhar, ele lança um erro, e você pode chamá-lo de novo.
+`account()` retorna `state`, `saveCreds()` e `close()`. Esse `close()` espera terminar tudo o que já começou a ser salvo, mesmo que algo falhe. O erro de uma gravação que falhou vai para quem a pediu, então trate-o onde você chama `saveCreds()`. Depois, o `close()` deixa a conta pronta para o whatsmeow: ele move sessões e chaves de grupo dos números de telefone para os LIDs que já são conhecidos. Se isso falhar, ele lança um erro, e você pode chamá-lo de novo enquanto o store estiver aberto. Se o `store.close()` lançar um erro, abra o store e as contas mais uma vez e feche-os antes de usá-las no whatsmeow.
 
 ### Um usuário por vez
 

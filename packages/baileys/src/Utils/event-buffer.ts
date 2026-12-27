@@ -129,12 +129,23 @@ type BaileysBufferableEventEmitter = BaileysEventEmitter & {
  * Makes an event emitter that can hold back events and merge them, so your app gets fewer, larger ones.
  *
  * @param logger - gets debug messages
- * @param runListeners - calls the function it gets, which runs the listeners of an event. By default at once
  * @returns the event emitter
  */
-export const makeEventBuffer = (
+// one parameter only, so that apps can go on passing it to `map()`
+export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter =>
+	makeEventBufferWith(logger, run => run())
+
+/**
+ * An event buffer that decides how listeners run.
+ *
+ * @param logger - gets debug messages
+ * @param runListeners - calls the function it gets, which runs the listeners of an event
+ * @returns the event emitter
+ * @internal
+ */
+export const makeEventBufferWith = (
 	logger: ILogger,
-	runListeners: (run: () => boolean) => boolean = run => run()
+	runListeners: (run: () => boolean) => boolean
 ): BaileysBufferableEventEmitter => {
 	const ev = new EventEmitter()
 	const emitNow = (map: Record<string, unknown>) => runListeners(() => ev.emit('event', map))

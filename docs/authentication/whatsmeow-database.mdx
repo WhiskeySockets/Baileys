@@ -87,7 +87,7 @@ The database user has to be allowed to create tables. In an empty database the s
 | `deleteAccount(id)` | Deletes an account and all its keys, for both libraries. It doesn't log the device out on the phone. |
 | `close()` | Closes all accounts and the SQLite file. |
 
-`account()` returns `state`, `saveCreds()` and `close()`. Its `close()` waits until every save that has started is done, even if one fails. The error of a failed save goes to whoever asked for it, so handle it where you call `saveCreds()`. Then `close()` gets the account ready for whatsmeow: it moves sessions and group keys from phone numbers to the LIDs that are known by now. If that fails, it throws, and you can call it again.
+`account()` returns `state`, `saveCreds()` and `close()`. Its `close()` waits until every save that has started is done, even if one fails. The error of a failed save goes to whoever asked for it, so handle it where you call `saveCreds()`. Then `close()` gets the account ready for whatsmeow: it moves sessions and group keys from phone numbers to the LIDs that are known by now. If that fails, it throws, and you can call it again as long as the store is open. If `store.close()` throws, open the store and its accounts once more and close them before you use them in whatsmeow.
 
 ### One user at a time
 

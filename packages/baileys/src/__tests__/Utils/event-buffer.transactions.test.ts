@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'async_hooks'
 import P from 'pino'
 import { outsideTransactions } from '../../Utils/async-context'
 import { addTransactionCapability } from '../../Utils/auth-utils'
-import { makeEventBuffer } from '../../Utils/event-buffer'
+import { makeEventBuffer, makeEventBufferWith } from '../../Utils/event-buffer'
 import { openInMemory } from '../TestUtils/signal-side'
 
 it.each(['at once', 'after buffering'])('a listener can run outside the transaction that emits, %s', async when => {
@@ -11,7 +11,7 @@ it.each(['at once', 'after buffering'])('a listener can run outside the transact
 	const { store, records } = openInMemory()
 	const keys = addTransactionCapability(store, logger, { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
 	const other = addTransactionCapability(openInMemory().store, logger, { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
-	const ev = makeEventBuffer(logger, run => outsideTransactions(keys, run))
+	const ev = makeEventBufferWith(logger, run => outsideTransactions(keys, run))
 	const appContext = new AsyncLocalStorage<string>()
 	let release = () => {}
 
@@ -43,4 +43,12 @@ it.each(['at once', 'after buffering'])('a listener can run outside the transact
 	expect(seen).toEqual([false, true, 'of the app', false])
 	// inside a transaction that is over, this would be ignored
 	expect(records['device-list']).toEqual({ '1': ['0'] })
+})
+
+it('an event buffer can be made with map()', () => {
+	const [ev] = [P({ level: 'silent' })].map(makeEventBuffer)
+	const seen: unknown[] = []
+	ev!.on('creds.update', update => seen.push(update))
+	ev!.emit('creds.update', { nextPreKeyId: 2 })
+	expect(seen).toEqual([{ nextPreKeyId: 2 }])
 })

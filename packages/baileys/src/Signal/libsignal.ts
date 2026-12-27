@@ -81,6 +81,14 @@ async function resolveSignalAddressId(
 	return id
 }
 
+/**
+ * How often to look again when another account replaces the LID of a contact meanwhile. Two that want different ones
+ * could go on forever.
+ */
+const MAX_ROUNDS = 10
+
+const changingLidError = () => new Error('Other accounts keep changing the LID of this contact in the database')
+
 /** group (`123-456@g.us`, `120363...@g.us`) and broadcast (`status@broadcast`, `123@broadcast`) JIDs */
 const SENDER_KEY_GROUP_ID = /^(?:\d+(?:-\d+)?@g\.us|(?:status|\d+)@broadcast)$/
 
@@ -139,10 +147,12 @@ export function makeLibSignalRepository(
 	const layout = auth.keys.whatsmeowLayout
 	// Bound delegate so repository methods can pre-resolve before acquiring locks.
 	const resolveLIDSignalAddress = async (id: string) => {
-		for (;;) {
+		for (let round = 0; round < MAX_ROUNDS; round++) {
 			const resolved = await resolveSignalAddressId(id, lidMapping)
 			if (!layout?.sessions.size || (await moveToLid(layout, id, resolved))) return resolved
 		}
+
+		throw changingLidError()
 	}
 
 	const loadRow = sessionRowLoader(auth, resolveLIDSignalAddress)
@@ -383,7 +393,7 @@ export function makeLibSignalRepository(
 	/** Runs an operation that changes the session with a device, under the address its rows live under. */
 	const withSession = async <T>(jid: string, work: (address: SignalAddress) => Promise<T>): Promise<T> => {
 		assertOwnTransaction()
-		for (;;) {
+		for (let round = 0; round < MAX_ROUNDS; round++) {
 			const address = await wireAddress(jid)
 			const id = addressToString(address)
 			if (!layout || lidUserOf(address)) return work(address)
@@ -402,6 +412,8 @@ export function makeLibSignalRepository(
 			)
 			if (done) return done.result
 		}
+
+		throw changingLidError()
 	}
 
 	/**
@@ -416,7 +428,7 @@ export function makeLibSignalRepository(
 		assertOwnTransaction()
 		const isPn = isPnUser(jid) || isHostedPnUser(jid)
 		if (!layout || !(isPn || isLidUser(jid) || isHostedLidUser(jid))) return work(jidToSignalProtocolAddress(jid))
-		for (;;) {
+		for (let round = 0; round < MAX_ROUNDS; round++) {
 			const findLid = () => lidMapping.getLIDForPN(jid, { useUSync: false })
 			const lid = isPn ? await findLid() : jid
 			const pn = isPn ? jid : layout.senderKeys.size ? await lidMapping.getPNForLID(jid) : null
@@ -447,6 +459,8 @@ export function makeLibSignalRepository(
 			)
 			if (done) return done.result
 		}
+
+		throw changingLidError()
 	}
 
 	/**
@@ -708,7 +722,7 @@ export function makeLibSignalRepository(
 			const lid = jidDecode(toJid)!
 			assertOwnTransaction()
 			if (layout) {
-				for (;;) {
+				for (let round = 0; round < MAX_ROUNDS; round++) {
 					// The other way round, nobody would find the sessions until the pair is saved.
 					await lidMapping.storeLIDPNMappings([{ lid: toJid, pn: fromJid }])
 					const devices = [...(layout.sessions.get(pn.user) ?? [])]
@@ -716,6 +730,11 @@ export function makeLibSignalRepository(
 					const moved = await moveSessions(pn.user, lid.user, devices)
 					if (moved) return moved
 				}
+
+				// Nothing is lost: the sessions move when one of them is used. A message that brought the pair must not fail.
+				logger.warn('other accounts keep changing the LID of a contact, leaving its sessions where they are')
+				const total = layout.sessions.get(pn.user)?.size ?? 0
+				return { migrated: 0, skipped: total, total }
 			}
 
 			const { [pn.user]: userDevices } = await parsedKeys.get('device-list', [pn.user])
