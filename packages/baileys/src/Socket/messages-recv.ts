@@ -45,6 +45,7 @@ import {
 	getChatId,
 	getGroupMetadataUsernames,
 	getHistoryMsg,
+	getMessageChat,
 	getMessageKeyUsernames,
 	getNextPreKeys,
 	getStatusFromReceiptType,
@@ -4155,11 +4156,18 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		// The server sends live messages right after the last ones that waited. They must not overtake older ones of their
 		// chat that are still in the queue. `messageMutex` has the same key, and WA Web one queue for both (WAWebMessageQueue).
-		const chatOf = ({ attrs }: BinaryNode) => attrs.recipient || attrs.from
+		const { id, lid } = authState.creds.me || {}
+		const chatOf = (message: BinaryNode) => {
+			const { from: sender } = message.attrs
+			return getMessageChat(message, areJidsSameUser(sender, id) || areJidsSameUser(sender, lid))
+		}
+
+		// a <status> can be a message in a group too, see `handleStatus`
+		const isMessage = (other: MessageType) => other === 'message' || other === 'status'
 		const isOlder = (olderType: MessageType, older: BinaryNode) =>
-			olderType === 'message' && chatOf(older) === chatOf(node)
+			isMessage(olderType) && chatOf(older) === chatOf(node)
 		const run = () => processNodeWithBuffer(node, identifier, exec)
-		if (type !== 'message' || !offlineNodeProcessor.enqueueBehind(isOlder, type, node, run)) {
+		if (!isMessage(type) || !offlineNodeProcessor.enqueueBehind(isOlder, type, node, run)) {
 			await run()
 		}
 	}

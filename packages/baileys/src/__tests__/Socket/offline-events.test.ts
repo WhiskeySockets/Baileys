@@ -299,6 +299,35 @@ describe('messages that waited for a reconnect', () => {
 		}
 	)
 
+	it('are not overtaken by a bot reply in their chat or a status in their group', async () => {
+		const { sock, ws, decrypted, receive, teardown } = await setup(1)
+		const seen: string[] = []
+		sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
+		const emit = (tag: string, id: string, attrs: BinaryNode['attrs'], extra: BinaryNode[] = []) => {
+			const enc = { tag: 'enc', attrs: { v: '2', type: 'msg' }, content: Buffer.from(id) }
+			const content = [enc, ...extra]
+			ws.emit(`CB:${tag}`, {
+				tag,
+				attrs: { id, type: 'text', t: '1700000000', ...attrs },
+				content
+			} satisfies BinaryNode)
+		}
+
+		const group = { from: '120363000000000001@g.us', participant: '99900012@lid' }
+		const target = { tag: 'meta', attrs: { target_chat_jid_lid: '99900012@lid' } }
+		try {
+			receive(300)
+			emit('message', 'OLDER', { ...group, offline: '0' })
+			emit('status', 'STATUS', group)
+			emit('message', 'BOT', { from: '867051314767696@bot' }, [target, { tag: 'bot', attrs: {} }])
+			await until(() => seen.length >= 303)
+			expect(decrypted.slice(-3)).toEqual(['OLDER', 'STATUS', 'BOT'])
+			expect(seen.slice(-3)).toEqual(['OLDER', 'STATUS', 'BOT'])
+		} finally {
+			await teardown()
+		}
+	})
+
 	it('are all there before the app hears that it is up to date, and live ones do not put that off', async () => {
 		const { sock, ws, decrypted, receive, receiveLive, teardown } = await setup(1)
 		const seen: string[] = []

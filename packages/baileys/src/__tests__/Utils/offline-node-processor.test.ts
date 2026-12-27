@@ -576,6 +576,30 @@ describe('makeOfflineNodeProcessor', () => {
 			expect(live('A', 'live 4', 0)).toBe(false)
 		})
 
+		it('does not count live nodes among those that wait', () => {
+			jest.useFakeTimers()
+			try {
+				const sizes: number[] = []
+				const processor = makeOfflineNodeProcessor(new Map([['message', () => new Promise<void>(() => {})]]), {
+					isWsOpen: () => true,
+					onUnexpectedError: mockOnUnexpectedError,
+					yieldToEventLoop: flush,
+					onBacklogChange: size => sizes.push(size)
+				})
+				const receive = () => processor.enqueue('message', node('A'))
+				receive()
+				receive()
+				processor.enqueueBehind(isIn('A'), 'message', node('A'), async () => {})
+				receive()
+				jest.advanceTimersByTime(10_000)
+				receive()
+				// the first one is being handled
+				expect(sizes).toEqual([1, 1, 2, 3])
+			} finally {
+				jest.useRealTimers()
+			}
+		})
+
 		it('waits for the node that is being handled', async () => {
 			const done: string[] = []
 			const processor = makeProcessor(async () => {
