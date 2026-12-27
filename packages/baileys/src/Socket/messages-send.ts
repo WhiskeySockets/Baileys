@@ -2829,13 +2829,12 @@ export const makeMessagesSocket = (
 
 	const resetGroupSenderKeyMemory = (jid: string) =>
 		groupRelayMutex.mutex(jid, async () => {
-			const forgotten = await authState.keys.transaction(async () => {
-				const { [jid]: memory } = await authState.keys.get('sender-key-memory', [jid])
-				await authState.keys.set({ 'sender-key-memory': { [jid]: null } })
-				return Object.keys(memory ?? {})
-			}, `sender-key-memory:${jid}`)
+			groupSenderKeys.startDelivery(jid)
+			await authState.keys.transaction(
+				async () => authState.keys.set({ 'sender-key-memory': { [jid]: null } }),
+				`sender-key-memory:${jid}`
+			)
 			groupSenderKeys.onMemoryChanged(jid, null)
-			groupSenderKeys.onDevicesForgotten(jid, forgotten)
 		})
 
 	/**
@@ -2863,7 +2862,7 @@ export const makeMessagesSocket = (
 					(jidDecode(jid)?.device ?? 0) === (jidDecode(device)?.device ?? 0)
 			)
 
-		await groupRelayMutex.mutex(groupJid, async () => {
+		const forget = async () => {
 			const changed = await authState.keys.transaction(async () => {
 				const { [groupJid]: memory } = await authState.keys.get('sender-key-memory', [groupJid])
 				if (!memory) return
@@ -2879,7 +2878,9 @@ export const makeMessagesSocket = (
 			if (!changed) return
 			groupSenderKeys.onMemoryChanged(groupJid, changed.next)
 			groupSenderKeys.onDevicesForgotten(groupJid, changed.forgotten)
-		})
+		}
+
+		await groupSenderKeys.track(() => groupRelayMutex.mutex(groupJid, forget))
 	}
 
 	const ackTimeout = config.defaultQueryTimeoutMs

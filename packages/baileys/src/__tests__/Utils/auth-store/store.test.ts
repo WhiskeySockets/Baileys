@@ -288,6 +288,18 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 				expect(await reopen()).toEqual(FORGOTTEN)
 			})
 
+			it('replace the key of someone whose LID another process corrected', async () => {
+				const { account, groupKeys, side } = await startSocket()
+				// what it knows from before
+				await side.repository.lidMapping.storeLIDPNMappings([{ pn: '222@s.whatsapp.net', lid: '8222@lid' }])
+				const other = await openPaired(await open(), 'dave', '555:5@s.whatsapp.net', '9555:5@lid')
+				await other.state.keys.set({ 'lid-mapping': { '222': '9222', '9222_reverse': '222' } })
+				await groupKeys.rotateForParticipants(GROUP, ['222@s.whatsapp.net'])
+				expect(await side.repository.hasSenderKey({ group: GROUP, meId: LID })).toBe(false)
+				await account.close()
+				expect(await reopen()).toEqual(FORGOTTEN)
+			})
+
 			it('do nothing, unlike here', async () => {
 				const { account, groupKeys, side } = await startSocket()
 				groupKeys.startDelivery(GROUP)
@@ -830,6 +842,43 @@ describe.each(DATABASES)('a failure in %s', (_, makeDatabase) => {
 		}
 
 		for (const word of [FIXTURE.jid, FIXTURE.lid, 'name of 111']) expect(text).not.toContain(word)
+	})
+
+	it('of a connection that nobody uses is heard, and does not end the process', async () => {
+		if (current.database.dialect === 'sqlite') return
+		const { Pool } = (await import('pg')).default
+		const pool = new Pool({ connectionString: current.database.address })
+		try {
+			let logs = ''
+			const logger = P({}, { write: line => void (logs += line) })
+			const store = await openAuthStore({ postgres: pool, logger })
+			// as `pg` does it
+			pool.emit('error', Object.assign(new Error('cut'), { client: { password: 'secret' } }), {} as never)
+			expect(logs).toContain('"message":"cut"')
+			expect(logs).not.toContain('secret')
+			await store.close()
+			expect(pool.listenerCount('error')).toBe(0)
+		} finally {
+			await pool.end()
+		}
+	})
+
+	it('of a connection only delays the credentials', async () => {
+		if (current.database.dialect === 'sqlite') return
+		let failures = 0
+		const store = await openWithHook((sql, when) => {
+			if (!failures || when !== 'before' || !sql.startsWith('UPDATE baileys_sql_accounts')) return
+			failures--
+			throw new Error('Connection terminated unexpectedly')
+		})
+		const { state, saveCreds } = await store.account(FIXTURE.jid)
+		failures = 1
+		const saved = saveCreds()
+		state.creds.accountSyncCounter = 7
+		await saved
+		expect(failures).toBe(0)
+		const copy = await store.account(FIXTURE.jid, { readOnly: true })
+		expect(copy.state.creds.accountSyncCounter).toBe(7)
 	})
 
 	it('of the connection does not end the process, and the next call gets a new one', async () => {

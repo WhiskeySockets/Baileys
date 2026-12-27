@@ -122,6 +122,38 @@ it('closes at once with a state that was closed', () =>
 		expect(await connect(state).closed).toMatchObject({ error: { message: 'This auth state is closed' } })
 	}))
 
+describe.each(['resetGroupSenderKeyMemory', 'forgetGroupSenderKey'] as const)('%s', method => {
+	it.each(['before', 'after'] as const)('leaves no group key when the account closes %s the change', async when => {
+		const group = '120363000000000009@g.us'
+		const database = await makeDatabase()
+		let onChange: (() => void) | undefined
+		const store = await database.openWithHook((sql, at) => {
+			if (at !== when || !/^(INSERT INTO|DELETE FROM) baileys_sql_keys/.test(sql)) return
+			onChange?.()
+			onChange = undefined
+		})
+		try {
+			const { state, saveCreds, close } = await store.account('alice')
+			pair(state.creds, '111:5@s.whatsapp.net', '9111:5@lid')
+			await saveCreds()
+			const { sock } = connect(state)
+			await sock.signalRepository.encryptGroupMessage({ group, meId: '9111:5@lid', data: new Uint8Array([1]) })
+			await sock.authState.keys.set({ 'sender-key-memory': { [group]: { '9222:7@lid': true, '9333:1@lid': true } } })
+			let closed: Promise<void> | undefined
+			onChange = () => (closed = close())
+			await sock[method](group, '9222:7@lid')
+			expect(closed).toBeDefined()
+			await closed
+			expect(await database.query('SELECT sender_id FROM whatsmeow_sender_keys')).toEqual([])
+			expect(await database.query("SELECT id FROM baileys_sql_keys WHERE type = 'sender-key-memory'")).toEqual([])
+			await sock.end(undefined)
+		} finally {
+			await store.close()
+			await database.drop()
+		}
+	})
+})
+
 const postgres = DATABASES.find(([name]) => name === 'Postgres')
 if (postgres) {
 	it('keeps the socket after losing a Postgres commit reply and retrying the same keys', async () => {

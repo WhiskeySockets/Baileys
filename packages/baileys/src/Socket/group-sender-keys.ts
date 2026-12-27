@@ -10,6 +10,7 @@ import {
 	isLidUser,
 	isPnUser,
 	jidDecode,
+	jidEncode,
 	jidNormalizedUser
 } from '../WABinary'
 
@@ -140,6 +141,15 @@ export const makeGroupSenderKeys = ({
 			throw error
 		}))
 
+	/** With a LID layout, other accounts can replace a LID, also in another process. So the store is asked, not a cache. */
+	const readAlternate = async (jid: string) => {
+		const { user } = jidDecode(jid)!
+		const isFromLid = isLid(jid)
+		const id = isFromLid ? `${user}_reverse` : user
+		const { [id]: alternate } = await keys.get('lid-mapping', [id])
+		return alternate && jidEncode(alternate, isFromLid ? 's.whatsapp.net' : 'lid')
+	}
+
 	/** every known PN and LID of the given JIDs */
 	const resolveUsers = async (jids: string[]) => {
 		const users = new Set<string>()
@@ -149,8 +159,9 @@ export const makeGroupSenderKeys = ({
 			if (!user || users.has(user)) continue
 			users.add(user)
 			try {
-				const alternate =
-					isLidUser(user) || isHostedLidUser(user)
+				const alternate = keys.lidLayout
+					? await readAlternate(user)
+					: isLidUser(user) || isHostedLidUser(user)
 						? await lidMapping.getPNForLID(user)
 						: isPnUser(user)
 							? await lidMapping.getLIDForPN(user, { useUSync: false })
@@ -303,7 +314,7 @@ export const makeGroupSenderKeys = ({
 		if (isJidGroup(groupJid)) unsavedGroups.add(groupJid)
 	}
 
-	/** call before devices get our key */
+	/** call before devices get our key, or before all are taken from the memory of a group that keeps its key */
 	const startDelivery = (jid: string) => void deliveries.set(jid, (deliveries.get(jid) ?? 0) + 1)
 
 	/** call once it is saved who got our key, or when nobody did. After a failed send that isn't known */
@@ -394,17 +405,20 @@ export const makeGroupSenderKeys = ({
 	/** Always replaces the key of one group, e.g. after a member changed their number */
 	const rotateGroup = (groupJid: string) => rotateIf(groupJid, () => true, {})
 
-	/** a change counts as unsaved until it is handled */
+	/** runs work that changes who has to lose our key, or get it again. It counts as unsaved until it is done */
+	const track = async (work: () => Promise<void>) => {
+		running++
+		try {
+			await work()
+		} finally {
+			running--
+		}
+	}
+
 	const tracked =
 		<T extends unknown[]>(handle: (...args: T) => Promise<void>) =>
-		async (...args: T) => {
-			running++
-			try {
-				await handle(...args)
-			} finally {
-				running--
-			}
-		}
+		(...args: T) =>
+			track(() => handle(...args))
 
 	const { lidLayout } = keys
 	if (lidLayout) {
@@ -423,6 +437,7 @@ export const makeGroupSenderKeys = ({
 		startDelivery,
 		endDelivery,
 		onDevicesForgotten,
+		track,
 		setCommunityAnnounce,
 		rotateForUser: tracked(rotateForUser),
 		rotateForParticipants: tracked(rotateForParticipants),
