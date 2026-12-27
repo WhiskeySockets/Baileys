@@ -585,6 +585,24 @@ describe('messages that waited for a reconnect', () => {
 		}
 	})
 
+	it('are all there before the app hears that it is up to date, also while a function of the app runs', async () => {
+		const { sock, ws, decrypted, receive, teardown } = await setup(1)
+		const seen: string[] = []
+		sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
+		sock.ev.on('connection.update', update => update.receivedPendingNotifications && seen.push('all received'))
+		try {
+			receive(300)
+			await until(() => decrypted.length > 20)
+			ws.emit('CB:ib,,offline', { tag: 'ib', attrs: {}, content: [{ tag: 'offline', attrs: { count: '300' } }] })
+			expect(decrypted.length).toBeLessThan(300)
+			void sock.ev.createBufferedFunction(() => new Promise(() => {}))()
+			await until(() => seen.includes('all received'))
+			expect(seen).toEqual([...Array.from({ length: 300 }, (_, i) => `ID${i}`), 'all received'])
+		} finally {
+			await teardown()
+		}
+	})
+
 	it.each([true, false])('do not make a live channel post get lost with the connection, behind one: %s', async isBehind => {
 		const { sock, ws, connect, receive, teardown } = await setup(1)
 		const seen: string[] = []

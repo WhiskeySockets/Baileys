@@ -211,13 +211,12 @@ describe('the delay after a buffered function', () => {
 		expect(seen).toEqual(['first', 'second', 'last'])
 	})
 
-	it('is not cut short by sendDueEvents() while something still holds the events back', async () => {
+	it('ends with sendDueEvents() while a function runs, but not while a buffer holds the events back', async () => {
 		const { ev, seen, start, work } = setup()
-		const endOther = start('other')
+		start('other')
 		await work('first')
-		sendDueEvents(ev)
+		jest.advanceTimersByTime(1_000)
 		expect(seen).toEqual([])
-		await endOther()
 		sendDueEvents(ev)
 		expect(seen).toEqual(['other', 'first'])
 

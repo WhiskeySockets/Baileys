@@ -488,7 +488,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	}
 
 	registerDueEvents(emitter, () => {
-		if (flushPendingTimeout && bufferCount === 0) flush()
+		if (isBuffering && !isHeld) flush()
 	})
 	return emitter
 }
