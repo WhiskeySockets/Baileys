@@ -1,5 +1,5 @@
 ---
-title: "Sincronização de app state"
+title: "App state"
 description: "Como configurações de conversas, contatos, etiquetas e outros dados da conta sincronizam entre os seus dispositivos, e o que o Baileys emite."
 ---
 
@@ -7,23 +7,13 @@ App state são os dados da conta que os seus dispositivos compartilham: conversa
 
 O Baileys mantém uma cópia de cada coleção no seu key store de autenticação, no tipo de key `app-state-sync-version`, e transforma as mudanças recebidas em eventos.
 
-## Coleções
-
-| Coleção | O que o Baileys grava nela |
-|---|---|
-| `critical_block` | O seu nome de exibição (push name) |
-| `critical_unblock_low` | Contatos salvos |
-| `regular_high` | Silenciar, favoritar, limpar conversa, apagar conversa, apagar para mim |
-| `regular_low` | Arquivar, fixar, marcar como lida ou não lida, padrão de histórico de grupo |
-| `regular` | Etiquetas, respostas rápidas, configuração de pré-visualização de links, atribuição de conversas |
-
-Os nomes estão em `ALL_WA_PATCH_NAMES`.
+A maioria das aplicações nunca mexe nele diretamente: [Gerenciar conversas](/pt-BR/messaging/chat-management), [Etiquetas](/pt-BR/features/labels) e páginas similares têm um método para cada mudança. Leia esta página quando uma mudança falhar ou não chegar.
 
 ## A primeira sincronização
 
 Na primeira conexão depois de vincular a conta, o Baileys acumula os eventos em buffer e espera até 20 segundos pela primeira notificação de sincronização de histórico. Quando ela chega, o Baileys sincroniza as cinco coleções e libera os eventos acumulados em um único lote. Nas conexões seguintes ele não espera e libera o buffer na hora.
 
-Quando você [ignora o histórico](/pt-BR/advanced/history-sync#receber-menos-histórico), ou nenhum chega nesses 20 segundos, o Baileys libera o buffer e sincroniza as coleções em segundo plano. Mensagens novas não esperam por isso.
+Quando você [ignora o histórico](/pt-BR/concepts/history-sync#receber-menos-histórico), ou nenhum chega nesses 20 segundos, o Baileys libera o buffer e sincroniza as coleções em segundo plano. Mensagens novas não esperam por isso.
 
 Durante essa primeira sincronização, o Baileys emite o que as coleções contêm: `chats.update` para conversas arquivadas e silenciadas, `contacts.upsert` para contatos salvos, `labels.edit` e `labels.association` para etiquetas, e assim por diante. Guarde-os à medida que chegam; o Baileys não os emite de novo na próxima conexão. Quando a sincronização de histórico já tem a conversa, o Baileys junta o estado de arquivada, silenciada e fixada a essa conversa, então ele chega em `messaging-history.set` ou `chats.upsert` em vez de `chats.update`. Leia esses campos dos três eventos.
 
@@ -49,7 +39,7 @@ Quando outro dispositivo altera o app state, o WhatsApp envia uma notificação 
 | Adicionar ou remover uma figurinha favorita, remover uma recente | `stickers.favorite`, `stickers.remove-recent` |
 | Fazer ou receber uma chamada | `call-log.sync` |
 | Mudar o seu push name ou a configuração de desarquivar | `creds.update` |
-| Mudar localidade, pré-visualização de links, formato de hora e outras configurações | `settings.update` |
+| Mudar localidade, prévias de links, formato de hora e outras configurações | `settings.update` |
 | Atribuir uma conversa a um agente | `chat-assignment.update`, `agent.update` |
 
 ## Gravar mudanças
@@ -65,10 +55,6 @@ Uma gravação lança um erro `Boom` quando:
 - a conexão fechou durante a gravação (status 428)
 - outro dispositivo mudou a mesma coleção ao mesmo tempo. O Baileys sincroniza e tenta até três vezes. Se ainda houver conflito, `error.data` é `409`, e você pode repetir a mudança depois.
 
-## Keys de app state
-
-Os patches são cifrados com keys de sincronização de app state. O seu celular as compartilha com cada dispositivo vinculado, e o Baileys as guarda no key store em `app-state-sync-key`. Quando um patch usa uma key que o Baileys ainda não tem, ele marca a coleção como bloqueada, pede a key ao seu celular e sincroniza a coleção de novo quando a key chega.
-
 ## Sincronizar sob demanda
 
 `resyncAppState(collections, isInitialSync)` baixa e aplica os patches mais recentes. Raramente você vai precisar dele; o Baileys sincroniza sozinho. Ele sempre continua da versão da coleção que o Baileys salvou, então não reenvia dados que você já recebeu. `isInitialSync` só muda como as mudanças são aplicadas: com `true`, marcações de leitura não mexem na contagem de não lidas e exclusões de conversa não são emitidas, como na primeira sincronização. Passe `false`.
@@ -77,4 +63,25 @@ Os patches são cifrados com keys de sincronização de app state. O seu celular
 await sock.resyncAppState(['regular_low', 'regular_high'], false)
 ```
 
-`appStateMacVerification` (padrão `{ patch: false, snapshot: false }`) faz o Baileys verificar o MAC de cada patch e snapshot. Veja [Todas as outras opções](/pt-BR/concepts/socket-config#todas-as-outras-opções).
+`appStateMacVerification` (padrão `{ patch: false, snapshot: false }`) faz o Baileys verificar o MAC de cada patch e snapshot. Veja [Todas as outras opções](/pt-BR/concepts/socket-config).
+
+## Coleções
+
+| Coleção | O que o Baileys grava nela |
+|---|---|
+| `critical_block` | O seu nome de exibição (push name) |
+| `critical_unblock_low` | Contatos salvos |
+| `regular_high` | Silenciar, favoritar, limpar conversa, apagar conversa, apagar para mim |
+| `regular_low` | Arquivar, fixar, marcar como lida ou não lida, padrão de histórico de grupo |
+| `regular` | Etiquetas, respostas rápidas, configuração de prévias de links, atribuição de conversas |
+
+Os nomes estão em `ALL_WA_PATCH_NAMES`.
+
+## Keys de app state
+
+Os patches são cifrados com keys de sincronização de app state. O seu celular as compartilha com cada dispositivo vinculado, e o Baileys as guarda no key store em `app-state-sync-key`. Quando um patch usa uma key que o Baileys ainda não tem, ele marca a coleção como bloqueada, pede a key ao seu celular e sincroniza a coleção de novo quando a key chega.
+
+## Relacionado
+
+- [Sincronização de histórico](/pt-BR/concepts/history-sync): conversas e mensagens antigas vêm por aqui
+- [Métodos de baixo nível](/pt-BR/advanced/custom-functionality#métodos-de-baixo-nível-do-socket): `appPatch` e outros

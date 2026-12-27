@@ -1,0 +1,181 @@
+---
+title: "Received media"
+description: "Listen to and watch the people in the call."
+---
+
+Guides: [Audio](/calls/audio), [Video](/calls/video)
+
+## Classes
+
+### CallReceiver
+
+Audio and video coming out of a call. Audio is one stream: in a 1:1 call it is `call.peer`, in a
+group call it is the engine's mix of everyone, also keyed by `call.peer` (`<call-id>@call`), so
+`subscribe()` without a jid works for both. Video is per sender: `video(jid)`.
+
+```ts
+new CallReceiver(peer: () => string, videoReceiver?: VideoReceiver): CallReceiver
+```
+
+<ResponseField name="videoReceiver" type="VideoReceiver">
+  Incoming video, per sender.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/receiver.ts#L37)</div>
+
+<ResponseField name="speaking" type="SpeakingMap">
+
+</ResponseField>
+
+<ResponseField name="videoReceiver" type="VideoReceiver">
+  Incoming video, per sender.
+</ResponseField>
+
+#### CallReceiver.video
+
+Annex-B H.264 from `jid` (a user or device jid; `call.peer` in a 1:1 call), starting on a
+keyframe. Pipe it into `createVideoFileWriter` or FFmpeg. Ends with the call.
+
+```ts
+.video(jid?: string, options?: VideoSubscribeOptions): Readable
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/receiver.ts#L53)</div>
+
+#### CallReceiver.subscribe
+
+PCM (s16le, mono, 16 kHz) from `jid`, or without one the call's audio, which stays attached when
+`call.peer` changes from the user to the device that answered. The stream ends when the call
+ends, or after `end.durationMs` of silence with `{ behavior: 'afterSilence' }`.
+
+```ts
+.subscribe(jid?: string, options?: { end?: EndBehavior }): Readable
+```
+
+<ResponseField name="jid" type="string">
+
+</ResponseField>
+
+<ResponseField name="options" type="object">
+  <Expandable title="fields">
+    <ResponseField name="end" type="EndBehavior">
+
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/receiver.ts#L62)</div>
+
+### VideoReceiver
+
+Video coming out of a call. `subscribe(jid)` (or its alias `video(jid)`) gives an Annex-B H.264
+byte stream of one sender, ready to pipe into `createVideoFileWriter` or FFmpeg.
+
+Events: `frame(frame: ReceivedVideoFrame)` for every access unit received, with its metadata.
+
+Extends `EventEmitter`.
+
+```ts
+new VideoReceiver(options?: VideoReceiverOptions): VideoReceiver
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-receiver.ts#L43)</div>
+
+#### VideoReceiver.subscribe
+
+Annex-B video from `jid`, a user or device jid. The stream ends when the call ends; destroy it
+to unsubscribe.
+
+```ts
+.subscribe(jid: string, options?: VideoSubscribeOptions): Readable
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-receiver.ts#L56)</div>
+
+#### VideoReceiver.video
+
+Alias of `subscribe`.
+
+```ts
+.video(jid: string, options?: VideoSubscribeOptions): Readable
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-receiver.ts#L77)</div>
+
+### SpeakingMap
+
+Speaking state of the other side: `start(jid)` when audio begins, `end(jid)` after 300 ms of
+silence.
+
+Extends `EventEmitter`.
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/receiver.ts#L27)</div>
+
+<ResponseField name="users" type="Map<string, number>">
+  Jid -> time of the last loud frame.
+</ResponseField>
+
+## Types
+
+### EndBehavior
+
+When a received audio stream ends: only with the call, or also after some silence.
+
+```ts
+type EndBehavior =
+  | { behavior: 'manual' }
+  | { behavior: 'afterSilence'; durationMs: number }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/receiver.ts#L6)</div>
+
+### ReceivedVideoFrame
+
+One access unit of video received in a call, as the engine delivers it.
+
+<ResponseField name="data" type="Uint8Array" required>
+  Annex-B access unit.
+</ResponseField>
+
+<ResponseField name="keyframe" type="boolean" required>
+
+</ResponseField>
+
+<ResponseField name="orientation" type="number" required>
+  Rotation the sender's camera reported, in degrees clockwise (0, 90, 180 or 270).
+</ResponseField>
+
+<ResponseField name="sender" type="string" required>
+  Sender's user jid.
+</ResponseField>
+
+<ResponseField name="device" type="string" required>
+  Sender's device jid.
+</ResponseField>
+
+<ResponseField name="timestamp" type="number" required>
+  90 kHz RTP timestamp.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-receiver.ts#L5)</div>
+
+### VideoSubscribeOptions
+
+Options for receiving the video of one person.
+
+<ResponseField name="waitForKeyframe" type="boolean">
+  Drop frames until the first keyframe, so a decoder fed from the stream starts on an IDR, and
+  ask the sender for one. Defaults to true.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-receiver.ts#L19)</div>
+
+### VideoReceiverOptions
+
+Options of `VideoReceiver`.
+
+<ResponseField name="requestKeyframe" type="(jid: string) => void">
+  Asks `jid`'s sender for an IDR (the engine sends a PLI/FIR).
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-receiver.ts#L27)</div>

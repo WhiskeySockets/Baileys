@@ -1,0 +1,76 @@
+---
+title: "Find your way around"
+description: "The packages, how a message travels through the code, and which file to open for a change."
+---
+
+Most changes happen in `packages/baileys/src`. Unless a path here says otherwise, it starts there.
+
+## The packages
+
+| Folder | npm package | What it is |
+|---|---|---|
+| [`packages/baileys`](https://github.com/WhiskeySockets/Baileys/tree/master/packages/baileys) | `baileys` | The library |
+| [`packages/libsignal`](https://github.com/WhiskeySockets/Baileys/tree/master/packages/libsignal) | `libsignal` | Signal sessions and sender keys |
+| [`packages/core`](https://github.com/WhiskeySockets/Baileys/tree/master/packages/core) | `baileys-core` | Encryption and binary encoding in Rust, compiled to WebAssembly |
+| [`packages/proto`](https://github.com/WhiskeySockets/Baileys/tree/master/packages/proto) | `protococktail` | WhatsApp's protobuf schema and other tables from WhatsApp Web |
+| [`packages/voip`](https://github.com/WhiskeySockets/Baileys/tree/master/packages/voip) | `baileys-voip` | [Calls](/calls/overview) |
+| [`docs`](https://github.com/WhiskeySockets/Baileys/tree/master/docs) | | This site |
+
+[`AGENTS.md`](https://github.com/WhiskeySockets/Baileys/blob/master/AGENTS.md#repository-layout) describes the folders inside the library.
+
+## The socket is built in layers
+
+Each file in `Socket/` takes the socket of the layer below, adds its methods and returns it:
+
+```text
+socket.ts → chats.ts → groups.ts → newsletter.ts → messages-send.ts
+          → messages-recv.ts → business.ts → communities.ts
+```
+
+`makeWASocket` returns the last one. A layer can only use what is below it. A method that sends a message therefore can't live in `groups.ts`.
+
+The descriptions of the methods are in `Types/WASocket/`, not next to the code. A type test fails if a method is missing there.
+
+## A message you send
+
+1. `sendMessage` in `Socket/messages-send.ts` gets the content you passed.
+2. `generateWAMessageContent` in `Utils/messages.ts` turns it into a protobuf message. It uploads media with `Utils/messages-media.ts`.
+3. `generateWAMessageFromContent` adds the key, the quote and the timer.
+4. `relayMessage` in `Socket/messages-send.ts` looks up the devices, encrypts the message for each one and builds the stanza.
+5. `sendNode` in `Socket/socket.ts` encodes the stanza and sends it.
+
+## A message you receive
+
+1. `onMessageReceived` in `Socket/socket.ts` decrypts the frame, decodes the node and calls the `CB:` listeners that match.
+2. `handleMessage` in `Socket/messages-recv.ts` takes `<message>` nodes. Receipts, notifications and calls have their own handlers next to it.
+3. `Utils/decode-wa-message.ts` decrypts the content and builds the `WAMessage`. If that fails, the handler asks for the message again.
+4. `Utils/process-message.ts` works out what else the message means: a reaction, a new setting, a history chunk, a changed group.
+5. `Utils/event-buffer.ts` puts events together and emits them on `sock.ev`.
+
+## Which file to open
+
+| You want to change | Start in |
+|---|---|
+| What you can pass to `sendMessage` | `Types/Message.ts`, `Utils/messages.ts` |
+| Buttons, lists, carousels | `Types/Interactive.ts`, `Utils/interactive-messages.ts` |
+| Payment messages | `Types/Payment.ts`, `Utils/payment-buttons.ts` |
+| Edits, votes and other encrypted add-ons | `Utils/message-addon.ts`, `Utils/message-addon-send.ts` |
+| Upload and download of media | `Utils/messages-media.ts`, `Utils/media-stream.ts` |
+| Resending and retries | `Socket/messages-recv.ts`, `Utils/message-retry-manager.ts` |
+| Groups | `Socket/groups.ts` |
+| Channels | `Socket/newsletter.ts` |
+| Archive, mute, pin and other synced settings | `Utils/chat-utils.ts`, `Socket/chats.ts` |
+| Privacy, blocking, presence, profile | `Socket/chats.ts` |
+| Login, keep-alive, disconnects | `Socket/socket.ts`, `Utils/reconnect.ts` |
+| QR code and pairing | `Utils/validate-connection.ts`, `Socket/socket.ts` |
+| Session stores | `Utils/use-sqlite-auth-state.ts`, `Utils/auth-utils.ts` |
+| Socket options and their defaults | `Types/Socket.ts`, `Defaults/index.ts` |
+| Events | `Types/Events.ts`, `Utils/event-buffer.ts` |
+| GraphQL requests (MEX) | `Socket/mex.ts`, `Types/Mex.ts` |
+| Looking up users (USync) | `WAUSync/` |
+
+If you don't find something, search for the tag or attribute you see in a [trace log](/troubleshooting#see-every-frame). The code uses the same names.
+
+## Before you edit
+
+Read the patterns in [`AGENTS.md`](https://github.com/WhiskeySockets/Baileys/blob/master/AGENTS.md#idiomatic-patterns): how to throw errors, compare JIDs, read nodes, send requests and clean up listeners. Reviews ask for them.

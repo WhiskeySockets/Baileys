@@ -3,7 +3,7 @@ import type { CallStanzaHandler } from '../Call'
 /**
  * Call links and incoming calls. Making and answering calls needs the `baileys-voip` package.
  *
- * @see https://baileys.wiki/advanced/calls
+ * @see https://baileys.wiki/calls/call-events
  */
 export type WASocketCalls = {
 	/**

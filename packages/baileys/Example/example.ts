@@ -1,239 +1,201 @@
-import { Boom } from '@hapi/boom'
-import NodeCache from '@cacheable/node-cache'
-import readline from 'readline'
-import makeWASocket, { CacheStore, DEFAULT_CONNECTION_CONFIG, DisconnectReason, fetchLatestBaileysVersion, generateMessageIDV2, getAggregateVotesInPollMessage, isJidNewsletter, makeCacheableSignalKeyStore, proto, useMultiFileAuthState, WAMessageContent, WAMessageKey } from '../src'
+/**
+ * A small bot that keeps one socket for its whole life: link, answer, reconnect, shut down.
+ *
+ *   pnpm example                       scan a QR code
+ *   pnpm example --use-pairing-code    link with a code instead
+ *   pnpm example --do-reply            answer other people too, not only the linked account
+ *
+ * Send "!help" from the linked phone, in any chat, to see the commands.
+ */
 import P from 'pino'
+// @ts-expect-error no types
+import qrcode from 'qrcode-terminal'
+import { createInterface } from 'readline/promises'
+import makeWASocket, {
+	type AnyMessageContent,
+	DEFAULT_CONNECTION_CONFIG,
+	defaultReconnectPolicy,
+	DisconnectReason,
+	isJidGroup,
+	isLidUser,
+	isPnUser,
+	makeCacheableSignalKeyStore,
+	normalizeMessageContent,
+	useMultiFileAuthState,
+	type WAMessage
+} from '../src'
 
-const logger = P({
-  level: "trace",
-  transport: {
-    targets: [
-      {
-        target: "pino-pretty", // pretty-print for console
-        options: { colorize: true },
-        level: "trace",
-      },
-      {
-        target: "pino/file", // raw file output
-        options: { destination: './wa-logs.txt' },
-        level: "trace",
-      },
-    ],
-  },
-})
-logger.level = 'trace'
-
-const doReplies = process.argv.includes('--do-reply')
+const AUTH_FOLDER = 'baileys_auth_info'
 const usePairingCode = process.argv.includes('--use-pairing-code')
+const doReplies = process.argv.includes('--do-reply')
 
-// external map to store retry counts of messages when decryption/encryption fails
-// keep this out of the socket itself, so as to prevent a message decryption/encryption loop across socket restarts
-const msgRetryCounterCache = new NodeCache() as CacheStore
-
-const onDemandMap = new Map<string, string>()
-
-// Read line interface
-const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
-const question = (text: string) => new Promise<string>((resolve) => rl.question(text, resolve))
-
-// start a connection
-const startSock = async() => {
-	const { state, saveCreds } = await useMultiFileAuthState('baileys_auth_info')
-	// NOTE: For unit testing purposes only
-	if (process.env.ADV_SECRET_KEY) {
-		state.creds.advSecretKey = process.env.ADV_SECRET_KEY
+// Everything goes to wa-logs.txt. The terminal only gets what matters, so the QR code stays readable.
+const logger = P({
+	level: 'trace',
+	transport: {
+		targets: [
+			{ target: 'pino-pretty', options: { colorize: true }, level: process.env.LOG_LEVEL ?? 'warn' },
+			{ target: 'pino/file', options: { destination: './wa-logs.txt' }, level: 'trace' }
+		]
 	}
-	// fetch latest version of WA Web
-	const { version, isLatest } = await fetchLatestBaileysVersion()
-	logger.debug({version: version.join('.'), isLatest}, `using latest WA version`)
+})
 
-	const sock = makeWASocket({
-		version,
-		logger,
-		waWebSocketUrl: process.env.SOCKET_URL ?? DEFAULT_CONNECTION_CONFIG.waWebSocketUrl,
-		auth: {
-			creds: state.creds,
-			/** caching makes the store faster to send/recv messages */
-			keys: makeCacheableSignalKeyStore(state.keys, logger),
-		},
-		msgRetryCounterCache,
-		generateHighQualityLinkPreview: true,
-		// ignore all broadcast messages -- to receive the same
-		// comment the line below out
-		// shouldIgnoreJid: jid => isJidBroadcast(jid),
-		// implement to handle retries & poll updates
-		getMessage
-	})
+const { state, saveCreds } = await useMultiFileAuthState(AUTH_FOLDER)
+// only for tests against a mock server
+if (process.env.ADV_SECRET_KEY) state.creds.advSecretKey = process.env.ADV_SECRET_KEY
 
-	// the process function lets you process all events that just occurred
-	// efficiently in a batch
-	sock.ev.process(
-		// events is a map for event name => event data
-		async(events) => {
-			// something about the connection changed
-			// maybe it closed, or we received all offline message or connection opened
-			if(events['connection.update']) {
-				const update = events['connection.update']
-				const { connection, lastDisconnect, qr } = update
-				if(connection === 'close') {
-					// reconnect if not logged out
-					if((lastDisconnect?.error as Boom)?.output?.statusCode !== DisconnectReason.loggedOut) {
-						startSock()
-					} else {
-						logger.fatal('Connection closed. You are logged out.')
-					}
-				}
+// Ask before connecting: WhatsApp doesn't wait for someone who is still typing.
+const phoneNumber = usePairingCode && !state.creds.account ? await askPhoneNumber() : undefined
 
-				if (qr) {
-					// Pairing code for Web clients
-					if (usePairingCode && !sock.authState.creds.registered) {
-						const phoneNumber = await question('Please enter your phone number:\n')
-						try {
-							const code = await sock.requestPairingCode(phoneNumber)
-							console.log(`Pairing code: ${code}`)
-						} catch (error) {
-							logger.error({ error }, 'WhatsApp refused the pairing code request')
-						}
-					}
-				}
+const sock = makeWASocket({
+	logger,
+	auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys, logger) },
+	waWebSocketUrl: process.env.SOCKET_URL ?? DEFAULT_CONNECTION_CONFIG.waWebSocketUrl,
 
-				logger.debug(update, 'connection update')
-			}
+	// The socket waits for connect(), survives disconnects and reconnects by itself.
+	autoConnect: false,
 
-			// credentials updated -- save them
-			if(events['creds.update']) {
-				await saveCreds()
-				logger.debug({}, 'creds save triggered')
-			}
-
-			if(events['labels.association']) {
-				logger.debug(events['labels.association'], 'labels.association event fired')
-			}
-
-
-			if(events['labels.edit']) {
-				logger.debug(events['labels.edit'], 'labels.edit event fired')
-			}
-
-			if(events['call']) {
-				logger.debug(events['call'], 'call event fired')
-			}
-
-			// history received
-			if(events['messaging-history.set']) {
-				const { chats, contacts, messages, isLatest, progress, syncType } = events['messaging-history.set']
-				if (syncType === proto.HistorySync.HistorySyncType.ON_DEMAND) {
-					logger.debug(messages, 'received on-demand history sync')
-				}
-				logger.debug({contacts: contacts.length, chats: chats.length, messages: messages.length, isLatest, progress, syncType: syncType?.toString() }, 'messaging-history.set event fired')
-			}
-
-			// received a new message
-      if (events['messages.upsert']) {
-        const upsert = events['messages.upsert']
-        logger.debug(upsert, 'messages.upsert fired')
-
-        if (!!upsert.requestId) {
-          logger.debug(upsert, 'placeholder request message received')
-        }
-
-
-
-        if (upsert.type === 'notify') {
-          for (const msg of upsert.messages) {
-            if (msg.message?.conversation || msg.message?.extendedTextMessage?.text) {
-              const text = msg.message?.conversation || msg.message?.extendedTextMessage?.text
-              if (text == "requestPlaceholder" && !upsert.requestId) {
-                const messageId = await sock.requestPlaceholderResend(msg.key)
-								logger.debug({ id: messageId }, 'requested placeholder resync')
-              }
-
-              // go to an old chat and send this
-              if (text == "onDemandHistSync") {
-                const messageId = await sock.fetchMessageHistory(50, msg.key, msg.messageTimestamp!)
-                logger.debug({ id: messageId }, 'requested on-demand history resync')
-              }
-
-              if (!msg.key.fromMe && doReplies && !isJidNewsletter(msg.key?.remoteJid!)) {
-              	const id = generateMessageIDV2(sock.user?.id)
-              	logger.debug({id, orig_id: msg.key.id }, 'replying to message')
-                await sock.sendMessage(msg.key.remoteJid!, { text: 'pong '+msg.key.id }, {messageId: id })
-              }
-            }
-          }
-        }
-      }
-
-			// messages updated like status delivered, message deleted etc.
-			if(events['messages.update']) {
-				logger.debug(events['messages.update'], 'messages.update fired')
-
-				for(const { key, update } of events['messages.update']) {
-					if(update.pollUpdates) {
-						const pollCreation: proto.IMessage = {} // get the poll creation message somehow
-						if(pollCreation) {
-							console.log(
-								'got poll update, aggregation: ',
-								getAggregateVotesInPollMessage({
-									message: pollCreation,
-									pollUpdates: update.pollUpdates,
-								})
-							)
-						}
-					}
-				}
-			}
-
-			if(events['message-receipt.update']) {
-				logger.debug(events['message-receipt.update'])
-			}
-
-			if (events['contacts.upsert']) {
-				logger.debug(events['contacts.upsert'])
-			}
-
-			if(events['messages.reaction']) {
-				logger.debug(events['messages.reaction'])
-			}
-
-			if(events['presence.update']) {
-				logger.debug(events['presence.update'])
-			}
-
-			if(events['chats.update']) {
-				logger.debug(events['chats.update'])
-			}
-
-			if(events['contacts.update']) {
-				for(const contact of events['contacts.update']) {
-					if(typeof contact.imgUrl !== 'undefined') {
-						const newUrl = contact.imgUrl === null
-							? null
-							: await sock!.profilePictureUrl(contact.id!).catch(() => null)
-						logger.debug({id: contact.id, newUrl}, `contact has a new profile pic` )
-					}
-				}
-			}
-
-			if(events['chats.delete']) {
-				logger.debug('chats deleted ', events['chats.delete'])
-			}
-
-			if(events['group.member-tag.update']) {
-				logger.debug('group member tag update', JSON.stringify(events['group.member-tag.update'], undefined, 2))
-			}
+	// Runs after every disconnect we didn't ask for. `false` means that this one is final.
+	reconnect: context => {
+		const delay = defaultReconnectPolicy(context)
+		if (delay === false) {
+			console.log(whyItStopped(context.statusCode))
+			process.exitCode = 1
+		} else {
+			console.log(`Disconnected (${context.statusCode ?? 'no code'}). Attempt ${context.attempt} in ${delay} ms.`)
 		}
-	)
 
-	return sock
+		return delay
+	}
+})
 
-	async function getMessage(key: WAMessageKey): Promise<WAMessageContent | undefined> {
-	  // Implement a way to retreive messages that were upserted from messages.upsert
-			// up to you
+// Register every listener before connect(), so no event is missed.
+sock.ev.on('creds.update', saveCreds)
 
-		// only if store is present
-		return proto.Message.create({ conversation: 'test' })
+let codeRequested = false
+let qrShown = false
+sock.ev.on('connection.update', async update => {
+	const { connection, qr, isNewLogin, loginFailure, passkeyRequired, receivedPendingNotifications } = update
+
+	if (qr && !phoneNumber) {
+		qrShown = true
+		qrcode.generate(qr, { small: true })
+	} else if (qr && phoneNumber && !codeRequested) {
+		// The first QR code says that WhatsApp is ready for a pairing code too.
+		codeRequested = true
+		try {
+			console.log('Pairing code:', await sock.requestPairingCode(phoneNumber))
+		} catch (err) {
+			codeRequested = false // try again with the next one
+			logger.error({ err }, 'WhatsApp refused the pairing code request')
+		}
+	}
+
+	if (isNewLogin) console.log('Linked. WhatsApp now restarts the connection.')
+	if (connection === 'open') console.log('Connected as', sock.user?.id)
+	if (receivedPendingNotifications) console.log('Caught up with everything that happened while offline.')
+	if (loginFailure) console.log(`WhatsApp refused the login: ${loginFailure.kind}`, loginFailure.expiresAt ?? '')
+	if (passkeyRequired) console.log('This account needs a passkey to link, which Baileys does not support yet.')
+})
+
+type Command = { help: string; run: (msg: WAMessage) => Promise<unknown> }
+
+const commands: Record<string, Command> = {
+	'!help': {
+		help: 'list the commands',
+		run: msg => reply(msg, { text: Object.entries(commands).map(([name, { help }]) => `${name}: ${help}`).join('\n') })
+	},
+	'!ping': { help: 'answer with pong', run: msg => reply(msg, { text: 'pong' }) },
+	'!react': { help: 'react to your message', run: msg => reply(msg, { react: { text: '👋', key: msg.key } }) },
+	'!poll': {
+		help: 'send a poll',
+		run: msg => reply(msg, { poll: { name: 'Lunch?', values: ['Pizza', 'Sushi', 'Salad'], selectableCount: 1 } })
+	},
+	'!status': {
+		help: 'show the state of the socket',
+		run: msg => reply(msg, { text: `${sock.status}, up ${Math.round(process.uptime())} s` })
+	},
+	'!reconnect': {
+		help: 'close the connection and open it again, on the same socket',
+		run: async () => {
+			await sock.disconnect()
+			await sock.connect()
+		}
+	},
+	'!history': {
+		help: 'ask the phone for 50 older messages of this chat',
+		run: msg => sock.fetchMessageHistory(50, msg.key, msg.messageTimestamp!)
+	},
+	'!resend': { help: 'ask the phone to send your message again', run: msg => sock.requestPlaceholderResend(msg.key) }
+}
+
+const reply = (msg: WAMessage, content: AnyMessageContent) => sock.sendMessage(msg.key.remoteJid!, content, { quoted: msg })
+
+sock.ev.on('messages.upsert', async ({ messages, type }) => {
+	if (type !== 'notify') return // older messages, and the ones this socket sent
+
+	for (const msg of messages) {
+		const jid = msg.key.remoteJid ?? undefined
+		if (!isPnUser(jid) && !isLidUser(jid) && !isJidGroup(jid)) continue // Status and channels
+		if (!msg.key.fromMe && !doReplies) continue
+
+		// removes wrappers, such as the one in chats with disappearing messages
+		const content = normalizeMessageContent(msg.message)
+		const text = content?.conversation ?? content?.extendedTextMessage?.text
+		const name = text?.trim().toLowerCase()
+		if (name === '!reconnect' && !msg.key.fromMe) continue
+		const command = name?.startsWith('!') ? commands[name] : undefined
+
+		// a failed command must not become an unhandled rejection, which would end the process
+		await command?.run(msg).catch(err => logger.error({ err, text }, 'command failed'))
+	}
+})
+
+// process() gets all events of a batch at once. Here it writes them to wa-logs.txt, to see what WhatsApp sends.
+sock.ev.process(events => {
+	for (const [event, data] of Object.entries(events)) {
+		const sensitive = event === 'creds.update' || event === 'connection.update'
+		logger.debug(sensitive ? { event } : { event, data }, 'event')
+	}
+})
+
+// Ctrl+C: close the connection, save the session, then exit.
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+	process.once(signal, async () => {
+		console.log('Closing.')
+		await sock.destroy()
+		await saveCreds()
+	})
+}
+
+try {
+	await sock.connect() // resolves when logged in, also when you had to scan a code first
+} catch (err) {
+	if (sock.status !== 'destroyed') {
+		logger.error({ err }, 'could not connect')
+		process.exitCode = 1
 	}
 }
 
-startSock()
+async function askPhoneNumber() {
+	const terminal = createInterface({ input: process.stdin, output: process.stdout })
+	const answer = await terminal.question('Phone number, with country code: ')
+	terminal.close()
+	return answer.replace(/\D/g, '')
+}
+
+function whyItStopped(statusCode: number | undefined) {
+	switch (statusCode) {
+		case DisconnectReason.loggedOut:
+			return `Logged out. Delete ${AUTH_FOLDER} and link again.`
+		case DisconnectReason.connectionReplaced:
+			return 'Another process uses this session. Stop it first.'
+		case DisconnectReason.forbidden:
+		case DisconnectReason.multideviceMismatch:
+			return 'WhatsApp refuses this session. Check the account on the phone.'
+		default:
+			return qrShown && !state.creds.me && statusCode === DisconnectReason.timedOut
+				? 'Nobody linked the account in time. Start again for a new code.'
+				: 'Closed for good.'
+	}
+}

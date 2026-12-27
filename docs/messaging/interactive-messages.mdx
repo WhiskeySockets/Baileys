@@ -1,17 +1,52 @@
 ---
-title: "Buttons and interactive messages"
-description: "Send buttons, lists, carousels and native flow messages, and read the replies."
+title: "Buttons and lists"
+description: "Send reply buttons, links, offers, carousels and lists, and read what people tapped."
 ---
 
-Baileys can send the button, list, carousel and native flow messages that WhatsApp clients render, and it turns the replies into plain data you can act on. This page shows each type, how Baileys handles client differences, the reply each type produces, and where each one renders.
+Buttons let people answer with a tap, open a link, call you or copy a code. Lists and carousels show several choices in one message. This page shows how to send each type and read the answer.
 
 <Warning>
-WhatsApp built interactive messages for business accounts, and individual clients enforce different rules on them. Quick replies, `cta_url`, `cta_call` and `list` messages render across Android, iPhone, WhatsApp Web, Windows and WhatsApp for Mac. Copy-code (`cta_copy`) buttons require per-device handling in 1:1 chats, which Baileys applies automatically by default. See [Where each type renders](#where-each-type-renders).
+WhatsApp built these messages for business accounts, and each app has its own rules for them. The types here show on Android, iPhone, WhatsApp Web, Windows and Mac, with a few gaps. See [Where each type renders](#where-each-type-renders).
 </Warning>
+
+## Reply buttons
+
+People tap one, and you get its `id`:
+
+<div className="wa-pictures">
+  <Frame caption="Reply buttons">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/reply-buttons/android-light.webp" alt="A question with a footer and two reply buttons" width="360" height="169" />
+        <img className="hidden dark:block" src="/images/messages/reply-buttons/android-dark.webp" alt="A question with a footer and two reply buttons" width="360" height="169" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/reply-buttons/web-light.webp" alt="A question with a footer and two reply buttons" width="440" height="187" />
+        <img className="hidden dark:block" src="/images/messages/reply-buttons/web-dark.webp" alt="A question with a footer and two reply buttons" width="440" height="187" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(jid, {
+	replyButtons: {
+		header: { title: 'Confirm' },
+		body: 'Continue with the order?',
+		footer: 'Shop',
+		buttons: [
+			{ id: 'yes', text: 'Yes' },
+			{ id: 'no', text: 'No' }
+		]
+	}
+})
+```
+
+The header can also be an image, video, document or location. The answer has `type: 'template'`, see [Read the reply](#read-the-reply).
 
 ## Native flow buttons
 
-`interactive` with `nativeFlow` sends an `interactiveMessage`. This is the format WhatsApp uses for current business messages.
+`replyButtons` is a shortcut. `interactive` with `nativeFlow` is the full form, and the one WhatsApp uses for current business messages:
 
 <div className="wa-pictures">
   <Frame caption="Quick replies">
@@ -44,7 +79,7 @@ await sock.sendMessage(jid, {
 })
 ```
 
-Call-to-action buttons open a link, start a call or copy a code. They do not send a reply.
+Other buttons open a link or start a call. They don't send you a reply:
 
 <div className="wa-pictures">
   <Frame caption="Link button">
@@ -87,7 +122,7 @@ await sock.sendMessage(jid, {
 })
 ```
 
-Keep either quick replies only (up to 10) or call-to-action buttons only (up to 3) in one message. Phone apps and WhatsApp for Mac still render mixed button sets, but WhatsApp Web refuses any message that mixes quick replies with call-to-action buttons or exceeds those limits. Baileys logs a warning when you do.
+Use only quick replies, up to 10, or only link, call and copy buttons, up to 3. WhatsApp Web refuses a message that mixes them or has more, and Baileys logs a warning. Phones and WhatsApp for Mac still show it.
 
 ### Open a page inside WhatsApp
 
@@ -108,12 +143,7 @@ WhatsApp decides whether to follow this, so make sure that the page also works i
 
 ### Copy-code buttons
 
-Recent consumer Android clients drop incoming 1:1 text-only `cta_copy` `interactiveMessage` payloads from non-enterprise senders (including WhatsApp Business app accounts), and iPhone hides unwrapped `cta_copy` `interactiveMessage` payloads altogether. WhatsApp Web, on the other hand, drops `<biz>` metadata when unwrapping `documentWithCaptionMessage` and does not render `limited_time_offer` cards in chat bubbles.
-
-By default (`copyButtonFormat: 'auto'`), Baileys resolves this automatically in 1:1 chats by patching each recipient device in the fan-out (phones are left out if the message has a [named flow](#orders-and-payments)) under `<native_flow v="9" name="mixed"/>`:
-
-- **Primary phones** (recipient and your own primary phone): a text-only `cta_copy` message goes out as a native `limited_time_offer` copy card (no media header required — renders and copies natively on consumer Android, Business Android and iPhone); a `cta_copy` message with header media (`image`, `video` or `document`) goes out wrapped in `documentWithCaptionMessage`.
-- **Linked devices** (such as WhatsApp Web and Windows): receive the unwrapped `interactiveMessage` with `cta_copy`, so one-click copying works for both normal and Business accounts.
+`cta_copy` copies a code with one tap:
 
 <div className="wa-pictures">
   <Frame caption="Copy-code button">
@@ -143,14 +173,9 @@ await sock.sendMessage(jid, {
 })
 ```
 
-Always include the code in the message body as well (for example, `Your code: SAVE10`) so recipients can read and copy it manually on any client. To add a title and an end date to the code, send an [offer button](#offer-buttons).
+Put the code in the text too, as here, so that people can read and copy it on any app. To give the code a title and an end date, send an [offer](#offer-buttons).
 
-You can override the automatic per-device strategy with `nativeFlow.copyButtonFormat`:
-
-- `'auto'` (default): per-device patching in 1:1 chats (`limited_time_offer` for text-only phones, `documentWithCaptionMessage` for media-header phones, unwrapped `cta_copy` for Web); unwrapped `interactiveMessage` in groups.
-- `'offer'`: sends a text-only `cta_copy` as a `limited_time_offer` copy card to every device (renders and copies on consumer Android, Business Android, iPhone and Mac; WhatsApp Web does not render offer cards).
-- `'wrapped'`: wraps the `interactiveMessage` in `documentWithCaptionMessage` for every device. This renders and copies on iPhone, WhatsApp for Mac, Business Android and (with header media) consumer Android, but WhatsApp Web cannot load wrapped native flow messages.
-- `'interactive'`: sends the unwrapped `interactiveMessage` untouched to every device (for verified Enterprise accounts or Web-only targets).
+Phones and WhatsApp Web need different forms of this button. In individual chats Baileys sends each device the one it can show. In groups everyone gets the same message. To choose the form yourself, see [Copy-code formats](/advanced/interactive-internals#copy-code-formats).
 
 ### Offer buttons
 
@@ -254,46 +279,6 @@ await sock.sendMessage(jid, {
 
 For a document header, pass `mimetype` and optionally `fileName` next to `document`. Location headers are ignored by WhatsApp Web (the buttons still render without a map).
 
-### Other native flows
-
-For any other native flow, such as `booking_confirmation` or `galaxy_message`, pass the button name and its parameters yourself. [Native flow names](#native-flow-names) lists the flows WhatsApp Web knows and what each needs to render.
-
-```typescript
-const button = { name: 'review_and_pay', buttonParamsJson: JSON.stringify(params) }
-// or
-const sameButton = { name: 'review_and_pay', params }
-```
-
-The typed `single_select` and `send_location` buttons still work, but iPhone and WhatsApp Web don't show them. Prefer [Lists](#lists) for a menu. To ask for a location, write it in a text message: [`requestLocation`](/messaging/sending-messages#location-message) doesn't show everywhere either.
-
-### Orders and payments
-
-[Payment buttons](/messaging/payment-buttons) shows how to send a Pix key, a boleto, a payment link or an order. This section is about the flow name.
-
-Baileys sends most buttons under the flow name `mixed`. Android drops a message that starts with `payment_info`, `review_and_pay`, `payment_reminder`, `payment_status` or `payment_method` under that name, so Baileys uses the name of the flow for these. Set `nativeFlow.bizMode` to choose the name yourself:
-
-```typescript
-await sock.sendMessage(jid, {
-	interactive: {
-		body: 'Your order',
-		nativeFlow: {
-			bizMode: 'merchant',
-			buttons: [{ name: 'review_and_pay', params }]
-		}
-	}
-})
-```
-
-| `bizMode` | The name in the stanza | WhatsApp Web uses it for |
-|---|---|---|
-| `'compat'` | `mixed` | Every other set of buttons |
-| `'merchant'` | An attribute, such as `<biz native_flow_name="order_details">` | Orders, order status, payment status and payment methods |
-| `'interactive'` | A nested `<native_flow>` node with the name of the flow | Pix codes, Pix keys and payment requests |
-
-The name comes from the first button, so put the payment button first. With `'merchant'` or `'interactive'`, `sendMessage` throws a `Boom` error with status 400 if the first button has no known flow, or if the buttons can't be in one message. With a named flow, phones don't get the automatic changes for [copy-code buttons](#copy-code-buttons). If you set `'merchant'` or `'interactive'` yourself, linked devices don't get them either. An explicit `copyButtonFormat` still applies. `'offer'` turns the copy button into a card, so `sendMessage` also throws if that button comes first, because it would name the flow. WhatsApp can refuse a named flow that the account may not use, so set `bizMode` only if the default doesn't work for you.
-
-The message itself does not say which `bizMode` you chose. Baileys remembers it while the sent message is in its cache for retries. A retry that takes the message from your `getMessage` uses the default name for its first button.
-
 ## Carousels
 
 A carousel is a horizontal row of cards. Each card needs an image or video header and its own buttons (including `quick_reply`, `cta_url` or `cta_copy`).
@@ -335,46 +320,11 @@ await sock.sendMessage(jid, {
 })
 ```
 
-Carousels render on Android, iPhone and WhatsApp Web, including `cta_copy` buttons inside cards. WhatsApp for Mac shows a placeholder ("This message can't be displayed here") because its carousel feature flag is off. Baileys always sends carousels unwrapped; wrapping a carousel breaks card rendering on iPhone.
-
-## Forms
-
-A form asks up to three steps of questions in the chat, with choices, pills and text fields. People send all answers back as one message. See [Forms](/messaging/forms) for every kind of step, how to read the answers, and a full example.
-
-<div className="wa-pictures">
-  <Frame caption="Form">
-    <Tabs>
-      <Tab title="Android">
-        <img className="block dark:hidden" src="/images/messages/form/android-light.webp" alt="A question with a Give feedback button" width="360" height="97" />
-        <img className="hidden dark:block" src="/images/messages/form/android-dark.webp" alt="A question with a Give feedback button" width="360" height="97" />
-      </Tab>
-      <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/form/web-light.webp" alt="A question with a Give feedback button" width="440" height="112" />
-        <img className="hidden dark:block" src="/images/messages/form/web-dark.webp" alt="A question with a Give feedback button" width="440" height="112" />
-      </Tab>
-    </Tabs>
-  </Frame>
-  <Frame caption="Open form">
-    <Tabs>
-      <Tab title="Android">
-        <img className="block dark:hidden" src="/images/messages/form/android-light-open.webp" alt="The first of three steps, a question with three answers to pick from" width="360" height="349" />
-        <img className="hidden dark:block" src="/images/messages/form/android-dark-open.webp" alt="The first of three steps, a question with three answers to pick from" width="360" height="349" />
-      </Tab>
-      <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/form/web-light-open.webp" alt="The first of three steps, a question with three answers to pick from" width="454" height="264" />
-        <img className="hidden dark:block" src="/images/messages/form/web-dark-open.webp" alt="The first of three steps, a question with three answers to pick from" width="454" height="264" />
-      </Tab>
-    </Tabs>
-  </Frame>
-</div>
+Carousels render on Android, iPhone and WhatsApp Web, including `cta_copy` buttons inside cards. WhatsApp for Mac shows a placeholder ("This message can't be displayed here") because its carousel feature flag is off.
 
 ## Lists
 
-`list` sends a single-select `listMessage`. The recipient opens it with the button and picks one row.
-
-<Warning>
-In Baileys 7.2.4, WhatsApp did not deliver lists sent with `type="single_select"`. Baileys sends every list with `type="product_list"` and no hosting attributes, which renders on consumer Android, Business Android, iPhone, WhatsApp Web and WhatsApp for Mac. Use `list` for menus instead of a `single_select` native flow.
-</Warning>
+A list holds more choices than buttons can. People open it with the button and pick one row:
 
 <div className="wa-pictures">
   <Frame caption="List">
@@ -423,53 +373,38 @@ await sock.sendMessage(jid, {
 })
 ```
 
-## Reply buttons
+Use `list` for menus, not a `single_select` button. Lists show in every app.
 
-`replyButtons` is a shorthand for native flow quick replies. Baileys sends it as an `interactiveMessage`, so it renders across every client.
+## Forms
+
+A form asks up to three steps of questions in the chat, with choices, pills and text fields. People send all answers back as one message. See [Forms](/messaging/forms) for every kind of step, how to read the answers, and a full example.
 
 <div className="wa-pictures">
-  <Frame caption="Reply buttons">
+  <Frame caption="Form">
     <Tabs>
       <Tab title="Android">
-        <img className="block dark:hidden" src="/images/messages/reply-buttons/android-light.webp" alt="A question with a footer and two reply buttons" width="360" height="169" />
-        <img className="hidden dark:block" src="/images/messages/reply-buttons/android-dark.webp" alt="A question with a footer and two reply buttons" width="360" height="169" />
+        <img className="block dark:hidden" src="/images/messages/form/android-light.webp" alt="A question with a Give feedback button" width="360" height="97" />
+        <img className="hidden dark:block" src="/images/messages/form/android-dark.webp" alt="A question with a Give feedback button" width="360" height="97" />
       </Tab>
       <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/reply-buttons/web-light.webp" alt="A question with a footer and two reply buttons" width="440" height="187" />
-        <img className="hidden dark:block" src="/images/messages/reply-buttons/web-dark.webp" alt="A question with a footer and two reply buttons" width="440" height="187" />
+        <img className="block dark:hidden" src="/images/messages/form/web-light.webp" alt="A question with a Give feedback button" width="440" height="112" />
+        <img className="hidden dark:block" src="/images/messages/form/web-dark.webp" alt="A question with a Give feedback button" width="440" height="112" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Open form">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/form/android-light-open.webp" alt="The first of three steps, a question with three answers to pick from" width="360" height="349" />
+        <img className="hidden dark:block" src="/images/messages/form/android-dark-open.webp" alt="The first of three steps, a question with three answers to pick from" width="360" height="349" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/form/web-light-open.webp" alt="The first of three steps, a question with three answers to pick from" width="454" height="264" />
+        <img className="hidden dark:block" src="/images/messages/form/web-dark-open.webp" alt="The first of three steps, a question with three answers to pick from" width="454" height="264" />
       </Tab>
     </Tabs>
   </Frame>
 </div>
-
-```typescript
-await sock.sendMessage(jid, {
-	replyButtons: {
-		header: { title: 'Confirm' },
-		body: 'Continue with the order?',
-		footer: 'Shop',
-		buttons: [
-			{ id: 'yes', text: 'Yes' },
-			{ id: 'no', text: 'No' }
-		]
-	}
-})
-```
-
-The header can also be an image, video, document or location.
-
-Taps on these buttons arrive as a `templateButtonReplyMessage`, like any native flow quick reply. `getInteractiveResponse` returns them with `type: 'template'` and the button's `id` and `text`.
-
-## Types that don't show everywhere
-
-Baileys still sends these, but some or all apps don't show them when they come from a linked device:
-
-- **`template` (`templateMessage`)**: WhatsApp only shows templates that its server marks with an `<hsm>` node, which it adds for official WhatsApp Business API senders. Prefer `interactive` or `replyButtons`.
-- **`single_select` and `send_location` buttons**: WhatsApp Web asks the user to open the phone, and iPhone hides them. Prefer `list` for menus, and ask for a location in a text message.
-
-Raw `buttonsMessage` content is rejected with a 400 error, as in 7.2.4, and the deprecated `buildButtonsMessage` and `buildReplyButtons` helpers always throw. Use `replyButtons` or `interactive` instead.
-
-Receiving and parsing replies to all of these types remains supported in `getInteractiveResponse`.
 
 ## Read the reply
 
@@ -532,7 +467,7 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 | List row | `listResponseMessage` | `list` |
 | Flow, form or `single_select` on the phone | `interactiveResponseMessage` | `native_flow` |
 
-For `native_flow` replies, `params` holds the parsed `paramsJson` and `id` holds `params.id` when it is a string. Replies to a [form](#forms) also have `answers`.
+For `native_flow` replies, `params` holds the parsed `paramsJson` and `id` holds `params.id` when it is a string. Replies to a [form](/messaging/forms) also have `answers`.
 
 ## Send a reply
 
@@ -591,64 +526,18 @@ WhatsApp Desktop for Windows runs WhatsApp Web and shares its behavior. WhatsApp
 | Raw `buttonsMessage` | Rejected (400) | Rejected (400) | Rejected (400) | Rejected (400) | Rejected (400) |
 | Replies (all types) | Renders | Renders | Renders | Renders | Renders |
 
-## Wire details
+## Types that don't show everywhere
 
-`sendMessage` adds the `<biz>` node WhatsApp expects next to these messages, and decides it in one place, `getBizNodeForMessage`. Without it, WhatsApp Web drops lists and ignores native flow buttons:
+Baileys still sends these, but some or all apps don't show them when they come from a linked device:
 
-- native flow, carousel and `replyButtons`: `<biz><interactive type="native_flow" v="1"><native_flow v="9" name="mixed"/></interactive></biz>`
-- a [form](#forms), native flow with `bizMode: 'interactive'`, and by default when the first button is `payment_info`, `review_and_pay`, `payment_reminder`, `payment_status` or `payment_method`: the same nested nodes, with the name of the flow and without `v` on `<native_flow>`
-- native flow with `bizMode: 'merchant'`: only `<biz native_flow_name="…"/>`
-- list: `<biz><list type="product_list" v="2"/></biz>`, for single-select lists too. The server does not deliver a list sent with `type="single_select"` (and returns error 405 from Business accounts).
+- **`template` (`templateMessage`)**: WhatsApp only shows templates that its server marks with an `<hsm>` node, which it adds for official WhatsApp Business API senders. Prefer `interactive` or `replyButtons`.
+- **`single_select` and `send_location` buttons**: WhatsApp Web asks the user to open the phone, and iPhone hides them. Prefer `list` for menus, and ask for a location in a text message.
 
-The `<native_flow>` name on an `interactiveMessage` is `mixed` unless it is a form, the message starts with one of those five buttons, or you set [`bizMode`](#orders-and-payments). WhatsApp Web accepts `mixed` for any set of buttons and still checks each flow from the buttons themselves, and the server accepts `mixed` from both normal and Business accounts. With the name `mixed`, the `<native_flow>` node also carries `v="9"`, without which recipients accept the message and show no buttons.
+Raw `buttonsMessage` content is rejected with a 400 error, as in 7.2.4, and the deprecated `buildButtonsMessage` and `buildReplyButtons` helpers always throw. Use `replyButtons` or `interactive` instead.
 
-In default `'auto'` mode, 1:1 sends and 1:1 retry resends run `patchInteractiveMessageForDevice` per device under the same `<native_flow v="9" name="mixed"/>` stanza: primary phones (`device === 0`) receive a text-only `cta_copy` as an offer button (`limited_time_offer`, or wrapped in `documentWithCaptionMessage` when header media is attached), while linked devices (`device > 0`, e.g. WhatsApp Web, which does not render offer buttons natively in chat bubbles) receive an unwrapped `interactiveMessage` with a native `cta_copy` or `cta_url` button. Whenever the linked-device copy carries a `cta_copy` button, Baileys strips `limited_time_offer` from `messageParamsJson` (preserving any other keys) so linked devices receive a plain `interactiveMessage` without mixing an offer card and `cta_copy`; link-only offers and offers paired with `quick_reply` keep the offer card and fall back to `cta_url` or body text so no code or URL is lost. When both `copyCode` and `url` are set on `limitedTimeOffer`, `url` is ignored (phones and linked devices both prioritize `copyCode`). With a [named flow](#orders-and-payments), the stanza carries that name instead of `mixed` and phones get the message unchanged. Custom `patchMessageBeforeSending` hooks that return a per-recipient array override this automatic patching.
+Receiving and parsing replies to all of these types remains supported in `getInteractiveResponse`.
 
-Baileys never adds the hosting attributes (`actual_actors`, `host_storage`, `privacy_mode_ts`) or `<quality_control>`. WhatsApp Web adds those attributes only when the recipient is a business hosted by Meta, and recipients display a Meta-hosted business notice when they are present.
+## Related
 
-Native flow replies carry `native_flow_name` on the `<enc>` node. Baileys sets `messageVersion: 1` on native flow and carousel payloads, because WhatsApp Web shows nothing without it.
-
-If you build the proto yourself and send it with `relayMessage`, add the node with `getBizNodeForMessage`:
-
-```typescript
-import { getBizNodeForMessage } from 'baileys'
-
-const bizNode = getBizNodeForMessage(content)
-await sock.relayMessage(jid, content, {
-	additionalNodes: bizNode ? [bizNode] : []
-})
-```
-
-### Native flow names
-
-These are the button names WhatsApp Web maps to a flow, with the flow WhatsApp Web works out from each one and the condition WhatsApp Web checks before it renders the message. A flow marked "first only" can be the first button, but not a later one.
-
-| Button name | Flow | WhatsApp Web renders it when |
-|---|---|---|
-| `quick_reply` | `quick_reply` | Always |
-| `cta_url`, `cta_call`, `cta_copy` | same as the button | Always |
-| `cta_catalog`, `catalog_message` | same as the button | Always |
-| `galaxy_message` | `galaxy_message` | The client supports the flow |
-| `review_and_pay` | `order_details` | The parameters hold an order (first only) |
-| `payment_info` | `payment_info` | The parameters hold an order (first only) |
-| `review_order`, `order_status` | `order_status` | The parameters hold an order status |
-| `payment_status`, `payment_method` | same as the button | The parameters hold a payment status (first only) |
-| `payment_reminder` | `payment_reminder` | The parameters hold a payment reminder |
-| `booking_confirmation`, `booking_status` | `booking_confirmation` | The parameters hold a booking |
-| `payment_request` | `payment_request` | The parameters hold a payment request |
-| `offer_payment_account` | `offer_payment_account` | Pix key offers are turned on and the parameters hold one (first only) |
-| `br_payment_state` | `br_payment_state` | Brazil payment updates are turned on (first only) |
-| `open_webview` | `message_with_link` | Link messages are turned on and the button has parameters (first only) |
-| `message_with_link_status` | `message_with_link_status` | Link messages are turned on (first only) |
-| `api_signup` | `api_signup` | The parameters hold a signup prompt |
-| `inapp_signup` | `inapp_signup` | In-app signup is turned on and the parameters hold a confirmation |
-| `cta_app` | `cta_app` | App buttons are turned on |
-| `form_message` | `form_message` | Forms are not switched off and the parameters hold a form |
-| `call_permission_request` | `call_permission_request` | Call permission requests are turned on (first only) |
-
-WhatsApp Web maps no flow for other names:
-
-- `single_select` and `send_location` are not mapped on WhatsApp Web (asks the user to open the phone) and do not render on iPhone.
-- `address_message` is a real flow: WhatsApp Web reads an `address_message` reply, but does not map the button to a flow and asks the user to open the phone.
-- `cta_reminder` and `cta_cancel_reminder` do not appear in the WhatsApp Web client; WhatsApp Web asks the user to open the phone.
-- `menu_options` and `a2ui_reply_action` are flow names WhatsApp Web knows, but no button maps to them and WhatsApp Web never renders them.
+- [Forms](/messaging/forms) and [payment buttons](/messaging/payment-buttons)
+- [Interactive message internals](/advanced/interactive-internals): other native flows, their names, and what goes over the wire
