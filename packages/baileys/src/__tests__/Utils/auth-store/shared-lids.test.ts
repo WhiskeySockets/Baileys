@@ -159,7 +159,9 @@ describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 		const dave = await openAccount(failing, '444')
 		await dave.close()
 		const again = await openAccount(failing, '111')
-		await again.keys.set({ session: { '333.0': SESSION }, 'lid-mapping': { '333': '9333' } })
+		await again.keys.set({ session: { '333.0': SESSION } })
+		// A different store learns the LID, so a background move here cannot finish before the failing close.
+		await (await openAccount(store, '666')).keys.set({ 'lid-mapping': { '333': '9333' } })
 		const carol = await openAccount(failing, '555')
 		isBroken = true
 		const closing = failing.close()

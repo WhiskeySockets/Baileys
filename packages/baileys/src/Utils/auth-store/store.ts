@@ -60,6 +60,7 @@ type Handle = {
 	failure?: unknown
 	/** Runs after everything that was started before. */
 	inOrder<T>(work: () => Promise<T>): Promise<T>
+	upsert(write: (sql: Sql) => Promise<boolean>): Promise<boolean>
 }
 
 /** In the row instead of a token when an account was closed with everything saved, or never opened. */
@@ -92,13 +93,74 @@ const findRow = async (sql: Sql, id: string): Promise<AccountRow | undefined> =>
 const readDevice = async (sql: Sql, jid: string) =>
 	(await sql.all('SELECT * FROM whatsmeow_device WHERE jid = ?', [jid]))[0]
 
-const makeQueue = () => {
+type Upsert = {
+	write: (sql: Sql) => Promise<boolean>
+	saved?: boolean
+	failure?: { error: unknown }
+}
+
+/** Each statement checks its own owner. Only report success once the whole transaction has committed. */
+const saveTogether = async (db: SqlDatabase, changes: Upsert[]) => {
+	const first = changes[0]!
+	if (changes.length === 1) {
+		first.saved = await db.autocommit(first.write)
+		return
+	}
+
+	let executing: Upsert | undefined
+	try {
+		await db.transaction(async sql => {
+			for (const change of changes) {
+				executing = change
+				change.saved = await change.write(sql)
+				executing = undefined
+			}
+		})
+	} catch (error) {
+		// On a failed statement the transaction was rolled back. Never replay an uncertain COMMIT.
+		if (!executing) throw error
+		executing.failure = { error }
+		for (const change of changes) {
+			if (change === executing) continue
+			try {
+				change.saved = await db.autocommit(change.write)
+			} catch (error) {
+				change.failure = { error }
+			}
+		}
+	}
+}
+
+const makeQueue = (db: SqlDatabase) => {
 	let last: Promise<unknown> = Promise.resolve()
+	let pending: { changes: Upsert[]; done: Promise<void> } | undefined
+	const inOrder = <T>(work: () => Promise<T>): Promise<T> => {
+		pending = undefined
+		const result = last.then(work)
+		last = result.catch(() => {})
+		return result
+	}
+
 	return {
-		inOrder: <T>(work: () => Promise<T>): Promise<T> => {
-			const result = last.then(work)
-			last = result.catch(() => {})
-			return result
+		inOrder,
+		// Encryption for the other devices of a message finishes in separate promise callbacks.
+		// Collect those until the microtasks drain. An intervening read cuts the batch.
+		upsert: async (write: Upsert['write']) => {
+			if (!pending) {
+				const changes: Upsert[] = []
+				const done = inOrder(async () => {
+					await new Promise<void>(resolve => process.nextTick(resolve))
+					if (pending?.changes === changes) pending = undefined
+					return saveTogether(db, changes)
+				})
+				pending = { changes, done }
+			}
+
+			const change: Upsert = { write }
+			pending.changes.push(change)
+			await pending.done
+			if (change.failure) throw change.failure.error
+			return change.saved === true
 		}
 	}
 }
@@ -129,6 +191,8 @@ const forgetOwnSenderKeys = async (sql: Sql, { jid, lid }: Pick<KeyOwner, 'jid' 
 export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<AuthStore> => {
 	const { hasKyberState } = await prepareSchema(db)
 	const opening = makeLockManager()
+	// One file has one writer. On Postgres let different accounts use separate connections.
+	const sqliteQueue = db.dialect === 'sqlite' ? makeQueue(db) : undefined
 	/** The handles that can write, by the ID of the row. */
 	const open = new Map<string, Handle>()
 	/** Those that may still have to be made ready for whatsmeow. */
@@ -309,32 +373,32 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			if (!save) return
 			// The credentials may not have been saved since pairing, and every key belongs to a saved device.
 			const text = handle.jid === jid ? undefined : encodeCreds(creds)
-			await handle.inOrder(async () => {
-				try {
-					const { owned } = save
-					if (owned && text === undefined && !claim?.mustReset) {
-						if (!(await db.autocommit(sql => owned(sql, handle.id, handle.token)))) {
-							const error = replacedError('This account was opened elsewhere or deleted')
-							refuse(handle, error)
-							throw error
-						}
-					} else {
+			const { owned } = save
+			try {
+				if (owned && text === undefined && !claim?.mustReset) {
+					if (!(await handle.upsert(sql => owned(sql, handle.id, handle.token)))) {
+						const error = replacedError('This account was opened elsewhere or deleted')
+						refuse(handle, error)
+						throw error
+					}
+				} else {
+					await handle.inOrder(async () => {
 						await change(handle, async (sql, row) => {
 							if (text !== undefined && row.jid !== jid)
 								await saveAccount(sql, row.id, row.next_pre_key_id, creds, text)
 							await reset(sql)
 							await save(sql)
 						})
-					}
-				} catch (error) {
-					handle.hasLostChanges = true
-					throw error
-				}
 
-				if (claim) claim.mustReset = false
-				handle.jid = jid
-				handle.owner = owner
-			})
+						if (claim) claim.mustReset = false
+						handle.jid = jid
+						handle.owner = owner
+					})
+				}
+			} catch (error) {
+				handle.hasLostChanges = true
+				throw error
+			}
 			for (const [pn, lid] of Object.entries(lids ?? {})) {
 				if (!lid || pn.endsWith('_reverse')) continue
 				for (const { layout } of open.values()) if (layout.sessions.has(pn)) layout.onLid?.(pn, lid)
@@ -500,7 +564,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 					})
 					const handle: Handle = {
 						...loaded,
-						...makeQueue(),
+						...(sqliteQueue ?? makeQueue(db)),
 						token: token ?? '',
 						isReadOnly: readOnly,
 						claim: { mustReset: false }
