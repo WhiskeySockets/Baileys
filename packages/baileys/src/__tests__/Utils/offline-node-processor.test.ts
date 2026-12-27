@@ -234,6 +234,15 @@ describe('makeOfflineNodeProcessor', () => {
 	})
 
 	describe('batch yielding', () => {
+		// the time limit of a turn would add breaks on a busy computer
+		beforeEach(() => {
+			jest.spyOn(performance, 'now').mockReturnValue(0)
+		})
+
+		afterEach(() => {
+			jest.restoreAllMocks()
+		})
+
 		it('should yield to event loop after batchSize nodes', async () => {
 			const handler = jest.fn<(node: BinaryNode) => Promise<void>>().mockResolvedValue(undefined)
 			const batchSize = 3
