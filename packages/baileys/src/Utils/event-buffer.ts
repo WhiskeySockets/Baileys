@@ -14,6 +14,7 @@ import type {
 	WAMessageKey
 } from '../Types'
 import { WAMessageStatus } from '../Types'
+import { outsideTransactions } from './async-context'
 import { getKeyAuthor, toNumber, trimUndefined, unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
 import {
@@ -133,6 +134,7 @@ type BaileysBufferableEventEmitter = BaileysEventEmitter & {
  */
 export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter => {
 	const ev = new EventEmitter()
+	const emitNow = (map: Record<string, unknown>) => outsideTransactions(() => ev.emit('event', map))
 	const historyCache = new Set<string>()
 
 	let data = makeBufferData()
@@ -244,10 +246,10 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		recoveredMessages = new Map()
 
 		if (Object.keys(consolidatedData).length) {
-			ev.emit('event', consolidatedData)
+			emitNow(consolidatedData)
 		}
 
-		for (const update of pendingSingleEvents) ev.emit('event', update)
+		for (const update of pendingSingleEvents) emitNow(update)
 
 		logger.trace({ conditionalChatUpdatesLeft }, 'released buffered events')
 
@@ -298,7 +300,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					delete data.historySets.messages[key]
 				}
 
-				return ev.emit('event', { [event]: evData })
+				return emitNow({ [event]: evData })
 			}
 
 			// Check if this is a messages.upsert with a different type than what's buffered
@@ -311,7 +313,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 						const bufferedType = existingUpserts[0]!.type
 						logger.debug({ bufferedType, newType: type }, 'messages.upsert type mismatch, emitting buffered messages')
 						// Emit the buffered messages with their correct type
-						ev.emit('event', {
+						emitNow({
 							'messages.upsert': {
 								messages: existingUpserts.map(m => m.message),
 								type: bufferedType
@@ -398,7 +400,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 				return true
 			}
 
-			return ev.emit('event', { [event]: evData })
+			return emitNow({ [event]: evData })
 		},
 		isBuffering() {
 			return isBuffering

@@ -60,6 +60,8 @@ type Handle = {
 
 const replacedError = (reason: string) => new Boom(reason, { statusCode: DisconnectReason.connectionReplaced })
 
+const storeClosedError = () => new Error('This auth store is closed')
+
 const readOnlyError = () => new Error('This account was opened with `readOnly`, so nothing can be saved')
 
 const assertAccountId = (id: string) => {
@@ -109,11 +111,14 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 	const opening = makeLockManager()
 	/** The handles that can write, by the ID of the row. */
 	const open = new Map<string, Handle>()
+	/** Those that may still have to be made ready for whatsmeow. */
 	const handles = new Set<Handle>()
+	const openings = new Set<Promise<unknown>>()
 	let isStoreClosed = false
+	let closing: Promise<void> | undefined
 
 	const assertStoreOpen = () => {
-		if (isStoreClosed) throw new Error('This auth store is closed')
+		if (isStoreClosed) throw storeClosedError()
 	}
 
 	/** Tells the socket that it must not go on, once. */
@@ -325,7 +330,7 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 			},
 			claim: onReplaced => {
 				const before = handle.claim
-				const error = handle.closed ?? before.error
+				const error = handle.closed ?? before.error ?? (isStoreClosed ? storeClosedError() : undefined)
 				if (error) {
 					// the socket is still being made, so it can't close yet
 					queueMicrotask(() => onReplaced(error))
@@ -384,14 +389,28 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 			layout.senderKeys.clear()
 		})
 
+	const closeAll = async () => {
+		// Whoever takes over an account has to hear of it, so what has begun is finished.
+		await Promise.allSettled(openings)
+		// Any account can still be saving a LID that all others need.
+		await Promise.all([...handles].map(handle => handle.inOrder(async () => {})))
+		const left = await Promise.allSettled([...handles].map(leave))
+		await db.close()
+		for (const result of left) if (result.status === 'rejected') throw result.reason
+	}
+
 	return {
 		account: async (id, { readOnly = false } = {}): Promise<WhatsmeowAuthState> => {
 			assertAccountId(id)
 			assertStoreOpen()
-			return opening.withLock({ namespace: 'account', id }, async () => {
+			const opened = opening.withLock({ namespace: 'account', id }, async () => {
 				const token = readOnly ? undefined : randomUUID()
-				const loaded = await db[readOnly ? 'read' : 'transaction'](sql => load(sql, id, token))
-				assertStoreOpen()
+				const loaded = await db[readOnly ? 'read' : 'transaction'](async sql => {
+					const result = await load(sql, id, token)
+					// takes nothing from anyone if the store was closed meanwhile
+					assertStoreOpen()
+					return result
+				})
 				const handle: Handle = {
 					...loaded,
 					...makeQueue(),
@@ -411,12 +430,18 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 					saveCreds: () => saveCreds(handle),
 					close: async () => {
 						handle.closed ??= new Error('This auth state is closed')
-						handles.delete(handle)
 						if (open.get(handle.id) === handle) open.delete(handle.id)
 						await leave(handle)
+						handles.delete(handle)
 					}
 				}
 			})
+			openings.add(opened)
+			try {
+				return await opened
+			} finally {
+				openings.delete(opened)
+			}
 		},
 		listAccounts: async () => {
 			assertStoreOpen()
@@ -447,11 +472,8 @@ export const makeWhatsmeowAuthStore = async (db: SqlDatabase, logger: ILogger): 
 			return deleted !== undefined
 		},
 		close: async () => {
-			if (isStoreClosed) return
 			isStoreClosed = true
-			const left = await Promise.allSettled([...handles].map(leave))
-			await db.close()
-			for (const result of left) if (result.status === 'rejected') throw result.reason
+			await (closing ??= closeAll())
 		}
 	}
 }

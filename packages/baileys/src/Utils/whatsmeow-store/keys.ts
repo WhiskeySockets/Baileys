@@ -860,12 +860,12 @@ const lidMapping: KeyTable<'lid-mapping'> = {
 		const paired = new Set(pairs.values())
 		const onlyReverse = [...pnOf].filter(([lid, pn]) => !pairs.has(lid) && !paired.has(pn))
 		/**
-		 * Whether a stored row has to go. Another account can have given the LID to someone else since the caller read it, so
-		 * next to new pairs, only a row whose both halves are in the changes goes.
+		 * Whether a stored row has to go. Another account can have saved other pairs since the caller read them. So next to
+		 * new pairs only the rows that they replace go, and what else the caller wants to remove is left alone.
 		 */
 		const isOutdated = ({ lid, pn }: { lid: string; pn: string }) => {
 			if (pairs.has(lid) || paired.has(pn)) return pairs.get(lid) !== pn
-			return !pairs.size || (removedLids.includes(lid) && removedPns.includes(pn))
+			return !pairs.size
 		}
 
 		const byLid = ([a]: [string, string], [b]: [string, string]) => (a < b ? -1 : 1)

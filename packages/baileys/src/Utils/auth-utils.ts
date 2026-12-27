@@ -1,5 +1,4 @@
 import { Boom } from '@hapi/boom'
-import { AsyncLocalStorage } from 'async_hooks'
 import { randomBytes, randomUUID } from 'crypto'
 import { DEFAULT_CACHE_TTLS } from '../Defaults'
 import {
@@ -15,7 +14,7 @@ import {
 	type TransactionCapabilityOptions,
 	type TransactionScope
 } from '../Types'
-import { runOutsideContext } from './async-context'
+import { runOutsideContext, sharedTxStorage } from './async-context'
 import { Curve, signedKeyPair } from './crypto'
 import { delay, generateRegistrationId } from './generics'
 import { type LockRef, makeLockManager } from './lock-manager'
@@ -335,15 +334,6 @@ const createStoreWatchdog = (logger: ILogger) => {
 }
 
 /**
- * A single AsyncLocalStorage shared by all stores, holding each store's transaction
- * context keyed by store. On Node versions where AsyncLocalStorage is built on
- * async_hooks, an instance that has run once stays registered for the life of
- * the process, so creating one per socket made every later async operation
- * pay for every socket ever created.
- */
-const sharedTxStorage = new AsyncLocalStorage<Map<object, TransactionContext>>()
-
-/**
  * Adds transactions to a key store. Changes made inside one are saved with a single `set()` at the end, and another
  * transaction of the same kind on the same records waits. Whether a failed save can leave some of the changes behind
  * depends on the store. The socket does this for you.
@@ -361,7 +351,7 @@ export const addTransactionCapability = (
 	// key into the shared transaction storage; contexts of other stores stay invisible here
 	const owner = {}
 	const txStorage = {
-		getStore: () => sharedTxStorage.getStore()?.get(owner),
+		getStore: () => sharedTxStorage.getStore()?.get(owner) as TransactionContext | undefined,
 		run: <T>(ctx: TransactionContext, work: () => Promise<T>) => {
 			const contexts = new Map(sharedTxStorage.getStore())
 			contexts.set(owner, ctx)

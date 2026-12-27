@@ -209,6 +209,57 @@ describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 		expect(await pairs()).toEqual([['7222', '222']])
 	})
 
+	it('stay when another account saved them while this one was saving its own', async () => {
+		const other: { save?: () => Promise<void> } = {}
+		const alice = await openAccount(store, '111', keys => ({
+			...keys,
+			set: async data => {
+				await other.save?.()
+				await keys.set(data)
+			}
+		}))
+		const dave = await openAccount(store, '444')
+		const pair = (pn: string, lid: string) => ({ pn: `${pn}@s.whatsapp.net`, lid: `${lid}@lid` })
+		await alice.repository.lidMapping.storeLIDPNMappings([pair('222', '9222'), pair('333', '9333')])
+		other.save = () => dave.repository.lidMapping.storeLIDPNMappings([pair('333', '9222')])
+		await alice.repository.lidMapping.storeLIDPNMappings([pair('222', '9333')])
+		expect(await database.query('SELECT lid, pn FROM whatsmeow_lid_map ORDER BY lid')).toEqual([
+			{ lid: '9222', pn: '333' },
+			{ lid: '9333', pn: '222' }
+		])
+	})
+
+	it('are not saved inside a transaction of someone else, which can still fail', async () => {
+		const alice = await openAccount(store, '111')
+		const { bob } = await startChat(alice)
+		const { lidMapping } = alice.repository
+		await expect(alice.keys.transaction(() => lidMapping.storeLIDPNMappings([BOB]), 'app')).rejects.toThrow(
+			'inside a key store transaction'
+		)
+		expect(await lidMapping.getLIDForPN(BOB.pn)).toBeNull()
+		await lidMapping.storeLIDPNMappings([BOB])
+		expect(await alice.decrypt(BOB.lid, await bob.encrypt(ALICE, 'three'))).toBe('three')
+	})
+
+	it('of one account are in place for all others when the store closes at once', async () => {
+		const alice = await openAccount(store, '111')
+		await startChat(alice)
+		const { state, saveCreds } = await store.account('444')
+		pair(state.creds, '444:5@s.whatsapp.net', '9444:5@lid')
+		await Promise.all([saveCreds(), state.keys.set({ 'lid-mapping': { '222': '9222' } }), store.close()])
+		expect(await underPhoneNumbers(database)).toEqual([])
+	})
+
+	it('are in place when an account and its store close at the same time', async () => {
+		const alice = await openAccount(store, '111')
+		await startChat(alice)
+		await alice.keys.set({ 'lid-mapping': { '222': '9222' } })
+		const closings = [alice.close(), store.close(), store.close()]
+		await closings[2]
+		expect(await underPhoneNumbers(database)).toEqual([])
+		await Promise.all(closings)
+	})
+
 	it.each(['this account', 'another account'])(
 		'that %s saves while messages are handled lose no progress',
 		async learner => {
@@ -438,6 +489,59 @@ if (postgres.length) {
 				{ lid: '8222', pn: '222' },
 				{ lid: '9333', pn: '333' }
 			])
+		})
+
+		it('are in place when the store closes just before they are saved', async () => {
+			const alice = await openAccount(store, '111')
+			await startChat(alice)
+			const { keys } = await openAccount(store, '555')
+			let release = () => {}
+
+			const paused = new Promise<void>(resolve => {
+				onStatement = async sql => {
+					if (sql !== 'COMMIT') return
+					onStatement = undefined
+					const gate = new Promise<void>(open => (release = open))
+					resolve()
+					await gate
+				}
+			})
+			const saving = keys.set({ 'lid-mapping': { '222': '9222' } })
+			await paused
+			const closing = store.close()
+			await new Promise(resolve => setTimeout(resolve, 50))
+			release()
+			await Promise.all([saving, closing])
+			expect(await underPhoneNumbers(database)).toEqual([])
+		})
+
+		it('and accounts are left alone by a store that closes while it opens one', async () => {
+			const alice = await openAccount(other, '111')
+			let closing: Promise<void> | undefined
+			onStatement = async sql => {
+				if (sql.startsWith('UPDATE baileys_sql_accounts SET owner')) closing ??= store.close()
+			}
+
+			await expect(store.account('111')).rejects.toThrow('closed')
+			await closing
+			await alice.keys.set({ 'device-list': { '1': ['0'] } })
+		})
+
+		it('and a closed store do not end before an account that has just been taken over is there', async () => {
+			await openAccount(store, '111')
+			let closing: Promise<void> | undefined
+			const order: string[] = []
+			onStatement = async sql => {
+				if (sql !== 'COMMIT' || closing) return
+				closing = store.close().then(() => void order.push('closed'))
+				await new Promise(resolve => setTimeout(resolve, 50))
+			}
+
+			const { state } = await store.account('111')
+			order.push('opened')
+			await closing
+			expect(order).toEqual(['opened', 'closed'])
+			await expect(state.keys.get('session', ['1.0'])).rejects.toThrow('closed')
 		})
 
 		it('are replaced when they differ from the ones that are saved last', async () => {

@@ -370,6 +370,10 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 				await expect(call()).rejects.toThrow('closed')
 			}
 
+			const onReplaced = jest.fn()
+			state.keys.claim!(onReplaced)
+			await Promise.resolve()
+			expect(onReplaced).toHaveBeenCalledWith(expect.objectContaining({ message: 'This auth store is closed' }))
 			expect(await current.database.query('SELECT id FROM baileys_sql_keys')).toEqual([{ id: '1' }])
 		})
 

@@ -43,6 +43,10 @@ export class LIDMappingStore {
 
 	async storeLIDPNMappings(pairs: LIDMapping[], options?: { emit?: boolean }): Promise<void> {
 		if (pairs.length === 0) return
+		// The pairs would be used from here on, even if the transaction fails. Then nobody else would find the sessions.
+		if (this.keys.whatsmeowLayout && this.keys.isInTransaction()) {
+			throw new Error('With this auth store, LIDs cannot be saved inside a key store transaction')
+		}
 
 		const validatedPairs: Array<{ pnUser: string; lidUser: string; pnServer: string; lidServer: string }> = []
 		for (const { lid, pn } of pairs) {
