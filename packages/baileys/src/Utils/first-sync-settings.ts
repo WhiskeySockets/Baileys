@@ -1,7 +1,7 @@
 import type { BufferedEventData, Chat, ChatUpdate, CoreEventSink } from '../Types'
 import { toNumber } from './generics'
 
-/** Chats beyond this many are not remembered. */
+/** Chats beyond this many are not remembered, their settings are left to the event buffer. */
 const MAX_CHATS = 10_000
 
 type MessageTimes = { lastReceived: number; lastLive: number }
@@ -44,14 +44,14 @@ const omit = (update: ChatUpdate, ...fields: (keyof ChatUpdate)[]) => {
  * Settings come in the order they were made, live ones too, because a collection is synced and changed one at a time.
  * Only messages can be newer than a setting that comes after them.
  */
-export const startFirstSync = (ev: CoreEventSink): FirstSync => {
+export const startFirstSync = (ev: CoreEventSink, maxChats = MAX_CHATS): FirstSync => {
 	const waiting = new Map<string, ChatUpdate[]>()
 	// only needed while settings still come
 	let chats: Map<string, KnownChat> | undefined = new Map()
 
 	const remember = (id: string, state: KnownChat['state'], lastReceived = 0, lastLive = 0) => {
 		const known = chats?.get(id)
-		if (!chats || (!known && chats.size >= MAX_CHATS)) return
+		if (!chats || (!known && chats.size >= maxChats)) return
 		chats.set(id, {
 			state: known && state === 'expected' ? known.state : state,
 			lastReceived: Math.max(known?.lastReceived || 0, lastReceived),
@@ -64,8 +64,15 @@ export const startFirstSync = (ev: CoreEventSink): FirstSync => {
 	const addSetting = (setting: ChatUpdate) => {
 		const known = chats?.get(setting.id!)
 		if (known?.state === 'deleted' || (known && !isDue(setting, known))) return
-		if (known?.state === 'there') send(setting)
-		else waiting.set(setting.id!, [...(waiting.get(setting.id!) ?? []), setting])
+		if (known?.state === 'there') {
+			send(setting)
+		} else if (!known && chats && chats.size >= maxChats) {
+			// its chat may have been sent already, so nothing here would release the setting
+			ev.emit('chats.update', [setting])
+		} else {
+			remember(setting.id!, 'expected')
+			waiting.set(setting.id!, [...(waiting.get(setting.id!) ?? []), setting])
+		}
 	}
 
 	const addChats = (added: Chat[]) => {
@@ -101,7 +108,8 @@ export const startFirstSync = (ev: CoreEventSink): FirstSync => {
 			settings.push({ ...live, ...values, id })
 		}
 
-		waiting.set(id!, settings)
+		if (settings.length) waiting.set(id!, settings)
+		else waiting.delete(id!)
 	}
 
 	const emit = (event: string, data: unknown) => {

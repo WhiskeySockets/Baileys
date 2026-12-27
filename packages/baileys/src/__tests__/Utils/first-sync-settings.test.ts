@@ -14,9 +14,9 @@ const addUnread = (count: number, added?: number | null) =>
 	(added ?? 0) > 0 ? Math.max(count, 0) + added! : added || 0
 
 /** an app that keeps the chats it gets */
-const makeApp = () => {
+const makeApp = (maxChats?: number) => {
 	const ev = makeEventBuffer(logger)
-	const sync = startFirstSync(ev)
+	const sync = startFirstSync(ev, maxChats)
 	const chats: Record<string, Partial<Chat>> = {}
 	const strays: string[] = []
 	const events: Partial<ChatUpdate>[][] = []
@@ -426,12 +426,47 @@ describe('settings of the first sync', () => {
 		expect(app.events).toHaveLength(2)
 	})
 
+	describe('with more chats than are remembered', () => {
+		beforeEach(() => {
+			app.ev.destroy()
+			app = makeApp(1)
+			app.ev.buffer()
+		})
+
+		it('are left to the event buffer', () => {
+			app.history({ id: OTHER }, { id: CHAT, lastMessageRecvTimestamp: 30 })
+			app.mute(OTHER, 8)
+			app.mute(CHAT, 7)
+			app.archive(CHAT, true, 20)
+			app.ev.flush()
+			expect(app.events).toEqual([
+				[
+					{ id: OTHER, muteEndTime: 8 },
+					{ id: CHAT, lastMessageRecvTimestamp: 30, muteEndTime: 7 }
+				]
+			])
+		})
+
+		it('keep their order and know the messages of a chat they already wait for', () => {
+			app.mute(CHAT, 6)
+			app.history({ id: OTHER })
+			app.message(CHAT, 30, true)
+			app.archive(CHAT, true, 20)
+			app.mute(CHAT, 7)
+			app.history({ id: CHAT })
+			app.ev.flush()
+			expect(app.chats[CHAT]!.muteEndTime).toBe(7)
+			expect(app.chats[CHAT]!.archived).toBeFalsy()
+		})
+	})
+
 	it('remember 10,000 chats at most', () => {
 		app.history(...Array.from({ length: 10_001 }, (_, i) => ({ id: `${i}@lid` })))
 		sendNow()
 		app.mute('9999@lid', 7)
 		app.mute('10000@lid', 7)
 		app.ev.flush()
+		// the buffer has sent the last chat, so it keeps the setting
 		expect(app.events.at(-1)).toEqual([{ id: '9999@lid', muteEndTime: 7 }])
 	})
 
