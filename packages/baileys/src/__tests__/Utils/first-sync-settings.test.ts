@@ -392,6 +392,58 @@ describe('settings of the first sync', () => {
 		expect(app.chats[CHAT]!.unreadCount).toBe(1)
 	})
 
+	it.each([
+		['in between', true],
+		['before', false]
+	])('go out with a live timer without a time, not with the time of an older one (setting %s)', (_, isBetween) => {
+		const live = (timer: Partial<Chat>) => {
+			app.ev.emit('chats.update', [{ id: CHAT, ...timer }])
+			app.sync.addLive({ id: CHAT, ...timer })
+		}
+
+		app.mute(CHAT, 7)
+		live({ ephemeralExpiration: 20, ephemeralSettingTimestamp: 20, disappearingMode: {} })
+		if (isBetween) app.mute(CHAT, 8)
+		live({ ephemeralExpiration: 60 })
+		app.ev.flush()
+		app.history({ id: CHAT, ephemeralExpiration: 30, ephemeralSettingTimestamp: 30 })
+		expect(app.events.at(-1)).toEqual([{ id: CHAT, muteEndTime: isBetween ? 8 : 7, ephemeralExpiration: 60 }])
+	})
+
+	it.each([
+		['newer', 40, 60],
+		['older', 20, 30]
+	])('compare a live timer without a time by its message (%s one)', (_, conversationTimestamp, expected) => {
+		app.mute(CHAT, 7)
+		app.sync.addLive({ id: CHAT, conversationTimestamp, ephemeralExpiration: 60 })
+		app.sync.addLive({ id: CHAT, conversationTimestamp: 50, archived: false })
+		app.ev.flush()
+		app.history({ id: CHAT, ephemeralExpiration: 30, ephemeralSettingTimestamp: 30 })
+		expect(app.chats[CHAT]).toMatchObject({ muteEndTime: 7, archived: false, ephemeralExpiration: expected })
+		expect(app.events.at(-1)![0]).not.toHaveProperty('conversationTimestamp')
+	})
+
+	it.each([{ ephemeralSettingTimestamp: 40 }, { conversationTimestamp: 40 }])(
+		'go out with the newest live timer, not with the last one (%j)',
+		newest => {
+			app.mute(CHAT, 7)
+			app.sync.addLive({ id: CHAT, ephemeralExpiration: 60, ...newest })
+			app.sync.addLive({ id: CHAT, ephemeralExpiration: 20, ephemeralSettingTimestamp: 20 })
+			app.ev.flush()
+			app.history({ id: CHAT, ephemeralExpiration: 30, ephemeralSettingTimestamp: 30 })
+			expect(app.chats[CHAT]).toMatchObject({ muteEndTime: 7, ephemeralExpiration: 60 })
+		}
+	)
+
+	it('keep the time of a live timer that comes again without one', () => {
+		app.mute(CHAT, 7)
+		app.sync.addLive({ id: CHAT, ephemeralExpiration: 20, ephemeralSettingTimestamp: 20 })
+		app.sync.addLive({ id: CHAT, ephemeralExpiration: 20 })
+		app.ev.flush()
+		app.history({ id: CHAT, ephemeralExpiration: 30, ephemeralSettingTimestamp: 30 })
+		expect(app.events.at(-1)).toEqual([{ id: CHAT, muteEndTime: 7 }])
+	})
+
 	it('do not bring back a deleted chat', () => {
 		app.mute(CHAT, 7)
 		app.history({ id: OTHER })

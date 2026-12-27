@@ -37,6 +37,24 @@ const omit = (update: ChatUpdate, ...fields: (keyof ChatUpdate)[]) => {
 	return rest
 }
 
+/** When a timer was set. Without a time of its own, the time of its message is kept in `conversationTimestamp`. */
+const timerTime = ({ ephemeralSettingTimestamp, conversationTimestamp }: ChatUpdate) =>
+	toNumber(ephemeralSettingTimestamp || conversationTimestamp)
+
+const omitOldTimer = (update: ChatUpdate, newerTime: number) =>
+	timerTime(update) && timerTime(update) < newerTime
+		? omit(update, 'ephemeralExpiration', 'ephemeralSettingTimestamp', 'disappearingMode', 'conversationTimestamp')
+		: update
+
+/** Joins two updates, with the same rules for timers as the event buffer. */
+const merge = (old: ChatUpdate, added: ChatUpdate): ChatUpdate => {
+	const update = omitOldTimer(added, timerTime(old))
+	const { ephemeralExpiration: timer, ephemeralSettingTimestamp: time } = update
+	// a changed timer without a time is another setting, so it doesn't get the time and mode of the old one
+	const isOther = timer !== undefined && !time && (timer || 0) !== (old.ephemeralExpiration || 0)
+	return { ...(isOther ? omit(old, 'ephemeralSettingTimestamp', 'disappearingMode') : old), ...update }
+}
+
 /**
  * Keeps the chat settings of an account's first sync until their chat was emitted, as WhatsApp Web does with orphan
  * mutations (WAWebSyncdOrphan). Chats come in several history parts, before and after the settings.
@@ -88,14 +106,9 @@ export const startFirstSync = (ev: CoreEventSink, maxChats = MAX_CHATS): FirstSy
 			const settings = waiting.get(id!)?.filter(setting => isDue(setting, { lastReceived, lastLive: 0 }))
 			waiting.delete(id!)
 			if (!settings?.length) continue
-			const update: ChatUpdate = omit(Object.assign({}, ...settings), 'conditional')
 			// the chat can have a newer timer than a live message before it
-			const isTimerOld =
-				!!update.ephemeralSettingTimestamp &&
-				toNumber(update.ephemeralSettingTimestamp) < toNumber(ephemeralSettingTimestamp)
-			updates.push(
-				isTimerOld ? omit(update, 'ephemeralExpiration', 'ephemeralSettingTimestamp', 'disappearingMode') : update
-			)
+			const update = omitOldTimer(settings.reduce(merge), toNumber(ephemeralSettingTimestamp))
+			updates.push(omit(update, 'conditional', 'conversationTimestamp'))
 		}
 
 		if (updates.length) ev.emit('chats.update', updates)
@@ -115,8 +128,9 @@ export const startFirstSync = (ev: CoreEventSink, maxChats = MAX_CHATS): FirstSy
 		// the chat brings older values, so the live ones go out after it too, as one entry
 		const values = omit(update, 'id', 'unreadCount', 'messages', 'conversationTimestamp')
 		if (Object.keys(values).length) {
+			if (values.ephemeralExpiration !== undefined) values.conversationTimestamp = conversationTimestamp
 			const live = settings.at(-1)?.conditional ? undefined : settings.pop()
-			settings.push({ ...live, ...values, id })
+			settings.push(merge(live ?? {}, { ...values, id }))
 		}
 
 		if (settings.length) waiting.set(id!, settings)
