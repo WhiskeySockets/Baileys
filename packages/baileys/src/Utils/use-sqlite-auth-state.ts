@@ -257,16 +257,22 @@ export const sqliteDriverLoaders = {
 const BETTER_SQLITE_HINT = 'install `better-sqlite3` (`npm install better-sqlite3`)'
 const NODE_SQLITE_HINT = "use Node's built-in `node:sqlite` (Node 22.13+ or 23.4+, no flag needed)"
 
-/** Loops like the code that saves the records, so both count inherited ones. */
-const hasOneRecord = (data: SignalDataSet) => {
-	const ids: string[] = []
+/**
+ * A copy of a change that has only one record. Whatever happens to `data` while it is saved, the copy stays one record.
+ * Loops like the code that saves the records, so both count inherited ones. Reads the record only when it is known to
+ * be the only one, so no record is read twice.
+ */
+const onlyRecord = (data: SignalDataSet): SignalDataSet | undefined => {
+	let read: (() => SignalDataSet) | undefined
 	for (const type in data) {
-		for (const id in data[type as keyof SignalDataTypeMap]) {
-			if (ids.push(id) > 1) return false
+		const bucket = data[type as keyof SignalDataTypeMap]
+		for (const id in bucket) {
+			if (read) return undefined
+			read = () => ({ [type]: { [id]: bucket[id] } })
 		}
 	}
 
-	return ids.length === 1
+	return read?.()
 }
 
 /**
@@ -640,8 +646,12 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 						return out
 					},
 					set: async data => {
-						// one statement is a transaction of its own, with the same lock and the same wait for it
-						change(() => (needsTransaction || !hasOneRecord(data) ? applySetTx : applySet)(data))
+						change(() => {
+							// one statement is a transaction of its own, with the same lock and the same wait for it
+							const only = needsTransaction ? undefined : onlyRecord(data)
+							if (only) applySet(only)
+							else applySetTx(data)
+						})
 					},
 					clear: async () => {
 						change(() => stmts.clearKeys.run())

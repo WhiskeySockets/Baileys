@@ -18,7 +18,7 @@ import { jest } from '@jest/globals'
 import { promises as fs } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import type { SignalDataTypeMap } from '../../Types'
+import type { SignalDataSet, SignalDataTypeMap } from '../../Types'
 import {
 	type BunSqliteDatabase,
 	type NodeSqliteDatabase,
@@ -322,6 +322,48 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 			other.exec('COMMIT')
 			await keys.set({ session: { good: sampleSession(1) } })
 			expect(saved()).toBe(1)
+			closeBoth()
+		})
+
+		it('is saved completely or not at all when another record is added meanwhile', async () => {
+			const { keys, saved, closeBoth } = await openTwice(path)
+			const circular: Record<string, unknown> = {}
+			circular.self = circular
+			const added: Record<string, unknown> = {}
+			const adds = {
+				toJSON: () => {
+					added.b = circular
+					return 'a'
+				}
+			}
+			const data = { session: { a: adds }, 'identity-key': added } as unknown as SignalDataSet
+			const save = async () => keys.set(data)
+			const isSaved = await save().then(
+				() => true,
+				() => false
+			)
+			expect(added.b).toBe(circular)
+			expect(saved()).toBe(isSaved ? 1 : 0)
+			closeBoth()
+		})
+
+		it.each([1, 2])('reads each record once when there are %i', async count => {
+			const { keys, saved, closeBoth } = await openTwice(path)
+			const reads: string[] = []
+			const session: Record<string, Uint8Array> = {}
+			for (const id of ['a', 'b'].slice(0, count)) {
+				Object.defineProperty(session, id, {
+					enumerable: true,
+					get: () => {
+						reads.push(id)
+						return sampleSession(1)
+					}
+				})
+			}
+
+			await keys.set({ session })
+			expect(reads).toEqual(['a', 'b'].slice(0, count))
+			expect(saved()).toBe(count)
 			closeBoth()
 		})
 
