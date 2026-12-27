@@ -4,7 +4,8 @@ import { sendDueEvents } from '../../Utils/due-events'
 import { makeEventBuffer } from '../../Utils/event-buffer'
 
 const setup = () => {
-	const ev = makeEventBuffer(P({ level: 'silent' }))
+	const logger = P({ level: 'silent' })
+	const ev = makeEventBuffer(logger)
 	const seen: string[] = []
 	ev.on('chats.update', chats => seen.push(...chats.map(({ id }) => id!)))
 	const emit = (id: string) => ev.emit('chats.update', [{ id, archived: true }])
@@ -23,7 +24,7 @@ const setup = () => {
 		}
 	}
 
-	return { ev, seen, emit, start, work: ev.createBufferedFunction(async (id: string) => emit(id)) }
+	return { ev, logger, seen, emit, start, work: ev.createBufferedFunction(async (id: string) => emit(id)) }
 }
 
 describe('the delay after a buffered function', () => {
@@ -196,6 +197,17 @@ describe('the delay after a buffered function', () => {
 		expect(Math.max(...waiting)).toBeLessThanOrEqual(3)
 	})
 
+	it('ends also while a function runs that takes long', async () => {
+		const { seen, start, work } = setup()
+		start('long')
+		await work('first')
+		jest.advanceTimersByTime(1)
+		expect(seen).toEqual(['long', 'first'])
+		await work('second')
+		jest.advanceTimersByTime(100)
+		expect(seen).toEqual(['long', 'first', 'second'])
+	})
+
 	it('ends at once with sendDueEvents(), also for what just missed the events before', async () => {
 		const { ev, seen, work } = setup()
 		await work('first')
@@ -210,23 +222,49 @@ describe('the delay after a buffered function', () => {
 		expect(seen).toEqual(['first', 'second', 'last'])
 	})
 
-	it('is not cut short by sendDueEvents() while something still holds the events back', async () => {
+	it('ends with sendDueEvents() also while a function runs that takes long', async () => {
 		const { ev, seen, start, work } = setup()
-		const endOther = start('other')
-		await work('first')
+		start('long')
 		sendDueEvents(ev)
 		expect(seen).toEqual([])
-		await endOther()
+		await work('first')
 		sendDueEvents(ev)
-		expect(seen).toEqual(['other', 'first'])
+		expect(seen).toEqual(['long', 'first'])
+	})
+
+	it('is not cut short by sendDueEvents() while a buffer holds the events back', async () => {
+		const { ev, seen, work } = setup()
 
 		ev.buffer()
 		await work('held')
 		sendDueEvents(ev)
 		jest.advanceTimersByTime(1_000)
-		expect(seen).toEqual(['other', 'first'])
+		expect(seen).toEqual([])
 		ev.flush()
-		expect(seen).toEqual(['other', 'first', 'held'])
+		expect(seen).toEqual(['held'])
+	})
+
+	it.each([
+		['the delay', 1, async ({ work }: ReturnType<typeof setup>) => work('first')],
+		[
+			'the time limit',
+			30_000,
+			async ({ ev, emit }: ReturnType<typeof setup>) => {
+				ev.buffer()
+				emit('first')
+			}
+		]
+	])('logs the error of a listener after %s, and the process goes on', async (_name, wait, hold) => {
+		const test = setup()
+		const logged = jest.spyOn(test.logger, 'error')
+		const error = new Error('listener failed')
+		test.ev.on('chats.update', () => {
+			throw error
+		})
+		await hold(test)
+		expect(() => jest.advanceTimersByTime(wait)).not.toThrow()
+		expect(test.seen).toEqual(['first'])
+		expect(logged).toHaveBeenCalledWith({ err: error }, expect.any(String))
 	})
 
 	it('is over with destroy()', async () => {
