@@ -14,7 +14,16 @@ import ts from 'typescript'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const docs = path.resolve(root, '../../docs')
 const filter = process.argv[2] ?? ''
-const skipDirs = ['api-reference', 'voip-reference', 'node_modules', 'pt-BR', 'migration', 'release-notes']
+const skipDirs = [
+	'api-reference',
+	'voip-reference',
+	'core-reference',
+	'libsignal-reference',
+	'node_modules',
+	'pt-BR',
+	'migration',
+	'release-notes'
+]
 
 /** the pages about baileys-voip, whose types are not in this package */
 const isVoipPage = page => path.dirname(page) === 'calls' && path.basename(page) !== 'call-events.mdx'

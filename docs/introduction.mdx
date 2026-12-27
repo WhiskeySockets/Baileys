@@ -14,6 +14,35 @@ Baileys is a TypeScript library that connects to WhatsApp as a linked device, th
   </Card>
 </CardGroup>
 
+## Voice and video calls
+
+Baileys can call. Add the [`baileys-voip`](/calls/overview) package to the socket you already have, and answer or place calls from Node.js: one to one, in groups, and with call links. This bot answers every call and plays a file:
+
+```typescript
+import { createAudioPlayer, createAudioResource, createCallManager } from 'baileys-voip'
+
+const calls = createCallManager(sock)
+
+calls.on('incoming', async offer => {
+	const call = await offer.accept()
+	const player = createAudioPlayer()
+	call.subscribe(player)
+	player.play(createAudioResource('./hello.mp3'))
+})
+```
+
+<CardGroup cols={3}>
+  <Card title="Make your first call" icon="phone" href="/calls/overview">
+    What it supports, how to install it, and a full example.
+  </Card>
+  <Card title="Audio and video" icon="video" href="/calls/audio">
+    Play files and streams, and record what the others say.
+  </Card>
+  <Card title="Group calls and links" icon="users" href="/calls/group-calls">
+    Ring a group, or let people join with a link.
+  </Card>
+</CardGroup>
+
 ## What you can build
 
 Support bots, notifications, group management, chat automation, and any other integration that sends or receives WhatsApp messages:
@@ -23,7 +52,6 @@ Support bots, notifications, group management, chat automation, and any other in
 - **Groups, communities and channels**: create them, manage members and change settings
 - **Your account**: profile, username, privacy settings and Status updates
 - **Business**: catalog, labels, quick replies and chat assignment
-- **Calls**: voice and video calls with the [`baileys-voip`](/calls/overview) package
 - **Events**: everything that happens in the account, as typed events
 
 You link the account once. After that, the saved session reconnects by itself. All public types are exported, so your editor completes and checks every option.
@@ -45,9 +73,12 @@ TypeScript is optional. The package includes its type declarations.
 | Send a message | [Send messages](/messaging/sending-messages) |
 | Read what people send you | [Receive messages](/messaging/receiving-messages) |
 | Send buttons, lists or forms | [Interactive messages](/messaging/interactive-messages) and [Forms](/messaging/forms) |
+| Answer or place a call | [Calls overview](/calls/overview) |
 | Manage a group | [Groups](/features/groups) |
 | Run a bot for real users | [Run Baileys in production](/production) |
+| Look up a method, option or event | [API reference](/api-reference/overview) |
 | Fix a problem | [Troubleshooting](/troubleshooting) |
+| See what changed | [Releases](/release-notes/overview) |
 
 AI agents can read the page index at [baileys.wiki/llms.txt](https://baileys.wiki/llms.txt) or search the docs with the MCP server at `https://baileys.wiki/mcp`.
 

@@ -8,7 +8,7 @@ This is the Mintlify source for [baileys.wiki](https://baileys.wiki/), under `do
 
 ## Where a page goes
 
-The header has a menu for the package (`products` in `docs.json`) and shows its version. Each package has a **Documentation** tab with the written pages and a tab with its generated reference. In `baileys`, the groups for people who use the library come first. **Contribute** and **Project**, further down, are for people and agents who change it. The guides about `baileys-voip` belong to that package.
+The header has a menu for `baileys` and `libsignal` (`products` in `docs.json`) and one for the version, which also links to the releases. Both have a **Documentation** tab with the written pages and an **API Reference** tab with the generated ones. `baileys-voip` and `baileys-core` are part of `baileys`: their guides and their references are groups in its tabs. In `baileys`, the groups for people who use the library come first, with calls near the top. **Contribute** and **Project**, further down, are for people and agents who change it.
 
 - Explain each thing on one page and link to it from the others. Before you write, search for a page that already covers it.
 - A guide starts with what it does and the smallest example that works. Options and limits follow, then "Good to know" and "Related" if there is something to say. Internals go to the end of the page or to **Advanced**.
@@ -48,9 +48,7 @@ If you only know one language well enough to write idiomatic prose, still update
 
 ## Generated API reference
 
-`api-reference/` contains generated pages for the Baileys API, and `voip-reference/` for `baileys-voip` (`packages/voip`). The next sync overwrites those pages. TypeDoc excludes the protobuf declarations and the WAProto re-exports through `scripts/typedoc.baileys.json`. `scripts/typedoc.voip.json` holds the `baileys-voip` options.
-
-The sync script runs TypeDoc with `typedoc-plugin-markdown` against `packages/baileys` and `packages/voip` in this workspace by default. It converts the output to MDX and updates the API Reference and VoIP Reference tabs and the package versions in `docs.json`. Install and build the workspace from the repository root, then run these commands from `docs/`.
+`api-reference/` (`baileys`), `voip-reference/` (`baileys-voip`), `core-reference/` (`baileys-core`) and `libsignal-reference/` (`libsignal`) are generated. The next sync overwrites every page there except the `overview.mdx` files, which are written by hand in both languages. The other reference pages are English only.
 
 ```bash
 node scripts/sync-api-reference.mjs              # sync from this checkout (install and build the workspace first)
@@ -58,19 +56,26 @@ node scripts/sync-api-reference.mjs --ref v7.0.0 # sync from a tag or branch on 
 node scripts/sync-api-reference.mjs --check      # report staleness, write nothing
 ```
 
-`.github/workflows/docs-api-reference.yml` (at the monorepo root) runs it when the Baileys or `baileys-voip` sources change on master and opens a PR with the regenerated pages.
+`.github/workflows/docs-api-reference.yml` (at the monorepo root) runs it after changes on master and opens a PR with the new pages.
 
-Things worth knowing before you touch the script:
+One page covers one topic, not one symbol. The parts of the generator are in `scripts/reference/`:
 
-- **Workspace freshness comes from the generated output.** The source metadata records a commit only for `--ref` runs. A workspace run can include uncommitted source edits, and committing the regenerated pages changes `HEAD`.
-- **The reference overviews are hand-written.** The sync preserves `api-reference/overview.mdx`, `voip-reference/overview.mdx` and their mirrors under `pt-BR/`. It removes generated pages for symbols that disappear from the reference.
-- **`baileys-voip` is optional.** When the source tree has no `packages/voip` (older tags, or a checkout from before the package landed), the sync skips it, removes its generated pages and source metadata, and leaves the VoIP Reference tab out of `docs.json`.
-- **`baileys-voip` is documented without its WASM build.** `typedoc.voip.json` sets `skipErrorChecking`, because the workflow does not build `packages/voip/pkg/`, and `excludeInternal`, which keeps the constructors that take WASM types out of the pages. Types it imports from `baileys` link to their API Reference pages.
-- **`gitRevision` uses the ref.** This keeps "Defined in" links stable across commits and avoids rewriting every page on each sync.
-- **TypeDoc's relative links are rewritten to site routes** so readers can click from a type to the types it mentions. The link rewriter and the navigation builder use `toRoute` for the route layout.
-- **Generated symbol pages are English only.** The pt-BR overview links readers to the English symbol pages.
-- **Descriptions come from the symbol's own doc comment**, taken from the preamble before the first `##`. Anything after that documents a member, not the symbol.
-- **Prose corrections belong in the library**, not here. Doc comments live in `WhiskeySockets/Baileys`.
+| File | What it does |
+| --- | --- |
+| `pages.mjs` | Says which page every name is on, in which order, and which guides belong to the page. **Edit this when you add something people should find.** |
+| `notes.mjs` | Descriptions for names whose source has no comment |
+| `render.mjs` | Turns TypeDoc's JSON into pages |
+| `guides.mjs` | Finds the example and the guide sections for each method, function and event |
+| `links-runtime.js` | Becomes `docs/reference-links.js`, which links the names in code blocks to their page |
+
+Things worth knowing:
+
+- **A new export goes to Internals by itself**, next to the other names of its source file, or to "Other internals". If people should use it, add it to `names` of a page in `pages.mjs`. New socket methods, options and events need nothing: they are read from their types.
+- **Descriptions come from the comment in the source.** Fix them there. Use `notes.mjs` only where the source can't have one, such as the Rust exports that are already published. The sync prints the names without a description.
+- **Examples come from the guides**, which are type-checked. Add an `@example` to the comment to show another one.
+- **The sync updates `docs.json`**: the reference tabs, their groups, and the version of each package. Everything else in that file is written by hand.
+- **`baileys-voip` and `baileys-core` need no WASM build** for their pages. Members marked `@internal` are left out.
+- **The protobuf types are not here.** They show as `proto.…` in the signatures.
 
 ## Titles and descriptions
 
@@ -96,6 +101,7 @@ When importing content, rewrite in the site's voice rather than copying verbatim
 
 ## Release notes, provenance, and AI-agent visibility
 
+- **Add every release to `release-notes/overview.mdx`** in both languages: the table of latest versions, and a row under its package. This includes `baileys-voip` and `baileys-core`. Releases of `libsignal` go on `libsignal/releases.mdx`, and in the table of latest versions. New `baileys` release pages go in the **Release notes** group of the Documentation tab in `docs.json`. The sync script copies that group to the **Release notes** entry of the version menu.
 - **Always set frontmatter `description` on release notes** (under ~140 chars, translated in both English and pt-BR) and include an explicit ISO publication date (`YYYY-MM-DD`) in the opener. Pages without a `description` render as bare links in `llms.txt`.
 - **Lead with technical changes, not sponsorship banners.** Never describe Polymorfa's engineering work as `"sponsored by"` / `"patrocinada pela"` — state the factual relationship plainly: Polymorfa is a managed WhatsApp API company **co-founded by** Baileys maintainers Rajeh Taher (`@purpshell`) and João Lucas (`@jlucaso1`), and pays for its team's engineering time on these releases.
 - **No ad chrome in Markdown:** Never include `?utm_*` query parameters, waitlist CTAs (`#request-access`), or middots (`·`) in docs or release notes.

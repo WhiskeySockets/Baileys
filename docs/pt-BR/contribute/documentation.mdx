@@ -26,7 +26,23 @@ O [`docs/AGENTS.md`](https://github.com/WhiskeySockets/Baileys/blob/master/docs/
 
 Explique cada coisa uma vez só, e aponte para ela de todos os outros lugares. Comece pela tarefa e pelo menor exemplo que funciona. Opções, limites e detalhes internos vêm depois.
 
-Nunca edite as páginas geradas em `api-reference/` e `voip-reference/`. Elas são escritas de novo depois de cada mudança no código. Só as duas páginas `overview.mdx` dali são escritas à mão.
+## A referência da API
+
+As pastas `api-reference/`, `voip-reference/`, `core-reference/` e `libsignal-reference/` são geradas a partir do código. Nunca edite as páginas delas, exceto `overview.mdx`: a próxima execução as escreve de novo.
+
+Para mudar o que elas dizem:
+
+- **Uma descrição**: edite o comentário no código.
+- **Um exemplo**: edite o guia de onde ele vem ou adicione um `@example` ao comentário.
+- **O lugar de um nome**: edite [`docs/scripts/reference/pages.mjs`](https://github.com/WhiskeySockets/Baileys/blob/master/docs/scripts/reference/pages.mjs). Um nome que não está ali vai para **Internals**.
+
+Depois compile os pacotes uma vez e rode o gerador em `docs/`:
+
+```bash
+node scripts/sync-api-reference.mjs
+```
+
+Depois de um merge, um job o roda de novo e abre um pull request se algo mudou.
 
 ## Duas línguas
 

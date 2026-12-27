@@ -50,21 +50,31 @@ O gerenciador de chamadas se registra por esse hook, entrega cada stanza ao engi
 
 ## O discador de relay
 
-O relay de mídia do WhatsApp fala DTLS, depois SCTP, depois um único data channel WebRTC pré-negociado (id 0, sem ordem, sem retransmissões) sobre UDP. Sockets UDP simples não bastam, então o pacote usa uma pilha WebRTC alimentada com um SDP sintético montado a partir do endereço e das credenciais ICE do relay. O WhatsApp Web faz o mesmo com `RTCPeerConnection`.
+O relay de mídia do WhatsApp fala DTLS, depois SCTP, depois um único data channel WebRTC pré-negociado (id 0, sem ordem, sem retransmissões) sobre UDP. Na maioria das sessões, sockets UDP simples não bastam, então o pacote usa uma pilha WebRTC alimentada com um SDP sintético montado a partir do endereço e das credenciais ICE do relay. O WhatsApp Web faz o mesmo com `RTCPeerConnection`.
 
-O pacote tem dois discadores:
+O pacote tem três discadores:
 
 ```typescript
-import { createBrowserDatachannelDialer, createCallManager, createNodeDatachannelDialer } from 'baileys-voip'
+import {
+	createBrowserDatachannelDialer,
+	createCallManager,
+	createNodeDatachannelDialer,
+	createUdpDialer
+} from 'baileys-voip'
 
 // Node, the default: node-datachannel (libdatachannel)
 createCallManager(sock, { dialRelay: createNodeDatachannelDialer({ timeoutMs: 10_000 }) })
 
 // Browsers: the native RTCPeerConnection
 createCallManager(sock, { dialRelay: createBrowserDatachannelDialer() })
+
+// Sessions that log in with an Android identity
+createCallManager(sock, { dialRelay: createUdpDialer() })
 ```
 
 `timeoutMs` é quanto tempo o discador espera o canal abrir; o padrão é 10 segundos. O discador do Node carrega o `node-datachannel` na primeira vez que uma chamada precisa de um relay. Se ele não estiver instalado, o discador falha com um erro que pede para instalá-lo.
+
+Sessões que entram com uma identidade Android recebem relays que só o discador UDP alcança. Ele fala com eles por UDP puro, como o app Android faz.
 
 ### Escrevendo o seu próprio discador
 

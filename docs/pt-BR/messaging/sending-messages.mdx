@@ -494,7 +494,7 @@ Para definir campos do `contextInfo`, coloque `contextInfo` no conteúdo, ao lad
 
 - `sendMessage` retorna a `WAMessage` enviada. Salve-a como qualquer outra mensagem. Você precisa da `key` para editar, apagar, fixar ou citar, e o [`getMessage`](/pt-BR/concepts/message-delivery#getmessage) precisa do conteúdo quando um dispositivo a pede de novo. A única chamada que retorna `undefined` é a que muda o temporizador de mensagens temporárias de um grupo.
 - A promise se resolve quando a mensagem está a caminho, não quando chegou. Para saber mais, veja [Confirmações](/pt-BR/messaging/receipts).
-- Os tipos completos são [`AnyMessageContent`](/api-reference/type-aliases/AnyMessageContent) e [`MiscMessageGenerationOptions`](/api-reference/type-aliases/MiscMessageGenerationOptions).
+- Os tipos completos são [`AnyMessageContent`](/api-reference/message-content) e [`MiscMessageGenerationOptions`](/api-reference/send-options).
 
 ## Relacionado
 

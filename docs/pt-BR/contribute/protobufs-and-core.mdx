@@ -29,11 +29,11 @@ pnpm --filter baileys-core build
 pnpm --filter baileys-core test
 ```
 
-Leia antes o [`packages/core/AGENTS.md`](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/AGENTS.md). Ele diz onde as coisas ficam e o que os bindings garantem.
+[Usar o núcleo](/pt-BR/core/usage) mostra o que ele sabe fazer. Antes de mudá-lo, leia o [`packages/core/AGENTS.md`](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/AGENTS.md). Ele diz onde as coisas ficam e o que os bindings garantem.
 
 ## Mude o pacote Signal
 
-`packages/libsignal` guarda as sessões e as sender keys. Erros ali são silenciosos: as pessoas simplesmente param de receber mensagens. Fale com um mantenedor antes de mudar como as sessões ou chaves funcionam, e rode os testes do pacote:
+`packages/libsignal` guarda as sessões e as sender keys. A [documentação do libsignal](/pt-BR/libsignal/overview) explica como. Erros ali são silenciosos: as pessoas simplesmente param de receber mensagens. Fale com um mantenedor antes de mudar como as sessões ou chaves funcionam, e rode os testes do pacote:
 
 ```bash
 pnpm --filter libsignal test

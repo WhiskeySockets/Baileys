@@ -1,0 +1,263 @@
+---
+title: "Legacy records"
+description: "Convert sessions and sender keys that older libraries wrote."
+---
+
+Guides: [Migrate from 6.x](/libsignal/migrate)
+
+## Functions
+
+<div className="ref-index">
+
+| Function | What it does |
+| --- | --- |
+| [`importLegacySessionRecordV1()`](#importlegacysessionrecordv1) | Imports at most two normal retention windows per chain, within the core's default whole-record budget. |
+| [`projectLegacySessionRecordV1()`](#projectlegacysessionrecordv1) | Converts a session of the core to the older format, or says which part does not fit in it. |
+| [`projectLegacySenderKeyRecordV1()`](#projectlegacysenderkeyrecordv1) | The JS backend stored a sender-key record as UTF-8 JSON. |
+| [`readSessionSkippedKeyLimit()`](#readsessionskippedkeylimit) | The number of skipped message keys a stored session keeps, when it is not the default. |
+
+</div>
+
+### importLegacySessionRecordV1()
+
+Imports at most two normal retention windows per chain, within the core's
+default whole-record budget. Returned bytes preserve extended retention;
+the legacy projection omits that local policy.
+
+```ts
+function importLegacySessionRecordV1(
+  record: LegacySessionRecordV1,
+  context: LegacySessionLocalContext,
+  skippedKeyLimit?: number | null
+): Uint8Array
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/legacy_session.rs#L492)</div>
+
+### projectLegacySessionRecordV1()
+
+Converts a session of the core to the older format, or says which part does not fit in it.
+
+```ts
+function projectLegacySessionRecordV1(bytes: Uint8Array): LegacySessionProjectionV1
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/legacy_session.rs#L651)</div>
+
+### projectLegacySenderKeyRecordV1()
+
+The JS backend stored a sender-key record as UTF-8 JSON. Callers that keep
+that shape on disk convert here; the storage adapter itself stays neutral,
+so a consumer that prefers the native bytes is unaffected.
+
+```ts
+function projectLegacySenderKeyRecordV1(bytes: Uint8Array): Uint8Array
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/legacy_session.rs#L677)</div>
+
+### readSessionSkippedKeyLimit()
+
+The number of skipped message keys a stored session keeps, when it is not the default.
+
+```ts
+function readSessionSkippedKeyLimit(bytes: Uint8Array): number | undefined
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/legacy_session.rs#L599)</div>
+
+## Types
+
+### LegacyIndexedSessionV1
+
+One session and the key it is listed under.
+
+```ts
+type LegacyIndexedSessionV1 = { indexKey: Uint8Array; session: LegacySessionV1 }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/legacy_session.rs#L42)</div>
+
+### LegacySessionChainKeyV1
+
+The key of a chain, and how often it moved on.
+
+```ts
+type LegacySessionChainKeyV1 = { counter: number; key?: Uint8Array }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/legacy_session.rs#L113)</div>
+
+### LegacySessionChainV1
+
+One sending or receiving chain.
+
+```ts
+type LegacySessionChainV1 = {
+  ratchetKey: Uint8Array
+  role: number
+  chainKey: LegacySessionChainKeyV1
+  messageKeys: LegacySessionMessageKeyV1[]
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/legacy_session.rs#L102)</div>
+
+### LegacySessionIndexV1
+
+When a session was made, used and closed, and with whom.
+
+```ts
+type LegacySessionIndexV1 = {
+  baseKey: Uint8Array
+  baseKeyRole: number
+  closedTimestamp: number
+  usedAtMs: number
+  createdAtMs: number
+  remoteIdentityKey: Uint8Array
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/legacy_session.rs#L87)</div>
+
+### LegacySessionKeyPairV1
+
+A key pair in a session.
+
+```ts
+type LegacySessionKeyPairV1 = { public: Uint8Array; private: Uint8Array }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/legacy_session.rs#L76)</div>
+
+### LegacySessionLocalContext
+
+Your side of the session, which the older format does not hold.
+
+```ts
+type LegacySessionLocalContext = { identityKey: Uint8Array; registrationId: number }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/legacy_session.rs#L141)</div>
+
+### LegacySessionMessageKeyV1
+
+The key of a message that has not arrived yet.
+
+```ts
+type LegacySessionMessageKeyV1 = { index: number; seed: Uint8Array }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/legacy_session.rs#L122)</div>
+
+### LegacySessionPendingPreKeyV1
+
+The pre-keys to name until the other side answers.
+
+```ts
+type LegacySessionPendingPreKeyV1 = {
+  preKeyId: number | undefined
+  signedPreKeyId: number
+  baseKey: Uint8Array
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/legacy_session.rs#L131)</div>
+
+### LegacySessionProjectionIssueV1
+
+Where a session does not fit in the older format.
+
+```ts
+type LegacySessionProjectionIssueV1 = {
+  session: number
+  chain: number | undefined
+  field: LegacySessionUnrepresentableFieldV1
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/legacy_session.rs#L206)</div>
+
+### LegacySessionRatchetV1
+
+The current ratchet of a session.
+
+<ResponseField name="keyPair" type="LegacySessionKeyPairV1" required>
+
+</ResponseField>
+
+<ResponseField name="lastRemoteEphemeralKey" type="Uint8Array" required>
+
+</ResponseField>
+
+<ResponseField name="previousCounter" type="number" required>
+  v1 allows `-1` for a never-used sending chain; the core validates the
+  `-1..=u32::MAX` range and owns the floor-to-zero translation.
+</ResponseField>
+
+<ResponseField name="rootKey" type="Uint8Array" required>
+
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/legacy_session.rs#L61)</div>
+
+### LegacySessionRecordV1
+
+Every session with one device, in the older format.
+
+```ts
+type LegacySessionRecordV1 = { sessions: LegacyIndexedSessionV1[] }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/legacy_session.rs#L36)</div>
+
+### LegacySessionV1
+
+One session.
+
+```ts
+type LegacySessionV1 = {
+  registrationId: number
+  ratchet: LegacySessionRatchetV1
+  index: LegacySessionIndexV1
+  chains: LegacySessionChainV1[]
+  pendingPreKey: LegacySessionPendingPreKeyV1 | undefined
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/legacy_session.rs#L51)</div>
+
+### LegacySnapshotSession
+
+A session in the older format, with the number of skipped message keys to keep.
+
+```ts
+type LegacySnapshotSession = { record: LegacySessionRecordV1; skippedKeyLimit?: number }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/legacy_session.rs#L150)</div>
+
+### LegacySessionProjectionV1
+
+What `projectLegacySessionRecordV1()` returns.
+
+```ts
+type LegacySessionProjectionV1 =
+  | { record: LegacySessionRecordV1; status: 'projected' }
+  | { issue: LegacySessionProjectionIssueV1; status: 'unrepresentable' }
+```
+
+### LegacySessionUnrepresentableFieldV1
+
+The part that does not fit.
+
+```ts
+type LegacySessionUnrepresentableFieldV1 =
+  | 'session_version'
+  | 'sender_chain'
+  | 'pending_key_exchange'
+  | 'post_quantum_pre_key'
+  | 'refresh_state'
+  | 'derived_message_key'
+  | 'last_remote_ephemeral_key'
+```

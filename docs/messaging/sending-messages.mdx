@@ -494,7 +494,7 @@ To set `contextInfo` fields yourself, put `contextInfo` in the content, next to 
 
 - `sendMessage` returns the `WAMessage` it sent. Save it like any other message. You need its `key` to edit, delete, pin or quote it, and [`getMessage`](/concepts/message-delivery#getmessage) needs its content when a device asks for it again. The only call that returns `undefined` is changing the disappearing messages timer of a group.
 - It resolves when the message is on its way, not when it arrived. To know more, see [Receipts](/messaging/receipts).
-- The full types are [`AnyMessageContent`](/api-reference/type-aliases/AnyMessageContent) and [`MiscMessageGenerationOptions`](/api-reference/type-aliases/MiscMessageGenerationOptions).
+- The full types are [`AnyMessageContent`](/api-reference/message-content) and [`MiscMessageGenerationOptions`](/api-reference/send-options).
 
 ## Related
 

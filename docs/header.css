@@ -6,12 +6,19 @@ div:has(> .topbar-right-container) #localization-select-trigger > span { positio
 div:has(> .topbar-right-container) #localization-select-trigger > svg { display: none; }
 div:has(> .topbar-right-container) #localization-select-trigger::before { content: ''; width: 1rem; height: 1rem; background: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M3 12h18M12 3c2.5 2.5 3.75 5.500 3.75 9S14.500 18.500 12 21c-2.500-2.500-3.750-5.500-3.750-9S9.500 5.500 12 3z'/%3E%3C/svg%3E") center / contain no-repeat; }
 
+/* The package comes first after the logo, then its version. */
+:has(> [data-component-part="products-selector-trigger"]) > [data-component-part="products-selector-trigger"] { order: 1; }
+:has(> [data-component-part="products-selector-trigger"]) > div:has(> #localization-select-trigger) { order: 2; }
+
+/* The assistant is off. Its buttons stay hidden also while the dashboard still has it on. */
+#assistant-entry, #assistant-entry-mobile, .chat-assistant-floating-input, button[class*="ask-assistant-button"] { display: none !important; }
+
 /* Labels that only fit on wide screens. Their icons stay, so the package name is never cut off. */
 @media (max-width: 1899px) {
   .topbar-right-container a[href="https://github.com/WhiskeySockets/Baileys"] span.truncate { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 @media (max-width: 1759px) {
-  #search-bar-entry div.truncate, #search-bar-entry > span, #assistant-entry > span { display: none; }
+  #search-bar-entry div.truncate, #search-bar-entry > span { display: none; }
 }
 @media (max-width: 1439px) {
   .topbar-right-container a[title="WhiskeySockets/Baileys"] .shrink-0:has(> span) { display: none; }

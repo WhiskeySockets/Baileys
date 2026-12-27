@@ -19,7 +19,7 @@ O [API gate](/pt-BR/contribute/tests#preserve-a-api-pública) garante que versõ
 
 Os mantenedores fazem isto:
 
-1. Um pull request aumenta a versão e adiciona as notas de release, nas duas línguas.
+1. Um pull request aumenta a versão, adiciona as notas de release e uma linha na [página de versões](/pt-BR/release-notes/overview), nas duas línguas.
 2. Depois do merge, uma tag como `v7.3.1` vai para aquele commit do `master`.
 3. A tag inicia a release. Ela confere se a tag está no `master` e combina com a versão, compila o pacote e roda o API gate mais uma vez.
 4. Ela publica `baileys` e `@whiskeysockets/baileys` com o mesmo código, e cria a release no GitHub.
@@ -28,7 +28,7 @@ Ninguém publica do próprio computador. Os pacotes no npm têm um registro de p
 
 ## Os outros pacotes
 
-Eles têm as suas próprias versões e tags:
+Eles têm as suas próprias versões e tags. As mudanças deles também estão na [página de versões](/pt-BR/release-notes/overview).
 
 | Pacote | Tag |
 |---|---|
