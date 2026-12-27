@@ -1,21 +1,19 @@
 ---
-title: "Mensagens de mídia"
-description: "Envie e baixe imagens, vídeos, áudio, documentos, GIFs e stickers."
+title: "Enviar mídia"
+description: "Envie fotos, vídeos, áudio, mensagens de voz, documentos, figurinhas e álbuns."
 ---
 
-O Baileys aceita mídia em três formas via `WAMediaUpload`: `Buffer`, `{ url: '...' }`, ou `{ stream: Stream }`.
+Passe um arquivo no campo do tipo, como `image` ou `video`. O arquivo pode ser um link, um caminho local, um stream ou um `Buffer`:
 
 ```typescript
 type WAMediaUpload = Buffer | { url: URL | string } | { stream: Readable }
 ```
 
-<Tip>
-  Prefira `{ url }` ou `{ stream }` ao invés de `Buffer` cru — o Baileys faz streaming direto e reduz uso de RAM.
-</Tip>
+Prefira `{ url }` ou `{ stream }` para arquivos grandes. O Baileys então criptografa e envia o arquivo em partes, sem mantê-lo inteiro na memória. Gerar a waveform de uma mensagem de voz ainda lê o arquivo inteiro, então passe a sua própria `waveform` em uma mensagem longa.
 
-## Enviando mídia
+Para salvar um arquivo recebido, veja [Baixar mídia](/pt-BR/messaging/downloading-media).
 
-### Imagem
+## Foto
 
 <div className="wa-pictures">
   <Frame caption="Imagem">
@@ -44,9 +42,9 @@ await sock.sendMessage(
 )
 ```
 
-Quando a imagem é um JPEG progressivo com pelo menos três scans, o Baileys calcula `scansSidecar` e `scanLengths` durante a criptografia, para que quem recebe possa verificar e renderizar cada scan conforme o download avança. Como o WhatsApp Web, ele omite os dois quando dois scans terminam no mesmo bloco de criptografia de 16 bytes, o que acontece com scans muito pequenos. A mídia de canais é enviada sem criptografia e sem sidecar, e outros formatos de imagem são enviados como estão.
+## Vídeo
 
-### Vídeo
+`ptv: true` envia o vídeo como um recado de vídeo, redondo:
 
 <div className="wa-pictures">
   <Frame caption="Vídeo">
@@ -83,128 +81,16 @@ await sock.sendMessage(
             url: './Media/ma_gif.mp4'
         },
         caption: 'hello word',
-        ptv: false
+        ptv: false // if set to true, will send as a `video note`
     }
 )
 ```
 
 O Baileys lê `seconds`, `width` e `height` do arquivo MP4 ou MOV quando você não os informa, para que o destinatário veja a duração e o formato certo do balão antes de baixar o vídeo. Isso não precisa de `ffmpeg`. Os valores que você passar são mantidos. Se o arquivo não puder ser lido, o vídeo é enviado sem eles. Isso também vale para recados de vídeo, que mantêm a miniatura.
 
-Mensagens de vídeo e áudio carregam um `streamingSidecar`, calculado durante a criptografia, para que os destinatários possam verificar e reproduzir downloads parciais em vez de esperar o arquivo inteiro. A mídia de canais é enviada sem criptografia e não carrega nenhum.
+## GIF
 
-### Mensagens associadas
-
-Use `association: { type, parent }` em `sock.sendMessage` para vincular uma mensagem a outra. Passe a mensagem inteira ou sua chave em `parent`. Se o mesmo socket ainda estiver aguardando a confirmação do servidor para a mensagem original, o Baileys espera antes de enviar a mensagem associada. Você pode enviar os arquivos de um álbum enquanto a confirmação do álbum ainda está pendente. A opção `defaultQueryTimeoutMs` define o tempo de espera. Defina `defaultQueryTimeoutMs: undefined` na configuração do socket para desativar o tempo limite padrão de todas as consultas desse socket. Nesse caso, a mensagem associada aguarda a confirmação ou o encerramento da conexão.
-
-Envie primeiro o arquivo na qualidade padrão. O atalho `'HD'` escolhe `HD_IMAGE_DUAL_UPLOAD` para imagens e `HD_VIDEO_DUAL_UPLOAD` para vídeos.
-
-```typescript
-const sent = await sock.sendMessage(jid, { image: standardFile })
-if (sent) {
-    await sock.sendMessage(jid, { image: hdFile, association: { type: 'HD', parent: sent } })
-}
-```
-
-Para vincular uma segunda versão do vídeo codificada em HEVC, use `HEVC_VIDEO_DUAL_UPLOAD`.
-
-```typescript
-const sent = await sock.sendMessage(jid, { video: standardFile })
-if (sent) {
-    await sock.sendMessage(jid, { video: hevcFile, association: { type: 'HEVC_VIDEO_DUAL_UPLOAD', parent: sent } })
-}
-```
-
-Você pode enviar cópias em HD e HEVC em conversas, grupos e canais. Para visualização única, recados de vídeo, GIFs, edições, status e listas de transmissão, envie o arquivo sem associação `HD` ou `HEVC_VIDEO_DUAL_UPLOAD`; o Baileys recusa esses casos com um erro 400. Se o arquivo em HD não for maior que a cópia padrão, envie-o como uma mensagem normal.
-
-O Baileys grava o tipo escolhido na mensagem. Para os tipos que o Baileys apenas repassa, o cliente que recebe a mensagem decide como tratá-la. A coluna WhatsApp Web descreve o suporte do cliente Web na revisão 1057172481. “Só recebe” indica que o cliente reconhece o tipo na entrada, mas não o envia.
-
-| Tipo | Mensagem associada | WhatsApp Web |
-| --- | --- | --- |
-| `UNKNOWN` | Relação não especificada | Só recebe |
-| `MEDIA_ALBUM` | Imagem ou vídeo de um álbum | Envia |
-| `BOT_PLUGIN` | Mensagem de plugin vinculada a uma mensagem de bot | Envia |
-| `EVENT_COVER_IMAGE` | Imagem de capa de um evento | Ausente |
-| `STATUS_POLL` | Enquete vinculada a um status | Ausente |
-| `HD_VIDEO_DUAL_UPLOAD` | Cópia em HD de um vídeo | Só recebe |
-| `STATUS_EXTERNAL_RESHARE` | Compartilhamento externo vinculado a um status | Ausente |
-| `MEDIA_POLL` | Imagem de uma opção de enquete | Envia |
-| `STATUS_ADD_YOURS` | Convite Sua vez vinculado a um status | Ausente |
-| `STATUS_NOTIFICATION` | Notificação vinculada a um status | Ausente |
-| `HD_IMAGE_DUAL_UPLOAD` | Cópia em HD de uma imagem | Envia |
-| `STICKER_ANNOTATION` | Anotação ou reação com figurinha em uma mensagem | Só recebe |
-| `MOTION_PHOTO` | Parte animada de uma foto | Ausente |
-| `STATUS_LINK_ACTION` | Ação de link vinculada a um status | Ausente |
-| `VIEW_ALL_REPLIES` | Mensagem vinculada à original para ver todas as respostas | Ausente |
-| `STATUS_ADD_YOURS_AI_IMAGINE` | Convite Sua vez com IA Imagine vinculado a um status | Ausente |
-| `STATUS_QUESTION` | Pergunta vinculada a um status | Ausente |
-| `STATUS_ADD_YOURS_DIWALI` | Convite Sua vez de Diwali vinculado a um status | Ausente |
-| `STATUS_REACTION` | Reação a um status | Ausente |
-| `HEVC_VIDEO_DUAL_UPLOAD` | Cópia de um vídeo codificada em HEVC | Só recebe |
-| `POLL_ADD_OPTION` | Nova opção para uma enquete existente | Só recebe |
-| `AV1_VIDEO_DUAL_UPLOAD` | Cópia de um vídeo codificada em AV1 | Só recebe |
-| `STREAMED_HD_VIDEO_DUAL_UPLOAD` | Cópia em HD de um vídeo preparada para streaming | Só recebe |
-| `ORIGINAL_VIDEO_DUAL_UPLOAD` | Cópia de um vídeo na qualidade original | Só recebe |
-| `ORIGINAL_IMAGE_DUAL_UPLOAD` | Cópia de uma imagem na qualidade original | Só recebe |
-| `STREAMED_HEVC_VIDEO_DUAL_UPLOAD` | Cópia em HEVC de um vídeo preparada para streaming | Só recebe |
-| `AVIF_IMAGE_DUAL_UPLOAD` | Cópia de uma imagem codificada em AVIF | Só recebe |
-
-#### Enquete com imagens
-
-Envie a enquete e depois envie cada imagem em uma chamada separada. Use o nome da opção como legenda. O WhatsApp Web usa o SHA-256 de cada imagem para vinculá-la à opção na mesma posição em `values`.
-
-O WhatsApp Web só mostra enquetes com imagens em canais. Em conversas individuais e grupos, ele diz que não foi possível carregar a mensagem e pede para abri-la no celular.
-
-```typescript
-import { createHash } from 'node:crypto'
-
-const values = ['Red', 'Blue']
-const images = [red, blue] // Buffers containing the files to send
-const poll = await sock.sendMessage(jid, {
-    poll: {
-        name: 'Color?',
-        values,
-        contentType: 'IMAGE',
-        optionImageHashes: images.map(image => createHash('sha256').update(image).digest())
-    }
-})
-if (poll) {
-    await sock.sendMessage(jid, { image: red, caption: 'Red', association: { type: 'MEDIA_POLL', parent: poll } })
-    await sock.sendMessage(jid, { image: blue, caption: 'Blue', association: { type: 'MEDIA_POLL', parent: poll } })
-}
-```
-
-#### Álbum de mídia
-
-Envie o álbum com a quantidade de imagens e vídeos. Em seguida, envie cada arquivo separadamente com a associação `MEDIA_ALBUM`.
-
-<div className="wa-pictures">
-  <Frame caption="Álbum">
-    <Tabs>
-      <Tab title="Android">
-        <img className="block dark:hidden" src="/images/messages/album/android-light.webp" alt="Três fotos e um vídeo agrupados em uma mensagem" width="360" height="299" />
-        <img className="hidden dark:block" src="/images/messages/album/android-dark.webp" alt="Três fotos e um vídeo agrupados em uma mensagem" width="360" height="299" />
-      </Tab>
-      <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/album/web-light.webp" alt="Três fotos e um vídeo agrupados em uma mensagem" width="440" height="385" />
-        <img className="hidden dark:block" src="/images/messages/album/web-dark.webp" alt="Três fotos e um vídeo agrupados em uma mensagem" width="440" height="385" />
-      </Tab>
-    </Tabs>
-  </Frame>
-</div>
-
-```typescript
-const album = await sock.sendMessage(jid, {
-    album: { expectedImageCount: 1, expectedVideoCount: 1 }
-})
-if (album) {
-    await sock.sendMessage(jid, { image: photo, association: { type: 'MEDIA_ALBUM', parent: album } })
-    await sock.sendMessage(jid, { video: clip, association: { type: 'MEDIA_ALBUM', parent: album } })
-}
-```
-
-### GIF
-
-O WhatsApp não suporta `.gif`. Envie como `.mp4` com `gifPlayback: true`.
+O WhatsApp não aceita arquivos `.gif`. Envie um vídeo `.mp4` com `gifPlayback: true`:
 
 <div className="wa-pictures">
   <Frame caption="GIF">
@@ -232,237 +118,7 @@ await sock.sendMessage(
 )
 ```
 
-### Figurinha
-
-Figurinhas são arquivos `.webp`. O Baileys lê o cabeçalho WebP e define `isAnimated` para figurinhas animadas, seja um `Buffer`, uma `url` ou um `stream`. Passe `isAnimated` você mesmo para substituir a detecção. Para figurinhas animadas, o Baileys também calcula `firstFrameSidecar` e `firstFrameLength` durante a criptografia, para que quem recebe possa verificar e mostrar o primeiro quadro antes de baixar a figurinha inteira. A mídia de canais é enviada sem criptografia e não carrega nenhum.
-
-<div className="wa-pictures">
-  <Frame caption="Figurinha">
-    <Tabs>
-      <Tab title="Android">
-        <img className="block dark:hidden" src="/images/messages/sticker/android-light.webp" alt="Uma figurinha de uma caneca sorrindo, sem balão em volta" width="360" height="166" />
-        <img className="hidden dark:block" src="/images/messages/sticker/android-dark.webp" alt="Uma figurinha de uma caneca sorrindo, sem balão em volta" width="360" height="166" />
-      </Tab>
-    </Tabs>
-  </Frame>
-  <Frame caption="Figurinha animada">
-    <Tabs>
-      <Tab title="Android">
-        <img className="block dark:hidden" src="/images/messages/sticker-animated/android-light.webp" alt="Uma figurinha animada de uma caneca sorrindo que se inclina" width="360" height="166" />
-        <img className="hidden dark:block" src="/images/messages/sticker-animated/android-dark.webp" alt="Uma figurinha animada de uma caneca sorrindo que se inclina" width="360" height="166" />
-      </Tab>
-    </Tabs>
-  </Frame>
-</div>
-
-```typescript
-await sock.sendMessage(
-    jid,
-    {
-        sticker: fs.readFileSync('Media/sticker.webp')
-    }
-)
-```
-
-#### Figurinha com som
-
-Passe `sound` para enviar uma figurinha que toca áudio. O som deve ser Ogg Opus ou MP4/M4A, com no máximo 1 MB e 30 segundos. O Baileys rejeita qualquer outro arquivo antes do upload. Canais, status e bots não aceitam figurinhas com som.
-
-```typescript
-await sock.sendMessage(
-    jid,
-    {
-        sticker: fs.readFileSync('Media/sticker.webp'),
-        sound: { url: './Media/sound.ogg' }
-    }
-)
-```
-
-### Pacote de figurinhas
-
-Passe `stickerPack` para enviar um pacote inteiro. Quem recebe vê um pacote que pode abrir e salvar, igual a um enviado pelo app do WhatsApp. O Baileys compacta as figurinhas com a capa, criptografa o arquivo e faz o upload, depois envia uma prévia das quatro primeiras figurinhas.
-
-<div className="wa-pictures">
-  <Frame caption="Pacote de figurinhas">
-    <Tabs>
-      <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/sticker-pack/web-light.webp" alt="Um pacote de figurinhas com o nome, a prévia de quatro figurinhas e um botão para vê-lo" width="440" height="172" />
-        <img className="hidden dark:block" src="/images/messages/sticker-pack/web-dark.webp" alt="Um pacote de figurinhas com o nome, a prévia de quatro figurinhas e um botão para vê-lo" width="440" height="172" />
-      </Tab>
-    </Tabs>
-  </Frame>
-</div>
-
-```typescript
-await sock.sendMessage(
-    jid,
-    {
-        stickerPack: {
-            name: 'Cats',
-            publisher: 'Baileys',
-            description: 'Cats doing cat things',
-            cover: { url: './Media/cover.png' },
-            stickers: [
-                { data: { url: './Media/cat-1.webp' }, emojis: ['😺'] },
-                { data: { url: './Media/cat-2.webp' }, accessibilityLabel: 'A cat asleep on a keyboard' }
-            ]
-        }
-    }
-)
-```
-
-- `stickers` aceita de 1 a 60 figurinhas, com no máximo 180 emojis no pacote todo. Cada figurinha pode ter no máximo 1 MB.
-- Figurinhas WebP são enviadas sem alteração, então a animação e os metadados da figurinha são mantidos. Outros formatos de imagem são convertidos para WebP 512x512, o que precisa do `sharp`; sem ele, um pacote com uma figurinha que não é WebP é recusado. O Baileys lê no máximo 16 MB de cada imagem que converte.
-- A `cover` vira o ícone do pacote na bandeja. Ela precisa do `sharp` ou do `jimp`, a menos que já seja um PNG.
-- A prévia precisa do `sharp`. Sem ele, o pacote é enviado sem prévia e o WhatsApp Web monta a sua a partir das figurinhas.
-- `packId` é opcional. Use de 1 a 128 letras, dígitos, `.`, `_` e `-`.
-- Canais não aceitam pacotes de figurinhas.
-
-O Baileys verifica tudo isso antes de qualquer upload e lança um erro `Boom` com status 400 quando o pacote quebra alguma regra.
-
-### Documento
-
-Envie qualquer arquivo como documento. `mimetype` é obrigatório, e `fileName` é o nome que o destinatário vê.
-
-<div className="wa-pictures">
-  <Frame caption="Documento">
-    <Tabs>
-      <Tab title="Android">
-        <img className="block dark:hidden" src="/images/messages/document-caption/android-light.webp" alt="Um PDF com a prévia da primeira página, o nome, o tamanho e uma legenda" width="360" height="214" />
-        <img className="hidden dark:block" src="/images/messages/document-caption/android-dark.webp" alt="Um PDF com a prévia da primeira página, o nome, o tamanho e uma legenda" width="360" height="214" />
-      </Tab>
-      <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/document-caption/web-light.webp" alt="Um PDF com a prévia da primeira página, o nome, o tamanho e uma legenda" width="440" height="223" />
-        <img className="hidden dark:block" src="/images/messages/document-caption/web-dark.webp" alt="Um PDF com a prévia da primeira página, o nome, o tamanho e uma legenda" width="440" height="223" />
-      </Tab>
-    </Tabs>
-  </Frame>
-</div>
-
-```typescript
-await sock.sendMessage(jid, {
-    document: { url: './report.pdf' },
-    mimetype: 'application/pdf',
-    fileName: 'report.pdf',
-    caption: 'Quarterly report'
-})
-```
-
-Com legenda, o documento que você recebe vem dentro de `documentWithCaptionMessage`. Leia-o com [`normalizeMessageContent`](#ler-mensagens-envelopadas).
-
-Para mostrar uma prévia da primeira página, passe uma imagem dela em `previewImage`. Isso precisa do `sharp` ou do `jimp`. O Baileys não renderiza documentos, então crie a imagem você mesmo. `pageCount` adiciona o número de páginas.
-
-```typescript
-await sock.sendMessage(jid, {
-    document: { url: './report.pdf' },
-    mimetype: 'application/pdf',
-    fileName: 'report.pdf',
-    previewImage: { url: './report-page-1.png' },
-    pageCount: 12
-})
-```
-
-O Baileys cria duas prévias a partir da imagem, como o WhatsApp Web faz com um PDF:
-
-- Uma pequena dentro da mensagem, de no máximo 1300 bytes, que aparece na hora.
-- Uma nítida, de até 480 pixels, que é enviada junto com o documento. Canais não recebem esta.
-
-A imagem pode ter até 16 MB. Se não for possível criar as prévias em 30 segundos, o documento é enviado sem elas. Para definir a pequena você mesmo, passe um JPEG em `jpegThumbnail`: um `Buffer`, um `Uint8Array` ou uma string base64.
-
-`title` é o título do documento. Se você não informar, o Baileys usa `fileName`, como o WhatsApp Web.
-
-### Áudio
-
-Converta com `ffmpeg` antes de enviar:
-
-<div className="wa-pictures">
-  <Frame caption="Arquivo de áudio">
-    <Tabs>
-      <Tab title="Android">
-        <img className="block dark:hidden" src="/images/messages/audio/android-light.webp" alt="Um arquivo de áudio com o botão de reproduzir e a duração" width="360" height="78" />
-        <img className="hidden dark:block" src="/images/messages/audio/android-dark.webp" alt="Um arquivo de áudio com o botão de reproduzir e a duração" width="360" height="78" />
-      </Tab>
-      <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/audio/web-light.webp" alt="Um arquivo de áudio com o botão de reproduzir e a duração" width="440" height="88" />
-        <img className="hidden dark:block" src="/images/messages/audio/web-dark.webp" alt="Um arquivo de áudio com o botão de reproduzir e a duração" width="440" height="88" />
-      </Tab>
-    </Tabs>
-  </Frame>
-</div>
-
-```bash
-ffmpeg -i input.mp4 -c:a libopus -ac 1 -avoid_negative_ts make_zero output.ogg
-```
-
-```typescript
-await sock.sendMessage(
-    jid,
-    {
-        audio: {
-            url: './Media/output.ogg'
-        },
-        mimetype: 'audio/ogg; codecs=opus'
-    }
-)
-```
-
-<Note>
-  Flags `ffmpeg`: `codec: libopus`, `ac: 1`, `avoid_negative_ts make_zero`.
-</Note>
-
-Se você não informar `seconds`, o Baileys lê a duração dos cabeçalhos do arquivo, sem decodificar o áudio. Isso funciona com Ogg (Opus, Vorbis, FLAC, Speex), MP4/M4A, MP3, AAC (ADTS), WAV, AMR e FLAC. Em outros formatos, o áudio é enviado sem duração.
-
-Se você não informar `mimetype`, o Baileys também lê o tipo do arquivo: MP3, MP4/M4A, AAC, AMR (banda estreita), WAV e Ogg Opus são enviados com o próprio tipo. Mensagens de voz (`ptt: true`) e outros formatos, como AMR-WB, são enviados como `audio/ogg; codecs=opus`. O Baileys só converte áudio em mensagens de voz, e só quando você pede.
-
-### Mensagem de voz
-
-Use `ptt: true` para enviar o áudio como mensagem de voz. Adicione `convertAudio: true` para o Baileys convertê-lo para o formato das mensagens de voz do próprio WhatsApp.
-
-<div className="wa-pictures">
-  <Frame caption="Mensagem de voz">
-    <Tabs>
-      <Tab title="Android">
-        <img className="block dark:hidden" src="/images/messages/voice-note/android-light.webp" alt="Uma mensagem de voz com a forma de onda e a foto de quem enviou" width="360" height="78" />
-        <img className="hidden dark:block" src="/images/messages/voice-note/android-dark.webp" alt="Uma mensagem de voz com a forma de onda e a foto de quem enviou" width="360" height="78" />
-      </Tab>
-      <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/voice-note/web-light.webp" alt="Uma mensagem de voz com a forma de onda e a foto de quem enviou" width="440" height="88" />
-        <img className="hidden dark:block" src="/images/messages/voice-note/web-dark.webp" alt="Uma mensagem de voz com a forma de onda e a foto de quem enviou" width="440" height="88" />
-      </Tab>
-    </Tabs>
-  </Frame>
-</div>
-
-```typescript
-await sock.sendMessage(jid, {
-    audio: { url: './hello.mp3' },
-    ptt: true,
-    convertAudio: true
-})
-```
-
-O WhatsApp grava mensagens de voz em Ogg Opus mono, a 16 kHz. Os apps de celular colocam vários quadros de áudio em cada pacote, normalmente três de 20 ms. O WhatsApp Web e o `ffmpeg` colocam um quadro em cada pacote. Há relatos de iPhones que recusam arquivos do `ffmpeg` com um quadro em cada pacote, e arquivos a 48 kHz.
-
-Com `convertAudio: true`, o Baileys olha o início do arquivo e faz só o necessário:
-
-- Um arquivo que já tem esse formato é enviado como está.
-- Um arquivo Ogg Opus que só tem um quadro em cada pacote é empacotado de novo, com 60 ms em cada um. Isso não muda o som e não precisa do `ffmpeg`.
-- Qualquer outro é convertido com o `ffmpeg`, que precisa estar instalado.
-
-Se a conversão falhar ou descobrir que o arquivo está danificado, `sendMessage` lança um erro e nada é enviado. Um arquivo que não precisa de conversão só é verificado até o primeiro áudio, então danos depois disso não são percebidos. O `ffmpeg` é interrompido depois de 10 minutos.
-
-Sem `convertAudio`, o arquivo é enviado como está. O Baileys registra um aviso no log se ele não for Ogg Opus mono, mas não pela taxa de amostragem nem pelos pacotes. Para verificar isso também, use `getVoiceNoteIssues`. A função recebe um caminho ou um `Buffer`, lê o arquivo até o primeiro áudio e retorna uma lista vazia quando não há nada a converter.
-
-```typescript
-import { getVoiceNoteIssues } from 'baileys'
-
-const issues = await getVoiceNoteIssues('./hello.mp3')
-console.log(issues) // ['not-ogg-opus']
-```
-
-Com o pacote opcional `audio-decode` instalado, o Baileys calcula a forma de onda mostrada na conversa. Você também pode passar a sua em `waveform`: um `Uint8Array` com 64 valores de 0 a 100.
-
-### Visualizar uma vez
+## Visualização única
 
 Adicione `viewOnce: true` a uma foto, um vídeo ou uma mensagem de voz. Quem recebe pode abrir a foto ou o vídeo uma vez, ou ouvir a mensagem de voz uma vez.
 
@@ -518,6 +174,300 @@ await sock.sendMessage(
 )
 ```
 
+## Álbum
+
+Envie primeiro o álbum, com o número de fotos e vídeos. Depois envie cada arquivo com uma associação `MEDIA_ALBUM`:
+
+<div className="wa-pictures">
+  <Frame caption="Álbum">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/album/android-light.webp" alt="Três fotos e um vídeo agrupados em uma mensagem" width="360" height="299" />
+        <img className="hidden dark:block" src="/images/messages/album/android-dark.webp" alt="Três fotos e um vídeo agrupados em uma mensagem" width="360" height="299" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/album/web-light.webp" alt="Três fotos e um vídeo agrupados em uma mensagem" width="440" height="385" />
+        <img className="hidden dark:block" src="/images/messages/album/web-dark.webp" alt="Três fotos e um vídeo agrupados em uma mensagem" width="440" height="385" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+const album = await sock.sendMessage(jid, {
+    album: { expectedImageCount: 1, expectedVideoCount: 1 }
+})
+if (album) {
+    await sock.sendMessage(jid, { image: photo, association: { type: 'MEDIA_ALBUM', parent: album } })
+    await sock.sendMessage(jid, { video: clip, association: { type: 'MEDIA_ALBUM', parent: album } })
+}
+```
+
+## Cópias em HD e HEVC
+
+Para oferecer uma cópia melhor de uma foto ou vídeo, envie primeiro o arquivo padrão e depois o arquivo em HD com uma associação `'HD'`:
+
+```typescript
+const sent = await sock.sendMessage(jid, { image: standardFile })
+if (sent) {
+    await sock.sendMessage(jid, { image: hdFile, association: { type: 'HD', parent: sent } })
+}
+```
+
+Para uma segunda cópia do vídeo codificada em HEVC, use `HEVC_VIDEO_DUAL_UPLOAD`:
+
+```typescript
+const sent = await sock.sendMessage(jid, { video: standardFile })
+if (sent) {
+    await sock.sendMessage(jid, { video: hevcFile, association: { type: 'HEVC_VIDEO_DUAL_UPLOAD', parent: sent } })
+}
+```
+
+Você pode enviar cópias em HD e HEVC em conversas, grupos e canais. Para visualização única, recados de vídeo, GIFs, edições, status e listas de transmissão, envie o arquivo sem associação `HD` ou `HEVC_VIDEO_DUAL_UPLOAD`; o Baileys recusa esses casos com um erro 400. Se o arquivo em HD não for maior que a cópia padrão, envie-o como uma mensagem normal.
+
+[Mensagens associadas](/pt-BR/advanced/encrypted-addons#mensagens-associadas) explica como o Baileys vincula duas mensagens e lista todos os tipos.
+
+## Arquivo de áudio
+
+Para tocar em todos os dispositivos, o áudio deve ser Ogg Opus com um canal. Converta outros arquivos com o `ffmpeg` antes:
+
+<div className="wa-pictures">
+  <Frame caption="Arquivo de áudio">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/audio/android-light.webp" alt="Um arquivo de áudio com o botão de reproduzir e a duração" width="360" height="78" />
+        <img className="hidden dark:block" src="/images/messages/audio/android-dark.webp" alt="Um arquivo de áudio com o botão de reproduzir e a duração" width="360" height="78" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/audio/web-light.webp" alt="Um arquivo de áudio com o botão de reproduzir e a duração" width="440" height="88" />
+        <img className="hidden dark:block" src="/images/messages/audio/web-dark.webp" alt="Um arquivo de áudio com o botão de reproduzir e a duração" width="440" height="88" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```bash
+ffmpeg -i input.mp4 -c:a libopus -ac 1 -avoid_negative_ts make_zero output.ogg
+```
+
+`-c:a libopus` escolhe o codec, `-ac 1` deixa o áudio mono, e `-avoid_negative_ts make_zero` corrige os horários.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        audio: {
+            url: './Media/output.ogg'
+        },
+        mimetype: 'audio/ogg; codecs=opus'
+    }
+)
+```
+
+Se você não informar `seconds`, o Baileys lê a duração dos cabeçalhos do arquivo, sem decodificar o áudio. Isso funciona com Ogg (Opus, Vorbis, FLAC, Speex), MP4/M4A, MP3, AAC (ADTS), WAV, AMR e FLAC. Em outros formatos, o áudio é enviado sem duração.
+
+Se você não informar `mimetype`, o Baileys também lê o tipo do arquivo: MP3, MP4/M4A, AAC, AMR (banda estreita), WAV e Ogg Opus são enviados com o próprio tipo. Mensagens de voz (`ptt: true`) e outros formatos, como AMR-WB, são enviados como `audio/ogg; codecs=opus`. O Baileys só converte áudio em mensagens de voz, e só quando você pede.
+
+## Mensagem de voz
+
+Use `ptt: true` para enviar o áudio como mensagem de voz. Adicione `convertAudio: true` para o Baileys convertê-lo para o formato das mensagens de voz do próprio WhatsApp.
+
+<div className="wa-pictures">
+  <Frame caption="Mensagem de voz">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/voice-note/android-light.webp" alt="Uma mensagem de voz com a forma de onda e a foto de quem enviou" width="360" height="78" />
+        <img className="hidden dark:block" src="/images/messages/voice-note/android-dark.webp" alt="Uma mensagem de voz com a forma de onda e a foto de quem enviou" width="360" height="78" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/voice-note/web-light.webp" alt="Uma mensagem de voz com a forma de onda e a foto de quem enviou" width="440" height="88" />
+        <img className="hidden dark:block" src="/images/messages/voice-note/web-dark.webp" alt="Uma mensagem de voz com a forma de onda e a foto de quem enviou" width="440" height="88" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(jid, {
+    audio: { url: './hello.mp3' },
+    ptt: true,
+    convertAudio: true
+})
+```
+
+O WhatsApp grava mensagens de voz em Ogg Opus mono, a 16 kHz. Os apps de celular colocam vários quadros de áudio em cada pacote, normalmente três de 20 ms. O WhatsApp Web e o `ffmpeg` colocam um quadro em cada pacote. Há relatos de iPhones que recusam arquivos do `ffmpeg` com um quadro em cada pacote, e arquivos a 48 kHz.
+
+Com `convertAudio: true`, o Baileys olha o início do arquivo e faz só o necessário:
+
+- Um arquivo que já tem esse formato é enviado como está.
+- Um arquivo Ogg Opus que só tem um quadro em cada pacote é empacotado de novo, com 60 ms em cada um. Isso não muda o som e não precisa do `ffmpeg`.
+- Qualquer outro é convertido com o `ffmpeg`, que precisa estar instalado.
+
+Se a conversão falhar ou descobrir que o arquivo está danificado, `sendMessage` lança um erro e nada é enviado. Um arquivo que não precisa de conversão só é verificado até o primeiro áudio, então danos depois disso não são percebidos. O `ffmpeg` é interrompido depois de 10 minutos.
+
+Sem `convertAudio`, o arquivo é enviado como está. O Baileys registra um aviso no log se ele não for Ogg Opus mono, mas não pela taxa de amostragem nem pelos pacotes. Para verificar isso também, use `getVoiceNoteIssues`. A função recebe um caminho ou um `Buffer`, lê o arquivo até o primeiro áudio e retorna uma lista vazia quando não há nada a converter.
+
+```typescript
+import { getVoiceNoteIssues } from 'baileys'
+
+const issues = await getVoiceNoteIssues('./hello.mp3')
+console.log(issues) // ['not-ogg-opus']
+```
+
+Com o pacote opcional `audio-decode` instalado, o Baileys calcula a forma de onda mostrada na conversa. Você também pode passar a sua em `waveform`: um `Uint8Array` com 64 valores de 0 a 100.
+
+## Documento
+
+Envie qualquer arquivo como documento. `mimetype` é obrigatório, e `fileName` é o nome que o destinatário vê.
+
+<div className="wa-pictures">
+  <Frame caption="Documento">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/document-caption/android-light.webp" alt="Um PDF com a prévia da primeira página, o nome, o tamanho e uma legenda" width="360" height="214" />
+        <img className="hidden dark:block" src="/images/messages/document-caption/android-dark.webp" alt="Um PDF com a prévia da primeira página, o nome, o tamanho e uma legenda" width="360" height="214" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/document-caption/web-light.webp" alt="Um PDF com a prévia da primeira página, o nome, o tamanho e uma legenda" width="440" height="223" />
+        <img className="hidden dark:block" src="/images/messages/document-caption/web-dark.webp" alt="Um PDF com a prévia da primeira página, o nome, o tamanho e uma legenda" width="440" height="223" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(jid, {
+    document: { url: './report.pdf' },
+    mimetype: 'application/pdf',
+    fileName: 'report.pdf',
+    caption: 'Quarterly report'
+})
+```
+
+Com legenda, o documento que você recebe vem dentro de `documentWithCaptionMessage`. [Desembrulhe-o](/pt-BR/messaging/receiving-messages#encontrar-o-conteúdo) para ler.
+
+Para mostrar uma prévia da primeira página, passe uma imagem dela em `previewImage`. Isso precisa do `sharp` ou do `jimp`. O Baileys não renderiza documentos, então crie a imagem você mesmo. `pageCount` adiciona o número de páginas.
+
+```typescript
+await sock.sendMessage(jid, {
+    document: { url: './report.pdf' },
+    mimetype: 'application/pdf',
+    fileName: 'report.pdf',
+    previewImage: { url: './report-page-1.png' },
+    pageCount: 12
+})
+```
+
+O Baileys cria duas prévias a partir da imagem, como o WhatsApp Web faz com um PDF:
+
+- Uma pequena dentro da mensagem, de no máximo 1300 bytes, que aparece na hora.
+- Uma nítida, de até 480 pixels, que é enviada junto com o documento. Canais não recebem esta.
+
+A imagem pode ter até 16 MB. Se não for possível criar as prévias em 30 segundos, o documento é enviado sem elas. Para definir a pequena você mesmo, passe um JPEG em `jpegThumbnail`: um `Buffer`, um `Uint8Array` ou uma string base64.
+
+`title` é o título do documento. Se você não informar, o Baileys usa `fileName`, como o WhatsApp Web.
+
+## Figurinha
+
+Figurinhas são arquivos `.webp`. O Baileys lê o cabeçalho WebP e define `isAnimated` para figurinhas animadas, seja um `Buffer`, uma `url` ou um `stream`. Passe `isAnimated` você mesmo para substituir a detecção.
+
+<div className="wa-pictures">
+  <Frame caption="Figurinha">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/sticker/android-light.webp" alt="Uma figurinha de uma caneca sorrindo, sem balão em volta" width="360" height="166" />
+        <img className="hidden dark:block" src="/images/messages/sticker/android-dark.webp" alt="Uma figurinha de uma caneca sorrindo, sem balão em volta" width="360" height="166" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Figurinha animada">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/sticker-animated/android-light.webp" alt="Uma figurinha animada de uma caneca sorrindo que se inclina" width="360" height="166" />
+        <img className="hidden dark:block" src="/images/messages/sticker-animated/android-dark.webp" alt="Uma figurinha animada de uma caneca sorrindo que se inclina" width="360" height="166" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        sticker: fs.readFileSync('Media/sticker.webp')
+    }
+)
+```
+
+### Figurinha com som
+
+Passe `sound` para enviar uma figurinha que toca áudio. O som deve ser Ogg Opus ou MP4/M4A, com no máximo 1 MB e 30 segundos. O Baileys rejeita qualquer outro arquivo antes do upload. Canais, status e bots não aceitam figurinhas com som.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        sticker: fs.readFileSync('Media/sticker.webp'),
+        sound: { url: './Media/sound.ogg' }
+    }
+)
+```
+
+## Pacote de figurinhas
+
+Passe `stickerPack` para enviar um pacote inteiro. Quem recebe vê um pacote que pode abrir e salvar, igual a um enviado pelo app do WhatsApp. O Baileys compacta as figurinhas com a capa, criptografa o arquivo e faz o upload, depois envia uma prévia das quatro primeiras figurinhas.
+
+<div className="wa-pictures">
+  <Frame caption="Pacote de figurinhas">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/sticker-pack/web-light.webp" alt="Um pacote de figurinhas com o nome, a prévia de quatro figurinhas e um botão para vê-lo" width="440" height="172" />
+        <img className="hidden dark:block" src="/images/messages/sticker-pack/web-dark.webp" alt="Um pacote de figurinhas com o nome, a prévia de quatro figurinhas e um botão para vê-lo" width="440" height="172" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        stickerPack: {
+            name: 'Cats',
+            publisher: 'Baileys',
+            description: 'Cats doing cat things',
+            cover: { url: './Media/cover.png' },
+            stickers: [
+                { data: { url: './Media/cat-1.webp' }, emojis: ['😺'] },
+                { data: { url: './Media/cat-2.webp' }, accessibilityLabel: 'A cat asleep on a keyboard' }
+            ]
+        }
+    }
+)
+```
+
+- `stickers` aceita de 1 a 60 figurinhas, com no máximo 180 emojis no pacote todo. Cada figurinha pode ter no máximo 1 MB.
+- Figurinhas WebP são enviadas sem alteração, então a animação e os metadados da figurinha são mantidos. Outros formatos de imagem são convertidos para WebP 512x512, o que precisa do `sharp`; sem ele, um pacote com uma figurinha que não é WebP é recusado. O Baileys lê no máximo 16 MB de cada imagem que converte.
+- A `cover` vira o ícone do pacote na bandeja. Ela precisa do `sharp` ou do `jimp`, a menos que já seja um PNG.
+- A prévia precisa do `sharp`. Sem ele, o pacote é enviado sem prévia e o WhatsApp Web monta a sua a partir das figurinhas.
+- `packId` é opcional. Use de 1 a 128 letras, dígitos, `.`, `_` e `-`.
+- Canais não aceitam pacotes de figurinhas.
+
+O Baileys verifica tudo isso antes de qualquer upload e lança um erro `Boom` com status 400 quando o pacote quebra alguma regra.
+
+## Pacotes para as miniaturas
+
+O Baileys cria as miniaturas sozinho quando um destes pacotes opcionais está instalado:
+
+| Tipo de mídia | Dependência | Comando |
+| --- | --- | --- |
+| Imagens | `jimp` ou `sharp` | `yarn add jimp` / `yarn add sharp` |
+| Prévias de pacotes de figurinhas | `sharp` | `yarn add sharp` |
+| Prévias de documentos | `sharp` ou `jimp` | `yarn add sharp` / `yarn add jimp` |
+| Vídeos | `ffmpeg` (sistema) | Gerenciador de pacotes do SO |
+
+Sem eles, as mensagens são enviadas sem miniatura. A exceção são os pacotes de figurinhas: converter uma figurinha que não é WebP precisa do `sharp`.
+
 ## Tempo limite de upload
 
 O Baileys tenta cada host de upload do WhatsApp, um por vez, até que um aceite o arquivo. No Node.js, um upload que passa 60 segundos sem atividade de rede é abandonado e o Baileys tenta o próximo host. Um upload grande que ainda está avançando não é interrompido. Se todos os hosts falharem, o `sendMessage` lança `Media upload failed on all hosts`.
@@ -532,117 +482,13 @@ await sock.sendMessage(
 )
 ```
 
-## Geração de miniaturas
+## Bom saber
 
-| Tipo de mídia | Dependência | Comando |
-| --- | --- | --- |
-| Imagens | `jimp` ou `sharp` | `yarn add jimp` / `yarn add sharp` |
-| Prévias de pacotes de figurinhas | `sharp` | `yarn add sharp` |
-| Prévias de documentos | `sharp` ou `jimp` | `yarn add sharp` / `yarn add jimp` |
-| Vídeos | `ffmpeg` (sistema) | Gerenciador de pacotes do SO |
+- **Dá para começar antes de tudo chegar.** Durante a criptografia, o Baileys adiciona checksums de partes do arquivo: `streamingSidecar` para vídeo e áudio, `firstFrameSidecar` e `firstFrameLength` para figurinhas animadas, e `scansSidecar` e `scanLengths` para fotos JPEG progressivas com pelo menos três scans. Os dois últimos ficam de fora quando dois scans terminam no mesmo bloco de criptografia de 16 bytes, como no WhatsApp Web. Isso acontece com scans muito pequenos.
+- **Canais.** O WhatsApp guarda a mídia de canais sem criptografia, então os arquivos em canais não têm esses checksums parciais. Eles ainda têm o `fileSha256` do arquivo inteiro.
 
-Sem essas dependências, as miniaturas ficam de fora e as mensagens continuam sendo enviadas. A exceção são os pacotes de figurinhas: converter uma figurinha que não é WebP precisa do `sharp`.
+## Relacionado
 
-## Baixando mídia recebida
-
-```typescript
-import { createWriteStream } from 'fs'
-import { pipeline } from 'stream/promises'
-import { downloadMediaMessage, extractMessageContent, getContentType } from 'baileys'
-
-sock.ev.on('messages.upsert', async ({ messages }) => {
-    for (const m of messages) {
-        if (!m.message) continue
-        // finds the media inside disappearing, view-once and other wrapped messages
-        const content = extractMessageContent(m.message)
-        const messageType = getContentType(content) // 'imageMessage', 'videoMessage', etc.
-
-        if (messageType === 'imageMessage') {
-            const stream = await downloadMediaMessage(
-                m,
-                'stream',
-                { },
-                {
-                    logger,
-                    reuploadRequest: sock.updateMediaMessage
-                }
-            )
-            // waits for the whole file and throws if the download fails or the file is corrupt
-            await pipeline(stream, createWriteStream('./my-download.jpeg'))
-        }
-    }
-})
-```
-
-Publicações de canais funcionam da mesma forma. O WhatsApp guarda a mídia delas sem criptografia, então o Baileys baixa o arquivo como está e o confere com `fileSha256`. Um arquivo de canal que expirou não pode ser reenviado, então o download lança o erro `404` ou `410`. Se você mesmo chamar `downloadContentFromMessage` para uma publicação de canal, passe `allowUnencrypted: true`.
-
-Em um socket conectado, prefira `sock.downloadMediaMessage`. Ele recebe os mesmos argumentos e usa o host de mídia que o WhatsApp atribuiu a você e as configurações de proxy do socket:
-
-```typescript
-const buffer = await sock.downloadMediaMessage(
-    m,
-    'buffer',
-    {},
-    { logger, reuploadRequest: sock.updateMediaMessage }
-)
-```
-
-### Baixar mídia citada
-
-`downloadContentFromMessage` recebe o próprio objeto de mídia, então também funciona para uma mensagem citada. O segundo argumento é o tipo de mídia: `'image'`, `'video'`, `'audio'`, `'document'`, `'sticker'` e assim por diante.
-
-```typescript
-import { extractMessageContent } from 'baileys'
-
-const quoted = m.message?.extendedTextMessage?.contextInfo?.quotedMessage
-const image = extractMessageContent(quoted)?.imageMessage
-if (image) {
-    const stream = await sock.downloadContentFromMessage(image, 'image')
-}
-```
-
-Passe `{ startByte, endByte }` como terceiro argumento para baixar parte de um arquivo. O Baileys verifica se o arquivo está íntegro no fim de um download completo, então o stream lança um erro se não estiver. Ele não consegue verificar um download parcial.
-
-### Ler um pacote de figurinhas
-
-Um pacote de figurinhas chega como um único arquivo compactado. Baixe-o e passe-o para `readStickerPack` para obter as figurinhas:
-
-```typescript
-import { normalizeMessageContent, readStickerPack } from 'baileys'
-
-sock.ev.on('messages.upsert', async ({ messages }) => {
-    for (const msg of messages) {
-        const received = normalizeMessageContent(msg.message)?.stickerPackMessage
-        if (!received) continue
-
-        const archive = await sock.downloadMediaMessage(msg, 'buffer', {})
-        const pack = await readStickerPack(archive, received)
-        for (const sticker of pack.stickers) {
-            console.log(pack.name, sticker.mimetype, sticker.emojis, sticker.data.length)
-        }
-    }
-})
-```
-
-O pacote traz `name`, `publisher`, `packId`, `description` e `cover` do original. Cada figurinha traz a imagem em `data`, os `emojis`, o `accessibilityLabel`, e informa se é animada (`isAnimated`) ou Lottie (`isLottie`).
-
-O Baileys descompacta o arquivo na memória, com os mesmos limites do WhatsApp Web, e retorna no máximo 60 figurinhas. Um arquivo que não pode ser descompactado, não tem figurinhas ou está acima de um limite lança um erro `Boom` com status 400. Os limites valem para o arquivo já baixado: o download em si não tem limite de tamanho, e `'buffer'` mantém tudo na memória.
-
-Para enviar o resultado de novo como `stickerPack`, ele precisa ter `name`, `publisher`, `cover` e nenhuma figurinha Lottie. O `packId` precisa ser válido, ou ficar de fora. Os outros limites para [enviar um pacote](#pacote-de-figurinhas) também valem, então nem todo pacote que você consegue ler pode ser enviado.
-
-### Ler mensagens envelopadas
-
-O WhatsApp coloca algumas mensagens dentro de outra: mensagens temporárias, mídia de visualização única, documentos com legenda, status de grupo e outras. Nesses casos, `getContentType(m.message)` retorna o envelope, como `ephemeralMessage`. Desembrulhe a mensagem antes de lê-la:
-
-- `normalizeMessageContent(m.message)` remove os envelopes.
-- `extractMessageContent(m.message)` também tira a mídia ou o texto de mensagens de template e de botões, e a imagem, o vídeo ou o documento do cabeçalho de uma mensagem interativa. Ele não extrai o texto de uma mensagem interativa: leia-o em `interactiveMessage.body.text`.
-
-## Re-upload de mídia antiga
-
-```typescript
-await sock.updateMediaMessage(msg)
-```
-
-<Note>
-  `reuploadRequest: sock.updateMediaMessage` em `downloadMediaMessage` cuida disso automaticamente em 404 ou 410.
-</Note>
+- [Baixar mídia](/pt-BR/messaging/downloading-media)
+- [Botões e listas](/pt-BR/messaging/interactive-messages#mídia-no-cabeçalho): uma foto, um vídeo ou um documento acima dos botões
+- [Enquetes com imagens](/pt-BR/messaging/polls-and-events#enquete-com-imagens)
