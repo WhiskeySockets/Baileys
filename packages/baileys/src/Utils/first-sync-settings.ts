@@ -63,12 +63,15 @@ export const startFirstSync = (ev: CoreEventSink, maxChats = MAX_CHATS): FirstSy
 
 	const addSetting = (setting: ChatUpdate) => {
 		const known = chats?.get(setting.id!)
-		if (known?.state === 'deleted' || (known && !isDue(setting, known))) return
+		if (known?.state === 'deleted' || (!known && chats && chats.size >= maxChats)) {
+			// only the buffer knows whether it holds or sends such a chat
+			ev.emit('chats.update', [setting])
+			return
+		}
+
+		if (known && !isDue(setting, known)) return
 		if (known?.state === 'there') {
 			send(setting)
-		} else if (!known && chats && chats.size >= maxChats) {
-			// its chat may have been sent already, so nothing here would release the setting
-			ev.emit('chats.update', [setting])
 		} else {
 			remember(setting.id!, 'expected')
 			waiting.set(setting.id!, [...(waiting.get(setting.id!) ?? []), setting])
@@ -77,14 +80,22 @@ export const startFirstSync = (ev: CoreEventSink, maxChats = MAX_CHATS): FirstSy
 
 	const addChats = (added: Chat[]) => {
 		const updates: ChatUpdate[] = []
-		for (const { id, lastMessageRecvTimestamp } of added) {
+		for (const { id, lastMessageRecvTimestamp, ephemeralSettingTimestamp } of added) {
 			// the buffer doesn't send a chat again that was deleted
 			if (chats?.get(id!)?.state === 'deleted') continue
 			const lastReceived = lastMessageRecvTimestamp || 0
 			remember(id!, 'there', lastReceived)
 			const settings = waiting.get(id!)?.filter(setting => isDue(setting, { lastReceived, lastLive: 0 }))
 			waiting.delete(id!)
-			if (settings?.length) updates.push(omit(Object.assign({}, ...settings), 'conditional'))
+			if (!settings?.length) continue
+			const update: ChatUpdate = omit(Object.assign({}, ...settings), 'conditional')
+			// the chat can have a newer timer than a live message before it
+			const isTimerOld =
+				!!update.ephemeralSettingTimestamp &&
+				toNumber(update.ephemeralSettingTimestamp) < toNumber(ephemeralSettingTimestamp)
+			updates.push(
+				isTimerOld ? omit(update, 'ephemeralExpiration', 'ephemeralSettingTimestamp', 'disappearingMode') : update
+			)
 		}
 
 		if (updates.length) ev.emit('chats.update', updates)

@@ -331,6 +331,10 @@ describe('settings of the first sync', () => {
 		app.ev.flush()
 		app.history({ id: CHAT })
 		expect(app.events).toHaveLength(2)
+
+		app.archive(OTHER, true, 20)
+		app.history({ id: OTHER, lastMessageRecvTimestamp: 30 })
+		expect(app.events).toHaveLength(3)
 	})
 
 	it('still wait when the message is an own or an older one', () => {
@@ -401,15 +405,44 @@ describe('settings of the first sync', () => {
 		expect(app.events.flat()).toEqual([{ id: CHAT }])
 	})
 
-	it('do not wait for a deleted chat, also after the sync', () => {
+	it('do not wait for a chat that was deleted after them, also after the sync', () => {
 		app.mute(OTHER, 7)
-		app.sync.sink.emit('chats.delete', [CHAT])
-		app.mute(CHAT, 7)
 		app.sync.finish()
 		app.sync.sink.emit('chats.delete', [OTHER])
-		app.history({ id: CHAT }, { id: OTHER })
+		app.history({ id: OTHER })
 		app.ev.flush()
-		expect(app.events).toEqual([[{ id: CHAT }, { id: OTHER }]])
+		expect(app.events).toEqual([[{ id: OTHER }]])
+	})
+
+	it('reach a chat that comes again after it was deleted', () => {
+		app.history({ id: OTHER })
+		sendNow()
+		app.sync.sink.emit('chats.delete', [CHAT, OTHER])
+		app.history({ id: CHAT })
+		app.ev.emit('chats.upsert', [{ id: OTHER }])
+		app.mute(CHAT, 7)
+		app.mute(OTHER, 8)
+		app.ev.flush()
+		expect(app.events.slice(1)).toEqual([[{ id: CHAT, muteEndTime: 7 }], [{ id: OTHER, muteEndTime: 8 }]])
+	})
+
+	it.each([
+		['newer', 40, 40],
+		['older', 20, 30]
+	])('go out with a live timer only when the chat has no newer one (live one %s)', (_, time, expected) => {
+		const live = { id: CHAT, ephemeralExpiration: time, ephemeralSettingTimestamp: time, disappearingMode: {} }
+		app.mute(CHAT, 7)
+		app.ev.emit('chats.update', [{ ...live }])
+		app.sync.addLive(live)
+		app.ev.flush()
+		// not held back
+		app.history({ id: CHAT, ephemeralExpiration: 30, ephemeralSettingTimestamp: 30 })
+		expect(app.chats[CHAT]).toMatchObject({
+			muteEndTime: 7,
+			ephemeralExpiration: expected,
+			ephemeralSettingTimestamp: expected
+		})
+		expect('disappearingMode' in app.events.at(-1)![0]!).toBe(time === expected)
 	})
 
 	it('forget the chats once the sync is done, and what waits once the socket ends', () => {
