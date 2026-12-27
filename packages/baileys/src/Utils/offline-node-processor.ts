@@ -11,7 +11,7 @@ export type OfflineNodeProcessorDeps = {
 	isWsOpen: () => boolean
 	onUnexpectedError: (error: Error, msg: string) => void
 	yieldToEventLoop: () => Promise<void>
-	/** Hands the messages of the nodes handled so far to the app. Called after every {@link EVENTS_BATCH_SIZE} nodes. */
+	/** Hands the events of the nodes handled so far to the app. Called after every {@link EVENTS_BATCH_SIZE} nodes. */
 	releaseEvents?: () => void
 }
 
