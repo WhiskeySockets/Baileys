@@ -75,7 +75,7 @@ await sock.sendMessage(jid, { video: clip, association: { type: 'MEDIA_ALBUM', p
 
 `parent` takes the message `sendMessage` returned or its key. If the parent's server acknowledgement has not arrived yet, Baileys waits for it before sending the linked message.
 
-All 26 association types WhatsApp defines are accepted, including the newer video and image copy types. The [media messages guide](/messaging/media-messages#associated-messages) has a table of every type and what WhatsApp Web does with it.
+All 26 association types WhatsApp defines are accepted, including the newer video and image copy types. The [media messages guide](/advanced/encrypted-addons#associated-messages) has a table of every type and what WhatsApp Web does with it.
 
 Without `association`, nothing changes. The echo of a message you sent from your phone also keeps its `messageContextInfo` now, so you can tell the HD copy of your own photo from the first copy. (Issue [#2981](https://github.com/WhiskeySockets/Baileys/issues/2981))
 

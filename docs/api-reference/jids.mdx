@@ -1,0 +1,480 @@
+---
+title: "JIDs"
+description: "Read, build and compare the IDs of people, groups and channels."
+---
+
+Guides: [JIDs and LIDs](/concepts/jids)
+
+## Functions
+
+<div className="ref-index">
+
+| Function | What it does |
+| --- | --- |
+| [`jidNormalizedUser()`](#jidnormalizeduser) | Removes the device from a JID, and turns `@c.us` into `@s.whatsapp.net`. |
+| [`areJidsSameUser()`](#arejidssameuser) | Tells whether two JIDs are the same user, on any device. |
+| [`jidDecode()`](#jiddecode) | Takes a JID apart. |
+| [`jidEncode()`](#jidencode) | Puts a JID together. |
+| [`transferDevice()`](#transferdevice) | Puts the device of one JID on another. |
+| [`isPnUser()`](#ispnuser) | Tells whether a JID is a person by phone number. |
+| [`isLidUser()`](#isliduser) | Tells whether a JID is a person by LID, the ID that hides the phone number. |
+| [`isJidGroup()`](#isjidgroup) | Tells whether a JID is a group or community. |
+| [`isJidNewsletter()`](#isjidnewsletter) | Tells whether a JID is a channel. |
+| [`isJidBroadcast()`](#isjidbroadcast) | Tells whether a JID is a broadcast list or the status chat. |
+| [`isJidStatusBroadcast()`](#isjidstatusbroadcast) | Tells whether a JID is the status chat. |
+| [`isJidBot()`](#isjidbot) | Tells whether a JID is one of the phone numbers WhatsApp uses for bots. |
+| [`isJidMetaAI()`](#isjidmetaai) | Tells whether a JID is a bot, such as Meta AI. |
+| [`isHostedPnUser()`](#ishostedpnuser) | Tells whether a JID is a business hosted by Meta, by phone number. |
+| [`isHostedLidUser()`](#ishostedliduser) | Tells whether a JID is a business hosted by Meta, by LID. |
+| [`getServerFromDomainType()`](#getserverfromdomaintype) | Finds the server that goes with a kind of address. |
+
+</div>
+
+### jidNormalizedUser()
+
+Removes the device from a JID, and turns `@c.us` into `@s.whatsapp.net`.
+
+```ts
+function jidNormalizedUser(jid: string | undefined): string
+```
+
+<ResponseField name="jid" type="string | undefined" required>
+  The JID
+</ResponseField>
+
+**Returns** the JID, or an empty string if it isn't one
+
+```ts Example
+const user = jidNormalizedUser(jid)
+```
+
+<div className="ref-links">[Which ID to save](/concepts/jids#which-id-to-save) [Parsing and encoding](/concepts/jids#parsing-and-encoding) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L222)</div>
+
+### areJidsSameUser()
+
+Tells whether two JIDs are the same user, on any device. It compares the part before the `@` only, so it doesn't know
+that a phone number and a LID belong to the same person.
+
+```ts
+function areJidsSameUser(jid1: string | undefined, jid2: string | undefined): boolean
+```
+
+<ResponseField name="jid1" type="string | undefined" required>
+  One JID
+</ResponseField>
+
+<ResponseField name="jid2" type="string | undefined" required>
+  The other JID
+</ResponseField>
+
+**Returns** whether the part before the `@` is the same
+
+```ts Example
+areJidsSameUser(msg.key.participant ?? undefined, sock.user?.id)
+```
+
+<div className="ref-links">[Compare and read JIDs](/concepts/jids#compare-and-read-jids) [Type checks](/concepts/jids#type-checks) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L140)</div>
+
+### jidDecode()
+
+Takes a JID apart.
+
+```ts
+function jidDecode(jid: string | undefined): FullJid | undefined
+```
+
+<ResponseField name="jid" type="string | undefined" required>
+  The JID
+</ResponseField>
+
+**Returns** its parts, or `undefined` if it isn't a JID
+
+```ts Example
+jidDecode('19999999999:2@s.whatsapp.net')?.user
+```
+
+<div className="ref-links">[Compare and read JIDs](/concepts/jids#compare-and-read-jids) [Parsing and encoding](/concepts/jids#parsing-and-encoding) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L100)</div>
+
+### jidEncode()
+
+Puts a JID together.
+
+```ts
+function jidEncode(
+  user: string | number | null,
+  server: JidServer,
+  device?: number,
+  agent?: number
+): string
+```
+
+<ResponseField name="user" type="string | number | null" required>
+  The phone number, LID or group ID
+</ResponseField>
+
+<ResponseField name="server" type="JidServer" required>
+  What kind of JID it is
+</ResponseField>
+
+<ResponseField name="device" type="number">
+  The device's number
+</ResponseField>
+
+<ResponseField name="agent" type="number">
+  The kind of address, in the old format
+</ResponseField>
+
+**Returns** the JID, for example `15551234567@s.whatsapp.net`
+
+```ts Example
+const encoded = jidEncode('19999999999', 's.whatsapp.net')
+```
+
+<div className="ref-links">[Parsing and encoding](/concepts/jids#parsing-and-encoding) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L90)</div>
+
+### transferDevice()
+
+Puts the device of one JID on another.
+
+```ts
+function transferDevice(fromJid: string, toJid: string): string
+```
+
+<ResponseField name="fromJid" type="string" required>
+  The JID with the device
+</ResponseField>
+
+<ResponseField name="toJid" type="string" required>
+  The JID to put it on
+</ResponseField>
+
+**Returns** the second JID, with the device of the first
+
+```ts Example
+const moved = transferDevice('19999999999:2@s.whatsapp.net', '123456789012345@lid')
+```
+
+<div className="ref-links">[Parsing and encoding](/concepts/jids#parsing-and-encoding) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L239)</div>
+
+### isPnUser()
+
+Tells whether a JID is a person by phone number.
+
+```ts
+function isPnUser(jid: string | undefined): boolean | undefined
+```
+
+<ResponseField name="jid" type="string | undefined" required>
+  The JID
+</ResponseField>
+
+**Returns** whether it ends in `@s.whatsapp.net`
+
+```ts Example
+isPnUser('19999999999@s.whatsapp.net')
+```
+
+<div className="ref-links">[Build the bot](/quickstart#build-the-bot) [Type checks](/concepts/jids#type-checks) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L155)</div>
+
+### isLidUser()
+
+Tells whether a JID is a person by LID, the ID that hides the phone number.
+
+```ts
+function isLidUser(jid: string | undefined): boolean | undefined
+```
+
+<ResponseField name="jid" type="string | undefined" required>
+  The JID
+</ResponseField>
+
+**Returns** whether it ends in `@lid`
+
+```ts Example
+isLidUser('123456789012345@lid')
+```
+
+<div className="ref-links">[Which ID to save](/concepts/jids#which-id-to-save) [Build the bot](/quickstart#build-the-bot) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L162)</div>
+
+### isJidGroup()
+
+Tells whether a JID is a group or community.
+
+```ts
+function isJidGroup(jid: string | undefined): boolean | undefined
+```
+
+<ResponseField name="jid" type="string | undefined" required>
+  The JID
+</ResponseField>
+
+**Returns** whether it ends in `@g.us`
+
+```ts Example
+isJidGroup('123456789-123345@g.us')
+```
+
+<div className="ref-links">[Type checks](/concepts/jids#type-checks) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L176)</div>
+
+### isJidNewsletter()
+
+Tells whether a JID is a channel.
+
+```ts
+function isJidNewsletter(jid: string | undefined): boolean | undefined
+```
+
+<ResponseField name="jid" type="string | undefined" required>
+  The JID
+</ResponseField>
+
+**Returns** whether it ends in `@newsletter`
+
+```ts Example
+const sock = makeWASocket({
+  auth: state,
+  shouldIgnoreJid: (jid) => !!(isJidBroadcast(jid) || isJidNewsletter(jid)),
+})
+```
+
+<div className="ref-links">[shouldIgnoreJid](/concepts/socket-config#shouldignorejid) [Type checks](/concepts/jids#type-checks) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L190)</div>
+
+### isJidBroadcast()
+
+Tells whether a JID is a broadcast list or the status chat.
+
+```ts
+function isJidBroadcast(jid: string | undefined): boolean | undefined
+```
+
+<ResponseField name="jid" type="string | undefined" required>
+  The JID
+</ResponseField>
+
+**Returns** whether it ends in `@broadcast`
+
+```ts Example
+const sock = makeWASocket({
+  auth: state,
+  shouldIgnoreJid: (jid) => !!(isJidBroadcast(jid) || isJidNewsletter(jid)),
+})
+```
+
+<div className="ref-links">[shouldIgnoreJid](/concepts/socket-config#shouldignorejid) [Type checks](/concepts/jids#type-checks) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L169)</div>
+
+### isJidStatusBroadcast()
+
+Tells whether a JID is the status chat.
+
+```ts
+function isJidStatusBroadcast(jid: string): jid is 'status@broadcast'
+```
+
+<ResponseField name="jid" type="string" required>
+  The JID
+</ResponseField>
+
+**Returns** whether it is `status@broadcast`
+
+```ts Example
+isJidStatusBroadcast('status@broadcast')
+```
+
+<div className="ref-links">[Type checks](/concepts/jids#type-checks) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L183)</div>
+
+### isJidBot()
+
+Tells whether a JID is one of the phone numbers WhatsApp uses for bots.
+
+```ts
+function isJidBot(jid: string | undefined): boolean | '' | undefined
+```
+
+<ResponseField name="jid" type="string | undefined" required>
+  The JID, ending in `@c.us`
+</ResponseField>
+
+**Returns** whether it is
+
+```ts Example
+isJidBot('13135550002@c.us')
+```
+
+<div className="ref-links">[Type checks](/concepts/jids#type-checks) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L214)</div>
+
+### isJidMetaAI()
+
+Tells whether a JID is a bot, such as Meta AI.
+
+```ts
+function isJidMetaAI(jid: string | undefined): boolean | undefined
+```
+
+<ResponseField name="jid" type="string | undefined" required>
+  The JID
+</ResponseField>
+
+**Returns** whether it ends in `@bot`
+
+```ts Example
+isJidMetaAI('13135550002@bot')
+```
+
+<div className="ref-links">[Type checks](/concepts/jids#type-checks) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L148)</div>
+
+### isHostedPnUser()
+
+Tells whether a JID is a business hosted by Meta, by phone number.
+
+```ts
+function isHostedPnUser(jid: string | undefined): boolean | undefined
+```
+
+<ResponseField name="jid" type="string | undefined" required>
+  The JID
+</ResponseField>
+
+**Returns** whether it ends in `@hosted`
+
+```ts Example
+isHostedPnUser('19999999999@hosted')
+```
+
+<div className="ref-links">[Type checks](/concepts/jids#type-checks) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L197)</div>
+
+### isHostedLidUser()
+
+Tells whether a JID is a business hosted by Meta, by LID.
+
+```ts
+function isHostedLidUser(jid: string | undefined): boolean | undefined
+```
+
+<ResponseField name="jid" type="string | undefined" required>
+  The JID
+</ResponseField>
+
+**Returns** whether it ends in `@hosted.lid`
+
+```ts Example
+isHostedLidUser('123456789012345@hosted.lid')
+```
+
+<div className="ref-links">[Type checks](/concepts/jids#type-checks) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L204)</div>
+
+### getServerFromDomainType()
+
+Finds the server that goes with a kind of address.
+
+```ts
+function getServerFromDomainType(
+  initialServer: string,
+  domainType?: WAJIDDomains
+): JidServer
+```
+
+<ResponseField name="initialServer" type="string" required>
+  The server to use for a phone number
+</ResponseField>
+
+<ResponseField name="domainType" type="WAJIDDomains">
+  The kind of address
+</ResponseField>
+
+**Returns** the server
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L67)</div>
+
+## Types
+
+### LIDMapping
+
+A phone number JID and the LID of the same account.
+
+<ResponseField name="pn" type="string" required>
+  The phone number JID, ending in `@s.whatsapp.net`.
+</ResponseField>
+
+<ResponseField name="lid" type="string" required>
+  The LID, ending in `@lid`.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L41)</div>
+
+### FullJid
+
+A JID in parts. See [`jidDecode`](/api-reference/jids#jiddecode).
+
+```ts
+type FullJid = JidWithDevice & { domainType?: number; server: JidServer }
+```
+
+<ResponseField name="domainType" type="number">
+  What kind of address it is. See [`WAJIDDomains`](/api-reference/jids#wajiddomains).
+</ResponseField>
+
+<ResponseField name="server" type="JidServer" required>
+  The part after the `@`.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L53)</div>
+
+### JidWithDevice
+
+Whose device it is.
+
+<ResponseField name="user" type="string" required>
+  The part of the JID before the `@`, without the device.
+</ResponseField>
+
+<ResponseField name="device" type="number">
+  The device's number. The phone is `0` or missing.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L45)</div>
+
+### JidServer
+
+The part of a JID after the `@`. It tells what the JID is: `s.whatsapp.net` and `lid` are people, `g.us` groups,
+`newsletter` channels.
+
+```ts
+type JidServer =
+  | 'c.us'
+  | 'g.us'
+  | 'broadcast'
+  | 's.whatsapp.net'
+  | 'call'
+  | 'lid'
+  | 'newsletter'
+  | 'bot'
+  | 'hosted'
+  | 'hosted.lid'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L20)</div>
+
+### WAJIDDomains
+
+What kind of address a device has, as a number in the binary format.
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `WHATSAPP` | `0` | A phone number. |
+| `LID` | `1` | A LID. |
+| `HOSTED` | `128` | A phone number of a business hosted by Meta. |
+| `HOSTED_LID` | `129` | A LID of a business hosted by Meta. |
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/WABinary/jid-utils.ts#L33)</div>
+
+## Constants
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `S_WHATSAPP_NET` | `'@s.whatsapp.net'` | WhatsApp's server, which most requests are sent to. |
+| `OFFICIAL_BIZ_JID` | `'16505361212@c.us'` | WhatsApp's own business account. |
+| `SERVER_JID` | `'server@c.us'` | The old address of the server. |
+| `PSA_WID` | `'0@c.us'` | The chat where WhatsApp posts its own announcements. |
+| `STORIES_JID` | `'status@broadcast'` | The chat that statuses are sent to and come from. |
+| `META_AI_JID` | `'13135550002@c.us'` | Meta AI, by phone number. |
+| `META_AI_BOT_JID` | `'867051314767696@bot'` | Meta AI, by bot ID. |

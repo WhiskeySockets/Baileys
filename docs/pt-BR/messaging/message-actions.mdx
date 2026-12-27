@@ -1,41 +1,18 @@
 ---
-title: "Ações em mensagens"
-description: "Edite, delete, marque como lido e atualize digitação ou presença."
+title: "Editar, apagar, reagir e fixar"
+description: "Edite, apague, reaja, fixe, mantenha e comente mensagens, e trate quando outros fazem isso."
 ---
 
-Além de enviar mensagens novas, o Baileys tem métodos para o que vem depois: deletar para todos os participantes, editar o que já foi enviado, marcar como lido e transmitir a sua presença (digitando, gravando, online) em uma conversa.
-
-## Deletar mensagem para todos
-
-Passe a `key` da mensagem que você quer remover em um objeto de conteúdo `delete`. A mensagem some para todos os participantes da conversa.
-
-<div className="wa-pictures">
-  <Frame caption="Mensagem apagada">
-    <Tabs>
-      <Tab title="Android">
-        <img className="block dark:hidden" src="/images/messages/deleted/android-light.webp" alt="O aviso de que uma mensagem foi apagada" width="360" height="68" />
-        <img className="hidden dark:block" src="/images/messages/deleted/android-dark.webp" alt="O aviso de que uma mensagem foi apagada" width="360" height="68" />
-      </Tab>
-      <Tab title="Web">
-        <img className="block dark:hidden" src="/images/messages/deleted/web-light.webp" alt="O aviso de que uma mensagem foi apagada" width="440" height="59" />
-        <img className="hidden dark:block" src="/images/messages/deleted/web-dark.webp" alt="O aviso de que uma mensagem foi apagada" width="440" height="59" />
-      </Tab>
-    </Tabs>
-  </Frame>
-</div>
+Toda ação desta página precisa da `key` da mensagem. Ela vem de uma mensagem recebida ou do que `sendMessage` retornou:
 
 ```typescript
-const msg = await sock.sendMessage(jid, { text: 'hello world' })
-await sock.sendMessage(jid, { delete: msg!.key })
+const sent = await sock.sendMessage(jid, { text: 'hello world' })
+await sock.sendMessage(jid, { delete: sent!.key })
 ```
 
-<Note>
-  Para deletar uma mensagem só para você, e não para os outros participantes, use `sock.chatModify` com `deleteForMe`. Veja [gerenciar conversas](/pt-BR/messaging/chat-management).
-</Note>
+## Editar uma mensagem
 
-## Editar mensagem
-
-Passe o conteúdo novo junto com o campo `edit`, que recebe a key da mensagem original. Qualquer tipo de conteúdo editável serve.
+Envie o conteúdo novo com a key da sua mensagem em `edit`:
 
 <div className="wa-pictures">
   <Frame caption="Mensagem editada">
@@ -60,8 +37,6 @@ await sock.sendMessage(jid, {
       edit: sent!.key,
     });
 ```
-
-O Baileys envia a edição como uma `protocolMessage` do tipo `MESSAGE_EDIT`. Para receber edições de outras pessoas, veja [Edições](/pt-BR/messaging/message-addons#edições).
 
 ### Editar só a legenda
 
@@ -92,46 +67,305 @@ await sock.sendMessage(jid, {
 
 Você pode adicionar `mentions` e `groupMentions` ao lado de `editCaption`. A mensagem precisa ser sua e estar na conversa para onde você envia a edição, senão `sendMessage` lança um erro `Boom` com status 400. Se um lado é um LID e o outro é um número de telefone que o Baileys ainda não consegue associar, ele não tem como conferir a conversa e envia a edição. A legenda não pode ficar vazia, porque o WhatsApp ignora uma edição sem legenda. Em um canal, use `edit` com a mídia.
 
-A edição traz só a legenda, como no WhatsApp Web. Se você guarda mensagens, junte-a à mensagem de mídia guardada com [`applyMessageEdit`](/pt-BR/messaging/message-addons#aplicar-uma-edição).
+A edição traz só a legenda, como no WhatsApp Web. Se você guarda mensagens, junte-a à mensagem de mídia guardada com [`applyMessageEdit`](#aplicar-uma-edição).
 
-## Marcar como lida
+### Quando alguém edita
 
-No Baileys você marca como lidas as keys de cada mensagem; não dá para marcar uma conversa inteira em uma chamada. Por isso você precisa guardar as keys das mensagens não lidas (por exemplo, no seu data store, conforme elas chegam).
-
-```typescript
-const key = message.key
-// você pode passar várias keys para marcar várias mensagens
-await sock.readMessages([key])
-```
-
-O ID de qualquer `WAMessage` está em `message.key.id`.
-
-Para outros tipos de recibo e para acompanhar o status das suas mensagens, veja [Recibos e status de leitura](/pt-BR/messaging/receipts).
-
-## Atualizar presença
-
-Use `sendPresenceUpdate` para mostrar "digitando…" ou "gravando áudio…" em uma conversa. `composing`, `recording` e `paused` precisam do JID da conversa. `available` e `unavailable` valem para a conta inteira, então não recebem JID.
+Uma edição chega como `messages.update`. A key identifica a mensagem-pai e quem enviou a edição, e o novo conteúdo está em `update.message.editedMessage.message`. `update.messageTimestamp` é o horário da edição.
 
 ```typescript
-await sock.sendPresenceUpdate('composing', jid)
+sock.ev.on('messages.update', updates => {
+  for (const { key, update } of updates) {
+    const edited = update.message?.editedMessage?.message
+    if (edited) {
+      const text = edited.conversation ?? edited.extendedTextMessage?.text
+      console.log(`message ${key.id} edited to:`, text)
+    }
+  }
+})
 ```
 
-O argumento aceita estes valores do tipo `WAPresence`:
+`update.editTimestampMs` traz o horário em milissegundos, se quem editou o incluiu. Caso contrário, só `update.messageTimestamp` informa o horário, em segundos.
 
-| Valor | Significado |
+O Baileys confere o autor de uma edição cifrada por você. Uma edição que não é cifrada não passa por essa verificação, então compare a conversa e o autor antes de alterar uma mensagem guardada, ou use `applyMessageEdit`.
+
+### Aplicar uma edição
+
+`applyMessageEdit` aplica uma edição à mensagem que você guardou, pelas regras do WhatsApp Web. Ele retorna uma mensagem nova e não altera a que está guardada.
+
+```typescript
+import { applyMessageEdit, type WAMessage, type WAMessageKey } from 'baileys'
+
+// your stored messages, by chat, id and direction
+const messages = new Map<string, WAMessage>()
+const messageKey = (key: WAMessageKey) => `${key.remoteJid}:${key.id}:${key.fromMe ? 'me' : 'them'}`
+
+sock.ev.on('messages.update', updates => {
+  for (const change of updates) {
+    if (!change.update.message?.editedMessage) continue
+    // the message can be stored under the LID or the phone number of the chat
+    for (const remoteJid of [change.key.remoteJid, change.key.remoteJidAlt]) {
+      const id = messageKey({ ...change.key, remoteJid })
+      const stored = messages.get(id)
+      if (stored) messages.set(id, applyMessageEdit(stored, change))
+    }
+  }
+})
+```
+
+- A edição precisa ter o ID, a conversa e o autor da mensagem guardada. Se não for possível associá-los, ela é ignorada. Em um grupo, isso inclui um autor conhecido só pelo LID de um lado e só pelo número de telefone do outro.
+- Uma edição mais antiga que a última é ignorada. Guarde a mensagem retornada, porque o `editTimestampMs` dela traz o horário da última edição. Se quem editou não incluiu os milissegundos, edições do mesmo segundo são aplicadas na ordem em que você as passa.
+- Uma legenda editada chega sem a foto, o vídeo ou o arquivo, como o WhatsApp Web a envia. Ela é juntada à mensagem guardada, que mantém o arquivo. Um texto editado mantém a citação. A edição decide se a mensagem é um spoiler.
+- Um evento cancelado continua cancelado.
+- Uma edição não pode transformar a mensagem em outro tipo, como um texto em uma foto. Edições de mensagens encaminhadas são ignoradas.
+
+O resultado mantém o `messageContextInfo`, então votos, edições e reações posteriores ainda podem ser decifrados com ele.
+
+## Apagar uma mensagem para todos
+
+Passe a key em `delete`. A mensagem some para todos na conversa:
+
+<div className="wa-pictures">
+  <Frame caption="Mensagem apagada">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/deleted/android-light.webp" alt="O aviso de que uma mensagem foi apagada" width="360" height="68" />
+        <img className="hidden dark:block" src="/images/messages/deleted/android-dark.webp" alt="O aviso de que uma mensagem foi apagada" width="360" height="68" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/deleted/web-light.webp" alt="O aviso de que uma mensagem foi apagada" width="440" height="59" />
+        <img className="hidden dark:block" src="/images/messages/deleted/web-dark.webp" alt="O aviso de que uma mensagem foi apagada" width="440" height="59" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(jid, { delete: msg.key })
+```
+
+Quando outra pessoa apaga uma mensagem, `messages.update` chega para ela com `update.messageStubType` igual a `REVOKE` e `update.message` igual a `null`.
+
+Para remover uma mensagem só dos seus dispositivos, use [`deleteForMe`](/pt-BR/messaging/chat-management#apagar-uma-mensagem-só-para-você).
+
+## Reagir a uma mensagem
+
+Envie o emoji e a key da mensagem. Um `text` vazio remove a sua reação:
+
+<div className="wa-pictures">
+  <Frame caption="Reação">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/reaction/android-light.webp" alt="Uma mensagem com um coração azul abaixo dela" width="360" height="70" />
+        <img className="hidden dark:block" src="/images/messages/reaction/android-dark.webp" alt="Uma mensagem com um coração azul abaixo dela" width="360" height="70" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/reaction/web-light.webp" alt="Uma mensagem com um coração azul abaixo dela" width="440" height="79" />
+        <img className="hidden dark:block" src="/images/messages/reaction/web-dark.webp" alt="Uma mensagem com um coração azul abaixo dela" width="440" height="79" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        react: {
+            text: '💖', // use an empty string to remove the reaction
+            key: message.key
+        }
+    }
+)
+```
+
+Para reagir a uma publicação de canal, a key precisa ter o `server_id` da publicação. Veja [Publicar em um canal](/pt-BR/features/newsletters#publicar-em-um-canal).
+
+### Reagir com uma figurinha
+
+`stickerReaction` reage com uma figurinha em vez de um emoji. A figurinha é um arquivo WebP, como em uma [mensagem de figurinha](/pt-BR/messaging/media-messages#figurinha). Defina `isAnimated: true` se ela se mexer. Para remover a reação, apague a mensagem que você enviou:
+
+```typescript
+const sent = await sock.sendMessage(jid, {
+    stickerReaction: {
+        key: message.key,
+        sticker: { url: './heart.webp' }
+    }
+})
+
+// remove it again
+if (sent) await sock.sendMessage(jid, { delete: sent.key })
+```
+
+Funciona em conversas individuais e grupos. Em um grupo, a key precisa do `participant` que escreveu a mensagem, como em toda key de `messages.upsert`. O WhatsApp Web mostra um aviso no lugar da figurinha. Onde as reações com figurinha ainda não estão ativas, ele mostra uma figurinha comum na conversa.
+
+### Ler reações
+
+Reações chegam em `messages.reaction`. `key` é a mensagem que recebeu a reação, e `reaction.key` diz quem reagiu. Um `reaction.text` vazio significa que a reação foi removida.
+
+```typescript
+import { getKeyAuthor } from 'baileys'
+
+sock.ev.on('messages.reaction', reactions => {
+  for (const { key, reaction } of reactions) {
+    const who = getKeyAuthor(reaction.key, sock.user?.id)
+    if (reaction.text) {
+      console.log(`${who} reacted ${reaction.text} to ${key.id}`)
+    } else {
+      console.log(`${who} removed their reaction from ${key.id}`)
+    }
+  }
+})
+```
+
+Para manter as reações em uma mensagem guardada, chame `updateMessageWithReaction(storedMessage, reaction)`. Ela mantém uma reação por autor.
+
+### Ler reações com figurinha
+
+Uma reação com figurinha é uma mensagem de figurinha ligada à mensagem que recebeu a reação. Ela chega em `messages.upsert`, não em `messages.reaction`. `getStickerReaction` a diferencia de uma figurinha comum e dá a key da mensagem que recebeu a reação:
+
+```typescript
+import { downloadMediaMessage, getStickerReaction } from 'baileys'
+
+sock.ev.on('messages.upsert', async ({ messages }) => {
+  for (const msg of messages) {
+    const reaction = getStickerReaction(msg.message)
+    if (!reaction) continue
+
+    try {
+      const webp = await downloadMediaMessage(msg, 'buffer', {}, { logger, reuploadRequest: sock.updateMediaMessage })
+      console.log(`${webp.length} bytes, sent to ${reaction.key.id}`)
+    } catch (error) {
+      console.error('could not download the sticker', error)
+    }
+  }
+})
+```
+
+Quando alguém remove a reação, a figurinha é apagada como qualquer outra mensagem.
+
+## Fixar uma mensagem
+
+Passe a key em `pin` e diga em `type` se quer fixar ou desafixar. `time` é por quanto tempo ela fica fixada, 24 horas por padrão:
+
+<div className="wa-pictures">
+  <Frame caption="Mensagem fixada">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/pin/android-light.webp" alt="Uma mensagem com um alfinete ao lado da hora e um aviso de que ela foi fixada" width="360" height="65" />
+        <img className="hidden dark:block" src="/images/messages/pin/android-dark.webp" alt="Uma mensagem com um alfinete ao lado da hora e um aviso de que ela foi fixada" width="360" height="65" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/pin/web-light.webp" alt="Uma mensagem com um alfinete ao lado da hora e um aviso de que ela foi fixada" width="440" height="99" />
+        <img className="hidden dark:block" src="/images/messages/pin/web-dark.webp" alt="Uma mensagem com um alfinete ao lado da hora e um aviso de que ela foi fixada" width="440" height="99" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+import { proto } from 'baileys'
+
+await sock.sendMessage(jid, {
+    pin: message.key,
+    type: proto.PinInChat.Type.PIN_FOR_ALL,
+    time: 86400
+})
+
+await sock.sendMessage(jid, {
+    pin: message.key,
+    type: proto.PinInChat.Type.UNPIN_FOR_ALL
+})
+```
+
+| Duração | Segundos |
 | --- | --- |
-| `available` | Você está online |
-| `unavailable` | Você está offline |
-| `composing` | Você está digitando uma mensagem |
-| `recording` | Você está gravando uma mensagem de voz |
-| `paused` | Você parou de digitar |
+| 24 horas | `86400` |
+| 7 dias | `604800` |
+| 30 dias | `2592000` |
 
-<Warning>
-  Atualizações de presença expiram depois de cerca de 10 segundos. Para continuar mostrando "digitando…", envie-as repetidamente.
-</Warning>
+## Manter uma mensagem
 
-<Note>
-  Com um cliente de desktop ativo, o WhatsApp não envia notificações push ao celular. Marque o Baileys como offline com `sock.sendPresenceUpdate('unavailable')` se quiser receber notificações no celular enquanto o bot roda.
-</Note>
+Em uma conversa com [mensagens temporárias](/pt-BR/messaging/disappearing-messages), `keep` mantém uma mensagem para todos e `unkeep` deixa que ela desapareça de novo:
 
-Para chamadas, veja [Lidar com chamadas do WhatsApp](/pt-BR/advanced/calls).
+<div className="wa-pictures">
+  <Frame caption="Mensagem salva">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/keep/web-light.webp" alt="Uma mensagem com um marcador ao lado da hora, em uma conversa com mensagens temporárias" width="440" height="141" />
+        <img className="hidden dark:block" src="/images/messages/keep/web-dark.webp" alt="Uma mensagem com um marcador ao lado da hora, em uma conversa com mensagens temporárias" width="440" height="141" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(jid, { keep: message.key })
+
+await sock.sendMessage(jid, { unkeep: message.key })
+```
+
+## Acompanhar mensagens fixadas e mantidas
+
+Quando outra pessoa fixa ou mantém uma mensagem, isso chega como uma mensagem própria. `getPinUpdate` e `getKeepUpdate` dizem de qual mensagem se trata e o que mudou. Passe a última mudança que você guardou dessa mensagem, e as funções retornam `undefined` para uma mais antiga.
+
+```typescript
+import { getKeepUpdate, getPinUpdate, normalizeMessageContent, type KeepUpdate, type PinUpdate } from 'baileys'
+
+const keeps = new Map<string, KeepUpdate>()
+const pins = new Map<string, PinUpdate>()
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+    const me = sock.user
+    if (!me) return
+
+    for (const msg of messages) {
+        const content = normalizeMessageContent(msg.message)
+        const target = content?.keepInChatMessage?.key?.id ?? content?.pinInChatMessage?.key?.id
+        if (!target) continue
+
+        const id = `${msg.key.remoteJid}:${target}`
+        const keep = getKeepUpdate(msg, me, keeps.get(id))
+        if (keep) keeps.set(id, keep) // keep.action is 'keep' or 'undo'
+
+        const pin = getPinUpdate(msg, me, pins.get(id))
+        if (pin) pins.set(id, pin) // pin.expiresAt is in Unix seconds
+    }
+})
+```
+
+- Quem envia a mudança também diz quem escreveu a mensagem. Antes de guardar um resultado, procure a mensagem no seu armazenamento e confira se ela tem o mesmo autor que `keep.key` ou `pin.key`: o mesmo `fromMe` e, nas mensagens de outras pessoas em um grupo, o mesmo `participant`. Caso contrário, um membro do grupo poderia impedir que a mensagem fosse mantida em nome de outra pessoa.
+- Uma mensagem deixa de estar fixada em `expiresAt`. O WhatsApp não envia nenhuma mensagem nesse momento, então confira o horário você mesmo.
+- Quando o autor de uma mensagem desfaz a ação de mantê-la, `authorVeto` é `true`. Depois disso, só o autor pode manter a mensagem de novo.
+- `WEB_PIN_DURATION` são os 7 dias que o WhatsApp Web usa por padrão. Passe-o em `time` ao fixar.
+
+## Comentar um aviso
+
+No grupo de avisos de uma comunidade, as pessoas podem comentar uma publicação. Passe a key da publicação e o seu texto:
+
+```typescript
+await sock.sendMessage(announcementGroupJid, {
+  comment: { key: post.key, text: 'Thanks for the update!' }
+})
+```
+
+O Baileys cifra o comentário com o segredo da publicação. Se ele não viu a publicação, `getMessage` pode retorná-la, ou você pode passar o segredo em `messageSecret`. Um comentário identifica o autor da publicação pelo LID, então `sendMessage` lança um erro `Boom` com status 400 se esse LID não for conhecido, ou se o grupo não for o grupo de avisos de uma comunidade. Comentários não podem ser programados.
+
+Comentários de outras pessoas chegam como mensagens novas em `messages.upsert`. `commentMetadata.commentParentKey` é a key da publicação:
+
+```typescript
+sock.ev.on('messages.upsert', ({ messages }) => {
+  for (const msg of messages) {
+    const parent = msg.commentMetadata?.commentParentKey
+    if (parent) {
+      console.log(`comment on ${parent.id}:`, msg.message?.conversation)
+    }
+  }
+})
+```
+
+## Relacionado
+
+- [Favoritar uma mensagem](/pt-BR/messaging/chat-management#favoritar-uma-mensagem): uma marca que só você vê
+- [Confirmações](/pt-BR/messaging/receipts): marque mensagens como lidas
+- [Enquetes e eventos](/pt-BR/messaging/polls-and-events): vote, responda e altere

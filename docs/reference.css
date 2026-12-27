@@ -1,0 +1,25 @@
+/* The generated reference pages, see scripts/reference/render.mjs. */
+
+/* The line under an entry: its guides, then the source. */
+.ref-links { display: flex; flex-wrap: wrap; gap: 0.375rem 0.5rem; margin: 1rem 0 2.5rem; font-size: 0.8125rem; line-height: 1.25rem; }
+.ref-links > p { display: contents; }
+.ref-links a { padding: 0.125rem 0.625rem; border: 1px solid rgb(127 127 127 / 25%) !important; border-radius: 9999px; color: inherit; font-weight: 500; text-decoration: none; }
+.ref-links a:hover { background: rgb(127 127 127 / 12%); }
+.ref-links a[href*="github.com"] { border-color: transparent !important; opacity: 0.65; }
+.ref-links a[href*="github.com"]:hover { opacity: 1; }
+
+/* All names, in as many columns as fit. */
+.ref-names ul { columns: 15rem; column-gap: 1.5rem; margin: 1rem 0; padding: 0 !important; list-style: none; }
+.ref-names li { margin: 0; padding: 0.125rem 0 !important; break-inside: avoid; line-height: 1.5rem; }
+.ref-names li::before, .ref-names li::marker { content: none; }
+
+/* Names that are links need no underline to be found here. */
+:is(.ref-names, .ref-index) a { border-bottom: 0 !important; text-decoration: none; }
+:is(.ref-names, .ref-index) a code { padding: 0; border: 0; background: none; box-shadow: none; overflow-wrap: anywhere; }
+:is(.ref-names, .ref-index) a:hover code { text-decoration: underline; text-underline-offset: 3px; }
+.ref-index td:first-child, .ref-index th:first-child { white-space: nowrap; }
+@media (max-width: 640px) { .ref-index td:first-child { white-space: normal; } }
+
+/* Names inside code blocks and field types, linked by reference-links.js. */
+a.ref-link { border-bottom: 1px dotted currentColor !important; color: inherit !important; font-weight: inherit; text-decoration: none; }
+a.ref-link:hover { border-bottom-style: solid !important; }
