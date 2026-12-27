@@ -220,7 +220,7 @@ Baileys keeps what whatsmeow has no column for, such as your account settings an
 
 These apply only when you switch between the libraries:
 
-- **If Baileys crashes right after it learned the LID of a contact**, that contact's sessions can still be under the phone number. whatsmeow then asks the sender for the message again, and your phone too. A message can be lost in rare cases, but the account stays linked. If you open the account in Baileys once more and close it, the sessions are moved.
+- **If Baileys crashes right after it learned the LID of a contact**, or another account in the store learns it while this one is closed, that contact's sessions can still be under the phone number. whatsmeow then asks the sender for the message again, and your phone too. A message can be lost in rare cases, but the account stays linked. If you open the account in Baileys once more and close it, the sessions are moved.
 - **Contact names, mutes, pins and archived chats that change while Baileys is connected** are missing in whatsmeow's tables afterwards. Call `client.FetchAppState(ctx, name, true, false)` in Go for each name in `appstate.AllPatchNames` to load them again.
 - **Messages sent just before a switch can't be sent again** if a recipient asks for them, unless your app's [`getMessage`](/concepts/message-delivery#getmessage) knows them.
 - **Post-quantum sessions** that a fork of whatsmeow stores are not used. Baileys goes on with the ordinary sessions, and the fork sets its own up again.

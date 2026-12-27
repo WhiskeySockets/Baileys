@@ -220,7 +220,7 @@ O Baileys guarda aquilo para o que o whatsmeow não tem coluna, como as configur
 
 Estes valem só quando você troca de uma biblioteca para a outra:
 
-- **Se o Baileys cair logo depois de descobrir o LID de um contato**, as sessões desse contato podem ainda estar no número de telefone. O whatsmeow então pede a mensagem de novo a quem enviou, e também ao seu celular. Em casos raros uma mensagem pode se perder, mas a conta continua conectada. Se você abrir a conta mais uma vez no Baileys e fechá-la, as sessões são movidas.
+- **Se o Baileys cair logo depois de descobrir o LID de um contato**, ou se outra conta do store descobrir esse LID enquanto esta estiver fechada, as sessões desse contato podem ainda estar no número de telefone. O whatsmeow então pede a mensagem de novo a quem enviou, e também ao seu celular. Em casos raros uma mensagem pode se perder, mas a conta continua conectada. Se você abrir a conta mais uma vez no Baileys e fechá-la, as sessões são movidas.
 - **Nomes de contatos, silenciados, fixados e conversas arquivadas que mudam enquanto o Baileys está conectado** ficam faltando nas tabelas do whatsmeow. Chame `client.FetchAppState(ctx, name, true, false)` em Go para cada nome em `appstate.AllPatchNames` para carregá-los de novo.
 - **Mensagens enviadas logo antes de uma troca não podem ser reenviadas** se um destinatário pedir, a menos que o [`getMessage`](/pt-BR/concepts/message-delivery#getmessage) da sua aplicação as conheça.
 - **Sessões pós-quânticas** que um fork do whatsmeow guarda não são usadas. O Baileys continua com as sessões comuns, e o fork cria as dele de novo.
