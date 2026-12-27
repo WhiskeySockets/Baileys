@@ -203,6 +203,7 @@ export const unwrapDeviceSentMessage = (msg: proto.IMessage): proto.IMessage => 
  *
  * @param stanza - the message stanza
  * @param isFromMe - whether one of our own devices sent it
+ * @returns the JID of the chat, or `undefined` if the stanza names no sender
  */
 export function getMessageChat(stanza: BinaryNode, isFromMe: boolean) {
 	const { from, recipient } = stanza.attrs
