@@ -4099,6 +4099,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			// chats out of history and settings, so its events stay together
 			releaseEvents: () => {
 				if (!isOpen || !isCatchingUp || !authState.creds.accountSyncCounter) return
+				// the app or a live message ended the holding, so there is nothing to go on with
+				if (!ev.isBuffering()) return
 				try {
 					ev.flush()
 				} finally {

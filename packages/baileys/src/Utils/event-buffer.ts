@@ -161,8 +161,14 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	let bufferTimeout: NodeJS.Timeout | null = null
 	let flushPendingTimeout: NodeJS.Timeout | null = null // Add a specific timer for the debounced flush to prevent leak
 	let bufferCount = 0
+	// changes with every flush, so a function that is still running then doesn't end a buffer that starts after it
+	let bufferGeneration = 0
+	// whether `buffer()` was called from outside, so only a flush from outside or the time limit ends the buffer
+	let isHeld = false
+	let lastFlush = 0
 	const MAX_HISTORY_CACHE_SIZE = 10000 // Limit the history cache size to prevent memory bloat
 	const BUFFER_TIMEOUT_MS = 30000 // 30 seconds
+	const FLUSH_INTERVAL_MS = 100 // how often buffered functions send their events at most
 
 	// take the generic event and fire it as a baileys event
 	ev.on('event', (map: BaileysEventData) => {
@@ -201,6 +207,9 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		logger.debug({ bufferCount }, 'Flushing event buffer')
 		isBuffering = false
 		bufferCount = 0
+		bufferGeneration++
+		isHeld = false
+		lastFlush = Date.now()
 
 		// Clear timeout
 		if (bufferTimeout) {
@@ -403,32 +412,31 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		isBuffering() {
 			return isBuffering
 		},
-		buffer,
+		buffer() {
+			// what only waits for the delay after a function goes out now, or its timer would end this buffer too
+			if (flushPendingTimeout) flush()
+			buffer()
+			isHeld = true
+		},
 		flush,
 		createBufferedFunction(work) {
 			return async (...args) => {
 				buffer()
+				const generation = bufferGeneration
 				try {
-					const result = await work(...args)
-					// If this is the only buffer, flush after a small delay
-					if (bufferCount === 1) {
-						setTimeout(() => {
-							if (isBuffering && bufferCount === 1) {
-								flush()
-							}
-						}, 100) // Small delay to allow nested buffers
-					}
-
-					return result
-				} catch (error) {
-					throw error
+					return await work(...args)
 				} finally {
-					bufferCount = Math.max(0, bufferCount - 1)
-					if (bufferCount === 0) {
-						// Only schedule ONE timeout, not 10,000
-						if (!flushPendingTimeout) {
-							flushPendingTimeout = setTimeout(flush, 100)
-						}
+					const isCounted = generation === bufferGeneration
+					if (isCounted) bufferCount = Math.max(0, bufferCount - 1)
+					// A flush came while this function ran, and others are running now. Theirs are due too, or functions
+					// that always overlap would hold the events back until the time limit
+					const isDue = isCounted ? bufferCount === 0 : isBuffering && !isHeld
+					// Only schedule ONE timeout, not 10,000
+					if (isDue && !flushPendingTimeout) {
+						// at once after a quiet time, or together with what else comes when events were sent just before
+						const wait = lastFlush + FLUSH_INTERVAL_MS - Date.now()
+						// the clock can be set back
+						flushPendingTimeout = setTimeout(flush, Math.min(Math.max(wait, 0), FLUSH_INTERVAL_MS))
 					}
 				}
 			}
@@ -460,6 +468,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			recoveredMessages = new Map()
 			isBuffering = false
 			bufferCount = 0
+			bufferGeneration++
+			isHeld = false
 			// Remove all listeners
 			ev.removeAllListeners()
 			logger.debug('Event buffer destroyed')

@@ -1,0 +1,178 @@
+import { jest } from '@jest/globals'
+import P from 'pino'
+import { makeEventBuffer } from '../../Utils/event-buffer'
+
+const setup = () => {
+	const ev = makeEventBuffer(P({ level: 'silent' }))
+	const seen: string[] = []
+	ev.on('chats.update', chats => seen.push(...chats.map(({ id }) => id!)))
+	const emit = (id: string) => ev.emit('chats.update', [{ id, archived: true }])
+	/** a buffered function that emits, then runs until the test ends it */
+	const start = (id: string) => {
+		let end = () => {}
+
+		const isEnded = new Promise<void>(resolve => (end = resolve))
+		const isDone = ev.createBufferedFunction(async () => {
+			emit(id)
+			await isEnded
+		})()
+		return async () => {
+			end()
+			await isDone
+		}
+	}
+
+	return { ev, seen, emit, start, work: ev.createBufferedFunction(async (id: string) => emit(id)) }
+}
+
+describe('the delay after a buffered function', () => {
+	beforeEach(() => {
+		jest.useFakeTimers()
+	})
+	afterEach(() => {
+		jest.useRealTimers()
+	})
+
+	it('is over at once after a quiet time', async () => {
+		const { seen, work } = setup()
+		await work('first')
+		jest.advanceTimersByTime(1)
+		expect(seen).toEqual(['first'])
+
+		jest.advanceTimersByTime(100)
+		await work('second')
+		jest.advanceTimersByTime(1)
+		expect(seen).toEqual(['first', 'second'])
+	})
+
+	it('lasts until 100 ms after the events before, and all that come within it go out together', async () => {
+		const { ev, seen, work } = setup()
+		const batches: number[] = []
+		ev.on('chats.update', chats => batches.push(chats.length))
+		await work('first')
+		jest.advanceTimersByTime(1)
+		for (const id of ['second', 'third', 'fourth']) {
+			jest.advanceTimersByTime(30)
+			await work(id)
+		}
+
+		jest.advanceTimersByTime(8)
+		expect(seen).toEqual(['first'])
+		jest.advanceTimersByTime(2)
+		expect(seen).toEqual(['first', 'second', 'third', 'fourth'])
+		expect(batches).toEqual([1, 3])
+	})
+
+	it('is not longer when the clock is set back', async () => {
+		const { seen, work } = setup()
+		await work('first')
+		jest.advanceTimersByTime(1)
+		jest.setSystemTime(Date.now() - 3_600_000)
+		await work('second')
+		jest.advanceTimersByTime(100)
+		expect(seen).toEqual(['first', 'second'])
+	})
+
+	it('does not end a buffer that starts after a flush', async () => {
+		const { ev, seen, emit, work } = setup()
+		await work('first')
+		ev.flush()
+		expect(seen).toEqual(['first'])
+
+		jest.advanceTimersByTime(10)
+		ev.buffer()
+		emit('second')
+		jest.advanceTimersByTime(1_000)
+		expect(seen).toEqual(['first'])
+		expect(ev.isBuffering()).toBe(true)
+
+		ev.flush()
+		expect(seen).toEqual(['first', 'second'])
+	})
+
+	it('ends when a buffer starts within it, and does not end that buffer', async () => {
+		const { ev, seen, emit, work } = setup()
+		await work('first')
+		jest.advanceTimersByTime(1)
+		await work('second')
+		jest.advanceTimersByTime(50)
+		expect(seen).toEqual(['first'])
+		ev.buffer()
+		expect(seen).toEqual(['first', 'second'])
+		emit('third')
+		jest.advanceTimersByTime(1_000)
+		expect(seen).toEqual(['first', 'second'])
+		expect(ev.isBuffering()).toBe(true)
+
+		ev.flush()
+		expect(seen).toEqual(['first', 'second', 'third'])
+	})
+
+	it('is over for the next function too when a flush came before the end of one', async () => {
+		const { ev, seen, start, work } = setup()
+		ev.buffer()
+		const end = start('first')
+		ev.flush()
+		await end()
+		// long enough for a timer that finds nothing to send
+		jest.advanceTimersByTime(200)
+
+		await work('late')
+		jest.advanceTimersByTime(100)
+		expect(seen).toEqual(['first', 'late'])
+	})
+
+	it('does not end a buffer that starts after a flush, before the end of the function', async () => {
+		const { ev, seen, emit, start } = setup()
+		const end = start('first')
+		ev.flush()
+		ev.buffer()
+		emit('second')
+		await end()
+		jest.advanceTimersByTime(1_000)
+		expect(seen).toEqual(['first'])
+		expect(ev.isBuffering()).toBe(true)
+
+		ev.flush()
+		expect(seen).toEqual(['first', 'second'])
+	})
+
+	it('does not start again with every function that comes within it', async () => {
+		const { seen, work } = setup()
+		const waiting: number[] = []
+		for (let i = 0; i < 40; i++) {
+			await work(`${i}`)
+			jest.advanceTimersByTime(50)
+			waiting.push(i + 1 - seen.length)
+		}
+
+		expect(Math.max(...waiting)).toBeLessThanOrEqual(2)
+	})
+
+	it('still comes after a flush when functions always overlap', async () => {
+		const { ev, seen, start } = setup()
+		const waiting: number[] = []
+		let end = start('0')
+		ev.flush()
+		for (let i = 1; i < 40; i++) {
+			const next = start(`${i}`)
+			await end()
+			end = next
+			jest.advanceTimersByTime(50)
+			waiting.push(i + 1 - seen.length)
+		}
+
+		expect(Math.max(...waiting)).toBeLessThanOrEqual(3)
+	})
+
+	it('leaves no timer behind after destroy()', async () => {
+		const { ev, start, work } = setup()
+		// the logger has one of its own
+		const before = jest.getTimerCount()
+		const end = start('first')
+		await work('second')
+		ev.destroy()
+		await end()
+		expect(jest.getTimerCount()).toBe(before)
+	})
+})
