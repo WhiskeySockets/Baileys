@@ -16,6 +16,7 @@ import type {
 import { runOutsideContext } from './async-context'
 import { Curve, signedKeyPair } from './crypto'
 import { delay, generateRegistrationId } from './generics'
+import { canJoinSaves, save } from './joined-saves'
 import { type LockRef, makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
 import { PreKeyManager } from './pre-key-manager'
@@ -104,7 +105,7 @@ export function makeCacheableSignalKeyStore(
 		if (waiting.length) await Promise.all(waiting)
 	}
 
-	return {
+	const cached: SignalKeyStore = {
 		async get(type, ids) {
 			const data: { [_: string]: SignalDataTypeMap[typeof type] } = {}
 			const idsToFetch: string[] = []
@@ -257,6 +258,8 @@ export function makeCacheableSignalKeyStore(
 				}
 			: {})
 	}
+	// a cache that was passed in can be slow or fail for one record, which must not hold up or repeat the save of others
+	return _cache ? cached : canJoinSaves(cached, store)
 }
 
 /** How long a key store call may take before it is logged */
@@ -363,7 +366,7 @@ export const addTransactionCapability = (
 
 		for (let attempt = 0; attempt < maxCommitRetries; attempt++) {
 			try {
-				await watch('set', Object.keys(mutations), state.set(mutations))
+				await watch('set', Object.keys(mutations), save(state, mutations))
 				logger.trace({ mutationCount: Object.keys(mutations).length }, 'committed transaction')
 				return
 			} catch (error) {

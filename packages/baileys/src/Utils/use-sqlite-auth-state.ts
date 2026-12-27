@@ -7,6 +7,7 @@ import { proto } from 'protococktail'
 import type { AuthenticationCreds, AuthenticationState, SignalDataSet, SignalDataTypeMap } from '../Types'
 import { initAuthCreds } from './auth-utils'
 import { BufferJSON, delay } from './generics'
+import { canJoinSaves } from './joined-saves'
 
 /** A live `better-sqlite3` database handle (the instance type, not the constructor). */
 type BetterSqliteDatabase = BetterSqlite3Module.Database
@@ -596,7 +597,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		return {
 			state: {
 				creds,
-				keys: {
+				keys: canJoinSaves({
 					get: async (type, ids) => {
 						assertUsable()
 						const out: Record<string, SignalDataTypeMap[typeof type]> = {}
@@ -641,7 +642,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 							yield row.id
 						}
 					}
-				}
+				})
 			},
 			saveCreds: async () => {
 				change(() => persistCreds(creds))
@@ -1086,7 +1087,7 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 		return {
 			state: {
 				creds,
-				keys: {
+				keys: canJoinSaves({
 					get: async (type, ids) => {
 						assertOpen()
 						const found = readValues(
@@ -1128,7 +1129,7 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 					listIds: async function* <T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string> {
 						for (const { id } of pages(statements.listIds, type)) yield id
 					}
-				}
+				})
 			},
 			saveCreds: async () => {
 				const value = encode(() => JSON.stringify(creds, BufferJSON.replacer))
