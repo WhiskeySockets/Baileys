@@ -3843,7 +3843,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						}
 					} else {
 						acked = true
-						await sendMessageAck(node)
+						// the server may not send the post again, so it reaches the app also when the connection ended before the ack
+						await sendMessageAck(node).catch(err =>
+							logger.error({ err, msgId: msg.key.id }, 'failed to ack channel post')
+						)
 						logger.debug({ key: msg.key }, 'processed newsletter message without receipts')
 					}
 				}
