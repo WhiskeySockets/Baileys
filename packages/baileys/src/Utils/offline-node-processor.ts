@@ -96,7 +96,7 @@ export function makeOfflineNodeProcessor(
 					current = next
 					runningSince = startedAt
 					try {
-						await (next.work ? runLive(next.work) : nodeProcessor(node))
+						await (next.work ? runLive(next) : nodeProcessor(node))
 					} catch (err) {
 						deps.onUnexpectedError(err as Error, `processing offline ${type}`)
 					} finally {
@@ -130,14 +130,20 @@ export function makeOfflineNodeProcessor(
 	 * Handles a live node in its turn. If that takes {@link MAX_WAIT_MS}, or the connection ends, the queue goes on
 	 * without it: a live node that didn't have to wait can't hold up the queue either.
 	 */
-	const runLive = async (work: () => Promise<void>) => {
+	const runLive = async ({ type, work }: OfflineNode) => {
 		let timer: NodeJS.Timeout | undefined
 		const isLeft = new Promise<void>(resolve => {
 			leaveLive = resolve
-			timer = setTimeout(resolve, MAX_WAIT_MS)
+			timer = setTimeout(() => {
+				// the next ones can wait for the same handler, and would take as long again, one after the other
+				releaseLive()
+				resolve()
+			}, MAX_WAIT_MS)
 		})
+		// it can still fail after the queue has gone on
+		const isDone = work!().catch(error => deps.onUnexpectedError(error, `processing ${type}`))
 		try {
-			await Promise.race([work(), isLeft])
+			await Promise.race([isDone, isLeft])
 		} finally {
 			clearTimeout(timer)
 			leaveLive = undefined
