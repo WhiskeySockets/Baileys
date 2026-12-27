@@ -61,7 +61,7 @@ sock.ev.process(async (events) => {
 ```
 
 <Tip>
-  Baileys holds events back while it catches up, for example after a reconnect, and then releases them together. With `ev.process` your handler gets a few calls with many messages and chat updates each, instead of one call for every single event.
+  When a lot arrives at once, for example after a reconnect, Baileys collects events for a moment and releases them together. With `ev.process` your handler gets a few calls with many messages and chat updates each, instead of one call for every single event.
 </Tip>
 
 `ev.process` returns a function that removes the handler:
@@ -183,7 +183,7 @@ type MessagesUpsert = {
 
 - `type: 'notify'` — messages that arrived while the socket was online. Notify the user about these. Scheduled messages usually come here too when they are posted, yours included, so check `msg.key.fromMe` to skip your own. So do messages Baileys asked your phone for again because they could not be read; those can be older, so check `msg.messageTimestamp` if that matters.
 - `type: 'append'` — messages this socket sent, messages that waited while you were offline, messages about a group change, and channel posts that come as a notification. Chat history from the phone doesn't come here but in `messaging-history.set`.
-- After a reconnect, the messages that waited can come in several events. After every 200 stanzas, Baileys hands over everything it holds at that point: messages, chat updates, receipts and other changes. The rest comes once Baileys has caught up, when the connection closes, or when events were held back for 30 seconds. A message that is still being handled then comes later, so an `append` event can follow `receivedPendingNotifications: true`. An edit, a deletion or a receipt can come in a later part than its message, just as it does while you are online: if you save messages asynchronously, finish that before you handle the change. A positive `unreadCount` in `chats.update` counts new messages, not all unread messages of the chat. During the first sync of a new login, Baileys doesn't hand over a part after every 200 stanzas. The events usually come together then, unless the sync takes long.
+- After a reconnect, the messages that waited come in several events. Baileys hands them over while it works through them, usually every 100 ms, together with the chat updates, receipts and other changes from that time. Some can still be in progress when the server is done, so an `append` event can follow `receivedPendingNotifications: true`. An edit, a deletion or a receipt can come in a later event than its message, just as it does while you are online: if you save messages asynchronously, finish that before you handle the change. A positive `unreadCount` in `chats.update` counts new messages, not all unread messages of the chat. During the first sync of a new login, Baileys holds the events back until the sync is ready. They usually come together then, unless the sync takes long.
 - `requestId` is set when your phone sent the messages because Baileys asked for them, for example after a message arrived as a placeholder. These messages come in their own event.
 
 ```typescript

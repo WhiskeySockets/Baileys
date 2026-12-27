@@ -135,7 +135,7 @@ const receiveBacklog = async (count: number, accountSyncCounter: number) => {
 	try {
 		receive(count)
 		await until(() => decrypted.length === count)
-		// longer than the 100 ms after which a held event goes out if nothing but its own handler holds it
+		// longer than the 100 ms after which events go out if nothing else holds them
 		await new Promise(resolve => setTimeout(resolve, 150))
 		const early = [...seen]
 		ws.emit('CB:ib,,offline', { tag: 'ib', attrs: {}, content: [{ tag: 'offline', attrs: { count: `${count}` } }] })
@@ -147,11 +147,16 @@ const receiveBacklog = async (count: number, accountSyncCounter: number) => {
 }
 
 describe('messages that waited for a reconnect', () => {
-	it('reach the app after every 200, before the server has sent all of them', async () => {
-		expect(await receiveBacklog(450, 1)).toEqual({
-			early: ['200 unread', '200 append', '200 unread', '200 append'],
-			seen: ['200 unread', '200 append', '200 unread', '200 append', '50 unread', '50 append', 'all received']
-		})
+	it('reach the app while they are handled, before the server has sent all of them', async () => {
+		const { early, seen } = await receiveBacklog(450, 1)
+		expect(seen).toEqual([...early, 'all received'])
+		const total = (kind: string) =>
+			early.filter(event => event.endsWith(kind)).reduce((sum, event) => sum + parseInt(event), 0)
+		expect(total('append')).toBe(450)
+		expect(total('unread')).toBe(450)
+		// the first ones don't wait for the others, and most of them still come together
+		expect(early.length).toBeGreaterThan(2)
+		expect(early.length).toBeLessThan(45)
 	})
 
 	it('stay together during the first sync of a new login', async () => {
@@ -159,7 +164,7 @@ describe('messages that waited for a reconnect', () => {
 	})
 
 	it('come before their deletion when it waits in a later part', async () => {
-		const { sock, contents, receive, teardown } = await setup(1)
+		const { sock, decrypted, contents, receive, teardown } = await setup(1)
 		const seen: string[] = []
 		const { REVOKE } = proto.Message.ProtocolMessage.Type
 		// ID5 and ID251 are from the same person
@@ -170,6 +175,12 @@ describe('messages that waited for a reconnect', () => {
 		sock.ev.on('messages.update', updates => {
 			for (const { key, update } of updates) seen.push(`${key.id} ${update.message === null ? 'deleted' : 'changed'}`)
 		})
+		const { decryptMessage } = sock.signalRepository
+		sock.signalRepository.decryptMessage = async args => {
+			if (decrypted.length === 251) await until(() => seen.length > 0)
+			return decryptMessage(args)
+		}
+
 		try {
 			receive(400)
 			await until(() => seen.length >= 2)
@@ -179,57 +190,84 @@ describe('messages that waited for a reconnect', () => {
 		}
 	})
 
-	it('are still held together after a listener threw', async () => {
-		const { sock, decrypted, receive, teardown } = await setup(1)
-		const seen: number[] = []
+	it('go on after a listener threw, without an error for the process', async () => {
+		const { sock, receive, teardown } = await setup(1)
+		const seen: string[] = []
+		const uncaught = jest.fn()
+		process.on('uncaughtException', uncaught)
 		sock.ev.on('messages.upsert', ({ messages }) => {
-			seen.push(messages.length)
-			if (seen.length === 1) throw new Error('listener failed')
+			const isFirst = !seen.length
+			seen.push(...messages.map(({ key }) => key.id!))
+			if (isFirst) throw new Error('listener failed')
 		})
 		try {
 			receive(250)
-			await until(() => decrypted.length === 250)
-			await new Promise(resolve => setTimeout(resolve, 150))
-			expect(seen).toEqual([200])
+			await until(() => seen.length >= 250)
+			await new Promise(resolve => setTimeout(resolve, 20))
+			expect(seen).toEqual(Array.from({ length: 250 }, (_, i) => `ID${i}`))
+			expect(uncaught).not.toHaveBeenCalled()
 		} finally {
+			process.off('uncaughtException', uncaught)
 			await teardown()
 		}
 	})
 
-	it('are still held together when a buffered function ends that started in an earlier part', async () => {
-		const { sock, decrypted, receive, teardown } = await setup(1)
-		const seen: number[] = []
-		sock.ev.on('messages.upsert', ({ messages }) => seen.push(messages.length))
-		let finish = () => {}
-
-		const running = sock.ev.createBufferedFunction(() => new Promise<void>(resolve => (finish = resolve)))()
+	it('reach the app also when the server never says that this was all', async () => {
+		const { sock, receive, teardown } = await setup(1)
+		const seen: string[] = []
+		sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
 		try {
-			receive(250)
-			await until(() => decrypted.length === 250)
-			expect(seen).toEqual([200])
-			finish()
-			await running
-			await new Promise(resolve => setTimeout(resolve, 150))
-			expect(seen).toEqual([200])
+			receive(300)
+			await until(() => seen.length >= 300)
+			expect(seen).toEqual(Array.from({ length: 300 }, (_, i) => `ID${i}`))
 		} finally {
 			await teardown()
 		}
 	})
 
-	it('do not start a buffer when the app ended it', async () => {
+	it('do not hold back others for long when the handler of one never ends', async () => {
+		const { sock, ws, decrypted, receive, teardown } = await setup(1)
+		const seen: string[] = []
+		sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
+		const { decryptMessage } = sock.signalRepository
+		sock.signalRepository.decryptMessage = args =>
+			decrypted.length === 50 && !Buffer.from(args.ciphertext).equals(Buffer.from('LIVE'))
+				? new Promise(() => {})
+				: decryptMessage(args)
+		try {
+			receive(100)
+			await until(() => seen.length === 50)
+			ws.emit('CB:ib,,offline', { tag: 'ib', attrs: {}, content: [{ tag: 'offline', attrs: { count: '100' } }] })
+			const attrs = { id: 'LIVE', from: '99900092@lid', type: 'text', t: '1700000000' }
+			const content = [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: Buffer.from('LIVE') }]
+			ws.emit('CB:message', { tag: 'message', attrs, content } satisfies BinaryNode)
+			await until(() => seen.length > 50)
+			expect(seen.slice(50)).toEqual(['LIVE'])
+		} finally {
+			await teardown()
+		}
+	})
+
+	it.each([false, true])('bring their receipts in a few events, with the end of the catch-up: %s', async isDone => {
 		const { sock, ws, teardown } = await setup(1)
 		let receipts = 0
-		sock.ev.on('messages.update', updates => (receipts += updates.length))
+		let events = 0
+		sock.ev.on('messages.update', updates => {
+			receipts += updates.length
+			events++
+		})
 		try {
-			sock.ev.flush()
-			for (let i = 0; i < 200; i++) {
+			for (let i = 0; i < 300; i++) {
 				const attrs = { id: `ID${i}`, from: '99900012@lid', t: '1700000000', offline: '0' }
 				ws.emit('CB:receipt', { tag: 'receipt', attrs } satisfies BinaryNode)
 			}
 
-			await until(() => receipts === 200)
-			await new Promise(resolve => setTimeout(resolve, 20))
-			expect(sock.ev.isBuffering()).toBe(false)
+			if (isDone) {
+				ws.emit('CB:ib,,offline', { tag: 'ib', attrs: {}, content: [{ tag: 'offline', attrs: { count: '300' } }] })
+			}
+
+			await until(() => receipts === 300)
+			expect(events).toBeLessThan(30)
 		} finally {
 			await teardown()
 		}

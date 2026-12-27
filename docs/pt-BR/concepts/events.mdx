@@ -59,7 +59,7 @@ sock.ev.process(async (events) => {
 ```
 
 <Tip>
-  O Baileys segura os eventos enquanto se atualiza, por exemplo depois de uma reconexão, e os libera juntos. Com `ev.process`, seu handler recebe poucas chamadas, cada uma com muitas mensagens e atualizações de conversas, em vez de uma para cada evento.
+  Quando muita coisa chega de uma vez, por exemplo depois de uma reconexão, o Baileys junta os eventos por um instante e os libera juntos. Com `ev.process`, seu handler recebe poucas chamadas, cada uma com muitas mensagens e atualizações de conversas, em vez de uma para cada evento.
 </Tip>
 
 `ev.process` retorna uma função que remove o handler:
@@ -173,7 +173,7 @@ type MessagesUpsert = {
 
 - `type: 'notify'` — mensagens que chegaram com o socket online. Avise o usuário sobre elas. Mensagens agendadas geralmente também chegam aqui quando são publicadas, inclusive as suas, então confira `msg.key.fromMe` para pular as suas. O mesmo vale para mensagens que o Baileys pediu de novo ao seu celular porque não pôde lê-las; elas podem ser mais antigas, então confira `msg.messageTimestamp` se isso importar.
 - `type: 'append'` — mensagens que este socket enviou, mensagens que esperaram enquanto você estava offline, mensagens sobre uma mudança no grupo e publicações de canais que chegam como notificação. O histórico de conversas do celular não vem aqui, e sim em `messaging-history.set`.
-- Depois de uma reconexão, as mensagens que esperaram podem chegar em vários eventos. A cada 200 stanzas, o Baileys entrega tudo o que está segurando naquele momento: mensagens, atualizações de conversas, confirmações e outras mudanças. O restante chega quando o Baileys termina de se atualizar, quando a conexão é encerrada ou quando os eventos ficaram retidos por 30 segundos. Uma mensagem que ainda está sendo processada nesse momento chega mais tarde, então um evento `append` pode vir depois de `receivedPendingNotifications: true`. Uma edição, exclusão ou confirmação pode chegar em uma parte posterior à da mensagem, como acontece quando você está online: se você salva mensagens de forma assíncrona, termine isso antes de tratar a mudança. Um `unreadCount` positivo em `chats.update` conta mensagens novas, não todas as mensagens não lidas da conversa. Durante a primeira sincronização de um novo login, o Baileys não entrega uma parte a cada 200 stanzas. Nesse caso, os eventos geralmente chegam juntos, a menos que a sincronização demore.
+- Depois de uma reconexão, as mensagens que esperaram chegam em vários eventos. O Baileys as entrega enquanto as processa, geralmente a cada 100 ms, junto com as atualizações de conversas, confirmações e outras mudanças desse intervalo. Algumas ainda podem estar em processamento quando o servidor termina, então um evento `append` pode vir depois de `receivedPendingNotifications: true`. Uma edição, exclusão ou confirmação pode chegar em um evento posterior ao da mensagem, como acontece quando você está online: se você salva mensagens de forma assíncrona, termine isso antes de tratar a mudança. Um `unreadCount` positivo em `chats.update` conta mensagens novas, não todas as mensagens não lidas da conversa. Durante a primeira sincronização de um novo login, o Baileys segura os eventos até a sincronização estar pronta. Nesse caso, eles geralmente chegam juntos, a menos que a sincronização demore.
 - `requestId` vem preenchido quando o celular enviou as mensagens porque o Baileys pediu, por exemplo depois de uma mensagem chegar como placeholder. Essas mensagens vêm em um evento próprio.
 
 ```typescript

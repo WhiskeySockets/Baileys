@@ -11,14 +11,9 @@ export type OfflineNodeProcessorDeps = {
 	isWsOpen: () => boolean
 	onUnexpectedError: (error: Error, msg: string) => void
 	yieldToEventLoop: () => Promise<void>
-	/** Hands the events of the nodes handled so far to the app. Called after every {@link EVENTS_BATCH_SIZE} nodes. */
-	releaseEvents?: () => void
 	/** Called when no node waits any more */
 	onEmpty?: () => void
 }
-
-/** WhatsApp Web also asks for 200 at a time, and saves and shows them without waiting for the rest. */
-const EVENTS_BATCH_SIZE = 200
 
 /** The first nodes after a connect take much longer than later ones, so a turn of the event loop has a time limit too */
 const MAX_TURN_MS = 10
@@ -36,7 +31,6 @@ export function makeOfflineNodeProcessor(
 ) {
 	let nodes: OfflineNode[] = []
 	let isProcessing = false
-	let processedSinceRelease = 0
 
 	const enqueue = (type: MessageType, node: BinaryNode) => {
 		nodes.push({ type, node })
@@ -66,21 +60,10 @@ export function makeOfflineNodeProcessor(
 						continue
 					}
 
-					// before the handler, so `clear()` also takes back the node that is being handled
-					processedSinceRelease++
 					try {
 						await nodeProcessor(node)
 					} catch (err) {
 						deps.onUnexpectedError(err as Error, `processing offline ${type}`)
-					}
-
-					if (processedSinceRelease >= EVENTS_BATCH_SIZE) {
-						processedSinceRelease = 0
-						try {
-							deps.releaseEvents?.()
-						} catch (err) {
-							deps.onUnexpectedError(err as Error, 'handing over offline events')
-						}
 					}
 
 					processedInBatch++
@@ -106,7 +89,6 @@ export function makeOfflineNodeProcessor(
 	/** Forgets the nodes of a connection that ended, except those to keep. The server sends them again, as nothing answered them */
 	const clear = (isKept: (node: BinaryNode) => boolean) => {
 		nodes = nodes.filter(({ node }) => isKept(node))
-		processedSinceRelease = 0
 	}
 
 	return { enqueue, start, clear }

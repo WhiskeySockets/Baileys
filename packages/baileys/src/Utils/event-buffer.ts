@@ -265,6 +265,15 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		return true
 	}
 
+	/** Nothing catches an error from a timer, so a listener that throws would end the process. For a live message it doesn't */
+	const flushFromTimer = () => {
+		try {
+			flush()
+		} catch (error) {
+			logger.error({ error }, 'a listener failed on buffered events')
+		}
+	}
+
 	const emitter: BaileysBufferableEventEmitter = {
 		process(handler) {
 			const listener = async (map: BaileysEventData) => {
@@ -438,7 +447,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 						// at once after a quiet time, or together with what else comes when events were sent just before
 						const wait = lastSent + FLUSH_INTERVAL_MS - Date.now()
 						// the clock can be set back
-						flushPendingTimeout = setTimeout(flush, Math.min(Math.max(wait, 0), FLUSH_INTERVAL_MS))
+						flushPendingTimeout = setTimeout(flushFromTimer, Math.min(Math.max(wait, 0), FLUSH_INTERVAL_MS))
 					}
 				}
 			}

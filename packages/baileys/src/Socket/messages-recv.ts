@@ -4080,35 +4080,21 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await handleMessage(node)
 	}
 
-	let isOpen = false
-	/** true until the server has sent everything that waited for this connection */
-	let isCatchingUp = false
 	/** the server has sent everything that waited for this connection, and the last of it may still be in the queue */
 	let isLastWaiting = false
 	const offlineNodeProcessor = makeOfflineNodeProcessor(
 		new Map<MessageType, (node: BinaryNode) => Promise<void>>([
-			['message', handleMessage],
-			['status', handleStatus],
-			['call', handleCall],
-			['receipt', handleReceipt],
-			['notification', handleNotification]
+			// their events go to the app together with those of the nodes around them, every 100 ms at most
+			['message', ev.createBufferedFunction(handleMessage)],
+			['status', ev.createBufferedFunction(handleStatus)],
+			['call', ev.createBufferedFunction(handleCall)],
+			['receipt', ev.createBufferedFunction(handleReceipt)],
+			['notification', ev.createBufferedFunction(handleNotification)]
 		]),
 		{
 			isWsOpen: () => ws.isOpen,
 			onUnexpectedError,
 			yieldToEventLoop: nextTurn,
-			// An ordinary flush, as at the time limit of the buffer, then the holding goes on. The first sync builds
-			// chats out of history and settings, so its events stay together
-			releaseEvents: () => {
-				if (!isOpen || !isCatchingUp || !authState.creds.accountSyncCounter) return
-				// the app or a live message ended the holding, so there is nothing to go on with
-				if (!ev.isBuffering()) return
-				try {
-					ev.flush()
-				} finally {
-					ev.buffer()
-				}
-			},
 			// Nothing follows the last waiting node, so its events don't wait for more. Before that, an empty queue only
 			// means that the next node is still on its way
 			onEmpty: () => {
@@ -4258,14 +4244,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	}
 
 	ev.on('connection.update', ({ isOnline, connection, receivedPendingNotifications }) => {
-		if (connection) isOpen = connection === 'open'
-		if (receivedPendingNotifications !== undefined) {
-			isCatchingUp = !receivedPendingNotifications
-			isLastWaiting = receivedPendingNotifications
+		if (receivedPendingNotifications !== undefined) isLastWaiting = receivedPendingNotifications
+		if (connection === 'open') {
+			// What waited goes to the app while it is handled. The first sync builds chats out of history and settings, so
+			// its events stay together
+			if (authState.creds.accountSyncCounter) ev.flush()
+			// what was kept from the last connection doesn't wait for a new stanza
+			offlineNodeProcessor.start()
 		}
-
-		// what was kept from the last connection doesn't wait for a new stanza
-		if (connection === 'open') offlineNodeProcessor.start()
 
 		if (typeof isOnline !== 'undefined') {
 			sendActiveReceipts = isOnline
