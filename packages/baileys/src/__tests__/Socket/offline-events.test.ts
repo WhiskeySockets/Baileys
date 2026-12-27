@@ -411,6 +411,62 @@ describe('messages that waited for a reconnect', () => {
 		}
 	})
 
+	it.each([
+		['the phone', '99900072@lid', 'the computer', { from: '99900072:5@lid' }],
+		['the computer', '99900072:5@lid', 'the phone', { from: '99900072@lid' }],
+		['the computer', '99900072:5@lid', 'our phone', { from: '9990001@lid', recipient: '99900072@lid' }]
+	])('from %s of a contact are not overtaken by a live one from %3$s', async (_older, from, _live, attrs) => {
+		const { sock, ws, receive, teardown } = await setup(1)
+		const seen: string[] = []
+		sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
+		const emit = (id: string, attrs: BinaryNode['attrs']) => {
+			const content = [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: Buffer.from(id) }]
+			ws.emit('CB:message', { tag: 'message', attrs: { id, type: 'text', t: '1700000000', ...attrs }, content })
+		}
+
+		try {
+			receive(100)
+			emit('OLDER', { from, offline: '0' })
+			emit('LIVE', attrs)
+			await until(() => seen.length >= 102)
+			expect(seen.filter(id => !id.startsWith('ID'))).toEqual(['OLDER', 'LIVE'])
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('go to the app when the server is done, and the rest without waiting for the last one', async () => {
+		const { sock, ws, decrypted, receive, teardown } = await setup(1)
+		const seen: string[] = []
+		sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
+		sock.ev.on('connection.update', update => update.receivedPendingNotifications && seen.push('all received'))
+		let letGo = () => {}
+
+		const isOver = new Promise<void>(resolve => (letGo = resolve))
+		const { decryptMessage } = sock.signalRepository
+		sock.signalRepository.decryptMessage = async args => {
+			if (Buffer.from(args.ciphertext).toString() === 'ID449') await isOver
+			return decryptMessage(args)
+		}
+
+		const all = Array.from({ length: 450 }, (_, i) => `ID${i}`)
+		try {
+			receive(450)
+			await until(() => decrypted.length > 20)
+			ws.emit('CB:ib,,offline', { tag: 'ib', attrs: {}, content: [{ tag: 'offline', attrs: { count: '450' } }] })
+			expect(seen.length).toBeGreaterThan(0)
+			expect(seen.length).toBeLessThan(200)
+			await until(() => seen.length >= 449)
+			expect(seen).toEqual(all.slice(0, 449))
+			letGo()
+			await until(() => seen.includes('all received'))
+			expect(seen).toEqual([...all, 'all received'])
+		} finally {
+			letGo()
+			await teardown()
+		}
+	})
+
 	it('are all there before the app hears that it is up to date, and live ones do not put that off', async () => {
 		const { sock, ws, decrypted, receive, receiveLive, teardown } = await setup(1)
 		const seen: string[] = []

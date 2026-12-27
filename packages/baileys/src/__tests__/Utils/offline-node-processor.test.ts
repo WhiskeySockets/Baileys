@@ -540,6 +540,26 @@ describe('makeOfflineNodeProcessor', () => {
 		expect(breaks).toBe(2)
 	})
 
+	it('does not go through all nodes that wait for each new one', () => {
+		const sizes: number[] = []
+		const processor = makeOfflineNodeProcessor(new Map([['message', () => new Promise<void>(() => {})]]), {
+			isWsOpen: () => true,
+			onUnexpectedError: mockOnUnexpectedError,
+			yieldToEventLoop: async () => {},
+			onBacklogChange: size => sizes.push(size)
+		})
+		const filter = jest.spyOn(Array.prototype, 'filter')
+		try {
+			for (let i = 0; i < 100; i++) processor.enqueue('message', makeNode(`msg-${i}`))
+			expect(filter).not.toHaveBeenCalled()
+		} finally {
+			filter.mockRestore()
+		}
+
+		// the first one is being handled
+		expect(sizes.at(-1)).toBe(99)
+	})
+
 	describe('enqueueBehind', () => {
 		const isIn =
 			(chat: string) =>

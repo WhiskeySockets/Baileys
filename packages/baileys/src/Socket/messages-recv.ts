@@ -45,7 +45,6 @@ import {
 	getChatId,
 	getGroupMetadataUsernames,
 	getHistoryMsg,
-	getMessageChat,
 	getMessageKeyUsernames,
 	getNextPreKeys,
 	getStatusFromReceiptType,
@@ -88,6 +87,7 @@ import { getBizNodeForMessage } from '../Utils/interactive-messages'
 import { makeLockManager } from '../Utils/lock-manager'
 import { makeKeyedMutex } from '../Utils/make-mutex'
 import { nextTurn } from '../Utils/map-yielding'
+import { getMessageChat } from '../Utils/message-chat'
 import type { RetryReason } from '../Utils/message-retry-manager'
 import { makeOfflineNodeProcessor, type MessageType } from '../Utils/offline-node-processor'
 import {
@@ -4167,7 +4167,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const { id, lid } = authState.creds.me || {}
 		const chatOf = (message: BinaryNode) => {
 			const { from: sender } = message.attrs
-			return getMessageChat(message, areJidsSameUser(sender, id) || areJidsSameUser(sender, lid))
+			// without the device: a contact's phone and computer write in the same chat
+			return jidNormalizedUser(getMessageChat(message, areJidsSameUser(sender, id) || areJidsSameUser(sender, lid)))
 		}
 
 		// a <status> can be a message in a group too, see `handleStatus`
@@ -4265,6 +4266,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				inFlightReachoutTimelockRefresh = false
 			})
 	}
+
+	// That is reported only once all of it has been handled, and nothing holds the events back until then
+	ws.on('CB:ib,,offline', () => {
+		isCatchingUp = false
+	})
 
 	ev.on('connection.update', ({ isOnline, connection, receivedPendingNotifications }) => {
 		if (connection) isOpen = connection === 'open'

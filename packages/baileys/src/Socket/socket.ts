@@ -2102,12 +2102,16 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 	}
 
-	const stopOfflineCatchUp = () => {
+	const stopOfflineRequests = () => {
 		offlineCatchUpActive = false
 		clearTimeout(offlineBatchTimer)
 		offlineBatchTimer = undefined
 		clearTimeout(offlineBacklogTimer)
 		offlineBacklogTimer = undefined
+	}
+
+	const stopOfflineCatchUp = () => {
+		stopOfflineRequests()
 		clearTimeout(offlineEndTimer)
 		offlineEndTimer = undefined
 	}
@@ -2161,7 +2165,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 	ws.on('CB:ib,,offline_preview', async (node: BinaryNode) => {
 		logger.info({ attrs: getBinaryNodeChild(node, 'offline_preview')?.attrs }, 'offline preview received')
-		stopOfflineCatchUp()
+		stopOfflineRequests()
 		offlineCatchUpActive = true
 		await requestOfflineBatch()
 	})
@@ -2186,10 +2190,8 @@ export const makeSocket = (config: SocketConfig) => {
 		offlineEndTimer = undefined
 		if (hasReportedOfflineEnd) return
 		hasReportedOfflineEnd = true
-		if (didStartBuffer) {
-			releaseBufferedEvents()
-			logger.trace('flushed events for initial buffer')
-		}
+		// also what was handled since the end marker
+		releaseBufferedEvents()
 
 		try {
 			ev.emit('connection.update', { receivedPendingNotifications: true })
@@ -2208,6 +2210,8 @@ export const makeSocket = (config: SocketConfig) => {
 		// Like WA Web, wait until those that are here have been handled, but not for a handler that never ends.
 		// The first sync of a new login has to be ready before its history comes, so it doesn't wait.
 		if (offlineBacklog && creds.accountSyncCounter) {
+			// what has been handled goes to the app now, and the rest as soon as it is handled
+			if (didStartBuffer) releaseBufferedEvents()
 			offlineEndTimer = setTimeout(reportOfflineEnd, OFFLINE_BACKLOG_STALL_MS)
 		} else {
 			reportOfflineEnd()

@@ -389,6 +389,20 @@ describe('offline catch-up batches', () => {
 			}
 		})
 
+		it('is reported also when the server starts to send more meanwhile', async () => {
+			const { ws, reports, end, teardown } = await setupEnd()
+			try {
+				ws.emit('offline-backlog', 1)
+				end()
+				ws.emit('CB:ib,,offline_preview', offlinePreview)
+				expect(reports).toEqual([false])
+				ws.emit('offline-backlog', 0)
+				expect(reports).toEqual([false, true])
+			} finally {
+				await teardown()
+			}
+		})
+
 		it('is not reported after the connection has ended', async () => {
 			const { ws, reports, end, teardown } = await setupEnd()
 			try {

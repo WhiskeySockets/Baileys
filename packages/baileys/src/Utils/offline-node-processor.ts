@@ -55,10 +55,13 @@ export function makeOfflineNodeProcessor(
 	let processedInTurn = 0
 	let workedMs = 0
 
-	const tellBacklog = () => deps.onBacklogChange?.(nodes.filter(({ work }) => !work).length)
+	/** how many nodes wait, without live ones. Counted, as a slow handler can let very many wait */
+	let waiting = 0
+	const tellBacklog = () => deps.onBacklogChange?.(waiting)
 
 	const enqueue = (type: MessageType, node: BinaryNode) => {
 		nodes.push({ type, node })
+		waiting++
 		tellBacklog()
 		start()
 	}
@@ -78,6 +81,7 @@ export function makeOfflineNodeProcessor(
 					const { type, node } = next
 
 					clearTimeout(next.timer)
+					if (!next.work) waiting--
 					const nodeProcessor = next.work ?? nodeProcessorMap.get(type)
 
 					if (!nodeProcessor) {
@@ -136,6 +140,7 @@ export function makeOfflineNodeProcessor(
 		processedSinceRelease = 0
 		releaseLive()
 		nodes = nodes.filter(({ node }) => isKept(node))
+		waiting = nodes.length
 		tellBacklog()
 	}
 
