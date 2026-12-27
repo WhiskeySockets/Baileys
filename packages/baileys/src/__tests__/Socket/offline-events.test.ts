@@ -204,6 +204,16 @@ describe('messages that waited for a reconnect', () => {
 		sock.ev.on('messages.upsert', ({ messages }) => {
 			for (const { key, message } of messages) if (key.id === 'POST') posts.push(message!.conversation!)
 		})
+		// holds one of the messages until the connection has dropped, so the post behind them is still in the queue then
+		let letGo = () => {}
+
+		const hasDropped = new Promise<void>(resolve => (letGo = resolve))
+		const { decryptMessage } = sock.signalRepository
+		sock.signalRepository.decryptMessage = async args => {
+			if (decrypted.length === 20) await hasDropped
+			return decryptMessage(args)
+		}
+
 		try {
 			receive(100)
 			const attrs = { id: 'POST', server_id: '1', from: '120363000000000001@newsletter', type: 'text', offline: '0' }
@@ -211,8 +221,9 @@ describe('messages that waited for a reconnect', () => {
 				{ tag: 'plaintext', attrs: {}, content: proto.Message.encode({ conversation: 'post' }).finish() }
 			]
 			ws.emit('CB:message', { tag: 'message', attrs: { ...attrs, t: '1700000000' }, content } satisfies BinaryNode)
-			await until(() => decrypted.length > 20)
+			await until(() => decrypted.length === 20)
 			ws.drop()
+			letGo()
 			await new Promise(resolve => setTimeout(resolve, 20))
 			expect(decrypted.length).toBeLessThan(100)
 			expect(posts).toEqual([])
