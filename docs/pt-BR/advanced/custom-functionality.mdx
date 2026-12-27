@@ -1,13 +1,15 @@
 ---
-title: "Customização"
-description: "Registre callbacks brutos do WebSocket, ative debug e leia binary nodes."
+title: "Estender o Baileys"
+description: "Trate frames para os quais o Baileys não tem evento, use métodos de baixo nível e envie mensagens que você mesmo montou."
 ---
 
-O Baileys foi feito para ser estendido. Em vez de fazer um fork e reescrever as partes internas, você pode escrever as suas extensões sobre o socket que já existe, ligadas direto na camada de frames do WebSocket, para tratar eventos do protocolo que a biblioteca não expõe.
+O WhatsApp muitas vezes tem algo novo antes de o Baileys ter um método para isso. Você não precisa de um fork: pode escutar os frames brutos e enviar os seus, junto com tudo o que o Baileys faz.
 
-## Ative debug logging
+Se isso também serve para outras pessoas, considere [contribuir com a mudança](/pt-BR/contribute/overview).
 
-O primeiro passo é ver o que o WhatsApp está enviando de verdade. Com o logger em `'trace'`, o Baileys registra cada frame que envia e recebe, em XML. Com `'debug'`, registra só os frames recebidos que nada trata, e é aí que os recursos novos aparecem:
+## Veja o que o WhatsApp envia
+
+Coloque o logger em `'debug'` e o Baileys registra os frames recebidos que nada trata, e é aí que os recursos novos aparecem:
 
 ```typescript
 import makeWASocket from 'baileys'
@@ -19,7 +21,7 @@ const sock = makeWASocket({
 })
 ```
 
-Com `'debug'`, um frame não tratado aparece assim:
+Um frame não tratado aparece assim:
 
 ```json
 {
@@ -52,93 +54,75 @@ Com `'debug'`, um frame não tratado aparece assim:
 }
 ```
 
-<Warning>
-  Os logs em `'trace'` contêm números de telefone, dados de mensagens e detalhes da sessão. Remova tudo isso antes de compartilhar um log. Se os seus logs vão para um coletor compartilhado, grave estes em um arquivo local.
-</Warning>
+Para ver todos os frames nas duas direções, use [`'trace'`](/pt-BR/troubleshooting#veja-cada-frame).
 
-Cada frame registrado aqui é um **binary node**, a unidade básica de comunicação no protocolo do WhatsApp Web.
+## Leia um binary node
 
-## Como o WhatsApp comunica: binary nodes
-
-Cada mensagem que o WhatsApp envia chega como um binary node com três partes:
+Cada frame é um **binary node**, a unidade básica do protocolo do WhatsApp Web. Ele tem três partes:
 
 | Campo | Descrição |
 | --- | --- |
 | `tag` | Sobre o que é o frame. Por exemplo, `'message'` para uma mensagem de conversa, `'ib'` para uma notificação. |
 | `attrs` | Mapa de chave-valor (strings) com metadados. Costuma incluir o ID da mensagem e o JID do remetente. |
-| `content` | O conteúdo em si: em geral um array de nodes filhos, ou um `Buffer` com dados binários. |
+| `content` | O conteúdo em si: em geral uma lista de nodes filhos, ou um `Buffer` com dados binários. |
 
-O tipo `BinaryNode` dá a tipagem completa desses frames:
+O tipo dele é `BinaryNode`. Helpers como `getBinaryNodeChild` e `getBinaryNodeChildren` leem os nodes filhos.
+
+## Escute um frame
+
+Registre um callback com `sock.ws.on`. O nome do evento é `CB:` e um filtro:
 
 ```typescript
 import type { BinaryNode } from 'baileys'
-```
 
-<Tip>
-  Para a camada criptográfica, estude o **protocolo Libsignal** e o **protocolo Noise**. O Baileys implementa os dois para proteger a conexão.
-</Tip>
+// every node with the tag 'edge_routing'
+sock.ws.on('CB:edge_routing', (node: BinaryNode) => {
+    console.log(node.attrs, node.content)
+})
 
-## Registrar callbacks de WebSocket
-
-Depois de achar no log o frame que você quer tratar, registre um callback com `sock.ws.on`. O nome do evento usa o prefixo `CB:` seguido de um filtro que o Baileys compara com cada node recebido.
-
-### Match por tag
-
-```typescript
-// qualquer mensagem com a tag 'edge_routing'
-sock.ws.on('CB:edge_routing', (node: BinaryNode) => { })
-```
-
-### Match por tag e atributo
-
-```typescript
-// qualquer mensagem com a tag 'edge_routing' e o atributo id = abcd
+// also needs the attribute id = abcd
 sock.ws.on('CB:edge_routing,id:abcd', (node: BinaryNode) => { })
-```
 
-### Match por tag, atributo e tag de conteúdo
-
-```typescript
-// tag 'edge_routing', atributo id = abcd e primeiro node de conteúdo routing_info
+// also needs routing_info as the first child
 sock.ws.on('CB:edge_routing,id:abcd,routing_info', (node: BinaryNode) => { })
 ```
 
-A sintaxe do filtro é:
+| Filtro | Combina com |
+|---|---|
+| `CB:<tag>` | Qualquer node com esta tag |
+| `CB:<tag>,<attr>` | O atributo existe, com qualquer valor |
+| `CB:<tag>,<attr>:<value>` | O atributo tem este valor |
+| `CB:<tag>,<attr>:<value>,<child>` | O primeiro filho também tem esta tag |
+| `CB:<tag>,,<child>` | A tag e o primeiro filho, sejam quais forem os atributos |
 
-- `CB:<tag>` — qualquer node com esta tag
-- `CB:<tag>,<attr>` — exige também que o atributo exista, com qualquer valor
-- `CB:<tag>,<attr>:<value>` — exige também um valor específico no atributo
-- `CB:<tag>,<attr>:<value>,<content-tag>` — exige também que o primeiro filho do conteúdo tenha esta tag
-- `CB:<tag>,,<content-tag>` — a tag e o primeiro filho do conteúdo, sejam quais forem os atributos
-
-Todo callback recebe o objeto `BinaryNode` completo, então você pode ler `node.attrs`, `node.content` e os filhos em um só lugar.
-
-### Exemplo com tipos
-
-```typescript
-import makeWASocket, { type BinaryNode } from 'baileys'
-import P from 'pino'
-
-const sock = makeWASocket({
-    auth: state,
-    logger: P({ level: 'debug' }),
-})
-
-sock.ws.on('CB:edge_routing', (node: BinaryNode) => {
-    // node.tag === 'edge_routing'
-    // node.attrs contém os metadados em chave-valor
-    // node.content é um array de BinaryNodes filhos ou um Buffer
-    console.log('received edge_routing node', node)
-})
-```
-
-## Fluxo de eventos
-
-<Tip>
-  O Baileys passa os frames recebidos por handlers internos que transformam binary nodes em eventos tipados de `sock.ev`, como `messages.upsert` e `connection.update`. Os seus callbacks `CB:` recebem os mesmos frames, inclusive os que não têm evento no Baileys.
-</Tip>
+### A ordem dos callbacks
 
 Quando um frame chega, o Baileys o decodifica e chama os callbacks `CB:` que combinam: atributo por atributo, os do valor com o filho, depois os do valor, depois os do atributo, e no fim os que só têm a tag. Os handlers dele são registrados da mesma forma, então os seus rodam ao lado deles e não os substituem. Se um callback lança um erro, o Baileys registra o erro e pula os callbacks seguintes do mesmo nome de evento; os outros nomes continuam. Erros em um callback `async` também são registrados e não pulam nada.
+
+## Montar e enviar uma mensagem você mesmo
+
+Use isto quando o `sendMessage` não tem opção para o conteúdo de que você precisa, ou para fazer o upload de um arquivo uma vez e enviá-lo várias vezes. `prepareWAMessageMedia` faz o upload da mídia, `generateWAMessageFromContent` adiciona a key, a citação e o temporizador, e `relayMessage` cifra e envia:
+
+```typescript
+import { generateWAMessageFromContent, prepareWAMessageMedia, proto } from 'baileys'
+
+// uploads the file and returns { imageMessage }
+const content = await prepareWAMessageMedia(
+  { image: { url: './photo.jpg' }, caption: 'Built by hand' },
+  { upload: sock.waUploadToServer, jid }
+)
+
+for (const chat of [jid, otherJid]) {
+  // use a fresh copy each time, because generateWAMessageFromContent changes the content
+  const copy = proto.Message.decode(proto.Message.encode(content).finish())
+  const msg = generateWAMessageFromContent(chat, copy, { userJid: sock.user!.id })
+  await sock.relayMessage(chat, msg.message!, { messageId: msg.key.id! })
+}
+```
+
+Para citar uma mensagem, passe-a em `quoted` ao lado de `userJid`. A citação é gravada no conteúdo que você passa, então, se você reutilizar o mesmo objeto, a próxima conversa também recebe a mensagem citada.
+
+`content` pode ser qualquer `proto.IMessage`. `relayMessage` não emite a mensagem em `messages.upsert`, então guarde `msg` no seu store você mesmo.
 
 ## Métodos de baixo nível do socket
 
@@ -200,37 +184,12 @@ O socket também expõe as peças sobre as quais os métodos de alto nível são
 | `onUnexpectedError(error, where)` | Registra no log um erro que ninguém está esperando. |
 | `updateServerTimeOffset(node)` | Calcula a diferença entre o seu relógio e o do WhatsApp a partir de uma stanza. |
 | `sendUnifiedSession()` | Envia o ID de sessão que o WhatsApp Web envia quando fica online. |
-| `messageMutex`, `receiptMutex`, `notificationMutex`, `appStatePatchMutex`, `devicesMutex` | Travas que mantêm em ordem mensagens, recibos, notificações, mudanças de configuração e listas de dispositivos. Não chame um método do socket que precise da mesma trava enquanto você a segura, ou ele espera para sempre. |
+| `messageMutex`, `receiptMutex`, `notificationMutex`, `appStatePatchMutex`, `devicesMutex` | Travas que mantêm em ordem mensagens, confirmações, notificações, mudanças de configuração e listas de dispositivos. Não chame um método do socket que precise da mesma trava enquanto você a segura, ou ele espera para sempre. |
 
-## Montar e enviar uma mensagem você mesmo
+## Trabalho de protocolo
 
-Use isto quando o `sendMessage` não tem opção para o conteúdo de que você precisa, ou para fazer o upload de um arquivo uma vez e enviá-lo várias vezes. `prepareWAMessageMedia` faz o upload da mídia, `generateWAMessageFromContent` adiciona a key, a citação e o temporizador, e `relayMessage` cifra e envia:
-
-```typescript
-import { generateWAMessageFromContent, prepareWAMessageMedia, proto } from 'baileys'
-
-// uploads the file and returns { imageMessage }
-const content = await prepareWAMessageMedia(
-  { image: { url: './photo.jpg' }, caption: 'Built by hand' },
-  { upload: sock.waUploadToServer, jid }
-)
-
-for (const chat of [jid, otherJid]) {
-  // use a fresh copy each time, because generateWAMessageFromContent changes the content
-  const copy = proto.Message.decode(proto.Message.encode(content).finish())
-  const msg = generateWAMessageFromContent(chat, copy, { userJid: sock.user!.id })
-  await sock.relayMessage(chat, msg.message!, { messageId: msg.key.id! })
-}
-```
-
-Para citar uma mensagem, passe-a em `quoted` ao lado de `userJid`. A citação é gravada no conteúdo que você passa, então, se você reutilizar o mesmo objeto, a próxima conversa também recebe a mensagem citada.
-
-`content` pode ser qualquer `proto.IMessage`. `relayMessage` não emite a mensagem em `messages.upsert`, então guarde `msg` no seu store você mesmo.
-
-## Trabalho avançado de protocolo
-
-Para ir além de registrar callbacks, por exemplo implementar do zero o tratamento de uma stanza nova, você precisa entender o handshake completo do protocolo Noise e o gerenciamento de sessões do protocolo Signal, que o Baileys usa para cifrar e decifrar frames.
+Para adicionar uma stanza totalmente nova ou mudar como os frames são cifrados, você precisa conhecer o **protocolo Noise**, que protege a conexão, e o **protocolo Signal**, que cifra as mensagens.
 
 <Warning>
-  Modificar fluxos criptográficos (estado das sessões Signal, derivação de prekeys, tratamento de sender keys) pode quebrar silenciosamente a entrega de mensagens em todas as sessões. Faça mudanças aqui só com entendimento profundo de Noise e Signal.
+  Mudanças na criptografia (estado das sessões, pre-keys, sender keys) podem quebrar a entrega de mensagens sem nenhum erro. Só as faça se você conhece bem os dois protocolos.
 </Warning>

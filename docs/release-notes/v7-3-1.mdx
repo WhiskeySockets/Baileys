@@ -37,7 +37,7 @@ pnpm add baileys@^7.3.1
 ## After you upgrade
 
 - **Old logs**: if you kept logs at `info` level or lower from an earlier version, treat them as private. Remove lines with `got history notification`, `processing sync action` and `unprocessable update` before you share them.
-- **`getMessage`**: Baileys remembers who got a message only while it runs. If you send statuses to selected people, look at `key.participant` in [`getMessage`](/concepts/socket-config#getmessage). It is the device that asks for the message.
+- **`getMessage`**: Baileys remembers who got a message only while it runs. If you send statuses to selected people, look at `key.participant` in [`getMessage`](/concepts/message-delivery#getmessage). It is the device that asks for the message.
 
 ## Thanks
 

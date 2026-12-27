@@ -90,7 +90,7 @@ export type BusinessEventMap = AssignmentEventMap & {
 /**
  * Every event of `sock.ev`, and what its listeners get.
  *
- * @see https://baileys.wiki/concepts/events
+ * @see https://baileys.wiki/concepts/event-reference
  */
 export type BaileysEventMap = BusinessEventMap & {
 	/** A sticker entered or left the favorites list. */
