@@ -344,7 +344,15 @@ export function makeLibSignalRepository(
 			const seenDevices = new Set<string>()
 			const migratedDevices = new Set<string>()
 
-			const taken = new Set(onlyNew ? routes.flatMap(route => (sessions[route.target] ? [route.device] : [])) : [])
+			// another identity there means that one of the two is not of this contact, or out of date
+			const isTaken = ({ plain, hosted, target }: (typeof routes)[number]) => {
+				const identity = identities[target]
+				const isOther = (row?: string) =>
+					!!identity && !!row && !!identities[row] && !sameBytes(identities[row], identity)
+				return !!sessions[target] || isOther(plain) || isOther(hosted)
+			}
+
+			const taken = new Set(onlyNew ? routes.filter(isTaken).map(({ device }) => device) : [])
 			for (const { plain, hosted, target, device } of routes) {
 				if (taken.has(device)) continue
 				const plainSession = sessions[plain]

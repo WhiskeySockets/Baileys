@@ -129,6 +129,32 @@ describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 		await alice.close()
 	})
 
+	it('move no session early to a LID with the identity of someone else', async () => {
+		const alice = await openAccount(store, '111')
+		const { bob } = await startChat(alice)
+		const [dave, erin] = [
+			openInMemory(false, BOB.lid, BOB.lid),
+			openInMemory(false, '333:7@s.whatsapp.net', '9333:7@lid')
+		]
+		const { identity } = await dave.bundle()
+		await alice.keys.set({
+			'identity-key': { '9222_1.7': Buffer.concat([Buffer.from([5]), Buffer.from(identity, 'base64')]) }
+		})
+		await alice.encrypt('333:7@s.whatsapp.net', 'one', await erin.bundle())
+
+		await alice.repository.lidMapping.storeLIDPNMappings([BOB, { pn: '333:7@s.whatsapp.net', lid: '9333:7@lid' }])
+		const readSessions = async () =>
+			(await database.query('SELECT their_id AS id FROM whatsmeow_sessions ORDER BY their_id')).map(({ id }) => id)
+		// the store does these moves in order
+		for (let i = 0; i < 100 && (await readSessions()).includes('333:7'); i++) {
+			await new Promise(resolve => setTimeout(resolve, 10))
+		}
+
+		expect(await readSessions()).toEqual(['222:7', '9333_1:7'])
+		// a message does show whose it is
+		expect(await alice.decrypt(BOB.lid, await bob.encrypt(ALICE, 'three'))).toBe('three')
+	})
+
 	it('are left to whoever has the account when an earlier one closes', async () => {
 		const alice = await openAccount(store, '111')
 		await startChat(alice)

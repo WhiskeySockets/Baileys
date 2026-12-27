@@ -290,6 +290,11 @@ export type LidLayout = {
 	 * them even if this process stops.
 	 */
 	onLid?: (pnUser: string, lidUser: string) => void
+	/**
+	 * Set by the socket. Whether a member may have our key of a group, or have to lose it, without that being saved yet.
+	 * If the account is closed then, the store deletes those keys, and the next message to each group makes a new one.
+	 */
+	hasUnsavedGroupChanges?: () => boolean
 }
 
 /**

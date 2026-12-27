@@ -150,6 +150,18 @@ describe.each(ALL_DATABASES)('the tables in %s', (_, makeDatabase) => {
 		it('when there is no table with the version', () =>
 			expectRefused(/no whatsmeow schema version/, 'DROP TABLE whatsmeow_version'))
 
+		it('when only the table of an upgrade is there', async () => {
+			await run(
+				'CREATE TABLE whatsmeow_nct_salt (our_jid TEXT PRIMARY KEY, salt BLOB)'.replace(
+					'BLOB',
+					isPostgres() ? 'bytea' : 'BLOB'
+				)
+			)
+			const before = await readSchema()
+			await expect(database.openStore()).rejects.toThrow('no whatsmeow schema version')
+			expect(await readSchema()).toEqual(before)
+		})
+
 		it('when a later Baileys has changed its own', async () => {
 			await open()
 			await run('UPDATE baileys_sql_version SET version = 2')

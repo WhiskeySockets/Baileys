@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals'
 import { randomBytes } from 'crypto'
 import P from 'pino'
+import { makeGroupSenderKeys } from '../../../Socket/group-sender-keys'
 import { DisconnectReason, type SignalDataSet, type SignalKeyStore } from '../../../Types'
 import { senderKeyFromGo, sessionFromGo } from '../../../Utils/auth-store/records'
 import { addTransactionCapability, makeCacheableSignalKeyStore } from '../../../Utils/auth-utils'
@@ -202,6 +203,102 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 			account.state.keys.claim!(() => {})
 			await account.close()
 			expect(await reopen()).toEqual(FORGOTTEN)
+		})
+
+		describe('but not when the socket still had to', () => {
+			const OTHER = '120363000000000010@g.us'
+
+			/** The part of a socket that replaces our group keys. */
+			const startSocket = async () => {
+				const started = await start({ closes: false })
+				const { creds } = started.account.state
+				const groupKeys = makeGroupSenderKeys({
+					keys: addTransactionCapability(started.keys, silent, { maxCommitRetries: 1, delayBetweenTriesMs: 1 }),
+					signalRepository: started.side.repository,
+					logger: silent,
+					getOwnJids: () => [creds.me!.id, creds.me!.lid!],
+					runForGroup: (_, work) => work()
+				})
+				return { ...started, groupKeys }
+			}
+
+			it('replace a key as someone left whose LID it does not know', async () => {
+				const { account, groupKeys } = await startSocket()
+				await groupKeys.rotateForParticipants(GROUP, ['222@s.whatsapp.net'])
+				await account.close()
+				expect(await reopen()).toEqual(FORGOTTEN)
+			})
+
+			it('save who got a key', async () => {
+				const { account, groupKeys } = await startSocket()
+				groupKeys.startDelivery(OTHER)
+				await account.close()
+				expect(await reopen()).toEqual(FORGOTTEN)
+			})
+
+			it('find the groups of someone whose device changed', async () => {
+				const { account, groupKeys } = await startSocket()
+				const rotated = groupKeys.rotateForUser(['222@s.whatsapp.net', '9222@lid'])
+				await account.close()
+				await rotated
+				expect(await reopen()).toEqual(FORGOTTEN)
+			})
+
+			it('check the other groups of someone whose LID it learned late', async () => {
+				const { account, groupKeys, side } = await startSocket()
+				await groupKeys.rotateForUser(['222@s.whatsapp.net'], 7)
+				await side.repository.lidMapping.storeLIDPNMappings([{ pn: '222@s.whatsapp.net', lid: '9222@lid' }])
+				await groupKeys.getMemoryForSend(OTHER)
+				await account.close()
+				expect(await reopen()).toEqual(FORGOTTEN)
+			})
+
+			it('check a device that changed while it got the key', async () => {
+				const { account, groupKeys } = await startSocket()
+				await groupKeys.getMemoryForSend(OTHER)
+				await groupKeys.rotateForUser(['333@s.whatsapp.net', '9333@lid'])
+				groupKeys.startDelivery(OTHER)
+				groupKeys.endDelivery(OTHER)
+				await account.close()
+				expect(await reopen()).toEqual(FORGOTTEN)
+			})
+
+			it('give a device the key again that has it already', async () => {
+				const { account, groupKeys } = await startSocket()
+				groupKeys.onDevicesForgotten(GROUP, ['9222:7@lid'])
+				await account.close()
+				expect(await reopen()).toEqual(FORGOTTEN)
+			})
+
+			it('replace a key, also if a new socket was refused meanwhile', async () => {
+				const { account, groupKeys, side } = await startSocket()
+				await groupKeys.rotateForParticipants(GROUP, ['222@s.whatsapp.net'])
+				const closed = account.close()
+				const refused = account.state.keys.claim!(() => {})
+				makeGroupSenderKeys({
+					keys: addTransactionCapability(refused, silent, { maxCommitRetries: 1, delayBetweenTriesMs: 1 }),
+					signalRepository: side.repository,
+					logger: silent,
+					getOwnJids: () => [],
+					runForGroup: (_, work) => work()
+				})
+				await closed
+				// whatsmeow finds none either
+				expect(await current.database.query('SELECT sender_id FROM whatsmeow_sender_keys')).toEqual([])
+				expect(await reopen()).toEqual(FORGOTTEN)
+			})
+
+			it('do nothing, unlike here', async () => {
+				const { account, groupKeys, side } = await startSocket()
+				groupKeys.startDelivery(GROUP)
+				groupKeys.endDelivery(GROUP)
+				groupKeys.onDevicesForgotten(GROUP, ['9222:7@lid'])
+				groupKeys.onMemoryChanged(GROUP, MEMORY[GROUP]!)
+				await side.repository.lidMapping.storeLIDPNMappings([{ pn: '333@s.whatsapp.net', lid: '9333@lid' }])
+				await groupKeys.rotateForParticipants(GROUP, ['333@s.whatsapp.net'])
+				await account.close()
+				expect(await reopen()).toEqual(KEPT)
+			})
 		})
 
 		it('but not when one of them is still under our phone number', async () => {

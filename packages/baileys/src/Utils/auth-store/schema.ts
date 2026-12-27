@@ -312,7 +312,7 @@ export const prepareSchema = (db: SqlDatabase): Promise<{ hasKyberState: boolean
 			if (missing.length) throw refuse(`This database lacks ${missing.join(', ')}, which Baileys had made.`)
 		}
 
-		const hasWhatsmeowTables = exists(TABLES)
+		const hasWhatsmeowTables = exists(TABLES) || MARKERS.some(marker => names.has(marker))
 		if (hasWhatsmeowTables) await assertKnownSchema(sql, names)
 		if (!hasWhatsmeowTables) {
 			await createTables(sql, TABLES)

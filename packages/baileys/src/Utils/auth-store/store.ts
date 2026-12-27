@@ -378,7 +378,11 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 				if (error) {
 					// the socket is still being made, so it can't close yet
 					queueMicrotask(() => onReplaced(error))
-					return keysOf(handle, { error, mustReset: false })
+					// nor may it answer for the socket that had the account
+					return {
+						...keysOf(handle, { error, mustReset: false }),
+						lidLayout: { sessions: new Map(), senderKeys: new Set() }
+					}
 				}
 
 				const next: Claim = { onReplaced, mustReset: !!before.onReplaced || before.mustReset }
@@ -414,23 +418,26 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 	/**
 	 * Waits for everything that was started, and leaves the account ready for whatsmeow. That one looks under the LID and
 	 * moves older rows only when a message comes from the phone number, so what Baileys didn't use since it learned a LID
-	 * would be lost for it. Then it releases the account, so that the next one who opens it can rely on what is saved.
+	 * would be lost for it. Our own group keys only stay if it is saved who has them and nobody has to lose one. Then it
+	 * releases the account, so that the next one who opens it can rely on what is saved.
 	 */
 	const leave = (handle: Handle) =>
 		handle.inOrder(async () => {
 			const { layout, owner, isReadOnly, claim } = handle
 			if (isReadOnly || claim.error || !owner) return
 			const mustMove = layout.sessions.size > 0 || layout.senderKeys.size > 0
-			const canRelease = !handle.hasLostChanges && !claim.mustReset
-			if (!mustMove && !canRelease) return
+			const mustForget = !!handle.hasLostChanges || claim.mustReset || !!layout.hasUnsavedGroupChanges?.()
+			// this can run once more, when the whole store closes
+			if (!mustMove && !mustForget && handle.token === RELEASED) return
 			try {
 				let remaining: LidLayout | undefined
 				await change(handle, async (sql, row) => {
 					if (mustMove) remaining = await moveAllToLid(sql, owner, logger)
-					if (canRelease) await sql.run('UPDATE baileys_sql_accounts SET owner = ? WHERE id = ?', [RELEASED, row.id])
+					if (mustForget) await forgetOwnSenderKeys(sql, owner)
+					await sql.run('UPDATE baileys_sql_accounts SET owner = ? WHERE id = ?', [RELEASED, row.id])
 				})
-				// this can run once more, when the whole store closes
-				if (canRelease) handle.token = RELEASED
+				handle.token = RELEASED
+				handle.hasLostChanges = claim.mustReset = false
 				if (!remaining) return
 				layout.sessions.clear()
 				layout.senderKeys.clear()
@@ -440,7 +447,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			} catch (error) {
 				// whoever has the account now did this when they opened it
 				if (error === handle.claim.error) return
-				if (mustMove) throw error
+				if (mustMove || mustForget) throw error
 				// only costs new group keys the next time
 				logger.warn({ err: error }, 'could not mark an account as closed')
 			}
