@@ -805,7 +805,7 @@ export const makeSocket = (config: SocketConfig) => {
 	/** set by `disconnect()` / `destroy()`: do not reconnect until `connect()` is called again */
 	let stopReconnecting = false
 	let reconnectAttempt = 0
-	/** when the current connection opened */
+	/** when the current connection opened, by `performance.now()`. On some systems that clock stops during sleep */
 	let openedAt: number | undefined
 	let reconnectTimer: NodeJS.Timeout | undefined
 	/** settles the promise `connect()` returned */
@@ -1371,7 +1371,7 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		// before the close, which can wait for messages that are still being handled
-		const openForMs = openedAt && Date.now() - openedAt
+		const openForMs = openedAt === undefined ? undefined : performance.now() - openedAt
 		if (await closeConnection(error, initiatedBy)) {
 			afterConnectionEnded(error, initiatedBy, openForMs)
 		}
@@ -1998,7 +1998,7 @@ export const makeSocket = (config: SocketConfig) => {
 			return
 		}
 
-		openedAt = Date.now()
+		openedAt = performance.now()
 		ev.emit('creds.update', { me: { ...authState.creds.me!, lid: node.attrs.lid } })
 
 		status = 'open'

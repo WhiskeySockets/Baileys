@@ -275,15 +275,18 @@ describe('autoConnect: false', () => {
 			jest.restoreAllMocks()
 		})
 
-		/** opens a connection and lets `openForMs` pass on the clock */
+		/** opens a connection and lets `openForMs` pass */
 		const openFor = async (openForMs: number) => {
 			jest.spyOn(Math, 'random').mockReturnValue(0)
 			const context = await setup({ autoConnect: false })
 			const opened = context.sock.connect()
+			const openedAt = Math.ceil(performance.now())
+			jest.spyOn(performance, 'now').mockReturnValue(openedAt)
 			context.loginSucceeds()
 			await opened
-			const now = Date.now()
-			jest.spyOn(Date, 'now').mockReturnValue(now + openForMs)
+			// the system clock jumps back meanwhile, which must not matter
+			jest.spyOn(Date, 'now').mockReturnValue(Date.now() - 60_000)
+			jest.spyOn(performance, 'now').mockReturnValue(openedAt + openForMs)
 			return context
 		}
 
