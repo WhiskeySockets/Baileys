@@ -8,7 +8,8 @@ import { createInterface } from 'readline'
 import { fileURLToPath } from 'url'
 import { jidDecode } from '../../WABinary'
 import type { TestDatabase } from '../TestUtils/auth-database'
-import { base64, type Bundle, bytes, type Message, type Side } from '../TestUtils/signal-side'
+import { base64, type Bundle, bytes, type GroupMessage, type Message, type Side } from '../TestUtils/signal-side'
+import type { Handoff } from './handoff'
 
 /** An answer of the Go program. Bytes are base64. */
 type Answer = {
@@ -49,7 +50,7 @@ type Device = Record<
 /** The Go program next to this file, which runs whatsmeow's own store and encryption. */
 export type Whatsmeow = {
 	call(op: string, args?: Record<string, unknown>): Promise<Answer>
-	kill(): void
+	kill(): Promise<void>
 }
 
 const buildDir = mkdtempSync(join(tmpdir(), 'whatsmeow-interop-'))
@@ -72,6 +73,14 @@ export const startWhatsmeow = (program = buildWhatsmeow()): Whatsmeow => {
 	const child = spawn(program, [], { stdio: ['pipe', 'pipe', 'inherit'] })
 	running.add(child)
 	const waiting = new Map<number, { resolve(answer: Answer): void; reject(error: Error): void }>()
+	const exited = new Promise<void>(resolve => {
+		child.once('close', (code, signal) => {
+			for (const { reject } of waiting.values()) reject(new Error(`whatsmeow stopped with ${signal ?? code}`))
+			waiting.clear()
+			running.delete(child)
+			resolve()
+		})
+	})
 	createInterface({ input: child.stdout }).on('line', line => {
 		const answer = JSON.parse(line)
 		const { resolve, reject } = waiting.get(answer.id)!
@@ -86,9 +95,9 @@ export const startWhatsmeow = (program = buildWhatsmeow()): Whatsmeow => {
 				waiting.set(++last, { resolve, reject })
 				child.stdin.write(`${JSON.stringify({ id: last, op, ...args })}\n`)
 			}),
-		kill: () => {
-			running.delete(child)
-			child.kill()
+		kill: async () => {
+			child.kill('SIGKILL')
+			await exited
 		}
 	}
 }
@@ -102,7 +111,7 @@ const startScript = (name: string, args: string[]) => {
 	running.add(child)
 	const output = createInterface({ input: child.stdout })
 	const exited = new Promise<void>(resolve =>
-		output.on('close', () => {
+		child.once('close', () => {
 			running.delete(child)
 			resolve()
 		})
@@ -135,6 +144,16 @@ export const runReceiver = async (
 	await exited
 	strictEqual(lines.length, 1)
 	return lines[0]!.statement
+}
+
+export const runHandoff = async ({ dialect, address }: TestDatabase, id: string, request: Handoff) => {
+	const { child, output, exited } = startScript('handoff.ts', [dialect, address, id, JSON.stringify(request)])
+	const replies: { direct: Message; group: GroupMessage }[] = []
+	output.on('line', line => replies.push(JSON.parse(line)))
+	await exited
+	expect(child.signalCode).toBe('SIGKILL')
+	expect(replies).toHaveLength('pn' in request ? 0 : 1)
+	return replies[0]
 }
 
 /** Starts `sender.ts`. */

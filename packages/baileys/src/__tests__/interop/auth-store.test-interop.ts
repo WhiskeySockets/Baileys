@@ -4,13 +4,24 @@ import { proto } from 'protococktail'
 import type { LTHashState, WAPatchName } from '../../Types'
 import { DisconnectReason } from '../../Types'
 import { chatModificationToAppPatch, decodePatches, encodeSyncdPatch, newLTHashState } from '../../Utils/chat-utils'
+import { signedKeyPair } from '../../Utils/crypto'
+import { unpadRandomMax16 } from '../../Utils/generics'
 import { getMessageSecretKeyId } from '../../Utils/message-secret-store'
 import { DATABASES, type TestDatabase } from '../TestUtils/auth-database'
-import { baileysSide, type Message, openInBaileys, openInMemory, pair, type Side } from '../TestUtils/signal-side'
+import {
+	baileysSide,
+	bytes,
+	type Message,
+	openInBaileys,
+	openInMemory,
+	pair,
+	type Side
+} from '../TestUtils/signal-side'
 import {
 	buildWhatsmeow,
 	cleanUp,
 	pairInWhatsmeow,
+	runHandoff,
 	runReceiver,
 	startSender,
 	startWhatsmeow,
@@ -47,6 +58,11 @@ describe.each(DATABASES)('one %s database in both libraries', (_, makeDatabase) 
 		return whatsmeowSide(whatsmeow, ALICE)
 	}
 
+	const restartWhatsmeow = async () => {
+		await whatsmeow.kill()
+		whatsmeow = startWhatsmeow()
+	}
+
 	const learnLids = async ({ call }: Whatsmeow) => {
 		await call('put-lid', { lid: '9111@lid', pn: '111@s.whatsapp.net' })
 		await call('put-lid', { lid: '9222@lid', pn: '222@s.whatsapp.net' })
@@ -69,8 +85,7 @@ describe.each(DATABASES)('one %s database in both libraries', (_, makeDatabase) 
 	})
 
 	afterEach(async () => {
-		whatsmeow.kill()
-		bobs.kill()
+		await Promise.all([whatsmeow.kill(), bobs.kill()])
 		await database.drop()
 		await bobsDatabase.drop()
 	})
@@ -223,7 +238,7 @@ describe.each(DATABASES)('one %s database in both libraries', (_, makeDatabase) 
 			const { name, data } = await call('encode-patch', { device: ALICE, to: '333@s.whatsapp.net', uploaded: true })
 			await call('apply-patches', { device: ALICE, name, patches: [data] })
 			const collection = name as WAPatchName
-			await call('close')
+			await restartWhatsmeow()
 
 			const alice = await openInBaileys(database, ALICE)
 			expect(alice.creds.myAppStateKeyId).toBe(keyId.toString('base64'))
@@ -262,13 +277,13 @@ describe.each(DATABASES)('one %s database in both libraries', (_, makeDatabase) 
 			await alice.close()
 
 			await openWhatsmeow()
-			expect(await call('app-state', { device: ALICE, name })).toMatchObject({
+			expect(await whatsmeow.call('app-state', { device: ALICE, name })).toMatchObject({
 				version: 2,
 				hash: state.hash.toString('base64')
 			})
 			// whatsmeow checks the MACs of the whole collection here, so Baileys' rows have to be right
-			const third = await call('encode-patch', { device: ALICE, to: '333@s.whatsapp.net', uploaded: true })
-			const applied = await call('apply-patches', { device: ALICE, name, patches: [third.data] })
+			const third = await whatsmeow.call('encode-patch', { device: ALICE, to: '333@s.whatsapp.net', uploaded: true })
+			const applied = await whatsmeow.call('apply-patches', { device: ALICE, name, patches: [third.data] })
 			expect(applied).toMatchObject({ version: 3, indexes: [['pin_v1', '333@s.whatsapp.net']] })
 		})
 
@@ -349,6 +364,27 @@ describe.each(DATABASES)('one %s database in both libraries', (_, makeDatabase) 
 			expect(after).toEqual({ ...device, id: after.id, pushName: 'New name' })
 			// ours are not offered again, and the next ID is free
 			expect((await side.bundle()).preKeyId).not.toBe(bundle.preKeyId)
+		})
+
+		it('keep a rotated signed pre-key when whatsmeow stops after issuing a bundle', async () => {
+			const alice = await pairInBaileys()
+			const { creds } = alice
+			const before = await alice.bundle()
+			const rotated = signedKeyPair(creds.signedIdentityKey, creds.signedPreKey.keyId + 1)
+			Object.assign(creds, { signedPreKey: { ...rotated, timestampS: 1_700_000_000 } })
+			await alice.close()
+
+			const bundle = await (await openWhatsmeow()).bundle()
+			await restartWhatsmeow()
+			expect(bundle.signedId).toBe(rotated.keyId)
+			expect(bundle.preKeyId).toBeGreaterThan(before.preKeyId)
+			const bob = whatsmeowSide(bobs, BOB)
+			const first = await bob.encrypt(ALICE_LID, 'hello', bundle)
+			const again = await openInBaileys(database, 'alice')
+			expect(again.creds.signedPreKey.timestampS).toBe(1_700_000_000)
+			expect(await again.decrypt(BOB_LID, first)).toBe('hello')
+			expect((await again.bundle()).preKeyId).toBeGreaterThan(bundle.preKeyId)
+			await again.close()
 		})
 
 		it('that Baileys made open in whatsmeow', async () => {
@@ -478,6 +514,87 @@ describe.each(DATABASES)('one %s database in both libraries', (_, makeDatabase) 
 			await again.close()
 		})
 
+		it('keeps a separate status session when whatsmeow migrates the phone number and stops', async () => {
+			const alice = await pairInBaileys()
+			const bob = whatsmeowSide(bobs, BOB)
+			const first = await bob.encrypt(ALICE_LID, 'first', await alice.bundle())
+			await alice.repository.decryptMessage({
+				jid: BOB,
+				type: first.type,
+				ciphertext: bytes(first.data),
+				sessionScope: 'status'
+			})
+			await alice.close()
+
+			await openWhatsmeow()
+			await learnLids(whatsmeow)
+			await whatsmeow.call('migrate-lid', { device: ALICE, pn: BOB, lid: BOB_LID })
+			await restartWhatsmeow()
+			expect(await database.query('SELECT their_id FROM whatsmeow_sessions')).toEqual([{ their_id: '9222_1:7_status' }])
+
+			const again = await openInBaileys(database, 'alice')
+			const next = await bob.encrypt(ALICE_LID, 'next')
+			const text = await again.repository.decryptMessage({
+				jid: BOB_LID,
+				type: next.type,
+				ciphertext: bytes(next.data),
+				sessionScope: 'status'
+			})
+			expect(Buffer.from(unpadRandomMax16(text)).toString()).toBe('next')
+			await again.close()
+		})
+
+		it.each(['alice', 'carol'])('needs at most one migration when %s stops just after saving a LID', async id => {
+			const alice = await pairInBaileys()
+			if (id === 'carol') {
+				const carol = await openInBaileys(database, id)
+				pair(carol.creds, '333:2@s.whatsapp.net', '9333:2@lid')
+				await carol.close()
+			}
+
+			const devices = [
+				{ side: whatsmeowSide(bobs, BOB), pn: BOB, lid: BOB_LID, chat: GROUP },
+				{
+					side: openInMemory(false, '222:3@s.whatsapp.net', '9222:3@lid'),
+					pn: '222:3@s.whatsapp.net',
+					lid: '9222:3@lid',
+					chat: 'status@broadcast'
+				}
+			]
+			for (const { side, pn, chat } of devices) {
+				await side.decrypt(ALICE_LID, await alice.encrypt(pn, 'one', await side.bundle()))
+				await alice.decrypt(pn, await side.encrypt(ALICE_LID, 'two'))
+				await alice.decryptGroup(chat, pn, await side.encryptGroup(chat, 'first'))
+			}
+
+			await alice.close()
+			await runHandoff(database, id, { pn: BOB, lid: BOB_LID })
+			const go = await openWhatsmeow()
+			expect((await whatsmeow.call('get-lid', { pn: '222@s.whatsapp.net' })).lid).toBe('9222@lid')
+			const pending: (() => Promise<string>)[] = []
+			for (const { side, lid, chat } of devices) {
+				const direct = await side.encrypt(ALICE_LID, 'three')
+				const { data } = await side.encryptGroup(chat, 'second')
+				pending.push(
+					() => go.decrypt(lid, direct),
+					() => go.decryptGroup(chat, lid, { data })
+				)
+			}
+
+			// A message addressed by LID can arrive before a phone-number message triggers Go's migration.
+			const results = await Promise.allSettled(pending.map(read => read()))
+			const failures = results.filter(result => result.status === 'rejected')
+			for (const failure of failures) expect(failure.reason.message).toMatch(/no session|no sender key/i)
+			if (failures.length) {
+				await whatsmeow.call('migrate-lid', { device: ALICE, pn: BOB, lid: BOB_LID })
+			}
+
+			const texts = await Promise.all(
+				results.map((result, i) => (result.status === 'fulfilled' ? result.value : pending[i]!()))
+			)
+			expect(texts).toEqual(['three', 'second', 'three', 'second'])
+		})
+
 		it('leaves nothing behind when Baileys learns the LID', async () => {
 			const bob = whatsmeowSide(bobs, BOB)
 			const alice = await openWhatsmeow()
@@ -533,7 +650,7 @@ describe.each(DATABASES)('one %s database in both libraries', (_, makeDatabase) 
 			data: own.toString('base64')
 		})
 		await call('put-token', { device: ALICE, to: BOB, data: token.toString('base64'), number: 1_700_000_000 })
-		await call('close')
+		await restartWhatsmeow()
 
 		const alice = await openInBaileys(database, ALICE)
 		const idOf = (id: string, participant?: string) =>
@@ -560,11 +677,13 @@ describe.each(DATABASES)('one %s database in both libraries', (_, makeDatabase) 
 		await alice.close()
 
 		await openWhatsmeow()
-		expect((await call('get-secret', { device: ALICE, chat: GROUP, to: BOB_LID, message: 'M3' })).data).toBe(
+		expect((await whatsmeow.call('get-secret', { device: ALICE, chat: GROUP, to: BOB_LID, message: 'M3' })).data).toBe(
 			third.toString('base64')
 		)
-		expect((await call('get-secret', { device: ALICE, chat: GROUP, to: BOB_LID, message: 'M1' })).data).toBeFalsy()
-		expect(await call('get-token', { device: ALICE, to: BOB })).toMatchObject({
+		expect(
+			(await whatsmeow.call('get-secret', { device: ALICE, chat: GROUP, to: BOB_LID, message: 'M1' })).data
+		).toBeFalsy()
+		expect(await whatsmeow.call('get-token', { device: ALICE, to: BOB })).toMatchObject({
 			data: newer.toString('base64'),
 			number: 1_700_000_009,
 			sender: 1_700_000_005
@@ -581,6 +700,51 @@ describe.each(DATABASES)('one %s database in both libraries', (_, makeDatabase) 
 			await alice.close()
 			return bob
 		}
+
+		it('exchange direct and group messages after repeated abrupt stops on both sides', async () => {
+			const bob = await startChat()
+			const alice = await openInBaileys(database, 'alice')
+			const first = await bob.encryptGroup(GROUP, 'first')
+			expect(await alice.decryptGroup(GROUP, BOB_LID, first)).toBe('first')
+			await alice.close()
+
+			for (let i = 0; i < 4; i++) {
+				const reply = await runHandoff(database, 'alice', {
+					contact: BOB_LID,
+					group: GROUP,
+					direct: await bob.encrypt(ALICE_LID, `direct ${i}`),
+					groupData: (await bob.encryptGroup(GROUP, `group ${i}`)).data
+				})
+				if (!reply) throw new Error('Baileys stopped before replying')
+				const go = await openWhatsmeow()
+				expect(await bob.decrypt(ALICE_LID, reply.direct)).toBe(`direct ${i}`)
+				expect(await bob.decryptGroup(GROUP, ALICE_LID, reply.group)).toBe(`group ${i}`)
+				expect(await go.decrypt(BOB_LID, await bob.encrypt(ALICE_LID, `next ${i}`))).toBe(`next ${i}`)
+				const { data } = await bob.encryptGroup(GROUP, `next group ${i}`)
+				expect(await go.decryptGroup(GROUP, BOB_LID, { data })).toBe(`next group ${i}`)
+				// Go handles the requests in order. Stop it with the rest of the batch still queued or in flight.
+				const batch = Array.from({ length: 8 }, (_, j) => {
+					const text = `reply ${i}.${j}`
+					return j % 2 ? go.encryptGroup(GROUP, text) : go.encrypt(BOB_LID, text)
+				})
+				const results = Promise.allSettled(batch)
+				await batch[i + 1]
+				await restartWhatsmeow()
+				for (const [j, result] of (await results).entries()) {
+					if (result.status === 'rejected') {
+						expect(result.reason).toEqual(new Error('whatsmeow stopped with SIGKILL'))
+						continue
+					}
+
+					const message = result.value
+					const text =
+						'distribution' in message
+							? await bob.decryptGroup(GROUP, ALICE_LID, { data: message.data })
+							: await bob.decrypt(ALICE_LID, message)
+					expect(text).toBe(`reply ${i}.${j}`)
+				}
+			}
+		})
 
 		it('that are killed at any time leave an account that whatsmeow can use', async () => {
 			const bob = await startChat()
