@@ -614,6 +614,23 @@ test('aborting during setup releases the group before a late active handle arriv
 	await retry.hangup()
 })
 
+test('the start deadline includes offer setup and a late handle cannot replace the retry', async () => {
+	const { manager, engine } = setup()
+	const start = engine.voiceChat.bind(engine)
+	let finish!: (call: FakeWasmCall) => void
+	engine.voiceChat = () => new Promise(resolve => (finish = resolve))
+	await assert.rejects(manager.startVoiceChat(chatGroup, { timeoutMs: 10 }), { name: 'TimeoutError' })
+	assert.equal(manager.getVoiceChat(chatGroup), undefined)
+	engine.voiceChat = start
+	const retry = await manager.startVoiceChat(chatGroup)
+	const late = new FakeWasmCall()
+	finish(late)
+	await flush()
+	assert.equal(late.terminateCalls, 1)
+	assert.deepEqual([...manager.active.values()], [retry])
+	await retry.hangup()
+})
+
 test('aborting before the engine loads never sends an offer', async () => {
 	const { manager, engine } = setup()
 	const controller = new AbortController()
@@ -742,4 +759,26 @@ test('a ring received during a refused lobby join stays answerable', async () =>
 	assert.equal(call.id, 'vc')
 	assert.equal(manager.ringing.size, 0)
 	await call.hangup()
+})
+
+test('a ring survives when the joined handle reveals an occupied group', async () => {
+	const { manager, engine, feed } = setup()
+	const existing = await manager.startVoiceChat(chatGroup)
+	const join = engine.joinVoiceChat.bind(engine)
+	const forgotten: string[] = []
+	engine.forget = id => forgotten.push(id)
+	engine.joinVoiceChat = async (id, creator) => {
+		await feed({ call: voiceChatWire(id, true) })
+		const handle = await join(id, creator)
+		handle.group = { snapshot: { groupJid: chatGroup } }
+		return handle
+	}
+	await assert.rejects(manager.joinVoiceChat('vc-conflict', '1234@lid'), /Already in this voice chat/)
+	assert.equal(manager.getVoiceChat(chatGroup), existing)
+	assert.equal(engine.created.at(-1)?.terminateCalls, 1)
+	assert.deepEqual(forgotten, [])
+	await existing.hangup()
+	const joined = await manager.acceptVoiceChatRing(chatGroup, { timeoutMs: 100 })
+	assert.equal(joined.id, 'vc-conflict')
+	await joined.hangup()
 })

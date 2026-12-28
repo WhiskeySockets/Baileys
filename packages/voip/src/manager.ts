@@ -54,9 +54,8 @@ export interface VoiceChatRingOptions {
 
 export interface StartVoiceChatOptions {
 	/**
-	 * Waits for someone to join: resolves once the call is `Active`, and hangs up and rejects when
-	 * nobody joined within this many milliseconds. Without `timeoutMs` or `signal` it resolves in
-	 * `Offering`, as soon as the offer is sent.
+	 * Milliseconds from the start of engine setup until the call becomes `Active`, including
+	 * sending the offer. Without `timeoutMs` or `signal`, the call resolves in `Offering`.
 	 */
 	timeoutMs?: number
 	/** Hangs up and rejects with the signal's reason when aborted before anyone joined. */
@@ -357,33 +356,40 @@ export class CallManager extends EventEmitter {
 		}
 
 		this.starting.add(groupJid)
-		let call: Call
+		const { timeoutMs, signal } = options
+		const controller = new AbortController()
+		const onAbort = () => controller.abort(signal?.reason)
+		signal?.addEventListener('abort', onAbort, { once: true })
+		const timer =
+			timeoutMs === undefined
+				? undefined
+				: setTimeout(
+						() => controller.abort(new DOMException('Nobody joined the voice chat', 'TimeoutError')),
+						timeoutMs
+					)
+		let call: Call | undefined
 		try {
 			const setup = this.ready.then(engine => {
 				this.ensureAvailable()
-				options.signal?.throwIfAborted()
+				controller.signal.throwIfAborted()
 				return engine.voiceChat(groupJid, targets)
 			})
-			call = await this.track(
-				options.signal ? this.abortableSetup(setup, options.signal) : setup,
-				'outgoing',
-				'group',
-				{}
-			)
+			call = await this.track(this.abortableSetup(setup, controller.signal), 'outgoing', 'group', {})
 			this.enterVoiceChat(groupJid, call)
+			if (timeoutMs !== undefined || signal) {
+				await this.untilActive(call, controller.signal)
+			}
+			return call
+		} catch (error) {
+			const reason = controller.signal.aborted ? controller.signal.reason : error
+			await call?.hangup().catch(() => {})
+			throw reason
 		} finally {
 			this.starting.delete(groupJid)
+			clearTimeout(timer)
+			signal?.removeEventListener('abort', onAbort)
+			controller.abort()
 		}
-
-		if (options.timeoutMs === undefined && !options.signal) return call
-		try {
-			await this.untilActive(call, options)
-		} catch (error) {
-			await call.hangup().catch(() => {})
-			throw error
-		}
-
-		return call
 	}
 
 	/**
@@ -418,14 +424,14 @@ export class CallManager extends EventEmitter {
 			const engine = await this.ready
 			this.ensureAvailable()
 			const call = await this.track(engine.joinVoiceChat(callId, callCreator, groupJid), 'incoming', 'group', {})
-			this.waves.delete(callId)
-			if (this.pending.delete(callId)) engine.forget(callId)
 			const group = groupJid ?? call.groupState?.snapshot?.groupJid
 			if (group && (this.chats.has(group) || (!groupJid && this.starting.has(group)))) {
 				await call.hangup()
 				throw new Error('Already in this voice chat')
 			}
 			if (group) this.enterVoiceChat(group, call)
+			this.waves.delete(callId)
+			if (this.pending.delete(callId)) engine.forget(callId)
 			return call
 		} finally {
 			this.accepting.delete(callId)
@@ -622,35 +628,15 @@ export class CallManager extends EventEmitter {
 		})
 	}
 
-	/** Waits for `call` to become `Active`, within `timeoutMs` and until `signal` aborts. */
-	private async untilActive(call: Call, { timeoutMs, signal }: StartVoiceChatOptions): Promise<void> {
-		signal?.throwIfAborted()
+	private async untilActive(call: Call, signal: AbortSignal): Promise<void> {
+		signal.throwIfAborted()
 		if (call.status === CallStatus.Active) return
-		const controller = new AbortController()
-		const onAbort = () => controller.abort(signal?.reason)
-		signal?.addEventListener('abort', onAbort, { once: true })
-		const timer =
-			timeoutMs === undefined
-				? undefined
-				: setTimeout(
-						() => controller.abort(new DOMException('Nobody joined the voice chat', 'TimeoutError')),
-						timeoutMs
-					)
-		try {
-			await Promise.race([
-				once(call, CallStatus.Active, { signal: controller.signal }),
-				once(call, CallStatus.Ended, { signal: controller.signal }).then(() => {
-					throw new Error('The voice chat ended before anyone joined')
-				})
-			])
-		} catch (error) {
-			if (controller.signal.aborted) throw controller.signal.reason
-			throw error
-		} finally {
-			clearTimeout(timer)
-			signal?.removeEventListener('abort', onAbort)
-			controller.abort()
-		}
+		await Promise.race([
+			once(call, CallStatus.Active, { signal }),
+			once(call, CallStatus.Ended, { signal }).then(() => {
+				throw new Error('The voice chat ended before anyone joined')
+			})
+		])
 	}
 
 	private async track(
