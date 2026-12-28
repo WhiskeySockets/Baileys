@@ -79,7 +79,9 @@ impl VoipEngine {
             if let Some(call) = &ingested.call {
                 let call_id = call.action.call_id().to_string();
                 match &call.action {
-                    CallAction::Offer { .. } if !call.is_voice_chat_announcement() => {
+                    CallAction::Offer { .. }
+                        if !call.offline && !call.is_voice_chat_announcement() =>
+                    {
                         offers.insert(call_id, call.clone());
                     }
                     CallAction::Terminate { .. } | CallAction::Reject { .. } => {

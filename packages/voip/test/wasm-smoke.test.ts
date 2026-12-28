@@ -283,11 +283,16 @@ test('a missing LID in a large group stops the offer before it is sent', async (
 test('a late voice chat wave cannot replace the retained WASM invitation', async () => {
 	const host = fakeHost()
 	const engine = new VoipEngine(host)
-	const deliver = (joinable: boolean) =>
+	const deliver = (joinable: boolean, offline = false) =>
 		engine.ingest(
 			encodeBinaryNode({
 				tag: 'call',
-				attrs: { from: '111@lid', id: joinable ? 'invite' : 'wave', t: '1766847151' },
+				attrs: {
+					from: '111@lid',
+					id: joinable ? 'invite' : 'wave',
+					t: String(Math.floor(Date.now() / 1000)),
+					...(offline ? { offline: '1' } : {})
+				},
 				content: [
 					{
 						tag: 'offer',
@@ -319,6 +324,8 @@ test('a late voice chat wave cannot replace the retained WASM invitation', async
 	assert.equal(wave.ack, 'host')
 	assert.equal(wave.call.action.announcement, true)
 	assert.equal(host.sent.filter(node => node.tag === 'receipt').length, 1)
+	await assert.rejects(engine.reject('vc'), /no pending offer/)
+	assert.equal((await deliver(true, true)).call.offline, true)
 	await assert.rejects(engine.reject('vc'), /no pending offer/)
 	assert.equal((await deliver(true)).call.action.announcement, false)
 	assert.equal((await deliver(false)).call.action.announcement, true)

@@ -25,6 +25,7 @@ const calls = createCallManager(sock)
 const player = createAudioPlayer()
 
 calls.on('incoming', async offer => {
+	if (offer.isVoiceChat) return // acceptVoiceChatRing handles these below
 	// The manager does not await this listener, so catch here: an unhandled rejection can end the process.
 	let call
 	try {

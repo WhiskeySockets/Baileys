@@ -76,7 +76,7 @@ Chamadas em grupo chegam pelo mesmo evento `incoming`. `offer.isGroup` é verdad
 
 ```typescript
 calls.on('incoming', async offer => {
-	if (!offer.isGroup) return
+	if (!offer.isGroup || offer.isVoiceChat) return
 	console.log(`group call with ${offer.participants.map(p => p.jid).join(', ')}`)
 	const call = await offer.accept()
 })

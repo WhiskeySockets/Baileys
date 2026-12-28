@@ -432,6 +432,22 @@ const chatGroup = '120363@g.us'
 const voiceChatWire = (callId: string, joinable: boolean): WireCall =>
 	offer(callId, { group_jid: chatGroup, is_lightweight: true, joinable, announcement: !joinable })
 
+test('offline voice chat offers neither ring nor replace a live invitation', async () => {
+	const { manager, feed } = setup()
+	const events: string[] = []
+	manager.on('incoming', () => events.push('incoming'))
+	manager.on('voiceChat', () => events.push('voiceChat'))
+	await feed({ call: { ...voiceChatWire('vc', true), offline: true } })
+	await feed({ call: { ...voiceChatWire('vc', false), offline: true } })
+	assert.deepEqual(events, [])
+	assert.equal(manager.ringing.size, 0)
+	await feed({ call: voiceChatWire('vc', true) })
+	const live = manager.ringing.get('vc')
+	await feed({ call: { ...voiceChatWire('vc', true), offline: true } })
+	assert.equal(manager.ringing.get('vc'), live)
+	assert.deepEqual(events, ['incoming'])
+})
+
 test('a voice chat wave is announced as voiceChat, does not ring, and is not reported missed when it ends', async () => {
 	const { manager, feed } = setup()
 	const log: unknown[] = []
@@ -570,6 +586,43 @@ test('startVoiceChat with a signal hangs up and rejects with its reason when abo
 	controller.abort(new Error('cancelled'))
 	await assert.rejects(starting, /cancelled/)
 	assert.equal(engine.created[0]!.terminateCalls, 1)
+})
+
+test('aborting during setup releases the group before a late active handle arrives', async () => {
+	const { manager, engine } = setup()
+	const controller = new AbortController()
+	const start = engine.voiceChat.bind(engine)
+	let finish!: (call: FakeWasmCall) => void
+	engine.voiceChat = () => new Promise(resolve => (finish = resolve))
+	const starting = manager.startVoiceChat(chatGroup, { signal: controller.signal })
+	await flush()
+	assert.ok(finish)
+	controller.abort(new Error('cancelled during setup'))
+	await assert.rejects(starting, /cancelled during setup/)
+	assert.equal(manager.active.size, 0)
+	assert.equal(manager.getVoiceChat(chatGroup), undefined)
+
+	engine.voiceChat = start
+	const retry = await manager.startVoiceChat(chatGroup)
+	const late = new FakeWasmCall()
+	late.currentPhase = 'active'
+	finish(late)
+	await flush()
+	assert.equal(late.terminateCalls, 1)
+	assert.equal(manager.getVoiceChat(chatGroup), retry)
+	assert.deepEqual([...manager.active.values()], [retry])
+	await retry.hangup()
+})
+
+test('aborting before the engine loads never sends an offer', async () => {
+	const { manager, engine } = setup()
+	const controller = new AbortController()
+	const starting = manager.startVoiceChat(chatGroup, { signal: controller.signal })
+	controller.abort(new Error('cancelled before setup'))
+	await assert.rejects(starting, /cancelled before setup/)
+	await flush()
+	assert.deepEqual(engine.calls, [])
+	await (await manager.startVoiceChat(chatGroup)).hangup()
 })
 
 test('a failed startVoiceChat does not leave the group blocked', async () => {

@@ -359,10 +359,17 @@ export class CallManager extends EventEmitter {
 		this.starting.add(groupJid)
 		let call: Call
 		try {
-			const engine = await this.ready
-			this.ensureAvailable()
-			options.signal?.throwIfAborted()
-			call = await this.track(engine.voiceChat(groupJid, targets), 'outgoing', 'group', {})
+			const setup = this.ready.then(engine => {
+				this.ensureAvailable()
+				options.signal?.throwIfAborted()
+				return engine.voiceChat(groupJid, targets)
+			})
+			call = await this.track(
+				options.signal ? this.abortableSetup(setup, options.signal) : setup,
+				'outgoing',
+				'group',
+				{}
+			)
 			this.enterVoiceChat(groupJid, call)
 		} finally {
 			this.starting.delete(groupJid)
@@ -592,10 +599,33 @@ export class CallManager extends EventEmitter {
 		})
 	}
 
+	// WASM may already be sending the offer. Release the group on abort and hang up any
+	// late handle without registering it alongside a subsequent attempt.
+	private abortableSetup(setup: Promise<WasmCall>, signal: AbortSignal): Promise<WasmCall> {
+		return new Promise((resolve, reject) => {
+			const onAbort = () => reject(signal.reason)
+			signal.addEventListener('abort', onAbort, { once: true })
+			setup.then(
+				created => {
+					signal.removeEventListener('abort', onAbort)
+					if (signal.aborted) {
+						void created.terminate().catch(() => {})
+						return
+					}
+					resolve(created)
+				},
+				error => {
+					signal.removeEventListener('abort', onAbort)
+					reject(error)
+				}
+			)
+		})
+	}
+
 	/** Waits for `call` to become `Active`, within `timeoutMs` and until `signal` aborts. */
 	private async untilActive(call: Call, { timeoutMs, signal }: StartVoiceChatOptions): Promise<void> {
-		if (call.status === CallStatus.Active) return
 		signal?.throwIfAborted()
+		if (call.status === CallStatus.Active) return
 		const controller = new AbortController()
 		const onAbort = () => controller.abort(signal?.reason)
 		signal?.addEventListener('abort', onAbort, { once: true })
@@ -689,7 +719,7 @@ export class CallManager extends EventEmitter {
 
 		switch (action.type) {
 			case 'offer': {
-				if (wire.offline && !action.is_lightweight) return
+				if (wire.offline) return
 				if (action.announcement) {
 					if (this.pending.has(action.call_id) || this.accepting.has(action.call_id)) return
 					if (this.waves.has(action.call_id)) return
