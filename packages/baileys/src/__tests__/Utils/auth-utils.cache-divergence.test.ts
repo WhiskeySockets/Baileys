@@ -449,6 +449,35 @@ describe('makeCacheableSignalKeyStore — cache divergence on store failure (H6)
 		expect(await cacheable.get('session', ['b'])).toEqual({ b: 'new' })
 	})
 
+	it('reports the error of a cache of the app at once, also when that never answers to a removal', async () => {
+		const stored = new Map<string, any>()
+		const store: SignalKeyStore = {
+			get: async (_type, ids) => Object.fromEntries(ids.filter(id => stored.has(id)).map(id => [id, stored.get(id)])),
+			set: async ({ session = {} }) => Object.entries(session).forEach(([id, value]) => stored.set(id, value))
+		}
+		const keys = makeCacheableSignalKeyStore(store, silentLogger(), {
+			get: async () => Buffer.from([1]) as any,
+			set: async () => {
+				throw new Error('cache unavailable')
+			},
+			del: () => new Promise<void>(() => {}),
+			flushAll: async () => {}
+		})
+		for (const [value, result] of [
+			[Buffer.from([2]), 'cache unavailable'],
+			// the cache isn't used for it any more
+			[Buffer.from([3]), 'saved']
+		] as const) {
+			const saved = Promise.resolve(keys.set({ session: { a: value } })).then(
+				() => 'saved',
+				(error: Error) => error.message
+			)
+			const blocked = new Promise(resolve => setTimeout(() => resolve('blocked'), 50))
+			expect(await Promise.race([saved, blocked])).toBe(result)
+			expect(await keys.get('session', ['a'])).toEqual({ a: value })
+		}
+	})
+
 	describe('with the same cache behind the key stores of two sockets', () => {
 		/** the first write that the cache gets waits until it is let in */
 		const connectTwice = () => {

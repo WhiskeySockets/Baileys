@@ -278,7 +278,6 @@ export function makeCacheableSignalKeyStore(
 
 			await cacheLocks.withLocks(refs, async () => {
 				const keys = refs.map(({ namespace, id }) => getUniqueId(namespace, id))
-				let hasFailed = false
 				keys.forEach(beginWrite)
 				try {
 					try {
@@ -316,12 +315,10 @@ export function makeCacheableSignalKeyStore(
 					// Nobody knows what was saved: a connection can be lost after the save. So the
 					// records leave the cache, and the next `get` asks the store.
 					for (const key of keys) outdated.set(key, undefined)
-					hasFailed = true
 					throw error
 				} finally {
-					const removing = Promise.all(keys.map(endWrite))
-					// after a save that worked, nobody has to wait for a cache that may not answer
-					if (hasFailed) await removing
+					// nobody waits for a removal, as the cache may never answer. Until it has, reads ask the store
+					for (const key of keys) void endWrite(key)
 				}
 			})
 		},
