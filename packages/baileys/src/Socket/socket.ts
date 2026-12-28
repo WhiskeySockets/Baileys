@@ -54,6 +54,7 @@ import {
 	unixTimestampSeconds,
 	xmppSignedPreKey
 } from '../Utils'
+import { flushEvents } from '../Utils/flush-events'
 import { LiveMap } from '../Utils/live-map'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
@@ -1222,12 +1223,7 @@ export const makeSocket = (config: SocketConfig) => {
 	/** These events were already acked, so the server won't send them again on the next connection */
 	const releaseBufferedEvents = () => {
 		didStartBuffer = false
-		try {
-			ev.flush()
-		} catch (err) {
-			// a listener threw; the close still has to be reported
-			logger.error({ err }, 'error in releasing buffered events')
-		}
+		flushEvents(ev, logger)
 	}
 
 	const runHandlers = async (

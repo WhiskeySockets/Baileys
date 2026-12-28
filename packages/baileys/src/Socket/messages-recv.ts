@@ -77,6 +77,7 @@ import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import { isBotJid } from '../Utils/bot-message'
 import { makeBoundedLRU } from '../Utils/bounded-lru'
 import { communityOwnerUpdate } from '../Utils/community'
+import { flushEvents } from '../Utils/flush-events'
 import {
 	downloadGroupHistoryBundle,
 	GROUP_HISTORY_BUNDLE_TIME_LIMIT_SECONDS,
@@ -4281,12 +4282,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		if (connection === 'open') {
 			// What waited goes to the app while it is handled. The first sync builds chats out of history and settings, so
 			// its events stay together
-			try {
-				if (authState.creds.accountSyncCounter) ev.flush()
-			} catch (err) {
-				// a listener threw; the login still has to go on
-				logger.error({ err }, 'a listener failed on buffered events')
-			}
+			if (authState.creds.accountSyncCounter) flushEvents(ev, logger)
 
 			// what was kept from the last connection doesn't wait for a new stanza
 			offlineNodeProcessor.start()

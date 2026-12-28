@@ -185,6 +185,17 @@ To react to a channel post, the key needs the post's `server_id`. See [Post to a
 
 `stickerReaction` reacts with a sticker instead of an emoji. The sticker is a WebP file, as in a [sticker message](/messaging/media-messages#sticker). Set `isAnimated: true` if it moves. To remove the reaction, delete the message you sent:
 
+<div className="wa-pictures wa-more">
+  <Frame caption="Sticker reaction">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/sticker-reaction-static/android-light.webp" alt="A message with a small sticker in its corner" width="360" height="132" />
+        <img className="hidden dark:block" src="/images/messages/sticker-reaction-static/android-dark.webp" alt="A message with a small sticker in its corner" width="360" height="132" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 const sent = await sock.sendMessage(jid, {
     stickerReaction: {
@@ -197,7 +208,9 @@ const sent = await sock.sendMessage(jid, {
 if (sent) await sock.sendMessage(jid, { delete: sent.key })
 ```
 
-This works in individual chats and groups. In a group, the key needs the `participant` who wrote the message, as in every key from `messages.upsert`. WhatsApp Web shows a note in place of the sticker. Where sticker reactions aren't turned on yet, it shows a normal sticker in the chat.
+This works in individual chats and groups. In a group, the key needs the `participant` who wrote the message, as in every key from `messages.upsert`. Phones show the sticker in the corner of the message. WhatsApp Web shows a note in its place.
+
+WhatsApp is still turning sticker reactions on. Without them, Android says that this version doesn't support the message, and WhatsApp Web shows a normal sticker in the chat. Use an emoji if everyone should see your reaction.
 
 ### Read reactions
 

@@ -1167,5 +1167,15 @@
       "source": "/voip-reference/variables/:slug*",
       "destination": "/api-reference/names"
     }
-  ]
+  ],
+  "seo": {
+    "organization": {
+      "id": "https://github.com/whiskeysockets",
+      "name": "WhiskeySockets",
+      "legalName": "WhiskeySockets",
+      "url": "https://baileys.wiki/",
+      "logo": "https://raw.githubusercontent.com/WhiskeySockets/Baileys/refs/heads/master/Media/logo.png"
+    },
+    "indexing": "all"
+  }
 }

@@ -185,6 +185,17 @@ Para reagir a uma publicação de canal, a key precisa ter o `server_id` da publ
 
 `stickerReaction` reage com uma figurinha em vez de um emoji. A figurinha é um arquivo WebP, como em uma [mensagem de figurinha](/pt-BR/messaging/media-messages#figurinha). Defina `isAnimated: true` se ela se mexer. Para remover a reação, apague a mensagem que você enviou:
 
+<div className="wa-pictures wa-more">
+  <Frame caption="Reação com figurinha">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/sticker-reaction-static/android-light.webp" alt="Uma mensagem com uma figurinha pequena no canto" width="360" height="132" />
+        <img className="hidden dark:block" src="/images/messages/sticker-reaction-static/android-dark.webp" alt="Uma mensagem com uma figurinha pequena no canto" width="360" height="132" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
 ```typescript
 const sent = await sock.sendMessage(jid, {
     stickerReaction: {
@@ -197,7 +208,9 @@ const sent = await sock.sendMessage(jid, {
 if (sent) await sock.sendMessage(jid, { delete: sent.key })
 ```
 
-Funciona em conversas individuais e grupos. Em um grupo, a key precisa do `participant` que escreveu a mensagem, como em toda key de `messages.upsert`. O WhatsApp Web mostra um aviso no lugar da figurinha. Onde as reações com figurinha ainda não estão ativas, ele mostra uma figurinha comum na conversa.
+Funciona em conversas individuais e grupos. Em um grupo, a key precisa do `participant` que escreveu a mensagem, como em toda key de `messages.upsert`. Os celulares mostram a figurinha no canto da mensagem. O WhatsApp Web mostra um aviso no lugar dela.
+
+O WhatsApp ainda está ativando as reações com figurinha. Sem elas, o Android diz que esta versão não é compatível com a mensagem, e o WhatsApp Web mostra uma figurinha comum na conversa. Use um emoji se todos precisam ver a sua reação.
 
 ### Ler reações
 
