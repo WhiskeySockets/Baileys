@@ -843,6 +843,8 @@ if (postgres.length) {
 			await keys.set({ 'lid-mapping': { '222': '9222', '333': '9333' } })
 			const { Pool } = (await import('pg')).default
 			const pool = new Pool({ connectionString: database.address })
+			// dropping the database can cut its connections, as `end()` doesn't wait until Postgres has closed them
+			pool.on('error', () => {})
 			const go = await pool.connect()
 			const lock = (lid: string) => go.query('UPDATE whatsmeow_lid_map SET pn = pn WHERE lid = $1', [lid])
 			// so that Postgres never ends this side, also when both have waited for about as long; only a superuser may set it

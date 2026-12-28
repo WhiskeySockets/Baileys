@@ -378,6 +378,8 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 			connectionString: current.database.address,
 			options: '-c default_transaction_read_only=on'
 		})
+		// dropping the database can cut its connections, as `end()` doesn't wait until Postgres has closed them
+		pool.on('error', () => {})
 		try {
 			const reader = await openPostgresAuthStore({ pool, logger: silent })
 			try {
@@ -1395,6 +1397,8 @@ describe.each(DATABASES)('a failure in %s', (_, makeDatabase) => {
 			await store.close()
 			expect(pool.listenerCount('error')).toBe(0)
 		} finally {
+			// `end()` doesn't wait until Postgres has closed the connections, and dropping the database cuts what is left
+			pool.on('error', () => {})
 			await pool.end()
 		}
 	})
