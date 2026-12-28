@@ -121,7 +121,7 @@ Node ≥ 20 (enforced by `engines` and `preinstall`).
 
 `pnpm lint` runs `tsc` first, then ESLint. A green lint means no type errors.
 
-The tests of the store with whatsmeow's tables also run on Postgres when `TEST_POSTGRES` has the URL of a server. They make a database for each test and drop it afterwards. Run them there after a change to `packages/baileys/src/Utils/auth-store/`, as CI has no server.
+The tests of the store with whatsmeow's tables also run on Postgres when `TEST_POSTGRES` has the URL of a server. They make a database for each test and drop it afterwards, so the user in the URL has to be allowed to do that. Run them there after a change to `packages/baileys/src/Utils/auth-store/`. The **Run Tests** workflow has a server too.
 
 Public functions, options and types need a doc comment: it is what editors and the API reference show. `pnpm --filter baileys docs:coverage` counts the ones without, and CI fails when there is one, or when a comment starts with a lowercase word. The fields of inline object types count too. A new socket method also goes into its `WASocket*` type in `packages/baileys/src/Types/WASocket/`; a type test fails until it does. Socket methods, socket options, events and message options also need a mention in a guide, in English and pt-BR: `pnpm --filter baileys docs:guides` lists what is missing.
 
