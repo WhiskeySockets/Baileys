@@ -84,7 +84,7 @@ sock.ev.on('message-receipt.update', updates => {
 
 To keep the receipts on a stored message, call `updateMessageWithReceipt(storedMessage, receipt)`. It keeps one entry per `userJid` in `userReceipt`.
 
-Read receipts from your other devices also arrive here. For example, when you read a one-to-one chat on your phone, the messages you received in it get `status: 4` on `messages.update`.
+Read receipts from your other devices also arrive here. For example, when you read a one-to-one chat on your phone, the messages you received in it get `status: 4` on `messages.update`, and the chat's unread counter is cleared with `chats.update` (`unreadCount: 0`).
 
 ## Delivery receipts
 

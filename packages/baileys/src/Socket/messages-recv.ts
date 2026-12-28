@@ -3220,9 +3220,17 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	const handleReceipt = async (node: BinaryNode) => {
 		const { attrs, content } = node
+		const me = authState.creds.me
+		// `areJidsSameUser` compares only the user part, so pick the identity by the JID's namespace:
+		// a LID must never match our phone-number JID, and vice versa.
+		const isOwnUserJid = (jid: string | undefined) => {
+			if (!jid) return false
+			const target = isLidUser(jid) || isHostedLidUser(jid) ? me?.lid : me?.id
+			return !!target && areJidsSameUser(jid, target)
+		}
+
 		const senderJid = attrs.participant || attrs.from
-		const isLid = isLidUser(senderJid) || isHostedLidUser(senderJid)
-		const isNodeFromMe = areJidsSameUser(senderJid, isLid ? authState.creds.me?.lid : authState.creds.me?.id)
+		const isNodeFromMe = isOwnUserJid(senderJid)
 		const remoteJid =
 			!isNodeFromMe || isJidGroup(attrs.from) || isJidBroadcast(attrs.from) ? attrs.from : attrs.recipient
 		const fromMe = !attrs.recipient || ((attrs.type === 'retry' || attrs.type === 'sender') && isNodeFromMe)
@@ -3297,6 +3305,25 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 									receipt: { userJid, [field]: timestamp }
 								}))
 							)
+						}
+					}
+
+					// Another device on this account read the chat. WhatsApp Web applies those receipts through
+					// WAWebHandleDirectChatReceipt / WAWebHandleGroupChatReceipt and clears the chat's unread counter.
+					if (status === proto.WebMessageInfo.Status.READ) {
+						const selfReadInDirect = !!attrs.recipient && isOwnUserJid(attrs.from)
+						const selfReadInGroup = isJidGroup(remoteJid) && isOwnUserJid(attrs.participant)
+						if (selfReadInDirect || selfReadInGroup) {
+							const chatJid = jidNormalizedUser(remoteJid)
+							if (
+								isJidGroup(chatJid) ||
+								isPnUser(chatJid) ||
+								isLidUser(chatJid) ||
+								isHostedPnUser(chatJid) ||
+								isHostedLidUser(chatJid)
+							) {
+								ev.emit('chats.update', [{ id: chatJid, unreadCount: 0 }])
+							}
 						}
 					}
 
