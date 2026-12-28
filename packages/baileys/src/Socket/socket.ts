@@ -55,6 +55,7 @@ import {
 	unixTimestampSeconds,
 	xmppSignedPreKey
 } from '../Utils'
+import { captureContext } from '../Utils/async-context'
 import { LiveMap } from '../Utils/live-map'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
@@ -963,6 +964,8 @@ export const makeSocket = (config: SocketConfig) => {
 			logger.info({ count, retryCount }, 'uploading pre-keys')
 
 			if (!pendingNode) {
+				const runOutside = captureContext()
+				const reportCreds = (update: Partial<AuthenticationCreds>) => runOutside(() => ev.emit('creds.update', update))
 				const generated = await keys.transaction(async () => {
 					logger.debug({ requestedCount: count }, 'generating pre-keys with requested count')
 					// In this transaction, so no other allocation can put `nextPreKeyId` back. The node is made from the live
@@ -972,13 +975,13 @@ export const makeSocket = (config: SocketConfig) => {
 						const waiting = nextPreKeyId - first >= count ? await getPreKeys(keys, first, first + count) : {}
 						// a batch with a missing key can't be sent again, so the repair starts at a random ID like the others
 						const firstUnuploadedPreKeyId = Object.keys(waiting).length === count ? first : nextPreKeyId
-						ev.emit('creds.update', reserveRepairPreKeyIds({ ...creds, firstUnuploadedPreKeyId }, count))
+						reportCreds(reserveRepairPreKeyIds({ ...creds, firstUnuploadedPreKeyId }, count))
 					}
 
 					const { allocUpdate, commitUpdate, node } = await getNextPreKeysNode({ creds, keys }, count)
 					// Allocation half: commit immediately so parallel generation
 					// never collides on the same id range.
-					ev.emit('creds.update', allocUpdate)
+					reportCreds(allocUpdate)
 					return { node, commitUpdate }
 				}, creds?.me?.id || 'upload-pre-keys')
 				pendingNode = generated.node
