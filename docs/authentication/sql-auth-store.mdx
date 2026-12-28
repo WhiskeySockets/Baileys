@@ -90,7 +90,7 @@ Keep `keepAlive` and the timeouts. `pg` has none by default, so when the network
 |---|---|
 | `account(id)` | Opens an account by its name, or by the JID of its device. A JID that isn't in the database throws. |
 | `account(id, { readOnly: true })` | Reads an account without taking it over, for example to copy it. Nothing can be saved. If the device is deleted or linked again, reads fail with `DisconnectReason.connectionReplaced`. |
-| `importAccount(id, state)` | Copies an account from another auth state. An ID with an `@` must be the JID of its own device. See [Move an account into the store](#move-an-account-into-the-store). |
+| `importAccount(id, state)` | Copies an account from another auth state. An ID with an `@` must be the JID of its own device, but a name is better, as it stays when you link the account to a new device. See [Move an account into the store](#move-an-account-into-the-store). |
 | `listAccounts()` | Returns the `id` of every account, and the `jid` of those that are paired. |
 | `deleteAccount(id)` | Deletes an account and all its keys. It doesn't log the device out on the phone. |
 | `close()` | Closes all accounts and the SQLite file. |
