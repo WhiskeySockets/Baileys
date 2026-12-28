@@ -86,7 +86,7 @@ type BufferableEvent = (typeof BUFFERABLE_EVENT)[number]
  */
 type BaileysEventData = Partial<BaileysEventMap>
 
-/** The chats that were read while the buffer is on, with the keys of the messages that came after the read */
+/** The chats that were read while the buffer is on, with the keys of the messages that were counted after the read */
 type ReadChats = Map<string, Set<string>>
 
 /** conditional chat updates waiting for their chat, per chat ID in arrival order */
@@ -873,9 +873,6 @@ function append<E extends BufferableEvent>(
 					delete data.messageUpdates[key]
 				}
 
-				// a revealed message was counted when its placeholder came
-				if (readChats.size && !isScheduledReveal) readChats.get(message.key.remoteJid!)?.add(key)
-
 				if (data.historySets.messages[key]) {
 					data.historySets.messages[key] = message
 				} else {
@@ -1078,6 +1075,11 @@ function append<E extends BufferableEvent>(
 		if (update.unreadCount === 0) {
 			chat.unreadCount = 0
 			readChats.set(chatId, new Set())
+		} else if (update.unreadCount! > 0) {
+			// a revealed scheduled message isn't in here, as it was counted when its placeholder came
+			for (const { message } of update.messages ?? []) {
+				if (message?.key) readChats.get(chatId)?.add(stringifyMessageKey(message.key))
+			}
 		}
 
 		return concatChats(chat, update)

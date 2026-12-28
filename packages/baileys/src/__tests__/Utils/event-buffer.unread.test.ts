@@ -28,7 +28,7 @@ const run = (steps: Step[], isBuffered: boolean) => {
 			const id = `M${count++}`
 			const message = { key: keyOf(id), message: { conversation: id }, messageTimestamp: count }
 			ev.emit('messages.upsert', { messages: [message], type: 'notify' })
-			ev.emit('chats.update', [{ id: CHAT, unreadCount: 1, conversationTimestamp: count }])
+			ev.emit('chats.update', [{ id: CHAT, unreadCount: 1, conversationTimestamp: count, messages: [{ message }] }])
 		} else if (typeof step === 'object') {
 			const key = keyOf(`M${step.receiptFor}`)
 			ev.emit('messages.update', [{ key, update: { status: WAMessageStatus.READ } }])
@@ -113,13 +113,16 @@ describe('the unread count of a chat in one flush', () => {
 			const upsert = (id: string, message: WAMessage['message']) =>
 				ev.emit('messages.upsert', { messages: [{ key: keyOf(id), message, messageTimestamp: 1 }], type: 'notify' })
 			const read = () => ev.emit('chats.update', [{ id: CHAT, unreadCount: 0 }])
+			// as `processMessage` does
+			const count = (id: string) =>
+				ev.emit('chats.update', [{ id: CHAT, unreadCount: 1, messages: [{ message: { key: keyOf(id) } }] }])
 			ev.buffer()
 			if (order === 'after') read()
 			upsert('scheduled', { conditionalRevealMessage: { encPayload: new Uint8Array(1) } })
-			ev.emit('chats.update', [{ id: CHAT, unreadCount: 1 }])
+			count('scheduled')
 			if (order === 'before') read()
 			upsert('other', { conversation: 'other' })
-			ev.emit('chats.update', [{ id: CHAT, unreadCount: 1 }])
+			count('other')
 			upsert('scheduled', { conversation: 'revealed' })
 			ev.emit('messages.update', [{ key: keyOf('scheduled'), update: { status: WAMessageStatus.READ } }])
 			ev.flush()
@@ -128,6 +131,30 @@ describe('the unread count of a chat in one flush', () => {
 			ev.destroy()
 		}
 	)
+
+	it('is not lowered by the receipt for a revealed message whose placeholder went out before', () => {
+		const ev = makeEventBuffer(P({ level: 'silent' }))
+		const updates: unknown[] = []
+		ev.on('chats.update', chats => updates.push(...chats.map(({ unreadCount }) => unreadCount)))
+		const upsert = (id: string, message: WAMessage['message']) =>
+			ev.emit('messages.upsert', { messages: [{ key: keyOf(id), message, messageTimestamp: 1 }], type: 'notify' })
+		// as `processMessage` does
+		const count = (id: string) =>
+			ev.emit('chats.update', [{ id: CHAT, unreadCount: 1, messages: [{ message: { key: keyOf(id) } }] }])
+		ev.buffer()
+		upsert('scheduled', { conditionalRevealMessage: { encPayload: new Uint8Array(1) } })
+		count('scheduled')
+		ev.flush()
+		ev.buffer()
+		ev.emit('chats.update', [{ id: CHAT, unreadCount: 0 }])
+		upsert('other', { conversation: 'other' })
+		count('other')
+		upsert('scheduled', { conversation: 'revealed' })
+		ev.emit('messages.update', [{ key: keyOf('scheduled'), update: { status: WAMessageStatus.READ } }])
+		ev.flush()
+		expect(updates).toEqual([1, 0, 1])
+		ev.destroy()
+	})
 
 	describe('with a read and messages after it', () => {
 		const OTHER = '456@s.whatsapp.net'
