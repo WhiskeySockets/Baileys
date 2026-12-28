@@ -77,8 +77,8 @@ type Handle = {
 /** In the row instead of a token when an account was closed with everything saved, or never opened. */
 const RELEASED = ''
 
-/** How long to wait before the credentials are saved again when the database could not be reached. */
-const CREDS_RETRIES_MS = [250, 1000, 3000]
+/** How long to wait before the next try when the database could not be reached, for what must not be given up at once. */
+const RETRIES_MS = [250, 1000, 3000]
 
 const replacedError = (reason: string) => new Boom(reason, { statusCode: DisconnectReason.connectionReplaced })
 
@@ -575,7 +575,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			// Apps pass this function to an event and handle no errors there, so a rejection would end the process. The
 			// socket has the error already, and closes with it.
 			if (error === handle.claim.error && handle.claim.onReplaced) return
-			const pause = CREDS_RETRIES_MS[attempt]
+			const pause = RETRIES_MS[attempt]
 			if (pause === undefined || !db.isTemporary?.(error)) throw error
 			logger.warn({ err: error }, 'could not save the credentials, trying again')
 			await delay(pause)
@@ -655,6 +655,22 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		for (const result of left) if (result.status === 'rejected') throw result.reason
 	}
 
+	/** Whether an account was taken over with this token, although the answer to that got lost. */
+	const hasTaken = async (id: string, token: string, attempt = 0): Promise<boolean> => {
+		try {
+			// with the lock, this reads the row after any open transaction
+			const [row] = await db.autocommit(sql =>
+				sql.all(`SELECT owner FROM baileys_sql_accounts WHERE id = ?${forUpdate(sql)}`, [id])
+			)
+			return row?.owner === token
+		} catch (error) {
+			const pause = RETRIES_MS[attempt]
+			if (pause === undefined || !db.isTemporary?.(error)) return false
+			await delay(pause)
+			return hasTaken(id, token, attempt + 1)
+		}
+	}
+
 	const store: AuthStore = {
 		account: async (id, { readOnly = false } = {}): Promise<AuthStoreState> => {
 			assertAccountId(id)
@@ -662,14 +678,24 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			return track(
 				opening.withLock({ namespace: 'account', id }, async () => {
 					const token = readOnly ? undefined : randomUUID()
-					const loaded = await db[readOnly ? 'snapshot' : 'transaction'](async sql => {
-						const result = await load(sql, id, token)
-						// takes nothing from anyone if the store was closed meanwhile
-						assertStoreOpen()
-						return result
-					})
+					let loaded: Awaited<ReturnType<typeof load>> | undefined
+					try {
+						await db[readOnly ? 'snapshot' : 'transaction'](async sql => {
+							const result = await load(sql, id, token)
+							// takes nothing from anyone if the store was closed meanwhile
+							assertStoreOpen()
+							loaded = result
+						})
+					} catch (error) {
+						// If it was saved, the socket that had the account has lost it, and only this knows that nobody else took it.
+						// Loading it once more would not do, as the row has our token by now.
+						const isTaken = !!token && !!loaded && db.isUnclear?.(error) && (await hasTaken(loaded.id, token))
+						if (!isTaken) throw error
+						logger.warn({ err: error }, 'opened an account, although the database did not say so')
+					}
+
 					const handle: Handle = {
-						...loaded,
+						...loaded!,
 						...(sqliteQueue ?? makeQueue(db)),
 						token: token ?? '',
 						isReadOnly: readOnly,

@@ -26,6 +26,8 @@ export interface SqlDatabase {
 	transaction<T>(work: (sql: Sql) => Promise<T>): Promise<T>
 	/** Whether the same work can succeed a moment after this error. Never, if it's missing. */
 	isTemporary?(error: unknown): boolean
+	/** Whether a change may have been saved although it gave this error. Never, if it's missing. */
+	isUnclear?(error: unknown): boolean
 	close(): Promise<void>
 }
 
@@ -153,6 +155,9 @@ const isTemporary = (error: unknown) => {
 	return code.startsWith('E') || TEMPORARY.test(code)
 }
 
+/** Whether Postgres may have done the work all the same: only a code of its own says that it didn't. */
+const isUnclear = (error: unknown) => typeof (error as { code?: unknown }).code !== 'string' || isTemporary(error)
+
 /** What Postgres answers to one of two transactions that wait for each other. */
 const DEADLOCK = '40P01'
 
@@ -245,6 +250,7 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger): SqlDa
 			}
 		},
 		isTemporary,
+		isUnclear,
 		// the app made the pool and closes it
 		close: async () => void pool.removeListener?.('error', onIdleLost)
 	}

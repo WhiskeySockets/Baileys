@@ -16,6 +16,7 @@ import {
 	FIXTURE,
 	fixtureRows,
 	insertFixture,
+	makeLosingPool,
 	silent,
 	type TestDatabase,
 	upgradeInWhatsmeow
@@ -1138,14 +1139,16 @@ describe.each(DATABASES)('a failure in %s', (_, makeDatabase) => {
 		expect(await dump(current.database)).not.toEqual(before)
 	})
 
-	it.each(CHANGES)('to hear that %s was saved does no harm when it is done again', async (_, prepare) => {
+	it.each(CHANGES)('to hear that %s was saved does no harm when it is done again', async (name, prepare) => {
 		let isLost = false
 		const store = await openWithHook((sql, when) => {
 			if (isLost && sql === 'COMMIT' && when === 'after') throw new Error('no answer')
 		})
 		const change = await prepare(store)
 		isLost = true
-		await expect(change()).rejects.toThrow('no answer')
+		// this one finds out by itself, see below
+		if (name === 'opening an account' && current.database.dialect === 'postgres') await change()
+		else await expect(change()).rejects.toThrow('no answer')
 		const saved = await dump(current.database)
 		isLost = false
 		await change()
@@ -1156,6 +1159,51 @@ describe.each(DATABASES)('a failure in %s', (_, makeDatabase) => {
 			accounts: accounts!.map(row => ({ ...JSON.parse(row), owner: '' }))
 		})
 		expect(withoutOwner(again)).toEqual(withoutOwner(saved))
+	})
+
+	it.each([0, 300])('to hear that an account was opened keeps what is in use, also %i ms before that', async ms => {
+		if (current.database.dialect === 'sqlite') return
+		const { Pool } = (await import('pg')).default
+		const pool = new Pool({ connectionString: current.database.address })
+		try {
+			const losing = makeLosingPool(pool)
+			const store = await openPostgresAuthStore({ pool: losing.pool, logger: silent })
+			const first = await store.account(FIXTURE.jid)
+			const onReplaced = jest.fn()
+			first.state.keys.claim!(onReplaced)
+			// not saved yet
+			first.state.creds.accountSyncCounter = 7
+			losing.commitAfterMs = ms
+			const second = await store.account(FIXTURE.jid)
+			expect(losing.commitAfterMs).toBeUndefined()
+			expect(second.state.creds).toBe(first.state.creds)
+			expect(onReplaced).toHaveBeenCalledWith(expect.objectContaining({ message: 'This account was opened again' }))
+			await devices(second.state.keys)
+			await second.saveCreds()
+			await store.close()
+		} finally {
+			await pool.end()
+		}
+	})
+
+	it('to open an account again leaves it to the socket that has it', async () => {
+		let isLost = false
+		let lookups = 0
+		const store = await openWithHook((sql, when) => {
+			if (when !== 'before') return
+			if (isLost && sql === 'COMMIT') throw new Error('no answer')
+			// the first tries to find out fail too
+			if (isLost && sql.startsWith('SELECT owner') && ++lookups < 3) throw new Error('Connection terminated')
+		})
+		const { state } = await store.account(FIXTURE.jid)
+		const onReplaced = jest.fn()
+		const keys = state.keys.claim!(onReplaced)
+		isLost = true
+		await expect(store.account(FIXTURE.jid)).rejects.toThrow('no answer')
+		isLost = false
+		expect(lookups).toBe(current.database.dialect === 'postgres' ? 3 : 0)
+		await devices(keys)
+		expect(onReplaced).not.toHaveBeenCalled()
 	})
 
 	it('gives an error without a word of the row', async () => {

@@ -95,6 +95,38 @@ const openPostgresWithHook = (pool: PostgresPool, onStatement: StatementHook, lo
 		logger
 	})
 
+/**
+ * A pool for tests of `account()`: once `commitAfterMs` is set, the answer to the next COMMIT is missing. The COMMIT
+ * itself runs after that time.
+ */
+export const makeLosingPool = (pool: PostgresPool) => {
+	const losing: { pool: PostgresPool; commitAfterMs?: number } = {
+		pool: {
+			connect: async () => {
+				const client = await pool.connect()
+				let isLost = false
+				return {
+					query: async (sql, values) => {
+						const { commitAfterMs } = losing
+						if (!isLost && sql === 'COMMIT' && commitAfterMs !== undefined) {
+							losing.commitAfterMs = undefined
+							isLost = true
+							setTimeout(() => void client.query('COMMIT').then(() => client.release()), commitAfterMs)
+						}
+
+						if (isLost) throw new Error('Connection terminated unexpectedly')
+						return client.query(sql, values)
+					},
+					release: error => {
+						if (!isLost) client.release(error)
+					}
+				}
+			}
+		}
+	}
+	return losing
+}
+
 /** Opens a database that another process made, see `openWithHook`. */
 export const openWithHook = async (dialect: string, address: string, onStatement: StatementHook) => {
 	if (dialect === 'sqlite') return openSqliteWithHook(address, onStatement)
