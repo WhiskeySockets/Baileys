@@ -94,6 +94,12 @@ export const startDelivery = (
 	if (claim) undelivered.set(undeliveredId(id, key), delivery)
 }
 
+/** The app gets a decrypted comment in place of its envelope, so both count as one delivery */
+export const shareDelivery = (envelope: WAMessage, comment: WAMessage) => {
+	const delivery = onTheirWay.get(envelope)
+	if (delivery) onTheirWay.set(comment, delivery)
+}
+
 /** Does nothing for a message without {@link startDelivery} */
 export const noteDelivery = (message: WAMessage, step: 'isHeard' | 'isDone') => {
 	const delivery = onTheirWay.get(message)

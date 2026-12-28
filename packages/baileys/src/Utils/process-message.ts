@@ -43,7 +43,7 @@ import { downloadAndProcessHistorySyncNotification } from './history'
 import type { ILogger } from './logger'
 import { publishHistoryMemberLabels, publishMemberLabel, rememberMemberLabel } from './member-label'
 import { decryptMessageAddon, getMessageAddonKind, makeAddonParentLookup, SECRET_ENC_TYPE } from './message-addon'
-import { claimInboundMessage, noteDelivery, startDelivery } from './message-claim'
+import { claimInboundMessage, noteDelivery, shareDelivery, startDelivery } from './message-claim'
 import { messageSecretCrypto } from './message-secret-crypto'
 import type { MessageSecretStore } from './message-secret-store'
 import { buildMergedTcTokenIndexWrite, resolveTcTokenJid } from './tc-token-utils'
@@ -558,6 +558,7 @@ async function processMessageAddon(
 			const comment = { ...message, message: result.message, commentMetadata: { commentParentKey: result.targetKey } }
 			// a comment's own secret is inside the encrypted payload, so the envelope did not carry it
 			messageSecretStore?.rememberMessages([comment])
+			shareDelivery(message, comment)
 			ev.emit('messages.upsert', { messages: [comment], type: upsertType ?? 'notify' })
 			break
 		}

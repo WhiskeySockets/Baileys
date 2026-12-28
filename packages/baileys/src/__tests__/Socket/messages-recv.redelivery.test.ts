@@ -1,7 +1,8 @@
 import { jest } from '@jest/globals'
 import EventEmitter from 'events'
+import { readFileSync } from 'fs'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { WAMessage } from '../../Types'
+import type { SocketConfig, WAMessage } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 /** fake socket client that never connects and records each frame the socket sends */
@@ -75,7 +76,7 @@ const decodeSentFrame = async (frame: Uint8Array) => {
 }
 
 const setup = async (
-	config: { shouldSyncHistoryMessage?: () => boolean } = {},
+	config: { shouldSyncHistoryMessage?: () => boolean; getMessage?: SocketConfig['getMessage'] } = {},
 	session?: Awaited<ReturnType<typeof makeSession>>
 ) => {
 	const { state, clear } = session ?? (await makeSession())
@@ -471,6 +472,32 @@ describe('a redelivered message stanza', () => {
 
 			const answered = async (count: number, socket: Socket) =>
 				waitFor(async () => (await socket.answers()).length === count)
+
+			it('counts a decrypted comment when the app gets it in place of its envelope', async () => {
+				const fixture = new URL('../../../../core/test/fixtures/message-secret-kat.json', import.meta.url)
+				const v = JSON.parse(readFileSync(fixture, 'utf8')).addon.find(
+					({ name }: { name: string }) => name === 'enc-comment'
+				)
+				const data = proto.Message.encode({
+					encCommentMessage: {
+						targetMessageKey: { remoteJid: GROUP, participant: v.originalSender, fromMe: false, id: v.stanzaId },
+						encIv: Buffer.from(v.iv, 'hex'),
+						encPayload: Buffer.from(v.ciphertext, 'hex')
+					}
+				}).finish()
+				const seen: WAMessage[] = []
+				const answer = await redeliver({
+					node: groupStanza(v.addonSender),
+					config: { getMessage: async () => ({ messageContextInfo: { messageSecret: Buffer.from(v.secret, 'hex') } }) },
+					shown: 1,
+					first({ sock }) {
+						sock.signalRepository.decryptGroupMessage = async () => Buffer.concat([data, Buffer.from([1])])
+						sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages))
+					}
+				})
+				expect(seen.map(m => m.message?.conversation)).toEqual(['nice post'])
+				expect(answer).toMatch(/^ack/)
+			})
 
 			it('only acknowledges it when the app has it', async () => {
 				expect(await redeliver({ first() {} })).toMatch(/^ack/)
