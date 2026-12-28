@@ -912,6 +912,18 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		expect(order).toEqual(['commit', 'saved', 'saved'])
 	})
 
+	it('saves a session alone in a transaction in Postgres, and in one statement in SQLite', async () => {
+		const statements: string[] = []
+		const store = await openWithHook((sql, when) => {
+			if (when === 'before') statements.push(sql.split(' ', 1)[0]!)
+		})
+		const { state } = await openPaired(store)
+		const record = sessionFromGo(fixtureRows('whatsmeow_sessions')[0]!.session)
+		statements.length = 0
+		await state.keys.set({ session: { '9222_1.7': record } })
+		expect(statements).toEqual(current.database.dialect === 'postgres' ? ['BEGIN', 'INSERT', 'COMMIT'] : ['INSERT'])
+	})
+
 	it('keeps the other account’s session when one owner in a SQLite commit was replaced', async () => {
 		if (current.database.dialect !== 'sqlite') return
 		let commits = 0
@@ -959,7 +971,10 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 
 	it('isolates a failed session save from others queued with it', async () => {
 		let inserts = 0
+		let transactions = 0
 		const store = await openWithHook((sql, when) => {
+			// a bare BEGIN only checks whether one is open in SQLite
+			if (when === 'before' && sql.startsWith('BEGIN ')) transactions++
 			if (when === 'before' && sql.startsWith('INSERT INTO whatsmeow_sessions') && ++inserts === 2) {
 				throw refusal(current.database.dialect)
 			}
@@ -967,8 +982,11 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		const { state } = await openPaired(store)
 		const record = sessionFromGo(fixtureRows('whatsmeow_sessions')[0]!.session)
 		const ids = ['9222_1.7', '9333_1.8', '9444_1.9']
+		transactions = 0
 		const results = await Promise.allSettled(ids.map(id => state.keys.set({ session: { [id]: record } })))
 		expect(results.map(result => result.status)).toEqual(['fulfilled', 'rejected', 'fulfilled'])
+		// in Postgres, the two that were saved on their own have one each
+		expect(transactions).toBe(current.database.dialect === 'postgres' ? 3 : 1)
 		expect(Object.keys(await state.keys.get('session', ids)).sort()).toEqual([ids[0], ids[2]])
 	})
 
@@ -981,7 +999,7 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		let isFailing = false
 		const store = await openWithHook((sql, when) => {
 			if (!isFailing || when !== 'before') return
-			// a statement of its own has no BEGIN
+			// in SQLite, a statement of its own has no BEGIN
 			if (!sql.startsWith(failing) && !sql.startsWith('INSERT INTO')) return
 			attempts++
 			throw new Error(isDown)

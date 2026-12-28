@@ -120,13 +120,17 @@ type Upsert = {
 	failure?: { error: unknown }
 }
 
+/**
+ * Saves one key. In Postgres its statement locks the row of the account, and the transaction keeps that lock until its
+ * COMMIT, as for every other change of the account. SQLite runs only one statement at a time anyway.
+ */
+const saveAlone = async (db: SqlDatabase, change: Upsert) => {
+	change.saved = await (db.dialect === 'postgres' ? db.transaction(change.write) : db.autocommit(change.write))
+}
+
 /** Saves some keys in one transaction. If the database refuses one of them, the others are saved without it. */
 const saveTogether = async (db: SqlDatabase, changes: Upsert[]) => {
-	const first = changes[0]!
-	if (changes.length === 1) {
-		first.saved = await db.autocommit(first.write)
-		return
-	}
+	if (changes.length === 1) return saveAlone(db, changes[0]!)
 
 	let executing: Upsert | undefined
 	try {
@@ -146,7 +150,7 @@ const saveTogether = async (db: SqlDatabase, changes: Upsert[]) => {
 		for (const change of changes) {
 			if (change === executing) continue
 			try {
-				if (!failure) change.saved = await db.autocommit(change.write)
+				if (!failure) await saveAlone(db, change)
 			} catch (error) {
 				change.failure = { error }
 				if (!db.isRefusal(error)) failure = change.failure
