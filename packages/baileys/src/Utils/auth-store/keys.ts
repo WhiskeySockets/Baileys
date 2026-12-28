@@ -700,12 +700,15 @@ const tcToken: KeyTable<'tctoken'> = {
 	)
 }
 
-/** The chat, sender and message of an ID that `getMessageSecretKeyId` made. */
+/**
+ * The chat, sender and message of an ID that `getMessageSecretKeyId` made. Without its escapes, a part can have
+ * characters that no text in Postgres can have. Then the ID counts as unknown, and the record goes to our own table.
+ */
 const parseSecretId = (id: string) => {
 	const parts = id
 		.split('_')
 		.map(part => part.replace(/%([0-9a-f]{2})/g, (_, code: string) => String.fromCharCode(parseInt(code, 16))))
-	return parts.length === 3 && parts.every(Boolean) && secretId(parts) === id
+	return parts.length === 3 && parts.every(part => part && isStorable(part)) && secretId(parts) === id
 		? (parts as [string, string, string])
 		: undefined
 }

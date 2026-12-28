@@ -257,6 +257,16 @@ describe.each(ALL_DATABASES)('keys in %s', (_, makeDatabase) => {
 		expect(Object.entries(found).sort()).toEqual(ids.map(id => [id, [id]]).sort())
 	})
 
+	it('of messages are saved under IDs that Postgres can only store escaped, next to others', async () => {
+		const [plain, escaped] = [`${GROUP}_9222@lid_M1`, `${GROUP}_9222@lid_M%002`]
+		const secrets = { [plain]: { secret: randomBytes(32) }, [escaped]: { secret: randomBytes(32), timestampS: 1 } }
+		await keys.set({ 'message-secret': secrets })
+		expect(await keys.get('message-secret', [plain, escaped])).toEqual(secrets)
+		expect((await listAll(keys, 'message-secret')).ids.sort()).toEqual([escaped, plain])
+		await keys.set({ 'message-secret': { [plain]: null, [escaped]: null } })
+		expect(await keys.get('message-secret', [plain, escaped])).toEqual({})
+	})
+
 	it('rolls back earlier batches when the last pre-key is invalid', async () => {
 		const key = Curve.generateKeyPair()
 		const preKeys = Object.fromEntries(Array.from({ length: 1_001 }, (_, i) => [String(i + 1), key]))
