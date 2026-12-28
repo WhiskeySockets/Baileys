@@ -290,6 +290,7 @@ describe('setting up sessions in a database', () => {
 		const perPass = [0]
 		let isDone = false
 		other.disk.read = other.disk.write = async () => {}
+
 		const count = async () => {
 			while (!isDone) {
 				await pass()
