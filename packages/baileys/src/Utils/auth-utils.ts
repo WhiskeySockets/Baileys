@@ -423,11 +423,18 @@ export const addTransactionCapability = (
 
 				// Per-type read serialization, same semantic as before but routed
 				// through the canonical LockManager instead of a private PQueue.
-				const fetched = await locks.withLock({ namespace: '__type__', id: type }, () => readStore(type, missing))
+				// A database reads what is asked for at the same time together, so there nothing waits.
+				const read = () => readStore(type, missing)
+				const fetched = await (state.lidLayout ? read() : locks.withLock({ namespace: '__type__', id: type }, read))
 
 				// Update cache
-				ctx.cache[type] = ctx.cache[type] || ({} as any)
-				Object.assign(ctx.cache[type]!, fetched)
+				const cache: { [id: string]: unknown } = (ctx.cache[type] ??= {})
+				Object.assign(cache, fetched)
+				if (state.lidLayout) {
+					// Nobody else here can add these before the locks are free, so the database isn't asked again. If another
+					// process adds one, it has the account by then, and the database refuses what this transaction saves.
+					for (const id of missing) if (ctx.heldLocks.has(lockKeyForRecord({ type, id }))) cache[id] ??= null
+				}
 			}
 
 			// Return requested ids from cache

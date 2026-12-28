@@ -1,5 +1,6 @@
 import { isSignalError } from 'libsignal'
 import { KEY_BUNDLE_TYPE } from '../Defaults'
+import { sessionSetupOf } from '../Signal/libsignal'
 import type { SignalRepositoryWithLIDStore } from '../Types'
 import type {
 	AuthenticationCreds,
@@ -26,6 +27,7 @@ import type { DeviceListData, ParsedDeviceInfo, USyncQueryResultList } from '../
 import { Curve, generateSignalPubKey } from './crypto'
 import { encodeBigEndian } from './generics'
 import { takeHandshakeTurn } from './handshake-turns'
+import { mapYielding } from './map-yielding'
 
 /**
  * Builds the identity of an account's phone.
@@ -168,6 +170,72 @@ export const extractE2ESessionFromRetryReceipt = (receipt: BinaryNode) => {
 	}
 }
 
+/** How many devices of one message are read, set up or saved at the same time. Each keeps its keys in memory. */
+const DEVICES_AHEAD = 50
+
+/**
+ * Sets up sessions in a database, where many reads or saves of the same moment take as long as one. So the next devices
+ * are read while others are saved, and only the calculation waits for a turn. Each message waits for one turn at a time.
+ *
+ * @param setUp - calls `beforeSetup` once it has read what it needs, unless there is nothing to set up
+ * @param onStoreError - runs if a session can't be read or saved, not if `nextTurn` or `checkConnection` throws
+ * @throws the first error. No other setup starts after it, and those that had begun are done
+ */
+const setUpAhead = async (
+	nodes: BinaryNode[],
+	setUp: (node: BinaryNode, beforeSetup: () => Promise<void>) => Promise<void>,
+	onStoreError: () => void,
+	nextTurn: (left: number) => Promise<void>,
+	checkConnection?: () => void
+) => {
+	let left = nodes.length
+	let failed: { error: unknown } | undefined
+	let line = Promise.resolve()
+
+	const takeTurn = async () => {
+		if (failed) throw failed.error
+		try {
+			await nextTurn(left)
+		} catch (error) {
+			failed ??= { error }
+		}
+
+		// a save can have failed while this one waited
+		if (failed) throw failed.error
+		left--
+	}
+
+	await mapYielding(
+		nodes,
+		async node => {
+			if (failed) return
+			try {
+				checkConnection?.()
+			} catch (error) {
+				failed = { error }
+				return
+			}
+
+			let hasTurn = false
+			try {
+				await setUp(node, async () => {
+					line = line.then(takeTurn)
+					await line
+					hasTurn = true
+				})
+				if (!hasTurn) left--
+			} catch (error) {
+				if (failed) return
+				failed = { error }
+				onStoreError()
+			}
+		},
+		// the turns let the event loop go on
+		{ concurrency: DEVICES_AHEAD, sliceMs: Infinity }
+	)
+	if (failed) throw failed.error
+}
+
 /**
  * Reads the keys WhatsApp sent for some devices, and starts a session with each.
  *
@@ -178,6 +246,8 @@ export const extractE2ESessionFromRetryReceipt = (receipt: BinaryNode) => {
  * of them when a session can't be saved, as asking for the keys again wouldn't help
  * @param nextTurn - only for internal use. Runs before each device with the number of those left. When it throws, the
  * rest is skipped
+ * @param checkConnection - only for internal use. With a database, runs before anything is read for a device. If it
+ * throws, the rest is skipped
  * @throws the first error of a device, after the other devices are done. If a session can't be saved, the rest is
  * skipped and the error of the store is thrown
  */
@@ -186,7 +256,8 @@ export const parseAndInjectE2ESessions = async (
 	repository: SignalRepositoryWithLIDStore,
 	onlyIfMissing?: boolean,
 	withoutKeys?: Set<string>,
-	nextTurn: (left: number) => Promise<void> = takeHandshakeTurn
+	nextTurn: (left: number) => Promise<void> = takeHandshakeTurn,
+	checkConnection?: () => void
 ) => {
 	const extractKey = (key: BinaryNode) =>
 		key
@@ -210,10 +281,9 @@ export const parseAndInjectE2ESessions = async (
 		}
 	}
 
-	let left = nodes.length
-	for (const node of nodes) {
-		await nextTurn(left--)
-		let bundle: Parameters<typeof repository.injectE2ESession>[0]
+	type Bundle = Parameters<typeof repository.injectE2ESession>[0]
+	const setUp = async (node: BinaryNode, inject = (bundle: Bundle) => repository.injectE2ESession(bundle)) => {
+		let bundle: Bundle
 		try {
 			bundle = {
 				jid: node.attrs.jid!,
@@ -227,21 +297,39 @@ export const parseAndInjectE2ESessions = async (
 			}
 		} catch (err) {
 			firstError ??= err
-			continue
+			return
 		}
 
 		try {
-			await repository.injectE2ESession(bundle)
+			await inject(bundle)
 			withoutKeys?.delete(bundle.jid)
 		} catch (err) {
-			// Keys that can't be used are a SignalError. Anything else is the store, which already retried for a while
-			// and would do so again for each device
-			if (!isSignalError(err)) {
+			if (!isSignalError(err)) throw err
+			firstError ??= err
+		}
+	}
+
+	const setUpAtTurn = sessionSetupOf(repository)
+	if (setUpAtTurn) {
+		await setUpAhead(
+			nodes,
+			(node, beforeSetup) => setUp(node, bundle => setUpAtTurn(bundle, beforeSetup)),
+			() => withoutKeys?.clear(),
+			nextTurn,
+			checkConnection
+		)
+	} else {
+		let left = nodes.length
+		for (const node of nodes) {
+			await nextTurn(left--)
+			try {
+				await setUp(node)
+			} catch (err) {
+				// Keys that can't be used are a SignalError. Anything else is the store, which already retried for a while
+				// and would do so again for each device
 				withoutKeys?.clear()
 				throw err
 			}
-
-			firstError ??= err
 		}
 	}
 

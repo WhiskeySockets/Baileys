@@ -129,6 +129,20 @@ function projectSessionForMigration(session: Uint8Array, logger: ILogger): Signa
 	return session
 }
 
+type InjectSession = SignalRepositoryWithLIDStore['injectE2ESession']
+type SetUpSession = (opts: Parameters<InjectSession>[0], beforeSetup: () => Promise<void>) => Promise<void>
+
+/** Found by the `injectE2ESession` it goes with, so an app that replaces that function is still asked. */
+const sessionSetups = new WeakMap<InjectSession, SetUpSession>()
+
+/**
+ * Like `injectE2ESession`, for an auth store that reads and saves the records of many devices as fast as those of one.
+ * It has read what it needs before it calls `beforeSetup`, and starts calculating as soon as that is done. Nothing is
+ * saved if `beforeSetup` throws. `undefined` for any other store, and when the app sets up sessions itself.
+ */
+export const sessionSetupOf = ({ injectE2ESession }: { injectE2ESession: InjectSession }) =>
+	sessionSetups.get(injectE2ESession)
+
 export function makeLibSignalRepository(
 	auth: SignalAuthState,
 	logger: ILogger,
@@ -557,6 +571,58 @@ export function makeLibSignalRepository(
 		)
 	}
 
+	const setUpSession = (
+		{ jid, session, onlyIfMissing }: Parameters<InjectSession>[0],
+		beforeSetup?: () => Promise<void>
+	) =>
+		withSession(jid, async address => {
+			const setUp = (sessionStore: SignalStore = store) => {
+				logger.trace({ jid }, 'injecting E2EE session')
+				return processPreKeyBundle(
+					sessionStore,
+					address,
+					{
+						registrationId: session.registrationId,
+						identityKey: session.identityKey,
+						preKey: session.preKey ? { keyId: session.preKey.keyId, publicKey: session.preKey.publicKey } : undefined,
+						signedPreKey: {
+							keyId: session.signedPreKey.keyId,
+							publicKey: session.signedPreKey.publicKey,
+							signature: session.signedPreKey.signature
+						}
+					},
+					options
+				)
+			}
+
+			if (!onlyIfMissing && !beforeSetup) return setUp()
+
+			// checked under the locks the setup takes, so two answers can't both set up a session
+			const id = addressToString(address)
+			await store.transaction!(
+				[
+					{ type: 'session', id },
+					{ type: 'identity', id }
+				],
+				async () => {
+					// the setup needs the identity too, and what `beforeSetup` waits for is only the calculation
+					const [row] = await Promise.all([store.loadSession(id), beforeSetup && store.loadIdentity(id)])
+					if (onlyIfMissing && hasUsableSession(row)) {
+						const identity = await store.loadIdentity(id)
+						// an answer from before an identity change can have set up a session with the old identity
+						if (!identity || sameBytes(withoutKeyType(identity), withoutKeyType(session.identityKey))) {
+							logger.debug({ jid }, 'session was set up in the meantime, keeping it')
+							return
+						}
+					}
+
+					await beforeSetup?.()
+					// The key store does not cache misses. This read belongs to this setup alone, under the same locks.
+					await setUp({ ...store, loadSession: key => (key === id ? row : store.loadSession(key)) })
+				}
+			)
+		})
+
 	const repository: SignalRepositoryWithLIDStore = {
 		supportsStatusSessions: true,
 		async decryptGroupMessage({ group, authorJid, msg }) {
@@ -648,52 +714,7 @@ export function makeLibSignalRepository(
 			}
 		},
 
-		injectE2ESession: ({ jid, session, onlyIfMissing }) =>
-			withSession(jid, async address => {
-				const setUp = (sessionStore: SignalStore = store) => {
-					logger.trace({ jid }, 'injecting E2EE session')
-					return processPreKeyBundle(
-						sessionStore,
-						address,
-						{
-							registrationId: session.registrationId,
-							identityKey: session.identityKey,
-							preKey: session.preKey ? { keyId: session.preKey.keyId, publicKey: session.preKey.publicKey } : undefined,
-							signedPreKey: {
-								keyId: session.signedPreKey.keyId,
-								publicKey: session.signedPreKey.publicKey,
-								signature: session.signedPreKey.signature
-							}
-						},
-						options
-					)
-				}
-
-				if (!onlyIfMissing) return setUp()
-
-				// checked under the locks the setup takes, so two answers can't both set up a session
-				const id = addressToString(address)
-				await store.transaction!(
-					[
-						{ type: 'session', id },
-						{ type: 'identity', id }
-					],
-					async () => {
-						const row = await store.loadSession(id)
-						if (hasUsableSession(row)) {
-							const identity = await store.loadIdentity(id)
-							// an answer from before an identity change can have set up a session with the old identity
-							if (!identity || sameBytes(withoutKeyType(identity), withoutKeyType(session.identityKey))) {
-								logger.debug({ jid }, 'session was set up in the meantime, keeping it')
-								return
-							}
-						}
-
-						// The key store does not cache misses. This read belongs to this setup alone, under the same locks.
-						await setUp({ ...store, loadSession: key => (key === id ? row : store.loadSession(key)) })
-					}
-				)
-			}),
+		injectE2ESession: opts => setUpSession(opts),
 
 		jidToSignalProtocolAddress(jid) {
 			return addressId(jid)
@@ -808,6 +829,10 @@ export function makeLibSignalRepository(
 			devices.add(String(pn.device ?? 0))
 			return (await moveSessions(pn.user, lid.user, devices))!
 		}
+	}
+
+	if (layout) {
+		sessionSetups.set(repository.injectE2ESession, setUpSession)
 	}
 
 	return repository
