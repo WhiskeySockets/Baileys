@@ -5,6 +5,7 @@ import { proto } from 'protococktail'
 import type { AuthenticationCreds, AuthenticationState, SignalDataTypeMap } from '../Types'
 import { initAuthCreds } from './auth-utils'
 import { BufferJSON } from './generics'
+import { mapYielding } from './map-yielding'
 
 /**
  * Error thrown by {@link useMultiFileAuthState} when a JSON file on disk is
@@ -293,22 +294,21 @@ export const useMultiFileAuthState = async (
 			keys: {
 				get: async (type, ids) => {
 					const data: { [_: string]: SignalDataTypeMap[typeof type] } = {}
-					await Promise.all(
-						ids.map(async id => {
-							let value: unknown = await readData(`${type}-${id}.json`)
-							if (type === 'app-state-sync-key' && value) {
-								// `fromObject` is the protobuf codec's tolerant
-								// JSON-input parser; it accepts any plain object
-								// shape and validates field types internally.
-								// eslint-disable-next-line @typescript-eslint/no-explicit-any
-								value = proto.Message.AppStateSyncKeyData.fromObject(value as any)
-							}
+					// not all at once: a process can often open only 256 files
+					await mapYielding(ids, async id => {
+						let value: unknown = await readData(`${type}-${id}.json`)
+						if (type === 'app-state-sync-key' && value) {
+							// `fromObject` is the protobuf codec's tolerant
+							// JSON-input parser; it accepts any plain object
+							// shape and validates field types internally.
+							// eslint-disable-next-line @typescript-eslint/no-explicit-any
+							value = proto.Message.AppStateSyncKeyData.fromObject(value as any)
+						}
 
-							if (value !== null && value !== undefined) {
-								data[id] = value as SignalDataTypeMap[typeof type]
-							}
-						})
-					)
+						if (value !== null && value !== undefined) {
+							data[id] = value as SignalDataTypeMap[typeof type]
+						}
+					})
 
 					return data
 				},
