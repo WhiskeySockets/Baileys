@@ -109,4 +109,24 @@ describe.each(drivers)('a SQLite connection (%s)', driver => {
 		expect(settings()).toEqual({ synchronous, fullfsync })
 		await store.close()
 	})
+
+	it('is closed when it cannot undo a failed change', async () => {
+		let isBroken = false
+		const { store } = await open(sql => {
+			if (isBroken && (sql === 'COMMIT' || sql === 'ROLLBACK')) throw new Error('disk I/O error')
+		})
+		const { state, saveCreds } = await store.account('alice')
+		await saveCreds()
+		isBroken = true
+		state.creds.accountSyncCounter = 7
+		await expect(saveCreds()).rejects.toThrow('disk I/O error')
+		isBroken = false
+		state.creds.accountSyncCounter = 8
+		await expect(saveCreds()).rejects.toThrow()
+
+		db = await openSqlite(join(dir, 'store.db'), driver)
+		const { store: again } = await open()
+		expect((await again.account('alice')).state.creds.accountSyncCounter).toBe(initAuthCreds().accountSyncCounter)
+		await again.close()
+	})
 })

@@ -818,6 +818,26 @@ if (postgres.length) {
 			}
 		})
 
+		it('cannot change while the rows of an account move to them', async () => {
+			await openAccount(store, '111')
+			const { state } = await store.account('111')
+			await state.keys.set({ session: { '222.7': SESSION } })
+			await dave.keys.set({ 'lid-mapping': { '222': '9222' } })
+			let changing: Promise<unknown> | undefined
+			onStatement = async sql => {
+				if (changing || !sql.startsWith('INSERT INTO whatsmeow_sessions')) return
+				changing = database.query(
+					"SET LOCAL lock_timeout = '100ms'; UPDATE whatsmeow_lid_map SET lid = '9999' WHERE pn = '222'"
+				)
+				await changing.catch(() => {})
+			}
+
+			await store.account('111')
+			// 55P03: it had to wait for a lock
+			await expect(changing).rejects.toMatchObject({ code: '55P03' })
+			expect(await database.query('SELECT their_id FROM whatsmeow_sessions')).toEqual([{ their_id: '9222_1:7' }])
+		})
+
 		it('are saved in a new attempt when whatsmeow locks the same rows in another order', async () => {
 			const { keys } = await openAccount(store, '111')
 			await keys.set({ 'lid-mapping': { '222': '9222', '333': '9333' } })
