@@ -64,6 +64,9 @@ type Delivery = {
 	claims?: CacheStore
 	isHeard?: boolean
 	isDone?: boolean
+	isReleased?: boolean
+	/** gives the app a copy that came in the meantime. Only for when this delivery fails */
+	giveCopy?: () => unknown
 }
 let deliveries = 0
 
@@ -71,7 +74,7 @@ let deliveries = 0
  * The claimed messages that the app doesn't have yet, by login and key. The oldest leave when there are too many, and
  * count as given then
  */
-const undelivered = makeBoundedLRU<string, true>(1024)
+const undelivered = makeBoundedLRU<string, Delivery>(1024)
 const undeliveredId = (givenId: string, key: string) => `${givenId}:${key}`
 
 /** Group messages on their way to the app. It has one when its listeners are done and the work on it succeeded */
@@ -86,8 +89,9 @@ export const startDelivery = (
 	if (!message.key.participant) return
 	const key = claim?.key ?? claimKey(message, creds.me?.id)
 	const id = givenId(message, creds)
-	onTheirWay.set(message, { number: ++deliveries, givenId: id, key, claims: claim?.cache })
-	if (claim) undelivered.set(undeliveredId(id, key), true)
+	const delivery = { number: ++deliveries, givenId: id, key, claims: claim?.cache }
+	onTheirWay.set(message, delivery)
+	if (claim) undelivered.set(undeliveredId(id, key), delivery)
 }
 
 /** Does nothing for a message without {@link startDelivery} */
@@ -113,6 +117,16 @@ export const undoDelivery = async (message: WAMessage) => {
 	// the app can have got it from a newer socket since
 	if (given?.get(delivery.key) === delivery.number) given.delete(delivery.key)
 	await delivery.claims?.del(delivery.key)
+	delivery.isReleased = true
+	delivery.giveCopy?.()
+}
+
+/** Keeps the last copy of a message until its delivery is over. If that fails, the app gets the copy */
+export const keepCopy = (copy: WAMessage, creds: AuthenticationCreds, giveCopy: () => unknown) => {
+	const delivery = undelivered.get(undeliveredId(givenId(copy, creds), claimKey(copy, creds.me?.id)))
+	if (!delivery) return
+	if (delivery.isReleased) giveCopy()
+	else delivery.giveCopy = giveCopy
 }
 
 /** whether the app got the message from an earlier stanza, also from an older socket */

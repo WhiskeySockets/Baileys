@@ -76,7 +76,7 @@ import {
 } from '../Utils/chat-assignment'
 import { decodeSyncActionData, encodeSyncActionData } from '../Utils/group-history-toggle'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
-import { claimInboundMessage, noteDelivery, startDelivery } from '../Utils/message-claim'
+import { claimInboundMessage, keepCopy, noteDelivery, startDelivery } from '../Utils/message-claim'
 import { MessageSecretStore } from '../Utils/message-secret-store'
 import {
 	applyPrivacyExceptionChanges,
@@ -2369,12 +2369,18 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const upsertMessage = ev.createBufferedFunction((msg: WAMessage, type: MessageUpsertType) => applyUpsert(msg, type))
 
 	/** upserts a message from a received stanza, a redelivered copy reaches no consumer */
-	const upsertInboundMessage = ev.createBufferedFunction(async (msg: WAMessage, type: MessageUpsertType) => {
+	const upsertInboundMessage: typeof upsertMessage = ev.createBufferedFunction(async (msg, type) => {
 		// a stub shares the id of the event it describes, so it is not claimed
 		const claim = msg.message
 			? await claimInboundMessage(msg, processedMessageCache, authState.creds.me?.id, logger)
 			: { duplicate: false }
-		if (claim.duplicate) return
+		if (claim.duplicate) {
+			const giveCopy = () =>
+				upsertInboundMessage(msg, type).catch(err =>
+					logger.error({ err, key: msg.key }, 'failed to handle a kept message')
+				)
+			return keepCopy(msg, authState.creds, giveCopy)
+		}
 
 		const handover = { key: claim.key, handedOver: false }
 		if (claim.key !== undefined) {

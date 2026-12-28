@@ -173,18 +173,28 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	})
 
 	/** what the handlers from `process()` still do with the events that are being sent */
-	let handling: Promise<void>[] = []
+	let handling: Promise<boolean>[] = []
+
+	/** After a handler failed, its messages can come again */
+	const release = (events: BaileysEventData) => {
+		for (const message of events['messages.upsert']?.messages ?? []) {
+			undoDelivery(message).catch(err => logger.warn({ err, key: message.key }, 'failed to release a message'))
+		}
+	}
 
 	/** Sends events to the app. It has the messages among them when a listener got them and none failed */
 	const send = (events: object) => {
 		// a listener can send others
 		const outer = handling
-		const mine: Promise<void>[] = (handling = [])
+		const mine: Promise<boolean>[] = (handling = [])
 		// the first listener for `event` is the one above
 		const isListening = !!ev.listenerCount('messages.upsert') || ev.listenerCount('event') > 1
 		let isSent: boolean
 		try {
 			isSent = ev.emit('event', events)
+		} catch (error) {
+			release(events)
+			throw error
 		} finally {
 			handling = outer
 		}
@@ -192,12 +202,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		const { 'messages.upsert': upsert } = events as BaileysEventData
 		if (isSent && isListening && upsert) {
 			const note = () => upsert.messages.forEach(message => noteDelivery(message, 'isHeard'))
-			if (mine.length) {
-				// the app learns of a failure where the handler is called
-				Promise.all(mine).then(note, () => {})
-			} else {
-				note()
-			}
+			if (mine.length) void Promise.all(mine).then(results => results.every(Boolean) && note())
+			else note()
 		}
 
 		return isSent
@@ -288,22 +294,18 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 
 	return {
 		process(handler) {
-			const handle = async (map: BaileysEventData) => {
+			const listener = async (map: BaileysEventData) => {
+				let settle: ((isHandled: boolean) => void) | undefined
+				// not the promise of this listener: a failure that nobody handles has to be seen
+				if (map['messages.upsert']) handling.push(new Promise(resolve => (settle = resolve)))
 				try {
 					await handler(map)
+					settle?.(true)
 				} catch (error) {
-					for (const message of map['messages.upsert']?.messages ?? []) {
-						undoDelivery(message).catch(err => logger.warn({ err, key: message.key }, 'failed to release a message'))
-					}
-
+					settle?.(false)
+					release(map)
 					throw error
 				}
-			}
-
-			const listener = (map: BaileysEventData) => {
-				const handled = handle(map)
-				if (map['messages.upsert']) handling.push(handled)
-				return handled
 			}
 
 			ev.on('event', listener)

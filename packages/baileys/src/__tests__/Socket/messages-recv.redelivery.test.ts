@@ -371,6 +371,56 @@ describe('a redelivered message stanza', () => {
 			}
 		})
 
+		it.each([
+			['fails, and then gives that copy to the app', true, ['failed', 'got']],
+			['is done, and then drops that copy', false, ['got']]
+		])('keeps a readable copy until the handler of the app %s', async (_, isFailing, expected) => {
+			const { sock, ws, answers, teardown } = await setup()
+			const results: string[] = []
+			let finish!: () => void
+			const isDone = new Promise<void>(resolve => (finish = resolve))
+			let isStarted = false
+			try {
+				catchRejections(() =>
+					sock.ev.process(async events => {
+						if (!events['messages.upsert']?.messages.some(({ message }) => message)) return
+						if (!isStarted) {
+							isStarted = true
+							await isDone
+							if (isFailing) results.push('failed')
+							if (isFailing) throw new Error('failed')
+						}
+
+						results.push('got')
+					})
+				)
+				const read = async () => Buffer.concat([text, Buffer.from([1])])
+				sock.signalRepository.decryptGroupMessage = read
+				ws.emit('CB:message', groupStanza(SENDER))
+				await waitFor(async () => isStarted)
+				sock.signalRepository.decryptGroupMessage = async () => {
+					throw new Error(MISSING_KEYS_ERROR_TEXT)
+				}
+
+				ws.emit('CB:message', groupStanza(SENDER))
+				await waitFor(async () => (await answers()).length === 2)
+				expect((await answers())[1]).toBe('receipt retry')
+				sock.signalRepository.decryptGroupMessage = read
+				ws.emit('CB:message', groupStanza(SENDER))
+				await waitFor(async () => (await answers()).length === 3)
+				await new Promise(resolve => setTimeout(resolve, 50))
+				expect(results).toEqual([])
+
+				finish()
+				await waitFor(async () => results.length >= expected.length)
+				await new Promise(resolve => setTimeout(resolve, 150))
+				expect(results).toEqual(expected)
+			} finally {
+				finish()
+				await teardown()
+			}
+		})
+
 		describe('and comes again after a reconnect, as its receipt was lost', () => {
 			const GROUP_KEY = Buffer.from([1, ...proto.Message.encode({ senderKeyDistributionMessage: {} }).finish(), 1])
 			const fail = async () => {

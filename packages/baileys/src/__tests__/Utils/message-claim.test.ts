@@ -1,8 +1,11 @@
 import type { AuthenticationCreds, WAMessage } from '../../Types'
 import { initAuthCreds } from '../../Utils/auth-utils'
+import { makeEventBuffer } from '../../Utils/event-buffer'
+import type { ILogger } from '../../Utils/logger'
 import {
 	claimInboundMessage,
 	isInboundMessageClaimed,
+	keepCopy,
 	noteDelivery,
 	startDelivery,
 	undoDelivery
@@ -103,5 +106,47 @@ describe('a group message that comes again on the next socket', () => {
 		for (let i = 0; i < 10; i++) await deliver(creds, makeMessage(`DIRECT-${i}`, false), ['isHeard', 'isDone'])
 		expect(await isKnown(creds, 'GROUP-0')).toBe(false)
 		expect(await isKnown(creds, 'GROUP-1')).toBe(true)
+	})
+})
+
+describe('a copy of a group message that comes while the app still has to get the first one', () => {
+	const logger = { warn: () => {}, debug: () => {}, trace: () => {} } as unknown as ILogger
+
+	it('is for the app if a listener throws, and only then', async () => {
+		for (const isFailing of [true, false]) {
+			const creds = makeCreds()
+			const cache = makeCache()
+			const message = makeMessage('ONE')
+			const { key } = await claimInboundMessage(message, cache, creds.me?.id)
+			startDelivery(message, creds, { key: key!, cache })
+			noteDelivery(message, 'isDone')
+			const given: string[] = []
+			keepCopy(makeMessage('ONE'), creds, () => given.push('first copy'))
+			keepCopy(makeMessage('ONE'), creds, () => given.push('last copy'))
+			keepCopy(makeMessage('TWO'), creds, () => given.push('another message'))
+
+			const ev = makeEventBuffer(logger)
+			ev.on('messages.upsert', () => {
+				if (isFailing) throw new Error('failed')
+			})
+			const send = () => ev.emit('messages.upsert', { messages: [message], type: 'notify' })
+			if (isFailing) expect(send).toThrow('failed')
+			else send()
+			await new Promise(resolve => setImmediate(resolve))
+			expect(given).toEqual(isFailing ? ['last copy'] : [])
+			expect(await claimInboundMessage(makeMessage('ONE'), cache, creds.me?.id)).toEqual(
+				isFailing ? { duplicate: false, key } : { duplicate: true }
+			)
+		}
+	})
+
+	it('is for the app at once if the first one has failed just before', async () => {
+		const creds = makeCreds()
+		const message = makeMessage('ONE')
+		await deliver(creds, message, ['isDone'])
+		await undoDelivery(message)
+		const given: string[] = []
+		keepCopy(makeMessage('ONE'), creds, () => given.push('copy'))
+		expect(given).toEqual(['copy'])
 	})
 })
