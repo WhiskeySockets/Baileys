@@ -1,4 +1,4 @@
-import { Boom } from '@hapi/boom'
+import { Boom, isBoom } from '@hapi/boom'
 import { randomBytes } from 'crypto'
 import type Long from 'long'
 import { proto } from 'protococktail'
@@ -500,6 +500,17 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	 * A decrypted message removes its id to cancel the request; a newer request replaces the token.
 	 */
 	const pendingPlaceholderResends = new Map<string, symbol>()
+	/** ids that the phone was not asked for, as there was no connection. A later one asks if it can't read them either */
+	const skippedPlaceholderResends = makeBoundedLRU<string, true>(1024)
+	/** From the end of a connection until the next one has logged in, no message can be sent */
+	let isLoginOver = false
+	registerConnectionEndHandler(() => {
+		isLoginOver = true
+	})
+	ws.on('CB:success', () => {
+		isLoginOver = false
+	})
+	const isConnectionClosed = (error: unknown) => isBoom(error, DisconnectReason.connectionClosed)
 	/**
 	 * ids this socket already asked the phone for, so they are only requested automatically once
 	 * (WAWebNonMessageDataRequestPlaceholderMessageResendUtils)
@@ -764,6 +775,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		if (!shouldSend) {
 			logger.debug({ messageKey }, 'message received while resend requested')
 			return 'RESOLVED'
+		}
+
+		// The request would fail only after it has used a key of the session with the phone, which another process with this
+		// login can use by now
+		if (!ws.isOpen || isLoginOver) {
+			cancelPlaceholderResend(resendId)
+			skippedPlaceholderResends.set(resendId, true)
+			throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
 		}
 
 		// WA Web names the author by user, never by device, and leaves them out of our own messages
@@ -1704,7 +1723,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const requestFromPhoneOnFirstAttempt = async (isFirstAttempt: boolean) => {
 			if (
 				autoPlaceholderResendEnabled &&
-				isFirstAttempt &&
+				(isFirstAttempt || skippedPlaceholderResends.delete(msgId)) &&
 				!requestedPlaceholderResends.has(msgId) &&
 				!isExcludedPlaceholderNode(node) &&
 				!isPlaceholderTooOld(fullMessage.messageTimestamp)
@@ -1724,7 +1743,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 								`sendRetryRequest: requested placeholder resend (${requestId}) for message ${msgId} (scheduled)`
 							)
 						} catch (error) {
-							logger.warn({ error, msgId }, 'failed to send scheduled phone request')
+							logger[isConnectionClosed(error) ? 'debug' : 'warn'](
+								{ error, msgId },
+								'failed to send scheduled phone request'
+							)
 						}
 					})
 				} else {
@@ -3709,7 +3731,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 									}
 								})
 								.catch(err => {
-									logger.warn(
+									logger[isConnectionClosed(err) ? 'debug' : 'warn'](
 										{ err, msgId: msg.key.id },
 										'failed to request placeholder resend for unavailable message'
 									)
