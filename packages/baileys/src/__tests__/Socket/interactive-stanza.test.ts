@@ -267,6 +267,42 @@ describe('interactive message stanzas', () => {
 		expect(payloads.get('22222:50@s.whatsapp.net')?.documentWithCaptionMessage).toBeNull()
 	})
 
+	it('removes every cta_copy button when patching for phones, keeping extra codes in the body', async () => {
+		await sock.userDevicesCache.set('22222@s.whatsapp.net', [
+			{ user: '22222', server: 's.whatsapp.net', device: 0 },
+			{ user: '22222', server: 's.whatsapp.net', device: 50 }
+		])
+
+		const node = await send(peerChat, {
+			interactive: {
+				body: 'Codes',
+				nativeFlow: {
+					buttons: [
+						{ type: 'cta_copy', text: 'Copy A', code: 'A1' },
+						{ type: 'cta_copy', text: 'Copy B', code: 'B2' },
+						{ type: 'cta_url', text: 'Open', url: 'https://example.com' }
+					]
+				}
+			}
+		})
+
+		const payloads = payloadsByJid(node)
+		const phone = payloads.get('22222@s.whatsapp.net')?.interactiveMessage
+		expect(JSON.parse(phone?.nativeFlowMessage?.messageParamsJson ?? '{}')).toEqual({
+			limited_time_offer: { text: 'Copy A', url: '', copy_code: 'A1' }
+		})
+		expect(phone?.nativeFlowMessage?.buttons?.map(button => button.name)).toEqual(['cta_url'])
+		expect(phone?.body?.text).toBe('Codes\n\nCopy B: B2')
+
+		const linked = payloads.get('22222:50@s.whatsapp.net')?.interactiveMessage
+		expect(linked?.body?.text).toBe('Codes')
+		expect(linked?.nativeFlowMessage?.buttons?.map(button => button.name)).toEqual([
+			'cta_copy',
+			'cta_copy',
+			'cta_url'
+		])
+	})
+
 	it('applies the same per-device cta_copy patch on 1:1 retry resends', async () => {
 		const message: proto.IMessage = {
 			interactiveMessage: {

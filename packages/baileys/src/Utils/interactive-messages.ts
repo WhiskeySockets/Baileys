@@ -493,13 +493,15 @@ const parseCopyButtonParams = (
 }
 
 /**
- * Converts a text-only `interactiveMessage` carrying a `cta_copy` button into a `limited_time_offer`
- * copy card on `messageParamsJson` (removing `cta_copy` from `buttons`).
+ * Converts a text-only `interactiveMessage` carrying `cta_copy` buttons into a `limited_time_offer`
+ * copy card on `messageParamsJson` (removing every `cta_copy` from `buttons`).
  *
  * On Android (`2.26.48.75`), `LimitedTimeOfferView` renders a native inset copy card on text-only
  * `interactiveMessage` without triggering the `cta_copy` 1:1 non-enterprise drop check, and tapping
- * the card copies `copy_code` directly to the clipboard. Returns `undefined` when header media or
- * custom `messageParamsJson` is already present, or when `copy_code` cannot be read.
+ * the card copies `copy_code` directly to the clipboard. Only the first copy button can become the
+ * card, so any further copy codes are appended to the body with their labels instead of staying
+ * behind as `cta_copy` buttons. Returns `undefined` when header media or custom
+ * `messageParamsJson` is already present, or when a `copy_code` cannot be read.
  */
 const toCopyOfferMessage = (
 	message: proto.Message.IInteractiveMessage
@@ -510,21 +512,36 @@ const toCopyOfferMessage = (
 		return undefined
 	}
 
-	const copyIndex = buttons.findIndex(b => b.name === COPY_NATIVE_FLOW)
-	if (copyIndex === -1) {
+	const copyButtons = buttons.filter(b => b.name === COPY_NATIVE_FLOW)
+	if (copyButtons.length === 0) {
 		return undefined
 	}
 
-	const parsed = parseCopyButtonParams(buttons[copyIndex]?.buttonParamsJson)
-	if (!parsed) {
+	const parsedCopyButtons = copyButtons.map(b => parseCopyButtonParams(b.buttonParamsJson))
+	if (parsedCopyButtons.some(parsed => !parsed)) {
 		return undefined
 	}
 
-	const title = header?.title || parsed.displayText || 'Copy code'
-	const remainingButtons = buttons.filter((_, idx) => idx !== copyIndex)
+	const [first, ...rest] = parsedCopyButtons.filter(
+		(parsed): parsed is { displayText?: string; copyCode: string } => !!parsed
+	)
+	if (!first) {
+		return undefined
+	}
+
+	const title = header?.title || first.displayText || 'Copy code'
+	const remainingButtons = buttons.filter(b => b.name !== COPY_NATIVE_FLOW)
+	const extraCodes = rest.map(parsed => {
+		const label = parsed.displayText || 'Copy code'
+		return label.includes(parsed.copyCode) ? label : `${label}: ${parsed.copyCode}`
+	})
+	const existingBody = message.body?.text ?? ''
+	const bodyText =
+		extraCodes.length > 0 ? (existingBody ? `${existingBody}\n\n${extraCodes.join('\n')}` : extraCodes.join('\n')) : undefined
 	return {
 		...message,
 		...(header ? { header: { ...header, title: undefined } } : {}),
+		...(bodyText !== undefined ? { body: { ...message.body, text: bodyText } } : {}),
 		nativeFlowMessage: {
 			...nativeFlowMessage,
 			buttons: remainingButtons,
@@ -532,7 +549,7 @@ const toCopyOfferMessage = (
 				limited_time_offer: {
 					text: title,
 					url: '',
-					copy_code: parsed.copyCode
+					copy_code: first.copyCode
 				}
 			})
 		}
