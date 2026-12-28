@@ -18,7 +18,7 @@ it.each(['at once', 'after buffering'])('a listener can run outside the transact
 	const gate = new Promise<void>(resolve => (release = resolve))
 	const seen: unknown[] = []
 	const done = new Promise<void>(resolve =>
-		ev.on('creds.update', async () => {
+		ev.on('chats.delete', async () => {
 			seen.push(keys.isInTransaction(), other.isInTransaction(), appContext.getStore())
 			await gate
 			seen.push(keys.isInTransaction())
@@ -31,8 +31,12 @@ it.each(['at once', 'after buffering'])('a listener can run outside the transact
 			() =>
 				keys.transaction(async () => {
 					if (when === 'after buffering') ev.buffer()
-					ev.emit('creds.update', { nextPreKeyId: 2 })
-					if (when === 'after buffering') ev.flush()
+					ev.emit('chats.delete', ['222@s.whatsapp.net'])
+					if (when === 'after buffering') {
+						expect(seen).toEqual([])
+						ev.flush()
+					}
+
 					expect(keys.isInTransaction()).toBe(true)
 				}, 'test'),
 			'other'

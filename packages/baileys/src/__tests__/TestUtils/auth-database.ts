@@ -181,7 +181,8 @@ const makePostgresDatabase = async (): Promise<TestDatabase> => {
 	const pool = new Pool({ connectionString: url.href })
 	// connections that a test cuts while they are idle
 	pool.on('error', () => {})
-	url.searchParams.set('sslmode', 'disable')
+	// the Go driver would ask for TLS
+	if (!url.searchParams.has('sslmode')) url.searchParams.set('sslmode', 'disable')
 	return {
 		dialect: 'postgres',
 		address: url.href,
