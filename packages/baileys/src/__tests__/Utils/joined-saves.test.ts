@@ -1,3 +1,4 @@
+import { jest } from '@jest/globals'
 import { promises as fs } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -39,6 +40,25 @@ const RETRIES = { maxCommitRetries: 2, delayBetweenTriesMs: 1 }
 const withTransactions = (store: SignalKeyStore) => addTransactionCapability(store, logger, RETRIES)
 type Keys = ReturnType<typeof withTransactions>
 
+/**
+ * Holds the pauses before the next tries, as real timers only end together if they started in the same millisecond.
+ * `end` waits for `count` pauses, then ends them at the same moment.
+ */
+const holdPauses = () => {
+	const pauses: (() => void)[] = []
+	jest.spyOn(globalThis, 'setTimeout').mockImplementation(((onEnd: () => void) => {
+		pauses.push(onEnd)
+	}) as unknown as typeof setTimeout)
+	return {
+		pauses,
+		end: async (count: number) => {
+			for (let i = 0; pauses.length < count && i < 100; i++) await nextEvent()
+			expect(pauses.length).toBeGreaterThanOrEqual(count)
+			for (const onEnd of pauses.splice(0, count)) onEnd()
+		}
+	}
+}
+
 /** Changes one session the way encrypting for a device does. */
 const saveSession = (keys: Keys, id: string, fill = 1) =>
 	keys.transactWith({ records: [{ type: 'session', id }] }, async () => {
@@ -48,6 +68,10 @@ const saveSession = (keys: Keys, id: string, fill = 1) =>
 	})
 
 describe('saves of one moment in joinSaves', () => {
+	afterEach(() => {
+		jest.restoreAllMocks()
+	})
+
 	it('are joined, and each transaction ends after them', async () => {
 		const { store, sets, control } = makeStore()
 		let finish!: () => void
@@ -116,12 +140,35 @@ describe('saves of one moment in joinSaves', () => {
 		}
 
 		const keys = withTransactions(canJoinSaves(store))
-		await joinSaves(() => Promise.all(['a', 'b', 'c'].map(id => saveSession(keys, id))))
+		const { pauses, end } = holdPauses()
+		const all = joinSaves(() => Promise.all(['a', 'b', 'c'].map(id => saveSession(keys, id))))
+		await end(3)
+		await all
+		expect(pauses).toEqual([])
 		expect(sets).toEqual([
 			['a', 'b', 'c'],
 			['a', 'b', 'c']
 		])
 		expect([...rows.keys()]).toEqual(['session/a', 'session/b', 'session/c'])
+	})
+
+	it('take one save more, and lose nothing, if the pause of one of them ends before the others', async () => {
+		const { store, sets, control, rows } = makeStore()
+		control.save = async () => {
+			if (sets.length < 2) throw new Error('database is locked')
+		}
+
+		const keys = withTransactions(canJoinSaves(store))
+		const { pauses, end } = holdPauses()
+		const all = joinSaves(() => Promise.all(['a', 'b', 'c'].map(id => saveSession(keys, id, id.charCodeAt(0)))))
+		await end(1)
+		for (let i = 0; sets.length < 2 && i < 100; i++) await nextEvent()
+		expect(sets).toEqual([['a', 'b', 'c'], ['a']])
+		await end(2)
+		expect(await all).toEqual(['a', 'b', 'c'])
+		expect(pauses).toEqual([])
+		expect(sets).toEqual([['a', 'b', 'c'], ['a'], ['b', 'c']])
+		expect(Object.fromEntries(rows)).toEqual({ 'session/a': bytes(97), 'session/b': bytes(98), 'session/c': bytes(99) })
 	})
 
 	it('fail together if the database stays locked', async () => {
@@ -131,8 +178,11 @@ describe('saves of one moment in joinSaves', () => {
 		}
 
 		const keys = withTransactions(canJoinSaves(store))
-		const results = await joinSaves(() => Promise.allSettled(['a', 'b'].map(id => saveSession(keys, id))))
-		expect(results.map(({ status }) => status)).toEqual(['rejected', 'rejected'])
+		const { pauses, end } = holdPauses()
+		const all = joinSaves(() => Promise.allSettled(['a', 'b'].map(id => saveSession(keys, id))))
+		await end(2)
+		expect((await all).map(({ status }) => status)).toEqual(['rejected', 'rejected'])
+		expect(pauses).toEqual([])
 		expect(sets).toEqual([
 			['a', 'b'],
 			['a', 'b']
@@ -148,11 +198,13 @@ describe('saves of one moment in joinSaves', () => {
 		}
 
 		const keys = withTransactions(canJoinSaves(store))
-		await joinSaves(() => Promise.all(['a', 'b', 'c', 'bad'].map(id => saveSession(keys, id)))).catch(() => {})
+		const { end } = holdPauses()
+		const all = joinSaves(() => Promise.all(['a', 'b', 'c', 'bad'].map(id => saveSession(keys, id))))
+		await end(3)
+		await all
 		expect(sets.slice(0, 3)).toEqual([['a', 'b', 'c', 'bad'], ['a'], ['b']])
 		// the others were not tried while it was locked
 		expect(sets[3]).toEqual(['b', 'c', 'bad'])
-		await nextEvent()
 		expect([...rows.keys()].sort()).toEqual(['session/a', 'session/b', 'session/bad', 'session/c'])
 	})
 
