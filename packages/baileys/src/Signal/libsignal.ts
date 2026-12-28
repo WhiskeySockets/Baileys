@@ -919,7 +919,11 @@ export function makeLibSignalRepository(
 				return undefined
 			}
 		})
-		if (layout?.sessions.size) await moveAllToLid(layout, ids, checkConnection)
+		if (layout?.sessions.size) {
+			await moveAllToLid(layout, ids, checkConnection)
+			checkConnection()
+		}
+
 		const read = async (some: string[]) => parsedKeys.get('session', some)
 		// one row that can't be read must not hide the others, so then each is read on its own
 		const rows = await read([...new Set(ids.filter(id => id !== undefined))]).catch(() => undefined)

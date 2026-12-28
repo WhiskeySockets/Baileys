@@ -1,7 +1,7 @@
 import { jest } from '@jest/globals'
 import P from 'pino'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { SignalDataTypeMap, SocketConfig } from '../../Types'
+import type { LidLayout, SignalDataTypeMap, SocketConfig } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 /** Never connects, and hands every outgoing frame to `onSend` */
@@ -110,7 +110,9 @@ type Options = {
 	/** runs for every read of sessions */
 	onRead?: (ids: string[]) => void
 	/** runs for every read of LIDs */
-	onLidRead?: (ids: string[]) => void
+	onLidRead?: (ids: string[]) => unknown
+	/** of a database */
+	lidLayout?: LidLayout
 	config?: Partial<SocketConfig>
 }
 
@@ -121,6 +123,7 @@ const makeHarness = async ({
 	refusedLookups = 0,
 	onRead,
 	onLidRead,
+	lidLayout,
 	config
 }: Options = {}) => {
 	const rows: Rows = { session: Object.fromEntries(sessions.map(id => [id, session])) }
@@ -136,10 +139,11 @@ const makeHarness = async ({
 		auth: {
 			creds: { ...initAuthCreds(), me: { id: '5511999999999:4@s.whatsapp.net', lid: ME_LID, name: 'Me' } },
 			keys: {
+				...(lidLayout ? { lidLayout } : {}),
 				get: async (type, ids) => {
 					if (type === 'lid-mapping') {
 						lidReads.push([...ids])
-						onLidRead?.(ids)
+						await onLidRead?.(ids)
 					}
 
 					if (type === 'session') {
@@ -455,6 +459,24 @@ describe('the check for sessions before a message', () => {
 		await ended
 		expect(reads).toHaveLength(kind === 'LID' ? 0 : 1)
 		expect(lidReads.length).toBeLessThanOrEqual(1)
+	})
+
+	it('reads no session when the connection ends while it looks for numbers in a database', async () => {
+		let ended: Promise<unknown> | undefined
+		const { sock, reads } = await start({
+			sessions: [rowOf(1)],
+			// someone else still has a session under the number
+			lidLayout: { sessions: new Map([['5511000000099', new Set(['0'])]]), senderKeys: new Set() },
+			onLidRead: async ids => {
+				if (!ids.some(id => id.endsWith('_reverse'))) return
+				ended ??= sock.end(undefined)
+				await pass(5)
+			}
+		})
+		await expect(sock.assertSessions([lidOf(1)])).rejects.toThrow('Connection Closed')
+		expect(ended).toBeDefined()
+		await ended
+		expect(reads).toEqual([])
 	})
 
 	it('does not look up LIDs again when the connection ends during the last read', async () => {
