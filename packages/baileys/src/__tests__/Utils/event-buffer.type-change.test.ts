@@ -130,17 +130,22 @@ describe('held messages that go out because a message of another type comes', ()
 		expect(errors).toEqual([failure, failure])
 	})
 
-	it('reach the other listeners with the next flush when one throws', () => {
-		const { ev, log } = setup((_, delivery) => {
-			if (delivery === 1) throw new Error('listener failed')
-		})
-		const seenByOther: unknown[] = []
-		ev.on('messages.upsert', ({ messages }) => void seenByOther.push(...messages.map(({ key }) => key.id)))
-		expect(() => ev.emit('messages.upsert', upsert('second', 'append'))).toThrow('listener failed')
-		ev.emit('messages.upsert', upsert('third'))
-		expect(seenByOther).toEqual([])
-		ev.flush()
-		expect(log).toEqual(['first/notify', 'first+third/notify'])
-		expect(seenByOther).toEqual(['first', 'third'])
-	})
+	it.each(['throws', 'flushes and throws', 'emits another and throws'])(
+		'reach the other listeners once and at once when one %s',
+		what => {
+			const { ev, log } = setup(ev => {
+				if (what.startsWith('flushes')) ev.flush()
+				if (what.startsWith('emits')) ev.emit('messages.upsert', upsert('inner'))
+				throw new Error('listener failed')
+			})
+			const seenByOther: unknown[] = []
+			ev.on('messages.upsert', ({ messages }) => void seenByOther.push(...messages.map(({ key }) => key.id)))
+			ev.emit('messages.upsert', upsert('second', 'append'))
+			const inner = what.startsWith('emits') ? ['inner'] : []
+			ev.flush()
+			expect(log).toEqual(['first', ...inner].map(id => `${id}/notify`).concat('second/append'))
+			// what a listener emits itself comes before the message it got, as always
+			expect(seenByOther).toEqual([...inner, 'first', 'second'])
+		}
+	)
 })

@@ -1,0 +1,413 @@
+---
+title: "Crypto"
+description: "AES, HMAC, hashes and Curve25519 as Baileys uses them."
+boost: 0.3
+---
+
+<Note>
+  Baileys uses these itself. They can change in any release, and most apps never need them.
+</Note>
+
+## Functions
+
+<div className="ref-index">
+
+| Function | What it does |
+| --- | --- |
+| [`generateSignalPubKey()`](#generatesignalpubkey) | Puts the version byte in front of a public key, which Signal needs. |
+| [`signedKeyPair()`](#signedkeypair) | Makes a key pair and signs its public key. |
+| [`aesEncryptGCM()`](#aesencryptgcm) | Encrypts with AES-256-GCM. |
+| [`aesDecryptGCM()`](#aesdecryptgcm) | Decrypts AES-256-GCM. |
+| [`aesEncryptCTR()`](#aesencryptctr) | Encrypts with AES-256-CTR. |
+| [`aesDecryptCTR()`](#aesdecryptctr) | Decrypts AES-256-CTR. |
+| [`aesDecrypt()`](#aesdecrypt) | Decrypts AES-256-CBC with the initialization vector in front of the data. |
+| [`aesDecryptWithIV()`](#aesdecryptwithiv) | Decrypts AES-256-CBC. |
+| [`aesEncrypt()`](#aesencrypt) | Encrypts with AES-256-CBC and a random initialization vector. |
+| [`aesEncrypWithIV()`](#aesencrypwithiv) | Encrypts with AES-256-CBC. |
+| [`hmacSign()`](#hmacsign) | Signs data with HMAC. |
+| [`sha256()`](#sha256) | Hashes data with SHA-256. |
+| [`derivePairingCodeKey()`](#derivepairingcodekey) | Turns a pairing code into an encryption key. |
+| [`hkdf()`](#hkdf) | Derives `expandedLength` bytes from `buffer` with HKDF-SHA256. |
+| [`md5()`](#md5) | The MD5 hash of `buffer`, 16 bytes. |
+
+</div>
+
+### generateSignalPubKey()
+
+Puts the version byte in front of a public key, which Signal needs.
+
+```ts
+function generateSignalPubKey(
+  pubKey: Uint8Array | Buffer<ArrayBufferLike>
+): Uint8Array | Buffer<ArrayBufferLike>
+```
+
+<ResponseField name="pubKey" type="Uint8Array | Buffer<ArrayBufferLike>" required>
+  The key, with or without it
+</ResponseField>
+
+**Returns** the key with the version byte
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L16)</div>
+
+### signedKeyPair()
+
+Makes a key pair and signs its public key.
+
+```ts
+function signedKeyPair(
+  identityKeyPair: KeyPair,
+  keyId: number
+): { keyId: number; keyPair: KeyPair; signature: Buffer<ArrayBuffer> }
+```
+
+<ResponseField name="identityKeyPair" type="KeyPair" required>
+  The key that signs
+</ResponseField>
+
+<ResponseField name="keyId" type="number" required>
+  The ID of the new key
+</ResponseField>
+
+**Returns** the signed key pair
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L52)</div>
+
+### aesEncryptGCM()
+
+Encrypts with AES-256-GCM.
+
+```ts
+function aesEncryptGCM(
+  plaintext: Uint8Array,
+  key: Uint8Array,
+  iv: Uint8Array,
+  additionalData: Uint8Array
+): Buffer<ArrayBuffer>
+```
+
+<ResponseField name="plaintext" type="Uint8Array" required>
+  The data
+</ResponseField>
+
+<ResponseField name="key" type="Uint8Array" required>
+  The 32-byte key
+</ResponseField>
+
+<ResponseField name="iv" type="Uint8Array" required>
+  The initialization vector
+</ResponseField>
+
+<ResponseField name="additionalData" type="Uint8Array" required>
+  Data that is checked but not encrypted
+</ResponseField>
+
+**Returns** the encrypted data, followed by the authentication tag
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L72)</div>
+
+### aesDecryptGCM()
+
+Decrypts AES-256-GCM.
+
+```ts
+function aesDecryptGCM(
+  ciphertext: Uint8Array,
+  key: Uint8Array,
+  iv: Uint8Array,
+  additionalData: Uint8Array
+): Buffer<ArrayBuffer>
+```
+
+<ResponseField name="ciphertext" type="Uint8Array" required>
+  The encrypted data, followed by the authentication tag
+</ResponseField>
+
+<ResponseField name="key" type="Uint8Array" required>
+  The 32-byte key
+</ResponseField>
+
+<ResponseField name="iv" type="Uint8Array" required>
+  The initialization vector
+</ResponseField>
+
+<ResponseField name="additionalData" type="Uint8Array" required>
+  The data that was checked but not encrypted
+</ResponseField>
+
+**Returns** the data
+
+**Throws** `Error` if the data was changed or the key is wrong
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L88)</div>
+
+### aesEncryptCTR()
+
+Encrypts with AES-256-CTR.
+
+```ts
+function aesEncryptCTR(
+  plaintext: Uint8Array,
+  key: Uint8Array,
+  iv: Uint8Array
+): Buffer<ArrayBuffer>
+```
+
+<ResponseField name="plaintext" type="Uint8Array" required>
+  The data
+</ResponseField>
+
+<ResponseField name="key" type="Uint8Array" required>
+  The 32-byte key
+</ResponseField>
+
+<ResponseField name="iv" type="Uint8Array" required>
+  The initialization vector
+</ResponseField>
+
+**Returns** the encrypted data
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L112)</div>
+
+### aesDecryptCTR()
+
+Decrypts AES-256-CTR.
+
+```ts
+function aesDecryptCTR(
+  ciphertext: Uint8Array,
+  key: Uint8Array,
+  iv: Uint8Array
+): Buffer<ArrayBuffer>
+```
+
+<ResponseField name="ciphertext" type="Uint8Array" required>
+  The encrypted data
+</ResponseField>
+
+<ResponseField name="key" type="Uint8Array" required>
+  The 32-byte key
+</ResponseField>
+
+<ResponseField name="iv" type="Uint8Array" required>
+  The initialization vector
+</ResponseField>
+
+**Returns** the data
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L125)</div>
+
+### aesDecrypt()
+
+Decrypts AES-256-CBC with the initialization vector in front of the data.
+
+```ts
+function aesDecrypt(buffer: Uint8Array, key: Uint8Array): Buffer<ArrayBuffer>
+```
+
+<ResponseField name="buffer" type="Uint8Array" required>
+  The initialization vector and the encrypted data
+</ResponseField>
+
+<ResponseField name="key" type="Uint8Array" required>
+  The 32-byte key
+</ResponseField>
+
+**Returns** the data
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L137)</div>
+
+### aesDecryptWithIV()
+
+Decrypts AES-256-CBC.
+
+```ts
+function aesDecryptWithIV(
+  buffer: Uint8Array,
+  key: Uint8Array,
+  IV: Uint8Array
+): Buffer<ArrayBuffer>
+```
+
+<ResponseField name="buffer" type="Uint8Array" required>
+  The encrypted data
+</ResponseField>
+
+<ResponseField name="key" type="Uint8Array" required>
+  The 32-byte key
+</ResponseField>
+
+<ResponseField name="IV" type="Uint8Array" required>
+  The initialization vector
+</ResponseField>
+
+**Returns** the data
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L149)</div>
+
+### aesEncrypt()
+
+Encrypts with AES-256-CBC and a random initialization vector.
+
+```ts
+function aesEncrypt(buffer: Uint8Array, key: Uint8Array): Buffer<ArrayBuffer>
+```
+
+<ResponseField name="buffer" type="Uint8Array" required>
+  The data
+</ResponseField>
+
+<ResponseField name="key" type="Uint8Array" required>
+  The 32-byte key
+</ResponseField>
+
+**Returns** the initialization vector and the encrypted data
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L162)</div>
+
+### aesEncrypWithIV()
+
+Encrypts with AES-256-CBC.
+
+```ts
+function aesEncrypWithIV(buffer: Buffer, key: Buffer, IV: Buffer): Buffer<ArrayBuffer>
+```
+
+<ResponseField name="buffer" type="Buffer" required>
+  The data
+</ResponseField>
+
+<ResponseField name="key" type="Buffer" required>
+  The 32-byte key
+</ResponseField>
+
+<ResponseField name="IV" type="Buffer" required>
+  The initialization vector
+</ResponseField>
+
+**Returns** the encrypted data, without the initialization vector
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L177)</div>
+
+### hmacSign()
+
+Signs data with HMAC.
+
+```ts
+function hmacSign(
+  buffer: Uint8Array | Buffer<ArrayBufferLike>,
+  key: Uint8Array | Buffer<ArrayBufferLike>,
+  variant?: 'sha256' | 'sha512'
+): NonSharedBuffer
+```
+
+<ResponseField name="buffer" type="Uint8Array | Buffer<ArrayBufferLike>" required>
+  The data
+</ResponseField>
+
+<ResponseField name="key" type="Uint8Array | Buffer<ArrayBufferLike>" required>
+  The key
+</ResponseField>
+
+<ResponseField name="variant" type="'sha256' | 'sha512'">
+  The hash to use
+</ResponseField>
+
+**Returns** the signature
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L191)</div>
+
+### sha256()
+
+Hashes data with SHA-256.
+
+```ts
+function sha256(buffer: Buffer): NonSharedBuffer
+```
+
+<ResponseField name="buffer" type="Buffer" required>
+  The data
+</ResponseField>
+
+**Returns** the hash
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L205)</div>
+
+### derivePairingCodeKey()
+
+Turns a pairing code into an encryption key.
+
+```ts
+function derivePairingCodeKey(
+  pairingCode: string,
+  salt: Buffer
+): Promise<Buffer<ArrayBufferLike>>
+```
+
+<ResponseField name="pairingCode" type="string" required>
+  The code
+</ResponseField>
+
+<ResponseField name="salt" type="Buffer" required>
+  The salt sent with it
+</ResponseField>
+
+**Returns** the 32-byte key
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L216)</div>
+
+### hkdf()
+
+Derives `expandedLength` bytes from `buffer` with HKDF-SHA256.
+
+```ts
+function hkdf(buffer: Uint8Array, expandedLength: number, info: HkdfInfo): Uint8Array
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/crypto.rs#L28)</div>
+
+### md5()
+
+The MD5 hash of `buffer`, 16 bytes.
+
+```ts
+function md5(buffer: Uint8Array): Uint8Array
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/crypto.rs#L9)</div>
+
+## Constants
+
+### Curve
+
+Curve25519: makes key pairs and shared keys, and signs and checks data.
+
+```ts
+const Curve = {
+  generateKeyPair: (): KeyPair => {
+    const { pubKey, privKey } = generateKeyPair()
+    return {
+      private: Buffer.from(privKey),
+      // remove version byte
+      public: Buffer.from(pubKey.slice(1))
+    }
+  },
+  sharedKey: (privateKey: Uint8Array, publicKey: Uint8Array) => {
+    const shared = calculateAgreement(generateSignalPubKey(publicKey), privateKey)
+    return Buffer.from(shared)
+  },
+  sign: (privateKey: Uint8Array, buf: Uint8Array) =>
+    Buffer.from(calculateSignature(privateKey, buf)),
+  verify: (pubKey: Uint8Array, message: Uint8Array, signature: Uint8Array) => {
+    try {
+      // verifySignature returns false for a well-formed but wrong signature
+      // and only throws on malformed input, so the result has to be returned.
+      return verifySignature(generateSignalPubKey(pubKey), message, signature)
+    } catch (error) {
+      return false
+    }
+  }
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/crypto.ts#L20)</div>

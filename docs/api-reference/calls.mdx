@@ -1,0 +1,224 @@
+---
+title: "Call methods"
+sidebarTitle: "Calls"
+description: "Create call links and reject calls. baileys-voip answers and places them."
+---
+
+Guides: [Calls overview](/calls/overview), [Detect and reject calls](/calls/call-events)
+
+## Methods
+
+### createCallLink
+
+Creates a link anyone can open to join a call.
+
+```ts
+sock.createCallLink(
+  type: 'audio' | 'video',
+  event?: { startTime: number },
+  timeoutMs?: number
+): Promise<string | undefined>
+```
+
+<ResponseField name="type" type="'audio' | 'video'" required>
+  The kind of call
+</ResponseField>
+
+<ResponseField name="event" type="object">
+  When the call starts, in Unix seconds, for a planned call
+
+  <Expandable title="fields">
+    <ResponseField name="startTime" type="number" required>
+
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="timeoutMs" type="number">
+  How long to wait for the answer
+</ResponseField>
+
+**Returns** the link's token, or `undefined` if WhatsApp didn't make one. Put it after `CALL_VIDEO_PREFIX` or
+`CALL_AUDIO_PREFIX`
+
+```ts Example
+const token = await sock.createCallLink('video')
+const link = `${CALL_VIDEO_PREFIX}${token}`
+```
+
+<div className="ref-links">[Create a call link](/calls/call-events#create-a-call-link) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/calls.ts#L24)</div>
+
+### rejectCall
+
+Declines an incoming call.
+
+```ts
+sock.rejectCall(callId: string, callFrom: string): Promise<void>
+```
+
+<ResponseField name="callId" type="string" required>
+  The `id` from the `call` event
+</ResponseField>
+
+<ResponseField name="callFrom" type="string" required>
+  The `from` from the `call` event
+</ResponseField>
+
+```ts Example
+sock.ev.on('call', async calls => {
+  for (const { id, from, status } of calls) {
+    if (status === 'offer') await sock.rejectCall(id, from)
+  }
+})
+```
+
+<div className="ref-links">[Reject incoming calls](/calls/call-events#reject-incoming-calls) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/calls.ts#L45)</div>
+
+### setCallStanzaHandler
+
+Lets a calling plugin such as `baileys-voip` see every call stanza first, and answer it itself.
+There is one handler at a time.
+
+```ts
+sock.setCallStanzaHandler(handler: CallStanzaHandler | undefined): void
+```
+
+<ResponseField name="handler" type="CallStanzaHandler | undefined" required>
+  The handler, or `undefined` to remove it
+</ResponseField>
+
+```ts Example
+sock.setCallStanzaHandler(handler)
+```
+
+<div className="ref-links">[The call stanza hook](/calls/under-the-hood#the-call-stanza-hook) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/calls.ts#L53)</div>
+
+## Types
+
+### WACallUpdateType
+
+What happened to a call. A call starts with `'offer'` and ends with `'accept'`, `'reject'`, `'timeout'` or
+`'terminate'`. The rest are steps in between.
+
+```ts
+type WACallUpdateType =
+  | 'offer'
+  | 'ringing'
+  | 'preaccept'
+  | 'transport'
+  | 'relaylatency'
+  | 'timeout'
+  | 'reject'
+  | 'accept'
+  | 'terminate'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Call.ts#L7)</div>
+
+### WACallEvent
+
+A change to a call, from the `call` event.
+
+<ResponseField name="chatId" type="string" required>
+  Where the call comes from: a person or a group.
+</ResponseField>
+
+<ResponseField name="from" type="string" required>
+  The JID of the caller. Pass it to `rejectCall()`.
+</ResponseField>
+
+<ResponseField name="callerPn" type="string">
+  The caller's phone number JID, if it is known.
+</ResponseField>
+
+<ResponseField name="isGroup" type="boolean">
+  Whether it is a group call.
+</ResponseField>
+
+<ResponseField name="groupJid" type="string">
+  The group that is called.
+</ResponseField>
+
+<ResponseField name="id" type="string" required>
+  The call's ID. Pass it to `rejectCall()`.
+</ResponseField>
+
+<ResponseField name="date" type="Date" required>
+  When it happened.
+</ResponseField>
+
+<ResponseField name="isVideo" type="boolean">
+  Whether it is a video call.
+</ResponseField>
+
+<ResponseField name="status" type="WACallUpdateType" required>
+  What happened.
+</ResponseField>
+
+<ResponseField name="offline" type="boolean" required>
+  Whether it happened while this device was offline.
+</ResponseField>
+
+<ResponseField name="latencyMs" type="number">
+  The delay to WhatsApp's call server, in milliseconds. Only with `'relaylatency'`.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Call.ts#L19)</div>
+
+### CallStanzaAck
+
+What a [`CallStanzaHandler`](/api-reference/calls#callstanzahandler) decided about acknowledging a `<call>` stanza.
+
+- `'baileys'`: Baileys sends its usual generic `<ack>` once it has processed the stanza.
+- `'handled'`: the handler sends its own (typed) ack, so Baileys sends none.
+
+```ts
+type CallStanzaAck = 'baileys' | 'handled'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Call.ts#L50)</div>
+
+### CallStanzaDecision
+
+What a [`CallStanzaHandler`](/api-reference/calls#callstanzahandler) returns.
+
+<ResponseField name="ack" type="CallStanzaAck" required>
+  Who acknowledges the stanza.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Call.ts#L53)</div>
+
+### CallStanzaHandler
+
+Sees every `<call>` stanza Baileys processes, before Baileys parses it, and may take over its ack.
+Register one with `sock.setCallStanzaHandler(handler)`.
+
+The handler is called synchronously, in the order stanzas arrive (live and offline), before Baileys
+starts its own processing. Baileys does not wait for it: it still parses the stanza and emits its
+`call` event as before. Before acking, Baileys waits for the returned promise:
+
+- `{ ack: 'handled' }`: Baileys sends no ack for the stanza; the handler must send one.
+- `{ ack: 'baileys' }`, `undefined`, a throw or a rejection: Baileys sends its generic ack, as it
+  does without a handler.
+
+The returned promise must settle, since the server holds back later stanzas until the ack.
+Stanzas from JIDs that `shouldIgnoreJid` drops are acked without reaching the handler.
+
+```ts
+type CallStanzaHandler = (
+  node: BinaryNode
+) =>
+  | CallStanzaDecision
+  | void
+  | Promise<CallStanzaDecision | void | undefined>
+  | undefined
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Call.ts#L73)</div>
+
+## Constants
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `CALL_AUDIO_PREFIX` | `'https://call.whatsapp.com/voice/'` | The start of links to voice calls. |
+| `CALL_VIDEO_PREFIX` | `'https://call.whatsapp.com/video/'` | The start of links to video calls. |

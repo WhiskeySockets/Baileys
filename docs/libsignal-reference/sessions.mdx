@@ -1,0 +1,182 @@
+---
+title: "Sessions"
+description: "Start a session, encrypt and decrypt."
+---
+
+Guides: [libsignal](/libsignal/overview)
+
+## Functions
+
+<div className="ref-index">
+
+| Function | What it does |
+| --- | --- |
+| [`processPreKeyBundle()`](#processprekeybundle) | Starts an outgoing session from a peer's bundle. |
+| [`encrypt()`](#encrypt) | Encrypts for an established session. |
+| [`decrypt()`](#decrypt) | Decrypts a `pkmsg` (which may start a session) or a `msg`. |
+| [`hasSession()`](#hassession) | True when the stored row for `address` has a session that can send. |
+| [`deleteSession()`](#deletesession) | Deletes the session rows for the given addresses in one commit. |
+
+</div>
+
+### processPreKeyBundle()
+
+Starts an outgoing session from a peer's bundle. The next [`encrypt`](/libsignal-reference/sessions#encrypt)
+produces a `pkmsg`. An existing session is kept as a previous state.
+
+```ts
+function processPreKeyBundle(
+  store: SessionStore,
+  address: SignalAddress,
+  bundle: PreKeyBundle,
+  options?: SignalOptions
+): Promise<void>
+```
+
+```ts Example
+await processPreKeyBundle(aliceStore, bob, bobBundle)
+```
+
+<div className="ref-links">[A first conversation](/libsignal/overview#a-first-conversation) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/session.ts#L243)</div>
+
+### encrypt()
+
+Encrypts for an established session. Throws `NO_SESSION` without one.
+
+```ts
+function encrypt(
+  store: SessionStore,
+  address: SignalAddress,
+  plaintext: Uint8Array,
+  options?: SignalOptions
+): Promise<EncryptedMessage>
+```
+
+```ts Example
+import { encrypt } from 'libsignal'
+
+await encrypt(store, bob, plaintext, { sessionFormat: 'native' })
+```
+
+<div className="ref-links">[Storage format](/libsignal/store#storage-format) [A first conversation](/libsignal/overview#a-first-conversation) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/session.ts#L185)</div>
+
+### decrypt()
+
+Decrypts a `pkmsg` (which may start a session) or a `msg`. Consumes the
+message key, so a second decrypt of the same ciphertext throws
+`DUPLICATE_MESSAGE`.
+
+```ts
+function decrypt(
+  store: SessionStore,
+  address: SignalAddress,
+  message: EncryptedMessage,
+  options?: SignalOptions
+): Promise<Uint8Array>
+```
+
+```ts Example
+import { decrypt } from 'libsignal'
+import pino from 'pino'
+
+await decrypt(store, sender, encrypted, { logger: pino() })
+```
+
+<div className="ref-links">[Sessions that disappear](/libsignal/errors#sessions-that-disappear) [Handle errors](/libsignal/errors) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/session.ts#L202)</div>
+
+### hasSession()
+
+True when the stored row for `address` has a session that can send.
+
+```ts
+function hasSession(store: SessionStore, address: SignalAddress): Promise<boolean>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/session.ts#L264)</div>
+
+### deleteSession()
+
+Deletes the session rows for the given addresses in one commit.
+
+```ts
+function deleteSession(
+  store: SessionStore,
+  addresses: SignalAddress | readonly SignalAddress[]
+): Promise<void>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/session.ts#L268)</div>
+
+## Types
+
+### EncryptedMessage
+
+An encrypted message and its type. Send both.
+
+<ResponseField name="type" type="MessageType" required>
+  `pkmsg` while the session still waits for the peer's first reply.
+</ResponseField>
+
+<ResponseField name="ciphertext" type="Uint8Array" required>
+  The encrypted bytes
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/session.ts#L26)</div>
+
+### MessageType
+
+`pkmsg` starts a session, `msg` belongs to one.
+
+```ts
+type MessageType = 'pkmsg' | 'msg'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/session.ts#L24)</div>
+
+### PreKeyBundle
+
+A peer's published keys, as fetched from the server.
+
+```ts
+type PreKeyBundle = {
+  registrationId: number
+  identityKey: Uint8Array
+  signedPreKey: { keyId: number; publicKey: Uint8Array; signature: Uint8Array }
+  preKey?: { keyId: number; publicKey: Uint8Array }
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/session.ts#L33)</div>
+
+### SignalOptions
+
+The last argument of every operation.
+
+<ResponseField name="sessionFormat" type="'legacy' | 'native'">
+  How updated sessions are written. `'legacy'` (default) keeps the
+  libsignal-node 6.x JSON shape, so a store can be read by 6.x again.
+  `'native'` writes the core's own record bytes. Reads accept both.
+</ResponseField>
+
+<ResponseField name="senderKeyFormat" type="'legacy' | 'native'">
+  Same choice for sender-key records. Defaults to `'legacy'`.
+</ResponseField>
+
+<ResponseField name="logger" type="SignalLogger">
+  Gets a warning when a stored session can not be read and counts as absent
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/store.ts#L92)</div>
+
+### SignalLogger
+
+pino-compatible: structured object first, message last.
+
+```ts
+type SignalLogger = {
+  warn(obj: object, msg: string): void
+  info?(obj: object, msg: string): void
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/store.ts#L87)</div>

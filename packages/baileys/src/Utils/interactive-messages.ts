@@ -8,7 +8,9 @@ import type {
 	ListOptions,
 	ListSection,
 	NativeFlowButton,
+	NativeFlowOptions,
 	NativeFlowResponseOptions,
+	PaymentButton,
 	ReplyButton,
 	ReplyButtonsOptions,
 	TemplateButton,
@@ -21,6 +23,7 @@ import { type BinaryNode, jidDecode } from '../WABinary'
 import { buildFormNativeFlow, FORM_NATIVE_FLOW, parseFormAnswers } from './form-message'
 import { getFutureProofMessage } from './future-proof-message'
 import type { ILogger } from './logger'
+import { buildPaymentButton } from './payment-buttons'
 
 /**
  * Native flow name for a button name, as WA Web maps it
@@ -97,7 +100,8 @@ export const buildNativeFlowButton = (
 				buttonParamsJson: JSON.stringify({
 					display_text: button.text,
 					url: button.url,
-					...(button.merchantUrl ? { merchant_url: button.merchantUrl } : {})
+					...(button.merchantUrl ? { merchant_url: button.merchantUrl } : {}),
+					...(button.webview ? { webview_interaction: true } : {})
 				})
 			}
 		case 'cta_call':
@@ -136,6 +140,15 @@ export const buildNativeFlowButton = (
 				name: 'send_location',
 				buttonParamsJson: JSON.stringify(button.text ? { display_text: button.text } : {})
 			}
+		case 'pix_key':
+		case 'review_and_pay':
+		case 'order_status':
+		case 'payment_request':
+		case 'payment_reminder': {
+			const { name, params } = buildPaymentButton(button)
+			return { name, buttonParamsJson: JSON.stringify(params) }
+		}
+
 		default:
 			throw new Boom(
 				`Unknown native flow button type "${(button as { type: string }).type}"; use list for a menu, or pass { name, params } for another flow`,
@@ -199,12 +212,25 @@ type NamedBizMode = 'merchant' | 'interactive'
 /** Kept beside the message, so the choice also applies when a retry sends the same message again */
 const bizModes = new WeakMap<proto.Message.IInteractiveMessage, NamedBizMode | 'compat'>()
 
+/**
+ * Flows that go out under their own name unless the caller chose a `bizMode`: forms, and the payment flows
+ * Android drops without a notice under the name `mixed`. `payment_request` and `order_status` are fine as `mixed`.
+ */
+const NAMED_FLOWS: ReadonlySet<string> = new Set([
+	FORM_NATIVE_FLOW,
+	'order_details',
+	'payment_info',
+	'payment_reminder',
+	'payment_status',
+	'payment_method'
+])
+
 const firstNativeFlow = (message: proto.Message.IInteractiveMessage) =>
 	knownNativeFlow(message.nativeFlowMessage?.buttons?.[0]?.name)
 
 /** The caller's choice, or else what the first button needs. It depends on the message only, so retries agree. */
 const getBizMode = (message: proto.Message.IInteractiveMessage): NamedBizMode | 'compat' =>
-	bizModes.get(message) ?? (firstNativeFlow(message) === FORM_NATIVE_FLOW ? 'interactive' : 'compat')
+	bizModes.get(message) ?? (NAMED_FLOWS.has(firstNativeFlow(message) ?? '') ? 'interactive' : 'compat')
 
 /** Interactive messages whose caller opted out of automatic per-device `cta_copy` patching */
 const noHybridInteractivePatch = new WeakSet<proto.Message.IInteractiveMessage>()
@@ -350,12 +376,10 @@ export const buildInteractiveMessage = async (
 			bizModes.set(message, bizMode)
 		}
 
-		if (!bizMode || bizMode === 'compat') {
-			checkNativeFlowButtonGrouping(buttons, logger)
-		} else {
+		if (bizMode && bizMode !== 'compat') {
 			assertNamedBizFlow(bizMode, buttons)
-			// the name belongs to the first button, and the patch for phones moves or drops a copy button
-			noHybridInteractivePatch.add(message)
+		} else {
+			checkNativeFlowButtonGrouping(buttons, logger)
 		}
 
 		message.nativeFlowMessage = {
@@ -758,12 +782,19 @@ export const patchInteractiveMessageForDevice = (message: proto.IMessage, recipi
 		return message
 	}
 
+	const named = getBizMode(interactive) !== 'compat'
+	if (named && bizModes.has(interactive)) {
+		return message
+	}
+
+	// only adds a button at the end or text, so the first button still names the flow
 	if ((jidDecode(recipientJid)?.device ?? 0) > 0) {
 		const forLinked = toLinkedDeviceOfferMessage(interactive)
 		return forLinked ? { ...message, interactiveMessage: forLinked } : message
 	}
 
-	if (!hasCopyButton(interactive)) {
+	// the patch for phones moves or drops a copy button, which could change the first button
+	if (named || !hasCopyButton(interactive)) {
 		return message
 	}
 
@@ -857,7 +888,7 @@ export const buildInteractiveContent = async (
 }
 
 /** Native flow button for a reply button: a quick reply, or the native flow the proto button names */
-const replyButtonToNativeFlow = (button: ReplyButton): NativeFlowButton => {
+const replyButtonToNativeFlow = (button: ReplyButton): Exclude<NativeFlowButton, PaymentButton> => {
 	if ('text' in button && 'id' in button) {
 		return { type: 'quick_reply', id: button.id, text: button.text }
 	}
@@ -876,7 +907,11 @@ const replyButtonToNativeFlow = (button: ReplyButton): NativeFlowButton => {
  * @returns the options for {@link buildInteractiveMessage}
  * @throws `Boom` 400 if there are no buttons
  */
-export const replyButtonsToInteractive = (options: ReplyButtonsOptions): InteractiveMessageOptions => {
+export const replyButtonsToInteractive = (
+	options: ReplyButtonsOptions
+): Omit<InteractiveMessageOptions, 'nativeFlow' | 'carousel'> & {
+	nativeFlow: Omit<NativeFlowOptions, 'buttons'> & { buttons: Exclude<NativeFlowButton, PaymentButton>[] }
+} => {
 	if (!options.buttons.length) {
 		throw new Boom('buttons must not be empty', { statusCode: 400 })
 	}
@@ -1039,7 +1074,7 @@ const knownNativeFlow = (name: string | null | undefined) =>
 		: undefined
 
 /**
- * Native flow name for the `<biz>` node: always `mixed` for an interactive message. WA Web accepts
+ * The general native flow name for the `<biz>` node: `mixed` for an interactive message. WA Web accepts
  * `mixed` for any button set (WAWebE2EProtoUtils.isValidNativeFlowName) and still validates each flow
  * from the buttons themselves.
  *
@@ -1075,8 +1110,8 @@ const unwrap = (content: WAMessageContent | null | undefined) => {
  *
  * - interactive message: `<biz><interactive type="native_flow" v="1"><native_flow v="9" name="mixed"/></interactive></biz>`,
  *   named by {@link getNativeFlowName}. WA Web omits `v` on `<native_flow>`, but receivers show no buttons
- *   without `v="9"`. With `nativeFlow.bizMode`, and for a form, the node names the flow of the first button
- *   instead, in one of the two shapes of WAWebSendMsgCreateFanoutStanza.
+ *   without `v="9"`. With `nativeFlow.bizMode`, and for forms and payment buttons, the node names the flow of the
+ *   first button instead, in one of the two shapes of WAWebSendMsgCreateFanoutStanza.
  * - list: `<biz><list type="product_list" v="2"/></biz>`, for every list type. Receivers drop a list without the
  *   node, and the server does not deliver one sent with `type="single_select"` (it can answer with error 405).
  *

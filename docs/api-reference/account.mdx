@@ -1,0 +1,1037 @@
+---
+title: "Account methods"
+sidebarTitle: "Your account"
+description: "Your profile, username, privacy settings and Status audience."
+---
+
+Guides: [Your profile](/features/profile), [WhatsApp usernames](/features/usernames), [Privacy](/features/privacy), [Status and broadcast lists](/features/broadcasts-stories)
+
+## Methods
+
+<div className="ref-index">
+
+| Method | What it does |
+| --- | --- |
+| [`updateProfileName()`](#updateprofilename) | Changes the name people see when you aren't in their contacts. |
+| [`updateProfileStatus()`](#updateprofilestatus) | Changes your About. |
+| [`updateProfilePicture()`](#updateprofilepicture) | Changes your profile picture, or a group's. |
+| [`removeProfilePicture()`](#removeprofilepicture) | Removes your profile picture, or a group's. |
+| [`getUsername()`](#getusername) | Reads your own username. |
+| [`setUsername()`](#setusername) | Sets or changes your username. |
+| [`removeUsername()`](#removeusername) | Removes your username. |
+| [`checkUsernameAvailability()`](#checkusernameavailability) | Checks whether you can take a username. |
+| [`setUsernameKey()`](#setusernamekey) | Sets the key people must enter to start a chat with you by username. |
+| [`removeUsernameKey()`](#removeusernamekey) | Removes the username key, so anyone with your username can start a chat with you. |
+| [`fetchPrivacySettings()`](#fetchprivacysettings) | Reads all your privacy settings. |
+| [`fetchPrivacyExceptions()`](#fetchprivacyexceptions) | Lists the people a privacy setting leaves out with "My contacts except…". |
+| [`updatePrivacyExceptions()`](#updateprivacyexceptions) | Adds or removes people a privacy setting leaves out, and sets it to "My contacts except…". |
+| [`updateLastSeenPrivacy()`](#updatelastseenprivacy) | Sets who sees when you were last online. |
+| [`updateOnlinePrivacy()`](#updateonlineprivacy) | Sets who sees when you are online. |
+| [`updateProfilePicturePrivacy()`](#updateprofilepictureprivacy) | Sets who sees your profile picture. |
+| [`updateStatusPrivacy()`](#updatestatusprivacy) | Sets who sees your About. |
+| [`updateReadReceiptsPrivacy()`](#updatereadreceiptsprivacy) | Turns blue ticks on or off. |
+| [`updateGroupsAddPrivacy()`](#updategroupsaddprivacy) | Sets who can add you to groups. |
+| [`updateCallPrivacy()`](#updatecallprivacy) | Sets who can call you. |
+| [`updateMessagesPrivacy()`](#updatemessagesprivacy) | Sets who can start a chat with you. |
+| [`updateDisableLinkPreviewsPrivacy()`](#updatedisablelinkpreviewsprivacy) | Turns WhatsApp's link previews setting off or on for the account. |
+| [`updateStatusMute()`](#updatestatusmute) | Mutes or unmutes the statuses of a person or group on all your devices. |
+| [`updateStatusAudience()`](#updatestatusaudience) | Replaces the account's status audience: who sees the statuses you post from your phone, and your custom lists. |
+| [`updateDefaultDisappearingMode()`](#updatedefaultdisappearingmode) | Sets how long messages last in new chats. |
+| [`fetchDefaultDisappearingMode()`](#fetchdefaultdisappearingmode) | Asks WhatsApp how long messages last in new chats. |
+| [`fetchAccountDisclosures()`](#fetchaccountdisclosures) | Lists WhatsApp's own notices that apply to the account, such as new terms, and how far each got. |
+
+</div>
+
+### updateProfileName
+
+Changes the name people see when you aren't in their contacts.
+
+```ts
+sock.updateProfileName(name: string): Promise<void>
+```
+
+<ResponseField name="name" type="string" required>
+  The new name
+</ResponseField>
+
+```ts Example
+await sock.updateProfileName('My name')
+```
+
+<div className="ref-links">[Name](/features/profile#name) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/account.ts#L27)</div>
+
+### updateProfileStatus
+
+Changes your About.
+
+```ts
+sock.updateProfileStatus(
+  status: string,
+  options?: { duration?: number; emoji?: string }
+): Promise<void>
+```
+
+<ResponseField name="status" type="string" required>
+  The text; an empty string clears it
+</ResponseField>
+
+<ResponseField name="options" type="object">
+  An emoji, and how many seconds until it disappears (never, by default)
+
+  <Expandable title="fields">
+    <ResponseField name="duration" type="number">
+
+    </ResponseField>
+
+    <ResponseField name="emoji" type="string">
+
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+**Throws** `Boom` 400 for an invalid duration, or if WhatsApp refuses the change
+
+```ts Example
+await sock.updateProfileStatus('Hello World!')
+
+// with an emoji, gone after a day
+await sock.updateProfileStatus('At the beach', { emoji: '🏖️', duration: 86400 })
+```
+
+<div className="ref-links">[About](/features/profile#about) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/account.ts#L36)</div>
+
+### updateProfilePicture
+
+Changes your profile picture, or a group's. Needs `sharp` or `jimp` installed.
+
+```ts
+sock.updateProfilePicture(
+  jid: string,
+  content: WAMediaUpload,
+  dimensions?: { height: number; width: number }
+): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  Your own JID, or the group
+</ResponseField>
+
+<ResponseField name="content" type="WAMediaUpload" required>
+  The image
+</ResponseField>
+
+<ResponseField name="dimensions" type="object">
+  The size to scale it to; 640×640 by default
+
+  <Expandable title="fields">
+    <ResponseField name="height" type="number" required>
+
+    </ResponseField>
+
+    <ResponseField name="width" type="number" required>
+
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+```ts Example
+await sock.updateProfilePicture(sock.user!.id, { url: './me.jpg' })
+```
+
+<div className="ref-links">[Change the group picture](/features/groups#change-the-group-picture) [Picture](/features/profile#picture) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/account.ts#L50)</div>
+
+### removeProfilePicture
+
+Removes your profile picture, or a group's.
+
+```ts
+sock.removeProfilePicture(jid: string): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  Your own JID, or the group
+</ResponseField>
+
+```ts Example
+await sock.updateProfilePicture(groupJid, { url: './group.jpg' })
+
+await sock.removeProfilePicture(groupJid)
+```
+
+<div className="ref-links">[Change the group picture](/features/groups#change-the-group-picture) [Picture](/features/profile#picture) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/account.ts#L61)</div>
+
+### getUsername
+
+Reads your own username.
+
+```ts
+sock.getUsername(): Promise<UsernameInfo>
+```
+
+**Returns** the username, whether it is active or only reserved, and its key; all `null` if you have none
+
+```ts Example
+const { username, state, key } = await sock.getUsername()
+// state is 'ACTIVE', 'RESERVED' or null
+```
+
+<div className="ref-links">[WhatsApp usernames](/features/usernames) [Get your username](/features/usernames#get-your-username) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/account.ts#L69)</div>
+
+### setUsername
+
+Sets or changes your username.
+
+```ts
+sock.setUsername(username: string): Promise<void>
+```
+
+<ResponseField name="username" type="string" required>
+  The username, with or without `@`
+</ResponseField>
+
+**Throws** `Boom` 400 if it isn't a valid username, or with a [`UsernameErrorCode`](/api-reference/account#usernameerrorcode) when WhatsApp refuses it
+
+```ts Example
+await sock.setUsername('jane.doe')
+
+await sock.removeUsername()
+```
+
+<div className="ref-links">[Set or remove your username](/features/usernames#set-or-remove-your-username) [Errors](/features/usernames#errors) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/account.ts#L77)</div>
+
+### removeUsername
+
+Removes your username.
+
+```ts
+sock.removeUsername(): Promise<void>
+```
+
+```ts Example
+await sock.setUsername('jane.doe')
+
+await sock.removeUsername()
+```
+
+<div className="ref-links">[Set or remove your username](/features/usernames#set-or-remove-your-username) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/account.ts#L80)</div>
+
+### checkUsernameAvailability
+
+Checks whether you can take a username.
+
+```ts
+sock.checkUsernameAvailability(username: string): Promise<UsernameAvailability>
+```
+
+<ResponseField name="username" type="string" required>
+  The username, with or without `@`
+</ResponseField>
+
+**Returns** whether it is free, and suggestions if it isn't
+
+**Throws** `Boom` 400 if it isn't a valid username
+
+```ts Example
+const { available, suggestions } = await sock.checkUsernameAvailability('jane.doe')
+```
+
+<div className="ref-links">[Check availability](/features/usernames#check-availability) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/account.ts#L89)</div>
+
+### setUsernameKey
+
+Sets the key people must enter to start a chat with you by username.
+
+```ts
+sock.setUsernameKey(key: string): Promise<void>
+```
+
+<ResponseField name="key" type="string" required>
+  4 digits, or 6 uppercase letters and digits
+</ResponseField>
+
+**Throws** `Boom` 400 if the key has another format
+
+```ts Example
+await sock.setUsernameKey('4821')
+
+await sock.removeUsernameKey()
+```
+
+<div className="ref-links">[Set or remove a username key](/features/usernames#set-or-remove-a-username-key) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/account.ts#L97)</div>
+
+### removeUsernameKey
+
+Removes the username key, so anyone with your username can start a chat with you.
+
+```ts
+sock.removeUsernameKey(): Promise<void>
+```
+
+```ts Example
+await sock.setUsernameKey('4821')
+
+await sock.removeUsernameKey()
+```
+
+<div className="ref-links">[Set or remove a username key](/features/usernames#set-or-remove-a-username-key) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/account.ts#L100)</div>
+
+### fetchPrivacySettings
+
+Reads all your privacy settings. The answer is reused until you ask again with `force`.
+
+```ts
+sock.fetchPrivacySettings(force?: boolean): Promise<{ [setting: string]: string }>
+```
+
+<ResponseField name="force" type="boolean">
+  Ask WhatsApp even if the settings were read before
+</ResponseField>
+
+**Returns** the settings by WhatsApp's names: `last`, `online`, `profile`, `status`, `readreceipts`, `groupadd`,
+`calladd`, `messages` and others
+
+```ts Example
+const privacySettings = await sock.fetchPrivacySettings(true)
+console.log(privacySettings.last, privacySettings.online, privacySettings.readreceipts)
+```
+
+<div className="ref-links">[Fetch all privacy settings](/features/privacy#fetch-all-privacy-settings) [Send other receipt types](/messaging/receipts#send-other-receipt-types) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/account.ts#L109)</div>
+
+### fetchPrivacyExceptions
+
+Lists the people a privacy setting leaves out with "My contacts except…". The list exists even while the
+setting has another value.
+
+```ts
+sock.fetchPrivacyExceptions(
+  category: WAPrivacyExceptionCategory
+): Promise<PrivacyExceptions>
+```
+
+<ResponseField name="category" type="WAPrivacyExceptionCategory" required>
+  The setting: `'last'` for last seen, `'profile'` for your picture, `'status'` for your About,
+  `'groupadd'` for who can add you to groups
+</ResponseField>
+
+**Returns** the list. Pass it to `updatePrivacyExceptions()` to change it
+
+```ts Example
+const { users } = await sock.fetchPrivacyExceptions('last')
+console.log(users.map(user => user.id))
+```
+
+<div className="ref-links">[Exclude people from a setting](/features/privacy#exclude-people-from-a-setting) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/account.ts#L125)</div>
+
+### updatePrivacyExceptions
+
+Adds or removes people a privacy setting leaves out, and sets it to "My contacts except…". Nobody else on the
+list changes. WhatsApp refuses the change if another device changed the list after you read it.
+
+```ts
+sock.updatePrivacyExceptions(
+  current: PrivacyExceptions,
+  changes: { add?: string[]; remove?: string[] }
+): Promise<PrivacyExceptions>
+```
+
+<ResponseField name="current" type="PrivacyExceptions" required>
+  The list from `fetchPrivacyExceptions()`, or from the last change
+</ResponseField>
+
+<ResponseField name="changes" type="object" required>
+  The people to add and to remove, by LID or phone number JID
+
+  <Expandable title="fields">
+    <ResponseField name="add" type="string[]">
+
+    </ResponseField>
+
+    <ResponseField name="remove" type="string[]">
+
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+**Returns** the new list. Pass it to the next change
+
+**Throws**
+
+- `Boom` 409 if the list changed on another device. Nothing was saved: read it again and retry
+- `Boom` 400 if a JID isn't a person's, or if someone is both added and removed
+
+```ts Example
+const current = await sock.fetchPrivacyExceptions('profile')
+await sock.updatePrivacyExceptions(current, { add: ['12345678901@s.whatsapp.net'] })
+```
+
+<div className="ref-links">[Exclude people from a setting](/features/privacy#exclude-people-from-a-setting) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/account.ts#L143)</div>
+
+### updateLastSeenPrivacy
+
+Sets who sees when you were last online.
+
+```ts
+sock.updateLastSeenPrivacy(value: WAPrivacyValue): Promise<void>
+```
+
+<ResponseField name="value" type="WAPrivacyValue" required>
+  Who can see it; `'contact_blacklist'` means your contacts except the ones you excluded
+</ResponseField>
+
+```ts Example
+const value = 'all' // 'contacts' | 'contact_blacklist' | 'none'
+await sock.updateLastSeenPrivacy(value)
+```
+
+<div className="ref-links">[Update last seen privacy](/features/privacy#update-last-seen-privacy) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/account.ts#L153)</div>
+
+### updateOnlinePrivacy
+
+Sets who sees when you are online.
+
+```ts
+sock.updateOnlinePrivacy(value: WAPrivacyOnlineValue): Promise<void>
+```
+
+<ResponseField name="value" type="WAPrivacyOnlineValue" required>
+  `'all'` for everyone, `'match_last_seen'` for the people who see your last seen
+</ResponseField>
+
+```ts Example
+const value = 'all' // 'match_last_seen'
+await sock.updateOnlinePrivacy(value)
+```
+
+<div className="ref-links">[Update online privacy](/features/privacy#update-online-privacy) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/account.ts#L160)</div>
+
+### updateProfilePicturePrivacy
+
+Sets who sees your profile picture.
+
+```ts
+sock.updateProfilePicturePrivacy(value: WAPrivacyValue): Promise<void>
+```
+
+<ResponseField name="value" type="WAPrivacyValue" required>
+  Who can see it; `'contact_blacklist'` means your contacts except the ones you excluded
+</ResponseField>
+
+```ts Example
+const value = 'all' // 'contacts' | 'contact_blacklist' | 'none'
+await sock.updateProfilePicturePrivacy(value)
+```
+
+<div className="ref-links">[Update profile picture privacy](/features/privacy#update-profile-picture-privacy) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/account.ts#L167)</div>
+
+### updateStatusPrivacy
+
+Sets who sees your About. It doesn't change who sees the statuses you post.
+
+```ts
+sock.updateStatusPrivacy(value: WAPrivacyValue): Promise<void>
+```
+
+<ResponseField name="value" type="WAPrivacyValue" required>
+  Who can see it; `'contact_blacklist'` means your contacts except the ones you excluded
+</ResponseField>
+
+```ts Example
+const value = 'all' // 'contacts' | 'contact_blacklist' | 'none'
+await sock.updateStatusPrivacy(value)
+```
+
+<div className="ref-links">[Update about privacy](/features/privacy#update-about-privacy) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/account.ts#L174)</div>
+
+### updateReadReceiptsPrivacy
+
+Turns blue ticks on or off. Without them you don't see other people's either.
+
+```ts
+sock.updateReadReceiptsPrivacy(value: WAReadReceiptsValue): Promise<void>
+```
+
+<ResponseField name="value" type="WAReadReceiptsValue" required>
+  `'all'` for on, `'none'` for off
+</ResponseField>
+
+```ts Example
+const value = 'all' // 'none'
+await sock.updateReadReceiptsPrivacy(value)
+```
+
+<div className="ref-links">[Update read receipts privacy](/features/privacy#update-read-receipts-privacy) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/account.ts#L181)</div>
+
+### updateGroupsAddPrivacy
+
+Sets who can add you to groups.
+
+```ts
+sock.updateGroupsAddPrivacy(value: WAPrivacyGroupAddValue): Promise<void>
+```
+
+<ResponseField name="value" type="WAPrivacyGroupAddValue" required>
+  Who can add you; `'contact_blacklist'` means your contacts except the ones you excluded
+</ResponseField>
+
+```ts Example
+const value = 'all' // 'contacts' | 'contact_blacklist'
+await sock.updateGroupsAddPrivacy(value)
+```
+
+<div className="ref-links">[Update groups add privacy](/features/privacy#update-groups-add-privacy) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/account.ts#L188)</div>
+
+### updateCallPrivacy
+
+Sets who can call you.
+
+```ts
+sock.updateCallPrivacy(value: WAPrivacyCallValue): Promise<void>
+```
+
+<ResponseField name="value" type="WAPrivacyCallValue" required>
+  `'all'` for everyone, `'known'` to silence unknown callers
+</ResponseField>
+
+```ts Example
+await sock.updateCallPrivacy('known') // or 'all'
+```
+
+<div className="ref-links">[Update who can call you](/features/privacy#update-who-can-call-you) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/account.ts#L195)</div>
+
+### updateMessagesPrivacy
+
+Sets who can start a chat with you.
+
+```ts
+sock.updateMessagesPrivacy(value: WAPrivacyMessagesValue): Promise<void>
+```
+
+<ResponseField name="value" type="WAPrivacyMessagesValue" required>
+  `'all'` for everyone, `'contacts'` for your contacts only
+</ResponseField>
+
+```ts Example
+await sock.updateMessagesPrivacy('contacts') // or 'all'
+```
+
+<div className="ref-links">[Update who can message you](/features/privacy#update-who-can-message-you) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/account.ts#L202)</div>
+
+### updateDisableLinkPreviewsPrivacy
+
+Turns WhatsApp's link previews setting off or on for the account. It doesn't change the previews
+Baileys makes when you send a link.
+
+```ts
+sock.updateDisableLinkPreviewsPrivacy(isPreviewsDisabled: boolean): Promise<void>
+```
+
+<ResponseField name="isPreviewsDisabled" type="boolean" required>
+  `true` to turn previews off
+</ResponseField>
+
+```ts Example
+await sock.updateDisableLinkPreviewsPrivacy(true)
+```
+
+<div className="ref-links">[Disable link previews](/features/privacy#disable-link-previews) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/account.ts#L210)</div>
+
+### updateStatusMute
+
+Mutes or unmutes the statuses of a person or group on all your devices. Notifications of the chat don't change.
+
+```ts
+sock.updateStatusMute(jid: string, muted: boolean): Promise<void>
+```
+
+<ResponseField name="jid" type="string" required>
+  The person's phone number JID or LID, or the group's JID
+</ResponseField>
+
+<ResponseField name="muted" type="boolean" required>
+  True to mute or false to unmute
+</ResponseField>
+
+```ts Example
+sock.ev.on('status-mute.update', ({ id, idAlt, muted }) => {
+    console.log(id, muted ? 'muted' : 'unmuted')
+})
+
+await sock.updateStatusMute('1234@s.whatsapp.net', true) // false to unmute
+```
+
+<div className="ref-links">[Mute someone's Status updates](/features/broadcasts-stories#mute-someones-status-updates) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/account.ts#L218)</div>
+
+### updateStatusAudience
+
+Replaces the account's status audience: who sees the statuses you post from your phone, and your custom lists.
+Lists you leave out are deleted, so change the last value `settings.update` gave you with
+`setting: 'statusPrivacy'` and pass all of it back.
+
+```ts
+sock.updateStatusAudience(
+  setting: proto.SyncActionValue.IStatusPrivacyAction
+): Promise<void>
+```
+
+<ResponseField name="setting" type="proto.SyncActionValue.IStatusPrivacyAction" required>
+  The whole setting
+</ResponseField>
+
+**Throws**
+
+- `Boom` 400 if `mode` is missing, a list has no `listId`, or no list is selected for a list mode
+- `Boom` 409 if another device just changed the setting, or if the settings could not be synced first. Nothing is saved: apply your change to the last `settings.update` value and try again
+
+```ts Example
+await sock.updateStatusAudience({
+    ...audience,
+    customLists: audience.customLists?.map(list =>
+        list.listId === 'close_friends'
+            ? { ...list, userJid: [...(list.userJid ?? []), '5511999999999@s.whatsapp.net'] }
+            : list
+    )
+})
+```
+
+<div className="ref-links">[Status and broadcast lists](/features/broadcasts-stories) [Change your lists](/features/broadcasts-stories#change-your-lists) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/account.ts#L231)</div>
+
+### updateDefaultDisappearingMode
+
+Sets how long messages last in new chats.
+
+```ts
+sock.updateDefaultDisappearingMode(duration: number): Promise<void>
+```
+
+<ResponseField name="duration" type="number" required>
+  In seconds, for example `604800` for 7 days; `0` turns it off
+</ResponseField>
+
+```ts Example
+const ephemeral = 86400
+await sock.updateDefaultDisappearingMode(ephemeral)
+```
+
+<div className="ref-links">[Set the default for new chats](/messaging/disappearing-messages#set-the-default-for-new-chats) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/account.ts#L238)</div>
+
+### fetchDefaultDisappearingMode
+
+Asks WhatsApp how long messages last in new chats. Also saves the answer in the credentials, as
+`accountSettings.defaultDisappearingMode`. Baileys does this on its own when another device changes it.
+
+```ts
+sock.fetchDefaultDisappearingMode(): Promise<{
+  duration: number
+  timestamp: number
+}>
+```
+
+**Returns** the timer in seconds, `0` for off, and when it was set, in Unix seconds
+
+```ts Example
+const { duration, timestamp } = await sock.fetchDefaultDisappearingMode()
+console.log('timer in seconds:', duration, 'set at:', timestamp)
+```
+
+<div className="ref-links">[Set the default for new chats](/messaging/disappearing-messages#set-the-default-for-new-chats) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/account.ts#L246)</div>
+
+### fetchAccountDisclosures
+
+Lists WhatsApp's own notices that apply to the account, such as new terms, and how far each got. It only reads
+them: it doesn't accept or dismiss anything.
+
+```ts
+sock.fetchAccountDisclosures(): Promise<AccountDisclosure[]>
+```
+
+**Returns** the notices
+
+```ts Example
+for (const notice of await sock.fetchAccountDisclosures()) {
+  console.log(notice.id, notice.type, notice.stage)
+}
+```
+
+<div className="ref-links">[Read notices from WhatsApp](/features/privacy#read-notices-from-whatsapp) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/account.ts#L254)</div>
+
+## Functions
+
+### validateUsername()
+
+Checks a username like WhatsApp Web does before sending it.
+
+```ts
+function validateUsername(username: string): UsernameValidationError | undefined
+```
+
+<ResponseField name="username" type="string" required>
+  The username, without `@`
+</ResponseField>
+
+**Returns** the first rule it breaks, or `undefined` if it is fine
+
+```ts Example
+import { normalizeUsername, validateUsername } from 'baileys'
+
+validateUsername(normalizeUsername('@jane.doe')) // undefined
+validateUsername('my.whatsapp') // 'INVALID_WORD'
+```
+
+<div className="ref-links">[Set or remove your username](/features/usernames#set-or-remove-your-username) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/username.ts#L43)</div>
+
+### normalizeUsername()
+
+Removes the `@` in front of a username. WhatsApp shows it but doesn't send it.
+
+```ts
+function normalizeUsername(username: string): string
+```
+
+<ResponseField name="username" type="string" required>
+  The username
+</ResponseField>
+
+**Returns** the username without `@`
+
+```ts Example
+import { normalizeUsername, validateUsername } from 'baileys'
+
+validateUsername(normalizeUsername('@jane.doe')) // undefined
+validateUsername('my.whatsapp') // 'INVALID_WORD'
+```
+
+<div className="ref-links">[Set or remove your username](/features/usernames#set-or-remove-your-username) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/username.ts#L88)</div>
+
+### resolveStatusAudience()
+
+Resolves the account's latest status preference to a preview for `statusJidList`.
+Recompute after changes. Save the original recipients separately for revocation.
+
+```ts
+function resolveStatusAudience(
+  setting: proto.SyncActionValue.IStatusPrivacyAction,
+  options: StatusAudienceOptions
+): string[]
+```
+
+<ResponseField name="setting" type="proto.SyncActionValue.IStatusPrivacyAction" required>
+  The full statusPrivacy value from settings.update
+</ResponseField>
+
+<ResponseField name="options" type="StatusAudienceOptions" required>
+  Current contacts, aliases and any narrower recipient list
+</ResponseField>
+
+**Returns** unique LIDs, possibly none
+
+**Throws** `Boom` if the snapshot is stale, incomplete or ambiguous
+
+```ts Example
+const statusJidList = resolveStatusAudience(audience, {
+    isCurrent: true,
+    contacts: [...contacts],
+    contactsComplete: true,
+    mappings: [...mappings.values()]
+})
+```
+
+<div className="ref-links">[Post to the audience from your settings](/features/broadcasts-stories#post-to-the-audience-from-your-settings) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/status-audience.ts#L86)</div>
+
+## Types
+
+### UsernameValidationError
+
+Why WhatsApp doesn't accept a username.
+
+```ts
+type UsernameValidationError =
+  | 'INVALID_CHARACTER'
+  | 'INVALID_LENGTH'
+  | 'INVALID_NO_LETTERS'
+  | 'INVALID_PERIODS'
+  | 'INVALID_DOMAIN_SUFFIX'
+  | 'INVALID_WWW_PREFIX'
+  | 'INVALID_WORD'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/username.ts#L28)</div>
+
+### UsernameErrorCode
+
+Codes WhatsApp sends when a username or username key request fails (WAWebUsernameErrorUtils).
+Baileys puts them on the thrown `Boom` as `output.statusCode`.
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `NOT_AVAILABLE` | `40601` | Someone else has the username, or it isn't allowed. |
+| `SET_OVER_LIMIT` | `40602` | You changed your username too often. |
+| `CHANGE_BLOCKED` | `40603` | You can't change your username right now. |
+| `KEY_REQUESTOR_RATE_LIMITED` | `42901` | You tried too many username keys. |
+| `KEY_REQUESTEE_RATE_LIMITED` | `42902` | People tried too many keys for this username. |
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Username.ts#L26)</div>
+
+### StatusAudienceOptions
+
+Local inputs for previewing a status audience. No contacts are fetched.
+
+<ResponseField name="isCurrent" type="boolean" required>
+  Confirm that the setting, address book and identity mappings are current.
+</ResponseField>
+
+<ResponseField name="contacts" type="readonly string[]">
+  Address book contacts eligible for statuses, excluding yourself.
+</ResponseField>
+
+<ResponseField name="contactsComplete" type="boolean">
+  Required for contacts, exclusions and custom lists.
+</ResponseField>
+
+<ResponseField name="mappings" type="readonly LIDMapping[]">
+  A current phone number to LID pair for every phone number in use.
+</ResponseField>
+
+<ResponseField name="recipients" type="readonly string[]">
+  Limit the result to these people. An empty list allows nobody.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/status-audience.ts#L64)</div>
+
+### UsernameState
+
+`state` of your own username: `RESERVED` usernames are held for the account but not yet active (WAWebUserPrefsUsername).
+
+```ts
+type UsernameState = 'ACTIVE' | 'RESERVED'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Username.ts#L2)</div>
+
+### UsernameInfo
+
+Your own username, from `getUsername()`.
+
+<ResponseField name="username" type="string | null" required>
+  The username without `@`, or `null` if you have none.
+</ResponseField>
+
+<ResponseField name="state" type="UsernameState | null" required>
+  Whether the username is active or only reserved, or `null` if you have none.
+</ResponseField>
+
+<ResponseField name="key" type="string | null" required>
+  The username key (PIN) people need to start a chat with you by username.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Username.ts#L5)</div>
+
+### UsernameAvailability
+
+Whether a username is free, from `checkUsernameAvailability()`.
+
+<ResponseField name="available" type="boolean" required>
+  Whether you can take it.
+</ResponseField>
+
+<ResponseField name="suggestions" type="string[]" required>
+  Similar usernames that are free.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Username.ts#L15)</div>
+
+### UsernameUpdate
+
+A username learned for a user. `username: null` means the user removed it;
+`undefined` or an empty `id` means there is nothing to learn
+
+<ResponseField name="id" type="string | null | undefined" required>
+  The JID of the person.
+</ResponseField>
+
+<ResponseField name="username" type="string | null | undefined" required>
+  The username without `@`.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Username.ts#L43)</div>
+
+### PrivacyExceptions
+
+The people "My contacts except…" leaves out for one privacy setting.
+
+<ResponseField name="category" type="WAPrivacyExceptionCategory" required>
+  The setting the list belongs to.
+</ResponseField>
+
+<ResponseField name="users" type="PrivacyExceptionUser[]" required>
+  The people it leaves out.
+</ResponseField>
+
+<ResponseField name="addressingMode" type="'lid' | 'pn'" required>
+  Whether WhatsApp gave the list by LID or by phone number.
+</ResponseField>
+
+<ResponseField name="dhash" type="string">
+  WhatsApp's name for this version of the list. Missing if the list was never set.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L38)</div>
+
+### PrivacyExceptionUser
+
+Someone a privacy setting leaves out.
+
+<ResponseField name="id" type="string" required>
+  The person's LID, or their phone number JID if WhatsApp gave no LID.
+</ResponseField>
+
+<ResponseField name="lid" type="string">
+  The person's LID, if known.
+</ResponseField>
+
+<ResponseField name="phoneNumber" type="string">
+  The person's phone number JID, if known.
+</ResponseField>
+
+<ResponseField name="username" type="string">
+  The person's username, if WhatsApp gave it.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L26)</div>
+
+### WAPrivacyExceptionCategory
+
+A setting that can leave people out: last seen (`'last'`), profile picture (`'profile'`), About (`'status'`) or
+who can add you to groups (`'groupadd'`).
+
+```ts
+type WAPrivacyExceptionCategory = 'last' | 'profile' | 'status' | 'groupadd'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L23)</div>
+
+### WAPrivacyValue
+
+Who can see something: everyone, your contacts, your contacts except some, or nobody.
+
+```ts
+type WAPrivacyValue = 'all' | 'contacts' | 'contact_blacklist' | 'none'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L11)</div>
+
+### WAPrivacyOnlineValue
+
+Who sees when you are online: everyone, or the people who see your last seen.
+
+```ts
+type WAPrivacyOnlineValue = 'all' | 'match_last_seen'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L14)</div>
+
+### WAPrivacyGroupAddValue
+
+Who can add you to groups. `'contact_blacklist'` means your contacts except the ones you excluded.
+
+```ts
+type WAPrivacyGroupAddValue = 'all' | 'contacts' | 'contact_blacklist'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L17)</div>
+
+### WAPrivacyCallValue
+
+Who can call you: everyone, or only people you know.
+
+```ts
+type WAPrivacyCallValue = 'all' | 'known'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L53)</div>
+
+### WAPrivacyMessagesValue
+
+Who can start a chat with you: everyone, or only your contacts.
+
+```ts
+type WAPrivacyMessagesValue = 'all' | 'contacts'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L56)</div>
+
+### WAReadReceiptsValue
+
+Whether read receipts (blue ticks) are on.
+
+```ts
+type WAReadReceiptsValue = 'all' | 'none'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L50)</div>
+
+### AccountNoticeStage
+
+WhatsApp's own names for how far a notice got, as numbers. Other values are possible.
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `ACCEPTED` | `5` | The person accepted it. |
+| `SHOWN` | `105` | It was shown. |
+| `DISMISSED` | `145` | The person closed it. |
+| `OK` | `155` | The person answered OK. |
+| `SOFT_OPT_IN` | `160` | The person agreed for now and can still change it. |
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/AccountNotice.ts#L2)</div>
+
+### AccountNotice
+
+A notice from WhatsApp to the account, such as new terms, whose state changed on another device.
+
+<ResponseField name="id" type="string" required>
+  WhatsApp's ID of the notice.
+</ResponseField>
+
+<ResponseField name="accepted" type="boolean">
+  Whether the account accepted it. Terms of service count as accepted unless WhatsApp says otherwise.
+  For other notices it comes from `stage`, and is missing without one.
+</ResponseField>
+
+<ResponseField name="stage" type="number">
+  How far it got. See [`AccountNoticeStage`](/api-reference/account#accountnoticestage).
+</ResponseField>
+
+<ResponseField name="version" type="string">
+  The version of the notice.
+</ResponseField>
+
+<ResponseField name="timestamp" type="number">
+  When the state changed, in Unix seconds.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/AccountNotice.ts#L16)</div>
+
+### AccountDisclosure
+
+A notice that applies to the account, from `fetchAccountDisclosures()`.
+
+<ResponseField name="id" type="string" required>
+  WhatsApp's ID of the notice.
+</ResponseField>
+
+<ResponseField name="type" type="string">
+  WhatsApp's name for the kind of notice.
+</ResponseField>
+
+<ResponseField name="stage" type="number">
+  How far it got. See [`AccountNoticeStage`](/api-reference/account#accountnoticestage).
+</ResponseField>
+
+<ResponseField name="version" type="string">
+  The version of the notice.
+</ResponseField>
+
+<ResponseField name="timestamp" type="number">
+  When the state last changed, in Unix seconds.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/AccountNotice.ts#L33)</div>
