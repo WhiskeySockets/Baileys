@@ -38,6 +38,7 @@ import {
 } from '../WABinary'
 import { newestAppStateSyncKeyId, storeAppStateSyncKey } from './app-state'
 import { getChatThemeChange } from './chat-theme'
+import { describeError } from './describe-error'
 import { toNumber } from './generics'
 import { downloadAndProcessHistorySyncNotification } from './history'
 import type { ILogger } from './logger'
@@ -173,7 +174,7 @@ async function storeTcTokensFromHistorySync(
 			// a copy of an object with a thousand keys takes megabytes
 			await keyStore.set({ tctoken: Object.assign(entries, indexWrite) })
 		} catch (err) {
-			logger?.warn({ err }, 'failed to store tctokens from history sync')
+			logger?.warn({ err: describeError(err) }, 'failed to store tctokens from history sync')
 		}
 	}
 }
@@ -411,7 +412,7 @@ const getAddonParentMessage = async (
 						? await lidMapping.getLIDForPN(plain)
 						: undefined) ?? undefined
 		} catch (err) {
-			logger?.debug({ err, jid: plain }, 'poll add-option: LID/PN lookup failed')
+			logger?.debug({ err: describeError(err), jid: plain }, 'poll add-option: LID/PN lookup failed')
 		}
 	}
 
@@ -900,7 +901,9 @@ const processMessage = async (
 							// messaging-history.set instead of emitting one lid-mapping.update per pair.
 							await signalRepository.lidMapping
 								.storeLIDPNMappings(data.lidPnMappings, { emit: false })
-								.catch(err => logger?.warn({ err }, 'failed to store LID-PN mappings from history sync'))
+								.catch(err =>
+									logger?.warn({ err: describeError(err) }, 'failed to store LID-PN mappings from history sync')
+								)
 						}
 
 						await storeTcTokensFromHistorySync(data.chats, signalRepository, keyStore, logger)

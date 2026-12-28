@@ -1,0 +1,96 @@
+import P from 'pino'
+import { proto } from 'protococktail'
+import type { SignalKeyStore } from '../../Types'
+import type { SignalRepositoryWithLIDStore } from '../../Types/Signal'
+import { decryptMessageNode } from '../../Utils/decode-wa-message'
+import { describeError } from '../../Utils/describe-error'
+import { runDetached } from '../../Utils/generics'
+import { MessageSecretStore } from '../../Utils/message-secret-store'
+
+const [ALICE, BOB] = ['9990001@lid', '9990002@lid']
+const SAVED = 'what the store was told to save'
+/** an error like that of a database client, which has the command that failed */
+const storeError = () => Object.assign(new RangeError('too large'), { code: 'E_SIZE', command: { args: [SAVED] } })
+
+const makeLog = () => {
+	const lines: { msg: string; err?: object }[] = []
+	return { lines, logger: P({ level: 'trace' }, { write: line => void lines.push(JSON.parse(line)) }) }
+}
+
+describe('describeError', () => {
+	it('has what helps to find the cause, but nothing that a store has added', () => {
+		const error = storeError()
+		const { stack } = error
+		expect(describeError(error)).toEqual({ name: 'RangeError', message: 'too large', code: 'E_SIZE', stack })
+	})
+
+	it.each([
+		['text', 'text'],
+		[undefined, 'undefined'],
+		[null, 'null'],
+		[{ command: SAVED }, '[object Object]']
+	])('can describe what is no error: %j', (thrown, message) => {
+		expect(JSON.parse(JSON.stringify(describeError(thrown)))).toEqual({ message })
+	})
+})
+
+describe('the log of keys that could not be saved', () => {
+	const expected = { name: 'RangeError', message: 'too large', code: 'E_SIZE', stack: expect.any(String) }
+
+	it('does not have them when a message was received', async () => {
+		const repository = {
+			decryptMessage: async () => {
+				throw storeError()
+			}
+		} as unknown as SignalRepositoryWithLIDStore
+		const { lines, logger } = makeLog()
+		const node = {
+			tag: 'message',
+			attrs: { id: 'ONE', from: ALICE, type: 'text', t: '1700000000' },
+			content: [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: Buffer.from('hello') }]
+		}
+		const { fullMessage, decrypt } = decryptMessageNode(node, 'me@s.whatsapp.net', BOB, repository, logger)
+		await decrypt()
+		expect(fullMessage.messageStubType).toBe(proto.WebMessageInfo.StubType.CIPHERTEXT)
+		expect(JSON.stringify(lines)).not.toContain(SAVED)
+		expect(lines).toContainEqual(
+			expect.objectContaining({
+				msg: 'failed to decrypt message',
+				err: expect.objectContaining(expected),
+				key: expect.objectContaining({ id: 'ONE' }),
+				author: ALICE
+			})
+		)
+	})
+
+	it('does not have the secret of a message', async () => {
+		const keys: SignalKeyStore = {
+			get: async () => ({}),
+			set: async () => {
+				throw storeError()
+			}
+		}
+
+		const { lines, logger } = makeLog()
+		const store = new MessageSecretStore(keys, () => 'me@s.whatsapp.net', logger)
+		store.remember(
+			{ remoteJid: '9990001@lid', id: 'ONE', fromMe: false },
+			{
+				conversation: 'hello',
+				messageContextInfo: { messageSecret: Buffer.alloc(32, 1) }
+			}
+		)
+		await store.flush()
+		store.close()
+		expect(JSON.stringify(lines)).not.toContain(SAVED)
+		expect(lines).toMatchObject([{ msg: 'failed to store message secrets', err: expected, count: 1 }])
+	})
+
+	it('does not have them when work without a caller failed', async () => {
+		const { lines, logger } = makeLog()
+		runDetached(() => Promise.reject(storeError()), logger, { op: 'upload' })
+		await new Promise(resolve => setTimeout(resolve))
+		expect(JSON.stringify(lines)).not.toContain(SAVED)
+		expect(lines).toMatchObject([{ msg: 'runDetached: detached work rejected', op: 'upload', err: expected }])
+	})
+})

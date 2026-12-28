@@ -74,6 +74,7 @@ import {
 	emitAssignmentUpdate,
 	missingAfterSnapshot
 } from '../Utils/chat-assignment'
+import { describeError } from '../Utils/describe-error'
 import { decodeSyncActionData, encodeSyncActionData } from '../Utils/group-history-toggle'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
 import { claimInboundMessage } from '../Utils/message-claim'
@@ -379,7 +380,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		const { exceptions, pairs } = parsePrivacyExceptions(reply, category)
 		learnUsernames(exceptions.users.map(({ lid, username }) => ({ id: lid, username })))
 		await learnLIDMappings(pairs).catch(err =>
-			logger.warn({ err, pairs: pairs.length }, 'failed to store the LID mappings of the privacy exceptions')
+			logger.warn(
+				{ err: describeError(err), pairs: pairs.length },
+				'failed to store the LID mappings of the privacy exceptions'
+			)
 		)
 		return exceptions
 	}
@@ -1287,7 +1291,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		requestAppStateKeys(ev, keyIds).catch(error => {
 			// a later connection may have asked for the same keys already
 			if (connection === appStateConnection) for (const id of keyIds) requestedAppStateKeys.delete(id)
-			logger.warn({ err: error, keyIds }, 'failed to ask for missing app state sync keys')
+			logger.warn({ err: describeError(error), keyIds }, 'failed to ask for missing app state sync keys')
 		})
 	}
 

@@ -55,6 +55,7 @@ import {
 	unixTimestampSeconds,
 	xmppSignedPreKey
 } from '../Utils'
+import { describeError } from '../Utils/describe-error'
 import { LiveMap } from '../Utils/live-map'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
@@ -591,7 +592,7 @@ export const makeSocket = (config: SocketConfig) => {
 			if (migrated) {
 				await lidMapping.storeLIDPNMappings([{ lid, pn }]).catch(err => {
 					// the store after the loop tries this pair again
-					logger.warn({ err, lid, pn }, 'failed to store the LID mapping of a migrated session')
+					logger.warn({ err: describeError(err), lid, pn }, 'failed to store the LID mapping of a migrated session')
 				})
 			}
 		}
@@ -633,7 +634,7 @@ export const makeSocket = (config: SocketConfig) => {
 			lidQuery.users.length > 0
 				? executeUSyncQuery(lidQuery).catch(err => {
 						if (!phoneQuery.users.length) throw err
-						logger.warn({ err }, 'LID lookup failed, returning only the phone number results')
+						logger.warn({ err: describeError(err) }, 'LID lookup failed, returning only the phone number results')
 						return undefined
 					})
 				: undefined
@@ -716,7 +717,10 @@ export const makeSocket = (config: SocketConfig) => {
 				await learnLIDMappings(mappingsToStore)
 			} catch (err) {
 				// the lookup itself succeeded, so still return its result
-				logger.warn({ err, count: mappingsToStore.length }, 'failed to store LID mappings from onWhatsApp')
+				logger.warn(
+					{ err: describeError(err), count: mappingsToStore.length },
+					'failed to store LID mappings from onWhatsApp'
+				)
 			}
 		}
 
@@ -779,7 +783,7 @@ export const makeSocket = (config: SocketConfig) => {
 		try {
 			await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }], { emit: false })
 		} catch (err) {
-			logger.warn({ lid, pn, err }, 'Failed to store LID-PN mapping')
+			logger.warn({ lid, pn, err: describeError(err) }, 'Failed to store LID-PN mapping')
 		}
 	})
 
@@ -824,7 +828,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 	/** log & process any unexpected errors */
 	const onUnexpectedError = (err: Error | Boom, msg: string) => {
-		logger.error({ err }, `unexpected error in '${msg}'`)
+		logger.error({ err: describeError(err) }, `unexpected error in '${msg}'`)
 	}
 
 	/** await the next incoming message */
@@ -1111,13 +1115,13 @@ export const makeSocket = (config: SocketConfig) => {
 			logger.info({ preKeyCount }, 'uploading pre-keys after login check')
 			await uploadPreKeys(INITIAL_PREKEY_COUNT)
 		} catch (error) {
-			logger.error({ error }, 'Failed to check/upload pre-keys during initialization')
+			logger.error({ error: describeError(error) }, 'Failed to check/upload pre-keys during initialization')
 			// Don't throw - allow connection to continue even if pre-key check fails
 		}
 	}
 
 	const logListenerError = (err: unknown, event: string | symbol) => {
-		logger.error({ err, event: String(event) }, 'error in handling received frame')
+		logger.error({ err: describeError(err), event: String(event) }, 'error in handling received frame')
 	}
 
 	ws.onListenerError = logListenerError
@@ -1998,7 +2002,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 		// Validate our key-bundle against the server. The connection is open already, so nothing waits for it.
 		digestKeyBundle().catch(e => {
-			logger.warn({ e }, 'failed to run digest after login')
+			logger.warn({ e: describeError(e) }, 'failed to run digest after login')
 		})
 
 		if (node.attrs.lid && authState.creds.me?.id) {
@@ -2016,7 +2020,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 					logger.info({ myPN, myLID }, 'Own LID session created successfully')
 				} catch (error) {
-					logger.error({ error, lid: myLID }, 'Failed to create own LID session')
+					logger.error({ error: describeError(error), lid: myLID }, 'Failed to create own LID session')
 				}
 			})
 		}

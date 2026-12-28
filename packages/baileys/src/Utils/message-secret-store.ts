@@ -15,6 +15,7 @@ import {
 	jidNormalizedUser
 } from '../WABinary'
 import { makeBoundedLRU } from './bounded-lru'
+import { describeError } from './describe-error'
 import { toNumber, unixTimestampSeconds } from './generics'
 import { LiveMap } from './live-map'
 import type { ILogger } from './logger'
@@ -294,7 +295,7 @@ export class MessageSecretStore {
 			await this.keys.set({ 'message-secret': Object.fromEntries(records) })
 			return true
 		} catch (err) {
-			this.logger?.warn({ err, count: records.length }, 'failed to store message secrets')
+			this.logger?.warn({ err: describeError(err), count: records.length }, 'failed to store message secrets')
 			return false
 		}
 	}
@@ -455,7 +456,7 @@ export class MessageSecretStore {
 			if (isLidUser(plain)) alt = await this.lidMapping?.getPNForLID(plain)
 			else if (isPnUser(plain)) alt = await this.lidMapping?.getLIDForPN(plain)
 		} catch (err) {
-			this.logger?.debug({ err, jid }, 'LID/PN lookup for message secret delete failed')
+			this.logger?.debug({ err: describeError(err), jid }, 'LID/PN lookup for message secret delete failed')
 		}
 
 		const altPlain = alt ? toPlainJid(alt) : ''
