@@ -518,6 +518,21 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		expect(await count(copy.state.keys)).toBe(2)
 	})
 
+	it('ask Postgres to write to the disk at once only for a new device', async () => {
+		if (current.database.dialect !== 'postgres') return
+		const asked = jest.fn()
+		const store = await openWithHook((sql, when) => {
+			if (when === 'before' && sql.includes('synchronous_commit')) asked()
+		})
+		const { state, saveCreds } = await openPaired(store)
+		expect(asked).toHaveBeenCalledTimes(1)
+		await devices(state.keys)
+		await state.keys.set({ 'device-list': { '2': ['0'] }, tctoken: { '1': { token: Buffer.from([1]) } } })
+		state.creds.accountSyncCounter++
+		await saveCreds()
+		expect(asked).toHaveBeenCalledTimes(1)
+	})
+
 	it('are read as they were at one moment', async () => {
 		if (current.database.dialect !== 'postgres') return
 		const owner = await openPaired(await open())
