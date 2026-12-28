@@ -99,6 +99,17 @@ describe.each(DATABASES)('moving a bot to %s and back', (_, makeDatabase) => {
 		})
 	})
 
+	it('keeps the keys of a contact whose old LID still points back at the number', async () => {
+		const mappings = { '555': '9556', '9556_reverse': '555', '9555_reverse': '555' }
+		const old = await makeOld('111', mappings)
+		const key = identity()
+		await old.state.keys.set({ 'identity-key': { '555.0': key } })
+		await store.importAccount('bob', old.state)
+		const { keys } = (await store.account('bob')).state
+		expect(await keys.get('lid-mapping', Object.keys(mappings))).toEqual({ '555': '9556', '9556_reverse': '555' })
+		expect(await keys.get('identity-key', ['9556_1.0'])).toEqual({ '9556_1.0': key })
+	})
+
 	it('makes our own keys for groups anew, and keeps those of the members', async () => {
 		const old = await makeOld()
 		const group = '120363000000000001@g.us'

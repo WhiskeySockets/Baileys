@@ -43,6 +43,9 @@ export const importLids = async (sql: Sql, { 'lid-mapping': mapping, ...data }: 
 		else lidOf.set(id, value)
 	}
 
+	// what an older LID left behind must not count as another one for the same number
+	for (const [lid, pn] of pnOf) if ((lidOf.get(pn) ?? lid) !== lid) pnOf.delete(lid)
+
 	const pairs = [...lidOf, ...[...pnOf].map(([lid, pn]) => [pn, lid] as const)]
 	const lids: Record<string, string> = {}
 	if (!pairs.length) return { data, lids, conflicts: 0 }
