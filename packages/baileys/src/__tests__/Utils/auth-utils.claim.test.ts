@@ -1,9 +1,14 @@
 /** Stores that several sockets can open, behind the wrappers a socket puts around them. */
 import { Boom } from '@hapi/boom'
 import { describe, expect, it, jest } from '@jest/globals'
+import { DEFAULT_CONNECTION_CONFIG } from '../../Defaults'
+import makeWASocket from '../../Socket'
 import { type CacheStore, DisconnectReason, type SignalKeyStore } from '../../Types'
-import { addTransactionCapability, makeCacheableSignalKeyStore } from '../../Utils/auth-utils'
+import { addTransactionCapability, initAuthCreds, makeCacheableSignalKeyStore } from '../../Utils/auth-utils'
 import { silent } from '../TestUtils/auth-database'
+import { mockWebSocket } from '../TestUtils/session'
+
+mockWebSocket()
 
 const replaced = () => new Boom('replaced', { statusCode: DisconnectReason.connectionReplaced })
 
@@ -84,6 +89,26 @@ describe('a store with claim()', () => {
 		write()
 		await saving
 		expect(await next.get('sender-key-memory', ['group'])).toEqual({})
+	})
+
+	it('can say while the socket is made that it was replaced, and the socket closes', async () => {
+		const { store } = makeStore()
+		const claim: SignalKeyStore['claim'] = onReplaced => {
+			onReplaced(replaced())
+			return store
+		}
+
+		const sock = makeWASocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			logger: silent,
+			auth: { creds: initAuthCreds(), keys: { ...store, claim } }
+		})
+		const error = await new Promise(resolve =>
+			sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
+				if (connection === 'close') resolve(lastDisconnect?.error)
+			})
+		)
+		expect(error).toMatchObject({ output: { statusCode: DisconnectReason.connectionReplaced } })
 	})
 
 	it('that was replaced is not asked again, but others are', async () => {

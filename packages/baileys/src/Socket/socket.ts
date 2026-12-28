@@ -768,8 +768,9 @@ export const makeSocket = (config: SocketConfig) => {
 		: makeEventBuffer(logger)
 
 	const { creds } = authState
-	// some stores can tell when another socket or process has opened the account
-	const ownKeys = authState.keys.claim?.(error => void end(error)) ?? authState.keys
+	// Some stores can tell when another socket or process has opened the account. One may say so at once, while this socket
+	// is still being made.
+	const ownKeys = authState.keys.claim?.(error => queueMicrotask(() => void end(error))) ?? authState.keys
 	// add transaction capability
 	const keys = addTransactionCapability(ownKeys, logger, transactionOpts)
 	// tells the pairs the store reports as saved from the ones others emit, which still have to be saved

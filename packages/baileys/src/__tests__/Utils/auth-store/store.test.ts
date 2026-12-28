@@ -688,6 +688,17 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 			expect(await second.state.keys.get('device-list', ['1', '2'])).toEqual({ '1': ['0'], '2': ['0'] })
 		})
 
+		it('the last claim counts, also one that the listener of the one before makes', async () => {
+			const { state } = await openPaired(await open())
+			let last: SignalKeyStore | undefined
+			state.keys.claim!(() => (last = state.keys.claim!(() => {})))
+			const onReplaced = jest.fn()
+			const next = state.keys.claim!(onReplaced)
+			await devices(last!)
+			await expect(devices(next)).rejects.toMatchObject(REPLACED)
+			expect(onReplaced).toHaveBeenCalledTimes(1)
+		})
+
 		it('a session upsert checks the owner in the same statement, even after another process takes over', async () => {
 			const [store, other] = [await open(), await open()]
 			const { state } = await openPaired(store)
