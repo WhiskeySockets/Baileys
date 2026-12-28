@@ -107,7 +107,9 @@ describe.each(drivers)('a SQLite connection (%s)', driver => {
 		const error: unknown = await saveCreds().catch((error: unknown) => error)
 		expect(error).toMatchObject({ message: expect.stringContaining('CHECK constraint failed') })
 		expect(settings()).toEqual({ synchronous, fullfsync })
-		await store.close()
+		// closing tries it once more
+		const closing: unknown = await store.close().catch((error: unknown) => error)
+		expect(closing).toMatchObject({ message: expect.stringContaining('CHECK constraint failed') })
 	})
 
 	it('says whether it refused a value or does not work', async () => {

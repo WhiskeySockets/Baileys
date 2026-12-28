@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals'
+import { execFile } from 'child_process'
 import { randomBytes } from 'crypto'
+import { dirname, join } from 'path'
 import P from 'pino'
+import { fileURLToPath } from 'url'
+import { promisify } from 'util'
 import { setFlagsFromString } from 'v8'
 import { runInNewContext } from 'vm'
 import { makeGroupSenderKeys } from '../../../Socket/group-sender-keys'
@@ -628,6 +632,13 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		const copy = await store.account('copy')
 		Object.assign(copy.state.creds, state.creds)
 		await expect(copy.saveCreds()).rejects.toThrow('already in the database, under another account ID')
+		// closing tries once more, and says that these are not saved
+		await expect(copy.close()).rejects.toThrow('already in the database, under another account ID')
+		expect((await store.listAccounts()).sort((a, b) => (a.id < b.id ? -1 : 1))).toEqual([
+			{ id: 'alice', jid: JID },
+			{ id: 'copy' }
+		])
+		await store.deleteAccount('copy')
 	})
 
 	it('are refused with incomplete credentials, before whatsmeow finds them', async () => {
@@ -1364,6 +1375,9 @@ describe.each(DATABASES)('a failure in %s', (_, makeDatabase) => {
 		}
 
 		for (const word of [FIXTURE.jid, FIXTURE.lid, 'name of 111']) expect(text).not.toContain(word)
+		// or closing would try it again
+		state.creds.signedPreKey.keyId = 1
+		await saveCreds()
 	})
 
 	it('of a connection that nobody uses is heard, and does not end the process', async () => {
@@ -1414,6 +1428,107 @@ describe.each(DATABASES)('a failure in %s', (_, makeDatabase) => {
 			expect(found.creds.accountSyncCounter).toBe(7)
 		}
 	)
+
+	describe('to save the credentials is made good on close:', () => {
+		/** An account in a store that can't save credentials while `isBroken`. */
+		const start = async (id = FIXTURE.jid) => {
+			const db = { isBroken: false, writes: 0 }
+			const store = await openWithHook((sql, when) => {
+				if (when !== 'before' || !sql.startsWith('UPDATE baileys_sql_accounts SET jid')) return
+				if (db.isBroken) throw new Error('disk full')
+				db.writes++
+			})
+			const account = await store.account(id)
+			db.writes = 0
+			return { db, store, ...account }
+		}
+
+		const readRow = async () => {
+			const [row] = await current.database.query<{ owner: string }>('SELECT owner FROM baileys_sql_accounts')
+			const { state } = await (await openWithHook(() => {})).account(FIXTURE.jid, { readOnly: true })
+			return { isReleased: row!.owner === '', counter: state.creds.accountSyncCounter }
+		}
+
+		it.each(['the account', 'the store'])('by %s, with what the app wanted to save', async closing => {
+			const { db, store, state, saveCreds, close } = await start()
+			db.isBroken = true
+			state.creds.accountSyncCounter = 7
+			await expect(saveCreds()).rejects.toThrow('disk full')
+			db.isBroken = false
+			state.creds.accountSyncCounter = 99
+			await (closing === 'the store' ? store : { close }).close()
+			expect(await readRow()).toEqual({ isReleased: true, counter: 7 })
+			expect(db.writes).toBe(1)
+		})
+
+		it('not when a later save has worked', async () => {
+			const { db, state, saveCreds, close } = await start()
+			db.isBroken = true
+			await expect(saveCreds()).rejects.toThrow('disk full')
+			db.isBroken = false
+			state.creds.accountSyncCounter = 7
+			await saveCreds()
+			expect(db.writes).toBe(1)
+			await close()
+			expect(db.writes).toBe(1)
+			expect(await readRow()).toEqual({ isReleased: true, counter: 7 })
+		})
+
+		it('or the account is not released, until a later call works', async () => {
+			const { db, state, saveCreds, close } = await start()
+			db.isBroken = true
+			state.creds.accountSyncCounter = 7
+			await expect(saveCreds()).rejects.toThrow('disk full')
+			const both = await Promise.allSettled([close(), close()])
+			expect(both.map(({ status }) => status)).toEqual(['rejected', 'rejected'])
+			expect((await readRow()).isReleased).toBe(false)
+			db.isBroken = false
+			await Promise.all([close(), close()])
+			await close()
+			expect(db.writes).toBe(1)
+			expect(await readRow()).toEqual({ isReleased: true, counter: 7 })
+		})
+
+		it('also for a device that was just linked', async () => {
+			const { db, state, saveCreds, close } = await start('new')
+			pair(state.creds, JID, LID)
+			db.isBroken = true
+			await expect(saveCreds()).rejects.toThrow('disk full')
+			db.isBroken = false
+			await close()
+			const devices = await current.database.query('SELECT jid FROM whatsmeow_device ORDER BY jid')
+			expect(devices).toEqual([{ jid: FIXTURE.jid }, { jid: JID }])
+		})
+
+		it('not over whoever has the account by now', async () => {
+			const { db, state, saveCreds, close } = await start()
+			db.isBroken = true
+			state.creds.accountSyncCounter = 7
+			await expect(saveCreds()).rejects.toThrow('disk full')
+			db.isBroken = false
+			const next = await (await openWithHook(() => {})).account(FIXTURE.jid)
+			next.state.creds.accountSyncCounter = 8
+			await next.saveCreds()
+			await close()
+			expect(await readRow()).toEqual({ isReleased: false, counter: 8 })
+		})
+
+		it('or fails soon while Postgres stays away, and lets the process end', async () => {
+			if (current.database.dialect === 'sqlite') return
+			const script = join(dirname(fileURLToPath(import.meta.url)), '../../TestUtils/closing-app.ts')
+			const loader = process.versions.bun ? [] : ['--import', 'tsx']
+			const { stdout } = await promisify(execFile)(
+				process.execPath,
+				[...loader, script, current.database.address, FIXTURE.jid],
+				{ timeout: 20_000, env: { ...process.env, NODE_OPTIONS: '' } }
+			)
+			const { results, ms } = JSON.parse(stdout)
+			expect(results).toEqual(['rejected', 'rejected', 'rejected'])
+			// the save tries for 4.25 seconds, and closing once more
+			expect(ms).toBeLessThan(6000)
+			expect((await readRow()).isReleased).toBe(false)
+		}, 30_000)
+	})
 
 	it('of a connection only delays the credentials', async () => {
 		if (current.database.dialect === 'sqlite') return

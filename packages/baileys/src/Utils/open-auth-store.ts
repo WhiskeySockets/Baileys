@@ -20,11 +20,12 @@ export interface AuthStoreState {
 	saveCreds(): Promise<void>
 	/**
 	 * Closes this state, not the database. Close its socket first with `sock.end()`. From then on it refuses every call.
-	 * The promise resolves once every save that has started is done, even if one failed: its error goes to whoever asked
-	 * for it. Before that, it moves what is still under a phone number to the LID, where whatsmeow looks for it. Wait for
-	 * it before whatsmeow opens the account.
+	 * The promise resolves once every save that has started is done. If a key could not be saved, that error goes only to
+	 * whoever asked for it. If the last credentials could not be saved, this tries it once more. It also moves what is
+	 * still under a phone number to the LID, where whatsmeow looks for it. Wait for it before whatsmeow opens the account.
 	 *
-	 * @throws an error of the database if nothing could be moved. You can call it again, unless the store is closed
+	 * @throws an error of the database if the credentials could not be saved or nothing could be moved. Then don't let
+	 * whatsmeow open the account yet. You can call this again, unless the store is closed
 	 */
 	close(): Promise<void>
 }

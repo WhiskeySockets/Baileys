@@ -99,7 +99,7 @@ Keep `keepAlive` and the timeouts. `pg` has none by default, so when the network
 
 - **Handle errors of `saveCreds()`.** If Postgres can't be reached, it tries again for a few seconds and then throws. An event listener that throws ends the process, so catch the error if your app should go on.
 - **Close the socket first, then the account, then the store.** `close()` waits for every save that has started. What changes after it isn't saved.
-- **Wait for `close()`.** An account that was closed keeps its group keys. After a crash, your first message to each group sends a new key to all members.
+- **Wait for `close()`.** An account that was closed keeps its group keys. After a crash, your first message to each group sends a new key to all members. `close()` also saves the credentials again if the last save failed. If it throws, call it again before another process or whatsmeow opens the account.
 - **After a logout, delete the account.** Once the socket has closed with `DisconnectReason.loggedOut`, call `store.deleteAccount('alice')` before you link the account again. Until then `account('alice')` returns the old login, which no longer works.
 
 If you put a wrapper of your own around `state.keys`, wrap the store that its `claim()` returns too. That is the one a socket uses.

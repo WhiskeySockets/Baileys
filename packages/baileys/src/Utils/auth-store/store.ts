@@ -69,6 +69,8 @@ type Handle = {
 	credsSaves: Set<Promise<void>>
 	/** The last ones to save, so that a later try saves neither older ones nor what changed after closing. */
 	latestCreds?: SavedCreds
+	/** Those of them that the database has. If they aren't the latest ones, closing saves these again. */
+	savedCreds?: SavedCreds
 	/** Why it could not be made ready for whatsmeow when the store closed. */
 	failure?: unknown
 	/** Runs after everything that was started before. */
@@ -482,12 +484,14 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 				}
 			} else {
 				await handle.inOrder(async () => {
+					let savesCreds = false
 					try {
 						const isNewDevice = !!account
 						await change(
 							handle,
 							async (sql, row) => {
-								if (account && row.jid !== jid) await saveAccount(sql, row.id, row.next_pre_key_id, account)
+								savesCreds = !!account && row.jid !== jid
+								if (account && savesCreds) await saveAccount(sql, row.id, row.next_pre_key_id, account)
 								await reset(sql)
 								await save(sql)
 							},
@@ -499,6 +503,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 					}
 
 					if (claim) claim.mustReset = false
+					if (savesCreds) handle.savedCreds = account
 					handle.jid = jid
 					handle.owner = owner
 				})
@@ -592,21 +597,23 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		}
 	}
 
+	const saveCredsOnce = async (handle: Handle, account: SavedCreds) => {
+		const jid = account.device?.jid
+		// the phone links it only once, so a power cut must not lose it
+		const isNewDevice = !!jid && jid !== handle.jid
+		await change(handle, (sql, row) => saveAccount(sql, row.id, row.next_pre_key_id, account), {
+			isDurable: isNewDevice
+		})
+		if (jid !== handle.jid) handle.owner = jid ? ownerOf(jid, handle.creds, handle.layout) : undefined
+		handle.jid = jid
+		handle.savedCreds = account
+	}
+
 	const trySaveCreds = async (handle: Handle, attempt: number): Promise<void> => {
-		const { creds } = handle
 		try {
 			if (handle.claim.error) throw handle.claim.error
 			const account = handle.latestCreds!
-			const jid = account.device?.jid
-			await handle.inOrder(async () => {
-				// the phone links it only once, so a power cut must not lose it
-				const isNewDevice = !!jid && jid !== handle.jid
-				await change(handle, (sql, row) => saveAccount(sql, row.id, row.next_pre_key_id, account), {
-					isDurable: isNewDevice
-				})
-				if (jid !== handle.jid) handle.owner = jid ? ownerOf(jid, creds, handle.layout) : undefined
-				handle.jid = jid
-			})
+			await handle.inOrder(() => saveCredsOnce(handle, account))
 		} catch (error) {
 			// Apps pass this function to an event and handle no errors there, so a rejection would end the process. The
 			// socket has the error already, and closes with it.
@@ -627,8 +634,20 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 	 */
 	const leave = (handle: Handle) =>
 		handle.inOrder(async () => {
-			const { layout, owner, isReadOnly, claim } = handle
-			if (isReadOnly || claim.error || !owner) return
+			const { layout, isReadOnly, claim, latestCreds } = handle
+			if (isReadOnly || claim.error) return
+			if (latestCreds && latestCreds !== handle.savedCreds) {
+				try {
+					// The app has heard of the error, but whoever opens the account next would go on with older credentials.
+					await saveCredsOnce(handle, latestCreds)
+				} catch (error) {
+					if (error === claim.error) return
+					throw error
+				}
+			}
+
+			const { owner } = handle
+			if (!owner) return
 			const mustMove = layout.sessions.size > 0 || layout.senderKeys.size > 0
 			const mustForget = !!handle.hasLostChanges || claim.mustReset || !!layout.hasUnsavedGroupChanges?.()
 			// this can run once more, when the whole store closes

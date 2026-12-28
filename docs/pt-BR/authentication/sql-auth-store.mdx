@@ -99,7 +99,7 @@ Mantenha o `keepAlive` e os tempos limite. O `pg` não tem nenhum por padrão, e
 
 - **Trate os erros do `saveCreds()`.** Se não consegue acessar o Postgres, ele tenta de novo por alguns segundos e depois lança um erro. Um listener de evento que lança um erro encerra o processo, então capture-o se a sua aplicação deve continuar.
 - **Feche primeiro o socket, depois a conta, depois o store.** O `close()` espera tudo o que já começou a ser salvo. O que muda depois dele não é salvo.
-- **Aguarde o `close()`.** Uma conta que foi fechada mantém as chaves de grupo dela. Depois de uma falha, sua primeira mensagem para cada grupo envia uma chave nova a todos os membros.
+- **Aguarde o `close()`.** Uma conta que foi fechada mantém as chaves de grupo dela. Depois de uma falha, sua primeira mensagem para cada grupo envia uma chave nova a todos os membros. O `close()` também salva as credenciais de novo se o último salvamento falhou. Se ele lançar um erro, chame-o de novo antes que outro processo ou o whatsmeow abra a conta.
 - **Depois de um logout, apague a conta.** Quando o socket fechar com `DisconnectReason.loggedOut`, chame `store.deleteAccount('alice')` antes de conectar a conta de novo. Até lá, `account('alice')` retorna o login antigo, que não funciona mais.
 
 Se você envolve `state.keys` com um wrapper próprio, envolva também o store que o `claim()` dele retorna. É esse que o socket usa.

@@ -387,6 +387,33 @@ describe.each(DATABASES)('one %s database in both libraries', (_, makeDatabase) 
 			await again.close()
 		})
 
+		it('are the latest ones in both when Baileys could only save them on close', async () => {
+			let isBroken = false
+			const store = await database.openWithHook((sql, when) => {
+				if (isBroken && when === 'before' && sql.startsWith('UPDATE baileys_sql_accounts')) throw new Error('disk full')
+			})
+			const { state, saveCreds, close } = await store.account('alice')
+			const { creds } = state
+			pair(creds, ALICE, ALICE_LID)
+			await saveCreds()
+			const rotated = signedKeyPair(creds.signedIdentityKey, creds.signedPreKey.keyId + 1)
+			Object.assign(creds, { signedPreKey: rotated })
+			isBroken = true
+			await expect(saveCreds()).rejects.toThrow('disk full')
+			isBroken = false
+			await close()
+			await store.close()
+
+			const bundle = await (await openWhatsmeow()).bundle()
+			expect(bundle.signedId).toBe(rotated.keyId)
+			await whatsmeow.call('close')
+			const first = await whatsmeowSide(bobs, BOB).encrypt(ALICE_LID, 'hello', bundle)
+			const again = await openInBaileys(database, 'alice')
+			expect(again.creds.signedPreKey.keyId).toBe(rotated.keyId)
+			expect(await again.decrypt(BOB_LID, first)).toBe('hello')
+			await again.close()
+		})
+
 		it('that Baileys made open in whatsmeow', async () => {
 			const alice = await pairInBaileys()
 			const { creds } = alice
