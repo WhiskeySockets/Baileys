@@ -168,50 +168,6 @@ describe('initial app-state sync when history sync is disabled or skipped (#1957
 		expect(creds.accountSyncCounter).toBe(1)
 	})
 
-	describe('a message that goes out at once and that a listener fails on', () => {
-		const message = (): WAMessage => ({ key: { id: 'M1', remoteJid: PEER }, message: { conversation: 'text' } })
-		const deliver = async (sock: ReturnType<typeof setup>['sock']) => {
-			const delivery = sock.upsertInboundMessage(message(), 'notify')
-			// as when the stanza before it is done meanwhile
-			ev.flush()
-			await delivery
-		}
-
-		const failOnce = () =>
-			jest.fn<() => void>().mockImplementationOnce(() => {
-				throw new Error('listener failed')
-			})
-
-		it.each(['ev.on', 'ev.process'])('is not repeated for the others, here %s', async how => {
-			const { sock } = setup({ accountSyncCounter: 1 })
-			const failing = failOnce()
-			const other = jest.fn()
-			ev.on('messages.upsert', failing)
-			if (how === 'ev.on') ev.on('messages.upsert', other)
-			else ev.process(events => void (events['messages.upsert'] && other()))
-			await deliver(sock)
-			await deliver(sock)
-			expect(failing).toHaveBeenCalledTimes(1)
-			expect(other).toHaveBeenCalledTimes(1)
-		})
-
-		it('comes again when nobody got it', async () => {
-			const { sock } = setup({ accountSyncCounter: 1 })
-			const failing = [failOnce(), failOnce()]
-			for (const listener of failing) ev.on('messages.upsert', listener)
-			await expect(deliver(sock)).rejects.toThrow('listener failed')
-			await deliver(sock)
-			for (const listener of failing) expect(listener).toHaveBeenCalledTimes(2)
-		})
-
-		it('still gives its error to an app that emits it', () => {
-			setup({ accountSyncCounter: 1 })
-			ev.on('messages.upsert', failOnce())
-			ev.on('messages.upsert', () => {})
-			expect(() => ev.emit('messages.upsert', { messages: [message()], type: 'notify' })).toThrow('listener failed')
-		})
-	})
-
 	it('syncs again on the next connection when a collection failed', async () => {
 		setup({ accountSyncCounter: 0, shouldSyncHistoryMessage: () => false })
 		query.mockImplementation(async node => {

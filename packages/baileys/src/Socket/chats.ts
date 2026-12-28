@@ -74,7 +74,7 @@ import {
 	emitAssignmentUpdate,
 	missingAfterSnapshot
 } from '../Utils/chat-assignment'
-import { emitMessages, flushEvents } from '../Utils/flush-events'
+import { flushEvents } from '../Utils/flush-events'
 import { decodeSyncActionData, encodeSyncActionData } from '../Utils/group-history-toggle'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
 import { claimInboundMessage } from '../Utils/message-claim'
@@ -2211,7 +2211,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		type: MessageUpsertType,
 		claim?: { key?: string; handedOver: boolean }
 	) => {
-		emitMessages(ev, { messages: [msg], type })
+		ev.emit('messages.upsert', { messages: [msg], type })
 
 		if (!!msg.pushName) {
 			let jid = msg.key.fromMe ? authState.creds.me!.id : msg.key.participant || msg.key.remoteJid
