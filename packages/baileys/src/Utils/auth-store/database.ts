@@ -38,6 +38,8 @@ export interface SqlDatabase {
 	isUnclear?(error: unknown): boolean
 	/** Whether the database works, and only refused the values it got. Then the same statement can succeed with others. */
 	isRefusal(error: unknown): boolean
+	/** Why nothing works any more until the database is opened anew. Every call throws it, too. */
+	lost?(): Error | undefined
 	close(): Promise<void>
 }
 
@@ -130,10 +132,17 @@ export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 	}
 
 	let isClosed = false
+	let lost: Error | undefined
 	const close = () => {
 		isClosed = true
 		db.close()
 	}
+
+	const whileOpen = <T>(work: () => Promise<T>) =>
+		inOrder(async () => {
+			if (lost) throw lost
+			return work()
+		})
 
 	const runBetween = async <T>(begin: string, work: (sql: Sql) => Promise<T>) => {
 		db.exec(begin)
@@ -149,7 +158,13 @@ export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 			}
 
 			// If not, later changes would look saved without being so. Closing the connection undoes them all.
-			if (isInTransaction(db)) close()
+			if (isInTransaction(db)) {
+				const message =
+					'SQLite could not undo a failed change, so its connection was closed. What was not saved is lost. Open a new store to go on'
+				lost = Object.assign(new Error(message), { cause: error })
+				close()
+			}
+
 			throw error
 		}
 	}
@@ -181,15 +196,16 @@ export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 
 	return {
 		dialect: 'sqlite',
-		autocommit: work => inOrder(() => work(sql)),
-		snapshot: work => inOrder(() => runBetween('BEGIN', work)),
+		autocommit: work => whileOpen(() => work(sql)),
+		snapshot: work => whileOpen(() => runBetween('BEGIN', work)),
 		transaction: (work, { isDurable } = {}) =>
-			inOrder(() => {
+			whileOpen(() => {
 				const run = () => runBetween('BEGIN IMMEDIATE', work)
 				return isDurable ? durably(run) : run()
 			}),
 		isRefusal: isSqliteRefusal,
-		close: () => inOrder(async () => close())
+		lost: () => lost,
+		close: () => whileOpen(async () => close())
 	}
 }
 

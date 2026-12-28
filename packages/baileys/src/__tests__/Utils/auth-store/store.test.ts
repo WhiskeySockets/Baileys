@@ -1560,6 +1560,126 @@ describe.each(DATABASES)('a failure in %s', (_, makeDatabase) => {
 		}, 30_000)
 	})
 
+	describe('to save the credentials is made good when the account is opened again:', () => {
+		/** An account whose changed credentials can't be saved while `isBroken`. */
+		const start = async (id = FIXTURE.jid, error = new Error('disk full')) => {
+			const db = { isBroken: false }
+			const store = await openWithHook((sql, when) => {
+				if (db.isBroken && when === 'before' && sql.startsWith('UPDATE baileys_sql_accounts SET jid')) throw error
+			})
+			return { db, store, ...(await store.account(id)) }
+		}
+
+		const savedCounter = async () => {
+			const { state } = await (await openWithHook(() => {})).account(FIXTURE.jid, { readOnly: true })
+			return state.creds.accountSyncCounter
+		}
+
+		it('after closing it has failed', async () => {
+			const { db, store, state, saveCreds, close } = await start()
+			db.isBroken = true
+			state.creds.accountSyncCounter = 7
+			await expect(saveCreds()).rejects.toThrow('disk full')
+			await expect(close()).rejects.toThrow('disk full')
+			// too late, as it is closed
+			state.creds.accountSyncCounter = 99
+			// neither older credentials nor two accounts that differ
+			await expect(store.account(FIXTURE.jid)).rejects.toThrow('disk full')
+			db.isBroken = false
+			const next = await store.account(FIXTURE.jid)
+			expect(next.state.creds.accountSyncCounter).toBe(7)
+			expect(await savedCounter()).toBe(7)
+			next.state.creds.accountSyncCounter = 8
+			await next.saveCreds()
+			await close()
+			expect(await savedCounter()).toBe(8)
+			await devices(next.state.keys)
+			await next.close()
+		})
+
+		it('with the device that was just linked', async () => {
+			const { db, store, state, saveCreds, close } = await start('new')
+			pair(state.creds, JID, LID)
+			db.isBroken = true
+			await expect(saveCreds()).rejects.toThrow('disk full')
+			await expect(close()).rejects.toThrow('disk full')
+			db.isBroken = false
+			const next = await store.account('new')
+			expect(next.state.creds.me).toMatchObject({ id: JID, lid: LID })
+			expect(next.state.creds.signedIdentityKey).toEqual(state.creds.signedIdentityKey)
+			expect(await store.listAccounts()).toContainEqual({ id: 'new', jid: JID })
+			await devices(next.state.keys)
+			await close()
+			await next.close()
+		})
+
+		it('while closing it still waits for them', async () => {
+			const { db, store, state, saveCreds, close } = await start(
+				FIXTURE.jid,
+				new Error('Connection terminated unexpectedly')
+			)
+			state.creds.accountSyncCounter = 7
+			db.isBroken = true
+			const saved = Promise.allSettled([saveCreds()])
+			// in Postgres it waits for another try by now
+			if (current.database.dialect === 'postgres') await new Promise(resolve => setTimeout(resolve, 100))
+			db.isBroken = false
+			const closed = close()
+			const next = await store.account(FIXTURE.jid)
+			expect(next.state.creds.accountSyncCounter).toBe(7)
+			await closed
+			await saved
+			await next.close()
+			expect(await savedCounter()).toBe(7)
+		})
+
+		it('by the listener of the socket that is closing', async () => {
+			const { store, state, saveCreds, close } = await start()
+			const opened: ReturnType<AuthStore['account']>[] = []
+			state.keys.claim!(() => opened.push(store.account(FIXTURE.jid)))
+			state.creds.accountSyncCounter = 7
+			const saved = saveCreds()
+			const closed = close()
+			const next = await store.account(FIXTURE.jid)
+			await Promise.all([saved, closed])
+			for (const { state } of [next, ...(await Promise.all(opened))]) {
+				expect(state.creds.accountSyncCounter).toBe(7)
+			}
+
+			await store.close()
+			expect(await savedCounter()).toBe(7)
+		})
+
+		it('but not while they are incomplete', async () => {
+			const { store, state, saveCreds, close } = await start('new')
+			pair(state.creds, JID, LID)
+			state.creds.account!.deviceSignature = null
+			await expect(saveCreds()).rejects.toThrow('incomplete')
+			await expect(close()).rejects.toThrow('incomplete')
+			await expect(store.account('new')).rejects.toThrow('incomplete')
+			state.creds.account!.deviceSignature = Buffer.alloc(64)
+			const next = await store.account('new')
+			expect(next.state.creds.me!.id).toBe(JID)
+			await next.close()
+			await close()
+		})
+
+		it('or the account can be deleted, also when the store could not close', async () => {
+			const { db, store, state, saveCreds } = await start()
+			db.isBroken = true
+			state.creds.accountSyncCounter = 7
+			await expect(saveCreds()).rejects.toThrow('disk full')
+			const closed = store.close()
+			// waits for the answer to that
+			const deleted = store.deleteAccount(FIXTURE.jid)
+			await expect(closed).rejects.toThrow('disk full')
+			expect(await deleted).toBe(true)
+			await store.close()
+			await expect(store.deleteAccount(FIXTURE.jid)).rejects.toThrow('closed')
+			expect(await current.database.query('SELECT jid FROM whatsmeow_device')).toEqual([])
+		})
+	})
+
 	it('of a connection only delays the credentials', async () => {
 		if (current.database.dialect === 'sqlite') return
 		let failures = 0

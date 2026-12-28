@@ -236,7 +236,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 	const opening = makeLockManager()
 	// a file has one writer anyway, so all accounts can share its transactions
 	const sqliteQueue = db.dialect === 'sqlite' ? makeQueue(db) : undefined
-	/** The handles that can write, by the ID of the row. */
+	/** The handles that can write, or still have to save something after they were closed, by the ID of the row. */
 	const open = new Map<string, Handle>()
 	// An open by JID and one by name take different local locks. Record their order while the row is still
 	// locked, as two Postgres connections may deliver COMMIT replies in the opposite order.
@@ -268,6 +268,11 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		} catch (err) {
 			logger.warn({ err }, 'a listener for a replaced account failed')
 		}
+	}
+
+	const forget = (handle: Handle) => {
+		if (open.get(handle.id) === handle) open.delete(handle.id)
+		handles.delete(handle)
 	}
 
 	/** Forgets a handle that can't be used any more, or each reconnect without `close()` would keep the old socket. */
@@ -317,8 +322,10 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 				await work(sql, row)
 			}, options)
 		} catch (error) {
-			if ((error as Boom).output?.statusCode === DisconnectReason.connectionReplaced) refuse(handle, error as Boom)
-			throw error
+			if ((error as Boom).output?.statusCode !== DisconnectReason.connectionReplaced) throw error
+			refuse(handle, error as Boom)
+			// whoever took the account here may have said so first, and callers look for that error
+			throw handle.claim.error
 		}
 	}
 
@@ -337,6 +344,18 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			Math.max(storedNextId, nextPreKeyId),
 			id
 		])
+	}
+
+	const takeCreds = (handle: Handle) => {
+		handle.hasIncompleteCreds = true
+		handle.latestCreds = snapshotCreds(handle.creds)
+		handle.hasIncompleteCreds = false
+	}
+
+	/** What a closed handle was asked to save and could not. Throws if that was incomplete, unless it is complete by now. */
+	const credsToSave = (handle: Handle) => {
+		if (handle.hasIncompleteCreds) takeCreds(handle)
+		return handle.latestCreds === handle.savedCreds ? undefined : handle.latestCreds
 	}
 
 	/** Reads an account. With a token, it is taken over from whoever had it, and made ready for Baileys. */
@@ -365,8 +384,19 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			}
 		}
 
-		const live = token ? open.get(row.id) : undefined
-		const isLive = !!live && live.token === row.owner && !live.claim.error
+		const before = token ? open.get(row.id) : undefined
+		const hasAccount = !!before && before.token !== RELEASED && before.token === row.owner && !before.claim.error
+		const live = hasAccount && !before.closed ? before : undefined
+		const isLive = !!live
+		// Closing it is not done, or has failed. What it had to save is saved here, together with the new owner, so that
+		// this waits for nobody and the old handle has nothing left to save.
+		const unsaved = hasAccount && before.closed ? credsToSave(before) : undefined
+		if (unsaved) {
+			await saveAccount(sql, row.id, row.next_pre_key_id, unsaved)
+			row = (await findRow(sql, row.id))!
+			device = await readDevice(sql, row.jid ?? id)
+		}
+
 		const creds = isLive ? live.creds : device ? credsFromDevice(device, row.creds) : decodeCreds(row.creds)
 		const jid = isPaired(creds) && (isLive || device) ? creds.me!.id : undefined
 		let layout: LidLayout = { sessions: new Map(), senderKeys: new Set() }
@@ -395,7 +425,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 	const tellLids = (lids: SignalDataSet['lid-mapping']) => {
 		for (const [pn, lid] of Object.entries(lids ?? {})) {
 			if (!lid || pn.endsWith('_reverse')) continue
-			for (const { layout } of open.values()) layout.onLid?.(pn, lid)
+			for (const { layout, closed } of open.values()) if (!closed) layout.onLid?.(pn, lid)
 		}
 	}
 
@@ -576,12 +606,6 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		}
 	}
 
-	const takeCreds = (handle: Handle) => {
-		handle.hasIncompleteCreds = true
-		handle.latestCreds = snapshotCreds(handle.creds)
-		handle.hasIncompleteCreds = false
-	}
-
 	const saveCreds = async (handle: Handle): Promise<void> => {
 		const closed = handle.closed ?? (isStoreClosed ? storeClosedError() : undefined)
 		if (closed) {
@@ -644,13 +668,11 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		handle.inOrder(async () => {
 			const { layout, isReadOnly, claim } = handle
 			if (isReadOnly || claim.error) return
-			// throws again, unless the app has completed them
-			if (handle.hasIncompleteCreds) takeCreds(handle)
-			const { latestCreds } = handle
-			if (latestCreds && latestCreds !== handle.savedCreds) {
+			const unsaved = credsToSave(handle)
+			if (unsaved) {
 				try {
 					// The app has heard of the error, but whoever opens the account next would go on with older credentials.
-					await saveCredsOnce(handle, latestCreds)
+					await saveCredsOnce(handle, unsaved)
 				} catch (error) {
 					if (error === claim.error) return
 					throw error
@@ -687,6 +709,19 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			}
 		})
 
+	/** Leaves an account, and notes why if that fails. Another try can work then, unless the database is lost. */
+	const finish = async (handle: Handle) => {
+		handle.failure = undefined
+		try {
+			await leave(handle)
+		} catch (error) {
+			const lost = db.lost?.()
+			if (lost) forget(handle)
+			handle.failure = lost ?? error
+			throw handle.failure
+		}
+	}
+
 	/** Lets the store close only after a call is done. */
 	const track = async <T>(call: Promise<T>): Promise<T> => {
 		calls.add(call)
@@ -708,13 +743,8 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		await allInOrder()
 		const left = await Promise.allSettled(
 			[...handles].map(async handle => {
-				try {
-					await leave(handle)
-					handles.delete(handle)
-				} catch (error) {
-					handle.failure = error
-					throw error
-				}
+				await finish(handle)
+				forget(handle)
 			})
 		)
 		// only these handles still know what was not saved, so the database stays open for another try
@@ -745,14 +775,19 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			return track(
 				opening.withLock({ namespace: 'account', id }, async () => {
 					const token = readOnly ? undefined : randomUUID()
+					// the credentials of a device that was just linked can still have to be saved, and this does it
+					const { creds, jid } = open.get(id) ?? {}
+					const isDurable = !!creds && isPaired(creds) && creds.me!.id !== jid
 					let loaded: Awaited<ReturnType<typeof load>> | undefined
+					const work = async (sql: Sql) => {
+						const result = await load(sql, id, token)
+						// takes nothing from anyone if the store was closed meanwhile
+						assertStoreOpen()
+						loaded = result
+					}
+
 					try {
-						await db[readOnly ? 'snapshot' : 'transaction'](async sql => {
-							const result = await load(sql, id, token)
-							// takes nothing from anyone if the store was closed meanwhile
-							assertStoreOpen()
-							loaded = result
-						})
+						await (readOnly ? db.snapshot(work) : db.transaction(work, { isDurable }))
 					} catch (error) {
 						// If it was saved, the socket that had the account has lost it, and only this knows that nobody else took it.
 						// Loading it once more would not do, as the row has our token by now.
@@ -785,24 +820,23 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 						state: { creds: handle.creds, keys: keysOf(handle) },
 						saveCreds: () => saveCreds(handle),
 						close: async () => {
+							// it stays in `open` until all is saved, for whoever opens the account before
 							handle.closed ??= new Error('This auth state is closed')
-							if (open.get(handle.id) === handle) open.delete(handle.id)
 							// closed already
 							if (!handles.has(handle)) return
 							if (!closing) {
 								await Promise.allSettled(handle.credsSaves)
 								// another account can be saving a LID that this one needs
 								await allInOrder()
-								await leave(handle)
+								await finish(handle)
 							}
 
 							// the store does it again, after what all accounts were still saving
-							if (!closing) handles.delete(handle)
-							else
-								await closing.catch(error => {
-									// it can be the error of another account
-									if (handles.has(handle)) throw handle.failure ?? error
-								})
+							if (!closing) return forget(handle)
+							await closing.catch(() => {
+								// it can be the error of another account
+								if (handle.failure) throw handle.failure
+							})
 						}
 					}
 				})
@@ -876,7 +910,15 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		},
 		deleteAccount: async id => {
 			assertAccountId(id)
-			assertStoreOpen()
+			// If an account can never be saved, closing the store fails until it is deleted. So this still works then.
+			while (closing) {
+				const isClosed = await closing.then(
+					() => true,
+					() => false
+				)
+				if (isClosed) throw storeClosedError()
+			}
+
 			const deleted = await track(
 				db.transaction(async sql => {
 					const row = await findRow(sql, id)
@@ -892,7 +934,8 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		close: async () => {
 			isStoreClosed = true
 			closing ??= closeAll().catch(error => {
-				closing = undefined
+				// there is nothing left to close if the database is lost
+				closing = db.lost?.() ? Promise.resolve() : undefined
 				throw error
 			})
 			await closing

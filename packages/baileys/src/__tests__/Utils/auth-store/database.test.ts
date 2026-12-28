@@ -155,6 +155,33 @@ describe.each(drivers)('a SQLite connection (%s)', driver => {
 		expect((await again.account('alice')).state.creds.accountSyncCounter).toBe(initAuthCreds().accountSyncCounter)
 		await again.close()
 	})
+
+	it.each(['the account', 'the store'])('that could not undo a change says so once when %s closes', async closing => {
+		let isBroken = false
+		const { store } = await open(sql => {
+			if (isBroken && (sql === 'COMMIT' || sql === 'ROLLBACK')) throw new Error('disk I/O error')
+		})
+		const { state, saveCreds, close } = await store.account('alice')
+		isBroken = true
+		state.creds.accountSyncCounter = 7
+		await expect(saveCreds()).rejects.toThrow('disk I/O error')
+		isBroken = false
+		await expect(store.account('alice')).rejects.toThrow('Open a new store')
+		if (closing === 'the account') {
+			await expect(close()).rejects.toThrow('Open a new store')
+			await close()
+		}
+
+		const both = await Promise.allSettled([store.close(), close()])
+		expect(both.map(({ status }) => status)).toEqual(['rejected', closing === 'the account' ? 'fulfilled' : 'rejected'])
+		expect((both[0] as PromiseRejectedResult).reason).toMatchObject({
+			message: expect.stringContaining('Open a new store'),
+			cause: { message: 'disk I/O error' }
+		})
+		await store.close()
+		await close()
+		await expect(store.deleteAccount('alice')).rejects.toThrow('closed')
+	})
 })
 
 if (process.env.TEST_POSTGRES) {
