@@ -84,6 +84,7 @@ import {
 	processGroupHistoryBundle
 } from '../Utils/group-history'
 import { getBizNodeForMessage } from '../Utils/interactive-messages'
+import { LiveMap } from '../Utils/live-map'
 import { makeLockManager } from '../Utils/lock-manager'
 import { makeKeyedMutex } from '../Utils/make-mutex'
 import type { RetryReason } from '../Utils/message-retry-manager'
@@ -214,20 +215,24 @@ function isSessionPaired(creds: AuthenticationCreds) {
 	return Boolean(creds.account || creds.signalIdentities?.length || (creds.me && !creds.pairingCode))
 }
 
+type PlaceholderResends = {
+	locks: ReturnType<typeof makeLockManager>
+	/** For each request that the phone hasn't answered: ends the wait, after which the entry in the cache is cleared */
+	timers: LiveMap<string, NodeJS.Timeout>
+}
 /**
- * Placeholder resend locks are shared by every socket that uses the same cache, so a socket that
- * closes can't clear an entry that a replacement socket writes to a cache the caller passed to both.
+ * Shared by every socket that uses the same cache, so a socket that closes can't clear an entry
+ * that a replacement socket writes to a cache the caller passed to both.
  */
-const placeholderResendLocksByCache = new WeakMap<object, ReturnType<typeof makeLockManager>>()
-const getPlaceholderResendLocks = (cache: object | undefined) => {
-	if (!cache) return makeLockManager()
-	let locks = placeholderResendLocksByCache.get(cache)
-	if (!locks) {
-		locks = makeLockManager()
-		placeholderResendLocksByCache.set(cache, locks)
+const placeholderResendsByCache = new WeakMap<object, PlaceholderResends>()
+const getPlaceholderResends = (cache: object | undefined) => {
+	let resends = cache && placeholderResendsByCache.get(cache)
+	if (!resends) {
+		resends = { locks: makeLockManager(), timers: new LiveMap() }
+		if (cache) placeholderResendsByCache.set(cache, resends)
 	}
 
-	return locks
+	return resends
 }
 
 /** WAWebPostMessageHighRetryCountMetric.MAX_RETRY */
@@ -500,7 +505,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	 * issue the placeholder resend. The lock collapses the get + set into
 	 * one critical section per id.
 	 */
-	const placeholderResendLocks = getPlaceholderResendLocks(placeholderResendCache)
+	const { locks: placeholderResendLocks, timers: placeholderResendTimers } =
+		getPlaceholderResends(placeholderResendCache)
 	/**
 	 * ids whose resend request is still in its delay, each with the token of the request that owns it.
 	 * A decrypted message removes its id to cancel the request; a newer request replaces the token.
@@ -748,6 +754,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				// mark first, so a message that arrives while the cache write is pending still cancels this request
 				// (cancellation clears the marker at once, and clears the cache entry under this lock afterwards)
 				pendingPlaceholderResends.set(resendId, attemptToken)
+				// that of an earlier request would clear this entry
+				clearTimeout(placeholderResendTimers.get(resendId))
+				placeholderResendTimers.delete(resendId)
 				await placeholderResendCache.set(resendId, cachedMetadata || true)
 				return false
 			})
@@ -806,16 +815,21 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			peerDataOperationRequestType: proto.Message.PeerDataOperationRequestType.PLACEHOLDER_MESSAGE_RESEND
 		}
 
-		setTimeout(async () => {
+		const timer = setTimeout(async () => {
 			try {
-				if (await placeholderResendCache.get(resendId)) {
-					logger.debug({ messageKey }, 'PDO message without response after 8 seconds. Phone possibly offline')
-					await placeholderResendCache.del(resendId)
-				}
+				await placeholderResendLocks.withLock({ namespace: 'placeholder-resend', id: resendId }, async () => {
+					if (placeholderResendTimers.get(resendId) !== timer) return
+					placeholderResendTimers.delete(resendId)
+					if (await placeholderResendCache.get(resendId)) {
+						logger.debug({ messageKey }, 'PDO message without response after 8 seconds. Phone possibly offline')
+						await placeholderResendCache.del(resendId)
+					}
+				})
 			} catch (error) {
 				logger.warn({ error, msgId: resendId }, 'failed to clear placeholder resend cache')
 			}
 		}, 8_000)
+		placeholderResendTimers.set(resendId, timer)
 
 		const requestId = await sendPeerDataOperationMessage(pdoMessage).catch(skipIfClosed)
 		requestedPlaceholderResends.set(resendId, true)

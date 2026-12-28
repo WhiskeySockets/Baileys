@@ -831,6 +831,35 @@ describe('a request to the phone that is planned when the connection ends', () =
 		}
 	})
 
+	it('is not cancelled by the time limit of an earlier one that was cancelled', async () => {
+		let goOn: (() => void) | undefined
+		const { sock, pass, drop, connect, login, encrypted, requests, teardown } = await setupPhone({
+			async patchMessageBeforeSending(message) {
+				if (!goOn) await new Promise<void>(resolve => (goOn = resolve))
+				return message
+			}
+		})
+		const key = { remoteJid: '9990002@lid', id: 'LOST', fromMe: false }
+		try {
+			const first = sock.requestPlaceholderResend(key).catch(() => 'closed')
+			await pass(2500)
+			expect(goOn).toBeDefined()
+			await drop()
+			goOn!()
+			await pass(100)
+			expect(await first).toBe('closed')
+			await connect()
+			login()
+			await pass(6000)
+			const second = sock.requestPlaceholderResend(key)
+			await pass(3000)
+			expect(await second).not.toBe('RESOLVED')
+			expect([encrypted(), requests()]).toEqual([1, 1])
+		} finally {
+			await teardown()
+		}
+	})
+
 	it('fails as before when the app makes it, but without using a key', async () => {
 		const { sock, encrypted, pass, drop, teardown } = await setupPhone()
 		try {
