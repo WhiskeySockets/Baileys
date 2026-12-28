@@ -79,6 +79,31 @@ describe('the unread count of a chat in one flush', () => {
 		expect(run(['read', 'message', 'message', ...twice], true).updates).toEqual([0, 1])
 	})
 
+	it('is lowered once by two receipts, also when the phone sent the message again between them', () => {
+		const ev = makeEventBuffer(P({ level: 'silent' }))
+		const updates: unknown[] = []
+		ev.on('chats.update', chats => updates.push(...chats.map(({ unreadCount }) => unreadCount)))
+		const upsert = (id: string, requestId?: string) =>
+			ev.emit('messages.upsert', {
+				messages: [{ key: keyOf(id), message: { conversation: id } }],
+				type: 'notify',
+				...(requestId ? { requestId } : {})
+			})
+		const receive = () => ev.emit('messages.update', [{ key: keyOf('M0'), update: { status: WAMessageStatus.READ } }])
+		ev.buffer()
+		for (const id of ['M0', 'M1']) {
+			upsert(id)
+			ev.emit('chats.update', [{ id: CHAT, unreadCount: 1 }])
+		}
+
+		receive()
+		upsert('M0', 'request')
+		receive()
+		ev.flush()
+		expect(updates).toEqual([1])
+		ev.destroy()
+	})
+
 	it.each(['before', 'after'] as const)(
 		'is lowered by the receipt for a revealed message only if its placeholder came after the read, here %s it',
 		order => {

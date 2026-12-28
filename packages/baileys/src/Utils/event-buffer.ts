@@ -331,9 +331,9 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					}
 
 					// the buffered placeholder is superseded, don't deliver it after the recovered message.
-					// Its unread increment stays, now for the recovered message, so a read of it must still undo that.
+					// Its unread increment stays, now for the recovered message, so a read of it must still undo that, once.
 					if (data.messageUpserts[key]) {
-						recoveredMessages.set(key, message)
+						if (!absorbed?.isOffCount) recoveredMessages.set(key, message)
 						delete data.messageUpserts[key]
 					}
 
