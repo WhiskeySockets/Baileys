@@ -59,7 +59,14 @@ npm install pg
 import { openPostgresAuthStore } from 'baileys'
 import { Pool } from 'pg'
 
-const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  keepAlive: true,
+  // in milliseconds
+  connectionTimeoutMillis: 60_000,
+  query_timeout: 60_000,
+  idle_in_transaction_session_timeout: 60_000,
+})
 const store = await openPostgresAuthStore({ pool })
 
 const { state, saveCreds, close } = await store.account('alice')
@@ -70,6 +77,10 @@ await pool.end()
 ```
 
 The pool stays yours: `store.close()` doesn't end it. All accounts share its connections, so raise `max` if you run many. The database needs the encoding `UTF8`, and its user has to be allowed to create tables.
+
+Keep `keepAlive` and the timeouts. `pg` has none by default, so when the network drops a connection silently, an account would wait for its answer without end. Opening the store also fails if another process works on the tables for longer than `query_timeout`, for example a whatsmeow that upgrades a large database. Try again once that is done.
+
+`idle_in_transaction_session_timeout` lets the server release an account whose connection has gone silent. PgBouncer refuses it as a connection setting by default. In that case, leave it out of the pool and set it for the database role: `ALTER ROLE baileys SET idle_in_transaction_session_timeout = '60s'`.
 
 ## Accounts
 

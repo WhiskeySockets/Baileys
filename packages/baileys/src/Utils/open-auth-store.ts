@@ -102,7 +102,12 @@ export interface SqliteAuthStoreOptions {
 
 /** Which Postgres database a store uses, see {@link openPostgresAuthStore}. */
 export interface PostgresAuthStoreOptions {
-	/** A `Pool` of the `pg` package, connected to the database. You close it, after the store. */
+	/**
+	 * A `Pool` of the `pg` package, connected to the database. You close it, after the store. Give it a `query_timeout`,
+	 * `connectionTimeoutMillis` and `keepAlive`: `pg` has none by default, so an account would wait without end for a
+	 * connection that the network has dropped silently.
+	 * `idle_in_transaction_session_timeout` lets the server release an account whose connection has gone silent.
+	 */
 	pool: PostgresPool
 	/** Gets warnings about records that can't be read and lost connections. By default the one Baileys uses. */
 	logger?: ILogger
@@ -172,7 +177,13 @@ export async function openSqliteAuthStore(opts: SqliteAuthStoreOptions): Promise
  * @see https://baileys.wiki/authentication/sql-auth-store
  * @example
  * ```ts
- * const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+ * const pool = new Pool({
+ *   connectionString: process.env.DATABASE_URL,
+ *   keepAlive: true,
+ *   connectionTimeoutMillis: 60_000,
+ *   query_timeout: 60_000,
+ *   idle_in_transaction_session_timeout: 60_000
+ * })
  * const store = await openPostgresAuthStore({ pool })
  * const { state, saveCreds } = await store.account('alice')
  * ```

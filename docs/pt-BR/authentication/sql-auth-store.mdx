@@ -59,7 +59,14 @@ npm install pg
 import { openPostgresAuthStore } from 'baileys'
 import { Pool } from 'pg'
 
-const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  keepAlive: true,
+  // in milliseconds
+  connectionTimeoutMillis: 60_000,
+  query_timeout: 60_000,
+  idle_in_transaction_session_timeout: 60_000,
+})
 const store = await openPostgresAuthStore({ pool })
 
 const { state, saveCreds, close } = await store.account('alice')
@@ -70,6 +77,10 @@ await pool.end()
 ```
 
 O pool continua sendo seu: `store.close()` não o encerra. Todas as contas compartilham as conexões dele, então aumente `max` se você roda muitas. O banco precisa usar a codificação `UTF8`, e o usuário dele precisa ter permissão para criar tabelas.
+
+Mantenha o `keepAlive` e os tempos limite. O `pg` não tem nenhum por padrão, então, quando a rede derruba uma conexão sem avisar, uma conta esperaria a resposta para sempre. Abrir o store também falha se outro processo mexe nas tabelas por mais tempo que `query_timeout`, por exemplo um whatsmeow que atualiza um banco grande. Tente de novo quando isso terminar.
+
+`idle_in_transaction_session_timeout` permite que o servidor libere uma conta cuja conexão parou de responder. Por padrão, o PgBouncer não aceita essa opção como configuração de conexão. Nesse caso, tire-a do pool e defina-a para o usuário do banco: `ALTER ROLE baileys SET idle_in_transaction_session_timeout = '60s'`.
 
 ## Contas
 
