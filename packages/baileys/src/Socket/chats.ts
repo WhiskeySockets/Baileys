@@ -2377,7 +2377,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		if (claim.duplicate) return
 
 		const handover = { key: claim.key, handedOver: false }
-		if (claim.key !== undefined) startDelivery(msg, claim.key, authState.creds)
+		if (claim.key !== undefined) {
+			startDelivery(msg, authState.creds, { key: claim.key, cache: processedMessageCache })
+		}
+
 		try {
 			await applyUpsert(msg, type, handover)
 			noteDelivery(msg, 'isDone')

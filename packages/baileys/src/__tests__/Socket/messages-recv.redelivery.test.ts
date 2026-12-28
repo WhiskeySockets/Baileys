@@ -119,6 +119,24 @@ const waitFor = async (check: () => Promise<boolean>) => {
 	expect(await check()).toBe(true)
 }
 
+/** Jest fails on a rejection that nobody handles, so those of a listener are caught where the emitter gets them */
+const catchRejections = (addListener: () => void, failures: unknown[] = []) => {
+	const { on } = EventEmitter.prototype
+	const spy = jest.spyOn(EventEmitter.prototype, 'on').mockImplementationOnce(function (
+		this: EventEmitter,
+		event,
+		listener
+	) {
+		return on.call(
+			this,
+			event,
+			(...args) => void Promise.resolve(listener(...args)).catch((e: unknown) => failures.push(e))
+		)
+	})
+	addListener()
+	spy.mockRestore()
+}
+
 describe('a redelivered message stanza', () => {
 	it('upserts a sticker that WhatsApp delivers twice only once', async () => {
 		const { ws, receipts, upserts, teardown } = await setup()
@@ -291,6 +309,42 @@ describe('a redelivered message stanza', () => {
 			}
 		)
 
+		it('asks for it again when the handler of the app failed, and then gives it to the app', async () => {
+			const { sock, ws, answers, teardown } = await setup()
+			const got: string[] = []
+			let isFailing = true
+			try {
+				sock.signalRepository.decryptGroupMessage = async () => Buffer.concat([text, Buffer.from([1])])
+				catchRejections(() =>
+					sock.ev.process(async events => {
+						await new Promise(resolve => setImmediate(resolve))
+						const messages = events['messages.upsert']?.messages.filter(({ message }) => message) ?? []
+						if (messages.length && isFailing) throw new Error('failed')
+						got.push(...messages.map(m => m.key.id!))
+					})
+				)
+				ws.emit('CB:message', groupStanza(SENDER))
+				await waitFor(async () => (await answers()).length === 1)
+
+				isFailing = false
+				const { decryptGroupMessage } = sock.signalRepository
+				sock.signalRepository.decryptGroupMessage = async () => {
+					throw new Error(MISSING_KEYS_ERROR_TEXT)
+				}
+
+				ws.emit('CB:message', groupStanza(SENDER))
+				await waitFor(async () => (await answers()).length === 2)
+				expect((await answers())[1]).toBe('receipt retry')
+
+				sock.signalRepository.decryptGroupMessage = decryptGroupMessage
+				ws.emit('CB:message', groupStanza(SENDER))
+				await waitFor(async () => got.length > 0)
+				expect(got).toEqual(['GROUP1'])
+			} finally {
+				await teardown()
+			}
+		})
+
 		describe('and comes again after a reconnect, as its receipt was lost', () => {
 			const GROUP_KEY = Buffer.from([1, ...proto.Message.encode({ senderKeyDistributionMessage: {} }).finish(), 1])
 			const fail = async () => {
@@ -416,29 +470,30 @@ describe('a redelivered message stanza', () => {
 				const failures: unknown[] = []
 				const answer = await redeliver({
 					first({ sock }) {
-						// Jest fails on a rejection that nobody handles, so this one is caught where the emitter gets it
-						const { on } = EventEmitter.prototype
-						const spy = jest.spyOn(EventEmitter.prototype, 'on').mockImplementationOnce(function (
-							this: EventEmitter,
-							event,
-							listener
-						) {
-							return on.call(
-								this,
-								event,
-								(...args) => void Promise.resolve(listener(...args)).catch((e: unknown) => failures.push(e))
-							)
-						})
-						sock.ev.process(async events => {
-							await new Promise(resolve => setImmediate(resolve))
-							if (events['messages.upsert']) throw new Error('failed')
-						})
-						spy.mockRestore()
+						catchRejections(
+							() =>
+								sock.ev.process(async events => {
+									await new Promise(resolve => setImmediate(resolve))
+									if (events['messages.upsert']) throw new Error('failed')
+								}),
+							failures
+						)
 					}
 				})
 				expect(answer).toBe('receipt retry')
 				// the app still learns of it
 				expect(failures).toEqual([new Error('failed')])
+			})
+
+			it('asks for it again when a handler from `ev.process()` is not done with it', async () => {
+				const answer = await redeliver({
+					first({ sock }) {
+						sock.ev.process(async events => {
+							if (events['messages.upsert']) await new Promise(() => {})
+						})
+					}
+				})
+				expect(answer).toBe('receipt retry')
 			})
 
 			it('asks for it again when the app had stopped listening', async () => {

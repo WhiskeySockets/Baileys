@@ -20,8 +20,9 @@ const makeMessage = (id: string, isInGroup = true): WAMessage => ({
 })
 
 const deliver = async (creds: AuthenticationCreds, message: WAMessage, steps: ('isHeard' | 'isDone')[]) => {
-	const { key } = await claimInboundMessage(message, makeCache(), creds.me?.id)
-	startDelivery(message, key!, creds)
+	const cache = makeCache()
+	const { key } = await claimInboundMessage(message, cache, creds.me?.id)
+	startDelivery(message, creds, { key: key!, cache })
 	for (const step of steps) noteDelivery(message, step)
 }
 
@@ -48,13 +49,44 @@ describe('a group message that comes again on the next socket', () => {
 		const creds = makeCreds()
 		const [before, after] = [makeMessage('BEFORE'), makeMessage('AFTER')]
 		await deliver(creds, before, ['isHeard'])
-		undoDelivery(before)
+		await undoDelivery(before)
 		noteDelivery(before, 'isDone')
 		await deliver(creds, after, ['isHeard', 'isDone'])
-		undoDelivery(after)
+		await undoDelivery(after)
 
 		expect(await isKnown(creds, 'BEFORE')).toBe(false)
 		expect(await isKnown(creds, 'AFTER')).toBe(false)
+	})
+
+	it('stays known when an older delivery of it fails after a newer one succeeded', async () => {
+		const creds = makeCreds()
+		const [older, newer] = [makeMessage('TWICE'), makeMessage('TWICE')]
+		await deliver(creds, older, ['isHeard', 'isDone'])
+		await deliver(creds, newer, ['isHeard', 'isDone'])
+		await undoDelivery(older)
+		expect(await isKnown(creds, 'TWICE')).toBe(true)
+	})
+
+	it('can be claimed again when a listener failed', async () => {
+		const creds = makeCreds()
+		const cache = makeCache()
+		const message = makeMessage('AGAIN')
+		const { key } = await claimInboundMessage(message, cache, creds.me?.id)
+		startDelivery(message, creds, { key: key!, cache })
+		await undoDelivery(message)
+		expect(await claimInboundMessage(message, cache, creds.me?.id)).toEqual({ duplicate: false, key })
+	})
+
+	it('is not forgotten because of many statuses, which are known as well', async () => {
+		const creds = makeCreds()
+		const status = (id: string): WAMessage => ({
+			key: { id, remoteJid: 'status@broadcast', participant: CONTACT },
+			message: { conversation: id }
+		})
+		await deliver(creds, makeMessage('GROUP'), ['isHeard', 'isDone'])
+		for (let i = 0; i <= 200; i++) await deliver(creds, status(`STATUS-${i}`), ['isHeard', 'isDone'])
+		expect(await isKnown(creds, 'GROUP')).toBe(true)
+		expect(await isInboundMessageClaimed(status('STATUS-200'), makeCache(), creds)).toBe(true)
 	})
 
 	it('is known only for its own login', async () => {

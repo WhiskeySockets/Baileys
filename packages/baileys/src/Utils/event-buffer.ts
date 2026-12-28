@@ -172,14 +172,32 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		}
 	})
 
-	/** Sends events to the app. It has the messages among them when a listener got them and none threw */
+	/** what the handlers from `process()` still do with the events that are being sent */
+	let handling: Promise<void>[] = []
+
+	/** Sends events to the app. It has the messages among them when a listener got them and none failed */
 	const send = (events: object) => {
+		// a listener can send others
+		const outer = handling
+		const mine: Promise<void>[] = (handling = [])
 		// the first listener for `event` is the one above
 		const isListening = !!ev.listenerCount('messages.upsert') || ev.listenerCount('event') > 1
-		const isSent = ev.emit('event', events)
-		if (isSent && isListening) {
-			const { 'messages.upsert': upsert } = events as BaileysEventData
-			for (const message of upsert?.messages ?? []) noteDelivery(message, 'isHeard')
+		let isSent: boolean
+		try {
+			isSent = ev.emit('event', events)
+		} finally {
+			handling = outer
+		}
+
+		const { 'messages.upsert': upsert } = events as BaileysEventData
+		if (isSent && isListening && upsert) {
+			const note = () => upsert.messages.forEach(message => noteDelivery(message, 'isHeard'))
+			if (mine.length) {
+				// the app learns of a failure where the handler is called
+				Promise.all(mine).then(note, () => {})
+			} else {
+				note()
+			}
 		}
 
 		return isSent
@@ -270,13 +288,22 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 
 	return {
 		process(handler) {
-			const listener = async (map: BaileysEventData) => {
+			const handle = async (map: BaileysEventData) => {
 				try {
 					await handler(map)
 				} catch (error) {
-					for (const message of map['messages.upsert']?.messages ?? []) undoDelivery(message)
+					for (const message of map['messages.upsert']?.messages ?? []) {
+						undoDelivery(message).catch(err => logger.warn({ err, key: message.key }, 'failed to release a message'))
+					}
+
 					throw error
 				}
+			}
+
+			const listener = (map: BaileysEventData) => {
+				const handled = handle(map)
+				if (map['messages.upsert']) handling.push(handled)
+				return handled
 			}
 
 			ev.on('event', listener)

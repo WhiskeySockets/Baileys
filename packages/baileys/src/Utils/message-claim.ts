@@ -1,6 +1,6 @@
 import type { AuthenticationCreds, CacheStore, WAMessage } from '../Types'
 import { WAMessageStubType } from '../Types'
-import { jidNormalizedUser } from '../WABinary'
+import { isJidGroup, jidNormalizedUser } from '../WABinary'
 import { getKeyAuthor } from './generics'
 import { makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
@@ -40,24 +40,44 @@ const claimKey = ({ key }: WAMessage, meId: string | undefined) => {
 	return `${key.id}:${key.remoteJid}:${user}`
 }
 
-/** Only messages whose receipt was lost with the connection come again. With more of them, the app gets some twice */
+/**
+ * Only messages whose receipt was lost with the connection come again. With more of them, the app gets some twice.
+ * Statuses are counted apart, as some accounts get many
+ */
 const MAX_GIVEN = 200
 
 /**
- * The claim keys of the last group messages that the app got, by login. The next socket needs them, as the server
- * repeats a message whose receipt was lost with the connection.
+ * The claim keys of the last group messages and statuses that the app got, by login, with the number of their delivery.
+ * The next socket needs them, as the server repeats a message whose receipt was lost with the connection.
  */
-const givenMessages = new TtlCache<Set<string>>({ stdTTL: 60 * 60, updateAgeOnGet: true })
+const givenMessages = new TtlCache<Map<string, number>>({ stdTTL: 60 * 60, updateAgeOnGet: true })
 
-const loginId = ({ signedIdentityKey, me }: AuthenticationCreds) =>
-	`${Buffer.from(signedIdentityKey.public).toString('base64')}:${me?.id}`
+const givenId = ({ key }: WAMessage, { signedIdentityKey, me }: AuthenticationCreds) =>
+	`${Buffer.from(signedIdentityKey.public).toString('base64')}:${me?.id}:${isJidGroup(key.remoteJid!) ? 'group' : 'status'}`
 
-/** Group messages on their way to the app. It has one when its listeners returned and the work on it succeeded */
-const onTheirWay = new WeakMap<WAMessage, { login: string; key: string; isHeard?: boolean; isDone?: boolean }>()
+type Delivery = {
+	number: number
+	givenId: string
+	key: string
+	/** where the key was claimed */
+	claims?: CacheStore
+	isHeard?: boolean
+	isDone?: boolean
+}
+let deliveries = 0
 
-/** Call it when a claimed message goes to the app, then {@link noteDelivery} for both things that must happen */
-export const startDelivery = (message: WAMessage, key: string, creds: AuthenticationCreds) => {
-	if (message.key.participant) onTheirWay.set(message, { login: loginId(creds), key })
+/** Group messages on their way to the app. It has one when its listeners are done and the work on it succeeded */
+const onTheirWay = new WeakMap<WAMessage, Delivery>()
+
+/** Call it when a message goes to the app, then {@link noteDelivery} for both things that must happen */
+export const startDelivery = (
+	message: WAMessage,
+	creds: AuthenticationCreds,
+	claim?: { key: string; cache: CacheStore }
+) => {
+	if (!message.key.participant) return
+	const key = claim?.key ?? claimKey(message, creds.me?.id)
+	onTheirWay.set(message, { number: ++deliveries, givenId: givenId(message, creds), key, claims: claim?.cache })
 }
 
 /** Does nothing for a message without {@link startDelivery} */
@@ -67,18 +87,21 @@ export const noteDelivery = (message: WAMessage, step: 'isHeard' | 'isDone') => 
 	delivery[step] = true
 	if (!delivery.isHeard || !delivery.isDone) return
 
-	const given = givenMessages.get(delivery.login) ?? new Set()
-	given.add(delivery.key)
-	if (given.size > MAX_GIVEN) given.delete(given.values().next().value!)
-	givenMessages.set(delivery.login, given)
+	const given = givenMessages.get(delivery.givenId) ?? new Map<string, number>()
+	given.set(delivery.key, delivery.number)
+	if (given.size > MAX_GIVEN) given.delete(given.keys().next().value!)
+	givenMessages.set(delivery.givenId, given)
 }
 
-/** Call it when a listener fails after it had returned, so the message is asked for again */
-export const undoDelivery = (message: WAMessage) => {
+/** Call it when a listener fails after it had returned, so the message is asked for again and can go to the app then */
+export const undoDelivery = async (message: WAMessage) => {
 	const delivery = onTheirWay.get(message)
 	if (!delivery) return
 	onTheirWay.delete(message)
-	givenMessages.get(delivery.login)?.delete(delivery.key)
+	const given = givenMessages.get(delivery.givenId)
+	// the app can have got it from a newer socket since
+	if (given?.get(delivery.key) === delivery.number) given.delete(delivery.key)
+	await delivery.claims?.del(delivery.key)
 }
 
 /** whether an earlier stanza claimed the message, or the app got it from an older socket */
@@ -88,7 +111,7 @@ export const isInboundMessageClaimed = async (
 	creds: AuthenticationCreds
 ) => {
 	const key = claimKey(message, creds.me?.id)
-	return !!givenMessages.get(loginId(creds))?.has(key) || !!(await processedMessageCache.get<boolean>(key))
+	return !!givenMessages.get(givenId(message, creds))?.has(key) || !!(await processedMessageCache.get<boolean>(key))
 }
 
 /** claim the (msgId, chat, sender) of a message, a CIPHERTEXT stub stays unclaimed so its resent copy goes through */

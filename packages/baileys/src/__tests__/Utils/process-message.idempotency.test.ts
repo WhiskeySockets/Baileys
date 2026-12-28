@@ -15,11 +15,14 @@ import NodeCache from '@cacheable/node-cache'
 import { jest } from '@jest/globals'
 import { EventEmitter } from 'events'
 import P from 'pino'
+import { proto } from 'protococktail'
 import type { AuthenticationCreds, BaileysEventEmitter, CacheStore, WAMessage } from '../../Types'
 import { WAMessageStubType } from '../../Types'
 import { initAuthCreds } from '../../Utils/auth-utils'
-import { claimInboundMessage } from '../../Utils/message-claim'
+import { makeEventBuffer } from '../../Utils/event-buffer'
+import { claimInboundMessage, isInboundMessageClaimed } from '../../Utils/message-claim'
 import processMessage from '../../Utils/process-message'
+import { TtlCache } from '../../Utils/ttl-cache'
 
 const silent = P({ level: 'silent' })
 
@@ -100,6 +103,38 @@ describe('processMessage — idempotency guard (M8)', () => {
 		// surface as additional events. Asserting only the cache flag
 		// would pass even if the second pass fell through and re-emitted.
 		expect(emittedAll.length).toBe(emitsAfterFirst)
+	})
+
+	it('knows a group message that the phone sent, when the server sends the unreadable one again', async () => {
+		const { ctx } = makeContext()
+		const ev = makeEventBuffer(silent)
+		const got: WAMessage[] = []
+		ev.on('messages.upsert', ({ messages }) => void got.push(...messages))
+		const key = { remoteJid: '120363000000000000@g.us', fromMe: false, id: 'LOST', participant: '9990002@lid' }
+		const info = { key, message: { conversation: 'hello' }, messageTimestamp: 1675888000 }
+		const response = {
+			key: { remoteJid: 'me@s.whatsapp.net', fromMe: true, id: 'ANSWER' },
+			message: {
+				protocolMessage: {
+					type: proto.Message.ProtocolMessage.Type.PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE,
+					peerDataOperationRequestResponseMessage: {
+						stanzaId: 'REQUEST',
+						peerDataOperationResult: [
+							{
+								placeholderMessageResendResponse: {
+									webMessageInfoBytes: proto.WebMessageInfo.encode(info).finish()
+								}
+							}
+						]
+					}
+				}
+			}
+		} as WAMessage
+
+		await processMessage(response, { ...ctx, ev } as unknown as Parameters<typeof processMessage>[1])
+		expect(got.map(({ key }) => key.id)).toEqual(['LOST'])
+		const unreadable = { key, messageStubType: WAMessageStubType.CIPHERTEXT } as WAMessage
+		expect(await isInboundMessageClaimed(unreadable, new TtlCache<boolean>({ stdTTL: 600 }), ctx.creds)).toBe(true)
 	})
 
 	it('different (msgId, sender) pairs are independent', async () => {

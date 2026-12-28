@@ -43,7 +43,7 @@ import { downloadAndProcessHistorySyncNotification } from './history'
 import type { ILogger } from './logger'
 import { publishHistoryMemberLabels, publishMemberLabel, rememberMemberLabel } from './member-label'
 import { decryptMessageAddon, getMessageAddonKind, makeAddonParentLookup, SECRET_ENC_TYPE } from './message-addon'
-import { claimInboundMessage } from './message-claim'
+import { claimInboundMessage, noteDelivery, startDelivery } from './message-claim'
 import { messageSecretCrypto } from './message-secret-crypto'
 import type { MessageSecretStore } from './message-secret-store'
 import { buildMergedTcTokenIndexWrite, resolveTcTokenJid } from './tc-token-utils'
@@ -1070,11 +1070,14 @@ const processMessage = async (
 
 								messageSecretStore?.rememberMessages([finalMsg])
 
+								// the server can send the unreadable one again
+								startDelivery(finalMsg, creds)
 								ev.emit('messages.upsert', {
 									messages: [finalMsg],
 									type: 'notify',
 									requestId: response.stanzaId!
 								})
+								noteDelivery(finalMsg, 'isDone')
 								// the phone hands over a tag or theme change like any message, but it did not pass the switch below
 								emitMemberTag(finalMsg, ev)
 								emitChatTheme(finalMsg, ev, meId)
