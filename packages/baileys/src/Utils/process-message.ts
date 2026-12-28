@@ -38,7 +38,6 @@ import {
 } from '../WABinary'
 import { newestAppStateSyncKeyId, storeAppStateSyncKey } from './app-state'
 import { getChatThemeChange } from './chat-theme'
-import { emitMessages } from './flush-events'
 import { toNumber } from './generics'
 import { downloadAndProcessHistorySyncNotification } from './history'
 import type { ILogger } from './logger'
@@ -559,7 +558,7 @@ async function processMessageAddon(
 			const comment = { ...message, message: result.message, commentMetadata: { commentParentKey: result.targetKey } }
 			// a comment's own secret is inside the encrypted payload, so the envelope did not carry it
 			messageSecretStore?.rememberMessages([comment])
-			emitMessages(ev, { messages: [comment], type: upsertType ?? 'notify' })
+			ev.emit('messages.upsert', { messages: [comment], type: upsertType ?? 'notify' })
 			break
 		}
 
@@ -1071,7 +1070,11 @@ const processMessage = async (
 
 								messageSecretStore?.rememberMessages([finalMsg])
 
-								emitMessages(ev, { messages: [finalMsg], type: 'notify', requestId: response.stanzaId! })
+								ev.emit('messages.upsert', {
+									messages: [finalMsg],
+									type: 'notify',
+									requestId: response.stanzaId!
+								})
 								// the phone hands over a tag or theme change like any message, but it did not pass the switch below
 								emitMemberTag(finalMsg, ev)
 								emitChatTheme(finalMsg, ev, meId)
