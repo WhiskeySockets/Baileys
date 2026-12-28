@@ -24,6 +24,7 @@ import {
 	decodeCreds,
 	deleteDevice,
 	encodeCreds,
+	hasDevice,
 	isPaired,
 	type SavedCreds,
 	saveDevice,
@@ -60,6 +61,8 @@ type Handle = {
 	owner?: KeyOwner
 	layout: LidLayout
 	isReadOnly: boolean
+	/** The private identity key as it was read, which tells a device from a later one with the same JID. */
+	identity: Buffer
 	claim: Claim
 	closed?: Error
 	/** Credentials that are being saved, also while that waits for the database to come back. */
@@ -425,7 +428,17 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 				// or whoever takes the account over. Then only a version with the hashes of another one would be wrong. It is
 				// seldom read, while a snapshot for each message would cost two more round trips.
 				const needsSnapshot = handle.isReadOnly || type === 'app-state-sync-version'
-				return needsSnapshot ? db.snapshot(sql => work(sql, owner)) : db.autocommit(sql => work(sql, owner))
+				if (!needsSnapshot) return db.autocommit(sql => work(sql, owner))
+				return db.snapshot(async sql => {
+					// nobody tells a reader that the account was taken over, so it has to look
+					if (handle.isReadOnly && !(await hasDevice(sql, owner.jid, handle.identity))) {
+						const error = replacedError('The device of this account was linked again, or deleted')
+						refuse(handle, error)
+						throw error
+					}
+
+					return work(sql, owner)
+				})
 			})
 		}
 
@@ -722,6 +735,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 						...(sqliteQueue ?? makeQueue(db)),
 						token: token ?? '',
 						isReadOnly: readOnly,
+						identity: Buffer.from(loaded!.creds.signedIdentityKey.private),
 						credsSaves: new Set(),
 						claim: { mustReset: false }
 					}

@@ -482,6 +482,42 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		expect(await store.listAccounts()).toEqual([])
 	})
 
+	it.each(['deleted', 'linked again under the same JID'])('can only be read until the device is %s', async change => {
+		const store = await open()
+		const { state } = await openPaired(store)
+		await devices(state.keys)
+		const { keys } = (await (await open()).account('alice', { readOnly: true })).state
+		expect(await keys.get('device-list', ['1'])).toEqual({ '1': ['0'] })
+		await store.deleteAccount('alice')
+		if (change !== 'deleted') {
+			const next = await openPaired(store)
+			await devices(next.state.keys)
+			expect(await next.state.keys.get('device-list', ['1'])).toEqual({ '1': ['0'] })
+		}
+
+		await expect(keys.get('device-list', ['1'])).rejects.toMatchObject(REPLACED)
+		await expect(keys.get('session', ['1.0'])).rejects.toMatchObject(REPLACED)
+		await expect(keys.list!('device-list')[Symbol.asyncIterator]().next()).rejects.toMatchObject(REPLACED)
+	})
+
+	it('cost one more query per read only if they are opened to read', async () => {
+		const queries: string[] = []
+		const store = await openWithHook((sql, when) => {
+			if (when === 'before' && sql.startsWith('SELECT')) queries.push(sql)
+		})
+		const { state } = await openPaired(store)
+		await devices(state.keys)
+		const copy = await store.account('alice', { readOnly: true })
+		const count = async (keys: SignalKeyStore) => {
+			queries.length = 0
+			await keys.get('device-list', ['1'])
+			return queries.length
+		}
+
+		expect(await count(state.keys)).toBe(1)
+		expect(await count(copy.state.keys)).toBe(2)
+	})
+
 	it('are read as they were at one moment', async () => {
 		if (current.database.dialect !== 'postgres') return
 		const owner = await openPaired(await open())

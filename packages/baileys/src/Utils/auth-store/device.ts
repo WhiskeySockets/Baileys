@@ -175,6 +175,12 @@ const deviceRow = (creds: AuthenticationCreds): DeviceRow => {
 	return { jid: creds.me!.id, identity, values }
 }
 
+/** Whether the database still has this device, and not one that the phone linked later under the same JID. */
+export const hasDevice = async (sql: Sql, jid: string, identity: Buffer) => {
+	const [device] = await sql.all('SELECT identity_key FROM whatsmeow_device WHERE jid = ?', [jid])
+	return !!device && bytesOf(device.identity_key).equals(identity)
+}
+
 /** Adds a device. Unlike `saveDevice` this fails if there is one with the JID, also if another process was faster. */
 export const addDevice = (sql: Sql, { jid, values }: DeviceRow) =>
 	sql.insert('whatsmeow_device', ['jid', ...COLUMNS], [[jid, ...values]], '')
