@@ -180,10 +180,10 @@ export function makeLibSignalRepository(
 	)
 	const layout = auth.keys.lidLayout
 	// Bound delegate so repository methods can pre-resolve before acquiring locks.
-	const resolveLIDSignalAddress = async (id: string) => {
+	const resolveLIDSignalAddress = async (id: string, checkConnection?: () => void) => {
 		for (let round = 0; round < MAX_ROUNDS; round++) {
 			const resolved = await resolveSignalAddressId(id, lidMapping)
-			if (!layout?.sessions.size || (await moveToLid(layout, id, resolved))) return resolved
+			if (!layout?.sessions.size || (await moveToLid(layout, id, resolved, checkConnection))) return resolved
 		}
 
 		throw changingLidError()
@@ -310,7 +310,7 @@ export function makeLibSignalRepository(
 	 *
 	 * @returns false if the phone number has another LID by now
 	 */
-	const moveToLid = async ({ sessions }: LidLayout, id: string, resolved: string) => {
+	const moveToLid = async ({ sessions }: LidLayout, id: string, resolved: string, checkConnection?: () => void) => {
 		const address = parseAddress(resolved)
 		const lidUser = lidUserOf(address)
 		if (!lidUser) return true
@@ -320,7 +320,9 @@ export function makeLibSignalRepository(
 				? jidDecode((await lidMapping.getPNForLID(`${lidUser}@lid`)) ?? undefined)?.user
 				: userOf(parseAddress(id))
 		const device = String(address.deviceId)
-		return !pn || !sessions.get(pn)?.has(device) || !!(await moveSessions(pn, lidUser, [device]))
+		return (
+			!pn || !sessions.get(pn)?.has(device) || !!(await moveSessions(pn, lidUser, [device], false, checkConnection))
+		)
 	}
 
 	/**
@@ -338,9 +340,16 @@ export function makeLibSignalRepository(
 	 * Moves the sessions of devices to the LID, under the locks of all names they can have.
 	 *
 	 * @param onlyNew - leave those alone that have a session under the LID too
+	 * @param checkConnection - throws if nobody waits for the move any more
 	 * @returns undefined if the phone number has another LID by now
 	 */
-	const moveSessions = async (pnUser: string, lidUser: string, devices: Iterable<string>, onlyNew = false) => {
+	const moveSessions = async (
+		pnUser: string,
+		lidUser: string,
+		devices: Iterable<string>,
+		onlyNew = false,
+		checkConnection?: () => void
+	) => {
 		const sessionIds: string[] = []
 		const routes: { plain: string; hosted?: string; target: string; device: string }[] = []
 		for (const device of devices) {
@@ -369,6 +378,7 @@ export function makeLibSignalRepository(
 		for (const id of identityIds) records.push({ type: 'identity-key', id })
 		const result = await parsedKeys.transactWith({ records }, async () => {
 			if (layout && !(await isCurrentPair(pnUser, lidUser))) return undefined
+			checkConnection?.()
 			const sessions = await parsedKeys.get('session', sessionIds)
 			const identities = identityIds.length ? await parsedKeys.get('identity-key', identityIds) : {}
 			const updates: NonNullable<SignalDataSet['session']> = {}
@@ -899,14 +909,26 @@ export function makeLibSignalRepository(
 	const moveAllToLid = async ({ sessions }: LidLayout, ids: (string | undefined)[], checkConnection: () => void) => {
 		const lids = ids.flatMap(id => (id && lidUserOf(parseAddress(id)) ? [id] : []))
 		const jidOf = (id: string) => jidEncode(userOf(parseAddress(id)), 'lid')
-		const pairs = await lidMapping.getPNsForLIDs(lids.map(jidOf)).catch(() => null)
+		const jids = [...new Set(lids.map(jidOf))]
+		const pairs = await lidMapping.getPNsForLIDs(jids).catch(async () => {
+			// what can't be read together is read one by one
+			const found: LIDMapping[] = []
+			for (const jid of jids) {
+				checkConnection()
+				found.push(...((await lidMapping.getPNsForLIDs([jid]).catch(() => null)) ?? []))
+			}
+
+			return found
+		})
 		const pns = new Map(pairs?.map(({ lid, pn }) => [lid, jidDecode(pn)!.user]))
 		for (const id of lids) {
 			const pn = pns.get(jidOf(id))
 			if (!pn || !sessions.get(pn)?.has(String(parseAddress(id).deviceId))) continue
 			checkConnection()
 			// if it fails, only this device has no session under the LID yet
-			await resolveLIDSignalAddress(id).catch(err => logger.debug({ err }, 'could not move a session to the LID'))
+			await resolveLIDSignalAddress(id, checkConnection).catch(err =>
+				logger.debug({ err }, 'could not move a session to the LID')
+			)
 		}
 	}
 

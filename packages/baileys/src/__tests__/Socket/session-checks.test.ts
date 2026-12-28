@@ -479,6 +479,56 @@ describe('the check for sessions before a message', () => {
 		expect(reads).toEqual([])
 	})
 
+	/** a database where the sessions of some people are still under their number, although their LID is known */
+	const sessionsUnderNumbers = (people: number[]) => {
+		const numbers = people.map(person => pnOf(person).split('@')[0]!)
+		const pairs = people.flatMap((person, i): [string, string][] => [
+			[numbers[i]!, lidUserOf(person)],
+			[`${lidUserOf(person)}_reverse`, numbers[i]!]
+		])
+		return {
+			sessions: numbers.map(number => `${number}.0`),
+			lidLayout: { sessions: new Map(numbers.map(number => [number, new Set(['0'])])), senderKeys: new Set<string>() },
+			pairs: Object.fromEntries(pairs)
+		}
+	}
+
+	it('finds sessions under numbers in a database that refuses to read many LIDs at once', async () => {
+		const { pairs, ...stored } = sessionsUnderNumbers([1, 2, 3])
+		const { sock, rows, keysAskedFor, lidReads } = await start({
+			...stored,
+			onLidRead: ids => {
+				if (ids.length > 1) throw new Error('too many ids')
+			}
+		})
+		rows['lid-mapping'] = pairs
+		expect(await sock.assertSessions([lidOf(1), lidOf(2), lidOf(3)])).toBe(false)
+		expect(keysAskedFor).toEqual([])
+		expect(Object.keys(rows.session!).sort()).toEqual([rowOf(1), rowOf(2), rowOf(3)].sort())
+		expect(lidReads.filter(ids => ids.length > 1)).toHaveLength(1)
+	})
+
+	it('does not begin to move a session to the LID when the connection ends just before', async () => {
+		const { pairs, ...stored } = sessionsUnderNumbers([1])
+		let ended: Promise<unknown> | undefined
+		const { sock, rows, reads, saves } = await start({
+			...stored,
+			onLidRead: async ids => {
+				// the last look at the pair before the move
+				if (ids.some(id => id.endsWith('_reverse'))) return
+				ended ??= sock.end(undefined)
+				await pass(5)
+			}
+		})
+		rows['lid-mapping'] = pairs
+		await expect(sock.assertSessions([lidOf(1)])).rejects.toThrow('Connection Closed')
+		expect(ended).toBeDefined()
+		await ended
+		expect(reads).toEqual([])
+		expect(saves).not.toContain('session')
+		expect(Object.keys(rows.session!)).toEqual(stored.sessions)
+	})
+
 	it('does not look up LIDs again when the connection ends during the last read', async () => {
 		let ended: Promise<unknown> | undefined
 		const { sock, lidReads } = await start({
