@@ -1,6 +1,7 @@
 import type { AuthenticationCreds, CacheStore, WAMessage } from '../Types'
 import { WAMessageStubType } from '../Types'
 import { isJidGroup, jidNormalizedUser } from '../WABinary'
+import { makeBoundedLRU } from './bounded-lru'
 import { getKeyAuthor } from './generics'
 import { makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
@@ -66,6 +67,13 @@ type Delivery = {
 }
 let deliveries = 0
 
+/**
+ * The claimed messages that the app doesn't have yet, by login and key. The oldest leave when there are too many, and
+ * count as given then
+ */
+const undelivered = makeBoundedLRU<string, true>(1024)
+const undeliveredId = (givenId: string, key: string) => `${givenId}:${key}`
+
 /** Group messages on their way to the app. It has one when its listeners are done and the work on it succeeded */
 const onTheirWay = new WeakMap<WAMessage, Delivery>()
 
@@ -77,7 +85,9 @@ export const startDelivery = (
 ) => {
 	if (!message.key.participant) return
 	const key = claim?.key ?? claimKey(message, creds.me?.id)
-	onTheirWay.set(message, { number: ++deliveries, givenId: givenId(message, creds), key, claims: claim?.cache })
+	const id = givenId(message, creds)
+	onTheirWay.set(message, { number: ++deliveries, givenId: id, key, claims: claim?.cache })
+	if (claim) undelivered.set(undeliveredId(id, key), true)
 }
 
 /** Does nothing for a message without {@link startDelivery} */
@@ -87,6 +97,7 @@ export const noteDelivery = (message: WAMessage, step: 'isHeard' | 'isDone') => 
 	delivery[step] = true
 	if (!delivery.isHeard || !delivery.isDone) return
 
+	undelivered.delete(undeliveredId(delivery.givenId, delivery.key))
 	const given = givenMessages.get(delivery.givenId) ?? new Map<string, number>()
 	given.set(delivery.key, delivery.number)
 	if (given.size > MAX_GIVEN) given.delete(given.keys().next().value!)
@@ -104,14 +115,18 @@ export const undoDelivery = async (message: WAMessage) => {
 	await delivery.claims?.del(delivery.key)
 }
 
-/** whether an earlier stanza claimed the message, or the app got it from an older socket */
+/** whether the app got the message from an earlier stanza, also from an older socket */
 export const isInboundMessageClaimed = async (
 	message: WAMessage,
 	processedMessageCache: CacheStore,
 	creds: AuthenticationCreds
 ) => {
 	const key = claimKey(message, creds.me?.id)
-	return !!givenMessages.get(givenId(message, creds))?.has(key) || !!(await processedMessageCache.get<boolean>(key))
+	const id = givenId(message, creds)
+	if (givenMessages.get(id)?.has(key)) return true
+	// a handler of the app can still fail, and then the message has to come again
+	if (undelivered.has(undeliveredId(id, key))) return false
+	return !!(await processedMessageCache.get<boolean>(key))
 }
 
 /** claim the (msgId, chat, sender) of a message, a CIPHERTEXT stub stays unclaimed so its resent copy goes through */

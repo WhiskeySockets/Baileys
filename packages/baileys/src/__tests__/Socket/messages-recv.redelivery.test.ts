@@ -309,6 +309,32 @@ describe('a redelivered message stanza', () => {
 			}
 		)
 
+		it('asks for it again while the handler of the app is not done, and only acknowledges it afterwards', async () => {
+			const { sock, ws, answers, upserts, teardown } = await setup()
+			let finish!: () => void
+			const isDone = new Promise<void>(resolve => (finish = resolve))
+			try {
+				sock.signalRepository.decryptGroupMessage = async () => Buffer.concat([text, Buffer.from([1])])
+				sock.ev.process(async events => void (events['messages.upsert'] && (await isDone)))
+				ws.emit('CB:message', groupStanza(SENDER))
+				await waitFor(async () => (await upserts()).length === 1)
+				sock.signalRepository.decryptGroupMessage = async () => {
+					throw new Error(MISSING_KEYS_ERROR_TEXT)
+				}
+
+				ws.emit('CB:message', groupStanza(SENDER))
+				await waitFor(async () => (await answers()).length === 2)
+				expect((await answers())[1]).toBe('receipt retry')
+				finish()
+				await new Promise(resolve => setImmediate(resolve))
+				ws.emit('CB:message', groupStanza(SENDER))
+				await waitFor(async () => (await answers()).length === 3)
+				expect((await answers())[2]).toMatch(/^ack/)
+			} finally {
+				await teardown()
+			}
+		})
+
 		it('asks for it again when the handler of the app failed, and then gives it to the app', async () => {
 			const { sock, ws, answers, teardown } = await setup()
 			const got: string[] = []
