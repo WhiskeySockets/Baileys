@@ -1,0 +1,315 @@
+---
+title: "Group calls and links"
+description: "Participants, call links and the waiting room."
+---
+
+Guides: [Group calls and call links](/calls/group-calls)
+
+## Types
+
+### CallMedia
+
+Media of a call link, a group call or a waiting room.
+
+```ts
+type CallMedia = 'audio' | 'video'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/wire.ts#L7)</div>
+
+### CallLink
+
+A reusable call link.
+
+<ResponseField name="token" type="string" required>
+
+</ResponseField>
+
+<ResponseField name="media" type="CallMedia" required>
+
+</ResponseField>
+
+<ResponseField name="url" type="string" required>
+  `https://call.whatsapp.com/<media>/<token>`
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/wire.ts#L10)</div>
+
+### CallLinkPreview
+
+A call link looked up without joining it.
+
+<ResponseField name="token" type="string" required>
+
+</ResponseField>
+
+<ResponseField name="media" type="CallMedia" required>
+
+</ResponseField>
+
+<ResponseField name="creator" type="string" required>
+  The link creator's user jid.
+</ResponseField>
+
+<ResponseField name="creatorPn" type="string">
+
+</ResponseField>
+
+<ResponseField name="waitingRoomEnabled" type="boolean" required>
+  Joining puts you in a waiting room until an admin admits you.
+</ResponseField>
+
+<ResponseField name="isAdmin" type="boolean" required>
+  You are an admin of this link.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/wire.ts#L18)</div>
+
+### GroupCallDevice
+
+One device in a group call.
+
+<ResponseField name="jid" type="string" required>
+  The JID of the device
+</ResponseField>
+
+<ResponseField name="platform" type="string">
+  The platform WhatsApp reports for it
+</ResponseField>
+
+<ResponseField name="pid" type="number">
+  Relay participant id.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/wire.ts#L30)</div>
+
+### GroupCallParticipant
+
+One user in a group call's roster.
+
+<ResponseField name="jid" type="string" required>
+  User jid.
+</ResponseField>
+
+<ResponseField name="state" type="string">
+  `connected` for someone in the call; other values (`invited`, `ringing`, ...) as WhatsApp sends them.
+</ResponseField>
+
+<ResponseField name="type" type="string">
+
+</ResponseField>
+
+<ResponseField name="error" type="number">
+  WhatsApp's error code for this entry, when it could not be reached.
+</ResponseField>
+
+<ResponseField name="devices" type="GroupCallDevice[]" required>
+
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/wire.ts#L38)</div>
+
+### GroupCallRoster
+
+One authoritative, transaction-ordered group call roster.
+
+<ResponseField name="callId" type="string" required>
+
+</ResponseField>
+
+<ResponseField name="callCreator" type="string" required>
+
+</ResponseField>
+
+<ResponseField name="groupJid" type="string">
+  The WhatsApp group the call belongs to, if any.
+</ResponseField>
+
+<ResponseField name="transactionId" type="number" required>
+
+</ResponseField>
+
+<ResponseField name="media" type="string" required>
+
+</ResponseField>
+
+<ResponseField name="connectedLimit" type="number" required>
+
+</ResponseField>
+
+<ResponseField name="joinable" type="boolean" required>
+
+</ResponseField>
+
+<ResponseField name="avUpgradable" type="boolean" required>
+
+</ResponseField>
+
+<ResponseField name="participants" type="GroupCallParticipant[]" required>
+
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/wire.ts#L50)</div>
+
+### WaitingRoomUser
+
+Someone who waits to be let in.
+
+```ts
+type WaitingRoomUser = { jid: string; pn?: string; state: string }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/wire.ts#L63)</div>
+
+### WaitingRoom
+
+Who waits to be admitted to a call-link call.
+
+<ResponseField name="callId" type="string" required>
+
+</ResponseField>
+
+<ResponseField name="callCreator" type="string" required>
+
+</ResponseField>
+
+<ResponseField name="linkToken" type="string" required>
+
+</ResponseField>
+
+<ResponseField name="media" type="CallMedia" required>
+
+</ResponseField>
+
+<ResponseField name="enabled" type="boolean" required>
+  Joining needs approval.
+</ResponseField>
+
+<ResponseField name="isAdmin" type="boolean" required>
+  You may admit and deny.
+</ResponseField>
+
+<ResponseField name="transactionId" type="number">
+
+</ResponseField>
+
+<ResponseField name="users" type="WaitingRoomUser[]" required>
+
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/wire.ts#L70)</div>
+
+### ScreenShareState
+
+Whether someone started or stopped sharing their screen.
+
+```ts
+type ScreenShareState = 'started' | 'stopped'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/wire.ts#L83)</div>
+
+### GroupCallState
+
+Group, call-link and promoted calls: roster, waiting room, raised hands and screen shares.
+
+```ts
+type GroupCallState = {
+  snapshot: GroupCallRoster | null
+  waitingRoom: WaitingRoom | null
+  raisedHands: string[]
+  screenShares: {
+    participant: string
+    screenShareId?: number
+    state: ScreenShareState
+  }[]
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/wire.ts#L86)</div>
+
+### VideoState
+
+WhatsApp's in-call video state of one direction.
+
+```ts
+type VideoState =
+  | 'disabled'
+  | 'enabled'
+  | 'paused'
+  | 'upgradeRequest'
+  | 'upgradeAccept'
+  | 'upgradeReject'
+  | 'stopped'
+  | 'upgradeRejectByTimeout'
+  | 'upgradeCancel'
+  | 'upgradeCancelByTimeout'
+  | 'unknownPeer'
+  | 'error'
+  | 'unknown'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/wire.ts#L94)</div>
+
+### CallEngineEvent
+
+Events of one call, as the engine reports them. Every one is also emitted as `debug`.
+
+```ts expandable
+type CallEngineEvent =
+  | {
+      type:
+        | 'relayAllocated'
+        | 'mediaConnected'
+        | 'relayAllocateTimedOut'
+        | 'relayReconnectTimedOut'
+    }
+  | { code: number; type: 'relayAllocateFailed' }
+  | { reason: string; type: 'mediaSetupFailed' }
+  | { detail?: string; reason: string; type: 'closed' }
+  | {
+      callCreator: string
+      orientation?: number
+      source: string
+      state: VideoState
+      type: 'peerVideoStateChanged'
+      upgradeRequest: boolean
+    }
+  | { type: 'videoKeyframeNeeded' | 'waitingRoomHeartbeatFailed' | 'groupRekeyFailed' }
+  | { type: 'groupUpdated'; update: GroupCallRoster }
+  | { room: WaitingRoom; type: 'waitingRoomUpdated' }
+  | {
+      control: 'update' | 'epoch' | 'reaction' | 'unknown'
+      type: 'groupControlRejected'
+    }
+  | { participant: string; raised: boolean; type: 'handRaised' }
+  | {
+      participant: string
+      screenShareId?: number
+      state: ScreenShareState
+      type: 'screenShareChanged'
+    }
+  | {
+      device: string
+      emoji?: string
+      participant: string
+      pid?: number
+      removed: boolean
+      type: 'reaction'
+    }
+  | {
+      framesProduced: number
+      reason: string
+      rtpReceived: number
+      silentForMs: number
+      type: 'audioSilent'
+    }
+  | { silentForMs: number; type: 'audioStalled' }
+  | { type: string; [key: string]: unknown }
+```
+
+<ResponseField name="upgradeRequest" type="boolean">
+  The peer asks to upgrade the call to video; answer with `call.acceptVideo()`.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/wire.ts#L174)</div>

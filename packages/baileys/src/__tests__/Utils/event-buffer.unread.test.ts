@@ -216,25 +216,33 @@ describe('the unread count of a chat in one flush', () => {
 	})
 })
 
-it('sends the rest of the buffer also when a listener fails on a read, and reports the error', () => {
-	const ev = makeEventBuffer(P({ level: 'silent' }))
-	const seen: string[] = []
-	const error = new Error('listener failed')
-	ev.on('messaging-history.set', () => seen.push('history'))
-	ev.on('chats.upsert', () => seen.push('new chat'))
-	ev.on('messages.upsert', () => seen.push('message'))
-	ev.on('chats.clear', () => seen.push('clear'))
-	ev.on('chats.update', ([chat]) => {
-		seen.push(`unread ${chat?.unreadCount}`)
-		if (chat?.unreadCount === 0) throw error
-	})
-	ev.buffer()
-	ev.emit('messaging-history.set', { chats: [{ id: '1@s.whatsapp.net' }], contacts: [], messages: [] })
-	ev.emit('chats.upsert', [{ id: '2@s.whatsapp.net' }])
-	ev.emit('chats.update', [{ id: CHAT, unreadCount: 0 }])
-	ev.emit('messages.upsert', { messages: [{ key: keyOf('M0'), message: { conversation: 'text' } }], type: 'notify' })
-	ev.emit('chats.update', [{ id: CHAT, unreadCount: 1 }])
-	ev.emit('chats.clear', { id: CHAT, keepStarred: false, messageRange: {} })
-	expect(() => ev.flush()).toThrow(error)
-	expect(seen).toEqual(['unread 0', 'history', 'new chat', 'unread 1', 'message', 'clear'])
-})
+it.each(['before', 'after'])(
+	'sends the rest of the buffer also when listeners fail on a read %s a new message, and reports the first error',
+	order => {
+		const ev = makeEventBuffer(P({ level: 'silent' }))
+		const seen: string[] = []
+		const error = new Error('first')
+		ev.on('messaging-history.set', () => seen.push('history'))
+		ev.on('chats.upsert', () => seen.push('new chat'))
+		ev.on('messages.upsert', () => seen.push('message'))
+		ev.on('chats.clear', () => seen.push('clear'))
+		ev.on('chats.update', ([chat]) => {
+			seen.push(`unread ${chat?.unreadCount}`)
+			throw chat?.unreadCount === 0 ? error : new Error('second')
+		})
+		ev.buffer()
+		ev.emit('messaging-history.set', { chats: [{ id: '1@s.whatsapp.net' }], contacts: [], messages: [] })
+		ev.emit('chats.upsert', [{ id: '2@s.whatsapp.net' }])
+		if (order === 'before') ev.emit('chats.update', [{ id: CHAT, unreadCount: 0 }])
+		ev.emit('messages.upsert', { messages: [{ key: keyOf('M0'), message: { conversation: 'text' } }], type: 'notify' })
+		ev.emit('chats.update', [{ id: CHAT, unreadCount: 1 }])
+		if (order === 'after') ev.emit('chats.update', [{ id: CHAT, unreadCount: 0 }])
+		ev.emit('chats.clear', { id: CHAT, keepStarred: false, messageRange: {} })
+		expect(() => ev.flush()).toThrow(error)
+		expect(seen).toEqual(
+			order === 'before'
+				? ['unread 0', 'history', 'new chat', 'unread 1', 'message', 'clear']
+				: ['history', 'new chat', 'unread 0', 'message', 'clear']
+		)
+	}
+)

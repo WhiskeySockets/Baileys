@@ -419,6 +419,23 @@ describe('autoConnect: false', () => {
 	})
 })
 
+it('says that the waiting messages are all there, also when a listener fails on them', async () => {
+	const { sock, ws, updates, teardown } = await setup()
+	try {
+		await tick()
+		const failing = jest.fn(() => {
+			throw new Error('listener failed')
+		})
+		sock.ev.on('chats.update', failing)
+		sock.ev.emit('chats.update', [{ id: '1@s.whatsapp.net', unreadCount: 1 }])
+		ws.emit('CB:ib,,offline', { tag: 'ib', attrs: {}, content: [{ tag: 'offline', attrs: { count: '1' } }] })
+		expect(failing).toHaveBeenCalledTimes(1)
+		expect(updates.at(-1)).toEqual({ receivedPendingNotifications: true })
+	} finally {
+		await teardown()
+	}
+})
+
 describe('events buffered when the connection ends', () => {
 	const buffered = async (config: Parameters<typeof setup>[0], listener?: () => void) => {
 		const context = await setup(config)
