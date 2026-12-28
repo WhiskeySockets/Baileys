@@ -120,7 +120,7 @@ type Upsert = {
 	failure?: { error: unknown }
 }
 
-/** Saves some keys in one transaction. If one of them fails, the others are saved without it. */
+/** Saves some keys in one transaction. If the database refuses one of them, the others are saved without it. */
 const saveTogether = async (db: SqlDatabase, changes: Upsert[]) => {
 	const first = changes[0]!
 	if (changes.length === 1) {
@@ -138,16 +138,21 @@ const saveTogether = async (db: SqlDatabase, changes: Upsert[]) => {
 			}
 		})
 	} catch (error) {
-		// after a statement failed nothing is saved, but after a COMMIT without an answer nobody knows
-		if (!executing) throw error
+		// After a statement failed nothing is saved, but after a COMMIT without an answer nobody knows. And if the database
+		// is locked or away, each one would wait for it again.
+		if (!executing || !db.isRefusal(error)) throw error
 		executing.failure = { error }
+		let failure: Upsert['failure']
 		for (const change of changes) {
 			if (change === executing) continue
 			try {
-				change.saved = await db.autocommit(change.write)
+				if (!failure) change.saved = await db.autocommit(change.write)
 			} catch (error) {
 				change.failure = { error }
+				if (!db.isRefusal(error)) failure = change.failure
 			}
+
+			change.failure ??= failure
 		}
 	}
 }

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { openSqliteDatabase } from '../../../Utils/auth-store/database'
+import { openSqliteDatabase, type SqlValue } from '../../../Utils/auth-store/database'
 import { makeAuthStore } from '../../../Utils/auth-store/store'
 import { initAuthCreds } from '../../../Utils/auth-utils'
 import { Curve } from '../../../Utils/crypto'
@@ -108,6 +108,30 @@ describe.each(drivers)('a SQLite connection (%s)', driver => {
 		expect(error).toMatchObject({ message: expect.stringContaining('CHECK constraint failed') })
 		expect(settings()).toEqual({ synchronous, fullfsync })
 		await store.close()
+	})
+
+	it('says whether it refused a value or does not work', async () => {
+		const sqlite = openSqliteDatabase(db)
+		const errorOf = async (text: string, params: SqlValue[] = []) =>
+			sqlite
+				.autocommit(sql => sql.run(text, params))
+				.then(
+					() => undefined,
+					(error: unknown) => error
+				)
+		db.exec('CREATE TABLE numbers (id INTEGER PRIMARY KEY, small INTEGER NOT NULL CHECK (small < 10))')
+		expect(sqlite.isRefusal(await errorOf('INSERT INTO numbers VALUES (1, ?)', [11]))).toBe(true)
+		expect(sqlite.isRefusal(await errorOf('INSERT INTO numbers VALUES (1, ?)', [null]))).toBe(true)
+		expect(sqlite.isRefusal(await errorOf('INSERT INTO numbers VALUES (?, 1)', ['text']))).toBe(true)
+
+		const other = await openSqlite(join(dir, 'store.db'), driver)
+		other.exec('BEGIN IMMEDIATE')
+		db.exec('PRAGMA busy_timeout = 0')
+		const locked = await errorOf('INSERT INTO numbers VALUES (1, 1)')
+		expect(locked).toBeDefined()
+		expect(sqlite.isRefusal(locked)).toBe(false)
+		other.close()
+		await sqlite.close()
 	})
 
 	it('is closed when it cannot undo a failed change', async () => {

@@ -33,6 +33,8 @@ export interface SqlDatabase {
 	isTemporary?(error: unknown): boolean
 	/** Whether a change may have been saved although it gave this error. Never, if it's missing. */
 	isUnclear?(error: unknown): boolean
+	/** Whether the database works, and only refused the values it got. Then the same statement can succeed with others. */
+	isRefusal(error: unknown): boolean
 	close(): Promise<void>
 }
 
@@ -73,6 +75,17 @@ const inOrder = <T>(work: () => Promise<T>): Promise<T> => {
 	const result = lastWork.then(work)
 	lastWork = result.catch(() => {})
 	return result
+}
+
+/** The primary codes for values: too big, against a constraint, of a wrong type, or too many. */
+const SQLITE_REFUSALS = { SQLITE_TOOBIG: 18, SQLITE_CONSTRAINT: 19, SQLITE_MISMATCH: 20, SQLITE_RANGE: 25 }
+
+const isSqliteRefusal = (error: unknown) => {
+	// only `node:sqlite` has the number here, and the others have the name in `code`
+	const { errcode, code } = error as { errcode?: unknown; code?: unknown }
+	return Object.entries(SQLITE_REFUSALS).some(([name, number]) =>
+		typeof errcode === 'number' ? (errcode & 0xff) === number : String(code).startsWith(name)
+	)
 }
 
 export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
@@ -172,6 +185,7 @@ export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 				const run = () => runBetween('BEGIN IMMEDIATE', work)
 				return isDurable ? durably(run) : run()
 			}),
+		isRefusal: isSqliteRefusal,
 		close: () => inOrder(async () => close())
 	}
 }
@@ -196,6 +210,9 @@ const isTemporary = (error: unknown) => {
 
 /** Whether Postgres may have done the work all the same: only a code of its own says that it didn't. */
 const isUnclear = (error: unknown) => typeof (error as { code?: unknown }).code !== 'string' || isTemporary(error)
+
+/** Classes of errors about the values: their format, a constraint, or that they are too big. */
+const isPostgresRefusal = (error: unknown) => /^(22|23|54)...$/.test(String((error as { code?: unknown }).code))
 
 /** What Postgres answers to one of two transactions that wait for each other. */
 const DEADLOCK = '40P01'
@@ -290,6 +307,7 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger): SqlDa
 		},
 		isTemporary,
 		isUnclear,
+		isRefusal: isPostgresRefusal,
 		// the app made the pool and closes it
 		close: async () => void pool.removeListener?.('error', onIdleLost)
 	}

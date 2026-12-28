@@ -17,6 +17,7 @@ import {
 	fixtureRows,
 	insertFixture,
 	makeLosingPool,
+	refusal,
 	silent,
 	type TestDatabase,
 	upgradeInWhatsmeow
@@ -959,7 +960,7 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		let inserts = 0
 		const store = await openWithHook((sql, when) => {
 			if (when === 'before' && sql.startsWith('INSERT INTO whatsmeow_sessions') && ++inserts === 2) {
-				throw new Error('second session failed')
+				throw refusal(current.database.dialect)
 			}
 		})
 		const { state } = await openPaired(store)
@@ -968,6 +969,47 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 		const results = await Promise.allSettled(ids.map(id => state.keys.set({ session: { [id]: record } })))
 		expect(results.map(result => result.status)).toEqual(['fulfilled', 'rejected', 'fulfilled'])
 		expect(Object.keys(await state.keys.get('session', ids)).sort()).toEqual([ids[0], ids[2]])
+	})
+
+	it.each([
+		['the database is locked', 'BEGIN'],
+		['the connection is cut', 'INSERT INTO whatsmeow_sessions']
+	])('tries sessions that are saved together only once while %s', async (_, failing) => {
+		const isDown = failing === 'BEGIN' ? 'database is locked' : 'Connection terminated unexpectedly'
+		let attempts = 0
+		let isFailing = false
+		const store = await openWithHook((sql, when) => {
+			if (!isFailing || when !== 'before') return
+			// a statement of its own has no BEGIN
+			if (!sql.startsWith(failing) && !sql.startsWith('INSERT INTO')) return
+			attempts++
+			throw new Error(isDown)
+		})
+		const { state } = await openPaired(store)
+		const record = sessionFromGo(fixtureRows('whatsmeow_sessions')[0]!.session)
+		const ids = ['9222_1.7', '9333_1.8', '9444_1.9']
+		const save = () => Promise.allSettled(ids.map(id => state.keys.set({ session: { [id]: record } })))
+		isFailing = true
+		for (const result of await save()) expect(result).toMatchObject({ status: 'rejected', reason: { message: isDown } })
+		expect(attempts).toBe(1)
+		isFailing = false
+		for (const { status } of await save()) expect(status).toBe('fulfilled')
+	})
+
+	it('stops trying sessions one by one when the database goes away meanwhile', async () => {
+		let inserts = 0
+		const store = await openWithHook((sql, when) => {
+			if (when !== 'before' || !sql.startsWith('INSERT INTO whatsmeow_sessions')) return
+			inserts++
+			if (inserts === 1) throw refusal(current.database.dialect)
+			if (inserts === 3) throw new Error('Connection terminated unexpectedly')
+		})
+		const { state } = await openPaired(store)
+		const record = sessionFromGo(fixtureRows('whatsmeow_sessions')[0]!.session)
+		const ids = ['9222_1.7', '9333_1.8', '9444_1.9', '9555_1.1']
+		const results = await Promise.allSettled(ids.map(id => state.keys.set({ session: { [id]: record } })))
+		expect(results.map(({ status }) => status)).toEqual(['rejected', 'fulfilled', 'rejected', 'rejected'])
+		expect(inserts).toBe(3)
 	})
 
 	it('makes new group keys after a session could not be saved, even if it closes at once', async () => {

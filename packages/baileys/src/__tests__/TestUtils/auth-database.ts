@@ -95,6 +95,13 @@ const openPostgresWithHook = (pool: PostgresPool, onStatement: StatementHook, lo
 		logger
 	})
 
+/** What a database answers when it works but doesn't take a value. */
+export const refusal = (dialect: TestDatabase['dialect']) =>
+	Object.assign(
+		new Error('refused'),
+		dialect === 'sqlite' ? { code: 'SQLITE_CONSTRAINT_CHECK' } : { code: '23514', severity: 'ERROR' }
+	)
+
 /**
  * A pool for tests of `account()`: once `commitAfterMs` is set, the answer to the next COMMIT is missing. The COMMIT
  * itself runs after that time.
