@@ -659,8 +659,8 @@ describe('a request to the phone that is planned when the connection ends', () =
 		['came without its content', { ...textMessage('LOST'), content: [{ tag: 'unavailable', attrs: {} }] }]
 	]
 
-	const setupPhone = async () => {
-		const { sock, ws, seen, warnings, answersTo, teardown } = await setup({ autoConnect: false })
+	const setupPhone = async (config: Partial<UserFacingSocketConfig> = {}) => {
+		const { sock, ws, seen, warnings, answersTo, teardown } = await setup({ autoConnect: false, ...config })
 		sock.signalRepository.validateSession = async () => ({ exists: true })
 		sock.signalRepository.decryptMessage = async () => {
 			throw new Error('Bad MAC')
@@ -683,8 +683,8 @@ describe('a request to the phone that is planned when the connection ends', () =
 			requests: () => ws.sent.filter(({ tag, attrs }) => tag === 'message' && attrs.category === 'peer').length,
 			pass,
 			login,
-			receive: async (node: BinaryNode) => {
-				const t = `${Math.floor(Date.now() / 1000)}`
+			receive: async (node: BinaryNode, at = Date.now()) => {
+				const t = `${Math.floor(at / 1000)}`
 				const answers = answersTo(node.attrs.id!).length
 				ws.emit('CB:message', { ...node, attrs: { ...node.attrs, t } })
 				await pass(500)
@@ -753,6 +753,58 @@ describe('a request to the phone that is planned when the connection ends', () =
 			await connect()
 			await pass(6_000)
 			expect(encrypted()).toBe(0)
+		} finally {
+			await teardown()
+		}
+	})
+
+	it.each(kinds)('uses no key when it ends while the request is made, for a message that %s', async (_, node) => {
+		let goOn: (() => void) | undefined
+		const { encrypted, requests, pass, login, receive, drop, connect, teardown } = await setupPhone({
+			async patchMessageBeforeSending(message) {
+				if (!goOn) await new Promise<void>(resolve => (goOn = resolve))
+				return message
+			}
+		})
+		try {
+			await receive(node)
+			await pass(6_000)
+			expect(goOn).toBeDefined()
+			await drop()
+			goOn!()
+			await pass(100)
+			expect([encrypted(), requests()]).toEqual([0, 0])
+
+			await connect()
+			login()
+			await receive(node)
+			await pass(6_000)
+			expect([encrypted(), requests()]).toEqual([1, 1])
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('is still made later when the message was too old for it in between', async () => {
+		const { sock, encrypted, pass, login, receive, drop, connect, teardown } = await setupPhone()
+		const node = textMessage('LOST')
+		const now = Date.now()
+		try {
+			await receive(node)
+			await drop()
+			await pass(6_000)
+			await connect()
+			login()
+
+			const limit = sock.serverProps.placeholderMessageResendMaxDays
+			sock.serverProps.placeholderMessageResendMaxDays = 0
+			await receive(node, now - 60_000)
+			await pass(6_000)
+			expect(encrypted()).toBe(0)
+			sock.serverProps.placeholderMessageResendMaxDays = limit
+			await receive(node, now - 60_000)
+			await pass(6_000)
+			expect(encrypted()).toBe(1)
 		} finally {
 			await teardown()
 		}

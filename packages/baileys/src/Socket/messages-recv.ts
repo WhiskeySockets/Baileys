@@ -243,7 +243,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const newsletterServerIds = makeBoundedLRU<string, string>(1024)
 	/** Normalized recipient user JIDs per sent group/status/reaction message, used to authorize retry receipts. */
 	const sentMessageRecipients = makeBoundedLRU<string, Set<string>>(1024)
-	const sock = makeMessagesSocket(config, pendingMessageAcks, newsletterServerIds, sentMessageRecipients)
+	// not part of the socket an app gets
+	const { assertLoggedIn, ...sock } = makeMessagesSocket(
+		config,
+		pendingMessageAcks,
+		newsletterServerIds,
+		sentMessageRecipients
+	)
 	const {
 		userDevicesCache,
 		devicesMutex,
@@ -502,14 +508,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const pendingPlaceholderResends = new Map<string, symbol>()
 	/** ids that the phone was not asked for, as there was no connection. A later one asks if it can't read them either */
 	const skippedPlaceholderResends = makeBoundedLRU<string, true>(1024)
-	/** From the end of a connection until the next one has logged in, no message can be sent */
-	let isLoginOver = false
-	registerConnectionEndHandler(() => {
-		isLoginOver = true
-	})
-	ws.on('CB:success', () => {
-		isLoginOver = false
-	})
 	const isConnectionClosed = (error: unknown) => isBoom(error, DisconnectReason.connectionClosed)
 	/**
 	 * ids this socket already asked the phone for, so they are only requested automatically once
@@ -777,12 +775,19 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return 'RESOLVED'
 		}
 
-		// The request would fail only after it has used a key of the session with the phone, which another process with this
-		// login can use by now
-		if (!ws.isOpen || isLoginOver) {
-			cancelPlaceholderResend(resendId)
-			skippedPlaceholderResends.set(resendId, true)
-			throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
+		const skipIfClosed = (error: unknown) => {
+			if (isConnectionClosed(error)) {
+				cancelPlaceholderResend(resendId)
+				skippedPlaceholderResends.set(resendId, true)
+			}
+
+			throw error
+		}
+
+		try {
+			assertLoggedIn()
+		} catch (error) {
+			skipIfClosed(error)
 		}
 
 		// WA Web names the author by user, never by device, and leaves them out of our own messages
@@ -812,7 +817,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 		}, 8_000)
 
-		const requestId = await sendPeerDataOperationMessage(pdoMessage)
+		const requestId = await sendPeerDataOperationMessage(pdoMessage).catch(skipIfClosed)
 		requestedPlaceholderResends.set(resendId, true)
 		return requestId
 	}
@@ -1723,11 +1728,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const requestFromPhoneOnFirstAttempt = async (isFirstAttempt: boolean) => {
 			if (
 				autoPlaceholderResendEnabled &&
-				(isFirstAttempt || skippedPlaceholderResends.delete(msgId)) &&
+				(isFirstAttempt || skippedPlaceholderResends.has(msgId)) &&
 				!requestedPlaceholderResends.has(msgId) &&
 				!isExcludedPlaceholderNode(node) &&
 				!isPlaceholderTooOld(fullMessage.messageTimestamp)
 			) {
+				skippedPlaceholderResends.delete(msgId)
 				// Use new retry manager for phone requests if available
 				if (messageRetryManager) {
 					// Schedule phone request with delay (like whatsmeow)
