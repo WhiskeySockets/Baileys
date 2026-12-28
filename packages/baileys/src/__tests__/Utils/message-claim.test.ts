@@ -1,3 +1,5 @@
+import { setFlagsFromString } from 'v8'
+import { runInNewContext } from 'vm'
 import type { AuthenticationCreds, WAMessage } from '../../Types'
 import { initAuthCreds } from '../../Utils/auth-utils'
 import { makeEventBuffer } from '../../Utils/event-buffer'
@@ -11,6 +13,9 @@ import {
 	undoDelivery
 } from '../../Utils/message-claim'
 import { TtlCache } from '../../Utils/ttl-cache'
+
+setFlagsFromString('--expose-gc')
+const collectGarbage = runInNewContext('gc') as () => void
 
 const GROUP = '120363000000000000@g.us'
 const CONTACT = '100000000000000@lid'
@@ -138,6 +143,57 @@ describe('a copy of a group message that comes while the app still has to get th
 				isFailing ? { duplicate: false, key } : { duplicate: true }
 			)
 		}
+	})
+
+	it('is dropped if the app has put the message in again itself after the failure', async () => {
+		const creds = makeCreds()
+		const cache = makeCache()
+		const message = makeMessage('ONE')
+		const { key } = await claimInboundMessage(message, cache, creds.me?.id)
+		startDelivery(message, creds, { key: key!, cache })
+		await undoDelivery(message)
+		// as `upsertMessage` does it
+		await claimInboundMessage(makeMessage('ONE'), cache, creds.me?.id)
+
+		let rounds = 0
+		const receive = async () => {
+			if (++rounds > 10) return
+			const { duplicate } = await claimInboundMessage(makeMessage('ONE'), cache, creds.me?.id)
+			if (duplicate) keepCopy(makeMessage('ONE'), creds, receive)
+		}
+
+		await receive()
+		await new Promise(resolve => setImmediate(resolve))
+		expect(rounds).toBe(2)
+	})
+
+	it.each(['is done', 'failed'])('is let go when the first one %s, also while the app keeps that', async result => {
+		const creds = makeCreds()
+		const cache = makeCache()
+		const message = makeMessage('ONE')
+		const { key } = await claimInboundMessage(message, cache, creds.me?.id)
+		startDelivery(message, creds, { key: key!, cache })
+		const keep = () => {
+			const copy = makeMessage('ONE')
+			keepCopy(copy, creds, () => copy.key)
+			return new WeakRef(copy)
+		}
+
+		const copy = keep()
+		if (result === 'failed') {
+			await undoDelivery(message)
+		} else {
+			noteDelivery(message, 'isHeard')
+			noteDelivery(message, 'isDone')
+		}
+
+		for (let i = 0; i < 5; i++) {
+			await new Promise(resolve => setImmediate(resolve))
+			collectGarbage()
+		}
+
+		expect(copy.deref()).toBeUndefined()
+		expect(message.key.id).toBe('ONE')
 	})
 
 	it('is for the app at once if the first one has failed just before', async () => {

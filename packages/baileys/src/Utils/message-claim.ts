@@ -102,6 +102,7 @@ export const noteDelivery = (message: WAMessage, step: 'isHeard' | 'isDone') => 
 	if (!delivery.isHeard || !delivery.isDone) return
 
 	undelivered.delete(undeliveredId(delivery.givenId, delivery.key))
+	delivery.giveCopy = undefined
 	const given = givenMessages.get(delivery.givenId) ?? new Map<string, number>()
 	given.set(delivery.key, delivery.number)
 	if (given.size > MAX_GIVEN) given.delete(given.keys().next().value!)
@@ -118,15 +119,23 @@ export const undoDelivery = async (message: WAMessage) => {
 	if (given?.get(delivery.key) === delivery.number) given.delete(delivery.key)
 	await delivery.claims?.del(delivery.key)
 	delivery.isReleased = true
-	delivery.giveCopy?.()
+	const { giveCopy } = delivery
+	delivery.giveCopy = undefined
+	giveCopy?.()
 }
 
 /** Keeps the last copy of a message until its delivery is over. If that fails, the app gets the copy */
 export const keepCopy = (copy: WAMessage, creds: AuthenticationCreds, giveCopy: () => unknown) => {
-	const delivery = undelivered.get(undeliveredId(givenId(copy, creds), claimKey(copy, creds.me?.id)))
+	const id = undeliveredId(givenId(copy, creds), claimKey(copy, creds.me?.id))
+	const delivery = undelivered.get(id)
 	if (!delivery) return
-	if (delivery.isReleased) giveCopy()
-	else delivery.giveCopy = giveCopy
+	if (delivery.isReleased) {
+		// only once: if the app has put the message in again itself, the copy is a duplicate
+		undelivered.delete(id)
+		giveCopy()
+	} else {
+		delivery.giveCopy = giveCopy
+	}
 }
 
 /** whether the app got the message from an earlier stanza, also from an older socket */
