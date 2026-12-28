@@ -2,6 +2,7 @@ import P from 'pino'
 import { proto } from 'protococktail'
 import type { SignalKeyStore } from '../../Types'
 import type { SignalRepositoryWithLIDStore } from '../../Types/Signal'
+import { addTransactionCapability } from '../../Utils/auth-utils'
 import { decryptMessageNode } from '../../Utils/decode-wa-message'
 import { describeError } from '../../Utils/describe-error'
 import { runDetached } from '../../Utils/generics'
@@ -28,9 +29,62 @@ describe('describeError', () => {
 		['text', 'text'],
 		[undefined, 'undefined'],
 		[null, 'null'],
-		[{ command: SAVED }, '[object Object]']
+		[{ command: SAVED }, '[object Object]'],
+		[Object.create(null), 'an error without a text']
 	])('can describe what is no error: %j', (thrown, message) => {
 		expect(JSON.parse(JSON.stringify(describeError(thrown)))).toEqual({ message })
+	})
+})
+
+describe('an error that can not be described', () => {
+	const unreadable = Object.defineProperty(new Error(), 'message', {
+		get() {
+			throw new TypeError('no text')
+		}
+	})
+	const cases: [string, object][] = [
+		['has no text', Object.create(null)],
+		['fails to give it', unreadable]
+	]
+
+	it.each(cases)('is logged when it %s, and goes on as it is', async (_, thrown) => {
+		const { lines, logger } = makeLog()
+		runDetached(() => Promise.reject(thrown), logger, { op: 'upload' })
+		await new Promise(resolve => setTimeout(resolve))
+		expect(lines).toMatchObject([{ msg: 'runDetached: detached work rejected', op: 'upload' }])
+
+		const keys: SignalKeyStore = {
+			get: async () => ({}),
+			set: async () => {
+				throw thrown
+			}
+		}
+		const options = { maxCommitRetries: 1, delayBetweenTriesMs: 1 }
+		const { transaction } = addTransactionCapability(keys, logger, options)
+		const failed = transaction(async () => keys.set({}), 'ONE').catch((error: unknown) => error)
+		expect(await failed).toBe(thrown)
+	})
+
+	it.each(cases)('does not lose the secret of a message when it %s', async (_, thrown) => {
+		let isDown = true
+		const saved: string[] = []
+		const keys: SignalKeyStore = {
+			get: async () => ({}),
+			set: async data => {
+				if (isDown) throw thrown
+				saved.push(...Object.keys(data))
+			}
+		}
+		const store = new MessageSecretStore(keys, () => 'me@s.whatsapp.net', makeLog().logger)
+		store.remember(
+			{ remoteJid: '9990001@lid', id: 'ONE', fromMe: false },
+			{ conversation: 'hello', messageContextInfo: { messageSecret: Buffer.alloc(32, 1) } }
+		)
+		await store.flush()
+		isDown = false
+		await store.flush()
+		store.close()
+		expect(saved).toEqual(['message-secret'])
 	})
 })
 
