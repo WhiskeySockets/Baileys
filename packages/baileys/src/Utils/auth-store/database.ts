@@ -16,6 +16,11 @@ export interface Sql {
 	among(column: string, values: readonly SqlValue[]): { condition: string; param: SqlValue }
 }
 
+export interface TransactionOptions {
+	/** Whether what is saved must also survive a power cut, although that takes longer. Postgres always does that. */
+	isDurable?: boolean
+}
+
 export interface SqlDatabase {
 	readonly dialect: Sql['dialect']
 	/** Each statement is a transaction of its own. They may see changes that others commit in between. */
@@ -23,7 +28,7 @@ export interface SqlDatabase {
 	/** Reads everything as it was at one moment. This also works in a database that can only be read. */
 	snapshot<T>(work: (sql: Sql) => Promise<T>): Promise<T>
 	/** Saves everything `work` does, or nothing if it throws. After a deadlock, `work` runs again. */
-	transaction<T>(work: (sql: Sql) => Promise<T>): Promise<T>
+	transaction<T>(work: (sql: Sql) => Promise<T>, options?: TransactionOptions): Promise<T>
 	/** Whether the same work can succeed a moment after this error. Never, if it's missing. */
 	isTemporary?(error: unknown): boolean
 	/** Whether a change may have been saved although it gave this error. Never, if it's missing. */
@@ -108,32 +113,66 @@ export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 		})
 	}
 
-	const runBetween = <T>(begin: string, work: (sql: Sql) => Promise<T>) =>
-		inOrder(async () => {
-			db.exec(begin)
-			try {
-				const result = await work(sql)
-				db.exec('COMMIT')
-				return result
-			} catch (error) {
-				try {
-					db.exec('ROLLBACK')
-				} catch {
-					// SQLite may have rolled back already
-				}
+	let isClosed = false
+	const close = () => {
+		isClosed = true
+		db.close()
+	}
 
-				// If not, later changes would look saved without being so. Closing the connection undoes them all.
-				if (isInTransaction(db)) db.close()
-				throw error
+	const runBetween = async <T>(begin: string, work: (sql: Sql) => Promise<T>) => {
+		db.exec(begin)
+		try {
+			const result = await work(sql)
+			db.exec('COMMIT')
+			return result
+		} catch (error) {
+			try {
+				db.exec('ROLLBACK')
+			} catch {
+				// SQLite may have rolled back already
 			}
-		})
+
+			// If not, later changes would look saved without being so. Closing the connection undoes them all.
+			if (isInTransaction(db)) close()
+			throw error
+		}
+	}
+
+	/** Reads or sets how SQLite writes to the disk. It ignores that inside a transaction. */
+	const setting = (name: 'synchronous' | 'fullfsync') => ({
+		value: Number((db.prepare(`PRAGMA ${name}`).get() as Record<string, unknown>)[name]),
+		set: (value: number) => db.exec(`PRAGMA ${name} = ${value}`)
+	})
+
+	/** Has the disk write everything before `work` is done. `fullfsync` only matters on Apple's systems. */
+	const durably = async <T>(work: () => Promise<T>): Promise<T> => {
+		const [synchronous, fullfsync] = [setting('synchronous'), setting('fullfsync')]
+		try {
+			// 2 is FULL, and only EXTRA is more
+			synchronous.set(Math.max(synchronous.value, 2))
+			fullfsync.set(1)
+			return await work()
+		} finally {
+			for (const { value, set } of isClosed ? [] : [synchronous, fullfsync]) {
+				try {
+					set(value)
+				} catch {
+					// the work is done or has an error of its own, and the setting for now is only slower
+				}
+			}
+		}
+	}
 
 	return {
 		dialect: 'sqlite',
 		autocommit: work => inOrder(() => work(sql)),
-		snapshot: work => runBetween('BEGIN', work),
-		transaction: work => runBetween('BEGIN IMMEDIATE', work),
-		close: () => inOrder(async () => db.close())
+		snapshot: work => inOrder(() => runBetween('BEGIN', work)),
+		transaction: (work, { isDurable } = {}) =>
+			inOrder(() => {
+				const run = () => runBetween('BEGIN IMMEDIATE', work)
+				return isDurable ? durably(run) : run()
+			}),
+		close: () => inOrder(async () => close())
 	}
 }
 

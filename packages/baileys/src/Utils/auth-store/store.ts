@@ -15,7 +15,7 @@ import { makeLockManager } from '../lock-manager'
 import type { ILogger } from '../logger'
 import type { AuthStore, AuthStoreState } from '../open-auth-store'
 import { isStorable } from '../use-sqlite-auth-state'
-import type { Sql, SqlDatabase, SqlValue } from './database'
+import type { Sql, SqlDatabase, SqlValue, TransactionOptions } from './database'
 import {
 	addDevice,
 	addressOf,
@@ -281,7 +281,11 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 	})
 
 	/** Runs a change of an account, unless someone else has it by now. */
-	const change = async (handle: Handle, work: (sql: Sql, row: LockedRow) => Promise<void>) => {
+	const change = async (
+		handle: Handle,
+		work: (sql: Sql, row: LockedRow) => Promise<void>,
+		options?: TransactionOptions
+	) => {
 		try {
 			await db.transaction(async sql => {
 				const [row] = (await sql.all(
@@ -295,7 +299,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 				}
 
 				await work(sql, row)
-			})
+			}, options)
 		} catch (error) {
 			if ((error as Boom).output?.statusCode === DisconnectReason.connectionReplaced) refuse(handle, error as Boom)
 			throw error
@@ -457,11 +461,16 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			} else {
 				await handle.inOrder(async () => {
 					try {
-						await change(handle, async (sql, row) => {
-							if (account && row.jid !== jid) await saveAccount(sql, row.id, row.next_pre_key_id, account)
-							await reset(sql)
-							await save(sql)
-						})
+						const isNewDevice = !!account
+						await change(
+							handle,
+							async (sql, row) => {
+								if (account && row.jid !== jid) await saveAccount(sql, row.id, row.next_pre_key_id, account)
+								await reset(sql)
+								await save(sql)
+							},
+							{ isDurable: isNewDevice }
+						)
 					} catch (error) {
 						handle.hasLostChanges = true
 						throw error
@@ -567,7 +576,11 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			const account = handle.latestCreds!
 			const jid = account.device?.jid
 			await handle.inOrder(async () => {
-				await change(handle, (sql, row) => saveAccount(sql, row.id, row.next_pre_key_id, account))
+				// the phone links it only once, so a power cut must not lose it
+				const isNewDevice = !!jid && jid !== handle.jid
+				await change(handle, (sql, row) => saveAccount(sql, row.id, row.next_pre_key_id, account), {
+					isDurable: isNewDevice
+				})
 				if (jid !== handle.jid) handle.owner = jid ? ownerOf(jid, creds, handle.layout) : undefined
 				handle.jid = jid
 			})
@@ -748,7 +761,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			if (!device) throw new Error('This account is not paired yet, so there is nothing to copy')
 			const all = await readAll(keys)
 			assertStoreOpen()
-			const importing = db.transaction(async sql => {
+			const copy = async (sql: Sql) => {
 				const row = await findRow(sql, id)
 				// nothing here may be replaced, unlike when the phone links a device anew
 				if (row?.jid || (await readDevice(sql, id)) || (await readDevice(sql, device.jid))) throw takenError()
@@ -772,7 +785,10 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 				// someone can still be waiting for a phone to link this ID
 				await sql.run('UPDATE baileys_sql_accounts SET owner = ? WHERE id = ?', [RELEASED, id])
 				return { id, order: ++order, lids, conflicts }
-			})
+			}
+
+			// the old files may be deleted next
+			const importing = db.transaction(copy, { isDurable: true })
 			const imported = await track(importing).catch(error => {
 				// Postgres noticed that another process was faster
 				throw (error as { code?: string }).code === '23505' ? takenError() : error
