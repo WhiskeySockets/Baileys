@@ -55,10 +55,10 @@ const LEGACY_NAMESPACE = '__legacy__'
 const lockKeyForRef = (namespace: string, id: string): string => `${namespace}\0${id}`
 const lockKeyForRecord = (r: RecordRef): string => lockKeyForRef(r.type, r.id)
 
-/** goes up with each read from a store */
-let readCount = 0
-/** The `firstReads` of each cache of an app: after a reconnect, the key store of the old socket can still be reading. */
-const firstReadsOf = new WeakMap<CacheStore, Map<string, number>>()
+/** The reads of one record that run now and began after it was last saved, removed or cached */
+type PendingReads = { count: number }
+/** The `pendingReads` of each cache of an app: after a reconnect, the key store of the old socket can still be reading. */
+const pendingReadsOf = new WeakMap<CacheStore, Map<string, PendingReads>>()
 
 /**
  * Puts a cache in front of a key store, so keys aren't read from disk or a database every time. Changes are
@@ -79,11 +79,11 @@ export function makeCacheableSignalKeyStore(
 
 	const cacheLocks = makeLockManager()
 	/**
-	 * The first read from the store of each record since it was last saved or removed, while one runs. Only this read and
-	 * later ones may cache what they found: for an older one, the cache can have dropped the newer value by now.
+	 * The reads of each record that may cache what they find. For an older one that isn't here any more, the cache can have
+	 * dropped the newer value by now.
 	 */
-	const firstReads = (_cache && firstReadsOf.get(_cache)) ?? new Map<string, number>()
-	if (_cache) firstReadsOf.set(_cache, firstReads)
+	const pendingReads = (_cache && pendingReadsOf.get(_cache)) ?? new Map<string, PendingReads>()
+	if (_cache) pendingReadsOf.set(_cache, pendingReads)
 	/** goes up before and after the store is cleared, as nobody knows if a save in between came before or after it */
 	let clears = 0
 
@@ -141,13 +141,18 @@ export function makeCacheableSignalKeyStore(
 
 			if (idsToFetch.length) {
 				logger?.trace({ items: idsToFetch.length }, 'loading from store')
-				const read = ++readCount
-				const mayCache = (key: string) => (firstReads.get(key) ?? Infinity) <= read
+				const joined = new Map<string, PendingReads>()
 				for (const id of idsToFetch) {
 					const key = getUniqueId(type, id)
-					if (!firstReads.has(key)) firstReads.set(key, read)
+					if (joined.has(key)) continue
+					let reads = pendingReads.get(key)
+					if (!reads) pendingReads.set(key, (reads = { count: 0 }))
+					reads.count++
+					joined.set(key, reads)
 				}
 
+				const mayCache = (key: string) => pendingReads.get(key) === joined.get(key)
+				let isFound = false
 				try {
 					const fetched = await store.get(type, idsToFetch)
 					/** Gives the value the cache is missing. */
@@ -179,10 +184,12 @@ export function makeCacheableSignalKeyStore(
 							if (item !== undefined) await cache.set(key, item)
 						}
 					)
+					isFound = true
 				} finally {
-					for (const id of idsToFetch) {
-						const key = getUniqueId(type, id)
-						if (mayCache(key)) firstReads.delete(key)
+					for (const [key, reads] of joined) {
+						reads.count--
+						// a read that failed says nothing about what the others find
+						if ((isFound || !reads.count) && mayCache(key)) pendingReads.delete(key)
 					}
 				}
 			}
@@ -216,8 +223,8 @@ export function makeCacheableSignalKeyStore(
 					throw error
 				} finally {
 					// also after an error: the store can have saved some of it
-					if (firstReads.size) {
-						for (const { namespace, id } of refs) firstReads.delete(getUniqueId(namespace, id))
+					if (pendingReads.size) {
+						for (const { namespace, id } of refs) pendingReads.delete(getUniqueId(namespace, id))
 					}
 				}
 
@@ -261,7 +268,7 @@ export function makeCacheableSignalKeyStore(
 				await store.clear?.()
 			} finally {
 				// again, so a read during the call doesn't leave an old value here
-				firstReads.clear()
+				pendingReads.clear()
 				clears++
 				await cache.flushAll()
 			}
