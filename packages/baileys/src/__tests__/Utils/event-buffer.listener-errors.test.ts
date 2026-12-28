@@ -1,5 +1,5 @@
 import { jest } from '@jest/globals'
-import type { EventEmitter } from 'events'
+import { EventEmitter } from 'events'
 import P from 'pino'
 import type { BaileysEventMap } from '../../Types'
 import { makeEventBuffer } from '../../Utils/event-buffer'
@@ -191,6 +191,74 @@ describe('listeners', () => {
 		await expect(rejection).rejects.toThrow('rejected')
 		expect(seen).toEqual(['notify A'])
 		expect(logged).not.toHaveBeenCalled()
+	})
+
+	it('that reject go to the error handler of an app that asks Node for that', async () => {
+		const before = EventEmitter.captureRejections
+		EventEmitter.captureRejections = true
+		try {
+			const { ev } = setup()
+			const error = new Error('rejected')
+			const onError = jest.fn()
+			const emitter = ev.on('creds.update', async () => fail(error)()) as unknown as EventEmitter
+			emitter.on('error', onError)
+			ev.emit('creds.update', { accountSyncCounter: 1 })
+			await new Promise(resolve => setImmediate(resolve))
+			expect(onError.mock.calls).toEqual([[error]])
+		} finally {
+			EventEmitter.captureRejections = before
+		}
+	})
+
+	it('of `error` are called as in any emitter, and without one the error is thrown', () => {
+		const { ev } = setup()
+		const emitter = ev.on('agent.update', () => {}) as unknown as EventEmitter
+		const error = new Error('original')
+		const emit = () => ev.emit('error' as 'agent.update', error as unknown as BaileysEventMap['agent.update'])
+		expect(emit).toThrow('original')
+		const second = jest.fn()
+		emitter.once('error', fail(new Error('failed')))
+		emitter.on('error', second)
+		expect(emit).toThrow('failed')
+		expect(second).not.toHaveBeenCalled()
+		expect(emit).not.toThrow()
+		expect(second).toHaveBeenCalledWith(error)
+	})
+
+	it('are found by the function of the app, each time it was registered', () => {
+		const { ev } = setup()
+		const emitter = ev.on('agent.update', () => {}) as unknown as EventEmitter
+		const listener = jest.fn()
+		ev.on('chats.clear', listener)
+		ev.on('chats.clear', listener)
+		emitter.once('chats.clear', listener)
+		expect(emitter.listeners('chats.clear')).toEqual([listener, listener, listener])
+		ev.off('chats.clear', listener)
+		expect(emitter.listenerCount('chats.clear')).toBe(2)
+		ev.emit('chats.clear', clear)
+		expect(listener).toHaveBeenCalledTimes(2)
+		ev.off('chats.clear', listener)
+		ev.emit('chats.clear', clear)
+		expect(listener).toHaveBeenCalledTimes(3)
+		ev.off('chats.clear', listener)
+		expect(ev.emit('chats.clear', clear)).toBe(true)
+		expect(listener).toHaveBeenCalledTimes(3)
+		expect(() => emitter.on('chats.clear', undefined as never)).toThrow('listener')
+		expect(() => emitter.once('chats.clear', undefined as never)).toThrow('listener')
+	})
+
+	it('are called once after `once()`, also when they emit the event again', () => {
+		const { ev } = setup()
+		const listener = jest.fn()
+		let isAgain = false
+		const emitter = ev.on('chats.clear', () => {
+			if (isAgain) return
+			isAgain = true
+			ev.emit('chats.clear', clear)
+		}) as unknown as EventEmitter
+		emitter.once('chats.clear', listener)
+		ev.emit('chats.clear', clear)
+		expect(listener).toHaveBeenCalledTimes(1)
 	})
 
 	it('get nothing after the buffer was destroyed in the middle of a flush', () => {
