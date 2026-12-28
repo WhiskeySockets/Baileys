@@ -83,6 +83,26 @@ describe.each(drivers)('a SQLite connection (%s)', driver => {
 		await store.close()
 	})
 
+	it('has the disk write a new device that is only saved when its account is opened again', async () => {
+		let isBroken = false
+		const { store, commits } = await open(sql => {
+			if (isBroken && sql === 'COMMIT') throw new Error('disk I/O error')
+		})
+		const { state, saveCreds, close } = await store.account('alice')
+		pair(state.creds, '444:5@s.whatsapp.net', '9444:5@lid')
+		isBroken = true
+		await expect(saveCreds()).rejects.toThrow('disk I/O error')
+		await expect(close()).rejects.toThrow('disk I/O error')
+		isBroken = false
+		// of no interest any more
+		state.creds.account = undefined
+		commits.length = 0
+		const { state: next } = await store.account('alice')
+		expect(next.creds.me!.id).toBe('444:5@s.whatsapp.net')
+		expect(commits).toEqual([FULL])
+		await store.close()
+	})
+
 	it('has the disk write a copied account before it counts as saved', async () => {
 		const { store, commits } = await open()
 		const creds = pair(initAuthCreds(), JID, LID)

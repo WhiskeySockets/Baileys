@@ -785,8 +785,11 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 				opening.withLock({ namespace: 'account', id }, async () => {
 					const token = readOnly ? undefined : randomUUID()
 					// the credentials of a device that was just linked can still have to be saved, and this does it
-					const { creds, jid } = open.get(id) ?? {}
-					const isDurable = !!creds && isPaired(creds) && creds.me!.id !== jid
+					const current = open.get(id)
+					const newJid = current?.closed
+						? current.latestCreds?.device?.jid
+						: current && isPaired(current.creds) && current.creds.me!.id
+					const isDurable = !!newJid && newJid !== current!.jid
 					let loaded: Awaited<ReturnType<typeof load>> | undefined
 					const work = async (sql: Sql) => {
 						const result = await load(sql, id, token)
