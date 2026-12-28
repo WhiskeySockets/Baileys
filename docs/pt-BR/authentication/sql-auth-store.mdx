@@ -90,7 +90,7 @@ Mantenha o `keepAlive` e os tempos limite. O `pg` não tem nenhum por padrão, e
 |---|---|
 | `account(id)` | Abre uma conta pelo nome, ou pelo JID do aparelho. Um JID que não está no banco lança um erro. |
 | `account(id, { readOnly: true })` | Lê uma conta sem assumi-la, por exemplo para copiar. Nada pode ser salvo. Se o dispositivo for excluído ou vinculado de novo, as leituras falham com `DisconnectReason.connectionReplaced`. |
-| `importAccount(id, state)` | Copia uma conta de outro estado de autenticação. Veja [Mover uma conta para o store](#mover-uma-conta-para-o-store). |
+| `importAccount(id, state)` | Copia uma conta de outro estado de autenticação. Um ID com `@` precisa ser o JID do próprio dispositivo. Veja [Mover uma conta para o store](#mover-uma-conta-para-o-store). |
 | `listAccounts()` | Retorna o `id` de cada conta, e o `jid` das que estão pareadas. |
 | `deleteAccount(id)` | Apaga uma conta e todas as chaves dela. Não desconecta o aparelho no celular. |
 | `close()` | Fecha todas as contas e o arquivo SQLite. |

@@ -783,6 +783,11 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			const account = snapshotCreds(creds)
 			const { device } = account
 			if (!device) throw new Error('This account is not paired yet, so there is nothing to copy')
+			// `account()` takes a JID for the device that has it
+			if (id.includes('@') && id !== device.jid) {
+				throw new Error('The account ID looks like the JID of another device. Use a name, or the JID of this device')
+			}
+
 			const all = await readAll(keys)
 			assertStoreOpen()
 			const copy = async (sql: Sql) => {

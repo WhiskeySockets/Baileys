@@ -44,7 +44,7 @@ describe.each(DATABASES)('moving a bot to %s and back', (_, makeDatabase) => {
 		const before = await dump(database)
 		const [same, other] = [await makeOld('222'), await makeOld('333')]
 		await expect(store.importAccount('bob', other.state)).rejects.toThrow('already has an account')
-		await expect(store.importAccount('222:7@s.whatsapp.net', other.state)).rejects.toThrow('already has an account')
+		await expect(store.importAccount('222:7@s.whatsapp.net', same.state)).rejects.toThrow('already has an account')
 		// the same device with another login, which would delete the first one if the phone had just linked it
 		await expect(store.importAccount('new', same.state)).rejects.toThrow('already has an account')
 		await expect(migrateAuthState({ from: other.state, to: bob.state })).rejects.toThrow('importAccount()')
@@ -63,6 +63,19 @@ describe.each(DATABASES)('moving a bot to %s and back', (_, makeDatabase) => {
 		await expect(store.importAccount('bob', old.state)).rejects.toThrow('NUL character')
 		expect(await dump(database)).toEqual(before)
 		expect(await store.listAccounts()).toEqual([])
+	})
+
+	it('takes a name, or the JID of the device itself', async () => {
+		const { state } = await makeOld()
+		const before = await dump(database)
+		for (const id of ['333:7@s.whatsapp.net', '222:8@s.whatsapp.net', '9222:7@lid', 'bob@example.com']) {
+			await expect(store.importAccount(id, state)).rejects.toThrow('JID of another device')
+		}
+
+		expect(await dump(database)).toEqual(before)
+		await store.importAccount('222:7@s.whatsapp.net', state)
+		const { state: copy } = await store.account('222:7@s.whatsapp.net')
+		expect(copy.creds.me!.id).toBe('222:7@s.whatsapp.net')
 	})
 
 	it('takes the place of an account that waits for a phone', async () => {

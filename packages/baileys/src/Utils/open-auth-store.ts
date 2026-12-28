@@ -63,7 +63,8 @@ export interface AuthStore {
 	 *
 	 * @param id - your name for the account in this store
 	 * @param from - the `state` to copy from. Nothing in it is changed. Its key store needs `list()`
-	 * @throws `Error` if the account isn't paired, or if this store already has the ID or the device
+	 * @throws `Error` if the account isn't paired, if this store already has the ID or the device, or
+	 * if the ID contains an `@` and isn't the JID of the account's own device
 	 */
 	importAccount(id: string, from: AuthenticationState): Promise<void>
 	/**
