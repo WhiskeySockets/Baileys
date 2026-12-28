@@ -63,7 +63,7 @@ type CacheState = {
 	 * The reads of each record that may cache what they find. For an older one that isn't here any more, the cache can have
 	 * dropped the newer value by now.
 	 */
-	readonly pendingReads: Map<string, PendingReads>
+	readonly pendingReads: LiveMap<string, PendingReads>
 	/** How many write each record now. A save counts from before it changes the store */
 	readonly writing: LiveMap<string, number>
 	/**
@@ -94,7 +94,7 @@ export function makeCacheableSignalKeyStore(
 
 	const cacheLocks = makeLockManager()
 	const state: CacheState = cacheStates.get(cache) ?? {
-		pendingReads: new Map(),
+		pendingReads: new LiveMap(),
 		writing: new LiveMap(),
 		outdated: new Map()
 	}
