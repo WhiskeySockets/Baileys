@@ -149,6 +149,25 @@ describe('initial app-state sync when history sync is disabled or skipped (#1957
 		expect(creds.accountSyncCounter).toBe(1)
 	})
 
+	it('gives the app a skipped history notification once, also when a listener fails on it', async () => {
+		const { sock } = setup({ accountSyncCounter: 0 })
+		const seen: unknown[] = []
+		ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id)))
+		const failing = jest.fn(() => {
+			ev.off('messages.upsert', failing)
+			throw new Error('listener failed')
+		})
+		ev.on('messages.upsert', failing)
+		ev.emit('connection.update', { receivedPendingNotifications: true })
+		await sock.upsertInboundMessage(skippedFullHistory, 'append')
+		expect(failing).toHaveBeenCalledTimes(1)
+		// the server can send it again
+		await sock.upsertInboundMessage(skippedFullHistory, 'append')
+		await new Promise(resolve => setTimeout(resolve, 150))
+		expect(seen).toEqual(['hist-full-1'])
+		expect(creds.accountSyncCounter).toBe(1)
+	})
+
 	it('syncs again on the next connection when a collection failed', async () => {
 		setup({ accountSyncCounter: 0, shouldSyncHistoryMessage: () => false })
 		query.mockImplementation(async node => {
