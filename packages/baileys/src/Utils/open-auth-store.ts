@@ -65,7 +65,8 @@ export interface AuthStore {
 	 * @param id - your name for the account in this store
 	 * @param from - the `state` to copy from. Nothing in it is changed. Its key store needs `list()`
 	 * @throws `Error` if the account isn't paired, if this store already has the ID or the device, or
-	 * if the ID contains an `@` and isn't the JID of the account's own device
+	 * if the ID contains an `@` and isn't the JID of the account's own device. After a lost connection to Postgres, the
+	 * copy can be saved nevertheless, so look at `listAccounts()` first
 	 */
 	importAccount(id: string, from: AuthenticationState): Promise<void>
 	/**
@@ -80,14 +81,16 @@ export interface AuthStore {
 	 *
 	 * @param id - the account to delete
 	 * @returns whether there was anything to delete
+	 * @throws an error of the database. After a lost connection to Postgres, the account can be deleted nevertheless. Before
+	 * you try again, make sure that nobody has used the ID anew
 	 */
 	deleteAccount(id: string): Promise<boolean>
 	/**
 	 * Closes all accounts, and the SQLite file. A Postgres pool stays open, as it is yours. To hear which account could not
 	 * be closed properly, close each one before.
 	 *
-	 * @throws the first error of an account. Then the database stays open, so that you can call this again. Until it works,
-	 * don't let whatsmeow use the accounts
+	 * @throws the first error of an account. Then you can call this again, unless SQLite failed so badly that its connection
+	 * is closed. Until it works, don't let whatsmeow use the accounts
 	 */
 	close(): Promise<void>
 }
