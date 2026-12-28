@@ -727,6 +727,7 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 			for (let i = 0; i < 10; i++) {
 				const { state } = await store.account('alice')
 				const onReplaced = () => {}
+
 				const keys = state.keys.claim!(onReplaced)
 				await devices(keys, String(i))
 				if (where === 'by another process') {
@@ -1207,6 +1208,8 @@ describe.each(DATABASES)('a failure in %s', (_, makeDatabase) => {
 		if (current.database.dialect === 'sqlite') return
 		const { Pool } = (await import('pg')).default
 		const pool = new Pool({ connectionString: current.database.address })
+		// connections that are cut when the database is dropped
+		pool.on('error', () => {})
 		try {
 			const losing = makeLosingPool(pool)
 			const store = await openPostgresAuthStore({ pool: losing.pool, logger: silent })

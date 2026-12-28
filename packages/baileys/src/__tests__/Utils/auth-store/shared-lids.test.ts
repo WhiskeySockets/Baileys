@@ -845,6 +845,10 @@ if (postgres.length) {
 			const pool = new Pool({ connectionString: database.address })
 			const go = await pool.connect()
 			const lock = (lid: string) => go.query('UPDATE whatsmeow_lid_map SET pn = pn WHERE lid = $1', [lid])
+			// so that Postgres never ends this side, also when both have waited for about as long; only a superuser may set it
+			await go.query(
+				"SELECT set_config('deadlock_timeout', '20s', false) FROM pg_roles WHERE rolname = current_user AND rolsuper"
+			)
 			await go.query('BEGIN')
 			await lock('9333')
 			let attempts = 0
