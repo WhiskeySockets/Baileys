@@ -936,6 +936,32 @@ describe('messages that waited for a reconnect', () => {
 			}
 		})
 
+		it('stay new when a listener of an older one adds another old message', async () => {
+			const { sock, seen, letGo, receivePosts, teardown } = await setupPosts(['A'])
+			const types: string[] = []
+			const added = { key: { remoteJid: '1@s.whatsapp.net', id: 'ADDED' }, message: { conversation: 'text' } }
+			let isAdded: Promise<void> | undefined
+			sock.ev.on('messages.upsert', ({ messages, type }) => {
+				types.push(...messages.map(({ key }) => `${key.id} ${type}`))
+				if (isOlderPost(messages)) isAdded = sock.upsertMessage(added, 'append')
+			})
+			try {
+				receivePosts()
+				sock.ev.buffer()
+				letGo()
+				await until(() => seen.includes('A live'))
+				await isAdded
+				expect(types.filter(type => !type.startsWith('HELD'))).toEqual([
+					'A older append',
+					'ADDED append',
+					'A live notify'
+				])
+			} finally {
+				letGo()
+				await teardown()
+			}
+		})
+
 		it('keep their order when the time to wait runs out while the connection closes', async () => {
 			const { sock, ws, seen, letGo, receivePosts, teardown } = await setupPosts(['A'], true)
 			try {
