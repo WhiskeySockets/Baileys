@@ -596,3 +596,49 @@ describe('native bot routing', () => {
 		expect(result.author).toBe(PN_BOT)
 	})
 })
+
+describe('decodeMessageNode fromThis (#3540, #2000)', () => {
+	const MY_ID = '5511999999999:34@s.whatsapp.net'
+	const MY_LID = '111111111111111:34@lid'
+
+	it('is true when this device sent it (group participant :34)', () => {
+		const stanza = message({ id: 'FT_1', from: GROUP_ID, participant: MY_ID })
+		const { fullMessage } = decodeMessageNode(stanza, MY_ID, MY_LID)
+		expect(fullMessage.key.fromMe).toBe(true)
+		expect(fullMessage.key.fromThis).toBe(true)
+	})
+
+	it('is false when the phone sent it (participant :0)', () => {
+		const stanza = message({ id: 'FT_2', from: GROUP_ID, participant: '5511999999999:0@s.whatsapp.net' })
+		const { fullMessage } = decodeMessageNode(stanza, MY_ID, MY_LID)
+		expect(fullMessage.key.fromMe).toBe(true)
+		expect(fullMessage.key.fromThis).toBe(false)
+	})
+
+	it('is false when another linked device sent it (:35), LID form included', () => {
+		const stanza = message({ id: 'FT_3', from: GROUP_ID, participant: '111111111111111:35@lid' })
+		const { fullMessage } = decodeMessageNode(stanza, MY_ID, MY_LID)
+		expect(fullMessage.key.fromMe).toBe(true)
+		expect(fullMessage.key.fromThis).toBe(false)
+	})
+
+	it('is true for a 1:1 copy from this device (from :34, recipient set)', () => {
+		const stanza = message({ id: 'FT_4', from: MY_ID, recipient: PEER_ID })
+		const { fullMessage } = decodeMessageNode(stanza, MY_ID, MY_LID)
+		expect(fullMessage.key.fromThis).toBe(true)
+	})
+
+	it('is null when the stanza carries no sending device', () => {
+		const stanza = message({ id: 'FT_5', from: GROUP_ID, participant: ME_ID })
+		const { fullMessage } = decodeMessageNode(stanza, MY_ID, MY_LID)
+		expect(fullMessage.key.fromMe).toBe(true)
+		expect(fullMessage.key.fromThis).toBeNull()
+	})
+
+	it('is false for someone else, even with the same device number', () => {
+		const stanza = message({ id: 'FT_6', from: GROUP_ID, participant: '5511888888888:34@s.whatsapp.net' })
+		const { fullMessage } = decodeMessageNode(stanza, MY_ID, MY_LID)
+		expect(fullMessage.key.fromMe).toBeFalsy()
+		expect(fullMessage.key.fromThis).toBe(false)
+	})
+})

@@ -772,6 +772,12 @@ const processMessage = async (
 		const meId = creds.me!.id
 		const { accountSettings } = creds
 
+		// Messages that never went through decodeMessageNode (history, imports) carry no sending device:
+		// own-account ones stay unknown instead of pretending this device sent them (#3540).
+		if (message.key && message.key.fromThis === undefined) {
+			message.key.fromThis = message.key.fromMe ? null : false
+		}
+
 		messageSecretStore?.rememberMessages([message])
 
 		const chat: Partial<Chat> = { id: jidNormalizedUser(getChatId(message.key)) }

@@ -16,6 +16,7 @@ import {
 	isJidStatusBroadcast,
 	isLidUser,
 	isPnUser,
+	jidDecode,
 	jidNormalizedUser
 	//	transferDevice
 } from '../WABinary'
@@ -317,6 +318,12 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 		throw new Boom('Unknown message type', { data: stanza })
 	}
 
+	// `fromMe` says the account is ours, not which of its devices sent this: compare the author device the stanza
+	// carries with this socket's own. No device on either side is unknown (`null`), never a guess (#3540, #2000).
+	const myDevice = jidDecode(meId)?.device ?? jidDecode(meLid)?.device
+	const fromDevice = jidDecode(author)?.device
+	const fromThis = !fromMe ? false : myDevice === undefined || fromDevice === undefined ? null : myDevice === fromDevice
+
 	const pushname = stanza?.attrs?.notify
 
 	const key: WAMessageKey = {
@@ -346,6 +353,7 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 					: stanza.attrs.username || stanza.attrs.peer_recipient_username || stanza.attrs.recipient_username
 				: undefined,
 		fromMe,
+		fromThis,
 		id: msgId,
 		participant,
 		participantAlt: isJidGroup(chatId) || isJidBroadcast(chatId) ? addressingContext.senderAlt : undefined,

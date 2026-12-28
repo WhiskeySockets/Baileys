@@ -98,6 +98,12 @@ export type WAMessageKey = proto.IMessageKey & {
 	server_id?: string
 	/** Whether the chat uses phone numbers (`'pn'`) or LIDs (`'lid'`). */
 	addressingMode?: string
+	/**
+	 * Whether this socket's device sent the message: `true` when the sending device is this one, `false` when it is
+	 * another device of the same account (the phone is device 0) or someone else, and `null` when the stanza carries
+	 * no device to compare. `fromMe` alone only says the account is yours, not which of its devices sent it.
+	 */
+	fromThis?: boolean | null
 	/** Whether it is a view-once message that only the phone can open. */
 	isViewOnce?: boolean // TODO: remove out of the message key, place in WebMessageInfo
 }
