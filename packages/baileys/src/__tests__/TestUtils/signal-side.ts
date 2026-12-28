@@ -138,7 +138,7 @@ export const openInMemory = (lidLayout = false, jid = '111:5@s.whatsapp.net', li
 		}
 	}
 	const creds = pair(initAuthCreds(), jid, lid)
-	return { ...baileysSide(creds, store), records, store }
+	return { ...baileysSide(creds, store), creds, records, store }
 }
 
 /** Opens an account in Baileys the way a socket does. */

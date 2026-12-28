@@ -1,7 +1,8 @@
 /** A socket whose account another socket or process has opened. */
+import { Boom } from '@hapi/boom'
 import { jest } from '@jest/globals'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { ConnectionState } from '../../Types'
+import type { ConnectionState, SignalKeyStore } from '../../Types'
 
 /** Connects to nothing. */
 class FakeSocketClient extends AbstractSocketClient {
@@ -121,6 +122,16 @@ it('closes at once with a state that was closed', () =>
 		await close()
 		expect(await connect(state).closed).toMatchObject({ error: { message: 'This auth state is closed' } })
 	}))
+
+it('closes when the store says while the socket is made that the account was replaced', async () => {
+	const { creds, store } = openInMemory()
+	const claim: SignalKeyStore['claim'] = onReplaced => {
+		onReplaced(new Boom('replaced', { statusCode: DisconnectReason.connectionReplaced }))
+		return store
+	}
+
+	expect(await connect({ creds, keys: { ...store, claim } }).closed).toMatchObject(REPLACED)
+})
 
 describe.each(['resetGroupSenderKeyMemory', 'forgetGroupSenderKey'] as const)('%s', method => {
 	it.each(['before', 'after'] as const)('leaves no group key when the account closes %s the change', async when => {
