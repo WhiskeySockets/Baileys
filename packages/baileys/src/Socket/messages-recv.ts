@@ -3306,7 +3306,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		for (const child of children) {
 			await rotateGroupKeyAfterChange(node, child).catch(err =>
-				logger.warn({ err }, 'failed to replace our group sender key')
+				logger.warn({ err: describeError(err) }, 'failed to replace our group sender key')
 			)
 			try {
 				await handleGroupNotification(node, child, append)

@@ -1441,7 +1441,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 					if (!isAppStateConnectionActive(connection)) return undefined
 					attempts += 1
 					needsSnapshot = true
-					logger.warn({ err, name, attempts, version: state.version }, 'app-state page failed')
+					logger.warn({ err: describeError(err), name, attempts, version: state.version }, 'app-state page failed')
 					if (!isAppStateSyncIrrecoverable(err, attempts)) continue
 					if (isMissingKeyError(err)) {
 						blockedCollections.add(name)

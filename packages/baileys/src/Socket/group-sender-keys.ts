@@ -320,7 +320,7 @@ export const makeGroupSenderKeys = ({
 				const isPending = () => (checkedChanges.get(groupJid) ?? 0) < change
 				await rotateIf(groupJid, memory => isPending() && holdsKey(memory, users, device), { jids, device })
 			} catch (err) {
-				logger.warn({ err, groupJid }, 'failed to replace our group sender key')
+				logger.warn({ err: describeError(err), groupJid }, 'failed to replace our group sender key')
 			}
 		}
 	}

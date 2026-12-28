@@ -1,8 +1,8 @@
 import P from 'pino'
 import { proto } from 'protococktail'
-import type { SignalKeyStore } from '../../Types'
+import type { CacheStore, SignalKeyStore } from '../../Types'
 import type { SignalRepositoryWithLIDStore } from '../../Types/Signal'
-import { addTransactionCapability } from '../../Utils/auth-utils'
+import { addTransactionCapability, makeCacheableSignalKeyStore } from '../../Utils/auth-utils'
 import { decryptMessageNode } from '../../Utils/decode-wa-message'
 import { describeError } from '../../Utils/describe-error'
 import { runDetached } from '../../Utils/generics'
@@ -138,6 +138,39 @@ describe('the log of keys that could not be saved', () => {
 		store.close()
 		expect(JSON.stringify(lines)).not.toContain(SAVED)
 		expect(lines).toMatchObject([{ msg: 'failed to store message secrets', err: expected, count: 1 }])
+	})
+
+	it('does not have the secret of a message that could be read but not cached', async () => {
+		const stored: SignalKeyStore = {
+			get: async (_, ids) =>
+				Object.fromEntries(ids.map(id => [id, { secret: Buffer.alloc(32, 1), timestampS: 1 }])) as never,
+			set: async () => {},
+			listIds: async function* () {
+				yield '9990001@lid_ONE' as never
+			}
+		}
+		const cache: CacheStore = {
+			get: () => undefined,
+			set: () => {
+				throw storeError()
+			},
+			del: () => {},
+			flushAll: () => {}
+		}
+		const { lines, logger } = makeLog()
+		const store = new MessageSecretStore(
+			makeCacheableSignalKeyStore(stored, logger, cache),
+			() => 'me@s.whatsapp.net',
+			logger
+		)
+		expect(await store.get({ remoteJid: ALICE, id: 'ONE', fromMe: false })).toBeUndefined()
+		await store.forgetChat(ALICE, 2)
+		store.close()
+		expect(JSON.stringify(lines)).not.toContain(SAVED)
+		expect(lines.filter(({ err }) => err)).toMatchObject([
+			{ msg: 'failed to read stored message secret', err: expected },
+			{ msg: 'failed to delete message secrets of chats', err: expected }
+		])
 	})
 
 	it('does not have them when work without a caller failed', async () => {

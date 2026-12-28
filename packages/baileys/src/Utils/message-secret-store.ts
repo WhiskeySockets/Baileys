@@ -233,7 +233,7 @@ export class MessageSecretStore {
 			const secret = toMessageSecretBytes(record.secret)
 			return secret?.length === 32 ? { messageSecret: secret, timestampS: record.timestampS } : undefined
 		} catch (err) {
-			this.logger?.warn({ err, key }, 'failed to read stored message secret')
+			this.logger?.warn({ err: describeError(err), key }, 'failed to read stored message secret')
 			return undefined
 		}
 	}
@@ -416,7 +416,7 @@ export class MessageSecretStore {
 				})
 			)
 		} catch (err) {
-			this.logger?.warn({ err, chats: queued.size }, 'failed to delete message secrets of chats')
+			this.logger?.warn({ err: describeError(err), chats: queued.size }, 'failed to delete message secrets of chats')
 		}
 	}
 
