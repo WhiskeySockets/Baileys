@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { openSqliteDatabase, type SqlValue } from '../../../Utils/auth-store/database'
+import { openPostgresDatabase, openSqliteDatabase, type SqlValue } from '../../../Utils/auth-store/database'
 import { makeAuthStore } from '../../../Utils/auth-store/store'
 import { initAuthCreds } from '../../../Utils/auth-utils'
 import { Curve } from '../../../Utils/crypto'
@@ -154,3 +154,28 @@ describe.each(drivers)('a SQLite connection (%s)', driver => {
 		await again.close()
 	})
 })
+
+if (process.env.TEST_POSTGRES) {
+	it.each([
+		['off', 'on'],
+		['local', 'local']
+	])('Postgres with synchronous_commit %s has it %s for what must survive a power cut', async (normal, durable) => {
+		const { Pool } = (await import('pg')).default
+		const pool = new Pool({
+			connectionString: process.env.TEST_POSTGRES,
+			options: `-c synchronous_commit=${normal}`,
+			max: 1
+		})
+		const postgres = openPostgresDatabase(pool, silent)
+		const read = (isDurable: boolean) => postgres.transaction(sql => sql.all('SHOW synchronous_commit'), { isDurable })
+		try {
+			expect(await read(false)).toEqual([{ synchronous_commit: normal }])
+			expect(await read(true)).toEqual([{ synchronous_commit: durable }])
+			// the connection has its own setting back
+			expect(await read(false)).toEqual([{ synchronous_commit: normal }])
+		} finally {
+			await postgres.close()
+			await pool.end()
+		}
+	})
+}

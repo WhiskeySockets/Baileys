@@ -17,7 +17,10 @@ export interface Sql {
 }
 
 export interface TransactionOptions {
-	/** Whether what is saved must also survive a power cut, although that takes longer. Postgres always does that. */
+	/**
+	 * Whether what is saved must also survive a power cut, although that takes longer. Postgres does that anyway, unless
+	 * its `synchronous_commit` is off.
+	 */
 	isDurable?: boolean
 }
 
@@ -282,9 +285,16 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger): SqlDa
 		}
 	}
 
-	const runBetween = <T>(begin: string, work: (sql: Sql) => Promise<T>) =>
+	const runBetween = <T>(begin: string, work: (sql: Sql) => Promise<T>, { isDurable }: TransactionOptions = {}) =>
 		withClient(async client => {
 			await client.query(begin)
+			// the other values all wait for the disk, and some for other servers too
+			if (isDurable) {
+				await client.query(
+					"SELECT set_config('synchronous_commit', 'on', true) WHERE current_setting('synchronous_commit') = 'off'"
+				)
+			}
+
 			const result = await work(sqlOn(client))
 			await client.query('COMMIT')
 			return result
@@ -294,10 +304,10 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger): SqlDa
 		dialect: 'postgres',
 		autocommit: work => withClient(client => work(sqlOn(client))),
 		snapshot: work => runBetween('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', work),
-		transaction: async work => {
+		transaction: async (work, options) => {
 			for (let attempt = 1; ; attempt++) {
 				try {
-					return await runBetween('BEGIN ISOLATION LEVEL READ COMMITTED', work)
+					return await runBetween('BEGIN ISOLATION LEVEL READ COMMITTED', work, options)
 				} catch (error) {
 					// Whatsmeow saves LIDs in any order, so it and Baileys can each have a row that the other one waits for.
 					// Postgres undid everything, and nothing is in the way of a new attempt.
