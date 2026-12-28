@@ -622,6 +622,77 @@ describe.each(DATABASES)('one %s database in both libraries', (_, makeDatabase) 
 			expect(texts).toEqual(['three', 'second', 'three', 'second'])
 		})
 
+		describe.each([
+			['a session under the phone number and another identity under the LID', false],
+			['a session under the LID and another identity under the phone number', true]
+		])('with %s', (_, isUnderLid) => {
+			/** Alice with a chat with Bob whose identity was never saved, as in files of older versions. */
+			const openWithoutIdentity = async () => {
+				const bob = whatsmeowSide(bobs, BOB)
+				const alice = await pairInBaileys()
+				const jid = isUnderLid ? BOB_LID : BOB
+				await bob.decrypt(ALICE_LID, await alice.encrypt(jid, 'one', await bob.bundle()))
+				expect(await alice.decrypt(jid, await bob.encrypt(ALICE_LID, 'two'))).toBe('two')
+				// still on their way while the session moves
+				const late = [await bob.encrypt(ALICE_LID, 'late'), await bob.encrypt(ALICE_LID, 'later')] as const
+				await alice.keys.set({ 'identity-key': { [isUnderLid ? '9222_1.7' : '222.7']: null } })
+				await alice.keys.set({
+					'identity-key': { [isUnderLid ? '222.7' : '9222_1.7']: Buffer.concat([Buffer.from([5]), randomBytes(32)]) }
+				})
+				return { alice, bob, late }
+			}
+
+			it('goes on in whatsmeow and back in Baileys', async () => {
+				const { alice, bob, late } = await openWithoutIdentity()
+				await alice.repository.lidMapping.storeLIDPNMappings([{ pn: BOB, lid: BOB_LID }], { emit: false })
+				await alice.close()
+				const go = await openWhatsmeow()
+				expect(await bob.decrypt(ALICE_LID, await go.encrypt(BOB_LID, 'three'))).toBe('three')
+				expect(await go.decrypt(BOB_LID, await bob.encrypt(ALICE_LID, 'four'))).toBe('four')
+				expect(await go.decrypt(BOB_LID, late[0])).toBe('late')
+				await whatsmeow.call('close')
+				const again = await openInBaileys(database, ALICE)
+				expect(await bob.decrypt(ALICE_LID, await again.encrypt(BOB_LID, 'five'))).toBe('five')
+				expect(await again.decrypt(BOB_LID, await bob.encrypt(ALICE_LID, 'six'))).toBe('six')
+				expect(await again.decrypt(BOB_LID, late[1])).toBe('later')
+				await again.close()
+			})
+
+			it('goes on in Baileys and then in whatsmeow', async () => {
+				const { alice, bob, late } = await openWithoutIdentity()
+				await alice.repository.lidMapping.storeLIDPNMappings([{ pn: BOB, lid: BOB_LID }], { emit: false })
+				await alice.repository.migrateSession('222@s.whatsapp.net', '9222@lid')
+				expect(await bob.decrypt(ALICE_LID, await alice.encrypt(BOB_LID, 'three'))).toBe('three')
+				expect(await alice.decrypt(BOB_LID, await bob.encrypt(ALICE_LID, 'four'))).toBe('four')
+				expect(await alice.decrypt(BOB_LID, late[0])).toBe('late')
+				await alice.close()
+				const go = await openWhatsmeow()
+				expect(await bob.decrypt(ALICE_LID, await go.encrypt(BOB_LID, 'five'))).toBe('five')
+				expect(await go.decrypt(BOB_LID, await bob.encrypt(ALICE_LID, 'six'))).toBe('six')
+				expect(await go.decrypt(BOB_LID, late[1])).toBe('later')
+			})
+		})
+
+		it.each(['whatsmeow', 'Baileys'])('goes on in %s when the session under the LID is damaged', async next => {
+			const bob = whatsmeowSide(bobs, BOB)
+			const alice = await pairInBaileys()
+			await bob.decrypt(ALICE_LID, await alice.encrypt(BOB, 'one', await bob.bundle()))
+			expect(await alice.decrypt(BOB, await bob.encrypt(ALICE_LID, 'two'))).toBe('two')
+			const { '222.7': session } = await alice.keys.get('session', ['222.7'])
+			await alice.keys.set({ session: { '9222_1.7': session! } })
+			await database.query('UPDATE whatsmeow_sessions SET session = $1 WHERE their_id = $2', [
+				Buffer.from('damaged'),
+				'9222_1:7'
+			])
+			await alice.repository.lidMapping.storeLIDPNMappings([{ pn: BOB, lid: BOB_LID }], { emit: false })
+			await alice.close()
+			const inBaileys = next === 'Baileys' ? await openInBaileys(database, ALICE) : undefined
+			const again: Side = inBaileys ?? (await openWhatsmeow())
+			expect(await bob.decrypt(ALICE_LID, await again.encrypt(BOB_LID, 'three'))).toBe('three')
+			expect(await again.decrypt(BOB_LID, await bob.encrypt(ALICE_LID, 'four'))).toBe('four')
+			await inBaileys?.close()
+		})
+
 		it('leaves nothing behind when Baileys learns the LID', async () => {
 			const bob = whatsmeowSide(bobs, BOB)
 			const alice = await openWhatsmeow()

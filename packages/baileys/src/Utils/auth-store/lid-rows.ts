@@ -1,8 +1,8 @@
-import { findOtherIdentities, listDevice, mergeSenderKeys } from '../../Signal/lid-layout'
+import { findOtherIdentities, listDevice, mergeSenderKeys, sessionIdentityOf } from '../../Signal/lid-layout'
 import type { LidLayout } from '../../Types'
 import type { ILogger } from '../logger'
 import type { Sql, SqlRow } from './database'
-import { senderKeyFromGo, senderKeyToGo } from './records'
+import { senderKeyFromGo, senderKeyToGo, sessionFromGo } from './records'
 
 /** The device whose rows a statement may touch. */
 export type OwnDevice = {
@@ -92,41 +92,92 @@ const targetsOf = (found: Map<string, string[]>, lids: Map<string, string>, isSe
 /** The address of the session for status messages. It has the same identity as the one for chats. */
 const statusOf = (address: string) => `${address}_status`
 
-/** Deletes what belongs to another identity than the one that a device goes on with, so that the rest can move. */
+/** The addresses of devices that have a session or an identity key. The session for status messages counts as theirs. */
+const joinDevices = (...found: Map<string, string[]>[]) => {
+	const joined = new Map<string, string[]>()
+	for (const [pn, addresses] of found.flatMap(map => [...map])) {
+		const devices = addresses.map(address => address.replace(/_status$/, ''))
+		joined.set(pn, [...new Set([...(joined.get(pn) ?? []), ...devices])])
+	}
+
+	return joined
+}
+
+const readSession = (row: Uint8Array) => {
+	try {
+		return sessionFromGo(row)
+	} catch {
+		return undefined
+	}
+}
+
+/**
+ * Deletes what belongs to another identity than the one that a device goes on with, so that the rest can move. A session
+ * that can't be read must not take the place of a good one either, as whatsmeow would never replace it.
+ */
 const dropOtherIdentities = async (sql: Sql, device: OwnDevice, targets: Map<string, string>) => {
 	const aliases = new Map<string, string[]>()
 	for (const [address, target] of targets) aliases.set(target, [...(aliases.get(target) ?? []), address])
 	const all = [...aliases].map(([target, addresses]) => [target, ...addresses])
 	for (let start = 0; start < all.length; start += MOVES) {
 		const devices = all.slice(start, start + MOVES)
-		const select = (table: Table, addresses: string[]) => {
-			const { condition, param } = sql.among(table.column, addresses)
-			// the keys in sessions are large, and only whether there is one counts
-			const columns = table === IDENTITIES ? 'their_id, identity' : 'their_id'
-			return sql.all(`SELECT ${columns} FROM ${table.name} WHERE our_jid = ? AND ${condition}`, [device.jid, param])
+		const select = async <T>({ name }: Table, column: string, addresses: string[]) => {
+			const { condition, param } = sql.among('their_id', addresses)
+			const rows = await sql.all(
+				`SELECT their_id, ${column} AS value FROM ${name} WHERE our_jid = ? AND ${condition}`,
+				[device.jid, param]
+			)
+			return new Map(rows.map(row => [row.their_id as string, row.value as T]))
 		}
 
-		const identities = new Map(
-			(await select(IDENTITIES, devices.flat())).map(row => [row.their_id as string, row.identity as Uint8Array])
-		)
-		const find = (sessions: Set<string>) =>
-			devices.flatMap(addresses =>
-				findOtherIdentities(
-					addresses.map(address => ({
-						address,
-						identity: identities.get(address),
-						chat: Number(sessions.has(address)),
-						status: Number(sessions.has(statusOf(address)))
-					}))
-				)
-			)
-		// almost no device has two, and then the sessions don't matter
-		if (!find(new Set()).length) continue
 		const withStatus = (addresses: string[]) => addresses.flatMap(address => [address, statusOf(address)])
-		const sessions = await select(SESSIONS, withStatus(devices.flat()))
-		const dropped = withStatus(find(new Set(sessions.map(row => row.their_id as string))))
-		const { condition, param } = sql.among('their_id', dropped)
-		for (const { name } of [SESSIONS, IDENTITIES]) {
+		const identities = await select<Uint8Array>(IDENTITIES, 'identity', devices.flat())
+		// the keys in sessions are large, and mostly only whether there is one counts
+		const sessions = await select(SESSIONS, '1', withStatus(devices.flat()))
+		const hasSession = (address: string) => sessions.has(address) || sessions.has(statusOf(address))
+		// almost no device has more than one address
+		const several = devices.filter(
+			addresses => addresses.filter(address => identities.has(address) || hasSession(address)).length > 1
+		)
+		if (!several.length) continue
+		const dropped: string[] = []
+		const records = await select<Uint8Array>(SESSIONS, 'session', withStatus(several.flat()))
+		for (const addresses of several) {
+			for (const ids of [addresses, addresses.map(statusOf)]) {
+				const damaged = ids.filter(id => records.has(id) && !readSession(records.get(id)!))
+				if (!ids.some(id => records.has(id) && !damaged.includes(id))) continue
+				for (const id of damaged) sessions.delete(id)
+				dropped.push(...damaged)
+			}
+
+			for (const address of addresses) {
+				if (identities.has(address)) continue
+				// sessions of older versions have no saved identity
+				const [identity] = [address, statusOf(address)].flatMap(id => {
+					const row = records.get(id)
+					return (row && sessionIdentityOf(readSession(row))) ?? []
+				})
+				if (identity) identities.set(address, identity)
+			}
+		}
+
+		const others = several.flatMap(addresses =>
+			findOtherIdentities(
+				addresses.map(address => ({
+					address,
+					identity: identities.get(address),
+					chat: Number(sessions.has(address)),
+					status: Number(sessions.has(statusOf(address)))
+				}))
+			)
+		)
+		dropped.push(...withStatus(others))
+		for (const [{ name }, addresses] of [
+			[SESSIONS, dropped],
+			[IDENTITIES, others]
+		] as const) {
+			if (!addresses.length) continue
+			const { condition, param } = sql.among('their_id', addresses)
 			await sql.run(`DELETE FROM ${name} WHERE our_jid = ? AND ${condition}`, [device.jid, param])
 		}
 	}
@@ -195,7 +246,8 @@ export const moveAllToLid = async (sql: Sql, device: OwnDevice, logger: ILogger)
 	for (const table of tables) found.push(await findAddresses(sql, device, table))
 	const pns = [...new Set(found.flatMap(addresses => [...addresses.keys()]))]
 	const lids = pns.length ? await readLids(sql, pns) : new Map<string, string>()
-	await dropOtherIdentities(sql, device, targetsOf(found[tables.indexOf(IDENTITIES)]!, lids))
+	const [sessions, identities] = found as [Map<string, string[]>, Map<string, string[]>]
+	await dropOtherIdentities(sql, device, targetsOf(joinDevices(sessions, identities), lids))
 	for (const [i, table] of tables.entries()) {
 		await moveRows(sql, device, table, targetsOf(found[i]!, lids, table === SENDER_KEYS), logger)
 		for (const [pn, addresses] of found[i]!) {

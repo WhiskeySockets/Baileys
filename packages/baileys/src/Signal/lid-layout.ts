@@ -14,6 +14,21 @@ export const listDevice = (layout: LidLayout, type: keyof LidLayout, pn: string,
 	else layout.sessions.set(pn, new Set([device]))
 }
 
+/** Rows may carry a public key with or without its leading 0x05 type byte. */
+export const withoutKeyType = (key: Uint8Array) => (key.length === 33 && key[0] === 5 ? key.subarray(1) : key)
+
+/** The identity that a session was made with. Those from older versions can lack a saved one. */
+export const sessionIdentityOf = (record: unknown): Uint8Array | undefined => {
+	if (!(record instanceof Uint8Array)) return undefined
+	try {
+		const { currentSession, previousSessions } = proto.RecordStructure.decode(record)
+		const identity = (currentSession ?? previousSessions[0])?.remoteIdentityPublic
+		return identity?.length ? identity : undefined
+	} catch {
+		return undefined
+	}
+}
+
 /** What one address of a device has. The numbers say how good a session is, and 0 is none. */
 type DeviceRows = { address: string; identity?: Uint8Array; chat: number; status: number }
 
@@ -26,7 +41,7 @@ type DeviceRows = { address: string; identity?: Uint8Array; chat: number; status
  */
 export const findOtherIdentities = (rows: DeviceRows[]): string[] => {
 	const known = rows.flatMap(({ identity, ...row }) =>
-		identity ? [{ ...row, id: Buffer.from(identity).toString('hex') }] : []
+		identity ? [{ ...row, id: Buffer.from(withoutKeyType(identity)).toString('hex') }] : []
 	)
 	const ids = [...new Set(known.map(({ id }) => id))]
 	if (ids.length < 2) return []

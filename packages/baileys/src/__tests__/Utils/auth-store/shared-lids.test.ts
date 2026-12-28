@@ -1,5 +1,6 @@
 /** Accounts of one database share what they know about LIDs, but each has its own sessions and keys to move. */
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals'
+import { randomBytes } from 'crypto'
 import type { SignalKeyStore } from '../../../Types'
 import { senderKeyFromGo, sessionFromGo } from '../../../Utils/auth-store/records'
 import { makeCacheableSignalKeyStore } from '../../../Utils/auth-utils'
@@ -153,6 +154,68 @@ describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 		expect(await readSessions()).toEqual(['222:7', '9333_1:7'])
 		// a message does show whose it is
 		expect(await alice.decrypt(BOB.lid, await bob.encrypt(ALICE, 'three'))).toBe('three')
+	})
+
+	describe.each([
+		['the phone number', '222.7', '9222_1.7', BOB.pn],
+		['the LID', '9222_1.7', '222.7', BOB.lid]
+	])('keep a session under %s that has no saved identity, not the identity of someone else', (_, id, other, jid) => {
+		const start = async () => {
+			const alice = await openAccount(store, '111')
+			const bob = openInMemory(false, BOB.pn, BOB.lid)
+			expect(await bob.decrypt(ALICE, await alice.encrypt(jid, 'one', await bob.bundle()))).toBe('one')
+			expect(await alice.decrypt(jid, await bob.encrypt(ALICE, 'two'))).toBe('two')
+			const late = await bob.encrypt(ALICE, 'late')
+			await alice.keys.set({ 'identity-key': { [id]: null } })
+			await alice.keys.set({
+				'identity-key': { [other]: Buffer.concat([Buffer.from([5]), randomBytes(32)]) }
+			})
+			return { alice, bob, late }
+		}
+
+		const readRows = async () => [
+			await database.query('SELECT their_id AS id FROM whatsmeow_sessions'),
+			await database.query('SELECT their_id AS id FROM whatsmeow_identity_keys')
+		]
+
+		it('when the account is closed', async () => {
+			const { alice, bob, late } = await start()
+			// another process learns the LID
+			await (await openAccount(await database.openStore(), '444')).keys.set({ 'lid-mapping': { '222': '9222' } })
+			await alice.close()
+			expect(await readRows()).toEqual([[{ id: '9222_1:7' }], []])
+			const again = await openAccount(store, '111')
+			expect(await again.decrypt(BOB.lid, await bob.encrypt(ALICE, 'three'))).toBe('three')
+			expect(await again.decrypt(BOB.lid, late)).toBe('late')
+			expect(await bob.decrypt(ALICE, await again.encrypt(BOB.lid, 'four'))).toBe('four')
+			await again.close()
+		})
+
+		it('when Baileys moves it', async () => {
+			const { alice, bob, late } = await start()
+			await alice.repository.lidMapping.storeLIDPNMappings([BOB])
+			await alice.repository.migrateSession('222@s.whatsapp.net', '9222@lid')
+			expect(await readRows()).toEqual([[{ id: '9222_1:7' }], []])
+			expect(await alice.decrypt(BOB.lid, await bob.encrypt(ALICE, 'three'))).toBe('three')
+			expect(await alice.decrypt(BOB.lid, late)).toBe('late')
+			expect(await bob.decrypt(ALICE, await alice.encrypt(BOB.lid, 'four'))).toBe('four')
+			await alice.close()
+		})
+	})
+
+	it('move a good session over one that nobody can read', async () => {
+		const alice = await openAccount(store, '111')
+		const { bob } = await startChat(alice)
+		await alice.keys.set({ session: { '9222_1.7': SESSION } })
+		await database.query('UPDATE whatsmeow_sessions SET session = $1 WHERE their_id = $2', [
+			Buffer.from('damaged'),
+			'9222_1:7'
+		])
+		await (await openAccount(await database.openStore(), '444')).keys.set({ 'lid-mapping': { '222': '9222' } })
+		await alice.close()
+		const again = await openAccount(store, '111')
+		expect(await again.decrypt(BOB.lid, await bob.encrypt(ALICE, 'three'))).toBe('three')
+		await again.close()
 	})
 
 	it('are left to whoever has the account when an earlier one closes', async () => {

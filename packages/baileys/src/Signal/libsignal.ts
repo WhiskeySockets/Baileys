@@ -56,7 +56,7 @@ import { MISSING_KEYS_ERROR_TEXT } from '../Utils/decode-wa-message'
 import type { ILogger } from '../Utils/logger'
 import { bytesField, readFields, varintField } from '../Utils/proto-wire'
 import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser, jidDecode, jidEncode, WAJIDDomains } from '../WABinary'
-import { findOtherIdentities, listDevice, mergeSenderKeys } from './lid-layout'
+import { findOtherIdentities, listDevice, mergeSenderKeys, sessionIdentityOf, withoutKeyType } from './lid-layout'
 import { forgetLidPair, keepOnlyLidPair, LIDMappingStore } from './lid-mapping'
 
 /** Resolve before locking so PN and LID operations lock the same storage row. */
@@ -344,11 +344,17 @@ export function makeLibSignalRepository(
 			const seenDevices = new Set<string>()
 			const migratedDevices = new Set<string>()
 
+			// sessions of older versions have no saved identity
+			const identityOf = (id: string) =>
+				identities[id] ?? sessionIdentityOf(sessions[id]) ?? sessionIdentityOf(sessions[statusSessionId(id)])
 			// another identity there means that one of the two is not of this contact, or out of date
 			const isTaken = ({ plain, hosted, target }: (typeof routes)[number]) => {
-				const identity = identities[target]
-				const isOther = (row?: string) =>
-					!!identity && !!row && !!identities[row] && !sameBytes(identities[row], identity)
+				const identity = layout && !target.endsWith(statusSessionId('')) ? identityOf(target) : undefined
+				const isOther = (row?: string) => {
+					const other = identity && row ? identityOf(row) : undefined
+					return !!identity && !!other && !sameBytes(withoutKeyType(other), withoutKeyType(identity))
+				}
+
 				return !!sessions[target] || isOther(plain) || isOther(hosted)
 			}
 
@@ -362,7 +368,7 @@ export function makeLibSignalRepository(
 					if (aliases.some(id => sessions[id] || sessions[statusSessionId(id)])) seenDevices.add(device)
 					const rows = [target, ...aliases].map(address => ({
 						address,
-						identity: identities[address],
+						identity: identityOf(address),
 						chat: rate(address),
 						status: rate(statusSessionId(address))
 					}))
@@ -920,9 +926,6 @@ function signalStore(
 const statusSessionId = (id: string) => `${id}_status`
 
 const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((byte, i) => byte === b[i])
-
-/** Rows may carry a public key with or without its leading 0x05 type byte. */
-const withoutKeyType = (key: Uint8Array) => (key.length === 33 && key[0] === 5 ? key.subarray(1) : key)
 
 /**
  * Decrypt a delayed status with the archived chat session its handshake opened. libsignal reopens the session it
