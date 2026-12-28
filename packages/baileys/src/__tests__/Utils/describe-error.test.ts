@@ -25,11 +25,20 @@ describe('describeError', () => {
 		expect(describeError(error)).toEqual({ name: 'RangeError', message: 'too large', code: 'E_SIZE', stack })
 	})
 
+	it('leaves out what is not of the usual type', () => {
+		const data = { args: [SAVED] }
+		const error = Object.assign(storeError(), { name: data, message: data, code: data, stack: data })
+		expect(JSON.parse(JSON.stringify(describeError(error)))).toEqual({ message: 'an error without a text' })
+		expect(describeError(Object.assign(storeError(), { code: 7 }))).toMatchObject({ message: 'too large', code: 7 })
+	})
+
 	it.each([
 		['text', 'text'],
 		[undefined, 'undefined'],
 		[null, 'null'],
-		[{ command: SAVED }, '[object Object]'],
+		[{ command: SAVED }, 'an error without a text'],
+		[[SAVED], 'an error without a text'],
+		[{ toString: () => SAVED }, 'an error without a text'],
 		[Object.create(null), 'an error without a text']
 	])('can describe what is no error: %j', (thrown, message) => {
 		expect(JSON.parse(JSON.stringify(describeError(thrown)))).toEqual({ message })
@@ -138,6 +147,30 @@ describe('the log of keys that could not be saved', () => {
 		store.close()
 		expect(JSON.stringify(lines)).not.toContain(SAVED)
 		expect(lines).toMatchObject([{ msg: 'failed to store message secrets', err: expected, count: 1 }])
+	})
+
+	it('has only what the error says when message secrets could not be deleted', async () => {
+		const keys: SignalKeyStore = {
+			get: async (_, ids) =>
+				Object.fromEntries(ids.map(id => [id, { secret: Buffer.alloc(32, 1), expiresAtS: 1 }])) as never,
+			set: async () => {
+				throw storeError()
+			}
+		}
+		const { lines, logger } = makeLog()
+		const store = new MessageSecretStore(keys, () => 'me@s.whatsapp.net', logger)
+		const key = { remoteJid: ALICE, id: 'ONE', fromMe: false }
+		// it is expired
+		expect(await store.get(key)).toBeUndefined()
+		await store.forget([key])
+		await store.flush()
+		store.close()
+		expect(JSON.stringify(lines)).not.toContain(SAVED)
+		expect(lines.filter(({ err }) => err)).toMatchObject([
+			{ msg: 'failed to delete expired message secrets', err: expected },
+			{ msg: 'failed to delete message secrets', err: expected },
+			{ msg: 'failed to retry message secret deletes', err: expected }
+		])
 	})
 
 	it('does not have the secret of a message that could be read but not cached', async () => {
