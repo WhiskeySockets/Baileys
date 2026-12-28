@@ -286,14 +286,32 @@ describe('setting up sessions in a database', () => {
 
 		// one after the other, each once the one before is saved
 		const remaining: number[] = []
+		/** the sessions that began in each pass of the event loop */
+		const perPass = [0]
+		let isDone = false
+		other.disk.read = other.disk.write = async () => {}
+		const count = async () => {
+			while (!isDone) {
+				await pass()
+				perPass.push(0)
+			}
+		}
+
 		await pass()
+		// before the first session, so that it sees each pass begin
+		const counted = count()
 		await setUp(other, strangers(9), {
 			nextTurn: async left => {
 				remaining.push(left)
 				expect(other.reads()).toBe(other.saves())
 				await takeHandshakeTurn(left)
+				perPass[perPass.length - 1]!++
 			}
-		})
+		}).finally(() => (isDone = true))
+		await counted
 		expect(remaining).toEqual([9, 8, 7, 6, 5, 4, 3, 2, 1])
+		expect(other.sessions()).toBe(9)
+		expect(perPass.reduce((sum, count) => sum + count)).toBe(9)
+		expect(Math.max(...perPass)).toBeLessThanOrEqual(4)
 	})
 })
