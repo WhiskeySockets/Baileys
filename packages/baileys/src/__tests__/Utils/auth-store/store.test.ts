@@ -1331,6 +1331,94 @@ describe.each(DATABASES)('a failure in %s', (_, makeDatabase) => {
 		}
 	})
 
+	describe('while a session is saved alone', () => {
+		const id = '9777_1.1'
+		const [older, newer] = fixtureRows('whatsmeow_sessions').map(row => sessionFromGo(row.session))
+		const LATER: [name: string, change: NonNullable<SignalDataSet['session']>][] = [
+			['one session', { [id]: newer! }],
+			['two sessions', { [id]: newer!, '9888_1.1': newer! }],
+			['its deletion', { [id]: null }]
+		]
+
+		it.each(
+			['has no answer in time', 'loses its connection'].flatMap(how =>
+				LATER.map(([name, change]) => [how, name, change] as const)
+			)
+		)('and %s, the database ends up with %s that came later', async (how, _name, change) => {
+			if (current.database.dialect === 'sqlite') return
+			const { Pool } = (await import('pg')).default
+			const isTimeout = how === 'has no answer in time'
+			const pool = new Pool({
+				connectionString: current.database.address,
+				query_timeout: isTimeout ? 700 : undefined
+			})
+			pool.on('error', () => {})
+			const cuts: (() => void)[] = []
+			pool.on('connect', client => {
+				const { connection } = client as unknown as { connection: { stream: { destroy(): void } } }
+				cuts.push(() => connection.stream.destroy())
+			})
+			const others = new Pool({ connectionString: current.database.address })
+			others.on('error', () => {})
+			const count = async (condition: string) => {
+				const { rows } = await others.query(
+					`SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND ${condition}`
+				)
+				return rows.length
+			}
+
+			const until = async (isDone: () => Promise<boolean>) => {
+				while (!(await isDone())) await new Promise(resolve => setTimeout(resolve, 10))
+			}
+
+			try {
+				const store = await openPostgresAuthStore({ pool, logger: silent })
+				const { state } = await store.account(FIXTURE.jid)
+				const blocker = await others.connect()
+				await blocker.query('BEGIN')
+				await blocker.query('LOCK TABLE whatsmeow_sessions IN SHARE MODE')
+
+				const saving = expect(state.keys.set({ session: { [id]: older! } })).rejects.toThrow()
+				await until(async () => (await count("wait_event_type = 'Lock'")) === 1)
+				if (!isTimeout) for (const cut of cuts) cut()
+				await saving
+				// the server doesn't know yet that nobody waits for this one
+				expect(await count("wait_event_type = 'Lock'")).toBe(1)
+
+				const saved = state.keys.set({ session: change })
+				await until(async () => (await count("wait_event_type = 'Lock'")) === 2)
+				await blocker.query('COMMIT')
+				blocker.release()
+				await saved
+				await until(async () => (await count("state <> 'idle'")) === 0)
+				expect((await state.keys.get('session', [id]))[id]).toEqual(change[id] ?? undefined)
+				await store.close()
+			} finally {
+				await pool.end()
+				await others.end()
+			}
+		})
+
+		it.each(LATER)('and its COMMIT comes late, the database ends up with %s that came later', async (_name, change) => {
+			if (current.database.dialect === 'sqlite') return
+			const { Pool } = (await import('pg')).default
+			const pool = new Pool({ connectionString: current.database.address })
+			pool.on('error', () => {})
+			try {
+				const losing = makeLosingPool(pool)
+				const store = await openPostgresAuthStore({ pool: losing.pool, logger: silent })
+				const { state } = await store.account(FIXTURE.jid)
+				losing.commitAfterMs = 200
+				await expect(state.keys.set({ session: { [id]: older! } })).rejects.toThrow('Connection terminated')
+				await state.keys.set({ session: change })
+				expect((await state.keys.get('session', [id]))[id]).toEqual(change[id] ?? undefined)
+				await store.close()
+			} finally {
+				await pool.end()
+			}
+		})
+	})
+
 	it('to open an account again leaves it to the socket that has it', async () => {
 		let isLost = false
 		let lookups = 0
