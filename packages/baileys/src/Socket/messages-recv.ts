@@ -4078,7 +4078,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	) => {
 		ev.buffer()
 		await execTask()
-		ev.flush()
+		flushEvents(ev, logger)
 
 		function execTask() {
 			return exec(node, false).catch(err => onUnexpectedError(err, identifier))

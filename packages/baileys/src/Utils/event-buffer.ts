@@ -75,6 +75,8 @@ const mergePendingMessageUpdate = (target: Partial<WAMessage>, update: Partial<W
 	}
 }
 
+type Listener = Parameters<EventEmitter['on']>[1]
+
 type BufferableEvent = (typeof BUFFERABLE_EVENT)[number]
 
 /**
@@ -173,34 +175,60 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	const BUFFER_TIMEOUT_MS = 30000 // 30 seconds
 	const FLUSH_INTERVAL_MS = 100 // how often buffered functions send their events at most
 
-	/**
-	 * Calls the listeners of these events in order. One that throws stops neither the others nor the events after it. The
-	 * first error is thrown at the end, and the others are logged.
-	 */
-	const callListeners = (events: [name: string, value: unknown][]) => {
-		let failure: { error: unknown } | undefined
-		for (const [name, value] of events) {
-			// a copy, so a listener can be removed meanwhile
-			for (const listener of ev.rawListeners(name)) {
-				try {
-					Reflect.apply(listener, ev, [value])
-				} catch (error) {
-					if (failure) logger.error({ err: error }, 'another listener failed too')
-					else failure = { error }
-				}
+	/** What listeners threw during `send`. Unset outside of it, so a listener then fails as in any emitter. */
+	let errors: unknown[] | undefined
+	/** `emit` calls the listeners as usual, but one that throws doesn't keep the event from the others. */
+	const protect = (listener: Listener, beforeCall?: () => boolean) => {
+		function protectedListener(this: unknown, ...args: unknown[]) {
+			if (beforeCall && !beforeCall()) return
+			try {
+				return Reflect.apply(listener, this, args)
+			} catch (error) {
+				if (!errors) throw error
+				errors.push(error)
 			}
 		}
 
-		if (failure) throw failure.error
+		// `off` and `listeners` know the listener by this, as for `once`
+		return Object.assign(protectedListener, { listener })
+	}
+
+	const { on, once } = ev
+	const isPlain = (name: string | symbol, listener: Listener) => name === 'error' || typeof listener !== 'function'
+	ev.on = ev.addListener = (name, listener: Listener) =>
+		on.call(ev, name, isPlain(name, listener) ? listener : protect(listener))
+	// `on` returns the emitter, so apps can get here
+	ev.once = (name, listener: Listener) => {
+		if (isPlain(name, listener)) return once.call(ev, name, listener)
+		let isCalled = false
+		const protectedListener = protect(listener, () => {
+			if (isCalled) return false
+			ev.off(name, protectedListener)
+			return (isCalled = true)
+		})
+		return on.call(ev, name, protectedListener)
 	}
 
 	// take the generic event and fire it as a baileys event
-	ev.on('event', (map: BaileysEventData) => callListeners(Object.entries(map)))
+	ev.on('event', (map: BaileysEventData) => {
+		for (const event in map) {
+			ev.emit(event, map[event as keyof BaileysEventMap])
+		}
+	})
 
-	/** Everything that goes to the app goes through here */
+	/** Everything that goes to the app goes through here. The first error is thrown at the end, the others are logged. */
 	const send = (batches: object[]) => {
-		const isHeard = ev.listenerCount('event') > 0
-		callListeners(batches.map(batch => ['event', batch]))
+		const outer = errors
+		const mine: unknown[] = (errors = [])
+		let isHeard = false
+		try {
+			for (const batch of batches) isHeard = ev.emit('event', batch)
+		} finally {
+			errors = outer
+		}
+
+		for (const err of mine.slice(1)) logger.error({ err }, 'another listener failed too')
+		if (mine.length) throw mine[0]
 		return isHeard
 	}
 
