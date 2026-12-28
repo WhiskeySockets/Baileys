@@ -217,6 +217,206 @@ describe('makeCacheableSignalKeyStore — cache divergence on store failure (H6)
 		expect(cleared).toBe(false)
 	})
 
+	it('does not remember what a read brought from before a save that has left the cache since', async () => {
+		let row = 'old'
+		let finishRead!: () => void
+		const slowRead = new Promise<void>(resolve => {
+			finishRead = resolve
+		})
+		let slow = true
+		const store = {
+			get: async (_: string, ids: string[]) => {
+				const value = row
+				if (slow) await slowRead
+				return Object.fromEntries(ids.map(id => [id, value]))
+			},
+			set: async (data: { session: { [id: string]: string } }) => {
+				row = data.session.a!
+			}
+		} as unknown as SignalKeyStore
+		const rows = new Map<string, unknown>()
+		const cacheable = makeCacheableSignalKeyStore(store, silentLogger(), {
+			get: <T>(key: string) => rows.get(key) as T | undefined,
+			set: (key, value) => void rows.set(key, value),
+			del: key => void rows.delete(key),
+			flushAll: () => rows.clear()
+		})
+		const read = cacheable.get('session', ['a'])
+		// until it has read the store
+		await new Promise(resolve => setImmediate(resolve))
+		slow = false
+		await cacheable.set({ session: { a: 'new' as unknown as Uint8Array } })
+		// a small cache makes room for other records
+		rows.clear()
+		finishRead()
+		await read
+		expect(await cacheable.get('session', ['a'])).toEqual({ a: 'new' })
+	})
+
+	it('remembers the newest of two reads, also when the older one ends last', async () => {
+		const ends: (() => void)[] = []
+		const store = {
+			get: async (_: string, ids: string[]) => {
+				await new Promise<void>(resolve => ends.push(resolve))
+				return Object.fromEntries(ids.map(id => [id, 'value']))
+			},
+			set: async () => {}
+		} as unknown as SignalKeyStore
+		const cacheable = makeCacheableSignalKeyStore(store, silentLogger())
+		const reads = [cacheable.get('session', ['a']), cacheable.get('session', ['a'])]
+		await new Promise(resolve => setImmediate(resolve))
+		ends[1]!()
+		expect(await reads[1]).toEqual({ a: 'value' })
+		expect(await cacheable.get('session', ['a'])).toEqual({ a: 'value' })
+		ends[0]!()
+		expect(await reads[0]).toEqual({ a: 'value' })
+		expect(ends).toHaveLength(2)
+	})
+
+	/** A store with the record `a` and `b`, whose reads take their values at once and give them when told to */
+	const makeHeldStore = (rows: Record<string, string | null>) => {
+		const ends: (() => void)[] = []
+		const held = { isHeld: true, ends, reads: 0 }
+		const store = {
+			get: async (_: string, ids: string[]) => {
+				held.reads++
+				const found = Object.fromEntries(ids.filter(id => rows[id]).map(id => [id, rows[id]]))
+				if (held.isHeld) await new Promise<void>(resolve => ends.push(resolve))
+				return found
+			},
+			set: async (data: { session: Record<string, string | null> }) => void Object.assign(rows, data.session),
+			clear: async () => {
+				for (const id in rows) delete rows[id]
+			}
+		} as unknown as SignalKeyStore
+		return { store, held }
+	}
+
+	const settled = () => new Promise(resolve => setImmediate(resolve))
+	const value = (text: string) => text as unknown as Uint8Array
+
+	it('remembers a record that is always being read', async () => {
+		const { store, held } = makeHeldStore({ a: 'value' })
+		const cacheable = makeCacheableSignalKeyStore(store, silentLogger())
+		const reads: unknown[] = []
+		for (let i = 0; i < 10; i++) {
+			reads.push(cacheable.get('session', ['a']))
+			await settled()
+			// each read ends after the next one has begun
+			if (i > 0) held.ends[i - 1]?.()
+			await settled()
+		}
+
+		held.ends.forEach(end => end())
+		await Promise.all(reads)
+		expect(held.reads).toBe(2)
+	})
+
+	it('does not remember an older value while a later read runs', async () => {
+		const { store, held } = makeHeldStore({ a: 'old' })
+		const cacheable = makeCacheableSignalKeyStore(store, silentLogger())
+		const older = cacheable.get('session', ['a'])
+		await settled()
+		await cacheable.set({ session: { a: null } })
+		const later = cacheable.get('session', ['a'])
+		await settled()
+		held.ends[0]!()
+		await older
+		held.isHeld = false
+		expect(await cacheable.get('session', ['a'])).toEqual({})
+		held.ends[1]!()
+		await later
+	})
+
+	it('remembers only the records of a read that did not change meanwhile', async () => {
+		const { store, held } = makeHeldStore({ a: 'old', b: 'old', c: 'old' })
+		const cacheable = makeCacheableSignalKeyStore(store, silentLogger())
+		const read = cacheable.get('session', ['a', 'b', 'c'])
+		await settled()
+		held.isHeld = false
+		await cacheable.set({ session: { a: null } })
+		held.ends[0]!()
+		await read
+		expect(await cacheable.get('session', ['b', 'c'])).toEqual({ b: 'old', c: 'old' })
+		expect(held.reads).toBe(1)
+		expect(await cacheable.get('session', ['a'])).toEqual({})
+	})
+
+	it('does not remember what a read brought from before a save that failed after saving', async () => {
+		const { store, held } = makeHeldStore({ a: 'old' })
+		const failing = {
+			...store,
+			set: async (data: Parameters<SignalKeyStore['set']>[0]) => {
+				await store.set(data)
+				throw new Error('connection lost')
+			}
+		}
+		const cacheable = makeCacheableSignalKeyStore(failing, silentLogger())
+		const read = cacheable.get('session', ['a'])
+		await settled()
+		held.isHeld = false
+		await expect(cacheable.set({ session: { a: value('new') } })).rejects.toThrow('connection lost')
+		held.ends[0]!()
+		await read
+		expect(await cacheable.get('session', ['a'])).toEqual({ a: 'new' })
+	})
+
+	it('does not remember what a read brought from before the store was cleared', async () => {
+		const { store, held } = makeHeldStore({ a: 'old' })
+		const cacheable = makeCacheableSignalKeyStore(store, silentLogger())
+		const read = cacheable.get('session', ['a'])
+		await settled()
+		held.isHeld = false
+		await cacheable.clear!()
+		held.ends[0]!()
+		await read
+		expect(await cacheable.get('session', ['a'])).toEqual({})
+	})
+
+	it('does not remember what the key store of an earlier socket read before a save, if both have the same cache', async () => {
+		const { store, held } = makeHeldStore({ a: 'old' })
+		const rows = new Map<string, unknown>()
+		const cache = {
+			get: <T>(key: string) => rows.get(key) as T | undefined,
+			set: (key: string, value: unknown) => void rows.set(key, value),
+			del: (key: string) => void rows.delete(key),
+			flushAll: () => rows.clear()
+		}
+		const read = makeCacheableSignalKeyStore(store, silentLogger(), cache).get('session', ['a'])
+		await settled()
+		held.isHeld = false
+		const next = makeCacheableSignalKeyStore(store, silentLogger(), cache)
+		await next.set({ session: { a: value('new') } })
+		// it left the cache again
+		rows.clear()
+		held.ends[0]!()
+		await read
+		expect(await next.get('session', ['a'])).toEqual({ a: 'new' })
+	})
+
+	it('does not remember an older value after the cache of the app failed in the middle of a save', async () => {
+		const { store, held } = makeHeldStore({ a: 'old', b: 'old' })
+		const rows = new Map<string, unknown>()
+		let fails = true
+		const cacheable = makeCacheableSignalKeyStore(store, silentLogger(), {
+			get: async <T>(key: string) => rows.get(key) as T,
+			set: async (key, value) => {
+				if (fails) throw new Error('cache is gone')
+				rows.set(key, value)
+			},
+			del: async key => void rows.delete(key),
+			flushAll: async () => rows.clear()
+		})
+		const read = cacheable.get('session', ['b'])
+		await settled()
+		held.isHeld = false
+		await expect(cacheable.set({ session: { a: value('new'), b: value('new') } })).rejects.toThrow('cache is gone')
+		fails = false
+		held.ends[0]!()
+		await read
+		expect(await cacheable.get('session', ['b'])).toEqual({ b: 'new' })
+	})
+
 	it('a get() interleaved between a failed set() and a successful retry does not return the failed value', async () => {
 		const delay = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 		const persisted: Record<string, Record<string, unknown>> = {}

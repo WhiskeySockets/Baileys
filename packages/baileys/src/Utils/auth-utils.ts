@@ -55,6 +55,11 @@ const LEGACY_NAMESPACE = '__legacy__'
 const lockKeyForRef = (namespace: string, id: string): string => `${namespace}\0${id}`
 const lockKeyForRecord = (r: RecordRef): string => lockKeyForRef(r.type, r.id)
 
+/** goes up with each read from a store */
+let readCount = 0
+/** The `firstReads` of each cache of an app: after a reconnect, the key store of the old socket can still be reading. */
+const firstReadsOf = new WeakMap<CacheStore, Map<string, number>>()
+
 /**
  * Puts a cache in front of a key store, so keys aren't read from disk or a database every time. Changes are
  * written to the store first, then to the cache.
@@ -73,8 +78,12 @@ export function makeCacheableSignalKeyStore(
 	const cache: CacheStore = _cache ?? builtIn
 
 	const cacheLocks = makeLockManager()
-	/** goes up when records leave the cache, so a read that began before doesn't put an old value back */
-	let removals = 0
+	/**
+	 * The first read from the store of each record since it was last saved or removed, while one runs. Only this read and
+	 * later ones may cache what they found: for an older one, the cache can have dropped the newer value by now.
+	 */
+	const firstReads = (_cache && firstReadsOf.get(_cache)) ?? new Map<string, number>()
+	if (_cache) firstReadsOf.set(_cache, firstReads)
 	/** goes up before and after the store is cleared, as nobody knows if a save in between came before or after it */
 	let clears = 0
 
@@ -132,38 +141,50 @@ export function makeCacheableSignalKeyStore(
 
 			if (idsToFetch.length) {
 				logger?.trace({ items: idsToFetch.length }, 'loading from store')
-				const removalsBefore = removals
-				const fetched = await store.get(type, idsToFetch)
-				/** Gives the value the cache is missing. */
-				const settle = (id: string, current: any) => {
-					// A concurrent `set()` may have committed a newer
-					// value while `store.get()` was running. Without
-					// this we'd overwrite the fresh write with the older
-					// fetched value and return stale data.
-					if (typeof current !== 'undefined') {
-						if (current !== null) data[id] = current
-						return
-					}
-
-					const item = fetched[id]
-					if (item === null || item === undefined) return
-					data[id] = item
-					// what left the cache in the meantime can be newer than this, or deleted
-					return removals === removalsBefore ? item : undefined
+				const read = ++readCount
+				const mayCache = (key: string) => (firstReads.get(key) ?? Infinity) <= read
+				for (const id of idsToFetch) {
+					const key = getUniqueId(type, id)
+					if (!firstReads.has(key)) firstReads.set(key, read)
 				}
 
-				await forEachRecord(
-					type,
-					idsToFetch,
-					(id, key) => {
-						const item = settle(id, builtIn.get(key))
-						if (item !== undefined) builtIn.set(key, item)
-					},
-					async (id, key) => {
-						const item = settle(id, await cache.get(key))
-						if (item !== undefined) await cache.set(key, item)
+				try {
+					const fetched = await store.get(type, idsToFetch)
+					/** Gives the value the cache is missing. */
+					const settle = (id: string, key: string, current: any) => {
+						// A concurrent `set()` may have committed a newer
+						// value while `store.get()` was running. Without
+						// this we'd overwrite the fresh write with the older
+						// fetched value and return stale data.
+						if (typeof current !== 'undefined') {
+							if (current !== null) data[id] = current
+							return
+						}
+
+						const item = fetched[id]
+						if (item === null || item === undefined) return
+						data[id] = item
+						return mayCache(key) ? item : undefined
 					}
-				)
+
+					await forEachRecord(
+						type,
+						idsToFetch,
+						(id, key) => {
+							const item = settle(id, key, builtIn.get(key))
+							if (item !== undefined) builtIn.set(key, item)
+						},
+						async (id, key) => {
+							const item = settle(id, key, await cache.get(key))
+							if (item !== undefined) await cache.set(key, item)
+						}
+					)
+				} finally {
+					for (const id of idsToFetch) {
+						const key = getUniqueId(type, id)
+						if (mayCache(key)) firstReads.delete(key)
+					}
+				}
 			}
 
 			return data
@@ -182,10 +203,8 @@ export function makeCacheableSignalKeyStore(
 
 			await cacheLocks.withLocks(refs, async () => {
 				const clearsBefore = clears
-				const forget = () => {
-					removals++
-					return Promise.allSettled(refs.map(async ({ namespace, id }) => cache.del(getUniqueId(namespace, id))))
-				}
+				const forget = () =>
+					Promise.allSettled(refs.map(async ({ namespace, id }) => cache.del(getUniqueId(namespace, id))))
 
 				// Durable store FIRST. If it throws, nobody knows what was
 				// saved: a connection can be lost after the save. So the
@@ -195,6 +214,11 @@ export function makeCacheableSignalKeyStore(
 				} catch (error) {
 					await forget()
 					throw error
+				} finally {
+					// also after an error: the store can have saved some of it
+					if (firstReads.size) {
+						for (const { namespace, id } of refs) firstReads.delete(getUniqueId(namespace, id))
+					}
 				}
 
 				// The store may not have the new values any more, so the next `get` asks it.
@@ -213,7 +237,6 @@ export function makeCacheableSignalKeyStore(
 						// hit and short-circuit the store lookup, masking
 						// any later writes from sibling adapters until TTL.
 						if (value === null || value === undefined) {
-							removals++
 							await cache.del(getUniqueId(type, id))
 						} else {
 							await cache.set(getUniqueId(type, id), value)
@@ -238,7 +261,7 @@ export function makeCacheableSignalKeyStore(
 				await store.clear?.()
 			} finally {
 				// again, so a read during the call doesn't leave an old value here
-				removals++
+				firstReads.clear()
 				clears++
 				await cache.flushAll()
 			}
