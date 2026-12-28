@@ -145,6 +145,23 @@ describe('own-device read receipts', () => {
 		expect(messageReceipts).toMatchObject([{ receipt: { userJid: '100000000001@lid' } }])
 	})
 
+	it('clears the unread count when the unread group message is buffered together with the receipt', async () => {
+		// while events are buffered, for example during the offline catch-up after connecting,
+		// an unread message and the receipt that reads it can share one batch
+		sock.ev.buffer()
+		sock.ev.emit('chats.update', [{ id: GROUP_JID, unreadCount: 1 }])
+		await receiveReceipt({
+			id: 'MSG-BUFFERED',
+			from: GROUP_JID,
+			participant: ME_PN,
+			recipient: PEER_PN,
+			type: 'read',
+			t: '1766000000'
+		})
+
+		expect(chatUpdates).toEqual([{ id: GROUP_JID, unreadCount: 0 }])
+	})
+
 	it('normalizes a device-qualified direct chat JID', async () => {
 		await receiveReceipt({
 			id: 'MSG-05',

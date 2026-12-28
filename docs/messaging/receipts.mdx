@@ -84,7 +84,7 @@ sock.ev.on('message-receipt.update', updates => {
 
 To keep the receipts on a stored message, call `updateMessageWithReceipt(storedMessage, receipt)`. It keeps one entry per `userJid` in `userReceipt`.
 
-Read receipts from your other devices also arrive here. For example, when you read a one-to-one chat on your phone, the messages you received in it get `status: 4` on `messages.update`, and the chat's unread counter is cleared with `chats.update` (`unreadCount: 0`).
+Read receipts from your other devices also arrive here. For example, when you read a one-to-one chat on your phone, the messages you received in it get `status: 4` on `messages.update`, and the chat's unread counter is cleared with `chats.update` (`unreadCount: 0`). If events are being buffered when the receipt arrives, for example during the offline catch-up after connecting, the cleared count replaces the unread messages of that chat that are already in the batch. Unread messages that arrive after the read still count. The `chats.update` then carries `unreadCount: 0` for the chat first, followed by the number of unread messages that arrived since. When the chat itself is in the batch, on `chats.upsert` or `messaging-history.set`, the chat arrives with the count it has after the read instead, and there is no `chats.update` for it.
 
 ## Delivery receipts
 

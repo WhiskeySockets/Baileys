@@ -84,7 +84,7 @@ sock.ev.on('message-receipt.update', updates => {
 
 Para manter as confirmações em uma mensagem guardada, chame `updateMessageWithReceipt(storedMessage, receipt)`. Ele mantém uma entrada por `userJid` em `userReceipt`.
 
-Confirmações de leitura dos seus outros dispositivos também chegam aqui. Por exemplo, quando você lê uma conversa individual no celular, as mensagens recebidas nela ganham `status: 4` em `messages.update`, e o contador de não lidas da conversa é zerado com `chats.update` (`unreadCount: 0`).
+Confirmações de leitura dos seus outros dispositivos também chegam aqui. Por exemplo, quando você lê uma conversa individual no celular, as mensagens recebidas nela ganham `status: 4` em `messages.update`, e o contador de não lidas da conversa é zerado com `chats.update` (`unreadCount: 0`). Se os eventos estiverem sendo acumulados em buffer quando a confirmação chega, por exemplo, na sincronização offline logo após conectar, o contador zerado substitui as mensagens não lidas dessa conversa que já estão no lote. As mensagens não lidas que chegarem depois da leitura continuam contando. O `chats.update` então leva primeiro `unreadCount: 0` para a conversa e, depois, a quantidade de mensagens não lidas que chegaram desde então. Quando a própria conversa está no lote, em `chats.upsert` ou `messaging-history.set`, ela chega com o contador que tem depois da leitura, e não há um `chats.update` para ela.
 
 ## Confirmações de entrega
 
