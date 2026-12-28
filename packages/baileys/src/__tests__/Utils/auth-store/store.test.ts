@@ -1664,6 +1664,59 @@ describe.each(DATABASES)('a failure in %s', (_, makeDatabase) => {
 			await close()
 		})
 
+		it.each([
+			['', 0],
+			[', also if the answer to that is late', 100]
+		])('with what changed in the meantime%s', async (_, delayMs) => {
+			let change: (() => void) | undefined
+			let isLate = false
+			const store = await openWithHook(async (sql, when) => {
+				if (when === 'before' && sql.startsWith('UPDATE baileys_sql_accounts SET jid')) {
+					isLate = !!change
+					change?.()
+					change = undefined
+				} else if (when === 'after' && sql === 'COMMIT' && isLate) {
+					isLate = false
+					await new Promise(resolve => setTimeout(resolve, delayMs))
+				}
+			})
+			const { state, saveCreds } = await store.account(FIXTURE.jid)
+			let saved: Promise<unknown> | undefined
+			change = () => {
+				state.creds.accountSyncCounter = 7
+				saved = Promise.allSettled([saveCreds()])
+			}
+
+			const next = await store.account(FIXTURE.jid)
+			await saved
+			expect(next.state.creds.accountSyncCounter).toBe(7)
+			await next.close()
+			expect(await savedCounter()).toBe(7)
+		})
+
+		it('but not over another process that has it by then', async () => {
+			let change: (() => void) | undefined
+			const store = await openWithHook((sql, when) => {
+				if (when !== 'before' || !sql.startsWith('UPDATE baileys_sql_accounts SET jid')) return
+				change?.()
+				change = undefined
+			})
+			const { state, saveCreds } = await store.account(FIXTURE.jid)
+			let saved: Promise<unknown> | undefined
+			change = () => {
+				state.creds.accountSyncCounter = 7
+				saved = Promise.allSettled([saveCreds()])
+			}
+
+			const next = await store.account(FIXTURE.jid)
+			await saved
+			const other = await (await openWithHook(() => {})).account(FIXTURE.jid)
+			other.state.creds.accountSyncCounter = 8
+			await other.saveCreds()
+			await next.close()
+			expect(await savedCounter()).toBe(8)
+		})
+
 		it('or the account can be deleted, also when the store could not close', async () => {
 			const { db, store, state, saveCreds } = await start()
 			db.isBroken = true

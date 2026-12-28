@@ -400,6 +400,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		const creds = isLive ? live.creds : device ? credsFromDevice(device, row.creds) : decodeCreds(row.creds)
 		const jid = isPaired(creds) && (isLive || device) ? creds.me!.id : undefined
 		let layout: LidLayout = { sessions: new Map(), senderKeys: new Set() }
+		let latestCreds: SavedCreds | undefined
 		if (jid && !isLive) await catchUp(sql, creds, jid, row.next_pre_key_id)
 		// keys can have been saved, and even used up, before the credentials say so
 		if (isLive && row.next_pre_key_id > creds.nextPreKeyId) {
@@ -408,6 +409,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 
 		if (token) {
 			await sql.run('UPDATE baileys_sql_accounts SET owner = ? WHERE id = ?', [token, row.id])
+			latestCreds = live?.latestCreds
 			await saveAccount(sql, row.id, row.next_pre_key_id, snapshotCreds(creds))
 			if (jid) {
 				const own = { jid, lid: creds.me!.lid }
@@ -418,7 +420,14 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			}
 		}
 
-		return { id: row.id, order: ++order, creds, jid, owner: jid ? ownerOf(jid, creds, layout) : undefined, layout }
+		const owner = jid ? ownerOf(jid, creds, layout) : undefined
+		/** What the app wanted to save with the live handle after this has read the credentials that both share. */
+		const savedSince = (): Pick<Handle, 'latestCreds' | 'hasIncompleteCreds'> | undefined =>
+			live && {
+				latestCreds: live.latestCreds === latestCreds ? undefined : live.latestCreds,
+				hasIncompleteCreds: live.hasIncompleteCreds
+			}
+		return { account: { id: row.id, order: ++order, creds, jid, owner, layout }, savedSince }
 	}
 
 	/** All accounts that are open here learn what one of them saved. */
@@ -791,17 +800,20 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 					} catch (error) {
 						// If it was saved, the socket that had the account has lost it, and only this knows that nobody else took it.
 						// Loading it once more would not do, as the row has our token by now.
-						const isTaken = !!token && !!loaded && db.isUnclear?.(error) && (await hasTaken(loaded.id, token))
+						const isTaken = !!token && !!loaded && db.isUnclear?.(error) && (await hasTaken(loaded.account.id, token))
 						if (!isTaken) throw error
 						logger.warn({ err: error }, 'opened an account, although the database did not say so')
 					}
 
+					const { account, savedSince } = loaded!
 					const handle: Handle = {
-						...loaded!,
+						...account,
+						// the old handle can't save it any more, so this one does when it closes
+						...savedSince(),
 						...(sqliteQueue ?? makeQueue(db)),
 						token: token ?? '',
 						isReadOnly: readOnly,
-						identity: Buffer.from(loaded!.creds.signedIdentityKey.private),
+						identity: Buffer.from(account.creds.signedIdentityKey.private),
 						credsSaves: new Set(),
 						claim: { mustReset: false }
 					}

@@ -26,7 +26,8 @@ export interface AuthStoreState {
 	 *
 	 * @throws an error of the database if the credentials could not be saved or nothing could be moved. Then don't let
 	 * whatsmeow open the account yet, and call this again. If the credentials were incomplete, complete them before.
-	 * Opening the account again in this store saves them too. If the error says to open a new store, they are lost
+	 * Until the store is closed, opening the account again saves them too. If the error says to open a new store, they
+	 * are lost
 	 */
 	close(): Promise<void>
 }
@@ -51,7 +52,8 @@ export interface AuthStore {
 	 * @param id - your name for the account, or the JID of a device that is in the database
 	 * @param opts - `readOnly` reads an account without taking it over, for example to copy it. Nothing can be saved then
 	 * @returns the state to pass as `auth`, `saveCreds()` to call on `creds.update`, and `close()`
-	 * @throws `Error` if the ID is a JID that isn't in the database, or with `readOnly` if there is no such account
+	 * @throws `Error` if the ID is a JID that isn't in the database, or with `readOnly` if there is no such account. Also
+	 * if a state that was opened before in this store still has credentials to save, and they can't be saved
 	 */
 	account(id: string, opts?: { readOnly?: boolean }): Promise<AuthStoreState>
 	/**
