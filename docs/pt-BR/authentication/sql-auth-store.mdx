@@ -158,7 +158,7 @@ A cópia também tem os pares de números de telefone e LIDs que outras contas d
 
 ## Usar o whatsmeow como reserva
 
-Se uma biblioteca tiver um problema, pare-a e inicie a outra com o mesmo banco. Isso funciona nas duas direções, também depois de uma falha, e com forks do whatsmeow que mantêm as tabelas e o formato dos registros dele.
+Se uma biblioteca tiver um problema, pare-a e inicie a outra com o mesmo banco. Isso funciona nas duas direções, também depois de uma falha, e com o [HyperMeow](https://github.com/polymorfa/hypermeow) e outros forks do whatsmeow que mantêm as tabelas e o formato dos registros dele.
 
 <Warning>
   Só uma biblioteca pode usar uma conta por vez. Dois clientes que enviam com as mesmas chaves quebram as sessões da conta, e o Baileys não tem como perceber que o whatsmeow ainda está conectado. Pare um antes de iniciar o outro.
@@ -187,7 +187,7 @@ client := whatsmeow.NewClient(device, nil)
 
 Use uma versão do whatsmeow de março de 2026 ou mais recente. Ele atualiza as tabelas quando as abre, e o Baileys continua com as atualizadas.
 
-No Postgres, um fork do whatsmeow pode comparar endereços pelas regras de ordenação do banco. Com regras como `en_US.UTF-8`, ele pode não encontrar sessões que ainda estão sob um número de telefone. O próprio whatsmeow não tem esse problema. Se você pretende usar um fork assim, crie o banco com a collation `C`:
+No Postgres, o HyperMeow atualmente compara endereços pelas regras de ordenação do banco. Com regras como `en_US.UTF-8`, ele pode não encontrar sessões que ainda estão sob um número de telefone. O próprio whatsmeow não tem esse problema. Se você pretende usar o HyperMeow, crie o banco com a collation `C`:
 
 ```sql
 CREATE DATABASE baileys TEMPLATE template0 ENCODING 'UTF8' LOCALE 'C';
@@ -241,7 +241,7 @@ Estes valem só quando você troca de uma biblioteca para a outra:
 - **Se o Baileys cair logo depois de descobrir o LID de um contato**, ou se outra conta do store descobrir esse LID enquanto esta estiver fechada, as sessões desse contato podem ainda estar no número de telefone. O whatsmeow então pede a mensagem de novo a quem enviou, e também ao seu celular. Em casos raros uma mensagem pode se perder, mas a conta continua conectada. Se você abrir a conta mais uma vez no Baileys e fechá-la, as sessões são movidas.
 - **Nomes de contatos, silenciados, fixados e conversas arquivadas que mudam enquanto o Baileys está conectado** ficam faltando nas tabelas do whatsmeow. Chame `client.FetchAppState(ctx, name, true, false)` em Go para cada nome em `appstate.AllPatchNames` para carregá-los de novo.
 - **Mensagens enviadas logo antes de uma troca não podem ser reenviadas** se um destinatário pedir, a menos que o [`getMessage`](/pt-BR/concepts/message-delivery#getmessage) da sua aplicação as conheça.
-- **Sessões pós-quânticas** que um fork do whatsmeow guarda não são usadas. O Baileys continua com as sessões comuns, e o fork cria as dele de novo.
+- **Sessões pós-quânticas** que o HyperMeow guarda não são usadas. O Baileys continua com as sessões comuns, e o HyperMeow cria as dele de novo.
 - **Versões desconhecidas do schema são recusadas.** Depois de uma versão do whatsmeow com um schema novo, o store não abre um banco que ela atualizou até você atualizar o Baileys. Ele não altera nada no banco.
 - **Um banco cujas tabelas não correspondem à versão do schema é recusado**, por exemplo quando um fork parou no meio das atualizações. Termine a atualização com a biblioteca que a começou. O Baileys confere a versão do schema, as colunas que usa e as atualizações que conhece. Ele não percebe outras mudanças que você faz nas tabelas.
 

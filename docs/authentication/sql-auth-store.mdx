@@ -158,7 +158,7 @@ The copy also has the pairs of phone numbers and LIDs that other accounts in the
 
 ## Use whatsmeow as a fallback
 
-If one library has a problem, stop it and start the other one with the same database. This works in both directions, also after a crash, and with forks of whatsmeow that keep its tables and the format of its records.
+If one library has a problem, stop it and start the other one with the same database. This works in both directions, also after a crash, and with [HyperMeow](https://github.com/polymorfa/hypermeow) and other forks of whatsmeow that keep its tables and the format of its records.
 
 <Warning>
   Only one library may use an account at a time. Two clients that send with the same keys break the account's sessions, and Baileys can't notice that whatsmeow is still connected. Stop one before you start the other.
@@ -187,7 +187,7 @@ client := whatsmeow.NewClient(device, nil)
 
 Use a whatsmeow version from March 2026 or later. It upgrades the tables when it opens them, and Baileys goes on with the upgraded ones.
 
-In Postgres, a fork of whatsmeow may compare addresses by the sorting rules of the database. With rules such as `en_US.UTF-8`, it may then not find sessions that are still under a phone number. whatsmeow itself doesn't have this problem. If you plan to use such a fork, create the database with the `C` collation:
+In Postgres, HyperMeow currently compares addresses by the sorting rules of the database. With rules such as `en_US.UTF-8`, it may then not find sessions that are still under a phone number. whatsmeow itself doesn't have this problem. If you plan to use HyperMeow, create the database with the `C` collation:
 
 ```sql
 CREATE DATABASE baileys TEMPLATE template0 ENCODING 'UTF8' LOCALE 'C';
@@ -241,7 +241,7 @@ These apply only when you switch between the libraries:
 - **If Baileys crashes right after it learned the LID of a contact**, or another account in the store learns it while this one is closed, that contact's sessions can still be under the phone number. whatsmeow then asks the sender for the message again, and your phone too. A message can be lost in rare cases, but the account stays linked. If you open the account in Baileys once more and close it, the sessions are moved.
 - **Contact names, mutes, pins and archived chats that change while Baileys is connected** are missing in whatsmeow's tables afterwards. Call `client.FetchAppState(ctx, name, true, false)` in Go for each name in `appstate.AllPatchNames` to load them again.
 - **Messages sent just before a switch can't be sent again** if a recipient asks for them, unless your app's [`getMessage`](/concepts/message-delivery#getmessage) knows them.
-- **Post-quantum sessions** that a fork of whatsmeow stores are not used. Baileys goes on with the ordinary sessions, and the fork sets its own up again.
+- **Post-quantum sessions** that HyperMeow stores are not used. Baileys goes on with the ordinary sessions, and HyperMeow sets its own up again.
 - **Unknown schema versions are refused.** After a whatsmeow release with a new schema, the store doesn't open a database that this release upgraded until you update Baileys. It changes nothing in it.
 - **A database whose tables don't match its schema version is refused**, for example when a fork stopped halfway through its upgrades. Finish the upgrade with the library that began it. Baileys checks the schema version, the columns it uses and the upgrades it knows. It doesn't notice other changes you make to the tables.
 

@@ -127,10 +127,10 @@ const openStore = async (open: () => Promise<SqlDatabase>, logger: ILogger) => {
  * Keeps many accounts in one SQLite file. Open the file once, and get every account from the returned store. For a file
  * with one account there is also {@link useSqliteAuthState}.
  *
- * The tables are those of whatsmeow, so you can go on with an account in whatsmeow, or in a fork with the same tables,
- * without linking it again, and come back. Only one of them may use an account at a time: close it in one before you open
- * it in the other. A file that whatsmeow made works too. Its tables are never changed, and a version that Baileys doesn't
- * know is refused.
+ * The tables are those of whatsmeow, so you can go on with an account in whatsmeow, HyperMeow or another fork with the
+ * same tables, without linking it again, and come back. Only one of them may use an account at a time: close it in one
+ * before you open it in the other. A file that whatsmeow made works too. Its tables are never changed, and a version that
+ * Baileys doesn't know is refused.
  *
  * @param opts - where the file is, and which SQLite driver to use
  * @returns the store
