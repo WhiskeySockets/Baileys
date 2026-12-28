@@ -77,7 +77,7 @@ import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import { isBotJid } from '../Utils/bot-message'
 import { makeBoundedLRU } from '../Utils/bounded-lru'
 import { communityOwnerUpdate } from '../Utils/community'
-import { flushEvents } from '../Utils/flush-events'
+import { emitMessages, flushEvents } from '../Utils/flush-events'
 import {
 	downloadGroupHistoryBundle,
 	GROUP_HISTORY_BUNDLE_TIME_LIMIT_SECONDS,
@@ -1183,7 +1183,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 			cleanMessage(revealed, authState.creds.me!.id, authState.creds.me!.lid || '')
 			messageSecretStore.rememberMessages([revealed])
-			ev.emit('messages.upsert', { messages: [revealed], type: 'notify' })
+			emitMessages(ev, { messages: [revealed], type: 'notify' })
 			ev.emit('chats.update', [
 				{
 					id: jidNormalizedUser(getChatId(revealed.key)),

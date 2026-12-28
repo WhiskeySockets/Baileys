@@ -14,7 +14,7 @@ import type {
 	WAMessageKey
 } from '../Types'
 import { WAMessageStatus } from '../Types'
-import { flushEvents } from './flush-events'
+import { flushEvents, ownMessages } from './flush-events'
 import { getKeyAuthor, toNumber, trimUndefined, unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
 import {
@@ -216,8 +216,14 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		}
 	})
 
-	/** Everything that goes to the app goes through here. The first error is thrown at the end, the others are logged. */
-	const send = (batches: object[]) => {
+	/**
+	 * Everything that goes to the app goes through here. The first error is thrown at the end, the others are logged.
+	 *
+	 * @param isOwnMessage - then the first error is logged too, if another listener got the message
+	 */
+	const send = (batches: object[], isOwnMessage = false) => {
+		// the one of `event` that is ours calls the others
+		const listeners = ev.listenerCount('messages.upsert') + ev.listenerCount('event') - 1
 		const outer = errors
 		const mine: unknown[] = (errors = [])
 		let isHeard = false
@@ -228,7 +234,11 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		}
 
 		for (const err of mine.slice(1)) logger.error({ err }, 'another listener failed too')
-		if (mine.length) throw mine[0]
+		if (mine.length) {
+			if (!isOwnMessage || mine.length >= listeners) throw mine[0]
+			logger.error({ err: mine[0] }, 'a listener failed on a message')
+		}
+
 		return isHeard
 	}
 
@@ -370,7 +380,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					delete data.historySets.messages[key]
 				}
 
-				return send([{ [event]: evData }])
+				return send([{ [event]: evData }], ownMessages.has(evData as object))
 			}
 
 			// Check if this is a messages.upsert with a different type than what's buffered
@@ -474,7 +484,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 				return true
 			}
 
-			return send([{ [event]: evData }])
+			return send([{ [event]: evData }], ownMessages.has(evData as object))
 		},
 		isBuffering() {
 			// a listener of held messages can't have its own held back, as when `flush()` sends them
