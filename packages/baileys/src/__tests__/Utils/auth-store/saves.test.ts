@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals'
 import { spawn } from 'child_process'
+import { type AddressInfo, connect as connectSocket, createServer } from 'net'
 import { dirname, join } from 'path'
+import type { PoolConfig } from 'pg'
 import { createInterface } from 'readline'
 import { fileURLToPath } from 'url'
 import { DisconnectReason, type SignalKeyStore } from '../../../Types'
+import { openPostgresDatabase } from '../../../Utils/auth-store/database'
 import { sessionFromGo } from '../../../Utils/auth-store/records'
+import { makeAuthStore } from '../../../Utils/auth-store/store'
 import { delay } from '../../../Utils/generics'
-import { type AuthStore, openPostgresAuthStore } from '../../../Utils/open-auth-store'
+import { type AuthStore, openPostgresAuthStore, type PostgresPool } from '../../../Utils/open-auth-store'
 import {
 	DATABASES,
 	dump,
@@ -180,8 +184,8 @@ describe.each(DATABASES)('keys in %s', (_, makeDatabase) => {
 		const results = await Promise.allSettled(ids.map(id => state.keys.get('identity-key', [id])))
 		isAway = false
 		expect(new Set(statusOf(results))).toEqual(new Set(['rejected']))
-		// SQLite answers at once, so nothing is joined there. In Postgres there is also the ROLLBACK.
-		expect(attempts).toBe(database.dialect === 'postgres' ? 2 : 20)
+		// SQLite answers at once, so nothing is joined there.
+		expect(attempts).toBe(database.dialect === 'postgres' ? 1 : 20)
 	})
 
 	it('of a contact with two JIDs are deleted under both, unless one is saved later', async () => {
@@ -371,9 +375,13 @@ if (postgres) {
 			return client
 		}
 
-		const makePool = async () => {
+		/** Opens the store with less patience than an app has. */
+		const openImpatient = async (pool: PostgresPool, limitMs: number) =>
+			track(await makeAuthStore(openPostgresDatabase(pool, silent, limitMs), silent))
+
+		const makePool = async (options: PoolConfig = {}) => {
 			const { Pool } = (await import('pg')).default
-			const pool = new Pool({ connectionString: database.address })
+			const pool = new Pool({ connectionString: database.address, ...options })
 			pool.on('error', () => {})
 			pools.push(pool)
 			return pool
@@ -458,11 +466,18 @@ if (postgres) {
 			expect((await pool.query("SELECT 1 FROM whatsmeow_lid_map WHERE pn = '555'")).rows).toEqual([])
 		})
 
-		it.each(['alone', 'together with others'])(
-			'are deleted by the next save, also when their COMMIT arrives after it began, and they were saved %s',
-			async how => {
+		it.each([
+			['alone', 'is cut'],
+			['alone', 'gets no answer'],
+			['together with others', 'is cut'],
+			['together with others', 'gets no answer']
+		])(
+			'are deleted by the next save, also when they were saved %s, their COMMIT %s and arrives after it began',
+			async (how, loss) => {
 				const losing = makeLosingPool(await makePool())
-				const store = track(await openPostgresAuthStore({ pool: losing.pool, logger: silent }))
+				losing.isSilent = loss === 'gets no answer'
+				// the next save waits for the COMMIT for much less than that, also on a busy machine
+				const store = await openImpatient(losing.pool, 1500)
 				const { state } = await openPaired(store)
 				// a pre-key makes it a transaction, and so do too many rows for a statement
 				const others = Object.fromEntries(Array.from({ length: 1001 }, (_, i) => [`${i}_1.0`, key(1)]))
@@ -470,7 +485,7 @@ if (postgres) {
 					how === 'alone'
 						? [{ session: { '9222_1.7': record }, 'pre-key': { '5': { private: key(1), public: key(1) } } }]
 						: [{ session: { '9222_1.7': record } }, { 'identity-key': others }]
-				losing.commitAfterMs = 300
+				losing.commitAfterMs = losing.isSilent ? 1700 : 300
 				const saves = await Promise.allSettled(first.map(data => state.keys.set(data)))
 				expect(new Set(statusOf(saves))).toEqual(new Set(['rejected']))
 				expect(losing.commitAfterMs).toBeUndefined()
@@ -523,6 +538,118 @@ if (postgres) {
 			await second.close()
 			const [row] = await database.query<{ owner: string }>('SELECT owner FROM baileys_sql_accounts')
 			expect(row).toEqual({ owner: '' })
+		})
+
+		it('are deleted by the next save, also when their statement was given up and is done after it began', async () => {
+			const store = await openImpatient(await makePool(), 300)
+			const { state } = await openPaired(store)
+			for (const statement of [
+				'CREATE TABLE seen (id TEXT)',
+				"CREATE FUNCTION see() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN INSERT INTO seen VALUES (new.their_id); RETURN new; END'",
+				'CREATE TRIGGER see AFTER INSERT ON whatsmeow_sessions FOR EACH ROW EXECUTE FUNCTION see()'
+			]) {
+				await database.query(statement)
+			}
+
+			const blocker = await connect()
+			await blocker.query('BEGIN')
+			await blocker.query('SELECT 1 FROM baileys_sql_accounts FOR UPDATE')
+			await expect(state.keys.set({ session: { '9222_1.7': record } })).rejects.toThrow('no answer within 0.3 seconds')
+			const deleting = state.keys.set({ session: { '9222_1.7': null } })
+			await delay(50)
+			await blocker.query('COMMIT')
+			await deleting
+			// the server went on with it, and did it first
+			expect(await database.query('SELECT id FROM seen')).toEqual([{ id: '9222_1:7' }])
+			expect(await database.query('SELECT their_id FROM whatsmeow_sessions')).toEqual([])
+		})
+
+		it('fail when a connection goes silent, and the next ones and `close()` work', async () => {
+			const links: { isSilent: boolean }[] = []
+			const { port, hostname } = new URL(database.address)
+			const proxy = createServer(socket => {
+				const server = connectSocket(Number(port), hostname)
+				const link = { isSilent: false }
+				links.push(link)
+				socket.on('data', data => link.isSilent || server.write(data))
+				server.on('data', data => link.isSilent || socket.write(data))
+				for (const [one, other] of [
+					[socket, server],
+					[server, socket]
+				] as const) {
+					one.on('error', () => {})
+					one.on('close', () => other.destroy())
+				}
+			})
+			await new Promise<void>(resolve => proxy.listen(0, '127.0.0.1', resolve))
+			try {
+				const url = new URL(database.address)
+				url.host = `127.0.0.1:${(proxy.address() as AddressInfo).port}`
+				const store = await openImpatient(await makePool({ connectionString: url.href }), 500)
+				const { state, saveCreds, close } = await openPaired(store)
+				for (const save of [() => state.keys.set({ 'device-list': { '1': ['0'] } }), saveCreds]) {
+					for (const link of links) link.isSilent = true
+					if (save === saveCreds) await save()
+					else await expect(save()).rejects.toThrow('no answer within')
+					await save()
+				}
+
+				// what may take longer still finds out soon that the connection it got is dead
+				for (const link of links) link.isSilent = true
+				await expect(store.account('alice')).rejects.toThrow('no answer within 0.5 seconds')
+				await close()
+				await store.close()
+			} finally {
+				proxy.close()
+			}
+		})
+
+		it('that got no connection in time leave none behind', async () => {
+			const pool = await makePool({ max: 1 })
+			const store = await openImpatient(pool, 200)
+			const { state } = await openPaired(store)
+			const taken = await pool.connect()
+			await expect(state.keys.set({ 'device-list': { '1': ['0'] } })).rejects.toThrow('no answer within')
+			taken.release()
+			await state.keys.set({ 'device-list': { '1': ['1'] } })
+			expect([pool.totalCount, pool.idleCount, pool.waitingCount]).toEqual([1, 1, 0])
+		})
+
+		it('fail in time while another process works on the tables, but opening and closing wait for it', async () => {
+			const limitMs = 100
+			const blocker = await connect()
+			/** Whether something is still waiting after several times the limit. It must end once the other process has. */
+			const waitsFor = async (work: Promise<unknown>, end: string) => {
+				let isDone = false
+				const done = work.finally(() => (isDone = true))
+				await Promise.race([done.catch(() => {}), delay(limitMs * 5)])
+				expect(isDone).toBe(false)
+				await blocker.query(end)
+				await done
+			}
+
+			// the lock that a process has while it makes the tables
+			await blocker.query('SELECT pg_advisory_lock(7221506815)')
+			const opening = openImpatient(await makePool(), limitMs)
+			await waitsFor(opening, 'SELECT pg_advisory_unlock(7221506815)')
+			const store = await opening
+			const { state, close } = await openPaired(store)
+			await state.keys.set({ 'sender-key-memory': { [GROUP]: { '9222:7@lid': true } } })
+
+			const lock = async () => {
+				await blocker.query('BEGIN')
+				await blocker.query('LOCK TABLE baileys_sql_accounts, baileys_sql_keys')
+			}
+
+			await lock()
+			await expect(state.keys.set({ 'device-list': { '1': ['1'] } })).rejects.toThrow('no answer within')
+			await waitsFor(close(), 'COMMIT')
+			// the lost save could have been that a member left
+			expect(await database.query("SELECT id FROM baileys_sql_keys WHERE type = 'sender-key-memory'")).toEqual([])
+			await lock()
+			await waitsFor(store.account('alice'), 'COMMIT')
+			await lock()
+			await waitsFor(store.deleteAccount('alice'), 'COMMIT')
 		})
 
 		it('of new LIDs cannot change anything when their statement arrives after a later save', async () => {
