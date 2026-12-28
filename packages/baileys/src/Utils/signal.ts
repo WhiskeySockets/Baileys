@@ -1,5 +1,5 @@
 import { isSignalError } from 'libsignal'
-import { KEY_BUNDLE_TYPE } from '../Defaults'
+import { INITIAL_PREKEY_COUNT, KEY_BUNDLE_TYPE } from '../Defaults'
 import type { SignalRepositoryWithLIDStore } from '../Types'
 import type {
 	AuthenticationCreds,
@@ -324,6 +324,19 @@ export const extractDeviceJids = (
 }
 
 /**
+ * The ID after all pre-keys that the store has from `nextId` on. It reads a whole batch at a time, as one by one would take
+ * seconds. Numbers between them were used up, so they don't get another key.
+ */
+const skipSavedPreKeys = async (keys: SignalKeyStore, nextId: number) => {
+	for (;;) {
+		const saved = await getPreKeys(keys, nextId, nextId + INITIAL_PREKEY_COUNT)
+		const ids = Object.keys(saved).filter(id => saved[id])
+		if (!ids.length) return nextId
+		nextId = Math.max(...ids.map(Number)) + 1
+	}
+}
+
+/**
  * Gets pre-keys to upload, and makes and saves the missing ones. Never replaces a saved key: another process that
  * shares the store may have made it, and a session that was started with it needs its private half.
  *
@@ -348,7 +361,9 @@ export const getNextPreKeys = async (
 		// If some are taken, these credentials are older than the store, so continue after the keys it has.
 		// If one is missing, its save failed, or it was sent and used and the confirmation of the upload got lost. That
 		// looks the same here, and an ID that was sent must not get another key. So all of these IDs are left behind.
-		const nextPreKeyId = Math.max(creds.nextPreKeyId, ...taken.map(id => Number(id) + 1))
+		const nextPreKeyId = taken.length
+			? await skipSavedPreKeys(keys, Math.max(...taken.map(Number)) + 1)
+			: creds.nextPreKeyId
 		return getNextPreKeys({ creds: { ...creds, nextPreKeyId, firstUnuploadedPreKeyId: nextPreKeyId }, keys }, count)
 	}
 
