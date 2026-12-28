@@ -260,13 +260,16 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		readChats = new Map()
 		recoveredMessages = new Map()
 
-		if (reads.length) ev.emit('event', { 'chats.update': reads })
+		try {
+			if (reads.length) ev.emit('event', { 'chats.update': reads })
+		} finally {
+			// a listener that fails on the reads must not stop what comes after them
+			if (Object.keys(consolidatedData).length) {
+				ev.emit('event', consolidatedData)
+			}
 
-		if (Object.keys(consolidatedData).length) {
-			ev.emit('event', consolidatedData)
+			for (const update of pendingSingleEvents) ev.emit('event', update)
 		}
-
-		for (const update of pendingSingleEvents) ev.emit('event', update)
 
 		logger.trace({ conditionalChatUpdatesLeft }, 'released buffered events')
 
