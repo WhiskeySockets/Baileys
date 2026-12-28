@@ -871,6 +871,23 @@ const REVERSE = '_reverse'
 /** How often to try to save LIDs. Two or three rounds are enough even if other accounts save the same contacts. */
 const MAX_LID_ROUNDS = 10
 
+/**
+ * The rows for some mappings. A pair is one row, so both directions always agree. Data from other stores can have several
+ * phone numbers for one LID. Then the one the LID points back at counts.
+ *
+ * @returns the phone number by LID, and what is only known in the direction from the LID
+ */
+export const pairLids = (lidOf: ReadonlyMap<string, string>, pnOf: ReadonlyMap<string, string>) => {
+	const pairs = new Map<string, string>()
+	for (const [pn, lid] of lidOf) {
+		const back = pnOf.get(lid)
+		if (back === undefined || back === pn || lidOf.get(back) !== lid) pairs.set(lid, pn)
+	}
+
+	const paired = new Set(pairs.values())
+	return { pairs, paired, onlyReverse: [...pnOf].filter(([lid, pn]) => !pairs.has(lid) && !paired.has(pn)) }
+}
+
 /** Shared by all accounts of the database, as in whatsmeow. */
 const lidMapping: KeyTable<'lid-mapping'> = {
 	read: async (sql, _, ids) => {
@@ -903,16 +920,7 @@ const lidMapping: KeyTable<'lid-mapping'> = {
 			else (isReverse ? removedLids : removedPns).push(user)
 		}
 
-		// Here a pair is one row, so both directions always agree. Data from other stores can have several phone numbers
-		// for one LID. Then the one the LID points back at counts.
-		const pairs = new Map<string, string>()
-		for (const [pn, lid] of lidOf) {
-			const back = pnOf.get(lid)
-			if (back === undefined || back === pn || lidOf.get(back) !== lid) pairs.set(lid, pn)
-		}
-
-		const paired = new Set(pairs.values())
-		const onlyReverse = [...pnOf].filter(([lid, pn]) => !pairs.has(lid) && !paired.has(pn))
+		const { pairs, paired, onlyReverse } = pairLids(lidOf, pnOf)
 		/**
 		 * Whether a stored row has to go. Another account can have saved other pairs since the caller read them. So next to
 		 * new pairs only the rows that they replace go, and what else the caller wants to remove is left alone.

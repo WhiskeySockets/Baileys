@@ -1,6 +1,7 @@
 import type { SignalDataSet, SignalKeyStore } from '../../Types'
 import { KEY_TYPES } from '../key-types'
 import type { Sql } from './database'
+import { pairLids } from './keys'
 
 const REVERSE = '_reverse'
 
@@ -34,27 +35,33 @@ const phoneNumberOf = (type: string, id: string) => {
  * @returns the other records to save, the LIDs that hold now, and how many contacts have another LID here
  */
 export const importLids = async (sql: Sql, { 'lid-mapping': mapping, ...data }: SignalDataSet) => {
-	const pairs = Object.entries(mapping ?? {}).flatMap(([id, value]) => {
-		if (!value) return []
-		return [id.endsWith(REVERSE) ? { pn: value, lid: id.slice(0, -REVERSE.length) } : { pn: id, lid: value }]
-	})
+	const lidOf = new Map<string, string>()
+	const pnOf = new Map<string, string>()
+	for (const [id, value] of Object.entries(mapping ?? {})) {
+		if (!value) continue
+		if (id.endsWith(REVERSE)) pnOf.set(id.slice(0, -REVERSE.length), value)
+		else lidOf.set(id, value)
+	}
+
+	const pairs = [...lidOf, ...[...pnOf].map(([lid, pn]) => [pn, lid] as const)]
 	const lids: Record<string, string> = {}
 	if (!pairs.length) return { data, lids, conflicts: 0 }
 
 	// Another process can save LIDs at the same time. So this first adds what is missing, and then reads what holds. The
 	// order keeps two of them from waiting for each other.
-	const missing = pairs.map(({ lid, pn }) => [lid, pn]).sort(([a], [b]) => (a! < b! ? -1 : a === b ? 0 : 1))
+	const { pairs: both, onlyReverse } = pairLids(lidOf, pnOf)
+	const missing = [...both, ...onlyReverse].sort(([a], [b]) => (a < b ? -1 : 1))
 	await sql.insert('whatsmeow_lid_map', ['lid', 'pn'], missing, 'ON CONFLICT DO NOTHING')
-	const { condition, param } = sql.among('pn', [...new Set(pairs.map(({ pn }) => pn))])
+	const { condition, param } = sql.among('pn', [...new Set(pairs.map(([pn]) => pn))])
 	const stored = (await sql.all(
 		`SELECT lid, pn FROM whatsmeow_lid_map WHERE ${condition} ORDER BY lid` +
 			(sql.dialect === 'postgres' ? ' FOR UPDATE' : ''),
 		[param]
 	)) as { lid: string; pn: string }[]
-	const lidOf = new Map(stored.map(({ lid, pn }) => [pn, lid]))
+	const storedLidOf = new Map(stored.map(({ lid, pn }) => [pn, lid]))
 	const others = new Set<string>()
-	for (const { pn, lid } of pairs) {
-		const known = lidOf.get(pn)
+	for (const [pn, lid] of pairs) {
+		const known = storedLidOf.get(pn)
 		if (known === lid) lids[pn] = lid
 		// without a LID here, everything stays under the phone number until Baileys learns it
 		else if (known !== undefined) others.add(pn)

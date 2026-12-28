@@ -73,6 +73,19 @@ describe.each(DATABASES)('moving a bot to %s and back', (_, makeDatabase) => {
 		expect(await store.listAccounts()).toEqual([{ id: 'bob', jid: '222:7@s.whatsapp.net' }])
 	})
 
+	it('goes by the number that a LID points back at, if several have it', async () => {
+		const mappings = { '222': '9222', '333': '9222', '9222_reverse': '333', '9555_reverse': '555' }
+		const old = await makeOld('111', mappings)
+		await store.importAccount('bob', old.state)
+		const { keys } = (await store.account('bob', { readOnly: true })).state
+		expect(await keys.get('lid-mapping', ['222', '333', '555', '9222_reverse', '9555_reverse'])).toEqual({
+			'333': '9222',
+			'555': '9555',
+			'9222_reverse': '333',
+			'9555_reverse': '555'
+		})
+	})
+
 	it('makes our own keys for groups anew, and keeps those of the members', async () => {
 		const old = await makeOld()
 		const group = '120363000000000001@g.us'
