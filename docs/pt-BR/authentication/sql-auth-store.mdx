@@ -100,6 +100,7 @@ Mantenha o `keepAlive` e os tempos limite. O `pg` não tem nenhum por padrão, e
 - **Trate os erros do `saveCreds()`.** Se não consegue acessar o Postgres, ele tenta de novo por alguns segundos e depois lança um erro. Um listener de evento que lança um erro encerra o processo, então capture-o se a sua aplicação deve continuar.
 - **Feche primeiro o socket, depois a conta, depois o store.** O `close()` espera tudo o que já começou a ser salvo. O que muda depois dele não é salvo.
 - **Aguarde o `close()`.** Uma conta que foi fechada mantém as chaves de grupo dela. Depois de uma falha, sua primeira mensagem para cada grupo envia uma chave nova a todos os membros.
+- **Depois de um logout, apague a conta.** Quando o socket fechar com `DisconnectReason.loggedOut`, chame `store.deleteAccount('alice')` antes de conectar a conta de novo. Até lá, `account('alice')` retorna o login antigo, que não funciona mais.
 
 Se você envolve `state.keys` com um wrapper próprio, envolva também o store que o `claim()` dele retorna. É esse que o socket usa.
 
@@ -185,6 +186,12 @@ client := whatsmeow.NewClient(device, nil)
 ```
 
 Use uma versão do whatsmeow de março de 2026 ou mais recente. Ele atualiza as tabelas quando as abre, e o Baileys continua com as atualizadas.
+
+No Postgres, um fork do whatsmeow pode comparar endereços pelas regras de ordenação do banco. Com regras como `en_US.UTF-8`, ele pode não encontrar sessões que ainda estão sob um número de telefone. O próprio whatsmeow não tem esse problema. Se você pretende usar um fork assim, crie o banco com a collation `C`:
+
+```sql
+CREATE DATABASE baileys TEMPLATE template0 ENCODING 'UTF8' LOCALE 'C';
+```
 
 ### Do whatsmeow para o Baileys
 
