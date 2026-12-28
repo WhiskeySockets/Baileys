@@ -26,7 +26,10 @@ export interface TransactionOptions {
 
 export interface SqlDatabase {
 	readonly dialect: Sql['dialect']
-	/** Each statement is a transaction of its own. They may see changes that others commit in between. */
+	/**
+	 * Each statement is a transaction of its own. They may see changes that others commit in between. As `work` runs again
+	 * after a deadlock, only one statement may change something.
+	 */
 	autocommit<T>(work: (sql: Sql) => Promise<T>): Promise<T>
 	/** Reads everything as it was at one moment. This also works in a database that can only be read. */
 	snapshot<T>(work: (sql: Sql) => Promise<T>): Promise<T>
@@ -95,19 +98,25 @@ const isSqliteRefusal = (error: unknown) => {
 
 export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 	const statements = new Map<string, SqliteStatement>()
-	const prepare = (text: string) => {
+	const execute = <T>(text: string, work: (statement: SqliteStatement) => T): T => {
 		let statement = statements.get(text)
 		if (!statement) statements.set(text, (statement = db.prepare(text)))
-		return statement
+		try {
+			return work(statement)
+		} catch (error) {
+			// `node:sqlite` gives the error of a statement again when the statement is used the next time
+			statements.delete(text)
+			throw error
+		}
 	}
 
 	// SQLite has no booleans, and the drivers refuse them
 	const bind = (params: SqlValue[]) => params.map(value => (typeof value === 'boolean' ? Number(value) : value))
 	const sql: Sql = {
 		dialect: 'sqlite',
-		all: async (text, params = []) => [...prepare(text).iterate(...bind(params))] as SqlRow[],
+		all: async (text, params = []) => execute(text, statement => [...statement.iterate(...bind(params))] as SqlRow[]),
 		run: async (text, params = []) => {
-			prepare(text).run(...bind(params))
+			execute(text, statement => statement.run(...bind(params)))
 		},
 		insert: async (table, columns, rows, onConflict) => {
 			if (!rows.length) return
@@ -118,7 +127,7 @@ export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 				const size = 2 ** Math.floor(Math.log2(Math.min(rows.length - start, 999 / columns.length)))
 				const values = size === 1 ? row : Array(size).fill(row).join(', ')
 				const params = size === 1 ? rows[start]! : rows.slice(start, start + size).flat()
-				prepare(`${prefix}${values} ${onConflict}`).run(...bind(params))
+				execute(`${prefix}${values} ${onConflict}`, statement => statement.run(...bind(params)))
 				start += size
 			}
 		},
@@ -257,7 +266,12 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger): SqlDa
 	const sqlOn = (client: PostgresClient): Sql => {
 		const query = async (text: string, params: SqlValue[] = []) => {
 			let converted = texts.get(text)
-			if (!converted) texts.set(text, (converted = numbered(text)))
+			if (!converted) {
+				converted = numbered(text)
+				// what saves several rows has another text for each number of them
+				if (!text.startsWith('WITH')) texts.set(text, converted)
+			}
+
 			return (await client.query(converted, params)).rows
 		}
 
@@ -316,21 +330,23 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger): SqlDa
 			return result
 		})
 
+	const retried = async <T>(attemptIt: () => Promise<T>): Promise<T> => {
+		for (let attempt = 1; ; attempt++) {
+			try {
+				return await attemptIt()
+			} catch (error) {
+				// Whatsmeow saves LIDs in any order, so it and Baileys can each have a row that the other one waits for.
+				// Postgres undid everything, and nothing is in the way of a new attempt.
+				if ((error as { code?: unknown }).code !== DEADLOCK || attempt === MAX_ATTEMPTS) throw error
+			}
+		}
+	}
+
 	return {
 		dialect: 'postgres',
-		autocommit: work => withClient(client => work(sqlOn(client))),
+		autocommit: work => retried(() => withClient(client => work(sqlOn(client)))),
 		snapshot: work => runBetween('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', work),
-		transaction: async (work, options) => {
-			for (let attempt = 1; ; attempt++) {
-				try {
-					return await runBetween('BEGIN ISOLATION LEVEL READ COMMITTED', work, options)
-				} catch (error) {
-					// Whatsmeow saves LIDs in any order, so it and Baileys can each have a row that the other one waits for.
-					// Postgres undid everything, and nothing is in the way of a new attempt.
-					if ((error as { code?: unknown }).code !== DEADLOCK || attempt === MAX_ATTEMPTS) throw error
-				}
-			}
-		},
+		transaction: (work, options) => retried(() => runBetween('BEGIN ISOLATION LEVEL READ COMMITTED', work, options)),
 		isTemporary,
 		isUnclear,
 		isRefusal: isPostgresRefusal,

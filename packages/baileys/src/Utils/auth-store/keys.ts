@@ -21,10 +21,10 @@ import type { Sql, SqlRow, SqlValue } from './database'
 import { keyPairOf } from './device'
 import { notePhoneNumber, type OwnDevice } from './lid-rows'
 import { senderKeyFromGo, senderKeyToGo, sessionFromGo, sessionToGo } from './records'
+import { mergeRows, type RowChanges, type RowTable, saveRows, setRow } from './rows'
 
 /** The account whose keys are read or written. */
 export type KeyOwner = OwnDevice & {
-	dialect: Sql['dialect']
 	creds: SignalCreds
 	/** Its LID as in `creds.me`. */
 	lid?: string
@@ -36,10 +36,20 @@ export type KeyOwner = OwnDevice & {
 type KeyType = keyof SignalDataTypeMap
 type Found<T extends KeyType> = Map<string, SignalDataTypeMap[T]>
 type Changes<T extends KeyType> = [id: string, value: SignalDataTypeMap[T] | null][]
-export type Save = ((sql: Sql) => Promise<void>) & {
-	/** Saves it in one statement, which also checks that the account still has this token. */
-	owned?: (sql: Sql, id: string, token: string) => Promise<boolean>
-}
+/** Rows that are only replaced or deleted can be saved together with others. What must read first is a function. */
+export type Save =
+	| RowChanges
+	| (((sql: Sql) => Promise<void>) & {
+			/**
+			 * Only for Postgres. Saves it in one statement if the account still has this token and nothing is in the way.
+			 * Otherwise it gives false, and the transaction is needed.
+			 */
+			atOnce?(sql: Sql, id: string, token: string): Promise<boolean>
+	  })
+
+/** Saves something inside a transaction that has checked the owner. */
+export const saveWith = (sql: Sql, save: Save) => (typeof save === 'function' ? save(sql) : saveRows(sql, save))
+
 /** One page of IDs, and where the next one starts. */
 type Page = { ids: string[]; next?: SqlValue[] }
 
@@ -99,32 +109,29 @@ const readOwn = async <T = unknown>(sql: Sql, jid: string, type: KeyType, ids: s
 	return new Map(rows.map(({ id, value }) => [id as string, decodeOwn(type, value as string) as T]))
 }
 
-const encodeOwn = (type: KeyType, changes: [id: string, value: unknown][]) => {
-	const removed = changes.flatMap(([id, value]) => (value === null || value === undefined ? [id] : []))
-	const saved = changes.flatMap(([id, value]) =>
-		value === null || value === undefined ? [] : [[id, JSON.stringify(value, BufferJSON.replacer)]]
-	)
-	return async (sql: Sql, jid: string) => {
-		if (removed.length) {
-			const { condition, param } = sql.among('id', removed)
-			await sql.run(`DELETE FROM baileys_sql_keys WHERE our_jid = ? AND type = ? AND ${condition}`, [jid, type, param])
-		}
+const OWN_KEYS: RowTable = {
+	name: 'baileys_sql_keys',
+	keys: { our_jid: 'text', type: 'text', id: 'text' },
+	columns: { value: 'text' }
+}
 
-		await sql.insert(
-			'baileys_sql_keys',
-			['our_jid', 'type', 'id', 'value'],
-			saved.map(([id, value]) => [jid, type, id!, value!]),
-			'ON CONFLICT (our_jid, type, id) DO UPDATE SET value = excluded.value'
-		)
+const setOwn = (
+	rows: RowChanges,
+	jid: string,
+	type: KeyType,
+	changes: Iterable<readonly [id: string, value: unknown]>
+) => {
+	for (const [id, value] of changes) {
+		const isRemoved = value === null || value === undefined
+		setRow(rows, OWN_KEYS, [jid, type, id], isRemoved ? undefined : [JSON.stringify(value, BufferJSON.replacer)])
 	}
+
+	return rows
 }
 
 const ownTable = <T extends KeyType>(type: T): KeyTable<T> => ({
 	read: (sql, { jid }, ids) => readOwn<SignalDataTypeMap[T]>(sql, jid, type, ids),
-	encode: ({ jid }, changes) => {
-		const save = encodeOwn(type, changes)
-		return sql => save(sql, jid)
-	},
+	encode: ({ jid }, changes) => setOwn(new Map(), jid, type, changes),
 	listIds: async (sql, { jid }, after) => {
 		const { rows, next } = await listRows(
 			sql,
@@ -153,12 +160,7 @@ const listBoth =
 // ---------------------------------------------------------------------------
 
 type Layout<T extends KeyType> = {
-	table: string
-	/** The column with the JID of the account. */
-	account: 'our_jid' | 'jid'
-	/** The other columns of the primary key. */
-	keys: string[]
-	columns: string[]
+	table: RowTable
 	/** The key columns of a record, or undefined for IDs whatsmeow would not understand. Those go to our own table. */
 	toKeys(id: string): SqlValue[] | undefined
 	/** Undefined for rows Baileys has no use for. */
@@ -169,19 +171,15 @@ type Layout<T extends KeyType> = {
 	encode(value: SignalDataTypeMap[T], owner: KeyOwner): SqlValue[] | undefined
 	/** Where {@link LidLayout} lists the devices with rows under a phone number. Their address is the last key. */
 	listedIn?: keyof LidLayout
-	/** What else has to change with the rows. It runs before they are saved. */
-	before?(sql: Sql, owner: KeyOwner, saved: SqlValue[][], removed: SqlValue[][]): Promise<void>
+	/** What else has to change once rows are saved. */
 	after?(sql: Sql, owner: KeyOwner, saved: SqlValue[][]): Promise<void>
 }
 
 const sharedTable = <T extends KeyType>(type: T, layout: Layout<T>): KeyTable<T> => {
-	const { table, account, keys, columns } = layout
+	const table = layout.table.name
+	const [account, ...keys] = Object.keys(layout.table.keys)
+	const columns = Object.keys(layout.table.columns)
 	const own = ownTable(type)
-	const names = [account, ...keys, ...columns]
-	const onConflict = `ON CONFLICT (${[account, ...keys].join(', ')}) DO UPDATE SET ${columns.map(name => `${name} = excluded.${name}`).join(', ')}`
-	const insert =
-		`INSERT INTO ${table} (${names.join(', ')}) SELECT ${names.map(() => '?').join(', ')} ` +
-		'FROM baileys_sql_accounts WHERE id = ? AND owner = ?'
 	return {
 		read: async (sql, owner, ids) => {
 			const wanted = new Map<string, SqlValue[]>()
@@ -215,61 +213,27 @@ const sharedTable = <T extends KeyType>(type: T, layout: Layout<T>): KeyTable<T>
 			return found
 		},
 		encode: (owner, changes) => {
+			const rows: RowChanges = new Map()
 			const saved: SqlValue[][] = []
-			const removed: SqlValue[][] = []
-			const others: Changes<T> = []
 			for (const [id, value] of changes) {
 				const key = layout.toKeys(id)
 				if (!key) {
-					others.push([id, value])
+					setOwn(rows, owner.jid, type, [[id, value]])
 					continue
 				}
 
 				const encoded = value === null ? undefined : layout.encode(value, owner)
-				if (!encoded) {
-					removed.push(key)
-					continue
-				}
-
-				saved.push([...key, ...encoded])
+				setRow(rows, layout.table, [owner.jid, ...key], encoded)
+				if (!encoded) continue
+				saved.push(key)
 				if (layout.listedIn) notePhoneNumber(owner.layout, layout.listedIn, key[key.length - 1] as string)
 			}
 
-			const saveOthers = others.length ? own.encode(owner, others) : undefined
-			const save: Save = async sql => {
-				await saveOthers?.(sql)
-				await layout.before?.(sql, owner, saved, removed)
-				if (keys.length === 1 && removed.length) {
-					const { condition, param } = sql.among(
-						keys[0]!,
-						removed.map(([key]) => key!)
-					)
-					await sql.run(`DELETE FROM ${table} WHERE ${account} = ? AND ${condition}`, [owner.jid, param])
-				} else {
-					const isRow = keys.map(name => `${name} = ?`).join(' AND ')
-					for (const key of removed)
-						await sql.run(`DELETE FROM ${table} WHERE ${account} = ? AND ${isRow}`, [owner.jid, ...key])
-				}
-
-				await sql.insert(
-					table,
-					names,
-					saved.map(row => [owner.jid, ...row]),
-					onConflict
-				)
-				await layout.after?.(sql, owner, saved)
+			if (!layout.after || !saved.length) return rows
+			return async sql => {
+				await saveRows(sql, rows)
+				await layout.after!(sql, owner, saved)
 			}
-
-			if (saved.length === 1 && !removed.length && !saveOthers && !layout.before && !layout.after) {
-				// A takeover must wait for the insert to finish. SQLite already holds the write lock.
-				save.owned = async (sql, id, token) => {
-					const lock = sql.dialect === 'postgres' ? ' FOR UPDATE' : ''
-					const rows = await sql.all(`${insert}${lock} ${onConflict} RETURNING 1`, [owner.jid, ...saved[0]!, id, token])
-					return rows.length === 1
-				}
-			}
-
-			return save
 		},
 		listIds: listBoth(
 			async (sql, { jid }, after) => {
@@ -297,10 +261,11 @@ const toAddressKeys = (id: string) => {
 }
 
 const session = sharedTable('session', {
-	table: 'whatsmeow_sessions',
-	account: 'our_jid',
-	keys: ['their_id'],
-	columns: ['session'],
+	table: {
+		name: 'whatsmeow_sessions',
+		keys: { our_jid: 'text', their_id: 'text' },
+		columns: { session: 'bytea' }
+	},
 	toKeys: toAddressKeys,
 	toId: row => fromAddress(row.their_id as string),
 	decode: row => (row.session ? sessionFromGo(bytesOf(row.session)) : undefined),
@@ -316,36 +281,50 @@ const session = sharedTable('session', {
 })
 
 const identity = sharedTable('identity-key', {
-	table: 'whatsmeow_identity_keys',
-	account: 'our_jid',
-	keys: ['their_id'],
-	columns: ['identity'],
+	table: {
+		name: 'whatsmeow_identity_keys',
+		keys: { our_jid: 'text', their_id: 'text' },
+		columns: { identity: 'bytea' },
+		// A fork keeps a second, post-quantum session next to the normal one. With another identity it is of no use any
+		// more, and only Go would notice that by failing to send.
+		before: (sql, rows) => {
+			const jid = rows[0]!.key[0]!
+			const second = sql.among(
+				'their_id',
+				rows.map(({ key }) => `${String(key[1])}_pq`)
+			)
+			const hex = sql.dialect === 'postgres' ? "encode(i.identity, 'hex')" : 'lower(hex(i.identity))'
+			const same = sql.among(
+				`i.their_id || ' ' || ${hex}`,
+				rows.map(
+					({ key, values }) => `${String(key[1])} ${values ? Buffer.from(values[0] as Uint8Array).toString('hex') : ''}`
+				)
+			)
+			return {
+				text:
+					`DELETE FROM whatsmeow_sessions WHERE our_jid = ? AND ${second.condition} AND NOT EXISTS ` +
+					'(SELECT 1 FROM whatsmeow_identity_keys i WHERE i.our_jid = ? AND ' +
+					`i.their_id = substr(whatsmeow_sessions.their_id, 1, length(whatsmeow_sessions.their_id) - 3) AND ${same.condition})`,
+				params: [jid, second.param, jid, same.param]
+			}
+		}
+	},
 	toKeys: toAddressKeys,
 	toId: row => fromAddress(row.their_id as string),
 	decode: row => generateSignalPubKey(bytesOf(row.identity)),
 	encode: value => [value.length === 33 ? value.subarray(1) : value],
-	listedIn: 'sessions',
-	// A fork keeps a second, post-quantum session next to the normal one. With another identity it is of no use any
-	// more, and only Go would notice that by failing to send.
-	before: async (sql, { jid }, saved, removed) => {
-		for (const [address, key] of [...saved, ...removed]) {
-			await sql.run(
-				'DELETE FROM whatsmeow_sessions WHERE our_jid = ? AND their_id = ? AND NOT EXISTS ' +
-					'(SELECT 1 FROM whatsmeow_identity_keys WHERE our_jid = ? AND their_id = ? AND identity = ?)',
-				[jid, `${String(address)}_pq`, jid, address!, key ?? Buffer.alloc(0)]
-			)
-		}
-	}
+	listedIn: 'sessions'
 })
 
 /** The columns that hold pre-key IDs accept no higher ones. */
 const MAX_PRE_KEY_ID = 0xffffff
 
 const preKey = sharedTable('pre-key', {
-	table: 'whatsmeow_pre_keys',
-	account: 'jid',
-	keys: ['key_id'],
-	columns: ['key', 'uploaded'],
+	table: {
+		name: 'whatsmeow_pre_keys',
+		keys: { jid: 'text', key_id: 'bigint' },
+		columns: { key: 'bytea', uploaded: 'boolean' }
+	},
 	toKeys: id => (/^(0|[1-9]\d*)$/.test(id) && Number(id) <= MAX_PRE_KEY_ID ? [Number(id)] : undefined),
 	toId: row => String(row.key_id),
 	decode: row => {
@@ -363,7 +342,6 @@ const preKey = sharedTable('pre-key', {
 	encode: value => [value.private, true],
 	// The highest ID can be used up and deleted before the credentials with the next one are saved.
 	after: async (sql, { jid }, saved) => {
-		if (!saved.length) return
 		const next = Math.max(...saved.map(([id]) => Number(id))) + 1
 		await sql.run('UPDATE baileys_sql_accounts SET next_pre_key_id = ? WHERE jid = ? AND next_pre_key_id < ?', [
 			next,
@@ -395,10 +373,11 @@ const legacySenderKey = (stored: Uint8Array) => {
 }
 
 const senderKey = sharedTable('sender-key', {
-	table: 'whatsmeow_sender_keys',
-	account: 'our_jid',
-	keys: ['chat_id', 'sender_id'],
-	columns: ['sender_key'],
+	table: {
+		name: 'whatsmeow_sender_keys',
+		keys: { our_jid: 'text', chat_id: 'text', sender_id: 'text' },
+		columns: { sender_key: 'bytea' }
+	},
 	toKeys: id => {
 		const match = SENDER_KEY_ID.exec(id)
 		return match ? [match[1]!, `${match[2]}:${match[3]}`] : undefined
@@ -416,10 +395,11 @@ const senderKey = sharedTable('sender-key', {
 })
 
 const appStateSyncKey = sharedTable('app-state-sync-key', {
-	table: 'whatsmeow_app_state_sync_keys',
-	account: 'jid',
-	keys: ['key_id'],
-	columns: ['key_data', 'timestamp', 'fingerprint'],
+	table: {
+		name: 'whatsmeow_app_state_sync_keys',
+		keys: { jid: 'text', key_id: 'bytea' },
+		columns: { key_data: 'bytea', timestamp: 'bigint', fingerprint: 'bytea' }
+	},
 	// Baileys keeps earlier keys of the same ID as `<id>.1` to `<id>.3`, which are no IDs of WhatsApp.
 	toKeys: id => {
 		const bytes = Buffer.from(id, 'base64')
@@ -484,7 +464,7 @@ const appStateVersion: KeyTable<'app-state-sync-version'> = {
 		return result
 	},
 	encode: ({ jid }, changes) => {
-		const saves = changes.map(([name, state]): Save => {
+		const saves = changes.map(([name, state]) => {
 			const isForGo =
 				!!state &&
 				// Go refuses to go on from version 0, where it expects no row
@@ -494,10 +474,10 @@ const appStateVersion: KeyTable<'app-state-sync-version'> = {
 					([index, { valueMac }]) => Buffer.from(index, 'base64').length === 32 && valueMac.length === 32
 				)
 			if (!isForGo) {
-				const saveOwn = encodeOwn('app-state-sync-version', [[name, state]])
-				return async sql => {
+				const own = setOwn(new Map(), jid, 'app-state-sync-version', [[name, state]])
+				return async (sql: Sql) => {
 					await sql.run('DELETE FROM whatsmeow_app_state_version WHERE jid = ? AND name = ?', [jid, name])
-					await saveOwn(sql, jid)
+					await saveRows(sql, own)
 				}
 			}
 
@@ -505,17 +485,17 @@ const appStateVersion: KeyTable<'app-state-sync-version'> = {
 			const macs = new Map(
 				Object.entries(state.indexValueMap).map(([index, { valueMac }]) => [index, Buffer.from(valueMac)])
 			)
-			const saveOwn = encodeOwn('app-state-sync-version', [
+			const own = setOwn(new Map(), jid, 'app-state-sync-version', [
 				[name, chatAssignments ? ({ version, hash, chatAssignments } satisfies AppStateExtras) : null]
 			])
-			return async sql => {
+			return async (sql: Sql) => {
 				await sql.run(
 					'INSERT INTO whatsmeow_app_state_version (jid, name, version, hash) VALUES (?, ?, ?, ?) ' +
 						'ON CONFLICT (jid, name) DO UPDATE SET version = excluded.version, hash = excluded.hash',
 					[jid, name, version, hash]
 				)
 				await saveMacs(sql, jid, name, version, macs)
-				await saveOwn(sql, jid)
+				await saveRows(sql, own)
 			}
 		})
 		return async sql => {
@@ -573,30 +553,37 @@ const saveMacs = async (sql: Sql, jid: string, name: string, version: number, ma
 	)
 }
 
-/** The other JID of people who are known by phone number and by LID. Both libraries store some records under either. */
-const otherJids = async (sql: Sql, { jid, lid }: KeyOwner, jids: string[]): Promise<Map<string, string>> => {
+/** Selects the LID and the phone number, as JIDs, of people who are known by both. */
+const pairsOf = (sql: Sql, jids: string[]) => {
 	const usersOn = (server: string) =>
 		[...new Set(jids)].flatMap(jid => (jid.endsWith(`@${server}`) ? [jid.slice(0, -server.length - 1)] : []))
+	const [lids, pns] = [usersOn('lid'), usersOn('s.whatsapp.net')]
+	// most often only one of them is needed, and the database has less to plan then
+	const lists = [
+		...(lids.length || !pns.length ? [sql.among('lid', lids)] : []),
+		...(pns.length ? [sql.among('pn', pns)] : [])
+	]
+	return {
+		text:
+			"SELECT lid || '@lid' AS lid, pn || '@s.whatsapp.net' AS pn FROM whatsmeow_lid_map " +
+			`WHERE ${lists.map(({ condition }) => condition).join(' OR ')}`,
+		params: lists.map(({ param }) => param)
+	}
+}
+
+/** The other JID of people, out of the rows of {@link pairsOf}. Both libraries store some records under either. */
+const othersIn = ({ jid, lid }: KeyOwner, pairs: SqlRow[]) => {
 	const others = new Map<string, string>()
-	const add = (lidUser: string, pnUser: string) => {
-		others.set(`${lidUser}@lid`, `${pnUser}@s.whatsapp.net`)
-		others.set(`${pnUser}@s.whatsapp.net`, `${lidUser}@lid`)
-	}
-
-	for (const [column, users] of [
-		['lid', usersOn('lid')],
-		['pn', usersOn('s.whatsapp.net')]
-	] as const) {
-		if (!users.length) continue
-		const { condition, param } = sql.among(column, users)
-		for (const row of await sql.all(`SELECT lid, pn FROM whatsmeow_lid_map WHERE ${condition}`, [param])) {
-			add(row.lid as string, row.pn as string)
-		}
-	}
-
+	const add = (lid: string, pn: string) => others.set(lid, pn).set(pn, lid)
+	for (const { lid, pn } of pairs) add(lid as string, pn as string)
 	const [ownPn, ownLid] = [jidDecode(jid)?.user, jidDecode(lid)?.user]
-	if (ownPn && ownLid) add(ownLid, ownPn)
+	if (ownPn && ownLid) add(`${ownLid}@lid`, `${ownPn}@s.whatsapp.net`)
 	return others
+}
+
+const otherJids = async (sql: Sql, owner: KeyOwner, jids: string[]): Promise<Map<string, string>> => {
+	const { text, params } = pairsOf(sql, jids)
+	return othersIn(owner, await sql.all(text, params))
 }
 
 type Token = SignalDataTypeMap['tctoken']
@@ -607,19 +594,54 @@ const tokenColumns = ({ token, timestamp, senderTimestamp }: Token): SqlValue[] 
 	return [token, issued, senderTimestamp ?? null]
 }
 
+const TOKENS: RowTable = {
+	name: 'whatsmeow_privacy_tokens',
+	keys: { our_jid: 'text', their_jid: 'text' },
+	columns: { token: 'bytea', timestamp: 'bigint', sender_timestamp: 'bigint' },
+	hasAliases: true,
+	// what is deleted must not be found under the other JID of the contact later
+	before: (sql, rows) => {
+		const jids = (some: typeof rows) => some.map(({ key }) => key[1]!)
+		const removed = rows.filter(({ values }) => !values)
+		if (!removed.length) return undefined
+		const pairs = pairsOf(sql, jids(removed) as string[])
+		const saved = sql.among('their_jid', jids(rows.filter(({ values }) => values)))
+		return {
+			text:
+				'DELETE FROM whatsmeow_privacy_tokens WHERE our_jid = ? AND their_jid IN ' +
+				`(SELECT lid FROM (${pairs.text}) a UNION ALL SELECT pn FROM (${pairs.text}) b) AND NOT ${saved.condition}`,
+			params: [rows[0]!.key[0]!, ...pairs.params, ...pairs.params, saved.param]
+		}
+	}
+}
+
 const tcToken: KeyTable<'tctoken'> = {
 	read: async (sql, owner, ids) => {
 		const jids = ids.filter(id => id !== TC_TOKEN_INDEX_KEY)
 		const found: Found<'tctoken'> = new Map()
 		if (jids.length) {
-			const others = await otherJids(sql, owner, jids)
-			const { condition, param } = sql.among('their_jid', [...new Set([...jids, ...others.values()])])
+			const pairs = pairsOf(sql, jids)
+			const columns = 'their_jid, token, timestamp, sender_timestamp'
+			// the other JID of the account itself isn't in the table of LIDs
+			const direct = sql.among('their_jid', [...new Set([...jids, ...othersIn(owner, []).values()])])
+			const named = sql.among('id', jids)
 			const rows = await sql.all(
-				`SELECT their_jid, token, timestamp, sender_timestamp FROM whatsmeow_privacy_tokens WHERE our_jid = ? AND ${condition}`,
-				[owner.jid, param]
+				`SELECT lid, pn, ${columns}, NULL AS id, NULL AS value FROM (${pairs.text}) pairs ` +
+					'LEFT JOIN whatsmeow_privacy_tokens ON our_jid = ? AND their_jid IN (lid, pn) ' +
+					`UNION ALL SELECT NULL, NULL, ${columns}, NULL, NULL FROM whatsmeow_privacy_tokens ` +
+					`WHERE our_jid = ? AND ${direct.condition} ` +
+					'UNION ALL SELECT NULL, NULL, NULL, NULL, NULL, NULL, id, value FROM baileys_sql_keys ' +
+					`WHERE our_jid = ? AND type = 'tctoken' AND ${named.condition}`,
+				[...pairs.params, owner.jid, owner.jid, direct.param, owner.jid, named.param]
+			)
+			const others = othersIn(
+				owner,
+				rows.filter(({ lid }) => lid !== null)
 			)
 			const stored = new Map(rows.map(row => [row.their_jid as string, row]))
-			const own = await readOwn<Token>(sql, owner.jid, 'tctoken', jids)
+			const own = new Map(
+				rows.flatMap(({ id, value }) => (id === null ? [] : [[id as string, decodeOwn('tctoken', value as string)]]))
+			)
 			for (const id of jids) {
 				// Go gives the newer one too
 				const [row] = [stored.get(id), stored.get(others.get(id) ?? '')]
@@ -655,41 +677,23 @@ const tcToken: KeyTable<'tctoken'> = {
 	},
 	encode: (owner, changes) => {
 		const { jid } = owner
-		const saved: SqlValue[][] = []
-		const removed: string[] = []
-		const own: [string, Token | null][] = []
+		const others = othersIn(owner, [])
+		const rows: RowChanges = new Map()
 		for (const [id, value] of changes) {
 			if (id === TC_TOKEN_INDEX_KEY) {
 				// only that there is one, for `listIds`
-				own.push([id, value && { token: Buffer.alloc(0) }])
+				setOwn(rows, jid, 'tctoken', [[id, value && { token: Buffer.alloc(0) }]])
 				continue
 			}
 
 			const columns = value ? tokenColumns(value) : undefined
-			if (columns) saved.push([jid, id, ...columns])
-			else removed.push(id)
-			own.push([id, columns ? null : value])
+			setRow(rows, TOKENS, [jid, id], columns)
+			const other = others.get(id)
+			if (!columns && other && !changes.some(([id, value]) => id === other && value)) setRow(rows, TOKENS, [jid, other])
+			setOwn(rows, jid, 'tctoken', [[id, columns ? null : value]])
 		}
 
-		const saveOwn = encodeOwn('tctoken', own)
-		return async sql => {
-			if (removed.length) {
-				const others = await otherJids(sql, owner, removed)
-				const { condition, param } = sql.among('their_jid', [
-					...new Set(removed.flatMap(id => [id, others.get(id) ?? id]))
-				])
-				await sql.run(`DELETE FROM whatsmeow_privacy_tokens WHERE our_jid = ? AND ${condition}`, [jid, param])
-			}
-
-			await sql.insert(
-				'whatsmeow_privacy_tokens',
-				['our_jid', 'their_jid', 'token', 'timestamp', 'sender_timestamp'],
-				saved,
-				'ON CONFLICT (our_jid, their_jid) DO UPDATE SET token = excluded.token, timestamp = excluded.timestamp, ' +
-					'sender_timestamp = excluded.sender_timestamp'
-			)
-			await saveOwn(sql, jid)
-		}
+		return rows
 	},
 	listIds: listBoth(
 		async (sql, { jid }, after) => {
@@ -717,15 +721,11 @@ const secretId = (parts: string[]) => parts.map(escapeIdPart).join('_')
 
 type SecretExtras = Omit<MessageSecretRecord, 'secret'>
 
-const secretConflict = 'ON CONFLICT (our_jid, chat_jid, sender_jid, message_id) DO UPDATE SET key = excluded.key'
-const saveSecretWithExtras =
-	'WITH saved AS (INSERT INTO whatsmeow_message_secrets (our_jid, chat_jid, sender_jid, message_id, key) ' +
-	'SELECT ?, ?, ?, ?, ? FROM baileys_sql_accounts WHERE id = ? AND owner = ? FOR UPDATE ' +
-	secretConflict +
-	' RETURNING our_jid) ' +
-	'INSERT INTO baileys_sql_keys (our_jid, type, id, value) ' +
-	"SELECT our_jid, 'message-secret', ?, ? FROM saved " +
-	'ON CONFLICT (our_jid, type, id) DO UPDATE SET value = excluded.value RETURNING 1'
+const SECRETS: RowTable = {
+	name: 'whatsmeow_message_secrets',
+	keys: { our_jid: 'text', chat_jid: 'text', sender_jid: 'text', message_id: 'text' },
+	columns: { key: 'bytea' }
+}
 
 const messageSecret: KeyTable<'message-secret'> = {
 	read: async (sql, owner, ids) => {
@@ -783,77 +783,43 @@ const messageSecret: KeyTable<'message-secret'> = {
 	},
 	encode: (owner, changes) => {
 		const { jid } = owner
-		const saved: SqlValue[][] = []
+		const rows: RowChanges = new Map()
 		const removed: [string, string, string][] = []
-		const own: [string, unknown][] = []
 		for (const [id, value] of changes) {
 			const parts = parseSecretId(id)
 			if (!parts) {
-				own.push([id, value])
-				continue
-			}
-
-			if (!value) {
+				setOwn(rows, jid, 'message-secret', [[id, value]])
+			} else if (value) {
+				const { secret, ...extras } = value
+				const hasExtras = Object.values(extras).some(extra => extra !== undefined)
+				setRow(rows, SECRETS, [jid, ...parts], [secret])
+				setOwn(rows, jid, 'message-secret', [[id, hasExtras ? extras : null]])
+			} else {
 				removed.push(parts)
-				own.push([id, null])
-				continue
 			}
-
-			const { secret, ...extras } = value
-			saved.push([jid, ...parts, secret])
-			own.push([id, Object.values(extras).some(extra => extra !== undefined) ? extras : null])
 		}
 
-		const saveOwn = encodeOwn('message-secret', own)
-		const save: Save = async sql => {
-			if (removed.length) {
-				// what is deleted must not be found under the other JID later
-				const others = await otherJids(
-					sql,
-					owner,
-					removed.flatMap(([chat, sender]) => [chat, sender])
-				)
-				const names = (name: string) => new Set([name, others.get(name) ?? name])
-				const outdated: string[] = []
-				for (const [chat, sender, message] of removed) {
-					for (const chatName of names(chat)) {
-						for (const senderName of names(sender)) {
-							outdated.push(secretId([chatName, senderName, message]))
-							await sql.run(
-								'DELETE FROM whatsmeow_message_secrets WHERE our_jid = ? AND chat_jid = ? AND sender_jid = ? AND message_id = ?',
-								[jid, chatName, senderName, message]
-							)
-						}
+		if (!removed.length) return rows
+		return async sql => {
+			// what is deleted must not be found under the other JID later
+			const others = await otherJids(
+				sql,
+				owner,
+				removed.flatMap(([chat, sender]) => [chat, sender])
+			)
+			const names = (name: string) => new Set([name, others.get(name) ?? name])
+			const outdated: RowChanges = new Map()
+			for (const [chat, sender, message] of removed) {
+				for (const chatName of names(chat)) {
+					for (const senderName of names(sender)) {
+						setRow(outdated, SECRETS, [jid, chatName, senderName, message])
+						setOwn(outdated, jid, 'message-secret', [[secretId([chatName, senderName, message]), null]])
 					}
 				}
-
-				await encodeOwn(
-					'message-secret',
-					outdated.map(id => [id, null])
-				)(sql, jid)
 			}
 
-			await sql.insert(
-				'whatsmeow_message_secrets',
-				['our_jid', 'chat_jid', 'sender_jid', 'message_id', 'key'],
-				saved,
-				secretConflict
-			)
-			await saveOwn(sql, jid)
+			await saveRows(sql, mergeRows([outdated, rows]))
 		}
-
-		// Postgres can feed the JID returned by the first insert straight into the second one.
-		// A lost account returns no JID, so neither half of the record is written.
-		if (owner.dialect === 'postgres' && saved.length === 1 && own.length === 1 && own[0]![1]) {
-			const [messageId, extras] = own[0]!
-			const text = JSON.stringify(extras, BufferJSON.replacer)
-			save.owned = async (sql, id, token) => {
-				const rows = await sql.all(saveSecretWithExtras, [...saved[0]!, id, token, messageId, text])
-				return rows.length === 1
-			}
-		}
-
-		return save
 	},
 	listIds: listBoth(
 		async (sql, { jid }, after) => {
@@ -873,6 +839,8 @@ const REVERSE = '_reverse'
 
 /** How often to try to save LIDs. Two or three rounds are enough even if other accounts save the same contacts. */
 const MAX_LID_ROUNDS = 10
+
+const MAX_LIDS_AT_ONCE = 1000
 
 /**
  * The rows for some mappings. A pair is one row, so both directions always agree. Data from other stores can have several
@@ -897,16 +865,15 @@ const lidMapping: KeyTable<'lid-mapping'> = {
 		const found: Found<'lid-mapping'> = new Map()
 		const lids = ids.flatMap(id => (id.endsWith(REVERSE) ? [id.slice(0, -REVERSE.length)] : []))
 		const pns = ids.filter(id => !id.endsWith(REVERSE))
-		for (const [column, users] of [
-			['lid', lids],
-			['pn', pns]
-		] as const) {
-			if (!users.length) continue
-			const { condition, param } = sql.among(column, users)
-			for (const { lid, pn } of await sql.all(`SELECT lid, pn FROM whatsmeow_lid_map WHERE ${condition}`, [param])) {
-				if (column === 'lid') found.set(`${String(lid)}${REVERSE}`, pn as string)
-				else found.set(pn as string, lid as string)
-			}
+		const [byLid, byPn] = [sql.among('lid', lids), sql.among('pn', pns)]
+		const rows = await sql.all(`SELECT lid, pn FROM whatsmeow_lid_map WHERE ${byLid.condition} OR ${byPn.condition}`, [
+			byLid.param,
+			byPn.param
+		])
+		const wanted = new Set(ids)
+		for (const { lid, pn } of rows as { lid: string; pn: string }[]) {
+			if (wanted.has(`${lid}${REVERSE}`)) found.set(`${lid}${REVERSE}`, pn)
+			if (wanted.has(pn)) found.set(pn, lid)
 		}
 
 		return found
@@ -934,7 +901,7 @@ const lidMapping: KeyTable<'lid-mapping'> = {
 		}
 
 		const byLid = ([a]: [string, string], [b]: [string, string]) => (a < b ? -1 : 1)
-		return async sql => {
+		const save: Exclude<Save, RowChanges> = async sql => {
 			// All accounts write here, whatsmeow too. The fixed order keeps two of them from waiting for each other.
 			const [lids, pns] = [
 				sql.among('lid', [...removedLids, ...pairs.keys()]),
@@ -965,6 +932,24 @@ const lidMapping: KeyTable<'lid-mapping'> = {
 			// one direction alone replaces nothing
 			await sql.insert('whatsmeow_lid_map', ['lid', 'pn'], onlyReverse.sort(byLid), 'ON CONFLICT DO NOTHING')
 		}
+
+		// contacts that nobody has written to yet, which is what most saves have
+		if (!removedLids.length && !removedPns.length && !onlyReverse.length && pairs.size <= MAX_LIDS_AT_ONCE) {
+			save.atOnce = async (sql, id, token) => {
+				const [lids, pns] = [sql.among('lid', [...pairs.keys()]), sql.among('pn', [...paired])]
+				const [row] = await sql.all(
+					'WITH account AS (SELECT id FROM baileys_sql_accounts WHERE id = ? AND owner = ? FOR UPDATE), ' +
+						'saved AS (INSERT INTO whatsmeow_lid_map (lid, pn) SELECT new_pairs.* FROM account, ' +
+						`(VALUES ${[...pairs].map(() => '(?, ?)').join(', ')}) AS new_pairs WHERE NOT EXISTS ` +
+						`(SELECT 1 FROM whatsmeow_lid_map WHERE ${lids.condition} OR ${pns.condition}) ` +
+						'ON CONFLICT DO NOTHING RETURNING 1) SELECT count(*) AS count FROM saved',
+					[id, token, ...[...pairs].sort(byLid).flat(), lids.param, pns.param]
+				)
+				return Number(row!.count) === pairs.size
+			}
+		}
+
+		return save
 	},
 	listIds: async (sql, _, after) => {
 		const { rows, next } = await listRows(sql, 'whatsmeow_lid_map', '1 = 1', [], ['lid', 'pn'], after)
@@ -1015,8 +1000,10 @@ export const encodeKeys = (owner: KeyOwner, data: SignalDataSet): Save | undefin
 	}
 
 	if (saves.length < 2) return saves[0]
+	const rows = saves.filter(save => typeof save !== 'function')
+	if (rows.length === saves.length) return mergeRows(rows)
 	return async sql => {
-		for (const save of saves) await save(sql)
+		for (const save of saves) await saveWith(sql, save)
 	}
 }
 
