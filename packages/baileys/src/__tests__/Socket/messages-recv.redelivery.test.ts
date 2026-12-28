@@ -1,4 +1,5 @@
 import { jest } from '@jest/globals'
+import EventEmitter from 'events'
 import { AbstractSocketClient } from '../../Socket/Client/types'
 import type { WAMessage } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
@@ -36,6 +37,7 @@ const { proto } = await import('protococktail')
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
 const { decodeBinaryNode } = await import('../../WABinary')
+const { MISSING_KEYS_ERROR_TEXT } = await import('../../Utils/decode-wa-message')
 const { makeSession } = await import('../TestUtils/session')
 
 const GROUP = '120363000000000000@g.us'
@@ -72,8 +74,11 @@ const decodeSentFrame = async (frame: Uint8Array) => {
 	throw new Error('unrecognised frame')
 }
 
-const setup = async (config: { shouldSyncHistoryMessage?: () => boolean } = {}) => {
-	const { state, clear } = await makeSession()
+const setup = async (
+	config: { shouldSyncHistoryMessage?: () => boolean } = {},
+	session?: Awaited<ReturnType<typeof makeSession>>
+) => {
+	const { state, clear } = session ?? (await makeSession())
 	state.creds.me = { id: '1234567890:1@s.whatsapp.net', name: 'Test User' }
 	const sock = makeWASocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, markOnlineOnConnect: false, ...config })
 	const ws = sock.ws as unknown as FakeSocketClient
@@ -83,6 +88,11 @@ const setup = async (config: { shouldSyncHistoryMessage?: () => boolean } = {}) 
 	return {
 		sock,
 		ws,
+		/** what the socket answered each stanza with: the tag, and the type of a receipt */
+		answers: async () =>
+			(await Promise.all(ws.sent.map(decodeSentFrame)))
+				.filter(node => node.tag === 'receipt' || node.tag === 'ack')
+				.map(node => [node.tag, node.attrs.type].filter(Boolean).join(' ')),
 		/** stanza ids the socket sent a receipt for, one entry per receipt */
 		receipts: async () =>
 			(await Promise.all(ws.sent.map(decodeSentFrame)))
@@ -200,5 +210,292 @@ describe('a redelivered message stanza', () => {
 		} finally {
 			await teardown()
 		}
+	})
+
+	it.each([
+		['one-to-one message', { from: SENDER }, []],
+		// a history bundle for one member has an empty group part next to its own
+		[
+			'history bundle',
+			{ from: GROUP, participant: SENDER },
+			[{ tag: 'enc', attrs: { v: '2', type: 'skmsg', mediatype: 'group_history' }, content: new Uint8Array() }]
+		]
+	])('only acknowledges a %s whose key was used before a restart', async (_, from, others) => {
+		const { sock, ws, answers, teardown } = await setup()
+		try {
+			sock.signalRepository.decryptMessage = async () => {
+				throw new Error(MISSING_KEYS_ERROR_TEXT)
+			}
+
+			ws.emit('CB:message', {
+				tag: 'message',
+				attrs: { id: 'DIRECT1', ...from, type: 'text', t: Math.floor(Date.now() / 1000).toString() },
+				content: [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: new Uint8Array([1]) }, ...others]
+			})
+			await waitFor(async () => (await answers()).length === 1)
+
+			expect((await answers())[0]).toMatch(/^ack/)
+		} finally {
+			await teardown()
+		}
+	})
+
+	describe('in a group, that fails like a duplicate', () => {
+		const text = proto.Message.encode({ conversation: 'hello' }).finish()
+		const groupStanza = (participant: string): BinaryNode => ({
+			tag: 'message',
+			attrs: { id: 'GROUP1', from: GROUP, participant, type: 'text', t: Math.floor(Date.now() / 1000).toString() },
+			content: [{ tag: 'enc', attrs: { v: '2', type: 'skmsg' }, content: new Uint8Array([1]) }]
+		})
+
+		it.each([SENDER, '100000000000000:2@lid'])('asks for it again when the app never got it, from %s', async sender => {
+			const { sock, ws, answers, teardown } = await setup()
+			try {
+				// a late message fails like a duplicate
+				sock.signalRepository.decryptGroupMessage = async () => {
+					throw new Error(MISSING_KEYS_ERROR_TEXT)
+				}
+
+				ws.emit('CB:message', groupStanza(sender))
+				await waitFor(async () => (await answers()).length === 1)
+
+				expect(await answers()).toEqual(['receipt retry'])
+			} finally {
+				await teardown()
+			}
+		})
+
+		it.each([SENDER, '100000000000000:2@lid', '100000000000000:99@hosted.lid', '15550000001:99@hosted'])(
+			'only acknowledges it when the app got it, from %s',
+			async sender => {
+				const { sock, ws, answers, upserts, teardown } = await setup()
+				try {
+					// nobody here answers the question for the LID of a phone number
+					sock.signalRepository.lidMapping.getLIDForPN = async () => null
+					sock.signalRepository.decryptGroupMessage = async () => Buffer.concat([text, Buffer.from([1])])
+					ws.emit('CB:message', groupStanza(sender))
+					await waitFor(async () => (await upserts()).length === 1)
+
+					sock.signalRepository.decryptGroupMessage = async () => {
+						throw new Error(MISSING_KEYS_ERROR_TEXT)
+					}
+
+					ws.emit('CB:message', groupStanza(sender))
+					await waitFor(async () => (await answers()).length === 2)
+
+					expect((await answers())[1]).toMatch(/^ack/)
+					expect(await upserts()).toHaveLength(1)
+				} finally {
+					await teardown()
+				}
+			}
+		)
+
+		describe('and comes again after a reconnect, as its receipt was lost', () => {
+			const GROUP_KEY = Buffer.from([1, ...proto.Message.encode({ senderKeyDistributionMessage: {} }).finish(), 1])
+			const fail = async () => {
+				throw new Error(MISSING_KEYS_ERROR_TEXT)
+			}
+
+			const read = async () => Buffer.concat([text, Buffer.from([1])])
+			const direct = { tag: 'enc', attrs: { v: '2', type: 'msg' }, content: new Uint8Array([2]) }
+
+			type Socket = Awaited<ReturnType<typeof setup>>
+
+			/** Gives the message to a first socket, and again to a second one that can't read any part of it */
+			const redeliver = async ({
+				node = groupStanza(SENDER),
+				config,
+				first,
+				shown = 0,
+				isSameAccount = true
+			}: {
+				node?: BinaryNode
+				config?: Parameters<typeof setup>[0]
+				/** what happens at the first socket */
+				first: (socket: Socket) => Promise<void> | void
+				/** how many messages its app has to get before it ends */
+				shown?: number
+				isSameAccount?: boolean
+			}) => {
+				const session = await makeSession()
+				const old = await setup(config, session)
+				old.sock.signalRepository.decryptGroupMessage = read
+				await first(old)
+				old.ws.emit('CB:message', node)
+				await waitFor(async () => (await old.answers()).length > 0)
+				await waitFor(async () => (await old.upserts()).length >= shown)
+				await old.sock.end(undefined)
+
+				const next = await setup({}, isSameAccount ? session : undefined)
+				try {
+					next.sock.signalRepository.decryptMessage = fail
+					next.sock.signalRepository.decryptGroupMessage = fail
+					next.ws.emit('CB:message', node)
+					await waitFor(async () => (await next.answers()).length === 1)
+					return (await next.answers())[0]!
+				} finally {
+					await next.teardown()
+				}
+			}
+
+			const answered = async (count: number, socket: Socket) =>
+				waitFor(async () => (await socket.answers()).length === count)
+
+			it('only acknowledges it when the app has it', async () => {
+				expect(await redeliver({ first() {} })).toMatch(/^ack/)
+			})
+
+			it('only acknowledges it when the app has it from `ev.process()`', async () => {
+				const got: string[] = []
+				const answer = await redeliver({
+					first({ sock }) {
+						sock.ev.removeAllListeners('messages.upsert')
+						sock.ev.process(
+							async events => void got.push(...(events['messages.upsert']?.messages ?? []).map(m => m.key.id!))
+						)
+					}
+				})
+				expect(got).toEqual(['GROUP1'])
+				expect(answer).toMatch(/^ack/)
+			})
+
+			it('asks for it again when only the key of the group could be read', async () => {
+				const node = groupStanza(SENDER)
+				node.content = [direct, ...(node.content as BinaryNode[])]
+				const answer = await redeliver({
+					node,
+					// as one that can't be read yet
+					shown: 1,
+					first({ sock }) {
+						sock.signalRepository.decryptMessage = async () => GROUP_KEY.subarray(1)
+						sock.signalRepository.processSenderKeyDistributionMessage = async () => {}
+
+						sock.signalRepository.decryptGroupMessage = fail
+					}
+				})
+				expect(answer).toBe('receipt retry')
+			})
+
+			it('asks for it again when the work on it failed', async () => {
+				const history = {
+					protocolMessage: {
+						type: proto.Message.ProtocolMessage.Type.HISTORY_SYNC_NOTIFICATION,
+						historySyncNotification: {}
+					}
+				}
+				let isReady = false
+				const answer = await redeliver({
+					config: {
+						shouldSyncHistoryMessage() {
+							if (isReady) throw new Error('failed')
+							return true
+						}
+					},
+					first({ sock }) {
+						isReady = true
+						const data = proto.Message.encode(history).finish()
+						sock.signalRepository.decryptGroupMessage = async () => Buffer.concat([data, Buffer.from([1])])
+					}
+				})
+				expect(answer).toBe('receipt retry')
+			})
+
+			it('asks for it again when the handler of the app failed', async () => {
+				const answer = await redeliver({
+					first({ sock }) {
+						sock.ev.on('messages.upsert', () => {
+							throw new Error('failed')
+						})
+					}
+				})
+				expect(answer).toBe('receipt retry')
+			})
+
+			it('asks for it again when a handler from `ev.process()` failed later', async () => {
+				const failures: unknown[] = []
+				const answer = await redeliver({
+					first({ sock }) {
+						// Jest fails on a rejection that nobody handles, so this one is caught where the emitter gets it
+						const { on } = EventEmitter.prototype
+						const spy = jest.spyOn(EventEmitter.prototype, 'on').mockImplementationOnce(function (
+							this: EventEmitter,
+							event,
+							listener
+						) {
+							return on.call(
+								this,
+								event,
+								(...args) => void Promise.resolve(listener(...args)).catch((e: unknown) => failures.push(e))
+							)
+						})
+						sock.ev.process(async events => {
+							await new Promise(resolve => setImmediate(resolve))
+							if (events['messages.upsert']) throw new Error('failed')
+						})
+						spy.mockRestore()
+					}
+				})
+				expect(answer).toBe('receipt retry')
+				// the app still learns of it
+				expect(failures).toEqual([new Error('failed')])
+			})
+
+			it('asks for it again when the app had stopped listening', async () => {
+				const answer = await redeliver({
+					first({ sock }) {
+						sock.ev.removeAllListeners('messages.upsert')
+					}
+				})
+				expect(answer).toBe('receipt retry')
+			})
+
+			it('asks for it again when a new listener could not get it either', async () => {
+				const got: string[] = []
+				const answer = await redeliver({
+					first({ sock }) {
+						// this also takes away what calls the listeners of single events
+						;(sock.ev.removeAllListeners as () => void)()
+						sock.ev.on('messages.upsert', ({ messages }) => void got.push(...messages.map(m => m.key.id!)))
+					}
+				})
+				expect(got).toEqual([])
+				expect(answer).toBe('receipt retry')
+			})
+
+			it('asks for it again when it was read only after the end', async () => {
+				const session = await makeSession()
+				const old = await setup({}, session)
+				let finish!: () => void
+				const reading = new Promise<void>(resolve => (finish = resolve))
+				let isReading = false
+				old.sock.signalRepository.decryptGroupMessage = async () => {
+					isReading = true
+					await reading
+					return read()
+				}
+
+				old.ws.emit('CB:message', groupStanza(SENDER))
+				await waitFor(async () => isReading)
+				old.sock.ev.removeAllListeners('messages.upsert')
+				void old.sock.end(undefined)
+				finish()
+				await answered(1, old)
+
+				const next = await setup({}, session)
+				try {
+					next.sock.signalRepository.decryptGroupMessage = fail
+					next.ws.emit('CB:message', groupStanza(SENDER))
+					await answered(1, next)
+					expect(await next.answers()).toEqual(['receipt retry'])
+				} finally {
+					await next.teardown()
+				}
+			})
+
+			it('asks for it again when another account has it', async () => {
+				expect(await redeliver({ first() {}, isSameAccount: false })).toBe('receipt retry')
+			})
+		})
 	})
 })

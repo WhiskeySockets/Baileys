@@ -76,7 +76,7 @@ import {
 } from '../Utils/chat-assignment'
 import { decodeSyncActionData, encodeSyncActionData } from '../Utils/group-history-toggle'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
-import { claimInboundMessage } from '../Utils/message-claim'
+import { claimInboundMessage, noteDelivery, startDelivery } from '../Utils/message-claim'
 import { MessageSecretStore } from '../Utils/message-secret-store'
 import {
 	applyPrivacyExceptionChanges,
@@ -2377,8 +2377,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		if (claim.duplicate) return
 
 		const handover = { key: claim.key, handedOver: false }
+		if (claim.key !== undefined) startDelivery(msg, claim.key, authState.creds)
 		try {
 			await applyUpsert(msg, type, handover)
+			noteDelivery(msg, 'isDone')
 		} catch (error) {
 			// processMessage releases a key it received, a key it never received is released here
 			if (handover.key !== undefined && !handover.handedOver) {
@@ -2561,6 +2563,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		fetchPrivacySettings,
 		upsertMessage,
 		upsertInboundMessage,
+		processedMessageCache,
 		appPatch,
 		sendPresenceUpdate,
 		presenceSubscribe,

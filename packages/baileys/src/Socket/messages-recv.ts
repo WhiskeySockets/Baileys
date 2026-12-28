@@ -86,6 +86,7 @@ import {
 import { getBizNodeForMessage } from '../Utils/interactive-messages'
 import { makeLockManager } from '../Utils/lock-manager'
 import { makeKeyedMutex } from '../Utils/make-mutex'
+import { isInboundMessageClaimed } from '../Utils/message-claim'
 import type { RetryReason } from '../Utils/message-retry-manager'
 import { makeOfflineNodeProcessor, type MessageType } from '../Utils/offline-node-processor'
 import {
@@ -243,7 +244,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const newsletterServerIds = makeBoundedLRU<string, string>(1024)
 	/** Normalized recipient user JIDs per sent group/status/reaction message, used to authorize retry receipts. */
 	const sentMessageRecipients = makeBoundedLRU<string, Set<string>>(1024)
-	const sock = makeMessagesSocket(config, pendingMessageAcks, newsletterServerIds, sentMessageRecipients)
+	// not part of the socket an app gets
+	const { processedMessageCache, ...sock } = makeMessagesSocket(
+		config,
+		pendingMessageAcks,
+		newsletterServerIds,
+		sentMessageRecipients
+	)
 	const {
 		userDevicesCache,
 		devicesMutex,
@@ -3638,7 +3645,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				if (msg.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT && msg.category !== 'peer') {
 					// nothing was read, so nothing is missed when the server sends it again
 					release()
-					if (msg?.messageStubParameters?.[0] === MISSING_KEYS_ERROR_TEXT) {
+					// A group message that arrives late fails like a duplicate. Only one the app got is surely a
+					// duplicate, any other is asked for again.
+					// The group part of a history bundle is empty, its message is in the other part.
+					const isGroupCiphertext = getBinaryNodeChildren(node, 'enc').some(
+						enc => enc.attrs.type === 'skmsg' && !!enc.content?.length
+					)
+					if (
+						msg?.messageStubParameters?.[0] === MISSING_KEYS_ERROR_TEXT &&
+						(!isGroupCiphertext || (await isInboundMessageClaimed(msg, processedMessageCache, authState.creds)))
+					) {
 						acked = true
 						return sendMessageAck(node, NACK_REASONS.ParsingError)
 					}

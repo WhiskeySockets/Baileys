@@ -342,6 +342,42 @@ describe('retry reason of a failed decryption', () => {
 	})
 })
 
+describe('a group message whose group part opens and whose other part fails', () => {
+	const read = async (pairwiseError: string, order = ['msg', 'skmsg']) => {
+		const repository = {
+			lidMapping: { getLIDForPN: async () => null, getPNForLID: async () => null },
+			decryptMessage: async () => {
+				throw new Error(pairwiseError)
+			},
+			decryptGroupMessage: async () => writeRandomPadMax16(proto.Message.encode({ conversation: 'hello' }).finish())
+		} as unknown as SignalRepositoryWithLIDStore
+		const stanza: BinaryNode = {
+			tag: 'message',
+			attrs: { t: '1700000000', id: 'HALF', from: GROUP_ID, participant: '222222222222222@lid', type: 'text' },
+			content: order.map(type => ({ tag: 'enc', attrs: { v: '2', type }, content: Buffer.from('ct') }))
+		}
+		const { fullMessage, decrypt } = decryptMessageNode(stanza, ME_ID, ME_LID, repository, P({ level: 'silent' }))
+		await decrypt()
+		return fullMessage
+	}
+
+	it.each([[['msg', 'skmsg']], [['skmsg', 'msg']]])(
+		'is read when the other part was used before, as %j',
+		async order => {
+			const message = await read(MISSING_KEYS_ERROR_TEXT, order)
+			expect(message.message?.conversation).toBe('hello')
+			expect(message).not.toHaveProperty('messageStubType')
+			expect(message).not.toHaveProperty('messageStubParameters')
+		}
+	)
+
+	it('still counts as failed for any other error', async () => {
+		const message = await read('bad mac')
+		expect(message.messageStubType).toBe(proto.WebMessageInfo.StubType.CIPHERTEXT)
+		expect(message.messageStubParameters).toEqual(['bad mac'])
+	})
+})
+
 describe('decodeMessageNode — username attributes', () => {
 	it('sets remoteJidUsername from stanza.attrs.username on incoming 1:1 messages from a LID username sender', () => {
 		const stanza: BinaryNode = {

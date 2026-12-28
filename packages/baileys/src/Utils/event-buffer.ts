@@ -16,6 +16,7 @@ import type {
 import { WAMessageStatus } from '../Types'
 import { getKeyAuthor, toNumber, trimUndefined, unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
+import { noteDelivery, undoDelivery } from './message-claim'
 import {
 	updateMessageWithEventResponse,
 	updateMessageWithPollUpdate,
@@ -171,6 +172,19 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		}
 	})
 
+	/** Sends events to the app. It has the messages among them when a listener got them and none threw */
+	const send = (events: object) => {
+		// the first listener for `event` is the one above
+		const isListening = !!ev.listenerCount('messages.upsert') || ev.listenerCount('event') > 1
+		const isSent = ev.emit('event', events)
+		if (isSent && isListening) {
+			const { 'messages.upsert': upsert } = events as BaileysEventData
+			for (const message of upsert?.messages ?? []) noteDelivery(message, 'isHeard')
+		}
+
+		return isSent
+	}
+
 	function buffer() {
 		if (!isBuffering) {
 			logger.debug('Event buffer activated')
@@ -244,10 +258,10 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		recoveredMessages = new Map()
 
 		if (Object.keys(consolidatedData).length) {
-			ev.emit('event', consolidatedData)
+			send(consolidatedData)
 		}
 
-		for (const update of pendingSingleEvents) ev.emit('event', update)
+		for (const update of pendingSingleEvents) send(update)
 
 		logger.trace({ conditionalChatUpdatesLeft }, 'released buffered events')
 
@@ -257,7 +271,12 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	return {
 		process(handler) {
 			const listener = async (map: BaileysEventData) => {
-				await handler(map)
+				try {
+					await handler(map)
+				} catch (error) {
+					for (const message of map['messages.upsert']?.messages ?? []) undoDelivery(message)
+					throw error
+				}
 			}
 
 			ev.on('event', listener)
@@ -298,7 +317,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					delete data.historySets.messages[key]
 				}
 
-				return ev.emit('event', { [event]: evData })
+				return send({ [event]: evData })
 			}
 
 			// Check if this is a messages.upsert with a different type than what's buffered
@@ -311,7 +330,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 						const bufferedType = existingUpserts[0]!.type
 						logger.debug({ bufferedType, newType: type }, 'messages.upsert type mismatch, emitting buffered messages')
 						// Emit the buffered messages with their correct type
-						ev.emit('event', {
+						send({
 							'messages.upsert': {
 								messages: existingUpserts.map(m => m.message),
 								type: bufferedType
@@ -398,7 +417,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 				return true
 			}
 
-			return ev.emit('event', { [event]: evData })
+			return send({ [event]: evData })
 		},
 		isBuffering() {
 			return isBuffering

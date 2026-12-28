@@ -1,8 +1,10 @@
-import type { CacheStore, WAMessage } from '../Types'
+import type { AuthenticationCreds, CacheStore, WAMessage } from '../Types'
 import { WAMessageStubType } from '../Types'
+import { jidNormalizedUser } from '../WABinary'
 import { getKeyAuthor } from './generics'
 import { makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
+import { TtlCache } from './ttl-cache'
 
 /**
  * Module-level lock used to atomically serialize the idempotency
@@ -27,6 +29,68 @@ export type InboundClaim = {
 	key?: string
 }
 
+/**
+ * the (msgId, chat, sender) of a message, the same before and after `cleanMessage`.
+ * The chat is part of it because a sender can reuse one message id in more than one.
+ */
+const claimKey = ({ key }: WAMessage, meId: string | undefined) => {
+	const sender = jidNormalizedUser(getKeyAuthor(key, meId ?? 'me'))
+	// `cleanMessage` gives a hosted device the address of its user
+	const user = sender.replace('@hosted.lid', '@lid').replace('@hosted', '@s.whatsapp.net')
+	return `${key.id}:${key.remoteJid}:${user}`
+}
+
+/** Only messages whose receipt was lost with the connection come again. With more of them, the app gets some twice */
+const MAX_GIVEN = 200
+
+/**
+ * The claim keys of the last group messages that the app got, by login. The next socket needs them, as the server
+ * repeats a message whose receipt was lost with the connection.
+ */
+const givenMessages = new TtlCache<Set<string>>({ stdTTL: 60 * 60, updateAgeOnGet: true })
+
+const loginId = ({ signedIdentityKey, me }: AuthenticationCreds) =>
+	`${Buffer.from(signedIdentityKey.public).toString('base64')}:${me?.id}`
+
+/** Group messages on their way to the app. It has one when its listeners returned and the work on it succeeded */
+const onTheirWay = new WeakMap<WAMessage, { login: string; key: string; isHeard?: boolean; isDone?: boolean }>()
+
+/** Call it when a claimed message goes to the app, then {@link noteDelivery} for both things that must happen */
+export const startDelivery = (message: WAMessage, key: string, creds: AuthenticationCreds) => {
+	if (message.key.participant) onTheirWay.set(message, { login: loginId(creds), key })
+}
+
+/** Does nothing for a message without {@link startDelivery} */
+export const noteDelivery = (message: WAMessage, step: 'isHeard' | 'isDone') => {
+	const delivery = onTheirWay.get(message)
+	if (!delivery) return
+	delivery[step] = true
+	if (!delivery.isHeard || !delivery.isDone) return
+
+	const given = givenMessages.get(delivery.login) ?? new Set()
+	given.add(delivery.key)
+	if (given.size > MAX_GIVEN) given.delete(given.values().next().value!)
+	givenMessages.set(delivery.login, given)
+}
+
+/** Call it when a listener fails after it had returned, so the message is asked for again */
+export const undoDelivery = (message: WAMessage) => {
+	const delivery = onTheirWay.get(message)
+	if (!delivery) return
+	onTheirWay.delete(message)
+	givenMessages.get(delivery.login)?.delete(delivery.key)
+}
+
+/** whether an earlier stanza claimed the message, or the app got it from an older socket */
+export const isInboundMessageClaimed = async (
+	message: WAMessage,
+	processedMessageCache: CacheStore,
+	creds: AuthenticationCreds
+) => {
+	const key = claimKey(message, creds.me?.id)
+	return !!givenMessages.get(loginId(creds))?.has(key) || !!(await processedMessageCache.get<boolean>(key))
+}
+
 /** claim the (msgId, chat, sender) of a message, a CIPHERTEXT stub stays unclaimed so its resent copy goes through */
 export const claimInboundMessage = async (
 	message: WAMessage,
@@ -36,9 +100,7 @@ export const claimInboundMessage = async (
 ): Promise<InboundClaim> => {
 	if (!processedMessageCache || !message.key?.id) return { duplicate: false }
 
-	const sender = getKeyAuthor(message.key, meId ?? 'me')
-	// a sender can reuse one message id in more than one chat, so the chat is part of the key
-	const key = `${message.key.id}:${message.key.remoteJid}:${sender}`
+	const key = claimKey(message, meId)
 
 	// Atomic check-and-set under a per-(msgId, chat, sender) lock so two
 	// concurrent duplicates can't both observe an empty cache between
@@ -47,7 +109,7 @@ export const claimInboundMessage = async (
 	// outside it, so non-duplicate work still proceeds in parallel.
 	return processedMessageLocks.withLock({ namespace: 'process-msg', id: key }, async (): Promise<InboundClaim> => {
 		if (await processedMessageCache.get<boolean>(key)) {
-			logger?.debug?.({ msgId: message.key.id, sender }, 'processMessage: skipping redelivered message (M8 guard)')
+			logger?.debug?.({ key: message.key }, 'processMessage: skipping redelivered message (M8 guard)')
 			return { duplicate: true }
 		}
 

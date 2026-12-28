@@ -427,6 +427,7 @@ export const decryptMessageNode = (
 		getRetryReason: () => firstFailure?.reason,
 		async decrypt() {
 			let decryptables = 0
+			let isGroupPartRead = false
 			if (Array.isArray(stanza.content)) {
 				for (const { tag, attrs, content } of stanza.content) {
 					if (tag === 'verified_name' && content instanceof Uint8Array) {
@@ -520,6 +521,8 @@ export const decryptMessageNode = (
 						} else {
 							fullMessage.message = msg
 						}
+
+						if (e2eType === 'skmsg') isGroupPartRead = true
 					} catch (err: unknown) {
 						const errorContext = {
 							key: fullMessage.key,
@@ -541,6 +544,13 @@ export const decryptMessageNode = (
 						if (errorMessage === UNSUPPORTED_STATUS_SESSION_ERROR_TEXT) return
 					}
 				}
+			}
+
+			// After a stop between the two parts of a group message, the other one is a duplicate, but the message
+			// is in the group part (WAWebMsgProcessingDecryptionHandler: a skmsg that opens is a success)
+			if (isGroupPartRead && fullMessage.messageStubParameters?.[0] === MISSING_KEYS_ERROR_TEXT) {
+				delete fullMessage.messageStubType
+				delete fullMessage.messageStubParameters
 			}
 
 			if (msgType === 'group' && hasGroupStatusWrapper(fullMessage.message)) {
