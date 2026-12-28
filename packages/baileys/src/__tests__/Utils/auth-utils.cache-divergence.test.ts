@@ -449,6 +449,84 @@ describe('makeCacheableSignalKeyStore — cache divergence on store failure (H6)
 		expect(await cacheable.get('session', ['b'])).toEqual({ b: 'new' })
 	})
 
+	describe('with the same cache behind the key stores of two sockets', () => {
+		/** the first write that the cache gets waits until it is let in */
+		const connectTwice = () => {
+			const rows: Record<string, string | null> = { a: 'old' }
+			const { store, held } = makeHeldStore(rows)
+			held.isHeld = false
+			const values = new Map<string, unknown>()
+			const state = { isLate: true, canDelete: true, letIn: undefined as (() => void) | undefined }
+			const cache = {
+				get: async <T>(key: string) => values.get(key) as T,
+				set: async (key: string, value: unknown) => {
+					if (state.isLate) {
+						state.isLate = false
+						await new Promise<void>(resolve => (state.letIn = resolve))
+					}
+
+					values.set(key, value)
+				},
+				del: async (key: string) => {
+					if (!state.canDelete) throw new Error('cache is gone')
+					values.delete(key)
+				},
+				flushAll: async () => values.clear()
+			}
+			const connect = () => makeCacheableSignalKeyStore(store, silentLogger(), cache)
+			return { old: connect(), next: connect(), connect, store, held, state, values }
+		}
+
+		it.each(['read', 'save'])(
+			'uses the newer save when the cache gets the value of an older %s after it',
+			async what => {
+				const { old, next, held, state, values } = connectTwice()
+				const older = what === 'read' ? old.get('session', ['a']) : old.set({ session: { a: value('older') } })
+				await settled()
+				expect(state.letIn).toBeDefined()
+				// the cache may never answer, so this doesn't wait for it
+				await next.set({ session: { a: value('new') } })
+				expect(await next.get('session', ['a'])).toEqual({ a: 'new' })
+				state.letIn!()
+				for (let i = 0; i < 5; i++) {
+					expect(await next.get('session', ['a'])).toEqual({ a: 'new' })
+				}
+
+				await older
+				await settled()
+				// from now on the cache is used again
+				await next.get('session', ['a'])
+				expect([...values.values()]).toEqual(['new'])
+				const { reads } = held
+				expect(await next.get('session', ['a'])).toEqual({ a: 'new' })
+				expect(held.reads).toBe(reads)
+			}
+		)
+
+		it('uses only the store until a value that can be old has left the cache', async () => {
+			const { old, next, connect, store, state, values } = connectTwice()
+			state.isLate = false
+			await old.set({ session: { a: value('older') } })
+			const { set } = store
+			store.set = async data => {
+				await set(data)
+				throw new Error('connection lost')
+			}
+
+			state.canDelete = false
+			await expect(old.set({ session: { a: value('new') } })).rejects.toThrow('connection lost')
+			store.set = set
+			for (const keys of [old, next, connect()]) expect(await keys.get('session', ['a'])).toEqual({ a: 'new' })
+			expect([...values.values()]).toEqual(['older'])
+
+			state.canDelete = true
+			await next.get('session', ['a'])
+			await settled()
+			expect(await next.get('session', ['a'])).toEqual({ a: 'new' })
+			expect([...values.values()]).toEqual(['new'])
+		})
+	})
+
 	it('a get() interleaved between a failed set() and a successful retry does not return the failed value', async () => {
 		const delay = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 		const persisted: Record<string, Record<string, unknown>> = {}
@@ -492,7 +570,7 @@ describe('makeCacheableSignalKeyStore — cache divergence on store failure (H6)
 		// inside `flakyStore.set`'s 15ms delay. Per-record locking serializes
 		// the get behind the set — by the time the get acquires the lock the
 		// set has already rejected and the cache must NOT hold v1.
-		const failingSet = cacheable.set({ 'pre-key': { [id]: v1 as any } })
+		const failingSet = cacheable.set({ 'pre-key': { [id]: v1 } })
 		await delay(5) // let flakyStore.set begin its 15ms delay
 		const interleavedGet = cacheable.get('pre-key', [id])
 
@@ -501,7 +579,7 @@ describe('makeCacheableSignalKeyStore — cache divergence on store failure (H6)
 
 		// Now retry with v2. The store accepts on the second call (failNext
 		// was already flipped). After it succeeds the cache must observe v2.
-		await cacheable.set({ 'pre-key': { [id]: v2 as any } })
+		await cacheable.set({ 'pre-key': { [id]: v2 } })
 		const finalGet = await cacheable.get('pre-key', [id])
 		expect(finalGet).toEqual({ [id]: v2 })
 	})

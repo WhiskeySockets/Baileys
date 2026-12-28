@@ -16,6 +16,7 @@ import type {
 import { runOutsideContext } from './async-context'
 import { Curve, signedKeyPair } from './crypto'
 import { delay, generateRegistrationId } from './generics'
+import { LiveMap } from './live-map'
 import { type LockRef, makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
 import { PreKeyManager } from './pre-key-manager'
@@ -57,8 +58,22 @@ const lockKeyForRecord = (r: RecordRef): string => lockKeyForRef(r.type, r.id)
 
 /** The reads of one record that run now and began after it was last saved, removed or cached */
 type PendingReads = { count: number }
-/** The `pendingReads` of each cache of an app: after a reconnect, the key store of the old socket can still be reading. */
-const pendingReadsOf = new WeakMap<CacheStore, Map<string, PendingReads>>()
+type CacheState = {
+	/**
+	 * The reads of each record that may cache what they find. For an older one that isn't here any more, the cache can have
+	 * dropped the newer value by now.
+	 */
+	readonly pendingReads: Map<string, PendingReads>
+	/** How many write each record now. A save counts from before it changes the store */
+	readonly writing: LiveMap<string, number>
+	/**
+	 * The records whose value in the cache can be old, and the attempt to remove it. Until one succeeds, only the store is
+	 * used
+	 */
+	readonly outdated: Map<string, object | undefined>
+}
+/** An app can use its cache again for its next socket, while the key store of the old one still reads or writes */
+const cacheStates = new WeakMap<CacheStore, CacheState>()
 
 /**
  * Puts a cache in front of a key store, so keys aren't read from disk or a database every time. Changes are
@@ -78,14 +93,13 @@ export function makeCacheableSignalKeyStore(
 	const cache: CacheStore = _cache ?? builtIn
 
 	const cacheLocks = makeLockManager()
-	/**
-	 * The reads of each record that may cache what they find. For an older one that isn't here any more, the cache can have
-	 * dropped the newer value by now.
-	 */
-	const pendingReads = (_cache && pendingReadsOf.get(_cache)) ?? new Map<string, PendingReads>()
-	if (_cache) pendingReadsOf.set(_cache, pendingReads)
-	/** goes up before and after the store is cleared, as nobody knows if a save in between came before or after it */
-	let clears = 0
+	const state: CacheState = cacheStates.get(cache) ?? {
+		pendingReads: new Map(),
+		writing: new LiveMap(),
+		outdated: new Map()
+	}
+	cacheStates.set(cache, state)
+	const { pendingReads, writing, outdated } = state
 
 	function getUniqueId(type: string, id: string) {
 		return `${type}.${id}`
@@ -113,6 +127,54 @@ export function makeCacheableSignalKeyStore(
 		if (waiting.length) await Promise.all(waiting)
 	}
 
+	/** It is tried again when the record is used */
+	const remove = async (key: string) => {
+		// whoever still writes it could put an old value back, so the last of them removes it
+		if (writing.has(key)) {
+			outdated.set(key, undefined)
+			return
+		}
+
+		if (outdated.get(key)) return
+		const attempt = {}
+		outdated.set(key, attempt)
+		try {
+			await cache.del(key)
+			if (outdated.get(key) === attempt) outdated.delete(key)
+		} catch {
+			if (outdated.get(key) === attempt) outdated.set(key, undefined)
+		}
+	}
+
+	const isOutdated = (key: string) => {
+		if (!outdated.size || !outdated.has(key)) return false
+		void remove(key)
+		return true
+	}
+
+	const beginWrite = (key: string) => {
+		const others = writing.get(key) ?? 0
+		// nobody knows which of them the cache gets last
+		if (others) outdated.set(key, undefined)
+		writing.set(key, others + 1)
+	}
+
+	const endWrite = async (key: string) => {
+		const others = writing.get(key)! - 1
+		if (others) {
+			writing.set(key, others)
+			return
+		}
+
+		writing.delete(key)
+		if (outdated.size && outdated.has(key)) await remove(key)
+	}
+
+	/** What is being written now can be older than what the store has */
+	const distrustWrites = () => {
+		for (const key of writing.keys()) outdated.set(key, undefined)
+	}
+
 	return {
 		async get(type, ids) {
 			const data: { [_: string]: SignalDataTypeMap[typeof type] } = {}
@@ -136,7 +198,7 @@ export function makeCacheableSignalKeyStore(
 				type,
 				ids,
 				(id, key) => take(id, builtIn.get(key)),
-				async (id, key) => take(id, await cache.get(key))
+				async (id, key) => take(id, isOutdated(key) ? undefined : await cache.get(key))
 			)
 
 			if (idsToFetch.length) {
@@ -180,8 +242,14 @@ export function makeCacheableSignalKeyStore(
 							if (item !== undefined) builtIn.set(key, item)
 						},
 						async (id, key) => {
-							const item = settle(id, key, await cache.get(key))
-							if (item !== undefined) await cache.set(key, item)
+							const item = settle(id, key, isOutdated(key) ? undefined : await cache.get(key))
+							if (item === undefined || writing.has(key) || isOutdated(key)) return
+							beginWrite(key)
+							try {
+								await cache.set(key, item)
+							} finally {
+								void endWrite(key)
+							}
 						}
 					)
 					isFound = true
@@ -209,67 +277,65 @@ export function makeCacheableSignalKeyStore(
 			}
 
 			await cacheLocks.withLocks(refs, async () => {
-				const clearsBefore = clears
-				const forget = () =>
-					Promise.allSettled(refs.map(async ({ namespace, id }) => cache.del(getUniqueId(namespace, id))))
-
-				// Durable store FIRST. If it throws, nobody knows what was
-				// saved: a connection can be lost after the save. So the
-				// records leave the cache, and the next `get` asks the store.
+				const keys = refs.map(({ namespace, id }) => getUniqueId(namespace, id))
+				let hasFailed = false
+				keys.forEach(beginWrite)
 				try {
-					await store.set(data)
+					try {
+						// Durable store FIRST
+						await store.set(data)
+					} finally {
+						// also after an error: the store can have saved some of it
+						if (pendingReads.size) keys.forEach(key => pendingReads.delete(key))
+					}
+
+					let updated = 0
+					for (const type in data) {
+						for (const id in data[type as keyof SignalDataTypeMap]) {
+							const value = data[type as keyof SignalDataTypeMap]![id]
+							const key = getUniqueId(type, id)
+							if (isOutdated(key)) continue
+
+							// `null` is the delete sentinel — evict rather than
+							// caching `null`. Otherwise the read path (post-
+							// tombstone filter) would treat the slot as a cache
+							// hit and short-circuit the store lookup, masking
+							// any later writes from sibling adapters until TTL.
+							if (value === null || value === undefined) {
+								await cache.del(key)
+							} else {
+								await cache.set(key, value)
+							}
+
+							updated += 1
+						}
+					}
+
+					logger?.trace({ keys: updated }, 'updated cache after durable write')
 				} catch (error) {
-					await forget()
+					// Nobody knows what was saved: a connection can be lost after the save. So the
+					// records leave the cache, and the next `get` asks the store.
+					for (const key of keys) outdated.set(key, undefined)
+					hasFailed = true
 					throw error
 				} finally {
-					// also after an error: the store can have saved some of it
-					if (pendingReads.size) {
-						for (const { namespace, id } of refs) pendingReads.delete(getUniqueId(namespace, id))
-					}
+					const removing = Promise.all(keys.map(endWrite))
+					// after a save that worked, nobody has to wait for a cache that may not answer
+					if (hasFailed) await removing
 				}
-
-				// The store may not have the new values any more, so the next `get` asks it.
-				if (clears !== clearsBefore) {
-					await forget()
-					return
-				}
-
-				let updated = 0
-				for (const type in data) {
-					for (const id in data[type as keyof SignalDataTypeMap]) {
-						const value = data[type as keyof SignalDataTypeMap]![id]
-						// `null` is the delete sentinel — evict rather than
-						// caching `null`. Otherwise the read path (post-
-						// tombstone filter) would treat the slot as a cache
-						// hit and short-circuit the store lookup, masking
-						// any later writes from sibling adapters until TTL.
-						if (value === null || value === undefined) {
-							await cache.del(getUniqueId(type, id))
-						} else {
-							await cache.set(getUniqueId(type, id), value)
-						}
-
-						updated += 1
-					}
-				}
-
-				// a cache that was passed in can take its time
-				if (clears !== clearsBefore) await forget()
-
-				logger?.trace({ keys: updated }, 'updated cache after durable write')
 			})
 		},
 		async clear() {
 			// when this fails, nothing is deleted
 			await cache.flushAll()
 			// not before, or a save would drop its records although nothing is cleared
-			clears++
+			distrustWrites()
 			try {
 				await store.clear?.()
 			} finally {
 				// again, so a read during the call doesn't leave an old value here
 				pendingReads.clear()
-				clears++
+				distrustWrites()
 				await cache.flushAll()
 			}
 		},
