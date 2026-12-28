@@ -182,17 +182,18 @@ describe('initial app-state sync when history sync is disabled or skipped (#1957
 				throw new Error('listener failed')
 			})
 
-		it.each(['ev.on', 'ev.process'])('is not repeated for the others, here %s', async how => {
+		it.each(['ev.on', 'ev.process'])('comes again for all when one of two fails, the other with %s', async how => {
 			const { sock } = setup({ accountSyncCounter: 1 })
 			const failing = failOnce()
 			const other = jest.fn()
 			ev.on('messages.upsert', failing)
 			if (how === 'ev.on') ev.on('messages.upsert', other)
 			else ev.process(events => void (events['messages.upsert'] && other()))
-			await deliver(sock)
-			await deliver(sock)
-			expect(failing).toHaveBeenCalledTimes(1)
+			await expect(deliver(sock)).rejects.toThrow('listener failed')
 			expect(other).toHaveBeenCalledTimes(1)
+			await deliver(sock)
+			expect(failing).toHaveBeenCalledTimes(2)
+			expect(other).toHaveBeenCalledTimes(2)
 		})
 
 		it('comes again when nobody got it', async () => {
