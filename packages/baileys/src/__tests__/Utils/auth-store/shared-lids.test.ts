@@ -195,10 +195,10 @@ describe.each(DATABASES)('LIDs in %s', (_, makeDatabase) => {
 		isBroken = false
 		// only the account that could not be closed says so
 		await dave.close()
-		await expect(again.close()).rejects.toThrow('disk full')
-		// opening it once more is enough
-		await (await openAccount(store, '111')).close()
+		expect(await underPhoneNumbers(database)).toHaveLength(1)
+		await again.close()
 		expect(await underPhoneNumbers(database)).toEqual([])
+		await failing.close()
 	})
 
 	it('make the first message from the LID wait for the first one from the phone number', async () => {

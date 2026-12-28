@@ -71,6 +71,8 @@ type Handle = {
 	latestCreds?: SavedCreds
 	/** Those of them that the database has. If they aren't the latest ones, closing saves these again. */
 	savedCreds?: SavedCreds
+	/** Whether the app wanted to save credentials that were incomplete, so that `latestCreds` are older ones. */
+	hasIncompleteCreds?: boolean
 	/** Why it could not be made ready for whatsmeow when the store closed. */
 	failure?: unknown
 	/** Runs after everything that was started before. */
@@ -574,6 +576,12 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		}
 	}
 
+	const takeCreds = (handle: Handle) => {
+		handle.hasIncompleteCreds = true
+		handle.latestCreds = snapshotCreds(handle.creds)
+		handle.hasIncompleteCreds = false
+	}
+
 	const saveCreds = async (handle: Handle): Promise<void> => {
 		const closed = handle.closed ?? (isStoreClosed ? storeClosedError() : undefined)
 		if (closed) {
@@ -587,7 +595,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 
 		if (handle.isReadOnly) throw readOnlyError()
 		// before anything else can change them
-		if (!handle.claim.error) handle.latestCreds = snapshotCreds(handle.creds)
+		if (!handle.claim.error) takeCreds(handle)
 		const saving = trySaveCreds(handle, 0)
 		handle.credsSaves.add(saving)
 		try {
@@ -634,8 +642,11 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 	 */
 	const leave = (handle: Handle) =>
 		handle.inOrder(async () => {
-			const { layout, isReadOnly, claim, latestCreds } = handle
+			const { layout, isReadOnly, claim } = handle
 			if (isReadOnly || claim.error) return
+			// throws again, unless the app has completed them
+			if (handle.hasIncompleteCreds) takeCreds(handle)
+			const { latestCreds } = handle
 			if (latestCreds && latestCreds !== handle.savedCreds) {
 				try {
 					// The app has heard of the error, but whoever opens the account next would go on with older credentials.
@@ -706,8 +717,9 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 				}
 			})
 		)
-		await db.close()
+		// only these handles still know what was not saved, so the database stays open for another try
 		for (const result of left) if (result.status === 'rejected') throw result.reason
+		await db.close()
 	}
 
 	/** Whether an account was taken over with this token, although the answer to that got lost. */
@@ -879,7 +891,11 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		},
 		close: async () => {
 			isStoreClosed = true
-			await (closing ??= closeAll())
+			closing ??= closeAll().catch(error => {
+				closing = undefined
+				throw error
+			})
+			await closing
 		}
 	}
 	return store

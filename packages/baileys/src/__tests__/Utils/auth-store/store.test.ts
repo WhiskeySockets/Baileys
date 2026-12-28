@@ -645,12 +645,19 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 
 	it('are refused with incomplete credentials, before whatsmeow finds them', async () => {
 		const store = await open()
-		const { state, saveCreds } = await store.account('alice')
+		const { state, saveCreds, close } = await store.account('alice')
 		pair(state.creds, JID, LID)
 		state.creds.account!.deviceSignature = null
 		await expect(saveCreds()).rejects.toThrow('incomplete')
 		await expect(devices(state.keys)).rejects.toThrow('incomplete')
 		expect(await store.listAccounts()).toEqual([{ id: 'alice' }])
+		// closing doesn't hide that the last ones are not saved
+		await expect(close()).rejects.toThrow('incomplete')
+		await expect(store.close()).rejects.toThrow('incomplete')
+		state.creds.account!.deviceSignature = Buffer.alloc(64)
+		await close()
+		await store.close()
+		expect(await (await open()).listAccounts()).toEqual([{ id: 'alice', jid: JID }])
 	})
 
 	it('save the device with the first keys, even if the credentials are not saved yet', async () => {
@@ -1491,6 +1498,25 @@ describe.each(DATABASES)('a failure in %s', (_, makeDatabase) => {
 			await close()
 			expect(db.writes).toBe(1)
 			expect(await readRow()).toEqual({ isReleased: true, counter: 7 })
+		})
+
+		it.each(['the account', 'the store'])('by %s, after closing the store has failed', async closing => {
+			const { db, store, state, saveCreds, close } = await start()
+			db.isBroken = true
+			state.creds.accountSyncCounter = 7
+			await expect(saveCreds()).rejects.toThrow('disk full')
+			const both = await Promise.allSettled([store.close(), store.close()])
+			expect(both.map(({ status }) => status)).toEqual(['rejected', 'rejected'])
+			// it is closed for everything else
+			await expect(store.listAccounts()).rejects.toThrow('closed')
+			await expect(store.close()).rejects.toThrow('disk full')
+			expect((await readRow()).isReleased).toBe(false)
+			db.isBroken = false
+			await (closing === 'the store' ? store : { close }).close()
+			expect(await readRow()).toEqual({ isReleased: true, counter: 7 })
+			await store.close()
+			await store.close()
+			expect(db.writes).toBe(1)
 		})
 
 		it('also for a device that was just linked', async () => {
