@@ -145,6 +145,17 @@ describe('a copy of a group message that comes while the app still has to get th
 		}
 	})
 
+	it('is dropped if the app got the message from a newer socket before the first one failed', async () => {
+		const creds = makeCreds()
+		const older = makeMessage('ONE')
+		await deliver(creds, older, ['isDone'])
+		const given: string[] = []
+		keepCopy(makeMessage('ONE'), creds, () => given.push('copy'))
+		await deliver(creds, makeMessage('ONE'), ['isHeard', 'isDone'])
+		await undoDelivery(older)
+		expect(given).toEqual([])
+	})
+
 	it('is dropped if the app has put the message in again itself after the failure', async () => {
 		const creds = makeCreds()
 		const cache = makeCache()

@@ -123,6 +123,7 @@ export const undoDelivery = async (message: WAMessage) => {
 	const given = givenMessages.get(delivery.givenId)
 	// the app can have got it from a newer socket since
 	if (given?.get(delivery.key) === delivery.number) given.delete(delivery.key)
+	if (given?.has(delivery.key)) delivery.giveCopy = undefined
 	await delivery.claims?.del(delivery.key)
 	delivery.isReleased = true
 	const { giveCopy } = delivery
