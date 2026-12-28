@@ -2,7 +2,7 @@ import { jest } from '@jest/globals'
 import P from 'pino'
 import { proto } from '../../../WAProto/index.js'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { WAMessageContent } from '../../Types'
+import type { WAMessage, WAMessageContent } from '../../Types'
 import { type BinaryNode, encodeBinaryNode } from '../../WABinary'
 
 /** a server that accepts the connection and answers nothing after the handshake */
@@ -843,6 +843,123 @@ describe('messages that waited for a reconnect', () => {
 		} finally {
 			await teardown()
 		}
+	})
+
+	describe('channel posts', () => {
+		const nextTurn = () => new Promise(resolve => setImmediate(resolve))
+		/** one post of each channel that waited and one live one, behind a message whose handler runs until `letGo` */
+		const setupPosts = async (channels: string[], hasFakeTimers = false) => {
+			const { sock, ws, teardown } = await setup(1)
+			if (hasFakeTimers) jest.useFakeTimers({ doNotFake: ['setImmediate', 'queueMicrotask', 'nextTick'] })
+			const seen: string[] = []
+			sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
+			sock.ev.on('connection.update', ({ connection }) => connection === 'close' && seen.push('close'))
+			let isHeld = false
+			let letGo!: () => void
+			const isOver = new Promise<void>(resolve => (letGo = resolve))
+			sock.signalRepository.migrateSession = async () => ({ migrated: 0, skipped: 0, total: 0 })
+			sock.signalRepository.lidMapping.storeLIDPNMappings = () => {
+				isHeld = true
+				return isOver
+			}
+
+			const attrs = { from: '99900002@lid', sender_pn: '15550000002@s.whatsapp.net', t: '1700000000', offline: '0' }
+			ws.emit('CB:message', {
+				tag: 'message',
+				attrs: { ...attrs, id: 'HELD' },
+				content: [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: Buffer.from('HELD') }]
+			} satisfies BinaryNode)
+			while (!isHeld) await nextTurn()
+			const receivePosts = () => {
+				for (const isLive of [false, true]) {
+					channels.forEach((channel, i) => {
+						const id = `${channel} ${isLive ? 'live' : 'older'}`
+						ws.emit('CB:message', {
+							tag: 'message',
+							attrs: {
+								id,
+								server_id: isLive ? '2' : '1',
+								from: `12036300000000000${i}@newsletter`,
+								type: 'text',
+								t: '1700000000',
+								...(isLive ? {} : { offline: '0' })
+							},
+							content: [{ tag: 'plaintext', attrs: {}, content: proto.Message.encode({ conversation: id }).finish() }]
+						} satisfies BinaryNode)
+					})
+				}
+			}
+
+			return { sock, ws, seen, letGo, receivePosts, teardown }
+		}
+
+		const isOlderPost = (messages: WAMessage[]) => messages.some(({ key }) => key.id?.endsWith('older'))
+
+		it.each([
+			['throws', 'the connection goes on', ['A']],
+			['throws', 'the connection goes on', ['A', 'B']],
+			['throws', 'the socket is ended', ['A']],
+			['throws', 'the socket is ended', ['A', 'B']],
+			['flushes', 'the connection goes on', ['A']],
+			['flushes', 'the socket is ended', ['A', 'B']]
+		])('all arrive once when a listener %s on the older ones and %s, channels: %j', async (does, then, channels) => {
+			const { sock, seen, letGo, receivePosts, teardown } = await setupPosts(channels)
+			const listener = jest.fn(({ messages }: { messages: WAMessage[] }) => {
+				if (!isOlderPost(messages)) return
+				sock.ev.off('messages.upsert', listener)
+				if (does === 'throws') throw new Error('listener failed')
+				sock.ev.flush()
+			})
+			sock.ev.on('messages.upsert', listener)
+			try {
+				receivePosts()
+				if (then === 'the connection goes on') {
+					// the app can hold the events back itself
+					sock.ev.buffer()
+					letGo()
+					await until(() => seen.includes(`${channels.at(-1)} live`))
+				}
+
+				await sock.end(undefined)
+				const posts = seen.filter(id => id !== 'HELD')
+				expect([...posts].sort()).toEqual([
+					...channels.flatMap(channel => [`${channel} live`, `${channel} older`]),
+					'close'
+				])
+				expect(posts.at(-1)).toBe('close')
+				for (const channel of channels) {
+					expect(posts.filter(id => id.startsWith(channel))).toEqual([`${channel} older`, `${channel} live`])
+				}
+			} finally {
+				letGo()
+				await teardown()
+			}
+		})
+
+		it('keep their order when the time to wait runs out while the connection closes', async () => {
+			const { sock, ws, seen, letGo, receivePosts, teardown } = await setupPosts(['A'], true)
+			try {
+				receivePosts()
+				jest.advanceTimersByTime(9_999)
+				ws.close = async () => {
+					ws.open = false
+					await new Promise(resolve => setTimeout(resolve, 2))
+				}
+
+				const isEnded = sock.end(undefined)
+				for (let i = 0; i < 2; i++) {
+					await nextTurn()
+					jest.advanceTimersByTime(1)
+				}
+
+				await isEnded
+				expect(seen).toEqual(['A older', 'A live', 'close'])
+			} finally {
+				jest.useRealTimers()
+				letGo()
+				await teardown()
+			}
+		})
 	})
 
 	it('reach the app on the next connection of the socket also when a live one of another chat never ends', async () => {

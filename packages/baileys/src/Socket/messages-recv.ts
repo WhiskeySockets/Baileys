@@ -4107,6 +4107,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			isWsOpen: () => ws.isOpen,
 			onUnexpectedError,
 			yieldToEventLoop: nextTurn,
+			chatOf: (type, message) => {
+				// a <status> can be a message in a group too, see `handleStatus`
+				if (type !== 'message' && type !== 'status') return
+				const { id, lid } = authState.creds.me || {}
+				const { from } = message.attrs
+				// without the device: a contact's phone and computer write in the same chat
+				return jidNormalizedUser(getMessageChat(message, areJidsSameUser(from, id) || areJidsSameUser(from, lid)))
+			},
 			// socket.ts asks for the next batch when few enough wait
 			onBacklogChange: (size, hasHandled) => ws.emit('offline-backlog', size, hasHandled)
 		}
@@ -4165,17 +4173,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		// The server sends live messages right after the last ones that waited. They must not overtake older ones of their
 		// chat that are still in the queue. `messageMutex` has the same key, and WA Web one queue for both (WAWebMessageQueue).
-		const { id, lid } = authState.creds.me || {}
-		const chatOf = (message: BinaryNode) => {
-			const { from: sender } = message.attrs
-			// without the device: a contact's phone and computer write in the same chat
-			return jidNormalizedUser(getMessageChat(message, areJidsSameUser(sender, id) || areJidsSameUser(sender, lid)))
-		}
-
-		// a <status> can be a message in a group too, see `handleStatus`
-		const isMessage = (other: MessageType) => other === 'message' || other === 'status'
-		const isOlder = (olderType: MessageType, older: BinaryNode) =>
-			isMessage(olderType) && chatOf(older) === chatOf(node)
 		const run = () => processNodeWithBuffer(node, identifier, exec)
 		const runLater = async () => {
 			const arrival = getArrival(node)
@@ -4189,7 +4186,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 		}
 
-		if (!isMessage(type) || !offlineNodeProcessor.enqueueBehind(isOlder, type, node, runLater)) {
+		if (!offlineNodeProcessor.enqueueBehind(type, node, runLater)) {
 			await run()
 		}
 	}

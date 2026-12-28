@@ -7,8 +7,6 @@ type OfflineNode = {
 	node: BinaryNode
 	/** only for live nodes: handles it, instead of the handler for its type */
 	work?: () => Promise<void>
-	/** only for live nodes: whether it has to wait for the other one */
-	isOlder?: (type: MessageType, node: BinaryNode) => boolean
 	/** only for live nodes: ends the wait */
 	timer?: NodeJS.Timeout
 }
@@ -17,6 +15,8 @@ export type OfflineNodeProcessorDeps = {
 	isWsOpen: () => boolean
 	onUnexpectedError: (error: Error, msg: string) => void
 	yieldToEventLoop: () => Promise<void>
+	/** the chat of a node, whose live nodes wait for the older ones. None if nothing has to wait for this node. */
+	chatOf?: (type: MessageType, node: BinaryNode) => string | undefined
 	/**
 	 * told how many nodes wait, without live ones, whenever that changes, and whether a handler has just ended. 0 comes
 	 * after the last one was handled.
@@ -137,6 +137,8 @@ export function makeOfflineNodeProcessor(
 		const isLeft = new Promise<void>(resolve => {
 			leaveLive = resolve
 			timer = setTimeout(() => {
+				// `clear` comes next
+				if (!deps.isWsOpen()) return
 				// the next ones can wait for the same handler, and would take as long again, one after the other
 				releaseLive()
 				resolve()
@@ -161,13 +163,18 @@ export function makeOfflineNodeProcessor(
 		current = undefined
 		leaveLive?.()
 		nodes = nodes.filter(({ node, work }) => work || isKept(node))
-		nodes.forEach((live, i) => {
-			if (!live.isOlder) return
-			for (const older of nodes.slice(0, i)) {
-				if (older.work || !live.isOlder(older.type, older.node)) continue
-				older.work = async () => nodeProcessorMap.get(older.type)?.(older.node)
+		// from the last one, so the chats are those with a live node behind this one
+		const liveChats = new Set<string | undefined>()
+		for (const waitingNode of [...nodes].reverse()) {
+			const { type, node, work } = waitingNode
+			const chat = deps.chatOf?.(type, node)
+			if (work) {
+				liveChats.add(chat)
+			} else if (liveChats.has(chat)) {
+				waitingNode.work = async () => nodeProcessorMap.get(type)?.(node)
 			}
-		})
+		}
+
 		releaseLive()
 		waiting = nodes.length
 		tellBacklog()
@@ -187,25 +194,24 @@ export function makeOfflineNodeProcessor(
 	}
 
 	/**
-	 * Puts a live node at the end of the queue if an older one is not handled yet, so it holds up none that waited. It
-	 * waits as long as older ones are being handled, but not after the end of the connection. Once the same handler has
-	 * been running for {@link MAX_WAIT_MS}, or a live node has waited for {@link MAX_TOTAL_WAIT_MS}, none waits any
-	 * more until that handler ends.
+	 * Puts a live node at the end of the queue if an older one of its chat is not handled yet, so it holds up none that
+	 * waited. It waits as long as older ones are being handled, but not after the end of the connection. Once the same
+	 * handler has been running for {@link MAX_WAIT_MS}, or a live node has waited for {@link MAX_TOTAL_WAIT_MS}, none
+	 * waits any more until that handler ends.
 	 *
 	 * @returns `false` if there is nothing to wait for, then nothing happens
 	 */
-	const enqueueBehind = (
-		isOlder: (type: MessageType, node: BinaryNode) => boolean,
-		type: MessageType,
-		node: BinaryNode,
-		work: () => Promise<void>
-	) => {
+	const enqueueBehind = (type: MessageType, node: BinaryNode, work: () => Promise<void>) => {
 		if (isStuck || (!isProcessing && !nodes.length)) return false
-		if (![current, ...nodes].some(other => other && isOlder(other.type, other.node))) return false
+		const chat = deps.chatOf?.(type, node)
+		if (chat === undefined) return false
+		if (![current, ...nodes].some(other => other && deps.chatOf?.(other.type, other.node) === chat)) return false
 
-		const live: OfflineNode = { type, node, work, isOlder }
+		const live: OfflineNode = { type, node, work }
 		const waitingSince = performance.now()
 		const giveUp = () => {
+			// The connection is closing. `clear` handles this one next, after the older ones
+			if (!deps.isWsOpen()) return
 			const now = performance.now()
 			// nothing runs while the queue takes a break, which can be long when many connections catch up
 			const left = Math.min((runningSince ?? now) + MAX_WAIT_MS, waitingSince + MAX_TOTAL_WAIT_MS) - now

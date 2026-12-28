@@ -332,15 +332,20 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					if (existingUpserts.length > 0) {
 						const bufferedType = existingUpserts[0]!.type
 						logger.debug({ bufferedType, newType: type }, 'messages.upsert type mismatch, emitting buffered messages')
-						// Emit the buffered messages with their correct type
-						ev.emit('event', {
-							'messages.upsert': {
-								messages: existingUpserts.map(m => m.message),
-								type: bufferedType
-							}
-						})
-						// Clear the message upserts from the buffer
+						// Taken out first, as a listener can flush. One that throws must not lose the new message, which can be
+						// acked already
 						data.messageUpserts = {}
+						try {
+							// Emit the buffered messages with their correct type
+							ev.emit('event', {
+								'messages.upsert': {
+									messages: existingUpserts.map(m => m.message),
+									type: bufferedType
+								}
+							})
+						} catch (err) {
+							logger.error({ err }, 'a listener failed on buffered events')
+						}
 					}
 
 					lastUpsertType = type

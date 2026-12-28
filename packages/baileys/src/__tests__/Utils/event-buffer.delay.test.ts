@@ -258,3 +258,41 @@ describe('the delay after a buffered function', () => {
 		expect(jest.getTimerCount()).toBe(before)
 	})
 })
+
+describe('buffered messages when one of another type comes', () => {
+	const message = (id: string) => ({ key: { remoteJid: '1@s.whatsapp.net', id } })
+	const setupMessages = () => {
+		const { ev, logger } = setup()
+		const seen: string[] = []
+		ev.on('messages.upsert', ({ messages, type }) => seen.push(...messages.map(({ key }) => `${type} ${key.id}`)))
+		ev.buffer()
+		for (const id of ['1', '2']) ev.emit('messages.upsert', { messages: [message(id)], type: 'append' })
+		return {
+			ev,
+			logger,
+			seen,
+			receiveNew: () => ev.emit('messages.upsert', { messages: [message('3')], type: 'notify' })
+		}
+	}
+
+	it('go out once and do not lose the new one when a listener throws, and the error is logged', () => {
+		const { ev, logger, seen, receiveNew } = setupMessages()
+		const error = new Error('listener failed')
+		const logged = jest.spyOn(logger, 'error')
+		ev.on('messages.upsert', ({ type }) => {
+			if (type === 'append') throw error
+		})
+		receiveNew()
+		expect(logged).toHaveBeenCalledWith({ err: error }, expect.any(String))
+		ev.flush()
+		expect(seen).toEqual(['append 1', 'append 2', 'notify 3'])
+	})
+
+	it('go out once when a listener flushes', () => {
+		const { ev, seen, receiveNew } = setupMessages()
+		ev.on('messages.upsert', () => void ev.flush())
+		receiveNew()
+		ev.flush()
+		expect(seen).toEqual(['append 1', 'append 2', 'notify 3'])
+	})
+})
