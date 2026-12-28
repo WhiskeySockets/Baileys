@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals'
 import { randomBytes } from 'crypto'
 import P from 'pino'
+import { setFlagsFromString } from 'v8'
+import { runInNewContext } from 'vm'
 import { makeGroupSenderKeys } from '../../../Socket/group-sender-keys'
 import { DisconnectReason, type SignalDataSet, type SignalKeyStore } from '../../../Types'
 import { senderKeyFromGo, sessionFromGo } from '../../../Utils/auth-store/records'
@@ -709,6 +711,63 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 			expect(await current.state.keys.get('message-secret', [id])).toEqual({ [id]: first })
 			await current.state.keys.set({ 'message-secret': { [id]: next } })
 			expect(await current.state.keys.get('message-secret', [id])).toEqual({ [id]: next })
+		})
+
+		it.each(['here', 'by another process'])('one that was replaced %s does not stay in memory', async where => {
+			// needs V8's garbage collector
+			if (process.versions.bun !== undefined) return
+			setFlagsFromString('--expose-gc')
+			const gc = runInNewContext('gc') as () => void
+			const [store, other] = [await open(), await open()]
+			await openPaired(store)
+			// each of these keeps a whole socket in memory
+			const listeners: WeakRef<object>[] = []
+			for (let i = 0; i < 10; i++) {
+				const { state } = await store.account('alice')
+				const onReplaced = () => {}
+				const keys = state.keys.claim!(onReplaced)
+				await devices(keys, String(i))
+				if (where === 'by another process') {
+					await other.account('alice')
+					await expect(devices(keys)).rejects.toMatchObject(REPLACED)
+				}
+
+				listeners.push(new WeakRef(onReplaced))
+			}
+
+			// here the last one has the account
+			const replaced = listeners.slice(0, -1)
+			for (let i = 0; i < 20 && replaced.some(listener => listener.deref()); i++) {
+				await new Promise(resolve => setTimeout(resolve, 10))
+				gc()
+			}
+
+			expect(replaced.filter(listener => listener.deref())).toHaveLength(0)
+		})
+
+		it('a replaced one can still be closed, and the store waits for what it had begun', async () => {
+			if (current.database.dialect !== 'postgres') return
+			let resume = () => {}
+
+			let isHeld = false
+			const store = await openWithHook((sql, when) => {
+				if (!isHeld || when !== 'before' || !sql.startsWith('SELECT id, jid, owner')) return
+				isHeld = false
+				return new Promise<void>(resolve => (resume = resolve))
+			})
+			const first = await openPaired(store)
+			isHeld = true
+			const saving = devices(first.state.keys).catch((error: unknown) => error)
+			const again = await store.account('alice')
+			let isClosed = false
+			const closing = store.close().then(() => (isClosed = true))
+			await new Promise(resolve => setTimeout(resolve, 50))
+			expect(isClosed).toBe(false)
+			resume()
+			await closing
+			expect(await saving).toMatchObject(REPLACED)
+			await expect(first.close()).resolves.toBeUndefined()
+			await expect(again.close()).resolves.toBeUndefined()
 		})
 
 		it('a second socket replaces the first, and makes new group keys', async () => {

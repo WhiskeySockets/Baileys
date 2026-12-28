@@ -244,7 +244,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 	}
 
 	/** Tells the socket that it must not go on, once. */
-	const refuse = ({ claim }: Handle, error: Error) => {
+	const endClaim = (claim: Claim, error: Error) => {
 		if (claim.error) return
 		claim.error = error
 		try {
@@ -252,6 +252,22 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		} catch (err) {
 			logger.warn({ err }, 'a listener for a replaced account failed')
 		}
+	}
+
+	/** Forgets a handle that can't be used any more, or each reconnect without `close()` would keep the old socket. */
+	const letGo = async (handle: Handle) => {
+		if (open.get(handle.id) === handle) open.delete(handle.id)
+		// a store that closes meanwhile waits for what the handle had begun
+		await Promise.allSettled(handle.credsSaves)
+		await handle.inOrder(async () => {})
+		handles.delete(handle)
+	}
+
+	/** Ends the use of a handle whose account someone else has, or that is gone. */
+	const refuse = (handle: Handle, error: Error) => {
+		if (handle.claim.error) return
+		endClaim(handle.claim, error)
+		void letGo(handle)
 	}
 
 	const ownerOf = (jid: string, creds: AuthenticationCreds, layout: LidLayout): KeyOwner => ({
@@ -366,9 +382,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 	/** Ends what is open of an account whose row was changed by the store itself. */
 	const replaceWith = (change: { id: string; order: number }, reason: string) => {
 		const handle = open.get(change.id)
-		if (!isLatest(change) || !handle) return
-		refuse(handle, replacedError(reason))
-		open.delete(handle.id)
+		if (isLatest(change) && handle) refuse(handle, replacedError(reason))
 	}
 
 	const keysOf = (handle: Handle, claim?: Claim): SignalKeyStore => {
@@ -516,7 +530,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 				// one that only reads has no group keys of its own to forget
 				const mustReset = !handle.isReadOnly && (!!before.onReplaced || before.mustReset)
 				const next: Claim = { onReplaced, mustReset }
-				if (before.onReplaced) refuse(handle, replacedError('Another socket was opened with this auth state'))
+				if (before.onReplaced) endClaim(before, replacedError('Another socket was opened with this auth state'))
 				handle.claim = next
 				return keysOf(handle, next)
 			}
