@@ -320,9 +320,18 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 
 	// `fromMe` says the account is ours, not which of its devices sent this: compare the author device the stanza
 	// carries with this socket's own. No device on either side is unknown (`null`), never a guess (#3540, #2000).
-	const myDevice = jidDecode(meId)?.device ?? jidDecode(meLid)?.device
+	// Compare within the author's addressing kind: a PN whose digits equal our LID (or the reverse) is
+	// someone else, however `areJidsSameUser` scored it for `fromMe` above.
+	const ownJid =
+		isLidUser(author) || isHostedLidUser(author) ? meLid : isPnUser(author) || isHostedPnUser(author) ? meId : undefined
+	const myDevice = ownJid ? jidDecode(ownJid)?.device : undefined
 	const fromDevice = jidDecode(author)?.device
-	const fromThis = !fromMe ? false : myDevice === undefined || fromDevice === undefined ? null : myDevice === fromDevice
+	const fromThis =
+		!fromMe || !ownJid || !areJidsSameUser(author, ownJid)
+			? false
+			: myDevice === undefined || fromDevice === undefined
+				? null
+				: myDevice === fromDevice
 
 	const pushname = stanza?.attrs?.notify
 

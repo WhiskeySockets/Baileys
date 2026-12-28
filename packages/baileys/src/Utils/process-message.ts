@@ -721,6 +721,24 @@ const readHistoryChunk = async (
 	}
 }
 
+// Messages that never went through decodeMessageNode (history, phone resends, imports) carry no sending
+// device: own-account ones stay unknown instead of pretending this device sent them (#3540).
+const fillFromThis = (message: { key?: WAMessageKey | null }) => {
+	if (message.key && message.key.fromThis === undefined) {
+		message.key.fromThis = message.key.fromMe ? null : false
+	}
+}
+
+const fillHistoryFromThis = (data: { messages: WAMessage[]; statuses?: WAMessage[]; chats: Chat[] }) => {
+	for (const message of data.messages) fillFromThis(message)
+	for (const status of data.statuses ?? []) fillFromThis(status)
+	for (const chat of data.chats) {
+		for (const { message } of chat.messages ?? []) {
+			if (message) fillFromThis(message)
+		}
+	}
+}
+
 const processMessage = async (
 	message: WAMessage,
 	{
@@ -772,11 +790,7 @@ const processMessage = async (
 		const meId = creds.me!.id
 		const { accountSettings } = creds
 
-		// Messages that never went through decodeMessageNode (history, imports) carry no sending device:
-		// own-account ones stay unknown instead of pretending this device sent them (#3540).
-		if (message.key && message.key.fromThis === undefined) {
-			message.key.fromThis = message.key.fromMe ? null : false
-		}
+		fillFromThis(message)
 
 		messageSecretStore?.rememberMessages([message])
 
@@ -927,6 +941,8 @@ const processMessage = async (
 							})
 						}
 
+						fillHistoryFromThis(data)
+
 						publishHistoryMemberLabels(ev, data.chats)
 						ev.emit('messaging-history.set', {
 							...data,
@@ -1074,6 +1090,7 @@ const processMessage = async (
 									continue
 								}
 
+								fillFromThis(finalMsg)
 								messageSecretStore?.rememberMessages([finalMsg])
 
 								ev.emit('messages.upsert', {
@@ -1095,7 +1112,8 @@ const processMessage = async (
 					ev.emit('messages.update', [
 						{
 							// flip the sender / fromMe properties because they're in the perspective of the sender
-							key: { ...message.key, id: protocolMsg.key?.id },
+							// the edit envelope's device is not evidence about who sent the original
+							key: { ...message.key, id: protocolMsg.key?.id, fromThis: message.key.fromMe ? null : false },
 							update: {
 								message: {
 									editedMessage: {

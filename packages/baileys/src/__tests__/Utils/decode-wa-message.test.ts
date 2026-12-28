@@ -635,6 +635,18 @@ describe('decodeMessageNode fromThis (#3540, #2000)', () => {
 		expect(fullMessage.key.fromThis).toBeNull()
 	})
 
+	it('is false when a PN author only collides with our LID digits', () => {
+		const stanza = message({ id: 'FT_7', from: GROUP_ID, participant: '111111111111111:34@s.whatsapp.net' })
+		const { fullMessage } = decodeMessageNode(stanza, MY_ID, MY_LID)
+		expect(fullMessage.key.fromThis).toBe(false)
+	})
+
+	it('is false when a LID author only collides with our PN digits', () => {
+		const stanza = message({ id: 'FT_8', from: GROUP_ID, participant: '5511999999999:34@lid' })
+		const { fullMessage } = decodeMessageNode(stanza, MY_ID, MY_LID)
+		expect(fullMessage.key.fromThis).toBe(false)
+	})
+
 	it('is false for someone else, even with the same device number', () => {
 		const stanza = message({ id: 'FT_6', from: GROUP_ID, participant: '5511888888888:34@s.whatsapp.net' })
 		const { fullMessage } = decodeMessageNode(stanza, MY_ID, MY_LID)
