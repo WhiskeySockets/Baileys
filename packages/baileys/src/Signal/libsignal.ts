@@ -20,6 +20,7 @@ import {
 	parseAddress,
 	processPreKeyBundle,
 	processSenderKeyDistribution,
+	type RecordRef as SignalRecordRef,
 	type RecordType,
 	senderKeyId,
 	type SignalAddress,
@@ -52,6 +53,7 @@ import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
 import { generateSignalPubKey } from '../Utils/crypto'
 import { MISSING_KEYS_ERROR_TEXT } from '../Utils/decode-wa-message'
 import type { ILogger } from '../Utils/logger'
+import { keepText } from '../Utils/open-messages'
 import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser, jidDecode, jidEncode, WAJIDDomains } from '../WABinary'
 import { LIDMappingStore } from './lid-mapping'
 
@@ -269,11 +271,22 @@ export function makeLibSignalRepository(
 		)
 	}
 
+	/** Reads a message under the locks this takes anyway, and keeps the text before its key is saved as used */
+	const readMessage = (records: SignalRecordRef[], content: Uint8Array, read: () => Promise<Uint8Array>) =>
+		store.transaction!(records, async () => {
+			const text = await read()
+			keepText(content, text)
+			return text
+		})
+
 	const repository: SignalRepositoryWithLIDStore = {
 		supportsStatusSessions: true,
 		async decryptGroupMessage({ group, authorJid, msg }) {
 			try {
-				return await groupDecrypt(store, group, jidToSignalProtocolAddress(authorJid), msg, options)
+				const sender = jidToSignalProtocolAddress(authorJid)
+				return await readMessage([{ type: 'sender-key', id: senderKeyId(group, sender) }], msg, () =>
+					groupDecrypt(store, group, sender, msg, options)
+				)
 			} catch (error) {
 				throw normalizeDecryptError(error)
 			}
@@ -302,12 +315,17 @@ export function makeLibSignalRepository(
 			}
 
 			const address = await wireAddress(jid)
+			const id = addressToString(address)
+			const records: SignalRecordRef[] = [
+				{ type: 'session', id },
+				{ type: 'identity', id }
+			]
 			try {
-				if (sessionScope === 'status' && type === 'pkmsg') {
-					return await decryptStatusHandshake(address, ciphertext)
-				}
-
-				return await decrypt(sessionScope === 'status' ? statusStore : store, address, { type, ciphertext }, options)
+				return await readMessage(records, ciphertext, () =>
+					sessionScope === 'status' && type === 'pkmsg'
+						? decryptStatusHandshake(address, ciphertext)
+						: decrypt(sessionScope === 'status' ? statusStore : store, address, { type, ciphertext }, options)
+				)
 			} catch (error) {
 				throw normalizeDecryptError(error)
 			}

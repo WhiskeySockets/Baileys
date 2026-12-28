@@ -1,7 +1,8 @@
-import { Boom } from '@hapi/boom'
+import { Boom, isBoom } from '@hapi/boom'
 import { isSignalError } from 'libsignal'
 import { proto } from 'protococktail'
 import type { WAMessage, WAMessageKey } from '../Types'
+import { DisconnectReason } from '../Types'
 import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
 import {
 	areJidsSameUser,
@@ -24,6 +25,7 @@ import { unpadRandomMax16 } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusStanza } from './group-status'
 import type { ILogger } from './logger'
 import { RetryReason } from './message-retry-manager'
+import { readText } from './open-messages'
 
 /**
  * Finds the JID that a sender's session is stored under: the LID, if it is known.
@@ -397,6 +399,11 @@ function assertStatusSessionSupport(repository: SignalRepositoryWithLIDStore, sc
 	if (scope && !repository.supportsStatusSessions) throw new Error(UNSUPPORTED_STATUS_SESSION_ERROR_TEXT)
 }
 
+/** The socket may not use its keys any more then, so the next one reads this message */
+const throwIfClosed = (err: unknown) => {
+	if (isBoom(err, DisconnectReason.connectionClosed)) throw err
+}
+
 /**
  * Reads a message stanza and prepares to decrypt it.
  *
@@ -472,21 +479,21 @@ export const decryptMessageNode = (
 
 						switch (e2eType) {
 							case 'skmsg':
-								msgBuffer = await repository.decryptGroupMessage({
-									group: sender,
-									authorJid: author,
-									msg: content
-								})
+								msgBuffer = await readText(stanza, content, () =>
+									repository.decryptGroupMessage({ group: sender, authorJid: author, msg: content })
+								)
 								break
 							case 'pkmsg':
 							case 'msg':
 								assertStatusSessionSupport(repository, getStatusSessionScope(stanza, statusSessionMode))
-								msgBuffer = await repository.decryptMessage({
-									jid: decryptionJid,
-									type: e2eType,
-									ciphertext: content,
-									sessionScope: getStatusSessionScope(stanza, statusSessionMode)
-								})
+								msgBuffer = await readText(stanza, content, () =>
+									repository.decryptMessage({
+										jid: decryptionJid,
+										type: e2eType,
+										ciphertext: content,
+										sessionScope: getStatusSessionScope(stanza, statusSessionMode)
+									})
+								)
 								break
 							case 'plaintext':
 								msgBuffer = content
@@ -511,6 +518,7 @@ export const decryptMessageNode = (
 									item: msg.senderKeyDistributionMessage
 								})
 							} catch (err) {
+								throwIfClosed(err)
 								logger.error({ key: fullMessage.key, err }, 'failed to process sender key distribution message')
 							}
 						}
@@ -521,6 +529,7 @@ export const decryptMessageNode = (
 							fullMessage.message = msg
 						}
 					} catch (err: unknown) {
+						throwIfClosed(err)
 						const errorContext = {
 							key: fullMessage.key,
 							err,

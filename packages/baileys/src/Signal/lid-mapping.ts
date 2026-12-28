@@ -1,4 +1,5 @@
 import type { LIDMapping, SignalKeyStoreWithTransaction } from '../Types'
+import { memoryResets } from '../Utils/key-owner'
 import { LiveMap } from '../Utils/live-map'
 import type { ILogger } from '../Utils/logger'
 import { TtlCache } from '../Utils/ttl-cache'
@@ -15,11 +16,15 @@ import {
 const isLid = (jid: string) => isLidUser(jid) || isHostedLidUser(jid)
 const isPn = (jid: string) => isPnUser(jid) || isHostedPnUser(jid)
 
-export class LIDMappingStore {
-	private readonly mappingCache = new TtlCache<string>({
+const makeMappingCache = () =>
+	new TtlCache<string>({
 		stdTTL: 3 * 24 * 60 * 60, // 3 days
 		updateAgeOnGet: true
 	})
+
+export class LIDMappingStore {
+	/** another one once another socket had the login, so what was read before is not remembered */
+	private mappingCache = makeMappingCache()
 	private readonly keys: SignalKeyStoreWithTransaction
 	private readonly logger: ILogger
 
@@ -39,6 +44,11 @@ export class LIDMappingStore {
 		this.pnToLIDFunc = pnToLIDFunc
 		this.onMappingUpdate = onMappingUpdate
 		this.logger = logger
+		memoryResets.set(keys, () => {
+			this.mappingCache = makeMappingCache()
+			this.inflightLIDLookups.clear()
+			this.inflightPNLookups.clear()
+		})
 	}
 
 	async storeLIDPNMappings(pairs: LIDMapping[], options?: { emit?: boolean }): Promise<void> {
@@ -99,7 +109,9 @@ export class LIDMappingStore {
 			readKeys.add(`${lidUser}_reverse`)
 		}
 
+		const cache = this.mappingCache
 		const stored = await this.keys.get('lid-mapping', [...readKeys])
+		if (cache !== this.mappingCache) return this.storeLIDPNMappings(pairs, options)
 
 		const pairMap: { [_: string]: string } = {}
 		const emittedPairs: LIDMapping[] = []
@@ -170,14 +182,19 @@ export class LIDMappingStore {
 			batchData[`${lidUser}_reverse`] = pnUser
 		}
 
+		let isOutdated = false
 		try {
 			await this.keys.transaction(async () => {
-				await this.keys.set({ 'lid-mapping': batchData })
+				// the socket got its login only now, so what it read can be old
+				isOutdated = cache !== this.mappingCache
+				if (!isOutdated) await this.keys.set({ 'lid-mapping': batchData })
 			}, 'lid-mapping')
 		} catch (err) {
 			for (const [pnUser, lidUser] of Object.entries(pairMap)) this.mappingCache.set(`failed:${pnUser}`, lidUser)
 			throw err
 		}
+
+		if (isOutdated) return this.storeLIDPNMappings(pairs, options)
 
 		// Update cache after successful DB write
 		for (const key of cacheEvictions) {
@@ -224,7 +241,8 @@ export class LIDMappingStore {
 		try {
 			return await promise
 		} finally {
-			this.inflightLIDLookups.delete(cacheKey)
+			// a newer one can be there after a reset
+			if (this.inflightLIDLookups.get(cacheKey) === promise) this.inflightLIDLookups.delete(cacheKey)
 		}
 	}
 
@@ -273,17 +291,18 @@ export class LIDMappingStore {
 
 		if (pending.length) {
 			const pnUsers = [...new Set(pending.map(item => item.pnUser))]
+			const cache = this.mappingCache
 			const stored = await this.keys.get('lid-mapping', pnUsers)
 			for (const pnUser of pnUsers) {
 				const lidUser = stored[pnUser]
 				if (lidUser && typeof lidUser === 'string') {
-					this.mappingCache.set(`pn:${pnUser}`, lidUser)
-					this.mappingCache.set(`lid:${lidUser}`, pnUser)
+					cache.set(`pn:${pnUser}`, lidUser)
+					cache.set(`lid:${lidUser}`, pnUser)
 				}
 			}
 
 			for (const { pn, pnUser, decoded } of pending) {
-				const cached = this.mappingCache.get(`pn:${pnUser}`)
+				const cached = cache.get(`pn:${pnUser}`)
 				if (cached && typeof cached === 'string') {
 					if (!addResolvedPair(pn, decoded, cached)) {
 						this.logger.warn(`Invalid entry for ${pn} (pair not resolved)`)
@@ -359,7 +378,7 @@ export class LIDMappingStore {
 		try {
 			return await promise
 		} finally {
-			this.inflightPNLookups.delete(cacheKey)
+			if (this.inflightPNLookups.get(cacheKey) === promise) this.inflightPNLookups.delete(cacheKey)
 		}
 	}
 
@@ -400,15 +419,16 @@ export class LIDMappingStore {
 
 		if (pending.length) {
 			const reverseKeys = [...new Set(pending.map(item => `${item.lidUser}_reverse`))]
+			const cache = this.mappingCache
 			const stored = await this.keys.get('lid-mapping', reverseKeys)
 
 			for (const { lid, lidUser, decoded } of pending) {
-				let pnUser = this.mappingCache.get(`lid:${lidUser}`)
+				let pnUser = cache.get(`lid:${lidUser}`)
 				if (!pnUser || typeof pnUser !== 'string') {
 					pnUser = stored[`${lidUser}_reverse`]
 					if (pnUser && typeof pnUser === 'string') {
-						this.mappingCache.set(`lid:${lidUser}`, pnUser)
-						this.mappingCache.set(`pn:${pnUser}`, lidUser)
+						cache.set(`lid:${lidUser}`, pnUser)
+						cache.set(`pn:${pnUser}`, lidUser)
 					}
 				}
 

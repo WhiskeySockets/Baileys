@@ -1,4 +1,4 @@
-import { Boom } from '@hapi/boom'
+import { Boom, isBoom } from '@hapi/boom'
 import { randomBytes } from 'crypto'
 import type Long from 'long'
 import { proto } from 'protococktail'
@@ -88,6 +88,7 @@ import { makeLockManager } from '../Utils/lock-manager'
 import { makeKeyedMutex } from '../Utils/make-mutex'
 import type { RetryReason } from '../Utils/message-retry-manager'
 import { makeOfflineNodeProcessor, type MessageType } from '../Utils/offline-node-processor'
+import { closeMessage, isLeftToNext, leaveMessage, openMessage, takeMessage } from '../Utils/open-messages'
 import {
 	cancelledScheduledMessageCacheKey,
 	decodeScheduledMessageRevealKey,
@@ -3334,7 +3335,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	/** from the end of a connection until the next one is open */
 	let isConnectionOver = false
 	/** messages that are being processed, and must reach the app before the connection counts as closed */
-	const openMessages = new Set<symbol>()
+	const openMessages = new Set<BinaryNode>()
 	let onMessagesDone: (() => void) | undefined
 	/** settles when the connection ends: whether the server sends again what was not answered. Unset before the first one. */
 	let isSentAgain: Promise<boolean> | undefined
@@ -3374,12 +3375,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				return
 			}
 
-			const message = Symbol()
 			const release = () => {
-				if (openMessages.delete(message) && !openMessages.size) onMessagesDone?.()
+				closeMessage(node)
+				if (openMessages.delete(node) && !openMessages.size) onMessagesDone?.()
 			}
 
-			openMessages.add(message)
+			openMessage(authState.keys, node)
+			openMessages.add(node)
 			try {
 				await work(release)
 			} finally {
@@ -3393,6 +3395,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			const timer = setTimeout(() => {
 				logger.warn({ messages: openMessages.size }, 'messages took too long to finish before the connection closed')
 				// they go on, but the next connection must not wait for them again
+				for (const node of openMessages) leaveMessage(node)
 				openMessages.clear()
 				finish()
 			}, MAX_OPEN_MESSAGE_WAIT_MS)
@@ -3619,6 +3622,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			// and signal-layer state stay consistent.
 			await processMessageInTurn(node, msg.key?.remoteJid, arrival, async release => {
 				await decrypt()
+				const isUnread = msg.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT && msg.category !== 'peer'
+				// nothing was read, so nothing is missed when the server sends it again
+				if (isUnread) release()
+				if (isLeftToNext(node)) return
 
 				if (
 					msg.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT &&
@@ -3635,9 +3642,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				// Messages we send are cached in relayMessage.
 
 				// message failed to decrypt
-				if (msg.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT && msg.category !== 'peer') {
-					// nothing was read, so nothing is missed when the server sends it again
-					release()
+				if (isUnread) {
 					if (msg?.messageStubParameters?.[0] === MISSING_KEYS_ERROR_TEXT) {
 						acked = true
 						return sendMessageAck(node, NACK_REASONS.ParsingError)
@@ -3757,7 +3762,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						// on; missing an ack on a closed socket is benign.
 						// If the connection ended meanwhile, even one that is open again gets no
 						// ack, so the server sends the message again.
-						if (!retrySent && ws.isOpen && connection === endedConnections) {
+						if (!retrySent && ws.isOpen && connection === endedConnections && !isLeftToNext(node)) {
 							await sendMessageAck(node)
 						}
 					}
@@ -3785,6 +3790,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					) {
 						rememberGroupStatusId(ev, msg.key.remoteJid, msg.key.id)
 					}
+
+					// The server doesn't send the message again once it is answered. So the app gets it from this socket, unless it
+					// has it already, also if another one logs in during the answer
+					takeMessage(node)
+					if (isLeftToNext(node)) return
 
 					const isNewsletter = isJidNewsletter(msg.key.remoteJid!)
 					if (!isNewsletter) {
@@ -3831,8 +3841,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						// send ack for history message
 						const isAnyHistoryMsg = getHistoryMsg(msg.message!)
 						if (isAnyHistoryMsg) {
-							// its download can take long
-							release()
 							const jid = jidNormalizedUser(msg.key.remoteJid!)
 							// TODO: investigate
 							await sendReceipt(jid, undefined, [msg.key.id!], 'hist_sync').catch(error =>
@@ -3866,12 +3874,17 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 				cleanMessage(msg, authState.creds.me!.id, authState.creds.me!.lid!)
 
-				await upsertInboundMessage(msg, node.attrs.offline ? 'append' : 'notify')
+				if (!takeMessage(node)) return
+				const upserting = upsertInboundMessage(msg, node.attrs.offline ? 'append' : 'notify')
+				// the app has it by then, but its download can take long
+				if (getHistoryMsg(msg.message!)) release()
+				await upserting
 				maybeAutoImportGroupHistory(msg)
 			})
 		} catch (error) {
 			logger.error({ error, node: binaryNodeToString(node) }, 'error in handling message')
-			if (!acked && ws.isOpen) {
+			// without an answer, the server sends a message again that this socket had no keys for
+			if (!acked && ws.isOpen && !isBoom(error, DisconnectReason.connectionClosed)) {
 				await sendMessageAck(node, NACK_REASONS.UnhandledError).catch(ackErr =>
 					logger.error({ ackErr }, 'failed to ack message after error')
 				)
@@ -4231,22 +4244,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			})
 	}
 
-	ev.on('connection.update', ({ isOnline, connection }) => {
+	ev.on('connection.update', ({ isOnline }) => {
 		if (typeof isOnline !== 'undefined') {
 			sendActiveReceipts = isOnline
 			logger.trace(`sendActiveReceipts set to "${sendActiveReceipts}"`)
-		}
-
-		// Flush pending tctoken index save on disconnect to avoid writing after close
-		if (connection === 'close' && tcTokenIndexTimer) {
-			clearTimeout(tcTokenIndexTimer)
-			tcTokenIndexTimer = undefined
-			// Best-effort flush — may fail if store is already closed
-			try {
-				void Promise.resolve(flushTcTokenIndex()).catch(() => {})
-			} catch {
-				/* ignore sync errors */
-			}
 		}
 
 		// Prune expired tctokens when coming online, at most once per 24 hours
@@ -4295,6 +4296,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		passkeyRequiredNotified = false
 		lastReachoutTimelockRefreshTs = undefined
 		if (openMessages.size) return finishOpenMessages()
+	})
+
+	registerConnectionEndHandler(() => {
+		// Before the close, as a socket that is destroyed can't change its keys after that. The end waits for it by itself
+		if (tcTokenIndexTimer) void flushTcTokenIndex().catch(() => {})
 	})
 
 	async function pruneExpiredTcTokens() {

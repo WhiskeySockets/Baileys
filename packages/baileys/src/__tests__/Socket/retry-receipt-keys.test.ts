@@ -44,6 +44,7 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
 const { initAuthCreds } = await import('../../Utils/auth-utils')
+const { delay } = await import('../../Utils/generics')
 
 /** a promise with its resolver, to wait for a step or to hold one back */
 const signal = () => {
@@ -88,6 +89,9 @@ const once = <T extends unknown[]>(run: (...args: T) => Promise<void>) => {
 		await run(...args)
 	}
 }
+
+// a socket waits up to 4 seconds for its messages and saves before it ends
+jest.setTimeout(15_000)
 
 const NOT_CONNECTED = { message: 'Connection Closed', output: { statusCode: 428 } }
 
@@ -314,12 +318,14 @@ describe('the pre-key of a retry receipt', () => {
 
 		const replacement = await setup(() => {}, { auth: { creds: { ...creds }, keys: storeOf('new') } })
 		try {
-			await request(replacement, fromAnotherChat)
-			expect(replacement.hasKey(stored[2]!.public)).toEqual([true])
+			const requested = request(replacement, fromAnotherChat)
+			await delay(50)
+			// it waits for what the old socket still saves
+			expect(saves).toEqual([])
 			save.resolve()
-			await Promise.all([first, second])
+			await Promise.all([first, second, requested])
 			expect(replacement.hasKey(stored[2]!.public)).toEqual([true])
-			expect(saves).toEqual(['new 2', 'old 1'])
+			expect(saves).toEqual(['old 1', 'new 2'])
 			// the ID of a key that was not saved stays free
 			expect(creds.nextPreKeyId).toBe(2)
 			expect(await old.answers()).toEqual([])

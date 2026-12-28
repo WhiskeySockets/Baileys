@@ -55,6 +55,7 @@ import {
 	unixTimestampSeconds,
 	xmppSignedPreKey
 } from '../Utils'
+import { makeSocketKeys } from '../Utils/key-owner'
 import { LiveMap } from '../Utils/live-map'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
@@ -81,6 +82,9 @@ import { USyncQuery, USyncUser } from '../WAUSync/'
 import { WebSocketClient } from './Client'
 import { executeWMexQuery } from './mex.js'
 import { hasPausedSince, watchPauses } from './pause-watch'
+
+/** How long the end of a socket waits for keys that are being saved */
+const MAX_SAVE_WAIT_MS = 2_000
 
 /** How long the server may send nothing at all after a pause, in seconds in which the process runs */
 const SILENT_SECONDS_AFTER_PAUSE = 10
@@ -763,7 +767,17 @@ export const makeSocket = (config: SocketConfig) => {
 
 	const { creds } = authState
 	// add transaction capability
-	const keys = addTransactionCapability(authState.keys, logger, transactionOpts)
+	const { keys, takeOver, leave } = makeSocketKeys(
+		authState,
+		store => addTransactionCapability(store, logger, transactionOpts),
+		() => {
+			// the server ends this connection soon, but until then it would answer messages that it can't read any more
+			if (!hasLogin) return
+			const error = new Boom('Stream Errored (conflict)', { statusCode: DisconnectReason.connectionReplaced })
+			void onConnectionEnd(error, 'server')
+		},
+		logger
+	)
 	// tells the pairs the store reports as saved from the ones others emit, which still have to be saved
 	const savedLidMappings = new WeakSet<LIDMapping>()
 	const onLidMappingUpdate = (mapping: LIDMapping) => {
@@ -813,6 +827,9 @@ export const makeSocket = (config: SocketConfig) => {
 	/** set once `end()` or `destroy()` starts */
 	let destroying = false
 
+	/** whether the current connection has logged in */
+	let hasLogin = false
+
 	/** run when a connection ends; the socket may connect again */
 	const connectionEndHandlers: Array<(error: Error | undefined) => void | Promise<void>> = []
 	/** run once, when the socket is destroyed */
@@ -820,7 +837,9 @@ export const makeSocket = (config: SocketConfig) => {
 	// the media_conn host belongs to one connection
 	connectionEndHandlers.push(() => {
 		mediaConn = undefined
+		hasLogin = false
 	})
+	socketEndHandlers.push(() => leave(MAX_SAVE_WAIT_MS))
 
 	/** log & process any unexpected errors */
 	const onUnexpectedError = (err: Error | Boom, msg: string) => {
@@ -1963,6 +1982,8 @@ export const makeSocket = (config: SocketConfig) => {
 	// login complete
 	ws.on('CB:success', async (node: BinaryNode) => {
 		const generation = connectionGeneration
+		hasLogin = true
+		takeOver()
 		try {
 			updateServerTimeOffset(node)
 			// WAWebHandleSuccess refreshes the media hosts alongside the passive tasks. Nothing waits for them here:

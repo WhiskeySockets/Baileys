@@ -1,4 +1,4 @@
-import { Boom } from '@hapi/boom'
+import { Boom, isBoom } from '@hapi/boom'
 import { AsyncLocalStorage } from 'async_hooks'
 import { randomBytes } from 'crypto'
 import { DEFAULT_CACHE_TTLS } from '../Defaults'
@@ -13,9 +13,12 @@ import type {
 	TransactionCapabilityOptions,
 	TransactionScope
 } from '../Types'
+import { DisconnectReason } from '../Types'
 import { runOutsideContext } from './async-context'
 import { Curve, signedKeyPair } from './crypto'
-import { delay, generateRegistrationId } from './generics'
+import { describeError } from './describe-error'
+import { generateRegistrationId } from './generics'
+import { getKeySource, keyCaches, waitForRetry } from './key-owner'
 import { LiveMap } from './live-map'
 import { type LockRef, makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
@@ -67,11 +70,12 @@ type CacheState = {
 	/** How many write each record now. A save counts from before it changes the store */
 	readonly writing: LiveMap<string, number>
 	/**
-	 * The records whose value in the cache can be old, and the attempt to remove it. Until one succeeds, only the store is
-	 * used
+	 * The records whose value in the cache can be old, or `EVERYTHING`, and the attempt to remove it. Until one succeeds,
+	 * only the store is used
 	 */
 	readonly outdated: Map<string, object | undefined>
 }
+const EVERYTHING = ''
 /** An app can use its cache again for its next socket, while the key store of the old one still reads or writes */
 const cacheStates = new WeakMap<CacheStore, CacheState>()
 
@@ -89,6 +93,7 @@ export function makeCacheableSignalKeyStore(
 	logger?: ILogger,
 	_cache?: CacheStore
 ): SignalKeyStore {
+	store = getKeySource(store)
 	const builtIn = new SignalKeyCache(DEFAULT_CACHE_TTLS.SIGNAL_STORE)
 	const cache: CacheStore = _cache ?? builtIn
 
@@ -127,7 +132,7 @@ export function makeCacheableSignalKeyStore(
 		if (waiting.length) await Promise.all(waiting)
 	}
 
-	/** It is tried again when the record is used */
+	/** Gives the error if it fails. It is tried again when the record is used */
 	const remove = async (key: string) => {
 		// whoever still writes it could put an old value back, so the last of them removes it
 		if (writing.has(key)) {
@@ -139,17 +144,19 @@ export function makeCacheableSignalKeyStore(
 		const attempt = {}
 		outdated.set(key, attempt)
 		try {
-			await cache.del(key)
+			await (key === EVERYTHING ? cache.flushAll() : cache.del(key))
 			if (outdated.get(key) === attempt) outdated.delete(key)
-		} catch {
+		} catch (err) {
 			if (outdated.get(key) === attempt) outdated.set(key, undefined)
+			return { err }
 		}
 	}
 
 	const isOutdated = (key: string) => {
-		if (!outdated.size || !outdated.has(key)) return false
-		void remove(key)
-		return true
+		if (!outdated.size) return false
+		const pending = [EVERYTHING, key].filter(each => outdated.has(each))
+		for (const each of pending) void remove(each)
+		return pending.length > 0
 	}
 
 	const beginWrite = (key: string) => {
@@ -175,7 +182,7 @@ export function makeCacheableSignalKeyStore(
 		for (const key of writing.keys()) outdated.set(key, undefined)
 	}
 
-	return {
+	const cached: SignalKeyStore = {
 		async get(type, ids) {
 			const data: { [_: string]: SignalDataTypeMap[typeof type] } = {}
 			const idsToFetch: string[] = []
@@ -353,6 +360,19 @@ export function makeCacheableSignalKeyStore(
 				}
 			: {})
 	}
+	keyCaches.set(cached, {
+		store,
+		values: cache,
+		forget: recordIds => {
+			pendingReads.clear()
+			distrustWrites()
+			void Promise.all([...(recordIds ?? [EVERYTHING])].map(remove)).then(results => {
+				const failed = results.find(Boolean)
+				if (failed) logger?.warn(failed, 'could not remove old values from the key cache')
+			})
+		}
+	})
+	return cached
 }
 
 /** How long a key store call may take before it is logged */
@@ -466,11 +486,17 @@ export const addTransactionCapability = (
 				const retriesLeft = maxCommitRetries - attempt - 1
 				logger.warn(`failed to commit mutations, retries left=${retriesLeft}`)
 
+				// the socket doesn't own its keys any more
+				if (isBoom(error, DisconnectReason.connectionClosed)) throw error
 				if (retriesLeft === 0) {
+					const keys = Object.fromEntries(
+						Object.entries(mutations).map(([type, records]) => [type, Object.keys(records).length])
+					)
+					logger.error({ err: describeError(error), keys }, 'gave up saving keys')
 					throw error
 				}
 
-				await delay(delayBetweenTriesMs)
+				await waitForRetry(state, delayBetweenTriesMs)
 			}
 		}
 	}

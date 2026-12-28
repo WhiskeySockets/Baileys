@@ -155,6 +155,8 @@ await sock.authState.keys.transactWith?.({ records: [{ type: 'session', id: addr
 
 O antigo `transaction(work, key)` está obsoleto.
 
+Se outro socket fez login com os mesmos dados de login desde então, `set` no socket antigo não grava nada. Ele registra um aviso no log, e a promise ainda é resolvida.
+
 ## Relacionado
 
 - [Sessões](/pt-BR/authentication/session-management): os stores incluídos e como mover uma sessão

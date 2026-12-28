@@ -155,6 +155,8 @@ await sock.authState.keys.transactWith?.({ records: [{ type: 'session', id: addr
 
 The older `transaction(work, key)` is deprecated.
 
+If another socket has logged in with the same login data since, `set` on the older socket saves nothing. It logs a warning, and its promise still resolves.
+
 ## Related
 
 - [Session management](/authentication/session-management): the bundled stores and how to move a session
