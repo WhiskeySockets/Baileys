@@ -839,7 +839,7 @@ describe('messages that waited for a reconnect', () => {
 			receivePost('OLDER', { offline: '0' })
 			receivePost('LIVE', {})
 			await sock.end(undefined)
-			expect(seen).toEqual(['LIVE', 'close'])
+			expect(seen).toEqual(['OLDER', 'LIVE', 'close'])
 		} finally {
 			await teardown()
 		}
@@ -938,9 +938,9 @@ describe('messages that waited for a reconnect', () => {
 				letGo()
 				await until(() => isClosed)
 				await connect()
-				const posts = () => seen.filter(id => !id.startsWith('ID')).sort()
+				const posts = () => seen.filter(id => !id.startsWith('ID'))
 				await until(() => posts().length === (isBehind ? 2 : 1))
-				expect(posts()).toEqual(isBehind ? ['LIVE', 'OLDER'] : ['LIVE'])
+				expect(posts()).toEqual(isBehind ? ['OLDER', 'LIVE'] : ['LIVE'])
 			} finally {
 				letGo()
 				await teardown()

@@ -7,6 +7,8 @@ type OfflineNode = {
 	node: BinaryNode
 	/** only for live nodes: handles it, instead of the handler for its type */
 	work?: () => Promise<void>
+	/** only for live nodes: whether it has to wait for the other one */
+	isOlder?: (type: MessageType, node: BinaryNode) => boolean
 	/** only for live nodes: ends the wait */
 	timer?: NodeJS.Timeout
 }
@@ -150,13 +152,23 @@ export function makeOfflineNodeProcessor(
 		}
 	}
 
-	/** Forgets the nodes of a connection that ended, except those to keep. The server sends them again, as nothing answered them */
+	/**
+	 * Forgets the nodes of a connection that ended, except those to keep. The server sends them again, as nothing answered
+	 * them. Live nodes are handled at once, and before them the kept ones that they waited for.
+	 */
 	const clear = (isKept: (node: BinaryNode) => boolean) => {
 		// a handler that still runs belongs to the last connection
 		current = undefined
 		leaveLive?.()
+		nodes = nodes.filter(({ node, work }) => work || isKept(node))
+		nodes.forEach((live, i) => {
+			if (!live.isOlder) return
+			for (const older of nodes.slice(0, i)) {
+				if (older.work || !live.isOlder(older.type, older.node)) continue
+				older.work = async () => nodeProcessorMap.get(older.type)?.(older.node)
+			}
+		})
 		releaseLive()
-		nodes = nodes.filter(({ node }) => isKept(node))
 		waiting = nodes.length
 		tellBacklog()
 	}
@@ -191,7 +203,7 @@ export function makeOfflineNodeProcessor(
 		if (isStuck || (!isProcessing && !nodes.length)) return false
 		if (![current, ...nodes].some(other => other && isOlder(other.type, other.node))) return false
 
-		const live: OfflineNode = { type, node, work }
+		const live: OfflineNode = { type, node, work, isOlder }
 		const waitingSince = performance.now()
 		const giveUp = () => {
 			const now = performance.now()

@@ -866,6 +866,53 @@ describe('makeOfflineNodeProcessor', () => {
 			expect(onUnexpectedError).toHaveBeenCalledWith(error, expect.any(String))
 		})
 
+		it('handles the kept nodes of a chat before its live ones when the connection ends, and each once', async () => {
+			const handled: string[] = []
+			let isOpen = true
+			let letGo!: () => void
+			const isOver = new Promise<void>(resolve => (letGo = resolve))
+			const processor = makeOfflineNodeProcessor(
+				new Map([
+					[
+						'message',
+						async ({ attrs }: BinaryNode) => {
+							if (attrs.id === 'hangs') return isOver
+							handled.push(attrs.id!)
+						}
+					]
+				]),
+				{ isWsOpen: () => isOpen, onUnexpectedError: jest.fn(), yieldToEventLoop: async () => {} }
+			)
+			const post = (id: string, from: string): BinaryNode => ({ tag: 'message', attrs: { id, from } })
+			processor.enqueue('message', post('hangs', 'C'))
+			for (const id of ['1', '2']) processor.enqueue('message', post(id, 'A'))
+			processor.enqueue('message', post('dropped', 'A'))
+			processor.enqueue('message', post('waits', 'B'))
+			for (const id of ['live 1', 'live 2']) {
+				processor.enqueueBehind(
+					(_, { attrs }) => attrs.from === 'A',
+					'message',
+					post(id, 'A'),
+					async () => {
+						handled.push(id)
+					}
+				)
+			}
+
+			isOpen = false
+			processor.clear(({ attrs }) => attrs.id !== 'dropped')
+			await new Promise(resolve => setImmediate(resolve))
+			expect(handled).toEqual(['1', '2', 'live 1', 'live 2'])
+
+			// without a live one behind it, a kept node waits for the next connection
+			letGo()
+			await new Promise(resolve => setImmediate(resolve))
+			isOpen = true
+			processor.start()
+			await new Promise(resolve => setImmediate(resolve))
+			expect(handled).toEqual(['1', '2', 'live 1', 'live 2', 'waits'])
+		})
+
 		it('stops waiting when the connection ends, and handles each live node once', () => {
 			jest.useFakeTimers()
 			try {
