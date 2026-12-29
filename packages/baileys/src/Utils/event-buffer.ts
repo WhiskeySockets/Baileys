@@ -139,6 +139,35 @@ const SINGLE_EVENTS = new Set<BaileysEvent>(['agent.update', 'chat-assignment.up
 
 const BUFFERABLE_EVENT_SET = new Set<BaileysEvent>(BUFFERABLE_EVENT)
 
+const DIRTY_HISTORY = 1 << 0
+const DIRTY_CHAT_UPSERTS = 1 << 1
+const DIRTY_CHAT_UPDATES = 1 << 2
+const DIRTY_CHAT_DELETES = 1 << 3
+const DIRTY_CONTACT_UPSERTS = 1 << 4
+const DIRTY_CONTACT_UPDATES = 1 << 5
+const DIRTY_MESSAGE_UPSERTS = 1 << 6
+const DIRTY_MESSAGE_UPDATES = 1 << 7
+const DIRTY_MESSAGE_REACTIONS = 1 << 8
+const DIRTY_MESSAGE_DELETES = 1 << 9
+const DIRTY_MESSAGE_RECEIPTS = 1 << 10
+const DIRTY_GROUP_UPDATES = 1 << 11
+const DIRTY_ALL = (1 << 12) - 1
+
+const EVENT_DIRTY_BIT: Record<BufferableEvent, number> = {
+	'messaging-history.set': DIRTY_HISTORY,
+	'chats.upsert': DIRTY_CHAT_UPSERTS,
+	'chats.update': DIRTY_CHAT_UPDATES,
+	'chats.delete': DIRTY_CHAT_DELETES,
+	'contacts.upsert': DIRTY_CONTACT_UPSERTS,
+	'contacts.update': DIRTY_CONTACT_UPDATES,
+	'messages.upsert': DIRTY_MESSAGE_UPSERTS,
+	'messages.update': DIRTY_MESSAGE_UPDATES,
+	'messages.delete': DIRTY_MESSAGE_DELETES,
+	'messages.reaction': DIRTY_MESSAGE_REACTIONS,
+	'message-receipt.update': DIRTY_MESSAGE_RECEIPTS,
+	'groups.update': DIRTY_GROUP_UPDATES
+}
+
 type BaileysBufferableEventEmitter = BaileysEventEmitter & {
 	/** Calls your handler with all events that happened together, in one object. */
 	process(handler: (events: BaileysEventData) => void | Promise<void>): () => void
@@ -170,6 +199,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	const historyCache = new Set<string>()
 
 	let data = makeBufferData()
+	// the parts of `data` that may hold something, so a flush only looks at those
+	let dirtyMask = 0
 	// Initial-sync app state updates (pin, mute, archive, read) for chats history sync hasn't delivered yet.
 	// Kept per chat in arrival order and across flushes, and applied on top of the chat once it arrives.
 	const pendingChatUpdates: PendingChatUpdates = new Map()
@@ -207,8 +238,11 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	const BUFFER_TIMEOUT_MS = 30000 // 30 seconds
 	const FLUSH_INTERVAL_MS = 100 // how often buffered functions send their events at most
 
-	/** What listeners threw during `send`. Unset outside of it, so a listener then fails as in any emitter. */
+	/** What listeners threw during `send`. Only allocated when a listener throws. */
+	let inSend = false
 	let errors: unknown[] | undefined
+	// the listeners set it during `emit`, which TypeScript doesn't see in `send`
+	const getErrors = () => errors
 	/** `emit` calls the listeners as usual, but one that throws doesn't keep the event from the others. */
 	const protect = (listener: Listener, beforeCall?: () => boolean) => {
 		function protectedListener(this: unknown, ...args: unknown[]) {
@@ -216,8 +250,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			try {
 				return Reflect.apply(listener, this, args)
 			} catch (error) {
-				if (!errors) throw error
-				errors.push(error)
+				if (!inSend) throw error
+				;(errors ??= []).push(error)
 			}
 		}
 
@@ -250,18 +284,49 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 
 	/** Everything that goes to the app goes through here. The first error is thrown at the end, the others are logged. */
 	const send = (batches: object[]) => {
-		const outer = errors
-		const mine: unknown[] = (errors = [])
+		const outerInSend = inSend
+		const outerErrors = errors
+		inSend = true
+		errors = undefined
 		let isHeard = false
+		let mine: unknown[] | undefined
 		try {
 			for (const batch of batches) isHeard = ev.emit('event', batch)
 		} finally {
-			errors = outer
+			mine = getErrors()
+			inSend = outerInSend
+			errors = outerErrors
 		}
 
-		for (const err of mine.slice(1)) logger.error({ err }, 'another listener failed too')
-		if (mine.length) throw mine[0]
+		if (mine) {
+			for (const err of mine.slice(1)) logger.error({ err }, 'another listener failed too')
+			throw mine[0]
+		}
+
 		return isHeard
+	}
+
+	/** Adds an event to the held ones. */
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any
+	const hold = (event: BufferableEvent, evData: any) => {
+		// a `conditional` callback gets all of `data` and can change any part of it
+		const isDataShown =
+			event === 'chats.update'
+				? (evData as ChatUpdate[]).some(update => update?.conditional)
+				: pendingChatUpdates.size > 0 && (event === 'chats.upsert' || event === 'messaging-history.set')
+		// Before `append`: what it added before an error still goes out, and a callback can flush.
+		dirtyMask |= isDataShown ? DIRTY_ALL : EVENT_DIRTY_BIT[event]
+		append(
+			data,
+			historyCache,
+			pendingChatUpdates,
+			absorbedMessageChanges,
+			readChats,
+			recoveredMessages,
+			event,
+			evData,
+			logger
+		)
 	}
 
 	const flushAndLog = () => flushEvents({ flush }, logger)
@@ -316,10 +381,15 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			historyCache.clear()
 		}
 
-		const newData = makeBufferData()
 		let conditionalChatUpdatesLeft = 0
 		for (const updates of pendingChatUpdates.values()) {
 			conditionalChatUpdatesLeft += updates.length
+		}
+
+		// Fast path: nothing was buffered during this window
+		if (dirtyMask === 0 && singleEvents.length === 0 && separateUpdates.length === 0) {
+			logger.trace({ conditionalChatUpdatesLeft }, 'released buffered events')
+			return true
 		}
 
 		const pendingSingleEvents = singleEvents
@@ -337,9 +407,9 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			if ((data.chatUpdates[id]?.unreadCount ?? 0) > 0) reads.push({ id, unreadCount: 0 })
 		}
 
-		const consolidatedData = consolidateEvents(data, pendingSeparateUpdates)
+		const consolidatedData = consolidateEvents(data, pendingSeparateUpdates, dirtyMask)
 		// a flush without events is no reason for the next ones to wait
-		if (Object.keys(consolidatedData).length || pendingSingleEvents.length) lastSent = Date.now()
+		if (consolidatedData || pendingSingleEvents.length) lastSent = Date.now()
 
 		// Swap `data` to the new (empty) buffer BEFORE invoking the
 		// synchronous `ev.emit`. EventEmitter listeners run synchronously
@@ -347,12 +417,16 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		// re-entrant event must land in the NEW buffer instead of the
 		// about-to-be-overwritten old one. Previously this swap happened
 		// AFTER the emit, opening a silent lost-event window.
-		data = newData
-		absorbedMessageChanges = new Map()
-		readChats = new Map()
-		recoveredMessages = new Map()
+		// Nothing is emptied in place, because a `conditional` callback can still have the old one.
+		if (dirtyMask) {
+			dirtyMask = 0
+			data = makeBufferData()
+			absorbedMessageChanges = new Map()
+			readChats = new Map()
+			recoveredMessages = new Map()
+		}
 
-		if (Object.keys(consolidatedData).length) pendingSingleEvents.unshift(consolidatedData)
+		if (consolidatedData) pendingSingleEvents.unshift(consolidatedData)
 		if (reads.length) pendingSingleEvents.unshift({ 'chats.update': reads })
 		send(pendingSingleEvents)
 
@@ -487,32 +561,12 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					return true
 				}
 
-				append(
-					data,
-					historyCache,
-					pendingChatUpdates,
-					absorbedMessageChanges,
-					readChats,
-					recoveredMessages,
-					'messages.update',
-					rest,
-					logger
-				)
+				hold('messages.update', rest)
 				return true
 			}
 
 			if (isBuffering && BUFFERABLE_EVENT_SET.has(event)) {
-				append(
-					data,
-					historyCache,
-					pendingChatUpdates,
-					absorbedMessageChanges,
-					readChats,
-					recoveredMessages,
-					event as BufferableEvent,
-					evData,
-					logger
-				)
+				hold(event as BufferableEvent, evData)
 				return true
 			}
 
@@ -573,6 +627,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			isClearHeld = false
 			// Reset buffer data
 			data = makeBufferData()
+			dirtyMask = 0
 			separateUpdates = []
 			absorbedMessageChanges = new Map()
 			readChats = new Map()
@@ -1186,10 +1241,16 @@ function append<E extends BufferableEvent>(
 	}
 }
 
-function consolidateEvents(data: BufferedEventData, separateUpdates: BaileysEventMap['messages.update'] = []) {
+function consolidateEvents(
+	data: BufferedEventData,
+	separateUpdates: BaileysEventMap['messages.update'],
+	dirtyMask: number
+): BaileysEventData | undefined {
 	const map: BaileysEventData = {}
+	let hasAny = false
 
-	if (!data.historySets.empty) {
+	if (dirtyMask & DIRTY_HISTORY && !data.historySets.empty) {
+		hasAny = true
 		map['messaging-history.set'] = {
 			chats: Object.values(data.historySets.chats),
 			messages: Object.values(data.historySets.messages),
@@ -1212,70 +1273,99 @@ function consolidateEvents(data: BufferedEventData, separateUpdates: BaileysEven
 		}
 	}
 
-	const chatUpsertList = Object.values(data.chatUpserts)
-	if (chatUpsertList.length) {
-		map['chats.upsert'] = chatUpsertList
-	}
-
-	const chatUpdateList = Object.values(data.chatUpdates)
-	if (chatUpdateList.length) {
-		map['chats.update'] = chatUpdateList
-	}
-
-	const chatDeleteList = Array.from(data.chatDeletes)
-	if (chatDeleteList.length) {
-		map['chats.delete'] = chatDeleteList
-	}
-
-	const messageUpsertList = Object.values(data.messageUpserts)
-	if (messageUpsertList.length) {
-		const type = messageUpsertList[0]!.type
-		map['messages.upsert'] = {
-			messages: messageUpsertList.map(m => m.message),
-			type
+	if (dirtyMask & DIRTY_CHAT_UPSERTS) {
+		const chatUpsertList = Object.values(data.chatUpserts)
+		if (chatUpsertList.length) {
+			hasAny = true
+			map['chats.upsert'] = chatUpsertList
 		}
 	}
 
-	const messageUpdateList = [...separateUpdates, ...Object.values(data.messageUpdates)]
-	if (messageUpdateList.length) {
-		map['messages.update'] = messageUpdateList
+	if (dirtyMask & DIRTY_CHAT_UPDATES) {
+		const chatUpdateList = Object.values(data.chatUpdates)
+		if (chatUpdateList.length) {
+			hasAny = true
+			map['chats.update'] = chatUpdateList
+		}
 	}
 
-	const messageDeleteList = Object.values(data.messageDeletes)
-	if (messageDeleteList.length) {
-		map['messages.delete'] = { keys: messageDeleteList }
+	if (dirtyMask & DIRTY_CHAT_DELETES && data.chatDeletes.size > 0) {
+		hasAny = true
+		map['chats.delete'] = Array.from(data.chatDeletes)
 	}
 
-	const messageReactionList = Object.values(data.messageReactions).flatMap(({ key, reactions }) =>
-		reactions.flatMap(reaction => ({ key, reaction }))
-	)
-	if (messageReactionList.length) {
-		map['messages.reaction'] = messageReactionList
+	if (dirtyMask & DIRTY_MESSAGE_UPSERTS) {
+		const messageUpsertList = Object.values(data.messageUpserts)
+		if (messageUpsertList.length) {
+			hasAny = true
+			map['messages.upsert'] = {
+				messages: messageUpsertList.map(m => m.message),
+				type: messageUpsertList[0]!.type
+			}
+		}
 	}
 
-	const messageReceiptList = Object.values(data.messageReceipts).flatMap(({ key, userReceipt }) =>
-		userReceipt.flatMap(receipt => ({ key, receipt }))
-	)
-	if (messageReceiptList.length) {
-		map['message-receipt.update'] = messageReceiptList
+	if (separateUpdates.length || dirtyMask & DIRTY_MESSAGE_UPDATES) {
+		const messageUpdateList = [...separateUpdates, ...Object.values(data.messageUpdates)]
+		if (messageUpdateList.length) {
+			hasAny = true
+			map['messages.update'] = messageUpdateList
+		}
 	}
 
-	const contactUpsertList = Object.values(data.contactUpserts)
-	if (contactUpsertList.length) {
-		map['contacts.upsert'] = contactUpsertList
+	if (dirtyMask & DIRTY_MESSAGE_DELETES) {
+		const messageDeleteList = Object.values(data.messageDeletes)
+		if (messageDeleteList.length) {
+			hasAny = true
+			map['messages.delete'] = { keys: messageDeleteList }
+		}
 	}
 
-	const contactUpdateList = Object.values(data.contactUpdates)
-	if (contactUpdateList.length) {
-		map['contacts.update'] = contactUpdateList
+	if (dirtyMask & DIRTY_MESSAGE_REACTIONS) {
+		const messageReactionList = Object.values(data.messageReactions).flatMap(({ key, reactions }) =>
+			reactions.map(reaction => ({ key, reaction }))
+		)
+		if (messageReactionList.length) {
+			hasAny = true
+			map['messages.reaction'] = messageReactionList
+		}
 	}
 
-	const groupUpdateList = Object.values(data.groupUpdates)
-	if (groupUpdateList.length) {
-		map['groups.update'] = groupUpdateList
+	if (dirtyMask & DIRTY_MESSAGE_RECEIPTS) {
+		const messageReceiptList = Object.values(data.messageReceipts).flatMap(({ key, userReceipt }) =>
+			userReceipt.map(receipt => ({ key, receipt }))
+		)
+		if (messageReceiptList.length) {
+			hasAny = true
+			map['message-receipt.update'] = messageReceiptList
+		}
 	}
 
-	return map
+	if (dirtyMask & DIRTY_CONTACT_UPSERTS) {
+		const contactUpsertList = Object.values(data.contactUpserts)
+		if (contactUpsertList.length) {
+			hasAny = true
+			map['contacts.upsert'] = contactUpsertList
+		}
+	}
+
+	if (dirtyMask & DIRTY_CONTACT_UPDATES) {
+		const contactUpdateList = Object.values(data.contactUpdates)
+		if (contactUpdateList.length) {
+			hasAny = true
+			map['contacts.update'] = contactUpdateList
+		}
+	}
+
+	if (dirtyMask & DIRTY_GROUP_UPDATES) {
+		const groupUpdateList = Object.values(data.groupUpdates)
+		if (groupUpdateList.length) {
+			hasAny = true
+			map['groups.update'] = groupUpdateList
+		}
+	}
+
+	return hasAny ? map : undefined
 }
 
 /** Setting times taken off a buffered chat, kept only to turn away older settings. */
