@@ -412,9 +412,7 @@ function _close(lp) {
 		return;
 	}
 	let innerExtra = 0;
-	for (let i = _patches.length - 4; i >= 0; i -= 4) {
-		if (_patches[i] > lp) innerExtra += _patches[i + 2];
-	}
+	for (let i = _patches.length - 4; i >= 0 && _patches[i] > lp; i -= 4) innerExtra += _patches[i + 2];
 	const len = _ep - lp - 1 + innerExtra;
 	if (len < 128) {
 		_eb[lp] = len;

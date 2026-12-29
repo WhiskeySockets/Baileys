@@ -676,6 +676,23 @@ describe('deferred length patches for large nested bodies', () => {
 		assert.equal(decodedSameEp.caption, 'after')
 		assert.equal(proto.Message.decode(innerSameEp).imageMessage.jpegThumbnail[0], 6)
 	})
+
+	it('writes a long list of messages with large texts, small ones in between', () => {
+		const text = i => (i % 3 ? 'é' : 'a').repeat(i % 5 ? 500 + i : i % 7)
+		const messages = Array.from({ length: 400 }, (_, i) => ({
+			message: { key: { id: String(i) }, message: { extendedTextMessage: { text: text(i), contextInfo: { stanzaId: 's' } } } }
+		}))
+		const bytes = proto.HistorySync.encode({ syncType: 0, conversations: [{ id: 'a', messages }, { id: 'b', messages }] }).finish()
+		const { conversations } = proto.HistorySync.decode(bytes)
+		assert.equal(conversations.length, 2)
+		for (const conversation of conversations) {
+			conversation.messages.forEach(({ message }, i) => {
+				assert.equal(message.key.id, String(i))
+				assert.equal(message.message.extendedTextMessage.text, text(i))
+				assert.equal(message.message.extendedTextMessage.contextInfo.stanzaId, 's')
+			})
+		}
+	})
 })
 
 describe('defaults', () => {
