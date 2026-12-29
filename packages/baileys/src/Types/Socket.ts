@@ -241,6 +241,14 @@ export type SocketConfig = {
 	 */
 	mediaCache?: CacheStore
 	/**
+	 * Uploads a file once and points to that upload in later messages with the same file, for up to two days, as WhatsApp
+	 * Web does. Only the location, the keys and the thumbnail of the last 32 files are kept in memory. View-once media,
+	 * channels, bots, businesses hosted by Meta, documents with a `previewImage` and your own `upload` function always
+	 * upload.
+	 * @default true
+	 */
+	reuseUploads?: boolean
+	/**
 	 * Counts how often each message was retried. Pass your own to keep the counts when you create a new socket. In memory by
 	 * default.
 	 */
