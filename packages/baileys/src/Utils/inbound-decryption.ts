@@ -1,4 +1,7 @@
 import type { SignalStore } from 'libsignal'
+import type { SocketEventEmitter } from '../Types'
+import { flushEvents } from './flush-events'
+import type { ILogger } from './logger'
 
 /** The decryption of one received message. All its parts share it. */
 export type InboundDecryption = {
@@ -16,51 +19,164 @@ export const inboundDecryptions = new WeakMap<object, InboundDecryption>()
 /** Only the built-in migration accepts the message's lifetime. Keep calls to custom repositories unchanged. */
 export const inboundMigrations = new WeakSet<object>()
 
+const MAX_OPEN_MESSAGE_WAIT_MS = 2_000
 /** Total grace period for a message whose key has been consumed, including transport shutdown. */
-export const MAX_USED_MESSAGE_WAIT_MS = 60_000
+const MAX_USED_MESSAGE_WAIT_MS = 60_000
 
-export type InboundReceiver = {
-	hasPending: () => boolean
-	/** by `performance.now()`, so that a changed system time can't move it */
-	deadline?: number
-	saved?: () => void
-	finish: () => Promise<void> | void
-	waiters?: Set<(receiver: InboundReceiver) => void>
+export type OpenMessage = Pick<InboundDecryption, 'hasUsedKey'>
+
+// Most credentials have one socket. Only overlapping sockets need a list.
+type ReceiverRef = WeakRef<InboundReceiver>
+const receivers = new WeakMap<object, ReceiverRef | ReceiverRef[]>()
+
+const receiverRefs = (creds: object) => {
+	const group = receivers.get(creds)
+	return group && (Array.isArray(group) ? group : [group])
 }
 
-export const inboundByEmitter = new WeakMap<object, InboundReceiver>()
+export const receiverFor = (creds: object, ev: object) => {
+	const group = receiverRefs(creds)
+	if (!group) return
+	for (const ref of group) {
+		const receiver = ref.deref()
+		if (receiver?.ev === ev) return receiver
+	}
+}
 
-// A replacement can start even before end() is called. Keeping credentials must not keep sockets alive.
-const receivers = new WeakMap<object, Set<WeakRef<InboundReceiver>>>()
+/** The set of messages in progress also holds the state of a close, only while needed. */
+export class InboundReceiver extends Set<OpenMessage> {
+	private overdue?: Set<OpenMessage>
+	/** Monotonic so a system clock change cannot extend the wait. */
+	private deadline?: number
+	private onMessagesDone?: () => void
+	private saved?: () => void
+	saving?: Promise<void>
+	waiters?: Set<(receiver: InboundReceiver) => void>
+	isDestroyed = false
 
-export const registerReceiver = (creds: object, ev: object, receiver: InboundReceiver) => {
-	let group = receivers.get(creds)
-	if (!group) {
-		group = new Set()
-		receivers.set(creds, group)
+	constructor(
+		private readonly creds: object,
+		readonly ev: SocketEventEmitter,
+		private readonly logger: ILogger
+	) {
+		super()
+		const group = receiverRefs(creds)
+		const ref = new WeakRef(this)
+		const live = group?.filter(other => other.deref())
+		receivers.set(creds, live?.length ? [...live, ref] : ref)
 	}
 
-	const ref = new WeakRef(receiver)
-	group.add(ref)
-	inboundByEmitter.set(ev, receiver)
-	return () => {
-		group.delete(ref)
-		if (!group.size) receivers.delete(creds)
-		inboundByEmitter.delete(ev)
+	hasPending() {
+		return !!(this.size || this.overdue?.size || (this.deadline !== undefined && this.ev.isBuffering()))
+	}
+
+	release(message: OpenMessage) {
+		if (!this.delete(message)) this.overdue?.delete(message)
+		else if (!this.size) this.onMessagesDone?.()
+		if (this.waiters && !this.hasPending()) this.releaseReplacements()
+	}
+
+	beginDestroy(releaseBufferedEvents: () => void) {
+		const pending = this.hasPending()
+		this.deadline = performance.now() + MAX_USED_MESSAGE_WAIT_MS
+		if (!pending) return
+
+		// Application end handlers can await end() while this close is still in progress.
+		this.saving = new Promise<void>(resolve => {
+			this.saved = () => {
+				releaseBufferedEvents()
+				this.saving = undefined
+				resolve()
+			}
+		})
+	}
+
+	endConnection() {
+		if (!this.size) return this.finish()
+		const remaining = this.deadline === undefined ? MAX_OPEN_MESSAGE_WAIT_MS : this.deadline - performance.now()
+		if (remaining <= 0) return this.finish()
+		return this.waitForMessages(Math.min(remaining, MAX_OPEN_MESSAGE_WAIT_MS), this.finish)
+	}
+
+	private waitForMessages(timeout: number, done: () => void | Promise<void>) {
+		return new Promise<void>(resolve => {
+			const finish = () => {
+				clearTimeout(timer)
+				this.onMessagesDone = undefined
+				resolve(done.call(this))
+			}
+
+			const timer = setTimeout(finish, timeout)
+			this.onMessagesDone = finish
+		})
+	}
+
+	private releaseReplacements() {
+		const { waiters } = this
+		if (!waiters?.size) return
+		this.waiters = undefined
+		flushEvents(this.ev, this.logger)
+		for (const done of waiters) done(this)
+	}
+
+	private finishDelivery() {
+		if (this.size) {
+			this.logger.warn({ messages: this.size }, 'message keys were still being saved at socket destruction')
+			this.clear()
+		}
+
+		this.saved?.()
+		this.saved = undefined
+		this.releaseReplacements()
+		const group = receivers.get(this.creds)
+		if (Array.isArray(group)) {
+			const remaining = group.filter(ref => ref.deref() !== this)
+			const [first] = remaining
+			if (first) {
+				receivers.set(this.creds, remaining.length === 1 ? first : remaining)
+				return
+			}
+		}
+
+		receivers.delete(this.creds)
+	}
+
+	finish(): void | Promise<void> {
+		if (this.size) {
+			this.logger.warn({ messages: this.size }, 'messages took too long to finish before the connection closed')
+		}
+
+		// A disconnect can leave work on a reusable socket. Only destruction waits for it again.
+		if (this.deadline === undefined) {
+			if (!this.size) return
+			this.overdue ??= new Set()
+			for (const message of this) this.overdue.add(message)
+			this.clear()
+			return
+		}
+
+		// Once the ordinary wait ends, only messages whose keys are being saved need this socket.
+		this.isDestroyed = true
+		for (const message of this) if (!message.hasUsedKey) this.delete(message)
+		if (this.overdue) {
+			for (const message of this.overdue) if (message.hasUsedKey) this.add(message)
+			this.overdue = undefined
+		}
+
+		const remaining = this.deadline - performance.now()
+		if (this.size && remaining > 0) return this.waitForMessages(remaining, this.finishDelivery)
+		this.finishDelivery()
 	}
 }
 
 /** Wait only for other sockets. A reconnect on the same socket keeps its own receive queue. */
 export const waitForDelivery = (creds: object, ev: object, connect: () => void) => {
-	const group = receivers.get(creds)
+	const group = receiverRefs(creds)
 	if (!group) return
-	const own = inboundByEmitter.get(ev)
-	if (own && group.size === 1) return
 	const waiting = new Set<InboundReceiver>()
 	for (const ref of group) {
 		const receiver = ref.deref()
-		if (!receiver) group.delete(ref)
-		else if (receiver !== own && receiver.hasPending()) waiting.add(receiver)
+		if (receiver && receiver.ev !== ev && receiver.hasPending()) waiting.add(receiver)
 	}
 
 	if (!waiting.size) return
