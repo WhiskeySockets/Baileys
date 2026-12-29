@@ -29,6 +29,28 @@ const isRawPair = (value: unknown): value is KeyPair => {
 }
 
 /**
+ * Bytes without the rest of the memory they were cut from. Node takes small Buffers out of blocks of 8 KB, and a block
+ * stays as long as one of them does.
+ */
+const ownBytes = (bytes: Uint8Array) => {
+	// Bun has no such blocks, and makes an object when it is asked for the buffer
+	if (!bytes.byteOffset && process.versions.bun) return bytes
+	if (bytes.buffer.byteLength < bytes.length * 2) return bytes
+	const copy = Buffer.allocUnsafeSlow(bytes.length)
+	copy.set(bytes)
+	return Buffer.isBuffer(bytes) ? copy : new Uint8Array(copy.buffer)
+}
+
+/** The same for a record: bytes, or an object with bytes in it, like the token of a contact */
+const withOwnBytes = (record: unknown) => {
+	if (record instanceof Uint8Array) return ownBytes(record)
+	const { token, hash } = (record ?? {}) as { token?: unknown; hash?: unknown }
+	if (token instanceof Uint8Array) return { ...(record as object), token: ownBytes(token) }
+	if (hash instanceof Uint8Array) return { ...(record as object), hash: ownBytes(hash) }
+	return record
+}
+
+/**
  * The cache in front of a key store. A login has hundreds of pre-keys, which as single entries take about ten times
  * the memory of their bytes, so it keeps those together in pages. Only this cache does that: the store
  * still has one record per key.
@@ -63,7 +85,7 @@ export class SignalKeyCache {
 		const id = toPreKeyId(key)
 		if (id === undefined || !isRawPair(value)) {
 			this.del(key)
-			this.records.set(key, value)
+			this.records.set(key, withOwnBytes(value))
 			return
 		}
 
