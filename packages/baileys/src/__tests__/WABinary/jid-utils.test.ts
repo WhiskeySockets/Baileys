@@ -70,7 +70,10 @@ describe('random addresses', () => {
 		const at = jid.indexOf('@')
 		if (at < 0) return undefined
 		const [userAgent, device] = jid.slice(0, at).split(':')
-		return { user: userAgent!.split('_')[0]!, device: device ? +device : undefined, server: jid.slice(at + 1) }
+		const [user, agent] = userAgent!.split('_')
+		const server = jid.slice(at + 1)
+		const domainType = { lid: 1, hosted: 128, 'hosted.lid': 129 }[server] ?? (agent ? parseInt(agent) : 0)
+		return { user: user!, device: device ? +device : undefined, server, domainType }
 	}
 
 	let seed = 1
@@ -79,7 +82,25 @@ describe('random addresses', () => {
 		return from[seed % from.length]!
 	}
 
-	const pieces = ['123', '15551234567', '1', '0', '', '@', ':', '_', ':7', '_1', '-', '.', '@@', 'é', '@lid', '@c.us']
+	const pieces = [
+		'123',
+		'15551234567',
+		'1',
+		'0',
+		'',
+		'@',
+		':',
+		'_',
+		':7',
+		'_1',
+		'_7a',
+		'-',
+		'.',
+		'@@',
+		'é',
+		'@lid',
+		'@c.us'
+	]
 	const servers = ['@s.whatsapp.net', '@c.us', '@lid', '@g.us', '@hosted', '@hosted.lid', '@newsletter', '@', '']
 	const address = () => pick(pieces) + pick(pieces) + pick(pieces) + pick(servers)
 
@@ -89,11 +110,12 @@ describe('random addresses', () => {
 			const other = address()
 			const parts = split(jid)
 			const decoded = jidDecode(jid)
-			expect([jid, decoded?.user, decoded?.device, decoded?.server]).toEqual([
+			expect([jid, decoded?.user, decoded?.device, decoded?.server, decoded?.domainType]).toEqual([
 				jid,
 				parts?.user,
 				parts?.device,
-				parts?.server
+				parts?.server,
+				parts?.domainType
 			])
 			const server = parts?.server === 'c.us' ? 's.whatsapp.net' : parts?.server
 			const normalized = parts ? jidEncode(parts.user, server as 'lid') : ''
