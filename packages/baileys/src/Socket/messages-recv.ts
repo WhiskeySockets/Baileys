@@ -2544,13 +2544,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					break
 				}
 
-				const pictureTarget =
-					jidNormalizedUser(pictureChange.attrs.jid) ||
-					jidNormalizedUser(node?.attrs?.from) ||
-					pictureChange.attrs.hash ||
-					''
+				const pictureJid = jidNormalizedUser(pictureChange.attrs.jid)
+				// A child with a hash and no jid names a side contact. `from` is only the sender,
+				// and the hash is not resolved here, so do not report the sender's picture as changed.
+				const hashOnly = !pictureJid && !!pictureChange.attrs.hash
+				const pictureTarget = pictureJid || jidNormalizedUser(node?.attrs?.from) || ''
 				// processNode only checked the sender; the target can be a different, ignored chat
-				if (!shouldIgnoreJid(pictureTarget)) {
+				if (!hashOnly && pictureTarget && !shouldIgnoreJid(pictureTarget)) {
 					ev.emit('contacts.update', [{ id: pictureTarget, imgUrl: setPicture ? 'changed' : 'removed' }])
 				}
 
