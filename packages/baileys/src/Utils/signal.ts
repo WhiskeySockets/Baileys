@@ -25,7 +25,8 @@ import {
 import type { DeviceListData, ParsedDeviceInfo, USyncQueryResultList } from '../WAUSync'
 import { Curve, generateSignalPubKey } from './crypto'
 import { encodeBigEndian } from './generics'
-import { takeHandshakeTurn } from './handshake-turns'
+import { takeHandshakeTurns } from './handshake-turns'
+import { joinSaves } from './joined-saves'
 
 /**
  * Builds the identity of an account's phone.
@@ -176,8 +177,8 @@ export const extractE2ESessionFromRetryReceipt = (receipt: BinaryNode) => {
  * @param onlyIfMissing - keeps a working session with the same identity key that was set up since the keys were asked for
  * @param withoutKeys - only for internal use. Devices to look out for: those that got usable keys are removed, and all
  * of them when a session can't be saved, as asking for the keys again wouldn't help
- * @param nextTurn - only for internal use. Runs before each device with the number of those left. When it throws, the
- * rest is skipped
+ * @param nextTurn - only for internal use. Runs before each batch with the number of devices left. If it throws,
+ * the rest is skipped
  * @throws the first error of a device, after the other devices are done. If a session can't be saved, the rest is
  * skipped and the error of the store is thrown
  */
@@ -186,7 +187,7 @@ export const parseAndInjectE2ESessions = async (
 	repository: SignalRepositoryWithLIDStore,
 	onlyIfMissing?: boolean,
 	withoutKeys?: Set<string>,
-	nextTurn: (left: number) => Promise<void> = takeHandshakeTurn
+	nextTurn?: (left: number) => Promise<void>
 ) => {
 	const extractKey = (key: BinaryNode) =>
 		key
@@ -210,9 +211,7 @@ export const parseAndInjectE2ESessions = async (
 		}
 	}
 
-	let left = nodes.length
-	for (const node of nodes) {
-		await nextTurn(left--)
+	const setUp = async (node: BinaryNode) => {
 		let bundle: Parameters<typeof repository.injectE2ESession>[0]
 		try {
 			bundle = {
@@ -227,21 +226,30 @@ export const parseAndInjectE2ESessions = async (
 			}
 		} catch (err) {
 			firstError ??= err
-			continue
+			return
 		}
 
 		try {
 			await repository.injectE2ESession(bundle)
 			withoutKeys?.delete(bundle.jid)
 		} catch (err) {
-			// Keys that can't be used are a SignalError. Anything else is the store, which already retried for a while
-			// and would do so again for each device
-			if (!isSignalError(err)) {
-				withoutKeys?.clear()
-				throw err
-			}
-
+			if (!isSignalError(err)) throw err
 			firstError ??= err
+		}
+	}
+
+	for (let done = 0; done < nodes.length; ) {
+		const turns = await takeHandshakeTurns(nodes.length - done, nextTurn)
+		const some = nodes.slice(done, done + turns)
+		done += turns
+		// each device has its own transaction, only their saves go together
+		const results = await joinSaves(() => Promise.allSettled(some.map(setUp)))
+		// Keys that can't be used are a SignalError. Anything else is the store, which already retried for a while
+		// and would do so again for each device
+		const failed = results.find(result => result.status === 'rejected')
+		if (failed) {
+			withoutKeys?.clear()
+			throw failed.reason
 		}
 	}
 

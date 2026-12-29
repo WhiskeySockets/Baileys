@@ -674,6 +674,8 @@ function signalStore(
 			keys.transactWith({ records: records.map(({ type, id }) => ({ type: STORE_TYPES[type], id })) }, work),
 		commit: (writes: SignalWrites) => {
 			const update: SignalDataSet = {}
+			// the order is up to the caller, see scopedSignalStore
+			if (writes.identities && Object.keys(writes)[0] === 'identities') update['identity-key'] = writes.identities
 			if (writes.sessions) {
 				update.session = writes.sessions as SignalDataSet['session']
 				for (const row of Object.values(writes.sessions)) {
@@ -817,14 +819,18 @@ function scopedSignalStore(base: SignalStore, scope: 'default' | 'status'): Sign
 				sessions[rowId(id)] = session
 			}
 
+			let isNew = !!writes.identities
 			for (const [id, identity] of Object.entries(writes.identities ?? {})) {
 				const previous = await base.loadIdentity(id)
+				if (previous) isNew = false
 				if (previous && !sameBytes(previous, identity) && !(siblingId(id) in sessions)) {
 					sessions[siblingId(id)] = null
 				}
 			}
 
-			return base.commit(Object.keys(sessions).length ? { ...writes, sessions } : writes)
+			const all = Object.keys(sessions).length ? { ...writes, sessions } : writes
+			// For a new contact the identity comes first, for one whose identity changed the session does
+			return base.commit(isNew ? { identities: writes.identities, ...all } : all)
 		}
 	}
 }

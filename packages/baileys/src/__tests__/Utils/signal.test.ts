@@ -97,14 +97,16 @@ describe('parseAndInjectE2ESessions', () => {
 	})
 
 	it.each([
-		['goes on after keys that cannot be used', new SignalError('INVALID_BUNDLE', 'bad signature'), 3, ['user1']],
-		['stops when a session cannot be saved', new Error('disk full'), 1, []]
+		['goes on after keys that cannot be used', new SignalError('INVALID_BUNDLE', 'bad signature'), 6, ['user1']],
+		['stops after the devices of one turn when a session cannot be saved', new Error('disk full'), 4, []]
 	])('%s', async (_, error, calls, withoutKeys) => {
+		// so that no other test has used some of the turns
+		await new Promise(resolve => setImmediate(resolve))
 		const injectE2ESession = jest
 			.fn<SignalRepositoryWithLIDStore['injectE2ESession']>()
 			.mockResolvedValue(undefined)
 			.mockRejectedValueOnce(error)
-		const users = ['user1', 'user2', 'user3'].map(user => `${user}@s.whatsapp.net`)
+		const users = Array.from({ length: 6 }, (_, i) => `user${i + 1}@s.whatsapp.net`)
 		const node: BinaryNode = {
 			tag: 'iq',
 			attrs: {},

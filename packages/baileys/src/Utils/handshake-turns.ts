@@ -73,3 +73,20 @@ export const endHandshakeTurns = (connection: object) => {
 		one.start()
 	}
 }
+
+/**
+ * Like {@link takeHandshakeTurn}, and takes the turns that are left in this pass as well when nobody waits for them.
+ *
+ * @param wanted - how many handshakes there are
+ * @param nextTurn - reserves the first turn and checks the connection before any more turns are taken
+ * @returns how many of them may start now, at least one
+ */
+export const takeHandshakeTurns = async (
+	wanted: number,
+	nextTurn: (left: number) => Promise<void> = takeHandshakeTurn
+) => {
+	await nextTurn(wanted)
+	const more = waiting.size ? 0 : Math.max(0, Math.min(wanted - 1, PER_PASS - started))
+	started += more
+	return 1 + more
+}

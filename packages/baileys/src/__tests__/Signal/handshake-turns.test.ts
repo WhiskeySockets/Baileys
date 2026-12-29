@@ -5,7 +5,8 @@ import type { SignalDataSet, SignalKeyStore } from '../../Types'
 import { addTransactionCapability, initAuthCreds } from '../../Utils/auth-utils'
 import { Curve } from '../../Utils/crypto'
 import { encodeBigEndian } from '../../Utils/generics'
-import { endHandshakeTurns, takeHandshakeTurn } from '../../Utils/handshake-turns'
+import { endHandshakeTurns, takeHandshakeTurn, takeHandshakeTurns } from '../../Utils/handshake-turns'
+import { canJoinSaves } from '../../Utils/joined-saves'
 import { parseAndInjectE2ESessions, xmppPreKey, xmppSignedPreKey } from '../../Utils/signal'
 import type { BinaryNode } from '../../WABinary'
 
@@ -16,12 +17,14 @@ const userOf = (i: number) => String(100000000000 + i)
 const makeAccount = (jid = `${userOf(1)}@lid`) => {
 	const rows = new Map<string, unknown>()
 	/** what every write waits for */
-	const disk = { write: async () => {} }
+	const disk: { write: (data: SignalDataSet) => Promise<void> } = { write: async () => {} }
+	const saves: SignalDataSet[] = []
 	const store = {
 		get: async (type: string, ids: string[]) =>
 			Object.fromEntries(ids.filter(id => rows.has(`${type}:${id}`)).map(id => [id, rows.get(`${type}:${id}`)])),
 		set: async (data: SignalDataSet) => {
-			await disk.write()
+			await disk.write(data)
+			saves.push(data)
 			for (const [type, entries] of Object.entries(data)) {
 				for (const [id, value] of Object.entries(entries)) {
 					if (value === null) rows.delete(`${type}:${id}`)
@@ -31,8 +34,8 @@ const makeAccount = (jid = `${userOf(1)}@lid`) => {
 		}
 	} as unknown as SignalKeyStore
 	const creds = initAuthCreds()
-	const keys = addTransactionCapability(store, logger, { maxCommitRetries: 1, delayBetweenTriesMs: 0 })
-	return { jid, creds, keys, rows, disk, repository: makeLibSignalRepository({ creds, keys }, logger) }
+	const keys = addTransactionCapability(canJoinSaves(store), logger, { maxCommitRetries: 1, delayBetweenTriesMs: 0 })
+	return { jid, creds, keys, rows, disk, saves, repository: makeLibSignalRepository({ creds, keys }, logger) }
 }
 
 type Account = ReturnType<typeof makeAccount>
@@ -52,12 +55,14 @@ const strangers = (count: number, offset = 1_000): BinaryNode[] =>
 			]
 		}
 	})
-const setUp = (account: Account, users: BinaryNode[]) =>
+const setUp = (account: Account, users: BinaryNode[], withoutKeys?: Set<string>) =>
 	parseAndInjectE2ESessions(
 		{ tag: 'iq', attrs: {}, content: [{ tag: 'list', attrs: {}, content: users }] },
 		account.repository,
-		true
+		true,
+		withoutKeys
 	)
+const jidsOf = (users: BinaryNode[]) => users.map(({ attrs }) => attrs.jid!)
 const sessionsOf = ({ rows }: Account) => [...rows.keys()].filter(key => key.startsWith('session:')).length
 
 /** counts how often the event loop went on while `work` ran */
@@ -173,6 +178,44 @@ describe('setting up many sessions at once', () => {
 		expect(order).toEqual(['mine', 'mine', 'other'])
 	})
 
+	it('counts the first turn of each batch once and shares the remaining turns', async () => {
+		await pass()
+		const batches = await Promise.all([takeHandshakeTurns(8), takeHandshakeTurns(8)])
+		expect(batches).toEqual([3, 1])
+		expect(await takeHandshakeTurns(8)).toBe(4)
+	})
+
+	it('stops before saving the next batch when its connection ends while waiting', async () => {
+		const me = makeAccount()
+		const connection = {}
+		const remaining: number[] = []
+		const users = strangers(9)
+		const nextTurn = async (left: number) => {
+			remaining.push(left)
+			const turn = takeHandshakeTurn(left, connection)
+			if (remaining.length === 2) {
+				endHandshakeTurns(connection)
+				await turn
+				throw new Error('Connection Closed')
+			}
+
+			await turn
+		}
+
+		await pass()
+		const setup = parseAndInjectE2ESessions(
+			{ tag: 'iq', attrs: {}, content: [{ tag: 'list', attrs: {}, content: users }] },
+			me.repository,
+			true,
+			undefined,
+			nextTurn
+		)
+		await expect(setup).rejects.toThrow('Connection Closed')
+		expect(remaining).toEqual([9, 5])
+		expect(sessionsOf(me)).toBe(4)
+		expect(me.saves).toHaveLength(1)
+	})
+
 	it('does not hold up chats that have a session already', async () => {
 		const me = makeAccount()
 		await setUp(me, strangers(1, 5_000))
@@ -234,5 +277,80 @@ describe('setting up many sessions at once', () => {
 		} finally {
 			jest.useRealTimers()
 		}
+	})
+
+	it('saves the sessions of a few devices together, each with its identity', async () => {
+		const me = makeAccount()
+		const members = strangers(40)
+		await pass()
+		await setUp(me, members)
+		expect(sessionsOf(me)).toBe(40)
+		// all could be read after any of the saves, if the process ended there
+		for (const { session, 'identity-key': identities } of me.saves) {
+			expect(Object.keys(session!)).toEqual(Object.keys(identities!))
+			expect(Object.keys(session!).length).toBeLessThanOrEqual(4)
+		}
+
+		expect(me.saves.length).toBeLessThanOrEqual(12)
+	})
+
+	it('writes the identity of a new contact first, and the session first when an identity changed', async () => {
+		const me = makeAccount()
+		await setUp(me, strangers(1))
+		// the same address with other keys
+		await setUp(me, strangers(1))
+		expect(me.saves.map(save => Object.keys(save))).toEqual([
+			['identity-key', 'session'],
+			['session', 'identity-key']
+		])
+	})
+
+	it('goes on with the others when the keys of one device cannot be used', async () => {
+		const me = makeAccount()
+		const members = strangers(12)
+		const refused = members[5]!
+		const [other] = strangers(1, 9_000)
+		// signed by someone else
+		const content = refused.content as BinaryNode[]
+		content[1] = (other!.content as BinaryNode[])[1]!
+		const withoutKeys = new Set(jidsOf(members))
+		await expect(setUp(me, members, withoutKeys)).rejects.toThrow(/signature/i)
+		expect(sessionsOf(me)).toBe(11)
+		expect([...withoutKeys]).toEqual([refused.attrs.jid])
+	})
+
+	it('goes on with the others when the keys of one device are incomplete', async () => {
+		const me = makeAccount()
+		const members = strangers(12)
+		;(members[5]!.content as BinaryNode[]).splice(1, 1)
+		const withoutKeys = new Set(jidsOf(members))
+		await expect(setUp(me, members, withoutKeys)).rejects.toThrow()
+		expect(sessionsOf(me)).toBe(11)
+		expect([...withoutKeys]).toEqual([members[5]!.attrs.jid])
+	})
+
+	it('keeps what could be saved and stops when a session cannot be saved', async () => {
+		const me = makeAccount()
+		const members = strangers(40)
+		const refused = me.repository.jidToSignalProtocolAddress(members[5]!.attrs.jid!)
+		me.disk.write = async data => {
+			if (refused in (data.session ?? {})) throw new Error('disk full')
+		}
+
+		const withoutKeys = new Set(jidsOf(members))
+		await expect(setUp(me, members, withoutKeys)).rejects.toThrow('disk full')
+		expect(me.rows.has(`session:${refused}`)).toBe(false)
+		expect(me.rows.has(`identity-key:${refused}`)).toBe(false)
+		expect(sessionsOf(me)).toBeGreaterThanOrEqual(5)
+		expect(sessionsOf(me)).toBeLessThan(9)
+		expect(withoutKeys.size).toBe(0)
+	})
+
+	it('sets up one session with a device that is there twice', async () => {
+		const me = makeAccount()
+		const [member] = strangers(1)
+		await setUp(me, [member!, member!, member!])
+		expect(sessionsOf(me)).toBe(1)
+		expect(me.saves).toHaveLength(1)
 	})
 })
