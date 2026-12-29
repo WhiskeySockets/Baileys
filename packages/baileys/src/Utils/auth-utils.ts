@@ -593,8 +593,15 @@ export const addTransactionCapability = (
 				const fetched = await locks().withLock({ namespace: '__type__', id: type }, () => readStore(type, missing))
 
 				// Update cache
-				ctx.cache[type] = ctx.cache[type] || ({} as any)
-				Object.assign(ctx.cache[type]!, fetched)
+				const cache: { [id: string]: unknown } = (ctx.cache[type] ??= {})
+				if (type === 'pre-key' && ctx.mutations['pre-key']) {
+					// An overlapping set may have consumed or replaced the key while the store was reading it.
+					for (const id of missing) {
+						if (!(id in ctx.mutations['pre-key']) && id in fetched) cache[id] = fetched[id]
+					}
+				} else {
+					Object.assign(cache, fetched)
+				}
 			}
 
 			// Return requested ids from cache
@@ -694,7 +701,8 @@ export const addTransactionCapability = (
 
 				// Special handling for pre-keys
 				if (key === 'pre-key') {
-					await preKeyManager.processOperations(data, key, ctx.cache, ctx.mutations, true)
+					await preKeyManager.processOperations(data, key, ctx.cache, ctx.mutations, true, ctx)
+					if (ctx.sealed) return
 				} else {
 					// Normal key types
 					Object.assign(ctx.cache[key]!, data[key])

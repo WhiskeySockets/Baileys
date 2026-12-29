@@ -109,3 +109,51 @@ describe('PreKeyManager — in-transaction deletions', () => {
 		expect(mutations['pre-key']).toEqual({ '10': null })
 	})
 })
+
+describe('overlapping pre-key operations', () => {
+	const setup = async () => {
+		const { store, data, getCalls } = makeMemoryStore()
+		await store.set({ 'pre-key': { '42': dummyKeyPair(1) } })
+		let release!: () => void
+		const held = new Promise<void>(resolve => (release = resolve))
+		let started!: () => void
+		const reading = new Promise<void>(resolve => (started = resolve))
+		const get = store.get
+		store.get = async (type, ids) => {
+			const snapshot = await get(type, ids)
+			if (getCalls.length === 1) {
+				started()
+				await held
+			}
+
+			return snapshot
+		}
+
+		const keys = addTransactionCapability(store, silentLogger(), { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
+		return { keys, data, reading, release }
+	}
+
+	it('keeps the replacement written while a delete was looking up the old key', async () => {
+		const { keys, data, reading, release } = await setup()
+		await keys.transaction(async () => {
+			const deleting = keys.set({ 'pre-key': { '42': null } })
+			await reading
+			await keys.set({ 'pre-key': { '42': dummyKeyPair(5) } })
+			release()
+			await deleting
+		}, 'replace')
+		expect(data['pre-key']?.['42']).toEqual(dummyKeyPair(5))
+	})
+
+	it('keeps a deletion when a read of the old key finishes later', async () => {
+		const { keys, reading, release } = await setup()
+		await keys.transaction(async () => {
+			const lookup = keys.get('pre-key', ['42'])
+			await reading
+			await keys.set({ 'pre-key': { '42': null } })
+			release()
+			await lookup
+			expect(await keys.get('pre-key', ['42'])).toEqual({})
+		}, 'delete')
+	})
+})

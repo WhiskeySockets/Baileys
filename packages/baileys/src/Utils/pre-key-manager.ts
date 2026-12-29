@@ -27,7 +27,8 @@ export class PreKeyManager {
 		keyType: T,
 		transactionCache: SignalDataSet,
 		mutations: SignalDataSet,
-		isInTransaction: boolean
+		isInTransaction: boolean,
+		transaction?: { sealed: boolean }
 	): Promise<void> {
 		type Bucket = { [id: string]: SignalDataTypeMap[T] | null }
 
@@ -64,7 +65,7 @@ export class PreKeyManager {
 		}
 
 		if (deletions.length > 0) {
-			await this.processDeletions(keyType, deletions, transactionCache, mutations, isInTransaction)
+			await this.processDeletions(keyType, deletions, transactionCache, mutations, isInTransaction, transaction)
 		}
 	}
 
@@ -96,7 +97,8 @@ export class PreKeyManager {
 		ids: string[],
 		transactionCache: SignalDataSet,
 		mutations: SignalDataSet,
-		isInTransaction: boolean
+		isInTransaction: boolean,
+		transaction?: { sealed: boolean }
 	): Promise<void> {
 		type Bucket = { [id: string]: SignalDataTypeMap[T] | null }
 		const cacheBucket = transactionCache[keyType] as Bucket | undefined
@@ -107,27 +109,27 @@ export class PreKeyManager {
 			// keys that were not read earlier in this transaction.
 			const uncachedIds: string[] = []
 			for (const keyId of ids) {
-				if (cacheBucket && Object.prototype.hasOwnProperty.call(cacheBucket, keyId)) {
-					if (cacheBucket[keyId]) {
-						cacheBucket[keyId] = null
-						if (mutationsBucket) mutationsBucket[keyId] = null
-					} else {
-						this.logger.warn({ keyType, keyId }, 'skipping deletion of non-existent record (in transaction)')
-					}
-				} else {
+				if (!cacheBucket || !Object.prototype.hasOwnProperty.call(cacheBucket, keyId)) {
 					uncachedIds.push(keyId)
+				} else if (cacheBucket[keyId]) {
+					cacheBucket[keyId] = null
+					if (mutationsBucket) mutationsBucket[keyId] = null
+				} else {
+					this.logger.warn({ keyType, keyId }, 'skipping deletion of non-existent record (in transaction)')
 				}
 			}
 
-			if (uncachedIds.length > 0) {
-				const existingKeys = await this.store.get(keyType, uncachedIds)
-				for (const keyId of uncachedIds) {
-					if (existingKeys[keyId]) {
-						if (cacheBucket) cacheBucket[keyId] = null
-						if (mutationsBucket) mutationsBucket[keyId] = null
-					} else {
-						this.logger.warn({ keyType, keyId }, 'skipping deletion of non-existent record (in transaction)')
-					}
+			if (!uncachedIds.length) return
+			const existingKeys = await this.store.get(keyType, uncachedIds)
+			if (transaction?.sealed) return
+			for (const keyId of uncachedIds) {
+				// A later set in this transaction takes precedence over the snapshot from the store.
+				if (mutationsBucket && keyId in mutationsBucket) continue
+				if (existingKeys[keyId]) {
+					if (cacheBucket) cacheBucket[keyId] = null
+					if (mutationsBucket) mutationsBucket[keyId] = null
+				} else {
+					this.logger.warn({ keyType, keyId }, 'skipping deletion of non-existent record (in transaction)')
 				}
 			}
 		} else {
