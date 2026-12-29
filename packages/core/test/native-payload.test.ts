@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, jest } from "@jest/globals";
+import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import nodeCrypto from "node:crypto";
 import { createRequire } from "node:module";
 import type { SignalSnapshot } from "../dist/index.js";
@@ -154,6 +154,60 @@ describe("Signal CBC provider", () => {
     const { open } = await seal(input);
     expect(Buffer.from((await open()).plaintext)).toEqual(input);
     for (const spy of spies) expect(spy).toHaveBeenCalled();
+  });
+});
+
+describe("Signal key agreement", () => {
+  // Bun opens a first message with the runtime's X25519.
+  beforeEach(() => {
+    runtime.Bun = {};
+  });
+
+  it.each([...notBytes, ["too few bytes", Buffer.alloc(31)] as const])(
+    "falls back to WASM when the runtime returns %s",
+    async (_, value) => {
+      const input = Buffer.from("first message");
+      const agree = jest.spyOn(nodeCrypto, "diffieHellman").mockReturnValue(value as never);
+      const { open } = await seal(input);
+      expect(Buffer.from((await open()).plaintext)).toEqual(input);
+      expect(agree).toHaveBeenCalled();
+    },
+  );
+
+  it.each(["createPrivateKey", "createPublicKey", "diffieHellman"] as const)(
+    "falls back to WASM when the runtime has no %s",
+    async (name) => {
+      const original = nodeCrypto[name];
+      Object.assign(nodeCrypto, { [name]: undefined });
+      try {
+        const input = Buffer.from("first message");
+        const { open } = await seal(input);
+        expect(Buffer.from((await open()).plaintext)).toEqual(input);
+      } finally {
+        Object.assign(nodeCrypto, { [name]: original });
+      }
+    },
+  );
+
+  it("falls back to WASM when an exported public key is not bytes", async () => {
+    const createPublicKey = nodeCrypto.createPublicKey;
+    const spy = jest.spyOn(nodeCrypto, "createPublicKey").mockImplementation(((input: never) => {
+      const key = createPublicKey(input);
+      return Object.defineProperty(key, "export", { value: () => undefined });
+    }) as typeof createPublicKey);
+    const input = Buffer.from("first message");
+    const { open } = await seal(input);
+    expect(Buffer.from((await open()).plaintext)).toEqual(input);
+    expect(spy).toHaveBeenCalled();
+  });
+
+  it("stays in WASM on Node", async () => {
+    delete runtime.Bun;
+    const agree = jest.spyOn(nodeCrypto, "diffieHellman");
+    const input = Buffer.from("first message");
+    const { open } = await seal(input);
+    expect(Buffer.from((await open()).plaintext)).toEqual(input);
+    expect(agree).not.toHaveBeenCalled();
   });
 });
 
