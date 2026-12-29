@@ -87,7 +87,12 @@ import {
 	isGroupHistoryReceiver,
 	processGroupHistoryBundle
 } from '../Utils/group-history'
-import { destroyedEmitters, type InboundDecryption, inboundMigrations } from '../Utils/inbound-decryption'
+import {
+	type InboundDecryption,
+	inboundMigrations,
+	type InboundReceiver,
+	registerReceiver
+} from '../Utils/inbound-decryption'
 import { getBizNodeForMessage } from '../Utils/interactive-messages'
 import { LiveMap } from '../Utils/live-map'
 import { makeLockManager } from '../Utils/lock-manager'
@@ -3434,7 +3439,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	/** from the end of a connection until the next one is open */
 	let isConnectionOver = false
 	/** messages that are being processed, and must reach the app before the connection counts as closed */
-	const openMessages = new Set<symbol>()
+	type OpenMessage = Pick<InboundDecryption, 'hasUsedKey'>
+	const openMessages = new Set<OpenMessage>()
+	// A disconnect can leave work on a reusable socket. Only destruction waits for it again.
+	let overdue: Set<OpenMessage> | undefined
+	let isDestroyed = false
 	let onMessagesDone: (() => void) | undefined
 	/** settles when the connection ends: whether the server sends again what was not answered. Unset before the first one. */
 	let isSentAgain: Promise<boolean> | undefined
@@ -3466,6 +3475,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		node: BinaryNode,
 		chat: string | null | undefined,
 		arrival: ReturnType<typeof getArrival>,
+		message: OpenMessage,
 		work: (release: () => void) => Promise<void>
 	) =>
 		messageMutex.mutex(chat ?? '__no-chat__', async () => {
@@ -3476,9 +3486,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				return
 			}
 
-			const message = Symbol()
 			const release = () => {
-				if (openMessages.delete(message) && !openMessages.size) onMessagesDone?.()
+				if (!openMessages.delete(message)) overdue?.delete(message)
+				else if (!openMessages.size) onMessagesDone?.()
+				if (receiver.waiters && !receiver.hasPending()) releaseReplacements()
 			}
 
 			openMessages.add(message)
@@ -3489,23 +3500,66 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 		})
 
-	/** Waits until the messages that are being processed have reached the app */
-	const finishOpenMessages = () =>
+	const waitForMessages = (timeout: number, done: () => void | Promise<void>) =>
 		new Promise<void>(resolve => {
-			const timer = setTimeout(() => {
-				logger.warn({ messages: openMessages.size }, 'messages took too long to finish before the connection closed')
-				// they go on, but the next connection must not wait for them again
-				openMessages.clear()
-				finish()
-			}, MAX_OPEN_MESSAGE_WAIT_MS)
 			const finish = () => {
 				clearTimeout(timer)
 				onMessagesDone = undefined
-				resolve()
+				resolve(done())
 			}
 
+			const timer = setTimeout(finish, timeout)
 			onMessagesDone = finish
 		})
+
+	const releaseReplacements = () => {
+		const { waiters } = receiver
+		if (!waiters?.size) return
+		receiver.waiters = undefined
+		flushEvents(ev, logger)
+		for (const done of waiters) done(receiver)
+	}
+
+	const finishDelivery = () => {
+		if (openMessages.size) {
+			logger.warn({ messages: openMessages.size }, 'message keys were still being saved at socket destruction')
+			openMessages.clear()
+		}
+
+		receiver.saved?.()
+		releaseReplacements()
+		unregisterReceiver()
+	}
+
+	const receiver: InboundReceiver = {
+		hasPending: () => !!(openMessages.size || overdue?.size || (receiver.deadline !== undefined && ev.isBuffering())),
+		finish: () => {
+			if (openMessages.size) {
+				logger.warn({ messages: openMessages.size }, 'messages took too long to finish before the connection closed')
+			}
+
+			if (receiver.deadline === undefined) {
+				if (!openMessages.size) return
+				overdue ??= new Set()
+				for (const message of openMessages) overdue.add(message)
+				openMessages.clear()
+				return
+			}
+
+			// Once the ordinary wait ends, only messages whose keys are being saved need this socket.
+			isDestroyed = true
+			for (const message of openMessages) if (!message.hasUsedKey) openMessages.delete(message)
+			if (overdue) {
+				for (const message of overdue) if (message.hasUsedKey) openMessages.add(message)
+				overdue = undefined
+			}
+
+			const remaining = receiver.deadline - Date.now()
+			if (openMessages.size && remaining > 0) return waitForMessages(remaining, finishDelivery)
+			finishDelivery()
+		}
+	}
+	const unregisterReceiver = registerReceiver(authState.creds, ev, receiver)
 
 	/**
 	 * Sends the delivery receipt for a decrypted message. A failure never stops the message from being emitted:
@@ -3578,7 +3632,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 
 			const { fullMessage: msg, author } = decoded
-			await processMessageInTurn(node, msg.key.remoteJid, arrival, async () => {
+			await processMessageInTurn(node, msg.key.remoteJid, arrival, {}, async () => {
 				const result = await decryptMessageAddon(
 					{
 						key: msg.key,
@@ -3702,7 +3756,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		// a retry receipt, or the ack in its place, belongs to the connection that delivered the message
 		const connection = offlineConnections.get(node) ?? endedConnections
 		const inbound: InboundDecryption = {
-			isLeftToNextSocket: () => destroyedEmitters.has(ev) && connection > loggedOutConnection
+			isLeftToNextSocket: () => isDestroyed && connection > loggedOutConnection
 		}
 		const handled = handledMessages.get(connection) ?? { open: 0, stopped: 0 }
 		handledMessages.set(connection, handled)
@@ -3768,7 +3822,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			// messages decrypt in parallel. Same-chat messages still
 			// serialize so the per-chat history append, receipt projection,
 			// and signal-layer state stay consistent.
-			await processMessageInTurn(node, msg.key?.remoteJid, arrival, async release => {
+			await processMessageInTurn(node, msg.key?.remoteJid, arrival, inbound, async release => {
 				await decrypt()
 
 				if (
@@ -4509,7 +4563,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		sendActiveReceipts = false
 		passkeyRequiredNotified = false
 		lastReachoutTimelockRefreshTs = undefined
-		if (openMessages.size) return finishOpenMessages()
+		if (!openMessages.size) return receiver.finish()
+		const remaining = receiver.deadline === undefined ? MAX_OPEN_MESSAGE_WAIT_MS : receiver.deadline - Date.now()
+		if (remaining <= 0) return receiver.finish()
+		return waitForMessages(Math.min(remaining, MAX_OPEN_MESSAGE_WAIT_MS), receiver.finish)
 	})
 
 	async function pruneExpiredTcTokens() {

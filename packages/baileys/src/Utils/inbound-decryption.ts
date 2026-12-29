@@ -16,8 +16,76 @@ export const inboundDecryptions = new WeakMap<object, InboundDecryption>()
 /** Only the built-in migration accepts the message's lifetime. Keep calls to custom repositories unchanged. */
 export const inboundMigrations = new WeakSet<object>()
 
-/** Event emitters of destroyed sockets, which nobody listens to. */
-export const destroyedEmitters = new WeakSet<object>()
+/** Total grace period for a message whose key has been consumed, including transport shutdown. */
+export const MAX_USED_MESSAGE_WAIT_MS = 60_000
+
+export type InboundReceiver = {
+	hasPending: () => boolean
+	deadline?: number
+	saved?: () => void
+	finish: () => Promise<void> | void
+	waiters?: Set<(receiver: InboundReceiver) => void>
+}
+
+export const inboundByEmitter = new WeakMap<object, InboundReceiver>()
+
+// A replacement can start even before end() is called. Keeping credentials must not keep sockets alive.
+const receivers = new WeakMap<object, Set<WeakRef<InboundReceiver>>>()
+
+export const registerReceiver = (creds: object, ev: object, receiver: InboundReceiver) => {
+	let group = receivers.get(creds)
+	if (!group) {
+		group = new Set()
+		receivers.set(creds, group)
+	}
+
+	const ref = new WeakRef(receiver)
+	group.add(ref)
+	inboundByEmitter.set(ev, receiver)
+	return () => {
+		group.delete(ref)
+		if (!group.size) receivers.delete(creds)
+		inboundByEmitter.delete(ev)
+	}
+}
+
+/** Wait only for other sockets. A reconnect on the same socket keeps its own receive queue. */
+export const waitForDelivery = (creds: object, ev: object, connect: () => void) => {
+	const group = receivers.get(creds)
+	if (!group) return
+	const own = inboundByEmitter.get(ev)
+	if (own && group.size === 1) return
+	const waiting = new Set<InboundReceiver>()
+	for (const ref of group) {
+		const receiver = ref.deref()
+		if (!receiver) group.delete(ref)
+		else if (receiver !== own && receiver.hasPending()) waiting.add(receiver)
+	}
+
+	if (!waiting.size) return
+	const cancel = () => {
+		clearTimeout(timer)
+		for (const receiver of waiting) receiver.waiters?.delete(done)
+		waiting.clear()
+	}
+
+	const resume = () => {
+		cancel()
+		connect()
+	}
+
+	const done = (receiver: InboundReceiver) => {
+		if (waiting.delete(receiver) && !waiting.size) resume()
+	}
+
+	const timer = setTimeout(resume, MAX_USED_MESSAGE_WAIT_MS)
+	for (const receiver of waiting) {
+		receiver.waiters ??= new Set()
+		receiver.waiters.add(done)
+	}
+
+	return cancel
+}
 
 /**
  * The store for one received message, which stops its decryption when the socket is destroyed. A read may have waited
