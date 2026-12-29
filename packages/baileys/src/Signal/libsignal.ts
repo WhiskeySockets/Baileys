@@ -52,7 +52,12 @@ import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
 import { sealedTransaction } from '../Utils/async-context'
 import { generateSignalPubKey } from '../Utils/crypto'
 import { MISSING_KEYS_ERROR_TEXT } from '../Utils/decode-wa-message'
-import { inboundDecryptions, stopWhenDestroyed } from '../Utils/inbound-decryption'
+import {
+	type InboundDecryption,
+	inboundDecryptions,
+	inboundMigrations,
+	stopWhenDestroyed
+} from '../Utils/inbound-decryption'
 import type { ILogger } from '../Utils/logger'
 import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser, jidDecode, jidEncode, WAJIDDomains } from '../WABinary'
 import { LIDMappingStore } from './lid-mapping'
@@ -553,7 +558,8 @@ export function makeLibSignalRepository(
 
 		async migrateSession(
 			fromJid: string,
-			toJid: string
+			toJid: string,
+			inbound?: InboundDecryption
 		): Promise<{ migrated: number; skipped: number; total: number }> {
 			if (!fromJid || (!isLidUser(toJid) && !isHostedLidUser(toJid))) return { migrated: 0, skipped: 0, total: 0 }
 			if (!isPnUser(fromJid) && !isHostedPnUser(fromJid)) return { migrated: 0, skipped: 0, total: 1 }
@@ -597,6 +603,12 @@ export function makeLibSignalRepository(
 			records.push({ type: 'device-list', id: pn.user })
 			return parsedKeys.transactWith({ records }, async () => {
 				const sessions = await parsedKeys.get('session', sessionIds)
+				// A new socket may already have advanced the LID session while this read was pending.
+				if (inbound?.isLeftToNextSocket()) {
+					inbound.isStopped = true
+					return { migrated: 0, skipped: 0, total: 0 }
+				}
+
 				const updates: SignalDataSet['session'] = {}
 				// Counted per device, so a chat and a status row of one device count once.
 				const seenDevices = new Set<string>()
@@ -627,6 +639,7 @@ export function makeLibSignalRepository(
 		}
 	}
 
+	inboundMigrations.add(repository.migrateSession)
 	return repository
 }
 
