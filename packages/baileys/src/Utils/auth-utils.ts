@@ -326,7 +326,9 @@ const sharedTxStorage = new AsyncLocalStorage<Map<object, TransactionContext>>()
 export const addTransactionCapability = (
 	state: SignalKeyStore,
 	logger: ILogger,
-	{ maxCommitRetries, delayBetweenTriesMs }: TransactionCapabilityOptions
+	{ maxCommitRetries, delayBetweenTriesMs }: TransactionCapabilityOptions,
+	/** called after each try to save, as a failed one can have saved some of it */
+	onSave?: (data: SignalDataSet) => void
 ): SignalKeyStoreWithRecordTransaction => {
 	// key into the shared transaction storage; contexts of other stores stay invisible here
 	const owner = {}
@@ -363,7 +365,7 @@ export const addTransactionCapability = (
 
 		for (let attempt = 0; attempt < maxCommitRetries; attempt++) {
 			try {
-				await watch('set', Object.keys(mutations), state.set(mutations))
+				await watch('set', Object.keys(mutations), state.set(mutations)).finally(() => onSave?.(mutations))
 				logger.trace({ mutationCount: Object.keys(mutations).length }, 'committed transaction')
 				return
 			} catch (error) {
@@ -465,7 +467,7 @@ export const addTransactionCapability = (
 					}
 
 					if (hasAny) {
-						await watch('set', Object.keys(data), state.set(data))
+						await watch('set', Object.keys(data), state.set(data)).finally(() => onSave?.(data))
 					}
 				})
 				return

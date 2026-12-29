@@ -58,6 +58,7 @@ import {
 import { LiveMap } from '../Utils/live-map'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
+import { forgetMovesAfterSave } from '../Utils/moved-contacts'
 import { makePreKeyDigestCheck, reserveRepairPreKeyIds } from '../Utils/prekey-digest'
 import {
 	assertNodeErrorFree,
@@ -763,7 +764,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 	const { creds } = authState
 	// add transaction capability
-	const keys = addTransactionCapability(authState.keys, logger, transactionOpts)
+	const keys = addTransactionCapability(authState.keys, logger, transactionOpts, data => forgetMovesAfterSave(ev, data))
 	// tells the pairs the store reports as saved from the ones others emit, which still have to be saved
 	const savedLidMappings = new WeakSet<LIDMapping>()
 	const onLidMappingUpdate = (mapping: LIDMapping) => {

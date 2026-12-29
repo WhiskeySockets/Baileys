@@ -87,6 +87,7 @@ import { getBizNodeForMessage } from '../Utils/interactive-messages'
 import { makeLockManager } from '../Utils/lock-manager'
 import { makeKeyedMutex } from '../Utils/make-mutex'
 import type { RetryReason } from '../Utils/message-retry-manager'
+import { movedContactsOf } from '../Utils/moved-contacts'
 import { makeOfflineNodeProcessor, type MessageType } from '../Utils/offline-node-processor'
 import {
 	cancelledScheduledMessageCacheKey,
@@ -131,7 +132,8 @@ import {
 	isPnUser,
 	jidDecode,
 	jidNormalizedUser,
-	S_WHATSAPP_NET
+	S_WHATSAPP_NET,
+	transferDevice
 } from '../WABinary'
 import { deviceCacheKey, matchesDeviceRoster } from './device-cache'
 import { addLIDMapping, collectGroupMetadataLidMappings, extractGroupMetadata, isLidJid, isPnJid } from './groups'
@@ -1659,8 +1661,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	/** Tells slow work that its connection is gone, even if the socket has connected again since */
 	let endedConnections = 0
+	const movedContacts = movedContactsOf(ev)
 	registerConnectionEndHandler(() => {
 		endedConnections += 1
+		movedContacts.clear()
 	})
 	/** the connection that delivered a message which waits in the offline queue, for its retry receipt */
 	const offlineConnections = new WeakMap<BinaryNode, number>()
@@ -1997,6 +2001,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				onIdentityChange: async (jid, { lid, offline }) => {
 					// WAWebIdentityChangeApi.clearDeviceRecordForIdentityChange: a new identity removes the user's companions
 					const jids = lid ? [jid, lid] : [jid]
+					for (const user of await groupSenderKeys.resolveUsers(jids)) movedContacts.delete(jidDecode(user)!.user)
 					try {
 						if (offline) {
 							// WAWebHandleIdentityChange: deleteRemoteInfo. The next send fetches the new identity's session
@@ -3595,20 +3600,26 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					// the incoming side is the correct idempotency guard.
 					// Store after migrating: a mapping stored first would make
 					// a redelivery skip a migration that was interrupted.
-					if (isLidUser(alt) || isHostedLidUser(alt)) {
-						const existingPn = await signalRepository.lidMapping.getPNForLID(alt)
-						if (existingPn !== primaryJid) {
-							await signalRepository.migrateSession(primaryJid, alt)
-							await signalRepository.lidMapping.storeLIDPNMappings([{ lid: alt, pn: primaryJid }])
-						}
-					} else {
-						// a USync lookup would store the mapping itself, and the session would never move
-						const existingLid = await signalRepository.lidMapping.getLIDForPN(alt, { useUSync: false })
-						if (existingLid !== primaryJid) {
-							await signalRepository.migrateSession(alt, primaryJid)
-							await signalRepository.lidMapping.storeLIDPNMappings([{ lid: primaryJid, pn: alt }])
-						}
+					const isLid = isLidUser(alt) || isHostedLidUser(alt)
+					const [pn, lid] = isLid ? [primaryJid, alt] : [alt, primaryJid]
+					const known = isLid
+						? await signalRepository.lidMapping.getPNForLID(alt)
+						: // a USync lookup would store the mapping itself, and the session would never move
+							await signalRepository.lidMapping.getLIDForPN(alt, { useUSync: false })
+					if (known === primaryJid) return
+					// The saved pair names no device, so a linked device gets here with each message. One move per
+					// connection is enough while the session that this message needs, which decrypting reads anyway, is there.
+					const [user, contactLid] = [jidDecode(pn)?.user ?? '', jidNormalizedUser(lid)]
+					if (areJidsSameUser(known ?? undefined, primaryJid) && movedContacts.get(user) === contactLid) {
+						const scope = getStatusSessionScope(node, statusSessionMode)
+						if ((await signalRepository.validateSession(transferDevice(primaryJid, lid), scope)).exists) return
 					}
+
+					movedContacts.set(user, '')
+					await signalRepository.migrateSession(pn, lid)
+					await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }])
+					// a save in the meantime has removed the contact, and can need another move
+					if (movedContacts.has(user)) movedContacts.set(user, contactLid)
 				})
 			}
 
