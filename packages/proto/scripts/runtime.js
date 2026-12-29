@@ -521,10 +521,14 @@ function _encField(f, v, depth) {
 	} else _encValue(tc, f.tag, v, f, depth);
 }
 
+const _emptyFields = [];
+
 // The fields `m` has as own properties, enumerable or not, in field-number order. Going by the keys of the message instead of
 // by the fields of its type matters for types like Message, where one of more than a hundred is set.
 function _fieldsOf(m, byName) {
-	const keys = Object.getOwnPropertyNames(m), found = [];
+	const keys = Object.getOwnPropertyNames(m);
+	if (keys.length === 0) return _emptyFields;
+	const found = [];
 	let last = -1, sorted = true;
 	for (let i = 0; i < keys.length; i++) {
 		const f = byName[keys[i]];
@@ -883,7 +887,7 @@ function _encodeWith(codec, m, w, depth) {
 	if (depth > $util.recursionLimit) throw Error("max depth exceeded");
 	// Without fields, protobufjs takes anything here, null included.
 	if (codec.ordered.length === 0) return w;
-	for (const f of codec.isPlain(m) ? _fieldsOf(m, codec.byName) : codec.ordered) {
+	for (const f of m instanceof codec.Message && codec.isPlain(m) ? _fieldsOf(m, codec.byName) : codec.ordered) {
 		const { name, tc, tag, flags } = f, v = m[name];
 		if (v == null || !(flags & REPEATED || hasOwn.call(m, name))) continue;
 		if (flags & PACKED) {
@@ -1316,6 +1320,12 @@ function _buildCodec(Message, fullName, parsed, oneofs) {
 	const defaults = ordered.filter(f => !(f.flags & (REPEATED | OPTIONAL | ONEOF) || f.tc === 17));
 
 	const containers = fields.filter(f => f.flags & REPEATED || f.tc === 17);
+	const New = containers.length === 0
+		? function () {}
+		: function () {
+			for (let i = 0; i < containers.length; i++) this[containers[i].name] = containers[i].tc === 17 ? {} : [];
+		};
+	New.prototype = Message.prototype;
 	// Whether `m` inherits nothing but the defaults of its class.
 	const isPlain = containers.length === 0
 		? m => {
@@ -1346,7 +1356,8 @@ function _buildCodec(Message, fullName, parsed, oneofs) {
 			// Without fields, protobufjs takes anything here, null included.
 			if (fields.length === 0) return;
 			// Lists are also written when `m` inherits them, other fields only when they are its own.
-			const given = lists.length === 0 || isPlain(m) ? _fieldsOf(m, byName) : ordered;
+			// Plain objects skip _fieldsOf so inputs with thousands of unknown keys stay O(fields).
+			const given = m instanceof Message && (lists.length === 0 || isPlain(m)) ? _fieldsOf(m, byName) : ordered;
 			for (let i = 0; i < given.length; i++) {
 				const f = given[i], v = m[f.name];
 				if (v != null && (given !== ordered || f.flags & REPEATED || hasOwn.call(m, f.name))) _encField(f, v, depth);
@@ -1355,7 +1366,7 @@ function _buildCodec(Message, fullName, parsed, oneofs) {
 		// Reads a message from b[p..end].
 		decode(b, p, end, depth) {
 			if (depth > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
-			const m = new Message();
+			const m = new New();
 			while (p < end) {
 				let tag = b[p];
 				if (tag < 128) p++;
@@ -1382,7 +1393,7 @@ function _buildCodec(Message, fullName, parsed, oneofs) {
 		},
 		// Sets the keys of the plain object `d` from the message `m`, in field-number order.
 		to(d, m, o, depth) {
-			const given = isPlain(m) ? _fieldsOf(m, byName) : ordered;
+			const given = m instanceof Message && isPlain(m) ? _fieldsOf(m, byName) : ordered;
 			for (let i = 0; i < given.length; i++) {
 				const f = given[i], v = m[f.name];
 				if (v == null || (given === ordered && !(f.flags & REPEATED || f.tc === 17 || hasOwn.call(m, f.name)))) continue;
@@ -1398,8 +1409,11 @@ function _buildCodec(Message, fullName, parsed, oneofs) {
 		if (!$util.isObject(d)) throw TypeError("." + fullName + ": object expected");
 		if (n === undefined) n = 0;
 		if (n > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
-		const m = new Message();
-		codec.from(m, d, n);
+		const m = new New();
+		for (let i = 0; i < fields.length; i++) {
+			const f = fields[i], v = d[f.name];
+			if (v != null) _fromField(m, f, v, n, fullName);
+		}
 		return m;
 	}
 
