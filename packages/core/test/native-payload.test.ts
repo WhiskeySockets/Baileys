@@ -113,7 +113,24 @@ const notBytes = [
   ["null", null],
   ["text", "x".repeat(32)],
   ["an object", {}],
+  ["an ArrayBuffer", new Uint8Array(32).fill(7).buffer],
+  ["a DataView", new DataView(new Uint8Array(32).fill(7).buffer)],
+  ["a Uint16Array", new Uint16Array(32).fill(7)],
+  ["a Float32Array", new Float32Array(32).fill(7)],
 ] as const;
+
+// Node 20.0 to 20.15 and 22.0 to 22.2 lack it. There the core does the key agreement itself.
+const hasNativeCurve = typeof process.getBuiltinModule === "function";
+const expectNativeCurve = (spy: unknown) =>
+  hasNativeCurve ? expect(spy).toHaveBeenCalled() : expect(spy).not.toHaveBeenCalled();
+
+/** Opens it in WASM, so a wrong result that both sides share doesn't pass. */
+const openInWasm = async ({ open }: Awaited<ReturnType<typeof seal>>) => {
+  jest.restoreAllMocks();
+  delete runtime.Bun;
+  refuseNodeCrypto();
+  return Buffer.from((await open()).plaintext);
+};
 
 describe("Signal CBC provider", () => {
   it.each([
@@ -151,9 +168,10 @@ describe("Signal CBC provider", () => {
     const spies = (["createCipheriv", "createDecipheriv", "createHmac"] as const).map((name) =>
       jest.spyOn(nodeCrypto, name).mockReturnValue(broken as never),
     );
-    const { open } = await seal(input);
-    expect(Buffer.from((await open()).plaintext)).toEqual(input);
+    const sealed = await seal(input);
+    expect(Buffer.from((await sealed.open()).plaintext)).toEqual(input);
     for (const spy of spies) expect(spy).toHaveBeenCalled();
+    expect(await openInWasm(sealed)).toEqual(input);
   });
 });
 
@@ -168,9 +186,10 @@ describe("Signal key agreement", () => {
     async (_, value) => {
       const input = Buffer.from("first message");
       const agree = jest.spyOn(nodeCrypto, "diffieHellman").mockReturnValue(value as never);
-      const { open } = await seal(input);
-      expect(Buffer.from((await open()).plaintext)).toEqual(input);
-      expect(agree).toHaveBeenCalled();
+      const sealed = await seal(input);
+      expect(Buffer.from((await sealed.open()).plaintext)).toEqual(input);
+      expectNativeCurve(agree);
+      expect(await openInWasm(sealed)).toEqual(input);
     },
   );
 
@@ -189,16 +208,17 @@ describe("Signal key agreement", () => {
     },
   );
 
-  it("falls back to WASM when an exported public key is not bytes", async () => {
+  it.each(notBytes)("falls back to WASM when an exported public key is %s", async (_, value) => {
     const createPublicKey = nodeCrypto.createPublicKey;
     const spy = jest.spyOn(nodeCrypto, "createPublicKey").mockImplementation(((input: never) => {
       const key = createPublicKey(input);
-      return Object.defineProperty(key, "export", { value: () => undefined });
+      return Object.defineProperty(key, "export", { value: () => value });
     }) as typeof createPublicKey);
     const input = Buffer.from("first message");
-    const { open } = await seal(input);
-    expect(Buffer.from((await open()).plaintext)).toEqual(input);
-    expect(spy).toHaveBeenCalled();
+    const sealed = await seal(input);
+    expect(Buffer.from((await sealed.open()).plaintext)).toEqual(input);
+    expectNativeCurve(spy);
+    expect(await openInWasm(sealed)).toEqual(input);
   });
 
   it("stays in WASM on Node", async () => {
