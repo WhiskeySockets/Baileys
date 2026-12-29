@@ -301,7 +301,7 @@ describe.each(ALL_DATABASES)('keys in %s', (_, makeDatabase) => {
 		}
 	})
 
-	it('that cannot be read are as if missing, and the log says nothing of them', async () => {
+	it('that cannot be read are missing or empty, and the log says nothing of them', async () => {
 		await keys.set(everyType())
 		const secret = 'c2VjcmV0'
 		await database.query('UPDATE whatsmeow_sessions SET session = $1 WHERE their_id = $2', [
@@ -313,7 +313,8 @@ describe.each(ALL_DATABASES)('keys in %s', (_, makeDatabase) => {
 			'333:0'
 		])
 		expect(Object.keys(await keys.get('session', ['444.0', '9222_1.7']))).toEqual(['9222_1.7'])
-		expect(await keys.get('sender-key', ['status@broadcast::333::0'])).toEqual({})
+		// not missing: a send has to know that there was one
+		expect(await getOne(keys, 'sender-key', 'status@broadcast::333::0')).toHaveLength(0)
 		expect(logs).toContain('ignoring a stored key')
 		for (const word of [secret, '222', '333', '444', 'status@broadcast']) expect(logs).not.toContain(word)
 	})
