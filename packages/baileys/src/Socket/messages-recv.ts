@@ -1,5 +1,4 @@
-import NodeCache from '@cacheable/node-cache'
-import { Boom } from '@hapi/boom'
+import { Boom, isBoom } from '@hapi/boom'
 import { randomBytes } from 'crypto'
 import type Long from 'long'
 import { proto } from 'protococktail'
@@ -75,20 +74,29 @@ import {
 	withDisappearingMode
 } from '../Utils/account-notifications'
 import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
+import { captureContext } from '../Utils/async-context'
 import { isBotJid } from '../Utils/bot-message'
-import { makeBoundedLRU } from '../Utils/bounded-lru'
+import { OnDemandLRU } from '../Utils/bounded-lru'
 import { communityOwnerUpdate } from '../Utils/community'
+import { describeError } from '../Utils/describe-error'
+import { sendDueEvents } from '../Utils/due-events'
+import { getFirstSync } from '../Utils/first-sync-settings'
+import { flushEvents } from '../Utils/flush-events'
 import {
 	downloadGroupHistoryBundle,
 	GROUP_HISTORY_BUNDLE_TIME_LIMIT_SECONDS,
 	isGroupHistoryReceiver,
 	processGroupHistoryBundle
 } from '../Utils/group-history'
+import { destroyedEmitters, type InboundDecryption } from '../Utils/inbound-decryption'
 import { getBizNodeForMessage } from '../Utils/interactive-messages'
+import { LiveMap } from '../Utils/live-map'
 import { makeLockManager } from '../Utils/lock-manager'
 import { makeKeyedMutex } from '../Utils/make-mutex'
+import { nextTurn } from '../Utils/map-yielding'
 import type { RetryReason } from '../Utils/message-retry-manager'
 import { makeOfflineNodeProcessor, type MessageType } from '../Utils/offline-node-processor'
+import { getPreKeyUploadWait } from '../Utils/prekey-digest'
 import {
 	cancelledScheduledMessageCacheKey,
 	decodeScheduledMessageRevealKey,
@@ -109,6 +117,7 @@ import {
 	storeTcTokensFromIqResult,
 	TC_TOKEN_INDEX_KEY
 } from '../Utils/tc-token-utils'
+import { TtlCache } from '../Utils/ttl-cache'
 import {
 	areJidsSameUser,
 	type BinaryNode,
@@ -133,7 +142,7 @@ import {
 	jidNormalizedUser,
 	S_WHATSAPP_NET
 } from '../WABinary'
-import { deviceCacheKey, matchesDeviceRoster } from './device-cache'
+import { contactHash, deviceCacheKey, matchesDeviceRoster } from './device-cache'
 import { addLIDMapping, collectGroupMetadataLidMappings, extractGroupMetadata, isLidJid, isPnJid } from './groups'
 import { makeMessagesSocket, messageAckKey, type PendingNewsletterAck, rememberGroupStatusId } from './messages-send'
 import { aggregateReceipts, receiptTimestampField } from './receipt'
@@ -214,33 +223,49 @@ function isSessionPaired(creds: AuthenticationCreds) {
 	return Boolean(creds.account || creds.signalIdentities?.length || (creds.me && !creds.pairingCode))
 }
 
+type PlaceholderResends = {
+	locks: ReturnType<typeof makeLockManager>
+	/** For each request that the phone hasn't answered: ends the wait, after which the entry in the cache is cleared */
+	timers: LiveMap<string, NodeJS.Timeout>
+}
 /**
- * Placeholder resend locks are shared by every socket that uses the same cache, so a socket that
- * closes can't clear an entry that a replacement socket writes to a cache the caller passed to both.
+ * Shared by every socket that uses the same cache, so a socket that closes can't clear an entry
+ * that a replacement socket writes to a cache the caller passed to both.
  */
-const placeholderResendLocksByCache = new WeakMap<object, ReturnType<typeof makeLockManager>>()
-const getPlaceholderResendLocks = (cache: object | undefined) => {
-	if (!cache) return makeLockManager()
-	let locks = placeholderResendLocksByCache.get(cache)
-	if (!locks) {
-		locks = makeLockManager()
-		placeholderResendLocksByCache.set(cache, locks)
+const placeholderResendsByCache = new WeakMap<object, PlaceholderResends>()
+const getPlaceholderResends = (cache: object | undefined) => {
+	let resends = cache && placeholderResendsByCache.get(cache)
+	if (!resends) {
+		resends = { locks: makeLockManager(), timers: new LiveMap() }
+		if (cache) placeholderResendsByCache.set(cache, resends)
 	}
 
-	return locks
+	return resends
 }
 
 /** WAWebPostMessageHighRetryCountMetric.MAX_RETRY */
 const MAX_WIRE_RETRY_COUNT = 5
 
+/** how long the end of a connection waits for messages that are being processed */
+const MAX_OPEN_MESSAGE_WAIT_MS = 2_000
+
 export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const { logger, retryRequestDelayMs, maxMsgRetryCount, getMessage, shouldIgnoreJid, enableAutoSessionRecreation } =
 		config
 	const pendingMessageAcks = new Map<string, PendingNewsletterAck>()
-	const newsletterServerIds = makeBoundedLRU<string, string>(1024)
+	const newsletterServerIds = new OnDemandLRU<string, string>(1024)
 	/** Normalized recipient user JIDs per sent group/status/reaction message, used to authorize retry receipts. */
-	const sentMessageRecipients = makeBoundedLRU<string, Set<string>>(1024)
-	const sock = makeMessagesSocket(config, pendingMessageAcks, newsletterServerIds, sentMessageRecipients)
+	const sentMessageRecipients = new OnDemandLRU<string, Set<string>>(1024)
+	/** Direct messages that were sent again to devices they missed */
+	const sentToMissedDevices = new OnDemandLRU<string, true>(1024)
+	// not part of the socket an app gets
+	const { assertLoggedIn, ...sock } = makeMessagesSocket(
+		config,
+		pendingMessageAcks,
+		newsletterServerIds,
+		sentMessageRecipients,
+		sentToMissedDevices
+	)
 	const {
 		userDevicesCache,
 		devicesMutex,
@@ -282,10 +307,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const isBlockedNonAdminMessage = makeNonAdminMessageCheck(config, signalRepository.lidMapping, logger)
 
 	/** bundles being imported or imported by this socket, so a redelivered bundle is not imported twice automatically */
-	const importedGroupHistoryBundles = makeBoundedLRU<string, symbol>(256)
+	const importedGroupHistoryBundles = new OnDemandLRU<string, symbol>(256)
 
 	/** fallback base-key cache for repeated retries when messageRetryManager is disabled */
-	const fallbackBaseKeys = makeBoundedLRU<string, Uint8Array>(1024, {
+	const fallbackBaseKeys = new OnDemandLRU<string, Uint8Array>(1024, {
 		ttl: 15 * 60 * 1000,
 		ttlAutopurge: true
 	})
@@ -491,17 +516,21 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	 * issue the placeholder resend. The lock collapses the get + set into
 	 * one critical section per id.
 	 */
-	const placeholderResendLocks = getPlaceholderResendLocks(placeholderResendCache)
+	const { locks: placeholderResendLocks, timers: placeholderResendTimers } =
+		getPlaceholderResends(placeholderResendCache)
 	/**
 	 * ids whose resend request is still in its delay, each with the token of the request that owns it.
 	 * A decrypted message removes its id to cancel the request; a newer request replaces the token.
 	 */
 	const pendingPlaceholderResends = new Map<string, symbol>()
+	/** ids that the phone was not asked for, as there was no connection. A later one asks if it can't read them either */
+	const skippedPlaceholderResends = new OnDemandLRU<string, true>(1024)
+	const isConnectionClosed = (error: unknown) => isBoom(error, DisconnectReason.connectionClosed)
 	/**
 	 * ids this socket already asked the phone for, so they are only requested automatically once
 	 * (WAWebNonMessageDataRequestPlaceholderMessageResendUtils)
 	 */
-	const requestedPlaceholderResends = makeBoundedLRU<string, true>(4096)
+	const requestedPlaceholderResends = new OnDemandLRU<string, true>(4096)
 	const autoPlaceholderResendEnabled = config.enableAutoPlaceholderResend !== false
 
 	const EXCLUDED_PLACEHOLDER_UNAVAILABLE_TYPES = new Set([
@@ -597,29 +626,27 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 			return sent
 		} catch (err) {
-			logger.error({ err }, 'Failed to send retry')
+			logger.error({ err: describeError(err) }, 'Failed to send retry')
 			return false
 		}
 	}
 
 	const msgRetryCache =
 		config.msgRetryCounterCache ||
-		new NodeCache<number>({
-			stdTTL: DEFAULT_CACHE_TTLS.MSG_RETRY, // 1 hour
-			useClones: false
+		new TtlCache<number>({
+			stdTTL: DEFAULT_CACHE_TTLS.MSG_RETRY // 1 hour
 		})
 	const callOfferCache =
 		config.callOfferCache ||
-		new NodeCache<WACallEvent>({
-			stdTTL: DEFAULT_CACHE_TTLS.CALL_OFFER, // 5 mins
-			useClones: false
+		new TtlCache<WACallEvent>({
+			stdTTL: DEFAULT_CACHE_TTLS.CALL_OFFER // 5 mins
 		})
 
 	/** serializes the check-and-store of a scheduled message and its reveal key, keyed by reveal key id */
 	const scheduledMessageLocks = makeKeyedMutex()
 
 	// Debounce identity-change session refreshes per JID to avoid bursts
-	const identityAssertDebounce = new NodeCache<boolean>({ stdTTL: 5, useClones: false })
+	const identityAssertDebounce = new TtlCache<boolean>({ stdTTL: 5 })
 	/** In-flight identity refreshes — see `handleIdentityChange`. */
 	const inFlightIdentityRefreshes = new Set<string>()
 
@@ -738,6 +765,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				// mark first, so a message that arrives while the cache write is pending still cancels this request
 				// (cancellation clears the marker at once, and clears the cache entry under this lock afterwards)
 				pendingPlaceholderResends.set(resendId, attemptToken)
+				// that of an earlier request would clear this entry
+				clearTimeout(placeholderResendTimers.get(resendId))
+				placeholderResendTimers.delete(resendId)
 				await placeholderResendCache.set(resendId, cachedMetadata || true)
 				return false
 			})
@@ -765,6 +795,21 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return 'RESOLVED'
 		}
 
+		const skipIfClosed = (error: unknown) => {
+			if (isConnectionClosed(error)) {
+				cancelPlaceholderResend(resendId)
+				skippedPlaceholderResends.set(resendId, true)
+			}
+
+			throw error
+		}
+
+		try {
+			assertLoggedIn()
+		} catch (error) {
+			skipIfClosed(error)
+		}
+
 		// WA Web names the author by user, never by device, and leaves them out of our own messages
 		// (WAWebMsgProcessingApiUtils, WAWebProtobufMsgKeyUtils.msgKeyToProtobuf)
 		const { remoteJid, fromMe, participant } = messageKey
@@ -781,18 +826,23 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			peerDataOperationRequestType: proto.Message.PeerDataOperationRequestType.PLACEHOLDER_MESSAGE_RESEND
 		}
 
-		setTimeout(async () => {
+		const timer = setTimeout(async () => {
 			try {
-				if (await placeholderResendCache.get(resendId)) {
-					logger.debug({ messageKey }, 'PDO message without response after 8 seconds. Phone possibly offline')
-					await placeholderResendCache.del(resendId)
-				}
+				await placeholderResendLocks.withLock({ namespace: 'placeholder-resend', id: resendId }, async () => {
+					if (placeholderResendTimers.get(resendId) !== timer) return
+					placeholderResendTimers.delete(resendId)
+					if (await placeholderResendCache.get(resendId)) {
+						logger.debug({ messageKey }, 'PDO message without response after 8 seconds. Phone possibly offline')
+						await placeholderResendCache.del(resendId)
+					}
+				})
 			} catch (error) {
 				logger.warn({ error, msgId: resendId }, 'failed to clear placeholder resend cache')
 			}
 		}, 8_000)
+		placeholderResendTimers.set(resendId, timer)
 
-		const requestId = await sendPeerDataOperationMessage(pdoMessage)
+		const requestId = await sendPeerDataOperationMessage(pdoMessage).catch(skipIfClosed)
 		requestedPlaceholderResends.set(resendId, true)
 		return requestId
 	}
@@ -981,7 +1031,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				// as handled, and the next copy of it stores the pairs.
 				await learn()
 					.catch(learn)
-					.then(markHandled, err => logger.warn({ err }, 'failed to store the LID mappings of a number change'))
+					.then(markHandled, err =>
+						logger.warn({ err: describeError(err) }, 'failed to store the LID mappings of a number change')
+					)
 			} else {
 				markHandled()
 			}
@@ -1097,7 +1149,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				storeOrRevealScheduledMessage(node, msg, scheduled, revealKeyId)
 			)
 		} catch (error) {
-			logger.warn({ error, key: msg.key }, 'failed to process scheduled message')
+			logger.warn({ error: describeError(error), key: msg.key }, 'failed to process scheduled message')
 		}
 	}
 
@@ -1656,7 +1708,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await query(stanza)
 	}
 
-	/** Tells a slow retry receipt that its connection is gone, even if the socket has connected again since */
+	/** Tells slow work that its connection is gone, even if the socket has connected again since */
 	let endedConnections = 0
 	registerConnectionEndHandler(() => {
 		endedConnections += 1
@@ -1703,11 +1755,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const requestFromPhoneOnFirstAttempt = async (isFirstAttempt: boolean) => {
 			if (
 				autoPlaceholderResendEnabled &&
-				isFirstAttempt &&
+				(isFirstAttempt || skippedPlaceholderResends.has(msgId)) &&
 				!requestedPlaceholderResends.has(msgId) &&
 				!isExcludedPlaceholderNode(node) &&
 				!isPlaceholderTooOld(fullMessage.messageTimestamp)
 			) {
+				skippedPlaceholderResends.delete(msgId)
 				// Use new retry manager for phone requests if available
 				if (messageRetryManager) {
 					// Schedule phone request with delay (like whatsmeow)
@@ -1723,7 +1776,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 								`sendRetryRequest: requested placeholder resend (${requestId}) for message ${msgId} (scheduled)`
 							)
 						} catch (error) {
-							logger.warn({ error, msgId }, 'failed to send scheduled phone request')
+							logger[isConnectionClosed(error) ? 'debug' : 'warn'](
+								{ error: describeError(error), msgId },
+								'failed to send scheduled phone request'
+							)
 						}
 					})
 				} else {
@@ -1855,6 +1911,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		if (retryCount > 1 || forceIncludeKeys || shouldRecreateSession) {
 			const content = receipt.content! as BinaryNode[]
 			let prepared = false
+			const runOutside = captureContext()
 			try {
 				// saved before the receipt is sent: without the key, the resent message can't be decrypted
 				await authState.keys.transaction(async () => {
@@ -1883,14 +1940,17 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						]
 					})
 
-					ev.emit('creds.update', update)
+					runOutside(() => ev.emit('creds.update', update))
 					prepared = true
 				}, authState?.creds?.me?.id || 'sendRetryRequest')
 			} catch (err) {
 				if (!prepared) throw err
 				// the sender can still resend the message, as it does for a first retry receipt, which has no keys
 				content.pop()
-				logger.error({ err, msgId }, 'failed to save the pre-key, sending the retry receipt without keys')
+				logger.error(
+					{ err: describeError(err), msgId },
+					'failed to save the pre-key, sending the retry receipt without keys'
+				)
 			}
 
 			assertConnected()
@@ -1968,6 +2028,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			const count = +countChild.attrs.value!
 			// WA Web (WAWebHandlePreKeyLow) uploads on any <count> without reading the value:
 			// the server decides when the pool is low. The batch matches WAWebUploadPreKeysJob.
+			const wait = getPreKeyUploadWait(authState.creds)
+			if (wait) {
+				// an upload is running, or the keys are checked when its pause ends
+				logger.debug({ count, wait }, 'recv pre-key count, but the last upload got no confirmation yet')
+				return
+			}
+
 			logger.debug({ count }, 'recv pre-key count, uploading pre-keys')
 			if (stanzaId) inFlightPreKeyLow.add(stanzaId)
 			// a full batch takes a while to generate and upload; run it outside the notification
@@ -2155,6 +2222,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						conversationTimestamp: metadata.creation
 					}
 				])
+				getFirstSync(ev)?.addChats([{ id: metadata.id }])
 				ev.emit('groups.upsert', [
 					{
 						...metadata,
@@ -2235,10 +2303,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			case 'subject':
 				if (child.attrs.s_o || child.attrs.s_t)
 					update({
-						subjectOwner: child.attrs.s_o,
-						subjectOwnerPn: child.attrs.s_o_pn,
-						subjectOwnerUsername: child.attrs.s_o_username,
-						subjectTime: child.attrs.s_t ? Number(child.attrs.s_t) : undefined
+						// WhatsApp can leave the owner out (WASmaxGroupsSubjectChangeNotificationRPC). An empty field would
+						// erase the one the app has. A new owner does clear the former one's number and username.
+						...(child.attrs.s_o
+							? {
+									subjectOwner: child.attrs.s_o,
+									subjectOwnerPn: child.attrs.s_o_pn,
+									subjectOwnerUsername: child.attrs.s_o_username
+								}
+							: {}),
+						...(child.attrs.s_t ? { subjectTime: Number(child.attrs.s_t) } : {})
 					})
 				msg.messageStubType = WAMessageStubType.GROUP_CHANGE_SUBJECT
 				msg.messageStubParameters = [child.attrs.subject!]
@@ -2348,7 +2422,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	const storeGroupMappings = (pairs: LIDMapping[]) =>
 		learnLIDMappings(pairs).catch(err =>
-			logger.warn({ err }, 'failed to store LID-PN mappings from group notification')
+			logger.warn({ err: describeError(err) }, 'failed to store LID-PN mappings from group notification')
 		)
 
 	const handleDevicesNotification = async (node: BinaryNode) => {
@@ -2364,7 +2438,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		await learnLIDMappings(lidMappings).catch(err =>
-			logger.warn({ err }, 'failed to store LID-PN mapping from devices notification')
+			logger.warn({ err: describeError(err) }, 'failed to store LID-PN mapping from devices notification')
 		)
 
 		if (!child) {
@@ -2382,7 +2456,32 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		if (!devices.length) {
-			logger.debug({ from, tag }, 'no devices in notification, skipping')
+			if (tag !== 'update') {
+				logger.debug({ from, tag }, 'no devices in notification, skipping')
+				return
+			}
+
+			// Says only whose list changed. WhatsApp Web looks it up at once, here the next message does.
+			const users = await groupSenderKeys.resolveUsers(node.attrs.lid ? [from, node.attrs.lid] : [from])
+			const changed = new Set([...users].map(user => deviceCacheKey(jidDecode(user)!)))
+			const drop = (keys: Iterable<string>) =>
+				devicesMutex.mutex(async () => {
+					for (const key of keys) await userDevicesCache.del(key)
+				})
+			await drop(changed)
+
+			const { hash } = child.attrs
+			if (hash && 'keys' in userDevicesCache && typeof userDevicesCache.keys === 'function') {
+				try {
+					// a cache of the app can answer with a promise, like in its other methods
+					const keys: Iterable<string> = await userDevicesCache.keys()
+					await drop([...keys].filter(key => contactHash(jidDecode(key)?.user ?? '') === hash))
+				} catch (err) {
+					logger.warn({ err }, 'could not search the cached devices for the hash in a notification')
+				}
+			}
+
+			logger.debug({ from }, 'device list updated, dropped the cached devices')
 			return
 		}
 
@@ -2543,13 +2642,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					break
 				}
 
-				const pictureTarget =
-					jidNormalizedUser(pictureChange.attrs.jid) ||
-					jidNormalizedUser(node?.attrs?.from) ||
-					pictureChange.attrs.hash ||
-					''
+				const pictureJid = jidNormalizedUser(pictureChange.attrs.jid)
+				// A child with a hash and no jid names a side contact. `from` is only the sender,
+				// and the hash is not resolved here, so do not report the sender's picture as changed.
+				const hashOnly = !pictureJid && !!pictureChange.attrs.hash
+				const pictureTarget = pictureJid || jidNormalizedUser(node?.attrs?.from) || ''
 				// processNode only checked the sender; the target can be a different, ignored chat
-				if (!shouldIgnoreJid(pictureTarget)) {
+				if (!hashOnly && pictureTarget && !shouldIgnoreJid(pictureTarget)) {
 					ev.emit('contacts.update', [{ id: pictureTarget, imgUrl: setPicture ? 'changed' : 'removed' }])
 				}
 
@@ -2801,7 +2900,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				candidates.push(jidNormalizedUser(alternate))
 			}
 		} catch (err) {
-			logger.warn({ err, requester }, 'failed to resolve alternate addressing for retry requester')
+			logger.warn({ err: describeError(err), requester }, 'failed to resolve alternate addressing for retry requester')
 		}
 
 		return candidates
@@ -2825,7 +2924,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				: await signalRepository.lidMapping.getLIDForPN(user, { useUSync: false })
 			return isGroupHistoryReceiver(bundle.messageHistoryMetadata, [alternate])
 		} catch (err) {
-			logger.warn({ err, requester }, 'failed to map history bundle retry requester')
+			logger.warn({ err: describeError(err), requester }, 'failed to map history bundle retry requester')
 			return false
 		}
 	}
@@ -2837,7 +2936,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		if (!lookup) {
 			lookup = groupMetadata(jid)
 				.catch(err => {
-					logger.warn({ err, jid }, 'could not check whether a retry requester is in the group')
+					logger.warn({ err: describeError(err), jid }, 'could not check whether a retry requester is in the group')
 					return undefined
 				})
 				.finally(() => groupLookups.delete(jid))
@@ -3000,7 +3099,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					injectedFromBundle = true
 					logger.debug({ participant, retryCount }, 'injected session from retry receipt key bundle')
 				} catch (error) {
-					logger.warn({ error, participant }, 'failed to inject session from retry receipt')
+					logger.warn({ error: describeError(error), participant }, 'failed to inject session from retry receipt')
 				}
 			}
 		}
@@ -3299,7 +3398,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		for (const child of children) {
 			await rotateGroupKeyAfterChange(node, child).catch(err =>
-				logger.warn({ err }, 'failed to replace our group sender key')
+				logger.warn({ err: describeError(err) }, 'failed to replace our group sender key')
 			)
 			try {
 				await handleGroupNotification(node, child, append)
@@ -3330,18 +3429,101 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
+	/** from the end of a connection until the next one is open */
+	let isConnectionOver = false
+	/** messages that are being processed, and must reach the app before the connection counts as closed */
+	const openMessages = new Set<symbol>()
+	let onMessagesDone: (() => void) | undefined
+	/** settles when the connection ends: whether the server sends again what was not answered. Unset before the first one. */
+	let isSentAgain: Promise<boolean> | undefined
+	/** the last connection that ended with a logout; the server never sends again what came up to then */
+	let loggedOutConnection = -1
+	let setSentAgain: ((isSentAgain: boolean) => void) | undefined
+	ws.on('open', () => {
+		isConnectionOver = false
+		isSentAgain = new Promise(resolve => (setSentAgain = resolve))
+	})
+	/** the connection a message came from: the socket may have connected again by the time it is needed */
+	const getArrival = () => ({ connection: endedConnections, isSentAgain })
+
+	/** Whether a message whose connection has ended is left alone, for the server to send it again */
+	const isLeftToServer = async (chat: string | null | undefined, arrival: ReturnType<typeof getArrival>) => {
+		// WA Web fetches missing channel posts itself (WAWebNewsletterOfflineGapFill), so don't count on the server
+		if (isJidNewsletter(chat ?? undefined)) return false
+		// after a logout the server sends nothing again, so the message is read, unless the socket is destroyed:
+		// nobody would get it, and the app may be deleting the auth state
+		return config.autoConnect !== false || (await arrival.isSentAgain) !== false
+	}
+
+	/**
+	 * Processes a message when it's the turn of its chat. If its connection has ended by then, it is left alone, and
+	 * the server sends it again: it was neither decrypted nor answered. WA Web does the same when another tab takes
+	 * over (WAWebHandleMsgV2). The end of the connection waits for `work`, unless `work` calls `release` before.
+	 */
+	const processMessageInTurn = (
+		node: BinaryNode,
+		chat: string | null | undefined,
+		arrival: ReturnType<typeof getArrival>,
+		work: (release: () => void) => Promise<void>
+	) =>
+		messageMutex.mutex(chat ?? '__no-chat__', async () => {
+			// nothing is awaited while the connection is open: its end must see this message in `openMessages`
+			const isOver = isConnectionOver || arrival.connection !== endedConnections
+			if (isOver && (await isLeftToServer(chat, arrival))) {
+				logger.debug({ msgId: node.attrs.id }, 'connection ended before the message was processed')
+				return
+			}
+
+			const message = Symbol()
+			const release = () => {
+				if (openMessages.delete(message) && !openMessages.size) onMessagesDone?.()
+			}
+
+			openMessages.add(message)
+			try {
+				await work(release)
+			} finally {
+				release()
+			}
+		})
+
+	/** Waits until the messages that are being processed have reached the app */
+	const finishOpenMessages = () =>
+		new Promise<void>(resolve => {
+			const timer = setTimeout(() => {
+				logger.warn({ messages: openMessages.size }, 'messages took too long to finish before the connection closed')
+				// they go on, but the next connection must not wait for them again
+				openMessages.clear()
+				finish()
+			}, MAX_OPEN_MESSAGE_WAIT_MS)
+			const finish = () => {
+				clearTimeout(timer)
+				onMessagesDone = undefined
+				resolve()
+			}
+
+			onMessagesDone = finish
+		})
+
 	/**
 	 * Sends the delivery receipt for a decrypted message. A failure never stops the message from being emitted:
 	 * the server redelivers it after a reconnect, but the same ciphertext can't be decrypted twice.
 	 * WA Web doesn't wait for this receipt either (WAWebSendDeliveryReceiptJob).
+	 * @returns whether an answer was written
 	 */
 	const answerDecrypted = async (node: BinaryNode, sendDeliveryReceipt: () => Promise<void>) => {
 		try {
 			await sendDeliveryReceipt()
+			return true
 		} catch (error) {
 			logger.error({ error, msgId: node.attrs.id }, 'failed to send delivery receipt')
-			if (ws.isOpen) {
-				await sendMessageAck(node).catch(ackErr => logger.error({ ackErr }, 'failed to ack message without receipt'))
+			if (!ws.isOpen) return false
+			try {
+				await sendMessageAck(node)
+				return true
+			} catch (ackErr) {
+				logger.error({ ackErr }, 'failed to ack message without receipt')
+				return false
 			}
 		}
 	}
@@ -3355,6 +3537,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const handleBotMessage = async (node: BinaryNode, encNode: BinaryNode) => {
 		const metaNode = getBinaryNodeChild(node, 'meta')
 		const botNode = getBinaryNodeChild(node, 'bot')
+		const arrival = getArrival()
 		let acked = false
 		const nack = async (reason: string, extra?: object) => {
 			logger.debug({ msgId: node.attrs.id, from: node.attrs.from, reason, ...extra }, 'could not decrypt msmsg')
@@ -3375,7 +3558,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 
 			const { fullMessage: msg, author } = decoded
-			await messageMutex.mutex(msg.key.remoteJid ?? '__no-chat__', async () => {
+			await processMessageInTurn(node, msg.key.remoteJid, arrival, async () => {
 				const result = await decryptMessageAddon(
 					{
 						key: msg.key,
@@ -3423,7 +3606,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				// WAWebHandleMsgSendReceipt / WAWebSendReceiptJobCommon.sendBotInvokeResponseAcks:
 				// inline and group bot replies are acknowledged with <ack>, not a delivery <receipt>
 				const isInlineOrGroupBotReply = !isBotJid(msg.key.remoteJid ?? undefined) && isBotJid(author)
-				await answerDecrypted(node, () => {
+				const isAnswered = await answerDecrypted(node, () => {
 					if (isInlineOrGroupBotReply) {
 						const isGroupReply = isJidGroup(msg.key.remoteJid ?? undefined)
 						return sendNode({
@@ -3447,6 +3630,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						sendActiveReceipts ? undefined : 'inactive'
 					)
 				})
+				// the app would get it twice
+				if (!isAnswered && !ws.isOpen && (await arrival.isSentAgain)) return
 				cleanMessage(msg, authState.creds.me!.id, authState.creds.me!.lid!)
 				await upsertInboundMessage(msg, node.attrs.offline ? 'append' : 'notify')
 			})
@@ -3462,14 +3647,24 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
+	/** per connection: messages that are being handled, and those left for the next socket */
+	const handledMessages = new Map<number, { open: number; stopped: number }>()
+
 	const handleMessage = async (node: BinaryNode) => {
 		const encNode = getBinaryNodeChildren(node, 'enc').find(enc => enc.attrs.type === 'msmsg')
 		if (encNode) {
 			return handleBotMessage(node, encNode)
 		}
 
+		const arrival = getArrival()
 		// a retry receipt, or the ack in its place, belongs to the connection that delivered the message
 		const connection = offlineConnections.get(node) ?? endedConnections
+		const inbound: InboundDecryption = {
+			isLeftToNextSocket: () => destroyedEmitters.has(ev) && connection > loggedOutConnection
+		}
+		const handled = handledMessages.get(connection) ?? { open: 0, stopped: 0 }
+		handledMessages.set(connection, handled)
+		handled.open++
 		let acked = false
 
 		try {
@@ -3486,7 +3681,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				authState.creds.me!.lid || '',
 				signalRepository,
 				logger,
-				statusSessionMode
+				statusSessionMode,
+				inbound
 			)
 
 			learnUsernames(getMessageKeyUsernames(msg.key))
@@ -3531,8 +3727,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			// messages decrypt in parallel. Same-chat messages still
 			// serialize so the per-chat history append, receipt projection,
 			// and signal-layer state stay consistent.
-			const messageChatKey = msg.key?.remoteJid ?? '__no-chat__'
-			await messageMutex.mutex(messageChatKey, async () => {
+			await processMessageInTurn(node, msg.key?.remoteJid, arrival, async release => {
 				await decrypt()
 
 				if (
@@ -3551,6 +3746,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 				// message failed to decrypt
 				if (msg.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT && msg.category !== 'peer') {
+					// nothing was read, so nothing is missed when the server sends it again
+					release()
 					if (msg?.messageStubParameters?.[0] === MISSING_KEYS_ERROR_TEXT) {
 						acked = true
 						return sendMessageAck(node, NACK_REASONS.ParsingError)
@@ -3622,8 +3819,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 									}
 								})
 								.catch(err => {
-									logger.warn(
-										{ err, msgId: msg.key.id },
+									logger[isConnectionClosed(err) ? 'debug' : 'warn'](
+										{ err: describeError(err), msgId: msg.key.id },
 										'failed to request placeholder resend for unavailable message'
 									)
 								})
@@ -3744,6 +3941,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						// send ack for history message
 						const isAnyHistoryMsg = getHistoryMsg(msg.message!)
 						if (isAnyHistoryMsg) {
+							// its download can take long
+							release()
 							const jid = jidNormalizedUser(msg.key.remoteJid!)
 							// TODO: investigate
 							await sendReceipt(jid, undefined, [msg.key.id!], 'hist_sync').catch(error =>
@@ -3781,11 +3980,23 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				maybeAutoImportGroupHistory(msg)
 			})
 		} catch (error) {
-			logger.error({ error, node: binaryNodeToString(node) }, 'error in handling message')
+			if (inbound.isStopped) {
+				handled.stopped++
+				return
+			}
+
+			logger.error({ error: describeError(error), node: binaryNodeToString(node) }, 'error in handling message')
 			if (!acked && ws.isOpen) {
 				await sendMessageAck(node, NACK_REASONS.UnhandledError).catch(ackErr =>
 					logger.error({ ackErr }, 'failed to ack message after error')
 				)
+			}
+		} finally {
+			if (!--handled.open) {
+				handledMessages.delete(connection)
+				if (handled.stopped) {
+					logger.info({ messages: handled.stopped }, 'left undecrypted messages for the next socket')
+				}
 			}
 		}
 	}
@@ -3943,6 +4154,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				logger.warn({ attrs }, 'received error in ack')
 			}
 
+			// WhatsApp accepted the message before it was sent again, so the other devices have it
+			if (ackKey && sentToMissedDevices.has(ackKey)) return
+
 			ev.emit('messages.update', [
 				{
 					key,
@@ -3972,7 +4186,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	) => {
 		ev.buffer()
 		await execTask()
-		ev.flush()
+		flushEvents(ev, logger)
 
 		function execTask() {
 			return exec(node, false).catch(err => onUnexpectedError(err, identifier))
@@ -3989,18 +4203,28 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await handleMessage(node)
 	}
 
+	/** the server has sent everything that waited for this connection, and the last of it may still be in the queue */
+	let isLastWaiting = false
 	const offlineNodeProcessor = makeOfflineNodeProcessor(
 		new Map<MessageType, (node: BinaryNode) => Promise<void>>([
-			['message', handleMessage],
-			['status', handleStatus],
-			['call', handleCall],
-			['receipt', handleReceipt],
-			['notification', handleNotification]
+			// their events go to the app together with those of the nodes around them, every 100 ms at most
+			['message', ev.createBufferedFunction(handleMessage)],
+			['status', ev.createBufferedFunction(handleStatus)],
+			['call', ev.createBufferedFunction(handleCall)],
+			['receipt', ev.createBufferedFunction(handleReceipt)],
+			['notification', ev.createBufferedFunction(handleNotification)]
 		]),
 		{
 			isWsOpen: () => ws.isOpen,
 			onUnexpectedError,
-			yieldToEventLoop: () => new Promise(resolve => setImmediate(resolve))
+			yieldToEventLoop: nextTurn,
+			// Nothing follows the last waiting node, so its events don't wait for more. Before that, an empty queue only
+			// means that the next node is still on its way
+			onEmpty: () => {
+				if (!isLastWaiting) return
+				isLastWaiting = false
+				sendDueEvents(ev)
+			}
 		}
 	)
 
@@ -4142,7 +4366,22 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			})
 	}
 
-	ev.on('connection.update', ({ isOnline, connection }) => {
+	ev.on('connection.update', ({ isOnline, connection, receivedPendingNotifications }) => {
+		if (receivedPendingNotifications !== undefined) isLastWaiting = receivedPendingNotifications
+		if (connection === 'open') {
+			// What waited goes to the app while it is handled. The first sync builds chats out of history and settings, so
+			// its events stay together
+			try {
+				if (authState.creds.accountSyncCounter) ev.flush()
+			} catch (err) {
+				// a listener threw; the login still has to go on
+				logger.error({ err }, 'a listener failed on buffered events')
+			}
+
+			// what was kept from the last connection doesn't wait for a new stanza
+			offlineNodeProcessor.start()
+		}
+
 		if (typeof isOnline !== 'undefined') {
 			sendActiveReceipts = isOnline
 			logger.trace(`sendActiveReceipts set to "${sendActiveReceipts}"`)
@@ -4197,11 +4436,19 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		identityAssertDebounce.close()
 	})
 
-	registerConnectionEndHandler(() => {
+	registerConnectionEndHandler(error => {
+		const isLoggedOut = (error as Boom | undefined)?.output?.statusCode === DisconnectReason.loggedOut
+		isConnectionOver = true
+		// The app's call handler may have answered a call already, so the server won't send that one again.
+		// Don't count on it for channel posts either, see `isLeftToServer`.
+		offlineNodeProcessor.clear(node => !!callHandlerAcks.get(node) || !!isJidNewsletter(node.attrs.from))
+		setSentAgain?.(!isLoggedOut)
+		if (isLoggedOut) loggedOutConnection = endedConnections - 1
 		requestedPlaceholderResends.clear()
 		sendActiveReceipts = false
 		passkeyRequiredNotified = false
 		lastReachoutTimelockRefreshTs = undefined
+		if (openMessages.size) return finishOpenMessages()
 	})
 
 	async function pruneExpiredTcTokens() {

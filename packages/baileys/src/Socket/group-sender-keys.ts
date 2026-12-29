@@ -1,7 +1,8 @@
 import { parseAddress, senderKeyId } from 'libsignal'
 import type { SignalKeyStoreWithTransaction } from '../Types'
 import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
-import { makeBoundedLRU } from '../Utils/bounded-lru'
+import { OnDemandLRU } from '../Utils/bounded-lru'
+import { describeError } from '../Utils/describe-error'
 import type { ILogger } from '../Utils/logger'
 import {
 	isHostedLidUser,
@@ -55,7 +56,7 @@ export const makeGroupSenderKeys = ({
 	 * A send checks the changes since the previous send, in case the index missed the group: the store
 	 * can't list its groups, failed, or a message was being sent at the same time.
 	 */
-	const userChanges = makeBoundedLRU<string, Map<number | undefined, number>>(MAX_TRACKED_USERS, {
+	const userChanges = new OnDemandLRU<string, Map<number | undefined, number>>(MAX_TRACKED_USERS, {
 		dispose: (changes, _, reason) => {
 			if (reason === 'evict') lastDroppedChange = Math.max(lastDroppedChange, ...changes.values())
 		}
@@ -64,7 +65,7 @@ export const makeGroupSenderKeys = ({
 	/** the newest change we no longer have details of. Groups last checked before it get a new key */
 	let lastDroppedChange = 0
 	/** changed users we know only the PN or only the LID of, while a group may list them under the other one */
-	const unmappedUsers = makeBoundedLRU<string, Set<number | undefined>>(MAX_TRACKED_USERS, {
+	const unmappedUsers = new OnDemandLRU<string, Set<number | undefined>>(MAX_TRACKED_USERS, {
 		dispose: (_, __, reason) => {
 			if (reason === 'evict') lastDroppedChange = ++changeCount
 		}
@@ -74,7 +75,7 @@ export const makeGroupSenderKeys = ({
 	const unsavedGroups = new Set<string>()
 	const communityAnnounceGroups = new Set<string>()
 	/** by group, the members who left while we knew only one of their addresses */
-	const unmappedDepartures = makeBoundedLRU<string, Set<string>>(MAX_TRACKED_USERS, {
+	const unmappedDepartures = new OnDemandLRU<string, Set<string>>(MAX_TRACKED_USERS, {
 		dispose: (_, groupJid, reason) => {
 			if (reason === 'evict') unsavedGroups.add(groupJid)
 		}
@@ -146,7 +147,7 @@ export const makeGroupSenderKeys = ({
 							: null
 				if (alternate) users.add(jidNormalizedUser(alternate))
 			} catch (err) {
-				logger.warn({ err, jid: user }, 'failed to map a group member')
+				logger.warn({ err: describeError(err), jid: user }, 'failed to map a group member')
 			}
 		}
 
@@ -237,7 +238,7 @@ export const makeGroupSenderKeys = ({
 				}
 			}
 		} catch (err) {
-			logger.warn({ err }, 'failed to map changed group members, trying again on the next send')
+			logger.warn({ err: describeError(err) }, 'failed to map changed group members, trying again on the next send')
 		}
 	}
 
@@ -253,8 +254,8 @@ export const makeGroupSenderKeys = ({
 		}
 	}
 
-	/** The devices that have our key, read to send a message to the group */
-	const getMemoryForSend = async (groupJid: string): Promise<SenderKeyMemory> => {
+	/** The devices that have our key, read to send a message to the group. This is the stored object: do not change it */
+	const getMemoryForSend = async (groupJid: string): Promise<Readonly<SenderKeyMemory>> => {
 		await resolveUnmappedUsers()
 		await resolveUnmappedDepartures(groupJid)
 		// changes that come in from here on are checked by the next send
@@ -280,7 +281,7 @@ export const makeGroupSenderKeys = ({
 		const memory = await readMemory(groupJid)
 		checkedChanges.set(groupJid, count)
 		onMemoryRead(groupJid, memory)
-		return { ...memory }
+		return memory ?? {}
 	}
 
 	/** call when devices got our key but that could not be saved: nobody would know to replace it when they leave */
@@ -319,7 +320,7 @@ export const makeGroupSenderKeys = ({
 				const isPending = () => (checkedChanges.get(groupJid) ?? 0) < change
 				await rotateIf(groupJid, memory => isPending() && holdsKey(memory, users, device), { jids, device })
 			} catch (err) {
-				logger.warn({ err, groupJid }, 'failed to replace our group sender key')
+				logger.warn({ err: describeError(err), groupJid }, 'failed to replace our group sender key')
 			}
 		}
 	}

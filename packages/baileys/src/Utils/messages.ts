@@ -26,6 +26,8 @@ import type {
 	MessageGenerationOptionsFromContent,
 	MessageUserReceipt,
 	PollAddOptionMessage,
+	StickerReaction,
+	StickerReactionContent,
 	WAMediaUpload,
 	WAMediaUploadFunction,
 	WAMessage,
@@ -34,7 +36,18 @@ import type {
 	WATextMessage
 } from '../Types'
 import { WAMessageStatus, WAProto } from '../Types'
-import { isJidGroup, isJidNewsletter, isJidStatusBroadcast, isLidUser, jidNormalizedUser } from '../WABinary'
+import {
+	isHostedLidUser,
+	isHostedPnUser,
+	isJidBot,
+	isJidBroadcast,
+	isJidGroup,
+	isJidMetaAI,
+	isJidNewsletter,
+	isJidStatusBroadcast,
+	isLidUser,
+	jidNormalizedUser
+} from '../WABinary'
 import { prepareChatThemeMessage } from './chat-theme'
 import { validateEvent, validatePoll } from './content-checks'
 import { sha256 } from './crypto'
@@ -68,6 +81,7 @@ import {
 } from './messages-media'
 import { registerNewsletterMediaHandle } from './newsletter-media'
 import { needsMessageSecret } from './reporting-utils'
+import { getSentUploads, type SentUpload } from './sent-uploads'
 import { getStatusAudienceMetadata } from './status-audience'
 import { prepareStickerPackMessage } from './sticker-pack'
 import { canCarryStickerSound, readStickerSound, wrapSoundSticker } from './sticker-sound'
@@ -87,8 +101,13 @@ type MediaUploadData = {
 	ptv?: boolean
 	seconds?: number
 	gifPlayback?: boolean
+	gifAttribution?: proto.Message.VideoMessage.Attribution
+	accessibilityLabel?: string
+	annotations?: proto.IInteractiveAnnotation[]
+	qrUrl?: string
 	fileName?: string
 	title?: string
+	contactVcard?: boolean
 	jpegThumbnail?: string | Uint8Array
 	pageCount?: number
 	mimetype?: string
@@ -97,7 +116,35 @@ type MediaUploadData = {
 	waveform?: Uint8Array
 	backgroundArgb?: number
 	isAnimated?: boolean
+	emojis?: string
+	isAiSticker?: boolean
+	isLottie?: boolean
+	premium?: number
+	stickerSentTs?: number
 }
+
+/** What was read from a file; a field stays empty if it was not needed or could not be read */
+type MediaDetails = {
+	mimetype?: string
+	thumbnail?: string
+	imageSize?: { width: number; height: number }
+	seconds?: number
+	video?: Awaited<ReturnType<typeof getVideoMetadata>>
+	waveform?: Uint8Array
+	isAnimated?: boolean
+}
+
+/** Each message gets bytes of its own, so an app that changes them in one doesn't change a remembered upload */
+const copyBytes = <T extends object>(fields: T) =>
+	Object.fromEntries(
+		Object.entries(fields).map(([name, value]) => [
+			name,
+			ArrayBuffer.isView(value) ? Buffer.from(value as Uint8Array) : value
+		])
+	) as T
+
+/** A larger Buffer is encrypted in slices, so that it blocks nothing else; hashing it at once would */
+const MAX_HASHED_AT_ONCE = 1024 * 1024
 
 const MIMETYPE_MAP: { [T in MediaType]?: string } = {
 	image: 'image/jpeg',
@@ -117,7 +164,16 @@ const CACHED_MESSAGE_FIELDS = [
 	'viewOnce',
 	'ptt',
 	'gifPlayback',
-	'backgroundArgb'
+	'backgroundArgb',
+	'qrUrl',
+	'gifAttribution',
+	'accessibilityLabel',
+	'emojis',
+	'isAiSticker',
+	'isLottie',
+	'premium',
+	'contactVcard',
+	'stickerSentTs'
 ]
 
 /** Tells the pictures of a document apart in the media cache, as the same document can be sent with another one */
@@ -285,6 +341,15 @@ export const prepareWAMessageMedia = async (
 		}
 	}
 
+	if (mediaType === 'video' && uploadData.gifPlayback && typeof uploadData.gifAttribution === 'undefined') {
+		uploadData.gifAttribution = proto.Message.VideoMessage.Attribution.NONE
+	}
+
+	// set before the cache is read: the timestamp belongs to this send, not to the uploaded file
+	if (mediaType === 'sticker') {
+		uploadData.stickerSentTs = Date.now()
+	}
+
 	if (!uploadData.mimetype) {
 		uploadData.mimetype = MIMETYPE_MAP[mediaType]
 	}
@@ -353,77 +418,86 @@ export const prepareWAMessageMedia = async (
 		requiresAnimationDetection = false
 	}
 
-	/** Fills in what the receiving client needs to render the media and the caller left out */
-	const addMediaMetadata = async (source: string | Buffer) => {
+	/** Reads what the receiving client needs to render the media and the caller left out */
+	const readMediaDetails = async (source: string | Buffer) => {
+		const details: MediaDetails = {}
 		try {
 			if (requiresAudioMimetype) {
 				// on its own, so a failure doesn't cost the duration as well
-				const detected = await getAudioMimetype(source).catch(err => {
+				details.mimetype = await getAudioMimetype(source).catch(err => {
 					logger?.warn({ err }, 'failed to read audio mimetype')
 					return undefined
 				})
-				uploadData.mimetype = detected ?? uploadData.mimetype
-				logger?.debug({ mimetype: uploadData.mimetype }, 'read audio mimetype')
+				logger?.debug({ mimetype: details.mimetype }, 'read audio mimetype')
 			}
 
 			if (requiresThumbnailComputation) {
-				let thumbnail: string | undefined
-				let originalImageDimensions: { width: number; height: number } | undefined
 				if (Buffer.isBuffer(source) && mediaType === 'image') {
 					const { buffer, original } = await extractImageThumb(source)
-					thumbnail = buffer.toString('base64')
+					details.thumbnail = buffer.toString('base64')
 					if (original.width && original.height) {
-						originalImageDimensions = { width: original.width, height: original.height }
+						details.imageSize = { width: original.width, height: original.height }
 					}
 				} else {
-					;({ thumbnail, originalImageDimensions } = await generateThumbnail(
+					const { thumbnail, originalImageDimensions } = await generateThumbnail(
 						source as string,
 						mediaType as 'image' | 'video',
 						options
-					))
-				}
-
-				uploadData.jpegThumbnail = thumbnail
-				if (originalImageDimensions) {
-					uploadData.width ??= originalImageDimensions.width
-					uploadData.height ??= originalImageDimensions.height
-					logger?.debug('set dimensions')
+					)
+					details.thumbnail = thumbnail
+					details.imageSize = originalImageDimensions
 				}
 
 				logger?.debug('generated thumbnail')
 			}
 
 			if (requiresDurationComputation) {
-				uploadData.seconds = await getAudioDuration(source)
+				details.seconds = await getAudioDuration(source)
 				logger?.debug('computed audio duration')
 			}
 
 			if (requiresVideoMetadata) {
-				const metadata = await getVideoMetadata(source)
-				if (metadata) {
-					uploadData.seconds ??= metadata.seconds
-					// keep caller-provided dimensions together rather than mixing them with the file's
-					if (typeof uploadData.width === 'undefined' && typeof uploadData.height === 'undefined') {
-						uploadData.width = metadata.width
-						uploadData.height = metadata.height
-					}
-
-					logger?.debug({ metadata }, 'read video metadata')
-				}
+				details.video = await getVideoMetadata(source)
+				logger?.debug({ metadata: details.video }, 'read video metadata')
 			}
 
 			if (requiresWaveformProcessing) {
-				uploadData.waveform = (await getAudioWaveform(source, logger)) ?? uploadData.waveform
+				details.waveform = await getAudioWaveform(source, logger)
 				logger?.debug('processed waveform')
 			}
 
 			if (requiresAnimationDetection) {
-				uploadData.isAnimated = Buffer.isBuffer(source) ? isAnimatedWebp(source) : await isAnimatedWebpFile(source)
-				logger?.debug({ isAnimated: uploadData.isAnimated }, 'detected sticker animation')
+				details.isAnimated = Buffer.isBuffer(source) ? isAnimatedWebp(source) : await isAnimatedWebpFile(source)
+				logger?.debug({ isAnimated: details.isAnimated }, 'detected sticker animation')
 			}
 		} catch (error) {
 			logger?.warn({ trace: (error as any).stack }, 'failed to obtain extra info')
 		}
+
+		return details
+	}
+
+	/** Fills in the details, where the caller gave nothing */
+	const addMediaDetails = ({ mimetype, thumbnail, imageSize, seconds, video, waveform, isAnimated }: MediaDetails) => {
+		uploadData.mimetype = mimetype ?? uploadData.mimetype
+		if (requiresThumbnailComputation) {
+			uploadData.jpegThumbnail = thumbnail
+		}
+
+		if (imageSize) {
+			uploadData.width ??= imageSize.width
+			uploadData.height ??= imageSize.height
+		}
+
+		uploadData.seconds ??= seconds ?? video?.seconds
+		// keep caller-provided dimensions together rather than mixing them with the file's
+		if (video && typeof uploadData.width === 'undefined' && typeof uploadData.height === 'undefined') {
+			uploadData.width = video.width
+			uploadData.height = video.height
+		}
+
+		uploadData.waveform = waveform ?? uploadData.waveform
+		uploadData.isAnimated ??= isAnimated
 	}
 
 	if (isNewsletter) {
@@ -442,7 +516,7 @@ export const prepareWAMessageMedia = async (
 		}
 
 		// channel media is sent unencrypted, so the uploaded file is the original
-		const metadata = addMediaMetadata(filePath)
+		const details = readMediaDetails(filePath)
 		let upload: Awaited<ReturnType<WAMediaUploadFunction>>
 		try {
 			upload = await options.upload(filePath, {
@@ -452,8 +526,8 @@ export const prepareWAMessageMedia = async (
 				newsletter: true
 			})
 		} finally {
-			// addMediaMetadata never rejects; let it finish reading the file before it is removed
-			await metadata
+			// readMediaDetails never rejects; let it finish reading the file before it is removed
+			addMediaDetails(await details)
 			await fs.unlink(filePath).catch(err => logger?.warn({ err }, 'failed to remove temporary newsletter media'))
 		}
 
@@ -485,10 +559,6 @@ export const prepareWAMessageMedia = async (
 			delete obj.videoMessage
 		}
 
-		if (obj.stickerMessage) {
-			obj.stickerMessage.stickerSentTs = Date.now()
-		}
-
 		if (handle) {
 			const key = getContentType(obj)
 			const payload = key && obj[key]
@@ -511,53 +581,101 @@ export const prepareWAMessageMedia = async (
 	const mediaIsBuffer = Buffer.isBuffer(uploadData.media)
 	const needsOriginalFileOnDisk =
 		requiresOriginalForSomeProcessing && (!mediaIsBuffer || (requiresThumbnailComputation && mediaType === 'video'))
-	// the details are read during the upload, when the app may already use its Buffer again
+	// Like WA Web, which sends a file it has uploaded to other chats without uploading it again, but not to
+	// bots and hosted businesses (WAWebMediaFastForwardUtils). Without a jid, as for a link preview, it could be one
+	const needsOwnUpload =
+		!options.jid || [isJidMetaAI, isJidBot, isHostedPnUser, isHostedLidUser].some(is => is(options.jid))
+	const { viewOnce } = message as { viewOnce?: boolean }
+	// a preview is encrypted with the key of its own message
+	const sentUploads = documentPreview || viewOnce || needsOwnUpload ? undefined : getSentUploads(options.upload)
+	const hashesFirst =
+		!!sentUploads &&
+		mediaIsBuffer &&
+		!needsOriginalFileOnDisk &&
+		(uploadData.media as Buffer).length <= MAX_HASHED_AT_ONCE
+	// the details are read during the upload, when the app may already use its Buffer again,
+	// and the hash must be of the bytes that are encrypted
 	const mediaCopy =
-		mediaIsBuffer && requiresOriginalForSomeProcessing && !needsOriginalFileOnDisk
+		mediaIsBuffer && !needsOriginalFileOnDisk && (requiresOriginalForSomeProcessing || hashesFirst)
 			? Buffer.from(uploadData.media as Buffer)
 			: undefined
 	const encryptionMediaType = options.mediaTypeOverride || mediaType
 	// some overrides, like `ptt`, only change the encryption keys and have no upload path of their own
 	const uploadMediaType = MEDIA_PATH_MAP[encryptionMediaType] ? encryptionMediaType : mediaType
-	const {
-		mediaKey,
-		encFilePath,
-		originalFilePath,
-		fileEncSha256,
-		fileSha256,
-		fileLength,
-		streamingSidecar,
-		firstFrameSidecar,
-		firstFrameLength,
-		scansSidecar,
-		scanLengths
-	} = await encryptedStream(mediaCopy ?? uploadData.media, encryptionMediaType, {
-		logger,
-		isPrivateCopy: !!mediaCopy,
-		saveOriginalFileIfRequired: needsOriginalFileOnDisk,
-		opts: options.options
-	})
 
-	const fileEncSha256B64 = fileEncSha256.toString('base64')
-	const metadataSource = originalFilePath ?? mediaCopy
-	const metadata = metadataSource ? addMediaMetadata(metadataSource) : Promise.resolve()
-	const previewUpload = documentPreview && startDocumentPreview(documentPreview, mediaKey, options)
-	const { mediaUrl, directPath } = await (async () => {
-		const result = await options.upload(encFilePath, {
-			fileEncSha256B64,
-			mediaType: uploadMediaType,
-			timeoutMs: options.mediaUploadTimeoutMs
+	let finishUpload: ((sent?: SentUpload<MediaDetails>) => void) | undefined
+	/** The upload of the same file for an earlier message. If there is none, this one is announced as such. */
+	const findSentUpload = async (hash: Buffer) => {
+		const id = [
+			hash.toString('base64'),
+			encryptionMediaType,
+			uploadMediaType,
+			// a message that needs other details can't use the ones of an earlier message
+			requiresAudioMimetype,
+			requiresThumbnailComputation,
+			requiresDurationComputation,
+			requiresVideoMetadata,
+			requiresWaveformProcessing,
+			requiresAnimationDetection
+		].join()
+		const running = sentUploads!.find<MediaDetails>(id, options.mediaUploadTimeoutMs)
+		// nothing may run between finding none and announcing this one
+		const sent = running && (await running)
+		if (!sent) {
+			finishUpload = sentUploads!.start(id)
+		}
+
+		return sent
+	}
+
+	let previewUpload: ReturnType<typeof startDocumentPreview> | undefined
+	const encryptAndUpload = async (knownHash?: Buffer<ArrayBuffer>): Promise<SentUpload<MediaDetails>> => {
+		const encrypted = await encryptedStream(mediaCopy ?? uploadData.media, encryptionMediaType, {
+			logger,
+			isPrivateCopy: !!mediaCopy,
+			fileSha256: knownHash,
+			saveOriginalFileIfRequired: needsOriginalFileOnDisk,
+			opts: options.options
 		})
-		logger?.debug({ mediaType: uploadMediaType, cacheableKey }, 'uploaded media')
-		return result
-	})()
-		.catch(error => {
+		const { mediaKey, encFilePath, originalFilePath, fileEncSha256, fileSha256, fileLength } = encrypted
+		let details: Promise<MediaDetails> | undefined
+		try {
+			// only now is the hash of a stream, a URL or a large Buffer known
+			const sent = sentUploads && !knownHash ? await findSentUpload(fileSha256) : undefined
+			if (sent) {
+				logger?.debug({ mediaType: uploadMediaType }, 'file was uploaded for an earlier message')
+				return sent
+			}
+
+			const detailsSource = originalFilePath ?? mediaCopy
+			details = detailsSource ? readMediaDetails(detailsSource) : Promise.resolve({})
+			previewUpload = documentPreview && startDocumentPreview(documentPreview, mediaKey, options)
+			const { mediaUrl, directPath } = await options.upload(encFilePath, {
+				fileEncSha256B64: fileEncSha256.toString('base64'),
+				mediaType: uploadMediaType,
+				timeoutMs: options.mediaUploadTimeoutMs
+			})
+			logger?.debug({ mediaType: uploadMediaType, cacheableKey }, 'uploaded media')
+			const { streamingSidecar, firstFrameSidecar, firstFrameLength, scansSidecar, scanLengths } = encrypted
+			const file = {
+				url: mediaUrl,
+				directPath,
+				mediaKey,
+				fileEncSha256,
+				fileSha256,
+				fileLength,
+				...(streamingSidecar ? { streamingSidecar } : {}),
+				...(firstFrameSidecar ? { firstFrameSidecar, firstFrameLength } : {}),
+				...(scansSidecar ? { scansSidecar, scanLengths } : {}),
+				mediaKeyTimestamp: unixTimestampSeconds()
+			}
+			return { file, details: await details }
+		} catch (error) {
 			previewUpload?.cancel()
 			throw error
-		})
-		.finally(async () => {
-			// addMediaMetadata never rejects; let it finish reading the original before it is removed
-			await metadata
+		} finally {
+			// readMediaDetails never rejects; let it finish reading the original before it is removed
+			await details
 			// each on its own, so a failure doesn't leave the other file behind
 			await Promise.all(
 				[encFilePath, originalFilePath].map(
@@ -565,23 +683,29 @@ export const prepareWAMessageMedia = async (
 				)
 			)
 			logger?.debug('removed tmp files')
-		})
+		}
+	}
 
-	const preview = previewUpload && (await previewUpload.result)
+	const hash = hashesFirst ? sha256(mediaCopy!) : undefined
+	let sent = hash && (await findSentUpload(hash))
+	if (!sent) {
+		try {
+			sent = await encryptAndUpload(hash)
+		} catch (error) {
+			finishUpload?.()
+			throw error
+		}
+
+		finishUpload?.(sent)
+	}
+
+	addMediaDetails(copyBytes(sent.details))
+	const preview = await previewUpload?.result
 	const obj = WAProto.Message.fromObject({
 		[`${mediaType}Message`]: MessageTypeProto[mediaType as keyof typeof MessageTypeProto].fromObject({
-			url: mediaUrl,
-			directPath,
-			mediaKey,
-			fileEncSha256,
-			fileSha256,
-			fileLength,
-			...(streamingSidecar ? { streamingSidecar } : {}),
-			mediaKeyTimestamp: unixTimestampSeconds(),
+			...copyBytes(sent.file),
 			...preview,
 			...uploadData,
-			...(firstFrameSidecar ? { firstFrameSidecar, firstFrameLength } : {}),
-			...(scansSidecar ? { scansSidecar, scanLengths } : {}),
 			media: undefined
 		})
 	})
@@ -598,7 +722,18 @@ export const prepareWAMessageMedia = async (
 		const cached = obj.documentMessage
 			? { documentMessage: { ...obj.documentMessage, jpegThumbnail: preview?.jpegThumbnail } }
 			: obj
-		await options.mediaCache!.set(cacheableKey, WAProto.Message.encode(cached).finish())
+		// per-message fields stay out of the entry itself, so an older
+		// reader sharing the cache cannot pass them to a later message
+		const cachedObj = WAProto.Message.decode(WAProto.Message.encode(cached).finish())
+		const key = getContentType(cachedObj)
+		const payload = key && cachedObj[key]
+		if (payload && typeof payload === 'object') {
+			for (const field of CACHED_MESSAGE_FIELDS) {
+				delete (payload as Record<string, unknown>)[field]
+			}
+		}
+
+		await options.mediaCache!.set(cacheableKey, WAProto.Message.encode(cachedObj).finish())
 	}
 
 	return obj
@@ -975,6 +1110,8 @@ export const generateWAMessageContent = async (
 				: message.react
 
 		m.reactionMessage = WAProto.Message.ReactionMessage.create(react)
+	} else if (hasNonNullishProperty(message, 'stickerReaction')) {
+		m = await prepareStickerReaction(message.stickerReaction, options)
 	} else if (hasNonNullishProperty(message, 'delete')) {
 		const deleteKey = {
 			...message.delete,
@@ -1334,6 +1471,68 @@ export const generateWAMessageContent = async (
 	}
 
 	return WAProto.Message.create(m)
+}
+
+/** A sticker linked to the message it reacts to. The parent can be from anyone, as WA Web's WAWebAssociationProtoUtils allows */
+const prepareStickerReaction = async (
+	{ key, ...sticker }: StickerReactionContent,
+	options: MessageContentGenerationOptions
+): Promise<proto.IMessage> => {
+	const jid = options.jid || key?.remoteJid
+	if (jid && (isJidNewsletter(jid) || isJidBroadcast(jid))) {
+		throw new Boom('Sticker reactions can only be sent in individual chats and groups', { statusCode: 400 })
+	}
+
+	if (!key?.id) {
+		throw new Boom('A sticker reaction needs the key of the message to react to', { statusCode: 400 })
+	}
+
+	const remoteJid = key.remoteJid || jid
+	// A private chat can go by a LID or a phone number, so only a group tells us the chats differ.
+	if (jid && remoteJid !== jid && (isJidGroup(jid) || isJidGroup(remoteJid!))) {
+		throw new Boom('A sticker reaction must go to the chat of the message it reacts to', { statusCode: 400 })
+	}
+
+	if (jid && isJidGroup(jid) && !key.fromMe && !key.participant) {
+		throw new Boom('A sticker reaction in a group needs the participant in the key', { statusCode: 400 })
+	}
+
+	const content = await prepareWAMessageMedia(sticker, options)
+	return {
+		...content,
+		messageContextInfo: {
+			messageAssociation: {
+				associationType: WAProto.MessageAssociation.AssociationType.STICKER_ANNOTATION,
+				parentMessageKey: {
+					remoteJid,
+					fromMe: !!key.fromMe,
+					id: key.id,
+					...(key.participant ? { participant: jidNormalizedUser(key.participant) } : {})
+				}
+			}
+		}
+	}
+}
+
+/**
+ * Reads a sticker someone reacted with. It arrives in `messages.upsert`, like any other sticker.
+ *
+ * @param message - the content of a message
+ * @returns the sticker and the key of the message it reacts to, or `undefined` for anything else
+ */
+export const getStickerReaction = (message: WAMessageContent | null | undefined): StickerReaction | undefined => {
+	const content = normalizeMessageContent(message)
+	const association = content?.messageContextInfo?.messageAssociation ?? message?.messageContextInfo?.messageAssociation
+	const sticker = content?.stickerMessage ?? content?.lottieStickerMessage?.message?.stickerMessage
+	if (
+		!sticker ||
+		!association?.parentMessageKey ||
+		association.associationType !== WAProto.MessageAssociation.AssociationType.STICKER_ANNOTATION
+	) {
+		return undefined
+	}
+
+	return { key: association.parentMessageKey, sticker }
 }
 
 /** Your JID in the addressing of the chat the quoted message is from (WAWebMsgModelUtils.getQuotedParticipantForContextInfo) */
@@ -1962,7 +2161,7 @@ const REUPLOAD_REQUIRED_STATUS = [410, 404]
  * @param ctx - lets Baileys ask the phone for a file that is gone from the server
  * @returns the file
  * @throws `Boom` 400 if the message has no content, or 500 if its content has no file
- * @see https://baileys.wiki/messaging/media-messages
+ * @see https://baileys.wiki/messaging/downloading-media
  */
 export const downloadMediaMessage = async <Type extends 'buffer' | 'stream'>(
 	message: WAMessage,

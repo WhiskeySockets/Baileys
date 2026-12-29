@@ -138,6 +138,34 @@ describe('addTransactionCapability — transactWith', () => {
 		expect(Buffer.from((setCalls[0] as any).session.a)).toEqual(Buffer.from([2]))
 	})
 
+	it('keeps transactions apart that start next to each other in the same outer one', async () => {
+		const { store, data } = makeStore()
+		data.session = { a: Uint8Array.of(0) }
+		const keys = addTransactionCapability(store, silentLogger(), { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
+		let active = 0
+		let most = 0
+		const increment = () =>
+			keys.transactWith(
+				{
+					records: [
+						{ type: 'session', id: 'a' },
+						{ type: 'session', id: 'b' }
+					]
+				},
+				async () => {
+					most = Math.max(most, ++active)
+					const { a } = await keys.get('session', ['a'])
+					await delay(1)
+					await keys.set({ session: { a: Uint8Array.of(a![0]! + 1) } })
+					active--
+				}
+			)
+
+		await keys.transaction(() => Promise.all([increment(), increment()]), 'outer')
+		expect(most).toBe(1)
+		expect(data.session.a).toEqual(Uint8Array.of(2))
+	})
+
 	it('does not commit on throw — mutations are rolled back', async () => {
 		const { store, setCalls } = makeStore()
 		const keys = addTransactionCapability(store, silentLogger(), {
@@ -275,6 +303,50 @@ describe('addTransactionCapability — transactWith', () => {
 
 			expect(setCalls).toHaveLength(1)
 			expect(Buffer.from((setCalls[0] as any).session.a)).toEqual(Buffer.from([0x01]))
+		})
+	})
+
+	describe('number of tries', () => {
+		const setUp = (maxCommitRetries: number) => {
+			const made = makeStore()
+			const keys = addTransactionCapability(made.store, silentLogger(), { maxCommitRetries, delayBetweenTriesMs: 1 })
+			const save = () =>
+				keys.transactWith({ records: [{ type: 'session', id: 'a' }] }, async () => {
+					await keys.set({ session: { a: Buffer.from([1]) } })
+				})
+			return { ...made, save }
+		}
+
+		const failingSetUp = (maxCommitRetries: number) => {
+			const { store, save } = setUp(maxCommitRetries)
+			const made = { tries: 0, save }
+			store.set = async () => {
+				made.tries++
+				throw new Error('disk full')
+			}
+
+			return made
+		}
+
+		// apps in plain JavaScript can leave the option out
+		const withoutRetry = [0, -1, -Infinity, NaN, undefined as unknown as number]
+
+		it.each(withoutRetry)('saves with one try for %p', async maxCommitRetries => {
+			const { setCalls, save } = setUp(maxCommitRetries)
+			await save()
+			expect(setCalls).toHaveLength(1)
+		})
+
+		it.each(withoutRetry)('gives the error of that try for %p', async maxCommitRetries => {
+			const failing = failingSetUp(maxCommitRetries)
+			await expect(failing.save()).rejects.toThrow('disk full')
+			expect(failing.tries).toBe(1)
+		})
+
+		it('gives the error of the last try for a number that is not whole', async () => {
+			const failing = failingSetUp(1.5)
+			await expect(failing.save()).rejects.toThrow('disk full')
+			expect(failing.tries).toBe(2)
 		})
 	})
 

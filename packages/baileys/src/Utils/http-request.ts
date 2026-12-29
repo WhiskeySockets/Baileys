@@ -143,6 +143,13 @@ export const requestWithDispatcher = async (
 	return { status: response.statusCode, headers: response.headers, body: response.body }
 }
 
+/** Reads what nobody needs, so that the connection can be used again. */
+const discard = (body: Readable) => {
+	// if the answer breaks off, some dispatchers report it here, and without a listener that ends the process
+	body.on('error', () => {})
+	body.resume()
+}
+
 const toResponse = ({ status, headers, body }: RawResponse, url: URL) => {
 	const responseHeaders = new Headers()
 	for (const [name, value] of Object.entries(headers)) {
@@ -154,7 +161,7 @@ const toResponse = ({ status, headers, body }: RawResponse, url: URL) => {
 	}
 
 	if (NULL_BODY_STATUSES.has(status)) {
-		body.resume()
+		discard(body)
 	}
 
 	const response = new Response(NULL_BODY_STATUSES.has(status) ? null : (Readable.toWeb(body) as ReadableStream), {
@@ -206,7 +213,7 @@ export const httpFetch = async (
 			return toResponse(response, current)
 		}
 
-		response.body.resume()
+		discard(response.body)
 		if (init.redirect === 'error') {
 			throw new Boom(`Unexpected redirect from ${origin}`, { statusCode: 400 })
 		}

@@ -1,0 +1,49 @@
+---
+title: "Tratar erros"
+description: "Os códigos de erro do libsignal e o que fazer com cada um."
+---
+
+Toda operação lança um [`SignalError`](/libsignal-reference/errors#signalerror) com um `code`. Verifique o código, não a mensagem: as mensagens podem mudar entre versões. Os erros que seu armazenamento lança chegam até você sem alteração.
+
+```typescript
+import type { EncryptedMessage, SessionStore, SignalAddress } from 'libsignal'
+import { decrypt, isSignalError } from 'libsignal'
+
+async function receive(store: SessionStore, sender: SignalAddress, message: EncryptedMessage) {
+	try {
+		return await decrypt(store, sender, message)
+	} catch (error) {
+		if (isSignalError(error, 'DUPLICATE_MESSAGE')) return // já descriptografada
+		if (isSignalError(error, 'NO_SESSION')) return askToResend(sender)
+		throw error
+	}
+}
+```
+
+## Códigos
+
+| Código | O que aconteceu | O que fazer |
+| --- | --- | --- |
+| `NO_SESSION` | Não há sessão para este dispositivo, ou sender key para este grupo | Inicie uma sessão com `processPreKeyBundle()` ou peça um reenvio |
+| `DUPLICATE_MESSAGE` | A mensagem já foi descriptografada | Ignore |
+| `INVALID_MESSAGE` | A mensagem está danificada ou muito à frente da sessão | Peça um reenvio |
+| `MISSING_PRE_KEY` | A mensagem cita uma pre-key que seu armazenamento não tem | Confira se você guarda toda pre-key que publica e depois peça um reenvio |
+| `UNTRUSTED_IDENTITY` | Seu `isTrustedIdentity()` recusou a chave | Pergunte ao usuário. O erro traz `address` e `identityKey`. |
+| `INVALID_BUNDLE` | O bundle está danificado ou a assinatura está errada | Busque-o de novo. Não o use. |
+| `INVALID_KEY` | Uma chave ou assinatura tem tamanho ou formato errado | Confira o que você passa |
+| `INVALID_SESSION` | A sessão guardada não pode ser lida | Apague-a com `deleteSession()` e inicie outra |
+| `LEGACY_SESSION_IMPORT_LIMIT` | Uma sessão da 6.x tem mais chaves de mensagens puladas do que o núcleo aceita | Apague-a e inicie outra. As mensagens ainda a caminho se perdem. |
+| `LEGACY_FORMAT_UNREPRESENTABLE` | A nova sessão não cabe no formato da 6.x | Use `sessionFormat: 'native'` |
+| `SENDER_KEY_ERROR` | Uma operação de grupo falhou por outro motivo | Leia a mensagem |
+| `PROTOCOL_ERROR` | Qualquer outra coisa | Leia a mensagem |
+
+## Sessões que somem
+
+Quando uma sessão guardada não pode ser lida, uma operação pode tratá-la como ausente e continuar. Passe um `logger` para saber disso:
+
+```typescript
+import { decrypt } from 'libsignal'
+import pino from 'pino'
+
+await decrypt(store, sender, encrypted, { logger: pino() })
+```

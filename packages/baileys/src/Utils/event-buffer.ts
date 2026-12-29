@@ -14,8 +14,13 @@ import type {
 	WAMessageKey
 } from '../Types'
 import { WAMessageStatus } from '../Types'
+import { isJidBroadcast, isJidGroup } from '../WABinary'
+import { NO_MESSAGE_FOUND_ERROR_TEXT } from './decode-wa-message'
+import { registerDueEvents } from './due-events'
+import { flushEvents } from './flush-events'
 import { getKeyAuthor, toNumber, trimUndefined, unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
+import { hasContent } from './message-fields'
 import {
 	updateMessageWithEventResponse,
 	updateMessageWithPollUpdate,
@@ -74,6 +79,24 @@ const mergePendingMessageUpdate = (target: Partial<WAMessage>, update: Partial<W
 	}
 }
 
+/** Whether `copy` only says that a message could not be decrypted, while the held one was read or revoked. */
+const isFailedCopyOf = (held: WAMessage, copy: WAMessage) => {
+	const { remoteJid, participant, isViewOnce } = copy.key
+	const error = copy.messageStubParameters?.[0]
+	const hasSenders = isJidGroup(remoteJid || '') || isJidBroadcast(remoteJid || '')
+	return (
+		copy.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT &&
+		!!error &&
+		error !== NO_MESSAGE_FOUND_ERROR_TEXT &&
+		!isViewOnce &&
+		!hasContent(copy.message) &&
+		(hasContent(held.message) || held.messageStubType === proto.WebMessageInfo.StubType.REVOKE) &&
+		(!hasSenders || held.key.participant === participant)
+	)
+}
+
+type Listener = Parameters<EventEmitter['on']>[1]
+
 type BufferableEvent = (typeof BUFFERABLE_EVENT)[number]
 
 /**
@@ -85,13 +108,24 @@ type BufferableEvent = (typeof BUFFERABLE_EVENT)[number]
  */
 type BaileysEventData = Partial<BaileysEventMap>
 
+/** The chats that were read while the buffer is on, with the keys of the messages that were counted after the read */
+type ReadChats = Map<string, Set<string>>
+
 /** conditional chat updates waiting for their chat, per chat ID in arrival order */
 type PendingChatUpdates = Map<string, ChatUpdate[]>
 
 /** updates, reactions and receipts merged into a buffered message, so a recovered copy of it can keep them */
 type AbsorbedMessageChanges = Map<
 	string,
-	{ update: Partial<WAMessage>; reactions: proto.IReaction[]; receipts: proto.IUserReceipt[] }
+	{
+		update: Partial<WAMessage>
+		reactions: proto.IReaction[]
+		receipts: proto.IUserReceipt[]
+		/** a read receipt took the message off the unread count, which must happen only once */
+		isOffCount?: boolean
+		/** the held message, if it was kept from a copy that failed to decrypt */
+		keptMessage?: WAMessage
+	}
 >
 
 /** past participants held for one group, and the keys of those people once the group came a second time */
@@ -140,6 +174,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	// Kept per chat in arrival order and across flushes, and applied on top of the chat once it arrives.
 	const pendingChatUpdates: PendingChatUpdates = new Map()
 	let absorbedMessageChanges: AbsorbedMessageChanges = new Map()
+	let readChats: ReadChats = new Map()
 	// recovered messages that replaced a buffered one, by key, until the buffer is flushed
 	let recoveredMessages = new Map<string, WAMessage>()
 	// These are single updates, delivered in order after the buffered ones: every transfer counts,
@@ -155,14 +190,56 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	// and nothing in the library changes the type of a buffered message. Comparing with it saves looking through
 	// everything that is held for every new message.
 	let lastUpsertType: MessageUpsertType | undefined
+	// whether buffered messages go out right now because one of another type came
+	let isSendingHeldMessages = false
 	// whether `singleEvents` has a cleared chat
 	let isClearHeld = false
 	let isBuffering = false
 	let bufferTimeout: NodeJS.Timeout | null = null
 	let flushPendingTimeout: NodeJS.Timeout | null = null // Add a specific timer for the debounced flush to prevent leak
 	let bufferCount = 0
+	// changes with every flush, so a function that is still running then doesn't end a buffer that starts after it
+	let bufferGeneration = 0
+	// whether `buffer()` was called from outside, so only a flush from outside or the time limit ends the buffer
+	let isHeld = false
+	let lastSent = 0
 	const MAX_HISTORY_CACHE_SIZE = 10000 // Limit the history cache size to prevent memory bloat
 	const BUFFER_TIMEOUT_MS = 30000 // 30 seconds
+	const FLUSH_INTERVAL_MS = 100 // how often buffered functions send their events at most
+
+	/** What listeners threw during `send`. Unset outside of it, so a listener then fails as in any emitter. */
+	let errors: unknown[] | undefined
+	/** `emit` calls the listeners as usual, but one that throws doesn't keep the event from the others. */
+	const protect = (listener: Listener, beforeCall?: () => boolean) => {
+		function protectedListener(this: unknown, ...args: unknown[]) {
+			if (beforeCall && !beforeCall()) return
+			try {
+				return Reflect.apply(listener, this, args)
+			} catch (error) {
+				if (!errors) throw error
+				errors.push(error)
+			}
+		}
+
+		// `off` and `listeners` know the listener by this, as for `once`
+		return Object.assign(protectedListener, { listener })
+	}
+
+	const { on, once } = ev
+	const isPlain = (name: string | symbol, listener: Listener) => name === 'error' || typeof listener !== 'function'
+	ev.on = ev.addListener = (name, listener: Listener) =>
+		on.call(ev, name, isPlain(name, listener) ? listener : protect(listener))
+	// `on` returns the emitter, so apps can get here
+	ev.once = (name, listener: Listener) => {
+		if (isPlain(name, listener)) return once.call(ev, name, listener)
+		let isCalled = false
+		const protectedListener = protect(listener, () => {
+			if (isCalled) return false
+			ev.off(name, protectedListener)
+			return (isCalled = true)
+		})
+		return on.call(ev, name, protectedListener)
+	}
 
 	// take the generic event and fire it as a baileys event
 	ev.on('event', (map: BaileysEventData) => {
@@ -170,6 +247,24 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			ev.emit(event, map[event as keyof BaileysEventMap])
 		}
 	})
+
+	/** Everything that goes to the app goes through here. The first error is thrown at the end, the others are logged. */
+	const send = (batches: object[]) => {
+		const outer = errors
+		const mine: unknown[] = (errors = [])
+		let isHeard = false
+		try {
+			for (const batch of batches) isHeard = ev.emit('event', batch)
+		} finally {
+			errors = outer
+		}
+
+		for (const err of mine.slice(1)) logger.error({ err }, 'another listener failed too')
+		if (mine.length) throw mine[0]
+		return isHeard
+	}
+
+	const flushAndLog = () => flushEvents({ flush }, logger)
 
 	function buffer() {
 		if (!isBuffering) {
@@ -184,7 +279,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			bufferTimeout = setTimeout(() => {
 				if (isBuffering) {
 					logger.warn('Buffer timeout reached, auto-flushing')
-					flush()
+					flushAndLog()
 				}
 			}, BUFFER_TIMEOUT_MS)
 		}
@@ -201,6 +296,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		logger.debug({ bufferCount }, 'Flushing event buffer')
 		isBuffering = false
 		bufferCount = 0
+		bufferGeneration++
+		isHeld = false
 
 		// Clear timeout
 		if (bufferTimeout) {
@@ -231,7 +328,18 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		const pendingSeparateUpdates = separateUpdates
 		separateUpdates = []
 
+		// a listener of these messages called this, so they are on their way already
+		if (isSendingHeldMessages) data.messageUpserts = {}
+
+		// A count above 0 adds to the one the app has, so a read goes out before the messages that came after it
+		const reads: ChatUpdate[] = []
+		for (const id of readChats.keys()) {
+			if ((data.chatUpdates[id]?.unreadCount ?? 0) > 0) reads.push({ id, unreadCount: 0 })
+		}
+
 		const consolidatedData = consolidateEvents(data, pendingSeparateUpdates)
+		// a flush without events is no reason for the next ones to wait
+		if (Object.keys(consolidatedData).length || pendingSingleEvents.length) lastSent = Date.now()
 
 		// Swap `data` to the new (empty) buffer BEFORE invoking the
 		// synchronous `ev.emit`. EventEmitter listeners run synchronously
@@ -241,20 +349,19 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		// AFTER the emit, opening a silent lost-event window.
 		data = newData
 		absorbedMessageChanges = new Map()
+		readChats = new Map()
 		recoveredMessages = new Map()
 
-		if (Object.keys(consolidatedData).length) {
-			ev.emit('event', consolidatedData)
-		}
-
-		for (const update of pendingSingleEvents) ev.emit('event', update)
+		if (Object.keys(consolidatedData).length) pendingSingleEvents.unshift(consolidatedData)
+		if (reads.length) pendingSingleEvents.unshift({ 'chats.update': reads })
+		send(pendingSingleEvents)
 
 		logger.trace({ conditionalChatUpdatesLeft }, 'released buffered events')
 
 		return true
 	}
 
-	return {
+	const emitter: BaileysBufferableEventEmitter = {
 		process(handler) {
 			const listener = async (map: BaileysEventData) => {
 				await handler(map)
@@ -269,11 +376,16 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			// Messages the phone sent back for a request (placeholder resend) carry its requestId. They go out
 			// at once as their own event, so they keep the requestId and never mix with buffered messages.
 			// They never added to the unread count, so nothing buffered needs them later.
-			if (event === 'messages.upsert' && (evData as BaileysEventMap['messages.upsert']).requestId) {
-				for (const message of (evData as BaileysEventMap['messages.upsert']).messages) {
+			// What a listener of held messages emits goes out at once too, as it would leave the buffer unsent with them.
+			if (
+				event === 'messages.upsert' &&
+				(isSendingHeldMessages || (evData as BaileysEventMap['messages.upsert']).requestId)
+			) {
+				const { messages, requestId } = evData as BaileysEventMap['messages.upsert']
+				for (const message of messages) {
 					const key = stringifyMessageKey(message.key)
 					// keep what reached the buffered placeholder after it, but not its own content
-					const absorbed = absorbedMessageChanges.get(key)
+					const absorbed = requestId ? absorbedMessageChanges.get(key) : undefined
 					if (absorbed) {
 						applyMessageUpdate(message, absorbed.update)
 						for (const reaction of absorbed.reactions) updateMessageWithReaction(message, reaction)
@@ -289,16 +401,16 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					}
 
 					// the buffered placeholder is superseded, don't deliver it after the recovered message.
-					// Its unread increment stays, now for the recovered message, so a read of it must still undo that.
+					// Its unread increment stays, now for the recovered message, so a read of it must still undo that, once.
 					if (data.messageUpserts[key]) {
-						recoveredMessages.set(key, message)
+						if (!absorbed?.isOffCount) recoveredMessages.set(key, message)
 						delete data.messageUpserts[key]
 					}
 
 					delete data.historySets.messages[key]
 				}
 
-				return ev.emit('event', { [event]: evData })
+				return send([{ [event]: evData }])
 			}
 
 			// Check if this is a messages.upsert with a different type than what's buffered
@@ -310,13 +422,17 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					if (existingUpserts.length > 0) {
 						const bufferedType = existingUpserts[0]!.type
 						logger.debug({ bufferedType, newType: type }, 'messages.upsert type mismatch, emitting buffered messages')
-						// Emit the buffered messages with their correct type
-						ev.emit('event', {
-							'messages.upsert': {
-								messages: existingUpserts.map(m => m.message),
-								type: bufferedType
-							}
-						})
+						isSendingHeldMessages = true
+						try {
+							// Emit the buffered messages with their correct type
+							send([{ 'messages.upsert': { messages: existingUpserts.map(m => m.message), type: bufferedType } }])
+						} catch (err) {
+							// the new message has nothing to do with it
+							logger.error({ err }, 'a listener failed on held messages')
+						} finally {
+							isSendingHeldMessages = false
+						}
+
 						// Clear the message upserts from the buffer
 						data.messageUpserts = {}
 					}
@@ -376,6 +492,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					historyCache,
 					pendingChatUpdates,
 					absorbedMessageChanges,
+					readChats,
 					recoveredMessages,
 					'messages.update',
 					rest,
@@ -390,6 +507,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					historyCache,
 					pendingChatUpdates,
 					absorbedMessageChanges,
+					readChats,
 					recoveredMessages,
 					event as BufferableEvent,
 					evData,
@@ -398,37 +516,37 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 				return true
 			}
 
-			return ev.emit('event', { [event]: evData })
+			return send([{ [event]: evData }])
 		},
 		isBuffering() {
-			return isBuffering
+			// a listener of held messages can't have its own held back, as when `flush()` sends them
+			return isBuffering && !isSendingHeldMessages
 		},
-		buffer,
+		buffer() {
+			// what only waits for the delay after a function goes out now, or its timer would end this buffer too
+			if (flushPendingTimeout) flushAndLog()
+			buffer()
+			isHeld = true
+		},
 		flush,
 		createBufferedFunction(work) {
 			return async (...args) => {
 				buffer()
+				const generation = bufferGeneration
 				try {
-					const result = await work(...args)
-					// If this is the only buffer, flush after a small delay
-					if (bufferCount === 1) {
-						setTimeout(() => {
-							if (isBuffering && bufferCount === 1) {
-								flush()
-							}
-						}, 100) // Small delay to allow nested buffers
-					}
-
-					return result
-				} catch (error) {
-					throw error
+					return await work(...args)
 				} finally {
-					bufferCount = Math.max(0, bufferCount - 1)
-					if (bufferCount === 0) {
-						// Only schedule ONE timeout, not 10,000
-						if (!flushPendingTimeout) {
-							flushPendingTimeout = setTimeout(flush, 100)
-						}
+					const isCounted = generation === bufferGeneration
+					if (isCounted) bufferCount = Math.max(0, bufferCount - 1)
+					// A flush came while this function ran, and others are running now. Theirs are due too, or functions
+					// that always overlap would hold the events back until the time limit
+					const isDue = isCounted ? bufferCount === 0 : isBuffering && !isHeld
+					// Only schedule ONE timeout, not 10,000
+					if (isDue && !flushPendingTimeout) {
+						// at once after a quiet time, or together with what else comes when events were sent just before
+						const wait = lastSent + FLUSH_INTERVAL_MS - Date.now()
+						// the clock can be set back
+						flushPendingTimeout = setTimeout(flushAndLog, Math.min(Math.max(wait, 0), FLUSH_INTERVAL_MS))
 					}
 				}
 			}
@@ -457,14 +575,22 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			data = makeBufferData()
 			separateUpdates = []
 			absorbedMessageChanges = new Map()
+			readChats = new Map()
 			recoveredMessages = new Map()
 			isBuffering = false
 			bufferCount = 0
+			bufferGeneration++
+			isHeld = false
 			// Remove all listeners
 			ev.removeAllListeners()
 			logger.debug('Event buffer destroyed')
 		}
 	}
+
+	registerDueEvents(emitter, () => {
+		if (flushPendingTimeout && bufferCount === 0) flushAndLog()
+	})
+	return emitter
 }
 
 const pastParticipantKey = (p: proto.IPastParticipant) => `${p.userJid || ''}:${p.leaveTs || ''}:${p.leaveReason || ''}`
@@ -535,6 +661,7 @@ function append<E extends BufferableEvent>(
 	historyCache: Set<string>,
 	pendingChatUpdates: PendingChatUpdates,
 	absorbedMessageChanges: AbsorbedMessageChanges,
+	readChats: ReadChats,
 	recoveredMessages: Map<string, WAMessage>,
 	event: E,
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -677,15 +804,17 @@ function append<E extends BufferableEvent>(
 				if (conditionMatches) {
 					delete update.conditional
 					supersedePendingChatUpdates(chatId, update)
+					// the chat has been updated, so ignore any existing chat delete
+					data.chatDeletes.delete(chatId)
 
 					// if there is an existing upsert, merge the update into it
 					const upsert = data.historySets.chats[chatId] || data.chatUpserts[chatId]
 					if (upsert) {
-						concatChats(upsert, update)
+						applyChatUpdate(chatId, upsert, update)
 					} else {
 						// merge the update into the existing update
 						const chatUpdate = data.chatUpdates[chatId] || {}
-						data.chatUpdates[chatId] = concatChats(chatUpdate, update)
+						data.chatUpdates[chatId] = applyChatUpdate(chatId, chatUpdate, update)
 					}
 				} else if (conditionMatches === undefined) {
 					// condition yet to be fulfilled, queue it so later updates for the same chat don't replace it
@@ -697,12 +826,6 @@ function append<E extends BufferableEvent>(
 					}
 				}
 				// otherwise -- condition not met, update is invalid
-
-				// if the chat has been updated
-				// ignore any existing chat delete
-				if (data.chatDeletes.has(chatId)) {
-					data.chatDeletes.delete(chatId)
-				}
 			}
 
 			break
@@ -718,6 +841,7 @@ function append<E extends BufferableEvent>(
 				}
 
 				pendingChatUpdates.delete(chatId)
+				readChats.delete(chatId)
 
 				if (data.chatUpserts[chatId]) {
 					delete data.chatUpserts[chatId]
@@ -778,7 +902,7 @@ function append<E extends BufferableEvent>(
 			break
 		case 'messages.upsert':
 			const { messages, type } = eventData as BaileysEventMap['messages.upsert']
-			for (const message of messages) {
+			for (let message of messages) {
 				const key = stringifyMessageKey(message.key)
 				let existing = data.messageUpserts[key]?.message
 				if (!existing) {
@@ -791,6 +915,11 @@ function append<E extends BufferableEvent>(
 				// a revealed scheduled message carries its scheduled time, not the placeholder's
 				const isScheduledReveal =
 					!!existing?.message?.conditionalRevealMessage && !message.message?.conditionalRevealMessage
+				if (existing && !isScheduledReveal && isFailedCopyOf(existing, message)) {
+					message = existing
+					absorbedChanges(key).keptMessage = existing
+				}
+
 				if (existing && !isScheduledReveal) {
 					message.messageTimestamp = existing.messageTimestamp
 				}
@@ -829,12 +958,15 @@ function append<E extends BufferableEvent>(
 				const existing = data.historySets.messages[keyStr] || data.messageUpserts[keyStr]?.message
 				if (existing) {
 					applyMessageUpdate(existing, update)
-					mergePendingMessageUpdate(absorbedChanges(keyStr).update, update)
+					const changes = absorbedChanges(keyStr)
+					mergePendingMessageUpdate(changes.update, update)
 					// if the message was received & read by us
 					// the chat counter must have been incremented
 					// so we need to decrement it
-					if (update.status === WAMessageStatus.READ && !key.fromMe) {
-						decrementChatReadCounterIfMsgDidUnread(existing)
+					// unless a failed copy came: whether the message was counted, or read before, is not known then
+					const isKept = changes.keptMessage === existing
+					if (update.status === WAMessageStatus.READ && !key.fromMe && !isKept && !changes.isOffCount) {
+						changes.isOffCount = decrementChatReadCounterIfMsgDidUnread(existing)
 					}
 				} else {
 					const recovered = recoveredMessages.get(keyStr)
@@ -952,6 +1084,7 @@ function append<E extends BufferableEvent>(
 					delete update.conditional
 					logger.debug({ chatId }, 'absorbed chat update in existing chat')
 					concatChats(existing, update)
+					data.chatDeletes.delete(chatId)
 				} else if (conditionMatches === false) {
 					logger.debug({ chatId }, 'chat update condition fail, removing')
 				} else {
@@ -969,6 +1102,7 @@ function append<E extends BufferableEvent>(
 		const update = data.chatUpdates[chatId]
 		if (update) {
 			logger.debug({ chatId }, 'absorbed chat update in existing chat')
+			if (readChats.has(chatId)) existing.unreadCount = 0
 			// history may already have a newer last message than the buffered one
 			const olderMessage =
 				!!update.conversationTimestamp &&
@@ -1006,11 +1140,30 @@ function append<E extends BufferableEvent>(
 		}
 	}
 
+	/** Messages add to the unread count of a chat, but a read (0) starts it again */
+	function applyChatUpdate<C extends Partial<Chat>>(chatId: string, chat: C, update: ChatUpdate) {
+		if (update.unreadCount === 0) {
+			chat.unreadCount = 0
+			readChats.set(chatId, new Set())
+		} else if (update.unreadCount! > 0) {
+			// a revealed scheduled message isn't in here, as it was counted when its placeholder came
+			for (const { message } of update.messages ?? []) {
+				if (message?.key) readChats.get(chatId)?.add(stringifyMessageKey(message.key))
+			}
+		}
+
+		return concatChats(chat, update)
+	}
+
 	function decrementChatReadCounterIfMsgDidUnread(message: WAMessage): boolean {
 		// decrement chat unread counter
 		// if the message has already been marked read by us
 		const chatId = message.key.remoteJid!
 		const chat = data.chatUpdates[chatId] || data.chatUpserts[chatId]
+		const sinceRead = readChats.get(chatId)
+		// the read of the chat already took this message off the count
+		if (sinceRead && !sinceRead.has(stringifyMessageKey(message.key))) return false
+
 		if (
 			isRealMessage(message) &&
 			shouldIncrementChatUnread(message) &&
@@ -1019,7 +1172,7 @@ function append<E extends BufferableEvent>(
 		) {
 			logger.debug({ chatId: chat.id }, 'decrementing chat counter')
 			chat.unreadCount -= 1
-			if (chat.unreadCount === 0) {
+			if (chat.unreadCount === 0 && !sinceRead) {
 				delete chat.unreadCount
 			}
 

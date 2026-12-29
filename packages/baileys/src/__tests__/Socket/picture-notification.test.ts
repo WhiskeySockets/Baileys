@@ -131,8 +131,16 @@ describe('picture notification', () => {
 		expect(client.updates).toEqual([{ id: CONTACT_LID, imgUrl: 'removed' }])
 	})
 
-	it('keeps using the sender when the child has no jid', async () => {
+	it('does not attribute a hash-only picture change to the sender', async () => {
 		await client.receive(picture(CONTACT_LID, { tag: 'set', attrs: { hash: 'RdSV', id: '123' } }))
+		expect(client.updates).toEqual([])
+
+		await client.receive(picture(OTHER_LID, { tag: 'delete', attrs: { hash: 'RdSV' } }))
+		expect(client.updates).toEqual([])
+	})
+
+	it('keeps using the sender when the child has neither jid nor hash', async () => {
+		await client.receive(picture(CONTACT_LID, { tag: 'set', attrs: { id: '123' } }))
 		expect(client.updates).toEqual([{ id: CONTACT_LID, imgUrl: 'changed' }])
 	})
 

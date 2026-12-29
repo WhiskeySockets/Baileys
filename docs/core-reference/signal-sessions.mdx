@@ -1,0 +1,340 @@
+---
+title: "Signal sessions"
+description: "Encrypt and decrypt on a snapshot of the keys, without a store."
+---
+
+Guides: [Use the core](/core/usage), [libsignal](/libsignal/overview)
+
+## Functions
+
+<div className="ref-index">
+
+| Function | What it does |
+| --- | --- |
+| [`encryptWithSnapshot()`](#encryptwithsnapshot) | Encrypts for the session in the snapshot. |
+| [`decryptWhisperWithSnapshot()`](#decryptwhisperwithsnapshot) | Decrypts a normal message (`msg`) with the session in the snapshot. |
+| [`decryptPreKeyWithSnapshot()`](#decryptprekeywithsnapshot) | Decrypts a pre-key message (`pkmsg`), which can start a session. |
+| [`processBundleWithSnapshot()`](#processbundlewithsnapshot) | Builds an outgoing session from a peer bundle. |
+
+</div>
+
+### encryptWithSnapshot()
+
+Encrypts for the session in the snapshot. Store what comes back in `changes`.
+
+```ts
+function encryptWithSnapshot(
+  snapshot: SignalSnapshot,
+  address: ProtocolAddress,
+  plaintext: Uint8Array
+): Promise<EncryptOutput>
+```
+
+```ts Example
+const message = await encryptWithSnapshot({ ...me, session: changes.session, peerIdentity: changes.identity }, bob, text)
+```
+
+<div className="ref-links">[Signal sessions](/core/usage#signal-sessions) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/ts/snapshot-operations.ts#L15)</div>
+
+### decryptWhisperWithSnapshot()
+
+Decrypts a normal message (`msg`) with the session in the snapshot.
+
+```ts
+function decryptWhisperWithSnapshot(
+  snapshot: SignalSnapshot,
+  address: ProtocolAddress,
+  ciphertext: Uint8Array
+): Promise<DecryptOutput>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/ts/snapshot-operations.ts#L23)</div>
+
+### decryptPreKeyWithSnapshot()
+
+Decrypts a pre-key message (`pkmsg`), which can start a session. The snapshot needs the pre-keys the message names.
+
+```ts
+function decryptPreKeyWithSnapshot(
+  snapshot: SignalSnapshot,
+  address: ProtocolAddress,
+  ciphertext: Uint8Array
+): Promise<DecryptOutput>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/ts/snapshot-operations.ts#L31)</div>
+
+### processBundleWithSnapshot()
+
+Builds an outgoing session from a peer bundle. Like the other operations it
+writes nothing: everything to store comes back in `changes`.
+
+```ts
+function processBundleWithSnapshot(
+  snapshot: SignalSnapshot,
+  address: ProtocolAddress,
+  bundle: SnapshotBundle
+): Promise<BundleOutput>
+```
+
+```ts Example
+const { changes } = await processBundleWithSnapshot(me, bob, bundle)
+```
+
+<div className="ref-links">[Signal sessions](/core/usage#signal-sessions) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/ts/snapshot-operations.ts#L43)</div>
+
+## Classes
+
+### ProtocolAddress
+
+A device: the user and the device number.
+
+```ts
+new ProtocolAddress(id: string, deviceId: number): ProtocolAddress
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/protocol_address.rs#L8)</div>
+
+<ResponseField name="deviceId" type="number">
+  The device number
+</ResponseField>
+
+<ResponseField name="id" type="string">
+  The user part
+</ResponseField>
+
+#### ProtocolAddress.from
+
+Reads an address written as `id.device`.
+
+```ts
+ProtocolAddress.from(encoded: string): ProtocolAddress
+```
+
+#### ProtocolAddress.is
+
+Whether two addresses are the same.
+
+```ts
+.is(other: ProtocolAddress): boolean
+```
+
+#### ProtocolAddress.toString
+
+The address as `id.device`.
+
+```ts
+.toString(): string
+```
+
+### SessionRecord
+
+A stored session in the format of the core.
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/session_record.rs#L9)</div>
+
+#### SessionRecord.deserialize
+
+Reads a stored session.
+
+```ts
+SessionRecord.deserialize(val: any): SessionRecord
+```
+
+#### SessionRecord.haveOpenSession
+
+Whether it holds a session that can send.
+
+```ts
+.haveOpenSession(): boolean
+```
+
+#### SessionRecord.serialize
+
+The bytes to store.
+
+```ts
+.serialize(): Uint8Array
+```
+
+## Types
+
+### SignalSnapshot
+
+Everything an operation may read. Anything absent does not exist as far as
+the operation is concerned.
+
+<ResponseField name="identity" type="SnapshotKeyPair" required>
+  Your identity key pair
+</ResponseField>
+
+<ResponseField name="registrationId" type="number" required>
+  Your registration ID
+</ResponseField>
+
+<ResponseField name="session" type="Uint8Array">
+  The stored session with this device, in the format of the core
+</ResponseField>
+
+<ResponseField name="legacySession" type="LegacySnapshotSession">
+  The stored session in the older format. Give this or `session`, not both.
+</ResponseField>
+
+<ResponseField name="projectLegacySession" type="boolean">
+  Require a legacy representation for updated session rows. If projection
+  fails, the caller keeps the stored row and receives no changeset.
+</ResponseField>
+
+<ResponseField name="peerIdentity" type="Uint8Array">
+  The identity key you stored for this device
+</ResponseField>
+
+<ResponseField name="preKeys" type="SnapshotPreKey[]">
+  The one-time pre-key that a pre-key message names
+</ResponseField>
+
+<ResponseField name="signedPreKeys" type="SnapshotSignedPreKey[]">
+  The signed pre-key that a pre-key message names
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L110)</div>
+
+### SignalChanges
+
+What to write back. Every field is optional on purpose: absent means the
+operation did not touch that record, so the caller must not rewrite it.
+
+<ResponseField name="session" type="Uint8Array">
+  The new session
+</ResponseField>
+
+<ResponseField name="legacySession" type="LegacySnapshotSession">
+  The new session in the older format, when the snapshot asked for it
+</ResponseField>
+
+<ResponseField name="sessionCleared" type="boolean" required>
+  The peer's identity changed, so the session built on the old one is void:
+  delete the session row and do not write `session`.
+</ResponseField>
+
+<ResponseField name="identity" type="Uint8Array">
+  The identity key to store for this device
+</ResponseField>
+
+<ResponseField name="removedPreKeyId" type="number">
+  A one-time pre-key this operation consumed. Delete it together with the
+  session write, never before, see the core's `consumed_prekey_id` note.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L137)</div>
+
+### EncryptOutput
+
+What `encryptWithSnapshot()` returns.
+
+<ResponseField name="ciphertext" type="Uint8Array" required>
+  The encrypted message
+</ResponseField>
+
+<ResponseField name="messageType" type="number" required>
+  Libsignal message type: 3 = prekey message, 2 = whisper message.
+</ResponseField>
+
+<ResponseField name="changes" type="SignalChanges" required>
+  What to store
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L179)</div>
+
+### DecryptOutput
+
+The decrypted message, and what to store.
+
+```ts
+type DecryptOutput = { plaintext: Uint8Array; changes: SignalChanges }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L171)</div>
+
+### BundleOutput
+
+What to store after a session was built.
+
+```ts
+type BundleOutput = { changes: SignalChanges }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L507)</div>
+
+### SnapshotBundle
+
+The published keys of a device, to start a session with it.
+
+```ts
+type SnapshotBundle = {
+  registrationId: number
+  identityKey: Uint8Array
+  preKey?: SnapshotBundlePreKey
+  signedPreKey: SnapshotBundleSignedPreKey
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L494)</div>
+
+### SnapshotBundlePreKey
+
+A peer's published bundle, as the server hands it over.
+
+```ts
+type SnapshotBundlePreKey = { keyId: number; publicKey: Uint8Array }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L473)</div>
+
+### SnapshotBundleSignedPreKey
+
+The signed pre-key in a bundle.
+
+```ts
+type SnapshotBundleSignedPreKey = {
+  keyId: number
+  publicKey: Uint8Array
+  signature: Uint8Array
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L482)</div>
+
+### SnapshotKeyPair
+
+A key pair in a snapshot.
+
+```ts
+type SnapshotKeyPair = { public: Uint8Array; private: Uint8Array }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L72)</div>
+
+### SnapshotPreKey
+
+A one-time pre-key in a snapshot.
+
+```ts
+type SnapshotPreKey = { id: number; keyPair: SnapshotKeyPair }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L91)</div>
+
+### SnapshotSignedPreKey
+
+A signed pre-key in a snapshot.
+
+```ts
+type SnapshotSignedPreKey = {
+  id: number
+  keyPair: SnapshotKeyPair
+  signature: Uint8Array
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/snapshot_api.rs#L98)</div>

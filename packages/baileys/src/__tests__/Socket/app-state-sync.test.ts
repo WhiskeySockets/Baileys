@@ -1,13 +1,25 @@
 import { jest } from '@jest/globals'
+import { AppStateBatch } from 'baileys-core'
 import { createCipheriv } from 'crypto'
 import { EventEmitter } from 'events'
 import { deflateSync } from 'node:zlib'
+import P from 'pino'
 import { proto } from 'protococktail'
 import type { ChatMutation, SocketConfig, WAPatchCreate, WAPatchName } from '../../Types'
 import { type BinaryNode, getBinaryNodeChild } from '../../WABinary'
 
 let socket: object
 jest.unstable_mockModule('../../Socket/socket', () => ({ makeSocket: () => socket }))
+/** runs whenever the library lets the event loop go on */
+let onTurn: (() => unknown) | undefined
+const mapYielding = { ...(await import('../../Utils/map-yielding')) }
+jest.unstable_mockModule('../../Utils/map-yielding', () => ({
+	...mapYielding,
+	nextTurn: async () => {
+		await onTurn?.()
+		await mapYielding.nextTurn()
+	}
+}))
 
 const { makeChatsSocket } = await import('../../Socket/chats')
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
@@ -25,6 +37,7 @@ const me = { id: '15550000001:2@s.whatsapp.net', name: 'Test User' }
 
 const cleanup: (() => void | Promise<void>)[] = []
 afterEach(async () => {
+	onTurn = undefined
 	for (const close of cleanup.splice(0)) await close()
 })
 
@@ -188,6 +201,36 @@ async function makeEncryptedSnapshot(patches: proto.ISyncdPatch[]) {
 	return proto.ExternalBlobReference.encode({ mediaKey, directPath: '/snapshot' }).finish()
 }
 
+it('logs only what the error says when the key of a page can not be read', async () => {
+	const lines: string[] = []
+	const logger = P({ level: 'trace' }, { write: line => void lines.push(line) })
+	const { sock, state, responses } = await setup({ logger })
+	const { patch, state: next } = await encodeSyncdPatch(
+		{
+			type: 'regular_low',
+			apiVersion: 5,
+			operation: proto.SyncdMutation.SyncdOperation.SET,
+			index: ['pin_v1', '15555550101@s.whatsapp.net'],
+			syncAction: { pinAction: { pinned: true } }
+		},
+		keyId,
+		newLTHashState(),
+		async () => key
+	)
+	const { get } = state.keys
+	state.keys.get = async (type, ids) => {
+		if (type !== 'app-state-sync-key') return get(type, ids)
+		throw Object.assign(new Error('cache is down'), { command: 'what it was told to save' })
+	}
+
+	const page = () => patchReply('regular_low', [{ ...patch, version: { version: next.version } }])
+	responses.push(page, page)
+	await sock.resyncAppState(['regular_low'], false)
+	const [warning] = lines.map(line => JSON.parse(line)).filter(({ msg }) => msg === 'app-state page failed')
+	expect(warning).toMatchObject({ err: { message: 'cache is down' }, name: 'regular_low' })
+	expect(lines.join()).not.toContain('what it was told to save')
+})
+
 describe('app-state snapshot recovery and 409 conflict retry', () => {
 	it('requests version 0 on snapshot retry and accepts a recovery snapshot with has_more_patches', async () => {
 		const { sock, state, requests, responses } = await setup()
@@ -294,6 +337,227 @@ describe('app-state snapshot recovery and 409 conflict retry', () => {
 		expect(requestedKeys).toEqual([[missingKeyId]])
 		const saved = await state.keys.get('app-state-sync-version', ['regular_low'])
 		expect(saved.regular_low?.version).toBe(5)
+	})
+
+	describe('while the event loop goes on between the steps of a snapshot', () => {
+		const PINNED = '15555550101@s.whatsapp.net'
+		const OTHER = '15555550102@s.whatsapp.net'
+		const pin = (jid: string, pinned = true): WAPatchCreate => ({
+			type: 'regular_low',
+			apiVersion: 5,
+			operation: proto.SyncdMutation.SyncdOperation.SET,
+			index: ['pin_v1', jid],
+			syncAction: { pinAction: { pinned }, timestamp: 1_700_000_000_000 }
+		})
+
+		/** One pinned chat, and others that are not */
+		const makeSnapshot = async (records: number) => {
+			const others = Array.from({ length: records - 1 }, (_, i) => pin(`${15556000000 + i}@s.whatsapp.net`, false))
+			const { patch, state } = await encodeSyncdPatch(
+				[pin(PINNED), ...others],
+				keyId,
+				newLTHashState(),
+				async () => key
+			)
+			return { state, patch: { ...patch, version: { version: state.version } } }
+		}
+
+		let long: ReturnType<typeof makeSnapshot> | undefined
+
+		/** A server with a snapshot. Runs `action` in one of the pauses, and closes the store with the connection */
+		const start = async (
+			pause: number,
+			action: (test: Awaited<ReturnType<typeof setup>>) => unknown,
+			snapshot = (long ??= makeSnapshot(1000))
+		) => {
+			const test = await setup()
+			const { state, ev, responses } = test
+			const { patch, state: synced } = await snapshot
+			const content = await makeEncryptedSnapshot([patch])
+			const answer = ({ attrs }: BinaryNode): BinaryNode => ({
+				tag: 'collection',
+				attrs: { name: 'regular_low', has_more_patches: 'false' },
+				content: attrs.return_snapshot === 'true' ? [{ tag: 'snapshot', attrs: {}, content }] : []
+			})
+			responses.push(answer, answer, answer, answer)
+
+			const { get, set } = state.keys
+			let isStoreOpen = true
+			let pauses = 0
+			const late: string[] = []
+			state.keys.get = async (type, ids) => {
+				if (!isStoreOpen) late.push(`get ${type}`)
+				return get(type, ids)
+			}
+
+			state.keys.set = async data => {
+				if (!isStoreOpen) late.push(`set ${Object.keys(data).join()}`)
+				return set(data)
+			}
+
+			const pinned: (string | null | undefined)[] = []
+			ev.on('chats.update', chats => pinned.push(...chats.filter(chat => chat.pinned).map(({ id }) => id)))
+			onTurn = () => (++pauses === pause ? action(test) : undefined)
+			const connection = (isOpen: boolean) => {
+				isStoreOpen = isOpen
+				;(test.sock.ws as unknown as { isOpen: boolean }).isOpen = isOpen
+				if (!isOpen) for (const close of test.connectionEnd) close()
+			}
+
+			return {
+				...test,
+				synced,
+				late,
+				pinned,
+				connection,
+				pauses: () => pauses,
+				sync: () => test.sock.resyncAppState(['regular_low'], false),
+				saved: async () => (await get('app-state-sync-version', ['regular_low'])).regular_low
+			}
+		}
+
+		it('pauses twice for a long snapshot and not at all without one', async () => {
+			const { sync, saved, synced, pauses, pinned, ev } = await start(0, () => {})
+			await sync()
+			ev.flush()
+			expect(pauses()).toBe(2)
+			expect(await saved()).toEqual(synced)
+			expect(pinned).toEqual([PINNED])
+			await sync()
+			expect(pauses()).toBe(2)
+		})
+
+		it('reads a shorter snapshot in one go', async () => {
+			const { sync, saved, synced, pauses, pinned, ev } = await start(0, () => {}, makeSnapshot(999))
+			await sync()
+			ev.flush()
+			expect(pauses()).toBe(0)
+			expect(await saved()).toEqual(synced)
+			expect(pinned).toEqual([PINNED])
+		})
+
+		it('keeps nothing in WASM memory during a pause', async () => {
+			const taken = jest.spyOn(AppStateBatch.prototype, 'addedMacs')
+			const freed = jest.spyOn(AppStateBatch.prototype, 'free')
+			cleanup.push(() => (taken.mockRestore(), freed.mockRestore()))
+			const { sync } = await start(0, () => {})
+			const batches: number[][] = []
+			onTurn = () => batches.push([taken.mock.calls.length, freed.mock.calls.length])
+			await sync()
+			expect(batches).toEqual([
+				[0, 0],
+				[1, 1]
+			])
+		})
+
+		it('reads the snapshots of accounts that log in together one after another', async () => {
+			const accounts = [await start(0, () => {}), await start(0, () => {}), await start(0, () => {})]
+			const taken = jest.spyOn(AppStateBatch.prototype, 'addedMacs')
+			cleanup.push(() => taken.mockRestore())
+			const batches: number[] = []
+			onTurn = () => batches.push(taken.mock.calls.length)
+
+			await Promise.all(accounts.map(({ sync }) => sync()))
+			// a turn before and one after each snapshot
+			expect(batches).toEqual([0, 1, 1, 2, 2, 3])
+			for (const { saved, synced } of accounts) expect(await saved()).toEqual(synced)
+		})
+
+		it('does no more work for a connection that closed while it waited', async () => {
+			const process = jest.spyOn(AppStateBatch.prototype, 'addedMacs')
+			const decode = jest.spyOn(proto.SyncActionData, 'decode')
+			cleanup.push(() => (process.mockRestore(), decode.mockRestore()))
+			const work: number[][] = []
+			for (const pause of [1, 2]) {
+				const test = await start(pause, () => test.connection(false))
+				process.mockClear()
+				decode.mockClear()
+				await test.sync()
+				expect(await test.saved()).toBeUndefined()
+				work.push([process.mock.calls.length, decode.mock.calls.length])
+			}
+
+			expect(work).toEqual([
+				[0, 0],
+				[1, 0]
+			])
+		})
+
+		it('goes on with the next account when a snapshot can not be read', async () => {
+			const [failed, next] = [await start(0, () => {}), await start(0, () => {})]
+			await failed.state.keys.set({ 'app-state-sync-key': { [keyId]: null } })
+			await failed.sync()
+			expect(await failed.saved()).toBeUndefined()
+			await next.sync()
+			expect(await next.saved()).toEqual(next.synced)
+		})
+
+		describe.each([1, 2])('in pause %d', pause => {
+			it('saves and tells nothing when the connection closes, and everything after the next one', async () => {
+				const test = await start(pause, () => test.connection(false))
+				await test.sync()
+				test.ev.flush()
+				expect(test.pauses()).toBeGreaterThanOrEqual(pause)
+				expect(test.late).toEqual([])
+				expect(await test.saved()).toBeUndefined()
+				expect(test.pinned).toEqual([])
+				test.connection(true)
+				await test.sync()
+				test.ev.flush()
+				expect(await test.saved()).toEqual(test.synced)
+				expect(test.pinned).toEqual([PINNED])
+			})
+
+			it('writes nothing for an old connection when a new one opened meanwhile', async () => {
+				const test = await start(pause, () => {
+					test.connection(false)
+					test.connection(true)
+				})
+				await test.sync()
+				test.ev.flush()
+				expect(await test.saved()).toBeUndefined()
+				expect(test.pinned).toEqual([])
+			})
+
+			it('brings nothing back when the login is removed', async () => {
+				const test = await start(pause, async ({ state }) => {
+					await state.keys.set({ 'app-state-sync-key': { [keyId]: null } })
+					test.connection(false)
+				})
+				await test.sync()
+				expect(test.late).toEqual([])
+				expect(await test.saved()).toBeUndefined()
+			})
+
+			it('lets another sync of the collection wait, and tells the app once', async () => {
+				let second: Promise<void> | undefined
+				const test = await start(pause, () => {
+					second = test.sync()
+				})
+				await test.sync()
+				await second
+				test.ev.flush()
+				expect(test.requests.map(({ attrs }) => attrs.version)).toEqual(['0', '1'])
+				expect(await test.saved()).toEqual(test.synced)
+				expect(test.pinned).toEqual([PINNED])
+			})
+
+			it('sends a change of the app after the snapshot', async () => {
+				let change: Promise<void> | undefined
+				const test = await start(pause, ({ sock }) => {
+					change = sock.chatModify({ pin: true }, OTHER)
+				})
+				await test.sync()
+				await change
+				test.ev.flush()
+				// the first sync, the one before the change, and the change
+				expect(test.requests.map(({ attrs }) => attrs.version)).toEqual(['0', '1', '1'])
+				expect(await test.saved()).toMatchObject({ version: 2 })
+				// pinning a chat also takes it out of the archive
+				expect(Object.keys((await test.saved())!.indexValueMap)).toHaveLength(1002)
+				expect(test.pinned).toEqual([PINNED, OTHER])
+			})
+		})
 	})
 
 	const label = (name: string): WAPatchCreate => ({
@@ -422,6 +686,66 @@ describe('app-state snapshot recovery and 409 conflict retry', () => {
 		const uploads = requests.filter(r => !!getBinaryNodeChild(r, 'patch'))
 		expect(uploads.map(r => r.attrs.version)).toEqual(['0', '1'])
 		expect((await state.keys.get('app-state-sync-version', ['regular'])).regular?.version).toBe(2)
+	})
+})
+
+describe('the events of a sync', () => {
+	const chats = ['15555550101@s.whatsapp.net', '15555550102@s.whatsapp.net', '15555550103@s.whatsapp.net']
+	const own = '15555550104@s.whatsapp.net'
+
+	/** pins the first two chats in two pages of one collection, and mutes the third in another collection */
+	const setupChanges = async () => {
+		const test = await setup()
+		const set = { apiVersion: 5, operation: proto.SyncdMutation.SyncdOperation.SET }
+		const pin = (jid: string): WAPatchCreate => ({
+			...set,
+			type: 'regular_low',
+			index: ['pin_v1', jid],
+			syncAction: { pinAction: { pinned: true } }
+		})
+		const getKey = async () => key
+		const first = await encodeSyncdPatch(pin(chats[0]!), keyId, newLTHashState(), getKey)
+		const second = await encodeSyncdPatch(pin(chats[1]!), keyId, first.state, getKey)
+		const mute = await encodeSyncdPatch(
+			{ ...set, type: 'regular_high', index: ['mute', chats[2]!], syncAction: { muteAction: { muted: true } } },
+			keyId,
+			newLTHashState(),
+			getKey
+		)
+		const [page1, page2, page3] = [first, second, mute].map(({ patch, state: { version } }) => ({
+			...patch,
+			version: { version }
+		}))
+		test.responses.push(
+			() => patchReply('regular_low', [page1!], true),
+			() => patchReply('regular_low', [page2!]),
+			() => patchReply('regular_high', [page3!])
+		)
+		const events: string[][] = []
+		test.ev.on('chats.update', updates => events.push(updates.map(({ id }) => id!)))
+		return { ...test, events }
+	}
+
+	// longer than buffered events wait
+	const pause = () => new Promise(resolve => setTimeout(resolve, 150))
+
+	it('come in one piece for each collection', async () => {
+		const { sock, events } = await setupChanges()
+		await sock.resyncAppState(['regular_low'], false)
+		await pause()
+		expect(events).toEqual([chats.slice(0, 2)])
+	})
+
+	it('stay together with those of the buffered function that an app syncs in', async () => {
+		const { sock, ev, events } = await setupChanges()
+		await ev.createBufferedFunction(async () => {
+			ev.emit('chats.update', [{ id: own, archived: true }])
+			await sock.resyncAppState(['regular_low', 'regular_high'], false)
+			await pause()
+			expect(events).toEqual([])
+		})()
+		await pause()
+		expect(events).toEqual([[own, ...chats]])
 	})
 })
 

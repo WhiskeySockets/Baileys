@@ -51,6 +51,7 @@ import type {
 import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
 import { generateSignalPubKey } from '../Utils/crypto'
 import { MISSING_KEYS_ERROR_TEXT } from '../Utils/decode-wa-message'
+import { inboundDecryptions, stopWhenDestroyed } from '../Utils/inbound-decryption'
 import type { ILogger } from '../Utils/logger'
 import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser, jidDecode, jidEncode, WAJIDDomains } from '../WABinary'
 import { LIDMappingStore } from './lid-mapping'
@@ -73,6 +74,9 @@ async function resolveSignalAddressId(id: string, lidMapping: LIDMappingStore): 
 
 	return id
 }
+
+/** Fewer rows than this aren't worth another call to the key store. */
+const MIN_SESSIONS_PER_READ = 1_000
 
 /** group (`123-456@g.us`, `120363...@g.us`) and broadcast (`status@broadcast`, `123@broadcast`) JIDs */
 const SENDER_KEY_GROUP_ID = /^(?:\d+(?:-\d+)?@g\.us|(?:status|\d+)@broadcast)$/
@@ -157,18 +161,18 @@ export function makeLibSignalRepository(
 	// the only record of which devices we talk to. Built once, on the first
 	// migration that needs it, from stores that can list ids.
 	let legacyPnDevices: Promise<Map<string, string[]>> | undefined
-	const devicesFromSessionIds = (user: string): Promise<string[] | undefined> => {
+	const devicesFromSessionIds = () => {
 		const listIds = auth.keys.listIds?.bind(auth.keys)
-		if (!listIds) return Promise.resolve(undefined)
+		if (!listIds) return undefined
 		legacyPnDevices ??= (async () => {
 			const index = new Map<string, string[]>()
 			for await (const id of listIds('session')) {
-				const match = /^(\d+)\.(\d+)$/.exec(id)
+				const match = /^(\d+)(?:_128)?\.(\d+)(?:_status)?$/.exec(id)
 				if (!match) continue
 				const [, pnUser, device] = match
 				const devices = index.get(pnUser!)
-				if (devices) devices.push(device!)
-				else index.set(pnUser!, [device!])
+				if (!devices) index.set(pnUser!, [device!])
+				else if (!devices.includes(device!)) devices.push(device!)
 			}
 
 			return index
@@ -176,7 +180,7 @@ export function makeLibSignalRepository(
 			legacyPnDevices = undefined
 			throw error
 		})
-		return legacyPnDevices.then(index => index.get(user))
+		return legacyPnDevices
 	}
 
 	const isReadableOpenRow = (row: LegacySessionRecord): boolean => {
@@ -191,9 +195,49 @@ export function makeLibSignalRepository(
 		return true
 	}
 
+	/** whether a stored row holds a session that can send; throws when it can't be read */
+	const checkSession = (row: StoredSession | null | undefined): { exists: boolean; reason?: string } => {
+		if (!row) {
+			return { exists: false, reason: 'no session' }
+		}
+
+		if (isLegacySessionRecord(row)) {
+			if (!isReadableOpenRow(row)) {
+				return { exists: false, reason: 'no session' }
+			}
+
+			return { exists: true }
+		}
+
+		const record = SessionRecord.deserialize(row)
+		try {
+			return record.haveOpenSession() ? { exists: true } : { exists: false, reason: 'no open session' }
+		} finally {
+			record.free()
+		}
+	}
+
+	const hasUsableSession = (row: StoredSession | null | undefined) => {
+		try {
+			return checkSession(row).exists
+		} catch {
+			return false
+		}
+	}
+
 	const sharedStore = signalStore(auth, parsedKeys, readableRows)
-	const store = scopedSignalStore(sharedStore, 'default')
-	const statusStore = scopedSignalStore(sharedStore, 'status')
+	const scopedStores = (base: SignalStore) => ({
+		store: scopedSignalStore(base, 'default'),
+		statusStore: scopedSignalStore(base, 'status')
+	})
+	const ordinaryStores = scopedStores(sharedStore)
+	const { store, statusStore } = ordinaryStores
+	/** the stores to decrypt with; a received message gets its own */
+	const storesFor = (options: object) => {
+		const inbound = inboundDecryptions.get(options)
+		return inbound ? scopedStores(stopWhenDestroyed(sharedStore, inbound)) : ordinaryStores
+	}
+
 	const options: SignalOptions = { logger }
 
 	/**
@@ -209,7 +253,11 @@ export function makeLibSignalRepository(
 	 * began, so the absent status row cannot open it. Only that case is redirected:
 	 * no status session yet, and a handshake matching a retained chat session.
 	 */
-	const decryptStatusHandshake = async (address: SignalAddress, ciphertext: Uint8Array) => {
+	const decryptStatusHandshake = async (
+		address: SignalAddress,
+		ciphertext: Uint8Array,
+		{ store, statusStore }: typeof ordinaryStores
+	) => {
 		const id = addressToString(address)
 		const message = { type: 'pkmsg' as const, ciphertext }
 		return statusStore.transaction!(
@@ -241,7 +289,9 @@ export function makeLibSignalRepository(
 
 	const repository: SignalRepositoryWithLIDStore = {
 		supportsStatusSessions: true,
-		async decryptGroupMessage({ group, authorJid, msg }) {
+		async decryptGroupMessage(message) {
+			const { group, authorJid, msg } = message
+			const { store } = storesFor(message)
 			try {
 				return await groupDecrypt(store, group, jidToSignalProtocolAddress(authorJid), msg, options)
 			} catch (error) {
@@ -266,7 +316,9 @@ export function makeLibSignalRepository(
 
 			return processSenderKeyDistribution(store, groupId, jidToSignalProtocolAddress(authorJid), distribution, options)
 		},
-		async decryptMessage({ jid, type, ciphertext, sessionScope }) {
+		async decryptMessage(message) {
+			const { jid, type, ciphertext, sessionScope } = message
+			const stores = storesFor(message)
 			if (sessionScope !== undefined && sessionScope !== 'status') {
 				throw new Error('Unsupported session scope')
 			}
@@ -274,10 +326,15 @@ export function makeLibSignalRepository(
 			const address = await wireAddress(jid)
 			try {
 				if (sessionScope === 'status' && type === 'pkmsg') {
-					return await decryptStatusHandshake(address, ciphertext)
+					return await decryptStatusHandshake(address, ciphertext, stores)
 				}
 
-				return await decrypt(sessionScope === 'status' ? statusStore : store, address, { type, ciphertext }, options)
+				return await decrypt(
+					sessionScope === 'status' ? stores.statusStore : stores.store,
+					address,
+					{ type, ciphertext },
+					options
+				)
 			} catch (error) {
 				throw normalizeDecryptError(error)
 			}
@@ -324,22 +381,50 @@ export function makeLibSignalRepository(
 			}
 		},
 
-		async injectE2ESession({ jid, session }) {
-			logger.trace({ jid }, 'injecting E2EE session')
-			await processPreKeyBundle(
-				store,
-				await wireAddress(jid),
-				{
-					registrationId: session.registrationId,
-					identityKey: session.identityKey,
-					preKey: session.preKey ? { keyId: session.preKey.keyId, publicKey: session.preKey.publicKey } : undefined,
-					signedPreKey: {
-						keyId: session.signedPreKey.keyId,
-						publicKey: session.signedPreKey.publicKey,
-						signature: session.signedPreKey.signature
+		async injectE2ESession({ jid, session, onlyIfMissing }) {
+			const address = await wireAddress(jid)
+			const setUp = (sessionStore: SignalStore = store) => {
+				logger.trace({ jid }, 'injecting E2EE session')
+				return processPreKeyBundle(
+					sessionStore,
+					address,
+					{
+						registrationId: session.registrationId,
+						identityKey: session.identityKey,
+						preKey: session.preKey ? { keyId: session.preKey.keyId, publicKey: session.preKey.publicKey } : undefined,
+						signedPreKey: {
+							keyId: session.signedPreKey.keyId,
+							publicKey: session.signedPreKey.publicKey,
+							signature: session.signedPreKey.signature
+						}
+					},
+					options
+				)
+			}
+
+			if (!onlyIfMissing) return setUp()
+
+			// checked under the locks the setup takes, so two answers can't both set up a session
+			const id = addressToString(address)
+			await store.transaction!(
+				[
+					{ type: 'session', id },
+					{ type: 'identity', id }
+				],
+				async () => {
+					const row = await store.loadSession(id)
+					if (hasUsableSession(row)) {
+						const identity = await store.loadIdentity(id)
+						// an answer from before an identity change can have set up a session with the old identity
+						if (!identity || sameBytes(withoutKeyType(identity), withoutKeyType(session.identityKey))) {
+							logger.debug({ jid }, 'session was set up in the meantime, keeping it')
+							return
+						}
 					}
-				},
-				options
+
+					// The key store does not cache misses. This read belongs to this setup alone, under the same locks.
+					await setUp({ ...store, loadSession: key => (key === id ? row : store.loadSession(key)) })
+				}
 			)
 		},
 
@@ -354,24 +439,7 @@ export function makeLibSignalRepository(
 			try {
 				const row = await loadRow(addressId(jid), sessionScope === 'status').catch(() => undefined)
 
-				if (!row) {
-					return { exists: false, reason: 'no session' }
-				}
-
-				if (isLegacySessionRecord(row)) {
-					if (!isReadableOpenRow(row)) {
-						return { exists: false, reason: 'no session' }
-					}
-
-					return { exists: true }
-				}
-
-				const record = SessionRecord.deserialize(row)
-				try {
-					return record.haveOpenSession() ? { exists: true } : { exists: false, reason: 'no open session' }
-				} finally {
-					record.free()
-				}
+				return checkSession(row)
 			} catch (error) {
 				return { exists: false, reason: 'validation error' }
 			}
@@ -399,23 +467,68 @@ export function makeLibSignalRepository(
 			lidMapping.close()
 		},
 
-		async pnsWithSession(pns) {
-			const candidates = pns.flatMap(pn => {
+		async pnsWithSession(pns, { confirmDevices = false } = {}) {
+			const candidates: { pn: string; user: string; device: number; end: number }[] = []
+			const users = new Set<string>()
+			for (const pn of pns) {
 				const { user, device = 0 } = jidDecode(pn) ?? {}
-				if (!user) return []
-				// like migrateSession: the primary device and the one the JID names
-				const rows = [`${user}.0`, `${user}.${device}`]
-				if (device === 99) rows.push(`${user}_${WAJIDDomains.HOSTED}.99`)
-				return [{ pn, user, sessionIds: [...rows, ...rows.map(statusSessionId)] }]
-			})
-			const [deviceLists, sessions] = await Promise.all([
-				parsedKeys.get('device-list', [...new Set(candidates.map(({ user }) => user))]),
-				parsedKeys.get('session', [...new Set(candidates.flatMap(({ sessionIds }) => sessionIds))])
-			])
+				if (!user) continue
+				candidates.push({ pn, user, device, end: 0 })
+				users.add(user)
+			}
+
+			// A known device need not have a session. Check every possible row
+			// together, then take migration locks only for contacts with a row.
+			const deviceLists = await parsedKeys.get('device-list', [...users])
+			let legacy: Map<string, string[]> | undefined
+			const ids: string[] = []
+			const add = (id: string) => ids.push(id, statusSessionId(id))
+			for (const candidate of candidates) {
+				const { user, device } = candidate
+				const list = deviceLists[user]
+				add(`${user}.0`)
+				if (device !== 0) add(`${user}.${device}`)
+				if (device === 99) add(`${user}_${WAJIDDomains.HOSTED}.99`)
+				if (confirmDevices) {
+					let devices = list
+					if (!list?.includes('0')) {
+						legacy ??= (await devicesFromSessionIds()) ?? new Map()
+						const older = legacy.get(user)
+						if (older) devices = list ? [...list, ...older] : older
+					}
+
+					for (const other of devices ?? []) {
+						if (other === '0' || other === String(device)) continue
+						add(`${user}.${other}`)
+						if (+other === 99) add(`${user}_${WAJIDDomains.HOSTED}.99`)
+					}
+				}
+
+				candidate.end = ids.length
+			}
+
+			// Members with several known devices have many rows. Ask for no more at once than for the pairs of a list.
+			const rowsPerRead = Math.max(2 * candidates.length, MIN_SESSIONS_PER_READ)
+			const sessions = new Set<string>()
+			for (let i = 0; i < ids.length; i += rowsPerRead) {
+				const rows = await parsedKeys.get('session', ids.slice(i, i + rowsPerRead))
+				// a store may give null for what it doesn't have
+				for (const id in rows) if (rows[id]) sessions.add(id)
+			}
+
 			const found: string[] = []
-			for (const { pn, user, sessionIds } of candidates) {
-				if (deviceLists[user] || sessionIds.some(id => sessions[id]) || (await devicesFromSessionIds(user))) {
+			let at = 0
+			for (const { pn, user, end } of candidates) {
+				let hasSession = false
+				for (; at < end; at++) {
+					if (sessions.has(ids[at]!)) hasSession = true
+				}
+
+				if (hasSession || (!confirmDevices && deviceLists[user])) {
 					found.push(pn)
+				} else if (!confirmDevices) {
+					legacy ??= (await devicesFromSessionIds()) ?? new Map()
+					if (legacy.has(user)) found.push(pn)
 				}
 			}
 
@@ -439,7 +552,7 @@ export function makeLibSignalRepository(
 			const devices = new Set(
 				userDevices?.includes('0')
 					? userDevices
-					: [...(userDevices ?? []), ...((await devicesFromSessionIds(pn.user)) ?? ['0'])]
+					: [...(userDevices ?? []), ...((await devicesFromSessionIds())?.get(pn.user) ?? ['0'])]
 			)
 			devices.add(String(pn.device ?? 0))
 			const sessionIds: string[] = []

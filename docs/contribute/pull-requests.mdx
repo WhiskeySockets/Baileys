@@ -1,0 +1,54 @@
+---
+title: "Open a pull request"
+description: "What to write, what each check wants from you, and how a change gets reviewed and merged."
+---
+
+Open the pull request against `master`. Keep it to one subject, so that a reviewer can say yes to all of it.
+
+## Before you push
+
+```bash
+pnpm lint
+pnpm test
+pnpm --filter baileys docs:coverage   # public things have a comment
+pnpm --filter baileys docs:guides     # public things are in a guide
+pnpm --filter baileys docs:examples   # examples in the guides compile
+```
+
+[`AGENTS.md`](https://github.com/WhiskeySockets/Baileys/blob/master/AGENTS.md#commits-and-prs) has the format of commits and titles, and what must not be committed.
+
+## Write the text
+
+A reviewer often can't reproduce what WhatsApp does, so the text has to show it:
+
+- What was wrong or missing, and what happens now. For a new option, a short example.
+- [How you checked it](/contribute/whatsapp-web): the module or trace, and the revision of WhatsApp Web.
+- What people who already use Baileys will notice. If the answer is nothing, say that.
+- Anything that touches keys, sessions, decryption or private data in logs. Say it clearly.
+- Whether you used AI, in one line. The [AI policy](https://github.com/WhiskeySockets/Baileys/blob/master/CODE_OF_CONDUCT.md#ai-policy) has the rules.
+
+Link the issue with `Fixes #123`, so that it closes with the merge.
+
+## What the checks want
+
+| Check | What it does | If it fails |
+|---|---|---|
+| **check-lint** | Types, code style, and the three docs checks | Run the same commands as above. `pnpm lint:fix` corrects the format. |
+| **run-tests** | All unit tests | `pnpm --filter baileys test --testPathPatterns <file>` |
+| **build** | Builds the packages | `pnpm build` |
+| **api-gate** | Compares the public API with older releases | [Keep the public API](/contribute/tests#keep-the-public-api) |
+| **Bun** | Runs the tests on Bun | `pnpm --filter baileys test:bun` |
+| **matrix**, **rollback** | Opens saved sessions with old and new versions | [Changes to saved sessions](/contribute/tests#changes-to-saved-sessions) |
+| **Compare with the base** | Measures the speed. A slower result doesn't fail. | Open _Details_, then _Summary_ |
+
+Changes to the core or to calls also build those packages. On a first contribution, a maintainer has to start the checks.
+
+## Review and merge
+
+CodeRabbit comments on the changes first. Fix what is right, and answer what is not, with the reason. Then a maintainer reviews.
+
+- Push more commits instead of rewriting the old ones, so that reviewers see what is new.
+- If `master` has moved on and there are conflicts, merge it into your branch.
+- Others can try your branch. A comment with `Tested and working ✅` and what they tried helps.
+
+After the merge, your change is part of the [next release](/contribute/releases).

@@ -3,7 +3,8 @@ import { EventEmitter } from 'node:events'
 import { deflateSync } from 'node:zlib'
 import P from 'pino'
 import { proto } from 'protococktail'
-import type { AuthenticationCreds, BaileysEventEmitter, BaileysEventMap, WAMessage } from '../../Types'
+import { LIDMappingStore } from '../../Signal/lid-mapping'
+import type { AuthenticationCreds, BaileysEventEmitter, BaileysEventMap, LIDMapping, WAMessage } from '../../Types'
 import { initAuthCreds } from '../../Utils/auth-utils'
 import { makeEventBuffer } from '../../Utils/event-buffer'
 import processMessage from '../../Utils/process-message'
@@ -71,7 +72,8 @@ describe('processMessage history sync isLatest (#2005)', () => {
 			signalRepository: {
 				lidMapping: {
 					storeLIDPNMappings: async () => {},
-					getLIDForPN: async () => null
+					getLIDForPN: async () => null,
+					getLIDsForPNs: async () => null
 				}
 			} as any,
 			logger,
@@ -399,11 +401,178 @@ describe('processMessage history sync isLatest (#2005)', () => {
 		expect(historyEvents.map(e => e.isLatest)).toEqual([true])
 	})
 
+	it('stores the newer tokens of a chunk together with their index, in one write', async () => {
+		const { ctx } = makeCtx()
+		const jid = (i: number) => `1555555010${i}@s.whatsapp.net`
+		const stored: Record<string, unknown> = {
+			[jid(0)]: { token: Buffer.from([9]), timestamp: '1700000900' },
+			[jid(1)]: { token: Buffer.from([8]), timestamp: '1600000000', senderTimestamp: 5 },
+			__index: { token: Buffer.from(JSON.stringify([jid(7)])) }
+		}
+		const writes: any[] = []
+		ctx.keyStore.get = async (type: string, ids: string[]) =>
+			type === 'tctoken' ? Object.fromEntries(ids.filter(id => stored[id]).map(id => [id, stored[id]])) : {}
+		ctx.keyStore.set = async (data: any) => {
+			if (data.tctoken) writes.push(data.tctoken)
+		}
+
+		const conversations = [0, 1, 2].map(i => ({
+			id: jid(i),
+			tcToken: Buffer.from([i]),
+			tcTokenTimestamp: 1_700_000_000
+		}))
+		const syncType = proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP
+		const payload = deflateSync(proto.HistorySync.encode({ syncType, conversations }).finish())
+		await processMessage(makeHistoryNotificationMsg('h1', syncType, payload), ctx)
+
+		expect(writes).toHaveLength(1)
+		const { __index: index, ...tokens } = writes[0]
+		expect(tokens).toEqual({
+			[jid(1)]: { token: Buffer.from([1]), timestamp: '1700000000', senderTimestamp: 5 },
+			[jid(2)]: { token: Buffer.from([2]), timestamp: '1700000000' }
+		})
+		expect(JSON.parse(Buffer.from(index.token).toString()).sort()).toEqual([jid(1), jid(2), jid(7)])
+	})
+
+	describe('looks up the LIDs of chats with a token', () => {
+		const known = { pn: '15555550100@s.whatsapp.net', lid: '900000000000100@lid' }
+		const found = { pn: '15555550101@s.whatsapp.net', lid: '900000000000101@lid' }
+		const other = '15555550102@s.whatsapp.net'
+
+		/** a part of the history with three chats by number, and what the server answers to a lookup */
+		const receive = async (lookup: () => Promise<LIDMapping[] | undefined>) => {
+			const { ctx, historyEvents } = makeCtx()
+			const data: Record<string, Record<string, unknown>> = { 'lid-mapping': { '15555550100': '900000000000100' } }
+			ctx.keyStore.get = async (type: string, ids: string[]) =>
+				Object.fromEntries(ids.filter(id => data[type]?.[id]).map(id => [id, data[type]![id]]))
+			ctx.keyStore.set = async (update: Record<string, Record<string, unknown>>) => {
+				for (const [type, rows] of Object.entries(update)) data[type] = { ...data[type], ...rows }
+			}
+
+			const lookups: string[][] = []
+			ctx.signalRepository.lidMapping = new LIDMappingStore(ctx.keyStore, logger, pns => {
+				lookups.push(pns)
+				return lookup()
+			})
+			const syncType = proto.HistorySync.HistorySyncType.RECENT
+			const conversations = [known.pn, found.pn, other].map(id => ({
+				id,
+				tcToken: Buffer.from(id),
+				tcTokenTimestamp: 1_700_000_000
+			}))
+			const payload = deflateSync(proto.HistorySync.encode({ syncType, conversations }).finish())
+			await processMessage(makeHistoryNotificationMsg('h1', syncType, payload), ctx)
+			const tokens = Object.keys(data.tctoken!).filter(id => id !== '__index')
+			return { lookups, tokens, chats: historyEvents.map(e => e.chats.map(({ id }) => id)) }
+		}
+
+		it('with one request', async () => {
+			const { lookups, tokens, chats } = await receive(async () => [found])
+			expect(lookups).toEqual([[found.pn, other]])
+			expect(tokens).toEqual([known.lid, found.lid, other])
+			expect(chats).toEqual([[known.pn, found.pn, other]])
+		})
+
+		it('and gives the app the history when that fails', async () => {
+			const { lookups, tokens, chats } = await receive(async () => {
+				throw new Error('Timed Out')
+			})
+			expect(lookups).toEqual([[found.pn, other]])
+			expect(tokens).toEqual([known.lid, found.pn, other])
+			expect(chats).toEqual([[known.pn, found.pn, other]])
+		})
+	})
+
 	it('emits isLatest undefined for ON_DEMAND without touching processedHistoryMessages', async () => {
 		const { ctx, creds, historyEvents } = makeCtx()
 
 		await processMessage(makeHistoryNotificationMsg('h-od', proto.HistorySync.HistorySyncType.ON_DEMAND), ctx)
 		expect(historyEvents[0]!.isLatest).toBeUndefined()
 		expect(creds.processedHistoryMessages).toHaveLength(0)
+	})
+
+	it('keeps the newest tcToken when PN and LID chats in one chunk resolve to the same storage JID', async () => {
+		const { ctx } = makeCtx()
+		const lid = '123456789@lid'
+		const pn = '5511888888888@s.whatsapp.net'
+
+		ctx.signalRepository.lidMapping.getLIDForPN = async (jid: string) => (jid === pn ? lid : null)
+
+		const queriedIds: string[][] = []
+		const storedWrites: Record<string, unknown>[] = []
+		ctx.keyStore.get = async (_type: string, ids: string[]) => {
+			queriedIds.push(ids)
+			return {}
+		}
+
+		ctx.keyStore.set = async (data: { tctoken?: Record<string, unknown> }) => {
+			if (data.tctoken) {
+				storedWrites.push(data.tctoken)
+			}
+		}
+
+		const newerToken = Buffer.from([9, 9, 9])
+		const olderToken = Buffer.from([1, 1, 1])
+		const payload = deflateSync(
+			proto.HistorySync.encode({
+				syncType: proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP,
+				conversations: [
+					{ id: lid, tcToken: newerToken, tcTokenTimestamp: 1_700_000_200, tcTokenSenderTimestamp: 1_700_000_150 },
+					{ id: pn, tcToken: olderToken, tcTokenTimestamp: 1_700_000_100 }
+				]
+			}).finish()
+		)
+
+		await processMessage(
+			makeHistoryNotificationMsg('h-dedup', proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP, payload),
+			ctx
+		)
+
+		expect(queriedIds[0]).toEqual([lid])
+		expect(storedWrites).toHaveLength(1)
+		expect(storedWrites[0]![lid]).toEqual({
+			token: newerToken,
+			timestamp: '1700000200',
+			senderTimestamp: 1_700_000_150
+		})
+	})
+
+	it('preserves senderTimestamp when a newer tcToken for the same storage JID appears later in the chunk', async () => {
+		const { ctx } = makeCtx()
+		const lid = '123456789@lid'
+		const pn = '5511888888888@s.whatsapp.net'
+
+		ctx.signalRepository.lidMapping.getLIDForPN = async (jid: string) => (jid === pn ? lid : null)
+
+		const storedWrites: Record<string, unknown>[] = []
+		ctx.keyStore.set = async (data: { tctoken?: Record<string, unknown> }) => {
+			if (data.tctoken) {
+				storedWrites.push(data.tctoken)
+			}
+		}
+
+		const olderToken = Buffer.from([1, 1, 1])
+		const newerToken = Buffer.from([9, 9, 9])
+		const payload = deflateSync(
+			proto.HistorySync.encode({
+				syncType: proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP,
+				conversations: [
+					{ id: pn, tcToken: olderToken, tcTokenTimestamp: 1_700_000_100, tcTokenSenderTimestamp: 1_700_000_050 },
+					{ id: lid, tcToken: newerToken, tcTokenTimestamp: 1_700_000_200 }
+				]
+			}).finish()
+		)
+
+		await processMessage(
+			makeHistoryNotificationMsg('h-dedup-order', proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP, payload),
+			ctx
+		)
+
+		expect(storedWrites).toHaveLength(1)
+		expect(storedWrites[0]![lid]).toEqual({
+			token: newerToken,
+			timestamp: '1700000200',
+			senderTimestamp: 1_700_000_050
+		})
 	})
 })

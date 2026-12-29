@@ -1,0 +1,74 @@
+---
+title: "Check WhatsApp Web"
+description: "Find out what WhatsApp Web really sends and reads before you change the protocol code."
+---
+
+WhatsApp doesn't document its protocol. Baileys follows what WhatsApp Web does, so a change to the protocol needs proof from there. A guessed attribute can look fine, and then messages get lost or accounts get logged out.
+
+Use at least one of these, and say in the pull request what you found and where.
+
+## Look up the schema
+
+[`packages/proto/WAProto.proto`](https://github.com/WhiskeySockets/Baileys/blob/master/packages/proto/WAProto.proto) is WhatsApp's own protobuf schema, taken from WhatsApp Web. The field names and numbers in it are real. `packages/proto/data` has the other tables: GraphQL operations, server settings (AB props), binary tokens, metrics and media key types.
+
+## See when it changed with Sentinel
+
+[Sentinel](https://sentinel.polymorfa.com) keeps track of WhatsApp Web's revisions. Its [Protocol Browser](https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message) shows the protobuf messages and GraphQL operations of many revisions, free and without a login. Search for a message or a field to see its definition, and when it appeared or changed.
+
+## Search the code with Cellar
+
+[Cellar](https://github.com/polymorfa/cellar) downloads a revision of WhatsApp Web and saves every module as its own readable file. You can search the code, read a module, see what uses it and compare two revisions, all on your computer.
+
+You need Rust 1.95 or later, [`just`](https://github.com/casey/just) and about 1.3 GB of disk space for each revision:
+
+```bash
+git clone https://github.com/polymorfa/cellar
+cd cellar
+just install
+cellar bundle add --rev latest
+```
+
+The download takes a few minutes. Then ask it what you want to know:
+
+```bash
+# Find modules by name, then read one
+cellar module search --name 'Passkey' --filter protocol
+cellar module show WAWebHandleMsgSendAck
+
+# Find a tag or a field in the code
+cellar grep 'disappearing_mode' --filter protocol -C 1
+
+# See which modules use this one
+cellar graph WAWebHandleMsgSendAck --direction dependents --depth 2
+
+# Compare the two newest revisions you downloaded
+cellar diff --filter protocol --no-hunks
+```
+
+The `protocol` filter leaves out the many modules that never talk to WhatsApp's servers. The [Cellar docs](https://cellar.mintlify.site) have more, with [a real example](https://cellar.mintlify.site/walkthrough) that found a feature before it was announced.
+
+Cellar also has an MCP server, so a coding agent can do this research for you. `just install-agents` adds it to Claude Code and Codex.
+
+## Read the code in your browser
+
+For a quick look, you don't need to install anything. Open [web.whatsapp.com](https://web.whatsapp.com), open the developer tools of your browser and search in all loaded scripts for a tag, an attribute or a field name. The code is minified, but the names of its modules and stanza fields are not.
+
+Comments in Baileys name the modules they follow, such as `WAWebHandleMsgSendAck` in `Utils/stanza-ack.ts`. Search for one of them to find the place in WhatsApp Web.
+
+Some modules load only when they are needed. Open the feature in WhatsApp Web first if you can't find its code.
+
+## Watch real traffic
+
+Run the [example](/contribute/setup#run-the-example) with a test number and the [`trace` logger](/troubleshooting#see-every-frame). Then do the action on your phone or in WhatsApp Web, and read what arrives. This shows what others send. It doesn't show what WhatsApp Web sends itself.
+
+Remove phone numbers, message content and session data before you share a log.
+
+## Compare the apps
+
+WhatsApp Web, Android and iPhone don't always behave the same. When a message type is accepted but looks different or is not shown, write that in the docs. Say which apps you checked.
+
+## Write it down
+
+- In the code, a short comment that names the module or field you followed. The next person needs it when WhatsApp changes.
+- In the pull request, what triggers the behavior, the revision of WhatsApp Web you looked at, and what happens without your change.
+- In a [test](/contribute/tests), the stanza as you saw it, with invented numbers and IDs.

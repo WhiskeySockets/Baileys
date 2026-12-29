@@ -1,0 +1,60 @@
+---
+title: "Your profile"
+description: "Change your name, picture and About text."
+---
+
+## Name
+
+This is the name people see who haven't saved your number:
+
+```typescript
+await sock.updateProfileName('My name')
+```
+
+## Picture
+
+Pass a link, a path, a stream or a `Buffer`. You need the optional package `sharp` or `jimp`, and `sharp` for WebP images:
+
+```typescript
+await sock.updateProfilePicture(sock.user!.id, { url: './new-profile-picture.jpeg' })
+```
+
+To remove it:
+
+```typescript
+await sock.removeProfilePicture(sock.user!.id)
+```
+
+With the JID of a group, both change [the group's picture](/features/groups#change-the-group-picture).
+
+## About
+
+Your About stays until you change it, unless you pass a `duration` in seconds. An empty string clears it:
+
+<div className="wa-pictures">
+  <Frame caption="Profile">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/screen-profile/android-light.webp" alt="The profile with its picture, name and about text" width="360" height="430" />
+        <img className="hidden dark:block" src="/images/messages/screen-profile/android-dark.webp" alt="The profile with its picture, name and about text" width="360" height="430" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/screen-profile/web-light.webp" alt="The profile with its picture, name and about text" width="361" height="560" />
+        <img className="hidden dark:block" src="/images/messages/screen-profile/web-dark.webp" alt="The profile with its picture, name and about text" width="361" height="560" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.updateProfileStatus('Hello World!')
+
+// with an emoji, gone after a day
+await sock.updateProfileStatus('At the beach', { emoji: '🏖️', duration: 86400 })
+```
+
+## Related
+
+- [Usernames](/features/usernames): let people find you without your number
+- [Privacy](/features/privacy): choose who sees your picture and About
+- [Business accounts](/features/business): opening hours, address and catalog
