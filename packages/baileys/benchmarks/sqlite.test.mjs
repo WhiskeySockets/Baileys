@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
-import { written } from './sqlite.mjs'
+import { countStatements, sql, written } from './sqlite.mjs'
 
 test('a statement outside of a transaction is a commit too', () => {
 	const folder = mkdtempSync(join(tmpdir(), 'baileys-commits-'))
@@ -24,4 +24,22 @@ test('a statement outside of a transaction is a commit too', () => {
 	assert.equal(commitsOf('BEGIN; SELECT * FROM t; COMMIT'), 0)
 	database.close()
 	rmSync(folder, { recursive: true })
+})
+
+test('counts the operation after a common table expression', async () => {
+	const sqliteDriverLoaders = { 'node:sqlite': async () => DatabaseSync }
+	countStatements({ sqliteDriverLoaders })
+	const Database = await sqliteDriverLoaders['node:sqlite']()
+	const db = new Database(':memory:')
+	try {
+		db.exec('CREATE TABLE t (id, value)')
+		const { reads, writes } = sql
+		db.prepare('WITH pairs(id, value) AS (VALUES (?, ?)) INSERT INTO t SELECT * FROM pairs').run(1, 2)
+		db.prepare('WITH rows AS (SELECT * FROM t) SELECT * FROM rows').all()
+		db.exec('WITH rows AS (WITH ids AS (SELECT id FROM t) SELECT id FROM ids) DELETE FROM t WHERE id IN rows')
+		assert.equal(sql.writes - writes, 2)
+		assert.equal(sql.reads - reads, 1)
+	} finally {
+		db.close()
+	}
 })

@@ -7,8 +7,23 @@ import { join } from 'node:path'
 export const sql = { reads: 0, writes: 0, other: 0 }
 
 const note = statement => {
-	const [verb] = /[a-z]+/i.exec(statement)
-	if (/^(select|with)$/i.test(verb)) sql.reads++
+	let [verb] = /[a-z]+/i.exec(statement)
+	if (/^with$/i.test(verb)) {
+		// Only the operation after the last CTE counts, even for INSERT ... SELECT.
+		const tokens =
+			/'[^']*'|"[^"]*"|`[^`]*`|\[[^\]]*\]|--[^\n]*|\/\*[^]*?\*\/|[()]|\b(select|insert|update|delete|replace|values)\b/gi
+		let depth = 0
+		for (const [token, operation] of statement.matchAll(tokens)) {
+			if (token === '(') depth++
+			else if (token === ')') depth--
+			else if (!depth && operation) {
+				verb = operation
+				break
+			}
+		}
+	}
+
+	if (/^(select|values)$/i.test(verb)) sql.reads++
 	else if (/^(insert|update|delete|replace)$/i.test(verb)) sql.writes++
 	else sql.other++
 }
