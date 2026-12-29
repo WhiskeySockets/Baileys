@@ -128,17 +128,9 @@ export class InboundReceiver extends Set<OpenMessage> {
 		this.saved?.()
 		this.saved = undefined
 		this.releaseReplacements()
-		const group = receivers.get(this.creds)
-		if (Array.isArray(group)) {
-			const remaining = group.filter(ref => ref.deref() !== this)
-			const [first] = remaining
-			if (first) {
-				receivers.set(this.creds, remaining.length === 1 ? first : remaining)
-				return
-			}
-		}
-
-		receivers.delete(this.creds)
+		const others = receiverRefs(this.creds)?.filter(ref => ref.deref() !== this)
+		if (others?.length) receivers.set(this.creds, others.length === 1 ? others[0]! : others)
+		else receivers.delete(this.creds)
 	}
 
 	finish(): void | Promise<void> {
