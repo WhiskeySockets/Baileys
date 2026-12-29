@@ -12,6 +12,7 @@ import type { WAMediaUploadFunction } from '../../Types'
 import { assertPublicHttpUrl, getUrlInfo } from '../../Utils/link-preview'
 import { generateWAMessageContent } from '../../Utils/messages'
 import { getMediaKeys, hkdfInfoKey } from '../../Utils/messages-media'
+import { rememberUploads } from '../../Utils/sent-uploads'
 import { pretendRuntime } from '../TestUtils/runtime'
 
 // public addresses as literals, so the tests do not depend on DNS
@@ -468,6 +469,21 @@ describe('getUrlInfo request handling', () => {
 		expect(msg.extendedTextMessage?.mediaKey).toBeTruthy()
 		expect(msg.extendedTextMessage?.thumbnailSha256).toBeTruthy()
 		expect(msg.extendedTextMessage?.thumbnailEncSha256).toBeTruthy()
+	})
+
+	it('uploads the image for each message, as the chat could be one that needs its own upload', async () => {
+		const image = await fs.readFile('Media/cat.jpeg')
+		const fetchSpy = jest.spyOn(globalThis, 'fetch')
+		let uploads = 0
+		const uploadImage = rememberUploads(async () => {
+			uploads++
+			return { mediaUrl: `https://mmg.whatsapp.net/v/${uploads}`, directPath: `/v/${uploads}` }
+		})
+		for (const directPath of ['/v/1', '/v/2']) {
+			fetchSpy.mockResolvedValueOnce(html(PUBLIC_IMAGE)).mockResolvedValueOnce(new Response(new Uint8Array(image)))
+			const info = await getUrlInfo(PUBLIC_PAGE, { ...viaFetch(), uploadImage })
+			expect(info?.highQualityThumbnail?.directPath).toBe(directPath)
+		}
 	})
 
 	it('drops highQualityThumbnail when image dimensions cannot be determined', async () => {

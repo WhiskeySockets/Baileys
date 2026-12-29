@@ -38,6 +38,15 @@ type MessagesUpsert = {
 - `type: 'append'`: messages this socket sent, messages that waited while you were offline, messages about a group change, and channel posts that come as a notification. Old chats from the phone don't come here but in [`messaging-history.set`](/concepts/history-sync).
 - `requestId` is set when your phone sent the messages because Baileys asked for them, for example after a message arrived as a placeholder. These messages come in their own event.
 
+## After a reconnect
+
+The messages that waited while you were offline come in several events. Baileys hands them over while it works through them, usually every 100 ms, together with the chat updates, receipts and other changes from that time.
+
+- An `append` event can follow `receivedPendingNotifications: true`, because some messages can still be in progress when the server is done.
+- An edit, a deletion or a receipt can come in a later event than its message, just as it does while you are online. If you save messages asynchronously, finish that before you handle the change.
+- A positive `unreadCount` in `chats.update` counts new messages, not all unread messages of the chat.
+- During the first sync of a new login, Baileys holds the events back until the sync is ready. They usually come together then, unless the sync takes long.
+
 ## Find the content
 
 The content is in `msg.message`, under a field for its type, such as `conversation`, `extendedTextMessage` or `imageMessage`. WhatsApp puts some messages inside another one: disappearing messages, view-once media, documents with a caption, group statuses and others. For those, `getContentType(msg.message)` returns the wrapper, such as `ephemeralMessage`. Unwrap the message before you read it:

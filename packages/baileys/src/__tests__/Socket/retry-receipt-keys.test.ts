@@ -1,5 +1,6 @@
 import { jest } from '@jest/globals'
 import P from 'pino'
+import { proto } from '../../../WAProto/index.js'
 import { AbstractSocketClient } from '../../Socket/Client/types'
 import type { CacheStore, KeyPair, SignalDataSet, SignalKeyStore, UserFacingSocketConfig } from '../../Types'
 import { type BinaryNode, decodeBinaryNode, getBinaryNodeChild } from '../../WABinary'
@@ -25,7 +26,9 @@ class FakeSocketClient extends AbstractSocketClient {
 		this.open = true
 		queueMicrotask(() => {
 			this.emit('open')
-			this.onConnect?.()
+			this.emit('frame', proto.HandshakeMessage.encode({ serverHello: {} }).finish())
+			// the handshake is over by then
+			setImmediate(() => this.onConnect?.())
 		})
 	}
 	close() {}
@@ -39,6 +42,16 @@ class FakeSocketClient extends AbstractSocketClient {
 jest.unstable_mockModule('../../Socket/Client/index', () => ({
 	AbstractSocketClient,
 	WebSocketClient: FakeSocketClient
+}))
+jest.unstable_mockModule('../../Utils/noise-handler', () => ({
+	verifyNoiseCertificateChain: () => {},
+	makeNoiseHandler: () => ({
+		encodeFrame: (data: Uint8Array) => data,
+		encrypt: (data: Uint8Array) => data,
+		processHandshake: () => new Uint8Array(),
+		finishInit: async () => {},
+		decodeFrame: async () => {}
+	})
 }))
 
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
@@ -76,9 +89,6 @@ const reconnect = async (ws: FakeSocketClient) => {
 	ws.emit('close')
 	await connected.done
 }
-
-/** 3 bytes of length come first, after the header of the first frame */
-const decode = (frame: Buffer) => decodeBinaryNode(frame.subarray(frame.subarray(0, 2).toString() === 'WA' ? 7 : 3))
 
 const once = <T extends unknown[]>(run: (...args: T) => Promise<void>) => {
 	let ran = false
@@ -151,7 +161,7 @@ const setup = async (
 		answers: () =>
 			Promise.all(
 				frames.map(async frame => {
-					const node = await decode(frame)
+					const node = await decodeBinaryNode(frame)
 					const count = getBinaryNodeChild(node, 'retry')?.attrs.count
 					return count ? `retry ${count}` : node.tag
 				})

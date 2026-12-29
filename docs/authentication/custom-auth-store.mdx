@@ -104,7 +104,7 @@ await sock.connect()
 - **Convert `app-state-sync-key` values** with `proto.Message.AppStateSyncKeyData.fromObject`, or app state can't be decrypted.
 - **Write each `set` call in one transaction.** Delete the entries that are `null`, and resolve only when everything is saved. Otherwise messages fail to send or decrypt after a restart.
 - **Accept every key type** in the table below, including `message-secret`. A store that rejects a type makes Baileys log a warning and lose that data.
-- **Implement `listIds`.** Baileys needs it to delete the message secrets of a chat you clear or delete.
+- **Implement `listIds`.** Baileys needs it to delete the message secrets of a chat you clear or delete. Without it, every login reads all your one-time keys.
 
 ## Store interface
 

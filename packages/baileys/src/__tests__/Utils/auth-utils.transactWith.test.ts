@@ -306,6 +306,50 @@ describe('addTransactionCapability — transactWith', () => {
 		})
 	})
 
+	describe('number of tries', () => {
+		const setUp = (maxCommitRetries: number) => {
+			const made = makeStore()
+			const keys = addTransactionCapability(made.store, silentLogger(), { maxCommitRetries, delayBetweenTriesMs: 1 })
+			const save = () =>
+				keys.transactWith({ records: [{ type: 'session', id: 'a' }] }, async () => {
+					await keys.set({ session: { a: Buffer.from([1]) } })
+				})
+			return { ...made, save }
+		}
+
+		const failingSetUp = (maxCommitRetries: number) => {
+			const { store, save } = setUp(maxCommitRetries)
+			const made = { tries: 0, save }
+			store.set = async () => {
+				made.tries++
+				throw new Error('disk full')
+			}
+
+			return made
+		}
+
+		// apps in plain JavaScript can leave the option out
+		const withoutRetry = [0, -1, -Infinity, NaN, undefined as unknown as number]
+
+		it.each(withoutRetry)('saves with one try for %p', async maxCommitRetries => {
+			const { setCalls, save } = setUp(maxCommitRetries)
+			await save()
+			expect(setCalls).toHaveLength(1)
+		})
+
+		it.each(withoutRetry)('gives the error of that try for %p', async maxCommitRetries => {
+			const failing = failingSetUp(maxCommitRetries)
+			await expect(failing.save()).rejects.toThrow('disk full')
+			expect(failing.tries).toBe(1)
+		})
+
+		it('gives the error of the last try for a number that is not whole', async () => {
+			const failing = failingSetUp(1.5)
+			await expect(failing.save()).rejects.toThrow('disk full')
+			expect(failing.tries).toBe(2)
+		})
+	})
+
 	describe('interop with deprecated `transaction(work, key)` API', () => {
 		it('a legacy outer transaction does not bypass the inner transactWith record lock', async () => {
 			const { store } = makeStore()

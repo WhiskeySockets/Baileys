@@ -12,6 +12,7 @@ import {
 import { initAuthCreds } from '../auth-utils'
 import { delay } from '../generics'
 import { makeLockManager } from '../lock-manager'
+import { describeError } from '../describe-error'
 import type { ILogger } from '../logger'
 import type { AuthStore, AuthStoreState } from '../open-auth-store'
 import { isStorable } from '../use-sqlite-auth-state'
@@ -266,7 +267,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 		try {
 			claim.onReplaced?.(error)
 		} catch (err) {
-			logger.warn({ err }, 'a listener for a replaced account failed')
+			logger.warn({ err: describeError(err) }, 'a listener for a replaced account failed')
 		}
 	}
 
@@ -661,7 +662,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			if (error === handle.claim.error && handle.claim.onReplaced) return
 			const pause = RETRIES_MS[attempt]
 			if (pause === undefined || !db.isTemporary?.(error)) throw error
-			logger.warn({ err: error }, 'could not save the credentials, trying again')
+			logger.warn({ err: describeError(error) }, 'could not save the credentials, trying again')
 			await delay(pause)
 			return trySaveCreds(handle, attempt + 1)
 		}
@@ -714,7 +715,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 				if (error === handle.claim.error) return
 				if (mustMove || mustForget) throw error
 				// only costs new group keys the next time
-				logger.warn({ err: error }, 'could not mark an account as closed')
+				logger.warn({ err: describeError(error) }, 'could not mark an account as closed')
 			}
 		})
 
@@ -805,7 +806,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 						// Loading it once more would not do, as the row has our token by now.
 						const isTaken = !!token && !!loaded && db.isUnclear?.(error) && (await hasTaken(loaded.account.id, token))
 						if (!isTaken) throw error
-						logger.warn({ err: error }, 'opened an account, although the database did not say so')
+						logger.warn({ err: describeError(error) }, 'opened an account, although the database did not say so')
 					}
 
 					const { account, savedSince } = loaded!

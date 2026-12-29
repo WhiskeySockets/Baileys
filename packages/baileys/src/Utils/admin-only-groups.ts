@@ -2,14 +2,11 @@ import { proto } from 'protococktail'
 import type { GroupMetadata, GroupParticipant, SignalRepositoryWithLIDStore, SocketConfig, WAMessage } from '../Types'
 import { isHostedLidUser, isHostedPnUser, isJidGroup, isLidUser, isPnUser, jidDecode } from '../WABinary'
 import type { ILogger } from './logger'
+import { KEY_FIELDS } from './message-fields'
 
 /** what members may still send while only admins can send messages */
 const MEMBER_CONTENT = new Set<string>([
-	'senderKeyDistributionMessage',
-	'fastRatchetKeySenderKeyDistributionMessage',
-	'groupRootKeyShare',
-	'rootSecretDistributeMessage',
-	'messageContextInfo',
+	...KEY_FIELDS,
 	'reactionMessage',
 	'encReactionMessage',
 	'pollUpdateMessage',

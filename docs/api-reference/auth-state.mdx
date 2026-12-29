@@ -47,7 +47,7 @@ function useSqliteAuthState(
 const { state, saveCreds, close } = await useSqliteAuthState({ dbPath: './session.db' })
 ```
 
-<div className="ref-links">[SQLite sessions](/authentication/session-management#sqlite-sessions) [Socket options](/concepts/socket-config) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L431)</div>
+<div className="ref-links">[SQLite sessions](/authentication/session-management#sqlite-sessions) [Socket options](/concepts/socket-config) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L576)</div>
 
 ### migrateAuthState()
 
@@ -134,7 +134,7 @@ const sock = makeWASocket({
 })
 ```
 
-<div className="ref-links">[SQLite sessions](/authentication/session-management#sqlite-sessions) [SQLite](/authentication/sql-auth-store#sqlite) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/auth-utils.ts#L68)</div>
+<div className="ref-links">[SQLite sessions](/authentication/session-management#sqlite-sessions) [SQLite](/authentication/sql-auth-store#sqlite) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/auth-utils.ts#L93)</div>
 
 ### initAuthCreds()
 
@@ -150,7 +150,7 @@ function initAuthCreds(): AuthenticationCreds
 const creds: AuthenticationCreds = saved ? JSON.parse(saved, BufferJSON.reviver) : initAuthCreds()
 ```
 
-<div className="ref-links">[Example](/authentication/custom-auth-store#example) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/auth-utils.ts#L673)</div>
+<div className="ref-links">[Example](/authentication/custom-auth-store#example) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/auth-utils.ts#L899)</div>
 
 ### openSqliteAuthStore()
 
@@ -229,7 +229,7 @@ Extends `Error`.
 new AuthFileCorruptError(path: string, cause: unknown): AuthFileCorruptError
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-multi-file-auth-state.ts#L15)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-multi-file-auth-state.ts#L16)</div>
 
 <ResponseField name="path" type="string">
   The file.
@@ -253,7 +253,7 @@ Everything that keeps a device logged in. Helpers such as `useMultiFileAuthState
   Where the encryption keys and sessions are kept.
 </ResponseField>
 
-<div className="ref-links">[Session management](/authentication/session-management) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L378)</div>
+<div className="ref-links">[Session management](/authentication/session-management) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L399)</div>
 
 ### AuthenticationCreds
 
@@ -269,6 +269,11 @@ type AuthenticationCreds = SignalCreds & {
   advSecretKey: string
   firstUnuploadedPreKeyId: number
   lastAccountSyncTimestamp?: number
+  lastPreKeyMatch?: {
+    newestPreKeyId: number
+    signedPreKeyId: number
+    timestamp: number
+  }
   lastPreKeyRepairTimestamp?: number
   lastPropHash: string | undefined
   me?: Contact
@@ -277,6 +282,7 @@ type AuthenticationCreds = SignalCreds & {
   readonly noiseKey: KeyPair
   pairingCode: string | undefined
   readonly pairingEphemeralKeyPair: KeyPair
+  pendingPreKeyUpload?: false | { sentAt?: number; since?: number }
   platform?: string
   processedHistoryMessages: MinimalMessage[]
   registered: boolean
@@ -313,6 +319,25 @@ type AuthenticationCreds = SignalCreds & {
   When account settings were last synced, in Unix seconds.
 </ResponseField>
 
+<ResponseField name="lastPreKeyMatch" type="object">
+  When all one-time keys on the server were last compared with the saved ones and matched. For 24 hours, a login
+  then only checks that they are all still saved. An upload removes it.
+
+  <Expandable title="fields">
+    <ResponseField name="newestPreKeyId" type="number" required>
+      The highest ID among those keys.
+    </ResponseField>
+
+    <ResponseField name="signedPreKeyId" type="number" required>
+      The ID of the signed key at that time.
+    </ResponseField>
+
+    <ResponseField name="timestamp" type="number" required>
+      The time of the comparison, in Unix seconds.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
 <ResponseField name="lastPreKeyRepairTimestamp" type="number">
   When Baileys last replaced this device's keys on the server because they didn't match, in Unix seconds.
 </ResponseField>
@@ -343,6 +368,10 @@ type AuthenticationCreds = SignalCreds & {
 
 <ResponseField name="pairingEphemeralKeyPair" type="KeyPair" required>
   The key pair used while pairing with a code.
+</ResponseField>
+
+<ResponseField name="pendingPreKeyUpload" type="false | { sentAt?: number; since?: number }">
+  Set while an upload of one-time keys isn't confirmed. A later login uploads new ones if needed.
 </ResponseField>
 
 <ResponseField name="platform" type="string">
@@ -433,7 +462,7 @@ Where Baileys keeps encryption keys and sessions. Write one to keep them in your
   the key store then.
 </ResponseField>
 
-<div className="ref-links">[Custom session store](/authentication/custom-auth-store) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L227)</div>
+<div className="ref-links">[Custom session store](/authentication/custom-auth-store) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L248)</div>
 
 ### SignalDataTypeMap
 
@@ -498,7 +527,7 @@ What a [`SignalKeyStore`](/api-reference/auth-state#signalkeystore) holds, by ty
   Since 7.2.0. Custom key stores must accept this type.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L171)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L192)</div>
 
 ### SignalDataSet
 
@@ -510,7 +539,7 @@ type SignalDataSet = {
 }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L207)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L228)</div>
 
 ### SignalDataType
 
@@ -520,7 +549,7 @@ Names of the typed records a [`SignalKeyStore`](/api-reference/auth-state#signal
 type SignalDataType = keyof SignalDataTypeMap
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L210)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L231)</div>
 
 ### SignalKeyStoreWithTransaction
 
@@ -563,7 +592,7 @@ type SignalKeyStoreWithTransaction = SignalKeyStore & {
   Returns what the work returns
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L314)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L335)</div>
 
 ### SignalKeyStoreWithRecordTransaction
 
@@ -584,7 +613,7 @@ type SignalKeyStoreWithRecordTransaction = SignalKeyStoreWithTransaction & {
 }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L353)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L374)</div>
 
 ### TransactionScope
 
@@ -599,7 +628,7 @@ orders cannot deadlock against each other.
   The records the transaction reads or writes.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L308)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L329)</div>
 
 ### RecordRef
 
@@ -613,7 +642,7 @@ Identifies one (type, id) record in the key store, the unit of locking.
   The ID of the record.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L213)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L234)</div>
 
 ### SignalAuthState
 
@@ -627,7 +656,7 @@ What the Signal code needs of the auth state.
   The key store.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L366)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L387)</div>
 
 ### SignalCreds
 
@@ -723,7 +752,7 @@ The SQLite drivers `useSqliteAuthState` can run on.
 type SqliteAuthStateDriver = 'better-sqlite3' | 'node:sqlite' | 'bun:sqlite'
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L15)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L22)</div>
 
 ### SqliteAuthStoreOptions
 
@@ -1061,7 +1090,7 @@ needs `listIds` on the key store; without it only records in memory go.
   timer, or plus 24 hours for a status. Unset for messages that do not expire
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L158)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L179)</div>
 
 ## Constants
 
@@ -1121,7 +1150,7 @@ const BufferJSON = {
 }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L27)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L28)</div>
 
 ## Deprecated
 

@@ -135,6 +135,7 @@ O Baileys envia essa presença a cada conexão, inclusive na primeira depois da 
 | `generateHighQualityLinkPreview` | `false` | Envia prévias de links com uma imagem grande. Veja [Prévias de links](/pt-BR/messaging/sending-messages#prévias-de-links). |
 | `linkPreviewImageThumbnailWidth` | `192` | Largura em pixels das miniaturas de prévias de links que o Baileys gera. |
 | `mediaCache` | nenhum | Um `CacheStore` para mídias enviadas, para que reenviar o mesmo arquivo pule o upload. Funciona com mídia enviada como `{ url }`, não com buffers, streams ou canais. Os arquivos são diferenciados pelo link ou caminho, então use outro quando o conteúdo mudar. Os valores são binários. |
+| `reuseUploads` | `true` | Envia um arquivo uma vez e aponta para ele nas próximas mensagens com o mesmo arquivo, por até dois dias. `false` desativa isso; o `mediaCache` funciona de forma independente nos dois casos. |
 | `customUploadHosts` | `[]` | Hosts extras de upload de mídia, tentados antes dos que o WhatsApp atribui. |
 | `getStatusSessionMode` | nenhum | Retorna o modo de sessão de status (`0` a `3`). Sem ela, o Baileys só segue o modo que o próprio status informa. |
 

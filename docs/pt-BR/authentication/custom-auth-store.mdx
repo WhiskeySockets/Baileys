@@ -104,7 +104,7 @@ await sock.connect()
 - **Converta os valores de `app-state-sync-key`** com `proto.Message.AppStateSyncKeyData.fromObject`, ou o app state não pode ser decifrado.
 - **Grave cada chamada de `set` em uma transação.** Apague as entradas que são `null` e resolva só quando tudo estiver salvo. Senão, as mensagens falham ao enviar ou decifrar depois de um reinício.
 - **Aceite todos os tipos de chave** da tabela abaixo, inclusive `message-secret`. Um store que rejeita um tipo faz o Baileys registrar um aviso e perder esses dados.
-- **Implemente `listIds`.** O Baileys precisa dele para apagar os segredos das mensagens de uma conversa que você limpa ou apaga.
+- **Implemente `listIds`.** O Baileys precisa dele para apagar os segredos das mensagens de uma conversa que você limpa ou apaga. Sem ele, cada login lê todas as suas chaves de uso único.
 
 ## Interface do store
 

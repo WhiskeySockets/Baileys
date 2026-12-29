@@ -273,7 +273,7 @@ function getNextPreKeys(
 
 **Returns** the keys by ID, and the change to save in the credentials
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/signal.ts#L334)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/signal.ts#L347)</div>
 
 ### getNextPreKeysNode()
 
@@ -304,7 +304,7 @@ function getNextPreKeysNode(
 
 **Returns** the stanza, and the two changes for the credentials
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/signal.ts#L375)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/signal.ts#L390)</div>
 
 ### addTransactionCapability()
 
@@ -334,7 +334,7 @@ function addTransactionCapability(
 
 **Returns** the key store with `transaction()` and `transactWith()`
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/auth-utils.ts#L346)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/auth-utils.ts#L508)</div>
 
 ### assertMeId()
 
@@ -352,7 +352,7 @@ function assertMeId(creds: AuthenticationCreds): string
 
 **Throws** `Boom` 401 if no phone is linked yet
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/auth-utils.ts#L659)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/auth-utils.ts#L885)</div>
 
 ### readTcToken()
 
@@ -391,7 +391,7 @@ function readTcToken(
 
 **Returns** the token, or `undefined` if there is none or it expired
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/tc-token-utils.ts#L293)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/tc-token-utils.ts#L294)</div>
 
 ### issueTcTokenIfNeeded()
 
@@ -417,7 +417,7 @@ function issueTcTokenIfNeeded(
   Gets errors
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/tc-token-utils.ts#L320)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/tc-token-utils.ts#L321)</div>
 
 ### handleIdentityChange()
 
@@ -448,7 +448,7 @@ function handleIdentityChange(
 
 **Returns** what was done
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/identity-change-handler.ts#L89)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/identity-change-handler.ts#L90)</div>
 
 ### verifyNoiseCertificateChain()
 
@@ -507,6 +507,7 @@ function makeNoiseHandler(options: {
   finishInit: () => Promise<void>
   mixIntoKey: (data: Uint8Array) => void
   processHandshake: (options: proto.HandshakeMessage, noiseKey: KeyPair) => Uint8Array
+  isReady: boolean
 }
 ```
 
@@ -840,8 +841,13 @@ Encrypts and decrypts messages with the Signal protocol.
   ```
 </ResponseField>
 
-<ResponseField name="pnsWithSession" type="(pns: string[]) => Promise<string[]>">
+<ResponseField name="pnsWithSession" type="function">
   Which of these phone numbers may have a session `migrateSession` can move. Without it, every new pair is tried.
+  With `confirmDevices`, only the ones that have a session now, as a known device doesn't need to have one.
+
+  ```ts
+  (pns: string[], options?: { confirmDevices?: boolean }) => Promise<string[]>
+  ```
 </ResponseField>
 
 <ResponseField name="deleteSession" type="(jids: string[], sessionScope?: 'default' | 'status') => Promise<void>" required>
@@ -864,7 +870,7 @@ Has everything in [`SignalRepository`](/api-reference/internals/signal#signalrep
   Stops the caches it uses.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L105)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L108)</div>
 
 ### LidLayout
 
@@ -891,7 +897,7 @@ all accounts of a database share the LIDs.
   If the account is closed then, the store deletes those keys, and the next message to each group makes a new one.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L279)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L300)</div>
 
 ### IdentityChangeResult
 
@@ -918,7 +924,7 @@ type IdentityChangeResult =
   The error.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/identity-change-handler.ts#L7)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/identity-change-handler.ts#L8)</div>
 
 ### IdentityChangeContext
 
@@ -970,7 +976,7 @@ What [`handleIdentityChange`](/api-reference/internals/signal#handleidentitychan
   ```
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/identity-change-handler.ts#L27)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/identity-change-handler.ts#L28)</div>
 
 ### CompanionWebClientType
 
@@ -1013,7 +1019,7 @@ has no `node:sqlite` types; a real `DatabaseSync` fits this shape.
   Closes the database.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L22)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L29)</div>
 
 ### BunSqliteDatabase
 
@@ -1043,7 +1049,7 @@ shape. Bun reports an open transaction as `inTransaction` where
   connection alive.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L47)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L54)</div>
 
 ### WAInitResponse
 
@@ -1113,4 +1119,4 @@ const sqliteDriverLoaders = {
 }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L215)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L222)</div>
