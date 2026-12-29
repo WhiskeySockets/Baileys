@@ -40,6 +40,12 @@ export const makeKnownGroups = (
 	/** Queries on their way. A change that arrives meanwhile removes its query, as the answer can be from before it. */
 	const lookups = new Map<string, Promise<GroupMetadata>>()
 	let members = 0
+	/**
+	 * Messages that wait for their turn, with the last answer. A list that isn't kept, such as that of an announcement
+	 * group, still serves those that were waiting before its query began: their own query would have been the older one.
+	 */
+	const waiting = new Map<string, { count: number; answer?: { metadata: GroupMetadata; query: number } }>()
+	let queries = 0
 
 	const drop = (jid: string) => {
 		const list = lists.get(jid)
@@ -76,19 +82,28 @@ export const makeKnownGroups = (
 		if (!jid) return
 		lookups.delete(jid)
 		drop(jid)
+		const waits = waiting.get(jid)
+		if (waits) waits.answer = undefined
 	}
 
 	const forgetAll = () => {
 		lookups.clear()
 		for (const jid of [...lists.keys()]) drop(jid)
+		for (const waits of waiting.values()) waits.answer = undefined
 	}
 
 	const lookUp = async (jid: string) => {
+		const query = ++queries
 		const lookup = groupMetadata(jid)
 		lookups.set(jid, lookup)
 		try {
 			const metadata = await lookup
-			if (lookups.get(jid) === lookup) keep(jid, metadata)
+			if (lookups.get(jid) === lookup) {
+				keep(jid, metadata)
+				const waits = waiting.get(jid)
+				if (waits) waits.answer = { metadata, query }
+			}
+
 			return metadata
 		} finally {
 			if (lookups.get(jid) === lookup) lookups.delete(jid)
@@ -121,8 +136,23 @@ export const makeKnownGroups = (
 
 	return {
 		forget,
-		/** @param fresh - asks WhatsApp even when the list is known */
-		async get(jid: string, fresh: boolean): Promise<{ metadata: GroupMetadata; shared: boolean }> {
+		/** Called before a message waits for its turn. `since` goes to `get`, and `done` has to be called afterwards. */
+		wait(jid: string) {
+			const waits = waiting.get(jid) ?? { count: 0 }
+			waits.count++
+			waiting.set(jid, waits)
+			return {
+				since: queries,
+				done() {
+					if (!--waits.count) waiting.delete(jid)
+				}
+			}
+		},
+		/**
+		 * @param fresh - asks WhatsApp even when the list is known
+		 * @param since - from `wait`: an answer to a later query is as new as an own one
+		 */
+		async get(jid: string, fresh: boolean, since = queries): Promise<{ metadata: GroupMetadata; shared: boolean }> {
 			if (!fresh) {
 				const known = lists.get(jid)
 				if (known && known.expiresAt > performance.now()) return { metadata: known.metadata, shared: true }
@@ -130,6 +160,8 @@ export const makeKnownGroups = (
 				if (lookup) return { metadata: await lookup, shared: true }
 			}
 
+			const answer = waiting.get(jid)?.answer
+			if (answer && answer.query > since) return { metadata: answer.metadata, shared: false }
 			return { metadata: await lookUp(jid), shared: false }
 		}
 	}

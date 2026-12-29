@@ -57,7 +57,7 @@ const createAuthState = (): AuthenticationState => {
 
 /** A socket whose server answers queries for the group with `members` and queries for devices with one device each */
 const setup = async (config: Partial<SocketConfig> = {}) => {
-	const state = { members: [ALICE], devices: {} as Record<string, BinaryNode[]> }
+	const state = { members: [ALICE], isAnnouncement: false, devices: {} as Record<string, BinaryNode[]> }
 	const sock = makeWASocket({
 		...DEFAULT_CONNECTION_CONFIG,
 		auth: createAuthState(),
@@ -91,7 +91,10 @@ const setup = async (config: Partial<SocketConfig> = {}) => {
 					{
 						tag: 'group',
 						attrs: { id: GROUP, subject: 'Group', addressing_mode: 'lid', creation: '1', s_t: '1' },
-						content: state.members.map(jid => ({ tag: 'participant', attrs: { jid } }))
+						content: [
+							...(state.isAnnouncement ? [{ tag: 'default_sub_group', attrs: {} }] : []),
+							...state.members.map(jid => ({ tag: 'participant', attrs: { jid } }))
+						]
 					}
 				]
 			} else if (node.attrs.xmlns === 'usync') {
@@ -134,10 +137,21 @@ const setup = async (config: Partial<SocketConfig> = {}) => {
 		return seen.find(node => node.tag === 'message' && node.attrs.id === id)!
 	}
 
+	/** ten messages without waiting for each other, in the order they went out */
+	const sendTogether = async (meanwhile?: () => void) => {
+		const ids = Array.from({ length: 10 }, (_, i) => `together-${i}`)
+		const sends = ids.map(messageId => sock.sendMessage(GROUP, { text: 'hello' }, { messageId }))
+		meanwhile?.()
+		await Promise.all(sends)
+		await answer()
+		return seen.filter(node => node.tag === 'message' && ids.includes(node.attrs.id!))
+	}
+
 	return {
 		sock,
 		state,
 		send,
+		sendTogether,
 		queries: () => seen.filter(node => node.tag === 'iq' && node.attrs.xmlns === 'w:g2').length,
 		/** the devices that got the group key with a message */
 		receivers: (message: BinaryNode) =>
@@ -165,6 +179,41 @@ describe('members of a group between messages', () => {
 		expect((await send()).attrs.phash).toMatch(/^2:/)
 		expect(queries()).toBe(1)
 	})
+
+	it('asks once for ten messages sent at the same time, and keeps their order', async () => {
+		const { sendTogether, receivers, queries } = await start()
+		const messages = await sendTogether()
+		expect(messages.map(({ attrs }) => attrs.id)).toEqual(Array.from({ length: 10 }, (_, i) => `together-${i}`))
+		expect(messages.flatMap(receivers)).toEqual([ALICE])
+		expect(queries()).toBe(1)
+	})
+
+	it('asks once for ten messages at the same time in an announcement group, and again for a later one', async () => {
+		const { state, send, sendTogether, queries } = await start()
+		state.isAnnouncement = true
+		expect(await sendTogether()).toHaveLength(10)
+		expect(queries()).toBe(1)
+		await send()
+		expect(queries()).toBe(2)
+	})
+
+	it.each([false, true])(
+		'gives a member who joins while ten messages wait the group key once (announcement: %s)',
+		async isAnnouncement => {
+			const { sock, state, sendTogether, receivers } = await start()
+			state.isAnnouncement = isAnnouncement
+			const messages = await sendTogether(() => {
+				state.members.push(BOB)
+				sock.ws.emit('CB:notification,type:w:gp2', {
+					tag: 'notification',
+					attrs: { id: '1', from: GROUP, type: 'w:gp2', t: '1' },
+					content: [{ tag: 'add', attrs: {}, content: [{ tag: 'participant', attrs: { jid: BOB } }] }]
+				})
+			})
+			expect(messages).toHaveLength(10)
+			expect(messages.flatMap(receivers).sort()).toEqual([ALICE, BOB])
+		}
+	)
 
 	it('gives a new member the group key with the next message', async () => {
 		const { sock, state, send, receivers, queries } = await start()

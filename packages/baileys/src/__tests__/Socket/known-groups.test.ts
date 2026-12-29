@@ -57,6 +57,50 @@ describe('known groups', () => {
 		expect(groupMetadata).toHaveBeenCalledTimes(1)
 	})
 
+	describe('messages that wait for their turn, in a group whose list is not kept', () => {
+		it('use the answer to a query that began after they were called, and no other', async () => {
+			const { groups, groupMetadata, answer } = setup()
+			answer(people(2), { isCommunityAnnounce: true })
+			const [first, second] = [groups.wait(GROUP), groups.wait(GROUP)]
+			const { metadata } = await groups.get(GROUP, false, first.since)
+			const late = groups.wait(GROUP)
+			expect(await groups.get(GROUP, false, second.since)).toEqual({ metadata, shared: false })
+			expect(groupMetadata).toHaveBeenCalledTimes(1)
+			await groups.get(GROUP, false, late.since)
+			expect(groupMetadata).toHaveBeenCalledTimes(2)
+			for (const { done } of [first, second, late]) done()
+		})
+
+		it('ask again after a change, also when it comes during the query', async () => {
+			const { groups, groupMetadata, answer, emit } = setup()
+			answer(people(2), { isCommunityAnnounce: true })
+			const { since, done } = groups.wait(GROUP)
+			const running = groups.get(GROUP, false, since)
+			answer(people(3), { isCommunityAnnounce: true })
+			emit('CB:notification,type:w:gp2', notification(GROUP))
+			await running
+			expect((await groups.get(GROUP, false, since)).metadata.participants).toHaveLength(3)
+			emit('CB:notification,type:w:gp2', notification(GROUP))
+			await groups.get(GROUP, false, since)
+			expect(groupMetadata).toHaveBeenCalledTimes(3)
+			// WhatsApp reports missed changes
+			emit('CB:ib', { tag: 'ib', attrs: {}, content: [{ tag: 'dirty', attrs: { type: 'groups' } }] })
+			await groups.get(GROUP, false, since)
+			expect(groupMetadata).toHaveBeenCalledTimes(4)
+			done()
+		})
+
+		it('leave nothing behind', async () => {
+			const { groups, groupMetadata, answer } = setup()
+			answer(people(2), { isCommunityAnnounce: true })
+			const { since, done } = groups.wait(GROUP)
+			await groups.get(GROUP, false, since)
+			done()
+			await groups.get(GROUP, false, since)
+			expect(groupMetadata).toHaveBeenCalledTimes(2)
+		})
+	})
+
 	it('asks again when told to, and keeps the newer list', async () => {
 		const { groups, groupMetadata, answer } = setup()
 		await groups.get(GROUP, false)
