@@ -194,7 +194,7 @@ const TO = { 2: 'v', 3: 'v', 5: '_toLong(v,o,false)', 6: '_toLong(v,o,true)', 8:
 // These calls often start from numbers in Baileys. Inline the common cases only here,
 // so messages that mostly come from JSON do not pay to compile the extra code.
 const NUMERIC_INPUTS = new Set([
-	'proto.WebMessageInfo', 'proto.Message.GroupInviteMessage', 'proto.SyncActionValue.StatusPrivacyAction'
+	'proto.WebMessageInfo', 'proto.Conversation', 'proto.Message.GroupInviteMessage', 'proto.SyncActionValue.StatusPrivacyAction'
 ])
 
 // Code for the types in HOT_TYPES. It does what the same functions of `codec` in runtime.js do.
@@ -213,12 +213,12 @@ function emitSpecialized(type, fields, hotFields, id, fast) {
 	const known = f => `${generic}.fields[${fields.indexOf(f)}]`
 	const isContainer = f => f.flags & REPEATED || f.code === MAP
 	const write = (f, v) => {
-		if (f.code === MESSAGE) return `{const lp=_open(${f.tag});${cls(f)}.enc(${v},depth+1);_close(lp);}`
+		if (f.code === MESSAGE) return `{const lp=_open(${f.tag}),pe=_patchExtra;${cls(f)}.enc(${v},depth+1);_close(lp,pe);}`
 		return WRITERS[f.code] ? `${WRITERS[f.code]}(${f.tag},${v});` : `{_wV32(${f.tag});_wNum(${f.code},${v});}`
 	}
 	const encode = f => {
 		if (f.code === MAP) return `_encField(${known(f)},v,depth);`
-		if (f.flags & PACKED) return `if(v.length){const lp=_open(${f.tag});for(let i=0;i<v.length;i++)_wNum(${f.code},v[i]);_close(lp);}`
+		if (f.flags & PACKED) return `if(v.length){const lp=_open(${f.tag}),pe=_patchExtra;for(let i=0;i<v.length;i++)_wNum(${f.code},v[i]);_close(lp,pe);}`
 		return f.flags & REPEATED ? `for(let i=0;i<v.length;i++)${write(f, 'v[i]')}` : write(f, 'v')
 	}
 	const decode = f => {

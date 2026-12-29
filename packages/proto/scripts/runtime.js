@@ -57,6 +57,8 @@ let _ep = 0;
 //   lenOrKind === -1 : deferred Uint8Array `val` inserted at _eb[pos] (adds `extra` = val.length bytes)
 //   lenOrKind === -2 : deferred UTF-8 string `val` inserted at _eb[pos] (adds `extra` = byteLength bytes)
 let _patches = null;
+let _patchExtra = 0;
+const _DEFER_THRESHOLD = 1536;
 
 // Makes room up to `need`. A larger buffer lives until the outermost encode is done.
 function _grow(need) {
@@ -67,8 +69,9 @@ function _grow(need) {
 
 // Gives the scratch space of one encode call back, after success and after an exception. `start` is
 // not 0 when a getter of a message that is being encoded calls encode() itself.
-function _release(start, pStart) {
+function _release(start, pStart, pExtraStart) {
 	_ep = start;
+	_patchExtra = pExtraStart;
 	if (start === 0) {
 		_eb = _base;
 		_patches = null;
@@ -78,12 +81,12 @@ function _release(start, pStart) {
 	}
 }
 
-function _finishEncode(start, pStart, w) {
-	if (_patches !== null && _patches.length > pStart) return _finishPatched(start, pStart, w);
+function _finishEncode(start, pStart, pExtraStart, w) {
+	if (_patches !== null && _patches.length > pStart) return _finishPatched(start, pStart, pExtraStart, w);
 	const len = _ep - start;
 	const out = _alloc(len);
 	_copy(_eb, start, _ep, out);
-	_release(start, pStart);
+	_release(start, pStart, pExtraStart);
 	if (!w) return new Encoded(out);
 	return len ? w._push(_writeBytes, len, out) : w;
 }
@@ -104,12 +107,10 @@ function _applyPatch(out, dst, src, pos, kind, extra, val) {
 	return dst + extra;
 }
 
-function _finishPatched(start, pStart, w) {
+function _finishPatched(start, pStart, pExtraStart, w) {
 	const pEnd = _patches.length;
 	const count = (pEnd - pStart) >> 2;
-	let extraTotal = 0;
-	for (let i = pStart; i < pEnd; i += 4) extraTotal += _patches[i + 2];
-	const len = _ep - start + extraTotal;
+	const len = _ep - start + (_patchExtra - pExtraStart);
 	const out = _alloc(len);
 	let src = start, dst = 0;
 	if (count === 1) {
@@ -126,20 +127,41 @@ function _finishPatched(start, pStart, w) {
 		dst = _applyPatch(out, dst, src, pos, _patches[b + 1], _patches[b + 2], val);
 		src = val === null ? pos + 1 : pos;
 	} else {
-		const idx = new Array(count);
-		for (let i = 0; i < count; i++) idx[i] = pStart + i * 4;
-		idx.sort((a, b) => (_patches[a] - _patches[b]) || (a - b));
-		for (let i = 0; i < count; i++) {
-			const o = idx[i], pos = _patches[o], val = _patches[o + 3];
-			dst = _applyPatch(out, dst, src, pos, _patches[o + 1], _patches[o + 2], val);
-			src = val === null ? pos + 1 : pos;
+		let asc = true, desc = true;
+		for (let i = pStart + 4; i < pEnd; i += 4) {
+			const prev = _patches[i - 4], cur = _patches[i];
+			if (cur < prev) asc = false;
+			if (cur >= prev) desc = false;
+			if (!asc && !desc) break;
+		}
+		if (asc) {
+			for (let o = pStart; o < pEnd; o += 4) {
+				const pos = _patches[o], val = _patches[o + 3];
+				dst = _applyPatch(out, dst, src, pos, _patches[o + 1], _patches[o + 2], val);
+				src = val === null ? pos + 1 : pos;
+			}
+		} else if (desc) {
+			for (let o = pEnd - 4; o >= pStart; o -= 4) {
+				const pos = _patches[o], val = _patches[o + 3];
+				dst = _applyPatch(out, dst, src, pos, _patches[o + 1], _patches[o + 2], val);
+				src = val === null ? pos + 1 : pos;
+			}
+		} else {
+			const idx = new Array(count);
+			for (let i = 0; i < count; i++) idx[i] = pStart + i * 4;
+			idx.sort((a, b) => (_patches[a] - _patches[b]) || (a - b));
+			for (let i = 0; i < count; i++) {
+				const o = idx[i], pos = _patches[o], val = _patches[o + 3];
+				dst = _applyPatch(out, dst, src, pos, _patches[o + 1], _patches[o + 2], val);
+				src = val === null ? pos + 1 : pos;
+			}
 		}
 	}
 	if (_ep > src) {
 		if ($Buffer) _eb.copy(out, dst, src, _ep);
 		else out.set(_eb.subarray(src, _ep), dst);
 	}
-	_release(start, pStart);
+	_release(start, pStart, pExtraStart);
 	if (!w) return new Encoded(out);
 	return len ? w._push(_writeBytes, len, out) : w;
 }
@@ -388,16 +410,17 @@ function _eStr(tag, s) {
 		}
 	}
 	_ep = p;
-	_close(lp);
+	_close(lp, _patchExtra);
 }
 
 // Throws a TypeError for anything but a string, as Buffer.byteLength() does in protobufjs.
 function _eLongStr(tag, s) {
 	const len = $Buffer ? $Buffer.byteLength(s) : $util.utf8.length(s);
 	_eV32(tag, len);
-	if (len >= 512) {
+	if (len >= _DEFER_THRESHOLD) {
 		if (_patches === null) _patches = [_ep, -2, len, s];
 		else _patches.push(_ep, -2, len, s);
+		_patchExtra += len;
 		return;
 	}
 	if (_ep + len > _eb.length) _grow(_ep + len);
@@ -409,10 +432,11 @@ function _eLongStr(tag, s) {
 function _eByt(tag, v) {
 	if (typeof v === "string") v = _fromBase64(v);
 	const n = v.length >>> 0;
-	if (n >= 512 && (v instanceof Uint8Array || ($Buffer && $Buffer.isBuffer(v)))) {
+	if (n >= _DEFER_THRESHOLD && (v instanceof Uint8Array || ($Buffer && $Buffer.isBuffer(v)))) {
 		_eV32(tag, n);
 		if (_patches === null) _patches = [_ep, -1, n, v];
 		else _patches.push(_ep, -1, n, v);
+		_patchExtra += n;
 		return;
 	}
 	if (_ep + 10 + n > _eb.length) _grow(_ep + 10 + n);
@@ -438,42 +462,24 @@ function _open(tag) {
 	return _ep++;
 }
 
-function _close(lp) {
-	if (_patches === null) {
-		const len = _ep - lp - 1;
-		if (len < 128) {
-			_eb[lp] = len;
-			return;
-		}
-		const extra = len < 16384 ? 1 : len < 2097152 ? 2 : len < 268435456 ? 3 : 4;
-		if (len < 4096) {
-			if (_ep + extra > _eb.length) _grow(_ep + extra);
-			_eb.copyWithin(lp + 1 + extra, lp + 1, _ep);
-			_putV32(len, _eb, lp);
-			_ep += extra;
-			return;
-		}
-		_patches = [lp, len, extra, null];
-		return;
-	}
-	// The patches inside this message are the last ones. Those before it do not count, so a long list of messages
-	// is not searched again for each of them.
-	let innerExtra = 0;
-	for (let i = _patches.length - 4; i >= 0 && _patches[i] > lp; i -= 4) innerExtra += _patches[i + 2];
+function _close(lp, pe) {
+	const innerExtra = _patchExtra - pe;
 	const len = _ep - lp - 1 + innerExtra;
 	if (len < 128) {
 		_eb[lp] = len;
 		return;
 	}
 	const extra = len < 16384 ? 1 : len < 2097152 ? 2 : len < 268435456 ? 3 : 4;
-	if (innerExtra === 0 && len < 4096) {
+	if (innerExtra === 0 && len < _DEFER_THRESHOLD) {
 		if (_ep + extra > _eb.length) _grow(_ep + extra);
 		_eb.copyWithin(lp + 1 + extra, lp + 1, _ep);
 		_putV32(len, _eb, lp);
 		_ep += extra;
 		return;
 	}
-	_patches.push(lp, len, extra, null);
+	if (_patches === null) _patches = [lp, len, extra, null];
+	else _patches.push(lp, len, extra, null);
+	_patchExtra += extra;
 }
 
 // One value that is not repeated. `f` names the class of a message.
@@ -486,9 +492,9 @@ function _encValue(tc, tag, v, f, depth) {
 		case 13: _eStr(tag, v); return;
 		case 14: _eByt(tag, v); return;
 		case 16: {
-			const lp = _open(tag);
+			const lp = _open(tag), pe = _patchExtra;
 			_codec(f).enc(v, depth + 1);
-			_close(lp);
+			_close(lp, pe);
 			return;
 		}
 		default: _wV32(tag); _wNum(tc, v);
@@ -499,18 +505,18 @@ function _encField(f, v, depth) {
 	const tc = f.tc;
 	if (f.flags & PACKED) {
 		if (!v.length) return;
-		const lp = _open(f.tag);
+		const lp = _open(f.tag), pe = _patchExtra;
 		for (let i = 0; i < v.length; i++) _wNum(tc, v[i]);
-		_close(lp);
+		_close(lp, pe);
 	} else if (f.flags & REPEATED) {
 		for (let i = 0; i < v.length; i++) _encValue(tc, f.tag, v[i], f, depth);
 	} else if (tc === 17) {
 		const keys = Object.keys(v);
 		for (let i = 0; i < keys.length; i++) {
-			const lp = _open(f.tag);
+			const lp = _open(f.tag), pe = _patchExtra;
 			_encValue(f.keyType, 8 | _WIRE[f.keyType], keys[i], null, depth);
 			_encValue(f.valueType, 16 | _WIRE[f.valueType], v[keys[i]], f, depth);
-			_close(lp);
+			_close(lp, pe);
 		}
 	} else _encValue(tc, f.tag, v, f, depth);
 }
@@ -1224,12 +1230,12 @@ function $M(fullName, list, oneofs, specialized) {
 
 	Message.encode = function encode(m, w, q) {
 		if (w && !_isStockWriter(w)) return _encodeWith(generic(), m, w, q === undefined ? 0 : q);
-		const start = _ep, pStart = _patches === null ? 0 : _patches.length;
+		const start = _ep, pStart = _patches === null ? 0 : _patches.length, pExtraStart = _patchExtra;
 		try {
 			use().enc(m, q === undefined ? 0 : q);
-			return _finishEncode(start, pStart, w);
+			return _finishEncode(start, pStart, pExtraStart, w);
 		} catch (err) {
-			_release(start, pStart);
+			_release(start, pStart, pExtraStart);
 			throw err;
 		}
 	};
