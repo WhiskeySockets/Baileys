@@ -81,8 +81,10 @@ type Handle = {
 	failure?: unknown
 	/** Runs after everything that was started before. */
 	inOrder<T>(work: () => Promise<T>): Promise<T>
+	/** Runs a read without breaking another account's pending SQLite write batch when safe. */
+	readUnordered?<T>(handle: Handle, work: () => Promise<T>): Promise<T>
 	/** The same for rows. Those that are started together are saved together. */
-	saveInOrder(handle: Handle, rows: RowChanges): Promise<void>
+	saveInOrder(handle: Handle, rows: RowChanges, isShared?: boolean): Promise<void>
 	/** The same for keys, which are read in a few statements then. */
 	readInOrder(handle: Handle, type: SignalDataType, ids: string[]): Promise<Map<string, unknown>>
 }
@@ -176,6 +178,25 @@ const saveEach = async (db: SqlDatabase, saves: RowSave[]) => {
 	}
 }
 
+/** Saves each account's part on its own, unless the database has closed. */
+const saveByHandle = async (db: SqlDatabase, saves: RowSave[]) => {
+	const groups = new Map<Handle, RowSave[]>()
+	for (const save of saves) {
+		const list = groups.get(save.handle)
+		if (list) list.push(save)
+		else groups.set(save.handle, [save])
+	}
+
+	for (const group of groups.values()) {
+		const lost = db.lost?.()
+		if (lost) {
+			for (const save of group) save.failure = { error: lost }
+		} else {
+			await saveTogether(db, group)
+		}
+	}
+}
+
 /** Saves some rows with one commit. If the database refuses the rows of one save, the others are saved without it. */
 const saveTogether = async (db: SqlDatabase, saves: RowSave[]): Promise<void> => {
 	if (saves.length === 1) {
@@ -218,6 +239,15 @@ const saveTogether = async (db: SqlDatabase, saves: RowSave[]): Promise<void> =>
 	const { handle, rows } = all[0]!
 	const isOneStatement = saves.length > 1 && all.length === 1 && !handle.nextToken && fitsOneStatement(db.dialect, rows)
 	const replaced = new Map<Handle, unknown>()
+	let rolledBack = false
+	const retryOptions =
+		db.dialect === 'sqlite' && all.length > 1
+			? {
+					onRollback: () => {
+						rolledBack = true
+					}
+				}
+			: undefined
 	try {
 		if (isOneStatement) {
 			if (await db.autocommit(sql => saveOwnedRows(sql, rows, handle.id, handle.token))) return
@@ -236,19 +266,31 @@ const saveTogether = async (db: SqlDatabase, saves: RowSave[]): Promise<void> =>
 
 					await saveRows(sql, rows)
 				}
-			})
+			}, retryOptions)
 			for (const { handle } of all) if (!replaced.has(handle)) useNextToken(handle)
 		}
 
 		for (const save of saves) if (replaced.has(save.handle)) save.failure = { error: replaced.get(save.handle) }
 	} catch (error) {
 		for (const { handle } of all) if (!replaced.has(handle)) expectLate(db, handle, error)
-		if (saves.length === 1 || !db.isRefusal(error)) {
-			for (const save of saves) save.failure = { error }
+		if (saves.length === 1) {
+			saves[0]!.failure = { error }
 			return
 		}
 
-		await saveEach(db, saves)
+		// If COMMIT succeeded but its reply was lost, a new transaction would apply every save twice.
+		const sharedSqlite = db.dialect === 'sqlite' && all.length > 1
+		if (sharedSqlite && rolledBack && !db.lost?.()) {
+			await saveByHandle(db, saves)
+			return
+		}
+
+		if (db.isRefusal(error) && !sharedSqlite) {
+			await saveEach(db, saves)
+			return
+		}
+
+		for (const save of saves) save.failure = { error }
 	}
 }
 
@@ -298,19 +340,26 @@ const readTogether = async (db: SqlDatabase, reads: KeyRead[]): Promise<void> =>
 	)
 }
 
-const makeQueue = (db: SqlDatabase): Pick<Handle, 'inOrder' | 'saveInOrder' | 'readInOrder'> => {
+const makeQueue = (db: SqlDatabase): Pick<Handle, 'inOrder' | 'readUnordered' | 'saveInOrder' | 'readInOrder'> => {
 	let last: Promise<unknown> = Promise.resolve()
 	/** The group that what is started now still joins. */
-	let group: { run: unknown; items: unknown[]; done: Promise<void> } | undefined
-	const inOrder = <T>(work: () => Promise<T>): Promise<T> => {
-		group = undefined
+	let group:
+		| { run: unknown; items: unknown[]; done: Promise<void>; barriers?: Set<string>; scanned?: number }
+		| undefined
+
+	const enqueue = <T>(work: () => Promise<T>): Promise<T> => {
 		const result = last.then(work)
 		last = result.catch(() => {})
 		return result
 	}
 
+	const inOrder = <T>(work: () => Promise<T>): Promise<T> => {
+		group = undefined
+		return enqueue(work)
+	}
+
 	// An app can write to many chats at once, and then their sessions are read and change at almost the same time, but
-	// each in its own call. So this waits until no promise callback is left to run. Whatever else is started ends the group.
+	// each in its own call. So this waits until no promise callback is left to run. An ordered operation ends the group.
 	const inGroup = <T>(run: (items: T[]) => Promise<void>, item: T): Promise<void> => {
 		if (group?.run !== run) {
 			const items: T[] = []
@@ -336,8 +385,29 @@ const makeQueue = (db: SqlDatabase): Pick<Handle, 'inOrder' | 'saveInOrder' | 'r
 
 	return {
 		inOrder,
-		saveInOrder: async (handle, rows) => {
+		readUnordered:
+			db.dialect === 'sqlite'
+				? (handle, work) => {
+						// Keep the read behind earlier writes. Later saves may still join their batch
+						// until one would change what this read sees.
+						if (group?.run === saveAll) {
+							const barriers = (group.barriers ??= new Set())
+							barriers.add(handle.id)
+							// A later save by an earlier writer must not overwrite a refused row
+							// before its first save is checked. Visit each queued writer at most once.
+							for (let i = group.scanned ?? 0; i < group.items.length; i++) {
+								barriers.add((group.items[i] as RowSave).handle.id)
+							}
+
+							group.scanned = group.items.length
+						}
+
+						return enqueue(work)
+					}
+				: undefined,
+		saveInOrder: async (handle, rows, isShared = false) => {
 			const save: RowSave = { handle, rows }
+			if (group?.barriers && (isShared || group.barriers.has(handle.id))) group = undefined
 			await inGroup(saveAll, save)
 			if (save.failure) throw save.failure.error
 		},
@@ -611,7 +681,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 
 		const read = <T>(work: (sql: Sql, owner: KeyOwner) => Promise<T>, none: T, type?: SignalDataType): Promise<T> => {
 			assertUsable()
-			return handle.inOrder(async () => {
+			const run = async () => {
 				const { owner } = handle
 				if (!owner) return none
 				if (claim?.mustReset) {
@@ -630,7 +700,13 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 
 					return work(sql, owner)
 				})
-			})
+			}
+
+			if (handle.readUnordered && !claim?.mustReset && !needsSnapshot(type)) {
+				return handle.readUnordered(handle, run)
+			}
+
+			return handle.inOrder(run)
 		}
 
 		/** With `lids`, all accounts that are open here learn what was saved. */
@@ -661,7 +737,7 @@ export const makeAuthStore = async (db: SqlDatabase, logger: ILogger): Promise<A
 			if (!save) return
 			if (typeof save !== 'function' && !account && !claim?.mustReset) {
 				try {
-					await handle.saveInOrder(handle, save)
+					await handle.saveInOrder(handle, save, !!lids && Object.keys(lids).length > 0)
 				} catch (error) {
 					noteReplaced(handle, error)
 					throw handle.claim.error && isReplaced(error) ? handle.claim.error : error

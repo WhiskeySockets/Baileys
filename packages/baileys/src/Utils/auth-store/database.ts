@@ -24,6 +24,8 @@ export interface TransactionOptions {
 	isDurable?: boolean
 	/** Whether a statement may take minutes, or wait for one of another process that does. */
 	isLong?: boolean
+	/** Called when the failed SQLite transaction is known not to have committed. */
+	onRollback?: () => void
 }
 
 export interface SqlDatabase {
@@ -118,7 +120,8 @@ export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 			let statement = statements.get(text)
 			if (!statement) statements.set(text, (statement = db.prepare(text)))
 			try {
-				return [...statement.iterate(...bind(params))] as SqlRow[]
+				const bound = bind(params)
+				return (statement.all ? statement.all(...bound) : [...statement.iterate(...bound)]) as SqlRow[]
 			} catch (error) {
 				// `node:sqlite` gives the error of a statement again when the statement is used the next time
 				statements.delete(text)
@@ -168,12 +171,18 @@ export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 			}
 		},
 		// JSON has no bytes. Comparing them as text can't use an index, but all lists of bytes are short.
-		among: (column, values) => ({
-			condition: `${values[0] instanceof Uint8Array ? `hex(${column})` : column} IN (SELECT value FROM json_each(?))`,
-			param: JSON.stringify(
-				values.map(value => (value instanceof Uint8Array ? Buffer.from(value).toString('hex').toUpperCase() : value))
-			)
-		})
+		among: (column, values) => {
+			if (values.length === 1) {
+				return { condition: `${column} = ?`, param: values[0]! }
+			}
+
+			return {
+				condition: `${values[0] instanceof Uint8Array ? `hex(${column})` : column} IN (SELECT value FROM json_each(?))`,
+				param: JSON.stringify(
+					values.map(value => (value instanceof Uint8Array ? Buffer.from(value).toString('hex').toUpperCase() : value))
+				)
+			}
+		}
 	}
 
 	let isClosed = false
@@ -189,15 +198,19 @@ export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 			return work()
 		})
 
-	const runBetween = async <T>(begin: string, work: (sql: Sql) => Promise<T>) => {
+	const runBetween = async <T>(begin: string, work: (sql: Sql) => Promise<T>, onRollback?: () => void) => {
 		db.exec(begin)
+		let committing = false
 		try {
 			const result = await work(sql)
+			committing = true
 			db.exec('COMMIT')
 			return result
 		} catch (error) {
+			let rolledBack = false
 			try {
 				db.exec('ROLLBACK')
+				rolledBack = true
 			} catch {
 				// SQLite may have rolled back already
 			}
@@ -208,6 +221,9 @@ export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 					'SQLite could not undo a failed change, so its connection was closed. What was not saved is lost. Open a new store to go on'
 				lost = Object.assign(new Error(message), { cause: error })
 				close()
+			} else if (rolledBack || !committing) {
+				// A statement can roll back the whole transaction before we even attempt COMMIT.
+				onRollback?.()
 			}
 
 			throw error
@@ -243,9 +259,9 @@ export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 		dialect: 'sqlite',
 		autocommit: work => whileOpen(() => work(sql)),
 		snapshot: work => whileOpen(() => runBetween('BEGIN', work)),
-		transaction: (work, { isDurable } = {}) =>
+		transaction: (work, { isDurable, onRollback } = {}) =>
 			whileOpen(() => {
-				const run = () => runBetween('BEGIN IMMEDIATE', work)
+				const run = () => runBetween('BEGIN IMMEDIATE', work, onRollback)
 				return isDurable ? durably(run) : run()
 			}),
 		isRefusal: isSqliteRefusal,
