@@ -26,6 +26,91 @@ describe('sender keys', () => {
 		expect(read(await groupDecrypt(bob.store(), group, aliceAddress, second.ciphertext))).toBe('again')
 	})
 
+	it.each(['legacy', 'native'] as const)('reads once per locked %s send and observes the next writer', async format => {
+		const alice = new Party('alice')
+		const bob = new Party('bob')
+		const other = new Party('alice')
+		const options = { senderKeyFormat: format }
+		const id = senderKeyId(group, aliceAddress)
+		const store = alice.store()
+		let reads = 0
+		store.loadSenderKey = async key => {
+			reads++
+			expect(key).toBe(id)
+			return alice.senderKeys.get(key)
+		}
+
+		for (const value of ['new', 'existing', 'replaced']) {
+			if (value === 'replaced') {
+				await createSenderKeyDistribution(other.store(), group, aliceAddress, options)
+				alice.senderKeys.set(id, other.senderKeys.get(id)!)
+			}
+
+			const sent = await groupEncrypt(store, group, aliceAddress, text(value), options)
+			await processSenderKeyDistribution(bob.store(), group, aliceAddress, sent.senderKeyDistributionMessage, options)
+			expect(read(await groupDecrypt(bob.store(), group, aliceAddress, sent.ciphertext, options))).toBe(value)
+			expect(reads).toBe(alice.commits.length)
+		}
+
+		expect(reads).toBe(3)
+	})
+
+	it('reads the row again between distribution and encryption without a store lock', async () => {
+		const alice = new Party('alice')
+		const store = alice.store()
+		await createSenderKeyDistribution(store, group, aliceAddress)
+		delete store.transaction
+		let reads = 0
+		store.loadSenderKey = key => {
+			reads++
+			return alice.senderKeys.get(key)
+		}
+
+		await groupEncrypt(store, group, aliceAddress, text('one'))
+		expect(reads).toBe(2)
+	})
+
+	it('observes a replacement when a transaction becomes available after the first read', async () => {
+		const alice = new Party('alice')
+		const other = new Party('alice')
+		const bob = new Party('bob')
+		const store = alice.store()
+		await createSenderKeyDistribution(store, group, aliceAddress)
+		const replacement = await createSenderKeyDistribution(other.store(), group, aliceAddress)
+		await processSenderKeyDistribution(bob.store(), group, aliceAddress, replacement)
+
+		const transaction = store.transaction
+		delete store.transaction
+		store.loadSenderKey = key => {
+			const row = alice.senderKeys.get(key)
+			alice.senderKeys.set(key, other.senderKeys.get(key)!)
+			store.transaction = transaction
+			return row
+		}
+
+		const sent = await groupEncrypt(store, group, aliceAddress, text('one'))
+		expect(read(await groupDecrypt(bob.store(), group, aliceAddress, sent.ciphertext))).toBe('one')
+	})
+
+	it('drops the pending group write if the save fails', async () => {
+		const alice = new Party('alice')
+		const bob = new Party('bob')
+		const store = alice.store()
+		const distribution = await createSenderKeyDistribution(store, group, aliceAddress)
+		await processSenderKeyDistribution(bob.store(), group, aliceAddress, distribution)
+		const before = alice.senderKeys.get(senderKeyId(group, aliceAddress))!.slice()
+		const failing = {
+			...store,
+			commit: async () => {
+				throw new Error('disk full')
+			}
+		}
+		await expect(groupEncrypt(failing, group, aliceAddress, text('lost'))).rejects.toThrow('disk full')
+		expect(alice.senderKeys.get(senderKeyId(group, aliceAddress))).toEqual(before)
+		const sent = await groupEncrypt(store, group, aliceAddress, text('retry'))
+		expect(read(await groupDecrypt(bob.store(), group, aliceAddress, sent.ciphertext))).toBe('retry')
+	})
+
 	it('stores the record under senderKeyId, as 6.x-readable JSON by default', async () => {
 		const alice = new Party('alice')
 		alice.locks = []
