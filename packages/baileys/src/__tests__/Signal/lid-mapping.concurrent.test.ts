@@ -45,7 +45,7 @@ const setup = () => {
 		mapping.storeLIDPNMappings(pairs.map(([p, l]) => ({ pn: pn(p), lid: lid(l) })))
 	const lidOf = async (user: number) => (await mapping.getLIDForPN(pn(user), { useUSync: false }))?.split('@')[0]
 	const pnOf = async (user: number) => (await mapping.getPNForLID(lid(user)))?.split(':')[0]
-	return { saved, calls, wait, mapping, save, lidOf, pnOf }
+	return { keys, saved, calls, wait, mapping, save, lidOf, pnOf }
 }
 
 /** Holds the next call back until `open`. */
@@ -71,6 +71,70 @@ describe('LIDMappingStore with several calls at once', () => {
 
 	afterEach(() => {
 		for (const store of stores.splice(0)) store.close()
+	})
+
+	it.each(['work', 'commit', 'records'])(
+		'forgets a replacement when the outer transaction fails during %s',
+		async failure => {
+			const { keys, save, saved, wait, lidOf, pnOf } = make()
+			await save([1, 11])
+			const work = async () => {
+				await save([1, 12])
+				expect(await lidOf(1)).toBe('12')
+				if (failure !== 'commit') throw new Error('stopped')
+			}
+
+			if (failure === 'commit')
+				wait.set = async () => {
+					throw new Error('stopped')
+				}
+
+			await expect(
+				failure === 'records' ? keys.transactWith({ records: [] }, work) : keys.transaction(work, 'app')
+			).rejects.toThrow('stopped')
+			expect(saved).toEqual({ '1': '11', '11_reverse': '1' })
+			expect(await lidOf(1)).toBe('11')
+			expect(await pnOf(12)).toBeUndefined()
+			expect(await pnOf(11)).toBe('1')
+		}
+	)
+
+	it('keeps a pair that another save committed before the outer transaction failed', async () => {
+		const { keys, save, saved, calls, lidOf, pnOf } = make()
+		await save([1, 11])
+
+		let staged = () => {}
+
+		let fail = () => {}
+
+		const isStaged = new Promise<void>(resolve => (staged = resolve))
+		const failed = new Promise<void>(resolve => (fail = resolve))
+		const outer = keys.transaction(async () => {
+			await save([1, 13])
+			staged()
+			await failed
+			throw new Error('stopped')
+		}, 'app')
+
+		await isStaged
+		await save([1, 12])
+		fail()
+		await expect(outer).rejects.toThrow('stopped')
+		expect(saved).toEqual({ '1': '12', '12_reverse': '1' })
+		calls.length = 0
+		expect(await lidOf(1)).toBe('12')
+		expect(await pnOf(12)).toBe('1')
+		expect(calls).toEqual([])
+		expect(await pnOf(13)).toBeUndefined()
+	})
+
+	it('keeps a committed pair cached when the surrounding transaction succeeds', async () => {
+		const { keys, save, calls, lidOf, pnOf } = make()
+		await keys.transaction(() => save([1, 11]), 'app')
+		calls.length = 0
+		expect(await lidOf(1)).toBe('11')
+		expect(await pnOf(11)).toBe('1')
+		expect(calls).toEqual([])
 	})
 
 	it.each([
