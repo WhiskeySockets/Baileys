@@ -707,15 +707,26 @@ export const makeMessagesSocket = (
 		jid: string
 	}
 
+	// A phone number and a LID can share the same digits. Hosted devices belong to the account of their own namespace.
+	const groupDirectAccount = (jid: string | undefined) => {
+		const decoded = jidDecode(jid)
+		return decoded ? deviceCacheKey(decoded) : ''
+	}
+
+	const isSameGroupDirectAccount = (a: string | undefined, b: string | undefined) => {
+		const account = groupDirectAccount(a)
+		return !!account && account === groupDirectAccount(b)
+	}
+
 	/** maps receivers to the participant ids of the group, so the fanout uses the group's addressing */
 	const resolveGroupDirectRecipients = (receivers: string[], participants: GroupParticipant[]) => {
 		const result = new Set<string>()
 		for (const receiver of receivers) {
 			const participant = participants.find(
 				p =>
-					areJidsSameUser(p.id, receiver) ||
-					(!!p.lid && areJidsSameUser(p.lid, receiver)) ||
-					(!!p.phoneNumber && areJidsSameUser(p.phoneNumber, receiver))
+					isSameGroupDirectAccount(p.id, receiver) ||
+					(!!p.lid && isSameGroupDirectAccount(p.lid, receiver)) ||
+					(!!p.phoneNumber && isSameGroupDirectAccount(p.phoneNumber, receiver))
 			)
 			if (participant) {
 				result.add(jidNormalizedUser(participant.id))
@@ -1893,9 +1904,9 @@ export const makeMessagesSocket = (
 						if (
 							recipients.some(
 								r =>
-									areJidsSameUser(r, p.id) ||
-									(!!p.lid && areJidsSameUser(r, p.lid)) ||
-									(!!p.phoneNumber && areJidsSameUser(r, p.phoneNumber))
+									isSameGroupDirectAccount(r, p.id) ||
+									(!!p.lid && isSameGroupDirectAccount(r, p.lid)) ||
+									(!!p.phoneNumber && isSameGroupDirectAccount(r, p.phoneNumber))
 							)
 						) {
 							addRetryRecipient(p.id)
@@ -1910,8 +1921,8 @@ export const makeMessagesSocket = (
 						false,
 						joinedLids
 					)
-					const { user: mePnUser } = jidDecode(meId)!
-					const meLidUser = meLid ? jidDecode(meLid)!.user : undefined
+					const isMyDirectDevice = (jid: string) =>
+						isSameGroupDirectAccount(jid, meId) || (!!meLid && isSameGroupDirectAccount(jid, meLid))
 					const meRecipients: string[] = []
 					const otherRecipients: string[] = []
 					for (const device of groupDevices) {
@@ -1919,7 +1930,7 @@ export const makeMessagesSocket = (
 							continue
 						}
 
-						if (device.user === mePnUser || device.user === meLidUser) {
+						if (isMyDirectDevice(device.jid)) {
 							meRecipients.push(device.jid)
 						} else {
 							otherRecipients.push(device.jid)
@@ -1935,11 +1946,10 @@ export const makeMessagesSocket = (
 						throw sessionError ?? err
 					})
 					// every receiver needs at least one device node, or the bundle would name a receiver it never reached
-					const deliveredUsers = new Set(otherResult.nodes.map(node => jidDecode(node.attrs.jid)?.user))
-					const undelivered = recipients.filter(recipient => {
-						const recipientUser = jidDecode(recipient)?.user
-						return recipientUser !== mePnUser && recipientUser !== meLidUser && !deliveredUsers.has(recipientUser)
-					})
+					const deliveredUsers = new Set(otherResult.nodes.map(node => groupDirectAccount(node.attrs.jid)))
+					const undelivered = recipients.filter(
+						recipient => !isMyDirectDevice(recipient) && !deliveredUsers.has(groupDirectAccount(recipient))
+					)
 					if (undelivered.length) {
 						throw new Boom('could not encrypt the message for every receiver', {
 							statusCode: 500,
