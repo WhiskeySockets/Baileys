@@ -31,7 +31,7 @@ With `autoConnect: false`, Baileys keeps the socket and [reconnects by itself](/
 ### Give Baileys your messages and groups
 
 - **[`getMessage`](/concepts/message-delivery#getmessage)** returns a message you stored. Without it, a recipient who asks for a message again after a restart can stay on "Waiting for this message".
-- **[`cachedGroupMetadata`](/concepts/message-delivery#cachedgroupmetadata)** returns the members of a group. Without it, every message to a group fetches them from WhatsApp, which leads to rate limits.
+- **[`cachedGroupMetadata`](/concepts/message-delivery#cachedgroupmetadata)** returns the members of a group. Without it, Baileys keeps them in memory itself, but has to ask WhatsApp again after every reconnect. With many groups, that leads to rate limits.
 
 ### Queue what you send
 

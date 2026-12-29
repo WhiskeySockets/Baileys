@@ -110,7 +110,9 @@ To encrypt for a group, Baileys needs the list of its members.
 
 ### `cachedGroupMetadata`
 
-Return the `GroupMetadata` you cached, or `undefined` to let Baileys fetch it. Without a cache, every message to a group fetches it from WhatsApp. That is slow and leads to rate limits:
+Return the `GroupMetadata` you cached, or `undefined` when you don't have it. Baileys then fetches it with your first message to the group and keeps it in memory. It fetches it again after any change in the group, after a reconnect and after an hour. Edits, group statuses, groups with a bot and the announcement group of a community still take a request per message.
+
+With many groups, these requests are slow and can lead to rate limits. Your own cache saves them, but you have to keep it up to date:
 
 ```typescript
 import NodeCache from '@cacheable/node-cache'

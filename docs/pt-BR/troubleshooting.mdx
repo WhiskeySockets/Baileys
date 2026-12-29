@@ -51,7 +51,7 @@ O dispositivo do destinatário não conseguiu decifrar a sua mensagem e pede que
 
 ### Mensagens em grupos falham ou demoram
 
-Sem um cache, o Baileys busca a lista de membros no WhatsApp a cada mensagem de grupo. Isso é lento e leva a limites de requisições. Com uma lista desatualizada, os membros novos não conseguem ler a sua mensagem. Defina [`cachedGroupMetadata`](/pt-BR/concepts/message-delivery#cachedgroupmetadata) e mantenha o cache atualizado.
+O Baileys guarda a lista de membros de um grupo em memória, mas a pede de novo ao WhatsApp depois de uma reconexão ou de uma mudança no grupo. Com muitos grupos, isso é lento e pode levar a limites de requisições. Defina [`cachedGroupMetadata`](/pt-BR/concepts/message-delivery#cachedgroupmetadata) para usar o seu próprio cache e mantenha-o atualizado. Com uma lista desatualizada, os membros novos não conseguem ler a sua mensagem.
 
 ### Edições, votos ou reações não chegam
 

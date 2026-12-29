@@ -31,7 +31,7 @@ Com `autoConnect: false`, o Baileys mantém o socket e [reconecta sozinho](/pt-B
 ### Entregue ao Baileys as suas mensagens e grupos
 
 - **[`getMessage`](/pt-BR/concepts/message-delivery#getmessage)** retorna uma mensagem que você guardou. Sem ele, um destinatário que pede uma mensagem de novo depois de um restart pode ficar preso em "Aguardando mensagem".
-- **[`cachedGroupMetadata`](/pt-BR/concepts/message-delivery#cachedgroupmetadata)** retorna os membros de um grupo. Sem ele, cada mensagem para um grupo busca a lista no WhatsApp, o que leva a limites de requisições.
+- **[`cachedGroupMetadata`](/pt-BR/concepts/message-delivery#cachedgroupmetadata)** retorna os membros de um grupo. Sem ele, o próprio Baileys guarda a lista em memória, mas precisa buscá-la de novo no WhatsApp depois de cada reconexão. Com muitos grupos, isso leva a limites de requisições.
 
 ### Enfileire o que você envia
 

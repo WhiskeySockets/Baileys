@@ -51,7 +51,7 @@ The recipient's device could not decrypt your message and asks for it again, and
 
 ### Group messages fail or are slow
 
-Without a cache, Baileys fetches the member list from WhatsApp for every group message. That is slow and leads to rate limits. An outdated list means that new members can't read your message. Set [`cachedGroupMetadata`](/concepts/message-delivery#cachedgroupmetadata) and keep it fresh.
+Baileys keeps the member list of a group in memory, but asks WhatsApp for it again after a reconnect or a change in the group. With many groups, that is slow and can lead to rate limits. Set [`cachedGroupMetadata`](/concepts/message-delivery#cachedgroupmetadata) to use your own cache, and keep it fresh. An outdated list means that new members can't read your message.
 
 ### Edits, votes or reactions don't arrive
 

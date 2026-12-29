@@ -110,7 +110,9 @@ Para criptografar para um grupo, o Baileys precisa da lista de membros.
 
 ### `cachedGroupMetadata`
 
-Retorne o `GroupMetadata` que você guardou em cache, ou `undefined` para o Baileys buscá-lo. Sem cache, cada mensagem para um grupo o busca no WhatsApp. Isso é lento e leva a limites de requisições:
+Retorne o `GroupMetadata` que você guardou em cache, ou `undefined` quando você não o tem. O Baileys então o busca na sua primeira mensagem para o grupo e o guarda em memória. Ele o busca de novo depois de qualquer mudança no grupo, depois de uma reconexão e depois de uma hora. Edições, status de grupo, grupos com um bot e o grupo de avisos de uma comunidade ainda fazem uma requisição por mensagem.
+
+Com muitos grupos, essas requisições são lentas e podem levar a limites de requisições. O seu próprio cache as evita, mas você precisa mantê-lo atualizado:
 
 ```typescript
 import NodeCache from '@cacheable/node-cache'
