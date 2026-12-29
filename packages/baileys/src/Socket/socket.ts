@@ -78,6 +78,7 @@ import {
 } from '../WABinary'
 import { BinaryInfo } from '../WAM/BinaryInfo.js'
 import { USyncQuery, USyncUser } from '../WAUSync/'
+import { getWatchedAttributes, isEveryNameWatched } from './Client/types'
 import { WebSocketClient } from './Client'
 import { executeWMexQuery } from './mex.js'
 import { hasPausedSince, watchPauses } from './pause-watch'
@@ -183,6 +184,7 @@ export const makeSocket = (config: SocketConfig) => {
 	let { keyPair: ephemeralKeyPair, handler: noise } = makeConnectionNoise()
 
 	const ws = new WebSocketClient(url, config)
+	const { emit: ownEmit } = ws
 
 	/** send a raw buffer */
 	const sendRawMessage = (data: Uint8Array | Buffer): Promise<void> => {
@@ -783,7 +785,7 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 	})
 
-	let lastDateRecv: Date | undefined
+	let lastDateRecv: number | undefined
 	let epoch = 1
 	let keepAliveReq: NodeJS.Timeout
 	let keepAliveGeneration = 0
@@ -1138,7 +1140,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 	const handleFrame = (frame: Uint8Array | BinaryNode) => {
 		// reset ping timeout
-		lastDateRecv = new Date()
+		lastDateRecv = Date.now()
 
 		if (!(frame instanceof Uint8Array)) {
 			noteOfflineStanza(frame)
@@ -1162,13 +1164,23 @@ export const makeSocket = (config: SocketConfig) => {
 			const l1 = frame.attrs || {}
 			const l2 = Array.isArray(frame.content) ? frame.content[0]?.tag : ''
 
-			for (const key of Object.keys(l1)) {
+			// Most attributes interest no listener, and making three names for each costs more than all the rest here.
+			// A bot that replaced `ws.emit` may look for any name there, or hold frames back, so it still gets every one.
+			let watched = ws.emit === ownEmit ? getWatchedAttributes(l0) : undefined
+			for (const key of watched?.size === 0 ? [] : Object.keys(l1)) {
+				// with one of these in it, a listener's name doesn't tell where the attribute ends
+				if (watched && !watched.has(key) && !key.includes(':') && !key.includes(',')) continue
 				anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0},${key}:${l1[key]},${l2}`, frame) || anyTriggered
 				anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0},${key}:${l1[key]}`, frame) || anyTriggered
 				anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0},${key}`, frame) || anyTriggered
+				// one of these listeners can have replaced `ws.emit`, or added one too many to remember
+				if (ws.emit !== ownEmit || isEveryNameWatched) watched = undefined
 			}
 
-			anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0},,${l2}`, frame) || anyTriggered
+			if (!watched || watched.has('')) {
+				anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0},,${l2}`, frame) || anyTriggered
+			}
+
 			anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0}`, frame) || anyTriggered
 
 			if (!anyTriggered && logger.level === 'debug') {
@@ -1633,16 +1645,16 @@ export const makeSocket = (config: SocketConfig) => {
 		stopWatchingPauses ??= watchPauses()
 		keepAliveReq = setInterval(() => {
 			if (!lastDateRecv) {
-				lastDateRecv = new Date()
+				lastDateRecv = Date.now()
 			}
 
-			const diff = Date.now() - lastDateRecv.getTime()
+			const diff = Date.now() - lastDateRecv
 			/*
 				check if it's been a suspicious amount of time since the server responded with our last seen
 				it could be that the network is down
 			*/
 			if (diff > keepAliveIntervalMs + 5000) {
-				if (hasPausedSince(lastDateRecv.getTime())) checkAfterPause()
+				if (hasPausedSince(lastDateRecv)) checkAfterPause()
 				else endLostConnection()
 			} else if (ws.isOpen) {
 				// if its all good, send a keep alive request
