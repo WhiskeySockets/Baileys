@@ -1042,11 +1042,11 @@ const prepareRawMessage = async (
 		if (statusAudience) throw new Boom('Only a status post can carry statusAudience', { statusCode: 400 })
 	}
 
-	if ((inner.eventMessage || getPollCreationMessage(inner)) && !raw.messageContextInfo?.messageSecret) {
+	if (needsMessageSecret(inner) && !raw.messageContextInfo?.messageSecret) {
 		raw.messageContextInfo = { ...raw.messageContextInfo, messageSecret: randomBytes(32) }
 	}
 
-	for (const upload of uploads) await upload()
+	await Promise.all(uploads.map(upload => upload()))
 	return raw
 }
 

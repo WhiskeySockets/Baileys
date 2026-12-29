@@ -198,14 +198,15 @@ describe('details of the sent stanza', () => {
 
 		it('merges meta once and replaces biz without changing the supplied nodes', async () => {
 			const biz = { tag: 'biz', attrs: { custom: '1' } }
+			const extra = { tag: 'extra', attrs: {} }
 			const options: MiscMessageGenerationOptions = {
 				additionalAttributes: { type: 'other', edit: '3' },
-				additionalNodes: [biz, { tag: 'meta', attrs: { polltype: 'custom' } }, { tag: 'extra', attrs: {} }]
+				additionalNodes: [biz, { tag: 'meta', attrs: { polltype: 'custom' } }, extra, { ...extra }]
 			}
 			const before = structuredClone(options)
 			const { node } = await send(peerChat, interactive, options)
 			expect(getBinaryNodeChildren(node, 'biz')).toEqual([biz])
-			expect(getBinaryNodeChildren(node, 'extra')).toHaveLength(1)
+			expect(getBinaryNodeChildren(node, 'extra')).toHaveLength(2)
 			const posted = await send(
 				group,
 				{ raw: { pollCreationMessage: { name: 'Lunch' } } },

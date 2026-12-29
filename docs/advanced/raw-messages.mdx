@@ -1,0 +1,119 @@
+---
+title: "Send raw messages"
+description: "Send any WhatsApp protobuf message with sendMessage, upload files inside it, and change the stanza around it."
+---
+
+When `sendMessage` has no option for a message, pass the protobuf message itself as `raw`. Baileys uploads the files in it, encrypts it and sends it like any other message.
+
+```typescript
+await sock.sendMessage(jid, {
+  raw: {
+    interactiveMessage: {
+      header: {
+        title: 'Our new menu',
+        hasMediaAttachment: true,
+        imageMessage: { upload: { url: './menu.jpg' } }
+      },
+      body: { text: 'Do you want to book a table?' },
+      nativeFlowMessage: {
+        buttons: [{
+          name: 'quick_reply',
+          buttonParamsJson: JSON.stringify({ display_text: 'Book', id: 'book' })
+        }]
+      }
+    }
+  }
+}, { quoted: msg })
+```
+
+Your editor completes the field names. They are the ones of `proto.IMessage`, the same names you see in received messages.
+
+## What Baileys adds
+
+- Files: the upload, and the keys, size, thumbnail and length that go with it.
+- The options you know: `quoted`, `ephemeralExpiration`, `messageId`, `statusJidList` and the others work the same way.
+- The parts around the message: the nodes for buttons, lists, polls and events, the marker for edits, deletes and pins, and the message secret.
+
+`sendMessage` returns the message and emits it on `messages.upsert`, as it always does. It works on a copy, so you can send the same object to many chats.
+
+## Upload files
+
+Put `upload` on any image, video, video note, audio, document or sticker, wherever it is in the message: at the top, in a header, in a carousel card or inside a wrapper such as `ephemeralMessage`. It takes a `Buffer`, `{ url }` or `{ stream }`, as in [Media](/messaging/media-messages).
+
+```typescript
+await sock.sendMessage(jid, {
+  raw: {
+    documentMessage: {
+      upload: { url: './report.pdf' },
+      mimetype: 'application/pdf',
+      fileName: 'report.pdf',
+      caption: 'Monthly report'
+    }
+  }
+})
+```
+
+The name is `upload` because `url` already is a field of these messages: the address on WhatsApp's servers. Fields you set yourself, such as `caption`, `mimetype` or `jpegThumbnail`, stay as they are. Only the fields that describe the uploaded file are replaced.
+
+Media without `upload` is sent as it is. That way you can send a message you received, `{ raw: msg.message }`, without uploading its file again. A stream can be read only once, so use a `Buffer` or `{ url }` to send to more than one chat.
+
+## Paste a message as JSON
+
+`raw` also takes JSON. Enums can be names, such as `'REVOKE'`, and bytes can be base64 or what `JSON.stringify` makes of a `Buffer`.
+
+```typescript
+import { readFile } from 'fs/promises'
+
+const raw = JSON.parse(await readFile('./message.json', 'utf-8'))
+await sock.sendMessage(jid, { raw })
+```
+
+## Errors
+
+Baileys checks the whole message before it uploads anything, and throws a `Boom` error with status 400 when:
+
+- a field doesn't exist or has the wrong type. The error has the full path, such as `interactiveMessage.header.imageMesage`.
+- `upload` is on something that isn't media, or isn't a file.
+- the message has no content.
+
+It doesn't check whether WhatsApp shows the message. For buttons, see [Interactive message internals](/advanced/interactive-internals).
+
+In channels, edits, deletes and reactions don't work as `raw`. Use `edit`, `delete` and `react` for those.
+
+## Change the stanza
+
+The stanza is the part around the encrypted message. These options work with every message, not only `raw`:
+
+```typescript
+await sock.sendMessage(jid, { text: 'Hi' }, {
+  additionalNodes: [{ tag: 'meta', attrs: { my_attribute: 'value' } }],
+  additionalAttributes: { my_attribute: 'value' }
+})
+```
+
+| Option | What it does |
+|---|---|
+| `additionalNodes` | Adds nodes. A `biz` or `bot` node replaces the one Baileys makes. A `meta` node is merged with it, and your values win. |
+| `additionalAttributes` | Adds attributes to the `message` node. Your values win over those Baileys sets, such as `edit` and `type`. |
+
+You can't set `id` and `to` this way: use the `messageId` option and the chat's JID. Nodes that carry the encrypted message, such as `enc` and `participants`, are refused too.
+
+## Change one message before it is encrypted
+
+[`patchMessageBeforeSending`](/concepts/socket-config#patchmessagebeforesending) in the socket config runs for every message. Pass it to `sendMessage` to change only this one:
+
+```typescript
+await sock.sendMessage(jid, { raw: { extendedTextMessage: { text: 'Hi' } } }, {
+  patchMessageBeforeSending: message => {
+    if (message.extendedTextMessage) {
+      message.extendedTextMessage.text = 'Hello'
+    }
+
+    return message
+  }
+})
+```
+
+It runs after the one in the socket config and gets its result. In direct chats it can also return one message per device.
+
+If a device asks for the message again, Baileys uses the same patch, nodes and attributes. They are kept in memory with the recent messages, so after a restart a resend goes out without them. For changes that must always apply, use the socket config.

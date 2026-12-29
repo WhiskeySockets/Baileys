@@ -1,0 +1,119 @@
+---
+title: "Enviar mensagens brutas"
+description: "Envie qualquer mensagem protobuf do WhatsApp com sendMessage, faça upload dos arquivos dentro dela e altere a stanza em volta."
+---
+
+Quando o `sendMessage` não tem opção para uma mensagem, passe a própria mensagem protobuf em `raw`. O Baileys faz o upload dos arquivos dela, cifra e envia como qualquer outra mensagem.
+
+```typescript
+await sock.sendMessage(jid, {
+  raw: {
+    interactiveMessage: {
+      header: {
+        title: 'Our new menu',
+        hasMediaAttachment: true,
+        imageMessage: { upload: { url: './menu.jpg' } }
+      },
+      body: { text: 'Do you want to book a table?' },
+      nativeFlowMessage: {
+        buttons: [{
+          name: 'quick_reply',
+          buttonParamsJson: JSON.stringify({ display_text: 'Book', id: 'book' })
+        }]
+      }
+    }
+  }
+}, { quoted: msg })
+```
+
+Seu editor completa os nomes dos campos. São os de `proto.IMessage`, os mesmos nomes que você vê nas mensagens recebidas.
+
+## O que o Baileys adiciona
+
+- Arquivos: o upload, e as chaves, o tamanho, a miniatura e a duração que vão com ele.
+- As opções que você já conhece: `quoted`, `ephemeralExpiration`, `messageId`, `statusJidList` e as outras funcionam do mesmo jeito.
+- As partes em volta da mensagem: os nós de botões, listas, enquetes e eventos, a marca de edições, exclusões e mensagens fixadas, e o segredo da mensagem.
+
+O `sendMessage` retorna a mensagem e a emite em `messages.upsert`, como sempre. Ele trabalha em uma cópia, então você pode enviar o mesmo objeto para várias conversas.
+
+## Fazer upload de arquivos
+
+Coloque `upload` em qualquer imagem, vídeo, recado de vídeo, áudio, documento ou figurinha, onde quer que esteja na mensagem: no topo, em um cabeçalho, em um cartão de carrossel ou dentro de um envelope como `ephemeralMessage`. Ele aceita um `Buffer`, `{ url }` ou `{ stream }`, como em [Mídia](/pt-BR/messaging/media-messages).
+
+```typescript
+await sock.sendMessage(jid, {
+  raw: {
+    documentMessage: {
+      upload: { url: './report.pdf' },
+      mimetype: 'application/pdf',
+      fileName: 'report.pdf',
+      caption: 'Monthly report'
+    }
+  }
+})
+```
+
+O nome é `upload` porque `url` já é um campo dessas mensagens: o endereço nos servidores do WhatsApp. Os campos que você define, como `caption`, `mimetype` ou `jpegThumbnail`, ficam como estão. Só os campos que descrevem o arquivo enviado são substituídos.
+
+Mídia sem `upload` é enviada como está. Assim você pode enviar uma mensagem que recebeu, `{ raw: msg.message }`, sem fazer upload do arquivo de novo. Um stream só pode ser lido uma vez, então use um `Buffer` ou `{ url }` para enviar a mais de uma conversa.
+
+## Colar uma mensagem em JSON
+
+`raw` também aceita JSON. Enums podem ser nomes, como `'REVOKE'`, e bytes podem ser base64 ou o que `JSON.stringify` gera de um `Buffer`.
+
+```typescript
+import { readFile } from 'fs/promises'
+
+const raw = JSON.parse(await readFile('./message.json', 'utf-8'))
+await sock.sendMessage(jid, { raw })
+```
+
+## Erros
+
+O Baileys confere a mensagem inteira antes de fazer qualquer upload e lança um erro `Boom` com status 400 quando:
+
+- um campo não existe ou tem o tipo errado. O erro traz o caminho completo, como `interactiveMessage.header.imageMesage`.
+- `upload` está em algo que não é mídia, ou não é um arquivo.
+- a mensagem não tem conteúdo.
+
+Ele não confere se o WhatsApp mostra a mensagem. Para botões, veja [Mensagens interativas por dentro](/pt-BR/advanced/interactive-internals).
+
+Em canais, edições, exclusões e reações não funcionam como `raw`. Use `edit`, `delete` e `react` para elas.
+
+## Alterar a stanza
+
+A stanza é a parte em volta da mensagem cifrada. Estas opções funcionam com qualquer mensagem, não só com `raw`:
+
+```typescript
+await sock.sendMessage(jid, { text: 'Hi' }, {
+  additionalNodes: [{ tag: 'meta', attrs: { my_attribute: 'value' } }],
+  additionalAttributes: { my_attribute: 'value' }
+})
+```
+
+| Opção | O que faz |
+|---|---|
+| `additionalNodes` | Adiciona nós. Um nó `biz` ou `bot` substitui o que o Baileys cria. Um nó `meta` é combinado com o dele, e os seus valores prevalecem. |
+| `additionalAttributes` | Adiciona atributos ao nó `message`. Os seus valores prevalecem sobre os que o Baileys define, como `edit` e `type`. |
+
+Não dá para definir `id` e `to` assim: use a opção `messageId` e o JID da conversa. Nós que levam a mensagem cifrada, como `enc` e `participants`, também são recusados.
+
+## Alterar uma mensagem antes de ela ser cifrada
+
+[`patchMessageBeforeSending`](/pt-BR/concepts/socket-config#patchmessagebeforesending) na configuração do socket roda para todas as mensagens. Passe-o ao `sendMessage` para alterar só esta:
+
+```typescript
+await sock.sendMessage(jid, { raw: { extendedTextMessage: { text: 'Hi' } } }, {
+  patchMessageBeforeSending: message => {
+    if (message.extendedTextMessage) {
+      message.extendedTextMessage.text = 'Hello'
+    }
+
+    return message
+  }
+})
+```
+
+Ele roda depois do que está na configuração do socket e recebe o resultado dele. Em conversas diretas, também pode retornar uma mensagem por dispositivo.
+
+Se um dispositivo pede a mensagem de novo, o Baileys usa o mesmo patch, os mesmos nós e atributos. Eles ficam na memória junto com as mensagens recentes, então depois de reiniciar um reenvio sai sem eles. Para alterações que precisam valer sempre, use a configuração do socket.

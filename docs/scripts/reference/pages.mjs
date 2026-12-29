@@ -191,7 +191,7 @@ const baileys = [
         description: 'Everything sendMessage() can send.',
         guides: ['/messaging/sending-messages', '/messaging/media-messages', '/messaging/message-actions'],
         names: [
-          'AnyMessageContent', 'AnyRegularMessageContent', 'AnyMediaMessageContent', 'WAMediaUpload', 'WAMediaPayloadURL',
+          'AnyMessageContent', 'AnyRegularMessageContent', 'AnyMediaMessageContent', 'RawMessage', 'RawMediaUpload', 'WAMediaUpload', 'WAMediaPayloadURL',
           'WAMediaPayloadStream', 'AlbumMessageOptions', 'StickerPackOptions', 'StickerPackSticker', 'StickerReactionContent',
           'CaptionEditOptions', 'CommentOptions', 'GroupInviteInfo', 'GroupMention', 'ButtonReplyInfo', 'WASendableProduct',
           'WALocationMessage', 'WAUrlInfo'
@@ -202,7 +202,7 @@ const baileys = [
         title: 'Send options',
         description: 'The third argument of sendMessage(): quoting, scheduling, Status audience and more.',
         guides: ['/messaging/sending-messages', '/features/broadcasts-stories'],
-        names: ['MiscMessageGenerationOptions', 'StatusAudience', 'MessageRelayOptions', 'MinimalMessage']
+        names: ['MiscMessageGenerationOptions', 'MessageSendOverrides', 'StatusAudience', 'MessageRelayOptions', 'MinimalMessage']
       },
       {
         slug: 'polls-and-events',

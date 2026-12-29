@@ -124,9 +124,17 @@ describe('raw messages', () => {
 			expiration: 42
 		})
 		expect(sent.message?.imageMessage?.mediaKey).not.toBe(file)
-		expect(proto.Message.encode(await build(raw)).finish()).toEqual(before)
+		const { messageContextInfo, ...content } = await build(raw)
+		expect(messageContextInfo?.messageSecret).toHaveLength(32)
+		expect(proto.Message.encode(content).finish()).toEqual(before)
 		expect(proto.Message.encode(raw).finish()).toEqual(before)
 		expect(upload).not.toHaveBeenCalled()
+	})
+
+	it('adds a secret where the other kinds of content get one', async () => {
+		expect((await build({ conversation: 'hi' })).messageContextInfo?.messageSecret).toHaveLength(32)
+		const reaction = await build({ reactionMessage: { key: { id: 'a', remoteJid: jid }, text: 'x' } })
+		expect(reaction.messageContextInfo).toBeFalsy()
 	})
 
 	it('accepts enum names, int64 strings and BufferJSON without changing a supplied secret', async () => {

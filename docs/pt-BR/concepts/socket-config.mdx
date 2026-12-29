@@ -158,6 +158,8 @@ const sock = makeWASocket({
 
 Retorne uma mensagem ou, em conversas diretas, uma por dispositivo com `recipientJid` definido. Retornar um array para um grupo lança um erro.
 
+Para alterar uma única mensagem, [passe-o ao `sendMessage`](/pt-BR/advanced/raw-messages#alterar-uma-mensagem-antes-de-ela-ser-cifrada).
+
 Comentários, votos em enquetes e respostas a eventos já chegam cifrados aqui, então esta função não vê o conteúdo deles. Confira esse conteúdo antes de chamar `sendMessage`.
 
 ### `scheduledMessageCache`

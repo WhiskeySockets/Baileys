@@ -98,9 +98,10 @@ export const applySendOverrides = (
 			for (const child of metas) nodes.splice(nodes.indexOf(child), 1)
 			nodes.splice(index < 0 ? nodes.length : index, 0, merged)
 		} else {
-			const index = nodes.findIndex(child => child.tag === node.tag)
+			const replaces = node.tag === 'biz' || node.tag === 'bot'
+			const index = replaces ? nodes.findIndex(child => child.tag === node.tag) : -1
 			if (index < 0) nodes.push(node)
-			else if (node.tag === 'biz' || node.tag === 'bot') nodes[index] = node
+			else nodes[index] = node
 		}
 	}
 

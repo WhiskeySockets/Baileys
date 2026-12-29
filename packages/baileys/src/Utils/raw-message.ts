@@ -132,10 +132,14 @@ export const parseRawMessage = (raw: RawMessage, prepare: PrepareMedia) => {
 				const type = mediaType(child)
 				const { upload, ...rest } = value
 				if (!type) throw invalid(`${field}.upload`)
+				const outer = uploads.length
 				visit(rest, child, field)
 				if (upload === undefined) continue
 				if (!isUpload(upload)) throw invalid(`${field}.upload`)
+				// the sound of a sticker has to be on it before the sticker itself is prepared
+				const nested = uploads.splice(outer)
 				uploads.push(async () => {
+					await Promise.all(nested.map(run => run()))
 					output[key] = await uploadMedia(child, type, key === 'ptvMessage', upload, prepare)
 				})
 			} else {
