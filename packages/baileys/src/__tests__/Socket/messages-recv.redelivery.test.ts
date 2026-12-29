@@ -88,6 +88,9 @@ const setup = async (config: { shouldSyncHistoryMessage?: () => boolean } = {}) 
 			(await Promise.all(ws.sent.map(decodeSentFrame)))
 				.filter(node => node.tag === 'receipt')
 				.map(node => node.attrs.id),
+		/** how many stanzas the socket answered, with a receipt or an ack */
+		answers: async () =>
+			(await Promise.all(ws.sent.map(decodeSentFrame))).filter(({ tag }) => tag === 'receipt' || tag === 'ack').length,
 		/** releases buffered events, then returns every upserted message */
 		upserts: async () => {
 			await new Promise(resolve => setTimeout(resolve, 50))
@@ -197,6 +200,68 @@ describe('a redelivered message stanza', () => {
 
 			ws.emit('CB:message', historyStanza())
 			await waitFor(async () => calls === 2)
+		} finally {
+			await teardown()
+		}
+	})
+
+	it.each([
+		'same addresses',
+		'no alternate address',
+		'only a sender key and no alternate address',
+		'group status',
+		'after 1024 others'
+	])('keeps an offline message readable when its second copy fails to decrypt (%s)', async variant => {
+		const { sock, ws, answers, upserts, teardown } = await setup()
+		const stanza = (attrs = {}, types = ['skmsg']): BinaryNode => ({
+			tag: 'message',
+			attrs: {
+				id: 'TWICE',
+				from: GROUP,
+				participant: SENDER,
+				type: 'text',
+				t: Math.floor(Date.now() / 1000).toString(),
+				offline: '1',
+				...attrs
+			},
+			content: types.map(type => ({ tag: 'enc', attrs: { v: '2', type }, content: new Uint8Array([1]) }))
+		})
+		const encode = (message: NonNullable<WAMessage['message']>) =>
+			Buffer.concat([proto.Message.encode(message).finish(), Buffer.from([1])])
+		const body = { conversation: 'readable' }
+		try {
+			sock.ev.buffer()
+			sock.ev.buffer()
+			sock.signalRepository.decryptGroupMessage = async () =>
+				encode(variant === 'group status' ? { groupStatusMessageV2: { message: body } } : body)
+			ws.emit(
+				'CB:message',
+				stanza(variant.endsWith('no alternate address') ? { participant_pn: '15550000001@s.whatsapp.net' } : {})
+			)
+			await waitFor(async () => (await answers()) === 1)
+
+			for (let i = 0; variant === 'after 1024 others' && i < 1024; i++) {
+				const key = { id: `LATER${i}`, remoteJid: GROUP, participant: SENDER, fromMe: false }
+				await sock.upsertInboundMessage({ key, message: { conversation: 'later' } }, 'append')
+			}
+
+			sock.signalRepository.decryptGroupMessage = async () => {
+				throw new Error('No session found to decrypt message')
+			}
+
+			sock.signalRepository.decryptMessage = async () => encode({ senderKeyDistributionMessage: {} })
+			sock.signalRepository.processSenderKeyDistributionMessage = async () => {}
+
+			ws.emit('CB:message', stanza({}, variant.startsWith('only a sender key') ? ['msg', 'skmsg'] : ['skmsg']))
+			await waitFor(async () => (await answers()) === 2)
+			// the copy is handed over after the delay of a retry request
+			await new Promise(resolve => setTimeout(resolve, 400))
+
+			const found = (await upserts()).filter(({ key }) => key.id === 'TWICE')
+			expect(found).toHaveLength(1)
+			const { message } = found[0]!
+			expect(message?.conversation ?? message?.groupStatusMessageV2?.message?.conversation).toBe('readable')
+			expect(found[0]!.messageStubType ?? null).toBeNull()
 		} finally {
 			await teardown()
 		}

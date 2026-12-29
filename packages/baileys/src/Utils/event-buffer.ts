@@ -14,10 +14,13 @@ import type {
 	WAMessageKey
 } from '../Types'
 import { WAMessageStatus } from '../Types'
+import { isJidBroadcast, isJidGroup } from '../WABinary'
+import { NO_MESSAGE_FOUND_ERROR_TEXT } from './decode-wa-message'
 import { registerDueEvents } from './due-events'
 import { flushEvents } from './flush-events'
 import { getKeyAuthor, toNumber, trimUndefined, unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
+import { hasContent } from './message-fields'
 import {
 	updateMessageWithEventResponse,
 	updateMessageWithPollUpdate,
@@ -76,6 +79,22 @@ const mergePendingMessageUpdate = (target: Partial<WAMessage>, update: Partial<W
 	}
 }
 
+/** Whether `copy` only says that a message could not be decrypted, while the held one was read or revoked. */
+const isFailedCopyOf = (held: WAMessage, copy: WAMessage) => {
+	const { remoteJid, participant, isViewOnce } = copy.key
+	const error = copy.messageStubParameters?.[0]
+	const hasSenders = isJidGroup(remoteJid || '') || isJidBroadcast(remoteJid || '')
+	return (
+		copy.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT &&
+		!!error &&
+		error !== NO_MESSAGE_FOUND_ERROR_TEXT &&
+		!isViewOnce &&
+		!hasContent(copy.message) &&
+		(hasContent(held.message) || held.messageStubType === proto.WebMessageInfo.StubType.REVOKE) &&
+		(!hasSenders || held.key.participant === participant)
+	)
+}
+
 type Listener = Parameters<EventEmitter['on']>[1]
 
 type BufferableEvent = (typeof BUFFERABLE_EVENT)[number]
@@ -104,6 +123,8 @@ type AbsorbedMessageChanges = Map<
 		receipts: proto.IUserReceipt[]
 		/** a read receipt took the message off the unread count, which must happen only once */
 		isOffCount?: boolean
+		/** the held message, if it was kept from a copy that failed to decrypt */
+		keptMessage?: WAMessage
 	}
 >
 
@@ -881,7 +902,7 @@ function append<E extends BufferableEvent>(
 			break
 		case 'messages.upsert':
 			const { messages, type } = eventData as BaileysEventMap['messages.upsert']
-			for (const message of messages) {
+			for (let message of messages) {
 				const key = stringifyMessageKey(message.key)
 				let existing = data.messageUpserts[key]?.message
 				if (!existing) {
@@ -894,6 +915,11 @@ function append<E extends BufferableEvent>(
 				// a revealed scheduled message carries its scheduled time, not the placeholder's
 				const isScheduledReveal =
 					!!existing?.message?.conditionalRevealMessage && !message.message?.conditionalRevealMessage
+				if (existing && !isScheduledReveal && isFailedCopyOf(existing, message)) {
+					message = existing
+					absorbedChanges(key).keptMessage = existing
+				}
+
 				if (existing && !isScheduledReveal) {
 					message.messageTimestamp = existing.messageTimestamp
 				}
@@ -937,7 +963,9 @@ function append<E extends BufferableEvent>(
 					// if the message was received & read by us
 					// the chat counter must have been incremented
 					// so we need to decrement it
-					if (update.status === WAMessageStatus.READ && !key.fromMe && !changes.isOffCount) {
+					// unless a failed copy came: whether the message was counted, or read before, is not known then
+					const isKept = changes.keptMessage === existing
+					if (update.status === WAMessageStatus.READ && !key.fromMe && !isKept && !changes.isOffCount) {
 						changes.isOffCount = decrementChatReadCounterIfMsgDidUnread(existing)
 					}
 				} else {
