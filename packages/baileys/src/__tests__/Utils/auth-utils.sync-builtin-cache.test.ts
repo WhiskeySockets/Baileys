@@ -77,18 +77,16 @@ describe('makeCacheableSignalKeyStore synchronous built-in set', () => {
 	it('still awaits custom async cache set and del', async () => {
 		const backing = makeMemoryStore()
 		const map = new Map<string, unknown>()
-		let setCalls = 0
-		let delCalls = 0
+		const waiting: (() => void)[] = []
+		const untilReleased = () => new Promise<void>(resolve => waiting.push(resolve))
 		const asyncCache: CacheStore = {
 			get: async <T>(key: string) => map.get(key) as T,
 			set: async (key: string, value: unknown) => {
-				await Promise.resolve()
-				setCalls++
+				await untilReleased()
 				map.set(key, value)
 			},
 			del: async (key: string) => {
-				await Promise.resolve()
-				delCalls++
+				await untilReleased()
 				map.delete(key)
 			},
 			flushAll: async () => {
@@ -98,11 +96,27 @@ describe('makeCacheableSignalKeyStore synchronous built-in set', () => {
 
 		const cached = makeCacheableSignalKeyStore(backing, undefined, asyncCache)
 		const kp: KeyPair = { public: Buffer.alloc(32, 7), private: Buffer.alloc(32, 8) }
-		await cached.set({ 'pre-key': { '1': kp, '2': kp } })
-		expect(setCalls).toBe(2)
+		/** Lets the cache answer `calls` times, one by one, and checks that the save waits for each answer */
+		const expectSaveToWait = async (save: void | Promise<void>, calls: number) => {
+			let saved = false
+			const done = Promise.resolve(save).then(() => {
+				saved = true
+			})
+			for (let i = 0; i < calls; i++) {
+				await new Promise(resolve => setImmediate(resolve))
+				expect(waiting).toHaveLength(1)
+				expect(saved).toBe(false)
+				waiting.shift()!()
+			}
 
-		await cached.set({ 'pre-key': { '1': null } })
-		expect(delCalls).toBe(1)
+			await done
+			expect(waiting).toHaveLength(0)
+		}
+
+		await expectSaveToWait(cached.set({ 'pre-key': { '1': kp, '2': kp } }), 2)
+		expect(map.size).toBe(2)
+
+		await expectSaveToWait(cached.set({ 'pre-key': { '1': null } }), 1)
 		expect(map.has('pre-key.1')).toBe(false)
 		expect(map.has('pre-key.2')).toBe(true)
 	})

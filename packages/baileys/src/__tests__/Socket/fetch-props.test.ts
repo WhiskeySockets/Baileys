@@ -94,7 +94,31 @@ describe('fetchProps on login init', () => {
 		teardown = undefined
 	})
 
-	it('populates serverProps and lastPropHash during login init from numeric codes, named keys, and last-wins duplicates', async () => {
+	// every value differs from its default, and the last of two entries wins
+	it.each([
+		[
+			'codes',
+			[
+				{ config_code: '10518', config_value: '0' },
+				{ config_code: '9666', config_value: 'false' },
+				{ config_code: '14303', config_value: 'true' },
+				{ config_code: '3639', config_value: '7' },
+				{ config_code: '4746', config_value: 'true' },
+				{ config_code: '4746', config_value: 'false' }
+			]
+		],
+		[
+			'names',
+			[
+				{ name: 'privacy_token_sending_on_all_1_on_1_messages', value: 'false' },
+				{ name: 'profile_scraping_privacy_token_in_photo_iq', value: 'false' },
+				{ name: 'lid_trusted_token_issue_to_lid', value: 'true' },
+				{ name: 'placeholder_message_resend_maximum_days_limit', value: '7' },
+				{ name: 'username_contact_display', value: 'true' },
+				{ name: 'username_contact_display', value: 'false' }
+			]
+		]
+	])('populates serverProps and lastPropHash during login init from %s', async (_, entries) => {
 		const creds = initAuthCreds()
 		creds.me = { id: '15551234567:1@s.whatsapp.net', lid: '100000000000001:1@lid', name: 'Test' }
 		creds.registered = true
@@ -108,17 +132,7 @@ describe('fetchProps on login init', () => {
 			propsChildren.push({ tag: 'prop', attrs: { name: `unused_prop_${i}`, value: `val_${i}` } })
 		}
 
-		propsChildren.push(
-			...makePropsChildren([
-				{ name: 'privacy_token_sending_on_all_1_on_1_messages', value: 'false' },
-				{ config_code: '10518', config_value: '1' },
-				{ name: 'profile_scraping_privacy_token_in_photo_iq', value: 'true' },
-				{ config_code: '14303', config_value: 'true' },
-				{ config_code: '3639', config_value: '14' },
-				{ name: 'username_contact_display', value: 'false' },
-				{ name: 'username_contact_display', value: 'true' }
-			])
-		)
+		propsChildren.push(...makePropsChildren(entries))
 
 		const sock = makeWASocket({
 			...DEFAULT_CONNECTION_CONFIG,
@@ -173,11 +187,11 @@ describe('fetchProps on login init', () => {
 
 		await waitFor(() => abtQueries >= 1 && creds.lastPropHash === 'hash-init-1')
 
-		expect(sock.serverProps.privacyTokenOn1to1).toBe(true)
-		expect(sock.serverProps.profilePicPrivacyToken).toBe(true)
+		expect(sock.serverProps.privacyTokenOn1to1).toBe(false)
+		expect(sock.serverProps.profilePicPrivacyToken).toBe(false)
 		expect(sock.serverProps.lidTrustedTokenIssueToLid).toBe(true)
-		expect(sock.serverProps.placeholderMessageResendMaxDays).toBe(14)
-		expect(sock.serverProps.usernameContactDisplay).toBe(true)
+		expect(sock.serverProps.placeholderMessageResendMaxDays).toBe(7)
+		expect(sock.serverProps.usernameContactDisplay).toBe(false)
 		expect(credsUpdates.some(u => u.lastPropHash === 'hash-init-1')).toBe(true)
 	})
 })
