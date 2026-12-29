@@ -308,3 +308,53 @@ describe('a group message with a group part that opens', () => {
 		}
 	})
 })
+
+describe('a failed session move for a sender we already know', () => {
+	it.each([true, false])('still reads the message at the known LID (group: %s)', async group => {
+		const { sock, ws, answers, upserts, teardown } = await setup()
+		const pn = '15550000002@s.whatsapp.net'
+		const lid = '100000000000000:5@lid'
+		try {
+			const repository = sock.signalRepository
+			await repository.lidMapping.storeLIDPNMappings([{ pn, lid: SENDER }])
+			const move = jest.spyOn(repository, 'migrateSession').mockRejectedValueOnce(new Error('store busy'))
+			const decrypt = async () =>
+				Buffer.concat([proto.Message.encode({ conversation: 'hello' }).finish(), Buffer.of(1)])
+			repository.decryptMessage = decrypt
+			repository.decryptGroupMessage = decrypt
+			const stanza = stickerStanza()
+			stanza.attrs = {
+				id: 'MOVE',
+				t: stanza.attrs.t!,
+				type: 'text',
+				...(group ? { from: GROUP, participant: lid, participant_pn: pn } : { from: lid, sender_pn: pn })
+			}
+			stanza.content = [{ tag: 'enc', attrs: { v: '2', type: group ? 'skmsg' : 'msg' }, content: Buffer.of(1) }]
+			ws.emit('CB:message', stanza)
+			await waitFor(async () => (await answers()).length === 1)
+			expect(move).toHaveBeenCalledWith(pn, lid)
+			expect((await upserts()).map(({ message }) => message?.conversation)).toEqual(['hello'])
+		} finally {
+			await teardown()
+		}
+	})
+	it('does not decrypt under a conflicting pair when the move fails', async () => {
+		const { sock, ws, answers, upserts, teardown } = await setup()
+		try {
+			const pn = '15550000002@s.whatsapp.net'
+			const repository = sock.signalRepository
+			await repository.lidMapping.storeLIDPNMappings([{ pn, lid: '100000000000001@lid' }])
+			jest.spyOn(repository, 'migrateSession').mockRejectedValueOnce(new Error('store busy'))
+			const decrypt = jest.spyOn(repository, 'decryptGroupMessage')
+			const stanza = stickerStanza()
+			stanza.attrs.participant_pn = pn
+			stanza.content = [{ tag: 'enc', attrs: { v: '2', type: 'skmsg' }, content: Buffer.of(1) }]
+			ws.emit('CB:message', stanza)
+			await waitFor(async () => (await answers()).length === 1)
+			expect(decrypt).not.toHaveBeenCalled()
+			expect(await upserts()).toHaveLength(0)
+		} finally {
+			await teardown()
+		}
+	})
+})
