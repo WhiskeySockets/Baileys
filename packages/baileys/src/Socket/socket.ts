@@ -56,6 +56,7 @@ import {
 	unixTimestampSeconds,
 	xmppSignedPreKey
 } from '../Utils'
+import { runOutsideContext } from '../Utils/async-context'
 import { LiveMap } from '../Utils/live-map'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
@@ -926,7 +927,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 	// WAWeb has no time throttle here; the server drives uploads via PreKeyLow notifications.
 	let uploadPreKeysPromise: Promise<void> | null = null
-	/** the upload that runs. It is preparing until its keys are saved, which only takes long enough to matter on Bun */
+	/** the upload that runs. On Bun it is preparing until it first sends its keys, as making them takes several turns */
 	let preKeyUpload: { connection: number; isPreparing: boolean } | undefined
 
 	/**
@@ -939,7 +940,7 @@ export const makeSocket = (config: SocketConfig) => {
 	 */
 	const uploadPreKeys = async (count = INITIAL_PREKEY_COUNT) => {
 		const connection = connectionGeneration
-		// that upload ends without keys, and it can have another count
+		// that upload ends without sending, and it can have another count
 		while (uploadPreKeysPromise && preKeyUpload?.isPreparing && preKeyUpload.connection !== connection) {
 			await uploadPreKeysPromise.catch(() => {})
 			if (connection !== connectionGeneration) {
@@ -985,7 +986,8 @@ export const makeSocket = (config: SocketConfig) => {
 			let pairs: KeyPair[]
 			try {
 				if (connection !== connectionGeneration) stop()
-				pairs = await makeKeyPairs(isRepair ? count : missing, making.signal)
+				// a key that never comes would hold the transaction, and so all keys that it saves
+				pairs = await runOutsideContext(() => makeKeyPairs(isRepair ? count : missing, making.signal))
 			} finally {
 				pendingWaiterAborts.delete(stop)
 			}
@@ -1028,7 +1030,6 @@ export const makeSocket = (config: SocketConfig) => {
 				}, creds?.me?.id || 'upload-pre-keys')
 				pendingNode = generated.node
 				pendingCommit = generated.commitUpdate
-				upload.isPreparing = false
 			}
 
 			// Bail out before the network call if the socket is gone — the
@@ -1046,6 +1047,15 @@ export const makeSocket = (config: SocketConfig) => {
 					statusCode: DisconnectReason.connectionClosed
 				})
 			}
+
+			// The next connection waits for this one to end, and then sends the saved keys itself.
+			if (upload.isPreparing && connection !== connectionGeneration) {
+				throw new Boom('connection changed before the pre-keys were sent', {
+					statusCode: DisconnectReason.connectionClosed
+				})
+			}
+
+			upload.isPreparing = false
 
 			// the signed key can have changed since the node was made, while the keys were saved or before a retry
 			const { signedPreKey } = creds

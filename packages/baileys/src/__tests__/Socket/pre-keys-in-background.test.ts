@@ -7,6 +7,7 @@ import { join } from 'path'
 import { setFlagsFromString } from 'v8'
 import { runInNewContext } from 'vm'
 import { AbstractSocketClient } from '../../Socket/Client/types'
+import type { SignalDataSet } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 import { pretendRuntime } from '../TestUtils/runtime'
 
@@ -401,7 +402,7 @@ describe('pre-keys made on the threads of Bun', () => {
 		expect(await other.uploads()).toHaveLength(1)
 	})
 
-	it('holds nothing of an ended account while a key never comes', async () => {
+	it.each(['before', 'after'])('holds nothing of an account that ended %s its keys were saved', async when => {
 		// the mock keeps the callbacks, and what they hold
 		timers.mockRestore()
 		const held: Callback[] = []
@@ -411,25 +412,30 @@ describe('pre-keys made on the threads of Bun', () => {
 		}
 
 		const run = async () => {
-			const keys = { get: async () => ({}), set: async () => {} }
+			const saved: SignalDataSet[] = []
+			const keys = { get: async () => ({}), set: async (data: SignalDataSet) => void saved.push(data) }
 			const creds = initAuthCreds()
 			creds.me = { id: '1234567890:1@s.whatsapp.net', name: 'Test User' }
 			const sock = makeWASocket({ ...DEFAULT_CONNECTION_CONFIG, auth: { creds, keys }, markOnlineOnConnect: false })
 			const uploading = sock.uploadPreKeys(COUNT).catch(() => {})
 			await nextTurn()
+			// the core makes the rest after a while, and the upload goes on without the key that never comes
+			while (when === 'after' && !saved.length) await wait(5)
 			await sock.end(undefined)
 			await uploading
-			return new WeakRef(creds)
+			return [creds, ...saved.map(data => data['pre-key']![1]!.private)].map(value => new WeakRef(value))
 		}
 
-		const creds = await run()
-		for (let i = 0; i < 50 && creds.deref(); i++) {
+		const refs = await run()
+		expect(refs).toHaveLength(when === 'after' ? 2 : 1)
+		const kept = () => refs.filter(ref => ref.deref()).length
+		for (let i = 0; i < 50 && kept(); i++) {
 			await new Promise(resolve => setTimeout(resolve, 10))
 			collectGarbage()
 		}
 
 		expect(held.length).toBeGreaterThan(0)
-		expect(creds.deref()).toBeUndefined()
+		expect(kept()).toBe(0)
 	})
 
 	it('leaves the new connection of the same socket its own upload', async () => {
@@ -530,6 +536,51 @@ describe('pre-keys made on the threads of Bun', () => {
 		expect(keys).toHaveLength(INITIAL_PREKEY_COUNT)
 		expect(await session.uploads()).toHaveLength(1)
 		await expectSavedAndUnique(session, keys)
+	})
+
+	it.each(['get', 'set'] as const)('sends one whole batch after a reconnect during a store %s', async call => {
+		const session = await open(await makeDir())
+		const { sock, state } = session
+		const run = state.keys[call] as (...args: unknown[]) => Promise<unknown>
+		let isHeld = false
+		let release = () => {}
+
+		const held = new Promise<void>(resolve => (release = resolve))
+		state.keys[call] = (async (...args: unknown[]) => {
+			isHeld = true
+			await held
+			return run(...args)
+		}) as never
+		const interrupted = sock.uploadPreKeys(COUNT).catch((err: unknown) => err)
+		while (!isHeld) await nextTurn()
+		await sock.disconnect()
+		void sock.connect().catch(() => {})
+		const checked = sock.uploadPreKeysToServerIfRequired()
+		await session.answer(isCountQuery, 0, count0)
+		await nextTurn()
+		release()
+		const keys = await session.confirmUpload()
+		await checked
+
+		expect(await interrupted).toBeInstanceOf(Error)
+		expect(keys.map(({ id }) => id)).toEqual(idsFrom(1, INITIAL_PREKEY_COUNT))
+		expect(await session.uploads()).toHaveLength(1)
+		await expectSavedAndUnique(session, keys)
+	})
+
+	it('shares an upload that already waits for the server with the next connection', async () => {
+		const session = await open(await makeDir())
+		const { sock } = session
+		const uploading = sock.uploadPreKeys(COUNT)
+		while (!(await session.uploads()).length) await nextTurn()
+		await sock.disconnect()
+		void sock.connect().catch(() => {})
+		const shared = sock.uploadPreKeys()
+		const keys = await session.confirmUpload(1)
+		await Promise.all([uploading, shared])
+
+		expect(keys.map(({ id }) => id)).toEqual(idsFrom(1, COUNT))
+		expect((await session.uploads()).map(uploadedKeys)).toEqual([keys, keys])
 	})
 
 	it('saves nothing for an interrupted repair, with a retry receipt under way', async () => {
