@@ -85,20 +85,29 @@ const runGroup = <T>(
 ): Promise<T> =>
 	withCoreAddress(sender, async handle => {
 		const id = nameOf(groupId, handle)
-		return withLock(store, [{ type: 'sender-key', id }], async () => {
-			const pending = new Map<string, Uint8Array>()
+		return withLock(store, [{ type: 'sender-key', id }], async locked => {
+			// Distribution and encryption use the same row while the store holds its lock.
+			// Without a transaction another process can update it between those calls.
+			let loaded = false
 			let stored: Uint8Array | null | undefined
+			let pending: Uint8Array | undefined
 			let ignoreStored = false
 			let replaced = false
 			const storage: CoreStorage = {
 				legacySenderKeyWrites: (options.senderKeyFormat ?? 'legacy') === 'legacy',
 				loadSenderKey: async key => {
-					if (pending.has(key) || ignoreStored) return pending.get(key)
-					stored = await store.loadSenderKey(key)
+					if (key !== id) return store.loadSenderKey(key)
+					if (pending) return pending
+					if (ignoreStored) return undefined
+					if (!locked || !loaded) {
+						stored = await store.loadSenderKey(id)
+						loaded = true
+					}
+
 					return stored
 				},
-				storeSenderKey: (key, record) => {
-					pending.set(key, new Uint8Array(record))
+				storeSenderKey: (_, record) => {
+					pending = new Uint8Array(record)
 				}
 			}
 
@@ -107,13 +116,13 @@ const runGroup = <T>(
 				try {
 					result = await work()
 				} catch (error) {
-					if (!stored || pending.size || !unreadable(error, stored)) throw error
+					if (!stored || pending || !unreadable(error, stored)) throw error
 					ignoreStored = true
 					result = await work()
 				}
 
 				// create() only writes when it made a key. This also covers rows the core treats as missing.
-				if (own && stored !== undefined && stored !== null && pending.has(id)) replaced = true
+				if (own && stored !== undefined && stored !== null && pending) replaced = true
 				return result
 			}
 
@@ -130,7 +139,7 @@ const runGroup = <T>(
 			}
 
 			if (replaced) await options.onSenderKeyReplaced?.()
-			if (pending.size) await store.commit({ senderKeys: Object.fromEntries(pending) })
+			if (pending) await store.commit({ senderKeys: { [id]: pending } })
 			return result
 		})
 	})
