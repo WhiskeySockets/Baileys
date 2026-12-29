@@ -17,6 +17,7 @@ import {
 import { makeLibSignalRepository } from '../Signal/libsignal'
 import { storesMemberPairs } from '../Signal/lid-mapping'
 import {
+	type AuthenticationCreds,
 	type DisconnectInitiator,
 	type LIDMapping,
 	type MediaConnInfo,

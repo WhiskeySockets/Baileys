@@ -1,4 +1,4 @@
-import { Boom } from '@hapi/boom'
+import { Boom, isBoom } from '@hapi/boom'
 import { randomBytes } from 'crypto'
 import type Long from 'long'
 import { proto } from 'protococktail'
@@ -88,6 +88,7 @@ import {
 	processGroupHistoryBundle
 } from '../Utils/group-history'
 import { getBizNodeForMessage } from '../Utils/interactive-messages'
+import { LiveMap } from '../Utils/live-map'
 import { makeLockManager } from '../Utils/lock-manager'
 import { makeKeyedMutex } from '../Utils/make-mutex'
 import { nextTurn } from '../Utils/map-yielding'
@@ -220,20 +221,24 @@ function isSessionPaired(creds: AuthenticationCreds) {
 	return Boolean(creds.account || creds.signalIdentities?.length || (creds.me && !creds.pairingCode))
 }
 
+type PlaceholderResends = {
+	locks: ReturnType<typeof makeLockManager>
+	/** For each request that the phone hasn't answered: ends the wait, after which the entry in the cache is cleared */
+	timers: LiveMap<string, NodeJS.Timeout>
+}
 /**
- * Placeholder resend locks are shared by every socket that uses the same cache, so a socket that
- * closes can't clear an entry that a replacement socket writes to a cache the caller passed to both.
+ * Shared by every socket that uses the same cache, so a socket that closes can't clear an entry
+ * that a replacement socket writes to a cache the caller passed to both.
  */
-const placeholderResendLocksByCache = new WeakMap<object, ReturnType<typeof makeLockManager>>()
-const getPlaceholderResendLocks = (cache: object | undefined) => {
-	if (!cache) return makeLockManager()
-	let locks = placeholderResendLocksByCache.get(cache)
-	if (!locks) {
-		locks = makeLockManager()
-		placeholderResendLocksByCache.set(cache, locks)
+const placeholderResendsByCache = new WeakMap<object, PlaceholderResends>()
+const getPlaceholderResends = (cache: object | undefined) => {
+	let resends = cache && placeholderResendsByCache.get(cache)
+	if (!resends) {
+		resends = { locks: makeLockManager(), timers: new LiveMap() }
+		if (cache) placeholderResendsByCache.set(cache, resends)
 	}
 
-	return locks
+	return resends
 }
 
 /** WAWebPostMessageHighRetryCountMetric.MAX_RETRY */
@@ -251,7 +256,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const sentMessageRecipients = new OnDemandLRU<string, Set<string>>(1024)
 	/** Direct messages that were sent again to devices they missed */
 	const sentToMissedDevices = new OnDemandLRU<string, true>(1024)
-	const sock = makeMessagesSocket(
+	// not part of the socket an app gets
+	const { assertLoggedIn, ...sock } = makeMessagesSocket(
 		config,
 		pendingMessageAcks,
 		newsletterServerIds,
@@ -508,12 +514,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	 * issue the placeholder resend. The lock collapses the get + set into
 	 * one critical section per id.
 	 */
-	const placeholderResendLocks = getPlaceholderResendLocks(placeholderResendCache)
+	const { locks: placeholderResendLocks, timers: placeholderResendTimers } =
+		getPlaceholderResends(placeholderResendCache)
 	/**
 	 * ids whose resend request is still in its delay, each with the token of the request that owns it.
 	 * A decrypted message removes its id to cancel the request; a newer request replaces the token.
 	 */
 	const pendingPlaceholderResends = new Map<string, symbol>()
+	/** ids that the phone was not asked for, as there was no connection. A later one asks if it can't read them either */
+	const skippedPlaceholderResends = new OnDemandLRU<string, true>(1024)
+	const isConnectionClosed = (error: unknown) => isBoom(error, DisconnectReason.connectionClosed)
 	/**
 	 * ids this socket already asked the phone for, so they are only requested automatically once
 	 * (WAWebNonMessageDataRequestPlaceholderMessageResendUtils)
@@ -753,6 +763,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				// mark first, so a message that arrives while the cache write is pending still cancels this request
 				// (cancellation clears the marker at once, and clears the cache entry under this lock afterwards)
 				pendingPlaceholderResends.set(resendId, attemptToken)
+				// that of an earlier request would clear this entry
+				clearTimeout(placeholderResendTimers.get(resendId))
+				placeholderResendTimers.delete(resendId)
 				await placeholderResendCache.set(resendId, cachedMetadata || true)
 				return false
 			})
@@ -780,6 +793,21 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return 'RESOLVED'
 		}
 
+		const skipIfClosed = (error: unknown) => {
+			if (isConnectionClosed(error)) {
+				cancelPlaceholderResend(resendId)
+				skippedPlaceholderResends.set(resendId, true)
+			}
+
+			throw error
+		}
+
+		try {
+			assertLoggedIn()
+		} catch (error) {
+			skipIfClosed(error)
+		}
+
 		// WA Web names the author by user, never by device, and leaves them out of our own messages
 		// (WAWebMsgProcessingApiUtils, WAWebProtobufMsgKeyUtils.msgKeyToProtobuf)
 		const { remoteJid, fromMe, participant } = messageKey
@@ -796,18 +824,23 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			peerDataOperationRequestType: proto.Message.PeerDataOperationRequestType.PLACEHOLDER_MESSAGE_RESEND
 		}
 
-		setTimeout(async () => {
+		const timer = setTimeout(async () => {
 			try {
-				if (await placeholderResendCache.get(resendId)) {
-					logger.debug({ messageKey }, 'PDO message without response after 8 seconds. Phone possibly offline')
-					await placeholderResendCache.del(resendId)
-				}
+				await placeholderResendLocks.withLock({ namespace: 'placeholder-resend', id: resendId }, async () => {
+					if (placeholderResendTimers.get(resendId) !== timer) return
+					placeholderResendTimers.delete(resendId)
+					if (await placeholderResendCache.get(resendId)) {
+						logger.debug({ messageKey }, 'PDO message without response after 8 seconds. Phone possibly offline')
+						await placeholderResendCache.del(resendId)
+					}
+				})
 			} catch (error) {
 				logger.warn({ error, msgId: resendId }, 'failed to clear placeholder resend cache')
 			}
 		}, 8_000)
+		placeholderResendTimers.set(resendId, timer)
 
-		const requestId = await sendPeerDataOperationMessage(pdoMessage)
+		const requestId = await sendPeerDataOperationMessage(pdoMessage).catch(skipIfClosed)
 		requestedPlaceholderResends.set(resendId, true)
 		return requestId
 	}
@@ -1718,11 +1751,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const requestFromPhoneOnFirstAttempt = async (isFirstAttempt: boolean) => {
 			if (
 				autoPlaceholderResendEnabled &&
-				isFirstAttempt &&
+				(isFirstAttempt || skippedPlaceholderResends.has(msgId)) &&
 				!requestedPlaceholderResends.has(msgId) &&
 				!isExcludedPlaceholderNode(node) &&
 				!isPlaceholderTooOld(fullMessage.messageTimestamp)
 			) {
+				skippedPlaceholderResends.delete(msgId)
 				// Use new retry manager for phone requests if available
 				if (messageRetryManager) {
 					// Schedule phone request with delay (like whatsmeow)
@@ -1738,7 +1772,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 								`sendRetryRequest: requested placeholder resend (${requestId}) for message ${msgId} (scheduled)`
 							)
 						} catch (error) {
-							logger.warn({ error, msgId }, 'failed to send scheduled phone request')
+							logger[isConnectionClosed(error) ? 'debug' : 'warn'](
+								{ error, msgId },
+								'failed to send scheduled phone request'
+							)
 						}
 					})
 				} else {
@@ -3763,7 +3800,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 									}
 								})
 								.catch(err => {
-									logger.warn(
+									logger[isConnectionClosed(err) ? 'debug' : 'warn'](
 										{ err, msgId: msg.key.id },
 										'failed to request placeholder resend for unavailable message'
 									)
