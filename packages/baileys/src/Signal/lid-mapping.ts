@@ -86,13 +86,13 @@ export class LIDMappingStore {
 	private pnToLIDFunc?: (jids: string[]) => Promise<LIDMapping[] | undefined>
 	private onMappingUpdate?: (mapping: LIDMapping) => void
 
-	private readonly inflightLIDLookups = new LiveMap<string, Promise<LIDMapping[] | null>>()
-	private readonly inflightPNLookups = new LiveMap<string, Promise<LIDMapping[] | null>>()
+	private inflightLIDLookups?: LiveMap<string, Promise<LIDMapping[] | null>>
+	private inflightPNLookups?: LiveMap<string, Promise<LIDMapping[] | null>>
 
 	/** the saves that may be changing the store right now */
 	private readonly saving = new Set<SavedPairs>()
 	/** what a transaction saved. The last save of a pair decides about its event */
-	private readonly stagedPairs = new WeakMap<MappingTransaction, SavedPairs>()
+	private stagedPairs?: WeakMap<MappingTransaction, SavedPairs>
 	/** for each read that is still in use: the saves that may have changed the store since it began */
 	private readonly reads = new Set<SavedPairs[]>()
 	/** true once any save has failed and left a `failed:` marker in `mappingCache` */
@@ -386,9 +386,10 @@ export class LIDMappingStore {
 
 	/** Registered before the write, as the transaction may end while the write returns. */
 	private publishAfter(tx: MappingTransaction, writes: Pair[], ownRead: SavedPairs[], emit?: boolean) {
-		let saved = this.stagedPairs.get(tx)
+		const staged = (this.stagedPairs ??= new WeakMap())
+		let saved = staged.get(tx)
 		if (!saved) {
-			this.stagedPairs.set(tx, (saved = { byPn: new Map(), byLid: new Map(), staged: tx }))
+			staged.set(tx, (saved = { byPn: new Map(), byLid: new Map(), staged: tx }))
 			;(tx.onEnd ??= []).push((committed, saveFailed) => this.endStaged(tx, saved!, committed, saveFailed))
 		}
 
@@ -554,19 +555,20 @@ export class LIDMappingStore {
 		const users = sortedPns.length === 1 ? sortedPns[0] : sortedPns.join(',')
 		const cacheKey = `${options?.useUSync === false ? 'local:' : 'lookup:'}${users}`
 
-		const inflight = this.inflightLIDLookups.get(cacheKey)
+		const inflightMap = (this.inflightLIDLookups ??= new LiveMap())
+		const inflight = inflightMap.get(cacheKey)
 		if (inflight) {
 			this.logger.trace(`Coalescing getLIDsForPNs request for ${sortedPns.length} PNs`)
 			return inflight
 		}
 
 		const promise = this._getLIDsForPNsImpl(pns, options?.useUSync !== false)
-		this.inflightLIDLookups.set(cacheKey, promise)
+		inflightMap.set(cacheKey, promise)
 
 		try {
 			return await promise
 		} finally {
-			this.inflightLIDLookups.delete(cacheKey)
+			inflightMap.delete(cacheKey)
 		}
 	}
 
@@ -701,19 +703,20 @@ export class LIDMappingStore {
 		const sortedLids = lids.length === 1 ? lids : [...new Set(lids)].sort()
 		const cacheKey = sortedLids.length === 1 ? (sortedLids[0] ?? '') : sortedLids.join(',')
 
-		const inflight = this.inflightPNLookups.get(cacheKey)
+		const inflightMap = (this.inflightPNLookups ??= new LiveMap())
+		const inflight = inflightMap.get(cacheKey)
 		if (inflight) {
 			this.logger.trace(`Coalescing getPNsForLIDs request for ${sortedLids.length} LIDs`)
 			return inflight
 		}
 
 		const promise = this._getPNsForLIDsImpl(lids)
-		this.inflightPNLookups.set(cacheKey, promise)
+		inflightMap.set(cacheKey, promise)
 
 		try {
 			return await promise
 		} finally {
-			this.inflightPNLookups.delete(cacheKey)
+			inflightMap.delete(cacheKey)
 		}
 	}
 
