@@ -656,6 +656,34 @@ const makeBufferData = (): BufferedEventData => {
 	}
 }
 
+function absorbedChanges(absorbedMessageChanges: AbsorbedMessageChanges, key: string) {
+	let changes = absorbedMessageChanges.get(key)
+	if (!changes) {
+		changes = { update: {}, reactions: [], receipts: [] }
+		absorbedMessageChanges.set(key, changes)
+	}
+
+	return changes
+}
+
+// A newer update for a chat is carried into its queued initial-sync updates, so when the chat
+// arrives after a flush, the replay ends on the newest value instead of an older or history one.
+// Only settings, the unread count adds up and the last message is handled when the chat arrives.
+function supersedePendingChatUpdates(pendingChatUpdates: PendingChatUpdates, chatId: string, update: ChatUpdate) {
+	const pending = pendingChatUpdates.get(chatId)
+	if (!pending?.length) return
+
+	const latest = pending[pending.length - 1] as Record<string, unknown>
+	for (const [field, value] of Object.entries(update)) {
+		if (['id', 'unreadCount', 'messages', 'conversationTimestamp', 'conditional'].includes(field)) continue
+		for (const queued of pending as Record<string, unknown>[]) {
+			if (field in queued) queued[field] = value
+		}
+
+		latest[field] = value
+	}
+}
+
 function append<E extends BufferableEvent>(
 	data: BufferedEventData,
 	historyCache: Set<string>,
@@ -803,7 +831,7 @@ function append<E extends BufferableEvent>(
 				const conditionMatches = update.conditional ? update.conditional(data) : true
 				if (conditionMatches) {
 					delete update.conditional
-					supersedePendingChatUpdates(chatId, update)
+					supersedePendingChatUpdates(pendingChatUpdates, chatId, update)
 					// the chat has been updated, so ignore any existing chat delete
 					data.chatDeletes.delete(chatId)
 
@@ -917,7 +945,7 @@ function append<E extends BufferableEvent>(
 					!!existing?.message?.conditionalRevealMessage && !message.message?.conditionalRevealMessage
 				if (existing && !isScheduledReveal && isFailedCopyOf(existing, message)) {
 					message = existing
-					absorbedChanges(key).keptMessage = existing
+					absorbedChanges(absorbedMessageChanges, key).keptMessage = existing
 				}
 
 				if (existing && !isScheduledReveal) {
@@ -936,7 +964,10 @@ function append<E extends BufferableEvent>(
 				if (data.messageUpdates[key]) {
 					logger.debug('absorbed prior message update in message upsert')
 					applyMessageUpdate(message, data.messageUpdates[key].update)
-					mergePendingMessageUpdate(absorbedChanges(key).update, data.messageUpdates[key].update)
+					mergePendingMessageUpdate(
+						absorbedChanges(absorbedMessageChanges, key).update,
+						data.messageUpdates[key].update
+					)
 					delete data.messageUpdates[key]
 				}
 
@@ -958,7 +989,7 @@ function append<E extends BufferableEvent>(
 				const existing = data.historySets.messages[keyStr] || data.messageUpserts[keyStr]?.message
 				if (existing) {
 					applyMessageUpdate(existing, update)
-					const changes = absorbedChanges(keyStr)
+					const changes = absorbedChanges(absorbedMessageChanges, keyStr)
 					mergePendingMessageUpdate(changes.update, update)
 					// if the message was received & read by us
 					// the chat counter must have been incremented
@@ -1019,7 +1050,7 @@ function append<E extends BufferableEvent>(
 				const existing = data.messageUpserts[keyStr]
 				if (existing) {
 					updateMessageWithReaction(existing.message, reaction)
-					absorbedChanges(keyStr).reactions.push(reaction)
+					absorbedChanges(absorbedMessageChanges, keyStr).reactions.push(reaction)
 				} else {
 					data.messageReactions[keyStr] = data.messageReactions[keyStr] || { key, reactions: [] }
 					updateMessageWithReaction(data.messageReactions[keyStr], reaction)
@@ -1034,7 +1065,7 @@ function append<E extends BufferableEvent>(
 				const existing = data.messageUpserts[keyStr]
 				if (existing) {
 					updateMessageWithReceipt(existing.message, receipt)
-					absorbedChanges(keyStr).receipts.push(receipt)
+					absorbedChanges(absorbedMessageChanges, keyStr).receipts.push(receipt)
 				} else {
 					data.messageReceipts[keyStr] = data.messageReceipts[keyStr] || { key, userReceipt: [] }
 					updateMessageWithReceipt(data.messageReceipts[keyStr], receipt)
@@ -1058,16 +1089,6 @@ function append<E extends BufferableEvent>(
 			break
 		default:
 			throw new Error(`"${event}" cannot be buffered`)
-	}
-
-	function absorbedChanges(key: string) {
-		let changes = absorbedMessageChanges.get(key)
-		if (!changes) {
-			changes = { update: {}, reactions: [], receipts: [] }
-			absorbedMessageChanges.set(key, changes)
-		}
-
-		return changes
 	}
 
 	// App state is the source of truth for a chat's settings, so its updates go on top of what
@@ -1119,24 +1140,6 @@ function append<E extends BufferableEvent>(
 			}
 
 			delete data.chatUpdates[chatId]
-		}
-	}
-
-	// A newer update for a chat is carried into its queued initial-sync updates, so when the chat
-	// arrives after a flush, the replay ends on the newest value instead of an older or history one.
-	// Only settings, the unread count adds up and the last message is handled when the chat arrives.
-	function supersedePendingChatUpdates(chatId: string, update: ChatUpdate) {
-		const pending = pendingChatUpdates.get(chatId)
-		if (!pending?.length) return
-
-		const latest = pending[pending.length - 1] as Record<string, unknown>
-		for (const [field, value] of Object.entries(update)) {
-			if (['id', 'unreadCount', 'messages', 'conversationTimestamp', 'conditional'].includes(field)) continue
-			for (const queued of pending as Record<string, unknown>[]) {
-				if (field in queued) queued[field] = value
-			}
-
-			latest[field] = value
 		}
 	}
 
