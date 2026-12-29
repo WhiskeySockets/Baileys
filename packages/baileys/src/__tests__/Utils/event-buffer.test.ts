@@ -9,6 +9,7 @@ import {
 	WAMessageStatus
 } from '../../Types'
 import { sha256 } from '../../Utils/crypto'
+import { NO_MESSAGE_FOUND_ERROR_TEXT } from '../../Utils/decode-wa-message'
 import { makeEventBuffer } from '../../Utils/event-buffer'
 import { toNumber } from '../../Utils/generics'
 import type { ILogger } from '../../Utils/logger'
@@ -751,6 +752,149 @@ describe('event-buffer', () => {
 			ev.flush()
 
 			expect(chatUpdates.filter(c => c.id === chatId).map(c => c.unreadCount)).toContain(1)
+		})
+	})
+
+	describe.each(['ordinary', 'history'])('a failed copy of a held message (%s)', source => {
+		const GROUP_ID = '120363000000000001@g.us'
+		const { CIPHERTEXT, REVOKE } = proto.WebMessageInfo.StubType
+		const key = { id: 'ONE', remoteJid: GROUP_ID, participant: '123456@lid', fromMe: false }
+		const failed: WAMessage = { key, messageStubType: CIPHERTEXT, messageStubParameters: ['bad mac'] }
+		const read = [{ key, update: { status: WAMessageStatus.READ } }]
+
+		const start = (first: Partial<WAMessage> = {}) => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const messages: WAMessage[] = []
+			const updates: BaileysEventMap['messages.update'] = []
+			const chats: ChatUpdate[] = []
+			ev.on('messages.upsert', batch => messages.push(...batch.messages))
+			ev.on('messaging-history.set', batch => messages.push(...batch.messages))
+			ev.on('messages.update', batch => updates.push(...batch))
+			ev.on('chats.update', batch => chats.push(...batch))
+			ev.buffer()
+			const give = (message: WAMessage, type: MessageUpsertType = 'append') =>
+				ev.emit('messages.upsert', { messages: [{ ...message, key: { ...message.key } }], type })
+			const held: WAMessage = { key: { ...key }, message: { conversation: 'first' }, messageTimestamp: 100, ...first }
+			if (source === 'history') {
+				ev.emit('messaging-history.set', { chats: [], contacts: [], messages: [held] })
+			} else {
+				give(held)
+			}
+
+			return {
+				ev,
+				give,
+				messages,
+				updates,
+				chats,
+				/** the message with the ID `ONE`, after everything went out */
+				finish: () => {
+					ev.flush()
+					ev.destroy()
+					const found = messages.filter(({ key }) => key.id === 'ONE')
+					expect(found).toHaveLength(1)
+					return found[0]!
+				}
+			}
+		}
+
+		it.each<[string, WAMessage]>([
+			['without content', failed],
+			['with only a sender key', { ...failed, message: { senderKeyDistributionMessage: { groupId: GROUP_ID } } }],
+			['with an alternate address', { ...failed, key: { ...key, participantAlt: '15550000001@s.whatsapp.net' } }]
+		])('keeps the readable one from a copy %s', (_, copy) => {
+			const { give, finish } = start()
+			give(copy)
+			const message = finish()
+			expect(message.message).toEqual({ conversation: 'first' })
+			expect(message.messageStubType).toBeUndefined()
+		})
+
+		it('gives way to the copy of another participant', () => {
+			const { give, finish } = start()
+			give({ ...failed, key: { ...key, participant: '987654@lid' } })
+			expect(finish()).toMatchObject({ key: { participant: '987654@lid' }, messageStubType: CIPHERTEXT })
+		})
+
+		it('gives way to a view-once marker', () => {
+			const { give, finish } = start()
+			give({
+				key: { ...key, isViewOnce: true },
+				messageStubType: CIPHERTEXT,
+				messageStubParameters: [NO_MESSAGE_FOUND_ERROR_TEXT, 'view_once']
+			})
+			expect(finish()).toMatchObject({ key: { isViewOnce: true }, messageStubType: CIPHERTEXT })
+		})
+
+		it('gives way to a placeholder of an unavailable message', () => {
+			const { give, finish } = start()
+			give({ ...failed, messageStubParameters: [NO_MESSAGE_FOUND_ERROR_TEXT] })
+			expect(finish().messageStubParameters).toEqual([NO_MESSAGE_FOUND_ERROR_TEXT])
+		})
+
+		it('gives way to a copy that was partly read', () => {
+			const { give, finish } = start()
+			give({ ...failed, message: { conversation: 'opened group body' } })
+			expect(finish().message).toEqual({ conversation: 'opened group body' })
+		})
+
+		it('gives way to a readable copy', () => {
+			const { give, finish } = start()
+			give(failed)
+			give({ key, message: { conversation: 'second' } })
+			expect(finish().message).toEqual({ conversation: 'second' })
+		})
+
+		it('lowers the unread count once', () => {
+			const { ev, give, chats, finish } = start()
+			ev.emit('chats.update', [{ id: GROUP_ID, unreadCount: 1 }])
+			ev.emit('messages.update', read)
+			give({ key: { ...key, id: 'TWO' }, message: { conversation: 'second' } })
+			ev.emit('chats.update', [{ id: GROUP_ID, unreadCount: 1 }])
+			give(failed)
+			ev.emit('messages.update', read)
+			finish()
+			expect(chats).toEqual([expect.objectContaining({ id: GROUP_ID, unreadCount: 1 })])
+		})
+
+		it('lowers the unread count for a read that comes after the failed copy', () => {
+			const { ev, give, chats, finish } = start()
+			ev.emit('chats.update', [{ id: GROUP_ID, unreadCount: 2 }])
+			give(failed)
+			ev.emit('messages.update', read)
+			finish()
+			expect(chats[0]!.unreadCount).toBe(1)
+		})
+
+		it('keeps a revocation, a status and later updates when the type changes', () => {
+			const { ev, give, messages, updates, finish } = start()
+			ev.emit('messages.update', read)
+			ev.emit('messages.update', [{ key, update: { message: null, messageStubType: REVOKE } }])
+			give(failed)
+			ev.emit('messages.update', [{ key, update: { starred: true } }])
+			give({ key: { ...key, id: 'TWO' }, message: { conversation: 'second' } }, 'notify')
+			expect(messages).toHaveLength(source === 'history' ? 0 : 1)
+			ev.emit('messages.update', [{ key, update: { status: WAMessageStatus.PLAYED } }])
+
+			const message = finish()
+			expect(message).toMatchObject({ message: null, messageStubType: REVOKE, starred: true })
+			expect(message.status ?? null).toBe(source === 'history' ? WAMessageStatus.PLAYED : WAMessageStatus.READ)
+			expect(updates).toEqual(
+				source === 'history' ? [] : [{ key, update: expect.objectContaining({ status: WAMessageStatus.PLAYED }) }]
+			)
+		})
+
+		it('keeps a revealed scheduled message, with its own time', () => {
+			const { give, finish } = start({ message: { conditionalRevealMessage: {} } })
+			give({ key, message: { conversation: 'revealed' }, messageTimestamp: 200 })
+			give({ ...failed, messageTimestamp: 300 })
+			expect(finish()).toMatchObject({ message: { conversation: 'revealed' }, messageTimestamp: 200 })
+		})
+
+		it('shows that a scheduled message could not be revealed', () => {
+			const { give, finish } = start({ message: { conditionalRevealMessage: {} } })
+			give({ ...failed, messageTimestamp: 200 })
+			expect(finish()).toMatchObject({ messageStubType: CIPHERTEXT, messageTimestamp: 200 })
 		})
 	})
 

@@ -14,6 +14,8 @@ import type {
 	WAMessageKey
 } from '../Types'
 import { WAMessageStatus } from '../Types'
+import { isJidBroadcast, isJidGroup } from '../WABinary'
+import { NO_MESSAGE_FOUND_ERROR_TEXT } from './decode-wa-message'
 import { getKeyAuthor, toNumber, trimUndefined, unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
 import {
@@ -73,6 +75,30 @@ const mergePendingMessageUpdate = (target: Partial<WAMessage>, update: Partial<W
 		target.pollUpdates = [...(target.pollUpdates || []).filter(other => !isSameVoter(other)), vote]
 	}
 }
+
+const FIELDS_WITHOUT_CONTENT = new Set(['senderKeyDistributionMessage', 'messageContextInfo'])
+
+const hasContent = ({ message }: WAMessage) =>
+	Object.entries(message || {}).some(([field, value]) => !!value && !FIELDS_WITHOUT_CONTENT.has(field))
+
+/** Whether `copy` only says that a message could not be decrypted, while the held one was read or revoked. */
+const isFailedCopyOf = (held: WAMessage, copy: WAMessage) => {
+	const { remoteJid, participant, isViewOnce } = copy.key
+	const error = copy.messageStubParameters?.[0]
+	const hasSenders = isJidGroup(remoteJid || '') || isJidBroadcast(remoteJid || '')
+	return (
+		copy.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT &&
+		!!error &&
+		error !== NO_MESSAGE_FOUND_ERROR_TEXT &&
+		!isViewOnce &&
+		!hasContent(copy) &&
+		(hasContent(held) || held.messageStubType === proto.WebMessageInfo.StubType.REVOKE) &&
+		(!hasSenders || held.key.participant === participant)
+	)
+}
+
+/** buffered messages that already lowered the unread count of their chat */
+const countedAsRead = new WeakSet<WAMessage>()
 
 type BufferableEvent = (typeof BUFFERABLE_EVENT)[number]
 
@@ -778,7 +804,7 @@ function append<E extends BufferableEvent>(
 			break
 		case 'messages.upsert':
 			const { messages, type } = eventData as BaileysEventMap['messages.upsert']
-			for (const message of messages) {
+			for (let message of messages) {
 				const key = stringifyMessageKey(message.key)
 				let existing = data.messageUpserts[key]?.message
 				if (!existing) {
@@ -791,6 +817,10 @@ function append<E extends BufferableEvent>(
 				// a revealed scheduled message carries its scheduled time, not the placeholder's
 				const isScheduledReveal =
 					!!existing?.message?.conditionalRevealMessage && !message.message?.conditionalRevealMessage
+				if (existing && !isScheduledReveal && isFailedCopyOf(existing, message)) {
+					message = existing
+				}
+
 				if (existing && !isScheduledReveal) {
 					message.messageTimestamp = existing.messageTimestamp
 				}
@@ -1012,12 +1042,14 @@ function append<E extends BufferableEvent>(
 		const chatId = message.key.remoteJid!
 		const chat = data.chatUpdates[chatId] || data.chatUpserts[chatId]
 		if (
+			!countedAsRead.has(message) &&
 			isRealMessage(message) &&
 			shouldIncrementChatUnread(message) &&
 			typeof chat?.unreadCount === 'number' &&
 			chat.unreadCount > 0
 		) {
 			logger.debug({ chatId: chat.id }, 'decrementing chat counter')
+			countedAsRead.add(message)
 			chat.unreadCount -= 1
 			if (chat.unreadCount === 0) {
 				delete chat.unreadCount
