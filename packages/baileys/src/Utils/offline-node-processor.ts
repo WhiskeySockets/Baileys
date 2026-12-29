@@ -91,5 +91,12 @@ export function makeOfflineNodeProcessor(
 		nodes = nodes.filter(({ node }) => isKept(node))
 	}
 
-	return { enqueue, start, clear }
+	return {
+		enqueue,
+		start,
+		clear,
+		get isProcessing() {
+			return isProcessing
+		}
+	}
 }
