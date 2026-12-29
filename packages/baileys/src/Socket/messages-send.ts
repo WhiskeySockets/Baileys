@@ -1036,9 +1036,10 @@ export const makeMessagesSocket = (
 		wireJids: string[],
 		mapped: LIDMapping[],
 		withoutKeys: Set<string>,
-		nextTurn: (left: number) => Promise<void>,
+		checkConnection: () => void,
 		refusal?: Boom
 	) => {
+		const nextTurn = makeNextTurn(checkConnection)
 		const companions = refusal ? wireJids.filter(jid => !!jidDecode(jid)?.device) : []
 		// 429 asks for fewer queries
 		const all = companions.length && refusal?.data !== 429
@@ -1050,7 +1051,7 @@ export const makeMessagesSocket = (
 			const result = await fetchSessions(mainJids)
 			// the main devices were answered, so the refusal was about the companions
 			if (refusal?.data === 406) await forgetRefusedRosters(companions, mapped)
-			await parseAndInjectE2ESessions(result, signalRepository, true, undefined, nextTurn)
+			await parseAndInjectE2ESessions(result, signalRepository, true, undefined, nextTurn, checkConnection)
 		} catch (err) {
 			if (isConnectionClosed(err)) throw err
 			logger.warn({ err, count: mainJids.length }, 'could not fetch every main device session')
@@ -1206,7 +1207,7 @@ export const makeMessagesSocket = (
 				await nextTurn(wireJids.length + 1)
 				result = await fetchSessions(wireJids, force)
 				// another send can have asked for the same device and set up its session first
-				await parseAndInjectE2ESessions(result, signalRepository, !force, withoutKeys, nextTurn)
+				await parseAndInjectE2ESessions(result, signalRepository, !force, withoutKeys, nextTurn, checkConnection)
 			} catch (err) {
 				if (isConnectionClosed(err)) throw err
 				error = err
@@ -1218,7 +1219,7 @@ export const makeMessagesSocket = (
 			// only an <error> the server answered with has its code as data, a timeout or a lost connection doesn't
 			const refusal = !result && error instanceof Boom && typeof error.data === 'number' ? error : undefined
 			if (joinedLids && (result || refusal)) {
-				const again = await fetchMainDeviceSessions(wireJids, mapped, withoutKeys, nextTurn, refusal)
+				const again = await fetchMainDeviceSessions(wireJids, mapped, withoutKeys, checkConnection, refusal)
 				error ??= again
 			}
 
