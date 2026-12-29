@@ -439,4 +439,88 @@ describe('processMessage history sync isLatest (#2005)', () => {
 		expect(historyEvents[0]!.isLatest).toBeUndefined()
 		expect(creds.processedHistoryMessages).toHaveLength(0)
 	})
+
+	it('keeps the newest tcToken when PN and LID chats in one chunk resolve to the same storage JID', async () => {
+		const { ctx } = makeCtx()
+		const lid = '123456789@lid'
+		const pn = '5511888888888@s.whatsapp.net'
+
+		ctx.signalRepository.lidMapping.getLIDForPN = async (jid: string) => (jid === pn ? lid : null)
+
+		const queriedIds: string[][] = []
+		const storedWrites: Record<string, unknown>[] = []
+		ctx.keyStore.get = async (_type: string, ids: string[]) => {
+			queriedIds.push(ids)
+			return {}
+		}
+		ctx.keyStore.set = async (data: { tctoken?: Record<string, unknown> }) => {
+			if (data.tctoken) {
+				storedWrites.push(data.tctoken)
+			}
+		}
+
+		const newerToken = Buffer.from([9, 9, 9])
+		const olderToken = Buffer.from([1, 1, 1])
+		const payload = deflateSync(
+			proto.HistorySync.encode({
+				syncType: proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP,
+				conversations: [
+					{ id: lid, tcToken: newerToken, tcTokenTimestamp: 1_700_000_200, tcTokenSenderTimestamp: 1_700_000_150 },
+					{ id: pn, tcToken: olderToken, tcTokenTimestamp: 1_700_000_100 }
+				]
+			}).finish()
+		)
+
+		await processMessage(
+			makeHistoryNotificationMsg('h-dedup', proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP, payload),
+			ctx
+		)
+
+		expect(queriedIds[0]).toEqual([lid])
+		expect(storedWrites).toHaveLength(1)
+		expect(storedWrites[0]![lid]).toEqual({
+			token: newerToken,
+			timestamp: '1700000200',
+			senderTimestamp: 1_700_000_150
+		})
+	})
+
+	it('preserves senderTimestamp when a newer tcToken for the same storage JID appears later in the chunk', async () => {
+		const { ctx } = makeCtx()
+		const lid = '123456789@lid'
+		const pn = '5511888888888@s.whatsapp.net'
+
+		ctx.signalRepository.lidMapping.getLIDForPN = async (jid: string) => (jid === pn ? lid : null)
+
+		const storedWrites: Record<string, unknown>[] = []
+		ctx.keyStore.set = async (data: { tctoken?: Record<string, unknown> }) => {
+			if (data.tctoken) {
+				storedWrites.push(data.tctoken)
+			}
+		}
+
+		const olderToken = Buffer.from([1, 1, 1])
+		const newerToken = Buffer.from([9, 9, 9])
+		const payload = deflateSync(
+			proto.HistorySync.encode({
+				syncType: proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP,
+				conversations: [
+					{ id: pn, tcToken: olderToken, tcTokenTimestamp: 1_700_000_100, tcTokenSenderTimestamp: 1_700_000_050 },
+					{ id: lid, tcToken: newerToken, tcTokenTimestamp: 1_700_000_200 }
+				]
+			}).finish()
+		)
+
+		await processMessage(
+			makeHistoryNotificationMsg('h-dedup-order', proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP, payload),
+			ctx
+		)
+
+		expect(storedWrites).toHaveLength(1)
+		expect(storedWrites[0]![lid]).toEqual({
+			token: newerToken,
+			timestamp: '1700000200',
+			senderTimestamp: 1_700_000_050
+		})
+	})
 })
