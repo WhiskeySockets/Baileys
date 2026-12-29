@@ -1403,6 +1403,7 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		closed = false
+		reportedOfflineEnd = false
 		status = 'connecting'
 		lastDateRecv = undefined
 		openedAt = undefined
@@ -2305,6 +2306,7 @@ export const makeSocket = (config: SocketConfig) => {
 	})
 
 	let didStartBuffer = false
+	let reportedOfflineEnd = false
 	if (autoConnect) {
 		startConnection()
 	}
@@ -2322,7 +2324,16 @@ export const makeSocket = (config: SocketConfig) => {
 			logger.trace('flushed events for initial buffer')
 		}
 
-		ev.emit('connection.update', { receivedPendingNotifications: true })
+		if (closed || reportedOfflineEnd) return
+		reportedOfflineEnd = true
+		const generation = connectionGeneration
+		const report = () => {
+			if (closed || generation !== connectionGeneration) return
+			ev.emit('connection.update', { receivedPendingNotifications: true })
+		}
+
+		// The first login needs this update to start waiting for history. A reconnect can drain its queue first.
+		if (!creds.accountSyncCounter || !ws.emit('offline-end', report)) report()
 	})
 
 	// update credentials when required

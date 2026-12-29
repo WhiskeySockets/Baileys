@@ -80,7 +80,6 @@ import { isBotJid } from '../Utils/bot-message'
 import { OnDemandLRU } from '../Utils/bounded-lru'
 import { communityOwnerUpdate } from '../Utils/community'
 import { describeError } from '../Utils/describe-error'
-import { sendDueEvents } from '../Utils/due-events'
 import { getFirstSync } from '../Utils/first-sync-settings'
 import { flushEvents } from '../Utils/flush-events'
 import {
@@ -249,6 +248,9 @@ const MAX_WIRE_RETRY_COUNT = 5
 
 /** how long the end of a connection waits for messages that are being processed */
 const MAX_OPEN_MESSAGE_WAIT_MS = 2_000
+
+/** how long the end of the catch-up waits for the messages before it */
+const MAX_OFFLINE_END_WAIT_MS = 20_000
 
 export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const { logger, retryRequestDelayMs, maxMsgRetryCount, getMessage, shouldIgnoreJid, enableAutoSessionRecreation } =
@@ -4008,7 +4010,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						}
 					} else {
 						acked = true
-						await sendMessageAck(node)
+						await answerBeforeClose(node, () => sendMessageAck(node))
 						logger.debug({ key: msg.key }, 'processed newsletter message without receipts')
 					}
 				}
@@ -4259,7 +4261,18 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	}
 
 	/** the server has sent everything that waited for this connection, and the last of it may still be in the queue */
-	let isLastWaiting = false
+	let reportOfflineEnd: (() => void) | undefined
+	let offlineEndTimer: NodeJS.Timeout | undefined
+	const finishOfflineEnd = () => {
+		clearTimeout(offlineEndTimer)
+		const report = reportOfflineEnd
+		if (!report) return
+		reportOfflineEnd = undefined
+		// A live stanza may still be holding the events of the last waiting message.
+		flushEvents(ev, logger)
+		report()
+	}
+
 	const offlineNodeProcessor = makeOfflineNodeProcessor(
 		new Map<MessageType, (node: BinaryNode) => Promise<void>>([
 			// their events go to the app together with those of the nodes around them, every 100 ms at most
@@ -4273,15 +4286,24 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			isWsOpen: () => ws.isOpen,
 			onUnexpectedError,
 			yieldToEventLoop: nextTurn,
-			// Nothing follows the last waiting node, so its events don't wait for more. Before that, an empty queue only
-			// means that the next node is still on its way
-			onEmpty: () => {
-				if (!isLastWaiting) return
-				isLastWaiting = false
-				sendDueEvents(ev)
-			}
+			onEmpty: finishOfflineEnd
 		}
 	)
+
+	ws.on('offline-end', (report: () => void) => {
+		if (!offlineNodeProcessor.isProcessing) return report()
+		reportOfflineEnd = report
+		// A store or a handler of the app may never answer, and apps wait for this update.
+		clearTimeout(offlineEndTimer)
+		offlineEndTimer = setTimeout(() => {
+			logger.warn('waiting messages took too long to finish, reporting the end of catch-up')
+			try {
+				finishOfflineEnd()
+			} catch (err) {
+				onUnexpectedError(err as Error, 'reporting the end of catch-up')
+			}
+		}, MAX_OFFLINE_END_WAIT_MS)
+	})
 
 	const processNode = async (
 		type: MessageType,
@@ -4421,8 +4443,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			})
 	}
 
-	ev.on('connection.update', ({ isOnline, connection, receivedPendingNotifications }) => {
-		if (receivedPendingNotifications !== undefined) isLastWaiting = receivedPendingNotifications
+	ev.on('connection.update', ({ isOnline, connection }) => {
 		if (connection === 'open') {
 			// What waited goes to the app while it is handled. The first sync builds chats out of history and settings, so
 			// its events stay together
@@ -4495,6 +4516,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const isLoggedOut = (error as Boom | undefined)?.output?.statusCode === DisconnectReason.loggedOut
 		isConnectionOver = true
 		for (const finish of pendingReceipts) finish()
+		reportOfflineEnd = undefined
+		clearTimeout(offlineEndTimer)
 		// The app's call handler may have answered a call already, so the server won't send that one again.
 		// Don't count on it for channel posts either, see `isLeftToServer`.
 		offlineNodeProcessor.clear(node => !!callHandlerAcks.get(node) || !!isJidNewsletter(node.attrs.from))
