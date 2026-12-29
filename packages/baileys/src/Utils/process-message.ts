@@ -1,7 +1,9 @@
 import { Boom } from '@hapi/boom'
+import { setTimeout as wait } from 'node:timers/promises'
 import { proto } from 'protococktail'
 import type {
 	AuthenticationCreds,
+	BaileysEventEmitter,
 	CacheStore,
 	Chat,
 	CoreEventSink,
@@ -19,7 +21,7 @@ import type {
 	WAMessageKey
 } from '../Types'
 import { WAMessageStubType } from '../Types'
-import { getContentType, getPollCreationMessage, normalizeMessageContent } from '../Utils/messages'
+import { getContentType, getPollCreationMessage, getStickerReaction, normalizeMessageContent } from '../Utils/messages'
 import {
 	areJidsSameUser,
 	isHostedLidUser,
@@ -35,9 +37,13 @@ import {
 	jidNormalizedUser
 } from '../WABinary'
 import { newestAppStateSyncKeyId, storeAppStateSyncKey } from './app-state'
+import { getChatThemeChange } from './chat-theme'
+import { describeError } from './describe-error'
+import { getFirstSync } from './first-sync-settings'
 import { toNumber } from './generics'
 import { downloadAndProcessHistorySyncNotification } from './history'
 import type { ILogger } from './logger'
+import { publishHistoryMemberLabels, publishMemberLabel, rememberMemberLabel } from './member-label'
 import { decryptMessageAddon, getMessageAddonKind, makeAddonParentLookup, SECRET_ENC_TYPE } from './message-addon'
 import { claimInboundMessage } from './message-claim'
 import { messageSecretCrypto } from './message-secret-crypto'
@@ -48,11 +54,11 @@ type ProcessMessageContext = {
 	shouldProcessHistoryMsg: boolean
 	placeholderResendCache?: CacheStore
 	/**
-	 * Optional cache used to dedupe redelivered messages (M8). When supplied
+	 * Optional cache used to dedupe redelivered messages. When supplied
 	 * with a (msgId, chat, sender) key set, `processMessage` short-circuits a second
 	 * processing pass — preventing double `messages.upsert` emission, double
 	 * history-record append, double `migrateSession`, and double tc-token
-	 * index writes that the audit flagged as M8.
+	 * index writes.
 	 *
 	 * Callers should pre-populate this cache (typically a `NodeCache` with a
 	 * TTL longer than typical retry windows but shorter than minutes) on the
@@ -121,16 +127,13 @@ async function storeTcTokensFromHistorySync(
 	keyStore: SignalKeyStoreWithTransaction,
 	logger?: ILogger
 ) {
-	const getLIDForPN = signalRepository.lidMapping.getLIDForPN.bind(signalRepository.lidMapping)
-
+	const { lidMapping } = signalRepository
 	const candidates: { storageJid: string; token: Buffer; ts: number; senderTs?: number }[] = []
 	for (const chat of chats) {
 		const ts = chat.tcTokenTimestamp ? toNumber(chat.tcTokenTimestamp) : 0
 		if (chat.tcToken?.length && ts > 0) {
-			const jid = jidNormalizedUser(chat.id!)
-			const storageJid = await resolveTcTokenJid(jid, getLIDForPN)
 			candidates.push({
-				storageJid,
+				storageJid: jidNormalizedUser(chat.id!),
 				token: Buffer.from(chat.tcToken),
 				ts,
 				senderTs: chat.tcTokenSenderTimestamp ? toNumber(chat.tcTokenSenderTimestamp) : undefined
@@ -142,12 +145,21 @@ async function storeTcTokensFromHistorySync(
 		return
 	}
 
-	const jids = candidates.map(c => c.storageJid)
+	// one lookup for all chats; if it fails, the app must still get this part of the history
+	await lidMapping
+		.getLIDsForPNs(candidates.map(c => c.storageJid))
+		.catch(err => logger?.warn({ err: describeError(err) }, 'failed to look up the LIDs of chats from history sync'))
+	const getLIDForPN = (pn: string) => lidMapping.getLIDForPN(pn, { useUSync: false })
+	for (const c of candidates) {
+		c.storageJid = await resolveTcTokenJid(c.storageJid, getLIDForPN)
+	}
+
+	const jids = [...new Set(candidates.map(c => c.storageJid))]
 	const existing = await keyStore.get('tctoken', jids)
 	const entries: Record<string, { token: Buffer; timestamp?: string; senderTimestamp?: number }> = {}
 
 	for (const c of candidates) {
-		const existingEntry = existing[c.storageJid]
+		const existingEntry = entries[c.storageJid] ?? existing[c.storageJid]
 		const existingTs = existingEntry?.timestamp ? Number(existingEntry.timestamp) : 0
 		if (existingTs > 0 && existingTs >= c.ts) {
 			continue
@@ -166,14 +178,22 @@ async function storeTcTokensFromHistorySync(
 		try {
 			// Include updated __index so cross-session pruning picks these JIDs up.
 			const indexWrite = await buildMergedTcTokenIndexWrite(keyStore, Object.keys(entries))
-			await keyStore.set({ tctoken: { ...entries, ...indexWrite } })
+			// a copy of an object with a thousand keys takes megabytes
+			await keyStore.set({ tctoken: Object.assign(entries, indexWrite) })
 		} catch (err) {
-			logger?.warn({ err }, 'failed to store tctokens from history sync')
+			logger?.warn({ err: describeError(err) }, 'failed to store tctokens from history sync')
 		}
 	}
 }
 
-/** Cleans a received message to further processing */
+/**
+ * Makes the JIDs in a received message uniform: removes device numbers, and corrects the keys in reactions and
+ * votes to your point of view. Changes the message itself.
+ *
+ * @param message - the message
+ * @param meId - your own JID
+ * @param meLid - your own LID
+ */
 export const cleanMessage = (message: WAMessage, meId: string, meLid: string) => {
 	// ensure remoteJid and participant doesn't have device or agent in it
 	if (isHostedPnUser(message.key.remoteJid!) || isHostedLidUser(message.key.remoteJid!)) {
@@ -214,15 +234,21 @@ export const cleanMessage = (message: WAMessage, meId: string, meLid: string) =>
 		normaliseKey(addonTargetKey)
 	}
 
+	const stickerReaction = getStickerReaction(message.message)
+	if (stickerReaction) {
+		normaliseKey(stickerReaction.key)
+	}
+
 	function normaliseKey(msgKey: WAMessageKey) {
 		// if the reaction is from another user
 		// we've to correctly map the key to this user's perspective
 		if (!message.key.fromMe) {
 			// if the sender believed the message being reacted to is not from them
 			// we've to correct the key to be from them, or some other participant
+			const author = msgKey.participant || msgKey.remoteJid!
+			// a phone number and a LID can have the same digits, so compare with our own JID of the same kind
 			msgKey.fromMe = !msgKey.fromMe
-				? areJidsSameUser(msgKey.participant || msgKey.remoteJid!, meId) ||
-					areJidsSameUser(msgKey.participant || msgKey.remoteJid!, meLid)
+				? areJidsSameUser(author, isLidUser(author) || isHostedLidUser(author) ? meLid : meId)
 				: // if the message being reacted to, was from them
 					// fromMe automatically becomes false
 					false
@@ -235,7 +261,12 @@ export const cleanMessage = (message: WAMessage, meId: string, meLid: string) =>
 	}
 }
 
-// TODO: target:audit AUDIT THIS FUNCTION AGAIN
+/**
+ * Tells whether a message shows up in the chat, unlike reactions, poll votes and technical messages.
+ *
+ * @param message - the message
+ * @returns whether it does
+ */
 export const isRealMessage = (message: WAMessage) => {
 	const normalizedContent = normalizeMessageContent(message.message)
 	const hasSomeContent = !!getContentType(normalizedContent)
@@ -251,11 +282,20 @@ export const isRealMessage = (message: WAMessage) => {
 	)
 }
 
+/**
+ * Tells whether a message counts as unread.
+ *
+ * @param message - the message
+ * @returns `true` for other people's messages, except notices such as "joined the group"
+ */
 export const shouldIncrementChatUnread = (message: WAMessage) => !message.key.fromMe && !message.messageStubType
 
 /**
- * Get the ID of the chat from the given key.
- * Typically -- that'll be the remoteJid, but for broadcasts, it'll be the participant
+ * Finds the chat a message belongs to: `remoteJid`, or the sender if they sent it through a broadcast list.
+ *
+ * @param key - the message's key
+ * @returns the chat's JID
+ * @throws `Boom` if the key is incomplete
  */
 export const getChatId = ({ remoteJid, participant, fromMe }: WAMessageKey): string => {
 	if (!remoteJid) {
@@ -304,7 +344,8 @@ type EventContext = {
  * @param vote encrypted vote
  * @param ctx additional info about the poll required for decryption
  * @returns list of SHA256 options
- * @note votes are decrypted on receive now; `decryptMessageAddon` also tries every LID/PN form
+ *
+ * Votes are decrypted on receive now; `decryptMessageAddon` also tries every LID/PN form
  */
 export function decryptPollVote(
 	{ encPayload, encIv }: proto.Message.IPollEncValue,
@@ -326,7 +367,8 @@ export function decryptPollVote(
  * @param response encrypted event response
  * @param ctx additional info about the event required for decryption
  * @returns event response message
- * @note responses are decrypted on receive now; `decryptMessageAddon` also tries every LID/PN form
+ *
+ * Answers are decrypted on receive now; `decryptMessageAddon` also tries every LID/PN form
  */
 export function decryptEventResponse(
 	{ encPayload, encIv }: proto.Message.IPollEncValue,
@@ -377,7 +419,7 @@ const getAddonParentMessage = async (
 						? await lidMapping.getLIDForPN(plain)
 						: undefined) ?? undefined
 		} catch (err) {
-			logger?.debug({ err, jid: plain }, 'poll add-option: LID/PN lookup failed')
+			logger?.debug({ err: describeError(err), jid: plain }, 'poll add-option: LID/PN lookup failed')
 		}
 	}
 
@@ -512,7 +554,8 @@ async function processMessageAddon(
 						message: { editedMessage: { message: edit.editedMessage } },
 						messageTimestamp: edit.timestampMs
 							? Math.floor(toNumber(edit.timestampMs) / 1000)
-							: message.messageTimestamp
+							: message.messageTimestamp,
+						...(edit.timestampMs ? { editTimestampMs: toNumber(edit.timestampMs) } : {})
 					}
 				}
 			])
@@ -613,14 +656,77 @@ const emitMemberTag = ({ key, message, messageTimestamp }: WAMessage, ev: CoreEv
 		return
 	}
 
-	ev.emit('group.member-tag.update', {
+	publishMemberLabel(ev, {
+		labelTimestamp: Number(protocolMsg.memberLabel.labelTimestamp) || undefined,
 		groupId: jidNormalizedUser(key.remoteJid!),
 		label: protocolMsg.memberLabel.label ?? '',
+		showAdminBadge: !!protocolMsg.memberLabel.showAdminBadge,
 		participant: key.participant!,
 		participantAlt: key.participantAlt!,
 		// a message recovered from the phone can lack one, and 0 or NaN would break ordering by time
 		messageTimestamp: Number(messageTimestamp) || undefined
 	})
+}
+
+/** Publish a theme change, whether the message came directly or from the primary phone */
+const emitChatTheme = (message: WAMessage, ev: CoreEventSink, meId: string) => {
+	const change = getChatThemeChange(message, meId)
+	if (change) {
+		ev.emit('chat-theme.update', change)
+	}
+}
+
+const historyNetworkErrors = new Set([
+	'ECONNRESET',
+	'ECONNREFUSED',
+	'EAI_AGAIN',
+	'ENETUNREACH',
+	'EHOSTUNREACH',
+	'UND_ERR_SOCKET'
+])
+
+const isHistoryNetworkError = (err: unknown) => {
+	if (!(err instanceof Error) || err.name === 'AbortError' || err instanceof Boom) return false
+	const cause = 'cause' in err && err.cause instanceof Error ? err.cause : err
+	return 'code' in cause && typeof cause.code === 'string' && historyNetworkErrors.has(cause.code)
+}
+
+// Like WAWebHandleHistorySyncChunk, retry only the bootstrap download. Keep storage and event delivery outside the loop.
+const readHistoryChunk = async (
+	msg: proto.Message.IHistorySyncNotification,
+	options: RequestInit,
+	ev: CoreEventSink,
+	logger?: ILogger,
+	host?: string
+) => {
+	const { syncType, chunkOrder, peerDataRequestSessionId } = msg
+	const bootstrap =
+		syncType === proto.Message.HistorySyncType.INITIAL_BOOTSTRAP && !msg.initialHistBootstrapInlinePayload
+	for (let attempts = 1; ; attempts++) {
+		try {
+			return await downloadAndProcessHistorySyncNotification(msg, options, logger, host)
+		} catch (err) {
+			let retriable = !options.signal?.aborted && isHistoryNetworkError(err)
+			if (bootstrap && retriable && attempts < 3) {
+				try {
+					await wait(500 * attempts, undefined, { signal: options.signal ?? undefined })
+					continue
+				} catch {
+					// Cancelling the delay must still report the download failure.
+					retriable = false
+				}
+			}
+
+			;(ev as BaileysEventEmitter).emit('messaging-history.error', {
+				syncType,
+				chunkOrder,
+				...(peerDataRequestSessionId && { peerDataRequestSessionId }),
+				retriable,
+				attempts
+			})
+			throw err
+		}
+	}
 }
 
 const processMessage = async (
@@ -643,7 +749,7 @@ const processMessage = async (
 		isBlockedNonAdminMessage
 	}: ProcessMessageContext
 ) => {
-	// M8: idempotency guard. Redelivered messages (from a retry-receipt
+	// Idempotency guard. Redelivered messages (from a retry-receipt
 	// loop, or a duplicate stanza) previously fully re-processed — duplicate
 	// `messages.upsert` events, doubled history appends, repeated session
 	// migrations, clobbered tc-token state. Skip if we've seen the
@@ -785,7 +891,8 @@ const processMessage = async (
 
 					logger?.info(
 						{
-							histNotification,
+							syncType: histNotification.syncType,
+							chunkOrder: histNotification.chunkOrder,
 							process,
 							id: message.key.id
 						},
@@ -793,12 +900,7 @@ const processMessage = async (
 					)
 
 					if (process) {
-						const data = await downloadAndProcessHistorySyncNotification(
-							histNotification,
-							options,
-							logger,
-							getMediaHost?.()
-						)
+						const data = await readHistoryChunk(histNotification, options, ev, logger, getMediaHost?.())
 
 						if (data.lidPnMappings?.length) {
 							logger?.debug({ count: data.lidPnMappings.length }, 'processing LID-PN mappings from history sync')
@@ -806,11 +908,14 @@ const processMessage = async (
 							// messaging-history.set instead of emitting one lid-mapping.update per pair.
 							await signalRepository.lidMapping
 								.storeLIDPNMappings(data.lidPnMappings, { emit: false })
-								.catch(err => logger?.warn({ err }, 'failed to store LID-PN mappings from history sync'))
+								.catch(err =>
+									logger?.warn({ err: describeError(err) }, 'failed to store LID-PN mappings from history sync')
+								)
 						}
 
 						await storeTcTokensFromHistorySync(data.chats, signalRepository, keyStore, logger)
 						messageSecretStore?.rememberMessages(data.messages)
+						if (data.statuses) messageSecretStore?.rememberMessages(data.statuses)
 
 						// decided together with the update below, so a chunk that failed or one processed
 						// at the same time can't take or repeat the flag
@@ -826,12 +931,14 @@ const processMessage = async (
 							})
 						}
 
+						publishHistoryMemberLabels(ev, data.chats)
 						ev.emit('messaging-history.set', {
 							...data,
 							isLatest,
 							chunkOrder: histNotification.chunkOrder,
 							peerDataRequestSessionId: histNotification.peerDataRequestSessionId
 						})
+						getFirstSync(ev)?.addChats(data.chats)
 					}
 
 					break
@@ -892,7 +999,8 @@ const processMessage = async (
 				case proto.Message.ProtocolMessage.Type.EPHEMERAL_SETTING:
 					Object.assign(chat, {
 						ephemeralSettingTimestamp: toNumber(message.messageTimestamp),
-						ephemeralExpiration: protocolMsg.ephemeralExpiration || null
+						ephemeralExpiration: protocolMsg.ephemeralExpiration || null,
+						...(protocolMsg.disappearingMode ? { disappearingMode: protocolMsg.disappearingMode } : {})
 					})
 					break
 				case proto.Message.ProtocolMessage.Type.EPHEMERAL_SYNC_RESPONSE:
@@ -978,8 +1086,9 @@ const processMessage = async (
 									type: 'notify',
 									requestId: response.stanzaId!
 								})
-								// the phone hands over a tag change like any message, but it did not pass the switch below
+								// the phone hands over a tag or theme change like any message, but it did not pass the switch below
 								emitMemberTag(finalMsg, ev)
+								emitChatTheme(finalMsg, ev, meId)
 							} catch (err) {
 								logger?.warn({ err, stanzaId: response.stanzaId }, 'failed to decode placeholder resend response')
 							}
@@ -1000,13 +1109,17 @@ const processMessage = async (
 								},
 								messageTimestamp: protocolMsg.timestampMs
 									? Math.floor(toNumber(protocolMsg.timestampMs) / 1000)
-									: message.messageTimestamp
+									: message.messageTimestamp,
+								...(protocolMsg.timestampMs ? { editTimestampMs: toNumber(protocolMsg.timestampMs) } : {})
 							}
 						}
 					])
 					break
 				case proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE:
 					emitMemberTag(message, ev)
+					break
+				case proto.Message.ProtocolMessage.Type.CHAT_THEME_SETTING:
+					emitChatTheme(message, ev, meId)
 					break
 				case proto.Message.ProtocolMessage.Type.LID_MIGRATION_MAPPING_SYNC:
 					// WAWebHandleMsgProcess drops it: client-to-LID migration is no longer supported
@@ -1073,7 +1186,8 @@ const processMessage = async (
 				])
 			}
 
-			const emitGroupRequestJoin = (participant: LIDMapping, action: RequestJoinAction, method: RequestJoinMethod) => {
+			type Applicant = LIDMapping & { username?: string; parentGroupJid?: string; suppressSystemMessage?: boolean }
+			const emitGroupRequestJoin = (participant: Applicant, action: RequestJoinAction, method: RequestJoinMethod) => {
 				ev.emit('group.join-request', {
 					id: jid,
 					author: message.key.participant!,
@@ -1081,12 +1195,24 @@ const processMessage = async (
 					authorUsername: message.key.participantUsername!,
 					participant: participant.lid,
 					participantPn: participant.pn,
+					participantUsername: participant.username,
+					parentGroupJid: participant.parentGroupJid,
+					suppressSystemMessage: participant.suppressSystemMessage,
 					action,
 					method: method!
 				})
 			}
 
-			const participantsIncludesMe = () => participants.find(jid => areJidsSameUser(meId, jid.phoneNumber)) // ADD SUPPORT FOR LID
+			const meLid = creds.me?.lid
+			const participantsIncludesMe = () =>
+				participants.some(
+					member =>
+						!member.joinRequestPending &&
+						(areJidsSameUser(meId, member.phoneNumber) ||
+							(isPnUser(member.id) && areJidsSameUser(meId, member.id)) ||
+							(!!meLid &&
+								(areJidsSameUser(meLid, member.lid) || (isLidUser(member.id) && areJidsSameUser(meLid, member.id)))))
+				)
 
 			switch (message.messageStubType) {
 				case WAMessageStubType.GROUP_PARTICIPANT_CHANGE_NUMBER:
@@ -1097,6 +1223,18 @@ const processMessage = async (
 				case WAMessageStubType.GROUP_PARTICIPANT_REMOVE:
 					participants = message.messageStubParameters.map((a: any) => JSON.parse(a as string)) || []
 					emitParticipantsUpdate('remove')
+					for (const member of participants) {
+						if (!member.id) continue
+						// leaving clears the label, so older history must not bring it back
+						rememberMemberLabel(ev, {
+							groupId: jid,
+							participant: member.id,
+							participantAlt: member.phoneNumber || member.lid,
+							label: '',
+							messageTimestamp: Number(message.messageTimestamp) || undefined
+						})
+					}
+
 					// mark the chat read only if you left the group
 					if (participantsIncludesMe()) {
 						chat.readOnly = true
@@ -1152,7 +1290,7 @@ const processMessage = async (
 					emitGroupUpdate({ joinApprovalMode: approvalMode === 'on' })
 					break
 				case WAMessageStubType.GROUP_MEMBERSHIP_JOIN_APPROVAL_REQUEST_NON_ADMIN_ADD: // TODO: Add other events
-					const participant = JSON.parse(message.messageStubParameters?.[0]) as LIDMapping
+					const participant = JSON.parse(message.messageStubParameters?.[0]) as Applicant
 					const action = message.messageStubParameters?.[1] as RequestJoinAction
 					const method = message.messageStubParameters?.[2] as RequestJoinMethod
 					emitGroupRequestJoin(participant, action, method)
@@ -1162,6 +1300,7 @@ const processMessage = async (
 
 		if (Object.keys(chat).length > 1) {
 			ev.emit('chats.update', [chat])
+			getFirstSync(ev)?.addLive(chat)
 		}
 	})().catch(async err => {
 		// Rollback the in-flight idempotency marker so a redelivery /

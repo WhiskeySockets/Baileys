@@ -55,11 +55,18 @@ import {
 	requestWithDispatcher
 } from './http-request'
 import type { ILogger } from './logger'
-import { getImageProcessingLibrary } from './media-image'
+import { getImageProcessingLibrary, turnUpright } from './media-image'
 import { createFirstFrameSidecar, createScansSidecar, createStreamingSidecar } from './media-sidecar'
+import { chunkToBuffer } from './media-stream'
 
 const getTmpFilesDirectory = () => tmpdir()
 
+/**
+ * Gives the text WhatsApp uses to make a file's keys.
+ *
+ * @param type - the kind of media
+ * @returns the text, for example `'WhatsApp Image Keys'`
+ */
 export const hkdfInfoKey = (type: MediaType) => {
 	const override = MEDIA_HKDF_INFO_OVERRIDES[type]
 	if (override) {
@@ -70,6 +77,14 @@ export const hkdfInfoKey = (type: MediaType) => {
 	return `WhatsApp ${hkdfInfo} Keys`
 }
 
+/**
+ * Saves a file to a temporary folder without encrypting it, as channels need.
+ *
+ * @param media - the file
+ * @param mediaType - the kind of media
+ * @param logger - gets debug messages
+ * @returns the path, hash and size. Delete the file when you are done
+ */
 export const getRawMediaUploadData = async (media: WAMediaUpload, mediaType: MediaType, logger?: ILogger) => {
 	const { stream } = await getStream(media)
 	logger?.debug('got stream for raw upload')
@@ -111,7 +126,14 @@ export const getRawMediaUploadData = async (media: WAMediaUpload, mediaType: Med
 	}
 }
 
-/** generates all the keys required to encrypt/decrypt & sign a media message */
+/**
+ * Makes the keys that encrypt a file from its `mediaKey`.
+ *
+ * @param buffer - the media key, as bytes or base64
+ * @param mediaType - the kind of media
+ * @returns the keys
+ * @throws `Boom` if there is no media key
+ */
 export async function getMediaKeys(
 	buffer: Uint8Array | string | null | undefined,
 	mediaType: MediaType
@@ -133,6 +155,13 @@ export async function getMediaKeys(
 	}
 }
 
+/** the formats ffmpeg may read. Others, like playlists, can make it open more files than the one it is given */
+const FFMPEG_VIDEO_FORMATS =
+	'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,asf,flv,mpeg,mpegts,mpegvideo,m4v,h264,hevc,ogg,gif,dv,mxf,rm,wtv'
+
+/** the first frame takes well under a second, so ffmpeg is stuck if it needs this long */
+const FFMPEG_THUMB_TIMEOUT_MS = 60_000
+
 /** Extracts video thumb using FFMPEG */
 const extractVideoThumb = async (
 	path: string,
@@ -141,11 +170,18 @@ const extractVideoThumb = async (
 	size: { width: number; height: number }
 ) =>
 	new Promise<void>((resolve, reject) => {
+		// Baileys always gives a local path, but apps may call `generateThumbnail` with a link
+		const isLink = /^https?:\/\//i.test(path)
 		const args = [
+			'-nostdin',
+			'-protocol_whitelist',
+			isLink ? 'http,https,tcp,tls' : 'file',
+			'-format_whitelist',
+			FFMPEG_VIDEO_FORMATS,
 			'-ss',
 			time,
 			'-i',
-			path,
+			isLink || path.startsWith('file:') ? path : `file:${path}`,
 			'-y',
 			'-vf',
 			`scale=${size.width}:-1`,
@@ -155,7 +191,7 @@ const extractVideoThumb = async (
 			'image2',
 			destPath
 		]
-		execFile('ffmpeg', args, err => {
+		execFile('ffmpeg', args, { timeout: FFMPEG_THUMB_TIMEOUT_MS, killSignal: 'SIGKILL' }, err => {
 			if (err) {
 				reject(err)
 			} else {
@@ -168,8 +204,10 @@ const extractVideoThumb = async (
 const WEBP_ANIMATION_HEADER_LENGTH = 21
 
 /**
- * Same check as WA Web's WAWebWebp.isAnimatedWebp: a RIFF/WEBP file whose first
- * chunk is VP8X, with the animation bit (0x02) set in the VP8X flags byte.
+ * Tells whether a WebP image moves. Checks it like WhatsApp Web (`WAWebWebp.isAnimatedWebp`).
+ *
+ * @param buffer - the start of the image
+ * @returns whether it is an animated WebP
  */
 export const isAnimatedWebp = (buffer: Buffer) =>
 	buffer.length >= WEBP_ANIMATION_HEADER_LENGTH &&
@@ -178,7 +216,12 @@ export const isAnimatedWebp = (buffer: Buffer) =>
 	buffer.toString('latin1', 12, 16) === 'VP8X' &&
 	(buffer[20]! & 0x02) !== 0
 
-/** Reads the WebP header of a file on disk and checks it with {@link isAnimatedWebp} */
+/**
+ * Tells whether a WebP file moves. Reads only its start.
+ *
+ * @param filePath - the file
+ * @returns whether it is an animated WebP
+ */
 export const isAnimatedWebpFile = async (filePath: string) => {
 	const file = await fs.open(filePath, 'r')
 	try {
@@ -190,6 +233,13 @@ export const isAnimatedWebpFile = async (filePath: string) => {
 	}
 }
 
+/**
+ * Makes a small JPEG of an image. Needs `sharp` or `jimp`.
+ *
+ * @param bufferOrFilePath - the image
+ * @param width - its new width, in pixels
+ * @returns the JPEG, and the size of the original as it is seen, so after turning it as its EXIF orientation says
+ */
 export const extractImageThumb = async (bufferOrFilePath: Readable | Buffer | string, width = 32) => {
 	// TODO: Move entirely to sharp, removing jimp as it supports readable streams
 	// This will have positive speed and performance impacts as well as minimizing RAM usage.
@@ -200,15 +250,14 @@ export const extractImageThumb = async (bufferOrFilePath: Readable | Buffer | st
 	const lib = await getImageProcessingLibrary()
 	if ('sharp' in lib && typeof lib.sharp?.default === 'function') {
 		const img = lib.sharp.default(bufferOrFilePath)
-		const dimensions = await img.metadata()
+		const { width: storedWidth, height: storedHeight, orientation = 1 } = await img.metadata()
 
-		const buffer = await img.resize(width).jpeg({ quality: 50 }).toBuffer()
+		const buffer = await turnUpright(img).resize(width).jpeg({ quality: 50 }).toBuffer()
+		// from 5 on, the image is stored lying on its side
+		const [originalWidth, originalHeight] = orientation >= 5 ? [storedHeight, storedWidth] : [storedWidth, storedHeight]
 		return {
 			buffer,
-			original: {
-				width: dimensions.width,
-				height: dimensions.height
-			}
+			original: { width: originalWidth, height: originalHeight }
 		}
 	} else if ('jimp' in lib && typeof lib.jimp?.Jimp === 'function') {
 		const jimp = await (lib.jimp.Jimp as any).read(bufferOrFilePath)
@@ -228,9 +277,22 @@ export const extractImageThumb = async (bufferOrFilePath: Readable | Buffer | st
 	}
 }
 
+/**
+ * Makes base64 safe to use in a link.
+ *
+ * @param b64 - the base64
+ * @returns the text for the link
+ */
 export const encodeBase64EncodedStringForUpload = (b64: string) =>
 	encodeURIComponent(b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/\=+$/, ''))
 
+/**
+ * Cuts and scales an image for a profile picture. Needs `sharp` or `jimp`.
+ *
+ * @param mediaUpload - the image
+ * @param dimensions - the new size; 640×640 by default
+ * @returns the JPEG
+ */
 export const generateProfilePicture = async (
 	mediaUpload: WAMediaUpload,
 	dimensions?: { width: number; height: number }
@@ -251,8 +313,7 @@ export const generateProfilePicture = async (
 	const lib = await getImageProcessingLibrary()
 	let img: Promise<Buffer>
 	if ('sharp' in lib && typeof lib.sharp?.default === 'function') {
-		img = lib.sharp
-			.default(buffer)
+		img = turnUpright(lib.sharp.default(buffer))
 			.resize(w, h)
 			.jpeg({
 				quality: 50
@@ -273,7 +334,12 @@ export const generateProfilePicture = async (
 	}
 }
 
-/** gets the SHA256 of the given media message */
+/**
+ * Gives the SHA-256 hash of a message's file.
+ *
+ * @param message - the content
+ * @returns the hash as base64, or `undefined` if there is none
+ */
 export const mediaMessageSHA256B64 = (message: WAMessageContent) => {
 	const media = Object.values(message)[0] as WAGenericMediaMessage
 	return media?.fileSha256 && Buffer.from(media.fileSha256).toString('base64')
@@ -295,8 +361,17 @@ const readAudioDurationSafely = async (source: ByteSource) => {
 	}
 }
 
-/** the mimetype of an audio file from its headers, or undefined if it isn't one WhatsApp takes as audio */
-export const getAudioMimetype = async (filePath: string) => {
+/**
+ * Tells what kind of audio a file is, from its first bytes.
+ *
+ * @param filePath - the file, or its content
+ * @returns the MIME type, or `undefined` if WhatsApp doesn't take it as audio
+ */
+export const getAudioMimetype = async (filePath: string | Buffer) => {
+	if (typeof filePath !== 'string') {
+		return readAudioMimetype(bufferSource(filePath))
+	}
+
 	const file = await fs.open(filePath, 'r')
 	try {
 		return await readAudioMimetype(await fileSource(file))
@@ -310,6 +385,9 @@ export const getAudioMimetype = async (filePath: string) => {
  * from its headers, without decoding it. A file path is read in place, only the parts that are needed;
  * a stream is buffered, and if it runs past 64 MiB it is not read further and the result is undefined.
  * Returns undefined for other formats & files whose duration can't be read.
+ *
+ * @param buffer - the audio: its bytes, its path or a stream
+ * @returns the seconds, or `undefined`
  */
 export async function getAudioDuration(buffer: Buffer | string | Readable): Promise<number | undefined> {
 	if (Buffer.isBuffer(buffer)) {
@@ -342,7 +420,12 @@ export async function getAudioDuration(buffer: Buffer | string | Readable): Prom
 }
 
 /**
-  referenced from and modifying https://github.com/wppconnect-team/wa-js/blob/main/src/chat/functions/prepareAudioWaveform.ts
+ * Makes the waveform that voice notes show. Needs `audio-decode`.
+ * Based on https://github.com/wppconnect-team/wa-js/blob/main/src/chat/functions/prepareAudioWaveform.ts
+ *
+ * @param buffer - the audio: its bytes, its path or a stream
+ * @param logger - gets a debug message when it fails
+ * @returns 64 values from 0 to 100, or `undefined` if it failed
  */
 export async function getAudioWaveform(buffer: Buffer | string | Readable, logger?: ILogger) {
 	try {
@@ -373,14 +456,21 @@ export async function getAudioWaveform(buffer: Buffer | string | Readable, logge
 		const samples = 64 // Number of samples we want to have in our final data set
 		const blockSize = Math.floor(rawData.length / samples) // the number of samples in each subdivision
 		const filteredData: number[] = []
-		for (let i = 0; i < samples; i++) {
-			const blockStart = blockSize * i // the location of the first sample in the block
-			let sum = 0
-			for (let j = 0; j < blockSize; j++) {
-				sum = sum + Math.abs(rawData[blockStart + j]!) // find the sum of all the samples in the block
+		if (blockSize === 0) {
+			// shorter than the waveform: spread the samples we have across the bars
+			for (let i = 0; i < samples; i++) {
+				filteredData.push(Math.abs(rawData[Math.floor((i * rawData.length) / samples)]!))
 			}
+		} else {
+			for (let i = 0; i < samples; i++) {
+				const blockStart = blockSize * i // the location of the first sample in the block
+				let sum = 0
+				for (let j = 0; j < blockSize; j++) {
+					sum = sum + Math.abs(rawData[blockStart + j]!) // find the sum of all the samples in the block
+				}
 
-			filteredData.push(sum / blockSize) // divide the sum by the block size to get the average
+				filteredData.push(sum / blockSize) // divide the sum by the block size to get the average
+			}
 		}
 
 		// This guarantees that the largest data point will be set to 1, and the rest of the data will scale proportionally.
@@ -396,6 +486,12 @@ export async function getAudioWaveform(buffer: Buffer | string | Readable, logge
 	}
 }
 
+/**
+ * Turns bytes into a stream.
+ *
+ * @param buffer - the bytes
+ * @returns the stream
+ */
 export const toReadable = (buffer: Buffer) => {
 	const readable = new Readable({ read: () => {} })
 	readable.push(buffer)
@@ -403,6 +499,12 @@ export const toReadable = (buffer: Buffer) => {
 	return readable
 }
 
+/**
+ * Reads a stream to the end.
+ *
+ * @param stream - the stream
+ * @returns all of its bytes
+ */
 export const toBuffer = async (stream: Readable) => {
 	const chunks: Buffer[] = []
 	for await (const chunk of stream) {
@@ -413,6 +515,13 @@ export const toBuffer = async (stream: Readable) => {
 	return Buffer.concat(chunks)
 }
 
+/**
+ * Opens a file to send as a stream.
+ *
+ * @param item - its bytes, its path or link, or a stream
+ * @param opts - options for the request. `maxContentLength` isn't checked here
+ * @returns the stream, and where it comes from in `type`
+ */
 export const getStream = async (item: WAMediaUpload, opts?: RequestInit & { maxContentLength?: number }) => {
 	if (Buffer.isBuffer(item)) {
 		return { stream: toReadable(item), type: 'buffer' } as const
@@ -436,7 +545,17 @@ export const getStream = async (item: WAMediaUpload, opts?: RequestInit & { maxC
 	return { stream: createReadStream(item.url), type: 'file' } as const
 }
 
-/** generates a thumbnail for a given media, if required */
+/**
+ * Makes the small image that shows before an image or video is downloaded. Videos need `ffmpeg`, images `sharp` or
+ * `jimp`.
+ *
+ * @param file - the path of the image or video
+ * @param mediaType - which of them it is
+ * @param options - a logger
+ * @returns the JPEG as base64, and the size of the original image as it is seen, so after turning it as its EXIF
+ * orientation says. For a video that failed, without a thumbnail
+ * @throws if the image can't be read
+ */
 export async function generateThumbnail(
 	file: string,
 	mediaType: 'video' | 'image',
@@ -478,11 +597,14 @@ export async function generateThumbnail(
  * Reads the duration & display size of an MP4/MOV video from its `moov` box,
  * without loading the file into memory or needing ffmpeg.
  * Returns undefined if the file is not an MP4/MOV or carries neither value.
+ *
+ * @param filePath - the video, or its content
+ * @returns the seconds, width and height, or `undefined`
  */
-export async function getVideoMetadata(filePath: string) {
-	const file = await fs.open(filePath, 'r')
+export async function getVideoMetadata(filePath: string | Buffer) {
+	const file = typeof filePath === 'string' ? await fs.open(filePath, 'r') : undefined
 	try {
-		const source = await fileSource(file)
+		const source = file ? await fileSource(file) : bufferSource(filePath as Buffer)
 		const budget = newMp4BoxBudget()
 		const moov = (await readMp4Boxes(source, 0, source.size, budget)).find(box => box.type === 'moov')
 		if (!moov) {
@@ -548,7 +670,7 @@ export async function getVideoMetadata(filePath: string) {
 
 		return metadata.seconds || metadata.width ? metadata : undefined
 	} finally {
-		await file.close()
+		await file?.close()
 	}
 }
 
@@ -619,6 +741,14 @@ const getHttpStreamWithNodeHttp = async (
 	}
 }
 
+/**
+ * Downloads a link as a stream.
+ *
+ * @param url - the link
+ * @param options - options for the request. `maxContentLength` isn't checked here
+ * @returns the stream
+ * @throws `Boom` with the status code if the server answers with an error
+ */
 export const getHttpStream = async (
 	url: string | URL,
 	options: RequestInit & {
@@ -683,12 +813,31 @@ type EncryptedStreamOptions = {
 	opts?: RequestInit
 	/** encrypt with this key instead of a new random one, e.g. for a thumbnail that shares its message's key */
 	mediaKey?: Buffer<ArrayBuffer>
+	/** nobody else can change the Buffer in `media`, so no copy of it is needed */
+	isPrivateCopy?: boolean
+	/** the SHA-256 of the file, if it is known already */
+	fileSha256?: Buffer<ArrayBuffer>
 }
 
+/**
+ * Encrypts a file and saves the result to a temporary folder.
+ *
+ * @param media - the file
+ * @param mediaType - the kind of media
+ * @param options - a logger, a media key to use, and whether to keep the original file
+ * @returns the path of the encrypted file, its keys, hashes and size. Delete the file when you are done
+ */
 export const encryptedStream = async (
 	media: WAMediaUpload,
 	mediaType: MediaType,
-	{ logger, saveOriginalFileIfRequired, opts, mediaKey: givenMediaKey }: EncryptedStreamOptions = {}
+	{
+		logger,
+		saveOriginalFileIfRequired,
+		opts,
+		mediaKey: givenMediaKey,
+		isPrivateCopy,
+		fileSha256: knownSha256
+	}: EncryptedStreamOptions = {}
 ) => {
 	const { stream, type } = await getStream(media, opts)
 
@@ -728,7 +877,7 @@ export const encryptedStream = async (
 	let fileLength = 0
 	const aes = Crypto.createCipheriv('aes-256-cbc', cipherKey, iv)
 	const hmac = Crypto.createHmac('sha256', macKey!).update(iv)
-	const sha256Plain = Crypto.createHash('sha256')
+	const sha256Plain = knownSha256 ? undefined : Crypto.createHash('sha256')
 	const sha256Enc = Crypto.createHash('sha256')
 	const streamingSidecarBuilder =
 		mediaType === 'video' || mediaType === 'audio' ? createStreamingSidecar(macKey!, iv) : undefined
@@ -743,15 +892,29 @@ export const encryptedStream = async (
 		await writeTo(encFileWriteStream, buff)
 	}
 
+	// A Buffer comes as one chunk. In slices, a large one doesn't block everything else for as long as its
+	// encryption takes. Other code runs in between and may use the Buffer again, so the slices are of a copy.
+	// That takes no more memory than encrypting it at once, which needs a second Buffer of its size for the result.
+	const ENCRYPT_SLICE_SIZE = 1024 * 1024
+	const ENCRYPT_YIELD_MS = 4
+
+	const encryptSlice = async (slice: Buffer) => {
+		if (originalFileStream) {
+			await writeTo(originalFileStream, slice)
+		}
+
+		sha256Plain?.update(slice)
+		firstFrameSidecarBuilder?.feedPlaintext(slice)
+		scansSidecarBuilder?.feedPlaintext(slice)
+		await onChunk(aes.update(slice))
+	}
+
 	const encryptChunks = async () => {
+		let sliceStart = performance.now()
 		for await (const chunk of stream) {
 			// a caller-supplied Readable can yield strings or other byte views;
 			// counting, hashing, encryption and the parsers all work on bytes
-			const data = Buffer.isBuffer(chunk)
-				? chunk
-				: ArrayBuffer.isView(chunk)
-					? Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
-					: Buffer.from(chunk)
+			const data = chunkToBuffer(chunk)
 			fileLength += data.length
 
 			if (type === 'remote' && (opts as any)?.maxContentLength && fileLength > (opts as any).maxContentLength) {
@@ -760,14 +923,19 @@ export const encryptedStream = async (
 				})
 			}
 
-			if (originalFileStream) {
-				await writeTo(originalFileStream, data)
+			if (data.length <= ENCRYPT_SLICE_SIZE) {
+				await encryptSlice(data)
+			} else {
+				const content = isPrivateCopy ? data : Buffer.from(data)
+				for (let off = 0; off < data.length; off += ENCRYPT_SLICE_SIZE) {
+					const end = Math.min(off + ENCRYPT_SLICE_SIZE, data.length)
+					await encryptSlice(content.subarray(off, end))
+					if (end < data.length && performance.now() - sliceStart >= ENCRYPT_YIELD_MS) {
+						await new Promise<void>(resolve => setImmediate(resolve))
+						sliceStart = performance.now()
+					}
+				}
 			}
-
-			sha256Plain.update(data)
-			firstFrameSidecarBuilder?.feedPlaintext(data)
-			scansSidecarBuilder?.feedPlaintext(data)
-			await onChunk(aes.update(data))
 		}
 	}
 
@@ -781,7 +949,7 @@ export const encryptedStream = async (
 		streamingSidecarBuilder?.update(mac)
 		const streamingSidecar = streamingSidecarBuilder?.finalize()
 
-		const fileSha256 = sha256Plain.digest()
+		const fileSha256 = knownSha256 ?? sha256Plain!.digest()
 		const fileEncSha256 = sha256Enc.digest()
 
 		encFileWriteStream.write(mac)
@@ -815,7 +983,7 @@ export const encryptedStream = async (
 		files.forEach(file => file.destroy())
 		aes.destroy()
 		hmac.destroy()
-		sha256Plain.destroy()
+		sha256Plain?.destroy()
 		sha256Enc.destroy()
 		stream.destroy()
 
@@ -832,6 +1000,7 @@ export const encryptedStream = async (
 	}
 }
 
+/** The server files are downloaded from. */
 export const DEF_MEDIA_HOST = 'mmg.whatsapp.net'
 
 const AES_CHUNK_SIZE = 16
@@ -840,9 +1009,13 @@ const toSmallestChunkSize = (num: number) => {
 	return Math.floor(num / AES_CHUNK_SIZE) * AES_CHUNK_SIZE
 }
 
+/** How to download a file. */
 export type MediaDownloadOptions = {
+	/** The first byte to download. */
 	startByte?: number
+	/** Where to stop. */
 	endByte?: number
+	/** Options for the request. */
 	options?: RequestInit
 	/** Optional Node http/https Agent (e.g. SocksProxyAgent) for downloading media. */
 	agent?: Agent
@@ -857,6 +1030,13 @@ export type MediaDownloadOptions = {
 
 const invalidMediaUrl = (message: string) => new Boom(message, { statusCode: 400 })
 
+/**
+ * Makes the full link of a file.
+ *
+ * @param directPath - `directPath` of the media
+ * @param host - the server
+ * @returns the link
+ */
 export const getUrlFromDirectPath = (directPath: string, host: string = DEF_MEDIA_HOST) => {
 	// directPath comes from the message. It must be a path, or it could change the
 	// host the request goes to (for example "@attacker.example/x" or ".attacker.example/x").
@@ -886,7 +1066,12 @@ export const getUrlFromDirectPath = (directPath: string, host: string = DEF_MEDI
 const PLACEHOLDER_MEDIA_HOST = 'a.whatsapp.net'
 const MEDIA_HOST_DOMAIN = 'whatsapp.net'
 
-/** Whether a host may serve WhatsApp media. Only WhatsApp's own domain is accepted. */
+/**
+ * Tells whether a server belongs to WhatsApp, so files may be downloaded from it.
+ *
+ * @param host - the server's name
+ * @returns whether it is WhatsApp's
+ */
 export const isWhatsAppMediaHost = (host: string) => {
 	const hostname = host.toLowerCase()
 	return hostname !== PLACEHOLDER_MEDIA_HOST && hostname.endsWith(`.${MEDIA_HOST_DOMAIN}`)
@@ -917,6 +1102,16 @@ const parseTrustedMediaUrl = (url: string | null | undefined, trustedHost?: stri
 	}
 }
 
+/**
+ * Downloads and decrypts a file from its keys.
+ *
+ * @param content - the media, for example `imageMessage` of a message
+ * @param type - the kind of media
+ * @param opts - which part to download, and how
+ * @returns the file as a stream
+ * @throws `Boom` if there is no media key or link
+ * @see https://baileys.wiki/messaging/downloading-media
+ */
 export const downloadContentFromMessage = async (
 	{ mediaKey, directPath, url, fileSha256 }: DownloadableMessage,
 	type: MediaType,
@@ -1017,7 +1212,12 @@ const MEDIA_MAC_LENGTH = 10
  * stream errors if it does not match. Decrypted bytes are streamed as they arrive, so
  * a consumer reading the stream must treat its data as untrusted until the stream ends
  * without an error. Range downloads (`startByte`/`endByte`) cannot check the MAC.
- * */
+ *
+ * @param downloadUrl - the link of the encrypted file
+ * @param keys - the keys from {@link getMediaKeys}
+ * @param opts - which part to download, and how
+ * @returns the decrypted file as a stream
+ */
 export const downloadEncryptedContent = async (
 	downloadUrl: string,
 	{ cipherKey, iv, macKey }: MediaDecryptionKeyInfo,
@@ -1043,13 +1243,16 @@ export const downloadEncryptedContent = async (
 	const headers = new Headers(options?.headers)
 	headers.set('Origin', DEFAULT_ORIGIN)
 	if (startChunk || endChunk) {
-		headers.set('Range', `bytes=${startChunk}-${endChunk ?? ''}`)
+		// the MAC follows the last block, and one byte more follows any other: this tells whether the file ends here
+		headers.set('Range', `bytes=${startChunk}-${endChunk ? endChunk + MEDIA_MAC_LENGTH : ''}`)
 	}
 
 	// download the message
 	const fetched = await getMediaStream(downloadUrl, headers, opts)
 
 	let remainingBytes = Buffer.from([])
+	// held back until the end of a download with an `endByte`, as it may contain the padding of the file
+	let lastBlock = Buffer.alloc(0)
 
 	let aes: Crypto.Decipher | undefined
 	// the MAC covers the whole file, so it can only be checked on a full download.
@@ -1103,7 +1306,14 @@ export const downloadEncryptedContent = async (
 			}
 
 			try {
-				pushBytes(aes.update(data), b => this.push(b))
+				let decrypted = aes.update(data)
+				if (endByte) {
+					decrypted = Buffer.concat([lastBlock, decrypted])
+					lastBlock = decrypted.subarray(-AES_CHUNK_SIZE)
+					decrypted = decrypted.subarray(0, -AES_CHUNK_SIZE)
+				}
+
+				pushBytes(decrypted, b => this.push(b))
 				callback()
 			} catch (error: any) {
 				callback(error)
@@ -1126,6 +1336,17 @@ export const downloadEncryptedContent = async (
 					throw new Boom('Media file is empty', { statusCode: 400 })
 				}
 
+				if (lastBlock.length && remainingBytes.length === MEDIA_MAC_LENGTH) {
+					const padding = lastBlock[AES_CHUNK_SIZE - 1]!
+					const isValid = padding >= 1 && padding <= AES_CHUNK_SIZE
+					if (!isValid || lastBlock.subarray(-padding).some(byte => byte !== padding)) {
+						throw new Boom('Media file is truncated or malformed', { statusCode: 400 })
+					}
+
+					lastBlock = lastBlock.subarray(0, -padding)
+				}
+
+				pushBytes(lastBlock, b => this.push(b))
 				pushBytes(aes.final(), b => this.push(b))
 				callback()
 			} catch (error: any) {
@@ -1140,6 +1361,13 @@ export const downloadEncryptedContent = async (
 	return output
 }
 
+/**
+ * Gives the file extension for a message's file.
+ *
+ * @param message - the content
+ * @returns the extension: `'.jpeg'` for locations and products, otherwise the end of the MIME type without a dot,
+ * for example `'mp4'`
+ */
 export function extensionForMediaMessage(message: WAMessageContent) {
 	const getExtension = (mimetype: string) => mimetype.split(';')[0]?.split('/')[1]
 	const type = Object.keys(message)[0] as Exclude<MessageType, 'toJSON'>
@@ -1171,11 +1399,17 @@ type MediaUploadResult = {
 	fbid?: number
 }
 
+/** What {@link uploadWithNodeHttp} uploads, and where. */
 export type UploadParams = {
+	/** Where to upload to. */
 	url: string
+	/** The file. */
 	filePath: string
+	/** The headers of the request. */
 	headers: Record<string, string>
+	/** How long nothing may happen before the upload fails, in milliseconds. 60 seconds by default. */
 	timeoutMs?: number
+	/** The proxy to use. */
 	agent?: Agent
 }
 
@@ -1184,6 +1418,23 @@ export type UploadParams = {
 // host kept sendMessage pending forever and the next host was never tried.
 const DEFAULT_UPLOAD_IDLE_TIMEOUT_MS = 60_000
 
+/** Where a redirect leads. Throws if the address is broken or goes from https to http, which browsers refuse too. */
+const getUploadRedirect = (location: string, from: string) => {
+	const to = new URL(location, from)
+	if (new URL(from).protocol === 'https:' && to.protocol !== 'https:') {
+		throw new Error('Upload redirect is not allowed')
+	}
+
+	return to.toString()
+}
+
+/**
+ * Uploads a file without loading it into memory. Works on Node.js and Bun.
+ *
+ * @param params - the file, and where to upload it
+ * @param redirectCount - how many redirects were already followed
+ * @returns WhatsApp's answer
+ */
 export const uploadWithNodeHttp = async (
 	{ url, filePath, headers, timeoutMs = DEFAULT_UPLOAD_IDLE_TIMEOUT_MS, agent }: UploadParams,
 	redirectCount = 0
@@ -1214,10 +1465,29 @@ export const uploadWithNodeHttp = async (
 				timeout: timeoutMs
 			},
 			res => {
+				// an answer that breaks off has no end
+				res.on('error', reject)
+				res.on('end', () => {
+					// a host can answer before it has the whole file, and then nobody needs the rest. After the last
+					// byte the connection can be used again, but its answer can come before `req.writableFinished` is set
+					const hasSentAll = stream.bytesRead >= fileSize && !stream.readableLength && !req.writableLength
+					if (!hasSentAll) {
+						req.destroy()
+					}
+				})
+
 				// Handle redirects (3xx)
 				if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
 					res.resume() // Consume response to free resources
-					const newUrl = new URL(res.headers.location, url).toString()
+					let newUrl: string
+					try {
+						newUrl = getUploadRedirect(res.headers.location, url)
+					} catch (error) {
+						// nothing catches what this callback throws
+						reject(error)
+						return
+					}
+
 					resolve(
 						uploadWithNodeHttp(
 							{
@@ -1287,8 +1557,11 @@ const uploadWithDispatcher = async (
 		})
 		const { location } = response.headers
 		if (response.status >= 300 && response.status < 400 && typeof location === 'string') {
+			// nobody reads this answer, so nothing else would catch it breaking off
+			response.body.on('error', () => {})
 			response.body.resume()
-			const newUrl = new URL(location, url).toString()
+			body.destroy()
+			const newUrl = getUploadRedirect(location, url)
 			return await uploadWithDispatcher(
 				{
 					url: newUrl,
@@ -1373,6 +1646,13 @@ const NEWSLETTER_MEDIA_PATHS: Partial<Record<MediaType, string>> = {
 // (WAWebMediaGatingUtils.isThumbnailGenerationOnServerEnabledForMediaType), not for gifs or PTVs.
 const NEWSLETTER_SERVER_THUMB_MEDIA_TYPES: ReadonlySet<MediaType> = new Set(['image', 'video'])
 
+/**
+ * Makes the function that uploads files to WhatsApp.
+ *
+ * @param config - the socket's config
+ * @param refreshMediaConn - gets permission to upload, again if asked to
+ * @returns the function
+ */
 export const getWAUploadToServer = (
 	{ customUploadHosts, fetchAgent, logger, options }: SocketConfig,
 	refreshMediaConn: (force: boolean) => Promise<MediaConnInfo>
@@ -1474,7 +1754,12 @@ const getMediaRetryKey = (mediaKey: Uint8Array | string) => {
 }
 
 /**
- * Generate a binary node that will request the phone to re-upload the media & return the newly uploaded URL
+ * Builds the stanza that asks the phone to upload a file again.
+ *
+ * @param key - the message
+ * @param mediaKey - the media key
+ * @param meId - your own JID
+ * @returns the stanza
  */
 export const encryptMediaRetryRequest = (key: WAMessageKey, mediaKey: Uint8Array | string, meId: string) => {
 	const recp: proto.IServerErrorReceipt = { stanzaId: key.id }
@@ -1518,6 +1803,12 @@ export const encryptMediaRetryRequest = (key: WAMessageKey, mediaKey: Uint8Array
 	return req
 }
 
+/**
+ * Reads the phone's answer to a request to upload a file again.
+ *
+ * @param node - the stanza
+ * @returns the message, with the encrypted answer or an error
+ */
 export const decodeMediaRetryNode = (node: BinaryNode) => {
 	const rmrNode = getBinaryNodeChild(node, 'rmr')!
 
@@ -1551,6 +1842,14 @@ export const decodeMediaRetryNode = (node: BinaryNode) => {
 	return event
 }
 
+/**
+ * Decrypts the phone's answer to a request to upload a file again.
+ *
+ * @param media - the encrypted answer
+ * @param mediaKey - the media key
+ * @param msgId - the message's ID
+ * @returns the answer, with the file's new path
+ */
 export const decryptMediaRetryData = (
 	{ ciphertext, iv }: { ciphertext: Uint8Array; iv: Uint8Array },
 	mediaKey: Uint8Array | string,
@@ -1561,6 +1860,12 @@ export const decryptMediaRetryData = (
 	return proto.MediaRetryNotification.decode(plaintext)
 }
 
+/**
+ * Turns the phone's result code into an HTTP status code.
+ *
+ * @param code - the result
+ * @returns the status code
+ */
 export const getStatusCodeForMediaRetry = (code: number) =>
 	// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the cast is required at runtime; eslint disagrees with tsc here
 	MEDIA_RETRY_STATUS_MAP[code as proto.MediaRetryNotification.ResultType]

@@ -11,7 +11,7 @@ use wasm_bindgen::prelude::*;
 
 /// A cryptographic key pair containing public and private keys
 #[derive(Debug, Clone, Serialize, Deserialize, Tsify)]
-#[tsify(into_wasm_abi, from_wasm_abi)]
+#[tsify(into_wasm_abi)]
 #[serde(rename_all = "camelCase")]
 pub struct KeyPair {
     #[tsify(type = "Uint8Array")]

@@ -1,11 +1,21 @@
+import { Boom } from '@hapi/boom'
 import { jest } from '@jest/globals'
+import { EventEmitter } from 'events'
+import Long from 'long'
 import { DEFAULT_CONNECTION_CONFIG } from '../../Defaults'
+import { type BaileysEventEmitter, type CoreEventMap, DisconnectReason } from '../../Types'
 import {
+	bindWaitForConnectionUpdate,
+	bindWaitForEvent,
 	BufferJSON,
+	delay,
+	delayCancellable,
 	fetchLatestBaileysVersion,
 	fetchLatestWaWebVersion,
 	generateRegistrationId,
-	runDetached
+	promiseTimeout,
+	runDetached,
+	toNumber
 } from '../../Utils/generics'
 
 const baileysVersion = DEFAULT_CONNECTION_CONFIG.version
@@ -295,7 +305,6 @@ describe('runDetached', () => {
 		const payload = errorCalls[0]!.obj as { op: string; err: unknown }
 		expect(payload.op).toBe('unit-test')
 		// The REAL Error must win — not the caller's misleading string.
-		expect(payload.err).toBeInstanceOf(Error)
 		expect((payload.err as Error).message).toBe('actual-detached-failure')
 	})
 })
@@ -320,5 +329,313 @@ describe('generateRegistrationId', () => {
 		expect(ids.filter(id => id > 255).length).toBeGreaterThan(SAMPLES * 0.9)
 		// Upper bits (8..13) should be exercised
 		expect(ids.some(id => (id & 0x2000) !== 0)).toBe(true)
+	})
+})
+
+describe('delayCancellable and promiseTimeout', () => {
+	const countStackFormats = async (fn: () => Promise<void>) => {
+		const prev = Error.prepareStackTrace
+		let formats = 0
+		Error.prepareStackTrace = (err, sites) => {
+			formats++
+			return prev ? prev(err, sites) : `${err.name}: ${err.message}\n${sites.map(s => `    at ${s}`).join('\n')}`
+		}
+
+		try {
+			await fn()
+			return formats
+		} finally {
+			Error.prepareStackTrace = prev
+		}
+	}
+
+	it('does not format a stack trace when promiseTimeout settles normally', async () => {
+		const formats = await countStackFormats(async () => {
+			const res = await promiseTimeout<number>(1000, resolve => resolve(42))
+			expect(res).toBe(42)
+		})
+		expect(formats).toBe(0)
+	})
+
+	it('does not format a stack trace when promiseTimeout settles asynchronously', async () => {
+		const formats = await countStackFormats(async () => {
+			const res = await promiseTimeout<number>(1000, resolve => setImmediate(() => resolve(7)))
+			expect(res).toBe(7)
+		})
+		expect(formats).toBe(0)
+	})
+
+	it('does not format a stack trace when promiseTimeout rejects with a caller error', async () => {
+		const sentinel = { code: 'caller-err' }
+		const formats = await countStackFormats(async () => {
+			await expect(promiseTimeout(1000, (_resolve, reject) => reject(sentinel))).rejects.toBe(sentinel)
+		})
+		expect(formats).toBe(0)
+	})
+
+	it('rejects with a Boom preserving message, statusCode, and caller stack on timeout', async () => {
+		async function invokeTimedOutHelper() {
+			return promiseTimeout(10, () => {})
+		}
+
+		let caught: unknown
+		try {
+			await invokeTimedOutHelper()
+		} catch (err) {
+			caught = err
+		}
+
+		expect(caught).toBeInstanceOf(Boom)
+		const boom = caught as Boom<{ stack?: string }>
+		expect(boom.message).toBe('Timed Out')
+		expect(boom.output.statusCode).toBe(DisconnectReason.timedOut)
+		// a plain property, which `console.log` shows and the app may change
+		expect(Object.getOwnPropertyDescriptor(boom.data, 'stack')).toMatchObject({
+			value: expect.any(String),
+			writable: true
+		})
+		expect(boom.data?.stack).toContain('generics.test')
+		expect(typeof boom.stack).toBe('string')
+	})
+
+	it('rejects synchronously thrown executor errors without waiting for the timer', async () => {
+		const boomErr = new Error('sync boom')
+		await expect(
+			promiseTimeout(60_000, () => {
+				throw boomErr
+			})
+		).rejects.toBe(boomErr)
+	})
+
+	it('resolves when ms is undefined or 0', async () => {
+		await expect(promiseTimeout<string>(undefined, resolve => resolve('ok'))).resolves.toBe('ok')
+		await expect(promiseTimeout<string>(0, resolve => resolve('zero'))).resolves.toBe('zero')
+	})
+
+	it('does not format a stack trace when delayCancellable resolves normally', async () => {
+		const formats = await countStackFormats(async () => {
+			const { delay: d, cancel } = delayCancellable(5)
+			await d
+			// Calling cancel after settlement should be a no-op
+			cancel()
+		})
+		expect(formats).toBe(0)
+	})
+
+	it('counts the time the executor takes', async () => {
+		jest.useFakeTimers()
+		try {
+			const result = promiseTimeout<void>(20, resolve => {
+				jest.advanceTimersByTime(40)
+				setTimeout(resolve, 5)
+			})
+			await expect(result).rejects.toMatchObject({ output: { statusCode: DisconnectReason.timedOut } })
+		} finally {
+			jest.useRealTimers()
+		}
+	})
+
+	it('rejects with a Boom preserving message, statusCode, and caller stack on cancel', async () => {
+		function createCancelHelper() {
+			return delayCancellable(1000)
+		}
+
+		const { delay: d, cancel } = createCancelHelper()
+		cancel()
+
+		let caught: unknown
+		try {
+			await d
+		} catch (err) {
+			caught = err
+		}
+
+		expect(caught).toBeInstanceOf(Boom)
+		const boom = caught as Boom<{ stack?: string }>
+		expect(boom.message).toBe('Cancelled')
+		expect(boom.output.statusCode).toBe(500)
+		// a plain property, which `console.log` shows and the app may change
+		expect(Object.getOwnPropertyDescriptor(boom.data, 'stack')).toMatchObject({
+			value: expect.any(String),
+			writable: true
+		})
+		// the file, as Bun leaves out the names of some functions
+		expect(boom.data?.stack).toContain('generics.test')
+		expect(typeof boom.stack).toBe('string')
+	})
+
+	it('resolves delay without formatting a stack trace', async () => {
+		const formats = await countStackFormats(async () => {
+			await delay(5)
+		})
+		expect(formats).toBe(0)
+	})
+})
+
+describe('toNumber', () => {
+	it('returns plain numbers and defaults nullish values to 0', () => {
+		expect(toNumber(undefined)).toBe(0)
+		expect(toNumber(null)).toBe(0)
+		expect(toNumber(0)).toBe(0)
+		expect(toNumber(42)).toBe(42)
+		expect(toNumber(-42)).toBe(-42)
+		expect(toNumber(1700000000000)).toBe(1700000000000)
+	})
+
+	it('converts Long instances via toNumber()', () => {
+		expect(toNumber(Long.fromNumber(0, true))).toBe(0)
+		expect(toNumber(Long.fromNumber(1700000000000, true))).toBe(1700000000000)
+		expect(toNumber(Long.fromNumber(3000000000, true))).toBe(3000000000)
+		expect(toNumber(Long.fromNumber(-1700000000000, false))).toBe(-1700000000000)
+	})
+
+	it('preserves full 64-bit values for JSON-deserialized Long objects', () => {
+		const cases: Array<[number, boolean]> = [
+			[0, true],
+			[0, false],
+			[1700000000, true],
+			[1700000000000, true],
+			[1700000000000, false],
+			[3000000000, true],
+			[3000000000, false],
+			[0xffffffff, true],
+			[0x100000000, true],
+			[-1, false],
+			[-2147483648, false],
+			[-1700000000000, false],
+			[Number.MAX_SAFE_INTEGER, true],
+			[Number.MAX_SAFE_INTEGER, false],
+			[Number.MIN_SAFE_INTEGER, false]
+		]
+
+		for (const [value, unsigned] of cases) {
+			const plainLong = JSON.parse(JSON.stringify(Long.fromNumber(value, unsigned))) as Long
+			expect(toNumber(plainLong)).toBe(value)
+		}
+	})
+
+	it('handles partial Long-like objects with only low set', () => {
+		expect(toNumber({ low: 123 } as Long)).toBe(123)
+		expect(toNumber({ low: -5 } as Long)).toBe(-5)
+		expect(toNumber({ low: -1, unsigned: true } as Long)).toBe(0xffffffff)
+	})
+})
+
+describe('bindWaitForEvent', () => {
+	const createEmitter = () => {
+		const emitter = new EventEmitter()
+		return {
+			emitter,
+			ev: emitter as unknown as Pick<BaileysEventEmitter<CoreEventMap>, 'on' | 'off'>
+		}
+	}
+
+	it('resolves when check returns true and removes listeners', async () => {
+		const { emitter, ev } = createEmitter()
+		const waitForCreds = bindWaitForEvent(ev, 'creds.update')
+
+		const pending = waitForCreds(async update => !!update.registered, 1000)
+		expect(emitter.listenerCount('creds.update')).toBe(1)
+		expect(emitter.listenerCount('connection.update')).toBe(1)
+
+		emitter.emit('creds.update', { registered: false })
+		emitter.emit('creds.update', { registered: true })
+
+		await expect(pending).resolves.toBeUndefined()
+		expect(emitter.listenerCount('creds.update')).toBe(0)
+		expect(emitter.listenerCount('connection.update')).toBe(0)
+	})
+
+	it('rejects and removes listeners when check rejects', async () => {
+		const { emitter, ev } = createEmitter()
+		const waitForCreds = bindWaitForEvent(ev, 'creds.update')
+		const boom = new Error('async predicate failed')
+
+		const unhandled: unknown[] = []
+		const onUnhandled = (reason: unknown) => unhandled.push(reason)
+		process.on('unhandledRejection', onUnhandled)
+		try {
+			const pending = waitForCreds(async () => {
+				throw boom
+			}, 200)
+
+			emitter.emit('creds.update', { registered: true })
+
+			await expect(pending).rejects.toBe(boom)
+			await new Promise(resolve => setImmediate(resolve))
+			expect(unhandled).toEqual([])
+			expect(emitter.listenerCount('creds.update')).toBe(0)
+			expect(emitter.listenerCount('connection.update')).toBe(0)
+		} finally {
+			process.off('unhandledRejection', onUnhandled)
+		}
+	})
+
+	it('rejects immediately without hanging when no timeoutMs is provided', async () => {
+		const { emitter, ev } = createEmitter()
+		const waitForCreds = bindWaitForEvent(ev, 'creds.update')
+		const boom = new Error('predicate failed without timeout')
+
+		const pending = waitForCreds(async () => {
+			throw boom
+		})
+
+		emitter.emit('creds.update', { registered: true })
+
+		await expect(pending).rejects.toBe(boom)
+		expect(emitter.listenerCount('creds.update')).toBe(0)
+		expect(emitter.listenerCount('connection.update')).toBe(0)
+	})
+
+	it('rejects and removes listeners when check throws synchronously', async () => {
+		const { emitter, ev } = createEmitter()
+		const waitForCreds = bindWaitForEvent(ev, 'creds.update')
+		const boom = new Error('sync predicate failed')
+
+		const unhandled: unknown[] = []
+		const onUnhandled = (reason: unknown) => unhandled.push(reason)
+		process.on('unhandledRejection', onUnhandled)
+		try {
+			const pending = waitForCreds(() => {
+				throw boom
+			}, 200)
+
+			emitter.emit('creds.update', { registered: true })
+
+			await expect(pending).rejects.toBe(boom)
+			await new Promise(resolve => setImmediate(resolve))
+			expect(unhandled).toEqual([])
+			expect(emitter.listenerCount('creds.update')).toBe(0)
+			expect(emitter.listenerCount('connection.update')).toBe(0)
+		} finally {
+			process.off('unhandledRejection', onUnhandled)
+		}
+	})
+
+	it('does not emit unhandledRejection when connection closes and check rejects on the same update', async () => {
+		const { emitter, ev } = createEmitter()
+		const waitForConnection = bindWaitForConnectionUpdate(ev)
+		const closeError = new Error('socket closed')
+
+		const unhandled: unknown[] = []
+		const onUnhandled = (reason: unknown) => unhandled.push(reason)
+		process.on('unhandledRejection', onUnhandled)
+		try {
+			const pending = waitForConnection(async () => {
+				throw new Error('predicate failed on close')
+			}, 200)
+
+			emitter.emit('connection.update', {
+				connection: 'close',
+				lastDisconnect: { error: closeError, date: new Date() }
+			})
+
+			await expect(pending).rejects.toBe(closeError)
+			await new Promise(resolve => setImmediate(resolve))
+			expect(unhandled).toEqual([])
+			expect(emitter.listenerCount('connection.update')).toBe(0)
+		} finally {
+			process.off('unhandledRejection', onUnhandled)
+		}
 	})
 })

@@ -1,5 +1,6 @@
 import { doubleByteTokens, singleByteTokens } from 'protococktail/binary'
 
+/** The bytes that tell what comes next in the binary format. */
 export const TAGS = {
 	LIST_EMPTY: 0,
 	DICTIONARY_0: 236,
@@ -29,6 +30,7 @@ export const DOUBLE_BYTE_TOKENS = doubleByteTokens
 /** Index 0 is the empty list tag, so token `i` of the dictionary is byte `i + 1`. */
 export const SINGLE_BYTE_TOKENS: string[] = ['', ...singleByteTokens]
 
+/** Where each common word is in the tables, so it can be written as one or two bytes. */
 export const TOKEN_MAP: { [token: string]: { dict?: number; index: number } } = Object.create(null)
 
 for (const [i, SINGLE_BYTE_TOKEN] of SINGLE_BYTE_TOKENS.entries()) {

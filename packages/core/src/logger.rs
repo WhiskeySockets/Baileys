@@ -22,23 +22,24 @@ extern "C" {
     #[derive(Clone)]
     pub type JsLogger;
 
-    #[wasm_bindgen(structural, method, getter, js_name = level)]
-    fn js_level(this: &JsLogger) -> String;
+    // All of these can throw, and a failed log call must never stop the work it is about.
+    #[wasm_bindgen(structural, method, getter, catch, js_name = level)]
+    fn js_level(this: &JsLogger) -> Result<JsValue, JsValue>;
 
-    #[wasm_bindgen(structural, method, js_name = trace)]
-    fn js_trace(this: &JsLogger, obj: &Object, msg: Option<&str>);
+    #[wasm_bindgen(structural, method, catch, js_name = trace)]
+    fn js_trace(this: &JsLogger, obj: &Object, msg: Option<&str>) -> Result<(), JsValue>;
 
-    #[wasm_bindgen(structural, method, js_name = debug)]
-    fn js_debug(this: &JsLogger, obj: &Object, msg: Option<&str>);
+    #[wasm_bindgen(structural, method, catch, js_name = debug)]
+    fn js_debug(this: &JsLogger, obj: &Object, msg: Option<&str>) -> Result<(), JsValue>;
 
-    #[wasm_bindgen(structural, method, js_name = info)]
-    fn js_info(this: &JsLogger, obj: &Object, msg: Option<&str>);
+    #[wasm_bindgen(structural, method, catch, js_name = info)]
+    fn js_info(this: &JsLogger, obj: &Object, msg: Option<&str>) -> Result<(), JsValue>;
 
-    #[wasm_bindgen(structural, method, js_name = warn)]
-    fn js_warn(this: &JsLogger, obj: &Object, msg: Option<&str>);
+    #[wasm_bindgen(structural, method, catch, js_name = warn)]
+    fn js_warn(this: &JsLogger, obj: &Object, msg: Option<&str>) -> Result<(), JsValue>;
 
-    #[wasm_bindgen(structural, method, js_name = error)]
-    fn js_error(this: &JsLogger, obj: &Object, msg: Option<&str>);
+    #[wasm_bindgen(structural, method, catch, js_name = error)]
+    fn js_error(this: &JsLogger, obj: &Object, msg: Option<&str>) -> Result<(), JsValue>;
 }
 
 thread_local! {
@@ -67,7 +68,13 @@ impl BridgeLogger {
             logger
                 .borrow()
                 .as_ref()
-                .map(|js_logger| parse_level_filter(&js_logger.js_level()))
+                .map(|js_logger| {
+                    let level = js_logger.js_level().unwrap_or_default();
+                    let level = level
+                        .as_string()
+                        .or_else(|| level.as_f64().map(|number| number.to_string()));
+                    parse_level_filter(&level.unwrap_or_default())
+                })
                 .unwrap_or(LevelFilter::Off)
         })
     }
@@ -95,13 +102,13 @@ impl Log for BridgeLogger {
 
                 let msg = record.args().to_string();
 
-                match record.level() {
+                let _ = match record.level() {
                     Level::Trace => js_logger.js_trace(&obj, Some(&msg)),
                     Level::Debug => js_logger.js_debug(&obj, Some(&msg)),
                     Level::Info => js_logger.js_info(&obj, Some(&msg)),
                     Level::Warn => js_logger.js_warn(&obj, Some(&msg)),
                     Level::Error => js_logger.js_error(&obj, Some(&msg)),
-                }
+                };
             }
         });
     }

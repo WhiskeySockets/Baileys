@@ -8,7 +8,9 @@ import type {
 	ListOptions,
 	ListSection,
 	NativeFlowButton,
+	NativeFlowOptions,
 	NativeFlowResponseOptions,
+	PaymentButton,
 	ReplyButton,
 	ReplyButtonsOptions,
 	TemplateButton,
@@ -18,7 +20,10 @@ import type {
 	WAMessageContent
 } from '../Types'
 import { type BinaryNode, jidDecode } from '../WABinary'
+import { buildFormNativeFlow, FORM_NATIVE_FLOW, parseFormAnswers } from './form-message'
+import { getFutureProofMessage } from './future-proof-message'
 import type { ILogger } from './logger'
+import { buildPaymentButton } from './payment-buttons'
 
 /**
  * Native flow name for a button name, as WA Web maps it
@@ -62,7 +67,7 @@ const COPY_NATIVE_FLOW = 'cta_copy'
 const MAX_QUICK_REPLY_BUTTONS = 10
 const MAX_CTA_BUTTONS = 3
 
-/** Uploads one media item and returns the message content holding it */
+/** Uploads one media item and returns the message content holding it. */
 export type InteractiveMediaPreparer = (
 	media:
 		| { image: WAMediaUpload }
@@ -70,7 +75,12 @@ export type InteractiveMediaPreparer = (
 		| { document: WAMediaUpload; mimetype: string; fileName?: string }
 ) => Promise<WAMessageContent>
 
-/** Builds the proto of one native flow button */
+/**
+ * Builds one button.
+ *
+ * @param button - the button
+ * @returns the button in WhatsApp's format
+ */
 export const buildNativeFlowButton = (
 	button: NativeFlowButton
 ): proto.Message.InteractiveMessage.NativeFlowMessage.INativeFlowButton => {
@@ -90,7 +100,8 @@ export const buildNativeFlowButton = (
 				buttonParamsJson: JSON.stringify({
 					display_text: button.text,
 					url: button.url,
-					...(button.merchantUrl ? { merchant_url: button.merchantUrl } : {})
+					...(button.merchantUrl ? { merchant_url: button.merchantUrl } : {}),
+					...(button.webview ? { webview_interaction: true } : {})
 				})
 			}
 		case 'cta_call':
@@ -129,6 +140,15 @@ export const buildNativeFlowButton = (
 				name: 'send_location',
 				buttonParamsJson: JSON.stringify(button.text ? { display_text: button.text } : {})
 			}
+		case 'pix_key':
+		case 'review_and_pay':
+		case 'order_status':
+		case 'payment_request':
+		case 'payment_reminder': {
+			const { name, params } = buildPaymentButton(button)
+			return { name, buttonParamsJson: JSON.stringify(params) }
+		}
+
 		default:
 			throw new Boom(
 				`Unknown native flow button type "${(button as { type: string }).type}"; use list for a menu, or pass { name, params } for another flow`,
@@ -184,6 +204,56 @@ const nativeFlowButtonsBreakGrouping = (
 			(flow !== undefined && !GROUPABLE_NATIVE_FLOWS.has(flow)) || (button.name === 'quick_reply') !== firstIsQuickReply
 		)
 	})
+}
+
+/** The shape a caller chose for the name of the flow in the `<biz>` node */
+type NamedBizMode = 'merchant' | 'interactive'
+
+/** Kept beside the message, so the choice also applies when a retry sends the same message again */
+const bizModes = new WeakMap<proto.Message.IInteractiveMessage, NamedBizMode | 'compat'>()
+
+/**
+ * Flows that go out under their own name unless the caller chose a `bizMode`: forms, and the payment flows
+ * Android drops without a notice under the name `mixed`. `payment_request` and `order_status` are fine as `mixed`.
+ */
+const NAMED_FLOWS: ReadonlySet<string> = new Set([
+	FORM_NATIVE_FLOW,
+	'order_details',
+	'payment_info',
+	'payment_reminder',
+	'payment_status',
+	'payment_method'
+])
+
+const firstNativeFlow = (message: proto.Message.IInteractiveMessage) =>
+	knownNativeFlow(message.nativeFlowMessage?.buttons?.[0]?.name)
+
+/** The caller's choice, or else what the first button needs. It depends on the message only, so retries agree. */
+const getBizMode = (message: proto.Message.IInteractiveMessage): NamedBizMode | 'compat' =>
+	bizModes.get(message) ?? (NAMED_FLOWS.has(firstNativeFlow(message) ?? '') ? 'interactive' : 'compat')
+
+/** Interactive messages whose caller opted out of automatic per-device `cta_copy` patching */
+const noHybridInteractivePatch = new WeakSet<proto.Message.IInteractiveMessage>()
+
+/**
+ * An explicitly named flow takes its name from the first button only, as in
+ * WAWebE2EProtoUtils.getBizNativeFlowName. A name that can't be derived is an error, never a placeholder.
+ */
+const assertNamedBizFlow = (
+	mode: NamedBizMode,
+	buttons: proto.Message.InteractiveMessage.NativeFlowMessage.INativeFlowButton[]
+) => {
+	if (!knownNativeFlow(buttons[0]?.name)) {
+		throw new Boom(`bizMode "${mode}" needs a first button with a known flow, for example review_and_pay`, {
+			statusCode: 400
+		})
+	}
+
+	if (nativeFlowButtonsBreakGrouping(buttons)) {
+		throw new Boom(`bizMode "${mode}" needs buttons that WhatsApp shows together; "${buttons[0]!.name}" comes first`, {
+			statusCode: 400
+		})
+	}
 }
 
 const checkNativeFlowButtonGrouping = (
@@ -266,14 +336,24 @@ const mergeLimitedTimeOfferParams = (
 	return JSON.stringify({ ...baseParams, limited_time_offer: offerPayload })
 }
 
-/** Builds an `interactiveMessage` the way WA Web expects to render it */
+/**
+ * Builds an interactive message the way WhatsApp Web expects it.
+ *
+ * @param options - what you would pass as `interactive` to `sendMessage()`
+ * @param prepareMedia - uploads a file
+ * @param logger - gets warnings
+ * @returns the message
+ * @throws `Boom` 400 if there isn't exactly one of `nativeFlow`, `form` and `carousel`, or a button or the form is invalid
+ */
 export const buildInteractiveMessage = async (
 	options: InteractiveMessageOptions,
 	prepareMedia: InteractiveMediaPreparer,
 	logger?: ILogger
 ): Promise<proto.Message.IInteractiveMessage> => {
-	if (!!options.nativeFlow === !!options.carousel) {
-		throw new Boom('Set exactly one of interactive.nativeFlow or interactive.carousel', { statusCode: 400 })
+	if ([options.nativeFlow, options.form, options.carousel].filter(Boolean).length !== 1) {
+		throw new Boom('Set exactly one of interactive.nativeFlow, interactive.form or interactive.carousel', {
+			statusCode: 400
+		})
 	}
 
 	const message: proto.Message.IInteractiveMessage = {}
@@ -291,7 +371,17 @@ export const buildInteractiveMessage = async (
 
 	if (options.nativeFlow) {
 		const buttons = options.nativeFlow.buttons.map(buildNativeFlowButton)
-		checkNativeFlowButtonGrouping(buttons, logger)
+		const { bizMode } = options.nativeFlow
+		if (bizMode) {
+			bizModes.set(message, bizMode)
+		}
+
+		if (bizMode && bizMode !== 'compat') {
+			assertNamedBizFlow(bizMode, buttons)
+		} else {
+			checkNativeFlowButtonGrouping(buttons, logger)
+		}
+
 		message.nativeFlowMessage = {
 			buttons,
 			messageParamsJson: mergeLimitedTimeOfferParams(
@@ -301,6 +391,8 @@ export const buildInteractiveMessage = async (
 			// WA Web shows a placeholder unless messageVersion is set and <= 1
 			messageVersion: options.nativeFlow.messageVersion ?? 1
 		}
+	} else if (options.form) {
+		message.nativeFlowMessage = buildFormNativeFlow(options.form)
 	} else if (options.carousel) {
 		const { cards } = options.carousel
 		if (!cards.length) {
@@ -374,9 +466,6 @@ const buildHeaderMedia = async (
 
 	return undefined
 }
-
-/** Interactive messages whose caller opted out of automatic per-device `cta_copy` patching */
-const noHybridInteractivePatch = new WeakSet<proto.Message.IInteractiveMessage>()
 
 /** Whether an interactive native flow message carries a `cta_copy` button (carousels are excluded) */
 const hasCopyButton = (message: proto.Message.IInteractiveMessage | null | undefined): boolean =>
@@ -664,6 +753,14 @@ const toLinkedDeviceOfferMessage = (
 	return undefined
 }
 
+/**
+ * Changes an interactive message so that the device it goes to can show its buttons. Phones and linked devices
+ * need different forms of copy buttons and offers.
+ *
+ * @param message - the content
+ * @param recipientJid - the device
+ * @returns the changed content, or the same object if nothing has to change
+ */
 export const patchInteractiveMessageForDevice = (message: proto.IMessage, recipientJid: string): proto.IMessage => {
 	if (message.deviceSentMessage?.message) {
 		const patchedInner = patchInteractiveMessageForDevice(message.deviceSentMessage.message, recipientJid)
@@ -685,12 +782,19 @@ export const patchInteractiveMessageForDevice = (message: proto.IMessage, recipi
 		return message
 	}
 
+	const named = getBizMode(interactive) !== 'compat'
+	if (named && bizModes.has(interactive)) {
+		return message
+	}
+
+	// only adds a button at the end or text, so the first button still names the flow
 	if ((jidDecode(recipientJid)?.device ?? 0) > 0) {
 		const forLinked = toLinkedDeviceOfferMessage(interactive)
 		return forLinked ? { ...message, interactiveMessage: forLinked } : message
 	}
 
-	if (!hasCopyButton(interactive)) {
+	// the patch for phones moves or drops a copy button, which could change the first button
+	if (named || !hasCopyButton(interactive)) {
 		return message
 	}
 
@@ -715,6 +819,12 @@ export const patchInteractiveMessageForDevice = (message: proto.IMessage, recipi
  * With the default `copyButtonFormat: 'auto'`, this returns `{ interactiveMessage }` and 1:1 sends apply
  * {@link patchInteractiveMessageForDevice} per device. Explicit `'offer'`, `'wrapped'` and `'interactive'`
  * modes send one uniform payload to every device instead.
+ *
+ * @param options - what you would pass as `interactive` to `sendMessage()`
+ * @param prepareMedia - uploads a file
+ * @param logger - gets warnings
+ * @returns the message content
+ * @throws `Boom` 400 if the options are invalid, or a named `bizMode` meets a copy button that becomes an offer card
  */
 export const buildInteractiveContent = async (
 	options: InteractiveMessageOptions,
@@ -733,6 +843,25 @@ export const buildInteractiveContent = async (
 		if (format === 'offer') {
 			const asOffer = toCopyOfferMessage(interactiveMessage)
 			if (asOffer) {
+				const bizMode = bizModes.get(interactiveMessage)
+				// the offer card takes the copy button out, so it can't be the button that names the flow
+				if (
+					bizMode &&
+					bizMode !== 'compat' &&
+					interactiveMessage.nativeFlowMessage?.buttons?.[0]?.name === COPY_NATIVE_FLOW
+				) {
+					throw new Boom(
+						`bizMode "${bizMode}" can't name a copy button that copyButtonFormat "offer" turns into a card`,
+						{
+							statusCode: 400
+						}
+					)
+				}
+
+				if (bizMode) {
+					bizModes.set(asOffer, bizMode)
+				}
+
 				noHybridInteractivePatch.add(asOffer)
 				return { interactiveMessage: asOffer }
 			}
@@ -759,7 +888,7 @@ export const buildInteractiveContent = async (
 }
 
 /** Native flow button for a reply button: a quick reply, or the native flow the proto button names */
-const replyButtonToNativeFlow = (button: ReplyButton): NativeFlowButton => {
+const replyButtonToNativeFlow = (button: ReplyButton): Exclude<NativeFlowButton, PaymentButton> => {
 	if ('text' in button && 'id' in button) {
 		return { type: 'quick_reply', id: button.id, text: button.text }
 	}
@@ -771,8 +900,18 @@ const replyButtonToNativeFlow = (button: ReplyButton): NativeFlowButton => {
 	return { type: 'quick_reply', id: button.buttonId ?? '', text: button.buttonText?.displayText ?? '' }
 }
 
-/** Reply buttons as an interactive message with native flow quick replies, the one form every client renders */
-export const replyButtonsToInteractive = (options: ReplyButtonsOptions): InteractiveMessageOptions => {
+/**
+ * Turns reply buttons into an interactive message with quick replies, which every app can show.
+ *
+ * @param options - the reply buttons
+ * @returns the options for {@link buildInteractiveMessage}
+ * @throws `Boom` 400 if there are no buttons
+ */
+export const replyButtonsToInteractive = (
+	options: ReplyButtonsOptions
+): Omit<InteractiveMessageOptions, 'nativeFlow' | 'carousel'> & {
+	nativeFlow: Omit<NativeFlowOptions, 'buttons'> & { buttons: Exclude<NativeFlowButton, PaymentButton>[] }
+} => {
 	if (!options.buttons.length) {
 		throw new Boom('buttons must not be empty', { statusCode: 400 })
 	}
@@ -789,8 +928,13 @@ const BUTTONS_MESSAGE_RETIRED =
 	'buttonsMessage is no longer sent; use replyButtons or interactive (native flow) instead'
 
 /**
- * @deprecated Baileys no longer builds a raw `buttonsMessage` for reply buttons. Always throws.
- * Send `replyButtons`, which goes out as native flow quick replies ({@link replyButtonsToInteractive}).
+ * Built the old kind of reply buttons.
+ *
+ * @param options - the reply buttons
+ * @param prepareMedia - uploads a file
+ * @returns nothing: it always throws
+ * @throws `Boom` 400, always
+ * @deprecated WhatsApp no longer shows them. Send `replyButtons` instead, see {@link replyButtonsToInteractive}.
  */
 export const buildButtonsMessage: (
 	options: ReplyButtonsOptions,
@@ -800,13 +944,25 @@ export const buildButtonsMessage: (
 }
 
 /**
- * @deprecated Baileys no longer builds a raw `buttonsMessage`. Always throws. Send `replyButtons` instead.
+ * Built the buttons of the old kind of reply buttons.
+ *
+ * @param buttons - the buttons
+ * @returns nothing: it always throws
+ * @throws `Boom` 400, always
+ * @deprecated WhatsApp no longer shows them. Send `replyButtons` instead.
  */
 export const buildReplyButtons: (buttons: ReplyButton[]) => proto.Message.ButtonsMessage.IButton[] = () => {
 	throw new Boom(BUTTONS_MESSAGE_RETIRED, { statusCode: 400 })
 }
 
-/** Builds a `templateMessage` with a hydrated four-row template */
+/**
+ * Builds a template message.
+ *
+ * @param options - the text, header and buttons
+ * @param prepareMedia - uploads a file
+ * @returns the message
+ * @throws `Boom` 400 if there are no buttons
+ */
 export const buildTemplateMessage = async (
 	options: TemplateOptions,
 	prepareMedia: InteractiveMediaPreparer
@@ -828,7 +984,13 @@ export const buildTemplateMessage = async (
 	return { hydratedTemplate: template, hydratedFourRowTemplate: template, templateId: options.templateId }
 }
 
-/** Builds a single-select `listMessage` */
+/**
+ * Builds a list where people pick one row.
+ *
+ * @param options - the text and the rows
+ * @returns the message
+ * @throws `Boom` 400 if there are no rows
+ */
 export const buildListMessage = (options: ListOptions): proto.Message.IListMessage => ({
 	title: options.title,
 	description: options.body,
@@ -838,7 +1000,13 @@ export const buildListMessage = (options: ListOptions): proto.Message.IListMessa
 	sections: buildListSections(options.sections)
 })
 
-/** Builds `hydratedButtons` from template buttons */
+/**
+ * Builds the buttons of a template.
+ *
+ * @param buttons - the buttons
+ * @returns the buttons in WhatsApp's format
+ * @throws `Boom` 400 if there are none
+ */
 export const buildTemplateButtons = (buttons: TemplateButton[]): proto.IHydratedTemplateButton[] => {
 	if (!buttons.length) {
 		throw new Boom('templateButtons must not be empty', { statusCode: 400 })
@@ -860,7 +1028,13 @@ export const buildTemplateButtons = (buttons: TemplateButton[]): proto.IHydrated
 	})
 }
 
-/** Builds `listMessage.sections` from list sections */
+/**
+ * Builds the sections of a list.
+ *
+ * @param sections - the sections
+ * @returns the sections in WhatsApp's format
+ * @throws `Boom` 400 if none has a row
+ */
 export const buildListSections = (sections: ListSection[]): proto.Message.ListMessage.ISection[] => {
 	if (!sections.some(section => section.rows.length)) {
 		throw new Boom('A list needs at least one row', { statusCode: 400 })
@@ -876,7 +1050,12 @@ export const buildListSections = (sections: ListSection[]): proto.Message.ListMe
 	}))
 }
 
-/** Builds an `interactiveResponseMessage` answering a native flow */
+/**
+ * Builds the answer to a button.
+ *
+ * @param options - the button's flow and your answer
+ * @returns the message
+ */
 export const buildNativeFlowResponse = (
 	options: NativeFlowResponseOptions
 ): proto.Message.IInteractiveResponseMessage => ({
@@ -895,9 +1074,12 @@ const knownNativeFlow = (name: string | null | undefined) =>
 		: undefined
 
 /**
- * Native flow name for the `<biz>` node: always `mixed` for an interactive message. WA Web accepts
+ * The general native flow name for the `<biz>` node: `mixed` for an interactive message. WA Web accepts
  * `mixed` for any button set (WAWebE2EProtoUtils.isValidNativeFlowName) and still validates each flow
  * from the buttons themselves.
+ *
+ * @param content - the message content
+ * @returns `'mixed'`, or `undefined` if it isn't an interactive message
  */
 export const getNativeFlowName = (content: WAMessageContent | null | undefined): string | undefined => {
 	const interactive = content?.interactiveMessage
@@ -910,13 +1092,7 @@ export const getNativeFlowName = (content: WAMessageContent | null | undefined):
 
 const unwrap = (content: WAMessageContent | null | undefined) => {
 	for (let i = 0; i < 5 && content; i++) {
-		const inner =
-			content.ephemeralMessage ||
-			content.viewOnceMessage ||
-			content.viewOnceMessageV2 ||
-			content.viewOnceMessageV2Extension ||
-			content.documentWithCaptionMessage ||
-			content.deviceSentMessage
+		const inner = getFutureProofMessage(content) || content.deviceSentMessage
 		if (!inner?.message) {
 			break
 		}
@@ -934,12 +1110,16 @@ const unwrap = (content: WAMessageContent | null | undefined) => {
  *
  * - interactive message: `<biz><interactive type="native_flow" v="1"><native_flow v="9" name="mixed"/></interactive></biz>`,
  *   named by {@link getNativeFlowName}. WA Web omits `v` on `<native_flow>`, but receivers show no buttons
- *   without `v="9"`.
+ *   without `v="9"`. With `nativeFlow.bizMode`, and for forms and payment buttons, the node names the flow of the
+ *   first button instead, in one of the two shapes of WAWebSendMsgCreateFanoutStanza.
  * - list: `<biz><list type="product_list" v="2"/></biz>`, for every list type. Receivers drop a list without the
  *   node, and the server does not deliver one sent with `type="single_select"` (it can answer with error 405).
  *
  * Returns `undefined` for every other message, templates included: they render only with an `<hsm>`
  * node the server adds for Business API senders.
+ *
+ * @param message - the message content
+ * @returns the node, or `undefined`
  */
 export const getBizNodeForMessage = (message: WAMessageContent | null | undefined): BinaryNode | undefined => {
 	const content = unwrap(message)
@@ -949,6 +1129,27 @@ export const getBizNodeForMessage = (message: WAMessageContent | null | undefine
 
 	if (content.listMessage) {
 		return { tag: 'biz', attrs: {}, content: [{ tag: 'list', attrs: { type: 'product_list', v: '2' } }] }
+	}
+
+	const { interactiveMessage } = content
+	const bizMode = interactiveMessage ? getBizMode(interactiveMessage) : 'compat'
+	const namedFlow = interactiveMessage && bizMode !== 'compat' ? firstNativeFlow(interactiveMessage) : undefined
+	if (namedFlow && bizMode === 'merchant') {
+		return { tag: 'biz', attrs: { native_flow_name: namedFlow } }
+	}
+
+	if (namedFlow) {
+		return {
+			tag: 'biz',
+			attrs: {},
+			content: [
+				{
+					tag: 'interactive',
+					attrs: { type: 'native_flow', v: '1' },
+					content: [{ tag: 'native_flow', attrs: { name: namedFlow } }]
+				}
+			]
+		}
 	}
 
 	const nativeFlowName = getNativeFlowName(content)
@@ -973,9 +1174,10 @@ const isWebMessageInfo = (value: proto.IWebMessageInfo | WAMessageContent): valu
 	'key' in value || 'message' in value
 
 /**
- * Reads the choice a user made on buttons, a list, a template, a carousel or a native flow.
- * Accepts a full message from `messages.upsert` or its `message` content.
- * Returns `undefined` when the message is not such a reply.
+ * Reads what someone chose on buttons, a list, a template, a carousel or a native flow.
+ *
+ * @param message - a message from `messages.upsert`, or its content
+ * @returns the choice, or `undefined` if the message isn't one
  */
 export const getInteractiveResponse = (
 	message: WAMessage | proto.IWebMessageInfo | WAMessageContent | null | undefined
@@ -1047,6 +1249,7 @@ export const getInteractiveResponse = (
 			version: flow?.version ?? undefined,
 			paramsJson: flow?.paramsJson ?? undefined,
 			params,
+			...(flow?.name === FORM_NATIVE_FLOW ? { answers: parseFormAnswers(params) } : {}),
 			id,
 			text: res.body?.text ?? '',
 			...quoted(res.contextInfo)

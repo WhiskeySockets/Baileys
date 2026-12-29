@@ -5,7 +5,17 @@ import { deflateSync, inflateSync } from 'zlib'
 import type { PollAddOptionMessage, WAMessage, WAMessageKey } from '../Types'
 import { messageAssociationTypes } from '../Types/MessageAssociation'
 import type { BinaryNode } from '../WABinary'
-import { areJidsSameUser, isJidGroup, jidNormalizedUser } from '../WABinary'
+import {
+	areJidsSameUser,
+	isHostedLidUser,
+	isHostedPnUser,
+	isJidGroup,
+	isLidUser,
+	isPnUser,
+	jidDecode,
+	jidNormalizedUser
+} from '../WABinary'
+import { isViewOnceContent } from './future-proof-message'
 import { toNumber } from './generics'
 import { isGroupStatusMessage } from './group-status'
 import { SECRET_ENC_TYPE } from './message-addon'
@@ -16,7 +26,7 @@ import { downloadContentFromMessage, type MediaDownloadOptions } from './message
 import { bytesField, readFields, stringField, varintField } from './proto-wire'
 import { getReportingTokenContent, getReportingTokenKey } from './reporting-utils'
 
-/** mimetype of the encrypted bundle (WAWebMessageHistoryValidation) */
+/** The MIME type of the encrypted bundle (WAWebMessageHistoryValidation) */
 export const GROUP_HISTORY_MIMETYPE = 'application/protobuf'
 
 /** ABProp group_history_message_count_limit */
@@ -47,12 +57,22 @@ export const GROUP_HISTORY_MAX_RECORDS = 5_000
 export const GROUP_HISTORY_MAX_INFLATED_BYTES = 64 * 1024 * 1024
 
 /** one `UnCountedAssociatedMessageList` of a bundle (WAWebProtobufsGroupHistory.pb) */
-/** a bundled message; `pollAddOption` holds Message field 121, which protococktail drops */
-export type GroupHistoryMessage = proto.IWebMessageInfo & { pollAddOption?: PollAddOptionMessage }
+/** A message in a bundle. */
+export type GroupHistoryMessage = proto.IWebMessageInfo & {
+	/** An option that someone added to a poll. The generated protobuf types don't have this field yet. */
+	pollAddOption?: PollAddOptionMessage
+}
 
+/**
+ * Messages that belong to another message, such as the options people added to a poll.
+ * `UnCountedAssociatedMessageList` in WhatsApp's protobufs.
+ */
 export type GroupHistoryAssociatedMessageList = {
+	/** The messages. */
 	messages: GroupHistoryMessage[]
+	/** The message they belong to. */
 	parentMessage?: proto.IMessageKey
+	/** How they belong to it. */
 	associationType?: proto.MessageAssociation.AssociationType
 }
 
@@ -61,12 +81,15 @@ export type GroupHistoryAssociatedMessageList = {
  * protococktail does not ship this message yet, so it is coded by hand here.
  */
 export type GroupHistory = {
-	/** messages in the time window, newest first */
+	/** Messages in the time window, newest first. */
 	messages: proto.IWebMessageInfo[]
+	/** Messages that belong to others, such as added poll options. */
 	uncountedAssociatedMessageLists?: GroupHistoryAssociatedMessageList[]
+	/** Comments on messages. */
 	commentMessages?: proto.IWebMessageInfo[]
-	/** pinned messages older than the window */
+	/** Pinned messages older than the window. */
 	outOfWindowPinnedMessages?: proto.IWebMessageInfo[]
+	/** The message that set the chat's theme. */
 	themeMessage?: proto.IWebMessageInfo
 }
 
@@ -76,6 +99,12 @@ const POLL_ADD_OPTION_ASSOCIATION = 20
 /** Message field number of `pollAddOptionMessage` */
 const POLL_ADD_OPTION_MESSAGE_FIELD = 121
 
+/**
+ * Encodes an option added to a poll as a protobuf.
+ *
+ * @param message - the added option
+ * @returns the bytes
+ */
 export const encodePollAddOptionMessage = ({ pollCreationMessageKey, addOption, metadata }: PollAddOptionMessage) => {
 	const parts: Buffer[] = []
 	if (pollCreationMessageKey) {
@@ -104,6 +133,14 @@ export const encodePollAddOptionMessage = ({ pollCreationMessageKey, addOption, 
  * Build the encrypted add-option addon for an existing poll. The plaintext is a
  * `Message` carrying `pollAddOptionMessage` (field 121),
  * encrypted under the poll's message secret like WA Web `WAWebAddonEncryption`.
+ *
+ * @param key - the poll
+ * @param optionName - the text of the new option
+ * @param messageSecret - the poll's `messageContextInfo.messageSecret`
+ * @param originalSender - who made the poll
+ * @param addonSender - your own JID
+ * @returns the message content
+ * @throws `Boom` 400 if the poll's ID or the text is missing
  */
 export const buildPollAddOptionMessage = (
 	key: WAMessageKey,
@@ -143,7 +180,7 @@ export const buildPollAddOptionMessage = (
 		messageContextInfo: {
 			messageSecret: randomBytes(32),
 			messageAssociation: {
-				associationType: messageAssociationTypes.POLL_ADD_OPTION as proto.MessageAssociation.AssociationType,
+				associationType: messageAssociationTypes.POLL_ADD_OPTION,
 				parentMessageKey: key
 			}
 		}
@@ -154,6 +191,9 @@ export const buildPollAddOptionMessage = (
  * The `<meta>` node an add-option stanza carries next to its `<enc>` children.
  * Derived from the message itself so a transport retry resending the stored
  * message is marked the same way as the first send.
+ *
+ * @param message - the message
+ * @returns the node, or `undefined` if the message doesn't add an option
  */
 export const getPollAddOptionMetaNode = (message: proto.IMessage | null | undefined): BinaryNode | undefined => {
 	const content = normalizeMessageContent(message)
@@ -170,6 +210,12 @@ export const getPollAddOptionMetaNode = (message: proto.IMessage | null | undefi
 	}
 }
 
+/**
+ * Decodes an option added to a poll.
+ *
+ * @param bytes - the protobuf
+ * @returns the added option
+ */
 export const decodePollAddOptionMessage = (bytes: Uint8Array): PollAddOptionMessage => {
 	const result: PollAddOptionMessage = {}
 	for (const { field, value } of readFields(bytes)) {
@@ -240,7 +286,12 @@ const encodeWebMessageInfo = (msg: GroupHistoryMessage) => {
 	return Buffer.concat([proto.WebMessageInfo.encode(rest).finish(), bytesField(2, messageBytes)])
 }
 
-/** encodes a `GroupHistory` message (before compression) */
+/**
+ * Encodes a `GroupHistory` message (before compression)
+ *
+ * @param history - the messages
+ * @returns the bytes
+ */
 export const encodeGroupHistory = (history: GroupHistory): Uint8Array => {
 	const parts: Buffer[] = []
 	for (const msg of history.messages) {
@@ -275,7 +326,12 @@ export const encodeGroupHistory = (history: GroupHistory): Uint8Array => {
 	return Buffer.concat(parts)
 }
 
-/** decodes a `GroupHistory` message (after decompression); unknown fields are skipped */
+/**
+ * Decodes a `GroupHistory` message (after decompression); unknown fields are skipped
+ *
+ * @param bytes - the protobuf
+ * @returns the messages
+ */
 export const decodeGroupHistory = (bytes: Uint8Array): GroupHistory => {
 	const history: GroupHistory = { messages: [] }
 	let records = 0
@@ -330,9 +386,22 @@ export const decodeGroupHistory = (bytes: Uint8Array): GroupHistory => {
 	return history
 }
 
-/** zlib (RFC 1950), as WA Web's `fflate.zlibSync` (WAWebSerializeGroupHistoryMessages) */
+/**
+ * Compresses an encoded bundle with zlib, like WhatsApp Web.
+ *
+ * @param bytes - the encoded bundle
+ * @returns the compressed bytes
+ */
 export const compressGroupHistory = (bytes: Uint8Array) => deflateSync(bytes)
 
+/**
+ * Decompresses a bundle.
+ *
+ * @param bytes - the compressed bundle
+ * @param maxOutputLength - the largest size to accept, in bytes
+ * @returns the encoded bundle
+ * @throws `Boom` 413 if it is larger
+ */
 export const decompressGroupHistory = (bytes: Uint8Array, maxOutputLength = GROUP_HISTORY_MAX_INFLATED_BYTES) => {
 	try {
 		return inflateSync(bytes, { maxOutputLength })
@@ -349,6 +418,10 @@ export const decompressGroupHistory = (bytes: Uint8Array, maxOutputLength = GROU
  * Whether a disappearing message has expired by `now`. The timer comes from the message info
  * (`ephemeralDuration`, `ephemeralStartTimestamp`) or, for messages generated locally, from the
  * content's `contextInfo.expiration` counted from the message timestamp.
+ *
+ * @param msg - the message
+ * @param now - the time, in Unix seconds
+ * @returns whether it has expired. `false` for a message that was kept
  */
 export const isExpiredDisappearingMessage = (
 	msg: Pick<WAMessage, 'message' | 'messageTimestamp' | 'ephemeralDuration' | 'ephemeralStartTimestamp' | 'keepInChat'>,
@@ -369,21 +442,10 @@ export const isExpiredDisappearingMessage = (
  * Mirrors WAWebGroupHistorySupportedMessageTypesUtil: chat, image, audio, ptt, ptv, video,
  * vcard, location, document, multi_vcard, revoked, sticker, groups_v4_invite, poll creation,
  * poll update, event creation, event response and album.
+ *
+ * @param msg - the message
+ * @returns whether it can be shared. `false` for view-once media and group statuses
  */
-/** whether the message is view-once media, looking through ephemeral and other future-proof wrappers */
-const isViewOnceContent = (message: proto.IMessage | null | undefined): boolean => {
-	if (!message) return false
-	if (message.viewOnceMessage || message.viewOnceMessageV2 || message.viewOnceMessageV2Extension) return true
-	const inner =
-		message.ephemeralMessage?.message ||
-		message.documentWithCaptionMessage?.message ||
-		message.editedMessage?.message ||
-		message.deviceSentMessage?.message
-	if (inner && isViewOnceContent(inner)) return true
-	const content = normalizeMessageContent(message)
-	return !!(content?.imageMessage?.viewOnce || content?.videoMessage?.viewOnce || content?.audioMessage?.viewOnce)
-}
-
 export const isGroupHistoryShareableMessage = (
 	msg: Pick<WAMessage, 'message' | 'messageStubType'> & Partial<Pick<WAMessage, 'isGroupStatus' | 'statusKind'>>
 ) => {
@@ -431,12 +493,13 @@ export const isGroupHistoryShareableMessage = (
 	)
 }
 
+/** Which messages to share with a new member. */
 export type SelectGroupHistoryOptions = {
-	/** unix seconds, defaults to now */
+	/** Unix seconds, defaults to now. */
 	now?: number
-	/** defaults to 100 */
+	/** Defaults to 100. */
 	limit?: number
-	/** defaults to 30 days */
+	/** Defaults to 30 days. */
 	timeLimitSeconds?: number
 }
 
@@ -444,6 +507,11 @@ export type SelectGroupHistoryOptions = {
  * Picks the messages WA Web would put in a bundle (WAWebRetrieveMessagesForBundle):
  * same group, a shareable type, not older than the time window, not failed, not an
  * expired disappearing message. Returns them newest first, at most `limit` (capped at 100).
+ *
+ * @param groupJid - the group
+ * @param messages - your stored messages
+ * @param options - how many messages, and how old they may be
+ * @returns the messages
  */
 export const selectGroupHistoryMessages = (
 	groupJid: string,
@@ -504,6 +572,12 @@ export const GROUP_HISTORY_PIN_LIMIT = 1
  * already in the bundle, older than the time window, of a shareable type and not media
  * (image, video, audio, voice note, video note, document, sticker).
  * `pinned` are the messages currently pinned in the group, most recently pinned first.
+ *
+ * @param groupJid - the group
+ * @param pinned - the pinned messages, last pinned first
+ * @param inWindow - the messages already in the bundle
+ * @param options - how many pins to look at, and how old they must be
+ * @returns the messages to add
  */
 export const selectOutOfWindowPinnedMessages = (
 	groupJid: string,
@@ -542,6 +616,11 @@ export const selectOutOfWindowPinnedMessages = (
  * Groups poll add-option messages into `uncountedAssociatedMessageLists`, one list per poll,
  * with association type POLL_ADD_OPTION. Only options of polls in `shared` are kept.
  * Each message needs `pollAddOption` and `messageContextInfo.messageAssociation.parentMessageKey`.
+ *
+ * @param shared - the messages in the bundle
+ * @param pollAddOptions - the messages that added an option
+ * @param now - the time, in Unix seconds
+ * @returns one list per poll
  */
 export const buildPollAddOptionLists = (
 	shared: WAMessage[],
@@ -619,6 +698,9 @@ export const buildPollAddOptionLists = (
  * Converts a stored message into the `WebMessageInfo` WA Web puts in a bundle.
  * Only the fields WAWebMessagePluginGenerateWebMessageInfo writes are kept, so
  * receipts and other local state are not shared.
+ *
+ * @param msg - the stored message
+ * @returns the message for the bundle
  */
 export const toGroupHistoryWebMessageInfo = (msg: WAMessage): proto.IWebMessageInfo => {
 	const participant = msg.key.fromMe ? undefined : msg.key.participant || msg.participant || undefined
@@ -660,7 +742,12 @@ export const toGroupHistoryWebMessageInfo = (msg: WAMessage): proto.IWebMessageI
 	return info
 }
 
-/** WAWebMessageHistoryValidation.validateMessageHistoryBundle; throws a 400 Boom when invalid */
+/**
+ * Checks that a bundle message has all it needs, like WhatsApp Web (`WAWebMessageHistoryValidation`).
+ *
+ * @param bundle - the bundle message
+ * @throws `Boom` 400 if something is missing or wrong
+ */
 export const validateMessageHistoryBundle = (bundle: proto.Message.IMessageHistoryBundle) => {
 	const fail = (reason: string) => {
 		throw new Boom(`invalid message history bundle: ${reason}`, { statusCode: 400 })
@@ -673,7 +760,12 @@ export const validateMessageHistoryBundle = (bundle: proto.Message.IMessageHisto
 	validateMessageHistoryMetadata(bundle.messageHistoryMetadata)
 }
 
-/** WAWebMessageHistoryValidation (shared by bundles and notices) */
+/**
+ * Checks the metadata of a bundle or its notice, like WhatsApp Web (`WAWebMessageHistoryValidation`).
+ *
+ * @param metadata - the metadata
+ * @throws `Boom` 400 if something is missing or wrong
+ */
 export const validateMessageHistoryMetadata = (metadata: proto.Message.IMessageHistoryMetadata | null | undefined) => {
 	if (!metadata) {
 		throw new Boom('invalid message history: missing metadata', { statusCode: 400 })
@@ -692,13 +784,34 @@ export const validateMessageHistoryMetadata = (metadata: proto.Message.IMessageH
 	}
 }
 
-/** whether one of my ids is in the bundle's historyReceivers */
+/** a phone number, a LID and a group can have the same digits, which `areJidsSameUser` does not tell apart */
+const addressKind = (jid: string) => {
+	if (isPnUser(jid) || isHostedPnUser(jid) || jid.endsWith('@c.us')) return 'pn'
+	return isLidUser(jid) || isHostedLidUser(jid) ? 'lid' : jidDecode(jid)?.server
+}
+
+const isSameAccount = (a: string, b: string) => areJidsSameUser(a, b) && addressKind(a) === addressKind(b)
+
+/**
+ * Tells whether a bundle was shared with you.
+ *
+ * @param metadata - the bundle's metadata
+ * @param meIds - your own JIDs
+ * @returns whether you are one of the receivers
+ */
 export const isGroupHistoryReceiver = (
 	metadata: proto.Message.IMessageHistoryMetadata | null | undefined,
 	meIds: (string | undefined | null)[]
-) => !!metadata?.historyReceivers?.some(jid => meIds.some(me => !!me && areJidsSameUser(jid, me)))
+) => !!metadata?.historyReceivers?.some(jid => meIds.some(me => !!me && isSameAccount(jid, me)))
 
-/** downloads, decrypts, inflates and decodes a bundle */
+/**
+ * Downloads, decrypts and decodes a bundle.
+ *
+ * @param bundle - the bundle message
+ * @param opts - options for the download
+ * @returns the messages
+ * @throws `Boom` 400 if the bundle is invalid, or 413 if it is too large
+ */
 export const downloadGroupHistoryBundle = async (
 	bundle: proto.Message.IMessageHistoryBundle,
 	opts: MediaDownloadOptions = {}
@@ -726,12 +839,13 @@ export const downloadGroupHistoryBundle = async (
 	return decodeGroupHistory(decompressGroupHistory(compressed))
 }
 
+/** Who you are, and what time it is. */
 export type ProcessGroupHistoryOptions = {
-	/** my PN jid (`creds.me.id`) */
+	/** My PN jid (`creds.me.id`). */
 	meId: string
-	/** my LID (`creds.me.lid`) */
+	/** My LID (`creds.me.lid`). */
 	meLid?: string
-	/** unix seconds, defaults to now */
+	/** Unix seconds, defaults to now. */
 	now?: number
 }
 
@@ -744,6 +858,12 @@ export type ProcessGroupHistoryOptions = {
  * - each message gets `groupHistoryIndividualMessageInfo.bundleMessageKey` = the bundle's key.
  *
  * Messages, out-of-window pins, comments and the theme message are all returned.
+ *
+ * @param bundleMessage - the message that carried the bundle
+ * @param history - the decoded bundle
+ * @param options - who you are
+ * @returns the messages
+ * @throws `Boom` 400 if the bundle isn't from a group or has no sender
  */
 export const processGroupHistoryBundle = (
 	bundleMessage: Pick<WAMessage, 'key' | 'participant'>,
@@ -930,12 +1050,13 @@ export const processGroupHistoryBundle = (
 /** version of the reporting tokens Baileys generates (ABProp rt_sender_reporting_token_version) */
 const GROUP_HISTORY_REPORTING_TOKEN_VERSION = 2
 
-/** one entry of a bundle's `<reporting>` node */
+/** One entry of a bundle's `<reporting>` node. */
 export type GroupHistoryReportingToken = {
-	/** id of the bundled message */
+	/** Id of the bundled message. */
 	stanzaId: string
-	/** 16-byte token, absent when the message has no reporting content */
+	/** 16-byte token, absent when the message has no reporting content. */
 	reportingToken?: Uint8Array
+	/** The version of the token. */
 	version?: number
 }
 
@@ -964,6 +1085,12 @@ const listBundledMessageBytes = (encodedHistory: Uint8Array) => {
  * for each bundled message, HMAC-SHA256 (16 bytes) over its reporting content with a key derived from
  * the bundle's messageSecret, the bundled message id, my LID user jid and the group jid.
  * `encodedHistory` is the uncompressed `GroupHistory` exactly as it goes into the bundle.
+ *
+ * @param encodedHistory - the encoded bundle
+ * @param bundleMessageSecret - the bundle's `messageSecret`
+ * @param senderJid - your own LID
+ * @param groupJid - the group
+ * @returns one entry per message
  */
 export const generateGroupHistoryReportingTokens = (
 	encodedHistory: Uint8Array,
@@ -1005,7 +1132,12 @@ export const generateGroupHistoryReportingTokens = (
 	return tokens
 }
 
-/** the `<reporting>` node of a bundle (WAWebGroupHistoryReportingTokenUtils.buildGroupHistoryReportingMessageStanza) */
+/**
+ * Builds the `<reporting>` node of a bundle, like WhatsApp Web (`WAWebGroupHistoryReportingTokenUtils`).
+ *
+ * @param tokens - the reporting tokens
+ * @returns the node, or `undefined` if there are no tokens
+ */
 export const buildGroupHistoryReportingNode = (tokens: GroupHistoryReportingToken[]): BinaryNode | undefined => {
 	if (!tokens.length) {
 		return undefined

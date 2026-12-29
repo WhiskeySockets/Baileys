@@ -1,8 +1,12 @@
+import { randomBytes } from 'crypto'
 import * as fs from 'fs'
+import { tmpdir } from 'os'
 import * as path from 'path'
+import { Readable } from 'stream'
 import { fileURLToPath } from 'url'
-import type { WAMediaUploadFunction } from '../../Types'
-import { prepareWAMessageMedia } from '../../Utils/messages'
+import type { AnyMediaMessageContent, WAMediaUploadFunction } from '../../Types'
+import { generateWAMessageContent, prepareWAMessageMedia } from '../../Utils/messages'
+import { riffChunk, wavFile, wavFmt } from '../TestUtils/audio'
 import { ftyp, mp4Box, mvhd, tkhd, trak } from '../TestUtils/mp4'
 
 const upload: WAMediaUploadFunction = async () => ({
@@ -29,6 +33,26 @@ describe('prepareWAMessageMedia', () => {
 		expect(ptvMessage).toMatchObject({ seconds: 35, width: 1920, height: 1080 })
 	})
 
+	it('keeps what the caller set on a video note', async () => {
+		const content = {
+			video,
+			seconds: 7,
+			width: 480,
+			height: 480,
+			jpegThumbnail: Buffer.from('thumb').toString('base64'),
+			mimetype: 'video/quicktime',
+			contextInfo: { isForwarded: true }
+		}
+		const { ptvMessage, videoMessage } = await generateWAMessageContent({ ...content, ptv: true }, { upload })
+		const ordinary = await generateWAMessageContent(content, { upload })
+
+		expect(videoMessage).toBeFalsy()
+		expect(Buffer.from(ptvMessage!.jpegThumbnail!).toString()).toBe('thumb')
+		// the same fields as an ordinary video, except those of this one upload
+		const upload1 = { mediaKey: 0, fileEncSha256: 0, streamingSidecar: 0, mediaKeyTimestamp: 0 }
+		expect({ ...ptvMessage, ...upload1 }).toEqual({ ...ordinary.videoMessage, ...upload1 })
+	})
+
 	it('fills in a video sent to a channel the same way', async () => {
 		const { videoMessage } = await prepareWAMessageMedia({ video }, { upload, jid: '120363000000000000@newsletter' })
 
@@ -45,6 +69,73 @@ describe('prepareWAMessageMedia', () => {
 		const { videoMessage } = await prepareWAMessageMedia({ video, width: 480, height: 848 }, { upload })
 
 		expect(videoMessage).toMatchObject({ seconds: 35, width: 480, height: 848 })
+	})
+
+	describe('the unencrypted copy of the media', () => {
+		/** the copies of `media` that are there while it is uploaded; other tests have files in the same folder */
+		const copiesDuring = async (content: AnyMediaMessageContent, media: Buffer) => {
+			let copies: string[] = []
+			const message = await prepareWAMessageMedia(content, {
+				upload: async (file, opts) => {
+					copies = fs.readdirSync(tmpdir()).filter(name => {
+						if (!name.endsWith('-original')) return false
+						try {
+							return fs.readFileSync(path.join(tmpdir(), name)).equals(media)
+						} catch {
+							// deleted in the meantime
+							return false
+						}
+					})
+					return upload(file, opts)
+				}
+			})
+			return { message, copies }
+		}
+
+		const uniqueVideo = () => Buffer.concat([video, mp4Box('free', randomBytes(32))])
+
+		it('is not made for a Buffer, and the details are still filled in', async () => {
+			const media = uniqueVideo()
+			const sentVideo = await copiesDuring({ video: media, jpegThumbnail: '' }, media)
+			expect(sentVideo.copies).toEqual([])
+			expect(sentVideo.message.videoMessage).toMatchObject({ seconds: 35, width: 1920, height: 1080 })
+
+			const wav = wavFile(wavFmt({}), riffChunk('data', randomBytes(48_000)))
+			const sentAudio = await copiesDuring({ audio: wav }, wav)
+			expect(sentAudio.copies).toEqual([])
+			expect(sentAudio.message.audioMessage?.mimetype).toBe('audio/wav')
+			expect(sentAudio.message.audioMessage?.seconds).toBeGreaterThan(0)
+		})
+
+		it('is not needed when the app uses the Buffer again during the upload', async () => {
+			const media = uniqueVideo()
+			const { videoMessage } = await prepareWAMessageMedia(
+				{ video: media, jpegThumbnail: '' },
+				{
+					upload: async (file, opts) => {
+						media.fill(0)
+						return upload(file, opts)
+					}
+				}
+			)
+			expect(videoMessage).toMatchObject({ seconds: 35, width: 1920, height: 1080 })
+		})
+
+		it('is made for a video in a Buffer that needs a thumbnail, as ffmpeg reads a file', async () => {
+			const media = uniqueVideo()
+			const { copies } = await copiesDuring({ video: media }, media)
+			expect(copies).toHaveLength(1)
+		})
+
+		it('is made for a stream, which can only be read once', async () => {
+			const media = uniqueVideo()
+			const { message, copies } = await copiesDuring(
+				{ video: { stream: Readable.from([media]) }, jpegThumbnail: '' },
+				media
+			)
+			expect(copies).toHaveLength(1)
+			expect(message.videoMessage).toMatchObject({ seconds: 35, width: 1920, height: 1080 })
+		})
 	})
 
 	it.each([
@@ -102,6 +193,73 @@ describe('prepareWAMessageMedia', () => {
 		})
 
 		expect(videoMessage?.streamingSidecar).toBeFalsy()
+	})
+
+	it('sets document title from fileName and carries jpegThumbnail and pageCount', async () => {
+		const thumb = Buffer.from([0xff, 0xd8, 0xff, 0xd9])
+		const { documentMessage } = await prepareWAMessageMedia(
+			{
+				document: Buffer.from('%PDF-1.4'),
+				mimetype: 'application/pdf',
+				fileName: 'report.pdf',
+				pageCount: 12,
+				jpegThumbnail: thumb
+			},
+			{ upload }
+		)
+
+		expect(documentMessage?.fileName).toBe('report.pdf')
+		expect(documentMessage?.title).toBe('report.pdf')
+		expect(documentMessage?.pageCount).toBe(12)
+		expect(Buffer.from(documentMessage!.jpegThumbnail!)).toEqual(thumb)
+	})
+
+	it('accepts a base64 document jpegThumbnail and preserves an explicit title', async () => {
+		const thumb = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10])
+		const { documentMessage } = await prepareWAMessageMedia(
+			{
+				document: Buffer.from('%PDF-1.4'),
+				mimetype: 'application/pdf',
+				fileName: 'report.pdf',
+				title: 'Q4 Report',
+				jpegThumbnail: thumb.toString('base64')
+			},
+			{ upload }
+		)
+
+		expect(documentMessage?.fileName).toBe('report.pdf')
+		expect(documentMessage?.title).toBe('Q4 Report')
+		expect(Buffer.from(documentMessage!.jpegThumbnail!)).toEqual(thumb)
+	})
+
+	it('leaves out an invalid pageCount, also when the upload is cached', async () => {
+		const store = new Map<string, unknown>()
+		const mediaCache = {
+			get: <T>(key: string) => store.get(key) as T | undefined,
+			set: (key: string, value: unknown) => void store.set(key, value),
+			del: (key: string) => void store.delete(key),
+			flushAll: () => store.clear()
+		}
+		const url = `data:application/pdf;base64,${Buffer.from('%PDF-1.4').toString('base64')}`
+		const prepare = (pageCount: number) =>
+			prepareWAMessageMedia({ document: { url }, mimetype: 'application/pdf', pageCount }, { upload, mediaCache })
+
+		expect((await prepare(12)).documentMessage?.pageCount).toBe(12)
+		expect(store.size).toBe(1)
+		expect((await prepare(NaN)).documentMessage?.pageCount).toBeFalsy()
+	})
+
+	it('defaults both fileName and title to "file" when fileName is omitted', async () => {
+		const { documentMessage } = await prepareWAMessageMedia(
+			{
+				document: Buffer.from('%PDF-1.4'),
+				mimetype: 'application/pdf'
+			},
+			{ upload }
+		)
+
+		expect(documentMessage?.fileName).toBe('file')
+		expect(documentMessage?.title).toBe('file')
 	})
 })
 

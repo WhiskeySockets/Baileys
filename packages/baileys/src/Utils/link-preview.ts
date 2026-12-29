@@ -1,7 +1,7 @@
 import { Boom } from '@hapi/boom'
 import { promises as dns } from 'dns'
-import http from 'http'
-import https, { type Agent } from 'https'
+import type { IncomingMessage } from 'http'
+import type { Agent } from 'https'
 import { BlockList, isIP, type LookupFunction } from 'net'
 import { Readable, Transform } from 'stream'
 import zlib from 'zlib'
@@ -79,10 +79,11 @@ const resolvePublicAddresses = async (hostname: string) => {
 }
 
 /**
- * Throws unless `url` is http(s) and every address its host resolves to is public.
- * Link previews fetch URLs taken from message text and from the fetched page,
- * so without this a preview can reach services on the local network.
- * @returns the first resolved address
+ * Checks that a link leads to a public address, so a link preview can't reach your local network.
+ *
+ * @param url - the link
+ * @returns the first address of its server
+ * @throws `Boom` 400 if it isn't an `http` or `https` link, or 403 if an address isn't public
  */
 export const assertPublicHttpUrl = async (url: string) => {
 	let parsed: URL
@@ -188,7 +189,7 @@ const createDecoder = (coding: string) => {
  * node http does not decode response bodies, unlike fetch. Codings are listed in
  * the order they were applied, so they are undone from last to first.
  */
-const decodeBody = (res: http.IncomingMessage): Readable => {
+const decodeBody = (res: IncomingMessage): Readable => {
 	const codings = (res.headers['content-encoding'] ?? '')
 		.split(',')
 		.map(coding => coding.trim().toLowerCase())
@@ -208,9 +209,10 @@ const decodeBody = (res: http.IncomingMessage): Readable => {
 }
 
 /** One request with node http(s), with the address checked at connect time */
-const requestDirect = (url: URL, headers: Record<string, string>, signal: AbortSignal | undefined) =>
-	new Promise<PreviewResponse>((resolve, reject) => {
-		const client = url.protocol === 'https:' ? https : http
+const requestDirect = async (url: URL, headers: Record<string, string>, signal: AbortSignal | undefined) => {
+	// Not imported at the top: `import 'http'` reads every export of the module, and for some Node loads all of undici
+	const { default: client } = url.protocol === 'https:' ? await import('https') : await import('http')
+	return new Promise<PreviewResponse>((resolve, reject) => {
 		let responded = false
 		const req = client.request(url, { method: 'GET', headers, lookup: publicOnlyLookup, agent: false, signal }, res => {
 			responded = true
@@ -245,6 +247,7 @@ const requestDirect = (url: URL, headers: Record<string, string>, signal: AbortS
 		})
 		req.end()
 	})
+}
 
 /**
  * One request through fetch. Used when the app routes requests through its own
@@ -398,29 +401,37 @@ const getCompressedJpegThumbnail = async (
 	return result
 }
 
+/** How to make a link preview. */
 export type URLGenerationOptions = {
+	/** The width of the image, in pixels. */
 	thumbnailWidth: number
+	/** How to download the page and its image. */
 	fetchOpts: {
-		/** Timeout in ms */
+		/** Timeout in ms. */
 		timeout: number
+		/** Put in front of the link, for proxies that work that way. */
 		proxyUrl?: string
-		/** undici dispatcher (for example a ProxyAgent). The address is checked before each request, not when the dispatcher connects. */
+		/** An undici dispatcher, for example a `ProxyAgent`. The address is checked before each request, not when the dispatcher connects. */
 		dispatcher?: RequestInit['dispatcher']
-		/** Node http(s) Agent (for example an HttpsProxyAgent), checked the same way as `dispatcher` */
+		/** Node http(s) Agent (for example an HttpsProxyAgent), checked the same way as `dispatcher`. */
 		agent?: Agent
-		/** refuse thumbnail images larger than this many bytes */
+		/** Refuse thumbnail images larger than this many bytes. */
 		maxContentLength?: number
+		/** Headers for the requests. Another website gets only harmless ones. */
 		headers?: HeadersInit
 	}
+	/** Uploads the image, so WhatsApp can show a large preview. Pass `sock.waUploadToServer`. */
 	uploadImage?: WAMediaUploadFunction
+	/** Gets errors. */
 	logger?: ILogger
 }
 
 /**
- * Given a piece of text, checks for any URL present, generates link preview for the same and returns it
- * Return undefined if the fetch failed or no URL was found
- * @param text first matched URL in text
- * @returns the URL info required to generate link preview
+ * Makes the preview of a link. Needs `link-preview-js`.
+ *
+ * @param text - the link
+ * @param opts - how to make it
+ * @returns the preview, or `undefined` if the page has no title or couldn't be read
  */
 export const getUrlInfo = async (
 	text: string,

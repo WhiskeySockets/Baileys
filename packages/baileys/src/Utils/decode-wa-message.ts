@@ -20,11 +20,21 @@ import {
 	//	transferDevice
 } from '../WABinary'
 import { isBotJid } from './bot-message'
+import { describeError } from './describe-error'
 import { unpadRandomMax16 } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusStanza } from './group-status'
+import { type InboundDecryption, inboundDecryptions } from './inbound-decryption'
 import type { ILogger } from './logger'
+import { hasContent } from './message-fields'
 import { RetryReason } from './message-retry-manager'
 
+/**
+ * Finds the JID that a sender's session is stored under: the LID, if it is known.
+ *
+ * @param sender - the sender's JID
+ * @param repository - the Signal repository, `sock.signalRepository`
+ * @returns the LID, or the JID you passed
+ */
 export const getDecryptionJid = async (sender: string, repository: SignalRepositoryWithLIDStore): Promise<string> => {
 	if (isLidUser(sender) || isHostedLidUser(sender)) {
 		return sender
@@ -50,16 +60,20 @@ const storeMappingFromEnvelope = async (
 			await repository.migrateSession(sender, senderAlt)
 			logger.debug({ sender, senderAlt }, 'Stored LID mapping from envelope')
 		} catch (error) {
-			logger.warn({ sender, senderAlt, error }, 'Failed to store LID mapping')
+			logger.warn({ sender, senderAlt, error: describeError(error) }, 'Failed to store LID mapping')
 		}
 	}
 }
 
+/** Why a message has no content: the stanza had none. */
 export const NO_MESSAGE_FOUND_ERROR_TEXT = 'Message absent from node'
+/** Why a message has no content: its key was used already or never arrived. */
 export const MISSING_KEYS_ERROR_TEXT = 'Key used already or never filled'
+/** Why a message failed: WhatsApp restricted your account. */
 export const ACCOUNT_RESTRICTED_TEXT = 'Your account has been restricted'
 
 // Retry configuration for failed decryption
+/** How often a failed decryption is tried again, and which errors mean there is no session. */
 export const DECRYPTION_RETRY_CONFIG = {
 	maxRetries: 3,
 	baseDelayMs: 100,
@@ -109,6 +123,12 @@ type MessageType =
 	| 'other_status'
 	| 'newsletter'
 
+/**
+ * Reads from a stanza whether it uses LIDs or phone numbers, and the other JID of the sender and recipient.
+ *
+ * @param stanza - the stanza
+ * @returns `addressingMode`, and the other JIDs if the stanza has them
+ */
 export const extractAddressingContext = (stanza: BinaryNode) => {
 	let senderAlt: string | undefined
 	let recipientAlt: string | undefined
@@ -146,8 +166,11 @@ export const extractAddressingContext = (stanza: BinaryNode) => {
 }
 
 /**
- * The sending device can put message-level context beside `deviceSentMessage`.
- * Keep it on the unwrapped message so linked devices can resolve associations and message secrets.
+ * Takes a message out of the wrapper that your other devices put around what they send. Keeps the context of the
+ * wrapper, which has the message's secret.
+ *
+ * @param msg - the content
+ * @returns the message inside, or the same content if it has no wrapper
  */
 export const unwrapDeviceSentMessage = (msg: proto.IMessage): proto.IMessage => {
 	const inner = msg.deviceSentMessage?.message
@@ -178,8 +201,13 @@ export const unwrapDeviceSentMessage = (msg: proto.IMessage): proto.IMessage => 
 }
 
 /**
- * Decode the received node as a message.
- * @note this will only parse the message, not decrypt it
+ * Reads who sent a message, where, and when. Doesn't decrypt it.
+ *
+ * @param stanza - the message stanza
+ * @param meId - your own JID
+ * @param meLid - your own LID
+ * @returns the message without content, its author, its sender and its type
+ * @throws `Boom` if the stanza isn't a valid message
  */
 export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: string) {
 	let msgType: MessageType
@@ -202,8 +230,10 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 
 	const addressingContext = extractAddressingContext(stanza)
 
-	const isMe = (jid: string) => areJidsSameUser(jid, meId)
-	const isMeLid = (jid: string) => areJidsSameUser(jid, meLid)
+	// areJidsSameUser compares only the user part, and a phone number can share its digits with a LID
+	const isLidAddress = (jid: string) => Boolean(isLidUser(jid) || isHostedLidUser(jid))
+	const isMe = (jid: string) => !isLidAddress(jid) && areJidsSameUser(jid, meId)
+	const isMeLid = (jid: string) => isLidAddress(jid) && !!meLid && areJidsSameUser(jid, meLid)
 
 	const metaAttrs = getBinaryNodeChild(stanza, 'meta')?.attrs
 	const targetChatJid = metaAttrs?.target_chat_jid_lid || metaAttrs?.target_chat_jid
@@ -365,20 +395,46 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 	}
 }
 
+/** The error when your Signal repository can't keep separate sessions for statuses. */
 export const UNSUPPORTED_STATUS_SESSION_ERROR_TEXT = 'Signal repository does not support status sessions'
 
 function assertStatusSessionSupport(repository: SignalRepositoryWithLIDStore, scope: 'status' | undefined) {
 	if (scope && !repository.supportsStatusSessions) throw new Error(UNSUPPORTED_STATUS_SESSION_ERROR_TEXT)
 }
 
+/**
+ * Reads a message stanza and prepares to decrypt it.
+ *
+ * @param stanza - the message stanza
+ * @param meId - your own JID
+ * @param meLid - your own LID
+ * @param repository - the Signal repository, `sock.signalRepository`
+ * @param logger - gets errors
+ * @param statusSessionMode - the `statusSessionMode` of the config
+ * @param inbound - lets the decryption stop when the socket is destroyed; `decrypt()` then throws
+ * @returns the message, and `decrypt()`, which fills in its content. If that fails, the message gets the stub type
+ * `CIPHERTEXT` instead
+ */
 export const decryptMessageNode = (
 	stanza: BinaryNode,
 	meId: string,
 	meLid: string,
 	repository: SignalRepositoryWithLIDStore,
 	logger: ILogger,
-	statusSessionMode: 0 | 1 | 2 | 3 = 1
+	statusSessionMode: 0 | 1 | 2 | 3 = 1,
+	inbound?: InboundDecryption
 ) => {
+	/** The options belong to this message only during the call: an app may use the same object again. */
+	const open = async <T extends object>(options: T, call: (options: T) => Promise<Uint8Array>) => {
+		if (!inbound) return call(options)
+		inboundDecryptions.set(options, inbound)
+		try {
+			return await call(options)
+		} finally {
+			inboundDecryptions.delete(options)
+		}
+	}
+
 	const { fullMessage, author, sender, msgType } = decodeMessageNode(stanza, meId, meLid)
 	let firstFailure: { reason: RetryReason | undefined } | undefined
 	return {
@@ -389,6 +445,7 @@ export const decryptMessageNode = (
 		getRetryReason: () => firstFailure?.reason,
 		async decrypt() {
 			let decryptables = 0
+			let isGroupPartRead = false
 			if (Array.isArray(stanza.content)) {
 				for (const { tag, attrs, content } of stanza.content) {
 					if (tag === 'verified_name' && content instanceof Uint8Array) {
@@ -434,21 +491,22 @@ export const decryptMessageNode = (
 
 						switch (e2eType) {
 							case 'skmsg':
-								msgBuffer = await repository.decryptGroupMessage({
-									group: sender,
-									authorJid: author,
-									msg: content
-								})
+								msgBuffer = await open({ group: sender, authorJid: author, msg: content }, options =>
+									repository.decryptGroupMessage(options)
+								)
 								break
 							case 'pkmsg':
 							case 'msg':
 								assertStatusSessionSupport(repository, getStatusSessionScope(stanza, statusSessionMode))
-								msgBuffer = await repository.decryptMessage({
-									jid: decryptionJid,
-									type: e2eType,
-									ciphertext: content,
-									sessionScope: getStatusSessionScope(stanza, statusSessionMode)
-								})
+								msgBuffer = await open(
+									{
+										jid: decryptionJid,
+										type: e2eType,
+										ciphertext: content,
+										sessionScope: getStatusSessionScope(stanza, statusSessionMode)
+									},
+									options => repository.decryptMessage(options)
+								)
 								break
 							case 'plaintext':
 								msgBuffer = content
@@ -473,7 +531,10 @@ export const decryptMessageNode = (
 									item: msg.senderKeyDistributionMessage
 								})
 							} catch (err) {
-								logger.error({ key: fullMessage.key, err }, 'failed to process sender key distribution message')
+								logger.error(
+									{ key: fullMessage.key, err: describeError(err) },
+									'failed to process sender key distribution message'
+								)
 							}
 						}
 
@@ -482,10 +543,15 @@ export const decryptMessageNode = (
 						} else {
 							fullMessage.message = msg
 						}
+
+						if (e2eType === 'skmsg') {
+							isGroupPartRead = hasContent(msg)
+						}
 					} catch (err: unknown) {
+						if (inbound?.isStopped) throw err
 						const errorContext = {
 							key: fullMessage.key,
-							err,
+							err: describeError(err),
 							messageType: tag === 'plaintext' ? 'plaintext' : attrs.type,
 							sender,
 							author,
@@ -507,6 +573,13 @@ export const decryptMessageNode = (
 
 			if (msgType === 'group' && hasGroupStatusWrapper(fullMessage.message)) {
 				fullMessage.isGroupStatus = true
+			}
+
+			// Every failure was a part that had been used before, so the message is complete. Decided after all parts,
+			// because each failure replaces the stub of the one before.
+			if (isGroupPartRead && !firstFailure) {
+				delete fullMessage.messageStubType
+				delete fullMessage.messageStubParameters
 			}
 
 			// if nothing was found to decrypt
@@ -537,7 +610,13 @@ function toRetryReason(error: unknown): RetryReason | undefined {
 	}
 }
 
-/** A group status requires explicit scope metadata even in forced mode. */
+/**
+ * Tells whether a stanza uses the separate sessions for statuses. A group status does only if the stanza says so.
+ *
+ * @param stanza - the stanza
+ * @param mode - the `statusSessionMode` of the config
+ * @returns `'status'` if it does, otherwise `undefined`
+ */
 export function getStatusSessionScope(stanza: BinaryNode, mode: 0 | 1 | 2 | 3 = 1): 'status' | undefined {
 	const from = stanza.attrs.from
 	if (!from) return undefined

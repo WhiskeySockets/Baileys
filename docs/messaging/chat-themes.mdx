@@ -1,0 +1,98 @@
+---
+title: "Chat themes"
+description: "Set the colors and wallpaper everyone in a group or private chat sees, and react when someone changes them."
+---
+
+A chat theme is the colors and wallpaper that everyone in a group or private chat sees. Set one with `sendMessage` and `chatTheme`:
+
+```typescript
+await sock.sendMessage(groupJid, {
+  chatTheme: {
+    colorScheme: 'Royal-Blue',
+    wallpaper: { type: 'solid', color: { light: '#CCEBDC', dark: '#587D6B' } }
+  }
+})
+```
+
+Give `colorScheme`, `wallpaper` or both. The one you leave out stays as it is.
+
+## Who sees it
+
+- **Groups:** if only admins can edit the group info, you must be an admin. Phones ignore a theme from anyone else and don't tell you.
+- **Private chats:** phones apply it on their own only if the other person knows you, for example because you are in their contacts.
+- **Channels, statuses and broadcast lists** have no chat theme, so `sendMessage` throws an error with status code 400.
+- WhatsApp turns shared themes on for each account. Someone who doesn't have them yet keeps their old look. WhatsApp Web doesn't show them.
+
+`sendMessage` can't tell you whether anyone's phone applied the theme. The newest theme wins, by the time on your machine, so keep its clock right: phones ignore a theme dated more than 5 minutes ahead.
+
+## Colors
+
+`colorScheme` is the name of a color: `Royal-Blue`, `Pearl-Indigo`, `Dark-Cerulean`, `Tyrian-Purple`, `Dune-Mono`, `Sunset-Orange`, `Charcoal-Green`, `Merino-Teal`, `Persian-Plum`, `Brown`, `Cream`, `Emerald`, `Lemon`, `Lime`, `Pink`, `Red`, `Sunrise-Orange` or `Warm-Yellow`. Add `@Tonal`, `@Minimal` or `@Tonal@Minimal` for a variant, such as `Royal-Blue@Tonal`. `Default` and `WhatsApp-Green` are the standard colors.
+
+Phones show the default colors for a name they don't know.
+
+## Wallpapers
+
+| `type` | What it shows | Options |
+|---|---|---|
+| `default` | The standard wallpaper | `doodle` |
+| `solid` | One color | `color`, `doodle`, `doodleColor` |
+| `stock` | A picture that comes with WhatsApp | `id`, `dim` |
+| `animated` | A moving wallpaper that comes with WhatsApp | `id`, `dim` |
+| `custom` | Your own picture | `image`, `dim` |
+
+- Colors are `#RRGGBB`. `doodleColor` can also be `#RRGGBBAA`, to make it see-through. Give one color, or `{ light, dark }` for the light and the dark theme of the app.
+- `doodle` turns the small WhatsApp pictures on the background on or off.
+- `dim` darkens the wallpaper, from `0` to `1`.
+
+```typescript
+// a picture that comes with WhatsApp
+await sock.sendMessage(groupJid, {
+  chatTheme: { wallpaper: { type: 'stock', id: 'wallpaper_sunset_001', dim: 0.2 } }
+})
+
+// gradient, iridescent, aurora or lavaLamp
+await sock.sendMessage(groupJid, {
+  chatTheme: { wallpaper: { type: 'animated', id: 'aurora' } }
+})
+
+// your own picture, as a JPEG
+await sock.sendMessage(groupJid, {
+  chatTheme: { wallpaper: { type: 'custom', image: { url: './wallpaper.jpg' } } }
+})
+```
+
+The other stock pictures are named the same way, with `copper_blue`, `neon_dusk`, `fresh_rose`, `orange`, `morning`, `peach`, `bloom`, `dusk`, `laser`, `violet`, `leak`, `lilac`, `night`, `space`, `blue_gray`, `muk` or `late_night` in place of `sunset`. Older phones don't show some of the stock and animated wallpapers.
+
+## Remove the theme
+
+```typescript
+await sock.sendMessage(groupJid, { chatTheme: false })
+```
+
+## When someone changes it
+
+Baileys emits `chat-theme.update`. `theme` is `null` when the theme was removed, and leaves out what didn't change.
+
+```typescript
+sock.ev.on('chat-theme.update', ({ id, author, timestamp, theme }) => {
+  console.log(id, author, new Date(timestamp), theme)
+})
+```
+
+If you keep the current theme of a chat, do what phones do: ignore a change that is older than the last one you applied. Otherwise replace only the parts that are in `theme`, or remove everything when it is `null`. In a group where only admins can edit the group info, check that `author` is an admin: Baileys doesn't, and phones ignore the change if they aren't.
+
+To download someone's own picture:
+
+```typescript
+import { downloadContentFromMessage } from 'baileys'
+
+sock.ev.on('chat-theme.update', async ({ theme }) => {
+  if (theme?.wallpaper?.type === 'custom') {
+    const stream = await downloadContentFromMessage(theme.wallpaper.media, 'chat-wallpaper-image')
+    // save the stream
+  }
+})
+```
+
+To read a theme from a message you already have, call `getChatThemeChange(message)`. It returns `undefined` for a message that has no theme, or one that phones would ignore.

@@ -1,10 +1,19 @@
 import Long from 'long'
 import { proto } from 'protococktail'
-import { type BaileysEventMap, type ChatUpdate, type WAMessage, WAMessageStatus } from '../../Types'
+import {
+	type BaileysEventMap,
+	type BufferedEventData,
+	type ChatUpdate,
+	type MessageUpsertType,
+	type WAMessage,
+	WAMessageStatus
+} from '../../Types'
 import { sha256 } from '../../Utils/crypto'
+import { NO_MESSAGE_FOUND_ERROR_TEXT } from '../../Utils/decode-wa-message'
 import { makeEventBuffer } from '../../Utils/event-buffer'
 import { toNumber } from '../../Utils/generics'
 import type { ILogger } from '../../Utils/logger'
+import { applyMessageEdit } from '../../Utils/message-edit'
 import { getAggregateVotesInPollMessage, updateMessageWithPollAddOption } from '../../Utils/messages'
 
 const makeTestLogger = (): ILogger =>
@@ -56,6 +65,85 @@ describe('event-buffer', () => {
 				peerDataRequestSessionId: 'pdo'
 			})
 			expect(receivedEvents[0]!.messages.map(m => m.key.id).sort()).toEqual(['BUNDLED', 'SYNC'])
+		})
+	})
+
+	describe('messages held back while more arrive', () => {
+		const upsertOf = (id: string, type: MessageUpsertType): BaileysEventMap['messages.upsert'] => ({
+			messages: [{ key: { remoteJid: '1@s.whatsapp.net', id, fromMe: false }, message: { conversation: id } }],
+			type
+		})
+
+		/** How often adding one message looks at the messages that are held. */
+		const countVisits = (held: number, type: MessageUpsertType) => {
+			const ev = makeEventBuffer(makeTestLogger())
+			ev.buffer()
+			for (let i = 0; i < held; i++) ev.emit('messages.upsert', upsertOf(`HELD${i}`, type))
+
+			let visits = 0
+			const count = <T>(value: T, by = 1) => {
+				visits += by
+				return value
+			}
+
+			// the condition of a chat update gets the data of the buffer itself
+			const watchHeldMessages = (data: BufferedEventData) => {
+				expect(Object.keys(data.messageUpserts)).toHaveLength(held)
+				data.messageUpserts = new Proxy(data.messageUpserts, {
+					get: (target, key) => count(Reflect.get(target, key)),
+					has: (target, key) => count(Reflect.has(target, key)),
+					set: (target, key, value) => count(Reflect.set(target, key, value)),
+					getOwnPropertyDescriptor: (target, key) => count(Reflect.getOwnPropertyDescriptor(target, key)),
+					ownKeys: target => {
+						const keys = Reflect.ownKeys(target)
+						return count(keys, keys.length)
+					}
+				})
+				return true
+			}
+
+			ev.emit('chats.update', [{ id: '1@s.whatsapp.net', conditional: watchHeldMessages }])
+			ev.emit('messages.upsert', upsertOf('NEW', type))
+			const counted = visits
+			const received: BaileysEventMap['messages.upsert'][] = []
+			ev.on('messages.upsert', data => received.push(data))
+			ev.flush()
+			expect(received).toHaveLength(1)
+			expect(received[0]!.messages).toHaveLength(held + 1)
+			ev.destroy()
+			return counted
+		}
+
+		it.each(['notify', 'append'] as const)('does not look at all of them for each new %s message', type => {
+			const visits = countVisits(1, type)
+			expect(visits).toBeGreaterThan(0)
+			expect(countVisits(1000, type)).toBe(visits)
+		})
+
+		it('sends each message once, with its own type and in order, when the type changes', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: string[] = []
+			ev.on('messages.upsert', ({ messages, type }) => received.push(`${type}:${messages.map(m => m.key.id)}`))
+
+			ev.buffer()
+			ev.emit('messages.upsert', upsertOf('A', 'append'))
+			// nothing of the old type is left to send first
+			ev.emit('messages.delete', { keys: upsertOf('A', 'append').messages.map(m => m.key) })
+			ev.emit('messages.upsert', upsertOf('B', 'notify'))
+			ev.emit('messages.upsert', upsertOf('C', 'notify'))
+			expect(received).toEqual([])
+			ev.emit('messages.upsert', upsertOf('D', 'append'))
+			expect(received).toEqual(['notify:B,C'])
+			ev.flush()
+			expect(received).toEqual(['notify:B,C', 'append:D'])
+
+			ev.buffer()
+			ev.emit('messages.upsert', upsertOf('E', 'notify'))
+			ev.emit('messages.upsert', upsertOf('F', 'append'))
+			ev.emit('messages.upsert', upsertOf('G', 'notify'))
+			ev.flush()
+			expect(received.slice(2)).toEqual(['notify:E', 'append:F', 'notify:G'])
+			ev.destroy()
 		})
 	})
 
@@ -254,6 +342,57 @@ describe('event-buffer', () => {
 			await new Promise(resolve => setTimeout(resolve, 10))
 
 			expect(history[0]!.chats[0]!.pinned).toBeUndefined()
+		})
+
+		describe('after their chat was deleted', () => {
+			const collectChats = () => {
+				const { ev, ...events } = collect()
+				const deletes: string[][] = []
+				ev.on('chats.delete', ids => deletes.push(ids))
+				ev.buffer()
+				ev.emit('chats.delete', [CHAT])
+				return { ev, ...events, deletes }
+			}
+
+			it('do not cancel the deletion while they wait', () => {
+				const { ev, history, updates, deletes } = collectChats()
+				ev.emit('chats.update', [waitForChat({ id: CHAT, muteEndTime: 7 })])
+				ev.flush()
+				expect(deletes).toEqual([[CHAT]])
+				expect(updates).toEqual([])
+
+				ev.buffer()
+				ev.emit('messaging-history.set', historyChat({}))
+				ev.flush()
+				expect(history[0]!.chats[0]!.muteEndTime).toBe(7)
+				expect(deletes).toHaveLength(1)
+			})
+
+			it('do not cancel the deletion when they are outdated', () => {
+				const { ev, updates, deletes } = collectChats()
+				ev.emit('chats.update', [{ id: CHAT, archived: true, conditional: () => false }])
+				ev.flush()
+				expect(deletes).toEqual([[CHAT]])
+				expect(updates).toEqual([])
+			})
+
+			it.each(['before', 'after'])('keep a chat that comes again %s them', when => {
+				const { ev, history, deletes } = collectChats()
+				if (when === 'before') ev.emit('messaging-history.set', historyChat({}))
+				ev.emit('chats.update', [waitForChat({ id: CHAT, muteEndTime: 7 })])
+				if (when === 'after') ev.emit('messaging-history.set', historyChat({}))
+				ev.flush()
+				expect(history[0]!.chats[0]!.muteEndTime).toBe(7)
+				expect(deletes).toEqual([])
+			})
+
+			it('still give way to a live update', () => {
+				const { ev, updates, deletes } = collectChats()
+				ev.emit('chats.update', [{ id: CHAT, conversationTimestamp: 10 }])
+				ev.flush()
+				expect(updates).toEqual([[{ id: CHAT, conversationTimestamp: 10 }]])
+				expect(deletes).toEqual([])
+			})
 		})
 	})
 
@@ -667,6 +806,217 @@ describe('event-buffer', () => {
 		})
 	})
 
+	describe.each(['ordinary', 'history'])('a failed copy of a held message (%s)', source => {
+		const GROUP_ID = '120363000000000001@g.us'
+		const { CIPHERTEXT, REVOKE } = proto.WebMessageInfo.StubType
+		const key = { id: 'ONE', remoteJid: GROUP_ID, participant: '123456@lid', fromMe: false }
+		const failed: WAMessage = { key, messageStubType: CIPHERTEXT, messageStubParameters: ['bad mac'] }
+		const read = [{ key, update: { status: WAMessageStatus.READ } }]
+
+		const start = (first: Partial<WAMessage> = {}) => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const messages: WAMessage[] = []
+			const updates: BaileysEventMap['messages.update'] = []
+			const chats: ChatUpdate[] = []
+			ev.on('messages.upsert', batch => messages.push(...batch.messages))
+			ev.on('messaging-history.set', batch => messages.push(...batch.messages))
+			ev.on('messages.update', batch => updates.push(...batch))
+			ev.on('chats.update', batch => chats.push(...batch))
+			ev.buffer()
+			const give = (message: WAMessage, type: MessageUpsertType = 'append') =>
+				ev.emit('messages.upsert', { messages: [{ ...message, key: { ...message.key } }], type })
+			const held: WAMessage = { key: { ...key }, message: { conversation: 'first' }, messageTimestamp: 100, ...first }
+			if (source === 'history') {
+				ev.emit('messaging-history.set', { chats: [], contacts: [], messages: [held] })
+			} else {
+				give(held)
+			}
+
+			return {
+				ev,
+				give,
+				messages,
+				updates,
+				chats,
+				/** the message with the ID `ONE`, after everything went out */
+				finish: () => {
+					ev.flush()
+					ev.destroy()
+					const found = messages.filter(({ key }) => key.id === 'ONE')
+					expect(found).toHaveLength(1)
+					return found[0]!
+				}
+			}
+		}
+
+		it.each<[string, WAMessage]>([
+			['without content', failed],
+			['with only a sender key', { ...failed, message: { senderKeyDistributionMessage: { groupId: GROUP_ID } } }],
+			[
+				'with only a fast ratchet key',
+				{ ...failed, message: { fastRatchetKeySenderKeyDistributionMessage: { groupId: GROUP_ID } } }
+			],
+			['with an alternate address', { ...failed, key: { ...key, participantAlt: '15550000001@s.whatsapp.net' } }]
+		])('keeps the readable one from a copy %s', (_, copy) => {
+			const { give, finish } = start()
+			give(copy)
+			const message = finish()
+			expect(message.message).toEqual({ conversation: 'first' })
+			expect(message.messageStubType).toBeUndefined()
+		})
+
+		it('gives way to the copy of another participant', () => {
+			const { give, finish } = start()
+			give({ ...failed, key: { ...key, participant: '987654@lid' } })
+			expect(finish()).toMatchObject({ key: { participant: '987654@lid' }, messageStubType: CIPHERTEXT })
+		})
+
+		it('gives way to a view-once marker', () => {
+			const { give, finish } = start()
+			give({
+				key: { ...key, isViewOnce: true },
+				messageStubType: CIPHERTEXT,
+				messageStubParameters: [NO_MESSAGE_FOUND_ERROR_TEXT, 'view_once']
+			})
+			expect(finish()).toMatchObject({ key: { isViewOnce: true }, messageStubType: CIPHERTEXT })
+		})
+
+		it('gives way to a placeholder of an unavailable message', () => {
+			const { give, finish } = start()
+			give({ ...failed, messageStubParameters: [NO_MESSAGE_FOUND_ERROR_TEXT] })
+			expect(finish().messageStubParameters).toEqual([NO_MESSAGE_FOUND_ERROR_TEXT])
+		})
+
+		it('gives way to a copy that was partly read', () => {
+			const { give, finish } = start()
+			give({ ...failed, message: { conversation: 'opened group body' } })
+			expect(finish().message).toEqual({ conversation: 'opened group body' })
+		})
+
+		it.each([
+			'senderKeyDistributionMessage',
+			'fastRatchetKeySenderKeyDistributionMessage',
+			'groupRootKeyShare',
+			'rootSecretDistributeMessage',
+			'messageContextInfo',
+			'statusLinkPreviewMetadata'
+		])('is kept from a copy with only a %s', field => {
+			const { give, finish } = start()
+			give({ ...failed, message: { [field]: {} } })
+			expect(finish().message).toEqual({ conversation: 'first' })
+		})
+
+		it.each(['messageHistoryBundle', 'messageHistoryNotice'])('gives way to a partly read copy with a %s', field => {
+			const { give, finish } = start()
+			give({ ...failed, message: { [field]: {} } })
+			expect(finish()).toMatchObject({ message: { [field]: {} }, messageStubType: CIPHERTEXT })
+		})
+
+		it.each(['messageHistoryBundle', 'messageHistoryNotice'])('is kept when it holds a %s', field => {
+			const { give, finish } = start({ message: { [field]: {} } })
+			give(failed)
+			expect(finish().message).toEqual({ [field]: {} })
+		})
+
+		it('gives way to a readable copy', () => {
+			const { give, finish } = start()
+			give(failed)
+			give({ key, message: { conversation: 'second' } })
+			expect(finish().message).toEqual({ conversation: 'second' })
+		})
+
+		it('lowers the unread count once when it is read again after the failed copy', () => {
+			const { ev, give, chats, finish } = start()
+			ev.emit('chats.update', [{ id: GROUP_ID, unreadCount: 1 }])
+			ev.emit('messages.update', read)
+			give({ key: { ...key, id: 'TWO' }, message: { conversation: 'second' } })
+			ev.emit('chats.update', [{ id: GROUP_ID, unreadCount: 1 }])
+			give(failed)
+			ev.emit('messages.update', read)
+			finish()
+			expect(chats).toEqual([expect.objectContaining({ id: GROUP_ID, unreadCount: 1 })])
+		})
+
+		it('leaves the unread count of a newer message when it had been read before', () => {
+			const { ev, give, chats, finish } = start({ status: WAMessageStatus.READ })
+			give({ key: { ...key, id: 'TWO' }, message: { conversation: 'second' } })
+			ev.emit('chats.update', [{ id: GROUP_ID, unreadCount: 1 }])
+			give(failed)
+			ev.emit('messages.update', read)
+			finish()
+			expect(chats[0]!.unreadCount).toBe(1)
+		})
+
+		it('lowers the unread count again for a readable copy', () => {
+			const { ev, give, chats, finish } = start()
+			ev.emit('chats.update', [{ id: GROUP_ID, unreadCount: 2 }])
+			give(failed)
+			give({ key, message: { conversation: 'second' } })
+			ev.emit('messages.update', read)
+			finish()
+			expect(chats[0]!.unreadCount).toBe(1)
+		})
+
+		it('keeps a revocation, a status and later updates when the type changes', () => {
+			const { ev, give, messages, updates, finish } = start()
+			ev.emit('messages.update', read)
+			ev.emit('messages.update', [{ key, update: { message: null, messageStubType: REVOKE } }])
+			give(failed)
+			ev.emit('messages.update', [{ key, update: { starred: true } }])
+			give({ key: { ...key, id: 'TWO' }, message: { conversation: 'second' } }, 'notify')
+			expect(messages).toHaveLength(source === 'history' ? 0 : 1)
+			ev.emit('messages.update', [{ key, update: { status: WAMessageStatus.PLAYED } }])
+
+			const message = finish()
+			expect(message).toMatchObject({ message: null, messageStubType: REVOKE, starred: true })
+			expect(message.status ?? null).toBe(source === 'history' ? WAMessageStatus.PLAYED : WAMessageStatus.READ)
+			expect(updates).toEqual(
+				source === 'history' ? [] : [{ key, update: expect.objectContaining({ status: WAMessageStatus.PLAYED }) }]
+			)
+		})
+
+		it('keeps a revealed scheduled message, with its own time', () => {
+			const { give, finish } = start({ message: { conditionalRevealMessage: {} } })
+			give({ key, message: { conversation: 'revealed' }, messageTimestamp: 200 })
+			give({ ...failed, messageTimestamp: 300 })
+			expect(finish()).toMatchObject({ message: { conversation: 'revealed' }, messageTimestamp: 200 })
+		})
+
+		it('shows that a scheduled message could not be revealed', () => {
+			const { give, finish } = start({ message: { conditionalRevealMessage: {} } })
+			give({ ...failed, messageTimestamp: 200 })
+			expect(finish()).toMatchObject({ messageStubType: CIPHERTEXT, messageTimestamp: 200 })
+		})
+	})
+
+	it.each(['buffer', 'socket'])('counts a read of the same message object again in the next %s', next => {
+		const key = { id: 'ONE', remoteJid: '12345@lid', fromMe: false }
+		const message = { key, message: { conversation: 'one' } }
+		const counts: (number | null | undefined)[] = []
+		const open = () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			ev.on('chats.update', ([chat]) => counts.push(chat!.unreadCount))
+			return ev
+		}
+
+		let ev = open()
+		for (const isSecond of [false, true]) {
+			if (isSecond && next === 'socket') {
+				ev.destroy()
+				ev = open()
+			}
+
+			ev.buffer()
+			ev.emit('messages.upsert', { messages: [message], type: 'append' })
+			ev.emit('chats.update', [{ id: key.remoteJid, unreadCount: 2 }])
+			ev.emit('messages.update', [{ key, update: { status: WAMessageStatus.READ } }])
+			ev.flush()
+		}
+
+		ev.destroy()
+		expect(counts).toEqual([1, 1])
+	})
+
 	describe('buffered contact updates', () => {
 		const CONTACT = '6281200000001@s.whatsapp.net'
 
@@ -901,6 +1251,74 @@ describe('event-buffer', () => {
 		})
 	})
 
+	describe('buffered edits', () => {
+		const GROUP = '120363000000000001@g.us'
+		const keyBy = (participant: string) => ({ remoteJid: GROUP, fromMe: false, id: 'PHOTO', participant })
+		const photo: WAMessage = {
+			key: keyBy('111@lid'),
+			message: { imageMessage: { directPath: '/photo', caption: 'old' } },
+			messageTimestamp: 1_000
+		}
+		const edit = (caption: string, editTimestampMs: number, participant = '111@lid') => ({
+			key: keyBy(participant),
+			update: {
+				message: { editedMessage: { message: { imageMessage: { caption } } } },
+				messageTimestamp: Math.floor(editTimestampMs / 1000),
+				editTimestampMs
+			}
+		})
+		const start = () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const upserts: WAMessage[] = []
+			const updates: BaileysEventMap['messages.update'] = []
+			ev.on('messages.upsert', ({ messages }) => upserts.push(...messages))
+			ev.on('messages.update', batch => updates.push(...batch))
+			ev.buffer()
+			return { ev, upserts, updates }
+		}
+
+		it.each(['before', 'after'])('stay separate from a message that is buffered %s them', order => {
+			const { ev, upserts, updates } = start()
+			const first = edit('first', 2_000_100)
+			const second = edit('second', 2_000_200)
+			const upsert = () => ev.emit('messages.upsert', { messages: [photo], type: 'notify' })
+			if (order === 'before') upsert()
+			ev.emit('messages.update', [first])
+			ev.emit('messages.update', [second])
+			if (order === 'after') upsert()
+			ev.flush()
+
+			expect(upserts).toHaveLength(1)
+			expect(upserts[0]!.message?.imageMessage).toEqual({ directPath: '/photo', caption: 'old' })
+			expect(updates).toEqual([first, second])
+			expect(updates.reduce(applyMessageEdit, upserts[0]!).message?.imageMessage).toMatchObject({
+				directPath: '/photo',
+				caption: 'second'
+			})
+		})
+
+		it('keep the key of whoever sent them', () => {
+			const { ev, updates } = start()
+			const byAuthor = edit('mine', 2_000_200)
+			const byOther = edit('theirs', 2_000_100, '222@lid')
+			ev.emit('messages.update', [byAuthor, { key: photo.key, update: { starred: true } }])
+			ev.emit('messages.update', [byOther])
+			ev.flush()
+
+			expect(updates).toEqual([byAuthor, byOther, { key: photo.key, update: { starred: true } }])
+			expect(updates.reduce(applyMessageEdit, photo).message?.imageMessage?.caption).toBe('mine')
+		})
+
+		it('are dropped with a deleted message', () => {
+			const { ev, updates } = start()
+			ev.emit('messages.update', [edit('first', 2_000_100)])
+			ev.emit('messages.delete', { keys: [photo.key] })
+			ev.emit('messages.update', [edit('second', 2_000_200)])
+			ev.flush()
+			expect(updates).toEqual([])
+		})
+	})
+
 	describe('buffered poll add-options', () => {
 		const GROUP = '120363000000000001@g.us'
 		const pollKey = { remoteJid: GROUP, fromMe: true, id: 'POLL_1' }
@@ -1027,4 +1445,81 @@ describe('event-buffer', () => {
 			expect(updates).toEqual([])
 		})
 	})
+})
+
+it('keeps the newest buffered timer while merging unrelated chat changes', () => {
+	const ev = makeEventBuffer(makeTestLogger())
+	const received: ChatUpdate[] = []
+	ev.on('chats.update', updates => received.push(...updates))
+	ev.buffer()
+	const id = '11@lid'
+	ev.emit('chats.update', [
+		{ id, ephemeralExpiration: null, ephemeralSettingTimestamp: 200, disappearingMode: { initiatedByMe: false } }
+	])
+	ev.emit('chats.update', [
+		{
+			id,
+			ephemeralExpiration: 86400,
+			ephemeralSettingTimestamp: 100,
+			disappearingMode: { initiatedByMe: true },
+			unreadCount: 1
+		}
+	])
+	ev.flush()
+	expect(received).toEqual([
+		{
+			id,
+			ephemeralExpiration: null,
+			ephemeralSettingTimestamp: 200,
+			disappearingMode: { initiatedByMe: false },
+			unreadCount: 1
+		}
+	])
+})
+
+it('does not give a buffered timer without a setting time the time and mode of another setting', () => {
+	const ev = makeEventBuffer(makeTestLogger())
+	const received: ChatUpdate[] = []
+	ev.on('chats.update', updates => received.push(...updates))
+	const id = '11@lid'
+	const known = { id, ephemeralExpiration: 86400, ephemeralSettingTimestamp: 200, disappearingMode: {} }
+	for (const ephemeralExpiration of [86400, 604800]) {
+		ev.buffer()
+		ev.emit('chats.update', [{ ...known }])
+		ev.emit('chats.update', [{ id, ephemeralExpiration }])
+		ev.flush()
+	}
+
+	expect(received).toEqual([known, { id, ephemeralExpiration: 604800 }])
+
+	// an older setting still loses, a newer one wins
+	for (const ephemeralSettingTimestamp of [100, 300]) {
+		ev.buffer()
+		ev.emit('chats.update', [{ ...known }])
+		ev.emit('chats.update', [{ id, ephemeralExpiration: 604800 }])
+		ev.emit('chats.update', [{ ...known, ephemeralSettingTimestamp }])
+		ev.flush()
+	}
+
+	expect(received.slice(2)).toEqual([
+		{ id, ephemeralExpiration: 604800 },
+		{ ...known, ephemeralSettingTimestamp: 300 }
+	])
+
+	// also after the chat itself arrives, with or without a newer message than the update
+	const upserted: BaileysEventMap['chats.upsert'] = []
+	ev.on('chats.upsert', chats => upserted.push(...chats))
+	for (const conversationTimestamp of [1, 3]) {
+		ev.buffer()
+		ev.emit('chats.update', [{ ...known, conversationTimestamp: 2 }])
+		ev.emit('chats.update', [{ id, ephemeralExpiration: 604800 }])
+		ev.emit('chats.upsert', [{ id, conversationTimestamp }])
+		ev.emit('chats.update', [{ ...known, ephemeralSettingTimestamp: 100 }])
+		ev.flush()
+	}
+
+	expect(upserted).toEqual([
+		{ id, conversationTimestamp: 2, ephemeralExpiration: 604800 },
+		{ id, conversationTimestamp: 3, ephemeralExpiration: 604800 }
+	])
 })

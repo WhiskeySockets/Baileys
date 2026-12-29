@@ -9,8 +9,12 @@
 //! the changeset instead of being applied behind the caller's back, which is
 //! what lets the whole operation land as one durable write.
 
+use js_sys::Reflect;
 use rand::rngs::StdRng;
 use serde::{Deserialize, Serialize};
+use std::future::Future;
+use std::pin::pin;
+use std::task::{Context, Poll, Waker};
 use tsify::Tsify;
 use wasm_bindgen::prelude::*;
 
@@ -23,6 +27,7 @@ use wacore_libsignal::protocol::{
 };
 
 use crate::curve::decode_public_key;
+use crate::js_input;
 use crate::legacy_session::{
     LegacySessionProjectionV1, LegacySnapshotSession, import_legacy_snapshot,
     project_legacy_session, retained_key_limit,
@@ -101,7 +106,6 @@ pub struct SnapshotSignedPreKey {
 /// Everything an operation may read. Anything absent does not exist as far as
 /// the operation is concerned.
 #[derive(Deserialize, Tsify)]
-#[tsify(from_wasm_abi)]
 #[serde(rename_all = "camelCase")]
 pub struct SignalSnapshot {
     pub identity: SnapshotKeyPair,
@@ -163,7 +167,6 @@ impl From<SnapshotChanges> for SignalChanges {
 }
 
 #[derive(Serialize, Tsify)]
-#[tsify(into_wasm_abi)]
 #[serde(rename_all = "camelCase")]
 pub struct DecryptOutput {
     #[tsify(type = "Uint8Array")]
@@ -172,7 +175,6 @@ pub struct DecryptOutput {
 }
 
 #[derive(Serialize, Tsify)]
-#[tsify(into_wasm_abi)]
 #[serde(rename_all = "camelCase")]
 pub struct EncryptOutput {
     #[tsify(type = "Uint8Array")]
@@ -180,6 +182,44 @@ pub struct EncryptOutput {
     /// libsignal message type: 3 = prekey message, 2 = whisper message.
     pub message_type: u8,
     pub changes: SignalChanges,
+}
+
+/// The stored session is the one part a caller can do without, so a damaged one
+/// is named: `snapshot.session` and `snapshot.legacySession` are the prefixes
+/// the JS side acts on.
+fn read_snapshot(value: JsValue) -> Result<SignalSnapshot, JsValue> {
+    let result = js_input::read("snapshot", value.clone());
+    if result.is_err() {
+        let field = |name: &str| Reflect::get(&value, &JsValue::from_str(name));
+        js_input::read::<Option<serde_bytes::ByteBuf>>("snapshot.session", field("session")?)?;
+        js_input::read::<Option<LegacySnapshotSession>>(
+            "snapshot.legacySession",
+            field("legacySession")?,
+        )?;
+    }
+    result
+}
+
+/// Snapshot operations never wait, so exports run them to the end instead of
+/// queueing them. A failure then reaches its caller, and can't stop the other
+/// futures wasm-bindgen would run in the same turn.
+pub(crate) fn complete<T, E>(
+    operation: impl Future<Output = Result<T, E>>,
+    pending: impl FnOnce() -> E,
+) -> Result<T, E> {
+    match pin!(operation).poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(result) => result,
+        Poll::Pending => Err(pending()),
+    }
+}
+
+pub(crate) const PENDING: &str = "session operation waited for something";
+
+fn run<T: Tsify + Serialize>(
+    operation: impl Future<Output = Result<T, JsValue>>,
+) -> Result<JsValue, JsValue> {
+    let output = complete(operation, || JsValue::from_str(PENDING))?;
+    js_input::write("result", &output)
 }
 
 fn build_store(snapshot: SignalSnapshot) -> Result<(SnapshotStore, Option<u32>), JsValue> {
@@ -275,13 +315,14 @@ fn take_changes(
     Ok(changes)
 }
 
-#[wasm_bindgen(js_name = decryptWhisperWithSnapshot)]
-pub async fn decrypt_whisper_with_snapshot_wasm(
-    snapshot: SignalSnapshot,
+#[wasm_bindgen(js_name = decryptWhisperWithSnapshot, unchecked_return_type = "DecryptOutput")]
+pub fn decrypt_whisper_with_snapshot_wasm(
+    #[wasm_bindgen(unchecked_param_type = "SignalSnapshot")] snapshot: JsValue,
     address: &ProtocolAddress,
     ciphertext: Vec<u8>,
-) -> Result<DecryptOutput, JsValue> {
-    decrypt_whisper(snapshot, address, Bytes::from(ciphertext)).await
+) -> Result<JsValue, JsValue> {
+    let snapshot = read_snapshot(snapshot)?;
+    run(decrypt_whisper(snapshot, address, Bytes::from(ciphertext)))
 }
 
 pub async fn decrypt_whisper_with_snapshot(
@@ -322,13 +363,14 @@ async fn decrypt_whisper(
     })
 }
 
-#[wasm_bindgen(js_name = decryptPreKeyWithSnapshot)]
-pub async fn decrypt_prekey_with_snapshot_wasm(
-    snapshot: SignalSnapshot,
+#[wasm_bindgen(js_name = decryptPreKeyWithSnapshot, unchecked_return_type = "DecryptOutput")]
+pub fn decrypt_prekey_with_snapshot_wasm(
+    #[wasm_bindgen(unchecked_param_type = "SignalSnapshot")] snapshot: JsValue,
     address: &ProtocolAddress,
     ciphertext: Vec<u8>,
-) -> Result<DecryptOutput, JsValue> {
-    decrypt_prekey(snapshot, address, Bytes::from(ciphertext)).await
+) -> Result<JsValue, JsValue> {
+    let snapshot = read_snapshot(snapshot)?;
+    run(decrypt_prekey(snapshot, address, Bytes::from(ciphertext)))
 }
 
 pub async fn decrypt_prekey_with_snapshot(
@@ -383,7 +425,16 @@ async fn decrypt_prekey(
     })
 }
 
-#[wasm_bindgen(js_name = encryptWithSnapshot)]
+#[wasm_bindgen(js_name = encryptWithSnapshot, unchecked_return_type = "EncryptOutput")]
+pub fn encrypt_with_snapshot_wasm(
+    #[wasm_bindgen(unchecked_param_type = "SignalSnapshot")] snapshot: JsValue,
+    address: &ProtocolAddress,
+    plaintext: &[u8],
+) -> Result<JsValue, JsValue> {
+    let snapshot = read_snapshot(snapshot)?;
+    run(encrypt_with_snapshot(snapshot, address, plaintext))
+}
+
 pub async fn encrypt_with_snapshot(
     snapshot: SignalSnapshot,
     address: &ProtocolAddress,
@@ -439,7 +490,6 @@ pub struct SnapshotBundleSignedPreKey {
 }
 
 #[derive(Deserialize, Tsify)]
-#[tsify(from_wasm_abi)]
 #[serde(rename_all = "camelCase")]
 pub struct SnapshotBundle {
     pub registration_id: u32,
@@ -453,7 +503,6 @@ pub struct SnapshotBundle {
 }
 
 #[derive(Serialize, Tsify)]
-#[tsify(into_wasm_abi)]
 #[serde(rename_all = "camelCase")]
 pub struct BundleOutput {
     pub changes: SignalChanges,
@@ -461,7 +510,17 @@ pub struct BundleOutput {
 
 /// Builds an outgoing session from a peer bundle. Same contract as the rest of
 /// this module: nothing is written, everything comes back in `changes`.
-#[wasm_bindgen(js_name = processBundleWithSnapshot)]
+#[wasm_bindgen(js_name = processBundleWithSnapshot, unchecked_return_type = "BundleOutput")]
+pub fn process_bundle_with_snapshot_wasm(
+    #[wasm_bindgen(unchecked_param_type = "SignalSnapshot")] snapshot: JsValue,
+    address: &ProtocolAddress,
+    #[wasm_bindgen(unchecked_param_type = "SnapshotBundle")] bundle: JsValue,
+) -> Result<JsValue, JsValue> {
+    let snapshot = read_snapshot(snapshot)?;
+    let bundle = js_input::read("bundle", bundle)?;
+    run(process_bundle_with_snapshot(snapshot, address, bundle))
+}
+
 pub async fn process_bundle_with_snapshot(
     snapshot: SignalSnapshot,
     address: &ProtocolAddress,

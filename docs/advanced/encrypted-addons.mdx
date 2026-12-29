@@ -1,0 +1,162 @@
+---
+title: "Encrypted add-ons"
+description: "How votes, edits, reactions and answers are encrypted, and what to do when one doesn't decrypt."
+---
+
+An add-on is a message that points at another message, its parent. Edits, poll votes, reactions, event answers and comments are add-ons. Many of them are encrypted a second time with the parent's `messageSecret`, a random 32-byte value that the parent carries in `messageContextInfo`. Only someone who has the parent can read them.
+
+Baileys decrypts add-ons for you. To use the results, see [Edit, delete, react and pin](/messaging/message-actions) and [Polls and events](/messaging/polls-and-events). This page explains what happens underneath.
+
+## How an add-on arrives
+
+Every incoming message, addons included, is first emitted as-is on `messages.upsert`. Baileys then processes it. For an addon, processing means finding the parent's secret, decrypting the payload and emitting a second event:
+
+1. `messages.upsert` with the raw addon, for example a message whose content is `secretEncryptedMessage` or `pollUpdateMessage`. The payload in it is still encrypted.
+2. If decryption works: `messages.update`, `messages.reaction` or another `messages.upsert`, keyed to the parent.
+3. If it fails: no second event. Baileys logs `could not decrypt message addon` with a `reason`.
+
+So skip the raw addon in your `messages.upsert` handler, and read the result from the event in the table below.
+
+| Addon | Raw content on `messages.upsert` | Event after decryption |
+|---|---|---|
+| Message edit | `secretEncryptedMessage` (`secretEncType` 2) or `protocolMessage` of type `MESSAGE_EDIT` | `messages.update` with `update.message.editedMessage` |
+| Event edit | `secretEncryptedMessage` (`secretEncType` 1) | `messages.update` with `update.message.editedMessage` |
+| Poll edit | `secretEncryptedMessage` (`secretEncType` 4) | `messages.update` with `update.message.editedMessage` |
+| Poll add option | `secretEncryptedMessage` (`secretEncType` 5) | `messages.update` with `update.pollAddOption` |
+| Poll vote | `pollUpdateMessage` | `messages.update` with `update.pollUpdates` |
+| Event response | `encEventResponseMessage` | `messages.update` with `update.eventResponses` |
+| Reaction | `reactionMessage` (not encrypted) or `encReactionMessage` | `messages.reaction` |
+| Comment | `encCommentMessage` | `messages.upsert` with the decrypted comment |
+| Delete for everyone | `protocolMessage` of type `REVOKE` (not encrypted) | `messages.update` with `update.messageStubType` set to `REVOKE` and `update.message` set to `null` |
+
+Plain edits (`protocolMessage`), plain reactions and deletes do not use the secret. Baileys turns them into the same events, so one handler covers both forms.
+
+<Note>
+While Baileys buffers events, for example during the offline catch-up after connecting, a parent and its addons can land in the same batch. Baileys then applies the update to the parent before it emits it. You get the parent on `messages.upsert` with `pollUpdates` or `reactions` already set, and no separate `messages.update` or `messages.reaction` for it. Edits and added poll options are the exception: each one always arrives on `messages.update`. See [Events](/concepts/events).
+</Note>
+
+You can tell an addon apart with `getMessageAddonKind`, which returns `'messageEdit'`, `'pollVote'`, `'encReaction'` and so on, or `undefined` for anything else:
+
+```typescript
+import { getMessageAddonKind } from 'baileys'
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+  for (const msg of messages) {
+    if (getMessageAddonKind(msg.message)) {
+      // encrypted addon: wait for the decrypted event instead
+      continue
+    }
+    // handle a normal message
+  }
+})
+```
+
+## Where the secret comes from
+
+To decrypt an addon, Baileys needs the parent's `messageSecret`. It looks in two places, in this order:
+
+1. **Its own store.** Since 7.2.0 Baileys keeps the secret of every message it sends, receives or gets through history sync in your auth key store, under the `message-secret` key type. With a persistent key store this survives restarts. See [Message secrets](/concepts/message-delivery#message-secrets) for what is stored and when it is deleted.
+2. **Your `getMessage`.** When the store has nothing for the parent, Baileys calls [`getMessage`](/concepts/message-delivery#getmessage) with the parent's key, and reads `messageContextInfo.messageSecret` from the message you return.
+
+Both lookups also try the parent key with the other address form, LID or phone number. See [LID and PN](/concepts/jids).
+
+The secret is missing when Baileys never saw the parent and your `getMessage` cannot return it. Common cases:
+
+- the parent was sent before this account was linked and was not part of history sync
+- the parent was sent before you upgraded to 7.2.0, and `getMessage` is not set
+- the key store was reset or replaced, and `getMessage` is not set
+- your `getMessage` stores messages without `messageContextInfo`, or returns a different message
+- your store replaced the parent's `message` with an edit, which has no `messageContextInfo`. Keep the original one
+
+## Edits Baileys drops
+
+Baileys drops an encrypted edit when:
+
+- the editor is not the author of the parent (`reason: 'sender-mismatch'`)
+- a message edit was sent 20 minutes or more after the parent (`reason: 'outside-edit-window'`). Baileys can check this only when it stored the parent's send time.
+- the edit names a different message than the one it is attached to (`reason: 'invalid-payload'`)
+
+## When one doesn't decrypt
+
+When an addon cannot be decrypted, Baileys logs `could not decrypt message addon` with the addon key, its `kind`, the parent's `targetKey` and a `reason`. The `parent-missing` and `secret-missing` reasons are logged at `debug` level, the rest at `warn`. Set your logger to `debug` to see all of them:
+
+```typescript
+import P from 'pino'
+
+const sock = makeWASocket({
+  auth: state,
+  logger: P({ level: 'debug' }),
+  getMessage: async key => loadMessageFromDb(key),
+})
+```
+
+| `reason` | Meaning | What to do |
+|---|---|---|
+| `parent-missing` | Neither the secret store nor `getMessage` returned the parent. | Implement `getMessage`, and make sure it finds messages by `remoteJid`, `id` and `fromMe`. |
+| `secret-missing` | The parent was found, but it has no `messageContextInfo.messageSecret`. | Store the full `message` from `messages.upsert`, including `messageContextInfo`. |
+| `secret-bad-length` | The stored secret is not 32 bytes. | Check how your store serializes bytes. Baileys accepts a `Uint8Array`, a base64 string or a JSON-serialized `Buffer`. |
+| `decrypt-failed` | No combination of sender addresses decrypted the payload. The secret may belong to a different message. | Check that `getMessage` returns the message for that exact key. |
+| `decode-failed` | The payload decrypted but is not the expected protobuf. | Report it with a debug log. |
+| `invalid-envelope` | The addon has no parent key, or its IV or payload is malformed. | Nothing to fix on your side. |
+| `invalid-payload` | The content breaks a WhatsApp rule, such as a reaction without a timestamp or an edit for another message. | Nothing to fix on your side. |
+| `sender-mismatch` | Someone other than the parent's author sent an edit. | Nothing to fix. Baileys drops it on purpose. |
+| `outside-edit-window` | A message edit came 20 minutes or more after the parent. | Nothing to fix. Baileys drops it on purpose. |
+
+If you find the missing parent later, for example through history sync, you can decrypt a stored addon again. `getMessage` is the function you pass to the socket:
+
+```typescript
+import { decryptMessageAddon, makeAddonParentLookup } from 'baileys'
+
+const result = await decryptMessageAddon(
+  { key: msg.key, message: msg.message, messageTimestamp: msg.messageTimestamp },
+  {
+    me: sock.user!,
+    getParent: makeAddonParentLookup(getMessage),
+    lidMapping: sock.signalRepository.lidMapping
+  }
+)
+
+if (result.ok) {
+  console.log(result.kind, result.targetKey, result.message)
+} else {
+  console.log('failed:', result.reason)
+}
+```
+
+## Associated messages
+
+Some messages belong to another one without being encrypted with its secret, such as the photos of an [album](/messaging/media-messages#album) or the HD copy of a photo. Use `association: { type, parent }` in `sock.sendMessage` to link them. Pass the whole message or its key as `parent`. If the same socket is still waiting for the parent's server acknowledgement, Baileys holds the child until the ACK arrives. Album children can send while that ACK is pending. The wait uses `defaultQueryTimeoutMs`. Set `defaultQueryTimeoutMs: undefined` in the socket config to disable the default timeout for all queries on that socket. The child then waits for the acknowledgement or for the connection to close.
+
+The `'HD'` shortcut selects `HD_IMAGE_DUAL_UPLOAD` for images and `HD_VIDEO_DUAL_UPLOAD` for videos.
+
+Baileys writes the selected type to the message. For pass-through types, the receiving client decides how to handle it. The WhatsApp Web column describes the web client in revision 1057172481. “Receives only” means it recognizes the type on receive and does not send it.
+
+| Type | Associated message | WhatsApp Web |
+| --- | --- | --- |
+| `UNKNOWN` | Unspecified relationship | Receives only |
+| `MEDIA_ALBUM` | Image or video in an album | Sends |
+| `BOT_PLUGIN` | Plugin message linked to a bot message | Sends |
+| `EVENT_COVER_IMAGE` | Cover image for an event | Absent |
+| `STATUS_POLL` | Poll linked to a status | Absent |
+| `HD_VIDEO_DUAL_UPLOAD` | HD copy of a video | Receives only |
+| `STATUS_EXTERNAL_RESHARE` | External reshare linked to a status | Absent |
+| `MEDIA_POLL` | Image for a poll option | Sends |
+| `STATUS_ADD_YOURS` | Add Yours prompt linked to a status | Absent |
+| `STATUS_NOTIFICATION` | Notification linked to a status | Absent |
+| `HD_IMAGE_DUAL_UPLOAD` | HD copy of an image | Sends |
+| `STICKER_ANNOTATION` | Sticker annotation or reaction to a message | Receives only |
+| `MOTION_PHOTO` | Motion component of a photo | Absent |
+| `STATUS_LINK_ACTION` | Link action tied to a status | Absent |
+| `VIEW_ALL_REPLIES` | Message linked to the parent for viewing all replies | Absent |
+| `STATUS_ADD_YOURS_AI_IMAGINE` | AI Imagine Add Yours prompt linked to a status | Absent |
+| `STATUS_QUESTION` | Question linked to a status | Absent |
+| `STATUS_ADD_YOURS_DIWALI` | Diwali Add Yours prompt linked to a status | Absent |
+| `STATUS_REACTION` | Reaction to a status | Absent |
+| `HEVC_VIDEO_DUAL_UPLOAD` | HEVC-encoded copy of a video | Receives only |
+| `POLL_ADD_OPTION` | New option for an existing poll | Receives only |
+| `AV1_VIDEO_DUAL_UPLOAD` | AV1-encoded copy of a video | Receives only |
+| `STREAMED_HD_VIDEO_DUAL_UPLOAD` | HD copy of a video prepared for streaming | Receives only |
+| `ORIGINAL_VIDEO_DUAL_UPLOAD` | Original-quality copy of a video | Receives only |
+| `ORIGINAL_IMAGE_DUAL_UPLOAD` | Original-quality copy of an image | Receives only |
+| `STREAMED_HEVC_VIDEO_DUAL_UPLOAD` | HEVC copy of a video prepared for streaming | Receives only |
+| `AVIF_IMAGE_DUAL_UPLOAD` | AVIF-encoded copy of an image | Receives only |

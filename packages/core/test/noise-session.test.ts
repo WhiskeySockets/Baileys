@@ -251,6 +251,96 @@ describe("NoiseSession", () => {
     });
   });
 
+  describe("finishInitWithKeys", () => {
+    const routingInfo = Buffer.from([0x08, 0x02, 0x08, 0x12, 0x08, 0x0d]);
+
+    it("should return the keys finishInit uses, and the unsent header", () => {
+      const publicKey = randomBytes(32);
+      const own = new NoiseSession(publicKey, testNoiseHeader, routingInfo);
+      const reference = new NoiseSession(
+        publicKey,
+        testNoiseHeader,
+        routingInfo,
+      );
+      const secret = randomBytes(32);
+      own.mixIntoKey(secret);
+      reference.mixIntoKey(secret);
+
+      const state = Buffer.from(own.finishInitWithKeys());
+      reference.finishInit();
+      expect(own.isFinished).toBe(true);
+
+      const plaintext = Buffer.from("After finish");
+      const none = Buffer.alloc(0);
+      const frame = Buffer.from(reference.encodeFrameRaw(plaintext));
+      const header = state.subarray(64);
+      expect(hex(header)).toBe(hex(frame.subarray(0, header.length)));
+      expect(hex(frame.subarray(header.length + 3))).toBe(
+        hex(
+          aesEncryptGCM(plaintext, state.subarray(0, 32), generateIV(0), none),
+        ),
+      );
+      const received = aesEncryptGCM(
+        plaintext,
+        state.subarray(32, 64),
+        generateIV(0),
+        none,
+      );
+      expect(hex(reference.decrypt(received))).toBe(hex(plaintext));
+    });
+
+    it("should return no header when the handshake already sent it", () => {
+      const session = new NoiseSession(
+        randomBytes(32),
+        testNoiseHeader,
+        routingInfo,
+      );
+      session.encodeFrameRaw(Buffer.from("hello"));
+      expect(session.finishInitWithKeys().length).toBe(64);
+    });
+
+    it("should keep no keys, so that no nonce can be used twice", () => {
+      const session = new NoiseSession(
+        randomBytes(32),
+        testNoiseHeader,
+        undefined,
+      );
+      session.finishInitWithKeys();
+      const data = randomBytes(40);
+      expect(() => session.encrypt(data)).toThrow("not initialized");
+      expect(() => session.encodeFrameRaw(data)).toThrow("not initialized");
+      expect(() => session.decrypt(data)).toThrow("not initialized");
+      expect(() => session.finishInitWithKeys()).toThrow("not initialized");
+      expect(() => session.finishInit()).toThrow("not initialized");
+    });
+
+    it("should refuse while received frames wait, and leave the handshake usable", () => {
+      const session = new NoiseSession(
+        randomBytes(32),
+        testNoiseHeader,
+        undefined,
+      );
+      const keys = releaseHkdf(Buffer.alloc(0), 64, {
+        salt: Buffer.from(NOISE_MODE),
+        info: "",
+      });
+      const plaintext = Buffer.from("early frame");
+      const encrypted = aesEncryptGCM(
+        plaintext,
+        keys.subarray(32),
+        generateIV(0),
+        Buffer.alloc(0),
+      );
+      session.feedFrames(Buffer.from([0, 0, encrypted.length]));
+      session.feedFrames(encrypted);
+
+      expect(() => session.finishInitWithKeys()).toThrow("still waiting");
+      expect(session.isFinished).toBe(false);
+      session.finishInit();
+      expect(hex(session.nextFrameRaw()!)).toBe(hex(plaintext));
+    });
+  });
+
   describe("encodeFrameRaw", () => {
     it("should encode frame with intro on first call", () => {
       const publicKey = randomBytes(32);
@@ -313,6 +403,54 @@ describe("NoiseSession", () => {
       expect(frame[5]).toBe(0); // mid byte
       expect(frame[6]).toBe(routingInfo.length); // low byte
     });
+
+    it.each([
+      ["encodeFrameRaw", (size: number) => Buffer.alloc(size)],
+      [
+        "encodeFrame",
+        (size: number): BinaryNode => ({
+          tag: "iq",
+          attrs: {},
+          content: Buffer.alloc(size),
+        }),
+      ],
+    ] as const)(
+      "%s should refuse a frame that is too large, and the next one can still be read",
+      (method, make) => {
+        const keys = releaseHkdf(Buffer.alloc(0), 64, {
+          salt: Buffer.from(NOISE_MODE),
+          info: "",
+        });
+        for (const finished of [false, true]) {
+          const session = new NoiseSession(
+            randomBytes(32),
+            testNoiseHeader,
+            undefined,
+          );
+          if (finished) session.finishInit();
+          expect(() => session[method](make(1 << 24) as any)).toThrow(
+            "Frame encoding failed: frame is too large (max: 16777216, got: ",
+          );
+
+          // the header was not sent yet, and the first nonce is still free
+          const data = Buffer.from("next");
+          const frame = Buffer.from(session.encodeFrameRaw(data));
+          const start = testNoiseHeader.length;
+          expect(hex(frame.subarray(0, start))).toBe(hex(testNoiseHeader));
+          const body = frame.subarray(start + 3);
+          expect(frame.readUIntBE(start, 3)).toBe(body.length);
+          const read = finished
+            ? aesDecryptGCM(
+                body,
+                keys.subarray(0, 32),
+                generateIV(0),
+                Buffer.alloc(0),
+              )
+            : body;
+          expect(hex(read)).toBe(hex(data));
+        }
+      },
+    );
   });
 
   describe("encodeFrame", () => {

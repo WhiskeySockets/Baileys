@@ -1,0 +1,449 @@
+---
+title: "Enquetes e eventos"
+description: "Envie enquetes, quizzes e eventos, vote e responda, e conte o que as pessoas escolheram."
+---
+
+## Enviar uma enquete
+
+Dê à enquete um nome, as opções e quantas opções cada pessoa pode escolher:
+
+<div className="wa-pictures">
+  <Frame caption="Enquete">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/poll/android-light.webp" alt="Uma enquete com três opções em que se escolhe uma" width="360" height="326" />
+        <img className="hidden dark:block" src="/images/messages/poll/android-dark.webp" alt="Uma enquete com três opções em que se escolhe uma" width="360" height="326" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/poll/web-light.webp" alt="Uma enquete com três opções em que se escolhe uma" width="440" height="319" />
+        <img className="hidden dark:block" src="/images/messages/poll/web-dark.webp" alt="Uma enquete com três opções em que se escolhe uma" width="440" height="319" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Enquete com várias respostas">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/poll-multiple/android-light.webp" alt="Uma enquete com três opções em que se escolhe uma ou mais" width="360" height="326" />
+        <img className="hidden dark:block" src="/images/messages/poll-multiple/android-dark.webp" alt="Uma enquete com três opções em que se escolhe uma ou mais" width="360" height="326" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/poll-multiple/web-light.webp" alt="Uma enquete com três opções em que se escolhe uma ou mais" width="440" height="319" />
+        <img className="hidden dark:block" src="/images/messages/poll-multiple/web-dark.webp" alt="Uma enquete com três opções em que se escolhe uma ou mais" width="440" height="319" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Nomes ocultos">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/poll-anonymous/android-light.webp" alt="Uma enquete que diz que os nomes de quem vota ficam ocultos" width="360" height="343" />
+        <img className="hidden dark:block" src="/images/messages/poll-anonymous/android-dark.webp" alt="Uma enquete que diz que os nomes de quem vota ficam ocultos" width="360" height="343" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/poll-anonymous/web-light.webp" alt="Uma enquete que diz que os nomes de quem vota ficam ocultos" width="440" height="320" />
+        <img className="hidden dark:block" src="/images/messages/poll-anonymous/web-dark.webp" alt="Uma enquete que diz que os nomes de quem vota ficam ocultos" width="440" height="320" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        poll: {
+            name: 'My Poll',
+            values: ['Option 1', 'Option 2'],
+            selectableCount: 1,
+            toAnnouncementGroup: false, // or true
+            allowAddOption: true,
+            hideParticipantName: false
+        }
+    }
+)
+```
+
+| Campo | O que faz |
+|---|---|
+| `selectableCount` | Quantas opções cada pessoa pode escolher. `0` significa quantas quiser. |
+| `toAnnouncementGroup` | Use `true` ao publicar no grupo de avisos de uma comunidade. |
+| `allowAddOption` | Deixa outras pessoas [adicionarem opções](#adicionar-uma-opção-à-enquete). |
+| `hideParticipantName` | Pede que os aplicativos ocultem quem votou. O Baileys continua informando quem votou, então oculte os nomes você mesmo ao mostrar os resultados. |
+
+O WhatsApp ainda está liberando os dois últimos aos poucos. Em uma conta que ainda não os tem, o WhatsApp Web diz que não foi possível carregar a mensagem em vez de mostrar a enquete. Se todos precisam vê-la, não use nenhum dos dois. Com qualquer um deles, o Baileys envia uma `pollCreationMessageV6`, exceto em grupos de avisos, que mantêm `pollCreationMessageV2`.
+
+Os aplicativos podem não mostrar uma enquete fora dos limites deles: de 2 a 12 opções diferentes de até 100 caracteres, e um nome de até 255. O Baileys registra um aviso no log e envia a enquete mesmo assim. Chame `validatePoll` para conferir a enquete antes:
+
+```typescript
+import { validatePoll } from 'baileys'
+
+const poll = { name: 'My Poll', values: ['Option 1', 'Option 2'], selectableCount: 1 }
+const problems = validatePoll(poll)
+if (problems.length) {
+    // with a single option: [{ field: 'values', problem: 'needs 2 to 12 options' }]
+    console.log(problems)
+} else {
+    await sock.sendMessage(jid, { poll })
+}
+```
+
+`sendMessage` lança um erro `Boom` com status 400 se uma enquete com imagens não tiver um hash válido para cada opção, se um quiz for inválido, ou se `selectableCount` estiver fora do intervalo.
+
+### Enquete com imagens
+
+Defina `contentType: 'IMAGE'` e informe o SHA-256 de cada imagem em `optionImageHashes`. Depois envie cada imagem com uma associação `MEDIA_POLL`. Use o nome da opção como legenda. O WhatsApp Web usa o SHA-256 de cada imagem para vinculá-la à opção na mesma posição em `values`.
+
+O WhatsApp Web só mostra enquetes com imagens em canais. Em conversas individuais e grupos, ele diz que não foi possível carregar a mensagem e pede para abri-la no celular.
+
+```typescript
+import { createHash } from 'node:crypto'
+
+const values = ['Red', 'Blue']
+const images = [red, blue] // Buffers containing the files to send
+const poll = await sock.sendMessage(jid, {
+    poll: {
+        name: 'Color?',
+        values,
+        contentType: 'IMAGE',
+        optionImageHashes: images.map(image => createHash('sha256').update(image).digest())
+    }
+})
+if (poll) {
+    await sock.sendMessage(jid, { image: red, caption: 'Red', association: { type: 'MEDIA_POLL', parent: poll } })
+    await sock.sendMessage(jid, { image: blue, caption: 'Blue', association: { type: 'MEDIA_POLL', parent: poll } })
+}
+```
+
+### Quiz
+
+Um quiz é uma enquete com uma única resposta certa. Defina `correctAnswer` com a opção certa, escrita exatamente como em `values`. O WhatsApp oferece quizzes em canais, então envie para o JID de um canal.
+
+```typescript
+await sock.sendMessage(channelJid, {
+    poll: {
+        name: 'What is the capital of France?',
+        values: ['Lyon', 'Paris', 'Nice'],
+        correctAnswer: 'Paris'
+    }
+})
+```
+
+Em um quiz, cada pessoa escolhe uma opção, então omita `selectableCount` ou use `1`. `allowAddOption` não funciona com quizzes. O Baileys lança um erro `Boom` com status 400 se a resposta não for uma das opções.
+
+Para ler um quiz recebido, obtenha a enquete da mensagem e confira o tipo:
+
+```typescript
+import { getPollCreationMessage, proto } from 'baileys'
+
+const poll = getPollCreationMessage(message.message)
+if (poll?.pollType === proto.Message.PollType.QUIZ) {
+    console.log(poll.name, poll.correctAnswer?.optionName)
+}
+```
+
+## Votar em uma enquete
+
+Informe a key da mensagem da enquete e os nomes das opções escolhidas, exatamente como aparecem na enquete. Um voto novo substitui o anterior, e `selectedOptions` vazio remove o voto.
+
+<div className="wa-pictures">
+  <Frame caption="Voto em uma enquete">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/poll-vote/android-light.webp" alt="Uma enquete com uma opção marcada, que tem um voto" width="360" height="326" />
+        <img className="hidden dark:block" src="/images/messages/poll-vote/android-dark.webp" alt="Uma enquete com uma opção marcada, que tem um voto" width="360" height="326" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/poll-vote/web-light.webp" alt="Uma enquete com uma opção marcada, que tem um voto" width="440" height="319" />
+        <img className="hidden dark:block" src="/images/messages/poll-vote/web-dark.webp" alt="Uma enquete com uma opção marcada, que tem um voto" width="440" height="319" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(jid, {
+    pollVote: {
+        key: message.key,
+        selectedOptions: ['Option 1']
+    }
+})
+```
+
+O Baileys cifra o voto com o segredo da enquete, que ele guarda quando a enquete chega. Informe `messageSecret` você mesmo para uma enquete que ele não viu. Funciona em conversas individuais e grupos. Em uma enquete com imagens, passe os bytes `optionHash` das opções no lugar dos nomes.
+
+## Adicionar uma opção à enquete
+
+Em um grupo, você pode adicionar uma opção a uma enquete. Passe a key da enquete e o nome da opção:
+
+<div className="wa-pictures">
+  <Frame caption="Opção adicionada">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/poll-add-option/android-light.webp" alt="Uma enquete com uma quarta opção e a indicação de que foi editada" width="360" height="427" />
+        <img className="hidden dark:block" src="/images/messages/poll-add-option/android-dark.webp" alt="Uma enquete com uma quarta opção e a indicação de que foi editada" width="360" height="427" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/poll-add-option/web-light.webp" alt="Uma enquete com uma quarta opção e a indicação de que foi editada" width="440" height="442" />
+        <img className="hidden dark:block" src="/images/messages/poll-add-option/web-dark.webp" alt="Uma enquete com uma quarta opção e a indicação de que foi editada" width="440" height="442" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(jid, {
+    addPollOption: {
+        key: message.key,
+        optionName: 'New option'
+    }
+})
+```
+
+Opções de outras pessoas só aparecem quando a enquete foi criada com `allowAddOption: true`. Quem criou a enquete sempre pode adicionar opções. Em uma conversa individual, `sendMessage` lança um erro 400.
+
+## Contar os votos
+
+Votos e opções adicionadas chegam em `messages.update`, com a key da enquete. Coloque-os na enquete que você guardou e deixe `getAggregateVotesInPollMessage` contar:
+
+```typescript
+import {
+  getAggregateVotesInPollMessage,
+  updateMessageWithPollAddOption,
+  updateMessageWithPollUpdate,
+  type WAMessage
+} from 'baileys'
+
+const polls = new Map<string, WAMessage>()
+
+sock.ev.on('messages.update', updates => {
+  for (const { key, update } of updates) {
+    const poll = polls.get(key.id!)
+    if (!poll) continue
+
+    if (update.pollAddOption) {
+      updateMessageWithPollAddOption(poll, update.pollAddOption)
+    }
+
+    for (const pollUpdate of update.pollUpdates ?? []) {
+      updateMessageWithPollUpdate(poll, pollUpdate)
+    }
+
+    if (update.pollAddOption || update.pollUpdates) {
+      const results = getAggregateVotesInPollMessage(poll, sock.user?.id)
+      console.log(results)
+    }
+  }
+})
+```
+
+O resultado é uma lista como `[{ name: 'Option 1', voters: ['1234@s.whatsapp.net'] }]`.
+
+- Um voto novo substitui o anterior da pessoa, e um voto sem opções o remove. Um voto mais antigo que chega atrasado é ignorado, a menos que o mais novo seja um voto sem opções. `updateMessageWithPollUpdate` não guarda o horário de um voto removido. Se você precisa cobrir esse caso, guarde você mesmo o último `senderTimestampMs` da pessoa.
+- `vote.selectedOptions` traz hashes SHA-256 dos nomes das opções, não os nomes. Em uma enquete com imagens, traz o `optionHash` de cada opção em bytes.
+- `update.pollAddOption.addOption?.optionName` é o nome de uma opção adicionada. Sem `updateMessageWithPollAddOption`, os votos nela contam como `'Unknown'`. Se você guarda os nomes adicionados separadamente, passe-os como terceiro argumento: `getAggregateVotesInPollMessage(poll, sock.user?.id, addedOptionNames)`.
+- Quando `getMessage` retorna a enquete, o Baileys descarta uma opção adicionada se a mensagem não for uma enquete, ou se alguém que não a criou adicionar uma sem `allowAddOption: true`.
+- Votos que vieram na [sincronização de histórico](/pt-BR/concepts/history-sync) já estão na mensagem guardada, em `pollUpdates`.
+
+## Enviar um evento
+
+Um evento precisa de um nome e de uma data de início. O resto é opcional:
+
+<div className="wa-pictures">
+  <Frame caption="Evento">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/event/android-light.webp" alt="Um cartão de evento com a data, o lugar e um botão para responder" width="360" height="186" />
+        <img className="hidden dark:block" src="/images/messages/event/android-dark.webp" alt="Um cartão de evento com a data, o lugar e um botão para responder" width="360" height="186" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/event/web-light.webp" alt="Um cartão de evento com a data, o lugar e um botão para responder" width="440" height="192" />
+        <img className="hidden dark:block" src="/images/messages/event/web-dark.webp" alt="Um cartão de evento com a data, o lugar e um botão para responder" width="440" height="192" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Detalhes do evento">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/event/android-light-open.webp" alt="O evento aberto com a descrição, a data, o lugar e os convidados" width="360" height="755" />
+        <img className="hidden dark:block" src="/images/messages/event/android-dark-open.webp" alt="O evento aberto com a descrição, a data, o lugar e os convidados" width="360" height="755" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/event/web-light-open.webp" alt="O evento aberto com a descrição, a data, o lugar e os convidados" width="615" height="532" />
+        <img className="hidden dark:block" src="/images/messages/event/web-dark-open.webp" alt="O evento aberto com a descrição, a data, o lugar e os convidados" width="615" height="532" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+const eventMsg = await sock.sendMessage(
+    jid,
+    {
+        event: {
+            name: 'Team sync',
+            description: 'Weekly planning',
+            startDate: new Date('2027-01-10T15:00:00Z'),
+            endDate: new Date('2027-01-10T16:00:00Z'),
+            location: { degreesLatitude: 0, degreesLongitude: 0, name: 'Office' },
+            call: 'video',
+            extraGuestsAllowed: true,
+            reminderOffsetSec: 15 * 60
+        }
+    }
+)
+```
+
+- `call: 'audio'` ou `'video'` anexa um link de chamada, que o Baileys cria com `sock.createCallLink`. Se o WhatsApp não retornar um link, o Baileys registra um aviso no log e envia o evento sem ele.
+- `reminderOffsetSec` pede que o celular dos convidados os lembre essa quantidade de segundos antes do início. `sendMessage` lança um erro se não for um número inteiro a partir de 0.
+- `validateEvent` confere um evento como `validatePoll` confere uma enquete. Os aplicativos aceitam um nome de até 100 caracteres, e até 2048 para a descrição e para o nome e o endereço do local.
+
+### Editar ou cancelar um evento
+
+Informe a key de um evento que você criou e todos os dados dele, alterados ou não. A edição substitui o evento inteiro, então um campo que você omitir é removido. Defina `isCancelled: true` para cancelá-lo.
+
+<div className="wa-pictures">
+  <Frame caption="Evento editado">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/event-edited/web-light.webp" alt="Um cartão de evento com um novo nome, a indicação de que foi editado e um aviso da atualização" width="440" height="236" />
+        <img className="hidden dark:block" src="/images/messages/event-edited/web-dark.webp" alt="Um cartão de evento com um novo nome, a indicação de que foi editado e um aviso da atualização" width="440" height="236" />
+      </Tab>
+    </Tabs>
+  </Frame>
+  <Frame caption="Evento cancelado">
+    <Tabs>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/event-cancelled/web-light.webp" alt="Um cartão que diz que o evento foi cancelado e um aviso sobre isso" width="440" height="236" />
+        <img className="hidden dark:block" src="/images/messages/event-cancelled/web-dark.webp" alt="Um cartão que diz que o evento foi cancelado e um aviso sobre isso" width="440" height="236" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+const details = {
+    name: 'Team sync (moved)',
+    description: 'Weekly planning',
+    startDate: new Date('2027-01-10T16:00:00Z'),
+    endDate: new Date('2027-01-10T17:00:00Z'),
+    location: { degreesLatitude: 0, degreesLongitude: 0, name: 'Office' },
+    joinLink: eventMsg?.message?.eventMessage?.joinLink ?? undefined,
+    extraGuestsAllowed: true,
+    reminderOffsetSec: 15 * 60
+}
+
+await sock.sendMessage(jid, { eventEdit: { key: eventMsg!.key, ...details } })
+
+// cancel the event
+await sock.sendMessage(jid, { eventEdit: { key: eventMsg!.key, ...details, isCancelled: true } })
+```
+
+Só quem criou um evento pode editá-lo ou cancelá-lo.
+
+## Responder a um evento
+
+Informe a key da mensagem do evento e a sua resposta. `extraGuestCount` é opcional e diz quantas pessoas você vai levar. Envie outra resposta para mudar a sua.
+
+<div className="wa-pictures">
+  <Frame caption="Evento respondido">
+    <Tabs>
+      <Tab title="Android">
+        <img className="block dark:hidden" src="/images/messages/event-going/android-light.webp" alt="Um cartão de evento com dois convidados, em que o botão mostra a resposta de que a pessoa vai" width="360" height="186" />
+        <img className="hidden dark:block" src="/images/messages/event-going/android-dark.webp" alt="Um cartão de evento com dois convidados, em que o botão mostra a resposta de que a pessoa vai" width="360" height="186" />
+      </Tab>
+      <Tab title="Web">
+        <img className="block dark:hidden" src="/images/messages/event-going/web-light.webp" alt="Um cartão de evento com dois convidados, em que o botão mostra a resposta de que a pessoa vai" width="440" height="193" />
+        <img className="hidden dark:block" src="/images/messages/event-going/web-dark.webp" alt="Um cartão de evento com dois convidados, em que o botão mostra a resposta de que a pessoa vai" width="440" height="193" />
+      </Tab>
+    </Tabs>
+  </Frame>
+</div>
+
+```typescript
+await sock.sendMessage(jid, {
+    eventResponse: {
+        key: message.key,
+        response: 'going', // or 'notGoing', 'maybe'
+        extraGuestCount: 1
+    }
+})
+```
+
+## Ler as respostas
+
+As respostas chegam em `messages.update`, com a key do evento. Para manter uma lista de convidados, coloque-as no evento que você guardou e conte:
+
+```typescript
+import { getAggregateResponsesInEventMessage, updateMessageWithEventResponse, type WAMessage } from 'baileys'
+
+// your stored event messages, by message id
+const events = new Map<string, WAMessage>()
+
+sock.ev.on('messages.update', updates => {
+  for (const { key, update } of updates) {
+    const event = events.get(key.id!)
+    if (!event || !update.eventResponses) continue
+
+    for (const response of update.eventResponses) {
+      updateMessageWithEventResponse(event, response)
+    }
+
+    const results = getAggregateResponsesInEventMessage(event, sock.user?.id)
+    // [{ response: 'GOING', responders: ['1234@s.whatsapp.net'] }, { response: 'NOT_GOING', ... }, ...]
+    console.log(results)
+  }
+})
+```
+
+Isso mantém uma resposta por pessoa e ignora uma mais antiga que chega atrasada. Respostas que vieram na sincronização de histórico já estão na mensagem guardada, em `eventResponses`.
+
+Para tratar cada resposta quando ela chega, leia `response` você mesmo. A escolha é `GOING`, `NOT_GOING`, `MAYBE` ou `UNKNOWN`:
+
+```typescript
+import { getKeyAuthor, proto } from 'baileys'
+
+sock.ev.on('messages.update', updates => {
+  for (const { key, update } of updates) {
+    for (const entry of update.eventResponses ?? []) {
+      // the entry carries `response`, the decrypted EventResponseMessage
+      const { response } = entry as { response?: proto.Message.IEventResponseMessage }
+      const choice = proto.Message.EventResponseMessage.EventResponseType[response?.response ?? 0]
+      const who = getKeyAuthor(entry.eventResponseMessageKey, sock.user?.id)
+      console.log(`${who} answered ${choice} to event ${key.id}`)
+    }
+  }
+})
+```
+
+## Eventos com link
+
+Alguns eventos não são mensagens: as pessoas os abrem por um link. `event.notification` informa o que acontece com eles. Verifique `type` primeiro. Ele define quais campos existem:
+
+```typescript
+sock.ev.on('event.notification', event => {
+  switch (event.type) {
+    case 'invite':
+    case 'update':
+      console.log(event.name, 'starts at', event.startTimestamp, 'at', event.location?.name)
+      break
+    case 'rsvp':
+      console.log(event.inviteeLid, 'answered', event.rsvpStatus)
+      break
+    case 'reminder':
+      console.log(event.name, event.reminderType)
+      break
+    case 'delete':
+      console.log(event.eventId, 'is gone:', event.deleteReason)
+      break
+    case 'invite-remove':
+      console.log(event.actorLid, 'removed the invite of', event.removedLid)
+      break
+  }
+})
+```
+
+`eventId` sempre vem. Todos os outros campos podem faltar. Os horários estão em segundos Unix, exceto `updatedTimestampUsec`, que está em microssegundos. `rsvpStatus` é `'going'`, `'maybe'`, `'notGoing'` ou `'noResponse'`, `reminderType` é `'eventStarted'` ou `'eventStartingSoon'`, e `deleteReason` é `'deletedByHost'` ou `'expired'`.
+
+## Bom saber
+
+- Votos, respostas, opções adicionadas e edições de eventos são cifrados com o segredo da enquete ou do evento. O Baileys guarda esse segredo quando vê a mensagem. Para uma que ele não viu, implemente [`getMessage`](/pt-BR/concepts/message-delivery#getmessage) ou passe `messageSecret` você mesmo.
+- Se um voto nunca chega, veja [Quando um não é decifrado](/pt-BR/advanced/encrypted-addons#quando-um-não-é-decifrado).

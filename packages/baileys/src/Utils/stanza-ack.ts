@@ -1,12 +1,12 @@
 import type { BinaryNode } from '../WABinary'
 
 /**
- * Builds an ACK stanza for a received node.
- * Pure function -- no I/O, no side effects.
+ * Builds the stanza that tells WhatsApp you got a stanza, like WhatsApp Web (`WAWebHandleMsgSendAck`).
  *
- * Mirrors WhatsApp Web's ACK construction:
- * - WAWebHandleMsgSendAck.sendAck / sendNack
- * - WAWebCreateNackFromStanza.createNackFromStanza
+ * @param node - the stanza you got
+ * @param errorCode - why you couldn't use it, if so
+ * @param meId - your own JID, needed for messages
+ * @returns the stanza
  */
 export function buildAckStanza(node: BinaryNode, errorCode?: number, meId?: string): BinaryNode {
 	const { tag, attrs } = node

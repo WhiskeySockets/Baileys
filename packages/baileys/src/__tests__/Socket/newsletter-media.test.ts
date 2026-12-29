@@ -2,6 +2,7 @@ import { jest } from '@jest/globals'
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { setImmediate } from 'node:timers/promises'
+import P from 'pino'
 import { proto } from '../../../WAProto/index.js'
 import {
 	type AnyMessageContent,
@@ -10,6 +11,7 @@ import {
 	type WAMessageKey,
 	WAMessageStatus
 } from '../../Types'
+import { makeEventBuffer } from '../../Utils/event-buffer'
 import { makeKeyedMutex } from '../../Utils/make-mutex'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildBuffer } from '../../WABinary'
 import { uploadThroughFetch } from '../TestUtils/runtime'
@@ -28,7 +30,7 @@ const mediaConn: MediaConnInfo = {
 jest.unstable_mockModule('../../Socket/newsletter', () => ({
 	makeNewsletterSocket: () => ({
 		authState: { creds: { me: { id: '1234567890@s.whatsapp.net' } }, keys: { get: async () => ({}) } },
-		ev: new EventEmitter(),
+		ev: makeEventBuffer(P({ level: 'silent' })),
 		messageMutex: makeKeyedMutex(),
 		upsertMessage,
 		ws: new EventEmitter(),
@@ -144,6 +146,11 @@ describe('publishing newsletter messages', () => {
 			'poll',
 			{ poll: { name: 'Next update?', values: ['Today', 'Tomorrow'] } },
 			{ tag: 'meta', attrs: { polltype: 'creation', contenttype: 'text' } }
+		],
+		[
+			'poll',
+			{ poll: { name: 'Capital of France?', values: ['Lyon', 'Paris'], correctAnswer: 'Paris' } },
+			{ tag: 'meta', attrs: { polltype: 'quiz_creation', contenttype: 'text' } }
 		]
 	])('publishes %s with the expected metadata', async (type, content, meta) => {
 		const sent = await sock.sendMessage(channel, content, { messageId: 'newsletter-id' })
@@ -532,6 +539,20 @@ describe('publishing newsletter messages', () => {
 				{ tag: 'plaintext', attrs: { mediatype: 'image' }, content: proto.Message.encode(sent?.message ?? {}).finish() }
 			]
 		})
+	})
+
+	it('marks a subscriber-only location', async () => {
+		await sock.sendMessage(
+			channel,
+			{ location: { degreesLatitude: 1, degreesLongitude: 2 } },
+			{ messageId: 'newsletter-id', newsletterSubscriberOnly: true }
+		)
+		expect(sendNode).toHaveBeenCalledWith(
+			expect.objectContaining({
+				attrs: { to: channel, id: 'newsletter-id', type: 'media' },
+				content: expect.arrayContaining([{ tag: 'meta', attrs: { is_wamo_sub: 'true' } }])
+			})
+		)
 	})
 
 	it('merges the image poll and subscriber-only attributes into one meta node', async () => {

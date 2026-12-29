@@ -1,0 +1,114 @@
+---
+title: "Contatos"
+description: "Verifique se um número está no WhatsApp, salve contatos e leia nomes, fotos e recados."
+---
+
+## Verificar se um número está no WhatsApp
+
+Passe um ou mais números de telefone, JIDs de número de telefone ou LIDs.
+
+```typescript
+const results = await sock.onWhatsApp('15551234567', '15557654321@s.whatsapp.net')
+for (const { jid, lid } of results ?? []) {
+    console.log(jid, lid)
+}
+```
+
+Números que não estão no WhatsApp ficam fora do resultado, então um array vazio significa que nenhum foi encontrado. `jid` é o JID de número de telefone quando ele é conhecido, e o LID caso contrário. O Baileys salva cada par de LID e número de telefone que descobre aqui.
+
+## Salvar um contato
+
+`addOrEditContact` salva um contato na sua agenda por app state, então os seus outros dispositivos também o recebem. `removeContact` o apaga.
+
+```typescript
+await sock.addOrEditContact('1234@s.whatsapp.net', {
+  fullName: 'Ana Souza',
+  firstName: 'Ana',
+  saveOnPrimaryAddressbook: true
+})
+
+await sock.removeContact('1234@s.whatsapp.net')
+```
+
+O segundo argumento é um `proto.SyncActionValue.IContactAction`. Contatos salvos em qualquer dispositivo chegam como `contacts.upsert`, com `name`, `lid` e `phoneNumber` quando conhecidos. Um contato salvo por este socket só emite o evento quando `emitOwnEvents` é `true`, que é o padrão.
+
+## Acompanhar mudanças
+
+`contacts.upsert` dispara para contatos novos, e `contacts.update` quando um nome, uma foto ou um recado muda. `name` é o nome que você salvou, e `notify` o que a pessoa escolheu para si:
+
+```typescript
+sock.ev.on('contacts.upsert', (contacts) => {
+  for (const contact of contacts) {
+    console.log(`Contact: ${contact.id}: ${contact.name ?? contact.notify}`)
+  }
+})
+
+sock.ev.on('contacts.update', async (updates) => {
+  for (const contact of updates) {
+    if (typeof contact.imgUrl !== 'undefined') {
+      const url = contact.imgUrl === 'removed'
+        ? null
+        : await sock.profilePictureUrl(contact.id!).catch(() => null)
+      console.log(`${contact.id} has a new profile picture: ${url}`)
+    }
+  }
+})
+```
+
+Neste evento, `imgUrl` é `'changed'` quando há uma foto nova e `'removed'` quando ela foi apagada.
+
+### Quando alguém muda de número
+
+Dispara quando um contato muda de número de telefone ou recebe um novo LID. Atualize os JIDs que você guarda:
+
+```typescript
+sock.ev.on('contacts.number-change', ({ oldJid, newJid }) => {
+  console.log(oldJid, 'is now', newJid)
+})
+
+sock.ev.on('contacts.lid-change', ({ oldLid, newLid }) => {
+  console.log(oldLid, 'is now', newLid)
+})
+```
+
+`contacts.number-change` também tem `oldLid`, `newLid` e `timestamp` quando o WhatsApp os envia. Um novo LID não prova que o número de telefone continua o mesmo, então o Baileys não copia dados do LID antigo para o novo.
+
+## Foto de perfil
+
+`profilePictureUrl` retorna um link para a foto pequena. Passe `'image'` para o tamanho completo:
+
+```typescript
+// for low res picture
+const ppLowRes = await sock.profilePictureUrl(jid)
+console.log(ppLowRes)
+
+// for high res picture
+const ppHighRes = await sock.profilePictureUrl(jid, 'image')
+```
+
+## Recado
+
+```typescript
+const [user] = (await sock.fetchStatus(jid)) ?? []
+console.log(user?.status) // { status: 'Hello World!', setAt: 2026-12-22T10:00:00.000Z }
+```
+
+Você pode passar vários JIDs. Em cada resultado, `status` traz o texto do Recado (`null` quando não há ou quando você não pode vê-lo), a data em `setAt` e, se o usuário escolheu, um `emoji` e uma `duration` em segundos.
+
+## Perfil comercial
+
+```typescript
+const profile = await sock.getBusinessProfile(jid)
+if (profile) {
+    console.log(profile.description, profile.category, profile.website, profile.business_hours)
+}
+```
+
+O resultado é `undefined` quando a conta não tem perfil business.
+
+## Relacionado
+
+- [Nomes de usuário](/pt-BR/features/usernames): encontre alguém pelo nome de usuário
+- [Privacidade](/pt-BR/features/privacy#bloquear-e-desbloquear): bloqueie alguém
+- [JIDs e LIDs](/pt-BR/concepts/jids): os dois tipos de ID de uma pessoa
+- [Seu perfil](/pt-BR/features/profile): mude o seu nome, a sua foto e o seu recado
