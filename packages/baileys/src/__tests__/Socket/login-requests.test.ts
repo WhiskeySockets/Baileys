@@ -186,7 +186,7 @@ describe('the requests after a login', () => {
 			sessions,
 			creds,
 			saved,
-			login: () => sock.ws.emit('CB:success', { tag: 'success', attrs: {} }),
+			login: (attrs: Record<string, string> = {}) => sock.ws.emit('CB:success', { tag: 'success', attrs }),
 			/** Keeps the answers back from now on. Returns a function that gives them. */
 			hold: (...requests: Request[]) => {
 				holding = requests.length ? requests : (Object.keys(ANSWERS) as Request[])
@@ -288,6 +288,33 @@ describe('the requests after a login', () => {
 
 		await sock.sendPresenceUpdate('available')
 		expect(sessions).toHaveLength(2)
+	})
+
+	it('emits creds.update for the LID only when it differs, and always for uploaded keys', async () => {
+		const { sock, creds, login, opened } = setup()
+		creds.me = { id: '15550001111@s.whatsapp.net', lid: '12345@lid' }
+		const updates: Array<Partial<AuthenticationCreds>> = []
+		sock.ev.on('creds.update', update => updates.push(update))
+
+		login({ lid: '12345@lid' })
+		await opened()
+		expect(updates).toEqual([])
+
+		await sock.disconnect()
+		void sock.connect().catch(() => {})
+		login({ lid: '99999@lid' })
+		await waitFor(() => updates.length === 1)
+		expect(updates[0]).toEqual({ me: { id: '15550001111@s.whatsapp.net', lid: '99999@lid' } })
+
+		const fresh = setup({ uploaded: false, answers: { count: countOf(0) } })
+		fresh.creds.me = { id: '15550001111@s.whatsapp.net', lid: '12345@lid' }
+		const freshUpdates: Array<Partial<AuthenticationCreds>> = []
+		fresh.sock.ev.on('creds.update', update => freshUpdates.push(update))
+		fresh.login({ lid: '12345@lid' })
+		await fresh.opened()
+		expect(freshUpdates.some(u => u.nextPreKeyId !== undefined)).toBe(true)
+		expect(freshUpdates.some(u => u.me !== undefined)).toBe(false)
+		await fresh.sock.end(undefined)
 	})
 
 	it('include the media servers while the pre-keys are still being checked', async () => {

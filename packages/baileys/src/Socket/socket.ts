@@ -2202,7 +2202,9 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		openedAt = performance.now()
-		ev.emit('creds.update', { me: { ...authState.creds.me!, lid: node.attrs.lid } })
+		if (node.attrs.lid !== authState.creds.me?.lid) {
+			ev.emit('creds.update', { me: { ...authState.creds.me!, lid: node.attrs.lid } })
+		}
 
 		status = 'open'
 		reconnectAttempt = 0
