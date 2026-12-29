@@ -842,6 +842,19 @@ describe('event-buffer', () => {
 			expect(finish().message).toEqual({ conversation: 'opened group body' })
 		})
 
+		it.each([
+			'senderKeyDistributionMessage',
+			'fastRatchetKeySenderKeyDistributionMessage',
+			'groupRootKeyShare',
+			'rootSecretDistributeMessage',
+			'messageContextInfo',
+			'statusLinkPreviewMetadata'
+		])('is kept from a copy with only a %s', field => {
+			const { give, finish } = start()
+			give({ ...failed, message: { [field]: {} } })
+			expect(finish().message).toEqual({ conversation: 'first' })
+		})
+
 		it.each(['messageHistoryBundle', 'messageHistoryNotice'])('gives way to a partly read copy with a %s', field => {
 			const { give, finish } = start()
 			give({ ...failed, message: { [field]: {} } })

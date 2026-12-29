@@ -18,6 +18,7 @@ import { isJidBroadcast, isJidGroup } from '../WABinary'
 import { NO_MESSAGE_FOUND_ERROR_TEXT } from './decode-wa-message'
 import { getKeyAuthor, toNumber, trimUndefined, unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
+import { hasContent } from './message-fields'
 import {
 	updateMessageWithEventResponse,
 	updateMessageWithPollUpdate,
@@ -76,15 +77,6 @@ const mergePendingMessageUpdate = (target: Partial<WAMessage>, update: Partial<W
 	}
 }
 
-const FIELDS_WITHOUT_CONTENT = new Set([
-	'senderKeyDistributionMessage',
-	'fastRatchetKeySenderKeyDistributionMessage',
-	'messageContextInfo'
-])
-
-const hasContent = ({ message }: WAMessage) =>
-	Object.entries(message || {}).some(([field, value]) => !!value && !FIELDS_WITHOUT_CONTENT.has(field))
-
 /** Whether `copy` only says that a message could not be decrypted, while the held one was read or revoked. */
 const isFailedCopyOf = (held: WAMessage, copy: WAMessage) => {
 	const { remoteJid, participant, isViewOnce } = copy.key
@@ -95,8 +87,8 @@ const isFailedCopyOf = (held: WAMessage, copy: WAMessage) => {
 		!!error &&
 		error !== NO_MESSAGE_FOUND_ERROR_TEXT &&
 		!isViewOnce &&
-		!hasContent(copy) &&
-		(hasContent(held) || held.messageStubType === proto.WebMessageInfo.StubType.REVOKE) &&
+		!hasContent(copy.message) &&
+		(hasContent(held.message) || held.messageStubType === proto.WebMessageInfo.StubType.REVOKE) &&
 		(!hasSenders || held.key.participant === participant)
 	)
 }
