@@ -86,7 +86,7 @@ import {
 	getInvokedBotJid,
 	prepareMessageForBot
 } from '../Utils/bot-message'
-import { makeBoundedLRU } from '../Utils/bounded-lru'
+import { makeBoundedLRU, OnDemandLRU } from '../Utils/bounded-lru'
 import { buildChatReport, readReportedJid } from '../Utils/chat-report'
 import {
 	buildGroupHistoryReportingNode,
@@ -426,8 +426,8 @@ export const isKnownGroupStatusId = (owner: object, groupJid: string, id: string
 export const makeMessagesSocket = (
 	config: SocketConfig,
 	pendingMessageAcks = new Map<string, PendingNewsletterAck>(),
-	newsletterServerIds?: LRUCache<string, string>,
-	sentMessageRecipients?: LRUCache<string, Set<string>>
+	newsletterServerIds?: OnDemandLRU<string, string>,
+	sentMessageRecipients?: OnDemandLRU<string, Set<string>>
 ) => {
 	const {
 		logger,
@@ -441,7 +441,7 @@ export const makeMessagesSocket = (
 		maxMsgRetryCount
 	} = config
 	/** the last recipients of each chat, so messages to the same people share one set */
-	const lastRecipients = makeBoundedLRU<string, Set<string>>(256)
+	const lastRecipients = new OnDemandLRU<string, Set<string>>(256)
 	const sock = makeNewsletterSocket(config)
 	const {
 		ev,
