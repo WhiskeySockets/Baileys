@@ -13,7 +13,7 @@ import type {
 	TransactionCapabilityOptions,
 	TransactionScope
 } from '../Types'
-import { runOutsideContext } from './async-context'
+import { runOutsideContext, transactionContexts } from './async-context'
 import { Curve, signedKeyPair } from './crypto'
 import { describeError } from './describe-error'
 import { delay, generateRegistrationId } from './generics'
@@ -38,6 +38,8 @@ interface TransactionContext {
 	cache: SignalDataSet
 	mutations: SignalDataSet
 	dbQueries: number
+	/** A new job in the same async context must see the result of this save. */
+	saving?: Promise<void>
 	heldLocks: Set<string>
 	/** Sealed by `transactWith` after the work() promise resolves; further writes from detached async become no-ops. */
 	sealed: boolean
@@ -708,7 +710,9 @@ export const addTransactionCapability = (
 
 		transaction: async (work, key) => {
 			const lockKey = lockKeyForRef(LEGACY_NAMESPACE, key)
-			const existing = txStorage.getStore()
+			const current = txStorage.getStore()
+			const existing = current?.sealed ? undefined : current
+			if (current?.saving) await current.saving.catch(() => {})
 
 			// Re-entry on a lock the outer scope already holds: bypass to avoid
 			// self-deadlock. Different keys, however, must acquire their own lock.
@@ -743,7 +747,8 @@ export const addTransactionCapability = (
 				try {
 					const result = await txStorage.run(ctx, work)
 					ctx.sealed = true
-					await commitWithRetry(ctx.mutations)
+					ctx.saving = commitWithRetry(ctx.mutations)
+					await ctx.saving
 					ctx.onRollback = undefined
 					logger.trace({ dbQueries: ctx.dbQueries }, 'transaction completed')
 					return result
@@ -756,12 +761,16 @@ export const addTransactionCapability = (
 
 					logger.error({ err: describeError(err) }, 'transaction failed, rolling back')
 					throw err
+				} finally {
+					ctx.saving = undefined
 				}
 			})
 		},
 
 		transactWith: async <T>(scope: TransactionScope, work: () => Promise<T>): Promise<T> => {
-			const existing = txStorage.getStore()
+			const current = txStorage.getStore()
+			const existing = current?.sealed ? undefined : current
+			if (current?.saving) await current.saving.catch(() => {})
 
 			// Determine which records still need a lock — outer scope may already
 			// hold some of them, in which case re-acquisition would self-deadlock.
@@ -801,7 +810,8 @@ export const addTransactionCapability = (
 				try {
 					const result = await txStorage.run(ctx, work)
 					ctx.sealed = true
-					await commitWithRetry(ctx.mutations)
+					ctx.saving = commitWithRetry(ctx.mutations)
+					await ctx.saving
 					ctx.onRollback = undefined
 					logger.trace({ dbQueries: ctx.dbQueries }, 'transactWith completed')
 					return result
@@ -815,6 +825,7 @@ export const addTransactionCapability = (
 					logger.error({ err: describeError(err) }, 'transactWith failed, rolling back')
 					throw err
 				} finally {
+					ctx.saving = undefined
 					noteEnd(lockRefs)
 				}
 			})
@@ -841,6 +852,18 @@ export const addTransactionCapability = (
 		if (!ctx) return
 		if (ctx.sealed) undo()
 		else (ctx.onRollback ??= []).push(undo)
+	})
+	transactionContexts.set(keys, () => {
+		const ctx = txStorage.getStore()
+		if (!ctx?.sealed) return
+		return {
+			saving: ctx.saving,
+			outside: work => {
+				const others = new Map(sharedTxStorage.getStore())
+				others.delete(owner)
+				return sharedTxStorage.run(others, work)
+			}
+		}
 	})
 	withSessionWatch(keys, async work => {
 		const users = new Set<string>()

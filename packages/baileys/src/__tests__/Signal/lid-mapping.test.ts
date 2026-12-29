@@ -7,6 +7,7 @@ import type {
 	SignalKeyStoreWithRecordTransaction,
 	SignalKeyStoreWithTransaction
 } from '../../Types'
+import { addTransactionCapability } from '../../Utils/auth-utils'
 
 const HOSTED_DEVICE_ID = 99
 
@@ -88,6 +89,28 @@ describe('LIDMappingStore', () => {
 			const result = await lidMappingStore.getPNForLID(lid)
 			expect(result).toBeNull()
 		})
+	})
+
+	it('keeps a USync answer in a job started by a finished transaction', async () => {
+		const keys = addTransactionCapability(mockKeys, logger, { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
+		const pn = '111@s.whatsapp.net'
+		const lid = '900@lid'
+		const mapping = makeStore(keys, logger, mockPnToLIDFunc)
+		mockKeys.get.mockResolvedValue({})
+		mockPnToLIDFunc.mockResolvedValue([{ pn, lid }])
+		let start!: () => void
+		const ready = new Promise<void>(resolve => (start = resolve))
+		let job: Promise<void> | undefined
+		await keys.transaction(async () => {
+			job = ready.then(async () => {
+				expect(await mapping.getLIDForPN(pn)).toBe(lid)
+				expect(await mapping.getLIDForPN(pn)).toBe(lid)
+			})
+		}, 'app')
+		start()
+		await job
+		expect(mockPnToLIDFunc).toHaveBeenCalledTimes(1)
+		expect(mockKeys.set).toHaveBeenCalledWith({ 'lid-mapping': { '111': '900', '900_reverse': '111' } })
 	})
 
 	describe('getLIDsForPNs without USync', () => {
