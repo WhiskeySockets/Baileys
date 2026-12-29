@@ -306,14 +306,17 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const sentMessageRecipients = new OnDemandLRU<string, Set<string>>(1024)
 	/** Direct messages that were sent again to devices they missed */
 	const sentToMissedDevices = new OnDemandLRU<string, true>(1024)
-	// not part of the socket an app gets
-	const { assertLoggedIn, ...sock } = makeMessagesSocket(
+	const messagesSocket = makeMessagesSocket(
 		config,
 		pendingMessageAcks,
 		newsletterServerIds,
 		sentMessageRecipients,
 		sentToMissedDevices
 	)
+	const { assertLoggedIn } = messagesSocket
+	// not part of the socket an app gets
+	delete (messagesSocket as Partial<typeof messagesSocket>).assertLoggedIn
+	const sock: Omit<typeof messagesSocket, 'assertLoggedIn'> = messagesSocket
 	const {
 		userDevicesCache,
 		devicesMutex,
@@ -350,7 +353,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		placeholderResendCache,
 		scheduledMessageCache,
 		messageSecretStore,
-		getMediaHost
+		getMediaHost,
+		serverProps,
+		generateMessageTag
 	} = sock
 	const isBlockedNonAdminMessage = makeNonAdminMessageCheck(config, signalRepository.lidMapping, logger)
 
@@ -582,7 +587,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const autoPlaceholderResendEnabled = config.enableAutoPlaceholderResend !== false
 
 	const getPlaceholderMaxAgeSeconds = (): number => {
-		const days = sock.serverProps?.placeholderMessageResendMaxDays
+		const days = serverProps?.placeholderMessageResendMaxDays
 		return typeof days === 'number' && Number.isFinite(days) && days >= 0
 			? days * 24 * 60 * 60
 			: PLACEHOLDER_MAX_AGE_SECONDS
@@ -2008,7 +2013,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			const getPNForLID = signalRepository.lidMapping.getPNForLID.bind(signalRepository.lidMapping)
 			const issueJid = await resolveIssuanceJid(
 				normalizedJid,
-				sock.serverProps.lidTrustedTokenIssueToLid,
+				serverProps.lidTrustedTokenIssueToLid,
 				getLIDForPN,
 				getPNForLID
 			)
@@ -2727,7 +2732,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					attrs: {
 						to: S_WHATSAPP_NET,
 						type: 'set',
-						id: sock.generateMessageTag(),
+						id: generateMessageTag(),
 						xmlns: 'md'
 					},
 					content: [
@@ -4144,7 +4149,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 							const tcStorageJid = await resolveTcTokenJid(ackFrom, getLIDForPN)
 							const issueJid = await resolveIssuanceJid(
 								ackFrom,
-								sock.serverProps.lidTrustedTokenIssueToLid,
+								serverProps.lidTrustedTokenIssueToLid,
 								getLIDForPN,
 								getPNForLID
 							)
@@ -4559,8 +4564,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
-	return {
-		...sock,
+	return Object.assign(sock, {
 		sendMessageAck,
 		sendRetryRequest,
 		rejectCall,
@@ -4570,5 +4574,5 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		requestPlaceholderResend,
 		importGroupHistoryBundle,
 		messageRetryManager
-	}
+	})
 }

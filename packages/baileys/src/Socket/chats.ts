@@ -147,6 +147,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	} = config
 	const downloadOptions = config.fetchAgent ? { ...config.options, agent: config.fetchAgent } : (config.options ?? {})
 
+	// Each layer adds its methods to the one object that becomes the app's socket. The layers take what they call out of
+	// it right away, so a method that an app replaces on its socket never changes what Baileys itself calls.
 	const sock = makeSocket(config)
 	const {
 		ev,
@@ -161,7 +163,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		registerSocketEndHandler,
 		registerConnectionEndHandler,
 		getMediaHost,
-		learnLIDMappings
+		learnLIDMappings,
+		executeUSyncQuery
 	} = sock
 	const isBlockedNonAdminMessage = makeNonAdminMessageCheck(config, signalRepository.lidMapping, logger)
 
@@ -535,7 +538,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		const input = await Promise.all(
 			jids.map(async jid => {
 				// tokens come from chats, whose LID is known already, so don't look up the others one by one
-				const token = await readTcToken(sock, jid, logger, { useUSync: false })
+				const token = await readTcToken({ authState, signalRepository }, jid, logger, { useUSync: false })
 				return { jid, ...(token ? { privacy_token: { tctoken: Buffer.from(token).toString('base64') } } : {}) }
 			})
 		)
@@ -601,7 +604,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 
 		try {
-			const result = await sock.executeUSyncQuery(usyncQuery)
+			const result = await executeUSyncQuery(usyncQuery)
 			for (const item of result?.list || []) {
 				const id = jidNormalizedUser(item.id)
 				if (!found.has(id) || (item.status as StatusData | undefined)?.status) {
@@ -633,7 +636,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			usyncQuery.withUser(new USyncUser().withId(jid))
 		}
 
-		const result = await sock.executeUSyncQuery(usyncQuery)
+		const result = await executeUSyncQuery(usyncQuery)
 		if (result) {
 			return result.list
 		}
@@ -917,7 +920,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			usyncQuery.withUser(new USyncUser().withId(jid))
 		}
 
-		const result = await sock.executeUSyncQuery(usyncQuery)
+		const result = await executeUSyncQuery(usyncQuery)
 		const usernames = (result?.list ?? []).map(({ id, username }) => ({
 			id,
 			// an empty <username> means the user has none (WAWebHandleUsernameSync)
@@ -2558,8 +2561,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 	})
 
-	return {
-		...sock,
+	// an app that uses this layer or one above it can read, copy and set `user`; only `makeWASocket` makes it live again
+	Object.defineProperty(sock, 'user', { value: sock.user, writable: true, enumerable: true, configurable: true })
+
+	return Object.assign(sock, {
 		serverProps,
 		messageSecretStore,
 		createCallLink,
@@ -2633,5 +2638,5 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		upsertChatNote,
 		addOrEditQuickReply,
 		removeQuickReply
-	}
+	})
 }

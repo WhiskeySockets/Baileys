@@ -93,7 +93,7 @@ const subgroupInfo = (parentGroupId: string, node: SubgroupNode, defaultSubgroup
 
 export const makeCommunitiesSocket = (config: SocketConfig) => {
 	const sock = makeBusinessSocket(config)
-	const { authState, ev, query, upsertMessage } = sock
+	const { authState, ev, ws, user, query, generateMessageTag, groupMetadata, upsertMessage, cleanDirtyBits } = sock
 	const { logger } = config
 
 	const communityQuery = async (jid: string, type: 'get' | 'set', content: BinaryNode[]) =>
@@ -114,7 +114,7 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 			queryId === QueryIds.COMMUNITY_SUBGROUP_COUNTS
 				? { input: { group_jid: parent, query_context: 'INTERACTIVE', sub_group_jid_hint: hint } }
 				: { group_id: parent, query_context: 'INTERACTIVE', sub_group_hint_id: hint }
-		return executeWMexQuery<T>(variables, queryId, XWAPaths.xwa2_group_query_by_id, query, sock.generateMessageTag)
+		return executeWMexQuery<T>(variables, queryId, XWAPaths.xwa2_group_query_by_id, query, generateMessageTag)
 	}
 
 	const communityMetadata = async (jid: string) => {
@@ -166,7 +166,7 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 			}
 		}
 
-		sock.ev.emit('groups.update', Object.values(data))
+		ev.emit('groups.update', Object.values(data))
 
 		return data
 	}
@@ -177,7 +177,7 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 		if (groupNode?.attrs.id) {
 			try {
 				const groupJid = groupNode.attrs.id.includes('@') ? groupNode.attrs.id : jidEncode(groupNode.attrs.id, 'g.us')
-				const metadata = await sock.groupMetadata(groupJid)
+				const metadata = await groupMetadata(groupJid)
 				return metadata ? metadata : Optional.empty()
 			} catch (err) {
 				logger.error({ err }, 'Error parsing group metadata')
@@ -193,18 +193,17 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 		of: (value: null) => (value !== null ? { value } : null)
 	}
 
-	sock.ws.on('CB:ib,,dirty', async (node: BinaryNode) => {
+	ws.on('CB:ib,,dirty', async (node: BinaryNode) => {
 		const { attrs } = getBinaryNodeChild(node, 'dirty')!
 		if (attrs.type !== 'communities') {
 			return
 		}
 
 		await communityFetchAllParticipating()
-		await sock.cleanDirtyBits('groups')
+		await cleanDirtyBits('groups')
 	})
 
-	return {
-		...sock,
+	return Object.assign(sock, {
 		communityMetadata,
 		communityCreate: async (subject: string, body: string) => {
 			const descriptionId = generateMessageID().substring(0, 12)
@@ -370,7 +369,7 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 			let isCommunity = false
 
 			// Try to determine if it is a subgroup or a community
-			const metadata = await sock.groupMetadata(jid)
+			const metadata = await groupMetadata(jid)
 			if (metadata.linkedParent) {
 				// It is a subgroup, get the community jid
 				communityJid = metadata.linkedParent
@@ -562,7 +561,7 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 					{
 						key: {
 							remoteJid: inviteMessage.groupJid,
-							id: generateMessageIDV2(sock.user?.id),
+							id: generateMessageIDV2(user?.id),
 							fromMe: false,
 							participant: key.remoteJid // TODO: investigate if this makes any sense at all
 						},
@@ -616,7 +615,7 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 				QueryIds.GROUP_UPDATE_PROPERTY,
 				XWAPaths.xwa2_group_update_property,
 				query,
-				sock.generateMessageTag
+				generateMessageTag
 			)
 			if (result?.id !== parent || !result.state) throw malformedCommunityReply()
 			if (result.state !== 'ACTIVE') throw new Boom('Community is not active', { statusCode: 405 })
@@ -754,12 +753,12 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 				QueryIds.COMMUNITY_TRANSFER_OWNERSHIP,
 				XWAPaths.xwa2_group_update_users_role,
 				query,
-				sock.generateMessageTag
+				generateMessageTag
 			)
 			if (result?.group_id !== parent) throw malformedCommunityReply()
 		},
 		communityFetchAllParticipating
-	}
+	})
 }
 
 export const extractCommunityMetadata = (result: BinaryNode) => {
