@@ -77,6 +77,7 @@ import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import { isBotJid } from '../Utils/bot-message'
 import { OnDemandLRU } from '../Utils/bounded-lru'
 import { communityOwnerUpdate } from '../Utils/community'
+import { sendDueEvents } from '../Utils/due-events'
 import { flushEvents } from '../Utils/flush-events'
 import {
 	downloadGroupHistoryBundle,
@@ -4129,6 +4130,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await handleMessage(node)
 	}
 
+	/** the server has sent everything that waited for this connection, and the last of it may still be in the queue */
+	let isLastWaiting = false
 	const offlineNodeProcessor = makeOfflineNodeProcessor(
 		new Map<MessageType, (node: BinaryNode) => Promise<void>>([
 			['message', handleMessage],
@@ -4140,7 +4143,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		{
 			isWsOpen: () => ws.isOpen,
 			onUnexpectedError,
-			yieldToEventLoop: () => new Promise(resolve => setImmediate(resolve))
+			yieldToEventLoop: () => new Promise(resolve => setImmediate(resolve)),
+			// Nothing follows the last waiting node, so its events don't wait for more. Before that, an empty queue only
+			// means that the next node is still on its way
+			onEmpty: () => {
+				if (!isLastWaiting) return
+				isLastWaiting = false
+				sendDueEvents(ev)
+			}
 		}
 	)
 
@@ -4282,7 +4292,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			})
 	}
 
-	ev.on('connection.update', ({ isOnline, connection }) => {
+	ev.on('connection.update', ({ isOnline, connection, receivedPendingNotifications }) => {
+		if (receivedPendingNotifications !== undefined) isLastWaiting = receivedPendingNotifications
 		if (typeof isOnline !== 'undefined') {
 			sendActiveReceipts = isOnline
 			logger.trace(`sendActiveReceipts set to "${sendActiveReceipts}"`)
