@@ -55,7 +55,11 @@ await sock.sendMessage(jid, {
 
 O nome é `upload` porque `url` já é um campo dessas mensagens: o endereço nos servidores do WhatsApp. Os campos que você define, como `caption`, `mimetype` ou `jpegThumbnail`, ficam como estão. Só os campos que descrevem o arquivo enviado são substituídos.
 
-Mídia sem `upload` é enviada como está. Assim você pode enviar uma mensagem que recebeu, `{ raw: msg.message }`, sem fazer upload do arquivo de novo. Um stream só pode ser lido uma vez, então use um `Buffer` ou `{ url }` para enviar a mais de uma conversa.
+Mídia sem `upload` é enviada como está, então um arquivo que o WhatsApp já tem não é enviado de novo.
+
+Para repassar uma mensagem que você recebeu, use [`forward`](/pt-BR/messaging/sending-messages#encaminhar-uma-mensagem). `{ raw: msg.message }` envia tudo o que há nela, incluindo a mensagem que ela cita e o `messageSecret`, que o `forward` deixa de fora.
+
+Um stream só pode ser lido uma vez, então use um `Buffer` ou `{ url }` para enviar a mais de uma conversa.
 
 ## Colar uma mensagem em JSON
 

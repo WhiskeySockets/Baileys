@@ -55,7 +55,11 @@ await sock.sendMessage(jid, {
 
 The name is `upload` because `url` already is a field of these messages: the address on WhatsApp's servers. Fields you set yourself, such as `caption`, `mimetype` or `jpegThumbnail`, stay as they are. Only the fields that describe the uploaded file are replaced.
 
-Media without `upload` is sent as it is. That way you can send a message you received, `{ raw: msg.message }`, without uploading its file again. A stream can be read only once, so use a `Buffer` or `{ url }` to send to more than one chat.
+Media without `upload` is sent as it is, so a file that WhatsApp already has isn't uploaded again.
+
+To pass on a message you received, use [`forward`](/messaging/sending-messages#forward-a-message). `{ raw: msg.message }` sends everything in it, including the message it quotes and its `messageSecret`, which `forward` leaves out.
+
+A stream can be read only once, so use a `Buffer` or `{ url }` to send to more than one chat.
 
 ## Paste a message as JSON
 
