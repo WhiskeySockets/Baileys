@@ -119,3 +119,21 @@ describe('direct chat receipts', () => {
 		}
 	})
 })
+
+it('is done with a stanza also when a listener fails on it', async () => {
+	const { sock, ws, teardown } = await setup()
+	const failing = jest.fn(() => {
+		throw new Error('listener failed')
+	})
+	const receipts = jest.fn()
+	sock.ev.on('messages.update', failing)
+	sock.ev.on('message-receipt.update', receipts)
+	try {
+		const handling = ws.listeners('CB:receipt').map(async listener => listener(readReceipt('MSG_3')))
+		await expect(Promise.all(handling)).resolves.toBeDefined()
+		expect(failing).toHaveBeenCalledTimes(1)
+		expect(receipts).toHaveBeenCalledTimes(1)
+	} finally {
+		await teardown()
+	}
+})

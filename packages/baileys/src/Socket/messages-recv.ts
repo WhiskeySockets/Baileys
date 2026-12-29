@@ -77,6 +77,7 @@ import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import { isBotJid } from '../Utils/bot-message'
 import { makeBoundedLRU } from '../Utils/bounded-lru'
 import { communityOwnerUpdate } from '../Utils/community'
+import { flushEvents } from '../Utils/flush-events'
 import {
 	downloadGroupHistoryBundle,
 	GROUP_HISTORY_BUNDLE_TIME_LIMIT_SECONDS,
@@ -4077,7 +4078,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	) => {
 		ev.buffer()
 		await execTask()
-		ev.flush()
+		flushEvents(ev, logger)
 
 		function execTask() {
 			return exec(node, false).catch(err => onUnexpectedError(err, identifier))

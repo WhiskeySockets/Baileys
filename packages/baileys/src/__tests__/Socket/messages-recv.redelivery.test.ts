@@ -81,14 +81,20 @@ const setup = async (
 ) => {
 	const { state, clear } = session ?? (await makeSession())
 	state.creds.me = { id: '1234567890:1@s.whatsapp.net', name: 'Test User' }
+	// Jest fails on a rejection that nobody handles, so those of handlers go to `failures`
+	EventEmitter.captureRejections = true
 	const sock = makeWASocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, markOnlineOnConnect: false, ...config })
+	EventEmitter.captureRejections = false
+	const failures: unknown[] = []
 	const ws = sock.ws as unknown as FakeSocketClient
 	const upserts: WAMessage[] = []
-	sock.ev.on('messages.upsert', ({ messages }) => upserts.push(...messages))
+	const emitter = sock.ev.on('messages.upsert', ({ messages }) => upserts.push(...messages)) as unknown as EventEmitter
+	emitter.on('error', error => failures.push(error))
 
 	return {
 		sock,
 		ws,
+		failures,
 		/** what the socket answered each stanza with: the tag, and the type of a receipt */
 		answers: async () =>
 			(await Promise.all(ws.sent.map(decodeSentFrame)))
@@ -118,24 +124,6 @@ const waitFor = async (check: () => Promise<boolean>) => {
 	}
 
 	expect(await check()).toBe(true)
-}
-
-/** Jest fails on a rejection that nobody handles, so those of a listener are caught where the emitter gets them */
-const catchRejections = (addListener: () => void, failures: unknown[] = []) => {
-	const { on } = EventEmitter.prototype
-	const spy = jest.spyOn(EventEmitter.prototype, 'on').mockImplementationOnce(function (
-		this: EventEmitter,
-		event,
-		listener
-	) {
-		return on.call(
-			this,
-			event,
-			(...args) => void Promise.resolve(listener(...args)).catch((e: unknown) => failures.push(e))
-		)
-	})
-	addListener()
-	spy.mockRestore()
 }
 
 describe('a redelivered message stanza', () => {
@@ -342,14 +330,12 @@ describe('a redelivered message stanza', () => {
 			let isFailing = true
 			try {
 				sock.signalRepository.decryptGroupMessage = async () => Buffer.concat([text, Buffer.from([1])])
-				catchRejections(() =>
-					sock.ev.process(async events => {
-						await new Promise(resolve => setImmediate(resolve))
-						const messages = events['messages.upsert']?.messages.filter(({ message }) => message) ?? []
-						if (messages.length && isFailing) throw new Error('failed')
-						got.push(...messages.map(m => m.key.id!))
-					})
-				)
+				sock.ev.process(async events => {
+					await new Promise(resolve => setImmediate(resolve))
+					const messages = events['messages.upsert']?.messages.filter(({ message }) => message) ?? []
+					if (messages.length && isFailing) throw new Error('failed')
+					got.push(...messages.map(m => m.key.id!))
+				})
 				ws.emit('CB:message', groupStanza(SENDER))
 				await waitFor(async () => (await answers()).length === 1)
 
@@ -372,52 +358,112 @@ describe('a redelivered message stanza', () => {
 			}
 		})
 
-		it.each([
-			['fails, and then gives that copy to the app', true, ['failed', 'got']],
-			['is done, and then drops that copy', false, ['got']]
-		])('keeps a readable copy until the handler of the app %s', async (_, isFailing, expected) => {
-			const { sock, ws, answers, teardown } = await setup()
-			const results: string[] = []
-			let finish!: () => void
-			const isDone = new Promise<void>(resolve => (finish = resolve))
-			let isStarted = false
-			try {
-				catchRejections(() =>
-					sock.ev.process(async events => {
-						if (!events['messages.upsert']?.messages.some(({ message }) => message)) return
-						if (!isStarted) {
-							isStarted = true
-							await isDone
-							if (isFailing) results.push('failed')
-							if (isFailing) throw new Error('failed')
-						}
+		/** The sender's key can be read, but not the message */
+		const partialStanza = () => {
+			const node = groupStanza(SENDER)
+			node.content = [
+				{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: new Uint8Array([2]) },
+				...(node.content as BinaryNode[])
+			]
+			return node
+		}
 
-						results.push('got')
+		const makeReadable = (sock: Awaited<ReturnType<typeof setup>>['sock'], isReadable: boolean) => {
+			const key = proto.Message.encode({ senderKeyDistributionMessage: {} }).finish()
+			sock.signalRepository.decryptMessage = async () => Buffer.concat([key, Buffer.from([1])])
+			sock.signalRepository.processSenderKeyDistributionMessage = async () => {}
+
+			sock.signalRepository.decryptGroupMessage = async () => {
+				if (!isReadable) throw new Error(MISSING_KEYS_ERROR_TEXT)
+				return Buffer.concat([text, Buffer.from([1])])
+			}
+		}
+
+		it.each([true, false])(
+			'is given to the app at once while a handler still has the first one, which then fails: %s',
+			async isFailing => {
+				const { sock, ws, answers, teardown } = await setup()
+				const results: string[] = []
+				let finish!: () => void
+				const isDone = new Promise<void>(resolve => (finish = resolve))
+				let isStarted = false
+				try {
+					sock.ev.process(async events => {
+						for (const { message } of events['messages.upsert']?.messages ?? []) {
+							if (!isStarted) {
+								isStarted = true
+								await isDone
+								if (isFailing) results.push('failed')
+								if (isFailing) throw new Error('failed')
+							}
+
+							results.push(message?.conversation || 'unreadable')
+						}
 					})
-				)
-				const read = async () => Buffer.concat([text, Buffer.from([1])])
-				sock.signalRepository.decryptGroupMessage = read
-				ws.emit('CB:message', groupStanza(SENDER))
-				await waitFor(async () => isStarted)
-				sock.signalRepository.decryptGroupMessage = async () => {
-					throw new Error(MISSING_KEYS_ERROR_TEXT)
+					const receive = async (node: BinaryNode, isReadable: boolean, count: number) => {
+						makeReadable(sock, isReadable)
+						ws.emit('CB:message', node)
+						await waitFor(async () => (await answers()).length === count)
+						// an unreadable one goes on only after the delay of its retry receipt
+						await new Promise(resolve => setTimeout(resolve, 400))
+					}
+
+					await receive(groupStanza(SENDER), true, 1)
+					expect(isStarted).toBe(true)
+					await receive(groupStanza(SENDER), true, 2)
+					await receive(partialStanza(), false, 3)
+					finish()
+					await new Promise(resolve => setTimeout(resolve, 150))
+					// the first two can end in any order, but no unreadable one follows
+					expect(results).toEqual(['hello', isFailing ? 'failed' : 'hello'])
+					await receive(groupStanza(SENDER), true, 4)
+					expect(results).toHaveLength(2)
+				} finally {
+					finish()
+					await teardown()
+				}
+			}
+		)
+
+		it.each(['partly', 'not'])('does not take the place of a readable one if it can %s be read', async how => {
+			const { sock, ws, answers, upserts, teardown } = await setup()
+			try {
+				// as during the offline sync, twice as a single one ends after a moment
+				sock.ev.buffer()
+				sock.ev.buffer()
+				const receive = (node: BinaryNode) => ws.emit('CB:message', { ...node, attrs: { ...node.attrs, offline: '1' } })
+				makeReadable(sock, true)
+				receive(groupStanza(SENDER))
+				await waitFor(async () => (await answers()).length === 1)
+				makeReadable(sock, false)
+				receive(how === 'partly' ? partialStanza() : groupStanza(SENDER))
+				await waitFor(async () => (await answers()).length === 2)
+				await new Promise(resolve => setTimeout(resolve, 400))
+				expect((await upserts()).map(({ message }) => message?.conversation)).toEqual(['hello'])
+			} finally {
+				await teardown()
+			}
+		})
+
+		it('reaches a listener that was added after the first one had come', async () => {
+			const { sock, ws, answers, teardown } = await setup()
+			try {
+				sock.ev.removeAllListeners('messages.upsert')
+				makeReadable(sock, true)
+				const receive = async (count: number) => {
+					ws.emit('CB:message', groupStanza(SENDER))
+					await waitFor(async () => (await answers()).length === count)
+					await new Promise(resolve => setTimeout(resolve, 50))
+					sock.ev.flush()
 				}
 
-				ws.emit('CB:message', groupStanza(SENDER))
-				await waitFor(async () => (await answers()).length === 2)
-				expect((await answers())[1]).toBe('receipt retry')
-				sock.signalRepository.decryptGroupMessage = read
-				ws.emit('CB:message', groupStanza(SENDER))
-				await waitFor(async () => (await answers()).length === 3)
-				await new Promise(resolve => setTimeout(resolve, 50))
-				expect(results).toEqual([])
-
-				finish()
-				await waitFor(async () => results.length >= expected.length)
-				await new Promise(resolve => setTimeout(resolve, 150))
-				expect(results).toEqual(expected)
+				await receive(1)
+				const got: WAMessage[] = []
+				sock.ev.on('messages.upsert', ({ messages }) => void got.push(...messages))
+				await receive(2)
+				await receive(3)
+				expect(got.map(({ message }) => message?.conversation)).toEqual(['hello'])
 			} finally {
-				finish()
 				await teardown()
 			}
 		})
@@ -570,17 +616,14 @@ describe('a redelivered message stanza', () => {
 			})
 
 			it('asks for it again when a handler from `ev.process()` failed later', async () => {
-				const failures: unknown[] = []
+				let failures: unknown[] = []
 				const answer = await redeliver({
-					first({ sock }) {
-						catchRejections(
-							() =>
-								sock.ev.process(async events => {
-									await new Promise(resolve => setImmediate(resolve))
-									if (events['messages.upsert']) throw new Error('failed')
-								}),
-							failures
-						)
+					first(socket) {
+						;({ failures } = socket)
+						socket.sock.ev.process(async events => {
+							await new Promise(resolve => setImmediate(resolve))
+							if (events['messages.upsert']) throw new Error('failed')
+						})
 					}
 				})
 				expect(answer).toBe('receipt retry')

@@ -1,5 +1,4 @@
-import { setFlagsFromString } from 'v8'
-import { runInNewContext } from 'vm'
+import { EventEmitter } from 'events'
 import type { AuthenticationCreds, WAMessage } from '../../Types'
 import { initAuthCreds } from '../../Utils/auth-utils'
 import { makeEventBuffer } from '../../Utils/event-buffer'
@@ -7,15 +6,11 @@ import type { ILogger } from '../../Utils/logger'
 import {
 	claimInboundMessage,
 	isInboundMessageClaimed,
-	keepCopy,
 	noteDelivery,
-	startDelivery,
-	undoDelivery
+	settleDelivery,
+	startDelivery
 } from '../../Utils/message-claim'
 import { TtlCache } from '../../Utils/ttl-cache'
-
-setFlagsFromString('--expose-gc')
-const collectGarbage = runInNewContext('gc') as () => void
 
 const GROUP = '120363000000000000@g.us'
 const CONTACT = '100000000000000@lid'
@@ -33,6 +28,9 @@ const deliver = async (creds: AuthenticationCreds, message: WAMessage, steps: ('
 	startDelivery(message, creds, { key: key!, cache })
 	for (const step of steps) noteDelivery(message, step)
 }
+
+/** as when a handler fails */
+const undoDelivery = (message: WAMessage) => settleDelivery([message], [Promise.reject(new Error('failed'))])
 
 /** as a new socket sees it */
 const isKnown = (creds: AuthenticationCreds, id: string) => isInboundMessageClaimed(makeMessage(id), makeCache(), creds)
@@ -53,13 +51,13 @@ describe('a group message that comes again on the next socket', () => {
 		expect(await isKnown(creds, 'NEITHER')).toBe(false)
 	})
 
-	it('is not known when a listener failed late, before or after the work on it was done', async () => {
+	it('is not known when a handler failed, before or after the work on it was done', async () => {
 		const creds = makeCreds()
 		const [before, after] = [makeMessage('BEFORE'), makeMessage('AFTER')]
-		await deliver(creds, before, ['isHeard'])
+		await deliver(creds, before, [])
 		await undoDelivery(before)
 		noteDelivery(before, 'isDone')
-		await deliver(creds, after, ['isHeard', 'isDone'])
+		await deliver(creds, after, ['isDone'])
 		await undoDelivery(after)
 
 		expect(await isKnown(creds, 'BEFORE')).toBe(false)
@@ -69,7 +67,7 @@ describe('a group message that comes again on the next socket', () => {
 	it('stays known when an older delivery of it fails after a newer one succeeded', async () => {
 		const creds = makeCreds()
 		const [older, newer] = [makeMessage('TWICE'), makeMessage('TWICE')]
-		await deliver(creds, older, ['isHeard', 'isDone'])
+		await deliver(creds, older, ['isDone'])
 		await deliver(creds, newer, ['isHeard', 'isDone'])
 		await undoDelivery(older)
 		expect(await isKnown(creds, 'TWICE')).toBe(true)
@@ -114,106 +112,119 @@ describe('a group message that comes again on the next socket', () => {
 	})
 })
 
-describe('a copy of a group message that comes while the app still has to get the first one', () => {
-	const logger = { warn: () => {}, debug: () => {}, trace: () => {} } as unknown as ILogger
+describe('a group message counts as given', () => {
+	const logger = { warn: () => {}, error: () => {}, debug: () => {}, trace: () => {} } as unknown as ILogger
+	const tick = () => new Promise(resolve => setImmediate(resolve))
+	const error = new Error('failed')
+	const handlers = {
+		returns() {},
+		async 'is done later'() {
+			await tick()
+		},
+		throws() {
+			throw error
+		},
+		async 'rejects later'() {
+			await tick()
+			throw error
+		}
+	}
 
-	it('is for the app if a listener throws, and only then', async () => {
-		for (const isFailing of [true, false]) {
-			const creds = makeCreds()
-			const cache = makeCache()
-			const message = makeMessage('ONE')
+	/** An emitter whose rejections go to `failures`, as a test must not leave any unhandled */
+	const setup = () => {
+		const before = EventEmitter.captureRejections
+		EventEmitter.captureRejections = true
+		const ev = makeEventBuffer(logger)
+		EventEmitter.captureRejections = before
+		const failures: unknown[] = []
+		const emitter = ev.on('agent.update', () => {}) as unknown as EventEmitter
+		emitter.on('error', err => failures.push(err))
+		const creds = makeCreds()
+		const cache = makeCache()
+		const claim = (id: string) => claimInboundMessage(makeMessage(id), cache, creds.me?.id, undefined, creds)
+		const send = async (id: string) => {
+			const message = makeMessage(id)
 			const { key } = await claimInboundMessage(message, cache, creds.me?.id)
 			startDelivery(message, creds, { key: key!, cache })
 			noteDelivery(message, 'isDone')
-			const given: string[] = []
-			keepCopy(makeMessage('ONE'), creds, () => given.push('first copy'))
-			keepCopy(makeMessage('ONE'), creds, () => given.push('last copy'))
-			keepCopy(makeMessage('TWO'), creds, () => given.push('another message'))
-
-			const ev = makeEventBuffer(logger)
-			ev.on('messages.upsert', () => {
-				if (isFailing) throw new Error('failed')
-			})
-			const send = () => ev.emit('messages.upsert', { messages: [message], type: 'notify' })
-			if (isFailing) expect(send).toThrow('failed')
-			else send()
-			await new Promise(resolve => setImmediate(resolve))
-			expect(given).toEqual(isFailing ? ['last copy'] : [])
-			expect(await claimInboundMessage(makeMessage('ONE'), cache, creds.me?.id)).toEqual(
-				isFailing ? { duplicate: false, key } : { duplicate: true }
-			)
+			return () => ev.emit('messages.upsert', { messages: [message], type: 'notify' })
 		}
+
+		return { ev, emitter, failures, creds, claim, send }
+	}
+
+	describe.each(['on', 'once', 'process'] as const)('once a handler from `%s`', way => {
+		it.each(Object.entries(handlers))('%s, or not', async (result, handler) => {
+			const { ev, emitter, failures, creds, claim, send } = setup()
+			if (way === 'process') ev.process(handler)
+			else emitter[way]('messages.upsert', handler)
+			const emit = await send('ONE')
+			const isThrown = result === 'throws' && way !== 'process'
+			if (isThrown) expect(emit).toThrow(error)
+			else emit()
+			for (let i = 0; i < 4; i++) await tick()
+
+			const isGiven = result === 'returns' || result === 'is done later'
+			expect(await isKnown(creds, 'ONE')).toBe(isGiven)
+			expect((await claim('ONE')).duplicate).toBe(isGiven)
+			// the app sees its rejection, and only once
+			expect(failures).toEqual(isGiven || isThrown ? [] : [error])
+		})
 	})
 
-	it('is dropped if the app got the message from a newer socket before the first one failed', async () => {
-		const creds = makeCreds()
-		const older = makeMessage('ONE')
-		await deliver(creds, older, ['isDone'])
-		const given: string[] = []
-		keepCopy(makeMessage('ONE'), creds, () => given.push('copy'))
-		await deliver(creds, makeMessage('ONE'), ['isHeard', 'isDone'])
-		await undoDelivery(older)
-		expect(given).toEqual([])
+	it('once a function that is not async has returned its promise, as only the app can know its result', async () => {
+		const { ev, creds, send } = setup()
+		ev.on('messages.upsert', () => new Promise<void>(() => {}))
+		;(await send('ONE'))()
+		await tick()
+		expect(await isKnown(creds, 'ONE')).toBe(true)
 	})
 
-	it('is dropped if the app has put the message in again itself after the failure', async () => {
-		const creds = makeCreds()
-		const cache = makeCache()
+	it('only if all handlers are done', async () => {
+		const { ev, creds, send } = setup()
+		ev.on('messages.upsert', handlers.returns)
+		ev.process(() => new Promise<void>(() => {}))
+		;(await send('ONE'))()
+		await tick()
+		expect(await isKnown(creds, 'ONE')).toBe(false)
+	})
+
+	it('for a copy on the same socket also while the work on it goes on, once the handlers are done', async () => {
+		const { claim, creds } = setup()
+		const { key } = await claim('ONE')
 		const message = makeMessage('ONE')
-		const { key } = await claimInboundMessage(message, cache, creds.me?.id)
-		startDelivery(message, creds, { key: key!, cache })
-		await undoDelivery(message)
-		// as `upsertMessage` does it
-		await claimInboundMessage(makeMessage('ONE'), cache, creds.me?.id)
-
-		let rounds = 0
-		const receive = async () => {
-			if (++rounds > 10) return
-			const { duplicate } = await claimInboundMessage(makeMessage('ONE'), cache, creds.me?.id)
-			if (duplicate) keepCopy(makeMessage('ONE'), creds, receive)
-		}
-
-		await receive()
-		await new Promise(resolve => setImmediate(resolve))
-		expect(rounds).toBe(2)
+		startDelivery(message, creds, { key: key!, cache: makeCache() })
+		await settleDelivery([message], [undefined])
+		expect((await claim('ONE')).duplicate).toBe(true)
+		// its work can still fail
+		expect(await isKnown(creds, 'ONE')).toBe(false)
 	})
 
-	it.each(['is done', 'failed'])('is let go when the first one %s, also while the app keeps that', async result => {
-		const creds = makeCreds()
-		const cache = makeCache()
-		const message = makeMessage('ONE')
-		const { key } = await claimInboundMessage(message, cache, creds.me?.id)
-		startDelivery(message, creds, { key: key!, cache })
-		const keep = () => {
-			const copy = makeMessage('ONE')
-			keepCopy(copy, creds, () => copy.key)
-			return new WeakRef(copy)
-		}
-
-		const copy = keep()
-		if (result === 'failed') {
-			await undoDelivery(message)
-		} else {
-			noteDelivery(message, 'isHeard')
-			noteDelivery(message, 'isDone')
-		}
-
-		for (let i = 0; i < 5; i++) {
-			await new Promise(resolve => setImmediate(resolve))
-			collectGarbage()
-		}
-
-		expect(copy.deref()).toBeUndefined()
-		expect(message.key.id).toBe('ONE')
+	it('only if a handler was called with it, not with another one', async () => {
+		const { ev, emitter, creds, claim, send } = setup()
+		const got: string[] = []
+		const sendOther = await send('B')
+		ev.on('chats.update', () => void sendOther())
+		emitter.once('messages.upsert', ({ messages }: { messages: WAMessage[] }) =>
+			got.push(...messages.map(m => m.key.id!))
+		)
+		const sendFirst = await send('A')
+		ev.buffer()
+		ev.emit('chats.update', [{ id: GROUP, unreadCount: 1 }])
+		sendFirst()
+		ev.flush()
+		await tick()
+		expect(got).toEqual(['B'])
+		expect(await isKnown(creds, 'B')).toBe(true)
+		expect(await isKnown(creds, 'A')).toBe(false)
+		expect((await claim('A')).duplicate).toBe(false)
 	})
 
-	it('is for the app at once if the first one has failed just before', async () => {
-		const creds = makeCreds()
-		const message = makeMessage('ONE')
-		await deliver(creds, message, ['isDone'])
-		await undoDelivery(message)
-		const given: string[] = []
-		keepCopy(makeMessage('ONE'), creds, () => given.push('copy'))
-		expect(given).toEqual(['copy'])
+	it('not if nobody listens, and can then be claimed again', async () => {
+		const { claim, creds, send } = setup()
+		;(await send('ONE'))()
+		await tick()
+		expect(await isKnown(creds, 'ONE')).toBe(false)
+		expect((await claim('ONE')).duplicate).toBe(false)
 	})
 })

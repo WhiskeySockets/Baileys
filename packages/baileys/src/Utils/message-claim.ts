@@ -48,39 +48,37 @@ const claimKey = ({ key }: WAMessage, meId: string | undefined) => {
 const MAX_GIVEN = 200
 
 /**
- * The claim keys of the last group messages and statuses that the app got, by login, with the number of their delivery.
+ * The claim keys of the last group messages and statuses that the app got, by login.
  * The next socket needs them, as the server repeats a message whose receipt was lost with the connection.
  */
-const givenMessages = new TtlCache<Map<string, number>>({ stdTTL: 60 * 60, updateAgeOnGet: true })
+const givenMessages = new TtlCache<Set<string>>({ stdTTL: 60 * 60, updateAgeOnGet: true })
 
 const givenId = ({ key }: WAMessage, { signedIdentityKey, me }: AuthenticationCreds) =>
 	`${Buffer.from(signedIdentityKey.public).toString('base64')}:${me?.id}:${isJidGroup(key.remoteJid!) ? 'group' : 'status'}`
 
 type Delivery = {
-	number: number
 	givenId: string
 	key: string
 	/** where the key was claimed */
 	claims?: CacheStore
+	/** the handlers of the app were called with it, and are not done */
+	isHandling?: boolean
+	/** they are done */
 	isHeard?: boolean
 	isDone?: boolean
-	isReleased?: boolean
-	/** gives the app a copy that came in the meantime. Only for when this delivery fails */
-	giveCopy?: () => unknown
 }
-let deliveries = 0
 
 /**
  * The claimed messages that the app doesn't have yet, by login and key. The oldest leave when there are too many, and
  * count as given then
  */
 const undelivered = makeBoundedLRU<string, Delivery>(1024)
-const undeliveredId = (givenId: string, key: string) => `${givenId}:${key}`
+const undeliveredId = ({ givenId, key }: Pick<Delivery, 'givenId' | 'key'>) => `${givenId}:${key}`
 
-/** Group messages on their way to the app. It has one when its listeners are done and the work on it succeeded */
+/** Group messages on their way to the app. It has one when its handlers are done and the work on it succeeded */
 const onTheirWay = new WeakMap<WAMessage, Delivery>()
 
-/** Call it when a message goes to the app, then {@link noteDelivery} for both things that must happen */
+/** Call it when a message goes to the app, then {@link noteDelivery} when the work on it is done */
 export const startDelivery = (
 	message: WAMessage,
 	creds: AuthenticationCreds,
@@ -88,10 +86,9 @@ export const startDelivery = (
 ) => {
 	if (!message.key.participant) return
 	const key = claim?.key ?? claimKey(message, creds.me?.id)
-	const id = givenId(message, creds)
-	const delivery = { number: ++deliveries, givenId: id, key, claims: claim?.cache }
+	const delivery = { givenId: givenId(message, creds), key, claims: claim?.cache }
 	onTheirWay.set(message, delivery)
-	if (claim) undelivered.set(undeliveredId(id, key), delivery)
+	if (claim) undelivered.set(undeliveredId(delivery), delivery)
 }
 
 /** The app gets a decrypted comment in place of its envelope, so both count as one delivery */
@@ -107,42 +104,39 @@ export const noteDelivery = (message: WAMessage, step: 'isHeard' | 'isDone') => 
 	delivery[step] = true
 	if (!delivery.isHeard || !delivery.isDone) return
 
-	undelivered.delete(undeliveredId(delivery.givenId, delivery.key))
-	delivery.giveCopy = undefined
-	const given = givenMessages.get(delivery.givenId) ?? new Map<string, number>()
-	given.set(delivery.key, delivery.number)
-	if (given.size > MAX_GIVEN) given.delete(given.keys().next().value!)
+	undelivered.delete(undeliveredId(delivery))
+	const given = givenMessages.get(delivery.givenId) ?? new Set<string>()
+	given.add(delivery.key)
+	if (given.size > MAX_GIVEN) given.delete(given.values().next().value!)
 	givenMessages.set(delivery.givenId, given)
 }
 
-/** Call it when a listener fails after it had returned, so the message is asked for again and can go to the app then */
-export const undoDelivery = async (message: WAMessage) => {
+/** Lets a message go that the app didn't get, so it can come again */
+const undoDelivery = async (message: WAMessage) => {
 	const delivery = onTheirWay.get(message)
 	if (!delivery) return
 	onTheirWay.delete(message)
-	const given = givenMessages.get(delivery.givenId)
-	// the app can have got it from a newer socket since
-	if (given?.get(delivery.key) === delivery.number) given.delete(delivery.key)
-	if (given?.has(delivery.key)) delivery.giveCopy = undefined
 	await delivery.claims?.del(delivery.key)
-	delivery.isReleased = true
-	const { giveCopy } = delivery
-	delivery.giveCopy = undefined
-	giveCopy?.()
+	const id = undeliveredId(delivery)
+	if (undelivered.get(id) === delivery) undelivered.delete(id)
 }
 
-/** Keeps the last copy of a message until its delivery is over. If that fails, the app gets the copy */
-export const keepCopy = (copy: WAMessage, creds: AuthenticationCreds, giveCopy: () => unknown) => {
-	const id = undeliveredId(givenId(copy, creds), claimKey(copy, creds.me?.id))
-	const delivery = undelivered.get(id)
-	if (!delivery) return
-	if (delivery.isReleased) {
-		// only once: if the app has put the message in again itself, the copy is a duplicate
-		undelivered.delete(id)
-		giveCopy()
-	} else {
-		delivery.giveCopy = giveCopy
-	}
+/**
+ * Call it with what the handlers of the app returned for these messages, a rejected promise for one that threw.
+ * The app has the messages once all are done. If one fails, or none was called, they can come again
+ */
+export const settleDelivery = async (messages: WAMessage[], results: unknown[]) => {
+	const deliveries = messages.flatMap(message => onTheirWay.get(message) ?? [])
+	for (const delivery of deliveries) delivery.isHandling = true
+	const isHeard =
+		!!results.length &&
+		(await Promise.all(results).then(
+			() => true,
+			() => false
+		))
+	if (!isHeard) return void (await Promise.all(messages.map(undoDelivery)))
+	for (const delivery of deliveries) delivery.isHandling = false
+	for (const message of messages) noteDelivery(message, 'isHeard')
 }
 
 /** whether the app got the message from an earlier stanza, also from an older socket */
@@ -155,20 +149,26 @@ export const isInboundMessageClaimed = async (
 	const id = givenId(message, creds)
 	if (givenMessages.get(id)?.has(key)) return true
 	// a handler of the app can still fail, and then the message has to come again
-	if (undelivered.has(undeliveredId(id, key))) return false
+	if (undelivered.has(undeliveredId({ givenId: id, key }))) return false
 	return !!(await processedMessageCache.get<boolean>(key))
 }
 
-/** claim the (msgId, chat, sender) of a message, a CIPHERTEXT stub stays unclaimed so its resent copy goes through */
+/**
+ * claim the (msgId, chat, sender) of a message, a CIPHERTEXT stub stays unclaimed so its resent copy goes through.
+ * With `creds`, a message counts as claimed by what the app has of it, see {@link settleDelivery}
+ */
 export const claimInboundMessage = async (
 	message: WAMessage,
 	processedMessageCache: CacheStore | undefined,
 	meId: string | undefined,
-	logger?: ILogger
+	logger?: ILogger,
+	creds?: AuthenticationCreds
 ): Promise<InboundClaim> => {
 	if (!processedMessageCache || !message.key?.id) return { duplicate: false }
 
 	const key = claimKey(message, meId)
+	const login = creds && givenId(message, creds)
+	const isUnreadable = message.messageStubType === WAMessageStubType.CIPHERTEXT
 
 	// Atomic check-and-set under a per-(msgId, chat, sender) lock so two
 	// concurrent duplicates can't both observe an empty cache between
@@ -176,7 +176,12 @@ export const claimInboundMessage = async (
 	// process. The lock is held ONLY across the RMW — the body runs
 	// outside it, so non-duplicate work still proceeds in parallel.
 	return processedMessageLocks.withLock({ namespace: 'process-msg', id: key }, async (): Promise<InboundClaim> => {
-		if (await processedMessageCache.get<boolean>(key)) {
+		const isClaimed = (!!message.message || !creds) && !!(await processedMessageCache.get<boolean>(key))
+		const delivery = login && undelivered.get(undeliveredId({ givenId: login, key }))
+		// While a handler works it can still fail, so the app gets a readable copy as well: twice is better than lost.
+		// Before that, the copy would only be merged into the same event. An unreadable one could replace the message.
+		const isRepeat = isUnreadable ? isClaimed || !!delivery : isClaimed && !(delivery && delivery.isHandling)
+		if (isRepeat || (login && givenMessages.get(login)?.has(key))) {
 			logger?.debug?.({ key: message.key }, 'processMessage: skipping redelivered message (M8 guard)')
 			return { duplicate: true }
 		}
@@ -184,7 +189,7 @@ export const claimInboundMessage = async (
 		// a decrypt-failure stub is not the message: the sender resends it under the
 		// same id after our retry receipt, and that copy must still be processed.
 		// Not marking it also means a failure later has no marker to roll back.
-		if (message.messageStubType === WAMessageStubType.CIPHERTEXT) return { duplicate: false }
+		if (isUnreadable) return { duplicate: false }
 
 		await processedMessageCache.set(key, true)
 
