@@ -334,7 +334,7 @@ function addTransactionCapability(
 
 **Returns** the key store with `transaction()` and `transactWith()`
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/auth-utils.ts#L326)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/auth-utils.ts#L346)</div>
 
 ### assertMeId()
 
@@ -352,7 +352,7 @@ function assertMeId(creds: AuthenticationCreds): string
 
 **Throws** `Boom` 401 if no phone is linked yet
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/auth-utils.ts#L629)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/auth-utils.ts#L659)</div>
 
 ### readTcToken()
 
@@ -866,6 +866,33 @@ Has everything in [`SignalRepository`](/api-reference/internals/signal#signalrep
 
 <div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L105)</div>
 
+### LidLayout
+
+Who still has records under a phone number. Baileys moves them when it uses them and knows the LID, whoever saved it:
+all accounts of a database share the LIDs.
+
+<ResponseField name="sessions" type="Map<string, Set<string>>" required>
+  The devices with sessions or an identity key there, by phone number. The store adds each one before it saves
+  something for it, and Baileys before it starts to use one. It removes those that it moved, so some may have nothing.
+</ResponseField>
+
+<ResponseField name="senderKeys" type="Set<string>" required>
+  The devices with sender keys there, as `<phone number>.<device>`. Some may have none any more.
+</ResponseField>
+
+<ResponseField name="onLid" type="(pnUser: string, lidUser: string) => void">
+  Set by the socket. The store calls it when the LID of a phone number was saved, by any account that is open. The
+  socket then forgets an earlier LID, and moves the sessions in `sessions` at once, so that another library finds
+  them even if this process stops.
+</ResponseField>
+
+<ResponseField name="hasUnsavedGroupChanges" type="() => boolean">
+  Set by the socket. Whether a member may have our key of a group, or have to lose it, without that being saved yet.
+  If the account is closed then, the store deletes those keys, and the next message to each group makes a new one.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L279)</div>
+
 ### IdentityChangeResult
 
 What was done about a changed security code. `action` tells which case it was.
@@ -986,7 +1013,7 @@ has no `node:sqlite` types; a real `DatabaseSync` fits this shape.
   Closes the database.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L24)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L22)</div>
 
 ### BunSqliteDatabase
 
@@ -1016,7 +1043,7 @@ shape. Bun reports an open transaction as `inTransaction` where
   connection alive.
 </ResponseField>
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L49)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L47)</div>
 
 ### WAInitResponse
 
@@ -1086,4 +1113,4 @@ const sqliteDriverLoaders = {
 }
 ```
 
-<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L217)</div>
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L215)</div>
