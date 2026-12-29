@@ -443,7 +443,7 @@ export const getUrlInfo = async (
 	try {
 		const { getPreviewFromContent } = await import('link-preview-js')
 		let previewLink = text
-		if (!text.startsWith('https://') && !text.startsWith('http://')) {
+		if (!/^https?:\/\//i.test(text)) {
 			previewLink = 'https://' + previewLink
 		}
 
