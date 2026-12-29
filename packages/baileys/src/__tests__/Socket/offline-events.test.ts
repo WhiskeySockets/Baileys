@@ -159,6 +159,35 @@ describe('messages that waited for a reconnect', () => {
 		expect(early.length).toBeLessThan(45)
 	})
 
+	it('sends the waiting messages before the update while a live message is still being handled', async () => {
+		const { sock, ws, receive, teardown } = await setup(1)
+		const seen: string[] = []
+		let resume!: () => void
+		const gate = new Promise<void>(resolve => (resume = resolve))
+		const { decryptMessage } = sock.signalRepository
+		sock.signalRepository.decryptMessage = async args => {
+			if (Buffer.from(args.ciphertext).toString() === 'LIVE') await gate
+			return decryptMessage(args)
+		}
+
+		sock.ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id!)))
+		sock.ev.on('connection.update', update => update.receivedPendingNotifications && seen.push('done'))
+		try {
+			receive(2)
+			ws.emit('CB:ib,,offline', { tag: 'ib', attrs: {}, content: [{ tag: 'offline', attrs: { count: '2' } }] })
+			ws.emit('CB:message', {
+				tag: 'message',
+				attrs: { id: 'LIVE', from: '99900092@lid', type: 'text', t: '1700000000' },
+				content: [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: Buffer.from('LIVE') }]
+			} satisfies BinaryNode)
+			await until(() => seen.includes('done'))
+			expect(seen).toEqual(['ID0', 'ID1', 'done'])
+		} finally {
+			resume()
+			await teardown()
+		}
+	})
+
 	it('stay together during the first sync of a new login', async () => {
 		expect(await receiveBacklog(450, 0)).toEqual({ early: [], seen: ['450 unread', '450 append', 'all received'] })
 	})
