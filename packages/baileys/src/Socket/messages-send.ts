@@ -90,6 +90,7 @@ import {
 } from '../Utils/bot-message'
 import { makeBoundedLRU, OnDemandLRU } from '../Utils/bounded-lru'
 import { buildChatReport, readReportedJid } from '../Utils/chat-report'
+import { describeError } from '../Utils/describe-error'
 import {
 	buildGroupHistoryReportingNode,
 	buildPollAddOptionLists,
@@ -851,7 +852,10 @@ export const makeMessagesSocket = (
 						if (lidsToRefresh.length) await assertSessions(lidsToRefresh, true)
 					} catch (err) {
 						if (isConnectionClosed(err)) throw err
-						logger.warn({ err, count: newLids.length }, 'failed to assert sessions for newly mapped LIDs')
+						logger.warn(
+							{ err: describeError(err), count: newLids.length },
+							'failed to assert sessions for newly mapped LIDs'
+						)
 					}
 				}
 
@@ -863,7 +867,10 @@ export const makeMessagesSocket = (
 						await assertSessions(knownLids)
 					} catch (err) {
 						if (isConnectionClosed(err)) throw err
-						logger.warn({ err, count: knownLids.length }, 'failed to assert sessions for known LIDs')
+						logger.warn(
+							{ err: describeError(err), count: knownLids.length },
+							'failed to assert sessions for known LIDs'
+						)
 					}
 				}
 			}
@@ -1057,7 +1064,7 @@ export const makeMessagesSocket = (
 			await parseAndInjectE2ESessions(result, signalRepository, true, missing, nextTurn, checkConnection)
 		} catch (err) {
 			if (isConnectionClosed(err)) throw err
-			logger.warn({ err, count: mainJids.length }, 'could not fetch every main device session')
+			logger.warn({ err: describeError(err), count: mainJids.length }, 'could not fetch every main device session')
 			return err
 		}
 	}
@@ -1258,7 +1265,10 @@ export const makeMessagesSocket = (
 			return undefined
 		} catch (err) {
 			if (isConnectionClosed(err) || !sock.ws.isOpen) throw err
-			logger.warn({ err, count: jids.length }, 'could not fetch every session, sending to the devices that have one')
+			logger.warn(
+				{ err: describeError(err), count: jids.length },
+				'could not fetch every session, sending to the devices that have one'
+			)
 			return err
 		}
 	}
@@ -1472,7 +1482,7 @@ export const makeMessagesSocket = (
 					} catch (err) {
 						if (isForPhone && isBoom(err, DisconnectReason.connectionClosed)) throw err
 						failures.push({ jid, cause: err })
-						logger.error({ jid, err }, 'Failed to encrypt for recipient')
+						logger.error({ jid, err: describeError(err) }, 'Failed to encrypt for recipient')
 						return null
 					}
 				}
@@ -1562,7 +1572,7 @@ export const makeMessagesSocket = (
 		results.forEach((result, index) => {
 			if (result.status === 'rejected') {
 				logger.warn(
-					{ err: result.reason, target: targets[index], statusId: statusKey.id },
+					{ err: describeError(result.reason), target: targets[index], statusId: statusKey.id },
 					'failed to send status mention'
 				)
 			}
@@ -1783,7 +1793,10 @@ export const makeMessagesSocket = (
 				})
 			} catch (err) {
 				if (isConnectionClosed(err)) throw err
-				logger.warn({ botJid, err }, 'Failed to encrypt inline bot copy; sending to chat without <bot>')
+				logger.warn(
+					{ botJid, err: describeError(err) },
+					'Failed to encrypt inline bot copy; sending to chat without <bot>'
+				)
 				return undefined
 			}
 		}
@@ -2484,7 +2497,10 @@ export const makeMessagesSocket = (
 								throw sessionError ?? err
 							}
 
-							logger.warn({ err, count: senderKeyRecipients.length }, 'could not send the sender key to any new device')
+							logger.warn(
+								{ err: describeError(err), count: senderKeyRecipients.length },
+								'could not send the sender key to any new device'
+							)
 							return { nodes: [] as BinaryNode[], shouldIncludeDeviceIdentity: false }
 						})
 						shouldIncludeDeviceIdentity = shouldIncludeDeviceIdentity || result.shouldIncludeDeviceIdentity
@@ -2700,7 +2716,10 @@ export const makeMessagesSocket = (
 								}
 							}
 						} catch (err) {
-							logger.warn({ err, jid: destinationJid }, 'failed to build SKDM for retry, sending without it')
+							logger.warn(
+								{ err: describeError(err), jid: destinationJid },
+								'failed to build SKDM for retry, sending without it'
+							)
 						}
 					}
 				}
@@ -3072,7 +3091,7 @@ export const makeMessagesSocket = (
 			await scheduledMessageCache.set(pendingScheduledMessageCacheKey(scheduled.revealKeyId), pending)
 			await scheduledMessageCache.set(sentScheduledMessageCacheKey(key.remoteJid!, key.id!), scheduled.revealKeyId)
 		} catch (error) {
-			logger.warn({ error, key }, 'scheduled message could not be stored')
+			logger.warn({ error: describeError(error), key }, 'scheduled message could not be stored')
 		}
 	}
 
@@ -3164,7 +3183,7 @@ export const makeMessagesSocket = (
 		const alternate = await (
 			isLidJid(deviceJid) ? lidMapping.getPNForLID(deviceJid) : lidMapping.getLIDForPN(deviceJid, { useUSync: false })
 		).catch((err: unknown) => {
-			logger.warn({ err, deviceJid }, 'failed to map the device that needs the sender key')
+			logger.warn({ err: describeError(err), deviceJid }, 'failed to map the device that needs the sender key')
 			return null
 		})
 		const isDevice = (jid: string) =>
@@ -3746,7 +3765,10 @@ export const makeMessagesSocket = (
 			await relayMessage(groupJid, notice.message!, { messageId: notice.key.id! })
 		} catch (err) {
 			// the bundle is already delivered; report the notice failure without losing the result
-			logger.warn({ err, group: groupJid, bundle: bundle.key.id }, 'failed to send the group history notice')
+			logger.warn(
+				{ err: describeError(err), group: groupJid, bundle: bundle.key.id },
+				'failed to send the group history notice'
+			)
 			result.noticeError = err instanceof Error ? err : new Error(String(err))
 			return result
 		}
@@ -3854,7 +3876,7 @@ export const makeMessagesSocket = (
 					: await lidMapping.getLIDForPN(jid)) ?? undefined
 			)
 		} catch (err) {
-			logger.debug({ err, jid }, 'LID/PN lookup for an addon failed')
+			logger.debug({ err: describeError(err), jid }, 'LID/PN lookup for an addon failed')
 			return undefined
 		}
 	}

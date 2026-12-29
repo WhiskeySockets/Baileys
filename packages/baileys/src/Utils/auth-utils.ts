@@ -16,6 +16,7 @@ import {
 } from '../Types'
 import { runOutsideContext, sharedTxStorage, transactionOwners } from './async-context'
 import { Curve, signedKeyPair } from './crypto'
+import { describeError } from './describe-error'
 import { delay, generateRegistrationId } from './generics'
 import { canJoinSaves, save } from './joined-saves'
 import { LiveMap } from './live-map'
@@ -787,7 +788,7 @@ export const addTransactionCapability = (
 					return result
 				} catch (err) {
 					ctx.sealed = true
-					logger.error({ err }, 'transaction failed, rolling back')
+					logger.error({ err: describeError(err) }, 'transaction failed, rolling back')
 					throw err
 				}
 			})
@@ -839,7 +840,7 @@ export const addTransactionCapability = (
 					return result
 				} catch (err) {
 					ctx.sealed = true
-					logger.error({ err }, 'transactWith failed, rolling back')
+					logger.error({ err: describeError(err) }, 'transactWith failed, rolling back')
 					throw err
 				} finally {
 					noteEnd(lockRefs)

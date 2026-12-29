@@ -3,6 +3,7 @@ import { AppStateBatch } from 'baileys-core'
 import { createCipheriv } from 'crypto'
 import { EventEmitter } from 'events'
 import { deflateSync } from 'node:zlib'
+import P from 'pino'
 import { proto } from 'protococktail'
 import type { ChatMutation, SocketConfig, WAPatchCreate, WAPatchName } from '../../Types'
 import { type BinaryNode, getBinaryNodeChild } from '../../WABinary'
@@ -199,6 +200,36 @@ async function makeEncryptedSnapshot(patches: proto.ISyncdPatch[]) {
 	})
 	return proto.ExternalBlobReference.encode({ mediaKey, directPath: '/snapshot' }).finish()
 }
+
+it('logs only what the error says when the key of a page can not be read', async () => {
+	const lines: string[] = []
+	const logger = P({ level: 'trace' }, { write: line => void lines.push(line) })
+	const { sock, state, responses } = await setup({ logger })
+	const { patch, state: next } = await encodeSyncdPatch(
+		{
+			type: 'regular_low',
+			apiVersion: 5,
+			operation: proto.SyncdMutation.SyncdOperation.SET,
+			index: ['pin_v1', '15555550101@s.whatsapp.net'],
+			syncAction: { pinAction: { pinned: true } }
+		},
+		keyId,
+		newLTHashState(),
+		async () => key
+	)
+	const { get } = state.keys
+	state.keys.get = async (type, ids) => {
+		if (type !== 'app-state-sync-key') return get(type, ids)
+		throw Object.assign(new Error('cache is down'), { command: 'what it was told to save' })
+	}
+
+	const page = () => patchReply('regular_low', [{ ...patch, version: { version: next.version } }])
+	responses.push(page, page)
+	await sock.resyncAppState(['regular_low'], false)
+	const [warning] = lines.map(line => JSON.parse(line)).filter(({ msg }) => msg === 'app-state page failed')
+	expect(warning).toMatchObject({ err: { message: 'cache is down' }, name: 'regular_low' })
+	expect(lines.join()).not.toContain('what it was told to save')
+})
 
 describe('app-state snapshot recovery and 409 conflict retry', () => {
 	it('requests version 0 on snapshot retry and accepts a recovery snapshot with has_more_patches', async () => {

@@ -15,6 +15,7 @@ import {
 	jidNormalizedUser
 } from '../WABinary'
 import { OnDemandLRU } from './bounded-lru'
+import { describeError } from './describe-error'
 import { toNumber, unixTimestampSeconds } from './generics'
 import { LiveMap } from './live-map'
 import type { ILogger } from './logger'
@@ -197,7 +198,7 @@ export class MessageSecretStore {
 			if (this.reads.size) for (const read of this.reads) if (read.id === id) read.latest = record
 			this.scheduleFlush()
 		} catch (err) {
-			this.logger?.warn({ err, key }, 'failed to queue message secret')
+			this.logger?.warn({ err: describeError(err), key }, 'failed to queue message secret')
 		}
 	}
 
@@ -251,7 +252,7 @@ export class MessageSecretStore {
 			const secret = toMessageSecretBytes(record.secret)
 			return secret?.length === 32 ? { messageSecret: secret, timestampS: record.timestampS } : undefined
 		} catch (err) {
-			this.logger?.warn({ err, key }, 'failed to read stored message secret')
+			this.logger?.warn({ err: describeError(err), key }, 'failed to read stored message secret')
 			return undefined
 		}
 	}
@@ -267,7 +268,7 @@ export class MessageSecretStore {
 				try {
 					await this.deleteNow([...this.failedDeletes])
 				} catch (err) {
-					this.logger?.warn({ err }, 'failed to retry message secret deletes')
+					this.logger?.warn({ err: describeError(err) }, 'failed to retry message secret deletes')
 				}
 			}
 
@@ -329,7 +330,7 @@ export class MessageSecretStore {
 			await this.keys.set({ 'message-secret': Object.fromEntries(records) })
 			return true
 		} catch (err) {
-			this.logger?.warn({ err, count: records.length }, 'failed to store message secrets')
+			this.logger?.warn({ err: describeError(err), count: records.length }, 'failed to store message secrets')
 			return false
 		}
 	}
@@ -359,7 +360,7 @@ export class MessageSecretStore {
 
 					await this.deleteNow([...ids])
 				} catch (err) {
-					this.logger?.warn({ err }, 'failed to delete message secrets')
+					this.logger?.warn({ err: describeError(err) }, 'failed to delete message secrets')
 				}
 			})
 		)
@@ -383,7 +384,7 @@ export class MessageSecretStore {
 					this.chatDeletes.set(prefix, whole ? undefined : Math.max(queued ?? 0, untilS))
 				}
 			} catch (err) {
-				this.logger?.warn({ err, jid }, 'failed to queue message secret delete of chat')
+				this.logger?.warn({ err: describeError(err), jid }, 'failed to queue message secret delete of chat')
 			}
 
 			// one key store scan for every chat queued meanwhile, e.g. during an initial app state sync
@@ -452,7 +453,7 @@ export class MessageSecretStore {
 				})
 			)
 		} catch (err) {
-			this.logger?.warn({ err, chats: queued.size }, 'failed to delete message secrets of chats')
+			this.logger?.warn({ err: describeError(err), chats: queued.size }, 'failed to delete message secrets of chats')
 		}
 	}
 
@@ -492,7 +493,7 @@ export class MessageSecretStore {
 			if (isLidUser(plain)) alt = await this.lidMapping?.getPNForLID(plain)
 			else if (isPnUser(plain)) alt = await this.lidMapping?.getLIDForPN(plain)
 		} catch (err) {
-			this.logger?.debug({ err, jid }, 'LID/PN lookup for message secret delete failed')
+			this.logger?.debug({ err: describeError(err), jid }, 'LID/PN lookup for message secret delete failed')
 		}
 
 		const altPlain = alt ? toPlainJid(alt) : ''
@@ -522,7 +523,7 @@ export class MessageSecretStore {
 			try {
 				stored = await this.keys.get('message-secret', chunk)
 			} catch (err) {
-				this.logger?.warn({ err, count: chunk.length }, 'failed to read message secrets')
+				this.logger?.warn({ err: describeError(err), count: chunk.length }, 'failed to read message secrets')
 			}
 
 			for (const id of chunk) {
@@ -576,7 +577,7 @@ export class MessageSecretStore {
 			this.serial(() =>
 				// an id stored again since the drop holds a newer record, which is kept
 				this.deleteNow(ids.filter(id => !this.recent.has(id) && !this.pending.has(id))).catch(err =>
-					this.logger?.warn({ err }, 'failed to delete expired message secrets')
+					this.logger?.warn({ err: describeError(err) }, 'failed to delete expired message secrets')
 				)
 			)
 		)

@@ -78,6 +78,7 @@ import { captureContext } from '../Utils/async-context'
 import { isBotJid } from '../Utils/bot-message'
 import { OnDemandLRU } from '../Utils/bounded-lru'
 import { communityOwnerUpdate } from '../Utils/community'
+import { describeError } from '../Utils/describe-error'
 import { getFirstSync } from '../Utils/first-sync-settings'
 import { flushEvents } from '../Utils/flush-events'
 import {
@@ -624,7 +625,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 			return sent
 		} catch (err) {
-			logger.error({ err }, 'Failed to send retry')
+			logger.error({ err: describeError(err) }, 'Failed to send retry')
 			return false
 		}
 	}
@@ -1029,7 +1030,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				// as handled, and the next copy of it stores the pairs.
 				await learn()
 					.catch(learn)
-					.then(markHandled, err => logger.warn({ err }, 'failed to store the LID mappings of a number change'))
+					.then(markHandled, err =>
+						logger.warn({ err: describeError(err) }, 'failed to store the LID mappings of a number change')
+					)
 			} else {
 				markHandled()
 			}
@@ -1145,7 +1148,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				storeOrRevealScheduledMessage(node, msg, scheduled, revealKeyId)
 			)
 		} catch (error) {
-			logger.warn({ error, key: msg.key }, 'failed to process scheduled message')
+			logger.warn({ error: describeError(error), key: msg.key }, 'failed to process scheduled message')
 		}
 	}
 
@@ -1771,7 +1774,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 							)
 						} catch (error) {
 							logger[isConnectionClosed(error) ? 'debug' : 'warn'](
-								{ error, msgId },
+								{ error: describeError(error), msgId },
 								'failed to send scheduled phone request'
 							)
 						}
@@ -1941,7 +1944,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				if (!prepared) throw err
 				// the sender can still resend the message, as it does for a first retry receipt, which has no keys
 				content.pop()
-				logger.error({ err, msgId }, 'failed to save the pre-key, sending the retry receipt without keys')
+				logger.error(
+					{ err: describeError(err), msgId },
+					'failed to save the pre-key, sending the retry receipt without keys'
+				)
 			}
 
 			assertConnected()
@@ -2417,7 +2423,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	const storeGroupMappings = (pairs: LIDMapping[]) =>
 		learnLIDMappings(pairs).catch(err =>
-			logger.warn({ err }, 'failed to store LID-PN mappings from group notification')
+			logger.warn({ err: describeError(err) }, 'failed to store LID-PN mappings from group notification')
 		)
 
 	const handleDevicesNotification = async (node: BinaryNode) => {
@@ -2433,7 +2439,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		await learnLIDMappings(lidMappings).catch(err =>
-			logger.warn({ err }, 'failed to store LID-PN mapping from devices notification')
+			logger.warn({ err: describeError(err) }, 'failed to store LID-PN mapping from devices notification')
 		)
 
 		if (!child) {
@@ -2895,7 +2901,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				candidates.push(jidNormalizedUser(alternate))
 			}
 		} catch (err) {
-			logger.warn({ err, requester }, 'failed to resolve alternate addressing for retry requester')
+			logger.warn({ err: describeError(err), requester }, 'failed to resolve alternate addressing for retry requester')
 		}
 
 		return candidates
@@ -2919,7 +2925,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				: await signalRepository.lidMapping.getLIDForPN(user, { useUSync: false })
 			return isGroupHistoryReceiver(bundle.messageHistoryMetadata, [alternate])
 		} catch (err) {
-			logger.warn({ err, requester }, 'failed to map history bundle retry requester')
+			logger.warn({ err: describeError(err), requester }, 'failed to map history bundle retry requester')
 			return false
 		}
 	}
@@ -2931,7 +2937,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		if (!lookup) {
 			lookup = groupMetadata(jid)
 				.catch(err => {
-					logger.warn({ err, jid }, 'could not check whether a retry requester is in the group')
+					logger.warn({ err: describeError(err), jid }, 'could not check whether a retry requester is in the group')
 					return undefined
 				})
 				.finally(() => groupLookups.delete(jid))
@@ -3100,7 +3106,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					injectedFromBundle = true
 					logger.debug({ participant, retryCount }, 'injected session from retry receipt key bundle')
 				} catch (error) {
-					logger.warn({ error, participant }, 'failed to inject session from retry receipt')
+					logger.warn({ error: describeError(error), participant }, 'failed to inject session from retry receipt')
 				}
 			}
 		}
@@ -3399,7 +3405,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		for (const child of children) {
 			await rotateGroupKeyAfterChange(node, child).catch(err =>
-				logger.warn({ err }, 'failed to replace our group sender key')
+				logger.warn({ err: describeError(err) }, 'failed to replace our group sender key')
 			)
 			try {
 				await handleGroupNotification(node, child, append)
@@ -3822,7 +3828,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 								})
 								.catch(err => {
 									logger[isConnectionClosed(err) ? 'debug' : 'warn'](
-										{ err, msgId: msg.key.id },
+										{ err: describeError(err), msgId: msg.key.id },
 										'failed to request placeholder resend for unavailable message'
 									)
 								})
@@ -3985,7 +3991,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				maybeAutoImportGroupHistory(msg)
 			})
 		} catch (error) {
-			logger.error({ error, node: binaryNodeToString(node) }, 'error in handling message')
+			logger.error({ error: describeError(error), node: binaryNodeToString(node) }, 'error in handling message')
 			if (!acked && ws.isOpen) {
 				await sendMessageAck(node, NACK_REASONS.UnhandledError).catch(ackErr =>
 					logger.error({ ackErr }, 'failed to ack message after error')

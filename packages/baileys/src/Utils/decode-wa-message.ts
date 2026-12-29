@@ -19,6 +19,7 @@ import {
 	//	transferDevice
 } from '../WABinary'
 import { isBotJid } from './bot-message'
+import { describeError } from './describe-error'
 import { unpadRandomMax16 } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusStanza } from './group-status'
 import type { ILogger } from './logger'
@@ -57,7 +58,7 @@ const storeMappingFromEnvelope = async (
 			await repository.migrateSession(sender, senderAlt)
 			logger.debug({ sender, senderAlt }, 'Stored LID mapping from envelope')
 		} catch (error) {
-			logger.warn({ sender, senderAlt, error }, 'Failed to store LID mapping')
+			logger.warn({ sender, senderAlt, error: describeError(error) }, 'Failed to store LID mapping')
 		}
 	}
 }
@@ -498,7 +499,10 @@ export const decryptMessageNode = (
 									item: msg.senderKeyDistributionMessage
 								})
 							} catch (err) {
-								logger.error({ key: fullMessage.key, err }, 'failed to process sender key distribution message')
+								logger.error(
+									{ key: fullMessage.key, err: describeError(err) },
+									'failed to process sender key distribution message'
+								)
 							}
 						}
 
@@ -510,7 +514,7 @@ export const decryptMessageNode = (
 					} catch (err: unknown) {
 						const errorContext = {
 							key: fullMessage.key,
-							err,
+							err: describeError(err),
 							messageType: tag === 'plaintext' ? 'plaintext' : attrs.type,
 							sender,
 							author,
