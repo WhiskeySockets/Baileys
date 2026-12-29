@@ -3,7 +3,7 @@ import { readFileSync } from 'fs'
 import P from 'pino'
 import { proto } from '../../../WAProto/index.js'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { UserFacingSocketConfig } from '../../Types'
+import { DisconnectReason, type UserFacingSocketConfig } from '../../Types'
 import { type BinaryNode, decodeBinaryNode } from '../../WABinary'
 
 /** a server that accepts every connection and answers nothing after the handshake */
@@ -643,6 +643,233 @@ describe('a bot reply whose original message is still looked up after a logout',
 			expect(seen).toEqual(['close', 'close', vector.msgId])
 		} finally {
 			findOriginal()
+			await teardown()
+		}
+	})
+})
+
+describe('a request to the phone that is planned when the connection ends', () => {
+	afterEach(() => {
+		jest.useRealTimers()
+	})
+
+	const isClosed = { output: { statusCode: DisconnectReason.connectionClosed } }
+	const kinds: [string, BinaryNode][] = [
+		['could not be read', textMessage('LOST')],
+		['came without its content', { ...textMessage('LOST'), content: [{ tag: 'unavailable', attrs: {} }] }]
+	]
+
+	const setupPhone = async (config: Partial<UserFacingSocketConfig> = {}) => {
+		const { sock, ws, seen, warnings, answersTo, teardown } = await setup({ autoConnect: false, ...config })
+		sock.signalRepository.validateSession = async () => ({ exists: true })
+		sock.signalRepository.decryptMessage = async () => {
+			throw new Error('Bad MAC')
+		}
+
+		let encrypted = 0
+		sock.signalRepository.encryptMessage = async () => {
+			encrypted++
+			return { type: 'msg', ciphertext: Buffer.from('request') }
+		}
+
+		const login = () => ws.emit('CB:success', { tag: 'success', attrs: { t: '1700000000', lid: '9990001:1@lid' } })
+		login()
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] })
+		const pass = (ms: number) => jest.advanceTimersByTimeAsync(ms)
+		return {
+			sock,
+			warnings,
+			encrypted: () => encrypted,
+			requests: () => ws.sent.filter(({ tag, attrs }) => tag === 'message' && attrs.category === 'peer').length,
+			pass,
+			login,
+			receive: async (node: BinaryNode, at = Date.now()) => {
+				const t = `${Math.floor(at / 1000)}`
+				const answers = answersTo(node.attrs.id!).length
+				ws.emit('CB:message', { ...node, attrs: { ...node.attrs, t } })
+				await pass(500)
+				// the keys are in real files, and this clock doesn't wait for those
+				for (let turn = 0; turn < 100_000 && answersTo(node.attrs.id!).length === answers; turn++) {
+					await new Promise(resolve => setImmediate(resolve))
+				}
+			},
+			drop: async () => {
+				ws.drop()
+				await pass(100)
+				expect(seen.at(-1)).toBe('close')
+			},
+			connect: async () => {
+				sock.connect().catch(() => {})
+				await pass(100)
+				expect(ws.isOpen).toBe(true)
+			},
+			teardown: async () => {
+				jest.useRealTimers()
+				await teardown()
+			}
+		}
+	}
+
+	it.each(kinds)('is left out while there is none, and a later one asks for a message that %s', async (_, node) => {
+		const { encrypted, requests, warnings, pass, login, receive, drop, connect, teardown } = await setupPhone()
+		try {
+			await receive(node)
+			await drop()
+			await pass(6_000)
+			expect([encrypted(), requests()]).toEqual([0, 0])
+			expect(warnings.filter(([, text]) => `${text}`.includes('phone') || `${text}`.includes('placeholder'))).toEqual(
+				[]
+			)
+
+			await connect()
+			login()
+			await receive(node)
+			await pass(6_000)
+			expect([encrypted(), requests()]).toEqual([1, 1])
+		} finally {
+			await teardown()
+		}
+	})
+
+	it.each(kinds)('goes out on the next one if that is there in time, for a message that %s', async (_, node) => {
+		const { encrypted, requests, pass, login, receive, drop, connect, teardown } = await setupPhone()
+		try {
+			await receive(node)
+			await drop()
+			await connect()
+			login()
+			await pass(6_000)
+			expect([encrypted(), requests()]).toEqual([1, 1])
+		} finally {
+			await teardown()
+		}
+	})
+
+	it.each(kinds)('is left out while the next one still logs in, for a message that %s', async (_, node) => {
+		const { encrypted, pass, receive, drop, connect, teardown } = await setupPhone()
+		try {
+			await receive(node)
+			await drop()
+			await connect()
+			await pass(6_000)
+			expect(encrypted()).toBe(0)
+		} finally {
+			await teardown()
+		}
+	})
+
+	it.each(kinds)('uses no key when it ends while the request is made, for a message that %s', async (_, node) => {
+		let goOn: (() => void) | undefined
+		const { encrypted, requests, pass, login, receive, drop, connect, teardown } = await setupPhone({
+			async patchMessageBeforeSending(message) {
+				if (!goOn) await new Promise<void>(resolve => (goOn = resolve))
+				return message
+			}
+		})
+		try {
+			await receive(node)
+			await pass(6_000)
+			expect(goOn).toBeDefined()
+			await drop()
+			goOn!()
+			await pass(100)
+			expect([encrypted(), requests()]).toEqual([0, 0])
+
+			await connect()
+			login()
+			await receive(node)
+			await pass(6_000)
+			expect([encrypted(), requests()]).toEqual([1, 1])
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('is still made later when the message was too old for it in between', async () => {
+		const { sock, encrypted, pass, login, receive, drop, connect, teardown } = await setupPhone()
+		const node = textMessage('LOST')
+		const now = Date.now()
+		try {
+			await receive(node)
+			await drop()
+			await pass(6_000)
+			await connect()
+			login()
+
+			const limit = sock.serverProps.placeholderMessageResendMaxDays
+			sock.serverProps.placeholderMessageResendMaxDays = 0
+			await receive(node, now - 60_000)
+			await pass(6_000)
+			expect(encrypted()).toBe(0)
+			sock.serverProps.placeholderMessageResendMaxDays = limit
+			await receive(node, now - 60_000)
+			await pass(6_000)
+			expect(encrypted()).toBe(1)
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('is left out while the old one still closes', async () => {
+		const { sock, encrypted, pass, receive, teardown } = await setupPhone()
+		const ws = sock.ws as unknown as FakeSocketClient
+		let finishClose!: () => void
+		const isOver = new Promise<void>(resolve => (finishClose = resolve))
+		ws.close = async () => {
+			ws.open = false
+			await isOver
+		}
+
+		try {
+			await receive(textMessage('LOST'))
+			void sock.disconnect()
+			await pass(6_000)
+			expect(encrypted()).toBe(0)
+		} finally {
+			finishClose()
+			await teardown()
+		}
+	})
+
+	it('is not cancelled by the time limit of an earlier one that was cancelled', async () => {
+		let goOn: (() => void) | undefined
+		const { sock, pass, drop, connect, login, encrypted, requests, teardown } = await setupPhone({
+			async patchMessageBeforeSending(message) {
+				if (!goOn) await new Promise<void>(resolve => (goOn = resolve))
+				return message
+			}
+		})
+		const key = { remoteJid: '9990002@lid', id: 'LOST', fromMe: false }
+		try {
+			const first = sock.requestPlaceholderResend(key).catch(() => 'closed')
+			await pass(2500)
+			expect(goOn).toBeDefined()
+			await drop()
+			goOn!()
+			await pass(100)
+			expect(await first).toBe('closed')
+			await connect()
+			login()
+			await pass(6000)
+			const second = sock.requestPlaceholderResend(key)
+			await pass(3000)
+			expect(await second).not.toBe('RESOLVED')
+			expect([encrypted(), requests()]).toEqual([1, 1])
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('fails as before when the app makes it, but without using a key', async () => {
+		const { sock, encrypted, pass, drop, teardown } = await setupPhone()
+		try {
+			await drop()
+			const request = expect(sock.requestPlaceholderResend({ remoteJid: '9990002@lid', id: 'LOST' })).rejects
+			const failed = request.toMatchObject(isClosed)
+			await pass(3_000)
+			await failed
+			expect(encrypted()).toBe(0)
+		} finally {
 			await teardown()
 		}
 	})

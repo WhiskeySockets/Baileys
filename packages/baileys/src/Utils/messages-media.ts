@@ -55,7 +55,7 @@ import {
 	requestWithDispatcher
 } from './http-request'
 import type { ILogger } from './logger'
-import { getImageProcessingLibrary } from './media-image'
+import { getImageProcessingLibrary, turnUpright } from './media-image'
 import { createFirstFrameSidecar, createScansSidecar, createStreamingSidecar } from './media-sidecar'
 import { chunkToBuffer } from './media-stream'
 
@@ -238,7 +238,7 @@ export const isAnimatedWebpFile = async (filePath: string) => {
  *
  * @param bufferOrFilePath - the image
  * @param width - its new width, in pixels
- * @returns the JPEG, and the size of the original
+ * @returns the JPEG, and the size of the original as it is seen, so after turning it as its EXIF orientation says
  */
 export const extractImageThumb = async (bufferOrFilePath: Readable | Buffer | string, width = 32) => {
 	// TODO: Move entirely to sharp, removing jimp as it supports readable streams
@@ -250,15 +250,14 @@ export const extractImageThumb = async (bufferOrFilePath: Readable | Buffer | st
 	const lib = await getImageProcessingLibrary()
 	if ('sharp' in lib && typeof lib.sharp?.default === 'function') {
 		const img = lib.sharp.default(bufferOrFilePath)
-		const dimensions = await img.metadata()
+		const { width: storedWidth, height: storedHeight, orientation = 1 } = await img.metadata()
 
-		const buffer = await img.resize(width).jpeg({ quality: 50 }).toBuffer()
+		const buffer = await turnUpright(img).resize(width).jpeg({ quality: 50 }).toBuffer()
+		// from 5 on, the image is stored lying on its side
+		const [originalWidth, originalHeight] = orientation >= 5 ? [storedHeight, storedWidth] : [storedWidth, storedHeight]
 		return {
 			buffer,
-			original: {
-				width: dimensions.width,
-				height: dimensions.height
-			}
+			original: { width: originalWidth, height: originalHeight }
 		}
 	} else if ('jimp' in lib && typeof lib.jimp?.Jimp === 'function') {
 		const jimp = await (lib.jimp.Jimp as any).read(bufferOrFilePath)
@@ -314,8 +313,7 @@ export const generateProfilePicture = async (
 	const lib = await getImageProcessingLibrary()
 	let img: Promise<Buffer>
 	if ('sharp' in lib && typeof lib.sharp?.default === 'function') {
-		img = lib.sharp
-			.default(buffer)
+		img = turnUpright(lib.sharp.default(buffer))
 			.resize(w, h)
 			.jpeg({
 				quality: 50
@@ -458,14 +456,21 @@ export async function getAudioWaveform(buffer: Buffer | string | Readable, logge
 		const samples = 64 // Number of samples we want to have in our final data set
 		const blockSize = Math.floor(rawData.length / samples) // the number of samples in each subdivision
 		const filteredData: number[] = []
-		for (let i = 0; i < samples; i++) {
-			const blockStart = blockSize * i // the location of the first sample in the block
-			let sum = 0
-			for (let j = 0; j < blockSize; j++) {
-				sum = sum + Math.abs(rawData[blockStart + j]!) // find the sum of all the samples in the block
+		if (blockSize === 0) {
+			// shorter than the waveform: spread the samples we have across the bars
+			for (let i = 0; i < samples; i++) {
+				filteredData.push(Math.abs(rawData[Math.floor((i * rawData.length) / samples)]!))
 			}
+		} else {
+			for (let i = 0; i < samples; i++) {
+				const blockStart = blockSize * i // the location of the first sample in the block
+				let sum = 0
+				for (let j = 0; j < blockSize; j++) {
+					sum = sum + Math.abs(rawData[blockStart + j]!) // find the sum of all the samples in the block
+				}
 
-			filteredData.push(sum / blockSize) // divide the sum by the block size to get the average
+				filteredData.push(sum / blockSize) // divide the sum by the block size to get the average
+			}
 		}
 
 		// This guarantees that the largest data point will be set to 1, and the rest of the data will scale proportionally.
@@ -547,7 +552,8 @@ export const getStream = async (item: WAMediaUpload, opts?: RequestInit & { maxC
  * @param file - the path of the image or video
  * @param mediaType - which of them it is
  * @param options - a logger
- * @returns the JPEG as base64, and the size of the original image. For a video that failed, without a thumbnail
+ * @returns the JPEG as base64, and the size of the original image as it is seen, so after turning it as its EXIF
+ * orientation says. For a video that failed, without a thumbnail
  * @throws if the image can't be read
  */
 export async function generateThumbnail(
@@ -809,6 +815,8 @@ type EncryptedStreamOptions = {
 	mediaKey?: Buffer<ArrayBuffer>
 	/** nobody else can change the Buffer in `media`, so no copy of it is needed */
 	isPrivateCopy?: boolean
+	/** the SHA-256 of the file, if it is known already */
+	fileSha256?: Buffer<ArrayBuffer>
 }
 
 /**
@@ -822,7 +830,14 @@ type EncryptedStreamOptions = {
 export const encryptedStream = async (
 	media: WAMediaUpload,
 	mediaType: MediaType,
-	{ logger, saveOriginalFileIfRequired, opts, mediaKey: givenMediaKey, isPrivateCopy }: EncryptedStreamOptions = {}
+	{
+		logger,
+		saveOriginalFileIfRequired,
+		opts,
+		mediaKey: givenMediaKey,
+		isPrivateCopy,
+		fileSha256: knownSha256
+	}: EncryptedStreamOptions = {}
 ) => {
 	const { stream, type } = await getStream(media, opts)
 
@@ -862,7 +877,7 @@ export const encryptedStream = async (
 	let fileLength = 0
 	const aes = Crypto.createCipheriv('aes-256-cbc', cipherKey, iv)
 	const hmac = Crypto.createHmac('sha256', macKey!).update(iv)
-	const sha256Plain = Crypto.createHash('sha256')
+	const sha256Plain = knownSha256 ? undefined : Crypto.createHash('sha256')
 	const sha256Enc = Crypto.createHash('sha256')
 	const streamingSidecarBuilder =
 		mediaType === 'video' || mediaType === 'audio' ? createStreamingSidecar(macKey!, iv) : undefined
@@ -888,7 +903,7 @@ export const encryptedStream = async (
 			await writeTo(originalFileStream, slice)
 		}
 
-		sha256Plain.update(slice)
+		sha256Plain?.update(slice)
 		firstFrameSidecarBuilder?.feedPlaintext(slice)
 		scansSidecarBuilder?.feedPlaintext(slice)
 		await onChunk(aes.update(slice))
@@ -934,7 +949,7 @@ export const encryptedStream = async (
 		streamingSidecarBuilder?.update(mac)
 		const streamingSidecar = streamingSidecarBuilder?.finalize()
 
-		const fileSha256 = sha256Plain.digest()
+		const fileSha256 = knownSha256 ?? sha256Plain!.digest()
 		const fileEncSha256 = sha256Enc.digest()
 
 		encFileWriteStream.write(mac)
@@ -968,7 +983,7 @@ export const encryptedStream = async (
 		files.forEach(file => file.destroy())
 		aes.destroy()
 		hmac.destroy()
-		sha256Plain.destroy()
+		sha256Plain?.destroy()
 		sha256Enc.destroy()
 		stream.destroy()
 
@@ -1228,13 +1243,16 @@ export const downloadEncryptedContent = async (
 	const headers = new Headers(options?.headers)
 	headers.set('Origin', DEFAULT_ORIGIN)
 	if (startChunk || endChunk) {
-		headers.set('Range', `bytes=${startChunk}-${endChunk ?? ''}`)
+		// the MAC follows the last block, and one byte more follows any other: this tells whether the file ends here
+		headers.set('Range', `bytes=${startChunk}-${endChunk ? endChunk + MEDIA_MAC_LENGTH : ''}`)
 	}
 
 	// download the message
 	const fetched = await getMediaStream(downloadUrl, headers, opts)
 
 	let remainingBytes = Buffer.from([])
+	// held back until the end of a download with an `endByte`, as it may contain the padding of the file
+	let lastBlock = Buffer.alloc(0)
 
 	let aes: Crypto.Decipher | undefined
 	// the MAC covers the whole file, so it can only be checked on a full download.
@@ -1288,7 +1306,14 @@ export const downloadEncryptedContent = async (
 			}
 
 			try {
-				pushBytes(aes.update(data), b => this.push(b))
+				let decrypted = aes.update(data)
+				if (endByte) {
+					decrypted = Buffer.concat([lastBlock, decrypted])
+					lastBlock = decrypted.subarray(-AES_CHUNK_SIZE)
+					decrypted = decrypted.subarray(0, -AES_CHUNK_SIZE)
+				}
+
+				pushBytes(decrypted, b => this.push(b))
 				callback()
 			} catch (error: any) {
 				callback(error)
@@ -1311,6 +1336,17 @@ export const downloadEncryptedContent = async (
 					throw new Boom('Media file is empty', { statusCode: 400 })
 				}
 
+				if (lastBlock.length && remainingBytes.length === MEDIA_MAC_LENGTH) {
+					const padding = lastBlock[AES_CHUNK_SIZE - 1]!
+					const isValid = padding >= 1 && padding <= AES_CHUNK_SIZE
+					if (!isValid || lastBlock.subarray(-padding).some(byte => byte !== padding)) {
+						throw new Boom('Media file is truncated or malformed', { statusCode: 400 })
+					}
+
+					lastBlock = lastBlock.subarray(0, -padding)
+				}
+
+				pushBytes(lastBlock, b => this.push(b))
 				pushBytes(aes.final(), b => this.push(b))
 				callback()
 			} catch (error: any) {
@@ -1382,6 +1418,16 @@ export type UploadParams = {
 // host kept sendMessage pending forever and the next host was never tried.
 const DEFAULT_UPLOAD_IDLE_TIMEOUT_MS = 60_000
 
+/** Where a redirect leads. Throws if the address is broken or goes from https to http, which browsers refuse too. */
+const getUploadRedirect = (location: string, from: string) => {
+	const to = new URL(location, from)
+	if (new URL(from).protocol === 'https:' && to.protocol !== 'https:') {
+		throw new Error('Upload redirect is not allowed')
+	}
+
+	return to.toString()
+}
+
 /**
  * Uploads a file without loading it into memory. Works on Node.js and Bun.
  *
@@ -1419,10 +1465,29 @@ export const uploadWithNodeHttp = async (
 				timeout: timeoutMs
 			},
 			res => {
+				// an answer that breaks off has no end
+				res.on('error', reject)
+				res.on('end', () => {
+					// a host can answer before it has the whole file, and then nobody needs the rest. After the last
+					// byte the connection can be used again, but its answer can come before `req.writableFinished` is set
+					const hasSentAll = stream.bytesRead >= fileSize && !stream.readableLength && !req.writableLength
+					if (!hasSentAll) {
+						req.destroy()
+					}
+				})
+
 				// Handle redirects (3xx)
 				if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
 					res.resume() // Consume response to free resources
-					const newUrl = new URL(res.headers.location, url).toString()
+					let newUrl: string
+					try {
+						newUrl = getUploadRedirect(res.headers.location, url)
+					} catch (error) {
+						// nothing catches what this callback throws
+						reject(error)
+						return
+					}
+
 					resolve(
 						uploadWithNodeHttp(
 							{
@@ -1492,8 +1557,11 @@ const uploadWithDispatcher = async (
 		})
 		const { location } = response.headers
 		if (response.status >= 300 && response.status < 400 && typeof location === 'string') {
+			// nobody reads this answer, so nothing else would catch it breaking off
+			response.body.on('error', () => {})
 			response.body.resume()
-			const newUrl = new URL(location, url).toString()
+			body.destroy()
+			const newUrl = getUploadRedirect(location, url)
 			return await uploadWithDispatcher(
 				{
 					url: newUrl,

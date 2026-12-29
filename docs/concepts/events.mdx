@@ -24,7 +24,7 @@ Add your listeners before you connect, and only once per socket. Registering the
 
 ## Handle several events together
 
-While Baileys catches up, for example after a reconnect, it holds events back and then releases them together. With `sock.ev.process` your handler gets one call for 500 messages and 200 chat updates, instead of many separate ones. You can also handle them in the order you need:
+When a lot arrives at once, for example after a reconnect, Baileys collects events for a moment and releases them together. With `sock.ev.process` your handler gets a few calls with many messages and chat updates each, instead of one call for every single event. You can also handle them in the order you need:
 
 ```typescript
 sock.ev.process(async (events) => {

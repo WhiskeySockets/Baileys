@@ -47,6 +47,19 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 	WebSocketClient: FakeSocketClient
 }))
 
+// a copy, as Bun puts the mock into the imported module itself
+const noiseHandler = { ...(await import('../../Utils/noise-handler')) }
+/** set by a test to decide how the next frames are decoded */
+let decoding: Promise<void> | undefined
+jest.unstable_mockModule('../../Utils/noise-handler', () => ({
+	...noiseHandler,
+	makeNoiseHandler: (...args: Parameters<typeof noiseHandler.makeNoiseHandler>) => {
+		const handler = noiseHandler.makeNoiseHandler(...args)
+		const decodeFrame: typeof handler.decodeFrame = (...frame) => decoding ?? handler.decodeFrame(...frame)
+		return { ...handler, decodeFrame }
+	}
+}))
+
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
 const { DisconnectReason } = await import('../../Types')
@@ -270,6 +283,89 @@ describe('autoConnect: false', () => {
 		}
 	})
 
+	it('keeps the new connection when a frame of the last one turns out to be broken', async () => {
+		const { sock, ws, loginSucceeds, teardown } = await setup({ autoConnect: false, reconnect: () => 0 })
+		try {
+			const opened = sock.connect()
+			loginSucceeds()
+			await opened
+
+			let fail!: (err: Error) => void
+			decoding = new Promise((_, reject) => (fail = reject))
+			ws.emit('message', Buffer.alloc(1))
+			ws.drop()
+			await tick()
+			expect(ws.connects).toBe(2)
+
+			fail(new Error('broken frame'))
+			await tick()
+			expect(ws.connects).toBe(2)
+			expect(sock.status).toBe('connecting')
+
+			// a broken frame of the current connection still ends it
+			ws.emit('message', Buffer.alloc(1))
+			await tick()
+			expect(ws.connects).toBe(3)
+		} finally {
+			decoding = undefined
+			await teardown()
+		}
+	})
+
+	describe('after a connection that was open for 10 seconds', () => {
+		afterEach(() => {
+			jest.restoreAllMocks()
+		})
+
+		/** opens a connection and lets `openForMs` pass */
+		const openFor = async (openForMs: number) => {
+			jest.spyOn(Math, 'random').mockReturnValue(0)
+			const context = await setup({ autoConnect: false })
+			const opened = context.sock.connect()
+			const openedAt = Math.ceil(performance.now())
+			jest.spyOn(performance, 'now').mockReturnValue(openedAt)
+			context.loginSucceeds()
+			await opened
+			// the system clock jumps back meanwhile, which must not matter
+			jest.spyOn(Date, 'now').mockReturnValue(Date.now() - 60_000)
+			jest.spyOn(performance, 'now').mockReturnValue(openedAt + openForMs)
+			return context
+		}
+
+		it('reconnects at once when it is lost, but waits if that fails', async () => {
+			const { sock, ws, teardown } = await openFor(10_000)
+			try {
+				ws.drop()
+				await tick(50)
+				expect(ws.connects).toBe(2)
+
+				// this one never opened
+				ws.drop()
+				await tick(50)
+				expect(ws.connects).toBe(2)
+				expect(sock.status).toBe('reconnecting')
+			} finally {
+				await teardown()
+			}
+		})
+
+		it.each([
+			['the server ended it with an error', 10_000, '503'],
+			['it was lost earlier', 9_000, undefined]
+		])('waits as before when %s', async (_name, openForMs, code) => {
+			const { sock, ws, teardown } = await openFor(openForMs)
+			try {
+				if (code) ws.emit('CB:stream:error', { tag: 'stream:error', attrs: { code } })
+				else ws.drop()
+				await tick(50)
+				expect(ws.connects).toBe(1)
+				expect(sock.status).toBe('reconnecting')
+			} finally {
+				await teardown()
+			}
+		})
+	})
+
 	it('says why the login was refused before it says that the connection closed', async () => {
 		const { sock, ws, updates, teardown } = await setup({ autoConnect: false })
 		try {
@@ -419,6 +515,23 @@ describe('autoConnect: false', () => {
 	})
 })
 
+it('says that the waiting messages are all there, also when a listener fails on them', async () => {
+	const { sock, ws, updates, teardown } = await setup()
+	try {
+		await tick()
+		const failing = jest.fn(() => {
+			throw new Error('listener failed')
+		})
+		sock.ev.on('chats.update', failing)
+		sock.ev.emit('chats.update', [{ id: '1@s.whatsapp.net', unreadCount: 1 }])
+		ws.emit('CB:ib,,offline', { tag: 'ib', attrs: {}, content: [{ tag: 'offline', attrs: { count: '1' } }] })
+		expect(failing).toHaveBeenCalledTimes(1)
+		expect(updates.at(-1)).toEqual({ receivedPendingNotifications: true })
+	} finally {
+		await teardown()
+	}
+})
+
 describe('events buffered when the connection ends', () => {
 	const buffered = async (config: Parameters<typeof setup>[0], listener?: () => void) => {
 		const context = await setup(config)
@@ -499,6 +612,23 @@ describe('defaultReconnectPolicy', () => {
 	it('stops after a local close and before pairing', () => {
 		expect(defaultReconnectPolicy({ ...base, statusCode: 428, initiatedBy: 'local' })).toBe(false)
 		expect(defaultReconnectPolicy({ ...base, statusCode: 408, isLoggedIn: false })).toBe(false)
+	})
+
+	it.each([408, 428])('skips only the first wait when a connection is lost (%s) that was open for 10 s', statusCode => {
+		const delay = (attempt: number, openForMs?: number) =>
+			defaultReconnectPolicy({ ...base, statusCode, attempt, openForMs }) as number
+		expect(delay(1, 10_000)).toBeLessThan(250)
+		expect(delay(1, 9_999)).toBeGreaterThanOrEqual(1000)
+		expect(delay(1)).toBeGreaterThanOrEqual(1000)
+		expect(delay(2, 10_000)).toBeGreaterThanOrEqual(2000)
+	})
+
+	it('waits after any other error, however long the connection was open', () => {
+		for (const statusCode of [undefined, 500, 503]) {
+			expect(defaultReconnectPolicy({ ...base, statusCode, openForMs: 60_000 })).toBeGreaterThanOrEqual(1000)
+		}
+
+		expect(defaultReconnectPolicy({ ...base, statusCode: DisconnectReason.loggedOut, openForMs: 60_000 })).toBe(false)
 	})
 
 	it('backs off exponentially up to 30 s', () => {

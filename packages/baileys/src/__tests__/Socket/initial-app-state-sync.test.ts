@@ -3,10 +3,11 @@ import { EventEmitter } from 'node:events'
 import { deflateSync } from 'node:zlib'
 import P from 'pino'
 import { proto } from 'protococktail'
-import type { WAMessage } from '../../Types'
+import type { Chat, WAMessage } from '../../Types'
 import { initAuthCreds } from '../../Utils/auth-utils'
 import { encodeSyncdPatch, newLTHashState } from '../../Utils/chat-utils'
 import { makeEventBuffer } from '../../Utils/event-buffer'
+import { getFirstSync } from '../../Utils/first-sync-settings'
 import { type BinaryNode, getBinaryNodeChild } from '../../WABinary'
 
 const logger = P({ level: 'silent' })
@@ -16,6 +17,7 @@ const sendNode = jest.fn<(node: BinaryNode) => Promise<void>>()
 let ev: ReturnType<typeof makeEventBuffer>
 let ws: EventEmitter & { isOpen: boolean }
 let creds: ReturnType<typeof initAuthCreds>
+const registerSocketEndHandler = jest.fn<(handler: () => void) => void>()
 let endConnection: () => void
 const store: { [type: string]: { [id: string]: unknown } } = {}
 const syncKey = { keyData: Buffer.alloc(32, 7) }
@@ -48,7 +50,7 @@ jest.unstable_mockModule('../../Socket/socket.js', () => ({
 		},
 		onUnexpectedError: jest.fn(),
 		sendUnifiedSession: async () => {},
-		registerSocketEndHandler: jest.fn(),
+		registerSocketEndHandler,
 		registerConnectionEndHandler: (handler: () => void) => {
 			endConnection = handler
 		},
@@ -147,6 +149,70 @@ describe('initial app-state sync when history sync is disabled or skipped (#1957
 
 		expect(appStateQueriedCollections()).toContain('critical_unblock_low')
 		expect(creds.accountSyncCounter).toBe(1)
+	})
+
+	it('gives the app a skipped history notification once, also when a listener fails on another event', async () => {
+		const { sock } = setup({ accountSyncCounter: 0 })
+		const seen: unknown[] = []
+		ev.on('messages.upsert', ({ messages }) => seen.push(...messages.map(({ key }) => key.id)))
+		const failing = jest.fn(() => {
+			throw new Error('listener failed')
+		})
+		ev.on('contacts.update', failing)
+		ev.emit('connection.update', { receivedPendingNotifications: true })
+		ev.emit('contacts.update', [{ id: PEER, name: 'Peer' }])
+		await sock.upsertInboundMessage(skippedFullHistory, 'append')
+		expect(failing).toHaveBeenCalledTimes(1)
+		// the server can send it again
+		await sock.upsertInboundMessage(skippedFullHistory, 'append')
+		await new Promise(resolve => setTimeout(resolve, 150))
+		expect(seen).toEqual(['hist-full-1'])
+		expect(creds.accountSyncCounter).toBe(1)
+	})
+
+	describe('a message that goes out at once and that a listener fails on', () => {
+		const message = (): WAMessage => ({ key: { id: 'M1', remoteJid: PEER }, message: { conversation: 'text' } })
+		const deliver = async (sock: ReturnType<typeof setup>['sock']) => {
+			const delivery = sock.upsertInboundMessage(message(), 'notify')
+			// as when the stanza before it is done meanwhile
+			ev.flush()
+			await delivery
+		}
+
+		const failOnce = () =>
+			jest.fn<() => void>().mockImplementationOnce(() => {
+				throw new Error('listener failed')
+			})
+
+		it.each(['ev.on', 'ev.process'])('comes again for all when one of two fails, the other with %s', async how => {
+			const { sock } = setup({ accountSyncCounter: 1 })
+			const failing = failOnce()
+			const other = jest.fn()
+			ev.on('messages.upsert', failing)
+			if (how === 'ev.on') ev.on('messages.upsert', other)
+			else ev.process(events => void (events['messages.upsert'] && other()))
+			await expect(deliver(sock)).rejects.toThrow('listener failed')
+			expect(other).toHaveBeenCalledTimes(1)
+			await deliver(sock)
+			expect(failing).toHaveBeenCalledTimes(2)
+			expect(other).toHaveBeenCalledTimes(2)
+		})
+
+		it('comes again when nobody got it', async () => {
+			const { sock } = setup({ accountSyncCounter: 1 })
+			const failing = [failOnce(), failOnce()]
+			for (const listener of failing) ev.on('messages.upsert', listener)
+			await expect(deliver(sock)).rejects.toThrow('listener failed')
+			await deliver(sock)
+			for (const listener of failing) expect(listener).toHaveBeenCalledTimes(2)
+		})
+
+		it('still gives its error to an app that emits it', () => {
+			setup({ accountSyncCounter: 1 })
+			ev.on('messages.upsert', failOnce())
+			ev.on('messages.upsert', () => {})
+			expect(() => ev.emit('messages.upsert', { messages: [message()], type: 'notify' })).toThrow('listener failed')
+		})
 	})
 
 	it('syncs again on the next connection when a collection failed', async () => {
@@ -278,6 +344,142 @@ describe('initial app-state sync when history sync is disabled or skipped (#1957
 		await sock.resyncAppState(['regular_high'], false)
 		await new Promise(resolve => setTimeout(resolve, 150))
 		expect(events).toEqual(['contacts.upsert', 'counter', 'chats.delete', 'chats.clear'])
+	})
+
+	describe('with history', () => {
+		const encode = async (index: string[], syncAction: proto.ISyncActionValue, from = newLTHashState()) => {
+			const { patch, state } = await encodeSyncdPatch(
+				{
+					type: 'regular_low',
+					apiVersion: 5,
+					operation: proto.SyncdMutation.SyncdOperation.SET,
+					index,
+					syncAction
+				},
+				SYNC_KEY_ID,
+				from,
+				async () => syncKey
+			)
+			const content = proto.SyncdPatch.encode({ ...patch, version: { version: state.version } }).finish()
+			return [{ tag: 'patch', attrs: {}, content }]
+		}
+
+		const encodePin = (pinned: boolean, timestamp: number, from?: ReturnType<typeof newLTHashState>) =>
+			encode(['pin_v1', PEER], { pinAction: { pinned }, timestamp }, from)
+
+		/** Logs in with one chat in the history and answers `regular_low` with these patches, `chat` is what the app has. */
+		const login = async (answer: (node: BinaryNode) => Promise<BinaryNode[]> | undefined) => {
+			store['app-state-sync-key'] = { [SYNC_KEY_ID]: syncKey }
+			const { sock } = setup({ accountSyncCounter: 0, shouldSyncHistoryMessage: () => true })
+			creds.myAppStateKeyId = SYNC_KEY_ID
+			const chat: Partial<Chat> = {}
+			ev.on('messaging-history.set', ({ chats }) => Object.assign(chat, ...chats))
+			ev.on('chats.update', updates => Object.assign(chat, ...updates))
+			let isSent = false
+			query.mockImplementation(async node => {
+				const reply = emptyCollectionReply(node)
+				const collection = getBinaryNodeChild(getBinaryNodeChild(reply, 'sync'), 'collection')!
+				// time for the history to be read, then another stanza as in `processNodeWithBuffer`
+				await new Promise(resolve => setTimeout(resolve, 30))
+				ev.buffer()
+				ev.flush()
+				isSent ||= chat.id === PEER
+				collection.content = await answer(node)
+				return reply
+			})
+
+			const payload = proto.HistorySync.encode({
+				syncType: proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP,
+				conversations: [{ id: PEER, conversationTimestamp: 1700000000 }]
+			}).finish()
+			ev.emit('connection.update', { receivedPendingNotifications: true })
+			const synced = sock.upsertMessage(
+				{
+					...skippedFullHistory,
+					message: {
+						protocolMessage: {
+							type: proto.Message.ProtocolMessage.Type.HISTORY_SYNC_NOTIFICATION,
+							historySyncNotification: {
+								syncType: proto.Message.HistorySyncType.INITIAL_BOOTSTRAP,
+								initialHistBootstrapInlinePayload: deflateSync(payload)
+							}
+						}
+					}
+				},
+				'append'
+			)
+			const finish = async () => {
+				await synced
+				await new Promise(resolve => setTimeout(resolve, 150))
+				expect(isSent).toBe(true)
+				expect(creds.accountSyncCounter).toBe(1)
+			}
+
+			return { sock, chat, finish }
+		}
+
+		const collectionOf = (node: BinaryNode) => getBinaryNodeChild(getBinaryNodeChild(node, 'sync'), 'collection')!
+
+		it('delivers the settings of a chat that another stanza sent during the sync', async () => {
+			const patches = await encodePin(true, 1700000000)
+			const { chat, finish } = await login(async node =>
+				collectionOf(node).attrs.name === 'regular_low' ? patches : []
+			)
+			await finish()
+			expect(chat).toMatchObject({ id: PEER, pinned: 1700000000 })
+
+			// the chats are only remembered until the sync is done
+			getFirstSync(ev)!.sink.emit('chats.update', [{ id: PEER, muteEndTime: 7, conditional: () => undefined }])
+			expect(chat.muteEndTime).toBeUndefined()
+		})
+
+		it('does not archive a chat again that a live message took out of the archive', async () => {
+			const range = { lastMessageTimestamp: 1700000000 }
+			const patches = await encode(['archive', PEER], { archiveChatAction: { archived: true, messageRange: range } })
+			const { sock, chat, finish } = await login(async node =>
+				collectionOf(node).attrs.name === 'regular_low' ? patches : []
+			)
+			creds.accountSettings.unarchiveChats = true
+			await sock.upsertMessage(
+				{
+					key: { id: 'live-1', fromMe: false, remoteJid: PEER },
+					messageTimestamp: 1700000009,
+					message: { conversation: 'hi' }
+				},
+				'notify'
+			)
+			await finish()
+			expect(chat).toMatchObject({ id: PEER, archived: false, unreadCount: 1 })
+		})
+
+		it('keeps nothing on a connection after the first sync, or once the socket has ended', async () => {
+			setup({ accountSyncCounter: 1 })
+			expect(getFirstSync(ev)).toBeUndefined()
+			setup({ accountSyncCounter: 0 })
+			const stops = registerSocketEndHandler.mock.calls.map(([handler]) => handler)
+			expect(stops).toContain(getFirstSync(ev)!.stop)
+		})
+
+		it('keeps the order of a pin by the app and one by the phone after it', async () => {
+			const answers: string[] = []
+			const { sock, chat, finish } = await login(async node => {
+				const collection = collectionOf(node)
+				if (collection.attrs.name !== 'regular_low') return []
+				if (getBinaryNodeChild(collection, 'patch')) {
+					answers.push('app')
+					return []
+				}
+
+				const saved = store['app-state-sync-version']?.regular_low as ReturnType<typeof newLTHashState> | undefined
+				// before the pin of the app there is nothing, after it the phone has unpinned the chat
+				answers.push(saved?.version ? 'phone' : 'nothing')
+				return saved?.version ? encodePin(false, 1700000005, saved) : []
+			})
+			await sock.chatModify({ pin: true }, PEER)
+			await finish()
+			expect(answers).toEqual(['nothing', 'app', 'phone'])
+			expect(chat).toMatchObject({ id: PEER, pinned: null })
+		})
 	})
 
 	it('stars every message of the list', async () => {

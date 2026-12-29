@@ -15,7 +15,7 @@
  *
  * Failing while H7 is unresolved. Flipped to `it(...)` in Stage 5.
  */
-import { mkdtemp, rm, writeFile } from 'fs/promises'
+import { mkdtemp, readdir, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { AuthFileCorruptError, useMultiFileAuthState } from '../../Utils/use-multi-file-auth-state'
@@ -71,6 +71,41 @@ describe('useMultiFileAuthState — atomic write & corruption recovery (H7)', ()
 		expect(error).toBeInstanceOf(AuthFileCorruptError)
 		expect((error as AuthFileCorruptError).path).toMatch(/creds\.json$/)
 		expect((error as AuthFileCorruptError).cause).toBeInstanceOf(SyntaxError)
+	})
+
+	it('keys.clear() preserves creds.json and its .bak/.tmp companions while removing key files', async () => {
+		const { state, saveCreds } = await useMultiFileAuthState(dir)
+		state.creds.advSecretKey = 'sentinel-value-A'
+		await saveCreds()
+		state.creds.advSecretKey = 'sentinel-value-B'
+		await saveCreds()
+
+		// Simulate an in-flight creds write alongside stored Signal keys and their companions
+		await writeFile(join(dir, 'creds.json.tmp'), '{"partial":true}')
+		await state.keys.set({ 'pre-key': { '1': { public: Buffer.from([1]), private: Buffer.from([2]) } } })
+		await state.keys.set({ 'pre-key': { '1': { public: Buffer.from([3]), private: Buffer.from([4]) } } })
+		await writeFile(join(dir, 'pre-key-1.json.tmp'), '{}')
+
+		await state.keys.clear!()
+
+		const remaining = (await readdir(dir)).sort()
+		expect(remaining).toEqual(['creds.json', 'creds.json.bak', 'creds.json.tmp'])
+	})
+
+	it('creds.json still recovers from creds.json.bak after keys.clear()', async () => {
+		const { state, saveCreds } = await useMultiFileAuthState(dir)
+		state.creds.advSecretKey = 'sentinel-value-A'
+		await saveCreds()
+		state.creds.advSecretKey = 'sentinel-value-B'
+		await saveCreds()
+
+		await state.keys.clear!()
+
+		// Corrupt the primary creds.json; backup must still be intact for H7 recovery
+		await writeFile(join(dir, 'creds.json'), '{ "advSecretKey": "sent')
+
+		const reopened = await useMultiFileAuthState(dir)
+		expect(reopened.state.creds.advSecretKey).toBe('sentinel-value-A')
 	})
 
 	it.todo(
