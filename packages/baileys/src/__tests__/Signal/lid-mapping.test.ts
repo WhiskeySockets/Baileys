@@ -369,4 +369,162 @@ describe('LIDMappingStore', () => {
 			expect(received).toEqual([{ lid: '900@hosted.lid', pn: '111@hosted' }])
 		})
 	})
+
+	describe('recent misses', () => {
+		const LID = '777001@lid'
+		const PN = '15551234567@s.whatsapp.net'
+		const found = '15551234567:0@s.whatsapp.net'
+		const recent = { acceptRecentMiss: true }
+		const setup = () => {
+			const rows = new Map<string, string>()
+			const control = { reads: 0, slow: undefined as Promise<void> | undefined, failAfterWrite: false }
+			const write = (pairs: Record<string, string | null>) => {
+				for (const [id, value] of Object.entries(pairs)) {
+					if (value === null) rows.delete(id)
+					else rows.set(id, value)
+				}
+			}
+
+			const keys = addTransactionCapability(
+				{
+					get: async (_: string, ids: string[]) => {
+						control.reads++
+						const got = Object.fromEntries(ids.filter(id => rows.has(id)).map(id => [id, rows.get(id)]))
+						await control.slow
+						return got as never
+					},
+					set: async data => {
+						write((data['lid-mapping'] ?? {}) as Record<string, string | null>)
+						if (control.failAfterWrite) throw new Error('disk full')
+					},
+					clear: async () => rows.clear()
+				},
+				logger,
+				{ maxCommitRetries: 1, delayBetweenTriesMs: 0 }
+			)
+			const store = makeStore(keys, logger)
+			return { rows, control, keys, store, save: () => store.storeLIDPNMappings([{ lid: LID, pn: PN }]) }
+		}
+
+		it('are read again unless the caller accepts them, so a pair of another process is found', async () => {
+			const { rows, control, store } = setup()
+			expect(await store.getPNForLID(LID, recent)).toBeNull()
+			expect(await store.getPNForLID(LID, recent)).toBeNull()
+			expect(await store.getPNForLID('777001:2@lid', recent)).toBeNull()
+			expect(control.reads).toBe(1)
+
+			rows.set('777001_reverse', '15551234567').set('15551234567', '777001')
+			expect(await store.getPNForLID(LID, recent)).toBeNull()
+			expect(await store.getPNForLID(LID)).toBe(found)
+			expect(await store.getPNForLID(LID, recent)).toBe(found)
+		})
+
+		it('are not remembered for a wrapped store, whose transaction may still save the pair', async () => {
+			const { control, keys } = setup()
+			const store = makeStore({ ...keys }, logger)
+			expect(await store.getPNForLID(LID, recent)).toBeNull()
+			expect(await store.getPNForLID(LID, recent)).toBeNull()
+			expect(control.reads).toBe(2)
+		})
+
+		it('are not remembered while a transaction has unsaved pairs, also of others', async () => {
+			const { control, keys, store } = setup()
+			let commit = () => {}
+
+			const saved = new Promise<void>(resolve => {
+				void keys.transaction(async () => {
+					await store.storeLIDPNMappings([{ lid: '777002@lid', pn: '15551234568@s.whatsapp.net' }])
+					const end = new Promise<void>(done => (commit = done))
+					resolve()
+					await end
+				}, 'key')
+			})
+			await saved
+			control.reads = 0
+			expect(await store.getPNForLID(LID, recent)).toBeNull()
+			expect(await store.getPNForLID(LID, recent)).toBeNull()
+			expect(control.reads).toBe(2)
+
+			commit()
+			await keys.transaction(async () => {}, 'key')
+			await store.getPNForLID(LID, recent)
+			await store.getPNForLID(LID, recent)
+			expect(control.reads).toBe(3)
+		})
+
+		it('end after a minute', async () => {
+			const { rows, store } = setup()
+			const now = jest.spyOn(performance, 'now')
+			try {
+				now.mockReturnValue(1000)
+				await store.getPNForLID(LID, recent)
+				rows.set('777001_reverse', '15551234567').set('15551234567', '777001')
+				now.mockReturnValue(60_999)
+				expect(await store.getPNForLID(LID, recent)).toBeNull()
+				now.mockReturnValue(61_001)
+				expect(await store.getPNForLID(LID, recent)).toBe(found)
+			} finally {
+				now.mockRestore()
+			}
+		})
+
+		it('end with a save, also one in a transaction', async () => {
+			const one = setup()
+			await one.store.getPNForLID(LID, recent)
+			await one.save()
+			expect(await one.store.getPNForLID(LID, recent)).toBe(found)
+
+			const two = setup()
+			await two.store.getPNForLID(LID, recent)
+			await two.keys.transaction(async () => {
+				await two.save()
+				expect(await two.store.getPNForLID(LID, recent)).toBe(found)
+			}, 'a')
+			expect(await two.store.getPNForLID(LID, recent)).toBe(found)
+		})
+
+		it('stay right after a rollback', async () => {
+			const { keys, store, save } = setup()
+			await store.getPNForLID(LID, recent)
+			const rollback = keys.transaction(async () => {
+				await save()
+				throw new Error('rollback')
+			}, 'a')
+			await expect(rollback).rejects.toThrow('rollback')
+			expect(await store.getPNForLID(LID, recent)).toBeNull()
+			await save()
+			expect(await store.getPNForLID(LID, recent)).toBe(found)
+		})
+
+		it('end with a save that fails after writing', async () => {
+			const { control, store, save } = setup()
+			await store.getPNForLID(LID, recent)
+			control.failAfterWrite = true
+			await expect(save()).rejects.toThrow('disk full')
+			expect(await store.getPNForLID(LID, recent)).toBe(found)
+		})
+
+		it('do not outlive a clear', async () => {
+			const { keys, store, save } = setup()
+			await store.getPNForLID(LID, recent)
+			await keys.clear?.()
+			expect(await store.getPNForLID(LID, recent)).toBeNull()
+			await save()
+			expect(await store.getPNForLID(LID, recent)).toBe(found)
+		})
+
+		it.each([true, false])('are not remembered from a lookup that a save overtook (shared: %s)', async shared => {
+			const { rows, control, store, save } = setup()
+			let answer!: () => void
+			control.slow = new Promise<void>(resolve => (answer = resolve))
+			const lookups = [store.getPNForLID(LID, shared ? undefined : recent)]
+			control.slow = undefined
+			await save()
+			if (shared) lookups.push(store.getPNForLID(LID, recent))
+			answer()
+			await Promise.all(lookups)
+			expect(rows.get('777001_reverse')).toBe('15551234567')
+			expect(await store.getPNForLID(LID, recent)).toBe(found)
+		})
+	})
 })

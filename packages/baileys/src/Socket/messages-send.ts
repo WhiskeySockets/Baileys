@@ -2616,7 +2616,9 @@ export const makeMessagesSocket = (
 						const peerPn =
 							meLid && areJidsSameUser(destinationJid, meLid)
 								? meId
-								: await signalRepository.lidMapping.getPNForLID?.(destinationJid).catch(() => null)
+								: await signalRepository.lidMapping
+										.getPNForLID?.(destinationJid, { acceptRecentMiss: true })
+										.catch(() => null)
 						const normalizedPeerPn = peerPn ? jidNormalizedUser(peerPn) : undefined
 						if (normalizedPeerPn && isPnUser(normalizedPeerPn)) {
 							peerRecipientAttrs.peer_recipient_pn = normalizedPeerPn

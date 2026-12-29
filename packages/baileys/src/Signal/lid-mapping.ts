@@ -96,6 +96,8 @@ export class LIDMappingStore {
 		stdTTL: 3 * 24 * 60 * 60, // 3 days
 		updateAgeOnGet: true
 	})
+	/** LIDs that had no phone number a moment ago, only for callers that ask for it */
+	private recentMisses?: TtlCache<true>
 	private readonly keys: SignalKeyStoreWithTransaction
 	private readonly logger: ILogger
 
@@ -184,6 +186,8 @@ export class LIDMappingStore {
 
 	private startSave(pairs: SavedPairs, ownRead: SavedPairs[]) {
 		this.saving.add(pairs)
+		// Also when the save fails or another one overlaps it, as the pair may be in the store then.
+		if (this.recentMisses?.size) for (const lidUser of pairs.byLid.keys()) this.recentMisses.del(lidUser)
 		for (const savesSince of this.reads) {
 			if (savesSince !== ownRead && !savesSince.includes(pairs)) savesSince.push(pairs)
 		}
@@ -717,8 +721,36 @@ export class LIDMappingStore {
 		return pairs.length ? pairs : null
 	}
 
-	async getPNForLID(lid: string): Promise<string | null> {
-		return (await this.getPNsForLIDs([lid]))?.[0]?.pn || null
+	/**
+	 * @param options.acceptRecentMiss - if the store had no phone number for this LID in the last minute, don't read it
+	 * again. A pair that another process saved since then stays unknown for that long, so use it only where a missing
+	 * phone number costs nothing.
+	 */
+	async getPNForLID(lid: string, options?: { acceptRecentMiss?: boolean }): Promise<string | null> {
+		// A wrapped store doesn't show when its transaction ends, and only then is the pair in the store.
+		if (!options?.acceptRecentMiss || !mappingTransactions.has(this.keys) || this.keys.isInTransaction?.()) {
+			return (await this.getPNsForLIDs([lid]))?.[0]?.pn || null
+		}
+
+		const lidUser = isLid(lid) ? jidDecode(lid)?.user : undefined
+		if (!lidUser) return null
+		if (this.recentMisses?.get(lidUser) && !this.mappingCache.get(`lid:${lidUser}`)) return null
+
+		// A lookup that already runs may have read before a save that has ended by now. After any save during the read the
+		// answer isn't remembered, as a transaction can drop a LID from its pairs and still save a row of it.
+		const isShared = !!this.inflightPNLookups?.has(lid)
+		const savesSince = this.startRead()
+		try {
+			const pn = (await this.getPNsForLIDs([lid]))?.[0]?.pn || null
+			if (!pn && !isShared && !savesSince.length) {
+				this.recentMisses ??= new TtlCache({ stdTTL: 60 })
+				this.recentMisses.set(lidUser, true)
+			}
+
+			return pn
+		} finally {
+			this.reads.delete(savesSince)
+		}
 	}
 
 	async getPNsForLIDs(lids: string[]): Promise<LIDMapping[] | null> {
@@ -812,6 +844,7 @@ export class LIDMappingStore {
 	 */
 	close(): void {
 		this.mappingCache.close()
+		this.recentMisses?.close()
 	}
 }
 

@@ -90,6 +90,7 @@ const setupSocket = async (opts: SetupOptions = {}) => {
 
 	const usyncSpy = jest.fn(async () => undefined)
 	const tcTokenReads: string[] = []
+	const mappingReads: string[] = []
 	let getLIDForPNSpy:
 		| jest.SpiedFunction<(pn: string, options?: { useUSync?: boolean }) => Promise<string | null>>
 		| undefined
@@ -104,6 +105,7 @@ const setupSocket = async (opts: SetupOptions = {}) => {
 			keys: {
 				get: async <T extends keyof SignalDataTypeMap>(type: T, ids: string[]) => {
 					if (type === 'lid-mapping') {
+						mappingReads.push(...ids)
 						const out: Record<string, string> = {}
 						for (const id of ids) {
 							if (lidMappingStore[id]) out[id] = lidMappingStore[id]!
@@ -184,7 +186,16 @@ const setupSocket = async (opts: SetupOptions = {}) => {
 		await sock.end(undefined)
 	}
 
-	return { sock, ws, relayAndCapture, teardown, usyncSpy, tcTokenReads, getLIDForPNSpy: () => getLIDForPNSpy! }
+	return {
+		sock,
+		ws,
+		relayAndCapture,
+		teardown,
+		usyncSpy,
+		tcTokenReads,
+		mappingReads,
+		getLIDForPNSpy: () => getLIDForPNSpy!
+	}
 }
 
 describe('1:1 send peer_recipient_* attributes (WAWebSendMsgCreateFanoutStanza / WAWebSendMsgCreateDeviceStanza)', () => {
@@ -214,6 +225,22 @@ describe('1:1 send peer_recipient_* attributes (WAWebSendMsgCreateFanoutStanza /
 				expect(stanza.attrs.peer_recipient_lid).toBeUndefined()
 				expect(stanza.attrs.peer_recipient_username).toBeUndefined()
 				expect(usyncSpy).not.toHaveBeenCalled()
+			} finally {
+				await teardown()
+			}
+		})
+
+		it('asks the store once for an unknown PN, and sends it as soon as it is learned', async () => {
+			const { sock, relayAndCapture, teardown, mappingReads } = await setupSocket()
+			try {
+				for (let i = 0; i < 20; i++) {
+					expect((await relayAndCapture(PEER_LID)).attrs.peer_recipient_pn).toBeUndefined()
+				}
+
+				expect(mappingReads).toEqual(['222222222222222_reverse'])
+
+				await sock.signalRepository.lidMapping.storeLIDPNMappings([{ lid: PEER_LID, pn: PEER_PN }])
+				expect((await relayAndCapture(PEER_LID)).attrs.peer_recipient_pn).toBe(PEER_PN)
 			} finally {
 				await teardown()
 			}
