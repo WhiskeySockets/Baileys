@@ -767,7 +767,8 @@ export function makeLibSignalRepository(
 		async hasSenderKey({ group, meId }) {
 			const senderName = senderKeyId(group, jidToSignalProtocolAddress(meId))
 			const { [senderName]: key } = await auth.keys.get('sender-key', [senderName])
-			return !!key
+			// the SQL store gives an empty record for a key that can't be read
+			return !!key && key.length !== 0
 		},
 
 		getSessionInfo: jid => getSessionInfo(jid),

@@ -94,6 +94,7 @@ describe.each(ALL_DATABASES)('accounts in %s', (_, makeDatabase) => {
 
 		await damage(JID)
 		const request = { group, meId: LID, data: Buffer.from('three\x01') }
+		expect(await mine.repository.hasSenderKey(request)).toBe(false)
 		await expect(mine.repository.getSenderKeyDistributionMessage(request)).rejects.toThrow('damaged')
 		const { senderKeyReplaced } = await mine.repository.encryptGroupMessage(request)
 		expect(senderKeyReplaced).toBe(true)
