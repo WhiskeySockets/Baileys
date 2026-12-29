@@ -417,6 +417,50 @@ export async function openSqlite(dbPath: string, driver: SqliteAuthStateDriver |
 
 const CREDS_ROW_KEY = '__creds__'
 
+const BYTES_START = '{"type":"Buffer","data":"'
+const BYTES_END = '"}'
+const bufferToJSON = Buffer.prototype.toJSON
+const bufferToString = Buffer.prototype.toString
+
+/** Avoid the array of numbers made by Buffer.toJSON, while keeping the exact BufferJSON format. */
+const encodeValue = (value: unknown): string => {
+	if (value instanceof Uint8Array) {
+		// Leave custom serialization to JSON.stringify. Looking up a getter here would run it twice.
+		if (Buffer.isBuffer(value)) {
+			if (
+				Object.getPrototypeOf(value) === Buffer.prototype &&
+				!Object.prototype.hasOwnProperty.call(value, 'toJSON') &&
+				Buffer.prototype.toJSON === bufferToJSON
+			) {
+				return BYTES_START + bufferToString.call(value, 'base64') + BYTES_END
+			}
+		} else if (!('data' in value) && !('toJSON' in value)) {
+			// Reading value.buffer would permanently increase the storage Bun uses for small arrays.
+			return BYTES_START + Buffer.from(value).toString('base64') + BYTES_END
+		}
+	}
+
+	return JSON.stringify(value, BufferJSON.replacer)
+}
+
+/** Reads a record that is nothing but bytes. Gives `undefined` for every other text, also for a damaged one. */
+const decodeBytes = (text: string): Buffer | undefined => {
+	if (text.length < BYTES_START.length + BYTES_END.length) return
+	if (!text.startsWith(BYTES_START) || !text.endsWith(BYTES_END)) return
+	const base64 = text.slice(BYTES_START.length, -BYTES_END.length)
+	const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0
+	const bytes = Buffer.from(base64, 'base64')
+	// It skips what isn't base64, such as the quote before another property. Then there are fewer bytes than there should be.
+	if (bytes.length === (base64.length * 3) / 4 - padding) return bytes
+}
+
+const decodeRecord = <T extends keyof SignalDataTypeMap>(type: T, text: string): SignalDataTypeMap[T] => {
+	const value = decodeBytes(text) ?? JSON.parse(text, BufferJSON.reviver)
+	return type === 'app-state-sync-key' && value
+		? (proto.Message.AppStateSyncKeyData.fromObject(value) as unknown as SignalDataTypeMap[T])
+		: value
+}
+
 const CREATE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS creds (
   key TEXT PRIMARY KEY,
@@ -647,7 +691,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 						rows ??= []
 						rows.push(id, JSON.stringify(value))
 					} else {
-						stmts.keyUpsert.run(type, id, JSON.stringify(value, BufferJSON.replacer))
+						stmts.keyUpsert.run(type, id, encodeValue(value))
 					}
 				}
 
@@ -728,13 +772,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 						const out: Record<string, SignalDataTypeMap[typeof type]> = {}
 						for (const id of ids) {
 							const row = stmts.keySelect.get(type, id) as { value: string } | undefined
-							if (!row) continue
-							let value: any = JSON.parse(row.value, BufferJSON.reviver)
-							if (type === 'app-state-sync-key' && value) {
-								value = proto.Message.AppStateSyncKeyData.fromObject(value)
-							}
-
-							out[id] = value as SignalDataTypeMap[typeof type]
+							if (row) out[id] = decodeRecord(type, row.value)
 						}
 
 						return out
@@ -754,12 +792,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 						type: T
 					): AsyncIterable<readonly [string, SignalDataTypeMap[T]]> {
 						for (const row of pages<{ id: string; value: string }>(stmts.keyList, type)) {
-							let value: any = JSON.parse(row.value, BufferJSON.reviver)
-							if (type === 'app-state-sync-key' && value) {
-								value = proto.Message.AppStateSyncKeyData.fromObject(value)
-							}
-
-							yield [row.id, value as SignalDataTypeMap[T]] as const
+							yield [row.id, decodeRecord(type, row.value)] as const
 						}
 					},
 					listIds: async function* <T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string> {
