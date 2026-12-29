@@ -173,8 +173,8 @@ describe('raw messages', () => {
 		[{ imageMessage: { width: -1 } }, 'imageMessage.width'],
 		[{ imageMessage: { fileLength: 'oops' } }, 'imageMessage.fileLength'],
 		[{ conversation: 5 }, 'conversation'],
-		[{ imageMessage: { fileLength: { low: 34, high: 0, unsigned: 'no' } } }, 'imageMessage.fileLength'],
-		[{ imageMessage: { fileLength: { low: 34, high: 0, unsigned: true, typo: 1 } } }, 'imageMessage.fileLength'],
+		[{ imageMessage: { fileLength: { low: 34, high: 0, unsigned: 'no' } } }, 'imageMessage.fileLength.unsigned'],
+		[{ imageMessage: { fileLength: { low: 34, high: 0, unsigned: true, typo: 1 } } }, 'imageMessage.fileLength.typo'],
 		[{ imageMessage: { scanLengths: [1, 'oops'] } }, 'imageMessage.scanLengths[1]']
 	] as const)('rejects invalid input %j', async (raw, reason) => {
 		await expect(build(raw as RawMessage)).rejects.toMatchObject({
@@ -210,7 +210,7 @@ describe('raw messages', () => {
 	})
 
 	it('accepts Long values of either sign type, but no negative size', async () => {
-		for (const fileLength of [Long.fromNumber(34), Long.fromNumber(34, true)]) {
+		for (const fileLength of [Long.fromNumber(34), Long.fromNumber(34, true), { low: 34, high: 0 } as Long]) {
 			const { imageMessage } = await build({ imageMessage: { fileLength } })
 			expect(Number(imageMessage?.fileLength)).toBe(34)
 		}
