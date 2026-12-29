@@ -17,19 +17,19 @@ type Sent = Partial<BaileysEventMap>
 
 const key = (id: string): WAMessageKey => ({ remoteJid: '1@s.whatsapp.net', id, fromMe: false })
 
-/** One of every event that is merged, each about a chat, contact or message of its own */
+/** One of every event that is merged, each about a chat, contact or message of its own, in the order listeners get them */
 const EVENTS: { [E in keyof BaileysEventMap]?: () => BaileysEventMap[E] } = {
 	'messaging-history.set': () => ({ chats: [{ id: 'history' }], contacts: [], messages: [], isLatest: true }),
 	'chats.upsert': () => [{ id: 'upserted' }],
 	'chats.update': () => [{ id: 'updated', name: 'Name' }],
 	'chats.delete': () => ['deleted'],
-	'contacts.upsert': () => [{ id: 'contact', name: 'Name' }],
-	'contacts.update': () => [{ id: 'other contact', notify: 'Name' }],
 	'messages.upsert': () => ({ messages: [{ key: key('new'), message: { conversation: 'hi' } }], type: 'notify' }),
 	'messages.update': () => [{ key: key('updated'), update: { starred: true } }],
 	'messages.delete': () => ({ keys: [key('deleted')] }),
 	'messages.reaction': () => [{ key: key('reacted'), reaction: { key: key('reaction'), text: '👍' } }],
 	'message-receipt.update': () => [{ key: key('received'), receipt: { userJid: 'user', receiptTimestamp: 1 } }],
+	'contacts.upsert': () => [{ id: 'contact', name: 'Name' }],
+	'contacts.update': () => [{ id: 'other contact', notify: 'Name' }],
 	'groups.update': () => [{ id: 'group', subject: 'Subject' }]
 }
 const NAMES = Object.keys(EVENTS) as (keyof BaileysEventMap)[]
@@ -54,7 +54,7 @@ describe('event buffer: what a flush sends', () => {
 			emit(second)
 			ev.flush()
 			// history only sends a chat once, but still goes out
-			expect(sent.map(events => Object.keys(events).sort())).toEqual([[first, second].sort()])
+			expect(sent.map(events => Object.keys(events))).toEqual([NAMES.filter(name => name === first || name === second)])
 
 			ev.buffer()
 			expect(ev.flush()).toBe(true)
