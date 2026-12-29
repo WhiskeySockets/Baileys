@@ -10,9 +10,9 @@ import {
 	type SignalKeyStore
 } from '../../Types'
 import { initAuthCreds } from '../auth-utils'
+import { describeError } from '../describe-error'
 import { delay } from '../generics'
 import { makeLockManager } from '../lock-manager'
-import { describeError } from '../describe-error'
 import type { ILogger } from '../logger'
 import type { AuthStore, AuthStoreState } from '../open-auth-store'
 import { isStorable } from '../use-sqlite-auth-state'

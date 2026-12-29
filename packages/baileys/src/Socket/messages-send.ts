@@ -917,7 +917,7 @@ export const makeMessagesSocket = (
 						'stored user device lists for bulk migration'
 					)
 				} catch (error) {
-					logger.warn({ error }, 'failed to store user device lists')
+					logger.warn({ err: describeError(error) }, 'failed to store user device lists')
 				}
 			}
 		}
@@ -1064,6 +1064,8 @@ export const makeMessagesSocket = (
 		for (const jid of uniqueJids) {
 			if (!force && joinedLids?.get(jid) !== 'fetch') {
 				const sessionValidation = await lookUpSession(signalRepository, 'validateSession', jid, checkConnection)
+				// what a send encrypts after this could not go out any more
+				checkConnection()
 				if (sessionValidation.exists) {
 					ready?.add(jid)
 					continue
@@ -2292,7 +2294,6 @@ export const makeMessagesSocket = (
 
 					if (senderKeyRecipients.length) {
 						logger.debug({ senderKeyJids: senderKeyRecipients }, 'sending new sender key')
-						if (isGroup) groupSenderKeys.startDelivery(jid)
 
 						const senderKeyMsg: proto.IMessage = {
 							senderKeyDistributionMessage: {
@@ -2334,7 +2335,7 @@ export const makeMessagesSocket = (
 
 						participants.push(...result.nodes)
 						newKeyHolders = result.nodes
-						if (isGroup && !newKeyHolders.length) groupSenderKeys.endDelivery(jid)
+						if (isGroup && newKeyHolders.length) groupSenderKeys.startDelivery(jid)
 					}
 
 					binaryNodeContent.push({
@@ -2851,7 +2852,7 @@ export const makeMessagesSocket = (
 					if (isGroup) groupSenderKeys.endDelivery(jid)
 				} catch (err) {
 					groupSenderKeys.replaceBeforeNextSend(jid)
-					logger.warn({ msgId, err }, 'message sent but sender-key delivery markers could not be saved')
+					logger.warn({ msgId, err: describeError(err) }, 'message sent but sender-key delivery markers could not be saved')
 				}
 			}
 

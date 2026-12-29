@@ -377,8 +377,8 @@ export function makeLibSignalRepository(
 		}
 
 		const records: RecordRef[] = sessionIds.map(id => ({ type: 'session', id }))
-		// the layout has a list of its own
-		if (!layout) records.push({ type: 'device-list', id: pnUser })
+		// `watchSessions` also knows a move by this one
+		records.push({ type: 'device-list', id: pnUser })
 		// whatsmeow keeps identities under the same address as sessions, Baileys finds them again without that
 		const identityIds = layout ? sessionIds.filter(id => !id.endsWith(statusSessionId(''))) : []
 		for (const id of identityIds) records.push({ type: 'identity-key', id })

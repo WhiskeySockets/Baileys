@@ -100,12 +100,16 @@ describe.each([
 
 /**
  * Starts `work` with sessions under two phone numbers that have a LID. The read of number `heldRead` answers only after
- * the socket has ended.
+ * the socket has ended. With `isMoved`, one session is under the LID already.
  */
-const hold = async (work: (sock: ReturnType<typeof makeWASocket>) => unknown, heldRead?: number) => {
+const hold = async (
+	work: (sock: ReturnType<typeof makeWASocket>) => unknown,
+	heldRead?: number,
+	isMoved = false
+) => {
 	const { creds, records, store } = openInMemory(true)
 	await store.set({
-		session: { '222.0': session, '333.0': session },
+		session: isMoved ? { '9222_1.0': session } : { '222.0': session, '333.0': session },
 		'lid-mapping': { '222': '9222', '9222_reverse': '222', '333': '9333', '9333_reverse': '333' }
 	})
 	const used: string[] = []
@@ -202,4 +206,64 @@ it('a session can be checked, and moves, before the socket has connected', async
 	expect(await sock.assertSessions([PN])).toBe(false)
 	expect(Object.keys(records.session!)).toEqual(['9222_1.0'])
 	await sock.end(undefined)
+})
+
+it('a send does not use a session that was found after the socket had ended', async () => {
+	const work = (sock: ReturnType<typeof makeWASocket>) =>
+		sock.relayMessage(PN, { conversation: 'x' }, { messageId: 'S2' }).then(
+			() => 'done',
+			(error: Error) => error.message
+		)
+	const { usedBefore } = await hold(work, undefined, true)
+	expect(usedBefore).toContain('save session')
+	const { usedAfter, result } = await hold(work, usedBefore.indexOf('read session'), true)
+	expect(usedAfter.filter(use => use.startsWith('save'))).toEqual([])
+	expect(await result).toBe('Connection Closed')
+})
+
+it('moves the session of a new pair once', async () => {
+	const { creds, records, store } = openInMemory(true)
+	await store.set({ session: { '222.0': session } })
+	const sock = makeWASocket({ auth: { creds, keys: store }, logger: silent, markOnlineOnConnect: false })
+	const migrate = jest.spyOn(sock.signalRepository, 'migrateSession')
+	try {
+		await sock.learnLIDMappings([{ pn: PN, lid: '9222@lid' }])
+		expect(Object.keys(records.session!)).toEqual(['9222_1.0'])
+		expect(migrate).toHaveBeenCalledTimes(1)
+	} finally {
+		await sock.end(undefined)
+	}
+})
+
+it('a group key that was never sent does not count as unsaved', async () => {
+	const { creds, store } = openInMemory(true)
+	const group = '120363000000001@g.us'
+	const sock = makeWASocket({
+		auth: { creds, keys: store },
+		logger: silent,
+		markOnlineOnConnect: false,
+		userDevicesCache: {
+			get: <T>() => [{ user: '9222', device: 2, server: 'lid' }] as T,
+			set: async () => {},
+			del: async () => {},
+			flushAll: async () => {}
+		},
+		cachedGroupMetadata: async () => ({
+			id: group,
+			owner: undefined,
+			subject: 'Test',
+			participants: [{ id: '9222@lid', admin: null }]
+		}),
+		patchMessageBeforeSending: message => {
+			if (message.senderKeyDistributionMessage) throw new Error('not patched')
+			return message
+		}
+	})
+	sock.signalRepository.validateSession = async () => ({ exists: true })
+	try {
+		await expect(sock.relayMessage(group, { conversation: 'x' }, { messageId: 'G1' })).rejects.toThrow('not patched')
+		expect(store.lidLayout!.hasUnsavedGroupChanges!()).toBe(false)
+	} finally {
+		await sock.end(undefined)
+	}
 })
