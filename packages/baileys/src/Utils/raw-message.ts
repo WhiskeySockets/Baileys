@@ -64,6 +64,8 @@ const fileFields = new Set([
 	'firstScanLength'
 ])
 
+const viewOnceWrappers = new Set(['viewOnceMessage', 'viewOnceMessageV2', 'viewOnceMessageV2Extension'])
+
 const preparationFields = new Set([
 	'mimetype',
 	'ptt',
@@ -82,6 +84,7 @@ const uploadMedia = async (
 	child: Fields,
 	type: NonNullable<ReturnType<typeof mediaType>>,
 	ptv: boolean,
+	viewOnce: boolean,
 	upload: WAMediaUpload,
 	prepare: PrepareMedia
 ) => {
@@ -90,11 +93,29 @@ const uploadMedia = async (
 	const options = Object.fromEntries(Object.entries(fields).filter(([name]) => preparationFields.has(name)))
 	// The image size is read while making the thumbnail. Keep the caller's thumbnail afterwards.
 	if (type === 'image' && (!fields.width || !fields.height)) delete options.jpegThumbnail
+	// View-once media never shares an upload with other messages.
+	if (viewOnce) options.viewOnce = true
 	const prepared = await prepare({ ...options, [type]: upload, ptv } as AnyMediaMessageContent)
 	const payload = ptv ? prepared.ptvMessage : prepared[`${type}Message` as const]
 	if (!payload) throw new Boom('No media returned for raw upload', { statusCode: 502 })
 	// A channel upload handle belongs to the prepared object.
 	return Object.assign(payload, fields)
+}
+
+type EnumNames = () => Fields
+
+const enumNames = (message: object): EnumNames => {
+	const { toObject } = message.constructor as unknown as { toObject: (message: object, options: object) => Fields }
+	return () => toObject(message, { enums: String })
+}
+
+/** protobufjs turns the text 'false' into true and other text into 0 instead of refusing it. */
+const isSameScalar = (value: unknown, converted: unknown, key: string, names: EnumNames) => {
+	if (converted instanceof Uint8Array) return true
+	if (typeof converted === 'string' || typeof converted === 'boolean') return value === converted
+	if (typeof value === 'number') return String(Math.trunc(value)) === String(converted) || value === converted
+	if (typeof value !== 'string' || !value.trim()) return false
+	return value === String(converted) || Number(value) === converted || names()[key] === value
 }
 
 /** Converts JSON, checks every field and collects uploads without opening any files or streams. */
@@ -110,7 +131,7 @@ export const parseRawMessage = (raw: RawMessage, prepare: PrepareMedia) => {
 
 	const uploads: (() => Promise<void>)[] = []
 	// protobufjs silently drops unknown fields. Compare against the converted tree, including repeated messages.
-	const visit = (input: Fields, target: object, path: string) => {
+	const visit = (input: Fields, target: object, path: string, viewOnce: boolean, names: EnumNames) => {
 		const output = target as Fields
 		for (const [key, value] of Object.entries(input)) {
 			const field = Array.isArray(input) ? `${path}[${key}]` : path ? `${path}.${key}` : key
@@ -122,32 +143,39 @@ export const parseRawMessage = (raw: RawMessage, prepare: PrepareMedia) => {
 
 			if (!Object.prototype.hasOwnProperty.call(output, key)) throw invalid(field)
 			if (value instanceof Uint8Array && !(converted instanceof Uint8Array)) throw invalid(field)
-			if (typeof value !== 'object' || value instanceof Uint8Array) continue
+			if (value instanceof Uint8Array) continue
+			if (typeof value !== 'object') {
+				if (!isSameScalar(value, converted, key, names)) throw invalid(field)
+				continue
+			}
+
 			if (!converted || typeof converted !== 'object' || Array.isArray(value) !== Array.isArray(converted)) {
 				throw invalid(field)
 			}
 
 			const child = converted as Fields
+			const once = viewOnce || viewOnceWrappers.has(key)
+			const childNames = Array.isArray(child) ? () => names()[key] as Fields : enumNames(child)
 			if ('upload' in value) {
 				const type = mediaType(child)
 				const { upload, ...rest } = value
 				if (!type) throw invalid(`${field}.upload`)
 				const outer = uploads.length
-				visit(rest, child, field)
+				visit(rest, child, field, once, childNames)
 				if (upload === undefined) continue
 				if (!isUpload(upload)) throw invalid(`${field}.upload`)
 				// the sound of a sticker has to be on it before the sticker itself is prepared
 				const nested = uploads.splice(outer)
 				uploads.push(async () => {
 					await Promise.all(nested.map(run => run()))
-					output[key] = await uploadMedia(child, type, key === 'ptvMessage', upload, prepare)
+					output[key] = await uploadMedia(child, type, key === 'ptvMessage', once, upload, prepare)
 				})
 			} else {
-				visit(value as Fields, child, field)
+				visit(value as Fields, child, field, once, childNames)
 			}
 		}
 	}
 
-	visit(source, message, '')
+	visit(source, message, '', false, enumNames(message))
 	return { message, uploads }
 }

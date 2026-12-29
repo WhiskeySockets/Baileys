@@ -1,6 +1,7 @@
 import { Boom } from '@hapi/boom'
 import { proto } from 'protococktail'
 import type { MessageSendOverrides, PatchedMessageWithRecipientJID, SocketConfig } from '../Types'
+import { keepInteractiveChoices } from '../Utils/interactive-choices'
 import { type BinaryNode, getAllBinaryNodeChildren } from '../WABinary'
 
 type Patch = SocketConfig['patchMessageBeforeSending']
@@ -53,6 +54,7 @@ export const composePatches =
 	async (message, jids) => {
 		// Hooks may patch in place. Reporting, other devices and retries all start from the original.
 		const copy = proto.Message.fromObject(structuredClone(message))
+		keepInteractiveChoices(message, copy)
 		const first = await (jids ? socketPatch(copy, jids) : socketPatch(copy))
 		if (!Array.isArray(first)) {
 			const result = await (jids ? sendPatch(first, jids) : sendPatch(first))

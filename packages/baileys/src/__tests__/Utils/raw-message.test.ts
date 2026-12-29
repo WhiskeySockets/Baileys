@@ -165,13 +165,50 @@ describe('raw messages', () => {
 		[{ interactiveMessage: { header: { imageMesage: {} } } }, 'interactiveMessage.header.imageMesage'],
 		[{ extendedTextMessage: { upload: file } }, 'extendedTextMessage.upload'],
 		[{ imageMessage: { upload: { path: 'photo' } } }, 'imageMessage.upload'],
-		[{ protocolMessage: { type: 'NOT_A_TYPE' } }, 'protocolMessage.type']
+		[{ protocolMessage: { type: 'NOT_A_TYPE' } }, 'protocolMessage.type'],
+		[{ imageMessage: { viewOnce: 'false' } }, 'imageMessage.viewOnce'],
+		[{ imageMessage: { width: 'oops' } }, 'imageMessage.width'],
+		[{ imageMessage: { width: -1 } }, 'imageMessage.width'],
+		[{ imageMessage: { fileLength: 'oops' } }, 'imageMessage.fileLength'],
+		[{ conversation: 5 }, 'conversation'],
+		[{ imageMessage: { scanLengths: [1, 'oops'] } }, 'imageMessage.scanLengths[1]']
 	] as const)('rejects invalid input %j', async (raw, reason) => {
 		await expect(build(raw as RawMessage)).rejects.toMatchObject({
 			message: expect.stringContaining(reason),
 			output: { statusCode: 400 }
 		})
 		expect(upload).not.toHaveBeenCalled()
+	})
+
+	it('accepts numbers as text and enum names whose value is 0', async () => {
+		const { protocolMessage } = await build({ protocolMessage: { type: 'REVOKE', key: { id: 'a' } } })
+		expect(protocolMessage?.type).toBe(proto.Message.ProtocolMessage.Type.REVOKE)
+		const { imageMessage, locationMessage } = await build({
+			imageMessage: { width: '12', fileLength: '34', scanLengths: ['5'] },
+			locationMessage: { degreesLatitude: -23.55, degreesLongitude: '46.63' }
+		})
+		expect(imageMessage).toMatchObject({ width: 12, scanLengths: [5] })
+		expect(Number(imageMessage?.fileLength)).toBe(34)
+		expect(locationMessage).toMatchObject({ degreesLatitude: -23.55, degreesLongitude: 46.63 })
+	})
+
+	it.each(['viewOnceMessage', 'viewOnceMessageV2'] as const)('uploads media inside %s on its own', async wrapper => {
+		const image = Buffer.from(`image for ${wrapper}`)
+		const own = jest.fn<WAMediaUploadFunction>(upload)
+		const make = (raw: RawMessage) => generateWAMessageContent({ raw }, { upload: own })
+		await make({ imageMessage: { upload: image } })
+		const sent = await make({ [wrapper]: { message: { imageMessage: { upload: image } } } })
+		expect(own).toHaveBeenCalledTimes(2)
+		expect(sent[wrapper]?.message?.imageMessage?.viewOnce).toBe(true)
+	})
+
+	it('applies the background and font of a text status', async () => {
+		const options = { upload, backgroundColor: '#112233', font: 2 }
+		for (const raw of [{ conversation: 'Hi' }, { extendedTextMessage: { text: 'Hi' } }]) {
+			const sent = await generateWAMessageContent({ raw }, options)
+			expect(sent.extendedTextMessage).toMatchObject({ text: 'Hi', backgroundArgb: 0xff112233, font: 2 })
+			expect(sent.conversation).toBeFalsy()
+		}
 	})
 
 	it('checks later cards before uploading the first', async () => {

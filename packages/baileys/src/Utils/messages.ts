@@ -1046,6 +1046,19 @@ const prepareRawMessage = async (
 		raw.messageContextInfo = { ...raw.messageContextInfo, messageSecret: randomBytes(32) }
 	}
 
+	const { backgroundColor, font } = options
+	if (hasBackgroundColor(options) || font) {
+		if (typeof inner.conversation === 'string') {
+			inner.extendedTextMessage = { text: inner.conversation }
+			delete inner.conversation
+		}
+
+		if (inner.extendedTextMessage) {
+			if (hasBackgroundColor(options)) inner.extendedTextMessage.backgroundArgb = assertColor(backgroundColor!)
+			if (font) inner.extendedTextMessage.font = font
+		}
+	}
+
 	await Promise.all(uploads.map(upload => upload()))
 	return raw
 }
