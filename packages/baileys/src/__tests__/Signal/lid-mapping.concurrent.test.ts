@@ -102,8 +102,11 @@ describe('LIDMappingStore with several calls at once', () => {
 	it('keeps a pair that another save committed before the outer transaction failed', async () => {
 		const { keys, save, saved, calls, lidOf, pnOf } = make()
 		await save([1, 11])
+
 		let staged = () => {}
+
 		let fail = () => {}
+
 		const isStaged = new Promise<void>(resolve => (staged = resolve))
 		const failed = new Promise<void>(resolve => (fail = resolve))
 		const outer = keys.transaction(async () => {
@@ -112,6 +115,7 @@ describe('LIDMappingStore with several calls at once', () => {
 			await failed
 			throw new Error('stopped')
 		}, 'app')
+
 		await isStaged
 		await save([1, 12])
 		fail()
