@@ -1913,7 +1913,6 @@ export const makeMessagesSocket = (
 				if (groupResult.status === 'rejected') throw groupResult.reason
 				if (memoryResult.status === 'rejected') throw memoryResult.reason
 				const groupData = groupResult.value
-				const senderKeyMap = memoryResult.value
 
 				if (commentContent && !(groupData?.isCommunityAnnounce ?? (await groupMetadata(jid)).isCommunityAnnounce)) {
 					throw new Boom('comment is only supported in the announcement group of a community', { statusCode: 400 })
@@ -2250,11 +2249,16 @@ export const makeMessagesSocket = (
 					const bytes = writeRandomPadMax16(encodedProto)
 					reportingMessage = commentContent ?? patched
 
-					const { ciphertext, senderKeyDistributionMessage } = await signalRepository.encryptGroupMessage({
-						group: destinationJid,
-						data: bytes,
-						meId: groupSenderIdentity
-					})
+					const { ciphertext, senderKeyDistributionMessage, senderKeyReplaced } =
+						await signalRepository.encryptGroupMessage({
+							group: destinationJid,
+							data: bytes,
+							meId: groupSenderIdentity
+						})
+
+					// The old map belongs to the store and may still be shared with another reader.
+					const senderKeyMap: Readonly<Record<string, boolean>> = senderKeyReplaced ? {} : memoryResult.value
+					if (senderKeyReplaced) groupSenderKeys.onMemoryChanged(jid, null)
 
 					const senderKeyRecipients: string[] = []
 					const newRecipients = new Set<string>()

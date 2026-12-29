@@ -244,6 +244,7 @@ const setup = async () => {
  * or as text, gives back something else after a restart.
  */
 const forms: [string, (row: Uint8Array) => unknown][] = [
+	['truncated bytes', () => Buffer.from('{"trunc')],
 	['an object after plain JSON', row => JSON.parse(JSON.stringify(new Uint8Array(row)))],
 	['base64 text', row => Buffer.from(row).toString('base64')],
 	['damaged base64 in Buffer JSON', () => ({ type: 'Buffer', data: Buffer.from('damaged').toString('base64') })]
@@ -279,9 +280,9 @@ describe('a stored sender key that cannot be read', () => {
 			expect(await client.aliceReads('B1')).toBe('first')
 			client.changeSenderKey('100000000000000', change)
 
-			// we take Alice for someone who has our key, so she has to ask for the new one
+			// Alice can open the first message with the replacement, without requesting a resend.
 			await send('B2', 'second')
-			await expect(client.aliceReads('B2')).rejects.toThrow()
+			expect(await client.aliceReads('B2')).toBe('second')
 			await client.aliceAsksAgainFor('B2')
 			expect(await client.aliceReads('B2')).toBe('second')
 			await send('B3', 'third')

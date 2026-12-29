@@ -346,11 +346,26 @@ export function makeLibSignalRepository(
 		},
 
 		async encryptGroupMessage({ group, meId, data }) {
-			return groupEncrypt(store, group, jidToSignalProtocolAddress(meId), data, options)
+			let senderKeyReplaced = false
+			const encrypted = await groupEncrypt(store, group, jidToSignalProtocolAddress(meId), data, {
+				...options,
+				// This runs inside the sender key transaction. Its one save must invalidate the old holders too.
+				onSenderKeyReplaced: async () => {
+					await parsedKeys.set({ 'sender-key-memory': { [group]: null } })
+					senderKeyReplaced = true
+				}
+			})
+			return senderKeyReplaced ? { ...encrypted, senderKeyReplaced } : encrypted
 		},
 
 		async getSenderKeyDistributionMessage({ group, meId }) {
-			return createSenderKeyDistribution(store, group, jidToSignalProtocolAddress(meId), options)
+			return createSenderKeyDistribution(store, group, jidToSignalProtocolAddress(meId), {
+				...options,
+				// A retry goes to just one device. Leave replacement to the next group send.
+				onSenderKeyReplaced: () => {
+					throw new Error('The stored sender key is damaged')
+				}
+			})
 		},
 
 		async hasSenderKey({ group, meId }) {
@@ -643,6 +658,8 @@ const addressId = (jid: string): string => addressToString(jidToSignalProtocolAd
  */
 const normalizeStoredSenderKey = (stored: unknown): Uint8Array => {
 	if (!Array.isArray(stored)) return stored as Uint8Array
+	// Some stores return the original bytes as a plain array.
+	if (typeof stored[0] === 'number') return Uint8Array.from(stored)
 	const states = stored.map(state =>
 		state && Array.isArray(state.senderMessageKeys)
 			? { ...state, senderMessageKeys: state.senderMessageKeys.filter((k: { seed?: unknown }) => k?.seed) }
