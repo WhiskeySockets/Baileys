@@ -125,16 +125,13 @@ async function storeTcTokensFromHistorySync(
 	keyStore: SignalKeyStoreWithTransaction,
 	logger?: ILogger
 ) {
-	const getLIDForPN = signalRepository.lidMapping.getLIDForPN.bind(signalRepository.lidMapping)
-
+	const { lidMapping } = signalRepository
 	const candidates: { storageJid: string; token: Buffer; ts: number; senderTs?: number }[] = []
 	for (const chat of chats) {
 		const ts = chat.tcTokenTimestamp ? toNumber(chat.tcTokenTimestamp) : 0
 		if (chat.tcToken?.length && ts > 0) {
-			const jid = jidNormalizedUser(chat.id!)
-			const storageJid = await resolveTcTokenJid(jid, getLIDForPN)
 			candidates.push({
-				storageJid,
+				storageJid: jidNormalizedUser(chat.id!),
 				token: Buffer.from(chat.tcToken),
 				ts,
 				senderTs: chat.tcTokenSenderTimestamp ? toNumber(chat.tcTokenSenderTimestamp) : undefined
@@ -144,6 +141,15 @@ async function storeTcTokensFromHistorySync(
 
 	if (!candidates.length) {
 		return
+	}
+
+	// one lookup for all chats; if it fails, the app must still get this part of the history
+	await lidMapping
+		.getLIDsForPNs(candidates.map(c => c.storageJid))
+		.catch(err => logger?.warn({ err }, 'failed to look up the LIDs of chats from history sync'))
+	const getLIDForPN = (pn: string) => lidMapping.getLIDForPN(pn, { useUSync: false })
+	for (const c of candidates) {
+		c.storageJid = await resolveTcTokenJid(c.storageJid, getLIDForPN)
 	}
 
 	const jids = [...new Set(candidates.map(c => c.storageJid))]
