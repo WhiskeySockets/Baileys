@@ -24,6 +24,7 @@ import logger from '../../Utils/logger'
 import {
 	type BunSqliteDatabase,
 	type NodeSqliteDatabase,
+	openSqliteAuthStore,
 	type SqliteAuthStateDriver,
 	sqliteDriverLoaders,
 	useSqliteAuthState as useSqliteAuthStateBase
@@ -278,6 +279,79 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 
 		expect(messages).toHaveLength(calls.length)
 		expect(messages).not.toContain('This SQLite auth state is closed')
+	})
+
+	describe('the page cache', () => {
+		type Handle = { prepare(sql: string): { get(): unknown }; exec(sql: string): void; close(): void }
+
+		const load = sqliteDriverLoaders[driver] as () => Promise<new (path: string) => Handle>
+		const setLoader = (loader: unknown) => Object.assign(sqliteDriverLoaders, { [driver]: loader })
+		const read = (handle: Handle, name: string) =>
+			Object.values(handle.prepare(`PRAGMA ${name}`).get() as Record<string, number>)[0]
+
+		let path: string
+		beforeEach(() => {
+			path = tempDbPath('cache')
+		})
+
+		afterEach(async () => {
+			setLoader(load)
+			await removeDb(path)
+		})
+
+		it('is limited to 1,000 KB for a file it opens, but not for a big change', async () => {
+			const Database = await load()
+			let handle: Handle | undefined
+			let spill: number | undefined
+			setLoader(
+				async () =>
+					function (file: string) {
+						handle = new Database(file)
+						spill = read(handle, 'cache_spill')
+						return handle
+					}
+			)
+			const { state, close } = await useSqliteAuthState({ dbPath: path })
+			expect(read(handle!, 'cache_size')).toBe(-1000)
+			expect(read(handle!, 'cache_spill')).toBe(spill)
+
+			const session = Object.fromEntries(Array.from({ length: 3_000 }, (_, k) => [`${k * 7919}`, Buffer.alloc(600, k)]))
+			await state.keys.set({ session })
+			expect(await state.keys.get('session', ['0', '7919'])).toEqual({
+				0: Buffer.alloc(600),
+				7919: Buffer.alloc(600, 1)
+			})
+			close()
+		})
+
+		it('stays as it is for a database of the app', async () => {
+			const Database = await load()
+			const database = new Database(path)
+			database.exec('PRAGMA cache_size = -3000')
+			const spill = read(database, 'cache_spill')
+			const { close } = await useSqliteAuthState({ dbPath: '', database: database as never })
+			expect(read(database, 'cache_size')).toBe(-3000)
+			expect(read(database, 'cache_spill')).toBe(spill)
+			close()
+		})
+
+		it('stays as it is for a store with many accounts', async () => {
+			const Database = await load()
+			let handle: Handle | undefined
+			let size: number | undefined
+			setLoader(
+				async () =>
+					function (file: string) {
+						handle = new Database(file)
+						size = read(handle, 'cache_size')
+						return handle
+					}
+			)
+			const store = await openSqliteAuthStore({ dbPath: path, driver })
+			await store.account('alice')
+			expect(read(handle!, 'cache_size')).toBe(size)
+			store.close()
+		})
 	})
 
 	describe('when SQLite fails', () => {

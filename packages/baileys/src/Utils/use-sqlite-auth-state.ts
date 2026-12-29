@@ -381,6 +381,17 @@ async function openSqlite(dbPath: string, driver: SqliteAuthStateDriver | undefi
 
 const CREDS_ROW_KEY = '__creds__'
 
+/**
+ * Keeps at most 1,000 KB of the file in memory. Drivers allow up to 16 MB, which adds up when every account has a file
+ * of its own. A big change can still take as much memory as before. Otherwise SQLite would write its pages several times.
+ */
+const limitPageCache = (db: SqliteConnection) => {
+	const { cache_spill: spill } = db.prepare('PRAGMA cache_spill').get() as { cache_spill: number }
+	db.exec('PRAGMA cache_size = -1000')
+	// a smaller cache would lower it too
+	db.exec(`PRAGMA cache_spill = ${spill}`)
+}
+
 const CREATE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS creds (
   key TEXT PRIMARY KEY,
@@ -541,6 +552,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		// what SQLite recommends for read-heavy workloads with sporadic writes.
 		await enableWal(db)
 		db.exec('PRAGMA synchronous = NORMAL')
+		if (ownsDb) limitPageCache(db)
 
 		db.exec(CREATE_SCHEMA_SQL)
 		dropTypeIndex(db)
