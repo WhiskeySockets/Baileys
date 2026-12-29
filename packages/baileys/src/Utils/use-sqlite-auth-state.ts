@@ -483,16 +483,18 @@ function* readPages<Row extends { id: string }>(
 	}
 }
 
-/** One size, so that one prepared statement serves lists of any length. */
-const IDS_PER_SELECT = 64
-
 /** Below this, reading the rows one by one is as fast. */
 const MIN_IDS_FOR_SELECT_MANY = 16
 
 /** With fewer, `useSqliteAuthState` reads row by row. On Node, one statement for 16 IDs takes longer than that. */
 const MIN_IDS_FOR_READ_VALUES = 24
 
-const ID_PLACEHOLDERS = Array(IDS_PER_SELECT).fill('?').join(', ')
+/**
+ * Reads the records with the IDs in a JSON array, which is the first parameter. A place for each ID would need several
+ * times the memory, for as long as the statement is kept.
+ */
+const selectMany = (table: string, where: string) =>
+	`SELECT k.id, k.value FROM json_each(?) AS ids CROSS JOIN ${table} AS k ON ${where} AND k.id = ids.value`
 
 /** SQLite cuts text off at a NUL, or replaces broken Unicode, so two IDs could become the same. */
 const isStorable = (id: string) => !id.includes('\0') && !/\p{Surrogate}/u.test(id)
@@ -504,7 +506,7 @@ const isStorable = (id: string) => !id.includes('\0') && !/\p{Surrogate}/u.test(
 const readValues = (
 	ids: string[],
 	selectOne: (id: string) => unknown,
-	selectMany: (ids: string[]) => Iterable<unknown>
+	readMany: (idsAsJson: string) => Iterable<unknown>
 ): [id: string, value: string][] => {
 	const values: [string, string][] = []
 	if (ids.length < MIN_IDS_FOR_SELECT_MANY || !ids.every(id => typeof id === 'string' && isStorable(id))) {
@@ -517,11 +519,8 @@ const readValues = (
 	}
 
 	const found = new Map<string, string>()
-	for (let i = 0; i < ids.length; i += IDS_PER_SELECT) {
-		const some = ids.slice(i, i + IDS_PER_SELECT)
-		// The statement always takes the same number of IDs. One that is there twice gives its row once.
-		while (some.length < IDS_PER_SELECT) some.push(some[0]!)
-		for (const { id, value } of selectMany(some) as Iterable<{ id: string; value: string }>) found.set(id, value)
+	for (const { id, value } of readMany(JSON.stringify(ids)) as Iterable<{ id: string; value: string }>) {
+		found.set(id, value)
 	}
 
 	for (const id of ids) {
@@ -676,14 +675,11 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		dropTypeIndex(db)
 
 		const connection = db
-		let selectMany: SqliteStatement | undefined
+		let keySelectMany: SqliteStatement | undefined
 		/** when the first long list is read, normally right after the login, and kept until the store is closed */
-		const prepareSelectMany = () =>
-			(selectMany ??= connection.prepare(
-				`SELECT id, value FROM signal_keys WHERE type = ? AND id IN (${ID_PLACEHOLDERS})`
-			))
+		const prepareSelectMany = () => (keySelectMany ??= connection.prepare(selectMany('signal_keys', 'k.type = ?')))
+		// Only what is needed all the time. SQLite keeps some KB for each of them, in every open account.
 		const stmts = {
-			credsSelect: db.prepare('SELECT value FROM creds WHERE key = ?'),
 			credsUpsert: db.prepare(
 				'INSERT INTO creds (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
 			),
@@ -691,15 +687,13 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 			keyUpsert: db.prepare(
 				'INSERT INTO signal_keys (type, id, value) VALUES (?, ?, ?) ON CONFLICT(type, id) DO UPDATE SET value = excluded.value'
 			),
-			keyDelete: db.prepare('DELETE FROM signal_keys WHERE type = ? AND id = ?'),
-			keyListIds: db.prepare(listPage('id', 'signal_keys', 'type = ?')),
-			keyList: db.prepare(listPage('id, value', 'signal_keys', 'type = ?')),
-			keyListNext: db.prepare(listNext('signal_keys', 'type = ?')),
-			clearKeys: db.prepare('DELETE FROM signal_keys')
+			keyDelete: db.prepare('DELETE FROM signal_keys WHERE type = ? AND id = ?')
 		}
 
 		const loadCreds = (): AuthenticationCreds => {
-			const row = stmts.credsSelect.get(CREDS_ROW_KEY) as { value: string } | undefined
+			const row = connection.prepare('SELECT value FROM creds WHERE key = ?').get(CREDS_ROW_KEY) as
+				| { value: string }
+				| undefined
 			if (!row) return initAuthCreds()
 			return JSON.parse(row.value, BufferJSON.reviver) as AuthenticationCreds
 		}
@@ -762,8 +756,11 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 			if (isClosed) throw new Error('This SQLite auth state is closed')
 		}
 
-		const pages = <Row extends { id: string }>(statement: SqliteStatement, type: string) =>
-			readPages<Row>(statement, stmts.keyListNext, [type], assertListable)
+		const pages = <Row extends { id: string }>(columns: string, type: string) => {
+			assertListable()
+			const [page, next] = [listPage(columns, 'signal_keys', 'type = ?'), listNext('signal_keys', 'type = ?')]
+			return readPages<Row>(handle.prepare(page), handle.prepare(next), [type], assertListable)
+		}
 
 		// After a change that can't be undone, its transaction is still open. The next one would become a part of it and
 		// look saved, and all of them would be lost when the file is closed.
@@ -815,7 +812,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 						const selectOne = (id: string) => stmts.keySelect.get(type, id) as { value: string } | undefined
 						// a set or an iterator from untyped code has no length, and is read one by one too
 						if (ids.length >= MIN_IDS_FOR_READ_VALUES) {
-							const found = readValues(ids, selectOne, some => prepareSelectMany().iterate(type, ...some))
+							const found = readValues(ids, selectOne, json => prepareSelectMany().iterate(json, type))
 							for (const [id, stored] of found) add(id, stored)
 						} else {
 							for (const id of ids) {
@@ -835,12 +832,12 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 						})
 					},
 					clear: async () => {
-						change(() => stmts.clearKeys.run())
+						change(() => handle.prepare('DELETE FROM signal_keys').run())
 					},
 					list: async function* <T extends keyof SignalDataTypeMap>(
 						type: T
 					): AsyncIterable<readonly [string, SignalDataTypeMap[T]]> {
-						for (const row of pages<{ id: string; value: string }>(stmts.keyList, type)) {
+						for (const row of pages<{ id: string; value: string }>('id, value', type)) {
 							let value: any = JSON.parse(row.value, BufferJSON.reviver)
 							if (type === 'app-state-sync-key' && value) {
 								value = proto.Message.AppStateSyncKeyData.fromObject(value)
@@ -850,7 +847,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 						}
 					},
 					listIds: async function* <T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string> {
-						for (const { id } of pages(stmts.keyListIds, type)) yield id
+						for (const { id } of pages('id', type)) yield id
 					}
 				})
 			},
@@ -991,9 +988,7 @@ const prepareStoreStatements = (db: SqliteConnection) => ({
 	deleteCreds: db.prepare('DELETE FROM baileys_accounts WHERE account_id = ?'),
 	listAccounts: db.prepare('SELECT account_id FROM baileys_accounts ORDER BY account_id'),
 	get: db.prepare('SELECT value FROM baileys_account_keys WHERE account_id = ? AND type = ? AND id = ?'),
-	getMany: db.prepare(
-		`SELECT id, value FROM baileys_account_keys WHERE account_id = ? AND type = ? AND id IN (${ID_PLACEHOLDERS})`
-	),
+	getMany: db.prepare(selectMany('baileys_account_keys', 'k.account_id = ? AND k.type = ?')),
 	set: db.prepare(
 		'INSERT INTO baileys_account_keys (account_id, type, id, value) VALUES (?, ?, ?, ?) ON CONFLICT(account_id, type, id) DO UPDATE SET value = excluded.value'
 	),
@@ -1323,7 +1318,7 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 							// nothing is ever saved under the others
 							ids.filter(isStorable),
 							id => statements.get.get(accountId, type, id),
-							some => statements.getMany.iterate(accountId, type, ...some)
+							json => statements.getMany.iterate(json, accountId, type)
 						)
 						// unlike an assignment, this also works for the ID `__proto__`
 						return Object.fromEntries(found.map(([id, value]) => [id, decodeValue(type, value)]))
