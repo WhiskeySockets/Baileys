@@ -192,6 +192,39 @@ describe('MessageSecretStore', () => {
 		expect(Object.keys(set.mock.calls[0]![0]['message-secret']!)).toHaveLength(5)
 	})
 
+	it('retries only the missing part of a history batch and keeps a newer secret for the same id', async () => {
+		const { store, data } = memoryKeys()
+		const save = store.set
+		const s = new MessageSecretStore(store, () => ME_ID, silent)
+		const newer = Buffer.alloc(32, 7)
+		const replaced = { ...parentKey, id: 'ID500' }
+		const sizes: number[] = []
+		store.set = async changes => {
+			sizes.push(Object.keys(changes['message-secret'] ?? {}).length)
+			if (sizes.length === 2) {
+				s.remember(replaced, pollMessage(newer))
+				throw new Error('middle batch failed')
+			}
+
+			return save(changes)
+		}
+
+		for (let i = 0; i < 1_200; i++) s.remember({ ...parentKey, id: `ID${i}` }, pollMessage(secret))
+		await s.flush()
+		const reader = new MessageSecretStore(store, () => ME_ID, silent)
+		const missing = { ...parentKey, id: 'ID501' }
+		expect(await reader.get(missing)).toBeUndefined()
+		expect((await s.get(missing))?.messageSecret).toEqual(secret)
+		expect(Object.keys(data['message-secret'] ?? {})).toHaveLength(701)
+		await s.flush()
+		expect(sizes).toEqual([500, 500, 200, 1, 499])
+		expect(Object.keys(data['message-secret'] ?? {})).toHaveLength(1_200)
+		expect((await reader.get(replaced))?.messageSecret).toEqual(newer)
+		expect((await reader.get(missing))?.messageSecret).toEqual(secret)
+		s.close()
+		reader.close()
+	})
+
 	it('stores history sync messages', async () => {
 		const { store, data } = memoryKeys()
 		const s = new MessageSecretStore(store, () => ME_ID, silent)
@@ -451,6 +484,35 @@ describe('addon decryption with stored secrets', () => {
 		)
 		expect(result).toMatchObject({ ok: true, kind: 'pollVote' })
 		expect(getParent).not.toHaveBeenCalled()
+	})
+
+	it('decrypts a vote while its parent is waiting for a later history write outside the recent cache', async () => {
+		const { store, data } = memoryKeys()
+		const save = store.set
+		let resume!: () => void
+		const paused = new Promise<void>(resolve => (resume = resolve))
+		store.set = async changes => {
+			await paused
+			return save(changes)
+		}
+
+		const secrets = new MessageSecretStore(store, () => ME_ID, silent)
+		const poll = pollMessage(b(vote.secret))
+		for (let i = 0; i < 500; i++) secrets.remember({ ...parentKey, id: `BEFORE${i}` }, poll)
+		secrets.remember(parentKey, poll)
+		for (let i = 0; i < 1024; i++) secrets.remember({ ...parentKey, id: `AFTER${i}` }, poll)
+		await settle()
+		try {
+			const result = await decryptMessageAddon(input(), deps({ getStoredParent: key => secrets.get(key) }))
+			expect(result).toMatchObject({ ok: true, kind: 'pollVote' })
+			expect(data['message-secret']).toBeUndefined()
+		} finally {
+			resume()
+			await secrets.flush()
+			secrets.close()
+		}
+
+		expect(Object.keys(data['message-secret'] ?? {})).toHaveLength(1525)
 	})
 
 	it('finds a secret stored under the LID/PN alternate of the sender', async () => {
