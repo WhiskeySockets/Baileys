@@ -56,6 +56,7 @@ const acquireFileLock = async (path: string): Promise<() => void> => {
  * `${type}-${id}.json`, so listing the shorter type must skip the longer one.
  */
 const TYPES_WITH_PREFIX_COLLISIONS: readonly (keyof SignalDataTypeMap)[] = ['sender-key', 'sender-key-memory']
+const CREDS_FILES = new Set(['creds.json', 'creds.json.tmp', 'creds.json.bak'])
 
 const fixFileName = (file?: string) => file?.replace(/\//g, '__')?.replace(/\\/g, '__')?.replace(/:/g, '-')
 
@@ -355,7 +356,7 @@ export const useMultiFileAuthState = async (
 					await Promise.all(
 						entries
 							.filter(
-								f => f !== 'creds.json' && (f.endsWith('.json') || f.endsWith('.json.tmp') || f.endsWith('.json.bak'))
+								f => !CREDS_FILES.has(f) && (f.endsWith('.json') || f.endsWith('.json.tmp') || f.endsWith('.json.bak'))
 							)
 							.map(f => unlinkIgnoreMissing(join(folder, f)))
 					)
