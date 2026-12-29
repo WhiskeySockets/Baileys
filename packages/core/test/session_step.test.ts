@@ -208,6 +208,32 @@ describe("leaves to the full operation", () => {
     }
     expect(wasmMemory()).toBe(before);
   });
+
+  it("accepts cross-realm Uint8Array/Buffer and rejects non-Uint8Array views", async () => {
+    const vm = await import("node:vm");
+    const keys = [root, base64(aliceRatchet), base64(publicKey(aliceRatchet)), chain, base64(publicKey(bobRatchet)), other];
+    const expected = advanceSession(true, alice, bob, keys, [0, 7, 3], [], plaintext)![0];
+    const crossRealm = (bytes: Uint8Array) => {
+      const copy = vm.runInNewContext(`new Uint8Array(${bytes.length})`) as Uint8Array;
+      copy.set(bytes);
+      return copy;
+    };
+    expect(advanceSession(true, crossRealm(alice), crossRealm(bob), keys, [0, 7, 3], [], crossRealm(plaintext))![0]).toEqual(expected);
+
+    const args = [true, alice, bob, keys, [0, 7, 3], [], plaintext];
+    const call = (list: unknown[]) => advanceSession(...(list as Parameters<typeof advanceSession>));
+    for (const at of [1, 2, 6]) {
+      const raw = args[at] as Uint8Array;
+      for (const bad of [
+        new Int8Array(raw.buffer, raw.byteOffset, raw.byteLength),
+        new Uint8ClampedArray(raw.buffer, raw.byteOffset, raw.byteLength),
+        new Float32Array(new ArrayBuffer(36)),
+        new DataView(raw.buffer, raw.byteOffset, raw.byteLength),
+      ]) {
+        expect(call(args.map((arg, i) => (i === at ? bad : arg)))).toBeUndefined();
+      }
+    }
+  });
 });
 
 it("restores the WASM stack if the binding traps", () => {

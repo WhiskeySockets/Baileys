@@ -118,7 +118,7 @@ const toWrites = (id: string, changes: SignalChanges, options: SignalOptions): S
 	return writes
 }
 
-type Stepped = { output: Uint8Array }
+type Stepped = { output: Uint8Array; pkmsg?: true }
 
 /**
  * The shared lock → snapshot → core → commit sequence. `run` may throw core
@@ -242,7 +242,7 @@ export const encrypt = async (
 		(snapshot, handle) => encryptWithSnapshot(snapshot, handle, plaintext),
 		{ payload: plaintext }
 	)
-	if ('output' in result) return { type: 'msg', ciphertext: view(result.output) }
+	if ('output' in result) return { type: result.pkmsg ? 'pkmsg' : 'msg', ciphertext: view(result.output) }
 	return { type: result.messageType === 3 ? 'pkmsg' : 'msg', ciphertext: view(result.ciphertext) }
 }
 

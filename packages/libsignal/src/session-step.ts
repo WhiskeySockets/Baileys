@@ -23,14 +23,48 @@ const { advanceSession } = core as { advanceSession?: AdvanceSession }
 const MAX_RECEIVER_CHAINS = 5
 const MAX_ARCHIVES = 40
 const LAST_COUNTER = 0xffff_fffd
+const MAX_SIGNED_KEY_ID = 0x7fff_ffff
 // The core keeps this many in a chain without a limit of its own in the row.
 const MAX_SKIPPED_KEYS = 2000
 
+// Characters of the base64 that the core writes. A table is faster here than a regex:
+// bit 1 = valid base64 char ([A-Za-z0-9+/]), bit 2 = valid 2nd char of 33-byte 0x05 public key ([Q-Za-f]),
+// bit 4 = valid 43rd char of 32-byte padded base64 ([AEIMQUYcgkosw048]).
+const B64 = new Uint8Array(128)
+for (let c = 65; c <= 90; c++) B64[c] = 1
+for (let c = 97; c <= 122; c++) B64[c] = 1
+for (let c = 48; c <= 57; c++) B64[c] = 1
+B64[43] = 1
+B64[47] = 1
+for (let c = 81; c <= 90; c++) B64[c]! |= 2
+for (let c = 97; c <= 102; c++) B64[c]! |= 2
+for (const ch of 'AEIMQUYcgkosw048') B64[ch.charCodeAt(0)]! |= 4
+
 /** Base64 as the core writes it. Other spellings are left to the codec. */
-const isPublicKey = (value: unknown): value is string =>
-	typeof value === 'string' && /^B[Q-Za-f][A-Za-z0-9+/]{42}$/.test(value)
-const isSecret = (value: unknown): value is string =>
-	typeof value === 'string' && /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/.test(value)
+const isPublicKey = (value: unknown): value is string => {
+	if (typeof value !== 'string' || value.length !== 44 || value.charCodeAt(0) !== 66) return false
+	const c1 = value.charCodeAt(1)
+	if (c1 >= 128 || !(B64[c1]! & 2)) return false
+	for (let i = 2; i < 44; i++) {
+		const c = value.charCodeAt(i)
+		if (c >= 128 || !(B64[c]! & 1)) return false
+	}
+
+	return true
+}
+
+const isSecret = (value: unknown): value is string => {
+	if (typeof value !== 'string' || value.length !== 44 || value.charCodeAt(43) !== 61) return false
+	const c42 = value.charCodeAt(42)
+	if (c42 >= 128 || !(B64[c42]! & 4)) return false
+	for (let i = 0; i < 42; i++) {
+		const c = value.charCodeAt(i)
+		if (c >= 128 || !(B64[c]! & 1)) return false
+	}
+
+	return true
+}
+
 const isCount = (value: unknown, from = 0): value is number =>
 	typeof value === 'number' && Number.isInteger(value) && value >= from && value <= LAST_COUNTER
 
@@ -77,7 +111,9 @@ const isChain = (chain: LegacyChainJson | undefined, role: number) =>
 	(role === 1 ? has(chain.messageKeys, []) : isSkipped(chain.messageKeys, chain.chainKey.counter + 1))
 
 const isPending = (pending: LegacyEntryJson['pendingPreKey'], id: string) =>
-	(has(pending, PENDING) || (has(pending, PENDING_ONE_TIME) && isCount(pending.preKeyId))) &&
+	(has(pending, PENDING) ||
+		// Without a one-time key the codec leaves the field undefined, until the row was saved as JSON.
+		(has(pending, PENDING_ONE_TIME) && (pending.preKeyId === undefined || isCount(pending.preKeyId)))) &&
 	pending.baseKey === id &&
 	isCount(pending.signedKeyId)
 
@@ -115,9 +151,15 @@ const isPlain = (id: string, entry: LegacyEntryJson | undefined, rank: number): 
 	)
 }
 
-type Entry = Required<Omit<LegacyEntryJson, 'pendingPreKey'>> & Pick<LegacyEntryJson, 'pendingPreKey'> & {
+type Entry = Required<Omit<LegacyEntryJson, 'pendingPreKey'>> & {
+	pendingPreKey?: { preKeyId?: number; signedKeyId: number; baseKey: string }
 	indexInfo: Required<Info>
-	currentRatchet: { ephemeralKeyPair: { pubKey: string; privKey: string }; previousCounter: number; rootKey: string }
+	currentRatchet: {
+		ephemeralKeyPair: { pubKey: string; privKey: string }
+		lastRemoteEphemeralKey: string
+		previousCounter: number
+		rootKey: string
+	}
 	_chains: Record<string, LegacyChainJson & { chainKey: { counter: number; key: string } }>
 }
 
@@ -136,6 +178,10 @@ const promote = (sessions: NonNullable<LegacySessionRecord['_sessions']>, ranked
 	}
 }
 
+const isUint8Bytes = (value: unknown): value is Uint8Array =>
+	value instanceof Uint8Array ||
+	(ArrayBuffer.isView(value) && Object.prototype.toString.call(value) === '[object Uint8Array]')
+
 /**
  * Runs only on the exact row shape the codec writes. Undefined leaves the
  * original row to the full operation. No candidate changes that row.
@@ -146,39 +192,140 @@ export function stepSession(
 	peerIdentity: Uint8Array | null | undefined,
 	sending: boolean,
 	payload: Uint8Array
-): { output: Uint8Array; row: LegacySessionRecord } | undefined {
-	// The snapshot reader also accepts byte arrays and raw identity buffers.
-	if (!advanceSession || !ArrayBuffer.isView(peerIdentity) || !ArrayBuffer.isView(payload)) return
+): { output: Uint8Array; row: LegacySessionRecord; pkmsg?: true } | undefined {
+	// Accept only Uint8Array and Buffer (including cross-realm); leave other views/arrays to the snapshot path.
+	if (
+		!advanceSession ||
+		!isUint8Bytes(peerIdentity) ||
+		!isUint8Bytes(payload) ||
+		!isUint8Bytes(local.identityKeyPair.public) ||
+		!isUint8Bytes(local.identityKeyPair.private)
+	) {
+		return
+	}
 	if (!has(row, ROW) || row.version !== 'v1') return
 	if (!isCount(local.registrationId) || local.identityKeyPair.private?.length !== 32) return
-	const entries = Object.entries(row._sessions ?? {}) as [string, LegacyEntryJson | undefined][]
-	if (!entries.length || entries.length > MAX_ARCHIVES + 1) return
-	const ranked: Entry[] = []
-	for (const [id, entry] of entries) {
-		const closed = entry?.indexInfo?.closed
-		const rank = closed === -1 ? entries.length : (closed ?? 0)
-		if (ranked[rank] || rank > entries.length || !isPlain(id, entry, rank)) return
-		ranked[rank] = entry
+	const sessionMap = row._sessions as Record<string, LegacyEntryJson | undefined> | undefined
+	if (typeof sessionMap !== 'object' || sessionMap === null || Array.isArray(sessionMap)) return
+
+	let count = 0
+	let singleId: string | undefined
+	let singleEntry: LegacyEntryJson | undefined
+	for (const id in sessionMap) {
+		if (!Object.hasOwn(sessionMap, id)) continue
+		const entry = sessionMap[id]
+		if (++count > MAX_ARCHIVES + 1) return
+		if (!sending && entry?.indexInfo?.closed === -1 && entry.pendingPreKey) return
+		singleId = id
+		singleEntry = entry
 	}
 
-	const open = ranked[entries.length]
-	if (!open || open.indexInfo.closed !== -1 || open.pendingPreKey) return
+	if (count === 0) return
+
+	let ranked: Entry[] | undefined
+	let open: Entry
+	if (count === 1) {
+		if (singleEntry?.indexInfo?.closed !== -1 || !isPlain(singleId!, singleEntry, 1)) return
+		open = singleEntry
+	} else {
+		ranked = []
+		for (const id in sessionMap) {
+			if (!Object.hasOwn(sessionMap, id)) continue
+			const entry = sessionMap[id]
+			const closed = entry?.indexInfo?.closed
+			const rank = closed === -1 ? count : (closed ?? 0)
+			if (ranked[rank] || rank > count || !isPlain(id, entry, rank)) return
+			ranked[rank] = entry
+		}
+
+		const top = ranked[count]
+		if (!top || top.indexInfo.closed !== -1) return
+		open = top
+	}
+
 	const identity = Buffer.from(peerIdentity.buffer, peerIdentity.byteOffset, peerIdentity.byteLength).toString('base64')
+	if (sending) {
+		const { registrationId, currentRatchet: ratchet, indexInfo, _chains: chains, pendingPreKey } = open
+		if (identity !== indexInfo.remoteIdentityKey) return
+		if (pendingPreKey && pendingPreKey.signedKeyId > MAX_SIGNED_KEY_ID) return
+		const ours = ratchet.ephemeralKeyPair.pubKey
+		const ourChain = chains[ours]!
+		const theirs = ratchet.lastRemoteEphemeralKey
+		const theirChain = chains[theirs]!
+		const keys = [
+			ratchet.rootKey,
+			ratchet.ephemeralKeyPair.privKey,
+			ours,
+			ourChain.chainKey.key,
+			theirs,
+			theirChain.chainKey.key
+		]
+		const counters = [ratchet.previousCounter, ourChain.chainKey.counter + 1, theirChain.chainKey.counter + 1]
+		if (pendingPreKey) {
+			keys.push(pendingPreKey.baseKey)
+			counters.push(local.registrationId, pendingPreKey.signedKeyId, pendingPreKey.preKeyId ?? -1)
+		}
+
+		let result: ReturnType<AdvanceSession>
+		try {
+			result = advanceSession(true, local.identityKeyPair.public, peerIdentity, keys, counters, [], payload)
+		} catch {
+			return
+		}
+
+		if (!result || result.length === 1) return
+		const [output, nextKeys, [previousCounter, ourIndex]] = result
+		const [rootKey, privKey, pubKey, ourKey] = nextKeys
+		const next: Record<string, LegacyChainJson> = {
+			...chains,
+			[pubKey]: { chainKey: { counter: ourIndex - 1, key: ourKey }, chainType: 1, messageKeys: {} }
+		}
+		const updated: LegacyEntryJson = pendingPreKey
+			? {
+					registrationId,
+					currentRatchet: {
+						ephemeralKeyPair: { pubKey, privKey },
+						lastRemoteEphemeralKey: ratchet.lastRemoteEphemeralKey,
+						previousCounter,
+						rootKey
+					},
+					indexInfo,
+					_chains: next,
+					pendingPreKey
+				}
+			: {
+					registrationId,
+					currentRatchet: {
+						ephemeralKeyPair: { pubKey, privKey },
+						lastRemoteEphemeralKey: ratchet.lastRemoteEphemeralKey,
+						previousCounter,
+						rootKey
+					},
+					indexInfo,
+					_chains: next
+				}
+		const sessions = count === 1 ? { [indexInfo.baseKey]: updated } : { ...sessionMap, [indexInfo.baseKey]: updated }
+		return pendingPreKey
+			? { output, row: { _sessions: sessions, version: 'v1' }, pkmsg: true }
+			: { output, row: { _sessions: sessions, version: 'v1' } }
+	}
+
+	if (open.pendingPreKey) return
 	let hint: string | undefined
 	let failure: string | undefined
-	for (let rank = entries.length; rank > 0; rank--) {
-		const session = ranked[rank]!
+	for (let rank = count; rank > 0; rank--) {
+		const session = ranked ? ranked[rank]! : open
 		const { registrationId, currentRatchet: ratchet, indexInfo, _chains: chains } = session
 		if (identity !== indexInfo.remoteIdentityKey || session.pendingPreKey) return
 		const names = Object.keys(chains)
 		const ours = names[0]!
-		if (!sending && names.length > 2) hint ??= ratchetHint(payload)
+		if (names.length > 2) hint ??= ratchetHint(payload)
 		const theirs = hint && names.indexOf(hint, 1) !== -1 ? hint : names[names.length - 1]!
 		const receiving = chains[theirs]!
 		let result: ReturnType<AdvanceSession>
 		try {
 			result = advanceSession(
-				sending,
+				false,
 				local.identityKeyPair.public,
 				peerIdentity,
 				[
@@ -190,9 +337,9 @@ export function stepSession(
 					receiving.chainKey.key
 				],
 				[ratchet.previousCounter, chains[ours]!.chainKey.counter + 1, receiving.chainKey.counter + 1],
-				sending || names.length === 2 ? [] : names.filter((name, i) => i && name !== theirs),
+				names.length === 2 ? [] : names.filter((name, i) => i && name !== theirs),
 				payload,
-				sending ? undefined : receiving.messageKeys
+				receiving.messageKeys
 			)
 		} catch {
 			return
@@ -226,14 +373,14 @@ export function stepSession(
 		for (let i = start; i < names.length; i++) next[names[i]!] = chains[names[i]!]!
 		next[remote] = { chainKey: { counter: theirIndex - 1, key: theirKey }, chainType: 2, messageKeys }
 		const lastRemoteEphemeralKey = changed ? remote : ratchet.lastRemoteEphemeralKey
-		const sessions = { ...row._sessions }
-		if (rank !== entries.length) promote(sessions, ranked, rank)
 		const updated: LegacyEntryJson = {
 			registrationId,
 			currentRatchet: { ephemeralKeyPair: { pubKey, privKey }, lastRemoteEphemeralKey, previousCounter, rootKey },
-			indexInfo: rank === entries.length ? indexInfo : { ...indexInfo, closed: -1, used: entries.length },
+			indexInfo: rank === count ? indexInfo : { ...indexInfo, closed: -1, used: count },
 			_chains: next
 		}
+		const sessions = count === 1 ? { [indexInfo.baseKey]: updated } : { ...sessionMap }
+		if (ranked && rank !== count) promote(sessions, ranked, rank)
 		sessions[indexInfo.baseKey] = updated
 		return { output, row: { _sessions: sessions, version: 'v1' } }
 	}

@@ -326,6 +326,146 @@ describe('the next message of an open session', () => {
 		expect(JSON.stringify(rowOf(bob, a))).toBe(received)
 		expect(await decrypt(bob.store(), a, message)).toEqual(text('m'))
 	})
+
+	it('steps newly injected pendingPreKey sessions identically to the snapshot path', async () => {
+		for (const withOneTime of [true, false]) {
+			const alice = new Party('alice')
+			const bob = new Party('bob')
+			const bundle = withOneTime ? bob.bundle() : { ...bob.bundle(), preKey: undefined }
+			await processPreKeyBundle(alice.store(), b, bundle)
+
+			const before = structuredClone(rowOf(alice, b))
+			const stepped = step(alice, b, true, text('first-pkmsg'), before)
+			expect(stepped).toBeDefined()
+			expect(stepped!.pkmsg).toBe(true)
+
+			// Compare byte-for-byte against encryptWithSnapshot on the exact same initial state
+			const id = addressToString(b)
+			const local = await alice.store().getLocalIdentity()
+			const peerIdentity = await alice.store().loadIdentity(id)
+			const snap = await withCoreAddress(b, handle =>
+				core.encryptWithSnapshot(
+					{
+						identity: { public: local.identityKeyPair.public, private: local.identityKeyPair.private },
+						registrationId: local.registrationId,
+						projectLegacySession: true,
+						peerIdentity: peerIdentity ?? undefined,
+						legacySession: { record: toTypedRecord(structuredClone(before)) }
+					},
+					handle,
+					text('first-pkmsg')
+				)
+			)
+			expect(snap.messageType).toBe(3)
+			expect(Buffer.from(stepped!.output)).toEqual(Buffer.from(snap.ciphertext))
+			expect(JSON.stringify(stepped!.row)).toBe(JSON.stringify(toStoredSession(snap.changes.legacySession!)))
+
+			const msg1 = await encrypt(alice.store(), b, text('first-pkmsg'))
+			expect(msg1.type).toBe('pkmsg')
+			expect(Buffer.from(msg1.ciphertext)).toEqual(Buffer.from(stepped!.output))
+			expect(JSON.stringify(rowOf(alice, b))).toBe(JSON.stringify(stepped!.row))
+
+			const msg2 = await encrypt(alice.store(), b, text('second-pkmsg'))
+			expect(msg2.type).toBe('pkmsg')
+			expect(await decrypt(bob.store(), a, msg1)).toEqual(text('first-pkmsg'))
+			expect(await decrypt(bob.store(), a, msg2)).toEqual(text('second-pkmsg'))
+		}
+	})
+
+	it('steps an unanswered session without a one-time pre-key, straight from the codec and after JSON', async () => {
+		const alice = new Party('alice')
+		const bob = new Party('bob')
+		await processPreKeyBundle(alice.store(), b, { ...bob.bundle(), preKey: undefined })
+		const saved = rowOf(alice, b)
+		const row = structuredClone(saved)
+		const [entry] = entriesOf(row)
+		// a store that keeps objects still has the field that the codec left undefined
+		entry!.pendingPreKey = { preKeyId: undefined, ...entry!.pendingPreKey }
+		expect(JSON.stringify(row)).toBe(JSON.stringify(saved))
+		const fresh = step(alice, b, true, text('m'), row)
+		const again = step(alice, b, true, text('m'), saved)
+		expect(fresh?.pkmsg).toBe(true)
+		expect(fresh!.output).toEqual(again!.output)
+		expect(JSON.stringify(fresh!.row)).toBe(JSON.stringify(again!.row))
+	})
+
+	it('leaves an unanswered session without a receiving chain to the full operation', async () => {
+		const alice = new Party('alice')
+		const bob = new Party('bob')
+		await processPreKeyBundle(alice.store(), b, bob.bundle())
+		const row = structuredClone(rowOf(alice, b))
+		const [entry] = entriesOf(row)
+		// The core stores another key for it, so a step would keep the wrong one.
+		delete entry!._chains![entry!.currentRatchet!.lastRemoteEphemeralKey!]
+		expect(Object.keys(entry!._chains!)).toHaveLength(1)
+		expect(step(alice, b, true, text('m'), row)).toBeUndefined()
+	})
+
+	it('accepts cross-realm Uint8Array/Buffer and leaves non-Uint8Array views to the full operation', async () => {
+		const vm = await import('node:vm')
+		const { alice, bob } = await pair()
+		const row = rowOf(alice, b)
+		const peer = alice.identities.get(addressToString(b))!
+		const local = await alice.store().getLocalIdentity()
+		const crossRealm = (bytes: Uint8Array) => {
+			const copy = vm.runInNewContext(`new Uint8Array(${bytes.length})`) as Uint8Array
+			copy.set(bytes)
+			return copy
+		}
+
+		// Cross-realm Uint8Array works on the short path and matches the normal path
+		const normal = stepSession(row, local, peer, true, text('cross'))
+		const fromRealm = stepSession(
+			row,
+			{
+				registrationId: local.registrationId,
+				identityKeyPair: {
+					public: crossRealm(local.identityKeyPair.public),
+					private: crossRealm(local.identityKeyPair.private)
+				}
+			},
+			crossRealm(peer),
+			true,
+			crossRealm(text('cross'))
+		)
+		expect(fromRealm).toBeDefined()
+		expect(Buffer.from(fromRealm!.output)).toEqual(Buffer.from(normal!.output))
+		expect(JSON.stringify(fromRealm!.row)).toBe(JSON.stringify(normal!.row))
+
+		// Non-Uint8Array views must bail out of stepSession (undefined) so the snapshot path decides results/errors
+		const int8Peer = new Int8Array(peer.buffer, peer.byteOffset, peer.byteLength)
+		const clampedPeer = new Uint8ClampedArray(peer.buffer, peer.byteOffset, peer.byteLength)
+		const floatPub = new Float32Array(new ArrayBuffer(36))
+		const dataViewPayload = new DataView(text('m').buffer)
+		expect(stepSession(row, local, int8Peer as unknown as Uint8Array, true, text('m'))).toBeUndefined()
+		expect(stepSession(row, local, clampedPeer as unknown as Uint8Array, true, text('m'))).toBeUndefined()
+		expect(
+			stepSession(
+				row,
+				{
+					registrationId: local.registrationId,
+					identityKeyPair: { public: floatPub as unknown as Uint8Array, private: local.identityKeyPair.private }
+				},
+				peer,
+				true,
+				text('m')
+			)
+		).toBeUndefined()
+		expect(stepSession(row, local, peer, true, dataViewPayload as unknown as Uint8Array)).toBeUndefined()
+
+		// Verify end-to-end encrypt() with Float32Array public identity rejects via full path just like master
+		const badStore: SignalStore = {
+			...alice.store(),
+			getLocalIdentity: async () => ({
+				registrationId: local.registrationId,
+				identityKeyPair: { public: floatPub as unknown as Uint8Array, private: local.identityKeyPair.private }
+			})
+		}
+		await expect(encrypt(badStore, b, text('m'))).rejects.toThrow()
+		// Bob still decrypts a valid message after the rejected attempt
+		const ok = await encrypt(alice.store(), b, text('still-good'))
+		expect(await decrypt(bob.store(), a, ok)).toEqual(text('still-good'))
+	})
 })
 
 const lastRemote = (party: Party, peer: SignalAddress) =>
