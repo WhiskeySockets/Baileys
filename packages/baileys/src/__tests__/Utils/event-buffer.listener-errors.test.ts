@@ -1,7 +1,7 @@
 import { jest } from '@jest/globals'
 import { EventEmitter } from 'events'
 import P from 'pino'
-import type { BaileysEventMap } from '../../Types'
+import { type BaileysEventMap, WAMessageStatus } from '../../Types'
 import { makeEventBuffer } from '../../Utils/event-buffer'
 
 const CHAT = '1@s.whatsapp.net'
@@ -31,6 +31,28 @@ const fail = (error: Error) => () => {
 
 describe('a listener that throws', () => {
 	const error = new Error('first')
+
+	it('delivers a full burst with its statuses in order when a chat listener fails', () => {
+		const { ev, seen, listen } = setup()
+		const ids = Array.from({ length: 500 }, (_, i) => `M${i}`)
+		const statuses: unknown[] = []
+		const status = WAMessageStatus.DELIVERY_ACK
+		ev.on('chats.update', fail(error))
+		listen()
+		ev.on('messages.upsert', ({ messages }) => statuses.push(...messages.map(message => message.status)))
+		ev.buffer()
+		for (const id of ids) {
+			ev.emit('messages.upsert', upsert(id))
+			ev.emit('messages.update', [{ key: { remoteJid: CHAT, id }, update: { status } }])
+			ev.emit('chats.update', [{ id: CHAT, unreadCount: 1 }])
+		}
+
+		expect(() => ev.flush()).toThrow(error)
+		ev.flush()
+		expect(seen).toEqual([`notify ${ids.join(',')}`])
+		expect(statuses).toEqual(ids.map(() => status))
+		ev.destroy()
+	})
 
 	it('stops neither the messages in the same flush nor the events after them', () => {
 		const { ev, logged, seen, listen } = setup()
@@ -137,6 +159,32 @@ describe('a listener that throws', () => {
 })
 
 describe('listeners', () => {
+	it('keeps changes on the recovered message when a listener flushes the same id again', () => {
+		const { ev } = setup()
+		const first = upsert('A')
+		const next = upsert('A')
+		const received: BaileysEventMap['messages.upsert']['messages'] = []
+		ev.on('messages.upsert', ({ messages, requestId }) => {
+			received.push(...messages)
+			if (!requestId) return
+			ev.flush()
+			ev.buffer()
+			ev.emit('messages.upsert', next)
+			ev.flush()
+		})
+
+		ev.buffer()
+		ev.emit('messages.upsert', upsert('A'))
+		ev.emit('messages.update', [{ key: { remoteJid: CHAT, id: 'A' }, update: { starred: true } }])
+		ev.emit('messages.upsert', { ...first, requestId: 'request' })
+		expect(received).toHaveLength(2)
+		expect(received[0]).toBe(first.messages[0])
+		expect(received[0]?.starred).toBe(true)
+		expect(received[1]).toBe(next.messages[0])
+		expect(received[1]?.starred).toBeUndefined()
+		ev.destroy()
+	})
+
 	it('can flush, and each event still comes once and in order', () => {
 		const { ev, seen, listen } = setup()
 		ev.on('chats.update', () => {
