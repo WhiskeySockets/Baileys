@@ -41,12 +41,38 @@ type SavedPairs = {
 	byLid: Map<string, string>
 	/** the transaction whose end the pairs wait for */
 	staged?: MappingTransaction
+	/** at least one pair in this save was superseded by an overlapping save */
+	hasSuperseded?: boolean
 }
 
 const sharesUser = (a: ReadonlyMap<string, unknown>, b: ReadonlyMap<string, unknown>) => {
-	const [few, many] = a.size < b.size ? [a, b] : [b, a]
-	for (const user of few.keys()) if (many.has(user)) return true
+	if (a.size < b.size) {
+		for (const user of a.keys()) if (b.has(user)) return true
+	} else {
+		for (const user of b.keys()) if (a.has(user)) return true
+	}
+
 	return false
+}
+
+const hasSavedUser = (saves: Iterable<SavedPairs>, pnUser: string, lidUser: string) => {
+	for (const { byPn, byLid } of saves) if (byPn.has(pnUser) || byLid.has(lidUser)) return true
+	return false
+}
+
+const hasOverlappingSave = (saves: SavedPairs[], byPn: Map<string, Pair>, byLid: Map<string, string>) => {
+	for (const other of saves) if (sharesUser(other.byPn, byPn) || sharesUser(other.byLid, byLid)) return true
+	return false
+}
+
+const overlapsSaves = (
+	saves: SavedPairs[],
+	only: Pair | undefined,
+	byPn: Map<string, Pair>,
+	byLid: Map<string, string>
+) => {
+	if (!saves.length) return false
+	return only ? hasSavedUser(saves, only.pnUser, only.lidUser) : hasOverlappingSave(saves, byPn, byLid)
 }
 
 export class LIDMappingStore {
@@ -69,6 +95,8 @@ export class LIDMappingStore {
 	private readonly stagedPairs = new WeakMap<MappingTransaction, SavedPairs>()
 	/** for each read that is still in use: the saves that may have changed the store since it began */
 	private readonly reads = new Set<SavedPairs[]>()
+	/** true once any save has failed and left a `failed:` marker in `mappingCache` */
+	private hasFailed = false
 
 	constructor(
 		keys: SignalKeyStoreWithTransaction,
@@ -84,22 +112,25 @@ export class LIDMappingStore {
 
 	/** Call it before reading, and `reads.delete` when what was read isn't needed any more. */
 	private startRead() {
-		const savesSince = [...this.saving]
+		const savesSince = this.saving.size ? [...this.saving] : []
 		this.reads.add(savesSince)
 		return savesSince
 	}
 
 	/** Reads rows, and remembers the pairs in them that no save has changed in the meantime. */
-	private async readPairs(ids: string[], toPair: (id: string, value: string) => { pnUser: string; lidUser: string }) {
+	private async readPairs(ids: string[], reverse: boolean) {
 		const savesSince = this.startRead()
 		try {
 			const stored = await this.keys.get('lid-mapping', ids)
+			const hasOverlap = savesSince.length > 0
 			for (const id of ids) {
 				const value = stored[id]
 				if (!value || typeof value !== 'string') continue
-				const { pnUser, lidUser } = toPair(id, value)
-				if (savesSince.some(({ byPn, byLid }) => byPn.has(pnUser) || byLid.has(lidUser))) continue
-				this.cachePair(pnUser, lidUser)
+				const pnUser = reverse ? value : id
+				const lidUser = reverse ? id.slice(0, -'_reverse'.length) : value
+				if (hasOverlap && hasSavedUser(savesSince, pnUser, lidUser)) continue
+				this.mappingCache.set(`pn:${pnUser}`, lidUser)
+				this.mappingCache.set(`lid:${lidUser}`, pnUser)
 			}
 
 			return stored
@@ -108,20 +139,32 @@ export class LIDMappingStore {
 		}
 	}
 
-	/** Drops entries together with the other direction, as half a pair would stay when the contact changes later. */
-	private uncache(...keys: string[]) {
-		for (const key of keys) {
-			const other = this.mappingCache.get(key)
-			this.mappingCache.del(key)
-			if (other) this.mappingCache.del(key.startsWith('pn:') ? `lid:${other}` : `pn:${other}`)
-		}
+	/** Drops an entry together with the other direction, as half a pair would stay when the contact changes later. */
+	private uncacheKey(key: string) {
+		const other = this.mappingCache.get(key)
+		if (other === undefined) return
+		this.mappingCache.del(key)
+		if (other) this.mappingCache.del(key.startsWith('pn:') ? `lid:${other}` : `pn:${other}`)
+	}
+
+	private uncachePair(pnUser: string, lidUser: string) {
+		if (!this.mappingCache.size) return
+		this.uncacheKey(`pn:${pnUser}`)
+		this.uncacheKey(`lid:${lidUser}`)
 	}
 
 	private cachePair(pnUser: string, lidUser: string) {
-		if (this.mappingCache.get(`pn:${pnUser}`) !== lidUser) this.uncache(`pn:${pnUser}`)
-		if (this.mappingCache.get(`lid:${lidUser}`) !== pnUser) this.uncache(`lid:${lidUser}`)
-		this.mappingCache.set(`pn:${pnUser}`, lidUser)
-		this.mappingCache.set(`lid:${lidUser}`, pnUser)
+		const pnKey = `pn:${pnUser}`
+		const lidKey = `lid:${lidUser}`
+		if (this.mappingCache.size) {
+			const oldLid = this.mappingCache.get(pnKey)
+			if (oldLid && oldLid !== lidUser) this.mappingCache.del(`lid:${oldLid}`)
+			const oldPn = this.mappingCache.get(lidKey)
+			if (oldPn && oldPn !== pnUser) this.mappingCache.del(`pn:${oldPn}`)
+		}
+
+		this.mappingCache.set(pnKey, lidUser)
+		this.mappingCache.set(lidKey, pnUser)
 	}
 
 	private startSave(pairs: SavedPairs, ownRead: SavedPairs[]) {
@@ -183,7 +226,7 @@ export class LIDMappingStore {
 			if (this.mappingCache.size) {
 				const lid = this.mappingCache.get(`pn:${pnUser}`)
 				const pn = this.mappingCache.get(`lid:${lidUser}`)
-				const failed = this.mappingCache.get(`failed:${pnUser}`)
+				const failed = this.hasFailed ? this.mappingCache.get(`failed:${pnUser}`) : undefined
 				const isStaged = staged && (pnUser in staged || `${lidUser}_reverse` in staged)
 				if (!isStaged && lid === lidUser && pn === pnUser && failed !== lidUser) continue
 				if (lid || pn || failed) insert = undefined
@@ -194,13 +237,9 @@ export class LIDMappingStore {
 		}
 
 		if (!pending.length) return
+		const only = pending.length === 1 ? pending[0] : undefined
 		const saved: SavedPairs = { byPn, byLid }
 		const savesSince = this.startRead()
-		const isOutdated = () => savesSince.some(other => sharesUser(other.byPn, byPn) || sharesUser(other.byLid, byLid))
-		const isSaving = ({ pnUser, lidUser }: Pair) => {
-			for (const other of this.saving) if (other.byPn.has(pnUser) || other.byLid.has(lidUser)) return true
-			return false
-		}
 
 		let writes: Pair[] = []
 		let known: Set<string> | undefined
@@ -215,7 +254,7 @@ export class LIDMappingStore {
 				if (!known) this.saving.delete(saved)
 			}
 
-			const cacheEvictions = new Set<string>()
+			let cacheEvictions: Set<string> | undefined
 			if (known) {
 				writes = pending
 			} else {
@@ -226,48 +265,58 @@ export class LIDMappingStore {
 				if (sealedTransaction(this.keys)) return
 				// A session move immediately saves its pair. Re-read in that rare case
 				// so remaps and failed saves are resolved against the committed state.
-				const toMove = options?.moveSessions ? newPairs(pending, stored) : []
-				if (toMove.length && (await options!.moveSessions!(toMove))) {
+				const toMove = options?.moveSessions ? newPairs(pending, stored) : undefined
+				if (toMove?.length && (await options!.moveSessions!(toMove))) {
 					return await this.storeLIDPNMappings(pairs, { ...options, moveSessions: undefined })
 				}
 
-				if (toMove.length && sealedTransaction(this.keys)) return
+				if (toMove?.length && sealedTransaction(this.keys)) return
 
 				// Stale key to the value it must still hold for deletion to be safe.
-				const deletions = new Map<string, string>()
+				let deletions: Map<string, string> | undefined
 				const compare = () => {
 					writes = []
-					deletions.clear()
+					deletions?.clear()
+					const hasCache = this.mappingCache.size > 0
 					for (const pair of pending) {
 						const { pnUser, lidUser } = pair
 						const savedLid = stored[pnUser]
 						const savedPn = stored[`${lidUser}_reverse`]
-						const cachedLid = this.mappingCache.get(`pn:${pnUser}`)
-						const cachedPn = this.mappingCache.get(`lid:${lidUser}`)
+						const cachedLid = hasCache ? this.mappingCache.get(`pn:${pnUser}`) : undefined
+						const cachedPn = hasCache ? this.mappingCache.get(`lid:${lidUser}`) : undefined
 
 						// A failed write may have left the cache and store pointing to different users.
 						let stale = false
-						for (const old of [cachedLid, savedLid]) {
-							if (old && old !== lidUser) {
-								deletions.set(`${old}_reverse`, pnUser)
-								cacheEvictions.add(`lid:${old}`)
-								stale = true
-							}
+						if (cachedLid && cachedLid !== lidUser) {
+							;(deletions ??= new Map()).set(`${cachedLid}_reverse`, pnUser)
+							;(cacheEvictions ??= new Set()).add(`lid:${cachedLid}`)
+							stale = true
 						}
 
-						for (const old of [cachedPn, savedPn]) {
-							if (old && old !== pnUser) {
-								deletions.set(old, lidUser)
-								cacheEvictions.add(`pn:${old}`)
-								stale = true
-							}
+						if (savedLid && savedLid !== lidUser) {
+							;(deletions ??= new Map()).set(`${savedLid}_reverse`, pnUser)
+							;(cacheEvictions ??= new Set()).add(`lid:${savedLid}`)
+							stale = true
+						}
+
+						if (cachedPn && cachedPn !== pnUser) {
+							;(deletions ??= new Map()).set(cachedPn, lidUser)
+							;(cacheEvictions ??= new Set()).add(`pn:${cachedPn}`)
+							stale = true
+						}
+
+						if (savedPn && savedPn !== pnUser) {
+							;(deletions ??= new Map()).set(savedPn, lidUser)
+							;(cacheEvictions ??= new Set()).add(`pn:${savedPn}`)
+							stale = true
 						}
 
 						// A crash can leave only one direction in stores that save record by record, so both must be there.
 						const isSaved = savedLid === lidUser && savedPn === pnUser
-						if (!stale && isSaved && this.mappingCache.get(`failed:${pnUser}`) !== lidUser) {
-							if (!inTransaction && !isSaving(pair)) {
-								this.cachePair(pnUser, lidUser)
+						if (!stale && isSaved && (!this.hasFailed || this.mappingCache.get(`failed:${pnUser}`) !== lidUser)) {
+							if (!inTransaction && !(this.saving.size && hasSavedUser(this.saving, pnUser, lidUser))) {
+								this.mappingCache.set(`pn:${pnUser}`, lidUser)
+								this.mappingCache.set(`lid:${lidUser}`, pnUser)
 							}
 
 							continue
@@ -278,7 +327,7 @@ export class LIDMappingStore {
 				}
 
 				// Pairs that are saved already need no lock, so messages don't wait for each other here.
-				if (!isOutdated()) {
+				if (!overlapsSaves(savesSince, only, byPn, byLid)) {
 					compare()
 					if (!writes.length) return
 				}
@@ -286,7 +335,7 @@ export class LIDMappingStore {
 				try {
 					await this.keys.transaction(async () => {
 						// Only one save has this lock. If another one changed these contacts since the read, read them again.
-						if (isOutdated()) {
+						if (overlapsSaves(savesSince, only, byPn, byLid)) {
 							stored = await this.keys.get('lid-mapping', readKeys)
 							compare()
 							if (!writes.length) return
@@ -294,7 +343,7 @@ export class LIDMappingStore {
 
 						const batchData: Record<string, string | null> = {}
 						// Only remove a stale entry that still points back.
-						if (deletions.size > 0) {
+						if (deletions?.size) {
 							const verify = await this.keys.get('lid-mapping', [...deletions.keys()])
 							for (const [key, expected] of deletions) {
 								if (verify[key] === expected) batchData[key] = null
@@ -311,27 +360,34 @@ export class LIDMappingStore {
 						if (tx) {
 							// too late, the transaction no longer takes writes
 							if (tx.sealed) return
-							this.uncache(...cacheEvictions)
+							if (cacheEvictions) for (const key of cacheEvictions) this.uncacheKey(key)
 							this.publishAfter(tx, writes, savesSince, options?.emit)
 						} else this.startSave(saved, savesSince)
 
 						await this.keys.set({ 'lid-mapping': batchData })
 					}, 'lid-mapping')
 				} catch (err) {
+					this.hasFailed = true
 					for (const { pnUser, lidUser } of writes) this.mappingCache.set(`failed:${pnUser}`, lidUser)
 					throw err
 				}
 			}
 
-			this.uncache(...cacheEvictions)
+			if (cacheEvictions) {
+				if (overlapsSaves(savesSince, only, byPn, byLid) || tx) {
+					for (const key of cacheEvictions) this.uncacheKey(key)
+				} else {
+					for (const key of cacheEvictions) this.mappingCache.del(key)
+				}
+			}
+
 			if (tx) return
 		} finally {
 			this.saving.delete(saved)
 			this.reads.delete(savesSince)
 		}
 
-		for (const pair of writes) pair.emit = options?.emit
-		this.publish(writes, known)
+		this.publish(writes, known, saved.hasSuperseded, overlapsSaves(savesSince, only, byPn, byLid), options?.emit)
 	}
 
 	/** Registered before the write, as the transaction may end while the write returns. */
@@ -344,7 +400,7 @@ export class LIDMappingStore {
 
 		// The transaction can read its own rows. Other callers must still see the committed pair.
 		for (const pair of writes) {
-			this.uncache(`pn:${pair.pnUser}`, `lid:${pair.lidUser}`)
+			this.uncachePair(pair.pnUser, pair.lidUser)
 			pair.emit = emit
 			const previous = saved.byPn.get(pair.pnUser)
 			if (previous && saved.byLid.get(previous.lidUser) === pair.pnUser) saved.byLid.delete(previous.lidUser)
@@ -363,21 +419,42 @@ export class LIDMappingStore {
 		for (const id in rows) {
 			if (rows[id] !== null) continue
 			const lidUser = id.endsWith('_reverse') ? id.slice(0, -'_reverse'.length) : undefined
-			this.uncache(lidUser === undefined ? `pn:${id}` : `lid:${lidUser}`)
-			if (lidUser === undefined) this.supersede(id, undefined, false)
-			else this.supersede(undefined, lidUser, false)
+			this.uncacheKey(lidUser === undefined ? `pn:${id}` : `lid:${lidUser}`)
+			if (this.saving.size) {
+				if (lidUser === undefined) this.supersede(id, undefined, false)
+				else this.supersede(undefined, lidUser, false)
+			}
 		}
 
 		// Another save in this transaction may have replaced the pair again.
-		const final = [...saved.byPn.values()].filter(
-			({ pnUser, lidUser }) => rows[pnUser] === lidUser && rows[`${lidUser}_reverse`] === pnUser
-		)
-		if (committed) return this.publish(final)
+		const final: Pair[] = []
+		for (const pair of saved.byPn.values()) {
+			if (rows[pair.pnUser] === pair.lidUser && rows[`${pair.lidUser}_reverse`] === pair.pnUser) final.push(pair)
+		}
+
+		if (committed) return this.publish(final, undefined, saved.hasSuperseded, true)
+		this.hasFailed = true
 		for (const { pnUser, lidUser } of final) {
 			// Nobody knows what was saved.
-			this.uncache(`pn:${pnUser}`, `lid:${lidUser}`)
+			this.uncachePair(pnUser, lidUser)
 			this.mappingCache.set(`failed:${pnUser}`, lidUser)
 		}
+	}
+
+	private markSuperseded(
+		other: SavedPairs,
+		user: string | undefined,
+		pnUser: string | undefined,
+		lidUser: string | undefined,
+		isReported: boolean
+	) {
+		if (user === undefined) return
+		const pair = other.byPn.get(user)
+		if (!pair) return
+		other.hasSuperseded = true
+		if (pair.pnUser !== pnUser || pair.lidUser !== lidUser) pair.superseded = 'unreported'
+		else if (isReported) pair.superseded = 'reported'
+		else pair.superseded ??= 'unreported'
 	}
 
 	/** A store may finish an older write after acknowledging a newer one. */
@@ -385,45 +462,60 @@ export class LIDMappingStore {
 		for (const other of this.saving) {
 			// a transaction that has not started to commit will be the newer one
 			if (other.staged && !other.staged.sealed) continue
-			const otherPn = lidUser === undefined ? undefined : other.byLid.get(lidUser)
-			for (const user of [pnUser, otherPn]) {
-				const pair = user === undefined ? undefined : other.byPn.get(user)
-				if (!pair) continue
-				if (pair.pnUser !== pnUser || pair.lidUser !== lidUser) pair.superseded = 'unreported'
-				else if (isReported) pair.superseded = 'reported'
-				else pair.superseded ??= 'unreported'
+			this.markSuperseded(other, pnUser, pnUser, lidUser, isReported)
+			if (lidUser !== undefined) {
+				const otherPn = other.byLid.get(lidUser)
+				if (otherPn !== pnUser) this.markSuperseded(other, otherPn, pnUser, lidUser, isReported)
 			}
 		}
 	}
 
-	private publish(saved: Pair[], known?: Set<string>) {
-		const writes: Pair[] = []
-		const unsure: Pair[] = []
-		for (const pair of saved) {
-			if (!pair.superseded) {
-				writes.push(pair)
-				continue
+	private publish(saved: Pair[], known?: Set<string>, hasSuperseded?: boolean, hadOverlap = true, emit?: boolean) {
+		let writes: Pair[]
+		if (hasSuperseded) {
+			writes = []
+			const unsure: Pair[] = []
+			for (const pair of saved) {
+				if (!pair.superseded) {
+					writes.push(pair)
+					continue
+				}
+
+				// Both commits overlapped, so only the store knows which one was last.
+				this.uncachePair(pair.pnUser, pair.lidUser)
+				const shouldEmit = (emit ?? pair.emit) !== false
+				if (pair.superseded !== 'reported' && shouldEmit && !known?.has(pair.pnUser)) unsure.push(pair)
 			}
 
-			// Both commits overlapped, so only the store knows which one was last.
-			this.uncache(`pn:${pair.pnUser}`, `lid:${pair.lidUser}`)
-			if (pair.superseded !== 'reported' && pair.emit !== false && !known?.has(pair.pnUser)) unsure.push(pair)
+			if (unsure.length && this.onMappingUpdate) void runOutsideContext(() => this.reportStored(unsure))
+		} else {
+			writes = saved
 		}
-
-		if (unsure.length && this.onMappingUpdate) void runOutsideContext(() => this.reportStored(unsure))
 
 		if (this.saving.size) {
 			for (const pair of writes) {
-				this.supersede(pair.pnUser, pair.lidUser, pair.emit !== false && !known?.has(pair.pnUser))
+				this.supersede(pair.pnUser, pair.lidUser, (emit ?? pair.emit) !== false && !known?.has(pair.pnUser))
 			}
 		}
 
-		for (const { pnUser, lidUser } of writes) {
-			this.cachePair(pnUser, lidUser)
-			this.mappingCache.del(`failed:${pnUser}`)
+		if (hadOverlap || hasSuperseded) {
+			for (const { pnUser, lidUser } of writes) {
+				this.cachePair(pnUser, lidUser)
+				if (this.hasFailed) this.mappingCache.del(`failed:${pnUser}`)
+			}
+		} else {
+			for (const { pnUser, lidUser } of writes) {
+				this.mappingCache.set(`pn:${pnUser}`, lidUser)
+				this.mappingCache.set(`lid:${lidUser}`, pnUser)
+				if (this.hasFailed) this.mappingCache.del(`failed:${pnUser}`)
+			}
 		}
 
-		for (const pair of writes) if (pair.emit !== false && !known?.has(pair.pnUser)) this.report(pair)
+		if (this.onMappingUpdate && emit !== false) {
+			for (const pair of writes) {
+				if (pair.emit !== false && !known?.has(pair.pnUser)) this.report(pair)
+			}
+		}
 	}
 
 	private report({ pnUser, lidUser, pnServer, lidServer }: Pair) {
@@ -492,32 +584,32 @@ export class LIDMappingStore {
 		}
 	}
 
+	private resolveLIDPair(pn: string, decoded: NonNullable<ReturnType<typeof jidDecode>>, lidUser: string) {
+		const normalizedLidUser = lidUser.toString()
+		if (!normalizedLidUser) {
+			this.logger.warn(`Invalid or empty LID user for PN ${pn}: lidUser = "${lidUser}"`)
+			return false
+		}
+
+		// Push the PN device ID to the LID to maintain device separation
+		const pnDevice = decoded.device !== undefined ? decoded.device : 0
+		const deviceSpecificLid = `${normalizedLidUser}${!!pnDevice ? `:${pnDevice}` : ``}@${
+			decoded.server === 'hosted' ? 'hosted.lid' : 'lid'
+		}`
+
+		this.logger.trace(`getLIDForPN: ${pn} → ${deviceSpecificLid} (user mapping with device ${pnDevice})`)
+		return { lid: deviceSpecificLid, pn }
+	}
+
 	private async _getLIDsForPNsImpl(
 		pns: string[],
 		useUSync: boolean,
 		inTransaction?: boolean
 	): Promise<LIDMapping[] | null> {
-		const usyncFetch: { [_: string]: number[] } = {}
+		let usyncFetch: { [_: string]: number[] } | undefined
 		const staged = inTransaction && this.saving.size && mappingTransactions.get(this.keys)?.()?.mutations['lid-mapping']
-		const successfulPairs: { [_: string]: LIDMapping } = {}
-		const pending: Array<{ pn: string; pnUser: string; decoded: ReturnType<typeof jidDecode> }> = []
-
-		const resolvePair = (pn: string, decoded: ReturnType<typeof jidDecode>, lidUser: string) => {
-			const normalizedLidUser = lidUser.toString()
-			if (!normalizedLidUser) {
-				this.logger.warn(`Invalid or empty LID user for PN ${pn}: lidUser = "${lidUser}"`)
-				return false
-			}
-
-			// Push the PN device ID to the LID to maintain device separation
-			const pnDevice = decoded!.device !== undefined ? decoded!.device : 0
-			const deviceSpecificLid = `${normalizedLidUser}${!!pnDevice ? `:${pnDevice}` : ``}@${
-				decoded!.server === 'hosted' ? 'hosted.lid' : 'lid'
-			}`
-
-			this.logger.trace(`getLIDForPN: ${pn} → ${deviceSpecificLid} (user mapping with device ${pnDevice})`)
-			return { lid: deviceSpecificLid, pn }
-		}
+		let successfulPairs: { [_: string]: LIDMapping } | undefined
+		let pending: Array<{ pn: string; pnUser: string; decoded: NonNullable<ReturnType<typeof jidDecode>> }> | undefined
 
 		for (const pn of pns) {
 			if (!isPn(pn)) continue
@@ -528,45 +620,44 @@ export class LIDMappingStore {
 			const pnUser = decoded.user
 			const cached = staged && pnUser in staged ? staged[pnUser] : this.mappingCache.get(`pn:${pnUser}`)
 			if (cached && typeof cached === 'string') {
-				const pair = resolvePair(pn, decoded, cached)
+				const pair = this.resolveLIDPair(pn, decoded, cached)
 				if (!pair) {
 					this.logger.warn(`Invalid entry for ${pn} (pair not resolved)`)
 					continue
 				}
 
 				if (pns.length === 1) return [pair]
-				successfulPairs[pn] = pair
+				;(successfulPairs ??= {})[pn] = pair
 				continue
 			}
 
-			pending.push({ pn, pnUser, decoded })
+			;(pending ??= []).push({ pn, pnUser, decoded })
 		}
 
-		if (pending.length) {
-			const pnUsers = [...new Set(pending.map(item => item.pnUser))]
+		if (pending?.length) {
+			const pnUsers = pending.length === 1 ? [pending[0]!.pnUser] : [...new Set(pending.map(item => item.pnUser))]
 			// The transaction has its own cache. Its rows can be uncommitted or older than a later save.
-			const stored = inTransaction
-				? await this.keys.get('lid-mapping', pnUsers)
-				: await this.readPairs(pnUsers, (pnUser, lidUser) => ({ pnUser, lidUser }))
+			const stored = inTransaction ? await this.keys.get('lid-mapping', pnUsers) : await this.readPairs(pnUsers, false)
 			for (const { pn, pnUser, decoded } of pending) {
 				const cached = (!inTransaction && this.mappingCache.get(`pn:${pnUser}`)) || stored[pnUser]
 				if (cached && typeof cached === 'string') {
-					const pair = resolvePair(pn, decoded, cached)
+					const pair = this.resolveLIDPair(pn, decoded, cached)
 					if (!pair) {
 						this.logger.warn(`Invalid entry for ${pn} (pair not resolved)`)
 						continue
 					}
 
 					if (pns.length === 1) return [pair]
-					successfulPairs[pn] = pair
+					;(successfulPairs ??= {})[pn] = pair
 				} else if (useUSync) {
 					this.logger.trace(`No LID mapping found for PN user ${pnUser}; batch getting from USync`)
-					const device = decoded!.device || 0
+					const device = decoded.device || 0
 					let normalizedPn = jidNormalizedUser(pn)
 					if (isHostedPnUser(normalizedPn)) {
 						normalizedPn = `${pnUser}@s.whatsapp.net`
 					}
 
+					usyncFetch ??= {}
 					if (!usyncFetch[normalizedPn]) {
 						usyncFetch[normalizedPn] = [device]
 					} else {
@@ -576,35 +667,39 @@ export class LIDMappingStore {
 			}
 		}
 
-		if (useUSync && Object.keys(usyncFetch).length > 0) {
-			const result = await this.pnToLIDFunc?.(Object.keys(usyncFetch))
-			if (result && result.length > 0) {
-				// The server response can arrive after the transaction that started the lookup.
-				await afterTransaction(this.keys, () => this.storeLIDPNMappings(result))()
-				for (const pair of result) {
-					const pnDecoded = jidDecode(pair.pn)
-					const pnUser = pnDecoded?.user
-					if (!pnUser) continue
-					const lidUser = jidDecode(pair.lid)?.user
-					if (!lidUser) continue
+		if (useUSync && usyncFetch) {
+			const usyncPns = Object.keys(usyncFetch)
+			if (usyncPns.length > 0) {
+				const result = await this.pnToLIDFunc?.(usyncPns)
+				if (result && result.length > 0) {
+					// The server response can arrive after the transaction that started the lookup.
+					await afterTransaction(this.keys, () => this.storeLIDPNMappings(result))()
+					for (const pair of result) {
+						const pnDecoded = jidDecode(pair.pn)
+						const pnUser = pnDecoded?.user
+						if (!pnUser) continue
+						const lidUser = jidDecode(pair.lid)?.user
+						if (!lidUser) continue
 
-					for (const device of usyncFetch[pair.pn]!) {
-						const deviceSpecificLid = `${lidUser}${!!device ? `:${device}` : ``}@${device === 99 ? 'hosted.lid' : 'lid'}`
+						for (const device of usyncFetch[pair.pn]!) {
+							const deviceSpecificLid = `${lidUser}${!!device ? `:${device}` : ``}@${device === 99 ? 'hosted.lid' : 'lid'}`
 
-						this.logger.trace(
-							`getLIDForPN: USYNC success for ${pair.pn} → ${deviceSpecificLid} (user mapping with device ${device})`
-						)
+							this.logger.trace(
+								`getLIDForPN: USYNC success for ${pair.pn} → ${deviceSpecificLid} (user mapping with device ${device})`
+							)
 
-						const deviceSpecificPn = `${pnUser}${!!device ? `:${device}` : ``}@${device === 99 ? 'hosted' : 's.whatsapp.net'}`
+							const deviceSpecificPn = `${pnUser}${!!device ? `:${device}` : ``}@${device === 99 ? 'hosted' : 's.whatsapp.net'}`
 
-						successfulPairs[deviceSpecificPn] = { lid: deviceSpecificLid, pn: deviceSpecificPn }
+							;(successfulPairs ??= {})[deviceSpecificPn] = { lid: deviceSpecificLid, pn: deviceSpecificPn }
+						}
 					}
+				} else {
+					this.logger.warn('USync fetch yielded no results for pending PNs')
 				}
-			} else {
-				this.logger.warn('USync fetch yielded no results for pending PNs')
 			}
 		}
 
+		if (!successfulPairs) return null
 		const pairs = Object.values(successfulPairs)
 		return pairs.length ? pairs : null
 	}
@@ -636,20 +731,20 @@ export class LIDMappingStore {
 		}
 	}
 
+	private resolvePNPair(lid: string, decoded: NonNullable<ReturnType<typeof jidDecode>>, pnUser: string) {
+		const lidDevice = decoded.device !== undefined ? decoded.device : 0
+		const pnJid = `${pnUser}:${lidDevice}@${
+			decoded.domainType === WAJIDDomains.HOSTED_LID ? 'hosted' : 's.whatsapp.net'
+		}`
+
+		this.logger.trace(`Found reverse mapping: ${lid} → ${pnJid}`)
+		return { lid, pn: pnJid }
+	}
+
 	private async _getPNsForLIDsImpl(lids: string[], inTransaction?: boolean): Promise<LIDMapping[] | null> {
 		const staged = inTransaction && this.saving.size && mappingTransactions.get(this.keys)?.()?.mutations['lid-mapping']
-		const successfulPairs: { [_: string]: LIDMapping } = {}
-		const pending: Array<{ lid: string; lidUser: string; decoded: ReturnType<typeof jidDecode> }> = []
-
-		const resolvePair = (lid: string, decoded: ReturnType<typeof jidDecode>, pnUser: string) => {
-			const lidDevice = decoded!.device !== undefined ? decoded!.device : 0
-			const pnJid = `${pnUser}:${lidDevice}@${
-				decoded!.domainType === WAJIDDomains.HOSTED_LID ? 'hosted' : 's.whatsapp.net'
-			}`
-
-			this.logger.trace(`Found reverse mapping: ${lid} → ${pnJid}`)
-			return { lid, pn: pnJid }
-		}
+		let successfulPairs: { [_: string]: LIDMapping } | undefined
+		let pending: Array<{ lid: string; lidUser: string; decoded: NonNullable<ReturnType<typeof jidDecode>> }> | undefined
 
 		for (const lid of lids) {
 			if (!isLid(lid)) continue
@@ -663,36 +758,37 @@ export class LIDMappingStore {
 					? staged[`${lidUser}_reverse`]
 					: this.mappingCache.get(`lid:${lidUser}`)
 			if (cached && typeof cached === 'string') {
-				const pair = resolvePair(lid, decoded, cached)
+				const pair = this.resolvePNPair(lid, decoded, cached)
 				if (lids.length === 1) return [pair]
-				successfulPairs[lid] = pair
+				;(successfulPairs ??= {})[lid] = pair
 				continue
 			}
 
-			pending.push({ lid, lidUser, decoded })
+			;(pending ??= []).push({ lid, lidUser, decoded })
 		}
 
-		if (pending.length) {
-			const reverseKeys = [...new Set(pending.map(item => `${item.lidUser}_reverse`))]
+		if (pending?.length) {
+			const reverseKeys =
+				pending.length === 1
+					? [`${pending[0]!.lidUser}_reverse`]
+					: [...new Set(pending.map(item => `${item.lidUser}_reverse`))]
 			const stored = inTransaction
 				? await this.keys.get('lid-mapping', reverseKeys)
-				: await this.readPairs(reverseKeys, (key, pnUser) => ({
-						pnUser,
-						lidUser: key.slice(0, -'_reverse'.length)
-					}))
+				: await this.readPairs(reverseKeys, true)
 
 			for (const { lid, lidUser, decoded } of pending) {
 				const pnUser = (!inTransaction && this.mappingCache.get(`lid:${lidUser}`)) || stored[`${lidUser}_reverse`]
 				if (pnUser && typeof pnUser === 'string') {
-					const pair = resolvePair(lid, decoded, pnUser)
+					const pair = this.resolvePNPair(lid, decoded, pnUser)
 					if (lids.length === 1) return [pair]
-					successfulPairs[lid] = pair
+					;(successfulPairs ??= {})[lid] = pair
 				} else {
 					this.logger.trace(`No reverse mapping found for LID user: ${lidUser}`)
 				}
 			}
 		}
 
+		if (!successfulPairs) return null
 		const pairs = Object.values(successfulPairs)
 		return pairs.length ? pairs : null
 	}
