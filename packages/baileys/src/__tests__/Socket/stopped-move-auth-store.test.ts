@@ -1,7 +1,7 @@
 /** A message brings the LID of its sender, and the socket ends while the pair and the sessions move in the database. */
 import { jest } from '@jest/globals'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { SignalDataSet, SignalKeyStore } from '../../Types'
+import type { SignalDataSet, SignalKeyStore, SignalKeyStoreWithTransaction } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 /** Connects to nothing. */
@@ -77,9 +77,13 @@ const prepare = async (makeDatabase: (typeof DATABASES)[number][1]) => {
 
 	const open = (hook: Hook = () => {}) => {
 		const visible: string[] = []
+		const problems: string[] = []
+		const logger = silent.child({})
+		logger.child = () => logger as never
+		logger.warn = logger.error = ((_: unknown, text: string) => void problems.push(text)) as never
 		const sock = makeWASocket({
 			auth: { creds: state.creds, keys: withHook(state.keys, hook) },
-			logger: silent,
+			logger,
 			markOnlineOnConnect: false,
 			getMessage: async () => undefined
 		})
@@ -89,6 +93,7 @@ const prepare = async (makeDatabase: (typeof DATABASES)[number][1]) => {
 		return {
 			sock,
 			visible,
+			problems,
 			receive: async (message: BinaryNode) => {
 				await sock.ws.listeners('CB:message')[0]!(message)
 				sock.ev.flush()
@@ -185,6 +190,33 @@ describe.each(DATABASES)('%s', (_, makeDatabase) => {
 			} finally {
 				await test.drop()
 			}
+		}
+	})
+
+	it('stops without an error while it waits for another save of pairs', async () => {
+		const test = await prepare(makeDatabase)
+		const old = test.open()
+		const keys = old.sock.authState.keys as SignalKeyStoreWithTransaction
+		const { transaction } = keys
+		let release!: () => void
+		const locked = transaction(() => new Promise<void>(resolve => (release = resolve)), 'lid-mapping')
+		const waits = new Promise<void>(resolve => {
+			keys.transaction = (work, key) => {
+				if (key === 'lid-mapping') resolve()
+				return transaction(work, key)
+			}
+		})
+		try {
+			const work = old.receive(await test.node('A', 'text'))
+			await waits
+			await old.sock.end(undefined)
+			release()
+			await Promise.all([locked, work])
+			expect(old.problems).toEqual([])
+			expect((await test.rows()).pairs).toBe(0)
+		} finally {
+			release()
+			await test.drop()
 		}
 	})
 

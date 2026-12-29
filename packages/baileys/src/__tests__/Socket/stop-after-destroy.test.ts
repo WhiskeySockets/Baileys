@@ -445,6 +445,38 @@ describe('a message that still waits for a key when its socket is destroyed', ()
 		}
 	})
 
+	it.each([
+		{ from: aliceJid, sender_pn: alicePn },
+		{ from: alicePn, sender_lid: aliceJid }
+	])('does not save the LID of a sender without a session over a newer one ($from)', async attrs => {
+		const test = await prepare('direct')
+		let resume!: () => void
+		const paused = new Promise<void>(resolve => (resume = resolve))
+		try {
+			await test.release()
+			test.store.onRead = async type => {
+				if (type !== 'session') return
+				test.store.onRead = undefined
+				await paused
+			}
+
+			const old = test.receive(attrs)
+			await until(() => !test.store.onRead)
+			await test.first.sock.end(undefined)
+			await test.bob.repository.lidMapping.storeLIDPNMappings([{ pn: alicePn, lid: '77777@lid' }])
+			resume()
+			await old
+			expect(
+				await test.bob.auth.keys.get('lid-mapping', ['15550000002', '77777_reverse', '5511900000001_reverse'])
+			).toEqual({ '15550000002': '77777', '77777_reverse': '15550000002' })
+			expect(test.saved).toEqual([])
+			expect(test.errors).toEqual([])
+		} finally {
+			resume()
+			await test.teardown()
+		}
+	})
+
 	it.each(['direct', 'group'] as const)('is left unanswered for the next socket (%s)', async kind => {
 		const test = await prepare(kind)
 		try {

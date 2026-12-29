@@ -254,6 +254,7 @@ export class LIDMappingStore {
 					if (!writes.length) return
 				}
 
+				let stopped: { error: unknown } | undefined
 				try {
 					await this.keys.transaction(async () => {
 						// Only one save has this lock. If another one changed these contacts since the read, read them again.
@@ -272,8 +273,15 @@ export class LIDMappingStore {
 							}
 						}
 
-						// the lock and the reads may have waited past the end of the socket
-						options?.checkConnection?.()
+						// The lock and the reads may have waited past the end of the socket. That is no failed save, so the
+						// transaction ends normally.
+						try {
+							options?.checkConnection?.()
+						} catch (error) {
+							stopped = { error }
+							return
+						}
+
 						// An assignment in this batch takes precedence over a deletion.
 						for (const { pnUser, lidUser } of writes) {
 							batchData[pnUser] = lidUser
@@ -288,6 +296,8 @@ export class LIDMappingStore {
 					for (const { pnUser, lidUser } of writes) this.mappingCache.set(`failed:${pnUser}`, lidUser)
 					throw err
 				}
+
+				if (stopped) throw stopped.error
 			}
 
 			// Update cache after successful DB write

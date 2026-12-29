@@ -407,6 +407,8 @@ export function makeLibSignalRepository(
 			if (isStopped()) return undefined
 			const sessions = await parsedKeys.get('session', sessionIds)
 			const identities = identityIds.length ? await parsedKeys.get('identity-key', identityIds) : {}
+			// The reads may have waited past the end of the socket. Without sessions, the caller would still save the pair.
+			if (isStopped()) return undefined
 			const updates: NonNullable<SignalDataSet['session']> = {}
 			const identityUpdates: NonNullable<SignalDataSet['identity-key']> = {}
 			// Counted per device, so a chat and a status row of one device count once.
@@ -491,8 +493,6 @@ export function makeLibSignalRepository(
 			const migrated = migratedDevices.size
 			const hasIdentities = Object.keys(identityUpdates).length > 0
 			if (hasIdentities || Object.keys(updates).length) {
-				// the reads may have waited past the end of the socket
-				if (isStopped()) return undefined
 				await parsedKeys.set({ session: updates, ...(hasIdentities ? { 'identity-key': identityUpdates } : {}) })
 			}
 
