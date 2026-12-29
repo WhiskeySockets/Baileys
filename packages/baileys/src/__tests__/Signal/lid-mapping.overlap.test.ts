@@ -58,7 +58,19 @@ const setup = () => {
 	const pn = async (l: number) => (await lids.getPNForLID(`${l}@lid`))?.split(':')[0]
 	const tx = (id: string, work: () => Promise<unknown>) =>
 		keys.transactWith({ records: [{ type: 'session', id }] }, work)
-	return { rows, plan, slowReads, control, events, save, lid, pn, tx }
+	/** cached directions without the other one */
+	const halfPairs = () => {
+		const { entries } = (lids as unknown as { mappingCache: { entries?: Map<string, { value: string }> } }).mappingCache
+		return [...(entries ?? [])]
+			.filter(([key, { value }]) => {
+				if (key.startsWith('failed:')) return false
+				const [type, user] = key.split(':')
+				return entries!.get(`${type === 'pn' ? 'lid' : 'pn'}:${value}`)?.value !== user
+			})
+			.map(([key, { value }]) => `${key}=${value}`)
+	}
+
+	return { rows, plan, slowReads, control, events, save, lid, pn, tx, halfPairs }
 }
 
 describe('saves of one contact that overlap', () => {
@@ -190,5 +202,43 @@ describe('saves of one contact that overlap', () => {
 		await a
 		expect(k.events).toEqual(['2>11', '1>12'])
 		expect(k.control.reads).toBe(0)
+	})
+})
+
+describe('half pairs in the cache', () => {
+	it('leaves none when a contact moves away from a LID that another one takes', async () => {
+		const k = setup()
+		k.rows.set('2', '11').set('11_reverse', '2')
+		// both have read before either one writes
+		await Promise.all([k.save(1, 11), k.save(2, 13)])
+		expect([...k.rows].sort()).toEqual([
+			['1', '11'],
+			['11_reverse', '1'],
+			['13_reverse', '2'],
+			['2', '13']
+		])
+		expect(k.halfPairs()).toEqual([])
+	})
+
+	it('leaves none when a lookup finds a row of one direction', async () => {
+		const k = setup()
+		k.rows.set('1', '11').set('11_reverse', '1').set('2', '11')
+		expect(await k.lid(1)).toBe('11')
+		expect(await k.lid(2)).toBe('11')
+		expect(k.halfPairs()).toEqual([])
+	})
+
+	it('leaves none when such a lookup ends while a save waits for the lock', async () => {
+		const k = setup()
+		k.rows.set('2', '11')
+		k.plan.push({ before: 20 })
+		const first = k.save(5, 15)
+		await pause(5)
+		const second = k.save(1, 11)
+		await pause(5)
+		expect(await k.lid(2)).toBe('11')
+		await Promise.all([first, second])
+		expect(await k.pn(11)).toBe('1')
+		expect(k.halfPairs()).toEqual([])
 	})
 })

@@ -129,8 +129,7 @@ export class LIDMappingStore {
 				const pnUser = reverse ? value : id
 				const lidUser = reverse ? id.slice(0, -'_reverse'.length) : value
 				if (hasOverlap && hasSavedUser(savesSince, pnUser, lidUser)) continue
-				this.mappingCache.set(`pn:${pnUser}`, lidUser)
-				this.mappingCache.set(`lid:${lidUser}`, pnUser)
+				this.cachePair(pnUser, lidUser)
 			}
 
 			return stored
@@ -373,13 +372,8 @@ export class LIDMappingStore {
 				}
 			}
 
-			if (cacheEvictions) {
-				if (overlapsSaves(savesSince, only, byPn, byLid) || tx) {
-					for (const key of cacheEvictions) this.uncacheKey(key)
-				} else {
-					for (const key of cacheEvictions) this.mappingCache.del(key)
-				}
-			}
+			// The other direction may belong to a save of another contact, which `overlapsSaves` doesn't see.
+			if (cacheEvictions) for (const key of cacheEvictions) this.uncacheKey(key)
 
 			if (tx) return
 		} finally {
@@ -387,7 +381,7 @@ export class LIDMappingStore {
 			this.reads.delete(savesSince)
 		}
 
-		this.publish(writes, known, saved.hasSuperseded, overlapsSaves(savesSince, only, byPn, byLid), options?.emit)
+		this.publish(writes, known, saved.hasSuperseded, options?.emit)
 	}
 
 	/** Registered before the write, as the transaction may end while the write returns. */
@@ -432,7 +426,7 @@ export class LIDMappingStore {
 			if (rows[pair.pnUser] === pair.lidUser && rows[`${pair.lidUser}_reverse`] === pair.pnUser) final.push(pair)
 		}
 
-		if (committed) return this.publish(final, undefined, saved.hasSuperseded, true)
+		if (committed) return this.publish(final, undefined, saved.hasSuperseded)
 		this.hasFailed = true
 		for (const { pnUser, lidUser } of final) {
 			// Nobody knows what was saved.
@@ -470,7 +464,7 @@ export class LIDMappingStore {
 		}
 	}
 
-	private publish(saved: Pair[], known?: Set<string>, hasSuperseded?: boolean, hadOverlap = true, emit?: boolean) {
+	private publish(saved: Pair[], known?: Set<string>, hasSuperseded?: boolean, emit?: boolean) {
 		let writes: Pair[]
 		if (hasSuperseded) {
 			writes = []
@@ -498,17 +492,9 @@ export class LIDMappingStore {
 			}
 		}
 
-		if (hadOverlap || hasSuperseded) {
-			for (const { pnUser, lidUser } of writes) {
-				this.cachePair(pnUser, lidUser)
-				if (this.hasFailed) this.mappingCache.del(`failed:${pnUser}`)
-			}
-		} else {
-			for (const { pnUser, lidUser } of writes) {
-				this.mappingCache.set(`pn:${pnUser}`, lidUser)
-				this.mappingCache.set(`lid:${lidUser}`, pnUser)
-				if (this.hasFailed) this.mappingCache.del(`failed:${pnUser}`)
-			}
+		for (const { pnUser, lidUser } of writes) {
+			this.cachePair(pnUser, lidUser)
+			if (this.hasFailed) this.mappingCache.del(`failed:${pnUser}`)
 		}
 
 		if (this.onMappingUpdate && emit !== false) {
