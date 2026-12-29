@@ -2206,9 +2206,10 @@ export const makeSocket = (config: SocketConfig) => {
 
 		status = 'open'
 		reconnectAttempt = 0
+		// An application listener can throw before the remaining login work runs.
+		void sendUnifiedSession()
 		ev.emit('connection.update', { connection: 'open' })
 		settleConnect()
-		void sendUnifiedSession()
 
 		// Validate our key-bundle against the server. The connection is open already, so nothing waits for it.
 		digestKeyBundle().catch(e => {

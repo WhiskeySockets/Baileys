@@ -105,6 +105,7 @@ describe('the requests after a login', () => {
 
 	const setup = ({
 		creds = initAuthCreds(),
+		markOnlineOnConnect = false,
 		uploaded = true,
 		keySaved = true,
 		answers = {},
@@ -113,6 +114,7 @@ describe('the requests after a login', () => {
 		onActive
 	}: {
 		creds?: AuthenticationCreds
+		markOnlineOnConnect?: boolean
 		uploaded?: boolean
 		keySaved?: boolean
 		answers?: Partial<Record<Request, Answer>>
@@ -143,12 +145,13 @@ describe('the requests after a login', () => {
 		const sock = makeWASocket({
 			...DEFAULT_CONNECTION_CONFIG,
 			auth: { creds, keys },
-			markOnlineOnConnect: false,
+			markOnlineOnConnect,
 			defaultQueryTimeoutMs: defaultQueryTimeoutMs ?? undefined
 		})
 		teardown = () => sock.end(undefined)
 
 		const log: string[] = []
+		const sessions: BinaryNode[] = []
 		sock.ev.on('connection.update', ({ connection }) => {
 			if (connection === 'open') log.push('open')
 		})
@@ -158,6 +161,7 @@ describe('the requests after a login', () => {
 		ws.onSend = data => {
 			void (async () => {
 				const node = await decodeSentFrame(data)
+				if (node.tag === 'ib' && getAllBinaryNodeChildren(node)[0]?.tag === 'unified_session') sessions.push(node)
 				const request = REQUESTS[getAllBinaryNodeChildren(node)[0]?.tag ?? '']
 				if (node.tag !== 'iq' || !request) return
 				log.push(request)
@@ -179,6 +183,7 @@ describe('the requests after a login', () => {
 		return {
 			sock,
 			log,
+			sessions,
 			creds,
 			saved,
 			login: () => sock.ws.emit('CB:success', { tag: 'success', attrs: {} }),
@@ -272,6 +277,17 @@ describe('the requests after a login', () => {
 		expect(saved.size).toBe(INITIAL_PREKEY_COUNT)
 		expect(creds.pendingPreKeyUpload).toBeTruthy()
 		expect(log.filter(entry => entry === 'open')).toHaveLength(1)
+	})
+
+	it.each([true, false])('shares one session on open with markOnlineOnConnect set to %s', async markOnlineOnConnect => {
+		const { login, opened, sessions, sock } = setup({ markOnlineOnConnect })
+		login()
+		await opened()
+		await new Promise(resolve => setImmediate(resolve))
+		expect(sessions).toHaveLength(1)
+
+		await sock.sendPresenceUpdate('available')
+		expect(sessions).toHaveLength(2)
 	})
 
 	it('include the media servers while the pre-keys are still being checked', async () => {
@@ -497,5 +513,16 @@ describe('the requests after a login', () => {
 		expect(retried).toHaveBeenCalledTimes(1)
 		expect(steps()).toEqual(['count', 'upload', 'active'])
 		expect(log.indexOf('upload answered')).toBeLessThan(log.indexOf('active'))
+	})
+
+	it('shares on login even if an application open listener throws', async () => {
+		const { login, opened, sessions, sock } = setup({ markOnlineOnConnect: true })
+		sock.ev.on('connection.update', ({ connection }) => {
+			if (connection === 'open') throw new Error('application failed')
+		})
+		login()
+		await opened()
+		await new Promise(resolve => setImmediate(resolve))
+		expect(sessions).toHaveLength(1)
 	})
 })
