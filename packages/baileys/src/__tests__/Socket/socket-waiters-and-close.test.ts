@@ -487,6 +487,70 @@ describe('socket waiters and close lifecycle', () => {
 			}
 		})
 
+		it('creates no error for a write that succeeds', async () => {
+			const { state, clear } = await makeSession()
+			const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false })
+			const ws = sock.ws as unknown as FakeSocketClient
+			ws.state = 'open'
+			ws.send = (_data, cb) => {
+				setImmediate(() => cb?.())
+				return true
+			}
+
+			const errors = jest.spyOn(globalThis, 'Error')
+			try {
+				await sock.sendRawMessage(Buffer.from([0, 1, 2]))
+				expect(errors).not.toHaveBeenCalled()
+			} finally {
+				errors.mockRestore()
+				await sock.destroy()
+				await clear()
+			}
+		})
+
+		it('gives each write its own deadline and ignores a callback that comes after it', async () => {
+			const { state, clear } = await makeSession()
+			const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false, connectTimeoutMs: 50 })
+			const ws = sock.ws as unknown as FakeSocketClient
+			ws.state = 'open'
+			const callbacks: ((err?: Error) => void)[] = []
+			ws.send = (_data, cb) => {
+				callbacks.push(cb!)
+				return true
+			}
+
+			jest.useFakeTimers()
+			try {
+				const timers = jest.getTimerCount()
+				const results: string[] = []
+				const write = (name: string) =>
+					sock.sendRawMessage(Buffer.of(1)).then(
+						() => results.push(name),
+						(err: Boom) => results.push(`${name} ${err.output.statusCode}`)
+					)
+
+				const first = write('first')
+				await jest.advanceTimersByTimeAsync(10)
+				const second = write('second')
+				const third = write('third')
+				callbacks[1]!()
+				await second
+				await jest.advanceTimersByTimeAsync(39)
+				expect(results).toEqual(['second'])
+				await jest.advanceTimersByTimeAsync(1)
+				expect(results).toEqual(['second', 'first 408'])
+				callbacks[0]!(new Error('late'))
+				await jest.advanceTimersByTimeAsync(10)
+				await Promise.all([first, third])
+				expect(results).toEqual(['second', 'first 408', 'third 408'])
+				expect(jest.getTimerCount()).toBe(timers)
+			} finally {
+				jest.useRealTimers()
+				await sock.destroy()
+				await clear()
+			}
+		})
+
 		it('rejects with Boom 428 when the socket is not open', async () => {
 			const { state, clear } = await makeSession()
 			const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false })
