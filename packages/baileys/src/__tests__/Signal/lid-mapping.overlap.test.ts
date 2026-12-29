@@ -14,7 +14,8 @@ const gate = () => {
 	return { open, opened }
 }
 
-type Step = { before?: number; after?: number; fail?: 'before' | 'after' }
+/** `rows`: only so many are saved */
+type Step = { before?: number; after?: number; fail?: 'before' | 'after'; rows?: number }
 const setup = () => {
 	const rows = new Map<string, string>()
 	const plan: Step[] = []
@@ -33,7 +34,7 @@ const setup = () => {
 				const step = plan.shift() ?? {}
 				if (step.before) await pause(step.before)
 				if (step.fail === 'before') throw new Error('disk full')
-				for (const [id, v] of Object.entries(data['lid-mapping'] ?? {})) {
+				for (const [id, v] of Object.entries(data['lid-mapping'] ?? {}).slice(0, step.rows)) {
 					if (v === null) rows.delete(id)
 					else rows.set(id, v)
 				}
@@ -239,6 +240,42 @@ describe('half pairs in the cache', () => {
 		expect(await k.lid(2)).toBe('11')
 		await Promise.all([first, second])
 		expect(await k.pn(11)).toBe('1')
+		expect(k.halfPairs()).toEqual([])
+	})
+})
+
+describe('a save that fails after some of its rows were stored', () => {
+	it('leaves no answer in the cache that the store no longer has', async () => {
+		const k = setup()
+		await k.save(1, 11)
+		k.plan.push({ fail: 'after', rows: 1 })
+		await expect(k.save(1, 12)).rejects.toThrow('disk full')
+		expect(k.rows.get('1')).toBe('12')
+		expect(await k.lid(1)).toBe('12')
+	})
+
+	it('leaves no answer for the contact that lost its LID', async () => {
+		const k = setup()
+		await k.save(2, 11)
+		k.plan.push({ fail: 'after', rows: 2 })
+		await expect(k.save(1, 11)).rejects.toThrow('disk full')
+		expect(k.rows.has('2')).toBe(false)
+		expect(await k.lid(2)).toBeUndefined()
+	})
+
+	it.each([1, 2, 3])('is completed by the next save when %i rows were stored', async rows => {
+		const k = setup()
+		await k.save(1, 11)
+		await k.save(2, 12)
+		k.plan.push({ fail: 'after', rows })
+		await expect(k.save(1, 12)).rejects.toThrow('disk full')
+		await k.lid(1)
+		await k.pn(12)
+		await k.save(1, 12)
+		expect([...k.rows].sort()).toEqual([
+			['1', '12'],
+			['12_reverse', '1']
+		])
 		expect(k.halfPairs()).toEqual([])
 	})
 })

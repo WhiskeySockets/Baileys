@@ -97,6 +97,8 @@ export class LIDMappingStore {
 	private readonly reads = new Set<SavedPairs[]>()
 	/** true once any save has failed and left a `failed:` marker in `mappingCache` */
 	private hasFailed = false
+	/** stale rows that a failed save may have left, and the user that each one names. The next save of that user removes them */
+	private leftovers?: Map<string, string>
 
 	constructor(
 		keys: SignalKeyStoreWithTransaction,
@@ -129,6 +131,8 @@ export class LIDMappingStore {
 				const pnUser = reverse ? value : id
 				const lidUser = reverse ? id.slice(0, -'_reverse'.length) : value
 				if (hasOverlap && hasSavedUser(savesSince, pnUser, lidUser)) continue
+				// its rows may contradict each other until it is saved again
+				if (this.hasFailed && this.mappingCache.get(`failed:${pnUser}`)) continue
 				this.cachePair(pnUser, lidUser)
 			}
 
@@ -150,6 +154,21 @@ export class LIDMappingStore {
 		if (!this.mappingCache.size) return
 		this.uncacheKey(`pn:${pnUser}`)
 		this.uncacheKey(`lid:${lidUser}`)
+	}
+
+	/** Some rows of a failed save may be saved, so only the store knows about its contacts until they are saved again. */
+	private noteFailedSave(writes: Pair[], deletions?: Map<string, string>, cacheEvictions?: Set<string>) {
+		this.hasFailed = true
+		if (cacheEvictions) for (const key of cacheEvictions) this.uncacheKey(key)
+		for (const [key, user] of deletions ?? []) {
+			;(this.leftovers ??= new Map()).set(key, user)
+			if (!key.endsWith('_reverse')) this.mappingCache.set(`failed:${key}`, user)
+		}
+
+		for (const { pnUser, lidUser } of writes) {
+			this.uncachePair(pnUser, lidUser)
+			this.mappingCache.set(`failed:${pnUser}`, lidUser)
+		}
 	}
 
 	private cachePair(pnUser: string, lidUser: string) {
@@ -227,7 +246,7 @@ export class LIDMappingStore {
 				const pn = this.mappingCache.get(`lid:${lidUser}`)
 				const failed = this.hasFailed ? this.mappingCache.get(`failed:${pnUser}`) : undefined
 				const isStaged = staged && (pnUser in staged || `${lidUser}_reverse` in staged)
-				if (!isStaged && lid === lidUser && pn === pnUser && failed !== lidUser) continue
+				if (!isStaged && lid === lidUser && pn === pnUser && !failed) continue
 				if (lid || pn || failed) insert = undefined
 			}
 
@@ -316,12 +335,18 @@ export class LIDMappingStore {
 							if (!inTransaction && !(this.saving.size && hasSavedUser(this.saving, pnUser, lidUser))) {
 								this.mappingCache.set(`pn:${pnUser}`, lidUser)
 								this.mappingCache.set(`lid:${lidUser}`, pnUser)
+								if (this.hasFailed) this.mappingCache.del(`failed:${pnUser}`)
 							}
 
 							continue
 						}
 
 						writes.push(pair)
+						if (!this.leftovers) continue
+						for (const [key, user] of this.leftovers) {
+							const isOwn = user === (key.endsWith('_reverse') ? pnUser : lidUser)
+							if (isOwn && !deletions?.has(key)) (deletions ??= new Map()).set(key, user)
+						}
 					}
 				}
 
@@ -366,9 +391,13 @@ export class LIDMappingStore {
 						await this.keys.set({ 'lid-mapping': batchData })
 					}, 'lid-mapping')
 				} catch (err) {
-					this.hasFailed = true
-					for (const { pnUser, lidUser } of writes) this.mappingCache.set(`failed:${pnUser}`, lidUser)
+					this.noteFailedSave(writes, deletions, cacheEvictions)
 					throw err
+				}
+
+				if (this.leftovers && deletions && !tx) {
+					for (const key of deletions.keys()) this.leftovers.delete(key)
+					if (!this.leftovers.size) this.leftovers = undefined
 				}
 			}
 
