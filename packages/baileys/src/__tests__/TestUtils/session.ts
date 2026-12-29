@@ -1,4 +1,3 @@
-import { jest } from '@jest/globals'
 import { randomUUID } from 'crypto'
 import { promises as fs } from 'fs'
 import { tmpdir } from 'os'
@@ -30,21 +29,4 @@ export const makeSession = async () => {
 			await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 		}
 	}
-}
-
-export const mockWebSocket = () => {
-	jest.mock('../../Socket/Client/websocket', () => {
-		return {
-			WebSocketClient: jest.fn().mockImplementation(() => ({
-				connect: jest.fn(() => Promise.resolve()),
-				close: jest.fn(),
-				on: jest.fn(),
-				off: jest.fn(),
-				removeAllListeners: jest.fn(),
-				emit: jest.fn(),
-				send: jest.fn(),
-				isOpen: true
-			}))
-		}
-	})
 }
