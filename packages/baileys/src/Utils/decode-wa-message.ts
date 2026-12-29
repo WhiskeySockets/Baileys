@@ -24,6 +24,7 @@ import { describeError } from './describe-error'
 import { unpadRandomMax16 } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusStanza } from './group-status'
 import type { ILogger } from './logger'
+import { hasContent } from './message-fields'
 import { RetryReason } from './message-retry-manager'
 
 /**
@@ -430,6 +431,7 @@ export const decryptMessageNode = (
 		getRetryReason: () => firstFailure?.reason,
 		async decrypt() {
 			let decryptables = 0
+			let isGroupPartRead = false
 			if (Array.isArray(stanza.content)) {
 				for (const { tag, attrs, content } of stanza.content) {
 					if (tag === 'verified_name' && content instanceof Uint8Array) {
@@ -526,6 +528,10 @@ export const decryptMessageNode = (
 						} else {
 							fullMessage.message = msg
 						}
+
+						if (e2eType === 'skmsg') {
+							isGroupPartRead = hasContent(msg)
+						}
 					} catch (err: unknown) {
 						const errorContext = {
 							key: fullMessage.key,
@@ -551,6 +557,13 @@ export const decryptMessageNode = (
 
 			if (msgType === 'group' && hasGroupStatusWrapper(fullMessage.message)) {
 				fullMessage.isGroupStatus = true
+			}
+
+			// Every failure was a part that had been used before, so the message is complete. Decided after all parts,
+			// because each failure replaces the stub of the one before.
+			if (isGroupPartRead && !firstFailure) {
+				delete fullMessage.messageStubType
+				delete fullMessage.messageStubParameters
 			}
 
 			// if nothing was found to decrypt

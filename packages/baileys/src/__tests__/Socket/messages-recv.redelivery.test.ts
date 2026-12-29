@@ -36,6 +36,7 @@ const { proto } = await import('protococktail')
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
 const { decodeBinaryNode } = await import('../../WABinary')
+const { MISSING_KEYS_ERROR_TEXT } = await import('../../Utils/decode-wa-message')
 const { makeSession } = await import('../TestUtils/session')
 
 const GROUP = '120363000000000000@g.us'
@@ -88,9 +89,11 @@ const setup = async (config: { shouldSyncHistoryMessage?: () => boolean } = {}) 
 			(await Promise.all(ws.sent.map(decodeSentFrame)))
 				.filter(node => node.tag === 'receipt')
 				.map(node => node.attrs.id),
-		/** how many stanzas the socket answered, with a receipt or an ack */
+		/** what the socket answered a stanza with: the tag, then the type of a receipt or the error of an ack */
 		answers: async () =>
-			(await Promise.all(ws.sent.map(decodeSentFrame))).filter(({ tag }) => tag === 'receipt' || tag === 'ack').length,
+			(await Promise.all(ws.sent.map(decodeSentFrame)))
+				.filter(({ tag }) => tag === 'receipt' || tag === 'ack')
+				.map(({ tag, attrs }) => [tag, attrs.type !== 'text' && attrs.type, attrs.error].filter(Boolean).join(' ')),
 		/** releases buffered events, then returns every upserted message */
 		upserts: async () => {
 			await new Promise(resolve => setTimeout(resolve, 50))
@@ -238,7 +241,7 @@ describe('a redelivered message stanza', () => {
 				'CB:message',
 				stanza(variant.endsWith('no alternate address') ? { participant_pn: '15550000001@s.whatsapp.net' } : {})
 			)
-			await waitFor(async () => (await answers()) === 1)
+			await waitFor(async () => (await answers()).length === 1)
 
 			for (let i = 0; variant === 'after 1024 others' && i < 1024; i++) {
 				const key = { id: `LATER${i}`, remoteJid: GROUP, participant: SENDER, fromMe: false }
@@ -253,7 +256,7 @@ describe('a redelivered message stanza', () => {
 			sock.signalRepository.processSenderKeyDistributionMessage = async () => {}
 
 			ws.emit('CB:message', stanza({}, variant.startsWith('only a sender key') ? ['msg', 'skmsg'] : ['skmsg']))
-			await waitFor(async () => (await answers()) === 2)
+			await waitFor(async () => (await answers()).length === 2)
 			// the copy is handed over after the delay of a retry request
 			await new Promise(resolve => setTimeout(resolve, 400))
 
@@ -262,6 +265,44 @@ describe('a redelivered message stanza', () => {
 			const { message } = found[0]!
 			expect(message?.conversation ?? message?.groupStatusMessageV2?.message?.conversation).toBe('readable')
 			expect(found[0]!.messageStubType ?? null).toBeNull()
+		} finally {
+			await teardown()
+		}
+	})
+})
+
+describe('a group message with a group part that opens', () => {
+	it.each([
+		{ order: ['msg', 'skmsg'], error: MISSING_KEYS_ERROR_TEXT, answer: 'receipt inactive', isRead: true },
+		{ order: ['skmsg', 'msg'], error: MISSING_KEYS_ERROR_TEXT, answer: 'receipt inactive', isRead: true },
+		{ order: ['msg', 'skmsg'], error: 'bad mac', answer: 'receipt retry', isRead: false }
+	])('is answered with "$answer" when $order.0 comes first and the other part fails with "$error"', async row => {
+		const { sock, ws, answers, upserts, teardown } = await setup()
+		sock.signalRepository.decryptMessage = async () => {
+			throw new Error(row.error)
+		}
+
+		sock.signalRepository.decryptGroupMessage = async () =>
+			Buffer.concat([proto.Message.encode({ conversation: 'hello' }).finish(), Buffer.from([1])])
+		try {
+			ws.emit('CB:message', {
+				tag: 'message',
+				attrs: {
+					id: 'PARTS',
+					from: GROUP,
+					participant: SENDER,
+					type: 'text',
+					t: Math.floor(Date.now() / 1000).toString()
+				},
+				content: row.order.map(type => ({ tag: 'enc', attrs: { v: '2', type }, content: new Uint8Array([1]) }))
+			})
+			await waitFor(async () => (await answers()).length === 1)
+			await new Promise(resolve => setTimeout(resolve, 400))
+
+			expect(await answers()).toEqual([row.answer])
+			const found = (await upserts()).filter(({ key }) => key.id === 'PARTS')
+			expect(found.map(({ message }) => message?.conversation)).toEqual(['hello'])
+			expect(found[0]!.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT).toBe(!row.isRead)
 		} finally {
 			await teardown()
 		}
