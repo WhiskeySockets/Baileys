@@ -646,6 +646,71 @@ describe('a message that still waits for a key when its socket is destroyed', ()
 		}
 	})
 
+	it.each([
+		['end', 30],
+		['destroy', 30],
+		['end', undefined],
+		['destroy', undefined]
+	] as const)(
+		'does not hang if a handler of a disconnect waits for a second %s (saved after %p s)',
+		async (close, savedAt) => {
+			const test = await prepare('direct')
+			const save = await pauseSave(test)
+			const { sock } = test.first
+			let first: Promise<void> | undefined
+			let seconds = 0
+			let handledAt: number | undefined
+			let closedAt: number | undefined
+			sock.registerConnectionEndHandler(async () => {
+				first ??= sock[close](undefined).then(() => void (closedAt = seconds))
+				await sock[close](undefined)
+				handledAt = seconds
+			})
+			try {
+				jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] })
+				const disconnect = sock.disconnect()
+				for (; seconds < 70 && closedAt === undefined; seconds++) {
+					await turn()
+					if (seconds === savedAt) save()
+					await turn()
+					jest.advanceTimersByTime(1_000)
+					await turn()
+				}
+
+				// the handler starts after the 2 seconds of the disconnect, and a minute is counted from there
+				expect(handledAt).toBe(savedAt ?? 61)
+				expect(closedAt).toBe(savedAt ?? 61)
+				await Promise.all([disconnect, first])
+				expect(sock.status).toBe('destroyed')
+				expect(test.first.seen).toEqual(savedAt ? ['MSG', 'close'] : ['close'])
+			} finally {
+				jest.useRealTimers()
+				save()
+				await test.teardown()
+			}
+		}
+	)
+
+	it('does not hang if a handler of a disconnect waits for a second end while events are held', async () => {
+		const test = await prepare('direct')
+		const { sock } = test.first
+		try {
+			await test.release()
+			sock.ev.buffer()
+			sock.ev.emit('chats.update', [{ id: aliceJid }])
+			let first: Promise<void> | undefined
+			sock.registerConnectionEndHandler(async () => {
+				first ??= sock.end(undefined)
+				await sock.end(undefined)
+			})
+			await sock.disconnect()
+			await first
+			expect(sock.status).toBe('destroyed')
+		} finally {
+			await test.teardown()
+		}
+	})
+
 	it('lets a replacement socket read the same session only after delivery', async () => {
 		const test = await prepare('direct')
 		const save = await pauseSave(test)

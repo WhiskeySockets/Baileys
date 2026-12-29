@@ -66,13 +66,18 @@ export class InboundReceiver extends Set<OpenMessage> {
 		receivers.set(creds, live?.length ? [...live, ref] : ref)
 	}
 
+	private hasMessages() {
+		return !!(this.size || this.overdue?.size)
+	}
+
 	hasPending() {
-		return !!(this.size || this.overdue?.size || (this.deadline !== undefined && this.ev.isBuffering()))
+		return this.hasMessages() || (this.deadline !== undefined && this.ev.isBuffering())
 	}
 
 	release(message: OpenMessage) {
 		if (!this.delete(message)) this.overdue?.delete(message)
 		else if (!this.size) this.onMessagesDone?.()
+		if (!this.hasMessages()) this.saved?.()
 		this.checkDelivered()
 	}
 
@@ -87,17 +92,20 @@ export class InboundReceiver extends Set<OpenMessage> {
 	}
 
 	beginDestroy(releaseBufferedEvents: () => void) {
-		const pending = this.hasPending()
 		this.deadline = performance.now() + MAX_USED_MESSAGE_WAIT_MS
-		if (!pending) return
+		if (!this.hasMessages()) return
 
-		// Application end handlers can await end() while this close is still in progress.
+		// Application end handlers can await end() while this close is still in progress. `finish` may only come after
+		// them, so this must not depend on it.
 		this.saving = new Promise<void>(resolve => {
 			this.saved = () => {
+				clearTimeout(timer)
+				this.saving = this.saved = undefined
 				releaseBufferedEvents()
-				this.saving = undefined
 				resolve()
 			}
+
+			const timer = setTimeout(this.saved, MAX_USED_MESSAGE_WAIT_MS)
 		})
 	}
 
@@ -136,7 +144,6 @@ export class InboundReceiver extends Set<OpenMessage> {
 		}
 
 		this.saved?.()
-		this.saved = undefined
 		this.releaseReplacements()
 		const others = receiverRefs(this.creds)?.filter(ref => ref.deref() !== this)
 		if (others?.length) receivers.set(this.creds, others.length === 1 ? others[0]! : others)
