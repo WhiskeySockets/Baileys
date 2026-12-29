@@ -956,7 +956,13 @@ export function makeLibSignalRepository(
 			assertOwnTransaction()
 			const checkConnection = inbound && (() => stopIfLeft(inbound))
 			if (layout) {
-				for (let round = 0; round < MAX_ROUNDS; round++) {
+				const reverse = `${lid.user}_reverse`
+				const saved = await parsedKeys.get('lid-mapping', [pn.user, reverse])
+				const isReplaced = (saved[pn.user] ?? lid.user) !== lid.user || (saved[reverse] ?? pn.user) !== pn.user
+				// Another process can have replaced it, so the cache may still have the pair of the message as saved.
+				if (isReplaced) forgetLidPair(lidMapping, pn.user, lid.user)
+				// Without a message that brought it, the pair can come from an earlier lookup, and the saved one is newer.
+				if (inbound || !isReplaced) {
 					// The other way round, nobody would find the sessions until the pair is saved.
 					await lidMapping.storeLIDPNMappings([{ lid: toJid, pn: fromJid }], { checkConnection })
 					const devices = [...(layout.sessions.get(pn.user) ?? [])]
@@ -965,8 +971,7 @@ export function makeLibSignalRepository(
 					if (moved) return moved
 				}
 
-				// Nothing is lost: the sessions move when one of them is used. A message that brought the pair must not fail.
-				logger.warn('other accounts keep changing the LID of a contact, leaving its sessions where they are')
+				// Nothing is lost: the sessions move to the newer LID when one of them is used.
 				const total = layout.sessions.get(pn.user)?.size ?? 0
 				return { migrated: 0, skipped: total, total }
 			}

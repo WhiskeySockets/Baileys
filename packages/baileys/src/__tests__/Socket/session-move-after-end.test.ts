@@ -285,16 +285,16 @@ it('a move does not wait for a transaction that asks for the device list', async
 	}
 })
 
-it.each([1, 3, 10])('a move ends with its socket while another account changes the LID (round %s)', async last => {
+it('a move ends with its socket while another account changes the LID', async () => {
 	const { creds, records, store } = openInMemory(true)
 	await store.set({ session: { '222.0': session } })
-	let rounds = 0
+	let isLeft = false
 	const keys: SignalKeyStore = {
 		...store,
 		get: async (type, ids) => {
 			// the check of the pair under the locks of the sessions
 			if (type === 'lid-mapping' && ids.length === 1 && ids[0] === '222') {
-				rounds++
+				isLeft = true
 				await store.set({ 'lid-mapping': { '222': '8222', '8222_reverse': '222', '9222_reverse': null } })
 			}
 
@@ -302,11 +302,10 @@ it.each([1, 3, 10])('a move ends with its socket while another account changes t
 		}
 	}
 	const { repository } = baileysSide(creds, keys)
-	const inbound: InboundDecryption = { isLeftToNextSocket: () => rounds === last }
+	const inbound: InboundDecryption = { isLeftToNextSocket: () => isLeft }
 	const migrate: (pn: string, lid: string, inbound: InboundDecryption) => Promise<unknown> = repository.migrateSession
 	await expect(migrate(PN, '9222@lid', inbound)).rejects.toThrow('The socket was destroyed')
 	expect(inbound.isStopped).toBe(true)
-	expect(rounds).toBe(last)
 	expect(records['lid-mapping']).toEqual({ '222': '8222', '8222_reverse': '222' })
 	expect(Object.keys(records.session!)).toEqual(['222.0'])
 })

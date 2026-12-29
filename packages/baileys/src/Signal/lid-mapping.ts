@@ -543,7 +543,9 @@ export class LIDMappingStore {
 			const result = await this.pnToLIDFunc?.(Object.keys(usyncFetch))
 			if (result && result.length > 0) {
 				// The server response can arrive after the transaction that started the lookup.
-				await afterTransaction(this.keys, () => this.storeLIDPNMappings(result))()
+				// A store with `lidLayout` takes no LIDs inside one that is still open. The answer is right without that.
+				const canSave = !this.keys.lidLayout || !inTransaction || !!sealedTransaction(this.keys)
+				if (canSave) await afterTransaction(this.keys, () => this.storeLIDPNMappings(result))()
 				for (const pair of result) {
 					const pnDecoded = jidDecode(pair.pn)
 					const pnUser = pnDecoded?.user
