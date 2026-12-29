@@ -156,10 +156,10 @@ export const parseRawMessage = (raw: RawMessage, prepare: PrepareMedia) => {
 			const child = converted as Fields
 			// A signed Long is fine for an unsigned field unless it is negative.
 			if (typeof child.unsigned === 'boolean') {
-				const { low, high, unsigned } = value as Fields
-				if (low !== child.low || high !== child.high || (unsigned !== child.unsigned && Number(high) < 0)) {
-					throw invalid(field)
-				}
+				const { low, high, unsigned, ...unknown } = value as Fields
+				const isLong = typeof unsigned === 'boolean' && !Object.keys(unknown).length
+				const isSame = low === child.low && high === child.high && (unsigned === child.unsigned || Number(high) >= 0)
+				if (!isLong || !isSame) throw invalid(field)
 
 				continue
 			}

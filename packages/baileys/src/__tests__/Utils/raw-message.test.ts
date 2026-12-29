@@ -173,6 +173,8 @@ describe('raw messages', () => {
 		[{ imageMessage: { width: -1 } }, 'imageMessage.width'],
 		[{ imageMessage: { fileLength: 'oops' } }, 'imageMessage.fileLength'],
 		[{ conversation: 5 }, 'conversation'],
+		[{ imageMessage: { fileLength: { low: 34, high: 0, unsigned: 'no' } } }, 'imageMessage.fileLength'],
+		[{ imageMessage: { fileLength: { low: 34, high: 0, unsigned: true, typo: 1 } } }, 'imageMessage.fileLength'],
 		[{ imageMessage: { scanLengths: [1, 'oops'] } }, 'imageMessage.scanLengths[1]']
 	] as const)('rejects invalid input %j', async (raw, reason) => {
 		await expect(build(raw as RawMessage)).rejects.toMatchObject({
