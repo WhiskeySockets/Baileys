@@ -594,8 +594,9 @@ export const addTransactionCapability = (
 
 				const cache: Record<string, unknown> = (ctx.cache[type] ??= {})
 				const written = ctx.mutations[type]
+				if (!written) Object.assign(cache, fetched)
 				// A write or deletion in this transaction wins over an outstanding read.
-				for (const id in fetched) if (!written || !(id in written)) cache[id] = fetched[id]
+				else for (const id in fetched) if (!(id in written)) cache[id] = fetched[id]
 				// Reads of the same type run in order, so a later miss supersedes an earlier hit.
 				for (const id of missing) {
 					if (cache[id] && !(written && id in written) && !(fetched && id in fetched)) cache[id] = undefined
