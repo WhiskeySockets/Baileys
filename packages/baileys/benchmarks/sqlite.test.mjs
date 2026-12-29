@@ -36,9 +36,12 @@ test('counts the operation after a common table expression', async () => {
 		const { reads, writes } = sql
 		db.prepare('WITH pairs(id, value) AS (VALUES (?, ?)) INSERT INTO t SELECT * FROM pairs').run(1, 2)
 		db.prepare('WITH rows AS (SELECT * FROM t) SELECT * FROM rows').all()
+		for (const name of ['replace', '"replace"', 'insert$rows'])
+			db.prepare(`WITH a AS (SELECT 1), ${name} AS (SELECT 2) /* , */ SELECT * FROM ${name}`).all()
+		db.exec('WITH replace AS (SELECT 1) SELECT * FROM replace')
 		db.exec('WITH rows AS (WITH ids AS (SELECT id FROM t) SELECT id FROM ids) DELETE FROM t WHERE id IN rows')
 		assert.equal(sql.writes - writes, 2)
-		assert.equal(sql.reads - reads, 1)
+		assert.equal(sql.reads - reads, 5)
 	} finally {
 		db.close()
 	}

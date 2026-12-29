@@ -227,7 +227,7 @@ const modes = {
 	heap: heapMemory
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
 	// moves everything that comes later in memory, see compare.mjs
 	globalThis.ballast = Array.from({ length: Number(process.env.BENCH_SEED ?? 0) * 1237 }, () => ({}))
 	const baileys = await loadLibrary(packageDir)

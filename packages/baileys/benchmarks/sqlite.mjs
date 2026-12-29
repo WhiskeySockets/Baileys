@@ -9,17 +9,21 @@ export const sql = { reads: 0, writes: 0, other: 0 }
 const note = statement => {
 	let [verb] = /[a-z]+/i.exec(statement)
 	if (/^with$/i.test(verb)) {
-		// Only the operation after the last CTE counts, even for INSERT ... SELECT.
+		// Only the operation right after the last CTE counts, even for INSERT ... SELECT. A CTE can have the name of one.
 		const tokens =
-			/'[^']*'|"[^"]*"|`[^`]*`|\[[^\]]*\]|--[^\n]*|\/\*[^]*?\*\/|[()]|\b(select|insert|update|delete|replace|values)\b/gi
+			/'[^']*'|"[^"]*"|`[^`]*`|\[[^\]]*\]|--[^\n]*|\/\*[^]*?\*\/|[(),]|\b(select|insert|update|delete|replace|values)\b/gi
 		let depth = 0
+		let before
 		for (const [token, operation] of statement.matchAll(tokens)) {
+			if (/^(--|\/\*)/.test(token)) continue
 			if (token === '(') depth++
 			else if (token === ')') depth--
-			else if (!depth && operation) {
+			else if (!depth && operation && before === ')') {
 				verb = operation
 				break
 			}
+
+			before = token
 		}
 	}
 
