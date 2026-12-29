@@ -99,6 +99,31 @@ describe('LIDMappingStore with several calls at once', () => {
 		}
 	)
 
+	it('keeps a pair that another save committed before the outer transaction failed', async () => {
+		const { keys, save, saved, calls, lidOf, pnOf } = make()
+		await save([1, 11])
+		let staged = () => {}
+		let fail = () => {}
+		const isStaged = new Promise<void>(resolve => (staged = resolve))
+		const failed = new Promise<void>(resolve => (fail = resolve))
+		const outer = keys.transaction(async () => {
+			await save([1, 13])
+			staged()
+			await failed
+			throw new Error('stopped')
+		}, 'app')
+		await isStaged
+		await save([1, 12])
+		fail()
+		await expect(outer).rejects.toThrow('stopped')
+		expect(saved).toEqual({ '1': '12', '12_reverse': '1' })
+		calls.length = 0
+		expect(await lidOf(1)).toBe('12')
+		expect(await pnOf(12)).toBe('1')
+		expect(calls).toEqual([])
+		expect(await pnOf(13)).toBeUndefined()
+	})
+
 	it('keeps a committed pair cached when the surrounding transaction succeeds', async () => {
 		const { keys, save, calls, lidOf, pnOf } = make()
 		await keys.transaction(() => save([1, 11]), 'app')

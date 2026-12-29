@@ -284,10 +284,10 @@ export class LIDMappingStore {
 			}
 
 			onRollback(this.keys, () => {
-				// Another save may have committed in the meantime. Let the store decide which pair survived.
+				// The store decides which pair survived. What another save put here in the meantime is newer and stays.
 				for (const { pnUser, lidUser } of writes) {
-					this.mappingCache.del(`pn:${pnUser}`)
-					this.mappingCache.del(`lid:${lidUser}`)
+					if (this.mappingCache.get(`pn:${pnUser}`) === lidUser) this.mappingCache.del(`pn:${pnUser}`)
+					if (this.mappingCache.get(`lid:${lidUser}`) === pnUser) this.mappingCache.del(`lid:${lidUser}`)
 					this.mappingCache.del(`failed:${pnUser}`)
 				}
 			})
