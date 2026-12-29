@@ -3512,12 +3512,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	 * @returns whether an answer was written
 	 */
 	const answerDecrypted = async (node: BinaryNode, sendDeliveryReceipt: () => Promise<void>) => {
+		const connection = endedConnections
 		try {
 			await sendDeliveryReceipt()
 			return true
 		} catch (error) {
 			logger.error({ error, msgId: node.attrs.id }, 'failed to send delivery receipt')
-			if (!ws.isOpen) return false
+			if (!ws.isOpen || connection !== endedConnections) return false
 			try {
 				await sendMessageAck(node)
 				return true
@@ -3527,6 +3528,23 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 		}
 	}
+
+	// A transport can close without ever calling back for a receipt. The message has
+	// already used its key, so let it reach the app while the socket still has listeners.
+	const pendingReceipts = new Set<() => void>()
+	const answerBeforeClose = (node: BinaryNode, send: () => Promise<void>) =>
+		new Promise<void>((resolve, reject) => {
+			const finish = () => {
+				pendingReceipts.delete(finish)
+				resolve()
+			}
+
+			pendingReceipts.add(finish)
+			answerDecrypted(node, send).then(finish, err => {
+				pendingReceipts.delete(finish)
+				reject(err)
+			})
+		})
 
 	/**
 	 * Meta AI replies (`<enc type="msmsg">`) are not Signal-encrypted: they are
@@ -3924,7 +3942,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						}
 
 						acked = true
-						await answerDecrypted(node, () =>
+						await answerBeforeClose(node, () =>
 							sendReceipt(
 								msg.key.remoteJid!,
 								participant!,
@@ -4439,6 +4457,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	registerConnectionEndHandler(error => {
 		const isLoggedOut = (error as Boom | undefined)?.output?.statusCode === DisconnectReason.loggedOut
 		isConnectionOver = true
+		for (const finish of pendingReceipts) finish()
 		// The app's call handler may have answered a call already, so the server won't send that one again.
 		// Don't count on it for channel posts either, see `isLeftToServer`.
 		offlineNodeProcessor.clear(node => !!callHandlerAcks.get(node) || !!isJidNewsletter(node.attrs.from))

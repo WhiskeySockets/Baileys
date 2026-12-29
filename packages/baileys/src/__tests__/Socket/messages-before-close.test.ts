@@ -183,6 +183,44 @@ describe('a message that is being processed when the connection ends', () => {
 		}
 	})
 
+	it.each([true, false])(
+		'delivers once before close while the receipt callback is pending (write succeeds: %s)',
+		async succeeds => {
+			const { sock, ws, seen, warnings, finishDecryption, startMessage, closed, teardown, answersTo } = await setup(
+				succeeds ? {} : { autoConnect: false }
+			)
+			let complete: ((error?: Error) => void) | undefined
+			const send = ws.send.bind(ws)
+			ws.send = (data, callback) => {
+				complete = callback
+				return send(data)
+			}
+
+			try {
+				await startMessage(textMessage('HELD'))
+				finishDecryption()
+				await until(() => ws.sent.some(({ tag, attrs }) => tag === 'receipt' && attrs.id === 'HELD'))
+				ws.drop()
+				await closed()
+				expect(seen).toEqual(['HELD', 'close'])
+				expect(warnings).toEqual([])
+				if (!succeeds) {
+					ws.send = send
+					sock.connect().catch(() => {})
+					await until(() => ws.frames >= 2)
+				}
+
+				complete?.(succeeds ? undefined : new Error('closed'))
+				await sleep(10)
+				expect(answersTo('HELD')).toEqual(['receipt'])
+				expect(seen).toEqual(['HELD', 'close'])
+			} finally {
+				complete?.()
+				await teardown()
+			}
+		}
+	)
+
 	it('reaches the app before the close during the offline sync, and so does changed login data', async () => {
 		const { sock, seen, startMessage, finishDecryption, closed, teardown } = await setup()
 		try {
@@ -279,6 +317,27 @@ describe('a message that is being processed when the connection ends', () => {
 
 			await sock.disconnect()
 			expect(warnings).toHaveLength(1)
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('sends a receipt when decryption finishes after reconnecting', async () => {
+		const { sock, ws, seen, startMessage, finishDecryption, closed, answersTo, teardown } = await setup({
+			autoConnect: false
+		})
+		try {
+			await startMessage(textMessage('SLOW'))
+			ws.drop()
+			await closed()
+			sock.connect().catch(() => {})
+			await until(() => ws.frames >= 2)
+			await sleep(5)
+			finishDecryption()
+			await until(() => answersTo('SLOW').length > 0)
+			sock.ev.flush()
+			expect(seen).toEqual(['close', 'SLOW'])
+			expect(answersTo('SLOW')).toEqual(['receipt'])
 		} finally {
 			await teardown()
 		}
