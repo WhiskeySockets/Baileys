@@ -77,6 +77,18 @@ describe('the receivers of one login', () => {
 			expect(connect).toHaveBeenCalledTimes(1)
 		})
 
+		it('waits no longer than an old socket that is being destroyed already', () => {
+			const { creds, receiver } = pending()
+			const connect = jest.fn()
+			receiver.beginDestroy(() => {})
+			jest.advanceTimersByTime(10_000)
+			waitForDelivery(creds, {}, connect)
+			jest.advanceTimersByTime(49_999)
+			expect(connect).not.toHaveBeenCalled()
+			jest.advanceTimersByTime(1)
+			expect(connect).toHaveBeenCalledTimes(1)
+		})
+
 		it('does not wait for more than a minute if the old socket is never destroyed', () => {
 			const { creds } = pending()
 			const connect = jest.fn()

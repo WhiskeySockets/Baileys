@@ -81,9 +81,9 @@ export class InboundReceiver extends Set<OpenMessage> {
 		if (this.waiters && !this.hasPending()) this.releaseReplacements()
 	}
 
-	/** how much longer a socket that is being destroyed may still deliver messages */
-	getTimeLeft() {
-		return this.deadline === undefined ? 0 : this.deadline - performance.now()
+	/** how much longer a socket that is being destroyed may still deliver messages, and `otherwise` for any other */
+	getTimeLeft(otherwise = 0) {
+		return this.deadline === undefined ? otherwise : this.deadline - performance.now()
 	}
 
 	beginDestroy(releaseBufferedEvents: () => void) {
@@ -103,7 +103,7 @@ export class InboundReceiver extends Set<OpenMessage> {
 
 	endConnection() {
 		if (!this.size) return this.finish()
-		const remaining = this.deadline === undefined ? MAX_OPEN_MESSAGE_WAIT_MS : this.getTimeLeft()
+		const remaining = this.getTimeLeft(MAX_OPEN_MESSAGE_WAIT_MS)
 		if (remaining <= 0) return this.finish()
 		return this.waitForMessages(Math.min(remaining, MAX_OPEN_MESSAGE_WAIT_MS), this.finish)
 	}
@@ -197,14 +197,16 @@ export const waitForDelivery = (creds: object, ev: object, connect: () => void) 
 		if (waiting.delete(receiver) && !waiting.size) resume()
 	}
 
-	// another socket may have begun its own wait for saved keys later than this one
+	// another socket may have begun its own wait for saved keys earlier or later than this one
+	const getWait = (otherwise?: number) =>
+		Math.ceil(Math.max(...Array.from(waiting, receiver => receiver.getTimeLeft(otherwise))))
 	const expire = () => {
-		const left = Math.max(...Array.from(waiting, receiver => receiver.getTimeLeft()))
-		if (left > 0) timer = setTimeout(expire, Math.ceil(left))
+		const left = getWait()
+		if (left > 0) timer = setTimeout(expire, left)
 		else resume()
 	}
 
-	let timer = setTimeout(expire, MAX_USED_MESSAGE_WAIT_MS)
+	let timer = setTimeout(expire, getWait(MAX_USED_MESSAGE_WAIT_MS))
 	for (const receiver of waiting) {
 		receiver.waiters ??= new Set()
 		receiver.waiters.add(done)
