@@ -18,6 +18,7 @@ import { makeLibSignalRepository } from '../Signal/libsignal'
 import { storesMemberPairs } from '../Signal/lid-mapping'
 import {
 	type AuthenticationCreds,
+	type CoreEventSink,
 	type DisconnectInitiator,
 	type LIDMapping,
 	type MediaConnInfo,
@@ -28,6 +29,7 @@ import {
 	type ReachoutTimelockState,
 	type ReconnectPolicy,
 	type SocketConfig,
+	type SocketEndHandler,
 	type SocketStatus
 } from '../Types'
 import { DisconnectReason, XWAPaths } from '../Types'
@@ -60,8 +62,9 @@ import {
 import { afterTransaction, captureContext, sealedTransaction } from '../Utils/async-context'
 import { describeError } from '../Utils/describe-error'
 import { flushEvents } from '../Utils/flush-events'
-import { destroyedEmitters } from '../Utils/inbound-decryption'
+import { receiverFor, waitForDelivery } from '../Utils/inbound-decryption'
 import { LiveMap } from '../Utils/live-map'
+import type { ILogger } from '../Utils/logger'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
 import { watchSessions } from '../Utils/member-pairs'
@@ -104,6 +107,36 @@ const LOGIN_MEDIA_CONN_TIMEOUT_MS = 10_000
 
 /** How long each step of a login may take. WAWebPassiveModeManager goes on after this time too, even if a task still runs. */
 const LOGIN_STEP_TIMEOUT_MS = 60_000
+
+const abortPendingWaiters = (waiters: LiveMap<(err?: Error) => void, true>, error?: Error) => {
+	for (const abort of [...waiters.keys()]) abort(error)
+}
+
+const runHandlers = async (handlers: SocketEndHandler[], error: Error | undefined, logger: ILogger) => {
+	for (const handler of handlers) {
+		try {
+			await handler(error)
+		} catch (err) {
+			logger.error({ err }, 'error in socket end handler')
+		}
+	}
+}
+
+const reportClose = (
+	ev: CoreEventSink,
+	logger: ILogger,
+	error: Error | undefined,
+	initiatedBy?: DisconnectInitiator
+) => {
+	try {
+		ev.emit('connection.update', {
+			connection: 'close',
+			lastDisconnect: { error, date: new Date(), ...(initiatedBy && { initiatedBy }) }
+		})
+	} catch (err) {
+		logger.error({ err }, 'a listener failed on close')
+	}
+}
 
 /**
  * Connects to WA servers and performs:
@@ -259,12 +292,6 @@ export const makeSocket = (config: SocketConfig) => {
 	const inFlightQueryTags = new LiveMap<string, true>()
 	/** callbacks to abort in-flight waiters (`waitForMessage`, `waitForSocketOpen`, `awaitNextMessage`) when a connection ends */
 	const pendingWaiterAborts = new LiveMap<(err?: Error) => void, true>()
-
-	const abortPendingWaiters = (error?: Error) => {
-		for (const abort of [...pendingWaiterAborts.keys()]) {
-			abort(error)
-		}
-	}
 
 	/**
 	 * Wait for a message with a certain tag to be received.
@@ -895,11 +922,12 @@ export const makeSocket = (config: SocketConfig) => {
 	let closingPromise: Promise<void> | undefined
 	/** set once `end()` or `destroy()` starts */
 	let destroying = false
+	let cancelDeliveryWait: (() => void) | undefined
 
 	/** run when a connection ends; the socket may connect again */
-	const connectionEndHandlers: Array<(error: Error | undefined) => void | Promise<void>> = []
+	const connectionEndHandlers: SocketEndHandler[] = []
 	/** run once, when the socket is destroyed */
-	const socketEndHandlers: Array<(error: Error | undefined) => void | Promise<void>> = []
+	const socketEndHandlers: SocketEndHandler[] = []
 	// the media_conn host belongs to one connection
 	connectionEndHandlers.push(() => {
 		mediaConn = undefined
@@ -1362,19 +1390,6 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 	}
 
-	const runHandlers = async (
-		handlers: Array<(error: Error | undefined) => void | Promise<void>>,
-		error: Error | undefined
-	) => {
-		for (const handler of handlers) {
-			try {
-				await handler(error)
-			} catch (err) {
-				logger.error({ err }, 'error in socket end handler')
-			}
-		}
-	}
-
 	const settleConnect = (error?: Error) => {
 		const pending = pendingConnect
 		pendingConnect = undefined
@@ -1402,19 +1417,31 @@ export const makeSocket = (config: SocketConfig) => {
 		const generation = ++connectionGeneration
 		// not when the last connection ended: its remaining downloads still use its host
 		mediaHost = DEF_MEDIA_HOST
-		ws.connect()
+		const openTransport = () => {
+			ws.connect()
+			process.nextTick(() => {
+				if (closed || generation !== connectionGeneration) return
+				if (creds.me?.id) {
+					// start buffering important events
+					// if we're logged in
+					ev.buffer()
+					didStartBuffer = true
+				}
 
-		process.nextTick(() => {
-			if (closed || generation !== connectionGeneration) return
-			if (creds.me?.id) {
-				// start buffering important events
-				// if we're logged in
-				ev.buffer()
-				didStartBuffer = true
+				ev.emit('connection.update', { connection: 'connecting', receivedPendingNotifications: false, qr: undefined })
+			})
+		}
+
+		cancelDeliveryWait = waitForDelivery(creds, ev, () => {
+			cancelDeliveryWait = undefined
+			if (currentConnection() !== generation) return
+			try {
+				openTransport()
+			} catch (err) {
+				void onConnectionEnd(err as Error, 'transport')
 			}
-
-			ev.emit('connection.update', { connection: 'connecting', receivedPendingNotifications: false, qr: undefined })
 		})
+		if (!cancelDeliveryWait) openTransport()
 	}
 
 	/**
@@ -1429,6 +1456,8 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		closed = true
+		cancelDeliveryWait?.()
+		cancelDeliveryWait = undefined
 		status = 'closing'
 		logger.info({ trace: error?.stack, initiatedBy }, error ? 'connection errored' : 'connection closed')
 
@@ -1442,24 +1471,19 @@ export const makeSocket = (config: SocketConfig) => {
 			// the QR on screen belonged to this connection; the next one gets its own from pair-device
 			refreshPairingQR = undefined
 			stopOfflineCatchUp()
-			abortPendingWaiters(error)
+			abortPendingWaiters(pendingWaiterAborts, error)
 
 			try {
 				await ws.close()
 			} catch {}
 
-			await runHandlers(connectionEndHandlers, error)
+			await runHandlers(connectionEndHandlers, error, logger)
+			const pending = destroying && receiverFor(creds, ev)?.finish()
+			if (pending) await pending
 
 			releaseBufferedEvents()
 			status = 'closed'
-			ev.emit('connection.update', {
-				connection: 'close',
-				lastDisconnect: {
-					error,
-					date: new Date(),
-					initiatedBy
-				}
-			})
+			reportClose(ev, logger, error, initiatedBy)
 		} finally {
 			closingPromise = undefined
 			finishClosing()
@@ -1573,6 +1597,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 		if (closingPromise) {
 			await closingPromise
+			if (destroying) return promise
 		}
 
 		if (reconnectTimer) {
@@ -1597,7 +1622,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 		const reason = error ?? new Boom('Disconnected', { statusCode: DisconnectReason.connectionClosed })
 		// also those that wait for a connection to come, which `closeConnection` doesn't end
-		abortPendingWaiters(reason)
+		abortPendingWaiters(pendingWaiterAborts, reason)
 		if (!(await closeConnection(reason, 'local'))) {
 			if (closingPromise) await closingPromise
 		}
@@ -1605,25 +1630,29 @@ export const makeSocket = (config: SocketConfig) => {
 		settleConnect(reason)
 	}
 
-	/** Releases the socket for good: closes the connection, caches and listeners. It cannot connect again. */
+	/**
+	 * Releases the socket for good: closes the connection, caches and listeners. It cannot connect again.
+	 * A second call only waits for messages whose keys are being saved, because end handlers may await it.
+	 */
 	const destroy = async (error?: Error) => {
-		if (destroying) {
-			return
-		}
+		if (destroying) return receiverFor(creds, ev)?.saving
 
 		destroying = true
+		receiverFor(creds, ev)?.beginDestroy(releaseBufferedEvents)
 		cancelReconnect()
 		const reason = error ?? new Boom('Socket destroyed', { statusCode: DisconnectReason.connectionClosed })
-		abortPendingWaiters(reason)
+		abortPendingWaiters(pendingWaiterAborts, reason)
 		if (!(await closeConnection(reason, 'local')) && closingPromise) {
 			await closingPromise
 		}
 
+		// A previously disconnected socket has no connection left to close.
+		const pending = receiverFor(creds, ev)?.finish()
+		if (pending) await pending
 		status = 'destroyed'
 		settleConnect(reason)
 		signalRepository.close?.()
-		await runHandlers(socketEndHandlers, reason)
-		destroyedEmitters.add(ev)
+		await runHandlers(socketEndHandlers, reason, logger)
 		ev.removeAllListeners('connection.update')
 		ev.destroy()
 	}
@@ -1635,10 +1664,11 @@ export const makeSocket = (config: SocketConfig) => {
 	const end = async (error: Error | undefined) => {
 		if (destroying) {
 			logger.trace({ trace: error?.stack }, 'connection already closed')
-			return
+			return receiverFor(creds, ev)?.saving
 		}
 
 		destroying = true
+		receiverFor(creds, ev)?.beginDestroy(releaseBufferedEvents)
 		if (closingPromise) {
 			// a disconnect() is finishing; let it emit its close first
 			await closingPromise
@@ -1646,6 +1676,8 @@ export const makeSocket = (config: SocketConfig) => {
 
 		const hadConnection = !closed
 		closed = true
+		cancelDeliveryWait?.()
+		cancelDeliveryWait = undefined
 		cancelReconnect()
 		status = 'closing'
 		logger.info({ trace: error?.stack }, error ? 'connection errored' : 'connection closed')
@@ -1656,7 +1688,7 @@ export const makeSocket = (config: SocketConfig) => {
 		clearTimeout(preKeyCheckTimer)
 		refreshPairingQR = undefined
 		stopOfflineCatchUp()
-		abortPendingWaiters(error)
+		abortPendingWaiters(pendingWaiterAborts, error)
 
 		ws.removeAllListeners('close')
 		ws.removeAllListeners('open')
@@ -1671,26 +1703,19 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		if (hadConnection) {
-			await runHandlers(connectionEndHandlers, error)
+			await runHandlers(connectionEndHandlers, error, logger)
 		}
 
-		await runHandlers(socketEndHandlers, error)
+		const pending = receiverFor(creds, ev)?.finish()
+		if (pending) await pending
+		await runHandlers(socketEndHandlers, error, logger)
 
 		releaseBufferedEvents()
 		status = 'destroyed'
 		settleConnect(error ?? new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed }))
 
-		if (hadConnection) {
-			ev.emit('connection.update', {
-				connection: 'close',
-				lastDisconnect: {
-					error,
-					date: new Date()
-				}
-			})
-		}
+		if (hadConnection) reportClose(ev, logger, error)
 
-		destroyedEmitters.add(ev)
 		ev.removeAllListeners('connection.update')
 		ev.destroy()
 	}
@@ -1700,7 +1725,7 @@ export const makeSocket = (config: SocketConfig) => {
 			return
 		}
 
-		if (ws.isClosed || ws.isClosing) {
+		if ((ws.isClosed || ws.isClosing) && !cancelDeliveryWait) {
 			throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
 		}
 
