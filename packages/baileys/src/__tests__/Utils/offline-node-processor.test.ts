@@ -31,6 +31,94 @@ describe('makeOfflineNodeProcessor', () => {
 		yieldCalls = 0
 	})
 
+	describe('group messages waiting on a sender', () => {
+		const group = (id: string, offline = false): BinaryNode => ({
+			tag: 'message',
+			attrs: { id, from: '120363000000000001@g.us', participant: 'a@lid', ...(offline ? { offline: '1' } : {}) }
+		})
+		const tick = () => new Promise<void>(resolve => setImmediate(resolve))
+
+		it.each([true, false])('keeps unrelated offline work independent (queued first: %s)', async unrelatedFirst => {
+			const started: string[] = []
+			let release!: () => void
+			const blocked = new Promise<void>(resolve => (release = resolve))
+			const handler = async (node: BinaryNode) => {
+				started.push(node.attrs.id!)
+				if (node.attrs.id === (unrelatedFirst ? 'other' : 'live')) await blocked
+			}
+
+			const processor = createProcessor(new Map([['message', handler]]))
+			processor.enqueue('message', group('key', true))
+			if (unrelatedFirst) processor.enqueue('message', makeNode('other'))
+			processor.enqueue('message', group('live'))
+			if (!unrelatedFirst) processor.enqueue('message', makeNode('other'))
+			try {
+				await tick()
+				expect(started[0]).toBe('key')
+				expect(started.slice(1).sort()).toEqual(['live', 'other'])
+			} finally {
+				release()
+				await tick()
+			}
+		})
+
+		it.each([true, false])('drops waiting live messages on disconnect (socket open: %s)', async open => {
+			const seen: string[] = []
+			let release!: () => void
+			const blocked = new Promise<void>(resolve => (release = resolve))
+			const handler = async (node: BinaryNode) => {
+				seen.push(node.attrs.id!)
+				if (node.attrs.id === 'key') await blocked
+			}
+
+			const processor = createProcessor(
+				new Map([
+					['message', handler],
+					['status', handler]
+				])
+			)
+			processor.enqueue('status', { ...group('key', true), tag: 'status' })
+			processor.enqueue('message', group('live'))
+			processor.enqueue('message', group('next'))
+			isWsOpen = open
+			if (open) processor.clearMessages()
+			release()
+			await tick()
+			expect(seen).toEqual(['key'])
+			expect(processor.hasEarlier('message', group('new'))).toBe(false)
+			isWsOpen = true
+			processor.enqueue('message', group('live', true))
+			await tick()
+			expect(seen).toEqual(['key', 'live'])
+		})
+
+		it('preserves sender order across live and offline arrivals even after a handler fails', async () => {
+			const seen: string[] = []
+			let release!: () => void
+			const blocked = new Promise<void>(resolve => (release = resolve))
+			const handler = async (node: BinaryNode) => {
+				seen.push(node.attrs.id!)
+				if (node.attrs.id === 'live') {
+					await blocked
+					throw new Error('failed handler')
+				}
+			}
+
+			const processor = createProcessor(new Map([['message', handler]]))
+			for (const node of [group('key', true), group('live'), group('next'), group('offline', true), group('last')]) {
+				processor.enqueue('message', node)
+			}
+
+			await tick()
+			expect(seen).toEqual(['key', 'live'])
+			release()
+			await tick()
+			expect(seen).toEqual(['key', 'live', 'next', 'offline', 'last'])
+			expect(mockOnUnexpectedError).toHaveBeenCalledTimes(1)
+			expect(processor.hasEarlier('message', group('new'))).toBe(false)
+		})
+	})
+
 	describe('basic processing', () => {
 		it('should process a single enqueued node', async () => {
 			const processed: string[] = []
