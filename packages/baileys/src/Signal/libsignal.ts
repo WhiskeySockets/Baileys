@@ -155,6 +155,15 @@ const sessionSetups = new WeakMap<InjectSession, SetUpSession>()
 export const sessionSetupOf = ({ injectE2ESession }: { injectE2ESession: InjectSession }) =>
 	sessionSetups.get(injectE2ESession)
 
+type ValidateSessions = (jids: string[]) => Promise<Set<string>>
+
+/** Found by the `validateSession` it goes with, so an app that replaces that function is still asked. */
+const togetherLookups = new WeakMap<object, ValidateSessions>()
+
+/** Finds the sessions of many devices with one read. `undefined` for a store that would read them one by one anyway. */
+export const sessionsLookupOf = ({ validateSession }: Pick<SignalRepositoryWithLIDStore, 'validateSession'>) =>
+	togetherLookups.get(validateSession)
+
 type SessionLookup = 'validateSession' | 'getSessionInfo'
 
 /** Found by the function each goes with, so an app that replaces one, or makes its own repository, is still asked. */
@@ -749,6 +758,40 @@ export function makeLibSignalRepository(
 		}
 	}
 
+	/** Which of these devices have a session that works, with one read of the store. */
+	const validateSessions = async (jids: string[]) => {
+		assertOwnTransaction()
+		const valid = new Set<string>()
+		const ids = await Promise.all(
+			jids.map(async jid => {
+				try {
+					return await resolveLIDSignalAddress(addressId(jid))
+				} catch {
+					return undefined
+				}
+			})
+		)
+		const uniqueIds = [...new Set(ids.filter(id => id !== undefined))]
+		if (!uniqueIds.length) return valid
+		let rows: Record<string, StoredSession | undefined>
+		try {
+			rows = await parsedKeys.get('session', uniqueIds)
+		} catch {
+			return valid
+		}
+
+		jids.forEach((jid, i) => {
+			const id = ids[i]
+			if (!id) return
+			try {
+				if (checkSession(rows[id]).exists) valid.add(jid)
+			} catch {
+				// a damaged row counts as no session, as in `validateSession`
+			}
+		})
+		return valid
+	}
+
 	const repository: SignalRepositoryWithLIDStore = {
 		supportsStatusSessions: true,
 		async decryptGroupMessage(message) {
@@ -1011,6 +1054,7 @@ export function makeLibSignalRepository(
 
 	if (layout) {
 		sessionSetups.set(repository.injectE2ESession, setUpSession)
+		togetherLookups.set(repository.validateSession, validateSessions)
 		// in other stores a lookup moves nothing
 		checkedLookups.set(repository.getSessionInfo, getSessionInfo)
 		checkedLookups.set(repository.validateSession, (jid, check) => validateSession(jid, undefined, check))

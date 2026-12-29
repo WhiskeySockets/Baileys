@@ -178,16 +178,45 @@ const saveEach = async (db: SqlDatabase, saves: RowSave[]) => {
 
 /** Saves some rows with one commit. If the database refuses the rows of one save, the others are saved without it. */
 const saveTogether = async (db: SqlDatabase, saves: RowSave[]): Promise<void> => {
-	if (mustStayInOrder(saves.map(({ rows }) => rows))) {
-		await saveEach(db, saves)
-		return
+	if (saves.length === 1) {
+		const save = saves[0]!
+		const { handle, rows } = save
+		if (!handle.nextToken && fitsOneStatement(db.dialect, rows)) {
+			try {
+				if (await db.autocommit(sql => saveOwnedRows(sql, rows, handle.id, handle.token))) return
+				save.failure = { error: replacedError('Another process or socket has this account, or it was deleted') }
+			} catch (error) {
+				expectLate(db, handle, error)
+				save.failure = { error }
+			}
+
+			return
+		}
 	}
 
-	const byHandle = new Map<Handle, RowSave[]>()
-	for (const save of saves) byHandle.set(save.handle, [...(byHandle.get(save.handle) ?? []), save])
-	const all = [...byHandle].map(([handle, some]) => ({ handle, rows: mergeRows(some.map(({ rows }) => rows)) }))
+	let all: { handle: Handle; rows: RowChanges }[]
+	if (saves.length === 1) {
+		all = [{ handle: saves[0]!.handle, rows: saves[0]!.rows }]
+	} else {
+		const rowList = saves.map(({ rows }) => rows)
+		if (mustStayInOrder(rowList)) {
+			await saveEach(db, saves)
+			return
+		}
+
+		const byHandle = new Map<Handle, RowChanges[]>()
+		for (const { handle, rows } of saves) {
+			const list = byHandle.get(handle)
+			if (list) list.push(rows)
+			else byHandle.set(handle, [rows])
+		}
+
+		all = []
+		for (const [handle, some] of byHandle) all.push({ handle, rows: mergeRows(some) })
+	}
+
 	const { handle, rows } = all[0]!
-	const isOneStatement = all.length === 1 && !handle.nextToken && fitsOneStatement(db.dialect, rows)
+	const isOneStatement = saves.length > 1 && all.length === 1 && !handle.nextToken && fitsOneStatement(db.dialect, rows)
 	const replaced = new Map<Handle, unknown>()
 	try {
 		if (isOneStatement) {

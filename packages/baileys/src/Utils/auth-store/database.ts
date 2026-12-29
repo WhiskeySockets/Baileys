@@ -100,25 +100,40 @@ const isSqliteRefusal = (error: unknown) => {
 
 export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 	const statements = new Map<string, SqliteStatement>()
-	const execute = <T>(text: string, work: (statement: SqliteStatement) => T): T => {
-		let statement = statements.get(text)
-		if (!statement) statements.set(text, (statement = db.prepare(text)))
-		try {
-			return work(statement)
-		} catch (error) {
-			// `node:sqlite` gives the error of a statement again when the statement is used the next time
-			statements.delete(text)
-			throw error
-		}
-	}
 
 	// SQLite has no booleans, and the drivers refuse them
-	const bind = (params: SqlValue[]) => params.map(value => (typeof value === 'boolean' ? Number(value) : value))
+	const bind = (params: SqlValue[]) => {
+		for (let i = 0; i < params.length; i++) {
+			if (typeof params[i] === 'boolean') {
+				return params.map(value => (typeof value === 'boolean' ? Number(value) : value))
+			}
+		}
+
+		return params
+	}
+
 	const sql: Sql = {
 		dialect: 'sqlite',
-		all: async (text, params = []) => execute(text, statement => [...statement.iterate(...bind(params))] as SqlRow[]),
+		all: async (text, params = []) => {
+			let statement = statements.get(text)
+			if (!statement) statements.set(text, (statement = db.prepare(text)))
+			try {
+				return [...statement.iterate(...bind(params))] as SqlRow[]
+			} catch (error) {
+				// `node:sqlite` gives the error of a statement again when the statement is used the next time
+				statements.delete(text)
+				throw error
+			}
+		},
 		run: async (text, params = []) => {
-			execute(text, statement => statement.run(...bind(params)))
+			let statement = statements.get(text)
+			if (!statement) statements.set(text, (statement = db.prepare(text)))
+			try {
+				statement.run(...bind(params))
+			} catch (error) {
+				statements.delete(text)
+				throw error
+			}
 		},
 		insert: async (table, columns, rows, onConflict) => {
 			if (!rows.length) return
@@ -128,8 +143,27 @@ export const openSqliteDatabase = (db: SqliteConnection): SqlDatabase => {
 			for (let start = 0; start < rows.length; ) {
 				const size = 2 ** Math.floor(Math.log2(Math.min(rows.length - start, 999 / columns.length)))
 				const values = size === 1 ? row : Array(size).fill(row).join(', ')
-				const params = size === 1 ? rows[start]! : rows.slice(start, start + size).flat()
-				execute(`${prefix}${values} ${onConflict}`, statement => statement.run(...bind(params)))
+				let params: SqlValue[]
+				if (size === 1) {
+					params = rows[start]!
+				} else {
+					params = []
+					for (let i = start; i < start + size; i++) {
+						const r = rows[i]!
+						for (let j = 0; j < r.length; j++) params.push(r[j]!)
+					}
+				}
+
+				const text = `${prefix}${values} ${onConflict}`
+				let statement = statements.get(text)
+				if (!statement) statements.set(text, (statement = db.prepare(text)))
+				try {
+					statement.run(...bind(params))
+				} catch (error) {
+					statements.delete(text)
+					throw error
+				}
+
 				start += size
 			}
 		},
@@ -285,6 +319,8 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger, limitM
 		logger.warn({ message, code }, 'lost an idle connection to Postgres')
 	pool.on?.('error', onIdleLost)
 	const texts = new Map<string, string>()
+	// A single store can see hundreds of multi-row statement shapes during a history import.
+	let remainingWithChars = 128 * 1024
 	const numbered = (text: string) => {
 		let count = 0
 		return text.replace(/\?/g, () => `$${++count}`)
@@ -295,8 +331,11 @@ export const openPostgresDatabase = (pool: PostgresPool, logger: ILogger, limitM
 			let converted = texts.get(text)
 			if (!converted) {
 				converted = numbered(text)
-				// what saves several rows has another text for each number of them
 				if (!text.startsWith('WITH')) texts.set(text, converted)
+				else if (text.length <= 2048 && text.length + converted.length <= remainingWithChars) {
+					remainingWithChars -= text.length + converted.length
+					texts.set(text, converted)
+				}
 			}
 
 			return (await send(converted, params)).rows

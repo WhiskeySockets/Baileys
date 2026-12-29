@@ -285,13 +285,19 @@ export const parseAndInjectE2ESessions = async (
 	const setUp = async (node: BinaryNode, inject = (bundle: Bundle) => repository.injectE2ESession(bundle)) => {
 		let bundle: Bundle
 		try {
+			const jid = node.attrs.jid
+			const signedPreKey = extractKey(getBinaryNodeChild(node, 'skey')!)
+			if (!jid || !jidDecode(jid)?.user || !signedPreKey?.signature) {
+				throw new Error('Missing device JID or signed pre-key')
+			}
+
 			bundle = {
-				jid: node.attrs.jid!,
+				jid,
 				onlyIfMissing,
 				session: {
 					registrationId: getBinaryNodeChildUInt(node, 'registration', 4)!,
 					identityKey: generateSignalPubKey(getBinaryNodeChildBuffer(node, 'identity')!),
-					signedPreKey: extractKey(getBinaryNodeChild(node, 'skey')!)!,
+					signedPreKey,
 					preKey: extractKey(getBinaryNodeChild(node, 'key')!)!
 				}
 			}

@@ -585,6 +585,7 @@ const othersIn = ({ jid, lid }: KeyOwner, pairs: SqlRow[]) => {
 }
 
 const otherJids = async (sql: Sql, owner: KeyOwner, jids: string[]): Promise<Map<string, string>> => {
+	if (!jids.length) return othersIn(owner, [])
 	const { text, params } = pairsOf(sql, jids)
 	return othersIn(owner, await sql.all(text, params))
 }
@@ -862,21 +863,36 @@ export const pairLids = (lidOf: ReadonlyMap<string, string>, pnOf: ReadonlyMap<s
 	return { pairs, paired, onlyReverse: [...pnOf].filter(([lid, pn]) => !pairs.has(lid) && !paired.has(pn)) }
 }
 
+/** Keep each index lookup independent, even if the statistics predate a large import. */
+const readLidPairs = async (sql: Sql, lids: string[], pns: string[]) => {
+	const mixed = lids.length > 0 && pns.length > 0
+	const queries: string[] = []
+	const params: SqlValue[] = []
+	for (const [column, users] of [
+		['lid', lids],
+		['pn', pns]
+	] as const) {
+		if (!users.length) continue
+		const { condition, param } = sql.among(column, users)
+		const direction = mixed ? `, '${column}' AS matched` : ''
+		const text = `SELECT lid, pn${direction} FROM whatsmeow_lid_map WHERE ${condition}`
+		// Without OFFSET 0 Postgres can flatten both branches into parallel sequential scans.
+		queries.push(mixed && sql.dialect === 'postgres' ? `(${text} OFFSET 0)` : text)
+		params.push(param)
+	}
+
+	return queries.length ? sql.all(queries.join(' UNION ALL '), params) : []
+}
+
 /** Shared by all accounts of the database, as in whatsmeow. */
 const lidMapping: KeyTable<'lid-mapping'> = {
 	read: async (sql, _, ids) => {
 		const found: Found<'lid-mapping'> = new Map()
 		const lids = ids.flatMap(id => (id.endsWith(REVERSE) ? [id.slice(0, -REVERSE.length)] : []))
 		const pns = ids.filter(id => !id.endsWith(REVERSE))
-		const [byLid, byPn] = [sql.among('lid', lids), sql.among('pn', pns)]
-		const rows = await sql.all(`SELECT lid, pn FROM whatsmeow_lid_map WHERE ${byLid.condition} OR ${byPn.condition}`, [
-			byLid.param,
-			byPn.param
-		])
-		const wanted = new Set(ids)
-		for (const { lid, pn } of rows as { lid: string; pn: string }[]) {
-			if (wanted.has(`${lid}${REVERSE}`)) found.set(`${lid}${REVERSE}`, pn)
-			if (wanted.has(pn)) found.set(pn, lid)
+		for (const { lid, pn, matched } of await readLidPairs(sql, lids, pns)) {
+			if (!pns.length || matched === 'lid') found.set(`${String(lid)}${REVERSE}`, pn as string)
+			else found.set(pn as string, lid as string)
 		}
 
 		return found

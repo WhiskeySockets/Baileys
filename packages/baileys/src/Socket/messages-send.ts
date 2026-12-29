@@ -12,7 +12,7 @@ import {
 	STATUS_EXPIRY_SECONDS,
 	WA_DEFAULT_EPHEMERAL
 } from '../Defaults'
-import { lookUpSession } from '../Signal/libsignal'
+import { lookUpSession, sessionsLookupOf } from '../Signal/libsignal'
 import type {
 	AnyMessageContent,
 	AuthenticationCreds,
@@ -1089,23 +1089,30 @@ export const makeMessagesSocket = (
 		const checkConnection = watchConnection()
 		const nextTurn = makeNextTurn(checkConnection)
 		const uniqueJids = [...new Set(jids)]
-		const jidsRequiringFetch: string[] = []
 
 		logger.debug({ jids }, 'assertSessions call with jids')
 
-		for (const jid of uniqueJids) {
-			if (!force && joinedLids?.get(jid) !== 'fetch') {
-				const sessionValidation = await lookUpSession(signalRepository, 'validateSession', jid, checkConnection)
+		const checked = force ? [] : uniqueJids.filter(jid => joinedLids?.get(jid) !== 'fetch')
+		// While sessions still have to move to a LID, and in a transaction, each device is looked up on its own.
+		const canReadTogether =
+			checked.length > 1 && !authState.keys.lidLayout?.sessions.size && !authState.keys.isInTransaction?.()
+		const findTogether = canReadTogether ? sessionsLookupOf(signalRepository) : undefined
+		let valid: Set<string>
+		if (findTogether) {
+			valid = await findTogether(checked)
+			checkConnection('unchanged')
+		} else {
+			valid = new Set()
+			for (const jid of checked) {
+				const { exists } = await lookUpSession(signalRepository, 'validateSession', jid, checkConnection)
 				// Cached sessions can be checked offline, but the store may close during a read.
 				checkConnection('unchanged')
-				if (sessionValidation.exists) {
-					ready?.add(jid)
-					continue
-				}
+				if (exists) valid.add(jid)
 			}
-
-			jidsRequiringFetch.push(jid)
 		}
+
+		if (ready) for (const jid of valid) ready.add(jid)
+		const jidsRequiringFetch = uniqueJids.filter(jid => !valid.has(jid))
 
 		if (jidsRequiringFetch.length) {
 			// LID if mapped, otherwise original
