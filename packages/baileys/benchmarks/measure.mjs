@@ -1,7 +1,7 @@
 // Measures one built checkout in a process of its own and prints the numbers as JSON:
 //   node|bun <flags> benchmarks/measure.mjs count|calls|time|memory|heap <packages/baileys of the checkout> [rounds]
 // compare.mjs runs this for each side, with the flags that each mode needs.
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { getPriority } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import v8 from 'node:v8'
@@ -227,7 +227,7 @@ const modes = {
 	heap: heapMemory
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
 	// moves everything that comes later in memory, see compare.mjs
 	globalThis.ballast = Array.from({ length: Number(process.env.BENCH_SEED ?? 0) * 1237 }, () => ({}))
 	const baileys = await loadLibrary(packageDir)
