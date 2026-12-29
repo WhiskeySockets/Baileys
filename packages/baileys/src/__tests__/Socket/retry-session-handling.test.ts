@@ -279,6 +279,21 @@ describe('base-key check on repeated retries', () => {
 	})
 })
 
+describe('session recreation on outgoing retry (#3556)', () => {
+	it('recreates the session on the first retry instead of resending on the broken one', async () => {
+		const client = await setup({ enableAutoSessionRecreation: true })
+		try {
+			await client.receive(retryReceipt({ id: 'MSG_FIRST_RETRY', count: 1 }))
+
+			expect(client.deleteSession).toHaveBeenCalledWith([PEER_LID_DEVICE], 'default')
+			expect(await client.keyFetches()).not.toHaveLength(0)
+			expect(await client.resent()).toContain('MSG_FIRST_RETRY')
+		} finally {
+			await client.end()
+		}
+	})
+})
+
 describe('offline retry receipt key-bundle guard (WAWebProcessRetryKeyBundle)', () => {
 	it('does not inject a stale offline key bundle when no local session exists', async () => {
 		const client = await setup({ sessionInfo: null })

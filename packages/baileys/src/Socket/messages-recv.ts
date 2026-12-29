@@ -3152,7 +3152,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		let shouldRecreateSession = false
 		let recreateReason = ''
 
-		if (hasMessage && enableAutoSessionRecreation && messageRetryManager && retryCount > 1 && !injectedFromBundle) {
+		// The first retry already means the recipient could not decrypt with the session we have, and some
+		// recipients (bots addressed by @lid, #3556) never ask a second time, so waiting for retryCount > 1
+		// resends on the broken session and delivery never recovers. Recreate on the first retry instead;
+		// shouldRecreateSession still rate-limits recreation to once an hour per device, and dropping the
+		// session lets the assertSessions below fetch fresh keys without an identity fetch (406).
+		if (hasMessage && enableAutoSessionRecreation && messageRetryManager && !injectedFromBundle) {
 			try {
 				const hasSession = await signalRepository.validateSession(participant)
 				const result = messageRetryManager.shouldRecreateSession(sessionId, hasSession.exists)
