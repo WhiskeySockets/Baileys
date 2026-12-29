@@ -355,7 +355,8 @@ try {
     }
   }
 
-  const names = Object.values(Object.groupBy(results, ({ section }) => section.product)).map((own) => [join(DOCS, own[0].section.route, 'names.mdx'), namesPage(own)])
+  const products = [...new Set(results.map(({ section }) => section.product))]
+  const names = products.map((product) => results.filter(({ section }) => section.product === product)).map((own) => [join(DOCS, own[0].section.route, 'names.mdx'), namesPage(own)])
   for (const [target, content] of [[DOCS_JSON, docsJson(results)], [LINKS, linksFile(results)], ...names]) {
     if (!existsSync(target) || readFileSync(target, 'utf8') !== content) writes.set(target, content)
   }
