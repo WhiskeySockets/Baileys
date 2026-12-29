@@ -42,18 +42,12 @@ export const makeHandledMessageCache = (stdTTL: number): CacheStore => {
 	return cache
 }
 
-/**
- * A sender can reuse one message id in more than one chat, so the chat is part of the key. In a cache of the socket,
- * the sender is left out if it is the chat, and the lengths tell where the id and the chat end.
- */
 const makeClaimKey = (cache: CacheStore, { id, remoteJid }: WAMessage['key'], sender: string) => {
 	if (!ownCaches.has(cache)) return `${id}:${remoteJid}:${sender}`
 
-	// Join into one string so the cache needn't retain the original parts. Only omit an exact copy,
-	// including the device suffix. An empty sender still has its own separator.
-	const parts = [id?.length, remoteJid?.length ?? (remoteJid === null ? -1 : -2), id, remoteJid]
-	if (sender !== remoteJid) parts.push(sender)
-	return parts.join(':')
+	// JIDs have no line breaks. The ID can contain anything, so it comes last. A different
+	// separator distinguishes an omitted copy of the chat from a sender that is empty.
+	return sender === remoteJid ? [remoteJid, id].join('\r') : [remoteJid, sender, id].join('\n')
 }
 
 /** claim the (msgId, chat, sender) of a message, a CIPHERTEXT stub stays unclaimed so its resent copy goes through */

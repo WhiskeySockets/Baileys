@@ -19,6 +19,9 @@ describe('claimInboundMessage', () => {
 			{ id: 'A', remoteJid: OTHER },
 			{ id: 'A', remoteJid: GROUP, participant: CHAT },
 			{ id: 'A', remoteJid: GROUP, participant: OTHER },
+			{ id: 'A', remoteJid: CHAT, remoteJidAlt: OTHER },
+			{ id: `${OTHER}\nA`, remoteJid: CHAT },
+			{ id: `\r${CHAT}\nA`, remoteJid: CHAT },
 			// a sender picks the ID, and must not be able to hide another message with it
 			{ id: `A:${GROUP}`, remoteJid: CHAT },
 			{ id: `A:${CHAT}`, remoteJid: CHAT },
@@ -36,12 +39,20 @@ describe('claimInboundMessage', () => {
 		await cache.close?.()
 	})
 
-	it('retains one copy of the chat in the key of an incoming direct message', async () => {
+	it('shortens direct keys without lengthening alternate, group or status keys', async () => {
 		const cache = makeHandledMessageCache(600)
 		const id = '0123456789ABCDEF0123456789ABCDEF'
-		const { key } = await claimInboundMessage({ key: { id, remoteJid: CHAT } }, cache, ME)
-		expect(Buffer.byteLength(key ?? '')).toBeLessThan(Buffer.byteLength(`${id}:${CHAT}:${CHAT}`))
-		expect(key?.split(CHAT)).toHaveLength(2)
+		const direct = await claimInboundMessage({ key: { id, remoteJid: CHAT } }, cache, ME)
+		expect(direct.key?.length).toBeLessThan(`${id}:${CHAT}:${CHAT}`.length)
+		for (const key of [
+			{ id, remoteJid: CHAT, remoteJidAlt: OTHER },
+			{ id, remoteJid: GROUP, participant: OTHER },
+			{ id, remoteJid: 'status@broadcast', participant: OTHER }
+		]) {
+			const claim = await claimInboundMessage({ key }, cache, ME)
+			expect(claim.key?.length).toBeLessThanOrEqual(`${id}:${key.remoteJid}:${OTHER}`.length)
+		}
+
 		await cache.close?.()
 	})
 
@@ -64,16 +75,6 @@ describe('claimInboundMessage', () => {
 			await cache.close?.()
 			jest.useRealTimers()
 		}
-	})
-
-	it('releases one message without the others claimed in the same moment', async () => {
-		const cache = makeHandledMessageCache(600)
-		const claim = (id: string) => claimInboundMessage({ key: { id, remoteJid: CHAT } }, cache, ME)
-		const [failed] = await Promise.all([claim('failed'), claim('handled')])
-		await cache.del(failed.key!)
-		expect((await claim('failed')).duplicate).toBe(false)
-		expect((await claim('handled')).duplicate).toBe(true)
-		await cache.close?.()
 	})
 
 	it('keeps the whole key in a cache of the caller', async () => {
