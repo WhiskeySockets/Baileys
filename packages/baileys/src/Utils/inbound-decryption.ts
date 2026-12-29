@@ -73,7 +73,17 @@ export class InboundReceiver extends Set<OpenMessage> {
 	release(message: OpenMessage) {
 		if (!this.delete(message)) this.overdue?.delete(message)
 		else if (!this.size) this.onMessagesDone?.()
+		this.checkDelivered()
+	}
+
+	/** Lets waiting sockets go on when nothing is left to deliver. Held events count too, so it is asked again after they are sent. */
+	checkDelivered() {
 		if (this.waiters && !this.hasPending()) this.releaseReplacements()
+	}
+
+	/** how much longer a socket that is being destroyed may still deliver messages */
+	getTimeLeft() {
+		return this.deadline === undefined ? 0 : this.deadline - performance.now()
 	}
 
 	beginDestroy(releaseBufferedEvents: () => void) {
@@ -93,7 +103,7 @@ export class InboundReceiver extends Set<OpenMessage> {
 
 	endConnection() {
 		if (!this.size) return this.finish()
-		const remaining = this.deadline === undefined ? MAX_OPEN_MESSAGE_WAIT_MS : this.deadline - performance.now()
+		const remaining = this.deadline === undefined ? MAX_OPEN_MESSAGE_WAIT_MS : this.getTimeLeft()
 		if (remaining <= 0) return this.finish()
 		return this.waitForMessages(Math.min(remaining, MAX_OPEN_MESSAGE_WAIT_MS), this.finish)
 	}
@@ -155,7 +165,7 @@ export class InboundReceiver extends Set<OpenMessage> {
 			this.overdue = undefined
 		}
 
-		const remaining = this.deadline - performance.now()
+		const remaining = this.getTimeLeft()
 		if (this.size && remaining > 0) return this.waitForMessages(remaining, this.finishDelivery)
 		this.finishDelivery()
 	}
@@ -187,7 +197,14 @@ export const waitForDelivery = (creds: object, ev: object, connect: () => void) 
 		if (waiting.delete(receiver) && !waiting.size) resume()
 	}
 
-	const timer = setTimeout(resume, MAX_USED_MESSAGE_WAIT_MS)
+	// another socket may have begun its own wait for saved keys later than this one
+	const expire = () => {
+		const left = Math.max(...Array.from(waiting, receiver => receiver.getTimeLeft()))
+		if (left > 0) timer = setTimeout(expire, Math.ceil(left))
+		else resume()
+	}
+
+	let timer = setTimeout(expire, MAX_USED_MESSAGE_WAIT_MS)
 	for (const receiver of waiting) {
 		receiver.waiters ??= new Set()
 		receiver.waiters.add(done)

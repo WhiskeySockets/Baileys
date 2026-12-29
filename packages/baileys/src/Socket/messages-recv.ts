@@ -4206,6 +4206,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		ev.buffer()
 		await execTask()
 		flushEvents(ev, logger)
+		openMessages.checkDelivered()
 
 		function execTask() {
 			return exec(node, false).catch(err => onUnexpectedError(err, identifier))
