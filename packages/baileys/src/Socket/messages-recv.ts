@@ -75,7 +75,7 @@ import {
 	withDisappearingMode
 } from '../Utils/account-notifications'
 import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
-import { captureContext } from '../Utils/async-context'
+import { afterTransaction, captureContext } from '../Utils/async-context'
 import { isBotJid } from '../Utils/bot-message'
 import { OnDemandLRU } from '../Utils/bounded-lru'
 import { communityOwnerUpdate } from '../Utils/community'
@@ -4576,7 +4576,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	return {
 		...sock,
 		sendMessageAck,
-		sendRetryRequest,
+		sendRetryRequest: afterTransaction(authState.keys, sendRetryRequest),
 		rejectCall,
 		setCallStanzaHandler,
 		fetchMessageHistory,

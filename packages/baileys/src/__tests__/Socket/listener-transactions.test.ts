@@ -1,4 +1,5 @@
 import { jest } from '@jest/globals'
+import { AsyncLocalStorage } from 'async_hooks'
 import { mkdtemp, rm } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -57,7 +58,9 @@ const { Curve, generateSignalPubKey } = await import('../../Utils/crypto')
 const { unpadRandomMax16 } = await import('../../Utils/generics')
 const { useMultiFileAuthState } = await import('../../Utils/use-multi-file-auth-state')
 const { useSqliteAuthState } = await import('../../Utils/use-sqlite-auth-state')
+const { openSqliteAuthStore } = await import('../../Utils/open-auth-store')
 const { decodeBinaryNode, getBinaryNodeChild, jidDecode } = await import('../../WABinary')
+const { pair } = await import('../TestUtils/signal-side')
 const { proto } = await import('protococktail')
 
 const ME_LID = '123456789012345:4@lid'
@@ -188,11 +191,8 @@ const setup = async (makeStore: (dir: string) => Promise<Store>) => {
 		saveCreds: store.saveCreds,
 		/** Baileys saves new pre-keys in a transaction, and reports them from in there with `creds.update` */
 		makePreKey: {
-			'a retry receipt': () =>
-				sock.sendRetryRequest(
-					{ tag: 'message', attrs: { from: PEER, id: `RETRY-${Math.random()}`, type: 'text', t: '1700000000' } },
-					true
-				),
+			'a retry receipt': (id = `RETRY-${Math.random()}`) =>
+				sock.sendRetryRequest({ tag: 'message', attrs: { from: PEER, id, type: 'text', t: '1700000000' } }, true),
 			'an upload': () => sock.uploadPreKeys(2)
 		},
 		/** what the other side reads, after `count` messages */
@@ -604,5 +604,56 @@ describe.each(Object.keys(stores))('work that a listener starts, with the %s sto
 			}, key)
 			expect(await bot.savedKeys('app-state-sync-version', key)).toMatchObject({ [key]: { version: 1 } })
 		}
+	})
+})
+
+/** This store handles no messages inside a transaction of the app, but what the app started in one can outlive it. */
+describe('work that outlives a transaction of the app, with an auth store', () => {
+	let bot: Bot
+	beforeEach(async () => {
+		bot = await setup(async dir => {
+			const store = await openSqliteAuthStore({ dbPath: join(dir, 'auth.db'), logger })
+			const { state, saveCreds, close } = await store.account('bot')
+			pair(state.creds, '5511999999999:4@s.whatsapp.net', ME_LID)
+			await saveCreds()
+			return {
+				state,
+				saveCreds,
+				close: async () => {
+					await close()
+					await store.close()
+				}
+			}
+		})
+	})
+	afterEach(() => bot.teardown())
+
+	const id = '222222222222222_1.0'
+	const retry = () => bot.makePreKey['a retry receipt']('SAME')
+
+	it.each<[string, () => Promise<unknown>, (result: unknown) => Promise<void>]>([
+		['assertSessions', () => bot.sock.assertSessions([PEER]), async result => expect(result).toBe(false)],
+		[
+			'createParticipantNodes',
+			() => bot.sock.createParticipantNodes([PEER], { extendedTextMessage: { text: 'text' } }),
+			async result => expect((result as { nodes: BinaryNode[] }).nodes).toHaveLength(1)
+		],
+		[
+			'sendRetryRequest',
+			retry,
+			// the second request makes a new session
+			async () => {
+				expect(await bot.savedKeys('session', id)).toEqual({})
+				expect(bot.warnings).toEqual([])
+			}
+		]
+	])('%s works after it', async (name, work, check) => {
+		if (name === 'sendRetryRequest') await retry()
+		expect(await bot.savedKeys('session', id)).toHaveProperty([id])
+		let runInside!: <T>(work: () => T) => T
+		await bot.sock.authState.keys.transaction(async () => {
+			runInside = AsyncLocalStorage.snapshot()
+		}, 'app')
+		await check(await runInside(work))
 	})
 })
