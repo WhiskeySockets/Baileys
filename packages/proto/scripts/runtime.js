@@ -1061,6 +1061,10 @@ function _fromAt(m, codec, idx, v, depth) {
 	_fromField(m, codec.g().fields[idx], v, depth, codec.owner);
 }
 
+function _toAt(d, codec, idx, v, o, depth) {
+	_toField(d, codec.g().fields[idx], v, o, depth);
+}
+
 // Sets the field `f` of the message `m` from `v`, which is not null.
 function _fromField(m, f, v, depth, owner) {
 	if (f.flags & REPEATED) {
@@ -1102,7 +1106,7 @@ function _toField(d, f, v, o, depth) {
 		if (Object.keys(v).length) d[f.name] = _toMap(f, v, o, depth);
 	} else {
 		d[f.name] = _toPlain(f, f.tc, v, o, depth);
-		if (o.oneofs && f.flags & OPTIONAL) d["_" + f.name] = f.name;
+		if (o.oneofs && f.oneof) d[f.oneof] = f.name;
 	}
 }
 
@@ -1116,19 +1120,6 @@ function _toMap(f, v, o, depth) {
 	const map = {};
 	for (const key of Object.keys(v)) _setKey(map, key, _toPlain(f, f.valueType, v[key], o, depth));
 	return map;
-}
-
-function _withOneofs(d, codec) {
-	const { byName, oneofOf } = codec, r = {};
-	const keys = Object.keys(d);
-	for (let i = 0; i < keys.length; i++) {
-		const name = keys[i], f = byName[name];
-		r[name] = d[name];
-		if (!f) continue;
-		if (f.flags & OPTIONAL) r["_" + name] = name;
-		else if (f.flags & ONEOF && oneofOf) r[oneofOf[name]] = name;
-	}
-	return r;
 }
 
 // The value a field has on the prototype, so what reading an unset field gives.
@@ -1297,9 +1288,15 @@ function _buildCodec(Message, fullName, parsed, oneofs) {
 	let maxId = 0;
 	for (let i = 0; i < parsed.length; i++) if (parsed[i].id > maxId) maxId = parsed[i].id;
 	const byId = maxId <= 512 ? new Array(maxId + 1) : Object.create(null);
+	let oneofOf = null;
+	if (oneofs) {
+		oneofOf = Object.create(null);
+		for (const name in oneofs) for (const field of oneofs[name]) oneofOf[field] = name;
+	}
 	const fields = parsed.map(({ id, name, tc, flags, first, ref, index }) => {
 		const tag = ((id << 3) | (flags & PACKED ? 2 : _WIRE[tc])) >>> 0;
-		return (byName[name] = byId[id] = { id, name, tc, flags, tag, ref, index, order: 0, type: null, first, keyType: first & 255, valueType: first >> 8 });
+		const oneof = flags & OPTIONAL ? "_" + name : (flags & ONEOF && oneofOf) ? oneofOf[name] : null;
+		return (byName[name] = byId[id] = { id, name, tc, flags, tag, ref, index, order: 0, type: null, first, keyType: first & 255, valueType: first >> 8, oneof });
 	});
 	const ordered = [...fields].sort((a, b) => a.id - b.id);
 	ordered.forEach((f, i) => (f.order = i));
@@ -1307,11 +1304,6 @@ function _buildCodec(Message, fullName, parsed, oneofs) {
 	const lists = fields.filter(f => f.flags & REPEATED).map(f => f.name);
 	const maps = fields.filter(f => f.tc === 17).map(f => f.name);
 	const defaults = ordered.filter(f => !(f.flags & (REPEATED | OPTIONAL | ONEOF) || f.tc === 17));
-	let oneofOf = null;
-	if (oneofs) {
-		oneofOf = Object.create(null);
-		for (const name in oneofs) for (const field of oneofs[name]) oneofOf[field] = name;
-	}
 
 	const containers = fields.filter(f => f.flags & REPEATED || f.tc === 17);
 	// Whether `m` inherits nothing but the defaults of its class.
@@ -1385,7 +1377,6 @@ function _buildCodec(Message, fullName, parsed, oneofs) {
 				const f = given[i], v = m[f.name];
 				if (v == null || (given === ordered && !(f.flags & REPEATED || f.tc === 17 || hasOwn.call(m, f.name)))) continue;
 				_toField(d, f, v, o, depth);
-				if (o.oneofs && f.flags & ONEOF && oneofOf) d[oneofOf[f.name]] = f.name;
 			}
 		},
 		fromObject,

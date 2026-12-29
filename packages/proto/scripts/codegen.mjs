@@ -294,6 +294,12 @@ function emitSpecialized(type, fields, hotFields, id, fast) {
 	const assign = (f, idx) =>
 		`if((v=d.${f.name})${f.flags & REPEATED ? '' : '!=null'}){${hotSet && !hotSet.has(f) ? `_fromAt(m,${self},${idx},v,depth);` : set(f)}}`
 	const from = `let v;${fields.map(assign).join('')}`
+	const oneofOf = new Map()
+	for (const oneof of type.oneofsArray) {
+		for (const fieldName of oneof.oneof) oneofOf.set(fieldName, oneof.name)
+	}
+	const hotOnly = hotFields ? new Set(hot) : null
+	const inlineOneofs = byKeysTo || !!hotFields || pathOf(type) === 'proto.MessageKey' || pathOf(type) === 'proto.HistorySyncMsg'
 	const put = f => {
 		const field = known(f)
 		if (f.code === MAP) return `_toField(d,${field},v,o,depth);`
@@ -301,7 +307,8 @@ function emitSpecialized(type, fields, hotFields, id, fast) {
 			: f.code === ENUM ? `o.enums===String?(_types[${f.ref}][v]??v):v`
 			: (TO[f.code] ?? `_toPlain(${field},${f.code},v,o,depth)`)
 		if (f.flags & REPEATED) return `if(v.length){const l=d.${f.name}=[];for(let i=0;i<v.length;i++){const x=v[i];l[i]=${value.replace(/\bv\b/g, 'x')};}}`
-		return `d.${f.name}=${value};`
+		const oneofName = inlineOneofs ? (f.flags & OPTIONAL ? `_${f.name}` : f.flags & ONEOF ? oneofOf.get(f.name) : null) : null
+		return `d.${f.name}=${value};${oneofName ? `if(o.oneofs)d.${oneofName}=${str(f.name)};` : ''}`
 	}
 	let to
 	if (byKeysTo) {
@@ -309,7 +316,18 @@ function emitSpecialized(type, fields, hotFields, id, fast) {
 		const sorted = checkOrder('id', `${generic}.toObject(m,o,depth)`)
 		const cold = `const f=${generic}.byName[keys[i]];if(f!==undefined&&(v=m[f.name])!=null)_toField(d,f,v,o,depth);`
 		to = `${inherits(`${generic}.toObject(m,o,depth)`)}const keys=Object.getOwnPropertyNames(m);${sorted}for(let i=0;i<keys.length;i++)switch(keys[i]){${cases.join('')}default:{${cold}}}`
-	} else to = ordered.map(f => `if((v=m.${f.name})!=null${isContainer(f) ? '' : `&&hasOwn.call(m,${str(f.name)})`}){${put(f)}}`).join('')
+	} else {
+		to = ordered.map(f => {
+			if (hotOnly && !hotOnly.has(f)) {
+				const idx = fields.indexOf(f)
+				const guard = f.flags & REPEATED ? `(v=m.${f.name})&&v.length`
+					: f.code === MAP ? `(v=m.${f.name})!=null`
+					: `(v=m.${f.name})!=null&&hasOwn.call(m,${str(f.name)})`
+				return `if(${guard})_toAt(d,${self},${idx},v,o,depth);`
+			}
+			return `if((v=m.${f.name})!=null${isContainer(f) ? '' : `&&hasOwn.call(m,${str(f.name)})`}){${put(f)}}`
+		}).join('')
+	}
 	const containers = fields.filter(isContainer).map(f => `this.${f.name}=${f.code === MAP ? '{}' : '[]'};`).join('')
 	const listInit = fields.filter(f => f.flags & REPEATED).map(f => `d.${f.name}=[];`).join('')
 	const mapInit = fields.filter(f => f.code === MAP).map(f => `d.${f.name}={};`).join('')
@@ -325,8 +343,9 @@ function emitSpecialized(type, fields, hotFields, id, fast) {
 	}
 	const defInit = ordered.filter(f => !(f.flags & (REPEATED | OPTIONAL | ONEOF)) && f.code !== MAP).map(f => `d.${f.name}=${defExpr(f)};`).join('')
 	const toInit = `${listInit ? `if(o.arrays||o.defaults){${listInit}}` : ''}${mapInit ? `if(o.objects||o.defaults){${mapInit}}` : ''}${defInit ? `if(o.defaults){${defInit}}` : ''}`
-	const hasOneof = ordered.some(f => f.flags & (OPTIONAL | ONEOF))
-	const toReturn = hasOneof ? `return o.oneofs?_withOneofs(d,${generic}):d;` : 'return d;'
+	const hasOneof = !inlineOneofs && ordered.some(f => f.flags & (OPTIONAL | ONEOF))
+	const oneofBail = hasOneof ? `if(o.oneofs)return ${generic}.toObject(m,o,depth);` : ''
+	const toReturn = 'return d;'
 
 	const maxId = fields.reduce((a, f) => (f.id > a ? f.id : a), 0)
 	const readTag = hotFields
@@ -342,7 +361,7 @@ function emitSpecialized(type, fields, hotFields, id, fast) {
 	]
 	if (!WIRE_ONLY.has(pathOf(type)) && fields.length) {
 		parts.push(`fromObject:function fromObject(d,depth){if(d instanceof ${self}.Message)return d;if(!$util.isObject(d))throw TypeError("."+${self}.owner+": object expected");if(depth===undefined)depth=0;if(depth>$util.recursionLimit)throw Error("maximum nesting depth exceeded");const m=new ${self}.New();${from}return m;}`)
-		parts.push(`toObject:function toObject(m,o,depth){if(!o)o=_emptyOpts;if(depth===undefined)depth=0;if(depth>$util.recursionLimit)throw Error("max depth exceeded");const d={};${toInit}let v;${to}${toReturn}}`)
+		parts.push(`toObject:function toObject(m,o,depth){if(!o)o=_emptyOpts;${oneofBail}if(depth===undefined)depth=0;if(depth>$util.recursionLimit)throw Error("max depth exceeded");const d={};${toInit}let v;${to}${toReturn}}`)
 	}
 	return `const ${self}={${parts.join(',')}};`
 }
