@@ -3647,6 +3647,20 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
+	// A different device can still have a usable session at the known LID. A failed move
+	// must not bypass normal decryption and retry, unless the sender's mapping is uncertain.
+	const moveSender = async (pn: string, lid: string, known: boolean) => {
+		try {
+			await signalRepository.migrateSession(pn, lid)
+		} catch (err) {
+			if (!known) throw err
+			logger.warn({ err: describeError(err) }, 'failed to move sessions of a known sender')
+			return
+		}
+
+		await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }])
+	}
+
 	/** per connection: messages that are being handled, and those left for the next socket */
 	const handledMessages = new Map<number, { open: number; stopped: number }>()
 
@@ -3708,15 +3722,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					if (isLidUser(alt) || isHostedLidUser(alt)) {
 						const existingPn = await signalRepository.lidMapping.getPNForLID(alt)
 						if (existingPn !== primaryJid) {
-							await signalRepository.migrateSession(primaryJid, alt)
-							await signalRepository.lidMapping.storeLIDPNMappings([{ lid: alt, pn: primaryJid }])
+							await moveSender(primaryJid, alt, sameAddress(existingPn ?? undefined, primaryJid))
 						}
 					} else {
 						// a USync lookup would store the mapping itself, and the session would never move
 						const existingLid = await signalRepository.lidMapping.getLIDForPN(alt, { useUSync: false })
 						if (existingLid !== primaryJid) {
-							await signalRepository.migrateSession(alt, primaryJid)
-							await signalRepository.lidMapping.storeLIDPNMappings([{ lid: primaryJid, pn: alt }])
+							await moveSender(alt, primaryJid, sameAddress(existingLid ?? undefined, primaryJid))
 						}
 					}
 				})
