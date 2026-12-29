@@ -979,6 +979,19 @@ function _toMap(f, v, o, depth) {
 	return map;
 }
 
+function _withOneofs(d, codec) {
+	const { byName, oneofOf } = codec, r = {};
+	const keys = Object.keys(d);
+	for (let i = 0; i < keys.length; i++) {
+		const name = keys[i], f = byName[name];
+		r[name] = d[name];
+		if (!f) continue;
+		if (f.flags & OPTIONAL) r["_" + name] = name;
+		else if (f.flags & ONEOF && oneofOf) r[oneofOf[name]] = name;
+	}
+	return r;
+}
+
 // The value a field has on the prototype, so what reading an unset field gives.
 function _default({ tc, flags, first }) {
 	if (flags & REPEATED) return $util.emptyArray;
@@ -1136,6 +1149,8 @@ function $M(fullName, list, oneofs, specialized) {
 	return Message;
 }
 
+const _emptyOpts = Object.freeze({});
+
 // How this module encodes, decodes and converts messages of one class, nested ones included.
 function _buildCodec(Message, fullName, parsed, oneofs) {
 	const byName = Object.create(null), byId = Object.create(null);
@@ -1148,17 +1163,28 @@ function _buildCodec(Message, fullName, parsed, oneofs) {
 	const inOrder = fields.every(f => f.order === f.index);
 	const lists = fields.filter(f => f.flags & REPEATED).map(f => f.name);
 	const maps = fields.filter(f => f.tc === 17).map(f => f.name);
+	const defaults = ordered.filter(f => !(f.flags & (REPEATED | OPTIONAL | ONEOF) || f.tc === 17));
+	let oneofOf = null;
+	if (oneofs) {
+		oneofOf = Object.create(null);
+		for (const name in oneofs) for (const field of oneofs[name]) oneofOf[field] = name;
+	}
 
 	const containers = fields.filter(f => f.flags & REPEATED || f.tc === 17);
 	// Whether `m` inherits nothing but the defaults of its class.
-	const isPlain = m => {
-		const proto = Object.getPrototypeOf(m);
-		if (proto !== Message.prototype) return proto === Object.prototype;
-		for (let i = 0; i < containers.length; i++) {
-			if (proto[containers[i].name] !== (containers[i].tc === 17 ? $util.emptyObject : $util.emptyArray)) return false;
+	const isPlain = containers.length === 0
+		? m => {
+			const proto = Object.getPrototypeOf(m);
+			return proto === Message.prototype || proto === Object.prototype;
 		}
-		return true;
-	};
+		: m => {
+			const proto = Object.getPrototypeOf(m);
+			if (proto !== Message.prototype) return proto === Object.prototype;
+			for (let i = 0; i < containers.length; i++) {
+				if (proto[containers[i].name] !== (containers[i].tc === 17 ? $util.emptyObject : $util.emptyArray)) return false;
+			}
+			return true;
+		};
 
 	const codec = {
 		Message,
@@ -1168,6 +1194,7 @@ function _buildCodec(Message, fullName, parsed, oneofs) {
 		byId,
 		byName,
 		fields,
+		oneofOf,
 		// Writes the fields of `m` into the scratch buffer.
 		enc(m, depth) {
 			if (depth > $util.recursionLimit) throw Error("max depth exceeded");
@@ -1209,7 +1236,7 @@ function _buildCodec(Message, fullName, parsed, oneofs) {
 				const f = given[i], v = m[f.name];
 				if (v == null || (given === ordered && !(f.flags & REPEATED || f.tc === 17 || hasOwn.call(m, f.name)))) continue;
 				_toField(d, f, v, o, depth);
-				if (o.oneofs && f.flags & ONEOF) for (const name in oneofs) if (oneofs[name].includes(f.name)) d[name] = f.name;
+				if (o.oneofs && f.flags & ONEOF && oneofOf) d[oneofOf[f.name]] = f.name;
 			}
 		},
 		fromObject,
@@ -1227,15 +1254,15 @@ function _buildCodec(Message, fullName, parsed, oneofs) {
 	}
 
 	function toObject(m, o, q) {
-		if (!o) o = {};
+		if (!o) o = _emptyOpts;
 		if (q === undefined) q = 0;
 		if (q > $util.recursionLimit) throw Error("max depth exceeded");
 		const d = {};
-		if (o.arrays || o.defaults) for (const name of lists) d[name] = [];
-		if (o.objects || o.defaults) for (const name of maps) d[name] = {};
-		if (o.defaults) {
-			for (const f of ordered) {
-				if (f.flags & (REPEATED | OPTIONAL | ONEOF) || f.tc === 17) continue;
+		if ((o.arrays || o.defaults) && lists.length) for (let i = 0; i < lists.length; i++) d[lists[i]] = [];
+		if ((o.objects || o.defaults) && maps.length) for (let i = 0; i < maps.length; i++) d[maps[i]] = {};
+		if (o.defaults && defaults.length) {
+			for (let i = 0; i < defaults.length; i++) {
+				const f = defaults[i];
 				d[f.name] = f.tc === 16 ? null : f.tc === 14 && o.bytes === Array ? [] : _toPlain(f, f.tc, _default(f), o, q);
 			}
 		}

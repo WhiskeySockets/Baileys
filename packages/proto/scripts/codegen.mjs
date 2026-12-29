@@ -238,6 +238,9 @@ function emitSpecialized(type, fields, hotFields, id, fast) {
 	// WebMessageInfo is constructed with its repeated fields first. Its keys are almost never
 	// in wire order, so read its properties directly even when the schema grows.
 	const byKeys = pathOf(type) !== 'proto.WebMessageInfo' && (ordered.length > 70 || pathOf(type) === 'proto.Message.ProtocolMessage')
+	// Conversation and ContextInfo initialize repeated fields in their constructor before field 1,
+	// so key-order checks in toObject would always fall back to generic.
+	const byKeysTo = byKeys && pathOf(type) !== 'proto.Conversation' && pathOf(type) !== 'proto.ContextInfo'
 	// A two-field message starting with the first field is already ordered. This covers
 	// timestamp plus action without materializing the whole SyncActionValue table.
 	const checkOrder = (order, fallback) => {
@@ -303,14 +306,29 @@ function emitSpecialized(type, fields, hotFields, id, fast) {
 		return `d.${f.name}=${value};`
 	}
 	let to
-	if (byKeys) {
+	if (byKeysTo) {
 		const cases = hot.map(f => `case ${str(f.name)}:if((v=m.${f.name})!=null){${put(f)}}break;`)
 		const sorted = checkOrder('id', `${generic}.toObject(m,o,depth)`)
 		const cold = `const f=${generic}.byName[keys[i]];if(f!==undefined&&(v=m[f.name])!=null)_toField(d,f,v,o,depth);`
 		to = `${inherits(`${generic}.toObject(m,o,depth)`)}const keys=Object.getOwnPropertyNames(m);${sorted}for(let i=0;i<keys.length;i++)switch(keys[i]){${cases.join('')}default:{${cold}}}`
 	} else to = ordered.map(f => `if((v=m.${f.name})!=null${isContainer(f) ? '' : `&&hasOwn.call(m,${str(f.name)})`}){${put(f)}}`).join('')
 	const containers = fields.filter(isContainer).map(f => `this.${f.name}=${f.code === MAP ? '{}' : '[]'};`).join('')
-	const options = 'o.arrays||o.objects||o.defaults||o.oneofs'
+	const listInit = fields.filter(f => f.flags & REPEATED).map(f => `d.${f.name}=[];`).join('')
+	const mapInit = fields.filter(f => f.code === MAP).map(f => `d.${f.name}={};`).join('')
+	const defExpr = f => {
+		if (f.code === MESSAGE) return 'null'
+		if (f.code === BYTES) return 'o.bytes===String?"":o.bytes===Array?[]:$util.newBuffer([])'
+		if (f.code === ENUM) return `o.enums===String?(_types[${f.ref}][${f.extra}]??${f.extra}):${f.extra}`
+		if (f.code === 5 || f.code === 7 || f.code === 11) return '_toLong($Long.ZERO,o,false)'
+		if (f.code === 6 || f.code === 10) return '_toLong($Long.UZERO,o,true)'
+		if (f.code === 12) return 'false'
+		if (f.code === 13) return '""'
+		return '0'
+	}
+	const defInit = ordered.filter(f => !(f.flags & (REPEATED | OPTIONAL | ONEOF)) && f.code !== MAP).map(f => `d.${f.name}=${defExpr(f)};`).join('')
+	const toInit = `${listInit ? `if(o.arrays||o.defaults){${listInit}}` : ''}${mapInit ? `if(o.objects||o.defaults){${mapInit}}` : ''}${defInit ? `if(o.defaults){${defInit}}` : ''}`
+	const hasOneof = ordered.some(f => f.flags & (OPTIONAL | ONEOF))
+	const toReturn = hasOneof ? `return o.oneofs?_withOneofs(d,${generic}):d;` : 'return d;'
 
 	const parts = [
 		`New:function(){${containers}}`,
@@ -319,7 +337,7 @@ function emitSpecialized(type, fields, hotFields, id, fast) {
 	]
 	if (!WIRE_ONLY.has(pathOf(type)) && fields.length) {
 		parts.push(`fromObject:function fromObject(d,depth){if(d instanceof ${self}.Message)return d;if(!$util.isObject(d))throw TypeError("."+${self}.owner+": object expected");if(depth===undefined)depth=0;if(depth>$util.recursionLimit)throw Error("maximum nesting depth exceeded");const m=new ${self}.New();${from}return m;}`)
-		parts.push(`toObject:function toObject(m,o,depth){if(!o)o={};if(depth===undefined)depth=0;if(${options})return ${generic}.toObject(m,o,depth);if(depth>$util.recursionLimit)throw Error("max depth exceeded");const d={};let v;${to}return d;}`)
+		parts.push(`toObject:function toObject(m,o,depth){if(!o)o=_emptyOpts;if(depth===undefined)depth=0;if(depth>$util.recursionLimit)throw Error("max depth exceeded");const d={};${toInit}let v;${to}${toReturn}}`)
 	}
 	return `const ${self}={${parts.join(',')}};`
 }
