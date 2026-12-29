@@ -1047,6 +1047,7 @@ export const makeSocket = (config: SocketConfig) => {
 	// Compares the keys the server holds for this device with ours, and uploads new ones when they differ
 	const digestKeyBundle = makePreKeyDigestCheck({
 		creds,
+		saveCreds: update => ev.emit('creds.update', update),
 		keys,
 		logger,
 		query,

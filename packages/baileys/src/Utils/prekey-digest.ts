@@ -7,6 +7,8 @@ import type { ILogger } from './logger'
 
 /** how long to wait before uploading keys for another mismatch, so a login loop cannot flood the server */
 const REPAIR_COOLDOWN_SECONDS = 6 * 60 * 60
+/** how long after a full comparison a login only looks whether the listed keys are still there */
+const FULL_COMPARISON_SECONDS = 24 * 60 * 60
 const LEGACY_HASH_BYTES = 20
 /** this hash also covers post-quantum keys, which Baileys doesn't have */
 const POST_QUANTUM_HASH_BYTES = 32
@@ -37,12 +39,12 @@ const parsePreKeyDigest = (reply: BinaryNode) => {
 	if (!digest) throw new Boom('encrypt/get digest returned no digest node', { statusCode: 502 })
 	// an empty list has no content
 	if (!list || (list.content !== undefined && !Array.isArray(list.content))) throw malformed('list')
-	readBytes(signedPreKey, 'value', 32)
-	readBytes(signedPreKey, 'signature', 64)
 	return {
 		registrationId: readUint(readBytes(digest, 'registration', 4)),
 		identity: readBytes(digest, 'identity', 32),
 		signedPreKeyId: readUint(readBytes(signedPreKey, 'id', 3)),
+		signedPreKey: readBytes(signedPreKey, 'value', 32),
+		signature: readBytes(signedPreKey, 'signature', 64),
 		preKeyIds: getBinaryNodeChildren(list, 'id').map(({ content }) => {
 			if (!(content instanceof Uint8Array) || content.length !== 3) throw malformed('id')
 
@@ -52,9 +54,13 @@ const parsePreKeyDigest = (reply: BinaryNode) => {
 	}
 }
 
+type PreKeyDigest = ReturnType<typeof parsePreKeyDigest>
+
 type PreKeyDigestDeps = {
 	creds: AuthenticationCreds
-	keys: Pick<SignalKeyStore, 'get'>
+	/** saves that the keys matched */
+	saveCreds: (update: Partial<AuthenticationCreds>) => void
+	keys: Pick<SignalKeyStore, 'get' | 'listIds'>
 	logger: ILogger
 	query: (node: BinaryNode) => Promise<BinaryNode>
 	/** uploads new keys, unless they aren't needed any more when its turn comes */
@@ -84,12 +90,44 @@ export const reserveRepairPreKeyIds = (
  */
 export const makePreKeyDigestCheck = ({
 	creds,
+	saveCreds,
 	keys,
 	logger,
 	query,
 	repairPreKeys,
 	getConnection
 }: PreKeyDigestDeps) => {
+	/** whether these keys were compared with the local ones in the last 24 hours, and matched */
+	const matchedRecently = (digest: PreKeyDigest) => {
+		const { lastPreKeyMatch, signedPreKey } = creds
+		if (!lastPreKeyMatch) return false
+
+		const elapsed = unixTimestampSeconds() - lastPreKeyMatch.timestamp
+		return (
+			elapsed >= 0 &&
+			elapsed < FULL_COMPARISON_SECONDS &&
+			// higher IDs can be from another process, or from after the backup these credentials were restored from
+			digest.preKeyIds.every(id => id <= lastPreKeyMatch.newestPreKeyId) &&
+			lastPreKeyMatch.signedPreKeyId === signedPreKey.keyId &&
+			Buffer.from(signedPreKey.keyPair.public).equals(digest.signedPreKey) &&
+			Buffer.from(signedPreKey.signature).equals(digest.signature)
+		)
+	}
+
+	const hasAll = async (preKeyIds: number[]) => {
+		const missing = new Set(preKeyIds.map(String))
+		try {
+			for await (const id of keys.listIds?.('pre-key') ?? []) {
+				missing.delete(id)
+				if (!missing.size) return true
+			}
+		} catch (err) {
+			logger.warn({ err }, 'failed to list the pre-keys, reading them instead')
+		}
+
+		return false
+	}
+
 	/** `not-found` when the server has no record of this device; other errors say nothing about the keys */
 	const compare = async (): Promise<PreKeyDigestResult | 'not-found'> => {
 		let reply: BinaryNode
@@ -111,6 +149,12 @@ export const makePreKeyDigestCheck = ({
 		if (!Buffer.from(signedIdentityKey.public).equals(digest.identity)) return 'identity'
 		if (digest.signedPreKeyId !== signedPreKey.keyId) return 'signed-pre-key'
 
+		// Reading every key takes long, above all from a file for each. So most logins only look whether all are still
+		// there, and any doubt leads to the full comparison.
+		const connection = getConnection()
+		const isKnown = matchedRecently(digest)
+		if (isKnown && (await hasAll(digest.preKeyIds))) return 'ok'
+
 		const stored = await keys.get('pre-key', digest.preKeyIds.map(String))
 		const publicKeys = new Map<number, Uint8Array>()
 		for (const id of digest.preKeyIds) {
@@ -129,7 +173,20 @@ export const makePreKeyDigestCheck = ({
 			for (const id of ids) hash.update(publicKeys.get(id)!)
 			return hash.digest().equals(digest.hash)
 		})
-		return matches ? 'ok' : 'hash'
+		if (!matches) return 'hash'
+
+		const isCurrent = connection !== undefined && connection === getConnection() && creds.signedPreKey === signedPreKey
+		if (!isKnown && isCurrent && keys.listIds && digest.preKeyIds.length) {
+			saveCreds({
+				lastPreKeyMatch: {
+					timestamp: unixTimestampSeconds(),
+					newestPreKeyId: Math.max(...digest.preKeyIds),
+					signedPreKeyId: signedPreKey.keyId
+				}
+			})
+		}
+
+		return 'ok'
 	}
 
 	/** the seconds since the last repair, while it is too early for the next one; the time is saved for a restart */
