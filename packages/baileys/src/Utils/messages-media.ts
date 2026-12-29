@@ -1646,6 +1646,19 @@ const NEWSLETTER_MEDIA_PATHS: Partial<Record<MediaType, string>> = {
 // (WAWebMediaGatingUtils.isThumbnailGenerationOnServerEnabledForMediaType), not for gifs or PTVs.
 const NEWSLETTER_SERVER_THUMB_MEDIA_TYPES: ReadonlySet<MediaType> = new Set(['image', 'video'])
 
+const uploadHeaders = (headers: HeadersInit | undefined) => {
+	// Default Node uploads can skip loading undici. Keep Headers' iteration order for supplied headers and Bun.
+	if (headers === undefined && hasNodeHttpClient() && process.versions.bun === undefined) {
+		return { 'content-type': 'application/octet-stream', origin: DEFAULT_ORIGIN }
+	}
+
+	const requestHeaders = new Headers(headers)
+	requestHeaders.set('Content-Type', 'application/octet-stream')
+	requestHeaders.set('Origin', DEFAULT_ORIGIN)
+	requestHeaders.delete('Content-Length')
+	return toHeaderRecord(requestHeaders)
+}
+
 /**
  * Makes the function that uploads files to WhatsApp.
  *
@@ -1672,13 +1685,7 @@ export const getWAUploadToServer = (
 		// PPS cover uploads need a media_id or the business_profile IQ rejects the upload receipt as bad-request
 		const mediaId = mediaType === 'biz-cover-photo' ? `&media_id=${Crypto.randomInt(0, 281474976710655)}` : ''
 
-		// Prepare common headers
-		const requestHeaders = new Headers(options?.headers)
-		requestHeaders.set('Content-Type', 'application/octet-stream')
-		requestHeaders.set('Origin', DEFAULT_ORIGIN)
-		// set from the file by each uploader
-		requestHeaders.delete('Content-Length')
-		const headers = toHeaderRecord(requestHeaders)
+		const headers = uploadHeaders(options?.headers)
 
 		for (const { hostname } of hosts) {
 			logger.debug(`uploading to "${hostname}"`)
