@@ -102,6 +102,61 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
+// The core picks a path by this global, which only Bun has.
+const runtime = globalThis as { Bun?: object };
+afterEach(() => {
+  delete runtime.Bun;
+});
+
+const notBytes = [
+  ["nothing", undefined],
+  ["null", null],
+  ["text", "x".repeat(32)],
+  ["an object", {}],
+] as const;
+
+describe("Signal CBC provider", () => {
+  it.each([
+    ["Node", 400],
+    ["Bun", 128],
+  ])("encrypts a text with the runtime from the size where it is faster on %s", async (name, first) => {
+    if (name === "Bun") runtime.Bun = {};
+    const cipher = jest.spyOn(nodeCrypto, "createCipheriv");
+    const decipher = jest.spyOn(nodeCrypto, "createDecipheriv");
+    const hmac = jest.spyOn(nodeCrypto, "createHmac");
+    for (const length of [first - 1, first]) {
+      const input = Buffer.alloc(length, length);
+      const { open } = await seal(input);
+      expect(Buffer.from((await open()).plaintext)).toEqual(input);
+      expect(cipher).toHaveBeenCalledTimes(length === first ? 1 : 0);
+      expect(decipher).not.toHaveBeenCalled();
+      expect(hmac).not.toHaveBeenCalled();
+      jest.clearAllMocks();
+    }
+  });
+
+  it("falls back to WASM for text when the runtime cipher is unavailable", async () => {
+    const input = Buffer.alloc(400, 7);
+    const native = await seal(input);
+    refuseNodeCrypto();
+    expect(Buffer.from((await native.open()).plaintext)).toEqual(input);
+    const wasm = await seal(input);
+    jest.restoreAllMocks();
+    expect(Buffer.from((await wasm.open()).plaintext)).toEqual(input);
+  });
+
+  it.each(notBytes)("falls back to WASM when a runtime cipher returns %s", async (_, value) => {
+    const input = Buffer.alloc(20_000, 7);
+    const broken = { update: () => value, final: () => value, digest: () => value };
+    const spies = (["createCipheriv", "createDecipheriv", "createHmac"] as const).map((name) =>
+      jest.spyOn(nodeCrypto, name).mockReturnValue(broken as never),
+    );
+    const { open } = await seal(input);
+    expect(Buffer.from((await open()).plaintext)).toEqual(input);
+    for (const spy of spies) expect(spy).toHaveBeenCalled();
+  });
+});
+
 describe("large Signal payloads", () => {
   const large = new Uint8Array(20_000).map((_, i) => i);
 
