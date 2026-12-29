@@ -306,7 +306,7 @@ export const makeSocket = (config: SocketConfig) => {
 		inFlightQueryTags.set(msgId, true)
 
 		let onRecv: ((data: T) => void) | undefined
-		let onErr: ((err?: Error) => void) | undefined
+		let onErr: ((err?: Error | number) => void) | undefined
 		let onAbort: (() => void) | undefined
 		let resolvedOnce = false
 		/** set when the connection ended; a lost connection has the same status code as a timeout */
@@ -327,8 +327,9 @@ export const makeSocket = (config: SocketConfig) => {
 				}
 
 				onErr = err => {
+					// the `close` event brings only its code
 					connectionError ??=
-						err ||
+						(typeof err !== 'number' && err) ||
 						new Boom('Connection Closed', {
 							statusCode: DisconnectReason.connectionClosed
 						})
@@ -1447,6 +1448,8 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		const reason = error ?? new Boom('Disconnected', { statusCode: DisconnectReason.connectionClosed })
+		// also those that wait for a connection to come, which `closeConnection` doesn't end
+		abortPendingWaiters(reason)
 		if (!(await closeConnection(reason, 'local'))) {
 			if (closingPromise) await closingPromise
 		}
@@ -1463,6 +1466,7 @@ export const makeSocket = (config: SocketConfig) => {
 		destroying = true
 		cancelReconnect()
 		const reason = error ?? new Boom('Socket destroyed', { statusCode: DisconnectReason.connectionClosed })
+		abortPendingWaiters(reason)
 		if (!(await closeConnection(reason, 'local')) && closingPromise) {
 			await closingPromise
 		}
