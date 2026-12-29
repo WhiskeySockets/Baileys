@@ -101,8 +101,13 @@ type MediaUploadData = {
 	ptv?: boolean
 	seconds?: number
 	gifPlayback?: boolean
+	gifAttribution?: proto.Message.VideoMessage.Attribution
+	accessibilityLabel?: string
+	annotations?: proto.IInteractiveAnnotation[]
+	qrUrl?: string
 	fileName?: string
 	title?: string
+	contactVcard?: boolean
 	jpegThumbnail?: string | Uint8Array
 	pageCount?: number
 	mimetype?: string
@@ -111,6 +116,11 @@ type MediaUploadData = {
 	waveform?: Uint8Array
 	backgroundArgb?: number
 	isAnimated?: boolean
+	emojis?: string
+	isAiSticker?: boolean
+	isLottie?: boolean
+	premium?: number
+	stickerSentTs?: number
 }
 
 /** What was read from a file; a field stays empty if it was not needed or could not be read */
@@ -154,7 +164,16 @@ const CACHED_MESSAGE_FIELDS = [
 	'viewOnce',
 	'ptt',
 	'gifPlayback',
-	'backgroundArgb'
+	'backgroundArgb',
+	'qrUrl',
+	'gifAttribution',
+	'accessibilityLabel',
+	'emojis',
+	'isAiSticker',
+	'isLottie',
+	'premium',
+	'contactVcard',
+	'stickerSentTs'
 ]
 
 /** Tells the pictures of a document apart in the media cache, as the same document can be sent with another one */
@@ -320,6 +339,15 @@ export const prepareWAMessageMedia = async (
 			// not deleted, so it also replaces the count of a cached upload
 			uploadData.pageCount = undefined
 		}
+	}
+
+	if (mediaType === 'video' && uploadData.gifPlayback && typeof uploadData.gifAttribution === 'undefined') {
+		uploadData.gifAttribution = proto.Message.VideoMessage.Attribution.NONE
+	}
+
+	// set before the cache is read: the timestamp belongs to this send, not to the uploaded file
+	if (mediaType === 'sticker') {
+		uploadData.stickerSentTs = Date.now()
 	}
 
 	if (!uploadData.mimetype) {
@@ -531,10 +559,6 @@ export const prepareWAMessageMedia = async (
 			delete obj.videoMessage
 		}
 
-		if (obj.stickerMessage) {
-			obj.stickerMessage.stickerSentTs = Date.now()
-		}
-
 		if (handle) {
 			const key = getContentType(obj)
 			const payload = key && obj[key]
@@ -698,7 +722,18 @@ export const prepareWAMessageMedia = async (
 		const cached = obj.documentMessage
 			? { documentMessage: { ...obj.documentMessage, jpegThumbnail: preview?.jpegThumbnail } }
 			: obj
-		await options.mediaCache!.set(cacheableKey, WAProto.Message.encode(cached).finish())
+		// per-message fields stay out of the entry itself, so an older
+		// reader sharing the cache cannot pass them to a later message
+		const cachedObj = WAProto.Message.decode(WAProto.Message.encode(cached).finish())
+		const key = getContentType(cachedObj)
+		const payload = key && cachedObj[key]
+		if (payload && typeof payload === 'object') {
+			for (const field of CACHED_MESSAGE_FIELDS) {
+				delete (payload as Record<string, unknown>)[field]
+			}
+		}
+
+		await options.mediaCache!.set(cacheableKey, WAProto.Message.encode(cachedObj).finish())
 	}
 
 	return obj
