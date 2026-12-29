@@ -641,6 +641,60 @@ describe('event-buffer', () => {
 			ev.destroy()
 		})
 
+		it.each([
+			[2, 2],
+			[0, 0],
+			[undefined, 1]
+		] as const)(
+			'keeps the end marker when an on-demand response supplies %s for an already held chat',
+			(marker, expected) => {
+				const ev = makeEventBuffer(makeTestLogger())
+				const chunks: BaileysEventMap['messaging-history.set'][] = []
+				const id = 'a@s.whatsapp.net'
+				ev.on('messaging-history.set', chunk => chunks.push(chunk))
+				ev.buffer()
+				ev.emit('messaging-history.set', {
+					chats: [{ id, endOfHistoryTransferType: 1 }],
+					contacts: [],
+					messages: [],
+					syncType: 3
+				})
+				ev.emit('messaging-history.set', {
+					chats: [{ id, endOfHistoryTransferType: marker }],
+					contacts: [],
+					messages: [],
+					syncType: 6,
+					peerDataRequestSessionId: 'r'
+				})
+				ev.flush()
+				ev.destroy()
+
+				expect(chunks.flatMap(chunk => chunk.chats)).toEqual([{ id, endOfHistoryTransferType: expected }])
+				expect(chunks[1]?.peerDataRequestSessionId).toBe('r')
+			}
+		)
+
+		it('counts a live message once across history requests', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const id = 'a@s.whatsapp.net'
+			const counts: number[] = []
+			ev.on('messaging-history.set', ({ chats }) => counts.push(...chats.map(chat => chat.unreadCount ?? 0)))
+			ev.on('chats.update', changes => counts.push(...changes.map(chat => chat.unreadCount ?? 0)))
+			ev.buffer()
+			ev.emit('messaging-history.set', { chats: [{ id, unreadCount: 2 }], contacts: [], messages: [], syncType: 3 })
+			ev.emit('messaging-history.set', {
+				chats: [],
+				contacts: [],
+				messages: [],
+				syncType: 6,
+				peerDataRequestSessionId: 'r'
+			})
+			ev.emit('chats.update', [{ id, unreadCount: 1 }])
+			ev.flush()
+			ev.destroy()
+			expect(counts).toEqual([2, 1])
+		})
+
 		it('preserves true when a buffered isLatest=false event is followed by isLatest=true', () => {
 			const ev = makeEventBuffer(makeTestLogger())
 			const receivedEvents: BaileysEventMap['messaging-history.set'][] = []
@@ -1606,4 +1660,27 @@ it('does not give a buffered timer without a setting time the time and mode of a
 		{ id, conversationTimestamp: 2, ephemeralExpiration: 604800 },
 		{ id, conversationTimestamp: 3, ephemeralExpiration: 604800 }
 	])
+})
+
+it('keeps the next history request when a listener fails on the previous one', () => {
+	const ev = makeEventBuffer(makeTestLogger())
+	const seen: string[] = []
+	ev.on('messaging-history.set', batch => {
+		seen.push(...batch.messages.map(message => message.key.id!))
+		if (seen.length === 1) throw new Error('listener failed')
+	})
+	ev.buffer()
+	for (const id of ['first', 'second']) {
+		ev.emit('messaging-history.set', {
+			chats: [],
+			contacts: [],
+			messages: [{ key: { remoteJid: '1@s.whatsapp.net', id } }],
+			syncType: proto.HistorySync.HistorySyncType.ON_DEMAND,
+			peerDataRequestSessionId: id
+		})
+	}
+
+	ev.flush()
+	expect(seen).toEqual(['first', 'second'])
+	ev.destroy()
 })

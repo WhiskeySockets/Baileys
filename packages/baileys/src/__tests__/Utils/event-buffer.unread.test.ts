@@ -298,3 +298,32 @@ it.each(['before', 'after'])(
 		)
 	}
 )
+
+it.each([false, true])('keeps the unread count sent with a history batch (the later message is read: %s)', isRead => {
+	const ev = makeEventBuffer(P({ level: 'silent' }))
+	const id = CHAT
+	const message = (msgId: string) => ({ key: keyOf(msgId), message: { conversation: 'x' } })
+	const count = (msgId: string) => {
+		ev.emit('messages.upsert', { messages: [message(msgId)], type: 'notify' })
+		ev.emit('chats.update', [{ id, unreadCount: 1, messages: [{ message: message(msgId) }] }])
+	}
+	let unread = 0
+	ev.on('messaging-history.set', ({ chats }) => chats.forEach(chat => (unread = chat.unreadCount ?? 0)))
+	ev.on('chats.update', updates => {
+		for (const { unreadCount } of updates) {
+			if (unreadCount === 0) unread = 0
+			else unread += unreadCount ?? 0
+		}
+	})
+	const history = { contacts: [], messages: [] }
+	ev.buffer()
+	ev.emit('chats.update', [{ id, unreadCount: 0 }])
+	ev.emit('messaging-history.set', { ...history, chats: [{ id, unreadCount: 3 }], syncType: 3 })
+	count('first')
+	ev.emit('messaging-history.set', { ...history, chats: [], syncType: 6, peerDataRequestSessionId: 'r' })
+	count('second')
+	if (isRead) ev.emit('messages.update', [{ key: message('second').key, update: { status: WAMessageStatus.READ } }])
+	ev.flush()
+	ev.destroy()
+	expect(unread).toBe(isRead ? 1 : 2)
+})

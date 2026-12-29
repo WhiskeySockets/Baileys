@@ -333,8 +333,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 
 		// A count above 0 adds to the one the app has, so a read goes out before the messages that came after it
 		const reads: ChatUpdate[] = []
-		for (const id of readChats.keys()) {
-			if ((data.chatUpdates[id]?.unreadCount ?? 0) > 0) reads.push({ id, unreadCount: 0 })
+		for (const [id, sinceRead] of readChats) {
+			if (!sentReads.has(sinceRead) && (data.chatUpdates[id]?.unreadCount ?? 0) > 0) reads.push({ id, unreadCount: 0 })
 		}
 
 		const consolidatedData = consolidateEvents(data, pendingSeparateUpdates)
@@ -501,6 +501,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 				return true
 			}
 
+			let previousHistory: BaileysEventMap['messaging-history.set'] | undefined
 			if (isBuffering && event === 'messaging-history.set' && !data.historySets.empty) {
 				const incoming = evData as BaileysEventMap['messaging-history.set']
 				const incomingIsSyncChunk = incoming.syncType !== undefined && incoming.syncType !== null
@@ -508,9 +509,22 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 				const incomingRequestId = incoming.peerDataRequestSessionId ?? null
 				const bufferedRequestId = data.historySets.peerDataRequestSessionId ?? null
 				if (incomingIsSyncChunk && bufferedIsSyncChunk && bufferedRequestId !== incomingRequestId) {
-					ev.emit('event', {
-						'messaging-history.set': buildHistorySetEvent(data.historySets)
-					})
+					// A recent snapshot sends its own copy. Otherwise the history cache suppresses
+					// the repeated chat, so only the pending copy can carry its new end marker.
+					if (incoming.syncType !== proto.HistorySync.HistorySyncType.RECENT_CONVERSATIONS_ON_DEMAND) {
+						for (const { id, endOfHistoryTransferType } of incoming.chats) {
+							const held = data.historySets.chats[id || '']
+							if (held && endOfHistoryTransferType != null) held.endOfHistoryTransferType = endOfHistoryTransferType
+						}
+					}
+
+					// these chats take their read along, so the flush must not send it again after later messages
+					for (const id in data.historySets.chats) {
+						const sinceRead = readChats.get(id)
+						if (sinceRead) sentReads.add(sinceRead)
+					}
+
+					previousHistory = buildHistorySetEvent(data.historySets)
 					data.historySets = makeBufferData().historySets
 				}
 			}
@@ -527,6 +541,15 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					evData,
 					logger
 				)
+				// A listener can flush again or throw. Give the incoming request its own buffer before calling it.
+				if (previousHistory) {
+					try {
+						send([{ 'messaging-history.set': previousHistory }])
+					} catch (err) {
+						logger.error({ err }, 'a listener failed on buffered history')
+					}
+				}
+
 				return true
 			}
 
@@ -1190,7 +1213,7 @@ function append<E extends BufferableEvent>(
 		) {
 			logger.debug({ chatId: chat.id }, 'decrementing chat counter')
 			chat.unreadCount -= 1
-			if (chat.unreadCount === 0 && !sinceRead) {
+			if (chat.unreadCount === 0 && (!sinceRead || sentReads.has(sinceRead))) {
 				delete chat.unreadCount
 			}
 
@@ -1200,6 +1223,9 @@ function append<E extends BufferableEvent>(
 		return false
 	}
 }
+
+/** Reads that went out with a history batch before the flush, by their set in `ReadChats` */
+const sentReads = new WeakSet<Set<string>>()
 
 const explicitHistoryIsLatest = new WeakMap<BufferedEventData['historySets'], boolean>()
 
