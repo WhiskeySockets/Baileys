@@ -37,6 +37,12 @@ extern "C" {
 
     #[wasm_bindgen(method, structural, catch)]
     fn digest(this: &NodeHmac) -> Result<JsValue, JsValue>;
+
+    type View;
+
+    // A DataView has none.
+    #[wasm_bindgen(method, getter, structural, js_name = BYTES_PER_ELEMENT)]
+    fn bytes_per_element(this: &View) -> JsValue;
 }
 
 pub(crate) fn on_bun() -> bool {
@@ -162,9 +168,12 @@ fn node_hmac_sha256(key: &[u8], parts: &[&[u8]]) -> Result<[u8; 32], CryptoProvi
 }
 
 /// Only a byte array may be read as one. Reading anything else throws past the
-/// caller, which then can't fall back to WASM.
+/// caller, which then can't fall back to WASM, or converts wider elements.
+/// `instanceof` would refuse the arrays of another realm.
 pub(crate) fn bytes(value: JsValue) -> Result<Uint8Array, JsValue> {
-    if js_sys::ArrayBuffer::is_view(&value) {
+    if js_sys::ArrayBuffer::is_view(&value)
+        && value.unchecked_ref::<View>().bytes_per_element() == 1
+    {
         Ok(value.unchecked_into())
     } else {
         Err(JsValue::UNDEFINED)
@@ -226,6 +235,21 @@ fn append_result(
 mod tests {
     use super::*;
     use wasm_bindgen_test::wasm_bindgen_test as test;
+
+    #[test]
+    fn accepts_only_views_of_single_bytes() {
+        let buffer = js_sys::ArrayBuffer::new(32);
+        assert!(bytes(Uint8Array::new(&buffer).into()).is_ok());
+        for value in [
+            js_sys::DataView::new(&buffer, 0, 32).into(),
+            js_sys::Uint16Array::new(&buffer).into(),
+            js_sys::Float32Array::new_with_length(32).into(),
+            JsValue::from(buffer),
+            JsValue::UNDEFINED,
+        ] {
+            assert!(bytes(value).is_err());
+        }
+    }
 
     #[test]
     fn matches_rust_cbc_at_large_sizes() {

@@ -264,9 +264,12 @@ mod tests {
         let expected = RustCrypto
             .public_key_and_agreement(&private, &other)
             .unwrap();
-        let imported = private_key(&private).unwrap();
-        assert_eq!(derive(&imported).unwrap(), expected.0);
-        assert!(agree(&imported, &other).unwrap() == expected.1);
+        // Older runtimes have no process.getBuiltinModule and stay in WASM.
+        if CRYPTO.with(Option::is_some) {
+            let imported = private_key(&private).unwrap();
+            assert_eq!(derive(&imported).unwrap(), expected.0);
+            assert!(agree(&imported, &other).unwrap() == expected.1);
+        }
         let actual = provider.public_key_and_agreement(&private, &other).unwrap();
         assert!(actual == expected);
         let peers = [
