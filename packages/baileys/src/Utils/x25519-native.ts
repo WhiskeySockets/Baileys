@@ -2,16 +2,21 @@ import type { KeyObject } from 'crypto'
 import * as crypto from 'crypto'
 
 // RFC 8410 DER prefixes for raw 32-byte X25519 keys.
-const PKCS8_X25519_PREFIX = Buffer.from('302e020100300506032b656e04220420', 'hex')
-const SPKI_X25519_PREFIX = Buffer.from('302a300506032b656e032100', 'hex')
+const PKCS8_X25519_PREFIX = '302e020100300506032b656e04220420'
+const SPKI_X25519_PREFIX = '302a300506032b656e032100'
 
-const pkcs8Scratch = Buffer.alloc(PKCS8_X25519_PREFIX.length + 32)
-PKCS8_X25519_PREFIX.copy(pkcs8Scratch)
+const toDer = (prefix: string, key: Uint8Array) => {
+	const start = prefix.length / 2
+	const der = Buffer.alloc(start + 32)
+	der.write(prefix, 'hex')
+	der.set(key, start)
+	return der
+}
 
-const spkiScratch = Buffer.alloc(SPKI_X25519_PREFIX.length + 32)
-SPKI_X25519_PREFIX.copy(spkiScratch)
-
+// Only Bun: Node needs more time for the first handshake of a process this way, and keeps more memory.
 const hasNativeX25519 =
+	typeof process !== 'undefined' &&
+	process.versions?.bun !== undefined &&
 	typeof crypto.createPrivateKey === 'function' &&
 	typeof crypto.createPublicKey === 'function' &&
 	typeof crypto.diffieHellman === 'function'
@@ -33,13 +38,13 @@ export const toX25519PrivateKey = (privateKey: Uint8Array): KeyObject | undefine
 		return undefined
 	}
 
-	pkcs8Scratch.set(privateKey, PKCS8_X25519_PREFIX.length)
+	const der = toDer(PKCS8_X25519_PREFIX, privateKey)
 	try {
-		return crypto.createPrivateKey({ key: pkcs8Scratch, format: 'der', type: 'pkcs8' })
+		return crypto.createPrivateKey({ key: der, format: 'der', type: 'pkcs8' })
 	} catch {
 		return undefined
 	} finally {
-		pkcs8Scratch.fill(0, PKCS8_X25519_PREFIX.length)
+		der.fill(0)
 	}
 }
 
@@ -53,9 +58,8 @@ export const toX25519PublicKey = (publicKey: Uint8Array): KeyObject | undefined 
 		return undefined
 	}
 
-	spkiScratch.set(raw, SPKI_X25519_PREFIX.length)
 	try {
-		return crypto.createPublicKey({ key: spkiScratch, format: 'der', type: 'spki' })
+		return crypto.createPublicKey({ key: toDer(SPKI_X25519_PREFIX, raw), format: 'der', type: 'spki' })
 	} catch {
 		return undefined
 	}

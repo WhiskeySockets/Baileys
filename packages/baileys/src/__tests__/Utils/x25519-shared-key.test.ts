@@ -26,7 +26,10 @@ describe('Curve.sharedKey', () => {
 	})
 })
 
-describe('nativeX25519SharedKey', () => {
+// only used on Bun
+const describeOnBun = process.versions.bun ? describe : describe.skip
+
+describeOnBun('nativeX25519SharedKey', () => {
 	it('matches the core for 32-byte and 0x05-prefixed 33-byte public keys', () => {
 		const a = Curve.generateKeyPair()
 		const b = Curve.generateKeyPair()

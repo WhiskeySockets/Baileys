@@ -14,7 +14,14 @@ jest.unstable_mockModule('crypto', () => ({
 
 const { exchangeFramesAfterHandshake } = await import('../fixtures/noise-server')
 
-describe('Noise X25519 provider', () => {
+const isBun = process.versions.bun !== undefined
+
+it('leaves the handshake to the core on Node', async () => {
+	await exchangeFramesAfterHandshake()
+	expect(agree).toHaveBeenCalledTimes(isBun ? 3 : 0)
+	for (const operation of [privateKey, publicKey, agree]) operation.mockClear()
+})
+;(isBun ? describe : describe.skip)('Noise X25519 provider', () => {
 	it('imports each key once across the three agreements', async () => {
 		await exchangeFramesAfterHandshake()
 		expect(privateKey).toHaveBeenCalledTimes(2)
