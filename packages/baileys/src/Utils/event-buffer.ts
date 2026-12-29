@@ -29,21 +29,6 @@ import {
 } from './messages'
 import { isRealMessage, shouldIncrementChatUnread } from './process-message'
 
-const BUFFERABLE_EVENT = [
-	'messaging-history.set',
-	'chats.upsert',
-	'chats.update',
-	'chats.delete',
-	'contacts.upsert',
-	'contacts.update',
-	'messages.upsert',
-	'messages.update',
-	'messages.delete',
-	'messages.reaction',
-	'message-receipt.update',
-	'groups.update'
-] as const
-
 const applyMessageUpdate = (target: Partial<WAMessage>, update: Partial<WAMessage>) => {
 	const { pollUpdates, eventResponses, ...rest } = update
 	Object.assign(target, rest)
@@ -97,8 +82,6 @@ const isFailedCopyOf = (held: WAMessage, copy: WAMessage) => {
 
 type Listener = Parameters<EventEmitter['on']>[1]
 
-type BufferableEvent = (typeof BUFFERABLE_EVENT)[number]
-
 /**
  * A map that contains a list of all events that have been triggered
  *
@@ -137,8 +120,6 @@ const pastParticipantGroups = new WeakMap<BufferedEventData['historySets'], Map<
 /** events a buffer holds back without merging them */
 const SINGLE_EVENTS = new Set<BaileysEvent>(['agent.update', 'chat-assignment.update', 'chats.clear'])
 
-const BUFFERABLE_EVENT_SET = new Set<BaileysEvent>(BUFFERABLE_EVENT)
-
 const DIRTY_HISTORY = 1 << 0
 const DIRTY_CHAT_UPSERTS = 1 << 1
 const DIRTY_CHAT_UPDATES = 1 << 2
@@ -153,7 +134,8 @@ const DIRTY_MESSAGE_RECEIPTS = 1 << 10
 const DIRTY_GROUP_UPDATES = 1 << 11
 const DIRTY_ALL = (1 << 12) - 1
 
-const EVENT_DIRTY_BIT: Record<BufferableEvent, number> = {
+/** The events that are merged, and the part of the buffer that each is held in */
+const BUFFERABLE_EVENTS = {
 	'messaging-history.set': DIRTY_HISTORY,
 	'chats.upsert': DIRTY_CHAT_UPSERTS,
 	'chats.update': DIRTY_CHAT_UPDATES,
@@ -167,6 +149,13 @@ const EVENT_DIRTY_BIT: Record<BufferableEvent, number> = {
 	'message-receipt.update': DIRTY_MESSAGE_RECEIPTS,
 	'groups.update': DIRTY_GROUP_UPDATES
 }
+
+type BufferableEvent = keyof typeof BUFFERABLE_EVENTS
+
+const DIRTY_BITS = new Map<BaileysEvent, number>(Object.entries(BUFFERABLE_EVENTS) as [BufferableEvent, number][])
+
+/** Buffers that a `conditional` callback got. It can change any part of them. */
+const shownData = new WeakSet<BufferedEventData>()
 
 type BaileysBufferableEventEmitter = BaileysEventEmitter & {
 	/** Calls your handler with all events that happened together, in one object. */
@@ -306,29 +295,6 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		return isHeard
 	}
 
-	/** Adds an event to the held ones. */
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	const hold = (event: BufferableEvent, evData: any) => {
-		// a `conditional` callback gets all of `data` and can change any part of it
-		const isDataShown =
-			event === 'chats.update'
-				? (evData as ChatUpdate[]).some(update => update?.conditional)
-				: pendingChatUpdates.size > 0 && (event === 'chats.upsert' || event === 'messaging-history.set')
-		// Before `append`: what it added before an error still goes out, and a callback can flush.
-		dirtyMask |= isDataShown ? DIRTY_ALL : EVENT_DIRTY_BIT[event]
-		append(
-			data,
-			historyCache,
-			pendingChatUpdates,
-			absorbedMessageChanges,
-			readChats,
-			recoveredMessages,
-			event,
-			evData,
-			logger
-		)
-	}
-
 	const flushAndLog = () => flushEvents({ flush }, logger)
 
 	function buffer() {
@@ -407,6 +373,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			if ((data.chatUpdates[id]?.unreadCount ?? 0) > 0) reads.push({ id, unreadCount: 0 })
 		}
 
+		if (shownData.has(data)) dirtyMask = DIRTY_ALL
 		const consolidatedData = consolidateEvents(data, pendingSeparateUpdates, dirtyMask)
 		// a flush without events is no reason for the next ones to wait
 		if (consolidatedData || pendingSingleEvents.length) lastSent = Date.now()
@@ -520,19 +487,20 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 				event === 'messages.update' &&
 				isClearHeld &&
 				(evData as BaileysEventMap['messages.update']).some(({ update }) => typeof update.starred === 'boolean')
-			if (isBuffering && (SINGLE_EVENTS.has(event) || isStarAfterClear)) {
+			const dirtyBit = isBuffering ? DIRTY_BITS.get(event) : undefined
+			if (isBuffering && (isStarAfterClear || (!dirtyBit && SINGLE_EVENTS.has(event)))) {
 				singleEvents.push({ [event]: evData })
 				isClearHeld ||= event === 'chats.clear'
 				return true
 			}
 
-			if (isBuffering && event === 'messages.delete' && 'keys' in (evData as BaileysEventMap['messages.delete'])) {
+			if (dirtyBit === DIRTY_MESSAGE_DELETES && 'keys' in (evData as BaileysEventMap['messages.delete'])) {
 				const { keys } = evData as { keys: WAMessageKey[] }
 				const deleted = new Set(keys.map(stringifyMessageKey))
 				separateUpdates = separateUpdates.filter(({ key }) => !deleted.has(stringifyMessageKey(key)))
 			}
 
-			if (isBuffering && event === 'messages.update') {
+			if (dirtyBit === DIRTY_MESSAGE_UPDATES && !isOnePlainUpdate(evData as BaileysEventMap['messages.update'])) {
 				// split out poll add-options and edits (see separateUpdates); the rest of
 				// the update batch still coalesces as usual
 				const updates = evData as BaileysEventMap['messages.update']
@@ -561,12 +529,35 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					return true
 				}
 
-				hold('messages.update', rest)
+				dirtyMask |= DIRTY_MESSAGE_UPDATES
+				append(
+					data,
+					historyCache,
+					pendingChatUpdates,
+					absorbedMessageChanges,
+					readChats,
+					recoveredMessages,
+					'messages.update',
+					rest,
+					logger
+				)
 				return true
 			}
 
-			if (isBuffering && BUFFERABLE_EVENT_SET.has(event)) {
-				hold(event as BufferableEvent, evData)
+			if (dirtyBit) {
+				// before `append`: what it added before an error still goes out, and a callback can flush
+				dirtyMask |= dirtyBit
+				append(
+					data,
+					historyCache,
+					pendingChatUpdates,
+					absorbedMessageChanges,
+					readChats,
+					recoveredMessages,
+					event as BufferableEvent,
+					evData,
+					logger
+				)
 				return true
 			}
 
@@ -739,6 +730,19 @@ function supersedePendingChatUpdates(pendingChatUpdates: PendingChatUpdates, cha
 	}
 }
 
+/** Whether there is nothing to split, as for most statuses */
+function isOnePlainUpdate(updates: BaileysEventMap['messages.update']) {
+	if (updates.length !== 1) return false
+	const { update } = updates[0]!
+	return !update.pollAddOption && !update.message?.editedMessage
+}
+
+/** Asks whether a chat update still applies, and remembers that its condition got the buffer. */
+function isConditionMet(update: ChatUpdate, data: BufferedEventData) {
+	shownData.add(data)
+	return update.conditional!(data)
+}
+
 function append<E extends BufferableEvent>(
 	data: BufferedEventData,
 	historyCache: Set<string>,
@@ -883,7 +887,7 @@ function append<E extends BufferableEvent>(
 		case 'chats.update':
 			for (const update of eventData as ChatUpdate[]) {
 				const chatId = update.id!
-				const conditionMatches = update.conditional ? update.conditional(data) : true
+				const conditionMatches = update.conditional ? isConditionMet(update, data) : true
 				if (conditionMatches) {
 					delete update.conditional
 					supersedePendingChatUpdates(pendingChatUpdates, chatId, update)
@@ -1155,7 +1159,7 @@ function append<E extends BufferableEvent>(
 		if (pending) {
 			const remaining: ChatUpdate[] = []
 			for (const update of pending) {
-				const conditionMatches = update.conditional ? update.conditional(data) : true
+				const conditionMatches = update.conditional ? isConditionMet(update, data) : true
 				if (conditionMatches) {
 					delete update.conditional
 					logger.debug({ chatId }, 'absorbed chat update in existing chat')
