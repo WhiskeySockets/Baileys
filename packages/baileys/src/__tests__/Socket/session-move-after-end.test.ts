@@ -2,6 +2,7 @@
 import { jest } from '@jest/globals'
 import { AbstractSocketClient } from '../../Socket/Client/types'
 import type { SignalKeyStore, SignalKeyStoreWithRecordTransaction } from '../../Types'
+import type { InboundDecryption } from '../../Utils/inbound-decryption'
 import type { BinaryNode } from '../../WABinary'
 
 /** Connects to nothing. */
@@ -29,7 +30,7 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 const { default: makeWASocket } = await import('../../Socket')
 const { sessionFromGo } = await import('../../Utils/auth-store/records')
 const { fixtureRows, silent } = await import('../TestUtils/auth-database')
-const { openInMemory } = await import('../TestUtils/signal-side')
+const { baileysSide, openInMemory } = await import('../TestUtils/signal-side')
 
 const PN = '222@s.whatsapp.net'
 const session = sessionFromGo(fixtureRows('whatsmeow_sessions')[0]!.session)
@@ -282,4 +283,30 @@ it('a move does not wait for a transaction that asks for the device list', async
 	} finally {
 		await sock.end(undefined)
 	}
+})
+
+it.each([1, 3, 10])('a move ends with its socket while another account changes the LID (round %s)', async last => {
+	const { creds, records, store } = openInMemory(true)
+	await store.set({ session: { '222.0': session } })
+	let rounds = 0
+	const keys: SignalKeyStore = {
+		...store,
+		get: async (type, ids) => {
+			// the check of the pair under the locks of the sessions
+			if (type === 'lid-mapping' && ids.length === 1 && ids[0] === '222') {
+				rounds++
+				await store.set({ 'lid-mapping': { '222': '8222', '8222_reverse': '222', '9222_reverse': null } })
+			}
+
+			return store.get(type, ids)
+		}
+	}
+	const { repository } = baileysSide(creds, keys)
+	const inbound: InboundDecryption = { isLeftToNextSocket: () => rounds === last }
+	const migrate: (pn: string, lid: string, inbound: InboundDecryption) => Promise<unknown> = repository.migrateSession
+	await expect(migrate(PN, '9222@lid', inbound)).rejects.toThrow('The socket was destroyed')
+	expect(inbound.isStopped).toBe(true)
+	expect(rounds).toBe(last)
+	expect(records['lid-mapping']).toEqual({ '222': '8222', '8222_reverse': '222' })
+	expect(Object.keys(records.session!)).toEqual(['222.0'])
 })

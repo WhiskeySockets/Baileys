@@ -403,8 +403,9 @@ export function makeLibSignalRepository(
 		}
 
 		const result = await parsedKeys.transactWith({ records }, async () => {
-			if (layout && !(await isCurrentPair(pnUser, lidUser))) return undefined
-			if (isStopped()) return undefined
+			const isCurrent = !layout || (await isCurrentPair(pnUser, lidUser))
+			// also with an outdated pair, which the caller of the last round would save again
+			if (isStopped() || !isCurrent) return undefined
 			const sessions = await parsedKeys.get('session', sessionIds)
 			const identities = identityIds.length ? await parsedKeys.get('identity-key', identityIds) : {}
 			// The reads may have waited past the end of the socket. Without sessions, the caller would still save the pair.
