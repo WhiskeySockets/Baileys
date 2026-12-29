@@ -154,6 +154,16 @@ export const parseRawMessage = (raw: RawMessage, prepare: PrepareMedia) => {
 			}
 
 			const child = converted as Fields
+			// A signed Long is fine for an unsigned field unless it is negative.
+			if (typeof child.unsigned === 'boolean') {
+				const { low, high, unsigned } = value as Fields
+				if (low !== child.low || high !== child.high || (unsigned !== child.unsigned && Number(high) < 0)) {
+					throw invalid(field)
+				}
+
+				continue
+			}
+
 			const once = viewOnce || viewOnceWrappers.has(key)
 			const childNames = Array.isArray(child) ? () => names()[key] as Fields : enumNames(child)
 			if ('upload' in value) {

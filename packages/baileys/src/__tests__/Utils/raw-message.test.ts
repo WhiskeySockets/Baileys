@@ -1,9 +1,11 @@
 import { jest } from '@jest/globals'
 import { createHash } from 'crypto'
+import Long from 'long'
 import { proto } from 'protococktail'
 import { Readable } from 'stream'
 import type { RawMessage, WAMediaUploadFunction } from '../../Types'
 import { generateWAMessage, generateWAMessageContent } from '../../Utils/messages'
+import { rememberUploads } from '../../Utils/sent-uploads'
 import { ftyp, mp4Box, mvhd, tkhd, trak } from '../TestUtils/mp4'
 
 const file = Buffer.from('photo')
@@ -195,11 +197,25 @@ describe('raw messages', () => {
 	it.each(['viewOnceMessage', 'viewOnceMessageV2'] as const)('uploads media inside %s on its own', async wrapper => {
 		const image = Buffer.from(`image for ${wrapper}`)
 		const own = jest.fn<WAMediaUploadFunction>(upload)
-		const make = (raw: RawMessage) => generateWAMessageContent({ raw }, { upload: own })
+		rememberUploads(own)
+		const make = (raw: RawMessage) => generateWAMessageContent({ raw }, { upload: own, jid })
 		await make({ imageMessage: { upload: image } })
+		await make({ imageMessage: { upload: image } })
+		expect(own).toHaveBeenCalledTimes(1)
 		const sent = await make({ [wrapper]: { message: { imageMessage: { upload: image } } } })
 		expect(own).toHaveBeenCalledTimes(2)
 		expect(sent[wrapper]?.message?.imageMessage?.viewOnce).toBe(true)
+	})
+
+	it('accepts Long values of either sign type, but no negative size', async () => {
+		for (const fileLength of [Long.fromNumber(34), Long.fromNumber(34, true)]) {
+			const { imageMessage } = await build({ imageMessage: { fileLength } })
+			expect(Number(imageMessage?.fileLength)).toBe(34)
+		}
+
+		await expect(build({ imageMessage: { fileLength: Long.fromNumber(-1) } })).rejects.toThrow(
+			'imageMessage.fileLength'
+		)
 	})
 
 	it('applies the background and font of a text status', async () => {
