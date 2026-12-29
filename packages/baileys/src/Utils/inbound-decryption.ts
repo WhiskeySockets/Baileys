@@ -21,6 +21,7 @@ export const MAX_USED_MESSAGE_WAIT_MS = 60_000
 
 export type InboundReceiver = {
 	hasPending: () => boolean
+	/** by `performance.now()`, so that a changed system time can't move it */
 	deadline?: number
 	saved?: () => void
 	finish: () => Promise<void> | void

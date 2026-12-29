@@ -3554,7 +3554,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				overdue = undefined
 			}
 
-			const remaining = receiver.deadline - Date.now()
+			const remaining = receiver.deadline - performance.now()
 			if (openMessages.size && remaining > 0) return waitForMessages(remaining, finishDelivery)
 			finishDelivery()
 		}
@@ -4564,7 +4564,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		passkeyRequiredNotified = false
 		lastReachoutTimelockRefreshTs = undefined
 		if (!openMessages.size) return receiver.finish()
-		const remaining = receiver.deadline === undefined ? MAX_OPEN_MESSAGE_WAIT_MS : receiver.deadline - Date.now()
+		const remaining = receiver.deadline === undefined ? MAX_OPEN_MESSAGE_WAIT_MS : receiver.deadline - performance.now()
 		if (remaining <= 0) return receiver.finish()
 		return waitForMessages(Math.min(remaining, MAX_OPEN_MESSAGE_WAIT_MS), receiver.finish)
 	})

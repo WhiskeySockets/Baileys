@@ -1436,7 +1436,7 @@ export const makeSocket = (config: SocketConfig) => {
 		const inbound = inboundByEmitter.get(ev)
 		if (!inbound) return
 		const pending = inbound.hasPending()
-		inbound.deadline = Date.now() + MAX_USED_MESSAGE_WAIT_MS
+		inbound.deadline = performance.now() + MAX_USED_MESSAGE_WAIT_MS
 		if (!pending) return
 
 		// Application end handlers can await end() while this close is still in progress.
@@ -1648,7 +1648,10 @@ export const makeSocket = (config: SocketConfig) => {
 		settleConnect(reason)
 	}
 
-	/** Releases the socket for good: closes the connection, caches and listeners. It cannot connect again. */
+	/**
+	 * Releases the socket for good: closes the connection, caches and listeners. It cannot connect again.
+	 * A second call only waits for messages whose keys are being saved, because end handlers may await it.
+	 */
 	const destroy = async (error?: Error) => {
 		if (destroying) return saving
 

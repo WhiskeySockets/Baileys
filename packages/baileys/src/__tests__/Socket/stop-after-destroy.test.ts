@@ -873,29 +873,33 @@ describe('a message that still waits for a key when its socket is destroyed', ()
 		}
 	})
 
-	it('reports close at the deadline when saving keys takes longer', async () => {
-		const test = await prepare('direct')
-		const save = await pauseSave(test)
-		try {
-			jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] })
-			let isClosed = false
-			const closing = test.first.sock.end(undefined).then(() => (isClosed = true))
-			await turn()
-			for (let i = 0; i < 60 && !isClosed; i++) {
-				jest.advanceTimersByTime(1_000)
+	it.each([0, -3_600_000])(
+		'reports close at the deadline when saving keys takes longer (clock moved %i ms)',
+		async moved => {
+			const test = await prepare('direct')
+			const save = await pauseSave(test)
+			try {
+				jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] })
+				let isClosed = false
+				const closing = test.first.sock.end(undefined).then(() => (isClosed = true))
 				await turn()
-			}
+				jest.setSystemTime(Date.now() + moved)
+				for (let i = 0; i < 60 && !isClosed; i++) {
+					jest.advanceTimersByTime(1_000)
+					await turn()
+				}
 
-			expect(isClosed).toBe(true)
-			expect(test.first.seen).toEqual(['close'])
-			expect(test.first.warnings.some(([, message]) => String(message).includes('still being saved'))).toBe(true)
-			await closing
-		} finally {
-			jest.useRealTimers()
-			save()
-			await test.teardown()
+				expect(isClosed).toBe(true)
+				expect(test.first.seen).toEqual(['close'])
+				expect(test.first.warnings.some(([, message]) => String(message).includes('still being saved'))).toBe(true)
+				await closing
+			} finally {
+				jest.useRealTimers()
+				save()
+				await test.teardown()
+			}
 		}
-	})
+	)
 
 	it('is read as before after a logout', async () => {
 		const test = await prepare('direct')
