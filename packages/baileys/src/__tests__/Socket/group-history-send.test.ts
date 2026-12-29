@@ -518,6 +518,16 @@ describe('sendGroupHistory', () => {
 		expect(tos.map(t => t.attrs.jid)).toEqual(['92222@lid'])
 	})
 
+	it('sends one copy to my other devices when I am a receiver myself', async () => {
+		const sending = sock.sendGroupHistory(GROUP, [ME_LID, NEW_MEMBER], history, { sendNotice: false })
+		await waitForFirstSend()
+		const bundleNode = sendNode.mock.calls[0]![0]
+		ackBundle(sock, bundleNode)
+		await sending
+		const tos = getBinaryNodeChildren(getBinaryNodeChild(bundleNode, 'participants'), 'to')
+		expect(tos.map(t => t.attrs.jid)).toEqual(['91111@lid', '92222@lid'])
+	})
+
 	it('fails when a receiver has no device to deliver to', async () => {
 		await sock.userDevicesCache.set('92222@lid', [])
 		await expect(sock.sendGroupHistory(GROUP, [NEW_MEMBER], history, { sendNotice: false })).rejects.toThrow(
