@@ -97,3 +97,92 @@ describe.each([
 		expect(rows).toEqual(['9222_1.0'])
 	})
 })
+
+/**
+ * Starts `work` with sessions under two phone numbers that have a LID. The read of number `heldRead` answers only after
+ * the socket has ended.
+ */
+const hold = async (work: (sock: ReturnType<typeof makeWASocket>) => unknown, heldRead?: number) => {
+	const { creds, records, store } = openInMemory(true)
+	await store.set({
+		session: { '222.0': session, '333.0': session },
+		'lid-mapping': { '222': '9222', '9222_reverse': '222', '333': '9333', '9333_reverse': '333' }
+	})
+	const used: string[] = []
+	let isStarted = false
+	let reads = 0
+	let release!: () => void
+	const released = new Promise<void>(resolve => (release = resolve))
+	const keys: SignalKeyStore = {
+		...store,
+		get: async (type, ids) => {
+			const found = await store.get(type, ids)
+			if (!isStarted) return found
+			used.push(`read ${type}`)
+			if (reads++ === heldRead) await released
+			return found
+		},
+		set: async data => {
+			if (isStarted) used.push(...Object.keys(data).map(type => `save ${type}`))
+			await store.set(data)
+		}
+	}
+	const sock = makeWASocket({
+		auth: { creds, keys },
+		logger: silent,
+		markOnlineOnConnect: false,
+		getMessage: async () => ({ conversation: 'hello' })
+	})
+	await new Promise(resolve => setTimeout(resolve, 5))
+	isStarted = true
+	const result = work(sock)
+	await new Promise(resolve => setTimeout(resolve, 50))
+	const usedBefore = used.splice(0)
+	const rowsBefore = Object.keys(records.session!)
+	await sock.end(undefined)
+	release()
+	await new Promise(resolve => setTimeout(resolve, 50))
+	return { usedBefore, usedAfter: used, rowsBefore, rowsAfter: Object.keys(records.session!), result }
+}
+
+const receive = (node: BinaryNode) => (sock: ReturnType<typeof makeWASocket>) =>
+	void sock.ws.emit(`CB:${node.tag}`, node)
+
+describe('a lookup that waits for the store until the socket has ended', () => {
+	it.each([
+		['of a changed identity', receive(identityChange), 1],
+		['of a request to send a message again', receive(retryRequest), 1],
+		[
+			'before a send',
+			(sock: ReturnType<typeof makeWASocket>) =>
+				sock.assertSessions([PN, '333@s.whatsapp.net']).then(
+					() => 'done',
+					(error: Error) => error.message
+				),
+			2
+		]
+	])('moves no session (%s)', async (_, work, moves) => {
+		const { usedBefore, rowsBefore } = await hold(work)
+		expect(rowsBefore).toContain('9222_1.0')
+		// the reads up to the last move
+		const saves = usedBefore.flatMap((use, i) => (use === 'save session' ? [i] : []))
+		const count = usedBefore.slice(0, saves[moves - 1]).filter(use => use.startsWith('read')).length
+		expect(count).toBeGreaterThan(moves)
+		for (let i = 0; i < count; i++) {
+			const held = await hold(work, i)
+			expect([i, held.usedAfter.filter(use => use.startsWith('save'))]).toEqual([i, []])
+			expect([i, held.rowsAfter]).toEqual([i, held.rowsBefore])
+			if (moves === 2) expect(await held.result).toBe('Connection Closed')
+		}
+	})
+})
+
+it('a session can be checked, and moves, before the socket has connected', async () => {
+	const { creds, records, store } = openInMemory(true)
+	await store.set({ session: { '222.0': session }, 'lid-mapping': { '222': '9222', '9222_reverse': '222' } })
+	const sock = makeWASocket({ auth: { creds, keys: store }, logger: silent, markOnlineOnConnect: false })
+	Object.assign(sock.ws, { isOpen: false })
+	expect(await sock.assertSessions([PN])).toBe(false)
+	expect(Object.keys(records.session!)).toEqual(['9222_1.0'])
+	await sock.end(undefined)
+})

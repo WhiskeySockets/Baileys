@@ -11,6 +11,7 @@ import {
 	STATUS_EXPIRY_SECONDS,
 	WA_DEFAULT_EPHEMERAL
 } from '../Defaults'
+import { lookUpSession } from '../Signal/libsignal'
 import type {
 	AnyMessageContent,
 	AuthenticationCreds,
@@ -1079,9 +1080,16 @@ export const makeMessagesSocket = (
 
 		logger.debug({ jids }, 'assertSessions call with jids')
 
+		// an app may check sessions before it connects
+		const wasOpen = sock.ws.isOpen
+		const checkConnection = () => {
+			if (!wasOpen || sock.ws.isOpen) return
+			throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
+		}
+
 		for (const jid of uniqueJids) {
 			if (!force && joinedLids?.get(jid) !== 'fetch') {
-				const sessionValidation = await signalRepository.validateSession(jid)
+				const sessionValidation = await lookUpSession(signalRepository, 'validateSession', jid, checkConnection)
 				if (sessionValidation.exists) {
 					continue
 				}
