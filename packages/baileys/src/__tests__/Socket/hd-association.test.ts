@@ -51,7 +51,7 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 		registerSocketEndHandler,
 		registerConnectionEndHandler,
 		sendNode,
-		messageSecretStore: { remember: jest.fn(), get: async () => undefined }
+		messageSecretStore: { remember: jest.fn(), get: async () => undefined, finish: async () => {} }
 	})
 }))
 
