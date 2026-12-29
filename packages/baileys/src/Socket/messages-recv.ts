@@ -4307,6 +4307,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			isWsOpen: () => ws.isOpen,
 			onUnexpectedError,
 			yieldToEventLoop: nextTurn,
+			// A single immediate is enough while still in the previous check phase.
+			yieldAgain: () => new Promise(resolve => setImmediate(resolve)),
 			onEmpty: finishOfflineEnd
 		}
 	)
