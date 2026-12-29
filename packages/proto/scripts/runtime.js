@@ -683,15 +683,24 @@ function _rStr(b, p, end) {
 	return _utf8(b, start, e);
 }
 
+const _utf8Dec = typeof TextDecoder === "function" ? new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }) : null;
+
 function _utf8(b, start, end) {
 	if (b.utf8Slice !== undefined) return b.utf8Slice(start, end);
-	if ($Buffer) {
-		let i = start;
+	const len = end - start;
+	if (len === 0) return "";
+	if ($Buffer && b[start] < 128) {
+		let i = start + 1;
 		while (i < end && b[i] < 128) i++;
 		if (i === end) return $Buffer.prototype.latin1Slice.call(b, start, end);
 	}
+	if (_utf8Dec !== null && len >= 32) {
+		try {
+			return _utf8Dec.decode(b.subarray(start, end));
+		} catch {}
+	}
 	// Not a Buffer: protobufjs reads invalid UTF-8 differently there, so its own function has to do it.
-	return $util.utf8.read(b.subarray(start, end), 0, end - start);
+	return $util.utf8.read(b.subarray(start, end), 0, len);
 }
 
 function _rValue(tc, b, p, end) {
@@ -748,16 +757,13 @@ function _skip(b, p, end, wire, depth) {
 	if (wire === 3) {
 		for (;;) {
 			if (p >= end) throw _oob(p, 1, end);
-			let tag = b[p];
-			if (tag < 128) p++;
-			else if (p + 1 < end && b[p + 1] < 128) {
-				tag = (tag & 127) | (b[p + 1] << 7);
-				p += 2;
-			} else {
-				tag = _rV32(b, p, end);
+			const b0 = b[p], inner = b0 & 7;
+			if (b0 < 128) p++;
+			else if (p + 1 < end && b[p + 1] < 128) p += 2;
+			else {
+				_rV32(b, p, end);
 				p = _rPos;
 			}
-			const inner = tag & 7;
 			if (inner === 4) return p;
 			p = _skip(b, p, end, inner, depth + 1);
 		}
@@ -955,15 +961,19 @@ function _decodeValueWith(f, tc, r, depth) {
 
 // Base64 as protobufjs reads it. Buffer is many times faster, but skips what protobufjs rejects and stops at other
 // places, so it only gets complete groups of four, with nothing but padding after the letters of the alphabet.
+const _b64Bad = /[^A-Za-z0-9+/]/;
 function _readBase64(s) {
-	const out = _alloc($util.base64.length(s));
-	if ($Buffer && s.length % 4 === 0) {
-		const end = s.search(/[^A-Za-z0-9+/]/), rest = end === -1 ? "" : s.slice(end);
-		if (rest === "" || rest === "=" || rest === "==") {
+	const len = s.length;
+	if ($Buffer && (len & 3) === 0) {
+		const end = s.search(_b64Bad);
+		if (end === -1 || (len - end <= 2 && s.charCodeAt(end) === 61 && (end + 1 === len || s.charCodeAt(end + 1) === 61))) {
+			const out = _alloc((len >> 2) * 3 - (end === -1 ? 0 : len - end));
 			out.write(s, "base64");
 			return out;
 		}
+		if (s.charCodeAt(end) !== 61) throw Error("invalid encoding");
 	}
+	const out = _alloc($util.base64.length(s));
 	$util.base64.decode(s, out, 0);
 	return out;
 }
