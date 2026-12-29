@@ -663,6 +663,15 @@ describe('a group message with one part that opens and others that fail', () => 
 			() => read(['msg', MISSING_KEYS_ERROR_TEXT], ['skmsg', distribution])
 		],
 		[
+			'the group part holds no more than a fast ratchet key',
+			MISSING_KEYS_ERROR_TEXT,
+			() =>
+				read(
+					['msg', MISSING_KEYS_ERROR_TEXT],
+					['skmsg', { fastRatchetKeySenderKeyDistributionMessage: { groupId: GROUP_ID } }]
+				)
+		],
+		[
 			'only the pairwise part has text',
 			MISSING_KEYS_ERROR_TEXT,
 			() => read(['msg', hello], ['skmsg', MISSING_KEYS_ERROR_TEXT])

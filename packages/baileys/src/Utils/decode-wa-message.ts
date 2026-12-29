@@ -24,6 +24,7 @@ import { unpadRandomMax16 } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusStanza } from './group-status'
 import type { ILogger } from './logger'
 import { RetryReason } from './message-retry-manager'
+import { getContentType } from './messages'
 
 /**
  * Finds the JID that a sender's session is stored under: the LID, if it is known.
@@ -393,9 +394,6 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 /** The error when your Signal repository can't keep separate sessions for statuses. */
 export const UNSUPPORTED_STATUS_SESSION_ERROR_TEXT = 'Signal repository does not support status sessions'
 
-/** parts of a message that say nothing to its reader */
-const FIELDS_WITHOUT_CONTENT = new Set(['senderKeyDistributionMessage', 'messageContextInfo'])
-
 function assertStatusSessionSupport(repository: SignalRepositoryWithLIDStore, scope: 'status' | undefined) {
 	if (scope && !repository.supportsStatusSessions) throw new Error(UNSUPPORTED_STATUS_SESSION_ERROR_TEXT)
 }
@@ -526,7 +524,7 @@ export const decryptMessageNode = (
 						}
 
 						if (e2eType === 'skmsg') {
-							isGroupPartRead = Object.keys(msg).some(field => !FIELDS_WITHOUT_CONTENT.has(field))
+							isGroupPartRead = !!getContentType(msg)
 						}
 					} catch (err: unknown) {
 						const errorContext = {
