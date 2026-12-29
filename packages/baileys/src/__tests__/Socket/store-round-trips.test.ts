@@ -169,15 +169,16 @@ describe.each(DATABASES)('messages with their keys in %s', (_, makeDatabase) => 
 		await database.drop()
 	})
 
-	it('ask it a few times for each new member of a group, and once for the next message', async () => {
+	it('ask it together for the new members of a group, and once for the next message', async () => {
 		const sock = await setup(MEMBERS)
 		try {
 			reset()
 			await sock.relayMessage(GROUP, { conversation: 'one' }, { messageId: 'M1' })
 			const [message] = sent.filter(({ tag }) => tag === 'message')
 			expect(getBinaryNodeChildren(getBinaryNodeChild(message, 'participants'), 'to')).toHaveLength(MEMBERS)
-			expect(commits()).toBeLessThanOrEqual(MEMBERS + 30)
-			expect(statements.length).toBeLessThanOrEqual((database.dialect === 'postgres' ? 5 : 10) * MEMBERS + 30)
+			// four sessions are set up before the event loop goes on, and each of those groups can be saved on its own
+			expect(commits()).toBeLessThanOrEqual(MEMBERS / 2)
+			expect(statements.length).toBeLessThanOrEqual((database.dialect === 'postgres' ? 2 : 6) * MEMBERS + 30)
 			const { length } = await database.query('SELECT their_id FROM whatsmeow_sessions')
 			expect(length).toBe(MEMBERS)
 			reset()

@@ -632,16 +632,23 @@ export const addTransactionCapability = (
 
 				// Per-type read serialization, same semantic as before but routed
 				// through the canonical LockManager instead of a private PQueue.
-				const fetched = await locks().withLock({ namespace: '__type__', id: type }, () => readStore(type, missing))
+				// A database reads what is asked for at the same time together, so there nothing waits.
+				const read = () => readStore(type, missing)
+				const fetched = await (state.lidLayout ? read() : locks().withLock({ namespace: '__type__', id: type }, read))
 
 				const cache: Record<string, unknown> = (ctx.cache[type] ??= {})
 				const written = ctx.mutations[type]
 				if (!written) Object.assign(cache, fetched)
 				// A write or deletion in this transaction wins over an outstanding read.
 				else for (const id in fetched) if (!(id in written)) cache[id] = fetched[id]
-				// Reads of the same type run in order, so a later miss supersedes an earlier hit.
 				for (const id of missing) {
-					if (cache[id] && !(written && id in written) && !(fetched && id in fetched)) cache[id] = undefined
+					if ((written && id in written) || (fetched && id in fetched)) continue
+					if (state.lidLayout) {
+						// Nobody else here can add these before the locks are free, so the database isn't asked again. If another
+						// process adds one, it has the account by then, and the database refuses what this transaction saves.
+						if (ctx.heldLocks.has(lockKeyForRecord({ type, id }))) cache[id] ??= null
+						// Reads of the same type run in order, so a later miss supersedes an earlier hit.
+					} else if (cache[id]) cache[id] = undefined
 				}
 			}
 
