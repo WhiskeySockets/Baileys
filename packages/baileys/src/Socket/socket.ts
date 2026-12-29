@@ -854,6 +854,8 @@ export const makeSocket = (config: SocketConfig) => {
 	/** set by `disconnect()` / `destroy()`: do not reconnect until `connect()` is called again */
 	let stopReconnecting = false
 	let reconnectAttempt = 0
+	/** when the current connection opened, by `performance.now()`. On some systems that clock stops during sleep */
+	let openedAt: number | undefined
 	let reconnectTimer: NodeJS.Timeout | undefined
 	/** settles the promise `connect()` returned */
 	let pendingConnect: { promise: Promise<void>; resolve: () => void; reject: (err: Error) => void } | undefined
@@ -1289,6 +1291,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 	const onMessageReceived = async (data: Buffer) => {
 		arrivals++
+		const generation = connectionGeneration
 		try {
 			await noise.decodeFrame(data, frame => {
 				// A listener that throws on one malformed stanza must not take down the process
@@ -1305,7 +1308,8 @@ export const makeSocket = (config: SocketConfig) => {
 		} catch (err: any) {
 			// the encrypted stream can't be read past this point
 			logger.error({ err }, 'error in decoding frame')
-			void onConnectionEnd(err, 'transport')
+			// the frame can be from a connection that has ended meanwhile, which says nothing about the current one
+			if (generation === connectionGeneration) void onConnectionEnd(err, 'transport')
 		}
 	}
 
@@ -1355,6 +1359,7 @@ export const makeSocket = (config: SocketConfig) => {
 		closed = false
 		status = 'connecting'
 		lastDateRecv = undefined
+		openedAt = undefined
 		const generation = ++connectionGeneration
 		// not when the last connection ended: its remaining downloads still use its host
 		mediaHost = DEF_MEDIA_HOST
@@ -1425,7 +1430,11 @@ export const makeSocket = (config: SocketConfig) => {
 	}
 
 	/** Decides whether to reconnect after a connection ended by itself, and schedules it. */
-	const afterConnectionEnded = (error: Error | undefined, initiatedBy: DisconnectInitiator) => {
+	const afterConnectionEnded = (
+		error: Error | undefined,
+		initiatedBy: DisconnectInitiator,
+		openForMs: number | undefined
+	) => {
 		if (!closed || destroying) {
 			// connect() already started a new connection, or the socket is being destroyed
 			return
@@ -1440,7 +1449,8 @@ export const makeSocket = (config: SocketConfig) => {
 					statusCode,
 					initiatedBy,
 					attempt: reconnectAttempt + 1,
-					isLoggedIn: !!authState.creds.me?.id
+					isLoggedIn: !!authState.creds.me?.id,
+					openForMs
 				})
 			} catch (err) {
 				logger.error({ err }, 'reconnect policy threw; not reconnecting')
@@ -1473,8 +1483,10 @@ export const makeSocket = (config: SocketConfig) => {
 			return end(error)
 		}
 
+		// before the close, which can wait for messages that are still being handled
+		const openForMs = openedAt === undefined ? undefined : performance.now() - openedAt
 		if (await closeConnection(error, initiatedBy)) {
-			afterConnectionEnded(error, initiatedBy)
+			afterConnectionEnded(error, initiatedBy, openForMs)
 		}
 	}
 
@@ -2111,6 +2123,7 @@ export const makeSocket = (config: SocketConfig) => {
 			return
 		}
 
+		openedAt = performance.now()
 		ev.emit('creds.update', { me: { ...authState.creds.me!, lid: node.attrs.lid } })
 
 		status = 'open'
