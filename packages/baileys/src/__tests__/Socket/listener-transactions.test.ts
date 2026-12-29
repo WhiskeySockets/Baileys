@@ -157,7 +157,6 @@ const setup = async (makeStore: (dir: string) => Promise<Store>) => {
 		auth: store.state,
 		markOnlineOnConnect: false,
 		fireInitQueries: false,
-		autoConnect: false,
 		retryRequestDelayMs: 0,
 		userDevicesCache: {
 			get: devices,
@@ -167,6 +166,9 @@ const setup = async (makeStore: (dir: string) => Promise<Store>) => {
 			flushAll: () => {}
 		} as never
 	})
+	// a new connection holds back events until the server has sent what waited
+	await pause(0)
+	sock.ev.flush()
 	const peer = makePeer()
 	await sock.signalRepository.injectE2ESession({ jid: PEER, session: peer.bundle })
 	const sent: BinaryNode[] = []
@@ -329,7 +331,8 @@ describe.each(Object.keys(stores))('work that a listener starts, with the %s sto
 		sock.ev.on('creds.update', () => inTransaction.push(sock.authState.keys.isInTransaction()))
 		// the server does not know our keys
 		await sock.digestKeyBundle()
-		expect(inTransaction).toEqual([false, false, false])
+		// the request, the reserved IDs, the new keys, the upload and its confirmation
+		expect(inTransaction).toEqual([false, false, false, false, false])
 	})
 
 	it.each(sources)('can wait for a send and for the lock of the transaction of %s', async source => {
