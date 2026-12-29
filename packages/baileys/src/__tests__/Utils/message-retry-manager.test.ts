@@ -231,18 +231,19 @@ describe('MessageRetryManager groupReconnectScope edge cases', () => {
 	})
 
 	it('frees the place of a carried entry once its remaining time is over', async () => {
-		// the place is freed by a real timer in lru-cache, so this one runs on the real clock
+		// the place is freed by a real timer in lru-cache, so this one runs on the real clock.
+		// B outlives the check by almost a second, enough for a busy machine
 		jest.restoreAllMocks()
 		const scope = {}
-		const first = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 600 })
+		const first = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 1500 })
 		first.addRecentMessage('1@g.us', 'A', {})
-		await new Promise(resolve => setTimeout(resolve, 350))
+		await new Promise(resolve => setTimeout(resolve, 1000))
 		first.addRecentMessage('1@g.us', 'B', {})
 
-		const second = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 610, maxMessages: 2 })
+		const second = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 1510, maxMessages: 2 })
 		// using A makes B the oldest entry, so B would go first if A still held a place after it expired
 		second.getRecentMessage('1@g.us', 'A')
-		await new Promise(resolve => setTimeout(resolve, 350))
+		await new Promise(resolve => setTimeout(resolve, 550))
 		second.addRecentMessage('1@g.us', 'C', {})
 
 		expect(second.getRecentMessage('1@g.us', 'A')).toBeUndefined()
