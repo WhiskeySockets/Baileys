@@ -300,7 +300,6 @@ describe('runDetached', () => {
 		const payload = errorCalls[0]!.obj as { op: string; err: unknown }
 		expect(payload.op).toBe('unit-test')
 		// The REAL Error must win — not the caller's misleading string.
-		expect(payload.err).toBeInstanceOf(Error)
 		expect((payload.err as Error).message).toBe('actual-detached-failure')
 	})
 })

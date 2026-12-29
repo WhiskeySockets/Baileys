@@ -17,6 +17,7 @@ import type {
 import { DisconnectReason } from '../Types'
 import { type BinaryNode, getAllBinaryNodeChildren, getBinaryNodeChild, jidDecode } from '../WABinary'
 import { sha256 } from './crypto'
+import { describeError } from './describe-error'
 import { httpFetch } from './http-request'
 import { requestWaWebVersion, VERSION_FETCH_TIMEOUT_MS } from './wa-web-version'
 
@@ -754,6 +755,6 @@ export function runDetached(
 	Promise.resolve()
 		.then(work)
 		.catch((err: unknown) => {
-			logger.error?.({ ...context, err }, 'runDetached: detached work rejected')
+			logger.error?.({ ...context, err: describeError(err) }, 'runDetached: detached work rejected')
 		})
 }

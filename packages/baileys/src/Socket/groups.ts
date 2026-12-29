@@ -19,6 +19,7 @@ import type {
 } from '../Types'
 import { QueryIds, WAMessageAddressingMode, WAMessageStubType, XWAPaths } from '../Types'
 import { generateMessageIDV2, getGroupMetadataUsernames, unixTimestampSeconds } from '../Utils'
+import { describeError } from '../Utils/describe-error'
 import {
 	areJidsSameUser,
 	type BinaryNode,
@@ -89,7 +90,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 
 	const storeLidMappings = async (pairs: LIDMapping[]) => {
 		await learnLIDMappings(pairs).catch(err =>
-			config.logger.warn({ err }, 'failed to store LID-PN mappings from group metadata')
+			config.logger.warn({ err: describeError(err) }, 'failed to store LID-PN mappings from group metadata')
 		)
 	}
 

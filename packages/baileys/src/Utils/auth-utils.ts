@@ -15,6 +15,7 @@ import type {
 } from '../Types'
 import { runOutsideContext } from './async-context'
 import { Curve, signedKeyPair } from './crypto'
+import { describeError } from './describe-error'
 import { delay, generateRegistrationId } from './generics'
 import { LiveMap } from './live-map'
 import { type LockRef, makeLockManager } from './lock-manager'
@@ -746,7 +747,7 @@ export const addTransactionCapability = (
 					return result
 				} catch (err) {
 					ctx.sealed = true
-					logger.error({ err }, 'transaction failed, rolling back')
+					logger.error({ err: describeError(err) }, 'transaction failed, rolling back')
 					throw err
 				}
 			})
@@ -798,7 +799,7 @@ export const addTransactionCapability = (
 					return result
 				} catch (err) {
 					ctx.sealed = true
-					logger.error({ err }, 'transactWith failed, rolling back')
+					logger.error({ err: describeError(err) }, 'transactWith failed, rolling back')
 					throw err
 				} finally {
 					noteEnd(lockRefs)

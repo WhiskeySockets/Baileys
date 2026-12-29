@@ -1,7 +1,8 @@
 import { parseAddress, senderKeyId } from 'libsignal'
 import type { SignalKeyStoreWithTransaction } from '../Types'
 import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
-import { OnDemandLRU } from '../Utils/bounded-lru'
+import { makeBoundedLRU, OnDemandLRU } from '../Utils/bounded-lru'
+import { describeError } from '../Utils/describe-error'
 import type { ILogger } from '../Utils/logger'
 import {
 	isHostedLidUser,
@@ -146,7 +147,7 @@ export const makeGroupSenderKeys = ({
 							: null
 				if (alternate) users.add(jidNormalizedUser(alternate))
 			} catch (err) {
-				logger.warn({ err, jid: user }, 'failed to map a group member')
+				logger.warn({ err: describeError(err), jid: user }, 'failed to map a group member')
 			}
 		}
 
@@ -237,7 +238,7 @@ export const makeGroupSenderKeys = ({
 				}
 			}
 		} catch (err) {
-			logger.warn({ err }, 'failed to map changed group members, trying again on the next send')
+			logger.warn({ err: describeError(err) }, 'failed to map changed group members, trying again on the next send')
 		}
 	}
 
@@ -319,7 +320,7 @@ export const makeGroupSenderKeys = ({
 				const isPending = () => (checkedChanges.get(groupJid) ?? 0) < change
 				await rotateIf(groupJid, memory => isPending() && holdsKey(memory, users, device), { jids, device })
 			} catch (err) {
-				logger.warn({ err, groupJid }, 'failed to replace our group sender key')
+				logger.warn({ err: describeError(err), groupJid }, 'failed to replace our group sender key')
 			}
 		}
 	}
