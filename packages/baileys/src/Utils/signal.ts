@@ -1,3 +1,4 @@
+import * as core from 'baileys-core'
 import { isSignalError } from 'libsignal'
 import { INITIAL_PREKEY_COUNT, KEY_BUNDLE_TYPE } from '../Defaults'
 import { sessionSetupOf } from '../Signal/libsignal'
@@ -60,6 +61,11 @@ export const getPreKeys = async ({ get }: SignalKeyStore, min: number, limit: nu
 	return get('pre-key', idList)
 }
 
+// Existing deployments may still have a core that generates one key at a time.
+const { _generatePreKeyBatch: makeBatch } = core as typeof core & {
+	_generatePreKeyBatch?: (count: number) => Uint8Array
+}
+
 /**
  * Works out which pre-keys to upload and makes the missing ones. Doesn't save them.
  *
@@ -73,8 +79,27 @@ export const generateOrGetPreKeys = (creds: AuthenticationCreds, range: number) 
 	const lastPreKeyId = creds.nextPreKeyId + remaining - 1
 	const newPreKeys: { [id: number]: KeyPair } = {}
 	if (remaining > 0) {
-		for (let i = creds.nextPreKeyId; i <= lastPreKeyId; i++) {
-			newPreKeys[i] = Curve.generateKeyPair()
+		let id = creds.nextPreKeyId
+		if (makeBatch && remaining >= 2) {
+			const bytes = makeBatch(remaining)
+			try {
+				if (bytes.byteLength !== remaining * 64) {
+					throw new Error('Unexpected pre-key batch size')
+				}
+
+				for (let offset = 0; offset < bytes.length; offset += 64) {
+					newPreKeys[id++] = {
+						private: Buffer.from(bytes.subarray(offset, offset + 32)),
+						public: Buffer.from(bytes.subarray(offset + 32, offset + 64))
+					}
+				}
+			} finally {
+				bytes.fill(0)
+			}
+		} else {
+			for (; id <= lastPreKeyId; id++) {
+				newPreKeys[id] = Curve.generateKeyPair()
+			}
 		}
 	}
 

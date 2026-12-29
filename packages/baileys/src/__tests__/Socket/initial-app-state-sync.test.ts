@@ -1,3 +1,4 @@
+import { Boom } from '@hapi/boom'
 import { afterEach, describe, expect, it, jest } from '@jest/globals'
 import { EventEmitter } from 'node:events'
 import { deflateSync } from 'node:zlib'
@@ -8,7 +9,7 @@ import { initAuthCreds } from '../../Utils/auth-utils'
 import { encodeSyncdPatch, newLTHashState } from '../../Utils/chat-utils'
 import { makeEventBuffer } from '../../Utils/event-buffer'
 import { getFirstSync } from '../../Utils/first-sync-settings'
-import { type BinaryNode, getBinaryNodeChild } from '../../WABinary'
+import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren } from '../../WABinary'
 
 const logger = P({ level: 'silent' })
 const query = jest.fn<(node: BinaryNode) => Promise<BinaryNode>>()
@@ -63,7 +64,7 @@ const { makeChatsSocket } = await import('../../Socket/chats')
 
 const emptyCollectionReply = (node: BinaryNode): BinaryNode => {
 	const sync = getBinaryNodeChild(node, 'sync')
-	const col = getBinaryNodeChild(sync, 'collection')
+	const cols = getBinaryNodeChildren(sync, 'collection')
 	return {
 		tag: 'iq',
 		attrs: { type: 'result' },
@@ -71,7 +72,10 @@ const emptyCollectionReply = (node: BinaryNode): BinaryNode => {
 			{
 				tag: 'sync',
 				attrs: {},
-				content: [{ tag: 'collection', attrs: { name: col?.attrs.name || 'regular', has_more_patches: 'false' } }]
+				content: (cols.length ? cols : [{ tag: 'collection', attrs: { name: 'regular' } }]).map(col => ({
+					tag: 'collection',
+					attrs: { name: col.attrs.name || 'regular', has_more_patches: 'false' }
+				}))
 			}
 		]
 	}
@@ -122,10 +126,12 @@ describe('initial app-state sync when history sync is disabled or skipped (#1957
 		return { sock }
 	}
 
+	const appStateSyncQueries = () => query.mock.calls.filter(([node]) => node.attrs.xmlns === 'w:sync:app:state')
+
 	const appStateQueriedCollections = () =>
-		query.mock.calls
-			.filter(([node]) => node.attrs.xmlns === 'w:sync:app:state')
-			.map(([node]) => getBinaryNodeChild(getBinaryNodeChild(node, 'sync'), 'collection')?.attrs.name)
+		appStateSyncQueries().flatMap(([node]) =>
+			getBinaryNodeChildren(getBinaryNodeChild(node, 'sync'), 'collection').map(col => col.attrs.name)
+		)
 
 	it('runs initial app-state sync on fresh pairing even when shouldSyncHistoryMessage returns false', async () => {
 		setup({ accountSyncCounter: 0, shouldSyncHistoryMessage: () => false })
@@ -218,9 +224,25 @@ describe('initial app-state sync when history sync is disabled or skipped (#1957
 	it('syncs again on the next connection when a collection failed', async () => {
 		setup({ accountSyncCounter: 0, shouldSyncHistoryMessage: () => false })
 		query.mockImplementation(async node => {
-			const name = getBinaryNodeChild(getBinaryNodeChild(node, 'sync'), 'collection')?.attrs.name
-			if (name === 'regular_low') throw new Error('sync failed')
-			return emptyCollectionReply(node)
+			const cols = getBinaryNodeChildren(getBinaryNodeChild(node, 'sync'), 'collection')
+			if (cols.length === 1 && cols[0]?.attrs.name === 'regular_low') throw new Error('sync failed')
+			return {
+				tag: 'iq',
+				attrs: { type: 'result' },
+				content: [
+					{
+						tag: 'sync',
+						attrs: {},
+						content: cols.map(col => ({
+							tag: 'collection',
+							attrs: {
+								name: col.attrs.name || 'regular',
+								...(col.attrs.name === 'regular_low' ? { type: 'error' } : { has_more_patches: 'false' })
+							}
+						}))
+					}
+				]
+			}
 		})
 
 		ev.emit('connection.update', { receivedPendingNotifications: true })
@@ -328,8 +350,10 @@ describe('initial app-state sync when history sync is disabled or skipped (#1957
 		]
 		query.mockImplementation(async node => {
 			const reply = emptyCollectionReply(node)
-			const collection = getBinaryNodeChild(getBinaryNodeChild(reply, 'sync'), 'collection')!
-			if (collection.attrs.name === 'regular_high') collection.content = patches.splice(0)
+			for (const collection of getBinaryNodeChildren(getBinaryNodeChild(reply, 'sync'), 'collection')) {
+				if (collection.attrs.name === 'regular_high') collection.content = patches.splice(0)
+			}
+
 			return reply
 		})
 
@@ -378,13 +402,21 @@ describe('initial app-state sync when history sync is disabled or skipped (#1957
 			let isSent = false
 			query.mockImplementation(async node => {
 				const reply = emptyCollectionReply(node)
-				const collection = getBinaryNodeChild(getBinaryNodeChild(reply, 'sync'), 'collection')!
+				const reqCols = getBinaryNodeChildren(getBinaryNodeChild(node, 'sync'), 'collection')
+				const replyCols = getBinaryNodeChildren(getBinaryNodeChild(reply, 'sync'), 'collection')
 				// time for the history to be read, then another stanza as in `processNodeWithBuffer`
 				await new Promise(resolve => setTimeout(resolve, 30))
 				ev.buffer()
 				ev.flush()
 				isSent ||= chat.id === PEER
-				collection.content = await answer(node)
+				for (let i = 0; i < replyCols.length; i++) {
+					const singleNode: BinaryNode = {
+						...node,
+						content: [{ tag: 'sync', attrs: {}, content: [reqCols[i]!] }]
+					}
+					replyCols[i]!.content = await answer(singleNode)
+				}
+
 				return reply
 			})
 
@@ -518,7 +550,7 @@ describe('initial app-state sync when history sync is disabled or skipped (#1957
 		await sock.upsertMessage(skippedFullHistory, 'append')
 		await new Promise(resolve => setTimeout(resolve, 150))
 
-		expect(appStateQueriedCollections()).toHaveLength(1)
+		expect(appStateSyncQueries()).toHaveLength(1)
 		expect(ev.isBuffering()).toBe(false)
 		expect(creds.accountSyncCounter).toBe(0)
 
@@ -534,6 +566,180 @@ describe('initial app-state sync when history sync is disabled or skipped (#1957
 		await new Promise(resolve => setTimeout(resolve, 60))
 
 		expect(appStateQueriedCollections()).toEqual([])
+		expect(ev.isBuffering()).toBe(false)
+	})
+
+	it('batches all five initial app-state collections into one sync IQ', async () => {
+		setup({ accountSyncCounter: 0, shouldSyncHistoryMessage: () => false })
+
+		ev.emit('connection.update', { receivedPendingNotifications: true })
+		await new Promise(resolve => setTimeout(resolve, 60))
+
+		expect(appStateSyncQueries()).toHaveLength(1)
+		expect(appStateQueriedCollections()).toHaveLength(5)
+		expect(creds.accountSyncCounter).toBe(1)
+	})
+
+	it('aborts cleanly if the connection closes mid-batch-sync and finishes on reconnect', async () => {
+		setup({ accountSyncCounter: 0, shouldSyncHistoryMessage: () => false })
+		let release = () => {}
+
+		const gate = new Promise<void>(resolve => (release = resolve))
+
+		query.mockImplementation(async node => {
+			await gate
+			return emptyCollectionReply(node)
+		})
+
+		ev.emit('connection.update', { receivedPendingNotifications: true })
+		await new Promise(resolve => setTimeout(resolve, 30))
+		expect(appStateSyncQueries()).toHaveLength(1)
+
+		// Connection drops while the batched sync IQ is in flight
+		ws.isOpen = false
+		endConnection()
+		release()
+		await new Promise(resolve => setTimeout(resolve, 60))
+
+		expect(creds.accountSyncCounter).toBe(0)
+
+		// Reconnect on a fresh socket completes the batched sync cleanly
+		ev.destroy()
+		query.mockClear()
+		setup({ accountSyncCounter: 0, shouldSyncHistoryMessage: () => false })
+		ev.emit('connection.update', { receivedPendingNotifications: true })
+		await new Promise(resolve => setTimeout(resolve, 60))
+
+		expect(appStateSyncQueries()).toHaveLength(1)
+		expect(appStateQueriedCollections()).toHaveLength(5)
+		expect(creds.accountSyncCounter).toBe(1)
+	})
+
+	it('retries only the failed collection when a batched reply returns a partial error', async () => {
+		setup({ accountSyncCounter: 0, shouldSyncHistoryMessage: () => false })
+		let regularFailedOnce = false
+		query.mockImplementation(async node => {
+			const cols = getBinaryNodeChildren(getBinaryNodeChild(node, 'sync'), 'collection')
+			if (cols.length > 1 && !regularFailedOnce) {
+				regularFailedOnce = true
+				return {
+					tag: 'iq',
+					attrs: { type: 'result' },
+					content: [
+						{
+							tag: 'sync',
+							attrs: {},
+							content: cols.map(col => ({
+								tag: 'collection',
+								attrs: {
+									name: col.attrs.name || 'regular',
+									...(col.attrs.name === 'regular' ? { type: 'error' } : { has_more_patches: 'false' })
+								}
+							}))
+						}
+					]
+				}
+			}
+
+			return emptyCollectionReply(node)
+		})
+
+		ev.emit('connection.update', { receivedPendingNotifications: true })
+		await new Promise(resolve => setTimeout(resolve, 60))
+
+		// 1 batched IQ for all 5 + 1 single-collection retry for 'regular' only
+		expect(appStateSyncQueries()).toHaveLength(2)
+		expect(creds.accountSyncCounter).toBe(1)
+	})
+
+	it('releases a concurrent exclusive drain', async () => {
+		const { sock } = setup({ accountSyncCounter: 1 })
+		const sync = sock.resyncAppState(['regular_high', 'regular_low'], false)
+		const drain = sock.appStatePatchMutex.exclusive(async () => {})
+		let finished = false
+		void Promise.all([sync, drain]).then(() => {
+			finished = true
+		})
+		await new Promise(resolve => setImmediate(resolve))
+		expect(finished).toBe(true)
+	})
+
+	it('keeps a good collection when a sibling cannot be decoded', async () => {
+		const { sock } = setup({ accountSyncCounter: 1 })
+		query.mockImplementation(async node => {
+			const reply = emptyCollectionReply(node)
+			const cols = getBinaryNodeChildren(getBinaryNodeChild(reply, 'sync'), 'collection')
+			for (const col of cols) {
+				if (col.attrs.name === 'regular_low') col.content = [{ tag: 'patch', attrs: {}, content: Buffer.from([0x80]) }]
+			}
+
+			return reply
+		})
+		await sock.resyncAppState(['regular_high', 'regular_low'], false)
+		expect(appStateQueriedCollections().filter(name => name === 'regular_high')).toHaveLength(1)
+	})
+
+	it('never sends stale requests after disconnect during a state read', async () => {
+		const { sock } = setup({ accountSyncCounter: 1 })
+		store['app-state-sync-version'] = Object.defineProperty({}, 'regular_high', {
+			enumerable: true,
+			get: () => {
+				endConnection()
+				return undefined
+			}
+		})
+		await sock.resyncAppState(['regular_high', 'regular_low'], false)
+		expect(appStateSyncQueries()).toHaveLength(0)
+	})
+
+	it('still syncs readable collections and rejects a failed version read', async () => {
+		const { sock } = setup({ accountSyncCounter: 1 })
+		const read = sock.authState.keys.get
+		const failure = new Error('store unavailable')
+		sock.authState.keys.get = (type, ids) => {
+			if (type === 'app-state-sync-version' && ids.includes('regular_low')) throw failure
+			return read(type, ids)
+		}
+
+		await expect(sock.resyncAppState(['regular_high', 'regular_low'], false)).rejects.toBe(failure)
+		expect(appStateQueriedCollections()).toEqual(['regular_high'])
+	})
+
+	it.each([400, 404, 405, 406, 419, 429])('does not fan out a global refusal (%i)', async code => {
+		const { sock } = setup({ accountSyncCounter: 1 })
+		query.mockImplementation(async () => {
+			throw new Boom('refused', { data: code })
+		})
+		await sock.resyncAppState(['regular_high', 'regular_low'], false)
+		expect(appStateSyncQueries()).toHaveLength(1)
+	})
+
+	it('leaves an incomplete bootstrap for the next login and releases history', async () => {
+		const { sock } = setup({ accountSyncCounter: 0, shouldSyncHistoryMessage: () => true })
+		query.mockImplementation(async () => {
+			throw new Boom('refused', { data: 419 })
+		})
+		const payload = proto.HistorySync.encode({
+			syncType: proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP,
+			conversations: [{ id: PEER, conversationTimestamp: 1700000000 }]
+		}).finish()
+		ev.emit('connection.update', { receivedPendingNotifications: true })
+		await sock.upsertMessage(
+			{
+				...skippedFullHistory,
+				message: {
+					protocolMessage: {
+						type: proto.Message.ProtocolMessage.Type.HISTORY_SYNC_NOTIFICATION,
+						historySyncNotification: {
+							syncType: proto.Message.HistorySyncType.INITIAL_BOOTSTRAP,
+							initialHistBootstrapInlinePayload: deflateSync(payload)
+						}
+					}
+				}
+			},
+			'append'
+		)
+		expect(creds.accountSyncCounter).toBe(0)
 		expect(ev.isBuffering()).toBe(false)
 	})
 })

@@ -1,5 +1,7 @@
 import { describe, it, expect } from "@jest/globals";
 import {
+  _generatePreKeyBatch,
+  calculateAgreement,
   generateIdentityKeyPair,
   generatePreKey,
   generateRegistrationId,
@@ -34,6 +36,26 @@ describe("keyhelper", () => {
       generateSignedPreKey({ pubKey: null, privKey: null } as any, 1),
     ).toThrow();
   });
+
+  it.each([0, 1, 27, 28, 29, 56])(
+    "returns %i independent pairs with raw public keys in a batch",
+    (count) => {
+      const peer = generateIdentityKeyPair();
+      const keys = new Set<string>();
+      const packed = _generatePreKeyBatch(count);
+      expect(packed).toHaveLength(count * 64);
+      for (let offset = 0; offset < packed.length; offset += 64) {
+        const secret = packed.subarray(offset, offset + 32);
+        const pub = packed.subarray(offset + 32, offset + 64);
+        expect(calculateAgreement(peer.pubKey, secret)).toEqual(
+          calculateAgreement(pub, peer.privKey),
+        );
+        keys.add(Buffer.from(pub).toString("hex"));
+      }
+      packed.fill(0);
+      expect(keys.size).toBe(count);
+    },
+  );
 
   it("generates unsigned pre-keys", () => {
     const preKey = generatePreKey(7);

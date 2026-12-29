@@ -33,7 +33,8 @@ import type {
 	WAPrivacyMessagesValue,
 	WAPrivacyOnlineValue,
 	WAPrivacyValue,
-	WAReadReceiptsValue
+	WAReadReceiptsValue,
+	WASocketChats
 } from '../Types'
 import type { ResolvedUsername, UsernameAvailability, UsernameInfo, UsernameUpdate } from '../Types'
 import { ALL_WA_PATCH_NAMES, DisconnectReason, QueryIds } from '../Types'
@@ -78,7 +79,7 @@ import { describeError } from '../Utils/describe-error'
 import { startFirstSync } from '../Utils/first-sync-settings'
 import { flushEvents } from '../Utils/flush-events'
 import { decodeSyncActionData, encodeSyncActionData } from '../Utils/group-history-toggle'
-import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
+import { type KeyedMutex, makeKeyedMutex, makeMultiKeyMutex, makeMutex } from '../Utils/make-mutex'
 import { claimInboundMessage, makeHandledMessageCache } from '../Utils/message-claim'
 import { MessageSecretStore } from '../Utils/message-secret-store'
 import {
@@ -213,7 +214,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	 * the read state and a concurrent patch on the same collection
 	 * must wait).
 	 */
-	const appStatePatchMutex = makeKeyedMutex()
+	const appStateLocks = makeMultiKeyMutex()
+	const appStatePatchMutex: KeyedMutex = appStateLocks
 
 	/** this mutex ensures that notifications are processed in order */
 	const notificationMutex = makeMutex()
@@ -1308,9 +1310,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		isInitialSync: boolean,
 		connection: number,
 		ensureAssignments = false,
-		onMutations?: (mutations: ChatMutation[]) => void
+		onMutations?: (mutations: ChatMutation[]) => void,
+		prefetched?: { saved: LTHashState; collection?: BinaryNode }
 	) => {
-		const saved = await readAppState(name)
+		const saved = prefetched ? prefetched.saved : await readAppState(name)
+		let collection = prefetched?.collection
 		const initialVersion = saved.version
 		const rebuild = ensureAssignments && !saved.chatAssignments?.complete
 		let state = rebuild ? newLTHashState() : saved
@@ -1387,17 +1391,15 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			while (isAppStateConnectionActive(connection)) {
 				try {
 					const wantsSnapshot = needsSnapshot || !state.version
-					const reply = await appStateQuery({
-						tag: 'collection',
-						attrs: {
-							name,
-							// WhatsApp Web only asks for a snapshot with version 0 (WAWebSyncdRequestBuilderBuild)
-							version: wantsSnapshot ? '0' : String(state.version),
-							return_snapshot: String(wantsSnapshot)
-						}
-					})
-					const { [name]: page } = await extractSyncdPatches(reply, downloadOptions, getMediaHost())
-					if (!page) throw new Boom('missing app-state collection in query response', { statusCode: 502 })
+					const first = collection
+					collection = undefined
+					const page = first
+						? await decodeAppStatePage(name, {
+								tag: 'iq',
+								attrs: {},
+								content: [{ tag: 'sync', attrs: {}, content: [first] }]
+							})
+						: await fetchAppStatePage(name, wantsSnapshot, state.version)
 
 					const next = await applyAppStatePage(
 						name,
@@ -1481,16 +1483,111 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 	}
 
+	const fetchAppStatePage = async (name: WAPatchName, wantsSnapshot: boolean, version: number) => {
+		const reply = await appStateQuery({
+			tag: 'collection',
+			attrs: {
+				name,
+				// WhatsApp Web only asks for a snapshot with version 0 (WAWebSyncdRequestBuilderBuild)
+				version: wantsSnapshot ? '0' : String(version),
+				return_snapshot: String(wantsSnapshot)
+			}
+		})
+		return decodeAppStatePage(name, reply)
+	}
+
+	const decodeAppStatePage = async (name: WAPatchName, reply: BinaryNode) => {
+		const { [name]: page } = await extractSyncdPatches(reply, downloadOptions, getMediaHost())
+		if (!page) throw new Boom('missing app-state collection in query response', { statusCode: 502 })
+		return page
+	}
+
 	/** resolves to whether every collection is now up to date */
 	const syncAppStateCollections = async (collections: readonly WAPatchName[], isInitialSync: boolean) => {
 		const connection = appStateConnection
+		const unique = [...new Set(collections)]
+		const [first, ...rest] = unique
+		if (first && rest.length) {
+			// Queue normally on the first collection, leaving concurrent changes to later ones in order.
+			// Never wait for another lock while holding this one. An exclusive drain may be waiting for us.
+			const batched = await appStatePatchMutex.mutex(first, () => {
+				if (!rest.every(name => appStateLocks.isFree(name))) return undefined
+				return appStateLocks.withFreeKeys(rest, () => syncBatch(unique, isInitialSync, connection))
+			})
+			if (batched !== undefined) return batched
+		}
+
 		let complete = true
-		for (const name of new Set(collections)) {
+		for (const name of unique) {
 			if (!isAppStateConnectionActive(connection)) return false
 			const state = await appStatePatchMutex.mutex(name, () => syncAppStateCollection(name, isInitialSync, connection))
 			complete = !!state && complete
 		}
 
+		return complete
+	}
+
+	const syncBatch = async (unique: readonly WAPatchName[], isInitialSync: boolean, connection: number) => {
+		if (!isAppStateConnectionActive(connection)) return false
+		const savedByName = new Map<WAPatchName, LTHashState>()
+		const requestNodes: BinaryNode[] = []
+		let readFailure: { error: unknown } | undefined
+		for (const name of unique) {
+			let saved: LTHashState
+			try {
+				saved = await readAppState(name)
+			} catch (err) {
+				if (!isAppStateConnectionActive(connection)) return false
+				readFailure ??= { error: err }
+				continue
+			}
+
+			if (!isAppStateConnectionActive(connection)) return false
+			savedByName.set(name, saved)
+			const wantsSnapshot = !saved.version
+			requestNodes.push({
+				tag: 'collection',
+				attrs: {
+					name,
+					version: wantsSnapshot ? '0' : String(saved.version),
+					return_snapshot: String(wantsSnapshot)
+				}
+			})
+		}
+
+		if (!requestNodes.length && readFailure) throw readFailure.error
+		let replies: BinaryNode[] = []
+		try {
+			const reply: BinaryNode = await query({
+				tag: 'iq',
+				attrs: { to: S_WHATSAPP_NET, xmlns: 'w:sync:app:state', type: 'set' },
+				content: [{ tag: 'sync', attrs: {}, content: requestNodes }]
+			})
+			const syncNode = getBinaryNodeChild(reply, 'sync')
+			// Decode one collection at a time so a bad patch or snapshot cannot discard its siblings.
+			replies = getBinaryNodeChildren(syncNode, 'collection').filter(col => col.attrs.type !== 'error')
+		} catch (err) {
+			if (!isAppStateConnectionActive(connection)) return false
+			// A global refusal applies to the entire request. Splitting it would immediately retry every collection.
+			if (err instanceof Boom && [400, 404, 405, 406, 419, 429].includes(err.data)) {
+				logger.warn({ err: describeError(err) }, 'batched app-state query refused')
+				return false
+			}
+
+			logger.warn({ err: describeError(err) }, 'batched app-state query failed, falling back to per-collection sync')
+		}
+
+		let complete = true
+		for (const [name, saved] of savedByName) {
+			if (!isAppStateConnectionActive(connection)) return false
+			const state = await syncAppStateCollection(name, isInitialSync, connection, false, undefined, {
+				saved,
+				collection: replies.find(col => col.attrs.name === name)
+			})
+			complete = !!state && complete
+		}
+
+		if (readFailure) throw readFailure.error
 		return complete
 	}
 
@@ -1581,13 +1678,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		return child?.attrs?.token
 	}
 
-	const sendPresenceUpdate = async (type: WAPresence, toJid?: string) => {
+	const sendPresence = async (type: WAPresence, toJid?: string, onConnect = false) => {
 		const me = authState.creds.me!
 		const isAvailableType = type === 'available'
 		if (isAvailableType || type === 'unavailable') {
 			ev.emit('connection.update', { isOnline: isAvailableType })
 
-			if (isAvailableType) {
+			// The base socket already shares the session at open, including when automatic presence is off.
+			if (isAvailableType && !onConnect) {
 				void sendUnifiedSession()
 			}
 
@@ -1620,6 +1718,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			})
 		}
 	}
+
+	const sendPresenceUpdate: WASocketChats['sendPresenceUpdate'] = sendPresence
 
 	/**
 	 * @param toJid the jid to subscribe to
@@ -2325,13 +2425,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				blockedCollections.clear()
 				logger.info('Doing app state sync')
 				const connection = appStateConnection
-				await resyncAppState(ALL_WA_PATCH_NAMES, true)
+				const complete = await syncAppStateCollections(ALL_WA_PATCH_NAMES, true)
 				if (!isAppStateConnectionActive(connection)) return
 
-				// Sync is complete, go online and flush everything
+				// Keep messages flowing, but leave an incomplete sync for the next login.
 				syncState = SyncState.Online
-				logger.info('App state sync complete, transitioning to Online state and flushing buffer')
+				logger.info({ complete }, 'transitioning to Online state and flushing buffer')
 				flushEvents(ev, logger)
+				if (!complete) return
 
 				const accountSyncCounter = (authState.creds.accountSyncCounter || 0) + 1
 				ev.emit('creds.update', { accountSyncCounter })
@@ -2449,7 +2550,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				executeInitQueries().catch(error => onUnexpectedError(error, 'init queries'))
 			}
 
-			sendPresenceUpdate(markOnlineOnConnect ? 'available' : 'unavailable').catch(error =>
+			sendPresence(markOnlineOnConnect ? 'available' : 'unavailable', undefined, true).catch(error =>
 				onUnexpectedError(error, 'presence update requests')
 			)
 		}
