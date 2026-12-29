@@ -1,6 +1,6 @@
 import type { BinaryNode } from '../../WABinary/types'
 import type { BusinessAgent } from '../BusinessAgent'
-import type { ChatNoteInput, QuickReplyAction, UpdateBussinesProfileProps } from '../Bussines'
+import type { ChatNoteInput, QuickReply, QuickReplyAction, UpdateBussinesProfileProps } from '../Bussines'
 import type { WABusinessProfile } from '../index'
 import type { LabelActionBody } from '../Label'
 import type { WAMediaUpload } from '../Message'
@@ -286,6 +286,14 @@ export type WASocketBusiness = {
 	 * @param timestamp - the quick reply's `timestamp`, which is also its ID
 	 */
 	removeQuickReply: (timestamp: string) => Promise<void>
+
+	/**
+	 * Lists the quick replies saved on the account.
+	 *
+	 * @param options - pass `includeDeleted: true` to also get deleted replies
+	 * @returns the quick replies
+	 */
+	getQuickReplies: (options?: { includeDeleted?: boolean }) => Promise<QuickReply[]>
 
 	/**
 	 * Lists the devices that chats can be assigned to.

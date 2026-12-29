@@ -91,6 +91,7 @@ import {
 	refusalCode
 } from '../Utils/privacy-exceptions'
 import processMessage from '../Utils/process-message'
+import { parseQuickReplies } from '../Utils/quick-replies'
 import { buildTcTokenFromJid, readTcToken } from '../Utils/tc-token-utils'
 import { normalizeUserJid } from '../Utils/user-jid'
 import {
@@ -2208,6 +2209,41 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	}
 
 	/**
+	 * Lists the quick replies saved on the account, read from a snapshot of
+	 * the `regular` app-state collection. The stored sync state is left
+	 * untouched and no events are emitted.
+	 */
+	const getQuickReplies = async (options: { includeDeleted?: boolean } = {}) => {
+		let state = newLTHashState()
+		const mutations: Record<string, ChatMutation> = {}
+		let version = '0'
+		for (;;) {
+			const reply = await appStateQuery({
+				tag: 'collection',
+				attrs: { name: 'regular', version, return_snapshot: String(version === '0') }
+			})
+			const { regular: page } = await extractSyncdPatches(reply, downloadOptions, getMediaHost())
+			if (!page) throw new Boom('missing app-state collection in query response', { statusCode: 502 })
+			const next = await applyAppStatePage(
+				'regular',
+				page,
+				state,
+				ids => Promise.resolve(authState.keys.get('app-state-sync-key', ids)),
+				downloadOptions,
+				getMediaHost(),
+				appStateMacVerification,
+				0
+			)
+			Object.assign(mutations, next.mutations)
+			state = next.state
+			if (!page.hasMorePatches) break
+			version = String(state.version)
+		}
+
+		return parseQuickReplies(Object.values(mutations), options.includeDeleted)
+	}
+
+	/**
 	 * queries need to be fired on connection open
 	 * help ensure parity with WA Web
 	 * */
@@ -2632,6 +2668,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		star,
 		upsertChatNote,
 		addOrEditQuickReply,
-		removeQuickReply
+		removeQuickReply,
+		getQuickReplies
 	}
 }

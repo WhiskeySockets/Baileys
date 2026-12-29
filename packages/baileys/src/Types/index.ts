@@ -2,6 +2,7 @@ import type { BusinessServiceArea } from './Bussines'
 export type {
 	BusinessServiceArea,
 	ChatNoteInput,
+	QuickReply,
 	UpdateBussinesProfileProps as UpdateBusinessProfileProps
 } from './Bussines'
 export type * from './Auth'
