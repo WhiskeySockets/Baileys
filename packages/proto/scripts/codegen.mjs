@@ -188,8 +188,14 @@ const READERS = {
 
 // Conversions from and to plain objects. `v` needs none where there is no entry. The other types go
 // through _fromPlain and _toPlain.
-const FROM = { 2: 'v|0', 3: 'v>>>0', 5: '_fromLong(v,false)', 6: '_fromLong(v,true)', 8: 'v>>>0', 12: 'Boolean(v)', 13: 'String(v)' }
+const FROM = { 2: 'v|0', 3: 'v>>>0', 5: '_fromLong(v,false)', 6: '_fromLong(v,true)', 8: 'v>>>0', 12: '!!v', 13: 'String(v)' }
 const TO = { 2: 'v', 3: 'v', 5: '_toLong(v,o,false)', 6: '_toLong(v,o,true)', 8: 'v', 12: 'v', 13: 'v', 14: '_toBytes(v,o)' }
+
+// These calls often start from numbers in Baileys. Inline the common cases only here,
+// so messages that mostly come from JSON do not pay to compile the extra code.
+const NUMERIC_INPUTS = new Set([
+	'proto.WebMessageInfo', 'proto.Message.GroupInviteMessage', 'proto.SyncActionValue.StatusPrivacyAction'
+])
 
 // Code for the types in HOT_TYPES. It does what the same functions of `codec` in runtime.js do.
 function emitSpecialized(type, fields, hotFields, id, fast) {
@@ -252,6 +258,7 @@ function emitSpecialized(type, fields, hotFields, id, fast) {
 	}
 	const cases = hot.map(f => `case ${f.id}:${decode(f)}`).join('')
 
+	const numbers = NUMERIC_INPUTS.has(pathOf(type))
 	const set = f => {
 		const field = known(f)
 		if (f.code === MAP) return `_fromField(m,${field},v,depth,${self}.owner);`
@@ -259,22 +266,33 @@ function emitSpecialized(type, fields, hotFields, id, fast) {
 			const item = f.code === MESSAGE
 				? `if(!$util.isObject(x))throw _expected(${self}.owner,${field},"object");l[i]=${cls(f)}.Message.fromObject(x,depth+1);`
 				: `l[i]=${FROM[f.code].replace(/\bv\b/g, 'x')};`
-			return `if(v){if(!Array.isArray(v))throw _expected(${self}.owner,${field},"array");const l=m.${f.name};for(let i=0;i<v.length;i++){const x=v[i];${item}}}`
+			return `if(!Array.isArray(v))throw _expected(${self}.owner,${field},"array");const l=m.${f.name};for(let i=0;i<v.length;i++){const x=v[i];${item}}`
 		}
-		if (f.flags & REPEATED) return `if(v)m.${f.name}=_fromList(${field},v,depth,${self}.owner);`
-		if (f.code === ENUM) return `if((v=_fromEnum(_types[${f.ref}],v))!==undefined)m.${f.name}=v;`
+		if (f.flags & REPEATED) return `m.${f.name}=_fromList(${field},v,depth,${self}.owner);`
+		const numeric = numbers && hot.includes(f)
+		if (f.code === ENUM) {
+			// _fromEnum also normalizes -0 when the enum defines zero.
+			const direct = numeric ? `if(typeof v==="number"&&v!==0)m.${f.name}=v;else ` : ''
+			return `${direct}if((v=_fromEnum(_types[${f.ref}],v))!==undefined)m.${f.name}=v;`
+		}
+		if (numeric && (f.code === 5 || f.code === 6)) {
+			// A timestamp in seconds usually fits in the low word of a Long.
+			return `m.${f.name}=typeof v==="number"&&(v>>>0)===v?new $Long(v,0,${f.code === 6}):${FROM[f.code]};`
+		}
 		if (f.code === BYTES) return `if((v=_fromBytes(v))!==undefined)m.${f.name}=v;`
 		if (FROM[f.code]) return `m.${f.name}=${FROM[f.code]};`
 		if (f.code === MESSAGE) return `if(!$util.isObject(v))throw _expected(${self}.owner,${field},"object");m.${f.name}=${cls(f)}.Message.fromObject(v,depth+1);`
 		return `if((v=_fromPlain(${field},${f.code},v,depth,${self}.owner))!==undefined)m.${f.name}=v;`
 	}
+	// A falsy list leaves the constructor's empty array in place. Scalar zero still counts.
+	const assign = f => `if((v=d.${f.name})${f.flags & REPEATED ? '' : '!=null'}){${set(f)}}`
 	let from
 	if (byKeys) {
-		const cases = hot.map(f => `case ${str(f.name)}:if((v=d.${f.name})!=null){${set(f)}}break;`)
+		const cases = hot.map(f => `case ${str(f.name)}:${assign(f)}break;`)
 		const sorted = checkOrder('index', `${generic}.fromObject(d,depth)`)
 		const cold = `const f=${generic}.byName[keys[i]];if(f!==undefined&&(v=d[f.name])!=null)_fromField(m,f,v,depth,${self}.owner);`
 		from = `if(Object.getPrototypeOf(d)!==Object.prototype)return ${generic}.fromObject(d,depth);const keys=Object.getOwnPropertyNames(d);let v;${sorted}for(let i=0;i<keys.length;i++)switch(keys[i]){${cases.join('')}default:{${cold}}}`
-	} else from = `let v;${fields.map(f => `if((v=d.${f.name})!=null){${set(f)}}`).join('')}`
+	} else from = `let v;${fields.map(assign).join('')}`
 	const put = f => {
 		const field = known(f)
 		if (f.code === MAP) return `_toField(d,${field},v,o,depth);`

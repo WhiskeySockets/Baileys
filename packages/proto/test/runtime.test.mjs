@@ -296,6 +296,39 @@ describe('stored app state keys', () => {
 	})
 })
 
+describe('fromObject() with numeric inputs', () => {
+	it('preserves the sign and high word of notification and invite timestamps', () => {
+		for (const value of [-1, -0, 0, 1.5, 2 ** 31, 2 ** 32 - 1, 2 ** 32, NaN, '4294967296', 1n]) {
+			const info = proto.WebMessageInfo.fromObject({ messageTimestamp: value })
+			const invite = proto.Message.GroupInviteMessage.fromObject({ inviteExpiration: value })
+			assert.deepEqual(info.messageTimestamp, util.Long.fromValue(value, true))
+			assert.deepEqual(invite.inviteExpiration, util.Long.fromValue(value, false))
+		}
+	})
+
+	it('keeps numeric modes, normalizes negative zero and skips unknown names', () => {
+		const { StatusPrivacyAction } = proto.SyncActionValue
+		const input = Object.create({ mode: -0, userJid: [1, 'a'], shareToFb: 0 })
+		input.unknown = true
+		const action = StatusPrivacyAction.fromObject(input)
+		assert.equal(action.mode, 0)
+		assert.equal(action.shareToFb, false)
+		assert.deepEqual(action.userJid, ['1', 'a'])
+		assert.equal(Object.hasOwn(action, 'unknown'), false)
+		assert.equal(StatusPrivacyAction.fromObject({ mode: 999 }).mode, 999)
+		assert.equal(StatusPrivacyAction.fromObject({ mode: 'ALLOW_LIST' }).mode, 0)
+		assert.equal(Object.hasOwn(StatusPrivacyAction.fromObject({ mode: 'UNKNOWN_MODE' }), 'mode'), false)
+	})
+
+	it('leaves falsy lists empty and rejects truthy non-arrays', () => {
+		const { StatusPrivacyAction } = proto.SyncActionValue
+		for (const userJid of [false, 0, '', null, undefined]) {
+			assert.deepEqual(StatusPrivacyAction.fromObject({ userJid }).userJid, [])
+		}
+		assert.throws(() => StatusPrivacyAction.fromObject({ userJid: 'a' }), /userJid: array expected/)
+	})
+})
+
 describe('messages given as something else than plain objects', () => {
 	it('leaves out what an object only inherits', () => {
 		// Instances of older bindings have defaults like '' on their prototype.
