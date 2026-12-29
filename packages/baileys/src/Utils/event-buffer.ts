@@ -19,7 +19,6 @@ import { NO_MESSAGE_FOUND_ERROR_TEXT } from './decode-wa-message'
 import { getKeyAuthor, toNumber, trimUndefined, unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
 import {
-	getContentType,
 	updateMessageWithEventResponse,
 	updateMessageWithPollUpdate,
 	updateMessageWithReaction,
@@ -77,7 +76,14 @@ const mergePendingMessageUpdate = (target: Partial<WAMessage>, update: Partial<W
 	}
 }
 
-const hasContent = ({ message }: WAMessage) => !!getContentType(message || undefined)
+const FIELDS_WITHOUT_CONTENT = new Set([
+	'senderKeyDistributionMessage',
+	'fastRatchetKeySenderKeyDistributionMessage',
+	'messageContextInfo'
+])
+
+const hasContent = ({ message }: WAMessage) =>
+	Object.entries(message || {}).some(([field, value]) => !!value && !FIELDS_WITHOUT_CONTENT.has(field))
 
 /** Whether `copy` only says that a message could not be decrypted, while the held one was read or revoked. */
 const isFailedCopyOf = (held: WAMessage, copy: WAMessage) => {

@@ -842,6 +842,18 @@ describe('event-buffer', () => {
 			expect(finish().message).toEqual({ conversation: 'opened group body' })
 		})
 
+		it.each(['messageHistoryBundle', 'messageHistoryNotice'])('gives way to a partly read copy with a %s', field => {
+			const { give, finish } = start()
+			give({ ...failed, message: { [field]: {} } })
+			expect(finish()).toMatchObject({ message: { [field]: {} }, messageStubType: CIPHERTEXT })
+		})
+
+		it.each(['messageHistoryBundle', 'messageHistoryNotice'])('is kept when it holds a %s', field => {
+			const { give, finish } = start({ message: { [field]: {} } })
+			give(failed)
+			expect(finish().message).toEqual({ [field]: {} })
+		})
+
 		it('gives way to a readable copy', () => {
 			const { give, finish } = start()
 			give(failed)
