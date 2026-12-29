@@ -126,6 +126,30 @@ describe('decodeDecompressedBinaryNode', () => {
 			expect(interopJid.attrs.from).toBe('2-bob:1@interop')
 		})
 
+		const interop = [
+			TAGS.LIST_8,
+			3,
+			...binary8('a'),
+			...binary8('from'),
+			TAGS.INTEROP_JID,
+			...binary8('bob'),
+			0,
+			1,
+			0,
+			2
+		]
+
+		it('keeps the default when the interop server is absent', () => {
+			expect(decode(interop).attrs.from).toBe('2-bob:1@interop')
+		})
+
+		it.each([TAGS.JID_PAIR, TAGS.AD_JID, TAGS.FB_JID, TAGS.INTEROP_JID])(
+			'rejects a nested tag %i in the interop server',
+			tag => {
+				expect(() => decode([...interop, tag, ...binary8('u'), ...binary8('s')])).toThrow('unexpected nested jid tag')
+			}
+		)
+
 		it.each([
 			[
 				'JID_PAIR in JID_PAIR user',

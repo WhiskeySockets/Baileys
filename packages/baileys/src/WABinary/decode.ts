@@ -6,6 +6,8 @@ import type { BinaryNode, BinaryNodeCodingOptions } from './types'
 
 const inflatePromise = promisify(inflate)
 
+class NestedJidError extends Error {}
+
 /**
  * Removes the first byte of a frame, and decompresses the rest if that byte says so.
  *
@@ -201,6 +203,8 @@ export const decodeDecompressedBinaryNode = (
 		try {
 			server = readString(readByte()!, false)
 		} catch (err) {
+			// An omitted server is allowed, but a JID in its place is never a server name.
+			if (err instanceof NestedJidError) throw err
 			indexRef.index = beforeServer
 		}
 
@@ -231,7 +235,7 @@ export const decodeDecompressedBinaryNode = (
 			case TAGS.INTEROP_JID:
 			case TAGS.AD_JID:
 				if (!allowJid) {
-					throw new Error('unexpected nested jid tag: ' + tag)
+					throw new NestedJidError('unexpected nested jid tag: ' + tag)
 				}
 
 				if (tag === TAGS.JID_PAIR) {
