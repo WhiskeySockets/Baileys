@@ -1,0 +1,1208 @@
+// Runtime of the generated bindings. codegen.mjs copies this file to the top of index.js and adds
+// one `$M(...)` or `$E(...)` call per message or enum of WAProto.proto below it.
+//
+// It replaces the static code protobufjs-cli writes (one copy of create, encode, decode, fromObject,
+// toObject and toJSON per message) with one shared implementation that reads compact field lists.
+// What callers see stays the same as with that static code, on valid and on broken input alike;
+// test/pbjs-parity.test.mjs compares the two over the whole schema. It still uses protobufjs for
+// Reader, Writer, Long set-up and utilities, so messages mix freely with a caller's own protobufjs.
+//
+// Parts of this file follow protobuf.js (varint, 64-bit, UTF-8 and group handling),
+// Copyright (c) 2016, Daniel Wirtz, BSD-3-Clause; see LICENSE-protobufjs.
+//
+// How it works:
+// - Encoding writes straight into one scratch buffer (`_eb`, filled up to `_ep`) and copies the result
+//   out. A nested message is written after one reserved length byte; `_close` fills it in and moves the
+//   content along when the length needs more bytes.
+// - Decoding passes the position as an argument and returns values directly. A read that moves the
+//   position by an unknown amount leaves the new one in `_rPos`.
+// - Every class and enum is complete from the start: an ordinary property with all its members, as in the
+//   code of protobufjs-cli. Only the field tables and functions behind encode(), decode() and the
+//   conversions (the codec) are built on first use, because most programs use few messages.
+
+import $protobuf from "protobufjs/minimal.js";
+import Long from "long";
+
+if (!$protobuf.util.Long) {
+	$protobuf.util.Long = Long;
+	$protobuf.configure();
+}
+
+const $util = $protobuf.util, $Long = $util.Long, $Reader = $protobuf.Reader, $Writer = $protobuf.Writer;
+const $root = $protobuf.roots["default"] || ($protobuf.roots["default"] = {});
+const $Buffer = $util.Buffer;
+const hasOwn = Object.prototype.hasOwnProperty;
+
+// Field type codes, shared with codegen.mjs:
+//   0 double   1 float    2 int32     3 uint32   4 sint32    5 int64     6 uint64  7 sint64   8 fixed32
+//   9 sfixed32 10 fixed64 11 sfixed64 12 bool    13 string   14 bytes    15 enum   16 message 17 map
+const _WIRE = [1, 5, 0, 0, 0, 0, 0, 0, 5, 5, 1, 1, 0, 2, 2, 0, 2, 2];
+// Field flags.
+const REPEATED = 1, PACKED = 2, OPTIONAL = 4, ONEOF = 8;
+
+// --- Encoding: the scratch buffer ---
+
+const _alloc = $Buffer ? n => $Buffer.allocUnsafe(n) : n => new Uint8Array(n);
+const _copy = $Buffer
+	? (from, start, end, to) => from.copy(to, 0, start, end)
+	: (from, start, end, to) => to.set(from.subarray(start, end));
+// allocUnsafeSlow keeps the scratch buffer out of Node's shared Buffer pool.
+const _allocScratch = $Buffer ? n => $Buffer.allocUnsafeSlow(n) : n => new Uint8Array(n);
+const _base = _allocScratch(8192);
+let _eb = _base;
+let _ep = 0;
+
+// Makes room up to `need`. A larger buffer lives until the outermost encode is done.
+function _grow(need) {
+	const next = _allocScratch(Math.max(need, _eb.length * 2));
+	_copy(_eb, 0, _ep, next);
+	_eb = next;
+}
+
+// Gives the scratch space of one encode call back, after success and after an exception. `start` is
+// not 0 when a getter of a message that is being encoded calls encode() itself.
+function _release(start) {
+	_ep = start;
+	if (start === 0) _eb = _base;
+}
+
+function _finishEncode(start, w) {
+	const len = _ep - start;
+	const out = _alloc(len);
+	_copy(_eb, start, _ep, out);
+	_release(start);
+	if (!w) return new Encoded(out);
+	return len ? w._push(_writeBytes, len, out) : w;
+}
+
+function _writeBytes(val, buf, pos) {
+	buf.set(val, pos);
+}
+
+// What encode() returns when it got no writer. The bytes are complete, so `encode(m).finish()` only
+// hands them over. For everything else it is a protobufjs Writer: the first use of its state (ldelim(),
+// `len`, writing more fields) fills that state in.
+function Encoded(bytes) {
+	this._bytes = bytes;
+	this._taken = false;
+}
+Encoded.prototype = Object.create(($Buffer ? $protobuf.BufferWriter : $Writer).prototype);
+Encoded.prototype.finish = function finish() {
+	const bytes = this._bytes;
+	if (bytes === null) return $Writer.prototype.finish.call(this);
+	if (this._taken) {
+		const again = _alloc(bytes.length);
+		again.set(bytes);
+		return again;
+	}
+	this._taken = true;
+	return bytes;
+};
+for (const key of ["len", "head", "tail", "states"]) {
+	Object.defineProperty(Encoded.prototype, key, {
+		configurable: true,
+		get() {
+			_toWriter(this);
+			return this[key];
+		},
+		set(value) {
+			_toWriter(this);
+			this[key] = value;
+		}
+	});
+}
+
+function _toWriter(encoded) {
+	const bytes = encoded._bytes, w = $Writer.create();
+	if (bytes !== null && bytes.length) w._push(_writeBytes, bytes.length, bytes);
+	encoded._bytes = null;
+	for (const key of ["len", "head", "tail", "states"]) {
+		Object.defineProperty(encoded, key, { value: w[key], enumerable: true, configurable: true, writable: true });
+	}
+}
+
+// --- Encoding: values ---
+// `_w*` write a bare value, `_e*` a field tag followed by its value.
+
+// Writes an unsigned 32-bit varint at `p`, which must have room, and returns the position after it.
+function _putV32(v, b, p) {
+	while (v > 127) {
+		b[p++] = (v & 127) | 128;
+		v >>>= 7;
+	}
+	b[p++] = v;
+	return p;
+}
+
+function _wV32(v) {
+	if (_ep + 5 > _eb.length) _grow(_ep + 5);
+	_ep = _putV32(v >>> 0, _eb, _ep);
+}
+
+function _wBits(lo, hi) {
+	if (_ep + 10 > _eb.length) _grow(_ep + 10);
+	const b = _eb;
+	let p = _ep;
+	while (hi) {
+		b[p++] = (lo & 127) | 128;
+		lo = ((lo >>> 7) | (hi << 25)) >>> 0;
+		hi >>>= 7;
+	}
+	_ep = _putV32(lo, b, p);
+}
+
+function _wI32(v) {
+	v |= 0;
+	if (v >= 0) _wV32(v);
+	else _wBits(v >>> 0, 0xffffffff);
+}
+
+// Splits a number, decimal string or Long into two unsigned 32-bit halves.
+let _lo = 0;
+let _hi = 0;
+function _split(v) {
+	if (typeof v === "string") v = $Long.fromString(v);
+	if (typeof v !== "number") {
+		_lo = v.low >>> 0;
+		_hi = v.high >>> 0;
+		return;
+	}
+	const negative = v < 0;
+	if (negative) v = -v;
+	_lo = v >>> 0;
+	_hi = ((v - _lo) / 4294967296) >>> 0;
+	if (negative) {
+		_lo = (~_lo + 1) >>> 0;
+		_hi = (_lo === 0 ? ~_hi + 1 : ~_hi) >>> 0;
+	}
+}
+
+function _wV64(v) {
+	_split(v);
+	_wBits(_lo, _hi);
+}
+
+function _wS64(v) {
+	_split(v);
+	const sign = _hi >> 31;
+	_wBits(((_lo << 1) ^ sign) >>> 0, (((_hi << 1) | (_lo >>> 31)) ^ sign) >>> 0);
+}
+
+function _wF32(v) {
+	if (_ep + 4 > _eb.length) _grow(_ep + 4);
+	const b = _eb;
+	b[_ep++] = v & 255;
+	b[_ep++] = (v >>> 8) & 255;
+	b[_ep++] = (v >>> 16) & 255;
+	b[_ep++] = v >>> 24;
+}
+
+function _wF64(v) {
+	_split(v);
+	const hi = _hi;
+	_wF32(_lo);
+	_wF32(hi);
+}
+
+function _wFloat(v) {
+	if (_ep + 4 > _eb.length) _grow(_ep + 4);
+	$util.float.writeFloatLE(v, _eb, _ep);
+	_ep += 4;
+}
+
+function _wDouble(v) {
+	if (_ep + 8 > _eb.length) _grow(_ep + 8);
+	$util.float.writeDoubleLE(v, _eb, _ep);
+	_ep += 8;
+}
+
+function _wBool(v) {
+	if (_ep + 1 > _eb.length) _grow(_ep + 1);
+	_eb[_ep++] = v ? 1 : 0;
+}
+
+// Every numeric type; strings, bytes and messages always follow a tag.
+function _wNum(tc, v) {
+	switch (tc) {
+		case 0: _wDouble(v); return;
+		case 1: _wFloat(v); return;
+		case 2: case 15: _wI32(v); return;
+		case 3: _wV32(v); return;
+		case 4: _wV32((v << 1) ^ (v >> 31)); return;
+		case 5: case 6: _wV64(v); return;
+		case 7: _wS64(v); return;
+		case 8: case 9: _wF32(v); return;
+		case 10: case 11: _wF64(v); return;
+		case 12: _wBool(v); return;
+	}
+}
+
+function _eV32(tag, v) {
+	v >>>= 0;
+	if (_ep + 10 > _eb.length) _grow(_ep + 10);
+	const b = _eb;
+	let p = _ep;
+	if (tag < 128) b[p++] = tag; else p = _putV32(tag, b, p);
+	if (v < 128) b[p++] = v; else p = _putV32(v, b, p);
+	_ep = p;
+}
+
+function _eI32(tag, v) {
+	v |= 0;
+	if (v >= 0) _eV32(tag, v);
+	else {
+		_wV32(tag);
+		_wBits(v >>> 0, 0xffffffff);
+	}
+}
+
+function _eBool(tag, v) {
+	_eV32(tag, v ? 1 : 0);
+}
+
+function _eV64(tag, v) {
+	if (typeof v === "number" && v >= 0 && v < 4294967296) _eV32(tag, v);
+	else {
+		_wV32(tag);
+		_wV64(v);
+	}
+}
+
+function _eStr(tag, s) {
+	const n = s.length;
+	if (typeof s !== "string" || n > 127) {
+		_eLongStr(tag, s);
+		return;
+	}
+	// Room for the tag, one length byte (two after the patch below) and the longest UTF-8 form.
+	if (_ep + 7 + n * 3 > _eb.length) _grow(_ep + 7 + n * 3);
+	const b = _eb;
+	let p = _ep;
+	if (tag < 128) b[p++] = tag; else p = _putV32(tag, b, p);
+	const lp = p++;
+	let i = 0;
+	for (; i < n; i++) {
+		const c = s.charCodeAt(i);
+		if (c > 127) break;
+		b[p++] = c;
+	}
+	if (i === n) {
+		b[lp] = n;
+		_ep = p;
+		return;
+	}
+	for (; i < n; i++) {
+		let c = s.charCodeAt(i);
+		if (c < 128) b[p++] = c;
+		else if (c < 2048) {
+			b[p++] = (c >> 6) | 192;
+			b[p++] = (c & 63) | 128;
+		} else {
+			if ((c & 0xf800) === 0xd800) {
+				const next = c < 0xdc00 && i + 1 < n ? s.charCodeAt(i + 1) : 0;
+				if ((next & 0xfc00) === 0xdc00) {
+					i++;
+					c = 65536 + ((c & 1023) << 10) + (next & 1023);
+					b[p++] = (c >> 18) | 240;
+					b[p++] = ((c >> 12) & 63) | 128;
+					b[p++] = ((c >> 6) & 63) | 128;
+					b[p++] = (c & 63) | 128;
+					continue;
+				}
+				// Half of a surrogate pair, for example from cutting a text inside an emoji. protobufjs
+				// writes U+FFFD for it from 40 characters on and the bare half below that.
+				if (n >= 40 && $Buffer) c = 0xfffd;
+			}
+			b[p++] = (c >> 12) | 224;
+			b[p++] = ((c >> 6) & 63) | 128;
+			b[p++] = (c & 63) | 128;
+		}
+	}
+	_ep = p;
+	_close(lp);
+}
+
+// Throws a TypeError for anything but a string, as Buffer.byteLength() does in protobufjs.
+function _eLongStr(tag, s) {
+	const len = $Buffer ? $Buffer.byteLength(s) : $util.utf8.length(s);
+	_eV32(tag, len);
+	if (_ep + len > _eb.length) _grow(_ep + len);
+	if ($Buffer) _eb.utf8Write(s, _ep);
+	else $util.utf8.write(s, _eb, _ep);
+	_ep += len;
+}
+
+function _eByt(tag, v) {
+	if (typeof v === "string") v = _fromBase64(v);
+	const n = v.length >>> 0;
+	if (_ep + 10 + n > _eb.length) _grow(_ep + 10 + n);
+	const b = _eb;
+	let p = _ep;
+	if (tag < 128) b[p++] = tag; else p = _putV32(tag, b, p);
+	if (n < 128) b[p++] = n; else p = _putV32(n, b, p);
+	if (n) b.set(v, p);
+	_ep = p + n;
+}
+
+function _fromBase64(s) {
+	if ($Buffer) return $Buffer.from(s, "base64");
+	const out = new Uint8Array($util.base64.length(s));
+	$util.base64.decode(s, out, 0);
+	return out;
+}
+
+// Writes a tag and reserves one byte for the length of what follows. Returns the position of that byte.
+function _open(tag) {
+	if (_ep + 6 > _eb.length) _grow(_ep + 6);
+	_ep = _putV32(tag, _eb, _ep);
+	return _ep++;
+}
+
+function _close(lp) {
+	const len = _ep - lp - 1;
+	if (len < 128) {
+		_eb[lp] = len;
+		return;
+	}
+	const extra = len < 16384 ? 1 : len < 2097152 ? 2 : len < 268435456 ? 3 : 4;
+	if (_ep + extra > _eb.length) _grow(_ep + extra);
+	_eb.copyWithin(lp + 1 + extra, lp + 1, _ep);
+	_putV32(len, _eb, lp);
+	_ep += extra;
+}
+
+// One value that is not repeated. `f` names the class of a message.
+function _encValue(tc, tag, v, f, depth) {
+	switch (tc) {
+		case 2: case 15: _eI32(tag, v); return;
+		case 3: _eV32(tag, v); return;
+		case 5: case 6: _eV64(tag, v); return;
+		case 12: _eBool(tag, v); return;
+		case 13: _eStr(tag, v); return;
+		case 14: _eByt(tag, v); return;
+		case 16: {
+			const lp = _open(tag);
+			_codec(f).enc(v, depth + 1);
+			_close(lp);
+			return;
+		}
+		default: _wV32(tag); _wNum(tc, v);
+	}
+}
+
+function _encField(f, v, depth) {
+	const tc = f.tc;
+	if (f.flags & PACKED) {
+		if (!v.length) return;
+		const lp = _open(f.tag);
+		for (let i = 0; i < v.length; i++) _wNum(tc, v[i]);
+		_close(lp);
+	} else if (f.flags & REPEATED) {
+		for (let i = 0; i < v.length; i++) _encValue(tc, f.tag, v[i], f, depth);
+	} else if (tc === 17) {
+		const keys = Object.keys(v);
+		for (let i = 0; i < keys.length; i++) {
+			const lp = _open(f.tag);
+			_encValue(f.keyType, 8 | _WIRE[f.keyType], keys[i], null, depth);
+			_encValue(f.valueType, 16 | _WIRE[f.valueType], v[keys[i]], f, depth);
+			_close(lp);
+		}
+	} else _encValue(tc, f.tag, v, f, depth);
+}
+
+// The fields `m` has as own properties, enumerable or not, in field-number order. Going by the keys of the message instead of
+// by the fields of its type matters for types like Message, where one of more than a hundred is set.
+function _fieldsOf(m, byName) {
+	const keys = Object.getOwnPropertyNames(m), found = [];
+	let last = -1, sorted = true;
+	for (let i = 0; i < keys.length; i++) {
+		const f = byName[keys[i]];
+		if (f === undefined) continue;
+		if (f.order < last) sorted = false;
+		last = f.order;
+		found.push(f);
+	}
+	return sorted ? found : found.sort(_byOrder);
+}
+
+const _byOrder = (a, b) => a.order - b.order;
+const _byIndex = (a, b) => a.index - b.index;
+
+// --- Decoding: values ---
+// All of them read at `p`, never past `end`, and leave the position after the value in `_rPos`.
+
+let _rPos = 0;
+
+function _oob(pos, need, end) {
+	return RangeError("index out of range: " + pos + " + " + need + " > " + end);
+}
+
+// A 32-bit varint. More than 32 bits are cut off: a negative int32 takes ten bytes.
+function _rV32(b, p, end) {
+	// Up to four bytes, so nearly every tag, length and number, without a loop.
+	if (end - p > 3) {
+		let c = b[p], v = c & 127;
+		if (c < 128) {
+			_rPos = p + 1;
+			return v;
+		}
+		c = b[p + 1];
+		v |= (c & 127) << 7;
+		if (c < 128) {
+			_rPos = p + 2;
+			return v;
+		}
+		c = b[p + 2];
+		v |= (c & 127) << 14;
+		if (c < 128) {
+			_rPos = p + 3;
+			return v;
+		}
+		c = b[p + 3];
+		v |= (c & 127) << 21;
+		if (c < 128) {
+			_rPos = p + 4;
+			return v;
+		}
+	}
+	return _rV32Loop(b, p, end);
+}
+
+function _rV32Loop(b, p, end) {
+	let v = 0;
+	for (let shift = 0; shift < 70; shift += 7) {
+		if (p >= end) throw _oob(p, 1, end);
+		const c = b[p++];
+		if (shift < 32) v |= (c & 127) << shift;
+		if (c < 128) {
+			_rPos = p;
+			return v >>> 0;
+		}
+	}
+	throw Error("invalid varint encoding");
+}
+
+function _rV64(b, p, end, unsigned) {
+	let lo = 0, hi = 0, c = 0;
+	for (let shift = 0; shift < 28; shift += 7) {
+		if (p >= end) throw _oob(p, 1, end);
+		c = b[p++];
+		lo |= (c & 127) << shift;
+		if (c < 128) {
+			_rPos = p;
+			return new $Long(lo, 0, unsigned);
+		}
+	}
+	if (p >= end) throw _oob(p, 1, end);
+	c = b[p++];
+	lo |= (c & 127) << 28;
+	hi = (c & 127) >> 4;
+	for (let shift = 3; c > 127; shift += 7) {
+		if (shift > 31) throw Error("invalid varint encoding");
+		if (p >= end) throw _oob(p, 1, end);
+		c = b[p++];
+		hi |= (c & 127) << shift;
+	}
+	_rPos = p;
+	return new $Long(lo, hi, unsigned);
+}
+
+function _rS64(b, p, end) {
+	const v = _rV64(b, p, end, false), sign = -(v.low & 1);
+	return new $Long(((v.low >>> 1) | (v.high << 31)) ^ sign, (v.high >>> 1) ^ sign, false);
+}
+
+function _rF32(b, p, end) {
+	if (p + 4 > end) throw _oob(p, 4, end);
+	_rPos = p + 4;
+	return (b[p] | (b[p + 1] << 8) | (b[p + 2] << 16) | (b[p + 3] << 24)) >>> 0;
+}
+
+function _rF64(b, p, end, unsigned) {
+	const lo = _rF32(b, p, end) | 0, hi = _rF32(b, p + 4, end) | 0;
+	return new $Long(lo, hi, unsigned);
+}
+
+function _rFloat(b, p, end) {
+	if (p + 4 > end) throw _oob(p, 4, end);
+	_rPos = p + 4;
+	return $util.float.readFloatLE(b, p);
+}
+
+function _rDouble(b, p, end) {
+	if (p + 8 > end) throw _oob(p, 8, end);
+	_rPos = p + 8;
+	return $util.float.readDoubleLE(b, p);
+}
+
+// Reads a length and returns where the content ends; the content starts at `_rPos`.
+function _rEnd(b, p, end) {
+	const len = _rV32(b, p, end);
+	if (_rPos + len > end) throw _oob(_rPos, len, end);
+	return _rPos + len;
+}
+
+function _rBytes(b, p, end) {
+	const e = _rEnd(b, p, end), start = _rPos;
+	_rPos = e;
+	// Never one shared empty buffer: callers own what they decode, and may transfer it.
+	return start === e ? _alloc(0) : b.subarray(start, e);
+}
+
+function _rStr(b, p, end) {
+	const len = _rV32(b, p, end), start = _rPos;
+	let e = start + len;
+	if (e > end) {
+		// protobufjs cuts a string that runs past the end of a Buffer short and rejects it in a Uint8Array.
+		if (b.utf8Slice === undefined) throw _oob(start, len, end);
+		e = end;
+	}
+	_rPos = e;
+	return _utf8(b, start, e);
+}
+
+function _utf8(b, start, end) {
+	if (b.utf8Slice !== undefined) return b.utf8Slice(start, end);
+	if ($Buffer) {
+		let i = start;
+		while (i < end && b[i] < 128) i++;
+		if (i === end) return $Buffer.prototype.latin1Slice.call(b, start, end);
+	}
+	// Not a Buffer: protobufjs reads invalid UTF-8 differently there, so its own function has to do it.
+	return $util.utf8.read(b.subarray(start, end), 0, end - start);
+}
+
+function _rValue(tc, b, p, end) {
+	switch (tc) {
+		case 0: return _rDouble(b, p, end);
+		case 1: return _rFloat(b, p, end);
+		case 2: case 15: return _rV32(b, p, end) | 0;
+		case 3: return _rV32(b, p, end);
+		case 4: {
+			const v = _rV32(b, p, end);
+			return (v >>> 1) ^ -(v & 1);
+		}
+		case 5: return _rV64(b, p, end, false);
+		case 6: return _rV64(b, p, end, true);
+		case 7: return _rS64(b, p, end);
+		case 8: return _rF32(b, p, end);
+		case 9: return _rF32(b, p, end) | 0;
+		case 10: return _rF64(b, p, end, true);
+		case 11: return _rF64(b, p, end, false);
+		case 12: return _rV32(b, p, end) !== 0;
+		case 13: return _rStr(b, p, end);
+		case 14: return _rBytes(b, p, end);
+	}
+}
+
+// Skips a field of an unknown number and returns the position after it.
+function _skip(b, p, end, wire, depth) {
+	if (depth > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+	switch (wire) {
+		case 0:
+			do {
+				if (p >= end) throw _oob(p, 1, end);
+			} while (b[p++] & 128);
+			return p;
+		case 1:
+			if (p + 8 > end) throw _oob(p, 8, end);
+			return p + 8;
+		case 2: return _rEnd(b, p, end);
+		case 3:
+			for (;;) {
+				const inner = _rV32(b, p, end) & 7;
+				p = _rPos;
+				if (inner === 4) return p;
+				p = _skip(b, p, end, inner, depth + 1);
+			}
+		case 5:
+			if (p + 4 > end) throw _oob(p, 4, end);
+			return p + 4;
+		default:
+			throw Error("invalid wire type " + wire + " at offset " + p);
+	}
+}
+
+// Reads one field into `m` and returns the position after it.
+function _decField(m, byId, tag, b, p, end, depth) {
+	const f = byId[tag >>> 3];
+	if (f === undefined) return _skip(b, p, end, tag & 7, depth);
+	const tc = f.tc;
+	if (tc === 16) {
+		const e = _rEnd(b, p, end), v = _codec(f).decode(b, _rPos, e, depth + 1);
+		if (f.flags & REPEATED) m[f.name].push(v);
+		else m[f.name] = v;
+		return e;
+	}
+	if (tc === 17) return _decMapEntry(m[f.name], f, b, p, end, depth);
+	if (!(f.flags & REPEATED)) m[f.name] = _rValue(tc, b, p, end);
+	else if ((tag & 7) === 2 && tc !== 13 && tc !== 14) {
+		// Packed or not, both forms are read, whichever the schema says.
+		const e = _rEnd(b, p, end), values = m[f.name];
+		for (p = _rPos; p < e; p = _rPos) values.push(_rValue(tc, b, p, e));
+		return e;
+	} else m[f.name].push(_rValue(tc, b, p, end));
+	return _rPos;
+}
+
+// What protobufjs gives a map entry that has a key but no value.
+function _entryDefault(tc) {
+	return tc === 12 ? false : tc === 13 ? "" : tc === 14 ? [] : tc === 16 ? null : 0;
+}
+
+function _decMapEntry(map, f, b, p, end, depth) {
+	const e = _rEnd(b, p, end);
+	p = _rPos;
+	let key = _entryDefault(f.keyType);
+	let value = _entryDefault(f.valueType);
+	while (p < e) {
+		const tag = _rV32(b, p, e);
+		p = _rPos;
+		if (tag >>> 3 === 1) {
+			key = _rValue(f.keyType, b, p, e);
+			p = _rPos;
+		} else if (tag >>> 3 !== 2) p = _skip(b, p, e, tag & 7, depth);
+		else if (f.valueType === 16) {
+			const ve = _rEnd(b, p, e);
+			value = _codec(f).decode(b, _rPos, ve, depth + 1);
+			p = ve;
+		} else {
+			value = _rValue(f.valueType, b, p, e);
+			p = _rPos;
+		}
+	}
+	// As in protobufjs, a 64-bit key becomes the eight characters of its hash.
+	_setKey(map, typeof key === "object" ? $util.longToHash(key) : key, value);
+	return e;
+}
+
+// A key named "__proto__" becomes an ordinary own property, never the prototype.
+function _setKey(map, key, value) {
+	if (key === "__proto__") Object.defineProperty(map, key, { enumerable: true, configurable: true, writable: true, value });
+	else map[key] = value;
+}
+
+// decode() for everything but a plain `decode(bytes)`: with a length, from a protobufjs Reader or an array,
+// or from a Buffer of another realm, which is no `Uint8Array` here.
+function _decodeFrom(codec, r, l, e, depth) {
+	if (!(r instanceof $Reader)) r = $Reader.create(r);
+	if (e !== undefined || !_isStockReader(r)) return _decodeWith(codec, r, l, e, depth);
+	const end = _limit(r.pos, l, r.len);
+	const m = codec.decode(Array.isArray(r.buf) ? Uint8Array.from(r.buf) : r.buf, r.pos, end, depth);
+	r.pos = end;
+	return m;
+}
+
+function _limit(pos, l, len) {
+	const end = l === undefined ? len : pos + l;
+	if (!(end >= pos && end <= len)) throw _oob(pos, l, len);
+	return end;
+}
+
+// --- A Reader or Writer of the caller's own ---
+// The code above works on the bytes themselves. A program can also pass an instance of its own subclass, or one
+// with methods it replaced, to check or change values. Those methods have to be called for every field, in the
+// order of protobufjs-cli's code. This is only for them: it is slower.
+
+// The Reader and Writer methods, by type code.
+const _METHOD = ["double", "float", "int32", "uint32", "sint32", "int64", "uint64", "sint64", "fixed32", "sfixed32", "fixed64", "sfixed64", "bool", "string", "bytes", "int32"];
+const _ownKeys = o => Object.getOwnPropertyNames(o).length;
+const _readerKeys = _ownKeys(new $Reader([])), _writerKeys = _ownKeys(new $Writer()), _encodedKeys = _ownKeys(new Encoded(null));
+
+// Whether `r` is just as protobufjs creates it. An additional property may be a replaced method.
+function _isStockReader(r) {
+	const type = Object.getPrototypeOf(r);
+	return (type === $protobuf.BufferReader.prototype || type === $Reader.prototype) && _ownKeys(r) === _readerKeys;
+}
+
+function _isStockWriter(w) {
+	const type = Object.getPrototypeOf(w), keys = _ownKeys(w);
+	// _toWriter() adds the properties of a Writer.
+	if (type === Encoded.prototype) return keys === _encodedKeys || keys === _encodedKeys + _writerKeys;
+	return (type === $protobuf.BufferWriter.prototype || type === $Writer.prototype) && keys === _writerKeys;
+}
+
+function _encodeWith(codec, m, w, depth) {
+	if (depth > $util.recursionLimit) throw Error("max depth exceeded");
+	// Without fields, protobufjs takes anything here, null included.
+	if (codec.ordered.length === 0) return w;
+	for (const f of codec.isPlain(m) ? _fieldsOf(m, codec.byName) : codec.ordered) {
+		const { name, tc, tag, flags } = f, v = m[name];
+		if (v == null || !(flags & REPEATED || hasOwn.call(m, name))) continue;
+		if (flags & PACKED) {
+			if (!v.length) continue;
+			w.uint32(tag).fork();
+			for (let i = 0; i < v.length; i++) w[_METHOD[tc]](v[i]);
+			w.ldelim();
+		} else if (flags & REPEATED) {
+			for (let i = 0; i < v.length; i++) _encodeValueWith(f, tc, tag, v[i], w, depth);
+		} else if (tc === 17) {
+			for (const key of Object.keys(v)) {
+				w.uint32(tag).fork().uint32(8 | _WIRE[f.keyType])[_METHOD[f.keyType]](key);
+				_encodeValueWith(f, f.valueType, 16 | _WIRE[f.valueType], v[key], w, depth).ldelim();
+			}
+		} else _encodeValueWith(f, tc, tag, v, w, depth);
+	}
+	return w;
+}
+
+function _encodeValueWith(f, tc, tag, v, w, depth) {
+	return tc === 16 ? _codec(f).Message.encode(v, w.uint32(tag).fork(), depth + 1).ldelim() : w.uint32(tag)[_METHOD[tc]](v);
+}
+
+// `e` is the tag that ends a group.
+function _decodeWith(codec, r, l, e, depth) {
+	if (depth > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+	const outer = r.len, end = l === undefined ? outer : r.pos + l;
+	if (end > outer) throw RangeError("index out of range");
+	if (l !== undefined) r.len = end;
+	const m = new codec.Message();
+	while (r.pos < end) {
+		const tag = r.uint32();
+		if (tag === e) break;
+		const f = codec.byId[tag >>> 3];
+		if (f === undefined) {
+			r.skipType(tag & 7, depth);
+			continue;
+		}
+		const { name, tc } = f;
+		if (tc === 17) {
+			let key = _entryDefault(f.keyType), value = _entryDefault(f.valueType);
+			_eachWith(r, end, () => {
+				const inner = r.uint32();
+				if (inner >>> 3 === 1) key = r[_METHOD[f.keyType]]();
+				else if (inner >>> 3 === 2) value = _decodeValueWith(f, f.valueType, r, depth);
+				else r.skipType(inner & 7, depth);
+			});
+			_setKey(m[name], typeof key === "object" ? $util.longToHash(key) : key, value);
+		} else if (!(f.flags & REPEATED)) m[name] = _decodeValueWith(f, tc, r, depth);
+		else if ((tag & 7) === 2 && _WIRE[tc] !== 2) _eachWith(r, end, () => m[name].push(r[_METHOD[tc]]()));
+		else m[name].push(_decodeValueWith(f, tc, r, depth));
+	}
+	if (l !== undefined) {
+		if (r.pos !== end) throw RangeError("index out of range");
+		r.len = outer;
+	}
+	return m;
+}
+
+// Reads a length and calls `read` until that many bytes are used up.
+function _eachWith(r, end, read) {
+	const inner = r.uint32() + r.pos;
+	if (inner > r.len) throw RangeError("index out of range");
+	r.len = inner;
+	while (r.pos < inner) read();
+	if (r.pos !== inner) throw RangeError("index out of range");
+	r.len = end;
+}
+
+function _decodeValueWith(f, tc, r, depth) {
+	return tc === 16 ? _codec(f).Message.decode(r, r.uint32(), undefined, depth + 1) : r[_METHOD[tc]]();
+}
+
+// --- Conversion from and to plain objects ---
+
+// Base64 as protobufjs reads it. Buffer is many times faster, but skips what protobufjs rejects and stops at other
+// places, so it only gets complete groups of four, with nothing but padding after the letters of the alphabet.
+function _readBase64(s) {
+	const out = _alloc($util.base64.length(s));
+	if ($Buffer && s.length % 4 === 0) {
+		const end = s.search(/[^A-Za-z0-9+/]/), rest = end === -1 ? "" : s.slice(end);
+		if (rest === "" || rest === "=" || rest === "==") {
+			out.write(s, "base64");
+			return out;
+		}
+	}
+	$util.base64.decode(s, out, 0);
+	return out;
+}
+
+function _toBase64(v) {
+	return $Buffer && v instanceof Uint8Array ? $Buffer.from(v.buffer, v.byteOffset, v.length).toString("base64") : $util.base64.encode(v, 0, v.length);
+}
+
+function longToString(value, unsigned) {
+	if (typeof value === "string") return value;
+	if (typeof value === "number") return String(value);
+	if (value && typeof value.low === "number" && typeof value.high === "number") return _toBigInt(value, unsigned).toString();
+	return String(value);
+}
+
+function longToNumber(value, unsigned) {
+	if (typeof value === "number") return value;
+	if (typeof value === "string") return Number(value);
+	if (value && typeof value.low === "number" && typeof value.high === "number") return Number(_toBigInt(value, unsigned));
+	return Number(value);
+}
+
+// BigInt is native and much faster than the division loops of Long.
+function _toBigInt(value, unsigned) {
+	const bits = (BigInt(value.high >>> 0) << 32n) | BigInt(value.low >>> 0);
+	return !unsigned && value.high >>> 31 ? bits - (1n << 64n) : bits;
+}
+
+function _expected(owner, f, what) {
+	return TypeError("." + owner + "." + f.name + ": " + what + " expected");
+}
+
+// Returns undefined for a value that leaves the field unset. `owner` names the message in errors.
+function _fromPlain(f, tc, v, depth, owner) {
+	switch (tc) {
+		case 0: case 1: return Number(v);
+		case 2: case 4: case 9: return v | 0;
+		case 3: case 8: return v >>> 0;
+		case 5: case 7: case 11: return $Long.fromValue(v, false);
+		case 6: case 10: return $Long.fromValue(v, true);
+		case 12: return Boolean(v);
+		case 13: return String(v);
+		case 14: {
+			if (typeof v !== "string") return v.length >= 0 ? v : undefined;
+			return _readBase64(v);
+		}
+		case 15: {
+			const values = _enum(f);
+			// protobufjs-cli's code compares with the known values, which turns -0 into 0 where that is one.
+			if (typeof v === "number") return v === 0 && 1 / v < 0 && values[0] !== undefined ? 0 : v;
+			if (typeof v === "string" && hasOwn.call(values, v)) return values[v];
+			// protobufjs ignores an unknown name in a single field and takes the first value in a repeated one.
+			return f.flags & REPEATED ? f.first : undefined;
+		}
+		case 16:
+			if (!$util.isObject(v)) throw _expected(owner, f, "object");
+			// By way of the class, where a program may have put a function of its own.
+			return _codec(f).Message.fromObject(v, depth + 1);
+	}
+}
+
+function _toPlain(f, tc, v, o, depth) {
+	switch (tc) {
+		case 0: case 1: return o.json && !isFinite(v) ? String(v) : v;
+		case 5: case 6: case 7: case 10: case 11: {
+			const unsigned = tc === 6 || tc === 10;
+			if (o.longs === String) return longToString(v, unsigned);
+			if (o.longs === Number) return longToNumber(v, unsigned);
+			if (o.longs === BigInt) return typeof v === "number" ? BigInt(v) : _toBigInt(v, unsigned);
+			return v;
+		}
+		case 14: return o.bytes === String ? _toBase64(v) : o.bytes === Array ? Array.prototype.slice.call(v) : v;
+		case 15: return o.enums === String ? _enum(f)[v] ?? v : v;
+		case 16: return _codec(f).Message.toObject(v, o, depth + 1);
+	}
+	return v;
+}
+
+// Sets the field `f` of the message `m` from `v`, which is not null.
+function _fromField(m, f, v, depth, owner) {
+	if (f.flags & REPEATED) {
+		if (v) m[f.name] = _fromList(f, v, depth, owner);
+	} else if (f.tc === 17) {
+		if (v) m[f.name] = _fromMap(f, v, depth, owner);
+	} else {
+		const value = _fromPlain(f, f.tc, v, depth, owner);
+		if (value !== undefined) m[f.name] = value;
+	}
+}
+
+function _fromList(f, v, depth, owner) {
+	if (!Array.isArray(v)) throw _expected(owner, f, "array");
+	const list = [];
+	for (let i = 0; i < v.length; i++) {
+		const item = _fromPlain(f, f.tc, v[i], depth, owner);
+		if (item !== undefined) list[i] = item;
+	}
+	return list;
+}
+
+function _fromMap(f, v, depth, owner) {
+	if (!$util.isObject(v)) throw _expected(owner, f, "object");
+	const map = {};
+	for (const key of Object.keys(v)) {
+		const value = _fromPlain(f, f.valueType, v[key], depth, owner);
+		// protobufjs adds the key "__proto__" before it looks at the value.
+		if (value !== undefined || key === "__proto__") _setKey(map, key, value);
+	}
+	return map;
+}
+
+// Sets the key of the field `f` in the plain object `d` from `v`, which is not null.
+function _toField(d, f, v, o, depth) {
+	if (f.flags & REPEATED) {
+		if (v.length) d[f.name] = _toList(f, v, o, depth);
+	} else if (f.tc === 17) {
+		if (Object.keys(v).length) d[f.name] = _toMap(f, v, o, depth);
+	} else {
+		d[f.name] = _toPlain(f, f.tc, v, o, depth);
+		if (o.oneofs && f.flags & OPTIONAL) d["_" + f.name] = f.name;
+	}
+}
+
+function _toList(f, v, o, depth) {
+	const list = [];
+	for (let i = 0; i < v.length; i++) list[i] = _toPlain(f, f.tc, v[i], o, depth);
+	return list;
+}
+
+function _toMap(f, v, o, depth) {
+	const map = {};
+	for (const key of Object.keys(v)) _setKey(map, key, _toPlain(f, f.valueType, v[key], o, depth));
+	return map;
+}
+
+// The value a field has on the prototype, so what reading an unset field gives.
+function _default({ tc, flags, first }) {
+	if (flags & REPEATED) return $util.emptyArray;
+	if (tc === 17) return $util.emptyObject;
+	if (flags & (OPTIONAL | ONEOF)) return null;
+	switch (tc) {
+		case 5: case 7: case 11: return $Long.ZERO;
+		case 6: case 10: return $Long.UZERO;
+		case 12: return false;
+		case 13: return "";
+		case 14: return $util.newBuffer([]);
+		case 15: return first;
+		case 16: return null;
+		default: return 0;
+	}
+}
+
+// --- Building classes and enums ---
+
+function $E(fullName, pairs) {
+	const byId = {}, values = Object.create(byId);
+	for (let i = 0; i < pairs.length; i += 2) {
+		values[pairs[i]] = pairs[i + 1];
+		// Of several names for one number, the first is the one the number turns into.
+		if (!hasOwn.call(byId, pairs[i + 1])) byId[pairs[i + 1]] = pairs[i];
+	}
+	_types.set(fullName, values);
+	return values;
+}
+
+// By full name: the enums, and for each message a function that returns its codec. Fields find the type they
+// refer to here and not in `protobufjs.roots`, where another copy of these bindings may have put its own.
+const _types = new Map();
+
+function _enum(f) {
+	return f.type || (f.type = _types.get(f.ref));
+}
+
+function _codec(f) {
+	return f.type || (f.type = _types.get(f.ref)());
+}
+
+// protobufjs gives every `optional` field a oneof of its own, named after the field: reading it gives that
+// name while the field is set. Messages share the accessors of fields with the same name.
+const _optional = new Map();
+function _optionalOneof(name) {
+	let accessors = _optional.get(name);
+	if (accessors === undefined) {
+		accessors = {
+			get() {
+				return hasOwn.call(this, name) && this[name] != null ? name : undefined;
+			},
+			set(value) {
+				if (value !== name) delete this[name];
+			}
+		};
+		_optional.set(name, accessors);
+	}
+	return accessors;
+}
+
+// The field list of a message as codegen.mjs writes it, in schema order: "number name code flags" for each
+// field, separated by commas. After that follow, where there are any, the map key type | value type << 8 or
+// the first value of an enum, and the full name of the type. One string takes much less memory than arrays.
+function _parseFields(list) {
+	if (list === "") return [];
+	return list.split(",").map((field, index) => {
+		const [id, name, code, flags, extra = 0, ref] = field.split(" ");
+		return { id: +id, name, tc: +code, flags: +flags, first: +extra, ref, index };
+	});
+}
+
+const _toJSON = function toJSON() {
+	return this.constructor.toObject(this, $util.toJSONOptions);
+};
+
+// Builds a message class. `oneofs` has the names and fields of its oneofs, unless all of them belong to
+// `optional` fields. `specialized` replaces parts of the codec of the most used types with generated code.
+function $M(fullName, list, oneofs, specialized) {
+	let codec = null;
+	const use = () => codec || (codec = _buildCodec(Message, fullName, _parseFields(list), oneofs, specialized));
+	_types.set(fullName, use);
+
+	// A computed key names the function. Redefining `name` would cost about 1 KB for each class.
+	const name = fullName.slice(fullName.lastIndexOf(".") + 1);
+	const { [name]: Message } = {
+		[name]: function (p) {
+			const containers = use().containers;
+			for (let i = 0; i < containers.length; i++) this[containers[i].name] = containers[i].tc === 17 ? {} : [];
+			if (p) {
+				for (let keys = Object.keys(p), i = 0; i < keys.length; ++i) {
+					if (p[keys[i]] != null && keys[i] !== "__proto__") this[keys[i]] = p[keys[i]];
+				}
+			}
+		}
+	};
+
+	const fields = _parseFields(list), prototype = Message.prototype;
+	for (const f of fields) prototype[f.name] = _default(f);
+	if (oneofs) {
+		for (const name in oneofs) {
+			Object.defineProperty(prototype, name, { get: $util.oneOfGetter(oneofs[name]), set: $util.oneOfSetter(oneofs[name]) });
+		}
+	} else {
+		for (const f of fields) if (f.flags & OPTIONAL) Object.defineProperty(prototype, "_" + f.name, _optionalOneof(f.name));
+	}
+	prototype.toJSON = _toJSON;
+
+	Message.create = function create(properties) {
+		return new Message(properties);
+	};
+
+	Message.encode = function encode(m, w, q) {
+		if (w && !_isStockWriter(w)) return _encodeWith(use(), m, w, q === undefined ? 0 : q);
+		const start = _ep;
+		try {
+			use().enc(m, q === undefined ? 0 : q);
+			return _finishEncode(start, w);
+		} catch (err) {
+			_release(start);
+			throw err;
+		}
+	};
+
+	Message.decode = function decode(r, l, e, n) {
+		if (n === undefined) n = 0;
+		return l === undefined && r instanceof Uint8Array ? use().decode(r, 0, r.length, n) : _decodeFrom(use(), r, l, e, n);
+	};
+
+	// Without fields, protobufjs takes anything here.
+	Message.fromObject = fields.length ? function fromObject(d, n) {
+		return use().fromObject(d, n);
+	} : function fromObject(d, n) {
+		return d instanceof Message ? d : new Message();
+	};
+
+	Message.toObject = fields.length ? function toObject(m, o, q) {
+		return use().toObject(m, o, q);
+	} : function toObject() {
+		return {};
+	};
+
+	Message.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+		return (typeUrlPrefix === undefined ? "type.googleapis.com" : typeUrlPrefix) + "/" + fullName;
+	};
+
+	return Message;
+}
+
+// How this module encodes, decodes and converts messages of one class, nested ones included.
+function _buildCodec(Message, fullName, parsed, oneofs, specialized) {
+	const byName = Object.create(null), byId = Object.create(null);
+	const fields = parsed.map(({ id, name, tc, flags, first, ref, index }) => {
+		const tag = ((id << 3) | (flags & PACKED ? 2 : _WIRE[tc])) >>> 0;
+		return (byName[name] = byId[id] = { id, name, tc, flags, tag, ref, index, order: 0, type: null, first, keyType: first & 255, valueType: first >> 8 });
+	});
+	const ordered = [...fields].sort((a, b) => a.id - b.id);
+	ordered.forEach((f, i) => (f.order = i));
+	const inOrder = fields.every(f => f.order === f.index);
+	const lists = fields.filter(f => f.flags & REPEATED).map(f => f.name);
+	const maps = fields.filter(f => f.tc === 17).map(f => f.name);
+
+	const containers = fields.filter(f => f.flags & REPEATED || f.tc === 17);
+	// Whether `m` inherits nothing but the defaults of its class.
+	const isPlain = m => {
+		const proto = Object.getPrototypeOf(m);
+		if (proto !== Message.prototype) return proto === Object.prototype;
+		for (let i = 0; i < containers.length; i++) {
+			if (proto[containers[i].name] !== (containers[i].tc === 17 ? $util.emptyObject : $util.emptyArray)) return false;
+		}
+		return true;
+	};
+
+	const codec = {
+		Message,
+		isPlain,
+		containers,
+		ordered,
+		byId,
+		byName,
+		make: () => new Message(),
+		// Writes the fields of `m` into the scratch buffer.
+		enc(m, depth) {
+			if (depth > $util.recursionLimit) throw Error("max depth exceeded");
+			// Without fields, protobufjs takes anything here, null included.
+			if (fields.length === 0) return;
+			// Lists are also written when `m` inherits them, other fields only when they are its own.
+			const given = lists.length === 0 || isPlain(m) ? _fieldsOf(m, byName) : ordered;
+			for (let i = 0; i < given.length; i++) {
+				const f = given[i], v = m[f.name];
+				if (v != null && (given !== ordered || f.flags & REPEATED || hasOwn.call(m, f.name))) _encField(f, v, depth);
+			}
+		},
+		// Reads a message from b[p..end].
+		decode(b, p, end, depth) {
+			if (depth > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+			const m = new Message();
+			while (p < end) {
+				const tag = _rV32(b, p, end);
+				p = _decField(m, byId, tag, b, _rPos, end, depth);
+			}
+			return m;
+		},
+		// Sets the fields of the message `m` from the object `d`, in schema order whatever the order in `d`:
+		// callers rely on Object.keys() of the result.
+		from(m, d, depth) {
+			// An instance of a class can also inherit fields, so there every field is looked up.
+			const given = Object.getPrototypeOf(d) === Object.prototype ? _fieldsOf(d, byName) : fields;
+			if (!inOrder && given !== fields) given.sort(_byIndex);
+			for (let i = 0; i < given.length; i++) {
+				const v = d[given[i].name];
+				if (v != null) _fromField(m, given[i], v, depth, fullName);
+			}
+		},
+		// Sets the keys of the plain object `d` from the message `m`, in field-number order.
+		to(d, m, o, depth) {
+			const given = isPlain(m) ? _fieldsOf(m, byName) : ordered;
+			for (let i = 0; i < given.length; i++) {
+				const f = given[i], v = m[f.name];
+				if (v == null || (given === ordered && !(f.flags & REPEATED || f.tc === 17 || hasOwn.call(m, f.name)))) continue;
+				_toField(d, f, v, o, depth);
+				if (o.oneofs && f.flags & ONEOF) for (const name in oneofs) if (oneofs[name].includes(f.name)) d[name] = f.name;
+			}
+		},
+		fromObject,
+		toObject
+	};
+
+	function fromObject(d, n) {
+		if (d instanceof Message) return d;
+		if (!$util.isObject(d)) throw TypeError("." + fullName + ": object expected");
+		if (n === undefined) n = 0;
+		if (n > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+		const m = codec.make();
+		codec.from(m, d, n);
+		return m;
+	}
+
+	function toObject(m, o, q) {
+		if (!o) o = {};
+		if (q === undefined) q = 0;
+		if (q > $util.recursionLimit) throw Error("max depth exceeded");
+		const d = {};
+		if (o.arrays || o.defaults) for (const name of lists) d[name] = [];
+		if (o.objects || o.defaults) for (const name of maps) d[name] = {};
+		if (o.defaults) {
+			for (const f of ordered) {
+				if (f.flags & (REPEATED | OPTIONAL | ONEOF) || f.tc === 17) continue;
+				d[f.name] = f.tc === 16 ? null : f.tc === 14 && o.bytes === Array ? [] : _toPlain(f, f.tc, _default(f), o, q);
+			}
+		}
+		codec.to(d, m, o, q);
+		return d;
+	}
+
+	if (specialized) specialized(codec, Message, fields, byId, byName);
+	return codec;
+}
