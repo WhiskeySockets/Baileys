@@ -592,9 +592,14 @@ export const addTransactionCapability = (
 				// through the canonical LockManager instead of a private PQueue.
 				const fetched = await locks().withLock({ namespace: '__type__', id: type }, () => readStore(type, missing))
 
-				// Update cache
-				ctx.cache[type] = ctx.cache[type] || ({} as any)
-				Object.assign(ctx.cache[type]!, fetched)
+				const cache: Record<string, unknown> = (ctx.cache[type] ??= {})
+				const written = ctx.mutations[type]
+				// A write or deletion in this transaction wins over an outstanding read.
+				for (const id in fetched) if (!written || !(id in written)) cache[id] = fetched[id]
+				// Reads of the same type run in order, so a later miss supersedes an earlier hit.
+				for (const id of missing) {
+					if (cache[id] && !(written && id in written) && !(fetched && id in fetched)) cache[id] = undefined
+				}
 			}
 
 			// Return requested ids from cache
