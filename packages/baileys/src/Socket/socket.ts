@@ -17,6 +17,7 @@ import {
 import {
 	type AuthenticationCreds,
 	type DisconnectInitiator,
+	type KeyPair,
 	type LIDMapping,
 	type MediaConnInfo,
 	type NewChatMessageCapInfo,
@@ -58,7 +59,7 @@ import {
 import { LiveMap } from '../Utils/live-map'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
-import { dropKeyPairs, prepareKeyPairs } from '../Utils/pre-key-pairs'
+import { makeKeyPairs, withKeyPairs } from '../Utils/pre-key-pairs'
 import { makePreKeyDigestCheck, reserveRepairPreKeyIds } from '../Utils/prekey-digest'
 import {
 	assertNodeErrorFree,
@@ -925,6 +926,8 @@ export const makeSocket = (config: SocketConfig) => {
 
 	// WAWeb has no time throttle here; the server drives uploads via PreKeyLow notifications.
 	let uploadPreKeysPromise: Promise<void> | null = null
+	/** the upload that runs. It is preparing until its keys are saved, which only takes long enough to matter on Bun */
+	let preKeyUpload: { connection: number; isPreparing: boolean } | undefined
 
 	/**
 	 * Generates and uploads a batch of one-time pre-keys to the server.
@@ -935,6 +938,15 @@ export const makeSocket = (config: SocketConfig) => {
 	 * waits for it instead of starting another.
 	 */
 	const uploadPreKeys = async (count = INITIAL_PREKEY_COUNT) => {
+		const connection = connectionGeneration
+		// that upload ends without keys, and it can have another count
+		while (uploadPreKeysPromise && preKeyUpload?.isPreparing && preKeyUpload.connection !== connection) {
+			await uploadPreKeysPromise.catch(() => {})
+			if (connection !== connectionGeneration) {
+				throw new Boom('connection ended before its pre-key upload', { statusCode: DisconnectReason.connectionClosed })
+			}
+		}
+
 		if (uploadPreKeysPromise) {
 			logger.debug('Pre-key upload already in progress, waiting for completion')
 			await uploadPreKeysPromise
@@ -959,31 +971,43 @@ export const makeSocket = (config: SocketConfig) => {
 		// them as "uploaded" prematurely and orphaning them).
 		let pendingNode: BinaryNode | undefined
 		let pendingCommit: Partial<AuthenticationCreds> | undefined
+		const making = new AbortController()
+		const upload = { connection, isPreparing: !!process.versions.bun }
+
+		/** Only Bun makes keys on its own threads for less CPU time than the core. Throws if this upload ended meanwhile. */
+		const makePairs = async () => {
+			const missing = count - (creds.nextPreKeyId - creds.firstUnuploadedPreKeyId)
+			// nothing to wait for, so this goes on like on other runtimes
+			if (missing <= 0) return []
+			// with a reason of its own, as the default one is an error whose stack can hold the whole socket
+			const stop = () => making.abort('connection ended')
+			pendingWaiterAborts.set(stop, true)
+			let pairs: KeyPair[]
+			try {
+				if (connection !== connectionGeneration) stop()
+				pairs = await makeKeyPairs(isRepair ? count : missing, making.signal)
+			} finally {
+				pendingWaiterAborts.delete(stop)
+			}
+
+			// the next connection, or another socket, can use the same IDs by now
+			if (making.signal.aborted || closed || destroying || connection !== connectionGeneration) {
+				throw new Boom('upload ended while its pre-keys were made, deferring to reconnect', {
+					statusCode: DisconnectReason.connectionClosed
+				})
+			}
+
+			return pairs
+		}
 
 		const uploadLogic = async (retryCount: number): Promise<void> => {
 			logger.info({ count, retryCount }, 'uploading pre-keys')
 
 			if (!pendingNode) {
-				// Only Bun makes keys on its own threads for less CPU time than the core. This is outside of the transaction,
-				// so that a retry receipt doesn't wait for them.
-				if (process.versions.bun) {
-					const missing = count - (creds.nextPreKeyId - creds.firstUnuploadedPreKeyId)
-					const making = new AbortController()
-					// ends this upload with its connection, so the next one starts its own
-					// with a reason of its own, as the default one is an error whose stack can hold the whole socket
-					const stop = () => making.abort('connection ended')
-					pendingWaiterAborts.set(stop, true)
-					await prepareKeyPairs(creds, isRepair && missing > 0 ? count : missing, making.signal)
-					pendingWaiterAborts.delete(stop)
-					if (making.signal.aborted || destroying) {
-						throw new Boom('connection ended while its pre-keys were made, deferring to reconnect', {
-							statusCode: DisconnectReason.connectionClosed
-						})
-					}
-				}
-
 				const generated = await keys.transaction(async () => {
 					logger.debug({ requestedCount: count }, 'generating pre-keys with requested count')
+					// in this transaction, so everything that would wait for the keys of the core waits for these too
+					const pairs = process.versions.bun ? await makePairs() : []
 					// In this transaction, so no other allocation can put `nextPreKeyId` back. The node is made from the live
 					// `creds`, as the signed key can change while the keys are made.
 					if (isRepair) {
@@ -994,7 +1018,9 @@ export const makeSocket = (config: SocketConfig) => {
 						ev.emit('creds.update', reserveRepairPreKeyIds({ ...creds, firstUnuploadedPreKeyId }, count))
 					}
 
-					const { allocUpdate, commitUpdate, node } = await getNextPreKeysNode({ creds, keys }, count)
+					const { allocUpdate, commitUpdate, node } = await withKeyPairs(pairs, () =>
+						getNextPreKeysNode({ creds, keys }, count)
+					)
 					// Allocation half: commit immediately so parallel generation
 					// never collides on the same id range.
 					ev.emit('creds.update', allocUpdate)
@@ -1002,6 +1028,7 @@ export const makeSocket = (config: SocketConfig) => {
 				}, creds?.me?.id || 'upload-pre-keys')
 				pendingNode = generated.node
 				pendingCommit = generated.commitUpdate
+				upload.isPreparing = false
 			}
 
 			// Bail out before the network call if the socket is gone — the
@@ -1065,10 +1092,14 @@ export const makeSocket = (config: SocketConfig) => {
 
 		// Add timeout protection
 		let uploadTimer: ReturnType<typeof setTimeout> | undefined
+		preKeyUpload = upload
 		uploadPreKeysPromise = Promise.race([
 			uploadLogic(0),
 			new Promise<void>((_, reject) => {
-				uploadTimer = setTimeout(() => reject(new Boom('Pre-key upload timeout', { statusCode: 408 })), UPLOAD_TIMEOUT)
+				uploadTimer = setTimeout(() => {
+					making.abort('timeout')
+					reject(new Boom('Pre-key upload timeout', { statusCode: 408 }))
+				}, UPLOAD_TIMEOUT)
 			})
 		])
 
@@ -1077,8 +1108,8 @@ export const makeSocket = (config: SocketConfig) => {
 		} finally {
 			// the timer shares this scope, so while it runs it keeps `pendingNode` and all its keys in memory
 			clearTimeout(uploadTimer)
-			dropKeyPairs(creds)
 			uploadPreKeysPromise = null
+			preKeyUpload = undefined
 		}
 	}
 

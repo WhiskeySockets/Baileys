@@ -1,17 +1,17 @@
 import { generateKeyPair } from 'crypto'
-import type { AuthenticationCreds, KeyPair } from '../Types'
+import type { KeyPair } from '../Types'
 import { Curve } from './crypto'
 
 /** How many keys one upload makes at once. The runtime reads files on the same threads, so this stays small. */
 const MAX_AT_ONCE = 2
 
-/** After this the core makes the rest. It takes milliseconds, unless the runtime is overloaded or never answers. */
-const MAX_WAIT_MS = 5_000
+/**
+ * After this the core makes the rest, as retry receipts of the same account wait for the upload. It is about the time that
+ * 8 uploads at once take.
+ */
+const MAX_WAIT_MS = 100
 
 const KEY_LENGTH = 32
-
-/** Key pairs without an ID yet, by the credentials that they are for */
-const prepared = new WeakMap<AuthenticationCreds, KeyPair[]>()
 
 const readKey = (text: string | undefined) => {
 	const key = Buffer.from(text || '', 'base64url')
@@ -37,9 +37,21 @@ const makeKeyPair = () =>
 		})
 	})
 
-/** Ends at once when it is stopped. A key that comes later, or never, then holds nothing of the account. */
-const makeKeyPairs = (count: number, signal: AbortSignal) =>
+/**
+ * Makes key pairs on the threads of the runtime, so that everything else in the process goes on meanwhile. They have no
+ * IDs yet and nothing is saved.
+ *
+ * It can make fewer than asked, or none, if the runtime can't do it or takes too long. {@link takeKeyPair} makes the rest.
+ *
+ * Ends at once when it is stopped. A key that comes later, or never, then holds nothing of the account.
+ *
+ * @param count - how many
+ * @param signal - stops it
+ * @returns the key pairs, for {@link withKeyPairs}
+ */
+export const makeKeyPairs = (count: number, signal: AbortSignal) =>
 	new Promise<KeyPair[]>(resolve => {
+		if (count <= 0 || signal.aborted) return resolve([])
 		const pairs: KeyPair[] = []
 		let left = count
 		const finish = () => {
@@ -64,25 +76,21 @@ const makeKeyPairs = (count: number, signal: AbortSignal) =>
 		for (let i = 0; i < MAX_AT_ONCE; i++) makeNext().catch(finish)
 	})
 
+/** Only set while {@link withKeyPairs} is on the stack */
+let prepared: KeyPair[] = []
+
 /**
- * Makes key pairs on the threads of the runtime, so that everything else in the process goes on meanwhile. Nothing is
- * saved, and they get their IDs only when {@link takeKeyPair} hands them out.
- *
- * It can make fewer than asked, or none, if the runtime can't do it or takes too long. The rest is then made when it
- * is needed.
- *
- * @param creds - whose keys they are. Call {@link dropKeyPairs} when you are done
- * @param count - how many
- * @param signal - stops it
+ * Lets {@link takeKeyPair} hand out these key pairs, only until `work` returns or first waits. So no other upload can
+ * get them.
  */
-export const prepareKeyPairs = async (creds: AuthenticationCreds, count: number, signal: AbortSignal) => {
-	if (count > 0) prepared.set(creds, await makeKeyPairs(count, signal))
+export const withKeyPairs = <T>(pairs: KeyPair[], work: () => T): T => {
+	prepared = pairs
+	try {
+		return work()
+	} finally {
+		prepared = []
+	}
 }
 
 /** @returns a prepared key pair, or a new one from the core if there is none left */
-export const takeKeyPair = (creds: AuthenticationCreds) => prepared.get(creds)?.pop() ?? Curve.generateKeyPair()
-
-/** Forgets the key pairs that nobody took */
-export const dropKeyPairs = (creds: AuthenticationCreds) => {
-	prepared.delete(creds)
-}
+export const takeKeyPair = () => prepared.pop() ?? Curve.generateKeyPair()

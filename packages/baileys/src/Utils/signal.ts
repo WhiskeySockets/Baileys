@@ -81,7 +81,7 @@ export const generateOrGetPreKeys = (creds: AuthenticationCreds, range: number) 
 	const newPreKeys: { [id: number]: KeyPair } = {}
 	if (remaining > 0) {
 		for (let i = creds.nextPreKeyId; i <= lastPreKeyId; i++) {
-			newPreKeys[i] = takeKeyPair(creds)
+			newPreKeys[i] = takeKeyPair()
 		}
 	}
 
