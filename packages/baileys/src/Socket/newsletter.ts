@@ -71,6 +71,14 @@ const parseNewsletterMetadata = (result: unknown): NewsletterMetadata | null => 
 		return { ...result.result, ...parseNewsletterFields(result.result as RawNewsletter) }
 	}
 
+	// invite lookups can come back with the newsletter nested under its GraphQL field name (#3174)
+	for (const field of ['xwa2_newsletter', 'newsletter'] as const) {
+		const nested = (result as Record<string, unknown>)[field]
+		if (typeof nested === 'object' && nested !== null && 'id' in nested && typeof nested.id === 'string') {
+			return { ...nested, ...parseNewsletterFields(nested as RawNewsletter) }
+		}
+	}
+
 	return null
 }
 
