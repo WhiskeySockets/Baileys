@@ -340,6 +340,8 @@ export const addTransactionCapability = (
 	}
 	const locks = makeLockManager()
 	const watch = createStoreWatchdog(logger)
+	// 0 means without a retry. Without a single try the changes would be lost, and nobody would hear of it.
+	const commitAttempts = maxCommitRetries >= 1 ? Math.ceil(maxCommitRetries) : 1
 	const readStore: SignalKeyStore['get'] = async (type, ids) => watch('get', [type], state.get(type, ids))
 	const preKeyManager = new PreKeyManager({ get: readStore, set: data => state.set(data) }, logger)
 
@@ -361,13 +363,13 @@ export const addTransactionCapability = (
 
 		logger.trace('committing transaction')
 
-		for (let attempt = 0; attempt < maxCommitRetries; attempt++) {
+		for (let attempt = 0; attempt < commitAttempts; attempt++) {
 			try {
 				await watch('set', Object.keys(mutations), state.set(mutations))
 				logger.trace({ mutationCount: Object.keys(mutations).length }, 'committed transaction')
 				return
 			} catch (error) {
-				const retriesLeft = maxCommitRetries - attempt - 1
+				const retriesLeft = commitAttempts - attempt - 1
 				logger.warn(`failed to commit mutations, retries left=${retriesLeft}`)
 
 				if (retriesLeft === 0) {
