@@ -18,11 +18,15 @@ type Step = { before?: number; after?: number; fail?: 'before' | 'after' }
 const setup = () => {
 	const rows = new Map<string, string>()
 	const plan: Step[] = []
+	const slowReads: number[] = []
+	const control = { reads: 0 }
 	const keys = addTransactionCapability(
 		{
 			get: async (_: string, ids: string[]) => {
 				const found = ids.filter(id => rows.has(id)).map(id => [id, rows.get(id)])
-				await null
+				control.reads++
+				const ms = slowReads.shift()
+				if (ms) await pause(ms)
 				return Object.fromEntries(found) as never
 			},
 			set: async (data: SignalDataSet) => {
@@ -54,7 +58,7 @@ const setup = () => {
 	const pn = async (l: number) => (await lids.getPNForLID(`${l}@lid`))?.split(':')[0]
 	const tx = (id: string, work: () => Promise<unknown>) =>
 		keys.transactWith({ records: [{ type: 'session', id }] }, work)
-	return { rows, plan, events, save, lid, pn, tx }
+	return { rows, plan, slowReads, control, events, save, lid, pn, tx }
 }
 
 describe('saves of one contact that overlap', () => {
@@ -157,5 +161,34 @@ describe('saves of one contact that overlap', () => {
 			.catch(() => {})
 		expect(k.rows.get('1')).toBe('11')
 		expect(await k.lid(1)).toBe('11')
+	})
+
+	it('reports the newest pair last when a save ends while the store is asked', async () => {
+		const k = setup()
+		k.plan.push({ before: 10 }, {})
+		const a = k.tx('a', () => k.save(1, 11))
+		await pause(3)
+		await k.save(1, 12)
+		k.slowReads.push(20)
+		await a
+		await k.save(1, 13)
+		await pause(40)
+		expect(k.rows.get('1')).toBe('13')
+		expect(k.events.at(-1)).toBe('1>13')
+	})
+
+	it('reports a pair at once when only a LID it no longer has was saved elsewhere', async () => {
+		const k = setup()
+		k.plan.push({ before: 15 }, {})
+		const a = k.tx('a', async () => {
+			await k.save(1, 11)
+			await k.save(1, 12)
+		})
+		await pause(5)
+		await k.save(2, 11)
+		k.control.reads = 0
+		await a
+		expect(k.events).toEqual(['2>11', '1>12'])
+		expect(k.control.reads).toBe(0)
 	})
 })

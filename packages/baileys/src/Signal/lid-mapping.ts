@@ -346,6 +346,8 @@ export class LIDMappingStore {
 		for (const pair of writes) {
 			this.uncache(`pn:${pair.pnUser}`, `lid:${pair.lidUser}`)
 			pair.emit = emit
+			const previous = saved.byPn.get(pair.pnUser)
+			if (previous && saved.byLid.get(previous.lidUser) === pair.pnUser) saved.byLid.delete(previous.lidUser)
 			saved.byPn.set(pair.pnUser, pair)
 			saved.byLid.set(pair.lidUser, pair.pnUser)
 		}
@@ -435,17 +437,30 @@ export class LIDMappingStore {
 
 	/** Reports the pairs that the store has after all. */
 	private async reportStored(pairs: Pair[]) {
+		const savesSince = this.startRead()
+		const changed: Pair[] = []
 		try {
 			const ids = pairs.flatMap(({ pnUser, lidUser }) => [pnUser, `${lidUser}_reverse`])
 			const stored = await this.keys.get('lid-mapping', ids)
+			// A save that ended during the read may have replaced a pair and reported that already.
+			const ended = savesSince.filter(save => !this.saving.has(save))
 			for (const pair of pairs) {
 				if (stored[pair.pnUser] !== pair.lidUser || stored[`${pair.lidUser}_reverse`] !== pair.pnUser) continue
+				if (ended.some(({ byPn, byLid }) => byPn.has(pair.pnUser) || byLid.has(pair.lidUser))) {
+					changed.push(pair)
+					continue
+				}
+
 				this.supersede(pair.pnUser, pair.lidUser, true)
 				this.report(pair)
 			}
 		} catch (err) {
 			this.logger.warn({ err }, 'could not read saved LID mappings to report them')
+		} finally {
+			this.reads.delete(savesSince)
 		}
+
+		if (changed.length) await this.reportStored(changed)
 	}
 
 	async getLIDForPN(pn: string, options?: { useUSync?: boolean }): Promise<string | null> {
