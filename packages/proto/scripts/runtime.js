@@ -395,7 +395,7 @@ function _eStr(tag, s) {
 function _eLongStr(tag, s) {
 	const len = $Buffer ? $Buffer.byteLength(s) : $util.utf8.length(s);
 	_eV32(tag, len);
-	if (len >= 4096) {
+	if (len >= 512) {
 		if (_patches === null) _patches = [_ep, -2, len, s];
 		else _patches.push(_ep, -2, len, s);
 		return;
@@ -409,7 +409,7 @@ function _eLongStr(tag, s) {
 function _eByt(tag, v) {
 	if (typeof v === "string") v = _fromBase64(v);
 	const n = v.length >>> 0;
-	if (n >= 4096 && (v instanceof Uint8Array || ($Buffer && $Buffer.isBuffer(v)))) {
+	if (n >= 512 && (v instanceof Uint8Array || ($Buffer && $Buffer.isBuffer(v)))) {
 		_eV32(tag, n);
 		if (_patches === null) _patches = [_ep, -1, n, v];
 		else _patches.push(_ep, -1, n, v);
@@ -1027,6 +1027,10 @@ function _toPlain(f, tc, v, o, depth) {
 	return v;
 }
 
+function _fromAt(m, codec, idx, v, depth) {
+	_fromField(m, codec.g().fields[idx], v, depth, codec.owner);
+}
+
 // Sets the field `f` of the message `m` from `v`, which is not null.
 function _fromField(m, f, v, depth, owner) {
 	if (f.flags & REPEATED) {
@@ -1324,14 +1328,11 @@ function _buildCodec(Message, fullName, parsed, oneofs) {
 			return m;
 		},
 		// Sets the fields of the message `m` from the object `d`, in schema order whatever the order in `d`:
-		// callers rely on Object.keys() of the result.
+		// callers rely on Object.keys() of the result. Iterating schema fields avoids scanning unknown keys.
 		from(m, d, depth) {
-			// An instance of a class can also inherit fields, so there every field is looked up.
-			const given = Object.getPrototypeOf(d) === Object.prototype ? _fieldsOf(d, byName) : fields;
-			if (!inOrder && given !== fields) given.sort(_byIndex);
-			for (let i = 0; i < given.length; i++) {
-				const v = d[given[i].name];
-				if (v != null) _fromField(m, given[i], v, depth, fullName);
+			for (let i = 0; i < fields.length; i++) {
+				const f = fields[i], v = d[f.name];
+				if (v != null) _fromField(m, f, v, depth, fullName);
 			}
 		},
 		// Sets the keys of the plain object `d` from the message `m`, in field-number order.

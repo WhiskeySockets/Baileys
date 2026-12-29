@@ -288,14 +288,12 @@ function emitSpecialized(type, fields, hotFields, id, fast) {
 		return `if((v=_fromPlain(${field},${f.code},v,depth,${self}.owner))!==undefined)m.${f.name}=v;`
 	}
 	// A falsy list leaves the constructor's empty array in place. Scalar zero still counts.
-	const assign = f => `if((v=d.${f.name})${f.flags & REPEATED ? '' : '!=null'}){${set(f)}}`
-	let from
-	if (byKeys) {
-		const cases = hot.map(f => `case ${str(f.name)}:${assign(f)}break;`)
-		const sorted = checkOrder('index', `${generic}.fromObject(d,depth)`)
-		const cold = `const f=${generic}.byName[keys[i]];if(f!==undefined&&(v=d[f.name])!=null)_fromField(m,f,v,depth,${self}.owner);`
-		from = `if(Object.getPrototypeOf(d)!==Object.prototype)return ${generic}.fromObject(d,depth);const keys=Object.getOwnPropertyNames(d);let v;${sorted}for(let i=0;i<keys.length;i++)switch(keys[i]){${cases.join('')}default:{${cold}}}`
-	} else from = `let v;${fields.map(assign).join('')}`
+	// Iterating schema fields directly keeps fromObject O(fields) even when input objects carry many unknown keys.
+	// For large sparse types (`byKeys`), emit compact `_fromAt` calls for cold fields to keep index.js small.
+	const hotSet = byKeys ? new Set(hot) : null
+	const assign = (f, idx) =>
+		`if((v=d.${f.name})${f.flags & REPEATED ? '' : '!=null'}){${hotSet && !hotSet.has(f) ? `_fromAt(m,${self},${idx},v,depth);` : set(f)}}`
+	const from = `let v;${fields.map(assign).join('')}`
 	const put = f => {
 		const field = known(f)
 		if (f.code === MAP) return `_toField(d,${field},v,o,depth);`
