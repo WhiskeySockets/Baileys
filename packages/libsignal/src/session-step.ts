@@ -163,10 +163,18 @@ type Entry = Required<Omit<LegacyEntryJson, 'pendingPreKey'>> & {
 	_chains: Record<string, LegacyChainJson & { chainKey: { counter: number; key: string } }>
 }
 
+/** Base64 without touching `bytes.buffer`, which in JSC materializes a lasting ArrayBuffer on small Uint8Arrays. */
+const toBase64 = (bytes: Uint8Array) =>
+	Buffer.isBuffer(bytes)
+		? bytes.toString('base64')
+		: typeof (bytes as Uint8Array & { toBase64?: () => string }).toBase64 === 'function'
+			? (bytes as Uint8Array & { toBase64: () => string }).toBase64()
+			: Buffer.from(bytes).toString('base64')
+
 /** A routing hint only. The core decodes the whole message and checks the other chains too. */
 const ratchetHint = (payload: Uint8Array) =>
 	payload.length >= 36 && payload[1] === 10 && payload[2] === 33 && payload[3] === 5
-		? Buffer.from(payload.buffer, payload.byteOffset + 3, 33).toString('base64')
+		? (Buffer.isBuffer(payload) ? payload : Buffer.from(payload)).toString('base64', 3, 36)
 		: undefined
 
 /** The core promotes a successful archive and keeps the others in their relative order. */
@@ -208,30 +216,31 @@ export function stepSession(
 	const sessionMap = row._sessions as Record<string, LegacyEntryJson | undefined> | undefined
 	if (typeof sessionMap !== 'object' || sessionMap === null || Array.isArray(sessionMap)) return
 
-	let count = 0
-	let singleId: string | undefined
-	let singleEntry: LegacyEntryJson | undefined
-	for (const id in sessionMap) {
-		if (!Object.hasOwn(sessionMap, id)) continue
-		const entry = sessionMap[id]
-		if (++count > MAX_ARCHIVES + 1) return
-		if (!sending && entry?.indexInfo?.closed === -1 && entry.pendingPreKey) return
-		singleId = id
-		singleEntry = entry
-	}
-
-	if (count === 0) return
+	// Object.keys avoids for-in, which in JSC caches a JSPropertyNameEnumerator on each session's unique Structure.
+	const ids = Object.keys(sessionMap)
+	const count = ids.length
+	if (count === 0 || count > MAX_ARCHIVES + 1) return
 
 	let ranked: Entry[] | undefined
 	let open: Entry
 	if (count === 1) {
-		if (singleEntry?.indexInfo?.closed !== -1 || !isPlain(singleId!, singleEntry, 1)) return
+		const singleId = ids[0]!
+		const singleEntry = sessionMap[singleId]
+		if (
+			(!sending && singleEntry?.indexInfo?.closed === -1 && singleEntry.pendingPreKey) ||
+			singleEntry?.indexInfo?.closed !== -1 ||
+			!isPlain(singleId, singleEntry, 1)
+		) {
+			return
+		}
+
 		open = singleEntry
 	} else {
 		ranked = []
-		for (const id in sessionMap) {
-			if (!Object.hasOwn(sessionMap, id)) continue
+		for (let i = 0; i < count; i++) {
+			const id = ids[i]!
 			const entry = sessionMap[id]
+			if (!sending && entry?.indexInfo?.closed === -1 && entry.pendingPreKey) return
 			const closed = entry?.indexInfo?.closed
 			const rank = closed === -1 ? count : (closed ?? 0)
 			if (ranked[rank] || rank > count || !isPlain(id, entry, rank)) return
@@ -243,7 +252,7 @@ export function stepSession(
 		open = top
 	}
 
-	const identity = Buffer.from(peerIdentity.buffer, peerIdentity.byteOffset, peerIdentity.byteLength).toString('base64')
+	const identity = toBase64(peerIdentity)
 	if (sending) {
 		const { registrationId, currentRatchet: ratchet, indexInfo, _chains: chains, pendingPreKey } = open
 		if (identity !== indexInfo.remoteIdentityKey) return
