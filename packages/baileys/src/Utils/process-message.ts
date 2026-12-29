@@ -541,7 +541,7 @@ async function processMessageAddon(
 
 			ev.emit('messages.update', [
 				{
-					key: { ...message.key, id: result.targetKey.id },
+					key: { ...message.key, id: result.targetKey.id, fromThis: message.key.fromMe ? null : false },
 					update: {
 						message: { editedMessage: { message: edit.editedMessage } },
 						messageTimestamp: edit.timestampMs
