@@ -1,7 +1,11 @@
+/// <reference lib="es2021.weakref" />
 import { jest } from '@jest/globals'
+import type { KeyObject } from 'crypto'
 import { promises as fs } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { setFlagsFromString } from 'v8'
+import { runInNewContext } from 'vm'
 import { AbstractSocketClient } from '../../Socket/Client/types'
 import type { BinaryNode } from '../../WABinary'
 import { pretendRuntime } from '../TestUtils/runtime'
@@ -36,24 +40,32 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 }))
 
 // a copy, as Bun changes the module that is already loaded
-const pairs = { ...(await import('../../Utils/pre-key-pairs')) }
+const crypto = { ...(await import('crypto')) }
 
-/** Called before the runtime makes the key with this number, counted over a whole test */
-let beforeKey: (number: number) => void = () => {}
+type Callback = (error: Error | null, publicKey: KeyObject, privateKey: KeyObject) => void
+
+/** Called before the runtime makes the key with this number, counted over a whole test. Can change what comes back */
+let beforeKey: (number: number, callback: Callback) => Callback | void = () => {}
 
 let started = 0
-const prepareKeyPairs = jest.fn<typeof pairs.prepareKeyPairs>((creds, count, isNeeded) =>
-	pairs.prepareKeyPairs(creds, count, () => {
-		beforeKey(++started)
-		return isNeeded()
-	})
-)
-jest.unstable_mockModule('../../Utils/pre-key-pairs', () => ({ ...pairs, prepareKeyPairs }))
+jest.unstable_mockModule('crypto', () => ({
+	...crypto,
+	generateKeyPair: (type: 'x25519', options: undefined, callback: Callback) =>
+		crypto.generateKeyPair(type, options, beforeKey(++started, callback) ?? callback)
+}))
 
-const { DEFAULT_CONNECTION_CONFIG, UPLOAD_TIMEOUT } = await import('../../Defaults')
+const { DEFAULT_CONNECTION_CONFIG, INITIAL_PREKEY_COUNT } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
+const { initAuthCreds } = await import('../../Utils/auth-utils')
 const { useMultiFileAuthState } = await import('../../Utils/use-multi-file-auth-state')
 const { decodeBinaryNode, getBinaryNodeChild, getBinaryNodeChildren, S_WHATSAPP_NET } = await import('../../WABinary')
+
+const collectGarbage = () => {
+	const { Bun } = globalThis as { Bun?: { gc(force: boolean): void } }
+	if (Bun) return Bun.gc(true)
+	setFlagsFromString('--expose-gc')
+	;(runInNewContext('gc') as () => void)()
+}
 
 const COUNT = 200
 const HALFWAY = 100
@@ -66,6 +78,9 @@ const decodeSentFrame = async (frame: Uint8Array): Promise<BinaryNode> => {
 
 const idsFrom = (first: number, count: number) => Array.from({ length: count }, (_, i) => first + i)
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString('hex')
+
+const isUpload = ({ tag, attrs }: BinaryNode) => tag === 'iq' && attrs.type === 'set'
+const nextTurn = () => new Promise(resolve => setImmediate(resolve))
 
 const uploadedKeys = (node: BinaryNode) =>
 	getBinaryNodeChildren(getBinaryNodeChild(node, 'list'), 'key').map(key => ({
@@ -82,7 +97,6 @@ describe('pre-keys made on the threads of Bun', () => {
 		beforeKey = () => {}
 
 		started = 0
-		prepareKeyPairs.mockClear()
 	})
 
 	afterEach(async () => {
@@ -109,25 +123,28 @@ describe('pre-keys made on the threads of Bun', () => {
 		cleanups.push(() => sock.end(undefined))
 		const ws = sock.ws as unknown as FakeSocketClient
 		const nodes = () => Promise.all(ws.sent.map(decodeSentFrame))
-		const uploads = async () => (await nodes()).filter(({ tag, attrs }) => tag === 'iq' && attrs.type === 'set')
+		const uploads = async () => (await nodes()).filter(isUpload)
 
 		/** Waits for the upload with this number, then confirms it like the server does */
-		const confirmUpload = async (index = 0) => {
+		const confirmUpload = async (index = 0) => uploadedKeys(await answer(isUpload, index))
+
+		/** Waits for the question with this number that matches, then answers it like the server does */
+		const answer = async (match: (node: BinaryNode) => boolean, index = 0, content?: BinaryNode[]) => {
 			for (const deadline = Date.now() + 10_000; Date.now() < deadline; ) {
-				const node = (await uploads())[index]
+				const node = (await nodes()).filter(match)[index]
 				if (node) {
 					const attrs = { id: node.attrs.id!, type: 'result', from: S_WHATSAPP_NET }
-					sock.ws.emit(`TAG:${attrs.id}`, { tag: 'iq', attrs })
-					return uploadedKeys(node)
+					sock.ws.emit(`TAG:${attrs.id}`, { tag: 'iq', attrs, content })
+					return node
 				}
 
 				await new Promise(resolve => setTimeout(resolve, 5))
 			}
 
-			throw new Error('the upload was not sent')
+			throw new Error('the expected question was not sent')
 		}
 
-		return { sock, state, nodes, uploads, confirmUpload }
+		return { sock, state, ws, nodes, uploads, answer, confirmUpload }
 	}
 
 	type Session = Awaited<ReturnType<typeof open>>
@@ -180,8 +197,9 @@ describe('pre-keys made on the threads of Bun', () => {
 
 	it('makes the rest with the core when the runtime fails halfway', async () => {
 		const session = await open(await makeDir())
-		beforeKey = number => {
-			if (number >= HALFWAY) throw new Error('no more keys')
+		beforeKey = (number, callback) => {
+			if (number < HALFWAY) return
+			return (_, ...keys) => callback(new Error('no more keys'), ...keys)
 		}
 
 		expect(await uploadAll(session)).toEqual(idsFrom(1, COUNT))
@@ -191,19 +209,12 @@ describe('pre-keys made on the threads of Bun', () => {
 	it('has nothing on disk when the process is killed halfway', async () => {
 		const [dir, killed] = [await makeDir(), await makeDir()]
 		const session = await open(dir)
-		let copied: Promise<unknown> | undefined
-		beforeKey = number => {
-			// what is on disk now is all that a killed process leaves behind
-			if (number === HALFWAY) copied = fs.cp(dir, killed, { recursive: true })
-			// the copy must end before anything is saved
-			if (number === HALFWAY + 1) beforeKey = () => {}
+		beforeKey = (number, callback) => {
+			if (number !== HALFWAY) return
+			// What is on disk now is all that a killed process leaves behind. The rest waits for the copy.
+			const copied = fs.cp(dir, killed, { recursive: true })
+			return (...made) => void copied.then(() => callback(...made))
 		}
-
-		const prepare = prepareKeyPairs.getMockImplementation()!
-		prepareKeyPairs.mockImplementationOnce(async (...args) => {
-			await prepare(...args)
-			await copied
-		})
 
 		await uploadAll(session)
 		expect(await savedKeyFiles(killed)).toEqual([])
@@ -222,7 +233,7 @@ describe('pre-keys made on the threads of Bun', () => {
 		expect(await uploadAll(session)).toEqual(idsFrom(1, COUNT))
 		await second
 		expect(second).toBeDefined()
-		expect(prepareKeyPairs).toHaveBeenCalledTimes(1)
+		expect(started).toBe(COUNT)
 		expect(await session.uploads()).toHaveLength(1)
 	})
 
@@ -265,26 +276,112 @@ describe('pre-keys made on the threads of Bun', () => {
 		const session = await open(await makeDir())
 
 		expect(await uploadAll(session)).toEqual(idsFrom(1, COUNT))
-		expect(prepareKeyPairs).not.toHaveBeenCalled()
+		expect(started).toBe(0)
 	})
 
-	it('leaves everything to the next upload after the time ran out', async () => {
-		const dir = await makeDir()
-		const session = await open(dir)
+	it('makes the rest with the core when a key never comes', async () => {
+		const session = await open(await makeDir())
 		const timers = jest.spyOn(globalThis, 'setTimeout')
 		beforeKey = number => {
 			if (number !== HALFWAY) return
-			// end the wait now instead of after 30 seconds
-			const [onTimeout] = timers.mock.calls.find(([, delay]) => delay === UPLOAD_TIMEOUT)!
-			onTimeout()
+			// end the wait soon instead of after 5 seconds
+			const [onTimeout] = timers.mock.calls.find(([, delay]) => delay === 5_000)!
+			setTimeout(onTimeout, 50)
+			return () => {}
 		}
 
-		const error = await session.sock.uploadPreKeys(COUNT).catch((err: unknown) => err)
-		expect(error).toMatchObject({ message: 'Pre-key upload timeout' })
-		timers.mockRestore()
-
 		expect(await uploadAll(session)).toEqual(idsFrom(1, COUNT))
-		expect(await savedKeyFiles(dir)).toHaveLength(COUNT)
+	})
+
+	it('does not hold up another account when a key of an ended one never comes', async () => {
+		const [ended, other] = [await open(await makeDir()), await open(await makeDir())]
+		beforeKey = number => (number === 1 ? () => {} : undefined)
+		const error = ended.sock.uploadPreKeys(COUNT).catch((err: unknown) => err)
+		await nextTurn()
+		await ended.sock.end(undefined)
+		expect(await error).toMatchObject({ message: expect.stringContaining('while its pre-keys were made') })
+
+		expect(await uploadAll(other)).toEqual(idsFrom(1, COUNT))
+		expect(await other.uploads()).toHaveLength(1)
+	})
+
+	it('holds nothing of an ended account while a key never comes', async () => {
+		const held: Callback[] = []
+		beforeKey = (_, callback) => {
+			held.push(callback)
+			return () => {}
+		}
+
+		const run = async () => {
+			const keys = { get: async () => ({}), set: async () => {} }
+			const creds = initAuthCreds()
+			creds.me = { id: '1234567890:1@s.whatsapp.net', name: 'Test User' }
+			const sock = makeWASocket({ ...DEFAULT_CONNECTION_CONFIG, auth: { creds, keys }, markOnlineOnConnect: false })
+			const uploading = sock.uploadPreKeys(COUNT).catch(() => {})
+			await nextTurn()
+			await sock.end(undefined)
+			await uploading
+			return new WeakRef(creds)
+		}
+
+		const creds = await run()
+		for (let i = 0; i < 50 && creds.deref(); i++) {
+			await new Promise(resolve => setTimeout(resolve, 10))
+			collectGarbage()
+		}
+
+		expect(held.length).toBeGreaterThan(0)
+		expect(creds.deref()).toBeUndefined()
+	})
+
+	it('leaves the new connection of the same socket its own upload', async () => {
+		const session = await open(await makeDir())
+		const { sock } = session
+		const interrupted = sock.uploadPreKeys(COUNT).catch((err: unknown) => err)
+		await nextTurn()
+		await sock.disconnect()
+		void sock.connect().catch(() => {})
+		const checked = sock.uploadPreKeysToServerIfRequired()
+		await session.answer(({ tag, attrs }) => tag === 'iq' && attrs.type === 'get', 0, [
+			{ tag: 'count', attrs: { value: '0' } }
+		])
+		const keys = await session.confirmUpload()
+		await checked
+
+		expect(await interrupted).toMatchObject({ message: expect.stringContaining('while its pre-keys were made') })
+		expect(keys.map(({ id }) => id)).toEqual(idsFrom(1, INITIAL_PREKEY_COUNT))
 		expect(await session.uploads()).toHaveLength(1)
+		await expectSavedAndUnique(session, keys)
+		expect(session.state.creds.nextPreKeyId).toBe(INITIAL_PREKEY_COUNT + 1)
+	})
+
+	it('saves nothing for a repair whose connection was replaced', async () => {
+		const dir = await makeDir()
+		const session = await open(dir)
+		const { sock } = session
+		let release = () => {}
+
+		beforeKey = (number, callback) => {
+			if (number !== HALFWAY) return
+			return (...made) => {
+				release = () => callback(...made)
+			}
+		}
+
+		const repairing = sock.digestKeyBundle().catch((err: unknown) => err)
+		await session.answer(node => !!getBinaryNodeChild(node, 'digest'), 0, [
+			{ tag: 'error', attrs: { code: '404', text: 'item-not-found' } }
+		])
+		while (started < HALFWAY) await nextTurn()
+		await new Promise(resolve => setTimeout(resolve, 50))
+		await sock.disconnect()
+		void sock.connect().catch(() => {})
+		release()
+
+		expect(await repairing).toMatchObject({ message: expect.stringContaining('while its pre-keys were made') })
+		await new Promise(resolve => setTimeout(resolve, 50))
+		expect(await savedKeyFiles(dir)).toEqual([])
+		expect(await session.uploads()).toEqual([])
+		expect(session.state.creds).toMatchObject({ nextPreKeyId: 1, firstUnuploadedPreKeyId: 1 })
 	})
 })

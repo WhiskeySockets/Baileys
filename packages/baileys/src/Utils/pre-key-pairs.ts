@@ -1,18 +1,14 @@
 import { generateKeyPair } from 'crypto'
 import type { AuthenticationCreds, KeyPair } from '../Types'
 import { Curve } from './crypto'
-import { makeMutex } from './make-mutex'
 
-/**
- * How many keys the whole process makes at once. Bun reads files on the same threads: with 3 a read takes as long as
- * without this, and with 32 many times longer.
- */
-const MAX_AT_ONCE = 3
+/** How many keys one upload makes at once. The runtime reads files on the same threads, so this stays small. */
+const MAX_AT_ONCE = 2
+
+/** After this the core makes the rest. It takes milliseconds, unless the runtime is overloaded or never answers. */
+const MAX_WAIT_MS = 5_000
 
 const KEY_LENGTH = 32
-
-/** One batch at a time in the whole process, so the first accounts are done early and not all of them late */
-const batches = makeMutex()
 
 /** Key pairs without an ID yet, by the credentials that they are for */
 const prepared = new WeakMap<AuthenticationCreds, KeyPair[]>()
@@ -29,6 +25,7 @@ const makeKeyPair = () =>
 			try {
 				if (error) throw error
 				const jwk = privateKey.export({ format: 'jwk' })
+				if (jwk.crv !== 'X25519') throw new Error('the runtime returned a key of another curve')
 				const key = { public: readKey(jwk.x), private: readKey(jwk.d) }
 				// The runtime leaves these bits for the calculation to set. The core stores them set, and the public key is the same.
 				key.private[0]! &= 248
@@ -40,38 +37,46 @@ const makeKeyPair = () =>
 		})
 	})
 
+/** Ends at once when it is stopped. A key that comes later, or never, then holds nothing of the account. */
+const makeKeyPairs = (count: number, signal: AbortSignal) =>
+	new Promise<KeyPair[]>(resolve => {
+		const pairs: KeyPair[] = []
+		let left = count
+		const finish = () => {
+			left = 0
+			clearTimeout(timer)
+			signal.removeEventListener('abort', finish)
+			resolve(pairs.splice(0))
+		}
+
+		const timer = setTimeout(finish, MAX_WAIT_MS)
+		signal.addEventListener('abort', finish)
+		const makeNext = async () => {
+			while (left > 0) {
+				left--
+				const pair = await makeKeyPair()
+				if (signal.aborted) return
+				pairs.push(pair)
+				if (pairs.length === count) finish()
+			}
+		}
+
+		for (let i = 0; i < MAX_AT_ONCE; i++) makeNext().catch(finish)
+	})
+
 /**
  * Makes key pairs on the threads of the runtime, so that everything else in the process goes on meanwhile. Nothing is
  * saved, and they get their IDs only when {@link takeKeyPair} hands them out.
  *
- * It can make fewer than asked, or none, if the runtime can't do it. The rest is then made when it is needed.
+ * It can make fewer than asked, or none, if the runtime can't do it or takes too long. The rest is then made when it
+ * is needed.
  *
  * @param creds - whose keys they are. Call {@link dropKeyPairs} when you are done
  * @param count - how many
- * @param isNeeded - asked before each key. Return false to stop
+ * @param signal - stops it
  */
-export const prepareKeyPairs = async (creds: AuthenticationCreds, count: number, isNeeded: () => boolean) => {
-	if (count <= 0) return
-
-	const pairs: KeyPair[] = []
-	await batches.mutex(async () => {
-		let left = count
-		const makeNext = async () => {
-			while (left > 0 && isNeeded()) {
-				left--
-				pairs.push(await makeKeyPair())
-			}
-		}
-
-		await Promise.all(
-			Array.from({ length: MAX_AT_ONCE }, () =>
-				makeNext().catch(() => {
-					left = 0
-				})
-			)
-		)
-	})
-	prepared.set(creds, pairs)
+export const prepareKeyPairs = async (creds: AuthenticationCreds, count: number, signal: AbortSignal) => {
+	if (count > 0) prepared.set(creds, await makeKeyPairs(count, signal))
 }
 
 /** @returns a prepared key pair, or a new one from the core if there is none left */

@@ -1,3 +1,4 @@
+import { jest } from '@jest/globals'
 import { calculateAgreement, calculateSignature, verifySignature } from 'baileys-core'
 import type { AuthenticationCreds } from '../../Types'
 import { Curve, generateSignalPubKey } from '../../Utils/crypto'
@@ -5,13 +6,14 @@ import { prepareKeyPairs, takeKeyPair } from '../../Utils/pre-key-pairs'
 
 test('keys of the runtime work like those of the core', async () => {
 	const creds = {} as AuthenticationCreds
-	let asked = 0
-	await prepareKeyPairs(creds, 2000, () => !!++asked)
-	// a failure would stop it, and the core would make the rest
-	expect(asked).toBe(2000)
+	const { signal } = new AbortController()
+	await prepareKeyPairs(creds, 2000, signal)
+	const core = jest.spyOn(Curve, 'generateKeyPair')
+	const pairs = Array.from({ length: 2000 }, () => takeKeyPair(creds))
+	expect(core).not.toHaveBeenCalled()
+	core.mockRestore()
 	const seen = new Set<string>()
-	for (let i = 0; i < 2000; i++) {
-		const own = takeKeyPair(creds)
+	for (const [i, own] of pairs.entries()) {
 		const core = Curve.generateKeyPair()
 		seen.add(Buffer.from(own.private).toString('hex'))
 		expect([own.private.length, own.public.length, own.private[0]! & 7, own.private[31]! & 192]).toEqual([

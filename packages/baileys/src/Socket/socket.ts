@@ -959,7 +959,6 @@ export const makeSocket = (config: SocketConfig) => {
 		// them as "uploaded" prematurely and orphaning them).
 		let pendingNode: BinaryNode | undefined
 		let pendingCommit: Partial<AuthenticationCreds> | undefined
-		let timedOut = false
 
 		const uploadLogic = async (retryCount: number): Promise<void> => {
 			logger.info({ count, retryCount }, 'uploading pre-keys')
@@ -969,12 +968,15 @@ export const makeSocket = (config: SocketConfig) => {
 				// so that a retry receipt doesn't wait for them.
 				if (process.versions.bun) {
 					const missing = count - (creds.nextPreKeyId - creds.firstUnuploadedPreKeyId)
-					const isActive = () => !closed && !destroying && !timedOut
-					await prepareKeyPairs(creds, isRepair && missing > 0 ? count : missing, isActive)
-					// a new socket can use the same store by now, or a new upload can run, so this one must not save anything
-					if (!isActive()) {
-						dropKeyPairs(creds)
-						throw new Boom('socket closed while its pre-keys were made, deferring to reconnect', {
+					const making = new AbortController()
+					// ends this upload with its connection, so the next one starts its own
+					// with a reason of its own, as the default one is an error whose stack can hold the whole socket
+					const stop = () => making.abort('connection ended')
+					pendingWaiterAborts.set(stop, true)
+					await prepareKeyPairs(creds, isRepair && missing > 0 ? count : missing, making.signal)
+					pendingWaiterAborts.delete(stop)
+					if (making.signal.aborted || destroying) {
+						throw new Boom('connection ended while its pre-keys were made, deferring to reconnect', {
 							statusCode: DisconnectReason.connectionClosed
 						})
 					}
@@ -1066,10 +1068,7 @@ export const makeSocket = (config: SocketConfig) => {
 		uploadPreKeysPromise = Promise.race([
 			uploadLogic(0),
 			new Promise<void>((_, reject) => {
-				uploadTimer = setTimeout(() => {
-					timedOut = true
-					reject(new Boom('Pre-key upload timeout', { statusCode: 408 }))
-				}, UPLOAD_TIMEOUT)
+				uploadTimer = setTimeout(() => reject(new Boom('Pre-key upload timeout', { statusCode: 408 })), UPLOAD_TIMEOUT)
 			})
 		])
 
