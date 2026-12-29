@@ -78,7 +78,7 @@ await pool.end()
 
 The pool stays yours: `store.close()` doesn't end it. All accounts share its connections, so raise `max` if you run many. The database needs the encoding `UTF8`, and its user has to be allowed to create tables.
 
-Keep `keepAlive` and the timeouts. `pg` has none by default, so when the network drops a connection silently, an account would wait for its answer without end. Opening the store also fails if another process works on the tables for longer than `query_timeout`, for example a whatsmeow that upgrades a large database. Try again once that is done.
+Keep `keepAlive` and the timeouts. When the network drops a connection silently, the store gives up on a save after 60 seconds. If that happens while it opens, copies, closes or deletes an account, it can take 30 minutes without your own timeouts, as large databases need time there. Opening the store also fails if another process works on the tables for longer than `query_timeout`, for example a whatsmeow that upgrades a large database. Try again once that is done.
 
 `idle_in_transaction_session_timeout` lets the server release an account whose connection has gone silent. PgBouncer refuses it as a connection setting by default. In that case, leave it out of the pool and set it for the database role: `ALTER ROLE baileys SET idle_in_transaction_session_timeout = '60s'`.
 

@@ -113,8 +113,8 @@ export interface SqliteAuthStoreOptions {
 export interface PostgresAuthStoreOptions {
 	/**
 	 * A `Pool` of the `pg` package, connected to the database. You close it, after the store. Give it a `query_timeout`,
-	 * `connectionTimeoutMillis` and `keepAlive`: `pg` has none by default, so an account would wait without end for a
-	 * connection that the network has dropped silently.
+	 * `connectionTimeoutMillis` and `keepAlive`. If the network drops a connection silently, the store gives up after 60
+	 * seconds anyway, but after 30 minutes if that happens while it opens, copies, closes or deletes an account.
 	 * `idle_in_transaction_session_timeout` lets the server release an account whose connection has gone silent.
 	 */
 	pool: PostgresPool
