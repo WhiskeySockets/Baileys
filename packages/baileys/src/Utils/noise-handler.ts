@@ -8,6 +8,7 @@ import type { BinaryNode } from '../WABinary'
 import { decodeBinaryNode } from '../WABinary'
 import { Curve } from './crypto'
 import type { ILogger } from './logger'
+import { registerNoiseSessionCleanup } from './noise-session-cleanup'
 import { asBytes, FrameCodec, NodeNoiseTransport, shouldUseNodeNoiseTransport } from './noise-transport'
 
 const IV_LENGTH = 12
@@ -145,9 +146,27 @@ export const makeNoiseHandler = ({
 }) => {
 	logger = logger.child({ class: 'ns' })
 	// baileys-core up to 0.6.1 can't hand over the keys
-	const session: NoiseSession & { finishInitWithKeys?: () => Uint8Array } = runNoise(
+	let session: (NoiseSession & { finishInitWithKeys?: () => Uint8Array }) | undefined = runNoise(
 		() => new NoiseSession(publicKey, NOISE_HEADER, routingInfo)
 	)
+	const requireSession = () => {
+		if (!session) {
+			throw new Boom('Noise session closed', { statusCode: 400 })
+		}
+
+		return session
+	}
+
+	const releaseSession = () => {
+		const current = session
+		if (!current) {
+			return
+		}
+
+		session = undefined
+		current.free?.()
+	}
+
 	/** splits the received bytes into frames when Node decrypts them; `undefined` when the core does both */
 	const frameCodec = 'finishInitWithKeys' in session && shouldUseNodeNoiseTransport() ? new FrameCodec() : undefined
 	/** encrypts and decrypts after the handshake; `undefined` until then, and when the core does it */
@@ -157,26 +176,26 @@ export const makeNoiseHandler = ({
 	let waitingForClientFinish = false
 	let pendingOnFrame: OnNoiseFrame | undefined
 
-	const authenticate = (data: Uint8Array) => session.authenticate(data)
+	const authenticate = (data: Uint8Array) => requireSession().authenticate(data)
 	const encrypt = (data: Uint8Array): Uint8Array =>
-		transport ? transport.encrypt(data) : runNoise(() => session.encrypt(data))
+		transport ? transport.encrypt(data) : runNoise(() => requireSession().encrypt(data))
 	const decrypt = (data: Uint8Array): Uint8Array =>
-		transport ? transport.decrypt(data) : runNoise(() => session.decrypt(data))
-	const mixIntoKey = (data: Uint8Array) => runNoise(() => session.mixIntoKey(data))
+		transport ? transport.decrypt(data) : runNoise(() => requireSession().decrypt(data))
+	const mixIntoKey = (data: Uint8Array) => runNoise(() => requireSession().mixIntoKey(data))
 
 	const feedFrames = (data: Uint8Array) => {
 		if (frameCodec) {
 			// during the handshake a frame can wait for the next call, when the caller may have used its buffer again
 			frameCodec.feed(isFinished ? data : Buffer.from(asBytes(data)))
 		} else {
-			runNoise(() => session.feedFrames(data))
+			runNoise(() => requireSession().feedFrames(data))
 		}
 	}
 
 	/** Returns the next received frame. After the handshake it is decrypted. */
 	const nextFrame = (): Uint8Array | undefined => {
 		if (!frameCodec) {
-			return runNoise(() => session.nextFrameRaw())
+			return runNoise(() => requireSession().nextFrameRaw())
 		}
 
 		const frame = frameCodec.nextFrame()
@@ -207,17 +226,22 @@ export const makeNoiseHandler = ({
 
 	const startTransport = () => {
 		if (frameCodec) {
-			const state = runNoise(() => session.finishInitWithKeys!())
-			transport = new NodeNoiseTransport(state.subarray(0, 32), state.subarray(32, 64), state.subarray(64))
-			state.fill(0)
+			const state = runNoise(() => requireSession().finishInitWithKeys!())
+			try {
+				transport = new NodeNoiseTransport(state.subarray(0, 32), state.subarray(32, 64), state.subarray(64))
+			} finally {
+				state.fill(0)
+			}
+
+			releaseSession()
 		} else {
-			runNoise(() => session.finishInit())
+			runNoise(() => requireSession().finishInit())
 		}
 
 		isFinished = true
 	}
 
-	return {
+	const handler = {
 		/** whether frames are encrypted now; `finishInit()` still delivers what came before that */
 		get isReady() {
 			return isFinished
@@ -256,7 +280,7 @@ export const makeNoiseHandler = ({
 			return encryptedKey
 		},
 		encodeFrame: (data: Buffer | Uint8Array) =>
-			transport ? transport.encodeFrame(data) : runNoise(() => Buffer.from(session.encodeFrameRaw(data))),
+			transport ? transport.encodeFrame(data) : runNoise(() => Buffer.from(requireSession().encodeFrameRaw(data))),
 		/**
 		 * @param onFrame - Callback with the signature `(frame: Uint8Array | BinaryNode) => void`.
 		 * It receives raw bytes during the handshake and a decoded {@link BinaryNode} in transport mode.
@@ -272,4 +296,14 @@ export const makeNoiseHandler = ({
 				await drainFrames(onFrame)
 			})
 	}
+
+	registerNoiseSessionCleanup(handler, () => {
+		// A frame callback can close the connection while this chunk and later chunks are still draining.
+		if (session) {
+			void decodeFrameMutex
+				.runExclusive(releaseSession)
+				.catch(err => logger.error({ err }, 'error releasing Noise session'))
+		}
+	})
+	return handler
 }

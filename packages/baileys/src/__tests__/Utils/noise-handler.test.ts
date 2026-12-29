@@ -1,8 +1,13 @@
 import { jest } from '@jest/globals'
+import { NoiseSession } from 'baileys-core'
 import { NOISE_WA_HEADER } from '../../Defaults'
 import { Curve } from '../../Utils/crypto'
 import { makeNoiseHandler } from '../../Utils/noise-handler'
+import { releaseNoiseSession } from '../../Utils/noise-session-cleanup'
+import { shouldUseNodeNoiseTransport } from '../../Utils/noise-transport'
+import { encodeBinaryNode } from '../../WABinary'
 import type { BinaryNode } from '../../WABinary/types'
+import { ack, logger, makeServer } from '../fixtures/noise-server'
 
 // Create a mock logger
 const createMockLogger = () => ({
@@ -334,6 +339,123 @@ describe('Noise Handler', () => {
 			await handler.decodeFrame(part2, onFrame)
 			expect(receivedFrames).toHaveLength(1)
 			expect(receivedFrames[0]).toEqual(payload)
+		})
+	})
+
+	describe('NoiseSession WASM release', () => {
+		it.each(['wasm', 'node'])('drains both queued chunks before close on %s', async backend => {
+			const previous = process.env.BAILEYS_CORE_NOISE_BACKEND
+			process.env.BAILEYS_CORE_NOISE_BACKEND = backend
+			const freeSpy = jest.spyOn(NoiseSession.prototype, 'free')
+			try {
+				const handler = makeNoiseHandler({ keyPair: Curve.generateKeyPair(), NOISE_HEADER: NOISE_WA_HEADER, logger })
+				await handler.finishInit()
+				const server = makeServer()
+				const frame = (id: number) => server.send(encodeBinaryNode(ack(id)))
+				const received: (BinaryNode | Uint8Array)[] = []
+				const onFrame = (value: BinaryNode | Uint8Array) => {
+					received.push(value)
+					if (received.length === 1) releaseNoiseSession(handler)
+				}
+
+				await Promise.all([
+					handler.decodeFrame(Buffer.concat([frame(1), frame(2)]), onFrame),
+					handler.decodeFrame(frame(3), onFrame)
+				])
+				await new Promise(resolve => setImmediate(resolve))
+				expect(received).toEqual([ack(1), ack(2), ack(3)])
+				expect(freeSpy).toHaveBeenCalledTimes(1)
+			} finally {
+				freeSpy.mockRestore()
+				if (previous === undefined) delete process.env.BAILEYS_CORE_NOISE_BACKEND
+				else process.env.BAILEYS_CORE_NOISE_BACKEND = previous
+			}
+		})
+
+		it('releases the session even when a queued frame callback throws', async () => {
+			const freeSpy = jest.spyOn(NoiseSession.prototype, 'free')
+			try {
+				const handler = makeNoiseHandler({ keyPair: Curve.generateKeyPair(), NOISE_HEADER: NOISE_WA_HEADER, logger })
+				const decoding = handler.decodeFrame(createFrame(Buffer.from('hello')), () => {
+					throw new Error('callback failed')
+				})
+				releaseNoiseSession(handler)
+				await expect(decoding).rejects.toThrow('callback failed')
+				await new Promise(resolve => setImmediate(resolve))
+				expect(freeSpy).toHaveBeenCalledTimes(1)
+			} finally {
+				freeSpy.mockRestore()
+			}
+		})
+
+		it('frees NoiseSession once after handover to NodeNoiseTransport and never touches it again', async () => {
+			const hasHandover = 'finishInitWithKeys' in NoiseSession.prototype && shouldUseNodeNoiseTransport()
+			const freeSpy = jest.spyOn(NoiseSession.prototype, 'free')
+			const encryptSpy = jest.spyOn(NoiseSession.prototype, 'encrypt')
+			const encodeSpy = jest.spyOn(NoiseSession.prototype, 'encodeFrameRaw')
+			try {
+				const handler = makeNoiseHandler({
+					keyPair: Curve.generateKeyPair(),
+					NOISE_HEADER: NOISE_WA_HEADER,
+					logger
+				})
+
+				await handler.finishInit()
+				if (hasHandover) {
+					expect(freeSpy).toHaveBeenCalledTimes(1)
+
+					// Transport encryption/framing runs without touching the freed WASM session
+					const encBefore = encryptSpy.mock.calls.length
+					const frameBefore = encodeSpy.mock.calls.length
+					const ct = handler.encrypt(Buffer.from('hello'))
+					expect(ct.length).toBeGreaterThan(5)
+					const framed = handler.encodeFrame(Buffer.from('world'))
+					expect(framed.length).toBeGreaterThan(5)
+					expect(encryptSpy).toHaveBeenCalledTimes(encBefore)
+					expect(encodeSpy).toHaveBeenCalledTimes(frameBefore)
+
+					// Handshake-only methods reject cleanly instead of touching freed WASM memory
+					expect(() => handler.authenticate(Buffer.from('late'))).toThrow('Noise session closed')
+					expect(() => handler.mixIntoKey(Buffer.alloc(32))).toThrow('Noise session closed')
+
+					// Subsequent/double close is a safe no-op
+					releaseNoiseSession(handler)
+					releaseNoiseSession(handler)
+					await new Promise(resolve => setImmediate(resolve))
+					expect(freeSpy).toHaveBeenCalledTimes(1)
+				} else {
+					// The WASM transport owns the session until close.
+					expect(freeSpy).toHaveBeenCalledTimes(0)
+					expect(handler.encrypt(Buffer.from('hello')).length).toBeGreaterThan(5)
+					releaseNoiseSession(handler)
+					releaseNoiseSession(handler)
+					await new Promise(resolve => setImmediate(resolve))
+					expect(freeSpy).toHaveBeenCalledTimes(1)
+				}
+			} finally {
+				freeSpy.mockRestore()
+				encryptSpy.mockRestore()
+				encodeSpy.mockRestore()
+			}
+		})
+
+		it('frees NoiseSession once on early close before finishInit and is safe on double close', async () => {
+			const freeSpy = jest.spyOn(NoiseSession.prototype, 'free')
+			try {
+				const handler = makeNoiseHandler({
+					keyPair: Curve.generateKeyPair(),
+					NOISE_HEADER: NOISE_WA_HEADER,
+					logger
+				})
+
+				releaseNoiseSession(handler)
+				releaseNoiseSession(handler)
+				await new Promise(resolve => setImmediate(resolve))
+				expect(freeSpy).toHaveBeenCalledTimes(1)
+				expect(() => handler.encrypt(Buffer.from('after-close'))).toThrow('Noise session closed')
+			} finally {
+				freeSpy.mockRestore()
+			}
 		})
 	})
 })

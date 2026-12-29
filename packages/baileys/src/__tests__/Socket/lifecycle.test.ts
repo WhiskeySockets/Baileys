@@ -1,6 +1,8 @@
 import { jest } from '@jest/globals'
+import { NoiseSession } from 'baileys-core'
 import { AbstractSocketClient } from '../../Socket/Client/types'
 import type { ConnectionState, ReconnectContext } from '../../Types'
+import type { BinaryNode } from '../../WABinary'
 
 /**
  * A WebSocket stand-in with a real open/close life: `connect()` starts a connection
@@ -9,8 +11,9 @@ import type { ConnectionState, ReconnectContext } from '../../Types'
 class FakeSocketClient extends AbstractSocketClient {
 	state: 'none' | 'connecting' | 'closed' = 'none'
 	connects = 0
+	opened = false
 	get isOpen() {
-		return false
+		return this.opened
 	}
 	get isClosed() {
 		return this.state !== 'connecting'
@@ -50,13 +53,16 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 // a copy, as Bun puts the mock into the imported module itself
 const noiseHandler = { ...(await import('../../Utils/noise-handler')) }
 /** set by a test to decide how the next frames are decoded */
+let latestNoise: ReturnType<typeof noiseHandler.makeNoiseHandler>
 let decoding: Promise<void> | undefined
 jest.unstable_mockModule('../../Utils/noise-handler', () => ({
 	...noiseHandler,
 	makeNoiseHandler: (...args: Parameters<typeof noiseHandler.makeNoiseHandler>) => {
 		const handler = noiseHandler.makeNoiseHandler(...args)
-		const decodeFrame: typeof handler.decodeFrame = (...frame) => decoding ?? handler.decodeFrame(...frame)
-		return { ...handler, decodeFrame }
+		const decodeFrame = handler.decodeFrame
+		handler.decodeFrame = (...frame) => decoding ?? decodeFrame(...frame)
+		latestNoise = handler
+		return handler
 	}
 }))
 
@@ -98,6 +104,64 @@ const setup = async (config: Partial<Parameters<typeof makeWASocket>[0]> = {}, l
 		}
 	}
 }
+
+describe('socket Noise cleanup', () => {
+	it('releases each session across two reconnects and destruction during the next handshake', async () => {
+		const { sock, ws, loginSucceeds, teardown } = await setup({ autoConnect: false, reconnect: () => 0 })
+		const free = jest.spyOn(NoiseSession.prototype, 'free')
+		try {
+			const opened = sock.connect()
+			loginSucceeds()
+			await opened
+			for (let count = 1; count <= 2; count++) {
+				await latestNoise.finishInit()
+				ws.drop()
+				await tick()
+				expect(ws.connects).toBe(count + 1)
+				expect(free).toHaveBeenCalledTimes(count)
+				if (count === 1) loginSucceeds()
+			}
+
+			ws.opened = true
+			ws.emit('open')
+			expect(ws.listenerCount('frame')).toBeGreaterThan(0)
+			await sock.destroy()
+			await tick()
+			expect(free).toHaveBeenCalledTimes(3)
+		} finally {
+			free.mockRestore()
+			await teardown()
+		}
+	})
+
+	it('delivers queued frames when the socket closes in the first frame listener', async () => {
+		const { ack, makeServer } = await import('../fixtures/noise-server')
+		const { encodeBinaryNode } = await import('../../WABinary')
+		const { sock, ws, loginSucceeds, teardown } = await setup({ autoConnect: false, reconnect: false })
+		const free = jest.spyOn(NoiseSession.prototype, 'free')
+		try {
+			const opened = sock.connect()
+			loginSucceeds()
+			await opened
+			await latestNoise.finishInit()
+			const server = makeServer()
+			const frame = (id: number) => server.send(encodeBinaryNode(ack(id)))
+			const received: BinaryNode[] = []
+			ws.on('frame', (node: BinaryNode) => {
+				received.push(node)
+				if (received.length === 1) ws.drop()
+			})
+			ws.emit('message', Buffer.concat([frame(1), frame(2)]))
+			ws.emit('message', frame(3))
+			await tick()
+			expect(received).toEqual([ack(1), ack(2), ack(3)])
+			expect(free).toHaveBeenCalledTimes(1)
+		} finally {
+			free.mockRestore()
+			await teardown()
+		}
+	})
+})
 
 describe('edge routing', () => {
 	const endpoint = 'wss://web.whatsapp.com/ws/chat'
