@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events'
 import P from 'pino'
 import { proto } from 'protococktail'
 import type { MediaConnInfo, WAMessage } from '../../Types'
+import { makeEventBuffer } from '../../Utils/event-buffer'
 import { unpadRandomMax16 } from '../../Utils/generics'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren } from '../../WABinary'
 import { uploadThroughFetch } from '../TestUtils/runtime'
@@ -59,7 +60,7 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 			encryptGroupMessage
 		},
 		serverProps: {},
-		ev: Object.assign(new EventEmitter(), { buffer: () => {}, flush: () => {} }),
+		ev: makeEventBuffer(P({ level: 'silent' })),
 		ws: new EventEmitter(),
 		refreshMediaConn: async () => mediaConn,
 		registerSocketEndHandler: () => {},

@@ -217,6 +217,15 @@ describe('makeOfflineNodeProcessor', () => {
 	})
 
 	describe('batch yielding', () => {
+		// the time limit of a turn would add breaks on a busy computer
+		beforeEach(() => {
+			jest.spyOn(performance, 'now').mockReturnValue(0)
+		})
+
+		afterEach(() => {
+			jest.restoreAllMocks()
+		})
+
 		it('should yield to event loop after batchSize nodes', async () => {
 			const handler = jest.fn<(node: BinaryNode) => Promise<void>>().mockResolvedValue(undefined)
 			const batchSize = 3
@@ -243,6 +252,32 @@ describe('makeOfflineNodeProcessor', () => {
 			await new Promise(r => setTimeout(r, 10))
 			expect(handler).toHaveBeenCalledTimes(5)
 			expect(yieldCalls).toBe(0)
+		})
+
+		it('yields before the batch is full when the nodes take long', async () => {
+			let now = 0
+			const clock = jest.spyOn(performance, 'now').mockImplementation(() => now)
+			let processed = 0
+			const yieldedAt: number[] = []
+			const handler = async () => {
+				processed++
+				// the first ones are slow
+				now += processed <= 4 ? 6 : 0.5
+			}
+
+			try {
+				const processor = makeOfflineNodeProcessor(new Map([['message', handler]]), {
+					isWsOpen: () => true,
+					onUnexpectedError: mockOnUnexpectedError,
+					yieldToEventLoop: async () => void yieldedAt.push(processed)
+				})
+				for (let i = 0; i < 30; i++) processor.enqueue('message', makeNode(`msg-${i}`))
+				await new Promise(r => setTimeout(r, 10))
+			} finally {
+				clock.mockRestore()
+			}
+
+			expect(yieldedAt.slice(0, 4)).toEqual([2, 4, 14, 24])
 		})
 
 		it('should yield exactly at batchSize boundary', async () => {
@@ -411,6 +446,18 @@ describe('makeOfflineNodeProcessor', () => {
 			await new Promise(r => setTimeout(r, 10))
 			expect(processed).toEqual(['msg-1', 'msg-2'])
 		})
+	})
+
+	it('forgets the nodes of an ended connection, except those to keep', async () => {
+		const processed: string[] = []
+		const processor = createProcessor(new Map([['message', async node => void processed.push(node.attrs.id!)]]))
+		isWsOpen = false
+		for (const id of ['old-1', 'kept', 'old-2']) processor.enqueue('message', makeNode(id))
+		processor.clear(node => node.attrs.id === 'kept')
+		isWsOpen = true
+		processor.enqueue('message', makeNode('new'))
+		await new Promise(r => setTimeout(r, 10))
+		expect(processed).toEqual(['kept', 'new'])
 	})
 
 	it('tells when no node waits any more, and takes new ones from there', async () => {

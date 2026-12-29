@@ -340,6 +340,18 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		return true
 	}
 
+	/**
+	 * For a flush that nobody asked for: a listener that throws must not stop what comes after it. From a timer, where
+	 * nothing catches the error, it would even end the process
+	 */
+	const flushAndLog = () => {
+		try {
+			flush()
+		} catch (err) {
+			logger.error({ err }, 'a listener failed on buffered events')
+		}
+	}
+
 	const emitter: BaileysBufferableEventEmitter = {
 		process(handler) {
 			const listener = async (map: BaileysEventData) => {
@@ -503,7 +515,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		},
 		buffer() {
 			// what only waits for the delay after a function goes out now, or its timer would end this buffer too
-			if (flushPendingTimeout) flush()
+			if (flushPendingTimeout) flushAndLog()
 			buffer()
 			isHeld = true
 		},
