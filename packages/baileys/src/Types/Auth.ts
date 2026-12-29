@@ -110,11 +110,32 @@ export type AuthenticationCreds = SignalCreds & {
 	firstUnuploadedPreKeyId: number
 	/** The ID the next one-time key gets. */
 	nextPreKeyId: number
+	/** Set while an upload of one-time keys isn't confirmed. A later login uploads new ones if needed. */
+	pendingPreKeyUpload?:
+		| false
+		| {
+				/** When the first batch without a confirmation was sent, in Unix seconds. */
+				since?: number
+				/** When the last one was sent. Not set if none was sent yet. */
+				sentAt?: number
+		  }
 
 	/** When account settings were last synced, in Unix seconds. */
 	lastAccountSyncTimestamp?: number
 	/** When Baileys last replaced this device's keys on the server because they didn't match, in Unix seconds. */
 	lastPreKeyRepairTimestamp?: number
+	/**
+	 * When all one-time keys on the server were last compared with the saved ones and matched. For 24 hours, a login
+	 * then only checks that they are all still saved. An upload removes it.
+	 */
+	lastPreKeyMatch?: {
+		/** The time of the comparison, in Unix seconds. */
+		timestamp: number
+		/** The highest ID among those keys. */
+		newestPreKeyId: number
+		/** The ID of the signed key at that time. */
+		signedPreKeyId: number
+	}
 	/** The app on the phone, for example `'android'`, `'iphone'` or `'smba'` (WhatsApp Business on Android). */
 	platform?: string
 
@@ -222,7 +243,7 @@ type Awaitable<T> = T | Promise<T>
 /**
  * Where Baileys keeps encryption keys and sessions. Write one to keep them in your own database.
  *
- * @see https://baileys.wiki/authentication/session-management
+ * @see https://baileys.wiki/authentication/custom-auth-store
  */
 export type SignalKeyStore = {
 	/**
@@ -314,7 +335,7 @@ export type SignalKeyStoreWithRecordTransaction = SignalKeyStoreWithTransaction 
 
 /** How often a transaction is saved again when the store fails. */
 export type TransactionCapabilityOptions = {
-	/** How many times to try saving. */
+	/** How many times to try saving. There is always one try, also with 0. */
 	maxCommitRetries: number
 	/** How long to wait between tries, in milliseconds. */
 	delayBetweenTriesMs: number

@@ -122,7 +122,7 @@ WhatsApp Web receives group statuses but does not post them, so the posting stan
 
 **Status delivery.** Personal and group Status updates that WhatsApp sends as a top-level `<status>` stanza were only acked before, so they never reached your app. They are now decrypted and emitted in `messages.upsert`, and each one sets `statusKind` to `personal`, `group` or `channel`. Stanzas marked with the `status` session scope use a separate Signal session with the sender. A custom `signalRepository` must declare `supportsStatusSessions: true` to decrypt those; without it, Baileys rejects them. ([#2904](https://github.com/WhiskeySockets/Baileys/pull/2904))
 
-See [group statuses](/features/broadcasts-stories#group-statuses) and [receiving Status updates](/features/broadcasts-stories#receive-status-updates).
+See [group statuses](/features/broadcasts-stories#group-statuses) and [receiving Status updates](/features/broadcasts-stories#see-the-status-of-others).
 
 ## Group message history
 
@@ -136,7 +136,7 @@ await sock.sendGroupHistory(groupJid, ['1234@lid'], messagesFromYourStore)
 - `importGroupHistoryBundle(msg)` imports a bundle you received and emits its messages with `messaging-history.set`. Set `autoImportGroupHistory: true` to import every bundle addressed to you.
 - The per-group "share history" preference arrives as `chats.update` with `groupHistoryToggle`, and `chatModify({ groupHistoryToggle }, groupJid)` sets it.
 
-The [groups guide](/features/groups#send-message-history-to-new-members) covers the limits, what goes into a bundle and how to track who already received it.
+The [groups guide](/features/group-history) covers the limits, what goes into a bundle and how to track who already received it.
 
 ## Message secrets and the retry cache
 
@@ -154,7 +154,7 @@ Custom key stores must accept `message-secret` and should implement `listIds`. T
 
 ## Connection and pairing
 
-- **Stream errors** map to a `DisconnectReason` the way WhatsApp Web does. A stream error with no `code` and no `<conflict>` is now `408` (`connectionLost`) instead of `500` (`badSession`), so apps that wipe credentials on `badSession` no longer do it for these. A `<conflict>` other than `replaced`, and `code="516"`, are now `401` (`loggedOut`). See the [status code table](/authentication/session-management#stream-error-status-codes). ([#3013](https://github.com/WhiskeySockets/Baileys/pull/3013))
+- **Stream errors** map to a `DisconnectReason` the way WhatsApp Web does. A stream error with no `code` and no `<conflict>` is now `408` (`connectionLost`) instead of `500` (`badSession`), so apps that wipe credentials on `badSession` no longer do it for these. A `<conflict>` other than `replaced`, and `code="516"`, are now `401` (`loggedOut`). See the [status code table](/concepts/connection#stream-errors). ([#3013](https://github.com/WhiskeySockets/Baileys/pull/3013))
 - **`requestPairingCode`** waits for WhatsApp to accept the request and throws when WhatsApp refuses it, for example with `rate-overlimit`. ([#3016](https://github.com/WhiskeySockets/Baileys/pull/3016))
 - **QR refresh.** When the server retires the registration material before pairing, Baileys now generates a new adv secret, emits `creds.update` and re-renders the QR. Before, a scan of the old QR failed to link. ([#3020](https://github.com/WhiskeySockets/Baileys/pull/3020))
 - **Offline catch-up.** Baileys asked for only one batch of 100 offline items, so a session with a larger backlog stopped receiving until it reconnected. It now asks for the next batch until the catch-up ends. ([#3014](https://github.com/WhiskeySockets/Baileys/pull/3014))

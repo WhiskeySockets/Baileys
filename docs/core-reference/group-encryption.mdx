@@ -1,0 +1,147 @@
+---
+title: "Group encryption"
+description: "Sender keys, with a store you provide."
+---
+
+Guides: [Encrypt for groups](/libsignal/groups)
+
+## Types
+
+### GroupSessionBuilder
+
+Creates our sender key for a group and stores the ones other members send.
+
+```ts
+new GroupSessionBuilder(storage: SignalStorage): GroupSessionBuilder
+```
+
+```ts
+type GroupSessionBuilder = {
+  create(senderKeyName: SenderKeyName): Promise<SenderKeyDistributionMessage>
+  process(
+    senderKeyName: SenderKeyName,
+    skdm: SenderKeyDistributionMessage
+  ): Promise<void>
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/ts/sender-keys.ts#L115)</div>
+
+### GroupCipher
+
+Encrypts and decrypts with one sender's key for a group.
+
+```ts
+new GroupCipher(
+  storage: SignalStorage,
+  groupId: string,
+  sender: ProtocolAddress
+): GroupCipher
+```
+
+```ts
+type GroupCipher = {
+  encrypt(plaintext: Uint8Array): Promise<Uint8Array>
+  decrypt(ciphertext: Uint8Array): Promise<Uint8Array>
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/ts/sender-keys.ts#L68)</div>
+
+### SignalStorage
+
+Where sender keys live. You implement it.
+
+<ResponseField name="legacySenderKeyWrites" type="boolean">
+  Write sender-key records as legacy JSON for the JavaScript Signal backend.
+</ResponseField>
+
+<ResponseField name="loadSenderKey" type="function" required>
+  Returns the record stored under this ID
+
+  ```ts
+  (
+    keyId: string
+  ) => Uint8Array | Promise<Uint8Array | undefined | null> | undefined | null
+  ```
+</ResponseField>
+
+<ResponseField name="storeSenderKey" type="(keyId: string, record: Uint8Array) => void | Promise<void>" required>
+  Stores a record under this ID
+</ResponseField>
+
+## Classes
+
+### SenderKeyName
+
+Names one sender key: the group, and the device that sends with it.
+
+```ts
+new SenderKeyName(groupId: string, sender: ProtocolAddress): SenderKeyName
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/sender_key_name.rs#L6)</div>
+
+#### SenderKeyName.toString
+
+The ID that `SignalStorage` gets.
+
+```ts
+.toString(): string
+```
+
+### SenderKeyDistributionMessage
+
+Carries a sender key to the other members of a group.
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/group_types.rs#L53)</div>
+
+#### SenderKeyDistributionMessage.deserialize
+
+Reads one that another member sent.
+
+```ts
+SenderKeyDistributionMessage.deserialize(serialized: Uint8Array): SenderKeyDistributionMessage
+```
+
+#### SenderKeyDistributionMessage.serialize
+
+The bytes to send.
+
+```ts
+.serialize(): Uint8Array
+```
+
+### SenderKeyRecord
+
+A stored sender key.
+
+```ts
+new SenderKeyRecord(): SenderKeyRecord
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/core/src/group_types.rs#L12)</div>
+
+#### SenderKeyRecord.deserialize
+
+Reads a stored sender key.
+
+```ts
+SenderKeyRecord.deserialize(serialized: Uint8Array): SenderKeyRecord
+```
+
+#### SenderKeyRecord.isEmpty
+
+Whether the record holds no key.
+
+```ts
+.isEmpty(): boolean
+```
+
+#### SenderKeyRecord.serialize
+
+The bytes to store.
+
+```ts
+.serialize(): Uint8Array
+```

@@ -1,0 +1,650 @@
+---
+title: "Message helpers"
+description: "Read a message, and apply edits, reactions and receipts to the ones you store."
+---
+
+Guides: [Receive messages](/messaging/receiving-messages), [Edit, delete, react and pin](/messaging/message-actions), [Store chats and messages](/concepts/data-store)
+
+## Functions
+
+<div className="ref-index">
+
+| Function | What it does |
+| --- | --- |
+| [`getContentType()`](#getcontenttype) | Tells what kind of message it is. |
+| [`normalizeMessageContent()`](#normalizemessagecontent) | Takes a message out of its wrappers, such as those of disappearing and view-once messages. |
+| [`extractMessageContent()`](#extractmessagecontent) | Finds the actual content of a message. |
+| [`isRealMessage()`](#isrealmessage) | Tells whether a message shows up in the chat, unlike reactions, poll votes and technical messages. |
+| [`getChatId()`](#getchatid) | Finds the chat a message belongs to: `remoteJid`, or the sender if they sent it through a broadcast list. |
+| [`getKeyAuthor()`](#getkeyauthor) | Tells who sent a message. |
+| [`getDevice()`](#getdevice) | Guesses which app sent a message from how its ID looks. |
+| [`applyMessageEdit()`](#applymessageedit) | Applies an edit from `messages.update` to the message it changes, by the rules of WhatsApp Web. |
+| [`updateMessageWithReaction()`](#updatemessagewithreaction) | Adds a reaction to a message in place of the same person's earlier one. |
+| [`updateMessageWithReceipt()`](#updatemessagewithreceipt) | Adds a receipt to a message, or updates the one of the same person. |
+| [`getPinUpdate()`](#getpinupdate) | Reads a pin or unpin. |
+| [`getKeepUpdate()`](#getkeepupdate) | Reads a keep or undo without changing the original message. |
+| [`getStickerReaction()`](#getstickerreaction) | Reads a sticker someone reacted with. |
+| [`getForwardInfo()`](#getforwardinfo) | Tells whether the WhatsApp apps let people forward a message, and how a copy is shown. |
+| [`getStatusMention()`](#getstatusmention) | Reads the notice that someone mentioned you or a group in their status. |
+| [`isGroupStatusMessage()`](#isgroupstatusmessage) | Tells whether a message is a group status. |
+| [`generateMessageIDV2()`](#generatemessageidv2) | Makes an ID for a message, the way WhatsApp Web does. |
+| [`selectGroupHistoryMessages()`](#selectgrouphistorymessages) | Picks the messages WA Web would put in a bundle (WAWebRetrieveMessagesForBundle): same group, a shareable type, not older than the time window, not failed, not an expired disappearing message. |
+
+</div>
+
+### getContentType()
+
+Tells what kind of message it is.
+
+```ts
+function getContentType(content: proto.IMessage | undefined): keyof IMessage | undefined
+```
+
+<ResponseField name="content" type="proto.IMessage | undefined" required>
+  The content
+</ResponseField>
+
+**Returns** the name of the field that is set, for example `'imageMessage'`
+
+```ts Example
+const type = getContentType(content)
+```
+
+<div className="ref-links">[Reply to a message](/messaging/sending-messages#reply-to-a-message) [Download media](/messaging/downloading-media) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1623)</div>
+
+### normalizeMessageContent()
+
+Takes a message out of its wrappers, such as those of disappearing and view-once messages.
+
+```ts
+function normalizeMessageContent(
+  content: proto.IMessage | undefined | null
+): proto.IMessage | undefined
+```
+
+<ResponseField name="content" type="proto.IMessage | undefined | null" required>
+  The content
+</ResponseField>
+
+**Returns** the content inside
+
+```ts Example
+const content = normalizeMessageContent(msg.message)
+```
+
+<div className="ref-links">[Receive messages](/messaging/receiving-messages) [Reply to a message](/messaging/sending-messages#reply-to-a-message) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1644)</div>
+
+### extractMessageContent()
+
+Finds the actual content of a message. Takes it out of its wrappers, and turns buttons and templates with media
+into that media, and ones without into text.
+
+```ts
+function extractMessageContent(
+  content: proto.IMessage | undefined | null
+): proto.IMessage | undefined
+```
+
+<ResponseField name="content" type="proto.IMessage | undefined | null" required>
+  The content
+</ResponseField>
+
+**Returns** the content inside
+
+```ts Example
+const image = extractMessageContent(quoted)?.imageMessage
+```
+
+<div className="ref-links">[Download quoted media](/messaging/downloading-media#download-quoted-media) [Download media](/messaging/downloading-media) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1669)</div>
+
+### isRealMessage()
+
+Tells whether a message shows up in the chat, unlike reactions, poll votes and technical messages.
+
+```ts
+function isRealMessage(message: WAMessage): boolean
+```
+
+<ResponseField name="message" type="WAMessage" required>
+  The message
+</ResponseField>
+
+**Returns** whether it does
+
+```ts Example
+if (!isRealMessage(msg)) continue
+```
+
+<div className="ref-links">[Skip what isn't a chat message](/messaging/receiving-messages#skip-what-isnt-a-chat-message) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/process-message.ts#L262)</div>
+
+### getChatId()
+
+Finds the chat a message belongs to: `remoteJid`, or the sender if they sent it through a broadcast list.
+
+```ts
+function getChatId(key: WAMessageKey): string
+```
+
+<ResponseField name="key" type="WAMessageKey" required>
+  The message's key
+</ResponseField>
+
+**Returns** the chat's JID
+
+**Throws** `Boom` if the key is incomplete
+
+```ts Example
+console.log(getChatId(msg.key), getPollCreationMessage(msg.message)?.name)
+```
+
+<div className="ref-links">[Skip what isn't a chat message](/messaging/receiving-messages#skip-what-isnt-a-chat-message) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/process-message.ts#L292)</div>
+
+### getKeyAuthor()
+
+Tells who sent a message.
+
+```ts
+function getKeyAuthor(key: WAMessageKey | undefined | null, meId?: string): string
+```
+
+<ResponseField name="key" type="WAMessageKey | undefined | null" required>
+  The message's key
+</ResponseField>
+
+<ResponseField name="meId" type="string">
+  What to return for your own messages
+</ResponseField>
+
+**Returns** the sender's JID, or an empty string if there is no key
+
+```ts Example
+const who = getKeyAuthor(reaction.key, sock.user?.id)
+```
+
+<div className="ref-links">[Read reactions](/messaging/message-actions#read-reactions) [Read the answers](/messaging/polls-and-events#read-the-answers) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L71)</div>
+
+### getDevice()
+
+Guesses which app sent a message from how its ID looks.
+
+```ts
+function getDevice(id: string): 'web' | 'unknown' | 'android' | 'ios' | 'desktop'
+```
+
+<ResponseField name="id" type="string" required>
+  The message's ID
+</ResponseField>
+
+**Returns** the app
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1726)</div>
+
+### applyMessageEdit()
+
+Applies an edit from `messages.update` to the message it changes, by the rules of WhatsApp Web.
+
+- An edit that is older than the last one is ignored, so edits can arrive in any order.
+- An edited caption keeps the photo, video or file. An edited text keeps its quote.
+- A cancelled event stays cancelled.
+- The edit must name the ID, the chat and the author of the message. If they can't be matched, it is ignored.
+  In a group, that includes a phone number and a LID that no key connects.
+- An edit to another kind of content, and an edit of a forwarded message, are ignored.
+
+It returns a new message and does not change the ones you pass. The time of the message stays the time
+it was sent, and `editTimestampMs` tells when it was edited.
+
+```ts
+function applyMessageEdit(original: WAMessage, change: WAMessageUpdate): WAMessage
+```
+
+<ResponseField name="original" type="WAMessage" required>
+  The message as you stored it
+</ResponseField>
+
+<ResponseField name="change" type="WAMessageUpdate" required>
+  One item of `messages.update`
+</ResponseField>
+
+**Returns** the edited message, or `original` itself if nothing changed
+
+```ts Example
+if (stored) messages.set(id, applyMessageEdit(stored, change))
+```
+
+<div className="ref-links">[Apply an edit](/messaging/message-actions#apply-an-edit) [Keep chats and contacts too](/concepts/data-store#keep-chats-and-contacts-too) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-edit.ts#L157)</div>
+
+### updateMessageWithReaction()
+
+Adds a reaction to a message in place of the same person's earlier one. Changes the message itself.
+
+```ts
+function updateMessageWithReaction(
+  msg: Pick<WAMessage, 'reactions'>,
+  reaction: proto.IReaction
+): void
+```
+
+<ResponseField name="msg" type="Pick<WAMessage, 'reactions'>" required>
+  The message
+</ResponseField>
+
+<ResponseField name="reaction" type="proto.IReaction" required>
+  The reaction; an empty `text` removes it
+</ResponseField>
+
+```ts Example
+if (existing) updateMessageWithReaction(existing, reaction)
+```
+
+<div className="ref-links">[Keep chats and contacts too](/concepts/data-store#keep-chats-and-contacts-too) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1759)</div>
+
+### updateMessageWithReceipt()
+
+Adds a receipt to a message, or updates the one of the same person. Changes the message itself.
+
+```ts
+function updateMessageWithReceipt(
+  msg: Pick<WAMessage, 'userReceipt'>,
+  receipt: proto.IUserReceipt
+): void
+```
+
+<ResponseField name="msg" type="Pick<WAMessage, 'userReceipt'>" required>
+  The message
+</ResponseField>
+
+<ResponseField name="receipt" type="proto.IUserReceipt" required>
+  The receipt
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1743)</div>
+
+### getPinUpdate()
+
+Reads a pin or unpin. As with keeps, compare `key` with the message you stored. A timed pin expires after `expiresAt`, even when no unpin arrives.
+
+```ts
+function getPinUpdate(
+  message: WAMessage,
+  me: Pick<Contact, 'id' | 'lid'>,
+  previous?: PinUpdate
+): PinUpdate | undefined
+```
+
+<ResponseField name="message" type="WAMessage" required>
+  The message carrying the change
+</ResponseField>
+
+<ResponseField name="me" type="Pick<Contact, 'id' | 'lid'>" required>
+  Your account, including its LID when available
+</ResponseField>
+
+<ResponseField name="previous" type="PinUpdate">
+  The last change for the same message, to ignore older changes
+</ResponseField>
+
+**Returns** the change to apply, or `undefined` for unrelated, invalid or superseded messages
+
+```ts Example
+const pin = getPinUpdate(msg, me, pins.get(id))
+```
+
+<div className="ref-links">[Track pins and kept messages](/messaging/message-actions#track-pins-and-kept-messages) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-state.ts#L131)</div>
+
+### getKeepUpdate()
+
+Reads a keep or undo without changing the original message.
+The sender of the change says who wrote that message. Compare `key` with the message you stored before you save the
+result, or another member could make it look like the author undid a keep.
+
+```ts
+function getKeepUpdate(
+  message: WAMessage,
+  me: Pick<Contact, 'id' | 'lid'>,
+  previous?: KeepUpdate
+): KeepUpdate | undefined
+```
+
+<ResponseField name="message" type="WAMessage" required>
+  The message carrying the change
+</ResponseField>
+
+<ResponseField name="me" type="Pick<Contact, 'id' | 'lid'>" required>
+  Your account, including its LID when available
+</ResponseField>
+
+<ResponseField name="previous" type="KeepUpdate">
+  The last change for this message, to ignore older changes and respect an author's veto
+</ResponseField>
+
+**Returns** the change to apply, or `undefined` for unrelated, invalid or superseded messages
+
+```ts Example
+const keep = getKeepUpdate(msg, me, keeps.get(id))
+```
+
+<div className="ref-links">[Track pins and kept messages](/messaging/message-actions#track-pins-and-kept-messages) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-state.ts#L82)</div>
+
+### getStickerReaction()
+
+Reads a sticker someone reacted with. It arrives in `messages.upsert`, like any other sticker.
+
+```ts
+function getStickerReaction(
+  message: proto.IMessage | undefined | null
+): StickerReaction | undefined
+```
+
+<ResponseField name="message" type="proto.IMessage | undefined | null" required>
+  The content of a message
+</ResponseField>
+
+**Returns** the sticker and the key of the message it reacts to, or `undefined` for anything else
+
+```ts Example
+const reaction = getStickerReaction(msg.message)
+```
+
+<div className="ref-links">[Read sticker reactions](/messaging/message-actions#read-sticker-reactions) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1397)</div>
+
+### getForwardInfo()
+
+Tells whether the WhatsApp apps let people forward a message, and how a copy is shown.
+`sendMessage` with `forward` does not check this. Call it first if you want to follow the same rules.
+
+```ts
+function getForwardInfo(message: WAMessage, forceForward?: boolean): ForwardInfo
+```
+
+<ResponseField name="message" type="WAMessage" required>
+  The message to forward
+</ResponseField>
+
+<ResponseField name="forceForward" type="boolean">
+  Show it as forwarded even if you wrote it
+</ResponseField>
+
+**Returns** whether it can be forwarded, and its forwarding score
+
+```ts Example
+const info = getForwardInfo(msg)
+```
+
+<div className="ref-links">[Forward a message](/messaging/sending-messages#forward-a-message) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L758)</div>
+
+### getStatusMention()
+
+Reads the notice that someone mentioned you or a group in their status.
+
+```ts
+function getStatusMention(
+  message: proto.IMessage | undefined | null
+):
+  | {
+      isGroupMention: boolean
+      statusId: string | undefined
+      statusKey: proto.IMessageKey | undefined
+    }
+  | undefined
+```
+
+<ResponseField name="message" type="proto.IMessage | undefined | null" required>
+  The content
+</ResponseField>
+
+**Returns** the status, and whether a group was mentioned, or `undefined` if it isn't such a notice
+
+```ts Example
+const mention = getStatusMention(msg.message)
+```
+
+<div className="ref-links">[Mention users or groups in a Status](/features/broadcasts-stories#mention-users-or-groups-in-a-status) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-status.ts#L204)</div>
+
+### isGroupStatusMessage()
+
+Tells whether a message is a group status. A reaction or reply to one counts only if WhatsApp marked it as a group
+status when it arrived.
+
+```ts
+function isGroupStatusMessage(
+  msg: Pick<WAMessage, 'message' | 'isGroupStatus'>
+): boolean
+```
+
+<ResponseField name="msg" type="Pick<WAMessage, 'message' | 'isGroupStatus'>" required>
+  The message
+</ResponseField>
+
+**Returns** whether it is
+
+```ts Example
+if (isGroupStatusMessage(msg)) {
+    const content = normalizeMessageContent(msg.message)
+    console.log('group status from', msg.key.participant, content)
+}
+```
+
+<div className="ref-links">[Receive group statuses](/features/broadcasts-stories#receive-group-statuses) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-status.ts#L159)</div>
+
+### generateMessageIDV2()
+
+Makes an ID for a message, the way WhatsApp Web does.
+
+```ts
+function generateMessageIDV2(userId?: string): string
+```
+
+<ResponseField name="userId" type="string">
+  Your own JID, which makes the ID more unique
+</ResponseField>
+
+**Returns** the ID, starting with `3EB0`
+
+```ts Example
+const sent = await sock.sendMessage(
+    jid,
+    { text: 'Your order has shipped' },
+    { messageId: generateMessageIDV2(sock.user?.id) }
+)
+```
+
+<div className="ref-links">[Send options](/messaging/sending-messages#send-options) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L329)</div>
+
+### selectGroupHistoryMessages()
+
+Picks the messages WA Web would put in a bundle (WAWebRetrieveMessagesForBundle):
+same group, a shareable type, not older than the time window, not failed, not an
+expired disappearing message. Returns them newest first, at most `limit` (capped at 100).
+
+```ts
+function selectGroupHistoryMessages(
+  groupJid: string,
+  messages: WAMessage[],
+  options?: SelectGroupHistoryOptions
+): WAMessage[]
+```
+
+<ResponseField name="groupJid" type="string" required>
+  The group
+</ResponseField>
+
+<ResponseField name="messages" type="WAMessage[]" required>
+  Your stored messages
+</ResponseField>
+
+<ResponseField name="options" type="SelectGroupHistoryOptions">
+  How many messages, and how old they may be
+</ResponseField>
+
+**Returns** the messages
+
+```ts Example
+const shareable = selectGroupHistoryMessages(groupJid, messagesFromYourStore)
+```
+
+<div className="ref-links">[Send history](/features/group-history#send-history) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L516)</div>
+
+## Types
+
+### PinUpdate
+
+A change to the pin on a message. Keep the latest change even after a pin expires.
+
+```ts
+type PinUpdate = ParentUpdate & {
+  action: 'pin' | 'unpin'
+  duration: number
+  expiresAt?: number
+}
+```
+
+<ResponseField name="key" type="WAMessageKey" required>
+  The original message, from your account's perspective.
+</ResponseField>
+
+<ResponseField name="actor" type="string" required>
+  The user who changed the message, without a device suffix.
+</ResponseField>
+
+<ResponseField name="id" type="string" required>
+  The ID of the change, used to order changes with the same timestamp.
+</ResponseField>
+
+<ResponseField name="senderTimestampMs" type="number" required>
+  When the actor made the change, in Unix milliseconds.
+</ResponseField>
+
+<ResponseField name="action" type="'pin' | 'unpin'" required>
+  Whether this pins or unpins the original message.
+</ResponseField>
+
+<ResponseField name="duration" type="number" required>
+  The duration sent with the pin, in seconds. Zero for an unpin.
+</ResponseField>
+
+<ResponseField name="expiresAt" type="number">
+  When the pin expires, in Unix seconds. Absent for unpins.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-state.ts#L114)</div>
+
+### KeepUpdate
+
+A change to whether a disappearing message stays in the chat.
+
+```ts
+type KeepUpdate = ParentUpdate & { action: 'keep' | 'undo'; authorVeto: boolean }
+```
+
+<ResponseField name="key" type="WAMessageKey" required>
+  The original message, from your account's perspective.
+</ResponseField>
+
+<ResponseField name="actor" type="string" required>
+  The user who changed the message, without a device suffix.
+</ResponseField>
+
+<ResponseField name="id" type="string" required>
+  The ID of the change, used to order changes with the same timestamp.
+</ResponseField>
+
+<ResponseField name="senderTimestampMs" type="number" required>
+  When the actor made the change, in Unix milliseconds.
+</ResponseField>
+
+<ResponseField name="action" type="'keep' | 'undo'" required>
+  Whether the actor kept the message or undid a keep.
+</ResponseField>
+
+<ResponseField name="authorVeto" type="boolean" required>
+  The original author undid a keep. Only the author can keep the message again.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-state.ts#L19)</div>
+
+### StickerReaction
+
+A sticker someone reacted with.
+
+<ResponseField name="key" type="WAMessageKey" required>
+  The key of the message they reacted to.
+</ResponseField>
+
+<ResponseField name="sticker" type="proto.Message.IStickerMessage" required>
+  The sticker. Download it with `downloadMediaMessage`.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L418)</div>
+
+### ForwardInfo
+
+What WhatsApp allows and shows when a message is forwarded. `getForwardInfo` returns it.
+
+<ResponseField name="canForward" type="boolean" required>
+  Whether the WhatsApp apps let people forward the message.
+</ResponseField>
+
+<ResponseField name="reason" type="ForwardBlockReason">
+  Why they don't. Only set when `canForward` is `false`.
+</ResponseField>
+
+<ResponseField name="isForwarded" type="boolean" required>
+  Whether the message was forwarded to this chat.
+</ResponseField>
+
+<ResponseField name="isFrequentlyForwarded" type="boolean" required>
+  Whether the message was forwarded many times. The apps show it with two arrows.
+</ResponseField>
+
+<ResponseField name="nextScore" type="number" required>
+  The forwarding score of a copy you forward. `0` means the copy is not shown as forwarded.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L802)</div>
+
+### ForwardBlockReason
+
+Why WhatsApp does not let people forward a message:
+- `no-content`: there is nothing to forward, for example because the message was deleted.
+- `view-once`: it can only be opened once.
+- `round-video`: it is a round video someone else sent.
+- `live-location`: it is a location that still changes.
+- `buttons`: it has buttons, a menu or a carousel.
+- `kind`: messages of this kind can't be forwarded, for example polls, events, invites, orders and payments.
+
+```ts
+type ForwardBlockReason =
+  | 'no-content'
+  | 'view-once'
+  | 'round-video'
+  | 'live-location'
+  | 'buttons'
+  | 'kind'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L776)</div>
+
+### SelectGroupHistoryOptions
+
+Which messages to share with a new member.
+
+<ResponseField name="now" type="number">
+  Unix seconds, defaults to now.
+</ResponseField>
+
+<ResponseField name="limit" type="number">
+  Defaults to 100.
+</ResponseField>
+
+<ResponseField name="timeLimitSeconds" type="number">
+  Defaults to 30 days.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L497)</div>
+
+## Constants
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `WEB_PIN_DURATION` | `604800` | Seven days in seconds. Pass this as `time` to pin for WhatsApp Web's default duration. |
+| `WA_DEFAULT_EPHEMERAL` | `7 * 24 * 60 * 60` | The usual timer of disappearing messages: 7 days, in seconds. |

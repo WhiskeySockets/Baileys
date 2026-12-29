@@ -1,0 +1,78 @@
+---
+title: "Migrar da 6.x"
+description: "Passe do libsignal-node para o libsignal 7 com as sessões que você já tem."
+---
+
+As sessões que você guardou continuam funcionando. A versão 7 lê o JSON que a 6.x gravou e grava o mesmo JSON, então você também pode voltar. As funções são novas, então seu código muda.
+
+Se você usa o Baileys, não precisa fazer nada aqui. Ele já fez essa mudança por você.
+
+## Sessões
+
+| 6.x | 7.x |
+| --- | --- |
+| `new SessionBuilder(storage, addr).initOutgoing(device)` | `processPreKeyBundle(store, address, bundle)` |
+| `new SessionCipher(storage, addr).encrypt(buffer)`, retorna `{ type: 3 \| 1, body }` | `encrypt(store, address, bytes)`, retorna `{ type: 'pkmsg' \| 'msg', ciphertext }` |
+| `cipher.decryptPreKeyWhisperMessage(body)` | `decrypt(store, address, { type: 'pkmsg', ciphertext })` |
+| `cipher.decryptWhisperMessage(body)` | `decrypt(store, address, { type: 'msg', ciphertext })` |
+| `cipher.hasOpenSession()` | `hasSession(store, address)` |
+| `cipher.closeOpenSession()` | `deleteSession(store, address)` |
+| `new ProtocolAddress(id, deviceId)` | `createAddress(name, deviceId)` |
+| `address.toString()` | `addressToString(address)` |
+| `keyhelper.generateIdentityKeyPair()` e as outras | `generateIdentityKeyPair()` e as outras, de `libsignal` |
+
+`closeOpenSession()` mantinha a sessão fechada no registro. `deleteSession()` apaga o registro.
+
+## Seu armazenamento
+
+| 6.x | 7.x |
+| --- | --- |
+| `loadSession()`, `storeSession()` com um `SessionRecord` | `loadSession()`, `commit({ sessions })` com o registro em JSON |
+| `getOurIdentity()`, `getOurRegistrationId()` | `getLocalIdentity()` |
+| `loadPreKey(id)`, `removePreKey(id)` | `loadPreKey(id)`, `commit({ preKeys: { [id]: null } })` |
+| `loadSignedPreKey(id)`, retorna `{ pubKey, privKey }` | `loadSignedPreKey(id)`, retorna `{ keyPair, signature }` |
+| `isTrustedIdentity(id, key)` | `isTrustedIdentity(address, key, direction)`, opcional |
+
+Você não precisa mais de `SessionRecord.serialize()` e `deserialize()`: o armazenamento guarda o JSON como ele é. Tudo o que uma operação mudou agora chega em um único [`commit()`](/pt-BR/libsignal/store#gravar-mudanças).
+
+Os pares de chaves são `{ public, private }` em vez de `{ pubKey, privKey }`, e os bytes são `Uint8Array` em vez de `Buffer`. A 6.x não dizia como guardar identidades e pre-keys, então converta as suas se manteve os nomes antigos.
+
+## Crypto e curve
+
+Eles têm seus próprios pontos de entrada, [`libsignal/crypto`](/libsignal-reference/crypto) e [`libsignal/curve`](/libsignal-reference/curve).
+
+| 6.x | 7.x |
+| --- | --- |
+| `crypto.encrypt()`, `crypto.decrypt()` | `aesCbcEncrypt()`, `aesCbcDecrypt()` |
+| `crypto.calculateMAC()`, `crypto.verifyMAC()` | `hmacSha256()`, `verifyMac()` |
+| `crypto.hash()` | `sha512()` |
+| `crypto.deriveSecrets()` | `deriveSecrets()` |
+| `curve.getPublicFromPrivateKey()` | `getPublicKey()` |
+
+`generateKeyPair()`, `calculateAgreement()`, `calculateSignature()` e `verifySignature()` mantêm os nomes, em `libsignal/curve`.
+
+## Erros
+
+As classes de erro viraram [códigos](/pt-BR/libsignal/errors).
+
+| 6.x | 7.x |
+| --- | --- |
+| `SessionError` | `NO_SESSION` |
+| `MessageCounterError` | `DUPLICATE_MESSAGE` |
+| `PreKeyError` | `MISSING_PRE_KEY` |
+| `UntrustedIdentityKeyError` | `UNTRUSTED_IDENTITY` |
+
+## O que se comporta de outro jeito
+
+- A assinatura de um bundle de pre-keys é verificada. A 6.x não a verificava, então um bundle que funcionava antes agora pode falhar com `INVALID_BUNDLE`.
+- Quando a chave de identidade de um dispositivo muda, a sessão antiga é apagada e a próxima mensagem com pre-key inicia outra.
+- Uma mensagem repetida sempre falha com `DUPLICATE_MESSAGE`. A 6.x usava um erro diferente para cada tipo de mensagem.
+- Nada é escrito no console.
+
+## O que foi removido
+
+- As classes `SessionCipher`, `SessionBuilder`, `SessionRecord` e `ProtocolAddress`, e todos os caminhos `libsignal/src/...`.
+- `FingerprintGenerator`. Não há substituto.
+- As dependências `protobufjs` e `curve25519-js`.
+
+A licença também mudou. A versão 7 é uma nova implementação sob MIT, sem código do libsignal-node, que é GPL-3.0.

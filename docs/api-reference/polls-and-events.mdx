@@ -1,0 +1,666 @@
+---
+title: "Polls and events"
+description: "Create polls and events, and count votes and answers."
+---
+
+Guides: [Polls and events](/messaging/polls-and-events)
+
+## Types
+
+### PollMessageOptions
+
+A poll.
+
+<ResponseField name="name" type="string" required>
+  The question.
+</ResponseField>
+
+<ResponseField name="selectableCount" type="number">
+  How many options people can pick. `0`, the default, means any number. A quiz always uses `1`.
+</ResponseField>
+
+<ResponseField name="values" type="string[]" required>
+  The options. WhatsApp shows 2 to 12 different ones. `validatePoll` checks a poll against the limits.
+</ResponseField>
+
+<ResponseField name="correctAnswer" type="string">
+  Turns the poll into a quiz: the option that is right, written exactly as in `values`.
+  People can pick one option, so leave `selectableCount` out or set it to `1`.
+  WhatsApp offers quizzes in channels.
+</ResponseField>
+
+<ResponseField name="contentType" type="'TEXT' | 'IMAGE'">
+  Poll option type. Defaults to text options.
+  `'IMAGE'` makes an image poll: pass `optionImageHashes`, then send each option image
+  with a `MEDIA_POLL` association to the poll.
+</ResponseField>
+
+<ResponseField name="optionImageHashes" type="Uint8Array[]">
+  Required when `contentType` is `'IMAGE'`. SHA-256 digest of each option image, in the same order as values. WhatsApp Web uses these to match the images to their options.
+</ResponseField>
+
+<ResponseField name="messageSecret" type="Uint8Array">
+  32 byte message secret to encrypt poll selections.
+</ResponseField>
+
+<ResponseField name="toAnnouncementGroup" type="boolean">
+  Set to `true` when the poll goes to a community's announcement group.
+</ResponseField>
+
+<ResponseField name="allowAddOption" type="boolean">
+  Let other participants add options to the poll after it is created.
+  Emits `pollCreationMessageV6` (unless `toAnnouncementGroup` is set).
+</ResponseField>
+
+<ResponseField name="hideParticipantName" type="boolean">
+  Hide voter names from poll results.
+  Emits `pollCreationMessageV6` (unless `toAnnouncementGroup` is set).
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L280)</div>
+
+### PollVoteOptions
+
+Your vote in a poll.
+
+<ResponseField name="key" type="WAMessageKey" required>
+  Key of the poll creation message.
+</ResponseField>
+
+<ResponseField name="selectedOptions" type="(string | Uint8Array)[]" required>
+  Names of the chosen options, exactly as in the poll. This replaces your earlier vote; an empty
+  array removes it. Image poll options go by the `optionHash` bytes from the poll instead.
+</ResponseField>
+
+<ResponseField name="messageSecret" type="Uint8Array">
+  32 byte poll message secret; looked up from the stored poll when omitted.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L336)</div>
+
+### PollAddOptionOptions
+
+An option to add to a poll.
+
+<ResponseField name="key" type="WAMessageKey" required>
+  Key of the poll creation message the option is added to.
+</ResponseField>
+
+<ResponseField name="optionName" type="string" required>
+  The new option.
+</ResponseField>
+
+<ResponseField name="messageSecret" type="Uint8Array">
+  32 byte poll message secret; looked up from the stored poll when omitted.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L326)</div>
+
+### EventMessageOptions
+
+An event people can answer in the chat.
+
+<ResponseField name="name" type="string" required>
+  The event's name, up to 100 characters. `validateEvent` checks an event against the limits of WhatsApp.
+</ResponseField>
+
+<ResponseField name="description" type="string">
+  The event's description.
+</ResponseField>
+
+<ResponseField name="startDate" type="Date" required>
+  When it starts.
+</ResponseField>
+
+<ResponseField name="endDate" type="Date">
+  When it ends.
+</ResponseField>
+
+<ResponseField name="location" type="WALocationMessage">
+  Where it takes place.
+</ResponseField>
+
+<ResponseField name="call" type="'audio' | 'video'">
+  Adds a call link of this kind.
+</ResponseField>
+
+<ResponseField name="isCancelled" type="boolean">
+  Whether the event is off.
+</ResponseField>
+
+<ResponseField name="isScheduleCall" type="boolean">
+  Whether the event is a planned call.
+</ResponseField>
+
+<ResponseField name="extraGuestsAllowed" type="boolean">
+  Whether guests may bring people.
+</ResponseField>
+
+<ResponseField name="reminderOffsetSec" type="number">
+  Remind guests this many seconds before the event starts.
+</ResponseField>
+
+<ResponseField name="messageSecret" type="Uint8Array">
+  The 32-byte secret that encrypts the answers. Made for you when missing.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L361)</div>
+
+### EventResponseOptions
+
+Your answer to an event invitation.
+
+<ResponseField name="key" type="WAMessageKey" required>
+  Key of the event message.
+</ResponseField>
+
+<ResponseField name="response" type="'going' | 'notGoing' | 'maybe'" required>
+  Whether you are going.
+</ResponseField>
+
+<ResponseField name="extraGuestCount" type="number">
+  People you bring along, for events with `extraGuestsAllowed`.
+</ResponseField>
+
+<ResponseField name="messageSecret" type="Uint8Array">
+  32 byte event message secret; looked up from the stored event when omitted.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L349)</div>
+
+### EventEditOptions
+
+A new version of an event. It replaces all the details, so give the ones you want to keep too.
+
+```ts
+type EventEditOptions = EventMessageOptions & { joinLink?: string; key: WAMessageKey }
+```
+
+<ResponseField name="joinLink" type="string">
+  Existing call join link to keep when `call` is not set.
+</ResponseField>
+
+<ResponseField name="key" type="WAMessageKey" required>
+  Key of the event message to edit or cancel.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L387)</div>
+
+### ContentProblem
+
+Something in a poll or event that the WhatsApp apps may not accept.
+
+<ResponseField name="field" type="string" required>
+  The field with the problem, for example `'name'` or `'values[2]'`.
+</ResponseField>
+
+<ResponseField name="problem" type="string" required>
+  What is wrong with it.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L318)</div>
+
+### SharableEventStatus
+
+Whether an event is still on.
+
+```ts
+type SharableEventStatus = 'active' | 'canceled' | 'suspended' | 'unknown'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/EventNotification.ts#L2)</div>
+
+### SharableEventRsvpStatus
+
+A guest's answer to an invitation.
+
+```ts
+type SharableEventRsvpStatus = 'going' | 'maybe' | 'notGoing' | 'noResponse'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/EventNotification.ts#L5)</div>
+
+### SharableEventDeleteReason
+
+Why an event is gone.
+
+```ts
+type SharableEventDeleteReason = 'deletedByHost' | 'expired'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/EventNotification.ts#L8)</div>
+
+### SharableEventReminderType
+
+What a reminder is about.
+
+```ts
+type SharableEventReminderType = 'eventStarted' | 'eventStartingSoon'
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/EventNotification.ts#L11)</div>
+
+### SharableEventLocation
+
+Where an event takes place.
+
+<ResponseField name="name" type="string">
+  The name of the place.
+</ResponseField>
+
+<ResponseField name="address" type="string">
+  The address.
+</ResponseField>
+
+<ResponseField name="webUrl" type="string">
+  A link to the place.
+</ResponseField>
+
+<ResponseField name="latitude" type="number">
+  The latitude, in degrees.
+</ResponseField>
+
+<ResponseField name="longitude" type="number">
+  The longitude, in degrees.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/EventNotification.ts#L14)</div>
+
+### SharableEventCallLink
+
+The call that belongs to an event.
+
+<ResponseField name="token" type="string">
+  The token of the call link. Put it after `CALL_VIDEO_PREFIX` or `CALL_AUDIO_PREFIX`.
+</ResponseField>
+
+<ResponseField name="mediaType" type="'audio' | 'video'">
+  The kind of call.
+</ResponseField>
+
+<ResponseField name="waitingRoomEnabled" type="boolean">
+  Whether guests wait until someone lets them in.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/EventNotification.ts#L28)</div>
+
+### SharableEventCoverImage
+
+The picture of an event.
+
+<ResponseField name="handle" type="string">
+  WhatsApp's handle of the picture.
+</ResponseField>
+
+<ResponseField name="url" type="string">
+  A link to the picture.
+</ResponseField>
+
+<ResponseField name="isPreset" type="boolean">
+  Whether it is one of WhatsApp's own pictures.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/EventNotification.ts#L38)</div>
+
+### SharableEventMetadata
+
+Shared metadata carried by `NotificationEventInvite` and `NotificationEventUpdate`.
+
+<ResponseField name="eventId" type="string" required>
+  The event's ID.
+</ResponseField>
+
+<ResponseField name="name" type="string">
+  The event's name.
+</ResponseField>
+
+<ResponseField name="description" type="string">
+  The event's description.
+</ResponseField>
+
+<ResponseField name="status" type="SharableEventStatus">
+  Whether the event is still on.
+</ResponseField>
+
+<ResponseField name="startTimestamp" type="number">
+  Event start time in unix seconds.
+</ResponseField>
+
+<ResponseField name="endTimestamp" type="number">
+  Event end time in unix seconds.
+</ResponseField>
+
+<ResponseField name="reminderTimestamp" type="number">
+  Reminder time in unix seconds.
+</ResponseField>
+
+<ResponseField name="createdTimestamp" type="number">
+  Creation time in unix seconds.
+</ResponseField>
+
+<ResponseField name="updatedTimestampUsec" type="number">
+  Last update time in unix microseconds.
+</ResponseField>
+
+<ResponseField name="maxAdditionalGuests" type="number">
+  How many people each guest may bring.
+</ResponseField>
+
+<ResponseField name="creatorLid" type="string">
+  The LID of the host.
+</ResponseField>
+
+<ResponseField name="location" type="SharableEventLocation">
+  Where the event takes place.
+</ResponseField>
+
+<ResponseField name="callLink" type="SharableEventCallLink">
+  The call that belongs to the event.
+</ResponseField>
+
+<ResponseField name="coverImage" type="SharableEventCoverImage">
+  The event's picture.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/EventNotification.ts#L48)</div>
+
+### SharableEventNotification
+
+Server notifications for sharable events (WAWebSharableEventNotificationHandler,
+WAWebSharableEventMexNotificationHandlers).
+
+```ts expandable
+type SharableEventNotification =
+  | ({ type: 'invite' } & SharableEventMetadata)
+  | ({ type: 'update' } & SharableEventMetadata)
+  | {
+      creatorLid?: string
+      eventId: string
+      inviteeLid?: string
+      name?: string
+      rsvpStatus?: SharableEventRsvpStatus
+      type: 'rsvp'
+    }
+  | {
+      creatorLid?: string
+      deleteReason?: SharableEventDeleteReason
+      eventId: string
+      name?: string
+      type: 'delete'
+    }
+  | {
+      eventId: string
+      name?: string
+      reminderType?: SharableEventReminderType
+      startTimestamp?: number
+      status?: SharableEventStatus
+      type: 'reminder'
+    }
+  | {
+      actorLid?: string
+      eventId: string
+      name?: string
+      removedLid?: string
+      type: 'invite-remove'
+    }
+```
+
+<ResponseField name="creatorLid" type="string">
+  The LID of the host.
+</ResponseField>
+
+<ResponseField name="eventId" type="string">
+  The event's ID.
+</ResponseField>
+
+<ResponseField name="inviteeLid" type="string">
+  The LID of the guest who answered.
+</ResponseField>
+
+<ResponseField name="name" type="string">
+  The event's name.
+</ResponseField>
+
+<ResponseField name="rsvpStatus" type="SharableEventRsvpStatus">
+  The guest's answer.
+</ResponseField>
+
+<ResponseField name="deleteReason" type="SharableEventDeleteReason">
+  Why the event is gone.
+</ResponseField>
+
+<ResponseField name="reminderType" type="SharableEventReminderType">
+  What the reminder is about.
+</ResponseField>
+
+<ResponseField name="startTimestamp" type="number">
+  Event start time in unix seconds.
+</ResponseField>
+
+<ResponseField name="status" type="SharableEventStatus">
+  Whether the event is still on.
+</ResponseField>
+
+<ResponseField name="actorLid" type="string">
+  The LID of who removed the guest.
+</ResponseField>
+
+<ResponseField name="removedLid" type="string">
+  The LID of the guest who was removed.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/EventNotification.ts#L83)</div>
+
+## Functions
+
+<div className="ref-index">
+
+| Function | What it does |
+| --- | --- |
+| [`validatePoll()`](#validatepoll) | Checks a poll against the limits of the WhatsApp apps, before you send it. |
+| [`validateEvent()`](#validateevent) | Checks an event against the limits of the WhatsApp apps, before you send it. |
+| [`getAggregateVotesInPollMessage()`](#getaggregatevotesinpollmessage) | Aggregates all poll updates in a poll. |
+| [`getAggregateResponsesInEventMessage()`](#getaggregateresponsesineventmessage) | Aggregates all event responses in an event message. |
+| [`getPollCreationMessage()`](#getpollcreationmessage) | Finds the poll in a message, in any of WhatsApp's poll versions. |
+| [`updateMessageWithPollUpdate()`](#updatemessagewithpollupdate) | Adds a vote to a poll in place of the same person's earlier one. |
+| [`updateMessageWithPollAddOption()`](#updatemessagewithpolladdoption) | Adds an option to a stored poll, unless it is already there. |
+| [`updateMessageWithEventResponse()`](#updatemessagewitheventresponse) | Adds an answer to an event in place of the same person's earlier one. |
+
+</div>
+
+### validatePoll()
+
+Checks a poll against the limits of the WhatsApp apps, before you send it.
+An app may not show a poll that breaks them. `sendMessage` still sends it, and writes the problems to the logger.
+It throws if the image hashes or the quiz are invalid, or if `selectableCount` is out of range.
+This function names those problems too.
+
+```ts
+function validatePoll(poll: PollMessageOptions): ContentProblem[]
+```
+
+<ResponseField name="poll" type="PollMessageOptions" required>
+  What you would pass as `poll` to `sendMessage()`
+</ResponseField>
+
+**Returns** the problems, or an empty list if there are none
+
+```ts Example
+const problems = validatePoll(poll)
+```
+
+<div className="ref-links">[Send a poll](/messaging/polls-and-events#send-a-poll) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/content-checks.ts#L26)</div>
+
+### validateEvent()
+
+Checks an event against the limits of the WhatsApp apps, before you send it.
+An app may not show an event that breaks them. `sendMessage` still sends it, and writes the problems to the logger.
+It throws if `reminderOffsetSec` is invalid. This function names that problem too.
+
+```ts
+function validateEvent(event: EventMessageOptions): ContentProblem[]
+```
+
+<ResponseField name="event" type="EventMessageOptions" required>
+  What you would pass as `event` to `sendMessage()`
+</ResponseField>
+
+**Returns** the problems, or an empty list if there are none
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/content-checks.ts#L90)</div>
+
+### getAggregateVotesInPollMessage()
+
+Aggregates all poll updates in a poll.
+
+```ts
+function getAggregateVotesInPollMessage(
+  msg: Pick<WAMessage, 'message' | 'pollUpdates'>,
+  meId?: string,
+  addedOptionNames?: string[]
+): VoteAggregation[]
+```
+
+<ResponseField name="msg" type="Pick<WAMessage, 'message' | 'pollUpdates'>" required>
+  The poll creation message
+</ResponseField>
+
+<ResponseField name="meId" type="string">
+  Your jid
+</ResponseField>
+
+<ResponseField name="addedOptionNames" type="string[]">
+  Names of options added after creation, if not already merged onto `msg.message`
+</ResponseField>
+
+**Returns** A list of options & their voters
+
+```ts Example
+const results = getAggregateVotesInPollMessage(poll, sock.user?.id)
+```
+
+<div className="ref-links">[Count the votes](/messaging/polls-and-events#count-the-votes) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1892)</div>
+
+### getAggregateResponsesInEventMessage()
+
+Aggregates all event responses in an event message.
+
+```ts
+function getAggregateResponsesInEventMessage(
+  msg: Pick<WAMessage, 'eventResponses'>,
+  meId?: string
+): ResponseAggregation[]
+```
+
+<ResponseField name="msg" type="Pick<WAMessage, 'eventResponses'>" required>
+  The event creation message
+</ResponseField>
+
+<ResponseField name="meId" type="string">
+  Your jid
+</ResponseField>
+
+**Returns** A list of response types & their responders
+
+```ts Example
+const results = getAggregateResponsesInEventMessage(event, sock.user?.id)
+```
+
+<div className="ref-links">[Read the answers](/messaging/polls-and-events#read-the-answers) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1970)</div>
+
+### getPollCreationMessage()
+
+Finds the poll in a message, in any of WhatsApp's poll versions.
+
+```ts
+function getPollCreationMessage(
+  message: proto.IMessage | undefined | null
+): proto.Message.IPollCreationMessage | undefined
+```
+
+<ResponseField name="message" type="proto.IMessage | undefined | null" required>
+  The content
+</ResponseField>
+
+**Returns** the poll, or `undefined` if there is none
+
+```ts Example
+console.log(getChatId(msg.key), getPollCreationMessage(msg.message)?.name)
+```
+
+<div className="ref-links">[Skip what isn't a chat message](/messaging/receiving-messages#skip-what-isnt-a-chat-message) [Quiz](/messaging/polls-and-events#quiz) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1785)</div>
+
+### updateMessageWithPollUpdate()
+
+Adds a vote to a poll in place of the same person's earlier one. Changes the message itself.
+
+```ts
+function updateMessageWithPollUpdate(
+  msg: Pick<WAMessage, 'pollUpdates'>,
+  update: proto.IPollUpdate
+): void
+```
+
+<ResponseField name="msg" type="Pick<WAMessage, 'pollUpdates'>" required>
+  The poll message
+</ResponseField>
+
+<ResponseField name="update" type="proto.IPollUpdate" required>
+  The vote
+</ResponseField>
+
+```ts Example
+updateMessageWithPollUpdate(poll, pollUpdate)
+```
+
+<div className="ref-links">[Count the votes](/messaging/polls-and-events#count-the-votes) [Keep chats and contacts too](/concepts/data-store#keep-chats-and-contacts-too) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1837)</div>
+
+### updateMessageWithPollAddOption()
+
+Adds an option to a stored poll, unless it is already there. Changes the message itself.
+
+```ts
+function updateMessageWithPollAddOption(
+  msg: Pick<WAMessage, 'message'>,
+  update: PollAddOptionMessage
+): void
+```
+
+<ResponseField name="msg" type="Pick<WAMessage, 'message'>" required>
+  The poll message
+</ResponseField>
+
+<ResponseField name="update" type="PollAddOptionMessage" required>
+  The new option
+</ResponseField>
+
+```ts Example
+updateMessageWithPollAddOption(poll, update.pollAddOption)
+```
+
+<div className="ref-links">[Count the votes](/messaging/polls-and-events#count-the-votes) [Keep chats and contacts too](/concepts/data-store#keep-chats-and-contacts-too) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1808)</div>
+
+### updateMessageWithEventResponse()
+
+Adds an answer to an event in place of the same person's earlier one. Changes the message itself.
+
+```ts
+function updateMessageWithEventResponse(
+  msg: Pick<WAMessage, 'eventResponses'>,
+  update: proto.IEventResponse
+): void
+```
+
+<ResponseField name="msg" type="Pick<WAMessage, 'eventResponses'>" required>
+  The event message
+</ResponseField>
+
+<ResponseField name="update" type="proto.IEventResponse" required>
+  The answer
+</ResponseField>
+
+```ts Example
+updateMessageWithEventResponse(event, response)
+```
+
+<div className="ref-links">[Read the answers](/messaging/polls-and-events#read-the-answers) [Keep chats and contacts too](/concepts/data-store#keep-chats-and-contacts-too) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages.ts#L1861)</div>

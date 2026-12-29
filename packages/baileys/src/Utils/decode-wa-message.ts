@@ -20,9 +20,12 @@ import {
 	//	transferDevice
 } from '../WABinary'
 import { isBotJid } from './bot-message'
+import { describeError } from './describe-error'
 import { unpadRandomMax16 } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusStanza } from './group-status'
+import { type InboundDecryption, inboundDecryptions } from './inbound-decryption'
 import type { ILogger } from './logger'
+import { hasContent } from './message-fields'
 import { RetryReason } from './message-retry-manager'
 
 /**
@@ -57,7 +60,7 @@ const storeMappingFromEnvelope = async (
 			await repository.migrateSession(sender, senderAlt)
 			logger.debug({ sender, senderAlt }, 'Stored LID mapping from envelope')
 		} catch (error) {
-			logger.warn({ sender, senderAlt, error }, 'Failed to store LID mapping')
+			logger.warn({ sender, senderAlt, error: describeError(error) }, 'Failed to store LID mapping')
 		}
 	}
 }
@@ -227,8 +230,10 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 
 	const addressingContext = extractAddressingContext(stanza)
 
-	const isMe = (jid: string) => areJidsSameUser(jid, meId)
-	const isMeLid = (jid: string) => areJidsSameUser(jid, meLid)
+	// areJidsSameUser compares only the user part, and a phone number can share its digits with a LID
+	const isLidAddress = (jid: string) => Boolean(isLidUser(jid) || isHostedLidUser(jid))
+	const isMe = (jid: string) => !isLidAddress(jid) && areJidsSameUser(jid, meId)
+	const isMeLid = (jid: string) => isLidAddress(jid) && !!meLid && areJidsSameUser(jid, meLid)
 
 	const metaAttrs = getBinaryNodeChild(stanza, 'meta')?.attrs
 	const targetChatJid = metaAttrs?.target_chat_jid_lid || metaAttrs?.target_chat_jid
@@ -406,6 +411,7 @@ function assertStatusSessionSupport(repository: SignalRepositoryWithLIDStore, sc
  * @param repository - the Signal repository, `sock.signalRepository`
  * @param logger - gets errors
  * @param statusSessionMode - the `statusSessionMode` of the config
+ * @param inbound - lets the decryption stop when the socket is destroyed; `decrypt()` then throws
  * @returns the message, and `decrypt()`, which fills in its content. If that fails, the message gets the stub type
  * `CIPHERTEXT` instead
  */
@@ -415,8 +421,20 @@ export const decryptMessageNode = (
 	meLid: string,
 	repository: SignalRepositoryWithLIDStore,
 	logger: ILogger,
-	statusSessionMode: 0 | 1 | 2 | 3 = 1
+	statusSessionMode: 0 | 1 | 2 | 3 = 1,
+	inbound?: InboundDecryption
 ) => {
+	/** The options belong to this message only during the call: an app may use the same object again. */
+	const open = async <T extends object>(options: T, call: (options: T) => Promise<Uint8Array>) => {
+		if (!inbound) return call(options)
+		inboundDecryptions.set(options, inbound)
+		try {
+			return await call(options)
+		} finally {
+			inboundDecryptions.delete(options)
+		}
+	}
+
 	const { fullMessage, author, sender, msgType } = decodeMessageNode(stanza, meId, meLid)
 	let firstFailure: { reason: RetryReason | undefined } | undefined
 	return {
@@ -427,6 +445,7 @@ export const decryptMessageNode = (
 		getRetryReason: () => firstFailure?.reason,
 		async decrypt() {
 			let decryptables = 0
+			let isGroupPartRead = false
 			if (Array.isArray(stanza.content)) {
 				for (const { tag, attrs, content } of stanza.content) {
 					if (tag === 'verified_name' && content instanceof Uint8Array) {
@@ -472,21 +491,22 @@ export const decryptMessageNode = (
 
 						switch (e2eType) {
 							case 'skmsg':
-								msgBuffer = await repository.decryptGroupMessage({
-									group: sender,
-									authorJid: author,
-									msg: content
-								})
+								msgBuffer = await open({ group: sender, authorJid: author, msg: content }, options =>
+									repository.decryptGroupMessage(options)
+								)
 								break
 							case 'pkmsg':
 							case 'msg':
 								assertStatusSessionSupport(repository, getStatusSessionScope(stanza, statusSessionMode))
-								msgBuffer = await repository.decryptMessage({
-									jid: decryptionJid,
-									type: e2eType,
-									ciphertext: content,
-									sessionScope: getStatusSessionScope(stanza, statusSessionMode)
-								})
+								msgBuffer = await open(
+									{
+										jid: decryptionJid,
+										type: e2eType,
+										ciphertext: content,
+										sessionScope: getStatusSessionScope(stanza, statusSessionMode)
+									},
+									options => repository.decryptMessage(options)
+								)
 								break
 							case 'plaintext':
 								msgBuffer = content
@@ -511,7 +531,10 @@ export const decryptMessageNode = (
 									item: msg.senderKeyDistributionMessage
 								})
 							} catch (err) {
-								logger.error({ key: fullMessage.key, err }, 'failed to process sender key distribution message')
+								logger.error(
+									{ key: fullMessage.key, err: describeError(err) },
+									'failed to process sender key distribution message'
+								)
 							}
 						}
 
@@ -520,10 +543,15 @@ export const decryptMessageNode = (
 						} else {
 							fullMessage.message = msg
 						}
+
+						if (e2eType === 'skmsg') {
+							isGroupPartRead = hasContent(msg)
+						}
 					} catch (err: unknown) {
+						if (inbound?.isStopped) throw err
 						const errorContext = {
 							key: fullMessage.key,
-							err,
+							err: describeError(err),
 							messageType: tag === 'plaintext' ? 'plaintext' : attrs.type,
 							sender,
 							author,
@@ -545,6 +573,13 @@ export const decryptMessageNode = (
 
 			if (msgType === 'group' && hasGroupStatusWrapper(fullMessage.message)) {
 				fullMessage.isGroupStatus = true
+			}
+
+			// Every failure was a part that had been used before, so the message is complete. Decided after all parts,
+			// because each failure replaces the stub of the one before.
+			if (isGroupPartRead && !firstFailure) {
+				delete fullMessage.messageStubType
+				delete fullMessage.messageStubParameters
 			}
 
 			// if nothing was found to decrypt

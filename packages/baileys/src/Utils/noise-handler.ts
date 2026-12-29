@@ -218,6 +218,10 @@ export const makeNoiseHandler = ({
 	}
 
 	return {
+		/** whether frames are encrypted now; `finishInit()` still delivers what came before that */
+		get isReady() {
+			return isFinished
+		},
 		encrypt,
 		decrypt,
 		authenticate,

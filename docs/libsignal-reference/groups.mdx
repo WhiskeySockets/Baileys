@@ -1,0 +1,118 @@
+---
+title: "Groups"
+description: "Encrypt for a group with sender keys."
+---
+
+Guides: [Encrypt for groups](/libsignal/groups)
+
+## Functions
+
+<div className="ref-index">
+
+| Function | What it does |
+| --- | --- |
+| [`senderKeyId()`](#senderkeyid) | The id a sender's record for `groupId` is stored under. |
+| [`createSenderKeyDistribution()`](#createsenderkeydistribution) | Our distribution message for `groupId`, creating our sender key on first use. |
+| [`processSenderKeyDistribution()`](#processsenderkeydistribution) | Stores a member's sender key from the distribution message they sent us. |
+| [`groupEncrypt()`](#groupencrypt) | Encrypts with our sender key for `groupId`, creating it on first use. |
+| [`groupDecrypt()`](#groupdecrypt) | Decrypts a member's group message. |
+
+</div>
+
+### senderKeyId()
+
+The id a sender's record for `groupId` is stored under.
+
+```ts
+function senderKeyId(groupId: string, sender: SignalAddress): string
+```
+
+```ts Example
+import { senderKeyId } from 'libsignal'
+
+await deleteSenderKeyRow(senderKeyId(groupId, alice))
+```
+
+<div className="ref-links">[When someone leaves](/libsignal/groups#when-someone-leaves) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/group.ts#L39)</div>
+
+### createSenderKeyDistribution()
+
+Our distribution message for `groupId`, creating our sender key on first
+use. Send it to every member over their 1:1 sessions.
+
+```ts
+function createSenderKeyDistribution(
+  store: SenderKeyStore,
+  groupId: string,
+  sender: SignalAddress,
+  options?: SignalOptions
+): Promise<Uint8Array>
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/group.ts#L94)</div>
+
+### processSenderKeyDistribution()
+
+Stores a member's sender key from the distribution message they sent us.
+
+```ts
+function processSenderKeyDistribution(
+  store: SenderKeyStore,
+  groupId: string,
+  sender: SignalAddress,
+  distribution: Uint8Array,
+  options?: SignalOptions
+): Promise<void>
+```
+
+```ts Example
+await processSenderKeyDistribution(bobStore, groupId, alice, senderKeyDistributionMessage)
+```
+
+<div className="ref-links">[Send and receive](/libsignal/groups#send-and-receive) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/group.ts#L102)</div>
+
+### groupEncrypt()
+
+Encrypts with our sender key for `groupId`, creating it on first use. The
+distribution message is returned too, for members that do not have it yet.
+
+```ts
+function groupEncrypt(
+  store: SenderKeyStore,
+  groupId: string,
+  sender: SignalAddress,
+  plaintext: Uint8Array,
+  options?: SignalOptions
+): Promise<{ ciphertext: Uint8Array; senderKeyDistributionMessage: Uint8Array }>
+```
+
+```ts Example
+const { ciphertext, senderKeyDistributionMessage } = await groupEncrypt(
+	aliceStore,
+	groupId,
+	alice,
+	new TextEncoder().encode('Hello everyone')
+)
+```
+
+<div className="ref-links">[Send and receive](/libsignal/groups#send-and-receive) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/group.ts#L121)</div>
+
+### groupDecrypt()
+
+Decrypts a member's group message. Throws `NO_SESSION` without their sender key.
+
+```ts
+function groupDecrypt(
+  store: SenderKeyStore,
+  groupId: string,
+  sender: SignalAddress,
+  ciphertext: Uint8Array,
+  options?: SignalOptions
+): Promise<Uint8Array>
+```
+
+```ts Example
+const plaintext = await groupDecrypt(bobStore, groupId, alice, ciphertext)
+```
+
+<div className="ref-links">[Send and receive](/libsignal/groups#send-and-receive) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/group.ts#L137)</div>

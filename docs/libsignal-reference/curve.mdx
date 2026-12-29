@@ -1,0 +1,91 @@
+---
+title: "libsignal/curve"
+description: "Curve25519 keys, agreement and signatures."
+---
+
+These come from their own entry point: `import { … } from 'libsignal/curve'`.
+
+## Functions
+
+<div className="ref-index">
+
+| Function | What it does |
+| --- | --- |
+| [`generateKeyPair()`](#generatekeypair) | Creates a Curve25519 key pair. |
+| [`getPublicKey()`](#getpublickey) | The X25519 public key (33 bytes, 0x05-prefixed) for a private key. |
+| [`calculateAgreement()`](#calculateagreement) | X25519 shared secret, 32 bytes. |
+| [`calculateSignature()`](#calculatesignature) | XEdDSA signature, 64 bytes. |
+| [`verifySignature()`](#verifysignature) | True when `signature` is a valid XEdDSA signature of `message`. |
+
+</div>
+
+### generateKeyPair()
+
+Creates a Curve25519 key pair. The public key has 33 bytes.
+
+```ts
+function generateKeyPair(): KeyPair
+```
+
+```ts Example
+const alice = generateKeyPair()
+```
+
+<div className="ref-links">[Keys](/core/usage#keys) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/curve.ts#L30)</div>
+
+### getPublicKey()
+
+The X25519 public key (33 bytes, 0x05-prefixed) for a private key.
+
+```ts
+function getPublicKey(privateKey: Uint8Array): Uint8Array
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/curve.ts#L36)</div>
+
+### calculateAgreement()
+
+X25519 shared secret, 32 bytes.
+
+```ts
+function calculateAgreement(publicKey: Uint8Array, privateKey: Uint8Array): Uint8Array
+```
+
+```ts Example
+const secret = calculateAgreement(bob.pubKey, alice.privKey)
+```
+
+<div className="ref-links">[Keys](/core/usage#keys) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/curve.ts#L45)</div>
+
+### calculateSignature()
+
+XEdDSA signature, 64 bytes.
+
+```ts
+function calculateSignature(privateKey: Uint8Array, message: Uint8Array): Uint8Array
+```
+
+```ts Example
+const signature = calculateSignature(alice.privKey, text)
+```
+
+<div className="ref-links">[Keys](/core/usage#keys) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/curve.ts#L49)</div>
+
+### verifySignature()
+
+True when `signature` is a valid XEdDSA signature of `message`. A signature
+of the wrong length is simply invalid; a malformed key throws `INVALID_KEY`.
+
+```ts
+function verifySignature(
+  publicKey: Uint8Array,
+  message: Uint8Array,
+  signature: Uint8Array
+): boolean
+```
+
+```ts Example
+verifySignature(alice.pubKey, text, signature)
+```
+
+<div className="ref-links">[Keys](/core/usage#keys) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/libsignal/src/curve.ts#L56)</div>

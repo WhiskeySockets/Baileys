@@ -1,0 +1,663 @@
+---
+title: "Socket options"
+description: "Every option of makeWASocket(), with its default."
+---
+
+Guides: [Socket options](/concepts/socket-config)
+
+## Types
+
+### SocketConfig
+
+Every option of `makeWASocket()`. All of them have a default except `auth`.
+
+<ResponseField name="auth" type="AuthenticationState" required>
+  The credentials and keys of the linked device, from `useSqliteAuthState()`, `useMultiFileAuthState()` or your own
+  store. The only required option.
+
+  See [Session management](/authentication/session-management).
+</ResponseField>
+
+<ResponseField name="browser" type="WABrowserDescription" default="Browsers.macOS('Chrome')">
+  The system and browser WhatsApp shows in the list of linked devices, made with [`Browsers`](/api-reference/socket-options#browsers). A desktop app gets
+  more history than a browser.
+</ResponseField>
+
+<ResponseField name="logger" type="ILogger">
+  Where to log. Any logger with the methods of pino works. `trace` logs every stanza, with private data in it.
+</ResponseField>
+
+<ResponseField name="cachedGroupMetadata" type="(jid: string) => Promise<GroupMetadata | undefined>">
+  Returns a group's metadata from your cache, so Baileys doesn't have to ask WhatsApp each time you send to the group.
+  Return `undefined` when you don't have it, which is the default.
+
+  See [cachedGroupMetadata](/concepts/message-delivery#cachedgroupmetadata).
+</ResponseField>
+
+<ResponseField name="getMessage" type="(key: WAMessageKey) => Promise<proto.IMessage | undefined>">
+  Fetch a message from your store. Return `undefined` when you don't have it.
+
+  Baileys calls it for two things:
+
+  - Retry resends. When a recipient cannot decrypt a message you sent and the
+    message is no longer in the recent message cache (`recentMessageCache`),
+    Baileys asks for it here and sends it again. These keys always have
+    `fromMe: true`.
+  - Message secrets, as a fallback. Poll votes, event responses, encrypted
+    reactions and comments, edits and bot replies are encrypted with the
+    `messageSecret` of the message they point at. Since 7.2.0 Baileys keeps
+    those secrets in the auth key store (`message-secret` key type) and asks
+    here when neither key form yields a stored secret: messages from before
+    the upgrade, and records that expired, were deleted or could not be
+    read. These keys can have `fromMe: false`, for example for a poll
+    someone else created.
+
+  Return a stored message only when its `fromMe` matches the key you were
+  given. Don't filter out `fromMe: false` keys, or addons to other people's
+  messages from before 7.2.0 will not decrypt.
+</ResponseField>
+
+<ResponseField name="markOnlineOnConnect" type="boolean" default="true">
+  Show you as online when the socket connects. The phone gets no notifications while you are online; set it to `false`
+  to keep them.
+</ResponseField>
+
+<ResponseField name="syncFullHistory" type="boolean" default="true">
+  Ask the phone for the full chat history when you link the device. To receive all of it, `browser` and
+  `shouldSyncHistoryMessage` have to change too.
+
+  See [Get the full history](/concepts/history-sync#get-the-full-history).
+</ResponseField>
+
+<ResponseField name="shouldSyncHistoryMessage" type="(msg: proto.Message.IHistorySyncNotification) => boolean">
+  Says whether to download a part of the chat history. By default everything except the `FULL` parts.
+
+  See [History sync](/concepts/history-sync).
+</ResponseField>
+
+<ResponseField name="autoConnect" type="boolean">
+  Connect as soon as the socket is created. Defaults to `true`, which is the
+  behavior of every release so far.
+
+  Set it to `false` to create the socket without connecting and call
+  `await sock.connect()` yourself. Such a socket also manages its own
+  connection: after a disconnect it stays usable, `connect()` can be called
+  again, and it reconnects by itself according to `reconnect`. With `true`, a
+  closed socket is destroyed and a new one must be created, as before.
+</ResponseField>
+
+<ResponseField name="reconnect" type="boolean | ReconnectPolicy">
+  Reconnect policy for sockets created with `autoConnect: false`. Ignored otherwise.
+  - `true` or omitted: use `defaultReconnectPolicy`
+  - `false`: never reconnect by itself
+  - a function: return the delay in ms before the next attempt, or `false` to stop
+</ResponseField>
+
+<ResponseField name="shouldIgnoreJid" type="(jid: string) => boolean | undefined">
+  Says whether to ignore a chat. Its messages aren't decrypted and cause no events. By default nothing is ignored.
+</ResponseField>
+
+<ResponseField name="agent" type="Agent">
+  A proxy for the WebSocket connection, for example a `SocksProxyAgent`.
+
+  See [agent and fetchAgent](/concepts/socket-config#agent-and-fetchagent).
+</ResponseField>
+
+<ResponseField name="fetchAgent" type="Agent">
+  A proxy for media uploads and downloads, history sync and app state downloads.
+
+  See [agent and fetchAgent](/concepts/socket-config#agent-and-fetchagent).
+</ResponseField>
+
+<ResponseField name="version" type="WAVersion">
+  The WhatsApp Web version to connect as. Keep the default: it was tested with this version of Baileys.
+</ResponseField>
+
+<ResponseField name="countryCode" type="string" default="'US'">
+  Your country as two letters, for example `'BR'`. Sent to WhatsApp as part of the locale.
+</ResponseField>
+
+<ResponseField name="getStatusSessionMode" type="() => 0 | 1 | 2 | 3">
+  Which encryption sessions statuses use: 0 disabled, 1 receiver, 2 sender, 3 forced. It is the value of WhatsApp's
+  `status_infra_1_1_session_split` setting. Without it, Baileys only follows the mode a status says it uses.
+</ResponseField>
+
+<ResponseField name="waWebSocketUrl" type="string | URL" default="'wss://web.whatsapp.com/ws/chat'">
+  The WebSocket URL to connect to. Change it only for a mock server.
+</ResponseField>
+
+<ResponseField name="noiseCertificateRoot" type="NoiseCertificateRoot">
+  Root key the server's Noise certificate chain must lead back to.
+  Leave unset to trust only WhatsApp's own root. Set it only for a mock or test server.
+</ResponseField>
+
+<ResponseField name="connectTimeoutMs" type="number" default="20000">
+  How long to wait for the WebSocket to open before the connection fails, in milliseconds.
+</ResponseField>
+
+<ResponseField name="defaultQueryTimeoutMs" type="number | undefined" default="60000">
+  How long to wait for the answer to a query, in milliseconds. `undefined` waits forever.
+</ResponseField>
+
+<ResponseField name="keepAliveIntervalMs" type="number" default="30000">
+  How often to ping WhatsApp, in milliseconds. The connection closes when nothing arrives within this time plus 5
+  seconds. If the process was blocked or asleep in between for more than about 2 seconds, it sends another ping first
+  and waits about 10 seconds more.
+</ResponseField>
+
+<ResponseField name="mobile" type="boolean" deprecated>
+  Used the mobile API instead of WhatsApp Web's.
+
+  Deprecated: This feature has been removed.
+</ResponseField>
+
+<ResponseField name="pushName" type="string">
+  A display name to send when registering a new device. Mock servers use it to pick a phone number.
+</ResponseField>
+
+<ResponseField name="printQRInTerminal" type="boolean" deprecated>
+  Printed the QR code in the terminal.
+
+  Deprecated: This feature has been removed. Read `qr` from the `connection.update` event and show it yourself.
+</ResponseField>
+
+<ResponseField name="emitOwnEvents" type="boolean" default="true">
+  Emit events for what this socket does itself, such as `messages.upsert` for a message you send.
+</ResponseField>
+
+<ResponseField name="autoImportGroupHistory" type="boolean" default="false">
+  Download the message history an admin shares when you join a group, and emit it as `messaging-history.set`.
+  `sock.importGroupHistoryBundle(msg)` does it for one group.
+</ResponseField>
+
+<ResponseField name="customUploadHosts" type="MediaConnInfo['hosts']" default="[]">
+  Media servers to try before the ones WhatsApp assigns.
+</ResponseField>
+
+<ResponseField name="retryRequestDelayMs" type="number" default="250">
+  How long to wait before asking a sender to send a message again, in milliseconds.
+</ResponseField>
+
+<ResponseField name="maxMsgRetryCount" type="number" default="5">
+  How many times to ask for a message that can't be decrypted.
+</ResponseField>
+
+<ResponseField name="qrTimeout" type="number">
+  How long each QR code is valid, in milliseconds. By default the first lasts 60 seconds and the others 20.
+</ResponseField>
+
+<ResponseField name="transactionOpts" type="TransactionCapabilityOptions">
+  How saving to the key store is retried when it fails.
+
+  Default:
+
+  ```ts
+  { maxCommitRetries: 10, delayBetweenTriesMs: 3000 }
+  ```
+</ResponseField>
+
+<ResponseField name="mediaCache" type="CacheStore">
+  Remembers uploaded files, so sending the same `{ url }` again skips the upload. The values are binary. None by default.
+</ResponseField>
+
+<ResponseField name="msgRetryCounterCache" type="CacheStore">
+  Counts how often each message was retried. Pass your own to keep the counts when you create a new socket. In memory by
+  default.
+</ResponseField>
+
+<ResponseField name="userDevicesCache" type="PossiblyExtendedCacheStore">
+  Device lists keyed by account JID without a device suffix. Hosted devices use their PN or LID account key.
+</ResponseField>
+
+<ResponseField name="callOfferCache" type="CacheStore">
+  Remembers incoming calls until they end. In memory for 5 minutes by default.
+</ResponseField>
+
+<ResponseField name="placeholderResendCache" type="CacheStore">
+  Remembers which messages the phone was asked for. In memory for 1 hour by default.
+</ResponseField>
+
+<ResponseField name="scheduledMessageCache" type="CacheStore">
+  Cache for scheduled messages that arrived before their reveal key, and for reveal keys that
+  arrived before their message. Entries are kept for 30 days by default, like WA Web.
+  Use a persistent store to reveal scheduled messages across restarts
+</ResponseField>
+
+<ResponseField name="linkPreviewImageThumbnailWidth" type="number" default="192">
+  The width of link preview images, in pixels.
+</ResponseField>
+
+<ResponseField name="fireInitQueries" type="boolean" default="true">
+  Fetch the server settings, block list and privacy settings on connect.
+</ResponseField>
+
+<ResponseField name="generateHighQualityLinkPreview" type="boolean" default="false">
+  Upload the image of a link preview, so WhatsApp shows it large.
+</ResponseField>
+
+<ResponseField name="enableAutoSessionRecreation" type="boolean" default="true">
+  Make a new encryption session with someone whose messages keep failing to decrypt.
+</ResponseField>
+
+<ResponseField name="enableAutoPlaceholderResend" type="boolean" default="true">
+  Ask the phone for messages that can't be decrypted or that the server says are only on the phone.
+
+  An iPhone can show a "Finished syncing" notification for each request. With `false`, senders are still
+  asked to send again, and `sock.requestPlaceholderResend(key, { key })` asks the phone for one message.
+</ResponseField>
+
+<ResponseField name="enableRecentMessageCache" type="boolean" default="true">
+  Keep the messages you sent in memory, to send them again when someone can't decrypt one. See `recentMessageCache`.
+</ResponseField>
+
+<ResponseField name="recentMessageCache" type="RecentMessageCacheOptions">
+  Size and reconnect retention of the in-memory cache of sent messages that
+  answers retry receipts. Used only while `enableRecentMessageCache` is `true`.
+
+  When a recipient cannot decrypt a message you sent, Baileys resends it
+  from this cache and asks `getMessage` only on a miss.
+
+  - `maxMessages`: most messages to keep, least recently used dropped first.
+    Defaults to 256, like whatsmeow.
+  - `ttlMs`: how long a message stays, in milliseconds. Defaults to no time
+    limit: `0`, `Infinity` or unset keeps messages until newer ones push
+    them out.
+  - `groupReconnectScope`: optional object reused across reconnects of one
+    linked account so recent group messages and group-status markers stay
+    available after recreating the socket. Use one object per account and
+    discard it on logout or re-pairing. Direct messages and retry counters
+    stay per socket. `maxMessages` then applies to the shared group
+    messages and to the direct messages separately.
+
+  Memory cost: each entry holds the full `proto.IMessage` you sent. Text
+  messages take a few hundred bytes; media messages hold their keys, hashes
+  and thumbnails, usually a few KB to tens of KB. 256 entries normally stay
+  within a few MB. The cache is in memory and is not persisted.
+</ResponseField>
+
+<ResponseField name="dropNonAdminMessages" type="boolean" default="false">
+  Drop messages from members who aren't admins in groups where only admins can send messages.
+
+  The group setting and the admins come from `cachedGroupMetadata`, and Baileys never asks WhatsApp for them,
+  so keep that cache up to date. A message stays when the group isn't in the cache.
+  Reactions, votes, event responses and deletions stay too.
+</ResponseField>
+
+<ResponseField name="patchMessageBeforeSending" type="function">
+  Changes a message before it is encrypted, for everyone or for each recipient. By default nothing changes.
+
+  ```ts
+  (
+    msg: proto.IMessage,
+    recipientJids?: string[]
+  ) =>
+    | Promise<PatchedMessageWithRecipientJID[] | PatchedMessageWithRecipientJID>
+    | PatchedMessageWithRecipientJID[]
+    | PatchedMessageWithRecipientJID
+  ```
+
+  See [patchMessageBeforeSending](/concepts/socket-config#patchmessagebeforesending).
+</ResponseField>
+
+<ResponseField name="appStateMacVerification" type="object">
+  Whether to check that synced settings weren't tampered with.
+
+  <Expandable title="fields">
+    <ResponseField name="patch" type="boolean" required default="false">
+      Check each patch, a set of changes.
+    </ResponseField>
+
+    <ResponseField name="snapshot" type="boolean" required default="false">
+      Check each snapshot, the full state.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="options" type="HttpRequestOptions" default="{}">
+  Options for HTTP requests. `options.agent` is a Node http(s) Agent for every request, including link previews, media
+  sent by URL and group invite pictures. `fetchAgent` wins where both apply.
+</ResponseField>
+
+<ResponseField name="detectGroupDistributionMismatch" type="boolean">
+  Check the device list on ordinary group sends with a local LID. A mismatch emits
+  `messages.distribution-mismatch` and bypasses cached membership and devices on the next group send.
+  Baileys never resends the message automatically. Off by default.
+</ResponseField>
+
+<ResponseField name="makeSignalRepository" type="function">
+  Makes the part that encrypts and decrypts messages. Replace it only if you write your own Signal code.
+
+  ```ts
+  (
+    auth: SignalAuthState,
+    logger: ILogger,
+    pnToLIDFunc?: (jids: string[]) => Promise<LIDMapping[] | undefined>,
+    onMappingUpdate?: (mapping: LIDMapping) => void
+  ) => SignalRepositoryWithLIDStore
+  ```
+</ResponseField>
+
+<div className="ref-links">[Socket options](/concepts/socket-config) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L97)</div>
+
+### ReconnectPolicy
+
+Returns the delay in ms before reconnecting, or `false` to stay disconnected.
+
+```ts
+type ReconnectPolicy = (context: ReconnectContext) => number | false
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L440)</div>
+
+### ReconnectContext
+
+What a [`ReconnectPolicy`](/api-reference/socket-options#reconnectpolicy) knows about the connection that closed.
+
+<ResponseField name="error" type="Error | undefined" required>
+  The error that closed the connection.
+</ResponseField>
+
+<ResponseField name="statusCode" type="number | undefined" required>
+  The Boom status code of `error`, if any (see `DisconnectReason`).
+</ResponseField>
+
+<ResponseField name="initiatedBy" type="DisconnectInitiator" required>
+  Who ended the connection.
+</ResponseField>
+
+<ResponseField name="attempt" type="number" required>
+  1 for the first reconnect after a connection opened or `connect()` was called.
+</ResponseField>
+
+<ResponseField name="isLoggedIn" type="boolean" required>
+  Whether the account is paired (`creds.me` is set).
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L426)</div>
+
+### BrowsersMap
+
+Ready-made values for the `browser` option, which sets how this device looks in WhatsApp's list of linked
+devices. Each takes the browser's name, such as `'Chrome'`.
+
+<ResponseField name="ubuntu" type="(browser: string) => [string, string, string]" required>
+  Shows up as Ubuntu.
+</ResponseField>
+
+<ResponseField name="macOS" type="(browser: string) => [string, string, string]" required>
+  Shows up as macOS.
+</ResponseField>
+
+<ResponseField name="baileys" type="(browser: string) => [string, string, string]" required>
+  Shows up as Baileys.
+</ResponseField>
+
+<ResponseField name="windows" type="(browser: string) => [string, string, string]" required>
+  Shows up as Windows.
+</ResponseField>
+
+<ResponseField name="android" type="(browser: string) => [string, string, string]" required>
+  Shows up as an Android device.
+</ResponseField>
+
+<ResponseField name="appropriate" type="(browser: string) => [string, string, string]" required>
+  Shows up as the operating system this process runs on.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L41)</div>
+
+### WABrowserDescription
+
+How this device looks in the list of linked devices: operating system, browser and version. [`BrowsersMap`](/api-reference/socket-options#browsersmap)
+has ready-made values.
+
+```ts
+type WABrowserDescription = [string, string, string]
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L17)</div>
+
+### WAVersion
+
+A version of WhatsApp Web, for example `[2, 3000, 1023223821]`.
+
+```ts
+type WAVersion = [number, number, number]
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L12)</div>
+
+### CacheStore
+
+A cache Baileys can use. `NodeCache` from `@cacheable/node-cache` fits, and so does a wrapper around Redis.
+
+<ResponseField name="get" type="<T>(key: string) => T | Promise<T> | undefined" required>
+  Get a cached key and change the stats.
+</ResponseField>
+
+<ResponseField name="set" type="<T>(key: string, value: T) => number | boolean | void | Promise<void>" required>
+  Set a key in the cache.
+</ResponseField>
+
+<ResponseField name="del" type="(key: string) => number | boolean | void | Promise<void>" required>
+  Delete a key from the cache.
+</ResponseField>
+
+<ResponseField name="flushAll" type="() => void | Promise<void>" required>
+  Flush all data.
+</ResponseField>
+
+<ResponseField name="close" type="() => void">
+  Stops the cache's timers and connections.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L20)</div>
+
+### PossiblyExtendedCacheStore
+
+A cache that may also read and write several keys at once, which is faster over a network.
+
+```ts
+type PossiblyExtendedCacheStore = CacheStore & {
+  mdel?: (keys: string[]) => void | Promise<void> | number | boolean
+  mget?: <T>(keys: string[]) => Promise<Record<string, T | undefined>>
+  mset?: <T>(
+    entries: { key: string; value: T }[]
+  ) => Promise<void> | void | number | boolean
+}
+```
+
+<ResponseField name="mdel" type="(keys: string[]) => void | Promise<void> | number | boolean">
+  Deletes several keys.
+</ResponseField>
+
+<ResponseField name="mget" type="<T>(keys: string[]) => Promise<Record<string, T | undefined>>">
+  Reads several keys. Leaves out the ones that aren't cached.
+</ResponseField>
+
+<ResponseField name="mset" type="function">
+  Writes several keys.
+
+  ```ts
+  <T>(
+    entries: { key: string; value: T }[]
+  ) => Promise<void> | void | number | boolean
+  ```
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L34)</div>
+
+### RecentMessageCacheOptions
+
+Sizing for the in-memory cache of sent messages that answers retry receipts.
+See `SocketConfig.recentMessageCache`.
+
+<ResponseField name="groupReconnectScope" type="object">
+  Optional object reused across reconnects of one linked account to retain
+  recent group messages and group-status markers. Use a separate object per
+  account and discard it on logout or re-pairing.
+</ResponseField>
+
+<ResponseField name="maxMessages" type="number">
+  Most messages to keep. When full, the least recently used message is
+  dropped. Defaults to 256.
+</ResponseField>
+
+<ResponseField name="ttlMs" type="number">
+  How long a message stays in the cache, in milliseconds. `0`, `Infinity`
+  or leaving it unset means no time limit: messages only leave when newer
+  ones push them out.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L64)</div>
+
+### TransactionCapabilityOptions
+
+How often a transaction is saved again when the store fails.
+
+<ResponseField name="maxCommitRetries" type="number" required>
+  How many times to try saving.
+</ResponseField>
+
+<ResponseField name="delayBetweenTriesMs" type="number" required>
+  How long to wait between tries, in milliseconds.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L316)</div>
+
+### HttpRequestOptions
+
+Options for the HTTP requests Baileys makes.
+
+```ts
+type HttpRequestOptions = RequestInit & { agent?: Agent; dispatcher?: any }
+```
+
+<ResponseField name="agent" type="Agent">
+  Node http(s) Agent, for example an HttpsProxyAgent or SocksProxyAgent. Works on every runtime.
+</ResponseField>
+
+<ResponseField name="dispatcher" type="any">
+  Undici dispatcher, for example a ProxyAgent. Bun's built-in undici cannot use one; pass `agent` there.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L85)</div>
+
+### PatchedMessageWithRecipientJID
+
+A message changed for one device by `patchMessageBeforeSending`.
+
+```ts
+type PatchedMessageWithRecipientJID = proto.IMessage & { recipientJid?: string }
+```
+
+<ResponseField name="recipientJid" type="string">
+  The device that gets this version of the message. Needed in each entry of an array; a single message without it goes
+  to every device.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L44)</div>
+
+### NoiseCertificateRoot
+
+A key that certificates of WhatsApp's servers must be signed with.
+
+<ResponseField name="publicKey" type="Uint8Array" required>
+  32-byte Curve25519 public key that signs the intermediate certificate.
+</ResponseField>
+
+<ResponseField name="serial" type="number">
+  Serial of the root, which the intermediate names as its issuer. Defaults to 0.
+</ResponseField>
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L53)</div>
+
+## Functions
+
+### defaultReconnectPolicy()
+
+The reconnect policy sockets created with `autoConnect: false` use by default.
+- restart required (515, sent after pairing): reconnect at once
+- logged out, forbidden, replaced by another client, multi-device mismatch: stop
+- closed by `disconnect()` or `logout()`: stop
+- not paired yet (for example the QR codes ran out): stop, so a QR loop does not run forever
+- anything else: back off 1 s, 2 s, 4 s ... up to 30 s, plus up to 250 ms of jitter
+
+```ts
+function defaultReconnectPolicy(context: ReconnectContext): number | false
+```
+
+<ResponseField name="context" type="ReconnectContext" required>
+  Why the connection closed, and how often it was tried
+</ResponseField>
+
+**Returns** how long to wait in milliseconds, or `false` to stop
+
+```ts Example
+return defaultReconnectPolicy(ctx)
+```
+
+<div className="ref-links">[Reconnect policy](/concepts/connection#reconnect-policy) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/reconnect.ts#L25)</div>
+
+### fetchLatestWaWebVersion()
+
+Reads the newest version from WhatsApp Web itself. It may be too new for this release of Baileys.
+
+```ts
+function fetchLatestWaWebVersion(
+  options?: HttpRequestOptions
+): Promise<
+  | { error?: undefined; isLatest: boolean; version: WAVersion }
+  | { error: unknown; isLatest: boolean; version: WAVersion }
+>
+```
+
+<ResponseField name="options" type="HttpRequestOptions">
+  Options for the request
+</ResponseField>
+
+**Returns** the version. If the request fails, the one of this release with `isLatest: false` and the `error`
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L472)</div>
+
+### fetchLatestBaileysVersion()
+
+Reads the WhatsApp Web version from the newest Baileys code on GitHub. You rarely need it: each release already
+has a version that works.
+
+```ts
+function fetchLatestBaileysVersion(
+  options?: HttpRequestOptions
+): Promise<
+  | { error?: undefined; isLatest: boolean; version: WAVersion }
+  | { error: unknown; isLatest: boolean; version: WAVersion }
+>
+```
+
+<ResponseField name="options" type="HttpRequestOptions">
+  Options for the request
+</ResponseField>
+
+**Returns** the version. If the request fails, the one of this release with `isLatest: false` and the `error`
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L427)</div>
+
+## Constants
+
+### Browsers
+
+Ready-made values for the `browser` option: how your bot appears in the phone's list of linked devices.
+
+```ts
+const Browsers = {
+  ubuntu: (browser) => ['Ubuntu', browser, '22.04.4'],
+  macOS: (browser) => ['Mac OS', browser, '14.4.1'],
+  baileys: (browser) => ['Baileys', browser, '6.5.0'],
+  windows: (browser) => ['Windows', browser, '10.0.22631'],
+  android: (browser) => [browser, 'Android', ''],
+  /** The appropriate browser based on your OS & release */
+  appropriate: (browser) => [PLATFORM_MAP[platform()] || 'Ubuntu', browser, release()]
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/browser-utils.ts#L20)</div>

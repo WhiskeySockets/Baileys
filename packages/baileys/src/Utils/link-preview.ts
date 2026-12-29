@@ -1,7 +1,7 @@
 import { Boom } from '@hapi/boom'
 import { promises as dns } from 'dns'
-import http from 'http'
-import https, { type Agent } from 'https'
+import type { IncomingMessage } from 'http'
+import type { Agent } from 'https'
 import { BlockList, isIP, type LookupFunction } from 'net'
 import { Readable, Transform } from 'stream'
 import zlib from 'zlib'
@@ -189,7 +189,7 @@ const createDecoder = (coding: string) => {
  * node http does not decode response bodies, unlike fetch. Codings are listed in
  * the order they were applied, so they are undone from last to first.
  */
-const decodeBody = (res: http.IncomingMessage): Readable => {
+const decodeBody = (res: IncomingMessage): Readable => {
 	const codings = (res.headers['content-encoding'] ?? '')
 		.split(',')
 		.map(coding => coding.trim().toLowerCase())
@@ -209,9 +209,10 @@ const decodeBody = (res: http.IncomingMessage): Readable => {
 }
 
 /** One request with node http(s), with the address checked at connect time */
-const requestDirect = (url: URL, headers: Record<string, string>, signal: AbortSignal | undefined) =>
-	new Promise<PreviewResponse>((resolve, reject) => {
-		const client = url.protocol === 'https:' ? https : http
+const requestDirect = async (url: URL, headers: Record<string, string>, signal: AbortSignal | undefined) => {
+	// Not imported at the top: `import 'http'` reads every export of the module, and for some Node loads all of undici
+	const { default: client } = url.protocol === 'https:' ? await import('https') : await import('http')
+	return new Promise<PreviewResponse>((resolve, reject) => {
 		let responded = false
 		const req = client.request(url, { method: 'GET', headers, lookup: publicOnlyLookup, agent: false, signal }, res => {
 			responded = true
@@ -246,6 +247,7 @@ const requestDirect = (url: URL, headers: Record<string, string>, signal: AbortS
 		})
 		req.end()
 	})
+}
 
 /**
  * One request through fetch. Used when the app routes requests through its own

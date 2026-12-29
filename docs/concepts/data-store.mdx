@@ -1,31 +1,130 @@
 ---
-title: "Data store"
-description: "Persist chats, messages, and contacts. In-memory store or your own backend."
+title: "Store chats and messages"
+description: "Save what Baileys emits, in memory or in your database, so retries and votes work."
 ---
 
-Baileys is a stateless WebSocket client. It processes and emits events but does not store anything between socket restarts. There is no built-in database, no message history cache, and no contact list that persists on disk. Your application is responsible for building and maintaining that state from the events Baileys emits.
+Baileys stores only the session. Messages, chats and contacts come to you as events, and you save them wherever you like: SQLite, Redis, Postgres or anything else.
 
-This design is intentional: it lets you choose any storage backend — a Map in memory, SQLite, Redis, Postgres — without the library forcing a particular approach on you.
+You need a store even if you never show old messages:
 
----
+- **Resends.** When a recipient can't decrypt an older message, Baileys asks your `getMessage` for it. See [Resend your messages](/concepts/message-delivery#resend-your-messages).
+- **Poll votes and edits.** To count votes or apply an edit you need the original message.
+- **History.** The phone sends old chats once, after linking. If you don't save them, they are gone.
 
-## Why you need a store
+## Save messages in SQLite
 
-Several Baileys features depend on your application being able to look up past messages:
+This saves every message and gives it back to Baileys when it asks:
 
-- **Message retries** — when a message fails to decrypt, WhatsApp asks the sender to resend it. Baileys keeps the last messages it sent in memory. For older ones, and after a restart, it asks the `getMessage` callback in your `SocketConfig`. Without it, those retries fail and recipients keep seeing "Waiting for this message."
-- **Poll votes and event answers** — Baileys decrypts them with the secrets it stores itself, and asks `getMessage` for a poll or event it has no secret for. To count votes you need the original poll message.
-- **History queries** — `sock.fetchMessageHistory` loads older messages from the phone, delivering them via `messaging-history.set`. Your store needs to accept and persist these batches.
+```typescript
+import Database from 'better-sqlite3'
+import { type WAMessage, type WAMessageKey, proto } from 'baileys'
 
----
+const db = new Database('./baileys.db')
 
-## The in-memory store
+// Create table once
+db.exec(`
+  CREATE TABLE IF NOT EXISTS messages (
+    jid TEXT NOT NULL,
+    id TEXT NOT NULL,
+    from_me INTEGER NOT NULL,
+    data BLOB NOT NULL,
+    PRIMARY KEY (jid, id, from_me)
+  )
+`)
 
-<Warning>
-  `makeInMemoryStore` was available in earlier versions of Baileys but has been removed as of v7. If you are upgrading from v6 or earlier, you will need to implement your own store. The patterns in this guide show you how.
-</Warning>
+const insertMsg = db.prepare(
+  'INSERT OR REPLACE INTO messages (jid, id, from_me, data) VALUES (?, ?, ?, ?)'
+)
+const getMsg = db.prepare(
+  'SELECT data FROM messages WHERE jid = ? AND id = ? AND from_me = ?'
+)
 
-For a minimal starting point, you can manage state directly in JavaScript objects and populate them from events. This is fine for local development and testing, but not for production — process restarts lose everything.
+export async function saveMessage(msg: WAMessage) {
+  if (msg.key.remoteJid && msg.key.id && msg.message) {
+    const data = proto.Message.encode(msg.message).finish()
+    insertMsg.run(msg.key.remoteJid, msg.key.id, msg.key.fromMe ? 1 : 0, data)
+  }
+}
+
+export async function getMessage(
+  key: WAMessageKey
+): Promise<proto.IMessage | undefined> {
+  const row = getMsg.get(key.remoteJid, key.id, key.fromMe ? 1 : 0) as { data: Uint8Array } | undefined
+  return row ? proto.Message.decode(row.data) : undefined
+}
+```
+
+Then use both functions with the socket:
+
+```typescript
+const sock = makeWASocket({
+  auth: state,
+  getMessage,
+})
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+  for (const msg of messages) {
+    saveMessage(msg)
+  }
+})
+```
+
+Three things to know:
+
+- **Save protobuf bytes, not JSON.** `JSON.stringify` turns media keys and message secrets into plain text and enum values into names, so a message read back from JSON can't be sent again correctly.
+- **Save edits too.** Handle `messages.update`: load the message, apply the edit with [`applyMessageEdit`](/messaging/message-actions#apply-an-edit) and save the result.
+- **Keep `editTimestampMs` in its own column.** `proto.Message.encode` leaves it out. Without it, an old edit can replace a newer one after a restart.
+
+`better-sqlite3` isn't required. On Node 22.13 and later, replace the import with `import { DatabaseSync as Database } from 'node:sqlite'`, for example on Termux, where `better-sqlite3` doesn't build. On Bun, use `import { Database } from 'bun:sqlite'`. The rest works as is.
+
+### Load the messages of a chat
+
+```typescript
+// SQLite example
+import { proto } from 'baileys'
+
+const listMessages = db.prepare(`
+  SELECT data FROM messages
+  WHERE jid = ?
+  ORDER BY rowid DESC
+  LIMIT ?
+`)
+
+export function loadMessages(jid: string, count: number): proto.IMessage[] {
+  const rows = listMessages.all(jid, count) as { data: Uint8Array }[]
+  return rows.map(r => proto.Message.decode(r.data)).reverse()
+}
+```
+
+## Save messages in Redis
+
+```typescript
+import { createClient } from 'redis'
+import { type WAMessage, type WAMessageKey, proto } from 'baileys'
+
+const redis = createClient()
+await redis.connect()
+
+const redisKey = (key: WAMessageKey) => `msg:${key.remoteJid}:${key.id}:${key.fromMe ? 'me' : 'them'}`
+
+export async function saveMessage(msg: WAMessage) {
+  if (!msg.key.remoteJid || !msg.key.id || !msg.message) return
+  const data = Buffer.from(proto.Message.encode(msg.message).finish()).toString('base64')
+  // Keep messages for 30 days
+  await redis.set(redisKey(msg.key), data, { EX: 60 * 60 * 24 * 30 })
+}
+
+export async function getMessage(
+  key: WAMessageKey
+): Promise<proto.IMessage | undefined> {
+  const raw = await redis.get(redisKey(key))
+  return raw ? proto.Message.decode(Buffer.from(raw, 'base64')) : undefined
+}
+```
+
+## Keep chats and contacts too
+
+This example shows every event a complete store handles. It keeps the data in `Map`s, which is fine for tests. When the process restarts, everything is gone, so replace them with your database:
 
 ```typescript
 import makeWASocket, {
@@ -97,7 +196,7 @@ sock.ev.process(async (events) => {
     await saveCreds()
   }
 
-  // History sync — bulk insert. It comes first, because edits and votes in the same batch can belong to it
+  // Insert the history sync. It comes first, because edits and votes in the same batch can belong to it
   if (events['messaging-history.set']) {
     for (const msg of events['messaging-history.set'].messages) storeMessage(msg)
     for (const chat of events['messaging-history.set'].chats) {
@@ -173,7 +272,11 @@ sock.ev.process(async (events) => {
 })
 ```
 
-Don't replace a stored message with the content of an edit. An edited caption holds only the caption, so you would lose the photo, video or file. `applyMessageEdit` merges it into the stored message. See [Apply an edit](/messaging/message-addons#apply-an-edit).
+Don't replace a stored message with the content of an edit. An edited caption holds only the caption, so you would lose the photo, video or file. `applyMessageEdit` merges it into the stored message.
+
+`messaging-history.set` can bring thousands of messages at once, so write them to your database in batches.
+
+`makeInMemoryStore` from version 6 no longer exists. This example replaces it.
 
 ### Apply a cleared chat
 
@@ -195,160 +298,8 @@ sock.ev.on('chats.clear', ({ id, keepStarred, messageRange }) => {
 })
 ```
 
-### Tell chat messages from protocol messages
+## Related
 
-Not every message in `messages.upsert` belongs in a chat list. `isRealMessage` returns `false` for reactions, poll votes, deletes and other protocol messages. `getChatId` returns the chat a key belongs to, and `getPollCreationMessage` finds the poll in any of the poll message versions:
-
-```typescript
-import { getChatId, getPollCreationMessage, isRealMessage } from 'baileys'
-
-sock.ev.on('messages.upsert', ({ messages }) => {
-  for (const msg of messages) {
-    if (!isRealMessage(msg)) continue
-    console.log(getChatId(msg.key), getPollCreationMessage(msg.message)?.name)
-  }
-})
-```
-
----
-
-## Production: database-backed store
-
-For a production deployment, replace the in-memory Maps with your database of choice. The structure of the store stays the same — you are just changing where data is read from and written to.
-
-Save messages as protobuf bytes with `proto.Message.encode`, as the examples do. `JSON.stringify` turns the media keys and message secrets into plain text and enum values into names, so a message read back from JSON can't be sent again correctly.
-
-The examples save only new messages. Handle `messages.update` too, or edits are lost: load the message, apply the edit with [`applyMessageEdit`](/messaging/message-addons#apply-an-edit) and save the result. Save `editTimestampMs` in its own column or field, because `proto.Message.encode` leaves it out. Without it, an old edit can replace a newer one after a restart.
-
-### SQLite example (with `better-sqlite3`)
-
-```typescript
-import Database from 'better-sqlite3'
-import { type WAMessage, type WAMessageKey, proto } from 'baileys'
-
-const db = new Database('./baileys.db')
-
-// Create table once
-db.exec(`
-  CREATE TABLE IF NOT EXISTS messages (
-    jid TEXT NOT NULL,
-    id TEXT NOT NULL,
-    from_me INTEGER NOT NULL,
-    data BLOB NOT NULL,
-    PRIMARY KEY (jid, id, from_me)
-  )
-`)
-
-const insertMsg = db.prepare(
-  'INSERT OR REPLACE INTO messages (jid, id, from_me, data) VALUES (?, ?, ?, ?)'
-)
-const getMsg = db.prepare(
-  'SELECT data FROM messages WHERE jid = ? AND id = ? AND from_me = ?'
-)
-
-export async function saveMessage(msg: WAMessage) {
-  if (msg.key.remoteJid && msg.key.id && msg.message) {
-    const data = proto.Message.encode(msg.message).finish()
-    insertMsg.run(msg.key.remoteJid, msg.key.id, msg.key.fromMe ? 1 : 0, data)
-  }
-}
-
-export async function getMessage(
-  key: WAMessageKey
-): Promise<proto.IMessage | undefined> {
-  const row = getMsg.get(key.remoteJid, key.id, key.fromMe ? 1 : 0) as { data: Uint8Array } | undefined
-  return row ? proto.Message.decode(row.data) : undefined
-}
-```
-
-On Node 22.13+ you can use the built-in `node:sqlite` instead, for example on Termux where `better-sqlite3` doesn't build. Replace the import with `import { DatabaseSync as Database } from 'node:sqlite'`; the rest of the example works as is. On Bun, the built-in `bun:sqlite` works the same way: `import { Database } from 'bun:sqlite'`. `useSqliteAuthState` accepts all three drivers — `better-sqlite3`, `node:sqlite` and `bun:sqlite` — and picks `bun:sqlite` on Bun, or `node:sqlite` on Node when `better-sqlite3` can't be loaded.
-
-Then wire it into your socket config:
-
-```typescript
-const sock = makeWASocket({
-  auth: state,
-  getMessage,
-})
-
-sock.ev.on('messages.upsert', ({ messages }) => {
-  for (const msg of messages) {
-    saveMessage(msg)
-  }
-})
-```
-
-### Redis example
-
-```typescript
-import { createClient } from 'redis'
-import { type WAMessage, type WAMessageKey, proto } from 'baileys'
-
-const redis = createClient()
-await redis.connect()
-
-const redisKey = (key: WAMessageKey) => `msg:${key.remoteJid}:${key.id}:${key.fromMe ? 'me' : 'them'}`
-
-export async function saveMessage(msg: WAMessage) {
-  if (!msg.key.remoteJid || !msg.key.id || !msg.message) return
-  const data = Buffer.from(proto.Message.encode(msg.message).finish()).toString('base64')
-  // Keep messages for 30 days
-  await redis.set(redisKey(msg.key), data, { EX: 60 * 60 * 24 * 30 })
-}
-
-export async function getMessage(
-  key: WAMessageKey
-): Promise<proto.IMessage | undefined> {
-  const raw = await redis.get(redisKey(key))
-  return raw ? proto.Message.decode(Buffer.from(raw, 'base64')) : undefined
-}
-```
-
----
-
-## Querying messages
-
-Once you have a store, you can implement a `loadMessages` helper to retrieve recent messages for a given chat — useful for displaying chat history in a UI or processing a conversation thread.
-
-```typescript
-// SQLite example
-import { proto } from 'baileys'
-
-const listMessages = db.prepare(`
-  SELECT data FROM messages
-  WHERE jid = ?
-  ORDER BY rowid DESC
-  LIMIT ?
-`)
-
-export function loadMessages(jid: string, count: number): proto.IMessage[] {
-  const rows = listMessages.all(jid, count) as { data: Uint8Array }[]
-  return rows.map(r => proto.Message.decode(r.data)).reverse()
-}
-```
-
----
-
-## Checklist
-
-<Steps>
-  <Step title="Implement getMessage in SocketConfig">
-    This is the most important step. Without it, Baileys can't resend older messages, or messages from before a restart, when a recipient asks for them.
-  </Step>
-  <Step title="Populate the store from messages.upsert">
-    Every incoming and outgoing message fires this event. Store the full `WAMessage` object, not just the text.
-  </Step>
-  <Step title="Handle messaging-history.set for bulk inserts">
-    History syncs can deliver thousands of messages at once. Use batch inserts to avoid hammering your database.
-  </Step>
-  <Step title="Keep chat and contact state up to date">
-    Listen to `chats.upsert`, `chats.update`, `chats.delete`, `contacts.upsert`, and `contacts.update` to maintain an accurate local copy.
-  </Step>
-  <Step title="Persist auth state separately">
-    Your message store and your auth state (`useMultiFileAuthState`) are different things. Both must survive restarts, but through separate mechanisms.
-  </Step>
-</Steps>
-
-<Warning>
-  Never store authentication state (the contents of `baileys_auth_info/`) in the same database table as messages. Auth state contains long-lived Signal encryption keys. Treat it with the same care as an SSH private key.
-</Warning>
+- [Receive messages](/messaging/receiving-messages): what the messages contain
+- [History sync](/concepts/history-sync): get old chats
+- [Session management](/authentication/session-management): the session is stored separately, never in the same table as messages

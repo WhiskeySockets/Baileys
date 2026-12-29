@@ -1,26 +1,24 @@
 ---
-title: "VoIP reference"
-description: "Find exported baileys-voip classes, functions, and types."
+title: "baileys-voip reference"
+sidebarTitle: "baileys-voip"
+description: "Every method, event and type of the calling package."
 ---
 
-Browse the exported symbols from `baileys-voip` by kind in the sidebar, or search for a symbol by name. `baileys-voip` adds voice and video calls to a Baileys socket: placing and answering calls, group calls and call links, and audio and video players. The reference tracks the TypeScript sources in `packages/voip` on the `master` branch.
+New to calls? Start with the [calls overview](/calls/overview). It has the install steps and a first example.
 
-## Reading the pages
+| You want to | Page |
+| --- | --- |
+| Place, answer and join calls | [Call manager](/voip-reference/call-manager) |
+| Follow, mute or end one call | [Call](/voip-reference/call) |
+| See who is in a group call, and run a waiting room | [Group calls](/voip-reference/group-calls) |
+| Play audio into a call | [Audio](/voip-reference/audio) |
+| Send video | [Video](/voip-reference/video) |
+| Record what the others say and show | [Receiving](/voip-reference/receiving) |
 
-Each generated page documents one exported symbol. Follow links in signatures to other documented types. Types that `baileys-voip` takes from `baileys` link to their page in the [API reference](/api-reference/overview). Types without a reference page appear as code without a link. The **Defined in** link takes you to the declaration on GitHub.
+`createCallManager(sock)` is where everything starts. It gives you `Call` and `IncomingCall` objects; you never create those yourself.
 
-Members marked `@internal` in the source, such as the `CallManager` and `Call` constructors, are left out. Create a call manager with `createCallManager` instead.
+[All names](/api-reference/names) lists every export.
 
-## How it's generated
+## If something is wrong here
 
-TypeDoc reads the package's TypeScript sources and generates the symbol pages, in the same run that generates the [API reference](/api-reference/overview). The docs workflow updates both when relevant changes reach `master`. To regenerate them locally, run the following command from `docs/`.
-
-```bash
-node scripts/sync-api-reference.mjs
-```
-
-The sync skips this section when the source tree has no `packages/voip`, for example when you pass an older tag with `--ref`. Each sync writes its source to `docs/scripts/voip-reference-source.json`: a `--ref` sync records the ref and its commit, and a sync from your checkout (the default, also used by the docs workflow) records `workspace` with no commit, since the sources may include uncommitted changes.
-
-## Missing or wrong documentation
-
-If you can't find a `baileys-voip` symbol here, check whether the package exports it from `packages/voip/src/index.ts`. Fixes to symbol descriptions belong in the [Baileys repository](https://github.com/WhiskeySockets/Baileys), where TypeDoc reads the source comments.
+These pages come from the comments in the sources. [Work on the docs](/contribute/documentation) says how to fix them.

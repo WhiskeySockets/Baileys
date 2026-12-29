@@ -1,0 +1,122 @@
+---
+title: "makeWASocket"
+description: "Create a socket, and what you get back."
+---
+
+Guides: [Quickstart](/quickstart), [Connection lifecycle](/concepts/connection)
+
+## Functions
+
+### makeWASocket()
+
+Creates a socket and connects it to WhatsApp.
+
+```ts
+function makeWASocket(config: UserFacingSocketConfig): WASocket
+```
+
+<ResponseField name="config" type="UserFacingSocketConfig" required>
+  Only `auth` is required; see [`SocketConfig`](/api-reference/socket-options#socketconfig) for every option and
+  [`DEFAULT_CONNECTION_CONFIG`](/api-reference/make-wa-socket#default_connection_config) for the defaults
+</ResponseField>
+
+**Returns** the socket
+
+```ts Example
+const { state, saveCreds } = await useMultiFileAuthState('auth')
+const sock = makeWASocket({ auth: state })
+sock.ev.on('creds.update', saveCreds)
+```
+
+<div className="ref-links">[Quickstart](/quickstart) [Two ways to run a socket](/concepts/connection#two-ways-to-run-a-socket) [See what WhatsApp sends](/advanced/custom-functionality#see-what-whatsapp-sends) [Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Socket/index.ts#L20)</div>
+
+## Types
+
+### UserFacingSocketConfig
+
+What you pass to `makeWASocket()`: `auth`, plus any option of [`SocketConfig`](/api-reference/socket-options#socketconfig).
+
+```ts
+type UserFacingSocketConfig = Partial<SocketConfig> & { auth: AuthenticationState }
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/index.ts#L35)</div>
+
+### WASocket
+
+A connection to WhatsApp, made with `makeWASocket()`. Its methods are grouped by what they are for:
+
+- [`WASocketConnection`](/api-reference/connection): connecting, logging in, and events
+- [`WASocketMessages`](/api-reference/messages): messages, receipts, media and history
+- [`WASocketChats`](/api-reference/chats): chat settings, presence, and looking people up
+- [`WASocketGroups`](/api-reference/groups), [`WASocketCommunities`](/api-reference/communities) and [`WASocketNewsletters`](/api-reference/channels) (channels)
+- [`WASocketAccount`](/api-reference/account): your profile, username and privacy
+- [`WASocketBusiness`](/api-reference/business): catalog, labels, quick replies and chat assignments
+- [`WASocketCalls`](/api-reference/calls): call links and incoming calls
+- [`WASocketAdvanced`](/api-reference/internals/socket): the low-level parts
+
+Use the groups to say what your own code needs, for example
+`function greet(sock: Pick<WASocket, 'sendMessage'>, jid: string)`.
+
+```ts
+type WASocket = WASocketConnection &
+  WASocketMessages &
+  WASocketChats &
+  WASocketGroups &
+  WASocketCommunities &
+  WASocketNewsletters &
+  WASocketAccount &
+  WASocketBusiness &
+  WASocketCalls &
+  WASocketAdvanced
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/WASocket/index.ts#L38)</div>
+
+## Constants
+
+### DEFAULT_CONNECTION_CONFIG
+
+The value of each socket option you don't set.
+
+```ts expandable
+const DEFAULT_CONNECTION_CONFIG = {
+  version: version as WAVersion,
+  browser: Browsers.macOS('Chrome'),
+  waWebSocketUrl: 'wss://web.whatsapp.com/ws/chat',
+  connectTimeoutMs: 20_000,
+  keepAliveIntervalMs: 30_000,
+  logger: logger.child({ class: 'baileys' }),
+  emitOwnEvents: true,
+  defaultQueryTimeoutMs: 60_000,
+  customUploadHosts: [],
+  retryRequestDelayMs: 250,
+  maxMsgRetryCount: 5,
+  fireInitQueries: true,
+  auth: undefined as unknown as AuthenticationState,
+  markOnlineOnConnect: true,
+  syncFullHistory: true,
+  patchMessageBeforeSending: (msg) => msg,
+  shouldSyncHistoryMessage: ({ syncType }: proto.Message.IHistorySyncNotification) => {
+    return syncType !== proto.HistorySync.HistorySyncType.FULL
+  },
+  shouldIgnoreJid: () => false,
+  dropNonAdminMessages: false,
+  linkPreviewImageThumbnailWidth: 192,
+  transactionOpts: { maxCommitRetries: 10, delayBetweenTriesMs: 3000 },
+  generateHighQualityLinkPreview: false,
+  enableAutoSessionRecreation: true,
+  enableRecentMessageCache: true,
+  options: {},
+  appStateMacVerification: {
+    patch: false,
+    snapshot: false
+  },
+  countryCode: 'US',
+  getMessage: async () => undefined,
+  cachedGroupMetadata: async () => undefined,
+  makeSignalRepository: makeLibSignalRepository
+}
+```
+
+<div className="ref-links">[Source](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Defaults/index.ts#L89)</div>

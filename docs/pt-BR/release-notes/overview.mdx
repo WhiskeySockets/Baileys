@@ -1,0 +1,54 @@
+---
+title: "Versões"
+sidebarTitle: "Todas as versões"
+description: "A versão mais recente de cada pacote do Baileys e o que mudou em cada release."
+---
+
+| Pacote | Mais recente | Lançada em | Instalação |
+| --- | --- | --- | --- |
+| [`baileys`](#baileys) | [7.3.1](/pt-BR/release-notes/v7-3-1) | 2026-12-25 | `npm install baileys` |
+| [`baileys-voip`](#baileys-voip) | 0.1.3 | 2026-12-22 | `npm install baileys-voip node-datachannel` |
+| [`libsignal`](/pt-BR/libsignal/releases) | 7.0.1 | 2026-12-08 | `npm install libsignal` |
+| [`baileys-core`](#baileys-core) | 0.6.1 | 2026-12-08 | `npm install baileys-core` |
+
+O `baileys` instala as versões de `libsignal` e `baileys-core` de que precisa. Você só adiciona o `baileys-voip`, para chamadas.
+
+<Card title="Vindo da 6.x?" icon="arrow-up" href="/pt-BR/migration/v7" horizontal>
+  Leia antes o guia de migração para a v7.
+</Card>
+
+## baileys
+
+| Versão | Data | O que ela traz |
+| --- | --- | --- |
+| [7.3.1](/pt-BR/release-notes/v7-3-1) | 2026-12-25 | Release de segurança. Atualize para ela. |
+| [7.3.0](/pt-BR/release-notes/v7-3-0) | 2026-12-22 | Botões de oferta, opções em enquetes, pedidos de localização, denúncias aos admins, suporte ao Bun |
+| [7.2.4](/pt-BR/release-notes/v7-2-4) | 2026-12-17 | Mensagens programadas, pacotes de figurinhas, nomes de usuário, `useSqliteAuthState` |
+| [7.2.3](/pt-BR/release-notes/v7-2-3) | 2026-12-15 | Reações e respostas em canais, reações a status, mídia por proxy |
+| [7.2.2](/pt-BR/release-notes/v7-2-2) | 2026-12-14 | Atribuição de conversas, figurinhas com som, botões e listas no Android |
+| [7.2.1](/pt-BR/release-notes/v7-2-1) | 2026-12-11 | 20 correções de bugs |
+| [7.2.0](/pt-BR/release-notes/v7-2-0) | 2026-12-09 | Chamadas de voz e vídeo, mensagens interativas, status de grupo, histórico de grupos |
+| [7.1.1](/pt-BR/release-notes/v7-1-1) | 2026-12-07 | Mídia em canais, mídia em HD, enquetes com imagens |
+| [7.1.0](/pt-BR/release-notes/v7-1-0) | 2026-12-05 | A carta dos mantenedores |
+| [7.0.2](https://github.com/WhiskeySockets/Baileys/releases/tag/v7.0.2) | 2026-12-04 | No GitHub |
+| [7.0.1](https://github.com/WhiskeySockets/Baileys/releases/tag/v7.0.1) | 2026-12-03 | No GitHub |
+| [7.0.0](https://github.com/WhiskeySockets/Baileys/releases/tag/v7.0.0) | 2026-12-01 | A primeira 7.x estável. Veja o [guia de migração](/pt-BR/migration/v7). |
+
+As versões mais antigas estão no [GitHub](https://github.com/WhiskeySockets/Baileys/releases).
+
+## baileys-voip
+
+| Versão | Data | O que ela traz |
+| --- | --- | --- |
+| 0.1.3 | 2026-12-22 | `createUdpDialer()`, que conecta chamadas em [sessões Android](/pt-BR/release-notes/v7-3-0#chamadas-em-sessões-android) |
+| 0.1.2 | 2026-12-14 | Também tenta a porta 3480 do relay de mídia, além da que o WhatsApp informa |
+| 0.1.1 | 2026-12-09 | README corrigido |
+| 0.1.0 | 2026-12-08 | A primeira versão: chamadas 1:1 e em grupo, vídeo e links de chamada |
+
+Comece pela [visão geral das chamadas](/pt-BR/calls/overview).
+
+## baileys-core
+
+| Versão | Data | O que ela traz |
+| --- | --- | --- |
+| 0.6.1 | 2026-12-08 | A primeira versão com o nome `baileys-core`, sobre um whatsapp-rust mais nova |
