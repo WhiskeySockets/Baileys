@@ -77,6 +77,7 @@ import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import { isBotJid } from '../Utils/bot-message'
 import { OnDemandLRU } from '../Utils/bounded-lru'
 import { communityOwnerUpdate } from '../Utils/community'
+import { getFirstSync } from '../Utils/first-sync-settings'
 import { flushEvents } from '../Utils/flush-events'
 import {
 	downloadGroupHistoryBundle,
@@ -2173,6 +2174,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						conversationTimestamp: metadata.creation
 					}
 				])
+				getFirstSync(ev)?.addChats([{ id: metadata.id }])
 				ev.emit('groups.upsert', [
 					{
 						...metadata,

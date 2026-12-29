@@ -74,6 +74,7 @@ import {
 	emitAssignmentUpdate,
 	missingAfterSnapshot
 } from '../Utils/chat-assignment'
+import { startFirstSync } from '../Utils/first-sync-settings'
 import { flushEvents } from '../Utils/flush-events'
 import { decodeSyncActionData, encodeSyncActionData } from '../Utils/group-history-toggle'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
@@ -1193,6 +1194,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		return aliases
 	}
 
+	const firstSync = authState.creds.accountSyncCounter ? undefined : startFirstSync(ev)
+	if (firstSync) {
+		ev.on('creds.update', ({ accountSyncCounter }) => {
+			if (accountSyncCounter) firstSync.finish()
+		})
+		registerSocketEndHandler(firstSync.stop)
+	}
+
 	const newAppStateChunkHandler = (isInitialSync: boolean, isFirstSync = false) => {
 		return {
 			onMutation(mutation: ChatMutation, aliases?: ReadonlyMap<string, string>) {
@@ -1204,7 +1213,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 				processSyncAction(
 					mutation,
-					ev,
+					firstSync?.sink ?? ev,
 					authState.creds.me!,
 					isInitialSync ? { accountSettings: authState.creds.accountSettings } : undefined,
 					logger,
