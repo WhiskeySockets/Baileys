@@ -55,6 +55,7 @@ import {
 	unixTimestampSeconds,
 	xmppSignedPreKey
 } from '../Utils'
+import { flushEvents } from '../Utils/flush-events'
 import { LiveMap } from '../Utils/live-map'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
@@ -2134,7 +2135,7 @@ export const makeSocket = (config: SocketConfig) => {
 		logger.info(`handled ${offlineNotifs} offline messages/notifications`)
 		if (didStartBuffer) {
 			didStartBuffer = false
-			ev.flush()
+			flushEvents(ev, logger)
 			logger.trace('flushed events for initial buffer')
 		}
 

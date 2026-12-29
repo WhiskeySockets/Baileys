@@ -14,6 +14,7 @@ import type {
 	WAMessageKey
 } from '../Types'
 import { WAMessageStatus } from '../Types'
+import { flushEvents } from './flush-events'
 import { getKeyAuthor, toNumber, trimUndefined, unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
 import {
@@ -73,6 +74,8 @@ const mergePendingMessageUpdate = (target: Partial<WAMessage>, update: Partial<W
 		target.pollUpdates = [...(target.pollUpdates || []).filter(other => !isSameVoter(other)), vote]
 	}
 }
+
+type Listener = Parameters<EventEmitter['on']>[1]
 
 type BufferableEvent = (typeof BUFFERABLE_EVENT)[number]
 
@@ -164,12 +167,64 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	const MAX_HISTORY_CACHE_SIZE = 10000 // Limit the history cache size to prevent memory bloat
 	const BUFFER_TIMEOUT_MS = 30000 // 30 seconds
 
+	/** What listeners threw during `send`. Unset outside of it, so a listener then fails as in any emitter. */
+	let errors: unknown[] | undefined
+	/** `emit` calls the listeners as usual, but one that throws doesn't keep the event from the others. */
+	const protect = (listener: Listener, beforeCall?: () => boolean) => {
+		function protectedListener(this: unknown, ...args: unknown[]) {
+			if (beforeCall && !beforeCall()) return
+			try {
+				return Reflect.apply(listener, this, args)
+			} catch (error) {
+				if (!errors) throw error
+				errors.push(error)
+			}
+		}
+
+		// `off` and `listeners` know the listener by this, as for `once`
+		return Object.assign(protectedListener, { listener })
+	}
+
+	const { on, once } = ev
+	const isPlain = (name: string | symbol, listener: Listener) => name === 'error' || typeof listener !== 'function'
+	ev.on = ev.addListener = (name, listener: Listener) =>
+		on.call(ev, name, isPlain(name, listener) ? listener : protect(listener))
+	// `on` returns the emitter, so apps can get here
+	ev.once = (name, listener: Listener) => {
+		if (isPlain(name, listener)) return once.call(ev, name, listener)
+		let isCalled = false
+		const protectedListener = protect(listener, () => {
+			if (isCalled) return false
+			ev.off(name, protectedListener)
+			return (isCalled = true)
+		})
+		return on.call(ev, name, protectedListener)
+	}
+
 	// take the generic event and fire it as a baileys event
 	ev.on('event', (map: BaileysEventData) => {
 		for (const event in map) {
 			ev.emit(event, map[event as keyof BaileysEventMap])
 		}
 	})
+
+	/** Everything that goes to the app goes through here. The first error is thrown at the end, the others are logged. */
+	const send = (batches: object[]) => {
+		const outer = errors
+		const mine: unknown[] = (errors = [])
+		let isHeard = false
+		try {
+			for (const batch of batches) isHeard = ev.emit('event', batch)
+		} finally {
+			errors = outer
+		}
+
+		for (const err of mine.slice(1)) logger.error({ err }, 'another listener failed too')
+		if (mine.length) throw mine[0]
+		return isHeard
+	}
+
+	const flushAndLog = () => flushEvents({ flush }, logger)
 
 	function buffer() {
 		if (!isBuffering) {
@@ -184,7 +239,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			bufferTimeout = setTimeout(() => {
 				if (isBuffering) {
 					logger.warn('Buffer timeout reached, auto-flushing')
-					flush()
+					flushAndLog()
 				}
 			}, BUFFER_TIMEOUT_MS)
 		}
@@ -243,11 +298,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		absorbedMessageChanges = new Map()
 		recoveredMessages = new Map()
 
-		if (Object.keys(consolidatedData).length) {
-			ev.emit('event', consolidatedData)
-		}
-
-		for (const update of pendingSingleEvents) ev.emit('event', update)
+		if (Object.keys(consolidatedData).length) pendingSingleEvents.unshift(consolidatedData)
+		send(pendingSingleEvents)
 
 		logger.trace({ conditionalChatUpdatesLeft }, 'released buffered events')
 
@@ -298,7 +350,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					delete data.historySets.messages[key]
 				}
 
-				return ev.emit('event', { [event]: evData })
+				return send([{ [event]: evData }])
 			}
 
 			// Check if this is a messages.upsert with a different type than what's buffered
@@ -311,12 +363,13 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 						const bufferedType = existingUpserts[0]!.type
 						logger.debug({ bufferedType, newType: type }, 'messages.upsert type mismatch, emitting buffered messages')
 						// Emit the buffered messages with their correct type
-						ev.emit('event', {
-							'messages.upsert': {
-								messages: existingUpserts.map(m => m.message),
-								type: bufferedType
-							}
-						})
+						try {
+							send([{ 'messages.upsert': { messages: existingUpserts.map(m => m.message), type: bufferedType } }])
+						} catch (err) {
+							// the new message has nothing to do with it
+							logger.error({ err }, 'a listener failed on held messages')
+						}
+
 						// Clear the message upserts from the buffer
 						data.messageUpserts = {}
 					}
@@ -398,7 +451,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 				return true
 			}
 
-			return ev.emit('event', { [event]: evData })
+			return send([{ [event]: evData }])
 		},
 		isBuffering() {
 			return isBuffering
@@ -414,7 +467,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					if (bufferCount === 1) {
 						setTimeout(() => {
 							if (isBuffering && bufferCount === 1) {
-								flush()
+								flushAndLog()
 							}
 						}, 100) // Small delay to allow nested buffers
 					}
@@ -427,7 +480,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					if (bufferCount === 0) {
 						// Only schedule ONE timeout, not 10,000
 						if (!flushPendingTimeout) {
-							flushPendingTimeout = setTimeout(flush, 100)
+							flushPendingTimeout = setTimeout(flushAndLog, 100)
 						}
 					}
 				}
