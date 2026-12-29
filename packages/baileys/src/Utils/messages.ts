@@ -25,7 +25,9 @@ import type {
 	MessageGenerationOptions,
 	MessageGenerationOptionsFromContent,
 	MessageUserReceipt,
+	MiscMessageGenerationOptions,
 	PollAddOptionMessage,
+	RawMessage,
 	StickerReaction,
 	StickerReactionContent,
 	WAMediaUpload,
@@ -65,6 +67,7 @@ import {
 	replyButtonsToInteractive
 } from './interactive-messages'
 import type { ILogger } from './logger'
+import { hasContent } from './message-fields'
 import {
 	downloadContentFromMessage,
 	encryptedStream,
@@ -80,7 +83,9 @@ import {
 	type MediaDownloadOptions
 } from './messages-media'
 import { registerNewsletterMediaHandle } from './newsletter-media'
+import { parseRawMessage } from './raw-message'
 import { needsMessageSecret } from './reporting-utils'
+import { getUnschedulableReason } from './scheduled-messages'
 import { getSentUploads, type SentUpload } from './sent-uploads'
 import { getStatusAudienceMetadata } from './status-audience'
 import { prepareStickerPackMessage } from './sticker-pack'
@@ -1009,6 +1014,42 @@ const getContextInfoCarrier = (content: WAMessageContent) => {
 	return payload && typeof payload === 'object' ? (payload as { contextInfo?: proto.IContextInfo | null }) : undefined
 }
 
+const prepareRawMessage = async (
+	message: RawMessage,
+	options: MessageContentGenerationOptions & MiscMessageGenerationOptions
+) => {
+	const { message: raw, uploads } = parseRawMessage(message, media => prepareWAMessageMedia(media, options))
+	const inner = normalizeMessageContent(raw)
+	if (!inner || !hasContent(inner)) throw new Boom('Raw message has no content', { statusCode: 400 })
+	const { jid, scheduledTimestamp, quoted, statusAudience, groupStatus } = options
+	if (quoted && !quoted.key) throw new Boom('A quote needs a message key', { statusCode: 400 })
+	if ((groupStatus || hasGroupStatusWrapper(raw)) && ((jid && !isJidGroup(jid)) || scheduledTimestamp !== undefined)) {
+		throw new Boom('A group status needs a group and cannot be scheduled', { statusCode: 400 })
+	}
+
+	if (scheduledTimestamp !== undefined) {
+		const reason = getUnschedulableReason(raw)
+		if (reason || raw.messageContextInfo?.messageAssociation) {
+			throw new Boom(`This message cannot be scheduled: ${reason ?? 'message association'}`, { statusCode: 400 })
+		}
+	}
+
+	if (inner.protocolMessage || inner.reactionMessage || inner.encReactionMessage) {
+		if (isJidNewsletter(jid)) {
+			throw new Boom('Use edit, delete or react for channel changes', { statusCode: 400 })
+		}
+
+		if (statusAudience) throw new Boom('Only a status post can carry statusAudience', { statusCode: 400 })
+	}
+
+	if ((inner.eventMessage || getPollCreationMessage(inner)) && !raw.messageContextInfo?.messageSecret) {
+		raw.messageContextInfo = { ...raw.messageContextInfo, messageSecret: randomBytes(32) }
+	}
+
+	for (const upload of uploads) await upload()
+	return raw
+}
+
 /**
  * Turns what you pass to `sendMessage()` into WhatsApp's own format. Uploads media on the way.
  *
@@ -1020,6 +1061,8 @@ export const generateWAMessageContent = async (
 	message: AnyMessageContent,
 	options: MessageContentGenerationOptions
 ) => {
+	if ('raw' in message) return prepareRawMessage(message.raw, options)
+
 	let m: WAMessageContent = {}
 	const prepareInteractiveMedia: InteractiveMediaPreparer = media => prepareWAMessageMedia(media, options)
 	// a raw buttonsMessage is dropped by WA Web and not rendered by the phone apps, only its copy button form is

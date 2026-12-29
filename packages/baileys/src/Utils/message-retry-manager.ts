@@ -1,5 +1,6 @@
 import type { LRUCache } from 'lru-cache'
 import type { proto } from 'protococktail'
+import type { MessageSendOverrides } from '../Types/Message'
 import type { RecentMessageCacheOptions } from '../Types/Socket'
 import { isJidGroup } from '../WABinary'
 import { makeBoundedLRU, OnDemandLRU } from './bounded-lru'
@@ -32,6 +33,8 @@ export interface RecentMessage {
 	timestamp: number
 	/** The original send was flagged as a group status; unwrapped addons need it to resend the flag. */
 	groupStatus?: boolean
+	/** The per-send hook and stanza overrides to use when another device requests the message. */
+	sendOverrides?: MessageSendOverrides
 }
 
 /** When each device's session was last made anew, in milliseconds, by JID. */
@@ -236,12 +239,18 @@ export class MessageRetryManager {
 	/**
 	 * Add a recent message to the cache for retry handling
 	 */
-	addRecentMessage(to: string, id: string, message: proto.IMessage, options?: { groupStatus?: boolean }): void {
+	addRecentMessage(
+		to: string,
+		id: string,
+		message: proto.IMessage,
+		options?: Pick<RecentMessage, 'groupStatus' | 'sendOverrides'>
+	): void {
 		const keyStr = this.keyToString({ to, id })
 		const entry: RecentMessage = {
 			message,
 			timestamp: Date.now(),
-			...(options?.groupStatus ? { groupStatus: true } : {})
+			...(options?.groupStatus ? { groupStatus: true } : {}),
+			...(options?.sendOverrides && { sendOverrides: options.sendOverrides })
 		}
 
 		if (this.groupCache && isJidGroup(to)) {
@@ -446,7 +455,13 @@ export class MessageRetryManager {
 		this.cancelPendingPhoneRequest(messageId)
 		// Other devices in a group can request the same message independently.
 		if (destination === undefined) this.removeRecentMessage(messageId)
-		else if (!isJidGroup(destination)) this.deleteRecentMessage(destination, messageId)
+		else if (
+			!isJidGroup(destination) &&
+			!this.recentMessagesMap.peek(this.keyToString({ to: destination, id: messageId }))?.sendOverrides
+		) {
+			// Another device can ask for the same patch. getMessage only restores the content.
+			this.deleteRecentMessage(destination, messageId)
+		}
 	}
 
 	/**

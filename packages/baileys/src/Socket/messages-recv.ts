@@ -17,6 +17,7 @@ import type {
 	LIDMapping,
 	MessageReceiptType,
 	MessageRelayOptions,
+	MessageSendOverrides,
 	NewChatMessageCapInfo,
 	SocketConfig,
 	WACallEvent,
@@ -3023,17 +3024,19 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const retryCount = getCount(msgId)
 
 		// Try to get messages from cache first, then fallback to getMessage
-		const msgs: (proto.IMessage | undefined)[] = []
+		const msgs: ({ message: proto.IMessage; sendOverrides?: MessageSendOverrides } | undefined)[] = []
 		const groupStatusIds = new Set<string>()
 		let deniedUnauthorized = false
 		for (const id of ids) {
 			let msg: proto.IMessage | undefined
+			let sendOverrides: MessageSendOverrides | undefined
 
 			// Try to get from retry cache first if enabled
 			if (messageRetryManager) {
 				const cachedMsg = messageRetryManager.getRecentMessage(remoteJid, id)
 				if (cachedMsg) {
 					msg = cachedMsg.message
+					sendOverrides = cachedMsg.sendOverrides
 					if (cachedMsg.groupStatus) {
 						groupStatusIds.add(id)
 					}
@@ -3063,7 +3066,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				messageRetryManager.markRetrySuccess(id, remoteJid)
 			}
 
-			msgs.push(msg)
+			msgs.push(msg && { message: msg, sendOverrides })
 		}
 
 		// a denied retry must not inject keys, reset the requester's session, or clear sender-key markers
@@ -3175,7 +3178,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 				if (msg) {
 					// only the device that asked gets the resend, a primary phone too (WAWebSendRetryMsgJob)
-					const msgRelayOpts: MessageRelayOptions = {
+					const msgRelayOpts: MessageRelayOptions & { sendOverrides?: MessageSendOverrides } = {
+						...(msg.sendOverrides && { sendOverrides: msg.sendOverrides }),
 						messageId: ids[i],
 						participant: { jid: participant, count: getCount(ids[i]) }
 					}
@@ -3184,10 +3188,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					}
 
 					// the resend carries the same <biz> node as the first send, receivers drop lists without it
-					const bizNode = getBizNodeForMessage(msg)
+					const bizNode = getBizNodeForMessage(msg.message)
 					if (bizNode) msgRelayOpts.additionalNodes = [bizNode]
 
-					await relayMessage(key.remoteJid!, msg, msgRelayOpts)
+					await relayMessage(key.remoteJid!, msg.message, msgRelayOpts)
 				} else {
 					logger.debug({ jid: key.remoteJid, id: ids[i] }, 'recv retry request, but message not available')
 				}

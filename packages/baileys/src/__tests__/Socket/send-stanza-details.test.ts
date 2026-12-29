@@ -19,7 +19,7 @@ import { unpadRandomMax16 } from '../../Utils/generics'
 import { makeKeyedMutex } from '../../Utils/make-mutex'
 import { decryptMessageAddon } from '../../Utils/message-addon'
 import { getReportingTokenContent, getReportingTokenKey } from '../../Utils/reporting-utils'
-import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren } from '../../WABinary'
+import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren, jidDecode } from '../../WABinary'
 
 const me = '11111:1@s.whatsapp.net'
 const meLid = '99999:1@lid'
@@ -155,6 +155,200 @@ describe('details of the sent stanza', () => {
 
 		return resend()
 	}
+
+	describe('raw messages and send overrides', () => {
+		const key = { remoteJid: group, id: 'ORIGINAL', fromMe: true }
+		const poll = { name: 'Lunch?', values: ['Now', 'Later'] }
+		const interactive: AnyMessageContent = {
+			interactive: { body: 'Hi', nativeFlow: { buttons: [{ type: 'quick_reply', id: 'a', text: 'Yes' }] } }
+		}
+
+		it.each<[string, AnyMessageContent, string]>([
+			['poll', { poll }, 'meta'],
+			['quiz', { poll: { ...poll, correctAnswer: 'Now' } }, 'meta'],
+			['event', { event: { name: 'Lunch', startDate: new Date(Date.now() + 3600000) } }, 'meta'],
+			['buttons', interactive, 'biz']
+		])('derives the same %s node from the protobuf, including on retry', async (_, friendly, tag) => {
+			const original = await send(group, friendly)
+			const raw = { ...original.message.message }
+			delete raw.messageContextInfo
+			const { node, message } = await send(group, { raw })
+			const expected = getBinaryNodeChildren(original.node, tag)
+			expect(expected).toHaveLength(1)
+			expect(getBinaryNodeChildren(node, tag)).toEqual(expected)
+			expect(node.attrs.type).toBe(original.node.attrs.type)
+			if (tag === 'meta') expect(message.message?.messageContextInfo?.messageSecret).toHaveLength(32)
+			const retry = await requestAgain(group, node.attrs.id!, peerChat)
+			expect(getBinaryNodeChildren(retry, tag)).toEqual(expected)
+		})
+
+		it.each<[string, AnyMessageContent, string]>([
+			['revoke', { delete: key }, '7'],
+			['admin revoke', { delete: { ...key, fromMe: false, participant: peerChat } }, '8'],
+			['edit', { text: 'new', edit: key }, '1'],
+			['pin', { pin: key, type: proto.PinInChat.Type.PIN_FOR_ALL }, '2'],
+			['undo keep', { unkeep: key }, '7']
+		])('matches the %s attribute on the first send and retry', async (_, friendly, edit) => {
+			const original = await send(group, friendly)
+			const { node } = await send(group, { raw: original.message.message! })
+			expect(original.node.attrs.edit).toBe(edit)
+			expect(node.attrs.edit).toBe(original.node.attrs.edit)
+			expect((await requestAgain(group, node.attrs.id!, peerChat))?.attrs.edit).toBe(edit)
+		})
+
+		it('merges meta once and replaces biz without changing the supplied nodes', async () => {
+			const biz = { tag: 'biz', attrs: { custom: '1' } }
+			const options: MiscMessageGenerationOptions = {
+				additionalAttributes: { type: 'other', edit: '3' },
+				additionalNodes: [biz, { tag: 'meta', attrs: { polltype: 'custom' } }, { tag: 'extra', attrs: {} }]
+			}
+			const before = structuredClone(options)
+			const { node } = await send(peerChat, interactive, options)
+			expect(getBinaryNodeChildren(node, 'biz')).toEqual([biz])
+			expect(getBinaryNodeChildren(node, 'extra')).toHaveLength(1)
+			const posted = await send(
+				group,
+				{ raw: { pollCreationMessage: { name: 'Lunch' } } },
+				{ ...options, groupStatus: true }
+			)
+			expect(posted.message.message?.groupStatusMessageV2).toBeTruthy()
+			expect(getBinaryNodeChildren(posted.node, 'meta')).toEqual([
+				{ tag: 'meta', attrs: { polltype: 'custom', is_group_status: 'true' } }
+			])
+			expect(posted.node.attrs).toMatchObject({ type: 'other', edit: '3' })
+			expect(options).toEqual(before)
+		})
+
+		it.each(['id', 'to'])('rejects the reserved %s attribute before sending', async name => {
+			await expect(
+				sock.sendMessage(peerChat, { text: 'hi' }, { additionalAttributes: { [name]: 'x' } })
+			).rejects.toMatchObject({ output: { statusCode: 400 } })
+			expect(sendNode).not.toHaveBeenCalled()
+		})
+
+		it.each([group, peerChat])('composes hooks for %s and remembers the overrides for retries', async jid => {
+			await makeSock({ patchMessageBeforeSending: msg => ({ ...msg, conversation: msg.conversation + ' socket' }) })
+			const { node, message } = await send(
+				jid,
+				{ raw: { conversation: 'start' } },
+				{
+					patchMessageBeforeSending: msg => {
+						msg.conversation += ' send'
+						return msg
+					},
+					additionalAttributes: { custom: '1' },
+					additionalNodes: [{ tag: 'meta', attrs: { foo: 'bar' } }]
+				}
+			)
+			expect(message.message?.conversation).toBe('start')
+			for (const stanza of [node, await requestAgain(jid, node.attrs.id!, jid === group ? peerChat : undefined)]) {
+				expect(contentOf(stanza).conversation).toBe('start socket send')
+				expect(stanza?.attrs.custom).toBe('1')
+				expect(getBinaryNodeChild(stanza, 'meta')?.attrs).toEqual({ foo: 'bar' })
+			}
+		})
+
+		it('keeps only devices selected by both hooks', async () => {
+			await makeSock({
+				patchMessageBeforeSending: (msg, jids) =>
+					(jids ?? [])
+						.filter(jid => jidDecode(jid)?.device !== 2)
+						.map(recipientJid => ({
+							...msg,
+							conversation: 'socket ' + recipientJid,
+							recipientJid
+						}))
+			})
+			await sock.userDevicesCache.set(
+				peerChat,
+				[0, 2, 3].map(device => ({ user: '22222', server: 's.whatsapp.net', device }))
+			)
+			const { node } = await send(
+				peerChat,
+				{ text: 'hi' },
+				{
+					patchMessageBeforeSending: (msg, jids) =>
+						(jids ?? [])
+							.filter(jid => jidDecode(jid)?.device !== 3)
+							.map(recipientJid => ({
+								...msg,
+								conversation: msg.conversation + ' send',
+								recipientJid
+							}))
+				}
+			)
+			expect(getBinaryNodeChildren(getBinaryNodeChild(node, 'participants'), 'to').map(to => to.attrs.jid)).toEqual([
+				peerChat
+			])
+			expect(contentOf(node).conversation).toBe('socket ' + peerChat + ' send')
+		})
+
+		it('keeps changes made in place separate for every recipient picked by the socket', async () => {
+			await makeSock({
+				patchMessageBeforeSending: (msg, jids) => (jids ?? []).map(recipientJid => ({ ...msg, recipientJid }))
+			})
+			await sock.userDevicesCache.set(
+				peerChat,
+				[0, 2].map(device => ({ user: '22222', server: 's.whatsapp.net', device }))
+			)
+			const { node } = await send(
+				peerChat,
+				{ text: 'Hi' },
+				{
+					patchMessageBeforeSending: (msg, jids) => {
+						if (msg.extendedTextMessage) msg.extendedTextMessage.text += ' ' + jids?.[0]
+						return msg
+					}
+				}
+			)
+			const devices = getBinaryNodeChildren(getBinaryNodeChild(node, 'participants'), 'to')
+			expect(devices).toHaveLength(2)
+			for (const device of devices) expect(contentOf(device).extendedTextMessage?.text).toBe('Hi ' + device.attrs.jid)
+		})
+
+		it('does not allow an extra node to replace the transport payload', async () => {
+			await expect(
+				sock.sendMessage(peerChat, { text: 'hi' }, { additionalNodes: [{ tag: 'enc', attrs: {} }] })
+			).rejects.toMatchObject({ output: { statusCode: 400 } })
+			expect(sendNode).not.toHaveBeenCalled()
+		})
+
+		it('uses just the socket hook for a message restored by getMessage after eviction', async () => {
+			await makeSock({
+				recentMessageCache: { maxMessages: 1 },
+				getMessage: async () => ({ conversation: 'restored' }),
+				patchMessageBeforeSending: msg => ({ conversation: msg.conversation + ' socket' })
+			})
+			const { node } = await send(
+				peerChat,
+				{ raw: { conversation: 'first' } },
+				{
+					patchMessageBeforeSending: () => ({ conversation: 'changed' }),
+					additionalAttributes: { custom: '1' }
+				}
+			)
+			await send(peerChat, { text: 'next' })
+			const retry = await requestAgain(peerChat, node.attrs.id!)
+			expect(contentOf(retry).conversation).toBe('restored socket')
+			expect(retry?.attrs.custom).toBeUndefined()
+		})
+
+		it('leaves the next ordinary message alone', async () => {
+			await send(
+				peerChat,
+				{ text: 'patched' },
+				{
+					patchMessageBeforeSending: () => ({ conversation: 'changed' }),
+					additionalAttributes: { edit: '3' },
+					additionalNodes: [{ tag: 'extra', attrs: {} }]
+				}
+			)
+			const { node } = await send(peerChat, { text: 'plain' }, { messageId: 'PLAIN' })
+			expect(node.attrs).toEqual({ id: 'PLAIN', to: peerChat, type: 'text' })
+			expect(contentOf(node).extendedTextMessage?.text).toBe('plain')
+			expect(getBinaryNodeChild(node, 'extra')).toBeUndefined()
+		})
+	})
 
 	describe('reporting token', () => {
 		it.each([peerChat, group])('goes with a text to %s', async jid => {

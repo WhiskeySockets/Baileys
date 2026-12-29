@@ -23,6 +23,7 @@ import type {
 	MessageGenerationOptions,
 	MessageReceiptType,
 	MessageRelayOptions,
+	MessageSendOverrides,
 	MiscMessageGenerationOptions,
 	PollAddOptionOptions,
 	ReportChatOptions,
@@ -164,8 +165,30 @@ import { deviceCacheKey, type DeviceWithJid, refusedCompanionRosters, resolveCac
 import { groupDistributionHash } from './group-distribution'
 import { makeGroupSenderKeys } from './group-sender-keys'
 import { makeNewsletterSocket } from './newsletter'
+import { applySendOverrides, composePatches, forRecipient, getSendOverrides } from './send-overrides'
 
 const { AssociationType } = proto.MessageAssociation
+
+const getEditAttribute = (message: proto.IMessage | undefined, isGroup: boolean) => {
+	const protocol = message?.protocolMessage
+	const keep = message?.keepInChatMessage
+	const secretType = message?.secretEncryptedMessage?.secretEncType
+	if (protocol?.type === proto.Message.ProtocolMessage.Type.REVOKE && protocol.key) {
+		return isGroup && !protocol.key.fromMe ? '8' : '7'
+	}
+
+	if (
+		protocol?.type === proto.Message.ProtocolMessage.Type.MESSAGE_EDIT ||
+		secretType === SECRET_ENC_TYPE.EVENT_EDIT ||
+		secretType === SECRET_ENC_TYPE.MESSAGE_EDIT ||
+		secretType === SECRET_ENC_TYPE.POLL_EDIT
+	) {
+		return '1'
+	}
+
+	if (message?.pinInChatMessage) return '2'
+	if (keep?.key?.fromMe && keep.keepType === proto.KeepType.UNDO_KEEP_FOR_ALL) return '7'
+}
 
 const NEWSLETTER_MEDIA_TYPES = new Set([
 	'audio',
@@ -446,7 +469,7 @@ export const makeMessagesSocket = (
 		linkPreviewImageThumbnailWidth,
 		generateHighQualityLinkPreview,
 		options: httpRequestOptions,
-		patchMessageBeforeSending,
+		patchMessageBeforeSending: socketPatch,
 		cachedGroupMetadata,
 		enableRecentMessageCache,
 		recentMessageCache,
@@ -1233,7 +1256,8 @@ export const makeMessagesSocket = (
 		message: proto.IMessage,
 		recipientJids: string[],
 		/** false for messages that went out with a sender key: the hook gets no recipients for those */
-		pairwise = true
+		pairwise = true,
+		patchMessageBeforeSending = socketPatch
 	): Promise<{ perRecipient: boolean; messages: { recipientJid?: string; message: proto.IMessage }[] }> => {
 		const patched = await (pairwise
 			? patchMessageBeforeSending(message, recipientJids)
@@ -1243,11 +1267,7 @@ export const makeMessagesSocket = (
 			return { perRecipient: false, messages: recipientJids.map(jid => ({ recipientJid: jid, message: patched })) }
 		}
 
-		const messages = patched.map(item => {
-			const { recipientJid, ...rest } = item
-			const legacy = (item as { message?: proto.IMessage }).message
-			return { recipientJid, message: legacy && typeof legacy === 'object' ? legacy : rest }
-		})
+		const messages = patched.map(forRecipient)
 		return { perRecipient: true, messages }
 	}
 
@@ -1268,13 +1288,14 @@ export const makeMessagesSocket = (
 		 * A message to the phone is useless without a connection. It would fail only after it has used a key of the session,
 		 * which another process with this login can use by now
 		 */
-		isForPhone = false
+		isForPhone = false,
+		patch = socketPatch
 	) => {
 		if (!recipientJids.length) {
 			return { nodes: [] as BinaryNode[], shouldIncludeDeviceIdentity: false }
 		}
 
-		const { perRecipient, messages: patchedMessages } = await patchForRecipients(message, recipientJids)
+		const { perRecipient, messages: patchedMessages } = await patchForRecipients(message, recipientJids, true, patch)
 		const encodedCache = encodedProtoCache ?? new Map<proto.IMessage, Uint8Array>()
 
 		let shouldIncludeDeviceIdentity = false
@@ -1485,6 +1506,7 @@ export const makeMessagesSocket = (
 		message: proto.IMessage,
 		{
 			messageId: msgId,
+			sendOverrides,
 			participant,
 			additionalAttributes,
 			additionalNodes,
@@ -1504,6 +1526,7 @@ export const makeMessagesSocket = (
 			commentContent,
 			missedDevices
 		}: MessageRelayOptions & {
+			sendOverrides?: MessageSendOverrides
 			newsletterMutation?: 'edit' | 'revoke'
 			newsletterMessage?: WAMessage
 			newsletterReactionServerId?: string
@@ -1532,6 +1555,9 @@ export const makeMessagesSocket = (
 		const meId = assertMeId(authState.creds)
 		const meLid = authState.creds.me?.lid
 		const isRetryResend = Boolean(participant?.jid)
+		const patchMessageBeforeSending = sendOverrides?.patchMessageBeforeSending
+			? composePatches(socketPatch, sendOverrides.patchMessageBeforeSending)
+			: socketPatch
 		let isGroupStatusSend = false
 		let shouldIncludeDeviceIdentity = isRetryResend
 		const statusJid = 'status@broadcast'
@@ -1618,7 +1644,12 @@ export const makeMessagesSocket = (
 				// the bot is a recipient like any other: it only gets what patchMessageBeforeSending allows
 				// The hook works on a copy, so what it changes for the bot stays out of the message the chat got.
 				const botSource = proto.Message.decode(proto.Message.encode(sourceMessage).finish())
-				const { perRecipient, messages } = await patchForRecipients(botSource, [botJid])
+				const { perRecipient, messages } = await patchForRecipients(
+					botSource,
+					[botJid],
+					true,
+					patchMessageBeforeSending
+				)
 				const patched = (perRecipient ? messages.find(({ recipientJid }) => recipientJid === botJid) : messages[0])
 					?.message
 				if (!patched) {
@@ -1751,6 +1782,7 @@ export const makeMessagesSocket = (
 						]
 					}
 					logger.debug({ msgId, serverId }, `sending newsletter reaction to ${jid}`)
+					if (sendOverrides) applySendOverrides(stanza, sendOverrides)
 					await sendWithAckTracking(stanza, true, false)
 					// the server accepted it. The reaction keeps its own key: server_id belongs to the post.
 					if (newsletterMessage) {
@@ -1833,6 +1865,7 @@ export const makeMessagesSocket = (
 					content: binaryNodeContent
 				}
 				logger.debug({ msgId }, `sending newsletter message to ${jid}`)
+				if (sendOverrides) applySendOverrides(stanza, sendOverrides)
 				const serverId = await sendWithAckTracking(stanza, !!newsletterMutation, trackParentAck)
 				if (serverId && newsletterMessage) {
 					newsletterMessage.key.server_id = serverId
@@ -2124,7 +2157,9 @@ export const makeMessagesSocket = (
 							!!otherRecipients.length,
 							false,
 							undefined,
-							ready
+							ready,
+							false,
+							patchMessageBeforeSending
 						),
 						createParticipantNodesInternal(
 							otherRecipients,
@@ -2134,7 +2169,9 @@ export const makeMessagesSocket = (
 							false,
 							false,
 							undefined,
-							ready
+							ready,
+							false,
+							patchMessageBeforeSending
 						)
 					]).catch((err: unknown) => {
 						throw sessionError ?? err
@@ -2400,7 +2437,14 @@ export const makeMessagesSocket = (
 						devices.push(...sessionDevices)
 						if (trackParentAck && !isBot) {
 							const sentTo = new Set(sessionDevices.map(device => device.jid))
-							const options = { messageId: msgId, additionalAttributes, additionalNodes, encMediaType, commentContent }
+							const options = {
+								messageId: msgId,
+								sendOverrides,
+								additionalAttributes,
+								additionalNodes,
+								encMediaType,
+								commentContent
+							}
 							onOtherDevices = hash =>
 								runDetached(
 									() =>
@@ -2459,7 +2503,8 @@ export const makeMessagesSocket = (
 						!isPeerCategory,
 						undefined,
 						ready,
-						isPeerCategory
+						isPeerCategory,
+						patchMessageBeforeSending
 					),
 					createParticipantNodesInternal(
 						otherRecipients,
@@ -2469,7 +2514,9 @@ export const makeMessagesSocket = (
 						false,
 						!isPeerCategory,
 						encodedProtoCache,
-						ready
+						ready,
+						false,
+						patchMessageBeforeSending
 					)
 				]).catch((err: unknown) => {
 					throw sessionError ?? err
@@ -2499,7 +2546,8 @@ export const makeMessagesSocket = (
 				const { perRecipient, messages } = await patchForRecipients(
 					wrapBeforePatch ? meMsg : message,
 					[participant!.jid],
-					wasPairwise
+					wasPairwise,
+					patchMessageBeforeSending
 				)
 				const patchedMessage = messages.find(item => item.recipientJid === participant!.jid)?.message
 				if (!patchedMessage) {
@@ -2660,21 +2708,8 @@ export const makeMessagesSocket = (
 
 			// A retry can come from getMessage after a restart, without the original send options.
 			if (isRetryResend && !stanza.attrs.edit) {
-				const keep = normalizedMsg?.keepInChatMessage
-				const secretType = normalizedMsg?.secretEncryptedMessage?.secretEncType
-				if (protocolMsg?.type === proto.Message.ProtocolMessage.Type.REVOKE && protocolMsg.key) {
-					stanza.attrs.edit = isGroup && !protocolMsg.key.fromMe ? '8' : '7'
-				} else if (
-					protocolMsg?.type === proto.Message.ProtocolMessage.Type.MESSAGE_EDIT ||
-					secretType === SECRET_ENC_TYPE.MESSAGE_EDIT ||
-					secretType === SECRET_ENC_TYPE.POLL_EDIT
-				) {
-					stanza.attrs.edit = '1'
-				} else if (normalizedMsg?.pinInChatMessage) {
-					stanza.attrs.edit = '2'
-				} else if (keep?.key?.fromMe && keep.keepType === proto.KeepType.UNDO_KEEP_FOR_ALL) {
-					stanza.attrs.edit = '7'
-				}
+				const edit = getEditAttribute(normalizedMsg, isGroup)
+				if (edit) stanza.attrs.edit = edit
 			}
 
 			// if the participant to send to is explicitly specified (generally retry recp)
@@ -2818,6 +2853,7 @@ export const makeMessagesSocket = (
 				}
 			}
 
+			if (sendOverrides) applySendOverrides(stanza, sendOverrides)
 			logger.debug({ msgId }, `sending message to ${participants.length} devices`)
 
 			if (trackParentAck) {
@@ -2865,7 +2901,10 @@ export const makeMessagesSocket = (
 			// Add message to retry cache if enabled
 			if (messageRetryManager && !participant && !missedDevices) {
 				// addons are not wrapped, so keep the flag for retries (WAWebAddonRetryRequestUtils)
-				messageRetryManager.addRecentMessage(destinationJid, msgId, message, { groupStatus: isGroupStatusSend })
+				messageRetryManager.addRecentMessage(destinationJid, msgId, message, {
+					groupStatus: isGroupStatusSend,
+					sendOverrides
+				})
 			}
 
 			if (sentMessageRecipients && !participant && recipientUsersForRetry) {
@@ -3899,6 +3938,7 @@ export const makeMessagesSocket = (
 			content: AnyMessageContent,
 			options: MiscMessageGenerationOptions = {}
 		): Promise<WAMessage | undefined> => {
+			const sendOverrides = getSendOverrides(options)
 			const userJid = authState.creds.me!.id
 			const meLid = authState.creds.me?.lid
 			if (options.statusAudience && !isJidStatusBroadcast(jid)) {
@@ -3915,6 +3955,7 @@ export const makeMessagesSocket = (
 					throw new Boom('A group setting change cannot be scheduled', { statusCode: 400 })
 				}
 
+				if (sendOverrides) throw new Boom('A group setting change cannot carry message overrides', { statusCode: 400 })
 				const { disappearingMessagesInChat } = content
 				const value =
 					typeof disappearingMessagesInChat === 'boolean'
@@ -4010,6 +4051,10 @@ export const makeMessagesSocket = (
 							? content.edit
 							: undefined
 					: undefined
+				if (newsletterTarget && isDeleteMsg && sendOverrides?.patchMessageBeforeSending) {
+					throw new Boom('A channel delete has no payload to patch', { statusCode: 400 })
+				}
+
 				const targetJid = newsletterTarget?.remoteJid
 				if (typeof targetJid === 'string' && jidNormalizedUser(targetJid) !== jidNormalizedUser(jid)) {
 					throw new Boom('Channel mutation key must match the destination channel', { statusCode: 400 })
@@ -4164,9 +4209,11 @@ export const makeMessagesSocket = (
 					associateMessage(fullMsg, associationType, parentKey, !!newsletterTargetId, jid)
 				}
 
+				const raw = 'raw' in content ? normalizeMessageContent(fullMsg.message) : undefined
+				const rawEdit = raw && getEditAttribute(raw, !!isJidGroup(jid))
 				const isEventMsg = 'event' in content && !!content.event
 				const isPinMsg = 'pin' in content && !!content.pin
-				const isPollMessage = 'poll' in content && !!content.poll
+				const isPollMessage = ('poll' in content && !!content.poll) || (raw && getPollCreationMessage(raw))
 				const additionalAttributes: BinaryNodeAttributes = {}
 				const additionalNodes: BinaryNode[] = []
 				// required for delete
@@ -4174,11 +4221,14 @@ export const makeMessagesSocket = (
 					// The channel RPC addresses the original client ID and carries the edited payload directly.
 					await relayMessageInternal(jid, isDeleteMsg ? {} : fullMsg.message!.protocolMessage!.editedMessage!, {
 						messageId: newsletterTargetId,
+						sendOverrides,
 						newsletterSubscriberOnly: options.newsletterSubscriberOnly,
 						newsletterMutation: isDeleteMsg ? 'revoke' : 'edit'
 					})
 					emitOwnMessage(fullMsg)
 					return fullMsg
+				} else if (rawEdit) {
+					additionalAttributes.edit = rawEdit
 				} else if (isDeleteMsg) {
 					// if the chat is a group, and I am not the author, then delete the message as an admin
 					if (isJidGroup(content.delete?.remoteJid || jid) && !content.delete?.fromMe) {
@@ -4263,7 +4313,9 @@ export const makeMessagesSocket = (
 							? content.delete?.id
 							: 'react' in content
 								? content.react?.key?.id
-								: undefined
+								: raw?.protocolMessage?.type === proto.Message.ProtocolMessage.Type.REVOKE
+									? raw.protocolMessage.key?.id
+									: raw?.reactionMessage?.key?.id
 						: undefined
 				const effectiveGroupStatus =
 					options.groupStatus ??
@@ -4275,6 +4327,7 @@ export const makeMessagesSocket = (
 				try {
 					await relayInOrder(jid, fullMsg.message!, {
 						messageId: fullMsg.key.id!,
+						sendOverrides,
 						useCachedGroupMetadata: options.useCachedGroupMetadata,
 						newsletterSubscriberOnly: options.newsletterSubscriberOnly,
 						additionalAttributes,

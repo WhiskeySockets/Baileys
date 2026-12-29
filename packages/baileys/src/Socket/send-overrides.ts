@@ -1,0 +1,108 @@
+import { Boom } from '@hapi/boom'
+import { proto } from 'protococktail'
+import type { MessageSendOverrides, PatchedMessageWithRecipientJID, SocketConfig } from '../Types'
+import { type BinaryNode, getAllBinaryNodeChildren } from '../WABinary'
+
+type Patch = SocketConfig['patchMessageBeforeSending']
+
+const transportNodes = new Set([
+	'enc',
+	'participants',
+	'device-identity',
+	'plaintext',
+	'reaction',
+	'reporting',
+	'tctoken'
+])
+
+export const getSendOverrides = ({
+	additionalAttributes,
+	additionalNodes,
+	patchMessageBeforeSending
+}: MessageSendOverrides): MessageSendOverrides | undefined => {
+	if (!additionalAttributes && !additionalNodes && !patchMessageBeforeSending) return
+	if (additionalAttributes && ('id' in additionalAttributes || 'to' in additionalAttributes)) {
+		throw new Boom('Set id with messageId and to with the destination JID', { statusCode: 400 })
+	}
+
+	for (const node of additionalNodes ?? []) {
+		if (transportNodes.has(node.tag)) {
+			throw new Boom(`Baileys manages the ${node.tag} node`, { statusCode: 400 })
+		}
+
+		if (node.tag === 'meta' && node.content !== undefined && node.content !== null && !Array.isArray(node.content)) {
+			throw new Boom('A meta node can only contain child nodes', { statusCode: 400 })
+		}
+	}
+
+	return {
+		additionalAttributes: additionalAttributes && { ...additionalAttributes },
+		additionalNodes: additionalNodes && structuredClone(additionalNodes),
+		patchMessageBeforeSending
+	}
+}
+
+export const forRecipient = (item: PatchedMessageWithRecipientJID) => {
+	const { recipientJid, ...rest } = item
+	const legacy = (item as { message?: proto.IMessage }).message
+	return { recipientJid, message: legacy && typeof legacy === 'object' ? legacy : rest }
+}
+
+export const composePatches =
+	(socketPatch: Patch, sendPatch: Patch): Patch =>
+	async (message, jids) => {
+		// Hooks may patch in place. Reporting, other devices and retries all start from the original.
+		const copy = proto.Message.fromObject(structuredClone(message))
+		const first = await (jids ? socketPatch(copy, jids) : socketPatch(copy))
+		if (!Array.isArray(first)) {
+			const result = await (jids ? sendPatch(first, jids) : sendPatch(first))
+			if (!Array.isArray(result)) return result
+			if (!jids?.length) throw new Boom('Per-device patches need an individual recipient', { statusCode: 400 })
+			const recipients = new Set(jids)
+			return result.filter(item => item.recipientJid && recipients.delete(item.recipientJid))
+		}
+
+		if (!jids?.length) throw new Boom('Per-device patches need an individual recipient', { statusCode: 400 })
+		const recipients = new Set(jids)
+		const result: PatchedMessageWithRecipientJID[] = []
+		for (const item of first) {
+			const { recipientJid, message } = forRecipient(item)
+			if (!recipientJid || !recipients.delete(recipientJid)) continue
+			// A socket hook may spread the same nested payload into several entries.
+			const patched = await sendPatch(proto.Message.fromObject(structuredClone(message)), [recipientJid])
+			const selected = Array.isArray(patched) ? patched.find(entry => entry.recipientJid === recipientJid) : patched
+			if (selected) result.push({ ...selected, recipientJid })
+		}
+
+		return result
+	}
+
+// Apply last, after relay has filled in channel, status, addon and retry metadata.
+export const applySendOverrides = (
+	stanza: BinaryNode,
+	{ additionalAttributes, additionalNodes }: MessageSendOverrides
+) => {
+	if (additionalAttributes) stanza.attrs = { ...stanza.attrs, ...additionalAttributes }
+	if (!additionalNodes?.length) return
+	const nodes = getAllBinaryNodeChildren(stanza)
+	for (const node of additionalNodes) {
+		if (node.tag === 'meta') {
+			const metas = nodes.filter(child => child.tag === 'meta')
+			const children = [...metas, node].flatMap(child => getAllBinaryNodeChildren(child))
+			const merged: BinaryNode = {
+				tag: 'meta',
+				attrs: Object.assign({}, ...metas.map(child => child.attrs), node.attrs)
+			}
+			if (children.length) merged.content = children
+			const index = nodes.findIndex(child => child.tag === 'meta')
+			for (const child of metas) nodes.splice(nodes.indexOf(child), 1)
+			nodes.splice(index < 0 ? nodes.length : index, 0, merged)
+		} else {
+			const index = nodes.findIndex(child => child.tag === node.tag)
+			if (index < 0) nodes.push(node)
+			else if (node.tag === 'biz' || node.tag === 'bot') nodes[index] = node
+		}
+	}
+
+	stanza.content = nodes
+}

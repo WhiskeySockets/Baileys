@@ -1,3 +1,4 @@
+import type Long from 'long'
 import { proto } from 'protococktail'
 import type { Readable } from 'stream'
 import type { URL } from 'url'
@@ -13,7 +14,7 @@ import type {
 	TemplateOptions
 } from './Interactive'
 import type { WAMessageAssociationType } from './MessageAssociation'
-import type { CacheStore, HttpRequestOptions } from './Socket'
+import type { CacheStore, HttpRequestOptions, SocketConfig } from './Socket'
 
 // export the WAMessage Prototypes
 export { proto as WAProto }
@@ -131,6 +132,33 @@ export type WAMediaPayloadStream = {
 }
 /** A file to send: its bytes, its path or link, or a stream. */
 export type WAMediaUpload = Buffer | WAMediaPayloadStream | WAMediaPayloadURL
+/** A file to upload in place of the media references on a raw message. */
+export type RawMediaUpload = {
+	/** The file. Baileys replaces the URL, keys, hashes and size with those of this upload. */
+	upload?: WAMediaUpload
+}
+
+type RawBytes =
+	| Uint8Array
+	| string
+	| {
+			/** The BufferJSON marker. */
+			type: 'Buffer'
+			/** The bytes as base64 or a Node.js Buffer's JSON array. */
+			data: string | number[]
+	  }
+
+type RawField<T> = T extends Uint8Array
+	? RawBytes
+	: T extends Long | number
+		? T | string
+		: T extends object
+			? { [K in keyof T]: RawField<T[K]> } & (keyof WAGenericMediaMessage extends keyof T ? RawMediaUpload : unknown)
+			: T
+
+/** A WhatsApp message in protobuf or JSON form. Media can include an `upload` at any depth. */
+export type RawMessage = RawField<proto.IMessage>
+
 /** A kind of message, by its name in {@link WAMessageContent}. */
 export type MessageType = keyof proto.Message
 
@@ -838,6 +866,10 @@ export type ForwardInfo = {
  * @see https://baileys.wiki/messaging/sending-messages
  */
 export type AnyMessageContent =
+	| {
+			/** Send a protobuf message. Add `upload` to any media that still needs uploading. */
+			raw: RawMessage
+	  }
 	| AnyRegularMessageContent
 	| ({
 			/** The message to forward. `getForwardInfo` tells whether WhatsApp lets people forward it. */
@@ -1001,12 +1033,34 @@ export type StatusAudience = {
 	emoji?: string | null
 }
 
+/** Changes to the outgoing stanza or payload, kept for retries while the message is in the recent message cache. */
+export type MessageSendOverrides = Pick<
+	MiscMessageGenerationOptions,
+	'additionalAttributes' | 'additionalNodes' | 'patchMessageBeforeSending'
+>
+
 /**
  * Options for `sendMessage()`.
  *
  * @see https://baileys.wiki/messaging/sending-messages
  */
 export type MiscMessageGenerationOptions = MinimalRelayOptions & {
+	/**
+	 * Escape hatch for extra stanza attributes. Your values override derived ones such as `edit` and `type`.
+	 * Set the ID with `messageId` and the destination with the chat JID.
+	 */
+	additionalAttributes?: BinaryNode['attrs']
+	/**
+	 * Escape hatch for extra stanza children. A `biz` or `bot` replaces the generated node. Your `meta` attributes
+	 * override generated ones. Baileys reserves transport nodes such as `enc` and `participants`.
+	 */
+	additionalNodes?: BinaryNode[]
+	/**
+	 * Changes this message after the socket's hook. Each recipient chosen by the socket hook gets its own call.
+	 * A retry from the recent message cache runs both hooks again. After eviction or a restart, `getMessage`
+	 * supplies only the content. Use the socket-wide hook for changes that must survive a restart.
+	 */
+	patchMessageBeforeSending?: SocketConfig['patchMessageBeforeSending']
 	/** The time of the message. Defaults to now. */
 	timestamp?: Date
 	/**
