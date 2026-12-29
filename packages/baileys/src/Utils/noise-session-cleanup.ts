@@ -1,17 +1,10 @@
-const noiseSessionCleanups = new WeakMap<object, () => void>()
+/** Internal symbol implemented by `NoiseHandler` to release its WASM session without a per-connection WeakMap entry. */
+export const RELEASE_NOISE_SESSION = Symbol('releaseNoiseSession')
 
-export const registerNoiseSessionCleanup = (handler: object, release: () => void) => {
-	noiseSessionCleanups.set(handler, release)
+type ReleasableNoiseHandler = {
+	[RELEASE_NOISE_SESSION]?: () => void
 }
 
 export const releaseNoiseSession = (handler: object | undefined) => {
-	if (!handler) {
-		return
-	}
-
-	const release = noiseSessionCleanups.get(handler)
-	if (release) {
-		noiseSessionCleanups.delete(handler)
-		release()
-	}
+	;(handler as ReleasableNoiseHandler | undefined)?.[RELEASE_NOISE_SESSION]?.()
 }
