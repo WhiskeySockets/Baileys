@@ -159,6 +159,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	// and nothing in the library changes the type of a buffered message. Comparing with it saves looking through
 	// everything that is held for every new message.
 	let lastUpsertType: MessageUpsertType | undefined
+	// whether buffered messages go out right now because one of another type came
+	let isSendingHeldMessages = false
 	// whether `singleEvents` has a cleared chat
 	let isClearHeld = false
 	let isBuffering = false
@@ -295,6 +297,9 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		const pendingSeparateUpdates = separateUpdates
 		separateUpdates = []
 
+		// a listener of these messages called this, so they are on their way already
+		if (isSendingHeldMessages) data.messageUpserts = {}
+
 		const consolidatedData = consolidateEvents(data, pendingSeparateUpdates)
 		// a flush without events is no reason for the next ones to wait
 		if (Object.keys(consolidatedData).length || pendingSingleEvents.length) lastSent = Date.now()
@@ -332,11 +337,16 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			// Messages the phone sent back for a request (placeholder resend) carry its requestId. They go out
 			// at once as their own event, so they keep the requestId and never mix with buffered messages.
 			// They never added to the unread count, so nothing buffered needs them later.
-			if (event === 'messages.upsert' && (evData as BaileysEventMap['messages.upsert']).requestId) {
-				for (const message of (evData as BaileysEventMap['messages.upsert']).messages) {
+			// What a listener of held messages emits goes out at once too, as it would leave the buffer unsent with them.
+			if (
+				event === 'messages.upsert' &&
+				(isSendingHeldMessages || (evData as BaileysEventMap['messages.upsert']).requestId)
+			) {
+				const { messages, requestId } = evData as BaileysEventMap['messages.upsert']
+				for (const message of messages) {
 					const key = stringifyMessageKey(message.key)
 					// keep what reached the buffered placeholder after it, but not its own content
-					const absorbed = absorbedMessageChanges.get(key)
+					const absorbed = requestId && absorbedMessageChanges.get(key)
 					if (absorbed) {
 						applyMessageUpdate(message, absorbed.update)
 						for (const reaction of absorbed.reactions) updateMessageWithReaction(message, reaction)
@@ -373,12 +383,15 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					if (existingUpserts.length > 0) {
 						const bufferedType = existingUpserts[0]!.type
 						logger.debug({ bufferedType, newType: type }, 'messages.upsert type mismatch, emitting buffered messages')
-						// Emit the buffered messages with their correct type
+						isSendingHeldMessages = true
 						try {
+							// Emit the buffered messages with their correct type
 							send([{ 'messages.upsert': { messages: existingUpserts.map(m => m.message), type: bufferedType } }])
 						} catch (err) {
 							// the new message has nothing to do with it
 							logger.error({ err }, 'a listener failed on held messages')
+						} finally {
+							isSendingHeldMessages = false
 						}
 
 						// Clear the message upserts from the buffer
@@ -465,7 +478,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			return send([{ [event]: evData }])
 		},
 		isBuffering() {
-			return isBuffering
+			// a listener of held messages can't have its own held back, as when `flush()` sends them
+			return isBuffering && !isSendingHeldMessages
 		},
 		buffer() {
 			// what only waits for the delay after a function goes out now, or its timer would end this buffer too
