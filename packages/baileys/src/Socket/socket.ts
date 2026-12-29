@@ -212,8 +212,19 @@ export const makeSocket = (config: SocketConfig) => {
 	const ws = new WebSocketClient(url, config)
 	const { emit: ownEmit } = ws
 
-	/** send a raw buffer */
-	const sendRawMessage = async (data: Uint8Array | Buffer): Promise<void> => {
+	/** the noise of the connection while its handshake is running */
+	let handshakeNoise: typeof noise | undefined
+
+	/**
+	 * send a raw buffer. Not during the handshake: the server takes the next frame for the login, can't read it, and
+	 * never answers, so the connection would hang until the keep-alive ends it
+	 */
+	const sendRawMessage = (data: Uint8Array | Buffer): Promise<void> =>
+		handshakeNoise === noise && !noise.isReady
+			? Promise.reject(new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed }))
+			: sendFrame(data)
+
+	const sendFrame = async (data: Uint8Array | Buffer): Promise<void> => {
 		if (!ws.isOpen) {
 			throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
 		}
@@ -946,7 +957,7 @@ export const makeSocket = (config: SocketConfig) => {
 		})
 
 		if (sendMsg) {
-			sendRawMessage(sendMsg).catch(onClose!)
+			sendFrame(sendMsg).catch(onClose!)
 		}
 
 		return result
@@ -954,6 +965,8 @@ export const makeSocket = (config: SocketConfig) => {
 
 	/** connection handshake */
 	const validateConnection = async () => {
+		const ownNoise = noise
+		handshakeNoise = ownNoise
 		let helloMsg: proto.IHandshakeMessage = {
 			clientHello: { ephemeral: ephemeralKeyPair.public }
 		}
@@ -981,7 +994,7 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		const payloadEnc = noise.encrypt(proto.ClientPayload.encode(node).finish())
-		await sendRawMessage(
+		await sendFrame(
 			proto.HandshakeMessage.encode({
 				clientFinish: {
 					static: keyEnc,
@@ -990,6 +1003,7 @@ export const makeSocket = (config: SocketConfig) => {
 			}).finish()
 		)
 		await noise.finishInit()
+		if (handshakeNoise === ownNoise) handshakeNoise = undefined
 	}
 
 	const getAvailablePreKeysOnServer = async () => {
